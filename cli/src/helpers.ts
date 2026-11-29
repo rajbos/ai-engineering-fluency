@@ -793,8 +793,9 @@ export async function calculateUsageAnalysisStats(sessionFiles: string[], option
 				});
 			}
 
+			const editor = getEditorSourceFromPath(file);
 			if (activeAt >= last30DaysStart) {
-				mergeUsageAnalysis(last30DaysPeriod, analysis);
+				mergeUsageAnalysis(last30DaysPeriod, analysis, editor);
 				last30DaysPeriod.sessions++;
 				if (resolveSessionTaskAttribution(analysis).taskCategory === 'Delegation') {
 					last30DaysPeriod.delegationSessions = (last30DaysPeriod.delegationSessions ?? 0) + 1;
@@ -803,16 +804,16 @@ export async function calculateUsageAnalysisStats(sessionFiles: string[], option
 				multiAgentRows.push({ sessionFile: file, dayKey: toLocalDayKey(activeAt) });
 			}
 			if (activeAt >= monthStart) {
-				mergeUsageAnalysis(monthPeriod, analysis);
+				mergeUsageAnalysis(monthPeriod, analysis, editor);
 				monthPeriod.sessions++;
 			}
 			if (activeAt >= todayStart) {
-				mergeUsageAnalysis(todayPeriod, analysis);
+				mergeUsageAnalysis(todayPeriod, analysis, editor);
 				todayPeriod.sessions++;
 				if (sessionSummary) { todaySessions.push(sessionSummary); }
 			}
 			if (activeAt >= lastMonthStart && activeAt < monthStart) {
-				mergeUsageAnalysis(lastMonthPeriod, analysis);
+				mergeUsageAnalysis(lastMonthPeriod, analysis, editor);
 				lastMonthPeriod.sessions++;
 			}
 		} catch {

@@ -5,6 +5,8 @@ All notable changes to the VS Code extension will be documented in this file.
 ## [Unreleased]
 
 ### Features
+- Fluency Score: scoring now follows the surface you work on. `#`/`@` context references, slash commands and the ask/agent mode picker only exist in the VS Code family, so moving to the Copilot app, a CLI, Claude Code, Cursor or another agent-first tool used to pull Context Engineering and Workflow Integration down. Interactions on those surfaces are now scored on what they do offer: context levers (instructions files, skills or prompt files, MCP servers, sub-agent delegation, attachments), skills, plan mode, custom agents and autopilot, weighted by the share of your interactions spent there. Explicit references still count in full, so no score goes down. Tips stop recommending slash commands and `#` references once most of your work is agent-first. See [docs/FLUENCY-LEVELS.md](../docs/FLUENCY-LEVELS.md#surface-aware-scoring)
+- Usage Analysis → Insights: the tips about adding `#` context references are no longer shown when half or more of your interactions are in the Copilot app, a CLI or another agent-first tool, where those references do not exist
 - New **Work** view (`AI Engineering Fluency: Show Work Items`): agent sessions from the last 30 days grouped into work items by pull request, issue and branch, across editors, with an activity status per item and filters for status, editor, cross-editor work and weak (branch-only) links. Expand an item to see its sessions. Branch and pull-request data comes from Claude Code, Copilot CLI, Codex and Hermes session records; everything is derived locally and never uploaded. See [docs/features/WORK-ITEMS.md](../docs/features/WORK-ITEMS.md)
 
 ## [0.21.0] - 2026-11-26
