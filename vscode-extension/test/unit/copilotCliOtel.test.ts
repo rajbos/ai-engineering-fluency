@@ -411,6 +411,68 @@ test('the OTel index is saved to disk and restored, so a restart reads only what
 	});
 });
 
+test('a cold start with no snapshot of its own restores from a seed (another host\'s snapshot) and never writes the seed', async (t) => {
+	await withHomedir(t, async (homeDir) => {
+		const otelDir = path.join(homeDir, '.copilot', 'otel');
+		const seed = path.join(homeDir, 'vscode', 'otel-index.json');
+		const own = path.join(homeDir, 'desktop', 'otel-index.json');
+		// The extension saves its index for the same export.
+		setCopilotCliOtelSnapshotPath(seed);
+		t.after(() => setCopilotCliOtelSnapshotPath(undefined));
+		writeOtelSpans(otelDir, [chatSpan(SESSION_ID)]);
+		await loadCopilotCliOtelIndex();
+		await waitForFile(seed);
+		const saved = JSON.parse(fs.readFileSync(seed, 'utf8'));
+		saved.sessions[0][1].actualTokens = 7000; // marks a restore apart from a rebuild
+		const seedText = JSON.stringify(saved);
+		fs.writeFileSync(seed, seedText);
+		const seedMtime = fs.statSync(seed).mtimeMs;
+
+		// The desktop starts cold, seeded from that snapshot.
+		appendOtelSpans(otelDir, [chatSpan(SESSION_ID, { 'gen_ai.usage.input_tokens': 50, 'gen_ai.usage.output_tokens': 5 })]);
+		clearCopilotCliOtelCache();
+		setCopilotCliOtelSnapshotPath(own, { seedFrom: [seed] });
+		const usage = await getCopilotCliOtelUsage(eventsJsonlPath(homeDir, SESSION_ID));
+		assert.equal(usage!.actualTokens, 7000 + 55, 'restored from the seed plus the appended span');
+		await waitForFile(own);
+		assert.equal(JSON.parse(fs.readFileSync(own, 'utf8')).sessions[0][1].actualTokens, 7055, 'saved to its own path');
+		assert.equal(fs.readFileSync(seed, 'utf8'), seedText, 'the seed is never written');
+		assert.equal(fs.statSync(seed).mtimeMs, seedMtime);
+	});
+});
+
+test('an own snapshot further along than the seed wins; a corrupt seed is ignored', async (t) => {
+	await withHomedir(t, async (homeDir) => {
+		const otelDir = path.join(homeDir, '.copilot', 'otel');
+		const own = path.join(homeDir, 'desktop', 'otel-index.json');
+		const behindSeed = path.join(homeDir, 'vscode', 'otel-index.json');
+		const corruptSeed = path.join(homeDir, 'insiders', 'otel-index.json');
+		writeOtelSpans(otelDir, [chatSpan(SESSION_ID)]);
+		// A seed saved after the first span only.
+		setCopilotCliOtelSnapshotPath(behindSeed);
+		t.after(() => setCopilotCliOtelSnapshotPath(undefined));
+		await loadCopilotCliOtelIndex();
+		await waitForFile(behindSeed);
+		const behind = JSON.parse(fs.readFileSync(behindSeed, 'utf8'));
+		behind.sessions[0][1].actualTokens = 1; // would show if this seed were used
+		fs.writeFileSync(behindSeed, JSON.stringify(behind));
+		fs.mkdirSync(path.dirname(corruptSeed), { recursive: true });
+		fs.writeFileSync(corruptSeed, '{ not json');
+
+		// The desktop's own snapshot, saved after a second span.
+		appendOtelSpans(otelDir, [chatSpan(SESSION_ID, { 'gen_ai.usage.input_tokens': 50, 'gen_ai.usage.output_tokens': 5 })]);
+		clearCopilotCliOtelCache();
+		setCopilotCliOtelSnapshotPath(own);
+		await loadCopilotCliOtelIndex();
+		await waitForFile(own);
+
+		clearCopilotCliOtelCache();
+		setCopilotCliOtelSnapshotPath(own, { seedFrom: [corruptSeed, behindSeed] });
+		const usage = await getCopilotCliOtelUsage(eventsJsonlPath(homeDir, SESSION_ID));
+		assert.equal(usage!.actualTokens, 110 + 55, 'the own snapshot (both spans) is used, not the seed that is behind');
+	});
+});
+
 test('a saved OTel index is discarded when the export file was replaced, not just appended to', async (t) => {
 	await withHomedir(t, async (homeDir) => {
 		const otelDir = path.join(homeDir, '.copilot', 'otel');
