@@ -52,7 +52,7 @@
 .eff-verdict .verdict-icon { font-size: 1.4em; }
 .eff-verdict .verdict-text { line-height: 1.4; }
 .eff-verdict.improving { border-left: 4px solid var(--vscode-charts-green, #4ade80); }
-.eff-verdict.mixed { border-left: 4px solid var(--vscode-charts-yellow, #fbbf24); }
+.eff-verdict.mixed { border-left: 4px solid var(--vscode-charts-yellow); }
 .eff-verdict.declining { border-left: 4px solid var(--vscode-charts-red, #fb7185); }
 .eff-verdict.unknown { border-left: 4px solid var(--vscode-descriptionForeground); }
 
@@ -119,10 +119,10 @@
 	font-size: 0.78em;
 	margin: 0 0 6px 0;
 	padding: 2px 6px;
-	border-left: 2px solid var(--vscode-charts-yellow, #fbbf24);
+	border-left: 2px solid var(--vscode-charts-yellow);
 }
 .trend-scope-note.eff-section-note {
-	border-left: 2px solid var(--vscode-charts-yellow, #fbbf24);
+	border-left: 2px solid var(--vscode-charts-yellow);
 	padding-left: 8px;
 }
 .trend-empty {
@@ -575,7 +575,7 @@
 	bottom: 0;
 	left: 0;
 	border-radius: 3px;
-	background: var(--vscode-charts-yellow, #fbbf24);
+	background: var(--vscode-charts-yellow);
 }
 .cache-cause-advice {
 	margin: 4px 0 0 0;
