@@ -1919,20 +1919,9 @@ export class CacheManager {
 		let merged = 0;
 		for (const [filePath, entry] of Object.entries(entries)) {
 			if (!entry || typeof entry.mtime !== 'number') { continue; }
-			// A tombstoned path has no `existing` in-memory entry to compare against (deleteCachedSessionData()
-			// removed it from sessionFileCache), so `!existing` would otherwise always be true and accept ANY
-			// snapshot entry unconditionally — including one no newer than what was actually deleted, e.g. a
-			// stale snapshot a concurrent window is still rewriting. Guard with the same tombstone-baseline
-			// comparison buildMergedSnapshotEntries() already applies on the write side: only a snapshot entry
-			// strictly newer than the tombstone survives.
-			const existing = this.sessionFileCache.get(filePath);
-			const tombstoneMtime = this.deletedFilePaths.get(filePath);
-			const isNewerThanTombstone = tombstoneMtime === undefined || entry.mtime > tombstoneMtime;
-			// At an equal mtime a full entry must still replace a details-only placeholder,
-			// otherwise the placeholder keeps forcing a re-analysis it no longer needs.
-			const upgradesPlaceholder = existing?.detailsOnly === true && !entry.detailsOnly && entry.mtime === existing.mtime && entry.size === existing.size;
-			if ((!existing || entry.mtime > existing.mtime || upgradesPlaceholder) && isNewerThanTombstone) {
-				this.sessionFileCache.set(filePath, upgradesPlaceholder && existing ? mergePlaceholderDetails(entry, existing) : entry);
+			const accepted = this.resolveSnapshotEntry(filePath, entry);
+			if (accepted) {
+				this.sessionFileCache.set(filePath, accepted);
 				// Must clear any tombstone this window recorded for this path, same as
 				// setCachedSessionData() does — buildMergedSnapshotEntries()'s mtime comparison
 				// already protects a newer disk entry on its own, but clearing here keeps this
@@ -1946,5 +1935,26 @@ export class CacheManager {
 			this.policy.evict(this.sessionFileCache);
 		}
 		return merged;
+	}
+
+	/**
+	 * Decide whether one snapshot entry should replace the in-memory entry for `filePath`.
+	 * Returns the entry to store, or `undefined` to keep the in-memory state unchanged.
+	 */
+	private resolveSnapshotEntry(filePath: string, entry: SessionFileCache): SessionFileCache | undefined {
+		// A tombstoned path has no `existing` in-memory entry to compare against (deleteCachedSessionData()
+		// removed it from sessionFileCache), so `!existing` would otherwise always be true and accept ANY
+		// snapshot entry unconditionally — including one no newer than what was actually deleted, e.g. a
+		// stale snapshot a concurrent window is still rewriting. Guard with the same tombstone-baseline
+		// comparison buildMergedSnapshotEntries() already applies on the write side: only a snapshot entry
+		// strictly newer than the tombstone survives.
+		const existing = this.sessionFileCache.get(filePath);
+		const tombstoneMtime = this.deletedFilePaths.get(filePath);
+		if (tombstoneMtime !== undefined && entry.mtime <= tombstoneMtime) { return undefined; }
+		if (!existing || entry.mtime > existing.mtime) { return entry; }
+		// At an equal mtime a full entry must still replace a details-only placeholder,
+		// otherwise the placeholder keeps forcing a re-analysis it no longer needs.
+		const upgradesPlaceholder = existing.detailsOnly === true && !entry.detailsOnly && entry.mtime === existing.mtime && entry.size === existing.size;
+		return upgradesPlaceholder ? mergePlaceholderDetails(entry, existing) : undefined;
 	}
 }
