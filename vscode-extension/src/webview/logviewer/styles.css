@@ -193,6 +193,38 @@ body {
 	transition: transform 0.2s, box-shadow 0.2s;
 }
 
+/* Session at a glance: label-over-value items that wrap to fill the card. */
+.summary-card--session-info {
+	flex: 1 1 100%;
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+	gap: 8px 16px;
+	text-align: left;
+	padding: 10px 14px;
+}
+
+.session-info-item {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+
+.session-info-label {
+	font-size: 11px;
+	color: var(--text-secondary);
+	font-weight: 600;
+	text-transform: uppercase;
+	letter-spacing: 0.4px;
+}
+
+.session-info-value {
+	font-size: 13px;
+	font-weight: 700;
+	color: var(--link-color);
+	overflow-wrap: anywhere;
+}
+
 .summary-card:hover {
 	transform: translateY(-2px);
 	box-shadow: 0 6px 16px rgb(0, 0, 0, 0.4), 0 2px 4px rgb(0, 0, 0, 0.2);
