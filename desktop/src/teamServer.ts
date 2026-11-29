@@ -49,7 +49,7 @@ export interface TeamServerStatus {
  * Settings → Developer settings → OAuth Apps with "Enable Device Flow" ticked, then paste its
  * client ID here. `AIEF_GITHUB_CLIENT_ID` overrides it for development only.
  */
-const GITHUB_OAUTH_CLIENT_ID = '';
+const GITHUB_OAUTH_CLIENT_ID = 'Ov23liZGuYwV5TObqfPD';
 
 /** A GitHub request that has not answered by then is abandoned, so sign-in cannot hang on it. */
 const GITHUB_REQUEST_TIMEOUT_MS = 30_000;

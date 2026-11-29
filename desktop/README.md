@@ -41,7 +41,11 @@ feed one server while VS Code and VS Code Insiders feed others.
   Flow" ticked. Its client ID is public and ships in the build as
   `GITHUB_OAUTH_CLIENT_ID` (`src/teamServer.ts`); people installing the app
   never set it, they only sign in. `AIEF_GITHUB_CLIENT_ID` overrides it for
-  development. Until it is set, the sign-in button is disabled.
+  development. If it is empty, the sign-in button is disabled.
+- **Org-restricted servers:** the server checks `ALLOWED_GITHUB_ORG` membership
+  with its own `GITHUB_ORG_CHECK_TOKEN` when set. Without it the check falls
+  back to the user's token, which lacks `read:org`, so only public org members
+  get through.
 - Each upload sends the daily rollups to `/api/upload` and the fluency score
   (the one the **Fluency Score** view shows) to `/api/fluency-score`, the same
   two calls the extension makes. They succeed or fail independently and the
