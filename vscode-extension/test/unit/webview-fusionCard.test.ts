@@ -52,7 +52,8 @@ describe('buildRouterSectionHtml', () => {
 		}
 		// The routed period's values land in its column; headline rates included.
 		assert.match(html, /50\.0%/);
-		assert.match(html, /cascade 3 · single 1/);
+		// Pattern mix: one name/turns pair per line, in the aggregate's order.
+		assert.match(html, /<dl class="router-pattern-mix"><dt[^>]*>cascade<\/dt><dd[^>]*>3<\/dd><dt[^>]*>single<\/dt><dd[^>]*>1<\/dd><\/dl>/);
 		assert.match(html, /10\.00/);
 		// Periods without routed turns show a muted dash in every metric row.
 		assert.match(html, /data-table-muted">–</);
@@ -68,5 +69,12 @@ describe('buildRouterSectionHtml', () => {
 		const evil = { ...aggregate, patternCounts: [{ pattern: '<img onerror=x>', turns: 1, aiu: 1 }] };
 		const html = buildRouterSectionHtml({ today: evil });
 		assert.doesNotMatch(html, /<img/);
+		assert.match(html, /&lt;img onerror=x&gt;/);
+	});
+
+	test('shows a muted dash for a routed period without pattern counts', () => {
+		const html = buildRouterSectionHtml({ today: { ...aggregate, patternCounts: [] } });
+		assert.doesNotMatch(html, /router-pattern-mix/);
+		assert.match(html, /<th[^>]*>Pattern mix<\/th>(?:(?!<\/tr>).)*data-table-muted">–</s);
 	});
 });

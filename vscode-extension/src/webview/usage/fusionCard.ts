@@ -54,6 +54,18 @@ const pct = (value: number | null): string => value === null ? '—' : `${format
 /** Cell shown for a period with no routed turns (whole column), matching the other period tables. */
 const missingCell: DataTableCell = { html: '<span class="data-table-muted">–</span>' };
 
+/**
+ * One pattern per line as a two-column grid (name, turns), so names and counts line up
+ * within the cell and the counts sit on the same right edge as the numbers above.
+ */
+function patternMixCell(agg: HydraFusionAggregate): DataTableCell {
+	if (agg.patternCounts.length === 0) { return missingCell; }
+	const items = agg.patternCounts.map(p =>
+		`<dt class="router-pattern-name">${escapeHtml(p.pattern)}</dt>`
+		+ `<dd class="router-pattern-turns">${escapeHtml(formatNumber(p.turns))}</dd>`).join('');
+	return { html: `<dl class="router-pattern-mix">${items}</dl>` };
+}
+
 interface RouterMetric {
 	id: string;
 	labelKey: WebviewKey;
@@ -74,8 +86,7 @@ const ROUTER_METRICS: readonly RouterMetric[] = [
 	{
 		id: 'patternMix',
 		labelKey: 'usage.router.patternMix',
-		// Plain string (not html) so the table escapes the pattern names itself.
-		render: a => a.patternCounts.map(p => `${p.pattern} ${formatNumber(p.turns)}`).join(' · ') || missingCell,
+		render: a => patternMixCell(a),
 		sortValue: a => a.patternCounts.reduce((sum, p) => sum + p.turns, 0),
 	},
 ];
