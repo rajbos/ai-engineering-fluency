@@ -1031,6 +1031,9 @@ function buildAppMenu(): Menu {
         {
             label: 'File',
             submenu: [
+                // Same window as the tray's Team Server… item; it reuses an open one.
+                { label: 'Team Server…', click: () => showTeamServerWindow() },
+                { type: 'separator' },
                 // The window 'close' handler hides to tray, so an explicit Quit
                 // must flag a real quit first (same as the tray's Quit item).
                 { label: 'Quit', accelerator: 'CmdOrCtrl+Q', click: () => { isQuitting = true; app.quit(); } },

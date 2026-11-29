@@ -21,7 +21,8 @@ launch and every six hours, downloads it in the background, and offers
 
 ## Uploading to a team server
 
-**Team Server…** in the tray menu opens a settings window that uploads this
+**Team Server…** in the app window's **File** menu, or in the tray menu, opens
+a settings window that uploads this
 machine's daily usage rollups to a self-hosted
 [sharing server](../sharing-server/README.md), the same data the VS Code
 extension's `backend.sharingServer.*` settings send. That lets the desktop app
