@@ -23,6 +23,7 @@ import { getToolFamilies, DEFAULT_TOOL_FAMILIES } from './toolFamilies';
 import { getEditorIconByName } from '../../src/editorIcons';
 import { createWindsurfHost, createSessionDiscoveryHost } from './srcHostAdapters';
 import * as loadingHtml from '../../src/loadingHtml';
+import { getSkippedSessionFiles } from '../../src/utils/safeFileRead';
 import { timedStep, timedStepSync } from './stepTimer';
 
 // --- Core types ---
@@ -6550,6 +6551,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 					lastMonth: detailedStats.lastMonth, last30Days: detailedStats.last30Days,
 					lastUpdated: detailedStats.lastUpdated.toISOString(),
 					backendConfigured: this.isBackendConfigured(), compactNumbers: this.getCompactNumbersSetting(),
+					skippedSessionFileCount: getSkippedSessionFiles().length,
 				},
 			});
 		} else {
@@ -6640,6 +6642,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 					lastMonth: detailedStats.lastMonth, last30Days: detailedStats.last30Days,
 					lastUpdated: detailedStats.lastUpdated.toISOString(),
 					backendConfigured: this.isBackendConfigured(), compactNumbers: this.getCompactNumbersSetting(),
+					skippedSessionFileCount: getSkippedSessionFiles().length,
 				},
 			});
 		} else {
@@ -13300,6 +13303,7 @@ ${this.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
       sortSettings,
       compactNumbers: this.getCompactNumbersSetting(),
       copilotPlan: this._copilotPlanResolved,
+      skippedSessionFileCount: getSkippedSessionFiles().length,
       ...this.getWebviewLocaleFields(),
     };
     const initialData = JSON.stringify(dataWithBackend).replace(

@@ -1,0 +1,44 @@
+import test from 'node:test';
+import * as assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import {
+	clearSkippedSessionFiles,
+	getSkippedSessionFiles,
+	readTextFileWithSizeGuard,
+	readTextFileWithSizeGuardSync,
+} from '../utils/safeFileRead';
+import { buildDiagnosticsViewData, buildDiagnosticDataLoadedMessage } from '../diagnosticsViewBuilder';
+
+// Outside the OS temp dir, which the guards refuse to read from.
+const workDir = fs.mkdtempSync(path.join(process.cwd(), 'skipped-files-test-'));
+const bigFile = path.join(workDir, 'big.jsonl');
+const smallFile = path.join(workDir, 'small.jsonl');
+fs.writeFileSync(bigFile, 'x'.repeat(2048));
+fs.writeFileSync(smallFile, '{}');
+
+test.after(() => { fs.rmSync(workDir, { recursive: true, force: true }); clearSkippedSessionFiles(); });
+test.beforeEach(() => clearSkippedSessionFiles());
+
+test('oversized files are recorded (async and sync) with an injected cap, small ones are not', async () => {
+	const origDebug = console.debug;
+	console.debug = () => { /* expected skip message */ };
+	try {
+		assert.equal(await readTextFileWithSizeGuard(bigFile, 'test', 1024), undefined);
+		assert.equal(readTextFileWithSizeGuardSync(bigFile, 'test', 1024), undefined);
+		assert.equal(await readTextFileWithSizeGuard(smallFile, 'test', 1024), '{}');
+	} finally {
+		console.debug = origDebug;
+	}
+	assert.deepEqual(getSkippedSessionFiles(), [{ file: bigFile, size: 2048, limit: 1024, reason: 'oversized' }]);
+});
+
+test('the diagnostics payload and the loaded message carry the skipped files', () => {
+	clearSkippedSessionFiles();
+	const none = buildDiagnosticsViewData({} as never);
+	assert.deepEqual(none.skippedSessionFiles, []);
+	const skipped = [{ file: bigFile, size: 2048, limit: 1024, reason: 'oversized' as const }];
+	assert.deepEqual(buildDiagnosticsViewData({ skippedSessionFiles: skipped } as never).skippedSessionFiles, skipped);
+	assert.deepEqual(buildDiagnosticDataLoadedMessage({ skippedSessionFiles: skipped } as never).skippedSessionFiles, skipped);
+});

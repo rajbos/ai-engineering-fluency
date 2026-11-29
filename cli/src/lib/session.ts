@@ -24,7 +24,7 @@ import { effectiveTokens, runWithConcurrency, type SessionData } from '../analys
 import { calculateEstimatedCost } from '../../../src/tokenEstimation';
 import { CliCachePolicy } from '../../../src/cachePolicy';
 import { COPILOT_CLI_OTEL_INDEX_TTL_MS } from '../../../src/copilotCliOtel';
-import { isPathInsideSystemTempDir, MAX_SESSION_FILE_BYTES } from '../../../src/utils/safeFileRead';
+import { isPathInsideSystemTempDir, MAX_SESSION_FILE_BYTES, recordSkippedSessionFile } from '../../../src/utils/safeFileRead';
 
 /** Token counts for one model within one session. */
 export interface SessionModelTokens {
@@ -172,7 +172,11 @@ async function parse(filePath: string): Promise<SessionUsage | null> {
 function isRefusedPath(filePath: string, size: number): boolean {
 	const backingPath = getSessionBackingPath(filePath);
 	if (isPathInsideSystemTempDir(backingPath)) { return true; }
-	return backingPath === filePath && size > MAX_SESSION_FILE_BYTES;
+	if (backingPath === filePath && size > MAX_SESSION_FILE_BYTES) {
+		recordSkippedSessionFile(filePath, size);
+		return true;
+	}
+	return false;
 }
 
 /**
