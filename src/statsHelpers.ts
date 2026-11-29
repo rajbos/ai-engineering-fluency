@@ -373,31 +373,35 @@ function updateLocUsage(usage: { linesAdded?: number; linesRemoved?: number }, l
 }
 
 /**
- * The session-level lines-of-code fields a host stores from a usage analysis: present when the
- * session changed any lines — added or removed. A deletion-only session (e.g. an `edit` with an
- * empty `new_str`) counts too, or Chart / Efficiency undercount changed lines and per-language
- * activity. Shared by the extension's session analyzer and the CLI.
+ * The session-level lines-of-code fields a host stores from a usage analysis.
+ *
+ * "Not measured" and "measured, zero" are different things and must never merge: a session whose
+ * adapter cannot detect edits leaves `editScope.linesAdded`/`linesRemoved` undefined and returns
+ * `{}` here (the stored fields stay absent); a session whose adapter can detect edits stores real
+ * numbers, 0 included. A deletion-only session (e.g. an `edit` with an empty `new_str`) is a
+ * measurement too. Shared by the extension's session analyzer and the CLI.
  */
 export function sessionLocFromUsageAnalysis(usageAnalysis: Pick<SessionUsageAnalysis, 'editScope'> | undefined): Pick<SessionFileCache, 'linesAdded' | 'linesRemoved' | 'languageUsage'> {
 	const editScope = usageAnalysis?.editScope;
-	const linesAdded = Math.max(0, editScope?.linesAdded ?? 0);
-	const linesRemoved = Math.max(0, editScope?.linesRemoved ?? 0);
-	if (!editScope || (linesAdded === 0 && linesRemoved === 0)) { return {}; }
+	if (!editScope || (editScope.linesAdded === undefined && editScope.linesRemoved === undefined)) { return {}; }
+	const linesAdded = Math.max(0, editScope.linesAdded ?? 0);
+	const linesRemoved = Math.max(0, editScope.linesRemoved ?? 0);
 	return {
 		linesAdded,
 		linesRemoved,
-		...(editScope.languageUsage ? { languageUsage: editScope.languageUsage } : {}),
+		...(editScope.languageUsage && (linesAdded > 0 || linesRemoved > 0) ? { languageUsage: editScope.languageUsage } : {}),
 	};
 }
 
 /**
- * Attributes session-level LOC data to the given daily stats entry.
+ * Attributes session-level LOC data to the given daily stats entry (unmeasured sessions are skipped, so the totals cover measured sessions only).
  * Updates totals, editorUsage LOC fields, repositoryUsage LOC fields, and languageUsage.
  */
 function attributeLocToDay(dailyEntry: DailyTokenStats, sessionData: Pick<SessionFileCache, 'linesAdded' | 'linesRemoved' | 'languageUsage'>, editorType: string, repository: string): void {
+	// A measured 0 is recorded (it marks the editor as measured); only an unmeasured session is skipped.
+	if (sessionData.linesAdded === undefined && sessionData.linesRemoved === undefined) { return; }
 	const linesAdded = sessionData.linesAdded ?? 0;
 	const linesRemoved = sessionData.linesRemoved ?? 0;
-	if (linesAdded === 0 && linesRemoved === 0) { return; }
 	updateLocUsage(dailyEntry, linesAdded, linesRemoved);
 	if (!Object.hasOwn(dailyEntry.editorUsage, editorType) || !dailyEntry.editorUsage[editorType]) { dailyEntry.editorUsage[editorType] = { tokens: 0, sessions: 0 }; }
 	updateLocUsage(dailyEntry.editorUsage[editorType], linesAdded, linesRemoved);

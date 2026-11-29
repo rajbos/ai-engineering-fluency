@@ -1780,3 +1780,225 @@ test('fluency refresh: STATS_REFRESH_INTERVAL_MS is 5 minutes and drives the sil
     assert.ok(doc.includes('every 5 minutes') && doc.includes('does **not** re-render an already-open Fluency Score panel'));
     assert.ok(doc.includes('last 30 days'), 'doc still states the 30-day window');
 });
+
+// --- Surface-aware scoring: agent-first surfaces have no #/@ references or slash commands -------
+
+/** A period spent entirely on an agent-first surface, using every agent-first context lever. */
+function agentFirstPeriod(): UsageAnalysisPeriod {
+    const p = emptyPeriod();
+    p.sessions = 40;
+    p.modeUsage.cliApp = 400;
+    p.interactionsByEditor = { 'Copilot CLI': 400 };
+    p.repositoriesWithCustomization = ['repo-a'];
+    p.skillCalls = { total: 6, byName: { 'create-issue': 4, 'code-review': 2 } };
+    p.mcpTools = { total: 10, byServer: { github: 10 }, byTool: {} };
+    p.delegationSessions = 5;
+    p.contextReferences.file = 2;
+    return p;
+}
+
+test('CE (personal): an agent-first user with no # references reaches Stage 4 on context levers', async () => {
+    const p = agentFirstPeriod();
+    p.contextReferences.file = 0; // four levers left: instructions, skills, MCP, delegation
+    const ce = await personalCategory(p, 'Context Engineering');
+    assert.equal(ce.stage, 4);
+    assert.ok(ce.evidence.some(e => e === '100% of interactions on agent-first surfaces (Copilot CLI)'), JSON.stringify(ce.evidence));
+    assert.ok(ce.evidence.some(e => e === 'Context supplied through instructions files, skills or prompt files, MCP servers, sub-agent delegation'), JSON.stringify(ce.evidence));
+    assert.deepEqual(ce.tips, []);
+});
+
+test('CE (personal): agent-first lever and volume thresholds', async () => {
+    const stageFor = async (mutate: (p: UsageAnalysisPeriod) => void) => {
+        const p = agentFirstPeriod();
+        p.contextReferences.file = 0;
+        mutate(p);
+        return (await personalCategory(p, 'Context Engineering')).stage;
+    };
+    assert.equal(await stageFor(() => { /* 4 levers, 400 interactions */ }), 4);
+    assert.equal(await stageFor(p => { p.delegationSessions = 1; }), 3, '3 levers: one delegating session is below the bar');
+    assert.equal(await stageFor(p => { p.delegationSessions = 0; p.multiAgentParentSessions = 1; }), 4, 'multi-agent parents count as delegation');
+    assert.equal(await stageFor(p => { p.delegationSessions = 0; p.mcpTools.byServer = {}; }), 2, '2 levers');
+    assert.equal(await stageFor(p => { p.delegationSessions = 0; p.mcpTools.byServer = {}; p.skillCalls = undefined; p.repositoriesWithCustomization = []; }), 1, 'no levers');
+    assert.equal(await stageFor(p => { p.modeUsage.cliApp = 29; p.interactionsByEditor = { 'Copilot CLI': 29 }; }), 3, '4 levers but under 30 interactions');
+    assert.equal(await stageFor(p => { p.modeUsage.cliApp = 9; p.interactionsByEditor = { 'Copilot CLI': 9 }; }), 2, 'under 10 interactions');
+});
+
+test('CE (personal): MCP servers do not count as a lever when MCP is disabled', async () => {
+    const p = agentFirstPeriod();
+    p.contextReferences.file = 0;
+    p.delegationSessions = 0; // instructions + skills + MCP = 3 levers
+    const stats = emptyStats();
+    stats.last30Days = p;
+    const stage = async (mcp?: boolean) => (await calculateMaturityScores(undefined, async () => stats, false, mcp)).categories.find(c => c.category === 'Context Engineering')!.stage;
+    assert.equal(await stage(), 3);
+    assert.equal(await stage(false), 2);
+});
+
+test('CE (personal): the customization matrix also supplies the instructions lever', async () => {
+    const p = agentFirstPeriod();
+    p.contextReferences.file = 0;
+    p.repositoriesWithCustomization = [];
+    p.delegationSessions = 0; // skills + MCP = 2 levers without the matrix
+    assert.equal((await personalCategory(p, 'Context Engineering')).stage, 2);
+    const matrix = { totalWorkspaces: 3, workspacesWithIssues: 1, workspaces: [] } as unknown as WorkspaceCustomizationMatrix;
+    assert.equal((await personalCategory(p, 'Context Engineering', matrix)).stage, 3);
+});
+
+test('CE (personal): agent-first signals count in proportion to the time spent there, and never lower the score', async () => {
+    const stageFor = async (byEditor: Record<string, number>, mutate?: (p: UsageAnalysisPeriod) => void) => {
+        const p = agentFirstPeriod();
+        p.contextReferences.file = 0;
+        p.interactionsByEditor = byEditor;
+        mutate?.(p);
+        return (await personalCategory(p, 'Context Engineering')).stage;
+    };
+    // Explicit stage is 1 (no references); agent-first stage is 4.
+    assert.equal(await stageFor({ 'Copilot CLI': 400 }), 4);
+    assert.equal(await stageFor({ 'Copilot CLI': 200, 'VS Code': 200 }), 3);
+    assert.equal(await stageFor({ 'Copilot CLI': 120, 'VS Code': 280 }), 2);
+    assert.equal(await stageFor({ 'Copilot CLI': 40, 'VS Code': 360 }), 1);
+    // A VS Code user keeps the explicit-reference stage however weak the agent-first side is.
+    const explicitStage4 = (p: UsageAnalysisPeriod) => {
+        Object.assign(p.contextReferences, { file: 10, selection: 10, symbol: 5, codebase: 5, workspace: 5 });
+        p.repositoriesWithCustomization = []; p.skillCalls = undefined; p.mcpTools.byServer = {}; p.delegationSessions = 0;
+    };
+    assert.equal(await stageFor({ 'Copilot CLI': 390, 'VS Code': 10 }, explicitStage4), 4);
+});
+
+test('CE (personal): editors without the # catalogue are agent-first even when their interactions are agent-mode', async () => {
+    const p = agentFirstPeriod();
+    p.contextReferences.file = 0;
+    p.modeUsage.cliApp = 0;
+    p.modeUsage.agent = 400;
+    // By mode alone this looks like VS Code agent mode, which would leave the stage at 1.
+    p.interactionsByEditor = undefined;
+    assert.equal((await personalCategory(p, 'Context Engineering')).stage, 1);
+    p.interactionsByEditor = { Cursor: 400 };
+    assert.equal((await personalCategory(p, 'Context Engineering')).stage, 4);
+});
+
+test('CE (personal): tips follow the surface: no # reference advice for an agent-first user, unchanged for VS Code', async () => {
+    const agentFirst = agentFirstPeriod();
+    agentFirst.contextReferences.file = 0;
+    agentFirst.delegationSessions = 0;
+    agentFirst.mcpTools.byServer = {};
+    const tips = (await personalCategory(agentFirst, 'Context Engineering')).tips;
+    assert.deepEqual(tips, ['Agent-first surfaces take their context from what the agent can reach, not from # references — add MCP servers, sub-agent delegation, attached files or images']);
+
+    const vsCode = emptyPeriod();
+    vsCode.modeUsage.agent = 50;
+    vsCode.interactionsByEditor = { 'VS Code': 50 };
+    const vsTips = (await personalCategory(vsCode, 'Context Engineering')).tips;
+    assert.ok(vsTips.some(t => t.includes('#file or #selection')), JSON.stringify(vsTips));
+    assert.ok(!vsTips.some(t => t.includes('Agent-first')), JSON.stringify(vsTips));
+});
+
+test('PE (personal): skills, plan mode, custom agents and effort switching count like slash commands', async () => {
+    const base = () => { const p = emptyPeriod(); p.modeUsage.ask = 30; p.interactionsByEditor = { 'Claude Desktop': 30 }; return p; };
+    const stage = async (mutate: (p: UsageAnalysisPeriod) => void) => { const p = base(); mutate(p); return (await personalCategory(p, 'Prompt Engineering')).stage; };
+    assert.equal(await stage(() => { /* ask only, nothing structured */ }), 2);
+    assert.equal(await stage(p => { p.skillCalls = { total: 2, byName: { a: 1, b: 1 } }; }), 3, '2 skills');
+    assert.equal(await stage(p => { p.skillCalls = { total: 1, byName: { a: 1 } }; }), 2, '1 skill is below the bar');
+    assert.equal(await stage(p => { p.autonomyUsage = { autonomous: 0, supervised: 0, plan: 1, other: 0 }; p.modeUsage.customAgent = 1; }), 3, 'plan mode + custom agent');
+    assert.equal(await stage(p => { p.modeUsage.plan = 1; p.thinkingEffortUsage = { byEffort: {}, sessionCount: 1, switchCount: 2 }; }), 3, 'plan mode + effort switching');
+    // A Claude Code slash command recorded both as a tool marker and as a skill counts once.
+    assert.equal(await stage(p => { p.toolCalls.byTool = { __slash__review: 1 }; p.skillCalls = { total: 1, byName: { review: 1 } }; }), 2);
+
+    const p = base();
+    p.skillCalls = { total: 3, byName: { a: 1, b: 1, c: 1 } };
+    p.modeUsage.plan = 1;
+    const pe = await personalCategory(p, 'Prompt Engineering');
+    assert.ok(pe.evidence.includes('Structured prompting: 3 skills, plan mode'), JSON.stringify(pe.evidence));
+});
+
+test('PE (personal): structured signals replace model switching for Stage 4 on agent-first surfaces', async () => {
+    const p = emptyPeriod();
+    p.modeUsage.cliApp = 100;
+    p.interactionsByEditor = { 'Copilot CLI': 100 };
+    assert.equal((await personalCategory(p, 'Prompt Engineering')).stage, 3);
+    p.skillCalls = { total: 3, byName: { a: 1, b: 1, c: 1 } };
+    assert.equal((await personalCategory(p, 'Prompt Engineering')).stage, 4);
+});
+
+test('PE (personal): an agent-first user is not told to use slash commands', async () => {
+    const p = emptyPeriod();
+    p.modeUsage.cliApp = 10;
+    p.interactionsByEditor = { 'Copilot CLI': 10 };
+    const tips = (await personalCategory(p, 'Prompt Engineering')).tips;
+    assert.ok(!tips.some(t => t.toLowerCase().includes('slash')), JSON.stringify(tips));
+    assert.equal(tips.filter(t => t.includes('skills')).length, 1, JSON.stringify(tips));
+
+    const vs = emptyPeriod();
+    vs.modeUsage.ask = 10;
+    vs.interactionsByEditor = { 'VS Code': 10 };
+    assert.ok((await personalCategory(vs, 'Prompt Engineering')).tips.some(t => t.includes('slash commands')));
+});
+
+test('WI (personal): agent-first context habits and working modes reach Stage 4 without # references', async () => {
+    const p = agentFirstPeriod();
+    p.contextReferences.file = 0;
+    p.autonomyUsage = { autonomous: 300, supervised: 100, plan: 0, other: 0 };
+    const wi = await personalCategory(p, 'Workflow Integration');
+    assert.equal(wi.stage, 4);
+    assert.ok(wi.evidence.includes('Uses 2 modes (cli/autopilot)'), JSON.stringify(wi.evidence));
+    assert.ok(wi.evidence.includes('Context engineered through agent-first levers (instructions, skills, MCP, sub-agents, attachments)'), JSON.stringify(wi.evidence));
+    assert.deepEqual(wi.tips, []);
+
+    // One working mode only: the context habit still earns Stage 3, and the tip is about modes, not ask mode.
+    p.autonomyUsage = undefined;
+    const single = await personalCategory(p, 'Workflow Integration');
+    assert.equal(single.stage, 3);
+    assert.ok(single.tips.some(t => t.startsWith('Vary how you work with the agent')), JSON.stringify(single.tips));
+    assert.ok(!single.tips.some(t => t.includes('#file') || t.includes('ask mode')), JSON.stringify(single.tips));
+
+    // Without the levers there is no context habit: sessions alone stay at Stage 2.
+    const bare = emptyPeriod();
+    bare.sessions = 40; bare.modeUsage.cliApp = 400; bare.interactionsByEditor = { 'Copilot CLI': 400 };
+    assert.equal((await personalCategory(bare, 'Workflow Integration')).stage, 2);
+});
+
+test('WI (personal): agent-first context does not count for a user who spends their time in VS Code', async () => {
+    const p = agentFirstPeriod();
+    p.contextReferences.file = 0;
+    p.interactionsByEditor = { 'Copilot CLI': 100, 'VS Code': 300 };
+    const wi = await personalCategory(p, 'Workflow Integration');
+    assert.equal(wi.stage, 2);
+    assert.ok(wi.tips.some(t => t.includes('#file')), JSON.stringify(wi.tips));
+});
+
+test('Team path: agent-first members are scored on the levers the rollups carry', () => {
+    const teamCategory = (fd: ReturnType<typeof emptyFd>, category: CategoryName, mcp?: boolean) =>
+        calculateFluencyScoreForTeamMember(fd, 0, mcp).categories.find(c => c.category === category)!;
+    const fd = emptyFd();
+    fd.cliModeCount = 200;
+    fd.sessionCount = 20;
+    assert.equal(teamCategory(fd, 'Context Engineering').stage, 1);
+    assert.deepEqual(teamCategory(fd, 'Context Engineering').tips, ['Agent-first surfaces take their context from what the agent can reach, not from # references — add instructions files, skills or prompt files, MCP servers, sub-agent delegation, attached files or images']);
+
+    fd.repositoriesWithCustomization = new Set(['a']);
+    fd.mcpByServer = { github: 5 };
+    assert.equal(teamCategory(fd, 'Context Engineering').stage, 2);
+    fd.ctxFile = 1;
+    assert.equal(teamCategory(fd, 'Context Engineering').stage, 3);
+    assert.equal(teamCategory(fd, 'Context Engineering', false).stage, 2, 'MCP disabled drops that lever');
+    fd.ctxByKind = { prompt: 1 };
+    assert.equal(teamCategory(fd, 'Context Engineering').stage, 4);
+
+    // Workflow Integration: the CLI is a mode, and the agent-first context habit replaces 20 # references.
+    assert.equal(teamCategory(fd, 'Workflow Integration').stage, 3);
+    fd.planModeCount = 1;
+    assert.equal(teamCategory(fd, 'Workflow Integration').stage, 4);
+    assert.ok(!teamCategory(fd, 'Workflow Integration').tips.some(t => t.includes('#file')));
+
+    // Prompt Engineering: plan mode and a custom agent stand in for slash commands.
+    const pe = emptyFd();
+    pe.askModeCount = 10; pe.cliModeCount = 20;
+    pe.planModeCount = 1; pe.customAgentModeCount = 1;
+    assert.equal(teamCategory(pe, 'Prompt Engineering').stage, 3);
+
+    // A member working in the IDE is scored exactly as before.
+    const ide = emptyFd();
+    ide.agentModeCount = 200; ide.sessionCount = 20;
+    ide.repositoriesWithCustomization = new Set(['a']); ide.mcpByServer = { github: 5 };
+    assert.equal(teamCategory(ide, 'Context Engineering').stage, 1);
+});

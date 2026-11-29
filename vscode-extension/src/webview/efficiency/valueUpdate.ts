@@ -38,9 +38,9 @@ function isNullableNumber(value: unknown): boolean {
 export function isValueSignalsPayload(value: unknown): value is ValueSignals {
 	if (!value || typeof value !== 'object') { return false; }
 	const v = value as Record<string, unknown>;
-	const nullableNumbers = ['userPrs', 'mergedPrs', 'aiPrs', 'prsPerWeek', 'costPerMergedPr', 'applyRate', 'locPerDollar'];
+	const nullableNumbers = ['userPrs', 'mergedPrs', 'aiPrs', 'prsPerWeek', 'costPerMergedPr', 'applyRate', 'locPerDollar', 'linesChanged'];
 	if (!nullableNumbers.every((key) => isNullableNumber(v[key]))) { return false; }
-	const numbers = ['appliedBlocks', 'totalBlocks', 'linesChanged', 'periodCost'];
+	const numbers = ['appliedBlocks', 'totalBlocks', 'locCost', 'periodCost'];
 	if (!numbers.every((key) => typeof v[key] === 'number' && Number.isFinite(v[key] as number))) { return false; }
 	// `prsSince` has to be a *parseable* date, not merely a string: the Value tab renders it
 	// through `new Date(...)`, so an unparseable one would show up as "Invalid Date".

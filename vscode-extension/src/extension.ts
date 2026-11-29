@@ -1193,7 +1193,10 @@ class CopilotTokenTracker implements vscode.Disposable {
 	// to `hydrafusion` (Copilot Fusion) instead of `auto`: existing entries keep `auto` until re-parsed.
 	// v88: OpenCode/Kilo token accounting uses per-call tokens.total with cache reads inside inputTokens
 	// (#2774), and Claude mode counts only count human turns (#2775): cached entries keep the old figures.
-	private static readonly CACHE_VERSION = 88;
+	// v89: "lines changed" distinguishes not measured (absent) from measured zero (stored as 0), and the
+	// Claude / Mistral / OpenCode / Kilo adapters now measure it: existing entries would keep the old
+	// zeros-for-everything lines until re-parsed.
+	private static readonly CACHE_VERSION = 89;
 	/** Initial stats should not wait indefinitely for one inaccessible or stalled session. */
 	private static readonly SESSION_PRELOAD_TIMEOUT_MS = 15_000;
 	/**
@@ -7212,7 +7215,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			// session and cannot be split per day, so they land on the last active day —
 			// the same convention the LOC attribution below already uses.
 			this.addModelEfficiencyToDailyEntry(dailyStatsMap.get(lastDayKey)!, sessionData, editorType);
-			if ((sessionData.linesAdded ?? 0) + (sessionData.linesRemoved ?? 0) > 0) {
+			if (sessionData.linesAdded !== undefined || sessionData.linesRemoved !== undefined) {
 				this.addLocToDailyEntry(dailyStatsMap.get(lastDayKey)!, sessionData.linesAdded ?? 0, sessionData.linesRemoved ?? 0, editorType, repository, sessionData.languageUsage);
 			}
 		}
@@ -7227,7 +7230,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		const dailyEntry = this.getOrCreateDailyEntry(dailyStatsMap, dateKey);
 		this.addUsageToDailyEntry(dailyEntry, tokens, sessionData.interactions, editorType, repository, sessionData.modelUsage, sessionData.taskCategoryShares, sessionData.taskCategory, sessionData.usageAnalysis?.modelEfficiency, sessionData.copilotExactCostDollars, counting);
 		this.addModelEfficiencyToDailyEntry(dailyEntry, sessionData, editorType);
-		if ((sessionData.linesAdded ?? 0) + (sessionData.linesRemoved ?? 0) > 0) {
+		if (sessionData.linesAdded !== undefined || sessionData.linesRemoved !== undefined) {
 			this.addLocToDailyEntry(dailyEntry, sessionData.linesAdded ?? 0, sessionData.linesRemoved ?? 0, editorType, repository, sessionData.languageUsage);
 		}
 	}
@@ -8729,7 +8732,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		if (!inLast30Days && !inLastMonth) { return; }
 		if (inLast30Days) {
 			periods.last30DaysStats.sessions += counts;
-			this.mergeUsageAnalysis(periods.last30DaysStats, analysis);
+			this.mergeUsageAnalysis(periods.last30DaysStats, analysis, sessionFile);
 			this._mergeContextWindowStats(periods.last30DaysStats, sessionData);
 			_mergeModelEfficiencyTokens(periods.last30DaysStats, sessionData.modelUsage, this.modelPricing, analysis.modelEfficiency);
 			this._incrementDelegationSessions(periods.last30DaysStats, sessionData);
@@ -8742,21 +8745,21 @@ class CopilotTokenTracker implements vscode.Disposable {
 		}
 		if (lastActivityUtcKey >= periods.monthUtcStartKey) {
 			periods.monthStats.sessions += counts;
-			this.mergeUsageAnalysis(periods.monthStats, analysis);
+			this.mergeUsageAnalysis(periods.monthStats, analysis, sessionFile);
 			this._mergeContextWindowStats(periods.monthStats, sessionData);
 			_mergeModelEfficiencyTokens(periods.monthStats, sessionData.modelUsage, this.modelPricing, analysis.modelEfficiency);
 			this._incrementDelegationSessions(periods.monthStats, sessionData);
 		}
 		if (inLastMonth) {
 			periods.lastMonthStats.sessions += counts;
-			this.mergeUsageAnalysis(periods.lastMonthStats, analysis);
+			this.mergeUsageAnalysis(periods.lastMonthStats, analysis, sessionFile);
 			this._mergeContextWindowStats(periods.lastMonthStats, sessionData);
 			_mergeModelEfficiencyTokens(periods.lastMonthStats, sessionData.modelUsage, this.modelPricing, analysis.modelEfficiency);
 			this._incrementDelegationSessions(periods.lastMonthStats, sessionData);
 		}
 		if (lastActivityUtcKey === periods.todayUtcKey) {
 			periods.todayStats.sessions += counts;
-			this.mergeUsageAnalysis(periods.todayStats, analysis);
+			this.mergeUsageAnalysis(periods.todayStats, analysis, sessionFile);
 			this._mergeContextWindowStats(periods.todayStats, sessionData);
 			_mergeModelEfficiencyTokens(periods.todayStats, sessionData.modelUsage, this.modelPricing, analysis.modelEfficiency);
 			this._incrementDelegationSessions(periods.todayStats, sessionData);
@@ -8907,8 +8910,8 @@ class CopilotTokenTracker implements vscode.Disposable {
 	/**
 	 * Merge usage analysis data into period stats
 	 */
-	private mergeUsageAnalysis(period: UsageAnalysisPeriod, analysis: SessionUsageAnalysis): void {
-		return _mergeUsageAnalysis(period, analysis);
+	private mergeUsageAnalysis(period: UsageAnalysisPeriod, analysis: SessionUsageAnalysis, sessionFile?: string): void {
+		return _mergeUsageAnalysis(period, analysis, sessionFile ? this.detectEditorSource(sessionFile) : undefined);
 	}
 
 
@@ -12388,6 +12391,7 @@ private async resetDismissedFluencyTips(): Promise<void> {
 			periodCost: v.periodCost,
 			applyUsage: { totalApplies: v.appliedBlocks, totalCodeBlocks: v.totalBlocks, applyRate: v.applyRate ?? 0 },
 			linesChanged: v.linesChanged,
+			locCost: v.locCost,
 			now: new Date(rendered.lastUpdated),
 		});
 	}

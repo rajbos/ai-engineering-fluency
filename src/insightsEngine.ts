@@ -38,6 +38,7 @@ import { resolveGuidMcpToolName, resolveMcpFamilyToolName, lookupKnownToolName }
 import { getLongContextInfo, type LongContextInfo } from './tokenEstimation';
 import { CONTEXT_NEAR_LIMIT_RATIO } from './types';
 import { resolveAutomationPlatforms } from './repeatedTasks';
+import { computeSurfaceMix, isAgentFirstMix } from './surfaceProfile';
 import { daysSince, failedRunCost, STALE_AFTER_DAYS, trackFailingTasks } from './scheduledTasks';
 import type { ModelPricing, ScheduledTaskSummary } from './types';
 // The translator type lives in types.ts (re-exported by the extension's l10nCore) so this
@@ -112,6 +113,14 @@ function totalContextRefs(p: UsageAnalysisPeriod): number {
 	return (r.file ?? 0) + (r.codebase ?? 0) + (r.workspace ?? 0) + (r.selection ?? 0)
 		+ (r.symbol ?? 0) + (r.terminal ?? 0) + (r.clipboard ?? 0) + (r.changes ?? 0)
 		+ (r.pullRequest ?? 0);
+}
+
+/**
+ * True when most of the period's interactions are on agent-first surfaces (Copilot app, CLIs,
+ * Claude Code, Cursor, …), which have no `#`/`@` references to recommend. See `surfaceProfile.ts`.
+ */
+function worksAgentFirst(p: UsageAnalysisPeriod): boolean {
+	return isAgentFirstMix(computeSurfaceMix(p.modeUsage, p.interactionsByEditor));
 }
 
 // ── Session-hygiene helpers ────────────────────────────────────────────────
@@ -515,7 +524,7 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 			return ctx.translate(plural('insight.noContextRefs.body', total), sessions, total);
 		},
 		appliesTo: (ctx) => {
-			if (ctx.last30Days.sessions < 10) { return false; }
+			if (ctx.last30Days.sessions < 10 || worksAgentFirst(ctx.last30Days)) { return false; }
 			const refs = ctx.last30Days.contextReferences;
 			const total = (refs.file ?? 0) + (refs.codebase ?? 0)
 				+ (refs.selection ?? 0) + (refs.symbol ?? 0);
@@ -555,7 +564,7 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 			return ctx.translate('insight.lowContextDiversity.body', noContextPct, sessions);
 		},
 		appliesTo: (ctx) => {
-			if (ctx.last30Days.sessions < 10) { return false; }
+			if (ctx.last30Days.sessions < 10 || worksAgentFirst(ctx.last30Days)) { return false; }
 			const total = totalContextRefs(ctx.last30Days);
 			return total < ctx.last30Days.sessions * 0.3;
 		},
@@ -568,6 +577,7 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 		titleKey: 'insight.onlyUsingFileRefs.title',
 		buildBody: (ctx) => ctx.translate('insight.onlyUsingFileRefs.body'),
 		appliesTo: (ctx) => {
+			if (worksAgentFirst(ctx.last30Days)) { return false; }
 			const refs = ctx.last30Days.contextReferences;
 			return (refs.file ?? 0) > 20 && (refs.codebase ?? 0) < 5 && (refs.selection ?? 0) < 5;
 		},

@@ -8,6 +8,9 @@ All notable changes to the CLI (@rajbos/ai-engineering-fluency) will be document
 - `usage`, `usage-analysis`, `fluency` and `all` count "sessions in the last 30 days" the same way as the VS Code extension: by event days (not file modification time), only sessions with tokens and interactions, sub-agent transcripts folded into their parent, over 30 calendar dates including today (#2767)
 - Fluency evidence: a session's duration now includes its last request, active time cannot exceed it, and averages cover only the sessions that recorded timing (#2776)
 
+### Features
+- `fluency`: scoring now follows the surface you work on. Interactions in the Copilot app, CLIs, Claude Code, Cursor and other agent-first tools, which have no `#`/`@` context references or slash commands, are scored on context levers (instructions files, skills or prompt files, MCP servers, sub-agent delegation, attachments), skills, plan mode, custom agents and autopilot, weighted by the share of your interactions spent there. Explicit references still count in full, so no score goes down. See [docs/FLUENCY-LEVELS.md](../docs/FLUENCY-LEVELS.md#surface-aware-scoring)
+
 ## [0.8.1] - 2026-11-26
 
 ### Bug Fixes

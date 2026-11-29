@@ -799,12 +799,13 @@ export async function calculateUsageAnalysisStats(sessionFiles: string[], option
 				});
 			}
 
+			const editor = getEditorSourceFromPath(file);
 			// A file without tokens or interactions is not a session, anywhere (src/sessionCounting.ts).
 			if (!data || effectiveTokens(data) <= 0 || data.interactions <= 0) { continue; }
 			// A sub-agent transcript adds its usage to the period but is folded into its parent session.
 			const countsAsSession = sessionCountsAsSession({ tokens: effectiveTokens(data), interactions: data.interactions, file });
 			if (dayKey >= last30DaysKey) {
-				mergeUsageAnalysis(last30DaysPeriod, analysis);
+				mergeUsageAnalysis(last30DaysPeriod, analysis, editor);
 				if (countsAsSession) { last30DaysPeriod.sessions++; }
 				if (countsAsSession && resolveSessionTaskAttribution(analysis).taskCategory === 'Delegation') {
 					last30DaysPeriod.delegationSessions = (last30DaysPeriod.delegationSessions ?? 0) + 1;
@@ -813,16 +814,16 @@ export async function calculateUsageAnalysisStats(sessionFiles: string[], option
 				if (countsAsSession) { multiAgentRows.push({ sessionFile: file, dayKey }); }
 			}
 			if (dayKey >= monthKey) {
-				mergeUsageAnalysis(monthPeriod, analysis);
+				mergeUsageAnalysis(monthPeriod, analysis, editor);
 				if (countsAsSession) { monthPeriod.sessions++; }
 			}
 			if (dayKey === todayKey) {
-				mergeUsageAnalysis(todayPeriod, analysis);
+				mergeUsageAnalysis(todayPeriod, analysis, editor);
 				if (countsAsSession) { todayPeriod.sessions++; }
 				if (sessionSummary) { todaySessions.push(sessionSummary); }
 			}
 			if (dayKey >= lastMonthKey && dayKey < monthKey) {
-				mergeUsageAnalysis(lastMonthPeriod, analysis);
+				mergeUsageAnalysis(lastMonthPeriod, analysis, editor);
 				if (countsAsSession) { lastMonthPeriod.sessions++; }
 			}
 		} catch {

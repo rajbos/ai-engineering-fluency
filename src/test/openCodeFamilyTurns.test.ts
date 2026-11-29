@@ -5,6 +5,8 @@ import { KiloAdapter } from '../adapters/kiloAdapter';
 import { OpenCodeAdapter } from '../adapters/openCodeAdapter';
 import { KiloDataAccess } from '../kilo';
 import { OpenCodeDataAccess } from '../opencode';
+import { openCodeFamilyPartEditLines } from '../adapters/openCodeFamilyTurns';
+import { EditScopeAccumulator } from '../editScopeFromToolCall';
 
 // One session: two user prompts; the first has two assistant replies (text + tool),
 // the second one reply. tokens.total is the total of that single API call (verified against
@@ -160,4 +162,26 @@ test('OpenCode/Kilo messages that only report total still yield input = total - 
 	const usage = await openCode.getOpenCodeModelUsage('x');
 	assert.equal(usage['m'].inputTokens, 380);
 	assert.equal(usage['m'].outputTokens, 120);
+});
+
+// ── Lines changed: measured vs not measured (#2779) ───────────────────────────
+
+
+test('openCodeFamilyPartEditLines counts completed edit/write parts only', () => {
+	const acc = new EditScopeAccumulator();
+	const parts = [
+		{ type: 'tool', tool: 'edit', state: { status: 'completed', input: { filePath: 'a.ts', oldString: 'a', newString: 'b\nc' } } },
+		{ type: 'tool', tool: 'edit', state: { status: 'error', input: { filePath: 'a.ts', oldString: 'a', newString: 'zzz\nzzz\nzzz' } } },
+		{ type: 'tool', tool: 'write', state: { status: 'completed', input: { filePath: 'b.ts', content: 'x\ny\nz' } } },
+		{ type: 'tool', tool: 'read', state: { status: 'completed', input: { filePath: 'a.ts' } } },
+		{ type: 'text', text: 'hi' },
+	];
+	for (const part of parts) {
+		const lines = openCodeFamilyPartEditLines(part);
+		if (lines) { acc.addLines(lines); }
+	}
+	const scope = acc.toEditScope();
+	assert.equal(scope.linesAdded, 2 + 3);
+	assert.equal(scope.linesRemoved, 1);
+	assert.equal(scope.totalEditedFiles, 2);
 });
