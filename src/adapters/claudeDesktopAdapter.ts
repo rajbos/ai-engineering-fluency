@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import type { ModelUsage, ChatTurn } from '../types';
+import { isHumanUserTurn } from '../utils/claudeUserTurns';
 import type { IEcosystemAdapter, IDiscoverableEcosystem, IAnalyzableEcosystem, DiscoveryResult, CandidatePath, UsageAnalysisAdapterContext } from '../ecosystemAdapter';
 import { ClaudeDesktopDataAccess } from '../claudedesktop';
 import { buildClaudeChatTurns, type ClaudeAssistantTurnData } from './claudeTurns';
@@ -157,7 +158,8 @@ export class ClaudeDesktopAdapter implements IEcosystemAdapter, IDiscoverableEco
 	}
 
 	private processDesktopUserEvent(event: any, analysis: import('../types').SessionUsageAnalysis): void {
-		analysis.modeUsage.ask++;
+		// Same human-turn rule as `interactions`: tool results are not interactions.
+		if (isHumanUserTurn(event)) { analysis.modeUsage.ask++; }
 		const cmd = extractClaudeSlashCommand(event.message?.content);
 		if (cmd) {
 			const key = `__slash__${cmd}`;

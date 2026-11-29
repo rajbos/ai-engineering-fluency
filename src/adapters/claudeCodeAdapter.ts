@@ -388,13 +388,17 @@ export class ClaudeCodeAdapter implements IEcosystemAdapter, IDiscoverableEcosys
 	}
 
 	private processUserEvent(event: any, analysis: import('../types').SessionUsageAnalysis, modeBucket: 'cli' | 'claudeDesktop' | 'claudeVsCode'): void {
-		if (modeBucket === 'cli') {
-			analysis.modeUsage.cli++;
-		} else {
-			analysis.modeUsage[modeBucket] = (analysis.modeUsage[modeBucket] ?? 0) + 1;
+		// Only real human prompts count: tool results and synthetic wrapper events are also `user`
+		// events (and carry permissionMode), so counting them would put the mode total far above
+		// `interactions`, which uses the same isHumanUserTurn check.
+		if (isHumanUserTurn(event)) {
+			if (modeBucket === 'cli') {
+				analysis.modeUsage.cli++;
+			} else {
+				analysis.modeUsage[modeBucket] = (analysis.modeUsage[modeBucket] ?? 0) + 1;
+			}
+			recordAutonomy(analysis, event.permissionMode);
 		}
-		// Only real human prompts count; tool results and synthetic wrapper events also carry permissionMode.
-		if (isHumanUserTurn(event)) { recordAutonomy(analysis, event.permissionMode); }
 		const cmd = extractClaudeSlashCommand(event.message?.content);
 		if (cmd) {
 			const key = `__slash__${cmd}`;

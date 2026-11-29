@@ -2606,6 +2606,8 @@ test('l10n: strings for the tabs moved out of Diagnostics Research resolve in bo
 	assert.equal(t('diagnostics.pricingCheck.unreadable.body', 2), '2 session file(s) could not be read, so the total may be too low.');
 	assert.equal(t('diagnostics.pricingCheck.scanFailed.title'), 'Could not scan session files');
 	assert.match(t('diagnostics.pricingCheck.scanFailed.body'), /no total is shown/);
+	assert.equal(t('diagnostics.skippedFiles.title', 2, '100 MB'), '2 session file(s) skipped: larger than 100 MB');
+	assert.match(t('details.skippedSessionFiles', 2), /^2 session file\(s\) were skipped/);
 	assert.equal(t('whatsNew.feature.diagnostics.ttft-tab.title'), 'Efficiency → TTFT');
 	mock.setLanguage('zh-cn');
 	try {
@@ -2630,6 +2632,7 @@ test('l10n: strings for the tabs moved out of Diagnostics Research resolve in bo
 		assert.equal(t('diagnostics.pricingCheck.unreadable.body', 2), '有 2 个会话文件无法读取，因此总额可能偏低。');
 		assert.equal(t('diagnostics.pricingCheck.scanFailed.title'), '无法扫描会话文件');
 		assert.match(t('diagnostics.pricingCheck.scanFailed.body'), /不显示总额/);
+		assert.equal(t('diagnostics.skippedFiles.title', 2, '100 MB'), '已跳过 2 个会话文件：大于 100 MB');
 		assert.equal(t('whatsNew.feature.diagnostics.ttft-tab.title'), '效率 → 首字延迟');
 	} finally {
 		mock.setLanguage('en');

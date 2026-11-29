@@ -23,6 +23,7 @@ import { getToolFamilies, DEFAULT_TOOL_FAMILIES } from './toolFamilies';
 import { getEditorIconByName } from '../../src/editorIcons';
 import { createWindsurfHost, createSessionDiscoveryHost } from './srcHostAdapters';
 import * as loadingHtml from '../../src/loadingHtml';
+import { getSkippedSessionFiles } from '../../src/utils/safeFileRead';
 import { timedStep, timedStepSync } from './stepTimer';
 
 // --- Core types ---
@@ -1189,7 +1190,9 @@ class CopilotTokenTracker implements vscode.Disposable {
 	// entries would keep the old editor key until their file changed.
 	// v87: Copilot app sessions that selected `auto` and were routed by Copilot Fusion are attributed
 	// to `hydrafusion` (Copilot Fusion) instead of `auto`: existing entries keep `auto` until re-parsed.
-	private static readonly CACHE_VERSION = 87;
+	// v88: OpenCode/Kilo token accounting uses per-call tokens.total with cache reads inside inputTokens
+	// (#2774), and Claude mode counts only count human turns (#2775): cached entries keep the old figures.
+	private static readonly CACHE_VERSION = 88;
 	/** Initial stats should not wait indefinitely for one inaccessible or stalled session. */
 	private static readonly SESSION_PRELOAD_TIMEOUT_MS = 15_000;
 	/**
@@ -6550,6 +6553,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 					lastMonth: detailedStats.lastMonth, last30Days: detailedStats.last30Days,
 					lastUpdated: detailedStats.lastUpdated.toISOString(),
 					backendConfigured: this.isBackendConfigured(), compactNumbers: this.getCompactNumbersSetting(),
+					skippedSessionFileCount: getSkippedSessionFiles().length,
 				},
 			});
 		} else {
@@ -6640,6 +6644,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 					lastMonth: detailedStats.lastMonth, last30Days: detailedStats.last30Days,
 					lastUpdated: detailedStats.lastUpdated.toISOString(),
 					backendConfigured: this.isBackendConfigured(), compactNumbers: this.getCompactNumbersSetting(),
+					skippedSessionFileCount: getSkippedSessionFiles().length,
 				},
 			});
 		} else {
@@ -8716,7 +8721,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			periods.last30DaysStats.sessions++;
 			this.mergeUsageAnalysis(periods.last30DaysStats, analysis);
 			this._mergeContextWindowStats(periods.last30DaysStats, sessionData);
-			_mergeModelEfficiencyTokens(periods.last30DaysStats, sessionData.modelUsage, this.modelPricing);
+			_mergeModelEfficiencyTokens(periods.last30DaysStats, sessionData.modelUsage, this.modelPricing, analysis.modelEfficiency);
 			this._incrementDelegationSessions(periods.last30DaysStats, sessionData);
 			this.trackWorkspaceForSession(sessionFile, interactions,
 				wsMaps.workspaceSessionCounts, wsMaps.workspaceInteractionCounts,
@@ -8729,21 +8734,21 @@ class CopilotTokenTracker implements vscode.Disposable {
 			periods.monthStats.sessions++;
 			this.mergeUsageAnalysis(periods.monthStats, analysis);
 			this._mergeContextWindowStats(periods.monthStats, sessionData);
-			_mergeModelEfficiencyTokens(periods.monthStats, sessionData.modelUsage, this.modelPricing);
+			_mergeModelEfficiencyTokens(periods.monthStats, sessionData.modelUsage, this.modelPricing, analysis.modelEfficiency);
 			this._incrementDelegationSessions(periods.monthStats, sessionData);
 		}
 		if (inLastMonth) {
 			periods.lastMonthStats.sessions++;
 			this.mergeUsageAnalysis(periods.lastMonthStats, analysis);
 			this._mergeContextWindowStats(periods.lastMonthStats, sessionData);
-			_mergeModelEfficiencyTokens(periods.lastMonthStats, sessionData.modelUsage, this.modelPricing);
+			_mergeModelEfficiencyTokens(periods.lastMonthStats, sessionData.modelUsage, this.modelPricing, analysis.modelEfficiency);
 			this._incrementDelegationSessions(periods.lastMonthStats, sessionData);
 		}
 		if (lastActivityUtcKey === periods.todayUtcKey) {
 			periods.todayStats.sessions++;
 			this.mergeUsageAnalysis(periods.todayStats, analysis);
 			this._mergeContextWindowStats(periods.todayStats, sessionData);
-			_mergeModelEfficiencyTokens(periods.todayStats, sessionData.modelUsage, this.modelPricing);
+			_mergeModelEfficiencyTokens(periods.todayStats, sessionData.modelUsage, this.modelPricing, analysis.modelEfficiency);
 			this._incrementDelegationSessions(periods.todayStats, sessionData);
 			todaySessionsList.push(this.collectTodaySessionInfo(sessionData, sessionFile, analysis, interactions, mtime));
 		}
@@ -13300,6 +13305,7 @@ ${this.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
       sortSettings,
       compactNumbers: this.getCompactNumbersSetting(),
       copilotPlan: this._copilotPlanResolved,
+      skippedSessionFileCount: getSkippedSessionFiles().length,
       ...this.getWebviewLocaleFields(),
     };
     const initialData = JSON.stringify(dataWithBackend).replace(
