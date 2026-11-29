@@ -1215,3 +1215,24 @@ test('snoozed: an expired snooze resurfaces as new when a toast is allowed', () 
 	const insight = evaluateInsights(ctx, state, 7, null).find(i => i.id === AUTO_COMPACT_ID);
 	assert.equal(insight?.status, 'new');
 });
+
+// ---------------------------------------------------------------------------
+// Surface-aware context insights: agent-first surfaces have no # references
+// ---------------------------------------------------------------------------
+
+test('context-reference nudges are not shown to a user who works agent-first', () => {
+	const CONTEXT_NUDGES = ['no-context-refs', 'low-context-diversity', 'only-using-file-refs'];
+	const nudgesFor = (byEditor: Record<string, number>, fileRefs: number) => {
+		const ctx = makeCtx();
+		ctx.last30Days.modeUsage.cliApp = 300;
+		ctx.last30Days.interactionsByEditor = byEditor;
+		ctx.last30Days.contextReferences.file = fileRefs;
+		return evaluateInsights(ctx, {}, 7, null).map(r => r.id).filter(id => CONTEXT_NUDGES.includes(id));
+	};
+	// Entirely in the Copilot app: nothing to nudge, whatever the reference counts are.
+	assert.deepEqual(nudgesFor({ 'Copilot CLI': 300 }, 0), []);
+	assert.deepEqual(nudgesFor({ 'Copilot CLI': 300 }, 25), []);
+	// Mostly in VS Code: the nudges still apply.
+	assert.deepEqual(nudgesFor({ 'VS Code': 250, 'Copilot CLI': 50 }, 0).sort(), ['low-context-diversity', 'no-context-refs']);
+	assert.deepEqual(nudgesFor({ 'VS Code': 250, 'Copilot CLI': 50 }, 25), ['only-using-file-refs']);
+});

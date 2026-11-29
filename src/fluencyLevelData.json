@@ -10,7 +10,7 @@
         "thresholds": [
           "Fewer than 5 total interactions in 30 days",
           "Minimal multi-turn conversations",
-          "No slash commands or agent mode usage"
+          "No structured prompting (slash commands, skills, plan mode, custom agents) or agent mode usage"
         ],
         "tips": [
           "Try asking AI a question using the Chat panel — [▶ Chat in IDE video](https://tech.hub.ms/github-copilot/videos/chat-in-ide)",
@@ -24,7 +24,7 @@
         "thresholds": [
           "At least 5 total interactions",
           "Average 3+ exchanges per session shows iterative refinement",
-          "Beginning to use slash commands or agent mode"
+          "Beginning to use structured prompting (slash commands, skills, plan mode, custom agents) or agent mode"
         ],
         "tips": [
           "Try [agent mode](https://code.visualstudio.com/docs/copilot/agents/overview) for multi-file changes — [▶ Agent Mode video](https://tech.hub.ms/github-copilot/videos/agent-mode)",
@@ -38,7 +38,7 @@
         "description": "Regular, purposeful use across multiple features",
         "thresholds": [
           "At least 30 total interactions",
-          "Using 2+ slash commands or agent mode regularly",
+          "Using 2+ structured-prompting signals (slash commands, skills, plan mode, custom agents, effort switching) or agent mode regularly",
           "Average 5+ exchanges per session OR model switching in sessions",
           "Shows model switching awareness (mixed-tier sessions)"
         ],
@@ -55,7 +55,7 @@
         "thresholds": [
           "At least 100 total interactions",
           "Using agent mode regularly",
-          "Active model switching (switches in sessions) OR 3+ diverse slash commands",
+          "Active model switching (switches in sessions) OR 3+ structured-prompting signals (slash commands, skills, plan mode, custom agents, effort switching)",
           "Demonstrates strategic choice of models and commands for different tasks"
         ],
         "tips": [
@@ -74,7 +74,8 @@
         "label": "Stage 1: AI Skeptic",
         "description": "Not using explicit context references",
         "thresholds": [
-          "Zero explicit context references (#file, #selection, @workspace, etc.)"
+          "Zero explicit context references (#file, #selection, @workspace, etc.)",
+          "On agent-first surfaces (Copilot app, CLIs, Claude Code, Cursor, …): no context lever used"
         ],
         "tips": [
           "Try adding [#file or #selection](https://code.visualstudio.com/docs/copilot/chat/copilot-chat#_add-context-to-your-prompts) references to give Copilot more context",
@@ -87,7 +88,8 @@
         "description": "Beginning to use basic context references",
         "thresholds": [
           "At least 1 context reference used",
-          "Exploring basic references like #file or #selection"
+          "Exploring basic references like #file or #selection",
+          "On agent-first surfaces: at least 1 context lever (instructions files, skills or prompt files, MCP servers, sub-agent delegation, attached files or images)"
         ],
         "tips": [
           "Explore [@workspace, #codebase, and @terminal](https://code.visualstudio.com/docs/copilot/chat/copilot-chat#_add-context-to-your-prompts) for broader context",
@@ -101,7 +103,9 @@
         "thresholds": [
           "At least 3 different context reference types used",
           "At least 10 total context references",
-          "May include image references (vision capabilities)"
+          "May include image references (vision capabilities)",
+          "On agent-first surfaces: 3+ context levers and 10+ interactions there",
+          "The two are combined by the share of interactions on each kind of surface"
         ],
         "tips": [
           "Try [image attachments](https://code.visualstudio.com/docs/copilot/chat/copilot-chat#_add-context-to-your-prompts), #changes, #problemsPanel, and other specialized context variables",
@@ -115,7 +119,9 @@
         "thresholds": [
           "At least 5 different context reference types used",
           "At least 30 total context references",
-          "Using specialized references like #changes, #problemsPanel, #outputPanel, etc."
+          "Using specialized references like #changes, #problemsPanel, #outputPanel, etc.",
+          "On agent-first surfaces: 4+ context levers and 30+ interactions there",
+          "The two are combined by the share of interactions on each kind of surface"
         ],
         "tips": [
           "You're at the highest level!",
@@ -312,7 +318,7 @@
         "description": "Minimal integration into daily workflow",
         "thresholds": [
           "Fewer than 3 sessions in 30 days",
-          "Using only 1 mode (ask OR agent)",
+          "Using only 1 mode (ask, agent, CLI, plan or autopilot)",
           "Fewer than 10 explicit context references"
         ],
         "tips": [
@@ -338,8 +344,9 @@
         "label": "Stage 3: AI Collaborator",
         "description": "Regular workflow integration",
         "thresholds": [
-          "Using 2 modes (ask AND agent) OR",
-          "At least 20 explicit context references"
+          "Using 2+ modes (ask, agent, CLI, plan, autopilot) OR",
+          "At least 20 explicit context references OR",
+          "Mostly on agent-first surfaces with 3+ context levers in use"
         ],
         "tips": [
           "Make explicit context a habit - use [#file, @workspace, and other references](https://code.visualstudio.com/docs/copilot/chat/copilot-chat#_add-context-to-your-prompts) consistently",
@@ -352,8 +359,8 @@
         "description": "Deep integration across all development activities",
         "thresholds": [
           "At least 15 sessions",
-          "Using 2+ modes (ask + agent)",
-          "At least 20 explicit context references",
+          "Using 2+ modes (ask, agent, CLI, plan, autopilot)",
+          "At least 20 explicit context references, or mostly on agent-first surfaces with 3+ context levers in use",
           "Shows regular, purposeful usage pattern"
         ],
         "tips": [

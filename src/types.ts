@@ -1465,6 +1465,12 @@ export interface UsageAnalysisPeriod {
   hydraFusion?: HydraFusionRollup;
   toolCalls: ToolCallUsage;
   modeUsage: ModeUsage;
+  /**
+   * Interactions per editor display name (`getEditorTypeFromPath()`), so fluency scoring can weigh
+   * each surface by the time spent on it (see `surfaceProfile.ts`). Absent when the host merged
+   * sessions without naming their editor; scoring then falls back to the mode buckets.
+   */
+  interactionsByEditor?: { [editor: string]: number };
   /** Aggregated per-interaction autonomy level across the period's sessions. */
   autonomyUsage?: AutonomyUsage;
   /** Aggregated custom-agent usage across the period's sessions. Absent when none used one. */

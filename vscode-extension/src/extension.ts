@@ -8719,7 +8719,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		if (!inLast30Days && !inLastMonth) { return; }
 		if (inLast30Days) {
 			periods.last30DaysStats.sessions++;
-			this.mergeUsageAnalysis(periods.last30DaysStats, analysis);
+			this.mergeUsageAnalysis(periods.last30DaysStats, analysis, sessionFile);
 			this._mergeContextWindowStats(periods.last30DaysStats, sessionData);
 			_mergeModelEfficiencyTokens(periods.last30DaysStats, sessionData.modelUsage, this.modelPricing, analysis.modelEfficiency);
 			this._incrementDelegationSessions(periods.last30DaysStats, sessionData);
@@ -8732,21 +8732,21 @@ class CopilotTokenTracker implements vscode.Disposable {
 		}
 		if (lastActivityUtcKey >= periods.monthUtcStartKey) {
 			periods.monthStats.sessions++;
-			this.mergeUsageAnalysis(periods.monthStats, analysis);
+			this.mergeUsageAnalysis(periods.monthStats, analysis, sessionFile);
 			this._mergeContextWindowStats(periods.monthStats, sessionData);
 			_mergeModelEfficiencyTokens(periods.monthStats, sessionData.modelUsage, this.modelPricing, analysis.modelEfficiency);
 			this._incrementDelegationSessions(periods.monthStats, sessionData);
 		}
 		if (inLastMonth) {
 			periods.lastMonthStats.sessions++;
-			this.mergeUsageAnalysis(periods.lastMonthStats, analysis);
+			this.mergeUsageAnalysis(periods.lastMonthStats, analysis, sessionFile);
 			this._mergeContextWindowStats(periods.lastMonthStats, sessionData);
 			_mergeModelEfficiencyTokens(periods.lastMonthStats, sessionData.modelUsage, this.modelPricing, analysis.modelEfficiency);
 			this._incrementDelegationSessions(periods.lastMonthStats, sessionData);
 		}
 		if (lastActivityUtcKey === periods.todayUtcKey) {
 			periods.todayStats.sessions++;
-			this.mergeUsageAnalysis(periods.todayStats, analysis);
+			this.mergeUsageAnalysis(periods.todayStats, analysis, sessionFile);
 			this._mergeContextWindowStats(periods.todayStats, sessionData);
 			_mergeModelEfficiencyTokens(periods.todayStats, sessionData.modelUsage, this.modelPricing, analysis.modelEfficiency);
 			this._incrementDelegationSessions(periods.todayStats, sessionData);
@@ -8897,8 +8897,8 @@ class CopilotTokenTracker implements vscode.Disposable {
 	/**
 	 * Merge usage analysis data into period stats
 	 */
-	private mergeUsageAnalysis(period: UsageAnalysisPeriod, analysis: SessionUsageAnalysis): void {
-		return _mergeUsageAnalysis(period, analysis);
+	private mergeUsageAnalysis(period: UsageAnalysisPeriod, analysis: SessionUsageAnalysis, sessionFile?: string): void {
+		return _mergeUsageAnalysis(period, analysis, sessionFile ? this.detectEditorSource(sessionFile) : undefined);
 	}
 
 

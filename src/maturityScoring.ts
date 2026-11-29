@@ -11,6 +11,7 @@ import type {
 import automaticToolIds from './automaticTools.json';
 import fluencyLevelDataRaw from './fluencyLevelData.json';
 import { countDelegationToolCalls } from './taskClassification';
+import { AGENT_FIRST_MIN_SHARE, agentSurfaceInteractions, computeSurfaceMix, isAgentFirstMix, type SurfaceMix } from './surfaceProfile';
 
 /** Set of tool IDs that Copilot uses autonomously (reading files, searching, etc.).
  *  These are excluded from fluency scoring since the user doesn't configure them. */
@@ -23,7 +24,7 @@ function fmt(n: number): string {
 
 /** Total CLI-style interactions: terminal CLI plus Copilot desktop app sessions (`cliApp`) and non-terminal Claude Code surfaces (`claudeDesktop`, `claudeVsCode`) — all still agentic, tool-calling sessions, just launched from a different surface than a plain terminal. */
 function cliTotal(m: UsageAnalysisPeriod['modeUsage']): number {
-	return (m.cli ?? 0) + (m.cliApp ?? 0) + (m.claudeDesktop ?? 0) + (m.claudeVsCode ?? 0);
+	return agentSurfaceInteractions(m);
 }
 
 /** Fluency stage levels (1 = AI Skeptic through 4 = AI Strategist). */
@@ -66,11 +67,15 @@ export const STAGE_THRESHOLDS = {
 		stage3MinAvgTurns: 5,
 		/** Minimum total interactions (alongside slash commands or agent mode) to reach Stage 3. */
 		stage3MinInteractions: 30,
-		/** Minimum slash commands used (alongside stage3MinInteractions) to qualify for Stage 3. */
+		/**
+		 * Minimum structured-prompting signals (alongside stage3MinInteractions) to qualify for Stage 3.
+		 * A signal is a distinct slash command or skill, plan mode, a custom agent, or reasoning-effort
+		 * switching: slash commands only exist on some surfaces, the others are their agent-first peers.
+		 */
 		stage3MinSlashCommands: 2,
 		/** Minimum total interactions (alongside agent mode and model switching) to reach Stage 4. */
 		stage4MinInteractions: 100,
-		/** Minimum slash commands used as an alternative to model switching to qualify for Stage 4. */
+		/** Minimum structured-prompting signals (see stage3MinSlashCommands) as an alternative to model switching for Stage 4. */
 		stage4MinSlashCommands: 3,
 	},
 	contextEngineering: {
@@ -84,7 +89,20 @@ export const STAGE_THRESHOLDS = {
 		stage4MinRefTypes: 5,
 		/** Minimum total context references to reach Stage 4. */
 		stage4MinTotalRefs: 30,
-	},
+		/**
+		 * Agent-first surfaces (no `#`/`@` catalogue): distinct context levers needed per stage. The
+		 * levers are instructions files, skills or prompt files, MCP servers, sub-agent delegation and
+		 * attached files or images.
+		 */
+		agentNativeStage2MinLevers: 1,
+		agentNativeStage3MinLevers: 3,
+		agentNativeStage4MinLevers: 4,
+		/** Minimum interactions on agent-first surfaces for those levers to earn Stage 3 / Stage 4. */
+		agentNativeStage3MinInteractions: 10,
+		agentNativeStage4MinInteractions: 30,
+		/** Share of interactions on agent-first surfaces from which tips are written for those surfaces. */
+		agentFirstTipShare: AGENT_FIRST_MIN_SHARE,
+},
 	agentic: {
 		/** Minimum avg files per edit session to promote to at least Stage 3. */
 		stage3MinAvgFilesPerSession: 3,
@@ -180,38 +198,93 @@ function _peHasModelSwitching(mixedTierSessions: number, mixedCostSessions: numb
 function _peHasAgentMode(agentCount: number, cliCount: number): boolean {
 	return agentCount > 0 || cliCount > 0;
 }
-function _peQualifiesForStage3(totalInteractions: number, usedSlashCommands: string[], hasAgentMode: boolean): boolean {
-	const T = STAGE_THRESHOLDS.promptEngineering;
-	return totalInteractions >= T.stage3MinInteractions && (usedSlashCommands.length >= T.stage3MinSlashCommands || hasAgentMode);
+
+/**
+ * Structured prompting beyond free-form chat. Slash commands are the VS Code Copilot Chat form of
+ * it; skills, plan mode, custom agents and reasoning-effort switching are what the same habit
+ * looks like on agent-first surfaces, so they count toward the same thresholds.
+ */
+type StructuredPrompting = { count: number; labels: string[] };
+
+function _peStructuredPrompting(usedSlashCommands: string[], other: { skills: number; planMode: boolean; customAgents: boolean; effortSwitching: boolean }): StructuredPrompting {
+	const labels: string[] = [];
+	if (other.skills > 0) { labels.push(`${fmt(other.skills)} skill${other.skills === 1 ? '' : 's'}`); }
+	if (other.planMode) { labels.push('plan mode'); }
+	if (other.customAgents) { labels.push('custom agents'); }
+	if (other.effortSwitching) { labels.push('reasoning-effort switching'); }
+	const flags = [other.planMode, other.customAgents, other.effortSwitching].filter(Boolean).length;
+	return { count: usedSlashCommands.length + other.skills + flags, labels };
 }
-function _peQualifiesForStage4(totalInteractions: number, hasAgentMode: boolean, hasModelSwitching: boolean, usedSlashCommands: string[]): boolean {
-	const T = STAGE_THRESHOLDS.promptEngineering;
-	return totalInteractions >= T.stage4MinInteractions && hasAgentMode && (hasModelSwitching || usedSlashCommands.length >= T.stage4MinSlashCommands);
+
+/** Skills invoked in the period, leaving out the names already counted as Claude Code slash commands. */
+function _peDistinctSkills(p: UsageAnalysisPeriod): number {
+	const counted = new Set<string>(CLAUDE_SLASH_COMMANDS);
+	return Object.keys(p.skillCalls?.byName ?? {}).filter(name => !counted.has(name)).length;
 }
-function _buildPeTipsForStage3(hasAgentMode: boolean, usedSlashCommands: string[], T: { stage3MinSlashCommands: number }): string[] {
+
+function _peStructuredPromptingFromPeriod(p: UsageAnalysisPeriod, usedSlashCommands: string[]): StructuredPrompting {
+	return _peStructuredPrompting(usedSlashCommands, {
+		skills: _peDistinctSkills(p),
+		planMode: p.modeUsage.plan > 0 || (p.autonomyUsage?.plan ?? 0) > 0,
+		customAgents: p.modeUsage.customAgent > 0 || Object.keys(p.agentUsage?.byAgent ?? {}).length > 0,
+		effortSwitching: (p.thinkingEffortUsage?.switchCount ?? 0) > 0,
+	});
+}
+
+function _peQualifiesForStage3(totalInteractions: number, structuredSignals: number, hasAgentMode: boolean): boolean {
+	const T = STAGE_THRESHOLDS.promptEngineering;
+	return totalInteractions >= T.stage3MinInteractions && (structuredSignals >= T.stage3MinSlashCommands || hasAgentMode);
+}
+function _peQualifiesForStage4(totalInteractions: number, hasAgentMode: boolean, hasModelSwitching: boolean, structuredSignals: number): boolean {
+	const T = STAGE_THRESHOLDS.promptEngineering;
+	return totalInteractions >= T.stage4MinInteractions && hasAgentMode && (hasModelSwitching || structuredSignals >= T.stage4MinSlashCommands);
+}
+
+/** Tips are written for the surface the user spends most of their time on: slash commands only exist on some. */
+type PeTipInputs = { hasAgentMode: boolean; hasModelSwitching: boolean; structuredSignals: number; autoUsageRatio: number; agentFirst: boolean };
+
+const PE_AGENT_FIRST_STRUCTURE_TIP = 'Package repeatable prompts as [skills](https://code.visualstudio.com/docs/copilot/customization/agent-skills), and use plan mode or a custom agent to structure bigger tasks';
+
+function _buildPeTipsForStage3(i: PeTipInputs, T: { stage3MinSlashCommands: number }): string[] {
 	const tips: string[] = [];
-	if (!hasAgentMode) { tips.push('Try [agent mode](https://code.visualstudio.com/docs/copilot/agents/overview) for multi-file changes — [▶ Agent Mode video](https://tech.hub.ms/github-copilot/videos/agent-mode)'); }
-	if (usedSlashCommands.length < T.stage3MinSlashCommands) { tips.push('Use [slash commands](https://code.visualstudio.com/docs/copilot/chat/copilot-chat#_add-context-to-your-prompts) like /explain, /fix, or /tests to give structured prompts'); }
+	if (!i.hasAgentMode) { tips.push('Try [agent mode](https://code.visualstudio.com/docs/copilot/agents/overview) for multi-file changes — [▶ Agent Mode video](https://tech.hub.ms/github-copilot/videos/agent-mode)'); }
+	if (i.structuredSignals < T.stage3MinSlashCommands) {
+		tips.push(i.agentFirst
+			? PE_AGENT_FIRST_STRUCTURE_TIP
+			: 'Use [slash commands](https://code.visualstudio.com/docs/copilot/chat/copilot-chat#_add-context-to-your-prompts) like /explain, /fix, or /tests to give structured prompts');
+	}
 	return tips;
 }
 
-function _buildPeTipsForStage4(hasAgentMode: boolean, hasModelSwitching: boolean, usedSlashCommands: string[], autoUsageRatio: number, T: { stage4MinSlashCommands: number }): string[] {
+function _buildPeTipsForStage4(i: PeTipInputs, T: { stage3MinSlashCommands: number; stage4MinSlashCommands: number }): string[] {
 	const tips: string[] = [];
-	if (!hasAgentMode) { tips.push('Try [agent mode](https://code.visualstudio.com/docs/copilot/agents/overview) for autonomous, multi-step coding tasks'); }
-	if (!hasModelSwitching) { tips.push('Experiment with [different models](https://code.visualstudio.com/docs/copilot/chat/copilot-chat#_choose-a-language-model) for different tasks - use fast models for simple queries and reasoning models for complex problems — [▶ Model selection video](https://tech.hub.ms/github-copilot/videos/model-selection)'); }
-	if (autoUsageRatio === 0) { tips.push('Try the Auto model for cost-sensitive tasks so Copilot can pick the most efficient model for you'); }
-	else if (autoUsageRatio < 0.5) { tips.push('Use the Auto model more often when you want Copilot to balance quality and cost for you'); }
-	if (usedSlashCommands.length < T.stage4MinSlashCommands && hasAgentMode && hasModelSwitching) { tips.push('Explore more [slash commands](https://code.visualstudio.com/docs/copilot/chat/copilot-chat#_add-context-to-your-prompts) like /explain, /tests, or /doc to diversify your prompting'); }
+	if (!i.hasAgentMode) { tips.push('Try [agent mode](https://code.visualstudio.com/docs/copilot/agents/overview) for autonomous, multi-step coding tasks'); }
+	if (!i.hasModelSwitching) { tips.push('Experiment with [different models](https://code.visualstudio.com/docs/copilot/chat/copilot-chat#_choose-a-language-model) for different tasks - use fast models for simple queries and reasoning models for complex problems — [▶ Model selection video](https://tech.hub.ms/github-copilot/videos/model-selection)'); }
+	if (i.autoUsageRatio === 0) { tips.push('Try the Auto model for cost-sensitive tasks so Copilot can pick the most efficient model for you'); }
+	else if (i.autoUsageRatio < 0.5) { tips.push('Use the Auto model more often when you want Copilot to balance quality and cost for you'); }
+	if (i.structuredSignals < T.stage4MinSlashCommands && i.hasAgentMode && i.hasModelSwitching) {
+		// On agent-first surfaces the Stage 3 tip already says this when the count is below its bar.
+		if (!i.agentFirst) { tips.push('Explore more [slash commands](https://code.visualstudio.com/docs/copilot/chat/copilot-chat#_add-context-to-your-prompts) like /explain, /tests, or /doc to diversify your prompting'); }
+		else if (i.structuredSignals >= T.stage3MinSlashCommands) { tips.push(PE_AGENT_FIRST_STRUCTURE_TIP); }
+	}
 	return tips;
 }
 
-function _buildPeTips(stage: Stage, hasAgentMode: boolean, hasModelSwitching: boolean, usedSlashCommands: string[], autoUsageRatio: number): string[] {
+function _buildPeTips(stage: Stage, i: PeTipInputs): string[] {
 	const T = STAGE_THRESHOLDS.promptEngineering;
 	const tips: string[] = [];
 	if (stage < 2) { tips.push('Try asking Copilot a question using the Chat panel — [▶ Chat in IDE video](https://tech.hub.ms/github-copilot/videos/chat-in-ide)'); }
-	if (stage < 3) { tips.push(..._buildPeTipsForStage3(hasAgentMode, usedSlashCommands, T)); }
-	if (stage < 4) { tips.push(..._buildPeTipsForStage4(hasAgentMode, hasModelSwitching, usedSlashCommands, autoUsageRatio, T)); }
+	if (stage < 3) { tips.push(..._buildPeTipsForStage3(i, T)); }
+	if (stage < 4) {
+		const stage4Tips = _buildPeTipsForStage4(i, T);
+		tips.push(...stage4Tips.filter(tip => !tips.includes(tip)));
+	}
 	return tips;
+}
+
+/** True when most interactions happen on agent-first surfaces, so tips should speak their language. */
+function _isAgentFirst(mix: SurfaceMix): boolean {
+	return isAgentFirstMix(mix, STAGE_THRESHOLDS.contextEngineering.agentFirstTipShare);
 }
 function _applyPeConversationStage(p: UsageAnalysisPeriod, evidence: string[], stage: Stage): Stage {
 	if (!p.conversationPatterns) { return stage; }
@@ -223,9 +296,9 @@ function _applyPeConversationStage(p: UsageAnalysisPeriod, evidence: string[], s
 	return stage;
 }
 
-function _scorePromptEngineering(p: UsageAnalysisPeriod): CategoryScore {
-	const { stage, evidence, usedSlashCommands, hasModelSwitching, hasAgentMode, autoUsageRatio } = _speComputeEvidence(p);
-	return { stage, evidence, tips: _buildPeTips(stage, hasAgentMode, hasModelSwitching, usedSlashCommands, autoUsageRatio) };
+function _scorePromptEngineering(p: UsageAnalysisPeriod, mix: SurfaceMix): CategoryScore {
+	const { stage, evidence, structuredSignals, hasModelSwitching, hasAgentMode, autoUsageRatio } = _speComputeEvidence(p);
+	return { stage, evidence, tips: _buildPeTips(stage, { hasAgentMode, hasModelSwitching, structuredSignals, autoUsageRatio, agentFirst: _isAgentFirst(mix) }) };
 }
 
 
@@ -273,7 +346,7 @@ function _speApplyModelSwitchingBoost(stage: Stage, hasModelSwitching: boolean, 
 	return stage;
 }
 
-type SpeResult = { stage: Stage; evidence: string[]; usedSlashCommands: string[]; hasModelSwitching: boolean; hasAgentMode: boolean; autoUsageRatio: number };
+type SpeResult = { stage: Stage; evidence: string[]; structuredSignals: number; hasModelSwitching: boolean; hasAgentMode: boolean; autoUsageRatio: number };
 function _speComputeEvidence(p: UsageAnalysisPeriod): SpeResult {
 	const evidence: string[] = [];
 	const T = STAGE_THRESHOLDS.promptEngineering;
@@ -286,6 +359,8 @@ function _speComputeEvidence(p: UsageAnalysisPeriod): SpeResult {
 
 	const usedSlashCommands = getUsedSlashCommands(p.toolCalls.byTool);
 	if (usedSlashCommands.length > 0) { evidence.push(`Used slash commands: /${usedSlashCommands.join(', /')}`); }
+	const structured = _peStructuredPromptingFromPeriod(p, usedSlashCommands);
+	if (structured.labels.length > 0) { evidence.push(`Structured prompting: ${structured.labels.join(', ')}`); }
 
 	const hasModelSwitching = _peHasModelSwitching(p.modelSwitching.mixedTierSessions, p.modelSwitching.mixedCostSessions, p.modelSwitching.switchingFrequency);
 	const hasAgentMode = _peHasAgentMode(p.modeUsage.agent, cliTotal(p.modeUsage));
@@ -293,13 +368,13 @@ function _speComputeEvidence(p: UsageAnalysisPeriod): SpeResult {
 	
 	_speAddAutoModelEvidence(evidence, p, autoUsageRatio);
 
-	if (_peQualifiesForStage3(totalInteractions, usedSlashCommands, hasAgentMode)) { stage = 3; }
-	if (_peQualifiesForStage4(totalInteractions, hasAgentMode, hasModelSwitching, usedSlashCommands)) { stage = 4; }
-	
+	if (_peQualifiesForStage3(totalInteractions, structured.count, hasAgentMode)) { stage = 3; }
+	if (_peQualifiesForStage4(totalInteractions, hasAgentMode, hasModelSwitching, structured.count)) { stage = 4; }
+
 	stage = _speApplyAutoUsageStage(stage, autoUsageRatio, p.sessions);
 	stage = _speApplyModelSwitchingBoost(stage, hasModelSwitching, p, evidence);
-	
-	return { stage, evidence, usedSlashCommands, hasModelSwitching, hasAgentMode, autoUsageRatio };
+
+	return { stage, evidence, structuredSignals: structured.count, hasModelSwitching, hasAgentMode, autoUsageRatio };
 }
 
 function _ceFormatGapTip(gapParts: string[], allTypesNotUsed: string[]): string | undefined {
@@ -398,17 +473,106 @@ function _applyCeBoosters(refs: UsageAnalysisPeriod['contextReferences'], eviden
 	return stage;
 }
 
-function _scoreContextEngineering(p: UsageAnalysisPeriod): CategoryScore {
-	let stage: Stage = 1;
+/**
+ * What a user did to supply context on agent-first surfaces, normalised so the personal and the
+ * team path score it the same way. There is no `#file` to count there: context is engineered
+ * ahead of the prompt (instructions, skills), wired in (MCP), isolated (sub-agents) or attached.
+ */
+type AgentNativeContextSignals = {
+	customizedRepos: number; skillsOrPromptFiles: number; mcpServers: number; delegates: boolean; attachments: number;
+};
+
+type ContextLever = { name: string; used: boolean };
+
+function _ceAgentNativeLevers(s: AgentNativeContextSignals): ContextLever[] {
+	return [
+		{ name: 'instructions files', used: s.customizedRepos > 0 },
+		{ name: 'skills or prompt files', used: s.skillsOrPromptFiles > 0 },
+		{ name: 'MCP servers', used: s.mcpServers > 0 },
+		{ name: 'sub-agent delegation', used: s.delegates },
+		{ name: 'attached files or images', used: s.attachments > 0 },
+	];
+}
+
+function _ceAgentNativeStage(levers: ContextLever[], agentNativeInteractions: number): Stage {
 	const T = STAGE_THRESHOLDS.contextEngineering;
+	if (agentNativeInteractions <= 0) { return 1; }
+	const used = levers.filter(l => l.used).length;
+	if (used >= T.agentNativeStage4MinLevers && agentNativeInteractions >= T.agentNativeStage4MinInteractions) { return 4; }
+	if (used >= T.agentNativeStage3MinLevers && agentNativeInteractions >= T.agentNativeStage3MinInteractions) { return 3; }
+	return used >= T.agentNativeStage2MinLevers ? 2 : 1;
+}
+
+/**
+ * Combine the stage earned on explicit-reference surfaces with the one earned on agent-first
+ * surfaces. Explicit references always count in full, so nobody scores lower than before; the
+ * agent-first stage lifts the result in proportion to the share of interactions spent there.
+ */
+export function blendSurfaceStages(explicitStage: number, agentNativeStage: number, agentNativeShare: number): Stage {
+	if (!(agentNativeShare > 0) || agentNativeStage <= explicitStage) { return explicitStage as Stage; }
+	const share = Math.min(1, agentNativeShare);
+	const blended = Math.round(explicitStage * (1 - share) + agentNativeStage * share);
+	return Math.min(4, Math.max(explicitStage, blended)) as Stage;
+}
+
+/** Context Engineering as scored on both kinds of surface; Workflow Integration reuses it. */
+type ContextAssessment = { stage: Stage; explicitStage: Stage; agentNativeStage: Stage; levers: ContextLever[]; mix: SurfaceMix };
+
+function _assessContext(explicitStage: Stage, signals: AgentNativeContextSignals, mix: SurfaceMix): ContextAssessment {
+	const levers = _ceAgentNativeLevers(signals);
+	const agentNativeStage = _ceAgentNativeStage(levers, mix.agentNativeInteractions);
+	return { stage: blendSurfaceStages(explicitStage, agentNativeStage, mix.agentNativeShare), explicitStage, agentNativeStage, levers, mix };
+}
+
+/** True when the user's context habits on agent-first surfaces are what carries their workflow. */
+function _hasAgentNativeContextHabit(ctx: ContextAssessment): boolean {
+	return _isAgentFirst(ctx.mix) && ctx.agentNativeStage >= 3;
+}
+
+function _ceAgentNativeEvidence(ctx: ContextAssessment): string[] {
+	if (ctx.mix.agentNativeInteractions <= 0) { return []; }
+	const surfaces = ctx.mix.agentNativeSurfaces.slice(0, 3).join(', ');
+	const evidence = [`${Math.round(ctx.mix.agentNativeShare * 100)}% of interactions on agent-first surfaces${surfaces ? ` (${surfaces})` : ''}`];
+	const used = ctx.levers.filter(l => l.used).map(l => l.name);
+	if (used.length > 0) { evidence.push(`Context supplied through ${used.join(', ')}`); }
+	return evidence;
+}
+
+/** Tip for agent-first surfaces: name the context levers not used yet instead of `#` references that do not exist there. */
+function _ceAgentNativeTip(ctx: ContextAssessment): string | undefined {
+	if (ctx.stage >= 4) { return undefined; }
+	const unused = ctx.levers.filter(l => !l.used).map(l => l.name);
+	if (unused.length === 0) { return undefined; }
+	return `Agent-first surfaces take their context from what the agent can reach, not from # references — add ${unused.join(', ')}`;
+}
+
+function _ceCustomizedRepos(p: UsageAnalysisPeriod, matrix: WorkspaceCustomizationMatrix | undefined): number {
+	const matrixCustomized = matrix ? matrix.totalWorkspaces - (matrix.workspacesWithIssues ?? 0) : 0;
+	return Math.max(matrixCustomized, p.repositoriesWithCustomization?.length ?? 0);
+}
+
+function _ceDelegates(p: UsageAnalysisPeriod): boolean {
+	const TA = STAGE_THRESHOLDS.agentic;
+	return (p.delegationSessions ?? 0) >= TA.stage3MinDelegationSessions || (p.multiAgentParentSessions ?? 0) >= TA.stage3MinMultiAgentParents;
+}
+
+/** Count of one reference kind; `byKind` is absent on some older cached periods. */
+function _ceKind(refs: UsageAnalysisPeriod['contextReferences'], kind: string): number {
+	return refs.byKind?.[kind] ?? 0;
+}
+
+function _ceSignalsFromPeriod(p: UsageAnalysisPeriod, matrix: WorkspaceCustomizationMatrix | undefined, isMCPEnabled?: boolean): AgentNativeContextSignals {
 	const refs = p.contextReferences;
-	const totalContextRefs = refs.file + refs.selection + refs.symbol + refs.codebase + refs.workspace;
-	const usedRefTypeCount = _getCeUsedRefTypeCount(refs);
-	const evidence = _buildCeEvidence(refs);
-	if (totalContextRefs >= T.stage2MinTotalRefs) { stage = 2; }
-	if (usedRefTypeCount >= T.stage3MinRefTypes && totalContextRefs >= T.stage3MinTotalRefs) { stage = 3; }
-	if (usedRefTypeCount >= T.stage4MinRefTypes && totalContextRefs >= T.stage4MinTotalRefs) { stage = 4; }
-	stage = _applyCeBoosters(refs, evidence, stage);
+	return {
+		customizedRepos: _ceCustomizedRepos(p, matrix),
+		skillsOrPromptFiles: Object.keys(p.skillCalls?.byName ?? {}).length + _ceKind(refs, 'promptFile') + _ceKind(refs, 'prompt'),
+		mcpServers: isMCPEnabled === false ? 0 : Object.keys(p.mcpTools.byServer).length,
+		delegates: _ceDelegates(p),
+		attachments: refs.file + refs.selection + refs.symbol + (refs.pullRequest ?? 0) + _ceKind(refs, 'copilot.image'),
+	};
+}
+
+function _ceExplicitTips(refs: UsageAnalysisPeriod['contextReferences'], stage: Stage, usedRefTypeCount: number, totalContextRefs: number): string[] {
 	const tips: string[] = [];
 	if (stage < 2) { tips.push('Try adding [#file or #selection](https://code.visualstudio.com/docs/copilot/chat/copilot-chat#_add-context-to-your-prompts) references to give Copilot more context'); }
 	if (stage < 3) { tips.push('Explore [@workspace, #codebase, and @terminal](https://code.visualstudio.com/docs/copilot/chat/copilot-chat#_add-context-to-your-prompts) for broader context'); }
@@ -416,7 +580,27 @@ function _scoreContextEngineering(p: UsageAnalysisPeriod): CategoryScore {
 		const tip = _buildCeStage4Tip(refs, usedRefTypeCount, totalContextRefs);
 		if (tip) { tips.push(tip); }
 	}
-	return { stage, evidence, tips };
+	return tips;
+}
+
+function _scoreContextEngineering(p: UsageAnalysisPeriod, mix: SurfaceMix, matrix: WorkspaceCustomizationMatrix | undefined, isMCPEnabled?: boolean): CategoryScore & { assessment: ContextAssessment } {
+	let explicitStage: Stage = 1;
+	const T = STAGE_THRESHOLDS.contextEngineering;
+	const refs = p.contextReferences;
+	const totalContextRefs = refs.file + refs.selection + refs.symbol + refs.codebase + refs.workspace;
+	const usedRefTypeCount = _getCeUsedRefTypeCount(refs);
+	const evidence = _buildCeEvidence(refs);
+	if (totalContextRefs >= T.stage2MinTotalRefs) { explicitStage = 2; }
+	if (usedRefTypeCount >= T.stage3MinRefTypes && totalContextRefs >= T.stage3MinTotalRefs) { explicitStage = 3; }
+	if (usedRefTypeCount >= T.stage4MinRefTypes && totalContextRefs >= T.stage4MinTotalRefs) { explicitStage = 4; }
+	explicitStage = _applyCeBoosters(refs, evidence, explicitStage);
+	const assessment = _assessContext(explicitStage, _ceSignalsFromPeriod(p, matrix, isMCPEnabled), mix);
+	evidence.push(..._ceAgentNativeEvidence(assessment));
+	const agentNativeTip = _isAgentFirst(mix) ? _ceAgentNativeTip(assessment) : undefined;
+	const tips = _isAgentFirst(mix)
+		? (agentNativeTip ? [agentNativeTip] : [])
+		: _ceExplicitTips(refs, assessment.stage, usedRefTypeCount, totalContextRefs);
+	return { stage: assessment.stage, evidence, tips, assessment };
 }
 
 function _agQualifiesForStage3(agentInteractions: number, nonAutoToolCount: number, T: typeof STAGE_THRESHOLDS.agentic): boolean {
@@ -805,20 +989,43 @@ function _scoreCustomization(p: UsageAnalysisPeriod, lastCustomizationMatrix: Wo
 	return { stage, evidence, tips };
 }
 
-function _wiQualifiesForStage4(sessions: number, modesUsed: number, totalContextRefs: number, T: typeof STAGE_THRESHOLDS.workflowIntegration): boolean {
-	return sessions >= T.stage4MinSessions && modesUsed >= T.stage3MinModesUsed && totalContextRefs >= T.stage3MinContextRefs;
+function _wiQualifiesForStage4(sessions: number, modesUsed: number, hasContextHabit: boolean, T: typeof STAGE_THRESHOLDS.workflowIntegration): boolean {
+	return sessions >= T.stage4MinSessions && modesUsed >= T.stage3MinModesUsed && hasContextHabit;
 }
 
-function _wiBuildTips(stage: Stage, modesUsed: number, totalContextRefs: number, T: typeof STAGE_THRESHOLDS.workflowIntegration): string[] {
+const WI_AGENT_FIRST_MODES_TIP = 'Vary how you work with the agent: plan first for bigger changes, supervise the risky ones, and let it run on autopilot for the routine ones';
+
+/**
+ * Workflow tips for a user who works agent-first: there is no ask mode to combine and no
+ * `#` reference to add, so they are about working modes and context levers instead.
+ */
+function _wiAgentFirstTips(stage: Stage, modesUsed: number, ctx: ContextAssessment, text: { useMore: string; everyTask: string }): string[] {
 	const tips: string[] = [];
-	if (stage < 2) { tips.push('Use AI more regularly - even for quick questions — [▶ Chat in IDE video](https://tech.hub.ms/github-copilot/videos/chat-in-ide)'); }
+	if (stage < 2) { tips.push(text.useMore); }
+	if (stage >= 4) { return tips; }
+	if (modesUsed < STAGE_THRESHOLDS.workflowIntegration.stage3MinModesUsed) { tips.push(WI_AGENT_FIRST_MODES_TIP); }
+	const leverTip = _hasAgentNativeContextHabit(ctx) ? undefined : _ceAgentNativeTip(ctx);
+	if (leverTip) { tips.push(leverTip); }
+	tips.push(text.everyTask);
+	return tips;
+}
+
+const WI_PERSONAL_TIP_TEXT = {
+	useMore: 'Use AI more regularly - even for quick questions — [▶ Chat in IDE video](https://tech.hub.ms/github-copilot/videos/chat-in-ide)',
+	everyTask: 'Make AI part of every coding task: planning, coding, testing, and reviewing',
+};
+
+function _wiBuildTips(stage: Stage, modesUsed: number, totalContextRefs: number, T: typeof STAGE_THRESHOLDS.workflowIntegration, ctx?: ContextAssessment): string[] {
+	if (ctx && _isAgentFirst(ctx.mix)) { return _wiAgentFirstTips(stage, modesUsed, ctx, WI_PERSONAL_TIP_TEXT); }
+	const tips: string[] = [];
+	if (stage < 2) { tips.push(WI_PERSONAL_TIP_TEXT.useMore); }
 	if (stage < 3) {
 		if (modesUsed < T.stage3MinModesUsed) { tips.push('Combine [ask mode with agent mode](https://code.visualstudio.com/docs/copilot/agents/overview) in your daily workflow — [▶ Agent Mode video](https://tech.hub.ms/github-copilot/videos/agent-mode)'); }
 		if (totalContextRefs < T.hasExplicitContextMinRefs) { tips.push('Use explicit [context references](https://code.visualstudio.com/docs/copilot/chat/copilot-chat#_add-context-to-your-prompts) like #file, @workspace, and #selection'); }
 	}
 	if (stage < 4) {
 		if (totalContextRefs < T.stage3MinContextRefs) { tips.push('Make explicit context a habit - use [#file, @workspace, and other references](https://code.visualstudio.com/docs/copilot/chat/copilot-chat#_add-context-to-your-prompts) consistently'); }
-		tips.push('Make AI part of every coding task: planning, coding, testing, and reviewing');
+		tips.push(WI_PERSONAL_TIP_TEXT.everyTask);
 	}
 	return tips;
 }
@@ -832,10 +1039,20 @@ function _wiCalculateTotalContextRefs(p: UsageAnalysisPeriod): number {
 }
 
 /**
- * Calculate number of modes used.
+ * The distinct ways of working used in the period. Ask, agent and CLI are surface modes; plan
+ * mode and autopilot are the modes an agent-first surface offers instead of an ask/agent picker.
  */
-function _wiCalculateModesUsed(p: UsageAnalysisPeriod): number {
-	return [p.modeUsage.ask > 0, p.modeUsage.agent > 0, cliTotal(p.modeUsage) > 0].filter(Boolean).length;
+function _wiWorkingModes(p: UsageAnalysisPeriod): string[] {
+	const m = p.modeUsage;
+	const a = p.autonomyUsage;
+	const modes: Array<[string, boolean]> = [
+		['ask', m.ask > 0],
+		['agent', m.agent > 0],
+		['cli', cliTotal(m) > 0],
+		['plan', m.plan > 0 || (a?.plan ?? 0) > 0],
+		['autopilot', (a?.autonomous ?? 0) > 0],
+	];
+	return modes.filter(([, used]) => used).map(([name]) => name);
 }
 
 /**
@@ -881,11 +1098,16 @@ function _wiAddSessionDurationEvidence(evidence: string[], p: UsageAnalysisPerio
 /**
  * Add evidence for modes and context references.
  */
-function _wiAddModesAndContextEvidence(evidence: string[], stage: Stage, modesUsed: number, totalContextRefs: number, T: typeof STAGE_THRESHOLDS.workflowIntegration): Stage {
+function _wiAddModesAndContextEvidence(evidence: string[], stage: Stage, modes: string[], totalContextRefs: number, T: typeof STAGE_THRESHOLDS.workflowIntegration, ctx?: ContextAssessment): Stage {
 	let result = stage;
-	
-	if (modesUsed >= T.stage3MinModesUsed) {
-		evidence.push(`Uses ${modesUsed} modes (ask/agent/cli)`);
+
+	if (modes.length >= T.stage3MinModesUsed) {
+		evidence.push(`Uses ${modes.length} modes (${modes.join('/')})`);
+		result = promoteStage(result, 3);
+	}
+
+	if (ctx && _hasAgentNativeContextHabit(ctx)) {
+		evidence.push('Context engineered through agent-first levers (instructions, skills, MCP, sub-agents, attachments)');
 		result = promoteStage(result, 3);
 	}
 
@@ -902,16 +1124,16 @@ function _wiAddModesAndContextEvidence(evidence: string[], stage: Stage, modesUs
 /**
  * Apply stage 4 qualification.
  */
-function _wiApplyStage4Qualification(stage: Stage, p: UsageAnalysisPeriod, modesUsed: number, totalContextRefs: number, T: typeof STAGE_THRESHOLDS.workflowIntegration, evidence: string[]): Stage {
-	const qualifiesForStage4 = _wiQualifiesForStage4(p.sessions, modesUsed, totalContextRefs, T);
+function _wiApplyStage4Qualification(stage: Stage, p: UsageAnalysisPeriod, modesUsed: number, hasContextHabit: boolean, T: typeof STAGE_THRESHOLDS.workflowIntegration, evidence: string[]): Stage {
+	const qualifiesForStage4 = _wiQualifiesForStage4(p.sessions, modesUsed, hasContextHabit, T);
 	if (qualifiesForStage4) {
-		evidence.push('Deep integration: regular usage with multi-mode and explicit context');
+		evidence.push('Deep integration: regular usage with multi-mode and deliberate context');
 		return 4;
 	}
 	return stage;
 }
 
-function _scoreWorkflowIntegration(p: UsageAnalysisPeriod): CategoryScore {
+function _scoreWorkflowIntegration(p: UsageAnalysisPeriod, ctx?: ContextAssessment): CategoryScore {
 	const evidence: string[] = [];
 	let stage: Stage = 1;
 	const T = STAGE_THRESHOLDS.workflowIntegration;
@@ -921,12 +1143,14 @@ function _scoreWorkflowIntegration(p: UsageAnalysisPeriod): CategoryScore {
 	_wiAddSessionDurationEvidence(evidence, p);
 
 	const totalContextRefs = _wiCalculateTotalContextRefs(p);
-	const modesUsed = _wiCalculateModesUsed(p);
-	
-	stage = _wiAddModesAndContextEvidence(evidence, stage, modesUsed, totalContextRefs, T);
-	stage = _wiApplyStage4Qualification(stage, p, modesUsed, totalContextRefs, T, evidence);
+	const modes = _wiWorkingModes(p);
+	const modesUsed = modes.length;
+	const hasContextHabit = totalContextRefs >= T.stage3MinContextRefs || (!!ctx && _hasAgentNativeContextHabit(ctx));
 
-	return { stage, evidence, tips: _wiBuildTips(stage, modesUsed, totalContextRefs, T) };
+	stage = _wiAddModesAndContextEvidence(evidence, stage, modes, totalContextRefs, T, ctx);
+	stage = _wiApplyStage4Qualification(stage, p, modesUsed, hasContextHabit, T, evidence);
+
+	return { stage, evidence, tips: _wiBuildTips(stage, modesUsed, totalContextRefs, T, ctx) };
 }
 
 
@@ -997,6 +1221,10 @@ type FluencyVars = {
 	nonAutoToolCount: number; avgFilesPerSession: number;
 	avgApplyRate: number; totalContextRefs: number;
 	usedRefTypeCount: number; usedSlashCommands: string[];
+	/** Slash commands plus plan mode and custom agents: see `_peStructuredPrompting`. */
+	structuredSignals: number;
+	/** Split of the member's interactions by surface capability (from the mode counters). */
+	mix: SurfaceMix;
 };
 
 type FluencyStageResult = { stage: Stage; tips: string[] };
@@ -1008,13 +1236,13 @@ function _calcFluencyPE(fd: FluencyInputData, cv: FluencyVars): FluencyStageResu
 	if (cv.avgTurnsPerSession >= T.stage2MinAvgTurns) { stage = promoteStage(stage, 2); }
 	if (cv.avgTurnsPerSession >= T.stage3MinAvgTurns) { stage = promoteStage(stage, 3); }
 	if (cv.totalInteractions >= T.stage2MinInteractions) { stage = promoteStage(stage, 2); }
-	if (_peQualifiesForStage3(cv.totalInteractions, cv.usedSlashCommands, cv.hasAgentMode)) { stage = promoteStage(stage, 3); }
-	if (_peQualifiesForStage4(cv.totalInteractions, cv.hasAgentMode, cv.hasModelSwitching, cv.usedSlashCommands)) { stage = 4; }
+	if (_peQualifiesForStage3(cv.totalInteractions, cv.structuredSignals, cv.hasAgentMode)) { stage = promoteStage(stage, 3); }
+	if (_peQualifiesForStage4(cv.totalInteractions, cv.hasAgentMode, cv.hasModelSwitching, cv.structuredSignals)) { stage = 4; }
 	if (autoUsageRatio > 0) { stage = promoteStage(stage, 2); }
 	if (autoUsageRatio >= 0.5) { stage = promoteStage(stage, 3); }
 	if (autoUsageRatio >= 0.8 && fd.sessionCount >= 5) { stage = 4; }
 	if (cv.hasModelSwitching && (fd.mixedTierSessions > 0 || fd.mixedCostSessions > 0)) { stage = promoteStage(stage, 3); }
-	return { stage, tips: _buildPeTips(stage, cv.hasAgentMode, cv.hasModelSwitching, cv.usedSlashCommands, autoUsageRatio) };
+	return { stage, tips: _buildPeTips(stage, { hasAgentMode: cv.hasAgentMode, hasModelSwitching: cv.hasModelSwitching, structuredSignals: cv.structuredSignals, autoUsageRatio, agentFirst: _isAgentFirst(cv.mix) }) };
 }
 
 function _buildCeGapTip(fd: FluencyInputData, cv: FluencyVars, T: typeof STAGE_THRESHOLDS.contextEngineering): string | undefined {
@@ -1059,14 +1287,31 @@ function _buildCeTips(fd: FluencyInputData, cv: FluencyVars, stage: Stage): stri
 	return tips;
 }
 
-function _calcFluencyCE(fd: FluencyInputData, cv: FluencyVars): FluencyStageResult {
+/**
+ * Team rollups carry no skill or delegation counters, so a member can show at most four of the
+ * five agent-first context levers: instructions, prompt files, MCP servers and attachments.
+ */
+function _ceSignalsFromTeamData(fd: FluencyInputData, isMCPEnabled?: boolean): AgentNativeContextSignals {
+	return {
+		customizedRepos: fd.repositoriesWithCustomization.size,
+		skillsOrPromptFiles: (fd.ctxByKind["promptFile"] ?? 0) + (fd.ctxByKind["prompt"] ?? 0),
+		mcpServers: isMCPEnabled === false ? 0 : Object.keys(fd.mcpByServer).length,
+		delegates: false,
+		attachments: fd.ctxFile + fd.ctxSelection + fd.ctxSymbol + (fd.ctxByKind["copilot.image"] ?? 0),
+	};
+}
+
+function _calcFluencyCE(fd: FluencyInputData, cv: FluencyVars, isMCPEnabled?: boolean): FluencyStageResult & { assessment: ContextAssessment } {
 	const T = STAGE_THRESHOLDS.contextEngineering;
-	let stage: Stage = 1;
-	if (cv.totalContextRefs >= T.stage2MinTotalRefs) { stage = 2; }
-	if (cv.usedRefTypeCount >= T.stage3MinRefTypes && cv.totalContextRefs >= T.stage3MinTotalRefs) { stage = 3; }
-	if (cv.usedRefTypeCount >= T.stage4MinRefTypes && cv.totalContextRefs >= T.stage4MinTotalRefs) { stage = 4; }
-	if ((fd.ctxByKind["copilot.image"] ?? 0) > 0 || (fd.ctxByKind["promptFile"] ?? 0) > 0) { stage = promoteStage(stage, 3); }
-	return { stage, tips: _buildCeTips(fd, cv, stage) };
+	let explicitStage: Stage = 1;
+	if (cv.totalContextRefs >= T.stage2MinTotalRefs) { explicitStage = 2; }
+	if (cv.usedRefTypeCount >= T.stage3MinRefTypes && cv.totalContextRefs >= T.stage3MinTotalRefs) { explicitStage = 3; }
+	if (cv.usedRefTypeCount >= T.stage4MinRefTypes && cv.totalContextRefs >= T.stage4MinTotalRefs) { explicitStage = 4; }
+	if ((fd.ctxByKind["copilot.image"] ?? 0) > 0 || (fd.ctxByKind["promptFile"] ?? 0) > 0) { explicitStage = promoteStage(explicitStage, 3); }
+	const assessment = _assessContext(explicitStage, _ceSignalsFromTeamData(fd, isMCPEnabled), cv.mix);
+	const agentNativeTip = _isAgentFirst(cv.mix) ? _ceAgentNativeTip(assessment) : undefined;
+	const tips = _isAgentFirst(cv.mix) ? (agentNativeTip ? [agentNativeTip] : []) : _buildCeTips(fd, cv, assessment.stage);
+	return { stage: assessment.stage, tips, assessment };
 }
 
 function _calcFluencyAg(fd: FluencyInputData, cv: FluencyVars): FluencyStageResult {
@@ -1148,26 +1393,39 @@ function _calcFluencyCu(fd: FluencyInputData, cv: FluencyVars): FluencyStageResu
 	return { stage, tips };
 }
 
-function _calcFluencyWi(fd: FluencyInputData, cv: FluencyVars, effectiveSessions: number): FluencyStageResult {
+const WI_TEAM_TIP_TEXT = {
+	useMore: "Use Copilot more regularly — even for quick questions",
+	everyTask: "Make Copilot part of every coding task: planning, coding, testing, and reviewing",
+};
+
+function _calcFluencyWiTips(stage: Stage, modesUsed: number, cv: FluencyVars, ctx: ContextAssessment): string[] {
+	if (_isAgentFirst(cv.mix)) { return _wiAgentFirstTips(stage, modesUsed, ctx, WI_TEAM_TIP_TEXT); }
 	const T = STAGE_THRESHOLDS.workflowIntegration;
-	let stage: Stage = 1;
-	if (effectiveSessions >= T.stage2MinSessions) { stage = 2; }
-	if (cv.avgApplyRate >= T.stage2MinApplyRatePct) { stage = promoteStage(stage, 2); }
-	const modesUsed = [fd.askModeCount > 0, fd.agentModeCount > 0].filter(Boolean).length;
-	if (modesUsed >= T.stage3MinModesUsed) { stage = promoteStage(stage, 3); }
-	if (cv.totalContextRefs >= T.stage3MinContextRefs) { stage = promoteStage(stage, 3); }
-	if (effectiveSessions >= T.stage4MinSessions && modesUsed >= T.stage3MinModesUsed && cv.totalContextRefs >= T.stage3MinContextRefs) { stage = 4; }
 	const tips: string[] = [];
-	if (stage < 2) { tips.push("Use Copilot more regularly — even for quick questions"); }
+	if (stage < 2) { tips.push(WI_TEAM_TIP_TEXT.useMore); }
 	if (stage < 3) {
 		if (modesUsed < T.stage3MinModesUsed) { tips.push("Combine ask mode with agent mode in your daily workflow"); }
 		if (cv.totalContextRefs < T.hasExplicitContextMinRefs) { tips.push("Use explicit context references like #file, @workspace, and #selection"); }
 	}
 	if (stage < 4) {
 		if (cv.totalContextRefs < T.stage3MinContextRefs) { tips.push("Make explicit context a habit — use #file, @workspace, and other references consistently"); }
-		tips.push("Make Copilot part of every coding task: planning, coding, testing, and reviewing");
+		tips.push(WI_TEAM_TIP_TEXT.everyTask);
 	}
-	return { stage, tips };
+	return tips;
+}
+
+function _calcFluencyWi(fd: FluencyInputData, cv: FluencyVars, effectiveSessions: number, ctx: ContextAssessment): FluencyStageResult {
+	const T = STAGE_THRESHOLDS.workflowIntegration;
+	let stage: Stage = 1;
+	if (effectiveSessions >= T.stage2MinSessions) { stage = 2; }
+	if (cv.avgApplyRate >= T.stage2MinApplyRatePct) { stage = promoteStage(stage, 2); }
+	// Rollups have no autonomy counters, so plan mode is the only agent-first mode visible here.
+	const modesUsed = [fd.askModeCount > 0, fd.agentModeCount > 0, fd.cliModeCount > 0, fd.planModeCount > 0].filter(Boolean).length;
+	const hasContextHabit = cv.totalContextRefs >= T.stage3MinContextRefs || _hasAgentNativeContextHabit(ctx);
+	if (modesUsed >= T.stage3MinModesUsed) { stage = promoteStage(stage, 3); }
+	if (hasContextHabit) { stage = promoteStage(stage, 3); }
+	if (effectiveSessions >= T.stage4MinSessions && modesUsed >= T.stage3MinModesUsed && hasContextHabit) { stage = 4; }
+	return { stage, tips: _calcFluencyWiTips(stage, modesUsed, cv, ctx) };
 }
 
 /**
@@ -1193,6 +1451,15 @@ function _buildFluencyVars(fd: FluencyInputData): FluencyVars {
 		fd.ctxProblemsPanel, fd.ctxOutputPanel, fd.ctxTerminalLastCommand, fd.ctxTerminalSelection,
 	].filter(v => v > 0).length;
 	
+	const usedSlashCommands = getUsedSlashCommands(fd.toolCallsByTool);
+	const structured = _peStructuredPrompting(usedSlashCommands, {
+		skills: 0, planMode: fd.planModeCount > 0, customAgents: fd.customAgentModeCount > 0, effortSwitching: false,
+	});
+	const mix = computeSurfaceMix({
+		ask: fd.askModeCount, edit: fd.editModeCount, agent: fd.agentModeCount,
+		plan: fd.planModeCount, customAgent: fd.customAgentModeCount, cli: fd.cliModeCount,
+	});
+
 	return {
 		totalInteractions,
 		avgTurnsPerSession,
@@ -1203,7 +1470,9 @@ function _buildFluencyVars(fd: FluencyInputData): FluencyVars {
 		avgApplyRate,
 		totalContextRefs,
 		usedRefTypeCount,
-		usedSlashCommands: getUsedSlashCommands(fd.toolCallsByTool),
+		usedSlashCommands,
+		structuredSignals: structured.count,
+		mix,
 	};
 }
 
@@ -1227,11 +1496,11 @@ export function calculateFluencyScoreForTeamMember(fd: FluencyInputData, dashboa
 	const effectiveSessions = Math.max(dashboardSessions, fd.sessionCount);
 	
 	const pe = _calcFluencyPE(fd, cv);
-	const ce = _calcFluencyCE(fd, cv);
+	const ce = _calcFluencyCE(fd, cv, isMCPEnabled);
 	const ag = _calcFluencyAg(fd, cv);
 	const tu = _calcFluencyTu(fd, cv, isMCPEnabled);
 	const cu = _calcFluencyCu(fd, cv);
-	const wi = _calcFluencyWi(fd, cv, effectiveSessions);
+	const wi = _calcFluencyWi(fd, cv, effectiveSessions, ce.assessment);
 	
 	const overallStage = computeMedianStage([pe.stage, ce.stage, ag.stage, tu.stage, cu.stage, wi.stage] as Stage[]);
 	
@@ -1259,12 +1528,15 @@ export async function calculateMaturityScores(lastCustomizationMatrix: Workspace
 	const stats = await calculateUsageAnalysisStatsFn(useCache);
 	const p = stats.last30Days;
 
-	const pe = _scorePromptEngineering(p);
-	const ce = _scoreContextEngineering(p);
+	// Where the interactions happened decides which signals each of them can be scored on.
+	const mix = computeSurfaceMix(p.modeUsage, p.interactionsByEditor);
+
+	const pe = _scorePromptEngineering(p, mix);
+	const ce = _scoreContextEngineering(p, mix, lastCustomizationMatrix, isMCPEnabled);
 	const ag = _scoreAgentic(p);
 	const tu = _scoreToolUsage(p, isMCPEnabled);
 	const cu = _scoreCustomization(p, lastCustomizationMatrix);
-	const wi = _scoreWorkflowIntegration(p);
+	const wi = _scoreWorkflowIntegration(p, ce.assessment);
 
 	const overallStage = computeMedianStage([pe.stage, ce.stage, ag.stage, tu.stage, cu.stage, wi.stage]);
 

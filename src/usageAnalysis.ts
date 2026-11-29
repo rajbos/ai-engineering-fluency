@@ -23,6 +23,7 @@ import type {
 	ModelEfficiencyUsage,
 } from './types';
 import { mergeAutonomyUsage, recordAutonomy } from './autonomy';
+import { totalModeInteractions } from './surfaceProfile';
 import { advanceCliAgentState, createCliAgentState, mergeAgentUsage, readVsCodeModeId, recordVsCodeRequestAgents, type CliAgentState } from './agentUsage';
 import {
 	classifySessionTurns,
@@ -1269,10 +1270,22 @@ export function mergeModelEfficiencyTokens(
 	applyModelUsageToEfficiency(period.modelEfficiency, modelUsage, modelPricing, sessionEfficiency);
 }
 
+/** Count the session's interactions under its editor, for surface-aware fluency scoring (`surfaceProfile.ts`). */
+function _muaMergeEditorInteractions(period: UsageAnalysisPeriod, analysis: SessionUsageAnalysis, editor: string | undefined): void {
+	if (!editor || editor === 'Unknown') { return; }
+	const interactions = totalModeInteractions(analysis.modeUsage);
+	if (interactions === 0) { return; }
+	if (!period.interactionsByEditor) { period.interactionsByEditor = {}; }
+	const byEditor = period.interactionsByEditor;
+	byEditor[editor] = (Object.hasOwn(byEditor, editor) ? byEditor[editor] : 0) + interactions;
+}
+
 /**
- * Merge usage analysis data into period stats
+ * Merge usage analysis data into period stats. Pass the session's editor display name so the
+ * period records where the interactions happened.
  */
-export function mergeUsageAnalysis(period: UsageAnalysisPeriod, analysis: SessionUsageAnalysis): void {
+export function mergeUsageAnalysis(period: UsageAnalysisPeriod, analysis: SessionUsageAnalysis, editor?: string): void {
+	_muaMergeEditorInteractions(period, analysis, editor);
 	period.toolCalls.total += analysis.toolCalls.total;
 	for (const [tool, count] of Object.entries(analysis.toolCalls.byTool)) {
 		period.toolCalls.byTool[tool] = (period.toolCalls.byTool[tool] || 0) + count;
