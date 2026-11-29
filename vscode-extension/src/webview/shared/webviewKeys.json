@@ -991,6 +991,8 @@
   "efficiency.compare.col.toolFailureRate",
   "efficiency.compare.notMeasured",
   "efficiency.compare.notMeasuredTitle",
+  "efficiency.compare.noLinesChanged",
+  "efficiency.compare.noLinesChangedTitle",
   "efficiency.compare.notDetected",
   "efficiency.compare.toolVerdicts",
   "efficiency.compare.linesScope",

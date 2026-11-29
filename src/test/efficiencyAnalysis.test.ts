@@ -1846,8 +1846,8 @@ const HARNESS_BASE = { calls: 100, toolCalls: 300, editTurns: 40, oneShotEditTur
 /** Three editors of two kinds: Copilot CLI (cli, lines), VS Code (ide, lines), Claude Code (cli, no lines recorded). */
 function compareDays(): ModelDailyInput[] {
 	return [
-		harnessRow('Copilot CLI', { ...HARNESS_BASE, cost: 20, linesAdded: 3000, linesRemoved: 1000 }),
-		harnessRow('VS Code', { ...HARNESS_BASE, cost: 10, linesAdded: 800, linesRemoved: 200 }),
+		harnessRow('Copilot CLI', { ...HARNESS_BASE, cost: 20, linesAdded: 3000, linesRemoved: 1000, locSessionShare: 10, locCost: 20 }),
+		harnessRow('VS Code', { ...HARNESS_BASE, cost: 10, linesAdded: 800, linesRemoved: 200, locSessionShare: 10, locCost: 10 }),
 		harnessRow('Claude Code', { ...HARNESS_BASE, cost: 40 }),
 	];
 }
@@ -1876,7 +1876,31 @@ test('compareHarnesses: an editor that records no lines is "not measured" (null)
 	assert.equal(claude.linesChanged, null);
 	assert.equal(claude.costPer1kLines, null);
 	assert.deepEqual(claude.linesNotMeasuredBy, ['Claude Code']);
+	assert.deepEqual(claude.linesMeasuredBy, []);
+	assert.equal(claude.costPer1kLinesGap, 'not-measured');
 	assert.equal(claude.costPerTurn, 0.4, 'the other indicators are still computed');
+});
+
+test('compareHarnesses: an editor that measured lines but changed none is a measured 0, not "not measured"', () => {
+	const row = compareHarnesses([harnessRow('Copilot CLI', { ...HARNESS_BASE, cost: 8, locSessionShare: 10, locCost: 8 })], [], { scope: 'editor', window: 'last30' }, NOW).rows[0];
+	assert.equal(row.linesChanged, 0);
+	assert.equal(row.costPer1kLines, null, 'no lines, so no cost per line');
+	assert.equal(row.costPer1kLinesGap, 'no-lines');
+	assert.deepEqual(row.linesMeasuredBy, ['Copilot CLI']);
+	assert.deepEqual(row.linesNotMeasuredBy, []);
+});
+
+test('compareHarnesses: an editor with measured and unmeasured sessions divides only the measured sessions\' cost', () => {
+	const days = [
+		harnessRow('Claude Code', { ...HARNESS_BASE, cost: 30, linesAdded: 1500, linesRemoved: 500, locSessionShare: 4, locCost: 6 }),
+		harnessRow('Claude Code', { ...HARNESS_BASE, cost: 50 }, '2026-07-11'),
+	];
+	const row = compareHarnesses(days, [], { scope: 'editor', window: 'last30' }, NOW).rows[0];
+	assert.equal(row.cost, 80);
+	assert.equal(row.linesChanged, 2000);
+	assert.equal(row.costPer1kLines, 3, '$6 of measured sessions / 2000 lines, not the $80 total');
+	assert.equal(row.costPer1kLinesGap, null);
+	assert.deepEqual(row.linesMeasuredBy, ['Claude Code']);
 });
 
 test('compareHarnesses: a lines field stored as null/absent is not measured even next to measuring days', () => {
@@ -1886,6 +1910,8 @@ test('compareHarnesses: a lines field stored as null/absent is not measured even
 	const row = compareHarnesses(days, [], { scope: 'editor', window: 'last30' }, NOW).rows[0];
 	assert.equal(row.linesChanged, null);
 	assert.equal(row.costPer1kLines, null);
+	assert.equal(row.costPer1kLinesGap, 'not-measured');
+	assert.deepEqual(row.linesNotMeasuredBy, ['Cursor']);
 });
 
 test('compareHarnesses: a kind row divides only the measuring editors\' cost by their lines and names who is left out', () => {
