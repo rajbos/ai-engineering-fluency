@@ -471,7 +471,7 @@ function fillEditorCards(wrap: HTMLElement, windowTotals: Record<string, number>
 	});
 	if (other.length > 0) {
 		const total = other.reduce((sum, e) => sum + e.tokens, 0);
-		const card = buildCard(OTHER_EDITOR_CARD_ID, `Other (${other.length} editor${other.length === 1 ? '' : 's'})`, formatCompact(total));
+		const card = buildCard(OTHER_EDITOR_CARD_ID, `Other (${other.length} editor${other.length === 1 ? '' : 's'})`, formatCompact(total)); // i18n-exempt: matches the chart view's other unlocalized card labels (By Editor, Summary)
 		card.classList.add('editor-card-other');
 		card.title = other.map(e => `${e.editor}: ${formatCompact(e.tokens)}`).join('\n');
 		wrap.append(card);
