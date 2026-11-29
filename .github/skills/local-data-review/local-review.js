@@ -213,6 +213,15 @@ async function renderAll(views, options) {
 	return { results, skipped };
 }
 
+/**
+ * Free text (a console error) as one Markdown table cell: one line, cut to a
+ * readable length, with backslashes escaped before pipes so an input backslash
+ * cannot un-escape the pipe that follows it.
+ */
+function tableCell(text) {
+	return String(text).replace(/\s+/g, ' ').slice(0, 200).replace(/\\/g, '\\\\').replace(/\|/g, '\\|');
+}
+
 function renderReportMarkdown({ results, skipped, summary, theme, days }) {
 	const lines = [
 		'# Local data review',
@@ -225,7 +234,7 @@ function renderReportMarkdown({ results, skipped, summary, theme, days }) {
 		'',
 		'| View / state | Status | Height | Text | Notes |',
 		'|---|---|---|---|---|',
-		...results.map((r) => `| ${r.id} | ${r.status} | ${r.height ?? '—'} | ${r.textLength ?? '—'} | ${(r.error || (r.errors || []).join(' / ') || '').replace(/\|/g, '\\|').slice(0, 200)} |`),
+		...results.map((r) => `| ${r.id} | ${r.status} | ${r.height ?? '—'} | ${r.textLength ?? '—'} | ${tableCell(r.error || (r.errors || []).join(' / ') || '')} |`),
 		'',
 		'`unreachable`: the state\'s steps or `expect` selector did not apply to this data (a tab hidden in this host, a section with no rows). Worth a look, not necessarily a bug.',
 		'',
@@ -284,4 +293,4 @@ if (require.main === module) {
 	main().catch((error) => { console.error(error); process.exit(1); });
 }
 
-module.exports = { renderTargets, renderReportMarkdown };
+module.exports = { renderTargets, renderReportMarkdown, tableCell };
