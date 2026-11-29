@@ -102,7 +102,7 @@ export const STAGE_THRESHOLDS = {
 		agentNativeStage4MinInteractions: 30,
 		/** Share of interactions on agent-first surfaces from which tips are written for those surfaces. */
 		agentFirstTipShare: AGENT_FIRST_MIN_SHARE,
-},
+	},
 	agentic: {
 		/** Minimum avg files per edit session to promote to at least Stage 3. */
 		stage3MinAvgFilesPerSession: 3,
