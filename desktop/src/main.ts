@@ -2,7 +2,7 @@ import { app, BrowserWindow, Tray, Menu, clipboard, ipcMain, nativeTheme, protoc
 import * as path from 'path';
 import * as fs from 'fs';
 import { randomBytes } from 'crypto';
-import { buildDiagnosticReport, buildPanelHtml as buildPanelPage, computeFluencyScore, sessionEditorName, VSCODE_THEME_VARS, PANEL_ASSET_PREFIX, type PanelId } from './panelPage';
+import { buildDiagnosticReport, buildPanelHtml as buildPanelPage, computeFluencyScore, teamServerDiagnostics, sessionEditorName, VSCODE_THEME_VARS, PANEL_ASSET_PREFIX, type PanelId } from './panelPage';
 import { checkForUpdates, getUpdateState, installUpdate, startUpdateChecks } from './updater';
 import { DesktopTeamServerSync, isGitHubSignInConfigured, type TeamServerStatus } from './teamServer';
 import { buildTeamServerPageHtml } from './teamServerPage';
@@ -478,7 +478,7 @@ function buildPanelHtml(panel: PanelId): Promise<string> {
     return buildPanelPage(
         panel,
         { locale: app.getLocale(), isDark: nativeTheme.shouldUseDarkColors },
-        { getStats, getChartPayload, getEfficiencyPayload, getUsageStats, getSessionFiles, getCustomizationMatrix },
+        { getStats, getChartPayload, getEfficiencyPayload, getUsageStats, getSessionFiles, getCustomizationMatrix, getTeamServerSnapshot: () => teamServerSync?.getSnapshot() },
         app.getVersion(),
     );
 }
@@ -894,6 +894,21 @@ function onTeamServerStatus(status: TeamServerStatus): void {
     if (teamServerWindow && !teamServerWindow.isDestroyed()) {
         teamServerWindow.webContents.send('team-server:status', status);
     }
+    pushTeamServerStateToDiagnostics();
+}
+
+/**
+ * Keep an open Diagnostics view's GitHub and Backend tabs current (a sign-in that finishes while
+ * it is open), with the same messages the extension posts to that view.
+ */
+function pushTeamServerStateToDiagnostics(): void {
+    if (currentPanel !== 'diagnostics' || !teamServerSync || !mainWindow || mainWindow.isDestroyed()) { return; }
+    const { githubAuth, backendStorageInfo } = teamServerDiagnostics(
+        { getTeamServerSnapshot: () => teamServerSync?.getSnapshot() },
+        cachedSessionFiles?.length ?? 0,
+    );
+    mainWindow.webContents.send('host-message', { command: 'backendStorageInfoLoaded', backendStorageInfo, githubAuth });
+    mainWindow.webContents.send('host-message', { command: 'githubAuthUpdated', githubAuth });
 }
 
 // ---------------------------------------------------------------------------
