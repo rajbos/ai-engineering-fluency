@@ -42,6 +42,7 @@ import type { UsageAnalysisViewData } from '../../../../src/usageAnalysisViewBui
 import { registerMessageHandler } from '../shared/messageHandler';
 import { getModelDisplayName, getModelLookupCandidates } from '../../../../src/webview/shared/modelUtils';
 import { getModelBillingProvider } from '../../../../src/chartDataBuilder';
+import { getVendorBrand, renderVendorBadgeSvg } from '../../../../src/vendorBrands';
 import { buildContextWindowSectionHtml, NEAR_LIMIT_PERCENT } from './contextWindowSection';
 import { buildRouterSectionHtml, sanitizeRouterPayload, type RouterPayload } from './fusionCard';
 import { deriveModelEfficiencyRates, computeEfficiencyLowUsageThreshold, computeLongTailModels } from '../../../../src/modelEfficiency';
@@ -4661,6 +4662,8 @@ let efficiencyBubbleMetric: EfficiencyBubbleMetricKey = 'calls';
 let efficiencyColorMode: EfficiencyColorMode = 'vendor';
 let cachedModelEfficiency: Partial<Record<EfficiencyPeriodKey, ModelEfficiencyUsage | undefined>> = {};
 let efficiencyFilterLowUsage = true;
+/** Vendors the user toggled off in the legend; hidden from the chart and both tables. */
+const efficiencyHiddenVendors = new Set<string>();
 /** Whether the collapsed "Other models" long-tail group is expanded. Persists across re-renders. */
 let efficiencyOtherModelsOpen = false;
 
@@ -4722,7 +4725,7 @@ function buildLocalUsageCell(row: EfficiencyRow, totalCalls: number): string {
 }
 
 const EFFICIENCY_COLUMN_DEFS: EfficiencyColumnDef[] = [
-	{ sortKey: 'model', label: 'Model', title: 'Model identifier', sortValue: row => row.model, render: row => escapeHtml(getModelDisplayName(row.model)) },
+	{ sortKey: 'model', label: 'Model', title: 'Model identifier', sortValue: row => row.model, render: row => `${renderVendorBadgeSvg(getModelBillingProvider(row.model), 14)}<span class="model-name">${escapeHtml(getModelDisplayName(row.model))}</span>` },
 	{ sortKey: 'calls', label: 'Local use', title: 'Share of user-request turns attributed to this model', sortValue: row => row.counters.calls, render: buildLocalUsageCell },
 	{ sortKey: 'oneShotRate', label: 'One-shot', title: 'Share of edit turns completed without retries or self-corrections', sortValue: row => row.rates.oneShotRate, render: row => formatRatePercent(row.rates.oneShotRate) },
 	{ sortKey: 'retryRate', label: 'Retries/edit', title: 'Average immediate same-file retries per edit turn', sortValue: row => row.rates.retryRate, render: row => formatPerTurn(row.rates.retryRate) },
@@ -4754,15 +4757,6 @@ function filterLowUsageRows(rows: EfficiencyRow[], usage: ModelEfficiencyUsage):
 }
 
 const MODEL_COLOR_VARS = ['--stage-1-color', '--stage-2-color', '--stage-3-color', '--stage-4-color', '--success-fg', '--warning-fg', '--link-color'];
-const PROVIDER_COLOR_VARS: Record<string, string> = {
-	Anthropic: '--warning-fg',
-	OpenAI: '--success-fg',
-	Google: '--stage-3-color',
-	'Mistral AI': '--stage-2-color',
-	xAI: '--stage-4-color',
-	Alibaba: '--stage-1-color',
-	Microsoft: '--link-color',
-};
 
 function getColorForKey(key: string): string {
 	let hash = 0;
@@ -4772,9 +4766,7 @@ function getColorForKey(key: string): string {
 
 function getEfficiencyColor(model: string): string {
 	if (efficiencyColorMode === 'model') { return getColorForKey(model); }
-	const provider = getModelBillingProvider(model);
-	const colorVar = PROVIDER_COLOR_VARS[provider];
-	return colorVar ? `var(${colorVar})` : getColorForKey(provider);
+	return getVendorBrand(getModelBillingProvider(model)).color;
 }
 
 function formatMetricTick(metric: EfficiencyMetricDef, value: number): string {
@@ -4819,14 +4811,16 @@ function buildEfficiencyPoint(
 	</g>`;
 }
 
-function buildEfficiencyColorLegendHtml(rows: EfficiencyRow[]): string {
-	if (efficiencyColorMode !== 'vendor') { return ''; }
+/** Vendor legend doubling as a filter: click a vendor to hide or show its models. */
+function buildVendorFilterHtml(rows: EfficiencyRow[]): string {
 	const providers = [...new Set(rows.map(row => getModelBillingProvider(row.model)))].sort();
+	if (providers.length < 2) { return ''; }
 	const items = providers.map(provider => {
-		const model = rows.find(row => getModelBillingProvider(row.model) === provider)?.model ?? '';
-		return `<span class="efficiency-legend-item" style="--model-color:${getEfficiencyColor(model)}"><span aria-hidden="true"></span>${escapeHtml(provider)}</span>`;
+		const active = !efficiencyHiddenVendors.has(provider);
+		const count = rows.filter(row => getModelBillingProvider(row.model) === provider).length;
+		return `<button type="button" class="efficiency-legend-item${active ? '' : ' is-off'}" data-eff-vendor="${escapeHtml(provider)}" aria-pressed="${active}" title="${active ? 'Hide' : 'Show'} ${escapeHtml(provider)} models (${count})">${renderVendorBadgeSvg(provider, 16)}${escapeHtml(provider)}</button>`;
 	}).join('');
-	return `<div class="efficiency-vendor-legend" aria-label="Model vendor colors">${items}</div>`;
+	return `<div class="efficiency-vendor-legend" role="group" aria-label="Filter by model vendor">${items}</div>`;
 }
 
 function buildEfficiencyChartHtml(rows: EfficiencyRow[]): string {
@@ -4861,7 +4855,7 @@ function buildEfficiencyChartHtml(rows: EfficiencyRow[]): string {
 			<text class="efficiency-chart-hint" x="836" y="17" text-anchor="end">higher is better ↑</text>
 			${points}
 		</svg>
-	</div>${buildEfficiencyColorLegendHtml(chartRows)}`;
+	</div>`;
 }
 
 function buildChartControlsHtml(): string {
@@ -4940,13 +4934,16 @@ function buildModelEfficiencyContentHtml(): string {
 	if (!usage || Object.keys(usage).length === 0) {
 		return '<div class="model-leaderboard-empty"><strong>No per-model efficiency data for this period.</strong><span>Run local agent sessions with model and tool-call metadata, then refresh the dashboard.</span></div>';
 	}
-	const allRows = buildEfficiencyRows(usage);
+	const everyRow = buildEfficiencyRows(usage);
+	const allRows = everyRow.filter(row => !efficiencyHiddenVendors.has(getModelBillingProvider(row.model)));
+	const visibleUsage: ModelEfficiencyUsage = Object.fromEntries(allRows.map(row => [row.model, row.counters]));
 	const totalCalls = allRows.reduce((sum, row) => sum + row.counters.calls, 0);
-	const filtered = filterLowUsageRows(allRows, usage);
+	const filtered = filterLowUsageRows(allRows, visibleUsage);
 	const note = filtered.hiddenNote ? `<span class="model-leaderboard-filter-note">${filtered.hiddenNote}</span>` : '';
 	const filteredUsage: ModelEfficiencyUsage = Object.fromEntries(filtered.rows.map(row => [row.model, row.counters]));
 	const longTailModels = computeLongTailModels(filteredUsage);
 	return `<div class="efficiency-chart-header"><div><strong>Efficiency frontier</strong><span>One-shot edit rate is a local quality proxy, not a benchmark pass rate.</span></div>${buildChartControlsHtml()}</div>
+		${buildVendorFilterHtml(everyRow)}
 		${buildEfficiencyChartHtml(filtered.rows)}
 		<div class="model-leaderboard-heading"><div><strong>Most used models locally</strong><span>Ranked by your local turns; all averages use the same selected period.</span></div>${note}</div>
 		${buildEfficiencyTableHtml(filtered.rows, totalCalls, longTailModels)}`;
@@ -5025,6 +5022,12 @@ function setupModelEfficiencySection(): void {
 	}, true);
 	section.addEventListener('click', (event) => {
 		const target = event.target as HTMLElement;
+		const vendor = target.closest<HTMLButtonElement>('button[data-eff-vendor]')?.dataset.effVendor;
+		if (vendor) {
+			if (efficiencyHiddenVendors.has(vendor)) { efficiencyHiddenVendors.delete(vendor); } else { efficiencyHiddenVendors.add(vendor); }
+			rerenderModelEfficiencyContent();
+			return;
+		}
 		const metric = target.closest<HTMLButtonElement>('button[data-eff-metric]')?.dataset.effMetric as EfficiencyMetricKey | undefined;
 		if (metric && EFFICIENCY_METRICS.some(item => item.key === metric)) {
 			efficiencyMetric = metric;
