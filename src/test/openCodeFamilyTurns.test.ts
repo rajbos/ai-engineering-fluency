@@ -7,7 +7,8 @@ import { KiloDataAccess } from '../kilo';
 import { OpenCodeDataAccess } from '../opencode';
 
 // One session: two user prompts; the first has two assistant replies (text + tool),
-// the second one reply. tokens.total is cumulative across the session.
+// the second one reply. tokens.total is the total of that single API call (verified against
+// real stores), so a turn's tokens are the sum over its assistant messages.
 const messages = [
 	{ id: 'u1', role: 'user', time: { created: Date.UTC(2026, 0, 1) } },
 	{ id: 'a1', role: 'assistant', parentID: 'u1', modelID: 'model-a', tokens: { total: 100, output: 20, reasoning: 5 } },
@@ -37,16 +38,16 @@ function assertExpectedTurns(turns: Awaited<ReturnType<typeof buildOpenCodeFamil
 		{ toolName: 'read', arguments: '{"path":"a.ts"}', result: 'contents' },
 		{ toolName: 'bash', arguments: undefined, result: undefined },
 	]);
-	// Turn 1: cumulative 0 -> 160, output+reasoning 35 -> input 125, output 30, thinking 5.
-	assert.equal(t1.inputTokensEstimate, 125);
+	// Turn 1: per-call totals 100 + 160, output+reasoning 35 -> input 225, output 30, thinking 5.
+	assert.equal(t1.inputTokensEstimate, 225);
 	assert.equal(t1.outputTokensEstimate, 30);
 	assert.equal(t1.thinkingTokensEstimate, 5);
 	assert.equal(t2.turnNumber, 2);
 	assert.equal(t2.timestamp, null);
 	assert.equal(t2.assistantResponse, 'Sure.');
 	assert.equal(t2.model, 'model-b');
-	// Turn 2: cumulative 160 -> 250, output+reasoning 40 -> input 50, output 30, thinking 10.
-	assert.equal(t2.inputTokensEstimate, 50);
+	// Turn 2: per-call total 250, output+reasoning 40 -> input 210, output 30, thinking 10.
+	assert.equal(t2.inputTokensEstimate, 210);
 	assert.equal(t2.outputTokensEstimate, 30);
 	assert.equal(t2.thinkingTokensEstimate, 10);
 }
@@ -116,4 +117,47 @@ test('OpenCodeAdapter.analyzeUsage: leaves model switching empty when there are 
 	const analysis = await new OpenCodeAdapter(openCode).analyzeUsage('opencode.db#ses_1', ctx);
 	assert.equal(analysis.modelSwitching.totalRequests, 0);
 	assert.equal(analysis.modelSwitching.modelCount, 0);
+});
+
+// Cache fixture: input excludes cache; total = input + output + reasoning + cache.read + cache.write.
+const cacheMessages = [
+	{ id: 'cu1', role: 'user' },
+	{ id: 'ca1', role: 'assistant', parentID: 'cu1', modelID: 'model-c', tokens: { total: 10_000, input: 100, output: 50, reasoning: 0, cache: { read: 9_800, write: 50 } } },
+	{ id: 'ca2', role: 'assistant', parentID: 'cu1', modelID: 'model-c', tokens: { total: 10_400, input: 100, output: 50, reasoning: 0, cache: { read: 10_100, write: 150 } } },
+];
+
+test('OpenCode/Kilo model usage: inputTokens includes cache reads and writes, cachedReadTokens <= inputTokens', async () => {
+	const openCode = new OpenCodeDataAccess(null as any);
+	openCode.getOpenCodeMessagesForSession = async () => cacheMessages;
+	const kilo = new KiloDataAccess(null as any);
+	kilo.getKiloMessagesForSession = async () => cacheMessages;
+	for (const usage of [await openCode.getOpenCodeModelUsage('x'), await kilo.getKiloModelUsage('x')]) {
+		const u = usage['model-c'];
+		assert.equal(u.inputTokens, 100 + 9_800 + 50 + 100 + 10_100 + 150);
+		assert.equal(u.outputTokens, 100);
+		assert.equal(u.cachedReadTokens, 19_900);
+		assert.equal(u.cacheCreationTokens, 200);
+		assert.ok((u.cachedReadTokens ?? 0) <= u.inputTokens);
+	}
+});
+
+test('OpenCode/Kilo session tokens sum the per-call totals instead of taking the last one', async () => {
+	const openCode = new OpenCodeDataAccess(null as any);
+	openCode.getOpenCodeMessagesForSession = async () => cacheMessages;
+	const kilo = new KiloDataAccess(null as any);
+	kilo.getKiloMessagesForSession = async () => cacheMessages;
+	assert.equal((await openCode.getTokensFromOpenCodeSession('x')).tokens, 20_400);
+	assert.equal((await kilo.getTokensFromKiloSession('x')).tokens, 20_400);
+});
+
+test('OpenCode/Kilo messages that only report total still yield input = total - output', async () => {
+	const messagesNoParts = [
+		{ id: 'u', role: 'user' },
+		{ id: 'a', role: 'assistant', parentID: 'u', modelID: 'm', tokens: { total: 500, output: 100, reasoning: 20 } },
+	];
+	const openCode = new OpenCodeDataAccess(null as any);
+	openCode.getOpenCodeMessagesForSession = async () => messagesNoParts;
+	const usage = await openCode.getOpenCodeModelUsage('x');
+	assert.equal(usage['m'].inputTokens, 380);
+	assert.equal(usage['m'].outputTokens, 120);
 });

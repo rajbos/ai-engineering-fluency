@@ -20,6 +20,7 @@ import type {
 	LatencyHistogram,
 	VendorSessionStats,
 	VendorToolOutcomes,
+	ModelEfficiencyUsage,
 } from './types';
 import { mergeAutonomyUsage, recordAutonomy } from './autonomy';
 import { advanceCliAgentState, createCliAgentState, mergeAgentUsage, readVsCodeModeId, recordVsCodeRequestAgents, type CliAgentState } from './agentUsage';
@@ -1260,11 +1261,12 @@ function _muaMergeModeUsage(period: UsageAnalysisPeriod, analysis: SessionUsageA
 export function mergeModelEfficiencyTokens(
 	period: UsageAnalysisPeriod,
 	modelUsage: ModelUsage | undefined,
-	modelPricing: { [key: string]: ModelPricing }
+	modelPricing: { [key: string]: ModelPricing },
+	sessionEfficiency?: ModelEfficiencyUsage
 ): void {
 	if (!modelUsage || Object.keys(modelUsage).length === 0) { return; }
 	if (!period.modelEfficiency) { period.modelEfficiency = {}; }
-	applyModelUsageToEfficiency(period.modelEfficiency, modelUsage, modelPricing);
+	applyModelUsageToEfficiency(period.modelEfficiency, modelUsage, modelPricing, sessionEfficiency);
 }
 
 /**

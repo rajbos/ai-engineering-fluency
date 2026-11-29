@@ -189,6 +189,8 @@ For sources that report the TTL breakdown (`cache_creation.ephemeral_1h_input_to
 - Cache reads use the explicit per-model `cachedInputCostPerMillion` values in `modelPricing.json` (for example: GPT-4o = 50% of input, GPT-4.1 = 25%, GPT-5.4 = 10%)
 - Note: OpenAI cache creation does not incur an extra fee, so `cacheCreationCostPerMillion` is not set for OpenAI models.
 
+**Contract:** for every source, `inputTokens` includes cache reads and cache creation, so `cachedReadTokens <= inputTokens`. OpenCode and Kilo store `tokens.input` without the cache parts and a per-API-call `tokens.total` (input + output + reasoning + cache read + cache write), so `src/openCodeFamilyTokens.ts` adds the cache parts to the input. `modelEfficiency.cacheContractViolated` reports a violation (the cache rates then render as "—"), it does not clamp.
+
 ### Which data sources provide cache token breakdowns?
 
 Cache-aware pricing only applies when the session source actually exposes how many tokens were cached vs. uncached:

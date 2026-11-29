@@ -62,6 +62,10 @@ Additional fields for fluency score calculation:
 }
 ```
 
+Each mode count is a count of human turns. For Claude Code and Claude Desktop sessions a turn is a
+`user` event that passes `isHumanUserTurn`; tool results and harness-injected wrappers are not counted, so
+the mode counts of a session add up to its `interactions`.
+
 #### Serialized Complex Objects
 
 JSON-serialized objects for detailed breakdowns:
