@@ -1,0 +1,438 @@
+// src/index.js
+import { appendFileSync, readFileSync } from "node:fs";
+
+// src/commentTemplate.js
+var COMMENT_MARKER = "<!-- ai-engineering-fluency:pr-ai-cost:v1 -->";
+var TEMPLATE = `${COMMENT_MARKER}
+### \u{1F916} AI cost of this PR \u2014 AI Engineering Fluency
+
+| Metric | This runner (local sessions) | Sharing server (team reports) | Cloud agent (agents API) |
+|---|---:|---:|---:|
+| Agent sessions | {{localSessions}} | {{serverSessions}} | \u2014 |
+| Tokens | {{localTokens}} | {{serverTokens}} | \u2014 |
+| Interactions | {{localInteractions}} | {{serverInteractions}} | \u2014 |
+| Estimated cost | {{localCost}} | {{serverCost}} | \u2014 |
+| Copilot AI credits | {{localCredits}} | {{serverCredits}} | {{cloudCredits}} |
+| Corrections detected | {{localCorrections}} | {{serverCorrections}} | \u2014 |
+
+{{workItemsSection}}
+_Sources: local = the {{cliPackage}} CLI run on this runner (work-items --json, last {{windowDays}} days, filtered to {{repository}}#{{prNumber}}); server = aggregates uploaded to the sharing server; cloud agent = gh api agents-repos tasks (AI credits, nano-credits/1e9). Costs are estimates from the bundled public price list, not your bill._
+
+_Updated {{updatedAt}} \xB7 [docs](https://github.com/rajbos/ai-engineering-fluency/blob/main/docs/specs/pr-ai-cost-action.md)_
+`;
+var WORK_ITEMS_TEMPLATE = `#### Work items linked to #{{prNumber}} ({{count}})
+
+{{rows}}
+`;
+var WORK_ITEM_ROW = "- **{{title}}** \u2014 {{sessions}} session(s), {{tokens}} tokens{{cost}}{{credits}}{{corrections}} ({{editors}})";
+var EMPTY_WORK_ITEMS = "_No agent sessions linked to #{{prNumber}} were found in the scanned window._";
+function formatTokens(n) {
+  if (!Number.isFinite(n) || n <= 0) {
+    return "0";
+  }
+  if (n >= 1e6) {
+    return `${trimNum(n / 1e6)}M`;
+  }
+  if (n >= 1e3) {
+    return `${trimNum(n / 1e3)}K`;
+  }
+  return String(Math.round(n));
+}
+function trimNum(x) {
+  return String(Math.round(x * 10) / 10);
+}
+function formatUsd(n) {
+  if (!Number.isFinite(n) || n <= 0) {
+    return "$0";
+  }
+  return `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+function formatCredits(n) {
+  if (!Number.isFinite(n) || n <= 0) {
+    return "0";
+  }
+  return n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function cell(value, formatted) {
+  return Number.isFinite(value) && value > 0 ? formatted : "\u2014";
+}
+function fill(template, values) {
+  return template.replace(/\{\{(\w+)\}\}/g, (all, key) => key in values ? String(values[key]) : all);
+}
+function buildCommentBody(data) {
+  const rows = (data.items ?? []).slice(0, 10).map((item) => fill(WORK_ITEM_ROW, {
+    title: item.title || item.id,
+    sessions: item.sessions?.length ?? 0,
+    tokens: formatTokens(item.tokens ?? 0),
+    cost: item.costUsd ? `, ${formatUsd(item.costUsd)} est.` : "",
+    credits: item.copilotCredits ? `, ${formatCredits(item.copilotCredits)} AI credits` : "",
+    corrections: item.corrections ? `, ${item.corrections} corrections` : "",
+    editors: (item.editors ?? []).join(", ")
+  }));
+  const workItemsSection = rows.length > 0 ? fill(WORK_ITEMS_TEMPLATE, { prNumber: data.prNumber, count: rows.length, rows: rows.join("\n") }) : fill(EMPTY_WORK_ITEMS, { prNumber: data.prNumber });
+  return fill(TEMPLATE, {
+    localSessions: cell(data.local.sessions, String(data.local.sessions)),
+    localTokens: cell(data.local.tokens, formatTokens(data.local.tokens)),
+    localInteractions: cell(data.local.interactions, String(data.local.interactions)),
+    localCost: cell(data.local.costUsd, formatUsd(data.local.costUsd)),
+    localCredits: cell(data.local.copilotCredits, formatCredits(data.local.copilotCredits)),
+    localCorrections: cell(data.local.corrections, String(data.local.corrections)),
+    serverSessions: cell(data.server.sessions, String(data.server.sessions)),
+    serverTokens: cell(data.server.tokens, formatTokens(data.server.tokens)),
+    serverInteractions: cell(data.server.interactions, String(data.server.interactions)),
+    serverCost: cell(data.server.costUsd, formatUsd(data.server.costUsd)),
+    serverCredits: cell(data.server.copilotCredits, formatCredits(data.server.copilotCredits)),
+    serverCorrections: cell(data.server.corrections, String(data.server.corrections)),
+    cloudCredits: cell(data.cloudCredits, formatCredits(data.cloudCredits)),
+    workItemsSection,
+    repository: data.repository,
+    prNumber: data.prNumber,
+    windowDays: data.windowDays,
+    cliPackage: data.cliPackage,
+    updatedAt: data.updatedAt
+  });
+}
+
+// src/sanitize.js
+var CONTROL_AND_INVISIBLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u{E0000}-\u{E007F}]/gu;
+var HTML_COMMENT = /<!--[\s\S]*?-->/g;
+function sanitizeText(text, maxLength = 80) {
+  if (typeof text !== "string") {
+    return "";
+  }
+  return text.replace(HTML_COMMENT, "").replace(CONTROL_AND_INVISIBLE, "").trim().slice(0, maxLength);
+}
+
+// src/github.js
+var API_BASE = process.env.GITHUB_API_URL || "https://api.github.com";
+async function request(token, method, path, body) {
+  const response = await fetch(`${API_BASE}${path}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/vnd.github+json",
+      "User-Agent": "ai-engineering-fluency-pr-ai-cost-action",
+      "X-GitHub-Api-Version": "2022-11-28",
+      ...body !== void 0 ? { "Content-Type": "application/json" } : {}
+    },
+    body: body !== void 0 ? JSON.stringify(body) : void 0
+  });
+  if (!response.ok) {
+    const detail = await response.text().catch(() => "");
+    throw new Error(`GitHub API ${method} ${path} failed: ${response.status} ${detail.slice(0, 300)}`);
+  }
+  return response.status === 204 ? null : await response.json();
+}
+async function findMarkerComment(token, owner, repo, prNumber) {
+  const comments = await request(
+    token,
+    "GET",
+    `/repos/${owner}/${repo}/issues/${prNumber}/comments?per_page=100`
+  );
+  if (!Array.isArray(comments)) {
+    return null;
+  }
+  return comments.find((c) => typeof c.body === "string" && c.body.includes(COMMENT_MARKER)) ?? null;
+}
+async function upsertPrComment(token, owner, repo, prNumber, body) {
+  const existing = await findMarkerComment(token, owner, repo, prNumber);
+  if (existing) {
+    const updated = await request(token, "PATCH", `/repos/${owner}/${repo}/issues/comments/${existing.id}`, { body });
+    return { id: updated.id, url: updated.html_url };
+  }
+  const created = await request(token, "POST", `/repos/${owner}/${repo}/issues/${prNumber}/comments`, { body });
+  return { id: created.id, url: created.html_url };
+}
+
+// src/runCli.js
+import { spawnSync } from "node:child_process";
+var CLI_TIMEOUT_MS = 10 * 6e4;
+async function runWorkItemsJson({ cliVersion, windowDays, repository, prNumber, workspace }) {
+  const empty = {
+    lastUpdated: (/* @__PURE__ */ new Date()).toISOString(),
+    windowDays,
+    ...repository ? { repository } : {},
+    ...prNumber !== void 0 ? { pr: prNumber } : {},
+    items: [],
+    ungroupedCount: 0,
+    totals: { sessions: 0, tokens: 0, interactions: 0 }
+  };
+  const pkg = `@rajbos/ai-engineering-fluency@${cliVersion || "latest"}`;
+  const args = ["-y", pkg, "work-items", "--json", "--window", String(windowDays)];
+  if (repository) {
+    args.push("--repository", repository);
+  }
+  if (prNumber !== void 0) {
+    args.push("--pr", String(prNumber));
+  }
+  const bin = process.platform === "win32" ? "npx.cmd" : "npx";
+  const result = spawnSync(bin, args, {
+    cwd: workspace || process.cwd(),
+    encoding: "utf8",
+    timeout: CLI_TIMEOUT_MS,
+    maxBuffer: 64 * 1024 * 1024,
+    env: { ...process.env }
+  });
+  if (result.error) {
+    console.warn(`[pr-ai-cost] could not spawn npx (${result.error.message}); continuing without local data`);
+    return empty;
+  }
+  if (result.status !== 0) {
+    console.warn(`[pr-ai-cost] CLI exited with ${result.status}; stderr: ${String(result.stderr).slice(0, 500)}`);
+    return empty;
+  }
+  try {
+    const parsed = JSON.parse(result.stdout);
+    if (!parsed || !Array.isArray(parsed.items)) {
+      throw new Error("payload has no items array");
+    }
+    return parsed;
+  } catch (err) {
+    console.warn(`[pr-ai-cost] could not parse CLI JSON output (${err.message}); continuing without local data`);
+    return empty;
+  }
+}
+
+// src/cloudAgent.js
+import { execFileSync } from "node:child_process";
+var MAX_TASK_DETAILS = 100;
+function ghApi(token, path, jq) {
+  const args = ["api", path];
+  if (jq) {
+    args.push("--jq", jq);
+  }
+  const out = execFileSync("gh", args, {
+    encoding: "utf8",
+    timeout: 6e4,
+    maxBuffer: 32 * 1024 * 1024,
+    env: { ...process.env, GH_TOKEN: token }
+  });
+  return out.trim();
+}
+function collectCloudAgentCredits(token, owner, repo) {
+  const zeros = { aiCredits: 0, premiumRequests: 0, tasksScanned: 0 };
+  try {
+    const listJson = ghApi(token, `/agents/repos/${owner}/${repo}/tasks?per_page=100`);
+    const tasks = JSON.parse(listJson || "[]");
+    if (!Array.isArray(tasks)) {
+      return zeros;
+    }
+    let aiNano = 0;
+    let premium = 0;
+    for (const task of tasks.slice(0, MAX_TASK_DETAILS)) {
+      const id = task.id ?? task.task_id;
+      if (id === void 0 || id === null) {
+        continue;
+      }
+      try {
+        const detail = JSON.parse(ghApi(token, `/agents/repos/${owner}/${repo}/tasks/${id}`));
+        for (const session of detail.sessions ?? []) {
+          const usage = session?.usage ?? {};
+          const amount = Number(usage.amount ?? usage.credits ?? 0);
+          if (usage.type === "ai_credits") {
+            aiNano += amount;
+          } else if (usage.type === "premium_requests") {
+            premium += amount;
+          }
+        }
+      } catch {
+      }
+    }
+    return { aiCredits: aiNano / 1e9, premiumRequests: premium, tasksScanned: Math.min(tasks.length, MAX_TASK_DETAILS) };
+  } catch (err) {
+    console.warn(`[pr-ai-cost] cloud-agent credits unavailable (${err.message?.split("\n")[0]}); continuing without them`);
+    return zeros;
+  }
+}
+
+// src/sharingServer.js
+async function request2(baseUrl, token, method, path, body) {
+  const response = await fetch(`${baseUrl}${path}`, {
+    method,
+    headers: {
+      ...token ? { Authorization: `Bearer ${token}` } : {},
+      ...body !== void 0 ? { "Content-Type": "application/json" } : {},
+      Accept: "application/json",
+      "User-Agent": "ai-engineering-fluency-pr-ai-cost-action"
+    },
+    body: body !== void 0 ? JSON.stringify(body) : void 0,
+    signal: AbortSignal.timeout(3e4)
+  });
+  if (!response.ok) {
+    const detail = await response.text().catch(() => "");
+    throw new Error(`sharing server ${method} ${path} failed: ${response.status} ${detail.slice(0, 200)}`);
+  }
+  return response.json();
+}
+async function getPrAiSpend(baseUrl, token, owner, repo, prNumber) {
+  try {
+    const data = await request2(baseUrl, token, "GET", `/api/repos/${owner}/${repo}/ai-spend?pr=${prNumber}`);
+    return data?.aggregate ?? emptyAggregate();
+  } catch (err) {
+    console.warn(`[pr-ai-cost] sharing-server PR aggregate unavailable (${err.message}); continuing without it`);
+    return emptyAggregate();
+  }
+}
+function emptyAggregate() {
+  return { sessions: 0, tokens: 0, interactions: 0, estimatedCostUsd: 0, copilotCredits: 0, corrections: 0, uploaders: 0 };
+}
+async function postAiSpend(baseUrl, token, owner, repo, payload) {
+  try {
+    await request2(baseUrl, token, "POST", `/api/repos/${owner}/${repo}/ai-spend`, payload);
+    return true;
+  } catch (err) {
+    console.warn(`[pr-ai-cost] sharing-server report failed (${err.message})`);
+    return false;
+  }
+}
+function buildAiSpendReport({ period, prNumber, windowDays, totals, cloudCredits, cliVersion, generatedAt }) {
+  return {
+    period,
+    ...prNumber ? { prNumber } : {},
+    windowDays,
+    sessions: totals.sessions ?? 0,
+    interactions: totals.interactions ?? 0,
+    tokens: totals.tokens ?? 0,
+    estimatedCostUsd: round4(totals.costUsd ?? 0),
+    copilotCredits: round4((totals.copilotCredits ?? 0) + (cloudCredits ?? 0)),
+    corrections: totals.corrections ?? 0,
+    workItems: totals.workItems ?? 0,
+    ...cloudCredits ? { cloudAgentCredits: round4(cloudCredits) } : {},
+    generatedAt,
+    clientVersion: cliVersion
+  };
+}
+function round4(n) {
+  return Math.round(n * 1e4) / 1e4;
+}
+
+// src/index.js
+function input(name, fallback = "") {
+  const base = name.toUpperCase().replace(/ /g, "_");
+  return process.env[`INPUT_${base}`] ?? process.env[`INPUT_${base.replace(/-/g, "_")}`] ?? fallback;
+}
+function inputBool(name, fallback) {
+  const raw = input(name);
+  if (raw === "") {
+    return fallback;
+  }
+  return raw === "true" || raw === "1" || raw === "yes";
+}
+function setOutput(name, value) {
+  const file = process.env.GITHUB_OUTPUT;
+  if (!file) {
+    return;
+  }
+  appendFileSync(file, `${name}=${String(value).replace(/\r?\n/g, " ")}
+`);
+}
+function fail(message) {
+  console.error(`[pr-ai-cost] ${message}`);
+  process.exitCode = 1;
+}
+function readEvent() {
+  try {
+    return JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
+  } catch {
+    return {};
+  }
+}
+function utcPeriod(date = /* @__PURE__ */ new Date()) {
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+async function main() {
+  const mode = input("mode", "comment");
+  if (!["comment", "report", "both"].includes(mode)) {
+    throw new Error(`invalid mode "${mode}" (expected comment|report|both)`);
+  }
+  const token = input("github-token");
+  const commentOnPr = inputBool("comment-on-pr", true);
+  const serverUrl = input("sharing-server-url").replace(/\/$/, "");
+  const serverToken = input("sharing-server-token");
+  const windowDays = Number.parseInt(input("window-days", "30"), 10) || 30;
+  const cliVersion = input("cli-version", "latest");
+  const includeCloudAgent = inputBool("include-cloud-agent", false);
+  const [owner, repo] = (process.env.GITHUB_REPOSITORY || "").split("/");
+  if (!owner || !repo) {
+    throw new Error("GITHUB_REPOSITORY is not set to owner/repo");
+  }
+  const event = readEvent();
+  const prNumberRaw = input("pr-number") || event.pull_request?.number;
+  const prNumber = prNumberRaw ? Number.parseInt(String(prNumberRaw), 10) : void 0;
+  if ((mode === "comment" || mode === "both") && commentOnPr && !Number.isInteger(prNumber)) {
+    throw new Error("no PR number: set the pr-number input or run on a pull_request event");
+  }
+  const repository = `${owner}/${repo}`;
+  console.log(`[pr-ai-cost] mode=${mode} repo=${repository} pr=${prNumber ?? "-"} window=${windowDays}d cli=@${cliVersion}`);
+  const payload = await runWorkItemsJson({
+    cliVersion,
+    windowDays,
+    repository,
+    prNumber,
+    workspace: process.env.GITHUB_WORKSPACE || process.cwd()
+  });
+  const totals = payload.totals ?? { sessions: 0, tokens: 0, interactions: 0 };
+  const local = {
+    sessions: totals.sessions ?? 0,
+    tokens: totals.tokens ?? 0,
+    interactions: totals.interactions ?? 0,
+    costUsd: totals.costUsd ?? 0,
+    copilotCredits: totals.copilotCredits ?? 0,
+    corrections: totals.corrections ?? 0
+  };
+  const cloud = includeCloudAgent ? collectCloudAgentCredits(token, owner, repo) : { aiCredits: 0, premiumRequests: 0, tasksScanned: 0 };
+  let server = { sessions: 0, tokens: 0, interactions: 0, costUsd: 0, copilotCredits: 0, corrections: 0 };
+  if (serverUrl && prNumber) {
+    const aggregate = await getPrAiSpend(serverUrl, serverToken, owner, repo, prNumber);
+    server = {
+      sessions: aggregate.sessions ?? 0,
+      tokens: aggregate.tokens ?? 0,
+      interactions: aggregate.interactions ?? 0,
+      costUsd: aggregate.estimatedCostUsd ?? 0,
+      copilotCredits: aggregate.copilotCredits ?? 0,
+      corrections: aggregate.corrections ?? 0
+    };
+  }
+  if ((mode === "comment" || mode === "both") && commentOnPr) {
+    const items = (payload.items ?? []).map((item) => ({ ...item, title: sanitizeText(item.title ?? "") }));
+    const body = buildCommentBody({
+      local,
+      server,
+      cloudCredits: cloud.aiCredits,
+      items,
+      repository,
+      prNumber,
+      windowDays,
+      cliPackage: `@rajbos/ai-engineering-fluency@${cliVersion}`,
+      updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+    });
+    const comment = await upsertPrComment(token, owner, repo, prNumber, body);
+    setOutput("comment-id", comment.id);
+    setOutput("comment-url", comment.url);
+    console.log(`[pr-ai-cost] comment ${comment.id} ${comment.url}`);
+  }
+  let reported = false;
+  if ((mode === "report" || mode === "both") && serverUrl) {
+    if (!serverToken) {
+      throw new Error("sharing-server-token is required when reporting to a sharing server");
+    }
+    const report = buildAiSpendReport({
+      period: utcPeriod(),
+      prNumber,
+      windowDays,
+      totals: { ...totals, workItems: payload.items?.length ?? 0 },
+      cloudCredits: cloud.aiCredits,
+      cliVersion,
+      generatedAt: (/* @__PURE__ */ new Date()).toISOString()
+    });
+    reported = await postAiSpend(serverUrl, serverToken, owner, repo, report);
+    console.log(`[pr-ai-cost] ai-spend report ${reported ? "accepted" : "failed"}`);
+  }
+  setOutput("pr-sessions", local.sessions);
+  setOutput("pr-tokens", local.tokens);
+  setOutput("pr-cost-usd", local.costUsd);
+  setOutput("pr-ai-credits", local.copilotCredits + cloud.aiCredits);
+  setOutput("pr-corrections", local.corrections);
+  setOutput("ai-spend-reported", reported);
+}
+main().catch((err) => fail(err.stack || String(err)));
