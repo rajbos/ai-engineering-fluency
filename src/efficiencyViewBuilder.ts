@@ -53,7 +53,31 @@ export const EFFICIENCY_BEHAVIOR_WEEKS = 12;
  * lines-of-code fallback buildSessionEfficiencyAttribution() uses for deletion-only sessions,
  * which carry no top-level LOC (see sessionLocFromUsageAnalysis).
  */
-export type EfficiencySessionAnalysis = Pick<SessionUsageAnalysis, 'modelEfficiency' | 'sessionDuration' | 'applyUsage' | 'skillCalls' | 'editScope'>;
+export type EfficiencySessionAnalysis = Pick<SessionUsageAnalysis, 'modelEfficiency' | 'sessionDuration' | 'applyUsage' | 'skillCalls' | 'editScope'> & Partial<Pick<SessionUsageAnalysis, 'toolCalls'>>;
+
+/** Sums a per-tool count map. */
+function sumCounts(counts: { [tool: string]: number } | undefined): number {
+	return Object.values(counts ?? {}).reduce((a, b) => a + b, 0);
+}
+
+/** The session's tool-call total and, when its log carried verdicts, how many calls had one and how many failed. */
+function toolOutcomeFields(toolCalls: SessionUsageAnalysis['toolCalls'] | undefined): Pick<EfficiencySessionInput, 'toolCalls' | 'toolsWithVerdict' | 'toolFailures'> {
+	const verdicts = sumCounts(toolCalls?.completedByTool);
+	return {
+		...(toolCalls?.total ? { toolCalls: toolCalls.total } : {}),
+		...(verdicts > 0 ? { toolsWithVerdict: verdicts, toolFailures: sumCounts(toolCalls?.failuresByTool) } : {}),
+	};
+}
+
+/** The skill-call counts when any skill was detected; absent (not an empty map) otherwise. */
+function detectedSkillCalls(skillCalls: SessionUsageAnalysis['skillCalls'] | undefined): { [skillName: string]: number } | undefined {
+	return skillCalls?.byName && Object.keys(skillCalls.byName).length > 0 ? skillCalls.byName : undefined;
+}
+
+/** The retry-share counters, only when some edit turn tracked them. */
+function retryShareFields(totals: Pick<ModelEfficiencyCounters, 'retryEditTurns' | 'retryTrackedEditTurns'>): Pick<EfficiencySessionInput, 'retryEditTurns' | 'retryTrackedEditTurns'> {
+	return totals.retryTrackedEditTurns !== undefined ? { retryEditTurns: totals.retryEditTurns, retryTrackedEditTurns: totals.retryTrackedEditTurns } : {};
+}
 
 /** The session fields {@link toEfficiencySessionInput} reads; a `SessionFileCache` satisfies it. */
 export type EfficiencySessionSource = Pick<SessionFileCache, 'interactions' | 'tokens' | 'actualTokens'> & {
@@ -69,19 +93,19 @@ export function toEfficiencySessionInput(session: EfficiencySessionSource, dayKe
 	let editTurns = 0;
 	const retryTotals: Pick<ModelEfficiencyCounters, 'retryEditTurns' | 'retryTrackedEditTurns'> = {};
 	for (const c of Object.values(ua?.modelEfficiency ?? {})) { editTurns += c.editTurns; addRetryShare(retryTotals, c); }
-	const skillCalls = ua?.skillCalls?.byName && Object.keys(ua.skillCalls.byName).length > 0
-		? ua.skillCalls.byName
-		: undefined;
 	return {
 		dayKey,
 		activeDurationMs: ua?.sessionDuration?.activeDurationMs,
 		editTurns,
-		...(retryTotals.retryTrackedEditTurns !== undefined ? { retryEditTurns: retryTotals.retryEditTurns, retryTrackedEditTurns: retryTotals.retryTrackedEditTurns } : {}),
+		...retryShareFields(retryTotals),
 		applies: ua?.applyUsage?.totalApplies,
 		codeBlocks: ua?.applyUsage?.totalCodeBlocks,
 		interactions: session.interactions,
 		totalTokens: preferActualTokens(session.actualTokens, session.tokens),
-		skillCalls,
+		skillCalls: detectedSkillCalls(ua?.skillCalls),
+		// Tool outcomes per session, so a failure rate can be keyed by editor with no new parsing.
+		// Absent (not 0) when the adapter records no verdicts: that reads as "not measured".
+		...toolOutcomeFields(ua?.toolCalls),
 		editor,
 	};
 }

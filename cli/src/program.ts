@@ -10,6 +10,7 @@ import { environmentalCommand } from './commands/environmental';
 import { fluencyCommand } from './commands/fluency';
 import { diagnosticsCommand } from './commands/diagnostics';
 import { chartCommand } from './commands/chart';
+import { compareCommand } from './commands/compare';
 import { usageAnalysisCommand } from './commands/usageAnalysis';
 import { allCommand } from './commands/all';
 import { segmentCommand } from './commands/segment';
@@ -52,6 +53,7 @@ export function createProgram(): Command {
 	program.addCommand(fluencyCommand);
 	program.addCommand(diagnosticsCommand);
 	program.addCommand(chartCommand);
+	program.addCommand(compareCommand);
 	program.addCommand(usageAnalysisCommand);
 	program.addCommand(allCommand);
 	program.addCommand(segmentCommand);

@@ -2,7 +2,8 @@ import type { ApplyButtonUsage, DailyModelEfficiency, DailyModelEfficiencyEntry,
 import type { CacheBreakagePeriodStats } from './cacheBreakage';
 import { getModelDisplayName } from './webview/shared/modelUtils';
 import { getModelBillingProvider } from './chartDataBuilder';
-import { addRetryShare, cacheContractViolated, createEmptyDailyModelEfficiencyEntry, medianTurnSeconds, mergeDailyModelEfficiency, mergeTurnLatency, outputTokensPerSecond, retryShareOf, turnTokenBasis } from './modelEfficiency';
+import { addRetryShare, cacheContractViolated, createEmptyDailyModelEfficiencyEntry, deriveModelEfficiencyRates, medianTurnSeconds, mergeDailyModelEfficiency, mergeTurnLatency, outputTokensPerSecond, retryShareOf, turnTokenBasis } from './modelEfficiency';
+import { getHarnessKind, type HarnessKind } from './editorIcons';
 
 /**
  * Efficiency analysis — pure computations behind the "Efficiency" view.
@@ -79,6 +80,12 @@ export interface EfficiencySessionInput {
 	totalTokens?: number;
 	/** Agent-skill invocation counts by skill name (e.g. { graphify: 2 }); absent when none detected. */
 	skillCalls?: { [skillName: string]: number };
+	/** Tool calls in this session (all tools). Absent when the adapter records none. */
+	toolCalls?: number;
+	/** Tool calls whose log carried an explicit success/failure verdict; the denominator of the failure rate. */
+	toolsWithVerdict?: number;
+	/** Of those, the calls flagged as failed. */
+	toolFailures?: number;
 	/**
 	 * Editor/agent display name this session ran in (e.g. "VS Code", "Claude Code").
 	 * Absent for sessions whose editor could not be determined — those are counted
@@ -1952,6 +1959,269 @@ export function compareModelAcrossHarnesses(
 	const a = computeModelPeriodMetrics(daysA, model, editorA, filter, cutoff, costBasis);
 	const b = computeModelPeriodMetrics(daysB, model, editorB, filter, cutoff, costBasis);
 	return a && b ? compareModels(a, b) : null;
+}
+
+// ---------------------------------------------------------------------------
+// Harness comparison (Efficiency › Compare)
+// ---------------------------------------------------------------------------
+
+/** Turns a harness needs before its per-turn ratios are shown; below it they are null ("—"). */
+export const MIN_HARNESS_TURNS = 20;
+/** Edit turns a harness needs before its edit-based ratios are shown. */
+export const MIN_HARNESS_EDIT_TURNS = 10;
+/** Sessions a harness needs before its skill usage ratios are shown. */
+export const MIN_HARNESS_SESSIONS = 5;
+/** Tool calls with an explicit success/failure verdict needed before a failure rate is shown. */
+export const MIN_HARNESS_TOOL_VERDICTS = 20;
+
+/** Whether rows are single editors or whole kinds of harness (CLI / IDE / desktop app). */
+export type HarnessScope = 'editor' | 'kind';
+
+/** The Compare tab's picker state. */
+export interface HarnessCompareSelection {
+	scope: HarnessScope;
+	window: ModelCompareWindowId;
+}
+
+/** Skill usage of one harness, from the per-session behaviour samples. Detection counts, not proof of use. */
+export interface HarnessSkillStats {
+	sessions: number;
+	sessionsWithSkill: number;
+	/** Share of sessions that used a skill; null below {@link MIN_HARNESS_SESSIONS}. */
+	skillSessionShare: number | null;
+	skillCalls: number;
+	/** Skill calls per 100 turns; null below the session floor or without turns. */
+	skillCallsPer100Turns: number | null;
+	distinctSkills: number;
+	/** False when no skill call was detected at all: the adapter may not detect skills, so 0 is not "never used". */
+	detected: boolean;
+}
+
+/** One row of the comparison: an editor, or a kind of harness rolled up from its editors. */
+export interface HarnessRow {
+	/** The editor label (scope `editor`) or the {@link HarnessKind} (scope `kind`). */
+	id: string;
+	kind: HarnessKind;
+	/** Editors folded into this row (one for an editor row). */
+	editors: string[];
+	sessions: number;
+	turns: number;
+	editTurns: number;
+	cost: number;
+	costPerTurn: number | null;
+	/** Lines changed over the editors that measure them; null when none does ("Not measured", never 0). */
+	linesChanged: number | null;
+	/** Cost per 1,000 changed lines, over the measuring editors only; null when no editor measures lines. */
+	costPer1kLines: number | null;
+	/** Editors whose lines (and cost) feed `costPer1kLines`. */
+	linesMeasuredBy: string[];
+	/** Editors of this row that record no lines and are therefore left out of `costPer1kLines`. */
+	linesNotMeasuredBy: string[];
+	costPerOneShotEdit: number | null;
+	oneShotRate: number | null;
+	/** Retries per edit turn, as a ratio (it can exceed 1); not a share. */
+	retriesPerEditTurn: number | null;
+	freshInputPerTurn: number | null;
+	cacheReadShare: number | null;
+	toolCallsPerTurn: number | null;
+	/** Failed share of tool calls that carried an explicit verdict; null when not recorded or below the floor. */
+	toolFailureRate: number | null;
+	/** Tool calls with an explicit verdict behind `toolFailureRate`. */
+	toolVerdicts: number;
+	/** Share of tokens per task category (0..1), for the task-mix warning. */
+	taskMix: { [category: string]: number };
+	turnSampleSufficient: boolean;
+	editSampleSufficient: boolean;
+	/** True when the harness booked tokens but no turns, so per-turn ratios have no basis. */
+	tokensWithoutTurns: boolean;
+	/** True when an adapter booked more cache reads than input; cache figures are then null. */
+	cacheContractViolated: boolean;
+	/** Skill usage; null when the window holds no sessions for this harness. */
+	skills: HarnessSkillStats | null;
+}
+
+export interface HarnessComparison {
+	window: ModelCompareWindow;
+	scope: HarnessScope;
+	/** Rows with data, highest cost first. */
+	rows: HarnessRow[];
+	/** True when two rows with enough turns differ in task mix by more than the divergence threshold. */
+	taskMixDiverges: boolean;
+	/** True when the window starts before the session-derived behaviour window, so skill/tool columns are partial. */
+	behaviorGap: boolean;
+}
+
+interface HarnessEditorTotals {
+	editor: string;
+	entry: DailyModelEfficiencyEntry;
+	taskTokens: Map<string, number>;
+	linesSeen: boolean;
+}
+
+function harnessEditorTotals(days: ModelDailyInput[]): HarnessEditorTotals[] {
+	const byEditor = new Map<string, HarnessEditorTotals>();
+	for (const day of days) {
+		if (!day.editor || !day.modelEfficiency) { continue; }
+		let totals = byEditor.get(day.editor);
+		if (!totals) {
+			totals = { editor: day.editor, entry: createEmptyDailyModelEfficiencyEntry(), taskTokens: new Map(), linesSeen: false };
+			byEditor.set(day.editor, totals);
+		}
+		for (const [model, e] of Object.entries(day.modelEfficiency)) {
+			// A lines field that is absent (or null) was not measured; it is never coerced to 0 here.
+			if (typeof e.linesAdded === 'number' || typeof e.linesRemoved === 'number') { totals.linesSeen = true; }
+			mergeDailyModelEfficiency({ [model]: totals.entry }, { [model]: e });
+		}
+		for (const [category, usage] of Object.entries(day.taskCategoryUsage ?? {})) {
+			totals.taskTokens.set(category, (totals.taskTokens.get(category) ?? 0) + usage.tokens);
+		}
+	}
+	return [...byEditor.values()].filter(t => t.entry.inputTokens + t.entry.outputTokens > 0);
+}
+
+/** An editor measures lines only when it recorded some in the window: a window of zeros reads as not measured. */
+function editorMeasuresLines(t: HarnessEditorTotals): boolean {
+	return t.linesSeen && t.entry.linesAdded + t.entry.linesRemoved > 0;
+}
+
+function harnessSkillStats(sessions: EfficiencySessionInput[]): HarnessSkillStats | null {
+	if (sessions.length === 0) { return null; }
+	let withSkill = 0, calls = 0, interactions = 0;
+	const names = new Set<string>();
+	for (const s of sessions) {
+		interactions += s.interactions ?? 0;
+		const entries = Object.entries(s.skillCalls ?? {}).filter(([, n]) => n > 0);
+		if (entries.length === 0) { continue; }
+		withSkill++;
+		for (const [name, n] of entries) { calls += n; names.add(name); }
+	}
+	const enough = sessions.length >= MIN_HARNESS_SESSIONS;
+	return {
+		sessions: sessions.length,
+		sessionsWithSkill: withSkill,
+		skillSessionShare: enough ? withSkill / sessions.length : null,
+		skillCalls: calls,
+		skillCallsPer100Turns: enough && interactions > 0 ? (calls / interactions) * 100 : null,
+		distinctSkills: names.size,
+		detected: calls > 0,
+	};
+}
+
+function harnessToolVerdicts(sessions: EfficiencySessionInput[]): { verdicts: number; failures: number } {
+	let verdicts = 0, failures = 0;
+	for (const s of sessions) { verdicts += s.toolsWithVerdict ?? 0; failures += s.toolFailures ?? 0; }
+	return { verdicts, failures };
+}
+
+/** True when any two rows that cleared the turn floor differ by more than the threshold in some task category's share. */
+function harnessTaskMixDiverges(rows: HarnessRow[]): boolean {
+	const comparable = rows.filter(r => r.turnSampleSufficient && Object.keys(r.taskMix).length > 0);
+	for (let i = 0; i < comparable.length; i++) {
+		for (let j = i + 1; j < comparable.length; j++) {
+			const categories = new Set([...Object.keys(comparable[i].taskMix), ...Object.keys(comparable[j].taskMix)]);
+			for (const c of categories) {
+				if (Math.abs((comparable[i].taskMix[c] ?? 0) - (comparable[j].taskMix[c] ?? 0)) > TASK_MIX_DIVERGENCE_THRESHOLD) { return true; }
+			}
+		}
+	}
+	return false;
+}
+
+type HarnessLines = Pick<HarnessRow, 'linesChanged' | 'costPer1kLines' | 'linesMeasuredBy' | 'linesNotMeasuredBy'>;
+
+/** Lines and cost per line over the editors that measure lines; null (not measured) when none does. */
+function harnessLines(members: HarnessEditorTotals[]): HarnessLines {
+	const measuring = members.filter(editorMeasuresLines);
+	const linesChanged = measuring.reduce((s, m) => s + m.entry.linesAdded + m.entry.linesRemoved, 0);
+	const measuredCost = measuring.reduce((s, m) => s + m.entry.cost, 0);
+	return {
+		linesChanged: measuring.length > 0 ? linesChanged : null,
+		costPer1kLines: linesChanged > 0 && measuredCost > 0 ? (measuredCost / linesChanged) * 1000 : null,
+		linesMeasuredBy: measuring.map(m => m.editor).sort(),
+		linesNotMeasuredBy: members.filter(m => !editorMeasuresLines(m)).map(m => m.editor).sort(),
+	};
+}
+
+function buildHarnessRow(id: string, kind: HarnessKind, members: HarnessEditorTotals[], sessions: EfficiencySessionInput[]): HarnessRow {
+	const total = createEmptyDailyModelEfficiencyEntry();
+	const taskRaw = new Map<string, number>();
+	for (const m of members) {
+		mergeDailyModelEfficiency({ all: total }, { all: m.entry });
+		for (const [c, t] of m.taskTokens) { taskRaw.set(c, (taskRaw.get(c) ?? 0) + t); }
+	}
+	const rates = deriveModelEfficiencyRates(total);
+	const lines = harnessLines(members);
+	const turnOk = total.calls >= MIN_HARNESS_TURNS;
+	const editOk = total.editTurns >= MIN_HARNESS_EDIT_TURNS;
+	const tools = harnessToolVerdicts(sessions);
+	return {
+		id, kind,
+		editors: members.map(m => m.editor).sort(),
+		sessions: Math.round(total.sessionShare),
+		turns: total.calls,
+		editTurns: total.editTurns,
+		cost: total.cost,
+		costPerTurn: turnOk ? rates.costPerCall : null,
+		...lines,
+		costPerOneShotEdit: editOk && total.oneShotEditTurns > 0 ? total.cost / total.oneShotEditTurns : null,
+		oneShotRate: editOk ? rates.oneShotRate : null,
+		retriesPerEditTurn: editOk ? rates.retryRate : null,
+		freshInputPerTurn: turnOk ? rates.freshInputTokensPerCall : null,
+		cacheReadShare: turnOk ? rates.cacheHitRate : null,
+		toolCallsPerTurn: turnOk ? rates.toolCallsPerCall : null,
+		toolFailureRate: tools.verdicts >= MIN_HARNESS_TOOL_VERDICTS ? tools.failures / tools.verdicts : null,
+		toolVerdicts: tools.verdicts,
+		taskMix: normalizeMix(taskRaw),
+		turnSampleSufficient: turnOk,
+		editSampleSufficient: editOk,
+		tokensWithoutTurns: total.calls === 0 && total.inputTokens + total.outputTokens > 0,
+		cacheContractViolated: rates.cacheContractViolated,
+		skills: harnessSkillStats(sessions),
+	};
+}
+
+/**
+ * The Compare tab: efficiency indicators per editor, or per kind of harness, over one window.
+ *
+ * Headline indicators are cost per turn and cost per 1K changed lines, read together.
+ * Lines are nullable by contract: an editor that records none is "not measured" (null),
+ * never 0, and a kind row's cost per line divides only the measuring editors' cost by
+ * their lines (`linesMeasuredBy` / `linesNotMeasuredBy` say which). Every ratio is null
+ * below its sample floor. Skill and tool columns come from `sessions` (the behaviour
+ * samples), which cover a shorter span than the daily rows: `behaviorGap` flags that.
+ * Rows without an editor are unattributed and excluded.
+ */
+export function compareHarnesses(
+	days: ModelDailyInput[],
+	sessions: EfficiencySessionInput[],
+	selection: HarnessCompareSelection,
+	now: Date,
+	behaviorWindowDays?: number,
+): HarnessComparison {
+	const window = resolveModelCompareWindow(selection.window, now);
+	const editors = harnessEditorTotals(selectDaysInWindow(days, window));
+	const inWindow = sessions.filter(s => s.editor && s.dayKey >= window.startKey && s.dayKey <= window.endKey);
+	const sessionsOf = (names: Set<string>): EfficiencySessionInput[] => inWindow.filter(s => names.has(s.editor as string));
+	let rows: HarnessRow[];
+	if (selection.scope === 'kind') {
+		const byKind = new Map<HarnessKind, HarnessEditorTotals[]>();
+		for (const t of editors) {
+			const kind = getHarnessKind(t.editor);
+			byKind.set(kind, [...(byKind.get(kind) ?? []), t]);
+		}
+		rows = [...byKind].map(([kind, members]) => buildHarnessRow(kind, kind, members, sessionsOf(new Set(members.map(m => m.editor)))));
+	} else {
+		rows = editors.map(t => buildHarnessRow(t.editor, getHarnessKind(t.editor), [t], sessionsOf(new Set([t.editor]))));
+	}
+	rows.sort((a, b) => b.cost - a.cost || a.id.localeCompare(b.id));
+	const behaviorStart = behaviorWindowDays === undefined ? null : fmtKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - behaviorWindowDays));
+	return {
+		window,
+		scope: selection.scope,
+		rows,
+		taskMixDiverges: harnessTaskMixDiverges(rows),
+		behaviorGap: behaviorStart !== null && window.startKey < behaviorStart,
+	};
 }
 
 /** The models that appear at all in `days` — key presence only, no aggregation. */

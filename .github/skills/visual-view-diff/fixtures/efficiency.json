@@ -3491,7 +3491,9 @@
       "codeBlocks": 11,
       "interactions": 8,
       "totalTokens": 53000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 2
     },
     {
       "dayKey": "2025-12-21",
@@ -3533,7 +3535,9 @@
       "editor": "Claude Code",
       "skillCalls": {
         "graphify": 2
-      }
+      },
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2025-12-23",
@@ -3569,7 +3573,9 @@
       "codeBlocks": 7,
       "interactions": 12,
       "totalTokens": 55000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2025-12-25",
@@ -3608,7 +3614,9 @@
       "codeBlocks": 11,
       "interactions": 10,
       "totalTokens": 71000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2025-12-27",
@@ -3650,7 +3658,9 @@
       "editor": "Claude Code",
       "skillCalls": {
         "graphify": 2
-      }
+      },
+      "toolsWithVerdict": 14,
+      "toolFailures": 2
     },
     {
       "dayKey": "2025-12-29",
@@ -3686,7 +3696,9 @@
       "codeBlocks": 7,
       "interactions": 6,
       "totalTokens": 43000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2025-12-31",
@@ -3725,7 +3737,9 @@
       "codeBlocks": 11,
       "interactions": 12,
       "totalTokens": 59000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-01-02",
@@ -3767,7 +3781,9 @@
       "editor": "Claude Code",
       "skillCalls": {
         "graphify": 2
-      }
+      },
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-01-04",
@@ -3803,7 +3819,9 @@
       "codeBlocks": 7,
       "interactions": 8,
       "totalTokens": 61000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 2
     },
     {
       "dayKey": "2026-01-06",
@@ -3842,7 +3860,9 @@
       "codeBlocks": 11,
       "interactions": 6,
       "totalTokens": 47000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-01-08",
@@ -3884,7 +3904,9 @@
       "editor": "Claude Code",
       "skillCalls": {
         "graphify": 2
-      }
+      },
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-01-10",
@@ -3920,7 +3942,9 @@
       "codeBlocks": 7,
       "interactions": 10,
       "totalTokens": 49000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-01-12",
@@ -3959,7 +3983,9 @@
       "codeBlocks": 11,
       "interactions": 8,
       "totalTokens": 65000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 2
     },
     {
       "dayKey": "2026-01-14",
@@ -4001,7 +4027,9 @@
       "editor": "Claude Code",
       "skillCalls": {
         "graphify": 2
-      }
+      },
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-01-16",
@@ -4037,7 +4065,9 @@
       "codeBlocks": 7,
       "interactions": 12,
       "totalTokens": 67000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-01-18",
@@ -4076,7 +4106,9 @@
       "codeBlocks": 11,
       "interactions": 10,
       "totalTokens": 53000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-01-20",
@@ -4118,7 +4150,9 @@
       "editor": "Claude Code",
       "skillCalls": {
         "graphify": 2
-      }
+      },
+      "toolsWithVerdict": 14,
+      "toolFailures": 2
     },
     {
       "dayKey": "2026-01-22",
@@ -4154,7 +4188,9 @@
       "codeBlocks": 7,
       "interactions": 6,
       "totalTokens": 55000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-01-24",
@@ -4193,7 +4229,9 @@
       "codeBlocks": 11,
       "interactions": 12,
       "totalTokens": 71000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-01-26",
@@ -4235,7 +4273,9 @@
       "editor": "Claude Code",
       "skillCalls": {
         "graphify": 2
-      }
+      },
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-01-28",
@@ -4271,7 +4311,9 @@
       "codeBlocks": 7,
       "interactions": 8,
       "totalTokens": 43000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 2
     },
     {
       "dayKey": "2026-01-30",
@@ -4310,7 +4352,9 @@
       "codeBlocks": 11,
       "interactions": 6,
       "totalTokens": 59000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-02-01",
@@ -4352,7 +4396,9 @@
       "editor": "Claude Code",
       "skillCalls": {
         "graphify": 2
-      }
+      },
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-02-03",
@@ -4388,7 +4434,9 @@
       "codeBlocks": 7,
       "interactions": 10,
       "totalTokens": 61000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-02-05",
@@ -4427,7 +4475,9 @@
       "codeBlocks": 11,
       "interactions": 8,
       "totalTokens": 47000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 2
     },
     {
       "dayKey": "2026-02-07",
@@ -4469,7 +4519,9 @@
       "editor": "Claude Code",
       "skillCalls": {
         "graphify": 2
-      }
+      },
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-02-09",
@@ -4505,7 +4557,9 @@
       "codeBlocks": 7,
       "interactions": 12,
       "totalTokens": 49000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-02-11",
@@ -4544,7 +4598,9 @@
       "codeBlocks": 11,
       "interactions": 10,
       "totalTokens": 65000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-02-13",
@@ -4586,7 +4642,9 @@
       "editor": "Claude Code",
       "skillCalls": {
         "graphify": 2
-      }
+      },
+      "toolsWithVerdict": 14,
+      "toolFailures": 2
     },
     {
       "dayKey": "2026-02-15",
@@ -4622,7 +4680,9 @@
       "codeBlocks": 7,
       "interactions": 6,
       "totalTokens": 67000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-02-17",
@@ -4661,7 +4721,9 @@
       "codeBlocks": 11,
       "interactions": 12,
       "totalTokens": 53000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-02-19",
@@ -4703,7 +4765,9 @@
       "editor": "Claude Code",
       "skillCalls": {
         "graphify": 2
-      }
+      },
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-02-21",
@@ -4739,7 +4803,9 @@
       "codeBlocks": 7,
       "interactions": 8,
       "totalTokens": 55000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 2
     },
     {
       "dayKey": "2026-02-23",
@@ -4778,7 +4844,9 @@
       "codeBlocks": 11,
       "interactions": 6,
       "totalTokens": 71000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-02-25",
@@ -4820,7 +4888,9 @@
       "editor": "Claude Code",
       "skillCalls": {
         "graphify": 2
-      }
+      },
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-02-27",
@@ -4856,7 +4926,9 @@
       "codeBlocks": 7,
       "interactions": 10,
       "totalTokens": 43000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-03-01",
@@ -4895,7 +4967,9 @@
       "codeBlocks": 11,
       "interactions": 8,
       "totalTokens": 59000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 2
     },
     {
       "dayKey": "2026-03-03",
@@ -4937,7 +5011,9 @@
       "editor": "Claude Code",
       "skillCalls": {
         "graphify": 2
-      }
+      },
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-03-05",
@@ -4973,7 +5049,9 @@
       "codeBlocks": 7,
       "interactions": 12,
       "totalTokens": 61000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-03-07",
@@ -5012,7 +5090,9 @@
       "codeBlocks": 11,
       "interactions": 10,
       "totalTokens": 47000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-03-09",
@@ -5054,7 +5134,9 @@
       "editor": "Claude Code",
       "skillCalls": {
         "graphify": 2
-      }
+      },
+      "toolsWithVerdict": 14,
+      "toolFailures": 2
     },
     {
       "dayKey": "2026-03-11",
@@ -5090,7 +5172,9 @@
       "codeBlocks": 7,
       "interactions": 6,
       "totalTokens": 49000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-03-13",
@@ -5118,11 +5202,165 @@
       "skillCalls": {
         "graphify": 1
       }
+    },
+    {
+      "dayKey": "2026-02-16",
+      "activeDurationMs": 540000,
+      "editTurns": 2,
+      "retries": 1,
+      "interactions": 5,
+      "totalTokens": 59000,
+      "skillCalls": {
+        "docs-writer": 1
+      },
+      "toolCalls": 11,
+      "toolsWithVerdict": 11,
+      "toolFailures": 1,
+      "editor": "Claude Desktop"
+    },
+    {
+      "dayKey": "2026-02-18",
+      "activeDurationMs": 540000,
+      "editTurns": 2,
+      "retries": 0,
+      "interactions": 5,
+      "totalTokens": 60000,
+      "toolCalls": 11,
+      "toolsWithVerdict": 11,
+      "toolFailures": 0,
+      "editor": "Claude Desktop"
+    },
+    {
+      "dayKey": "2026-02-20",
+      "activeDurationMs": 540000,
+      "editTurns": 2,
+      "retries": 0,
+      "interactions": 5,
+      "totalTokens": 61000,
+      "toolCalls": 11,
+      "toolsWithVerdict": 11,
+      "toolFailures": 0,
+      "editor": "Claude Desktop"
+    },
+    {
+      "dayKey": "2026-02-23",
+      "activeDurationMs": 540000,
+      "editTurns": 2,
+      "retries": 1,
+      "interactions": 5,
+      "totalTokens": 62000,
+      "toolCalls": 11,
+      "toolsWithVerdict": 11,
+      "toolFailures": 0,
+      "editor": "Claude Desktop"
+    },
+    {
+      "dayKey": "2026-02-25",
+      "activeDurationMs": 540000,
+      "editTurns": 2,
+      "retries": 0,
+      "interactions": 5,
+      "totalTokens": 63000,
+      "skillCalls": {
+        "docs-writer": 1
+      },
+      "toolCalls": 11,
+      "toolsWithVerdict": 11,
+      "toolFailures": 0,
+      "editor": "Claude Desktop"
+    },
+    {
+      "dayKey": "2026-02-27",
+      "activeDurationMs": 540000,
+      "editTurns": 2,
+      "retries": 0,
+      "interactions": 5,
+      "totalTokens": 64000,
+      "toolCalls": 11,
+      "toolsWithVerdict": 11,
+      "toolFailures": 1,
+      "editor": "Claude Desktop"
+    },
+    {
+      "dayKey": "2026-03-02",
+      "activeDurationMs": 540000,
+      "editTurns": 2,
+      "retries": 1,
+      "interactions": 5,
+      "totalTokens": 65000,
+      "toolCalls": 11,
+      "toolsWithVerdict": 11,
+      "toolFailures": 0,
+      "editor": "Claude Desktop"
+    },
+    {
+      "dayKey": "2026-03-04",
+      "activeDurationMs": 540000,
+      "editTurns": 2,
+      "retries": 0,
+      "interactions": 5,
+      "totalTokens": 66000,
+      "toolCalls": 11,
+      "toolsWithVerdict": 11,
+      "toolFailures": 0,
+      "editor": "Claude Desktop"
+    },
+    {
+      "dayKey": "2026-03-06",
+      "activeDurationMs": 540000,
+      "editTurns": 2,
+      "retries": 0,
+      "interactions": 5,
+      "totalTokens": 67000,
+      "skillCalls": {
+        "docs-writer": 1
+      },
+      "toolCalls": 11,
+      "toolsWithVerdict": 11,
+      "toolFailures": 0,
+      "editor": "Claude Desktop"
+    },
+    {
+      "dayKey": "2026-03-09",
+      "activeDurationMs": 540000,
+      "editTurns": 2,
+      "retries": 1,
+      "interactions": 5,
+      "totalTokens": 68000,
+      "toolCalls": 11,
+      "toolsWithVerdict": 11,
+      "toolFailures": 0,
+      "editor": "Claude Desktop"
+    },
+    {
+      "dayKey": "2026-03-11",
+      "activeDurationMs": 540000,
+      "editTurns": 2,
+      "retries": 0,
+      "interactions": 5,
+      "totalTokens": 69000,
+      "toolCalls": 11,
+      "toolsWithVerdict": 11,
+      "toolFailures": 1,
+      "editor": "Claude Desktop"
+    },
+    {
+      "dayKey": "2026-03-13",
+      "activeDurationMs": 540000,
+      "editTurns": 2,
+      "retries": 0,
+      "interactions": 5,
+      "totalTokens": 70000,
+      "toolCalls": 11,
+      "toolsWithVerdict": 11,
+      "toolFailures": 0,
+      "editor": "Claude Desktop"
     }
   ],
   "editors": [
     "VS Code",
-    "Claude Code"
+    "Claude Code",
+    "Claude Desktop"
   ],
   "behaviorWindowDays": 84,
   "modelDaily": [
@@ -8651,6 +8889,41 @@
       }
     },
     {
+      "date": "2026-02-16",
+      "editor": "Claude Desktop",
+      "modelEfficiency": {
+        "claude-sonnet-4-5": {
+          "calls": 5,
+          "toolCalls": 11,
+          "editTurns": 2,
+          "oneShotEditTurns": 1,
+          "retries": 1,
+          "selfCorrections": 0,
+          "editToolCalls": 3,
+          "inputTokens": 52000,
+          "outputTokens": 7400,
+          "cachedReadTokens": 30000,
+          "cost": 0.92,
+          "sessions": 1,
+          "sessionShare": 1,
+          "activeDurationMs": 540000,
+          "durationSessionShare": 1,
+          "applies": 0,
+          "codeBlocks": 2
+        }
+      },
+      "taskCategoryUsage": {
+        "Code generation": {
+          "tokens": 21000,
+          "sessions": 1
+        },
+        "Research": {
+          "tokens": 38000,
+          "sessions": 1
+        }
+      }
+    },
+    {
       "date": "2026-02-17",
       "modelEfficiency": {
         "claude-sonnet-4-5": {
@@ -9206,6 +9479,41 @@
       }
     },
     {
+      "date": "2026-02-18",
+      "editor": "Claude Desktop",
+      "modelEfficiency": {
+        "claude-sonnet-4-5": {
+          "calls": 5,
+          "toolCalls": 11,
+          "editTurns": 2,
+          "oneShotEditTurns": 2,
+          "retries": 0,
+          "selfCorrections": 0,
+          "editToolCalls": 3,
+          "inputTokens": 52900,
+          "outputTokens": 7520,
+          "cachedReadTokens": 30500,
+          "cost": 0.93,
+          "sessions": 1,
+          "sessionShare": 1,
+          "activeDurationMs": 540000,
+          "durationSessionShare": 1,
+          "applies": 0,
+          "codeBlocks": 2
+        }
+      },
+      "taskCategoryUsage": {
+        "Code generation": {
+          "tokens": 21000,
+          "sessions": 1
+        },
+        "Research": {
+          "tokens": 38000,
+          "sessions": 1
+        }
+      }
+    },
+    {
       "date": "2026-02-19",
       "modelEfficiency": {
         "claude-sonnet-4-5": {
@@ -9534,6 +9842,41 @@
         "Documentation": {
           "tokens": 5320,
           "sessions": 0.23
+        }
+      }
+    },
+    {
+      "date": "2026-02-20",
+      "editor": "Claude Desktop",
+      "modelEfficiency": {
+        "claude-sonnet-4-5": {
+          "calls": 5,
+          "toolCalls": 11,
+          "editTurns": 2,
+          "oneShotEditTurns": 2,
+          "retries": 0,
+          "selfCorrections": 0,
+          "editToolCalls": 3,
+          "inputTokens": 53800,
+          "outputTokens": 7640,
+          "cachedReadTokens": 31000,
+          "cost": 0.9400000000000001,
+          "sessions": 1,
+          "sessionShare": 1,
+          "activeDurationMs": 540000,
+          "durationSessionShare": 1,
+          "applies": 0,
+          "codeBlocks": 2
+        }
+      },
+      "taskCategoryUsage": {
+        "Code generation": {
+          "tokens": 21000,
+          "sessions": 1
+        },
+        "Research": {
+          "tokens": 38000,
+          "sessions": 1
         }
       }
     },
@@ -9908,6 +10251,41 @@
         "Documentation": {
           "tokens": 5320,
           "sessions": 0.23
+        }
+      }
+    },
+    {
+      "date": "2026-02-23",
+      "editor": "Claude Desktop",
+      "modelEfficiency": {
+        "claude-sonnet-4-5": {
+          "calls": 5,
+          "toolCalls": 11,
+          "editTurns": 2,
+          "oneShotEditTurns": 1,
+          "retries": 1,
+          "selfCorrections": 0,
+          "editToolCalls": 3,
+          "inputTokens": 54700,
+          "outputTokens": 7760,
+          "cachedReadTokens": 31500,
+          "cost": 0.9500000000000001,
+          "sessions": 1,
+          "sessionShare": 1,
+          "activeDurationMs": 540000,
+          "durationSessionShare": 1,
+          "applies": 0,
+          "codeBlocks": 2
+        }
+      },
+      "taskCategoryUsage": {
+        "Code generation": {
+          "tokens": 21000,
+          "sessions": 1
+        },
+        "Research": {
+          "tokens": 38000,
+          "sessions": 1
         }
       }
     },
@@ -10448,6 +10826,41 @@
       }
     },
     {
+      "date": "2026-02-25",
+      "editor": "Claude Desktop",
+      "modelEfficiency": {
+        "claude-sonnet-4-5": {
+          "calls": 5,
+          "toolCalls": 11,
+          "editTurns": 2,
+          "oneShotEditTurns": 2,
+          "retries": 0,
+          "selfCorrections": 0,
+          "editToolCalls": 3,
+          "inputTokens": 55600,
+          "outputTokens": 7880,
+          "cachedReadTokens": 32000,
+          "cost": 0.9600000000000001,
+          "sessions": 1,
+          "sessionShare": 1,
+          "activeDurationMs": 540000,
+          "durationSessionShare": 1,
+          "applies": 0,
+          "codeBlocks": 2
+        }
+      },
+      "taskCategoryUsage": {
+        "Code generation": {
+          "tokens": 21000,
+          "sessions": 1
+        },
+        "Research": {
+          "tokens": 38000,
+          "sessions": 1
+        }
+      }
+    },
+    {
       "date": "2026-02-26",
       "modelEfficiency": {
         "claude-sonnet-4-5": {
@@ -10822,6 +11235,41 @@
       }
     },
     {
+      "date": "2026-02-27",
+      "editor": "Claude Desktop",
+      "modelEfficiency": {
+        "claude-sonnet-4-5": {
+          "calls": 5,
+          "toolCalls": 11,
+          "editTurns": 2,
+          "oneShotEditTurns": 2,
+          "retries": 0,
+          "selfCorrections": 0,
+          "editToolCalls": 3,
+          "inputTokens": 56500,
+          "outputTokens": 8000,
+          "cachedReadTokens": 32500,
+          "cost": 0.9700000000000001,
+          "sessions": 1,
+          "sessionShare": 1,
+          "activeDurationMs": 540000,
+          "durationSessionShare": 1,
+          "applies": 0,
+          "codeBlocks": 2
+        }
+      },
+      "taskCategoryUsage": {
+        "Code generation": {
+          "tokens": 21000,
+          "sessions": 1
+        },
+        "Research": {
+          "tokens": 38000,
+          "sessions": 1
+        }
+      }
+    },
+    {
       "date": "2026-02-28",
       "modelEfficiency": {
         "claude-sonnet-4-5": {
@@ -11154,6 +11602,54 @@
       }
     },
     {
+      "date": "2026-03-01",
+      "editor": "Copilot CLI",
+      "modelEfficiency": {
+        "gpt-5": {
+          "calls": 4,
+          "editTurns": 3,
+          "oneShotEditTurns": 2,
+          "retries": 1,
+          "selfCorrections": 0,
+          "inputTokens": 119476,
+          "outputTokens": 16728,
+          "cachedReadTokens": 62128,
+          "cacheCreationTokens": 2390,
+          "cost": 0.36,
+          "sessions": 1,
+          "sessionShare": 1.04,
+          "activeDurationMs": 406224,
+          "durationSessionShare": 0.89,
+          "linesAdded": 68,
+          "linesRemoved": 31,
+          "applies": 2,
+          "codeBlocks": 3,
+          "sessionRecords": [
+            {
+              "mixed": true,
+              "share": 0.5,
+              "inputTokens": 119476,
+              "outputTokens": 16728,
+              "cachedReadTokens": 62128,
+              "cost": 0.36,
+              "calls": 4,
+              "editTurns": 3,
+              "oneShotEditTurns": 2,
+              "retries": 1,
+              "selfCorrections": 0,
+              "loc": 99,
+              "activeDurationMs": 406224,
+              "applies": 2,
+              "codeBlocks": 3,
+              "exactCost": 0.45
+            }
+          ],
+          "exactCost": 0.45,
+          "exactCostSessions": 1
+        }
+      }
+    },
+    {
       "date": "2026-03-02",
       "modelEfficiency": {
         "claude-sonnet-4-5": {
@@ -11358,6 +11854,89 @@
         "Documentation": {
           "tokens": 5320,
           "sessions": 0.23
+        }
+      }
+    },
+    {
+      "date": "2026-03-02",
+      "editor": "Copilot CLI",
+      "modelEfficiency": {
+        "gpt-5": {
+          "calls": 4,
+          "editTurns": 3,
+          "oneShotEditTurns": 2,
+          "retries": 1,
+          "selfCorrections": 0,
+          "inputTokens": 128300,
+          "outputTokens": 17960,
+          "cachedReadTokens": 66716,
+          "cacheCreationTokens": 2566,
+          "cost": 0.39,
+          "sessions": 1,
+          "sessionShare": 1.04,
+          "activeDurationMs": 406224,
+          "durationSessionShare": 0.89,
+          "linesAdded": 68,
+          "linesRemoved": 31,
+          "applies": 2,
+          "codeBlocks": 3,
+          "sessionRecords": [
+            {
+              "mixed": true,
+              "share": 0.5,
+              "inputTokens": 128300,
+              "outputTokens": 17960,
+              "cachedReadTokens": 66716,
+              "cost": 0.39,
+              "calls": 4,
+              "editTurns": 3,
+              "oneShotEditTurns": 2,
+              "retries": 1,
+              "selfCorrections": 0,
+              "loc": 99,
+              "activeDurationMs": 406224,
+              "applies": 2,
+              "codeBlocks": 3,
+              "exactCost": 0.4875
+            }
+          ],
+          "exactCost": 0.4875,
+          "exactCostSessions": 1
+        }
+      }
+    },
+    {
+      "date": "2026-03-02",
+      "editor": "Claude Desktop",
+      "modelEfficiency": {
+        "claude-sonnet-4-5": {
+          "calls": 5,
+          "toolCalls": 11,
+          "editTurns": 2,
+          "oneShotEditTurns": 1,
+          "retries": 1,
+          "selfCorrections": 0,
+          "editToolCalls": 3,
+          "inputTokens": 57400,
+          "outputTokens": 8120,
+          "cachedReadTokens": 33000,
+          "cost": 0.98,
+          "sessions": 1,
+          "sessionShare": 1,
+          "activeDurationMs": 540000,
+          "durationSessionShare": 1,
+          "applies": 0,
+          "codeBlocks": 2
+        }
+      },
+      "taskCategoryUsage": {
+        "Code generation": {
+          "tokens": 21000,
+          "sessions": 1
+        },
+        "Research": {
+          "tokens": 38000,
+          "sessions": 1
         }
       }
     },
@@ -11692,6 +12271,54 @@
       }
     },
     {
+      "date": "2026-03-03",
+      "editor": "Copilot CLI",
+      "modelEfficiency": {
+        "gpt-5": {
+          "calls": 5,
+          "editTurns": 3,
+          "oneShotEditTurns": 2,
+          "retries": 1,
+          "selfCorrections": 0,
+          "inputTokens": 137124,
+          "outputTokens": 19196,
+          "cachedReadTokens": 71304,
+          "cacheCreationTokens": 2742,
+          "cost": 0.41,
+          "sessions": 1,
+          "sessionShare": 1.04,
+          "activeDurationMs": 406224,
+          "durationSessionShare": 0.89,
+          "linesAdded": 68,
+          "linesRemoved": 31,
+          "applies": 2,
+          "codeBlocks": 3,
+          "sessionRecords": [
+            {
+              "mixed": true,
+              "share": 0.5,
+              "inputTokens": 137124,
+              "outputTokens": 19196,
+              "cachedReadTokens": 71304,
+              "cost": 0.41,
+              "calls": 5,
+              "editTurns": 3,
+              "oneShotEditTurns": 2,
+              "retries": 1,
+              "selfCorrections": 0,
+              "loc": 99,
+              "activeDurationMs": 406224,
+              "applies": 2,
+              "codeBlocks": 3,
+              "exactCost": 0.5125
+            }
+          ],
+          "exactCost": 0.5125,
+          "exactCostSessions": 1
+        }
+      }
+    },
+    {
       "date": "2026-03-04",
       "modelEfficiency": {
         "claude-sonnet-4-5": {
@@ -11858,6 +12485,89 @@
       }
     },
     {
+      "date": "2026-03-04",
+      "editor": "Copilot CLI",
+      "modelEfficiency": {
+        "gpt-5": {
+          "calls": 5,
+          "editTurns": 2,
+          "oneShotEditTurns": 2,
+          "retries": 0,
+          "selfCorrections": 0,
+          "inputTokens": 108448,
+          "outputTokens": 15184,
+          "cachedReadTokens": 56392,
+          "cacheCreationTokens": 2169,
+          "cost": 0.33,
+          "sessions": 1,
+          "sessionShare": 1.04,
+          "activeDurationMs": 406224,
+          "durationSessionShare": 0.89,
+          "linesAdded": 68,
+          "linesRemoved": 31,
+          "applies": 2,
+          "codeBlocks": 3,
+          "sessionRecords": [
+            {
+              "mixed": true,
+              "share": 0.5,
+              "inputTokens": 108448,
+              "outputTokens": 15184,
+              "cachedReadTokens": 56392,
+              "cost": 0.33,
+              "calls": 5,
+              "editTurns": 2,
+              "oneShotEditTurns": 2,
+              "retries": 0,
+              "selfCorrections": 0,
+              "loc": 99,
+              "activeDurationMs": 406224,
+              "applies": 2,
+              "codeBlocks": 3,
+              "exactCost": 0.4125
+            }
+          ],
+          "exactCost": 0.4125,
+          "exactCostSessions": 1
+        }
+      }
+    },
+    {
+      "date": "2026-03-04",
+      "editor": "Claude Desktop",
+      "modelEfficiency": {
+        "claude-sonnet-4-5": {
+          "calls": 5,
+          "toolCalls": 11,
+          "editTurns": 2,
+          "oneShotEditTurns": 2,
+          "retries": 0,
+          "selfCorrections": 0,
+          "editToolCalls": 3,
+          "inputTokens": 58300,
+          "outputTokens": 8240,
+          "cachedReadTokens": 33500,
+          "cost": 0.99,
+          "sessions": 1,
+          "sessionShare": 1,
+          "activeDurationMs": 540000,
+          "durationSessionShare": 1,
+          "applies": 0,
+          "codeBlocks": 2
+        }
+      },
+      "taskCategoryUsage": {
+        "Code generation": {
+          "tokens": 21000,
+          "sessions": 1
+        },
+        "Research": {
+          "tokens": 38000,
+          "sessions": 1
+        }
+      }
+    },
+    {
       "date": "2026-03-05",
       "modelEfficiency": {
         "claude-sonnet-4-5": {
@@ -12020,6 +12730,54 @@
         "Documentation": {
           "tokens": 5320,
           "sessions": 0.23
+        }
+      }
+    },
+    {
+      "date": "2026-03-05",
+      "editor": "Copilot CLI",
+      "modelEfficiency": {
+        "gpt-5": {
+          "calls": 5,
+          "editTurns": 3,
+          "oneShotEditTurns": 2,
+          "retries": 1,
+          "selfCorrections": 0,
+          "inputTokens": 117272,
+          "outputTokens": 16420,
+          "cachedReadTokens": 60980,
+          "cacheCreationTokens": 2345,
+          "cost": 0.35,
+          "sessions": 1,
+          "sessionShare": 1.04,
+          "activeDurationMs": 406224,
+          "durationSessionShare": 0.89,
+          "linesAdded": 68,
+          "linesRemoved": 31,
+          "applies": 2,
+          "codeBlocks": 3,
+          "sessionRecords": [
+            {
+              "mixed": true,
+              "share": 0.5,
+              "inputTokens": 117272,
+              "outputTokens": 16420,
+              "cachedReadTokens": 60980,
+              "cost": 0.35,
+              "calls": 5,
+              "editTurns": 3,
+              "oneShotEditTurns": 2,
+              "retries": 1,
+              "selfCorrections": 0,
+              "loc": 99,
+              "activeDurationMs": 406224,
+              "applies": 2,
+              "codeBlocks": 3,
+              "exactCost": 0.4375
+            }
+          ],
+          "exactCost": 0.4375,
+          "exactCostSessions": 1
         }
       }
     },
@@ -12232,6 +12990,89 @@
       }
     },
     {
+      "date": "2026-03-06",
+      "editor": "Copilot CLI",
+      "modelEfficiency": {
+        "gpt-5": {
+          "calls": 5,
+          "editTurns": 3,
+          "oneShotEditTurns": 2,
+          "retries": 1,
+          "selfCorrections": 0,
+          "inputTokens": 126096,
+          "outputTokens": 17652,
+          "cachedReadTokens": 65568,
+          "cacheCreationTokens": 2522,
+          "cost": 0.38,
+          "sessions": 1,
+          "sessionShare": 1.04,
+          "activeDurationMs": 406224,
+          "durationSessionShare": 0.89,
+          "linesAdded": 68,
+          "linesRemoved": 31,
+          "applies": 2,
+          "codeBlocks": 3,
+          "sessionRecords": [
+            {
+              "mixed": true,
+              "share": 0.5,
+              "inputTokens": 126096,
+              "outputTokens": 17652,
+              "cachedReadTokens": 65568,
+              "cost": 0.38,
+              "calls": 5,
+              "editTurns": 3,
+              "oneShotEditTurns": 2,
+              "retries": 1,
+              "selfCorrections": 0,
+              "loc": 99,
+              "activeDurationMs": 406224,
+              "applies": 2,
+              "codeBlocks": 3,
+              "exactCost": 0.475
+            }
+          ],
+          "exactCost": 0.475,
+          "exactCostSessions": 1
+        }
+      }
+    },
+    {
+      "date": "2026-03-06",
+      "editor": "Claude Desktop",
+      "modelEfficiency": {
+        "claude-sonnet-4-5": {
+          "calls": 5,
+          "toolCalls": 11,
+          "editTurns": 2,
+          "oneShotEditTurns": 2,
+          "retries": 0,
+          "selfCorrections": 0,
+          "editToolCalls": 3,
+          "inputTokens": 59200,
+          "outputTokens": 8360,
+          "cachedReadTokens": 34000,
+          "cost": 1,
+          "sessions": 1,
+          "sessionShare": 1,
+          "activeDurationMs": 540000,
+          "durationSessionShare": 1,
+          "applies": 0,
+          "codeBlocks": 2
+        }
+      },
+      "taskCategoryUsage": {
+        "Code generation": {
+          "tokens": 21000,
+          "sessions": 1
+        },
+        "Research": {
+          "tokens": 38000,
+          "sessions": 1
+        }
+      }
+    },
+    {
       "date": "2026-03-07",
       "modelEfficiency": {
         "claude-sonnet-4-5": {
@@ -12398,6 +13239,54 @@
       }
     },
     {
+      "date": "2026-03-07",
+      "editor": "Copilot CLI",
+      "modelEfficiency": {
+        "gpt-5": {
+          "calls": 4,
+          "editTurns": 3,
+          "oneShotEditTurns": 2,
+          "retries": 1,
+          "selfCorrections": 0,
+          "inputTokens": 134916,
+          "outputTokens": 18888,
+          "cachedReadTokens": 70156,
+          "cacheCreationTokens": 2698,
+          "cost": 0.41,
+          "sessions": 1,
+          "sessionShare": 1.04,
+          "activeDurationMs": 406224,
+          "durationSessionShare": 0.89,
+          "linesAdded": 68,
+          "linesRemoved": 31,
+          "applies": 2,
+          "codeBlocks": 3,
+          "sessionRecords": [
+            {
+              "mixed": true,
+              "share": 0.5,
+              "inputTokens": 134916,
+              "outputTokens": 18888,
+              "cachedReadTokens": 70156,
+              "cost": 0.41,
+              "calls": 4,
+              "editTurns": 3,
+              "oneShotEditTurns": 2,
+              "retries": 1,
+              "selfCorrections": 0,
+              "loc": 99,
+              "activeDurationMs": 406224,
+              "applies": 2,
+              "codeBlocks": 3,
+              "exactCost": 0.5125
+            }
+          ],
+          "exactCost": 0.5125,
+          "exactCostSessions": 1
+        }
+      }
+    },
+    {
       "date": "2026-03-09",
       "modelEfficiency": {
         "claude-sonnet-4-5": {
@@ -12560,6 +13449,89 @@
         "Documentation": {
           "tokens": 5320,
           "sessions": 0.23
+        }
+      }
+    },
+    {
+      "date": "2026-03-09",
+      "editor": "Copilot CLI",
+      "modelEfficiency": {
+        "gpt-5": {
+          "calls": 5,
+          "editTurns": 2,
+          "oneShotEditTurns": 2,
+          "retries": 0,
+          "selfCorrections": 0,
+          "inputTokens": 115068,
+          "outputTokens": 16108,
+          "cachedReadTokens": 59836,
+          "cacheCreationTokens": 2301,
+          "cost": 0.35,
+          "sessions": 1,
+          "sessionShare": 1.04,
+          "activeDurationMs": 406224,
+          "durationSessionShare": 0.89,
+          "linesAdded": 68,
+          "linesRemoved": 31,
+          "applies": 2,
+          "codeBlocks": 3,
+          "sessionRecords": [
+            {
+              "mixed": true,
+              "share": 0.5,
+              "inputTokens": 115068,
+              "outputTokens": 16108,
+              "cachedReadTokens": 59836,
+              "cost": 0.35,
+              "calls": 5,
+              "editTurns": 2,
+              "oneShotEditTurns": 2,
+              "retries": 0,
+              "selfCorrections": 0,
+              "loc": 99,
+              "activeDurationMs": 406224,
+              "applies": 2,
+              "codeBlocks": 3,
+              "exactCost": 0.4375
+            }
+          ],
+          "exactCost": 0.4375,
+          "exactCostSessions": 1
+        }
+      }
+    },
+    {
+      "date": "2026-03-09",
+      "editor": "Claude Desktop",
+      "modelEfficiency": {
+        "claude-sonnet-4-5": {
+          "calls": 5,
+          "toolCalls": 11,
+          "editTurns": 2,
+          "oneShotEditTurns": 1,
+          "retries": 1,
+          "selfCorrections": 0,
+          "editToolCalls": 3,
+          "inputTokens": 60100,
+          "outputTokens": 8480,
+          "cachedReadTokens": 34500,
+          "cost": 1.01,
+          "sessions": 1,
+          "sessionShare": 1,
+          "activeDurationMs": 540000,
+          "durationSessionShare": 1,
+          "applies": 0,
+          "codeBlocks": 2
+        }
+      },
+      "taskCategoryUsage": {
+        "Code generation": {
+          "tokens": 21000,
+          "sessions": 1
+        },
+        "Research": {
+          "tokens": 38000,
+          "sessions": 1
         }
       }
     },
@@ -12959,6 +13931,54 @@
       }
     },
     {
+      "date": "2026-03-10",
+      "editor": "Copilot CLI",
+      "modelEfficiency": {
+        "gpt-5": {
+          "calls": 5,
+          "editTurns": 3,
+          "oneShotEditTurns": 2,
+          "retries": 1,
+          "selfCorrections": 0,
+          "inputTokens": 123888,
+          "outputTokens": 17344,
+          "cachedReadTokens": 64420,
+          "cacheCreationTokens": 2478,
+          "cost": 0.37,
+          "sessions": 1,
+          "sessionShare": 1.04,
+          "activeDurationMs": 406224,
+          "durationSessionShare": 0.89,
+          "linesAdded": 68,
+          "linesRemoved": 31,
+          "applies": 2,
+          "codeBlocks": 3,
+          "sessionRecords": [
+            {
+              "mixed": true,
+              "share": 0.5,
+              "inputTokens": 123888,
+              "outputTokens": 17344,
+              "cachedReadTokens": 64420,
+              "cost": 0.37,
+              "calls": 5,
+              "editTurns": 3,
+              "oneShotEditTurns": 2,
+              "retries": 1,
+              "selfCorrections": 0,
+              "loc": 99,
+              "activeDurationMs": 406224,
+              "applies": 2,
+              "codeBlocks": 3,
+              "exactCost": 0.4625
+            }
+          ],
+          "exactCost": 0.4625,
+          "exactCostSessions": 1
+        }
+      }
+    },
+    {
       "date": "2026-03-11",
       "modelEfficiency": {
         "claude-sonnet-4-5": {
@@ -13125,6 +14145,89 @@
       }
     },
     {
+      "date": "2026-03-11",
+      "editor": "Copilot CLI",
+      "modelEfficiency": {
+        "gpt-5": {
+          "calls": 5,
+          "editTurns": 3,
+          "oneShotEditTurns": 2,
+          "retries": 1,
+          "selfCorrections": 0,
+          "inputTokens": 132712,
+          "outputTokens": 18580,
+          "cachedReadTokens": 69012,
+          "cacheCreationTokens": 2654,
+          "cost": 0.4,
+          "sessions": 1,
+          "sessionShare": 1.04,
+          "activeDurationMs": 406224,
+          "durationSessionShare": 0.89,
+          "linesAdded": 68,
+          "linesRemoved": 31,
+          "applies": 2,
+          "codeBlocks": 3,
+          "sessionRecords": [
+            {
+              "mixed": true,
+              "share": 0.5,
+              "inputTokens": 132712,
+              "outputTokens": 18580,
+              "cachedReadTokens": 69012,
+              "cost": 0.4,
+              "calls": 5,
+              "editTurns": 3,
+              "oneShotEditTurns": 2,
+              "retries": 1,
+              "selfCorrections": 0,
+              "loc": 99,
+              "activeDurationMs": 406224,
+              "applies": 2,
+              "codeBlocks": 3,
+              "exactCost": 0.5
+            }
+          ],
+          "exactCost": 0.5,
+          "exactCostSessions": 1
+        }
+      }
+    },
+    {
+      "date": "2026-03-11",
+      "editor": "Claude Desktop",
+      "modelEfficiency": {
+        "claude-sonnet-4-5": {
+          "calls": 5,
+          "toolCalls": 11,
+          "editTurns": 2,
+          "oneShotEditTurns": 2,
+          "retries": 0,
+          "selfCorrections": 0,
+          "editToolCalls": 3,
+          "inputTokens": 61000,
+          "outputTokens": 8600,
+          "cachedReadTokens": 35000,
+          "cost": 1.02,
+          "sessions": 1,
+          "sessionShare": 1,
+          "activeDurationMs": 540000,
+          "durationSessionShare": 1,
+          "applies": 0,
+          "codeBlocks": 2
+        }
+      },
+      "taskCategoryUsage": {
+        "Code generation": {
+          "tokens": 21000,
+          "sessions": 1
+        },
+        "Research": {
+          "tokens": 38000,
+          "sessions": 1
+        }
+      }
+    },
+    {
       "date": "2026-03-12",
       "modelEfficiency": {
         "claude-sonnet-4-5": {
@@ -13287,6 +14390,54 @@
         "Documentation": {
           "tokens": 5320,
           "sessions": 0.23
+        }
+      }
+    },
+    {
+      "date": "2026-03-12",
+      "editor": "Copilot CLI",
+      "modelEfficiency": {
+        "gpt-5": {
+          "calls": 5,
+          "editTurns": 3,
+          "oneShotEditTurns": 2,
+          "retries": 1,
+          "selfCorrections": 0,
+          "inputTokens": 141536,
+          "outputTokens": 19816,
+          "cachedReadTokens": 73600,
+          "cacheCreationTokens": 2831,
+          "cost": 0.43,
+          "sessions": 1,
+          "sessionShare": 1.04,
+          "activeDurationMs": 406224,
+          "durationSessionShare": 0.89,
+          "linesAdded": 68,
+          "linesRemoved": 31,
+          "applies": 2,
+          "codeBlocks": 3,
+          "sessionRecords": [
+            {
+              "mixed": true,
+              "share": 0.5,
+              "inputTokens": 141536,
+              "outputTokens": 19816,
+              "cachedReadTokens": 73600,
+              "cost": 0.43,
+              "calls": 5,
+              "editTurns": 3,
+              "oneShotEditTurns": 2,
+              "retries": 1,
+              "selfCorrections": 0,
+              "loc": 99,
+              "activeDurationMs": 406224,
+              "applies": 2,
+              "codeBlocks": 3,
+              "exactCost": 0.5375
+            }
+          ],
+          "exactCost": 0.5375,
+          "exactCostSessions": 1
         }
       }
     },
@@ -13604,534 +14755,6 @@
       }
     },
     {
-      "date": "2026-03-01",
-      "editor": "Copilot CLI",
-      "modelEfficiency": {
-        "gpt-5": {
-          "calls": 4,
-          "editTurns": 3,
-          "oneShotEditTurns": 2,
-          "retries": 1,
-          "selfCorrections": 0,
-          "inputTokens": 119476,
-          "outputTokens": 16728,
-          "cachedReadTokens": 62128,
-          "cacheCreationTokens": 2390,
-          "cost": 0.36,
-          "sessions": 1,
-          "sessionShare": 1.04,
-          "activeDurationMs": 406224,
-          "durationSessionShare": 0.89,
-          "linesAdded": 68,
-          "linesRemoved": 31,
-          "applies": 2,
-          "codeBlocks": 3,
-          "sessionRecords": [
-            {
-              "mixed": true,
-              "share": 0.5,
-              "inputTokens": 119476,
-              "outputTokens": 16728,
-              "cachedReadTokens": 62128,
-              "cost": 0.36,
-              "calls": 4,
-              "editTurns": 3,
-              "oneShotEditTurns": 2,
-              "retries": 1,
-              "selfCorrections": 0,
-              "loc": 99,
-              "activeDurationMs": 406224,
-              "applies": 2,
-              "codeBlocks": 3,
-              "exactCost": 0.45
-            }
-          ],
-          "exactCost": 0.45,
-          "exactCostSessions": 1
-        }
-      }
-    },
-    {
-      "date": "2026-03-02",
-      "editor": "Copilot CLI",
-      "modelEfficiency": {
-        "gpt-5": {
-          "calls": 4,
-          "editTurns": 3,
-          "oneShotEditTurns": 2,
-          "retries": 1,
-          "selfCorrections": 0,
-          "inputTokens": 128300,
-          "outputTokens": 17960,
-          "cachedReadTokens": 66716,
-          "cacheCreationTokens": 2566,
-          "cost": 0.39,
-          "sessions": 1,
-          "sessionShare": 1.04,
-          "activeDurationMs": 406224,
-          "durationSessionShare": 0.89,
-          "linesAdded": 68,
-          "linesRemoved": 31,
-          "applies": 2,
-          "codeBlocks": 3,
-          "sessionRecords": [
-            {
-              "mixed": true,
-              "share": 0.5,
-              "inputTokens": 128300,
-              "outputTokens": 17960,
-              "cachedReadTokens": 66716,
-              "cost": 0.39,
-              "calls": 4,
-              "editTurns": 3,
-              "oneShotEditTurns": 2,
-              "retries": 1,
-              "selfCorrections": 0,
-              "loc": 99,
-              "activeDurationMs": 406224,
-              "applies": 2,
-              "codeBlocks": 3,
-              "exactCost": 0.4875
-            }
-          ],
-          "exactCost": 0.4875,
-          "exactCostSessions": 1
-        }
-      }
-    },
-    {
-      "date": "2026-03-03",
-      "editor": "Copilot CLI",
-      "modelEfficiency": {
-        "gpt-5": {
-          "calls": 5,
-          "editTurns": 3,
-          "oneShotEditTurns": 2,
-          "retries": 1,
-          "selfCorrections": 0,
-          "inputTokens": 137124,
-          "outputTokens": 19196,
-          "cachedReadTokens": 71304,
-          "cacheCreationTokens": 2742,
-          "cost": 0.41,
-          "sessions": 1,
-          "sessionShare": 1.04,
-          "activeDurationMs": 406224,
-          "durationSessionShare": 0.89,
-          "linesAdded": 68,
-          "linesRemoved": 31,
-          "applies": 2,
-          "codeBlocks": 3,
-          "sessionRecords": [
-            {
-              "mixed": true,
-              "share": 0.5,
-              "inputTokens": 137124,
-              "outputTokens": 19196,
-              "cachedReadTokens": 71304,
-              "cost": 0.41,
-              "calls": 5,
-              "editTurns": 3,
-              "oneShotEditTurns": 2,
-              "retries": 1,
-              "selfCorrections": 0,
-              "loc": 99,
-              "activeDurationMs": 406224,
-              "applies": 2,
-              "codeBlocks": 3,
-              "exactCost": 0.5125
-            }
-          ],
-          "exactCost": 0.5125,
-          "exactCostSessions": 1
-        }
-      }
-    },
-    {
-      "date": "2026-03-04",
-      "editor": "Copilot CLI",
-      "modelEfficiency": {
-        "gpt-5": {
-          "calls": 5,
-          "editTurns": 2,
-          "oneShotEditTurns": 2,
-          "retries": 0,
-          "selfCorrections": 0,
-          "inputTokens": 108448,
-          "outputTokens": 15184,
-          "cachedReadTokens": 56392,
-          "cacheCreationTokens": 2169,
-          "cost": 0.33,
-          "sessions": 1,
-          "sessionShare": 1.04,
-          "activeDurationMs": 406224,
-          "durationSessionShare": 0.89,
-          "linesAdded": 68,
-          "linesRemoved": 31,
-          "applies": 2,
-          "codeBlocks": 3,
-          "sessionRecords": [
-            {
-              "mixed": true,
-              "share": 0.5,
-              "inputTokens": 108448,
-              "outputTokens": 15184,
-              "cachedReadTokens": 56392,
-              "cost": 0.33,
-              "calls": 5,
-              "editTurns": 2,
-              "oneShotEditTurns": 2,
-              "retries": 0,
-              "selfCorrections": 0,
-              "loc": 99,
-              "activeDurationMs": 406224,
-              "applies": 2,
-              "codeBlocks": 3,
-              "exactCost": 0.4125
-            }
-          ],
-          "exactCost": 0.4125,
-          "exactCostSessions": 1
-        }
-      }
-    },
-    {
-      "date": "2026-03-05",
-      "editor": "Copilot CLI",
-      "modelEfficiency": {
-        "gpt-5": {
-          "calls": 5,
-          "editTurns": 3,
-          "oneShotEditTurns": 2,
-          "retries": 1,
-          "selfCorrections": 0,
-          "inputTokens": 117272,
-          "outputTokens": 16420,
-          "cachedReadTokens": 60980,
-          "cacheCreationTokens": 2345,
-          "cost": 0.35,
-          "sessions": 1,
-          "sessionShare": 1.04,
-          "activeDurationMs": 406224,
-          "durationSessionShare": 0.89,
-          "linesAdded": 68,
-          "linesRemoved": 31,
-          "applies": 2,
-          "codeBlocks": 3,
-          "sessionRecords": [
-            {
-              "mixed": true,
-              "share": 0.5,
-              "inputTokens": 117272,
-              "outputTokens": 16420,
-              "cachedReadTokens": 60980,
-              "cost": 0.35,
-              "calls": 5,
-              "editTurns": 3,
-              "oneShotEditTurns": 2,
-              "retries": 1,
-              "selfCorrections": 0,
-              "loc": 99,
-              "activeDurationMs": 406224,
-              "applies": 2,
-              "codeBlocks": 3,
-              "exactCost": 0.4375
-            }
-          ],
-          "exactCost": 0.4375,
-          "exactCostSessions": 1
-        }
-      }
-    },
-    {
-      "date": "2026-03-06",
-      "editor": "Copilot CLI",
-      "modelEfficiency": {
-        "gpt-5": {
-          "calls": 5,
-          "editTurns": 3,
-          "oneShotEditTurns": 2,
-          "retries": 1,
-          "selfCorrections": 0,
-          "inputTokens": 126096,
-          "outputTokens": 17652,
-          "cachedReadTokens": 65568,
-          "cacheCreationTokens": 2522,
-          "cost": 0.38,
-          "sessions": 1,
-          "sessionShare": 1.04,
-          "activeDurationMs": 406224,
-          "durationSessionShare": 0.89,
-          "linesAdded": 68,
-          "linesRemoved": 31,
-          "applies": 2,
-          "codeBlocks": 3,
-          "sessionRecords": [
-            {
-              "mixed": true,
-              "share": 0.5,
-              "inputTokens": 126096,
-              "outputTokens": 17652,
-              "cachedReadTokens": 65568,
-              "cost": 0.38,
-              "calls": 5,
-              "editTurns": 3,
-              "oneShotEditTurns": 2,
-              "retries": 1,
-              "selfCorrections": 0,
-              "loc": 99,
-              "activeDurationMs": 406224,
-              "applies": 2,
-              "codeBlocks": 3,
-              "exactCost": 0.475
-            }
-          ],
-          "exactCost": 0.475,
-          "exactCostSessions": 1
-        }
-      }
-    },
-    {
-      "date": "2026-03-07",
-      "editor": "Copilot CLI",
-      "modelEfficiency": {
-        "gpt-5": {
-          "calls": 4,
-          "editTurns": 3,
-          "oneShotEditTurns": 2,
-          "retries": 1,
-          "selfCorrections": 0,
-          "inputTokens": 134916,
-          "outputTokens": 18888,
-          "cachedReadTokens": 70156,
-          "cacheCreationTokens": 2698,
-          "cost": 0.41,
-          "sessions": 1,
-          "sessionShare": 1.04,
-          "activeDurationMs": 406224,
-          "durationSessionShare": 0.89,
-          "linesAdded": 68,
-          "linesRemoved": 31,
-          "applies": 2,
-          "codeBlocks": 3,
-          "sessionRecords": [
-            {
-              "mixed": true,
-              "share": 0.5,
-              "inputTokens": 134916,
-              "outputTokens": 18888,
-              "cachedReadTokens": 70156,
-              "cost": 0.41,
-              "calls": 4,
-              "editTurns": 3,
-              "oneShotEditTurns": 2,
-              "retries": 1,
-              "selfCorrections": 0,
-              "loc": 99,
-              "activeDurationMs": 406224,
-              "applies": 2,
-              "codeBlocks": 3,
-              "exactCost": 0.5125
-            }
-          ],
-          "exactCost": 0.5125,
-          "exactCostSessions": 1
-        }
-      }
-    },
-    {
-      "date": "2026-03-09",
-      "editor": "Copilot CLI",
-      "modelEfficiency": {
-        "gpt-5": {
-          "calls": 5,
-          "editTurns": 2,
-          "oneShotEditTurns": 2,
-          "retries": 0,
-          "selfCorrections": 0,
-          "inputTokens": 115068,
-          "outputTokens": 16108,
-          "cachedReadTokens": 59836,
-          "cacheCreationTokens": 2301,
-          "cost": 0.35,
-          "sessions": 1,
-          "sessionShare": 1.04,
-          "activeDurationMs": 406224,
-          "durationSessionShare": 0.89,
-          "linesAdded": 68,
-          "linesRemoved": 31,
-          "applies": 2,
-          "codeBlocks": 3,
-          "sessionRecords": [
-            {
-              "mixed": true,
-              "share": 0.5,
-              "inputTokens": 115068,
-              "outputTokens": 16108,
-              "cachedReadTokens": 59836,
-              "cost": 0.35,
-              "calls": 5,
-              "editTurns": 2,
-              "oneShotEditTurns": 2,
-              "retries": 0,
-              "selfCorrections": 0,
-              "loc": 99,
-              "activeDurationMs": 406224,
-              "applies": 2,
-              "codeBlocks": 3,
-              "exactCost": 0.4375
-            }
-          ],
-          "exactCost": 0.4375,
-          "exactCostSessions": 1
-        }
-      }
-    },
-    {
-      "date": "2026-03-10",
-      "editor": "Copilot CLI",
-      "modelEfficiency": {
-        "gpt-5": {
-          "calls": 5,
-          "editTurns": 3,
-          "oneShotEditTurns": 2,
-          "retries": 1,
-          "selfCorrections": 0,
-          "inputTokens": 123888,
-          "outputTokens": 17344,
-          "cachedReadTokens": 64420,
-          "cacheCreationTokens": 2478,
-          "cost": 0.37,
-          "sessions": 1,
-          "sessionShare": 1.04,
-          "activeDurationMs": 406224,
-          "durationSessionShare": 0.89,
-          "linesAdded": 68,
-          "linesRemoved": 31,
-          "applies": 2,
-          "codeBlocks": 3,
-          "sessionRecords": [
-            {
-              "mixed": true,
-              "share": 0.5,
-              "inputTokens": 123888,
-              "outputTokens": 17344,
-              "cachedReadTokens": 64420,
-              "cost": 0.37,
-              "calls": 5,
-              "editTurns": 3,
-              "oneShotEditTurns": 2,
-              "retries": 1,
-              "selfCorrections": 0,
-              "loc": 99,
-              "activeDurationMs": 406224,
-              "applies": 2,
-              "codeBlocks": 3,
-              "exactCost": 0.4625
-            }
-          ],
-          "exactCost": 0.4625,
-          "exactCostSessions": 1
-        }
-      }
-    },
-    {
-      "date": "2026-03-11",
-      "editor": "Copilot CLI",
-      "modelEfficiency": {
-        "gpt-5": {
-          "calls": 5,
-          "editTurns": 3,
-          "oneShotEditTurns": 2,
-          "retries": 1,
-          "selfCorrections": 0,
-          "inputTokens": 132712,
-          "outputTokens": 18580,
-          "cachedReadTokens": 69012,
-          "cacheCreationTokens": 2654,
-          "cost": 0.4,
-          "sessions": 1,
-          "sessionShare": 1.04,
-          "activeDurationMs": 406224,
-          "durationSessionShare": 0.89,
-          "linesAdded": 68,
-          "linesRemoved": 31,
-          "applies": 2,
-          "codeBlocks": 3,
-          "sessionRecords": [
-            {
-              "mixed": true,
-              "share": 0.5,
-              "inputTokens": 132712,
-              "outputTokens": 18580,
-              "cachedReadTokens": 69012,
-              "cost": 0.4,
-              "calls": 5,
-              "editTurns": 3,
-              "oneShotEditTurns": 2,
-              "retries": 1,
-              "selfCorrections": 0,
-              "loc": 99,
-              "activeDurationMs": 406224,
-              "applies": 2,
-              "codeBlocks": 3,
-              "exactCost": 0.5
-            }
-          ],
-          "exactCost": 0.5,
-          "exactCostSessions": 1
-        }
-      }
-    },
-    {
-      "date": "2026-03-12",
-      "editor": "Copilot CLI",
-      "modelEfficiency": {
-        "gpt-5": {
-          "calls": 5,
-          "editTurns": 3,
-          "oneShotEditTurns": 2,
-          "retries": 1,
-          "selfCorrections": 0,
-          "inputTokens": 141536,
-          "outputTokens": 19816,
-          "cachedReadTokens": 73600,
-          "cacheCreationTokens": 2831,
-          "cost": 0.43,
-          "sessions": 1,
-          "sessionShare": 1.04,
-          "activeDurationMs": 406224,
-          "durationSessionShare": 0.89,
-          "linesAdded": 68,
-          "linesRemoved": 31,
-          "applies": 2,
-          "codeBlocks": 3,
-          "sessionRecords": [
-            {
-              "mixed": true,
-              "share": 0.5,
-              "inputTokens": 141536,
-              "outputTokens": 19816,
-              "cachedReadTokens": 73600,
-              "cost": 0.43,
-              "calls": 5,
-              "editTurns": 3,
-              "oneShotEditTurns": 2,
-              "retries": 1,
-              "selfCorrections": 0,
-              "loc": 99,
-              "activeDurationMs": 406224,
-              "applies": 2,
-              "codeBlocks": 3,
-              "exactCost": 0.5375
-            }
-          ],
-          "exactCost": 0.5375,
-          "exactCostSessions": 1
-        }
-      }
-    },
-    {
       "date": "2026-03-13",
       "editor": "Copilot CLI",
       "modelEfficiency": {
@@ -14176,6 +14799,41 @@
           ],
           "exactCost": 0.425,
           "exactCostSessions": 1
+        }
+      }
+    },
+    {
+      "date": "2026-03-13",
+      "editor": "Claude Desktop",
+      "modelEfficiency": {
+        "claude-sonnet-4-5": {
+          "calls": 5,
+          "toolCalls": 11,
+          "editTurns": 2,
+          "oneShotEditTurns": 2,
+          "retries": 0,
+          "selfCorrections": 0,
+          "editToolCalls": 3,
+          "inputTokens": 61900,
+          "outputTokens": 8720,
+          "cachedReadTokens": 35500,
+          "cost": 1.03,
+          "sessions": 1,
+          "sessionShare": 1,
+          "activeDurationMs": 540000,
+          "durationSessionShare": 1,
+          "applies": 0,
+          "codeBlocks": 2
+        }
+      },
+      "taskCategoryUsage": {
+        "Code generation": {
+          "tokens": 21000,
+          "sessions": 1
+        },
+        "Research": {
+          "tokens": 38000,
+          "sessions": 1
         }
       }
     }

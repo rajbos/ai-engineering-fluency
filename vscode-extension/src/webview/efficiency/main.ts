@@ -25,6 +25,7 @@ import type {
 	EfficiencyRange,
 	EfficiencyRangeId,
 	EfficiencyViewData,
+	HarnessScope,
 	ModelComparison,
 	ModelComparisonMetricId,
 	ModelComparisonRow,
@@ -45,6 +46,7 @@ import {
 	buildSkillUsageRows,
 	buildSkillUsageSeries,
 	DEFAULT_MODEL_SESSION_FILTER,
+	compareHarnesses,
 	compareModelAcrossHarnesses,
 	compareModels,
 	computeModelPeriodMetrics,
@@ -88,6 +90,7 @@ import { applyWebviewLocale } from '../shared/webviewLocale';
 import { registerMessageHandler } from '../shared/messageHandler';
 import { createEfficiencyWebviewReadyNotifier, isValueSignalsPayload } from './valueUpdate';
 import { renderModelMixTable } from './modelMixTable';
+import { COMPARE_SAME_MODEL_BUTTON_ID, COMPARE_SCOPE_SELECT_ID, COMPARE_WINDOW_SELECT_ID, renderCompareTab } from './compareTab';
 import { fmtValue, renderModelComparisonTable, renderSkillImpactTable, renderSkillUsageTable } from './efficiencyTables';
 import { currentTtftSelection, handleTtftResult, renderTtftTab, restoreTtftSelection, wireTtftTab, type TtftResultMessage, type TtftSelection } from './ttftTab';
 import { buildAttributionTooltip } from './attributionText';
@@ -132,7 +135,7 @@ async function loadChartModule(): Promise<void> {
 	Chart = mod.default as ChartConstructor;
 }
 
-type TabId = 'trends' | 'skills' | 'ttft' | 'deltas' | 'attribution' | 'cache' | 'models' | 'value' | 'combined';
+type TabId = 'trends' | 'skills' | 'ttft' | 'deltas' | 'attribution' | 'cache' | 'models' | 'compare' | 'value' | 'combined';
 let activeTab: TabId = 'trends';
 
 const TABS: { id: TabId; label: string; labelKey?: string }[] = [
@@ -143,6 +146,7 @@ const TABS: { id: TabId; label: string; labelKey?: string }[] = [
 	{ id: 'attribution', label: '💸 Cost Attribution' },
 	{ id: 'cache', label: '⚡ Prompt Cache' },
 	{ id: 'models', label: '🤖 Models' },
+	{ id: 'compare', label: '⚖️ Compare', labelKey: 'efficiency.tab.compare' },
 	{ id: 'value', label: '🎁 Value' },
 	{ id: 'combined', label: '🧩 Combined' },
 ];
@@ -1804,6 +1808,14 @@ async function drawCombinedChart(s: ScopedData, generation: number): Promise<voi
 
 // ── Main render ────────────────────────────────────────────────────────
 
+/** The Compare tab's own pickers; it carries no shared scope toolbar because it compares every editor at once. */
+const compareState: { scope: HarnessScope; window: ModelCompareWindowId } = { scope: 'editor', window: 'last30' };
+
+function renderCompareView(d: EfficiencyViewData): string {
+	const cmp = compareHarnesses(d.modelDaily, d.sessionSamples ?? [], compareState, payloadNow(d), d.behaviorWindowDays);
+	return renderCompareTab(cmp, compareState.scope, compareState.window, d.behaviorWindowDays);
+}
+
 function renderActiveTab(d: EfficiencyViewData, s: ScopedData): string {
 	switch (activeTab) {
 		case 'trends': return renderTrendsTab(d, s);
@@ -1813,6 +1825,7 @@ function renderActiveTab(d: EfficiencyViewData, s: ScopedData): string {
 		case 'attribution': return renderAttributionTab(d);
 		case 'cache': return renderCacheTab(d);
 		case 'models': return renderModelsTab(d, s);
+		case 'compare': return renderCompareView(d);
 		case 'value': return renderValueTab(d);
 		case 'combined': return renderCombinedTab(d, s);
 	}
@@ -1970,6 +1983,27 @@ function wireModelControls(): void {
 	bind('model-trend-metric', v => { modelState.trendMetric = v as ModelComparisonMetricId; });
 }
 
+/** Wires the Compare tab: both pickers re-render, and the same-model button opens that mode on Models. */
+function wireCompareControls(): void {
+	document.getElementById(COMPARE_SCOPE_SELECT_ID)?.addEventListener('change', ev => {
+		compareState.scope = (ev.target as HTMLSelectElement).value === 'kind' ? 'kind' : 'editor';
+		render();
+	});
+	document.getElementById(COMPARE_WINDOW_SELECT_ID)?.addEventListener('change', ev => {
+		compareState.window = (ev.target as HTMLSelectElement).value as ModelCompareWindowId;
+		render();
+	});
+	document.getElementById(COMPARE_SAME_MODEL_BUTTON_ID)?.addEventListener('click', () => {
+		if (!data) { return; }
+		activeTab = 'models';
+		initModelState(data);
+		modelState.mode = 'harnesses';
+		vscode.postMessage({ command: 'viewTabOpened', view: 'efficiency', tab: activeTab });
+		persistState();
+		render();
+	});
+}
+
 function wireEvents(): void {
 	document.querySelectorAll<HTMLButtonElement>('.eff-tab').forEach(btn => {
 		btn.addEventListener('click', () => {
@@ -1984,6 +2018,7 @@ function wireEvents(): void {
 	wireScopeToolbar();
 	wireBucketControls();
 	wireModelControls();
+	wireCompareControls();
 	document.getElementById('btn-refresh')?.addEventListener('click', () => { vscode.postMessage({ command: 'refresh' }); });
 	document.getElementById('btn-details')?.addEventListener('click', () => { vscode.postMessage({ command: 'showDetails' }); });
 	document.getElementById('btn-chart')?.addEventListener('click', () => { vscode.postMessage({ command: 'showChart' }); });

@@ -39,6 +39,7 @@ Requires **Node.js 22.14 or later**. The first run parses every session file it 
 | [`chart`](#integration-commands-chart-usage-analysis-all) | Daily usage payload (integration) | `--json`, `-v, --verbose` |
 | [`usage-analysis`](#integration-commands-chart-usage-analysis-all) | Usage-analysis payload (integration) | `--json`, `--repeated-tasks` |
 | [`all`](#integration-commands-chart-usage-analysis-all) | Every payload in one call (integration) | `--json` (required) |
+| [`compare`](#compare--compare-harnesses) | Efficiency › Compare per editor or kind of harness: cost per turn, cost per 1K lines, one-shot rate, skills, tool failures | `--scope` (editor or kind), `--window`, `--json` |
 
 Global options, valid before any command:
 
@@ -374,6 +375,23 @@ ai-engineering-fluency segment --json        # Structured output, same cache
 For custom prompt hooks, prefer `segment --json` over `usage --json`: it is served from the segment cache, while `usage` recomputes every period on each call.
 
 ---
+
+### `compare` — Compare Harnesses
+
+Compare editors, CLIs and desktop apps on what a request and a changed line cost. This is the Efficiency › Compare tab of the VS Code extension and desktop app, computed by the same shared code.
+
+```bash
+ai-engineering-fluency compare
+ai-engineering-fluency compare --scope kind          # CLI vs IDE vs desktop app
+ai-engineering-fluency compare --window last90
+ai-engineering-fluency compare --json
+```
+
+- `--scope editor|kind` — one row per editor (default) or per kind of harness (CLI / IDE / desktop app).
+- `--window <id>` — `last30` (default), `prev30`, `last90`, `thisMonth` or `lastMonth`.
+- `--json` — the comparison as JSON; `-v, --verbose` — show debug log discovery details.
+
+Cost per turn and cost per 1K changed lines are shown together; read them side by side. A harness that does not record lines changed shows **Not measured** (never 0) and is left out of the cost per line, and the output names which editors are included. Ratios with too few turns, edit turns or sessions show `—`. Skill figures are detection counts: 0 can mean the adapter does not detect skills. Skill and tool columns cover only the last 12 weeks of sessions.
 
 ### Integration commands: `chart`, `usage-analysis`, `all`
 
