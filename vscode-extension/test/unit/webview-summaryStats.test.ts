@@ -10,6 +10,8 @@ import {
 	getModeTextColor,
 	getWallTimeMs,
 	formatWallTime,
+	getCacheHitRate,
+	getTokensPerTurn,
 	getTopEntries,
 	type SummaryStatsSource,
 	type SummaryStatsTurn,
