@@ -481,8 +481,8 @@ test('Skills: lists invocations per skill with descriptions, escaped, and follow
 			editors: ['VS Code', 'Claude Code'],
 			dailyVolume: [{ date: dayKey, tokens: 1, sessions: 2, interactions: 1, cost: 0, loc: 0, byEditor: {} }],
 			sessionSamples: [
-				{ dayKey, editTurns: 0, retries: 0, interactions: 1, totalTokens: 1, editor: 'Claude Code', skillCalls: { graphify: 3, 'no-desc': 1 } },
-				{ dayKey, editTurns: 0, retries: 0, interactions: 1, totalTokens: 1, editor: 'VS Code', skillCalls: { 'no-desc': 5 } },
+				{ dayKey, editTurns: 0, interactions: 1, totalTokens: 1, editor: 'Claude Code', skillCalls: { graphify: 3, 'no-desc': 1 } },
+				{ dayKey, editTurns: 0, interactions: 1, totalTokens: 1, editor: 'VS Code', skillCalls: { 'no-desc': 5 } },
 			],
 		},
 	});

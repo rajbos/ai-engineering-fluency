@@ -47,7 +47,9 @@ import {
 	computeModelPeriodMetrics,
 	computeOutlierCutoffTokens,
 	computeSkillImpact,
+	MIN_COMPARABLE_METRICS,
 	MIN_SESSION_SHARE_FOR_COMPARE,
+	describeComparisonData,
 	efficiencyTodayKey,
 	filterSessionsByEditor,
 	listModelHarnesses,
@@ -1000,7 +1002,7 @@ function initModelState(d: EfficiencyViewData): void {
 function reconcileModelState(d: EfficiencyViewData): void {
 	// Windows first: they decide which models are eligible at all.
 	reconcileModelWindows(d);
-	const next = reconcileModelSelection(scopedModelDaily(d), modelState, payloadNow(d), scope.vendor || undefined);
+	const next = reconcileModelSelection(scopedModelDaily(d), modelState, payloadNow(d), scope.vendor || undefined, modelState.sessionFilter);
 	modelState.modelA = next.modelA;
 	modelState.modelB = next.modelB;
 	modelState.editorA = next.editorA ?? '';
@@ -1233,6 +1235,11 @@ function comparisonTableHtml(cmp: ModelComparison): string {
 }
 
 function verdictHtml(cmp: ModelComparison): string {
+	const data = describeComparisonData(cmp);
+	if (!data.enough) {
+		const hint = modelState.mode === 'harnesses' && !modelState.sessionFilter.includeMixedSessions ? ` ${localize('efficiency.models.verdict.harnessHint')}` : '';
+		return `<div class="model-verdict tie">${escapeHtml(localizeFormat('efficiency.models.verdict.notEnoughData', String(MIN_COMPARABLE_METRICS)) + hint)}</div>`;
+	}
 	if (!cmp.verdict) {
 		return `<div class="model-verdict tie">⚖️ No metric differs by more than 10% — on this evidence the two sides perform the same.</div>`;
 	}
@@ -1262,6 +1269,7 @@ function taskMixHtml(cmp: ModelComparison): string {
 	if (categories.length === 0) { return ''; }
 	const palette = ['--vscode-charts-blue', '--vscode-charts-green', '--vscode-charts-orange', '--vscode-charts-purple', '--vscode-charts-red', '--vscode-charts-yellow'];
 	const bar = (m: ModelPeriodMetrics): string => {
+		if (m.sessions === 0) { return ''; }
 		const segments = categories.map((c, i) => {
 			const share = m.taskMix[c] ?? 0;
 			if (share <= 0) { return ''; }
@@ -1422,9 +1430,9 @@ function renderModelsTab(d: EfficiencyViewData, s: ScopedData): string {
 		${comparisonTableHtml(cmp)}
 		${caveatsHtml(cmp)}
 		${taskMixHtml(cmp)}
-		<h3>Shape of each side</h3>
+		${describeComparisonData(cmp).emptySides.length === 0 ? `<h3>Shape of each side</h3>
 		<p class="eff-section-note">Each axis is indexed so the better side scores 100. A larger shape is a better all-round profile; a spiky shape means the side wins on some dimensions and loses on others.</p>
-		<div class="model-radar-wrap"><canvas id="model-radar"></canvas></div>`
+		<div class="model-radar-wrap"><canvas id="model-radar"></canvas></div>` : ''}`
 		: `<p class="eff-section-note">${escapeHtml(scope.editor || scope.vendor ? noComparisonReason() : noEligibleModelsNote(d, eligible))}</p>`;
 	return `
 		${filters}

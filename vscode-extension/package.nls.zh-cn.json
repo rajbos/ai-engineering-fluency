@@ -578,6 +578,8 @@
   "efficiency.models.noModelsInWindow": "{0}（{1}）内未使用任何模型。请选择更大的时间窗口。",
   "efficiency.models.noSharedModel": "没有模型同时在{0}（{1}）和{2}（{3}）内使用过，因此无法跨这两个时段跟踪同一个模型。请选择其他时段，或切换到“对比两个模型”。",
   "efficiency.models.noSecondModel": "— 此时间窗口内没有第二个模型 —",
+  "efficiency.models.verdict.notEnoughData": "⚖️ 数据不足，无法比较：两侧可同时衡量的指标少于 {0} 个，或经过筛选后某一侧没有会话。",
+  "efficiency.models.verdict.harnessHint": "请尝试“包含混合模型会话”、更大的时间窗口，或另一组工具。",
   "efficiency.models.search.placeholder": "搜索模型…",
   "efficiency.models.search.empty": "没有匹配的模型",
   "efficiency.models.filtersNote": "这些筛选条件同时作用于下方的对比和漂移图。",

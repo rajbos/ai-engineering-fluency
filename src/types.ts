@@ -239,6 +239,9 @@ export interface ModelSessionRecord {
   editTurns: number;
   oneShotEditTurns: number;
   retries: number;
+  /** See {@link ModelEfficiencyCounters.retryEditTurns}; absent in records written by older versions. */
+  retryEditTurns?: number;
+  retryTrackedEditTurns?: number;
   selfCorrections: number;
   /** Token-share-attributed lines added + removed. */
   loc: number;
@@ -751,8 +754,15 @@ export interface ModelEfficiencyCounters {
   editTurns: number;
   /** Edit turns with no retries and no self-corrections. */
   oneShotEditTurns: number;
-  /** Repeat edit calls immediately following an edit to the same file (failed edit retried). */
+  /** Repeat edit calls immediately following an edit to the same file (a turn can hold several). */
   retries: number;
+  /**
+   * Edit turns with at least one retry. Absent in data written before this counter existed.
+   * Always read together with {@link retryTrackedEditTurns}.
+   */
+  retryEditTurns?: number;
+  /** Edit turns that were evaluated for {@link retryEditTurns}; the denominator of the retry share, so old data is a gap, not 0. */
+  retryTrackedEditTurns?: number;
   /** Repeat edits to a file already edited in the same turn with other tool calls in between (model checked, then corrected itself). */
   selfCorrections: number;
   /** Total file-edit tool calls attributed to this model. */

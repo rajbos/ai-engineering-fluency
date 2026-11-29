@@ -12,8 +12,9 @@
  * Pure: no `vscode`, no filesystem, no caching. The calculations themselves live
  * in `efficiencyAnalysis.ts`.
  */
-import type { DailyTokenStats, ModelUsage, SessionFileCache, SessionUsageAnalysis, UsageAnalysisStats } from './types';
+import type { DailyTokenStats, ModelEfficiencyCounters, ModelUsage, SessionFileCache, SessionUsageAnalysis, UsageAnalysisStats } from './types';
 import { preferActualTokens } from './statsHelpers';
+import { addRetryShare } from './modelEfficiency';
 import { skillDescriptionsFromStats } from './diagnosticsViewBuilder';
 import {
 	buildEfficiencyTrends,
@@ -64,8 +65,9 @@ export type EfficiencySessionSource = Pick<SessionFileCache, 'interactions' | 't
  */
 export function toEfficiencySessionInput(session: EfficiencySessionSource, dayKey: string, editor?: string): EfficiencySessionInput {
 	const ua = session.usageAnalysis;
-	let editTurns = 0, retries = 0;
-	for (const c of Object.values(ua?.modelEfficiency ?? {})) { editTurns += c.editTurns; retries += c.retries; }
+	let editTurns = 0;
+	const retryTotals: Pick<ModelEfficiencyCounters, 'retryEditTurns' | 'retryTrackedEditTurns'> = {};
+	for (const c of Object.values(ua?.modelEfficiency ?? {})) { editTurns += c.editTurns; addRetryShare(retryTotals, c); }
 	const skillCalls = ua?.skillCalls?.byName && Object.keys(ua.skillCalls.byName).length > 0
 		? ua.skillCalls.byName
 		: undefined;
@@ -73,7 +75,7 @@ export function toEfficiencySessionInput(session: EfficiencySessionSource, dayKe
 		dayKey,
 		activeDurationMs: ua?.sessionDuration?.activeDurationMs,
 		editTurns,
-		retries,
+		...(retryTotals.retryTrackedEditTurns !== undefined ? { retryEditTurns: retryTotals.retryEditTurns, retryTrackedEditTurns: retryTotals.retryTrackedEditTurns } : {}),
 		applies: ua?.applyUsage?.totalApplies,
 		codeBlocks: ua?.applyUsage?.totalCodeBlocks,
 		interactions: session.interactions,
