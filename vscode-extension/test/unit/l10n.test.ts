@@ -1275,6 +1275,25 @@ test('l10n: Efficiency Models tab empty states resolve in zh-cn', () => {
 	}
 });
 
+test('l10n: Efficiency Models tab "not enough data" verdict resolves in English and zh-cn', () => {
+	mock.setLanguage('en');
+	try {
+		assert.equal(
+			t('efficiency.models.verdict.notEnoughData'),
+			'⚖️ Not enough data to compare: fewer than {0} metrics could be measured on both sides, or one side has no sessions left after the filters.',
+		);
+		assert.equal(
+			t('efficiency.models.verdict.harnessHint'),
+			'Try “Include mixed-model sessions”, a wider window, or a different pair of harnesses.',
+		);
+		mock.setLanguage('zh-cn');
+		assert.ok(t('efficiency.models.verdict.notEnoughData').includes('{0}'));
+		assert.ok(/[一-鿿]/.test(t('efficiency.models.verdict.harnessHint')));
+	} finally {
+		mock.setLanguage('en');
+	}
+});
+
 test('l10n: Efficiency Models tab control labels resolve in English and zh-cn', () => {
 	mock.setLanguage('en');
 	const english: Record<string, string> = {

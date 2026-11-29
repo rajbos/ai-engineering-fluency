@@ -70,8 +70,8 @@ test('buildBucketDetail: unavailable metrics stay null with a reason, never zero
 });
 
 test('buildBucketDetail: a retry rate below the edit-turn floor stays null; at the floor it is a percentage', () => {
-	const few: EfficiencySessionInput = { dayKey: '2026-06-30', editTurns: 4, retries: 2 };
-	const enough: EfficiencySessionInput = { dayKey: '2026-06-30', editTurns: 10, retries: 2 };
+	const few: EfficiencySessionInput = { dayKey: '2026-06-30', editTurns: 4, retryEditTurns: 2, retryTrackedEditTurns: 4 };
+	const enough: EfficiencySessionInput = { dayKey: '2026-06-30', editTurns: 10, retryEditTurns: 2, retryTrackedEditTurns: 10 };
 	const vols = [vol('2026-06-30', 1, 100, 10, 1)];
 	assert.equal(buildBucketDetail(series(vols, [few]), 0, NOW)!.metrics.find(m => m.id === 'retry-rate')!.value, null);
 	assert.equal(buildBucketDetail(series(vols, [enough]), 0, NOW)!.metrics.find(m => m.id === 'retry-rate')!.value, 20);
