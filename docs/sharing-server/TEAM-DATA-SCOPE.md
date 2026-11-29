@@ -44,10 +44,42 @@ are the [data separation contract](../../sharing-server/AGENTS.md).
 | `activity.mcpCalls`, `activity.mcpByServer` | **new** | MCP server names are team configuration | Team top servers (calls, uploader count) + own | Yes | Named |
 | `clientVersion` | **new** | Extension version string | Never | Yes | Named (spot outdated installs) |
 | `fluencyMetrics` | existing | Opaque blob the server stores for the fluency score; never rendered | Never | Score only | Score only |
+| `practice.skillCandidates` | **new (issue #2799)** | Day-level repeated-task clusters reduced to `{ id, sessions }`: `id` is 16 hex chars of SHA-256 over the cluster's sorted shared-keyword tokens — not prompt text, not reversible, no identity; `sessions` is a count | **Team aggregate per candidate hash (sessions, uploader count) + your own sessions** | Yes | Named per user |
+| `practice.corrections` | **new (issue #2799)** | Counts only (`moments`, `userCorrections`, `sessions`, `sessionsWithCorrections`) for the entry's (day, workspace); no snippets, files, tools or timestamps | **Team aggregate per repository (moments, share of sessions, uploader count) + your own** | Yes | Named per user |
+| `practice.skillsByName` | **new (issue #2799)** | Skill names are workspace/user configuration vocabulary, same class as tool and MCP server names; counts only | **Team top skills (calls, uploader count) + your calls** | Yes | Named per user |
+| team fluency distribution | **new (issue #2799)** | Server-side histogram of `users.fluency_score_json` over active uploaders: members per stage, overall and per category; no per-member score is ever emitted | **Histogram + your own stage** | Score only | Score only |
 
-Not sent, now or planned: prompt or completion text, file names or paths, tool
+Not sent, now or planned: prompt or completion text, repeated-task example prompts or
+shared keywords, correction snippets or matched-pattern labels, file names or paths, tool
 arguments or results, git remotes or commit data, session titles, per-request
 timestamps, OS user names, raw workspace or machine identifiers in team profiles.
+
+## Practice insights (issue #2799)
+
+The `practice` object rides on each upload entry and is aggregated on the server into the
+Team Insights "Practice insights" sections. Semantics: `skillCandidates` is day-level (the
+same list on every entry of that day, read once per user+dataset+day), while `corrections`
+and `skillsByName` are scoped to the entry's (day, workspace) and read once per
+user+dataset+day+workspace — uploads replace a (dataset, day) wholesale, so sibling rows of
+a group carry the same payload and are never summed twice.
+
+- **Skill candidates** answer "which recurring tasks should become an org-wide skill?".
+  Only the content-free task hash and a session count leave the machine; the hash is stable
+  across uploaders so the server can group the same task team-wide. Re-identification in a
+  small team (one uploader, many sessions on a hash) falls under the accepted exact-totals
+  risk above — no suppression or noise is added.
+- **Correction hotspots** answer "where do we keep correcting the agent?", per repository
+  (readable names only; hashed-ID rows fold into one fixed "Unnamed workspaces" bucket) as
+  moments, sessions with corrections and their share of the repository's sessions.
+- **Skill and MCP adoption** answer "what is the team actually using?": calls and distinct
+  uploader counts per skill / MCP server, plus an adoption share for MCP servers.
+- **Team fluency distribution** is computed server-side from the stored fluency-score
+  blobs of the period's active uploaders — a histogram of members per stage (overall and
+  per category), never a per-member score; the viewer sees only their own stage.
+
+Model mix vs. estimated cost per team is covered by the existing `model` +
+`estimatedCostUsd` aggregates (per-model tokens, share, uploaders, cost) and the model
+trend; no additional field was needed.
 
 ## Why this set
 
@@ -64,6 +96,9 @@ fields above let the pages answer:
 - **Where the work lands**: which repositories get AI help, and how many
   teammates work on each. (`workspaceName`)
 - **Hygiene**: which installs are on an old extension version. (`clientVersion`)
+- **Practice**: which recurring tasks deserve an org-wide skill, where corrections cluster
+  by repository, which skills and MCP servers the team adopts, and how fluency stages
+  distribute across the team. (`practice`, team fluency distribution)
 
 ## Where it is enforced
 
@@ -71,11 +106,17 @@ fields above let the pages answer:
   projects the local analysis into the validated `activity` shape and caps its
   size; `buildSharingServerEntries` in `syncService.ts` attaches cost, activity and
   version to every entry. The **Configure Team Server Backend** panel lists the
-  fields.
+  fields. Practice aggregates are computed by the shared `src/teamInsights.ts`
+  (`buildTeamPracticeInsights`) and attached through the `getPracticeForRollup` callback
+  of `buildTeamServerEntries` in `src/teamServer/teamServerEntries.ts`.
 - Server: `sharing-server/src/validation/uploadSchema.ts` rejects anything outside
-  the shape above; `teamBreakdowns.ts` builds the identity-free aggregates;
-  `routes/adminBreakdown.ts` renders the named admin detail.
-- Tests: `sharing-server/src/test/teamInsights.test.ts` and
+  the shape above (`validatePractice` for the `practice` object);
+  `teamBreakdowns.ts` builds the identity-free aggregates and
+  `teamPracticeInsights.ts` the practice projection; `routes/adminBreakdown.ts`
+  renders the named admin detail.
+- Tests: `sharing-server/src/test/teamInsights.test.ts`,
+  `sharing-server/src/test/teamPracticeInsights.test.ts` and
   `teamDashboard.test.ts` seed peer identity sentinels and assert they never reach
   member pages, exports or embedded scripts, while work-context labels do appear
-  only in aggregate sections.
+  only in aggregate sections. `src/test/teamInsights.test.ts` covers the shared
+  computation.
