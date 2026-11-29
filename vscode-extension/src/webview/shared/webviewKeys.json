@@ -436,6 +436,8 @@
   "efficiency.models.controls.comparedWith",
   "efficiency.models.controls.window",
   "efficiency.models.verdict.wins",
+  "efficiency.models.verdict.notEnoughData",
+  "efficiency.models.verdict.harnessHint",
   "efficiency.models.controls.outliers",
   "efficiency.models.controls.includeMixed",
   "efficiency.models.outliers.none",

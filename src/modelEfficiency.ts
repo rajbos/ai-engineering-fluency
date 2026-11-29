@@ -250,6 +250,7 @@ function analyzeTurnToolCalls(toolCalls: { toolName: string; arguments?: string 
 	if (editCalls > 0) {
 		counters.editTurns++;
 		counters.retries += retries;
+		addRetryShare(counters, { retryEditTurns: Math.min(retries, 1), retryTrackedEditTurns: 1 });
 		counters.selfCorrections += selfCorrections;
 		if (retries === 0 && selfCorrections === 0) { counters.oneShotEditTurns++; }
 	}
@@ -311,6 +312,24 @@ export function jsonRequestToToolCalls(request: EfficiencyJsonRequest): { toolNa
 // Merging and token/cost enrichment
 // ---------------------------------------------------------------------------
 
+type RetryShareFields = Pick<ModelEfficiencyCounters, 'retryEditTurns' | 'retryTrackedEditTurns'>;
+
+/** Folds `src`'s retry-share counters into `target`; a source from before they existed adds nothing, so it stays a gap. */
+export function addRetryShare(target: RetryShareFields, src: RetryShareFields): void {
+	if (src.retryTrackedEditTurns === undefined) { return; }
+	target.retryEditTurns = (target.retryEditTurns ?? 0) + (src.retryEditTurns ?? 0);
+	target.retryTrackedEditTurns = (target.retryTrackedEditTurns ?? 0) + src.retryTrackedEditTurns;
+}
+
+/**
+ * Share (0..1) of edit turns with at least one retry. Null when no edit turn carries the
+ * counter or fewer than `minTurns` do — data from older versions is a gap, never 0.
+ */
+export function retryShareOf(c: RetryShareFields, minTurns = 1): number | null {
+	const tracked = c.retryTrackedEditTurns ?? 0;
+	return tracked >= Math.max(1, minTurns) ? (c.retryEditTurns ?? 0) / tracked : null;
+}
+
 /** Sum source counters into target (used when merging sessions into a period). */
 export function mergeModelEfficiency(target: ModelEfficiencyUsage, source: ModelEfficiencyUsage | undefined): void {
 	if (!source) { return; }
@@ -321,6 +340,7 @@ export function mergeModelEfficiency(target: ModelEfficiencyUsage, source: Model
 		t.editTurns += counters.editTurns;
 		t.oneShotEditTurns += counters.oneShotEditTurns;
 		t.retries += counters.retries;
+		addRetryShare(t, counters);
 		t.selfCorrections += counters.selfCorrections;
 		t.editToolCalls += counters.editToolCalls;
 		t.inputTokens += counters.inputTokens;
@@ -656,6 +676,7 @@ function addTurnCounters(entry: DailyModelEfficiencyEntry, counters: ModelEffici
 	entry.editTurns += counters.editTurns;
 	entry.oneShotEditTurns += counters.oneShotEditTurns;
 	entry.retries += counters.retries;
+	addRetryShare(entry, counters);
 	entry.selfCorrections += counters.selfCorrections;
 	entry.editToolCalls += counters.editToolCalls;
 	mergeTurnLatency(entry, counters);
@@ -699,6 +720,11 @@ function sessionRecordEstimatedCost(
 	return cost;
 }
 
+/** The retry-share fields a session record copies; absent when the counters predate them, so the share stays a gap. */
+function sessionRecordRetryShare(c: ModelEfficiencyCounters): RetryShareFields {
+	return c.retryTrackedEditTurns === undefined ? {} : { retryEditTurns: c.retryEditTurns ?? 0, retryTrackedEditTurns: c.retryTrackedEditTurns };
+}
+
 /** One session's whole-session footprint for `model`; see {@link ModelSessionRecord}. */
 function buildModelSessionRecord(
 	model: string,
@@ -724,6 +750,7 @@ function buildModelSessionRecord(
 		editTurns: c.editTurns,
 		oneShotEditTurns: c.oneShotEditTurns,
 		retries: c.retries,
+		...sessionRecordRetryShare(c),
 		selfCorrections: c.selfCorrections,
 		loc: scaled((input.linesAdded ?? 0) + (input.linesRemoved ?? 0)),
 		activeDurationMs: hasDuration ? scaled(input.activeDurationMs) : 0,
@@ -769,6 +796,7 @@ export function buildSessionEfficiencyAttribution(sessionData: SessionEfficiency
 		t.editTurns += s.editTurns;
 		t.oneShotEditTurns += s.oneShotEditTurns;
 		t.retries += s.retries;
+		addRetryShare(t, s);
 		t.selfCorrections += s.selfCorrections;
 		t.editToolCalls += s.editToolCalls;
 		t.inputTokens += s.inputTokens;

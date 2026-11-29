@@ -1,8 +1,8 @@
-import type { ApplyButtonUsage, DailyModelEfficiency, DailyModelEfficiencyEntry, DailyTokenStats, ModelSessionRecord, ModelUsage, UsageAnalysisPeriod } from './types';
+import type { ApplyButtonUsage, DailyModelEfficiency, DailyModelEfficiencyEntry, DailyTokenStats, ModelEfficiencyCounters, ModelSessionRecord, ModelUsage, UsageAnalysisPeriod } from './types';
 import type { CacheBreakagePeriodStats } from './cacheBreakage';
 import { getModelDisplayName } from './webview/shared/modelUtils';
 import { getModelBillingProvider } from './chartDataBuilder';
-import { cacheContractViolated, createEmptyDailyModelEfficiencyEntry, medianTurnSeconds, mergeDailyModelEfficiency, mergeTurnLatency, outputTokensPerSecond, turnTokenBasis } from './modelEfficiency';
+import { addRetryShare, cacheContractViolated, createEmptyDailyModelEfficiencyEntry, medianTurnSeconds, mergeDailyModelEfficiency, mergeTurnLatency, outputTokensPerSecond, retryShareOf, turnTokenBasis } from './modelEfficiency';
 import { countDistinctSessions } from './sessionCounting';
 
 /**
@@ -66,8 +66,10 @@ export interface EfficiencySessionInput {
 	activeDurationMs?: number;
 	/** Edit turns across all models in this session (from modelEfficiency counters). */
 	editTurns?: number;
-	/** Edit retries across all models in this session. */
-	retries?: number;
+	/** Edit turns in this session with at least one retry; absent when the cached session predates the counter. */
+	retryEditTurns?: number;
+	/** Edit turns evaluated for {@link retryEditTurns} (the share's denominator); absent for older cached sessions. */
+	retryTrackedEditTurns?: number;
 	/** Apply-button uses in this session. */
 	applies?: number;
 	/** Code blocks shown in this session. */
@@ -116,13 +118,13 @@ export interface EfficiencyBucketPoint {
 	locPerDollar: number | null;
 	/** Average net active minutes per session (only sessions carrying duration data). */
 	activeMinutesPerSession: number | null;
-	/** Edit retries / edit turns across the bucket's sessions. */
+	/** Share (0..1) of edit turns with at least one retry across the bucket's sessions; null when too few edit turns carry the counter. */
 	retryRate: number | null;
 	/** Applied code blocks / shown code blocks across the bucket's sessions. */
 	applyRate: number | null;
 	/** Number of sessions that carried duration data (denominator of activeMinutesPerSession). */
 	durationSessions: number;
-	/** Total edit turns backing retryRate. */
+	/** Total edit turns in the bucket's sessions. */
 	editTurns: number;
 }
 
@@ -466,13 +468,14 @@ type BucketAccum = {
 	activeDurationMs: number;
 	durationSessions: number;
 	editTurns: number;
-	retries: number;
+	retryEditTurns: number;
+	retryTrackedEditTurns: number;
 	applies: number;
 	codeBlocks: number;
 };
 
 function emptyBucketAccum(bucket: EfficiencyBucket): BucketAccum {
-	return { bucket, volume: emptyVolumeSlice(), activeDurationMs: 0, durationSessions: 0, editTurns: 0, retries: 0, applies: 0, codeBlocks: 0 };
+	return { bucket, volume: emptyVolumeSlice(), activeDurationMs: 0, durationSessions: 0, editTurns: 0, retryEditTurns: 0, retryTrackedEditTurns: 0, applies: 0, codeBlocks: 0 };
 }
 
 function ratio(numerator: number, denominator: number): number | null {
@@ -485,7 +488,8 @@ function foldSessionIntoBucket(bucket: BucketAccum, s: EfficiencySessionInput): 
 		bucket.durationSessions += 1;
 	}
 	bucket.editTurns += s.editTurns ?? 0;
-	bucket.retries += s.retries ?? 0;
+	bucket.retryEditTurns += s.retryEditTurns ?? 0;
+	bucket.retryTrackedEditTurns += s.retryTrackedEditTurns ?? 0;
 	bucket.applies += s.applies ?? 0;
 	bucket.codeBlocks += s.codeBlocks ?? 0;
 }
@@ -561,7 +565,7 @@ export function buildEfficiencyBucketSeries(
 			costPerKloc: v.loc > 0 ? v.cost / (v.loc / 1000) : null,
 			locPerDollar: v.cost > 0 ? v.loc / v.cost : null,
 			activeMinutesPerSession: a.durationSessions > 0 ? (a.activeDurationMs / a.durationSessions) / 60_000 : null,
-			retryRate: a.editTurns >= MIN_EDIT_TURNS_PER_WEEK ? a.retries / a.editTurns : null,
+			retryRate: retryShareOf({ retryEditTurns: a.retryEditTurns, retryTrackedEditTurns: a.retryTrackedEditTurns }, MIN_EDIT_TURNS_PER_WEEK),
 			applyRate: ratio(a.applies, a.codeBlocks),
 			durationSessions: a.durationSessions,
 			editTurns: a.editTurns,
@@ -779,13 +783,9 @@ const MIN_EDIT_TURNS_FOR_DELTAS = 10;
 const MIN_COST_BUCKET_REQUESTS = 10;
 
 function periodRetryRate(p: UsageAnalysisPeriod): number | null {
-	let retries = 0;
-	let editTurns = 0;
-	for (const c of Object.values(p.modelEfficiency ?? {})) {
-		retries += c.retries;
-		editTurns += c.editTurns;
-	}
-	return editTurns >= MIN_EDIT_TURNS_FOR_DELTAS ? retries / editTurns : null;
+	const total: Pick<ModelEfficiencyCounters, 'retryEditTurns' | 'retryTrackedEditTurns'> = {};
+	for (const c of Object.values(p.modelEfficiency ?? {})) { addRetryShare(total, c); }
+	return retryShareOf(total, MIN_EDIT_TURNS_FOR_DELTAS);
 }
 
 function periodLowCostShare(p: UsageAnalysisPeriod): number | null {
@@ -870,7 +870,7 @@ export function computeEfficiencyDeltas(
 		),
 		makeDelta(
 			'retry-rate', 'Edit retry rate',
-			'Share of edit turns where the model had to retry a failed edit. Lower means edits land on the first attempt more often.',
+			'Share of edit turns where the same file was edited again straight away. Lower means edits land on the first attempt more often.',
 			gate(prevOk, periodRetryRate(prev)), gate(curOk, periodRetryRate(cur)), 'percent', 'down',
 		),
 		makeDelta(
@@ -1141,7 +1141,7 @@ export interface SkillCohortMetrics {
 	avgTurns: number | null;
 	avgTokens: number | null;
 	avgActiveMinutes: number | null;
-	/** Aggregate retries / edit turns; null below {@link MIN_EDIT_TURNS_FOR_DELTAS} edit turns. */
+	/** Share of edit turns with at least one retry; null below {@link MIN_EDIT_TURNS_FOR_DELTAS} edit turns. */
 	retryRate: number | null;
 }
 
@@ -1177,20 +1177,19 @@ function cohortMetrics(sessions: EfficiencySessionInput[]): SkillCohortMetrics {
 	let turnSessions = 0, turns = 0;
 	let tokenSessions = 0, tokens = 0;
 	let durationSessions = 0, durationMs = 0;
-	let editTurns = 0, retries = 0;
+	const retryTotals: Pick<ModelEfficiencyCounters, 'retryEditTurns' | 'retryTrackedEditTurns'> = {};
 	for (const s of sessions) {
 		if (s.interactions !== undefined && s.interactions > 0) { turnSessions += 1; turns += s.interactions; }
 		if (s.totalTokens !== undefined && s.totalTokens > 0) { tokenSessions += 1; tokens += s.totalTokens; }
 		if (s.activeDurationMs !== undefined && s.activeDurationMs > 0) { durationSessions += 1; durationMs += s.activeDurationMs; }
-		editTurns += s.editTurns ?? 0;
-		retries += s.retries ?? 0;
+		addRetryShare(retryTotals, s);
 	}
 	return {
 		sessions: sessions.length,
 		avgTurns: turnSessions > 0 ? turns / turnSessions : null,
 		avgTokens: tokenSessions > 0 ? tokens / tokenSessions : null,
 		avgActiveMinutes: durationSessions > 0 ? (durationMs / durationSessions) / 60_000 : null,
-		retryRate: editTurns >= MIN_EDIT_TURNS_FOR_DELTAS ? retries / editTurns : null,
+		retryRate: retryShareOf(retryTotals, MIN_EDIT_TURNS_FOR_DELTAS),
 	};
 }
 
@@ -1950,8 +1949,10 @@ export function reconcileModelSelection(
 	selection: ModelCompareSelection,
 	now: Date,
 	vendor?: string,
+	/** The active session filter; when given, a defaulted harness pair must clear the sample floor under it. */
+	filter?: ModelSessionFilter,
 ): ModelCompareSelection {
-	if (selection.mode === 'harnesses') { selection = reconcileHarnessEditors(days, selection, now); }
+	if (selection.mode === 'harnesses') { selection = reconcileHarnessEditors(days, selection, now, filter); }
 	const eligible = listEligibleModels(days, selection, now, vendor);
 	const eligibleIds = new Set(eligible.map(m => m.model));
 	// Defaults come off this pool: every model that clears the sample floor
@@ -1987,12 +1988,47 @@ function pickHarnessPair(
 	return held?.slot === 'b' ? [second, first] : [first, second];
 }
 
+/** True when `editor` has at least {@link MIN_SESSION_SHARE_FOR_COMPARE} session equivalents of `model` once `filter` is applied. */
+function harnessSideClearsFloor(inWindow: ModelDailyInput[], model: string, editor: string, other: string, filter: ModelSessionFilter): boolean {
+	const daysA = selectModelDaysForEditor(inWindow, editor);
+	const daysB = selectModelDaysForEditor(inWindow, other);
+	const cutoff = computeOutlierCutoffTokens([{ days: daysA, model }, { days: daysB, model }], filter);
+	const metrics = computeModelPeriodMetrics(daysA, model, editor, filter, cutoff);
+	return !!metrics && metrics.sessionShare >= MIN_SESSION_SHARE_FOR_COMPARE;
+}
+
+/**
+ * First (model, pair) where both harnesses clear the sample floor for the model after the
+ * session filters. The selected model is tried first, then the most-used models; `held` keeps its slot.
+ */
+function findQualifyingHarnessPair(
+	inWindow: ModelDailyInput[],
+	harnesses: string[],
+	selection: ModelCompareSelection,
+	filter: ModelSessionFilter,
+	held?: { editor: string; slot: 'a' | 'b' },
+): { model: string; pair: [string, string] } | undefined {
+	const models = [...new Set([selection.modelA, ...listComparableModels(inWindow).map(m => m.model)].filter(Boolean))];
+	for (const model of models) {
+		const firsts = held ? [held.editor] : harnesses;
+		for (const x of firsts) {
+			const partner = harnesses.find(h => h !== x && harnessSideClearsFloor(inWindow, model, x, h, filter) && harnessSideClearsFloor(inWindow, model, h, x, filter));
+			if (partner) {
+				return { model, pair: held?.slot === 'b' ? [partner, x] : [x, partner] };
+			}
+		}
+	}
+	return undefined;
+}
+
 /**
  * Keeps the two harness pickers on distinct harnesses that have data in the
  * window. A stale or missing pick is replaced by the first pair (most-used
- * first) that shares a model, falling back to the two most-used harnesses.
+ * first) where both sides clear the sample floor for the model after `filter`;
+ * with no such pair (or no filter) it falls back to the first pair that shares a
+ * model, then the two most-used harnesses, and the view reports the thin data.
  */
-function reconcileHarnessEditors(days: ModelDailyInput[], selection: ModelCompareSelection, now: Date): ModelCompareSelection {
+function reconcileHarnessEditors(days: ModelDailyInput[], selection: ModelCompareSelection, now: Date, filter?: ModelSessionFilter): ModelCompareSelection {
 	const inWindow = selectDaysInWindow(days, resolveModelCompareWindow(selection.window, now));
 	const harnesses = listModelHarnesses(inWindow);
 	const valid = (e?: string): e is string => !!e && harnesses.includes(e);
@@ -2001,6 +2037,8 @@ function reconcileHarnessEditors(days: ModelDailyInput[], selection: ModelCompar
 	const sharesModel = (x: string, y: string): boolean => { const mx = modelsOf(x); return [...modelsOf(y)].some(m => mx.has(m)); };
 	const held = valid(selection.editorA) ? { editor: selection.editorA, slot: 'a' as const }
 		: valid(selection.editorB) ? { editor: selection.editorB, slot: 'b' as const } : undefined;
+	const qualifying = filter ? findQualifyingHarnessPair(inWindow, harnesses, selection, filter, held) : undefined;
+	if (qualifying) { return { ...selection, modelA: qualifying.model, editorA: qualifying.pair[0], editorB: qualifying.pair[1] }; }
 	const pair = pickHarnessPair(harnesses, sharesModel, held);
 	return pair ? { ...selection, editorA: pair[0], editorB: pair[1] } : { ...selection, editorA: '', editorB: '' };
 }
@@ -2040,6 +2078,26 @@ export interface ModelComparison {
 	caveats: string[];
 	/** Net verdict across the significant rows; null when nothing is significant. */
 	verdict: { winner: 'a' | 'b' | 'tie'; wins: { a: number; b: number } } | null;
+}
+
+/** Metrics measured on both sides below which a comparison says "not enough data" instead of a verdict. */
+export const MIN_COMPARABLE_METRICS = 3;
+
+/**
+ * What a comparison can honestly say: how many metrics exist on both sides, whether that is
+ * enough for a verdict, and which sides have no sessions left after the session filters.
+ */
+export function describeComparisonData(cmp: ModelComparison): { comparableMetrics: number; enough: boolean; emptySides: ('a' | 'b')[]; belowFloor: boolean } {
+	const comparableMetrics = cmp.rows.filter(r => r.a !== null && r.b !== null).length;
+	const emptySides: ('a' | 'b')[] = [];
+	if (cmp.a.sessions === 0) { emptySides.push('a'); }
+	if (cmp.b.sessions === 0) { emptySides.push('b'); }
+	return {
+		comparableMetrics,
+		enough: comparableMetrics >= MIN_COMPARABLE_METRICS && emptySides.length === 0,
+		emptySides,
+		belowFloor: cmp.a.sessionShare < MIN_SESSION_SHARE_FOR_COMPARE || cmp.b.sessionShare < MIN_SESSION_SHARE_FOR_COMPARE,
+	};
 }
 
 type ComparisonOutcome = Pick<ModelComparisonRow, 'deltaPct' | 'winner' | 'significant'>;
@@ -2145,7 +2203,7 @@ export function compareModels(a: ModelPeriodMetrics, b: ModelPeriodMetrics): Mod
 			'Share of edit turns finished with no retries and no self-corrections. Higher is better.',
 			a.oneShotRate, b.oneShotRate, 'percent', 'up'),
 		comparisonRow('retry-rate', 'Edit retry rate',
-			'Retries per edit turn — how often an edit fails and is immediately re-attempted.',
+			'Retries per edit turn — repeat edits to the same file straight after an edit. One turn can hold several, so this can exceed 1.',
 			a.retryRate, b.retryRate, 'ratio', 'down'),
 		comparisonRow('self-correction-rate', 'Self-correction rate',
 			'How often the model goes back to fix its own earlier edit in the same turn.',

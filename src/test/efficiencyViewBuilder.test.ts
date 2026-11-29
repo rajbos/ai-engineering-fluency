@@ -7,7 +7,7 @@ import { addSessionToDailyStats, sortedDailyStats } from '../statsHelpers';
 import type { DailyTokenStats, ModelEfficiencyCounters } from '../types';
 
 const counters = (over: Partial<ModelEfficiencyCounters> = {}): ModelEfficiencyCounters => ({
-	calls: 2, editTurns: 2, oneShotEditTurns: 1, retries: 1, selfCorrections: 0, editToolCalls: 2,
+	calls: 2, editTurns: 2, oneShotEditTurns: 1, retries: 1, retryEditTurns: 1, retryTrackedEditTurns: 2, selfCorrections: 0, editToolCalls: 2,
 	inputTokens: 0, outputTokens: 0, cachedReadTokens: 0,
 	...over,
 } as ModelEfficiencyCounters);
@@ -47,14 +47,14 @@ test('toEfficiencySessionInput sums turn counters and prefers actual tokens', ()
 	const input = toEfficiencySessionInput({
 		interactions: 3, tokens: 500, actualTokens: 800,
 		usageAnalysis: {
-			modelEfficiency: { 'gpt-4o': counters(), 'claude-sonnet-4.5': counters({ editTurns: 3, retries: 2 }) },
+			modelEfficiency: { 'gpt-4o': counters(), 'claude-sonnet-4.5': counters({ editTurns: 3, retries: 2, retryEditTurns: 1, retryTrackedEditTurns: 3 }) },
 			sessionDuration: { totalDurationMs: 0, avgDurationMs: 0, avgFirstProgressMs: 0, avgTotalElapsedMs: 0, avgWaitTimeMs: 0, activeDurationMs: 60000 },
 			applyUsage: { totalApplies: 4, totalCodeBlocks: 5 } as never,
 			skillCalls: { total: 0, byName: {} },
 		},
 	}, '2026-05-02', 'VS Code');
 	assert.deepEqual(input, {
-		dayKey: '2026-05-02', activeDurationMs: 60000, editTurns: 5, retries: 3, applies: 4, codeBlocks: 5,
+		dayKey: '2026-05-02', activeDurationMs: 60000, editTurns: 5, retryEditTurns: 2, retryTrackedEditTurns: 5, applies: 4, codeBlocks: 5,
 		interactions: 3, totalTokens: 800, skillCalls: undefined, editor: 'VS Code',
 	});
 });
