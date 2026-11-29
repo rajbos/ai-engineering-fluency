@@ -4,7 +4,7 @@ import { getCharsPerToken, formatPercent, formatNumber, formatCost, formatCompac
 import { el, createButton, iconHeading, setHtml } from '../shared/domUtils';
 import { getNavButtons } from '../shared/buttonConfig';
 import { wireExtensionPointButtons } from '../shared/extensionPoints';
-import { localize } from '../shared/localization';
+import { localize, localizeFormat } from '../shared/localization';
 import { buildEditorLogo, syncLogoTheme } from '../shared/editorLogos';
 import { applyWebviewLocale } from '../shared/webviewLocale';
 // CSS imported as text via esbuild
@@ -30,6 +30,8 @@ last30Days: PeriodStats;
 lastUpdated: string | Date;
 backendConfigured?: boolean;
 compactNumbers?: boolean;
+/** Session files skipped for being over the size cap (count only; paths stay in Diagnostics). */
+skippedSessionFileCount?: number;
 sortSettings?: {
 editor?: { key?: string; dir?: string };
 model?: { key?: string; dir?: string };
@@ -289,6 +291,8 @@ buttonRow.append(...getNavButtons('btn-details', !!stats.backendConfigured).map(
 header.append(headerLeft, buttonRow);
 
 const footer = el('div', 'footer', `Last updated: ${lastUpdated.toLocaleString()} · Updates every 5 minutes`);
+const skippedCount = stats.skippedSessionFileCount ?? 0;
+const skippedNote = skippedCount > 0 ? el('div', 'footer', localizeFormat('details.skippedSessionFiles', skippedCount)) : null;
 
 const sections = el('div', 'sections');
 
@@ -314,7 +318,7 @@ if (modelSection) {
 sections.append(modelSection);
 }
 
-container.append(header, sections, footer);
+container.append(header, sections, ...(skippedNote ? [skippedNote] : []), footer);
 root.append(themeStyle, style, container);
 }
 

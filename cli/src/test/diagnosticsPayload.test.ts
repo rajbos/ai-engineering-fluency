@@ -14,6 +14,7 @@ test('diagnostics --json payload carries every field of the shared Diagnostics v
 	assert.equal(payload.backendConfigured, false);
 	assert.equal(payload.quotaEntitlements, null);
 	assert.deepEqual(payload.accountBudgets, []);
+	assert.ok(Array.isArray(payload.skippedSessionFiles));
 	assert.equal(payload.skillCallsByEditor, null);
 	assert.deepEqual(payload.detailedSessionFiles, []);
 	assert.equal(payload.toolCallStats, null);

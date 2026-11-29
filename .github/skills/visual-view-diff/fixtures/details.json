@@ -301,5 +301,6 @@
     "monthlyPremiumRequests": 300,
     "isMCPEnabled": true
   },
+  "skippedSessionFileCount": 2,
   "sortSettings": {}
 }

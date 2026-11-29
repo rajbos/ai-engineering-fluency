@@ -1,4 +1,8 @@
 {
+  "skippedSessionFiles": [
+    { "file": "/home/dev/.copilot/session-state/example-a/events.jsonl", "size": 123731968, "limit": 104857600, "reason": "oversized" },
+    { "file": "/home/dev/.copilot/session-state/example-b/events.jsonl", "size": 159383552, "limit": 104857600, "reason": "oversized" }
+  ],
   "accountBudgets": [
     {
       "accountId": "fixture-account-1",
