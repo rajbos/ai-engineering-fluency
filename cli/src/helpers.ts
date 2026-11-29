@@ -386,7 +386,7 @@ const analysisMemo = new Map<string, Promise<{ analysis: SessionUsageAnalysis; f
  * the session cache is enabled (`--no-cache` means uncached), and a failed analysis is never
  * kept, so the next caller retries it.
  */
-function analyzeSessionUsageShared(
+export function analyzeSessionUsageShared(
 	filePath: string,
 	version: SessionVersion | undefined,
 	content?: string,

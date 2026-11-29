@@ -251,6 +251,8 @@ uploads are safe and idempotent.
 | `GET` | `/team?days=30` | Session cookie | Identity-free Team Insights page |
 | `GET` | `/team/export?days=30&format=csv` | Session cookie | Team Insights download (`csv` or `json`), using the same safe projection |
 | `GET` | `/api/team-insights?days=30` | Bearer token | Identity-free team totals and own comparison |
+| `POST` | `/api/repos/:owner/:repo/ai-spend` | Bearer token | Store a repo-level AI-spend aggregate (optionally keyed to a PR); allowlisted aggregate fields only — see [docs/specs/pr-ai-cost-action.md](../docs/specs/pr-ai-cost-action.md) |
+| `GET` | `/api/repos/:owner/:repo/ai-spend?period=YYYY-MM[&pr=N]` | Bearer token | Identity-free team aggregate of reported AI spend for one repo+month (or PR) |
 
 ### Team Insights
 

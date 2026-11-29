@@ -17,6 +17,7 @@ import { segmentCommand } from './commands/segment';
 import { curationCommand } from './commands/curation';
 import { memoryFilesCommand } from './commands/memoryFiles';
 import { skillSuggestionsCommand } from './commands/skillSuggestions';
+import { workItemsCommand } from './commands/workItems';
 import { loadCache, saveCache, saveCacheOnSignals, disableCache } from './helpers';
 import { setWslScanDisabled } from '../../src/wslDiscovery';
 
@@ -60,6 +61,7 @@ export function createProgram(): Command {
 	program.addCommand(curationCommand);
 	program.addCommand(memoryFilesCommand);
 	program.addCommand(skillSuggestionsCommand);
+	program.addCommand(workItemsCommand);
 
 	return program;
 }

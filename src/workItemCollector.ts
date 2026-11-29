@@ -24,6 +24,10 @@ export interface WorkItemSessionInput {
 	lastInteraction?: string | null;
 	tokens?: number;
 	interactions?: number;
+	/** Optional per-session cost/fluency signals, forwarded to the grouping (see workItems.ts). */
+	costUsd?: number;
+	copilotCredits?: number;
+	corrections?: number;
 }
 
 interface AdapterSignals {
@@ -69,6 +73,7 @@ export async function collectSessionWorkSignals(ecosystems: readonly IEcosystemA
 		editor: input.editor,
 		...optional({ title, repository, branches: adapter.branches?.length ? adapter.branches : undefined, refs: refs.length > 0 ? refs : undefined }),
 		...activityOf(input),
+		...optional({ costUsd: input.costUsd, copilotCredits: input.copilotCredits, corrections: input.corrections }),
 	};
 }
 

@@ -1,9 +1,10 @@
 import { Hono, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { requireBearerAuth, checkUploadRateLimit, type AuthVariables } from '../auth.js';
-import { upsertUpload, deleteUploadsForDays, getUploadsForUser, getDb, upsertUserFluencyScore, type UploadEntry } from '../db.js';
-import { MAX_ENTRIES_PER_UPLOAD, MAX_UPLOAD_BODY_BYTES, MAX_FLUENCY_SCORE_BODY_BYTES } from '../config.js';
+import { upsertUpload, deleteUploadsForDays, getUploadsForUser, getDb, upsertUserFluencyScore, upsertRepoAiSpend, getRepoAiSpendAggregate, type UploadEntry } from '../db.js';
+import { MAX_ENTRIES_PER_UPLOAD, MAX_UPLOAD_BODY_BYTES, MAX_FLUENCY_SCORE_BODY_BYTES, MAX_AI_SPEND_BODY_BYTES } from '../config.js';
 import { validateEntry } from '../validation/uploadSchema.js';
+import { validateAiSpendReport } from '../validation/aiSpendSchema.js';
 import { getTeamInsights, parseTeamDays } from '../teamInsights.js';
 
 // Fluency score payload limits
@@ -157,6 +158,94 @@ api.post('/fluency-score', limitBody(MAX_FLUENCY_SCORE_BODY_BYTES), requireBeare
 	const scoreJson = JSON.stringify(body);
 	upsertUserFluencyScore(user.id, scoreJson);
 	return c.json({ ok: true });
+});
+
+// ── Repo AI-spend (GitHub Action reports; docs/specs/pr-ai-cost-action.md) ──────
+
+/** GitHub owner/repo name slug: alphanumerics, `-`, `_`, `.`, no leading `.`/`-`. */
+const REPO_SLUG = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
+
+function validRepoSlug(value: string): boolean {
+	return REPO_SLUG.test(value) && !value.endsWith('.') && !value.endsWith('-');
+}
+
+const PERIOD_RE = /^\d{4}-(?:0[1-9]|1[0-2])$/;
+
+function currentUtcPeriod(): string {
+	const now = new Date();
+	return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+/**
+ * POST /api/repos/:owner/:repo/ai-spend — store one user's repo-level AI-spend aggregate
+ * (optionally keyed to one PR). Bearer-authenticated like /api/upload; the uploader identity
+ * comes from the token, never the body. Only allowlisted aggregate fields are accepted
+ * (validation/aiSpendSchema.ts) — no per-user rows, session detail, paths or prompt text.
+ */
+api.post('/repos/:owner/:repo/ai-spend', limitBody(MAX_AI_SPEND_BODY_BYTES), requireBearerAuth, async (c) => {
+	const user = c.get('user');
+	const { owner, repo } = c.req.param();
+	if (!validRepoSlug(owner) || !validRepoSlug(repo)) {
+		return c.json({ error: 'Invalid owner or repo name.' }, 400);
+	}
+	if (!checkUploadRateLimit(user.id)) {
+		return c.json({ error: 'Rate limit exceeded — max 100 uploads per hour.' }, 429);
+	}
+
+	let body: unknown;
+	try {
+		body = await c.req.json();
+	} catch {
+		return c.json({ error: 'Invalid JSON body.' }, 400);
+	}
+
+	const validationError = validateAiSpendReport(body);
+	if (validationError) {
+		return c.json({ error: validationError }, 400);
+	}
+
+	try {
+		upsertRepoAiSpend(user.id, owner, repo, body as Parameters<typeof upsertRepoAiSpend>[3]);
+	} catch (err) {
+		return c.json({ error: `Could not store report: ${String(err)}` }, 500);
+	}
+
+	c.header('Cache-Control', 'private, no-store');
+	return c.json({ ok: true });
+});
+
+/**
+ * GET /api/repos/:owner/:repo/ai-spend?period=YYYY-MM[&pr=N] — the identity-free team
+ * aggregate for one repo in one UTC month (or one PR's reported spend), per the team
+ * projection in sharing-server/AGENTS.md: sums across uploaders plus the uploader count,
+ * never per-user rows.
+ */
+api.get('/repos/:owner/:repo/ai-spend', requireBearerAuth, (c) => {
+	const { owner, repo } = c.req.param();
+	if (!validRepoSlug(owner) || !validRepoSlug(repo)) {
+		return c.json({ error: 'Invalid owner or repo name.' }, 400);
+	}
+	const period = c.req.query('period') ?? currentUtcPeriod();
+	if (!PERIOD_RE.test(period)) {
+		return c.json({ error: '"period" must be a YYYY-MM string.' }, 400);
+	}
+	const prRaw = c.req.query('pr');
+	let prNumber: number | undefined;
+	if (prRaw !== undefined) {
+		prNumber = Number.parseInt(prRaw, 10);
+		if (!Number.isInteger(prNumber) || prNumber < 1) {
+			return c.json({ error: '"pr" must be a positive integer.' }, 400);
+		}
+	}
+
+	c.header('Cache-Control', 'private, no-store');
+	return c.json({
+		owner,
+		repo,
+		period,
+		...(prNumber !== undefined ? { prNumber } : {}),
+		aggregate: getRepoAiSpendAggregate(owner, repo, period, prNumber),
+	});
 });
 
 // ── Helpers ──────────────────────────────────────────────────────────────────

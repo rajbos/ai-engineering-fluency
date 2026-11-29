@@ -40,6 +40,7 @@ Requires **Node.js 22.14 or later**. The first run parses every session file it 
 | [`usage-analysis`](#integration-commands-chart-usage-analysis-all) | Usage-analysis payload (integration) | `--json`, `--repeated-tasks` |
 | [`all`](#integration-commands-chart-usage-analysis-all) | Every payload in one call (integration) | `--json` (required) |
 | [`compare`](#compare--compare-harnesses) | Efficiency › Compare per editor or kind of harness: cost per turn, cost per 1K lines, one-shot rate, skills, tool failures | `--scope` (editor or kind), `--window`, `--json` |
+| [`work-items`](#work-items--work-items-grouped-by-pr-issue-branch) | Sessions of the recent window grouped into work items (PR / issue / branch) across editors | `--json`, `--window`, `--repository`, `--pr` |
 
 Global options, valid before any command:
 
@@ -392,6 +393,59 @@ ai-engineering-fluency compare --json
 - `--json` — the comparison as JSON; `-v, --verbose` — show debug log discovery details.
 
 Cost per turn and cost per 1K changed lines are shown together; read them side by side. A harness that does not record lines changed shows **Not measured** (never 0) and is left out of the cost per line, and the output names which editors are included. Ratios with too few turns, edit turns or sessions show `—`. Skill figures are detection counts: 0 can mean the adapter does not detect skills. Skill and tool columns cover only the last 12 weeks of sessions.
+
+---
+
+### `work-items` — Work Items Grouped by PR / Issue / Branch
+
+Agent sessions of the last 30 days grouped into **work items** — the sessions that belong to the same pull request, issue or branch, whichever editor they ran in — the same grouping the VS Code extension's Work view shows, built by the same shared code ([features/WORK-ITEMS.md](../features/WORK-ITEMS.md)). With `--json` this is the stable machine-readable payload the [GitHub Action](../../github-action/README.md) consumes (see [docs/specs/pr-ai-cost-action.md](../specs/pr-ai-cost-action.md)).
+
+```bash
+ai-engineering-fluency work-items                          # Text summary
+ai-engineering-fluency work-items --json                   # Machine-readable JSON payload
+ai-engineering-fluency work-items --window 90              # Longer window (default: 30, max 365)
+ai-engineering-fluency work-items --repository acme/widget # Only one repository
+ai-engineering-fluency work-items --pr 2805                # Only items linked to PR/issue #2805
+ai-engineering-fluency work-items --json --repository acme/widget --pr 2805
+```
+
+`--json` output shape (stable, safe for scripts):
+
+```json
+{
+  "lastUpdated": "2026-11-29T12:00:00.000Z",
+  "windowDays": 30,
+  "repository": "github.com/acme/widget",
+  "pr": 2805,
+  "items": [
+    {
+      "id": "ref:github.com/acme/widget#2805",
+      "repositoryId": "github.com/acme/widget",
+      "title": "…",
+      "evidence": ["pull-request"],
+      "confidence": "strong",
+      "refs": [{ "repositoryId": "github.com/acme/widget", "number": 2805, "kind": "pull-request" }],
+      "branches": ["vibe/pr-ai-cost-action-2805"],
+      "editors": ["Claude Code", "Copilot CLI"],
+      "sessions": [{ "sessionFile": "…", "editor": "Claude Code", "tokens": 412000, "costUsd": 1.23, "copilotCredits": 2.5, "corrections": 3 }],
+      "tokens": 812000,
+      "interactions": 42,
+      "costUsd": 2.5,
+      "copilotCredits": 2.5,
+      "corrections": 4,
+      "firstInteraction": "2026-11-20T09:00:00.000Z",
+      "lastInteraction": "2026-11-29T11:00:00.000Z",
+      "status": "active"
+    }
+  ],
+  "ungroupedCount": 3,
+  "totals": { "sessions": 5, "tokens": 812000, "interactions": 42, "costUsd": 2.5, "copilotCredits": 2.5, "corrections": 4 }
+}
+```
+
+`repository` and `pr` appear only when the matching filter was given. `costUsd` is the estimate from the bundled model price list (`modelPricing.json`) at provider rates, computed per session by the shared `calculateEstimatedCost()`; `copilotCredits` is the exact billed amount (nano-AIU / 1e9) where the session recorded it; `corrections` counts detected correction moments. Those three fields are present only when at least one session carried them. Session `title`s and `sessionFile` paths are local identifiers and are included as-is — strip them before forwarding the payload anywhere shared. With no sessions in the window the payload has empty `items` and zeroed `totals`.
+
+---
 
 ### Integration commands: `chart`, `usage-analysis`, `all`
 
