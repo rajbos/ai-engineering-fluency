@@ -30,6 +30,7 @@ import {
 	splitModelDayByEditor,
 	splitTrailingWindows,
 	toEfficiencyDailyVolume,
+	summarizeLocScope,
 	type EfficiencyDailyVolume,
 	type EfficiencyDeps,
 	type EfficiencySessionInput,
@@ -209,18 +210,24 @@ export function buildEfficiencyViewData(inputs: EfficiencyViewInputs): Efficienc
 		monthVolumeTotals(dailyStats, monthKeyOf(lastMonthDate), deps),
 	);
 	const curCost = curDays.reduce((s, d) => s + inputs.calculateEstimatedCost(d.modelUsage, 'copilot'), 0);
-	const curLoc = curDays.reduce((s, d) => s + (d.linesAdded ?? 0) + (d.linesRemoved ?? 0), 0);
+	// Lines are summed over measured days/editors only; null when no editor measured them, and the
+	// matching cost is the cost of those same editors (never all spend).
+	const curVolume = toEfficiencyDailyVolume(curDays, deps);
+	const curLoc = curVolume.some(d => d.loc !== null) ? curVolume.reduce((s, d) => s + (d.loc ?? 0), 0) : null;
+	const curLocCost = curVolume.reduce((s, d) => s + d.locCost, 0);
 	const value = computeValueSignals({
 		...inputs.prValueInputs,
 		periodCost: curCost,
 		applyUsage: usage.last30Days.applyUsage,
 		linesChanged: curLoc,
+		locCost: curLocCost,
 		now,
 	});
 	const fmt = inputs.formatAttributionDate;
 	return {
 		weekly,
-		hasLoc: weekly.some(w => w.loc > 0),
+		hasLoc: weekly.some(w => w.loc !== null && w.loc > 0),
+		locScope: summarizeLocScope(dailyVolume),
 		hasDuration: weekly.some(w => w.activeMinutesPerSession !== null),
 		hasRetry: weekly.some(w => w.retryRate !== null),
 		hasApply: weekly.some(w => w.applyRate !== null),

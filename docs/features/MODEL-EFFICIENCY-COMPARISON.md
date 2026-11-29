@@ -313,6 +313,9 @@ Sources without a turn end show "—", never zero. Mistral Vibe's session-level
 
 - Requires session logs that carry per-turn tool-call detail. Editors that only
   report aggregate token counts will not appear as comparable models.
+- Cost per 1000 lines uses only sessions whose adapter measures lines changed
+  (cost and lines from the same sessions); a model with none shows "—" and a
+  caveat rather than 0. `locSessionShare` reports the coverage.
 - Lines of code is a weak proxy for value; refactors and generated boilerplate
   distort cost-per-1000-lines in both directions.
 - Active duration depends on the editor adapter reporting it; where it is absent

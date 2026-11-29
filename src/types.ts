@@ -245,8 +245,11 @@ export interface ModelSessionRecord {
   retryEditTurns?: number;
   retryTrackedEditTurns?: number;
   selfCorrections: number;
-  /** Token-share-attributed lines added + removed. */
-  loc: number;
+  /**
+   * Token-share-attributed lines added + removed. Absent when the session's adapter cannot detect
+   * edits ("not measured"); 0 means measured and nothing changed.
+   */
+  loc?: number;
   /** Token-share-attributed active duration in ms; 0 when unknown. */
   activeDurationMs: number;
   applies: number;
@@ -272,10 +275,16 @@ export interface DailyModelEfficiencyEntry extends ModelEfficiencyCounters {
   activeDurationMs: number;
   /** Sessions that contributed to `activeDurationMs` (token-weighted). */
   durationSessionShare: number;
-  /** Lines added attributed to this model (token-weighted). */
+  /** Lines added attributed to this model (token-weighted), over the sessions that measured lines only. */
   linesAdded: number;
-  /** Lines removed attributed to this model (token-weighted). */
+  /** Lines removed attributed to this model (token-weighted), over the sessions that measured lines only. */
   linesRemoved: number;
+  /** Token-weighted session equivalents whose adapter measured lines. Absent/0: nothing measured. */
+  locSessionShare?: number;
+  /** Estimated cost of only the sessions that measured lines — the denominator-matched cost for cost per 1K lines. */
+  locCost?: number;
+  /** Exact Copilot billing of only the sessions that measured lines. */
+  locExactCost?: number;
   /** Apply-button uses attributed to this model (token-weighted). */
   applies: number;
   /** Code blocks shown attributed to this model (token-weighted). */
@@ -327,9 +336,10 @@ export interface ChartPeriodData {
   totalCost: number;
   /** Average estimated cost per bar in USD (provider/API rates). Raw float, not rounded. */
   avgCostPerPeriod: number;
-  locData?: number[];
-  linesAddedData?: number[];
-  linesRemovedData?: number[];
+  /** Lines added + removed per bar; null where no editor that day/week measures lines ("not measured", never 0). */
+  locData?: (number | null)[];
+  linesAddedData?: (number | null)[];
+  linesRemovedData?: (number | null)[];
   languageDatasets?: ChartDataset[];
   locEditorDatasets?: ChartDataset[];
   locRepositoryDatasets?: ChartDataset[];
@@ -403,6 +413,11 @@ export interface ChartDataPayload {
    */
   periodsReady?: boolean;
   hasLocData?: boolean;
+  /**
+   * Which editors record lines changed. `unmeasured` editors have activity but their adapter cannot
+   * detect edits, so the Output charts leave them out (no data), rather than charting zeros.
+   */
+  locCoverage?: { measured: string[]; unmeasured: string[] };
 }
 
 /** Per-UTC-day token/interaction breakdown for a single session. Used for accurate daily stats. */

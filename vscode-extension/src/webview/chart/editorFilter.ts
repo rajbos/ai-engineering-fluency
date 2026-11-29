@@ -33,9 +33,9 @@ function only(ds: ChartDataset | undefined): ChartDataset[] {
 }
 
 /** The payload keeps one lines figure per editor (added + removed), so it all reads as "lines". */
-function editorLocFields(period: ChartPeriodData, locData: number[], zeros: number[]): Partial<ChartPeriodData> {
+function editorLocFields(period: ChartPeriodData, locData: (number | null)[], zeros: (number | null)[]): Partial<ChartPeriodData> {
 	if (!period.linesAddedData && !period.linesRemovedData && !period.locData) { return {}; }
-	const total = sum(locData);
+	const total = locData.reduce<number>((a, b) => a + (b ?? 0), 0);
 	return {
 		locData,
 		linesAddedData: locData,
@@ -82,7 +82,8 @@ export function filterPeriodByEditor(period: ChartPeriodData, editor: string): C
 		editorSessionsDatasets: only(sessionsDs),
 		editorCostDatasets: only(costDs),
 		locEditorDatasets: only(locDs),
-		...editorLocFields(period, locDs?.data ?? zeros, zeros),
+		// An editor with no Output series is not measured: its lines are null, not zero.
+		...editorLocFields(period, locDs?.data ?? period.labels.map(() => null), locDs ? zeros : period.labels.map(() => null)),
 	};
 }
 

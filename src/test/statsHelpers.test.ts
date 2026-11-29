@@ -1824,7 +1824,9 @@ test('addSessionToDailyStats records a missing repository as Unknown and skips u
 
 test('sessionLocFromUsageAnalysis keeps lines of code whenever lines were added or removed', () => {
 	assert.deepEqual(sessionLocFromUsageAnalysis(undefined), {});
-	assert.deepEqual(sessionLocFromUsageAnalysis({ editScope: { singleFileEdits: 0, multiFileEdits: 0, totalEditedFiles: 0, avgFilesPerSession: 0, linesAdded: 0, linesRemoved: 0 } }), {}, 'no changed lines: nothing to store');
+	// Measured zero is a measurement and is stored as 0; an adapter that cannot detect edits stays absent.
+	assert.deepEqual(sessionLocFromUsageAnalysis({ editScope: { singleFileEdits: 0, multiFileEdits: 0, totalEditedFiles: 0, avgFilesPerSession: 0, linesAdded: 0, linesRemoved: 0 } }), { linesAdded: 0, linesRemoved: 0 }, 'measured zero is stored as 0');
+	assert.deepEqual(sessionLocFromUsageAnalysis({ editScope: { singleFileEdits: 0, multiFileEdits: 0, totalEditedFiles: 0, avgFilesPerSession: 0 } }), {}, 'not measured stays absent, never 0');
 	// Deletion-only (e.g. an edit with an empty new_str): the removals and their language count too.
 	assert.deepEqual(
 		sessionLocFromUsageAnalysis({ editScope: { singleFileEdits: 1, multiFileEdits: 0, totalEditedFiles: 1, avgFilesPerSession: 1, linesAdded: 0, linesRemoved: 4, languageUsage: { ts: { linesAdded: 0, linesRemoved: 4 } } } }),
@@ -2006,6 +2008,25 @@ test('addTaskCategoryToDailyEntry: existing chart maps are reused, not replaced'
 	assert.equal(day.taskCategorySessions, sessions);
 	assert.equal(day.taskCategoryModelUsage, models);
 	assert.deepEqual(tokens, { Testing: 5, Coding: 20 });
+});
+
+test('addSessionToDailyStats: measured zero lines marks the editor measured; unmeasured stays undefined and never sums as 0', () => {
+	const map = new Map<string, DailyTokenStats>();
+	const base = { tokens: 10, interactions: 1, modelUsage: {}, dailyFractions: { '2026-05-01': 1 } };
+	addSessionToDailyStats(map, { ...base, editorType: 'Copilot CLI', linesAdded: 0, linesRemoved: 0 });
+	addSessionToDailyStats(map, { ...base, editorType: 'Claude Code' });
+	const entry = map.get('2026-05-01')!;
+	assert.equal(entry.editorUsage['Copilot CLI'].linesAdded, 0, 'measured zero is a number');
+	assert.equal(entry.editorUsage['Claude Code'].linesAdded, undefined, 'not measured stays absent');
+	assert.equal(entry.linesAdded, 0);
+});
+
+test('addSessionToDailyStats: a day with only unmeasured sessions has no lines fields at all', () => {
+	const map = new Map<string, DailyTokenStats>();
+	addSessionToDailyStats(map, { editorType: 'Claude Code', tokens: 10, interactions: 1, modelUsage: {}, dailyFractions: { '2026-05-01': 1 } });
+	const entry = map.get('2026-05-01')!;
+	assert.equal(entry.linesAdded, undefined);
+	assert.equal(entry.linesRemoved, undefined);
 });
 
 test('aggregatePeriodStats: estimatedTokensWithActual only counts sessions that report actual tokens', () => {

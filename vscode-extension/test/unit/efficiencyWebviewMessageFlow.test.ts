@@ -63,7 +63,7 @@ function neverLoadedValue(): ValueSignals {
 	return {
 		userPrs: null, mergedPrs: null, aiPrs: null, prsSince: null, prsPerWeek: null,
 		costPerMergedPr: null, applyRate: 0.5, appliedBlocks: 20, totalBlocks: 40,
-		locPerDollar: 400, linesChanged: 8000, periodCost: 20,
+		locPerDollar: 400, linesChanged: 8000, locCost: 20, periodCost: 20,
 	};
 }
 

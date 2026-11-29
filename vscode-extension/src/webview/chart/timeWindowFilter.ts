@@ -11,6 +11,12 @@ function sliceNumbersByIndices(arr: number[] | undefined, indices: number[]): nu
 	return indices.map(i => arr[i] ?? 0);
 }
 
+/** Slices a nullable series, keeping "not measured" gaps as null instead of reading them as zero. */
+function sliceNullableByIndices(arr: (number | null)[] | undefined, indices: number[]): (number | null)[] | undefined {
+	if (!arr) { return undefined; }
+	return indices.map(i => arr[i] ?? null);
+}
+
 function sliceDatasetsByIndices(datasets: ChartDataset[], indices: number[]): ChartDataset[];
 function sliceDatasetsByIndices(datasets: ChartDataset[] | undefined, indices: number[]): ChartDataset[] | undefined;
 function sliceDatasetsByIndices(datasets: ChartDataset[] | undefined, indices: number[]): ChartDataset[] | undefined {
@@ -65,17 +71,18 @@ function buildCoreFilteredPeriod(period: ChartPeriodData, indices: number[]): Ch
 }
 
 function copyFilteredLocFields(source: ChartPeriodData, target: ChartPeriodData, indices: number[]): void {
-	const locData = sliceNumbersByIndices(source.locData, indices);
-	const linesAddedData = sliceNumbersByIndices(source.linesAddedData, indices);
-	const linesRemovedData = sliceNumbersByIndices(source.linesRemovedData, indices);
+	const locData = sliceNullableByIndices(source.locData, indices);
+	const linesAddedData = sliceNullableByIndices(source.linesAddedData, indices);
+	const linesRemovedData = sliceNullableByIndices(source.linesRemovedData, indices);
 
 	if (locData) { target.locData = locData; }
 	if (linesAddedData) { target.linesAddedData = linesAddedData; }
 	if (linesRemovedData) { target.linesRemovedData = linesRemovedData; }
-	if (source.totalLinesAdded !== undefined) { target.totalLinesAdded = (linesAddedData ?? []).reduce((a, b) => a + b, 0); }
-	if (source.totalLinesRemoved !== undefined) { target.totalLinesRemoved = (linesRemovedData ?? []).reduce((a, b) => a + b, 0); }
+	if (source.totalLinesAdded !== undefined) { target.totalLinesAdded = (linesAddedData ?? []).reduce<number>((a, b) => a + (b ?? 0), 0); }
+	if (source.totalLinesRemoved !== undefined) { target.totalLinesRemoved = (linesRemovedData ?? []).reduce<number>((a, b) => a + (b ?? 0), 0); }
 	if (source.avgLocPerPeriod !== undefined) {
-		target.avgLocPerPeriod = locData && locData.length > 0 ? locData.reduce((a, b) => a + b, 0) / locData.length : 0;
+		const measured = (locData ?? []).filter((v): v is number => v !== null);
+		target.avgLocPerPeriod = measured.length > 0 ? measured.reduce((a, b) => a + b, 0) / measured.length : 0;
 	}
 }
 

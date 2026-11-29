@@ -41,6 +41,8 @@ import { createLatencyHistogram, latencyPercentileMs, mergeLatencyHistogram, rec
 const EDIT_TOOL_NAMES = new Set([
 	// Copilot CLI / OpenCode / Crush
 	'edit', 'create', 'write', 'patch', 'multiedit',
+	// Mistral Vibe
+	'search_replace', 'searchreplace',
 	// Claude Code (lowercased)
 	'notebookedit',
 	// Copilot Chat / VS Code
@@ -635,6 +637,7 @@ export function accumulateDailyModelCounters(
 	}
 
 	const hasDuration = (input.activeDurationMs ?? 0) > 0;
+	const hasLoc = sessionMeasuredLines(input);
 	for (const [model, share] of shares) {
 		const entry = ensureDailyEntry(target, model);
 		if (!entry) { continue; }
@@ -643,12 +646,28 @@ export function accumulateDailyModelCounters(
 			entry.activeDurationMs += input.activeDurationMs! * share;
 			entry.durationSessionShare += share;
 		}
-		entry.linesAdded += (input.linesAdded ?? 0) * share;
-		entry.linesRemoved += (input.linesRemoved ?? 0) * share;
+		if (hasLoc) { addMeasuredLoc(entry, model, share, input, pricing); }
 		entry.applies += (input.applies ?? 0) * share;
 		entry.codeBlocks += (input.codeBlocks ?? 0) * share;
 		pushSessionRecord(entry, buildModelSessionRecord(model, share, shares.size > 1, hasDuration, input, pricing));
 	}
+}
+
+/**
+ * True when the session's adapter detected edits, so its lines (possibly 0) are a measurement.
+ * An undefined `linesAdded`/`linesRemoved` means "not measured" and must never be summed as 0.
+ */
+export function sessionMeasuredLines(input: Pick<SessionEfficiencyAttribution, 'linesAdded' | 'linesRemoved'>): boolean {
+	return input.linesAdded !== undefined || input.linesRemoved !== undefined;
+}
+
+/** Folds a measured session's lines — and the cost of exactly that session — into a day entry. */
+function addMeasuredLoc(entry: DailyModelEfficiencyEntry, model: string, share: number, input: SessionEfficiencyAttribution, pricing: { [model: string]: ModelPricing }): void {
+	entry.linesAdded += (input.linesAdded ?? 0) * share;
+	entry.linesRemoved += (input.linesRemoved ?? 0) * share;
+	entry.locSessionShare = (entry.locSessionShare ?? 0) + share;
+	entry.locCost = (entry.locCost ?? 0) + sessionRecordEstimatedCost(model, input, pricing);
+	if (input.exactCostDollars !== undefined) { entry.locExactCost = (entry.locExactCost ?? 0) + input.exactCostDollars * share; }
 }
 
 /** Adds a session's exact per-model turn counters to a day entry. */
@@ -702,6 +721,11 @@ function sessionRecordEstimatedCost(
 	return cost;
 }
 
+/** The record's `loc`, present only when the session measured lines (0 is measured, absent is not). */
+function sessionRecordLoc(input: SessionEfficiencyAttribution, share: number): { loc?: number } {
+	return sessionMeasuredLines(input) ? { loc: ((input.linesAdded ?? 0) + (input.linesRemoved ?? 0)) * share } : {};
+}
+
 /** The retry-share fields a session record copies; absent when the counters predate them, so the share stays a gap. */
 function sessionRecordRetryShare(c: ModelEfficiencyCounters): RetryShareFields {
 	return c.retryTrackedEditTurns === undefined ? {} : { retryEditTurns: c.retryEditTurns ?? 0, retryTrackedEditTurns: c.retryTrackedEditTurns };
@@ -734,7 +758,7 @@ function buildModelSessionRecord(
 		retries: c.retries,
 		...sessionRecordRetryShare(c),
 		selfCorrections: c.selfCorrections,
-		loc: scaled((input.linesAdded ?? 0) + (input.linesRemoved ?? 0)),
+		...sessionRecordLoc(input, share),
 		activeDurationMs: hasDuration ? scaled(input.activeDurationMs) : 0,
 		applies: scaled(input.applies),
 		codeBlocks: scaled(input.codeBlocks),
@@ -793,6 +817,9 @@ export function buildSessionEfficiencyAttribution(sessionData: SessionEfficiency
 		t.durationSessionShare += s.durationSessionShare;
 		t.linesAdded += s.linesAdded;
 		t.linesRemoved += s.linesRemoved;
+		if (s.locSessionShare !== undefined) { t.locSessionShare = (t.locSessionShare ?? 0) + s.locSessionShare; }
+		if (s.locCost !== undefined) { t.locCost = (t.locCost ?? 0) + s.locCost; }
+		if (s.locExactCost !== undefined) { t.locExactCost = (t.locExactCost ?? 0) + s.locExactCost; }
 		t.applies += s.applies;
 		t.codeBlocks += s.codeBlocks;
 		mergeTurnLatency(t, s);

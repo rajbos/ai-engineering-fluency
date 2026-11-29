@@ -152,6 +152,7 @@ export class ClaudeDesktopAdapter implements IEcosystemAdapter, IDiscoverableEco
 				this.processDesktopAssistantEvent(event, analysis, models, outcomes);
 			}
 		}
+		analysis.editScope = outcomes.edits.toEditScope();
 		this.applyDesktopModelSwitchingStats(models, analysis);
 		applyModelTierClassification(ctx.modelPricing, analysis.modelSwitching.uniqueModels, models, analysis);
 		return analysis;

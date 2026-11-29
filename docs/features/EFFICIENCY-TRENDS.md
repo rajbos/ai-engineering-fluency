@@ -119,6 +119,24 @@ At weekly resolution this is invisible; at daily resolution a long session's
 retries all land on its final day. That is the honest option: the alternative
 is inventing a per-day split of a number that was never measured per day.
 
+## Lines changed: not measured is not zero
+
+Lines changed come from session logs that record edit tools: Copilot CLI
+(`events.jsonl`), VS Code Copilot Chat, Claude Code and Claude Desktop (`Edit`,
+`Write`, `MultiEdit`, `NotebookEdit`), Mistral Vibe (`search_replace`,
+`write_file`), OpenCode and Kilo (`edit`, `write`). Only successful tool calls
+count and only line counts are stored, never the edited text. An adapter that
+cannot detect edits leaves the value absent (`null` in the payloads): it is
+*not measured*, which is different from a measured 0.
+
+- Daily and bucket `loc` are `null` when no editor in the slice measured lines;
+  they are never summed as 0.
+- *Cost per 1K lines* and *Lines changed per dollar* use the cost of the editors
+  that measured lines only (`locCost`), so numerator and denominator cover the
+  same sessions. The cards say which editors are covered ("Based on … only; not
+  measured for …") and show "Not measured" when none are.
+- `EfficiencyViewData.locScope` lists the measuring and non-measuring editors.
+
 Ratio denominators keep their sample floors regardless of bucket width — a
 bucket with fewer than five edit turns reports **no** retry rate, not a noisy
 one. Nulls render as gaps, never as zeros.

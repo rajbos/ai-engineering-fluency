@@ -394,7 +394,7 @@ test('buildChartData: per-period datasets cover LOC, languages, editors and repo
 	const data = buildChartData(daily, { ...testDeps, getRepoDisplayName: (r: string) => `display:${r}`, calculateEstimatedCost: (u) => Object.keys(u).length });
 	const day = data.periods.day as any;
 	const n = day.labels.length;
-	const last2 = (arr: number[]) => arr.slice(n - 2);
+	const last2 = (arr: (number | null)[]) => arr.slice(n - 2);
 
 	assert.equal(day.periodCount, n);
 	assert.equal(day.totalTokens, 400);
@@ -402,17 +402,19 @@ test('buildChartData: per-period datasets cover LOC, languages, editors and repo
 	assert.equal(day.avgPerPeriod, Math.round(400 / n));
 	assert.equal(day.totalCost, 2);
 	assert.equal(day.avgCostPerPeriod, 2 / n);
-	assert.deepEqual(last2(day.locData), [12, 0]);
-	assert.deepEqual(last2(day.linesAddedData), [10, 0]);
-	assert.deepEqual(last2(day.linesRemovedData), [2, 0]);
+	// A bar nobody measured lines for is null ("not measured"), never 0.
+	assert.deepEqual(last2(day.locData), [12, null]);
+	assert.deepEqual(last2(day.linesAddedData), [10, null]);
+	assert.deepEqual(last2(day.linesRemovedData), [2, null]);
 	assert.equal(day.totalLinesAdded, 10);
 	assert.equal(day.totalLinesRemoved, 2);
-	assert.equal(day.avgLocPerPeriod, 12 / n);
+	assert.equal(day.avgLocPerPeriod, 12, 'averaged over the one bar that measured lines');
 
 	assert.deepEqual(day.editorDatasets.map((d: any) => d.label), ['VS Code', 'Cursor']);
 	assert.deepEqual(last2(day.editorDatasets[0].data), [300, 0]);
 	assert.deepEqual(last2(day.locEditorDatasets[0].data), [12, 0]);
-	assert.deepEqual(last2(day.locEditorDatasets[1].data), [0, 0]);
+	assert.deepEqual(day.locEditorDatasets.map((d: any) => d.label), ['VS Code'], 'an editor that never measured lines has no Output series');
+	assert.deepEqual(data.locCoverage, { measured: ['VS Code'], unmeasured: ['Cursor'] });
 
 	// "Unknown" is never charted as a repository.
 	assert.deepEqual(day.repositoryDatasets.map((d: any) => [d.label, d.fullRepo]), [['display:owner/repo', 'owner/repo']]);
