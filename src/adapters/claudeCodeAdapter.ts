@@ -202,13 +202,15 @@ export class ClaudeCodeAdapter implements IEcosystemAdapter, IDiscoverableEcosys
 		return await this.claudeCode.getClaudeCodeModelUsage(sessionFile);
 	}
 
-	async getMeta(sessionFile: string): Promise<{ title: string | undefined; firstInteraction: string | null; lastInteraction: string | null; workspacePath?: string }> {
+	async getMeta(sessionFile: string): ReturnType<IEcosystemAdapter['getMeta']> {
 		const meta = await this.claudeCode.getClaudeCodeSessionMeta(sessionFile);
 		return {
 			title: meta?.title,
 			firstInteraction: meta?.firstInteraction || null,
 			lastInteraction: meta?.lastInteraction || null,
 			workspacePath: meta?.cwd,
+			...(meta?.branches ? { branches: meta.branches } : {}),
+			...(meta?.workRefs ? { workRefs: meta.workRefs } : {}),
 		};
 	}
 

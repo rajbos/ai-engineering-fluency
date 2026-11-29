@@ -101,10 +101,18 @@ interface TokenSnapshot {
 	model: string;
 }
 
+/** `git.branch` of a session_meta payload, when Codex recorded one. */
+function sessionMetaGitBranch(payload: Record<string, unknown>): string | undefined {
+	const branch = (payload['git'] as { branch?: unknown } | null | undefined)?.branch;
+	return typeof branch === 'string' && branch ? branch : undefined;
+}
+
 /** Aggregated view of one rollout file, consumed by the adapter. */
 export interface CodexRolloutSummary {
 	sessionId: string | null;
 	cwd: string | null;
+	/** `git.branch` of the session_meta line, when Codex recorded it. */
+	gitBranch?: string;
 	firstTimestamp: string | null;
 	lastTimestamp: string | null;
 	/** Genuine user messages (system-injected instruction/context payloads filtered out). */
@@ -547,6 +555,7 @@ export class CodexCliDataAccess extends SqlJsFileDbCacheBase {
 			const p = line.payload;
 			if (typeof p['id'] === 'string') { summary.sessionId = p['id'] as string; }
 			if (typeof p['cwd'] === 'string') { summary.cwd = p['cwd'] as string; }
+			summary.gitBranch = sessionMetaGitBranch(p);
 			return currentModel;
 		}
 		if (line.kind === 'turn_context') {
@@ -653,7 +662,7 @@ export class CodexCliDataAccess extends SqlJsFileDbCacheBase {
 	}
 
 	/** Session metadata (title, first/last interaction, workspace path). */
-	async getMeta(sessionFile: string): Promise<{ title: string | undefined; firstInteraction: string | null; lastInteraction: string | null; workspacePath?: string }> {
+	async getMeta(sessionFile: string): Promise<{ title: string | undefined; firstInteraction: string | null; lastInteraction: string | null; workspacePath?: string; branches?: string[] }> {
 		if (this.isVirtualThreadPath(sessionFile)) {
 			return this.getThreadMeta(sessionFile);
 		}
@@ -664,6 +673,7 @@ export class CodexCliDataAccess extends SqlJsFileDbCacheBase {
 			firstInteraction: summary.firstTimestamp,
 			lastInteraction: summary.lastTimestamp,
 			workspacePath: summary.cwd || undefined,
+			...(summary.gitBranch ? { branches: [summary.gitBranch] } : {}),
 		};
 	}
 
