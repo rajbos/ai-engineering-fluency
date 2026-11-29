@@ -158,6 +158,8 @@ export interface PeriodStats {
    * model belongs to, so the "Usage by Editor"/"Model Usage" lists can be filtered by provider.
    */
   editorModelUsage?: { [editor: string]: ModelUsage };
+  /** Sum of `estimatedTokens` over only the sessions that report actual tokens, so the overhead % compares like with like. Falls back to `estimatedTokens` when absent. */
+  estimatedTokensWithActual?: number;
   /** Number of sessions in this period that delegated work to sub-agents (had 1+ sub-agent tool calls; see `SessionFileCache.subAgentCalls`). Absent when zero. */
   subAgentSessions?: number;
 }

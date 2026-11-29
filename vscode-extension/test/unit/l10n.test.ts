@@ -2748,3 +2748,26 @@ test('l10n: usage history command strings resolve in English and zh-cn', () => {
 		mock.setLanguage('en');
 	}
 });
+
+test('l10n: Work view strings resolve in English and zh-cn', () => {
+	mock.setLanguage('en');
+	assert.equal(t('command.showWorkItems.title'), 'Show Work Items');
+	assert.equal(t('workItems.title'), 'Work');
+	assert.equal(t('workItems.intro', 30), 'Agent sessions from the last 30 days, grouped by pull request, issue and branch across editors.');
+	assert.equal(t('workItems.groupLabel.other', 'acme/widget', 3), 'acme/widget · 3 work items');
+	assert.equal(t('workItems.groupLabel.one', 'acme/widget'), 'acme/widget · 1 work item');
+	assert.equal(t('workItems.age.now'), '<1h ago');
+	assert.equal(t('workItems.ref.pullRequest', 12), 'PR #12');
+	assert.equal(t('workItems.tag.weak'), 'Weak');
+	assert.equal(t('workItems.note.shown', 5, 9, 37), 'Showing 5 of 9 work items. 37 sessions have no pull request, issue or branch signal.');
+	mock.setLanguage('zh-cn');
+	try {
+		assert.equal(t('command.showWorkItems.title'), '显示工作项');
+		assert.equal(t('workItems.title'), '工作');
+		assert.equal(t('workItems.groupLabel.other', 'acme/widget', 3), 'acme/widget · 3 个工作项');
+		assert.equal(t('workItems.ref.issue', 12), '议题 #12');
+		assert.equal(t('workItems.note.shown', 5, 9, 37), '显示 9 个工作项中的 5 个。37 个会话没有拉取请求、议题或分支信号。');
+	} finally {
+		mock.setLanguage('en');
+	}
+});

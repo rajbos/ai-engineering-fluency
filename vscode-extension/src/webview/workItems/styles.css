@@ -1,0 +1,199 @@
+body {
+	margin: 0;
+	background: var(--bg-primary);
+	color: var(--text-primary);
+	font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}
+
+.container {
+	padding: 16px;
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+	max-width: 1400px;
+	margin: 0 auto;
+}
+
+.header {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	gap: 12px;
+	flex-wrap: wrap;
+}
+
+.title {
+	font-size: 16px;
+	font-weight: 700;
+}
+
+.body {
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+}
+
+.summary,
+.footnote {
+	font-size: 12px;
+	color: var(--text-secondary);
+}
+
+.empty,
+.progress {
+	padding: 24px;
+	text-align: center;
+	color: var(--text-secondary);
+}
+
+.tiles {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+	gap: 10px;
+}
+
+.tile {
+	background: var(--bg-secondary);
+	border: 1px solid var(--border-subtle);
+	border-radius: 6px;
+	padding: 10px 12px;
+}
+
+.tile-value {
+	font-size: 20px;
+	font-weight: 600;
+}
+
+.tile-label {
+	font-size: 12px;
+	color: var(--text-secondary);
+}
+
+.toolbar {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	flex-wrap: wrap;
+}
+
+.toolbar select {
+	background: var(--vscode-dropdown-background);
+	color: var(--vscode-dropdown-foreground);
+	border: 1px solid var(--border-subtle);
+	border-radius: 4px;
+	padding: 4px 8px;
+	font-size: 13px;
+	min-height: 24px;
+	max-width: 240px;
+}
+
+.toolbar-label {
+	font-size: 11px;
+	color: var(--text-secondary);
+}
+
+.filter-toggle {
+	padding: 3px 10px;
+	border-radius: 12px;
+	border: 1px solid var(--border-subtle);
+	background: transparent;
+	color: var(--text-primary);
+	font-size: 12px;
+	cursor: pointer;
+}
+
+.filter-toggle[aria-pressed='true'] {
+	border-color: var(--focus-border);
+	background: var(--list-active-bg);
+	color: var(--list-active-fg);
+}
+
+.expand-toggle {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	width: 100%;
+	min-width: 0;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+.expand-toggle:focus-visible {
+	outline: 1px solid var(--focus-border);
+	outline-offset: 2px;
+}
+
+.status-dot {
+	flex: none;
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--status-color);
+}
+
+.status-active { --status-color: var(--vscode-charts-green); }
+.status-recent { --status-color: var(--vscode-charts-yellow); }
+.status-stale { --status-color: var(--text-muted); }
+
+.tags {
+	display: flex;
+	gap: 4px;
+	overflow: hidden;
+}
+
+.tag {
+	flex: none;
+	max-width: 180px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	padding: 0 6px;
+	border-radius: 4px;
+	border: 1px solid var(--border-subtle);
+	font-size: 11px;
+	color: var(--tag-color, var(--text-secondary));
+}
+
+.tag-branch {
+	flex: 0 1 auto;
+	font-family: var(--vscode-editor-font-family, monospace);
+}
+
+.tag-pull-request { --tag-color: var(--vscode-charts-green); }
+.tag-issue,
+.tag-unknown { --tag-color: var(--vscode-charts-blue); }
+.tag-weak { --tag-color: var(--vscode-charts-yellow); }
+.tag-hub { --tag-color: var(--vscode-charts-purple); }
+
+.detail-row > td {
+	background: var(--bg-secondary);
+}
+
+.sessions {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding: 2px 0 6px 28px;
+	font-size: 12px;
+}
+
+.session {
+	display: grid;
+	grid-template-columns: 120px minmax(0, 1fr) 80px 96px;
+	gap: 10px;
+	align-items: center;
+}
+
+.session-editor {
+	color: var(--text-secondary);
+}
+
+.session-num {
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+}

@@ -72,7 +72,20 @@ async function bootChart(
 	window.HTMLElement.prototype.attachInternals = () => ({
 		setFormValue() { /* no-op */ }, setValidity() { /* no-op */ }, form: null, states: new Set(), role: null,
 	});
-	if (editorTotalsMap) { data.editorTotalsMap = editorTotalsMap; }
+	if (editorTotalsMap) {
+		// The cards are computed from the per-editor series of the selected window, so seed those too.
+		data.editorTotalsMap = editorTotalsMap;
+		data.initialTimeWindow = 'allTime';
+		data.periodsReady = true;
+		// Old buckets plus today's, so a narrow window keeps today's bucket (a window matching nothing falls back to unfiltered).
+		const today = new Date();
+		const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+		data.labels = data.labels.map((_: string, i: number, all: string[]) => (i === all.length - 1 ? todayKey : `2020-01-${String(i + 1).padStart(2, '0')}`));
+		const template = data.editorDatasets[0];
+		data.editorDatasets = Object.entries(editorTotalsMap).map(([label, tokens]) => ({
+			...template, label, data: data.labels.map((_: string, i: number) => (i === 0 ? tokens : 0)),
+		}));
+	}
 	if (host?.initial !== undefined) { data.initialEditorListCollapsed = host.initial; }
 	window.__INITIAL_CHART__ = data;
 	window.eval(bundle);
@@ -158,13 +171,16 @@ test('every tool with an official logo renders an <img>, including dark variants
 	const withLogo = ['Claude Code', 'Claude Desktop', 'Cline', 'Continue', 'Copilot CLI', 'Crush', 'Cursor', 'Devin', 'Eclipse',
 		'Gemini CLI', 'JetBrains', 'Kiro', 'Mistral Vibe', 'OpenCode', 'Pi', 'Visual Studio', 'VS Code', 'VSCodium', 'Windsurf',
 		'Antigravity', 'Codex CLI', 'Hermes', 'Kilo Code', 'SSMS', 'MS Scout (Copilot CLI)'];
-	const window = await bootChart({ current: undefined }, Object.fromEntries(withLogo.map((n) => [n, 1])));
-	for (const name of withLogo) {
-		const imgs = window.document.getElementById(`editor-${name}`).querySelectorAll('img.editor-logo');
-		assert.ok(imgs.length >= 1, `${name} has a logo`);
-	}
-	for (const name of ['Cline', 'Devin', 'Eclipse', 'JetBrains', 'OpenCode', 'Pi', 'Windsurf', 'Codex CLI', 'Hermes', 'Kilo Code']) {
-		assert.equal(window.document.getElementById(`editor-${name}`).querySelectorAll('img.editor-logo').length, 2, `${name} has a dark variant`);
+	const withDarkVariant = ['Cline', 'Devin', 'Eclipse', 'JetBrains', 'OpenCode', 'Pi', 'Windsurf', 'Codex CLI', 'Hermes', 'Kilo Code'];
+	// Only the top five editors get their own card, so check the logos five at a time.
+	for (let i = 0; i < withLogo.length; i += 5) {
+		const batch = withLogo.slice(i, i + 5);
+		const window = await bootChart({ current: undefined }, Object.fromEntries(batch.map((n) => [n, 1])));
+		for (const name of batch) {
+			const imgs = window.document.getElementById(`editor-${name}`).querySelectorAll('img.editor-logo');
+			assert.ok(imgs.length >= 1, `${name} has a logo`);
+			if (withDarkVariant.includes(name)) { assert.equal(imgs.length, 2, `${name} has a dark variant`); }
+		}
 	}
 });
 
@@ -181,4 +197,27 @@ test('logo theme: declared kind wins, otherwise page background, otherwise dark'
 	body.setAttribute('data-vscode-theme-kind', 'vscode-high-contrast');
 	await new Promise((r) => setImmediate(r));
 	assert.equal(body.getAttribute('data-logo-theme'), 'dark');
+});
+
+test('By Editor shows the top five for the window and folds the rest into a non-filterable Other card', async () => {
+	const totals = { A: 90, B: 80, C: 70, D: 60, E: 50, F: 40, G: 30 };
+	const window = await bootChart({ current: undefined }, totals);
+	const ids = Array.from(window.document.querySelectorAll('#editor-cards .card')).map((c: any) => c.id);
+	assert.deepEqual(ids, ['editor-A', 'editor-B', 'editor-C', 'editor-D', 'editor-E', 'editor-other-group']);
+	const other = window.document.getElementById('editor-other-group');
+	assert.match(other.textContent, /Other \(2 editors\)/);
+	assert.equal(other.dataset.editor, undefined, 'the Other card does not filter');
+	assert.equal(other.getAttribute('role'), null);
+});
+
+test('By Editor cards follow the selected time window', async () => {
+	const window = await bootChart({ current: undefined }, { A: 90, B: 80 });
+	const labelOf = (id: string) => window.document.getElementById(id)?.querySelector('.card-value')?.textContent;
+	assert.equal(labelOf('editor-A'), '90');
+	// The seeded series sits on the first (March) bucket, which the last-7-days window excludes.
+	const select = window.document.getElementById('time-window-select');
+	select.value = 'last7';
+	select.dispatchEvent(new window.Event('change', { bubbles: true }));
+	for (let i = 0; i < 10; i++) { await new Promise((resolve) => setImmediate(resolve)); }
+	assert.equal(window.document.getElementById('editor-A')?.querySelector('.card-value')?.textContent ?? '0', '0');
 });

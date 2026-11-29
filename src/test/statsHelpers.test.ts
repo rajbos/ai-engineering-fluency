@@ -2028,3 +2028,21 @@ test('addSessionToDailyStats: a day with only unmeasured sessions has no lines f
 	assert.equal(entry.linesAdded, undefined);
 	assert.equal(entry.linesRemoved, undefined);
 });
+
+test('aggregatePeriodStats: estimatedTokensWithActual only counts sessions that report actual tokens', () => {
+const ranges = makeRanges('2025-03-15');
+const withActual: SessionAggregateInput = {
+editorType: 'vscode',
+mtime: new Date('2025-03-15T10:00:00.000Z').getTime(),
+sessionData: makeSession({ tokens: 100, actualTokens: 150, lastInteraction: '2025-03-15T10:00:00.000Z' }),
+};
+const estimateOnly: SessionAggregateInput = {
+editorType: 'vscode',
+mtime: new Date('2025-03-15T11:00:00.000Z').getTime(),
+sessionData: makeSession({ tokens: 400, actualTokens: 0, lastInteraction: '2025-03-15T11:00:00.000Z' }),
+};
+const result = aggregatePeriodStats([withActual, estimateOnly], ranges);
+assert.equal(result.todayStats.estimatedTokens, 500);
+assert.equal(result.todayStats.actualTokens, 150);
+assert.equal(result.todayStats.estimatedTokensWithActual, 100, 'the estimate-only session is excluded so overhead compares like with like');
+});

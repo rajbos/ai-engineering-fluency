@@ -60,7 +60,9 @@ export function formatFixed(value: number, digits: number): string {
  * Formats a number as a percentage with one decimal place.
  */
 export function formatPercent(value: number, digits = 1): string {
-	return `${formatFixed(value, digits)}%`;
+	// A tiny negative rounds to "-0.0"; show plain zero instead.
+	const shown = Number(value.toFixed(digits)) === 0 ? 0 : value;
+	return `${formatFixed(shown, digits)}%`;
 }
 
 /**
