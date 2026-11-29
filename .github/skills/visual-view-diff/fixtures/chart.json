@@ -175,6 +175,111 @@
         25200,
         16800
       ]
+    },
+    {
+      "label": "Cursor",
+      "backgroundColor": "#4daafc",
+      "borderColor": "#4daafc",
+      "data": [
+        8000,
+        9000,
+        8000,
+        9000,
+        8000,
+        9000,
+        8000,
+        9000,
+        8000,
+        9000,
+        8000,
+        9000,
+        8000,
+        9000
+      ]
+    },
+    {
+      "label": "JetBrains",
+      "backgroundColor": "#4daafc",
+      "borderColor": "#4daafc",
+      "data": [
+        6500,
+        7000,
+        6500,
+        7000,
+        6500,
+        7000,
+        6500,
+        7000,
+        6500,
+        7000,
+        6500,
+        7000,
+        6500,
+        7000
+      ]
+    },
+    {
+      "label": "Visual Studio",
+      "backgroundColor": "#4daafc",
+      "borderColor": "#4daafc",
+      "data": [
+        2500,
+        3000,
+        2500,
+        3000,
+        2500,
+        3000,
+        2500,
+        3000,
+        2500,
+        3000,
+        2500,
+        3000,
+        2500,
+        3000
+      ]
+    },
+    {
+      "label": "Gemini CLI",
+      "backgroundColor": "#4daafc",
+      "borderColor": "#4daafc",
+      "data": [
+        900,
+        1200,
+        900,
+        1200,
+        900,
+        1200,
+        900,
+        1200,
+        900,
+        1200,
+        900,
+        1200,
+        900,
+        1200
+      ]
+    },
+    {
+      "label": "Antigravity",
+      "backgroundColor": "#4daafc",
+      "borderColor": "#4daafc",
+      "data": [
+        300,
+        400,
+        300,
+        400,
+        300,
+        400,
+        300,
+        400,
+        300,
+        400,
+        300,
+        400,
+        300,
+        400
+      ]
     }
   ],
   "repositoryDatasets": [
@@ -224,7 +329,12 @@
   "editorTotalsMap": {
     "VS Code": 980000,
     "Claude Code": 525000,
-    "Copilot CLI": 245000
+    "Copilot CLI": 245000,
+    "Cursor": 119000,
+    "JetBrains": 94500,
+    "Visual Studio": 38500,
+    "Gemini CLI": 14700,
+    "Antigravity": 4900
   },
   "repositoryTotalsMap": {
     "acme/web-app": 1085000,

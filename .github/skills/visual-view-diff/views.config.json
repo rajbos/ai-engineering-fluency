@@ -73,6 +73,40 @@
       ]
     },
     {
+      "id": "work-items",
+      "title": "Work",
+      "bundle": "work-items",
+      "global": "__INITIAL_WORK_ITEMS__",
+      "fixture": "work-items.json",
+      "scenarios": [
+        {
+          "name": "Status, editor and toggle filters, expand a work item",
+          "expect": ".tiles",
+          "steps": [
+            { "select": "#status-filter", "value": "all" },
+            { "select": "#editor-filter", "value": "Copilot CLI" },
+            { "select": "#editor-filter", "value": "" },
+            { "click": "#toggle-cross-editor" },
+            { "click": "#toggle-cross-editor" },
+            { "click": "#toggle-hide-weak" },
+            { "click": ".expand-toggle" },
+            { "click": "#btn-refresh", "expectPosted": "refresh" }
+          ]
+        }
+      ],
+      "states": [
+        {
+          "id": "all-expanded-first",
+          "title": "All statuses, first item expanded",
+          "steps": [
+            { "select": "#status-filter", "value": "all" },
+            { "click": ".expand-toggle" }
+          ],
+          "expect": ".detail-row"
+        }
+      ]
+    },
+    {
       "id": "environmental",
       "title": "Environmental Impact",
       "bundle": "environmental",
@@ -480,6 +514,18 @@
             { "select": "#model-mode", "value": "harnesses" }
           ],
           "expect": ".eff-tab.active[data-tab=\"models\"]",
+          "settleMs": 3000,
+          "noiseFloorPixels": 400
+        },
+        {
+          "id": "models-harnesses-empty-side",
+          "title": "Models tab, harness pair where one side has only mixed-model sessions (not enough data, no shape chart)",
+          "steps": [
+            { "click": ".eff-tab[data-tab=\"models\"]" },
+            { "select": "#model-mode", "value": "harnesses" },
+            { "select": "#editor-b", "value": "Copilot CLI" }
+          ],
+          "expect": ".model-verdict",
           "settleMs": 3000,
           "noiseFloorPixels": 400
         },

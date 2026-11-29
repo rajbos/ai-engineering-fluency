@@ -15,6 +15,8 @@ import {
 	computeModelPeriodMetrics,
 	computeOutlierCutoffTokens,
 	DEFAULT_MODEL_SESSION_FILTER,
+	MIN_COMPARABLE_METRICS,
+	describeComparisonData,
 	UNFILTERED_MODEL_SESSIONS,
 	listComparableModels,
 	compareModels,
@@ -160,8 +162,8 @@ test('buildEfficiencyTrends: ratio fields are null for empty weeks', () => {
 
 test('buildEfficiencyTrends: session inputs feed duration, retry, and apply ratios', () => {
 	const sessions: EfficiencySessionInput[] = [
-		{ dayKey: '2026-07-13', activeDurationMs: 30 * 60_000, editTurns: 4, retries: 2, applies: 3, codeBlocks: 4 },
-		{ dayKey: '2026-07-14', activeDurationMs: 10 * 60_000, editTurns: 6, retries: 1, applies: 1, codeBlocks: 4 },
+		{ dayKey: '2026-07-13', activeDurationMs: 30 * 60_000, editTurns: 4, retryEditTurns: 2, retryTrackedEditTurns: 4, applies: 3, codeBlocks: 4 },
+		{ dayKey: '2026-07-14', activeDurationMs: 10 * 60_000, editTurns: 6, retryEditTurns: 1, retryTrackedEditTurns: 6, applies: 1, codeBlocks: 4 },
 	];
 	const weekly = buildEfficiencyTrends([], sessions, flatDeps, 1);
 	const cur = weekly[0];
@@ -172,9 +174,17 @@ test('buildEfficiencyTrends: session inputs feed duration, retry, and apply rati
 	assert.ok(Math.abs((cur.applyRate ?? 0) - 0.5) < 1e-9);
 });
 
+test('buildEfficiencyTrends: sessions cached before the retry counter existed are a gap, not 0%', () => {
+	const sessions: EfficiencySessionInput[] = [
+		{ dayKey: '2026-07-13', editTurns: 12 },
+		{ dayKey: '2026-07-14', editTurns: 12 },
+	];
+	assert.equal(buildEfficiencyTrends([], sessions, flatDeps, 1)[0].retryRate, null);
+});
+
 test('buildEfficiencyTrends: retry rate needs a minimum number of edit turns', () => {
 	const sessions: EfficiencySessionInput[] = [
-		{ dayKey: '2026-07-13', editTurns: 2, retries: 2 },
+		{ dayKey: '2026-07-13', editTurns: 2, retryEditTurns: 2, retryTrackedEditTurns: 2 },
 	];
 	const weekly = buildEfficiencyTrends([], sessions, flatDeps, 1);
 	assert.equal(weekly[0].retryRate, null);
@@ -343,7 +353,7 @@ function periodWithMetrics(sessions: number, turns: number, activeMs: number, re
 	const p = emptyPeriod({ sessions });
 	p.conversationPatterns = { multiTurnSessions: sessions, singleTurnSessions: 0, avgTurnsPerSession: turns, maxTurnsInSession: turns };
 	p.sessionDuration = { totalDurationMs: activeMs, avgDurationMs: activeMs / Math.max(1, sessions), avgFirstProgressMs: 0, avgTotalElapsedMs: 0, avgWaitTimeMs: 0, activeDurationMs: activeMs };
-	p.modelEfficiency = { m: { calls: editTurns, editTurns, oneShotEditTurns: editTurns - retries, retries, selfCorrections: 0, editToolCalls: editTurns, inputTokens: 0, outputTokens: 0, cachedReadTokens: 0, cost: 0 } };
+	p.modelEfficiency = { m: { calls: editTurns, editTurns, oneShotEditTurns: editTurns - retries, retries, retryEditTurns: retries, retryTrackedEditTurns: editTurns, selfCorrections: 0, editToolCalls: editTurns, inputTokens: 0, outputTokens: 0, cachedReadTokens: 0, cost: 0 } };
 	p.modelSwitching.lowCostRequests = lowReq;
 	p.modelSwitching.mediumCostRequests = midReq;
 	p.modelSwitching.highCostRequests = highReq;
@@ -367,6 +377,18 @@ test('computeEfficiencyDeltas: improvement flags follow the good direction', () 
 	assert.equal(lowCost.improved, true); // 10% → 60%, up is good
 	const apply = byId.get('apply-rate')!;
 	assert.equal(apply.improved, true); // 25% → 75%
+});
+
+test('computeEfficiencyDeltas: retry rate is a share that cannot pass 100% and is a gap for legacy counters', () => {
+	// 20 edit turns holding 60 retries between them: the old formula said 300%.
+	const cur = periodWithMetrics(20, 6, 100, 60, 20, 20, 0, 0, 5, 10);
+	cur.modelEfficiency!.m.retryEditTurns = 20;
+	const prev = periodWithMetrics(20, 6, 100, 1, 20, 20, 0, 0, 5, 10);
+	delete prev.modelEfficiency!.m.retryEditTurns;
+	delete prev.modelEfficiency!.m.retryTrackedEditTurns;
+	const retry = computeEfficiencyDeltas(cur, prev).find(d => d.id === 'retry-rate')!;
+	assert.equal(retry.cur, 1);
+	assert.equal(retry.prev, null);
 });
 
 test('computeEfficiencyDeltas: too few sessions yields null values', () => {
@@ -523,7 +545,8 @@ function skillSession(skill: string | null, interactions: number, tokens: number
 		totalTokens: tokens,
 		activeDurationMs: activeMin * 60_000,
 		editTurns,
-		retries,
+		retryEditTurns: retries,
+		retryTrackedEditTurns: editTurns,
 		...(skill ? { skillCalls: { [skill]: 1 } } : {}),
 	};
 }
@@ -1123,8 +1146,8 @@ test('buildEfficiencyBucketSeries: editor filtering narrows both volume and sess
 		volumeDay('2026-07-13', { 'VS Code': { tokens: 300, sessions: 3, interactions: 12, loc: 90 }, 'Claude Code': { tokens: 700, sessions: 2, interactions: 8, loc: 40 } }),
 	], flatDeps);
 	const sessions: EfficiencySessionInput[] = [
-		{ dayKey: '2026-07-13', editor: 'VS Code', editTurns: 10, retries: 2, applies: 4, codeBlocks: 8, activeDurationMs: 600_000 },
-		{ dayKey: '2026-07-13', editor: 'Claude Code', editTurns: 10, retries: 8, applies: 1, codeBlocks: 8, activeDurationMs: 1_200_000 },
+		{ dayKey: '2026-07-13', editor: 'VS Code', editTurns: 10, retryEditTurns: 2, retryTrackedEditTurns: 10, applies: 4, codeBlocks: 8, activeDurationMs: 600_000 },
+		{ dayKey: '2026-07-13', editor: 'Claude Code', editTurns: 10, retryEditTurns: 8, retryTrackedEditTurns: 10, applies: 1, codeBlocks: 8, activeDurationMs: 1_200_000 },
 	];
 	const buckets = buildEfficiencyBuckets({ id: 'custom', label: 'one day', startKey: '2026-07-13', endKey: '2026-07-13' }, 'daily');
 	const all = buildEfficiencyBucketSeries(volume, sessions, buckets)[0];
@@ -1145,8 +1168,8 @@ test('buildEfficiencyBucketSeries: editor filtering narrows both volume and sess
 
 test('buildEfficiencyBucketSeries: sessions without an editor are counted unfiltered but excluded from every editor scope', () => {
 	const sessions: EfficiencySessionInput[] = [
-		{ dayKey: '2026-07-13', editTurns: 10, retries: 5 },
-		{ dayKey: '2026-07-13', editor: 'VS Code', editTurns: 10, retries: 1 },
+		{ dayKey: '2026-07-13', editTurns: 10, retryEditTurns: 5, retryTrackedEditTurns: 10 },
+		{ dayKey: '2026-07-13', editor: 'VS Code', editTurns: 10, retryEditTurns: 1, retryTrackedEditTurns: 10 },
 	];
 	const buckets = buildEfficiencyBuckets({ id: 'custom', label: 'one day', startKey: '2026-07-13', endKey: '2026-07-13' }, 'daily');
 	assert.equal(buildEfficiencyBucketSeries([], sessions, buckets)[0].editTurns, 20);
@@ -1159,7 +1182,7 @@ test('buildEfficiencyBucketSeries: weekly buckets over the default window reprod
 		day('2026-07-06', { tokens: 800, sessions: 2, interactions: 10, linesAdded: 100, linesRemoved: 10, modelUsage: usage('gpt-5', 800, 0, 2) }),
 	];
 	const sessions: EfficiencySessionInput[] = [
-		{ dayKey: '2026-07-13', editTurns: 12, retries: 3, applies: 5, codeBlocks: 10, activeDurationMs: 900_000 },
+		{ dayKey: '2026-07-13', editTurns: 12, retryEditTurns: 3, retryTrackedEditTurns: 12, applies: 5, codeBlocks: 10, activeDurationMs: 900_000 },
 	];
 	const weekly = buildEfficiencyTrends(days, sessions, flatDeps);
 	const range = resolveEfficiencyRange('last12w', NOW);
@@ -1734,6 +1757,51 @@ test('listModelHarnesses: most-used first, unattributed rows never offered', () 
 		harnessRow(undefined, { inputTokens: 5000 }),
 	];
 	assert.deepEqual(listModelHarnesses(days), ['Big', 'Small']);
+});
+
+/** Six sessions of the model in one harness; `mixed` makes every one a multi-model session. */
+function harnessSessions(editor: string, mixed: boolean, tokens = 1000): ModelDailyInput {
+	const records = Array.from({ length: 6 }, () => sessionRecord({ mixed, share: mixed ? 0.5 : 1, tokens }));
+	const row = recordDay('claude-sonnet-4.5', records, '2026-07-10');
+	row.editor = editor;
+	row.modelEfficiency!['claude-sonnet-4.5'].sessions = 6;
+	row.modelEfficiency!['claude-sonnet-4.5'].sessionShare = 6;
+	row.modelEfficiency!['claude-sonnet-4.5'].inputTokens = tokens * 6;
+	return row;
+}
+
+test('harnesses mode: the default pair skips a harness with no single-model sessions after the filters', () => {
+	// B has the most tokens and rows for the model, but every session is mixed-model.
+	const days = [harnessSessions('A', false), harnessSessions('B', true, 5000), harnessSessions('C', false)];
+	const sel = selection({ mode: 'harnesses' });
+	const next = reconcileModelSelection(days, sel, NOW, undefined, DEFAULT_MODEL_SESSION_FILTER);
+	assert.deepEqual([next.editorA, next.editorB].sort(), ['A', 'C']);
+	assert.equal(next.modelA, 'claude-sonnet-4.5');
+
+	// Counting mixed sessions makes B a valid partner again (and the most-used harness).
+	const withMixed = reconcileModelSelection(days, sel, NOW, undefined, { ...DEFAULT_MODEL_SESSION_FILTER, includeMixedSessions: true });
+	assert.ok([withMixed.editorA, withMixed.editorB].includes('B'));
+});
+
+test('harnesses mode: with no qualifying pair the comparison reports an empty side instead of a tie', () => {
+	const days = [harnessSessions('A', false), harnessSessions('B', true)];
+	const next = reconcileModelSelection(days, selection({ mode: 'harnesses', modelA: 'claude-sonnet-4.5' }), NOW, undefined, DEFAULT_MODEL_SESSION_FILTER);
+	const cmp = compareModelAcrossHarnesses(days, 'claude-sonnet-4.5', next.editorA!, next.editorB!, LAST30, DEFAULT_MODEL_SESSION_FILTER)!;
+	const data = describeComparisonData(cmp);
+	assert.equal(data.enough, false);
+	assert.equal(data.emptySides.length, 1);
+	assert.equal(cmp.verdict, null);
+});
+
+test('describeComparisonData: enough data for solid sides, not enough when too few metrics are comparable', () => {
+	const solid = compareModelAcrossHarnesses([harnessRow('A', SOLID_HARNESS), harnessRow('B', SOLID_HARNESS)], 'claude-sonnet-4.5', 'A', 'B', LAST30)!;
+	assert.equal(describeComparisonData(solid).enough, true);
+	const small = { editTurns: 2, retries: 0, oneShotEditTurns: 2, inputTokens: 100, outputTokens: 20, sessionShare: 1, sessions: 1, cost: 1 };
+	const thin = compareModelAcrossHarnesses([harnessRow('A', small), harnessRow('B', small)], 'claude-sonnet-4.5', 'A', 'B', LAST30)!;
+	const data = describeComparisonData(thin);
+	assert.equal(data.comparableMetrics < MIN_COMPARABLE_METRICS, true);
+	assert.equal(data.enough, false);
+	assert.equal(data.belowFloor, true);
 });
 
 test('harnesses mode: eligible models are those used in both harnesses; stale editors are reconciled', () => {
