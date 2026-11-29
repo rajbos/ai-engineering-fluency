@@ -23,6 +23,8 @@ This skill:
 | `workspace_parent_links` | `child_workspace_id`, `parent_workspace_id`, `creator_session_id`, `created_at` |
 | `workspaces` | `id`, `session_id`, `name`, `updated_at` |
 | `sessions` | `id`, `title`, `created_at`, `updated_at` |
+| `persistent_projects` | `session_id` (a Copilot app Project's coordinator session) |
+| `persistent_project_assignments` | `coordinator_session_id`, `child_session_id`, `child_workspace_id` |
 
 The join that the extension uses (simplified):
 ```sql
@@ -32,6 +34,18 @@ JOIN workspaces cw ON cw.id = l.child_workspace_id
 JOIN workspaces pw ON pw.id = l.parent_workspace_id
 WHERE cw.session_id IN (...)
    OR pw.session_id IN (...)
+```
+
+Copilot app Projects are read separately (older data.db files lack these tables), linking a
+coordinator session to the sessions it assigned work to:
+```sql
+SELECT COALESCE(a.child_session_id, cw.session_id), COALESCE(cw.name, cs.title),
+       a.coordinator_session_id, ps.title
+FROM persistent_project_assignments a
+JOIN persistent_projects pp ON pp.session_id = a.coordinator_session_id
+LEFT JOIN workspaces cw ON cw.id = a.child_workspace_id
+LEFT JOIN sessions cs ON cs.id = COALESCE(a.child_session_id, cw.session_id)
+LEFT JOIN sessions ps ON ps.id = a.coordinator_session_id
 ```
 
 ## Usage

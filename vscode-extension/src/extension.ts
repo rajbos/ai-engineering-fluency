@@ -2808,6 +2808,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			machineLockDir: getMachineLockDir(),
 		}, CopilotTokenTracker.CACHE_VERSION);
 		this.hookManager = new HookManager(context.globalState, (msg) => this.log(msg));
+		void this.hookManager.migrateConfig();
 		this.sessionDiscovery = new SessionDiscovery({
 			log: (m) => this.log(m),
 			warn: (m) => this.warn(m),

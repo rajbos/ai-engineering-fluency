@@ -518,6 +518,22 @@
           "noiseFloorPixels": 400
         },
         {
+          "id": "compare",
+          "title": "Compare tab, per editor",
+          "$comment": "Three editors of three kinds (VS Code IDE, Claude Code CLI, Claude Desktop app); Claude Desktop records no lines, so its cost per 1K lines reads Not measured.",
+          "steps": [{ "click": ".eff-tab[data-tab=\"compare\"]" }],
+          "expect": ".eff-tab.active[data-tab=\"compare\"]"
+        },
+        {
+          "id": "compare-kinds",
+          "title": "Compare tab, per kind of harness",
+          "steps": [
+            { "click": ".eff-tab[data-tab=\"compare\"]" },
+            { "select": "#compare-scope", "value": "kind" }
+          ],
+          "expect": "#compare-scope"
+        },
+        {
           "id": "models-harnesses-empty-side",
           "title": "Models tab, harness pair where one side has only mixed-model sessions (not enough data, no shape chart)",
           "steps": [

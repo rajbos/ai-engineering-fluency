@@ -24,6 +24,8 @@ import * as path from 'path';
 import { calculateEstimatedCost, estimateTokensFromJsonlSession } from '../../../src/tokenEstimation';
 import type { ChartDataPayload, DailyTokenStats, ModelUsage } from '../../../src/types';
 import { buildChartData } from '../../../src/chartDataBuilder';
+import { compareHarnesses } from '../../../src/efficiencyAnalysis';
+import { buildModelDailyPayload } from '../../../src/efficiencyViewBuilder';
 import { addSessionToDailyStats, sortedDailyStats } from '../../../src/statsHelpers';
 import { getRepoDisplayName } from '../../../src/workspaceHelpers';
 import { getModelUsageFromSession } from '../../../src/usageAnalysis';
@@ -448,6 +450,23 @@ const EFFICIENCY_PAYLOAD_KEYS = [
 	'hasModelComparison', 'dailyVolume', 'sessionSamples', 'editors', 'behaviorWindowDays',
 	'cacheBreakage', 'lastUpdated', 'backendConfigured', 'compactNumbers', 'isDebugMode',
 ];
+
+test('CLI compare: the shared harness comparison runs over the CLI daily stats and session inputs', async t => {
+	const file = mockAutoSession(t, 'jsonl');
+	const [dailyStats, sessionInputs] = await Promise.all([calculateDailyStats([file]), calculateEfficiencySessionInputs([file])]);
+	const cmp = compareHarnesses(buildModelDailyPayload(dailyStats, new Date()), sessionInputs, { scope: 'kind', window: 'last30' }, new Date(), 84);
+	assert.equal(cmp.scope, 'kind');
+	assert.deepEqual(cmp.rows.map(row => row.id), ['ide'], 'the VS Code session rolls up into the IDE kind');
+	assert.deepEqual(cmp.rows[0].editors, ['VS Code']);
+	// A mock Copilot session records no lines: it must read as not measured, never as 0.
+	if (cmp.rows[0].linesMeasuredBy.length === 0) {
+		assert.equal(cmp.rows[0].linesChanged, null);
+		assert.equal(cmp.rows[0].costPer1kLines, null);
+	}
+	// One tiny session is far below every sample floor, so no ratio is claimed.
+	assert.equal(cmp.rows[0].costPerTurn, null);
+	assert.equal(cmp.rows[0].skills?.skillSessionShare, null);
+});
 
 test('CLI efficiency payload comes from the shared builder with the fields the webview reads', async t => {
 	// The Efficiency view used to be assembled only inside the extension class, so the

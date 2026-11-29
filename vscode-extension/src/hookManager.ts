@@ -117,7 +117,7 @@ AGE=$(( (NOW - LAST) / 86400 ))
 [ "$AGE" -lt "$COOLDOWN_DAYS" ] && printf '{"continue":true}' && exit 0
 
 mkdir -p "$STATE_DIR" && echo "$NOW" > "$STATE_FILE"
-printf '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"No MCP server configuration (.vscode/mcp.json) detected. MCP servers can connect Copilot to databases, APIs, and external tools."}}'
+printf '{"additionalContext":"No MCP server configuration (.vscode/mcp.json) detected. MCP servers can connect Copilot to databases, APIs, and external tools."}'
 `,
 		ps1Script: `# AI Engineering Fluency — Session Reminder: no-mcp-config
 $inputData = [Console]::In.ReadToEnd()
@@ -137,7 +137,7 @@ if ($age -lt $cooldownDays) { Write-Output '{"continue":true}'; exit 0 }
 
 if (-not (Test-Path $stateDir)) { New-Item -ItemType Directory -Force -Path $stateDir | Out-Null }
 $now | Out-File -FilePath $stateFile -Encoding utf8 -NoNewline
-Write-Output '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"No MCP server configuration (.vscode/mcp.json) detected. MCP servers can connect Copilot to databases, APIs, and external tools."}}'
+Write-Output '{"additionalContext":"No MCP server configuration (.vscode/mcp.json) detected. MCP servers can connect Copilot to databases, APIs, and external tools."}'
 `,
 	},
 };
@@ -153,6 +153,23 @@ export class HookManager {
 
 	public getHooksDirectory(): string {
 		return path.join(os.homedir(), '.copilot', 'hooks');
+	}
+
+	/**
+	 * Rewrites the hooks config for already-installed hooks so files written in the
+	 * deprecated Local format (PascalCase events, `command`/`windows`) are upgraded
+	 * to the Copilot format (`version: 1`, camelCase events, `bash`/`powershell`).
+	 */
+	public async migrateConfig(): Promise<void> {
+		const installed = this.getInstalledHooks();
+		if (installed.length === 0) { return; }
+		const result = this.opMutex.then(() => this.writeHooksConfig(installed, this.getHooksDirectory()));
+		this.opMutex = result.catch(() => undefined);
+		try {
+			await result;
+		} catch (err) {
+			this.log(`Failed to migrate Copilot hooks config: ${err instanceof Error ? err.message : String(err)}`);
+		}
 	}
 
 	public getInstalledHooks(): string[] {
@@ -233,8 +250,9 @@ export class HookManager {
 
 			const entry = {
 				type: 'command',
-				command: `bash "${bashPath}"`,
-				windows: `powershell -NoProfile -ExecutionPolicy Bypass -NonInteractive -File "${ps1Path}"`,
+				bash: `bash "${bashPath}"`,
+				powershell: `powershell -NoProfile -ExecutionPolicy Bypass -NonInteractive -File "${ps1Path}"`,
+				timeoutSec: 10,
 			};
 
 			if (def.event === 'SessionStart') {
@@ -246,10 +264,10 @@ export class HookManager {
 
 		const hooks: Record<string, object[]> = {};
 		if (sessionStartHooks.length > 0) {
-			hooks['SessionStart'] = sessionStartHooks;
+			hooks['sessionStart'] = sessionStartHooks;
 		}
 		if (userPromptSubmitHooks.length > 0) {
-			hooks['UserPromptSubmit'] = userPromptSubmitHooks;
+			hooks['userPromptSubmitted'] = userPromptSubmitHooks;
 		}
 
 		const configPath = path.join(hooksDir, 'fluency-reminders.json');
@@ -260,7 +278,7 @@ export class HookManager {
 				// Ignore missing file
 			}
 		} else {
-			await fs.promises.writeFile(configPath, JSON.stringify({ hooks }, null, 2), 'utf8');
+			await fs.promises.writeFile(configPath, JSON.stringify({ version: 1, hooks }, null, 2), 'utf8');
 		}
 	}
 }

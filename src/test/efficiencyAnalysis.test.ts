@@ -1,5 +1,6 @@
 import test from 'node:test';
 import * as assert from 'node:assert/strict';
+import { getHarnessKind } from '../editorIcons';
 
 import {
 	summarizeLocScope,
@@ -43,6 +44,8 @@ import {
 	resolveEfficiencyRange,
 	selectModelDaysForEditor,
 	compareModelAcrossHarnesses,
+	compareHarnesses,
+	MIN_HARNESS_TURNS,
 	listModelHarnesses,
 	splitModelDayByEditor,
 	toEfficiencyDailyVolume,
@@ -1834,6 +1837,144 @@ test('buildSkillUsageRows totals each skill across buckets and adds known descri
 		{ name: 'b', count: 2, description: '' },
 	]);
 	assert.deepEqual(buildSkillUsageRows({ weeks: [] }, undefined), []);
+});
+
+// ── Compare tab: harness comparison ──────────────────────────────────────────
+
+const HARNESS_BASE = { calls: 100, toolCalls: 300, editTurns: 40, oneShotEditTurns: 30, retries: 20, inputTokens: 100_000, cachedReadTokens: 60_000, outputTokens: 10_000, sessionShare: 10, sessions: 10 };
+
+/** Three editors of two kinds: Copilot CLI (cli, lines), VS Code (ide, lines), Claude Code (cli, no lines recorded). */
+function compareDays(): ModelDailyInput[] {
+	return [
+		harnessRow('Copilot CLI', { ...HARNESS_BASE, cost: 20, linesAdded: 3000, linesRemoved: 1000 }),
+		harnessRow('VS Code', { ...HARNESS_BASE, cost: 10, linesAdded: 800, linesRemoved: 200 }),
+		harnessRow('Claude Code', { ...HARNESS_BASE, cost: 40 }),
+	];
+}
+
+function compareSession(editor: string, skillCalls: Record<string, number> | undefined, extra: Partial<EfficiencySessionInput> = {}): EfficiencySessionInput {
+	return { dayKey: '2026-07-10', interactions: 20, editor, ...(skillCalls ? { skillCalls } : {}), ...extra };
+}
+
+test('compareHarnesses: per-editor rows, highest cost first, with the harness kind', () => {
+	const cmp = compareHarnesses(compareDays(), [], { scope: 'editor', window: 'last30' }, NOW);
+	assert.deepEqual(cmp.rows.map(r => [r.id, r.kind]), [['Claude Code', 'cli'], ['Copilot CLI', 'cli'], ['VS Code', 'ide']]);
+	const vs = cmp.rows.find(r => r.id === 'VS Code')!;
+	assert.equal(vs.costPerTurn, 0.1);
+	assert.equal(vs.costPer1kLines, 10);
+	assert.equal(vs.oneShotRate, 0.75);
+	assert.equal(vs.retriesPerEditTurn, 0.5);
+	assert.equal(vs.costPerOneShotEdit, 10 / 30);
+	assert.equal(vs.toolCallsPerTurn, 3);
+	assert.equal(vs.cacheReadShare, 0.6);
+	assert.equal(vs.freshInputPerTurn, 400);
+});
+
+test('compareHarnesses: an editor that records no lines is "not measured" (null), never 0', () => {
+	const cmp = compareHarnesses(compareDays(), [], { scope: 'editor', window: 'last30' }, NOW);
+	const claude = cmp.rows.find(r => r.id === 'Claude Code')!;
+	assert.equal(claude.linesChanged, null);
+	assert.equal(claude.costPer1kLines, null);
+	assert.deepEqual(claude.linesNotMeasuredBy, ['Claude Code']);
+	assert.equal(claude.costPerTurn, 0.4, 'the other indicators are still computed');
+});
+
+test('compareHarnesses: a lines field stored as null/absent is not measured even next to measuring days', () => {
+	const days = [
+		harnessRow('Cursor', { ...HARNESS_BASE, cost: 5, linesAdded: null as unknown as number, linesRemoved: undefined as unknown as number }),
+	];
+	const row = compareHarnesses(days, [], { scope: 'editor', window: 'last30' }, NOW).rows[0];
+	assert.equal(row.linesChanged, null);
+	assert.equal(row.costPer1kLines, null);
+});
+
+test('compareHarnesses: a kind row divides only the measuring editors\' cost by their lines and names who is left out', () => {
+	const cmp = compareHarnesses(compareDays(), [], { scope: 'kind', window: 'last30' }, NOW);
+	const cli = cmp.rows.find(r => r.id === 'cli')!;
+	assert.deepEqual(cli.editors, ['Claude Code', 'Copilot CLI']);
+	assert.equal(cli.cost, 60, 'turn-based figures cover every editor of the kind');
+	assert.equal(cli.linesChanged, 4000);
+	assert.equal(cli.costPer1kLines, 5, '$20 / 4000 lines: Claude Code\'s $40 is not divided by lines it never recorded');
+	assert.deepEqual(cli.linesMeasuredBy, ['Copilot CLI']);
+	assert.deepEqual(cli.linesNotMeasuredBy, ['Claude Code']);
+	assert.equal(cmp.rows.find(r => r.id === 'ide')!.kind, 'ide');
+});
+
+test('compareHarnesses: ratios are null below their sample floors', () => {
+	const small = { ...HARNESS_BASE, calls: MIN_HARNESS_TURNS - 1, editTurns: 5, oneShotEditTurns: 4, retries: 1, cost: 3 };
+	const row = compareHarnesses([harnessRow('Cursor', small)], [], { scope: 'editor', window: 'last30' }, NOW).rows[0];
+	assert.equal(row.turnSampleSufficient, false);
+	assert.equal(row.costPerTurn, null);
+	assert.equal(row.toolCallsPerTurn, null);
+	assert.equal(row.freshInputPerTurn, null);
+	assert.equal(row.editSampleSufficient, false);
+	assert.equal(row.oneShotRate, null);
+	assert.equal(row.costPerOneShotEdit, null);
+	assert.equal(row.retriesPerEditTurn, null);
+});
+
+test('compareHarnesses: rows without an editor and windows outside the picked one are excluded', () => {
+	const days = [
+		harnessRow(undefined, { ...HARNESS_BASE, cost: 99 }),
+		harnessRow('Cursor', { ...HARNESS_BASE, cost: 7 }, '2025-01-01'),
+		harnessRow('VS Code', { ...HARNESS_BASE, cost: 10 }),
+	];
+	const cmp = compareHarnesses(days, [], { scope: 'editor', window: 'last30' }, NOW);
+	assert.deepEqual(cmp.rows.map(r => r.id), ['VS Code']);
+});
+
+test('compareHarnesses: skills per harness are detection counts with a session floor', () => {
+	const sessions = [
+		...[1, 2, 3, 4, 5].map(i => compareSession('Claude Code', i <= 2 ? { graphify: 3, review: 1 } : undefined)),
+		...[1, 2].map(() => compareSession('VS Code', { graphify: 1 })),
+		...[1, 2, 3, 4, 5].map(() => compareSession('Copilot CLI', undefined)),
+	];
+	const cmp = compareHarnesses(compareDays(), sessions, { scope: 'editor', window: 'last30' }, NOW);
+	const claude = cmp.rows.find(r => r.id === 'Claude Code')!.skills!;
+	assert.equal(claude.sessionsWithSkill, 2);
+	assert.equal(claude.skillSessionShare, 0.4);
+	assert.equal(claude.skillCalls, 8);
+	assert.equal(claude.skillCallsPer100Turns, 8);
+	assert.equal(claude.distinctSkills, 2);
+	assert.equal(claude.detected, true);
+	const vs = cmp.rows.find(r => r.id === 'VS Code')!.skills!;
+	assert.equal(vs.skillSessionShare, null, 'two sessions is below the floor');
+	const copilot = cmp.rows.find(r => r.id === 'Copilot CLI')!.skills!;
+	assert.equal(copilot.detected, false, '0 skill calls is flagged as possibly not detected, not "never used"');
+	assert.equal(copilot.skillSessionShare, 0);
+});
+
+test('compareHarnesses: tool failure rate is keyed by editor and needs recorded verdicts', () => {
+	const sessions = [
+		compareSession('Claude Code', undefined, { toolsWithVerdict: 90, toolFailures: 9 }),
+		compareSession('Claude Code', undefined, { toolsWithVerdict: 10, toolFailures: 1 }),
+		compareSession('VS Code', undefined, { toolsWithVerdict: 5, toolFailures: 5 }),
+		compareSession('Copilot CLI', undefined),
+	];
+	const cmp = compareHarnesses(compareDays(), sessions, { scope: 'editor', window: 'last30' }, NOW);
+	assert.equal(cmp.rows.find(r => r.id === 'Claude Code')!.toolFailureRate, 0.1);
+	assert.equal(cmp.rows.find(r => r.id === 'VS Code')!.toolFailureRate, null, 'five verdicts is below the floor');
+	assert.equal(cmp.rows.find(r => r.id === 'Copilot CLI')!.toolFailureRate, null, 'no verdicts recorded is not a 0% failure rate');
+});
+
+test('compareHarnesses: warns when the task mix differs between harnesses and flags a behaviour gap', () => {
+	const mixed: ModelDailyInput[] = [
+		{ ...harnessRow('VS Code', HARNESS_BASE), taskCategoryUsage: { debugging: { tokens: 900, sessions: 5 }, docs: { tokens: 100, sessions: 5 } } },
+		{ ...harnessRow('Claude Code', HARNESS_BASE), taskCategoryUsage: { debugging: { tokens: 100, sessions: 5 }, docs: { tokens: 900, sessions: 5 } } },
+	];
+	assert.equal(compareHarnesses(mixed, [], { scope: 'editor', window: 'last30' }, NOW).taskMixDiverges, true);
+	const same = mixed.map(d => ({ ...d, taskCategoryUsage: { debugging: { tokens: 500, sessions: 5 }, docs: { tokens: 500, sessions: 5 } } }));
+	assert.equal(compareHarnesses(same, [], { scope: 'editor', window: 'last30' }, NOW).taskMixDiverges, false);
+	assert.equal(compareHarnesses(mixed, [], { scope: 'editor', window: 'last90' }, NOW, 28).behaviorGap, true);
+	assert.equal(compareHarnesses(mixed, [], { scope: 'editor', window: 'last30' }, NOW, 84).behaviorGap, false);
+});
+
+test('getHarnessKind: maps editor names to cli / ide / desktop and falls back to other', () => {
+	assert.equal(getHarnessKind('Claude Code'), 'cli');
+	assert.equal(getHarnessKind('JetBrains'), 'ide');
+	assert.equal(getHarnessKind('Claude Desktop'), 'desktop');
+	assert.equal(getHarnessKind('Brand New Editor'), 'other');
+	assert.equal(getHarnessKind('constructor'), 'other', 'inherited object members are not editors');
 });
 
 // ── Lines changed: "not measured" is null, never 0 (#2768) ────────────────────

@@ -2,7 +2,8 @@
  * Session parent/child hierarchy enrichment for the Sessions list and Log viewer.
  *
  * Three ecosystems record a parent link per session, each in its own store:
- *   - Copilot CLI: `workspace_parent_links` in ~/.copilot/data.db (via CopilotAppDataAccess)
+ *   - Copilot CLI: `workspace_parent_links` in ~/.copilot/data.db (via CopilotAppDataAccess), plus
+ *                  Copilot app Projects: coordinator → child sessions in `persistent_project_assignments`
  *   - pi:          the `parentSession` header field / nested child paths in each session JSONL
  *   - Mistral Vibe: `parent_session_id` / `child_sessions` in each session's meta.json
  *                  (both the legacy session_* layout and the unified store; see mistralvibe.ts)

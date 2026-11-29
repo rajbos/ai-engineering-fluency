@@ -42,7 +42,9 @@ WHAT IT CHECKS:
      creator_session_id, created_at
   3. workspaces has: id, session_id, name, updated_at
   4. sessions has: id, title, created_at, updated_at
-  5. Live JOIN query runs without error and returns sensible results
+  5. persistent_projects / persistent_project_assignments (Copilot app
+     Projects) have the coordinator -> child session columns
+  6. Live JOIN query runs without error and returns sensible results
 
 EXIT CODES:
   0 — PASS (all checks succeeded)
@@ -58,6 +60,8 @@ const REQUIRED = {
   workspace_parent_links: ['child_workspace_id', 'parent_workspace_id', 'creator_session_id', 'created_at'],
   workspaces:             ['id', 'session_id', 'name', 'updated_at'],
   sessions:               ['id', 'title', 'created_at', 'updated_at'],
+  persistent_projects:            ['session_id'],
+  persistent_project_assignments: ['coordinator_session_id', 'child_session_id', 'child_workspace_id'],
 };
 
 // ---------------------------------------------------------------------------

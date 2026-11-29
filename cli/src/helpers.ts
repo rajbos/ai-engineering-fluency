@@ -456,6 +456,14 @@ async function sessionViewAttributes(filePath: string, version: SessionVersion |
 				...(analysis.sessionDuration ? { sessionDuration: analysis.sessionDuration } : {}),
 				...(analysis.applyUsage ? { applyUsage: analysis.applyUsage } : {}),
 				...(analysis.skillCalls ? { skillCalls: analysis.skillCalls } : {}),
+				// Tool outcome counts feed the Compare tab's per-editor failure rate.
+				// Trimmed to the counts the Efficiency view reads, to keep the session cache small.
+				...(analysis.toolCalls ? { toolCalls: {
+					total: analysis.toolCalls.total,
+					byTool: {},
+					...(analysis.toolCalls.completedByTool ? { completedByTool: analysis.toolCalls.completedByTool } : {}),
+					...(analysis.toolCalls.failuresByTool ? { failuresByTool: analysis.toolCalls.failuresByTool } : {}),
+				} } : {}),
 				...(analysis.editScope ? { editScope: analysis.editScope } : {}),
 			},
 		};
