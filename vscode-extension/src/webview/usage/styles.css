@@ -473,14 +473,29 @@ body {
 .efficiency-legend-item {
 	display: inline-flex;
 	align-items: center;
-	gap: 5px;
+	gap: 6px;
+	padding: 2px 8px 2px 3px;
+	color: var(--text-secondary);
+	font: inherit;
+	background: transparent;
+	border: 1px solid var(--border-color);
+	border-radius: 999px;
+	cursor: pointer;
 }
 
-.efficiency-legend-item > span {
-	width: 8px;
-	height: 8px;
-	border-radius: 50%;
-	background: var(--model-color);
+.efficiency-legend-item:hover {
+	color: var(--text-primary);
+	border-color: var(--link-color);
+}
+
+.efficiency-legend-item.is-off {
+	opacity: 0.45;
+	text-decoration: line-through;
+}
+
+.vendor-badge {
+	flex: none;
+	vertical-align: middle;
 }
 
 .model-leaderboard-filter-note {
@@ -500,15 +515,10 @@ body {
 	font-weight: 600;
 }
 
-.model-leaderboard-table td.model-leaderboard-model::before {
-	content: "";
-	display: inline-block;
-	width: 7px;
-	height: 7px;
+.model-leaderboard-table td.model-leaderboard-model .vendor-badge {
 	margin-right: 7px;
-	border-radius: 50%;
-	background: var(--model-color);
 }
+
 
 .model-leaderboard-other {
 	margin-top: 8px;
