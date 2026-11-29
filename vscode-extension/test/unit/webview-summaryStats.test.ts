@@ -7,6 +7,7 @@ import {
 	aggregateTokenStats,
 	buildSummaryStats,
 	getEffortDisplayName,
+	getModeTextColor,
 	getTopEntries,
 	type SummaryStatsSource,
 	type SummaryStatsTurn,
@@ -227,5 +228,19 @@ describe('buildSummaryStats', () => {
 		assert.deepEqual(stats.modeEntries, []);
 		assert.equal(stats.primaryModeLabel, '—');
 		assert.equal(stats.sessionEffort, undefined);
+	});
+});
+
+describe('getModeTextColor', () => {
+	test('uses dark text on the light cli, edit and plan badges', () => {
+		for (const mode of ['cli', 'edit', 'plan']) {
+			assert.equal(getModeTextColor(mode), '#0b1220');
+		}
+	});
+
+	test('uses white text on the darker badges and unknown modes', () => {
+		for (const mode of ['ask', 'agent', 'customAgent', 'unknown']) {
+			assert.equal(getModeTextColor(mode), '#ffffff');
+		}
 	});
 });

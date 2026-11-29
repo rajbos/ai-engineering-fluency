@@ -110,6 +110,13 @@ default: return '❓';
 }
 }
 
+/** Text colour with enough contrast on the badge background used for the mode (light cyan/green/amber need dark text). */
+export function getModeTextColor(mode: string): string {
+	switch (mode) {
+		case 'edit': case 'plan': case 'cli': return '#0b1220';
+		default: return '#ffffff';
+	}
+}
 
 export type TokenStats = {
 	totalTokens: number;

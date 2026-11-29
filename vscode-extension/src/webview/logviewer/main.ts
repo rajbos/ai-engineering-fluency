@@ -4,7 +4,7 @@ import { setHtml } from '../shared/domUtils';
 import { escapeHtml, formatCompact, formatCost, formatFileSize, setCompactNumbers, getEditorIcon } from '../shared/formatUtils';
 import { getModelDisplayName } from '../../../../src/webview/shared/modelUtils';
 import type { McpToolUsage, ModeUsage, ToolCallUsage } from '../shared/types';
-import { aggregateTokenStats, aggregateActualUsageStats, aggregateModeStats, buildSummaryStats, getEffortDisplayName, getModeIcon, MODE_LABELS, type ActualUsageStats, type BreakdownEntry, type SummaryStats, type ThinkingEffortUsage } from './summaryStats';
+import { aggregateTokenStats, aggregateActualUsageStats, aggregateModeStats, buildSummaryStats, getEffortDisplayName, getModeIcon, getModeTextColor, MODE_LABELS, type ActualUsageStats, type BreakdownEntry, type SummaryStats, type ThinkingEffortUsage } from './summaryStats';
 import { buildTurnOverviewRows, hashModelToHue, type TurnOverviewRow } from './turnsOverview';
 import { renderHydraFusionSection, renderLegsTable, formatFusionCost } from './hydraFusionSection';
 import { buildMcpAndContextRefsCard, formatTopListWithOther, sumSessionCost } from './summaryCards';
@@ -238,14 +238,6 @@ function renderContextReferencesDetailed(refs: ContextReferenceUsage, turnNumber
 		rows,
 		columns,
 	});
-}
-
-/** Text colour with enough contrast on the badge background from getModeColor (light cyan/green/amber need dark text). */
-function getModeTextColor(mode: string): string {
-switch (mode) {
-case 'edit': case 'plan': case 'cli': return '#0b1220';
-default: return '#ffffff';
-}
 }
 
 function getModeColor(mode: string): string {
@@ -873,7 +865,7 @@ function renderEditorInfoPanel(data: SessionLogData): string {
 function renderSummaryCards(data: SessionLogData, stats: SummaryStats): string {
 	const { usageToolTotal, usageTopTools } = stats;
 	return `
-<div class="summary-cards summary-cards--group" aria-label="Session">
+<div class="summary-cards summary-cards--group">
 ${buildEditorIdentityCard(data, stats)}
 ${buildTimelineCard(data)}
 ${buildHierarchyCard(data)}
@@ -883,7 +875,7 @@ ${buildHierarchyCard(data)}
 <div class="summary-sub">Total size on disk</div>
 </div>
 </div>
-<div class="summary-cards summary-cards--group" aria-label="Tokens and cost">
+<div class="summary-cards summary-cards--group">
 ${buildEstimatedTokensCard(data, stats)}
 ${buildActualTokensCard(data, stats)}
 ${buildCachedTokensCard(data)}
@@ -893,7 +885,7 @@ ${buildDebugTokenCards(data)}
 ${buildThinkingTokensCard(data, stats)}
 ${buildEffortCard(stats)}
 </div>
-<div class="summary-cards summary-cards--group" aria-label="Activity">
+<div class="summary-cards summary-cards--group">
 <div class="summary-card">
 <div class="summary-label">🔧 ${localize('logviewer.summary.toolCalls')}</div>
 <div class="summary-value">${usageToolTotal}</div>
