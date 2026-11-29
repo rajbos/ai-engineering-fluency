@@ -2772,6 +2772,8 @@ test('l10n: efficiency Compare tab strings resolve in English and zh-cn, with pl
 	assert.equal(t('efficiency.tab.compare'), '⚖️ Compare');
 	assert.equal(t('efficiency.compare.notMeasured'), 'Not measured');
 	assert.equal(t('efficiency.compare.kind.desktop'), 'Desktop app');
+	assert.equal(t('efficiency.compare.noLinesChanged'), 'No lines changed');
+	assert.notEqual(t('efficiency.compare.noLinesChanged'), t('efficiency.compare.notMeasured'));
 	assert.equal(
 		t('efficiency.compare.linesScope', 'Copilot CLI', 'Claude Desktop'),
 		'Cost per 1K lines covers only the editors that record lines changed: Copilot CLI. Not measured, and left out of it: Claude Desktop.',
@@ -2780,6 +2782,7 @@ test('l10n: efficiency Compare tab strings resolve in English and zh-cn, with pl
 	try {
 		assert.equal(t('efficiency.tab.compare'), '⚖️ 对比');
 		assert.equal(t('efficiency.compare.notMeasured'), '未测量');
+		assert.equal(t('efficiency.compare.noLinesChanged'), '无变更行');
 		assert.match(t('efficiency.compare.linesScope', 'Copilot CLI', 'Claude Desktop'), /Copilot CLI.*Claude Desktop/);
 		assert.equal(t('efficiency.compare.kind.cli'), '命令行');
 	} finally {

@@ -30,7 +30,7 @@ function oneOf<T extends string>(allowed: readonly T[], name: string): (value: s
 	};
 }
 
-/** A null figure is a gap, never a zero; lines the harness does not record read "not measured". */
+/** A null figure is a gap, never a zero; lines the harness does not record read "not measured", a measured 0 "no lines changed". */
 function cell(value: number | null, format: (v: number) => string): string {
 	return value === null ? '—' : format(value);
 }
@@ -46,7 +46,9 @@ function tableRow(row: HarnessRow): Record<string, string | number> {
 		Turns: row.turns,
 		Cost: usd(row.cost),
 		'$/turn': cell(row.costPerTurn, usd),
-		'$/1K lines': row.linesChanged === null ? 'Not measured' : cell(row.costPer1kLines, usd),
+		Lines: row.linesChanged === null ? 'Not measured' : row.linesChanged,
+		'$/1K lines': row.costPer1kLinesGap === 'not-measured' ? 'Not measured'
+			: row.costPer1kLinesGap === 'no-lines' ? 'No lines changed' : cell(row.costPer1kLines, usd),
 		'$/one-shot edit': cell(row.costPerOneShotEdit, usd),
 		'One-shot': cell(row.oneShotRate, pct),
 		'Retries/edit turn': cell(row.retriesPerEditTurn, v => v.toFixed(2)),

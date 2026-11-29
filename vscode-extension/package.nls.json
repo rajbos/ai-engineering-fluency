@@ -1475,6 +1475,8 @@
   "efficiency.compare.col.toolFailureRate": "Tool failure rate",
   "efficiency.compare.notMeasured": "Not measured",
   "efficiency.compare.notMeasuredTitle": "This harness does not record lines changed, so a cost per line cannot be computed. It is not zero.",
+  "efficiency.compare.noLinesChanged": "No lines changed",
+  "efficiency.compare.noLinesChangedTitle": "Lines were measured, but none changed in this window (0 lines), so there is no cost per line.",
   "efficiency.compare.notDetected": "0 detected",
   "efficiency.compare.toolVerdicts": "Based on {0} tool calls the log marked as success or failure.",
   "efficiency.compare.linesScope": "Cost per 1K lines covers only the editors that record lines changed: {0}. Not measured, and left out of it: {1}.",

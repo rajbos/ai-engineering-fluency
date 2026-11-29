@@ -2014,8 +2014,10 @@ export interface HarnessRow {
 	costPerTurn: number | null;
 	/** Lines changed over the editors that measure them; null when none does ("Not measured", never 0). */
 	linesChanged: number | null;
-	/** Cost per 1,000 changed lines, over the measuring editors only; null when no editor measures lines. */
+	/** Cost per 1,000 changed lines: the measuring sessions' cost over their lines; null when nothing measured or no lines changed. */
 	costPer1kLines: number | null;
+	/** Why `costPer1kLines` is null: no editor measured lines (`not-measured`) or they measured 0 lines (`no-lines`). */
+	costPer1kLinesGap: 'not-measured' | 'no-lines' | null;
 	/** Editors whose lines (and cost) feed `costPer1kLines`. */
 	linesMeasuredBy: string[];
 	/** Editors of this row that record no lines and are therefore left out of `costPer1kLines`. */
@@ -2058,7 +2060,6 @@ interface HarnessEditorTotals {
 	editor: string;
 	entry: DailyModelEfficiencyEntry;
 	taskTokens: Map<string, number>;
-	linesSeen: boolean;
 }
 
 function harnessEditorTotals(days: ModelDailyInput[]): HarnessEditorTotals[] {
@@ -2067,12 +2068,10 @@ function harnessEditorTotals(days: ModelDailyInput[]): HarnessEditorTotals[] {
 		if (!day.editor || !day.modelEfficiency) { continue; }
 		let totals = byEditor.get(day.editor);
 		if (!totals) {
-			totals = { editor: day.editor, entry: createEmptyDailyModelEfficiencyEntry(), taskTokens: new Map(), linesSeen: false };
+			totals = { editor: day.editor, entry: createEmptyDailyModelEfficiencyEntry(), taskTokens: new Map() };
 			byEditor.set(day.editor, totals);
 		}
 		for (const [model, e] of Object.entries(day.modelEfficiency)) {
-			// A lines field that is absent (or null) was not measured; it is never coerced to 0 here.
-			if (typeof e.linesAdded === 'number' || typeof e.linesRemoved === 'number') { totals.linesSeen = true; }
 			mergeDailyModelEfficiency({ [model]: totals.entry }, { [model]: e });
 		}
 		for (const [category, usage] of Object.entries(day.taskCategoryUsage ?? {})) {
@@ -2082,9 +2081,13 @@ function harnessEditorTotals(days: ModelDailyInput[]): HarnessEditorTotals[] {
 	return [...byEditor.values()].filter(t => t.entry.inputTokens + t.entry.outputTokens > 0);
 }
 
-/** An editor measures lines only when it recorded some in the window: a window of zeros reads as not measured. */
+/**
+ * An editor measures lines when at least one of its sessions in the window did, the rule the
+ * Models tab uses. A measured 0 is a measurement; entries without `locSessionShare` (not measured,
+ * or cached before lines became nullable) are not.
+ */
 function editorMeasuresLines(t: HarnessEditorTotals): boolean {
-	return t.linesSeen && t.entry.linesAdded + t.entry.linesRemoved > 0;
+	return (t.entry.locSessionShare ?? 0) > 0;
 }
 
 function harnessSkillStats(sessions: EfficiencySessionInput[]): HarnessSkillStats | null {
@@ -2130,16 +2133,19 @@ function harnessTaskMixDiverges(rows: HarnessRow[]): boolean {
 	return false;
 }
 
-type HarnessLines = Pick<HarnessRow, 'linesChanged' | 'costPer1kLines' | 'linesMeasuredBy' | 'linesNotMeasuredBy'>;
+type HarnessLines = Pick<HarnessRow, 'linesChanged' | 'costPer1kLines' | 'costPer1kLinesGap' | 'linesMeasuredBy' | 'linesNotMeasuredBy'>;
 
-/** Lines and cost per line over the editors that measure lines; null (not measured) when none does. */
+/** Lines and cost per line over the sessions that measured lines; null (not measured) when none did. */
 function harnessLines(members: HarnessEditorTotals[]): HarnessLines {
 	const measuring = members.filter(editorMeasuresLines);
 	const linesChanged = measuring.reduce((s, m) => s + m.entry.linesAdded + m.entry.linesRemoved, 0);
-	const measuredCost = measuring.reduce((s, m) => s + m.entry.cost, 0);
+	// Only the cost of sessions that measured lines: unmeasured sessions' spend has no lines to divide by.
+	const measuredCost = measuring.reduce((s, m) => s + (m.entry.locCost ?? 0), 0);
+	const gap = measuring.length === 0 ? 'not-measured' : linesChanged === 0 ? 'no-lines' : null;
 	return {
 		linesChanged: measuring.length > 0 ? linesChanged : null,
 		costPer1kLines: linesChanged > 0 && measuredCost > 0 ? (measuredCost / linesChanged) * 1000 : null,
+		costPer1kLinesGap: gap,
 		linesMeasuredBy: measuring.map(m => m.editor).sort(),
 		linesNotMeasuredBy: members.filter(m => !editorMeasuresLines(m)).map(m => m.editor).sort(),
 	};
