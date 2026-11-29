@@ -81,6 +81,11 @@
         "category": "AI Engineering Fluency"
       },
       {
+        "command": "aiEngineeringFluency.showWorkItems",
+        "title": "%command.showWorkItems.title%",
+        "category": "AI Engineering Fluency"
+      },
+      {
         "command": "aiEngineeringFluency.showDashboard",
         "title": "%command.showDashboard.title%",
         "category": "AI Engineering Fluency"

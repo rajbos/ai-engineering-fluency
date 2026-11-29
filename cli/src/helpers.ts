@@ -16,7 +16,7 @@ import { toLocalDayKey } from '../../src/utils/dayKeys';
 import type { AgenticTrendPoint, CustomizationFileEntry, DailyRollupEntry, DailyTokenStats, DetailedStats, ScheduledTaskDefinition, SessionFileCache, SessionUsageAnalysis, UsageAnalysisStats, WorkspaceCustomizationMatrix, TodaySessionSummary } from '../../src/types';
 import { analyzeSessionUsage, mergeUsageAnalysis } from '../../src/usageAnalysis';
 import { activeSessionDays, addSessionToDailyStats, scaleModelUsage, sortedDailyStats, sessionLocFromUsageAnalysis } from '../../src/statsHelpers';
-import { resolveSessionTaskAttribution } from '../../src/taskClassification';
+import { resolveSessionTaskAttribution, countSessionSubAgentCalls } from '../../src/taskClassification';
 import { createSessionAttributesCache, resolveSessionAttributes, type SessionAttributesCache } from '../../src/sessionRepository';
 import { addSessionEfficiencyToDailyStats } from '../../src/modelEfficiency';
 import { EFFICIENCY_BEHAVIOR_WEEKS, toEfficiencySessionInput } from '../../src/efficiencyViewBuilder';
@@ -431,7 +431,7 @@ function analyzeSessionUsageShared(
  * Likewise a repository that could not be resolved (unreadable file) is a failure, while a
  * session that names no repository resolves to `''` and is recorded as "Unknown".
  */
-async function sessionViewAttributes(filePath: string, version: SessionVersion | undefined, walkCache?: SessionAttributesCache): Promise<Pick<SessionData, 'repository' | 'taskCategory' | 'taskCategoryShares' | 'linesAdded' | 'linesRemoved' | 'languageUsage' | 'usageAnalysis'> | null> {
+async function sessionViewAttributes(filePath: string, version: SessionVersion | undefined, walkCache?: SessionAttributesCache): Promise<Pick<SessionData, 'repository' | 'taskCategory' | 'taskCategoryShares' | 'linesAdded' | 'linesRemoved' | 'languageUsage' | 'usageAnalysis' | 'subAgentCalls'> | null> {
 	try {
 		// Read a file-based session once and hand the content to both passes; ecosystem
 		// (DB-backed) sessions are read through their adapter instead. A failed read throws
@@ -450,6 +450,7 @@ async function sessionViewAttributes(filePath: string, version: SessionVersion |
 			// fallback (sessions whose analysis classified no turns) agrees across hosts.
 			...resolveSessionTaskAttribution(analysis, title),
 			...sessionLocFromUsageAnalysis(analysis),
+			...(countSessionSubAgentCalls(analysis) > 0 ? { subAgentCalls: countSessionSubAgentCalls(analysis) } : {}),
 			usageAnalysis: {
 				...(analysis.modelEfficiency ? { modelEfficiency: analysis.modelEfficiency } : {}),
 				...(analysis.sessionDuration ? { sessionDuration: analysis.sessionDuration } : {}),
@@ -468,7 +469,7 @@ function withoutViewAttributes(data: SessionData): SessionData {
 	const {
 		repository: _repository, taskCategory: _taskCategory, taskCategoryShares: _taskCategoryShares,
 		linesAdded: _linesAdded, linesRemoved: _linesRemoved, languageUsage: _languageUsage,
-		usageAnalysis: _usageAnalysis, viewAttributesResolved: _resolved, viewActivityMs: _activity,
+		usageAnalysis: _usageAnalysis, subAgentCalls: _subAgentCalls, viewAttributesResolved: _resolved, viewActivityMs: _activity,
 		...base
 	} = data;
 	return base;
@@ -627,7 +628,7 @@ export async function calculateDetailedStats(
 	const parseCutoff = recentAnalysisCutoff(now);
 	let processed = 0;
 	const sessionResults = await runWithConcurrency(sessionFiles, async (file) => {
-		const data = await mayHaveActivitySince(file, parseCutoff) ? await processSessionFile(file) : null;
+		const data = await mayHaveActivitySince(file, parseCutoff) ? await processSessionFileForViews(file) : null; // views parse: also yields subAgentCalls
 		if (progressCallback) { progressCallback(++processed, sessionFiles.length); }
 		return data;
 	});

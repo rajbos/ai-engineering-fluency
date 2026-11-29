@@ -204,6 +204,14 @@ export function countDelegationToolCalls(byTool: Record<string, number>): number
 	}
 	return total;
 }
+/**
+ * Sub-agent/delegation tool calls in one session's usage analysis, built-in and MCP tools alike
+ * (some ecosystems spawn sub-agents via MCP, e.g. Claude Desktop's mcp__ccd_session__spawn_task).
+ * The single definition behind `SessionFileCache.subAgentCalls` for every host.
+ */
+export function countSessionSubAgentCalls(analysis: { toolCalls?: { byTool?: Record<string, number> }; mcpTools?: { byTool?: Record<string, number> } } | undefined): number {
+	return countDelegationToolCalls(analysis?.toolCalls?.byTool ?? {}) + countDelegationToolCalls(analysis?.mcpTools?.byTool ?? {});
+}
 const TEST_TOOL_PATTERN = /run_?tests?|pytest|vitest|jest/i;
 const GIT_KEYWORD_PATTERN = /\bgit\s+(push|commit|merge|pull|rebase|checkout|clone)\b/i;
 const BUILD_KEYWORD_PATTERN = /\b(npm\s+run\s+build|docker\s+(build|run|compose)|pm2|webpack|esbuild|make\s+build|deploy(ment)?)\b/i;
@@ -323,6 +331,7 @@ export default {
 	buildClassificationInputFromUsageAnalysis,
 	buildClassificationInputFromChatTurns,
 	countDelegationToolCalls,
+	countSessionSubAgentCalls,
 	classifySessionTurns,
 	classifyTurn,
 	createEmptyTaskClassificationResult,
