@@ -275,6 +275,7 @@ test('deriveModelEfficiencyRates: computes all rates from counters', () => {
     });
     assert.equal(rates.oneShotRate, 0.75);
     assert.equal(rates.retryRate, 0.5);
+    assert.equal(rates.retryShare, null); // no retry-share counter: a gap, not 0
     assert.equal(rates.selfCorrectionRate, 0.25);
     assert.equal(rates.costPerCall, 0.2);
     assert.equal(rates.costPerEdit, 0.5);

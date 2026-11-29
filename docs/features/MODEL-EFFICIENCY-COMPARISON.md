@@ -102,7 +102,8 @@ question from "how far back does the drift chart go".
 | Dollars per million tokens | lower is better | Raw rate, mix-adjusted |
 | Tokens per edit turn / per session | lower is better | Verbosity and context overhead |
 | One-shot edit rate | higher is better | Share of edits that landed without a retry |
-| Edit retry rate | lower is better | Retries per edit turn |
+| Edit retry share | lower is better | Share of edit turns that needed at least one retry (a percentage) |
+| Retries per edit turn | lower is better | Retries per edit turn, a plain number that can exceed 1 (one turn can hold several retries) |
 | Self-correction rate | lower is better | How often the model fixed its own output |
 | Cache read share | higher is better | Prompt reuse, which lowers cost |
 | Fresh input tokens per turn | lower is better | Input not served from the prompt cache: the "token hunger" number |
