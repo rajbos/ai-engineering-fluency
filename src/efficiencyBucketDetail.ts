@@ -46,7 +46,7 @@ export interface BucketDetail {
 	resolution: EfficiencyBucketPoint['resolution'];
 	/** True while the bucket is still filling: it reaches today but its natural span does not end today. */
 	partial: boolean;
-	raw: { sessions: number; tokens: number; turns: number; loc: number; cost: number };
+	raw: { sessions: number; tokens: number; turns: number; /** null = lines not measured (never 0). */ loc: number | null; cost: number };
 	metrics: BucketDetailMetric[];
 	notes: BucketNote[];
 }
@@ -171,7 +171,8 @@ export interface ModelBucketDetail {
 	editTurns: number;
 	tokens: number;
 	cost: number;
-	loc: number;
+	/** Lines changed over this model's measured sessions; null = not measured (never 0). */
+	loc: number | null;
 	/** The charted metric's value in this bucket and the preceding one. */
 	value: number | null;
 	prior: number | null;

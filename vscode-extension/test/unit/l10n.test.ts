@@ -1980,6 +1980,16 @@ test('l10n: efficiency scope toolbar labels resolve in English', () => {
 		'efficiency.trends.partialDaily': 'The current day is partial.',
 		'efficiency.trends.partialWeekly': 'The current week is partial.',
 		'efficiency.trends.partialMonthly': 'The current month is partial.',
+		'efficiency.loc.and': 'and',
+		'efficiency.loc.notMeasured': 'Not measured.',
+		'efficiency.loc.notMeasuredShort': 'Not measured',
+		'efficiency.loc.noneMeasured': 'Lines changed are not recorded for {0}, so this cannot be computed.',
+		'efficiency.loc.noneMeasuredGeneric': 'None of your editors record lines changed, so this cannot be computed.',
+		'efficiency.loc.partial': 'Based on {0} only; lines changed are not measured for {1}.',
+		'efficiency.loc.measuredNoChanges': 'No lines changed in the measured sessions for this period.',
+		'efficiency.loc.valueBasis': '{0} lines over ~{1} of spend in the last 30 days.',
+		'efficiency.loc.valueNeedsCost': 'Needs a non-zero estimated cost from editors that measure lines.',
+		'efficiency.loc.combinedPrefix': 'Lines changed:',
 	};
 	for (const [key, english] of Object.entries(expected)) {
 		assert.equal(t(key), english, `English value for ${key}`);
@@ -2020,6 +2030,16 @@ test('l10n: efficiency scope toolbar labels resolve in zh-cn', () => {
 			'efficiency.trends.partialDaily': '当前这一天尚未结束。',
 			'efficiency.trends.partialWeekly': '当前这一周尚未结束。',
 			'efficiency.trends.partialMonthly': '当前这一月尚未结束。',
+			'efficiency.loc.and': '和',
+			'efficiency.loc.notMeasured': '未测量。',
+			'efficiency.loc.notMeasuredShort': '未测量',
+			'efficiency.loc.noneMeasured': '{0} 不记录更改行数，因此无法计算。',
+			'efficiency.loc.noneMeasuredGeneric': '您使用的编辑器均不记录更改行数，因此无法计算。',
+			'efficiency.loc.partial': '仅基于 {0}；{1} 不测量更改行数。',
+			'efficiency.loc.measuredNoChanges': '此期间已测量的会话中没有更改行数。',
+			'efficiency.loc.valueBasis': '最近 30 天内，约 {1} 的花费对应 {0} 行。',
+			'efficiency.loc.valueNeedsCost': '需要来自测量行数的编辑器的非零估算成本。',
+			'efficiency.loc.combinedPrefix': '更改行数：',
 		};
 		for (const [key, chinese] of Object.entries(expected)) {
 			assert.equal(t(key), chinese, `zh-cn value for ${key}`);

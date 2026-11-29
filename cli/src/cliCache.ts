@@ -19,7 +19,8 @@ import { CliCachePolicy } from '../../src/cachePolicy';
 // 14 (#2483): Mistral Vibe sessions gain vendorStats and a wall-clock sessionDuration in their usage analysis.
 // 15: Copilot app sessions that selected `auto` and were routed by Copilot Fusion count as `hydrafusion`.
 // 16 (#2774, #2775): OpenCode/Kilo per-call token totals with cache inside input; Claude mode counts are human turns only.
-const CACHE_VERSION = 16;
+// 17: lines changed distinguishes not measured (absent) from measured zero; Claude/Mistral/OpenCode/Kilo adapters now measure it.
+const CACHE_VERSION = 17;
 
 /**
  * Maximum number of entries to keep in the cache file. Real histories reach several thousand

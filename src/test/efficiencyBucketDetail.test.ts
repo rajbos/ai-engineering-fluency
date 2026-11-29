@@ -23,7 +23,7 @@ const NOW = new Date(2026, 6, 15, 12);
 const RANGE: EfficiencyRange = { id: 'custom', label: 'test', startKey: '2026-06-29', endKey: '2026-07-15' };
 
 function vol(date: string, sessions: number, tokens: number, loc: number, cost: number): EfficiencyDailyVolume {
-	return { date, sessions, tokens, interactions: sessions * 4, loc, cost };
+	return { date, sessions, tokens, interactions: sessions * 4, loc, locCost: loc > 0 ? cost : 0, cost };
 }
 
 function series(volume: EfficiencyDailyVolume[], sessions: EfficiencySessionInput[] = []) {

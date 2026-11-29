@@ -114,6 +114,17 @@
 	margin: 0 0 8px 0;
 }
 .trend-card .chart-wrap { position: relative; height: 170px; }
+.trend-card .trend-scope-note {
+	color: var(--vscode-descriptionForeground);
+	font-size: 0.78em;
+	margin: 0 0 6px 0;
+	padding: 2px 6px;
+	border-left: 2px solid var(--vscode-charts-yellow, #fbbf24);
+}
+.trend-scope-note.eff-section-note {
+	border-left: 2px solid var(--vscode-charts-yellow, #fbbf24);
+	padding-left: 8px;
+}
 .trend-empty {
 	color: var(--vscode-descriptionForeground);
 	font-size: 0.85em;

@@ -240,9 +240,9 @@ function getSummaryValues(periodData: ChartPeriodData, periodMeta: typeof PERIOD
 	if (currentMetric === 'output') {
 		return {
 			totalLabel: 'Total Lines (AI)',
-			totalValue: ((periodData.totalLinesAdded ?? 0) + (periodData.totalLinesRemoved ?? 0)).toLocaleString(),
+			totalValue: locNotMeasuredInPeriod(periodData) ? NOT_MEASURED : ((periodData.totalLinesAdded ?? 0) + (periodData.totalLinesRemoved ?? 0)).toLocaleString(),
 			avgLabel: periodMeta.avgLocLabel,
-			avgValue: Math.round(periodData.avgLocPerPeriod ?? 0).toLocaleString()
+			avgValue: locNotMeasuredInPeriod(periodData) ? NOT_MEASURED : Math.round(periodData.avgLocPerPeriod ?? 0).toLocaleString()
 		};
 	}
 	if (currentMetric === 'sessions') {
@@ -317,7 +317,7 @@ function buildMetricControl(data: InitialChartData): HTMLElement {
 	tokensBtn.id = 'metric-tokens';
 	const outputBtn = el('button', `toggle${currentMetric === 'output' ? ' active' : ''}${!data.hasLocData ? ' dim' : ''}`, '✏️ Output');
 	outputBtn.id = 'metric-output';
-	if (!data.hasLocData) { outputBtn.title = 'No edit data available yet (VS Code edit/agent sessions only)'; }
+	if (!data.hasLocData) { outputBtn.title = locNotMeasuredText(data) ?? 'Not measured: no editor records lines changed yet'; }
 	const costBtn = el('button', `toggle${currentMetric === 'cost' ? ' active' : ''}`, '💰 Cost');
 	costBtn.id = 'metric-cost';
 	const sessionsBtn = el('button', `toggle${currentMetric === 'sessions' ? ' active' : ''}`, '📊 Sessions');
@@ -378,6 +378,22 @@ function buildChartControls(data: InitialChartData): HTMLElement {
 	return controls;
 }
 
+const NOT_MEASURED = 'Not measured';
+
+/** True when no bar in the period measured lines at all (every entry null), so totals must not read as 0. */
+function locNotMeasuredInPeriod(periodData: ChartPeriodData): boolean {
+	return !!periodData.locData && periodData.locData.every(v => v === null);
+}
+
+/** Says which editors record lines changed, so Output numbers are never read as covering every editor. */
+function locNotMeasuredText(data: InitialChartData): string | null {
+	const cov = data.locCoverage;
+	if (!cov || cov.unmeasured.length === 0) { return null; }
+	return cov.measured.length > 0
+		? `Lines changed (Output) are recorded for ${cov.measured.join(', ')} only; not measured for ${cov.unmeasured.join(', ')}.`
+		: `Lines changed are not measured for ${cov.unmeasured.join(', ')}.`;
+}
+
 function renderLayout(data: InitialChartData): void {
 	setCompactNumbers(data.compactNumbers !== false);
 	currentEditorFilter = resolveEditorFilter(currentEditorFilter, data.editorTotalsMap);
@@ -404,7 +420,7 @@ function renderLayout(data: InitialChartData): void {
 	const chartSection = el('div', 'section');
 	chartSection.append(chartSectionHeader, chartShell);
 	const footer = el('div', 'footer',
-		`${periodMeta.footer} (${periodMeta.aggregationLabel})\nLast updated: ${new Date(data.lastUpdated).toLocaleString()}\nUpdates automatically every 5 minutes.`);
+		`${periodMeta.footer} (${periodMeta.aggregationLabel})\nLast updated: ${new Date(data.lastUpdated).toLocaleString()}\nUpdates automatically every 5 minutes.${locNotMeasuredText(data) ? `\n${locNotMeasuredText(data)}` : ''}`);
 	footer.id = 'chart-footer';
 	const container = el('div', 'container');
 	container.append(buildChartHeader(data), summarySection, chartSection, footer);
@@ -498,8 +514,9 @@ if (currentMetric === 'cost') {
 	updateCard('card-avg-tokens', periodMeta.avgCostLabel, `$${periodData.avgCostPerPeriod.toFixed(2)}`);
 } else if (currentMetric === 'output') {
 	const totalLines = (periodData.totalLinesAdded ?? 0) + (periodData.totalLinesRemoved ?? 0);
-	updateCard('card-total-tokens', 'Total Lines (AI)', totalLines.toLocaleString());
-	updateCard('card-avg-tokens', periodMeta.avgLocLabel, Math.round(periodData.avgLocPerPeriod ?? 0).toLocaleString());
+	const notMeasured = locNotMeasuredInPeriod(periodData);
+	updateCard('card-total-tokens', 'Total Lines (AI)', notMeasured ? NOT_MEASURED : totalLines.toLocaleString());
+	updateCard('card-avg-tokens', periodMeta.avgLocLabel, notMeasured ? NOT_MEASURED : Math.round(periodData.avgLocPerPeriod ?? 0).toLocaleString());
 } else if (currentMetric === 'sessions') {
 	updateCard('card-total-tokens', 'Total Sessions', periodData.totalSessions.toLocaleString());
 	updateCard('card-avg-tokens', periodMeta.avgSessionsLabel, Math.round(periodData.totalSessions / Math.max(1, periodData.periodCount)).toLocaleString());
@@ -1054,7 +1071,7 @@ function buildCostViewConfig(period: ChartPeriodData, baseOptions: ReturnType<ty
 function buildOutputViewConfig(view: string, period: ChartPeriodData, baseOptions: ReturnType<typeof buildBaseOptions>, c: ChartColors): ChartConfig {
 	const locDatasets = view === 'output-language' ? (period.languageDatasets ?? []) : view === 'output-editor' ? (period.locEditorDatasets ?? []) : view === 'output-repository' ? (period.locRepositoryDatasets ?? []) :
 		[{ label: 'Lines Added', data: period.linesAddedData ?? [], backgroundColor: 'rgba(75, 192, 192, 0.6)', borderColor: 'rgba(75, 192, 192, 1)', borderWidth: 1 },
-		 { label: 'Lines Removed', data: (period.linesRemovedData ?? []).map((v: number) => -v), backgroundColor: 'rgba(255, 99, 132, 0.6)', borderColor: 'rgba(255, 99, 132, 1)', borderWidth: 1 }];
+		 { label: 'Lines Removed', data: (period.linesRemovedData ?? []).map((v: number | null) => v === null ? null : -v), backgroundColor: 'rgba(255, 99, 132, 0.6)', borderColor: 'rgba(255, 99, 132, 1)', borderWidth: 1 }];
 	const stacked = view === 'output-total';
 	return {
 		type: 'bar' as const, data: { labels: period.labels, datasets: locDatasets as any },

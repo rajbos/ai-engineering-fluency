@@ -2,6 +2,7 @@ import test from 'node:test';
 import * as assert from 'node:assert/strict';
 
 import {
+	summarizeLocScope,
 	buildEfficiencyTrends,
 	buildSkillUsageRows,
 	buildSkillUsageTrends,
@@ -1077,7 +1078,7 @@ test('toEfficiencyDailyVolume: per-editor slices sum back to the day totals', ()
 	], flatDeps);
 	const total = volume[0];
 	const summed = Object.values(total.byEditor!).reduce(
-		(acc, s) => ({ tokens: acc.tokens + s.tokens, sessions: acc.sessions + s.sessions, interactions: acc.interactions + s.interactions, loc: acc.loc + s.loc, cost: acc.cost + s.cost }),
+		(acc, s) => ({ tokens: acc.tokens + s.tokens, sessions: acc.sessions + s.sessions, interactions: acc.interactions + s.interactions, loc: acc.loc + (s.loc ?? 0), cost: acc.cost + s.cost }),
 		{ tokens: 0, sessions: 0, interactions: 0, loc: 0, cost: 0 },
 	);
 	assert.equal(summed.tokens, total.tokens);
@@ -1765,4 +1766,90 @@ test('buildSkillUsageRows totals each skill across buckets and adds known descri
 		{ name: 'b', count: 2, description: '' },
 	]);
 	assert.deepEqual(buildSkillUsageRows({ weeks: [] }, undefined), []);
+});
+
+// ── Lines changed: "not measured" is null, never 0 (#2768) ────────────────────
+
+const ONE_DAY = { id: 'custom', label: 't', startKey: '2026-07-13', endKey: '2026-07-13' } as const;
+
+/** A day whose editors differ in whether they measure lines: `loc: undefined` = the editor cannot detect edits. */
+function mixedDay(date: string, editors: { [editor: string]: { tokens: number; loc?: number } }): DailyTokenStats {
+	const editorUsage: DailyTokenStats['editorUsage'] = {};
+	const editorModelUsage: { [editor: string]: ModelUsage } = {};
+	let tokens = 0, linesAdded: number | undefined;
+	for (const [editor, v] of Object.entries(editors)) {
+		editorUsage[editor] = { tokens: v.tokens, sessions: 1, interactions: 1, ...(v.loc !== undefined ? { linesAdded: v.loc, linesRemoved: 0 } : {}) };
+		editorModelUsage[editor] = usage('gpt-5', v.tokens, 0, 1);
+		tokens += v.tokens;
+		if (v.loc !== undefined) { linesAdded = (linesAdded ?? 0) + v.loc; }
+	}
+	return day(date, {
+		tokens, sessions: Object.keys(editors).length, interactions: Object.keys(editors).length,
+		modelUsage: usage('gpt-5', tokens, 0, 1), editorUsage, editorModelUsage,
+		...(linesAdded !== undefined ? { linesAdded, linesRemoved: 0 } : {}),
+	});
+}
+
+test('toEfficiencyDailyVolume: spend in a non-measuring editor is excluded from the lines ratios', () => {
+	// Copilot CLI measured 1000 lines on 1M tokens ($10); Claude Code spent 9M tokens ($90) and cannot detect edits.
+	const volume = toEfficiencyDailyVolume([mixedDay('2026-07-13', { 'Copilot CLI': { tokens: 1_000_000, loc: 1000 }, 'Claude Code': { tokens: 9_000_000 } })], flatDeps);
+	assert.equal(volume[0].loc, 1000);
+	assert.equal(volume[0].byEditor!['Claude Code'].loc, null, 'unmeasured editor is null, not 0');
+	assert.ok(Math.abs(volume[0].locCost - 10) < 1e-9, 'only the measuring editor cost feeds the ratios');
+	const [point] = buildEfficiencyBucketSeries(volume, [], buildEfficiencyBuckets(ONE_DAY, 'daily'));
+	assert.ok(Math.abs(point.cost - 100) < 1e-9, 'total spend is still all editors');
+	assert.ok(Math.abs(point.costPerKloc! - 10) < 1e-9, '$10 / 1K lines, not $100');
+	assert.ok(Math.abs(point.locPerDollar! - 100) < 1e-9);
+});
+
+test('buildEfficiencyBucketSeries: a bucket where no editor measures lines has null loc and null ratios, never 0', () => {
+	const volume = toEfficiencyDailyVolume([mixedDay('2026-07-13', { 'Claude Code': { tokens: 1_000_000 } })], flatDeps);
+	const [point] = buildEfficiencyBucketSeries(volume, [], buildEfficiencyBuckets(ONE_DAY, 'daily'));
+	assert.equal(point.loc, null);
+	assert.equal(point.costPerKloc, null);
+	assert.equal(point.locPerDollar, null);
+	const scoped = buildEfficiencyBucketSeries(volume, [], buildEfficiencyBuckets(ONE_DAY, 'daily'), { editor: 'Claude Code' });
+	assert.equal(scoped[0].loc, null);
+});
+
+test('buildEfficiencyBucketSeries: measured zero lines is 0 (with cost), unlike not measured', () => {
+	const volume = toEfficiencyDailyVolume([mixedDay('2026-07-13', { 'Copilot CLI': { tokens: 1_000_000, loc: 0 } })], flatDeps);
+	const [point] = buildEfficiencyBucketSeries(volume, [], buildEfficiencyBuckets(ONE_DAY, 'daily'));
+	assert.equal(point.loc, 0);
+	assert.equal(point.locPerDollar, 0);
+	assert.equal(point.costPerKloc, null, 'no lines to divide by');
+});
+
+test('summarizeLocScope lists measuring and non-measuring editors', () => {
+	const volume = toEfficiencyDailyVolume([mixedDay('2026-07-13', { 'Copilot CLI': { tokens: 100, loc: 5 }, 'Claude Code': { tokens: 900 }, 'Mistral Vibe': { tokens: 50 } })], flatDeps);
+	assert.deepEqual(summarizeLocScope(volume), { measured: ['Copilot CLI'], unmeasured: ['Claude Code', 'Mistral Vibe'] });
+});
+
+test('computeValueSignals: lines per dollar uses the measuring editors cost and is null when not measured', () => {
+	const base = { userPrs: null, mergedPrs: null, aiPrs: null, prsSince: null, periodCost: 100 } as const;
+	const partial = computeValueSignals({ ...base, linesChanged: 1000, locCost: 10 });
+	assert.equal(partial.locPerDollar, 100);
+	const none = computeValueSignals({ ...base, linesChanged: null, locCost: 0 });
+	assert.equal(none.linesChanged, null);
+	assert.equal(none.locPerDollar, null);
+});
+
+test('computeModelPeriodMetrics: only sessions that measured lines feed cost per 1000 lines; an old entry without coverage still works', () => {
+	const measured = createEmptyDailyModelEfficiencyEntry();
+	Object.assign(measured, { sessions: 10, sessionShare: 10, cost: 30, inputTokens: 1000, linesAdded: 1000, locSessionShare: 1, locCost: 10 });
+	const m = computeModelPeriodMetrics([{ date: '2026-07-01', modelEfficiency: { a: measured } }], 'a', 'p');
+	assert.equal(m!.loc, 1000);
+	assert.equal(m!.locSessionShare, 1);
+	assert.equal(m!.costPerKloc, 10, '$10 of the measuring session / 1K lines, not $30');
+
+	const unmeasured = createEmptyDailyModelEfficiencyEntry();
+	Object.assign(unmeasured, { sessions: 10, sessionShare: 10, cost: 30, inputTokens: 1000 });
+	const n = computeModelPeriodMetrics([{ date: '2026-07-01', modelEfficiency: { a: unmeasured } }], 'a', 'p');
+	assert.equal(n!.loc, null);
+	assert.equal(n!.costPerKloc, null);
+
+	const legacy = createEmptyDailyModelEfficiencyEntry();
+	Object.assign(legacy, { sessions: 10, sessionShare: 10, cost: 20, inputTokens: 1000, linesAdded: 2000 });
+	const o = computeModelPeriodMetrics([{ date: '2026-07-01', modelEfficiency: { a: legacy } }], 'a', 'p');
+	assert.equal(o!.costPerKloc, 10);
 });

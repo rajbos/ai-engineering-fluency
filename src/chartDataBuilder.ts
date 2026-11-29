@@ -588,6 +588,25 @@ function locOf(usage: { linesAdded?: number; linesRemoved?: number } | undefined
 	return (usage?.linesAdded ?? 0) + (usage?.linesRemoved ?? 0);
 }
 
+/** The editors that report lines changed on at least one entry (lines present, even as 0). */
+function editorsMeasuringLoc(entries: DailyTokenStats[]): Set<string> {
+	const measured = new Set<string>();
+	for (const e of entries) {
+		for (const [editor, usage] of Object.entries(e.editorUsage)) {
+			if (usage.linesAdded !== undefined || usage.linesRemoved !== undefined) { measured.add(editor); }
+		}
+	}
+	return measured;
+}
+
+/** Splits the editors seen in `stats` into those that measure lines changed and those that cannot. */
+export function summarizeChartLocCoverage(stats: DailyTokenStats[]): { measured: string[]; unmeasured: string[] } {
+	const measured = editorsMeasuringLoc(stats);
+	const seen = new Set<string>();
+	stats.forEach(e => Object.keys(e.editorUsage).forEach(editor => { if (editor !== 'Unknown') { seen.add(editor); } }));
+	return { measured: [...measured].sort(), unmeasured: [...seen].filter(editor => !measured.has(editor)).sort() };
+}
+
 /** Per-editor token and lines-of-code datasets, one series per editor seen in any period. */
 function buildEditorDatasets(entries: DailyTokenStats[]) {
 	const allEditors = new Set<string>();
@@ -597,9 +616,13 @@ function buildEditorDatasets(entries: DailyTokenStats[]) {
 		const color = getModelColor(idx);
 		return { label: editor, data: entries.map(e => e.editorUsage[editor]?.tokens || 0), backgroundColor: color.bg, borderColor: color.border, borderWidth: 1 };
 	});
-	const locEditorDatasets = editors.map((editor, idx) => {
+	// Only editors that measure lines get an Output series: an editor that cannot detect edits is
+	// "not measured" and must not appear as a row of zero bars.
+	const measuredEditors = editorsMeasuringLoc(entries);
+	const locEditorDatasets = editors.flatMap((editor, idx) => {
+		if (!measuredEditors.has(editor)) { return []; }
 		const color = getModelColor(idx);
-		return { label: editor, data: entries.map(e => locOf(e.editorUsage[editor])), backgroundColor: color.bg, borderColor: color.border, borderWidth: 1 };
+		return [{ label: editor, data: entries.map(e => locOf(e.editorUsage[editor])), backgroundColor: color.bg, borderColor: color.border, borderWidth: 1 }];
 	});
 	return { editorDatasets, locEditorDatasets };
 }
@@ -642,13 +665,16 @@ function buildTaskCategoryDatasets(entries: DailyTokenStats[]) {
 
 /** Lines-of-code series per period, plus the totals and per-period average. */
 function buildLocSeries(entries: DailyTokenStats[]) {
-	const locData = entries.map(e => locOf(e));
-	const linesAddedData = entries.map(e => e.linesAdded ?? 0);
-	const linesRemovedData = entries.map(e => e.linesRemoved ?? 0);
+	// null (not 0) for a bar whose editors could not measure lines.
+	const measured = (e: DailyTokenStats): boolean => e.linesAdded !== undefined || e.linesRemoved !== undefined;
+	const locData = entries.map(e => measured(e) ? locOf(e) : null);
+	const linesAddedData = entries.map(e => measured(e) ? e.linesAdded ?? 0 : null);
+	const linesRemovedData = entries.map(e => measured(e) ? e.linesRemoved ?? 0 : null);
 	const totalLinesAdded = entries.reduce((s, e) => s + (e.linesAdded ?? 0), 0);
 	const totalLinesRemoved = entries.reduce((s, e) => s + (e.linesRemoved ?? 0), 0);
 	const totalLoc = totalLinesAdded + totalLinesRemoved;
-	const avgLocPerPeriod = entries.length > 0 ? totalLoc / entries.length : 0;
+	const measuredCount = entries.filter(measured).length;
+	const avgLocPerPeriod = measuredCount > 0 ? totalLoc / measuredCount : 0;
 	return { locData, linesAddedData, linesRemovedData, totalLinesAdded, totalLinesRemoved, avgLocPerPeriod };
 }
 
@@ -754,6 +780,7 @@ export function buildChartData(fullDailyStats: DailyTokenStats[], deps: ChartDat
 	const { editorTotalsMap, repositoryTotalsMap } = computeSummaryTotals(dailyBuckets, deps);
 	const hasLocData = dailyBuckets.some(b => (b.stats.linesAdded ?? 0) + (b.stats.linesRemoved ?? 0) > 0)
 		|| fullDailyStats.some(d => (d.linesAdded ?? 0) + (d.linesRemoved ?? 0) > 0);
+	const locCoverage = summarizeChartLocCoverage(fullDailyStats);
 	return {
 		labels: dailyPeriod.labels,
 		tokensData: dailyPeriod.tokensData,
@@ -777,5 +804,6 @@ export function buildChartData(fullDailyStats: DailyTokenStats[], deps: ChartDat
 			month: monthlyPeriod,
 		},
 		hasLocData,
+		locCoverage,
 	};
 }

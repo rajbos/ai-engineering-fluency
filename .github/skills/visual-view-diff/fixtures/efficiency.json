@@ -10,7 +10,9 @@
       "interactions": 170,
       "tokensPerSession": 53636,
       "turnsPerSession": 7.7,
-      "costPerKloc": 7.67
+      "costPerKloc": 4.6,
+      "locCost": 11.04,
+      "locPerDollar": 217.4
     },
     {
       "weekKey": "2026-02-02",
@@ -22,7 +24,9 @@
       "interactions": 192,
       "tokensPerSession": 50800,
       "turnsPerSession": 7.7,
-      "costPerKloc": 6.32
+      "costPerKloc": 3.79,
+      "locCost": 10.08,
+      "locPerDollar": 263.9
     },
     {
       "weekKey": "2026-02-03",
@@ -34,7 +38,9 @@
       "interactions": 214,
       "tokensPerSession": 48571,
       "turnsPerSession": 7.6,
-      "costPerKloc": 5.21
+      "costPerKloc": 3.12,
+      "locCost": 9.12,
+      "locPerDollar": 320.2
     },
     {
       "weekKey": "2026-02-04",
@@ -46,7 +52,9 @@
       "interactions": 236,
       "tokensPerSession": 46774,
       "turnsPerSession": 7.6,
-      "costPerKloc": 4.28
+      "costPerKloc": 2.57,
+      "locCost": 8.16,
+      "locPerDollar": 389.7
     },
     {
       "weekKey": "2026-02-05",
@@ -58,7 +66,9 @@
       "interactions": 258,
       "tokensPerSession": 45294,
       "turnsPerSession": 7.6,
-      "costPerKloc": 3.49
+      "costPerKloc": 2.09,
+      "locCost": 7.2,
+      "locPerDollar": 477.8
     },
     {
       "weekKey": "2026-02-06",
@@ -70,7 +80,9 @@
       "interactions": 280,
       "tokensPerSession": 44054,
       "turnsPerSession": 7.6,
-      "costPerKloc": 2.81
+      "costPerKloc": 1.69,
+      "locCost": 6.24,
+      "locPerDollar": 592.9
     }
   ],
   "hasLoc": true,
@@ -204,9 +216,10 @@
     "applyRate": 0.62,
     "appliedBlocks": 186,
     "totalBlocks": 300,
-    "locPerDollar": 352.6,
+    "locPerDollar": 587.3,
     "linesChanged": 14740,
-    "periodCost": 41.8
+    "periodCost": 41.8,
+    "locCost": 25.1
   },
   "skillTrends": {
     "weeks": [
@@ -312,7 +325,7 @@
       "tokens": 203157,
       "sessions": 4,
       "interactions": 24,
-      "loc": 423,
+      "loc": 243,
       "cost": 2.43,
       "byEditor": {
         "VS Code": {
@@ -320,23 +333,26 @@
           "sessions": 2,
           "interactions": 12,
           "loc": 243,
-          "cost": 1.54
+          "cost": 1.54,
+          "locCost": 1.54
         },
         "Claude Code": {
           "tokens": 80531,
           "sessions": 2,
           "interactions": 12,
-          "loc": 180,
-          "cost": 0.89
+          "loc": null,
+          "cost": 0.89,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.54
     },
     {
       "date": "2025-11-06",
       "tokens": 197786,
       "sessions": 6,
       "interactions": 48,
-      "loc": 403,
+      "loc": 263,
       "cost": 2.62,
       "byEditor": {
         "VS Code": {
@@ -344,23 +360,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 263,
-          "cost": 1.54
+          "cost": 1.54,
+          "locCost": 1.54
         },
         "Claude Code": {
           "tokens": 70691,
           "sessions": 2,
           "interactions": 16,
-          "loc": 140,
-          "cost": 1.08
+          "loc": null,
+          "cost": 1.08,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.54
     },
     {
       "date": "2025-11-07",
       "tokens": 195974,
       "sessions": 5,
       "interactions": 35,
-      "loc": 419,
+      "loc": 285,
       "cost": 2.52,
       "byEditor": {
         "VS Code": {
@@ -368,23 +387,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 285,
-          "cost": 1.61
+          "cost": 1.61,
+          "locCost": 1.61
         },
         "Claude Code": {
           "tokens": 78242,
           "sessions": 2,
           "interactions": 14,
-          "loc": 134,
-          "cost": 0.91
+          "loc": null,
+          "cost": 0.91,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.61
     },
     {
       "date": "2025-11-09",
       "tokens": 196993,
       "sessions": 6,
       "interactions": 48,
-      "loc": 400,
+      "loc": 212,
       "cost": 2.49,
       "byEditor": {
         "VS Code": {
@@ -392,23 +414,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 212,
-          "cost": 1.64
+          "cost": 1.64,
+          "locCost": 1.64
         },
         "Claude Code": {
           "tokens": 73548,
           "sessions": 2,
           "interactions": 16,
-          "loc": 188,
-          "cost": 0.85
+          "loc": null,
+          "cost": 0.85,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.64
     },
     {
       "date": "2025-11-10",
       "tokens": 206787,
       "sessions": 5,
       "interactions": 35,
-      "loc": 400,
+      "loc": 269,
       "cost": 2.48,
       "byEditor": {
         "VS Code": {
@@ -416,23 +441,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 269,
-          "cost": 1.44
+          "cost": 1.44,
+          "locCost": 1.44
         },
         "Claude Code": {
           "tokens": 75103,
           "sessions": 2,
           "interactions": 14,
-          "loc": 131,
-          "cost": 1.04
+          "loc": null,
+          "cost": 1.04,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.44
     },
     {
       "date": "2025-11-11",
       "tokens": 194904,
       "sessions": 4,
       "interactions": 24,
-      "loc": 382,
+      "loc": 215,
       "cost": 2.28,
       "byEditor": {
         "VS Code": {
@@ -440,23 +468,26 @@
           "sessions": 2,
           "interactions": 12,
           "loc": 215,
-          "cost": 1.41
+          "cost": 1.41,
+          "locCost": 1.41
         },
         "Claude Code": {
           "tokens": 61924,
           "sessions": 2,
           "interactions": 12,
-          "loc": 167,
-          "cost": 0.87
+          "loc": null,
+          "cost": 0.87,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.41
     },
     {
       "date": "2025-11-12",
       "tokens": 181914,
       "sessions": 6,
       "interactions": 48,
-      "loc": 467,
+      "loc": 302,
       "cost": 2.71,
       "byEditor": {
         "VS Code": {
@@ -464,23 +495,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 302,
-          "cost": 1.79
+          "cost": 1.79,
+          "locCost": 1.79
         },
         "Claude Code": {
           "tokens": 74620,
           "sessions": 2,
           "interactions": 16,
-          "loc": 165,
-          "cost": 0.92
+          "loc": null,
+          "cost": 0.92,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.79
     },
     {
       "date": "2025-11-13",
       "tokens": 195663,
       "sessions": 5,
       "interactions": 35,
-      "loc": 370,
+      "loc": 221,
       "cost": 2.43,
       "byEditor": {
         "VS Code": {
@@ -488,23 +522,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 221,
-          "cost": 1.57
+          "cost": 1.57,
+          "locCost": 1.57
         },
         "Claude Code": {
           "tokens": 69494,
           "sessions": 2,
           "interactions": 14,
-          "loc": 149,
-          "cost": 0.86
+          "loc": null,
+          "cost": 0.86,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.57
     },
     {
       "date": "2025-11-14",
       "tokens": 165697,
       "sessions": 4,
       "interactions": 24,
-      "loc": 426,
+      "loc": 294,
       "cost": 2.74,
       "byEditor": {
         "VS Code": {
@@ -512,23 +549,26 @@
           "sessions": 2,
           "interactions": 12,
           "loc": 294,
-          "cost": 1.66
+          "cost": 1.66,
+          "locCost": 1.66
         },
         "Claude Code": {
           "tokens": 61310,
           "sessions": 2,
           "interactions": 12,
-          "loc": 132,
-          "cost": 1.08
+          "loc": null,
+          "cost": 1.08,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.66
     },
     {
       "date": "2025-11-15",
       "tokens": 195564,
       "sessions": 6,
       "interactions": 48,
-      "loc": 423,
+      "loc": 277,
       "cost": 2.44,
       "byEditor": {
         "VS Code": {
@@ -536,23 +576,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 277,
-          "cost": 1.41
+          "cost": 1.41,
+          "locCost": 1.41
         },
         "Claude Code": {
           "tokens": 76638,
           "sessions": 2,
           "interactions": 16,
-          "loc": 146,
-          "cost": 1.03
+          "loc": null,
+          "cost": 1.03,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.41
     },
     {
       "date": "2025-11-16",
       "tokens": 177650,
       "sessions": 5,
       "interactions": 35,
-      "loc": 465,
+      "loc": 297,
       "cost": 2.54,
       "byEditor": {
         "VS Code": {
@@ -560,23 +603,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 297,
-          "cost": 1.5
+          "cost": 1.5,
+          "locCost": 1.5
         },
         "Claude Code": {
           "tokens": 70060,
           "sessions": 2,
           "interactions": 14,
-          "loc": 168,
-          "cost": 1.04
+          "loc": null,
+          "cost": 1.04,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.5
     },
     {
       "date": "2025-11-17",
       "tokens": 184623,
       "sessions": 4,
       "interactions": 24,
-      "loc": 483,
+      "loc": 302,
       "cost": 2.46,
       "byEditor": {
         "VS Code": {
@@ -584,23 +630,26 @@
           "sessions": 2,
           "interactions": 12,
           "loc": 302,
-          "cost": 1.51
+          "cost": 1.51,
+          "locCost": 1.51
         },
         "Claude Code": {
           "tokens": 71048,
           "sessions": 2,
           "interactions": 12,
-          "loc": 181,
-          "cost": 0.95
+          "loc": null,
+          "cost": 0.95,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.51
     },
     {
       "date": "2025-11-18",
       "tokens": 178392,
       "sessions": 6,
       "interactions": 48,
-      "loc": 465,
+      "loc": 282,
       "cost": 2.36,
       "byEditor": {
         "VS Code": {
@@ -608,23 +657,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 282,
-          "cost": 1.35
+          "cost": 1.35,
+          "locCost": 1.35
         },
         "Claude Code": {
           "tokens": 79348,
           "sessions": 2,
           "interactions": 16,
-          "loc": 183,
-          "cost": 1.01
+          "loc": null,
+          "cost": 1.01,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.35
     },
     {
       "date": "2025-11-19",
       "tokens": 192688,
       "sessions": 5,
       "interactions": 35,
-      "loc": 423,
+      "loc": 264,
       "cost": 2.6,
       "byEditor": {
         "VS Code": {
@@ -632,23 +684,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 264,
-          "cost": 1.58
+          "cost": 1.58,
+          "locCost": 1.58
         },
         "Claude Code": {
           "tokens": 63249,
           "sessions": 2,
           "interactions": 14,
-          "loc": 159,
-          "cost": 1.02
+          "loc": null,
+          "cost": 1.02,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.58
     },
     {
       "date": "2025-11-20",
       "tokens": 183332,
       "sessions": 4,
       "interactions": 24,
-      "loc": 408,
+      "loc": 246,
       "cost": 2.49,
       "byEditor": {
         "VS Code": {
@@ -656,23 +711,26 @@
           "sessions": 2,
           "interactions": 12,
           "loc": 246,
-          "cost": 1.67
+          "cost": 1.67,
+          "locCost": 1.67
         },
         "Claude Code": {
           "tokens": 66575,
           "sessions": 2,
           "interactions": 12,
-          "loc": 162,
-          "cost": 0.82
+          "loc": null,
+          "cost": 0.82,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.67
     },
     {
       "date": "2025-11-21",
       "tokens": 195273,
       "sessions": 6,
       "interactions": 48,
-      "loc": 387,
+      "loc": 233,
       "cost": 2.78,
       "byEditor": {
         "VS Code": {
@@ -680,23 +738,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 233,
-          "cost": 1.76
+          "cost": 1.76,
+          "locCost": 1.76
         },
         "Claude Code": {
           "tokens": 73914,
           "sessions": 2,
           "interactions": 16,
-          "loc": 154,
-          "cost": 1.02
+          "loc": null,
+          "cost": 1.02,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.76
     },
     {
       "date": "2025-11-22",
       "tokens": 179283,
       "sessions": 5,
       "interactions": 35,
-      "loc": 419,
+      "loc": 282,
       "cost": 2.37,
       "byEditor": {
         "VS Code": {
@@ -704,23 +765,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 282,
-          "cost": 1.33
+          "cost": 1.33,
+          "locCost": 1.33
         },
         "Claude Code": {
           "tokens": 72150,
           "sessions": 2,
           "interactions": 14,
-          "loc": 137,
-          "cost": 1.04
+          "loc": null,
+          "cost": 1.04,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.33
     },
     {
       "date": "2025-11-24",
       "tokens": 190534,
       "sessions": 6,
       "interactions": 48,
-      "loc": 441,
+      "loc": 278,
       "cost": 2.45,
       "byEditor": {
         "VS Code": {
@@ -728,23 +792,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 278,
-          "cost": 1.52
+          "cost": 1.52,
+          "locCost": 1.52
         },
         "Claude Code": {
           "tokens": 73782,
           "sessions": 2,
           "interactions": 16,
-          "loc": 163,
-          "cost": 0.93
+          "loc": null,
+          "cost": 0.93,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.52
     },
     {
       "date": "2025-11-25",
       "tokens": 196937,
       "sessions": 5,
       "interactions": 35,
-      "loc": 488,
+      "loc": 307,
       "cost": 2.77,
       "byEditor": {
         "VS Code": {
@@ -752,23 +819,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 307,
-          "cost": 1.73
+          "cost": 1.73,
+          "locCost": 1.73
         },
         "Claude Code": {
           "tokens": 73192,
           "sessions": 2,
           "interactions": 14,
-          "loc": 181,
-          "cost": 1.04
+          "loc": null,
+          "cost": 1.04,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.73
     },
     {
       "date": "2025-11-26",
       "tokens": 180585,
       "sessions": 4,
       "interactions": 24,
-      "loc": 493,
+      "loc": 309,
       "cost": 2.41,
       "byEditor": {
         "VS Code": {
@@ -776,23 +846,26 @@
           "sessions": 2,
           "interactions": 12,
           "loc": 309,
-          "cost": 1.35
+          "cost": 1.35,
+          "locCost": 1.35
         },
         "Claude Code": {
           "tokens": 64974,
           "sessions": 2,
           "interactions": 12,
-          "loc": 184,
-          "cost": 1.06
+          "loc": null,
+          "cost": 1.06,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.35
     },
     {
       "date": "2025-11-27",
       "tokens": 203104,
       "sessions": 6,
       "interactions": 48,
-      "loc": 466,
+      "loc": 295,
       "cost": 2.72,
       "byEditor": {
         "VS Code": {
@@ -800,23 +873,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 295,
-          "cost": 1.72
+          "cost": 1.72,
+          "locCost": 1.72
         },
         "Claude Code": {
           "tokens": 76467,
           "sessions": 2,
           "interactions": 16,
-          "loc": 171,
-          "cost": 1
+          "loc": null,
+          "cost": 1,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.72
     },
     {
       "date": "2025-11-28",
       "tokens": 171805,
       "sessions": 5,
       "interactions": 35,
-      "loc": 497,
+      "loc": 307,
       "cost": 2.41,
       "byEditor": {
         "VS Code": {
@@ -824,23 +900,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 307,
-          "cost": 1.41
+          "cost": 1.41,
+          "locCost": 1.41
         },
         "Claude Code": {
           "tokens": 65613,
           "sessions": 2,
           "interactions": 14,
-          "loc": 190,
-          "cost": 1
+          "loc": null,
+          "cost": 1,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.41
     },
     {
       "date": "2025-11-30",
       "tokens": 179442,
       "sessions": 6,
       "interactions": 48,
-      "loc": 413,
+      "loc": 262,
       "cost": 2.42,
       "byEditor": {
         "VS Code": {
@@ -848,23 +927,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 262,
-          "cost": 1.51
+          "cost": 1.51,
+          "locCost": 1.51
         },
         "Claude Code": {
           "tokens": 66263,
           "sessions": 2,
           "interactions": 16,
-          "loc": 151,
-          "cost": 0.91
+          "loc": null,
+          "cost": 0.91,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.51
     },
     {
       "date": "2025-12-01",
       "tokens": 184417,
       "sessions": 5,
       "interactions": 35,
-      "loc": 437,
+      "loc": 281,
       "cost": 2.15,
       "byEditor": {
         "VS Code": {
@@ -872,23 +954,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 281,
-          "cost": 1.33
+          "cost": 1.33,
+          "locCost": 1.33
         },
         "Claude Code": {
           "tokens": 69438,
           "sessions": 2,
           "interactions": 14,
-          "loc": 156,
-          "cost": 0.82
+          "loc": null,
+          "cost": 0.82,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.33
     },
     {
       "date": "2025-12-02",
       "tokens": 165234,
       "sessions": 4,
       "interactions": 24,
-      "loc": 404,
+      "loc": 227,
       "cost": 2.76,
       "byEditor": {
         "VS Code": {
@@ -896,23 +981,26 @@
           "sessions": 2,
           "interactions": 12,
           "loc": 227,
-          "cost": 1.73
+          "cost": 1.73,
+          "locCost": 1.73
         },
         "Claude Code": {
           "tokens": 60560,
           "sessions": 2,
           "interactions": 12,
-          "loc": 177,
-          "cost": 1.03
+          "loc": null,
+          "cost": 1.03,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.73
     },
     {
       "date": "2025-12-03",
       "tokens": 191483,
       "sessions": 6,
       "interactions": 48,
-      "loc": 407,
+      "loc": 236,
       "cost": 2.5,
       "byEditor": {
         "VS Code": {
@@ -920,23 +1008,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 236,
-          "cost": 1.65
+          "cost": 1.65,
+          "locCost": 1.65
         },
         "Claude Code": {
           "tokens": 68013,
           "sessions": 2,
           "interactions": 16,
-          "loc": 171,
-          "cost": 0.85
+          "loc": null,
+          "cost": 0.85,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.65
     },
     {
       "date": "2025-12-04",
       "tokens": 195679,
       "sessions": 5,
       "interactions": 35,
-      "loc": 372,
+      "loc": 220,
       "cost": 2.24,
       "byEditor": {
         "VS Code": {
@@ -944,23 +1035,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 220,
-          "cost": 1.36
+          "cost": 1.36,
+          "locCost": 1.36
         },
         "Claude Code": {
           "tokens": 74269,
           "sessions": 2,
           "interactions": 14,
-          "loc": 152,
-          "cost": 0.88
+          "loc": null,
+          "cost": 0.88,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.36
     },
     {
       "date": "2025-12-05",
       "tokens": 161879,
       "sessions": 4,
       "interactions": 24,
-      "loc": 371,
+      "loc": 222,
       "cost": 2.44,
       "byEditor": {
         "VS Code": {
@@ -968,23 +1062,26 @@
           "sessions": 2,
           "interactions": 12,
           "loc": 222,
-          "cost": 1.49
+          "cost": 1.49,
+          "locCost": 1.49
         },
         "Claude Code": {
           "tokens": 62813,
           "sessions": 2,
           "interactions": 12,
-          "loc": 149,
-          "cost": 0.95
+          "loc": null,
+          "cost": 0.95,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.49
     },
     {
       "date": "2025-12-06",
       "tokens": 192798,
       "sessions": 6,
       "interactions": 48,
-      "loc": 434,
+      "loc": 244,
       "cost": 2.23,
       "byEditor": {
         "VS Code": {
@@ -992,23 +1089,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 244,
-          "cost": 1.32
+          "cost": 1.32,
+          "locCost": 1.32
         },
         "Claude Code": {
           "tokens": 72417,
           "sessions": 2,
           "interactions": 16,
-          "loc": 190,
-          "cost": 0.91
+          "loc": null,
+          "cost": 0.91,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.32
     },
     {
       "date": "2025-12-07",
       "tokens": 193690,
       "sessions": 5,
       "interactions": 35,
-      "loc": 445,
+      "loc": 265,
       "cost": 2.46,
       "byEditor": {
         "VS Code": {
@@ -1016,23 +1116,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 265,
-          "cost": 1.52
+          "cost": 1.52,
+          "locCost": 1.52
         },
         "Claude Code": {
           "tokens": 75796,
           "sessions": 2,
           "interactions": 14,
-          "loc": 180,
-          "cost": 0.94
+          "loc": null,
+          "cost": 0.94,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.52
     },
     {
       "date": "2025-12-08",
       "tokens": 176910,
       "sessions": 4,
       "interactions": 24,
-      "loc": 447,
+      "loc": 309,
       "cost": 2.55,
       "byEditor": {
         "VS Code": {
@@ -1040,23 +1143,26 @@
           "sessions": 2,
           "interactions": 12,
           "loc": 309,
-          "cost": 1.5
+          "cost": 1.5,
+          "locCost": 1.5
         },
         "Claude Code": {
           "tokens": 68977,
           "sessions": 2,
           "interactions": 12,
-          "loc": 138,
-          "cost": 1.05
+          "loc": null,
+          "cost": 1.05,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.5
     },
     {
       "date": "2025-12-09",
       "tokens": 171140,
       "sessions": 6,
       "interactions": 48,
-      "loc": 405,
+      "loc": 267,
       "cost": 2.06,
       "byEditor": {
         "VS Code": {
@@ -1064,23 +1170,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 267,
-          "cost": 1.26
+          "cost": 1.26,
+          "locCost": 1.26
         },
         "Claude Code": {
           "tokens": 57865,
           "sessions": 2,
           "interactions": 16,
-          "loc": 138,
-          "cost": 0.8
+          "loc": null,
+          "cost": 0.8,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.26
     },
     {
       "date": "2025-12-10",
       "tokens": 181033,
       "sessions": 5,
       "interactions": 35,
-      "loc": 388,
+      "loc": 228,
       "cost": 2.22,
       "byEditor": {
         "VS Code": {
@@ -1088,23 +1197,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 228,
-          "cost": 1.36
+          "cost": 1.36,
+          "locCost": 1.36
         },
         "Claude Code": {
           "tokens": 64258,
           "sessions": 2,
           "interactions": 14,
-          "loc": 160,
-          "cost": 0.86
+          "loc": null,
+          "cost": 0.86,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.36
     },
     {
       "date": "2025-12-11",
       "tokens": 173791,
       "sessions": 4,
       "interactions": 24,
-      "loc": 390,
+      "loc": 221,
       "cost": 2.26,
       "byEditor": {
         "VS Code": {
@@ -1112,23 +1224,26 @@
           "sessions": 2,
           "interactions": 12,
           "loc": 221,
-          "cost": 1.39
+          "cost": 1.39,
+          "locCost": 1.39
         },
         "Claude Code": {
           "tokens": 67762,
           "sessions": 2,
           "interactions": 12,
-          "loc": 169,
-          "cost": 0.87
+          "loc": null,
+          "cost": 0.87,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.39
     },
     {
       "date": "2025-12-12",
       "tokens": 170380,
       "sessions": 6,
       "interactions": 48,
-      "loc": 413,
+      "loc": 275,
       "cost": 2.47,
       "byEditor": {
         "VS Code": {
@@ -1136,23 +1251,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 275,
-          "cost": 1.51
+          "cost": 1.51,
+          "locCost": 1.51
         },
         "Claude Code": {
           "tokens": 56590,
           "sessions": 2,
           "interactions": 16,
-          "loc": 138,
-          "cost": 0.96
+          "loc": null,
+          "cost": 0.96,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.51
     },
     {
       "date": "2025-12-13",
       "tokens": 171439,
       "sessions": 5,
       "interactions": 35,
-      "loc": 433,
+      "loc": 290,
       "cost": 2.31,
       "byEditor": {
         "VS Code": {
@@ -1160,23 +1278,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 290,
-          "cost": 1.43
+          "cost": 1.43,
+          "locCost": 1.43
         },
         "Claude Code": {
           "tokens": 57704,
           "sessions": 2,
           "interactions": 14,
-          "loc": 143,
-          "cost": 0.88
+          "loc": null,
+          "cost": 0.88,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.43
     },
     {
       "date": "2025-12-15",
       "tokens": 193658,
       "sessions": 6,
       "interactions": 48,
-      "loc": 465,
+      "loc": 277,
       "cost": 2.1,
       "byEditor": {
         "VS Code": {
@@ -1184,23 +1305,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 277,
-          "cost": 1.31
+          "cost": 1.31,
+          "locCost": 1.31
         },
         "Claude Code": {
           "tokens": 74190,
           "sessions": 2,
           "interactions": 16,
-          "loc": 188,
-          "cost": 0.79
+          "loc": null,
+          "cost": 0.79,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.31
     },
     {
       "date": "2025-12-16",
       "tokens": 164737,
       "sessions": 5,
       "interactions": 35,
-      "loc": 391,
+      "loc": 213,
       "cost": 2.28,
       "byEditor": {
         "VS Code": {
@@ -1208,23 +1332,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 213,
-          "cost": 1.47
+          "cost": 1.47,
+          "locCost": 1.47
         },
         "Claude Code": {
           "tokens": 68743,
           "sessions": 2,
           "interactions": 14,
-          "loc": 178,
-          "cost": 0.81
+          "loc": null,
+          "cost": 0.81,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.47
     },
     {
       "date": "2025-12-17",
       "tokens": 182247,
       "sessions": 4,
       "interactions": 24,
-      "loc": 459,
+      "loc": 308,
       "cost": 2.59,
       "byEditor": {
         "VS Code": {
@@ -1232,23 +1359,26 @@
           "sessions": 2,
           "interactions": 12,
           "loc": 308,
-          "cost": 1.57
+          "cost": 1.57,
+          "locCost": 1.57
         },
         "Claude Code": {
           "tokens": 60964,
           "sessions": 2,
           "interactions": 12,
-          "loc": 151,
-          "cost": 1.02
+          "loc": null,
+          "cost": 1.02,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.57
     },
     {
       "date": "2025-12-18",
       "tokens": 164052,
       "sessions": 6,
       "interactions": 48,
-      "loc": 406,
+      "loc": 252,
       "cost": 2.63,
       "byEditor": {
         "VS Code": {
@@ -1256,23 +1386,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 252,
-          "cost": 1.66
+          "cost": 1.66,
+          "locCost": 1.66
         },
         "Claude Code": {
           "tokens": 73567,
           "sessions": 2,
           "interactions": 16,
-          "loc": 154,
-          "cost": 0.97
+          "loc": null,
+          "cost": 0.97,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.66
     },
     {
       "date": "2025-12-19",
       "tokens": 174919,
       "sessions": 5,
       "interactions": 35,
-      "loc": 465,
+      "loc": 282,
       "cost": 2.37,
       "byEditor": {
         "VS Code": {
@@ -1280,23 +1413,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 282,
-          "cost": 1.39
+          "cost": 1.39,
+          "locCost": 1.39
         },
         "Claude Code": {
           "tokens": 66519,
           "sessions": 2,
           "interactions": 14,
-          "loc": 183,
-          "cost": 0.98
+          "loc": null,
+          "cost": 0.98,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.39
     },
     {
       "date": "2025-12-21",
       "tokens": 165522,
       "sessions": 6,
       "interactions": 48,
-      "loc": 412,
+      "loc": 273,
       "cost": 2.49,
       "byEditor": {
         "VS Code": {
@@ -1304,23 +1440,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 273,
-          "cost": 1.5
+          "cost": 1.5,
+          "locCost": 1.5
         },
         "Claude Code": {
           "tokens": 71312,
           "sessions": 2,
           "interactions": 16,
-          "loc": 139,
-          "cost": 0.99
+          "loc": null,
+          "cost": 0.99,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.5
     },
     {
       "date": "2025-12-22",
       "tokens": 175844,
       "sessions": 5,
       "interactions": 35,
-      "loc": 373,
+      "loc": 237,
       "cost": 2.27,
       "byEditor": {
         "VS Code": {
@@ -1328,23 +1467,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 237,
-          "cost": 1.45
+          "cost": 1.45,
+          "locCost": 1.45
         },
         "Claude Code": {
           "tokens": 56054,
           "sessions": 2,
           "interactions": 14,
-          "loc": 136,
-          "cost": 0.82
+          "loc": null,
+          "cost": 0.82,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.45
     },
     {
       "date": "2025-12-23",
       "tokens": 180317,
       "sessions": 4,
       "interactions": 24,
-      "loc": 431,
+      "loc": 256,
       "cost": 2.23,
       "byEditor": {
         "VS Code": {
@@ -1352,23 +1494,26 @@
           "sessions": 2,
           "interactions": 12,
           "loc": 256,
-          "cost": 1.3
+          "cost": 1.3,
+          "locCost": 1.3
         },
         "Claude Code": {
           "tokens": 66996,
           "sessions": 2,
           "interactions": 12,
-          "loc": 175,
-          "cost": 0.93
+          "loc": null,
+          "cost": 0.93,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.3
     },
     {
       "date": "2025-12-24",
       "tokens": 160333,
       "sessions": 6,
       "interactions": 48,
-      "loc": 458,
+      "loc": 307,
       "cost": 2.21,
       "byEditor": {
         "VS Code": {
@@ -1376,23 +1521,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 307,
-          "cost": 1.29
+          "cost": 1.29,
+          "locCost": 1.29
         },
         "Claude Code": {
           "tokens": 64647,
           "sessions": 2,
           "interactions": 16,
-          "loc": 151,
-          "cost": 0.92
+          "loc": null,
+          "cost": 0.92,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.29
     },
     {
       "date": "2025-12-25",
       "tokens": 162706,
       "sessions": 5,
       "interactions": 35,
-      "loc": 374,
+      "loc": 209,
       "cost": 2.48,
       "byEditor": {
         "VS Code": {
@@ -1400,23 +1548,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 209,
-          "cost": 1.58
+          "cost": 1.58,
+          "locCost": 1.58
         },
         "Claude Code": {
           "tokens": 72454,
           "sessions": 2,
           "interactions": 14,
-          "loc": 165,
-          "cost": 0.9
+          "loc": null,
+          "cost": 0.9,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.58
     },
     {
       "date": "2025-12-26",
       "tokens": 165219,
       "sessions": 4,
       "interactions": 24,
-      "loc": 421,
+      "loc": 247,
       "cost": 2.43,
       "byEditor": {
         "VS Code": {
@@ -1424,23 +1575,26 @@
           "sessions": 2,
           "interactions": 12,
           "loc": 247,
-          "cost": 1.62
+          "cost": 1.62,
+          "locCost": 1.62
         },
         "Claude Code": {
           "tokens": 67439,
           "sessions": 2,
           "interactions": 12,
-          "loc": 174,
-          "cost": 0.81
+          "loc": null,
+          "cost": 0.81,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.62
     },
     {
       "date": "2025-12-27",
       "tokens": 170504,
       "sessions": 6,
       "interactions": 48,
-      "loc": 413,
+      "loc": 283,
       "cost": 2.11,
       "byEditor": {
         "VS Code": {
@@ -1448,23 +1602,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 283,
-          "cost": 1.24
+          "cost": 1.24,
+          "locCost": 1.24
         },
         "Claude Code": {
           "tokens": 66856,
           "sessions": 2,
           "interactions": 16,
-          "loc": 130,
-          "cost": 0.87
+          "loc": null,
+          "cost": 0.87,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.24
     },
     {
       "date": "2025-12-28",
       "tokens": 185979,
       "sessions": 5,
       "interactions": 35,
-      "loc": 437,
+      "loc": 268,
       "cost": 2.33,
       "byEditor": {
         "VS Code": {
@@ -1472,23 +1629,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 268,
-          "cost": 1.46
+          "cost": 1.46,
+          "locCost": 1.46
         },
         "Claude Code": {
           "tokens": 71204,
           "sessions": 2,
           "interactions": 14,
-          "loc": 169,
-          "cost": 0.87
+          "loc": null,
+          "cost": 0.87,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.46
     },
     {
       "date": "2025-12-29",
       "tokens": 159046,
       "sessions": 4,
       "interactions": 24,
-      "loc": 449,
+      "loc": 258,
       "cost": 2.32,
       "byEditor": {
         "VS Code": {
@@ -1496,23 +1656,26 @@
           "sessions": 2,
           "interactions": 12,
           "loc": 258,
-          "cost": 1.36
+          "cost": 1.36,
+          "locCost": 1.36
         },
         "Claude Code": {
           "tokens": 54381,
           "sessions": 2,
           "interactions": 12,
-          "loc": 191,
-          "cost": 0.96
+          "loc": null,
+          "cost": 0.96,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.36
     },
     {
       "date": "2025-12-30",
       "tokens": 162170,
       "sessions": 6,
       "interactions": 48,
-      "loc": 445,
+      "loc": 261,
       "cost": 2.56,
       "byEditor": {
         "VS Code": {
@@ -1520,23 +1683,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 261,
-          "cost": 1.61
+          "cost": 1.61,
+          "locCost": 1.61
         },
         "Claude Code": {
           "tokens": 61590,
           "sessions": 2,
           "interactions": 16,
-          "loc": 184,
-          "cost": 0.95
+          "loc": null,
+          "cost": 0.95,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.61
     },
     {
       "date": "2025-12-31",
       "tokens": 158328,
       "sessions": 5,
       "interactions": 35,
-      "loc": 408,
+      "loc": 262,
       "cost": 1.97,
       "byEditor": {
         "VS Code": {
@@ -1544,23 +1710,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 262,
-          "cost": 1.2
+          "cost": 1.2,
+          "locCost": 1.2
         },
         "Claude Code": {
           "tokens": 69762,
           "sessions": 2,
           "interactions": 14,
-          "loc": 146,
-          "cost": 0.77
+          "loc": null,
+          "cost": 0.77,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.2
     },
     {
       "date": "2026-01-01",
       "tokens": 145212,
       "sessions": 4,
       "interactions": 24,
-      "loc": 451,
+      "loc": 307,
       "cost": 1.98,
       "byEditor": {
         "VS Code": {
@@ -1568,23 +1737,26 @@
           "sessions": 2,
           "interactions": 12,
           "loc": 307,
-          "cost": 1.19
+          "cost": 1.19,
+          "locCost": 1.19
         },
         "Claude Code": {
           "tokens": 54159,
           "sessions": 2,
           "interactions": 12,
-          "loc": 144,
-          "cost": 0.79
+          "loc": null,
+          "cost": 0.79,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.19
     },
     {
       "date": "2026-01-02",
       "tokens": 153473,
       "sessions": 6,
       "interactions": 48,
-      "loc": 362,
+      "loc": 226,
       "cost": 2.07,
       "byEditor": {
         "VS Code": {
@@ -1592,23 +1764,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 226,
-          "cost": 1.28
+          "cost": 1.28,
+          "locCost": 1.28
         },
         "Claude Code": {
           "tokens": 61797,
           "sessions": 2,
           "interactions": 16,
-          "loc": 136,
-          "cost": 0.79
+          "loc": null,
+          "cost": 0.79,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.28
     },
     {
       "date": "2026-01-03",
       "tokens": 165509,
       "sessions": 5,
       "interactions": 35,
-      "loc": 398,
+      "loc": 226,
       "cost": 2.4,
       "byEditor": {
         "VS Code": {
@@ -1616,23 +1791,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 226,
-          "cost": 1.43
+          "cost": 1.43,
+          "locCost": 1.43
         },
         "Claude Code": {
           "tokens": 70956,
           "sessions": 2,
           "interactions": 14,
-          "loc": 172,
-          "cost": 0.97
+          "loc": null,
+          "cost": 0.97,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.43
     },
     {
       "date": "2026-01-05",
       "tokens": 153473,
       "sessions": 6,
       "interactions": 48,
-      "loc": 378,
+      "loc": 250,
       "cost": 2.12,
       "byEditor": {
         "VS Code": {
@@ -1640,23 +1818,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 250,
-          "cost": 1.31
+          "cost": 1.31,
+          "locCost": 1.31
         },
         "Claude Code": {
           "tokens": 56891,
           "sessions": 2,
           "interactions": 16,
-          "loc": 128,
-          "cost": 0.81
+          "loc": null,
+          "cost": 0.81,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.31
     },
     {
       "date": "2026-01-06",
       "tokens": 181457,
       "sessions": 5,
       "interactions": 35,
-      "loc": 412,
+      "loc": 258,
       "cost": 2.07,
       "byEditor": {
         "VS Code": {
@@ -1664,23 +1845,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 258,
-          "cost": 1.32
+          "cost": 1.32,
+          "locCost": 1.32
         },
         "Claude Code": {
           "tokens": 66231,
           "sessions": 2,
           "interactions": 14,
-          "loc": 154,
-          "cost": 0.75
+          "loc": null,
+          "cost": 0.75,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.32
     },
     {
       "date": "2026-01-07",
       "tokens": 176180,
       "sessions": 4,
       "interactions": 24,
-      "loc": 457,
+      "loc": 299,
       "cost": 2.36,
       "byEditor": {
         "VS Code": {
@@ -1688,23 +1872,26 @@
           "sessions": 2,
           "interactions": 12,
           "loc": 299,
-          "cost": 1.47
+          "cost": 1.47,
+          "locCost": 1.47
         },
         "Claude Code": {
           "tokens": 69182,
           "sessions": 2,
           "interactions": 12,
-          "loc": 158,
-          "cost": 0.89
+          "loc": null,
+          "cost": 0.89,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.47
     },
     {
       "date": "2026-01-08",
       "tokens": 162639,
       "sessions": 6,
       "interactions": 48,
-      "loc": 380,
+      "loc": 248,
       "cost": 1.98,
       "byEditor": {
         "VS Code": {
@@ -1712,23 +1899,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 248,
-          "cost": 1.26
+          "cost": 1.26,
+          "locCost": 1.26
         },
         "Claude Code": {
           "tokens": 52912,
           "sessions": 2,
           "interactions": 16,
-          "loc": 132,
-          "cost": 0.72
+          "loc": null,
+          "cost": 0.72,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.26
     },
     {
       "date": "2026-01-09",
       "tokens": 161926,
       "sessions": 5,
       "interactions": 35,
-      "loc": 369,
+      "loc": 228,
       "cost": 2.17,
       "byEditor": {
         "VS Code": {
@@ -1736,23 +1926,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 228,
-          "cost": 1.31
+          "cost": 1.31,
+          "locCost": 1.31
         },
         "Claude Code": {
           "tokens": 68391,
           "sessions": 2,
           "interactions": 14,
-          "loc": 141,
-          "cost": 0.86
+          "loc": null,
+          "cost": 0.86,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.31
     },
     {
       "date": "2026-01-11",
       "tokens": 151195,
       "sessions": 6,
       "interactions": 48,
-      "loc": 391,
+      "loc": 215,
       "cost": 1.96,
       "byEditor": {
         "VS Code": {
@@ -1760,23 +1953,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 215,
-          "cost": 1.17
+          "cost": 1.17,
+          "locCost": 1.17
         },
         "Claude Code": {
           "tokens": 62648,
           "sessions": 2,
           "interactions": 16,
-          "loc": 176,
-          "cost": 0.79
+          "loc": null,
+          "cost": 0.79,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.17
     },
     {
       "date": "2026-01-12",
       "tokens": 159590,
       "sessions": 5,
       "interactions": 35,
-      "loc": 463,
+      "loc": 312,
       "cost": 2.26,
       "byEditor": {
         "VS Code": {
@@ -1784,23 +1980,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 312,
-          "cost": 1.35
+          "cost": 1.35,
+          "locCost": 1.35
         },
         "Claude Code": {
           "tokens": 67699,
           "sessions": 2,
           "interactions": 14,
-          "loc": 151,
-          "cost": 0.91
+          "loc": null,
+          "cost": 0.91,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.35
     },
     {
       "date": "2026-01-13",
       "tokens": 172683,
       "sessions": 4,
       "interactions": 24,
-      "loc": 428,
+      "loc": 274,
       "cost": 1.99,
       "byEditor": {
         "VS Code": {
@@ -1808,23 +2007,26 @@
           "sessions": 2,
           "interactions": 12,
           "loc": 274,
-          "cost": 1.21
+          "cost": 1.21,
+          "locCost": 1.21
         },
         "Claude Code": {
           "tokens": 66294,
           "sessions": 2,
           "interactions": 12,
-          "loc": 154,
-          "cost": 0.78
+          "loc": null,
+          "cost": 0.78,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.21
     },
     {
       "date": "2026-01-14",
       "tokens": 168738,
       "sessions": 6,
       "interactions": 48,
-      "loc": 421,
+      "loc": 260,
       "cost": 2.25,
       "byEditor": {
         "VS Code": {
@@ -1832,23 +2034,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 260,
-          "cost": 1.42
+          "cost": 1.42,
+          "locCost": 1.42
         },
         "Claude Code": {
           "tokens": 60394,
           "sessions": 2,
           "interactions": 16,
-          "loc": 161,
-          "cost": 0.83
+          "loc": null,
+          "cost": 0.83,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.42
     },
     {
       "date": "2026-01-15",
       "tokens": 154351,
       "sessions": 5,
       "interactions": 35,
-      "loc": 430,
+      "loc": 243,
       "cost": 1.86,
       "byEditor": {
         "VS Code": {
@@ -1856,23 +2061,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 243,
-          "cost": 1.14
+          "cost": 1.14,
+          "locCost": 1.14
         },
         "Claude Code": {
           "tokens": 54279,
           "sessions": 2,
           "interactions": 14,
-          "loc": 187,
-          "cost": 0.72
+          "loc": null,
+          "cost": 0.72,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.14
     },
     {
       "date": "2026-01-16",
       "tokens": 148922,
       "sessions": 4,
       "interactions": 24,
-      "loc": 469,
+      "loc": 285,
       "cost": 2.06,
       "byEditor": {
         "VS Code": {
@@ -1880,23 +2088,26 @@
           "sessions": 2,
           "interactions": 12,
           "loc": 285,
-          "cost": 1.3
+          "cost": 1.3,
+          "locCost": 1.3
         },
         "Claude Code": {
           "tokens": 54494,
           "sessions": 2,
           "interactions": 12,
-          "loc": 184,
-          "cost": 0.76
+          "loc": null,
+          "cost": 0.76,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.3
     },
     {
       "date": "2026-01-17",
       "tokens": 166963,
       "sessions": 6,
       "interactions": 48,
-      "loc": 428,
+      "loc": 298,
       "cost": 1.93,
       "byEditor": {
         "VS Code": {
@@ -1904,23 +2115,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 298,
-          "cost": 1.23
+          "cost": 1.23,
+          "locCost": 1.23
         },
         "Claude Code": {
           "tokens": 57973,
           "sessions": 2,
           "interactions": 16,
-          "loc": 130,
-          "cost": 0.7
+          "loc": null,
+          "cost": 0.7,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.23
     },
     {
       "date": "2026-01-18",
       "tokens": 163073,
       "sessions": 5,
       "interactions": 35,
-      "loc": 400,
+      "loc": 242,
       "cost": 2.35,
       "byEditor": {
         "VS Code": {
@@ -1928,23 +2142,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 242,
-          "cost": 1.5
+          "cost": 1.5,
+          "locCost": 1.5
         },
         "Claude Code": {
           "tokens": 63590,
           "sessions": 2,
           "interactions": 14,
-          "loc": 158,
-          "cost": 0.85
+          "loc": null,
+          "cost": 0.85,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.5
     },
     {
       "date": "2026-01-19",
       "tokens": 162954,
       "sessions": 4,
       "interactions": 24,
-      "loc": 413,
+      "loc": 264,
       "cost": 2.13,
       "byEditor": {
         "VS Code": {
@@ -1952,23 +2169,26 @@
           "sessions": 2,
           "interactions": 12,
           "loc": 264,
-          "cost": 1.37
+          "cost": 1.37,
+          "locCost": 1.37
         },
         "Claude Code": {
           "tokens": 64490,
           "sessions": 2,
           "interactions": 12,
-          "loc": 149,
-          "cost": 0.76
+          "loc": null,
+          "cost": 0.76,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.37
     },
     {
       "date": "2026-01-20",
       "tokens": 165186,
       "sessions": 6,
       "interactions": 48,
-      "loc": 451,
+      "loc": 267,
       "cost": 2.12,
       "byEditor": {
         "VS Code": {
@@ -1976,23 +2196,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 267,
-          "cost": 1.35
+          "cost": 1.35,
+          "locCost": 1.35
         },
         "Claude Code": {
           "tokens": 67957,
           "sessions": 2,
           "interactions": 16,
-          "loc": 184,
-          "cost": 0.77
+          "loc": null,
+          "cost": 0.77,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.35
     },
     {
       "date": "2026-01-21",
       "tokens": 155416,
       "sessions": 5,
       "interactions": 35,
-      "loc": 475,
+      "loc": 309,
       "cost": 2.06,
       "byEditor": {
         "VS Code": {
@@ -2000,23 +2223,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 309,
-          "cost": 1.15
+          "cost": 1.15,
+          "locCost": 1.15
         },
         "Claude Code": {
           "tokens": 51880,
           "sessions": 2,
           "interactions": 14,
-          "loc": 166,
-          "cost": 0.91
+          "loc": null,
+          "cost": 0.91,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.15
     },
     {
       "date": "2026-01-22",
       "tokens": 149859,
       "sessions": 4,
       "interactions": 24,
-      "loc": 405,
+      "loc": 264,
       "cost": 2,
       "byEditor": {
         "VS Code": {
@@ -2024,23 +2250,26 @@
           "sessions": 2,
           "interactions": 12,
           "loc": 264,
-          "cost": 1.24
+          "cost": 1.24,
+          "locCost": 1.24
         },
         "Claude Code": {
           "tokens": 58310,
           "sessions": 2,
           "interactions": 12,
-          "loc": 141,
-          "cost": 0.76
+          "loc": null,
+          "cost": 0.76,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.24
     },
     {
       "date": "2026-01-23",
       "tokens": 138551,
       "sessions": 6,
       "interactions": 48,
-      "loc": 434,
+      "loc": 276,
       "cost": 2.1,
       "byEditor": {
         "VS Code": {
@@ -2048,23 +2277,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 276,
-          "cost": 1.38
+          "cost": 1.38,
+          "locCost": 1.38
         },
         "Claude Code": {
           "tokens": 57161,
           "sessions": 2,
           "interactions": 16,
-          "loc": 158,
-          "cost": 0.72
+          "loc": null,
+          "cost": 0.72,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.38
     },
     {
       "date": "2026-01-24",
       "tokens": 163288,
       "sessions": 5,
       "interactions": 35,
-      "loc": 436,
+      "loc": 291,
       "cost": 1.95,
       "byEditor": {
         "VS Code": {
@@ -2072,23 +2304,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 291,
-          "cost": 1.24
+          "cost": 1.24,
+          "locCost": 1.24
         },
         "Claude Code": {
           "tokens": 60635,
           "sessions": 2,
           "interactions": 14,
-          "loc": 145,
-          "cost": 0.71
+          "loc": null,
+          "cost": 0.71,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.24
     },
     {
       "date": "2026-01-26",
       "tokens": 133529,
       "sessions": 6,
       "interactions": 48,
-      "loc": 441,
+      "loc": 296,
       "cost": 1.99,
       "byEditor": {
         "VS Code": {
@@ -2096,23 +2331,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 296,
-          "cost": 1.16
+          "cost": 1.16,
+          "locCost": 1.16
         },
         "Claude Code": {
           "tokens": 49690,
           "sessions": 2,
           "interactions": 16,
-          "loc": 145,
-          "cost": 0.83
+          "loc": null,
+          "cost": 0.83,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.16
     },
     {
       "date": "2026-01-27",
       "tokens": 151193,
       "sessions": 5,
       "interactions": 35,
-      "loc": 413,
+      "loc": 242,
       "cost": 1.99,
       "byEditor": {
         "VS Code": {
@@ -2120,23 +2358,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 242,
-          "cost": 1.21
+          "cost": 1.21,
+          "locCost": 1.21
         },
         "Claude Code": {
           "tokens": 53184,
           "sessions": 2,
           "interactions": 14,
-          "loc": 171,
-          "cost": 0.78
+          "loc": null,
+          "cost": 0.78,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.21
     },
     {
       "date": "2026-01-28",
       "tokens": 151083,
       "sessions": 4,
       "interactions": 24,
-      "loc": 388,
+      "loc": 251,
       "cost": 2.2,
       "byEditor": {
         "VS Code": {
@@ -2144,23 +2385,26 @@
           "sessions": 2,
           "interactions": 12,
           "loc": 251,
-          "cost": 1.44
+          "cost": 1.44,
+          "locCost": 1.44
         },
         "Claude Code": {
           "tokens": 50430,
           "sessions": 2,
           "interactions": 12,
-          "loc": 137,
-          "cost": 0.76
+          "loc": null,
+          "cost": 0.76,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.44
     },
     {
       "date": "2026-01-29",
       "tokens": 152455,
       "sessions": 6,
       "interactions": 48,
-      "loc": 430,
+      "loc": 246,
       "cost": 2.23,
       "byEditor": {
         "VS Code": {
@@ -2168,23 +2412,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 246,
-          "cost": 1.35
+          "cost": 1.35,
+          "locCost": 1.35
         },
         "Claude Code": {
           "tokens": 63704,
           "sessions": 2,
           "interactions": 16,
-          "loc": 184,
-          "cost": 0.88
+          "loc": null,
+          "cost": 0.88,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.35
     },
     {
       "date": "2026-01-30",
       "tokens": 173153,
       "sessions": 5,
       "interactions": 35,
-      "loc": 404,
+      "loc": 269,
       "cost": 2.25,
       "byEditor": {
         "VS Code": {
@@ -2192,23 +2439,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 269,
-          "cost": 1.38
+          "cost": 1.38,
+          "locCost": 1.38
         },
         "Claude Code": {
           "tokens": 65754,
           "sessions": 2,
           "interactions": 14,
-          "loc": 135,
-          "cost": 0.87
+          "loc": null,
+          "cost": 0.87,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.38
     },
     {
       "date": "2026-02-01",
       "tokens": 143523,
       "sessions": 6,
       "interactions": 48,
-      "loc": 435,
+      "loc": 259,
       "cost": 1.82,
       "byEditor": {
         "VS Code": {
@@ -2216,23 +2466,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 259,
-          "cost": 1.1
+          "cost": 1.1,
+          "locCost": 1.1
         },
         "Claude Code": {
           "tokens": 53535,
           "sessions": 2,
           "interactions": 16,
-          "loc": 176,
-          "cost": 0.72
+          "loc": null,
+          "cost": 0.72,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.1
     },
     {
       "date": "2026-02-02",
       "tokens": 161678,
       "sessions": 5,
       "interactions": 35,
-      "loc": 381,
+      "loc": 230,
       "cost": 2.01,
       "byEditor": {
         "VS Code": {
@@ -2240,23 +2493,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 230,
-          "cost": 1.23
+          "cost": 1.23,
+          "locCost": 1.23
         },
         "Claude Code": {
           "tokens": 62484,
           "sessions": 2,
           "interactions": 14,
-          "loc": 151,
-          "cost": 0.78
+          "loc": null,
+          "cost": 0.78,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.23
     },
     {
       "date": "2026-02-03",
       "tokens": 156154,
       "sessions": 4,
       "interactions": 24,
-      "loc": 451,
+      "loc": 275,
       "cost": 2.07,
       "byEditor": {
         "VS Code": {
@@ -2264,23 +2520,26 @@
           "sessions": 2,
           "interactions": 12,
           "loc": 275,
-          "cost": 1.29
+          "cost": 1.29,
+          "locCost": 1.29
         },
         "Claude Code": {
           "tokens": 64697,
           "sessions": 2,
           "interactions": 12,
-          "loc": 176,
-          "cost": 0.78
+          "loc": null,
+          "cost": 0.78,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.29
     },
     {
       "date": "2026-02-04",
       "tokens": 145605,
       "sessions": 6,
       "interactions": 48,
-      "loc": 466,
+      "loc": 301,
       "cost": 2.14,
       "byEditor": {
         "VS Code": {
@@ -2288,23 +2547,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 301,
-          "cost": 1.37
+          "cost": 1.37,
+          "locCost": 1.37
         },
         "Claude Code": {
           "tokens": 62099,
           "sessions": 2,
           "interactions": 16,
-          "loc": 165,
-          "cost": 0.77
+          "loc": null,
+          "cost": 0.77,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.37
     },
     {
       "date": "2026-02-05",
       "tokens": 134978,
       "sessions": 5,
       "interactions": 35,
-      "loc": 389,
+      "loc": 219,
       "cost": 1.93,
       "byEditor": {
         "VS Code": {
@@ -2312,23 +2574,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 219,
-          "cost": 1.15
+          "cost": 1.15,
+          "locCost": 1.15
         },
         "Claude Code": {
           "tokens": 51172,
           "sessions": 2,
           "interactions": 14,
-          "loc": 170,
-          "cost": 0.78
+          "loc": null,
+          "cost": 0.78,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.15
     },
     {
       "date": "2026-02-06",
       "tokens": 137057,
       "sessions": 4,
       "interactions": 24,
-      "loc": 372,
+      "loc": 244,
       "cost": 2.03,
       "byEditor": {
         "VS Code": {
@@ -2336,23 +2601,26 @@
           "sessions": 2,
           "interactions": 12,
           "loc": 244,
-          "cost": 1.24
+          "cost": 1.24,
+          "locCost": 1.24
         },
         "Claude Code": {
           "tokens": 53805,
           "sessions": 2,
           "interactions": 12,
-          "loc": 128,
-          "cost": 0.79
+          "loc": null,
+          "cost": 0.79,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.24
     },
     {
       "date": "2026-02-07",
       "tokens": 144149,
       "sessions": 6,
       "interactions": 48,
-      "loc": 414,
+      "loc": 275,
       "cost": 2.19,
       "byEditor": {
         "VS Code": {
@@ -2360,23 +2628,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 275,
-          "cost": 1.33
+          "cost": 1.33,
+          "locCost": 1.33
         },
         "Claude Code": {
           "tokens": 58309,
           "sessions": 2,
           "interactions": 16,
-          "loc": 139,
-          "cost": 0.86
+          "loc": null,
+          "cost": 0.86,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.33
     },
     {
       "date": "2026-02-08",
       "tokens": 138882,
       "sessions": 5,
       "interactions": 35,
-      "loc": 455,
+      "loc": 294,
       "cost": 2.05,
       "byEditor": {
         "VS Code": {
@@ -2384,23 +2655,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 294,
-          "cost": 1.19
+          "cost": 1.19,
+          "locCost": 1.19
         },
         "Claude Code": {
           "tokens": 49932,
           "sessions": 2,
           "interactions": 14,
-          "loc": 161,
-          "cost": 0.86
+          "loc": null,
+          "cost": 0.86,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.19
     },
     {
       "date": "2026-02-09",
       "tokens": 152299,
       "sessions": 4,
       "interactions": 24,
-      "loc": 396,
+      "loc": 261,
       "cost": 2.06,
       "byEditor": {
         "VS Code": {
@@ -2408,23 +2682,26 @@
           "sessions": 2,
           "interactions": 12,
           "loc": 261,
-          "cost": 1.24
+          "cost": 1.24,
+          "locCost": 1.24
         },
         "Claude Code": {
           "tokens": 60520,
           "sessions": 2,
           "interactions": 12,
-          "loc": 135,
-          "cost": 0.82
+          "loc": null,
+          "cost": 0.82,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.24
     },
     {
       "date": "2026-02-10",
       "tokens": 151333,
       "sessions": 6,
       "interactions": 48,
-      "loc": 446,
+      "loc": 260,
       "cost": 1.81,
       "byEditor": {
         "VS Code": {
@@ -2432,23 +2709,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 260,
-          "cost": 1.06
+          "cost": 1.06,
+          "locCost": 1.06
         },
         "Claude Code": {
           "tokens": 57188,
           "sessions": 2,
           "interactions": 16,
-          "loc": 186,
-          "cost": 0.75
+          "loc": null,
+          "cost": 0.75,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.06
     },
     {
       "date": "2026-02-11",
       "tokens": 150967,
       "sessions": 5,
       "interactions": 35,
-      "loc": 362,
+      "loc": 217,
       "cost": 2.1,
       "byEditor": {
         "VS Code": {
@@ -2456,23 +2736,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 217,
-          "cost": 1.27
+          "cost": 1.27,
+          "locCost": 1.27
         },
         "Claude Code": {
           "tokens": 47854,
           "sessions": 2,
           "interactions": 14,
-          "loc": 145,
-          "cost": 0.83
+          "loc": null,
+          "cost": 0.83,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.27
     },
     {
       "date": "2026-02-12",
       "tokens": 165117,
       "sessions": 4,
       "interactions": 24,
-      "loc": 427,
+      "loc": 245,
       "cost": 1.88,
       "byEditor": {
         "VS Code": {
@@ -2480,23 +2763,26 @@
           "sessions": 2,
           "interactions": 12,
           "loc": 245,
-          "cost": 1.22
+          "cost": 1.22,
+          "locCost": 1.22
         },
         "Claude Code": {
           "tokens": 63316,
           "sessions": 2,
           "interactions": 12,
-          "loc": 182,
-          "cost": 0.66
+          "loc": null,
+          "cost": 0.66,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.22
     },
     {
       "date": "2026-02-13",
       "tokens": 129185,
       "sessions": 6,
       "interactions": 48,
-      "loc": 437,
+      "loc": 274,
       "cost": 1.94,
       "byEditor": {
         "VS Code": {
@@ -2504,23 +2790,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 274,
-          "cost": 1.15
+          "cost": 1.15,
+          "locCost": 1.15
         },
         "Claude Code": {
           "tokens": 52279,
           "sessions": 2,
           "interactions": 16,
-          "loc": 163,
-          "cost": 0.79
+          "loc": null,
+          "cost": 0.79,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.15
     },
     {
       "date": "2026-02-14",
       "tokens": 143041,
       "sessions": 5,
       "interactions": 35,
-      "loc": 449,
+      "loc": 295,
       "cost": 2.03,
       "byEditor": {
         "VS Code": {
@@ -2528,23 +2817,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 295,
-          "cost": 1.19
+          "cost": 1.19,
+          "locCost": 1.19
         },
         "Claude Code": {
           "tokens": 59197,
           "sessions": 2,
           "interactions": 14,
-          "loc": 154,
-          "cost": 0.84
+          "loc": null,
+          "cost": 0.84,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.19
     },
     {
       "date": "2026-02-16",
       "tokens": 129971,
       "sessions": 6,
       "interactions": 48,
-      "loc": 405,
+      "loc": 218,
       "cost": 2.11,
       "byEditor": {
         "VS Code": {
@@ -2552,23 +2844,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 218,
-          "cost": 1.39
+          "cost": 1.39,
+          "locCost": 1.39
         },
         "Claude Code": {
           "tokens": 48648,
           "sessions": 2,
           "interactions": 16,
-          "loc": 187,
-          "cost": 0.72
+          "loc": null,
+          "cost": 0.72,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.39
     },
     {
       "date": "2026-02-17",
       "tokens": 128736,
       "sessions": 5,
       "interactions": 35,
-      "loc": 430,
+      "loc": 262,
       "cost": 2.04,
       "byEditor": {
         "VS Code": {
@@ -2576,23 +2871,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 262,
-          "cost": 1.19
+          "cost": 1.19,
+          "locCost": 1.19
         },
         "Claude Code": {
           "tokens": 49489,
           "sessions": 2,
           "interactions": 14,
-          "loc": 168,
-          "cost": 0.85
+          "loc": null,
+          "cost": 0.85,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.19
     },
     {
       "date": "2026-02-18",
       "tokens": 129471,
       "sessions": 4,
       "interactions": 24,
-      "loc": 390,
+      "loc": 231,
       "cost": 2.15,
       "byEditor": {
         "VS Code": {
@@ -2600,23 +2898,26 @@
           "sessions": 2,
           "interactions": 12,
           "loc": 231,
-          "cost": 1.34
+          "cost": 1.34,
+          "locCost": 1.34
         },
         "Claude Code": {
           "tokens": 51633,
           "sessions": 2,
           "interactions": 12,
-          "loc": 159,
-          "cost": 0.81
+          "loc": null,
+          "cost": 0.81,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.34
     },
     {
       "date": "2026-02-19",
       "tokens": 152191,
       "sessions": 6,
       "interactions": 48,
-      "loc": 363,
+      "loc": 216,
       "cost": 1.8,
       "byEditor": {
         "VS Code": {
@@ -2624,23 +2925,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 216,
-          "cost": 1.17
+          "cost": 1.17,
+          "locCost": 1.17
         },
         "Claude Code": {
           "tokens": 60300,
           "sessions": 2,
           "interactions": 16,
-          "loc": 147,
-          "cost": 0.63
+          "loc": null,
+          "cost": 0.63,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.17
     },
     {
       "date": "2026-02-20",
       "tokens": 152914,
       "sessions": 5,
       "interactions": 35,
-      "loc": 391,
+      "loc": 233,
       "cost": 1.94,
       "byEditor": {
         "VS Code": {
@@ -2648,23 +2952,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 233,
-          "cost": 1.1
+          "cost": 1.1,
+          "locCost": 1.1
         },
         "Claude Code": {
           "tokens": 55580,
           "sessions": 2,
           "interactions": 14,
-          "loc": 158,
-          "cost": 0.84
+          "loc": null,
+          "cost": 0.84,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.1
     },
     {
       "date": "2026-02-22",
       "tokens": 148395,
       "sessions": 6,
       "interactions": 48,
-      "loc": 402,
+      "loc": 240,
       "cost": 1.93,
       "byEditor": {
         "VS Code": {
@@ -2672,23 +2979,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 240,
-          "cost": 1.17
+          "cost": 1.17,
+          "locCost": 1.17
         },
         "Claude Code": {
           "tokens": 51284,
           "sessions": 2,
           "interactions": 16,
-          "loc": 162,
-          "cost": 0.76
+          "loc": null,
+          "cost": 0.76,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.17
     },
     {
       "date": "2026-02-23",
       "tokens": 143080,
       "sessions": 5,
       "interactions": 35,
-      "loc": 356,
+      "loc": 225,
       "cost": 1.86,
       "byEditor": {
         "VS Code": {
@@ -2696,23 +3006,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 225,
-          "cost": 1.19
+          "cost": 1.19,
+          "locCost": 1.19
         },
         "Claude Code": {
           "tokens": 60205,
           "sessions": 2,
           "interactions": 14,
-          "loc": 131,
-          "cost": 0.67
+          "loc": null,
+          "cost": 0.67,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.19
     },
     {
       "date": "2026-02-24",
       "tokens": 132887,
       "sessions": 4,
       "interactions": 24,
-      "loc": 418,
+      "loc": 235,
       "cost": 1.86,
       "byEditor": {
         "VS Code": {
@@ -2720,23 +3033,26 @@
           "sessions": 2,
           "interactions": 12,
           "loc": 235,
-          "cost": 1.16
+          "cost": 1.16,
+          "locCost": 1.16
         },
         "Claude Code": {
           "tokens": 49100,
           "sessions": 2,
           "interactions": 12,
-          "loc": 183,
-          "cost": 0.7
+          "loc": null,
+          "cost": 0.7,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.16
     },
     {
       "date": "2026-02-25",
       "tokens": 140841,
       "sessions": 6,
       "interactions": 48,
-      "loc": 413,
+      "loc": 250,
       "cost": 1.95,
       "byEditor": {
         "VS Code": {
@@ -2744,23 +3060,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 250,
-          "cost": 1.21
+          "cost": 1.21,
+          "locCost": 1.21
         },
         "Claude Code": {
           "tokens": 51782,
           "sessions": 2,
           "interactions": 16,
-          "loc": 163,
-          "cost": 0.74
+          "loc": null,
+          "cost": 0.74,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.21
     },
     {
       "date": "2026-02-26",
       "tokens": 130409,
       "sessions": 5,
       "interactions": 35,
-      "loc": 381,
+      "loc": 251,
       "cost": 1.69,
       "byEditor": {
         "VS Code": {
@@ -2768,23 +3087,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 251,
-          "cost": 1.06
+          "cost": 1.06,
+          "locCost": 1.06
         },
         "Claude Code": {
           "tokens": 48433,
           "sessions": 2,
           "interactions": 14,
-          "loc": 130,
-          "cost": 0.63
+          "loc": null,
+          "cost": 0.63,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.06
     },
     {
       "date": "2026-02-27",
       "tokens": 137588,
       "sessions": 4,
       "interactions": 24,
-      "loc": 441,
+      "loc": 298,
       "cost": 1.72,
       "byEditor": {
         "VS Code": {
@@ -2792,23 +3114,26 @@
           "sessions": 2,
           "interactions": 12,
           "loc": 298,
-          "cost": 1.02
+          "cost": 1.02,
+          "locCost": 1.02
         },
         "Claude Code": {
           "tokens": 46066,
           "sessions": 2,
           "interactions": 12,
-          "loc": 143,
-          "cost": 0.7
+          "loc": null,
+          "cost": 0.7,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.02
     },
     {
       "date": "2026-02-28",
       "tokens": 133490,
       "sessions": 6,
       "interactions": 48,
-      "loc": 368,
+      "loc": 237,
       "cost": 1.67,
       "byEditor": {
         "VS Code": {
@@ -2816,23 +3141,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 237,
-          "cost": 1
+          "cost": 1,
+          "locCost": 1
         },
         "Claude Code": {
           "tokens": 47501,
           "sessions": 2,
           "interactions": 16,
-          "loc": 131,
-          "cost": 0.67
+          "loc": null,
+          "cost": 0.67,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1
     },
     {
       "date": "2026-03-01",
       "tokens": 151755,
       "sessions": 5,
       "interactions": 35,
-      "loc": 425,
+      "loc": 250,
       "cost": 1.8,
       "byEditor": {
         "VS Code": {
@@ -2840,23 +3168,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 250,
-          "cost": 1.08
+          "cost": 1.08,
+          "locCost": 1.08
         },
         "Claude Code": {
           "tokens": 54112,
           "sessions": 2,
           "interactions": 14,
-          "loc": 175,
-          "cost": 0.72
+          "loc": null,
+          "cost": 0.72,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.08
     },
     {
       "date": "2026-03-02",
       "tokens": 126310,
       "sessions": 4,
       "interactions": 24,
-      "loc": 481,
+      "loc": 299,
       "cost": 1.8,
       "byEditor": {
         "VS Code": {
@@ -2864,23 +3195,26 @@
           "sessions": 2,
           "interactions": 12,
           "loc": 299,
-          "cost": 1.11
+          "cost": 1.11,
+          "locCost": 1.11
         },
         "Claude Code": {
           "tokens": 48652,
           "sessions": 2,
           "interactions": 12,
-          "loc": 182,
-          "cost": 0.69
+          "loc": null,
+          "cost": 0.69,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.11
     },
     {
       "date": "2026-03-03",
       "tokens": 143185,
       "sessions": 6,
       "interactions": 48,
-      "loc": 404,
+      "loc": 247,
       "cost": 1.85,
       "byEditor": {
         "VS Code": {
@@ -2888,23 +3222,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 247,
-          "cost": 1.07
+          "cost": 1.07,
+          "locCost": 1.07
         },
         "Claude Code": {
           "tokens": 52208,
           "sessions": 2,
           "interactions": 16,
-          "loc": 157,
-          "cost": 0.78
+          "loc": null,
+          "cost": 0.78,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.07
     },
     {
       "date": "2026-03-04",
       "tokens": 139563,
       "sessions": 5,
       "interactions": 35,
-      "loc": 441,
+      "loc": 302,
       "cost": 1.97,
       "byEditor": {
         "VS Code": {
@@ -2912,23 +3249,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 302,
-          "cost": 1.33
+          "cost": 1.33,
+          "locCost": 1.33
         },
         "Claude Code": {
           "tokens": 48759,
           "sessions": 2,
           "interactions": 14,
-          "loc": 139,
-          "cost": 0.64
+          "loc": null,
+          "cost": 0.64,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.33
     },
     {
       "date": "2026-03-05",
       "tokens": 133809,
       "sessions": 4,
       "interactions": 24,
-      "loc": 415,
+      "loc": 269,
       "cost": 2.02,
       "byEditor": {
         "VS Code": {
@@ -2936,23 +3276,26 @@
           "sessions": 2,
           "interactions": 12,
           "loc": 269,
-          "cost": 1.29
+          "cost": 1.29,
+          "locCost": 1.29
         },
         "Claude Code": {
           "tokens": 48425,
           "sessions": 2,
           "interactions": 12,
-          "loc": 146,
-          "cost": 0.73
+          "loc": null,
+          "cost": 0.73,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.29
     },
     {
       "date": "2026-03-06",
       "tokens": 129881,
       "sessions": 6,
       "interactions": 48,
-      "loc": 385,
+      "loc": 229,
       "cost": 1.79,
       "byEditor": {
         "VS Code": {
@@ -2960,23 +3303,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 229,
-          "cost": 1.05
+          "cost": 1.05,
+          "locCost": 1.05
         },
         "Claude Code": {
           "tokens": 58028,
           "sessions": 2,
           "interactions": 16,
-          "loc": 156,
-          "cost": 0.74
+          "loc": null,
+          "cost": 0.74,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.05
     },
     {
       "date": "2026-03-07",
       "tokens": 127349,
       "sessions": 5,
       "interactions": 35,
-      "loc": 478,
+      "loc": 311,
       "cost": 1.74,
       "byEditor": {
         "VS Code": {
@@ -2984,23 +3330,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 311,
-          "cost": 1.13
+          "cost": 1.13,
+          "locCost": 1.13
         },
         "Claude Code": {
           "tokens": 46894,
           "sessions": 2,
           "interactions": 14,
-          "loc": 167,
-          "cost": 0.61
+          "loc": null,
+          "cost": 0.61,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.13
     },
     {
       "date": "2026-03-09",
       "tokens": 130652,
       "sessions": 6,
       "interactions": 48,
-      "loc": 464,
+      "loc": 294,
       "cost": 1.72,
       "byEditor": {
         "VS Code": {
@@ -3008,23 +3357,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 294,
-          "cost": 1.1
+          "cost": 1.1,
+          "locCost": 1.1
         },
         "Claude Code": {
           "tokens": 46499,
           "sessions": 2,
           "interactions": 16,
-          "loc": 170,
-          "cost": 0.62
+          "loc": null,
+          "cost": 0.62,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.1
     },
     {
       "date": "2026-03-10",
       "tokens": 134755,
       "sessions": 5,
       "interactions": 35,
-      "loc": 405,
+      "loc": 240,
       "cost": 1.93,
       "byEditor": {
         "VS Code": {
@@ -3032,23 +3384,26 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 240,
-          "cost": 1.23
+          "cost": 1.23,
+          "locCost": 1.23
         },
         "Claude Code": {
           "tokens": 57589,
           "sessions": 2,
           "interactions": 14,
-          "loc": 165,
-          "cost": 0.7
+          "loc": null,
+          "cost": 0.7,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.23
     },
     {
       "date": "2026-03-11",
       "tokens": 127870,
       "sessions": 4,
       "interactions": 24,
-      "loc": 369,
+      "loc": 225,
       "cost": 1.6,
       "byEditor": {
         "VS Code": {
@@ -3056,23 +3411,26 @@
           "sessions": 2,
           "interactions": 12,
           "loc": 225,
-          "cost": 1
+          "cost": 1,
+          "locCost": 1
         },
         "Claude Code": {
           "tokens": 44194,
           "sessions": 2,
           "interactions": 12,
-          "loc": 144,
-          "cost": 0.6
+          "loc": null,
+          "cost": 0.6,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1
     },
     {
       "date": "2026-03-12",
       "tokens": 130831,
       "sessions": 6,
       "interactions": 48,
-      "loc": 389,
+      "loc": 242,
       "cost": 1.76,
       "byEditor": {
         "VS Code": {
@@ -3080,23 +3438,26 @@
           "sessions": 4,
           "interactions": 32,
           "loc": 242,
-          "cost": 1.06
+          "cost": 1.06,
+          "locCost": 1.06
         },
         "Claude Code": {
           "tokens": 44442,
           "sessions": 2,
           "interactions": 16,
-          "loc": 147,
-          "cost": 0.7
+          "loc": null,
+          "cost": 0.7,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.06
     },
     {
       "date": "2026-03-13",
       "tokens": 130415,
       "sessions": 5,
       "interactions": 35,
-      "loc": 444,
+      "loc": 283,
       "cost": 1.86,
       "byEditor": {
         "VS Code": {
@@ -3104,16 +3465,19 @@
           "sessions": 3,
           "interactions": 21,
           "loc": 283,
-          "cost": 1.16
+          "cost": 1.16,
+          "locCost": 1.16
         },
         "Claude Code": {
           "tokens": 56987,
           "sessions": 2,
           "interactions": 14,
-          "loc": 161,
-          "cost": 0.7
+          "loc": null,
+          "cost": 0.7,
+          "locCost": 0
         }
-      }
+      },
+      "locCost": 1.16
     }
   ],
   "sessionSamples": [
@@ -13114,5 +13478,13 @@
       }
     }
   ],
-  "hasModelComparison": true
+  "hasModelComparison": true,
+  "locScope": {
+    "measured": [
+      "VS Code"
+    ],
+    "unmeasured": [
+      "Claude Code"
+    ]
+  }
 }

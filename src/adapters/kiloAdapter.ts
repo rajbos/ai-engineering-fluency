@@ -7,7 +7,8 @@ import { createEmptySessionUsageAnalysis } from '../usageAnalysis';
 import { pathExists } from '../utils/fsAsync';
 import { isUnsafeObjectKey } from '../utils/protoGuard';
 import { applyModelSwitchingStats } from './modelSwitching';
-import { buildOpenCodeFamilyTurns } from './openCodeFamilyTurns';
+import { buildOpenCodeFamilyTurns, openCodeFamilyPartEditLines } from './openCodeFamilyTurns';
+import { EditScopeAccumulator } from '../editScopeFromToolCall';
 
 export class KiloAdapter implements IEcosystemAdapter, IDiscoverableEcosystem, IAnalyzableEcosystem {
 	readonly id = 'kilo';
@@ -126,19 +127,21 @@ export class KiloAdapter implements IEcosystemAdapter, IDiscoverableEcosystem, I
 		const analysis = createEmptySessionUsageAnalysis();
 		const messages = await this.kilo.getKiloMessagesForSession(sessionFile);
 		const models: string[] = [];
+		const edits = new EditScopeAccumulator();
 		for (const msg of messages) {
 			if (msg.role === 'user') { analysis.modeUsage.cli++; }
 			if (msg.role === 'assistant') {
-				await this.processKiloAssistantMessage(msg, analysis, models);
+				await this.processKiloAssistantMessage(msg, analysis, models, edits);
 			}
 		}
+		analysis.editScope = edits.toEditScope();
 		if (models.length > 0) {
 			applyModelSwitchingStats(analysis, models, ctx.modelPricing);
 		}
 		return analysis;
 	}
 
-	private async processKiloAssistantMessage(msg: any, analysis: import('../types').SessionUsageAnalysis, models: string[]): Promise<void> {
+	private async processKiloAssistantMessage(msg: any, analysis: import('../types').SessionUsageAnalysis, models: string[], edits: EditScopeAccumulator): Promise<void> {
 		models.push(msg.modelID || 'unknown');
 		const parts = await this.kilo.getKiloPartsForMessage(msg.id);
 		for (const part of parts) {
@@ -146,6 +149,8 @@ export class KiloAdapter implements IEcosystemAdapter, IDiscoverableEcosystem, I
 			if (typeof part.tool !== 'string' || isUnsafeObjectKey(part.tool)) { continue; }
 			analysis.toolCalls.total++;
 			analysis.toolCalls.byTool[part.tool] = (analysis.toolCalls.byTool[part.tool] || 0) + 1;
+			const lines = openCodeFamilyPartEditLines(part);
+			if (lines) { edits.addLines(lines); }
 		}
 	}
 }

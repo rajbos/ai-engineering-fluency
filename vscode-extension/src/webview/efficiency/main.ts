@@ -19,7 +19,9 @@ import type {
 	EfficiencyBucket,
 	EfficiencyBucketPoint,
 	EfficiencyBucketResolution,
+	EfficiencyDailyVolume,
 	EfficiencyDelta,
+	EfficiencyLocScope,
 	EfficiencyRange,
 	EfficiencyRangeId,
 	EfficiencyViewData,
@@ -33,6 +35,7 @@ import type {
 	ModelSessionFilter,
 	SkillImpact,
 	SkillUsageTrends,
+	ValueSignals,
 } from '../../../../src/efficiencyAnalysis';
 import {
 	EFFICIENCY_RANGE_OPTIONS,
@@ -59,6 +62,7 @@ import {
 	windowHasModelData,
 	listEligibleModels,
 	reconcileModelSelection,
+	summarizeLocScope,
 	valueSignalsEqual,
 } from '../../../../src/efficiencyAnalysis';
 import {
@@ -220,6 +224,8 @@ interface ScopedData {
 	buckets: EfficiencyBucket[];
 	points: EfficiencyBucketPoint[];
 	hasLoc: boolean;
+	/** Which editors the line-based ratios cover in the current range and editor scope. */
+	locScope: EfficiencyLocScope;
 	hasDuration: boolean;
 	hasRetry: boolean;
 	hasApply: boolean;
@@ -236,6 +242,32 @@ interface ScopedData {
 	includesToday: boolean;
 	/** Editor this view is scoped to, or undefined for every editor. */
 	editor: string | undefined;
+}
+
+/** Which editors' lines the ratios cover over `range`, narrowed to `editor` when one is selected. */
+function scopedLocScope(volume: EfficiencyDailyVolume[], range: EfficiencyRange, editor: string | undefined): EfficiencyLocScope {
+	const scoped = summarizeLocScope(volume.filter(day => day.date >= range.startKey && day.date <= range.endKey));
+	if (!editor) { return scoped; }
+	return { measured: scoped.measured.filter(e => e === editor), unmeasured: scoped.unmeasured.filter(e => e === editor) };
+}
+
+/** Joins editor names for a sentence: "A, B and C". */
+function joinEditors(editors: string[]): string {
+	return editors.length <= 1 ? editors.join('') : `${editors.slice(0, -1).join(', ')} ${localize('efficiency.loc.and')} ${editors.at(-1)}`;
+}
+
+/**
+ * The on-the-spot scope sentence for a lines-based number: none measured, only some editors measured, or null
+ * when every editor with activity reports lines (nothing to qualify).
+ */
+function locScopeNote(scope: EfficiencyLocScope): string | null {
+	if (scope.measured.length === 0) {
+		return scope.unmeasured.length > 0
+			? localizeFormat('efficiency.loc.noneMeasured', joinEditors(scope.unmeasured))
+			: localize('efficiency.loc.noneMeasuredGeneric');
+	}
+	if (scope.unmeasured.length === 0) { return null; }
+	return localizeFormat('efficiency.loc.partial', joinEditors(scope.measured), joinEditors(scope.unmeasured));
 }
 
 /** Recomputes every scoped series from the cached aggregates — no host round trip, no log reparse. */
@@ -258,7 +290,7 @@ function computeScopedData(d: EfficiencyViewData): ScopedData {
 			resolution: 'weekly',
 			buckets: buildEfficiencyBuckets(resolveEfficiencyRange('last12w', now), 'weekly'),
 			points: d.weekly,
-			hasLoc: d.hasLoc, hasDuration: d.hasDuration, hasRetry: d.hasRetry, hasApply: d.hasApply,
+			hasLoc: d.hasLoc, locScope: d.locScope ?? { measured: [], unmeasured: [] }, hasDuration: d.hasDuration, hasRetry: d.hasRetry, hasApply: d.hasApply,
 			skills: d.skillTrends, skillImpact: d.skillImpact, hasSkills: d.hasSkills,
 			behaviorGap: false,
 			includesToday: true,
@@ -277,7 +309,8 @@ function computeScopedData(d: EfficiencyViewData): ScopedData {
 		resolution: activeResolution(scope, now),
 		buckets,
 		points,
-		hasLoc: points.some(p => p.loc > 0),
+		hasLoc: points.some(p => p.loc !== null && p.loc > 0),
+		locScope: scopedLocScope(d.dailyVolume, range, editor),
 		hasDuration: points.some(p => p.activeMinutesPerSession !== null),
 		hasRetry: points.some(p => p.retryRate !== null),
 		hasApply: points.some(p => p.applyRate !== null),
@@ -585,6 +618,8 @@ type TrendSpec = {
 	format: (v: number) => string;
 	available: boolean;
 	unavailableHint: string;
+	/** Qualifier shown on the card when the number only covers some editors; trend badges never appear without it. */
+	scopeNote?: string | null;
 };
 
 function buildTrendSpecs(s: ScopedData): TrendSpec[] {
@@ -594,7 +629,8 @@ function buildTrendSpecs(s: ScopedData): TrendSpec[] {
 			id: 'cost-per-kloc', title: '💰 Cost per 1K lines changed', goodDirection: 'down',
 			desc: 'Estimated cost divided by lines of code added + removed. The headline "value per dollar" ratio.',
 			values: w.map(x => x.costPerKloc), format: v => `$${v.toFixed(2)}`,
-			available: s.hasLoc, unavailableHint: 'No lines-of-code data found in your sessions yet.',
+			available: s.hasLoc, unavailableHint: locUnavailableHint(s),
+			scopeNote: locScopeNote(s.locScope),
 		},
 		{
 			id: 'tokens-per-session', title: '🎟️ Tokens per session', goodDirection: 'down',
@@ -630,9 +666,16 @@ function buildTrendSpecs(s: ScopedData): TrendSpec[] {
 			id: 'loc-per-dollar', title: '📦 Lines changed per dollar', goodDirection: 'up',
 			desc: 'Output per unit of spend — the inverse view of cost per 1K lines.',
 			values: w.map(x => x.locPerDollar), format: v => v.toFixed(0),
-			available: s.hasLoc, unavailableHint: 'No lines-of-code data found in your sessions yet.',
+			available: s.hasLoc, unavailableHint: locUnavailableHint(s),
+			scopeNote: locScopeNote(s.locScope),
 		},
 	];
+}
+
+/** Why a lines-based card is empty: "Not measured" with the reason, or measured-but-zero. */
+function locUnavailableHint(s: ScopedData): string {
+	if (s.locScope.measured.length === 0) { return `${localize('efficiency.loc.notMeasured')} ${locScopeNote(s.locScope)}`; }
+	return localize('efficiency.loc.measuredNoChanges');
 }
 
 function renderTrendsTab(d: EfficiencyViewData, s: ScopedData): string {
@@ -644,6 +687,7 @@ function renderTrendsTab(d: EfficiencyViewData, s: ScopedData): string {
 			<div class="trend-card" id="trend-card-${spec.id}" tabindex="-1">
 				<h3><span>${spec.title}</span>${spec.available ? trendBadge(spec.values, spec.goodDirection) : ''}</h3>
 				<p class="trend-desc">${escapeHtml(spec.desc)}</p>
+				${spec.available && spec.scopeNote ? `<p class="trend-scope-note">${escapeHtml(spec.scopeNote)}</p>` : ''}
 				${body}
 			</div>`;
 	}).join('');
@@ -836,6 +880,16 @@ async function drawSkillsChart(s: ScopedData, generation: number): Promise<void>
 	} as never));
 }
 
+/** Sub-line of the Value tab's lines-per-dollar card: the basis, or the reason it is not measured. */
+function valueLocSub(v: ValueSignals, scope: EfficiencyLocScope): string {
+	if (v.linesChanged === null) { return `${localize('efficiency.loc.notMeasured')} ${locScopeNote(scope) ?? ''}`.trim(); }
+	const basis = v.locPerDollar !== null
+		? localizeFormat('efficiency.loc.valueBasis', formatCompact(v.linesChanged), `$${v.locCost.toFixed(2)}`)
+		: localize('efficiency.loc.valueNeedsCost');
+	const note = locScopeNote(scope);
+	return note ? `${basis} ${note}` : basis;
+}
+
 function renderValueTab(d: EfficiencyViewData): string {
 	const v = d.value;
 	const cards: string[] = [];
@@ -859,8 +913,8 @@ function renderValueTab(d: EfficiencyViewData): string {
 		</div>`);
 	cards.push(`
 		<div class="value-card"><h3>📦 Lines changed per dollar</h3>
-			<div class="value-big">${v.locPerDollar !== null ? v.locPerDollar.toFixed(0) : '—'}</div>
-			<div class="value-sub">${v.locPerDollar !== null ? `${formatCompact(v.linesChanged)} lines over ~$${v.periodCost.toFixed(2)} in the last 30 days` : 'Needs lines-of-code data and non-zero estimated cost'}</div>
+			<div class="value-big">${v.linesChanged === null ? escapeHtml(localize('efficiency.loc.notMeasuredShort')) : v.locPerDollar !== null ? v.locPerDollar.toFixed(0) : '—'}</div>
+			<div class="value-sub">${escapeHtml(valueLocSub(v, d.locScope ?? { measured: [], unmeasured: [] }))}</div>
 		</div>`);
 	if (v.aiPrs !== null) {
 		cards.push(`
@@ -891,6 +945,7 @@ function renderCombinedTab(d: EfficiencyViewData, s: ScopedData): string {
 	return `
 		${renderScopeToolbar(d, s)}
 		<p class="eff-section-note">Everything on one chart. Ratio lines are <b>indexed to 100</b> at their first measured bucket so different units share one axis — a line falling below 100 means that ratio improved (except apply rate, where up is good). Bars show raw lines-of-code output per bucket: efficiency gains only count if the bars hold up.</p>
+		${locScopeNote(s.locScope) ? `<p class="eff-section-note trend-scope-note">${escapeHtml(`${localize('efficiency.loc.combinedPrefix')} ${locScopeNote(s.locScope)}`)}</p>` : ''}
 		${renderBucketSection(d, s, 'combined')}
 		<div class="combined-wrap"><canvas id="combined-chart"></canvas></div>`;
 }

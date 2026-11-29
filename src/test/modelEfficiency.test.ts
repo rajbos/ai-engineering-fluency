@@ -647,7 +647,7 @@ test('accumulateDayAndEditorModelCounters: writes one whole-session record per m
 	assert.equal(recA.editTurns, 3);
 	assert.equal(recA.oneShotEditTurns, 2);
 	assert.ok(Math.abs(recA.share - 700 / 1000) < 1e-9);
-	assert.ok(Math.abs(recA.loc - 10 * 0.7) < 1e-9);
+	assert.ok(Math.abs(recA.loc! - 10 * 0.7) < 1e-9);
 	// The editor slice carries the same record.
 	assert.equal(entry.editorModelEfficiency!['VS Code']['a'].sessionRecords!.length, 1);
 });
@@ -1011,4 +1011,20 @@ test('accumulateDayAndEditorModelTokens: the Claude Code (VS Code) label is its 
 	assert.deepEqual(Object.keys(entry.editorModelEfficiency!).sort(), ['Claude Code (VS Code)', 'Claude Code CLI']);
 	assert.equal(entry.modelEfficiency!['gpt-5'].inputTokens, 1000);
 	assert.deepEqual(mergedEditorSlices(entry)['gpt-5'], entry.modelEfficiency!['gpt-5']);
+});
+
+test('accumulateDailyModelCounters: lines are only attributed for sessions that measured them (0 is measured, undefined is not)', () => {
+    const usage = { 'm': { inputTokens: 100, outputTokens: 10, sessions: 1 } };
+    const daily: DailyModelEfficiency = {};
+    accumulateDailyModelCounters(daily, { modelUsage: usage, modelEfficiency: { m: counters({ calls: 1 }) } });
+    assert.equal(daily['m'].locSessionShare, undefined, 'unmeasured session adds no coverage');
+    assert.equal(daily['m'].sessionRecords![0].loc, undefined);
+    accumulateDailyModelCounters(daily, { modelUsage: usage, modelEfficiency: { m: counters({ calls: 1 }) }, linesAdded: 0, linesRemoved: 0 });
+    assert.equal(daily['m'].locSessionShare, 1, 'measured zero counts as measured');
+    assert.equal(daily['m'].sessionRecords![1].loc, 0);
+    assert.equal(daily['m'].linesAdded, 0);
+});
+
+test('isEditToolName recognises Mistral search_replace', () => {
+    assert.equal(isEditToolName('search_replace'), true);
 });

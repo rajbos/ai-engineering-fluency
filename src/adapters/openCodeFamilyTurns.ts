@@ -1,6 +1,7 @@
 import type { ChatTurn } from '../types';
 import { createEmptyContextRefs } from '../tokenEstimation';
 import { getOpenCodeFamilyMessageTokens, type OpenCodeFamilyTokenFields } from '../openCodeFamilyTokens';
+import { editScopeFromToolCall, type ToolCallEditLines } from '../editScopeFromToolCall';
 
 /**
  * Turn building shared by the OpenCode-family adapters (OpenCode and Kilo Code),
@@ -27,7 +28,16 @@ interface OpenCodeFamilyPart {
 	type?: string;
 	text?: string;
 	tool?: string;
-	state?: { input?: unknown; output?: string };
+	state?: { status?: string; input?: unknown; output?: string };
+}
+
+/**
+ * Lines changed by an OpenCode/Kilo tool part, or null for a non-edit tool or one that did not
+ * complete successfully (`state.status` other than `completed`, e.g. `error`). Counts only.
+ */
+export function openCodeFamilyPartEditLines(part: OpenCodeFamilyPart): ToolCallEditLines | null {
+	if (part.type !== 'tool' || !part.tool || part.state?.status !== 'completed') { return null; }
+	return editScopeFromToolCall(part.tool, part.state.input);
 }
 
 /** Loads the parts of one message from the editor's session store. */

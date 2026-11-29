@@ -104,8 +104,10 @@ export interface EfficiencyBucketPoint {
 	tokens: number;
 	/** Estimated cost in USD (Copilot AI-Credit pricing, matching the Chart view's cost series). */
 	cost: number;
-	/** Lines added + removed. */
-	loc: number;
+	/** Lines added + removed over the editors that measure lines; null = not measured (never 0). */
+	loc: number | null;
+	/** Cost of the editors that measured lines (the denominator of the two line ratios). */
+	locCost: number;
 	interactions: number;
 	tokensPerSession: number | null;
 	/** Interactions (turns) per session. */
@@ -360,8 +362,13 @@ export interface EfficiencyVolumeSlice {
 	tokens: number;
 	sessions: number;
 	interactions: number;
-	/** Lines added + removed. */
-	loc: number;
+	/**
+	 * Lines added + removed over the editors that measure lines. Null means NOT MEASURED (no editor
+	 * in this slice can detect edits) — never 0, and never summed as 0.
+	 */
+	loc: number | null;
+	/** Cost of exactly the editors that measured lines: the matching denominator for the line ratios. */
+	locCost: number;
 	/** Estimated cost in USD on the Copilot AI-Credit basis. */
 	cost: number;
 }
@@ -381,14 +388,26 @@ export interface EfficiencyDailyVolume extends EfficiencyVolumeSlice {
 }
 
 function emptyVolumeSlice(): EfficiencyVolumeSlice {
-	return { tokens: 0, sessions: 0, interactions: 0, loc: 0, cost: 0 };
+	return { tokens: 0, sessions: 0, interactions: 0, loc: null, locCost: 0, cost: 0 };
+}
+
+/** Sums two optional measurements: null only when neither side measured anything. */
+function addNullable(a: number | null, b: number | null | undefined): number | null {
+	if (a === null && (b === null || b === undefined)) { return null; }
+	return (a ?? 0) + (b ?? 0);
+}
+
+/** Lines added + removed, or null when neither was measured. */
+function measuredLoc(entry: { linesAdded?: number; linesRemoved?: number }): number | null {
+	return entry.linesAdded === undefined && entry.linesRemoved === undefined ? null : (entry.linesAdded ?? 0) + (entry.linesRemoved ?? 0);
 }
 
 function addVolumeSlice(target: EfficiencyVolumeSlice, source: EfficiencyVolumeSlice): void {
 	target.tokens += source.tokens;
 	target.sessions += source.sessions;
 	target.interactions += source.interactions;
-	target.loc += source.loc;
+	target.loc = addNullable(target.loc, source.loc);
+	target.locCost += source.locCost ?? 0;
 	target.cost += source.cost;
 }
 
@@ -399,13 +418,16 @@ function addVolumeSlice(target: EfficiencyVolumeSlice, source: EfficiencyVolumeS
  */
 export function toEfficiencyDailyVolume(dailyStats: DailyTokenStats[], deps: EfficiencyDeps): EfficiencyDailyVolume[] {
 	return dailyStats.map(day => {
+		const cost = deps.calculateEstimatedCost(day.modelUsage, 'copilot');
 		const entry: EfficiencyDailyVolume = {
 			date: day.date,
 			tokens: day.tokens,
 			sessions: day.sessions,
 			interactions: day.interactions,
-			loc: (day.linesAdded ?? 0) + (day.linesRemoved ?? 0),
-			cost: deps.calculateEstimatedCost(day.modelUsage, 'copilot'),
+			loc: measuredLoc(day),
+			// Without a per-editor split the whole day is the only set there is; with one it is overwritten below.
+			locCost: measuredLoc(day) === null ? 0 : cost,
+			cost,
 		};
 		const editors = Object.keys(day.editorUsage ?? {});
 		if (editors.length > 0) {
@@ -416,14 +438,44 @@ export function toEfficiencyDailyVolume(dailyStats: DailyTokenStats[], deps: Eff
 					tokens: usage.tokens,
 					sessions: usage.sessions,
 					interactions: usage.interactions ?? 0,
-					loc: (usage.linesAdded ?? 0) + (usage.linesRemoved ?? 0),
+					loc: measuredLoc(usage),
+					locCost: 0,
 					cost: deps.calculateEstimatedCost(day.editorModelUsage?.[editor] ?? {}, 'copilot'),
 				};
+				if (byEditor[editor].loc !== null) { byEditor[editor].locCost = byEditor[editor].cost; }
 			}
 			entry.byEditor = byEditor;
+			// The cost behind the line ratios is the cost of the editors that measured lines, no more.
+			entry.locCost = Object.values(byEditor).reduce((sum, slice) => sum + slice.locCost, 0);
 		}
 		return entry;
 	});
+}
+
+/** Which editors' lines the line-based ratios cover, so every view can say so on the spot. */
+export interface EfficiencyLocScope {
+	/** Editors that report lines changed (their cost and lines feed the ratios). */
+	measured: string[];
+	/** Editors with activity whose adapter cannot detect edits: not measured, excluded from the ratios. */
+	unmeasured: string[];
+}
+
+/** Splits the editors present in `volume` into those that measure lines changed and those that do not. */
+export function summarizeLocScope(volume: EfficiencyDailyVolume[]): EfficiencyLocScope {
+	const measured = new Set<string>();
+	const seen = new Map<string, number>();
+	for (const day of volume) {
+		for (const [editor, slice] of Object.entries(day.byEditor ?? {})) {
+			if (editor === UNKNOWN_EDITOR) { continue; }
+			seen.set(editor, (seen.get(editor) ?? 0) + slice.tokens);
+			if (slice.loc !== null) { measured.add(editor); }
+		}
+	}
+	const byUse = (a: string, b: string): number => (seen.get(b) ?? 0) - (seen.get(a) ?? 0) || a.localeCompare(b);
+	return {
+		measured: [...measured].sort(byUse),
+		unmeasured: [...seen.keys()].filter(editor => !measured.has(editor)).sort(byUse),
+	};
 }
 
 /**
@@ -554,11 +606,13 @@ export function buildEfficiencyBucketSeries(
 			tokens: v.tokens,
 			cost: v.cost,
 			loc: v.loc,
+			locCost: v.locCost,
 			interactions: v.interactions,
 			tokensPerSession: ratio(v.tokens, v.sessions),
 			turnsPerSession: ratio(v.interactions, v.sessions),
-			costPerKloc: v.loc > 0 ? v.cost / (v.loc / 1000) : null,
-			locPerDollar: v.cost > 0 ? v.loc / v.cost : null,
+			// Numerator and denominator come from the same (measuring) editors, and null stays null.
+			costPerKloc: v.loc !== null && v.loc > 0 && v.locCost > 0 ? v.locCost / (v.loc / 1000) : null,
+			locPerDollar: v.loc !== null && v.locCost > 0 ? v.loc / v.locCost : null,
 			activeMinutesPerSession: a.durationSessions > 0 ? (a.activeDurationMs / a.durationSessions) / 60_000 : null,
 			retryRate: a.editTurns >= MIN_EDIT_TURNS_PER_WEEK ? a.retries / a.editTurns : null,
 			applyRate: ratio(a.applies, a.codeBlocks),
@@ -925,8 +979,10 @@ export interface ValueSignalsInput {
 	/** Estimated cost of the analysis period in USD. */
 	periodCost: number;
 	applyUsage?: ApplyButtonUsage;
-	/** Lines added + removed over the analysis period. */
-	linesChanged: number;
+	/** Lines added + removed over the analysis period, over the editors that measure lines; null = not measured. */
+	linesChanged: number | null;
+	/** Cost of exactly those editors; the denominator of lines per dollar. Defaults to `periodCost` when omitted. */
+	locCost?: number;
 	now?: Date;
 }
 
@@ -952,9 +1008,12 @@ export interface ValueSignals {
 	applyRate: number | null;
 	appliedBlocks: number;
 	totalBlocks: number;
-	/** Lines of code changed per dollar over the analysis period. */
+	/** Lines changed per dollar over the analysis period, over the editors that measure lines only; null when none do. */
 	locPerDollar: number | null;
-	linesChanged: number;
+	/** Lines added + removed over the editors that measure lines; null = not measured (never 0). */
+	linesChanged: number | null;
+	/** Cost of the editors that measured lines (matches `linesChanged`). */
+	locCost: number;
 	periodCost: number;
 }
 
@@ -970,8 +1029,14 @@ function prsPerWeekRate(prs: number | null, since: string | null, now: Date): nu
 	return prs / weeks;
 }
 
+/** Lines per dollar over the measuring editors; null when lines were not measured or there is no cost. */
+function linesPerDollar(linesChanged: number | null, locCost: number): number | null {
+	return linesChanged !== null && linesChanged > 0 && locCost > 0 ? linesChanged / locCost : null;
+}
+
 export function computeValueSignals(input: ValueSignalsInput): ValueSignals {
 	const { userPrs, mergedPrs, aiPrs, prsSince, periodCost, applyUsage, linesChanged } = input;
+	const locCost = input.locCost ?? periodCost;
 	const current = input.now ?? new Date();
 	// Merged PRs are the truer "shipped" count; fall back to authored when a
 	// provider or fixture carries no merge state.
@@ -986,8 +1051,9 @@ export function computeValueSignals(input: ValueSignalsInput): ValueSignals {
 		applyRate: applyUsage && applyUsage.totalCodeBlocks > 0 ? applyUsage.totalApplies / applyUsage.totalCodeBlocks : null,
 		appliedBlocks: applyUsage?.totalApplies ?? 0,
 		totalBlocks: applyUsage?.totalCodeBlocks ?? 0,
-		locPerDollar: periodCost > 0 && linesChanged > 0 ? linesChanged / periodCost : null,
+		locPerDollar: linesPerDollar(linesChanged, locCost),
 		linesChanged,
+		locCost,
 		periodCost,
 	};
 }
@@ -1003,7 +1069,7 @@ export function valueSignalsEqual(a: ValueSignals | undefined, b: ValueSignals |
 	if (!a || !b) { return a === b; }
 	const keys: (keyof ValueSignals)[] = [
 		'userPrs', 'mergedPrs', 'aiPrs', 'prsSince', 'prsPerWeek', 'costPerMergedPr',
-		'applyRate', 'appliedBlocks', 'totalBlocks', 'locPerDollar', 'linesChanged', 'periodCost',
+		'applyRate', 'appliedBlocks', 'totalBlocks', 'locPerDollar', 'linesChanged', 'locCost', 'periodCost',
 	];
 	return keys.every((key) => a[key] === b[key]);
 }
@@ -1289,7 +1355,10 @@ export interface ModelPeriodMetrics {
 	costBasis: ModelCostBasis;
 	/** True when every session folded into this side carries exact Copilot billing. */
 	exactCostAvailable: boolean;
-	loc: number;
+	/** Lines added + removed over the sessions that measured lines; null when none did ("not measured", never 0). */
+	loc: number | null;
+	/** Session equivalents that measured lines (of `sessionShare`): the coverage behind `loc` and `costPerKloc`. */
+	locSessionShare: number;
 	costPerEditTurn: number | null;
 	costPerSession: number | null;
 	costPerKloc: number | null;
@@ -1527,7 +1596,12 @@ function addSessionRecord(totals: DailyModelEfficiencyEntry, rec: ModelSessionRe
 		totals.exactCost = (totals.exactCost ?? 0) + rec.exactCost;
 		totals.exactCostSessions = (totals.exactCostSessions ?? 0) + 1;
 	}
-	totals.linesAdded += rec.loc;
+	if (rec.loc !== undefined) {
+		totals.linesAdded += rec.loc;
+		totals.locSessionShare = (totals.locSessionShare ?? 0) + rec.share;
+		totals.locCost = (totals.locCost ?? 0) + rec.cost;
+		if (rec.exactCost !== undefined) { totals.locExactCost = (totals.locExactCost ?? 0) + rec.exactCost; }
+	}
 	totals.applies += rec.applies;
 	totals.codeBlocks += rec.codeBlocks;
 	if (rec.activeDurationMs > 0) {
@@ -1594,6 +1668,21 @@ export function computeOutlierCutoffTokens(
 	return tokens[lo] + (tokens[hi] - tokens[lo]) * (pos - lo);
 }
 
+/**
+ * Lines coverage of one side. "Not measured" is null, never 0: only sessions whose adapter detects
+ * edits contribute lines, and the cost per 1K lines uses the cost of those same sessions. Entries
+ * written before coverage was tracked carry no coverage fields: lines > 0 there means the session
+ * measured them, and all of that entry's cost is the matching cost.
+ */
+function periodLocCoverage(totals: DailyModelEfficiencyEntry, cost: number, costBasis: ModelCostBasis, exactCostAvailable: boolean): { loc: number | null; locSessionShare: number; locCost: number } {
+	const legacy = totals.locSessionShare === undefined && totals.linesAdded + totals.linesRemoved > 0;
+	const locSessionShare = legacy ? totals.sessionShare : totals.locSessionShare ?? 0;
+	const loc = locSessionShare > 0 ? totals.linesAdded + totals.linesRemoved : null;
+	if (legacy) { return { loc, locSessionShare, locCost: cost }; }
+	const exact = exactCostAvailable ? totals.locExactCost ?? 0 : 0;
+	return { loc, locSessionShare, locCost: costBasis === 'exact' ? exact : totals.locCost ?? 0 };
+}
+
 function finishPeriodMetrics(
 	model: string,
 	periodLabel: string,
@@ -1614,7 +1703,7 @@ function finishPeriodMetrics(
 	const exactCostAvailable = totals.sessions > 0 && (totals.exactCostSessions ?? 0) >= totals.sessions;
 	const costUsable = costBasis === 'provider' || exactCostAvailable;
 	const cost = costBasis === 'exact' ? (exactCostAvailable ? totals.exactCost ?? 0 : 0) : totals.cost;
-	const loc = totals.linesAdded + totals.linesRemoved;
+	const { loc, locSessionShare, locCost } = periodLocCoverage(totals, cost, costBasis, exactCostAvailable);
 	const enoughSessions = totals.sessionShare >= MIN_SESSION_SHARE_FOR_COMPARE;
 	const enoughEdits = totals.editTurns >= MIN_EDIT_TURNS_FOR_COMPARE;
 
@@ -1631,9 +1720,10 @@ function finishPeriodMetrics(
 		costBasis,
 		exactCostAvailable,
 		loc,
+		locSessionShare,
 		costPerEditTurn: gatedRatio(cost, totals.editTurns, enoughEdits && costUsable),
 		costPerSession: gatedRatio(cost, totals.sessionShare, enoughSessions && costUsable),
-		costPerKloc: gatedRatio(cost * 1000, loc, enoughSessions && costUsable),
+		costPerKloc: gatedRatio(locCost * 1000, loc ?? 0, enoughSessions && costUsable && loc !== null),
 		dollarsPerMTokens: gatedRatio(cost * 1_000_000, tokens, costUsable),
 		tokensPerEditTurn: gatedRatio(turnTokens, totals.editTurns, enoughEdits),
 		tokensPerSession: gatedRatio(tokens, totals.sessionShare, enoughSessions),
@@ -2074,12 +2164,25 @@ function taskMixDivergence(a: { [c: string]: number }, b: { [c: string]: number 
 	return divergence / 2;
 }
 
+function locCoverageCaveat(side: ModelPeriodMetrics): string | null {
+	if (side.sessionShare <= 0) { return null; }
+	if (side.locSessionShare <= 0) {
+		return `${side.displayName} (${side.periodLabel}) has no sessions from an editor that records lines changed, so its cost per 1000 lines is not measured (shown as “—”, not 0).`;
+	}
+	if (side.locSessionShare < side.sessionShare - 1e-9) {
+		return `Cost per 1000 lines for ${side.displayName} (${side.periodLabel}) covers ${side.locSessionShare.toFixed(1)} of ${side.sessionShare.toFixed(1)} session equivalents: only editors that record lines changed are included.`;
+	}
+	return null;
+}
+
 function buildCaveats(a: ModelPeriodMetrics, b: ModelPeriodMetrics): string[] {
 	const caveats: string[] = [];
 	for (const side of [a, b]) {
 		if (side.costBasis === 'exact' && !side.exactCostAvailable) {
 			caveats.push(`${side.displayName} (${side.periodLabel}) has no exact Copilot billing for all of its sessions, so its cost rows show “—” on the exact-billing basis rather than mixing in estimates.`);
 		}
+		const locCaveat = locCoverageCaveat(side);
+		if (locCaveat) { caveats.push(locCaveat); }
 		if (!side.sampleSufficient) {
 			caveats.push(`${side.displayName} (${side.periodLabel}) has only ${side.sessionShare.toFixed(1)} session equivalents — below the ${MIN_SESSION_SHARE_FOR_COMPARE} needed for reliable per-session ratios.`);
 		}
@@ -2127,7 +2230,7 @@ export function compareModels(a: ModelPeriodMetrics, b: ModelPeriodMetrics): Mod
 			a.costBasis === 'exact' ? 'Average spend per session, at exact Copilot billing.' : 'Average spend per session, at provider rates.',
 			a.costPerSession, b.costPerSession, 'currency', 'down'),
 		comparisonRow('cost-per-kloc', 'Cost per 1000 lines changed',
-			'Spend per unit of code actually shipped.',
+			'Spend per unit of code actually shipped. Only sessions from editors that record lines changed are used; “—” means not measured.',
 			a.costPerKloc, b.costPerKloc, 'currency', 'down'),
 		comparisonRow('dollars-per-mtokens', 'Cost per million tokens',
 			'The raw price of the model, before any behavioural differences.',
@@ -2181,6 +2284,8 @@ export interface EfficiencyViewData {
 	weekly: EfficiencyWeekPoint[];
 	/** True when any week has LOC data (enables the cost-per-KLOC series). */
 	hasLoc: boolean;
+	/** Which editors the line-based ratios cover; empty `measured` means lines are not measured at all. */
+	locScope: EfficiencyLocScope;
 	/** True when any week has session-duration data. */
 	hasDuration: boolean;
 	/** True when any week has a meaningful retry rate. */
