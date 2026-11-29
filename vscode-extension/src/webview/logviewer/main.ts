@@ -870,7 +870,7 @@ function renderSummaryCards(data: SessionLogData, stats: SummaryStats): string {
 ${buildSessionInfoCard(data, stats)}
 ${buildHierarchyCard(data)}
 </div>
-<div class="summary-cards summary-cards--group">
+<div class="summary-cards summary-cards--group summary-cards--metrics">
 ${buildEstimatedTokensCard(data, stats)}
 ${buildActualTokensCard(data, stats)}
 ${buildCachedTokensCard(data)}
@@ -880,7 +880,7 @@ ${buildDebugTokenCards(data)}
 ${buildThinkingTokensCard(data, stats)}
 ${buildEffortCard(stats)}
 </div>
-<div class="summary-cards summary-cards--group">
+<div class="summary-cards summary-cards--group summary-cards--metrics">
 <div class="summary-card">
 <div class="summary-label">🔧 ${localize('logviewer.summary.toolCalls')}</div>
 <div class="summary-value">${usageToolTotal}</div>

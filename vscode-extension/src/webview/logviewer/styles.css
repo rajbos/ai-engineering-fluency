@@ -193,6 +193,28 @@ body {
 	transition: transform 0.2s, box-shadow 0.2s;
 }
 
+/* Metric rows: equal-width, left-aligned cards with the big number beside its label,
+   so a long sub-text no longer makes one card wider or taller than its neighbours. */
+.summary-cards--metrics > .summary-card {
+	flex: 1 1 0;
+	min-width: 170px;
+	text-align: left;
+	padding: 10px 14px;
+}
+
+.summary-cards--metrics > .summary-card.summary-card--combined {
+	flex: 1 1 0;
+}
+
+.summary-cards--metrics > .summary-card > .summary-value {
+	font-size: 24px;
+	line-height: 1.1;
+}
+
+.summary-cards--metrics > .summary-card > .summary-sub {
+	color: var(--text-secondary);
+}
+
 /* Session at a glance: label-over-value items that wrap to fill the card. */
 .summary-card--session-info {
 	flex: 1 1 100%;
