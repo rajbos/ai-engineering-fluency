@@ -4725,7 +4725,7 @@ function buildLocalUsageCell(row: EfficiencyRow, totalCalls: number): string {
 }
 
 const EFFICIENCY_COLUMN_DEFS: EfficiencyColumnDef[] = [
-	{ sortKey: 'model', label: 'Model', title: 'Model identifier', sortValue: row => row.model, render: row => `${renderVendorBadgeSvg(getModelBillingProvider(row.model), 14)}<span class="model-name">${escapeHtml(getModelDisplayName(row.model))}</span>` },
+	{ sortKey: 'model', label: 'Model', title: localize('usage.efficiency.model.title'), sortValue: row => row.model, render: row => `${renderVendorBadgeSvg(getModelBillingProvider(row.model), 14)}<span class="model-name">${escapeHtml(getModelDisplayName(row.model))}</span>` },
 	{ sortKey: 'calls', label: 'Local use', title: 'Share of user-request turns attributed to this model', sortValue: row => row.counters.calls, render: buildLocalUsageCell },
 	{ sortKey: 'oneShotRate', label: 'One-shot', title: 'Share of edit turns completed without retries or self-corrections', sortValue: row => row.rates.oneShotRate, render: row => formatRatePercent(row.rates.oneShotRate) },
 	{ sortKey: 'retryRate', label: 'Retries/edit', title: 'Average immediate same-file retries per edit turn', sortValue: row => row.rates.retryRate, render: row => formatPerTurn(row.rates.retryRate) },
@@ -4818,9 +4818,9 @@ function buildVendorFilterHtml(rows: EfficiencyRow[]): string {
 	const items = providers.map(provider => {
 		const active = !efficiencyHiddenVendors.has(provider);
 		const count = rows.filter(row => getModelBillingProvider(row.model) === provider).length;
-		return `<button type="button" class="efficiency-legend-item${active ? '' : ' is-off'}" data-eff-vendor="${escapeHtml(provider)}" aria-pressed="${active}" title="${active ? 'Hide' : 'Show'} ${escapeHtml(provider)} models (${count})">${renderVendorBadgeSvg(provider, 16)}${escapeHtml(provider)}</button>`;
+		return `<button type="button" class="efficiency-legend-item${active ? '' : ' is-off'}" data-eff-vendor="${escapeHtml(provider)}" aria-pressed="${active}" title="${escapeHtml(localizeFormat('usage.efficiency.vendorFilter.toggle', active ? 'Hide' : 'Show', provider, count))}">${renderVendorBadgeSvg(provider, 16)}${escapeHtml(provider)}</button>`;
 	}).join('');
-	return `<div class="efficiency-vendor-legend" role="group" aria-label="Filter by model vendor">${items}</div>`;
+	return `<div class="efficiency-vendor-legend" role="group" aria-label="${escapeHtml(localize('usage.efficiency.vendorFilter.aria'))}">${items}</div>`;
 }
 
 function buildEfficiencyChartHtml(rows: EfficiencyRow[]): string {
