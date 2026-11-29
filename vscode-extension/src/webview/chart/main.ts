@@ -328,7 +328,7 @@ function buildMetricControl(data: InitialChartData): HTMLElement {
 	tokensBtn.id = 'metric-tokens';
 	const outputBtn = el('button', `toggle${currentMetric === 'output' ? ' active' : ''}${!data.hasLocData ? ' dim' : ''}`, '✏️ Output');
 	outputBtn.id = 'metric-output';
-	if (!data.hasLocData) { outputBtn.title = locNotMeasuredText(data) ?? 'Not measured: no editor records lines changed yet'; }
+	if (!data.hasLocData) { outputBtn.title = locNotMeasuredText(data) ?? NOT_MEASURED_TOOLTIP; }
 	const costBtn = el('button', `toggle${currentMetric === 'cost' ? ' active' : ''}`, '💰 Cost');
 	costBtn.id = 'metric-cost';
 	const sessionsBtn = el('button', `toggle${currentMetric === 'sessions' ? ' active' : ''}`, '📊 Sessions');
@@ -390,6 +390,7 @@ function buildChartControls(data: InitialChartData): HTMLElement {
 }
 
 const NOT_MEASURED = 'Not measured';
+const NOT_MEASURED_TOOLTIP = 'Not measured: no editor records lines changed yet';
 
 /** True when no bar in the period measured lines at all (every entry null), so totals must not read as 0. */
 function locNotMeasuredInPeriod(periodData: ChartPeriodData): boolean {
@@ -431,7 +432,9 @@ function renderLayout(data: InitialChartData): void {
 	const chartSection = el('div', 'section');
 	chartSection.append(chartSectionHeader, chartShell);
 	const footer = el('div', 'footer',
-		`${periodMeta.footer} (${periodMeta.aggregationLabel})\nLast updated: ${new Date(data.lastUpdated).toLocaleString()}\nUpdates automatically every 5 minutes.${locNotMeasuredText(data) ? `\n${locNotMeasuredText(data)}` : ''}`);
+		`${periodMeta.footer} (${periodMeta.aggregationLabel})\nLast updated: ${new Date(data.lastUpdated).toLocaleString()}\nUpdates automatically every 5 minutes.`);
+	const locNote = locNotMeasuredText(data);
+	if (locNote) { footer.append(document.createElement('br'), locNote); }
 	footer.id = 'chart-footer';
 	const container = el('div', 'container');
 	container.append(buildChartHeader(data), summarySection, chartSection, footer);
