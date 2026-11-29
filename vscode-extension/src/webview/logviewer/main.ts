@@ -240,6 +240,14 @@ function renderContextReferencesDetailed(refs: ContextReferenceUsage, turnNumber
 	});
 }
 
+/** Text colour with enough contrast on the badge background from getModeColor (light cyan/green/amber need dark text). */
+function getModeTextColor(mode: string): string {
+switch (mode) {
+case 'edit': case 'plan': case 'cli': return '#0b1220';
+default: return '#ffffff';
+}
+}
+
 function getModeColor(mode: string): string {
 switch (mode) {
 case 'ask': return '#3b82f6';
@@ -865,31 +873,35 @@ function renderEditorInfoPanel(data: SessionLogData): string {
 function renderSummaryCards(data: SessionLogData, stats: SummaryStats): string {
 	const { usageToolTotal, usageTopTools } = stats;
 	return `
-<div class="summary-cards">
+<div class="summary-cards summary-cards--group" aria-label="Session">
 ${buildEditorIdentityCard(data, stats)}
+${buildTimelineCard(data)}
+${buildHierarchyCard(data)}
+<div class="summary-card">
+<div class="summary-label">📦 ${localize('logviewer.summary.fileSize')}</div>
+<div class="summary-value">${formatFileSize(data.size)}</div>
+<div class="summary-sub">Total size on disk</div>
+</div>
+</div>
+<div class="summary-cards summary-cards--group" aria-label="Tokens and cost">
 ${buildEstimatedTokensCard(data, stats)}
 ${buildActualTokensCard(data, stats)}
-${buildModelTurnsCard(data)}
-${buildDebugTokenCards(data)}
 ${buildCachedTokensCard(data)}
 ${buildEstimatedCostCard(data)}
+${buildModelTurnsCard(data)}
+${buildDebugTokenCards(data)}
 ${buildThinkingTokensCard(data, stats)}
 ${buildEffortCard(stats)}
-${buildSubAgentsCard(data, stats)}
-${buildTruncationCard(data)}
-${buildHierarchyCard(data)}
+</div>
+<div class="summary-cards summary-cards--group" aria-label="Activity">
 <div class="summary-card">
 <div class="summary-label">🔧 ${localize('logviewer.summary.toolCalls')}</div>
 <div class="summary-value">${usageToolTotal}</div>
 <div class="summary-sub">${formatTopListWithOther(usageTopTools, usageToolTotal, lookupToolName)}</div>
 </div>
 ${buildMcpAndContextRefsCard(stats)}
-<div class="summary-card">
-<div class="summary-label">📦 ${localize('logviewer.summary.fileSize')}</div>
-<div class="summary-value">${formatFileSize(data.size)}</div>
-<div class="summary-sub">Total size on disk</div>
-</div>
-${buildTimelineCard(data)}
+${buildSubAgentsCard(data, stats)}
+${buildTruncationCard(data)}
 </div>`;
 }
 
@@ -899,7 +911,7 @@ ${buildTimelineCard(data)}
  * three separate full-sized cards.
  */
 function buildTimelineCard(data: SessionLogData): string {
-	return `<div class="summary-card summary-card--compact">
+	return `<div class="summary-card summary-card--compact summary-card--combined">
 <div class="summary-label">🕒 ${localize('logviewer.summary.timeline')}</div>
 <div class="summary-compact-rows">
 <div class="summary-compact-row"><span class="summary-compact-key">▶️ ${localize('logviewer.summary.started')}</span><span class="summary-compact-val">${formatDate(data.firstInteraction)}</span></div>
@@ -1112,7 +1124,7 @@ function buildTurnsOverviewColumns(flags: TurnsOverviewTableFlags): DataTableCol
 		},
 		{
 			id: 'mode', label: 'Mode', sortValue: ({ row }) => row.mode,
-			render: ({ row }) => ({ html: `<span class="turn-mode" style="background: ${getModeColor(row.mode)};">${getModeIcon(row.mode)} ${escapeHtml(row.mode)}</span>` }),
+			render: ({ row }) => ({ html: `<span class="turn-mode" style="background: ${getModeColor(row.mode)}; color: ${getModeTextColor(row.mode)};">${getModeIcon(row.mode)} ${escapeHtml(row.mode)}</span>` }),
 		},
 		{
 			id: 'model', label: 'Model', sortValue: ({ row }) => row.model ? getModelDisplayName(row.model) : null,
@@ -1344,7 +1356,7 @@ return `
 <div class="turn-header">
 <div class="turn-meta">
 <span class="turn-number">#${turn.turnNumber}</span>
-<span class="turn-mode" style="background: ${getModeColor(turn.mode)};">${getModeIcon(turn.mode)} ${turn.mode}</span>
+<span class="turn-mode" style="background: ${getModeColor(turn.mode)}; color: ${getModeTextColor(turn.mode)};">${getModeIcon(turn.mode)} ${turn.mode}</span>
 ${turn.model ? renderTurnModelBadge(turn.model) : ''}
 ${turn.thinkingEffort ? `<span class="turn-effort">💡 ${escapeHtml(getEffortDisplayName(turn.thinkingEffort))}</span>` : ''}
 ${totalTokens > 0 ? `<span class="turn-tokens"${tokenTooltip}>📊 ${formatCompact(totalTokens)} tokens (↑${turn.inputTokensEstimate} ↓${turn.outputTokensEstimate})${tokenSuffix}</span>` : ''}

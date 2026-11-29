@@ -168,6 +168,20 @@ body {
 	margin-bottom: 20px;
 }
 
+/* Related cards are grouped into rows (session / tokens & cost / activity) so each
+   row reads as one theme instead of one long ragged wrap. */
+.summary-cards--group {
+	margin-bottom: 10px;
+}
+
+.summary-cards--group:last-of-type {
+	margin-bottom: 20px;
+}
+
+.summary-cards--group:empty {
+	display: none;
+}
+
 .summary-card {
 	flex: 1 1 140px;
 	background: var(--bg-secondary);
