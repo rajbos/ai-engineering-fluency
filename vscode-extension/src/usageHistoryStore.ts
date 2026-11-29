@@ -144,7 +144,7 @@ export class UsageHistoryStore {
 			const { data } = retained;
 			const lastMs = data.lastInteraction ? Date.parse(data.lastInteraction) : NaN;
 			if (data.mtime < cutoffMs && !(lastMs >= cutoffMs)) { continue; }
-			inputs.push({ editorType: retained.editorType ?? editorTypeOf(filePath), sessionData: data, mtime: data.mtime, lastInteraction: data.lastInteraction });
+			inputs.push({ editorType: retained.editorType ?? editorTypeOf(filePath), sessionData: data, mtime: data.mtime, lastInteraction: data.lastInteraction, sessionFile: filePath });
 		}
 		return inputs;
 	}

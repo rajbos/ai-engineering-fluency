@@ -92,6 +92,20 @@ JSON-serialized objects for detailed breakdowns:
 }
 ```
 
+`sessionCount` is `1` for each session's rollup on a given day, so summing it over days (as the
+dashboard does) gives **active sessions per day**: a session that spans three days adds 3. It is
+not a distinct-session count. The VS Code extension, CLI and desktop views report distinct
+sessions for a window with the shared rule in `src/sessionCounting.ts`: a session counts in a
+window when it has events dated in it, tokens > 0 and interactions > 0, and sub-agent transcripts
+are folded into their parent instead of counting as sessions. The rolling "last 30 days" window is
+30 calendar dates including today in every view.
+
+`sessionDurationJson` holds one session's `totalDurationMs` (first activity start to last activity
+end, including the last request's elapsed time) and `activeDurationMs` (merged request windows).
+Per session `activeDurationMs <= totalDurationMs`. In the local Usage Analysis period the sums are
+accompanied by `sessionsWithDuration` / `sessionsWithActiveTime`, and each average is taken over
+only the sessions that recorded the value.
+
 ## JSON Field Schemas
 
 ### toolCallsJson

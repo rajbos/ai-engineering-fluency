@@ -4,6 +4,7 @@ import { getModelDisplayName } from './webview/shared/modelUtils';
 import { getModelBillingProvider } from './chartDataBuilder';
 import { addRetryShare, cacheContractViolated, createEmptyDailyModelEfficiencyEntry, deriveModelEfficiencyRates, medianTurnSeconds, mergeDailyModelEfficiency, mergeTurnLatency, outputTokensPerSecond, retryShareOf, turnTokenBasis } from './modelEfficiency';
 import { getHarnessKind, type HarnessKind } from './editorIcons';
+import { countDistinctSessions } from './sessionCounting';
 
 /**
  * Efficiency analysis — pure computations behind the "Efficiency" view.
@@ -709,12 +710,12 @@ export interface CostAttribution {
 }
 
 function sideFromDays(days: DailyTokenStats[], deps: EfficiencyDeps): { side: CostAttributionSide; tokensByModel: Map<string, number> } | null {
-	let sessions = 0;
+	// Distinct sessions in the period: one that spans several days counts once, as in Details.
+	const sessions = countDistinctSessions(days);
 	let tokens = 0;
 	let cost = 0;
 	const tokensByModel = new Map<string, number>();
 	for (const day of days) {
-		sessions += day.sessions;
 		tokens += day.tokens;
 		cost += deps.calculateEstimatedCost(day.modelUsage, 'copilot');
 		for (const [model, usage] of Object.entries(day.modelUsage)) {
@@ -856,8 +857,10 @@ function periodLowCostShare(p: UsageAnalysisPeriod): number | null {
 
 function periodActiveMinutesPerSession(p: UsageAnalysisPeriod): number | null {
 	const d = p.sessionDuration;
-	if (!d || p.sessions === 0 || d.activeDurationMs <= 0) { return null; }
-	return (d.activeDurationMs / p.sessions) / 60_000;
+	// Over the sessions that recorded an active time, not every session of the period.
+	const withActive = d?.sessionsWithActiveTime ?? p.sessions;
+	if (!d || withActive === 0 || d.activeDurationMs <= 0) { return null; }
+	return (d.activeDurationMs / withActive) / 60_000;
 }
 
 function periodApplyRate(p: UsageAnalysisPeriod): number | null {

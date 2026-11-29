@@ -431,15 +431,15 @@ test('mergeUsageAnalysis: merges sessionDuration when sessions > 0', () => {
     assert.equal(period.sessionDuration.avgWaitTimeMs, 100);
 });
 
-test('mergeUsageAnalysis: sessionDuration with sessions=0 skips avg calculation', () => {
+test('mergeUsageAnalysis: sessionDuration average does not depend on period.sessions (#2776)', () => {
     const period = emptyPeriod();
-    // period.sessions defaults to 0
+    // period.sessions defaults to 0: the CLI merges before it counts the session, the extension after.
     const a = emptyAnalysis();
     a.sessionDuration = { totalDurationMs: 60000, avgDurationMs: 60000, avgFirstProgressMs: 500, avgTotalElapsedMs: 2000, avgWaitTimeMs: 200, activeDurationMs: 25000 };
     mergeUsageAnalysis(period, a);
     assert.equal(period.sessionDuration.totalDurationMs, 60000);
-    // avgDurationMs stays 0 since sessionCount <= 0
-    assert.equal(period.sessionDuration.avgDurationMs, 0);
+    assert.equal(period.sessionDuration.avgDurationMs, 60000);
+    assert.equal(period.sessionDuration.sessionsWithDuration, 1);
 });
 
 test('mergeUsageAnalysis: merges conversationPatterns and updates avgTurnsPerSession', () => {

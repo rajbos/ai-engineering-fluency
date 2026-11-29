@@ -14,6 +14,7 @@
  */
 import type { DailyTokenStats, ModelEfficiencyCounters, ModelUsage, SessionFileCache, SessionUsageAnalysis, UsageAnalysisStats } from './types';
 import { preferActualTokens } from './statsHelpers';
+import { countDistinctSessions } from './sessionCounting';
 import { addRetryShare } from './modelEfficiency';
 import { skillDescriptionsFromStats } from './diagnosticsViewBuilder';
 import {
@@ -112,14 +113,14 @@ export function toEfficiencySessionInput(session: EfficiencySessionSource, dayKe
 
 /** Sums token/session/cost totals for the daily entries within one calendar month (YYYY-MM). */
 export function monthVolumeTotals(dailyStats: DailyTokenStats[], monthKey: string, deps: EfficiencyDeps): PeriodVolumeTotals {
-	let tokens = 0, sessions = 0, estimatedCost = 0;
-	for (const day of dailyStats) {
-		if (day.date.slice(0, 7) !== monthKey) { continue; }
+	let tokens = 0, estimatedCost = 0;
+	const monthDays = dailyStats.filter(day => day.date.slice(0, 7) === monthKey);
+	for (const day of monthDays) {
 		tokens += day.tokens;
-		sessions += day.sessions;
 		estimatedCost += deps.calculateEstimatedCost(day.modelUsage, 'copilot');
 	}
-	return { tokens, sessions, estimatedCost };
+	// Distinct sessions: one that spans several days of the month counts once.
+	return { tokens, sessions: countDistinctSessions(monthDays), estimatedCost };
 }
 
 /**

@@ -21,7 +21,8 @@ import { CliCachePolicy } from '../../src/cachePolicy';
 // 16 (#2774, #2775): OpenCode/Kilo per-call token totals with cache inside input; Claude mode counts are human turns only.
 // 17: SessionData gains subAgentCalls (sessions with sub-agents in `usage --json`).
 // 18: lines changed distinguishes not measured (absent) from measured zero; Claude/Mistral/OpenCode/Kilo adapters now measure it.
-const CACHE_VERSION = 18;
+// 19 (#2776): a session's sessionDuration runs to its last request's end and active time never exceeds it.
+const CACHE_VERSION = 19;
 
 /**
  * Maximum number of entries to keep in the cache file. Real histories reach several thousand

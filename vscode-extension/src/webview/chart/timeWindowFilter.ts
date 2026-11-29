@@ -49,7 +49,10 @@ function getFilterStartKey(timeWindow: ChartTimeWindow, periodType: ChartPeriod,
 
 function buildCoreFilteredPeriod(period: ChartPeriodData, indices: number[]): ChartPeriodData {
 	const totalTokens = indices.reduce((sum, i) => sum + period.tokensData[i], 0);
-	const totalSessions = indices.reduce((sum, i) => sum + period.sessionsData[i], 0);
+	// Distinct sessions across the kept bars when the host sent their ids, else the bar sum.
+	const totalSessions = period.sessionIdsData
+		? new Set(indices.flatMap(i => period.sessionIdsData![i] ?? [])).size
+		: indices.reduce((sum, i) => sum + period.sessionsData[i], 0);
 	const costData = sliceNumbersByIndices(period.costData, indices) ?? [];
 	const totalCost = costData.reduce((a, b) => a + b, 0);
 	return {
@@ -57,6 +60,7 @@ function buildCoreFilteredPeriod(period: ChartPeriodData, indices: number[]): Ch
 		periodKeys: indices.map(i => period.periodKeys[i]),
 		tokensData: indices.map(i => period.tokensData[i]),
 		sessionsData: indices.map(i => period.sessionsData[i]),
+		...(period.sessionIdsData ? { sessionIdsData: indices.map(i => period.sessionIdsData![i] ?? []) } : {}),
 		modelDatasets: sliceDatasetsByIndices(period.modelDatasets, indices),
 		editorDatasets: sliceDatasetsByIndices(period.editorDatasets, indices),
 		repositoryDatasets: sliceDatasetsByIndices(period.repositoryDatasets, indices),

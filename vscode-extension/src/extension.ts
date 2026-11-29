@@ -369,7 +369,8 @@ import { countDelegationToolCalls } from '../../src/taskClassification';
 
 // --- Stats helpers ---
 import { addModelUsage, addLanguageUsage, computeUtcDateRanges, aggregatePeriodStats, makePeriodAccumulator, computeSessionTotalTokens, computeSessionDurationMs, type SessionAggregateInput } from '../../src/statsHelpers';
-import { repositoryKey, addTaskCategoryToDailyEntry as _addTaskCategoryToDailyEntry } from '../../src/statsHelpers';
+import { repositoryKey, addTaskCategoryToDailyEntry as _addTaskCategoryToDailyEntry, recordDaySession, sessionCountingForCache, type SessionCounting } from '../../src/statsHelpers';
+import { LAST_30_DAYS, sessionCountsAsSession } from '../../src/sessionCounting';
 
 // --- GitHub & agent sessions ---
 import {
@@ -6814,7 +6815,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 				if (!r) { skippedFiles++; continue; }
 				if (r.wasCached) { cacheHits++; } else { cacheMisses++; }
 				try {
-					aggregateInputs.push({ editorType: this.getEditorTypeFromPath(r.sessionFile), sessionData: r.sessionData, mtime: r.mtime, lastInteraction: r.sessionData.lastInteraction || r.details.lastInteraction });
+					aggregateInputs.push({ editorType: this.getEditorTypeFromPath(r.sessionFile), sessionData: r.sessionData, mtime: r.mtime, lastInteraction: r.sessionData.lastInteraction || r.details.lastInteraction, sessionFile: r.sessionFile });
 				} catch (fileError) { this.warn(`Error processing session file ${r.sessionFile}: ${fileError}`); }
 			}
 			// Sessions whose files are gone keep counting (issue #2728); skipped for sample data.
@@ -6862,7 +6863,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 	}
 
 	private fillMissingDailyStats(dailyStatsMap: Map<string, DailyTokenStats>, now: Date): DailyTokenStats[] {
-		const thirtyDaysAgo = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 30);
+		const thirtyDaysAgo = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (LAST_30_DAYS - 1));
 		const todayKey = toLocalDayKey(now);
 		const existingDates = new Set(dailyStatsMap.keys());
 		const fillDate = new Date(thirtyDaysAgo);
@@ -7177,10 +7178,11 @@ class CopilotTokenTracker implements vscode.Disposable {
 				try {
 					const editorType = this.getEditorTypeFromPath(sessionFile);
 					const repository = repositoryKey(sessionData.repository);
+					const counting = sessionCountingForCache(sessionData, sessionFile);
 					if (sessionData.dailyRollups && Object.keys(sessionData.dailyRollups).length > 0) {
-						this.accumulateDailyRollups(dailyStatsMap, sessionData, editorType, repository, cutoffStartKey);
+						this.accumulateDailyRollups(dailyStatsMap, sessionData, editorType, repository, cutoffStartKey, counting);
 					} else {
-						this.accumulateSessionFallback(dailyStatsMap, sessionData, mtime, editorType, repository, cutoffStartKey);
+						this.accumulateSessionFallback(dailyStatsMap, sessionData, mtime, editorType, repository, cutoffStartKey, counting);
 					}
 				} catch (fileError) {
 					this.warn(`Error processing session file ${sessionFile} for daily stats: ${fileError}`);
@@ -7196,7 +7198,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		return result;
 	}
 
-	private accumulateDailyRollups(dailyStatsMap: Map<string, DailyTokenStats>, sessionData: SessionFileCache, editorType: string, repository: string, cutoffUtcStartKey: string): void {
+	private accumulateDailyRollups(dailyStatsMap: Map<string, DailyTokenStats>, sessionData: SessionFileCache, editorType: string, repository: string, cutoffUtcStartKey: string, counting: SessionCounting): void {
 		const dailyRollups = sessionData.dailyRollups!;
 		let lastDayKey: string | undefined;
 		for (const [dayKey, dayRollup] of Object.entries(dailyRollups)) {
@@ -7206,7 +7208,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			// Falls back to the session's overall category (rather than silently dropping to
 			// "Conversation") for a day rollup that predates per-day task classification.
 			const primaryTaskCategory = dayRollup.primaryTaskCategory ?? sessionData.taskCategory;
-			this.addUsageToDailyEntry(dailyEntry, dayTokens, dayRollup.interactions, editorType, repository, dayRollup.modelUsage, dayRollup.taskCategoryShares, primaryTaskCategory, sessionData.usageAnalysis?.modelEfficiency, dayRollup.copilotExactCostDollars);
+			this.addUsageToDailyEntry(dailyEntry, dayTokens, dayRollup.interactions, editorType, repository, dayRollup.modelUsage, dayRollup.taskCategoryShares, primaryTaskCategory, sessionData.usageAnalysis?.modelEfficiency, dayRollup.copilotExactCostDollars, counting);
 			if (!lastDayKey || dayKey > lastDayKey) { lastDayKey = dayKey; }
 		}
 		if (lastDayKey) {
@@ -7220,14 +7222,14 @@ class CopilotTokenTracker implements vscode.Disposable {
 		}
 	}
 
-	private accumulateSessionFallback(dailyStatsMap: Map<string, DailyTokenStats>, sessionData: SessionFileCache, mtime: number, editorType: string, repository: string, cutoffUtcStartKey: string): void {
+	private accumulateSessionFallback(dailyStatsMap: Map<string, DailyTokenStats>, sessionData: SessionFileCache, mtime: number, editorType: string, repository: string, cutoffUtcStartKey: string, counting: SessionCounting): void {
 		const actualTokens = sessionData.actualTokens || 0;
 		const tokens = (actualTokens > 0 ? actualTokens : sessionData.tokens);
 		const lastActivity = sessionData.lastInteraction ? new Date(sessionData.lastInteraction) : new Date(mtime);
 		const dateKey = toLocalDayKey(lastActivity);
 		if (dateKey < cutoffUtcStartKey) { return; }
 		const dailyEntry = this.getOrCreateDailyEntry(dailyStatsMap, dateKey);
-		this.addUsageToDailyEntry(dailyEntry, tokens, sessionData.interactions, editorType, repository, sessionData.modelUsage, sessionData.taskCategoryShares, sessionData.taskCategory, sessionData.usageAnalysis?.modelEfficiency, sessionData.copilotExactCostDollars);
+		this.addUsageToDailyEntry(dailyEntry, tokens, sessionData.interactions, editorType, repository, sessionData.modelUsage, sessionData.taskCategoryShares, sessionData.taskCategory, sessionData.usageAnalysis?.modelEfficiency, sessionData.copilotExactCostDollars, counting);
 		this.addModelEfficiencyToDailyEntry(dailyEntry, sessionData, editorType);
 		if (sessionData.linesAdded !== undefined || sessionData.linesRemoved !== undefined) {
 			this.addLocToDailyEntry(dailyEntry, sessionData.linesAdded ?? 0, sessionData.linesRemoved ?? 0, editorType, repository, sessionData.languageUsage);
@@ -7273,28 +7275,31 @@ class CopilotTokenTracker implements vscode.Disposable {
 		taskCategoryShares?: TaskCategoryBreakdown,
 		primaryTaskCategory?: TaskCategory,
 		/** The session's per-model turn counters; lets routed (hydrafusion/auto) sessions be re-keyed for the efficiency aggregate. */
-		modelEfficiency?: ModelEfficiencyUsage, exactCostDollars?: number
+		modelEfficiency?: ModelEfficiencyUsage, exactCostDollars?: number,
+		/** Whether this day counts the session (a sub-agent transcript or a file without interactions does not), and its opaque id. */
+		counting: SessionCounting = { countSession: true }
 	): void {
+		const n = recordDaySession(entry, counting);
 		entry.tokens += tokens;
-		entry.sessions += 1;
+		entry.sessions += n;
 		entry.interactions += interactions;
 		if (!entry.editorUsage[editorType]) { entry.editorUsage[editorType] = { tokens: 0, sessions: 0 }; }
 		entry.editorUsage[editorType].tokens += tokens;
-		entry.editorUsage[editorType].sessions += 1;
+		entry.editorUsage[editorType].sessions += n;
 		entry.editorUsage[editorType].interactions = (entry.editorUsage[editorType].interactions ?? 0) + interactions;
 		if (!entry.repositoryUsage[repository]) { entry.repositoryUsage[repository] = { tokens: 0, sessions: 0 }; }
 		entry.repositoryUsage[repository].tokens += tokens;
-		entry.repositoryUsage[repository].sessions += 1;
+		entry.repositoryUsage[repository].sessions += n;
 		addModelUsage(entry.modelUsage, modelUsage);
 		for (const model of Object.keys(modelUsage)) {
-			entry.modelUsage[model]!.sessions += 1;
+			entry.modelUsage[model]!.sessions += n;
 		}
 		_accumulateDayAndEditorModelTokens(entry, editorType, modelUsage, this.modelPricing, modelEfficiency, exactCostDollars);
 		if (!entry.editorModelUsage) { entry.editorModelUsage = {}; }
 		if (!entry.editorModelUsage[editorType]) { entry.editorModelUsage[editorType] = {}; }
 		addModelUsage(entry.editorModelUsage[editorType], modelUsage);
 		for (const model of Object.keys(modelUsage)) {
-			entry.editorModelUsage[editorType][model]!.sessions += 1;
+			entry.editorModelUsage[editorType][model]!.sessions += n;
 		}
 		// Shared with the periodic-refresh aggregation path (src/statsHelpers.ts) so a fix to the
 		// task-category attribution algorithm can't drift out of sync between the two pipelines.
@@ -8715,7 +8720,11 @@ class CopilotTokenTracker implements vscode.Disposable {
 	): void {
 		const { sessionFile, sessionData, mtime } = r;
 		const interactions = sessionData.interactions;
-		if (interactions === 0) { return; }
+		const sessionTokens = (sessionData.actualTokens ?? 0) > 0 ? sessionData.actualTokens! : sessionData.tokens;
+		// A file without tokens or interactions is not a session, anywhere (src/sessionCounting.ts).
+		if (interactions === 0 || sessionTokens <= 0) { return; }
+		// A sub-agent transcript adds its usage to the period but is folded into its parent session (0 or 1).
+		const counts = Number(sessionCountsAsSession({ tokens: sessionTokens, interactions, file: sessionFile }));
 		const analysis = sessionData.usageAnalysis || this.buildDefaultSessionAnalysis();
 		const lastActivityUtcKey = this.computeLastActivityKey(sessionData, mtime);
 		const inLast30Days = lastActivityUtcKey >= periods.last30DaysUtcStartKey;
@@ -8723,7 +8732,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		// month-to-date is always a subset of last 30 days, so this guard also covers it.
 		if (!inLast30Days && !inLastMonth) { return; }
 		if (inLast30Days) {
-			periods.last30DaysStats.sessions++;
+			periods.last30DaysStats.sessions += counts;
 			this.mergeUsageAnalysis(periods.last30DaysStats, analysis, sessionFile);
 			this._mergeContextWindowStats(periods.last30DaysStats, sessionData);
 			_mergeModelEfficiencyTokens(periods.last30DaysStats, sessionData.modelUsage, this.modelPricing, analysis.modelEfficiency);
@@ -8736,21 +8745,21 @@ class CopilotTokenTracker implements vscode.Disposable {
 			this._accumulateToolCallsByEditor(sessionFile, analysis);
 		}
 		if (lastActivityUtcKey >= periods.monthUtcStartKey) {
-			periods.monthStats.sessions++;
+			periods.monthStats.sessions += counts;
 			this.mergeUsageAnalysis(periods.monthStats, analysis, sessionFile);
 			this._mergeContextWindowStats(periods.monthStats, sessionData);
 			_mergeModelEfficiencyTokens(periods.monthStats, sessionData.modelUsage, this.modelPricing, analysis.modelEfficiency);
 			this._incrementDelegationSessions(periods.monthStats, sessionData);
 		}
 		if (inLastMonth) {
-			periods.lastMonthStats.sessions++;
+			periods.lastMonthStats.sessions += counts;
 			this.mergeUsageAnalysis(periods.lastMonthStats, analysis, sessionFile);
 			this._mergeContextWindowStats(periods.lastMonthStats, sessionData);
 			_mergeModelEfficiencyTokens(periods.lastMonthStats, sessionData.modelUsage, this.modelPricing, analysis.modelEfficiency);
 			this._incrementDelegationSessions(periods.lastMonthStats, sessionData);
 		}
 		if (lastActivityUtcKey === periods.todayUtcKey) {
-			periods.todayStats.sessions++;
+			periods.todayStats.sessions += counts;
 			this.mergeUsageAnalysis(periods.todayStats, analysis, sessionFile);
 			this._mergeContextWindowStats(periods.todayStats, sessionData);
 			_mergeModelEfficiencyTokens(periods.todayStats, sessionData.modelUsage, this.modelPricing, analysis.modelEfficiency);

@@ -28,6 +28,7 @@ import { groupWorkspaces, groupFolders, stripWindowsLongPathPrefix, type Workspa
 import { buildWorkspaceCustomization, type WorkspaceCustomization } from '../../src/customizationMatrix';
 import { prefetchWorkspaceGroupingProbes } from '../../src/workspaceGroupingProbes';
 import { getTimeWindowStartDate } from '../../src/timeWindows';
+import { last30DaysStartKey as sharedLast30DaysStartKey, lastActiveDayKey, sessionCountsAsSession } from '../../src/sessionCounting';
 import { buildRepeatedTaskReport, scheduledRunOf, type RepeatedTaskSessionSource } from '../../src/repeatedTasks';
 import { automationRunName, CopilotAutomationRunsAccess, getCopilotAppDataDbPath } from '../../src/copilotAutomationRuns';
 import { readClaudeScheduledTasks } from '../../src/scheduledTaskSources';
@@ -616,8 +617,7 @@ export async function calculateDetailedStats(
 	// lastMonthEndKey is the day before monthStartKey — string comparison handles this naturally
 	// (any date >= lastMonthStartKey && < monthStartKey is in last month)
 
-	const last30DaysDate = new Date(y, m, now.getDate() - 30);
-	const last30DaysStartKey = toLocalDayKey(last30DaysDate);
+	const last30DaysStartKey = sharedLast30DaysStartKey(now);
 
 	const periods: {
 		today: PeriodStats;
@@ -642,7 +642,8 @@ export async function calculateDetailedStats(
 	});
 
 	for (const data of sessionResults) {
-		if (!data || data.tokens === 0) {
+		// A file without tokens or interactions is not a session (shared rule: src/sessionCounting.ts).
+		if (!data || data.tokens === 0 || data.interactions <= 0) {
 			continue;
 		}
 
@@ -709,10 +710,13 @@ export interface UsageAnalysisOptions {
  */
 export async function calculateUsageAnalysisStats(sessionFiles: string[], options: UsageAnalysisOptions = {}): Promise<UsageAnalysisStats> {
 	const now = new Date();
-	const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-	const last30DaysStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 30);
-	const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-	const lastMonthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+	// Windows are decided by the day keys of a session's own events (the one rule every view uses,
+	// src/sessionCounting.ts), not by its file mtime: a file touched recently that only holds old
+	// events is not recent activity.
+	const todayKey = toLocalDayKey(now);
+	const last30DaysKey = sharedLast30DaysStartKey(now);
+	const monthKey = toLocalDayKey(new Date(now.getFullYear(), now.getMonth(), 1));
+	const lastMonthKey = toLocalDayKey(new Date(now.getFullYear(), now.getMonth() - 1, 1));
 	const cutoffStart = recentAnalysisCutoff(now);
 
 	const todayPeriod = createEmptyUsageAnalysisPeriod();
@@ -758,11 +762,13 @@ export async function calculateUsageAnalysisStats(sessionFiles: string[], option
 			let sessionSummary: TodaySessionSummary | undefined;
 			// At the session's own version: a DB-backed session admitted by its fresh adapter
 			// activity must not be summarised from a base parse the WAL has left stale.
-			const data = activeAt >= last30DaysStart ? await processSessionFileAtVersion(file, false, version) : undefined;
+			const data = await processSessionFileAtVersion(file, false, version);
+			// The day the session's events end on; a session with no dated events falls back to its activity time.
+			const dayKey = lastActiveDayKey(data ? Object.keys(data.dailyFractions).filter(k => (data.dailyFractions[k] ?? 0) > 0) : []) ?? toLocalDayKey(activeAt);
 			if (repeatedTaskSource) {
 				// So a failed scheduled run can show what its session cost. Scheduled runs are parsed
 				// even when older than the 30-day stats window: there are few of them.
-				const runData = data ?? (scheduledRunOf(repeatedTaskSource) ? await processSessionFileAtVersion(file, false, version) : undefined);
+				const runData = data;
 				if (runData) {
 					repeatedTaskSource.tokens = runData.tokens;
 					repeatedTaskSource.costUsd = calculateEstimatedCost(runData.modelUsage, modelPricing);
@@ -795,34 +801,38 @@ export async function calculateUsageAnalysisStats(sessionFiles: string[], option
 					...(analysis.sessionDuration?.activeDurationMs !== undefined ? { activeDurationMs: analysis.sessionDuration.activeDurationMs } : {}),
 				};
 				recentSessionItems.push({
-					activityKey: toLocalDayKey(activeAt),
+					activityKey: dayKey,
 					interactions: data.interactions,
 					value: sessionSummary,
 				});
 			}
 
 			const editor = getEditorSourceFromPath(file);
-			if (activeAt >= last30DaysStart) {
+			// A file without tokens or interactions is not a session, anywhere (src/sessionCounting.ts).
+			if (!data || effectiveTokens(data) <= 0 || data.interactions <= 0) { continue; }
+			// A sub-agent transcript adds its usage to the period but is folded into its parent session.
+			const countsAsSession = sessionCountsAsSession({ tokens: effectiveTokens(data), interactions: data.interactions, file });
+			if (dayKey >= last30DaysKey) {
 				mergeUsageAnalysis(last30DaysPeriod, analysis, editor);
-				last30DaysPeriod.sessions++;
-				if (resolveSessionTaskAttribution(analysis).taskCategory === 'Delegation') {
+				if (countsAsSession) { last30DaysPeriod.sessions++; }
+				if (countsAsSession && resolveSessionTaskAttribution(analysis).taskCategory === 'Delegation') {
 					last30DaysPeriod.delegationSessions = (last30DaysPeriod.delegationSessions ?? 0) + 1;
-					delegationDayKeys.push(toLocalDayKey(activeAt));
+					delegationDayKeys.push(dayKey);
 				}
-				multiAgentRows.push({ sessionFile: file, dayKey: toLocalDayKey(activeAt) });
+				if (countsAsSession) { multiAgentRows.push({ sessionFile: file, dayKey }); }
 			}
-			if (activeAt >= monthStart) {
+			if (dayKey >= monthKey) {
 				mergeUsageAnalysis(monthPeriod, analysis, editor);
-				monthPeriod.sessions++;
+				if (countsAsSession) { monthPeriod.sessions++; }
 			}
-			if (activeAt >= todayStart) {
+			if (dayKey === todayKey) {
 				mergeUsageAnalysis(todayPeriod, analysis, editor);
-				todayPeriod.sessions++;
+				if (countsAsSession) { todayPeriod.sessions++; }
 				if (sessionSummary) { todaySessions.push(sessionSummary); }
 			}
-			if (activeAt >= lastMonthStart && activeAt < monthStart) {
+			if (dayKey >= lastMonthKey && dayKey < monthKey) {
 				mergeUsageAnalysis(lastMonthPeriod, analysis, editor);
-				lastMonthPeriod.sessions++;
+				if (countsAsSession) { lastMonthPeriod.sessions++; }
 			}
 		} catch {
 			// Skip files that can't be processed
@@ -1028,7 +1038,7 @@ export async function calculateViewStats(sessionFiles: string[], verbose = false
  * whichever is earlier.
  */
 export function recentAnalysisCutoff(now: Date = new Date()): Date {
-	const last30DaysStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 30);
+	const last30DaysStart = getTimeWindowStartDate('last30', now)!;
 	const lastMonthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1);
 	return lastMonthStart < last30DaysStart ? lastMonthStart : last30DaysStart;
 }
@@ -1123,6 +1133,7 @@ function dailyStatsFromSessions(sessions: Array<SessionData | null | undefined>)
 			interactions: data.interactions,
 			modelUsage: data.modelUsage,
 			dailyFractions: data.dailyFractions,
+			file: data.file,
 			taskCategory: data.taskCategory,
 			taskCategoryShares: data.taskCategoryShares,
 			linesAdded: data.linesAdded,

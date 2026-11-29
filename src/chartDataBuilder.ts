@@ -4,6 +4,7 @@ import { mergeDailyModelEfficiency } from './modelEfficiency';
 import { getModelDisplayName, getCustomProviderGroup, getModelLookupCandidates } from './webview/shared/modelUtils';
 import { TASK_CATEGORIES, type TaskCategory } from './taskClassification';
 import { isUnsafeObjectKey } from './utils/protoGuard';
+import { countDistinctSessions, LAST_30_DAYS } from './sessionCounting';
 
 // Re-exported for existing consumers; the set lives in statsHelpers so the
 // period accumulator can use it without a circular import.
@@ -182,6 +183,7 @@ function mergeTaskCategoryUsage(target: DailyTokenStats, src: DailyTokenStats): 
 function mergeInto(target: DailyTokenStats, src: DailyTokenStats): void {
 	target.tokens += src.tokens;
 	target.sessions += src.sessions;
+	if (src.sessionIds) { target.sessionIds = [...new Set([...(target.sessionIds ?? []), ...src.sessionIds])]; }
 	target.interactions += src.interactions;
 	addModelUsage(target.modelUsage, src.modelUsage);
 	mergeUsageGroup(target.editorUsage, src.editorUsage);
@@ -215,7 +217,7 @@ function fmtWeekLabel(monday: Date): string {
 }
 
 function buildDailyBuckets(fullDailyStats: DailyTokenStats[], now: Date): BucketEntry[] {
-	const thirtyDaysAgo = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 30);
+	const thirtyDaysAgo = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (LAST_30_DAYS - 1));
 	let startDate = new Date(thirtyDaysAgo);
 	for (const day of fullDailyStats) {
 		const d = new Date(day.date + 'T00:00:00');
@@ -683,12 +685,14 @@ function buildPeriodData(buckets: BucketEntry[], deps: ChartDataBuilderDeps) {
 	const labels = buckets.map(b => b.label);
 	const periodKeys = buckets.map(b => b.key);
 	const tokensData = entries.map(e => e.tokens);
-	const sessionsData = entries.map(e => e.sessions);
+	// A bar spanning several days counts a session once, not once per day.
+	const sessionsData = entries.map(e => (e.sessionIds?.length ? e.sessionIds.length : e.sessions));
+	const sessionIdsData = entries.some(e => e.sessionIds?.length) ? entries.map(e => e.sessionIds ?? []) : undefined;
 	const modelDatasets = buildModelDatasets(entries, deps);
 	const { editorDatasets, locEditorDatasets } = buildEditorDatasets(entries);
 	const { repositoryDatasets, locRepositoryDatasets } = buildRepositoryDatasets(entries, deps);
 	const totalTokens = tokensData.reduce((a, b) => a + b, 0);
-	const totalSessions = sessionsData.reduce((a, b) => a + b, 0);
+	const totalSessions = countDistinctSessions(entries);
 	const periodCount = buckets.length;
 	const costData = entries.map(e => deps.calculateEstimatedCost(e.modelUsage, 'copilot'));
 	const totalCost = costData.reduce((a, b) => a + b, 0);
@@ -710,6 +714,7 @@ function buildPeriodData(buckets: BucketEntry[], deps: ChartDataBuilderDeps) {
 		periodKeys,
 		tokensData,
 		sessionsData,
+		...(sessionIdsData ? { sessionIdsData } : {}),
 		modelDatasets,
 		editorDatasets,
 		repositoryDatasets,

@@ -728,6 +728,20 @@ test('calculateMaturityScores: WI session duration included in evidence', async 
     assert.ok(wi.evidence.some(e => e.includes('min session')), 'evidence should mention session duration');
 });
 
+test('calculateMaturityScores: WI duration and active time average over the sessions that have them (#2776)', async () => {
+    const stats = emptyStats();
+    stats.last30Days.sessions = 100; // most sessions (adapters) record no timing at all
+    const sd = stats.last30Days.sessionDuration;
+    sd.avgDurationMs = 22 * 60 * 1000;
+    sd.sessionsWithDuration = 10;
+    sd.activeDurationMs = 10 * 18 * 60 * 1000;
+    sd.sessionsWithActiveTime = 10;
+    const result = await calculateMaturityScores(undefined, async () => stats);
+    const wi = result.categories.find(c => c.category === 'Workflow Integration')!;
+    assert.ok(wi.evidence.includes('Avg 22min session duration (10 sessions with timing data)'), wi.evidence.join(' | '));
+    assert.ok(wi.evidence.includes('Avg 18min active time (interacting + waiting on the agent; 10 sessions with timing data)'), wi.evidence.join(' | '));
+});
+
 test('calculateMaturityScores: WI Stage 4 (15+ sessions, 2+ modes, 20+ ctx refs)', async () => {
     const stats = emptyStats();
     stats.last30Days.sessions = 15;

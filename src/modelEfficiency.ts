@@ -165,6 +165,24 @@ export function activeDurationFromTurns(turns: Pick<EfficiencyTurn, 'timestamp' 
 	return total + (curEnd - curStart);
 }
 
+/**
+ * Wall-clock span of the turns that have a measurable duration: the first turn's start to the
+ * last turn's END (so the last request's elapsed time is included). 0 when no turn is timed.
+ * Always >= {@link activeDurationFromTurns} of the same turns.
+ */
+export function wallClockDurationFromTurns(turns: Pick<EfficiencyTurn, 'timestamp' | 'endTimestamp'>[]): number {
+	let first = Infinity;
+	let last = -Infinity;
+	for (const turn of turns) {
+		const duration = turnDurationMs(turn);
+		if (duration === null) { continue; }
+		const start = Date.parse(turn.timestamp!);
+		first = Math.min(first, start);
+		last = Math.max(last, start + duration);
+	}
+	return last > first ? last - first : 0;
+}
+
 /** Folds `src`'s turn-latency fields into `target`; a source without any leaves `target` untouched. */
 export function mergeTurnLatency(
 	target: Pick<ModelEfficiencyCounters, 'turnLatency' | 'timedOutputTokens' | 'timedOutputMs'>,

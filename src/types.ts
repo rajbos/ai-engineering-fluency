@@ -175,7 +175,13 @@ export interface DetailedStats {
 export interface DailyTokenStats {
   date: string; // YYYY-MM-DD format
   tokens: number;
+  /** Sessions active on this day (a session spanning N days is counted on each of them). */
   sessions: number;
+  /**
+   * Opaque ids of the sessions counted in `sessions`, so a window can count a multi-day
+   * session once (see `countDistinctSessions` in sessionCounting.ts). Absent on older stats.
+   */
+  sessionIds?: string[];
   interactions: number;
   modelUsage: ModelUsage;
   editorUsage: EditorUsage;
@@ -320,13 +326,20 @@ export interface ChartPeriodData {
   /** ISO date keys for each bar, used for time-window filtering. Day=YYYY-MM-DD, week=Monday YYYY-MM-DD, month=YYYY-MM. */
   periodKeys: string[];
   tokensData: number[];
+  /** Sessions active in each bar. Across bars a multi-day session appears once per bar it was active in; use `totalSessions` for the distinct count. */
   sessionsData: number[];
+  /**
+   * Opaque ids of the sessions behind each `sessionsData` bar, so a time-window filter can
+   * count a session once across the bars it keeps. Absent on payloads from older hosts.
+   */
+  sessionIdsData?: string[][];
   modelDatasets: ChartDataset[];
   editorDatasets: ChartDataset[];
   repositoryDatasets: ChartDataset[];
   /** Number of bars / data points in this period. */
   periodCount: number;
   totalTokens: number;
+  /** Distinct sessions active in the period (each session counted once, however many bars it spans). */
   totalSessions: number;
   /** Average tokens per bar (per day / per week / per month). */
   avgPerPeriod: number;
@@ -1102,12 +1115,16 @@ export interface ApplyButtonUsage {
 }
 
 export interface SessionDurationData {
-  totalDurationMs: number; // Total session time (wall clock: last timestamp - first timestamp, includes idle gaps between turns)
-  avgDurationMs: number; // Average session duration (wall clock)
+  totalDurationMs: number; // Total session time (wall clock: last activity end - first activity start, includes the last request's elapsed time and idle gaps between turns). Per session: >= activeDurationMs. Per period: the sum over sessions that have a duration.
+  avgDurationMs: number; // Average session duration (wall clock), over the sessions that have a duration (see sessionsWithDuration)
   avgFirstProgressMs: number; // Average time to first response
   avgTotalElapsedMs: number; // Average total request time
   avgWaitTimeMs: number; // Average user wait time between interactions
-  activeDurationMs: number; // Sum of merged [requestTimestamp, requestTimestamp+totalElapsed] windows: actual interactive + tool/agent wait time, excluding idle gaps between turns
+  activeDurationMs: number; // Sum of merged [requestTimestamp, requestTimestamp+totalElapsed] windows: actual interactive + tool/agent wait time, excluding idle gaps between turns. Never larger than totalDurationMs for one session.
+  /** Period level only: sessions that contributed a duration; most adapter sessions record none. `avgDurationMs` is over these. */
+  sessionsWithDuration?: number;
+  /** Period level only: sessions that contributed an active time. Average active time = activeDurationMs / this. */
+  sessionsWithActiveTime?: number;
 }
 
 export interface ConversationPatterns {

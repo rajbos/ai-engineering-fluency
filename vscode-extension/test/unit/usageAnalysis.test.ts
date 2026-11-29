@@ -4,13 +4,14 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { makeWorkspaceFixtureDir } from './tmpFixtureDirs';
-import { emptyRefs, emptyAnalysis } from './usageAnalysisFixtures';
+import { emptyRefs, emptyAnalysis, emptyPeriod } from './usageAnalysisFixtures';
 import {
     analyzeContentReferences,
     analyzeVariableData,
     analyzeRequestContext,
     calculateModelSwitching,
     trackEnhancedMetrics,
+    mergeUsageAnalysis,
     analyzeSessionUsage,
     getModelUsageFromSession,
     isParsedSessionJson,
@@ -1716,6 +1717,52 @@ test('trackEnhancedMetrics: request-level timestamp drives session duration', as
     assert.ok(analysis.sessionDuration!.avgFirstProgressMs >= 0);
     // avgWaitTimeMs from timeSpentWaiting
     assert.ok(analysis.sessionDuration!.avgWaitTimeMs >= 0);
+});
+
+test('trackEnhancedMetrics: a single request still has a duration (its elapsed time) and active <= duration (#2776)', async () => {
+    const t = 1700000000000;
+    const content = JSON.stringify({ requests: [{ timestamp: t, result: { timings: { firstProgress: 100, totalElapsed: 800 } } }] });
+    const analysis = emptyAnalysis();
+    await trackEnhancedMetrics({ warn: (_: string) => {} }, FAKE_JSON_PATH, analysis, content);
+    assert.equal(analysis.sessionDuration!.totalDurationMs, 800, 'duration includes the elapsed time of the last request');
+    assert.equal(analysis.sessionDuration!.activeDurationMs, 800);
+    assert.ok(analysis.sessionDuration!.activeDurationMs <= analysis.sessionDuration!.totalDurationMs);
+});
+
+test('trackEnhancedMetrics: duration ends at the END of the last request, not its start (#2776)', async () => {
+    const t = 1700000000000;
+    const content = JSON.stringify({ requests: [
+        { timestamp: t, result: { timings: { totalElapsed: 1000 } } },
+        { timestamp: t + 10_000, result: { timings: { totalElapsed: 4000 } } },
+    ] });
+    const analysis = emptyAnalysis();
+    await trackEnhancedMetrics({ warn: (_: string) => {} }, FAKE_JSON_PATH, analysis, content);
+    // 10s between the starts plus the last request's 4s; active time is the two merged windows.
+    assert.equal(analysis.sessionDuration!.totalDurationMs, 14_000);
+    assert.equal(analysis.sessionDuration!.activeDurationMs, 5000);
+});
+
+test('mergeUsageAnalysis: duration and active time average over the sessions that have them, and say how many (#2776)', () => {
+    const period = emptyPeriod();
+    const timed = (total: number, active: number) => {
+        const a = emptyAnalysis();
+        a.sessionDuration = { totalDurationMs: total, avgDurationMs: total, avgFirstProgressMs: 0, avgTotalElapsedMs: 0, avgWaitTimeMs: 0, activeDurationMs: active };
+        return a;
+    };
+    // Sessions are counted by the caller, before or after the merge: the average must not depend on it.
+    mergeUsageAnalysis(period, timed(600_000, 300_000));
+    period.sessions++;
+    period.sessions++; // an adapter session without any timing
+    mergeUsageAnalysis(period, emptyAnalysis());
+    period.sessions++;
+    mergeUsageAnalysis(period, timed(200_000, 400_000)); // an older cached entry whose active exceeds its duration
+    period.sessions++;
+    const d = period.sessionDuration;
+    assert.equal(d.sessionsWithDuration, 2);
+    assert.equal(d.sessionsWithActiveTime, 2);
+    assert.equal(d.avgDurationMs, (600_000 + 400_000) / 2, 'the 200s entry is lifted to its 400s active time');
+    assert.equal(d.activeDurationMs / d.sessionsWithActiveTime!, 350_000);
+    assert.ok(d.activeDurationMs <= d.totalDurationMs, 'summed active never exceeds summed duration');
 });
 
 test('trackEnhancedMetrics: textEditGroup with edits populates linesAdded', async () => {

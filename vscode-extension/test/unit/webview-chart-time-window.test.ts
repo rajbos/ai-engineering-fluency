@@ -127,3 +127,22 @@ test('week aggregation keeps the partial week the window starts in', () => {
 	// currentMonth starts Tue 2026-09-01, in the week of Mon 2026-08-31.
 	assert.equal(filterPeriodByTimeWindow(buildWeekPeriod(52), 'currentMonth', 'week', NOW).periodKeys[0], '2026-08-31');
 });
+
+test('a window filter counts a session once across the bars it keeps when the host sent session ids (#2767)', () => {
+	const period = buildDayPeriod(40);
+	// One session ("a") is active on the last three days, another ("b") on the last day only, and
+	// a third ("c") only before the 30-day window.
+	const ids: string[][] = period.periodKeys.map(() => []);
+	ids[ids.length - 3].push('a');
+	ids[ids.length - 2].push('a');
+	ids[ids.length - 1].push('a', 'b');
+	ids[2].push('c');
+	period.sessionIdsData = ids;
+	period.sessionsData = ids.map(list => list.length);
+
+	const filtered = filterPeriodByTimeWindow(period, 'last30', 'day', NOW);
+
+	assert.equal(filtered.totalSessions, 2, 'a and b, each once');
+	assert.equal(filtered.sessionsData.reduce((a, b) => a + b, 0), 4, 'the per-day bars still show active sessions that day');
+	assert.equal(filtered.sessionIdsData?.length, 30);
+});

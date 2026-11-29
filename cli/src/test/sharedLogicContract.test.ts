@@ -107,15 +107,26 @@ test('CLI processSessionFile reports model attribution for delta-format sessions
 	assert.ok(data!.tokens > 0, 'token counts should come from estimateTokensFromJsonlSession');
 });
 
-test('CLI usage analysis includes recent-session buckets for thin IDE hosts', async () => {
+test('CLI usage analysis includes recent-session buckets for thin IDE hosts', async t => {
 	disableCache();
+	// A session is recent by its own event days, not its file mtime: the checked-in fixture's
+	// events are old, so a session with a request today stands in for "recent".
+	const root = fs.mkdtempSync(path.join(__dirname, 'recent-buckets-'));
+	t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+	const recentFile = path.join(root, 'workspaceStorage', 'synthetic', 'chatSessions', 'ffffffff-ffff-4fff-8fff-ffffffffffff.json');
+	fs.mkdirSync(path.dirname(recentFile), { recursive: true });
+	fs.writeFileSync(recentFile, JSON.stringify({ requests: [{
+		requestId: 'r1', timestamp: Date.now(), modelId: 'copilot/gpt-4o',
+		message: { text: 'Write a test', parts: [{ text: 'Write a test' }] },
+		response: [], result: { promptTokens: 100, outputTokens: 20 },
+	}] }));
 
-	const stats = await calculateUsageAnalysisStats([FIXTURE_PATH]);
+	const stats = await calculateUsageAnalysisStats([recentFile]);
 
 	assert.equal(stats.recentSessions?.last7.length, 1);
 	assert.equal(stats.recentSessions?.last30.length, 1);
 	assert.equal(stats.recentSessions?.currentMonth.length, 1);
-	assert.equal(stats.recentSessions?.last7[0].filePath, FIXTURE_PATH);
+	assert.equal(stats.recentSessions?.last7[0].filePath, recentFile);
 });
 
 const AUTO_MODEL = 'claude-sonnet-4.5';
@@ -266,7 +277,8 @@ test('CLI daily, history, weekly, monthly and billing aggregates retain Auto dis
 	const expectedCost = days.reduce((sum, day) => sum + calculateEstimatedCost(day.modelUsage, modelPricing, 'copilot'), 0);
 	for (const period of Object.values(payload.periods) as unknown as CostPeriod[]) {
 		assert.ok(Math.abs(period.totalCost - expectedCost) < 1e-12);
-		assert.equal(period.totalSessions, 2);
+		// One session active on two days is one session in the period (per-day bars still show 1 + 1).
+		assert.equal(period.totalSessions, 1);
 		assert.equal(period.editorCostDatasets.length, 1);
 		assert.equal(period.editorCostDatasets[0].label, 'VS Code');
 		assert.ok(Math.abs(period.editorCostDatasets[0].data.reduce((sum, cost) => sum + cost, 0) - expectedCost) < 1e-12);
@@ -350,7 +362,7 @@ test('CLI empty chart payload has the same shape as a populated one', () => {
 	const payload = createEmptyChartPayload(new Date(2026, 4, 20, 12));
 	assertChartPayloadShape(payload);
 	assert.equal(payload.totalTokens, 0);
-	assert.equal(payload.periods.day.periodCount, 31);
+	assert.equal(payload.periods.day.periodCount, 30);
 	assert.equal(payload.periods.week.periodCount, 6);
 	assert.equal(payload.periods.month.periodCount, 12);
 });
