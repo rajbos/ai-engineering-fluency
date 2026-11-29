@@ -266,6 +266,22 @@ Agent Skills are directories containing a `SKILL.md` file and optional supportin
 - Deliberately does **not** launch VS Code or the Extension Development Host, per "Never Launch a Real Editor/IDE Instance" in `AGENTS.md` — it renders the real webview bundles instead
 - Requires Playwright + Chromium, found locally or globally rather than added as an extension dependency
 
+### local-data-review
+
+**Purpose**: Render every webview headlessly over the **local** session data on the machine (not the synthetic fixtures) and review the result: wrong or contradictory numbers, views that break down on real data, and insights no view surfaces yet. Local and on demand only; its output is private.
+
+**Use this skill when:**
+- Asked to validate the views with real data, or to review how the product looks on this environment
+- Comparing editors, CLIs and desktop apps on efficiency (cost per turn, cost per line, skills and tools per harness)
+- Looking for new views or regroupings worth building
+
+**Contents:**
+- `local-review.js` — builds each panel's payload from the real home directory with the desktop app's panel builder, renders it with the `visual-view-diff` page shell (network blocked, real clock) in every declared state, and writes screenshots, text dumps and `report.md` to the git-ignored `local-review-output/`
+- `build-payloads.ts` — the payload builder, bundled with esbuild at run time
+- `compare-harnesses.js` — per kind of harness, per editor, same model in two harnesses and skills per harness, from the Efficiency payload; flags the counters that are not comparable
+- `compare-harnesses.test.js` — unit tests: `node --test .github/skills/local-data-review/compare-harnesses.test.js`
+- A review checklist and the privacy rules: nothing from the output directory may be committed, uploaded or pasted into an issue or PR
+
 ### pr-risk-review
 
 **Purpose**: Classify a changeset as **low**, **medium**, or **high** risk with a written rationale, so a reviewer knows how much care a pull request needs before opening the diff.
