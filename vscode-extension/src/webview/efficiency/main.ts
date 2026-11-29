@@ -1254,6 +1254,15 @@ function verdictHtml(cmp: ModelComparison): string {
 	return `<div class="model-verdict win-${winner}">${escapeHtml(text)}</div>`;
 }
 
+/** The radar section; omitted when a side has no sessions, since a shape cannot be drawn for it. */
+function shapeChartHtml(cmp: ModelComparison): string {
+	if (describeComparisonData(cmp).emptySides.length > 0) { return ''; }
+	return `
+		<h3>Shape of each side</h3>
+		<p class="eff-section-note">Each axis is indexed so the better side scores 100. A larger shape is a better all-round profile; a spiky shape means the side wins on some dimensions and loses on others.</p>
+		<div class="model-radar-wrap"><canvas id="model-radar"></canvas></div>`;
+}
+
 function caveatsHtml(cmp: ModelComparison): string {
 	if (cmp.caveats.length === 0) { return ''; }
 	return `
@@ -1430,9 +1439,7 @@ function renderModelsTab(d: EfficiencyViewData, s: ScopedData): string {
 		${comparisonTableHtml(cmp)}
 		${caveatsHtml(cmp)}
 		${taskMixHtml(cmp)}
-		${describeComparisonData(cmp).emptySides.length === 0 ? `<h3>Shape of each side</h3>
-		<p class="eff-section-note">Each axis is indexed so the better side scores 100. A larger shape is a better all-round profile; a spiky shape means the side wins on some dimensions and loses on others.</p>
-		<div class="model-radar-wrap"><canvas id="model-radar"></canvas></div>` : ''}`
+		${shapeChartHtml(cmp)}`
 		: `<p class="eff-section-note">${escapeHtml(scope.editor || scope.vendor ? noComparisonReason() : noEligibleModelsNote(d, eligible))}</p>`;
 	return `
 		${filters}
