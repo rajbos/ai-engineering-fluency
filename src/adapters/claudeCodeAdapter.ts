@@ -8,6 +8,7 @@ import { readClaudeCodeEventsForAnalysis, createEmptySessionUsageAnalysis, apply
 import { estimateTokensFromText } from '../tokenEstimation';
 import { isMcpTool, extractMcpServerName, detectClaudeCodeEditorVariant } from '../workspaceHelpers';
 import { detectCacheBreakage, type CacheTurn } from '../cacheBreakage';
+import { EditScopeAccumulator, editScopeFromToolCall, type ToolCallEditLines } from '../editScopeFromToolCall';
 import { buildClaudeChatTurns, type ClaudeAssistantTurnData } from './claudeTurns';
 
 /**
@@ -112,7 +113,9 @@ export function recordInvokedSkillCall(analysis: import('../types').SessionUsage
  * of the same assistant message, and the earliest timestamp is the real start.
  */
 export class ClaudeToolOutcomeTracker {
-	private readonly pending = new Map<string, { toolName: string; mcpServer?: string; startedAt?: number }>();
+	private readonly pending = new Map<string, { toolName: string; mcpServer?: string; startedAt?: number; editLines?: ToolCallEditLines | null }>();
+	/** Lines changed by successful edit/write calls; read via `edits.toEditScope()` once every event was fed in. */
+	readonly edits = new EditScopeAccumulator();
 
 	constructor(private readonly resolveMcpServer: (toolName: string) => string | undefined) {}
 
@@ -120,7 +123,8 @@ export class ClaudeToolOutcomeTracker {
 		const id = typeof block?.id === 'string' ? block.id : '';
 		if (!id || this.pending.has(id)) { return; }
 		const toolName = String(block.name || 'tool');
-		this.pending.set(id, { toolName, mcpServer: this.resolveMcpServer(toolName), startedAt: eventEpochMs(event) });
+		// Only the line counts are kept (never the edited text), and only once the result says it succeeded.
+		this.pending.set(id, { toolName, mcpServer: this.resolveMcpServer(toolName), startedAt: eventEpochMs(event), editLines: editScopeFromToolCall(toolName, block.input) });
 	}
 
 	noteToolResults(event: any, analysis: import('../types').SessionUsageAnalysis): void {
@@ -131,6 +135,7 @@ export class ClaudeToolOutcomeTracker {
 			if (!started) { continue; }
 			this.pending.delete(block.tool_use_id);
 			recordToolOutcome(analysis, started.toolName, started.mcpServer, block.is_error !== true, durationSince(started.startedAt, eventEpochMs(event)));
+			if (block.is_error !== true && started.editLines) { this.edits.addLines(started.editLines); }
 			if (!started.mcpServer) { addToolOutputTokens(analysis, started.toolName, block.content); }
 		}
 	}
@@ -331,6 +336,7 @@ export class ClaudeCodeAdapter implements IEcosystemAdapter, IDiscoverableEcosys
 			const orderedTurns = [...cacheTurns.values()].sort((a, b) => a.timestamp - b.timestamp);
 			analysis.cacheBreakage = detectCacheBreakage(orderedTurns);
 		}
+		analysis.editScope = outcomes.edits.toEditScope();
 		this.applyModelSwitchingStats(models, analysis);
 		applyModelTierClassification(ctx.modelPricing, analysis.modelSwitching.uniqueModels, models, analysis);
 		return analysis;

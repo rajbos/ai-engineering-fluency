@@ -11,7 +11,7 @@ function signals(overrides: Partial<ValueSignals> = {}): ValueSignals {
 	return {
 		userPrs: 18, mergedPrs: 14, aiPrs: 3, prsSince: '2026-02-14T00:00:00.000Z', prsPerWeek: 3.5,
 		costPerMergedPr: 2.99, applyRate: 0.62, appliedBlocks: 186, totalBlocks: 300,
-		locPerDollar: 352.6, linesChanged: 14740, periodCost: 41.8,
+		locPerDollar: 352.6, linesChanged: 14740, locCost: 41.8, periodCost: 41.8,
 		...overrides,
 	};
 }
@@ -43,7 +43,8 @@ test('isValueSignalsPayload rejects payloads that would render as undefined', ()
 	assert.equal(isValueSignalsPayload('nope'), false);
 	const { mergedPrs: _dropped, ...missingField } = signals();
 	assert.equal(isValueSignalsPayload(missingField), false);
-	assert.equal(isValueSignalsPayload(signals({ linesChanged: null as unknown as number })), false);
+	assert.equal(isValueSignalsPayload(signals({ linesChanged: null })), true, 'null lines is "not measured"');
+	assert.equal(isValueSignalsPayload(signals({ linesChanged: 'x' as unknown as number })), false);
 	assert.equal(isValueSignalsPayload(signals({ periodCost: Number.NaN })), false);
 	assert.equal(isValueSignalsPayload(signals({ userPrs: '3' as unknown as number })), false);
 	assert.equal(isValueSignalsPayload(signals({ prsSince: 12 as unknown as string })), false);

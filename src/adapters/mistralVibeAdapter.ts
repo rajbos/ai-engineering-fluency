@@ -6,6 +6,32 @@ import { describeWslSessionPath } from '../wslDiscovery';
 import { createEmptyContextRefs } from '../tokenEstimation';
 import { createEmptySessionUsageAnalysis, applyModelTierClassification } from '../usageAnalysis';
 import { detectVibeSessionEditorVariant } from '../workspaceHelpers';
+import { EditScopeAccumulator, editScopeFromToolCall, type ToolCallEditLines } from '../editScopeFromToolCall';
+
+/**
+ * Pairs Mistral Vibe `tool_calls` with the `tool` messages that answer them (by `tool_call_id`,
+ * else in order) so only edits that did not report an error count towards lines changed.
+ * Vibe wraps a failed tool's message in `<tool_error>`; anything else is a success. Only line
+ * counts are kept, never the edited text.
+ */
+class MistralEditTracker {
+	readonly edits = new EditScopeAccumulator();
+	private readonly byId = new Map<string, ToolCallEditLines | null>();
+	private readonly unanswered: (ToolCallEditLines | null)[] = [];
+
+	noteToolCall(tc: { id?: unknown; arguments?: unknown; function?: { arguments?: unknown } }, toolName: string): void {
+		const lines = editScopeFromToolCall(toolName, tc.function?.arguments ?? tc.arguments);
+		if (typeof tc.id === 'string' && tc.id) { this.byId.set(tc.id, lines); } else { this.unanswered.push(lines); }
+	}
+
+	noteToolResult(msg: { tool_call_id?: unknown; content?: unknown }): void {
+		const id = typeof msg.tool_call_id === 'string' ? msg.tool_call_id : '';
+		let lines: ToolCallEditLines | null | undefined;
+		if (id && this.byId.has(id)) { lines = this.byId.get(id); this.byId.delete(id); } else { lines = this.unanswered.shift(); }
+		const failed = typeof msg.content === 'string' && /^\s*<tool_error>/.test(msg.content);
+		if (lines && !failed) { this.edits.addLines(lines); }
+	}
+}
 
 export class MistralVibeAdapter implements IEcosystemAdapter, IDiscoverableEcosystem, IAnalyzableEcosystem {
 	readonly id = 'mistralvibe';
@@ -171,6 +197,7 @@ export class MistralVibeAdapter implements IEcosystemAdapter, IDiscoverableEcosy
 		const meta = await this.mistralVibe.getSessionMeta(sessionFile);
 		const model = meta.model || 'devstral';
 		const models: string[] = [];
+		const edits = new MistralEditTracker();
 		for (const msg of messages) {
 			if (msg.role === 'user' && msg.injected !== true) {
 				analysis.modeUsage.cli++;
@@ -181,10 +208,14 @@ export class MistralVibeAdapter implements IEcosystemAdapter, IDiscoverableEcosy
 						analysis.toolCalls.total++;
 						const toolName = String(tc.function?.name || tc.name || 'tool');
 						analysis.toolCalls.byTool[toolName] = (analysis.toolCalls.byTool[toolName] || 0) + 1;
+						edits.noteToolCall(tc, toolName);
 					}
 				}
+			} else if (msg.role === 'tool') {
+				edits.noteToolResult(msg);
 			}
 		}
+		analysis.editScope = edits.edits.toEditScope();
 		const uniqueModels = [...new Set(models)];
 		analysis.modelSwitching.uniqueModels = uniqueModels;
 		analysis.modelSwitching.modelCount = uniqueModels.length;

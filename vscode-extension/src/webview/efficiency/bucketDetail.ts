@@ -84,7 +84,7 @@ function rawList(raw: BucketDetail['raw']): string {
 		['sessions', formatNumber(raw.sessions)],
 		['tokens', formatCompact(raw.tokens)],
 		['turns', formatNumber(raw.turns)],
-		['loc', formatNumber(raw.loc)],
+		['loc', raw.loc === null ? localize('efficiency.loc.notMeasuredShort') : formatNumber(raw.loc)],
 		['cost', formatCost(raw.cost)],
 	];
 	return `<dl class="bucket-raw">${items.map(([k, v]) => `<div><dt>${escapeHtml(localize(`efficiency.detail.raw.${k}`))}</dt><dd>${escapeHtml(v)}</dd></div>`).join('')}</dl>`;
@@ -148,7 +148,7 @@ function modelBlock(m: ModelBucketDetail | null, name: string, metricLabel: stri
 		['sessions', formatNumber(m.sessions)],
 		['editTurns', formatNumber(m.editTurns)],
 		['tokens', formatCompact(m.tokens)],
-		['loc', formatNumber(m.loc)],
+		['loc', m.loc === null ? localize('efficiency.loc.notMeasuredShort') : formatNumber(m.loc)],
 		['cost', formatCost(m.cost)],
 	];
 	const low = m.sampleSufficient ? '' : `<p class="bucket-reason">${escapeHtml(localizeFormat('efficiency.detail.models.lowSample', String(floor)))}</p>`;

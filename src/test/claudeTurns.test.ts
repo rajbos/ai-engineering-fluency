@@ -6,6 +6,8 @@ import test from 'node:test';
 import * as assert from 'node:assert/strict';
 
 import { buildClaudeChatTurns, type ClaudeAssistantTurnData } from '../adapters/claudeTurns';
+import { ClaudeToolOutcomeTracker } from '../adapters/claudeCodeAdapter';
+import { createEmptySessionUsageAnalysis } from '../usageAnalysis';
 
 const user = (content: unknown, extra: Record<string, unknown> = {}) =>
 	({ type: 'user', timestamp: '2026-01-01T10:00:00Z', message: { role: 'user', content }, ...extra });
@@ -96,4 +98,46 @@ test('buildClaudeChatTurns: uses actual usage when present, else estimates with 
 	assert.equal(actual.inputTokensEstimate, 120);
 	assert.equal(actual.outputTokensEstimate, 40);
 	assert.deepEqual(actual.actualUsage, { promptTokens: 120, completionTokens: 40 });
+});
+
+// ── Lines changed: measured vs not measured (#2779) ───────────────────────────
+
+
+const toolUse = (id: string, name: string, input: unknown) =>
+	({ type: 'assistant', timestamp: '2026-01-01T10:00:00Z', message: { role: 'assistant', content: [{ type: 'tool_use', id, name, input }] } });
+const toolResult = (id: string, isError = false) =>
+	({ type: 'user', timestamp: '2026-01-01T10:00:01Z', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, is_error: isError, content: 'x' }] } });
+
+function runTracker(events: any[]) {
+	const tracker = new ClaudeToolOutcomeTracker(() => undefined);
+	const analysis = createEmptySessionUsageAnalysis();
+	for (const event of events) {
+		if (event.type === 'assistant') { for (const block of event.message.content) { tracker.noteToolUse(event, block); } }
+		else { tracker.noteToolResults(event, analysis); }
+	}
+	return tracker.edits.toEditScope();
+}
+
+test('Claude tracker: counts lines of successful Edit/Write calls only, one failed edit adds nothing', () => {
+	const scope = runTracker([
+		toolUse('e1', 'Edit', { file_path: 'a.ts', old_string: 'a\nb', new_string: 'a\nb\nc' }), toolResult('e1'),
+		toolUse('e2', 'Edit', { file_path: 'a.ts', old_string: 'x', new_string: 'y\ny\ny' }), toolResult('e2', true),
+		toolUse('w1', 'Write', { file_path: 'b.md', content: 'one\ntwo\n' }), toolResult('w1'),
+	]);
+	assert.equal(scope.linesAdded, 3 + 2);
+	assert.equal(scope.linesRemoved, 2);
+	assert.equal(scope.totalEditedFiles, 2);
+	assert.deepEqual(scope.languageUsage, { ts: { linesAdded: 3, linesRemoved: 2 }, md: { linesAdded: 2, linesRemoved: 0 } });
+});
+
+test('Claude tracker: a session with no edit tools is measured zero (0), not unmeasured', () => {
+	const scope = runTracker([toolUse('r1', 'Read', { file_path: 'a.ts' }), toolResult('r1')]);
+	assert.equal(scope.linesAdded, 0);
+	assert.equal(scope.linesRemoved, 0);
+});
+
+test('Claude tracker: an edit without a result (interrupted) is not counted and no text is retained', () => {
+	const scope = runTracker([toolUse('e1', 'Edit', { file_path: 'a.ts', old_string: 'secret text', new_string: 'more secret' })]);
+	assert.equal(scope.linesAdded, 0);
+	assert.ok(!JSON.stringify(scope).includes('secret'));
 });
