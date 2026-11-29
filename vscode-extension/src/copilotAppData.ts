@@ -11,6 +11,10 @@
  *     → workspaces.session_id   ← this equals the events.jsonl UUID directory
  *     → ~/.copilot/session-state/{UUID}/events.jsonl
  *
+ * Copilot app Projects add a second kind of parent: a coordinator session
+ * (`persistent_projects.session_id`) whose child sessions are listed in
+ * `persistent_project_assignments` (coordinator_session_id → child_session_id).
+ *
  * This module is an optional enrichment layer. All methods return gracefully
  * when data.db is absent or the schema differs from what we expect.
  */
@@ -253,12 +257,75 @@ export class CopilotAppDataAccess {
 		db: initSqlJs.Database,
 		sessionUuids: string[],
 	): Map<string, SessionHierarchyNode> {
-		const linkRows = this._queryLinkRows(db, sessionUuids);
+		// Project rows go first so a direct workspace parent link, when a session has
+		// both, wins as that session's parent (the project still lists it as a child).
+		const linkRows = [
+			...this._queryProjectLinkRows(db, sessionUuids),
+			...this._queryLinkRows(db, sessionUuids),
+		];
 		if (linkRows.length === 0) { return new Map(); }
 
 		const parentUuids   = this._collectParentUuids(linkRows);
 		const totalCounts   = this._queryTotalChildCounts(db, parentUuids);
+		for (const [uuid, count] of this._queryProjectChildCounts(db, parentUuids)) {
+			totalCounts.set(uuid, (totalCounts.get(uuid) ?? 0) + count);
+		}
 		return this._buildResultMap(linkRows, totalCounts);
+	}
+
+	/**
+	 * Child sessions of a Copilot app Project, as [childUuid, childName, parentUuid, parentName]
+	 * rows. A Project is a coordinator session listed in `persistent_projects`; the sessions it
+	 * hands work to are in `persistent_project_assignments`, which `workspace_parent_links` does
+	 * not cover. The coordinator has no workspace, so its name is its session title. Queried on
+	 * its own so an older data.db without these tables still yields the workspace links.
+	 */
+	private _queryProjectLinkRows(
+		db: initSqlJs.Database,
+		sessionUuids: string[],
+	): (string | null)[][] {
+		const ph = sessionUuids.map(() => '?').join(', ');
+		const sql = `
+			SELECT DISTINCT COALESCE(a.child_session_id, cw.session_id), COALESCE(cw.name, cs.title),
+			       a.coordinator_session_id, ps.title
+			FROM persistent_project_assignments a
+			JOIN persistent_projects pp ON pp.session_id = a.coordinator_session_id
+			LEFT JOIN workspaces cw ON cw.id = a.child_workspace_id
+			LEFT JOIN sessions cs ON cs.id = COALESCE(a.child_session_id, cw.session_id)
+			LEFT JOIN sessions ps ON ps.id = a.coordinator_session_id
+			WHERE COALESCE(a.child_session_id, cw.session_id) IN (${ph}) OR a.coordinator_session_id IN (${ph})
+		`;
+		try {
+			const res = db.exec(sql, [...sessionUuids, ...sessionUuids]);
+			return res.length > 0 ? (res[0].values as (string | null)[][]) : [];
+		} catch {
+			return [];
+		}
+	}
+
+	/** Distinct child-session count per Project coordinator (all assignments in data.db). */
+	private _queryProjectChildCounts(
+		db: initSqlJs.Database,
+		parentUuids: Set<string>,
+	): Map<string, number> {
+		const counts = new Map<string, number>();
+		if (parentUuids.size === 0) { return counts; }
+		const ph  = Array.from(parentUuids).map(() => '?').join(', ');
+		const sql = `
+			SELECT a.coordinator_session_id, COUNT(DISTINCT COALESCE(a.child_session_id, cw.session_id))
+			FROM persistent_project_assignments a
+			JOIN persistent_projects pp ON pp.session_id = a.coordinator_session_id
+			LEFT JOIN workspaces cw ON cw.id = a.child_workspace_id
+			WHERE a.coordinator_session_id IN (${ph})
+			GROUP BY a.coordinator_session_id
+		`;
+		try {
+			const res = db.exec(sql, Array.from(parentUuids));
+			for (const row of res.length > 0 ? res[0].values : []) {
+				counts.set(row[0] as string, row[1] as number);
+			}
+		} catch { /* older data.db without Projects — no project children */ }
+		return counts;
 	}
 
 	/** Query parent/child link rows for the given UUIDs (as child or parent). */

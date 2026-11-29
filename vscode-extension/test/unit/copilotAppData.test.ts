@@ -231,3 +231,92 @@ test('getSessionContextInfo sees a row that exists only in the WAL (not yet chec
 		fs.rmSync(tmpDir, { recursive: true, force: true });
 	}
 });
+
+/** Writes a minimal data.db with workspace links and one Copilot app Project, via sql.js. */
+async function writeProjectFixture(dbPath: string, opts: { withProjectTables: boolean }): Promise<void> {
+	const sqlJs = await initSqlJs();
+	const db = new sqlJs.Database();
+	try {
+		db.exec(`
+			CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT);
+			CREATE TABLE workspaces (id TEXT PRIMARY KEY, session_id TEXT, name TEXT);
+			CREATE TABLE workspace_parent_links (child_workspace_id TEXT, parent_workspace_id TEXT, creator_session_id TEXT, created_at TEXT);
+			INSERT INTO sessions VALUES ('ws-parent', 'Fleet lead'), ('ws-child', 'Fleet worker');
+			INSERT INTO workspaces VALUES ('w-parent', 'ws-parent', 'Fleet lead'), ('w-child', 'ws-child', 'Fleet worker');
+			INSERT INTO workspace_parent_links VALUES ('w-child', 'w-parent', 'ws-parent', '2026-11-25T00:00:00Z');
+		`);
+		if (opts.withProjectTables) {
+			db.exec(`
+				CREATE TABLE persistent_projects (session_id TEXT PRIMARY KEY, onboarding_state TEXT);
+				CREATE TABLE persistent_project_assignments (id TEXT PRIMARY KEY, coordinator_session_id TEXT, child_workspace_id TEXT, child_session_id TEXT);
+				INSERT INTO sessions VALUES ('proj', 'GitHub Actions marketplace'), ('pc-1', 'Session title 1'), ('pc-2', 'Session title 2'), ('pc-3', 'Session title 3'), ('not-proj', 'Plain agent');
+				INSERT INTO workspaces VALUES ('w-pc-1', 'pc-1', 'News AI readiness'), ('w-pc-2', 'pc-2', 'Checks AI readiness');
+				INSERT INTO persistent_projects VALUES ('proj', 'active');
+				-- Two assignments to the same child must count once; pc-3 has no workspace row and
+				-- falls back to its session title; the child_session_id NULL row resolves via the workspace.
+				INSERT INTO persistent_project_assignments VALUES
+					('a1', 'proj', 'w-pc-1', 'pc-1'),
+					('a2', 'proj', 'w-pc-1', 'pc-1'),
+					('a3', 'proj', 'w-pc-2', NULL),
+					('a4', 'proj', NULL, 'pc-3'),
+					('a5', 'not-proj', NULL, 'ws-child');
+			`);
+		}
+		fs.writeFileSync(dbPath, Buffer.from(db.export()));
+	} finally {
+		db.close();
+	}
+}
+
+test('getSessionHierarchy links Copilot app Project children to their coordinator session', async () => {
+	const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-app-data-proj-'));
+	const dbPath = path.join(tmpDir, 'data.db');
+	const access = new CopilotAppDataAccess();
+	access.getDbPath = () => dbPath;
+	try {
+		await writeProjectFixture(dbPath, { withProjectTables: true });
+
+		// Only the project and one child are in the caller's window.
+		const result = await access.getSessionHierarchy(['proj', 'pc-1', 'ws-child']);
+
+		const project = result.get('proj');
+		assert.ok(project, 'the Project coordinator gets a hierarchy node');
+		assert.equal(project.parentUuid, null);
+		assert.deepEqual([...project.childUuids].sort(), ['pc-1', 'pc-2', 'pc-3']);
+		assert.equal(project.childNames.get('pc-1'), 'News AI readiness');
+		assert.equal(project.childNames.get('pc-2'), 'Checks AI readiness');
+		assert.equal(project.childNames.get('pc-3'), 'Session title 3');
+		assert.equal(project.totalChildCount, 3, 'duplicate assignments to one child count once');
+
+		const child = result.get('pc-1');
+		assert.equal(child?.parentUuid, 'proj');
+		assert.equal(child?.parentName, 'GitHub Actions marketplace');
+
+		// A coordinator that is not in persistent_projects is not a Project parent, and the
+		// existing workspace link for ws-child still wins.
+		assert.equal(result.get('ws-child')?.parentUuid, 'ws-parent');
+		assert.equal(result.has('not-proj'), false);
+	} finally {
+		access.dispose();
+		fs.rmSync(tmpDir, { recursive: true, force: true });
+	}
+});
+
+test('getSessionHierarchy still returns workspace links from a data.db without Project tables', async () => {
+	const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-app-data-noproj-'));
+	const dbPath = path.join(tmpDir, 'data.db');
+	const access = new CopilotAppDataAccess();
+	access.getDbPath = () => dbPath;
+	try {
+		await writeProjectFixture(dbPath, { withProjectTables: false });
+
+		const result = await access.getSessionHierarchy(['ws-parent', 'ws-child']);
+
+		assert.equal(result.get('ws-child')?.parentUuid, 'ws-parent');
+		assert.deepEqual(result.get('ws-parent')?.childUuids, ['ws-child']);
+		assert.equal(result.get('ws-parent')?.totalChildCount, 1);
+	} finally {
+		access.dispose();
+		fs.rmSync(tmpDir, { recursive: true, force: true });
+	}
+});

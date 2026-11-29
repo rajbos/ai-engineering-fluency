@@ -4,6 +4,9 @@ All notable changes to the VS Code extension will be documented in this file.
 
 ## [Unreleased]
 
+### Features
+- GitHub Copilot app **Projects** are now part of the session hierarchy: a Project's sessions show the Project as their parent (↑ Parent badge), the Project session lists them as its children (↓ Children), and Projects count toward the multi-agent metrics. Read from `persistent_projects` / `persistent_project_assignments` in `~/.copilot/data.db`; older app versions without Projects keep working as before.
+
 ## [0.21.0] - 2026-11-26
 
 ### Features
