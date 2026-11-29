@@ -6,6 +6,7 @@ All notable changes to the CLI (@rajbos/ai-engineering-fluency) will be document
 
 ### Features
 - New `compare` command: the Efficiency › Compare table per editor or per kind of harness (CLI / IDE / desktop app), as text or `--json`. Cost per turn and cost per 1K changed lines are shown together; a harness that does not record lines shows "Not measured" and is left out of the cost per line. Also per harness: one-shot rate, retries per edit turn, cache-read share, skill usage and the tool failure rate.
+- `fluency`: scoring now follows the surface you work on. Interactions in the Copilot app, CLIs, Claude Code, Cursor and other agent-first tools, which have no `#`/`@` context references or slash commands, are scored on context levers (instructions files, skills or prompt files, MCP servers, sub-agent delegation, attachments), skills, plan mode, custom agents and autopilot, weighted by the share of your interactions spent there. Explicit references still count in full, so no score goes down. See [docs/FLUENCY-LEVELS.md](../docs/FLUENCY-LEVELS.md#surface-aware-scoring)
 
 ## [0.8.1] - 2026-11-26
 

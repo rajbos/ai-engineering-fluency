@@ -13,18 +13,42 @@ The Copilot Fluency Score maps your GitHub Copilot usage patterns from the **las
 
 ---
 
+## Surface-aware scoring
+
+Not every tool offers the same ways to prompt. `#file`, `@workspace`, slash commands and the ask/edit/agent mode picker belong to Copilot Chat in the VS Code family. The Copilot app, Copilot CLI, Claude Code, Claude Desktop, Codex CLI, Cursor, Kiro and the other agent-first tools either do not have them or leave no trace of them in their session logs. Someone who moves there stops producing those signals without becoming less fluent: they steer the agent through instructions files, skills, MCP servers and sub-agents instead.
+
+The score therefore splits your last 30 days of interactions by surface:
+
+| Surface | Editors | Scored on |
+|---------|---------|-----------|
+| **Explicit-context** | VS Code, VS Code Insiders, VS Code Exploration, VS Code Server, VSCodium | `#`/`@` references, slash commands, ask/agent modes |
+| **Agent-first** | every other editor and CLI | context levers, skills, plan mode, custom agents, autopilot |
+
+The split uses the editor each session ran in. Where that is not known (team dashboards built from uploaded rollups), CLI-style interactions count as agent-first and ask/edit/agent/plan interactions as explicit-context.
+
+Two rules keep the result fair in both directions:
+
+- **Explicit signals always count in full.** Nobody scores lower than under the rules that only looked at them.
+- **Agent-first signals count for the share of time spent there.** Where a category has an agent-first variant, its stage is `round(explicit stage × explicit share + agent-first stage × agent-first share)`, never below the explicit stage. A user who is 100% in the Copilot app is scored fully on agent-first signals; a user who is 30% there and has never added a `#` reference gets a small lift, not Stage 4.
+
+Tips follow the same split: once half or more of your interactions are agent-first, the tips stop recommending slash commands, `#` references and ask mode.
+
+---
+
 ## Categories
 
 ### 1. 💬 Prompt Engineering
 
-Measures how you interact with Copilot through prompts, slash commands, and mode diversity.
+Measures how you interact with Copilot through prompts, structured prompting, and mode diversity.
 
 | Stage | Criteria |
 |-------|----------|
 | 1 | Fewer than 5 total interactions |
 | 2 | At least 5 total interactions (ask + edit + agent) |
-| 3 | 30+ interactions **and** (2+ slash commands used **or** agent mode used) |
-| 4 | 100+ interactions **and** agent mode used **and** (model switching **or** 3+ slash commands) |
+| 3 | 30+ interactions **and** (2+ structured-prompting signals **or** agent mode used) |
+| 4 | 100+ interactions **and** agent mode used **and** (model switching **or** 3+ structured-prompting signals) |
+
+**Structured-prompting signals:** each distinct slash command, each distinct skill invoked, plan mode, a custom agent, and reasoning-effort switching count as one signal each. Slash commands are the VS Code form of structured prompting; the others are what it looks like on agent-first surfaces. The team dashboard only sees slash commands, plan mode and custom agents.
 
 **Boosters** (can raise the stage independently):
 - Average 3+ exchanges per session → at least Stage 2
@@ -38,7 +62,9 @@ Measures how you interact with Copilot through prompts, slash commands, and mode
 
 ### 2. 📎 Context Engineering
 
-Measures how you provide context to Copilot using explicit references.
+Measures how you provide context to the AI. It is scored twice, once per kind of surface, and the two stages are combined by where you spend your time (see [Surface-aware scoring](#surface-aware-scoring)).
+
+**On explicit-context surfaces**, by explicit references:
 
 | Stage | Criteria |
 |-------|----------|
@@ -46,6 +72,29 @@ Measures how you provide context to Copilot using explicit references.
 | 2 | At least 1 context reference |
 | 3 | 3+ different reference types **and** 10+ total references |
 | 4 | 5+ different reference types **and** 30+ total references |
+
+**On agent-first surfaces**, by context levers:
+
+| Stage | Criteria |
+|-------|----------|
+| 1 | No context lever used |
+| 2 | At least 1 context lever |
+| 3 | 3+ context levers **and** 10+ agent-first interactions |
+| 4 | 4+ context levers **and** 30+ agent-first interactions |
+
+**Context levers** (each counts once):
+
+| Lever | Counts when |
+|-------|-------------|
+| Instructions files | at least 1 repository you worked in has `copilot-instructions.md`, `AGENTS.md`, `CLAUDE.md` or similar |
+| Skills or prompt files | at least 1 skill invoked, or a prompt file / custom prompt command used |
+| MCP servers | at least 1 MCP server called (not counted when MCP is disabled by policy) |
+| Sub-agent delegation | 2+ sessions that delegated to sub-agents, or 1+ session with 2+ child workspaces |
+| Attached files or images | at least 1 file, selection, symbol, pull request or image attached |
+
+Instructions files and MCP servers also count in Customization and Tool Usage. That overlap is intended: on an agent-first surface they are how context reaches the agent. The team dashboard has no skill or delegation counters, so a member can show at most four levers there.
+
+**Example:** 100% of interactions in the Copilot app, no `#` references, but instructions files, skills, MCP servers and sub-agents in use → Stage 4. The same levers with half the interactions in VS Code and no references there → `round(1 × 0.5 + 4 × 0.5)` = Stage 3.
 
 **Tracked reference types:** `#file`, `#selection`, `#symbol`, `#codebase`, `@workspace`, `@terminal`, `@vscode`, `#clipboard`, `#changes`, `#problemsPanel`, `#outputPanel`, `#terminalLastCommand`, `#terminalSelection`, image attachments (`copilot.image`), prompt files (`promptFile`), custom prompt commands (`prompt`)
 
@@ -145,8 +194,12 @@ Measures how deeply Copilot is woven into your daily coding workflow.
 |-------|----------|
 | 1 | Fewer than 3 sessions in the last 30 days |
 | 2 | 3+ sessions |
-| 3 | Using multiple modes (ask + agent) **or** 20+ explicit context references |
-| 4 | 15+ sessions **and** multi-mode usage **and** 20+ context references |
+| 3 | Using 2+ modes **or** a context habit |
+| 4 | 15+ sessions **and** 2+ modes **and** a context habit |
+
+**Modes:** ask, agent, CLI-style agents (terminal CLIs and agent apps), plan mode, and autopilot (interactions run at an autonomous permission level). Plan mode and autopilot are the modes an agent-first surface offers in place of an ask/agent picker. The team dashboard sees ask, agent, CLI and plan mode.
+
+**Context habit:** 20+ explicit context references, **or** half or more of your interactions on agent-first surfaces with the agent-first Context Engineering stage at 3 or higher (see [Context Engineering](#2--context-engineering)).
 
 **Booster:** 50%+ code-block apply rate → at least Stage 2
 
