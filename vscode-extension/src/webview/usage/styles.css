@@ -713,6 +713,31 @@ body {
 	display: none;
 }
 
+/* Copilot Fusion Router card (fusionCard.ts): the Pattern mix cell is a name/turns grid,
+   one pattern per line, hugging the right edge like the numeric cells above it. */
+.router-pattern-mix {
+	display: inline-grid;
+	grid-template-columns: auto auto;
+	gap: 2px 10px;
+	margin: 0;
+	text-align: right;
+}
+
+/* Top-align the whole row so the first pattern sits on one line across periods,
+   however many patterns each period has. */
+.router-table tr:has(.router-pattern-mix) > * {
+	vertical-align: top;
+}
+
+.router-pattern-name {
+	color: var(--text-secondary);
+}
+
+.router-pattern-turns {
+	margin: 0;
+	font-variant-numeric: tabular-nums;
+}
+
 .info-box {
 	background: var(--bg-tertiary);
 	border: 1px solid var(--border-color);
