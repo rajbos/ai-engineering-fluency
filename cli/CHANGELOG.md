@@ -4,6 +4,9 @@ All notable changes to the CLI (@rajbos/ai-engineering-fluency) will be document
 
 ## [Unreleased]
 
+### Features
+- New `compare` command: the Efficiency › Compare table per editor or per kind of harness (CLI / IDE / desktop app), as text or `--json`. Cost per turn and cost per 1K changed lines are shown together; a harness that does not record lines shows "Not measured" and is left out of the cost per line. Also per harness: one-shot rate, retries per edit turn, cache-read share, skill usage and the tool failure rate.
+
 ## [0.8.1] - 2026-11-26
 
 ### Bug Fixes

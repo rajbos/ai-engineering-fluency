@@ -3126,7 +3126,9 @@
       "codeBlocks": 11,
       "interactions": 8,
       "totalTokens": 53000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 2
     },
     {
       "dayKey": "2025-12-21",
@@ -3165,7 +3167,9 @@
       "editor": "Claude Code",
       "skillCalls": {
         "graphify": 2
-      }
+      },
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2025-12-23",
@@ -3198,7 +3202,9 @@
       "codeBlocks": 7,
       "interactions": 12,
       "totalTokens": 55000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2025-12-25",
@@ -3234,7 +3240,9 @@
       "codeBlocks": 11,
       "interactions": 10,
       "totalTokens": 71000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2025-12-27",
@@ -3273,7 +3281,9 @@
       "editor": "Claude Code",
       "skillCalls": {
         "graphify": 2
-      }
+      },
+      "toolsWithVerdict": 14,
+      "toolFailures": 2
     },
     {
       "dayKey": "2025-12-29",
@@ -3306,7 +3316,9 @@
       "codeBlocks": 7,
       "interactions": 6,
       "totalTokens": 43000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2025-12-31",
@@ -3342,7 +3354,9 @@
       "codeBlocks": 11,
       "interactions": 12,
       "totalTokens": 59000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-01-02",
@@ -3381,7 +3395,9 @@
       "editor": "Claude Code",
       "skillCalls": {
         "graphify": 2
-      }
+      },
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-01-04",
@@ -3414,7 +3430,9 @@
       "codeBlocks": 7,
       "interactions": 8,
       "totalTokens": 61000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 2
     },
     {
       "dayKey": "2026-01-06",
@@ -3450,7 +3468,9 @@
       "codeBlocks": 11,
       "interactions": 6,
       "totalTokens": 47000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-01-08",
@@ -3489,7 +3509,9 @@
       "editor": "Claude Code",
       "skillCalls": {
         "graphify": 2
-      }
+      },
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-01-10",
@@ -3522,7 +3544,9 @@
       "codeBlocks": 7,
       "interactions": 10,
       "totalTokens": 49000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-01-12",
@@ -3558,7 +3582,9 @@
       "codeBlocks": 11,
       "interactions": 8,
       "totalTokens": 65000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 2
     },
     {
       "dayKey": "2026-01-14",
@@ -3597,7 +3623,9 @@
       "editor": "Claude Code",
       "skillCalls": {
         "graphify": 2
-      }
+      },
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-01-16",
@@ -3630,7 +3658,9 @@
       "codeBlocks": 7,
       "interactions": 12,
       "totalTokens": 67000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-01-18",
@@ -3666,7 +3696,9 @@
       "codeBlocks": 11,
       "interactions": 10,
       "totalTokens": 53000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-01-20",
@@ -3705,7 +3737,9 @@
       "editor": "Claude Code",
       "skillCalls": {
         "graphify": 2
-      }
+      },
+      "toolsWithVerdict": 14,
+      "toolFailures": 2
     },
     {
       "dayKey": "2026-01-22",
@@ -3738,7 +3772,9 @@
       "codeBlocks": 7,
       "interactions": 6,
       "totalTokens": 55000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-01-24",
@@ -3774,7 +3810,9 @@
       "codeBlocks": 11,
       "interactions": 12,
       "totalTokens": 71000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-01-26",
@@ -3813,7 +3851,9 @@
       "editor": "Claude Code",
       "skillCalls": {
         "graphify": 2
-      }
+      },
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-01-28",
@@ -3846,7 +3886,9 @@
       "codeBlocks": 7,
       "interactions": 8,
       "totalTokens": 43000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 2
     },
     {
       "dayKey": "2026-01-30",
@@ -3882,7 +3924,9 @@
       "codeBlocks": 11,
       "interactions": 6,
       "totalTokens": 59000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-02-01",
@@ -3921,7 +3965,9 @@
       "editor": "Claude Code",
       "skillCalls": {
         "graphify": 2
-      }
+      },
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-02-03",
@@ -3954,7 +4000,9 @@
       "codeBlocks": 7,
       "interactions": 10,
       "totalTokens": 61000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-02-05",
@@ -3990,7 +4038,9 @@
       "codeBlocks": 11,
       "interactions": 8,
       "totalTokens": 47000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 2
     },
     {
       "dayKey": "2026-02-07",
@@ -4029,7 +4079,9 @@
       "editor": "Claude Code",
       "skillCalls": {
         "graphify": 2
-      }
+      },
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-02-09",
@@ -4062,7 +4114,9 @@
       "codeBlocks": 7,
       "interactions": 12,
       "totalTokens": 49000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-02-11",
@@ -4098,7 +4152,9 @@
       "codeBlocks": 11,
       "interactions": 10,
       "totalTokens": 65000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-02-13",
@@ -4137,7 +4193,9 @@
       "editor": "Claude Code",
       "skillCalls": {
         "graphify": 2
-      }
+      },
+      "toolsWithVerdict": 14,
+      "toolFailures": 2
     },
     {
       "dayKey": "2026-02-15",
@@ -4170,7 +4228,9 @@
       "codeBlocks": 7,
       "interactions": 6,
       "totalTokens": 67000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-02-17",
@@ -4206,7 +4266,9 @@
       "codeBlocks": 11,
       "interactions": 12,
       "totalTokens": 53000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-02-19",
@@ -4245,7 +4307,9 @@
       "editor": "Claude Code",
       "skillCalls": {
         "graphify": 2
-      }
+      },
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-02-21",
@@ -4278,7 +4342,9 @@
       "codeBlocks": 7,
       "interactions": 8,
       "totalTokens": 55000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 2
     },
     {
       "dayKey": "2026-02-23",
@@ -4314,7 +4380,9 @@
       "codeBlocks": 11,
       "interactions": 6,
       "totalTokens": 71000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-02-25",
@@ -4353,7 +4421,9 @@
       "editor": "Claude Code",
       "skillCalls": {
         "graphify": 2
-      }
+      },
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-02-27",
@@ -4386,7 +4456,9 @@
       "codeBlocks": 7,
       "interactions": 10,
       "totalTokens": 43000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-03-01",
@@ -4422,7 +4494,9 @@
       "codeBlocks": 11,
       "interactions": 8,
       "totalTokens": 59000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 2
     },
     {
       "dayKey": "2026-03-03",
@@ -4461,7 +4535,9 @@
       "editor": "Claude Code",
       "skillCalls": {
         "graphify": 2
-      }
+      },
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-03-05",
@@ -4494,7 +4570,9 @@
       "codeBlocks": 7,
       "interactions": 12,
       "totalTokens": 61000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-03-07",
@@ -4530,7 +4608,9 @@
       "codeBlocks": 11,
       "interactions": 10,
       "totalTokens": 47000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-03-09",
@@ -4569,7 +4649,9 @@
       "editor": "Claude Code",
       "skillCalls": {
         "graphify": 2
-      }
+      },
+      "toolsWithVerdict": 14,
+      "toolFailures": 2
     },
     {
       "dayKey": "2026-03-11",
@@ -4602,7 +4684,9 @@
       "codeBlocks": 7,
       "interactions": 6,
       "totalTokens": 49000,
-      "editor": "Claude Code"
+      "editor": "Claude Code",
+      "toolsWithVerdict": 14,
+      "toolFailures": 1
     },
     {
       "dayKey": "2026-03-13",
@@ -4628,11 +4712,165 @@
       "skillCalls": {
         "graphify": 1
       }
+    },
+    {
+      "dayKey": "2026-02-16",
+      "activeDurationMs": 540000,
+      "editTurns": 2,
+      "retries": 1,
+      "interactions": 5,
+      "totalTokens": 59000,
+      "skillCalls": {
+        "docs-writer": 1
+      },
+      "toolCalls": 11,
+      "toolsWithVerdict": 11,
+      "toolFailures": 1,
+      "editor": "Claude Desktop"
+    },
+    {
+      "dayKey": "2026-02-18",
+      "activeDurationMs": 540000,
+      "editTurns": 2,
+      "retries": 0,
+      "interactions": 5,
+      "totalTokens": 60000,
+      "toolCalls": 11,
+      "toolsWithVerdict": 11,
+      "toolFailures": 0,
+      "editor": "Claude Desktop"
+    },
+    {
+      "dayKey": "2026-02-20",
+      "activeDurationMs": 540000,
+      "editTurns": 2,
+      "retries": 0,
+      "interactions": 5,
+      "totalTokens": 61000,
+      "toolCalls": 11,
+      "toolsWithVerdict": 11,
+      "toolFailures": 0,
+      "editor": "Claude Desktop"
+    },
+    {
+      "dayKey": "2026-02-23",
+      "activeDurationMs": 540000,
+      "editTurns": 2,
+      "retries": 1,
+      "interactions": 5,
+      "totalTokens": 62000,
+      "toolCalls": 11,
+      "toolsWithVerdict": 11,
+      "toolFailures": 0,
+      "editor": "Claude Desktop"
+    },
+    {
+      "dayKey": "2026-02-25",
+      "activeDurationMs": 540000,
+      "editTurns": 2,
+      "retries": 0,
+      "interactions": 5,
+      "totalTokens": 63000,
+      "skillCalls": {
+        "docs-writer": 1
+      },
+      "toolCalls": 11,
+      "toolsWithVerdict": 11,
+      "toolFailures": 0,
+      "editor": "Claude Desktop"
+    },
+    {
+      "dayKey": "2026-02-27",
+      "activeDurationMs": 540000,
+      "editTurns": 2,
+      "retries": 0,
+      "interactions": 5,
+      "totalTokens": 64000,
+      "toolCalls": 11,
+      "toolsWithVerdict": 11,
+      "toolFailures": 1,
+      "editor": "Claude Desktop"
+    },
+    {
+      "dayKey": "2026-03-02",
+      "activeDurationMs": 540000,
+      "editTurns": 2,
+      "retries": 1,
+      "interactions": 5,
+      "totalTokens": 65000,
+      "toolCalls": 11,
+      "toolsWithVerdict": 11,
+      "toolFailures": 0,
+      "editor": "Claude Desktop"
+    },
+    {
+      "dayKey": "2026-03-04",
+      "activeDurationMs": 540000,
+      "editTurns": 2,
+      "retries": 0,
+      "interactions": 5,
+      "totalTokens": 66000,
+      "toolCalls": 11,
+      "toolsWithVerdict": 11,
+      "toolFailures": 0,
+      "editor": "Claude Desktop"
+    },
+    {
+      "dayKey": "2026-03-06",
+      "activeDurationMs": 540000,
+      "editTurns": 2,
+      "retries": 0,
+      "interactions": 5,
+      "totalTokens": 67000,
+      "skillCalls": {
+        "docs-writer": 1
+      },
+      "toolCalls": 11,
+      "toolsWithVerdict": 11,
+      "toolFailures": 0,
+      "editor": "Claude Desktop"
+    },
+    {
+      "dayKey": "2026-03-09",
+      "activeDurationMs": 540000,
+      "editTurns": 2,
+      "retries": 1,
+      "interactions": 5,
+      "totalTokens": 68000,
+      "toolCalls": 11,
+      "toolsWithVerdict": 11,
+      "toolFailures": 0,
+      "editor": "Claude Desktop"
+    },
+    {
+      "dayKey": "2026-03-11",
+      "activeDurationMs": 540000,
+      "editTurns": 2,
+      "retries": 0,
+      "interactions": 5,
+      "totalTokens": 69000,
+      "toolCalls": 11,
+      "toolsWithVerdict": 11,
+      "toolFailures": 1,
+      "editor": "Claude Desktop"
+    },
+    {
+      "dayKey": "2026-03-13",
+      "activeDurationMs": 540000,
+      "editTurns": 2,
+      "retries": 0,
+      "interactions": 5,
+      "totalTokens": 70000,
+      "toolCalls": 11,
+      "toolsWithVerdict": 11,
+      "toolFailures": 0,
+      "editor": "Claude Desktop"
     }
   ],
   "editors": [
     "VS Code",
-    "Claude Code"
+    "Claude Code",
+    "Claude Desktop"
   ],
   "behaviorWindowDays": 84,
   "modelDaily": [
@@ -8161,6 +8399,41 @@
       }
     },
     {
+      "date": "2026-02-16",
+      "editor": "Claude Desktop",
+      "modelEfficiency": {
+        "claude-sonnet-4-5": {
+          "calls": 5,
+          "toolCalls": 11,
+          "editTurns": 2,
+          "oneShotEditTurns": 1,
+          "retries": 1,
+          "selfCorrections": 0,
+          "editToolCalls": 3,
+          "inputTokens": 52000,
+          "outputTokens": 7400,
+          "cachedReadTokens": 30000,
+          "cost": 0.92,
+          "sessions": 1,
+          "sessionShare": 1,
+          "activeDurationMs": 540000,
+          "durationSessionShare": 1,
+          "applies": 0,
+          "codeBlocks": 2
+        }
+      },
+      "taskCategoryUsage": {
+        "Code generation": {
+          "tokens": 21000,
+          "sessions": 1
+        },
+        "Research": {
+          "tokens": 38000,
+          "sessions": 1
+        }
+      }
+    },
+    {
       "date": "2026-02-17",
       "modelEfficiency": {
         "claude-sonnet-4-5": {
@@ -8716,6 +8989,41 @@
       }
     },
     {
+      "date": "2026-02-18",
+      "editor": "Claude Desktop",
+      "modelEfficiency": {
+        "claude-sonnet-4-5": {
+          "calls": 5,
+          "toolCalls": 11,
+          "editTurns": 2,
+          "oneShotEditTurns": 2,
+          "retries": 0,
+          "selfCorrections": 0,
+          "editToolCalls": 3,
+          "inputTokens": 52900,
+          "outputTokens": 7520,
+          "cachedReadTokens": 30500,
+          "cost": 0.93,
+          "sessions": 1,
+          "sessionShare": 1,
+          "activeDurationMs": 540000,
+          "durationSessionShare": 1,
+          "applies": 0,
+          "codeBlocks": 2
+        }
+      },
+      "taskCategoryUsage": {
+        "Code generation": {
+          "tokens": 21000,
+          "sessions": 1
+        },
+        "Research": {
+          "tokens": 38000,
+          "sessions": 1
+        }
+      }
+    },
+    {
       "date": "2026-02-19",
       "modelEfficiency": {
         "claude-sonnet-4-5": {
@@ -9044,6 +9352,41 @@
         "Documentation": {
           "tokens": 5320,
           "sessions": 0.23
+        }
+      }
+    },
+    {
+      "date": "2026-02-20",
+      "editor": "Claude Desktop",
+      "modelEfficiency": {
+        "claude-sonnet-4-5": {
+          "calls": 5,
+          "toolCalls": 11,
+          "editTurns": 2,
+          "oneShotEditTurns": 2,
+          "retries": 0,
+          "selfCorrections": 0,
+          "editToolCalls": 3,
+          "inputTokens": 53800,
+          "outputTokens": 7640,
+          "cachedReadTokens": 31000,
+          "cost": 0.9400000000000001,
+          "sessions": 1,
+          "sessionShare": 1,
+          "activeDurationMs": 540000,
+          "durationSessionShare": 1,
+          "applies": 0,
+          "codeBlocks": 2
+        }
+      },
+      "taskCategoryUsage": {
+        "Code generation": {
+          "tokens": 21000,
+          "sessions": 1
+        },
+        "Research": {
+          "tokens": 38000,
+          "sessions": 1
         }
       }
     },
@@ -9418,6 +9761,41 @@
         "Documentation": {
           "tokens": 5320,
           "sessions": 0.23
+        }
+      }
+    },
+    {
+      "date": "2026-02-23",
+      "editor": "Claude Desktop",
+      "modelEfficiency": {
+        "claude-sonnet-4-5": {
+          "calls": 5,
+          "toolCalls": 11,
+          "editTurns": 2,
+          "oneShotEditTurns": 1,
+          "retries": 1,
+          "selfCorrections": 0,
+          "editToolCalls": 3,
+          "inputTokens": 54700,
+          "outputTokens": 7760,
+          "cachedReadTokens": 31500,
+          "cost": 0.9500000000000001,
+          "sessions": 1,
+          "sessionShare": 1,
+          "activeDurationMs": 540000,
+          "durationSessionShare": 1,
+          "applies": 0,
+          "codeBlocks": 2
+        }
+      },
+      "taskCategoryUsage": {
+        "Code generation": {
+          "tokens": 21000,
+          "sessions": 1
+        },
+        "Research": {
+          "tokens": 38000,
+          "sessions": 1
         }
       }
     },
@@ -9958,6 +10336,41 @@
       }
     },
     {
+      "date": "2026-02-25",
+      "editor": "Claude Desktop",
+      "modelEfficiency": {
+        "claude-sonnet-4-5": {
+          "calls": 5,
+          "toolCalls": 11,
+          "editTurns": 2,
+          "oneShotEditTurns": 2,
+          "retries": 0,
+          "selfCorrections": 0,
+          "editToolCalls": 3,
+          "inputTokens": 55600,
+          "outputTokens": 7880,
+          "cachedReadTokens": 32000,
+          "cost": 0.9600000000000001,
+          "sessions": 1,
+          "sessionShare": 1,
+          "activeDurationMs": 540000,
+          "durationSessionShare": 1,
+          "applies": 0,
+          "codeBlocks": 2
+        }
+      },
+      "taskCategoryUsage": {
+        "Code generation": {
+          "tokens": 21000,
+          "sessions": 1
+        },
+        "Research": {
+          "tokens": 38000,
+          "sessions": 1
+        }
+      }
+    },
+    {
       "date": "2026-02-26",
       "modelEfficiency": {
         "claude-sonnet-4-5": {
@@ -10328,6 +10741,41 @@
         "Documentation": {
           "tokens": 5320,
           "sessions": 0.23
+        }
+      }
+    },
+    {
+      "date": "2026-02-27",
+      "editor": "Claude Desktop",
+      "modelEfficiency": {
+        "claude-sonnet-4-5": {
+          "calls": 5,
+          "toolCalls": 11,
+          "editTurns": 2,
+          "oneShotEditTurns": 2,
+          "retries": 0,
+          "selfCorrections": 0,
+          "editToolCalls": 3,
+          "inputTokens": 56500,
+          "outputTokens": 8000,
+          "cachedReadTokens": 32500,
+          "cost": 0.9700000000000001,
+          "sessions": 1,
+          "sessionShare": 1,
+          "activeDurationMs": 540000,
+          "durationSessionShare": 1,
+          "applies": 0,
+          "codeBlocks": 2
+        }
+      },
+      "taskCategoryUsage": {
+        "Code generation": {
+          "tokens": 21000,
+          "sessions": 1
+        },
+        "Research": {
+          "tokens": 38000,
+          "sessions": 1
         }
       }
     },
@@ -10872,6 +11320,41 @@
       }
     },
     {
+      "date": "2026-03-02",
+      "editor": "Claude Desktop",
+      "modelEfficiency": {
+        "claude-sonnet-4-5": {
+          "calls": 5,
+          "toolCalls": 11,
+          "editTurns": 2,
+          "oneShotEditTurns": 1,
+          "retries": 1,
+          "selfCorrections": 0,
+          "editToolCalls": 3,
+          "inputTokens": 57400,
+          "outputTokens": 8120,
+          "cachedReadTokens": 33000,
+          "cost": 0.98,
+          "sessions": 1,
+          "sessionShare": 1,
+          "activeDurationMs": 540000,
+          "durationSessionShare": 1,
+          "applies": 0,
+          "codeBlocks": 2
+        }
+      },
+      "taskCategoryUsage": {
+        "Code generation": {
+          "tokens": 21000,
+          "sessions": 1
+        },
+        "Research": {
+          "tokens": 38000,
+          "sessions": 1
+        }
+      }
+    },
+    {
       "date": "2026-03-03",
       "modelEfficiency": {
         "claude-sonnet-4-5": {
@@ -11368,6 +11851,41 @@
       }
     },
     {
+      "date": "2026-03-04",
+      "editor": "Claude Desktop",
+      "modelEfficiency": {
+        "claude-sonnet-4-5": {
+          "calls": 5,
+          "toolCalls": 11,
+          "editTurns": 2,
+          "oneShotEditTurns": 2,
+          "retries": 0,
+          "selfCorrections": 0,
+          "editToolCalls": 3,
+          "inputTokens": 58300,
+          "outputTokens": 8240,
+          "cachedReadTokens": 33500,
+          "cost": 0.99,
+          "sessions": 1,
+          "sessionShare": 1,
+          "activeDurationMs": 540000,
+          "durationSessionShare": 1,
+          "applies": 0,
+          "codeBlocks": 2
+        }
+      },
+      "taskCategoryUsage": {
+        "Code generation": {
+          "tokens": 21000,
+          "sessions": 1
+        },
+        "Research": {
+          "tokens": 38000,
+          "sessions": 1
+        }
+      }
+    },
+    {
       "date": "2026-03-05",
       "modelEfficiency": {
         "claude-sonnet-4-5": {
@@ -11742,6 +12260,41 @@
       }
     },
     {
+      "date": "2026-03-06",
+      "editor": "Claude Desktop",
+      "modelEfficiency": {
+        "claude-sonnet-4-5": {
+          "calls": 5,
+          "toolCalls": 11,
+          "editTurns": 2,
+          "oneShotEditTurns": 2,
+          "retries": 0,
+          "selfCorrections": 0,
+          "editToolCalls": 3,
+          "inputTokens": 59200,
+          "outputTokens": 8360,
+          "cachedReadTokens": 34000,
+          "cost": 1,
+          "sessions": 1,
+          "sessionShare": 1,
+          "activeDurationMs": 540000,
+          "durationSessionShare": 1,
+          "applies": 0,
+          "codeBlocks": 2
+        }
+      },
+      "taskCategoryUsage": {
+        "Code generation": {
+          "tokens": 21000,
+          "sessions": 1
+        },
+        "Research": {
+          "tokens": 38000,
+          "sessions": 1
+        }
+      }
+    },
+    {
       "date": "2026-03-07",
       "modelEfficiency": {
         "claude-sonnet-4-5": {
@@ -12070,6 +12623,41 @@
         "Documentation": {
           "tokens": 5320,
           "sessions": 0.23
+        }
+      }
+    },
+    {
+      "date": "2026-03-09",
+      "editor": "Claude Desktop",
+      "modelEfficiency": {
+        "claude-sonnet-4-5": {
+          "calls": 5,
+          "toolCalls": 11,
+          "editTurns": 2,
+          "oneShotEditTurns": 1,
+          "retries": 1,
+          "selfCorrections": 0,
+          "editToolCalls": 3,
+          "inputTokens": 60100,
+          "outputTokens": 8480,
+          "cachedReadTokens": 34500,
+          "cost": 1.01,
+          "sessions": 1,
+          "sessionShare": 1,
+          "activeDurationMs": 540000,
+          "durationSessionShare": 1,
+          "applies": 0,
+          "codeBlocks": 2
+        }
+      },
+      "taskCategoryUsage": {
+        "Code generation": {
+          "tokens": 21000,
+          "sessions": 1
+        },
+        "Research": {
+          "tokens": 38000,
+          "sessions": 1
         }
       }
     },
@@ -12635,6 +13223,41 @@
       }
     },
     {
+      "date": "2026-03-11",
+      "editor": "Claude Desktop",
+      "modelEfficiency": {
+        "claude-sonnet-4-5": {
+          "calls": 5,
+          "toolCalls": 11,
+          "editTurns": 2,
+          "oneShotEditTurns": 2,
+          "retries": 0,
+          "selfCorrections": 0,
+          "editToolCalls": 3,
+          "inputTokens": 61000,
+          "outputTokens": 8600,
+          "cachedReadTokens": 35000,
+          "cost": 1.02,
+          "sessions": 1,
+          "sessionShare": 1,
+          "activeDurationMs": 540000,
+          "durationSessionShare": 1,
+          "applies": 0,
+          "codeBlocks": 2
+        }
+      },
+      "taskCategoryUsage": {
+        "Code generation": {
+          "tokens": 21000,
+          "sessions": 1
+        },
+        "Research": {
+          "tokens": 38000,
+          "sessions": 1
+        }
+      }
+    },
+    {
       "date": "2026-03-12",
       "modelEfficiency": {
         "claude-sonnet-4-5": {
@@ -13109,6 +13732,41 @@
         },
         "Testing": {
           "tokens": 110000,
+          "sessions": 1
+        }
+      }
+    },
+    {
+      "date": "2026-03-13",
+      "editor": "Claude Desktop",
+      "modelEfficiency": {
+        "claude-sonnet-4-5": {
+          "calls": 5,
+          "toolCalls": 11,
+          "editTurns": 2,
+          "oneShotEditTurns": 2,
+          "retries": 0,
+          "selfCorrections": 0,
+          "editToolCalls": 3,
+          "inputTokens": 61900,
+          "outputTokens": 8720,
+          "cachedReadTokens": 35500,
+          "cost": 1.03,
+          "sessions": 1,
+          "sessionShare": 1,
+          "activeDurationMs": 540000,
+          "durationSessionShare": 1,
+          "applies": 0,
+          "codeBlocks": 2
+        }
+      },
+      "taskCategoryUsage": {
+        "Code generation": {
+          "tokens": 21000,
+          "sessions": 1
+        },
+        "Research": {
+          "tokens": 38000,
           "sessions": 1
         }
       }

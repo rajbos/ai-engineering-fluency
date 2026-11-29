@@ -4,6 +4,9 @@ All notable changes to the VS Code extension will be documented in this file.
 
 ## [Unreleased]
 
+### Features
+- Efficiency → **Compare**: a new tab compares editors, CLIs and desktop apps, per editor or per kind of harness (CLI / IDE / desktop app), on cost per turn and cost per 1K lines changed, with cost per one-shot edit, one-shot rate, retries per edit turn, fresh input per turn, cache-read share and tool calls per turn beside them. A harness that does not record lines changed shows **Not measured** (never 0) and is left out of the cost per line, and the tab names who is included. Below it, skills and tools per harness: share of sessions that used a skill, skill calls per 100 turns, distinct skills and the tool failure rate. Figures with too few samples show "—", and a warning appears when the harnesses did different kinds of work. The same table is available from the CLI as `compare` (`--scope`, `--window`, `--json`).
+
 ## [0.21.0] - 2026-11-26
 
 ### Features

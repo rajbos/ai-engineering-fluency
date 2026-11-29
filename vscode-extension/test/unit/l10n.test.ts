@@ -2728,3 +2728,22 @@ test('l10n: usage history command strings resolve in English and zh-cn', () => {
 		mock.setLanguage('en');
 	}
 });
+
+test('l10n: efficiency Compare tab strings resolve in English and zh-cn, with placeholders kept', () => {
+	assert.equal(t('efficiency.tab.compare'), '⚖️ Compare');
+	assert.equal(t('efficiency.compare.notMeasured'), 'Not measured');
+	assert.equal(t('efficiency.compare.kind.desktop'), 'Desktop app');
+	assert.equal(
+		t('efficiency.compare.linesScope', 'Copilot CLI', 'Claude Desktop'),
+		'Cost per 1K lines covers only the editors that record lines changed: Copilot CLI. Not measured, and left out of it: Claude Desktop.',
+	);
+	mock.setLanguage('zh-cn');
+	try {
+		assert.equal(t('efficiency.tab.compare'), '⚖️ 对比');
+		assert.equal(t('efficiency.compare.notMeasured'), '未测量');
+		assert.match(t('efficiency.compare.linesScope', 'Copilot CLI', 'Claude Desktop'), /Copilot CLI.*Claude Desktop/);
+		assert.equal(t('efficiency.compare.kind.cli'), '命令行');
+	} finally {
+		mock.setLanguage('en');
+	}
+});
