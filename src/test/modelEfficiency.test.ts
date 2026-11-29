@@ -23,6 +23,8 @@ import {
     mergeDailyModelEfficiency,
     addSessionEfficiencyToDailyStats,
     createEmptyDailyModelEfficiencyEntry,
+    addRetryShare,
+    retryShareOf,
     type EfficiencyTurn,
     type SessionEfficiencyAttribution,
 } from '../modelEfficiency';
@@ -104,6 +106,31 @@ test('computeEfficiencyFromTurns: consecutive same-file edits count as retries',
     assert.equal(c.retries, 2);
     assert.equal(c.selfCorrections, 0);
     assert.equal(c.oneShotEditTurns, 0);
+});
+
+test('computeEfficiencyFromTurns: a turn with three same-file edits counts one retry turn, so the share stays at 100%', () => {
+    const eff = computeEfficiencyFromTurns([
+        turn('gpt-4o', [editCall('/a.ts'), editCall('/a.ts'), editCall('/a.ts')]),
+        turn('gpt-4o', [editCall('/b.ts')]),
+    ]);
+    const c = eff['gpt-4o'];
+    assert.equal(c.retries, 2);
+    assert.equal(c.retryEditTurns, 1);
+    assert.equal(c.retryTrackedEditTurns, 2);
+    assert.equal(retryShareOf(c), 0.5);
+    // retries per edit turn may pass 1; the share never does.
+    assert.equal(retryShareOf({ retryEditTurns: 1, retryTrackedEditTurns: 1 }), 1);
+});
+
+test('retry share: counters from older versions are a gap, and merging keeps them out of the denominator', () => {
+    assert.equal(retryShareOf({}), null);
+    assert.equal(retryShareOf({ retryEditTurns: 1, retryTrackedEditTurns: 4 }, 5), null);
+    const target: Pick<ModelEfficiencyCounters, 'retryEditTurns' | 'retryTrackedEditTurns'> = {};
+    addRetryShare(target, {});
+    assert.equal(retryShareOf(target), null);
+    addRetryShare(target, { retryEditTurns: 1, retryTrackedEditTurns: 4 });
+    addRetryShare(target, {});
+    assert.equal(retryShareOf(target), 0.25);
 });
 
 test('computeEfficiencyFromTurns: re-edit after another tool call is a self-correction', () => {
