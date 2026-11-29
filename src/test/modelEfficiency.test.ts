@@ -2,6 +2,7 @@ import test from 'node:test';
 import * as assert from 'node:assert/strict';
 import {
     isEditToolName,
+    cacheContractViolated,
     extractEditFilePath,
     computeEfficiencyFromTurns,
     jsonRequestToToolCalls,
@@ -267,13 +268,14 @@ test('deriveModelEfficiencyRates: zero denominators produce nulls', () => {
     assert.equal(rates.cacheHitRate, null);
 });
 
-test('deriveModelEfficiencyRates: cacheHitRate is capped at 1.0 when cachedReadTokens > inputTokens', () => {
-    // Some providers (e.g. DeepSeek) report cachedReadTokens > inputTokens; cap at 100%.
+test('deriveModelEfficiencyRates: cachedReadTokens > inputTokens is reported as a contract violation, not clamped', () => {
+    // Contract: inputTokens includes cache reads. A violation yields no cache figure instead of a capped 100%.
     const rates = deriveModelEfficiencyRates({
         calls: 5, editTurns: 0, oneShotEditTurns: 0, retries: 0, selfCorrections: 0,
         toolCalls: 0, editToolCalls: 0, inputTokens: 100, outputTokens: 200, cachedReadTokens: 3000, cost: 0,
     });
-    assert.equal(rates.cacheHitRate, 1);
+    assert.equal(rates.cacheContractViolated, true);
+    assert.equal(rates.cacheHitRate, null);
 });
 
 test('deriveModelEfficiencyRates: fresh and cached input per call split the input total', () => {
@@ -296,13 +298,47 @@ test('deriveModelEfficiencyRates: without cache reads fresh equals raw input and
     assert.equal(rates.cacheReadsReported, false);
 });
 
-test('deriveModelEfficiencyRates: fresh input clamps to 0 when cachedReadTokens > inputTokens', () => {
+test('deriveModelEfficiencyRates: per-call cache figures are null when cachedReadTokens > inputTokens', () => {
     const rates = deriveModelEfficiencyRates({
         calls: 5, editTurns: 0, oneShotEditTurns: 0, retries: 0, selfCorrections: 0,
         toolCalls: 0, editToolCalls: 0, inputTokens: 100, outputTokens: 0, cachedReadTokens: 3000, cost: 0,
     });
-    assert.equal(rates.freshInputTokensPerCall, 0);
-    assert.equal(rates.cachedInputTokensPerCall, 20);
+    assert.equal(rates.freshInputTokensPerCall, null);
+    assert.equal(rates.cachedInputTokensPerCall, null);
+});
+
+test('cacheContractViolated: only cached > input violates', () => {
+    assert.equal(cacheContractViolated({ inputTokens: 100, cachedReadTokens: 100 }), false);
+    assert.equal(cacheContractViolated({ inputTokens: 100, cachedReadTokens: 101 }), true);
+});
+
+test('applyModelUsageToEfficiency: models without turns in a turn-counted session are token-only and excluded from per-call ratios', () => {
+    const eff: ModelEfficiencyUsage = {};
+    const sessionTurns = computeEfficiencyFromTurns([{ model: 'main', toolCalls: [] } as never]);
+    applyModelUsageToEfficiency(eff, {
+        main: { inputTokens: 1000, outputTokens: 100, cachedReadTokens: 500, sessions: 1 },
+        helper: { inputTokens: 90_000, outputTokens: 9_000, cachedReadTokens: 80_000, sessions: 1 },
+    }, {}, sessionTurns);
+    // Token-only row: tokens kept, no per-call ratio (calls = 0).
+    assert.equal(eff['helper'].inputTokens, 90_000);
+    assert.equal(eff['helper'].tokenOnlyInputTokens, 90_000);
+    assert.equal(deriveModelEfficiencyRates(eff['helper']).freshInputTokensPerCall, null);
+    // The turn-owning model carries no token-only share.
+    assert.equal(eff['main'].tokenOnlyInputTokens, undefined);
+    // A second session in which `helper` did get turns, merged into the same row: its per-call ratios
+    // use only that session's tokens.
+    const second = computeEfficiencyFromTurns([{ model: 'helper', toolCalls: [] } as never, { model: 'helper', toolCalls: [] } as never]);
+    applyModelUsageToEfficiency(eff, { helper: { inputTokens: 400, outputTokens: 40, cachedReadTokens: 100, sessions: 1 } }, {}, second);
+    mergeModelEfficiency(eff, second);
+    const rates = deriveModelEfficiencyRates(eff['helper']);
+    assert.equal(rates.freshInputTokensPerCall, (400 - 100) / 2);
+    assert.equal(rates.outputTokensPerCall, 40 / 2);
+});
+
+test('applyModelUsageToEfficiency: a session without any turn counters is not token-only', () => {
+    const eff: ModelEfficiencyUsage = {};
+    applyModelUsageToEfficiency(eff, { m: { inputTokens: 10, outputTokens: 1, sessions: 1 } }, {}, {});
+    assert.equal(eff['m'].tokenOnlyInputTokens, undefined);
 });
 
 test('deriveModelEfficiencyRates: zero calls give null fresh/cached rates', () => {

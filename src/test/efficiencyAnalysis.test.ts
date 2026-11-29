@@ -711,9 +711,9 @@ test('computeModelPeriodMetrics: suppresses ratios that fall below the sample fl
 	assert.ok(m.dollarsPerMTokens !== null);
 });
 
-test('computeModelPeriodMetrics: caps cache read share at 1.0', () => {
+test('computeModelPeriodMetrics: reports (does not cap) a cache read share above 1.0', () => {
 	const days = [modelDay('2026-07-01', { a: solidModel({ inputTokens: 1000, cachedReadTokens: 5000 }) })];
-	assert.equal(computeModelPeriodMetrics(days, 'a', 'Jul')!.cacheReadShare, 1);
+	assert.equal(computeModelPeriodMetrics(days, 'a', 'Jul')!.cacheReadShare, null);
 });
 
 test('computeModelPeriodMetrics: attributes task mix by the model share of the day', () => {
@@ -1654,10 +1654,23 @@ test('compareModels: caveats a side that reports no cache reads', () => {
 	assert.ok(caveat && caveat.includes(b.displayName) && caveat.includes('upper bound'));
 });
 
-test('computeModelPeriodMetrics: fresh input clamps when cached exceeds input', () => {
+test('computeModelPeriodMetrics: per-call cache figures are null when cached exceeds input', () => {
 	const m = computeModelPeriodMetrics([modelDay('2026-07-01', { a: solidModel({ calls: 40, inputTokens: 400, cachedReadTokens: 5000 }) })], 'a', 'Jul')!;
-	assert.equal(m.freshInputTokensPerCall, 0);
-	assert.equal(m.cachedInputTokensPerCall, 10);
+	assert.equal(m.freshInputTokensPerCall, null);
+	assert.equal(m.cachedInputTokensPerCall, null);
+});
+
+test('computeModelPeriodMetrics: token-only session records stay out of the per-turn ratios', () => {
+	const days = [recordDay('a', [
+		sessionRecord({ inputTokens: 1000, outputTokens: 100, cachedReadTokens: 600, calls: 10, editTurns: 5 }),
+		sessionRecord({ inputTokens: 500_000, outputTokens: 50_000, cachedReadTokens: 400_000, calls: 0, editTurns: 0, tokenOnly: true }),
+	])];
+	const m = computeModelPeriodMetrics(days, 'a', 'Jul', DEFAULT_MODEL_SESSION_FILTER)!;
+	assert.equal(m.calls, 10);
+	assert.equal(m.freshInputTokensPerCall, (1000 - 600) / 10);
+	assert.equal(m.cachedInputTokensPerCall, 60);
+	// Total tokens still include the token-only session.
+	assert.equal(m.tokens, 1100 + 550_000);
 });
 
 // ── One model, two harnesses ─────────────────────────────────────────────────
