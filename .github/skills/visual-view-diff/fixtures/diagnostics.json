@@ -21,21 +21,19 @@
   ],
   "report": "======================================================================\nAI ENGINEERING FLUENCY — DIAGNOSTIC REPORT\n======================================================================\n\nGenerated:            2026-03-14 09:30:00 UTC\nExtension version:    0.0.0-visual-fixture\nVS Code version:      1.134.0\nPlatform:             linux x64\n\n-- Session discovery ------------------------------------------------\nSession folders scanned:   4\nSession files found:       128\nEditors detected:          VS Code, Claude Code, Copilot CLI\n\n-- Token statistics -------------------------------------------------\nTokens (last 30 days):     15,188,800\nSessions (last 30 days):   264\nEstimated cost:            $38.17\n\n-- Cache -------------------------------------------------------------\nCached session entries:    128\nCache size on disk:        4.2 MB\n",
   "sessionFiles": [
-    {
-      "file": "/home/dev/.copilot/session-state/session-a1b2c3.jsonl",
-      "size": 184320,
-      "modified": "2026-03-14T08:55:00.000Z"
-    },
-    {
-      "file": "/home/dev/.claude/projects/acme-web-app/2026-03-13.jsonl",
-      "size": 96256,
-      "modified": "2026-03-13T17:12:00.000Z"
-    },
-    {
-      "file": "/home/dev/.vscode/workspaceStorage/9f2/chatSessions/session-9f2e.json",
-      "size": 45056,
-      "modified": "2026-03-12T11:40:00.000Z"
-    }
+    {"file": "/home/dev/.copilot/session-state/project-5d1e/events.jsonl", "size": 61440, "modified": "2026-03-14T09:40:00.000Z"},
+    {"file": "/home/dev/.copilot/session-state/session-a1b2c3.jsonl", "size": 184320, "modified": "2026-03-14T08:55:00.000Z"},
+    {"file": "/home/dev/.copilot/session-state/session-c4d5e6/events.jsonl", "size": 40960, "modified": "2026-03-14T09:20:00.000Z"},
+    {"file": "/home/dev/.claude/projects/acme-web-app/2026-03-13.jsonl", "size": 96256, "modified": "2026-03-13T17:12:00.000Z"},
+    {"file": "/home/dev/.vscode/workspaceStorage/9f2/chatSessions/session-9f2e.json", "size": 45056, "modified": "2026-03-12T11:40:00.000Z"}
+  ],
+  "$detailedSessionFilesComment": "A Copilot app Project (coordinator session) with two child sessions, so the Session Files tab shows the parent/child hierarchy badges.",
+  "detailedSessionFiles": [
+    {"file": "/home/dev/.copilot/session-state/project-5d1e/events.jsonl", "title": "Sync service hardening", "editorSource": "copilot-cli", "editorName": "Copilot CLI", "size": 61440, "modified": "2026-03-14T09:40:00.000Z", "interactions": 4, "tokens": 412000, "contextReferences": {"file": 1, "selection": 0, "implicitSelection": 0, "symbol": 0, "codebase": 0, "workspace": 0, "terminal": 0, "vscode": 0, "copilotInstructions": 0, "agentsMd": 0}, "firstInteraction": "2026-03-14T08:00:00.000Z", "lastInteraction": "2026-03-14T09:40:00.000Z", "childInfo": [{"uuid": "session-a1b2c3", "name": "Add retry handling to the sync service", "sessionFile": "/home/dev/.copilot/session-state/session-a1b2c3.jsonl"}, {"uuid": "session-c4d5e6", "name": "Document the retry policy", "sessionFile": "/home/dev/.copilot/session-state/session-c4d5e6/events.jsonl"}], "totalChildCount": 2},
+    {"file": "/home/dev/.copilot/session-state/session-a1b2c3.jsonl", "title": "Add retry handling to the sync service", "editorSource": "copilot-cli", "editorName": "Copilot CLI", "repository": "acme/sync-service", "size": 184320, "modified": "2026-03-14T08:55:00.000Z", "interactions": 3, "tokens": 11560, "contextReferences": {"file": 4, "selection": 1, "implicitSelection": 0, "symbol": 1, "codebase": 0, "workspace": 0, "terminal": 0, "vscode": 0, "copilotInstructions": 0, "agentsMd": 0}, "firstInteraction": "2026-03-14T08:55:00.000Z", "lastInteraction": "2026-03-14T08:55:00.000Z", "parentInfo": {"uuid": "project-5d1e", "name": "Sync service hardening", "sessionFile": "/home/dev/.copilot/session-state/project-5d1e/events.jsonl"}},
+    {"file": "/home/dev/.copilot/session-state/session-c4d5e6/events.jsonl", "title": "Document the retry policy", "editorSource": "copilot-cli", "editorName": "Copilot CLI", "repository": "acme/docs", "size": 40960, "modified": "2026-03-14T09:20:00.000Z", "interactions": 2, "tokens": 6200, "contextReferences": {"file": 2, "selection": 0, "implicitSelection": 0, "symbol": 0, "codebase": 0, "workspace": 0, "terminal": 0, "vscode": 0, "copilotInstructions": 0, "agentsMd": 0}, "firstInteraction": "2026-03-14T08:00:00.000Z", "lastInteraction": "2026-03-14T09:20:00.000Z", "parentInfo": {"uuid": "project-5d1e", "name": "Sync service hardening", "sessionFile": "/home/dev/.copilot/session-state/project-5d1e/events.jsonl"}},
+    {"file": "/home/dev/.claude/projects/acme-web-app/2026-03-13.jsonl", "title": "Fix flaky checkout test", "editorSource": "claudecode", "editorName": "Claude Code", "repository": "acme/web-app", "size": 96256, "modified": "2026-03-13T17:12:00.000Z", "interactions": 5, "tokens": 48200, "contextReferences": {"file": 3, "selection": 0, "implicitSelection": 0, "symbol": 0, "codebase": 1, "workspace": 0, "terminal": 0, "vscode": 0, "copilotInstructions": 0, "agentsMd": 0}, "firstInteraction": "2026-03-13T08:00:00.000Z", "lastInteraction": "2026-03-13T17:12:00.000Z"},
+    {"file": "/home/dev/.vscode/workspaceStorage/9f2/chatSessions/session-9f2e.json", "title": "Explain the billing module", "editorSource": "vscode", "editorName": "VS Code", "repository": "acme/billing", "size": 45056, "modified": "2026-03-12T11:40:00.000Z", "interactions": 2, "tokens": 9100, "contextReferences": {"file": 0, "selection": 1, "implicitSelection": 0, "symbol": 0, "codebase": 0, "workspace": 0, "terminal": 0, "vscode": 0, "copilotInstructions": 0, "agentsMd": 0}, "firstInteraction": "2026-03-12T08:00:00.000Z", "lastInteraction": "2026-03-12T11:40:00.000Z"}
   ],
   "cacheInfo": {
     "entries": 128,
