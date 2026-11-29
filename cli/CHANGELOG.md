@@ -4,6 +4,10 @@ All notable changes to the CLI (@rajbos/ai-engineering-fluency) will be document
 
 ## [Unreleased]
 
+### Bug Fixes
+- `usage`, `usage-analysis`, `fluency` and `all` count "sessions in the last 30 days" the same way as the VS Code extension: by event days (not file modification time), only sessions with tokens and interactions, sub-agent transcripts folded into their parent, over 30 calendar dates including today (#2767)
+- Fluency evidence: a session's duration now includes its last request, active time cannot exceed it, and averages cover only the sessions that recorded timing (#2776)
+
 ## [0.8.1] - 2026-11-26
 
 ### Bug Fixes

@@ -7,6 +7,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import type {
 	SessionUsageAnalysis,
+	SessionDurationData,
 	ToolCallUsage,
 	ModeUsage,
 	ContextReferenceUsage,
@@ -32,6 +33,7 @@ import {
 } from './taskClassification';
 import {
 	activeDurationFromTurns,
+	wallClockDurationFromTurns,
 	computeEfficiencyFromTurns,
 	jsonRequestToToolCalls,
 	mergeModelEfficiency,
@@ -954,7 +956,13 @@ function _jsonRequestCompletionTokens(req: SessionRequestRaw): number {
 function _applyTurnActiveDuration(analysis: SessionUsageAnalysis, turns: EfficiencyTurn[]): void {
 	if (!analysis.sessionDuration || analysis.sessionDuration.activeDurationMs > 0) { return; }
 	const activeDurationMs = activeDurationFromTurns(turns);
-	if (activeDurationMs > 0) { analysis.sessionDuration.activeDurationMs = activeDurationMs; }
+	if (activeDurationMs > 0) {
+		const sd = analysis.sessionDuration;
+		sd.activeDurationMs = activeDurationMs;
+		// The duration spans first start to last END, so it can never be shorter than the active time.
+		sd.totalDurationMs = Math.max(sd.totalDurationMs, wallClockDurationFromTurns(turns), activeDurationMs);
+		sd.avgDurationMs = sd.totalDurationMs;
+	}
 }
 
 function _setCorrectionDetection(analysis: SessionUsageAnalysis, turns: EfficiencyTurn[]): void {
@@ -1178,6 +1186,29 @@ function _muaMergeContextRefs(period: UsageAnalysisPeriod, analysis: SessionUsag
 	_muaMergeCountMap(c.byPath, a.byPath);
 }
 
+/**
+ * Folds one session's duration into the period. Each figure is averaged only over the sessions
+ * that have it (most adapter sessions record neither), and per session the duration is never
+ * shorter than the active time, so the period's average active time cannot exceed its average
+ * duration. Counts are kept on the period so a view can say how many sessions an average covers.
+ */
+function _muaMergeSessionDuration(target: SessionDurationData, src: SessionDurationData): void {
+	const active = Math.max(0, src.activeDurationMs || 0);
+	const total = Math.max(Math.max(0, src.totalDurationMs || 0), active);
+	if (active > 0) {
+		target.activeDurationMs += active;
+		target.sessionsWithActiveTime = (target.sessionsWithActiveTime ?? 0) + 1;
+	}
+	if (total <= 0) { return; }
+	target.totalDurationMs += total;
+	const count = (target.sessionsWithDuration ?? 0) + 1;
+	target.sessionsWithDuration = count;
+	target.avgDurationMs = target.totalDurationMs / count;
+	target.avgFirstProgressMs = (target.avgFirstProgressMs * (count - 1) + src.avgFirstProgressMs) / count;
+	target.avgTotalElapsedMs = (target.avgTotalElapsedMs * (count - 1) + src.avgTotalElapsedMs) / count;
+	target.avgWaitTimeMs = (target.avgWaitTimeMs * (count - 1) + src.avgWaitTimeMs) / count;
+}
+
 function _muaMergeEnhancedMetrics(period: UsageAnalysisPeriod, analysis: SessionUsageAnalysis): void {
 	if (analysis.editScope) {
 		period.editScope.singleFileEdits += analysis.editScope.singleFileEdits;
@@ -1192,20 +1223,7 @@ function _muaMergeEnhancedMetrics(period: UsageAnalysisPeriod, analysis: Session
 		period.applyUsage.applyRate = period.applyUsage.totalCodeBlocks > 0
 			? (period.applyUsage.totalApplies / period.applyUsage.totalCodeBlocks) * 100 : 0;
 	}
-	if (analysis.sessionDuration) {
-		period.sessionDuration.totalDurationMs += analysis.sessionDuration.totalDurationMs;
-		period.sessionDuration.activeDurationMs += analysis.sessionDuration.activeDurationMs;
-		const sessionCount = period.sessions;
-		if (sessionCount > 0) {
-			period.sessionDuration.avgDurationMs = period.sessionDuration.totalDurationMs / sessionCount;
-			const prevAvgFirstProgress = period.sessionDuration.avgFirstProgressMs * (sessionCount - 1);
-			period.sessionDuration.avgFirstProgressMs = (prevAvgFirstProgress + analysis.sessionDuration.avgFirstProgressMs) / sessionCount;
-			const prevAvgTotalElapsed = period.sessionDuration.avgTotalElapsedMs * (sessionCount - 1);
-			period.sessionDuration.avgTotalElapsedMs = (prevAvgTotalElapsed + analysis.sessionDuration.avgTotalElapsedMs) / sessionCount;
-			const prevAvgWaitTime = period.sessionDuration.avgWaitTimeMs * (sessionCount - 1);
-			period.sessionDuration.avgWaitTimeMs = (prevAvgWaitTime + analysis.sessionDuration.avgWaitTimeMs) / sessionCount;
-		}
-	}
+	if (analysis.sessionDuration) { _muaMergeSessionDuration(period.sessionDuration, analysis.sessionDuration); }
 	if (analysis.conversationPatterns) {
 		period.conversationPatterns.multiTurnSessions += analysis.conversationPatterns.multiTurnSessions;
 		period.conversationPatterns.singleTurnSessions += analysis.conversationPatterns.singleTurnSessions;
@@ -1984,11 +2002,16 @@ function _temStoreResults(analysis: SessionUsageAnalysis, state: TemState): void
 		totalApplies: state.totalApplies, totalCodeBlocks: state.totalCodeBlocks,
 		applyRate: state.totalCodeBlocks > 0 ? (state.totalApplies / state.totalCodeBlocks) * 100 : 0
 	};
-	const totalDurationMs = state.timestamps.length >= 2 ? Math.max(...state.timestamps) - Math.min(...state.timestamps) : 0;
+	// First activity start to last activity END: the last request's elapsed time is part of the session.
+	const startMs = [...state.timestamps, ...state.activeIntervals.map(i => i.start)];
+	const endMs = [...state.timestamps, ...state.activeIntervals.map(i => i.end)];
+	const wallClockMs = startMs.length > 0 ? Math.max(...endMs) - Math.min(...startMs) : 0;
 	const avgFirstProgressMs = state.timingsData.length > 0 ? state.timingsData.reduce((s, t) => s + (t.firstProgress || 0), 0) / state.timingsData.length : 0;
 	const avgTotalElapsedMs = state.timingsData.length > 0 ? state.timingsData.reduce((s, t) => s + (t.totalElapsed || 0), 0) / state.timingsData.length : 0;
 	const avgWaitTimeMs = state.waitTimes.length > 0 ? state.waitTimes.reduce((s, w) => s + w, 0) / state.waitTimes.length : 0;
+	// Merged intervals lie inside [first start, last end], so active <= duration by construction.
 	const activeDurationMs = mergeIntervalsAndSumMs(state.activeIntervals);
+	const totalDurationMs = Math.max(wallClockMs, activeDurationMs);
 	analysis.sessionDuration = { totalDurationMs, avgDurationMs: totalDurationMs, avgFirstProgressMs, avgTotalElapsedMs, avgWaitTimeMs, activeDurationMs };
 	deriveConversationPatterns(analysis);
 	analysis.agentTypes = state.agentCounts;

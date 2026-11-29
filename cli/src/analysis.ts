@@ -7,6 +7,7 @@
  */
 import { calculateEstimatedCost } from '../../src/tokenEstimation';
 import { addModelUsage, scaleModelUsage } from '../../src/statsHelpers';
+import { sessionCountsAsSession } from '../../src/sessionCounting';
 import { normalizePathForComparison, detectClaudeCodeEditorVariant, detectRelocatedAgentHomeFromPath, detectVibeSessionEditorVariant, getRepoDisplayName } from '../../src/workspaceHelpers';
 import { buildChartData } from '../../src/chartDataBuilder';
 import { buildEfficiencyViewData, formatAttributionDateEnUs, NO_PR_VALUE_INPUTS, type EfficiencySessionAnalysis } from '../../src/efficiencyViewBuilder';
@@ -208,22 +209,26 @@ export function aggregateIntoPeriod(period: PeriodStats, data: SessionData, frac
 	period.thinkingTokens += thinkingTok;
 	period.estimatedTokens += Math.round(data.tokens * fraction);
 	period.actualTokens += actualTok;
-	period.sessions++;
+	// A sub-agent transcript adds its tokens but is folded into its parent session, not counted as one.
+	const countsAsSession = sessionCountsAsSession({ tokens: effectiveTokens(data), interactions: data.interactions, file: data.file });
+	if (countsAsSession) { period.sessions++; }
 
 	// Merge model usage proportionally
 	addModelUsage(period.modelUsage, scaleModelUsage(data.modelUsage, fraction));
 
 	// Track interactions proportionally for the running average
-	const interactions = Math.round(data.interactions * fraction);
-	const totalInteractions = period.avgInteractionsPerSession * (period.sessions - 1) + interactions;
-	period.avgInteractionsPerSession = period.sessions > 0 ? totalInteractions / period.sessions : 0;
+	if (countsAsSession) {
+		const interactions = Math.round(data.interactions * fraction);
+		const totalInteractions = period.avgInteractionsPerSession * (period.sessions - 1) + interactions;
+		period.avgInteractionsPerSession = period.sessions > 0 ? totalInteractions / period.sessions : 0;
+	}
 
 	// Editor usage
 	if (!period.editorUsage[data.editorSource]) {
 		period.editorUsage[data.editorSource] = { tokens: 0, sessions: 0 };
 	}
 	period.editorUsage[data.editorSource].tokens += displayTok;
-	period.editorUsage[data.editorSource].sessions++;
+	if (countsAsSession) { period.editorUsage[data.editorSource].sessions++; }
 }
 
 export function createEmptyUsageAnalysisPeriod(): UsageAnalysisPeriod {

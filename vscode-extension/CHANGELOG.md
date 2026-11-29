@@ -4,6 +4,10 @@ All notable changes to the VS Code extension will be documented in this file.
 
 ## [Unreleased]
 
+### Bug Fixes
+- "Sessions in the last 30 days" is now one number on every screen. Details, Chart, Efficiency, Usage Analysis and the Fluency Score count a session once when it has events in the window, tokens and interactions; a session spanning several days counts once (the per-day series still shows active sessions per day), a file touched recently that only holds old events no longer counts, and sub-agent transcripts are folded into their parent session. The rolling 30-day window is the same 30 calendar dates everywhere, and Prompt Cache labels its subset as "of N Claude sessions" (#2767)
+- Fluency Score → Workflow Integration: a session's duration now runs to the end of its last request, active time can no longer exceed it, and each average covers only the sessions that recorded timing and says how many (#2776)
+
 ## [0.21.0] - 2026-11-26
 
 ### Features

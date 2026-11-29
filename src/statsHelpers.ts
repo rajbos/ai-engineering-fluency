@@ -11,6 +11,7 @@ import { isUnsafeObjectKey } from './utils/protoGuard';
 import { toLocalDayKey } from './utils/dayKeys';
 import { getCustomProviderGroup } from './webview/shared/modelUtils';
 import { getTimeWindowStartDate } from './timeWindows';
+import { addSessionIdToDay, opaqueSessionId, sessionCountsAsSession } from './sessionCounting';
 
 /**
  * Editor display names that bill through GitHub Copilot's AI-Credit system.
@@ -496,6 +497,12 @@ mtime: number; // ms since epoch (from fs.stat().mtime.getTime())
  * When absent or null the file `mtime` is used as the attribution timestamp.
  */
 lastInteraction?: string | null;
+/**
+ * The session's file path (or virtual path). Lets the aggregation recognise a sub-agent
+ * transcript, which adds its tokens but is not counted as a session (sessionCounting.ts), and
+ * gives the session an opaque id so a multi-day session is counted once per window.
+ */
+sessionFile?: string;
 }
 
 /** Running totals for a single time window (today / month / last-month / last-30-days). */
@@ -644,22 +651,44 @@ function ensureTaskCategoryChartMaps(entry: DailyTokenStats): Required<Pick<Dail
 	return { taskCategoryTokens: entry.taskCategoryTokens, taskCategorySessions: entry.taskCategorySessions, taskCategoryModelUsage: entry.taskCategoryModelUsage };
 }
 
-function addToDailyEntry(entry: DailyTokenStats, tokens: number, interactions: number, editorType: string, repository: string, modelUsage: ModelUsage, taskCategory?: TaskCategory, taskCategoryShares?: TaskCategoryBreakdown): void {
-	entry.tokens += tokens; entry.sessions += 1; entry.interactions += interactions;
+/** Whether a day entry counts the session being added, and under which opaque id (see sessionCounting.ts). */
+export interface SessionCounting { countSession: boolean; sessionId?: string }
+
+/** The counting rule for one session: whether it is a session at all, and its opaque id. */
+/** {@link sessionCountingFor} for a cached session file's totals. */
+export function sessionCountingForCache(sessionData: Pick<SessionFileCache, 'tokens' | 'actualTokens' | 'interactions'>, file: string | undefined): SessionCounting {
+	return sessionCountingFor(preferActualTokens(sessionData.actualTokens, sessionData.tokens), sessionData.interactions, file);
+}
+
+export function sessionCountingFor(tokens: number, interactions: number, file: string | undefined): SessionCounting {
+	const countSession = sessionCountsAsSession({ tokens, interactions, file });
+	return { countSession, ...(countSession && file ? { sessionId: opaqueSessionId(file) } : {}) };
+}
+
+/** Adds the session to the day when it counts as one (and remembers its id); returns 1 or 0 for the `sessions` counters. */
+export function recordDaySession(entry: DailyTokenStats, counting: SessionCounting): number {
+	if (!counting.countSession) { return 0; }
+	if (counting.sessionId) { addSessionIdToDay(entry, counting.sessionId); }
+	return 1;
+}
+
+function addToDailyEntry(entry: DailyTokenStats, tokens: number, interactions: number, editorType: string, repository: string, modelUsage: ModelUsage, taskCategory: TaskCategory | undefined, taskCategoryShares: TaskCategoryBreakdown | undefined, counting: SessionCounting): void {
+	const n = recordDaySession(entry, counting);
+	entry.tokens += tokens; entry.sessions += n; entry.interactions += interactions;
 	if (!Object.hasOwn(entry.editorUsage, editorType) || !entry.editorUsage[editorType]) { entry.editorUsage[editorType] = { tokens: 0, sessions: 0 }; }
-	entry.editorUsage[editorType].tokens += tokens; entry.editorUsage[editorType].sessions += 1;
+	entry.editorUsage[editorType].tokens += tokens; entry.editorUsage[editorType].sessions += n;
 	// Keep the per-editor turn count in step with the day total. The Efficiency
 	// view's editor filter divides by it, so a path that updated the day but not
 	// the editor slice would silently read as "0 turns" for that editor.
 	entry.editorUsage[editorType].interactions = (entry.editorUsage[editorType].interactions ?? 0) + interactions;
 	if (!Object.hasOwn(entry.repositoryUsage, repository) || !entry.repositoryUsage[repository]) { entry.repositoryUsage[repository] = { tokens: 0, sessions: 0 }; }
-	entry.repositoryUsage[repository].tokens += tokens; entry.repositoryUsage[repository].sessions += 1;
+	entry.repositoryUsage[repository].tokens += tokens; entry.repositoryUsage[repository].sessions += n;
 	addModelUsage(entry.modelUsage, modelUsage);
 	for (const model of Object.keys(modelUsage)) {
 		// addModelUsage skips unsafe keys, so they have no entry here — see protoGuard.ts.
 		if (isUnsafeObjectKey(model)) { continue; }
 		if (!entry.modelUsage[model].sessions) { entry.modelUsage[model].sessions = 0; }
-		entry.modelUsage[model].sessions += 1;
+		entry.modelUsage[model].sessions += n;
 	}
 	if (!entry.editorModelUsage) { entry.editorModelUsage = {}; }
 	if (!Object.hasOwn(entry.editorModelUsage, editorType) || !entry.editorModelUsage[editorType]) { entry.editorModelUsage[editorType] = {}; }
@@ -667,7 +696,7 @@ function addToDailyEntry(entry: DailyTokenStats, tokens: number, interactions: n
 	for (const model of Object.keys(modelUsage)) {
 		if (isUnsafeObjectKey(model)) { continue; }
 		if (!entry.editorModelUsage[editorType][model].sessions) { entry.editorModelUsage[editorType][model].sessions = 0; }
-		entry.editorModelUsage[editorType][model].sessions += 1;
+		entry.editorModelUsage[editorType][model].sessions += n;
 	}
 	addTaskCategoryToDailyEntry(entry, tokens, modelUsage, taskCategory, taskCategoryShares);
 }
@@ -694,6 +723,8 @@ export interface DailyStatsSessionContribution {
 	linesAdded?: number;
 	linesRemoved?: number;
 	languageUsage?: LanguageUsage;
+	/** The session's file path; see {@link SessionAggregateInput.sessionFile}. */
+	file?: string;
 }
 
 /**
@@ -725,6 +756,7 @@ export function addSessionToDailyStats(dailyStatsMap: Map<string, DailyTokenStat
 	// Same per-day interaction split as the extension's fraction-based rollups
 	// (computeRollupsFromFractions in vscode-extension/src/analysis/sessionFileAnalyzer.ts).
 	const totalInteractions = Math.max(1, session.interactions);
+	const counting = sessionCountingFor(session.tokens, session.interactions, session.file);
 	for (const [dayKey, fraction] of activeDays) {
 		const entry = getOrCreateDailyEntry(dailyStatsMap, dayKey);
 		addToDailyEntry(
@@ -736,6 +768,7 @@ export function addSessionToDailyStats(dailyStatsMap: Map<string, DailyTokenStat
 			scaleModelUsage(session.modelUsage, fraction),
 			session.taskCategory,
 			session.taskCategoryShares,
+			counting,
 		);
 	}
 	const lastDay = activeDays.at(-1)?.[0];
@@ -781,7 +814,7 @@ function accumulatePeriod(acc: PeriodAccumulator, tokens: number, estimated: num
 	}
 }
 
-function processOneRollupDay(dayKey: string, dayRollup: any, flags: { addedToLast30Days: boolean; addedToMonth: boolean; addedToLastMonth: boolean; addedToToday: boolean }, acc: PeriodAccumulators, dates: UtcDateRanges, editorType: string, dailyStatsMap: Map<string, DailyTokenStats>, repository: string, sessionTaskCategoryFallback?: TaskCategory): void {
+function processOneRollupDay(dayKey: string, dayRollup: any, flags: { addedToLast30Days: boolean; addedToMonth: boolean; addedToLastMonth: boolean; addedToToday: boolean; counting: SessionCounting }, acc: PeriodAccumulators, dates: UtcDateRanges, editorType: string, dailyStatsMap: Map<string, DailyTokenStats>, repository: string, sessionTaskCategoryFallback?: TaskCategory): void {
 	const inLast30Days = dayKey >= dates.last30DaysUtcStartKey;
 	const inLastMonth = dayKey >= dates.lastMonthUtcStartKey && dayKey <= dates.lastMonthUtcEndKey;
 	if (!inLast30Days && !inLastMonth) { return; }
@@ -796,19 +829,19 @@ function processOneRollupDay(dayKey: string, dayRollup: any, flags: { addedToLas
 		// overall category (rather than silently dropping to "Conversation") for a day
 		// rollup that predates per-day task classification.
 		const taskCategory = dayRollup.primaryTaskCategory ?? sessionTaskCategoryFallback;
-		addToDailyEntry(entry, dayTokens, dayInteractions, editorType, repository, dayRollup.modelUsage, taskCategory, dayRollup.taskCategoryShares);
-		accumulatePeriod(acc.last30DaysStats, dayTokens, dayRollup.tokens, dayRollup.actualTokens, dayRollup.thinkingTokens, cached, dayInteractions, !flags.addedToLast30Days, editorType, dayRollup.modelUsage, dayRollup.copilotExactCostDollars);
+		addToDailyEntry(entry, dayTokens, dayInteractions, editorType, repository, dayRollup.modelUsage, taskCategory, dayRollup.taskCategoryShares, flags.counting);
+		accumulatePeriod(acc.last30DaysStats, dayTokens, dayRollup.tokens, dayRollup.actualTokens, dayRollup.thinkingTokens, cached, dayInteractions, flags.counting.countSession && !flags.addedToLast30Days, editorType, dayRollup.modelUsage, dayRollup.copilotExactCostDollars);
 		flags.addedToLast30Days = true;
 	}
 	if (dayKey >= dates.monthUtcStartKey) {
-		accumulatePeriod(acc.monthStats, dayTokens, dayRollup.tokens, dayRollup.actualTokens, dayRollup.thinkingTokens, cached, dayInteractions, !flags.addedToMonth, editorType, dayRollup.modelUsage, dayRollup.copilotExactCostDollars);
+		accumulatePeriod(acc.monthStats, dayTokens, dayRollup.tokens, dayRollup.actualTokens, dayRollup.thinkingTokens, cached, dayInteractions, flags.counting.countSession && !flags.addedToMonth, editorType, dayRollup.modelUsage, dayRollup.copilotExactCostDollars);
 		flags.addedToMonth = true;
 		if (dayKey === dates.todayUtcKey) {
-			accumulatePeriod(acc.todayStats, dayTokens, dayRollup.tokens, dayRollup.actualTokens, dayRollup.thinkingTokens, cached, dayInteractions, !flags.addedToToday, editorType, dayRollup.modelUsage, dayRollup.copilotExactCostDollars);
+			accumulatePeriod(acc.todayStats, dayTokens, dayRollup.tokens, dayRollup.actualTokens, dayRollup.thinkingTokens, cached, dayInteractions, flags.counting.countSession && !flags.addedToToday, editorType, dayRollup.modelUsage, dayRollup.copilotExactCostDollars);
 			flags.addedToToday = true;
 		}
 	} else if (inLastMonth) {
-		accumulatePeriod(acc.lastMonthStats, dayTokens, dayRollup.tokens, dayRollup.actualTokens, dayRollup.thinkingTokens, cached, dayInteractions, !flags.addedToLastMonth, editorType, dayRollup.modelUsage, dayRollup.copilotExactCostDollars);
+		accumulatePeriod(acc.lastMonthStats, dayTokens, dayRollup.tokens, dayRollup.actualTokens, dayRollup.thinkingTokens, cached, dayInteractions, flags.counting.countSession && !flags.addedToLastMonth, editorType, dayRollup.modelUsage, dayRollup.copilotExactCostDollars);
 		flags.addedToLastMonth = true;
 	}
 }
@@ -828,7 +861,7 @@ function bumpSubAgentSessions(sessionData: SessionFileCache, acc: PeriodAccumula
 function processRollupPath(input: SessionAggregateInput, acc: PeriodAccumulators, dates: UtcDateRanges, dailyStatsMap: Map<string, DailyTokenStats>): boolean {
 	const { editorType, sessionData } = input;
 	const repository = repositoryKey(sessionData.repository);
-	const flags = { addedToLast30Days: false, addedToMonth: false, addedToLastMonth: false, addedToToday: false };
+	const flags = { addedToLast30Days: false, addedToMonth: false, addedToLastMonth: false, addedToToday: false, counting: sessionCountingForCache(sessionData, input.sessionFile) };
 	for (const [dayKey, dayRollup] of Object.entries(sessionData.dailyRollups!)) {
 		processOneRollupDay(dayKey, dayRollup, flags, acc, dates, editorType, dailyStatsMap, repository, sessionData.taskCategory);
 	}
@@ -856,23 +889,24 @@ function processFallbackPath(input: SessionAggregateInput, acc: PeriodAccumulato
 	const thinking = sessionData.thinkingTokens || 0;
 	const cached = sessionData.cacheReadTokens || 0;
 	const lastActivity = lastInteraction ? new Date(lastInteraction) : new Date(mtime);
+	const counting = sessionCountingFor(tokens, sessionData.interactions, input.sessionFile);
 	const lastActivityUtcKey = toLocalDayKey(lastActivity);
 	const inLast30Days = lastActivityUtcKey >= dates.last30DaysUtcStartKey;
 	const inLastMonth = lastActivityUtcKey >= dates.lastMonthUtcStartKey && lastActivityUtcKey <= dates.lastMonthUtcEndKey;
 	if (!inLast30Days && !inLastMonth) { return true; }
 	if (inLast30Days) {
 		const dailyEntry = getOrCreateDailyEntry(dailyStatsMap, lastActivityUtcKey);
-		addToDailyEntry(dailyEntry, tokens, sessionData.interactions, editorType, repository, sessionData.modelUsage, sessionData.taskCategory, sessionData.taskCategoryShares);
+		addToDailyEntry(dailyEntry, tokens, sessionData.interactions, editorType, repository, sessionData.modelUsage, sessionData.taskCategory, sessionData.taskCategoryShares, counting);
 		if (sessionData.linesAdded !== undefined) { attributeLocToDay(dailyEntry, sessionData, editorType, repository); }
-		accumulatePeriod(acc.last30DaysStats, tokens, estimatedTokens, actualTokens, thinking, cached, sessionData.interactions, true, editorType, sessionData.modelUsage, sessionData.copilotExactCostDollars);
+		accumulatePeriod(acc.last30DaysStats, tokens, estimatedTokens, actualTokens, thinking, cached, sessionData.interactions, counting.countSession, editorType, sessionData.modelUsage, sessionData.copilotExactCostDollars);
 	}
 	if (lastActivityUtcKey >= dates.monthUtcStartKey) {
-		accumulatePeriod(acc.monthStats, tokens, estimatedTokens, actualTokens, thinking, cached, sessionData.interactions, true, editorType, sessionData.modelUsage, sessionData.copilotExactCostDollars);
+		accumulatePeriod(acc.monthStats, tokens, estimatedTokens, actualTokens, thinking, cached, sessionData.interactions, counting.countSession, editorType, sessionData.modelUsage, sessionData.copilotExactCostDollars);
 		if (lastActivityUtcKey === dates.todayUtcKey) {
-			accumulatePeriod(acc.todayStats, tokens, estimatedTokens, actualTokens, thinking, cached, sessionData.interactions, true, editorType, sessionData.modelUsage, sessionData.copilotExactCostDollars);
+			accumulatePeriod(acc.todayStats, tokens, estimatedTokens, actualTokens, thinking, cached, sessionData.interactions, counting.countSession, editorType, sessionData.modelUsage, sessionData.copilotExactCostDollars);
 		}
 	} else if (inLastMonth) {
-		accumulatePeriod(acc.lastMonthStats, tokens, estimatedTokens, actualTokens, thinking, cached, sessionData.interactions, true, editorType, sessionData.modelUsage, sessionData.copilotExactCostDollars);
+		accumulatePeriod(acc.lastMonthStats, tokens, estimatedTokens, actualTokens, thinking, cached, sessionData.interactions, counting.countSession, editorType, sessionData.modelUsage, sessionData.copilotExactCostDollars);
 	}
 	// Fallback path attributes the whole session to its last-activity day; mirror that for the sub-agent counter.
 	bumpSubAgentSessions(sessionData, acc, subAgentFlagsForFallback(lastActivityUtcKey, dates, inLast30Days, inLastMonth));

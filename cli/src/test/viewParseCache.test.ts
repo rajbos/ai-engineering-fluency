@@ -141,7 +141,8 @@ test('the view parse passes the session title to the task fallback, as the exten
 
 test('recentAnalysisCutoff is the earlier of the start of last month and 30 days ago', () => {
 	assert.deepEqual(recentAnalysisCutoff(new Date(2026, 2, 31, 12)), new Date(2026, 1, 1), 'last month starts first');
-	assert.deepEqual(recentAnalysisCutoff(new Date(2026, 2, 1, 12)), new Date(2026, 0, 30), '30 days ago starts first');
+	// The rolling 30-day window is 30 calendar dates including today (today - 29), as in every view.
+	assert.deepEqual(recentAnalysisCutoff(new Date(2026, 2, 1, 12)), new Date(2026, 0, 31), '30 days ago starts first');
 });
 
 test('calculateDailyStats enriches only sessions modified since enrichSince', async t => {

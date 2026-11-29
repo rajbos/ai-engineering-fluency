@@ -869,12 +869,19 @@ function _wiAddApplyUsageEvidence(evidence: string[], p: UsageAnalysisPeriod, st
  * Add evidence for session duration.
  */
 function _wiAddSessionDurationEvidence(evidence: string[], p: UsageAnalysisPeriod): void {
-	if (p.sessionDuration && p.sessionDuration.avgDurationMs > 0) {
-		evidence.push(`Avg ${Math.round(p.sessionDuration.avgDurationMs / 60000)}min session duration`);
+	// Each average covers only the sessions that recorded the value, and the evidence says how many:
+	// most adapter sessions record no timing, so dividing by every session would dilute both.
+	const sd = p.sessionDuration;
+	const timingNote = (count: number | undefined) => (count === undefined ? '' : ` (${count} session${count === 1 ? '' : 's'} with timing data)`);
+	if (sd && sd.avgDurationMs > 0 && sd.sessionsWithDuration !== 0) {
+		evidence.push(`Avg ${Math.round(sd.avgDurationMs / 60000)}min session duration${timingNote(sd.sessionsWithDuration)}`);
 	}
-	if (p.sessionDuration && p.sessionDuration.activeDurationMs > 0 && p.sessions > 0) {
-		const avgActiveMin = Math.round(p.sessionDuration.activeDurationMs / p.sessions / 60000);
-		evidence.push(`Avg ${avgActiveMin}min active time (interacting + waiting on the agent)`);
+	// Older cached stats carry no count: fall back to every session of the period, as before.
+	const withActive = sd?.sessionsWithActiveTime ?? p.sessions;
+	if (sd && sd.activeDurationMs > 0 && withActive > 0) {
+		const avgActiveMin = Math.round(sd.activeDurationMs / withActive / 60000);
+		const note = sd.sessionsWithActiveTime === undefined ? '' : `; ${withActive} session${withActive === 1 ? '' : 's'} with timing data`;
+		evidence.push(`Avg ${avgActiveMin}min active time (interacting + waiting on the agent${note})`);
 	}
 }
 
