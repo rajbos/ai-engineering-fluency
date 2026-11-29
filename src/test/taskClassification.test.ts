@@ -8,6 +8,7 @@ classifySessionTask,
 buildClassificationInputFromUsageAnalysis,
 buildClassificationInputFromChatTurns,
 countDelegationToolCalls,
+countSessionSubAgentCalls,
 resolveSessionTaskAttribution,
 createEmptyTaskClassificationResult,
 } from '../taskClassification';
@@ -258,4 +259,9 @@ test('resolveSessionTaskAttribution falls back to the tool heuristic for an empt
 	assert.equal(result.taskCategory, classifySessionTask(buildClassificationInputFromUsageAnalysis({ toolCalls })));
 	assert.notEqual(result.taskCategory, 'Conversation', 'the placeholder category must not win over the tools');
 	assert.equal('taskCategoryShares' in result, false, 'the placeholder shares must not be carried over');
+});
+
+test('countSessionSubAgentCalls: sums built-in and MCP delegation calls, 0 without analysis', () => {
+	assert.equal(countSessionSubAgentCalls(undefined), 0);
+	assert.equal(countSessionSubAgentCalls({ toolCalls: { byTool: { task: 2, edit_file: 9 } }, mcpTools: { byTool: { mcp__ccd_session__spawn_task: 1 } } }), 3);
 });

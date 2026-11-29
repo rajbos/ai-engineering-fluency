@@ -193,7 +193,23 @@ export class CopilotCliAdapter implements IEcosystemAdapter, IDiscoverableEcosys
 		return exact?.modelUsage ?? {};
 	}
 
-	async getMeta(sessionFile: string): Promise<{ title: string | undefined; firstInteraction: string | null; lastInteraction: string | null; workspacePath?: string; repository?: string }> {
+	/** `branch` and `repository` from the workspace.yaml next to a discovered events.jsonl. */
+	async getWorkSignalsForDiscoveredPath(sessionFile: string): Promise<{ branches?: string[]; repository?: string } | undefined> {
+		const yamlPath = path.join(path.dirname(sessionFile), 'workspace.yaml');
+		if (!await pathExists(yamlPath)) { return undefined; }
+		const content = await readTextFileWithSizeGuard(yamlPath, 'copilotCliAdapter');
+		if (content === undefined) { return undefined; }
+		const field = (name: string): string | undefined => {
+			const value = content.match(new RegExp(`^${name}:\\s*(.+)$`, 'm'))?.[1]?.trim().replace(/^(['"])(.*)\1$/, '$2');
+			return value || undefined;
+		};
+		const branch = field('branch');
+		const repository = field('repository');
+		if (!branch && !repository) { return undefined; }
+		return { ...(branch ? { branches: [branch] } : {}), ...(repository ? { repository } : {}) };
+	}
+
+	async getMeta(sessionFile: string): ReturnType<IEcosystemAdapter['getMeta']> {
 		if (this.store.isCliStoreSession(sessionFile)) {
 			const session = await this.store.readSession(sessionFile);
 			if (!session) { return { title: undefined, firstInteraction: null, lastInteraction: null }; }
@@ -203,6 +219,7 @@ export class CopilotCliAdapter implements IEcosystemAdapter, IDiscoverableEcosys
 				lastInteraction: session.updated_at,
 				workspacePath: session.cwd ?? undefined,
 				repository: session.repository ?? undefined,
+				...(session.branch ? { branches: [session.branch] } : {}),
 			};
 		}
 		return { title: undefined, firstInteraction: null, lastInteraction: null };

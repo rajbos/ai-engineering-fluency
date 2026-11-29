@@ -73,6 +73,40 @@
       ]
     },
     {
+      "id": "work-items",
+      "title": "Work",
+      "bundle": "work-items",
+      "global": "__INITIAL_WORK_ITEMS__",
+      "fixture": "work-items.json",
+      "scenarios": [
+        {
+          "name": "Status, editor and toggle filters, expand a work item",
+          "expect": ".tiles",
+          "steps": [
+            { "select": "#status-filter", "value": "all" },
+            { "select": "#editor-filter", "value": "Copilot CLI" },
+            { "select": "#editor-filter", "value": "" },
+            { "click": "#toggle-cross-editor" },
+            { "click": "#toggle-cross-editor" },
+            { "click": "#toggle-hide-weak" },
+            { "click": ".expand-toggle" },
+            { "click": "#btn-refresh", "expectPosted": "refresh" }
+          ]
+        }
+      ],
+      "states": [
+        {
+          "id": "all-expanded-first",
+          "title": "All statuses, first item expanded",
+          "steps": [
+            { "select": "#status-filter", "value": "all" },
+            { "click": ".expand-toggle" }
+          ],
+          "expect": ".detail-row"
+        }
+      ]
+    },
+    {
       "id": "environmental",
       "title": "Environmental Impact",
       "bundle": "environmental",

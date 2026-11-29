@@ -42,7 +42,7 @@ export class HermesAdapter implements IEcosystemAdapter, IDiscoverableEcosystem,
 		return this.hermes.getModelUsage(sessionFile);
 	}
 
-	async getMeta(sessionFile: string): Promise<{ title: string | undefined; firstInteraction: string | null; lastInteraction: string | null; workspacePath?: string }> {
+	async getMeta(sessionFile: string): ReturnType<IEcosystemAdapter['getMeta']> {
 		const session = await this.hermes.readSession(sessionFile);
 		const messages = await this.hermes.getMessages(sessionFile);
 		const title = await this.hermes.resolveTitle(sessionFile, session);
@@ -58,6 +58,7 @@ export class HermesAdapter implements IEcosystemAdapter, IDiscoverableEcosystem,
 			firstInteraction: timestamps.length > 0 ? new Date(timestamps[0]).toISOString() : null,
 			lastInteraction: timestamps.length > 0 ? new Date(timestamps[timestamps.length - 1]).toISOString() : null,
 			workspacePath: session?.cwd || undefined,
+			...(session?.git_branch ? { branches: [session.git_branch] } : {}),
 		};
 	}
 

@@ -277,7 +277,7 @@ import {
   type TtftSample,
 } from '../../src/tokenEstimation';
 import { SessionDiscovery } from '../../src/sessionDiscovery';
-import { RepoHeatmapPanel, createRepoHeatmapHost } from './repoHeatmapPanel';
+import { registerLocalPanels } from './localPanels';
 
 // --- Cache ---
 import { CacheManager } from './cacheManager';
@@ -6911,6 +6911,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			estimatedCostCopilot: copilotCost,
 			billingGroupCosts: this.computeBillingGroupCosts(acc.editorModelUsage, copilotCost),
 			editorModelUsage: acc.editorModelUsage,
+			...(acc.actualTokens > 0 ? { estimatedTokensWithActual: acc.estimatedTokensWithActual } : {}),
 			...(acc.cachedTokens > 0 ? { cachedTokens: acc.cachedTokens } : {}),
 			...(acc.subAgentSessions > 0 ? { subAgentSessions: acc.subAgentSessions } : {})
 		};
@@ -13292,8 +13293,8 @@ ${this.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
     );
 
     const sortSettings = this.context.globalState.get('details.sortSettings', {
-      editor: { key: 'name', dir: 'asc' },
-      model: { key: 'name', dir: 'asc' },
+      editor: { key: 'last30Days', dir: 'desc' },
+      model: { key: 'last30Days', dir: 'desc' },
       modelOtherExpanded: false,
       editorOtherExpanded: false,
       editorSectionCollapsed: false,
@@ -15845,8 +15846,7 @@ function registerSecondaryViewCommands(context: vscode.ExtensionContext, tokenTr
       await tokenTracker.openMcpJson();
     },
   );
-  const repoHeatmap = new RepoHeatmapPanel(createRepoHeatmapHost(context, tokenTracker));
-  context.subscriptions.push(showMaturityCommand, showReadinessCommand, showDashboardCommand, showEnvironmentalCommand, showEfficiencyCommand, showWhatsNewCommand, openMcpJsonCommand, vscode.commands.registerCommand("aiEngineeringFluency.showRepoHeatmap", () => repoHeatmap.show()));
+  context.subscriptions.push(showMaturityCommand, showReadinessCommand, showDashboardCommand, showEnvironmentalCommand, showEfficiencyCommand, showWhatsNewCommand, openMcpJsonCommand, ...registerLocalPanels(context, tokenTracker));
 }
 
 function registerUsageNavigationCommands(context: vscode.ExtensionContext, tokenTracker: CopilotTokenTracker): void {
