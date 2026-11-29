@@ -1,5 +1,6 @@
 import type { ChatTurn } from '../types';
 import { createEmptyContextRefs } from '../tokenEstimation';
+import { getOpenCodeFamilyMessageTokens, type OpenCodeFamilyTokenFields } from '../openCodeFamilyTokens';
 
 /**
  * Turn building shared by the OpenCode-family adapters (OpenCode and Kilo Code),
@@ -18,7 +19,7 @@ interface OpenCodeFamilyMessage {
 	modelID?: string;
 	model?: { modelID?: string };
 	time?: { created?: number };
-	tokens?: { total?: number; output?: number; reasoning?: number };
+	tokens?: OpenCodeFamilyTokenFields;
 }
 
 /** The part fields the turn builder reads. */
@@ -35,7 +36,6 @@ export type OpenCodeFamilyPartsLoader = (messageId: string) => Promise<OpenCodeF
 /** Builds the chat turns for a session from its ordered messages. */
 export async function buildOpenCodeFamilyTurns(messages: OpenCodeFamilyMessage[], getParts: OpenCodeFamilyPartsLoader): Promise<ChatTurn[]> {
 	const turns: ChatTurn[] = [];
-	let prevCumulativeTotal = 0;
 	let turnNumber = 0;
 	for (let i = 0; i < messages.length; i++) {
 		const msg = messages[i];
@@ -44,8 +44,8 @@ export async function buildOpenCodeFamilyTurns(messages: OpenCodeFamilyMessage[]
 		const turnAssistantMsgs = messages.filter((m, idx) => idx > i && m.role === 'assistant' && m.parentID === msg.id);
 		const userParts = await getParts(msg.id);
 		const userText = userParts.filter(p => p.type === 'text').map(p => p.text || '').join('\n');
-		const turnData = await processAssistantMessages(turnAssistantMsgs, prevCumulativeTotal, getParts);
-		const turnInputTokens = Math.max(0, (turnData.turnCumulativeTotal - prevCumulativeTotal) - turnData.turnOutputAndThinking);
+		const turnData = await processAssistantMessages(turnAssistantMsgs, getParts);
+		const turnInputTokens = turnData.turnInput;
 		turns.push({
 			turnNumber,
 			timestamp: msg.time?.created ? new Date(msg.time.created).toISOString() : null,
@@ -60,33 +60,31 @@ export async function buildOpenCodeFamilyTurns(messages: OpenCodeFamilyMessage[]
 			outputTokensEstimate: turnData.turnOutputAndThinking - turnData.thinkingTokens,
 			thinkingTokensEstimate: turnData.thinkingTokens
 		});
-		prevCumulativeTotal = turnData.turnCumulativeTotal;
 	}
 	return turns;
 }
 
-async function processAssistantMessages(turnAssistantMsgs: OpenCodeFamilyMessage[], prevCumulativeTotal: number, getParts: OpenCodeFamilyPartsLoader): Promise<{
+async function processAssistantMessages(turnAssistantMsgs: OpenCodeFamilyMessage[], getParts: OpenCodeFamilyPartsLoader): Promise<{
 	assistantText: string; toolCalls: ToolCall[];
-	model: string | null; thinkingTokens: number; turnCumulativeTotal: number; turnOutputAndThinking: number;
+	model: string | null; thinkingTokens: number; turnInput: number; turnOutputAndThinking: number;
 }> {
 	let assistantText = '';
 	const toolCalls: ToolCall[] = [];
 	let model: string | null = null;
 	let thinkingTokens = 0;
-	let turnCumulativeTotal = prevCumulativeTotal;
+	let turnInput = 0;
 	for (const assistantMsg of turnAssistantMsgs) {
 		if (!model) { model = assistantMsg.modelID || assistantMsg.model?.modelID || null; }
-		thinkingTokens += assistantMsg.tokens?.reasoning || 0;
-		if (typeof assistantMsg.tokens?.total === 'number') {
-			turnCumulativeTotal = Math.max(turnCumulativeTotal, assistantMsg.tokens.total);
-		}
+		const t = getOpenCodeFamilyMessageTokens(assistantMsg.tokens);
+		thinkingTokens += t.reasoning;
+		turnInput += t.input;
 		const assistantParts = await getParts(assistantMsg.id);
 		for (const part of assistantParts) {
 			assistantText += processPart(part, toolCalls);
 		}
 	}
-	const turnOutputAndThinking = turnAssistantMsgs.reduce((sum, m) => sum + (m.tokens?.output || 0) + (m.tokens?.reasoning || 0), 0);
-	return { assistantText, toolCalls, model, thinkingTokens, turnCumulativeTotal, turnOutputAndThinking };
+	const turnOutputAndThinking = turnAssistantMsgs.reduce((sum, m) => { const t = getOpenCodeFamilyMessageTokens(m.tokens); return sum + t.output + t.reasoning; }, 0);
+	return { assistantText, toolCalls, model, thinkingTokens, turnInput, turnOutputAndThinking };
 }
 
 function processPart(part: OpenCodeFamilyPart, toolCalls: ToolCall[]): string {

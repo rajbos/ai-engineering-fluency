@@ -19,6 +19,8 @@ import type { IEcosystemAdapter } from './ecosystemAdapter';
 import { getEcosystemDisplayName } from './ecosystemAdapter';
 import { getEditorNameFromRoot } from './workspaceHelpers';
 import type { UsageAnalysisStats } from './types';
+import { getSkippedSessionFiles } from './utils/safeFileRead';
+import type { SkippedSessionFile } from './utils/safeFileRead';
 
 /** One row of the Diagnostics "session folders" table. */
 export interface SessionFolderEntry {
@@ -135,6 +137,11 @@ export interface DiagnosticsViewInputs {
 	quotaEntitlements: unknown | null;
 	/** Host state: per-account budgets. Empty list elsewhere. */
 	accountBudgets: unknown[];
+	/**
+	 * Session files skipped for being over the size cap. Defaults to what the shared readers
+	 * recorded in this process. Local Diagnostics only: paths are private, never upload them.
+	 */
+	skippedSessionFiles?: SkippedSessionFile[];
 }
 
 export interface DiagnosticsViewData {
@@ -150,13 +157,14 @@ export interface DiagnosticsViewData {
 	displaySettings: DiagnosticsViewInputs['displaySettings'];
 	quotaEntitlements: unknown | null;
 	accountBudgets: unknown[];
+	skippedSessionFiles: SkippedSessionFile[];
 }
 
 /** Every key {@link buildDiagnosticsViewData} emits; tests pin hosts against it. */
 export const DIAGNOSTICS_VIEW_KEYS: ReadonlyArray<keyof DiagnosticsViewData> = [
 	'report', 'sessionFiles', 'detailedSessionFiles', 'sessionFolders', 'cacheInfo',
 	'backendStorageInfo', 'backendConfigured', 'isDebugMode', 'globalStateCounters',
-	'displaySettings', 'quotaEntitlements', 'accountBudgets',
+	'displaySettings', 'quotaEntitlements', 'accountBudgets', 'skippedSessionFiles',
 ];
 
 export function buildDiagnosticsViewData(inputs: DiagnosticsViewInputs): DiagnosticsViewData {
@@ -173,6 +181,7 @@ export function buildDiagnosticsViewData(inputs: DiagnosticsViewInputs): Diagnos
 		displaySettings: inputs.displaySettings,
 		quotaEntitlements: inputs.quotaEntitlements,
 		accountBudgets: inputs.accountBudgets,
+		skippedSessionFiles: inputs.skippedSessionFiles ?? getSkippedSessionFiles(),
 	};
 }
 
@@ -202,6 +211,7 @@ export interface DiagnosticDataLoadedInputs {
 	accountBudgets: unknown[];
 	quotaEntitlements: unknown | null;
 	otelComparison: unknown | null;
+	skippedSessionFiles?: SkippedSessionFile[];
 }
 
 /**
@@ -221,5 +231,7 @@ export function buildDiagnosticDataLoadedMessage(inputs: DiagnosticDataLoadedInp
 		// Carried with the list so the webview takes its full quota-card refresh path if a direct update was missed.
 		quotaEntitlements: inputs.quotaEntitlements,
 		otelComparison: inputs.otelComparison,
+		// Read after the scan this message follows, so it is complete (the initial payload may predate it).
+		skippedSessionFiles: inputs.skippedSessionFiles ?? getSkippedSessionFiles(),
 	};
 }

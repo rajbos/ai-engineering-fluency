@@ -70,6 +70,8 @@ export interface SessionData {
 	 */
 	usageAnalysis?: EfficiencySessionAnalysis;
 	/** Set once the view attributes above were derived (see processSessionFileForViews in helpers.ts). */
+	/** Sub-agent/delegation tool calls in the session, via the shared countSessionSubAgentCalls(); absent when zero. */
+	subAgentCalls?: number;
 	viewAttributesResolved?: true;
 	/**
 	 * DB-backed sessions: the session's own last-activity time the view attributes were derived
@@ -208,6 +210,8 @@ export function aggregateIntoPeriod(period: PeriodStats, data: SessionData, frac
 	period.thinkingTokens += thinkingTok;
 	period.estimatedTokens += Math.round(data.tokens * fraction);
 	period.actualTokens += actualTok;
+	if (actualTok > 0) { period.estimatedTokensWithActual = (period.estimatedTokensWithActual ?? 0) + Math.round(data.tokens * fraction); }
+	if ((data.subAgentCalls ?? 0) > 0) { period.subAgentSessions = (period.subAgentSessions ?? 0) + 1; }
 	period.sessions++;
 
 	// Merge model usage proportionally

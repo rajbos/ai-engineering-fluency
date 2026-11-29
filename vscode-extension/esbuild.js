@@ -86,6 +86,7 @@ async function main() {
 			efficiency: 'src/webview/efficiency/main.ts',
 			whatsnew: 'src/webview/whatsnew/main.ts',
 			'repo-heatmap': 'src/webview/repoHeatmap/main.ts',
+			'work-items': 'src/webview/workItems/main.ts',
 		},
 		bundle: true,
 		format: 'iife',

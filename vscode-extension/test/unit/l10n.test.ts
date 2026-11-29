@@ -2606,6 +2606,8 @@ test('l10n: strings for the tabs moved out of Diagnostics Research resolve in bo
 	assert.equal(t('diagnostics.pricingCheck.unreadable.body', 2), '2 session file(s) could not be read, so the total may be too low.');
 	assert.equal(t('diagnostics.pricingCheck.scanFailed.title'), 'Could not scan session files');
 	assert.match(t('diagnostics.pricingCheck.scanFailed.body'), /no total is shown/);
+	assert.equal(t('diagnostics.skippedFiles.title', 2, '100 MB'), '2 session file(s) skipped: larger than 100 MB');
+	assert.match(t('details.skippedSessionFiles', 2), /^2 session file\(s\) were skipped/);
 	assert.equal(t('whatsNew.feature.diagnostics.ttft-tab.title'), 'Efficiency → TTFT');
 	mock.setLanguage('zh-cn');
 	try {
@@ -2630,6 +2632,7 @@ test('l10n: strings for the tabs moved out of Diagnostics Research resolve in bo
 		assert.equal(t('diagnostics.pricingCheck.unreadable.body', 2), '有 2 个会话文件无法读取，因此总额可能偏低。');
 		assert.equal(t('diagnostics.pricingCheck.scanFailed.title'), '无法扫描会话文件');
 		assert.match(t('diagnostics.pricingCheck.scanFailed.body'), /不显示总额/);
+		assert.equal(t('diagnostics.skippedFiles.title', 2, '100 MB'), '已跳过 2 个会话文件：大于 100 MB');
 		assert.equal(t('whatsNew.feature.diagnostics.ttft-tab.title'), '效率 → 首字延迟');
 	} finally {
 		mock.setLanguage('en');
@@ -2721,6 +2724,29 @@ test('l10n: usage history command strings resolve in English and zh-cn', () => {
 		assert.equal(t('usageHistory.clear.confirm', 3), '要清除 3 个文件已不在磁盘上的会话的使用数据吗？这些数据将从统计中移除，且无法重新读取。');
 		assert.equal(t('usageHistory.clear.confirmButton'), '清除历史');
 		assert.equal(t('usageHistory.clear.done'), '使用历史已清除，统计数据已重新加载。');
+	} finally {
+		mock.setLanguage('en');
+	}
+});
+
+test('l10n: Work view strings resolve in English and zh-cn', () => {
+	mock.setLanguage('en');
+	assert.equal(t('command.showWorkItems.title'), 'Show Work Items');
+	assert.equal(t('workItems.title'), 'Work');
+	assert.equal(t('workItems.intro', 30), 'Agent sessions from the last 30 days, grouped by pull request, issue and branch across editors.');
+	assert.equal(t('workItems.groupLabel.other', 'acme/widget', 3), 'acme/widget · 3 work items');
+	assert.equal(t('workItems.groupLabel.one', 'acme/widget'), 'acme/widget · 1 work item');
+	assert.equal(t('workItems.age.now'), '<1h ago');
+	assert.equal(t('workItems.ref.pullRequest', 12), 'PR #12');
+	assert.equal(t('workItems.tag.weak'), 'Weak');
+	assert.equal(t('workItems.note.shown', 5, 9, 37), 'Showing 5 of 9 work items. 37 sessions have no pull request, issue or branch signal.');
+	mock.setLanguage('zh-cn');
+	try {
+		assert.equal(t('command.showWorkItems.title'), '显示工作项');
+		assert.equal(t('workItems.title'), '工作');
+		assert.equal(t('workItems.groupLabel.other', 'acme/widget', 3), 'acme/widget · 3 个工作项');
+		assert.equal(t('workItems.ref.issue', 12), '议题 #12');
+		assert.equal(t('workItems.note.shown', 5, 9, 37), '显示 9 个工作项中的 5 个。37 个会话没有拉取请求、议题或分支信号。');
 	} finally {
 		mock.setLanguage('en');
 	}

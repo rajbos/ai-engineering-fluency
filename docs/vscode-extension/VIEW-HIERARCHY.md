@@ -174,6 +174,7 @@ them. Three implementations do this, via two different mechanisms:
 | Context References | `.ctx-ref-other` (`usage/contextRefTableHtml.ts`, split by `usage/contextRefRows.ts`) | `<details>` + module flag | today + last 30 days > 0 |
 | Local Model Leaderboard | `.model-leaderboard-other` | `<details>` + module flag | above the long-tail turn share |
 | Details: Editor / Model Usage | per-table "Other" parent row | expandable row + its own state | non-zero in any shown period |
+| Chart: By Editor cards | `#editor-other-group` card | top 5 for the selected time window, rest folded (not clickable) | tokens in the window |
 
 For the two `<details>` ones, the open/closed state lives in a module-level flag restored on
 re-render via a **capture-phase** `toggle` listener — `toggle` does not bubble, and both tables

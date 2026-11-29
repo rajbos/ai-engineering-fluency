@@ -308,10 +308,49 @@ export function mergeModelEfficiency(target: ModelEfficiencyUsage, source: Model
 		t.inputTokens += counters.inputTokens;
 		t.outputTokens += counters.outputTokens;
 		t.cachedReadTokens += counters.cachedReadTokens;
+		mergeTokenOnly(t, counters);
 		t.cost += counters.cost;
 		addExactCost(t, counters.exactCost, counters.exactCostSessions);
 		mergeTurnLatency(t, counters);
 	}
+}
+
+type TokenOnlyFields = Pick<ModelEfficiencyCounters, 'tokenOnlyInputTokens' | 'tokenOnlyOutputTokens' | 'tokenOnlyCachedReadTokens'>;
+
+/** Adds token-only figures to a counter set, leaving the fields absent when there is nothing to add. */
+function mergeTokenOnly(target: TokenOnlyFields, source: TokenOnlyFields): void {
+	if (source.tokenOnlyInputTokens) { target.tokenOnlyInputTokens = (target.tokenOnlyInputTokens ?? 0) + source.tokenOnlyInputTokens; }
+	if (source.tokenOnlyOutputTokens) { target.tokenOnlyOutputTokens = (target.tokenOnlyOutputTokens ?? 0) + source.tokenOnlyOutputTokens; }
+	if (source.tokenOnlyCachedReadTokens) { target.tokenOnlyCachedReadTokens = (target.tokenOnlyCachedReadTokens ?? 0) + source.tokenOnlyCachedReadTokens; }
+}
+
+/** Books `usage` as token-only on `counters` when the session had no turns for `model`. */
+function markTokenOnly(counters: TokenOnlyFields, model: string, usage: ModelUsage[string], sessionEfficiency: ModelEfficiencyUsage | undefined): void {
+	if (!isTokenOnlyModel(model, sessionEfficiency)) { return; }
+	mergeTokenOnly(counters, {
+		tokenOnlyInputTokens: usage.inputTokens || 0,
+		tokenOnlyOutputTokens: usage.outputTokens || 0,
+		tokenOnlyCachedReadTokens: usage.cachedReadTokens || 0,
+	});
+}
+
+/** Token totals of the sessions that also booked turns on this model: the basis of every per-turn ratio. */
+export function turnTokenBasis(c: Pick<ModelEfficiencyCounters, 'inputTokens' | 'outputTokens' | 'cachedReadTokens'> & TokenOnlyFields): { input: number; output: number; cachedRead: number } {
+	return {
+		input: c.inputTokens - (c.tokenOnlyInputTokens ?? 0),
+		output: c.outputTokens - (c.tokenOnlyOutputTokens ?? 0),
+		cachedRead: c.cachedReadTokens - (c.tokenOnlyCachedReadTokens ?? 0),
+	};
+}
+
+/**
+ * True when a session booked tokens on `model` but its turn counters (`sessionEfficiency`)
+ * have no turns for it. Sessions with no turn counters at all are not token-only: no model
+ * got turns, so nothing is mismatched.
+ */
+export function isTokenOnlyModel(model: string, sessionEfficiency: ModelEfficiencyUsage | undefined): boolean {
+	if (!sessionEfficiency || Object.keys(sessionEfficiency).length === 0) { return false; }
+	return !((sessionEfficiency[model]?.calls ?? 0) > 0);
 }
 
 /** Adds exact-billing figures to a counter set, leaving the fields absent when there is nothing to add. */
@@ -330,7 +369,8 @@ function addExactCost(target: ModelEfficiencyCounters, exactCost: number | undef
 export function applyModelUsageToEfficiency(
 	eff: ModelEfficiencyUsage,
 	modelUsage: ModelUsage | undefined,
-	modelPricing: { [key: string]: ModelPricing } = {}
+	modelPricing: { [key: string]: ModelPricing } = {},
+	sessionEfficiency?: ModelEfficiencyUsage
 ): void {
 	if (!modelUsage) { return; }
 	for (const [model, usage] of Object.entries(modelUsage)) {
@@ -338,6 +378,7 @@ export function applyModelUsageToEfficiency(
 		counters.inputTokens += usage.inputTokens || 0;
 		counters.outputTokens += usage.outputTokens || 0;
 		counters.cachedReadTokens += usage.cachedReadTokens || 0;
+		markTokenOnly(counters, model, usage, sessionEfficiency);
 		counters.cost += calculateEstimatedCost({ [model]: usage }, modelPricing);
 	}
 }
@@ -533,6 +574,7 @@ export function accumulateDailyModelTokens(
 		entry.inputTokens += usage.inputTokens || 0;
 		entry.outputTokens += usage.outputTokens || 0;
 		entry.cachedReadTokens += usage.cachedReadTokens || 0;
+		markTokenOnly(entry, key, usage, modelEfficiency);
 		entry.cost += calculateEstimatedCost({ [model]: usage }, modelPricing);
 		if (exactCostDollars !== undefined) {
 			// Exact billing is per session, not per model: split it by token share, which is
@@ -657,6 +699,7 @@ function buildModelSessionRecord(
 		inputTokens: usage?.inputTokens || 0,
 		outputTokens: usage?.outputTokens || 0,
 		cachedReadTokens: usage?.cachedReadTokens || 0,
+		...(isTokenOnlyModel(model, input.modelEfficiency) ? { tokenOnly: true } : {}),
 		cost: sessionRecordEstimatedCost(model, input, pricing),
 		...(input.exactCostDollars !== undefined ? { exactCost: scaled(input.exactCostDollars) } : {}),
 		calls: c.calls,
@@ -713,6 +756,7 @@ export function buildSessionEfficiencyAttribution(sessionData: SessionEfficiency
 		t.inputTokens += s.inputTokens;
 		t.outputTokens += s.outputTokens;
 		t.cachedReadTokens += s.cachedReadTokens;
+		mergeTokenOnly(t, s);
 		t.cost += s.cost;
 		addExactCost(t, s.exactCost, s.exactCostSessions);
 		t.sessions += s.sessions;
@@ -756,13 +800,15 @@ export interface ModelEfficiencyRates {
 	outputTokensPerSecond: number | null;
 	/**
 	 * Input tokens per turn that were not served from the prompt cache
-	 * (`inputTokens − cachedReadTokens`, clamped at 0). When the source never
+	 * (`inputTokens − cachedReadTokens`, excluding token-only sessions). When the source never
 	 * reports cache reads ({@link cacheReadsReported} false) this equals the raw
 	 * input and is an upper bound.
 	 */
 	freshInputTokensPerCall: number | null;
-	/** Input tokens per turn served from the prompt cache (clamped to the input total). */
+	/** Input tokens per turn served from the prompt cache. */
 	cachedInputTokensPerCall: number | null;
+	/** True when `cachedReadTokens > inputTokens`; the cache rates are then null instead of clamped. */
+	cacheContractViolated: boolean;
 	/** True when any cache read was reported; false means the fresh figure cannot be trusted as fresh. */
 	cacheReadsReported: boolean;
 }
@@ -780,23 +826,36 @@ export function medianTurnSeconds(c: Pick<ModelEfficiencyCounters, 'turnLatency'
 	return ms === null ? null : ms / 1000;
 }
 
+/**
+ * True when the counters break the cache contract (`cachedReadTokens <= inputTokens`; see
+ * `ModelUsage` in types.ts). Reported, never clamped: a violation means an adapter booked
+ * input without its cache reads, so the cache figures derived from it cannot be trusted.
+ */
+export function cacheContractViolated(c: Pick<ModelEfficiencyCounters, 'cachedReadTokens' | 'inputTokens'>): boolean {
+	return c.cachedReadTokens > c.inputTokens;
+}
+
 export function deriveModelEfficiencyRates(c: ModelEfficiencyCounters): ModelEfficiencyRates {
-	// Clamp: some providers report cachedReadTokens > inputTokens (e.g. DeepSeek).
-	const cachedTokens = Math.min(c.cachedReadTokens, c.inputTokens);
+	const cacheContractBroken = cacheContractViolated(c);
+	// Per-turn ratios use only the tokens of sessions that also booked turns on this model.
+	const turn = turnTokenBasis(c);
+	const turnInput = turn.input;
+	const turnOutput = turn.output;
+	const cachedTokens = Math.min(turn.cachedRead, turnInput);
 	return {
+		cacheContractViolated: cacheContractBroken,
 		oneShotRate: c.editTurns > 0 ? c.oneShotEditTurns / c.editTurns : null,
 		retryRate: c.editTurns > 0 ? c.retries / c.editTurns : null,
 		selfCorrectionRate: c.editTurns > 0 ? c.selfCorrections / c.editTurns : null,
 		costPerCall: c.calls > 0 ? c.cost / c.calls : null,
 		costPerEdit: c.editTurns > 0 ? c.cost / c.editTurns : null,
-		outputTokensPerCall: c.calls > 0 ? c.outputTokens / c.calls : null,
+		outputTokensPerCall: c.calls > 0 ? Math.max(0, turnOutput) / c.calls : null,
 		toolCallsPerCall: c.calls > 0 ? (c.toolCalls ?? 0) / c.calls : null,
-		// Cap at 1.0: some providers report cachedReadTokens > inputTokens (e.g. DeepSeek).
-		cacheHitRate: c.inputTokens > 0 ? Math.min(1, c.cachedReadTokens / c.inputTokens) : null,
+		cacheHitRate: c.inputTokens > 0 && !cacheContractBroken ? c.cachedReadTokens / c.inputTokens : null,
 		medianTurnSeconds: medianTurnSeconds(c),
 		outputTokensPerSecond: outputTokensPerSecond(c),
-		freshInputTokensPerCall: c.calls > 0 ? (c.inputTokens - cachedTokens) / c.calls : null,
-		cachedInputTokensPerCall: c.calls > 0 ? cachedTokens / c.calls : null,
+		freshInputTokensPerCall: c.calls > 0 && !cacheContractBroken ? Math.max(0, turnInput - cachedTokens) / c.calls : null,
+		cachedInputTokensPerCall: c.calls > 0 && !cacheContractBroken ? cachedTokens / c.calls : null,
 		cacheReadsReported: c.cachedReadTokens > 0,
 	};
 }

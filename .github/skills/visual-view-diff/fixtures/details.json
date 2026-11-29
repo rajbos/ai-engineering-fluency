@@ -19,6 +19,34 @@
       "gemini-2.5-pro": {
         "inputTokens": 302500,
         "outputTokens": 127000
+      },
+      "gpt-4.1": {
+        "inputTokens": 45000,
+        "outputTokens": 10000
+      },
+      "claude-haiku-4.5": {
+        "inputTokens": 30000,
+        "outputTokens": 4500
+      },
+      "o4-mini": {
+        "inputTokens": 15000,
+        "outputTokens": 2500
+      },
+      "gemini-2.5-flash": {
+        "inputTokens": 6000,
+        "outputTokens": 1000
+      },
+      "grok-code-fast-1": {
+        "inputTokens": 1000,
+        "outputTokens": 200
+      },
+      "<synthetic>": {
+        "inputTokens": 0,
+        "outputTokens": 0
+      },
+      "unused-model": {
+        "inputTokens": 0,
+        "outputTokens": 0
       }
     },
     "editorUsage": {
@@ -33,6 +61,22 @@
       "Copilot CLI": {
         "tokens": 184000,
         "sessions": 4
+      },
+      "Cursor": {
+        "tokens": 20000,
+        "sessions": 1
+      },
+      "JetBrains": {
+        "tokens": 12500,
+        "sessions": 1
+      },
+      "Visual Studio": {
+        "tokens": 4500,
+        "sessions": 1
+      },
+      "Gemini CLI": {
+        "tokens": 1500,
+        "sessions": 1
       }
     },
     "editorModelUsage": {
@@ -92,6 +136,34 @@
       "gemini-2.5-pro": {
         "inputTokens": 3630000,
         "outputTokens": 1524000
+      },
+      "gpt-4.1": {
+        "inputTokens": 900000,
+        "outputTokens": 200000
+      },
+      "claude-haiku-4.5": {
+        "inputTokens": 600000,
+        "outputTokens": 90000
+      },
+      "o4-mini": {
+        "inputTokens": 300000,
+        "outputTokens": 50000
+      },
+      "gemini-2.5-flash": {
+        "inputTokens": 120000,
+        "outputTokens": 20000
+      },
+      "grok-code-fast-1": {
+        "inputTokens": 20000,
+        "outputTokens": 4000
+      },
+      "<synthetic>": {
+        "inputTokens": 0,
+        "outputTokens": 0
+      },
+      "unused-model": {
+        "inputTokens": 0,
+        "outputTokens": 0
       }
     },
     "editorUsage": {
@@ -106,6 +178,22 @@
       "Copilot CLI": {
         "tokens": 2208000,
         "sessions": 48
+      },
+      "Cursor": {
+        "tokens": 400000,
+        "sessions": 12
+      },
+      "JetBrains": {
+        "tokens": 250000,
+        "sessions": 9
+      },
+      "Visual Studio": {
+        "tokens": 90000,
+        "sessions": 5
+      },
+      "Gemini CLI": {
+        "tokens": 30000,
+        "sessions": 3
       }
     },
     "editorModelUsage": {
@@ -165,6 +253,34 @@
       "gemini-2.5-pro": {
         "inputTokens": 2722500,
         "outputTokens": 1143000
+      },
+      "gpt-4.1": {
+        "inputTokens": 900000,
+        "outputTokens": 200000
+      },
+      "claude-haiku-4.5": {
+        "inputTokens": 600000,
+        "outputTokens": 90000
+      },
+      "o4-mini": {
+        "inputTokens": 300000,
+        "outputTokens": 50000
+      },
+      "gemini-2.5-flash": {
+        "inputTokens": 120000,
+        "outputTokens": 20000
+      },
+      "grok-code-fast-1": {
+        "inputTokens": 20000,
+        "outputTokens": 4000
+      },
+      "<synthetic>": {
+        "inputTokens": 0,
+        "outputTokens": 0
+      },
+      "unused-model": {
+        "inputTokens": 0,
+        "outputTokens": 0
       }
     },
     "editorUsage": {
@@ -179,6 +295,22 @@
       "Copilot CLI": {
         "tokens": 1656000,
         "sessions": 36
+      },
+      "Cursor": {
+        "tokens": 400000,
+        "sessions": 12
+      },
+      "JetBrains": {
+        "tokens": 250000,
+        "sessions": 9
+      },
+      "Visual Studio": {
+        "tokens": 90000,
+        "sessions": 5
+      },
+      "Gemini CLI": {
+        "tokens": 30000,
+        "sessions": 3
       }
     },
     "editorModelUsage": {
@@ -238,6 +370,34 @@
       "gemini-2.5-pro": {
         "inputTokens": 3327500,
         "outputTokens": 1397000
+      },
+      "gpt-4.1": {
+        "inputTokens": 900000,
+        "outputTokens": 200000
+      },
+      "claude-haiku-4.5": {
+        "inputTokens": 600000,
+        "outputTokens": 90000
+      },
+      "o4-mini": {
+        "inputTokens": 300000,
+        "outputTokens": 50000
+      },
+      "gemini-2.5-flash": {
+        "inputTokens": 120000,
+        "outputTokens": 20000
+      },
+      "grok-code-fast-1": {
+        "inputTokens": 20000,
+        "outputTokens": 4000
+      },
+      "<synthetic>": {
+        "inputTokens": 0,
+        "outputTokens": 0
+      },
+      "unused-model": {
+        "inputTokens": 0,
+        "outputTokens": 0
       }
     },
     "editorUsage": {
@@ -252,6 +412,22 @@
       "Copilot CLI": {
         "tokens": 2024000,
         "sessions": 44
+      },
+      "Cursor": {
+        "tokens": 400000,
+        "sessions": 12
+      },
+      "JetBrains": {
+        "tokens": 250000,
+        "sessions": 9
+      },
+      "Visual Studio": {
+        "tokens": 90000,
+        "sessions": 5
+      },
+      "Gemini CLI": {
+        "tokens": 30000,
+        "sessions": 3
       }
     },
     "editorModelUsage": {
@@ -301,5 +477,6 @@
     "monthlyPremiumRequests": 300,
     "isMCPEnabled": true
   },
+  "skippedSessionFileCount": 2,
   "sortSettings": {}
 }

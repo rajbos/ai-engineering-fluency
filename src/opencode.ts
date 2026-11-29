@@ -9,6 +9,7 @@ import * as os from 'os';
 import type { ModelUsage, ModelId } from './types';
 import { normalizePathForComparison } from './workspaceHelpers';
 import { isUnsafeObjectKey } from './utils/protoGuard';
+import { getOpenCodeFamilyMessageTokens } from './openCodeFamilyTokens';
 import { readTextFileWithSizeGuardSync } from './utils/safeFileRead';
 
 import { WalSqlJsDbCacheBase } from './openCodeFamilyDb';
@@ -254,17 +255,13 @@ export class OpenCodeDataAccess extends WalSqlJsDbCacheBase {
 	private getTokensFromOpenCodeMessages(messages: any[]): { tokens: number; thinkingTokens: number } {
 		let thinkingTokens = 0;
 
-		// OpenCode messages have a cumulative `total` field that grows with each API call.
-		// The last assistant message's `total` is the session total.
-		// Summing input+output across messages would over-count because each API call
-		// re-sends the full conversation context as input.
+		// `tokens.total` is per API call, not cumulative (see openCodeFamilyTokens.ts): sum calls.
 		let sessionTotal = 0;
 		for (const msg of messages) {
 			if (msg.role === 'assistant' && msg.tokens) {
-				if (typeof msg.tokens.total === 'number') {
-					sessionTotal = msg.tokens.total; // cumulative — last one wins
-				}
-				thinkingTokens += msg.tokens.reasoning || 0;
+				const t = getOpenCodeFamilyMessageTokens(msg.tokens);
+				sessionTotal += t.input + t.output + t.reasoning;
+				thinkingTokens += t.reasoning;
 			}
 		}
 
@@ -303,38 +300,26 @@ export class OpenCodeDataAccess extends WalSqlJsDbCacheBase {
 		return this.getOpenCodeModelUsageFromMessages(messages);
 	}
 
-	private computeTurnCumTotal(turnAssistantMsgs: any[], prevTotal: number): number {
-		let cumTotal = prevTotal;
-		for (const am of turnAssistantMsgs) {
-			if (typeof am.tokens?.total === 'number') { cumTotal = Math.max(cumTotal, am.tokens.total); }
-		}
-		return cumTotal;
-	}
-
 	private getOpenCodeModelUsageFromMessages(messages: any[]): ModelUsage {
 		const modelUsage: ModelUsage = {};
 		const assistantMessagesByParent = this.getAssistantMessagesByParent(messages);
-		let prevTotal = 0;
 		for (let i = 0; i < messages.length; i++) {
 			const msg = messages[i];
 			if (msg.role !== 'user') { continue; }
 			const turnAssistantMsgs = assistantMessagesByParent.get(msg.id) ?? [];
 			if (turnAssistantMsgs.length === 0) { continue; }
-			const turnCumTotal = this.computeTurnCumTotal(turnAssistantMsgs, prevTotal);
-			const turnTokens = turnCumTotal - prevTotal;
-			if (turnTokens <= 0) { prevTotal = turnCumTotal; continue; }
+			const parts = turnAssistantMsgs.map(m => getOpenCodeFamilyMessageTokens(m.tokens));
+			if (parts.every(t => t.input + t.output + t.reasoning <= 0)) { continue; }
 			const model = turnAssistantMsgs[0].modelID || turnAssistantMsgs[0].model?.modelID || 'unknown';
 			// Untrusted `model` string from parsed session JSON — see protoGuard.ts.
-			if (isUnsafeObjectKey(model)) { prevTotal = turnCumTotal; continue; }
+			if (isUnsafeObjectKey(model)) { continue; }
 			if (!modelUsage[model]) { modelUsage[model] = { inputTokens: 0, outputTokens: 0, sessions: 0 }; }
-			const turnOutput = turnAssistantMsgs.reduce((sum, m) => sum + (m.tokens?.output || 0) + (m.tokens?.reasoning || 0), 0);
-			modelUsage[model].inputTokens += Math.max(0, turnTokens - turnOutput);
-			modelUsage[model].outputTokens += turnOutput;
-			const turnCachedRead = turnAssistantMsgs.reduce((sum, m) => sum + (m.tokens?.cache?.read || 0), 0);
-			const turnCacheCreation = turnAssistantMsgs.reduce((sum, m) => sum + (m.tokens?.cache?.write || 0), 0);
+			modelUsage[model].inputTokens += parts.reduce((sum, t) => sum + t.input, 0);
+			modelUsage[model].outputTokens += parts.reduce((sum, t) => sum + t.output + t.reasoning, 0);
+			const turnCachedRead = parts.reduce((sum, t) => sum + t.cacheRead, 0);
+			const turnCacheCreation = parts.reduce((sum, t) => sum + t.cacheWrite, 0);
 			if (turnCachedRead > 0) { modelUsage[model].cachedReadTokens = (modelUsage[model].cachedReadTokens ?? 0) + turnCachedRead; }
 			if (turnCacheCreation > 0) { modelUsage[model].cacheCreationTokens = (modelUsage[model].cacheCreationTokens ?? 0) + turnCacheCreation; }
-			prevTotal = turnCumTotal;
 		}
 		return modelUsage;
 	}

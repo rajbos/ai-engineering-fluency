@@ -15,6 +15,33 @@ import * as path from 'path';
 /** Maximum number of bytes read from a single untrusted session-log file. */
 export const MAX_SESSION_FILE_BYTES = 100 * 1024 * 1024; // 100 MB
 
+/** A session file that was not read because it is larger than the size cap. */
+export interface SkippedSessionFile {
+	/** Local path; private, only for the local Diagnostics view, never uploaded or shared. */
+	file: string;
+	size: number;
+	/** The cap in force when the file was skipped. */
+	limit: number;
+	reason: 'oversized';
+}
+
+const skippedSessionFiles = new Map<string, SkippedSessionFile>();
+
+/** Records a file skipped for being over the cap (deduped by path; the latest size wins). */
+export function recordSkippedSessionFile(file: string, size: number, limit: number = MAX_SESSION_FILE_BYTES): void {
+	skippedSessionFiles.set(file, { file, size, limit, reason: 'oversized' });
+}
+
+/** Files skipped so far in this process, largest first. */
+export function getSkippedSessionFiles(): SkippedSessionFile[] {
+	return [...skippedSessionFiles.values()].sort((a, b) => b.size - a.size);
+}
+
+/** Forgets one path (it was read fine on a later attempt) or, without an argument, every record. */
+export function clearSkippedSessionFiles(file?: string): void {
+	if (file === undefined) { skippedSessionFiles.clear(); } else { skippedSessionFiles.delete(file); }
+}
+
 /** Memoized result of {@link getSystemTempRoots}; computed lazily on first use. */
 let cachedSystemTempRoots: string[] | undefined;
 
@@ -97,6 +124,7 @@ export async function readTextFileWithSizeGuard(
 		const stat = await handle.stat();
 		if (stat.size > maxBytes) {
 			console.debug(`[${context}] Skipping oversized file (${stat.size} bytes > ${maxBytes} byte cap): ${filePath}`);
+			recordSkippedSessionFile(filePath, stat.size, maxBytes);
 			return undefined;
 		}
 		return await handle.readFile({ encoding: 'utf8' });
@@ -132,6 +160,7 @@ export function readTextFileWithSizeGuardSync(
 		const stat = fs.fstatSync(fd);
 		if (stat.size > maxBytes) {
 			console.debug(`[${context}] Skipping oversized file (${stat.size} bytes > ${maxBytes} byte cap): ${filePath}`);
+			recordSkippedSessionFile(filePath, stat.size, maxBytes);
 			return undefined;
 		}
 		return fs.readFileSync(fd, 'utf8');

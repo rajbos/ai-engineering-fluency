@@ -27,6 +27,8 @@ export type ModelId = string;
 
 export interface ModelUsage {
   [modelName: ModelId]: {
+    // Contract for every adapter: total input tokens INCLUDING cache reads and cache creation,
+    // so cachedReadTokens <= inputTokens (reported by modelEfficiency.cacheContractViolated).
     inputTokens: number;    // total input tokens (uncached + cached reads + cache creation)
     outputTokens: number;
     cachedReadTokens?: number;     // portion of inputTokens that were cache reads (billed at reduced rate)
@@ -156,6 +158,8 @@ export interface PeriodStats {
    * model belongs to, so the "Usage by Editor"/"Model Usage" lists can be filtered by provider.
    */
   editorModelUsage?: { [editor: string]: ModelUsage };
+  /** Sum of `estimatedTokens` over only the sessions that report actual tokens, so the overhead % compares like with like. Falls back to `estimatedTokens` when absent. */
+  estimatedTokensWithActual?: number;
   /** Number of sessions in this period that delegated work to sub-agents (had 1+ sub-agent tool calls; see `SessionFileCache.subAgentCalls`). Absent when zero. */
   subAgentSessions?: number;
 }
@@ -228,6 +232,11 @@ export interface ModelSessionRecord {
   cost: number;
   /** Token-share of the session's exact Copilot billing in USD; absent when the session has none. */
   exactCost?: number;
+  /**
+   * True when the session booked tokens on this model but no turn counters (e.g. Copilot CLI
+   * sub-agent/background models). Per-turn ratios must exclude these records' tokens.
+   */
+  tokenOnly?: boolean;
   calls: number;
   editTurns: number;
   oneShotEditTurns: number;
@@ -756,6 +765,14 @@ export interface ModelEfficiencyCounters {
   outputTokens: number;
   /** Cache-read portion of inputTokens. Folded in from ModelUsage at aggregation time. */
   cachedReadTokens: number;
+  /**
+   * Portion of the token totals booked by sessions that had no turn counters for this model
+   * (token-only, e.g. Copilot CLI sub-agent models). Per-turn ratios subtract these so they
+   * are not inflated; absent when there were none.
+   */
+  tokenOnlyInputTokens?: number;
+  tokenOnlyOutputTokens?: number;
+  tokenOnlyCachedReadTokens?: number;
   /** Estimated cost in USD (provider/API rates). Folded in at aggregation time. */
   cost: number;
   /**

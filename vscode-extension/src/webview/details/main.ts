@@ -4,7 +4,7 @@ import { getCharsPerToken, formatPercent, formatNumber, formatCost, formatCompac
 import { el, createButton, iconHeading, setHtml } from '../shared/domUtils';
 import { getNavButtons } from '../shared/buttonConfig';
 import { wireExtensionPointButtons } from '../shared/extensionPoints';
-import { localize } from '../shared/localization';
+import { localize, localizeFormat } from '../shared/localization';
 import { buildEditorLogo, syncLogoTheme } from '../shared/editorLogos';
 import { applyWebviewLocale } from '../shared/webviewLocale';
 // CSS imported as text via esbuild
@@ -30,6 +30,8 @@ last30Days: PeriodStats;
 lastUpdated: string | Date;
 backendConfigured?: boolean;
 compactNumbers?: boolean;
+/** Session files skipped for being over the size cap (count only; paths stay in Diagnostics). */
+skippedSessionFileCount?: number;
 sortSettings?: {
 editor?: { key?: string; dir?: string };
 model?: { key?: string; dir?: string };
@@ -101,11 +103,11 @@ const EDITOR_TABLE_ID = 'details-editor-usage';
 const MODEL_TABLE_ID = 'details-model-usage';
 
 function toSortKey(value: string | null | undefined): TableSortKey {
-return TABLE_SORT_KEYS.find(key => key === value) ?? 'name';
+return TABLE_SORT_KEYS.find(key => key === value) ?? 'last30Days';
 }
 
 function toSortDir(value: string | null | undefined): SortDir {
-return value === 'desc' ? 'desc' : 'asc';
+return value === 'asc' ? 'asc' : 'desc';
 }
 
 const _initSort = initialData?.sortSettings;
@@ -289,6 +291,8 @@ buttonRow.append(...getNavButtons('btn-details', !!stats.backendConfigured).map(
 header.append(headerLeft, buttonRow);
 
 const footer = el('div', 'footer', `Last updated: ${lastUpdated.toLocaleString()} · Updates every 5 minutes`);
+const skippedCount = stats.skippedSessionFileCount ?? 0;
+const skippedNote = skippedCount > 0 ? el('div', 'footer', localizeFormat('details.skippedSessionFiles', skippedCount)) : null;
 
 const sections = el('div', 'sections');
 
@@ -314,7 +318,7 @@ if (modelSection) {
 sections.append(modelSection);
 }
 
-container.append(header, sections, footer);
+container.append(header, sections, ...(skippedNote ? [skippedNote] : []), footer);
 root.append(themeStyle, style, container);
 }
 
@@ -333,7 +337,7 @@ function hasActualTokens(p: PeriodStats): boolean {
 }
 
 function serviceOverheadPct(p: PeriodStats): string {
-	return hasActualTokens(p) ? formatPercent(((p.actualTokens - p.estimatedTokens) / p.actualTokens) * 100) : '—';
+	return hasActualTokens(p) ? formatPercent(((p.actualTokens - (p.estimatedTokensWithActual ?? p.estimatedTokens)) / p.actualTokens) * 100) : '—';
 }
 
 function inputTokenCell(p: PeriodStats): string {
@@ -703,9 +707,15 @@ const EDITOR_TOOLTIPS: ReadonlyMap<string, string> = new Map([
  * the editors it groups, sorted by the current column.
  */
 function buildEditorRows(stats: DetailedStats, editors: string[]): EditorRow[] {
-const sortedBySignificance = sortEditorsBySignificance(stats, editors);
-const otherEditors = sortedBySignificance.slice(TOP_N_EDITORS);
-const rows: EditorRow[] = sortedBySignificance.slice(0, TOP_N_EDITORS).map(editor => ({ ...toEditorItem(stats, editor), kind: 'top' as const }));
+const hasTokens = (editor: string): boolean => {
+const item = toEditorItem(stats, editor);
+return item.todayUsage.tokens + item.last30DaysUsage.tokens + item.monthUsage.tokens + item.lastMonthUsage.tokens > 0;
+};
+const sortedAll = sortEditorsBySignificance(stats, editors);
+const sortedBySignificance = [...sortedAll.filter(hasTokens), ...sortedAll.filter(editor => !hasTokens(editor))];
+const topCount = Math.min(TOP_N_EDITORS, sortedAll.filter(hasTokens).length);
+const otherEditors = sortedBySignificance.slice(topCount);
+const rows: EditorRow[] = sortedBySignificance.slice(0, topCount).map(editor => ({ ...toEditorItem(stats, editor), kind: 'top' as const }));
 if (otherEditors.length > 0) {
 rows.push({ ...toOtherEditorItem(stats, otherEditors), kind: 'other' });
 if (editorOtherExpanded) {
@@ -841,6 +851,8 @@ return section;
 }
 
 const TOP_N_MODELS = 5;
+/** Placeholder model id written by some hosts for messages without a real model. */
+const SYNTHETIC_MODEL = '<synthetic>';
 
 type ModelItem = {
 	model: string;
@@ -953,10 +965,18 @@ function sortModelsBySignificance(stats: DetailedStats, models: string[]): strin
 type ModelRow = ModelItem & { kind: UsageRowKind };
 
 /** Same top-N / "Other" / expanded-children layout as `buildEditorRows`. */
-function buildModelRows(stats: DetailedStats, models: string[]): ModelRow[] {
-const sortedBySignificance = sortModelsBySignificance(stats, models);
-const otherModels = sortedBySignificance.slice(TOP_N_MODELS);
-const rows: ModelRow[] = sortedBySignificance.slice(0, TOP_N_MODELS).map(model => ({ ...toModelItem(stats, model), kind: 'top' as const }));
+function buildModelRows(stats: DetailedStats, allModels: string[]): ModelRow[] {
+// `<synthetic>` is a placeholder, not a model; all-zero rows carry no signal and fold into "Other".
+const models = allModels.filter(model => model !== SYNTHETIC_MODEL);
+const hasTokens = (model: string): boolean => {
+const item = toModelItem(stats, model);
+return item.todayTotal + item.last30DaysTotal + item.monthTotal + item.lastMonthTotal > 0;
+};
+const sortedAll = sortModelsBySignificance(stats, models);
+const sortedBySignificance = [...sortedAll.filter(hasTokens), ...sortedAll.filter(model => !hasTokens(model))];
+const topCount = Math.min(TOP_N_MODELS, sortedAll.filter(hasTokens).length);
+const otherModels = sortedBySignificance.slice(topCount);
+const rows: ModelRow[] = sortedBySignificance.slice(0, topCount).map(model => ({ ...toModelItem(stats, model), kind: 'top' as const }));
 if (otherModels.length > 0) {
 rows.push({ ...toOtherModelItem(stats, otherModels), kind: 'other' });
 if (modelOtherExpanded) {

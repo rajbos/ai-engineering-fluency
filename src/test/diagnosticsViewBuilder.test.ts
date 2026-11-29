@@ -104,7 +104,7 @@ test('buildDiagnosticDataLoadedMessage pins the message keys', () => {
 	});
 	assert.deepEqual(Object.keys(msg).sort(), [
 		'accountBudgets', 'backendStorageInfo', 'candidatePaths', 'command', 'githubAuth', 'otelComparison',
-		'quotaEntitlements', 'report', 'sessionFiles', 'sessionFolders',
+		'quotaEntitlements', 'report', 'sessionFiles', 'sessionFolders', 'skippedSessionFiles',
 	]);
 	assert.equal(msg.command, 'diagnosticDataLoaded');
 });

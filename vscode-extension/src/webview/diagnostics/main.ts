@@ -173,8 +173,12 @@ type CopilotCliOtelComparison = {
   sessions: CopilotCliOtelComparisonSession[];
 };
 
+type SkippedSessionFileRow = { file: string; size: number; limit: number; reason: string };
+
 type DiagnosticsData = {
   report: string;
+  /** Session files not read because they exceed the size cap. Local view only; paths are private. */
+  skippedSessionFiles?: SkippedSessionFileRow[];
   sessionFiles: { file: string; size: number; modified: string }[];
   detailedSessionFiles?: SessionFileDetails[];
   cacheInfo?: CacheInfo;
@@ -1967,6 +1971,10 @@ function setupButtonHandlers(): void {
 type DiagMessage = Record<string, any>;
 
 function handleDiagnosticReport(message: DiagMessage): void {
+  if (Array.isArray(message.skippedSessionFiles)) {
+    const html = skippedSessionFilesHtml(message.skippedSessionFiles as SkippedSessionFileRow[]);
+    document.querySelectorAll(".skipped-files-slot").forEach(slot => setHtml(slot as HTMLElement, html));
+  }
   if (!message.report) { return; }
   const reportTabContent = document.getElementById("tab-report");
   if (!reportTabContent) { return; }
@@ -2775,7 +2783,19 @@ ${tableOrEmpty}
 </div>`;
 }
 
-function buildDiagReportTabHtml(escapedReport: string): string {
+/** Notice listing session files skipped for being over the size cap; empty when none were. */
+function skippedSessionFilesHtml(files: SkippedSessionFileRow[] | undefined): string {
+  if (!files || files.length === 0) { return ""; }
+  const limit = formatFileSize(Math.max(...files.map(f => f.limit)));
+  const rows = files.map(f => `<li>${escapeHtml(f.file)} (${escapeHtml(formatFileSize(f.size))})</li>`).join("");
+  return `<div class="info-box skipped-files-notice"><div class="info-box-title">⚠️ ${escapeHtml(localizeFormat("diagnostics.skippedFiles.title", files.length, limit))}</div><div>${escapeHtml(localize("diagnostics.skippedFiles.body"))}</div><ul style="margin: 8px 0 0 20px;">${rows}</ul></div>`;
+}
+
+function skippedSessionFilesSlotHtml(files: SkippedSessionFileRow[] | undefined): string {
+  return `<div class="skipped-files-slot">${skippedSessionFilesHtml(files)}</div>`;
+}
+
+function buildDiagReportTabHtml(escapedReport: string, skipped?: SkippedSessionFileRow[]): string {
   return `<div id="tab-report" class="tab-content active">
 <div class="info-box">
 <div class="info-box-title">📋 About This Report</div>
@@ -2785,6 +2805,7 @@ extension setup and usage statistics. </br> It does <strong>not</strong> include
 code or conversation content. You can safely share this report when reporting issues.
 </div>
 </div>
+${skippedSessionFilesSlotHtml(skipped)}
 <div class="button-group" style="margin-bottom: 12px;">
 <button class="button" id="btn-copy"><span>📋</span><span>Copy to Clipboard</span></button>
 <button class="button secondary" id="btn-issue"><span>🐛</span><span>Open GitHub Issue</span></button>
@@ -2840,13 +2861,14 @@ ${navButtonsHtml("btn-diagnostics", !!data?.backendConfigured)}
 
 ${renderTabBars(data, detailedFiles)}
 
-${buildDiagReportTabHtml(escapedReport)}
+${buildDiagReportTabHtml(escapedReport, data.skippedSessionFiles)}
 
 <div id="tab-sessions" class="tab-content">
 <div class="info-box"><div class="info-box-title">📁 Session File Analysis</div><div>
 This tab shows session files with activity in the last 14 days from all detected editors. </br>
 Click on an editor panel to filter, click column headers to sort, and click a file name to open it.
 </div></div>
+${skippedSessionFilesSlotHtml(data.skippedSessionFiles)}
 <div id="session-table-container">${renderSessionTable(detailedFiles, detailedFiles.length === 0)}</div>
 </div>
 

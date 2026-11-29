@@ -2,7 +2,7 @@ import type { ApplyButtonUsage, DailyModelEfficiency, DailyModelEfficiencyEntry,
 import type { CacheBreakagePeriodStats } from './cacheBreakage';
 import { getModelDisplayName } from './webview/shared/modelUtils';
 import { getModelBillingProvider } from './chartDataBuilder';
-import { createEmptyDailyModelEfficiencyEntry, medianTurnSeconds, mergeDailyModelEfficiency, mergeTurnLatency, outputTokensPerSecond } from './modelEfficiency';
+import { cacheContractViolated, createEmptyDailyModelEfficiencyEntry, medianTurnSeconds, mergeDailyModelEfficiency, mergeTurnLatency, outputTokensPerSecond, turnTokenBasis } from './modelEfficiency';
 
 /**
  * Efficiency analysis — pure computations behind the "Efficiency" view.
@@ -1516,6 +1516,12 @@ function addSessionRecord(totals: DailyModelEfficiencyEntry, rec: ModelSessionRe
 	totals.inputTokens += rec.inputTokens;
 	totals.outputTokens += rec.outputTokens;
 	totals.cachedReadTokens += rec.cachedReadTokens;
+	if (rec.tokenOnly) {
+		// Tokens booked without turns on this model: kept out of the per-turn ratios.
+		totals.tokenOnlyInputTokens = (totals.tokenOnlyInputTokens ?? 0) + rec.inputTokens;
+		totals.tokenOnlyOutputTokens = (totals.tokenOnlyOutputTokens ?? 0) + rec.outputTokens;
+		totals.tokenOnlyCachedReadTokens = (totals.tokenOnlyCachedReadTokens ?? 0) + rec.cachedReadTokens;
+	}
 	totals.cost += rec.cost;
 	if (rec.exactCost !== undefined) {
 		totals.exactCost = (totals.exactCost ?? 0) + rec.exactCost;
@@ -1597,6 +1603,12 @@ function finishPeriodMetrics(
 	costBasis: ModelCostBasis,
 ): ModelPeriodMetrics {
 	const tokens = totals.inputTokens + totals.outputTokens;
+	// Per-turn ratios must not see tokens that no turn of this model accounts for.
+	const turn = turnTokenBasis(totals);
+	const turnInput = turn.input;
+	const turnCached = Math.min(turn.cachedRead, turnInput);
+	const turnTokens = turn.input + turn.output;
+	const cacheBroken = cacheContractViolated(totals);
 	// Exact billing counts only when it covers every session on this side; a partial figure
 	// would understate the cost, and mixing it with estimates would compare two bases.
 	const exactCostAvailable = totals.sessions > 0 && (totals.exactCostSessions ?? 0) >= totals.sessions;
@@ -1623,15 +1635,15 @@ function finishPeriodMetrics(
 		costPerSession: gatedRatio(cost, totals.sessionShare, enoughSessions && costUsable),
 		costPerKloc: gatedRatio(cost * 1000, loc, enoughSessions && costUsable),
 		dollarsPerMTokens: gatedRatio(cost * 1_000_000, tokens, costUsable),
-		tokensPerEditTurn: gatedRatio(tokens, totals.editTurns, enoughEdits),
+		tokensPerEditTurn: gatedRatio(turnTokens, totals.editTurns, enoughEdits),
 		tokensPerSession: gatedRatio(tokens, totals.sessionShare, enoughSessions),
 		oneShotRate: gatedRatio(totals.oneShotEditTurns, totals.editTurns, enoughEdits),
 		retryRate: gatedRatio(totals.retries, totals.editTurns, enoughEdits),
 		selfCorrectionRate: gatedRatio(totals.selfCorrections, totals.editTurns, enoughEdits),
-		// Capped at 1.0: some providers report cachedReadTokens > inputTokens.
-		cacheReadShare: capShare(gatedRatio(totals.cachedReadTokens, totals.inputTokens)),
-		freshInputTokensPerCall: gatedRatio(totals.inputTokens - Math.min(totals.cachedReadTokens, totals.inputTokens), totals.calls),
-		cachedInputTokensPerCall: gatedRatio(Math.min(totals.cachedReadTokens, totals.inputTokens), totals.calls),
+		// A cache contract violation (cached > input) is reported as "no figure", never clamped.
+		cacheReadShare: cacheBroken ? null : gatedRatio(totals.cachedReadTokens, totals.inputTokens),
+		freshInputTokensPerCall: cacheBroken ? null : gatedRatio(Math.max(0, turnInput - turnCached), totals.calls),
+		cachedInputTokensPerCall: cacheBroken ? null : gatedRatio(turnCached, totals.calls),
 		cacheReadsReported: totals.cachedReadTokens > 0,
 		activeMinutesPerSession: gatedRatio(totals.activeDurationMs / 60_000, totals.durationSessionShare),
 		applyRate: gatedRatio(totals.applies, totals.codeBlocks),
@@ -1642,10 +1654,6 @@ function finishPeriodMetrics(
 		editSampleSufficient: enoughEdits,
 		filtering,
 	};
-}
-
-function capShare(value: number | null): number | null {
-	return value === null ? null : Math.min(1, value);
 }
 
 /** A model that appears in the window, with the volume that decides whether it is worth comparing. */
