@@ -3,6 +3,7 @@
   "title": "Add retry handling to the sync service",
   "editorSource": "copilot-cli",
   "editorName": "Copilot CLI",
+  "parentInfo": {"uuid": "project-5d1e", "name": "Sync service hardening", "sessionFile": "/home/dev/.copilot/session-state/project-5d1e/events.jsonl"},
   "size": 184320,
   "modified": "2026-03-14T09:30:00.000Z",
   "interactions": 3,
