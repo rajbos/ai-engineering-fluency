@@ -216,6 +216,8 @@ test('formatPercent: formats as percentage with default 1 decimal', () => {
 	assert.equal(formatPercent(42.567), '42.6%');
 	assert.equal(formatPercent(100, 0), '100%');
 	assert.equal(formatPercent(0), '0.0%');
+	assert.equal(formatPercent(-0.00001), '0.0%', 'negative zero is not rendered as -0.0%');
+	assert.equal(formatPercent(-0.5), '-0.5%');
 });
 
 // ── formatNumber ────────────────────────────────────────────────────────

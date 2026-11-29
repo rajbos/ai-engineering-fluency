@@ -66,7 +66,8 @@ function detailsData(options: { models?: Tokens; todayModels?: Tokens; editors?:
 		lastUpdated: '2026-09-27T12:00:00.000Z',
 		backendConfigured: false,
 		compactNumbers: false,
-		sortSettings: options.sortSettings ?? {},
+		// Most tests pin the legacy name sort; the shipped default (last 30 days, descending) is covered separately.
+		sortSettings: options.sortSettings ?? { editor: { key: 'name', dir: 'asc' }, model: { key: 'name', dir: 'asc' } },
 	};
 }
 
@@ -222,4 +223,40 @@ test('editor caveat tooltips stay on their rows and collapsing the section hides
 	heading?.click();
 	assert.ok(doc.getElementById('editor-usage-table')?.classList.contains('hidden'));
 	assert.equal((saved.at(-1) as unknown as { editorSectionCollapsed: boolean }).editorSectionCollapsed, true);
+});
+
+const NINE_MODELS: Tokens = { 'a-small': 1, 'b-small': 2, 'c-mid': 50, 'd-big': 900, 'e-big': 800, 'f-big': 700, 'g-mid': 60, 'h-big': 600, 'z-top': 5000 };
+
+test('with no saved sort, models and editors default to last-30-days tokens descending', async () => {
+	const { doc } = await renderDetails(detailsData({
+		models: NINE_MODELS,
+		editors: { 'Alpha': 1, 'Beta': 2, 'Gamma': 3, 'Delta': 4, 'Epsilon': 5, 'Zeta': 6, 'Omega': 9000 },
+		sortSettings: {},
+	}));
+	const models = modelTable(doc);
+	assert.equal(models.querySelector('th[aria-sort="descending"] [data-table-sort]')?.getAttribute('data-table-sort'), 'last30Days');
+	assert.deepEqual(bodyRows(models).slice(0, 5).map(row => row.label.split(' ')[0]), ['z-top', 'd-big', 'e-big', 'f-big', 'h-big']);
+	assert.equal(bodyRows(models)[5].kind, 'other');
+	const editors = editorTable(doc);
+	assert.equal(editors.querySelector('th[aria-sort="descending"] [data-table-sort]')?.getAttribute('data-table-sort'), 'last30Days');
+	assert.ok(bodyRows(editors)[0].label.endsWith('Omega'), 'the biggest editor leads');
+});
+
+test('a saved sort still wins over the default', async () => {
+	const { doc } = await renderDetails(detailsData({
+		models: NINE_MODELS,
+		sortSettings: { model: { key: 'name', dir: 'asc' } },
+	}));
+	assert.ok(bodyRows(modelTable(doc))[0].label.startsWith('a-small'));
+});
+
+test('all-zero models fold into "Other" and <synthetic> is never listed', async () => {
+	const { doc } = await renderDetails(detailsData({
+		models: { 'real-a': 300, 'real-b': 200, '<synthetic>': 0, 'zero-model': 0 },
+		sortSettings: { model: { key: 'name', dir: 'asc' } },
+	}));
+	const rows = bodyRows(modelTable(doc));
+	assert.deepEqual(rows.map(row => row.kind), ['top', 'top', 'other']);
+	assert.ok(!rows.some(row => row.label.includes('<synthetic>')));
+	assert.match(rows[2].label, /Other \(1 model\)/, 'only zero-model is folded; <synthetic> is dropped');
 });
