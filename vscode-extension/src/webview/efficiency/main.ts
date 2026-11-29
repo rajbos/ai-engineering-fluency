@@ -1343,7 +1343,7 @@ function renderCacheTab(d: EfficiencyViewData): string {
 	if (totalBreaks === 0) {
 		return `
 			<p class="eff-section-note">${escapeHtml(CACHE_INTRO)}</p>
-			<div class="eff-verdict improving"><span class="verdict-icon">✅</span><span class="verdict-text">No cache breaks across ${c.sessionsAnalyzed} Claude session${c.sessionsAnalyzed === 1 ? '' : 's'} in the last 30 days. Nothing to fix.</span></div>`;
+			<div class="eff-verdict improving"><span class="verdict-icon">✅</span><span class="verdict-text">${escapeHtml(localizeFormat('efficiency.cache.noBreaks', c.sessionsAnalyzed))}</span></div>`;
 	}
 
 	const verdict = cacheVerdict(factor);
@@ -1363,7 +1363,7 @@ function renderCacheTab(d: EfficiencyViewData): string {
 		<div class="attr-summary">
 			<div class="attr-stat"><div class="stat-label">Re-write factor</div><div class="stat-value">${factor.toFixed(2)}×</div><div class="stat-sub">1.00× is ideal · worst session ${c.worstRewriteFactor.toFixed(2)}×</div></div>
 			<div class="attr-stat"><div class="stat-label">Cache breaks</div><div class="stat-value">${totalBreaks}</div><div class="stat-sub">${formatCompact(totalRewritten)} tokens re-written</div></div>
-			<div class="attr-stat"><div class="stat-label">Sessions affected</div><div class="stat-value">${c.sessionsWithBreaks} of ${c.sessionsAnalyzed} Claude sessions</div><div class="stat-sub">${healthy} session${healthy === 1 ? '' : 's'} with no break at all (only sessions that report cache tokens are analysed)</div></div>
+			<div class="attr-stat"><div class="stat-label">${escapeHtml(localize('efficiency.cache.sessionsAffected'))}</div><div class="stat-value">${escapeHtml(localizeFormat('efficiency.cache.sessionsOfClaude', c.sessionsWithBreaks, c.sessionsAnalyzed))}</div><div class="stat-sub">${escapeHtml(localizeFormat('efficiency.cache.healthySessions', healthy))}</div></div>
 		</div>
 		<div class="cache-causes">${rows}</div>`;
 }
