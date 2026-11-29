@@ -23,6 +23,34 @@ test('the CLI translator resolves real shipped strings', () => {
 	assert.equal(resolvedLocale('fr-FR'), 'en');
 });
 
+test('the serve command strings resolve in English and zh-cn, with placeholders filled', () => {
+	const bundle = (file: string) => JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'vscode-extension', file), 'utf8'));
+	const en = bundle('package.nls.json');
+	const zh = bundle('package.nls.zh-cn.json');
+	const keys = [
+		'serve.banner.listening',
+		'serve.banner.token',
+		'serve.banner.endpoints',
+		'serve.banner.docs',
+		'serve.hostRefused',
+		'serve.remoteWarning',
+	];
+	for (const key of keys) {
+		assert.ok(en[key], `missing English string for ${key}`);
+		assert.ok(zh[key], `missing zh-cn translation for ${key}`);
+		assert.equal(createTranslator('en')(key), en[key]);
+		assert.equal(createTranslator('zh-CN')(key), zh[key]);
+	}
+	assert.equal(
+		createTranslator('en')('serve.banner.listening', 'http://127.0.0.1:4770'),
+		en['serve.banner.listening'].replace('{0}', 'http://127.0.0.1:4770'),
+	);
+	assert.equal(
+		createTranslator('zh-CN')('serve.hostRefused', '0.0.0.0'),
+		zh['serve.hostRefused'].replaceAll('{0}', '0.0.0.0'),
+	);
+});
+
 test('CLI production code imports no VS Code extension source', () => {
 	const offenders: string[] = [];
 	const walk = (dir: string) => {
