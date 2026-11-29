@@ -1,0 +1,410 @@
+{
+  "data": {
+    "lastUpdated": "2026-03-14T12:00:00.000Z",
+    "windowDays": 30,
+    "items": [
+      {
+        "id": "ref:github.com/example/ai-engineering-fluency#412",
+        "repositoryId": "github.com/example/ai-engineering-fluency",
+        "title": "Group sessions into work items",
+        "evidence": [
+          "pull-request"
+        ],
+        "confidence": "strong",
+        "refs": [
+          {
+            "repositoryId": "github.com/example/ai-engineering-fluency",
+            "number": 412,
+            "kind": "pull-request",
+            "url": "https://github.com/example/ai-engineering-fluency/pull/412"
+          },
+          {
+            "repositoryId": "github.com/example/ai-engineering-fluency",
+            "number": 398,
+            "kind": "unknown"
+          }
+        ],
+        "branches": [
+          "claude/work-items-1a2b3c",
+          "copilot/work-items"
+        ],
+        "editors": [
+          "Claude Code",
+          "Copilot CLI"
+        ],
+        "sessions": [
+          {
+            "sessionFile": "/sessions/a1.jsonl",
+            "editor": "Claude Code",
+            "title": "Group sessions into work items",
+            "lastInteraction": "2026-03-14T11:20:00.000Z",
+            "tokens": 18400000
+          },
+          {
+            "sessionFile": "/sessions/a2.jsonl",
+            "editor": "Copilot CLI",
+            "title": "Review example/ai-engineering-fluency#412",
+            "lastInteraction": "2026-03-14T10:05:00.000Z",
+            "tokens": 2100000
+          },
+          {
+            "sessionFile": "/sessions/a3.jsonl",
+            "editor": "Claude Code",
+            "title": "Fix review comments on the work view",
+            "lastInteraction": "2026-03-13T16:40:00.000Z",
+            "tokens": 6200000
+          }
+        ],
+        "tokens": 26700000,
+        "interactions": 12,
+        "firstInteraction": "2026-03-13T16:40:00.000Z",
+        "lastInteraction": "2026-03-14T11:20:00.000Z",
+        "status": "active"
+      },
+      {
+        "id": "branch:github.com/example/ai-engineering-fluency|claude/efficiency-retry@2026-03-14",
+        "repositoryId": "github.com/example/ai-engineering-fluency",
+        "title": "Efficiency view: retry rate label",
+        "evidence": [
+          "branch"
+        ],
+        "confidence": "strong",
+        "refs": [],
+        "branches": [
+          "claude/efficiency-retry-9f8e7d"
+        ],
+        "editors": [
+          "Claude Code"
+        ],
+        "sessions": [
+          {
+            "sessionFile": "/sessions/b1.jsonl",
+            "editor": "Claude Code",
+            "title": "Efficiency view: retry rate label",
+            "lastInteraction": "2026-03-14T11:48:00.000Z",
+            "tokens": 7400000
+          }
+        ],
+        "tokens": 7400000,
+        "interactions": 4,
+        "firstInteraction": "2026-03-14T11:48:00.000Z",
+        "lastInteraction": "2026-03-14T11:48:00.000Z",
+        "status": "active"
+      },
+      {
+        "id": "ref:github.com/example/ai-engineering-fluency#377",
+        "repositoryId": "github.com/example/ai-engineering-fluency",
+        "title": "Issue 377: cache keeps stale titles",
+        "evidence": [
+          "reference"
+        ],
+        "confidence": "strong",
+        "refs": [
+          {
+            "repositoryId": "github.com/example/ai-engineering-fluency",
+            "number": 377,
+            "kind": "unknown"
+          },
+          {
+            "repositoryId": "github.com/example/ai-engineering-fluency",
+            "number": 401,
+            "kind": "pull-request",
+            "url": "https://github.com/example/ai-engineering-fluency/pull/401"
+          },
+          {
+            "repositoryId": "github.com/example/ai-engineering-fluency",
+            "number": 405,
+            "kind": "pull-request",
+            "url": "https://github.com/example/ai-engineering-fluency/pull/405"
+          }
+        ],
+        "branches": [
+          "fix/377-stale-titles"
+        ],
+        "editors": [
+          "Copilot CLI",
+          "VS Code"
+        ],
+        "sessions": [
+          {
+            "sessionFile": "/sessions/c1.jsonl",
+            "editor": "Copilot CLI",
+            "title": "look at #377",
+            "lastInteraction": "2026-03-12T09:15:00.000Z",
+            "tokens": 900000
+          },
+          {
+            "sessionFile": "/sessions/c2.jsonl",
+            "editor": "VS Code",
+            "title": "Issue 377: cache keeps stale titles",
+            "lastInteraction": "2026-03-11T14:30:00.000Z",
+            "tokens": 1300000
+          }
+        ],
+        "tokens": 2200000,
+        "interactions": 8,
+        "firstInteraction": "2026-03-11T14:30:00.000Z",
+        "lastInteraction": "2026-03-12T09:15:00.000Z",
+        "status": "recent"
+      },
+      {
+        "id": "branch:github.com/example/ai-engineering-fluency|chore/deps@2026-03-08",
+        "repositoryId": "github.com/example/ai-engineering-fluency",
+        "title": "Dependabot PR reviews",
+        "evidence": [
+          "branch"
+        ],
+        "confidence": "weak",
+        "refs": [],
+        "branches": [
+          "chore/deps"
+        ],
+        "editors": [
+          "Copilot CLI"
+        ],
+        "sessions": [
+          {
+            "sessionFile": "/sessions/d1.jsonl",
+            "editor": "Copilot CLI",
+            "title": "Dependabot PR reviews",
+            "lastInteraction": "2026-03-10T08:00:00.000Z",
+            "tokens": 400000
+          },
+          {
+            "sessionFile": "/sessions/d2.jsonl",
+            "editor": "Copilot CLI",
+            "title": "Dependabot PR reviews",
+            "lastInteraction": "2026-03-09T08:00:00.000Z",
+            "tokens": 350000
+          },
+          {
+            "sessionFile": "/sessions/d3.jsonl",
+            "editor": "Copilot CLI",
+            "title": "",
+            "lastInteraction": "2026-03-08T08:00:00.000Z",
+            "tokens": 0
+          }
+        ],
+        "tokens": 750000,
+        "interactions": 12,
+        "firstInteraction": "2026-03-08T08:00:00.000Z",
+        "lastInteraction": "2026-03-10T08:00:00.000Z",
+        "status": "recent"
+      },
+      {
+        "id": "session:/sessions/e1.jsonl",
+        "repositoryId": "github.com/example/ai-engineering-fluency",
+        "title": "Release readiness review",
+        "evidence": [],
+        "confidence": "strong",
+        "refs": [
+          {
+            "repositoryId": "github.com/example/ai-engineering-fluency",
+            "number": 390,
+            "kind": "pull-request",
+            "url": "https://github.com/example/ai-engineering-fluency/pull/390"
+          },
+          {
+            "repositoryId": "github.com/example/ai-engineering-fluency",
+            "number": 392,
+            "kind": "pull-request",
+            "url": "https://github.com/example/ai-engineering-fluency/pull/392"
+          },
+          {
+            "repositoryId": "github.com/example/ai-engineering-fluency",
+            "number": 395,
+            "kind": "pull-request",
+            "url": "https://github.com/example/ai-engineering-fluency/pull/395"
+          },
+          {
+            "repositoryId": "github.com/example/ai-engineering-fluency",
+            "number": 396,
+            "kind": "pull-request",
+            "url": "https://github.com/example/ai-engineering-fluency/pull/396"
+          }
+        ],
+        "branches": [
+          "release/prep"
+        ],
+        "editors": [
+          "Claude Code"
+        ],
+        "sessions": [
+          {
+            "sessionFile": "/sessions/e1.jsonl",
+            "editor": "Claude Code",
+            "title": "Release readiness review",
+            "lastInteraction": "2026-03-11T17:00:00.000Z",
+            "tokens": 28900000
+          }
+        ],
+        "tokens": 28900000,
+        "interactions": 4,
+        "firstInteraction": "2026-03-11T17:00:00.000Z",
+        "lastInteraction": "2026-03-11T17:00:00.000Z",
+        "status": "recent",
+        "multiTopic": true
+      },
+      {
+        "id": "ref:github.com/example/ai-engineering-fluency#350",
+        "repositoryId": "github.com/example/ai-engineering-fluency",
+        "title": "Split the usage tools tab",
+        "evidence": [
+          "pull-request"
+        ],
+        "confidence": "strong",
+        "refs": [
+          {
+            "repositoryId": "github.com/example/ai-engineering-fluency",
+            "number": 350,
+            "kind": "pull-request",
+            "url": "https://github.com/example/ai-engineering-fluency/pull/350"
+          }
+        ],
+        "branches": [
+          "claude/usage-tools-split"
+        ],
+        "editors": [
+          "Claude Code"
+        ],
+        "sessions": [
+          {
+            "sessionFile": "/sessions/f1.jsonl",
+            "editor": "Claude Code",
+            "title": "Split the usage tools tab",
+            "lastInteraction": "2026-02-20T13:00:00.000Z",
+            "tokens": 9200000
+          },
+          {
+            "sessionFile": "/sessions/f2.jsonl",
+            "editor": "Claude Code",
+            "title": "Dissolve the diagnostics research group",
+            "lastInteraction": "2026-02-19T10:00:00.000Z",
+            "tokens": 20800000
+          }
+        ],
+        "tokens": 30000000,
+        "interactions": 8,
+        "firstInteraction": "2026-02-19T10:00:00.000Z",
+        "lastInteraction": "2026-02-20T13:00:00.000Z",
+        "status": "stale"
+      },
+      {
+        "id": "ref:github.com/example/sharing-server#88",
+        "repositoryId": "github.com/example/sharing-server",
+        "title": "Team insights CSV export",
+        "evidence": [
+          "issue",
+          "branch"
+        ],
+        "confidence": "strong",
+        "refs": [
+          {
+            "repositoryId": "github.com/example/sharing-server",
+            "number": 88,
+            "kind": "issue"
+          },
+          {
+            "repositoryId": "github.com/example/sharing-server",
+            "number": 91,
+            "kind": "pull-request",
+            "url": "https://github.com/example/sharing-server/pull/91"
+          }
+        ],
+        "branches": [
+          "feat/88-team-export"
+        ],
+        "editors": [
+          "Codex CLI",
+          "Claude Code"
+        ],
+        "sessions": [
+          {
+            "sessionFile": "/sessions/g1.jsonl",
+            "editor": "Codex CLI",
+            "title": "Team insights CSV export",
+            "lastInteraction": "2026-03-13T15:00:00.000Z",
+            "tokens": 3300000
+          },
+          {
+            "sessionFile": "/sessions/g2.jsonl",
+            "editor": "Claude Code",
+            "title": "Tests for the team export",
+            "lastInteraction": "2026-03-13T11:00:00.000Z",
+            "tokens": 5100000
+          }
+        ],
+        "tokens": 8400000,
+        "interactions": 8,
+        "firstInteraction": "2026-03-13T11:00:00.000Z",
+        "lastInteraction": "2026-03-13T15:00:00.000Z",
+        "status": "recent"
+      },
+      {
+        "id": "branch:github.com/example/sharing-server|fix/login-redirect@2026-03-02",
+        "repositoryId": "github.com/example/sharing-server",
+        "title": "fix/login-redirect",
+        "evidence": [
+          "branch"
+        ],
+        "confidence": "strong",
+        "refs": [],
+        "branches": [
+          "fix/login-redirect"
+        ],
+        "editors": [
+          "Hermes"
+        ],
+        "sessions": [
+          {
+            "sessionFile": "/sessions/h1.jsonl",
+            "editor": "Hermes",
+            "title": "",
+            "lastInteraction": "2026-03-02T09:00:00.000Z",
+            "tokens": 0
+          }
+        ],
+        "tokens": 0,
+        "interactions": 4,
+        "firstInteraction": "2026-03-02T09:00:00.000Z",
+        "lastInteraction": "2026-03-02T09:00:00.000Z",
+        "status": "stale"
+      },
+      {
+        "id": "ref:github.com/example/docs#12",
+        "title": "Docs: explain cohort labels",
+        "evidence": [
+          "reference"
+        ],
+        "confidence": "strong",
+        "refs": [
+          {
+            "repositoryId": "github.com/example/docs",
+            "number": 12,
+            "kind": "unknown"
+          }
+        ],
+        "branches": [],
+        "editors": [
+          "Claude Code"
+        ],
+        "sessions": [
+          {
+            "sessionFile": "/sessions/i1.jsonl",
+            "editor": "Claude Code",
+            "title": "Docs: explain cohort labels",
+            "lastInteraction": "2026-03-12T19:00:00.000Z",
+            "tokens": 800000
+          }
+        ],
+        "tokens": 800000,
+        "interactions": 4,
+        "firstInteraction": "2026-03-12T19:00:00.000Z",
+        "lastInteraction": "2026-03-12T19:00:00.000Z",
+        "status": "recent"
+      }
+    ],
+    "ungroupedCount": 37
+  },
+  "loading": false
+}

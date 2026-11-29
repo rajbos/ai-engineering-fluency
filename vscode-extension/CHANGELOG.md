@@ -4,6 +4,9 @@ All notable changes to the VS Code extension will be documented in this file.
 
 ## [Unreleased]
 
+### Features
+- New **Work** view (`AI Engineering Fluency: Show Work Items`): agent sessions from the last 30 days grouped into work items by pull request, issue and branch, across editors, with an activity status per item and filters for status, editor, cross-editor work and weak (branch-only) links. Expand an item to see its sessions. Branch and pull-request data comes from Claude Code, Copilot CLI, Codex and Hermes session records; everything is derived locally and never uploaded. See [docs/features/WORK-ITEMS.md](../docs/features/WORK-ITEMS.md)
+
 ## [0.21.0] - 2026-11-26
 
 ### Features

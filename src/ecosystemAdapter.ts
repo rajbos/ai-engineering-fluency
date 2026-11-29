@@ -16,6 +16,7 @@
  */
 import type * as fsModule from 'fs';
 import type { ModelUsage, ChatTurn, SessionUsageAnalysis, ModelPricing } from './types';
+import type { WorkRef } from './workItems';
 
 export interface IEcosystemAdapter {
 	/** Stable lowercase identifier, e.g. 'opencode', 'crush', 'continue'. */
@@ -93,7 +94,18 @@ export interface IEcosystemAdapter {
 		lastInteraction: string | null;
 		workspacePath?: string;
 		repository?: string;
+		/** Git branches the session was on, when the ecosystem records them (see workItems.ts). */
+		branches?: string[];
+		/** Pull requests / issues the ecosystem links to the session (e.g. Claude Code `pr-link`). */
+		workRefs?: WorkRef[];
 	}>;
+
+	/**
+	 * Branch and repository for a session file this adapter *discovered* but does not *handle*
+	 * (the counterpart of getWorkspacePathForDiscoveredPath, e.g. a Copilot CLI events.jsonl
+	 * next to its workspace.yaml). Return undefined when nothing is known.
+	 */
+	getWorkSignalsForDiscoveredPath?(sessionFile: string): Promise<{ branches?: string[]; repository?: string } | undefined>;
 
 	/**
 	 * Root path for this editor's session storage (used in diagnostics display).

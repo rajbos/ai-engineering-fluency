@@ -14,6 +14,7 @@ import { isClaudeCodeSetAsideTranscript, normalizePathForComparison, resolveClau
 import { toLocalDayKey } from './utils/dayKeys';
 import { isUnsafeObjectKey } from './utils/protoGuard';
 import { isHumanUserTurn } from './utils/claudeUserTurns';
+import { workSignalsFromClaudeCodeEvents, type WorkRef } from './workItems';
 import { readTextFileWithSizeGuard } from './utils/safeFileRead';
 
 /**
@@ -462,9 +463,12 @@ export class ClaudeCodeDataAccess {
 		firstInteraction?: string;
 		lastInteraction?: string;
 		cwd?: string;
+		branches?: string[];
+		workRefs?: WorkRef[];
 	} | null> {
 		const events = await this.readSessionEvents(sessionFilePath);
 		if (events.length === 0) { return null; }
+		const work = workSignalsFromClaudeCodeEvents(events);
 		const { title, entrypoint, cwd, timestamps } = this.extractMetaFieldsFromEvents(events);
 		let firstInteraction: string | undefined;
 		let lastInteraction: string | undefined;
@@ -473,7 +477,11 @@ export class ClaudeCodeDataAccess {
 			firstInteraction = new Date(timestamps[0]).toISOString();
 			lastInteraction = new Date(timestamps[timestamps.length - 1]).toISOString();
 		}
-		return { title, entrypoint, firstInteraction, lastInteraction, cwd };
+		return {
+			title, entrypoint, firstInteraction, lastInteraction, cwd,
+			...(work.branches.length > 0 ? { branches: work.branches } : {}),
+			...(work.refs.length > 0 ? { workRefs: work.refs } : {}),
+		};
 	}
 
 	private extractMetaFieldsFromEvents(events: any[]): { title?: string; entrypoint?: string; cwd?: string; timestamps: number[] } {
