@@ -283,8 +283,8 @@ export async function buildPanelHtml(panel: PanelId, host: PanelHost, data: Pane
             skippedSessionFileCount: getSkippedSessionFiles().length,
             ...(panel === 'details' ? {
                 sortSettings: {
-                    editor: { key: 'name', dir: 'asc' },
-                    model: { key: 'name', dir: 'asc' },
+                    editor: { key: 'last30Days', dir: 'desc' },
+                    model: { key: 'last30Days', dir: 'desc' },
                     modelOtherExpanded: false,
                     editorOtherExpanded: false,
                 },

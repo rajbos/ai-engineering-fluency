@@ -28,7 +28,7 @@ import type {
 } from '../../../src/types';
 import type { WindsurfDataAccess } from '../../../src/windsurf';
 import type { TaskCategory, TaskCategoryBreakdown } from '../../../src/taskClassification';
-import { resolveSessionTaskAttribution, countDelegationToolCalls } from '../../../src/taskClassification';
+import { resolveSessionTaskAttribution, countSessionSubAgentCalls } from '../../../src/taskClassification';
 import {
 	reconcileModelUsageToActualTokens,
 	distributeModelUsageToDays,
@@ -799,8 +799,7 @@ function buildSessionDataObject(
 	// powers the sub-agent badge/counters in the sessions list, details and diagnostics views.
 	// MCP tools are included because some ecosystems spawn sub-agents via MCP
 	// (e.g. Claude Desktop's mcp__ccd_session__spawn_task).
-	const subAgentCalls = countDelegationToolCalls(usageAnalysis?.toolCalls?.byTool ?? {})
-		+ countDelegationToolCalls(usageAnalysis?.mcpTools?.byTool ?? {});
+	const subAgentCalls = countSessionSubAgentCalls(usageAnalysis);
 	return {
 		tokens: tokenResult.tokens, interactions, modelUsage: resolvedModelUsage, mtime, size: fileSize,
 		usageAnalysis, title: sessionMeta.title, firstInteraction: sessionMeta.firstInteraction,

@@ -9,6 +9,7 @@ import { createViewStateManager } from '../shared/viewState';
 import { applyWebviewLocale } from '../shared/webviewLocale';
 import type { ChartDataPayload, ChartDataset, ChartPeriodData, ChartTimeWindow } from '../../../../src/types';
 import { filterPeriodByTimeWindow } from './timeWindowFilter';
+import { computeEditorTotals, OTHER_EDITOR_CARD_ID, splitEditorCards } from './editorCards';
 import { fallbackSplitForEditorFilter, filterPeriodByEditor, isSplitAvailableForEditorFilter, resolveEditorFilter } from './editorFilter';
 import { getPreferredSplitForMetric, isSplitAllowedForMetric, normalizeSplit, resolveHostInitialSelection, resolveSavedSelection, type ChartMetric, type ChartSelection, type ChartSplit, type LegacyChartView } from './chartSelection';
 import { buildStackedCostViewConfig } from './costStackConfig';
@@ -183,8 +184,8 @@ function getBaseChartTitle(): string {
 	return titleText;
 }
 
-/** Returns period data for the current period, falling back to legacy flat fields. */
-function getActivePeriodData(data: InitialChartData): ChartPeriodData {
+/** Returns period data for the current period and time window, with no editor filter applied. */
+function getWindowPeriodData(data: InitialChartData): ChartPeriodData {
 	let period: ChartPeriodData;
 	if (data.periods) {
 		period = data.periods[currentPeriod];
@@ -206,8 +207,18 @@ function getActivePeriodData(data: InitialChartData): ChartPeriodData {
 			avgCostPerPeriod: 0,
 		};
 	}
-	if (currentEditorFilter) { period = filterPeriodByEditor(period, currentEditorFilter); }
-	return filterPeriodByTimeWindow(period, currentTimeWindow, currentPeriod);
+	return period;
+}
+
+/** Period data for the current period, with the time window and any editor filter applied. */
+function getActivePeriodData(data: InitialChartData): ChartPeriodData {
+	const period = getWindowPeriodData(data);
+	return filterPeriodByTimeWindow(currentEditorFilter ? filterPeriodByEditor(period, currentEditorFilter) : period, currentTimeWindow, currentPeriod);
+}
+
+/** Per-editor tokens for the selected time window (not narrowed by the editor filter, so every card stays visible). */
+function getWindowEditorTotals(data: InitialChartData): Record<string, number> {
+	return computeEditorTotals(filterPeriodByTimeWindow(getWindowPeriodData(data), currentTimeWindow, currentPeriod));
 }
 
 const PERIOD_LABELS: Record<ChartPeriod, { title: string; footer: string; countLabel: string; avgLabel: string; aggregationLabel: string; costTitle: string; avgCostLabel: string; outputTitle: string; avgLocLabel: string; sessionsTitle: string; avgSessionsLabel: string }> = {
@@ -391,7 +402,7 @@ function renderLayout(data: InitialChartData): void {
 	const periodMeta = PERIOD_LABELS[currentPeriod];
 	const summarySection = el('div', 'section');
 	summarySection.append(iconHeading('h3', 'graph', 'Summary'), buildSummaryCards(periodData, periodMeta));
-	const editorSection = buildEditorSection(data.editorTotalsMap);
+	const editorSection = Object.keys(data.editorTotalsMap).length ? buildEditorSection(getWindowEditorTotals(data)) : null;
 	if (editorSection) { summarySection.append(editorSection); }
 	const chartSectionHeader = el('div', 'chart-section-header');
 	chartSectionHeader.append(iconHeading('h3', 'graph-line', 'Charts'));
@@ -420,14 +431,20 @@ function buildCard(id: string, label: string, value: string): HTMLElement {
 	return card;
 }
 
-function buildEditorCards(editorTotals: Record<string, number>): HTMLElement | null {
-	const entries = Object.entries(editorTotals);
-	if (!entries.length) {
-		return null;
-	}
+function buildEditorCards(editorTotals: Record<string, number>): HTMLElement {
 	const wrap = el('div', 'cards');
 	wrap.id = 'editor-cards';
-	entries.forEach(([editor, tokens]) => {
+	fillEditorCards(wrap, editorTotals);
+	return wrap;
+}
+
+/** (Re)fills the card grid: top editors by tokens for the window, then one non-interactive "Other" card for the rest. */
+function fillEditorCards(wrap: HTMLElement, windowTotals: Record<string, number>): void {
+	// The filtered editor keeps a card even with no tokens in this window, so the filter can be cleared.
+	const editorTotals = currentEditorFilter && !Object.hasOwn(windowTotals, currentEditorFilter) ? { ...windowTotals, [currentEditorFilter]: 0 } : windowTotals;
+	const { top, other } = splitEditorCards(editorTotals, currentEditorFilter);
+	wrap.replaceChildren();
+	top.forEach(({ editor, tokens }) => {
 		const card = buildCard(`editor-${editor}`, editor, formatCompact(tokens));
 		card.prepend(buildEditorLogo(editor));
 		card.classList.add('editor-card');
@@ -452,13 +469,24 @@ function buildEditorCards(editorTotals: Record<string, number>): HTMLElement | n
 		}
 		wrap.append(card);
 	});
-	return wrap;
+	if (other.length > 0) {
+		const total = other.reduce((sum, e) => sum + e.tokens, 0);
+		const card = buildCard(OTHER_EDITOR_CARD_ID, `Other (${other.length} editor${other.length === 1 ? '' : 's'})`, formatCompact(total));
+		card.classList.add('editor-card-other');
+		card.title = other.map(e => `${e.editor}: ${formatCompact(e.tokens)}`).join('\n');
+		wrap.append(card);
+	}
+}
+
+/** Re-renders the By Editor cards for the current time window; the grid element (and its listeners) stays. */
+function refreshEditorCards(data: InitialChartData): void {
+	const wrap = document.getElementById('editor-cards');
+	if (wrap) { fillEditorCards(wrap, getWindowEditorTotals(data)); }
 }
 
 /** Builds the "By Editor" breakdown as a collapsible section: a toggle header plus the card grid. The collapsed state is persisted via webview state so it survives restarts. */
-function buildEditorSection(editorTotals: Record<string, number>): HTMLElement | null {
+function buildEditorSection(editorTotals: Record<string, number>): HTMLElement {
 	const cards = buildEditorCards(editorTotals);
-	if (!cards) { return null; }
 	if (editorListCollapsed) { cards.classList.add('hidden'); }
 
 	const header = el('div', 'editor-section-header');
@@ -477,6 +505,7 @@ function buildEditorSection(editorTotals: Record<string, number>): HTMLElement |
 }
 
 function updateSummaryCards(data: InitialChartData): void {
+	refreshEditorCards(data);
 	const periodData = getActivePeriodData(data);
 	const periodMeta = PERIOD_LABELS[currentPeriod];
 

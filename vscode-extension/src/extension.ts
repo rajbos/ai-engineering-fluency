@@ -6911,6 +6911,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			estimatedCostCopilot: copilotCost,
 			billingGroupCosts: this.computeBillingGroupCosts(acc.editorModelUsage, copilotCost),
 			editorModelUsage: acc.editorModelUsage,
+			...(acc.actualTokens > 0 ? { estimatedTokensWithActual: acc.estimatedTokensWithActual } : {}),
 			...(acc.cachedTokens > 0 ? { cachedTokens: acc.cachedTokens } : {}),
 			...(acc.subAgentSessions > 0 ? { subAgentSessions: acc.subAgentSessions } : {})
 		};
@@ -13292,8 +13293,8 @@ ${this.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
     );
 
     const sortSettings = this.context.globalState.get('details.sortSettings', {
-      editor: { key: 'name', dir: 'asc' },
-      model: { key: 'name', dir: 'asc' },
+      editor: { key: 'last30Days', dir: 'desc' },
+      model: { key: 'last30Days', dir: 'desc' },
       modelOtherExpanded: false,
       editorOtherExpanded: false,
       editorSectionCollapsed: false,

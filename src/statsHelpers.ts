@@ -504,6 +504,8 @@ tokens: number;
 thinkingTokens: number;
 cachedTokens: number;
 estimatedTokens: number;
+/** Estimated tokens of only the sessions that report actual tokens (denominator-matched service overhead). */
+estimatedTokensWithActual: number;
 actualTokens: number;
 sessions: number;
 interactions: number;
@@ -536,6 +538,7 @@ tokens: 0,
 thinkingTokens: 0,
 cachedTokens: 0,
 estimatedTokens: 0,
+estimatedTokensWithActual: 0,
 actualTokens: 0,
 sessions: 0,
 interactions: 0,
@@ -765,6 +768,7 @@ function withoutCustomEndpointModels(modelUsage: ModelUsage): ModelUsage {
 
 function accumulatePeriod(acc: PeriodAccumulator, tokens: number, estimated: number, actual: number, thinking: number, cached: number, interactions: number, countSession: boolean, editorType: string, modelUsage: ModelUsage, copilotExactCostDollars?: number): void {
 	acc.tokens += tokens; acc.estimatedTokens += estimated; acc.actualTokens += actual;
+	if (actual > 0) { acc.estimatedTokensWithActual += estimated; }
 	acc.thinkingTokens += thinking; acc.cachedTokens += cached; acc.interactions += interactions;
 	if (countSession) { acc.sessions += 1; }
 	addEditorUsage(acc.editorUsage, editorType, tokens, interactions, countSession);
