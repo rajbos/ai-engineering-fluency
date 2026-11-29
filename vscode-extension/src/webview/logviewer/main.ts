@@ -627,28 +627,30 @@ ${renderContextReferencesDetailed(turn.contextReferences, turn.turnNumber)}
 // ── Layout section renderers ─────────────────────────────────────────────────
 
 /**
- * One "session at a glance" card: editor, mode, interactions, the three timestamps
- * and file size as a single strip of label-over-value items. The items wrap to fill
- * the card width, so there is no wide gap between a label and its value and no
- * separate near-empty cards for single values.
+ * Session facts as six equal tiles (source, mode, interactions, started, last activity,
+ * file size) so the first row matches the token and activity rows in size and count.
+ * The file's last-modified time rides along as the last-activity tile's sub-line.
  */
-function buildSessionInfoCard(data: SessionLogData, stats: SummaryStats): string {
+function buildSessionTiles(data: SessionLogData, stats: SummaryStats): string {
 	const { modeEntries, primaryModeLabel, modeSubLabel, totalModeTurns } = stats;
 	const modesTitle = modeEntries.map(([m, n]) => `${getModeIcon(m)} ${MODE_LABELS[m]} (${n})`).join(' · ');
 	const extraModes = modeEntries.length > 1 ? ` · ${modeEntries.slice(1).map(([m, n]) => `${MODE_LABELS[m]} ${n}`).join(', ')}` : '';
 	const modeValue = totalModeTurns > 0 ? primaryModeLabel : '—';
 	const modeSub = totalModeTurns > 0 ? `${modeSubLabel}${extraModes}` : localize('logviewer.summary.noModeData');
-	const item = (label: string, value: string, title = '') =>
-		`<div class="session-info-item"${title ? ` title="${escapeHtml(title)}"` : ''}><span class="session-info-label">${label}</span><span class="session-info-value">${value}</span></div>`;
-	return `<div class="summary-card summary-card--session-info">
-${item(`💻 ${localize('logviewer.summary.editorSource')}`, escapeHtml(data.editorName))}
-${item(`🎛️ ${localize('logviewer.summary.editorMode')}`, escapeHtml(modeValue), `${modesTitle}${modesTitle ? ' — ' : ''}${modeSub}`)}
-${item(`📝 ${localize('logviewer.summary.interactions')}`, String(data.interactions))}
-${item(`▶️ ${localize('logviewer.summary.started')}`, formatDate(data.firstInteraction))}
-${item(`⏹️ ${localize('logviewer.summary.lastActivity')}`, formatDate(data.lastInteraction))}
-${item(`💾 ${localize('logviewer.summary.modified')}`, formatDate(data.modified))}
-${item(`📦 ${localize('logviewer.summary.fileSize')}`, formatFileSize(data.size), 'Total size on disk')}
+	const tile = (label: string, value: string, sub: string, title = '') =>
+		`<div class="summary-card"${title ? ` title="${escapeHtml(title)}"` : ''}>
+<div class="summary-label">${label}</div>
+<div class="summary-value summary-value--sm">${value}</div>
+<div class="summary-sub">${sub}</div>
 </div>`;
+	return [
+		tile(`💻 ${localize('logviewer.summary.editorSource')}`, escapeHtml(data.editorName), '&nbsp;'),
+		tile(`🎛️ ${localize('logviewer.summary.editorMode')}`, escapeHtml(modeValue), escapeHtml(modeSub), modesTitle),
+		tile(`📝 ${localize('logviewer.summary.interactions')}`, String(data.interactions), '&nbsp;'),
+		tile(`▶️ ${localize('logviewer.summary.started')}`, formatDate(data.firstInteraction), '&nbsp;'),
+		tile(`⏹️ ${localize('logviewer.summary.lastActivity')}`, formatDate(data.lastInteraction), `${localize('logviewer.summary.modified')}: ${formatDate(data.modified)}`),
+		tile(`📦 ${localize('logviewer.summary.fileSize')}`, formatFileSize(data.size), 'Total size on disk'),
+	].join('\n');
 }
 
 /**
@@ -866,9 +868,8 @@ function renderEditorInfoPanel(data: SessionLogData): string {
 function renderSummaryCards(data: SessionLogData, stats: SummaryStats): string {
 	const { usageToolTotal, usageTopTools } = stats;
 	return `
-<div class="summary-cards summary-cards--group">
-${buildSessionInfoCard(data, stats)}
-${buildHierarchyCard(data)}
+<div class="summary-cards summary-cards--group summary-cards--metrics">
+${buildSessionTiles(data, stats)}
 </div>
 <div class="summary-cards summary-cards--group summary-cards--metrics">
 ${buildEstimatedTokensCard(data, stats)}
@@ -889,6 +890,7 @@ ${buildEffortCard(stats)}
 ${buildMcpAndContextRefsCard(stats)}
 ${buildSubAgentsCard(data, stats)}
 ${buildTruncationCard(data)}
+${buildHierarchyCard(data)}
 </div>`;
 }
 
