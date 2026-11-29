@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('teamServer', {
     load: () => ipcRenderer.invoke('team-server:load'),
     save: (settings: unknown) => ipcRenderer.invoke('team-server:save', settings),
     signIn: () => ipcRenderer.invoke('team-server:sign-in'),
+    copyDeviceCode: () => ipcRenderer.invoke('team-server:copy-device-code'),
     signOut: () => ipcRenderer.invoke('team-server:sign-out'),
     syncNow: () => ipcRenderer.invoke('team-server:sync-now'),
     onStatus: (callback: (status: unknown) => void) => {

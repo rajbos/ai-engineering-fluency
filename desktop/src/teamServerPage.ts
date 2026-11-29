@@ -32,7 +32,8 @@ export function buildTeamServerPageHtml(dark: boolean): string {
   button { font: inherit; padding: 5px 12px; border-radius: 4px; border: 1px solid var(--border); background: transparent; color: var(--fg); cursor: pointer; }
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   button:disabled { opacity: .5; cursor: default; }
-  .code { font: 600 20px/1 ui-monospace, Consolas, monospace; letter-spacing: 2px; }
+  .code { font: 600 20px/1 ui-monospace, Consolas, monospace; letter-spacing: 2px; user-select: all; -webkit-user-select: all; cursor: text; }
+  #copyMsg { color: var(--ok); }
   #status.ok { color: var(--ok); } #status.error { color: var(--err); } #saveMsg.error { color: var(--err); }
 </style></head>
 <body>
@@ -57,7 +58,7 @@ the same data the VS Code extension's Team Server sync sends. Session content is
 
 <fieldset><legend>GitHub account</legend>
   <div id="account">Not signed in.</div>
-  <div id="device" hidden><p>Enter this code on the GitHub page that just opened:</p><div class="code" id="userCode"></div></div>
+  <div id="device" hidden><p>Enter this code on the GitHub page that just opened:</p><div class="row"><div class="code" id="userCode"></div><button id="copyCode" aria-label="Copy the GitHub device code">Copy</button><span id="copyMsg" role="status" aria-live="polite"></span></div></div>
   <div class="row"><button id="signIn">Sign in with GitHub</button><button id="signOut" hidden>Sign out</button></div>
   <div class="hint" id="signInHint"></div>
 </fieldset>
@@ -105,9 +106,18 @@ $('signIn').onclick = async () => {
   try {
     const prompt = await api.signIn();
     $('userCode').textContent = prompt.userCode; $('device').hidden = false;
+    await copyCode();
   } catch (e) { $('signInHint').textContent = String(e && e.message || e); }
   finally { $('signIn').disabled = false; }
 };
+let copyMsgTimer;
+async function copyCode() {
+  const ok = await api.copyDeviceCode();
+  $('copyMsg').textContent = ok ? 'Copied to clipboard.' : 'Could not copy; select the code instead.';
+  clearTimeout(copyMsgTimer);
+  copyMsgTimer = setTimeout(() => { $('copyMsg').textContent = ''; }, 4000);
+}
+$('copyCode').onclick = () => { void copyCode(); };
 $('signOut').onclick = async () => { await api.signOut(); await reload(); };
 $('syncNow').onclick = async () => { await api.syncNow(); };
 api.onStatus(() => { void reload(); });
