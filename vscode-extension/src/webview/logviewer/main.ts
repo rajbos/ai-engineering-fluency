@@ -2,9 +2,10 @@
 import { ContextReferenceUsage, getTotalContextRefs } from '../shared/contextRefUtils';
 import { setHtml } from '../shared/domUtils';
 import { escapeHtml, formatCompact, formatCost, formatFileSize, setCompactNumbers, getEditorIcon } from '../shared/formatUtils';
+import { buildEditorLogo, syncLogoTheme } from '../shared/editorLogos';
 import { getModelDisplayName } from '../../../../src/webview/shared/modelUtils';
 import type { McpToolUsage, ModeUsage, ToolCallUsage } from '../shared/types';
-import { aggregateTokenStats, aggregateActualUsageStats, aggregateModeStats, buildSummaryStats, getEffortDisplayName, getModeIcon, getModeTextColor, getWallTimeMs, formatWallTime, MODE_LABELS, type ActualUsageStats, type BreakdownEntry, type SummaryStats, type ThinkingEffortUsage } from './summaryStats';
+import { aggregateTokenStats, aggregateActualUsageStats, aggregateModeStats, buildSummaryStats, getEffortDisplayName, getModeIcon, getModeTextColor, getWallTimeMs, formatWallTime, getCacheHitRate, getTokensPerTurn, MODE_LABELS, type ActualUsageStats, type BreakdownEntry, type SummaryStats, type ThinkingEffortUsage } from './summaryStats';
 import { buildTurnOverviewRows, hashModelToHue, type TurnOverviewRow } from './turnsOverview';
 import { renderHydraFusionSection, renderLegsTable, formatFusionCost } from './hydraFusionSection';
 import { buildMcpAndContextRefsCard, formatTopListWithOther, sumSessionCost } from './summaryCards';
@@ -644,7 +645,7 @@ function buildSessionTiles(data: SessionLogData, stats: SummaryStats): string {
 <div class="summary-sub">${sub}</div>
 </div>`;
 	return [
-		tile(`💻 ${localize('logviewer.summary.editorSource')}`, `${getEditorIcon(data.editorName)} ${escapeHtml(data.editorName)}`, '&nbsp;'),
+		tile(`💻 ${localize('logviewer.summary.editorSource')}`, `${buildEditorLogo(data.editorName).outerHTML} ${escapeHtml(data.editorName)}`, '&nbsp;'),
 		tile(`🎛️ ${localize('logviewer.summary.editorMode')}`, escapeHtml(modeValue), escapeHtml(modeSub), modesTitle),
 		tile(`📝 ${localize('logviewer.summary.interactions')}`, String(data.interactions), '&nbsp;'),
 		tile(`▶️ ${localize('logviewer.summary.started')}`, formatDate(data.firstInteraction), '&nbsp;'),
@@ -832,10 +833,46 @@ function buildSubAgentsCard(data: SessionLogData, stats: SummaryStats): string {
 function buildWallTimeCard(data: SessionLogData): string {
 	const wallMs = getWallTimeMs(data.firstInteraction, data.lastInteraction);
 	if (wallMs === null) { return ''; }
-	return `<div class="summary-card" title="Time from the first to the last interaction, including idle time">
-<div class="summary-label">⏱️ Wall time</div>
+	return `<div class="summary-card" title="${escapeHtml(localize('logviewer.summary.wallTimeTitle'))}">
+<div class="summary-label">⏱️ ${localize('logviewer.summary.wallTime')}</div>
 <div class="summary-value">${formatWallTime(wallMs)}</div>
-<div class="summary-sub">First to last interaction</div>
+<div class="summary-sub">${localize('logviewer.summary.wallTimeSub')}</div>
+</div>`;
+}
+
+/** Prompt tokens for the cache hit rate: exact when known, else the session-level actual total (a close upper bound). */
+function getPromptTokensForCacheRate(data: SessionLogData, stats: SummaryStats): number {
+	if (data.debugLogInputTokens) { return data.debugLogInputTokens; }
+	if (stats.actualPromptTotal > 0) { return stats.actualPromptTotal; }
+	return stats.hasSessionActualOnly ? stats.sessionActualTokens : 0;
+}
+
+function buildCacheHitCard(data: SessionLogData, stats: SummaryStats): string {
+	const rate = getCacheHitRate(data.cachedTokens, getPromptTokensForCacheRate(data, stats));
+	if (rate === null) { return ''; }
+	return `<div class="summary-card" title="${escapeHtml(localize('logviewer.summary.cacheHitTitle'))}">
+<div class="summary-label">🎯 ${localize('logviewer.summary.cacheHit')}</div>
+<div class="summary-value">${rate.toFixed(rate >= 99.95 || rate < 10 ? 1 : 0)}%</div>
+<div class="summary-sub">${localizeFormat('logviewer.summary.cacheHitSub', formatCompact(data.cachedTokens ?? 0))}</div>
+</div>`;
+}
+
+/** Best available session token total: actual when recorded, otherwise the text-based estimate. */
+function getSessionTokenTotal(data: SessionLogData, stats: SummaryStats): { total: number; actual: boolean } {
+	if (data.debugLogInputTokens !== undefined) { return { total: data.debugLogInputTokens + (data.debugLogOutputTokens ?? 0), actual: true }; }
+	if (stats.hasAnyActualUsage && stats.actualTotal > 0) { return { total: stats.actualTotal, actual: true }; }
+	if (stats.hasSessionActualOnly && stats.sessionActualTokens > 0) { return { total: stats.sessionActualTokens, actual: true }; }
+	return { total: stats.totalTokens, actual: false };
+}
+
+function buildTokensPerTurnCard(data: SessionLogData, stats: SummaryStats): string {
+	const { total, actual } = getSessionTokenTotal(data, stats);
+	const perTurn = getTokensPerTurn(total, data.turns.length);
+	if (perTurn === null) { return ''; }
+	return `<div class="summary-card" title="${escapeHtml(localize('logviewer.summary.tokensPerTurnTitle'))}">
+<div class="summary-label">⚖️ ${localize('logviewer.summary.tokensPerTurn')}</div>
+<div class="summary-value">${formatCompact(perTurn)}</div>
+<div class="summary-sub">${localize(actual ? 'logviewer.summary.tokensPerTurnActual' : 'logviewer.summary.tokensPerTurnEstimated')}</div>
 </div>`;
 }
 
@@ -899,6 +936,8 @@ ${buildEffortCard(stats)}
 </div>
 ${buildMcpAndContextRefsCard(stats)}
 ${buildWallTimeCard(data)}
+${buildCacheHitCard(data, stats)}
+${buildTokensPerTurnCard(data, stats)}
 ${buildSubAgentsCard(data, stats)}
 ${buildTruncationCard(data)}
 ${buildHierarchyCard(data)}
@@ -1373,6 +1412,7 @@ ${actualUsageHtml}
 
 function renderLayout(data: SessionLogData): void {
 	setCompactNumbers(data.compactNumbers !== false);
+	syncLogoTheme();
 	const root = document.getElementById('root');
 	if (!root) { return; }
 

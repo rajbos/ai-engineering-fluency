@@ -266,3 +266,32 @@ describe('wall time', () => {
 		assert.equal(formatWallTime(64 * 60_000), '1h 04m');
 	});
 });
+
+describe('getCacheHitRate', () => {
+	test('is cached tokens as a percentage of prompt tokens', () => {
+		assert.equal(getCacheHitRate(2_100, 10_000), 21);
+	});
+
+	test('is null without cached tokens or a prompt total', () => {
+		assert.equal(getCacheHitRate(0, 100), null);
+		assert.equal(getCacheHitRate(undefined, 100), null);
+		assert.equal(getCacheHitRate(50, 0), null);
+		assert.equal(getCacheHitRate(50, undefined), null);
+	});
+
+	test('is capped at 100', () => {
+		assert.equal(getCacheHitRate(150, 100), 100);
+	});
+});
+
+describe('getTokensPerTurn', () => {
+	test('rounds the average', () => {
+		assert.equal(getTokensPerTurn(10, 3), 3);
+		assert.equal(getTokensPerTurn(9_840, 3), 3_280);
+	});
+
+	test('is null with no tokens or no turns', () => {
+		assert.equal(getTokensPerTurn(0, 3), null);
+		assert.equal(getTokensPerTurn(100, 0), null);
+	});
+});
