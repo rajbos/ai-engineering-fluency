@@ -1,7 +1,7 @@
 # Security model: local-data-review
 
 Lightweight model derived from reading `local-review.js`, `build-payloads.ts` and
-`compare-harnesses.js`. Update it in the same PR as any change that adds or alters a
+`compare-harnesses.ts`. Update it in the same PR as any change that adds or alters a
 trigger surface (see "Skill security classification" in `.github/skills/README.md`).
 
 ## What the scripts do and talk to
@@ -13,7 +13,9 @@ trigger surface (see "Skill security classification" in `.github/skills/README.m
 - `build-payloads.ts` reads the operator's AI session logs from their real home
   directory through the repo's own readers (`cli/src/helpers`, `desktop/src/panelPage`)
   and writes one JSON payload per view.
-- `compare-harnesses.js` reads the efficiency payload and computes sums and ratios.
+- `compare-harnesses.ts` (bundled with esbuild by `bundle.js`, like `build-payloads.ts`)
+  reads the efficiency payload and runs the shared `compareHarnesses()` /
+  `compareModelAcrossHarnesses()` from `src/efficiencyAnalysis.ts` over it.
 - The scripts make no network requests. The rendered bundles run in Chromium with
   every non-local request and WebSocket refused (`blockNetwork` in
   `visual-view-diff/lib/browser.js`).
@@ -33,8 +35,8 @@ file access, because reading the home directory's session data is its purpose.
 - `visual-view-diff/views.config.json` drives which bundles load and which UI steps
   are replayed. It is read through `readConfig`, which enforces the id allowlist and
   drops `fixtureDir`.
-- CLI arguments. `--theme` must be `dark` or `light`; `--days` is range-checked
-  (`parseNumberOption`); `--out` and `--workspace` are paths the operator chooses.
+- CLI arguments. `--theme` must be `dark` or `light`; `--window` must be one of the
+  Compare window ids; `--out` and `--workspace` are paths the operator chooses.
 
 ## What it writes and where
 
@@ -43,7 +45,9 @@ or `--out`.
 
 - `payloads/*.json`, `shots/*.png`, `text/*.txt`, `report.md`, `render-report.json`,
   `comparison.md`, `comparison.json`, the marker file `.local-data-review-output`.
-- `.build/` (the esbuild bundle and a copy of `sql-wasm.wasm`).
+- `.build/` (the esbuild bundles of `build-payloads.ts` and `compare-harnesses.ts`, and a
+  copy of `sql-wasm.wasm`). The tests bundle `compare-harnesses.ts` into an OS temp
+  directory they delete afterwards.
 - `.pages/` (generated HTML pages that embed the payloads), deleted when rendering
   ends.
 - `shots/`, `text/` and `.pages/` are deleted and recreated on each run.
