@@ -233,7 +233,7 @@ test('getSessionContextInfo sees a row that exists only in the WAL (not yet chec
 });
 
 /** Writes a minimal data.db with workspace links and one Copilot app Project, via sql.js. */
-async function writeProjectFixture(dbPath: string, opts: { withProjectTables: boolean }): Promise<void> {
+async function writeProjectFixture(dbPath: string, opts: { withProjectTables: boolean; doubleLinkedChild?: boolean }): Promise<void> {
 	const sqlJs = await initSqlJs();
 	const db = new sqlJs.Database();
 	try {
@@ -260,6 +260,13 @@ async function writeProjectFixture(dbPath: string, opts: { withProjectTables: bo
 					('a3', 'proj', 'w-pc-2', NULL),
 					('a4', 'proj', NULL, 'pc-3'),
 					('a5', 'not-proj', NULL, 'ws-child');
+			`);
+		}
+		if (opts.doubleLinkedChild) {
+			// pc-1 is also a direct workspace child of the Project session: still one child.
+			db.exec(`
+				INSERT INTO workspaces VALUES ('w-proj', 'proj', 'GitHub Actions marketplace');
+				INSERT INTO workspace_parent_links VALUES ('w-pc-1', 'w-proj', 'proj', '2026-11-25T00:00:00Z');
 			`);
 		}
 		fs.writeFileSync(dbPath, Buffer.from(db.export()));
@@ -315,6 +322,24 @@ test('getSessionHierarchy still returns workspace links from a data.db without P
 		assert.equal(result.get('ws-child')?.parentUuid, 'ws-parent');
 		assert.deepEqual(result.get('ws-parent')?.childUuids, ['ws-child']);
 		assert.equal(result.get('ws-parent')?.totalChildCount, 1);
+	} finally {
+		access.dispose();
+		fs.rmSync(tmpDir, { recursive: true, force: true });
+	}
+});
+
+test('getSessionHierarchy counts a child linked to a Project both ways once', async () => {
+	const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-app-data-dbl-'));
+	const dbPath = path.join(tmpDir, 'data.db');
+	const access = new CopilotAppDataAccess();
+	access.getDbPath = () => dbPath;
+	try {
+		await writeProjectFixture(dbPath, { withProjectTables: true, doubleLinkedChild: true });
+
+		const result = await access.getSessionHierarchy(['proj']);
+
+		assert.equal(result.get('proj')?.totalChildCount, 3);
+		assert.deepEqual([...(result.get('proj')?.childUuids ?? [])].sort(), ['pc-1', 'pc-2', 'pc-3']);
 	} finally {
 		access.dispose();
 		fs.rmSync(tmpDir, { recursive: true, force: true });

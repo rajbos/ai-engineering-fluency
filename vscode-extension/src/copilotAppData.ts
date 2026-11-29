@@ -267,8 +267,9 @@ export class CopilotAppDataAccess {
 
 		const parentUuids   = this._collectParentUuids(linkRows);
 		const totalCounts   = this._queryTotalChildCounts(db, parentUuids);
+		// Distinct children across both link kinds, so a child reachable both ways counts once.
 		for (const [uuid, count] of this._queryProjectChildCounts(db, parentUuids)) {
-			totalCounts.set(uuid, (totalCounts.get(uuid) ?? 0) + count);
+			totalCounts.set(uuid, count);
 		}
 		return this._buildResultMap(linkRows, totalCounts);
 	}
@@ -303,7 +304,11 @@ export class CopilotAppDataAccess {
 		}
 	}
 
-	/** Distinct child-session count per Project coordinator (all assignments in data.db). */
+	/**
+	 * Distinct child-session count per parent across workspace links AND Project assignments
+	 * (all of data.db), for parents that coordinate a Project. Fails (→ empty map) on an older
+	 * data.db without the Project tables, leaving the workspace-only counts in place.
+	 */
 	private _queryProjectChildCounts(
 		db: initSqlJs.Database,
 		parentUuids: Set<string>,
@@ -312,12 +317,20 @@ export class CopilotAppDataAccess {
 		if (parentUuids.size === 0) { return counts; }
 		const ph  = Array.from(parentUuids).map(() => '?').join(', ');
 		const sql = `
-			SELECT a.coordinator_session_id, COUNT(DISTINCT COALESCE(a.child_session_id, cw.session_id))
-			FROM persistent_project_assignments a
-			JOIN persistent_projects pp ON pp.session_id = a.coordinator_session_id
-			LEFT JOIN workspaces cw ON cw.id = a.child_workspace_id
-			WHERE a.coordinator_session_id IN (${ph})
-			GROUP BY a.coordinator_session_id
+			SELECT parent, COUNT(DISTINCT child) FROM (
+				SELECT pw.session_id AS parent, cw.session_id AS child
+				FROM workspace_parent_links l
+				JOIN workspaces cw ON cw.id = l.child_workspace_id
+				JOIN workspaces pw ON pw.id = l.parent_workspace_id
+				UNION
+				SELECT a.coordinator_session_id, COALESCE(a.child_session_id, cw.session_id)
+				FROM persistent_project_assignments a
+				JOIN persistent_projects pp ON pp.session_id = a.coordinator_session_id
+				LEFT JOIN workspaces cw ON cw.id = a.child_workspace_id
+			)
+			WHERE child IS NOT NULL AND parent IN (${ph})
+			  AND parent IN (SELECT session_id FROM persistent_projects)
+			GROUP BY parent
 		`;
 		try {
 			const res = db.exec(sql, Array.from(parentUuids));
