@@ -881,9 +881,18 @@ function registerTeamServerIpc(sync: DesktopTeamServerSync): void {
         if (!fromTeamServerWindow(event)) { return { error: 'Not allowed.' }; }
         return { error: sync.saveSettings(settings) };
     });
+    // The renderer can only copy the device code main handed out, never arbitrary text.
+    let lastDeviceCode = '';
     ipcMain.handle('team-server:sign-in', async (event) => {
         if (!fromTeamServerWindow(event)) { throw new Error('Not allowed.'); }
-        return sync.beginSignIn((url) => { void shell.openExternal(url); });
+        const prompt = await sync.beginSignIn((url) => { void shell.openExternal(url); });
+        lastDeviceCode = prompt.userCode;
+        return prompt;
+    });
+    ipcMain.handle('team-server:copy-device-code', (event) => {
+        if (!fromTeamServerWindow(event) || !lastDeviceCode) { return false; }
+        clipboard.writeText(lastDeviceCode);
+        return true;
     });
     ipcMain.handle('team-server:sign-out', (event) => { if (fromTeamServerWindow(event)) { sync.signOut(); } });
     ipcMain.handle('team-server:sync-now', async (event) => fromTeamServerWindow(event) ? sync.syncNow() : undefined);
