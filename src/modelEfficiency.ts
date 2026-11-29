@@ -700,6 +700,11 @@ function sessionRecordEstimatedCost(
 	return cost;
 }
 
+/** The record's `loc`, present only when the session measured lines (0 is measured, absent is not). */
+function sessionRecordLoc(input: SessionEfficiencyAttribution, share: number): { loc?: number } {
+	return sessionMeasuredLines(input) ? { loc: ((input.linesAdded ?? 0) + (input.linesRemoved ?? 0)) * share } : {};
+}
+
 /** One session's whole-session footprint for `model`; see {@link ModelSessionRecord}. */
 function buildModelSessionRecord(
 	model: string,
@@ -726,7 +731,7 @@ function buildModelSessionRecord(
 		oneShotEditTurns: c.oneShotEditTurns,
 		retries: c.retries,
 		selfCorrections: c.selfCorrections,
-		...(sessionMeasuredLines(input) ? { loc: scaled((input.linesAdded ?? 0) + (input.linesRemoved ?? 0)) } : {}),
+		...sessionRecordLoc(input, share),
 		activeDurationMs: hasDuration ? scaled(input.activeDurationMs) : 0,
 		applies: scaled(input.applies),
 		codeBlocks: scaled(input.codeBlocks),

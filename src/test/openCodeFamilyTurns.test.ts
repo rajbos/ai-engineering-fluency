@@ -162,6 +162,7 @@ test('OpenCode/Kilo messages that only report total still yield input = total - 
 	const usage = await openCode.getOpenCodeModelUsage('x');
 	assert.equal(usage['m'].inputTokens, 380);
 	assert.equal(usage['m'].outputTokens, 120);
+});
 
 // ── Lines changed: measured vs not measured (#2779) ───────────────────────────
 
