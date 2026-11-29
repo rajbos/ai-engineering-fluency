@@ -4,7 +4,7 @@ import { setHtml } from '../shared/domUtils';
 import { escapeHtml, formatCompact, formatCost, formatFileSize, setCompactNumbers, getEditorIcon } from '../shared/formatUtils';
 import { getModelDisplayName } from '../../../../src/webview/shared/modelUtils';
 import type { McpToolUsage, ModeUsage, ToolCallUsage } from '../shared/types';
-import { aggregateTokenStats, aggregateActualUsageStats, aggregateModeStats, buildSummaryStats, getEffortDisplayName, getModeIcon, getModeTextColor, MODE_LABELS, type ActualUsageStats, type BreakdownEntry, type SummaryStats, type ThinkingEffortUsage } from './summaryStats';
+import { aggregateTokenStats, aggregateActualUsageStats, aggregateModeStats, buildSummaryStats, getEffortDisplayName, getModeIcon, getModeTextColor, getWallTimeMs, formatWallTime, MODE_LABELS, type ActualUsageStats, type BreakdownEntry, type SummaryStats, type ThinkingEffortUsage } from './summaryStats';
 import { buildTurnOverviewRows, hashModelToHue, type TurnOverviewRow } from './turnsOverview';
 import { renderHydraFusionSection, renderLegsTable, formatFusionCost } from './hydraFusionSection';
 import { buildMcpAndContextRefsCard, formatTopListWithOther, sumSessionCost } from './summaryCards';
@@ -644,7 +644,7 @@ function buildSessionTiles(data: SessionLogData, stats: SummaryStats): string {
 <div class="summary-sub">${sub}</div>
 </div>`;
 	return [
-		tile(`💻 ${localize('logviewer.summary.editorSource')}`, escapeHtml(data.editorName), '&nbsp;'),
+		tile(`💻 ${localize('logviewer.summary.editorSource')}`, `${getEditorIcon(data.editorName)} ${escapeHtml(data.editorName)}`, '&nbsp;'),
 		tile(`🎛️ ${localize('logviewer.summary.editorMode')}`, escapeHtml(modeValue), escapeHtml(modeSub), modesTitle),
 		tile(`📝 ${localize('logviewer.summary.interactions')}`, String(data.interactions), '&nbsp;'),
 		tile(`▶️ ${localize('logviewer.summary.started')}`, formatDate(data.firstInteraction), '&nbsp;'),
@@ -829,6 +829,16 @@ function buildSubAgentsCard(data: SessionLogData, stats: SummaryStats): string {
 </div>`;
 }
 
+function buildWallTimeCard(data: SessionLogData): string {
+	const wallMs = getWallTimeMs(data.firstInteraction, data.lastInteraction);
+	if (wallMs === null) { return ''; }
+	return `<div class="summary-card" title="Time from the first to the last interaction, including idle time">
+<div class="summary-label">⏱️ Wall time</div>
+<div class="summary-value">${formatWallTime(wallMs)}</div>
+<div class="summary-sub">First to last interaction</div>
+</div>`;
+}
+
 function buildTruncationCard(data: SessionLogData): string {
 	if ((data.truncationCount ?? 0) <= 0) { return ''; }
 	const removed = data.messagesRemovedByTruncation ?? 0;
@@ -888,6 +898,7 @@ ${buildEffortCard(stats)}
 <div class="summary-sub">${formatTopListWithOther(usageTopTools, usageToolTotal, lookupToolName)}</div>
 </div>
 ${buildMcpAndContextRefsCard(stats)}
+${buildWallTimeCard(data)}
 ${buildSubAgentsCard(data, stats)}
 ${buildTruncationCard(data)}
 ${buildHierarchyCard(data)}

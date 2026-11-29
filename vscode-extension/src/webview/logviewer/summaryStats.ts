@@ -118,6 +118,23 @@ export function getModeTextColor(mode: string): string {
 	}
 }
 
+/** Wall-clock span between two ISO timestamps in ms, or null when either is missing/invalid or the span is negative. */
+export function getWallTimeMs(first: string | null | undefined, last: string | null | undefined): number | null {
+	if (!first || !last) { return null; }
+	const span = new Date(last).getTime() - new Date(first).getTime();
+	return Number.isFinite(span) && span >= 0 ? span : null;
+}
+
+/** Formats a wall-time span: seconds under a minute ("45s"), otherwise "12m" / "1h 04m". */
+export function formatWallTime(ms: number | null): string {
+	if (ms === null) { return '—'; }
+	const totalSeconds = Math.round(ms / 1000);
+	if (totalSeconds < 60) { return `${totalSeconds}s`; }
+	const totalMinutes = Math.round(totalSeconds / 60);
+	if (totalMinutes < 60) { return `${totalMinutes}m`; }
+	return `${Math.floor(totalMinutes / 60)}h ${String(totalMinutes % 60).padStart(2, '0')}m`;
+}
+
 export type TokenStats = {
 	totalTokens: number;
 	totalThinkingTokens: number;

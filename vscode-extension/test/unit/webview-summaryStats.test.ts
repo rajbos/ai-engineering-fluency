@@ -8,6 +8,8 @@ import {
 	buildSummaryStats,
 	getEffortDisplayName,
 	getModeTextColor,
+	getWallTimeMs,
+	formatWallTime,
 	getTopEntries,
 	type SummaryStatsSource,
 	type SummaryStatsTurn,
@@ -242,5 +244,25 @@ describe('getModeTextColor', () => {
 		for (const mode of ['ask', 'agent', 'customAgent', 'unknown']) {
 			assert.equal(getModeTextColor(mode), '#ffffff');
 		}
+	});
+});
+
+describe('wall time', () => {
+	test('is the span between first and last interaction', () => {
+		assert.equal(getWallTimeMs('2026-03-14T09:10:00Z', '2026-03-14T09:22:00Z'), 12 * 60_000);
+	});
+
+	test('is null when a timestamp is missing, invalid or the span is negative', () => {
+		assert.equal(getWallTimeMs(null, '2026-03-14T09:22:00Z'), null);
+		assert.equal(getWallTimeMs('2026-03-14T09:10:00Z', undefined), null);
+		assert.equal(getWallTimeMs('nope', '2026-03-14T09:22:00Z'), null);
+		assert.equal(getWallTimeMs('2026-03-14T09:22:00Z', '2026-03-14T09:10:00Z'), null);
+	});
+
+	test('formats seconds, minutes and hours', () => {
+		assert.equal(formatWallTime(null), '—');
+		assert.equal(formatWallTime(45_000), '45s');
+		assert.equal(formatWallTime(12 * 60_000), '12m');
+		assert.equal(formatWallTime(64 * 60_000), '1h 04m');
 	});
 });
