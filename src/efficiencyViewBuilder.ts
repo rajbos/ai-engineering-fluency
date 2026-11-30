@@ -56,6 +56,27 @@ export const EFFICIENCY_BEHAVIOR_WEEKS = 12;
  */
 export type EfficiencySessionAnalysis = Pick<SessionUsageAnalysis, 'modelEfficiency' | 'sessionDuration' | 'applyUsage' | 'skillCalls' | 'editScope'> & Partial<Pick<SessionUsageAnalysis, 'toolCalls'>>;
 
+/**
+ * The {@link EfficiencySessionAnalysis} slice of a full usage analysis, as the CLI/desktop session
+ * cache stores it. Tool calls keep only the outcome counts the Efficiency view reads (the Compare
+ * tab's per-editor failure rate), to keep the cache small.
+ */
+export function toEfficiencySessionAnalysis(analysis: Partial<SessionUsageAnalysis>): EfficiencySessionAnalysis {
+	return {
+		...(analysis.modelEfficiency ? { modelEfficiency: analysis.modelEfficiency } : {}),
+		...(analysis.sessionDuration ? { sessionDuration: analysis.sessionDuration } : {}),
+		...(analysis.applyUsage ? { applyUsage: analysis.applyUsage } : {}),
+		...(analysis.skillCalls ? { skillCalls: analysis.skillCalls } : {}),
+		...(analysis.toolCalls ? { toolCalls: {
+			total: analysis.toolCalls.total,
+			byTool: {},
+			...(analysis.toolCalls.completedByTool ? { completedByTool: analysis.toolCalls.completedByTool } : {}),
+			...(analysis.toolCalls.failuresByTool ? { failuresByTool: analysis.toolCalls.failuresByTool } : {}),
+		} } : {}),
+		...(analysis.editScope ? { editScope: analysis.editScope } : {}),
+	};
+}
+
 /** Sums a per-tool count map. */
 function sumCounts(counts: { [tool: string]: number } | undefined): number {
 	return Object.values(counts ?? {}).reduce((a, b) => a + b, 0);

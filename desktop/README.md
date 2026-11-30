@@ -77,6 +77,30 @@ artifacts from the other packages in this repo:
   calculations directly from `../cli/src/helpers` and
   `../vscode-extension/src/`.
 
+### First launch reuses the VS Code extension's cache
+
+Parsed sessions are cached in `~/.copilot-token-tracker/cli-cache.json` (shared
+with the CLI), so only the first launch parses every session file. When the
+AI Engineering Fluency extension is installed in VS Code or VS Code Insiders,
+that first launch starts from what the extension already parsed instead:
+
+- **Session cache.** Before its first parse the app reads each edition's
+  `%APPDATA%\Code[ - Insiders]\User\globalStorage\robbos.ai-engineering-fluency\cache_prod.snapshot.json`
+  and imports every entry whose file still has the same mtime and size, converted
+  to the desktop's cache shape (`importExtensionSessionCache` in
+  `../cli/src/helpers.ts`, conversion in `../src/extensionSessionCache.ts`).
+  Snapshots from an older extension cache version than this build understands,
+  details-only placeholders, DB-backed sessions and files changed since are
+  skipped; those sessions are parsed as before.
+- **Copilot CLI OTel index.** The index of `~/.copilot/otel` is saved to the
+  app's `userData` folder. On a cold start it begins from the extension's saved
+  `copilot-cli-otel-index.json` when that one is further along, and reads only
+  what was appended since, instead of the whole export (which can be many GB).
+
+Both are read-only towards the extension: nothing is ever written to its
+storage. Without the extension the app behaves as before. The import result is
+logged to the console (`[cache-import]`, `[otel]`).
+
 `src/preload.ts` exposes an `acquireVsCodeApi()` shim so the unmodified webview
 bundles run without changes — `postMessage` is routed to the main process over
 IPC. Panels are served from an in-process `app://` protocol handler rather than

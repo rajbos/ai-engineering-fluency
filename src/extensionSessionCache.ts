@@ -1,0 +1,229 @@
+/**
+ * Read-only access to the VS Code extension's session-parse cache, so another host on the same
+ * machine (the desktop app) can start from sessions the extension already parsed instead of
+ * parsing every session file again.
+ *
+ * The extension keeps one snapshot per VS Code edition, in that edition's global storage
+ * (`<config>/Code/User/globalStorage/robbos.ai-engineering-fluency/cache_prod.snapshot.json`,
+ * written by vscode-extension/src/cacheManager.ts). Its entries are `SessionFileCache` objects keyed
+ * by session file path and stamped with the file's mtime and size at parse time.
+ *
+ * This module never writes to that storage. It only reads a snapshot, checks its envelope, checks
+ * each entry against the file's current stat, and converts a current entry into the per-session
+ * parse shape the CLI/desktop cache stores. Editor-neutral: no `vscode` imports (see src/README.md).
+ */
+import * as fs from 'fs';
+import * as path from 'path';
+import type { DailyRollupEntry, LanguageUsage, ModelUsage, SessionFileCache, SessionUsageAnalysis } from './types';
+import type { TaskCategory, TaskCategoryBreakdown } from './taskClassification';
+import { NANO_AIU_TO_DOLLARS } from './tokenEstimation';
+import { sessionLocFromUsageAnalysis } from './statsHelpers';
+import { resolveSessionTaskAttribution, countSessionSubAgentCalls } from './taskClassification';
+import { toEfficiencySessionAnalysis, type EfficiencySessionAnalysis } from './efficiencyViewBuilder';
+import { toLocalDayKey } from './utils/dayKeys';
+import { isUnsafeObjectKey } from './utils/protoGuard';
+
+/**
+ * Oldest extension parse-cache version (`CACHE_VERSION` in vscode-extension/src/extension.ts) whose
+ * entries this converter accepts. Each bump there means cached entries carry figures the current
+ * parser no longer produces, so older snapshots are ignored and those sessions are parsed afresh.
+ * Newer versions are accepted: they come from a newer parser of the same repository, and the
+ * conversion below checks every field it reads. A test keeps this equal to the extension's version,
+ * so a bump there is a reminder to check the conversion and raise this too.
+ */
+export const EXTENSION_SESSION_CACHE_MIN_VERSION = 89;
+
+/** The snapshot envelope version written by CacheManager (`SNAPSHOT_SCHEMA_VERSION`). */
+export const EXTENSION_SNAPSHOT_SCHEMA_VERSION = 1;
+
+/** The extension's global-storage folder name (publisher.name, lower-cased by VS Code). */
+export const EXTENSION_STORAGE_FOLDER = 'robbos.ai-engineering-fluency';
+
+/** VS Code editions whose snapshots are looked for, in this order. */
+export const EXTENSION_EDITIONS = ['Code', 'Code - Insiders'] as const;
+
+/** Where to look for the extension's files: the operating system's config root and its variables. */
+export interface ExtensionStorageEnv { platform: NodeJS.Platform; homedir: string; appData?: string; xdgConfigHome?: string }
+
+/** The extension's global-storage folder for each VS Code edition (they may not exist). */
+export function getExtensionGlobalStorageDirs(env: ExtensionStorageEnv): string[] {
+	let configRoot: string;
+	if (env.platform === 'win32') {
+		configRoot = env.appData || path.join(env.homedir, 'AppData', 'Roaming');
+	} else if (env.platform === 'darwin') {
+		configRoot = path.join(env.homedir, 'Library', 'Application Support');
+	} else {
+		configRoot = env.xdgConfigHome || path.join(env.homedir, '.config');
+	}
+	return EXTENSION_EDITIONS.map(edition => path.join(configRoot, edition, 'User', 'globalStorage', EXTENSION_STORAGE_FOLDER));
+}
+
+/** Each edition's session-cache snapshot: the released extension's `prod` cache, never `dev`. */
+export function getExtensionSessionCacheSnapshotPaths(env: ExtensionStorageEnv): string[] {
+	return getExtensionGlobalStorageDirs(env).map(dir => path.join(dir, 'cache_prod.snapshot.json'));
+}
+
+/** Each edition's saved Copilot CLI OTel index (see setCopilotCliOtelSnapshotPath() in copilotCliOtel.ts). */
+export function getExtensionOtelIndexSnapshotPaths(env: ExtensionStorageEnv): string[] {
+	return getExtensionGlobalStorageDirs(env).map(dir => path.join(dir, 'copilot-cli-otel-index.json'));
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+
+/** A snapshot that passed the envelope checks. */
+export interface ExtensionSessionCacheSnapshot {
+	path: string;
+	cacheVersion: number;
+	/** When the extension wrote it (ms since epoch), or 0 when not recorded. */
+	generatedAt: number;
+	entries: Map<string, unknown>;
+}
+
+/** Why a snapshot was not used. */
+export type ExtensionSnapshotSkipReason = 'missing' | 'unreadable' | 'corrupt' | 'schema' | 'cache-id' | 'cache-version';
+
+export type ExtensionSnapshotReadResult =
+	| { ok: true; snapshot: ExtensionSessionCacheSnapshot }
+	| { ok: false; path: string; reason: ExtensionSnapshotSkipReason; detail?: string };
+
+/**
+ * Reads one extension snapshot (read-only) and checks its envelope: schema version, the `prod`
+ * cache identity and a cache version at least `minCacheVersion`. Never throws.
+ */
+export async function readExtensionSessionCacheSnapshot(
+	file: string,
+	options: { minCacheVersion?: number } = {},
+): Promise<ExtensionSnapshotReadResult> {
+	let raw: string;
+	try {
+		raw = await fs.promises.readFile(file, 'utf-8');
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException)?.code;
+		return code === 'ENOENT' || code === 'ENOTDIR'
+			? { ok: false, path: file, reason: 'missing' }
+			: { ok: false, path: file, reason: 'unreadable', detail: code };
+	}
+	let envelope: unknown;
+	try {
+		envelope = JSON.parse(raw);
+	} catch {
+		return { ok: false, path: file, reason: 'corrupt' };
+	}
+	const checked = checkEnvelope(envelope, options.minCacheVersion ?? EXTENSION_SESSION_CACHE_MIN_VERSION);
+	return 'reason' in checked ? { ok: false, path: file, ...checked } : { ok: true, snapshot: { path: file, ...checked } };
+}
+
+/** The usable content of a parsed snapshot envelope, or why it cannot be used. */
+function checkEnvelope(envelope: unknown, minCacheVersion: number):
+	Omit<ExtensionSessionCacheSnapshot, 'path'> | { reason: ExtensionSnapshotSkipReason; detail?: string } {
+	if (!isRecord(envelope) || envelope.schemaVersion !== EXTENSION_SNAPSHOT_SCHEMA_VERSION || !isRecord(envelope.entries)) {
+		return { reason: 'schema' };
+	}
+	// Older snapshots carry no cacheId; the file name already says prod, so only a different id is refused.
+	if (envelope.cacheId !== undefined && envelope.cacheId !== 'prod') {
+		return { reason: 'cache-id', detail: String(envelope.cacheId) };
+	}
+	if (typeof envelope.cacheVersion !== 'number' || envelope.cacheVersion < minCacheVersion) {
+		return { reason: 'cache-version', detail: String(envelope.cacheVersion) };
+	}
+	const entries = new Map<string, unknown>();
+	for (const [key, value] of Object.entries(envelope.entries)) {
+		if (!isUnsafeObjectKey(key)) { entries.set(key, value); }
+	}
+	return { cacheVersion: envelope.cacheVersion, generatedAt: typeof envelope.generatedAt === 'number' ? envelope.generatedAt : 0, entries };
+}
+
+/**
+ * True when an extension entry is a full parse of the file as it is now: same size, and the same
+ * mtime (the extension stores whole milliseconds, Node reports fractional ones), not a details-only
+ * placeholder, and carrying the fields the conversion needs.
+ */
+export function isExtensionEntryCurrent(entry: unknown, stat: { mtimeMs: number; size: number }): entry is SessionFileCache {
+	if (!isRecord(entry) || entry.detailsOnly) { return false; }
+	if (typeof entry.mtime !== 'number' || typeof entry.size !== 'number') { return false; }
+	if (entry.size !== stat.size || Math.abs(entry.mtime - stat.mtimeMs) >= 1) { return false; }
+	return isCount(entry.tokens) && isCount(entry.interactions) && isRecord(entry.modelUsage) && isRecord(entry.usageAnalysis);
+}
+
+/**
+ * One session's parse in the CLI/desktop cache shape (`SessionData` in cli/src/analysis.ts, minus
+ * the host-derived `file`, `lastModified` and `editorSource`).
+ */
+export interface ImportedSessionParse {
+	tokens: number;
+	thinkingTokens: number;
+	actualTokens: number;
+	interactions: number;
+	modelUsage: ModelUsage;
+	copilotNanoAiu: number;
+	dailyFractions: Record<string, number>;
+	repository?: string;
+	taskCategory?: TaskCategory;
+	taskCategoryShares?: TaskCategoryBreakdown;
+	linesAdded?: number;
+	linesRemoved?: number;
+	languageUsage?: LanguageUsage;
+	usageAnalysis?: EfficiencySessionAnalysis;
+	subAgentCalls?: number;
+	/**
+	 * Set when the entry's view attributes can stand as they are: the extension looked up and found
+	 * the session's repository. A session it found none for is left to the desktop's own (cheap) pass,
+	 * which may resolve one the extension did not.
+	 */
+	viewAttributesResolved?: true;
+}
+
+/**
+ * Per-day fractions of the session from the extension's per-day rollups, which it built from the
+ * same per-day split (tokens × day fraction, rounded). Token shares are used when there are tokens,
+ * else interaction counts; with no rollups the whole session goes to its last-modified day, the
+ * fallback the CLI's own parse uses.
+ */
+export function dailyFractionsFromRollups(rollups: unknown, fallbackDate: Date): Record<string, number> {
+	const days = isRecord(rollups)
+		? Object.entries(rollups).filter((entry): entry is [string, DailyRollupEntry] => /^\d{4}-\d{2}-\d{2}$/.test(entry[0]) && isRecord(entry[1]))
+		: [];
+	for (const field of ['tokens', 'actualTokens', 'interactions'] as const) {
+		const weights = days.map(([day, rollup]) => [day, isCount(rollup[field]) ? rollup[field] as number : 0] as const);
+		const total = weights.reduce((sum, [, weight]) => sum + weight, 0);
+		if (total > 0) {
+			const fractions: Record<string, number> = {};
+			for (const [day, weight] of weights) {
+				if (weight > 0) { fractions[day] = weight / total; }
+			}
+			return fractions;
+		}
+	}
+	return { [toLocalDayKey(fallbackDate)]: 1 };
+}
+
+/**
+ * Converts a current extension entry (see {@link isExtensionEntryCurrent}) into the CLI/desktop
+ * session parse, deriving the view attributes (task category, lines of code, sub-agent calls,
+ * the Efficiency slice) from the entry's usage analysis through the same shared helpers the
+ * desktop's own parse uses. `lastModified` is the file's mtime (the day fallback).
+ */
+export function convertExtensionSessionEntry(entry: SessionFileCache, lastModified: Date): { data: ImportedSessionParse; usageAnalysis: SessionUsageAnalysis } {
+	const usageAnalysis = entry.usageAnalysis as SessionUsageAnalysis;
+	const actualTokens = isCount(entry.actualTokens) ? entry.actualTokens : 0;
+	const nanoAiu = isCount(entry.copilotExactCostDollars) ? Math.round(entry.copilotExactCostDollars / NANO_AIU_TO_DOLLARS) : 0;
+	const subAgentCalls = countSessionSubAgentCalls(usageAnalysis);
+	const data: ImportedSessionParse = {
+		// The desktop's parse keeps the actual (API-reported) total as its token count when there is one.
+		tokens: actualTokens > 0 ? actualTokens : entry.tokens,
+		thinkingTokens: isCount(entry.thinkingTokens) ? entry.thinkingTokens : 0,
+		actualTokens,
+		interactions: entry.interactions,
+		modelUsage: entry.modelUsage,
+		copilotNanoAiu: nanoAiu,
+		dailyFractions: dailyFractionsFromRollups(entry.dailyRollups, lastModified),
+		...(typeof entry.repository === 'string' && entry.repository ? { repository: entry.repository } : {}),
+		...resolveSessionTaskAttribution(usageAnalysis, entry.title),
+		...sessionLocFromUsageAnalysis(usageAnalysis),
+		...(subAgentCalls > 0 ? { subAgentCalls } : {}),
+		usageAnalysis: toEfficiencySessionAnalysis(usageAnalysis),
+		...(entry.repositoryResolved === true && typeof entry.repository === 'string' && entry.repository ? { viewAttributesResolved: true as const } : {}),
+	};
+	return { data, usageAnalysis };
+}
