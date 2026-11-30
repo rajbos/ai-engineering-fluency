@@ -183,7 +183,7 @@ function resolveRepoContext(cwd: string): { root: string; repo: string } | undef
  * (no `gh`, no Copilot access, memory disabled) comes back as an analysis carrying an
  * `error`, so the report can say *why* it is empty.
  */
-async function buildServerMemoriesAnalysis(cwd: string, rawRepoOverride: string | undefined, limit: number): Promise<ServerMemoriesAnalysis | undefined> {
+export async function buildServerMemoriesAnalysis(cwd: string, rawRepoOverride: string | undefined, limit: number): Promise<ServerMemoriesAnalysis | undefined> {
 	const context = resolveRepoContext(cwd);
 	const { repoOverride, invalid } = resolveRepoOverride(rawRepoOverride);
 	// `--repo` never went through the remote parser's validation but reaches the same URL

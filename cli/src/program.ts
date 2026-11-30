@@ -21,6 +21,7 @@ import { serveCommand } from './commands/serve';
 import { workItemsCommand } from './commands/workItems';
 import { queryCommand } from './commands/query';
 import { budgetCommand } from './commands/budget';
+import { backlogCommand } from './commands/backlog';
 import { loadCache, saveCache, saveCacheOnSignals, disableCache } from './helpers';
 import { setWslScanDisabled } from '../../src/wslDiscovery';
 
@@ -68,6 +69,7 @@ export function createProgram(): Command {
 	program.addCommand(workItemsCommand);
 	program.addCommand(queryCommand);
 	program.addCommand(budgetCommand);
+	program.addCommand(backlogCommand);
 
 	return program;
 }
