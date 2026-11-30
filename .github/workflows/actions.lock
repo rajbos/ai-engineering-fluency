@@ -5,7 +5,7 @@ version: 'v0.0.3'
 workflows:
     '.github/workflows/actionlint.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
-        - 'devops-actions/actionlint@ec02b36684b2f574f1d219ad0a43b082e46bf3e4'
+        - 'devops-actions/actionlint@216abcda9203ffeaeb953db1b151c94e1927c5bf'
         - 'step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a'
     '.github/workflows/actions-lock.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
@@ -344,9 +344,9 @@ dependencies:
         commit: 'sha1-a641126d1b8aa4d1fa005f4f92df94a3a4c4c906'
         owner_id: 6844498
         repo_id: 210798615
-    'devops-actions/actionlint@ec02b36684b2f574f1d219ad0a43b082e46bf3e4':
-        ref: 'v0.1.13'
-        commit: 'sha1-ec02b36684b2f574f1d219ad0a43b082e46bf3e4'
+    'devops-actions/actionlint@216abcda9203ffeaeb953db1b151c94e1927c5bf':
+        ref: 'v1.0.0'
+        commit: 'sha1-216abcda9203ffeaeb953db1b151c94e1927c5bf'
         owner_id: 94139416
         repo_id: 613259780
     'devops-actions/issue-comment-tag@3a605c5f21e15e5b963c866421bf4189bcc32310':
