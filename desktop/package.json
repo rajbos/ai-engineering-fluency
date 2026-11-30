@@ -19,6 +19,7 @@
     "check:render": "node ../scripts/validate-desktop-render.js",
     "check:preload": "node ../scripts/validate-desktop-preloads.js",
     "check:views": "node ../.github/skills/sync-host-views/sync-host-views.js",
+    "check:installer": "node ../scripts/validate-desktop-installer.js",
     "test": "esbuild src/test/teamServerSettings.test.ts --bundle --platform=node --format=cjs --outdir=.unit-test --log-level=warning && node --test .unit-test/",
     "check": "pnpm run check-types && pnpm run check:contract && pnpm run check:shell && pnpm test"
   },

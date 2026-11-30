@@ -53,6 +53,9 @@ jobs:
     timeout-minutes: 30
     outputs:
       desktop-relevant: ${{ github.event_name == 'push' || steps.filter.outputs.desktop-relevant == 'true' }}
+      # PR-only: the installer build is a Windows job, so it runs only when the
+      # installer config itself changes, not on every desktop push to main.
+      installer-relevant: ${{ steps.filter.outputs.installer-relevant == 'true' }}
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
@@ -90,6 +93,14 @@ jobs:
               - '.github/skills/sync-host-views/**'
               - '.github/workflows/desktop-build.yml'
               - '.nvmrc'
+            installer-relevant:
+              # NSIS include and other build resources, the `build` config,
+              # and electron-builder upgrades (which change the NSIS templates).
+              - 'desktop/build/**'
+              - 'desktop/package.json'
+              - 'desktop/pnpm-lock.yaml'
+              - 'scripts/validate-desktop-installer.js'
+              - '.github/workflows/desktop-build.yml'
 
   build-and-validate:
     needs: check-changes
@@ -206,3 +217,58 @@ jobs:
       # host) does not ship are a product decision, not a build failure.
       - name: Report host view sync (informational)
         run: node .github/skills/sync-host-views/sync-host-views.js || true
+
+  # Nothing else compiles the NSIS installer before a desktop/v* tag, so a broken
+  # desktop/build/installer.nsh or `build.nsis` setting would only fail at release
+  # time. Builds the installer the way desktop-publish.yml does (never publishes)
+  # and checks its manifest is still DPI-aware.
+  installer:
+    needs: check-changes
+    if: needs.check-changes.outputs.installer-relevant == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: '11.2.2'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'pnpm'
+          cache-dependency-path: |
+            vscode-extension/pnpm-lock.yaml
+            cli/pnpm-lock.yaml
+            desktop/pnpm-lock.yaml
+
+      - name: Install extension dependencies
+        working-directory: vscode-extension
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Install CLI dependencies
+        working-directory: cli
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Build extension webview bundles
+        working-directory: vscode-extension
+        run: node esbuild.js --production
+
+      - name: Build installer
+        working-directory: desktop
+        run: pnpm run dist
+
+      - name: Verify installer manifest is DPI-aware
+        run: node scripts/validate-desktop-installer.js
