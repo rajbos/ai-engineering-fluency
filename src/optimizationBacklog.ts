@@ -255,38 +255,27 @@ function promoteMemoryItem(analysis: ServerMemoriesAnalysis, root: string): Back
 // Collection
 // ---------------------------------------------------------------------------
 
+function curationItems(curation: ToolCurationAnalysis, root: string): BacklogItem[] {
+	const servers = curation.underusedMcpServers
+		.filter(s => s.usedToolCount === 0 && !!s.configFiles?.length)
+		.map(s => removeMcpItem(s.server, s.configFiles ?? [], curation.windowDays, root));
+	const skills = curation.unusedTools
+		.filter(t => t.source === 'skill' && !t.pluginName && !!t.configFiles?.length)
+		.map(t => removeSkillItem(t.name, t.configFiles ?? [], curation.windowDays, root));
+	return [...servers, ...skills].filter((i): i is BacklogItem => !!i);
+}
+
 /** Collect backlog items from whatever insight data is available; missing inputs yield no items. */
 export function collectBacklog(input: BacklogInput): BacklogItem[] {
 	const root = path.resolve(input.workspaceRoot);
-	const items: BacklogItem[] = [];
-
-	for (const cluster of input.repeatedTasks?.clusters ?? []) {
-		const item = createSkillItem(cluster, root);
-		if (item) { items.push(item); }
-	}
-
-	const curation = input.curation;
-	if (curation) {
-		for (const s of curation.underusedMcpServers) {
-			if (s.usedToolCount !== 0 || !s.configFiles?.length) { continue; }
-			const item = removeMcpItem(s.server, s.configFiles, curation.windowDays, root);
-			if (item) { items.push(item); }
-		}
-		for (const t of curation.unusedTools) {
-			if (t.source !== 'skill' || t.pluginName || !t.configFiles?.length) { continue; }
-			const item = removeSkillItem(t.name, t.configFiles, curation.windowDays, root);
-			if (item) { items.push(item); }
-		}
-	}
-
-	if (input.serverMemories) {
-		const item = promoteMemoryItem(input.serverMemories, root);
-		if (item) { items.push(item); }
-	}
-
+	const candidates = [
+		...(input.repeatedTasks?.clusters ?? []).map(c => createSkillItem(c, root)),
+		...(input.curation ? curationItems(input.curation, root) : []),
+		input.serverMemories ? promoteMemoryItem(input.serverMemories, root) : undefined,
+	];
 	// Same id twice (e.g. one skill name from two clusters): keep the first.
 	const seen = new Set<string>();
-	return items.filter(i => !seen.has(i.id) && !!seen.add(i.id));
+	return candidates.filter((i): i is BacklogItem => !!i && !seen.has(i.id) && !!seen.add(i.id));
 }
 
 // ---------------------------------------------------------------------------
@@ -297,6 +286,34 @@ export interface WriteResult {
 	dryRun: boolean;
 	applied: FileChange[];
 	skipped: string[];
+}
+
+/** Apply one planned change; returns a skip reason, or undefined when written. */
+function writeOne(change: FileChange): string | undefined {
+	if (change.action === 'rename') {
+		if (!change.renameTo || fs.existsSync(change.renameTo)) { return 'rename target exists'; }
+		fs.renameSync(change.path, change.renameTo);
+		return undefined;
+	}
+	if (change.action === 'create') {
+		fs.mkdirSync(path.dirname(change.path), { recursive: true });
+		try {
+			// 'wx' fails atomically when the file exists, so nothing is overwritten.
+			fs.writeFileSync(change.path, change.after ?? '', { encoding: 'utf8', flag: 'wx' });
+		} catch { return 'already exists'; }
+		return undefined;
+	}
+	// modify: compare and rewrite through one descriptor so the file cannot change in between.
+	let fd: number | undefined;
+	try {
+		fd = fs.openSync(change.path, 'r+');
+		if (fs.readFileSync(fd, 'utf8') !== change.before) { return 'changed since it was planned'; }
+		fs.ftruncateSync(fd, 0);
+		fs.writeSync(fd, change.after ?? '', 0, 'utf8');
+		return undefined;
+	} catch { return 'could not be updated'; } finally {
+		if (fd !== undefined) { fs.closeSync(fd); }
+	}
 }
 
 /**
@@ -310,44 +327,29 @@ export function writeChangeSet(changeSet: ChangeSet, workspaceRoot: string, opti
 	const skipped: string[] = [];
 	for (const change of changeSet.changes) {
 		const targets = [change.path, ...(change.renameTo ? [change.renameTo] : [])];
-		if (!targets.every(t => realInsideWorkspace(workspaceRoot, t))) {
-			skipped.push(`${change.path}: outside the workspace`);
-			continue;
-		}
-		if (!dryRun) {
-			if (change.action === 'rename') {
-				if (!change.renameTo || fs.existsSync(change.renameTo)) { skipped.push(`${change.path}: rename target exists`); continue; }
-				fs.renameSync(change.path, change.renameTo);
-			} else if (change.action === 'create') {
-				if (fs.existsSync(change.path)) { skipped.push(`${change.path}: already exists`); continue; }
-				fs.mkdirSync(path.dirname(change.path), { recursive: true });
-				fs.writeFileSync(change.path, change.after ?? '', { encoding: 'utf8', flag: 'wx' });
-			} else {
-				if (readIfExists(change.path) !== change.before) { skipped.push(`${change.path}: changed since it was planned`); continue; }
-				fs.writeFileSync(change.path, change.after ?? '', 'utf8');
-			}
-		}
-		applied.push(change);
+		const reason = targets.every(t => realInsideWorkspace(workspaceRoot, t))
+			? (dryRun ? undefined : writeOne(change))
+			: 'outside the workspace';
+		if (reason) { skipped.push(`${change.path}: ${reason}`); } else { applied.push(change); }
 	}
 	return { dryRun, applied, skipped };
 }
 
+function describeChange(c: FileChange): string[] {
+	if (c.action === 'rename') { return [`rename ${c.path} -> ${c.renameTo}`]; }
+	const afterLines = (c.after ?? '').split('\n');
+	if (c.action === 'create') { return [`create ${c.path}`, ...afterLines.map(l => `+ ${l}`)]; }
+	const beforeLines = (c.before ?? '').split('\n');
+	const beforeSet = new Set(beforeLines);
+	const afterSet = new Set(afterLines);
+	return [
+		`modify ${c.path}`,
+		...beforeLines.filter(l => !afterSet.has(l)).map(l => `- ${l}`),
+		...afterLines.filter(l => !beforeSet.has(l)).map(l => `+ ${l}`),
+	];
+}
+
 /** Plain-text preview of a change set (a unified-style summary, not a full diff). */
 export function describeChangeSet(changeSet: ChangeSet): string {
-	const lines: string[] = [];
-	for (const c of changeSet.changes) {
-		if (c.action === 'rename') { lines.push(`rename ${c.path} -> ${c.renameTo}`); continue; }
-		const afterLines = (c.after ?? '').split('\n');
-		if (c.action === 'create') {
-			lines.push(`create ${c.path}`, ...afterLines.map(l => `+ ${l}`));
-			continue;
-		}
-		const beforeSet = new Set((c.before ?? '').split('\n'));
-		const afterSet = new Set(afterLines);
-		lines.push(`modify ${c.path}`);
-		for (const l of (c.before ?? '').split('\n')) { if (!afterSet.has(l)) { lines.push(`- ${l}`); } }
-		for (const l of afterLines) { if (!beforeSet.has(l)) { lines.push(`+ ${l}`); } }
-	}
-	for (const n of changeSet.notes) { lines.push(`note: ${n}`); }
-	return lines.join('\n');
+	return [...changeSet.changes.flatMap(describeChange), ...changeSet.notes.map(n => `note: ${n}`)].join('\n');
 }
