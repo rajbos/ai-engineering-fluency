@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { getNonce } from '../utils/webviewUtils';
+import { t } from '../l10n';
 import { readExplicitSharingProfile } from './settings';
 import { applySettingsAtomically } from './settingsBatch';
 import { inferSharingProfile } from './settingsValidation';
@@ -310,8 +311,10 @@ function renderTeamInfoColumn(): string {
         <tr><td>estimatedCostUsd</td><td>0.42 — cost estimate for the row from the public price list, so the team can compare models</td></tr>
         <tr><td>activity</td><td>sessions, ask/edit/agent/plan mode counts, tool-call and MCP-call counts by tool / server name</td></tr>
         <tr><td>clientVersion</td><td>0.50.0 — the extension version, so admins can spot outdated installs</td></tr>
+        <tr><td>${t('teamServer.fields.practiceName')}</td><td>${t('teamServer.fields.practiceExample')}</td></tr>
       </table>
       <div class="callout">Prompt and response content is never uploaded — only the aggregate counts above.</div>
+      <div class="callout">${t('teamServer.practiceNote')}</div>
       <p class="info-lead">On the server, models, editors, repositories (workspace names), tools and MCP servers appear in Team Insights only as <em>team totals next to your own numbers</em>; which teammate used what is visible to server admins only. See <code>docs/sharing-server/TEAM-DATA-SCOPE.md</code>.</p>
       <h2>What you'll get</h2>
       <div class="dashboard-preview">

@@ -104,11 +104,13 @@ fields above let the pages answer:
 
 - Extension: `vscode-extension/src/backend/services/sharingServerActivity.ts`
   projects the local analysis into the validated `activity` shape and caps its
-  size; `buildSharingServerEntries` in `syncService.ts` attaches cost, activity and
-  version to every entry. The **Configure Team Server Backend** panel lists the
-  fields. Practice aggregates are computed by the shared `src/teamInsights.ts`
-  (`buildTeamPracticeInsights`) and attached through the `getPracticeForRollup` callback
-  of `buildTeamServerEntries` in `src/teamServer/teamServerEntries.ts`.
+  size; `buildSharingServerEntries` in `syncService.ts` attaches cost, activity,
+  version and practice insights to every entry. The **Configure Team Server Backend**
+  panel lists the fields (l10n keys under `teamServer.*`). Practice aggregates are
+  computed by the shared `src/teamInsights.ts` (`buildPracticeInsightsLookup` over the
+  `practiceSources` that `DailyRollupBuilder` collects during the rollup scan) and
+  attached through the `getPracticeForRollup` callback of
+  `buildTeamServerEntries` in `src/teamServer/teamServerEntries.ts`.
 - Server: `sharing-server/src/validation/uploadSchema.ts` rejects anything outside
   the shape above (`validatePractice` for the `practice` object);
   `teamBreakdowns.ts` builds the identity-free aggregates and

@@ -81,6 +81,17 @@ returns a payload it is attached as `entry.practice`. Hosts that have not wired 
 analysis yet simply omit the callback and upload unchanged (the CLI `--json` payload is
 untouched).
 
+**Slice 2 (landed):** the rollup scan itself collects the sources —
+`DailyRollupBuilder.computeDailyRollupsFromLocalSessions` now also returns
+`practiceSources` (one per cached session, dated by its last interaction, tagged with its
+workspace id, carrying only `firstUserPrompt`/`correctionCounts`/`skillCalls` from the
+cached usage analysis). The extension's `SyncService.buildSharingServerEntries` groups
+them with `buildPracticeInsightsLookup()` (src/teamInsights.ts) and passes the matching
+payload through `getPracticeForRollup`, so every Team Server upload entry carries its
+(day, workspace) `practice` object. The Configure Team Server Backend panel lists the new
+`practice` field (l10n keys `teamServer.fields.practiceName` / `teamServer.fields.practiceExample`
+/ `teamServer.practiceNote`, covered in `vscode-extension/test/unit/l10n.test.ts`).
+
 ## Server side
 
 - `db.ts`: additive migration adds a nullable `practice_json TEXT` column to
@@ -164,7 +175,8 @@ not guaranteed anonymous" warning covers the re-identification note for these co
 
 ## Follow-up slices (not in this one)
 
-- Extension wiring: compute `getPracticeForRollup` from the lookback window's parsed
-  sessions during sync (`vscode-extension` sync service), and list the new fields in the
-  Configure Team Server Backend panel (needs l10n keys there).
+- Desktop app wiring: `desktop/src/teamServer.ts` calls `buildTeamServerEntries` without
+  `getPracticeForRollup` yet; it can reuse the same `practiceSources` +
+  `buildPracticeInsightsLookup()` path the extension now uses.
 - Per-day trend series for practice signals.
+- Admin-side named view of the new aggregates (member surfaces only for now).

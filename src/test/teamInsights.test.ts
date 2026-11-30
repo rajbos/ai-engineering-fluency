@@ -2,12 +2,14 @@ import test from 'node:test';
 import * as assert from 'node:assert/strict';
 import {
 	buildCorrectionsAggregate,
+	buildPracticeInsightsLookup,
 	buildSkillCandidateAggregates,
 	buildSkillsByName,
 	buildTeamPracticeInsights,
 	hashSkillCandidateId,
 	mergeSkillCandidateAggregates,
 	PRACTICE_MAX_SKILL_CANDIDATES,
+	practiceLookupKey,
 	SKILL_CANDIDATE_ID_LENGTH,
 	type PracticeInsightSessionSource,
 } from '../teamInsights';
@@ -196,4 +198,39 @@ test('buildTeamPracticeInsights: returns undefined for no sessions and caps pass
 	assert.ok(payload);
 	assert.equal(payload.skillCandidates!.length, PRACTICE_MAX_SKILL_CANDIDATES);
 	assert.equal(payload.skillCandidates![0].sessions, 30);
+});
+
+// ---------------------------------------------------------------------------
+// buildPracticeInsightsLookup
+// ---------------------------------------------------------------------------
+
+test('buildPracticeInsightsLookup: groups sources into per-(day, workspace) payloads with day-level candidates', () => {
+	const sources: PracticeInsightSessionSource[] = [
+		session({ file: '/s/1.jsonl', day: '2026-03-01', workspaceId: 'ws-a', firstUserPrompt: TASK_A, correctionCounts: corrections({ userCorrections: 1 }), skillCalls: { total: 1, byName: { pdf: 1 } } }),
+		session({ file: '/s/2.jsonl', day: '2026-03-01', workspaceId: 'ws-a', firstUserPrompt: TASK_A_VARIANT }),
+		session({ file: '/s/3.jsonl', day: '2026-03-01', workspaceId: 'ws-b', firstUserPrompt: TASK_A }),
+		session({ file: '/s/4.jsonl', day: '2026-03-02', workspaceId: 'ws-a', firstUserPrompt: TASK_B, correctionCounts: corrections({ toolErrors: 2 }) }),
+	];
+	const lookup = buildPracticeInsightsLookup(sources);
+	assert.deepEqual([...lookup.keys()].sort(), [
+		practiceLookupKey('2026-03-01', 'ws-a'),
+		practiceLookupKey('2026-03-01', 'ws-b'),
+		practiceLookupKey('2026-03-02', 'ws-a'),
+	]);
+	const dayOne = lookup.get(practiceLookupKey('2026-03-01', 'ws-a'))!;
+	// The day-level candidate list clusters across workspaces, so ws-a and ws-b share it.
+	assert.equal(dayOne.skillCandidates!.length, 1);
+	assert.equal(dayOne.skillCandidates![0].sessions, 3);
+	assert.deepEqual(lookup.get(practiceLookupKey('2026-03-01', 'ws-b'))!.skillCandidates, dayOne.skillCandidates);
+	assert.deepEqual(dayOne.corrections, { moments: 1, userCorrections: 1, sessions: 2, sessionsWithCorrections: 1 });
+	assert.deepEqual(dayOne.skillsByName, { pdf: 1 });
+	assert.deepEqual(lookup.get(practiceLookupKey('2026-03-02', 'ws-a'))!.corrections,
+		{ moments: 2, userCorrections: 0, sessions: 1, sessionsWithCorrections: 1 });
+	// No prompt text or workspace id leaks into any payload.
+	const serialized = JSON.stringify([...lookup.values()]);
+	assert.ok(!serialized.includes('test') && !serialized.includes('ws-a') && !serialized.includes('auth'));
+});
+
+test('practiceLookupKey: stable day+workspace key', () => {
+	assert.equal(practiceLookupKey('2026-03-01', 'ws-a'), '2026-03-01\u0000ws-a');
 });

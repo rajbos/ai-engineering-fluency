@@ -31,6 +31,10 @@ import { capNamedCounts } from './teamServer/sharingServerActivity';
 export interface PracticeInsightSessionSource {
 	/** Stable per-session key (the session file path); used for deterministic clustering, never uploaded. */
 	file: string;
+	/** UTC day (YYYY-MM-DD) the session's practice signals count toward; used by the host to group sources, never uploaded as such. */
+	day?: string;
+	/** Workspace id the session ran in; used by the host to group sources into per-(day, workspace) payloads. */
+	workspaceId?: string;
 	/** ISO timestamp of the session's last interaction; clustering order only, never uploaded. */
 	lastInteraction?: string | null;
 	/** The session's first user prompt; clustered locally, never uploaded. */
@@ -214,4 +218,49 @@ export function buildTeamPracticeInsights(
 		...(skillsByName ? { skillsByName } : {}),
 	};
 	return Object.keys(payload).length > 0 ? payload : undefined;
+}
+
+// ---------------------------------------------------------------------------
+// Host-side grouping into per-(day, workspace) payloads
+// ---------------------------------------------------------------------------
+
+/** Lookup key of one (day, workspace) group, as used by buildPracticeInsightsLookup and the upload callback. */
+export function practiceLookupKey(day: string, workspaceId: string): string {
+	return `${day}\u0000${workspaceId}`;
+}
+
+/** Group sources by a derived key, preserving input order within each group. */
+function groupByKey(
+	sources: readonly PracticeInsightSessionSource[],
+	keyOf: (source: PracticeInsightSessionSource) => string,
+): Map<string, PracticeInsightSessionSource[]> {
+	const groups = new Map<string, PracticeInsightSessionSource[]>();
+	for (const source of sources) {
+		const key = keyOf(source);
+		const group = groups.get(key);
+		if (group) { group.push(source); } else { groups.set(key, [source]); }
+	}
+	return groups;
+}
+
+/**
+ * Group session sources into the per-(day, workspace) `practice` payloads a host attaches to
+ * upload entries via `getPracticeForRollup`. Skill candidates are computed once per day over
+ * that day's sessions (across workspaces, so a task repeated in several repositories clusters
+ * together) and attached to every group of the day; `corrections` and `skillsByName` are
+ * computed per (day, workspace). Sources without a `day`/`workspaceId` are grouped under
+ * empty keys, which the server still reads once per group.
+ */
+export function buildPracticeInsightsLookup(
+	sources: readonly PracticeInsightSessionSource[],
+): Map<string, PracticeInsightsUpload> {
+	const lookup = new Map<string, PracticeInsightsUpload>();
+	for (const [day, daySources] of groupByKey(sources, source => source.day ?? '')) {
+		const dayCandidates = buildSkillCandidateAggregates(daySources);
+		for (const [workspaceId, workspaceSources] of groupByKey(daySources, source => source.workspaceId ?? '')) {
+			const payload = buildTeamPracticeInsights(workspaceSources, { skillCandidates: dayCandidates });
+			if (payload) { lookup.set(practiceLookupKey(day, workspaceId), payload); }
+		}
+	}
+	return lookup;
 }

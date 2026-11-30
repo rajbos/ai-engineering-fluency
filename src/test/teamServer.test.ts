@@ -6,7 +6,8 @@ import { DailyRollupBuilder } from '../teamServer/dailyRollupBuilder';
 import { buildTeamServerEntries, canonicalTeamServerUrl } from '../teamServer/teamServerEntries';
 import { buildFluencyScorePayload } from '../teamServer/fluencyScorePayload';
 import { computeBackendSharingPolicy, hashMachineIdForTeam, hashWorkspaceIdForTeam } from '../teamServer/sharingProfile';
-import type { SessionFileCache } from '../types';
+import { buildPracticeInsightsLookup, practiceLookupKey } from '../teamInsights';
+import type { CorrectionCounts, SessionFileCache, SessionUsageAnalysis } from '../types';
 
 const today = new Date().toISOString().slice(0, 10);
 const longAgo = '2000-01-01';
@@ -133,6 +134,51 @@ test('buildTeamServerEntries: soloFull keeps raw IDs and names; the default edit
 test('canonicalTeamServerUrl: trailing slashes and host case do not create a second endpoint', () => {
 	assert.equal(canonicalTeamServerUrl('https://Fluency.Example.com/'), 'https://fluency.example.com');
 	assert.equal(canonicalTeamServerUrl(' https://x.example.com/team// '), 'https://x.example.com/team');
+});
+
+test('DailyRollupBuilder: collects aggregate-only practice sources from the cached usage analysis', async () => {
+	const counts: CorrectionCounts = {
+		userCorrections: 1, editRetries: 0, editSelfCorrections: 0,
+		toolErrors: 0, toolErrorsRetried: 0, agentSelfCorrections: 0, escalatedUserCorrections: 0,
+	};
+	const withAnalysis = (prompt: string | null): SessionFileCache => ({
+		...cacheFor({ [today]: { input: 10, output: 5, interactions: 1 } }),
+		lastInteraction: new Date().toISOString(),
+		usageAnalysis: {
+			firstUserPrompt: prompt,
+			correctionCounts: counts,
+			skillCalls: { total: 2, byName: { pdf: 2 } },
+		} as unknown as SessionUsageAnalysis,
+	});
+	const builder = new DailyRollupBuilder({
+		logger: silent,
+		sessionHandlers: {
+			getCopilotSessionFiles: async () => ['/s/in-window.jsonl', '/s/old.jsonl', '/s/no-analysis.jsonl'],
+			estimateTokensFromText: () => 0,
+			getModelFromRequest: () => 'gpt-4o',
+			statSessionFile: async (file: string) => ({
+				mtimeMs: file === '/s/old.jsonl' ? Date.parse('2000-01-02T00:00:00Z') : Date.now(),
+				size: 10,
+			} as fs.Stats),
+			getSessionFileDataCached: async (file: string) =>
+				file === '/s/no-analysis.jsonl' ? cacheFor({ [today]: { input: 1, output: 1, interactions: 1 } }) : withAnalysis('run the full test suite and fix the failures now'),
+		},
+	});
+	const { rollups, practiceSources } = await builder.computeRollups({ lookbackDays: 7 });
+	// The old-mtime file is skipped by the lookback filter; the cache without usageAnalysis yields no source.
+	assert.equal(practiceSources.length, 1);
+	const source = practiceSources[0];
+	assert.equal(source.file, '/s/in-window.jsonl');
+	assert.equal(source.day, today);
+	assert.equal(source.workspaceId, [...rollups.values()][0].key.workspaceId);
+	assert.equal(source.firstUserPrompt, 'run the full test suite and fix the failures now');
+	// The host-side lookup groups it into a per-(day, workspace) payload of counts only.
+	const lookup = buildPracticeInsightsLookup(practiceSources);
+	const payload = lookup.get(practiceLookupKey(today, source.workspaceId!))!;
+	assert.deepEqual(payload.corrections, { moments: 1, userCorrections: 1, sessions: 1, sessionsWithCorrections: 1 });
+	assert.deepEqual(payload.skillsByName, { pdf: 2 });
+	assert.equal(payload.skillCandidates, undefined); // one session is below the cluster threshold, so the field is omitted
+	assert.ok(!JSON.stringify(payload).includes('test suite'), 'prompt text must not reach the payload');
 });
 
 test('buildFluencyScorePayload: sends stages, labels and tips but never the per-category evidence', () => {

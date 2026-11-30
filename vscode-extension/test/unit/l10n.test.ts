@@ -2809,3 +2809,30 @@ test('l10n: Work view strings resolve in English and zh-cn', () => {
 		mock.setLanguage('en');
 	}
 });
+
+test('l10n: Team Server panel practice-insights strings resolve in English and zh-cn', () => {
+	mock.setLanguage('en');
+	assert.equal(t('teamServer.fields.practiceName'), 'practice');
+	assert.equal(
+		t('teamServer.fields.practiceExample'),
+		'aggregate-only practice insights: skill-candidate task hashes with session counts, correction counts per repository, and skill-call counts by skill name',
+	);
+	assert.equal(
+		t('teamServer.practiceNote'),
+		"Practice insights appear on the server's Team Insights page as team aggregates only — task hashes and counts, never prompts or per-person detail.",
+	);
+	mock.setLanguage('zh-cn');
+	try {
+		assert.equal(t('teamServer.fields.practiceName'), 'practice（实践洞察）');
+		assert.equal(
+			t('teamServer.fields.practiceExample'),
+			'仅聚合的实践洞察：技能候选任务哈希及会话次数、每个仓库的纠正次数、按技能名称统计的调用次数',
+		);
+		assert.equal(
+			t('teamServer.practiceNote'),
+			'实践洞察在服务器的团队洞察页面上仅以团队聚合形式展示 — 任务哈希和计数，绝不包含提示词或个人详细信息。',
+		);
+	} finally {
+		mock.setLanguage('en');
+	}
+});
