@@ -39,6 +39,8 @@ This method discovers session files across all VS Code variants and locations:
 6. **Gemini CLI Sessions**: `~/.gemini/tmp/{project}/chats/session-*.jsonl`
 7. **Antigravity Sessions**: `~/.gemini/antigravity/brain/{session-uuid}/.system_generated/logs/transcript.jsonl`
 
+**Format difference:** items 1-3 are `.json` files (VS Code Copilot Chat; one JSON document per file). Items 4-7 are `.jsonl` files (CLI/agent style; **one JSON event per line**, not a single JSON document).
+
 **Platform-Specific Paths:**
 - **Windows**: `%APPDATA%/{Variant}/User`
 - **macOS**: `~/Library/Application Support/{Variant}/User`
