@@ -2,6 +2,7 @@ import * as https from 'https';
 import { getGitHubApiEndpoints, buildGitHubApiHeaders, attachRequestFailureHandling } from './githubApiConfig';
 import { withTimeout } from './utils/promises';
 import { entityTimestampsMatch, parseEntityTimestamp } from './githubActivityCache';
+import { addMonthCredits, mergeCreditsByMonth, utcMonthKey } from './cloudAgentCredits';
 import type {
 	AgentRepoDiscovery,
 	AgentRepoSummary,
@@ -452,17 +453,21 @@ async function fetchAllTasksForRepo(
 }
 
 /** Totals for the cloud-agent sessions of a single task. */
-function sumCloudSessionUsage(sessions: any[]): { tasks: number; sessions: number; credits: number; premiumRequests: number } {
+function sumCloudSessionUsage(sessions: any[]): AgentTaskAggregate {
 	const cloudSessions = sessions.filter(s => detectSessionSource(s) === 'cloud-agent');
-	if (cloudSessions.length === 0) { return { tasks: 0, sessions: 0, credits: 0, premiumRequests: 0 }; }
+	if (cloudSessions.length === 0) { return { tasks: 0, sessions: 0, credits: 0, premiumRequests: 0, creditsByMonth: {} }; }
 	let credits = 0;
 	let premiumRequests = 0;
+	const creditsByMonth: Record<string, number> = {};
 	for (const session of cloudSessions) {
 		const usage = readSessionUsage(session);
 		credits += usage.credits;
 		premiumRequests += usage.premiumRequests;
+		// Bucketed by the month the session was created in, so the quota's calendar month can be
+		// compared with it. A session with no usable date still counts in `credits`, just not here.
+		addMonthCredits(creditsByMonth, utcMonthKey(session?.created_at), usage.credits);
 	}
-	return { tasks: 1, sessions: cloudSessions.length, credits, premiumRequests };
+	return { tasks: 1, sessions: cloudSessions.length, credits, premiumRequests, creditsByMonth };
 }
 
 async function aggregateTaskDetails(
@@ -523,6 +528,8 @@ export interface AgentTaskAggregate {
 	sessions: number;
 	credits: number;
 	premiumRequests: number;
+	/** `credits` split by the UTC `YYYY-MM` each session was created in. Absent on older records. */
+	creditsByMonth?: Record<string, number>;
 }
 
 /**
@@ -911,6 +918,10 @@ function foldAggregateIntoRow(row: AgentRepoSummary | undefined, aggregate: Agen
 	row.totalSessions += aggregate.sessions;
 	row.totalCredits += aggregate.credits;
 	row.totalPremiumRequests += aggregate.premiumRequests;
+	if (aggregate.creditsByMonth) {
+		row.creditsByMonth ??= {};
+		mergeCreditsByMonth(row.creditsByMonth, aggregate.creditsByMonth);
+	}
 }
 
 /**
@@ -946,6 +957,13 @@ async function foldTaskDetails(
 		});
 	}
 	return outcomes;
+}
+
+/** Sum the per-month credit buckets of every repository row. */
+function sumRowCreditsByMonth(rows: readonly AgentRepoSummary[]): Record<string, number> {
+	const total: Record<string, number> = {};
+	for (const row of rows) { mergeCreditsByMonth(total, row.creditsByMonth); }
+	return total;
 }
 
 /** Order rows by cost, then activity, then name — with the "no repository" bucket last. */
@@ -1029,6 +1047,7 @@ export async function collectAgentSessions(options: CollectAgentSessionsOptions)
 		totalSessions: repos.reduce((sum, r) => sum + r.totalSessions, 0),
 		totalCredits: repos.reduce((sum, r) => sum + r.totalCredits, 0),
 		totalPremiumRequests: repos.reduce((sum, r) => sum + r.totalPremiumRequests, 0),
+		creditsByMonth: sumRowCreditsByMonth(repos),
 		authenticated: true,
 		since: options.since.toISOString(),
 		fetchedAt: new Date().toISOString(),

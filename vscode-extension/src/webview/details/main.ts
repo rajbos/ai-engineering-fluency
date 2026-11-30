@@ -464,6 +464,12 @@ function getProviderIcon(provider: string): string {
 	return isCustomProviderGroup(provider) ? '🧩' : '💵';
 }
 
+/** Caption under a provider's monthly cost; GitHub Copilot also says how much of it is cloud agent. */
+function providerCardSubText(stats: DetailedStats, provider: string): string {
+	const cloudUsd = provider === 'GitHub Copilot' ? (stats.month.cloudAgentCostUsd ?? 0) : 0;
+	return cloudUsd > 0 ? `Cost this month (incl. ${formatCost(cloudUsd)} cloud agent)` : 'Cost this month';
+}
+
 /** Builds a single clickable provider card; clicking toggles it in/out of `excludedProviders`. */
 function buildProviderCard(stats: DetailedStats, provider: string): HTMLElement {
 	const isExcluded = excludedProviders.has(provider);
@@ -478,7 +484,7 @@ function buildProviderCard(stats: DetailedStats, provider: string): HTMLElement 
 	card.append(
 		el('div', 'provider-card-label', `${getProviderIcon(provider)} ${provider}`),
 		el('div', 'provider-card-value', formatCost(stats.month.billingGroupCosts?.[provider] || 0)),
-		el('div', 'provider-card-sub', 'Cost this month')
+		el('div', 'provider-card-sub', providerCardSubText(stats, provider))
 	);
 
 	const toggle = (): void => {

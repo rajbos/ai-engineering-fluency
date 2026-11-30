@@ -180,7 +180,7 @@ function makeTaskRecord(overrides: Partial<AgentTaskRecord> = {}): AgentTaskReco
 }
 
 test('the cloud-agent cache schema is v3 — a v2 aggregate-only snapshot is not migrated', () => {
-	assert.equal(AGENT_TASKS_CACHE_SCHEMA_VERSION, 3);
+	assert.equal(AGENT_TASKS_CACHE_SCHEMA_VERSION, 4);
 	const v2 = makeEnvelope({ schemaVersion: 2 });
 	// Per-task records cannot be invented from a v2 aggregate, so the whole snapshot is ignored
 	// and rebuilt in the background rather than half-migrated.
@@ -342,4 +342,20 @@ test('reconcileAgentTaskRecords evicts the least recently seen records past the 
 	const result = reconcileAgentTaskRecords(cached, [], { listingComplete: false }, { maxRecords: 2, maxBytes: 1_000_000 });
 	assert.equal(result.evicted, 3);
 	assert.deepEqual(result.records.map((r) => r.id), ['task-4', 'task-3']);
+});
+
+test('readAgentTaskRecords validates the per-month credit buckets of an aggregate', () => {
+	const base = { tasks: 1, sessions: 1, credits: 5, premiumRequests: 0 };
+	const envelope = makeEnvelope({
+		tasks: [
+			makeTaskRecord({ id: 'ok-months', aggregate: { ...base, creditsByMonth: { '2026-11': 5 } } }),
+			makeTaskRecord({ id: 'no-months', aggregate: { ...base } }),
+			makeTaskRecord({ id: 'neg-month', aggregate: { ...base, creditsByMonth: { '2026-11': -5 } } }),
+			makeTaskRecord({ id: 'nan-month', aggregate: { ...base, creditsByMonth: { '2026-11': NaN } } }),
+			makeTaskRecord({ id: 'bad-months', aggregate: { ...base, creditsByMonth: 'x' as never } }),
+		],
+	});
+	// A record with no buckets is still usable (older shape); a corrupt bucket would be summed into
+	// the month's cost, so those records are dropped and refetched instead.
+	assert.deepEqual(readAgentTaskRecords(envelope).map((r) => r.id), ['ok-months', 'no-months']);
 });

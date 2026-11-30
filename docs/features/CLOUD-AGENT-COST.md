@@ -90,6 +90,28 @@ The per-task records behind that reuse — what they hold, how they are scoped t
 host, how they are bounded and evicted, and what happens on Clear Cache or sign-out — are documented
 in [GITHUB-ACTIVITY-CACHE.md](GITHUB-ACTIVITY-CACHE.md).
 
+## Cloud agent credits in the Copilot cost
+
+GitHub's monthly AI-credit quota counts cloud agent runs, but they never appear in local session
+logs, so the "GitHub Copilot" cost computed from those logs alone always fell short of the quota.
+The snapshot therefore keeps each task's credits split by the UTC month each session was created in
+(`creditsByMonth` on the task aggregate, repo row and result), and the extension adds the current
+month's bucket to the month's GitHub Copilot cost (`withCloudAgentCost` in
+`vscode-extension/src/cloudAgentCredits.ts`, 1 credit = $0.01). The part that came from the cloud
+agent is kept as `cloudAgentCostUsd` on the month's stats so views can show it separately:
+
+- **Details › Cost by Provider** — the GitHub Copilot card reads "incl. $X cloud agent".
+- **GitHub › Billing › Coverage analysis** — a "Cloud agent" row, with the local row showing the
+  rest; the gap to GitHub's figure is the quota minus both.
+- The status bar, tooltip and budget gauge use the combined figure.
+
+This adds no API calls: it reads the same hourly snapshot (from memory, or the shared file for a
+window that never opened the tab). It is only as complete as the snapshot — a figure marked
+*partial* in the Cloud Agent tab is a lower bound here too — and a session is attributed to the
+month it was *created* in, so a run that crosses midnight on the last day of a month counts in the
+earlier one. Snapshots from before schema v4 cannot be split by month and are rebuilt on the first
+refresh after updating.
+
 ## What is still missing
 
 - **Copilot code review** consumes AI credits charged to the reviewer or the PR author, with no

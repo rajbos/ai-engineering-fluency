@@ -378,6 +378,27 @@ test('Billing holds GitHub API data and the coverage analysis, and links to Deta
 	assert.ok(harness.posted.some((m) => m.command === 'showDetails'), 'the link opens Details');
 });
 
+test('Billing splits cloud-agent cost out of the tracked Copilot figure and shrinks the gap by it', async () => {
+	const harness = await bootWebview({
+		...buildStats(),
+		copilotApiBalance: BILLING_API_BALANCE,
+		// $6.00 Copilot in total, of which $2.50 is cloud agent (the host adds it to the group cost).
+		monthBillingGroupCosts: { 'GitHub Copilot': 6, 'Claude Code': 3 },
+		monthCloudAgentCostUsd: 2.5,
+	});
+	const section = harness.window.document.getElementById('section-billing-coverage');
+	assert.ok(section.textContent.includes('Cloud agent (GitHub agent tasks)'));
+	assert.ok(section.textContent.includes('$2.50 (250 credits)'), 'cloud agent row');
+	assert.ok(section.textContent.includes('$3.50 (350 credits)'), 'local tracked = total Copilot cost minus cloud agent');
+	assert.ok(section.textContent.includes('$4.00 (400 credits)'), 'gap is API total minus the combined tracked figure');
+});
+
+test('Billing shows no cloud-agent row when the host reports none', async () => {
+	const harness = await bootWebview({ ...buildStats(), copilotApiBalance: BILLING_API_BALANCE, monthBillingGroupCosts: { 'GitHub Copilot': 6 } });
+	const section = harness.window.document.getElementById('section-billing-coverage');
+	assert.ok(!section.textContent.includes('Cloud agent (GitHub agent tasks)'));
+});
+
 test('Billing still reports the gap when there is no local Copilot cost', async () => {
 	const harness = await bootWebview({ ...buildStats(), copilotApiBalance: BILLING_API_BALANCE, monthBillingGroupCosts: { 'Claude Code': 3 } });
 	const section = harness.window.document.getElementById('section-billing-coverage');

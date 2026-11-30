@@ -113,6 +113,18 @@ describe('applyBillingFields (round-trip regression guard)', () => {
 		assert.deepEqual(target, {});
 	});
 
+	test('carries a positive cloud-agent cost and drops zero, negative or non-numeric values', () => {
+		const target: BillingStatsFields = {};
+		applyBillingFields(target, { monthCloudAgentCostUsd: 72.4 });
+		assert.equal(target.monthCloudAgentCostUsd, 72.4);
+
+		for (const bad of [0, -1, Number.NaN, '9', null]) {
+			const other: BillingStatsFields = {};
+			applyBillingFields(other, { monthCloudAgentCostUsd: bad });
+			assert.equal('monthCloudAgentCostUsd' in other, false, String(bad));
+		}
+	});
+
 	test('attaches an empty cost map (section still renders) without a balance', () => {
 		const target: BillingStatsFields = {};
 		applyBillingFields(target, { monthBillingGroupCosts: {} });

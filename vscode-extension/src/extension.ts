@@ -416,6 +416,7 @@ import {
 	writeAgentTasksSnapshot,
 	type AgentTasksCacheEnvelope,
 } from './agentTasksCache';
+import { cloudAgentCreditsForMonth, utcMonthKey, withCloudAgentCost } from './cloudAgentCredits';
 import {
 	REPO_PRS_CACHE_SCHEMA_VERSION,
 	REPO_PRS_REFRESH_INTERVAL_MS,
@@ -1772,6 +1773,11 @@ class CopilotTokenTracker implements vscode.Disposable {
 
 	// Cached cloud agent sessions result for the cloud agent tab (mirrors the shared snapshot on disk)
 	private _lastAgentSessionsData?: AgentSessionsResult;
+
+	// Cloud-agent credits by UTC month, from the shared snapshot. They feed the month's GitHub
+	// Copilot cost (GitHub's quota counts them; local session logs never do). Undefined until a
+	// snapshot has been read, so stats built before then simply omit them.
+	private _cloudAgentCreditsByMonth?: Record<string, number>;
 
 	// True while this window is refreshing the shared cloud-agent snapshot from the GitHub API
 	private _agentSessionsRefreshInFlight = false;
@@ -4229,6 +4235,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 	private async _discardInMemoryGitHubActivity(reason: string): Promise<void> {
 		this._lastRepoPrStats = undefined;
 		this._lastAgentSessionsData = undefined;
+		this._cloudAgentCreditsByMonth = undefined;
 		this._githubActivityScopeInMemory = undefined;
 		this.analysisMessageReplay.forget('repoPrStats', 'agentSessions');
 		// Any pass already in flight belongs to the generation being discarded, so its result must
@@ -4630,8 +4637,41 @@ class CopilotTokenTracker implements vscode.Disposable {
 	private async publishAgentSessions(result: AgentSessionsResult): Promise<void> {
 		const stamped: AgentSessionsResult = { ...result, refreshIntervalMs: AGENT_TASKS_REFRESH_INTERVAL_MS };
 		this._lastAgentSessionsData = stamped;
+		// An empty placeholder (never fetched) says nothing about credits and must not wipe a figure
+		// already loaded from the on-disk snapshot.
+		if (stamped.fetchedAt) { this.adoptCloudAgentCredits(stamped.creditsByMonth); }
 		const { delivered, wasReady } = await this.analysisMessageReplay.publish('agentSessions', { command: 'agentSessionsLoaded', data: stamped });
 		this.log(`🤖 Cloud agent snapshot posted (${stamped.repos.length} repo(s), delivered=${delivered}, webviewReady=${wasReady})`);
+	}
+
+	/**
+	 * Remember the snapshot's per-month cloud-agent credits. When this month's figure changes, the
+	 * already-built month stats are stale, so recompute them (silent, and skipped if a refresh is
+	 * already running) — at most once an hour, as the snapshot itself only refreshes that often.
+	 */
+	private adoptCloudAgentCredits(creditsByMonth: Record<string, number> | undefined): void {
+		const month = utcMonthKey(new Date()) ?? '';
+		const before = cloudAgentCreditsForMonth(this._cloudAgentCreditsByMonth, month);
+		this._cloudAgentCreditsByMonth = creditsByMonth ?? {};
+		if (cloudAgentCreditsForMonth(this._cloudAgentCreditsByMonth, month) === before) { return; }
+		void this.updateTokenStats(true, true).catch((err) => this.warn(`Refreshing stats after the cloud-agent snapshot changed failed: ${err}`));
+	}
+
+	/**
+	 * Read this month's cloud-agent credits from the shared on-disk snapshot when no snapshot has
+	 * been adopted yet (a window that never opened the Cloud Agent tab, or a follower window). Never
+	 * calls GitHub: it only reads the file the leader window writes.
+	 */
+	private async ensureCloudAgentCreditsLoaded(): Promise<void> {
+		if (this._cloudAgentCreditsByMonth !== undefined || this._githubSignedOutByUser) { return; }
+		const account = this.githubSession?.account.label;
+		if (!account) { return; }
+		try {
+			const snapshot = await _withTimeout(readAgentTasksSnapshot(this.agentTasksCachePath(account)), 10_000, 'Reading the cloud agent snapshot');
+			if (snapshot) { this._cloudAgentCreditsByMonth = snapshot.data.creditsByMonth ?? {}; }
+		} catch (err) {
+			this.warn(`Could not read the cloud agent snapshot for cost stats: ${err}`);
+		}
 	}
 
 	/**
@@ -6822,6 +6862,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 	}
 
 	private async calculateDetailedStats(progressCallback?: (completed: number, total: number) => void, preloaded?: SessionFilePreload[]): Promise<{ stats: DetailedStats; dailyStats: DailyTokenStats[] }> {
+		await this.ensureCloudAgentCreditsLoaded();
 		const now = new Date();
 		const { todayUtcKey, monthUtcStartKey, lastMonthUtcStartKey, lastMonthUtcEndKey, last30DaysUtcStartKey, last30DaysStartMs, lastMonthStartMs } = computeUtcDateRanges(now);
 		const fileLoadCutoffMs = Math.min(last30DaysStartMs, lastMonthStartMs);
@@ -6969,7 +7010,10 @@ class CopilotTokenTracker implements vscode.Disposable {
 	): DetailedStats {
 		return {
 			today: this.buildSinglePeriodStats(todayStats),
-			month: this.buildSinglePeriodStats(monthStats),
+			month: withCloudAgentCost(
+					this.buildSinglePeriodStats(monthStats),
+					cloudAgentCreditsForMonth(this._cloudAgentCreditsByMonth, utcMonthKey(now) ?? ''),
+				),
 			lastMonth: this.buildSinglePeriodStats(lastMonthStats),
 			last30Days: this.buildSinglePeriodStats(last30DaysStats),
 			lastUpdated: now
@@ -10893,6 +10937,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			copilotApiBalance: this._buildCopilotApiBalance(),
 			accountBudgets: this._accountBudgets,
 			monthBillingGroupCosts: this.currentDetailedStats?.month.billingGroupCosts ?? null,
+			monthCloudAgentCostUsd: this.currentDetailedStats?.month.cloudAgentCostUsd ?? null,
 		};
 	}
 
