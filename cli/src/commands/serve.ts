@@ -428,8 +428,10 @@ function setChild(container: Record<string, unknown> | unknown[], segment: strin
 		const index = Number(segment);
 		while (container.length <= index) { container.push(undefined); }
 		container[index] = value;
-	} else if (segment !== '__proto__' && segment !== 'constructor' && segment !== 'prototype') {
-		container[segment] = value;
+	} else {
+		// defineProperty (unlike `obj[key] = v`) never triggers the __proto__ setter, so a
+		// hostile segment cannot pollute Object.prototype even if it slips past validation.
+		Object.defineProperty(container, segment, { value, writable: true, enumerable: true, configurable: true });
 	}
 }
 
