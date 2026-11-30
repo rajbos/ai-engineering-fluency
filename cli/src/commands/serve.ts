@@ -365,76 +365,64 @@ function parseRecentLimit(raw: string | null): number {
 export function applyFields(data: unknown, fieldsParam: string): unknown {
 	const paths = fieldsParam.split(',').map(p => p.trim()).filter(p => p.length > 0);
 	if (paths.length === 0) { throw new HttpError(400, 'invalid fields', { fields: fieldsParam }); }
-	// Validate every segment before any computed write: safe charset + no prototype keys.
-	// Negative lookahead: provably cannot match __proto__/constructor/prototype,
-	// which makes the regex a recognised sanitizer for computed property writes.
-	const SAFE_SEGMENT = /^(?!__proto__$|constructor$|prototype$)[A-Za-z0-9_-]{1,64}$/;
+	// Validate every segment up front: safe charset and never a prototype-polluting name.
+	const SAFE_SEGMENT = /^[A-Za-z0-9_-]{1,64}$/;
 	for (const path of paths) {
 		for (const segment of path.split('.')) {
-			if (!SAFE_SEGMENT.test(segment) || isUnsafeKey(segment)) {
+			if (!SAFE_SEGMENT.test(segment) || segment === '__proto__' || segment === 'constructor' || segment === 'prototype') {
 				throw new HttpError(400, 'invalid fields', { fields: fieldsParam });
 			}
 		}
 	}
 	if (typeof data !== 'object' || data === null || Array.isArray(data)) { return data; }
-	const out: Record<string, unknown> = {};
+	return pickTrie(data, buildTrie(paths));
+}
+
+/** Trie of requested paths; an empty Map marks a leaf ("take the whole subtree"). */
+type FieldsTrie = Map<string, FieldsTrie>;
+
+function buildTrie(paths: string[]): FieldsTrie {
+	const root: FieldsTrie = new Map();
 	for (const path of paths) {
-		const segments = path.split('.');
-		const value = getPath(data, segments);
-		if (value !== undefined) { setPath(out, segments, value); }
-	}
-	return out;
-}
-
-/** True for property names that would mutate or traverse an object's prototype. Literal
- * comparisons (not a Set lookup) so static analysis recognises them as sanitizers. */
-function isUnsafeKey(segment: string): boolean {
-	return segment === '__proto__' || segment === 'constructor' || segment === 'prototype';
-}
-
-function getPath(value: unknown, segments: string[]): unknown {
-	let current = value;
-	for (const segment of segments) {
-		if (current === null || typeof current !== 'object') { return undefined; }
-		if (isUnsafeKey(segment)) { return undefined; }
-		current = Array.isArray(current)
-			? (/^\d+$/.test(segment) ? current[Number(segment)] : undefined)
-			: (current as Record<string, unknown>)[segment];
-	}
-	return current;
-}
-
-function setPath(target: Record<string, unknown>, segments: string[], value: unknown): void {
-	let current: Record<string, unknown> | unknown[] = target;
-	for (let i = 0; i < segments.length - 1; i++) {
-		const segment = segments[i];
-		const existing = childOf(current, segment);
-		if (existing === undefined || existing === null || typeof existing !== 'object') {
-			const child: Record<string, unknown> | unknown[] = /^\d+$/.test(segments[i + 1]) ? [] : {};
-			setChild(current, segment, child);
-			current = child;
-		} else {
-			current = existing as Record<string, unknown> | unknown[];
+		let node = root;
+		for (const segment of path.split('.')) {
+			let next = node.get(segment);
+			if (!next) { next = new Map(); node.set(segment, next); }
+			node = next;
 		}
 	}
-	setChild(current, segments[segments.length - 1], value);
+	return root;
 }
 
-function childOf(container: Record<string, unknown> | unknown[], segment: string): unknown {
-	if (isUnsafeKey(segment)) { return undefined; }
-	return Array.isArray(container) ? container[Number(segment)] : container[segment];
-}
-
-function setChild(container: Record<string, unknown> | unknown[], segment: string, value: unknown): void {
-	if (Array.isArray(container)) {
-		const index = Number(segment);
-		while (container.length <= index) { container.push(undefined); }
-		container[index] = value;
-	} else {
-		// defineProperty (unlike `obj[key] = v`) never triggers the __proto__ setter, so a
-		// hostile segment cannot pollute Object.prototype even if it slips past validation.
-		Object.defineProperty(container, segment, { value, writable: true, enumerable: true, configurable: true });
+/**
+ * Walks the payload and copies only requested paths. Output keys always come from
+ * `Object.keys()` of the (server-generated) payload itself — never from the raw query
+ * string — so no user-controlled string is ever used as a property name.
+ */
+function pickTrie(value: unknown, trie: FieldsTrie): unknown {
+	if (trie.size === 0) { return value; }
+	if (value === null || typeof value !== 'object') { return undefined; }
+	if (Array.isArray(value)) {
+		const outArr: unknown[] = [];
+		let max = -1;
+		value.forEach((item, i) => {
+			const next = trie.get(String(i));
+			if (!next) { return; }
+			const picked = pickTrie(item, next);
+			if (picked !== undefined) { outArr[i] = picked; if (i > max) { max = i; } }
+		});
+		outArr.length = max + 1;
+		for (let i = 0; i < outArr.length; i++) { if (!(i in outArr)) { outArr[i] = undefined; } }
+		return outArr;
 	}
+	const out: Record<string, unknown> = {};
+	for (const key of Object.keys(value)) {
+		const next = trie.get(key);
+		if (!next) { continue; }
+		const picked = pickTrie((value as Record<string, unknown>)[key], next);
+		if (picked !== undefined) { out[key] = picked; }
+	}
+	return out;
 }
 
 function sendEnvelope(res: http.ServerResponse, store: ServeDataStore, data: unknown): void {
