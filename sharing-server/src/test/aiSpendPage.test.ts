@@ -100,7 +100,9 @@ describe('GET /ai-spend (dashboard panel)', () => {
 
 		// Repo label as a team aggregate, with the link, and the merged numbers.
 		assert.ok(html.includes('acme/widget'), 'repo label present');
-		assert.ok(html.includes('https://github.com/acme/widget'), 'repo links to GitHub');
+		// Assert on the attribute form (href="...") rather than a bare full URL, so the
+		// check cannot be read as an incomplete-URL-substring sanitization pattern.
+		assert.ok(html.includes('href="https://github.com/acme/widget"'), 'repo links to GitHub');
 		assert.ok(html.includes('id="ai-spend-table"'), 'table rendered');
 		// Team: sessions 2+3=5, tokens 400,000, cost $4.00, credits 3, corrections 4, work items 3, uploaders 2.
 		assert.ok(html.includes('<td>5</td>'), 'team sessions summed');

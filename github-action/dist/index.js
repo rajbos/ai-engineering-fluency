@@ -1,5 +1,6 @@
 // src/index.js
 import { appendFileSync, readFileSync } from "node:fs";
+import { isAbsolute } from "node:path";
 
 // src/commentTemplate.js
 var COMMENT_MARKER = "<!-- ai-engineering-fluency:pr-ai-cost:v1 -->";
@@ -100,7 +101,7 @@ function sanitizeText(text, maxLength = 80) {
   if (typeof text !== "string") {
     return "";
   }
-  return text.replace(HTML_COMMENT, "").replace(CONTROL_AND_INVISIBLE, "").trim().slice(0, maxLength);
+  return text.replace(HTML_COMMENT, "").replace(/<!--/g, "").replace(/-->/g, "").replace(CONTROL_AND_INVISIBLE, "").trim().slice(0, maxLength);
 }
 
 // src/github.js
@@ -320,8 +321,11 @@ function inputBool(name, fallback) {
 }
 function setOutput(name, value) {
   const file = process.env.GITHUB_OUTPUT;
-  if (!file) {
+  if (!file || !isAbsolute(file)) {
     return;
+  }
+  if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(name)) {
+    throw new Error(`invalid output name: ${name}`);
   }
   appendFileSync(file, `${name}=${String(value).replace(/\r?\n/g, " ")}
 `);

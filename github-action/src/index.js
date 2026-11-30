@@ -10,6 +10,7 @@
  * marker comment (mode comment/both) → optionally POST the AI-spend report (mode report/both).
  */
 import { appendFileSync, readFileSync } from 'node:fs';
+import { isAbsolute } from 'node:path';
 
 import { buildCommentBody } from './commentTemplate.js';
 import { sanitizeText } from './sanitize.js';
@@ -33,7 +34,10 @@ function inputBool(name, fallback) {
 
 function setOutput(name, value) {
 	const file = process.env.GITHUB_OUTPUT;
-	if (!file) { return; }
+	// Only ever write to the runner-provided absolute output path, and only with a
+	// well-formed output name — nothing here may be influenced by event/issue data.
+	if (!file || !isAbsolute(file)) { return; }
+	if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(name)) { throw new Error(`invalid output name: ${name}`); }
 	appendFileSync(file, `${name}=${String(value).replace(/\r?\n/g, ' ')}\n`);
 }
 

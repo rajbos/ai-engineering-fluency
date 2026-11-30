@@ -17,6 +17,10 @@ export function sanitizeText(text, maxLength = 80) {
 	if (typeof text !== 'string') { return ''; }
 	return text
 		.replace(HTML_COMMENT, '')
+		// Strip leftover comment markers too: an unclosed `<!--` (or stray `-->`) must not
+		// reach the comment, or it could open an HTML comment that swallows following markup.
+		.replace(/<!--/g, '')
+		.replace(/-->/g, '')
 		.replace(CONTROL_AND_INVISIBLE, '')
 		.trim()
 		.slice(0, maxLength);
