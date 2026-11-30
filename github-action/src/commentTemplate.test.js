@@ -44,8 +44,8 @@ test('formatTokens and formatUsd', () => {
 	assert.equal(formatUsd(1234.5), '$1,234.50');
 });
 
-test('sanitizeText strips control chars, bidi overrides and HTML comments, and truncates', () => {
-	assert.equal(sanitizeText('fix <!-- hidden --> the bug'), 'fix  the bug');
+test('sanitizeText strips control chars, bidi overrides and all angle brackets, and truncates', () => {
+	assert.equal(sanitizeText('fix <!-- hidden --> the bug'), 'fix !-- hidden -- the bug');
 	assert.equal(sanitizeText('a Neptune\u202Eworst\u202C b'), 'a Neptuneworst b');
 	assert.equal(sanitizeText('x'.repeat(200)).length, 80);
 	assert.equal(sanitizeText(undefined), '');

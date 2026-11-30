@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { sanitizeText } from './sanitize.js';
 
 test('sanitizeText removes all angle brackets, so no tag or comment syntax survives', () => {
-	assert.equal(sanitizeText('fix <!-- hidden --> parser'), 'fix  hidden  parser');
+	assert.equal(sanitizeText('fix <!-- hidden --> parser'), 'fix !-- hidden -- parser');
 	const out = sanitizeText('title <!-- <script>alert(1)</script> --!>');
 	assert.ok(!out.includes('<'), 'no < survives');
 	assert.ok(!out.includes('>'), 'no > survives');
