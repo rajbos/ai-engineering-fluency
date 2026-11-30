@@ -930,7 +930,7 @@ export function computeEfficiencyDeltas(
 			gate(prevOk, periodActiveMinutesPerSession(prev)), gate(curOk, periodActiveMinutesPerSession(cur)), 'minutes', 'down',
 		),
 		makeDelta(
-			'retry-rate', 'Edit retry rate',
+			'retry-rate', 'Edit retry share',
 			'Share of edit turns where the same file was edited again straight away. Lower means edits land on the first attempt more often.',
 			gate(prevOk, periodRetryRate(prev)), gate(curOk, periodRetryRate(cur)), 'percent', 'down',
 		),
@@ -1321,7 +1321,7 @@ export function computeSkillImpact(sessions: EfficiencySessionInput[]): SkillImp
 				impactMetric('turns', 'Turns per session', withM.avgTurns, withoutM.avgTurns, 'down'),
 				impactMetric('tokens', 'Tokens per session', withM.avgTokens, withoutM.avgTokens, 'down'),
 				impactMetric('active-minutes', 'Active minutes per session', withM.avgActiveMinutes, withoutM.avgActiveMinutes, 'down'),
-				impactMetric('retry-rate', 'Edit retry rate', withM.retryRate, withoutM.retryRate, 'down'),
+				impactMetric('retry-rate', 'Edit retry share', withM.retryRate, withoutM.retryRate, 'down'),
 			],
 		});
 	}
@@ -1375,7 +1375,10 @@ export interface ModelPeriodMetrics {
 	tokensPerEditTurn: number | null;
 	tokensPerSession: number | null;
 	oneShotRate: number | null;
+	/** Retries per edit turn: a ratio that can exceed 1 ("Retries per edit turn"), never a share. */
 	retryRate: number | null;
+	/** Share (0..1) of edit turns with at least one retry ("Edit retry share"); null below the edit-turn floor or for data that predates the counter. */
+	retryShare: number | null;
 	selfCorrectionRate: number | null;
 	cacheReadShare: number | null;
 	/** Input tokens per turn not served from the prompt cache; an upper bound when `cacheReadsReported` is false. */
@@ -1590,6 +1593,7 @@ function addSessionRecord(totals: DailyModelEfficiencyEntry, rec: ModelSessionRe
 	totals.editTurns += rec.editTurns;
 	totals.oneShotEditTurns += rec.oneShotEditTurns;
 	totals.retries += rec.retries;
+	addRetryShare(totals, rec);
 	totals.selfCorrections += rec.selfCorrections;
 	totals.inputTokens += rec.inputTokens;
 	totals.outputTokens += rec.outputTokens;
@@ -1738,6 +1742,7 @@ function finishPeriodMetrics(
 		tokensPerSession: gatedRatio(tokens, totals.sessionShare, enoughSessions),
 		oneShotRate: gatedRatio(totals.oneShotEditTurns, totals.editTurns, enoughEdits),
 		retryRate: gatedRatio(totals.retries, totals.editTurns, enoughEdits),
+		retryShare: retryShareOf(totals, MIN_EDIT_TURNS_FOR_COMPARE),
 		selfCorrectionRate: gatedRatio(totals.selfCorrections, totals.editTurns, enoughEdits),
 		// A cache contract violation (cached > input) is reported as "no figure", never clamped.
 		cacheReadShare: cacheBroken ? null : gatedRatio(totals.cachedReadTokens, totals.inputTokens),
@@ -2014,8 +2019,10 @@ export interface HarnessRow {
 	costPerTurn: number | null;
 	/** Lines changed over the editors that measure them; null when none does ("Not measured", never 0). */
 	linesChanged: number | null;
-	/** Cost per 1,000 changed lines, over the measuring editors only; null when no editor measures lines. */
+	/** Cost per 1,000 changed lines: the measuring sessions' cost over their lines; null when nothing measured or no lines changed. */
 	costPer1kLines: number | null;
+	/** Why `costPer1kLines` is null: no editor measured lines (`not-measured`) or they measured 0 lines (`no-lines`). */
+	costPer1kLinesGap: 'not-measured' | 'no-lines' | null;
 	/** Editors whose lines (and cost) feed `costPer1kLines`. */
 	linesMeasuredBy: string[];
 	/** Editors of this row that record no lines and are therefore left out of `costPer1kLines`. */
@@ -2058,7 +2065,6 @@ interface HarnessEditorTotals {
 	editor: string;
 	entry: DailyModelEfficiencyEntry;
 	taskTokens: Map<string, number>;
-	linesSeen: boolean;
 }
 
 function harnessEditorTotals(days: ModelDailyInput[]): HarnessEditorTotals[] {
@@ -2067,12 +2073,10 @@ function harnessEditorTotals(days: ModelDailyInput[]): HarnessEditorTotals[] {
 		if (!day.editor || !day.modelEfficiency) { continue; }
 		let totals = byEditor.get(day.editor);
 		if (!totals) {
-			totals = { editor: day.editor, entry: createEmptyDailyModelEfficiencyEntry(), taskTokens: new Map(), linesSeen: false };
+			totals = { editor: day.editor, entry: createEmptyDailyModelEfficiencyEntry(), taskTokens: new Map() };
 			byEditor.set(day.editor, totals);
 		}
 		for (const [model, e] of Object.entries(day.modelEfficiency)) {
-			// A lines field that is absent (or null) was not measured; it is never coerced to 0 here.
-			if (typeof e.linesAdded === 'number' || typeof e.linesRemoved === 'number') { totals.linesSeen = true; }
 			mergeDailyModelEfficiency({ [model]: totals.entry }, { [model]: e });
 		}
 		for (const [category, usage] of Object.entries(day.taskCategoryUsage ?? {})) {
@@ -2082,9 +2086,13 @@ function harnessEditorTotals(days: ModelDailyInput[]): HarnessEditorTotals[] {
 	return [...byEditor.values()].filter(t => t.entry.inputTokens + t.entry.outputTokens > 0);
 }
 
-/** An editor measures lines only when it recorded some in the window: a window of zeros reads as not measured. */
+/**
+ * An editor measures lines when at least one of its sessions in the window did, the rule the
+ * Models tab uses. A measured 0 is a measurement; entries without `locSessionShare` (not measured,
+ * or cached before lines became nullable) are not.
+ */
 function editorMeasuresLines(t: HarnessEditorTotals): boolean {
-	return t.linesSeen && t.entry.linesAdded + t.entry.linesRemoved > 0;
+	return (t.entry.locSessionShare ?? 0) > 0;
 }
 
 function harnessSkillStats(sessions: EfficiencySessionInput[]): HarnessSkillStats | null {
@@ -2130,16 +2138,19 @@ function harnessTaskMixDiverges(rows: HarnessRow[]): boolean {
 	return false;
 }
 
-type HarnessLines = Pick<HarnessRow, 'linesChanged' | 'costPer1kLines' | 'linesMeasuredBy' | 'linesNotMeasuredBy'>;
+type HarnessLines = Pick<HarnessRow, 'linesChanged' | 'costPer1kLines' | 'costPer1kLinesGap' | 'linesMeasuredBy' | 'linesNotMeasuredBy'>;
 
-/** Lines and cost per line over the editors that measure lines; null (not measured) when none does. */
+/** Lines and cost per line over the sessions that measured lines; null (not measured) when none did. */
 function harnessLines(members: HarnessEditorTotals[]): HarnessLines {
 	const measuring = members.filter(editorMeasuresLines);
 	const linesChanged = measuring.reduce((s, m) => s + m.entry.linesAdded + m.entry.linesRemoved, 0);
-	const measuredCost = measuring.reduce((s, m) => s + m.entry.cost, 0);
+	// Only the cost of sessions that measured lines: unmeasured sessions' spend has no lines to divide by.
+	const measuredCost = measuring.reduce((s, m) => s + (m.entry.locCost ?? 0), 0);
+	const gap = measuring.length === 0 ? 'not-measured' : linesChanged === 0 ? 'no-lines' : null;
 	return {
 		linesChanged: measuring.length > 0 ? linesChanged : null,
 		costPer1kLines: linesChanged > 0 && measuredCost > 0 ? (measuredCost / linesChanged) * 1000 : null,
+		costPer1kLinesGap: gap,
 		linesMeasuredBy: measuring.map(m => m.editor).sort(),
 		linesNotMeasuredBy: members.filter(m => !editorMeasuresLines(m)).map(m => m.editor).sort(),
 	};
@@ -2404,7 +2415,7 @@ function reconcileHarnessEditors(days: ModelDailyInput[], selection: ModelCompar
 }
 
 export type ModelComparisonMetricId =	| 'cost-per-edit-turn' | 'cost-per-session' | 'cost-per-kloc' | 'dollars-per-mtokens'
-	| 'tokens-per-edit-turn' | 'tokens-per-session' | 'one-shot-rate' | 'retry-rate'
+	| 'tokens-per-edit-turn' | 'tokens-per-session' | 'one-shot-rate' | 'retry-share' | 'retries-per-edit-turn'
 	| 'self-correction-rate' | 'cache-read-share' | 'fresh-input-per-call' | 'cached-input-per-call' | 'active-minutes-per-session' | 'median-turn-seconds' | 'output-tokens-per-second' | 'apply-rate';
 
 /** One metric compared head-to-head between two sides. */
@@ -2575,8 +2586,11 @@ export function compareModels(a: ModelPeriodMetrics, b: ModelPeriodMetrics): Mod
 		comparisonRow('one-shot-rate', 'One-shot edit rate',
 			'Share of edit turns finished with no retries and no self-corrections. Higher is better.',
 			a.oneShotRate, b.oneShotRate, 'percent', 'up'),
-		comparisonRow('retry-rate', 'Edit retry rate',
-			'Retries per edit turn — repeat edits to the same file straight after an edit. One turn can hold several, so this can exceed 1.',
+		comparisonRow('retry-share', 'Edit retry share',
+			'Share of edit turns where the same file was edited again straight away. Lower means edits land on the first attempt more often.',
+			a.retryShare, b.retryShare, 'percent', 'down'),
+		comparisonRow('retries-per-edit-turn', 'Retries per edit turn',
+			'Repeat edits to the same file straight after an edit, per edit turn. One turn can hold several, so this can exceed 1.',
 			a.retryRate, b.retryRate, 'ratio', 'down'),
 		comparisonRow('self-correction-rate', 'Self-correction rate',
 			'How often the model goes back to fix its own earlier edit in the same turn.',

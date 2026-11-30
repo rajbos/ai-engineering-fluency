@@ -32,8 +32,11 @@ export function buildTeamServerPageHtml(dark: boolean): string {
   button { font: inherit; padding: 5px 12px; border-radius: 4px; border: 1px solid var(--border); background: transparent; color: var(--fg); cursor: pointer; }
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   button:disabled { opacity: .5; cursor: default; }
-  .code { font: 600 20px/1 ui-monospace, Consolas, monospace; letter-spacing: 2px; }
-  #status.ok { color: var(--ok); } #status.error { color: var(--err); } #saveMsg.error { color: var(--err); }
+  .code { font: 600 20px/1 ui-monospace, Consolas, monospace; letter-spacing: 2px; user-select: all; -webkit-user-select: all; cursor: text; }
+  #copyMsg { color: var(--ok); }
+  #status.ok, #saveMsg.ok { color: var(--ok); } #status.error, #saveMsg.error { color: var(--err); }
+  dl.result { display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px; margin: 8px 0 0; }
+  dl.result dt { color: var(--muted); } dl.result dd { margin: 0; overflow-wrap: anywhere; }
 </style></head>
 <body>
 <h1>Team Server</h1>
@@ -57,13 +60,18 @@ the same data the VS Code extension's Team Server sync sends. Session content is
 
 <fieldset><legend>GitHub account</legend>
   <div id="account">Not signed in.</div>
-  <div id="device" hidden><p>Enter this code on the GitHub page that just opened:</p><div class="code" id="userCode"></div></div>
+  <div id="device" hidden><p>Enter this code on the GitHub page that just opened:</p><div class="row"><div class="code" id="userCode"></div><button id="copyCode" aria-label="Copy the GitHub device code">Copy</button><span id="copyMsg" role="status" aria-live="polite"></span></div></div>
   <div class="row"><button id="signIn">Sign in with GitHub</button><button id="signOut" hidden>Sign out</button></div>
   <div class="hint" id="signInHint"></div>
 </fieldset>
 
 <fieldset><legend>Sync</legend>
   <div id="status">—</div>
+  <dl class="result">
+    <dt>Last attempt</dt><dd id="lastAttempt">Never</dd>
+    <dt>Last successful upload</dt><dd id="lastSuccess">Never</dd>
+    <dt>Result</dt><dd id="lastMessage">—</dd>
+  </dl>
   <div class="row"><button id="syncNow">Upload now</button></div>
 </fieldset>
 
@@ -75,43 +83,79 @@ function renderStatus(s) {
   const el = $('status');
   const labels = { disabled: 'Upload is off.', 'signed-out': 'Sign in with GitHub to upload.', idle: 'Waiting for the first upload.', syncing: 'Uploading…', ok: 'Last upload succeeded.', error: 'Last upload failed.' };
   el.className = s.state === 'ok' ? 'ok' : s.state === 'error' ? 'error' : '';
-  el.textContent = [labels[s.state] || s.state, s.message || '', s.lastSyncAt ? '(' + fmtTime(s.lastSyncAt) + ')' : ''].filter(Boolean).join(' ');
+  el.textContent = labels[s.state] || s.state;
+  $('lastAttempt').textContent = fmtTime(s.lastAttemptAt) || 'Never';
+  $('lastSuccess').textContent = fmtTime(s.lastSyncAt) || 'Never';
+  $('lastMessage').style.color = s.state === 'error' ? 'var(--err)' : '';
+  $('lastMessage').textContent = s.message || '—';
   $('syncNow').disabled = s.state === 'disabled' || s.state === 'signed-out' || s.state === 'syncing';
-  const signedIn = s.state !== 'signed-out' && (s.githubLogin || s.signedIn);
-  $('account').textContent = s.githubLogin ? 'Signed in as ' + s.githubLogin + '.' : (signedIn ? 'Signed in.' : 'Not signed in.');
-  if (signedIn) { $('device').hidden = true; }
 }
-function render(data) {
-  const st = data.settings;
-  $('enabled').checked = st.enabled; $('endpointUrl').value = st.endpointUrl; $('sharingProfile').value = st.sharingProfile;
-  $('shareWorkspaceMachineNames').checked = st.shareWorkspaceMachineNames; $('datasetId').value = st.datasetId; $('lookbackDays').value = st.lookbackDays;
+function renderAccount(data) {
+  const login = data.status.githubLogin;
+  $('account').textContent = data.signedIn ? (login ? 'Signed in as ' + login + '.' : 'Signed in.') : 'Not signed in.';
+  if (data.signedIn) { $('device').hidden = true; }
   $('signIn').hidden = data.signedIn; $('signOut').hidden = !data.signedIn;
   $('signIn').disabled = !data.signInConfigured;
   $('signInHint').textContent = data.signInConfigured ? '' : 'GitHub sign-in is not configured in this build (no OAuth client ID).';
-  renderStatus({ ...data.status, signedIn: data.signedIn });
 }
-async function reload() { render(await api.load()); }
+// The form is filled from the stored settings only when the window opens and after a save.
+// Status pushes (sign-in finished, an upload ran) must never repaint it: that used to wipe
+// what the user had typed but not yet saved, so the next Save stored the empty defaults.
+function renderSettings(st) {
+  $('enabled').checked = st.enabled; $('endpointUrl').value = st.endpointUrl; $('sharingProfile').value = st.sharingProfile;
+  $('shareWorkspaceMachineNames').checked = st.shareWorkspaceMachineNames; $('datasetId').value = st.datasetId; $('lookbackDays').value = st.lookbackDays;
+}
+function renderLive(data) { renderAccount(data); renderStatus(data.status); }
+async function refreshLive() { renderLive(await api.load()); }
+async function loadAll() { const data = await api.load(); renderSettings(data.settings); renderLive(data); }
+// An edit after a save makes the old "Saved." confirmation stale.
+document.querySelectorAll('fieldset input, fieldset select').forEach((el) => el.addEventListener('input', () => { $('saveMsg').textContent = ''; }));
 $('save').onclick = async () => {
-  const result = await api.save({
-    enabled: $('enabled').checked, endpointUrl: $('endpointUrl').value, sharingProfile: $('sharingProfile').value,
-    shareWorkspaceMachineNames: $('shareWorkspaceMachineNames').checked, datasetId: $('datasetId').value, lookbackDays: Number($('lookbackDays').value),
-  });
-  $('saveMsg').className = result.error ? 'error' : '';
-  $('saveMsg').textContent = result.error || 'Saved.';
-  await reload();
+  $('save').disabled = true;
+  try {
+    const result = await api.save({
+      enabled: $('enabled').checked, endpointUrl: $('endpointUrl').value, sharingProfile: $('sharingProfile').value,
+      shareWorkspaceMachineNames: $('shareWorkspaceMachineNames').checked, datasetId: $('datasetId').value, lookbackDays: Number($('lookbackDays').value),
+    });
+    if (!result || result.error) {
+      $('saveMsg').className = 'error';
+      $('saveMsg').textContent = (result && result.error) || 'Could not save the settings.';
+      return; // keep what the user typed so they can fix it
+    }
+    const data = await api.load();
+    renderSettings(data.settings); renderLive(data);
+    $('saveMsg').className = 'ok';
+    $('saveMsg').textContent = data.settings.enabled
+      ? 'Saved.'
+      : 'Saved. Uploading is off until you tick “Upload to a team server”.';
+  } catch (e) {
+    $('saveMsg').className = 'error';
+    $('saveMsg').textContent = 'Could not save the settings: ' + String(e && e.message || e);
+  } finally {
+    $('save').disabled = false;
+  }
 };
 $('signIn').onclick = async () => {
   $('signIn').disabled = true;
   try {
     const prompt = await api.signIn();
     $('userCode').textContent = prompt.userCode; $('device').hidden = false;
+    await copyCode();
   } catch (e) { $('signInHint').textContent = String(e && e.message || e); }
   finally { $('signIn').disabled = false; }
 };
-$('signOut').onclick = async () => { await api.signOut(); await reload(); };
+let copyMsgTimer;
+async function copyCode() {
+  const ok = await api.copyDeviceCode();
+  $('copyMsg').textContent = ok ? 'Copied to clipboard.' : 'Could not copy; select the code instead.';
+  clearTimeout(copyMsgTimer);
+  copyMsgTimer = setTimeout(() => { $('copyMsg').textContent = ''; }, 4000);
+}
+$('copyCode').onclick = () => { void copyCode(); };
+$('signOut').onclick = async () => { await api.signOut(); await refreshLive(); };
 $('syncNow').onclick = async () => { await api.syncNow(); };
-api.onStatus(() => { void reload(); });
-void reload();
+api.onStatus(() => { void refreshLive(); });
+void loadAll();
 </script>
 </body></html>`;
 }

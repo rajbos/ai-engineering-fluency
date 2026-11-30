@@ -853,8 +853,10 @@ export function buildSessionEfficiencyAttribution(sessionData: SessionEfficiency
 export interface ModelEfficiencyRates {
 	/** Share of edit turns completed without retries or self-corrections (0..1). */
 	oneShotRate: number | null;
-	/** Average retries per edit turn. */
+	/** Average retries per edit turn: a ratio that can exceed 1, never a share. Label it "Retries per edit turn". */
 	retryRate: number | null;
+	/** Share (0..1) of edit turns with at least one retry ("Edit retry share"); null when no edit turn carries the counter. */
+	retryShare: number | null;
 	/** Average self-corrections per edit turn. */
 	selfCorrectionRate: number | null;
 	/** Average estimated cost per user-request turn (USD). */
@@ -919,6 +921,7 @@ export function deriveModelEfficiencyRates(c: ModelEfficiencyCounters): ModelEff
 		cacheContractViolated: cacheContractBroken,
 		oneShotRate: c.editTurns > 0 ? c.oneShotEditTurns / c.editTurns : null,
 		retryRate: c.editTurns > 0 ? c.retries / c.editTurns : null,
+		retryShare: retryShareOf(c),
 		selfCorrectionRate: c.editTurns > 0 ? c.selfCorrections / c.editTurns : null,
 		costPerCall: c.calls > 0 ? c.cost / c.calls : null,
 		costPerEdit: c.editTurns > 0 ? c.cost / c.editTurns : null,

@@ -27,3 +27,9 @@ contextBridge.exposeInMainWorld('acquireVsCodeApi', () => {
 ipcRenderer.on('loading-message', (_event, message: unknown) => {
     window.postMessage(message, '*');
 });
+
+// Host-to-view messages (the extension's webview.postMessage), e.g. the Diagnostics view's
+// githubAuthUpdated after a Team Server sign-in finishes while it is open.
+ipcRenderer.on('host-message', (_event, message: unknown) => {
+    window.postMessage(message, '*');
+});

@@ -8,6 +8,7 @@ All notable changes to the CLI (@rajbos/ai-engineering-fluency) will be document
 - OpenCode: reading each database session's last activity no longer opens four database connections per session. All sessions' times are read in one pass per database version, which took a session walk over a real 350 MB `opencode.db` from about 22 seconds to under one
 - `usage`, `usage-analysis`, `fluency` and `all` count "sessions in the last 30 days" the same way as the VS Code extension: by event days (not file modification time), only sessions with tokens and interactions, sub-agent transcripts folded into their parent, over 30 calendar dates including today (#2767)
 - Fluency evidence: a session's duration now includes its last request, active time cannot exceed it, and averages cover only the sessions that recorded timing (#2776)
+- `compare`: a harness that measures lines but changed none shows "No lines changed" (with a new `Lines` column) instead of "Not measured", and cost per 1K lines divides only the cost of sessions that recorded lines. `--json` rows carry `costPer1kLinesGap` (`not-measured` | `no-lines` | null) (#2810)
 
 ### Features
 - New `compare` command: the Efficiency › Compare table per editor or per kind of harness (CLI / IDE / desktop app), as text or `--json`. Cost per turn and cost per 1K changed lines are shown together; a harness that does not record lines shows "Not measured" and is left out of the cost per line. Also per harness: one-shot rate, retries per edit turn, cache-read share, skill usage and the tool failure rate.

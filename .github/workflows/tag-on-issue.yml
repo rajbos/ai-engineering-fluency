@@ -23,7 +23,7 @@ jobs:
           egress-policy: audit
 
       - name: Tag user on new issue
-        uses: devops-actions/issue-comment-tag@3a605c5f21e15e5b963c866421bf4189bcc32310 # v0.1.10
+        uses: devops-actions/issue-comment-tag@d142a09c7661623a1f80b4267ee80ee321c20e3c # v1.0.0
         with:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           team: ${{ vars.TAG_USER }}

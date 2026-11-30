@@ -5,7 +5,7 @@ version: 'v0.0.3'
 workflows:
     '.github/workflows/actionlint.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
-        - 'devops-actions/actionlint@ec02b36684b2f574f1d219ad0a43b082e46bf3e4'
+        - 'devops-actions/actionlint@216abcda9203ffeaeb953db1b151c94e1927c5bf'
         - 'step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a'
     '.github/workflows/actions-lock.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
@@ -63,7 +63,7 @@ workflows:
     '.github/workflows/copilot-evals.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1'
-        - 'github/evals-action@6e4c077e92194c7e75663d8d782426841047e887'
+        - 'github/evals-action@cd81fcdd4c5c9155d7324ff2e4e77ad805bc8d46'
     '.github/workflows/copilot-setup-steps.yml':
         - 'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9'
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
@@ -211,7 +211,7 @@ workflows:
         - 'peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1'
         - 'step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a'
     '.github/workflows/tag-on-issue.yml':
-        - 'devops-actions/issue-comment-tag@3a605c5f21e15e5b963c866421bf4189bcc32310'
+        - 'devops-actions/issue-comment-tag@d142a09c7661623a1f80b4267ee80ee321c20e3c'
         - 'step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a'
     '.github/workflows/ui-checks-comment.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
@@ -236,6 +236,7 @@ workflows:
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1'
         - 'flash-brew-digital/validate-skill@39c9da973b7ce3fd4d9632672a0c355bdd733d89'
+        - 'pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115'
         - 'step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a'
     '.github/workflows/visualstudio-build.yml':
         - 'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9'
@@ -344,14 +345,14 @@ dependencies:
         commit: 'sha1-a641126d1b8aa4d1fa005f4f92df94a3a4c4c906'
         owner_id: 6844498
         repo_id: 210798615
-    'devops-actions/actionlint@ec02b36684b2f574f1d219ad0a43b082e46bf3e4':
-        ref: 'v0.1.13'
-        commit: 'sha1-ec02b36684b2f574f1d219ad0a43b082e46bf3e4'
+    'devops-actions/actionlint@216abcda9203ffeaeb953db1b151c94e1927c5bf':
+        ref: 'v1.0.0'
+        commit: 'sha1-216abcda9203ffeaeb953db1b151c94e1927c5bf'
         owner_id: 94139416
         repo_id: 613259780
-    'devops-actions/issue-comment-tag@3a605c5f21e15e5b963c866421bf4189bcc32310':
-        ref: 'v0.1.10'
-        commit: 'sha1-3a605c5f21e15e5b963c866421bf4189bcc32310'
+    'devops-actions/issue-comment-tag@d142a09c7661623a1f80b4267ee80ee321c20e3c':
+        ref: 'v1.0.0'
+        commit: 'sha1-d142a09c7661623a1f80b4267ee80ee321c20e3c'
         owner_id: 94139416
         repo_id: 426154287
     'docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc':
@@ -389,9 +390,9 @@ dependencies:
         commit: 'sha1-33d7b85da1a04171e211befe2c739303b9a4c066'
         owner_id: 9919
         repo_id: 259445878
-    'github/evals-action@6e4c077e92194c7e75663d8d782426841047e887':
-        ref: 'v0.2.0'
-        commit: 'sha1-6e4c077e92194c7e75663d8d782426841047e887'
+    'github/evals-action@cd81fcdd4c5c9155d7324ff2e4e77ad805bc8d46':
+        ref: 'v0.2.1'
+        commit: 'sha1-cd81fcdd4c5c9155d7324ff2e4e77ad805bc8d46'
         owner_id: 9919
         repo_id: 1422682833
     'gradle/actions@8da46b539cd8fe6ab27ca75128919a18d757604c':

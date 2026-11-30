@@ -779,6 +779,22 @@ test('l10n: efficiency Value empty-state keys resolve in English', () => {
 	);
 });
 
+test('l10n: the edit retry share and retries per edit turn have distinct labels (en + zh-cn)', () => {
+	// One label per number (#2816): a share of edit turns vs. a ratio that can exceed 1.
+	assert.equal(t('efficiency.metric.retryShare'), 'Edit retry share');
+	assert.equal(t('efficiency.metric.retriesPerEditTurn'), 'Retries per edit turn');
+	assert.equal(t('efficiency.detail.metric.retry-rate'), 'Edit retry share');
+	mock.setLanguage('zh-cn');
+	try {
+		assert.equal(t('efficiency.metric.retryShare'), '编辑重试占比');
+		assert.equal(t('efficiency.metric.retriesPerEditTurn'), '每个编辑轮次的重试次数');
+		assert.equal(t('efficiency.detail.metric.retry-rate'), '编辑重试占比');
+		assert.notEqual(t('efficiency.metric.retryShare'), t('efficiency.metric.retriesPerEditTurn'));
+	} finally {
+		mock.setLanguage('en');
+	}
+});
+
 test('l10n: efficiency Value empty-state keys resolve in zh-cn', () => {
 	mock.setLanguage('zh-cn');
 	try {
@@ -2772,6 +2788,8 @@ test('l10n: efficiency Compare tab strings resolve in English and zh-cn, with pl
 	assert.equal(t('efficiency.tab.compare'), '⚖️ Compare');
 	assert.equal(t('efficiency.compare.notMeasured'), 'Not measured');
 	assert.equal(t('efficiency.compare.kind.desktop'), 'Desktop app');
+	assert.equal(t('efficiency.compare.noLinesChanged'), 'No lines changed');
+	assert.notEqual(t('efficiency.compare.noLinesChanged'), t('efficiency.compare.notMeasured'));
 	assert.equal(
 		t('efficiency.compare.linesScope', 'Copilot CLI', 'Claude Desktop'),
 		'Cost per 1K lines covers only the editors that record lines changed: Copilot CLI. Not measured, and left out of it: Claude Desktop.',
@@ -2780,6 +2798,7 @@ test('l10n: efficiency Compare tab strings resolve in English and zh-cn, with pl
 	try {
 		assert.equal(t('efficiency.tab.compare'), '⚖️ 对比');
 		assert.equal(t('efficiency.compare.notMeasured'), '未测量');
+		assert.equal(t('efficiency.compare.noLinesChanged'), '无变更行');
 		assert.match(t('efficiency.compare.linesScope', 'Copilot CLI', 'Claude Desktop'), /Copilot CLI.*Claude Desktop/);
 		assert.equal(t('efficiency.compare.kind.cli'), '命令行');
 	} finally {

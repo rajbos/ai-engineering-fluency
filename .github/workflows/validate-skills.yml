@@ -95,6 +95,19 @@ jobs:
         with:
           node-version-file: '.nvmrc'
 
+      # local-data-review's tests bundle its TypeScript entry point (which runs the
+      # shared src/ comparison code) with the extension's locked esbuild.
+      - name: Set up pnpm (local-data-review)
+        if: matrix.skill == '.github/skills/local-data-review'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: '11.2.2'
+
+      - name: Install vscode-extension dependencies (local-data-review)
+        if: matrix.skill == '.github/skills/local-data-review'
+        working-directory: vscode-extension
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
       # Skill scripts' own unit tests (*.test.js next to the script). Skill-only
       # changes are path-gated away from the main build, so this is the only
       # place they run in CI.
