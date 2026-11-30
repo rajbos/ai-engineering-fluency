@@ -21,7 +21,8 @@ launch and every six hours, downloads it in the background, and offers
 
 ## Uploading to a team server
 
-**Team Server…** in the tray menu opens a settings window that uploads this
+**Team Server…** in the app window's **File** menu, or in the tray menu, opens
+a settings window that uploads this
 machine's daily usage rollups to a self-hosted
 [sharing server](../sharing-server/README.md), the same data the VS Code
 extension's `backend.sharingServer.*` settings send. That lets the desktop app
@@ -34,8 +35,13 @@ feed one server while VS Code and VS Code Insiders feed others.
   dataset ID as any other client uploading to the same server.
 - **Sign in with GitHub** uses the OAuth device flow (scope `read:user`); the
   token is encrypted with Windows' credential protection (Electron
-  `safeStorage`) under `%APPDATA%\AI Engineering Fluency\team-server-token.bin`.
-  Settings live next to it in `team-server.json`.
+  `safeStorage`) under `%APPDATA%\ai-engineering-fluency-desktop\team-server-token.bin`.
+  Settings live next to it in `team-server.json`, with the last upload result.
+- **Save** confirms with "Saved." or shows why the settings were rejected. The
+  **Sync** section shows the last attempt, the last successful upload and the
+  server's message or error, and updates live while the window is open.
+- **Diagnostics** shows the signed-in GitHub login (GitHub Auth tab) and the
+  Team Server state (Backend Storage › Team Server) from this sign-in.
 - **OAuth client ID (publisher setup, once):** device-flow sign-in goes through
   one GitHub OAuth App owned by whoever publishes the app, with "Enable Device
   Flow" ticked. Its client ID is public and ships in the build as
@@ -70,6 +76,30 @@ artifacts from the other packages in this repo:
 - **Stats logic** — `src/main.ts` imports session discovery and stat
   calculations directly from `../cli/src/helpers` and
   `../vscode-extension/src/`.
+
+### First launch reuses the VS Code extension's cache
+
+Parsed sessions are cached in `~/.copilot-token-tracker/cli-cache.json` (shared
+with the CLI), so only the first launch parses every session file. When the
+AI Engineering Fluency extension is installed in VS Code or VS Code Insiders,
+that first launch starts from what the extension already parsed instead:
+
+- **Session cache.** Before its first parse the app reads each edition's
+  `%APPDATA%\Code[ - Insiders]\User\globalStorage\robbos.ai-engineering-fluency\cache_prod.snapshot.json`
+  and imports every entry whose file still has the same mtime and size, converted
+  to the desktop's cache shape (`importExtensionSessionCache` in
+  `../cli/src/helpers.ts`, conversion in `../src/extensionSessionCache.ts`).
+  Snapshots from an older extension cache version than this build understands,
+  details-only placeholders, DB-backed sessions and files changed since are
+  skipped; those sessions are parsed as before.
+- **Copilot CLI OTel index.** The index of `~/.copilot/otel` is saved to the
+  app's `userData` folder. On a cold start it begins from the extension's saved
+  `copilot-cli-otel-index.json` when that one is further along, and reads only
+  what was appended since, instead of the whole export (which can be many GB).
+
+Both are read-only towards the extension: nothing is ever written to its
+storage. Without the extension the app behaves as before. The import result is
+logged to the console (`[cache-import]`, `[otel]`).
 
 `src/preload.ts` exposes an `acquireVsCodeApi()` shim so the unmodified webview
 bundles run without changes — `postMessage` is routed to the main process over

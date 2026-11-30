@@ -10,12 +10,14 @@
  * Usage (from the repo root):
  *   node .github/skills/local-data-review/local-review.js
  *        [--out <dir>] [--theme dark|light] [--view <id>[,<id>]]
- *        [--reuse-payloads] [--days <n>] [--workspace <dir>]
+ *        [--reuse-payloads] [--compare-only] [--window <id>] [--workspace <dir>]
  *
  *   --out             output directory (default: <repo>/local-review-output, git-ignored)
  *   --reuse-payloads  skip the slow payload build when <out>/payloads already has one
+ *   --compare-only    only rewrite comparison.md/.json from <out>/payloads/efficiency.json
  *   --view            only render these views (ids from views.config.json)
- *   --days            window for the comparison report (default 90)
+ *   --window          window of the comparison report, an Efficiency › Compare window id:
+ *                     last30, prev30, last90, thisMonth or lastMonth (default last90)
  *   --workspace       folder whose MCP/skill customization the usage view reads
  *                     (default: the repo root)
  *
@@ -26,8 +28,10 @@
  *                real webview bundle, in headless Chromium with the network blocked,
  *                for the initial render and every declared state that does not
  *                inject a synthetic host message.
- *   3. compare   compare-harnesses.js turns the efficiency payload into a
- *                per-editor / per-kind / same-model-two-harnesses report.
+ *   3. compare   compare-harnesses.ts, bundled the same way, runs the shared
+ *                compareHarnesses() / compareModelAcrossHarnesses() (the
+ *                Efficiency view's Compare and Models tabs) over the efficiency
+ *                payload and renders a per-editor / per-kind / same-model report.
  *
  * Everything under the output directory is derived from private session data
  * (titles, repository names, paths). It must never be committed, uploaded or
@@ -47,8 +51,8 @@ const HARNESS_DIR = path.join(__dirname, '..', 'visual-view-diff');
 const { buildPageHtml, THEMES } = require(path.join(HARNESS_DIR, 'lib', 'harness'));
 const { blockNetwork, loadChromium } = require(path.join(HARNESS_DIR, 'lib', 'browser'));
 const { applySteps, isShowing } = require(path.join(HARNESS_DIR, 'lib', 'steps'));
-const { parseArgs, parseNumberOption, readConfig, selectViews } = require(path.join(HARNESS_DIR, 'lib', 'config'));
-const { buildComparison, renderComparisonMarkdown } = require('./compare-harnesses');
+const { parseArgs, readConfig, selectViews } = require(path.join(HARNESS_DIR, 'lib', 'config'));
+const { bundleEntry } = require('./bundle');
 
 const DIST_DIR = path.join(REPO_ROOT, 'vscode-extension', 'dist', 'webview');
 /** Marks a directory as this skill's output, so a run only ever clears its own files. */
@@ -56,6 +60,10 @@ const MARKER = '.local-data-review-output';
 /** A page taller than this is clipped; a runaway layout should not produce a gigabyte PNG. */
 const MAX_PAGE_HEIGHT = 30000;
 const RENDER_CONCURRENCY = 4;
+/** A full-page screenshot of a tall real-data page can take well over Playwright's 30 s default. */
+const FULL_PAGE_SCREENSHOT_TIMEOUT_MS = 120_000;
+/** Efficiency › Compare window ids (ModelCompareWindowId in src/efficiencyAnalysis.ts). */
+const COMPARE_WINDOWS = ['last30', 'prev30', 'last90', 'thisMonth', 'lastMonth'];
 
 function fail(message) {
 	console.error(`❌ ${message}`);
@@ -73,32 +81,20 @@ function prepareOutDir(outDir, isDefault) {
 	fs.writeFileSync(path.join(outDir, MARKER), 'Written by .github/skills/local-data-review. Contains private session data; never commit or upload.\n');
 }
 
-/** Bundles build-payloads.ts for plain Node with the settings scripts/validate-desktop-render.js uses. */
-function bundlePayloadBuilder(buildDir) {
-	let esbuild;
+/** Bundles one of the skill's TypeScript entry points (see bundle.js), exiting with the install hint on failure. */
+function bundle(entry, buildDir) {
 	try {
-		esbuild = require(path.join(REPO_ROOT, 'vscode-extension', 'node_modules', 'esbuild'));
-	} catch {
-		fail('esbuild not found. Run `pnpm install` in vscode-extension/ and cli/ first.');
+		return bundleEntry(entry, path.join(buildDir, entry.replace(/\.ts$/, '.js')));
+	} catch (error) {
+		fail(String((error && error.message) || error));
 	}
+}
+
+function bundlePayloadBuilder(buildDir) {
 	if (!fs.existsSync(path.join(REPO_ROOT, 'cli', 'node_modules'))) {
 		fail('cli/node_modules is missing. Run `pnpm install` in cli/ first.');
 	}
-	fs.mkdirSync(buildDir, { recursive: true });
-	const outfile = path.join(buildDir, 'build-payloads.js');
-	esbuild.buildSync({
-		entryPoints: [path.join(__dirname, 'build-payloads.ts')],
-		outfile,
-		bundle: true,
-		format: 'cjs',
-		platform: 'node',
-		target: 'node22',
-		nodePaths: ['desktop', 'cli', 'vscode-extension'].map((d) => path.join(REPO_ROOT, d, 'node_modules')),
-		loader: { '.json': 'json', '.css': 'text' },
-		banner: { js: 'var __importMetaUrl = require("url").pathToFileURL(__filename).href;' },
-		define: { 'import.meta.url': '__importMetaUrl' },
-		logLevel: 'error',
-	});
+	const outfile = bundle('build-payloads.ts', buildDir);
 	// The SQLite reader (sql.js) loads its wasm from next to the bundle.
 	for (const d of ['cli', 'vscode-extension', 'desktop']) {
 		const wasm = path.join(REPO_ROOT, d, 'node_modules', 'sql.js', 'dist', 'sql-wasm.wasm');
@@ -138,6 +134,23 @@ function renderTargets(views, payloadDir) {
 	return { targets, skipped };
 }
 
+/**
+ * A full-page screenshot with a generous timeout. A page too tall to capture in time
+ * falls back to a viewport-only screenshot, so one tall page does not fail the run;
+ * the text dump still holds the whole page. A viewport-only shot on a warn or empty
+ * render keeps that status; the note says the image is partial.
+ */
+async function takeScreenshot(page, file, timeout = FULL_PAGE_SCREENSHOT_TIMEOUT_MS) {
+	try {
+		await page.screenshot({ path: file, fullPage: true, timeout });
+		return { viewportOnly: false, note: null };
+	} catch (error) {
+		if (!error || error.name !== 'TimeoutError') { throw error; }
+		await page.screenshot({ path: file, fullPage: false, timeout });
+		return { viewportOnly: true, note: `full-page screenshot timed out after ${Math.round(timeout / 1000)} s; viewport only` };
+	}
+}
+
 async function renderOne(browser, { view, state }, { defaults, payloadDir, shotsDir, textDir, pagesDir, theme }) {
 	const id = state ? `${view.id}--${state.id}` : view.id;
 	const bundlePath = path.join(DIST_DIR, `${view.bundle}.js`);
@@ -173,11 +186,11 @@ async function renderOne(browser, { view, state }, { defaults, payloadDir, shots
 			text: document.body.innerText || '',
 			harnessErrors: window.__HARNESS_ERRORS__ || [],
 		}));
-		await page.screenshot({ path: path.join(shotsDir, `${id}.${theme}.png`), fullPage: true });
+		const shot = await takeScreenshot(page, path.join(shotsDir, `${id}.${theme}.png`));
 		fs.writeFileSync(path.join(textDir, `${id}.txt`), probe.text);
 		const allErrors = [...probe.harnessErrors, ...errors];
-		const status = probe.rootChildren === 0 ? 'empty' : allErrors.length > 0 ? 'warn' : 'ok';
-		return { id, status, height, textLength: probe.text.length, errors: allErrors.slice(0, 5) };
+		const status = probe.rootChildren === 0 ? 'empty' : allErrors.length > 0 ? 'warn' : shot.viewportOnly ? 'ok (viewport only)' : 'ok';
+		return { id, status, height, textLength: probe.text.length, errors: allErrors.slice(0, 5), ...(shot.note ? { note: shot.note } : {}) };
 	} catch (error) {
 		return { id, status: 'error', error: String((error && error.message) || error) };
 	} finally {
@@ -200,7 +213,7 @@ async function renderAll(views, options) {
 			while (next < targets.length) {
 				const result = await renderOne(browser, targets[next++], options);
 				results.push(result);
-				const icon = { ok: '✅', warn: '⚠️ ', unreachable: '⏭️ ' }[result.status] || '❌';
+				const icon = { ok: '✅', 'ok (viewport only)': '✅', warn: '⚠️ ', unreachable: '⏭️ ' }[result.status] || '❌';
 				console.log(`   ${icon} ${result.id}${result.error ? ` — ${result.error}` : ''}${result.errors && result.errors.length ? ` — ${result.errors[0].slice(0, 160)}` : ''}`);
 			}
 		}));
@@ -222,7 +235,7 @@ function tableCell(text) {
 	return String(text).replace(/\s+/g, ' ').slice(0, 200).replace(/\\/g, '\\\\').replace(/\|/g, '\\|');
 }
 
-function renderReportMarkdown({ results, skipped, summary, theme, days }) {
+function renderReportMarkdown({ results, skipped, summary, theme, windowId }) {
 	const lines = [
 		'# Local data review',
 		'',
@@ -234,31 +247,55 @@ function renderReportMarkdown({ results, skipped, summary, theme, days }) {
 		'',
 		'| View / state | Status | Height | Text | Notes |',
 		'|---|---|---|---|---|',
-		...results.map((r) => `| ${r.id} | ${r.status} | ${r.height ?? '—'} | ${r.textLength ?? '—'} | ${tableCell(r.error || (r.errors || []).join(' / ') || '')} |`),
+		...results.map((r) => `| ${r.id} | ${r.status} | ${r.height ?? '—'} | ${r.textLength ?? '—'} | ${tableCell(r.error || [r.note, ...(r.errors || [])].filter(Boolean).join(' / '))} |`),
 		'',
 		'`unreachable`: the state\'s steps or `expect` selector did not apply to this data (a tab hidden in this host, a section with no rows). Worth a look, not necessarily a bug.',
+		'`ok (viewport only)`: the page was too tall to capture in full in time; the screenshot shows its top and the text dump holds all of it.',
 		'',
 	];
 	if (skipped.length > 0) {
 		lines.push('## Not rendered', '', ...skipped.map((s) => `- ${s.id}: ${s.reason}`), '');
 	}
-	lines.push('## Files', '', '- `shots/<view>[--<state>].<theme>.png`: full-page screenshots', '- `text/<view>[--<state>].txt`: the rendered text of each, for reading numbers without the image', '- `payloads/<view>.json`: the payload each view was rendered from', `- \`comparison.md\`: per-harness comparison over the last ${days} days`, '');
+	lines.push('## Files', '', '- `shots/<view>[--<state>].<theme>.png`: full-page screenshots', '- `text/<view>[--<state>].txt`: the rendered text of each, for reading numbers without the image', '- `payloads/<view>.json`: the payload each view was rendered from', `- \`comparison.md\`: per-harness comparison over the \`${windowId}\` window`, '');
 	return lines.join('\n');
+}
+
+/**
+ * comparison.md / comparison.json from the efficiency payload, through the bundled
+ * compare-harnesses.ts (the shared Compare-tab code). False when there is no payload.
+ */
+function writeComparison(outDir, payloadDir, windowId) {
+	const efficiencyFile = path.join(payloadDir, 'efficiency.json');
+	if (!fs.existsSync(efficiencyFile)) { return false; }
+	const { buildComparison, renderComparisonMarkdown, payloadNow } = require(bundle('compare-harnesses.ts', path.join(outDir, '.build')));
+	const efficiency = JSON.parse(fs.readFileSync(efficiencyFile, 'utf8'));
+	const comparison = buildComparison(efficiency, { window: windowId, now: payloadNow(efficiency) });
+	fs.writeFileSync(path.join(outDir, 'comparison.json'), JSON.stringify(comparison, null, 2) + '\n');
+	fs.writeFileSync(path.join(outDir, 'comparison.md'), renderComparisonMarkdown(comparison));
+	return true;
 }
 
 async function main() {
 	const args = parseArgs(process.argv.slice(2));
 	const theme = typeof args.theme === 'string' ? args.theme : 'dark';
 	if (theme !== 'dark' && theme !== 'light') { fail('--theme must be dark or light.'); }
-	const days = parseNumberOption(args.days, 'days', { fallback: 90, min: 1, max: 730 });
+	if (args.days !== undefined) { fail('--days was replaced by --window (an Efficiency › Compare window id).'); }
+	const windowId = typeof args.window === 'string' ? args.window : 'last90';
+	if (!COMPARE_WINDOWS.includes(windowId)) { fail(`--window must be one of: ${COMPARE_WINDOWS.join(', ')}.`); }
 	const outDir = path.resolve(typeof args.out === 'string' ? args.out : path.join(REPO_ROOT, 'local-review-output'));
 	const workspace = path.resolve(typeof args.workspace === 'string' ? args.workspace : REPO_ROOT);
+	const payloadDir = path.join(outDir, 'payloads');
+	if (args['compare-only'] === true) {
+		if (!fs.existsSync(path.join(outDir, MARKER))) { fail(`${outDir} holds no previous output of this skill.`); }
+		if (!writeComparison(outDir, payloadDir, windowId)) { fail(`${path.join(payloadDir, 'efficiency.json')} does not exist; run without --compare-only first.`); }
+		console.log(`Wrote comparison.md and comparison.json (${windowId}) → ${path.relative(process.cwd(), outDir) || outDir}`);
+		return;
+	}
 	if (!fs.existsSync(path.join(DIST_DIR, 'details.js'))) {
 		fail(`${DIST_DIR} has no built webviews. Run \`node esbuild.js\` in vscode-extension/ first.`);
 	}
 	prepareOutDir(outDir, typeof args.out !== 'string');
 
-	const payloadDir = path.join(outDir, 'payloads');
 	const summaryFile = path.join(payloadDir, '_summary.json');
 	if (args['reuse-payloads'] === true && fs.existsSync(summaryFile)) {
 		console.log('♻️  Reusing the payloads of the previous run.');
@@ -274,17 +311,12 @@ async function main() {
 		shotsDir: path.join(outDir, 'shots'), textDir: path.join(outDir, 'text'), pagesDir: path.join(outDir, '.pages'),
 	});
 	fs.writeFileSync(path.join(outDir, 'render-report.json'), JSON.stringify({ generatedAt: new Date().toISOString(), theme, results, skipped }, null, 2) + '\n');
-	fs.writeFileSync(path.join(outDir, 'report.md'), renderReportMarkdown({ results, skipped, summary, theme, days }));
-
-	const efficiencyFile = path.join(payloadDir, 'efficiency.json');
-	if (fs.existsSync(efficiencyFile)) {
-		const comparison = buildComparison(JSON.parse(fs.readFileSync(efficiencyFile, 'utf8')), { days, now: new Date() });
-		fs.writeFileSync(path.join(outDir, 'comparison.json'), JSON.stringify(comparison, null, 2) + '\n');
-		fs.writeFileSync(path.join(outDir, 'comparison.md'), renderComparisonMarkdown(comparison));
-	}
+	fs.writeFileSync(path.join(outDir, 'report.md'), renderReportMarkdown({ results, skipped, summary, theme, windowId }));
+	writeComparison(outDir, payloadDir, windowId);
 
 	const count = (status) => results.filter((r) => r.status === status).length;
-	console.log(`\n${count('ok')} ok, ${count('warn')} with console errors, ${count('unreachable')} unreachable, ${count('error') + count('empty')} failed → ${path.relative(process.cwd(), outDir) || outDir}`);
+	const viewportOnly = count('ok (viewport only)');
+	console.log(`\n${count('ok') + viewportOnly} ok${viewportOnly ? ` (${viewportOnly} viewport only)` : ''}, ${count('warn')} with console errors, ${count('unreachable')} unreachable, ${count('error') + count('empty')} failed → ${path.relative(process.cwd(), outDir) || outDir}`);
 	console.log('Read report.md first, then comparison.md.');
 	if (count('error') + count('empty') > 0) { process.exitCode = 1; }
 }
@@ -293,4 +325,4 @@ if (require.main === module) {
 	main().catch((error) => { console.error(error); process.exit(1); });
 }
 
-module.exports = { renderTargets, renderReportMarkdown, tableCell };
+module.exports = { renderTargets, renderReportMarkdown, tableCell, takeScreenshot };

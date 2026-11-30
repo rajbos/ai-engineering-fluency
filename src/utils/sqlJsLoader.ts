@@ -25,7 +25,7 @@ export class SqlJsLoader {
 	private _module: SqlJsStatic | null = null;
 	private _initPromise: Promise<SqlJsStatic> | null = null;
 
-	constructor(private readonly factory: SqlJsFactory = config => initSqlJs(config)) {}
+	constructor(private readonly factory: SqlJsFactory = config => initSqlJs(config as initSqlJs.SqlJsConfig | undefined)) {}
 
 	load(): Promise<SqlJsStatic> {
 		if (this._module) { return Promise.resolve(this._module); }

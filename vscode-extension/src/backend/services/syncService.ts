@@ -24,6 +24,7 @@ import { SyncLock } from './syncLock';
 import { type IBlobUploadService } from './blobUploadService';
 import { DailyRollupBuilder, type DailyRollupBuilderDeps } from '../../../../src/teamServer/dailyRollupBuilder';
 import { applyIdStrategies, buildTeamServerEntries, canonicalTeamServerUrl } from '../../../../src/teamServer/teamServerEntries';
+import { buildPracticeInsightsLookup, practiceLookupKey, type PracticeInsightSessionSource } from '../../../../src/teamInsights';
 
 export type { SyncServiceLogger, SyncServiceSessionHandlers, SyncServiceEditorHandlers } from '../../../../src/teamServer/dailyRollupBuilder';
 export { stripLatencyHistograms } from '../../../../src/teamServer/dailyRollupBuilder';
@@ -698,7 +699,7 @@ export class SyncService extends DailyRollupBuilder {
 			settings,
 			sharingPolicy.includeUserDimension,
 		);
-		const { rollups, workspaceNamesById, machineNamesById, filesFailed } =
+		const { rollups, workspaceNamesById, machineNamesById, practiceSources, filesFailed } =
 			await this.computeDailyRollupsFromLocalSessions({
 				lookbackDays: settings.lookbackDays,
 				userId: resolvedIdentity.userId,
@@ -723,7 +724,7 @@ export class SyncService extends DailyRollupBuilder {
 			return true;
 		}
 
-		const entries = this.buildSharingServerEntries(rollups, settings, sharingPolicy, workspaceNamesById, machineNamesById);
+		const entries = this.buildSharingServerEntries(rollups, settings, sharingPolicy, workspaceNamesById, machineNamesById, practiceSources);
 
 		const totalInputTokens = entries.reduce((s, e) => s + e.inputTokens, 0);
 		const totalOutputTokens = entries.reduce((s, e) => s + e.outputTokens, 0);
@@ -762,8 +763,12 @@ export class SyncService extends DailyRollupBuilder {
 		settings: BackendSettings,
 		sharingPolicy: ReturnType<typeof computeBackendSharingPolicy>,
 		workspaceNamesById: Record<string, string>,
-		machineNamesById: Record<string, string>
+		machineNamesById: Record<string, string>,
+		practiceSources?: PracticeInsightSessionSource[],
 	): SharingServerEntry[] {
+		// Aggregate-only practice insights (issue #2799): group the scanned sessions' sources
+		// into per-(day, workspace) payloads; counts and task hashes only, never prompt text.
+		const practiceLookup = practiceSources?.length ? buildPracticeInsightsLookup(practiceSources) : undefined;
 		return buildTeamServerEntries(rollups, {
 			datasetId: settings.datasetId,
 			sharingPolicy,
@@ -772,6 +777,9 @@ export class SyncService extends DailyRollupBuilder {
 			pricing: this.deps.getModelPricing?.() ?? (modelPricingData.pricing as Record<string, ModelPricing>),
 			clientVersion: this.resolveClientVersion(),
 			getDefaultEditor: () => this.normalizeEditorName(vscode.env.appName),
+			getPracticeForRollup: practiceLookup
+				? ({ day, workspaceId }) => practiceLookup.get(practiceLookupKey(day, workspaceId))
+				: undefined,
 		});
 	}
 

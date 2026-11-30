@@ -53,6 +53,21 @@ describe('validateEntry: team-safe extras', () => {
 		assert.match(validateActivity({ toolsByName: tooMany })!, /too many names/);
 		assert.match(validateEntry({ ...base, activity: 'busy' })!, /activity/);
 	});
+
+	test('accepts the aggregate-only practice object and rejects anything outside its closed set', () => {
+		const practice = {
+			skillCandidates: [{ id: '0123456789abcdef', sessions: 3 }],
+			corrections: { moments: 4, userCorrections: 2, sessions: 9, sessionsWithCorrections: 3 },
+			skillsByName: { pdf: 2 },
+		};
+		assert.equal(validateEntry({ ...base, practice }), null);
+		assert.equal(validateEntry({ ...base, practice: {} }), null);
+		assert.equal(validateEntry({ ...base, practice: null }), null);
+		assert.match(validateEntry({ ...base, practice: { prompt: 'secret text' } })!, /practice\.prompt/);
+		assert.match(validateEntry({ ...base, practice: { skillCandidates: [{ id: '0123456789abcdef', sessions: 1, keywords: ['leak'] }] } })!, /not an accepted field/);
+		assert.match(validateEntry({ ...base, practice: { corrections: { snippet: 'leak' } } })!, /not an accepted counter/);
+		assert.match(validateEntry({ ...base, practice: 'busy' })!, /practice/);
+	});
 });
 
 describe('POST /api/upload stores the extras', () => {

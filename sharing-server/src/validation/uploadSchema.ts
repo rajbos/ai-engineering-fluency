@@ -1,11 +1,12 @@
 import {
 	MAX_ACTIVITY_JSON_BYTES, MAX_ACTIVITY_NAMED_KEYS, MAX_ACTIVITY_COUNT,
-	MAX_ESTIMATED_COST_USD, MAX_STRING_LENGTHS, MAX_TOKEN_VALUE,
+	MAX_ESTIMATED_COST_USD, MAX_PRACTICE_JSON_BYTES, MAX_PRACTICE_SKILL_CANDIDATES,
+	PRACTICE_SKILL_CANDIDATE_ID_LENGTH, MAX_STRING_LENGTHS, MAX_TOKEN_VALUE,
 } from '../config.js';
-import type { UploadActivity, UploadEntry } from '../db.js';
+import type { UploadActivity, UploadEntry, UploadPractice } from '../db.js';
 
 // Re-export the canonical upload entry types for consumers of this module.
-export type { UploadActivity, UploadEntry };
+export type { UploadActivity, UploadEntry, UploadPractice };
 
 /** Maximum allowed value for the interactions field per upload entry. */
 export const MAX_INTERACTIONS = 100_000;
@@ -102,6 +103,10 @@ export function validateEntry(entry: unknown): string | null {
 		const activityError = validateActivity(e.activity);
 		if (activityError) return activityError;
 	}
+	if (e.practice !== undefined && e.practice !== null) {
+		const practiceError = validatePractice(e.practice);
+		if (practiceError) return practiceError;
+	}
 
 	return null;
 }
@@ -167,4 +172,90 @@ export function validateActivity(value: unknown): string | null {
 
 function isNonNegativeInt(value: unknown): boolean {
 	return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+}
+
+/** Correction counters accepted in `practice.corrections`; anything else is rejected. */
+export const PRACTICE_CORRECTION_KEYS = ['moments', 'userCorrections', 'sessions', 'sessionsWithCorrections'] as const;
+
+/** Skill-candidate ids are fixed-length lowercase hex (see src/teamInsights.ts hashSkillCandidateId). */
+const SKILL_CANDIDATE_ID_PATTERN = new RegExp(`^[0-9a-f]{${PRACTICE_SKILL_CANDIDATE_ID_LENGTH}}$`);
+
+/**
+ * Validates the optional `practice` object: aggregate-only practice insights (issue #2799)
+ * — a capped list of count-only skill candidates, bounded correction counters and a
+ * bounded skill name→count map. Like `activity`, it is a closed set: unknown keys are
+ * rejected so a newer client cannot smuggle free text (prompts, paths) into a field the
+ * dashboards render as a label. The privacy argument per field is in
+ * docs/specs/team-practice-insights.md and docs/sharing-server/TEAM-DATA-SCOPE.md.
+ */
+export function validatePractice(value: unknown): string | null {
+	if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+		return '"practice" must be an object';
+	}
+	const p = value as Record<string, unknown>;
+	const allowed = new Set(['skillCandidates', 'corrections', 'skillsByName']);
+	for (const key of Object.keys(p)) {
+		if (!allowed.has(key)) return `"practice.${key}" is not an accepted field`;
+	}
+	if (p.skillCandidates !== undefined) {
+		if (!Array.isArray(p.skillCandidates)) {
+			return '"practice.skillCandidates" must be an array';
+		}
+		if (p.skillCandidates.length > MAX_PRACTICE_SKILL_CANDIDATES) {
+			return `"practice.skillCandidates" has too many candidates (max ${MAX_PRACTICE_SKILL_CANDIDATES})`;
+		}
+		for (let i = 0; i < p.skillCandidates.length; i++) {
+			const candidate = p.skillCandidates[i];
+			if (typeof candidate !== 'object' || candidate === null || Array.isArray(candidate)) {
+				return `"practice.skillCandidates[${i}]" must be an object`;
+			}
+			const c = candidate as Record<string, unknown>;
+			for (const key of Object.keys(c)) {
+				if (key !== 'id' && key !== 'sessions') return `"practice.skillCandidates[${i}].${key}" is not an accepted field`;
+			}
+			if (typeof c.id !== 'string' || !SKILL_CANDIDATE_ID_PATTERN.test(c.id)) {
+				return `"practice.skillCandidates[${i}].id" must be ${PRACTICE_SKILL_CANDIDATE_ID_LENGTH} lowercase hex characters`;
+			}
+			if (!isNonNegativeInt(c.sessions) || (c.sessions as number) > MAX_ACTIVITY_COUNT) {
+				return `"practice.skillCandidates[${i}].sessions" must be a non-negative integer ≤ ${MAX_ACTIVITY_COUNT.toLocaleString()}`;
+			}
+		}
+	}
+	if (p.corrections !== undefined) {
+		if (typeof p.corrections !== 'object' || p.corrections === null || Array.isArray(p.corrections)) {
+			return '"practice.corrections" must be an object';
+		}
+		const corrections = p.corrections as Record<string, unknown>;
+		for (const key of Object.keys(corrections)) {
+			if (!(PRACTICE_CORRECTION_KEYS as readonly string[]).includes(key)) {
+				return `"practice.corrections.${key}" is not an accepted counter`;
+			}
+			if (!isNonNegativeInt(corrections[key]) || (corrections[key] as number) > MAX_ACTIVITY_COUNT) {
+				return `"practice.corrections.${key}" must be a non-negative integer ≤ ${MAX_ACTIVITY_COUNT.toLocaleString()}`;
+			}
+		}
+	}
+	if (p.skillsByName !== undefined) {
+		const map = p.skillsByName;
+		if (typeof map !== 'object' || map === null || Array.isArray(map)) {
+			return '"practice.skillsByName" must be an object of name → count';
+		}
+		const names = Object.keys(map as object);
+		if (names.length > MAX_ACTIVITY_NAMED_KEYS) {
+			return `"practice.skillsByName" has too many names (max ${MAX_ACTIVITY_NAMED_KEYS})`;
+		}
+		for (const name of names) {
+			if (name.length === 0 || name.length > MAX_STRING_LENGTHS.activityKey) {
+				return `"practice.skillsByName" has a name longer than ${MAX_STRING_LENGTHS.activityKey} characters`;
+			}
+			const count = (map as Record<string, unknown>)[name];
+			if (!isNonNegativeInt(count) || (count as number) > MAX_ACTIVITY_COUNT) {
+				return `"practice.skillsByName" counts must be non-negative integers ≤ ${MAX_ACTIVITY_COUNT.toLocaleString()}`;
+			}
+		}
+	}
+	if (Buffer.byteLength(JSON.stringify(value), 'utf8') > MAX_PRACTICE_JSON_BYTES) {
+		return `"practice" too large (max ${MAX_PRACTICE_JSON_BYTES} bytes)`;
+	}
+	return null;
 }

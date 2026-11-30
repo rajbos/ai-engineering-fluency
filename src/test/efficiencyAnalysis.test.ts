@@ -391,6 +391,8 @@ test('computeEfficiencyDeltas: retry rate is a share that cannot pass 100% and i
 	delete prev.modelEfficiency!.m.retryEditTurns;
 	delete prev.modelEfficiency!.m.retryTrackedEditTurns;
 	const retry = computeEfficiencyDeltas(cur, prev).find(d => d.id === 'retry-rate')!;
+	assert.equal(retry.label, 'Edit retry share');
+	assert.equal(retry.unit, 'percent');
 	assert.equal(retry.cur, 1);
 	assert.equal(retry.prev, null);
 });
@@ -576,6 +578,7 @@ test('computeSkillImpact: compares with/without cohorts and flags favourable dif
 	assert.equal(turns.favorable, true);
 	assert.ok(Math.abs((turns.deltaPct ?? 0) + 60) < 1e-9); // 4 vs 10 → −60%
 	const retry = g.metrics.find(m => m.id === 'retry-rate')!;
+	assert.equal(retry.label, 'Edit retry share'); // a share of edit turns, not retries per edit turn
 	assert.equal(retry.favorable, true);
 });
 
@@ -781,6 +784,43 @@ test('compareModels: picks the winner per metric respecting each metric directio
 	const oneShot = cmp.rows.find(r => r.id === 'one-shot-rate')!;
 	assert.equal(oneShot.winner, 'tie');
 	assert.equal(oneShot.significant, false);
+});
+
+test('computeModelPeriodMetrics: retry share and retries per edit turn are derived separately and never mixed', () => {
+	// 20 edit turns, 6 of them retried, holding 30 retries in all: share 0.3, ratio 1.5 (above 1).
+	const days = [modelDay('2026-07-01', { a: solidModel({ retries: 30, retryEditTurns: 6, retryTrackedEditTurns: 20 }) })];
+	const m = computeModelPeriodMetrics(days, 'a', 'Jul')!;
+	assert.equal(m.retryShare, 0.3);
+	assert.equal(m.retryRate, 1.5);
+});
+
+test('computeModelPeriodMetrics: retry share is a gap, not 0, for data that predates the counter', () => {
+	const m = computeModelPeriodMetrics([modelDay('2026-07-01', { a: solidModel({}) })], 'a', 'Jul')!;
+	assert.equal(m.retryShare, null);
+	assert.equal(m.retryRate, 0.25);
+});
+
+test('computeModelPeriodMetrics: retry share survives the session-record filter path', () => {
+	const records = Array.from({ length: 12 }, (_, i) => sessionRecord({ retries: i < 3 ? 4 : 0, retryEditTurns: i < 3 ? 1 : 0, retryTrackedEditTurns: 1 }));
+	const m = computeModelPeriodMetrics([recordDay('a', records)], 'a', 'Jul', DEFAULT_MODEL_SESSION_FILTER)!;
+	assert.equal(m.filtering.applied, true);
+	assert.equal(m.retryShare, 0.25);   // 3 of 12 edit turns
+	assert.equal(m.retryRate, 1);        // 12 retries / 12 edit turns
+});
+
+test('compareModels: the retry share is a percentage row and retries per edit turn a ratio row, with distinct labels', () => {
+	const a = computeModelPeriodMetrics([modelDay('2026-07-01', { a: solidModel({ retries: 42, retryEditTurns: 6, retryTrackedEditTurns: 20 }) })], 'a', 'Jul')!;
+	const b = computeModelPeriodMetrics([modelDay('2026-07-01', { b: solidModel({ retries: 8, retryEditTurns: 4, retryTrackedEditTurns: 20 }) })], 'b', 'Jul')!;
+	const rows = compareModels(a, b).rows;
+	const share = rows.find(r => r.id === 'retry-share')!;
+	const ratio = rows.find(r => r.id === 'retries-per-edit-turn')!;
+	assert.equal(share.label, 'Edit retry share');
+	assert.equal(share.unit, 'percent');
+	assert.deepEqual([share.a, share.b], [0.3, 0.2]);
+	assert.equal(ratio.label, 'Retries per edit turn');
+	assert.equal(ratio.unit, 'ratio');
+	assert.deepEqual([ratio.a, ratio.b], [2.1, 0.4]);
+	assert.equal(rows.some(r => /retry rate/i.test(r.label)), false);
 });
 
 test('compareModels: higher-is-better metrics award the win to the larger value', () => {
@@ -1846,8 +1886,8 @@ const HARNESS_BASE = { calls: 100, toolCalls: 300, editTurns: 40, oneShotEditTur
 /** Three editors of two kinds: Copilot CLI (cli, lines), VS Code (ide, lines), Claude Code (cli, no lines recorded). */
 function compareDays(): ModelDailyInput[] {
 	return [
-		harnessRow('Copilot CLI', { ...HARNESS_BASE, cost: 20, linesAdded: 3000, linesRemoved: 1000 }),
-		harnessRow('VS Code', { ...HARNESS_BASE, cost: 10, linesAdded: 800, linesRemoved: 200 }),
+		harnessRow('Copilot CLI', { ...HARNESS_BASE, cost: 20, linesAdded: 3000, linesRemoved: 1000, locSessionShare: 10, locCost: 20 }),
+		harnessRow('VS Code', { ...HARNESS_BASE, cost: 10, linesAdded: 800, linesRemoved: 200, locSessionShare: 10, locCost: 10 }),
 		harnessRow('Claude Code', { ...HARNESS_BASE, cost: 40 }),
 	];
 }
@@ -1876,7 +1916,31 @@ test('compareHarnesses: an editor that records no lines is "not measured" (null)
 	assert.equal(claude.linesChanged, null);
 	assert.equal(claude.costPer1kLines, null);
 	assert.deepEqual(claude.linesNotMeasuredBy, ['Claude Code']);
+	assert.deepEqual(claude.linesMeasuredBy, []);
+	assert.equal(claude.costPer1kLinesGap, 'not-measured');
 	assert.equal(claude.costPerTurn, 0.4, 'the other indicators are still computed');
+});
+
+test('compareHarnesses: an editor that measured lines but changed none is a measured 0, not "not measured"', () => {
+	const row = compareHarnesses([harnessRow('Copilot CLI', { ...HARNESS_BASE, cost: 8, locSessionShare: 10, locCost: 8 })], [], { scope: 'editor', window: 'last30' }, NOW).rows[0];
+	assert.equal(row.linesChanged, 0);
+	assert.equal(row.costPer1kLines, null, 'no lines, so no cost per line');
+	assert.equal(row.costPer1kLinesGap, 'no-lines');
+	assert.deepEqual(row.linesMeasuredBy, ['Copilot CLI']);
+	assert.deepEqual(row.linesNotMeasuredBy, []);
+});
+
+test('compareHarnesses: an editor with measured and unmeasured sessions divides only the measured sessions\' cost', () => {
+	const days = [
+		harnessRow('Claude Code', { ...HARNESS_BASE, cost: 30, linesAdded: 1500, linesRemoved: 500, locSessionShare: 4, locCost: 6 }),
+		harnessRow('Claude Code', { ...HARNESS_BASE, cost: 50 }, '2026-07-11'),
+	];
+	const row = compareHarnesses(days, [], { scope: 'editor', window: 'last30' }, NOW).rows[0];
+	assert.equal(row.cost, 80);
+	assert.equal(row.linesChanged, 2000);
+	assert.equal(row.costPer1kLines, 3, '$6 of measured sessions / 2000 lines, not the $80 total');
+	assert.equal(row.costPer1kLinesGap, null);
+	assert.deepEqual(row.linesMeasuredBy, ['Claude Code']);
 });
 
 test('compareHarnesses: a lines field stored as null/absent is not measured even next to measuring days', () => {
@@ -1886,6 +1950,8 @@ test('compareHarnesses: a lines field stored as null/absent is not measured even
 	const row = compareHarnesses(days, [], { scope: 'editor', window: 'last30' }, NOW).rows[0];
 	assert.equal(row.linesChanged, null);
 	assert.equal(row.costPer1kLines, null);
+	assert.equal(row.costPer1kLinesGap, 'not-measured');
+	assert.deepEqual(row.linesNotMeasuredBy, ['Cursor']);
 });
 
 test('compareHarnesses: a kind row divides only the measuring editors\' cost by their lines and names who is left out', () => {

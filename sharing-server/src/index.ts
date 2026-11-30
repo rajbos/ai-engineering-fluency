@@ -41,7 +41,17 @@ export {
 	type ActivityTotals,
 	type ActivityModeKey,
 	type NamedActivitySlice,
+	type TeamPracticeInsights,
+	type SkillCandidateSlice,
+	type PracticeCorrectionsTotals,
+	type CorrectionRepositorySlice,
+	type PracticeNamedSlice,
+	type McpAdoptionSlice,
+	type TeamPracticeFluency,
+	type FluencyStageCount,
+	type FluencyCategoryDistribution,
 } from './teamInsights.js';
+export { computeTeamPracticeInsights, computeTeamPracticeInsightsFromRows } from './teamPracticeInsights.js';
 
 // Auth — reuse so downstream endpoints authenticate the *same* user as core uploads.
 // This is what makes the two datasets joinable on `user_id`.
@@ -92,4 +102,5 @@ export {
 	type UploadRow,
 	type AdminUploadRow,
 	type UploadEntry,
+	type UploadPractice,
 } from './db.js';

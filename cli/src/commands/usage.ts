@@ -8,7 +8,9 @@ import { ProgressTracker } from '../progress';
 import type { PeriodStats, ModelUsage } from '../../../src/types';
 import { getModelTier } from '../../../src/tokenEstimation';
 import { shouldOutputJson } from '../commandUtils';
-import { createDetailsPayload } from './payloads';
+import { budgetFromDetailedStats, createDetailsPayload, createEmptyDetailsPayload } from './payloads';
+import { computeBudgetStatus, formatBudgetProgress, type BudgetStatus } from '../../../src/budgets';
+import { getBudgetConfig } from '../config';
 
 export const usageCommand = new Command('usage')
 	.description('Show token usage for today, current month, last month, and last 30 days')
@@ -16,14 +18,29 @@ export const usageCommand = new Command('usage')
 	.option('-c, --cost', 'Show estimated cost breakdown')
 	.option('--json', 'Output raw JSON (for machine consumption)')
 	.action(async (options) => {
-		const files = await discoverFiles(options);
-		if (!files) { return; }
+		const json = shouldOutputJson(options);
+		const progress = new ProgressTracker(json);
+		progress.show('Scanning for session files...');
+		const files = await discoverSessionFiles();
+		progress.done();
+
+		if (files.length === 0) {
+			// Budget is still reported (with zero spend) so scripts see a stable shape.
+			const budget = computeBudgetStatus(getBudgetConfig(), { monthTokens: 0, monthCostUsd: 0 });
+			if (json) {
+				process.stdout.write(JSON.stringify(createEmptyDetailsPayload(new Date(), budget)));
+			} else {
+				console.log(chalk.yellow('⚠️  No session files found.'));
+			}
+			return;
+		}
 
 		const stats = await calculateStats(files, options);
+		const budget = budgetFromDetailedStats(stats);
 
-		if (shouldOutputJson(options)) {
+		if (json) {
 			// Machine-readable output: emit pure JSON to stdout and exit
-			process.stdout.write(JSON.stringify(createDetailsPayload(stats)));
+			process.stdout.write(JSON.stringify(createDetailsPayload(stats, budget)));
 			return;
 		}
 
@@ -41,25 +58,22 @@ export const usageCommand = new Command('usage')
 			printPeriodStats(period.label, period.emoji, period.stats, options);
 		}
 
+		printBudget(budget);
+
 		console.log(chalk.dim(`Last updated: ${stats.lastUpdated.toLocaleString()}\n`));
 	});
 
-/** Discover session files (quiet when --json is set). */
-async function discoverFiles(options: { json?: boolean }) {
-	const json = shouldOutputJson(options);
-	const progress = new ProgressTracker(json);
-	progress.show('Scanning for session files...');
-	const files = await discoverSessionFiles();
-	progress.done();
-	if (files.length === 0) {
-		if (json) {
-			process.stdout.write('{}');
-		} else {
-			console.log(chalk.yellow('⚠️  No session files found.'));
-		}
-		return null;
-	}
-	return files;
+/** Prints the monthly budget state, when a budget is configured. */
+function printBudget(budget: BudgetStatus | null): void {
+	if (!budget) { return; }
+	const stateText = budget.state === 'exceeded' ? chalk.red('exceeded')
+		: budget.state === 'warning' ? chalk.yellow('warning')
+		: chalk.green('ok');
+	console.log(chalk.bold('💰 Budget (this month)'));
+	console.log(chalk.dim('─'.repeat(55)));
+	console.log(`  ${budget.kind === 'cost' ? 'Cost' : 'Tokens'}:  ${chalk.bold(formatBudgetProgress(budget))}  ${chalk.dim(`(${budget.pct.toFixed(1)}%)`)}  ${stateText}`);
+	console.log(chalk.dim(`  warn ≥ ${budget.warningThresholdPct}% · exceeded ≥ ${budget.exceededThresholdPct}%`));
+	console.log();
 }
 
 /** Calculate detailed stats (quiet when --json is set). */
