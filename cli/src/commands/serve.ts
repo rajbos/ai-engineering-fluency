@@ -375,14 +375,17 @@ export function applyFields(data: unknown, fieldsParam: string): unknown {
 	return out;
 }
 
-/** Keys that would mutate or traverse an object's prototype when used as a property name. */
-const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+/** True for property names that would mutate or traverse an object's prototype. Literal
+ * comparisons (not a Set lookup) so static analysis recognises them as sanitizers. */
+function isUnsafeKey(segment: string): boolean {
+	return segment === '__proto__' || segment === 'constructor' || segment === 'prototype';
+}
 
 function getPath(value: unknown, segments: string[]): unknown {
 	let current = value;
 	for (const segment of segments) {
 		if (current === null || typeof current !== 'object') { return undefined; }
-		if (UNSAFE_KEYS.has(segment)) { return undefined; }
+		if (isUnsafeKey(segment)) { return undefined; }
 		current = Array.isArray(current)
 			? (/^\d+$/.test(segment) ? current[Number(segment)] : undefined)
 			: (current as Record<string, unknown>)[segment];
@@ -407,7 +410,7 @@ function setPath(target: Record<string, unknown>, segments: string[], value: unk
 }
 
 function childOf(container: Record<string, unknown> | unknown[], segment: string): unknown {
-	if (UNSAFE_KEYS.has(segment)) { return undefined; }
+	if (isUnsafeKey(segment)) { return undefined; }
 	return Array.isArray(container) ? container[Number(segment)] : container[segment];
 }
 
@@ -416,7 +419,7 @@ function setChild(container: Record<string, unknown> | unknown[], segment: strin
 		const index = Number(segment);
 		while (container.length <= index) { container.push(undefined); }
 		container[index] = value;
-	} else if (!UNSAFE_KEYS.has(segment)) {
+	} else if (!isUnsafeKey(segment)) {
 		container[segment] = value;
 	}
 }
