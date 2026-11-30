@@ -10,6 +10,7 @@ import * as vscode from 'vscode';
 // We can test timer management and the syncQueue serialization.
 // Most sync methods require heavy I/O mocking.
 import { SyncService, parseConsentTimestamp, type SyncServiceDeps } from '../../src/backend/services/syncService';
+import { computeBackendSharingPolicy } from '../../src/backend/sharingProfile';
 import { CredentialService } from '../../src/backend/services/credentialService';
 import { DataPlaneService } from '../../src/backend/services/dataPlaneService';
 import { BackendUtility } from '../../src/backend/services/utilityService';
@@ -2737,4 +2738,54 @@ test('estimateTokenCountsFromMessage reads message text or parts and string resp
 	assert.deepEqual(estimate({ message: { text: 'abcd' }, response: [{ value: 'xy' }, { value: 3 }, null] }), { inputTokens: 4, outputTokens: 2 });
 	assert.deepEqual(estimate({ message: { parts: [{ text: 'ab' }, { text: 'c' }, {}] } }), { inputTokens: 3, outputTokens: 0 });
 	assert.deepEqual(estimate({}), { inputTokens: 0, outputTokens: 0 });
+});
+
+test('syncService: sharing-server entries carry aggregate-only practice payloads from the scanned sessions', async () => {
+	const prompt = 'run the full test suite and fix all failures in the auth module';
+	const today = new Date().toISOString().slice(0, 10);
+	const cache = {
+		tokens: 15, interactions: 1, mtime: Date.now(), lastInteraction: new Date().toISOString(),
+		modelUsage: { 'gpt-4o': { inputTokens: 10, outputTokens: 5, sessions: 1 } },
+		dailyRollups: { [today]: { tokens: 15, actualTokens: 0, thinkingTokens: 0, interactions: 1, modelUsage: { 'gpt-4o': { inputTokens: 10, outputTokens: 5, sessions: 1 } } } },
+		usageAnalysis: {
+			firstUserPrompt: prompt,
+			correctionCounts: { userCorrections: 1, editRetries: 0, editSelfCorrections: 0, toolErrors: 1, toolErrorsRetried: 0, agentSelfCorrections: 0, escalatedUserCorrections: 0 },
+			skillCalls: { total: 3, byName: { pdf: 3 } },
+		} as any,
+	};
+	const svc = makeService({
+		getCopilotSessionFiles: async () => ['/ws/a/s1.jsonl', '/ws/a/s2.jsonl'],
+		getSessionFileDataCached: async () => cache,
+		getEditorLabel: () => 'VS Code',
+	});
+	const computed = await (svc as any).computeDailyRollupsFromLocalSessions({ lookbackDays: 7, includeEditorDimension: true });
+	assert.equal(computed.practiceSources.length, 2, 'both cached sessions contribute a practice source');
+	const settings = { datasetId: 'ds', lookbackDays: 7 } as any;
+	const sharingPolicy = computeBackendSharingPolicy({ enabled: true, profile: 'teamAnonymized', shareWorkspaceMachineNames: false } as any);
+	const entries = (svc as any).buildSharingServerEntries(computed.rollups, settings, sharingPolicy, {}, {}, computed.practiceSources);
+	assert.equal(entries.length, 1, 'both sessions merge into one rollup row');
+	const practice = entries[0].practice;
+	assert.ok(practice, 'the entry carries a practice payload');
+	assert.deepEqual(Object.keys(practice).sort(), ['corrections', 'skillCandidates', 'skillsByName']);
+	assert.equal(practice.skillCandidates.length, 1);
+	assert.equal(practice.skillCandidates[0].sessions, 2);
+	assert.match(practice.skillCandidates[0].id, /^[0-9a-f]{16}$/);
+	assert.deepEqual(practice.corrections, { moments: 4, userCorrections: 2, sessions: 2, sessionsWithCorrections: 2 });
+	assert.deepEqual(practice.skillsByName, { pdf: 6 }); // two sessions, 3 calls each
+	const serialized = JSON.stringify(entries);
+	assert.ok(!serialized.includes('auth module'), 'prompt text must not be uploaded');
+	assert.ok(!serialized.includes('/ws/a'), 'session file paths must not be uploaded');
+});
+
+test('syncService: entries without practice sources upload unchanged (no practice field)', async () => {
+	const svc = makeService({ getEditorLabel: () => 'VS Code' });
+	const settings = { datasetId: 'ds', lookbackDays: 7 } as any;
+	const sharingPolicy = computeBackendSharingPolicy({ enabled: true, profile: 'teamAnonymized', shareWorkspaceMachineNames: false } as any);
+	const rollups = new Map([['k', {
+		key: { day: new Date().toISOString().slice(0, 10), model: 'gpt-4o', workspaceId: 'ws', machineId: 'm', editor: 'VS Code' },
+		value: { inputTokens: 10, outputTokens: 5, interactions: 1 },
+	}]]);
+	const entries = (svc as any).buildSharingServerEntries(rollups, settings, sharingPolicy, {}, {});
+	assert.equal(entries.length, 1);
+	assert.equal(entries[0].practice, undefined);
 });

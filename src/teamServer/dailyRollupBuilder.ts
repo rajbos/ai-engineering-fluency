@@ -15,6 +15,7 @@ import type { DailyRollupKey } from './rollups';
 import { upsertDailyRollup } from './rollups';
 import type { DailyRollupValue, ChatRequest } from './types';
 import type { SessionFileCache, ModelUsage, DailyRollupEntry, SessionUsageAnalysis } from '../types';
+import type { PracticeInsightSessionSource } from '../teamInsights';
 import { BackendUtility } from './utility';
 import { isCopilotFusionAutoSession, resolveCopilotRouterModel } from '../hydrafusion';
 import { isJsonlContent } from '../tokenEstimation';
@@ -121,6 +122,13 @@ export interface ComputedDailyRollups {
 	workspaceNamesById: Record<string, string>;
 	machineNamesById: Record<string, string>;
 	editorTypeByFile: Map<string, string>;
+	/**
+	 * Per-session practice-insight sources (issue #2799) collected from the cached usage
+	 * analysis while scanning, grouped by the host into per-(day, workspace) `practice`
+	 * payloads via buildPracticeInsightsLookup(). Aggregate-only: prompts and snippets are
+	 * consumed by clustering inside src/teamInsights.ts and never leave the machine.
+	 */
+	practiceSources: PracticeInsightSessionSource[];
 	/**
 	 * Number of discovered session files that could not be read, parsed or
 	 * stat'ed. These failures are logged and skipped, so an empty `rollups`
@@ -584,11 +592,13 @@ userId: string | undefined,
 rollups: Map<string, { key: DailyRollupKey; value: DailyRollupValue }>,
 startMs: number,
 now: Date,
-editor?: string
+editor?: string,
+practiceSources?: PracticeInsightSessionSource[]
 ): Promise<boolean> {
 try {
 const cachedData = await this.deps.sessionHandlers.getSessionFileDataCached!(sessionFile, fileMtimeMs, fileSize);
 if (!this.validateCachedData(cachedData, sessionFile)) { return false; }
+if (practiceSources) { this.collectPracticeSource(cachedData, sessionFile, fileMtimeMs, workspaceId, startMs, practiceSources); }
 if (cachedData.dailyRollups && Object.keys(cachedData.dailyRollups).length > 0) {
 return this.processDailyRollupsFastPath(cachedData, workspaceId, machineId, userId, rollups, editor, startMs);
 }
@@ -709,6 +719,38 @@ return this.buildDayModelInteractionsFromDeltaJsonl(content, fileMtimeMs, startM
 return this.buildDayModelInteractionsFromJson(content, fileMtimeMs, startMs, sessionFile);
 }
 }
+	/**
+	 * Collect one session's aggregate-only practice-insight source from its cached usage
+	 * analysis (issue #2799). The session counts toward the UTC day of its last interaction
+	 * (never before the file mtime), so a multi-day session's practice signals are attributed
+	 * to exactly one day and never double-counted across the window; sessions whose last
+	 * activity falls before the lookback window are skipped. The prompt itself is kept here
+	 * only so src/teamInsights.ts can cluster it locally — it is never uploaded.
+	 */
+	protected collectPracticeSource(
+		cachedData: SessionFileCache,
+		sessionFile: string,
+		fileMtimeMs: number,
+		workspaceId: string,
+		startMs: number,
+		out: PracticeInsightSessionSource[],
+	): void {
+		const analysis = cachedData.usageAnalysis;
+		if (!analysis) { return; }
+		const lastMs = this.utility.normalizeTimestampToMs(cachedData.lastInteraction) ?? fileMtimeMs;
+		const dayMs = Math.max(lastMs, fileMtimeMs);
+		if (!Number.isFinite(dayMs) || dayMs < startMs) { return; }
+		out.push({
+			file: sessionFile,
+			day: this.utility.toUtcDayKey(new Date(dayMs)),
+			workspaceId,
+			lastInteraction: cachedData.lastInteraction ?? null,
+			firstUserPrompt: analysis.firstUserPrompt ?? null,
+			correctionCounts: analysis.correctionCounts,
+			skillCalls: analysis.skillCalls,
+		});
+	}
+
 	/**
 	 * Extract fluency metrics from cached session data and serialize for storage.
 	 * @param cachedData - The cached session file data
@@ -1138,6 +1180,8 @@ upsertDailyRollup(ctx.rollups, key, { inputTokens, outputTokens, interactions: 1
 		workspaceNamesById: Record<string, string>;
 		machineNamesById: Record<string, string>;
 		editorTypeByFile: Map<string, string>;
+		/** Per-session practice-insight sources (issue #2799), collected from the cached usage analysis. */
+		practiceSources: PracticeInsightSessionSource[];
 		/**
 		 * Number of discovered session files that could not be read, parsed or
 		 * stat'ed. These failures are logged and skipped, so an empty `rollups`
@@ -1166,6 +1210,7 @@ upsertDailyRollup(ctx.rollups, key, { inputTokens, outputTokens, interactions: 1
 		const workspaceNamesById: Record<string, string> = {};
 		const machineNamesById: Record<string, string> = {};
 		const editorTypeByFile = new Map<string, string>();
+		const practiceSources: PracticeInsightSessionSource[] = [];
 		const machineName = this.utility.normalizeNameForStorage(this.utility.stripHostnameDomain(os.hostname()));
 		if (machineName) { machineNamesById[machineId] = machineName; }
 
@@ -1180,7 +1225,7 @@ upsertDailyRollup(ctx.rollups, key, { inputTokens, outputTokens, interactions: 1
 				skipMtimeFilter, startMs, now, machineId, userId,
 				includeEditorDimension, useCachedData, rollups,
 				workspaceNamesById, totalFiles, onProgress, progress,
-				editorTypeByFile, collectEditorType
+				editorTypeByFile, collectEditorType, practiceSources
 			});
 		}
 
@@ -1189,7 +1234,7 @@ upsertDailyRollup(ctx.rollups, key, { inputTokens, outputTokens, interactions: 1
 		if (progress.filesFailed > 0) {
 			this.deps.logger.warn(`Backend sync: ${progress.filesFailed} session file(s) could not be read or parsed and were left out of the rollups`);
 		}
-		return { rollups, workspaceNamesById, machineNamesById, editorTypeByFile, filesFailed: progress.filesFailed };
+		return { rollups, workspaceNamesById, machineNamesById, editorTypeByFile, practiceSources, filesFailed: progress.filesFailed };
 	}
 
 	protected async tryProcessSpecialSession(
@@ -1222,6 +1267,8 @@ upsertDailyRollup(ctx.rollups, key, { inputTokens, outputTokens, interactions: 1
 			progress: { filesSkipped: number; filesProcessed: number; cacheHits: number; cacheMisses: number; filesFailed: number };
 			editorTypeByFile: Map<string, string>;
 			collectEditorType: boolean;
+			/** Collected per-session practice-insight sources (issue #2799), when the caller wants them. */
+			practiceSources?: PracticeInsightSessionSource[];
 		}
 	): Promise<void> {
 		// Classify the editor type before the lookback filter so that every
@@ -1250,7 +1297,7 @@ upsertDailyRollup(ctx.rollups, key, { inputTokens, outputTokens, interactions: 1
 		await this.ensureWorkspaceNameResolved(workspaceId, sessionFile, ctx.workspaceNamesById);
 		if (ctx.useCachedData) {
 			const fileStat = await this.deps.sessionHandlers.statSessionFile(sessionFile);
-			const cacheSuccess = await this.processCachedSessionFile(sessionFile, fileMtimeMs, fileStat.size, workspaceId, ctx.machineId, ctx.userId, ctx.rollups, ctx.startMs, ctx.now, editorForRollup);
+			const cacheSuccess = await this.processCachedSessionFile(sessionFile, fileMtimeMs, fileStat.size, workspaceId, ctx.machineId, ctx.userId, ctx.rollups, ctx.startMs, ctx.now, editorForRollup, ctx.practiceSources);
 			if (cacheSuccess) { ctx.progress.cacheHits++; return; }
 			ctx.progress.cacheMisses++;
 		}

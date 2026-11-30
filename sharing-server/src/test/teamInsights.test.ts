@@ -73,7 +73,7 @@ const ACTIVITY_TOTAL_KEYS = ['sessions', 'modes', 'toolCalls', 'mcpCalls', 'uplo
 
 function assertPrivateProjection(result: TeamInsights): void {
 	keys(result, ['days', 'startDay', 'endDay', 'summary', 'members', 'self', 'cohorts', 'daily', 'quartiles',
-		'dimensions', 'unnamedRepositories', 'trends', 'activity', 'cost']);
+		'dimensions', 'unnamedRepositories', 'trends', 'activity', 'cost', 'practice']);
 	keys(result.dimensions, ['models', 'editors', 'repositories']);
 	for (const slice of [...result.dimensions.models, ...result.dimensions.editors, ...result.dimensions.repositories]) {
 		keys(slice, SLICE_KEYS);
@@ -95,6 +95,28 @@ function assertPrivateProjection(result: TeamInsights): void {
 		keys(named, ['name', 'calls', 'activeUsers', 'ownCalls']);
 	}
 	keys(result.cost, ['totalCostUsd', 'ownCostUsd', 'activeUsersWithCost']);
+	keys(result.practice, ['skillCandidates', 'corrections', 'skills', 'mcpAdoption', 'fluency']);
+	for (const candidate of result.practice.skillCandidates) {
+		keys(candidate, ['id', 'sessions', 'uploaders', 'ownSessions']);
+		assert.match(candidate.id, /^[0-9a-f]{16}$/);
+	}
+	keys(result.practice.corrections, ['team', 'self', 'byRepository']);
+	keys(result.practice.corrections.team, ['moments', 'userCorrections', 'sessions', 'sessionsWithCorrections', 'uploaders']);
+	keys(result.practice.corrections.self, ['moments', 'userCorrections', 'sessions', 'sessionsWithCorrections']);
+	for (const repo of result.practice.corrections.byRepository) {
+		keys(repo, ['label', 'moments', 'userCorrections', 'sessions', 'sessionsWithCorrections', 'sharePercent',
+			'uploaders', 'ownMoments', 'ownSessionsWithCorrections', 'ownSessions']);
+	}
+	for (const skill of result.practice.skills) keys(skill, ['name', 'calls', 'activeUsers', 'ownCalls']);
+	for (const server of result.practice.mcpAdoption) {
+		keys(server, ['name', 'calls', 'uploaders', 'adoptionPercent', 'ownCalls']);
+	}
+	keys(result.practice.fluency, ['scoredMembers', 'selfOverallStage', 'overall', 'categories']);
+	for (const stage of result.practice.fluency.overall) keys(stage, ['stage', 'members']);
+	for (const category of result.practice.fluency.categories) {
+		keys(category, ['category', 'stages']);
+		for (const stage of category.stages) keys(stage, ['stage', 'members']);
+	}
 	// No grouping ids leak through any nested object.
 	assert.ok(!/"user_?[iI]d"/.test(JSON.stringify(result)));
 	keys(result.summary, ['activeUsers', 'inputTokens', 'outputTokens', 'totalTokens', 'interactions', 'averageTokens', 'medianTokens']);

@@ -1,10 +1,15 @@
 import { getTeamUsageDays } from './db.js';
 import { computeTeamBreakdowns, type TeamBreakdowns } from './teamBreakdowns.js';
+import { computeTeamPracticeInsights, type TeamPracticeInsights } from './teamPracticeInsights.js';
 
 export type {
 	TeamBreakdowns, DimensionSlice, DimensionTrend, TeamActivity, ActivityTotals,
 	ActivityModeKey, NamedActivitySlice,
 } from './teamBreakdowns.js';
+export type {
+	TeamPracticeInsights, SkillCandidateSlice, PracticeCorrectionsTotals, CorrectionRepositorySlice,
+	PracticeNamedSlice, McpAdoptionSlice, TeamPracticeFluency, FluencyStageCount, FluencyCategoryDistribution,
+} from './teamPracticeInsights.js';
 
 export type UsageCohort = 'Light' | 'Medium' | 'Heavy' | 'Very heavy';
 
@@ -48,6 +53,8 @@ export interface TeamInsights extends TeamBreakdowns {
 		activeUsers: number;
 	}>;
 	quartiles: { q1: number; q2: number; q3: number };
+	/** Aggregate-only practice insights (skill candidates, correction hotspots, skill/MCP adoption, fluency distribution). */
+	practice: TeamPracticeInsights;
 }
 
 export function parseTeamDays(raw: string | undefined): number {
@@ -152,6 +159,9 @@ export function getTeamInsights(viewerId: number, days: number): TeamInsights {
 		days, startDay, endDay, summary, members,
 		self: members.find(member => member.isSelf) ?? emptyMember(true),
 		cohorts, daily, quartiles,
+		// Aggregate-only practice insights (issue #2799): counts and work-context labels
+		// with the viewer's own numbers, no per-peer rows or per-member scores.
+		practice: computeTeamPracticeInsights(viewerId, startDay, endDay, daily.map(day => day.day), [...byUser.keys()]),
 		// Work-context breakdowns (model, editor, repository, activity) as team aggregates
 		// plus the viewer's own share; still no per-peer labels.
 		...computeTeamBreakdowns(viewerId, startDay, endDay, daily.map(day => day.day)),
