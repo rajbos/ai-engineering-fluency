@@ -31,7 +31,7 @@ import { isUnsafeObjectKey } from './utils/protoGuard';
  * conversion below checks every field it reads. A test keeps this equal to the extension's version,
  * so a bump there is a reminder to check the conversion and raise this too.
  */
-export const EXTENSION_SESSION_CACHE_MIN_VERSION = 89;
+export const EXTENSION_SESSION_CACHE_MIN_VERSION = 90;
 
 /** The snapshot envelope version written by CacheManager (`SNAPSHOT_SCHEMA_VERSION`). */
 export const EXTENSION_SNAPSHOT_SCHEMA_VERSION = 1;
