@@ -40,6 +40,7 @@ Requires **Node.js 22.14 or later**. The first run parses every session file it 
 | [`usage-analysis`](#integration-commands-chart-usage-analysis-all) | Usage-analysis payload (integration) | `--json`, `--repeated-tasks` |
 | [`all`](#integration-commands-chart-usage-analysis-all) | Every payload in one call (integration) | `--json` (required) |
 | [`compare`](#compare--compare-harnesses) | Efficiency › Compare per editor or kind of harness: cost per turn, cost per 1K lines, one-shot rate, skills, tool failures | `--scope` (editor or kind), `--window`, `--json` |
+| [`cost-by-repo`](#cost-by-repo--cost-per-repository) | Estimated cost per repository (worktrees/clones count once), with JSON/CSV export | `--json`, `--csv`, `--pricing`, `--since`, `--groups`, `--group` |
 
 Global options, valid before any command:
 
@@ -392,6 +393,26 @@ ai-engineering-fluency compare --json
 - `--json` — the comparison as JSON; `-v, --verbose` — show debug log discovery details.
 
 Cost per turn and cost per 1K changed lines are shown together; read them side by side. A harness that does not record lines changed shows **Not measured** (never 0) and is left out of the cost per line, and the output names which editors are included. Ratios with too few turns, edit turns or sessions show `—`. Skill figures are detection counts: 0 can mean the adapter does not detect skills. Skill and tool columns cover only the last 12 weeks of sessions.
+
+### `cost-by-repo` — Cost per Repository
+
+Estimated cost per repository on this machine. Sessions are grouped with the same workspace grouping the extension uses, so worktrees, scratch clones and remote-spelling variants of one repository count as a single row; sessions that name no workspace land in an `Unknown` row. Costs are estimates from the bundled model price list (`modelPricing.json`), not your bill.
+
+```bash
+ai-engineering-fluency cost-by-repo                          # table
+ai-engineering-fluency cost-by-repo --json                   # machine-readable JSON
+ai-engineering-fluency cost-by-repo --csv report.csv         # export CSV (use "-" for stdout)
+ai-engineering-fluency cost-by-repo --since 2026-01-01       # only sessions active since a date
+ai-engineering-fluency cost-by-repo --pricing copilot        # Copilot AI-credit rates instead of provider API rates
+ai-engineering-fluency cost-by-repo --groups my-groups.json --group work   # fold repos into named buckets
+```
+
+- `--json` — the report as JSON (one row per repository group plus a total).
+- `--csv <file>` — the same rows as CSV (`bucket, repository, displayName, canonicalPath, sessions, inputTokens, cachedReadTokens, cacheCreationTokens, outputTokens, thinkingTokens, tokens, costUsd, firstSeen, lastSeen, models, memberPaths`), CRLF line endings; `-` writes to stdout.
+- `--pricing <source>` — `provider` (default, API rates) or `copilot` (each model's Copilot AI-credit pricing when the price list has it).
+- `--since <date>` — only sessions active since `YYYY-MM-DD`.
+- `--groups <file>` — repo-group rules JSON; defaults to `~/.ai-fluency/repo-groups.json` when that file exists. Shape: `{ "groups": [ { "name": "work", "remotePrefix": "github.com/myorg/" }, { "name": "client-x", "pathPrefix": "C:/clients/x/" } ] }` — first matching rule wins, unmatched repositories stay one row each.
+- `--group <name>` — only show rows in that bucket.
 
 ### Integration commands: `chart`, `usage-analysis`, `all`
 

@@ -150,8 +150,8 @@ function caseFolds(platform: string): boolean {
 	return platform === 'win32' || platform === 'darwin';
 }
 
-/** Comparison key for "is this the same folder?" on the given platform. */
-function samePathKey(p: string, platform: string): string {
+/** Comparison key for "is this the same folder?" on the given platform. Exported so callers that map sessions to groups (e.g. repoCostReport) key paths exactly like the grouping does. */
+export function samePathKey(p: string, platform: string): string {
 	const slashed = p.replace(/\\/g, '/').replace(/\/+$/, '');
 	return caseFolds(platform) ? slashed.toLowerCase() : slashed;
 }
