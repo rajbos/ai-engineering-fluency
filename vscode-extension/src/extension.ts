@@ -382,7 +382,7 @@ import { countDelegationToolCalls } from '../../src/taskClassification';
 // --- Stats helpers ---
 import { addModelUsage, addLanguageUsage, computeUtcDateRanges, aggregatePeriodStats, makePeriodAccumulator, computeSessionTotalTokens, computeSessionDurationMs, type SessionAggregateInput } from '../../src/statsHelpers';
 import { repositoryKey, addTaskCategoryToDailyEntry as _addTaskCategoryToDailyEntry, recordDaySession, sessionCountingForCache, type SessionCounting } from '../../src/statsHelpers';
-import { LAST_30_DAYS, sessionCountsAsSession } from '../../src/sessionCounting';
+import { LAST_30_DAYS, sessionContributesToTotals, sessionCountsAsSession } from '../../src/sessionCounting';
 
 // --- GitHub & agent sessions ---
 import {
@@ -5445,7 +5445,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 	/** A preload entry built from cached data alone, without a stat (the instant paint, a stopped WSL distro). */
 	private preloadFromCacheEntry(sessionFile: string, sessionData: SessionFileCache): SessionFilePreload {
 		const stat = { size: sessionData.size ?? 0, mtime: new Date(sessionData.mtime) } as unknown as import('fs').Stats;
-		const details = sessionData.interactions > 0 ? this.buildMinimalPreloadDetails(sessionFile, stat, sessionData) : undefined;
+		const details = this.isSessionDataCountable(sessionFile, sessionData) ? this.buildMinimalPreloadDetails(sessionFile, stat, sessionData) : undefined;
 		return { sessionFile, mtime: sessionData.mtime, fileSize: sessionData.size ?? 0, sessionData, wasCached: true, details };
 	}
 
@@ -5795,7 +5795,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		// for delta-based .jsonl files) during the hot preloading loop. Use the detail cache when
 		// already populated (e.g. warm run), or fall back to a lightweight stub built from sessionData.
 		// The details panel fetches full details on demand; repository is not needed for stats.
-		const details = sessionData.interactions > 0
+		const details = this.isSessionDataCountable(sessionFile, sessionData)
 			? ((await this.getSessionFileDetailsFromCache(sessionFile, fileStats)) ?? this.buildMinimalPreloadDetails(sessionFile, fileStats, sessionData))
 			: undefined;
 		preloaded.push({ sessionFile, mtime, fileSize, sessionData, wasCached, details } as SessionFilePreload);
@@ -5806,6 +5806,12 @@ class CopilotTokenTracker implements vscode.Disposable {
 			// Yield after CPU-intensive cache-miss work to keep VS Code responsive
 			await yieldToEventLoop();
 		}
+	}
+
+	/** Whether a cached session file feeds the totals: has interactions, or is a sub-agent transcript with tokens (issue #2834). */
+	private isSessionDataCountable(sessionFile: string, sessionData: Pick<SessionFileCache, 'tokens' | 'actualTokens' | 'interactions'>): boolean {
+		const tokens = (sessionData.actualTokens ?? 0) > 0 ? sessionData.actualTokens! : sessionData.tokens;
+		return sessionContributesToTotals({ tokens, interactions: sessionData.interactions, file: sessionFile });
 	}
 
 	/**
@@ -6882,7 +6888,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 
 			if (preloaded) {
 				sessionDataResults = preloaded.map(p => {
-					if (p.sessionData.interactions === 0 || !p.details) { return null; }
+					if (!this.isSessionDataCountable(p.sessionFile, p.sessionData) || !p.details) { return null; }
 					return { sessionFile: p.sessionFile, sessionData: p.sessionData, details: p.details, mtime: p.mtime, wasCached: p.wasCached };
 				});
 			} else {
@@ -6934,7 +6940,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			const cachedData = this.getCachedSessionData(sessionFile);
 			const wasCached = isFullCacheHit(cachedData, mtime, fileSize);
 			const sessionData = await this.getSessionFileDataCached(sessionFile, mtime, fileSize);
-			if (sessionData.interactions === 0) { this.debugCrashLog(`done  [${i + 1}/${sessionFiles.length}] ${sessionFile} (0 interactions, skipped)`); return null; }
+			if (!this.isSessionDataCountable(sessionFile, sessionData)) { this.debugCrashLog(`done  [${i + 1}/${sessionFiles.length}] ${sessionFile} (0 interactions, skipped)`); return null; }
 			const details = await this.getSessionFileDetails(sessionFile);
 			this.debugCrashLog(`done  [${i + 1}/${sessionFiles.length}] ${sessionFile}`);
 			return { sessionFile, sessionData, details, mtime, wasCached };
@@ -8861,7 +8867,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		const interactions = sessionData.interactions;
 		const sessionTokens = (sessionData.actualTokens ?? 0) > 0 ? sessionData.actualTokens! : sessionData.tokens;
 		// A file without tokens or interactions is not a session, anywhere (src/sessionCounting.ts).
-		if (interactions === 0 || sessionTokens <= 0) { return; }
+		if (!sessionContributesToTotals({ tokens: sessionTokens, interactions, file: sessionFile })) { return; }
 		// A sub-agent transcript adds its usage to the period but is folded into its parent session (0 or 1).
 		const counts = Number(sessionCountsAsSession({ tokens: sessionTokens, interactions, file: sessionFile }));
 		const analysis = sessionData.usageAnalysis || this.buildDefaultSessionAnalysis();
