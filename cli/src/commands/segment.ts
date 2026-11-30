@@ -17,6 +17,8 @@ import * as path from 'path';
 import * as os from 'os';
 import { discoverSessionFiles, calculateDetailedStats, formatTokens } from '../helpers';
 import { writeFileAtomic } from '../cliCache';
+import { getBudgetConfig } from '../config';
+import { computeBudgetStatus, formatBudgetProgress, type BudgetStatus } from '../../../src/budgets';
 
 const SEGMENT_CACHE_DIR = path.join(os.homedir(), '.copilot-token-tracker');
 const SEGMENT_CACHE_PATH = path.join(SEGMENT_CACHE_DIR, 'omp-segment-cache.json');
@@ -34,6 +36,8 @@ export interface SegmentCacheFile {
 	todayTokens: number;
 	thisMonthTokens: number;
 	last30DaysTokens: number;
+	/** Active monthly budget from the CLI config, or null when none is configured. Absent in caches written before budgets existed. */
+	budget?: BudgetStatus | null;
 }
 
 export interface SegmentCacheRead {
@@ -53,7 +57,8 @@ export function readSegmentCache(ttlMinutes: number, cachePath: string = SEGMENT
 			typeof data.updatedAt !== 'string' ||
 			typeof data.todayTokens !== 'number' ||
 			typeof data.thisMonthTokens !== 'number' ||
-			typeof data.last30DaysTokens !== 'number'
+			typeof data.last30DaysTokens !== 'number' ||
+			(data.budget !== undefined && data.budget !== null && typeof data.budget !== 'object')
 		) {
 			return null;
 		}
@@ -239,6 +244,7 @@ export function buildJsonPayload(entry: SegmentCacheFile, cached: boolean): stri
 		monthFormatted: formatTokens(entry.thisMonthTokens),
 		last30DaysFormatted: formatTokens(entry.last30DaysTokens),
 		formatted: entry.formatted,
+		budget: entry.budget ?? null,
 		updatedAt: entry.updatedAt,
 		cached,
 	});
@@ -260,26 +266,36 @@ function emitSegment(entry: SegmentCacheFile, options: SegmentOptions, cached: b
 	process.stdout.write(options.json ? buildJsonPayload(entry, cached) : entry.formatted);
 }
 
-/** Discover session files and compute today/month/30d token totals (cache-miss path). */
+/** Discover session files and compute today/month/30d token totals plus the budget state (cache-miss path). */
 async function computeSegmentEntry(): Promise<SegmentCacheFile> {
 	const files = await discoverSessionFiles();
 	let todayTokens = 0;
 	let thisMonthTokens = 0;
 	let last30DaysTokens = 0;
+	let budget: BudgetStatus | null = null;
 
 	if (files.length > 0) {
 		const stats = await calculateDetailedStats(files);
 		todayTokens = stats.today.tokens;
 		thisMonthTokens = stats.month.tokens;
 		last30DaysTokens = stats.last30Days.tokens;
+		budget = computeBudgetStatus(getBudgetConfig(), {
+			monthTokens: stats.month.tokens,
+			monthCostUsd: stats.month.estimatedCostCopilot ?? 0,
+			monthModelUsage: stats.month.modelUsage,
+		});
+	} else {
+		budget = computeBudgetStatus(getBudgetConfig(), { monthTokens: 0, monthCostUsd: 0 });
 	}
 
+	const base = `${formatTokens(todayTokens)} today · ${formatTokens(thisMonthTokens)} month · ${formatTokens(last30DaysTokens)} 30d`;
 	return {
 		updatedAt: new Date().toISOString(),
-		formatted: `${formatTokens(todayTokens)} today · ${formatTokens(thisMonthTokens)} month · ${formatTokens(last30DaysTokens)} 30d`,
+		formatted: budget ? `${base} · ${formatBudgetProgress(budget)}` : base,
 		todayTokens,
 		thisMonthTokens,
 		last30DaysTokens,
+		budget,
 	};
 }
 

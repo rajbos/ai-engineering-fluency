@@ -209,13 +209,28 @@ Options:
   --ttl <minutes>   Segment cache TTL in minutes (default: 5)
   --refresh         Force refresh — bypass the segment output cache
   --hide-zero       Output nothing when both token counts are zero
-  --json            Output structured JSON (today/month/30d, raw + formatted) instead of
-                     the formatted string. Uses the same fast cache — use this (not
-                     `usage --json`) if you need per-field values, e.g. for a custom
-                     prompt hook like posh-hook.ps1.
+  --json            Output structured JSON (today/month/30d, raw + formatted, plus the
+                     `budget` key) instead of the formatted string. Uses the same fast
+                     cache — use this (not `usage --json`) if you need per-field values,
+                     e.g. for a custom prompt hook like posh-hook.ps1.
   --no-cache        Also bypass the underlying session file cache
   -h, --help        Show help
 ```
+
+### Budget in the segment
+
+When a monthly budget is configured (`ai-engineering-fluency budget set --tokens <n>` or
+`--cost <usd>`, or `aiEngineeringFluency.budget.*` in VS Code — see
+[docs/cli/README.md](../docs/cli/README.md#budget--monthly-budget--alerts)), the formatted
+segment appends `spent / budget` for the current month, and `segment --json` carries it as
+`budget: { kind, limit, spent, pct, state, … }` (`null` when no budget is set):
+
+```
+ 󱊤 1.2K today · 4.5K month · 45.3K 30d · $3.20/$10.00
+```
+
+The segment shows the warning/exceeded state only via the `budget.state` field in `--json`;
+the OMP template itself just renders the string. Budgets are local-only — nothing is uploaded.
 
 ### Force a refresh
 
