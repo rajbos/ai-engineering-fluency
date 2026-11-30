@@ -28,7 +28,7 @@ import { groupWorkspaces, groupFolders, stripWindowsLongPathPrefix, type Workspa
 import { buildWorkspaceCustomization, type WorkspaceCustomization } from '../../src/customizationMatrix';
 import { prefetchWorkspaceGroupingProbes } from '../../src/workspaceGroupingProbes';
 import { getTimeWindowStartDate } from '../../src/timeWindows';
-import { last30DaysStartKey as sharedLast30DaysStartKey, lastActiveDayKey, sessionCountsAsSession } from '../../src/sessionCounting';
+import { last30DaysStartKey as sharedLast30DaysStartKey, lastActiveDayKey, sessionContributesToTotals, sessionCountsAsSession } from '../../src/sessionCounting';
 import { buildRepeatedTaskReport, scheduledRunOf, type RepeatedTaskSessionSource } from '../../src/repeatedTasks';
 import { automationRunName, CopilotAutomationRunsAccess, getCopilotAppDataDbPath } from '../../src/copilotAutomationRuns';
 import { readClaudeScheduledTasks } from '../../src/scheduledTaskSources';
@@ -715,7 +715,7 @@ export async function calculateDetailedStats(
 
 	for (const data of sessionResults) {
 		// A file without tokens or interactions is not a session (shared rule: src/sessionCounting.ts).
-		if (!data || data.tokens === 0 || data.interactions <= 0) {
+		if (!data || !sessionContributesToTotals({ tokens: data.tokens, interactions: data.interactions, file: data.file })) {
 			continue;
 		}
 
@@ -881,7 +881,7 @@ export async function calculateUsageAnalysisStats(sessionFiles: string[], option
 
 			const editor = getEditorSourceFromPath(file);
 			// A file without tokens or interactions is not a session, anywhere (src/sessionCounting.ts).
-			if (!data || effectiveTokens(data) <= 0 || data.interactions <= 0) { continue; }
+			if (!data || !sessionContributesToTotals({ tokens: effectiveTokens(data), interactions: data.interactions, file })) { continue; }
 			// A sub-agent transcript adds its usage to the period but is folded into its parent session.
 			const countsAsSession = sessionCountsAsSession({ tokens: effectiveTokens(data), interactions: data.interactions, file });
 			if (dayKey >= last30DaysKey) {
@@ -1197,7 +1197,7 @@ export async function mayHaveActivitySince(file: string, cutoff: Date, activity:
 function dailyStatsFromSessions(sessions: Array<SessionData | null | undefined>): DailyTokenStats[] {
 	const dailyStatsMap = new Map<string, DailyTokenStats>();
 	for (const data of sessions) {
-		if (!data || data.tokens === 0 || data.interactions === 0) { continue; }
+		if (!data || !sessionContributesToTotals({ tokens: data.tokens, interactions: data.interactions, file: data.file })) { continue; }
 		addSessionToDailyStats(dailyStatsMap, {
 			editorType: data.editorSource,
 			repository: data.repository,

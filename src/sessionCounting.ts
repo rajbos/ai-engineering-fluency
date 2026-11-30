@@ -42,6 +42,17 @@ export interface CountableSession {
 	file?: string;
 }
 
+/**
+ * Whether a session file contributes to token/usage totals. A normal file needs
+ * interactions > 0; a sub-agent transcript never has any (every user event is a sidechain
+ * event), so it contributes whenever it has tokens (issue #2834). It still never counts as a
+ * session of its own: that stays {@link sessionCountsAsSession}.
+ */
+export function sessionContributesToTotals(session: CountableSession): boolean {
+	if (session.tokens <= 0) { return false; }
+	return session.interactions > 0 || isSubAgentTranscriptPath(session.file);
+}
+
 /** Whether a session is a session at all: tokens and interactions, and not a sub-agent transcript. */
 export function sessionCountsAsSession(session: CountableSession): boolean {
 	return session.tokens > 0 && session.interactions > 0 && !isSubAgentTranscriptPath(session.file);
