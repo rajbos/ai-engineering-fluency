@@ -1,0 +1,476 @@
+/**
+ * Cross-session search index (issue #2808): an incremental, on-disk inverted
+ * index over parsed agent-session messages.
+ *
+ * The index is built from per-session "sources" a host supplies (session file,
+ * editor, workspace/repo, fingerprint, and the session's messages as turns from an
+ * adapter's buildTurns() or the generic content extractor below). Only files whose
+ * fingerprint (mtime + size, plus last-activity for DB-backed sessions) changed are
+ * re-indexed; unchanged files keep their postings. The index lives in a single JSON
+ * file (the CLI keeps it next to cli-cache.json) and is written atomically.
+ *
+ * Everything here is local and editor-neutral: no `vscode` imports, no network, and
+ * nothing is ever added to an upload/sharing payload. Sessions whose adapter cannot
+ * produce turns (or whose content cannot be parsed) are indexed with zero messages
+ * and simply never match — search degrades gracefully instead of failing.
+ *
+ * The query side lives in sessionSearch.ts.
+ */
+import * as fs from 'fs';
+import * as path from 'path';
+import type { ChatTurn, ModelPricing } from './types';
+import {
+	extractResponseItemText,
+	getModelFromRequest,
+	isJsonlContent,
+	isUuidPointerFile,
+	reconstructJsonlStateAsync,
+} from './tokenEstimation';
+import { safeJsonParse } from './utils/jsonParse';
+import { isUnsafeObjectKey } from './utils/protoGuard';
+import { isObject } from './utils/typeGuards';
+
+/** Bump when the on-disk shape changes; a mismatched file is discarded and rebuilt. */
+export const SEARCH_INDEX_VERSION = 1;
+
+/** Messages longer than this are truncated before indexing (snippets and term counts still work). */
+export const MAX_INDEXED_MESSAGE_CHARS = 4000;
+
+/** Terms shorter than this are not indexed (stray single characters and digits). */
+export const MIN_TERM_LENGTH = 2;
+
+/** Upper bound on tokens indexed per message, so one huge message cannot dominate memory. */
+export const MAX_TERMS_PER_MESSAGE = 2000;
+
+export type SearchMessageRole = 'user' | 'assistant';
+
+export interface IndexedMessage {
+	role: SearchMessageRole;
+	text: string;
+	timestamp: string | null;
+	model: string | null;
+	turnNumber: number;
+}
+
+/**
+ * The (mtime, size, activity) stamp a session was indexed under. An identical stamp
+ * means "do not re-index". For DB-backed virtual sessions the host passes the
+ * adapter-reported last-activity time as activityMs (the shared database's own mtime
+ * moves for every session in it).
+ */
+export interface SessionFingerprint {
+	mtimeMs: number;
+	size: number;
+	activityMs?: number;
+}
+
+export function fingerprintKey(fingerprint: SessionFingerprint): string {
+	return `${fingerprint.mtimeMs}:${fingerprint.size}:${fingerprint.activityMs ?? ''}`;
+}
+
+export interface IndexedSession {
+	file: string;
+	editor: string;
+	editorId: string;
+	workspacePath?: string;
+	repository?: string;
+	title?: string;
+	lastInteraction: string | null;
+	fingerprint: string;
+	indexedAt: string;
+	/**
+	 * Bumped on every re-index. Postings record the epoch they were written under, so
+	 * stale postings are ignored at query time and dropped by {@link compactIndex}
+	 * instead of being physically removed one by one.
+	 */
+	epoch: number;
+	messages: IndexedMessage[];
+}
+
+/** term → postings; a posting is [sessionOrdinal, messageIndex, termFrequency, epoch]. */
+type Posting = [number, number, number, number];
+
+export interface SearchIndex {
+	version: number;
+	sessions: IndexedSession[];
+	byFile: Record<string, number>;
+	terms: Record<string, Posting[]>;
+}
+
+/**
+ * Null-prototype records for the key→value maps: session text can contain the
+ * literal token "__proto__", and on a plain object that key would resolve to the
+ * prototype instead of an own (missing) property. Unsafe keys are also skipped at
+ * index time (see isUnsafeObjectKey), so lookups never hit the prototype chain.
+ */
+function createKeyMap<V>(): Record<string, V> {
+	return Object.create(null) as Record<string, V>;
+}
+
+export function createEmptyIndex(): SearchIndex {
+	return { version: SEARCH_INDEX_VERSION, sessions: [], byFile: createKeyMap<number>(), terms: createKeyMap<Posting[]>() };
+}
+
+export interface SearchIndexStats {
+	sessions: number;
+	messages: number;
+	terms: number;
+}
+
+export function indexStats(index: SearchIndex): SearchIndexStats {
+	let messages = 0;
+	for (const session of index.sessions) { messages += session.messages.length; }
+	return { sessions: index.sessions.length, messages, terms: Object.keys(index.terms).length };
+}
+
+// ---------------------------------------------------------------------------
+// Tokenization
+// ---------------------------------------------------------------------------
+
+const TOKEN_PATTERN = /[\p{L}\p{N}]+/gu;
+
+/** Lowercased unicode word tokens of `text` (duplicates kept; callers count them for tf). */
+export function tokenizeForIndex(text: string): string[] {
+	const tokens: string[] = [];
+	const lowered = text.toLowerCase();
+	for (const match of lowered.matchAll(TOKEN_PATTERN)) {
+		if (match[0].length >= MIN_TERM_LENGTH) { tokens.push(match[0]); }
+	}
+	return tokens;
+}
+
+function termCounts(text: string): Map<string, number> {
+	const counts = new Map<string, number>();
+	const tokens = tokenizeForIndex(text);
+	const limit = Math.min(tokens.length, MAX_TERMS_PER_MESSAGE);
+	for (let i = 0; i < limit; i++) {
+		counts.set(tokens[i], (counts.get(tokens[i]) ?? 0) + 1);
+	}
+	return counts;
+}
+
+function normalizeMessageText(text: string): string {
+	return text.length > MAX_INDEXED_MESSAGE_CHARS ? text.slice(0, MAX_INDEXED_MESSAGE_CHARS) : text;
+}
+
+// ---------------------------------------------------------------------------
+// Message extraction
+// ---------------------------------------------------------------------------
+
+/** Flatten adapter turns into indexable messages (one user + one assistant per turn). */
+export function messagesFromTurns(turns: readonly ChatTurn[]): IndexedMessage[] {
+	const messages: IndexedMessage[] = [];
+	for (const turn of turns) {
+		const timestamp = turn.timestamp ?? turn.endTimestamp ?? null;
+		if (turn.userMessage.trim()) {
+			messages.push({ role: 'user', text: normalizeMessageText(turn.userMessage), timestamp, model: turn.model, turnNumber: turn.turnNumber });
+		}
+		if (turn.assistantResponse.trim()) {
+			messages.push({ role: 'assistant', text: normalizeMessageText(turn.assistantResponse), timestamp, model: turn.model, turnNumber: turn.turnNumber });
+		}
+	}
+	return messages;
+}
+
+export interface ExtractMessagesOptions {
+	modelPricing?: { [key: string]: ModelPricing };
+}
+
+/**
+ * Extract indexable messages from a session file's raw content, for session formats
+ * no adapter owns (VS Code chatSessions JSON / delta JSONL, Copilot CLI events.jsonl,
+ * and other event-based JSONL). Reuses the shared parsers in tokenEstimation.ts —
+ * nothing here reimplements parsing. Returns [] for anything unparseable.
+ */
+export async function extractMessagesFromSessionContent(
+	sessionFile: string,
+	content: string,
+	opts: ExtractMessagesOptions = {},
+): Promise<IndexedMessage[]> {
+	if (!content.trim() || isUuidPointerFile(content)) { return []; }
+	if (sessionFile.endsWith('.jsonl') || isJsonlContent(content)) {
+		const lines = content.split('\n').filter(line => line.trim());
+		if (lines.length === 0) { return []; }
+		const first = safeJsonParse<{ kind?: unknown }>(lines[0], 'sessionSearch');
+		if (first && typeof first.kind === 'number') {
+			// VS Code delta-format JSONL: rebuild the full state, then read its requests.
+			const { sessionState } = await reconstructJsonlStateAsync(lines);
+			return messagesFromRequests(extractRequests(sessionState), opts.modelPricing);
+		}
+		return messagesFromCliEvents(lines);
+	}
+	const parsed = safeJsonParse<unknown>(content, 'sessionSearch');
+	return messagesFromRequests(extractRequests(parsed), opts.modelPricing);
+}
+
+function extractRequests(holder: unknown): unknown[] {
+	if (!isObject(holder) || Array.isArray(holder)) { return []; }
+	if (Array.isArray(holder['requests'])) { return holder['requests'] as unknown[]; }
+	if (Array.isArray(holder['history'])) { return holder['history'] as unknown[]; }
+	return [];
+}
+
+function normalizeTimestamp(value: unknown): string | null {
+	if (typeof value === 'number' && Number.isFinite(value)) {
+		const date = new Date(value);
+		return Number.isNaN(date.getTime()) ? null : date.toISOString();
+	}
+	if (typeof value === 'string' && value.trim()) {
+		const time = Date.parse(value);
+		return Number.isNaN(time) ? null : new Date(time).toISOString();
+	}
+	return null;
+}
+
+function requestUserText(message: unknown): string {
+	if (!isObject(message) || Array.isArray(message)) { return ''; }
+	if (typeof message['text'] === 'string') { return message['text']; }
+	if (Array.isArray(message['parts'])) {
+		return (message['parts'] as unknown[])
+			.map(part => (isObject(part) && typeof part['text'] === 'string' ? part['text'] : ''))
+			.filter(Boolean)
+			.join('\n');
+	}
+	return '';
+}
+
+function requestResponseText(response: unknown): string {
+	if (!Array.isArray(response)) { return ''; }
+	return response
+		.map(item => extractResponseItemText(item).text)
+		.filter(Boolean)
+		.join('\n');
+}
+
+/** VS Code-style session: one user message + one assistant response per request. */
+function messagesFromRequests(requests: readonly unknown[], modelPricing?: { [key: string]: ModelPricing }): IndexedMessage[] {
+	const messages: IndexedMessage[] = [];
+	requests.forEach((request, i) => {
+		if (!isObject(request) || Array.isArray(request)) { return; }
+		const turnNumber = i + 1;
+		const timestamp = normalizeTimestamp(request['timestamp']);
+		const model = getModelFromRequest(request as Parameters<typeof getModelFromRequest>[0], modelPricing ?? {}, '') || null;
+		const userText = requestUserText(request['message']);
+		if (userText.trim()) {
+			messages.push({ role: 'user', text: normalizeMessageText(userText), timestamp, model, turnNumber });
+		}
+		const responseText = requestResponseText(request['response'] ?? request['responses']);
+		if (responseText.trim()) {
+			messages.push({ role: 'assistant', text: normalizeMessageText(responseText), timestamp, model, turnNumber });
+		}
+	});
+	return messages;
+}
+
+/** Event-based JSONL (Copilot CLI events.jsonl and similar): user.message / assistant.message events. */
+function messagesFromCliEvents(lines: readonly string[]): IndexedMessage[] {
+	const messages: IndexedMessage[] = [];
+	let turnNumber = 0;
+	for (const line of lines) {
+		const event = safeJsonParse<{ type?: unknown; timestamp?: unknown; data?: unknown }>(line, 'sessionSearch');
+		if (!event || !isObject(event.data)) { continue; }
+		const data = event.data;
+		const timestamp = normalizeTimestamp(event.timestamp);
+		const model = typeof data['model'] === 'string' && data['model'] ? data['model'] : null;
+		if (event.type === 'user.message' && typeof data['content'] === 'string' && data['content'].trim()) {
+			turnNumber++;
+			messages.push({ role: 'user', text: normalizeMessageText(data['content']), timestamp, model, turnNumber });
+		} else if (event.type === 'assistant.message' && typeof data['content'] === 'string' && data['content'].trim()) {
+			messages.push({ role: 'assistant', text: normalizeMessageText(data['content']), timestamp, model, turnNumber: Math.max(turnNumber, 1) });
+		}
+	}
+	return messages;
+}
+
+// ---------------------------------------------------------------------------
+// Indexing
+// ---------------------------------------------------------------------------
+
+export interface IndexSessionInput {
+	file: string;
+	fingerprint: string;
+	editor: string;
+	editorId: string;
+	workspacePath?: string;
+	repository?: string;
+	title?: string;
+	lastInteraction?: string | null;
+	messages: IndexedMessage[];
+}
+
+/** (Re-)index one session: replaces its entry and appends postings under a fresh epoch. */
+export function indexSession(index: SearchIndex, input: IndexSessionInput, now: Date = new Date()): void {
+	const existingOrdinal = index.byFile[input.file];
+	const epoch = (existingOrdinal !== undefined ? index.sessions[existingOrdinal].epoch : 0) + 1;
+	const session: IndexedSession = {
+		file: input.file,
+		editor: input.editor,
+		editorId: input.editorId,
+		...(input.workspacePath ? { workspacePath: input.workspacePath } : {}),
+		...(input.repository ? { repository: input.repository } : {}),
+		...(input.title ? { title: input.title } : {}),
+		lastInteraction: input.lastInteraction ?? null,
+		fingerprint: input.fingerprint,
+		indexedAt: now.toISOString(),
+		epoch,
+		messages: input.messages,
+	};
+	if (existingOrdinal !== undefined) {
+		index.sessions[existingOrdinal] = session;
+	} else {
+		index.byFile[input.file] = index.sessions.length;
+		index.sessions.push(session);
+	}
+	const ordinal = index.byFile[input.file];
+	session.messages.forEach((message, messageIndex) => {
+		for (const [term, tf] of termCounts(message.text)) {
+			// Untrusted session text: never index keys that would resolve to Object.prototype.
+			if (isUnsafeObjectKey(term)) { continue; }
+			const postings = index.terms[term] ?? (index.terms[term] = []);
+			postings.push([ordinal, messageIndex, tf, epoch]);
+		}
+	});
+}
+
+/** True when the file is absent from the index or its fingerprint changed. */
+export function sessionNeedsReindex(index: SearchIndex, file: string, fingerprint: string): boolean {
+	const ordinal = index.byFile[file];
+	if (ordinal === undefined) { return true; }
+	return index.sessions[ordinal].fingerprint !== fingerprint;
+}
+
+/** Drop sessions whose file is not in `liveFiles`; returns how many were removed. */
+export function pruneIndex(index: SearchIndex, liveFiles: ReadonlySet<string>): number {
+	const live: IndexedSession[] = [];
+	const byFile = createKeyMap<number>();
+	for (const session of index.sessions) {
+		if (liveFiles.has(session.file)) {
+			byFile[session.file] = live.length;
+			live.push(session);
+		}
+	}
+	const removed = index.sessions.length - live.length;
+	index.sessions = live;
+	index.byFile = byFile;
+	return removed;
+}
+
+/** One host-supplied session: metadata plus fingerprint plus extracted messages. */
+export interface SearchIndexSource extends Omit<IndexSessionInput, 'fingerprint'> {
+	fingerprint: SessionFingerprint | string;
+}
+
+export interface SearchIndexUpdateStats {
+	indexed: number;
+	unchanged: number;
+	removed: number;
+	messagesIndexed: number;
+}
+
+/**
+ * Apply a batch of session sources to the index. Sources whose fingerprint matches
+ * the stored one are skipped (incremental indexing); the rest are (re-)indexed.
+ * With `pruneFiles`, sessions not in that list are dropped (deleted session files).
+ */
+export function updateSearchIndex(
+	index: SearchIndex,
+	sources: readonly SearchIndexSource[],
+	opts: { pruneFiles?: readonly string[]; now?: Date } = {},
+): SearchIndexUpdateStats {
+	const now = opts.now ?? new Date();
+	let indexed = 0;
+	let unchanged = 0;
+	let messagesIndexed = 0;
+	for (const source of sources) {
+		const fingerprint = typeof source.fingerprint === 'string' ? source.fingerprint : fingerprintKey(source.fingerprint);
+		if (!sessionNeedsReindex(index, source.file, fingerprint)) { unchanged++; continue; }
+		indexSession(index, { ...source, fingerprint }, now);
+		indexed++;
+		messagesIndexed += source.messages.length;
+	}
+	const removed = opts.pruneFiles ? pruneIndex(index, new Set(opts.pruneFiles)) : 0;
+	return { indexed, unchanged, removed, messagesIndexed };
+}
+
+/** Drop postings that no live session references (stale epochs, pruned sessions). */
+export function compactIndex(index: SearchIndex): void {
+	for (const [term, postings] of Object.entries(index.terms)) {
+		const kept = postings.filter(([ordinal, , , epoch]) => {
+			const session = index.sessions[ordinal];
+			return session !== undefined && session.epoch === epoch;
+		});
+		if (kept.length === 0) { delete index.terms[term]; } else { index.terms[term] = kept; }
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Persistence (single JSON file, atomic write)
+// ---------------------------------------------------------------------------
+
+export function serializeIndex(index: SearchIndex): string {
+	return JSON.stringify({
+		version: index.version,
+		sessions: index.sessions,
+		byFile: index.byFile,
+		terms: index.terms,
+	});
+}
+
+function isIndexedSession(value: unknown): value is IndexedSession {
+	if (!isObject(value) || Array.isArray(value)) { return false; }
+	return typeof value['file'] === 'string' && Array.isArray(value['messages']) && typeof value['epoch'] === 'number';
+}
+
+/**
+ * Parse a serialized index. Missing, corrupt or version-mismatched content yields an
+ * empty index, so the next run rebuilds it — a bad index file never breaks search.
+ */
+export function deserializeIndex(raw: string | null | undefined): SearchIndex {
+	if (!raw) { return createEmptyIndex(); }
+	try {
+		const parsed = safeJsonParse<Partial<SearchIndex>>(raw, 'sessionSearch');
+		if (!parsed || parsed.version !== SEARCH_INDEX_VERSION || !Array.isArray(parsed.sessions)) {
+			return createEmptyIndex();
+		}
+		const sessions = parsed.sessions.filter(isIndexedSession);
+		const byFile = createKeyMap<number>();
+		sessions.forEach((session, ordinal) => { byFile[session.file] = ordinal; });
+		const terms = createKeyMap<Posting[]>();
+		if (isObject(parsed.terms) && !Array.isArray(parsed.terms)) {
+			for (const [term, postings] of Object.entries(parsed.terms)) {
+				if (isUnsafeObjectKey(term) || !Array.isArray(postings)) { continue; }
+				const valid = postings.filter((p): p is Posting =>
+					Array.isArray(p) && p.length === 4
+					&& typeof p[0] === 'number' && p[0] >= 0 && p[0] < sessions.length
+					&& typeof p[1] === 'number' && typeof p[2] === 'number' && typeof p[3] === 'number');
+				if (valid.length > 0) { terms[term] = valid; }
+			}
+		}
+		return { version: SEARCH_INDEX_VERSION, sessions, byFile, terms };
+	} catch {
+		return createEmptyIndex();
+	}
+}
+
+/** Load the index from disk; a missing or unreadable file yields an empty index. */
+export async function loadSearchIndexFromDisk(indexPath: string): Promise<SearchIndex> {
+	try {
+		return deserializeIndex(await fs.promises.readFile(indexPath, 'utf8'));
+	} catch {
+		return createEmptyIndex();
+	}
+}
+
+/** Compact, then write atomically (temp file + rename) so readers never see a partial index. */
+export async function saveSearchIndexToDisk(index: SearchIndex, indexPath: string): Promise<void> {
+	compactIndex(index);
+	await fs.promises.mkdir(path.dirname(indexPath), { recursive: true });
+	const tmpPath = `${indexPath}.${process.pid}.tmp`;
+	try {
+		await fs.promises.writeFile(tmpPath, serializeIndex(index), 'utf8');
+		await fs.promises.rename(tmpPath, indexPath);
+	} catch (error) {
+		await fs.promises.rm(tmpPath, { force: true }).catch(() => undefined);
+		throw error;
+	}
+}

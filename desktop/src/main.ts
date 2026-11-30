@@ -6,6 +6,7 @@ import { buildDiagnosticReport, buildPanelHtml as buildPanelPage, computeFluency
 import { checkForUpdates, getUpdateState, installUpdate, startUpdateChecks } from './updater';
 import { DesktopTeamServerSync, isGitHubSignInConfigured, type TeamServerStatus } from './teamServer';
 import { buildTeamServerPageHtml } from './teamServerPage';
+import { readDisplaySettings, writeDisplaySettings, type DisplaySettings } from './displaySettings';
 import {
     discoverSessionFiles,
     calculateDetailedStats,
@@ -511,11 +512,49 @@ async function refreshStats(): Promise<void> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Display settings (display-settings.json in userData)
+// ---------------------------------------------------------------------------
+
+let displaySettings: DisplaySettings | null = null;
+
+function displaySettingsPath(): string { return path.join(app.getPath('userData'), 'display-settings.json'); }
+
+function getDisplaySettings(): DisplaySettings {
+    displaySettings ??= readDisplaySettings(displaySettingsPath());
+    return displaySettings;
+}
+
+/** The "Compact numbers (1.2M)" checkbox, shared by the tray menu and the View menu. */
+function compactNumbersMenuItem(): Electron.MenuItemConstructorOptions {
+    return {
+        label: 'Compact numbers (1.2M)',
+        type: 'checkbox',
+        checked: getDisplaySettings().compactNumbers,
+        click: (item) => setCompactNumbers(item.checked),
+    };
+}
+
+/** Save the choice, sync both menus' checkboxes and re-render the open panel with it. */
+function setCompactNumbers(enabled: boolean): void {
+    displaySettings = { ...getDisplaySettings(), compactNumbers: enabled };
+    try {
+        writeDisplaySettings(displaySettingsPath(), displaySettings);
+    } catch (err) {
+        console.error('[desktop] Could not save display settings:', err);
+    }
+    Menu.setApplicationMenu(buildAppMenu());
+    if (tray) { updateTrayMenu(tray); }
+    if (mainWindow?.isVisible()) {
+        navigateToPanel(currentPanel);
+    }
+}
+
 /** The panel's page, built from this app's cached data. */
 function buildPanelHtml(panel: PanelId): Promise<string> {
     return buildPanelPage(
         panel,
-        { locale: app.getLocale(), isDark: nativeTheme.shouldUseDarkColors },
+        { locale: app.getLocale(), isDark: nativeTheme.shouldUseDarkColors, compactNumbers: getDisplaySettings().compactNumbers },
         { getStats, getChartPayload, getEfficiencyPayload, getUsageStats, getSessionFiles, getCustomizationMatrix, getTeamServerSnapshot: () => teamServerSync?.getSnapshot() },
         app.getVersion(),
     );
@@ -818,6 +857,7 @@ function updateTrayMenu(t: Tray): void {
         { type: 'separator' },
         ...teamServerMenuItems(),
         { type: 'separator' },
+        compactNumbersMenuItem(),
         {
             label: 'Launch at startup',
             type: 'checkbox',
@@ -1064,6 +1104,8 @@ function registerIpcHandlers(): void {
  */
 function buildAppMenu(): Menu {
     const viewSubmenu: Electron.MenuItemConstructorOptions[] = [
+        compactNumbersMenuItem(),
+        { type: 'separator' },
         { role: 'resetZoom' },
         { role: 'zoomIn' },
         { role: 'zoomOut' },

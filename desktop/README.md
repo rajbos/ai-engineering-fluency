@@ -19,6 +19,13 @@ launch and every six hours, downloads it in the background, and offers
 **Restart to install** in the tray menu (it also installs on the next quit).
 **Check for updates** in the same menu checks on demand.
 
+**Compact numbers (1.2M)**, in the window's **View** menu and in the tray menu,
+groups large numbers as 1.2M / 345K, like the VS Code extension's
+`display.compactNumbers` setting. It is on by default; turn it off to see full
+numbers. The choice re-renders the open view at once and is kept across
+restarts in `display-settings.json` in the app's `userData` folder
+(`%APPDATA%\ai-engineering-fluency-desktop\`).
+
 ## Uploading to a team server
 
 **Team Server…** in the app window's **File** menu, or in the tray menu, opens
@@ -147,6 +154,16 @@ of `%APPDATA%` so hot-reload restarts don't fight over a shared, locked cache).
 Installer config lives under `build` in [`package.json`](package.json).
 Installers are written to `release/` (separate from the esbuild `dist/` output so
 they are never re-packaged into the next build). Target: NSIS (x64).
+
+[`build/installer.nsh`](build/installer.nsh) is a custom NSIS include that
+electron-builder picks up automatically. It sets `ManifestDPIAware true` so the
+installer and uninstaller render sharply on scaled (HiDPI) displays instead of
+being bitmap-stretched by Windows.
+
+The bundled `makensis` cannot open paths longer than 260 characters. If
+`pnpm run dist` fails with `!include: could not open file` from a deeply nested
+checkout (for example a git worktree), build from a shorter path, such as a
+drive mapped with `subst`.
 
 ## Releasing
 

@@ -35,6 +35,7 @@ Requires **Node.js 22.14 or later**.
 | `chart`, `usage-analysis`, `all` | JSON payloads for integrations |
 | `serve` | Localhost HTTP API serving those payloads as JSON (bearer-token auth) for widgets, dashboards and CI — see [LOCAL-API.md](https://github.com/rajbos/ai-engineering-fluency/blob/main/docs/features/LOCAL-API.md) |
 | `compare` | Compare editors, CLIs and desktop apps (cost per turn, cost per 1K lines, one-shot rate, skills, tool failures); `--scope` (editor or kind), `--window`, `--json` |
+| `query` | Cross-session full-text search over all sessions' message text, with snippets; `--editor`, `--repo`, `--since`, `--role`, `--limit`, `--json`, `--reindex` |
 
 Most commands accept `--json`. The global `--no-cache` option ignores the parsed-session cache and re-parses every file (`segment` keeps its own output cache; use `segment --refresh` to bypass it). Run `ai-engineering-fluency <command> --help` for all options, or see the [command reference](https://github.com/rajbos/ai-engineering-fluency/blob/main/docs/cli/README.md#commands).
 
