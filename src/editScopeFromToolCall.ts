@@ -101,6 +101,85 @@ export function editScopeFromToolCall(toolName: string, input: unknown): ToolCal
 	return { filePath, linesAdded: counts.added, linesRemoved: counts.removed };
 }
 
+/** Patch text of an `apply_patch` call: the raw string, or an object's `input` / `patch` string field. */
+export function applyPatchText(args: unknown): string {
+	if (typeof args === 'string') {
+		// Some adapters JSON-encode tool arguments: '{"input":"*** Begin Patch..."}'.
+		if (!args.trimStart().startsWith('{')) { return args; }
+		const parsed = asRecord(args);
+		return parsed ? applyPatchText(parsed) : args;
+	}
+	if (args && typeof args === 'object' && !Array.isArray(args)) {
+		const rec = args as Record<string, unknown>;
+		if (typeof rec.input === 'string') { return rec.input; }
+		if (typeof rec.patch === 'string') { return rec.patch; }
+	}
+	return '';
+}
+
+/** Tool names (lowercased) whose input is a multi-file patch; see `countApplyPatchLines`. */
+export const APPLY_PATCH_TOOLS = new Set(['apply_patch', 'applypatch']);
+
+const PATCH_FILE_HEADER = /^\*\*\* (Update|Add|Delete) File:\s*(.*)$/;
+const PATCH_MOVE_HEADER = /^\*\*\* Move to:\s*(.*)$/;
+
+/**
+ * Per-file line counts of an `apply_patch` call (Copilot CLI / Codex patch format):
+ *
+ *   *** Begin Patch
+ *   *** Update File: <path>      (optionally followed by `*** Move to: <path>`)
+ *   @@ <context>
+ *    context line                 (leading space: not counted)
+ *   -removed line
+ *   +added line
+ *   *** Add File: <path>         (every content line starts with `+`)
+ *   *** Delete File: <path>      (carries no lines, so it counts 0 removed)
+ *   *** End Patch
+ *
+ * Only `+` / `-` lines inside a file section count; `***` headers, `@@` hunk lines and context
+ * lines never do. A content line such as `+++x` or `---` is still one added/removed line. Lines
+ * of a moved file count against the destination path. Text without a file section (malformed or
+ * empty) yields no entries. Returns counts only; the patch text is never kept.
+ */
+export function countApplyPatchLines(patch: unknown): ToolCallEditLines[] {
+	if (typeof patch !== 'string' || !patch) { return []; }
+	const sections: ToolCallEditLines[] = [];
+	let current: ToolCallEditLines | null = null;
+	for (const line of patch.split(/\r?\n/)) {
+		current = applyPatchLine(line, current, sections);
+	}
+	return mergePatchSectionsByPath(sections);
+}
+
+/** Applies one patch line to the current file section; returns the (possibly new) current section. */
+function applyPatchLine(line: string, current: ToolCallEditLines | null, sections: ToolCallEditLines[]): ToolCallEditLines | null {
+	const header = PATCH_FILE_HEADER.exec(line);
+	if (header) {
+		const section: ToolCallEditLines = { filePath: header[2].trim() || null, linesAdded: 0, linesRemoved: 0 };
+		sections.push(section);
+		return section;
+	}
+	if (!current) { return null; }
+	const move = PATCH_MOVE_HEADER.exec(line);
+	if (move) { current.filePath = move[1].trim() || current.filePath; }
+	else if (line.startsWith('*** ')) { /* Begin/End Patch, End of File, unknown markers */ }
+	else if (line.startsWith('+')) { current.linesAdded++; }
+	else if (line.startsWith('-')) { current.linesRemoved++; }
+	return current;
+}
+
+/** One entry per path: a patch may touch the same file in more than one section. */
+function mergePatchSectionsByPath(sections: ToolCallEditLines[]): ToolCallEditLines[] {
+	const byPath = new Map<string, ToolCallEditLines>();
+	for (const s of sections) {
+		const key = s.filePath ?? '';
+		const entry = byPath.get(key);
+		if (entry) { entry.linesAdded += s.linesAdded; entry.linesRemoved += s.linesRemoved; }
+		else { byPath.set(key, s); }
+	}
+	return [...byPath.values()];
+}
+
 function extensionOf(filePath: string): string {
 	const base = filePath.split('/').pop()?.split('\\').pop() ?? '';
 	const dot = base.lastIndexOf('.');
@@ -117,6 +196,10 @@ export class EditScopeAccumulator {
 
 	/** Records a SUCCESSFUL edit/write call; unknown tools are ignored. Returns whether it counted. */
 	addSuccessfulCall(toolName: string, input: unknown): boolean {
+		if (APPLY_PATCH_TOOLS.has(toolName.toLowerCase())) {
+			for (const fileLines of countApplyPatchLines(applyPatchText(input))) { this.addLines(fileLines); }
+			return true;
+		}
 		const lines = editScopeFromToolCall(toolName, input);
 		return lines ? this.addLines(lines) : false;
 	}
