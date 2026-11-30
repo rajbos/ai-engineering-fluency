@@ -437,7 +437,10 @@ Endpoints — all JSON, all requiring the token, and **no CORS headers** are eve
 | `GET /chart` | Same payload as `chart --json` |
 | `GET /usage-analysis` | Same payload as `usage-analysis --json` (never includes prompt text) |
 | `GET /sessions/recent?limit=N` | Most recently active sessions (default limit 10, clamped to max 200) |
+| `GET /events` | Server-Sent Events stream: `hello` on connect, `parse` to every client after each (re-)parse — live refresh without polling |
 | `POST /refresh` | Re-discover and re-parse the local session files. Rate-limited: at most one re-parse per 5 seconds by default — `429` with `retryAfterMs` when too soon, `202` while one is already running. |
+
+Every data endpoint also accepts `?fields=a.b,c` — a comma-separated list of dot-separated paths into the payload — so widgets can request smaller responses, e.g. `/usage?fields=today.tokens,today.estimatedCost`. Unknown paths are ignored; an empty `?fields=` gets `400`. See [features/LOCAL-API.md](../features/LOCAL-API.md) for the SSE stream and field-filter details.
 
 Every data response is wrapped in an envelope carrying `generatedAt` (when the response was built), `lastParse` (when the session files were last parsed — the freshness of the data) and `cache` (the parse cache's state):
 

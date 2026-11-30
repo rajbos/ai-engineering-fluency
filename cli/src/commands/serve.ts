@@ -17,6 +17,11 @@
  *    tools only;
  *  - read-only over local data: the only mutating endpoint is POST /refresh, which re-parses
  *    local session files (rate-limited). Nothing is ever uploaded anywhere.
+ *
+ * On top of the polling endpoints, `GET /events` is a Server-Sent Events stream that pushes a
+ * `parse` event to every connected client whenever a (re-)parse finishes, so widgets can
+ * refresh live instead of polling. `?fields=a.b,c` on any data endpoint selects just those
+ * dot-separated paths out of the payload, for smaller responses.
  */
 import { Command, InvalidArgumentError } from 'commander';
 import * as http from 'node:http';
@@ -56,6 +61,10 @@ export const DEFAULT_RECENT_SESSIONS_LIMIT = 10;
 export const MAX_RECENT_SESSIONS_LIMIT = 200;
 /** Request bodies are never used; anything larger than this is refused. */
 const MAX_BODY_BYTES = 1024;
+/** SSE keepalive comment interval, so proxies and clients do not drop idle streams. */
+const SSE_KEEPALIVE_MS = 25_000;
+/** SSE reconnect hint sent to clients (milliseconds). */
+const SSE_RETRY_MS = 3_000;
 
 /** Thrown when a non-loopback host is requested without --allow-remote. */
 export class ServeHostRefusedError extends Error {
@@ -130,12 +139,32 @@ export type RefreshResult =
 class ServeDataStore {
 	private corePromise: Promise<CoreSnapshot> | null = null;
 	private readonly lazy = new Map<string, Promise<unknown>>();
+	private readonly parseListeners = new Set<(core: CoreSnapshot) => void>();
 	private refreshInFlight: Promise<RefreshResult> | null = null;
 	private lastRefreshStartedAt = 0;
 	lastParse: Date | null = null;
 	lastError: string | null = null;
 
 	constructor(private readonly minRefreshIntervalMs: number) {}
+
+	/** Subscribe to finished (re-)parses — the SSE hub uses this to push `parse` events. */
+	onParse(listener: (core: CoreSnapshot) => void): void {
+		this.parseListeners.add(listener);
+	}
+
+	offParse(listener: (core: CoreSnapshot) => void): void {
+		this.parseListeners.delete(listener);
+	}
+
+	private notifyParse(core: CoreSnapshot): void {
+		for (const listener of [...this.parseListeners]) {
+			try {
+				listener(core);
+			} catch {
+				// A broken SSE client must not break the parse result for everyone else
+			}
+		}
+	}
 
 	snapshot(): Promise<CoreSnapshot> {
 		return this.corePromise ?? this.startCompute();
@@ -165,6 +194,7 @@ class ServeDataStore {
 			if (this.corePromise === promise) {
 				this.lastParse = core.lastParse;
 				this.lazy.clear();
+				this.notifyParse(core);
 			}
 			this.lastError = null;
 			return core;
@@ -262,6 +292,69 @@ function parseRecentLimit(raw: string | null): number {
 	return Math.min(value, MAX_RECENT_SESSIONS_LIMIT);
 }
 
+// ── ?fields= payload filter ─────────────────────────────────────────────────
+
+/**
+ * Selects dot-separated paths out of a payload, e.g. `?fields=today.tokens,last30Days.tokens`
+ * turns the `/usage` payload into `{ today: { tokens }, last30Days: { tokens } }`. Numeric
+ * segments index arrays (`sessions.0.totalTokens`). Unknown paths are ignored (so a newer
+ * payload field name never breaks an older widget); non-object payloads pass through
+ * unchanged. Exported for tests.
+ */
+export function applyFields(data: unknown, fieldsParam: string): unknown {
+	const paths = fieldsParam.split(',').map(p => p.trim()).filter(p => p.length > 0);
+	if (paths.length === 0) { throw new HttpError(400, 'invalid fields', { fields: fieldsParam }); }
+	if (typeof data !== 'object' || data === null || Array.isArray(data)) { return data; }
+	const out: Record<string, unknown> = {};
+	for (const path of paths) {
+		const segments = path.split('.');
+		const value = getPath(data, segments);
+		if (value !== undefined) { setPath(out, segments, value); }
+	}
+	return out;
+}
+
+function getPath(value: unknown, segments: string[]): unknown {
+	let current = value;
+	for (const segment of segments) {
+		if (current === null || typeof current !== 'object') { return undefined; }
+		current = Array.isArray(current)
+			? (/^\d+$/.test(segment) ? current[Number(segment)] : undefined)
+			: (current as Record<string, unknown>)[segment];
+	}
+	return current;
+}
+
+function setPath(target: Record<string, unknown>, segments: string[], value: unknown): void {
+	let current: Record<string, unknown> | unknown[] = target;
+	for (let i = 0; i < segments.length - 1; i++) {
+		const segment = segments[i];
+		const existing = childOf(current, segment);
+		if (existing === undefined || existing === null || typeof existing !== 'object') {
+			const child: Record<string, unknown> | unknown[] = /^\d+$/.test(segments[i + 1]) ? [] : {};
+			setChild(current, segment, child);
+			current = child;
+		} else {
+			current = existing as Record<string, unknown> | unknown[];
+		}
+	}
+	setChild(current, segments[segments.length - 1], value);
+}
+
+function childOf(container: Record<string, unknown> | unknown[], segment: string): unknown {
+	return Array.isArray(container) ? container[Number(segment)] : container[segment];
+}
+
+function setChild(container: Record<string, unknown> | unknown[], segment: string, value: unknown): void {
+	if (Array.isArray(container)) {
+		const index = Number(segment);
+		while (container.length <= index) { container.push(undefined); }
+		container[index] = value;
+	} else {
+		container[segment] = value;
+	}
+}
+
 function sendEnvelope(res: http.ServerResponse, store: ServeDataStore, data: unknown): void {
 	sendJson(res, 200, {
 		generatedAt: new Date().toISOString(),
@@ -281,7 +374,7 @@ function healthBody(store: ServeDataStore, version: string): Record<string, unkn
 		endpoints: [
 			'GET /health', 'GET /stats', 'GET /usage', 'GET /fluency', 'GET /environmental',
 			'GET /work-items', 'GET /chart', 'GET /usage-analysis', 'GET /sessions/recent?limit=N',
-			'POST /refresh',
+			'GET /events (SSE)', 'POST /refresh',
 		],
 	};
 }
@@ -341,15 +434,74 @@ async function handleRefresh(res: http.ServerResponse, store: ServeDataStore, me
 	sendJson(res, status, { generatedAt: new Date().toISOString(), ...result });
 }
 
+// ── SSE stream: GET /events ─────────────────────────────────────────────────
+
+/** Everything the request handler needs, bundled so signatures stay short. */
+interface ServeContext {
+	store: ServeDataStore;
+	token: string;
+	version: string;
+	/** Open SSE response streams; the keepalive timer writes a comment to each. */
+	sseClients: Set<http.ServerResponse>;
+}
+
+/** Writes one SSE frame; a dead socket is ignored, never thrown. */
+function writeSseEvent(res: http.ServerResponse, event: string, data: unknown): void {
+	if (res.writableEnded || res.destroyed) { return; }
+	try {
+		res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+	} catch { /* socket died mid-write */ }
+}
+
+/**
+ * `GET /events` — Server-Sent Events. Sends a `hello` event immediately, then a `parse` event
+ * to every connected client each time a (re-)parse finishes, so widgets refresh live instead
+ * of polling. Auth is the same bearer header as every other endpoint (browser `EventSource`
+ * cannot send it — and there is no CORS — so this stream is for local tools that can set
+ * headers: curl -N, fetch, Hammerspoon, ...).
+ */
+function handleEvents(req: http.IncomingMessage, res: http.ServerResponse, ctx: ServeContext): void {
+	res.writeHead(200, {
+		'Content-Type': 'text/event-stream; charset=utf-8',
+		// Same posture as the JSON endpoints: no caching, no sniffing, and deliberately NO
+		// Access-Control-Allow-Origin.
+		'Cache-Control': 'no-store',
+		'X-Content-Type-Options': 'nosniff',
+		'Connection': 'keep-alive',
+	});
+	res.flushHeaders();
+	res.write(`retry: ${SSE_RETRY_MS}\n\n`);
+	writeSseEvent(res, 'hello', {
+		status: ctx.store.lastError ? 'error' : 'ok',
+		version: ctx.version,
+		lastParse: ctx.store.lastParse ? ctx.store.lastParse.toISOString() : null,
+		generatedAt: new Date().toISOString(),
+	});
+
+	const listener = (core: CoreSnapshot): void => {
+		writeSseEvent(res, 'parse', {
+			lastParse: core.lastParse.toISOString(),
+			files: core.files.length,
+			generatedAt: new Date().toISOString(),
+		});
+	};
+	ctx.store.onParse(listener);
+	ctx.sseClients.add(res);
+	const cleanup = (): void => {
+		ctx.store.offParse(listener);
+		ctx.sseClients.delete(res);
+	};
+	req.on('close', cleanup);
+	res.on('close', cleanup);
+}
+
 async function handleRequest(
 	req: http.IncomingMessage,
 	res: http.ServerResponse,
-	store: ServeDataStore,
-	token: string,
-	version: string,
+	ctx: ServeContext,
 ): Promise<void> {
 	// Every request — even unknown routes — must present the bearer token.
-	if (!isAuthorized(req, token)) {
+	if (!isAuthorized(req, ctx.token)) {
 		sendJson(res, 401, { error: 'unauthorized' }, { 'WWW-Authenticate': 'Bearer realm="ai-engineering-fluency"' });
 		return;
 	}
@@ -370,7 +522,7 @@ async function handleRequest(
 
 	const method = req.method ?? 'GET';
 	if (pathname === '/refresh') {
-		await handleRefresh(res, store, method);
+		await handleRefresh(res, ctx.store, method);
 		return;
 	}
 	if (method !== 'GET') {
@@ -378,12 +530,19 @@ async function handleRequest(
 		return;
 	}
 	if (pathname === '/health') {
-		sendJson(res, 200, healthBody(store, version));
+		sendJson(res, 200, healthBody(ctx.store, ctx.version));
+		return;
+	}
+	if (pathname === '/events') {
+		handleEvents(req, res, ctx);
 		return;
 	}
 
 	try {
-		sendEnvelope(res, store, await routeData(pathname, url, store));
+		let data = await routeData(pathname, url, ctx.store);
+		const fields = url.searchParams.get('fields');
+		if (fields !== null) { data = applyFields(data, fields); }
+		sendEnvelope(res, ctx.store, data);
 	} catch (err) {
 		if (err instanceof HttpError) {
 			sendJson(res, err.status, { generatedAt: new Date().toISOString(), error: err.message, ...err.extra });
@@ -434,15 +593,27 @@ export async function startServeServer(options: ServeServerOptions = {}): Promis
 	const token = options.token ?? generateToken();
 	const store = new ServeDataStore(options.minRefreshIntervalMs ?? DEFAULT_MIN_REFRESH_INTERVAL_MS);
 	const version = packageJson.version;
+	const sseClients = new Set<http.ServerResponse>();
+	const ctx: ServeContext = { store, token, version, sseClients };
 
 	const server = http.createServer((req, res) => {
-		handleRequest(req, res, store, token, version).catch((err: unknown) => {
+		handleRequest(req, res, ctx).catch((err: unknown) => {
 			// Safety net: never leave a request unanswered (e.g. the socket died mid-write).
 			try {
 				sendJson(res, 500, { error: 'internal error', detail: err instanceof Error ? err.message : String(err) });
 			} catch { /* socket already gone */ }
 		});
 	});
+
+	// SSE keepalive: a comment frame every SSE_KEEPALIVE_MS so idle streams are not dropped.
+	const keepAlive = setInterval(() => {
+		for (const res of sseClients) {
+			if (!res.writableEnded && !res.destroyed) {
+				try { res.write(': ping\n\n'); } catch { /* socket died mid-write */ }
+			}
+		}
+	}, SSE_KEEPALIVE_MS);
+	keepAlive.unref();
 
 	const requestedPort = options.port ?? DEFAULT_SERVE_PORT;
 	await new Promise<void>((resolve, reject) => {
@@ -469,6 +640,11 @@ export async function startServeServer(options: ServeServerOptions = {}): Promis
 		refresh: () => store.refresh(),
 		whenReady: () => store.whenReady(),
 		close: () => new Promise<void>((resolve, reject) => {
+			clearInterval(keepAlive);
+			for (const res of sseClients) {
+				try { res.end(); } catch { /* already gone */ }
+			}
+			sseClients.clear();
 			server.closeIdleConnections();
 			server.close(err => (err ? reject(err) : resolve()));
 		}),

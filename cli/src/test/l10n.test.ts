@@ -49,6 +49,11 @@ test('the serve command strings resolve in English and zh-cn, with placeholders 
 		createTranslator('zh-CN')('serve.hostRefused', '0.0.0.0'),
 		zh['serve.hostRefused'].replaceAll('{0}', '0.0.0.0'),
 	);
+	// The startup banner lists the served endpoints; keep it in step with the server's routes.
+	for (const endpoint of ['/health', '/stats', '/usage', '/fluency', '/environmental', '/work-items', '/chart', '/usage-analysis', '/sessions/recent', '/events', '/refresh']) {
+		assert.ok(en['serve.banner.endpoints'].includes(endpoint), `banner is missing ${endpoint}`);
+		assert.ok(zh['serve.banner.endpoints'].includes(endpoint), `zh-cn banner is missing ${endpoint}`);
+	}
 });
 
 test('CLI production code imports no VS Code extension source', () => {

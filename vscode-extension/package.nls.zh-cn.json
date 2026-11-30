@@ -1388,7 +1388,7 @@
   "workItems.note.privacy": "标题、分支和仓库名称仅保留在本机。",
   "serve.banner.listening": "本地 API 正在监听 {0}",
   "serve.banner.token": "持有者令牌（仅显示一次，请勿分享）：{0}",
-  "serve.banner.endpoints": "端点：GET /health、/stats、/usage、/fluency、/environmental、/work-items、/chart、/usage-analysis、/sessions/recent；POST /refresh",
+  "serve.banner.endpoints": "端点：GET /health、/stats、/usage、/fluency、/environmental、/work-items、/chart、/usage-analysis、/sessions/recent、/events（SSE）；POST /refresh",
   "serve.banner.docs": "文档与 curl 示例：docs/features/LOCAL-API.md — 试试：curl -H \"Authorization: Bearer <token>\" {0}/usage",
   "serve.hostRefused": "--host {0} 不是回环地址。该 API 会暴露敏感的会话数据，因此默认绑定 127.0.0.1；如需绑定 {0}，请同时传入 --allow-remote。",
   "serve.remoteWarning": "警告：在 {0} 上提供服务会将 API 暴露给网络上的其他机器。每个请求仍必须携带持有者令牌；数据本身仅在本地读取。",

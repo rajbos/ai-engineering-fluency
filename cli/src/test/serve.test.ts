@@ -17,6 +17,7 @@ import {
 	startServeServer,
 	isLoopbackHost,
 	generateToken,
+	applyFields,
 	ServeHostRefusedError,
 	DEFAULT_SERVE_HOST,
 	MAX_RECENT_SESSIONS_LIMIT,
@@ -75,6 +76,55 @@ async function apiJson(pathname: string, init: RequestInit = {}, token: string |
 	return { res, body };
 }
 
+/** Reads Server-Sent Events frames from a fetch response body, one block at a time. */
+class SseReader {
+	private readonly reader: ReadableStreamDefaultReader<Uint8Array>;
+	private buffer = '';
+
+	constructor(res: Response) {
+		this.reader = res.body!.getReader();
+	}
+
+	/** Next event frame (`event` + parsed `data`); skips comments/keepalives and retry hints. */
+	async next(timeoutMs = 8_000): Promise<{ event: string; data: any }> {
+		const deadline = Date.now() + timeoutMs;
+		for (;;) {
+			const frame = this.takeFrame();
+			if (frame) { return frame; }
+			const remaining = deadline - Date.now();
+			if (remaining <= 0) { throw new Error('SSE event timed out'); }
+			const chunk = await Promise.race([
+				this.reader.read(),
+				new Promise<never>((_, reject) => setTimeout(() => reject(new Error('SSE read timed out')), remaining)),
+			]);
+			if (chunk.done) { throw new Error('SSE stream ended'); }
+			this.buffer += new TextDecoder().decode(chunk.value);
+		}
+	}
+
+	private takeFrame(): { event: string; data: any } | null {
+		for (;;) {
+			const idx = this.buffer.indexOf('\n\n');
+			if (idx < 0) { return null; }
+			const raw = this.buffer.slice(0, idx);
+			this.buffer = this.buffer.slice(idx + 2);
+			if (raw.startsWith(':')) { continue; } // keepalive comment
+			let event = 'message';
+			const dataLines: string[] = [];
+			for (const line of raw.split('\n')) {
+				if (line.startsWith('event: ')) { event = line.slice('event: '.length); }
+				else if (line.startsWith('data: ')) { dataLines.push(line.slice('data: '.length)); }
+			}
+			if (dataLines.length === 0) { continue; } // e.g. the initial "retry: 3000" block
+			return { event, data: JSON.parse(dataLines.join('\n')) };
+		}
+	}
+
+	async close(): Promise<void> {
+		try { await this.reader.cancel(); } catch { /* already closed */ }
+	}
+}
+
 // ── Host / token helpers ────────────────────────────────────────────────────
 
 test('isLoopbackHost classifies loopback and remote addresses', () => {
@@ -119,7 +169,7 @@ test('loopback hostnames bind without allowRemote', async () => {
 // ── Auth ────────────────────────────────────────────────────────────────────
 
 test('missing or wrong bearer token gets 401 on every route, with a WWW-Authenticate header', async () => {
-	for (const pathname of ['/health', '/stats', '/usage', '/refresh']) {
+	for (const pathname of ['/health', '/stats', '/usage', '/refresh', '/events']) {
 		const init = pathname === '/refresh' ? { method: 'POST' } : {};
 		const noToken = await api(pathname, init, null);
 		assert.equal(noToken.status, 401, `${pathname} without token`);
@@ -138,6 +188,8 @@ test('missing or wrong bearer token gets 401 on every route, with a WWW-Authenti
 });
 
 test('no response ever carries CORS headers', async () => {
+	const sseRes = await api('/events');                      // 200 SSE (headers only)
+	void sseRes.body?.cancel().catch(() => {});                // don't hold the stream open
 	const responses = [
 		await api('/health', {}, null),                       // 401
 		await api('/health'),                                  // 200
@@ -145,6 +197,7 @@ test('no response ever carries CORS headers', async () => {
 		await api('/stats', { method: 'POST' }),               // 405
 		await api('/stats', { method: 'OPTIONS' }),            // 405
 		await api('/refresh', { method: 'POST' }),             // 200
+		sseRes,
 	];
 	for (const res of responses) {
 		assert.equal(res.headers.get('access-control-allow-origin'), null, `CORS header on ${res.status} response`);
@@ -308,4 +361,114 @@ test('with a session file in the fake home, /stats and /usage report it after a 
 	const fluency = await apiJson('/fluency');
 	assert.equal(fluency.res.status, 200);
 	assert.equal(typeof fluency.body.data.overallStage, 'number');
+});
+
+// ── ?fields= payload filter ─────────────────────────────────────────────────
+
+test('applyFields selects dot-separated paths, merging several into one object', () => {
+	const payload = { today: { tokens: 5, cost: 0.1, sessions: 2 }, last30Days: { tokens: 99 }, other: true };
+	assert.deepEqual(applyFields(payload, 'today.tokens,today.cost'), { today: { tokens: 5, cost: 0.1 } });
+	assert.deepEqual(applyFields(payload, 'today.tokens, last30Days.tokens'), { today: { tokens: 5 }, last30Days: { tokens: 99 } });
+});
+
+test('applyFields ignores unknown paths and passes non-object payloads through', () => {
+	assert.deepEqual(applyFields({ a: 1 }, 'nope,also.nope'), {});
+	assert.deepEqual(applyFields({}, 'a'), {});
+	assert.deepEqual(applyFields([1, 2, 3], '0'), [1, 2, 3], 'array payloads are not filtered');
+	assert.equal(applyFields(null, 'a'), null);
+});
+
+test('applyFields indexes arrays with numeric segments', () => {
+	const payload = { sessions: [{ totalTokens: 10, editor: 'a' }, { totalTokens: 20, editor: 'b' }] };
+	assert.deepEqual(applyFields(payload, 'sessions.1.totalTokens'), { sessions: [undefined, { totalTokens: 20 }] });
+});
+
+test('data endpoints honour ?fields= and reject an empty fields list', async () => {
+	// Shape assertions, not values: by the time this runs the fixture test has placed a session.
+	const chart = await apiJson('/chart?fields=totalTokens,dailyCount');
+	assert.equal(chart.res.status, 200);
+	assert.deepEqual(Object.keys(chart.body.data).sort(), ['dailyCount', 'totalTokens']);
+	assert.equal(typeof chart.body.data.totalTokens, 'number');
+	assert.ok(chart.body.generatedAt, 'envelope fields are kept');
+
+	const env = await apiJson('/environmental?fields=periods.today.co2,periods.last30Days.tokens');
+	assert.deepEqual(Object.keys(env.body.data), ['periods']);
+	assert.deepEqual(Object.keys(env.body.data.periods).sort(), ['last30Days', 'today']);
+	assert.deepEqual(Object.keys(env.body.data.periods.today), ['co2']);
+	assert.deepEqual(Object.keys(env.body.data.periods.last30Days), ['tokens']);
+
+	const recent = await apiJson('/sessions/recent?limit=3&fields=total,limit');
+	assert.equal(recent.body.data.limit, 3);
+	assert.equal(recent.body.data.total, 0);
+	assert.ok(!('sessions' in recent.body.data), 'unselected keys are dropped');
+
+	const unknown = await apiJson('/chart?fields=does.not.exist');
+	assert.equal(unknown.res.status, 200);
+	assert.deepEqual(unknown.body.data, {}, 'unknown paths are ignored, not errors');
+
+	const empty = await apiJson('/chart?fields=');
+	assert.equal(empty.res.status, 400);
+	assert.equal(empty.body.error, 'invalid fields');
+});
+
+test('with the fixture in place, ?fields= slims /stats to the requested keys', async () => {
+	const res = await apiJson('/stats?fields=totalFiles,totalTokens');
+	assert.equal(res.res.status, 200);
+	assert.deepEqual(Object.keys(res.body.data).sort(), ['totalFiles', 'totalTokens']);
+	assert.ok(res.body.data.totalFiles >= 1);
+});
+
+// ── SSE: GET /events ────────────────────────────────────────────────────────
+
+test('GET /events is an SSE stream: hello on connect, parse after each refresh', async () => {
+	const res = await api('/events');
+	assert.equal(res.status, 200);
+	assert.match(res.headers.get('content-type') ?? '', /^text\/event-stream/);
+	assert.equal(res.headers.get('access-control-allow-origin'), null);
+	assert.equal(res.headers.get('cache-control'), 'no-store');
+	const reader = new SseReader(res);
+	try {
+		const hello = await reader.next();
+		assert.equal(hello.event, 'hello');
+		assert.equal(hello.data.status, 'ok');
+		assert.equal(typeof hello.data.version, 'string');
+		assert.ok(hello.data.lastParse, 'hello carries the last parse time');
+
+		const refresh = await apiJson('/refresh', { method: 'POST' });
+		assert.equal(refresh.body.status, 'ok');
+
+		const parse = await reader.next();
+		assert.equal(parse.event, 'parse');
+		assert.ok(!Number.isNaN(Date.parse(parse.data.lastParse)));
+		assert.equal(typeof parse.data.files, 'number');
+	} finally {
+		await reader.close();
+	}
+});
+
+test('GET /events broadcasts parse events to every connected client', async () => {
+	const resA = await api('/events');
+	const resB = await api('/events');
+	const a = new SseReader(resA);
+	const b = new SseReader(resB);
+	try {
+		assert.equal((await a.next()).event, 'hello');
+		assert.equal((await b.next()).event, 'hello');
+
+		await apiJson('/refresh', { method: 'POST' });
+
+		const [eventA, eventB] = await Promise.all([a.next(), b.next()]);
+		assert.equal(eventA.event, 'parse');
+		assert.equal(eventB.event, 'parse');
+		assert.equal(eventA.data.lastParse, eventB.data.lastParse);
+	} finally {
+		await a.close();
+		await b.close();
+	}
+});
+
+test('POST /events is rejected like any other non-GET', async () => {
+	const res = await api('/events', { method: 'POST' });
+	assert.equal(res.status, 405);
+	assert.equal(res.headers.get('allow'), 'GET');
 });

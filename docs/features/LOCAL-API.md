@@ -84,7 +84,16 @@ All responses are JSON (`application/json`). Data endpoints wrap the payload in 
 | `GET /chart` | `chart --json` payload (daily/weekly/monthly series) |
 | `GET /usage-analysis` | `usage-analysis --json` payload. Never includes the repeated-tasks report, because it carries prompt text |
 | `GET /sessions/recent?limit=N` | `{ sessions: [...], total, limit }` — the most recently active sessions (from the usage analysis's recent-session buckets), newest first. `limit` defaults to 10 and is clamped to 200; an invalid limit gets `400` |
+| `GET /events` | Server-Sent Events stream (see below): a `hello` event on connect, then a `parse` event to every client each time a (re-)parse finishes |
 | `POST /refresh` | Re-discover and re-parse the local session files, then rebuild the snapshot. Rate-limited (default: at most one re-parse per 5 s): `200 { status: "ok", lastParse }`, `429 { status: "rate-limited", retryAfterMs }` when too soon, `202 { status: "in-progress" }` while a re-parse is already running |
+
+Every data endpoint also accepts **`?fields=`**: a comma-separated list of dot-separated paths
+into the payload, so widgets can ask for just what they render — e.g.
+`/usage?fields=today.tokens,today.estimatedCost,last30Days.tokens` returns
+`{ "data": { "today": { "tokens": …, "estimatedCost": … }, "last30Days": { "tokens": … } } }`.
+Numeric segments index arrays (`/sessions/recent?fields=sessions.0.totalTokens,total`). Unknown
+paths are ignored (not an error), an empty `?fields=` gets `400`, and the envelope
+(`generatedAt`/`lastParse`/`cache`) is always included.
 
 Status codes: `401` unauthorized (missing/wrong token), `404` unknown route, `405` wrong
 method (with an `Allow` header), `400` bad request (e.g. invalid `limit`), `413` request body
@@ -152,6 +161,54 @@ poller like the one above and have the widget read the poller's last line. Since
 headers are sent, browser-based dashboards must proxy through a local process (as above)
 rather than calling the API from the page directly.
 
+## Live updates: `GET /events` (SSE)
+
+Instead of polling, a widget can hold one Server-Sent Events stream open. The server sends a
+`hello` event on connect and a `parse` event to **every** connected client each time a
+(re-)parse finishes (startup or `POST /refresh`):
+
+```
+$ curl -sN -H "Authorization: Bearer $TOKEN" $BASE/events
+event: hello
+data: {"status":"ok","version":"0.8.1","lastParse":"2026-10-15T10:29:58.000Z","generatedAt":"…"}
+
+: ping                       ← keepalive comment every 25 s
+
+event: parse
+data: {"lastParse":"2026-10-15T10:35:01.000Z","files":1204,"generatedAt":"…"}
+```
+
+```js
+// sse-widget.mjs — refresh the widget's data whenever a parse finishes
+const res = await fetch(`${BASE}/events`, { headers: { Authorization: `Bearer ${token}` } });
+const reader = res.body.getReader();
+let buf = '';
+for (;;) {
+  const { value, done } = await reader.read();
+  if (done) break;
+  buf += new TextDecoder().decode(value);
+  let idx;
+  while ((idx = buf.indexOf('\n\n')) >= 0) {
+    const frame = buf.slice(0, idx); buf = buf.slice(idx + 2);
+    if (!frame.startsWith('event: parse')) continue;
+    const data = JSON.parse(frame.split('\n').find(l => l.startsWith('data: ')).slice(6));
+    console.log('parse finished at', data.lastParse, `(${data.files} files) — reloading widget`);
+    await loadWidget(); // e.g. GET /usage?fields=today.tokens
+  }
+}
+```
+
+Notes:
+
+- Auth is the same `Authorization: Bearer <token>` header as every other endpoint (missing or
+  wrong → `401`). Browser `EventSource` cannot send custom headers — and the server sends no
+  CORS headers — so use a local tool that can set headers (`curl -N`, `fetch` as above,
+  Hammerspoon/Alfred scripts, Stream Deck plugins that set headers, ...).
+- The stream sends a `retry: 3000` hint and a `: ping` keepalive comment every 25 s, so idle
+  connections survive proxies; clients reconnect automatically per the SSE spec.
+- Events are only emitted when a parse finishes (startup, `POST /refresh`); there is no
+  per-request chatter. `parse` carries `{ lastParse, files, generatedAt }`.
+
 ## Options
 
 | Option | Default | Effect |
@@ -174,6 +231,6 @@ re-parses from scratch); `--no-wsl` skips WSL distro scanning on Windows.
 - The server consumes the shared CLI payloads only; the VS Code / JetBrains / Visual Studio
   extensions, the desktop app and the Copilot app are unaffected. If the extension later wants
   the same endpoint, it can reuse the same modules from `src/`.
-- Follow-ups (not in this change): an SSE `GET /events` stream pushing "parse finished" so
-  widgets can refresh without polling, and the oh-my-posh segment (`omp-segment/`) could
-  consume `/usage` instead of shelling out to the CLI.
+- Follow-ups (not in this change): richer SSE events (e.g. "session updated" between full
+  re-parses), and the oh-my-posh segment (`omp-segment/`) could consume `/usage` instead of
+  shelling out to the CLI.
