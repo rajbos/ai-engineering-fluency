@@ -40,6 +40,7 @@ Requires **Node.js 22.14 or later**. The first run parses every session file it 
 | [`usage-analysis`](#integration-commands-chart-usage-analysis-all) | Usage-analysis payload (integration) | `--json`, `--repeated-tasks` |
 | [`all`](#integration-commands-chart-usage-analysis-all) | Every payload in one call (integration) | `--json` (required) |
 | [`compare`](#compare--compare-harnesses) | Efficiency › Compare per editor or kind of harness: cost per turn, cost per 1K lines, one-shot rate, skills, tool failures | `--scope` (editor or kind), `--window`, `--json` |
+| [`query`](#query--cross-session-search) | Full-text search over all sessions' message text, with snippets | `<text>`, `--editor`, `--repo`, `--since`, `--role`, `--limit`, `--json`, `--reindex` |
 
 Global options, valid before any command:
 
@@ -393,6 +394,41 @@ ai-engineering-fluency compare --json
 
 Cost per turn and cost per 1K changed lines are shown together; read them side by side. A harness that does not record lines changed shows **Not measured** (never 0) and is left out of the cost per line, and the output names which editors are included. Ratios with too few turns, edit turns or sessions show `—`. Skill figures are detection counts: 0 can mean the adapter does not detect skills. Skill and tool columns cover only the last 12 weeks of sessions.
 
+### `query` — Cross-Session Search
+
+Search the message text of every discovered agent session — "which sessions touched auth.py last week?", "what did I ask about migrations?" — and print matching sessions newest first, each with the matching turns and a snippet. The results come from a local, incrementally built search index (`search-index.json`, see [Cache files](#cache-files)): only new or changed session files are re-parsed, so the first run builds the index and later runs are fast. Everything stays on your machine; nothing is uploaded (see [Privacy](#privacy)). Design and the planned editor-UI follow-up: [specs/session-search.md](../specs/session-search.md).
+
+```bash
+ai-engineering-fluency query "migration"
+ai-engineering-fluency query "auth.py" --editor claudecode --since 30d
+ai-engineering-fluency query '"database migration"' --role user --json
+```
+
+| Option | Effect |
+|---|---|
+| `<text>` | Search text (required). Bare words match whole tokens, any of them; wrap a phrase in `"quotes"` for a verbatim match. |
+| `--editor <name>` | Only sessions from this editor: the adapter id (`claudecode`, `vscode`, ...) or (part of) its display name (`"Claude Code"`). |
+| `--repo <name>` | Only sessions whose repository or workspace path contains this text (case-insensitive). |
+| `--since <time>` | Only messages at/after this time: `24h`, `30d`, `4w`, or a `YYYY-MM-DD` / ISO date. |
+| `--role <role>` | Only `user` or `assistant` messages. |
+| `--limit <n>` | Maximum number of hits to show (default: 50). |
+| `--json` | Machine-readable JSON on stdout: `{ query, indexStats, sessionsMatched, totalMatchingMessages, hits[] }`, each hit with `sessionFile`, `editor`, `repository`, `role`, `timestamp`, `model`, `score`, `matchedTerms` and `snippet`. |
+| `--reindex` | Rebuild the whole index, ignoring stored fingerprints. |
+
+Ranking combines term frequency, how rare each term is across your history, exact-phrase bonuses and a recency boost (newest first on ties). With `--no-cache` the on-disk index is neither read nor written for the run, same as `cli-cache.json`.
+
+```
+🔍 Search: "migration" — 2 session(s), 3 matching message(s)
+   index: 1,204 session(s) · 98,412 message(s) · 41,007 term(s) · this run: 3 indexed, 1,201 unchanged, 0 removed
+
+Claude Code · rajbos/ai-engineering-fluency
+  ~/.claude/projects/…/session.jsonl
+  turn 3 · user · 2026-10-08T10:30:00.000Z · claude-sonnet-4-5 · score 8.42
+  …how do we handle the database migration in auth.py…
+```
+
+---
+
 ### Integration commands: `chart`, `usage-analysis`, `all`
 
 These print the JSON payloads that the editor front-ends render — the Visual Studio extension runs `all --json` to load every view in a single call. They are useful for building your own dashboards, but their shape follows the extension's views and **may change between releases** (see [Scripting and JSON output](#scripting-and-json-output)).
@@ -456,6 +492,7 @@ The CLI writes these files under `~/.copilot-token-tracker/` (the folder name pr
 | File | Contents | Lifetime |
 |---|---|---|
 | `cli-cache.json` | Parsed per-file results, keyed on file path and modification time, so unchanged files are not re-parsed. Holds at most 20,000 entries. Saved every 30 seconds during a long run and when the CLI is stopped with Ctrl+C or `SIGTERM`, so an interrupted run keeps its progress. | Until the file changes. Discarded automatically when a new CLI version changes the cache format. |
+| `search-index.json` | The `query` command's inverted index over session message text (session file, editor, repo, timestamp, role, text, model per message). Re-indexed incrementally: only new or changed session files are re-parsed. | Until the file changes. Rebuilt automatically when the index format version changes; `--reindex` forces a rebuild. |
 | `omp-segment-cache.json` | Last `segment` output. Once older than `--ttl`, it is still printed while one background process refreshes it. | `--ttl` minutes (default 5). |
 | `omp-segment-refresh.lock` | ID of the process refreshing the `segment` output, so other terminals don't start a second scan. | Removed when that refresh ends; taken over if its process has exited. |
 
@@ -572,6 +609,7 @@ Every session file is parsed once; later runs only re-parse files that changed.
 ## Privacy
 
 - Everything runs locally. The CLI reads session files from your disk and writes only its [cache files](#cache-files).
+- `query` searches a 100% local index (`search-index.json`): queries never leave your machine and the index is never added to any upload or sharing payload.
 - Nothing is uploaded. The only network call is `memory-files --server` (and `--repo` / `--promote`), which takes your github.com token from the GitHub CLI (`gh auth token`) and reads the repository's Copilot memories from `api.githubcopilot.com`. It is read-only.
 - `memory-files` reads local memory files' metadata only, never their content.
 - `skill-suggestions` prints the first prompt of your sessions in its text report. Its `--json` output leaves prompt text, the keywords taken from it and session titles out unless you pass `--include-prompts`, and `usage-analysis --json` only includes them with `--repeated-tasks`.
