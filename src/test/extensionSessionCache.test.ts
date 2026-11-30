@@ -1,0 +1,212 @@
+/**
+ * Reading the VS Code extension's session-cache snapshot for another host (the desktop app):
+ * envelope checks, per-entry currency against the file's stat, and conversion to the CLI/desktop
+ * session parse. Fixture snapshots live in temp dirs; nothing reads a real VS Code profile.
+ */
+import test from 'node:test';
+import * as assert from 'node:assert/strict';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import {
+	EXTENSION_SESSION_CACHE_MIN_VERSION,
+	convertExtensionSessionEntry,
+	dailyFractionsFromRollups,
+	getExtensionOtelIndexSnapshotPaths,
+	getExtensionSessionCacheSnapshotPaths,
+	isExtensionEntryCurrent,
+	readExtensionSessionCacheSnapshot,
+} from '../extensionSessionCache';
+import { createEmptyTaskClassificationResult } from '../taskClassification';
+import type { SessionFileCache, SessionUsageAnalysis } from '../types';
+
+function tempDir(t: import('node:test').TestContext): string {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ext-cache-'));
+	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+	return dir;
+}
+
+/** A file's content and mtime read through one open handle, so both describe the same file. */
+function readFileState(file: string): { text: string; mtimeMs: number } {
+	const fd = fs.openSync(file, 'r');
+	try {
+		return { text: fs.readFileSync(fd, 'utf8'), mtimeMs: fs.fstatSync(fd).mtimeMs };
+	} finally {
+		fs.closeSync(fd);
+	}
+}
+
+function writeSnapshot(dir: string, envelope: unknown): string {
+	const file = path.join(dir, 'cache_prod.snapshot.json');
+	fs.writeFileSync(file, typeof envelope === 'string' ? envelope : JSON.stringify(envelope));
+	return file;
+}
+
+const envelope = (entries: Record<string, unknown>, overrides: Record<string, unknown> = {}) => ({
+	schemaVersion: 1, cacheVersion: EXTENSION_SESSION_CACHE_MIN_VERSION, cacheId: 'prod', generatedAt: 1_000, entryCount: Object.keys(entries).length, entries, ...overrides,
+});
+
+/** A usage analysis with the parts the conversion reads; the rest is irrelevant to it. */
+function analysis(overrides: Partial<SessionUsageAnalysis> = {}): SessionUsageAnalysis {
+	return {
+		toolCalls: { total: 3, byTool: { read_file: 2, runSubagent: 1 }, failuresByTool: { read_file: 1 } },
+		mcpTools: { total: 0, byServer: {}, byTool: {} },
+		taskClassification: { ...createEmptyTaskClassificationResult(), primaryCategory: 'Debugging', turnCount: 2, categoryShares: { ...createEmptyTaskClassificationResult().categoryShares, Conversation: 0, Debugging: 1 } },
+		editScope: { singleFileEdits: 1, multiFileEdits: 0, totalEditedFiles: 1, avgFilesPerSession: 1, linesAdded: 12, linesRemoved: 4, languageUsage: { TypeScript: { linesAdded: 12, linesRemoved: 4 } } },
+		sessionDuration: { totalDurationMs: 60_000, avgDurationMs: 60_000, avgFirstProgressMs: 0, avgTotalElapsedMs: 0, avgWaitTimeMs: 0, activeDurationMs: 30_000 },
+		...overrides,
+	} as unknown as SessionUsageAnalysis;
+}
+
+function entry(overrides: Partial<SessionFileCache> = {}): SessionFileCache {
+	return {
+		tokens: 900,
+		actualTokens: 1_000,
+		thinkingTokens: 50,
+		interactions: 4,
+		modelUsage: { 'gpt-5': { inputTokens: 800, outputTokens: 200 } },
+		mtime: 1_790_000_000_123,
+		size: 2048,
+		usageAnalysis: analysis(),
+		title: 'Fix the flaky test',
+		repository: 'https://github.com/example/repo',
+		repositoryResolved: true,
+		copilotExactCostDollars: 0.04,
+		dailyRollups: {
+			'2026-11-01': { tokens: 300, actualTokens: 0, thinkingTokens: 0, interactions: 1, modelUsage: {} },
+			'2026-11-02': { tokens: 600, actualTokens: 0, thinkingTokens: 0, interactions: 3, modelUsage: {} },
+		},
+		...overrides,
+	} as SessionFileCache;
+}
+
+test('snapshot paths: each VS Code edition\'s global storage, per platform, prod cache only', () => {
+	assert.deepEqual(getExtensionSessionCacheSnapshotPaths({ platform: 'win32', homedir: 'C:\\Users\\u', appData: 'D:\\Roaming' }).map(p => p.replace(/\\/g, '/')), [
+		'D:/Roaming/Code/User/globalStorage/robbos.ai-engineering-fluency/cache_prod.snapshot.json',
+		'D:/Roaming/Code - Insiders/User/globalStorage/robbos.ai-engineering-fluency/cache_prod.snapshot.json',
+	]);
+	assert.match(getExtensionSessionCacheSnapshotPaths({ platform: 'win32', homedir: 'C:\\Users\\u' })[0].replace(/\\/g, '/'), /^C:\/Users\/u\/AppData\/Roaming\/Code\//);
+	assert.match(getExtensionSessionCacheSnapshotPaths({ platform: 'darwin', homedir: '/Users/u' })[1].replace(/\\/g, '/'), /^\/Users\/u\/Library\/Application Support\/Code - Insiders\//);
+	assert.match(getExtensionSessionCacheSnapshotPaths({ platform: 'linux', homedir: '/home/u', xdgConfigHome: '/cfg' })[0].replace(/\\/g, '/'), /^\/cfg\/Code\//);
+	assert.match(getExtensionOtelIndexSnapshotPaths({ platform: 'linux', homedir: '/home/u' })[0].replace(/\\/g, '/'), /^\/home\/u\/\.config\/Code\/User\/globalStorage\/robbos\.ai-engineering-fluency\/copilot-cli-otel-index\.json$/);
+});
+
+test('a well-formed snapshot is read; unsafe keys are dropped; the file is not modified', async t => {
+	const dir = tempDir(t);
+	const text = `{"schemaVersion":1,"cacheVersion":${EXTENSION_SESSION_CACHE_MIN_VERSION + 1},"cacheId":"prod","generatedAt":42,"entries":{"C:/a.jsonl":{"tokens":1},"__proto__":{"tokens":2}}}`;
+	const file = writeSnapshot(dir, text);
+	const before = readFileState(file);
+	const result = await readExtensionSessionCacheSnapshot(file);
+	assert.equal(result.ok, true);
+	if (!result.ok) { return; }
+	assert.equal(result.snapshot.cacheVersion, EXTENSION_SESSION_CACHE_MIN_VERSION + 1, 'a newer extension build is accepted');
+	assert.equal(result.snapshot.generatedAt, 42);
+	assert.deepEqual([...result.snapshot.entries.keys()], ['C:/a.jsonl']);
+	assert.equal(before.text, text);
+	assert.deepEqual(readFileState(file), before, 'the snapshot is not modified');
+});
+
+test('unusable snapshots are skipped with a reason, never thrown', async t => {
+	const dir = tempDir(t);
+	const cases: Array<[unknown, string]> = [
+		['{"schemaVersion":1,"entries":{', 'corrupt'],
+		['', 'corrupt'],
+		[envelope({}, { schemaVersion: 2 }), 'schema'],
+		[envelope({}, { entries: [] }), 'schema'],
+		[{ schemaVersion: 1, cacheVersion: EXTENSION_SESSION_CACHE_MIN_VERSION }, 'schema'],
+		[envelope({}, { cacheId: 'dev' }), 'cache-id'],
+		[envelope({}, { cacheVersion: EXTENSION_SESSION_CACHE_MIN_VERSION - 1 }), 'cache-version'],
+		[envelope({}, { cacheVersion: '89' }), 'cache-version'],
+	];
+	for (const [content, reason] of cases) {
+		const result = await readExtensionSessionCacheSnapshot(writeSnapshot(dir, content));
+		assert.equal(result.ok, false, JSON.stringify(content));
+		if (!result.ok) { assert.equal(result.reason, reason, JSON.stringify(content)); }
+	}
+	const missing = await readExtensionSessionCacheSnapshot(path.join(dir, 'nope', 'cache_prod.snapshot.json'));
+	assert.deepEqual(missing.ok ? null : missing.reason, 'missing');
+	const versionOverride = await readExtensionSessionCacheSnapshot(writeSnapshot(dir, envelope({}, { cacheVersion: 80 })), { minCacheVersion: 80 });
+	assert.equal(versionOverride.ok, true, 'the version gate is adjustable for callers that know better');
+});
+
+test('an entry is current only for the same size and mtime (to the millisecond), and only when it is a full parse', () => {
+	const stat = { mtimeMs: 1_790_000_000_123.4567, size: 2048 };
+	assert.equal(isExtensionEntryCurrent(entry(), stat), true, 'the extension stores whole milliseconds');
+	assert.equal(isExtensionEntryCurrent(entry(), { ...stat, mtimeMs: 1_790_000_000_122.9 }), true);
+	assert.equal(isExtensionEntryCurrent(entry(), { ...stat, mtimeMs: 1_790_000_000_125 }), false, 'file written since');
+	assert.equal(isExtensionEntryCurrent(entry(), { ...stat, size: 2049 }), false, 'file grew');
+	assert.equal(isExtensionEntryCurrent(entry({ detailsOnly: true }), stat), false, 'details-only placeholder');
+	assert.equal(isExtensionEntryCurrent(entry({ size: undefined }), stat), false);
+	assert.equal(isExtensionEntryCurrent(entry({ usageAnalysis: undefined }), stat), false);
+	assert.equal(isExtensionEntryCurrent({ ...entry(), tokens: 'many' }, stat), false);
+	assert.equal(isExtensionEntryCurrent({ ...entry(), interactions: -1 }, stat), false);
+	assert.equal(isExtensionEntryCurrent(null, stat), false);
+	assert.equal(isExtensionEntryCurrent([], stat), false);
+});
+
+test('day fractions come from the per-day token split, else interactions, else the file\'s day', () => {
+	const fallback = new Date(2026, 10, 20, 12);
+	assert.deepEqual(dailyFractionsFromRollups(entry().dailyRollups, fallback), { '2026-11-01': 1 / 3, '2026-11-02': 2 / 3 });
+	assert.deepEqual(dailyFractionsFromRollups({
+		'2026-11-03': { tokens: 0, actualTokens: 0, thinkingTokens: 0, interactions: 1, modelUsage: {} },
+		'2026-11-04': { tokens: 0, actualTokens: 0, thinkingTokens: 0, interactions: 3, modelUsage: {} },
+	}, fallback), { '2026-11-03': 0.25, '2026-11-04': 0.75 });
+	assert.deepEqual(dailyFractionsFromRollups(undefined, fallback), { '2026-11-20': 1 });
+	assert.deepEqual(dailyFractionsFromRollups({ 'not-a-day': { tokens: 5 }, '2026-11-05': 'junk' }, fallback), { '2026-11-20': 1 });
+});
+
+test('conversion: totals, exact billing, view attributes and the Efficiency slice', () => {
+	const lastModified = new Date(2026, 10, 20, 12);
+	const { data, usageAnalysis } = convertExtensionSessionEntry(entry(), lastModified);
+	assert.equal(data.tokens, 1_000, 'the actual total wins, as in the desktop\'s own parse');
+	assert.equal(data.actualTokens, 1_000);
+	assert.equal(data.thinkingTokens, 50);
+	assert.equal(data.interactions, 4);
+	assert.deepEqual(data.modelUsage, { 'gpt-5': { inputTokens: 800, outputTokens: 200 } });
+	assert.equal(data.copilotNanoAiu, 4_000_000_000, '$0.04 at 1e-11 $/nanoAIU');
+	assert.deepEqual(data.dailyFractions, { '2026-11-01': 1 / 3, '2026-11-02': 2 / 3 });
+	assert.equal(data.repository, 'https://github.com/example/repo');
+	assert.equal(data.taskCategory, 'Debugging');
+	assert.equal(data.linesAdded, 12);
+	assert.equal(data.linesRemoved, 4);
+	assert.deepEqual(data.languageUsage, { TypeScript: { linesAdded: 12, linesRemoved: 4 } });
+	assert.equal(data.subAgentCalls, 1);
+	assert.equal(data.viewAttributesResolved, true);
+	assert.deepEqual(data.usageAnalysis?.toolCalls, { total: 3, byTool: {}, failuresByTool: { read_file: 1 } }, 'trimmed like the desktop\'s own cache');
+	assert.equal(data.usageAnalysis?.sessionDuration?.activeDurationMs, 30_000);
+	assert.equal(usageAnalysis.toolCalls.total, 3, 'the full analysis is handed back for the usage stats');
+});
+
+test('conversion: estimated totals, no repository, unresolved attributes, no billing', () => {
+	const { data } = convertExtensionSessionEntry(entry({
+		actualTokens: 0, repository: '', repositoryResolved: undefined, copilotExactCostDollars: undefined, thinkingTokens: undefined,
+		usageAnalysis: analysis({ editScope: undefined, toolCalls: { total: 0, byTool: {} } } as Partial<SessionUsageAnalysis>),
+	}), new Date());
+	assert.equal(data.tokens, 900);
+	assert.equal(data.actualTokens, 0);
+	assert.equal(data.thinkingTokens, 0);
+	assert.equal(data.copilotNanoAiu, 0);
+	assert.equal('repository' in data, false, 'no repository is absent, as in the desktop\'s parse');
+	assert.equal(data.viewAttributesResolved, undefined, 'without a repository lookup the desktop still resolves the view attributes itself');
+	const noneFound = convertExtensionSessionEntry(entry({ repository: '', repositoryResolved: true }), new Date()).data;
+	assert.equal(noneFound.viewAttributesResolved, undefined, 'nor when the extension found no repository: the desktop may find one');
+	assert.equal('linesAdded' in data, false, 'lines not measured stay absent');
+	assert.equal('subAgentCalls' in data, false);
+});
+
+test('the accepted cache version tracks the extension\'s CACHE_VERSION', () => {
+	// A bump there means entries carry figures the parser no longer produces. Check the conversion
+	// in src/extensionSessionCache.ts still holds and raise EXTENSION_SESSION_CACHE_MIN_VERSION with it.
+	// Walk up from the compiled test to the repository root, reading the file directly at each level.
+	let source: string | undefined;
+	for (let dir = __dirname; source === undefined; dir = path.dirname(dir)) {
+		try {
+			source = fs.readFileSync(path.join(dir, 'vscode-extension', 'src', 'extension.ts'), 'utf8');
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || path.dirname(dir) === dir) { throw error; }
+		}
+	}
+	const match = /private static readonly CACHE_VERSION = (\d+);/.exec(source);
+	assert.ok(match, 'CACHE_VERSION found in extension.ts');
+	assert.equal(Number(match![1]), EXTENSION_SESSION_CACHE_MIN_VERSION);
+});

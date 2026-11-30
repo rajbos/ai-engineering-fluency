@@ -1,6 +1,6 @@
 # Cross-host parse coordination (VS Code stable, Insiders, desktop app)
 
-> **Status:** Implemented · **Decided/added:** 2026-11-17 · **Code:** `src/fileLock.ts`, `src/machineParseLock.ts`, `vscode-extension/src/cacheManager.ts`, `desktop/src/main.ts`
+> **Status:** Implemented · **Decided/added:** 2026-11-17 · **Updated:** 2026-11-29 · **Code:** `src/fileLock.ts`, `src/machineParseLock.ts`, `src/extensionSessionCache.ts`, `vscode-extension/src/cacheManager.ts`, `desktop/src/main.ts`
 
 ## Context
 
@@ -105,13 +105,23 @@ A single shared cache file for all hosts was considered and rejected for now:
 
 Consequences:
 
-- **The desktop app gains the serialization, not the reuse.** Its parse no longer competes for
-  CPU and disk with a VS Code parse, but it still fills its own `cli-cache.json`, and VS Code
+- **The desktop app gained the serialization, not the reuse,** when this was decided: its parse no
+  longer competed with a VS Code parse, but it still filled its own `cli-cache.json`, and VS Code
   cannot use that cache either.
 - **VS Code stable and Insiders gain both,** as long as their parse-cache versions match.
 
-A shared, host-neutral cache (for example `SessionData` keyed by path, mtime and size, written
-under this same machine lock) is the follow-up if the desktop's duplicate parse still matters.
+**Update (2026-11-29): one-way, read-only reuse for the desktop.** A cold desktop start measured
+17 minutes on a real machine (7,800 session files, a 13 GB Copilot CLI OTel export). Instead of a
+shared cache, the desktop now imports, read-only, the extension's snapshot entries whose file still
+has the same mtime and size, converting each `SessionFileCache` entry into the CLI `SessionData`
+shape (`src/extensionSessionCache.ts`, `importExtensionSessionCache()` in `cli/src/helpers.ts`).
+It also starts its Copilot CLI OTel index from the extension's saved one. The objections above to
+a *shared* cache still hold and are avoided: the desktop never writes the extension's files (so
+tombstones and the clear epoch are untouched), version skew is handled by a minimum extension
+cache version (`EXTENSION_SESSION_CACHE_MIN_VERSION`, kept equal to the extension's
+`CACHE_VERSION` by a test), and the mapping is one function covered by tests. DB-backed sessions
+are not imported: the two caches stamp them differently, and they are cheap to read. VS Code still
+does not read the desktop's cache.
 
 ## Testing
 

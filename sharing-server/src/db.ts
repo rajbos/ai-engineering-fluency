@@ -57,6 +57,7 @@ export interface UploadRow {
 	estimated_cost_usd: number | null;
 	client_version: string | null;
 	activity_json: string | null;
+	practice_json: string | null;
 }
 
 /**
@@ -71,6 +72,20 @@ export interface UploadActivity {
 	toolsByName?: Record<string, number>;
 	mcpCalls?: number;
 	mcpByServer?: Record<string, number>;
+}
+
+/**
+ * Validated aggregate-only practice insights attached to a rollup entry (issue #2799).
+ * Counts, a bounded skill name→count map and 16-hex-char task hashes only — never prompt
+ * text, snippets or paths. Shape and limits are enforced by
+ * `validation/uploadSchema.ts` (`validatePractice`); computed client-side by
+ * src/teamInsights.ts. `skillCandidates` is day-level, `corrections` and `skillsByName`
+ * are scoped to the entry's (day, workspace).
+ */
+export interface UploadPractice {
+	skillCandidates?: Array<{ id: string; sessions: number }>;
+	corrections?: { moments?: number; userCorrections?: number; sessions?: number; sessionsWithCorrections?: number };
+	skillsByName?: Record<string, number>;
 }
 
 export interface UploadEntry {
@@ -91,6 +106,8 @@ export interface UploadEntry {
 	/** Version of the uploading client, e.g. the VS Code extension version. */
 	clientVersion?: string;
 	activity?: UploadActivity;
+	/** Aggregate-only practice insights for the entry's (day, workspace). See UploadPractice. */
+	practice?: UploadPractice;
 }
 
 let _db: DatabaseSync | undefined;
@@ -286,10 +303,11 @@ function initSchema(db: DatabaseSync): void {
 	if (!cols.some(c => c.name === 'fluency_json')) {
 		db.exec('ALTER TABLE usage_uploads ADD COLUMN fluency_json TEXT');
 	}
-	// Team-safe extras (migration for existing DBs): cost estimate, client version and
-	// the validated activity counters. Nullable so older clients keep uploading unchanged.
+	// Team-safe extras (migration for existing DBs): cost estimate, client version, the
+	// validated activity counters and the aggregate-only practice insights. Nullable so
+	// older clients keep uploading unchanged.
 	for (const [column, type] of [
-		['estimated_cost_usd', 'REAL'], ['client_version', 'TEXT'], ['activity_json', 'TEXT'],
+		['estimated_cost_usd', 'REAL'], ['client_version', 'TEXT'], ['activity_json', 'TEXT'], ['practice_json', 'TEXT'],
 	] as const) {
 		if (!cols.some(c => c.name === column)) {
 			db.exec(`ALTER TABLE usage_uploads ADD COLUMN ${column} ${type}`);
@@ -440,6 +458,7 @@ export function upsertUpload(userId: number, entry: UploadEntry): void {
 	const editor = ((entry.editor ?? '').trim() || 'VS Code').slice(0, 100);
 	const fluencyJson = entry.fluencyMetrics ? JSON.stringify(entry.fluencyMetrics) : null;
 	const activityJson = entry.activity ? JSON.stringify(entry.activity) : null;
+	const practiceJson = entry.practice ? JSON.stringify(entry.practice) : null;
 	const estimatedCost = typeof entry.estimatedCostUsd === 'number' && Number.isFinite(entry.estimatedCostUsd)
 		? entry.estimatedCostUsd : null;
 	const clientVersion = ((entry.clientVersion ?? '').trim() || null)?.slice(0, 64) ?? null;
@@ -447,8 +466,8 @@ export function upsertUpload(userId: number, entry: UploadEntry): void {
 		INSERT INTO usage_uploads
 			(user_id, dataset_id, day, model, workspace_id, workspace_name, machine_id, machine_name,
 			 editor, input_tokens, output_tokens, interactions, fluency_json,
-			 estimated_cost_usd, client_version, activity_json)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			 estimated_cost_usd, client_version, activity_json, practice_json)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(user_id, dataset_id, day, model, workspace_id, machine_id, editor) DO UPDATE SET
 			workspace_name = excluded.workspace_name,
 			machine_name   = excluded.machine_name,
@@ -459,6 +478,7 @@ export function upsertUpload(userId: number, entry: UploadEntry): void {
 			estimated_cost_usd = excluded.estimated_cost_usd,
 			client_version = excluded.client_version,
 			activity_json  = excluded.activity_json,
+			practice_json  = excluded.practice_json,
 			uploaded_at    = datetime('now')
 	`).run(
 		userId,
@@ -477,6 +497,7 @@ export function upsertUpload(userId: number, entry: UploadEntry): void {
 		estimatedCost,
 		clientVersion,
 		activityJson,
+		practiceJson,
 	);
 }
 
@@ -572,6 +593,41 @@ export function getAdminBreakdownRows(days: number): AdminBreakdownRow[] {
 		JOIN users u ON uu.user_id = u.id
 		WHERE uu.day >= date('now', '-' || ? || ' days')
 	`).all(days) as unknown as AdminBreakdownRow[];
+}
+
+/**
+ * Row-level inputs for the identity-free team practice insights (issue #2799). Rows come
+ * back ordered by id, so the last row of a (user, dataset, day, workspace) group is the
+ * latest upload; `user_id` is only used to count distinct uploaders and to mark the
+ * viewer's own numbers, and never leaves the server.
+ */
+export interface TeamPracticeRow {
+	id: number;
+	user_id: number;
+	dataset_id: string;
+	day: string;
+	workspace_id: string;
+	workspace_name: string | null;
+	practice_json: string | null;
+	activity_json: string | null;
+}
+
+export function getTeamPracticeRows(startDay: string, endDay: string): TeamPracticeRow[] {
+	return getDb().prepare(`
+		SELECT id, user_id, dataset_id, day, workspace_id, workspace_name, practice_json, activity_json
+		FROM usage_uploads
+		WHERE day >= ? AND day <= ?
+		ORDER BY id
+	`).all(startDay, endDay) as unknown as TeamPracticeRow[];
+}
+
+/** Stored fluency-score blobs for the given users (team fluency distribution; admin never sees more). */
+export function getFluencyScoresForUsers(userIds: readonly number[]): Array<{ id: number; fluency_score_json: string | null }> {
+	if (userIds.length === 0) return [];
+	const placeholders = userIds.map(() => '?').join(', ');
+	return getDb().prepare(`
+		SELECT id, fluency_score_json FROM users WHERE id IN (${placeholders})
+	`).all(...userIds) as unknown as Array<{ id: number; fluency_score_json: string | null }>;
 }
 
 export interface AdminUploadRow extends UploadRow {

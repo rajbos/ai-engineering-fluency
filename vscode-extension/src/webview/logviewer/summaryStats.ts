@@ -110,6 +110,42 @@ default: return '❓';
 }
 }
 
+/** Text colour with enough contrast on the badge background used for the mode (light cyan/green/amber need dark text). */
+export function getModeTextColor(mode: string): string {
+	switch (mode) {
+		case 'edit': case 'plan': case 'cli': return '#0b1220';
+		default: return '#ffffff';
+	}
+}
+
+/** Wall-clock span between two ISO timestamps in ms, or null when either is missing/invalid or the span is negative. */
+export function getWallTimeMs(first: string | null | undefined, last: string | null | undefined): number | null {
+	if (!first || !last) { return null; }
+	const span = new Date(last).getTime() - new Date(first).getTime();
+	return Number.isFinite(span) && span >= 0 ? span : null;
+}
+
+/** Formats a wall-time span: seconds under a minute ("45s"), otherwise "12m" / "1h 04m". */
+export function formatWallTime(ms: number | null): string {
+	if (ms === null) { return '—'; }
+	const totalSeconds = Math.round(ms / 1000);
+	if (totalSeconds < 60) { return `${totalSeconds}s`; }
+	const totalMinutes = Math.round(totalSeconds / 60);
+	if (totalMinutes < 60) { return `${totalMinutes}m`; }
+	return `${Math.floor(totalMinutes / 60)}h ${String(totalMinutes % 60).padStart(2, '0')}m`;
+}
+
+/** Share of prompt tokens served from the provider cache, 0-100, or null when either figure is missing. */
+export function getCacheHitRate(cachedTokens: number | undefined, promptTokens: number | undefined): number | null {
+	if (!cachedTokens || cachedTokens <= 0 || !promptTokens || promptTokens <= 0) { return null; }
+	return Math.min(100, (cachedTokens / promptTokens) * 100);
+}
+
+/** Average tokens per turn (rounded), or null when there are no tokens or no turns. */
+export function getTokensPerTurn(totalTokens: number, turnCount: number): number | null {
+	if (!(totalTokens > 0) || !(turnCount > 0)) { return null; }
+	return Math.round(totalTokens / turnCount);
+}
 
 export type TokenStats = {
 	totalTokens: number;

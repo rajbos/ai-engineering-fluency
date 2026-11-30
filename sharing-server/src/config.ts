@@ -69,6 +69,15 @@ export const MAX_ACTIVITY_NAMED_KEYS = 50;
 /** Maximum allowed value for any `activity` count (sessions, tool calls, mode counts). */
 export const MAX_ACTIVITY_COUNT = 10_000_000;
 
+/** Maximum JSON payload size (bytes) for the optional `practice` object per entry. */
+export const MAX_PRACTICE_JSON_BYTES = 8_000; // 8 KB per entry
+
+/** Maximum number of skill candidates accepted in one entry's `practice.skillCandidates`. */
+export const MAX_PRACTICE_SKILL_CANDIDATES = 10;
+
+/** Exact length of a skill-candidate id in `practice.skillCandidates` (lowercase hex). */
+export const PRACTICE_SKILL_CANDIDATE_ID_LENGTH = 16;
+
 /** Maximum accepted `estimatedCostUsd` per entry. */
 export const MAX_ESTIMATED_COST_USD = 1_000_000;
 
@@ -81,12 +90,13 @@ export const MAX_ENTRIES_PER_UPLOAD = 500;
 /**
  * Upper bound (bytes) on the raw JSON of one upload entry: up to 10 KB of
  * `fluencyMetrics` (MAX_FLUENCY_METRICS_JSON_BYTES in validation/uploadSchema.ts, kept as a
- * literal here to avoid an import cycle), up to MAX_ACTIVITY_JSON_BYTES of `activity`, and
- * 12 KB for the string fields above, numbers and key names. The string budget covers the
- * worst case of control characters, which JSON-escape to 6 bytes each (~1,450 chars × 6).
+ * literal here to avoid an import cycle), up to MAX_ACTIVITY_JSON_BYTES of `activity`, up
+ * to MAX_PRACTICE_JSON_BYTES of `practice`, and 12 KB for the string fields above, numbers
+ * and key names. The string budget covers the worst case of control characters, which
+ * JSON-escape to 6 bytes each (~1,450 chars × 6).
  * Raise this when an entry gains another bounded field; requestLimits.test.ts checks it.
  */
-export const MAX_UPLOAD_ENTRY_BYTES = 10_000 + MAX_ACTIVITY_JSON_BYTES + 12 * 1024; // 42,288 bytes
+export const MAX_UPLOAD_ENTRY_BYTES = 10_000 + MAX_ACTIVITY_JSON_BYTES + MAX_PRACTICE_JSON_BYTES + 12 * 1024; // 50,288 bytes
 
 /**
  * Maximum request body (bytes) accepted by POST /api/upload, enforced before the body

@@ -19,7 +19,7 @@ import { activeSessionDays, addSessionToDailyStats, scaleModelUsage, sortedDaily
 import { resolveSessionTaskAttribution, countSessionSubAgentCalls } from '../../src/taskClassification';
 import { createSessionAttributesCache, resolveSessionAttributes, type SessionAttributesCache } from '../../src/sessionRepository';
 import { addSessionEfficiencyToDailyStats } from '../../src/modelEfficiency';
-import { EFFICIENCY_BEHAVIOR_WEEKS, toEfficiencySessionInput } from '../../src/efficiencyViewBuilder';
+import { EFFICIENCY_BEHAVIOR_WEEKS, toEfficiencySessionAnalysis, toEfficiencySessionInput } from '../../src/efficiencyViewBuilder';
 import type { EfficiencySessionInput } from '../../src/efficiencyAnalysis';
 import { calculateEnvironmentalImpact } from '../../src/environmentalImpact';
 import { withErrorRecovery, withErrorRecoverySync } from '../../src/utils/errors';
@@ -32,6 +32,7 @@ import { last30DaysStartKey as sharedLast30DaysStartKey, lastActiveDayKey, sessi
 import { buildRepeatedTaskReport, scheduledRunOf, type RepeatedTaskSessionSource } from '../../src/repeatedTasks';
 import { automationRunName, CopilotAutomationRunsAccess, getCopilotAppDataDbPath } from '../../src/copilotAutomationRuns';
 import { readClaudeScheduledTasks } from '../../src/scheduledTaskSources';
+import { convertExtensionSessionEntry, getExtensionSessionCacheSnapshotPaths, isExtensionEntryCurrent, readExtensionSessionCacheSnapshot, type ExtensionSessionCacheSnapshot } from '../../src/extensionSessionCache';
 import { loadCache, saveCache, disableCache, getCached, setCached, getCacheStats } from './cliCache';
 import {
 	getEcosystems,
@@ -375,6 +376,11 @@ function sameSessionVersion(a: SessionVersion, b: SessionVersion): boolean {
 const ANALYSIS_MEMO_LIMIT = 1000;
 const analysisMemo = new Map<string, Promise<{ analysis: SessionUsageAnalysis; failed: boolean }>>();
 
+/** The analysis memo's key for one version of a session. */
+function analysisMemoKey(filePath: string, version: SessionVersion): string {
+	return `${filePath}\0${version.mtimeMs}\0${version.size}\0${version.activityMs ?? ''}`;
+}
+
 /**
  * analyzeSessionUsage() for one file version, shared by every caller in this process.
  *
@@ -391,7 +397,7 @@ export function analyzeSessionUsageShared(
 	version: SessionVersion | undefined,
 	content?: string,
 ): Promise<{ analysis: SessionUsageAnalysis; failed: boolean }> {
-	const key = version ? `${filePath}\0${version.mtimeMs}\0${version.size}\0${version.activityMs ?? ''}` : undefined;
+	const key = version ? analysisMemoKey(filePath, version) : undefined;
 	const hit = key ? analysisMemo.get(key) : undefined;
 	if (key && hit) {
 		// Refresh its recency so the bound evicts the least recently used entry.
@@ -416,6 +422,17 @@ export function analyzeSessionUsageShared(
 		run.then(r => { if (r.failed || !getCacheStats().enabled) { forget(); } }, forget);
 	}
 	return run;
+}
+
+/**
+ * Records an analysis another host already made of this exact file version (see
+ * importExtensionSessionCache), so analyzeSessionUsageShared() serves it instead of re-analyzing.
+ * Never replaces an analysis already known for that version.
+ */
+function primeSessionUsageAnalysis(filePath: string, version: SessionVersion, analysis: SessionUsageAnalysis): void {
+	const key = analysisMemoKey(filePath, version);
+	if (analysisMemo.has(key) || analysisMemo.size >= ANALYSIS_MEMO_LIMIT) { return; }
+	analysisMemo.set(key, Promise.resolve({ analysis, failed: false }));
 }
 
 /**
@@ -451,21 +468,7 @@ async function sessionViewAttributes(filePath: string, version: SessionVersion |
 			...resolveSessionTaskAttribution(analysis, title),
 			...sessionLocFromUsageAnalysis(analysis),
 			...(countSessionSubAgentCalls(analysis) > 0 ? { subAgentCalls: countSessionSubAgentCalls(analysis) } : {}),
-			usageAnalysis: {
-				...(analysis.modelEfficiency ? { modelEfficiency: analysis.modelEfficiency } : {}),
-				...(analysis.sessionDuration ? { sessionDuration: analysis.sessionDuration } : {}),
-				...(analysis.applyUsage ? { applyUsage: analysis.applyUsage } : {}),
-				...(analysis.skillCalls ? { skillCalls: analysis.skillCalls } : {}),
-				// Tool outcome counts feed the Compare tab's per-editor failure rate.
-				// Trimmed to the counts the Efficiency view reads, to keep the session cache small.
-				...(analysis.toolCalls ? { toolCalls: {
-					total: analysis.toolCalls.total,
-					byTool: {},
-					...(analysis.toolCalls.completedByTool ? { completedByTool: analysis.toolCalls.completedByTool } : {}),
-					...(analysis.toolCalls.failuresByTool ? { failuresByTool: analysis.toolCalls.failuresByTool } : {}),
-				} } : {}),
-				...(analysis.editScope ? { editScope: analysis.editScope } : {}),
-			},
+			usageAnalysis: toEfficiencySessionAnalysis(analysis),
 		};
 	} catch {
 		return null;
@@ -592,6 +595,75 @@ export async function getSessionFileCacheForRollups(filePath: string, mtime: num
 		dailyRollups,
 		...(failed ? {} : { usageAnalysis: analysis }),
 	};
+}
+
+/** What {@link importExtensionSessionCache} did. */
+export interface ExtensionCacheImportResult {
+	/** Per snapshot looked at: used (with its entry count and cache version) or why it was skipped. */
+	snapshots: Array<{ path: string; used: boolean; reason?: string; entries?: number; cacheVersion?: number }>;
+	/** Session files with an entry in a usable snapshot. */
+	candidates: number;
+	/** Entries imported into the session cache. */
+	imported: number;
+	/** Entries whose file changed since the extension parsed it (or that were placeholders). */
+	stale: number;
+	/** Files this cache already had a current, view-enriched entry for. */
+	alreadyCached: number;
+	elapsedMs: number;
+}
+
+/**
+ * Seeds the session cache from the VS Code extension's parse cache (stable and Insiders), so a
+ * first run parses only the sessions the extension has not parsed in their current state.
+ *
+ * Read-only towards the extension: its snapshots are read, never written. Only regular session
+ * files are imported; DB-backed sessions are stamped differently in the two caches and are cheap
+ * to read anyway. An entry is used only when its mtime and size match the file now (see
+ * isExtensionEntryCurrent()), so a changed file is still parsed afresh. Recent sessions' full
+ * usage analyses also prime the in-process analysis memo, which spares calculateUsageAnalysisStats()
+ * a second pass over them. The conversion itself is shared (src/extensionSessionCache.ts).
+ */
+export async function importExtensionSessionCache(
+	sessionFiles: string[],
+	options: { snapshotPaths?: string[]; minCacheVersion?: number; now?: Date } = {},
+): Promise<ExtensionCacheImportResult> {
+	const startedAt = Date.now();
+	const result: ExtensionCacheImportResult = { snapshots: [], candidates: 0, imported: 0, stale: 0, alreadyCached: 0, elapsedMs: 0 };
+	if (!getCacheStats().enabled) { result.elapsedMs = Date.now() - startedAt; return result; }
+	const snapshotPaths = options.snapshotPaths ?? getExtensionSessionCacheSnapshotPaths({
+		platform: process.platform, homedir: os.homedir(), appData: process.env.APPDATA, xdgConfigHome: process.env.XDG_CONFIG_HOME,
+	});
+	const snapshots: ExtensionSessionCacheSnapshot[] = [];
+	for (const snapshotPath of snapshotPaths) {
+		const read = await readExtensionSessionCacheSnapshot(snapshotPath, { minCacheVersion: options.minCacheVersion });
+		if (read.ok) {
+			snapshots.push(read.snapshot);
+			result.snapshots.push({ path: snapshotPath, used: true, entries: read.snapshot.entries.size, cacheVersion: read.snapshot.cacheVersion });
+		} else {
+			result.snapshots.push({ path: snapshotPath, used: false, reason: read.detail ? `${read.reason} (${read.detail})` : read.reason });
+		}
+	}
+	// The most recently written snapshot first, so the freshest parse of a file wins.
+	snapshots.sort((a, b) => b.generatedAt - a.generatedAt);
+	if (snapshots.length === 0) { result.elapsedMs = Date.now() - startedAt; return result; }
+
+	const analysisCutoff = recentAnalysisCutoff(options.now ?? new Date()).getTime();
+	const candidates = sessionFiles.filter(file => getSessionBackingPath(file) === file && snapshots.some(s => s.entries.has(file)));
+	result.candidates = candidates.length;
+	await runWithConcurrency(candidates, async (file) => {
+		let stats: fs.Stats;
+		try { stats = await fs.promises.stat(file); } catch { return; }
+		const existing = getCached(file, stats.mtimeMs, stats.size);
+		if (existing?.viewAttributesResolved) { result.alreadyCached++; return; }
+		const entry = snapshots.map(s => s.entries.get(file)).find(candidate => isExtensionEntryCurrent(candidate, stats));
+		if (!entry) { result.stale++; return; }
+		const { data, usageAnalysis } = convertExtensionSessionEntry(entry, stats.mtime);
+		setCached(file, stats.mtimeMs, stats.size, { ...data, file, lastModified: stats.mtime, editorSource: getEditorSourceFromPath(file) });
+		if (stats.mtimeMs >= analysisCutoff) { primeSessionUsageAnalysis(file, { mtimeMs: stats.mtimeMs, size: stats.size }, usageAnalysis); }
+		result.imported++;
+	});
+	result.elapsedMs = Date.now() - startedAt;
+	return result;
 }
 
 /**

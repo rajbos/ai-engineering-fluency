@@ -25,12 +25,31 @@ type OpenCodeModelUsageWithInteractions = {
 	[modelName: ModelId]: ModelUsage[ModelId] & { interactions?: number };
 };
 
+/**
+ * Moves each session's last activity forward to a newer per-session time from `rows`
+ * (`{ id, t }`). Only sessions already known from the session table count: an orphan message
+ * or part is not a session.
+ */
+function raiseLastActivity(latest: Map<string, number>, rows: Array<Record<string, unknown>>): void {
+	for (const row of rows) {
+		const current = typeof row.id === 'string' ? latest.get(row.id) : undefined;
+		if (current !== undefined && typeof row.t === 'number' && row.t > current) { latest.set(row.id as string, row.t); }
+	}
+}
+
 export class OpenCodeDataAccess extends WalSqlJsDbCacheBase {
 	private readonly extensionUri: UriLike;
+	/** Last-activity index of every database session, for one database + WAL version; see readOpenCodeDbLastActivityIndex(). */
+	private _lastActivityIndex: { key: string; index: Promise<Map<string, number> | null> } | null = null;
 
 	constructor(extensionUri: UriLike) {
 		super();
 		this.extensionUri = extensionUri;
+	}
+
+	override dispose(): void {
+		this._lastActivityIndex = null;
+		super.dispose();
 	}
 
 	/**
@@ -88,24 +107,50 @@ export class OpenCodeDataAccess extends WalSqlJsDbCacheBase {
 	 * in an older schema) is skipped rather than failing the whole lookup.
 	 */
 	async readOpenCodeDbSessionLastActivity(sessionId: string): Promise<Date | null> {
+		const latest = (await this.readOpenCodeDbLastActivityIndex())?.get(sessionId);
+		return typeof latest === 'number' ? new Date(latest) : null;
+	}
+
+	/**
+	 * Every session's last activity (see {@link readOpenCodeDbSessionLastActivity}), read with one
+	 * grouped query per table and kept while the database and its WAL are unchanged. A session walk
+	 * asks for each session's activity several times; per-session queries each opened their own
+	 * connection, which on a real 350 MB store cost about 270 ms per session on the caller's thread.
+	 */
+	private async readOpenCodeDbLastActivityIndex(): Promise<Map<string, number> | null> {
 		const dbPath = this.getOpenCodeDbPath();
-		const sessionRows = await this.queryRows(dbPath, 'SELECT COALESCE(time_updated, time_created) AS t FROM session WHERE id = ?', [sessionId]);
-		const session = sessionRows?.[0]?.t;
-		if (typeof session !== 'number') { return null; }
+		const stats = this.statDbFile(dbPath);
+		if (!stats) { return null; }
+		const key = this.getDbCacheKey(dbPath, stats);
+		if (this._lastActivityIndex?.key !== key) {
+			this._lastActivityIndex = { key, index: this.queryOpenCodeDbLastActivityIndex(dbPath) };
+		}
+		const pending = this._lastActivityIndex;
+		const index = await pending.index;
+		// A failed read is not kept, so the next lookup retries it.
+		if (!index && this._lastActivityIndex === pending) { this._lastActivityIndex = null; }
+		return index;
+	}
+
+	private async queryOpenCodeDbLastActivityIndex(dbPath: string): Promise<Map<string, number> | null> {
+		const sessionRows = await this.queryRows(dbPath, 'SELECT id, COALESCE(time_updated, time_created) AS t FROM session');
+		if (!sessionRows) { return null; }
+		const latest = new Map<string, number>();
+		for (const row of sessionRows) {
+			if (typeof row.id === 'string' && typeof row.t === 'number') { latest.set(row.id, row.t); }
+		}
 		// Only query tables that have the columns: on the read-only node:sqlite path a failing
 		// query moves the whole database to the sql.js fallback for a while, so an older schema
 		// must be detected up front rather than by catching an error.
 		const columns = await this.queryRows(dbPath,
 			"SELECT m.name AS tbl, COUNT(*) AS n FROM sqlite_master m JOIN pragma_table_info(m.name) c "
 			+ "WHERE m.type = 'table' AND m.name IN ('message', 'part') AND c.name IN ('session_id', 'time_updated') GROUP BY m.name");
-		let latest = session;
 		for (const table of ['message', 'part'] as const) {
 			if (!columns?.some(row => row.tbl === table && row.n === 2)) { continue; }
-			const rows = await this.queryRows(dbPath, `SELECT MAX(time_updated) AS t FROM ${table} WHERE session_id = ?`, [sessionId]);
-			const value = rows?.[0]?.t;
-			if (typeof value === 'number' && value > latest) { latest = value; }
+			const rows = await this.queryRows(dbPath, `SELECT session_id AS id, MAX(time_updated) AS t FROM ${table} GROUP BY session_id`);
+			raiseLastActivity(latest, rows ?? []);
 		}
-		return new Date(latest);
+		return latest;
 	}
 
 	/**

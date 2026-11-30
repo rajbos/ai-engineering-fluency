@@ -22,7 +22,8 @@ import { CliCachePolicy } from '../../src/cachePolicy';
 // 17: SessionData gains subAgentCalls (sessions with sub-agents in `usage --json`).
 // 18: lines changed distinguishes not measured (absent) from measured zero; Claude/Mistral/OpenCode/Kilo adapters now measure it.
 // 19 (#2776): a session's sessionDuration runs to its last request's end and active time never exceeds it.
-const CACHE_VERSION = 19;
+// 20 (#2815): Copilot CLI apply_patch edits count toward lines changed.
+const CACHE_VERSION = 20;
 
 /**
  * Maximum number of entries to keep in the cache file. Real histories reach several thousand
