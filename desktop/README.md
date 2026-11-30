@@ -155,6 +155,16 @@ Installer config lives under `build` in [`package.json`](package.json).
 Installers are written to `release/` (separate from the esbuild `dist/` output so
 they are never re-packaged into the next build). Target: NSIS (x64).
 
+[`build/installer.nsh`](build/installer.nsh) is a custom NSIS include that
+electron-builder picks up automatically. It sets `ManifestDPIAware true` so the
+installer and uninstaller render sharply on scaled (HiDPI) displays instead of
+being bitmap-stretched by Windows.
+
+The bundled `makensis` cannot open paths longer than 260 characters. If
+`pnpm run dist` fails with `!include: could not open file` from a deeply nested
+checkout (for example a git worktree), build from a shorter path, such as a
+drive mapped with `subst`.
+
 ## Releasing
 
 1. Bump `version` in `package.json` (and `pnpm-lock.yaml`) and merge that.
