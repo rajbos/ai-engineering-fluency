@@ -19,8 +19,9 @@
  *    local session files (rate-limited). Nothing is ever uploaded anywhere.
  *
  * On top of the polling endpoints, `GET /events` is a Server-Sent Events stream that pushes a
- * `parse` event to every connected client whenever a (re-)parse finishes, so widgets can
- * refresh live instead of polling. `?fields=a.b,c` on any data endpoint selects just those
+ * `parse` event to every connected client whenever a (re-)parse finishes, and a `session`
+ * event when a known session file changes on disk between re-parses, so widgets can refresh
+ * live instead of polling. `?fields=a.b,c` on any data endpoint selects just those
  * dot-separated paths out of the payload, for smaller responses.
  */
 import { Command, InvalidArgumentError } from 'commander';
@@ -48,6 +49,7 @@ import {
 	buildWorkItemsPayload,
 } from './payloads';
 import { createTranslator } from '../l10n';
+import { statSessionFile } from '../sessionProcessing';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const packageJson = require('../../package.json') as { version: string };
@@ -65,6 +67,10 @@ const MAX_BODY_BYTES = 1024;
 const SSE_KEEPALIVE_MS = 25_000;
 /** SSE reconnect hint sent to clients (milliseconds). */
 const SSE_RETRY_MS = 3_000;
+/** How often discovered session files are re-stat'ed for `session` SSE events. 0 disables. */
+export const DEFAULT_WATCH_INTERVAL_MS = 10_000;
+/** Cap on the file paths listed in one `session` event. */
+const MAX_SESSION_EVENT_FILES = 20;
 
 /** Thrown when a non-loopback host is requested without --allow-remote. */
 export class ServeHostRefusedError extends Error {
@@ -87,6 +93,12 @@ export function generateToken(): string {
 
 // ── Data snapshot ───────────────────────────────────────────────────────────
 
+/** mtime+size of a session file at the last parse, the watcher's change baseline. */
+export interface FileStamp {
+	mtimeMs: number;
+	size: number;
+}
+
 /**
  * One parse of the local session files: the payloads the cheap endpoints serve directly plus
  * the raw stats the lazily-built endpoints (fluency, usage-analysis, work-items) draw on.
@@ -101,6 +113,8 @@ interface CoreSnapshot {
 	/** `usage --json` payload ({} when no files, like the command). */
 	details: unknown;
 	chart: ChartDataPayload;
+	/** File stamps recorded during this parse, baseline for the `session` SSE watcher. */
+	fileStamps: ReadonlyMap<string, FileStamp>;
 }
 
 async function computeCoreSnapshot(): Promise<CoreSnapshot> {
@@ -114,6 +128,15 @@ async function computeCoreSnapshot(): Promise<CoreSnapshot> {
 		calculateUsageAnalysisStats(files),
 		calculateDailyStats(files, false, { enrichSince: recentAnalysisCutoff() }),
 	]);
+	// One stat per file (DB virtual paths resolved through their adapter), recorded as the
+	// watcher's baseline. The parse itself already stats every file several times.
+	const fileStamps = new Map<string, FileStamp>();
+	await Promise.all(files.map(async file => {
+		try {
+			const stats = await statSessionFile(file);
+			fileStamps.set(file, { mtimeMs: stats.mtimeMs, size: stats.size });
+		} catch { /* unreadable now; the watcher reports it as changed on its next tick */ }
+	}));
 	return {
 		lastParse: now,
 		files,
@@ -122,6 +145,7 @@ async function computeCoreSnapshot(): Promise<CoreSnapshot> {
 		stats: files.length === 0 ? {} : createStatsPayload(summary),
 		details: files.length === 0 ? {} : createDetailsPayload(detailedStats),
 		chart: files.length === 0 ? createEmptyChartPayload(now) : buildChartPayload(dailyStats),
+		fileStamps,
 	};
 }
 
@@ -139,31 +163,61 @@ export type RefreshResult =
 class ServeDataStore {
 	private corePromise: Promise<CoreSnapshot> | null = null;
 	private readonly lazy = new Map<string, Promise<unknown>>();
-	private readonly parseListeners = new Set<(core: CoreSnapshot) => void>();
+	private readonly eventListeners = new Set<(event: string, data: unknown) => void>();
 	private refreshInFlight: Promise<RefreshResult> | null = null;
 	private lastRefreshStartedAt = 0;
+	private stamps = new Map<string, FileStamp>();
 	lastParse: Date | null = null;
 	lastError: string | null = null;
 
 	constructor(private readonly minRefreshIntervalMs: number) {}
 
-	/** Subscribe to finished (re-)parses — the SSE hub uses this to push `parse` events. */
-	onParse(listener: (core: CoreSnapshot) => void): void {
-		this.parseListeners.add(listener);
+	/** Subscribe to SSE events (`parse`, `session`) — the /events hub uses this to push frames. */
+	onEvent(listener: (event: string, data: unknown) => void): void {
+		this.eventListeners.add(listener);
 	}
 
-	offParse(listener: (core: CoreSnapshot) => void): void {
-		this.parseListeners.delete(listener);
+	offEvent(listener: (event: string, data: unknown) => void): void {
+		this.eventListeners.delete(listener);
 	}
 
-	private notifyParse(core: CoreSnapshot): void {
-		for (const listener of [...this.parseListeners]) {
+	/** Broadcast an SSE event to every subscriber; a broken client never breaks the others. */
+	emitEvent(event: string, data: unknown): void {
+		for (const listener of [...this.eventListeners]) {
 			try {
-				listener(core);
-			} catch {
-				// A broken SSE client must not break the parse result for everyone else
-			}
+				listener(event, data);
+			} catch { /* ignore */ }
 		}
+	}
+
+	/** The file stamps of the current snapshot — the watcher's baseline. */
+	currentStamps(): ReadonlyMap<string, FileStamp> {
+		return this.stamps;
+	}
+
+	/**
+	 * Re-stat every known session file and report which changed (or disappeared) since the
+	 * last report. Each change is reported once: the baseline advances to the new stat, and a
+	 * POST /refresh resets it to the freshly parsed snapshot. New files are not discovered
+	 * here; the next POST /refresh picks them up.
+	 */
+	async checkForSessionChanges(): Promise<{ changed: string[]; checked: number }> {
+		const changed: string[] = [];
+		const stamps = this.stamps;
+		const checked = stamps.size;
+		await Promise.all([...stamps.entries()].map(async ([file, stamp]) => {
+			try {
+				const stats = await statSessionFile(file);
+				if (stats.mtimeMs !== stamp.mtimeMs || stats.size !== stamp.size) {
+					changed.push(file);
+					stamps.set(file, { mtimeMs: stats.mtimeMs, size: stats.size });
+				}
+			} catch {
+				changed.push(file); // unreadable or deleted since the last report
+				stamps.delete(file);
+			}
+		}));
+		return { changed, checked };
 	}
 
 	snapshot(): Promise<CoreSnapshot> {
@@ -194,7 +248,12 @@ class ServeDataStore {
 			if (this.corePromise === promise) {
 				this.lastParse = core.lastParse;
 				this.lazy.clear();
-				this.notifyParse(core);
+				this.stamps = new Map(core.fileStamps);
+				this.emitEvent('parse', {
+					lastParse: core.lastParse.toISOString(),
+					files: core.files.length,
+					generatedAt: new Date().toISOString(),
+				});
 			}
 			this.lastError = null;
 			return core;
@@ -364,13 +423,14 @@ function sendEnvelope(res: http.ServerResponse, store: ServeDataStore, data: unk
 	});
 }
 
-function healthBody(store: ServeDataStore, version: string): Record<string, unknown> {
+function healthBody(store: ServeDataStore, version: string, watchIntervalMs: number): Record<string, unknown> {
 	return {
 		status: store.lastError ? 'error' : 'ok',
 		version,
 		lastParse: store.lastParse ? store.lastParse.toISOString() : null,
 		parseError: store.lastError,
 		generatedAt: new Date().toISOString(),
+		watch: { enabled: watchIntervalMs > 0, intervalMs: watchIntervalMs },
 		endpoints: [
 			'GET /health', 'GET /stats', 'GET /usage', 'GET /fluency', 'GET /environmental',
 			'GET /work-items', 'GET /chart', 'GET /usage-analysis', 'GET /sessions/recent?limit=N',
@@ -443,6 +503,8 @@ interface ServeContext {
 	version: string;
 	/** Open SSE response streams; the keepalive timer writes a comment to each. */
 	sseClients: Set<http.ServerResponse>;
+	/** Session-file watch interval in ms (0 = disabled); reported by /health. */
+	watchIntervalMs: number;
 }
 
 /** Writes one SSE frame; a dead socket is ignored, never thrown. */
@@ -455,7 +517,8 @@ function writeSseEvent(res: http.ServerResponse, event: string, data: unknown): 
 
 /**
  * `GET /events` — Server-Sent Events. Sends a `hello` event immediately, then a `parse` event
- * to every connected client each time a (re-)parse finishes, so widgets refresh live instead
+ * to every connected client each time a (re-)parse finishes, and a `session` event whenever
+ * the file watcher sees a known session file change on disk, so widgets refresh live instead
  * of polling. Auth is the same bearer header as every other endpoint (browser `EventSource`
  * cannot send it — and there is no CORS — so this stream is for local tools that can set
  * headers: curl -N, fetch, Hammerspoon, ...).
@@ -475,20 +538,17 @@ function handleEvents(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
 		status: ctx.store.lastError ? 'error' : 'ok',
 		version: ctx.version,
 		lastParse: ctx.store.lastParse ? ctx.store.lastParse.toISOString() : null,
+		watch: { enabled: ctx.watchIntervalMs > 0, intervalMs: ctx.watchIntervalMs },
 		generatedAt: new Date().toISOString(),
 	});
 
-	const listener = (core: CoreSnapshot): void => {
-		writeSseEvent(res, 'parse', {
-			lastParse: core.lastParse.toISOString(),
-			files: core.files.length,
-			generatedAt: new Date().toISOString(),
-		});
+	const listener = (event: string, data: unknown): void => {
+		writeSseEvent(res, event, data);
 	};
-	ctx.store.onParse(listener);
+	ctx.store.onEvent(listener);
 	ctx.sseClients.add(res);
 	const cleanup = (): void => {
-		ctx.store.offParse(listener);
+		ctx.store.offEvent(listener);
 		ctx.sseClients.delete(res);
 	};
 	req.on('close', cleanup);
@@ -530,7 +590,7 @@ async function handleRequest(
 		return;
 	}
 	if (pathname === '/health') {
-		sendJson(res, 200, healthBody(ctx.store, ctx.version));
+		sendJson(res, 200, healthBody(ctx.store, ctx.version, ctx.watchIntervalMs));
 		return;
 	}
 	if (pathname === '/events') {
@@ -569,6 +629,11 @@ export interface ServeServerOptions {
 	allowRemote?: boolean;
 	/** Minimum milliseconds between two POST /refresh re-parses. */
 	minRefreshIntervalMs?: number;
+	/**
+	 * Milliseconds between session-file change checks that drive `session` SSE events.
+	 * Default 10000; 0 disables the watcher.
+	 */
+	watchIntervalMs?: number;
 }
 
 export interface ServeServerHandle {
@@ -585,6 +650,35 @@ export interface ServeServerHandle {
 	close(): Promise<void>;
 }
 
+/**
+ * Session-file watcher: re-stat the files of the last parse every `watchIntervalMs` and
+ * broadcast a `session` SSE event when any changed (or disappeared). New files are only
+ * picked up by a POST /refresh. Ticks never overlap. Returns the timer (0 disables).
+ */
+function startSessionWatcher(store: ServeDataStore, watchIntervalMs: number): NodeJS.Timeout | null {
+	if (watchIntervalMs <= 0) { return null; }
+	let running = false;
+	const timer = setInterval(() => {
+		if (running) { return; }
+		running = true;
+		store.checkForSessionChanges()
+			.then(({ changed, checked }) => {
+				if (changed.length === 0) { return; }
+				store.emitEvent('session', {
+					changed: changed.length,
+					files: changed.slice(0, MAX_SESSION_EVENT_FILES),
+					checked,
+					lastParse: store.lastParse ? store.lastParse.toISOString() : null,
+					generatedAt: new Date().toISOString(),
+				});
+			})
+			.catch(() => { /* a failed tick is skipped; the next one retries */ })
+			.finally(() => { running = false; });
+	}, watchIntervalMs);
+	timer.unref();
+	return timer;
+}
+
 export async function startServeServer(options: ServeServerOptions = {}): Promise<ServeServerHandle> {
 	const host = options.host ?? DEFAULT_SERVE_HOST;
 	if (!isLoopbackHost(host) && options.allowRemote !== true) {
@@ -593,8 +687,9 @@ export async function startServeServer(options: ServeServerOptions = {}): Promis
 	const token = options.token ?? generateToken();
 	const store = new ServeDataStore(options.minRefreshIntervalMs ?? DEFAULT_MIN_REFRESH_INTERVAL_MS);
 	const version = packageJson.version;
+	const watchIntervalMs = options.watchIntervalMs ?? DEFAULT_WATCH_INTERVAL_MS;
 	const sseClients = new Set<http.ServerResponse>();
-	const ctx: ServeContext = { store, token, version, sseClients };
+	const ctx: ServeContext = { store, token, version, sseClients, watchIntervalMs };
 
 	const server = http.createServer((req, res) => {
 		handleRequest(req, res, ctx).catch((err: unknown) => {
@@ -614,6 +709,9 @@ export async function startServeServer(options: ServeServerOptions = {}): Promis
 		}
 	}, SSE_KEEPALIVE_MS);
 	keepAlive.unref();
+
+	// Session-file watcher driving `session` SSE events (null when disabled).
+	const watchTimer = startSessionWatcher(store, watchIntervalMs);
 
 	const requestedPort = options.port ?? DEFAULT_SERVE_PORT;
 	await new Promise<void>((resolve, reject) => {
@@ -641,6 +739,7 @@ export async function startServeServer(options: ServeServerOptions = {}): Promis
 		whenReady: () => store.whenReady(),
 		close: () => new Promise<void>((resolve, reject) => {
 			clearInterval(keepAlive);
+			if (watchTimer) { clearInterval(watchTimer); }
 			for (const res of sseClients) {
 				try { res.end(); } catch { /* already gone */ }
 			}
@@ -661,11 +760,20 @@ function parsePort(value: string): number {
 	return port;
 }
 
+function parseIntervalMs(value: string): number {
+	const ms = Number(value);
+	if (!Number.isInteger(ms) || ms < 0) {
+		throw new InvalidArgumentError(`interval must be a non-negative integer of milliseconds, got "${value}"`);
+	}
+	return ms;
+}
+
 interface ServeCommandOptions {
 	port?: number;
 	host?: string;
 	token?: string;
 	allowRemote?: boolean;
+	watchInterval?: number;
 }
 
 export const serveCommand = new Command('serve')
@@ -674,6 +782,7 @@ export const serveCommand = new Command('serve')
 	.option('--host <host>', `Address to bind (default: ${DEFAULT_SERVE_HOST}); a non-loopback host requires --allow-remote`)
 	.option('--token <token>', 'Bearer token required on every request (default: randomly generated and printed once on start)')
 	.option('--allow-remote', 'Allow binding a non-loopback --host (the data is sensitive; requests still require the token)')
+	.option('--watch-interval <ms>', `Re-stat discovered session files every <ms> and push SSE "session" events on GET /events (default: ${DEFAULT_WATCH_INTERVAL_MS}; 0 disables)`, parseIntervalMs)
 	.action(async (options: ServeCommandOptions) => {
 		const t = createTranslator(Intl.DateTimeFormat().resolvedOptions().locale);
 		const host = options.host ?? DEFAULT_SERVE_HOST;
@@ -690,6 +799,7 @@ export const serveCommand = new Command('serve')
 				port: options.port,
 				token: options.token,
 				allowRemote: options.allowRemote === true,
+				watchIntervalMs: options.watchInterval,
 			});
 		} catch (err) {
 			process.stderr.write(`${chalk.red(err instanceof Error ? err.message : String(err))}\n`);

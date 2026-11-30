@@ -84,7 +84,7 @@ All responses are JSON (`application/json`). Data endpoints wrap the payload in 
 | `GET /chart` | `chart --json` payload (daily/weekly/monthly series) |
 | `GET /usage-analysis` | `usage-analysis --json` payload. Never includes the repeated-tasks report, because it carries prompt text |
 | `GET /sessions/recent?limit=N` | `{ sessions: [...], total, limit }` — the most recently active sessions (from the usage analysis's recent-session buckets), newest first. `limit` defaults to 10 and is clamped to 200; an invalid limit gets `400` |
-| `GET /events` | Server-Sent Events stream (see below): a `hello` event on connect, then a `parse` event to every client each time a (re-)parse finishes |
+| `GET /events` | Server-Sent Events stream (see below): `hello` on connect, `parse` after each (re-)parse, `session` when a watched session file changes on disk |
 | `POST /refresh` | Re-discover and re-parse the local session files, then rebuild the snapshot. Rate-limited (default: at most one re-parse per 5 s): `200 { status: "ok", lastParse }`, `429 { status: "rate-limited", retryAfterMs }` when too soon, `202 { status: "in-progress" }` while a re-parse is already running |
 
 Every data endpoint also accepts **`?fields=`**: a comma-separated list of dot-separated paths
@@ -164,15 +164,26 @@ rather than calling the API from the page directly.
 ## Live updates: `GET /events` (SSE)
 
 Instead of polling, a widget can hold one Server-Sent Events stream open. The server sends a
-`hello` event on connect and a `parse` event to **every** connected client each time a
-(re-)parse finishes (startup or `POST /refresh`):
+`hello` event on connect, then pushes to **every** connected client:
+
+- **`parse`** each time a (re-)parse finishes (startup or `POST /refresh`): `data` is
+  `{ lastParse, files, generatedAt }`.
+- **`session`** whenever the file watcher sees a known session file change on disk between
+  re-parses: `data` is `{ changed, files, checked, lastParse, generatedAt }` (`files` lists up
+  to 20 changed paths; `lastParse` is the parse the served data still reflects — call
+  `POST /refresh` to pick the changes up). The watcher re-stats the discovered files every
+  `--watch-interval` ms (default 10 s, `0` disables); files first discovered later are only
+  picked up by a `POST /refresh`.
 
 ```
 $ curl -sN -H "Authorization: Bearer $TOKEN" $BASE/events
 event: hello
-data: {"status":"ok","version":"0.8.1","lastParse":"2026-10-15T10:29:58.000Z","generatedAt":"…"}
+data: {"status":"ok","version":"0.8.1","lastParse":"2026-10-15T10:29:58.000Z","watch":{"enabled":true,"intervalMs":10000},"generatedAt":"…"}
 
 : ping                       ← keepalive comment every 25 s
+
+event: session
+data: {"changed":1,"files":["/home/me/.claude/projects/…/session.jsonl"],"checked":1204,"lastParse":"2026-10-15T10:29:58.000Z","generatedAt":"…"}
 
 event: parse
 data: {"lastParse":"2026-10-15T10:35:01.000Z","files":1204,"generatedAt":"…"}
@@ -206,8 +217,10 @@ Notes:
   Hammerspoon/Alfred scripts, Stream Deck plugins that set headers, ...).
 - The stream sends a `retry: 3000` hint and a `: ping` keepalive comment every 25 s, so idle
   connections survive proxies; clients reconnect automatically per the SSE spec.
-- Events are only emitted when a parse finishes (startup, `POST /refresh`); there is no
-  per-request chatter. `parse` carries `{ lastParse, files, generatedAt }`.
+- Events are emitted when a parse finishes and when watched files change; there is no
+  per-request chatter. `parse` carries `{ lastParse, files, generatedAt }`; `session` carries
+  `{ changed, files, checked, lastParse, generatedAt }`. Until a `POST /refresh`, the data
+  endpoints keep serving the last parse.
 
 ## Options
 
@@ -217,6 +230,7 @@ Notes:
 | `--host <host>` | `127.0.0.1` | Address to bind. Non-loopback requires `--allow-remote` (see above). |
 | `--token <token>` | random, printed once | Bearer token required on every request. |
 | `--allow-remote` | off | Allow a non-loopback `--host` (warning printed). |
+| `--watch-interval <ms>` | `10000` | Re-stat discovered session files every `<ms>` and push `session` events on `GET /events` when one changes (mtime/size). `0` disables the watcher. New files are only discovered by `POST /refresh`. |
 
 Global options apply too: `--no-cache` makes every parse re-read all files (and `/refresh`
 re-parses from scratch); `--no-wsl` skips WSL distro scanning on Windows.
@@ -231,6 +245,5 @@ re-parses from scratch); `--no-wsl` skips WSL distro scanning on Windows.
 - The server consumes the shared CLI payloads only; the VS Code / JetBrains / Visual Studio
   extensions, the desktop app and the Copilot app are unaffected. If the extension later wants
   the same endpoint, it can reuse the same modules from `src/`.
-- Follow-ups (not in this change): richer SSE events (e.g. "session updated" between full
-  re-parses), and the oh-my-posh segment (`omp-segment/`) could consume `/usage` instead of
-  shelling out to the CLI.
+- Follow-ups (not in this change): the oh-my-posh segment (`omp-segment/`) could consume
+  `/usage` instead of shelling out to the CLI.

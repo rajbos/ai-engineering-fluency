@@ -20,6 +20,7 @@ import {
 	applyFields,
 	ServeHostRefusedError,
 	DEFAULT_SERVE_HOST,
+	DEFAULT_WATCH_INTERVAL_MS,
 	MAX_RECENT_SESSIONS_LIMIT,
 	type ServeServerHandle,
 } from '../commands/serve';
@@ -219,6 +220,7 @@ test('GET /health reports status, version and lastParse', async () => {
 	assert.ok(body.lastParse, 'lastParse should be set after the initial parse');
 	assert.ok(!Number.isNaN(Date.parse(body.lastParse)));
 	assert.ok(!Number.isNaN(Date.parse(body.generatedAt)));
+	assert.deepEqual(body.watch, { enabled: true, intervalMs: DEFAULT_WATCH_INTERVAL_MS }, 'the shared server watches with the default interval');
 	assert.ok(Array.isArray(body.endpoints));
 });
 
@@ -471,4 +473,64 @@ test('POST /events is rejected like any other non-GET', async () => {
 	const res = await api('/events', { method: 'POST' });
 	assert.equal(res.status, 405);
 	assert.equal(res.headers.get('allow'), 'GET');
+});
+
+// ── Session watcher: `session` SSE events between full re-parses ────────────
+
+/** The fixture placed by the earlier end-to-end test, still in the fake home. */
+const FIXTURE_SESSION = path.join(fakeHome, '.claude', 'projects', '-work-demo', '99999999-9999-4999-8999-999999999999.jsonl');
+
+test('GET /events pushes a session event when a known session file changes on disk', async () => {
+	// Dedicated server with a fast watcher (the fixture is already discovered in the fake home).
+	const watcher = await startServeServer({ host: '127.0.0.1', port: 0, token: TOKEN, minRefreshIntervalMs: 0, watchIntervalMs: 50 });
+	try {
+		await watcher.whenReady();
+		const wbase = `http://127.0.0.1:${watcher.port}`;
+		const res = await fetch(`${wbase}/events`, { headers: { Authorization: `Bearer ${TOKEN}` } });
+		const reader = new SseReader(res);
+		try {
+			const hello = await reader.next();
+			assert.equal(hello.event, 'hello');
+			assert.deepEqual(hello.data.watch, { enabled: true, intervalMs: 50 });
+
+			// A new turn lands in the session file: mtime+size change, no re-parse yet.
+			fs.appendFileSync(FIXTURE_SESSION, '{"type":"user","message":{"role":"user","content":"watch me"}}\n');
+
+			const ev = await reader.next(5_000);
+			assert.equal(ev.event, 'session');
+			assert.ok(ev.data.changed >= 1, `changed count: ${JSON.stringify(ev.data)}`);
+			assert.ok(ev.data.files.includes(FIXTURE_SESSION), `changed file listed: ${JSON.stringify(ev.data.files)}`);
+			assert.equal(ev.data.checked, 1, 'only the discovered files are checked');
+			assert.ok(ev.data.lastParse, 'the event says which parse the data still reflects');
+
+			// The change is reported once, not on every watcher tick.
+			await assert.rejects(reader.next(500), /timed out/, 'the same change must not be re-reported every tick');
+		} finally {
+			await reader.close();
+		}
+	} finally {
+		await watcher.close();
+	}
+});
+
+test('watchIntervalMs: 0 disables the session watcher (no session events)', async () => {
+	const still = await startServeServer({ host: '127.0.0.1', port: 0, token: TOKEN, minRefreshIntervalMs: 0, watchIntervalMs: 0 });
+	try {
+		await still.whenReady();
+		const sbase = `http://127.0.0.1:${still.port}`;
+		const health = await (await fetch(`${sbase}/health`, { headers: { Authorization: `Bearer ${TOKEN}` } })).json() as any;
+		assert.deepEqual(health.watch, { enabled: false, intervalMs: 0 });
+
+		const res = await fetch(`${sbase}/events`, { headers: { Authorization: `Bearer ${TOKEN}` } });
+		const reader = new SseReader(res);
+		try {
+			assert.equal((await reader.next()).event, 'hello');
+			fs.appendFileSync(FIXTURE_SESSION, '{"type":"user","ignored":true}\n');
+			await assert.rejects(reader.next(500), /timed out/, 'no session event should arrive when watching is disabled');
+		} finally {
+			await reader.close();
+		}
+	} finally {
+		await still.close();
+	}
 });
