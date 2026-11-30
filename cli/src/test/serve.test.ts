@@ -413,6 +413,14 @@ test('data endpoints honour ?fields= and reject an empty fields list', async () 
 	assert.equal(empty.body.error, 'invalid fields');
 });
 
+test('?fields= cannot pollute prototypes via __proto__/constructor/prototype paths', async () => {
+	const res = await apiJson('/chart?fields=__proto__.polluted,constructor.prototype.polluted,totalTokens');
+	assert.equal(res.res.status, 200);
+	assert.deepEqual(Object.keys(res.body.data), ['totalTokens']);
+	assert.equal(({} as Record<string, unknown>).polluted, undefined, 'Object.prototype not polluted');
+	assert.equal((Object.prototype as Record<string, unknown>).polluted, undefined, 'prototype chain clean');
+});
+
 test('with the fixture in place, ?fields= slims /stats to the requested keys', async () => {
 	const res = await apiJson('/stats?fields=totalFiles,totalTokens');
 	assert.equal(res.res.status, 200);

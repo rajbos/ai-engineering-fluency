@@ -317,9 +317,11 @@ function sendJson(res: http.ServerResponse, status: number, body: unknown, extra
 function isAuthorized(req: http.IncomingMessage, token: string): boolean {
 	const header = req.headers.authorization;
 	if (typeof header !== 'string') { return false; }
-	const match = /^Bearer\s+(.+)$/i.exec(header.trim());
-	if (!match) { return false; }
-	const presented = Buffer.from(match[1].trim(), 'utf8');
+	// Plain string ops instead of a regex on the raw header: no backtracking on user input.
+	const trimmed = header.trim();
+	const prefix = 'bearer ';
+	if (trimmed.length <= prefix.length || trimmed.slice(0, prefix.length).toLowerCase() !== prefix) { return false; }
+	const presented = Buffer.from(trimmed.slice(prefix.length).trim(), 'utf8');
 	const expected = Buffer.from(token, 'utf8');
 	return presented.length === expected.length && crypto.timingSafeEqual(presented, expected);
 }
@@ -373,10 +375,14 @@ export function applyFields(data: unknown, fieldsParam: string): unknown {
 	return out;
 }
 
+/** Keys that would mutate or traverse an object's prototype when used as a property name. */
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 function getPath(value: unknown, segments: string[]): unknown {
 	let current = value;
 	for (const segment of segments) {
 		if (current === null || typeof current !== 'object') { return undefined; }
+		if (UNSAFE_KEYS.has(segment)) { return undefined; }
 		current = Array.isArray(current)
 			? (/^\d+$/.test(segment) ? current[Number(segment)] : undefined)
 			: (current as Record<string, unknown>)[segment];
@@ -401,6 +407,7 @@ function setPath(target: Record<string, unknown>, segments: string[], value: unk
 }
 
 function childOf(container: Record<string, unknown> | unknown[], segment: string): unknown {
+	if (UNSAFE_KEYS.has(segment)) { return undefined; }
 	return Array.isArray(container) ? container[Number(segment)] : container[segment];
 }
 
@@ -409,7 +416,7 @@ function setChild(container: Record<string, unknown> | unknown[], segment: strin
 		const index = Number(segment);
 		while (container.length <= index) { container.push(undefined); }
 		container[index] = value;
-	} else {
+	} else if (!UNSAFE_KEYS.has(segment)) {
 		container[segment] = value;
 	}
 }
@@ -607,10 +614,11 @@ async function handleRequest(
 		if (err instanceof HttpError) {
 			sendJson(res, err.status, { generatedAt: new Date().toISOString(), error: err.message, ...err.extra });
 		} else {
+			// Log the real error server-side; never send err.message/stack to the client.
+			console.error('[serve] failed to build payload:', err);
 			sendJson(res, 500, {
 				generatedAt: new Date().toISOString(),
 				error: 'failed to build payload',
-				detail: err instanceof Error ? err.message : String(err),
 			});
 		}
 	}
