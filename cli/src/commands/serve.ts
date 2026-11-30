@@ -365,6 +365,15 @@ function parseRecentLimit(raw: string | null): number {
 export function applyFields(data: unknown, fieldsParam: string): unknown {
 	const paths = fieldsParam.split(',').map(p => p.trim()).filter(p => p.length > 0);
 	if (paths.length === 0) { throw new HttpError(400, 'invalid fields', { fields: fieldsParam }); }
+	// Validate every segment before any computed write: safe charset + no prototype keys.
+	const SAFE_SEGMENT = /^[A-Za-z0-9_-]{1,64}$/;
+	for (const path of paths) {
+		for (const segment of path.split('.')) {
+			if (!SAFE_SEGMENT.test(segment) || isUnsafeKey(segment)) {
+				throw new HttpError(400, 'invalid fields', { fields: fieldsParam });
+			}
+		}
+	}
 	if (typeof data !== 'object' || data === null || Array.isArray(data)) { return data; }
 	const out: Record<string, unknown> = {};
 	for (const path of paths) {
@@ -419,7 +428,7 @@ function setChild(container: Record<string, unknown> | unknown[], segment: strin
 		const index = Number(segment);
 		while (container.length <= index) { container.push(undefined); }
 		container[index] = value;
-	} else if (!isUnsafeKey(segment)) {
+	} else if (segment !== '__proto__' && segment !== 'constructor' && segment !== 'prototype') {
 		container[segment] = value;
 	}
 }
