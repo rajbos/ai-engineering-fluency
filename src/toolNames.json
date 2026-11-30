@@ -1710,4 +1710,13 @@
   ,"obsidian-second-brain-search_notes": "Obsidian Second Brain: Search Notes"
   ,"remove_artifact_or_reference": "Remove Artifact or Reference"
   ,"set_workspace": "Set Workspace"
+  ,"com-microsoft-azure-functionapp": "Azure Function App"
+  ,"com-microsoft-azure-storage": "Azure Storage"
+  ,"list_installed_dotnet_versions": "List Installed .NET Versions"
+  ,"mcp_nuget_mcp_ser_get_latest_package_version": "NuGet: Get Latest Package Version"
+  ,"mcp_nuget_mcp_ser_get_package_context": "NuGet: Get Package Context"
+  ,"mssql_get_connection_details": "MSSQL Connection Details"
+  ,"mssql_list_databases": "MSSQL List Databases"
+  ,"nuget": "NuGet"
+  ,"uninstall_system_dotnet_sdk": "Uninstall System .NET SDK"
 }
