@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, existsSync, copyFileSync } from 'fs';
 import { dirname } from 'path';
 import { getDatabasePath, getBackupPath } from './config/databaseConfig';
+import type { AiSpendReport } from './validation/aiSpendSchema.js';
 
 export interface UserRow {
 	id: number;
@@ -320,6 +321,33 @@ function initSchema(db: DatabaseSync): void {
 	if (!userCols.some(c => c.name === 'fluency_score_json')) {
 		db.exec('ALTER TABLE users ADD COLUMN fluency_score_json TEXT');
 	}
+
+	// Repo AI-spend reports from the GitHub Action (docs/specs/pr-ai-cost-action.md). Additive
+	// table: repo-level aggregates keyed by uploader, one row per (user, repo, period, pr).
+	// `pr_number = 0` marks the repo-level rollup row. Never widened with per-session detail.
+	db.exec(`
+		CREATE TABLE IF NOT EXISTS repo_ai_spend (
+			id                  INTEGER PRIMARY KEY,
+			user_id             INTEGER NOT NULL REFERENCES users(id),
+			owner               TEXT NOT NULL,
+			repo                TEXT NOT NULL,
+			period              TEXT NOT NULL,
+			pr_number           INTEGER NOT NULL DEFAULT 0,
+			window_days         INTEGER NOT NULL DEFAULT 30,
+			sessions            INTEGER NOT NULL DEFAULT 0,
+			interactions        INTEGER NOT NULL DEFAULT 0,
+			tokens              INTEGER NOT NULL DEFAULT 0,
+			estimated_cost_usd  REAL,
+			copilot_credits     REAL,
+			corrections         INTEGER NOT NULL DEFAULT 0,
+			work_items          INTEGER NOT NULL DEFAULT 0,
+			cloud_agent_credits REAL,
+			client_version      TEXT,
+			uploaded_at         TEXT DEFAULT (datetime('now')),
+			UNIQUE(user_id, owner, repo, period, pr_number)
+		);
+		CREATE INDEX IF NOT EXISTS idx_repo_ai_spend_repo_period ON repo_ai_spend(owner, repo, period);
+	`);
 }
 
 export type SchemaExtension = (db: DatabaseSync) => void;
@@ -620,6 +648,186 @@ export function upsertUserFluencyScore(userId: number, scoreJson: string): void 
 	getDb().prepare(`
 		UPDATE users SET fluency_score_json = ? WHERE id = ?
 	`).run(scoreJson, userId);
+}
+
+/** One stored repo AI-spend row (see the repo_ai_spend table). */
+export interface RepoAiSpendRow {
+	id: number;
+	user_id: number;
+	owner: string;
+	repo: string;
+	period: string;
+	pr_number: number;
+	window_days: number;
+	sessions: number;
+	interactions: number;
+	tokens: number;
+	estimated_cost_usd: number | null;
+	copilot_credits: number | null;
+	corrections: number;
+	work_items: number;
+	cloud_agent_credits: number | null;
+	client_version: string | null;
+	uploaded_at: string;
+}
+
+/** Team aggregate over the uploaders' rows for one repo+period(+PR): identity-free sums plus the uploader count. */
+export interface RepoAiSpendAggregate {
+	sessions: number;
+	interactions: number;
+	tokens: number;
+	estimatedCostUsd: number;
+	copilotCredits: number;
+	corrections: number;
+	workItems: number;
+	cloudAgentCredits: number;
+	uploaders: number;
+}
+
+/**
+ * Store one user's ai-spend report, replacing their previous row for the same
+ * (owner, repo, period, pr_number) key — idempotent, like the upload upsert.
+ */
+export function upsertRepoAiSpend(userId: number, owner: string, repo: string, report: AiSpendReport): void {
+	getDb().prepare(`
+		INSERT INTO repo_ai_spend
+			(user_id, owner, repo, period, pr_number, window_days, sessions, interactions, tokens,
+			 estimated_cost_usd, copilot_credits, corrections, work_items, cloud_agent_credits,
+			 client_version)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(user_id, owner, repo, period, pr_number) DO UPDATE SET
+			window_days         = excluded.window_days,
+			sessions            = excluded.sessions,
+			interactions        = excluded.interactions,
+			tokens              = excluded.tokens,
+			estimated_cost_usd  = excluded.estimated_cost_usd,
+			copilot_credits     = excluded.copilot_credits,
+			corrections         = excluded.corrections,
+			work_items          = excluded.work_items,
+			cloud_agent_credits = excluded.cloud_agent_credits,
+			client_version      = excluded.client_version,
+			uploaded_at         = datetime('now')
+	`).run(
+		userId,
+		owner,
+		repo,
+		report.period,
+		report.prNumber ?? 0,
+		report.windowDays,
+		report.sessions,
+		report.interactions,
+		report.tokens,
+		report.estimatedCostUsd ?? null,
+		report.copilotCredits ?? null,
+		report.corrections ?? 0,
+		report.workItems ?? 0,
+		report.cloudAgentCredits ?? null,
+		report.clientVersion ?? null,
+	);
+}
+
+/** One repo's row in the AI-spend dashboard breakdown: team aggregate + uploader count. */
+export interface RepoAiSpendBreakdownRow {
+	owner: string;
+	repo: string;
+	uploaders: number;
+	sessions: number;
+	interactions: number;
+	tokens: number;
+	estimatedCostUsd: number;
+	copilotCredits: number;
+	corrections: number;
+	workItems: number;
+	cloudAgentCredits: number;
+}
+
+/**
+ * Per-repository team aggregates for one UTC month, for the dashboard's AI-spend panel.
+ * Repository labels are allowed work-context labels: team totals plus the distinct-uploader
+ * count only (sharing-server/AGENTS.md) — never per-user rows.
+ */
+export function getRepoAiSpendBreakdown(period: string): RepoAiSpendBreakdownRow[] {
+	const rows = getDb().prepare(`
+		SELECT
+			owner, repo,
+			COUNT(DISTINCT user_id)               AS uploaders,
+			COALESCE(SUM(sessions), 0)            AS sessions,
+			COALESCE(SUM(interactions), 0)        AS interactions,
+			COALESCE(SUM(tokens), 0)              AS tokens,
+			COALESCE(SUM(estimated_cost_usd), 0)  AS estimated_cost_usd,
+			COALESCE(SUM(copilot_credits), 0)     AS copilot_credits,
+			COALESCE(SUM(corrections), 0)         AS corrections,
+			COALESCE(SUM(work_items), 0)          AS work_items,
+			COALESCE(SUM(cloud_agent_credits), 0) AS cloud_agent_credits
+		FROM repo_ai_spend
+		WHERE period = ? AND pr_number = 0
+		GROUP BY owner, repo
+		ORDER BY estimated_cost_usd DESC, tokens DESC, owner, repo
+	`).all(period) as unknown as Array<{
+		owner: string; repo: string; uploaders: number; sessions: number; interactions: number;
+		tokens: number; estimated_cost_usd: number; copilot_credits: number; corrections: number;
+		work_items: number; cloud_agent_credits: number;
+	}>;
+	return rows.map(r => ({
+		owner: r.owner,
+		repo: r.repo,
+		uploaders: r.uploaders,
+		sessions: r.sessions,
+		interactions: r.interactions,
+		tokens: r.tokens,
+		estimatedCostUsd: r.estimated_cost_usd,
+		copilotCredits: r.copilot_credits,
+		corrections: r.corrections,
+		workItems: r.work_items,
+		cloudAgentCredits: r.cloud_agent_credits,
+	}));
+}
+
+/** One user's own repo-level AI-spend rows for one UTC month (their own data, for the "You" share column). */
+export function getRepoAiSpendForUser(userId: number, period: string): RepoAiSpendRow[] {
+	return getDb().prepare(`
+		SELECT * FROM repo_ai_spend
+		WHERE user_id = ? AND period = ? AND pr_number = 0
+		ORDER BY estimated_cost_usd DESC, tokens DESC
+	`).all(userId, period) as unknown as RepoAiSpendRow[];
+}
+
+/**
+ * The identity-free team aggregate for one repo in one UTC month, optionally narrowed to one PR
+ * (prNumber undefined → the repo-level rows, pr_number = 0). Sums across uploaders and adds the
+ * distinct-uploader count; no per-user rows leave this function (sharing-server/AGENTS.md).
+ */
+export function getRepoAiSpendAggregate(owner: string, repo: string, period: string, prNumber?: number): RepoAiSpendAggregate {
+	const pr = prNumber ?? 0;
+	const row = getDb().prepare(`
+		SELECT
+			COUNT(DISTINCT user_id)                          AS uploaders,
+			COALESCE(SUM(sessions), 0)                       AS sessions,
+			COALESCE(SUM(interactions), 0)                   AS interactions,
+			COALESCE(SUM(tokens), 0)                         AS tokens,
+			COALESCE(SUM(estimated_cost_usd), 0)             AS estimated_cost_usd,
+			COALESCE(SUM(copilot_credits), 0)                AS copilot_credits,
+			COALESCE(SUM(corrections), 0)                    AS corrections,
+			COALESCE(SUM(work_items), 0)                     AS work_items,
+			COALESCE(SUM(cloud_agent_credits), 0)            AS cloud_agent_credits
+		FROM repo_ai_spend
+		WHERE owner = ? AND repo = ? AND period = ? AND pr_number = ?
+	`).get(owner, repo, period, pr) as unknown as {
+		uploaders: number; sessions: number; interactions: number; tokens: number;
+		estimated_cost_usd: number; copilot_credits: number; corrections: number;
+		work_items: number; cloud_agent_credits: number;
+	};
+	return {
+		sessions: row.sessions,
+		interactions: row.interactions,
+		tokens: row.tokens,
+		estimatedCostUsd: row.estimated_cost_usd,
+		copilotCredits: row.copilot_credits,
+		corrections: row.corrections,
+		workItems: row.work_items,
+		cloudAgentCredits: row.cloud_agent_credits,
+		uploaders: row.uploaders,
+	};
 }
 
 export function getUserFluencyScore(userId: number): string | null {
