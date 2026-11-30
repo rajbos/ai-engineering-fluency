@@ -2809,3 +2809,36 @@ test('l10n: Work view strings resolve in English and zh-cn', () => {
 		mock.setLanguage('en');
 	}
 });
+
+test('l10n: budget and anomaly alert strings (issue #2804) resolve in English and zh-cn', () => {
+	mock.setLanguage('en');
+	assert.equal(t('config.budget.monthlyTokens.description'), 'Monthly token budget. When set above 0, the status bar shows spent / budget for the current month and changes color at the warning and exceeded thresholds. Set to 0 to disable.');
+	assert.equal(t('config.budget.monthlyCostUsd.description'), 'Monthly cost budget in USD, estimated at GitHub Copilot AI-Credit rates. When set above 0, the status bar shows spent / budget for the current month and changes color at the warning and exceeded thresholds. Set to 0 to disable.');
+	assert.equal(t('config.budget.warningThresholdPct.description'), 'Percentage of the monthly budget at which the status bar enters the warning state (default 80).');
+	assert.equal(t('config.budget.exceededThresholdPct.description'), 'Percentage of the monthly budget at which the status bar enters the exceeded state (default 100).');
+	assert.equal(t('config.alerts.anomaliesEnabled.description'), 'Warn when today\'s token usage or a single session burns at a multiple of your own average (burn-rate anomaly detection). Local only — nothing is uploaded.');
+	assert.equal(t('budget.kind.tokens'), 'tokens');
+	assert.equal(t('budget.kind.cost'), 'cost (USD)');
+	assert.equal(t('budget.state.ok'), 'ok');
+	assert.equal(t('budget.state.warning'), 'warning');
+	assert.equal(t('budget.state.exceeded'), 'exceeded');
+	assert.equal(t('tooltip.budgetLine', 'cost (USD)', '$3.20/$10.00', '32.0', 'ok'), 'Budget (cost (USD)): $3.20/$10.00 (32.0%) — ok');
+	assert.equal(t('tooltip.anomalyDay', '32.0M', '4.1', '30', '7.8M'), 'Day anomaly: 32.0M tokens today is 4.1x your 30-day average (7.8M/day)');
+	assert.equal(t('tooltip.anomalySession', 'my session', '6', 'burn rate'), 'Session anomaly: my session — 6x your median burn rate');
+	assert.equal(t('budget.anomaly.burnRate'), 'burn rate');
+	assert.equal(t('budget.anomaly.total'), 'session total');
+	assert.equal(t('budget.anomaly.dayNotification', '32.0M', '4.1', '30', '7.8M'), 'Today\'s token usage (32.0M) is 4.1x your 30-day average (7.8M tokens/day).');
+	mock.setLanguage('zh-cn');
+	try {
+		assert.equal(t('config.budget.monthlyTokens.description'), '每月令牌预算。设置大于 0 时，状态栏会显示当月的 已用/预算，并在警告和超限阈值处变色。设置为 0 可禁用。');
+		assert.equal(t('config.alerts.anomaliesEnabled.description'), '当今日令牌用量或单个会话的消耗速率达到自身平均值的数倍时发出警告（燃烧速率异常检测）。仅在本地计算，不会上传任何数据。');
+		assert.equal(t('budget.state.warning'), '警告');
+		assert.equal(t('budget.state.exceeded'), '超限');
+		assert.equal(t('tooltip.budgetLine', '成本（USD）', '$3.20/$10.00', '32.0', '正常'), '预算（成本（USD））：$3.20/$10.00（32.0%）—— 正常');
+		assert.equal(t('tooltip.anomalyDay', '32.0M', '4.1', '30', '7.8M'), '日异常：今日 32.0M 令牌是过去 30 天平均值（7.8M/天）的 4.1 倍');
+		assert.equal(t('tooltip.anomalySession', 'my session', '6', '燃烧速率'), '会话异常：my session —— 是你中位数 燃烧速率 的 6 倍');
+		assert.equal(t('budget.anomaly.dayNotification', '32.0M', '4.1', '30', '7.8M'), '今日令牌用量（32.0M）是过去 30 天平均值（7.8M 令牌/天）的 4.1 倍。');
+	} finally {
+		mock.setLanguage('en');
+	}
+});

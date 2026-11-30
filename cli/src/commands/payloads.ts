@@ -9,16 +9,33 @@ import type { DetailedStats, UsageAnalysisStats, UsageAnalysisPeriod } from '../
 import { buildUsageAnalysisViewData } from '../../../src/usageAnalysisViewBuilder';
 import { standaloneUsageAnalysisViewInputs } from '../usageAnalysisView';
 import { createEmptyUsageAnalysisPeriod } from '../analysis';
+import { computeBudgetStatus, type BudgetStatus } from '../../../src/budgets';
+import { getBudgetConfig } from '../config';
+
+/**
+ * The active monthly budget for the CLI config, computed from detailed stats via the
+ * shared src/budgets.ts. Null when no budget limit is configured. `usage --json`,
+ * `all --json` and `segment --json` all expose this as their `budget` key.
+ */
+export function budgetFromDetailedStats(stats: DetailedStats, now = new Date()): BudgetStatus | null {
+	return computeBudgetStatus(getBudgetConfig(), {
+		monthTokens: stats.month.tokens,
+		monthCostUsd: stats.month.estimatedCostCopilot ?? 0,
+		monthModelUsage: stats.month.modelUsage,
+		now,
+	});
+}
 
 // ---------------------------------------------------------------------------
 // Empty-state payloads (returned when no session files are discovered)
 // ---------------------------------------------------------------------------
 
 /** Empty details/usage payload (no session files found). */
-export function createEmptyDetailsPayload(now = new Date()) {
+export function createEmptyDetailsPayload(now = new Date(), budget: BudgetStatus | null = null) {
 	return {
 		today: {}, month: {}, lastMonth: {}, last30Days: {},
 		lastUpdated: now.toISOString(), backendConfigured: false,
+		budget,
 	};
 }
 
@@ -61,8 +78,8 @@ export function createEmptyFluencyPayload() {
 // Full payloads (returned when session files are present)
 // ---------------------------------------------------------------------------
 
-/** Full details/usage payload built from computed stats. */
-export function createDetailsPayload(stats: DetailedStats) {
+/** Full details/usage payload built from computed stats. `budget` defaults to the CLI config's active monthly budget. */
+export function createDetailsPayload(stats: DetailedStats, budget: BudgetStatus | null = budgetFromDetailedStats(stats)) {
 	return {
 		today:      stats.today,
 		month:      stats.month,
@@ -70,6 +87,7 @@ export function createDetailsPayload(stats: DetailedStats) {
 		last30Days: stats.last30Days,
 		lastUpdated: stats.lastUpdated.toISOString(),
 		backendConfigured: false,
+		budget,
 	};
 }
 
