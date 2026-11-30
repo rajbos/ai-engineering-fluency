@@ -7,6 +7,7 @@ import { discoverSessionFiles, calculateDetailedStats, formatTokens, ENVIRONMENT
 import { ProgressTracker } from '../progress';
 import type { PeriodStats } from '../../../src/types';
 import { PAPER_REFERENCE } from '../../../src/environmentalImpact';
+import { computeContextComparisons } from './payloads';
 
 export const environmentalCommand = new Command('environmental')
 	.alias('env')
@@ -51,30 +52,17 @@ export const environmentalCommand = new Command('environmental')
 			printEnvironmentalStats(period.label, period.emoji, period.stats);
 		}
 
-		// Context comparisons for last 30 days
+		// Context comparisons for last 30 days (shared with the `serve` API's GET /environmental)
 		const last30 = stats.last30Days;
 		if (last30.tokens > 0) {
 			console.log(chalk.bold('🔄 Context Comparisons (Last 30 Days)'));
 			console.log(chalk.dim('─'.repeat(55)));
 
-			const co2 = last30.co2;
-			const water = last30.waterUsage;
-
-			// Driving comparison
-			const drivingKm = co2 / ENVIRONMENTAL.CO2_PER_KM_DRIVING;
-			console.log(`  🚗 Equivalent to driving:    ${drivingKm.toFixed(3)} km`);
-
-			// Smartphone charges
-			const phoneCharges = co2 / ENVIRONMENTAL.CO2_PER_PHONE_CHARGE;
-			console.log(`  📱 Smartphone charges:        ${phoneCharges.toFixed(1)}`);
-
-			// Cups of coffee water
-			const coffeeCups = water / ENVIRONMENTAL.WATER_PER_COFFEE_CUP;
-			console.log(`  ☕ Cups of coffee (water):     ${coffeeCups.toFixed(4)}`);
-
-			// LED bulb hours
-			const ledHours = co2 / ENVIRONMENTAL.CO2_PER_LED_HOUR;
-			console.log(`  💡 LED bulb hours:            ${ledHours.toFixed(2)}`);
+			const comparisons = computeContextComparisons(last30);
+			console.log(`  🚗 Equivalent to driving:    ${comparisons.drivingKm.toFixed(3)} km`);
+			console.log(`  📱 Smartphone charges:        ${comparisons.phoneCharges.toFixed(1)}`);
+			console.log(`  ☕ Cups of coffee (water):     ${comparisons.coffeeCups.toFixed(4)}`);
+			console.log(`  💡 LED bulb hours:            ${comparisons.ledHours.toFixed(2)}`);
 
 			console.log();
 		}

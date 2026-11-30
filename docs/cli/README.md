@@ -41,6 +41,7 @@ Requires **Node.js 22.14 or later**. The first run parses every session file it 
 | [`usage-analysis`](#integration-commands-chart-usage-analysis-all) | Usage-analysis payload (integration) | `--json`, `--repeated-tasks` |
 | [`all`](#integration-commands-chart-usage-analysis-all) | Every payload in one call (integration) | `--json` (required) |
 | [`compare`](#compare--compare-harnesses) | Efficiency › Compare per editor or kind of harness: cost per turn, cost per 1K lines, one-shot rate, skills, tool failures | `--scope` (editor or kind), `--window`, `--json` |
+| [`serve`](#serve--local-http-api) | Localhost HTTP API serving every payload as JSON, for widgets, dashboards and CI | `--port`, `--host`, `--token`, `--allow-remote` |
 | [`work-items`](#work-items--work-items-grouped-by-pr-issue-branch) | Sessions of the recent window grouped into work items (PR / issue / branch) across editors | `--json`, `--window`, `--repository`, `--pr` |
 | [`query`](#query--cross-session-search) | Full-text search over all sessions' message text, with snippets | `<text>`, `--editor`, `--repo`, `--since`, `--role`, `--limit`, `--json`, `--reindex` |
 
@@ -521,6 +522,53 @@ These print the JSON payloads that the editor front-ends render — the Visual S
 
 ---
 
+### `serve` — Local HTTP API
+
+Run a small HTTP server (plain `node:http`, no extra dependencies) that serves the same JSON payloads the commands above print, so external tools — Stream Deck buttons, custom widgets, CI steps, Hammerspoon/Alfred scripts, internal dashboards — can poll them instead of shelling out to the CLI per call. Full reference with curl and poller examples: [features/LOCAL-API.md](../features/LOCAL-API.md).
+
+```bash
+ai-engineering-fluency serve                   # http://127.0.0.1:4770, random token printed once on start
+ai-engineering-fluency serve --port 8080
+ai-engineering-fluency serve --token my-secret # fixed token instead of a generated one
+ai-engineering-fluency serve --host 0.0.0.0 --allow-remote   # beyond localhost: refused without --allow-remote
+```
+
+| Option | Effect |
+|---|---|
+| `-p, --port <port>` | Port to listen on (default: `4770`; `0` picks a free port). |
+| `--host <host>` | Address to bind (default: `127.0.0.1`). A non-loopback host is **refused** unless `--allow-remote` is also passed — the data is sensitive — and a warning is printed when remote binding is allowed. |
+| `--token <token>` | Bearer token every request must send as `Authorization: Bearer <token>`. Default: randomly generated and printed once on start (never stored). A missing or wrong token gets `401`. |
+| `--allow-remote` | Allow binding a non-loopback `--host`. Every request still requires the token. |
+| `--watch-interval <ms>` | Re-stat the discovered session files every `<ms>` and push a `session` event on `GET /events` when one changes (default: `10000`; `0` disables). New files are picked up on the next `POST /refresh`. |
+
+Endpoints — all JSON, all requiring the token, and **no CORS headers** are ever sent (no `Access-Control-Allow-Origin`), so only local/same-origin tools can call the API:
+
+| Endpoint | Payload |
+|---|---|
+| `GET /health` | `{ status, version, lastParse, … }` |
+| `GET /stats` | Same payload as `stats --json` |
+| `GET /usage` | Same payload as `usage --json`. Like the CLI's JSON form, it always includes the per-model and cost breakdowns, so `?models` / `?cost` are accepted for parity with the CLI flags. |
+| `GET /fluency` | Same payload as `fluency --json` |
+| `GET /environmental` | Per-period CO₂/water/tree figures plus last-30-days comparisons |
+| `GET /work-items` | Work items grouped by pull request, issue and branch (the Work view's report) |
+| `GET /chart` | Same payload as `chart --json` |
+| `GET /usage-analysis` | Same payload as `usage-analysis --json` (never includes prompt text) |
+| `GET /sessions/recent?limit=N` | Most recently active sessions (default limit 10, clamped to max 200) |
+| `GET /events` | Server-Sent Events stream: `hello` on connect, `parse` after each (re-)parse, `session` when a watched session file changes on disk — live refresh without polling |
+| `POST /refresh` | Re-discover and re-parse the local session files. Rate-limited: at most one re-parse per 5 seconds by default — `429` with `retryAfterMs` when too soon, `202` while one is already running. |
+
+Every data endpoint also accepts `?fields=a.b,c` — a comma-separated list of dot-separated paths into the payload — so widgets can request smaller responses, e.g. `/usage?fields=today.tokens,today.estimatedCost`. Unknown paths are ignored; an empty `?fields=` gets `400`. See [features/LOCAL-API.md](../features/LOCAL-API.md) for the SSE stream and field-filter details.
+
+Every data response is wrapped in an envelope carrying `generatedAt` (when the response was built), `lastParse` (when the session files were last parsed — the freshness of the data) and `cache` (the parse cache's state):
+
+```json
+{ "generatedAt": "2026-10-15T10:30:00.000Z", "lastParse": "2026-10-15T10:29:58.000Z", "cache": { "enabled": true, "entries": 1204 }, "data": { } }
+```
+
+With no session files on the machine the endpoints return their usual empty payloads (`{}`, an empty chart, …) — never errors. The server is **read-only over local data**: `POST /refresh` only re-parses local files, and nothing is ever uploaded anywhere.
+
+---
+
 ## Configuration
 
 What the CLI finds, and where, is controlled by the command-line options above, a handful of environment variables, and opt-ins in the tools it reads. In addition, the CLI keeps **one config file** for settings that have no flag of their own — today the monthly budget (see [`budget`](#budget--monthly-budget--alerts)):
@@ -637,6 +685,7 @@ Run `ai-engineering-fluency diagnostics` to see exactly which of these locations
 - With `--json`, progress output is suppressed and the result is written to **stdout** as a single JSON document, so `ai-engineering-fluency usage --json > usage.json` is safe. Errors and diagnostic log lines (such as a skipped oversized session file) go to **stderr**.
 - Token counts are plain numbers; the `…Formatted` fields in `segment --json` are display strings.
 - `stats --json`, `segment --json` and `memory-files --json` have small, documented shapes (above) that are intended for scripts. The integration payloads (`chart`, `usage-analysis`, `all`, and the `usage` / `fluency` payloads) mirror the extension's views and can change between releases — pin the package version if you depend on them.
+- For continuous consumption (a widget, a dashboard, a CI step that polls), run [`serve`](#serve--local-http-api) once and poll its localhost HTTP API instead — same payloads, continuously available, bearer-token auth. See [features/LOCAL-API.md](../features/LOCAL-API.md).
 - Exit code is `0` on success, including when no sessions are found (the JSON is then an empty object or empty payload), and when a `memory-files --json --server` read fails (see `serverMemories.error`). It is `1` when `memory-files --promote` cannot read the server memories, and on any unexpected error, which is printed to stderr.
 
 ---
@@ -708,6 +757,7 @@ Every session file is parsed once; later runs only re-parse files that changed.
 - Everything runs locally. The CLI reads session files from your disk and writes only its [cache files](#cache-files).
 - `query` searches a 100% local index (`search-index.json`): queries never leave your machine and the index is never added to any upload or sharing payload.
 - Nothing is uploaded. The only network call is `memory-files --server` (and `--repo` / `--promote`), which takes your github.com token from the GitHub CLI (`gh auth token`) and reads the repository's Copilot memories from `api.githubcopilot.com`. It is read-only.
+- [`serve`](#serve--local-http-api) exposes the same local data over a localhost HTTP API: loopback-only by default, a bearer token required on every request, no CORS headers, and read-only — its only mutating endpoint (`POST /refresh`) re-parses local files. It never uploads anything either.
 - `memory-files` reads local memory files' metadata only, never their content.
 - `skill-suggestions` prints the first prompt of your sessions in its text report. Its `--json` output leaves prompt text, the keywords taken from it and session titles out unless you pass `--include-prompts`, and `usage-analysis --json` only includes them with `--repeated-tasks`.
 

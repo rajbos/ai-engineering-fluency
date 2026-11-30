@@ -33,6 +33,7 @@ Requires **Node.js 22.14 or later**.
 | `skill-suggestions` | Tasks you keep prompting for by hand — candidates for a reusable skill or prompt file |
 | `segment` | Cached one-line summary for shell prompts (oh-my-posh) |
 | `chart`, `usage-analysis`, `all` | JSON payloads for integrations |
+| `serve` | Localhost HTTP API serving those payloads as JSON (bearer-token auth) for widgets, dashboards and CI — see [LOCAL-API.md](https://github.com/rajbos/ai-engineering-fluency/blob/main/docs/features/LOCAL-API.md) |
 | `compare` | Compare editors, CLIs and desktop apps (cost per turn, cost per 1K lines, one-shot rate, skills, tool failures); `--scope` (editor or kind), `--window`, `--json` |
 | `query` | Cross-session full-text search over all sessions' message text, with snippets; `--editor`, `--repo`, `--since`, `--role`, `--limit`, `--json`, `--reindex` |
 
