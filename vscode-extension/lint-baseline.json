@@ -20,19 +20,21 @@
 			"src/dailyAttribution.ts": 2,
 			"src/eclipse.ts": 17,
 			"src/ecosystemAdapter.ts": 2,
+			"src/enhancedMetrics.ts": 2,
 			"src/geminicli.ts": 11,
 			"src/jetbrains.ts": 11,
-			"src/kilo.ts": 12,
+			"src/kilo.ts": 11,
 			"src/kiro.ts": 17,
 			"src/kirocli.ts": 7,
 			"src/mistralvibe.ts": 4,
-			"src/opencode.ts": 16,
+			"src/modelSwitching.ts": 3,
+			"src/opencode.ts": 15,
 			"src/pi.ts": 8,
 			"src/sessionDiscovery.ts": 1,
+			"src/sessionModelUsage.ts": 8,
 			"src/statsHelpers.ts": 1,
-			"src/teamServer/dailyRollupBuilder.ts": 43,
 			"src/tokenEstimation.ts": 1,
-			"src/usageAnalysis.ts": 38,
+			"src/usageAnalysis.ts": 25,
 			"src/utils/azureErrorClassifier.ts": 5,
 			"src/utils/claudeUserTurns.ts": 5,
 			"src/utils/errors.ts": 1,
@@ -80,6 +82,7 @@
 			"src/chartDataBuilder.ts": 1,
 			"src/maturityScoring.ts": 1,
 			"src/usageAnalysis.ts": 1,
+			"src/usageAnalysisTypes.ts": 1,
 			"src/windsurf.ts": 3,
 			"src/workspaceHelpers.ts": 1,
 			"vscode-extension/src/backend/commands.ts": 1,
@@ -96,14 +99,12 @@
 		},
 		"complexity": {
 			"src/kilo.ts": 1,
-			"vscode-extension/src/cacheManager.ts": 1,
 			"vscode-extension/src/extension.ts": 7,
 			"vscode-extension/src/webview/usage/main.ts": 1
 		},
 		"max-lines-per-function": {
 			"src/loadingHtml.ts": 1,
-			"vscode-extension/src/extension.ts": 7,
-			"vscode-extension/src/webview/usage/main.ts": 1
+			"vscode-extension/src/extension.ts": 7
 		},
 		"sonarjs/cognitive-complexity": {
 			"vscode-extension/src/extension.ts": 2
