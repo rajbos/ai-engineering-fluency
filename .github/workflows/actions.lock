@@ -63,7 +63,7 @@ workflows:
     '.github/workflows/copilot-evals.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1'
-        - 'github/evals-action@6e4c077e92194c7e75663d8d782426841047e887'
+        - 'github/evals-action@cd81fcdd4c5c9155d7324ff2e4e77ad805bc8d46'
     '.github/workflows/copilot-setup-steps.yml':
         - 'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9'
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
@@ -389,9 +389,9 @@ dependencies:
         commit: 'sha1-33d7b85da1a04171e211befe2c739303b9a4c066'
         owner_id: 9919
         repo_id: 259445878
-    'github/evals-action@6e4c077e92194c7e75663d8d782426841047e887':
-        ref: 'v0.2.0'
-        commit: 'sha1-6e4c077e92194c7e75663d8d782426841047e887'
+    'github/evals-action@cd81fcdd4c5c9155d7324ff2e4e77ad805bc8d46':
+        ref: 'v0.2.1'
+        commit: 'sha1-cd81fcdd4c5c9155d7324ff2e4e77ad805bc8d46'
         owner_id: 9919
         repo_id: 1422682833
     'gradle/actions@8da46b539cd8fe6ab27ca75128919a18d757604c':
