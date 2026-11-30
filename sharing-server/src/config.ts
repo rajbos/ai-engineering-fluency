@@ -111,6 +111,13 @@ export const MAX_UPLOAD_BODY_BYTES = MAX_ENTRIES_PER_UPLOAD * MAX_UPLOAD_ENTRY_B
  */
 export const MAX_FLUENCY_SCORE_BODY_BYTES = 256 * 1024;
 
+/**
+ * Maximum request body (bytes) accepted by POST /api/repos/:owner/:repo/ai-spend. The payload
+ * is a closed allowlist of a dozen bounded fields (see validation/aiSpendSchema.ts), so 64 KB
+ * is generous headroom for JSON escaping of the string fields.
+ */
+export const MAX_AI_SPEND_BODY_BYTES = 64 * 1024;
+
 // ── Database / Backup ─────────────────────────────────────────────────────────
 
 /** How often (ms) the database is backed up to Azure Files. */

@@ -53,6 +53,16 @@ export interface SessionWorkSignals {
 	lastInteraction?: string | null;
 	tokens?: number;
 	interactions?: number;
+	/**
+	 * Optional cost/fluency signals a host can derive per session (the CLI does, from the shared
+	 * `calculateEstimatedCost()` and the session's correction counts). Absent when the host has
+	 * none; items sum the sessions' values only when at least one session carries them.
+	 */
+	costUsd?: number;
+	/** Exact Copilot AI credits billed for the session (nano-AIU / 1e9), when recorded. */
+	copilotCredits?: number;
+	/** Detected correction moments in the session (src/correctionDetection.ts counts). */
+	corrections?: number;
 }
 
 export type WorkItemEvidence = 'pull-request' | 'issue' | 'reference' | 'branch';
@@ -64,6 +74,9 @@ export interface WorkItemSession {
 	title?: string;
 	lastInteraction?: string | null;
 	tokens: number;
+	costUsd?: number;
+	copilotCredits?: number;
+	corrections?: number;
 }
 
 export interface WorkItem {
@@ -89,6 +102,10 @@ export interface WorkItem {
 	firstInteraction: string | null;
 	lastInteraction: string | null;
 	status: WorkItemStatus;
+	/** Sums over the sessions that carry the field; absent when none do. */
+	costUsd?: number;
+	copilotCredits?: number;
+	corrections?: number;
 	/** A single session that touched too many branches / references to be attributed to one. */
 	multiTopic?: true;
 }
@@ -367,7 +384,24 @@ function toItemSession(s: SessionWorkSignals): WorkItemSession {
 		...(s.title ? { title: s.title } : {}),
 		lastInteraction: s.lastInteraction ?? null,
 		tokens: s.tokens ?? 0,
+		...(s.costUsd !== undefined ? { costUsd: s.costUsd } : {}),
+		...(s.copilotCredits !== undefined ? { copilotCredits: s.copilotCredits } : {}),
+		...(s.corrections !== undefined ? { corrections: s.corrections } : {}),
 	};
+}
+
+/** The item-level sums of the optional per-session signals, present only when a session carried them. */
+function summedSignals(sessions: WorkItemSession[]): Pick<WorkItem, 'costUsd' | 'copilotCredits' | 'corrections'> {
+	const sums: Pick<WorkItem, 'costUsd' | 'copilotCredits' | 'corrections'> = {};
+	for (const field of ['costUsd', 'copilotCredits', 'corrections'] as const) {
+		let sum: number | undefined;
+		for (const s of sessions) {
+			const value = s[field];
+			if (value !== undefined) { sum = (sum ?? 0) + value; }
+		}
+		if (sum !== undefined) { sums[field] = sum; }
+	}
+	return sums;
 }
 
 function compareSessions(a: WorkItemSession, b: WorkItemSession): number {
@@ -401,6 +435,7 @@ function toWorkItem(group: Prepared[], options: WorkItemOptions, multiTopic: boo
 		firstInteraction: firsts[0] ?? null,
 		lastInteraction,
 		status: itemStatus(lastInteraction, options),
+		...summedSignals(sessions),
 		...(multiTopic ? { multiTopic: true as const } : {}),
 	};
 }

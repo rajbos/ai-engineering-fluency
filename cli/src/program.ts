@@ -18,6 +18,7 @@ import { curationCommand } from './commands/curation';
 import { memoryFilesCommand } from './commands/memoryFiles';
 import { skillSuggestionsCommand } from './commands/skillSuggestions';
 import { serveCommand } from './commands/serve';
+import { workItemsCommand } from './commands/workItems';
 import { queryCommand } from './commands/query';
 import { budgetCommand } from './commands/budget';
 import { loadCache, saveCache, saveCacheOnSignals, disableCache } from './helpers';
@@ -64,6 +65,7 @@ export function createProgram(): Command {
 	program.addCommand(memoryFilesCommand);
 	program.addCommand(skillSuggestionsCommand);
 	program.addCommand(serveCommand);
+	program.addCommand(workItemsCommand);
 	program.addCommand(queryCommand);
 	program.addCommand(budgetCommand);
 

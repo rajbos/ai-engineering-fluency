@@ -1,0 +1,19 @@
+{
+  "name": "ai-engineering-fluency-pr-ai-cost-action",
+  "version": "0.1.0",
+  "private": true,
+  "description": "GitHub Action: per-PR AI cost attribution (PR comment + optional sharing-server AI-spend report). Source of rajbos/ai-engineering-fluency issue #2805.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "node esbuild.js",
+    "check": "node --check dist/index.js",
+    "test": "node --test src/*.test.js"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

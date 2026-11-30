@@ -1,0 +1,66 @@
+name: 'AI Engineering Fluency — PR AI cost'
+description: >-
+  Posts (or updates) a single bot comment on a pull request with the AI cost of the work on its
+  branch — agent sessions, tokens, estimated cost, Copilot AI credits, correction count — using the
+  @rajbos/ai-engineering-fluency CLI, and optionally reports repo-level AI spend to a sharing server.
+  See docs/specs/pr-ai-cost-action.md in rajbos/ai-engineering-fluency.
+branding:
+  icon: 'dollar-sign'
+  color: 'green'
+inputs:
+  mode:
+    description: 'comment = PR comment only, report = sharing-server report only, both = both'
+    required: false
+    default: 'comment'
+  github-token:
+    description: 'Token used to read the PR context and post/update the bot comment (needs pull-requests: write).'
+    required: false
+    default: ${{ github.token }}
+  comment-on-pr:
+    description: 'In comment/both mode, actually post the PR comment. false computes and reports without commenting.'
+    required: false
+    default: 'true'
+  sharing-server-url:
+    description: 'Base URL of a sharing server (empty = comment-only mode, no server calls).'
+    required: false
+    default: ''
+  sharing-server-token:
+    description: 'Bearer token for the sharing server. Required when mode is report/both and sharing-server-url is set.'
+    required: false
+    default: ''
+  window-days:
+    description: 'How many days of local sessions the CLI includes (work-items --window).'
+    required: false
+    default: '30'
+  pr-number:
+    description: 'PR to attribute. Default: the pull_request event PR number.'
+    required: false
+    default: ''
+  cli-version:
+    description: 'CLI package version to run via npx, e.g. latest or 0.8.1.'
+    required: false
+    default: 'latest'
+  include-cloud-agent:
+    description: 'Also query the GitHub agents API for Copilot cloud-agent AI credits on this repo (needs gh with the Agent tasks permission).'
+    required: false
+    default: 'false'
+outputs:
+  comment-id:
+    description: 'ID of the created or updated PR comment (empty in report-only mode).'
+  comment-url:
+    description: 'HTML URL of the PR comment.'
+  pr-sessions:
+    description: 'Agent sessions attributed to the PR (local runner parse).'
+  pr-tokens:
+    description: 'Tokens attributed to the PR (local runner parse).'
+  pr-cost-usd:
+    description: 'Estimated cost in USD attributed to the PR (local runner parse).'
+  pr-ai-credits:
+    description: 'Copilot AI credits attributed to the PR (local billing + cloud agent when enabled).'
+  pr-corrections:
+    description: 'Detected correction moments attributed to the PR (local runner parse).'
+  ai-spend-reported:
+    description: 'true when the sharing server accepted the repo AI-spend report.'
+runs:
+  using: 'node20'
+  main: 'dist/index.js'

@@ -26,7 +26,7 @@ async function main() {
 			stdin: {
 				contents: `
 					export { createApp } from './src/app.ts';
-					export { getDb, upsertUser, upsertUpload, closeDb } from './src/db.ts';
+					export { getDb, upsertUser, upsertUpload, upsertRepoAiSpend, closeDb } from './src/db.ts';
 					export { encodeSession, makeClaims, COOKIE_NAME } from './src/session.ts';
 					export { serve } from '@hono/node-server';
 				`,
@@ -47,6 +47,18 @@ async function main() {
 		const old = new Date();
 		old.setUTCDate(old.getUTCDate() - 40);
 		const viewer = fixture.upsertUser(78001, 'self-login', 'Your profile', null);
+		const peerAiSpend = fixture.upsertUser(78002, 'PRIVATE_PEER_LOGIN', 'PRIVATE_PEER_NAME', null);
+		// Repo AI-spend reports (the GitHub Action's ingest): repo labels are team aggregates,
+		// the peer's login/name must never appear on the panel.
+		const thisMonth = `${new Date().toISOString().slice(0, 7)}`;
+		fixture.upsertRepoAiSpend(viewer.id, 'acme', 'widget', {
+			period: thisMonth, windowDays: 30, sessions: 2, interactions: 8, tokens: 100000,
+			estimatedCostUsd: 1, copilotCredits: 1, corrections: 1, workItems: 1, clientVersion: '0.8.1',
+		});
+		fixture.upsertRepoAiSpend(peerAiSpend.id, 'acme', 'widget', {
+			period: thisMonth, windowDays: 30, sessions: 3, interactions: 24, tokens: 300000,
+			estimatedCostUsd: 3, copilotCredits: 2, corrections: 2, workItems: 2, clientVersion: '0.8.1',
+		});
 		// Identity and device detail never reaches a member page. Model names are team
 		// context: they may appear as team aggregates but never inside a peer row.
 		const forbidden = ['PRIVATE_PEER_LOGIN', 'PRIVATE_PEER_NAME', 'PRIVATE_WORKSPACE', 'PRIVATE_MACHINE'];
@@ -161,6 +173,15 @@ async function main() {
 		await assertFitsPhone('/team on a small phone');
 		await page.setViewportSize({ width: 390, height: 844 });
 		await assertFitsPhone('/team');
+		// The AI spend panel: reachable from the header nav, fits a phone, shows the repo
+		// aggregate and uploader count, and leaks no peer identity.
+		await page.getByRole('link', { name: 'AI spend', exact: true }).click();
+		await page.waitForURL('**/ai-spend');
+		assert.equal(await page.locator('#ai-spend-table tbody tr').count(), 1);
+		assert.ok((await page.locator('#ai-spend-table').innerText()).includes('acme/widget'), 'repo label as team aggregate');
+		assert.ok((await page.locator('#ai-spend-table').innerText()).includes('400,000'), 'team tokens summed across uploaders');
+		assertPrivate(await page.content());
+		await assertFitsPhone('/ai-spend on a phone');
 		await page.getByRole('link', { name: 'Sign out', exact: true }).click();
 		await page.waitForURL('**/dashboard');
 		await page.goto(`${baseUrl}/team`);
