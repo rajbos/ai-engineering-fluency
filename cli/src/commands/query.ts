@@ -161,9 +161,15 @@ async function extractMessagesForFile(file: string, eco: IEcosystemAdapter | und
 		return { messages: [] };
 	}
 	// Generic formats owned by no adapter: read with the same size cap as the parsers.
-	const stats = await fs.promises.stat(file);
-	if (stats.size > MAX_SESSION_FILE_BYTES) { return { messages: [] }; }
-	const content = await fs.promises.readFile(file, 'utf8');
+	// Read first, then verify with a stat AFTER the read (never stat-then-read, which races
+	// with a writer touching the file between the check and the read); retry once on change.
+	let content = '';
+	for (let attempt = 0; attempt < 2; attempt++) {
+		content = await fs.promises.readFile(file, 'utf8');
+		const stats = await fs.promises.stat(file);
+		if (stats.size > MAX_SESSION_FILE_BYTES) { return { messages: [] }; }
+		if (Buffer.byteLength(content, 'utf8') === stats.size) { break; }
+	}
 	const messages = await extractMessagesFromSessionContent(file, content, { modelPricing });
 	return { messages, content };
 }
