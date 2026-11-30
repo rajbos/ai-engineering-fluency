@@ -366,7 +366,9 @@ export function applyFields(data: unknown, fieldsParam: string): unknown {
 	const paths = fieldsParam.split(',').map(p => p.trim()).filter(p => p.length > 0);
 	if (paths.length === 0) { throw new HttpError(400, 'invalid fields', { fields: fieldsParam }); }
 	// Validate every segment before any computed write: safe charset + no prototype keys.
-	const SAFE_SEGMENT = /^[A-Za-z0-9_-]{1,64}$/;
+	// Negative lookahead: provably cannot match __proto__/constructor/prototype,
+	// which makes the regex a recognised sanitizer for computed property writes.
+	const SAFE_SEGMENT = /^(?!__proto__$|constructor$|prototype$)[A-Za-z0-9_-]{1,64}$/;
 	for (const path of paths) {
 		for (const segment of path.split('.')) {
 			if (!SAFE_SEGMENT.test(segment) || isUnsafeKey(segment)) {
