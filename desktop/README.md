@@ -19,12 +19,22 @@ launch and every six hours, downloads it in the background, and offers
 **Restart to install** in the tray menu (it also installs on the next quit).
 **Check for updates** in the same menu checks on demand.
 
-**Compact numbers (1.2M)**, in the window's **View** menu and in the tray menu,
-groups large numbers as 1.2M / 345K, like the VS Code extension's
-`display.compactNumbers` setting. It is on by default; turn it off to see full
-numbers. The choice re-renders the open view at once and is kept across
-restarts in `display-settings.json` in the app's `userData` folder
-(`%APPDATA%\ai-engineering-fluency-desktop\`).
+### Display settings
+
+The window's **View** menu and the tray menu have three checkboxes, each the
+desktop counterpart of a VS Code extension setting with the same default:
+
+| Menu item | Extension setting | Default | What it does |
+|---|---|---|---|
+| **Compact numbers (1.2M)** | `display.compactNumbers` | on | Groups large numbers as 1.2M / 345K; off shows full numbers. |
+| **24-hour clock** | `display.use24HourTime` | on | Usage Analysis shows session times as 14:30; off shows 2:30 PM. |
+| **Hide automatic tool calls** | `display.hideAutomaticToolCalls` | on | Usage Analysis leaves the tool calls the agent makes on its own (file reads, searches) out of its tool lists; off shows every call. |
+
+A change re-renders the open view at once and is kept across restarts in
+`display-settings.json` in the app's `userData` folder
+(`%APPDATA%\ai-engineering-fluency-desktop\`). **Open Display Settings** on
+the Diagnostics view's **Display** tab shows the same checkboxes. That tab's
+status-bar and monthly-budget inputs are VS Code-only and hidden here.
 
 ## Uploading to a team server
 
@@ -48,7 +58,11 @@ feed one server while VS Code and VS Code Insiders feed others.
   **Sync** section shows the last attempt, the last successful upload and the
   server's message or error, and updates live while the window is open.
 - **Diagnostics** shows the signed-in GitHub login (GitHub Auth tab) and the
-  Team Server state (Backend Storage › Team Server) from this sign-in.
+  Team Server state (Backend Storage › Team Server) from this sign-in. Its
+  **Authenticate with GitHub**, **Configure/Manage Team Server** and
+  "GitHub Authentication Required" buttons open this window; **Disconnect
+  GitHub** signs out here (deletes the stored token). The view updates as the
+  state changes.
 - **OAuth client ID (publisher setup, once):** device-flow sign-in goes through
   one GitHub OAuth App owned by whoever publishes the app, with "Enable Device
   Flow" ticked. Its client ID is public and ships in the build as

@@ -6,7 +6,7 @@ import { buildDiagnosticReport, buildPanelHtml as buildPanelPage, computeFluency
 import { checkForUpdates, getUpdateState, installUpdate, startUpdateChecks } from './updater';
 import { DesktopTeamServerSync, isGitHubSignInConfigured, type TeamServerStatus } from './teamServer';
 import { buildTeamServerPageHtml } from './teamServerPage';
-import { readDisplaySettings, writeDisplaySettings, type DisplaySettings } from './displaySettings';
+import { DISPLAY_SETTING_KEYS, readDisplaySettings, writeDisplaySettings, type DisplaySettings } from './displaySettings';
 import {
     discoverSessionFiles,
     calculateDetailedStats,
@@ -525,19 +525,30 @@ function getDisplaySettings(): DisplaySettings {
     return displaySettings;
 }
 
-/** The "Compact numbers (1.2M)" checkbox, shared by the tray menu and the View menu. */
-function compactNumbersMenuItem(): Electron.MenuItemConstructorOptions {
-    return {
-        label: 'Compact numbers (1.2M)',
+/** Menu labels of the display settings, in the order DISPLAY_SETTING_KEYS lists them. */
+const DISPLAY_SETTING_LABELS: Record<keyof DisplaySettings, string> = {
+    compactNumbers: 'Compact numbers (1.2M)',
+    use24HourTime: '24-hour clock',
+    hideAutomaticToolCalls: 'Hide automatic tool calls',
+};
+
+/**
+ * The display settings checkboxes, shared by the tray menu, the View menu and the popup the
+ * Diagnostics view's "Open Display Settings" button opens. All read the same stored settings.
+ */
+function displaySettingMenuItems(): Electron.MenuItemConstructorOptions[] {
+    const current = getDisplaySettings();
+    return DISPLAY_SETTING_KEYS.map((key) => ({
+        label: DISPLAY_SETTING_LABELS[key],
         type: 'checkbox',
-        checked: getDisplaySettings().compactNumbers,
-        click: (item) => setCompactNumbers(item.checked),
-    };
+        checked: current[key],
+        click: (item) => setDisplaySetting(key, item.checked),
+    }));
 }
 
-/** Save the choice, sync both menus' checkboxes and re-render the open panel with it. */
-function setCompactNumbers(enabled: boolean): void {
-    displaySettings = { ...getDisplaySettings(), compactNumbers: enabled };
+/** Save the choice, sync the menus' checkboxes and re-render the open panel with it. */
+function setDisplaySetting(key: keyof DisplaySettings, enabled: boolean): void {
+    displaySettings = { ...getDisplaySettings(), [key]: enabled };
     try {
         writeDisplaySettings(displaySettingsPath(), displaySettings);
     } catch (err) {
@@ -554,7 +565,7 @@ function setCompactNumbers(enabled: boolean): void {
 function buildPanelHtml(panel: PanelId): Promise<string> {
     return buildPanelPage(
         panel,
-        { locale: app.getLocale(), isDark: nativeTheme.shouldUseDarkColors, compactNumbers: getDisplaySettings().compactNumbers },
+        { locale: app.getLocale(), isDark: nativeTheme.shouldUseDarkColors, ...getDisplaySettings() },
         { getStats, getChartPayload, getEfficiencyPayload, getUsageStats, getSessionFiles, getCustomizationMatrix, getTeamServerSnapshot: () => teamServerSync?.getSnapshot() },
         app.getVersion(),
     );
@@ -857,7 +868,7 @@ function updateTrayMenu(t: Tray): void {
         { type: 'separator' },
         ...teamServerMenuItems(),
         { type: 'separator' },
-        compactNumbersMenuItem(),
+        ...displaySettingMenuItems(),
         {
             label: 'Launch at startup',
             type: 'checkbox',
@@ -1079,6 +1090,26 @@ function registerIpcHandlers(): void {
                 }
                 break;
 
+            // Diagnostics' GitHub and Team Server buttons. Sign-in is the Team Server window's
+            // device flow, so "Authenticate" and "Configure" both open that window; the view
+            // re-renders from the status change (pushTeamServerStateToDiagnostics).
+            case 'authenticateGitHub':
+            case 'configureTeamServer':
+                showTeamServerWindow();
+                break;
+
+            case 'signOutGitHub':
+                teamServerSync?.signOut();
+                break;
+
+            // Diagnostics' "Open Display Settings" (Number Formatting card): the desktop's
+            // settings are menu checkboxes, so show the same ones as a popup.
+            case 'openDisplaySettings':
+                if (mainWindow && !mainWindow.isDestroyed()) {
+                    Menu.buildFromTemplate(displaySettingMenuItems()).popup({ window: mainWindow });
+                }
+                break;
+
             case 'openMethodologySource': {
                 // Fixed id -> URL lookup: the webview never supplies the address itself.
                 const url = getEnvironmentalMethodologySourceUrl(message.source);
@@ -1104,7 +1135,7 @@ function registerIpcHandlers(): void {
  */
 function buildAppMenu(): Menu {
     const viewSubmenu: Electron.MenuItemConstructorOptions[] = [
-        compactNumbersMenuItem(),
+        ...displaySettingMenuItems(),
         { type: 'separator' },
         { role: 'resetZoom' },
         { role: 'zoomIn' },

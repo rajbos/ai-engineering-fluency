@@ -17,8 +17,20 @@ function withTempDir(run: (dir: string) => void): void {
     try { run(dir); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
-test('compact numbers default to on, like the extension setting', () => {
-    assert.equal(DEFAULT_DISPLAY_SETTINGS.compactNumbers, true);
+test('every setting defaults to on, like the extension settings', () => {
+    assert.deepEqual(DEFAULT_DISPLAY_SETTINGS, {
+        compactNumbers: true,
+        use24HourTime: true,
+        hideAutomaticToolCalls: true,
+    });
+});
+
+test('a file from before the 24-hour and tool-call settings keeps its choice and defaults the rest', () => {
+    withTempDir((dir) => {
+        const file = path.join(dir, 'display-settings.json');
+        fs.writeFileSync(file, JSON.stringify({ compactNumbers: false }));
+        assert.deepEqual(readDisplaySettings(file), { compactNumbers: false, use24HourTime: true, hideAutomaticToolCalls: true });
+    });
 });
 
 test('a missing or corrupt file gives the defaults', () => {
@@ -33,17 +45,29 @@ test('a missing or corrupt file gives the defaults', () => {
 test('turning compact numbers off survives a write and read (an app restart)', () => {
     withTempDir((dir) => {
         const file = path.join(dir, 'nested', 'display-settings.json');
-        writeDisplaySettings(file, { compactNumbers: false });
-        assert.deepEqual(readDisplaySettings(file), { compactNumbers: false });
-        writeDisplaySettings(file, { compactNumbers: true });
-        assert.deepEqual(readDisplaySettings(file), { compactNumbers: true });
+        writeDisplaySettings(file, { ...DEFAULT_DISPLAY_SETTINGS, compactNumbers: false });
+        assert.deepEqual(readDisplaySettings(file), { ...DEFAULT_DISPLAY_SETTINGS, compactNumbers: false });
+        writeDisplaySettings(file, DEFAULT_DISPLAY_SETTINGS);
+        assert.deepEqual(readDisplaySettings(file), DEFAULT_DISPLAY_SETTINGS);
         assert.equal(fs.existsSync(`${file}.tmp`), false, 'the temp file is renamed away');
     });
 });
 
+test('turning the 24-hour clock and hiding automatic tool calls off survives a restart, each on its own', () => {
+    withTempDir((dir) => {
+        const file = path.join(dir, 'display-settings.json');
+        writeDisplaySettings(file, { ...DEFAULT_DISPLAY_SETTINGS, use24HourTime: false });
+        assert.deepEqual(readDisplaySettings(file), { compactNumbers: true, use24HourTime: false, hideAutomaticToolCalls: true });
+        writeDisplaySettings(file, { ...readDisplaySettings(file), hideAutomaticToolCalls: false });
+        assert.deepEqual(readDisplaySettings(file), { compactNumbers: true, use24HourTime: false, hideAutomaticToolCalls: false });
+    });
+});
+
 test('normalizeDisplaySettings keeps booleans and defaults anything else', () => {
-    assert.deepEqual(normalizeDisplaySettings({ compactNumbers: false }), { compactNumbers: false });
+    assert.deepEqual(normalizeDisplaySettings({ compactNumbers: false }), { ...DEFAULT_DISPLAY_SETTINGS, compactNumbers: false });
     assert.deepEqual(normalizeDisplaySettings({ compactNumbers: 'false' }), DEFAULT_DISPLAY_SETTINGS);
+    assert.deepEqual(normalizeDisplaySettings({ use24HourTime: 0, hideAutomaticToolCalls: 'no' }), DEFAULT_DISPLAY_SETTINGS);
+    assert.deepEqual(normalizeDisplaySettings({ unknown: false }), DEFAULT_DISPLAY_SETTINGS, 'unknown keys are dropped');
     assert.deepEqual(normalizeDisplaySettings(null), DEFAULT_DISPLAY_SETTINGS);
     assert.deepEqual(normalizeDisplaySettings([]), DEFAULT_DISPLAY_SETTINGS);
 });
