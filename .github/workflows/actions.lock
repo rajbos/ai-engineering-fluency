@@ -211,7 +211,7 @@ workflows:
         - 'peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1'
         - 'step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a'
     '.github/workflows/tag-on-issue.yml':
-        - 'devops-actions/issue-comment-tag@3a605c5f21e15e5b963c866421bf4189bcc32310'
+        - 'devops-actions/issue-comment-tag@d142a09c7661623a1f80b4267ee80ee321c20e3c'
         - 'step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a'
     '.github/workflows/ui-checks-comment.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
@@ -350,9 +350,9 @@ dependencies:
         commit: 'sha1-216abcda9203ffeaeb953db1b151c94e1927c5bf'
         owner_id: 94139416
         repo_id: 613259780
-    'devops-actions/issue-comment-tag@3a605c5f21e15e5b963c866421bf4189bcc32310':
-        ref: 'v0.1.10'
-        commit: 'sha1-3a605c5f21e15e5b963c866421bf4189bcc32310'
+    'devops-actions/issue-comment-tag@d142a09c7661623a1f80b4267ee80ee321c20e3c':
+        ref: 'v1.0.0'
+        commit: 'sha1-d142a09c7661623a1f80b4267ee80ee321c20e3c'
         owner_id: 94139416
         repo_id: 426154287
     'docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc':
