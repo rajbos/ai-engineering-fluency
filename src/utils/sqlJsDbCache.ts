@@ -96,7 +96,7 @@ export abstract class SqlJsFileDbCacheBase {
 
 	/** Factory for the sql.js module; overridable so a subclass can inject a stub. */
 	protected createSqlJs(config?: { wasmBinary: ArrayBuffer }): Promise<SqlJsStatic> {
-		return initSqlJs(config);
+		return initSqlJs(config as initSqlJs.SqlJsConfig | undefined);
 	}
 
 	/** Lazily initialise and cache the sql.js WASM module. */
