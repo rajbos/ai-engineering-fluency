@@ -40,6 +40,8 @@ export interface BillingStatsFields {
 	copilotApiBalance?: CopilotApiBalance | null;
 	accountBudgets?: AccountBudgetView[];
 	monthBillingGroupCosts?: Record<string, number> | null;
+	/** The part of this month's GitHub Copilot cost that came from cloud-agent tasks (0/absent when none). */
+	monthCloudAgentCostUsd?: number | null;
 }
 
 function finiteNumber(value: unknown): number {
@@ -119,4 +121,7 @@ export function applyBillingFields(target: BillingStatsFields, raw: unknown): vo
 	if (Array.isArray(r.accountBudgets)) { target.accountBudgets = sanitizeAccountBudgets(r.accountBudgets); }
 	const billingCosts = sanitizeBillingGroupCosts(r.monthBillingGroupCosts);
 	if (billingCosts) { target.monthBillingGroupCosts = billingCosts; }
+	if (typeof r.monthCloudAgentCostUsd === 'number' && Number.isFinite(r.monthCloudAgentCostUsd) && r.monthCloudAgentCostUsd > 0) {
+		target.monthCloudAgentCostUsd = r.monthCloudAgentCostUsd;
+	}
 }

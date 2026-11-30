@@ -153,6 +153,13 @@ export interface PeriodStats {
    */
   billingGroupCosts?: Record<string, number>;
   /**
+   * Month period only: the part of the "GitHub Copilot" billing-group cost (and of
+   * `estimatedCostCopilot`) that came from Copilot cloud-agent tasks reported by the GitHub agent
+   * tasks API rather than from local session logs. Absent when there is none or the cloud-agent
+   * snapshot has not been fetched.
+   */
+  cloudAgentCostUsd?: number;
+  /**
    * Per-editor model usage breakdown for this period — mirrors `DailyTokenStats.editorModelUsage`.
    * Lets consumers (e.g. the Details webview) determine which billing group(s) an editor or
    * model belongs to, so the "Usage by Editor"/"Model Usage" lists can be filtered by provider.
@@ -1797,6 +1804,8 @@ export interface AgentRepoSummary {
   totalCredits: number;
   /** Sum of premium requests for sessions billed before the June 2026 switch to AI credits. */
   totalPremiumRequests: number;
+  /** `totalCredits` split by the UTC `YYYY-MM` each session was created in (sessions with no usable date are omitted). */
+  creditsByMonth?: Record<string, number>;
   /** How many tasks we fetched full session details for. */
   tasksScanned: number;
   /** Total tasks found in the list API response (before the detail-fetch cap). */
@@ -1816,6 +1825,8 @@ export interface AgentSessionsResult {
   totalSessions: number;
   totalCredits: number;
   totalPremiumRequests: number;
+  /** `totalCredits` split by the UTC `YYYY-MM` each session was created in. See `AgentRepoSummary.creditsByMonth`. */
+  creditsByMonth?: Record<string, number>;
   authenticated: boolean;
   since: string;
   /** When the snapshot was fetched from GitHub; empty string when it has never been fetched. */
