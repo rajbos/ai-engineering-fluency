@@ -753,6 +753,8 @@
   "efficiency.detail.metric.turns-per-session",
   "efficiency.detail.metric.active-minutes",
   "efficiency.detail.metric.retry-rate",
+  "efficiency.metric.retryShare",
+  "efficiency.metric.retriesPerEditTurn",
   "efficiency.detail.metric.apply-rate",
   "efficiency.detail.metric.loc-per-dollar",
   "efficiency.detail.unavailable.no-sessions",

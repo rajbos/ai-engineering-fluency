@@ -930,7 +930,7 @@ export function computeEfficiencyDeltas(
 			gate(prevOk, periodActiveMinutesPerSession(prev)), gate(curOk, periodActiveMinutesPerSession(cur)), 'minutes', 'down',
 		),
 		makeDelta(
-			'retry-rate', 'Edit retry rate',
+			'retry-rate', 'Edit retry share',
 			'Share of edit turns where the same file was edited again straight away. Lower means edits land on the first attempt more often.',
 			gate(prevOk, periodRetryRate(prev)), gate(curOk, periodRetryRate(cur)), 'percent', 'down',
 		),
@@ -1321,7 +1321,7 @@ export function computeSkillImpact(sessions: EfficiencySessionInput[]): SkillImp
 				impactMetric('turns', 'Turns per session', withM.avgTurns, withoutM.avgTurns, 'down'),
 				impactMetric('tokens', 'Tokens per session', withM.avgTokens, withoutM.avgTokens, 'down'),
 				impactMetric('active-minutes', 'Active minutes per session', withM.avgActiveMinutes, withoutM.avgActiveMinutes, 'down'),
-				impactMetric('retry-rate', 'Edit retry rate', withM.retryRate, withoutM.retryRate, 'down'),
+				impactMetric('retry-rate', 'Edit retry share', withM.retryRate, withoutM.retryRate, 'down'),
 			],
 		});
 	}
@@ -1375,7 +1375,10 @@ export interface ModelPeriodMetrics {
 	tokensPerEditTurn: number | null;
 	tokensPerSession: number | null;
 	oneShotRate: number | null;
+	/** Retries per edit turn: a ratio that can exceed 1 ("Retries per edit turn"), never a share. */
 	retryRate: number | null;
+	/** Share (0..1) of edit turns with at least one retry ("Edit retry share"); null below the edit-turn floor or for data that predates the counter. */
+	retryShare: number | null;
 	selfCorrectionRate: number | null;
 	cacheReadShare: number | null;
 	/** Input tokens per turn not served from the prompt cache; an upper bound when `cacheReadsReported` is false. */
@@ -1590,6 +1593,7 @@ function addSessionRecord(totals: DailyModelEfficiencyEntry, rec: ModelSessionRe
 	totals.editTurns += rec.editTurns;
 	totals.oneShotEditTurns += rec.oneShotEditTurns;
 	totals.retries += rec.retries;
+	addRetryShare(totals, rec);
 	totals.selfCorrections += rec.selfCorrections;
 	totals.inputTokens += rec.inputTokens;
 	totals.outputTokens += rec.outputTokens;
@@ -1738,6 +1742,7 @@ function finishPeriodMetrics(
 		tokensPerSession: gatedRatio(tokens, totals.sessionShare, enoughSessions),
 		oneShotRate: gatedRatio(totals.oneShotEditTurns, totals.editTurns, enoughEdits),
 		retryRate: gatedRatio(totals.retries, totals.editTurns, enoughEdits),
+		retryShare: retryShareOf(totals, MIN_EDIT_TURNS_FOR_COMPARE),
 		selfCorrectionRate: gatedRatio(totals.selfCorrections, totals.editTurns, enoughEdits),
 		// A cache contract violation (cached > input) is reported as "no figure", never clamped.
 		cacheReadShare: cacheBroken ? null : gatedRatio(totals.cachedReadTokens, totals.inputTokens),
@@ -2410,7 +2415,7 @@ function reconcileHarnessEditors(days: ModelDailyInput[], selection: ModelCompar
 }
 
 export type ModelComparisonMetricId =	| 'cost-per-edit-turn' | 'cost-per-session' | 'cost-per-kloc' | 'dollars-per-mtokens'
-	| 'tokens-per-edit-turn' | 'tokens-per-session' | 'one-shot-rate' | 'retry-rate'
+	| 'tokens-per-edit-turn' | 'tokens-per-session' | 'one-shot-rate' | 'retry-share' | 'retries-per-edit-turn'
 	| 'self-correction-rate' | 'cache-read-share' | 'fresh-input-per-call' | 'cached-input-per-call' | 'active-minutes-per-session' | 'median-turn-seconds' | 'output-tokens-per-second' | 'apply-rate';
 
 /** One metric compared head-to-head between two sides. */
@@ -2581,8 +2586,11 @@ export function compareModels(a: ModelPeriodMetrics, b: ModelPeriodMetrics): Mod
 		comparisonRow('one-shot-rate', 'One-shot edit rate',
 			'Share of edit turns finished with no retries and no self-corrections. Higher is better.',
 			a.oneShotRate, b.oneShotRate, 'percent', 'up'),
-		comparisonRow('retry-rate', 'Edit retry rate',
-			'Retries per edit turn — repeat edits to the same file straight after an edit. One turn can hold several, so this can exceed 1.',
+		comparisonRow('retry-share', 'Edit retry share',
+			'Share of edit turns where the same file was edited again straight away. Lower means edits land on the first attempt more often.',
+			a.retryShare, b.retryShare, 'percent', 'down'),
+		comparisonRow('retries-per-edit-turn', 'Retries per edit turn',
+			'Repeat edits to the same file straight after an edit, per edit turn. One turn can hold several, so this can exceed 1.',
 			a.retryRate, b.retryRate, 'ratio', 'down'),
 		comparisonRow('self-correction-rate', 'Self-correction rate',
 			'How often the model goes back to fix its own earlier edit in the same turn.',

@@ -657,10 +657,10 @@ function buildTrendSpecs(s: ScopedData): TrendSpec[] {
 			available: s.hasDuration, unavailableHint: 'No session-duration data available for these weeks.',
 		},
 		{
-			id: 'retry-rate', title: '🔁 Edit retry rate', goodDirection: 'down',
+			id: 'retry-rate', title: `🔁 ${localize('efficiency.metric.retryShare')}`, goodDirection: 'down',
 			desc: 'Share of edit turns needing a retry. Lower = edits land first time (quality going up).',
 			values: w.map(x => x.retryRate === null ? null : x.retryRate * 100), format: v => `${v.toFixed(0)}%`,
-			available: s.hasRetry, unavailableHint: 'Not enough edit turns per week to compute retry rates.',
+			available: s.hasRetry, unavailableHint: 'Not enough edit turns per week to compute the edit retry share.',
 		},
 		{
 			id: 'apply-rate', title: '✅ Apply rate', goodDirection: 'up',
@@ -964,7 +964,9 @@ const MODEL_TREND_METRICS: { id: ModelComparisonMetricId; label: string; unit: E
 	{ id: 'cost-per-session', label: 'Cost per session', unit: 'currency', goodDirection: 'down', pick: m => m.costPerSession },
 	{ id: 'cost-per-kloc', label: 'Cost per 1000 lines', unit: 'currency', goodDirection: 'down', pick: m => m.costPerKloc },
 	{ id: 'one-shot-rate', label: 'One-shot edit rate', unit: 'percent', goodDirection: 'up', pick: m => m.oneShotRate },
-	{ id: 'retry-rate', label: 'Edit retry rate', unit: 'ratio', goodDirection: 'down', pick: m => m.retryRate },
+	// Two different numbers, never one label: a share of edit turns, and retries per edit turn (can exceed 1).
+	{ id: 'retry-share', get label() { return localize('efficiency.metric.retryShare'); }, unit: 'percent', goodDirection: 'down', pick: m => m.retryShare },
+	{ id: 'retries-per-edit-turn', get label() { return localize('efficiency.metric.retriesPerEditTurn'); }, unit: 'ratio', goodDirection: 'down', pick: m => m.retryRate },
 	{ id: 'tokens-per-edit-turn', label: 'Tokens per edit turn', unit: 'tokens', goodDirection: 'down', pick: m => m.tokensPerEditTurn },
 	{ id: 'active-minutes-per-session', label: 'Active minutes per session', unit: 'minutes', goodDirection: 'down', pick: m => m.activeMinutesPerSession },
 	{ id: 'median-turn-seconds', label: 'Median turn time', unit: 'seconds', goodDirection: 'down', pick: m => m.medianTurnSeconds },
@@ -973,7 +975,7 @@ const MODEL_TREND_METRICS: { id: ModelComparisonMetricId; label: string; unit: E
 
 /** Metrics shown on the normalized radar — one axis per dimension of "efficient". */
 const RADAR_METRICS: ModelComparisonMetricId[] = [
-	'cost-per-edit-turn', 'one-shot-rate', 'retry-rate', 'tokens-per-edit-turn', 'active-minutes-per-session', 'apply-rate',
+	'cost-per-edit-turn', 'one-shot-rate', 'retry-share', 'tokens-per-edit-turn', 'active-minutes-per-session', 'apply-rate',
 ];
 
 const WINDOW_OPTIONS: { id: ModelCompareWindowId; label: string }[] = [
@@ -1751,7 +1753,7 @@ async function drawCombinedChart(s: ScopedData, generation: number): Promise<voi
 		{ label: 'Tokens per session (index)', values: indexTo100(s.points.map(p => p.tokensPerSession)), color: cssVar('--vscode-charts-blue', '#60a5fa'), show: true },
 		{ label: 'Turns per session (index)', values: indexTo100(s.points.map(p => p.turnsPerSession)), color: cssVar('--vscode-charts-purple', '#c37bff'), show: true },
 		{ label: 'Active min per session (index)', values: indexTo100(s.points.map(p => p.activeMinutesPerSession)), color: cssVar('--vscode-charts-yellow', '#fbbf24'), show: s.hasDuration },
-		{ label: 'Retry rate (index)', values: indexTo100(s.points.map(p => p.retryRate)), color: cssVar('--vscode-charts-orange', '#ff9f40'), show: s.hasRetry },
+		{ label: `${localize('efficiency.metric.retryShare')} (index)`, values: indexTo100(s.points.map(p => p.retryRate)), color: cssVar('--vscode-charts-orange', '#ff9f40'), show: s.hasRetry },
 	];
 	const datasets: object[] = lineDefs.filter(l => l.show).map(l => ({
 		type: 'line' as const,

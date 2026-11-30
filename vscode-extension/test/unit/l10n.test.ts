@@ -779,6 +779,22 @@ test('l10n: efficiency Value empty-state keys resolve in English', () => {
 	);
 });
 
+test('l10n: the edit retry share and retries per edit turn have distinct labels (en + zh-cn)', () => {
+	// One label per number (#2816): a share of edit turns vs. a ratio that can exceed 1.
+	assert.equal(t('efficiency.metric.retryShare'), 'Edit retry share');
+	assert.equal(t('efficiency.metric.retriesPerEditTurn'), 'Retries per edit turn');
+	assert.equal(t('efficiency.detail.metric.retry-rate'), 'Edit retry share');
+	mock.setLanguage('zh-cn');
+	try {
+		assert.equal(t('efficiency.metric.retryShare'), '编辑重试占比');
+		assert.equal(t('efficiency.metric.retriesPerEditTurn'), '每个编辑轮次的重试次数');
+		assert.equal(t('efficiency.detail.metric.retry-rate'), '编辑重试占比');
+		assert.notEqual(t('efficiency.metric.retryShare'), t('efficiency.metric.retriesPerEditTurn'));
+	} finally {
+		mock.setLanguage('en');
+	}
+});
+
 test('l10n: efficiency Value empty-state keys resolve in zh-cn', () => {
 	mock.setLanguage('zh-cn');
 	try {

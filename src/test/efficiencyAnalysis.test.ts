@@ -391,6 +391,8 @@ test('computeEfficiencyDeltas: retry rate is a share that cannot pass 100% and i
 	delete prev.modelEfficiency!.m.retryEditTurns;
 	delete prev.modelEfficiency!.m.retryTrackedEditTurns;
 	const retry = computeEfficiencyDeltas(cur, prev).find(d => d.id === 'retry-rate')!;
+	assert.equal(retry.label, 'Edit retry share');
+	assert.equal(retry.unit, 'percent');
 	assert.equal(retry.cur, 1);
 	assert.equal(retry.prev, null);
 });
@@ -576,6 +578,7 @@ test('computeSkillImpact: compares with/without cohorts and flags favourable dif
 	assert.equal(turns.favorable, true);
 	assert.ok(Math.abs((turns.deltaPct ?? 0) + 60) < 1e-9); // 4 vs 10 → −60%
 	const retry = g.metrics.find(m => m.id === 'retry-rate')!;
+	assert.equal(retry.label, 'Edit retry share'); // a share of edit turns, not retries per edit turn
 	assert.equal(retry.favorable, true);
 });
 
@@ -781,6 +784,43 @@ test('compareModels: picks the winner per metric respecting each metric directio
 	const oneShot = cmp.rows.find(r => r.id === 'one-shot-rate')!;
 	assert.equal(oneShot.winner, 'tie');
 	assert.equal(oneShot.significant, false);
+});
+
+test('computeModelPeriodMetrics: retry share and retries per edit turn are derived separately and never mixed', () => {
+	// 20 edit turns, 6 of them retried, holding 30 retries in all: share 0.3, ratio 1.5 (above 1).
+	const days = [modelDay('2026-07-01', { a: solidModel({ retries: 30, retryEditTurns: 6, retryTrackedEditTurns: 20 }) })];
+	const m = computeModelPeriodMetrics(days, 'a', 'Jul')!;
+	assert.equal(m.retryShare, 0.3);
+	assert.equal(m.retryRate, 1.5);
+});
+
+test('computeModelPeriodMetrics: retry share is a gap, not 0, for data that predates the counter', () => {
+	const m = computeModelPeriodMetrics([modelDay('2026-07-01', { a: solidModel({}) })], 'a', 'Jul')!;
+	assert.equal(m.retryShare, null);
+	assert.equal(m.retryRate, 0.25);
+});
+
+test('computeModelPeriodMetrics: retry share survives the session-record filter path', () => {
+	const records = Array.from({ length: 12 }, (_, i) => sessionRecord({ retries: i < 3 ? 4 : 0, retryEditTurns: i < 3 ? 1 : 0, retryTrackedEditTurns: 1 }));
+	const m = computeModelPeriodMetrics([recordDay('a', records)], 'a', 'Jul', DEFAULT_MODEL_SESSION_FILTER)!;
+	assert.equal(m.filtering.applied, true);
+	assert.equal(m.retryShare, 0.25);   // 3 of 12 edit turns
+	assert.equal(m.retryRate, 1);        // 12 retries / 12 edit turns
+});
+
+test('compareModels: the retry share is a percentage row and retries per edit turn a ratio row, with distinct labels', () => {
+	const a = computeModelPeriodMetrics([modelDay('2026-07-01', { a: solidModel({ retries: 42, retryEditTurns: 6, retryTrackedEditTurns: 20 }) })], 'a', 'Jul')!;
+	const b = computeModelPeriodMetrics([modelDay('2026-07-01', { b: solidModel({ retries: 8, retryEditTurns: 4, retryTrackedEditTurns: 20 }) })], 'b', 'Jul')!;
+	const rows = compareModels(a, b).rows;
+	const share = rows.find(r => r.id === 'retry-share')!;
+	const ratio = rows.find(r => r.id === 'retries-per-edit-turn')!;
+	assert.equal(share.label, 'Edit retry share');
+	assert.equal(share.unit, 'percent');
+	assert.deepEqual([share.a, share.b], [0.3, 0.2]);
+	assert.equal(ratio.label, 'Retries per edit turn');
+	assert.equal(ratio.unit, 'ratio');
+	assert.deepEqual([ratio.a, ratio.b], [2.1, 0.4]);
+	assert.equal(rows.some(r => /retry rate/i.test(r.label)), false);
 });
 
 test('compareModels: higher-is-better metrics award the win to the larger value', () => {
