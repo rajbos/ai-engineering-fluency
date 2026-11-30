@@ -7,6 +7,11 @@ import {
 	aggregateTokenStats,
 	buildSummaryStats,
 	getEffortDisplayName,
+	getModeTextColor,
+	getWallTimeMs,
+	formatWallTime,
+	getCacheHitRate,
+	getTokensPerTurn,
 	getTopEntries,
 	type SummaryStatsSource,
 	type SummaryStatsTurn,
@@ -227,5 +232,68 @@ describe('buildSummaryStats', () => {
 		assert.deepEqual(stats.modeEntries, []);
 		assert.equal(stats.primaryModeLabel, '—');
 		assert.equal(stats.sessionEffort, undefined);
+	});
+});
+
+describe('getModeTextColor', () => {
+	test('uses dark text on the light cli, edit and plan badges', () => {
+		for (const mode of ['cli', 'edit', 'plan']) {
+			assert.equal(getModeTextColor(mode), '#0b1220');
+		}
+	});
+
+	test('uses white text on the darker badges and unknown modes', () => {
+		for (const mode of ['ask', 'agent', 'customAgent', 'unknown']) {
+			assert.equal(getModeTextColor(mode), '#ffffff');
+		}
+	});
+});
+
+describe('wall time', () => {
+	test('is the span between first and last interaction', () => {
+		assert.equal(getWallTimeMs('2026-03-14T09:10:00Z', '2026-03-14T09:22:00Z'), 12 * 60_000);
+	});
+
+	test('is null when a timestamp is missing, invalid or the span is negative', () => {
+		assert.equal(getWallTimeMs(null, '2026-03-14T09:22:00Z'), null);
+		assert.equal(getWallTimeMs('2026-03-14T09:10:00Z', undefined), null);
+		assert.equal(getWallTimeMs('nope', '2026-03-14T09:22:00Z'), null);
+		assert.equal(getWallTimeMs('2026-03-14T09:22:00Z', '2026-03-14T09:10:00Z'), null);
+	});
+
+	test('formats seconds, minutes and hours', () => {
+		assert.equal(formatWallTime(null), '—');
+		assert.equal(formatWallTime(45_000), '45s');
+		assert.equal(formatWallTime(12 * 60_000), '12m');
+		assert.equal(formatWallTime(64 * 60_000), '1h 04m');
+	});
+});
+
+describe('getCacheHitRate', () => {
+	test('is cached tokens as a percentage of prompt tokens', () => {
+		assert.equal(getCacheHitRate(2_100, 10_000), 21);
+	});
+
+	test('is null without cached tokens or a prompt total', () => {
+		assert.equal(getCacheHitRate(0, 100), null);
+		assert.equal(getCacheHitRate(undefined, 100), null);
+		assert.equal(getCacheHitRate(50, 0), null);
+		assert.equal(getCacheHitRate(50, undefined), null);
+	});
+
+	test('is capped at 100', () => {
+		assert.equal(getCacheHitRate(150, 100), 100);
+	});
+});
+
+describe('getTokensPerTurn', () => {
+	test('rounds the average', () => {
+		assert.equal(getTokensPerTurn(10, 3), 3);
+		assert.equal(getTokensPerTurn(9_840, 3), 3_280);
+	});
+
+	test('is null with no tokens or no turns', () => {
+		assert.equal(getTokensPerTurn(0, 3), null);
+		assert.equal(getTokensPerTurn(100, 0), null);
 	});
 });

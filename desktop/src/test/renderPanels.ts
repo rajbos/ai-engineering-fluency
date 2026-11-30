@@ -19,6 +19,7 @@ import {
 } from '../../../cli/src/helpers';
 import { withUsageAnalysisViewStats } from '../../../cli/src/usageAnalysisView';
 import { buildPanelHtml, PANEL_IDS, type PanelDataSource } from '../panelPage';
+import { DEFAULT_TEAM_SERVER_SETTINGS } from '../teamServerSettings';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -64,6 +65,15 @@ async function main(): Promise<void> {
             const [stats, usageStats] = await Promise.all([viewStats(), usage()]);
             return buildEfficiencyPayload({ dailyStats: stats.dailyStats, usage: usageStats, sessionInputs: stats.efficiencySessionInputs });
         },
+        // Populated: signed in with a configured Team Server, so Diagnostics renders its GitHub
+        // and Backend tabs from desktop state. Empty: no state, the view's own defaults.
+        getTeamServerSnapshot: () => scenario === 'populated'
+            ? {
+                settings: { ...DEFAULT_TEAM_SERVER_SETTINGS, enabled: true, endpointUrl: 'https://team-server.render-check.invalid' },
+                status: { state: 'ok', message: 'Uploaded 5 rollups.', githubLogin: 'render-check-user', lastSyncAt: Date.now(), lastAttemptAt: Date.now() },
+                signedIn: true,
+            }
+            : undefined,
     };
 
     fs.mkdirSync(outDir, { recursive: true });

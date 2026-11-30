@@ -11,35 +11,23 @@
 import { app, safeStorage } from 'electron';
 import * as fs from 'fs';
 import * as path from 'path';
-import { randomUUID } from 'crypto';
 import { DailyRollupBuilder } from '../../src/teamServer/dailyRollupBuilder';
 import { buildTeamServerEntries, canonicalTeamServerUrl } from '../../src/teamServer/teamServerEntries';
 import { SharingServerUploadService } from '../../src/teamServer/sharingServerUploadService';
 import { buildFluencyScorePayload, type FluencyScoreSource } from '../../src/teamServer/fluencyScorePayload';
-import { computeBackendSharingPolicy, parseBackendSharingProfile, type BackendSharingProfile } from '../../src/teamServer/sharingProfile';
+import { computeBackendSharingPolicy } from '../../src/teamServer/sharingProfile';
+import {
+    normalizeTeamServerSettings, publicSettings, readSettingsFile, statusFromLastSync, validateEndpointUrl, writeSettingsFile,
+    type StoredSettingsFile, type TeamServerSettings, type TeamServerSnapshot, type TeamServerStatus,
+} from './teamServerSettings';
 import { estimateTokensFromText, getModelFromRequest } from '../../src/tokenEstimation';
 import { discoverSessionFiles, getSessionFileCacheForRollups } from '../../cli/src/helpers';
 import { modelPricing, statSessionFile, tokenEstimators } from '../../cli/src/sessionProcessing';
 
-/** Sharing profiles a team server upload can use (`off` is expressed by `enabled: false`). */
-export type TeamServerProfile = Exclude<BackendSharingProfile, 'off'>;
-
-export interface TeamServerSettings {
-    enabled: boolean;
-    endpointUrl: string;
-    datasetId: string;
-    sharingProfile: TeamServerProfile;
-    /** Workspace and machine names are only ever sent for profiles that allow them. */
-    shareWorkspaceMachineNames: boolean;
-    lookbackDays: number;
-}
-
-export interface TeamServerStatus {
-    state: 'disabled' | 'signed-out' | 'idle' | 'syncing' | 'ok' | 'error';
-    message?: string;
-    lastSyncAt?: number;
-    githubLogin?: string;
-}
+export {
+    DEFAULT_TEAM_SERVER_SETTINGS, normalizeTeamServerSettings, validateEndpointUrl,
+    type TeamServerProfile, type TeamServerSettings, type TeamServerStatus,
+} from './teamServerSettings';
 
 /**
  * GitHub OAuth App used for the device-flow sign-in. This is the *publisher's* app, registered
@@ -49,7 +37,7 @@ export interface TeamServerStatus {
  * Settings → Developer settings → OAuth Apps with "Enable Device Flow" ticked, then paste its
  * client ID here. `AIEF_GITHUB_CLIENT_ID` overrides it for development only.
  */
-const GITHUB_OAUTH_CLIENT_ID = '';
+const GITHUB_OAUTH_CLIENT_ID = 'Ov23liZGuYwV5TObqfPD';
 
 /** A GitHub request that has not answered by then is abandoned, so sign-in cannot hang on it. */
 const GITHUB_REQUEST_TIMEOUT_MS = 30_000;
@@ -64,69 +52,12 @@ const GITHUB_SCOPE = 'read:user';
 export const TEAM_SERVER_SYNC_INTERVAL_MS = 15 * 60 * 1000;
 const INITIAL_SYNC_DELAY_MS = 60 * 1000;
 
-export const DEFAULT_TEAM_SERVER_SETTINGS: TeamServerSettings = {
-    enabled: false,
-    endpointUrl: '',
-    datasetId: 'default',
-    sharingProfile: 'teamAnonymized',
-    shareWorkspaceMachineNames: false,
-    lookbackDays: 30,
-};
-
 // ---------------------------------------------------------------------------
 // Settings
 // ---------------------------------------------------------------------------
 
 function settingsPath(): string { return path.join(app.getPath('userData'), 'team-server.json'); }
 function tokenPath(): string { return path.join(app.getPath('userData'), 'team-server-token.bin'); }
-
-/**
- * Validate an endpoint URL: https, or http only for a server on this machine. A bearer GitHub
- * token must never be sent in the clear to another host.
- */
-export function validateEndpointUrl(raw: string): string | undefined {
-    const value = raw.trim();
-    if (!value) { return 'Enter the team server URL.'; }
-    let url: URL;
-    try { url = new URL(value); } catch { return 'That is not a valid URL.'; }
-    if (url.protocol === 'https:') { return undefined; }
-    if (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) { return undefined; }
-    return 'Use an https:// URL (http:// is only allowed for localhost).';
-}
-
-/** Coerce untrusted JSON (the settings file, or the settings page) into valid settings. */
-export function normalizeTeamServerSettings(raw: unknown): TeamServerSettings {
-    const input = (raw && typeof raw === 'object') ? raw as Record<string, unknown> : {};
-    const profile = parseBackendSharingProfile(input.sharingProfile);
-    const lookback = Number(input.lookbackDays);
-    return {
-        enabled: input.enabled === true,
-        endpointUrl: typeof input.endpointUrl === 'string' ? input.endpointUrl.trim() : '',
-        datasetId: (typeof input.datasetId === 'string' && input.datasetId.trim()) ? input.datasetId.trim() : DEFAULT_TEAM_SERVER_SETTINGS.datasetId,
-        sharingProfile: profile && profile !== 'off' ? profile : DEFAULT_TEAM_SERVER_SETTINGS.sharingProfile,
-        shareWorkspaceMachineNames: input.shareWorkspaceMachineNames === true,
-        lookbackDays: Number.isFinite(lookback) ? Math.max(1, Math.min(90, Math.round(lookback))) : DEFAULT_TEAM_SERVER_SETTINGS.lookbackDays,
-    };
-}
-
-interface StoredSettingsFile extends TeamServerSettings {
-    /** Random per-install id used as the rollup machine dimension (hashed per dataset for team profiles). */
-    machineId: string;
-}
-
-function readSettingsFile(): StoredSettingsFile {
-    let raw: unknown = {};
-    try { raw = JSON.parse(fs.readFileSync(settingsPath(), 'utf-8')); } catch { /* first run or unreadable: defaults */ }
-    const machineId = (raw && typeof raw === 'object' && typeof (raw as { machineId?: unknown }).machineId === 'string')
-        ? (raw as { machineId: string }).machineId
-        : randomUUID();
-    return { ...normalizeTeamServerSettings(raw), machineId };
-}
-
-function writeSettingsFile(file: StoredSettingsFile): void {
-    fs.mkdirSync(path.dirname(settingsPath()), { recursive: true });
-    fs.writeFileSync(settingsPath(), JSON.stringify(file, null, 2));
-}
 
 // ---------------------------------------------------------------------------
 // GitHub token (encrypted at rest with the OS credential store)
@@ -216,8 +147,9 @@ export interface TeamServerSyncHooks {
 }
 
 export class DesktopTeamServerSync {
-    private file: StoredSettingsFile = readSettingsFile();
-    private status: TeamServerStatus = { state: 'disabled' };
+    private file: StoredSettingsFile = readSettingsFile(settingsPath());
+    /** Starts from the persisted last upload result, so it survives a restart. */
+    private status: TeamServerStatus = statusFromLastSync(this.file.lastSync);
     private githubLogin: string | undefined;
     private inFlight: Promise<TeamServerStatus> | undefined;
     private initialTimer: NodeJS.Timeout | undefined;
@@ -227,17 +159,19 @@ export class DesktopTeamServerSync {
 
     constructor(private readonly hooks: TeamServerSyncHooks) {
         // Persist the generated machine id on first run so it stays stable.
-        writeSettingsFile(this.file);
+        writeSettingsFile(settingsPath(), this.file);
     }
 
-    getSettings(): TeamServerSettings {
-        const { machineId: _machineId, ...settings } = this.file;
-        return settings;
-    }
+    getSettings(): TeamServerSettings { return publicSettings(this.file); }
 
     getStatus(): TeamServerStatus { return this.status; }
 
     isSignedIn(): boolean { return !!loadToken(); }
+
+    /** Settings, status and sign-in state together, for the Diagnostics view. */
+    getSnapshot(): TeamServerSnapshot {
+        return { settings: this.getSettings(), status: this.status, signedIn: this.isSignedIn() };
+    }
 
     /** Load the signed-in login (best-effort) and start the schedule. */
     async start(): Promise<void> {
@@ -259,8 +193,8 @@ export class DesktopTeamServerSync {
             const urlError = validateEndpointUrl(next.endpointUrl);
             if (urlError) { return urlError; }
         }
-        this.file = { ...next, machineId: this.file.machineId };
-        writeSettingsFile(this.file);
+        this.file = { ...next, machineId: this.file.machineId, ...(this.file.lastSync ? { lastSync: this.file.lastSync } : {}) };
+        writeSettingsFile(settingsPath(), this.file);
         this.reschedule();
         return undefined;
     }
@@ -331,14 +265,22 @@ export class DesktopTeamServerSync {
     }
 
     private baseStatus(): TeamServerStatus {
-        if (!this.file.enabled || !this.file.endpointUrl) { return { state: 'disabled' }; }
-        if (!loadToken()) { return { state: 'signed-out', message: 'Sign in with GitHub to upload.' }; }
-        const keep = this.status.state === 'ok' || this.status.state === 'error' ? this.status : { state: 'idle' as const };
+        // The last result's times stay on every state, so the settings page can always show them.
+        const times = { lastSyncAt: this.status.lastSyncAt, lastAttemptAt: this.status.lastAttemptAt };
+        if (!this.file.enabled || !this.file.endpointUrl) { return { state: 'disabled', ...times }; }
+        if (!loadToken()) { return { state: 'signed-out', message: 'Sign in with GitHub to upload.', ...times }; }
+        const keep = this.status.state === 'ok' || this.status.state === 'error' ? this.status : { state: 'idle' as const, ...times };
         return { ...keep, githubLogin: this.githubLogin };
     }
 
     private setStatus(next: TeamServerStatus): void {
-        this.status = { ...next, githubLogin: next.githubLogin ?? this.githubLogin };
+        this.status = {
+            ...next,
+            githubLogin: next.githubLogin ?? this.githubLogin,
+            // A status without upload times (a sign-in error, say) still keeps the last upload's.
+            lastSyncAt: next.lastSyncAt ?? this.status.lastSyncAt,
+            lastAttemptAt: next.lastAttemptAt ?? this.status.lastAttemptAt,
+        };
         this.hooks.onStatusChange(this.status);
     }
 
@@ -369,13 +311,27 @@ export class DesktopTeamServerSync {
             rollupError = err instanceof Error ? err.message : String(err);
         }
         const scoreError = await this.uploadFluencyScore(settings, token);
+        const attemptAt = Date.now();
         if (rollupError || scoreError) {
             const message = [rollupError, scoreError && `Fluency score: ${scoreError}`].filter(Boolean).join(' ');
-            this.setStatus({ state: 'error', message, lastSyncAt: this.status.lastSyncAt });
+            this.setStatus({ state: 'error', message, lastSyncAt: this.status.lastSyncAt, lastAttemptAt: attemptAt });
         } else {
-            this.setStatus({ state: 'ok', message: `${rollupMessage} Fluency score uploaded.`, lastSyncAt: Date.now() });
+            this.setStatus({ state: 'ok', message: `${rollupMessage} Fluency score uploaded.`, lastSyncAt: attemptAt, lastAttemptAt: attemptAt });
         }
+        this.persistLastSync();
         return this.status;
+    }
+
+    /** Keep the last result in the settings file, so it is still shown after a restart. */
+    private persistLastSync(): void {
+        const { state, message, lastAttemptAt, lastSyncAt } = this.status;
+        if ((state !== 'ok' && state !== 'error') || !lastAttemptAt) { return; }
+        this.file = { ...this.file, lastSync: { state, message: message ?? '', attemptAt: lastAttemptAt, ...(lastSyncAt ? { lastSuccessAt: lastSyncAt } : {}) } };
+        try {
+            writeSettingsFile(settingsPath(), this.file);
+        } catch (err) {
+            warn(`could not save the last upload result: ${err instanceof Error ? err.message : String(err)}`);
+        }
     }
 
     /** Upload the fluency score. Returns an error message, or undefined on success. */

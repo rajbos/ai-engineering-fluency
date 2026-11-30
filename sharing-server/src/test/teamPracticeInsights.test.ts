@@ -1,0 +1,391 @@
+import { after, afterEach, before, beforeEach, describe, mock, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { Hono } from 'hono';
+import { closeDb, getDb, upsertUpload, upsertUser, upsertUserFluencyScore, type UploadEntry } from '../db.js';
+import { getTeamInsights, type TeamInsights } from '../teamInsights.js';
+import { computeTeamPracticeInsightsFromRows } from '../teamPracticeInsights.js';
+import { renderTeamInsights } from '../routes/teamPage.js';
+import { api } from '../routes/api.js';
+import { validateEntry, validatePractice } from '../validation/uploadSchema.js';
+
+const NOW = Date.parse('2026-03-01T00:30:00Z');
+const TODAY = '2026-03-01';
+const SENTINEL = 'FORBIDDEN-PEER-IDENTITY';
+const originalEnv = {
+	LOCAL_DATA_DIR: process.env.LOCAL_DATA_DIR,
+	ALLOWED_GITHUB_ORG: process.env.ALLOWED_GITHUB_ORG,
+	ADMIN_GITHUB_LOGINS: process.env.ADMIN_GITHUB_LOGINS,
+};
+const realFetch = globalThis.fetch;
+let dataDir: string;
+let nextGithubId = 810000;
+
+before(() => {
+	// Isolated SQLite fixture inside the workspace; never a user or production database.
+	dataDir = mkdtempSync(join(process.cwd(), '.team-practice-test-'));
+	process.env.LOCAL_DATA_DIR = dataDir;
+	delete process.env.ALLOWED_GITHUB_ORG;
+	delete process.env.ADMIN_GITHUB_LOGINS;
+});
+
+beforeEach(() => {
+	mock.timers.enable({ apis: ['Date'], now: NOW });
+	globalThis.fetch = async () => { throw new Error('Unexpected network request'); };
+	getDb().exec('DELETE FROM usage_uploads; DELETE FROM users;');
+});
+
+afterEach(() => mock.timers.reset());
+
+after(() => {
+	globalThis.fetch = realFetch;
+	closeDb();
+	for (const [key, value] of Object.entries(originalEnv)) {
+		if (value === undefined) delete process.env[key];
+		else process.env[key] = value;
+	}
+	rmSync(dataDir, { recursive: true, force: true });
+});
+
+function user() {
+	const id = ++nextGithubId;
+	return upsertUser(id, `${SENTINEL}-login-${id}`, `${SENTINEL}-name`, `https://example.test/${SENTINEL}`);
+}
+
+function upload(userId: number, overrides: Partial<UploadEntry> = {}): void {
+	upsertUpload(userId, {
+		day: TODAY, model: 'shared-model', datasetId: `${SENTINEL}-dataset`,
+		workspaceId: `${SENTINEL}-workspace-id`, workspaceName: 'shared-repo',
+		machineId: `${SENTINEL}-machine-id`, machineName: `${SENTINEL}-machine-name`,
+		editor: 'shared-editor', fluencyMetrics: { privateValue: SENTINEL },
+		inputTokens: 100, outputTokens: 0, interactions: 1, ...overrides,
+	});
+}
+
+function keys(value: object, allowed: string[]): void {
+	assert.deepEqual(Object.keys(value).sort(), [...allowed].sort());
+}
+
+function assertPracticeAllowlist(practice: TeamInsights['practice']): void {
+	keys(practice, ['skillCandidates', 'corrections', 'skills', 'mcpAdoption', 'fluency']);
+	for (const candidate of practice.skillCandidates) keys(candidate, ['id', 'sessions', 'uploaders', 'ownSessions']);
+	keys(practice.corrections, ['team', 'self', 'byRepository']);
+	keys(practice.corrections.team, ['moments', 'userCorrections', 'sessions', 'sessionsWithCorrections', 'uploaders']);
+	keys(practice.corrections.self, ['moments', 'userCorrections', 'sessions', 'sessionsWithCorrections']);
+	for (const repo of practice.corrections.byRepository) {
+		keys(repo, ['label', 'moments', 'userCorrections', 'sessions', 'sessionsWithCorrections', 'sharePercent',
+			'uploaders', 'ownMoments', 'ownSessionsWithCorrections', 'ownSessions']);
+	}
+	for (const skill of practice.skills) keys(skill, ['name', 'calls', 'activeUsers', 'ownCalls']);
+	for (const server of practice.mcpAdoption) keys(server, ['name', 'calls', 'uploaders', 'adoptionPercent', 'ownCalls']);
+	keys(practice.fluency, ['scoredMembers', 'selfOverallStage', 'overall', 'categories']);
+	for (const stage of practice.fluency.overall) keys(stage, ['stage', 'members']);
+	for (const category of practice.fluency.categories) {
+		keys(category, ['category', 'stages']);
+		for (const stage of category.stages) keys(stage, ['stage', 'members']);
+	}
+}
+
+const CANDIDATE_A = 'aaaaaaaaaaaaaaaa';
+const CANDIDATE_B = 'bbbbbbbbbbbbbbbb';
+
+function practice(overrides: Partial<NonNullable<UploadEntry['practice']>> = {}): NonNullable<UploadEntry['practice']> {
+	return {
+		skillCandidates: [{ id: CANDIDATE_A, sessions: 3 }],
+		corrections: { moments: 4, userCorrections: 2, sessions: 9, sessionsWithCorrections: 3 },
+		skillsByName: { pdf: 2 },
+		...overrides,
+	};
+}
+
+describe('team practice insights projection', () => {
+	test('empty team returns the zero-shaped allowlisted practice object', () => {
+		const viewer = user();
+		const result = getTeamInsights(viewer.id, 7);
+		assertPracticeAllowlist(result.practice);
+		assert.deepEqual(result.practice.skillCandidates, []);
+		assert.deepEqual(result.practice.corrections.team, { moments: 0, userCorrections: 0, sessions: 0, sessionsWithCorrections: 0, uploaders: 0 });
+		assert.deepEqual(result.practice.corrections.self, { moments: 0, userCorrections: 0, sessions: 0, sessionsWithCorrections: 0 });
+		assert.deepEqual(result.practice.corrections.byRepository, []);
+		assert.deepEqual(result.practice.skills, []);
+		assert.deepEqual(result.practice.mcpAdoption, []);
+		assert.deepEqual(result.practice.fluency.overall, [1, 2, 3, 4].map(stage => ({ stage, members: 0 })));
+		assert.equal(result.practice.fluency.scoredMembers, 0);
+		assert.equal(result.practice.fluency.selfOverallStage, null);
+		assert.ok(!JSON.stringify(result).includes(SENTINEL));
+	});
+
+	test('skill candidates group across uploaders by hash and dedup sibling rows of one (user, day)', () => {
+		const viewer = user();
+		const peer = user();
+		// Two model rows of the same (day, workspace) carry the same day-level candidate list.
+		upload(viewer.id, { practice: practice() });
+		upload(viewer.id, { model: 'other-model', practice: practice({ skillCandidates: [{ id: CANDIDATE_A, sessions: 3 }] }) });
+		upload(peer.id, { workspaceId: `${SENTINEL}-ws-2`, workspaceName: 'other-repo', practice: practice({ skillCandidates: [{ id: CANDIDATE_A, sessions: 5 }, { id: CANDIDATE_B, sessions: 2 }] }) });
+		const result = getTeamInsights(viewer.id, 7);
+		assertPracticeAllowlist(result.practice);
+		assert.deepEqual(result.practice.skillCandidates, [
+			{ id: CANDIDATE_A, sessions: 8, uploaders: 2, ownSessions: 3 },
+			{ id: CANDIDATE_B, sessions: 2, uploaders: 1, ownSessions: 0 },
+		]);
+		assert.ok(!JSON.stringify(result).includes(SENTINEL));
+	});
+
+	test('corrections aggregate per repository with share of sessions, self numbers and unnamed bucket', () => {
+		const viewer = user();
+		const peer = user();
+		upload(viewer.id, { practice: practice({ corrections: { moments: 4, userCorrections: 2, sessions: 9, sessionsWithCorrections: 3 } }) });
+		upload(viewer.id, { model: 'other-model', practice: practice({ corrections: { moments: 4, userCorrections: 2, sessions: 9, sessionsWithCorrections: 3 } }) });
+		upload(peer.id, { workspaceId: `${SENTINEL}-ws-2`, workspaceName: 'peer-repo', practice: practice({ corrections: { moments: 6, userCorrections: 1, sessions: 10, sessionsWithCorrections: 2 } }) });
+		upload(peer.id, { workspaceId: `${SENTINEL}-ws-3`, workspaceName: undefined, model: 'unnamed-model', practice: practice({ corrections: { moments: 1, userCorrections: 0, sessions: 4, sessionsWithCorrections: 1 } }) });
+		const result = getTeamInsights(viewer.id, 7);
+		const { corrections } = result.practice;
+		assert.deepEqual(corrections.team, { moments: 11, userCorrections: 3, sessions: 23, sessionsWithCorrections: 6, uploaders: 2 });
+		assert.deepEqual(corrections.self, { moments: 4, userCorrections: 2, sessions: 9, sessionsWithCorrections: 3 });
+		assert.deepEqual(corrections.byRepository, [
+			{ label: 'peer-repo', moments: 6, userCorrections: 1, sessions: 10, sessionsWithCorrections: 2, sharePercent: 20, uploaders: 1, ownMoments: 0, ownSessionsWithCorrections: 0, ownSessions: 0 },
+			{ label: 'shared-repo', moments: 4, userCorrections: 2, sessions: 9, sessionsWithCorrections: 3, sharePercent: 3 / 9 * 100, uploaders: 1, ownMoments: 4, ownSessionsWithCorrections: 3, ownSessions: 9 },
+			{ label: 'Unnamed workspaces', moments: 1, userCorrections: 0, sessions: 4, sessionsWithCorrections: 1, sharePercent: 25, uploaders: 1, ownMoments: 0, ownSessionsWithCorrections: 0, ownSessions: 0 },
+		]);
+		assert.ok(!JSON.stringify(result).includes(SENTINEL));
+	});
+
+	test('skills aggregate with uploader counts and dedup sibling rows; MCP adoption uses all rows additively', () => {
+		const viewer = user();
+		const peer = user();
+		upload(viewer.id, { practice: practice({ skillsByName: { pdf: 2, review: 1 } }), activity: { mcpByServer: { github: 3 }, mcpCalls: 3 } });
+		upload(viewer.id, { model: 'other-model', practice: practice({ skillsByName: { pdf: 2, review: 1 } }), activity: { mcpByServer: { github: 2 }, mcpCalls: 2 } });
+		upload(peer.id, { workspaceId: `${SENTINEL}-ws-2`, practice: practice({ skillsByName: { pdf: 4 } }), activity: { mcpByServer: { github: 1, context7: 5 }, mcpCalls: 6 } });
+		const result = getTeamInsights(viewer.id, 7);
+		assert.deepEqual(result.practice.skills, [
+			{ name: 'pdf', calls: 6, activeUsers: 2, ownCalls: 2 },
+			{ name: 'review', calls: 1, activeUsers: 1, ownCalls: 1 },
+		]);
+		// mcpByServer is additive across an entry's model rows, like the activity breakdowns.
+		assert.deepEqual(result.practice.mcpAdoption, [
+			{ name: 'github', calls: 6, uploaders: 2, adoptionPercent: 100, ownCalls: 5 },
+			{ name: 'context7', calls: 5, uploaders: 1, adoptionPercent: 50, ownCalls: 0 },
+		]);
+		assert.ok(!JSON.stringify(result).includes(SENTINEL));
+	});
+
+	test('rows outside the selected period are excluded from practice insights', () => {
+		const viewer = user();
+		const peer = user();
+		upload(viewer.id, { practice: practice() });
+		upload(peer.id, { day: '2026-02-20', workspaceId: `${SENTINEL}-ws-old`, practice: practice({ skillCandidates: [{ id: CANDIDATE_B, sessions: 9 }] }) });
+		const result = getTeamInsights(viewer.id, 7);
+		assert.deepEqual(result.practice.skillCandidates, [{ id: CANDIDATE_A, sessions: 3, uploaders: 1, ownSessions: 3 }]);
+		assert.equal(result.practice.corrections.team.uploaders, 1);
+	});
+
+	test('fluency distribution counts active uploaders per stage, overall and per category, with self stage only', () => {
+		const viewer = user();
+		const peer = user();
+		const inactive = user();
+		upload(viewer.id, { practice: practice() });
+		upload(peer.id, { workspaceId: `${SENTINEL}-ws-2` });
+		upsertUserFluencyScore(viewer.id, JSON.stringify({
+			overallStage: 3, overallLabel: 'Stage 3',
+			categories: [
+				{ category: 'Agentic', icon: 'a', stage: 3, tips: [`${SENTINEL}-tip`] },
+				{ category: 'Context Engineering', icon: 'c', stage: 4, tips: [] },
+			],
+		}));
+		upsertUserFluencyScore(peer.id, JSON.stringify({
+			overallStage: 2, overallLabel: 'Stage 2',
+			categories: [{ category: 'Agentic', icon: 'a', stage: 1, tips: [] }],
+		}));
+		// An inactive user's stored score must not enter the distribution.
+		upsertUserFluencyScore(inactive.id, JSON.stringify({ overallStage: 4, categories: [{ category: 'Agentic', stage: 4 }] }));
+		// An invalid score is skipped entirely.
+		upsertUserFluencyScore(peer.id, JSON.stringify({ overallStage: 9, categories: 'nope' }));
+		const result = getTeamInsights(viewer.id, 7);
+		const { fluency } = result.practice;
+		assert.equal(fluency.scoredMembers, 1, 'the peer score was overwritten with an invalid one');
+		assert.deepEqual(fluency.overall, [{ stage: 1, members: 0 }, { stage: 2, members: 0 }, { stage: 3, members: 1 }, { stage: 4, members: 0 }]);
+		assert.equal(fluency.selfOverallStage, 3);
+		assert.deepEqual(fluency.categories, [
+			{ category: 'Agentic', stages: [{ stage: 1, members: 0 }, { stage: 2, members: 0 }, { stage: 3, members: 1 }, { stage: 4, members: 0 }] },
+			{ category: 'Context Engineering', stages: [{ stage: 1, members: 0 }, { stage: 2, members: 0 }, { stage: 3, members: 0 }, { stage: 4, members: 1 }] },
+		]);
+		assert.ok(!JSON.stringify(result).includes(SENTINEL));
+	});
+
+	test('fluency distribution includes every active uploader with a valid score, viewer or not', () => {
+		const viewer = user();
+		const peer = user();
+		upload(viewer.id, {});
+		upload(peer.id, { workspaceId: `${SENTINEL}-ws-2` });
+		upsertUserFluencyScore(viewer.id, JSON.stringify({ overallStage: 1, categories: [] }));
+		upsertUserFluencyScore(peer.id, JSON.stringify({ overallStage: 4, categories: [{ category: 'Agentic', stage: 2 }] }));
+		const result = getTeamInsights(viewer.id, 7);
+		assert.equal(result.practice.fluency.scoredMembers, 2);
+		assert.deepEqual(result.practice.fluency.overall, [
+			{ stage: 1, members: 1 }, { stage: 2, members: 0 }, { stage: 3, members: 0 }, { stage: 4, members: 1 },
+		]);
+		assert.equal(result.practice.fluency.selfOverallStage, 1);
+		assert.deepEqual(result.practice.fluency.categories, [
+			{ category: 'Agentic', stages: [{ stage: 1, members: 0 }, { stage: 2, members: 1 }, { stage: 3, members: 0 }, { stage: 4, members: 0 }] },
+		]);
+	});
+});
+
+describe('practice insights from injected rows (pure form)', () => {
+	test('ignores malformed practice/activity JSON and non-positive counts instead of crashing', () => {
+		const viewer = user();
+		const rows = [
+			{ id: 1, user_id: viewer.id, dataset_id: 'default', day: TODAY, workspace_id: 'ws', workspace_name: 'shared-repo', practice_json: 'not json', activity_json: '{broken' },
+			{ id: 2, user_id: viewer.id, dataset_id: 'default', day: TODAY, workspace_id: 'ws', workspace_name: 'shared-repo', practice_json: JSON.stringify({ corrections: { moments: -5, sessions: 2 }, skillCandidates: [{ id: 'zz', sessions: 1 }, { id: CANDIDATE_A, sessions: 0 }], skillsByName: { '': 3, pdf: -1 } }), activity_json: JSON.stringify({ mcpByServer: { github: 0 } }) },
+		];
+		const result = computeTeamPracticeInsightsFromRows(rows, [], viewer.id, [TODAY], [viewer.id]);
+		assertPracticeAllowlist(result);
+		assert.deepEqual(result.corrections.team, { moments: 0, userCorrections: 0, sessions: 2, sessionsWithCorrections: 0, uploaders: 1 });
+		assert.deepEqual(result.skillCandidates, []);
+		assert.deepEqual(result.skills, []);
+		assert.deepEqual(result.mcpAdoption, []);
+	});
+});
+
+describe('validatePractice', () => {
+	test('accepts a valid practice object and null-ish values', () => {
+		assert.equal(validatePractice(practice()), null);
+		assert.equal(validatePractice({}), null);
+		assert.equal(validateEntry({ day: TODAY, model: 'm', workspaceId: 'w', machineId: 'm', inputTokens: 1, outputTokens: 0, interactions: 0, practice: null }), null);
+	});
+
+	test('rejects non-objects, unknown keys and prompt-like free text', () => {
+		assert.match(validatePractice([])!, /must be an object/);
+		assert.match(validatePractice({ prompts: ['secret prompt text'] })!, /not an accepted field/);
+		assert.match(validatePractice({ corrections: { snippet: 'secret' } })!, /not an accepted counter/);
+		assert.match(validateEntry({ day: TODAY, model: 'm', workspaceId: 'w', machineId: 'm', inputTokens: 1, outputTokens: 0, interactions: 0, practice: { skillCandidates: [{ id: CANDIDATE_A, sessions: 1, prompt: 'secret' }] } })!, /not an accepted field/);
+	});
+
+	test('rejects malformed candidates, counters and name maps', () => {
+		assert.match(validatePractice({ skillCandidates: 'x' })!, /array/);
+		assert.match(validatePractice({ skillCandidates: Array.from({ length: 11 }, () => ({ id: CANDIDATE_A, sessions: 1 })) })!, /too many candidates/);
+		assert.match(validatePractice({ skillCandidates: [{ id: 'not-hex!', sessions: 1 }] })!, /hex/);
+		assert.match(validatePractice({ skillCandidates: [{ id: CANDIDATE_A, sessions: -1 }] })!, /sessions/);
+		assert.match(validatePractice({ skillCandidates: [{ id: CANDIDATE_A, sessions: 1.5 }] })!, /sessions/);
+		assert.match(validatePractice({ corrections: { moments: 10_000_001 } })!, /moments/);
+		assert.match(validatePractice({ skillsByName: ['pdf'] })!, /name/);
+		assert.match(validatePractice({ skillsByName: { ['x'.repeat(129)]: 1 } })!, /longer than/);
+		const tooMany = Object.fromEntries(Array.from({ length: 51 }, (_, i) => [`skill-${i}`, 1]));
+		assert.match(validatePractice({ skillsByName: tooMany })!, /too many names/);
+		// 50 maximally long names: control characters JSON-escape to 6 bytes each, so this
+		// valid shape is far over the byte cap and must be rejected for size.
+		const huge = { skillsByName: Object.fromEntries(Array.from({ length: 50 }, (_, i) => ['\u0001'.repeat(120) + i, 1])) };
+		assert.match(validatePractice(huge)!, /too large/);
+	});
+});
+
+describe('practice insights over HTTP', () => {
+	const app = new Hono().route('/api', api);
+
+	test('GET /api/team-insights is bearer-only, private no-store and carries the practice projection', async () => {
+		const viewer = user();
+		const peer = user();
+		upload(viewer.id, { practice: practice() });
+		upload(peer.id, { workspaceId: `${SENTINEL}-ws-2`, workspaceName: 'peer-repo', activity: { mcpByServer: { github: 2 } }, practice: practice({ skillCandidates: [{ id: CANDIDATE_A, sessions: 2 }] }) });
+		upsertUserFluencyScore(peer.id, JSON.stringify({ overallStage: 4, categories: [{ category: 'Agentic', stage: 4, tips: [SENTINEL] }] }));
+
+		const unauthenticated = await app.request('/api/team-insights?days=7');
+		assert.equal(unauthenticated.status, 401);
+
+		globalThis.fetch = async () => Response.json({
+			id: viewer.github_id, login: viewer.github_login,
+			name: viewer.github_name, avatar_url: viewer.avatar_url,
+		});
+		const response = await app.request('/api/team-insights?days=7&userId=' + peer.id, {
+			headers: { Authorization: `Bearer practice-${viewer.github_id}` },
+		});
+		assert.equal(response.status, 200);
+		assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
+		const result = await response.json() as TeamInsights;
+		assert.deepEqual(result, getTeamInsights(viewer.id, 7));
+		assertPracticeAllowlist(result.practice);
+		assert.deepEqual(result.practice.skillCandidates, [{ id: CANDIDATE_A, sessions: 5, uploaders: 2, ownSessions: 3 }]);
+		assert.deepEqual(result.practice.mcpAdoption, [{ name: 'github', calls: 2, uploaders: 1, adoptionPercent: 50, ownCalls: 0 }]);
+		assert.equal(result.practice.fluency.scoredMembers, 1);
+		assert.ok(!JSON.stringify(result).includes(SENTINEL));
+	});
+
+	test('POST /api/upload stores practice, replaces it on re-upload and rejects invalid practice per entry', async () => {
+		const owner = user();
+		globalThis.fetch = async () => Response.json({
+			id: owner.github_id, login: owner.github_login, name: owner.github_name, avatar_url: 'https://example.test/avatar',
+		});
+		const headers = { Authorization: 'Bearer practice-upload', 'Content-Type': 'application/json' };
+		const base = { day: TODAY, model: 'model-a', workspaceId: 'ws', machineId: 'm', inputTokens: 5, outputTokens: 1, interactions: 1 };
+
+		const first = await app.request('/api/upload', {
+			method: 'POST', headers,
+			body: JSON.stringify([
+				{ ...base, practice: practice() },
+				{ ...base, model: 'model-b', practice: { skillCandidates: [{ id: 'nope', sessions: 1 }] } },
+			]),
+		});
+		assert.equal(first.status, 200);
+		const body = await first.json() as { uploaded: number; errors?: string[] };
+		assert.equal(body.uploaded, 1);
+		assert.equal(body.errors?.length, 1);
+		assert.match(body.errors![0], /Entry 1: "practice\.skillCandidates\[0\]\.id"/);
+
+		const stored = getDb().prepare('SELECT practice_json FROM usage_uploads WHERE user_id = ?').get(owner.id) as { practice_json: string };
+		assert.deepEqual(JSON.parse(stored.practice_json), practice());
+
+		const second = await app.request('/api/upload', { method: 'POST', headers, body: JSON.stringify([{ ...base }]) });
+		assert.equal((await second.json() as { uploaded: number }).uploaded, 1);
+		const replaced = getDb().prepare('SELECT practice_json FROM usage_uploads WHERE user_id = ?').get(owner.id) as { practice_json: string | null };
+		assert.equal(replaced.practice_json, null);
+	});
+});
+
+describe('practice insights on the /team page', () => {
+	test('renders the sections with team labels and self numbers, never peer identity or prompt text', () => {
+		const viewer = user();
+		const peer = user();
+		upload(viewer.id, {
+			practice: practice(),
+			activity: { mcpByServer: { github: 2 }, mcpCalls: 2 },
+		});
+		upload(peer.id, {
+			workspaceId: `${SENTINEL}-ws-2`, workspaceName: 'peer-repo',
+			practice: practice({ corrections: { moments: 6, userCorrections: 1, sessions: 10, sessionsWithCorrections: 2 }, skillsByName: { 'peer-skill': 4 }, skillCandidates: [{ id: CANDIDATE_A, sessions: 5 }] }),
+			activity: { mcpByServer: { github: 1, 'peer-mcp': 3 }, mcpCalls: 4 },
+		});
+		upsertUserFluencyScore(viewer.id, JSON.stringify({ overallStage: 3, categories: [{ category: 'Agentic', stage: 3, tips: [SENTINEL] }] }));
+		const html = renderTeamInsights(getTeamInsights(viewer.id, 7), 'nonce');
+		// Sections exist with their tables.
+		for (const id of ['team-practice-candidates', 'team-practice-corrections', 'team-practice-skills', 'team-practice-mcp', 'team-practice-fluency']) {
+			assert.ok(html.includes(`id="${id}"`), `missing section ${id}`);
+		}
+		assert.ok(html.includes(`<code>${CANDIDATE_A}</code>`));
+		assert.ok(html.includes('<th scope="row">shared-repo</th>'));
+		assert.ok(html.includes('<th scope="row">peer-repo</th>'));
+		assert.ok(html.includes('<th scope="row">pdf</th>'));
+		assert.ok(html.includes('<th scope="row">peer-skill</th>'));
+		assert.ok(html.includes('<th scope="row">github</th>'));
+		assert.ok(html.includes('<th scope="row">peer-mcp</th>'));
+		assert.ok(html.includes('Stage 3'));
+		// Candidate sessions and uploader counts are team aggregates next to own numbers.
+		assert.ok(html.includes('<td>8</td><td>2</td><td>3</td>'));
+		// No peer identity, fluency tips or grouping ids anywhere in the page.
+		assert.ok(!html.includes(SENTINEL));
+		assert.ok(!/user_?[iI]d/.test(html));
+		// The member table and daily numbers carry no practice labels.
+		const memberTable = html.split('id="team-member-table"')[1]?.split('</table>')[0] ?? '';
+		for (const label of ['peer-repo', 'peer-skill', 'peer-mcp', CANDIDATE_A]) {
+			assert.ok(!memberTable.includes(label), `member table carries ${label}`);
+		}
+	});
+
+	test('renders the empty-state card when no practice data was uploaded', () => {
+		const viewer = user();
+		upload(viewer.id, {});
+		const html = renderTeamInsights(getTeamInsights(viewer.id, 30), 'nonce');
+		assert.ok(html.includes('id="team-practice"'));
+		assert.ok(html.includes('No practice insights were uploaded in this period yet.'));
+	});
+});

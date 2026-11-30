@@ -97,8 +97,11 @@ function indicatorsTable(cmp: HarnessComparison): string {
 				className: 'compare-headline',
 				sortValue: r => r.costPer1kLines,
 				// Not measured is a different statement from "too few to say": it is the adapter, not the sample.
-				render: r => (r.linesChanged === null ? localize('efficiency.compare.notMeasured') : usd(r.costPer1kLines)),
-				cellTitle: r => (r.linesChanged === null ? localize('efficiency.compare.notMeasuredTitle') : undefined),
+				// A measured 0 is neither: lines were recorded and none changed, so there is no ratio.
+				render: r => (r.costPer1kLinesGap === 'not-measured' ? localize('efficiency.compare.notMeasured')
+					: r.costPer1kLinesGap === 'no-lines' ? localize('efficiency.compare.noLinesChanged') : usd(r.costPer1kLines)),
+				cellTitle: r => (r.costPer1kLinesGap === 'not-measured' ? localize('efficiency.compare.notMeasuredTitle')
+					: r.costPer1kLinesGap === 'no-lines' ? localize('efficiency.compare.noLinesChangedTitle') : undefined),
 			},
 			{ id: 'costPerOneShot', label: localize('efficiency.compare.col.costPerOneShot'), align: 'right', sortValue: r => r.costPerOneShotEdit, render: r => usd(r.costPerOneShotEdit) },
 			{ id: 'oneShotRate', label: localize('efficiency.compare.col.oneShotRate'), align: 'right', sortValue: r => r.oneShotRate, render: r => pct(r.oneShotRate) },

@@ -2232,12 +2232,26 @@ test('equal-mtime placeholder precedence requires a matching size', async () => 
 	// full snapshot entry must not replace it.
 	const reader = makeManager(dir);
 	reader.setCachedSessionData('/a.json', { ...entry(1000, 0), size: 20, detailsOnly: true }, 20);
-	await reader.loadSharedSnapshotIfChanged();
+	assert.equal(await reader.loadSharedSnapshotIfChanged(), 0, 'a size-mismatched snapshot entry is not counted as merged');
 	assert.equal(reader.cache.get('/a.json')?.detailsOnly, true);
 
 	// Write side: a different-size placeholder must replace the stale full on-disk entry.
 	await reader.writeSharedSnapshot();
 	assert.equal((await reader.readSharedSnapshot())!['/a.json'].detailsOnly, true);
+});
+
+test('loadSharedSnapshotIfChanged: a full snapshot entry does not replace a local full entry at equal mtime', async () => {
+	const dir = tmpDir();
+	const writer = makeManager(dir);
+	writer.setCachedSessionData('/a.json', entry(1000, 500), 10);
+	await writer.writeSharedSnapshot();
+
+	// Same file version parsed locally with a different result: neither side is newer and the
+	// local entry is not a placeholder, so the snapshot must leave it untouched.
+	const reader = makeManager(dir);
+	reader.setCachedSessionData('/a.json', entry(1000, 700), 10);
+	assert.equal(await reader.loadSharedSnapshotIfChanged(), 0);
+	assert.equal(reader.cache.get('/a.json')?.tokens, 700);
 });
 
 test('a full entry replacing a same-version placeholder keeps the placeholder repository metadata', async () => {

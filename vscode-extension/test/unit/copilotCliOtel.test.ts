@@ -384,9 +384,34 @@ test('getCopilotCliExactUsage: falls back to OTel file export when session-store
 	});
 });
 
-async function waitForFile(file: string): Promise<void> {
-	for (let i = 0; i < 100 && !fs.existsSync(file); i++) { await new Promise((r) => setTimeout(r, 20)); }
-	assert.ok(fs.existsSync(file), 'the snapshot was written');
+/** The file's content once it has been written (read directly; a missing file is retried, not checked first). */
+function readIfPresent(file: string): string | undefined {
+	try {
+		return fs.readFileSync(file, 'utf8');
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === 'ENOENT') { return undefined; }
+		throw error;
+	}
+}
+
+async function waitForFile(file: string): Promise<string> {
+	let content = readIfPresent(file);
+	for (let i = 0; i < 100 && content === undefined; i++) {
+		await new Promise((r) => setTimeout(r, 20));
+		content = readIfPresent(file);
+	}
+	assert.ok(content !== undefined, 'the snapshot was written');
+	return content;
+}
+
+/** A file's content and mtime read through one open handle, so both describe the same file. */
+function readFileState(file: string): { text: string; mtimeMs: number } {
+	const fd = fs.openSync(file, 'r');
+	try {
+		return { text: fs.readFileSync(fd, 'utf8'), mtimeMs: fs.fstatSync(fd).mtimeMs };
+	} finally {
+		fs.closeSync(fd);
+	}
 }
 
 test('the OTel index is saved to disk and restored, so a restart reads only what was appended', async (t) => {
@@ -408,6 +433,65 @@ test('the OTel index is saved to disk and restored, so a restart reads only what
 		clearCopilotCliOtelCache(); // a new process: nothing in memory
 		const usage = await getCopilotCliOtelUsage(eventsJsonlPath(homeDir, SESSION_ID));
 		assert.equal(usage!.actualTokens, 5000 + 55, 'restored from the snapshot plus the appended span, not re-read from the start');
+	});
+});
+
+test('a cold start with no snapshot of its own restores from a seed (another host\'s snapshot) and never writes the seed', async (t) => {
+	await withHomedir(t, async (homeDir) => {
+		const otelDir = path.join(homeDir, '.copilot', 'otel');
+		const seed = path.join(homeDir, 'vscode', 'otel-index.json');
+		const own = path.join(homeDir, 'desktop', 'otel-index.json');
+		// The extension saves its index for the same export.
+		setCopilotCliOtelSnapshotPath(seed);
+		t.after(() => setCopilotCliOtelSnapshotPath(undefined));
+		writeOtelSpans(otelDir, [chatSpan(SESSION_ID)]);
+		await loadCopilotCliOtelIndex();
+				const saved = JSON.parse(await waitForFile(seed));
+		saved.sessions[0][1].actualTokens = 7000; // marks a restore apart from a rebuild
+		const seedText = JSON.stringify(saved);
+		fs.writeFileSync(seed, seedText);
+		const seedState = readFileState(seed);
+
+		// The desktop starts cold, seeded from that snapshot.
+		appendOtelSpans(otelDir, [chatSpan(SESSION_ID, { 'gen_ai.usage.input_tokens': 50, 'gen_ai.usage.output_tokens': 5 })]);
+		clearCopilotCliOtelCache();
+		setCopilotCliOtelSnapshotPath(own, { seedFrom: [seed] });
+		const usage = await getCopilotCliOtelUsage(eventsJsonlPath(homeDir, SESSION_ID));
+		assert.equal(usage!.actualTokens, 7000 + 55, 'restored from the seed plus the appended span');
+		assert.equal(JSON.parse(await waitForFile(own)).sessions[0][1].actualTokens, 7055, 'saved to its own path');
+		assert.deepEqual(readFileState(seed), seedState, 'the seed is never written');
+		assert.equal(seedState.text, seedText);
+	});
+});
+
+test('an own snapshot further along than the seed wins; a corrupt seed is ignored', async (t) => {
+	await withHomedir(t, async (homeDir) => {
+		const otelDir = path.join(homeDir, '.copilot', 'otel');
+		const own = path.join(homeDir, 'desktop', 'otel-index.json');
+		const behindSeed = path.join(homeDir, 'vscode', 'otel-index.json');
+		const corruptSeed = path.join(homeDir, 'insiders', 'otel-index.json');
+		writeOtelSpans(otelDir, [chatSpan(SESSION_ID)]);
+		// A seed saved after the first span only.
+		setCopilotCliOtelSnapshotPath(behindSeed);
+		t.after(() => setCopilotCliOtelSnapshotPath(undefined));
+		await loadCopilotCliOtelIndex();
+				const behind = JSON.parse(await waitForFile(behindSeed));
+		behind.sessions[0][1].actualTokens = 1; // would show if this seed were used
+		fs.writeFileSync(behindSeed, JSON.stringify(behind));
+		fs.mkdirSync(path.dirname(corruptSeed), { recursive: true });
+		fs.writeFileSync(corruptSeed, '{ not json');
+
+		// The desktop's own snapshot, saved after a second span.
+		appendOtelSpans(otelDir, [chatSpan(SESSION_ID, { 'gen_ai.usage.input_tokens': 50, 'gen_ai.usage.output_tokens': 5 })]);
+		clearCopilotCliOtelCache();
+		setCopilotCliOtelSnapshotPath(own);
+		await loadCopilotCliOtelIndex();
+		await waitForFile(own);
+
+		clearCopilotCliOtelCache();
+		setCopilotCliOtelSnapshotPath(own, { seedFrom: [corruptSeed, behindSeed] });
+		const usage = await getCopilotCliOtelUsage(eventsJsonlPath(homeDir, SESSION_ID));
+		assert.equal(usage!.actualTokens, 110 + 55, 'the own snapshot (both spans) is used, not the seed that is behind');
 	});
 });
 
@@ -436,7 +520,7 @@ test('a saved OTel index is discarded when the export file was replaced, not jus
  */
 /** Waits until a rebuild has re-saved the snapshot over `written`, so its background save cannot land in the next test. */
 async function waitForResave(snapshot: string, written: string): Promise<void> {
-	const current = () => (fs.existsSync(snapshot) ? fs.readFileSync(snapshot, 'utf8') : written);
+	const current = () => readIfPresent(snapshot) ?? written;
 	for (let i = 0; i < 100 && current() === written; i++) { await new Promise((r) => setTimeout(r, 20)); }
 	assert.notEqual(current(), written, 'the rebuilt index was saved again');
 }
@@ -448,8 +532,7 @@ async function saveEditedSnapshot(t: import('node:test').TestContext, homeDir: s
 	t.after(() => setCopilotCliOtelSnapshotPath(undefined));
 	writeOtelSpans(otelDir, [chatSpan(SESSION_ID)]);
 	await loadCopilotCliOtelIndex();
-	await waitForFile(snapshot);
-	const saved = JSON.parse(fs.readFileSync(snapshot, 'utf8'));
+		const saved = JSON.parse(await waitForFile(snapshot));
 	saved.sessions[0][1].actualTokens = 5000;
 	edit(saved);
 	const written = JSON.stringify(saved);

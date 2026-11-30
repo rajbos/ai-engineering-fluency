@@ -2,9 +2,10 @@
 import { ContextReferenceUsage, getTotalContextRefs } from '../shared/contextRefUtils';
 import { setHtml } from '../shared/domUtils';
 import { escapeHtml, formatCompact, formatCost, formatFileSize, setCompactNumbers, getEditorIcon } from '../shared/formatUtils';
+import { buildEditorLogo, syncLogoTheme } from '../shared/editorLogos';
 import { getModelDisplayName } from '../../../../src/webview/shared/modelUtils';
 import type { McpToolUsage, ModeUsage, ToolCallUsage } from '../shared/types';
-import { aggregateTokenStats, aggregateActualUsageStats, aggregateModeStats, buildSummaryStats, getEffortDisplayName, getModeIcon, MODE_LABELS, type ActualUsageStats, type BreakdownEntry, type SummaryStats, type ThinkingEffortUsage } from './summaryStats';
+import { aggregateTokenStats, aggregateActualUsageStats, aggregateModeStats, buildSummaryStats, getEffortDisplayName, getModeIcon, getModeTextColor, getWallTimeMs, formatWallTime, getCacheHitRate, getTokensPerTurn, MODE_LABELS, type ActualUsageStats, type BreakdownEntry, type SummaryStats, type ThinkingEffortUsage } from './summaryStats';
 import { buildTurnOverviewRows, hashModelToHue, type TurnOverviewRow } from './turnsOverview';
 import { renderHydraFusionSection, renderLegsTable, formatFusionCost } from './hydraFusionSection';
 import { buildMcpAndContextRefsCard, formatTopListWithOther, sumSessionCost } from './summaryCards';
@@ -627,27 +628,30 @@ ${renderContextReferencesDetailed(turn.contextReferences, turn.turnNumber)}
 // ── Layout section renderers ─────────────────────────────────────────────────
 
 /**
- * Combined "Editor identity" card: merges the previous Interactions (turns),
- * Editor Mode and Source Editor cards into a single compact card so the three
- * related facets of "which editor, in which mode, doing how many turns" read
- * as one panel instead of three.
+ * Session facts as six equal tiles (source, mode, interactions, started, last activity,
+ * file size) so the first row matches the token and activity rows in size and count.
+ * The file's last-modified time rides along as the last-activity tile's sub-line.
  */
-function buildEditorIdentityCard(data: SessionLogData, stats: SummaryStats): string {
+function buildSessionTiles(data: SessionLogData, stats: SummaryStats): string {
 	const { modeEntries, primaryModeLabel, modeSubLabel, totalModeTurns } = stats;
-	const interactions = data.interactions;
 	const modesTitle = modeEntries.map(([m, n]) => `${getModeIcon(m)} ${MODE_LABELS[m]} (${n})`).join(' · ');
 	const extraModes = modeEntries.length > 1 ? ` · ${modeEntries.slice(1).map(([m, n]) => `${MODE_LABELS[m]} ${n}`).join(', ')}` : '';
 	const modeValue = totalModeTurns > 0 ? primaryModeLabel : '—';
 	const modeSub = totalModeTurns > 0 ? `${modeSubLabel}${extraModes}` : localize('logviewer.summary.noModeData');
-	return `<div class="summary-card summary-card--compact summary-card--combined" title="${escapeHtml(modesTitle)}">
-<div class="summary-label">🖥️ ${localize('logviewer.summary.editor')}</div>
-<div class="summary-compact-rows">
-<div class="summary-compact-row"><span class="summary-compact-key">💻 ${localize('logviewer.summary.editorSource')}</span><span class="summary-compact-val" style="font-size: 13px; font-weight: 700;">${escapeHtml(data.editorName)}</span></div>
-<div class="summary-compact-row"><span class="summary-compact-key">🎛️ ${localize('logviewer.summary.editorMode')}</span><span class="summary-compact-val">${modeValue}</span></div>
-<div class="summary-compact-row"><span class="summary-compact-key">📝 ${localize('logviewer.summary.interactions')}</span><span class="summary-compact-val">${interactions}</span></div>
-</div>
-<div class="summary-sub">${escapeHtml(modeSub)}</div>
+	const tile = (label: string, value: string, sub: string, title = '') =>
+		`<div class="summary-card"${title ? ` title="${escapeHtml(title)}"` : ''}>
+<div class="summary-label">${label}</div>
+<div class="summary-value summary-value--sm">${value}</div>
+<div class="summary-sub">${sub}</div>
 </div>`;
+	return [
+		tile(`💻 ${localize('logviewer.summary.editorSource')}`, `${buildEditorLogo(data.editorName).outerHTML} ${escapeHtml(data.editorName)}`, '&nbsp;'),
+		tile(`🎛️ ${localize('logviewer.summary.editorMode')}`, escapeHtml(modeValue), escapeHtml(modeSub), modesTitle),
+		tile(`📝 ${localize('logviewer.summary.interactions')}`, String(data.interactions), '&nbsp;'),
+		tile(`▶️ ${localize('logviewer.summary.started')}`, formatDate(data.firstInteraction), '&nbsp;'),
+		tile(`⏹️ ${localize('logviewer.summary.lastActivity')}`, formatDate(data.lastInteraction), `${localize('logviewer.summary.modified')}: ${formatDate(data.modified)}`),
+		tile(`📦 ${localize('logviewer.summary.fileSize')}`, formatFileSize(data.size), 'Total size on disk'),
+	].join('\n');
 }
 
 /**
@@ -826,6 +830,52 @@ function buildSubAgentsCard(data: SessionLogData, stats: SummaryStats): string {
 </div>`;
 }
 
+function buildWallTimeCard(data: SessionLogData): string {
+	const wallMs = getWallTimeMs(data.firstInteraction, data.lastInteraction);
+	if (wallMs === null) { return ''; }
+	return `<div class="summary-card" title="${escapeHtml(localize('logviewer.summary.wallTimeTitle'))}">
+<div class="summary-label">⏱️ ${localize('logviewer.summary.wallTime')}</div>
+<div class="summary-value">${formatWallTime(wallMs)}</div>
+<div class="summary-sub">${localize('logviewer.summary.wallTimeSub')}</div>
+</div>`;
+}
+
+/** Prompt tokens for the cache hit rate: exact when known, else the session-level actual total (a close upper bound). */
+function getPromptTokensForCacheRate(data: SessionLogData, stats: SummaryStats): number {
+	if (data.debugLogInputTokens) { return data.debugLogInputTokens; }
+	if (stats.actualPromptTotal > 0) { return stats.actualPromptTotal; }
+	return stats.hasSessionActualOnly ? stats.sessionActualTokens : 0;
+}
+
+function buildCacheHitCard(data: SessionLogData, stats: SummaryStats): string {
+	const rate = getCacheHitRate(data.cachedTokens, getPromptTokensForCacheRate(data, stats));
+	if (rate === null) { return ''; }
+	return `<div class="summary-card" title="${escapeHtml(localize('logviewer.summary.cacheHitTitle'))}">
+<div class="summary-label">🎯 ${localize('logviewer.summary.cacheHit')}</div>
+<div class="summary-value">${rate.toFixed(rate >= 99.95 || rate < 10 ? 1 : 0)}%</div>
+<div class="summary-sub">${localizeFormat('logviewer.summary.cacheHitSub', formatCompact(data.cachedTokens ?? 0))}</div>
+</div>`;
+}
+
+/** Best available session token total: actual when recorded, otherwise the text-based estimate. */
+function getSessionTokenTotal(data: SessionLogData, stats: SummaryStats): { total: number; actual: boolean } {
+	if (data.debugLogInputTokens !== undefined) { return { total: data.debugLogInputTokens + (data.debugLogOutputTokens ?? 0), actual: true }; }
+	if (stats.hasAnyActualUsage && stats.actualTotal > 0) { return { total: stats.actualTotal, actual: true }; }
+	if (stats.hasSessionActualOnly && stats.sessionActualTokens > 0) { return { total: stats.sessionActualTokens, actual: true }; }
+	return { total: stats.totalTokens, actual: false };
+}
+
+function buildTokensPerTurnCard(data: SessionLogData, stats: SummaryStats): string {
+	const { total, actual } = getSessionTokenTotal(data, stats);
+	const perTurn = getTokensPerTurn(total, data.turns.length);
+	if (perTurn === null) { return ''; }
+	return `<div class="summary-card" title="${escapeHtml(localize('logviewer.summary.tokensPerTurnTitle'))}">
+<div class="summary-label">⚖️ ${localize('logviewer.summary.tokensPerTurn')}</div>
+<div class="summary-value">${formatCompact(perTurn)}</div>
+<div class="summary-sub">${localize(actual ? 'logviewer.summary.tokensPerTurnActual' : 'logviewer.summary.tokensPerTurnEstimated')}</div>
+</div>`;
+}
+
 function buildTruncationCard(data: SessionLogData): string {
 	if ((data.truncationCount ?? 0) <= 0) { return ''; }
 	const removed = data.messagesRemovedByTruncation ?? 0;
@@ -865,47 +915,32 @@ function renderEditorInfoPanel(data: SessionLogData): string {
 function renderSummaryCards(data: SessionLogData, stats: SummaryStats): string {
 	const { usageToolTotal, usageTopTools } = stats;
 	return `
-<div class="summary-cards">
-${buildEditorIdentityCard(data, stats)}
+<div class="summary-cards summary-cards--group summary-cards--metrics">
+${buildSessionTiles(data, stats)}
+</div>
+<div class="summary-cards summary-cards--group summary-cards--metrics">
 ${buildEstimatedTokensCard(data, stats)}
 ${buildActualTokensCard(data, stats)}
-${buildModelTurnsCard(data)}
-${buildDebugTokenCards(data)}
 ${buildCachedTokensCard(data)}
 ${buildEstimatedCostCard(data)}
+${buildModelTurnsCard(data)}
+${buildDebugTokenCards(data)}
 ${buildThinkingTokensCard(data, stats)}
 ${buildEffortCard(stats)}
-${buildSubAgentsCard(data, stats)}
-${buildTruncationCard(data)}
-${buildHierarchyCard(data)}
+</div>
+<div class="summary-cards summary-cards--group summary-cards--metrics">
 <div class="summary-card">
 <div class="summary-label">🔧 ${localize('logviewer.summary.toolCalls')}</div>
 <div class="summary-value">${usageToolTotal}</div>
 <div class="summary-sub">${formatTopListWithOther(usageTopTools, usageToolTotal, lookupToolName)}</div>
 </div>
 ${buildMcpAndContextRefsCard(stats)}
-<div class="summary-card">
-<div class="summary-label">📦 ${localize('logviewer.summary.fileSize')}</div>
-<div class="summary-value">${formatFileSize(data.size)}</div>
-<div class="summary-sub">Total size on disk</div>
-</div>
-${buildTimelineCard(data)}
-</div>`;
-}
-
-/**
- * Renders a single compact card grouping the three session timestamps
- * (started, last activity, last file modification) as small rows instead of
- * three separate full-sized cards.
- */
-function buildTimelineCard(data: SessionLogData): string {
-	return `<div class="summary-card summary-card--compact">
-<div class="summary-label">🕒 ${localize('logviewer.summary.timeline')}</div>
-<div class="summary-compact-rows">
-<div class="summary-compact-row"><span class="summary-compact-key">▶️ ${localize('logviewer.summary.started')}</span><span class="summary-compact-val">${formatDate(data.firstInteraction)}</span></div>
-<div class="summary-compact-row"><span class="summary-compact-key">⏹️ ${localize('logviewer.summary.lastActivity')}</span><span class="summary-compact-val">${formatDate(data.lastInteraction)}</span></div>
-<div class="summary-compact-row"><span class="summary-compact-key">💾 ${localize('logviewer.summary.modified')}</span><span class="summary-compact-val">${formatDate(data.modified)}</span></div>
-</div>
+${buildWallTimeCard(data)}
+${buildCacheHitCard(data, stats)}
+${buildTokensPerTurnCard(data, stats)}
+${buildSubAgentsCard(data, stats)}
+${buildTruncationCard(data)}
+${buildHierarchyCard(data)}
 </div>`;
 }
 
@@ -1112,7 +1147,7 @@ function buildTurnsOverviewColumns(flags: TurnsOverviewTableFlags): DataTableCol
 		},
 		{
 			id: 'mode', label: 'Mode', sortValue: ({ row }) => row.mode,
-			render: ({ row }) => ({ html: `<span class="turn-mode" style="background: ${getModeColor(row.mode)};">${getModeIcon(row.mode)} ${escapeHtml(row.mode)}</span>` }),
+			render: ({ row }) => ({ html: `<span class="turn-mode" style="background: ${getModeColor(row.mode)}; color: ${getModeTextColor(row.mode)};">${getModeIcon(row.mode)} ${escapeHtml(row.mode)}</span>` }),
 		},
 		{
 			id: 'model', label: 'Model', sortValue: ({ row }) => row.model ? getModelDisplayName(row.model) : null,
@@ -1344,7 +1379,7 @@ return `
 <div class="turn-header">
 <div class="turn-meta">
 <span class="turn-number">#${turn.turnNumber}</span>
-<span class="turn-mode" style="background: ${getModeColor(turn.mode)};">${getModeIcon(turn.mode)} ${turn.mode}</span>
+<span class="turn-mode" style="background: ${getModeColor(turn.mode)}; color: ${getModeTextColor(turn.mode)};">${getModeIcon(turn.mode)} ${turn.mode}</span>
 ${turn.model ? renderTurnModelBadge(turn.model) : ''}
 ${turn.thinkingEffort ? `<span class="turn-effort">💡 ${escapeHtml(getEffortDisplayName(turn.thinkingEffort))}</span>` : ''}
 ${totalTokens > 0 ? `<span class="turn-tokens"${tokenTooltip}>📊 ${formatCompact(totalTokens)} tokens (↑${turn.inputTokensEstimate} ↓${turn.outputTokensEstimate})${tokenSuffix}</span>` : ''}
@@ -1377,6 +1412,7 @@ ${actualUsageHtml}
 
 function renderLayout(data: SessionLogData): void {
 	setCompactNumbers(data.compactNumbers !== false);
+	syncLogoTheme();
 	const root = document.getElementById('root');
 	if (!root) { return; }
 

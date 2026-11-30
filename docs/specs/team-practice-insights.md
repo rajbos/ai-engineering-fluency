@@ -1,0 +1,182 @@
+# Spec: Team-level practice insights (issue #2799)
+
+**Status**: Slice 1 — shared computation + server aggregates + `/team` sections
+**Related**: [docs/sharing-server/TEAM-DATA-SCOPE.md](../sharing-server/TEAM-DATA-SCOPE.md), [sharing-server/AGENTS.md](../../sharing-server/AGENTS.md), [docs/FLUENCY-LEVELS.md](../FLUENCY-LEVELS.md)
+
+## Goal
+
+The `/team` page today shows usage aggregates only (tokens, models, repositories, modes,
+cost). The practice signals the product already computes locally — repeated tasks / skill
+candidates (`src/repeatedTasks.ts`), correction moments (`src/correctionDetection.ts`),
+tool curation / MCP and skill usage (`src/toolCuration.ts`) — are deliberately dropped from
+team uploads. This slice adds **aggregate-only** versions of them so an engineering manager
+can answer "what should we standardize on?": which recurring tasks deserve an org-wide
+skill, where corrections cluster by repository, which MCP servers and skills the team
+actually adopts, and how fluency stages distribute across the team.
+
+Out of scope (unchanged): per-member drill-down of these signals (the data separation
+contract forbids it), local fluency scoring rules, and the CLI `--json` payload.
+
+## Upload schema (new optional `practice` field per entry)
+
+The extension/desktop attach one `practice` object to each upload entry. All fields are
+counts or fixed-vocabulary labels; the field is validated as a closed set by
+`sharing-server/src/validation/uploadSchema.ts` (`validatePractice`).
+
+```jsonc
+{
+  "day": "2026-03-01", "model": "...", /* ...existing entry fields... */
+  "practice": {
+    // Day-level: the uploader's top repeated-task clusters, as counts only.
+    // Same list on every entry of that day; the server reads one row per
+    // (user, dataset, day).
+    "skillCandidates": [{ "id": "9f2c…16 hex chars", "sessions": 4 }],   // ≤ 10 items
+    // (day, workspace)-level: correction counters for the entry's workspace.
+    // The server reads one row per (user, dataset, day, workspace_id).
+    "corrections": { "moments": 5, "userCorrections": 2, "sessions": 9, "sessionsWithCorrections": 3 },
+    // (day, workspace)-level: skill invocation counts, name → count (≤ 50 keys).
+    "skillsByName": { "pdf": 2 }
+  }
+}
+```
+
+Caps (mirrored client-side in `src/teamInsights.ts` and server-side in
+`sharing-server/src/config.ts`): `practice` JSON ≤ 8 KB per entry; `skillCandidates` ≤ 10
+items, `id` exactly 16 lowercase hex chars, `sessions` a non-negative integer ≤
+10,000,000; every `corrections` counter likewise; `skillsByName` ≤ 50 keys, key ≤ 128
+chars, counts ≤ 10,000,000. Unknown keys are rejected, so a newer client cannot smuggle
+free text into a field the dashboards render as a label.
+
+### Privacy argument per field (against sharing-server/AGENTS.md)
+
+| Field | Why it is team-safe |
+|---|---|
+| `skillCandidates[].id` | `sha256` over the cluster's sorted shared-keyword tokens, truncated to 16 hex chars. It is not prompt text and is not reversible to it; it carries no identity, machine, workspace or timestamp. It is stable across uploaders on purpose, so the server can group the same recurring task team-wide (same reasoning as the HMAC-hashed workspace IDs already allowed in team profiles). Keyword tokens are content words ≥ 3 chars with stopwords removed — the hash is a pseudonymous task label, not an anonymous-identity alias. |
+| `skillCandidates[].sessions` | A count. In a small team, "one uploader ran this task 4 times" can point at a person; that re-identification risk is explicitly accepted by the contract for exact aggregates, so no suppression, rounding or noise is added. |
+| `corrections.*` | Counts only — no moment snippets, no matched-pattern labels, no file paths, no tool names, no turn numbers, no timestamps. `moments` = user-corrections + edit-retries + edit-self-corrections + tool-errors + agent-self-corrections (retried/escalated subsets are not double counted). |
+| `skillsByName` keys | Skill names are workspace/user configuration vocabulary — the same class of label as tool names and MCP server names, which the team projection already allows. Counts only, no skill descriptions or paths. |
+
+Never sent (unchanged): prompt or completion text, example prompts, shared keywords,
+correction snippets, file paths, tool arguments, session titles, per-request timestamps.
+
+## Shared computation — `src/teamInsights.ts`
+
+Logic lives in shared `src/` (per the repo rule that hosts never reimplement it); the
+server only validates, stores and aggregates the resulting counts.
+
+- `buildSkillCandidateAggregates(sources)` — clusters first user prompts with the
+  existing `detectRepeatedTasks()` machinery, then reduces each cluster to
+  `{ id, sessions }` where `id = hashSkillCandidateId(cluster.sharedKeywords)`.
+  Top 10 by sessions. Prompts, example prompts and keywords never leave the function.
+- `buildCorrectionsAggregate(sources)` — sums `CorrectionCounts` into
+  `{ moments, userCorrections, sessions, sessionsWithCorrections }`.
+- `buildSkillsByName(sources)` — caps `skillCalls.byName` with the same
+  `capNamedCounts()` used for `activity.toolsByName`.
+- `buildTeamPracticeInsights(sources)` — combines the three into the `practice` upload
+  object (omitting empty parts).
+
+`src/teamServer/teamServerEntries.ts` gains an optional
+`getPracticeForRollup({ day, workspaceId })` callback in `TeamServerEntryOptions`; when it
+returns a payload it is attached as `entry.practice`. Hosts that have not wired session
+analysis yet simply omit the callback and upload unchanged (the CLI `--json` payload is
+untouched).
+
+**Slice 2 (landed):** the rollup scan itself collects the sources —
+`DailyRollupBuilder.computeDailyRollupsFromLocalSessions` now also returns
+`practiceSources` (one per cached session, dated by its last interaction, tagged with its
+workspace id, carrying only `firstUserPrompt`/`correctionCounts`/`skillCalls` from the
+cached usage analysis). The extension's `SyncService.buildSharingServerEntries` groups
+them with `buildPracticeInsightsLookup()` (src/teamInsights.ts) and passes the matching
+payload through `getPracticeForRollup`, so every Team Server upload entry carries its
+(day, workspace) `practice` object. The Configure Team Server Backend panel lists the new
+`practice` field (l10n keys `teamServer.fields.practiceName` / `teamServer.fields.practiceExample`
+/ `teamServer.practiceNote`, covered in `vscode-extension/test/unit/l10n.test.ts`).
+
+## Server side
+
+- `db.ts`: additive migration adds a nullable `practice_json TEXT` column to
+  `usage_uploads` (same pattern as `activity_json`); `upsertUpload` stores it; new read
+  helpers return the rows plus the uploaders' stored fluency scores.
+- `teamPracticeInsights.ts` (new): `computeTeamPracticeInsights(viewerId, startDay,
+  endDay, activeUserCount)` builds the identity-free projection below from the stored
+  rows. Dedup semantics: one representative row per (user, dataset, day, workspace_id)
+  for `corrections`/`skillsByName`, and per (user, dataset, day) for `skillCandidates` —
+  uploads are delete-then-insert per (dataset, day), so all rows of a group carry the same
+  payload in one sync.
+- `teamInsights.ts`: `TeamInsights` gains a top-level `practice` key, so
+  `GET /api/team-insights`, `/team` and `/team/export?format=json` all expose the same
+  authorized projection (`Cache-Control: private, no-store` as today).
+
+### Projection shape
+
+```ts
+practice: {
+  skillCandidates: Array<{ id: string; sessions: number; uploaders: number; ownSessions: number }>;
+  corrections: {
+    team: { moments; userCorrections; sessions; sessionsWithCorrections; uploaders };
+    self: { moments; userCorrections; sessions; sessionsWithCorrections };
+    byRepository: Array<{ label; moments; userCorrections; sessions; sessionsWithCorrections;
+                          sharePercent; uploaders; ownMoments; ownSessionsWithCorrections; ownSessions }>;
+  };
+  skills: Array<{ name: string; calls: number; activeUsers: number; ownCalls: number }>;
+  mcpAdoption: Array<{ name: string; calls: number; uploaders: number; adoptionPercent: number; ownCalls: number }>;
+  fluency: {
+    scoredMembers: number; selfOverallStage: number | null;
+    overall: Array<{ stage: 1|2|3|4; members: number }>;
+    categories: Array<{ category: string; stages: Array<{ stage: 1|2|3|4; members: number }> }>;
+  };
+}
+```
+
+- Repository labels come from `workspaceName` (opt-in readable names); rows without one
+  fold into a single fixed `Unnamed workspaces` bucket — hashed workspace IDs are never
+  shown (they are stable aliases).
+- `sharePercent` = 100 × sessionsWithCorrections / sessions (share of the repository's
+  sessions that had a correction moment).
+- `mcpAdoption` reuses the `activity.mcpByServer` counters already uploaded; `adoptionPercent`
+  = 100 × uploaders / active uploaders in the period.
+- `fluency` is computed server-side from `users.fluency_score_json` (uploaded via
+  `/api/fluency-score`) for uploaders active in the window: a histogram of members per
+  stage, overall and per category. No per-member stage is ever emitted; the viewer's own
+  stage is the only self value. Category names are the fixed product vocabulary from
+  `fluencyLevelData.json`. This answers "how many members per stage, per category" without
+  exposing anyone's score.
+- Model mix vs. cost per team is already covered by `dimensions.models` (tokens, share,
+  uploaders, est. cost per model) plus `cost` totals and `trends.models`; no new field.
+
+## `/team` page sections
+
+A new "Practice insights" group of cards on `/team` (rendered by
+`routes/teamPracticePage.ts`, inserted from `teamPage.ts` like the breakdown sections),
+inside the existing 7/30/90-day tabs and Team/You semantics:
+
+1. **Skill candidates** — id (short hash), team sessions, uploaders, your sessions.
+2. **Correction hotspots** — per repository: moments, sessions with corrections, share of
+   sessions, uploaders, your moments.
+3. **Skill adoption** — name, team calls, uploaders, your calls.
+4. **MCP adoption** — name, calls, uploaders, adoption %, your calls.
+5. **Team fluency distribution** — members per stage (overall + per category), with your
+   own stage marked.
+
+All labels are HTML-escaped; candidate ids are hex. The page's existing "names are hidden,
+not guaranteed anonymous" warning covers the re-identification note for these counts.
+
+## Tests
+
+- `src/test/teamInsights.test.ts` — shared module: candidate hashing stability and
+  content-freedom, top-N cap, corrections summing, skills capping, empty input.
+- `sharing-server/src/test/teamPracticeInsights.test.ts` — fixture DB: projection key
+  allowlist, sentinel absence (peer logins, fluency blobs, prompts), dedup semantics,
+  per-repository hotspots, adoption %, fluency histogram, route auth (401 unauthenticated,
+  bearer OK, `private, no-store`), `/team` HTML contains the sections and no sentinels.
+- `sharing-server/src/test/uploadSchema.test.ts` — `validatePractice` accept/reject cases.
+- `sharing-server/src/test/teamInsights.test.ts` — extend the projection allowlist with
+  `practice`.
+
+## Follow-up slices (not in this one)
+
+- Desktop app wiring: `desktop/src/teamServer.ts` calls `buildTeamServerEntries` without
+  `getPracticeForRollup` yet; it can reuse the same `practiceSources` +
+  `buildPracticeInsightsLookup()` path the extension now uses.
+- Per-day trend series for practice signals.
+- Admin-side named view of the new aggregates (member surfaces only for now).

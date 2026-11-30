@@ -168,6 +168,20 @@ body {
 	margin-bottom: 20px;
 }
 
+/* Related cards are grouped into rows (session / tokens & cost / activity) so each
+   row reads as one theme instead of one long ragged wrap. */
+.summary-cards--group {
+	margin-bottom: 10px;
+}
+
+.summary-cards--group:last-of-type {
+	margin-bottom: 20px;
+}
+
+.summary-cards--group:empty {
+	display: none;
+}
+
 .summary-card {
 	flex: 1 1 140px;
 	background: var(--bg-secondary);
@@ -177,6 +191,38 @@ body {
 	text-align: center;
 	box-shadow: 0 2px 6px rgb(0, 0, 0, 0.25), 0 1px 2px rgb(0, 0, 0, 0.15);
 	transition: transform 0.2s, box-shadow 0.2s;
+}
+
+/* Metric rows: one shared grid so every tile has the same size in every row (rows with
+   fewer tiles simply leave room on the right). Cards are left-aligned. */
+.summary-cards--metrics {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+}
+
+.summary-cards--metrics > .summary-card {
+	min-width: 0;
+	text-align: left;
+	padding: 10px 14px;
+}
+
+.summary-cards--metrics > .summary-card > .summary-value {
+	font-size: 24px;
+	line-height: 1.1;
+}
+
+.summary-cards--metrics > .summary-card > .summary-value--sm {
+	font-size: 15px;
+	line-height: 1.4;
+	padding: 4px 0;
+}
+
+.summary-cards--metrics > .summary-card > .summary-sub {
+	color: var(--text-secondary);
+}
+
+.summary-cards--metrics > .summary-card.summary-card--combined {
+	flex: none;
 }
 
 .summary-card:hover {
@@ -1659,4 +1705,30 @@ span.hydra-bar.hydra-phase-other { background: var(--text-secondary); }
 	background: color-mix(in srgb, #7adbb0 18%, transparent);
 	color: #7adbb0;
 	margin-left: 0;
+}
+
+/* Editor logos (shared with the chart view): flat marks ship light + dark variants; syncLogoTheme() picks one. */
+.editor-logo-wrap {
+	display: inline-flex;
+	align-items: center;
+	vertical-align: middle;
+	height: 16px;
+}
+
+.editor-logo {
+	height: 16px;
+	width: 16px;
+	object-fit: contain;
+}
+
+.editor-logo-dark {
+	display: none;
+}
+
+body[data-logo-theme="dark"] .editor-logo-dark {
+	display: inline;
+}
+
+body[data-logo-theme="dark"] .editor-logo-wrap > .editor-logo-light:has(+ .editor-logo-dark) {
+	display: none;
 }

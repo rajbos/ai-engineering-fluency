@@ -80,3 +80,34 @@ test('OpenCodeAdapter.getLastActivity uses it for a database session', async () 
 		store.cleanup();
 	}
 });
+
+test('every session\'s last activity comes from one read per database version, refreshed when the database changes', async () => {
+	const store = createStore([
+		SESSION,
+		"INSERT INTO session VALUES ('ses_2', 's', 't', 'p', '/w', 1000, 3000)",
+		"INSERT INTO message VALUES ('m1', 'ses_1', 1500, 4000, '{}')",
+		// An orphan row (no session) is not a session.
+		"INSERT INTO message VALUES ('m9', 'ses_orphan', 1500, 9999, '{}')",
+	]);
+	try {
+		const openCode = store.openCode as unknown as { queryRows: (...args: unknown[]) => Promise<unknown> };
+		const realQueryRows = openCode.queryRows.bind(openCode);
+		let queries = 0;
+		openCode.queryRows = (...args: unknown[]) => { queries++; return realQueryRows(...args); };
+
+		assert.equal((await store.openCode.readOpenCodeDbSessionLastActivity('ses_1'))?.getTime(), 4000);
+		const firstRead = queries;
+		assert.equal((await store.openCode.readOpenCodeDbSessionLastActivity('ses_2'))?.getTime(), 3000);
+		assert.equal(await store.openCode.readOpenCodeDbSessionLastActivity('ses_orphan'), null);
+		assert.equal(queries, firstRead, 'an unchanged database is not queried again');
+
+		const { DatabaseSync } = require('node:sqlite') as typeof import('node:sqlite');
+		const db = new DatabaseSync(path.join(store.dir, 'opencode.db'));
+		db.exec("INSERT INTO part VALUES ('p1', 'm2', 'ses_2', 1500, 8000, '" + 'x'.repeat(5000) + "')");
+		db.close();
+		assert.equal((await store.openCode.readOpenCodeDbSessionLastActivity('ses_2'))?.getTime(), 8000, 'a write to the database is seen');
+		assert.ok(queries > firstRead);
+	} finally {
+		store.cleanup();
+	}
+});

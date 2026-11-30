@@ -1208,7 +1208,8 @@ class CopilotTokenTracker implements vscode.Disposable {
 	// v89: "lines changed" distinguishes not measured (absent) from measured zero (stored as 0), and the
 	// Claude / Mistral / OpenCode / Kilo adapters now measure it: existing entries would keep the old
 	// zeros-for-everything lines until re-parsed.
-	private static readonly CACHE_VERSION = 89;
+	// v90 (#2815): Copilot CLI apply_patch edits count toward lines changed.
+	private static readonly CACHE_VERSION = 90;
 	/** Initial stats should not wait indefinitely for one inaccessible or stalled session. */
 	private static readonly SESSION_PRELOAD_TIMEOUT_MS = 15_000;
 	/**
