@@ -1,6 +1,6 @@
 import test from 'node:test';
 import * as assert from 'node:assert/strict';
-import { applyPatchText, countApplyPatchLines, EditScopeAccumulator } from '../editScopeFromToolCall';
+import { applyPatchText, countApplyPatchLines } from '../editScopeFromToolCall';
 import { analyzeSessionUsage, type UsageAnalysisDeps } from '../usageAnalysis';
 
 // All patches below are synthetic.
@@ -78,14 +78,9 @@ test('applyPatchText: raw string, object input/patch field, JSON-encoded object'
 	assert.equal(applyPatchText(null), '');
 });
 
-test('EditScopeAccumulator: apply_patch counts per file and per language', () => {
-	const acc = new EditScopeAccumulator();
-	assert.equal(acc.addSuccessfulCall('apply_patch', { input: patch('*** Update File: a.ts', '-1', '+2', '+3', '*** Add File: b.py', '+x') }), true);
-	const scope = acc.toEditScope();
-	assert.equal(scope.linesAdded, 3);
-	assert.equal(scope.linesRemoved, 1);
-	assert.equal(scope.totalEditedFiles, 2);
-	assert.deepEqual(scope.languageUsage, { ts: { linesAdded: 2, linesRemoved: 1 }, py: { linesAdded: 1, linesRemoved: 0 } });
+test('countApplyPatchLines: *** End of File is a marker, not content, and keeps the section open', () => {
+	const p = patch('*** Update File: a.ts', '@@', '-1', '+2', '*** End of File', '@@', '+3');
+	assert.deepEqual(countApplyPatchLines(p), [{ filePath: 'a.ts', linesAdded: 2, linesRemoved: 1 }]);
 });
 
 function makeDeps(): UsageAnalysisDeps {

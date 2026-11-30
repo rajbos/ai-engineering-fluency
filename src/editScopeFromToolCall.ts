@@ -196,10 +196,6 @@ export class EditScopeAccumulator {
 
 	/** Records a SUCCESSFUL edit/write call; unknown tools are ignored. Returns whether it counted. */
 	addSuccessfulCall(toolName: string, input: unknown): boolean {
-		if (APPLY_PATCH_TOOLS.has(toolName.toLowerCase())) {
-			for (const fileLines of countApplyPatchLines(applyPatchText(input))) { this.addLines(fileLines); }
-			return true;
-		}
 		const lines = editScopeFromToolCall(toolName, input);
 		return lines ? this.addLines(lines) : false;
 	}

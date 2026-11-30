@@ -2639,7 +2639,8 @@ function _asuApplyCompletedEditLoc(pending: AsuPendingToolCall, cliState: AsuCli
 /** Apply per-file LOC counts of a completed `apply_patch` call (patch text is read, never kept). */
 function _asuApplyPatchLoc(args: unknown, cliState: AsuCliState, analysis: SessionUsageAnalysis): void {
 	for (const file of countApplyPatchLines(applyPatchText(args))) {
-		_asuAddFileLoc(file.filePath ?? '', file.linesAdded, file.linesRemoved, cliState, analysis);
+		// Like trackEnhancedMetrics, a section without a path is skipped.
+		if (file.filePath) { _asuAddFileLoc(file.filePath, file.linesAdded, file.linesRemoved, cliState, analysis); }
 	}
 }
 
