@@ -240,6 +240,8 @@ export interface PanelHost {
     locale: string;
     /** `nativeTheme.shouldUseDarkColors` */
     isDark: boolean;
+    /** The desktop's "Compact numbers" setting (display-settings.json); the views format with it. */
+    compactNumbers: boolean;
 }
 
 /** The session-derived inputs of the panels; main.ts caches them, the render check computes them directly. */
@@ -291,7 +293,7 @@ export async function buildPanelHtml(panel: PanelId, host: PanelHost, data: Pane
         const dataWithMeta = {
             ...stats,
             backendConfigured: false,
-            compactNumbers: false,
+            compactNumbers: host.compactNumbers,
             skippedSessionFileCount: getSkippedSessionFiles().length,
             ...(panel === 'details' ? {
                 sortSettings: {
@@ -314,12 +316,14 @@ export async function buildPanelHtml(panel: PanelId, host: PanelHost, data: Pane
             initialMetric: 'tokens',
             initialSplit: 'total',
             monthlyBudget: 0,
+            // Set per page, not baked into the cached payload, so toggling it needs no rebuild.
+            compactNumbers: host.compactNumbers,
         };
         initialDataScript = panelPayloadScript('__INITIAL_CHART__', chartData, host);
 
     } else if (panel === 'efficiency') {
         title = 'AI Efficiency Trends';
-        initialDataScript = panelPayloadScript('__INITIAL_EFFICIENCY__', await data.getEfficiencyPayload(), host);
+        initialDataScript = panelPayloadScript('__INITIAL_EFFICIENCY__', { ...await data.getEfficiencyPayload(), compactNumbers: host.compactNumbers }, host);
 
     } else if (panel === 'usage') {
         title = 'Usage Analysis';

@@ -79,7 +79,7 @@ async function main(): Promise<void> {
     fs.mkdirSync(outDir, { recursive: true });
     for (const isDark of [true, false]) {
         for (const panel of PANEL_IDS) {
-            const html = await buildPanelHtml(panel, { locale: 'en-US', isDark }, source, '0.0.0-render-check');
+            const html = await buildPanelHtml(panel, { locale: 'en-US', isDark, compactNumbers: true }, source, '0.0.0-render-check');
             fs.writeFileSync(path.join(outDir, `${panel}.${isDark ? 'dark' : 'light'}.html`), html);
         }
     }
