@@ -35,6 +35,7 @@ Requires **Node.js 22.14 or later**. The first run parses every session file it 
 | [`memory-files`](#memory-files--copilot-memory-files-hygiene-report) | Copilot agent memory-file hygiene | `--json`, `--stale-days`, `--large-kb`, `--server`, `--repo`, `--limit`, `--promote` |
 | [`curation`](#curation--tool-curation-report) | MCP servers and skills you load but don't use | `--json`, `--window` |
 | [`skill-suggestions`](#skill-suggestions--repeated-tasks) | Tasks you keep prompting for by hand (skill candidates) | `--json`, `--include-prompts` |
+| [`backlog`](#backlog--optimization-backlog) | Turn insights into reviewable changes: skill scaffolds, unused MCP/skill removal, memory promotion | `--json`, `--include-prompts`, `--server`, `--repo`, `--window`, `--apply`, `--write` |
 | [`segment`](#segment--prompt-segment) | Compact, cached one-liner for shell prompts | `--ttl`, `--refresh`, `--hide-zero`, `--json` |
 | [`budget`](#budget--monthly-budget--alerts) | Monthly token/cost budget and burn-rate alerts | `--json`; subcommands `set`, `clear` |
 | [`chart`](#integration-commands-chart-usage-analysis-all) | Daily usage payload (integration) | `--json`, `-v, --verbose` |
@@ -352,6 +353,23 @@ Skill Suggestions — repeated tasks
 ```
 
 `--json` output has the shape `{ "promptsIncluded": false, "repeatedTasks": { "minClusterSize", "sessionsScanned", "clusters": [...] } }`; `repeatedTasks` is `null` when nothing repeats. `sessionsScanned` counts sessions whose first prompt could be clustered — slash commands, very short prompts and prompts made only of filler words are not counted. Each cluster carries `sessionCount`, `repositories` and `sessions` (`file`, `lastInteraction`, `repository`). Prompts are free text you wrote, so `representativePrompt`, the prompt-derived `sharedKeywords` and each session's `title` are only included with `--include-prompts`. Repositories are filled in only for editors whose session files record one.
+
+---
+
+### `backlog` — Optimization Backlog
+
+Turn insights into changes you can review: scaffold a skill for a repeated task, remove an MCP server you never call, disable an unused workspace skill, or promote repeated Copilot server memories into `AGENTS.md`. The items and the planned changes come from the shared `src/optimizationBacklog.ts`; see [features/OPTIMIZATION-BACKLOG.md](../features/OPTIMIZATION-BACKLOG.md).
+
+```bash
+ai-engineering-fluency backlog                       # List items with stable ids
+ai-engineering-fluency backlog --json                # JSON; prompt-derived skill names withheld
+ai-engineering-fluency backlog --json --include-prompts
+ai-engineering-fluency backlog --server              # Also consider server-side Copilot memories (network + gh)
+ai-engineering-fluency backlog --apply <id>          # Dry run: print the planned change
+ai-engineering-fluency backlog --apply <id> --write  # Write it, then review with git diff
+```
+
+`--apply` never writes without `--write`, and writes only inside the current directory. Nothing is deleted: a removed MCP entry leaves a `.bak` copy of the whole config file, and a disabled skill's `SKILL.md` is renamed to `SKILL.md.bak`. `--window` sets the look-back (days) for "unused"; `--repo` selects the repository for server memories (and implies `--server`).
 
 ---
 
