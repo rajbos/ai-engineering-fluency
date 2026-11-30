@@ -99,6 +99,9 @@ let resumePanelOnShow = false;
 // overnight must rebuild them rather than keep showing yesterday as today.
 let cachedDataDay = '';
 let isRefreshing = false;
+/** How often the background re-scan runs after the startup scan. */
+const SCAN_INTERVAL_MS = 5 * 60 * 1000;
+let scanTimer: NodeJS.Timeout | undefined;
 // Bumped whenever a refresh replaces the session-file list. A computation that
 // started against an older list must not cache its result over the newer data.
 let dataGeneration = 0;
@@ -1122,6 +1125,16 @@ app.whenReady().then(async () => {
         return getUsageStats();
     }).catch(() => { /* surfaced per-panel via the error page */ });
 
+    // Keep the data fresh after the startup scan: re-scan every 5 minutes. refreshStats() is
+    // a no-op while another refresh is running, and reuses the session cache, so only new or
+    // changed session files are re-parsed.
+    scanTimer = setInterval(() => {
+        void refreshStats()
+            .then(() => { if (mainWindow?.isVisible()) { navigateToPanel(currentPanel); } })
+            .catch(() => { /* a failed background scan is retried on the next tick */ });
+    }, SCAN_INTERVAL_MS);
+    scanTimer.unref();
+
     // Uploads run on their own timer; the first one waits a minute so the startup stats walk
     // has warmed the session cache it reuses.
     void teamServerSync.start();
@@ -1157,6 +1170,7 @@ app.on('activate', () => {
 });
 
 app.on('before-quit', async () => {
+    if (scanTimer) { clearInterval(scanTimer); scanTimer = undefined; }
     teamServerSync?.stop();
     await saveCache();
 });
