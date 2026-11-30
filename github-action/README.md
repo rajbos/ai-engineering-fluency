@@ -37,8 +37,38 @@ jobs:
           # include-cloud-agent: true                          # optional: gh api agents tasks (AI credits)
 ```
 
-With a sharing server and a nightly repo rollup, add a second job (or `schedule:` trigger) with
-`mode: report` and no `pull_request` event — set `pr-number` only for PR comments.
+With a sharing server and a nightly repo rollup, add a `schedule:` trigger to the same
+workflow — the action supports `mode: report` without a PR event (no `pull-requests: write`
+needed for scheduled runs; `pr-number` only applies to PR comments):
+
+```yaml
+name: PR AI cost
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  schedule:
+    - cron: '17 6 * * *'   # nightly repo rollup
+
+permissions:
+  contents: read
+
+jobs:
+  ai-cost:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write   # only used on pull_request events
+    steps:
+      - uses: actions/checkout@v6
+      - uses: rajbos/ai-engineering-fluency/github-action@main
+        with:
+          mode: ${{ github.event_name == 'pull_request' && 'both' || 'report' }}
+          sharing-server-url: https://fluency.example.com
+          sharing-server-token: ${{ secrets.FLUENCY_SERVER_TOKEN }}
+          include-cloud-agent: true
+```
+
+The reported numbers land in the sharing server's **AI spend** panel (`/ai-spend?period=YYYY-MM`),
+per repository, as team aggregates plus each viewer's own share.
 
 ## Inputs
 

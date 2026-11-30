@@ -670,6 +670,72 @@ export function upsertRepoAiSpend(userId: number, owner: string, repo: string, r
 	);
 }
 
+/** One repo's row in the AI-spend dashboard breakdown: team aggregate + uploader count. */
+export interface RepoAiSpendBreakdownRow {
+	owner: string;
+	repo: string;
+	uploaders: number;
+	sessions: number;
+	interactions: number;
+	tokens: number;
+	estimatedCostUsd: number;
+	copilotCredits: number;
+	corrections: number;
+	workItems: number;
+	cloudAgentCredits: number;
+}
+
+/**
+ * Per-repository team aggregates for one UTC month, for the dashboard's AI-spend panel.
+ * Repository labels are allowed work-context labels: team totals plus the distinct-uploader
+ * count only (sharing-server/AGENTS.md) — never per-user rows.
+ */
+export function getRepoAiSpendBreakdown(period: string): RepoAiSpendBreakdownRow[] {
+	const rows = getDb().prepare(`
+		SELECT
+			owner, repo,
+			COUNT(DISTINCT user_id)               AS uploaders,
+			COALESCE(SUM(sessions), 0)            AS sessions,
+			COALESCE(SUM(interactions), 0)        AS interactions,
+			COALESCE(SUM(tokens), 0)              AS tokens,
+			COALESCE(SUM(estimated_cost_usd), 0)  AS estimated_cost_usd,
+			COALESCE(SUM(copilot_credits), 0)     AS copilot_credits,
+			COALESCE(SUM(corrections), 0)         AS corrections,
+			COALESCE(SUM(work_items), 0)          AS work_items,
+			COALESCE(SUM(cloud_agent_credits), 0) AS cloud_agent_credits
+		FROM repo_ai_spend
+		WHERE period = ? AND pr_number = 0
+		GROUP BY owner, repo
+		ORDER BY estimated_cost_usd DESC, tokens DESC, owner, repo
+	`).all(period) as unknown as Array<{
+		owner: string; repo: string; uploaders: number; sessions: number; interactions: number;
+		tokens: number; estimated_cost_usd: number; copilot_credits: number; corrections: number;
+		work_items: number; cloud_agent_credits: number;
+	}>;
+	return rows.map(r => ({
+		owner: r.owner,
+		repo: r.repo,
+		uploaders: r.uploaders,
+		sessions: r.sessions,
+		interactions: r.interactions,
+		tokens: r.tokens,
+		estimatedCostUsd: r.estimated_cost_usd,
+		copilotCredits: r.copilot_credits,
+		corrections: r.corrections,
+		workItems: r.work_items,
+		cloudAgentCredits: r.cloud_agent_credits,
+	}));
+}
+
+/** One user's own repo-level AI-spend rows for one UTC month (their own data, for the "You" share column). */
+export function getRepoAiSpendForUser(userId: number, period: string): RepoAiSpendRow[] {
+	return getDb().prepare(`
+		SELECT * FROM repo_ai_spend
+		WHERE user_id = ? AND period = ? AND pr_number = 0
+		ORDER BY estimated_cost_usd DESC, tokens DESC
+	`).all(userId, period) as unknown as RepoAiSpendRow[];
+}
+
 /**
  * The identity-free team aggregate for one repo in one UTC month, optionally narrowed to one PR
  * (prNumber undefined → the repo-level rows, pr_number = 0). Sums across uploaders and adds the

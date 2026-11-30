@@ -19,13 +19,15 @@ human to add (acceptance criterion "dry-run workflow in this repo" stays open �
 
 ## Surfaces
 
-| Surface | Path | Status in this slice |
+| Surface | Path | Status |
 |---|---|---|
 | Design spec | `docs/specs/pr-ai-cost-action.md` (this file) | done |
 | Reusable action | `github-action/action.yml`, `github-action/src/*`, bundled `github-action/dist/index.js`, `github-action/README.md` | done |
 | CLI export | `ai-engineering-fluency work-items --json [--repository O/N] [--pr N] [--window D]` | done (`cli/src/commands/workItems.ts`, payload built by shared `buildWorkItemsJsonPayload()`) |
 | Sharing-server ingest | `POST /api/repos/:owner/:repo/ai-spend` (+ `GET` aggregate) | done (`sharing-server/src/routes/api.ts`, `validation/aiSpendSchema.ts`, `repo_ai_spend` table) |
-| Feature doc | `docs/features/PR-AI-COST.md` | follow-up (issue acceptance list) |
+| Dashboard "AI spend" panel | `GET /ai-spend?period=YYYY-MM` (`sharing-server/src/routes/aiSpendPage.ts`, mounted in `dashboard.ts`) | done — team aggregates per repo + uploader count + viewer's own share, per the AGENTS.md projection |
+| Feature doc | `docs/features/PR-AI-COST.md` (copy-paste workflow incl. `schedule:` rollup) | done |
+| Schedule-triggered rollups | `github-action/README.md` carries the YAML; the action already supports `mode: report` without a PR event | done (docs); wiring a `schedule:` trigger in a consuming repo needs no code change |
 | In-repo dry-run workflow + actionlint CI | `.github/workflows/` | **blocked for agent authors** (guard workflow); README carries the YAML |
 
 ## Action contract
@@ -127,7 +129,10 @@ and `cli/src/test/workItemsCommand.test.ts`.
 - **Read back:** `GET /api/repos/:owner/:repo/ai-spend?period=YYYY-MM[&pr=N]` returns the **team
   aggregate** for that repo+period (sums across uploaders + `uploaders` count) — identity-free, the
   same projection rule as team insights; `Cache-Control: private, no-store`.
-- The dashboard "AI spend" panel is a follow-up; this slice ships API + storage + tests only.
+- **Dashboard panel:** `GET /ai-spend?period=YYYY-MM` (cookie auth, mounted in `dashboard.ts`,
+  rendered by `routes/aiSpendPage.ts`) shows the per-repo breakdown for the month: team totals,
+  distinct-uploader count per repo, and the viewer's own share — the same label projection as
+  the Team Insights work-context breakdowns. Linked as "AI spend" in every page header.
 
 ## Build & verification
 
@@ -142,7 +147,8 @@ and `cli/src/test/workItemsCommand.test.ts`.
 
 - In-repo dry-run workflow under `.github/workflows/` and actionlint CI: needs a human (agent-config
   guard) — YAML provided in `github-action/README.md`.
-- Whether the comment should also appear on `workflow_run`/schedule for repo rollups (issue says
-  "optionally nightly schedule") — v1 runs on `pull_request` only; schedule support is trivial
-  (same action, `mode: report`).
-- `docs/features/PR-AI-COST.md` user doc (issue acceptance list) — follow-up slice.
+- `AGENTS.md`'s structure diagram needs the `github-action/` row — protected for agent authors,
+  noted in the PR for the maintainer.
+- Future: per-PR drill-down on the dashboard panel (the API already supports `&pr=N`), and
+  folding Copilot code-review credits in (no per-repo attribution exists for those yet — see
+  CLOUD-AGENT-COST.md).

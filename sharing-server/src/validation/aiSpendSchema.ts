@@ -34,7 +34,20 @@ export const MAX_AI_SPEND_COUNT = 10_000_000;
 /** Maximum accepted PR number. */
 export const MAX_PR_NUMBER = 100_000_000;
 
-const PERIOD_RE = /^\d{4}-(?:0[1-9]|1[0-2])$/;
+/** A UTC calendar month period, `YYYY-MM` with a real month. Shared by the API route and the dashboard page. */
+export const PERIOD_RE = /^\d{4}-(?:0[1-9]|1[0-2])$/;
+
+/** The current UTC calendar month as a `YYYY-MM` period. */
+export function currentUtcPeriod(now: Date = new Date()): string {
+	return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+/** The `YYYY-MM` period `months` away from `period` (negative = earlier). */
+export function shiftPeriod(period: string, months: number): string {
+	const [year, month] = period.split('-').map(Number);
+	const date = new Date(Date.UTC(year, month - 1 + months, 1));
+	return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
+}
 
 /** The closed set of accepted top-level fields. */
 const ACCEPTED_FIELDS = [

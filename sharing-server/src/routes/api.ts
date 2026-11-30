@@ -4,7 +4,7 @@ import { requireBearerAuth, checkUploadRateLimit, type AuthVariables } from '../
 import { upsertUpload, deleteUploadsForDays, getUploadsForUser, getDb, upsertUserFluencyScore, upsertRepoAiSpend, getRepoAiSpendAggregate, type UploadEntry } from '../db.js';
 import { MAX_ENTRIES_PER_UPLOAD, MAX_UPLOAD_BODY_BYTES, MAX_FLUENCY_SCORE_BODY_BYTES, MAX_AI_SPEND_BODY_BYTES } from '../config.js';
 import { validateEntry } from '../validation/uploadSchema.js';
-import { validateAiSpendReport } from '../validation/aiSpendSchema.js';
+import { validateAiSpendReport, PERIOD_RE, currentUtcPeriod } from '../validation/aiSpendSchema.js';
 import { getTeamInsights, parseTeamDays } from '../teamInsights.js';
 
 // Fluency score payload limits
@@ -167,13 +167,6 @@ const REPO_SLUG = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
 
 function validRepoSlug(value: string): boolean {
 	return REPO_SLUG.test(value) && !value.endsWith('.') && !value.endsWith('-');
-}
-
-const PERIOD_RE = /^\d{4}-(?:0[1-9]|1[0-2])$/;
-
-function currentUtcPeriod(): string {
-	const now = new Date();
-	return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
 /**
