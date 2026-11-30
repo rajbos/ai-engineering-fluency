@@ -48,3 +48,13 @@ test('SqlJsLoader defaults to the real sql.js module', async () => {
 	const module = await new SqlJsLoader().load();
 	assert.equal(typeof module.Database, 'function');
 });
+
+test('SqlJsLoader passes no config to the factory when no bundled WASM sits next to it', async () => {
+	let received: Parameters<SqlJsFactory> | undefined;
+	const loader = new SqlJsLoader(async (...args) => {
+		received = args;
+		return {} as unknown as SqlJsStatic;
+	});
+	await loader.load();
+	assert.deepEqual(received, [undefined]);
+});

@@ -130,7 +130,7 @@ export class CopilotCliStoreAccess extends SqlJsFileDbCacheBase {
 	}
 
 	protected override createSqlJs(config?: { wasmBinary: ArrayBuffer }): Promise<SqlJsStatic> {
-		return this._initSqlJsFn(config);
+		return this._initSqlJsFn(config as initSqlJs.SqlJsConfig | undefined);
 	}
 
 	/** Absolute path to ~/.copilot/session-store.db. */
