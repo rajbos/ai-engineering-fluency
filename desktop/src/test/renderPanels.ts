@@ -20,6 +20,7 @@ import {
 import { withUsageAnalysisViewStats } from '../../../cli/src/usageAnalysisView';
 import { buildPanelHtml, PANEL_IDS, type PanelDataSource } from '../panelPage';
 import { DEFAULT_TEAM_SERVER_SETTINGS } from '../teamServerSettings';
+import { DEFAULT_DISPLAY_SETTINGS } from '../displaySettings';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -79,7 +80,7 @@ async function main(): Promise<void> {
     fs.mkdirSync(outDir, { recursive: true });
     for (const isDark of [true, false]) {
         for (const panel of PANEL_IDS) {
-            const html = await buildPanelHtml(panel, { locale: 'en-US', isDark, compactNumbers: true }, source, '0.0.0-render-check');
+            const html = await buildPanelHtml(panel, { locale: 'en-US', isDark, ...DEFAULT_DISPLAY_SETTINGS }, source, '0.0.0-render-check');
             fs.writeFileSync(path.join(outDir, `${panel}.${isDark ? 'dark' : 'light'}.html`), html);
         }
     }
