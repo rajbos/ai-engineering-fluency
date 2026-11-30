@@ -93,6 +93,8 @@ jobs:
               - '.github/skills/sync-host-views/**'
               - '.github/workflows/desktop-build.yml'
               - '.nvmrc'
+
+            # PR-only (see the output above), so it has no push-path twin.
             installer-relevant:
               # NSIS include and other build resources, the `build` config,
               # and electron-builder upgrades (which change the NSIS templates).
