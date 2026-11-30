@@ -614,3 +614,48 @@ test('TeamServerConfigPanel - the settings-change sync is deferred until the who
 	assert.equal(syncedStates[0]['backend.sharingProfile'], 'off');
 	assert.equal(syncedStates[0]['backend.sharingServer.enabled'], true);
 });
+
+test('TeamServerConfigPanel - fields table lists the aggregate-only practice field via l10n keys', async () => {
+	(vscode as any).__mock.reset();
+	(vscode as any).__mock.setLanguage('en');
+
+	let renderedHtml = '';
+	const mockPanel = createMockPanel({
+		webview: {
+			onDidReceiveMessage: (callback: (msg: any) => void) => ({ dispose: () => {} }),
+			postMessage: (msg: any) => {},
+			set html(value: string) { renderedHtml = value; },
+			get html() { return renderedHtml; },
+		}
+	});
+
+	const windowMock = vscode.window as any;
+	windowMock.createWebviewPanel = () => mockPanel;
+	const workspaceMock = vscode.workspace as any;
+	workspaceMock.getConfiguration = () => ({
+		get: (key: string, defaultValue: any) => defaultValue
+	});
+
+	const context = {
+		extensionUri: vscode.Uri.parse('file:///extension'),
+		subscriptions: []
+	} as any;
+
+	const { TeamServerConfigPanel } = require('../../src/backend/teamServerConfigPanel');
+	TeamServerConfigPanel.current = undefined;
+	TeamServerConfigPanel.show(context);
+	TeamServerConfigPanel.current?.dispose();
+	TeamServerConfigPanel.current = undefined;
+
+	assert.ok(renderedHtml.includes('<td>practice</td>'), 'the fields table lists the practice field');
+	assert.ok(
+		renderedHtml.includes('aggregate-only practice insights: skill-candidate task hashes with session counts'),
+		'the practice example text is rendered',
+	);
+	assert.ok(
+		renderedHtml.includes("Practice insights appear on the server's Team Insights page as team aggregates only"),
+		'the practice note is rendered',
+	);
+	assert.ok(!renderedHtml.includes('teamServer.fields.practiceName'), 'no raw l10n keys leak into the HTML');
+	assert.ok(!renderedHtml.includes('teamServer.practiceNote'), 'no raw l10n keys leak into the HTML');
+});

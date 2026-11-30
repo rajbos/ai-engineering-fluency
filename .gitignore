@@ -5,6 +5,8 @@ node_modules
 desktop/.dev-profile
 desktop/electron-stdout.log
 desktop/electron-stderr.log
+# Bundled unit tests of `pnpm test` in desktop/.
+desktop/.unit-test/
 desktop/release
 # Temporary HOME and pages of scripts/validate-desktop-render.js (kept out of the
 # OS temp dir, which the session readers refuse to read from)

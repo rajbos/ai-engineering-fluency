@@ -36,6 +36,7 @@ Requires **Node.js 22.14 or later**. The first run parses every session file it 
 | [`curation`](#curation--tool-curation-report) | MCP servers and skills you load but don't use | `--json`, `--window` |
 | [`skill-suggestions`](#skill-suggestions--repeated-tasks) | Tasks you keep prompting for by hand (skill candidates) | `--json`, `--include-prompts` |
 | [`segment`](#segment--prompt-segment) | Compact, cached one-liner for shell prompts | `--ttl`, `--refresh`, `--hide-zero`, `--json` |
+| [`budget`](#budget--monthly-budget--alerts) | Monthly token/cost budget and burn-rate alerts | `--json`; subcommands `set`, `clear` |
 | [`chart`](#integration-commands-chart-usage-analysis-all) | Daily usage payload (integration) | `--json`, `-v, --verbose` |
 | [`usage-analysis`](#integration-commands-chart-usage-analysis-all) | Usage-analysis payload (integration) | `--json`, `--repeated-tasks` |
 | [`all`](#integration-commands-chart-usage-analysis-all) | Every payload in one call (integration) | `--json` (required) |
@@ -138,6 +139,10 @@ ai-engineering-fluency usage --json    # Machine-readable JSON output
 ```
 
 Costs are estimates from the bundled model price list (`modelPricing.json`), not your bill. Requests that Copilot's **Auto** model routing handled get the shared 10% Auto discount; manual model choices and non-Copilot providers are priced undiscounted.
+
+With `--json`, the payload gains a top-level `budget` key: the active monthly budget from the [CLI config file](#configuration) as `{ kind: "tokens" | "cost", unit, limit, spent, pct, state: "ok" | "warning" | "exceeded", warningThresholdPct, exceededThresholdPct, period: "month", monthKey }`, or `null` when no budget is configured. In the human report a **Budget (this month)** section prints `spent / limit`, the percentage and the state (colored at the warning/exceeded thresholds).
+
+If no files are found, `--json` prints the empty payload with `budget` still present (`null` or the configured budget with zero spend).
 
 ---
 
@@ -361,19 +366,43 @@ ai-engineering-fluency segment --hide-zero   # Print nothing when today and 30-d
 ai-engineering-fluency segment --json        # Structured output, same cache
 ```
 
+When a [budget](#budget--monthly-budget--alerts) is configured, the formatted string also shows `spent / limit` for the current month, e.g. `8.4M today · 1.2B month · 1.9B 30d · $3.20/$10.00` (or `42.0M/100.0M` for a token budget).
+
 `--json` output:
 
 ```json
 {
   "today": 8400000, "month": 1200000000, "last30Days": 1900000000,
   "todayFormatted": "8.4M", "monthFormatted": "1.2B", "last30DaysFormatted": "1.9B",
-  "formatted": "8.4M today · 1.2B month · 1.9B 30d",
+  "formatted": "8.4M today · 1.2B month · 1.9B 30d · $3.20/$10.00",
+  "budget": { "kind": "cost", "unit": "USD", "limit": 10, "spent": 3.2, "pct": 32, "state": "ok", "warningThresholdPct": 80, "exceededThresholdPct": 100, "period": "month", "monthKey": "2026-09" },
   "updatedAt": "2026-09-29T10:30:00.000Z",
   "cached": true
 }
 ```
 
+`budget` is `null` when no budget is configured (and in segment caches written before budgets existed).
+
 For custom prompt hooks, prefer `segment --json` over `usage --json`: it is served from the segment cache, while `usage` recomputes every period on each call.
+
+---
+
+### `budget` — Monthly Budget & Alerts
+
+Show the monthly token and/or cost budget from the [CLI config file](#configuration), this month's spend against it, and burn-rate anomalies (a day at 3x your 30-day average, a session at 5x your median rate) computed from your own session history. Nothing is uploaded anywhere; budgets and alerts are local-only.
+
+```bash
+ai-engineering-fluency budget                          # Human report: limits, spent/limit, pct, state, anomalies
+ai-engineering-fluency budget --json                   # Machine-readable: { config, tokensStatus, costStatus, budget, anomalies, lastUpdated }
+ai-engineering-fluency budget set --tokens 100000000   # Monthly token budget (0 clears it)
+ai-engineering-fluency budget set --cost 25            # Monthly cost budget in USD, Copilot AI-Credit rates (0 clears it)
+ai-engineering-fluency budget set --warning-threshold 80 --exceeded-threshold 100
+ai-engineering-fluency budget clear --tokens           # Clear only the token budget
+ai-engineering-fluency budget clear --cost             # Clear only the cost budget
+ai-engineering-fluency budget clear                    # Clear the whole budget configuration
+```
+
+`budget` takes `--json`; `set` and `clear` write the config file and print the saved budget (or `{ "budget": … }` when the parent `--json` flag is given). When both a token and a cost limit are set, `budget` reports the one with the higher percentage spent (cost wins ties). `state` is `ok` below the warning threshold, `warning` at or above it (default 80%), and `exceeded` at or above the exceeded threshold (default 100%).
 
 ---
 
@@ -443,7 +472,23 @@ These print the JSON payloads that the editor front-ends render — the Visual S
 
 ## Configuration
 
-The CLI has **no configuration file and no settings of its own**. What it finds, and where, is controlled by the command-line options above, a handful of environment variables, and opt-ins in the tools it reads.
+What the CLI finds, and where, is controlled by the command-line options above, a handful of environment variables, and opt-ins in the tools it reads. In addition, the CLI keeps **one config file** for settings that have no flag of their own — today the monthly budget (see [`budget`](#budget--monthly-budget--alerts)):
+
+- **`~/.copilot-token-tracker/cli-config.json`** — plain JSON, managed with `ai-engineering-fluency budget set|clear` (hand-editing works; unknown keys are preserved). Shape:
+
+```json
+{
+  "version": 1,
+  "budget": {
+    "monthlyTokens": 100000000,
+    "monthlyCostUsd": 25,
+    "warningThresholdPct": 80,
+    "exceededThresholdPct": 100
+  }
+}
+```
+
+`monthlyTokens` / `monthlyCostUsd` are the monthly limits (0 or absent = disabled; cost is estimated at Copilot AI-Credit rates from `modelPricing.json`). `warningThresholdPct` / `exceededThresholdPct` are the alert thresholds (defaults 80 / 100). The configured budget shows up as `budget: { limit, spent, pct, … }` in `usage --json`, `all --json` and `segment --json`, and in the human `usage` / `segment` output.
 
 > Settings of the VS Code extension (`aiEngineeringFluency.*`, for example `sampleDataDirectory`) **do not apply** to the CLI.
 
@@ -493,7 +538,8 @@ The CLI writes these files under `~/.copilot-token-tracker/` (the folder name pr
 |---|---|---|
 | `cli-cache.json` | Parsed per-file results, keyed on file path and modification time, so unchanged files are not re-parsed. Holds at most 20,000 entries. Saved every 30 seconds during a long run and when the CLI is stopped with Ctrl+C or `SIGTERM`, so an interrupted run keeps its progress. | Until the file changes. Discarded automatically when a new CLI version changes the cache format. |
 | `search-index.json` | The `query` command's inverted index over session message text (session file, editor, repo, timestamp, role, text, model per message). Re-indexed incrementally: only new or changed session files are re-parsed. | Until the file changes. Rebuilt automatically when the index format version changes; `--reindex` forces a rebuild. |
-| `omp-segment-cache.json` | Last `segment` output. Once older than `--ttl`, it is still printed while one background process refreshes it. | `--ttl` minutes (default 5). |
+| `cli-config.json` | The CLI's own settings (see [Configuration](#configuration)) — today the `budget` block. Written only by `budget set` / `budget clear`. | Until you change it. |
+| `omp-segment-cache.json` | Last `segment` output, including the `budget` state. Once older than `--ttl`, it is still printed while one background process refreshes it. | `--ttl` minutes (default 5). |
 | `omp-segment-refresh.lock` | ID of the process refreshing the `segment` output, so other terminals don't start a second scan. | Removed when that refresh ends; taken over if its process has exited. |
 
 To bypass the parse cache for one run, use `--no-cache`. To reset everything, delete the folder — it is rebuilt on the next run. The [library entry point](#programmatic-use) keeps its cache in memory and never touches these files.

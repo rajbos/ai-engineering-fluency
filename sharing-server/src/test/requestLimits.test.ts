@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { api } from '../routes/api';
 import {
 	MAX_UPLOAD_BODY_BYTES, MAX_FLUENCY_SCORE_BODY_BYTES, MAX_ENTRIES_PER_UPLOAD, MAX_STRING_LENGTHS,
-	MAX_ACTIVITY_JSON_BYTES, MAX_ACTIVITY_NAMED_KEYS,
+	MAX_ACTIVITY_JSON_BYTES, MAX_ACTIVITY_NAMED_KEYS, MAX_PRACTICE_JSON_BYTES,
 } from '../config';
 import { validateEntry, MAX_FLUENCY_METRICS_JSON_BYTES } from '../validation/uploadSchema';
 
@@ -110,6 +110,12 @@ describe('upload body limit headroom', () => {
 		};
 		const fluencyMetrics = { pad: '' };
 		fluencyMetrics.pad = 'x'.repeat(MAX_FLUENCY_METRICS_JSON_BYTES - jsonBytes(fluencyMetrics));
+		const practice = {
+			skillCandidates: Array.from({ length: 10 }, () => ({ id: '0123456789abcdef', sessions: 10_000_000 })),
+			corrections: { moments: 10_000_000, userCorrections: 10_000_000, sessions: 10_000_000, sessionsWithCorrections: 10_000_000 },
+			// Leave room for the candidate list and correction counters that share the cap.
+			skillsByName: fillMap(MAX_PRACTICE_JSON_BYTES - 700, MAX_STRING_LENGTHS.activityKey, '\u0001'),
+		};
 		const entry = {
 			day: '2026-01-01',
 			model: worst(MAX_STRING_LENGTHS.model),
@@ -124,9 +130,11 @@ describe('upload body limit headroom', () => {
 			estimatedCostUsd: 999_999.123456789,
 			fluencyMetrics,
 			activity,
+			practice,
 		};
 		assert.equal(validateEntry(entry), null, 'the fixture must be a valid entry');
 		assert.ok(jsonBytes(activity) > MAX_ACTIVITY_JSON_BYTES * 0.95, `activity should be near its cap, got ${jsonBytes(activity)}`);
+		assert.ok(jsonBytes(practice) > MAX_PRACTICE_JSON_BYTES * 0.9, `practice should be near its cap, got ${jsonBytes(practice)}`);
 		const body = JSON.stringify(Array.from({ length: MAX_ENTRIES_PER_UPLOAD }, () => entry));
 		const size = Buffer.byteLength(body, 'utf8');
 		assert.ok(size <= MAX_UPLOAD_BODY_BYTES, `a valid full batch is ${size} bytes, over the ${MAX_UPLOAD_BODY_BYTES}-byte limit`);

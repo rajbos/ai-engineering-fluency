@@ -2,7 +2,7 @@ import { app, BrowserWindow, Tray, Menu, clipboard, ipcMain, nativeTheme, protoc
 import * as path from 'path';
 import * as fs from 'fs';
 import { randomBytes } from 'crypto';
-import { buildDiagnosticReport, buildPanelHtml as buildPanelPage, computeFluencyScore, sessionEditorName, VSCODE_THEME_VARS, PANEL_ASSET_PREFIX, type PanelId } from './panelPage';
+import { buildDiagnosticReport, buildPanelHtml as buildPanelPage, computeFluencyScore, teamServerDiagnostics, sessionEditorName, VSCODE_THEME_VARS, PANEL_ASSET_PREFIX, type PanelId } from './panelPage';
 import { checkForUpdates, getUpdateState, installUpdate, startUpdateChecks } from './updater';
 import { DesktopTeamServerSync, isGitHubSignInConfigured, type TeamServerStatus } from './teamServer';
 import { buildTeamServerPageHtml } from './teamServerPage';
@@ -15,9 +15,13 @@ import {
     buildEfficiencyPayload,
     getSessionBackingPath,
     buildCustomizationMatrix,
+    importExtensionSessionCache,
     loadCache,
     saveCache,
 } from '../../cli/src/helpers';
+import { setCopilotCliOtelLogger, setCopilotCliOtelSnapshotPath } from '../../src/copilotCliOtel';
+import { getExtensionOtelIndexSnapshotPaths, type ExtensionStorageEnv } from '../../src/extensionSessionCache';
+import * as os from 'os';
 import { withUsageAnalysisViewStats } from '../../cli/src/usageAnalysisView';
 import type { DailyTokenStats, DetailedStats, UsageAnalysisStats, WorkspaceCustomizationMatrix } from '../../src/types';
 import type { EfficiencySessionInput } from '../../src/efficiencyAnalysis';
@@ -66,8 +70,8 @@ let parseTurnCounter = 0;
  * Run a full session parse inside a machine-wide parse turn shared with VS Code stable/Insiders
  * (src/machineParseLock.ts): wait briefly for a host already parsing the same session files instead
  * of competing with it, and report progress so a hung parse here is taken over by them. The desktop
- * fills its own cli-cache.json (a different format from the VS Code snapshot), so it gains the
- * serialization, not the other host's parsed entries.
+ * fills its own cli-cache.json (a different format from the VS Code snapshot); its first parse is
+ * seeded from the extension's snapshot by importExtensionCacheOnce(), converted on import.
  */
 async function inMachineParseTurn<T>(parse: (noteProgress: () => void) => Promise<T>): Promise<T> {
     const owner: LockOwner = { id: `${PARSE_LOCK_ID_PREFIX}-${++parseTurnCounter}`, pid: process.pid, host: 'desktop' };
@@ -99,6 +103,9 @@ let resumePanelOnShow = false;
 // overnight must rebuild them rather than keep showing yesterday as today.
 let cachedDataDay = '';
 let isRefreshing = false;
+/** How often the background re-scan runs after the startup scan. */
+const SCAN_INTERVAL_MS = 5 * 60 * 1000;
+let scanTimer: NodeJS.Timeout | undefined;
 // Bumped whenever a refresh replaces the session-file list. A computation that
 // started against an older list must not cache its result over the newer data.
 let dataGeneration = 0;
@@ -240,12 +247,43 @@ function getStats(): Promise<DetailedStats> {
     return shareInFlight('stats', loadStats);
 }
 
+/** Where the VS Code extension keeps its files on this machine (read only; see below). */
+function extensionStorageEnv(): ExtensionStorageEnv {
+    return { platform: process.platform, homedir: os.homedir(), appData: process.env.APPDATA, xdgConfigHome: process.env.XDG_CONFIG_HOME };
+}
+
+let extensionCacheImport: Promise<void> | null = null;
+
+/**
+ * Once per process, before the first full parse: seed the session cache from what an installed
+ * VS Code / VS Code Insiders copy of the extension already parsed (read only, entries checked
+ * against each file's current mtime and size), so a first launch parses only what is new or
+ * changed since. Later loads find those entries in the desktop's own cache.
+ */
+function importExtensionCacheOnce(files: string[]): Promise<void> {
+    extensionCacheImport ??= (async () => {
+        try {
+            const result = await importExtensionSessionCache(files);
+            for (const snapshot of result.snapshots) {
+                console.log(`[cache-import] ${snapshot.path}: ${snapshot.used ? `${snapshot.entries} entries (cache v${snapshot.cacheVersion})` : `skipped, ${snapshot.reason}`}`);
+            }
+            console.log(`[cache-import] imported ${result.imported} of ${result.candidates} sessions (${result.stale} changed since, ${result.alreadyCached} already cached) in ${result.elapsedMs}ms`);
+            if (result.imported > 0) { saveCache(); }
+        } catch (err) {
+            // Only an optimization: a failure means the sessions are parsed as before.
+            console.warn('[cache-import] failed:', err);
+        }
+    })();
+    return extensionCacheImport;
+}
+
 async function loadStats(): Promise<DetailedStats> {
     expireCachesOnDateChange();
     while (!cachedStats) {
         sendLoadingMessage({ command: 'loadingStep', step: 'discovering' });
         await computeForCurrentFiles(
-            files => {
+            async files => {
+                await importExtensionCacheOnce(files);
                 const onProgress = buildLoadingProgressCallback(detectLoadingEditors(files));
                 return inMachineParseTurn(noteProgress => calculateDetailedStats(files, (done, total) => {
                     noteProgress();
@@ -478,7 +516,7 @@ function buildPanelHtml(panel: PanelId): Promise<string> {
     return buildPanelPage(
         panel,
         { locale: app.getLocale(), isDark: nativeTheme.shouldUseDarkColors },
-        { getStats, getChartPayload, getEfficiencyPayload, getUsageStats, getSessionFiles, getCustomizationMatrix },
+        { getStats, getChartPayload, getEfficiencyPayload, getUsageStats, getSessionFiles, getCustomizationMatrix, getTeamServerSnapshot: () => teamServerSync?.getSnapshot() },
         app.getVersion(),
     );
 }
@@ -881,9 +919,18 @@ function registerTeamServerIpc(sync: DesktopTeamServerSync): void {
         if (!fromTeamServerWindow(event)) { return { error: 'Not allowed.' }; }
         return { error: sync.saveSettings(settings) };
     });
+    // The renderer can only copy the device code main handed out, never arbitrary text.
+    let lastDeviceCode = '';
     ipcMain.handle('team-server:sign-in', async (event) => {
         if (!fromTeamServerWindow(event)) { throw new Error('Not allowed.'); }
-        return sync.beginSignIn((url) => { void shell.openExternal(url); });
+        const prompt = await sync.beginSignIn((url) => { void shell.openExternal(url); });
+        lastDeviceCode = prompt.userCode;
+        return prompt;
+    });
+    ipcMain.handle('team-server:copy-device-code', (event) => {
+        if (!fromTeamServerWindow(event) || !lastDeviceCode) { return false; }
+        clipboard.writeText(lastDeviceCode);
+        return true;
     });
     ipcMain.handle('team-server:sign-out', (event) => { if (fromTeamServerWindow(event)) { sync.signOut(); } });
     ipcMain.handle('team-server:sync-now', async (event) => fromTeamServerWindow(event) ? sync.syncNow() : undefined);
@@ -894,6 +941,21 @@ function onTeamServerStatus(status: TeamServerStatus): void {
     if (teamServerWindow && !teamServerWindow.isDestroyed()) {
         teamServerWindow.webContents.send('team-server:status', status);
     }
+    pushTeamServerStateToDiagnostics();
+}
+
+/**
+ * Keep an open Diagnostics view's GitHub and Backend tabs current (a sign-in that finishes while
+ * it is open), with the same messages the extension posts to that view.
+ */
+function pushTeamServerStateToDiagnostics(): void {
+    if (currentPanel !== 'diagnostics' || !teamServerSync || !mainWindow || mainWindow.isDestroyed()) { return; }
+    const { githubAuth, backendStorageInfo } = teamServerDiagnostics(
+        { getTeamServerSnapshot: () => teamServerSync?.getSnapshot() },
+        cachedSessionFiles?.length ?? 0,
+    );
+    mainWindow.webContents.send('host-message', { command: 'backendStorageInfoLoaded', backendStorageInfo, githubAuth });
+    mainWindow.webContents.send('host-message', { command: 'githubAuthUpdated', githubAuth });
 }
 
 // ---------------------------------------------------------------------------
@@ -1016,6 +1078,9 @@ function buildAppMenu(): Menu {
         {
             label: 'File',
             submenu: [
+                // Same window as the tray's Team Server… item; it reuses an open one.
+                { label: 'Team Server…', click: () => showTeamServerWindow() },
+                { type: 'separator' },
                 // The window 'close' handler hides to tray, so an explicit Quit
                 // must flag a real quit first (same as the tray's Quit item).
                 { label: 'Quit', accelerator: 'CmdOrCtrl+Q', click: () => { isQuitting = true; app.quit(); } },
@@ -1073,6 +1138,15 @@ app.whenReady().then(async () => {
     registerTeamServerIpc(teamServerSync);
     Menu.setApplicationMenu(buildAppMenu());
 
+    // Keep the Copilot CLI OTel usage index between runs. The export it indexes is append-only and
+    // can reach many GB, and without a saved index every start read all of it again (minutes, while
+    // Copilot CLI sessions waited on it). A cold start begins from the index VS Code's extension
+    // already saved, read only, when that one is further along.
+    setCopilotCliOtelLogger((m) => console.log(`[otel] ${m}`));
+    setCopilotCliOtelSnapshotPath(path.join(app.getPath('userData'), 'copilot-cli-otel-index.json'), {
+        seedFrom: getExtensionOtelIndexSnapshotPaths(extensionStorageEnv()),
+    });
+
     // Pre-load the cache so the first panel render is fast
     await loadCache();
 
@@ -1094,6 +1168,16 @@ app.whenReady().then(async () => {
         navigateToPanel(currentPanel);
         return getUsageStats();
     }).catch(() => { /* surfaced per-panel via the error page */ });
+
+    // Keep the data fresh after the startup scan: re-scan every 5 minutes. refreshStats() is
+    // a no-op while another refresh is running, and reuses the session cache, so only new or
+    // changed session files are re-parsed.
+    scanTimer = setInterval(() => {
+        void refreshStats()
+            .then(() => { if (mainWindow?.isVisible()) { navigateToPanel(currentPanel); } })
+            .catch(() => { /* a failed background scan is retried on the next tick */ });
+    }, SCAN_INTERVAL_MS);
+    scanTimer.unref();
 
     // Uploads run on their own timer; the first one waits a minute so the startup stats walk
     // has warmed the session cache it reuses.
@@ -1130,6 +1214,7 @@ app.on('activate', () => {
 });
 
 app.on('before-quit', async () => {
+    if (scanTimer) { clearInterval(scanTimer); scanTimer = undefined; }
     teamServerSync?.stop();
     await saveCache();
 });

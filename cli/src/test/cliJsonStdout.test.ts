@@ -45,7 +45,7 @@ function runCli(args: string[]): Promise<{ stdout: string; stderr: string }> {
 }
 
 // Every command that takes --json and parses session files.
-for (const command of ['all', 'chart', 'curation', 'diagnostics', 'fluency', 'segment', 'skill-suggestions', 'stats', 'usage', 'usage-analysis']) {
+for (const command of ['all', 'budget', 'chart', 'curation', 'diagnostics', 'fluency', 'segment', 'skill-suggestions', 'stats', 'usage', 'usage-analysis']) {
 	test(`${command} --json leaves stdout parseable when an oversized session file is skipped`, async () => {
 		const { stdout, stderr } = await runCli([command, '--json']);
 		assert.doesNotThrow(() => JSON.parse(stdout), `stdout is not JSON: ${stdout.slice(0, 200)}`);

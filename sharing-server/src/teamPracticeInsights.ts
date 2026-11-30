@@ -1,0 +1,366 @@
+import {
+	getFluencyScoresForUsers,
+	getTeamPracticeRows,
+	type TeamPracticeRow,
+	type UploadActivity,
+	type UploadPractice,
+} from './db.js';
+import { MAX_PRACTICE_SKILL_CANDIDATES, PRACTICE_SKILL_CANDIDATE_ID_LENGTH } from './config.js';
+
+/**
+ * Identity-free team practice insights (issue #2799): the aggregate-only rollup of the
+ * per-entry `practice` uploads plus the team fluency distribution, with the viewer's own
+ * numbers alongside. Counts and work-context labels only — never prompt text, snippets,
+ * per-peer rows or per-member scores. See sharing-server/AGENTS.md and
+ * docs/specs/team-practice-insights.md.
+ */
+
+/** One skill candidate (repeated task) across the team: hash, sessions and uploader count. */
+export interface SkillCandidateSlice {
+	id: string;
+	sessions: number;
+	uploaders: number;
+	ownSessions: number;
+}
+
+export interface PracticeCorrectionsTotals {
+	moments: number;
+	userCorrections: number;
+	sessions: number;
+	sessionsWithCorrections: number;
+}
+
+/** Correction hotspot for one repository label (team aggregate plus the viewer's own). */
+export interface CorrectionRepositorySlice {
+	label: string;
+	moments: number;
+	userCorrections: number;
+	sessions: number;
+	sessionsWithCorrections: number;
+	/** 100 × sessionsWithCorrections / sessions — the share of the repository's sessions that needed a correction. */
+	sharePercent: number;
+	uploaders: number;
+	ownMoments: number;
+	ownSessionsWithCorrections: number;
+	ownSessions: number;
+}
+
+export interface PracticeNamedSlice {
+	name: string;
+	calls: number;
+	activeUsers: number;
+	ownCalls: number;
+}
+
+/** MCP server adoption: how many of the period's active uploaders called each server. */
+export interface McpAdoptionSlice {
+	name: string;
+	calls: number;
+	uploaders: number;
+	/** 100 × uploaders / active uploaders in the period. */
+	adoptionPercent: number;
+	ownCalls: number;
+}
+
+export interface FluencyStageCount {
+	stage: number;
+	members: number;
+}
+
+export interface FluencyCategoryDistribution {
+	category: string;
+	stages: FluencyStageCount[];
+}
+
+/** Team fluency distribution: members per stage, overall and per category — histograms only. */
+export interface TeamPracticeFluency {
+	/** Active uploaders in the period whose stored fluency score parsed to a valid stage. */
+	scoredMembers: number;
+	selfOverallStage: number | null;
+	overall: FluencyStageCount[];
+	categories: FluencyCategoryDistribution[];
+}
+
+export interface TeamPracticeInsights {
+	skillCandidates: SkillCandidateSlice[];
+	corrections: {
+		team: PracticeCorrectionsTotals & { uploaders: number };
+		self: PracticeCorrectionsTotals;
+		byRepository: CorrectionRepositorySlice[];
+	};
+	skills: PracticeNamedSlice[];
+	mcpAdoption: McpAdoptionSlice[];
+	fluency: TeamPracticeFluency;
+}
+
+const NAMED_SLICE_CAP = 15;
+const REPOSITORY_CAP = 20;
+/** Rows uploaded without a readable workspace name fold into one fixed bucket; hashed IDs are never shown. */
+const UNNAMED_REPOSITORY_LABEL = 'Unnamed workspaces';
+const FLUENCY_STAGES = [1, 2, 3, 4];
+/** Defense in depth: the upload schema already enforces this; the pure form re-checks it. */
+const SKILL_CANDIDATE_ID_PATTERN = new RegExp(`^[0-9a-f]{${PRACTICE_SKILL_CANDIDATE_ID_LENGTH}}$`);
+/** Mirrors the /api/fluency-score payload cap in routes/api.ts. */
+const MAX_FLUENCY_CATEGORIES = 100;
+const MAX_FLUENCY_CATEGORY_NAME_LENGTH = 128;
+
+function parseJson(json: string | null): unknown {
+	if (!json) return undefined;
+	try {
+		return JSON.parse(json);
+	} catch {
+		return undefined;
+	}
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+	return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+}
+
+function asPractice(value: unknown): UploadPractice | undefined {
+	const record = asRecord(value);
+	return record ? record as unknown as UploadPractice : undefined;
+}
+
+function asActivity(value: unknown): UploadActivity | undefined {
+	const record = asRecord(value);
+	return record ? record as unknown as UploadActivity : undefined;
+}
+
+function nonNegativeInt(value: unknown): number {
+	return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+}
+
+interface CandidateAccumulator { sessions: number; ownSessions: number; users: Set<number> }
+interface NamedAccumulator { calls: number; ownCalls: number; users: Set<number> }
+interface CorrectionsAccumulator extends PracticeCorrectionsTotals { users: Set<number> }
+
+interface RepositoryAccumulator extends CorrectionRepositorySlice { users: Set<number> }
+
+function emptyCorrections(): CorrectionsAccumulator {
+	return { moments: 0, userCorrections: 0, sessions: 0, sessionsWithCorrections: 0, users: new Set() };
+}
+
+function addCorrections(target: PracticeCorrectionsTotals, source: UploadPractice['corrections']): void {
+	target.moments += nonNegativeInt(source?.moments);
+	target.userCorrections += nonNegativeInt(source?.userCorrections);
+	target.sessions += nonNegativeInt(source?.sessions);
+	target.sessionsWithCorrections += nonNegativeInt(source?.sessionsWithCorrections);
+}
+
+/**
+ * Build the team practice insights for `[startDay, endDay]` (inclusive UTC dates) as seen
+ * by `viewerId`. `days` is the ordered list of dates in the period; `activeUserIds` are
+ * the users with positive tokens or interactions in it (they scope the fluency
+ * distribution and the MCP adoption denominator).
+ */
+export function computeTeamPracticeInsights(
+	viewerId: number,
+	startDay: string,
+	endDay: string,
+	days: string[],
+	activeUserIds: readonly number[],
+): TeamPracticeInsights {
+	return computeTeamPracticeInsightsFromRows(
+		getTeamPracticeRows(startDay, endDay),
+		getFluencyScoresForUsers(activeUserIds),
+		viewerId,
+		days,
+		activeUserIds,
+	);
+}
+
+/** Pure form of {@link computeTeamPracticeInsights}; the rows and score blobs are injected for tests. */
+export function computeTeamPracticeInsightsFromRows(
+	rows: TeamPracticeRow[],
+	fluencyScores: Array<{ id: number; fluency_score_json: string | null }>,
+	viewerId: number,
+	days: readonly string[],
+	activeUserIds: readonly number[],
+): TeamPracticeInsights {
+	const daySet = new Set(days);
+	const activeSet = new Set(activeUserIds);
+	const activeUserCount = activeUserIds.length;
+
+	// Uploads replace a (dataset, day) wholesale, so every row of a group carries the same
+	// payload; keep the last (highest id) row per group as the representative.
+	const workspaceGroups = new Map<string, { row: TeamPracticeRow; practice: UploadPractice }>();
+	const dayGroups = new Map<string, { row: TeamPracticeRow; practice: UploadPractice }>();
+	const mcpServers = new Map<string, NamedAccumulator>();
+
+	for (const row of rows) {
+		if (!daySet.has(row.day)) continue;
+		const isSelf = row.user_id === viewerId;
+		const practice = asPractice(parseJson(row.practice_json));
+		if (practice && (practice.corrections || practice.skillsByName)) {
+			workspaceGroups.set(`${row.user_id}\u0000${row.dataset_id}\u0000${row.day}\u0000${row.workspace_id}`, { row, practice });
+		}
+		if (practice?.skillCandidates?.length) {
+			dayGroups.set(`${row.user_id}\u0000${row.dataset_id}\u0000${row.day}`, { row, practice });
+		}
+		// MCP call counters are additive across an entry's sibling rows (same as the
+		// activity breakdowns), so they are read from every row, not just representatives.
+		const activity = asActivity(parseJson(row.activity_json));
+		if (activity?.mcpByServer) {
+			for (const [name, calls] of Object.entries(activity.mcpByServer)) {
+				const count = nonNegativeInt(calls);
+				if (!name || count <= 0) continue;
+				const entry = mcpServers.get(name) ?? { calls: 0, ownCalls: 0, users: new Set<number>() };
+				entry.calls += count;
+				entry.users.add(row.user_id);
+				if (isSelf) entry.ownCalls += count;
+				mcpServers.set(name, entry);
+			}
+		}
+	}
+
+	const candidates = new Map<string, CandidateAccumulator>();
+	const teamCorrections = emptyCorrections();
+	const selfCorrections: PracticeCorrectionsTotals = { moments: 0, userCorrections: 0, sessions: 0, sessionsWithCorrections: 0 };
+	const byRepository = new Map<string, RepositoryAccumulator>();
+	const skills = new Map<string, NamedAccumulator>();
+
+	for (const { row, practice } of dayGroups.values()) {
+		const isSelf = row.user_id === viewerId;
+		for (const candidate of practice.skillCandidates ?? []) {
+			if (typeof candidate?.id !== 'string' || !SKILL_CANDIDATE_ID_PATTERN.test(candidate.id)) continue;
+			if (!Number.isFinite(candidate?.sessions)) continue;
+			const sessions = nonNegativeInt(candidate.sessions);
+			if (sessions <= 0) continue;
+			const entry = candidates.get(candidate.id) ?? { sessions: 0, ownSessions: 0, users: new Set<number>() };
+			entry.sessions += sessions;
+			entry.users.add(row.user_id);
+			if (isSelf) entry.ownSessions += sessions;
+			candidates.set(candidate.id, entry);
+		}
+	}
+
+	for (const { row, practice } of workspaceGroups.values()) {
+		const isSelf = row.user_id === viewerId;
+		if (practice.corrections) {
+			addCorrections(teamCorrections, practice.corrections);
+			teamCorrections.users.add(row.user_id);
+			if (isSelf) addCorrections(selfCorrections, practice.corrections);
+			const label = (row.workspace_name ?? '').trim() || UNNAMED_REPOSITORY_LABEL;
+			let repo = byRepository.get(label);
+			if (!repo) {
+				repo = { label, moments: 0, userCorrections: 0, sessions: 0, sessionsWithCorrections: 0, sharePercent: 0, uploaders: 0, ownMoments: 0, ownSessionsWithCorrections: 0, ownSessions: 0, users: new Set() };
+				byRepository.set(label, repo);
+			}
+			const c = practice.corrections;
+			repo.moments += nonNegativeInt(c.moments);
+			repo.userCorrections += nonNegativeInt(c.userCorrections);
+			repo.sessions += nonNegativeInt(c.sessions);
+			repo.sessionsWithCorrections += nonNegativeInt(c.sessionsWithCorrections);
+			repo.users.add(row.user_id);
+			if (isSelf) {
+				repo.ownMoments += nonNegativeInt(c.moments);
+				repo.ownSessionsWithCorrections += nonNegativeInt(c.sessionsWithCorrections);
+				repo.ownSessions += nonNegativeInt(c.sessions);
+			}
+		}
+		if (practice.skillsByName) {
+			for (const [name, calls] of Object.entries(practice.skillsByName)) {
+				const count = nonNegativeInt(calls);
+				if (!name || count <= 0) continue;
+				const entry = skills.get(name) ?? { calls: 0, ownCalls: 0, users: new Set<number>() };
+				entry.calls += count;
+				entry.users.add(row.user_id);
+				if (isSelf) entry.ownCalls += count;
+				skills.set(name, entry);
+			}
+		}
+	}
+
+	const skillCandidates: SkillCandidateSlice[] = [...candidates.entries()]
+		.map(([id, entry]) => ({ id, sessions: entry.sessions, uploaders: entry.users.size, ownSessions: entry.ownSessions }))
+		.sort((a, b) => b.sessions - a.sessions || a.id.localeCompare(b.id))
+		.slice(0, MAX_PRACTICE_SKILL_CANDIDATES);
+
+	const finishNamed = (map: Map<string, NamedAccumulator>): PracticeNamedSlice[] => [...map.entries()]
+		.map(([name, entry]) => ({ name, calls: entry.calls, activeUsers: entry.users.size, ownCalls: entry.ownCalls }))
+		.sort((a, b) => b.calls - a.calls || a.name.localeCompare(b.name))
+		.slice(0, NAMED_SLICE_CAP);
+
+	const mcpAdoption: McpAdoptionSlice[] = [...mcpServers.entries()]
+		.map(([name, entry]) => ({
+			name,
+			calls: entry.calls,
+			uploaders: entry.users.size,
+			adoptionPercent: activeUserCount ? entry.users.size / activeUserCount * 100 : 0,
+			ownCalls: entry.ownCalls,
+		}))
+		.sort((a, b) => b.calls - a.calls || a.name.localeCompare(b.name))
+		.slice(0, NAMED_SLICE_CAP);
+
+	const repositories: CorrectionRepositorySlice[] = [...byRepository.values()]
+		.map(({ users, ...repo }) => ({
+			...repo,
+			uploaders: users.size,
+			sharePercent: repo.sessions ? repo.sessionsWithCorrections / repo.sessions * 100 : 0,
+		}))
+		.sort((a, b) => b.moments - a.moments || a.label.localeCompare(b.label))
+		.slice(0, REPOSITORY_CAP);
+
+	return {
+		skillCandidates,
+		corrections: {
+			team: {
+				moments: teamCorrections.moments,
+				userCorrections: teamCorrections.userCorrections,
+				sessions: teamCorrections.sessions,
+				sessionsWithCorrections: teamCorrections.sessionsWithCorrections,
+				uploaders: teamCorrections.users.size,
+			},
+			self: selfCorrections,
+			byRepository: repositories,
+		},
+		skills: finishNamed(skills),
+		mcpAdoption,
+		fluency: buildFluencyDistribution(fluencyScores, activeSet, viewerId),
+	};
+}
+
+function buildFluencyDistribution(
+	fluencyScores: Array<{ id: number; fluency_score_json: string | null }>,
+	activeSet: ReadonlySet<number>,
+	viewerId: number,
+): TeamPracticeFluency {
+	const overall = new Map<number, number>();
+	const categories = new Map<string, Map<number, number>>();
+	let scoredMembers = 0;
+	let selfOverallStage: number | null = null;
+	for (const row of fluencyScores) {
+		if (!activeSet.has(row.id)) continue;
+		const parsed = asRecord(parseJson(row.fluency_score_json));
+		if (!parsed) continue;
+		const overallStage = parsed.overallStage;
+		if (!Number.isInteger(overallStage) || (overallStage as number) < 1 || (overallStage as number) > 4) continue;
+		scoredMembers++;
+		overall.set(overallStage as number, (overall.get(overallStage as number) ?? 0) + 1);
+		if (row.id === viewerId) selfOverallStage = overallStage as number;
+		const cats = parsed.categories;
+		if (!Array.isArray(cats)) continue;
+		for (const cat of cats.slice(0, MAX_FLUENCY_CATEGORIES)) {
+			const record = asRecord(cat);
+			if (!record) continue;
+			const name = record.category;
+			const stage = record.stage;
+			if (typeof name !== 'string' || name.length === 0 || name.length > MAX_FLUENCY_CATEGORY_NAME_LENGTH) continue;
+			if (!Number.isInteger(stage) || (stage as number) < 1 || (stage as number) > 4) continue;
+			let stages = categories.get(name);
+			if (!stages) { stages = new Map(); categories.set(name, stages); }
+			stages.set(stage as number, (stages.get(stage as number) ?? 0) + 1);
+		}
+	}
+	const stageCounts = (map: Map<number, number>): FluencyStageCount[] =>
+		FLUENCY_STAGES.map(stage => ({ stage, members: map.get(stage) ?? 0 }));
+	return {
+		scoredMembers,
+		selfOverallStage,
+		overall: stageCounts(overall),
+		categories: [...categories.entries()]
+			.sort((a, b) => a[0].localeCompare(b[0]))
+			.map(([category, stages]) => ({ category, stages: stageCounts(stages) })),
+	};
+}

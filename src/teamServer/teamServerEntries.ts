@@ -7,6 +7,7 @@
 
 import { getPricingSourceForEditor } from '../chartDataBuilder';
 import type { ModelPricing } from '../types';
+import type { PracticeInsightsUpload } from '../teamInsights';
 import type { DailyRollupMap } from './dailyRollupBuilder';
 import { computeBackendSharingPolicy, hashMachineIdForTeam, hashWorkspaceIdForTeam } from './sharingProfile';
 import { buildSharingServerActivity, estimateEntryCostUsd } from './sharingServerActivity';
@@ -54,6 +55,13 @@ export interface TeamServerEntryOptions {
 	clientVersion?: string;
 	/** Editor label for rollups whose key carries none (the host's own name). Only called when needed. */
 	getDefaultEditor: () => string;
+	/**
+	 * Aggregate-only practice insights (src/teamInsights.ts) for a rollup's (day, workspaceId),
+	 * attached as the entry's `practice` field. Skill candidates are day-level, so the same
+	 * list is returned for every workspace of that day; the server reads one row per group.
+	 * Omit the callback to upload without practice insights.
+	 */
+	getPracticeForRollup?: (key: { day: string; workspaceId: string }) => PracticeInsightsUpload | undefined;
 }
 
 /**
@@ -75,6 +83,7 @@ export function buildTeamServerEntries(rollups: DailyRollupMap, options: TeamSer
 		// and the client version. All counts, no content.
 		const estimatedCostUsd = estimateEntryCostUsd(key.model, value.inputTokens, value.outputTokens, options.pricing, getPricingSourceForEditor(editor));
 		const activity = buildSharingServerActivity(value.fluencyMetrics);
+		const practice = options.getPracticeForRollup?.({ day: key.day, workspaceId: key.workspaceId });
 		entries.push({
 			day: key.day,
 			model: key.model,
@@ -91,6 +100,7 @@ export function buildTeamServerEntries(rollups: DailyRollupMap, options: TeamSer
 			...(estimatedCostUsd !== undefined ? { estimatedCostUsd } : {}),
 			...(options.clientVersion ? { clientVersion: options.clientVersion } : {}),
 			...(activity ? { activity } : {}),
+			...(practice ? { practice } : {}),
 		});
 	}
 	return entries;

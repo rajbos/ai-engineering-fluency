@@ -285,6 +285,37 @@
           "minimum": 0,
           "description": "%config.display.statusBar.monthlyBudget.description%"
         },
+        "aiEngineeringFluency.budget.monthlyTokens": {
+          "type": "number",
+          "default": 0,
+          "minimum": 0,
+          "description": "%config.budget.monthlyTokens.description%"
+        },
+        "aiEngineeringFluency.budget.monthlyCostUsd": {
+          "type": "number",
+          "default": 0,
+          "minimum": 0,
+          "description": "%config.budget.monthlyCostUsd.description%"
+        },
+        "aiEngineeringFluency.budget.warningThresholdPct": {
+          "type": "number",
+          "default": 80,
+          "minimum": 0,
+          "maximum": 100,
+          "description": "%config.budget.warningThresholdPct.description%"
+        },
+        "aiEngineeringFluency.budget.exceededThresholdPct": {
+          "type": "number",
+          "default": 100,
+          "minimum": 0,
+          "maximum": 100,
+          "description": "%config.budget.exceededThresholdPct.description%"
+        },
+        "aiEngineeringFluency.alerts.anomaliesEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "%config.alerts.anomaliesEnabled.description%"
+        },
         "aiEngineeringFluency.backend.enabled": {
           "type": "boolean",
           "default": false,
@@ -621,14 +652,14 @@
     "lint:locale": "node scripts/check-bare-tolocale.mjs"
   },
   "devDependencies": {
-    "@github/copilot": "^1.0.112",
+    "@github/copilot": "^1.0.114",
     "@stryker-mutator/core": "^10.1.1",
     "@types/mocha": "^10.0.10",
     "@types/node": "26.6.6",
-    "@types/sql.js": "1.4.11",
+    "@types/sql.js": "1.16.0",
     "@types/vscode": "1.140.0",
-    "@typescript-eslint/eslint-plugin": "^8.72.2",
-    "@typescript-eslint/parser": "^8.72.2",
+    "@typescript-eslint/eslint-plugin": "^8.73.0",
+    "@typescript-eslint/parser": "^8.73.0",
     "@vscode/codicons": "0.0.45",
     "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.2",
@@ -660,7 +691,7 @@
     "jsdom": "^31.0.1",
     "jspdf": "4.2.1",
     "pptxgenjs": "4.0.1",
-    "sql.js": "1.16.0"
+    "sql.js": "1.17.0"
   },
   "packageManager": "pnpm@11.2.2",
   "overrides": {

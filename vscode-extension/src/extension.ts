@@ -9,6 +9,18 @@ import * as childProcess from 'child_process';
 // for why vscode.l10n.t() cannot be used directly with key-based strings)
 import { t as l10nT, resolvedLocale } from './l10n';
 import { buildWebviewLocalization } from './webviewLocalization';
+import {
+	anomalyTooltipLines,
+	budgetStatusFromStats,
+	budgetProgressText,
+	budgetTooltipLine,
+	dayAnomalyFromDailyStats,
+	sessionAnomaliesFromRecentSessions,
+	getAnomaliesEnabled,
+	hasBudgetConfigured,
+	type SessionAnomalyInfo,
+} from './budgetStatus';
+import type { DayAnomaly } from '../../src/anomalyDetection';
 const l10n = { t: l10nT };
 
 // --- JSON data files ---
@@ -454,7 +466,7 @@ import { insightCardElementId } from './insightAnchors';
 import { getNonce, buildCspMeta, getCodiconStylesheetTag } from './utils/webviewUtils';
 import { getAzureTableStorageEndpoint } from './utils/azureEndpoints';
 import { getUnknownToolNames } from '../../src/utils/toolUtils';
-import { toLocalDayKey } from '../../src/utils/dayKeys';
+import { toLocalDayKey, toUtcDayKey } from '../../src/utils/dayKeys';
 import { buildRecentSessionBuckets as bucketRecentSessions, collectSessionModelIds } from '../../src/recentSessions';
 import { determineOnboardingAction } from './onboarding';
 import { registerBadgeSetup, type BadgeSnapshot } from './badge/registerBadgeSetup';
@@ -1196,7 +1208,8 @@ class CopilotTokenTracker implements vscode.Disposable {
 	// v89: "lines changed" distinguishes not measured (absent) from measured zero (stored as 0), and the
 	// Claude / Mistral / OpenCode / Kilo adapters now measure it: existing entries would keep the old
 	// zeros-for-everything lines until re-parsed.
-	private static readonly CACHE_VERSION = 89;
+	// v90 (#2815): Copilot CLI apply_patch edits count toward lines changed.
+	private static readonly CACHE_VERSION = 90;
 	/** Initial stats should not wait indefinitely for one inaccessible or stalled session. */
 	private static readonly SESSION_PRELOAD_TIMEOUT_MS = 15_000;
 	/**
@@ -1418,6 +1431,8 @@ class CopilotTokenTracker implements vscode.Disposable {
 	}
 	private outputChannel!: vscode.OutputChannel;
 	private lastDetailedStats: DetailedStats | undefined;
+	/** UTC day key for which a burn-rate anomaly notification was already shown (once per day). */
+	private _lastNotifiedAnomalyDay: string | undefined;
 	private lastDailyStats: DailyTokenStats[] | undefined;
 	/** Full-year daily stats (up to 365 days) for the chart Week/Month period views. */
 	private lastFullDailyStats: DailyTokenStats[] | undefined;
@@ -3352,6 +3367,8 @@ class CopilotTokenTracker implements vscode.Disposable {
 		context.subscriptions.push(
 			vscode.workspace.onDidChangeConfiguration(e => {
 				if (e.affectsConfiguration('aiEngineeringFluency.display')) { this.refreshOpenPanelsForSettingChange(); }
+				// Budget/alert settings change the status bar text, color and tooltip (issue #2804)
+				if (e.affectsConfiguration('aiEngineeringFluency.budget') || e.affectsConfiguration('aiEngineeringFluency.alerts')) { this.refreshOpenPanelsForSettingChange(); }
 				// Repointing the Enterprise host changes *which identity's* data the activity caches
 				// describe, exactly as switching accounts does — but it arrives as a setting change,
 				// not an auth event, and the auth listener filters out events from the old provider
@@ -6303,6 +6320,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		}
 		this.statusBarItem.tooltip = this.buildTooltipMarkdown(detailedStats);
 		this.updateStatusBarBackgroundColor(detailedStats);
+		this.notifyDayAnomalyIfNeeded();
 	}
 
 	/**
@@ -6472,7 +6490,27 @@ class CopilotTokenTracker implements vscode.Disposable {
 		if (accountLines.length > 0) {
 			tooltip.appendMarkdown(`\n---\n**${l10n.t('accountBudgets.title')}**\n\n${accountLines.join('\n')}\n`);
 		}
+		this.appendBudgetAndAnomalySection(tooltip, detailedStats);
 		return tooltip;
+	}
+
+	/** Appends the monthly budget line and any active burn-rate anomalies (issue #2804). Local-only data. */
+	private appendBudgetAndAnomalySection(tooltip: vscode.MarkdownString, detailedStats: DetailedStats): void {
+		const budgetLine = budgetTooltipLine(budgetStatusFromStats(detailedStats), l10n.t);
+		const recent = this.currentUsageAnalysisStats?.recentSessions;
+		const lines = [
+			...(budgetLine ? [budgetLine] : []),
+			...anomalyTooltipLines(
+				this.currentFullDailyStats ?? this.currentDailyStats,
+				recent ? (recent.currentMonth?.length ? recent.currentMonth : (recent.last30 ?? [])) : undefined,
+				getAnomaliesEnabled(),
+				l10n.t,
+				(n) => this.formatCompact(n)
+			),
+		];
+		if (lines.length > 0) {
+			tooltip.appendMarkdown(`\n---\n${lines.join('\n')}\n`);
+		}
 	}
 
 	/** Sums per-provider costs into a total-across-all-providers figure. */
@@ -7043,6 +7081,23 @@ class CopilotTokenTracker implements vscode.Disposable {
 	 *  Uses VS Code's built-in theme colors: warning (yellow) at ≥75%, error (red/orange) at ≥90%.
 	 *  Clears the background when no budget is configured or spend is below 75%. */
 	private updateStatusBarBackgroundColor(stats: DetailedStats): void {
+		// The budget.* settings (issue #2804) drive the color at their own configurable
+		// thresholds; when they are unset, fall back to the legacy monthlyBudget behavior.
+		if (hasBudgetConfigured()) {
+			const status = budgetStatusFromStats(stats);
+			if (!status) {
+				this.statusBarItem.backgroundColor = undefined;
+				return;
+			}
+			if (status.state === 'exceeded') {
+				this.statusBarItem.backgroundColor = new vscode.ThemeColor('statusBarItem.errorBackground');
+			} else if (status.state === 'warning') {
+				this.statusBarItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
+			} else {
+				this.statusBarItem.backgroundColor = undefined;
+			}
+			return;
+		}
 		const budget = this.getEffectiveMonthlyBudget();
 		if (budget <= 0) {
 			this.statusBarItem.backgroundColor = undefined;
@@ -7103,8 +7158,48 @@ class CopilotTokenTracker implements vscode.Disposable {
 		if (showCost !== 'none') {
 			parts.push(`$(credit-card) ${this.buildCostParts(showCost, stats).join(' | ')}`);
 		}
+		// Monthly budget (issue #2804): "spent / limit" for the active budget, when configured.
+		const budget = budgetStatusFromStats(stats);
+		if (budget) {
+			const icon = budget.kind === 'cost' ? '$(credit-card)' : '$(symbol-numeric)';
+			parts.push(`${icon} ${budgetProgressText(budget)}`);
+		}
+		// Burn-rate anomaly warning (issue #2804): local-only signal, shown as an icon.
+		if (getAnomaliesEnabled() && this.getActiveAnomaly() !== null) {
+			parts.push('$(warning)');
+		}
 
         return parts.length > 0 ? parts.join('  ') : `$(symbol-numeric) ${l10n.t('statusBar.defaultText')}`;
+	}
+
+	/** The strongest active burn-rate anomaly (day or session) right now, or null. Local-only. */
+	private getActiveAnomaly(): DayAnomaly | SessionAnomalyInfo | null {
+		const daily = this.currentFullDailyStats ?? this.currentDailyStats;
+		const day = daily ? dayAnomalyFromDailyStats(daily) : null;
+		if (day) { return day; }
+		const recent = this.currentUsageAnalysisStats?.recentSessions;
+		const sessions = recent ? sessionAnomaliesFromRecentSessions(recent.currentMonth?.length ? recent.currentMonth : (recent.last30 ?? []), 1) : [];
+		return sessions.length > 0 ? sessions[0] : null;
+	}
+
+	/** Shows a warning notification at most once per day when today's spend is anomalous. */
+	private notifyDayAnomalyIfNeeded(): void {
+		if (!getAnomaliesEnabled()) { return; }
+		const daily = this.currentFullDailyStats ?? this.currentDailyStats;
+		if (!daily) { return; }
+		const now = new Date();
+		const day = dayAnomalyFromDailyStats(daily, now);
+		if (!day) { return; }
+		const todayKey = toUtcDayKey(now);
+		if (this._lastNotifiedAnomalyDay === todayKey) { return; }
+		this._lastNotifiedAnomalyDay = todayKey;
+		void vscode.window.showWarningMessage(l10n.t(
+			'budget.anomaly.dayNotification',
+			this.formatCompact(day.value),
+			String(day.ratio),
+			String(day.windowDays),
+			this.formatCompact(Math.round(day.baseline))
+		));
 	}
 
 	private refreshOpenPanelsForSettingChange(): void {

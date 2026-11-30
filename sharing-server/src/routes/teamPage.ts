@@ -1,5 +1,6 @@
 import type { TeamInsights, TeamMember } from '../teamInsights.js';
 import { renderTeamBreakdowns } from './teamBreakdownPage.js';
+import { renderTeamPractice } from './teamPracticePage.js';
 
 const exact = (n: number): string => n.toLocaleString('en-US', { maximumFractionDigits: 2 });
 const percent = (n: number): string => `${n.toFixed(1)}%`;
@@ -111,7 +112,8 @@ ${breakdowns.selfStats}
     <div class="alert alert-warn"><strong>Names are hidden, not guaranteed anonymous.</strong>
       Exact usage patterns may identify a teammate, especially in small teams. Peer numbers below are row labels, not persistent identities.
       Profiles, machines, and individual peer timelines are never included in this view or its exports.
-      Models, editors, repositories, tools and MCP servers appear only as team totals next to your own numbers, never per peer.</div>
+      Models, editors, repositories, tools and MCP servers appear only as team totals next to your own numbers, never per peer.
+      Practice insights appear only as aggregate counts and content-free task hashes — no prompts, snippets or per-person scores.</div>
   </section>
 
   <section class="card" aria-labelledby="team-overview">
@@ -163,6 +165,8 @@ ${breakdowns.selfStats}
   </section>
 
   ${breakdowns.sections}
+
+  ${renderTeamPractice(data)}
 
   <section class="card" aria-labelledby="team-members">
     <div class="card-header"><h3 id="team-members">Raw numbers by active uploader</h3>

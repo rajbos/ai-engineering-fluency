@@ -69,7 +69,7 @@ jobs:
 
       - name: Run the synthetic session-log-data suite
         id: pilot
-        uses: github/evals-action@6e4c077e92194c7e75663d8d782426841047e887 # v0.2.0
+        uses: github/evals-action@cd81fcdd4c5c9155d7324ff2e4e77ad805bc8d46 # v0.2.1
         with:
           command: run
           working-directory: .

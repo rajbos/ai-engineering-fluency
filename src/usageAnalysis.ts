@@ -83,6 +83,7 @@ import type { IEcosystemAdapter } from './ecosystemAdapter';
 import { isAnalyzable } from './ecosystemAdapter';
 import { isUnsafeObjectKey } from './utils/protoGuard';
 import { applyCliShutdownMetrics, createCliShutdownAccumulator, getCliShutdownTotals, type CliShutdownAccumulator, type CliShutdownModelMetricsEntry } from './cliShutdownMetrics';
+import { APPLY_PATCH_TOOLS, applyPatchText, countApplyPatchLines } from './editScopeFromToolCall';
 import { createLatencyHistogram, mergeLatencyHistogram, recordLatencyMs } from './latencyHistogram';
 
 
@@ -2034,12 +2035,38 @@ function _temCountLines(text: string): number {
 	return text.length > 0 ? (text.match(/\n/g) ?? []).length + (text.endsWith('\n') ? 0 : 1) : 0;
 }
 
+/** Lines one pending CLI edit/create/apply_patch call changed in one file. */
+type TemPendingEdit = { filePath: string; added: number; removed: number };
+/** The fields of a CLI `tool.execution_start` event the LOC trackers read. */
+type TemToolStartEvent = { data?: { toolName?: unknown; toolCallId?: unknown; arguments?: unknown } };
+
 function _temHandleExecutionStart(
 	event: any,
-	pendingEdits: Map<string, { filePath: string; added: number; removed: number }>
+	pendingEdits: Map<string, TemPendingEdit[]>
 ): void {
+	if (!_temTrackApplyPatchStart(event, pendingEdits)) { _temTrackEditOrCreateStart(event, pendingEdits); }
+}
+
+/** Records the per-file counts of an `apply_patch` start; returns false when the event is not one. */
+function _temTrackApplyPatchStart(event: TemToolStartEvent, pendingEdits: Map<string, TemPendingEdit[]>): boolean {
 	const toolName: unknown = event.data?.toolName;
-	const args: Record<string, unknown> = event.data?.arguments ?? {};
+	const toolCallId: unknown = event.data?.toolCallId;
+	if (typeof toolCallId !== 'string' || typeof toolName !== 'string' || !APPLY_PATCH_TOOLS.has(toolName.toLowerCase())) { return false; }
+	// `arguments` is the patch string; keep only per-file counts, never the text.
+	const files = countApplyPatchLines(applyPatchText(event.data?.arguments));
+	// Like edit/create, a section without a path is skipped.
+	pendingEdits.set(toolCallId, files.flatMap(f => (f.filePath ? [{ filePath: f.filePath, added: f.linesAdded, removed: f.linesRemoved }] : [])));
+	return true;
+}
+
+/** Tool arguments as an object; a string (apply_patch) or missing value reads as empty. */
+function _temArgsRecord(value: unknown): Record<string, unknown> {
+	return value && typeof value === 'object' ? value as Record<string, unknown> : {};
+}
+
+function _temTrackEditOrCreateStart(event: TemToolStartEvent, pendingEdits: Map<string, TemPendingEdit[]>): void {
+	const toolName: unknown = event.data?.toolName;
+	const args = _temArgsRecord(event.data?.arguments);
 	const toolCallId: unknown = event.data?.toolCallId;
 	const filePath: unknown = args.path;
 	if (typeof filePath !== 'string' || !filePath || typeof toolCallId !== 'string') { return; }
@@ -2048,12 +2075,12 @@ function _temHandleExecutionStart(
 	const rawOld = toolName === 'edit' ? args.old_str : undefined;
 	const newText = typeof rawNew === 'string' ? rawNew : '';
 	const oldText = typeof rawOld === 'string' ? rawOld : '';
-	pendingEdits.set(toolCallId, { filePath, added: _temCountLines(newText), removed: _temCountLines(oldText) });
+	pendingEdits.set(toolCallId, [{ filePath, added: _temCountLines(newText), removed: _temCountLines(oldText) }]);
 }
 
 function _temHandleExecutionComplete(
 	event: any,
-	pendingEdits: Map<string, { filePath: string; added: number; removed: number }>,
+	pendingEdits: Map<string, TemPendingEdit[]>,
 	state: TemState
 ): void {
 	if (event.data?.success !== true) { return; }
@@ -2062,17 +2089,19 @@ function _temHandleExecutionComplete(
 	const pending = pendingEdits.get(toolCallId);
 	if (!pending) { return; }
 	pendingEdits.delete(toolCallId);
-	state.totalLinesAdded += pending.added;
-	state.totalLinesRemoved += pending.removed;
-	state.editedFiles.add(pending.filePath);
-	const ext = normalizeExtension(pending.filePath);
-	if (!state.allLanguageUsage[ext]) { state.allLanguageUsage[ext] = { linesAdded: 0, linesRemoved: 0 }; }
-	state.allLanguageUsage[ext].linesAdded += pending.added;
-	state.allLanguageUsage[ext].linesRemoved += pending.removed;
+	for (const edit of pending) {
+		state.totalLinesAdded += edit.added;
+		state.totalLinesRemoved += edit.removed;
+		state.editedFiles.add(edit.filePath);
+		const ext = normalizeExtension(edit.filePath);
+		if (!state.allLanguageUsage[ext]) { state.allLanguageUsage[ext] = { linesAdded: 0, linesRemoved: 0 }; }
+		state.allLanguageUsage[ext].linesAdded += edit.added;
+		state.allLanguageUsage[ext].linesRemoved += edit.removed;
+	}
 }
 
 function _temProcessNonDeltaJsonlEdits(lines: string[], state: TemState): void {
-	const pendingEdits = new Map<string, { filePath: string; added: number; removed: number }>();
+	const pendingEdits = new Map<string, TemPendingEdit[]>();
 	for (const line of lines) {
 		try {
 			const event = JSON.parse(line);
@@ -2598,10 +2627,28 @@ function _asuApplyToolLoc(pending: { toolName: string; args: Record<string, stri
 		? _asuCountTextLines(pending.args.new_str ?? '')
 		: _asuCountTextLines(pending.args.file_text ?? '');
 	const linesRemoved = pending.toolName === 'edit' ? _asuCountTextLines(pending.args.old_str ?? '') : 0;
+	_asuAddFileLoc(pending.args.path ?? '', linesAdded, linesRemoved, cliState, analysis);
+}
+
+/** LOC tracking for a SUCCESSFUL edit/create/apply_patch completion; other tools are ignored. */
+function _asuApplyCompletedEditLoc(pending: AsuPendingToolCall, cliState: AsuCliState, analysis: SessionUsageAnalysis): void {
+	if (pending.toolName === 'edit' || pending.toolName === 'create') { _asuApplyToolLoc(pending, cliState, analysis); }
+	else if (APPLY_PATCH_TOOLS.has(pending.toolName.toLowerCase())) { _asuApplyPatchLoc(pending.args, cliState, analysis); }
+}
+
+/** Apply per-file LOC counts of a completed `apply_patch` call (patch text is read, never kept). */
+function _asuApplyPatchLoc(args: unknown, cliState: AsuCliState, analysis: SessionUsageAnalysis): void {
+	for (const file of countApplyPatchLines(applyPatchText(args))) {
+		// Like trackEnhancedMetrics, a section without a path is skipped.
+		if (file.filePath) { _asuAddFileLoc(file.filePath, file.linesAdded, file.linesRemoved, cliState, analysis); }
+	}
+}
+
+/** Add one file's LOC counts to editScope (totals and per-extension language usage). */
+function _asuAddFileLoc(filePath: string, linesAdded: number, linesRemoved: number, cliState: AsuCliState, analysis: SessionUsageAnalysis): void {
 	_asuEnsureEditScope(analysis);
 	analysis.editScope!.linesAdded = (analysis.editScope!.linesAdded ?? 0) + linesAdded;
 	analysis.editScope!.linesRemoved = (analysis.editScope!.linesRemoved ?? 0) + linesRemoved;
-	const filePath = pending.args.path ?? '';
 	cliState.editedFilePaths.add(filePath);
 	const ext = normalizeExtension(filePath);
 	if (!analysis.editScope!.languageUsage) { analysis.editScope!.languageUsage = {}; }
@@ -2642,7 +2689,7 @@ export function extractToolExecutionResultText(result: unknown): string {
 	return extractToolResultText(r.result);
 }
 
-/** Handle tool.execution_complete — applies LOC tracking for edit/create and counts output tokens for all non-MCP tools. */
+/** Handle tool.execution_complete — applies LOC tracking for edit/create/apply_patch and counts output tokens for all non-MCP tools. */
 function _asuHandleToolComplete(event: any, cliState: AsuCliState, analysis: SessionUsageAnalysis): void {
 	const { toolCallId, success, result } = event.data ?? {};
 	const pending = toolCallId ? cliState.pendingToolCalls.get(toolCallId) : undefined;
@@ -2652,9 +2699,7 @@ function _asuHandleToolComplete(event: any, cliState: AsuCliState, analysis: Ses
 	// Only an explicit boolean is an outcome; a missing flag (older schemas) keeps the call out of the
 	// reliability denominator while its latency is still recorded.
 	recordToolOutcome(analysis, pending.toolName, pending.mcpServerName, typeof success === 'boolean' ? success : undefined, _asuToolDurationMs(pending, event));
-	if (success && (pending.toolName === 'edit' || pending.toolName === 'create')) {
-		_asuApplyToolLoc(pending, cliState, analysis);
-	}
+	if (success) { _asuApplyCompletedEditLoc(pending, cliState, analysis); }
 	// Size result text only for calls with an explicit verdict: outputTokensByTool is divided by
 	// completedByTool (cost-vs-speed map), so a verdict-less result must not join the numerator either.
 	if (typeof success !== 'boolean' || pending.mcpServerName || isMcpTool(pending.toolName)) { return; }

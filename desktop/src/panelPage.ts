@@ -17,6 +17,7 @@ import {
 import { standaloneUsageAnalysisViewInputs } from '../../cli/src/usageAnalysisView';
 import { calculateMaturityScores, getFluencyLevelData } from '../../src/maturityScoring';
 import { buildUsageAnalysisViewData } from '../../src/usageAnalysisViewBuilder';
+import { buildTeamServerDiagnostics, type TeamServerSnapshot } from './teamServerSettings';
 import { buildCacheInfo, buildDiagnosticsViewData, buildSessionFolderData } from '../../src/diagnosticsViewBuilder';
 import { getSkippedSessionFiles } from '../../src/utils/safeFileRead';
 import { getEcosystems } from '../../cli/src/sessionProcessing';
@@ -250,6 +251,17 @@ export interface PanelDataSource {
     getSessionFiles(): Promise<string[]>;
     /** Workspace customization matrix for the Customization category, as the CLI's `fluency` command builds it. */
     getCustomizationMatrix?(): Promise<WorkspaceCustomizationMatrix | undefined>;
+    /** The desktop's GitHub sign-in and Team Server state, for the Diagnostics view's GitHub and Backend tabs. */
+    getTeamServerSnapshot?(): TeamServerSnapshot | undefined;
+}
+
+/**
+ * The Diagnostics view's `githubAuth` and `backendStorageInfo`, or nothing when the host has no
+ * Team Server state (the headless render check), which keeps the view's "not available" defaults.
+ */
+export function teamServerDiagnostics(data: Pick<PanelDataSource, 'getTeamServerSnapshot'>, sessionCount: number): Partial<ReturnType<typeof buildTeamServerDiagnostics>> {
+    const snapshot = data.getTeamServerSnapshot?.();
+    return snapshot ? buildTeamServerDiagnostics(snapshot, sessionCount) : {};
 }
 
 /**
@@ -364,6 +376,8 @@ export async function buildPanelHtml(panel: PanelId, host: PanelHost, data: Pane
                 accountBudgets: [],
             }),
             diagnosticPaths,
+            // githubAuth + backendStorageInfo from the desktop's own sign-in and Team Server sync.
+            ...teamServerDiagnostics(data, files.length),
         };
         initialDataScript = panelPayloadScript('__INITIAL_DIAGNOSTICS__', diagData, host);
 

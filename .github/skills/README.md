@@ -278,8 +278,9 @@ Agent Skills are directories containing a `SKILL.md` file and optional supportin
 **Contents:**
 - `local-review.js` — builds each panel's payload from the real home directory with the desktop app's panel builder, renders it with the `visual-view-diff` page shell (network blocked, real clock) in every declared state, and writes screenshots, text dumps and `report.md` to the git-ignored `local-review-output/`
 - `build-payloads.ts` — the payload builder, bundled with esbuild at run time
-- `compare-harnesses.js` — per kind of harness, per editor, same model in two harnesses and skills per harness, from the Efficiency payload; flags the counters that are not comparable
-- `compare-harnesses.test.js` — unit tests: `node --test .github/skills/local-data-review/compare-harnesses.test.js`
+- `compare-harnesses.ts` — per kind of harness, per editor, same model in two harnesses and skills per harness, from the Efficiency payload through the shared `compareHarnesses()` / `compareModelAcrossHarnesses()` (the Compare and Models tabs)
+- `bundle.js` — the esbuild settings both TypeScript entry points are bundled with
+- `*.test.js` — unit tests: `node --test .github/skills/local-data-review/`
 - A review checklist and the privacy rules: nothing from the output directory may be committed, uploaded or pasted into an issue or PR
 
 ### pr-risk-review

@@ -779,6 +779,22 @@ test('l10n: efficiency Value empty-state keys resolve in English', () => {
 	);
 });
 
+test('l10n: the edit retry share and retries per edit turn have distinct labels (en + zh-cn)', () => {
+	// One label per number (#2816): a share of edit turns vs. a ratio that can exceed 1.
+	assert.equal(t('efficiency.metric.retryShare'), 'Edit retry share');
+	assert.equal(t('efficiency.metric.retriesPerEditTurn'), 'Retries per edit turn');
+	assert.equal(t('efficiency.detail.metric.retry-rate'), 'Edit retry share');
+	mock.setLanguage('zh-cn');
+	try {
+		assert.equal(t('efficiency.metric.retryShare'), '编辑重试占比');
+		assert.equal(t('efficiency.metric.retriesPerEditTurn'), '每个编辑轮次的重试次数');
+		assert.equal(t('efficiency.detail.metric.retry-rate'), '编辑重试占比');
+		assert.notEqual(t('efficiency.metric.retryShare'), t('efficiency.metric.retriesPerEditTurn'));
+	} finally {
+		mock.setLanguage('en');
+	}
+});
+
 test('l10n: efficiency Value empty-state keys resolve in zh-cn', () => {
 	mock.setLanguage('zh-cn');
 	try {
@@ -2772,6 +2788,8 @@ test('l10n: efficiency Compare tab strings resolve in English and zh-cn, with pl
 	assert.equal(t('efficiency.tab.compare'), '⚖️ Compare');
 	assert.equal(t('efficiency.compare.notMeasured'), 'Not measured');
 	assert.equal(t('efficiency.compare.kind.desktop'), 'Desktop app');
+	assert.equal(t('efficiency.compare.noLinesChanged'), 'No lines changed');
+	assert.notEqual(t('efficiency.compare.noLinesChanged'), t('efficiency.compare.notMeasured'));
 	assert.equal(
 		t('efficiency.compare.linesScope', 'Copilot CLI', 'Claude Desktop'),
 		'Cost per 1K lines covers only the editors that record lines changed: Copilot CLI. Not measured, and left out of it: Claude Desktop.',
@@ -2780,6 +2798,7 @@ test('l10n: efficiency Compare tab strings resolve in English and zh-cn, with pl
 	try {
 		assert.equal(t('efficiency.tab.compare'), '⚖️ 对比');
 		assert.equal(t('efficiency.compare.notMeasured'), '未测量');
+		assert.equal(t('efficiency.compare.noLinesChanged'), '无变更行');
 		assert.match(t('efficiency.compare.linesScope', 'Copilot CLI', 'Claude Desktop'), /Copilot CLI.*Claude Desktop/);
 		assert.equal(t('efficiency.compare.kind.cli'), '命令行');
 	} finally {
@@ -2809,3 +2828,63 @@ test('l10n: Work view strings resolve in English and zh-cn', () => {
 		mock.setLanguage('en');
 	}
 });
+
+test('l10n: budget and anomaly alert strings (issue #2804) resolve in English and zh-cn', () => {
+	mock.setLanguage('en');
+	assert.equal(t('config.budget.monthlyTokens.description'), 'Monthly token budget. When set above 0, the status bar shows spent / budget for the current month and changes color at the warning and exceeded thresholds. Set to 0 to disable.');
+	assert.equal(t('config.budget.monthlyCostUsd.description'), 'Monthly cost budget in USD, estimated at GitHub Copilot AI-Credit rates. When set above 0, the status bar shows spent / budget for the current month and changes color at the warning and exceeded thresholds. Set to 0 to disable.');
+	assert.equal(t('config.budget.warningThresholdPct.description'), 'Percentage of the monthly budget at which the status bar enters the warning state (default 80).');
+	assert.equal(t('config.budget.exceededThresholdPct.description'), 'Percentage of the monthly budget at which the status bar enters the exceeded state (default 100).');
+	assert.equal(t('config.alerts.anomaliesEnabled.description'), 'Warn when today\'s token usage or a single session burns at a multiple of your own average (burn-rate anomaly detection). Local only — nothing is uploaded.');
+	assert.equal(t('budget.kind.tokens'), 'tokens');
+	assert.equal(t('budget.kind.cost'), 'cost (USD)');
+	assert.equal(t('budget.state.ok'), 'ok');
+	assert.equal(t('budget.state.warning'), 'warning');
+	assert.equal(t('budget.state.exceeded'), 'exceeded');
+	assert.equal(t('tooltip.budgetLine', 'cost (USD)', '$3.20/$10.00', '32.0', 'ok'), 'Budget (cost (USD)): $3.20/$10.00 (32.0%) — ok');
+	assert.equal(t('tooltip.anomalyDay', '32.0M', '4.1', '30', '7.8M'), 'Day anomaly: 32.0M tokens today is 4.1x your 30-day average (7.8M/day)');
+	assert.equal(t('tooltip.anomalySession', 'my session', '6', 'burn rate'), 'Session anomaly: my session — 6x your median burn rate');
+	assert.equal(t('budget.anomaly.burnRate'), 'burn rate');
+	assert.equal(t('budget.anomaly.total'), 'session total');
+	assert.equal(t('budget.anomaly.dayNotification', '32.0M', '4.1', '30', '7.8M'), 'Today\'s token usage (32.0M) is 4.1x your 30-day average (7.8M tokens/day).');
+	mock.setLanguage('zh-cn');
+	try {
+		assert.equal(t('config.budget.monthlyTokens.description'), '每月令牌预算。设置大于 0 时，状态栏会显示当月的 已用/预算，并在警告和超限阈值处变色。设置为 0 可禁用。');
+		assert.equal(t('config.alerts.anomaliesEnabled.description'), '当今日令牌用量或单个会话的消耗速率达到自身平均值的数倍时发出警告（燃烧速率异常检测）。仅在本地计算，不会上传任何数据。');
+		assert.equal(t('budget.state.warning'), '警告');
+		assert.equal(t('budget.state.exceeded'), '超限');
+		assert.equal(t('tooltip.budgetLine', '成本（USD）', '$3.20/$10.00', '32.0', '正常'), '预算（成本（USD））：$3.20/$10.00（32.0%）—— 正常');
+		assert.equal(t('tooltip.anomalyDay', '32.0M', '4.1', '30', '7.8M'), '日异常：今日 32.0M 令牌是过去 30 天平均值（7.8M/天）的 4.1 倍');
+		assert.equal(t('tooltip.anomalySession', 'my session', '6', '燃烧速率'), '会话异常：my session —— 是你中位数 燃烧速率 的 6 倍');
+		assert.equal(t('budget.anomaly.dayNotification', '32.0M', '4.1', '30', '7.8M'), '今日令牌用量（32.0M）是过去 30 天平均值（7.8M 令牌/天）的 4.1 倍。');
+	} finally {
+		mock.setLanguage('en');
+	}
+});
+test('l10n: Team Server panel practice-insights strings resolve in English and zh-cn', () => {
+	mock.setLanguage('en');
+	assert.equal(t('teamServer.fields.practiceName'), 'practice');
+	assert.equal(
+		t('teamServer.fields.practiceExample'),
+		'aggregate-only practice insights: skill-candidate task hashes with session counts, correction counts per repository, and skill-call counts by skill name',
+	);
+	assert.equal(
+		t('teamServer.practiceNote'),
+		"Practice insights appear on the server's Team Insights page as team aggregates only — task hashes and counts, never prompts or per-person detail.",
+	);
+	mock.setLanguage('zh-cn');
+	try {
+		assert.equal(t('teamServer.fields.practiceName'), 'practice（实践洞察）');
+		assert.equal(
+			t('teamServer.fields.practiceExample'),
+			'仅聚合的实践洞察：技能候选任务哈希及会话次数、每个仓库的纠正次数、按技能名称统计的调用次数',
+		);
+		assert.equal(
+			t('teamServer.practiceNote'),
+			'实践洞察在服务器的团队洞察页面上仅以团队聚合形式展示 — 任务哈希和计数，绝不包含提示词或个人详细信息。',
+		);
+	} finally {
+		mock.setLanguage('en');
+	}
+});
+
