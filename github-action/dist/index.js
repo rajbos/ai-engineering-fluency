@@ -96,12 +96,11 @@ function buildCommentBody(data) {
 
 // src/sanitize.js
 var CONTROL_AND_INVISIBLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u{E0000}-\u{E007F}]/gu;
-var HTML_COMMENT = /<!--[\s\S]*?-->/g;
 function sanitizeText(text, maxLength = 80) {
   if (typeof text !== "string") {
     return "";
   }
-  return text.replace(HTML_COMMENT, "").replace(/<!--/g, "").replace(/-->/g, "").replace(CONTROL_AND_INVISIBLE, "").trim().slice(0, maxLength);
+  return text.replace(CONTROL_AND_INVISIBLE, "").replace(/[<>]/g, "").trim().slice(0, maxLength);
 }
 
 // src/github.js
