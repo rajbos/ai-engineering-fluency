@@ -26,6 +26,16 @@ function tempDir(t: import('node:test').TestContext): string {
 	return dir;
 }
 
+/** A file's content and mtime read through one open handle, so both describe the same file. */
+function readFileState(file: string): { text: string; mtimeMs: number } {
+	const fd = fs.openSync(file, 'r');
+	try {
+		return { text: fs.readFileSync(fd, 'utf8'), mtimeMs: fs.fstatSync(fd).mtimeMs };
+	} finally {
+		fs.closeSync(fd);
+	}
+}
+
 function writeSnapshot(dir: string, envelope: unknown): string {
 	const file = path.join(dir, 'cache_prod.snapshot.json');
 	fs.writeFileSync(file, typeof envelope === 'string' ? envelope : JSON.stringify(envelope));
@@ -85,15 +95,15 @@ test('a well-formed snapshot is read; unsafe keys are dropped; the file is not m
 	const dir = tempDir(t);
 	const text = `{"schemaVersion":1,"cacheVersion":${EXTENSION_SESSION_CACHE_MIN_VERSION + 1},"cacheId":"prod","generatedAt":42,"entries":{"C:/a.jsonl":{"tokens":1},"__proto__":{"tokens":2}}}`;
 	const file = writeSnapshot(dir, text);
-	const before = fs.statSync(file).mtimeMs;
+	const before = readFileState(file);
 	const result = await readExtensionSessionCacheSnapshot(file);
 	assert.equal(result.ok, true);
 	if (!result.ok) { return; }
 	assert.equal(result.snapshot.cacheVersion, EXTENSION_SESSION_CACHE_MIN_VERSION + 1, 'a newer extension build is accepted');
 	assert.equal(result.snapshot.generatedAt, 42);
 	assert.deepEqual([...result.snapshot.entries.keys()], ['C:/a.jsonl']);
-	assert.equal(fs.readFileSync(file, 'utf8'), text);
-	assert.equal(fs.statSync(file).mtimeMs, before);
+	assert.equal(before.text, text);
+	assert.deepEqual(readFileState(file), before, 'the snapshot is not modified');
 });
 
 test('unusable snapshots are skipped with a reason, never thrown', async t => {
@@ -187,9 +197,15 @@ test('conversion: estimated totals, no repository, unresolved attributes, no bil
 test('the accepted cache version tracks the extension\'s CACHE_VERSION', () => {
 	// A bump there means entries carry figures the parser no longer produces. Check the conversion
 	// in src/extensionSessionCache.ts still holds and raise EXTENSION_SESSION_CACHE_MIN_VERSION with it.
-	let root = __dirname;
-	while (!fs.existsSync(path.join(root, 'vscode-extension', 'src', 'extension.ts')) && path.dirname(root) !== root) { root = path.dirname(root); }
-	const source = fs.readFileSync(path.join(root, 'vscode-extension', 'src', 'extension.ts'), 'utf8');
+	// Walk up from the compiled test to the repository root, reading the file directly at each level.
+	let source: string | undefined;
+	for (let dir = __dirname; source === undefined; dir = path.dirname(dir)) {
+		try {
+			source = fs.readFileSync(path.join(dir, 'vscode-extension', 'src', 'extension.ts'), 'utf8');
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || path.dirname(dir) === dir) { throw error; }
+		}
+	}
 	const match = /private static readonly CACHE_VERSION = (\d+);/.exec(source);
 	assert.ok(match, 'CACHE_VERSION found in extension.ts');
 	assert.equal(Number(match![1]), EXTENSION_SESSION_CACHE_MIN_VERSION);

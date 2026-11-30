@@ -30,8 +30,23 @@ function useTempHome(t: TestContext): string {
 function sessionFile(home: string, id: string, content = '{"requests":[]}'): { file: string; stat: fs.Stats } {
 	const file = path.join(home, 'AppData', 'Roaming', 'Code', 'User', 'workspaceStorage', 'ws1', 'chatSessions', `${id}.json`);
 	fs.mkdirSync(path.dirname(file), { recursive: true });
-	fs.writeFileSync(file, content);
-	return { file, stat: fs.statSync(file) };
+	const fd = fs.openSync(file, 'w');
+	try {
+		fs.writeFileSync(fd, content);
+		return { file, stat: fs.fstatSync(fd) };
+	} finally {
+		fs.closeSync(fd);
+	}
+}
+
+/** A file's content and mtime read through one open handle, so both describe the same file. */
+function readFileState(file: string): { text: string; mtimeMs: number } {
+	const fd = fs.openSync(file, 'r');
+	try {
+		return { text: fs.readFileSync(fd, 'utf8'), mtimeMs: fs.fstatSync(fd).mtimeMs };
+	} finally {
+		fs.closeSync(fd);
+	}
 }
 
 function extensionEntry(stat: fs.Stats, tokens: number, overrides: Record<string, unknown> = {}) {
@@ -66,7 +81,7 @@ test('current entries are imported and served without parsing; stale and DB-back
 	});
 	const insiders = writeSnapshot(home, 'Code - Insiders', {});
 	fs.writeFileSync(insiders, '{"schemaVersion":1,"entries":{'); // corrupt
-	const before = [stable, insiders].map(f => ({ text: fs.readFileSync(f, 'utf8'), mtimeMs: fs.statSync(f).mtimeMs }));
+	const before = [stable, insiders].map(readFileState);
 
 	const result = await importExtensionSessionCache([current.file, changed.file, dbSession], {
 		snapshotPaths: [stable, insiders], now: new Date(2026, 10, 15),
@@ -86,7 +101,7 @@ test('current entries are imported and served without parsing; stale and DB-back
 	// Served from the seeded cache: the file itself ({"requests":[]}) would parse to no tokens.
 	assert.equal((await processSessionFile(current.file))?.tokens, 5000);
 
-	assert.deepEqual([stable, insiders].map(f => ({ text: fs.readFileSync(f, 'utf8'), mtimeMs: fs.statSync(f).mtimeMs })), before, 'snapshots untouched');
+	assert.deepEqual([stable, insiders].map(readFileState), before, 'snapshots untouched');
 
 	const again = await importExtensionSessionCache([current.file], { snapshotPaths: [stable] });
 	assert.equal(again.imported, 0);
