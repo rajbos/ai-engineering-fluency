@@ -28,6 +28,8 @@ Run `ls -a` for the live top level.
 ├── sharing-server/              ← Self-hosted team sharing API + dashboard (TypeScript, SQLite)
 ├── release-video/               ← Local narrated release-video generator (FFmpeg, local TTS)
 ├── evals/                        ← Synthetic Vally evaluation specs and fixtures
+├── github-action/                ← Distributable GitHub Action: per-PR AI-cost comment + repo
+│                                   AI-spend report (docs/specs/pr-ai-cost-action.md)
 ├── scripts/                     ← Build/release/CI helper scripts
 ├── omp-segment/                 ← Oh My Posh prompt segment showing token usage
 ├── assets/ , docs/              ← Brand assets / shared documentation (docs/README.md is the index)
