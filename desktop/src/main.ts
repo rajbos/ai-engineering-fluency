@@ -367,6 +367,8 @@ function getViewStats(): Promise<ViewStats> {
 
 /** True while the background warm-up (see warmChartData) owns the view stats walk. */
 let isWarmingViewStats = false;
+/** Delay before the startup warm-up, so the app is fully responsive right after launch. */
+const CHART_WARM_DELAY_MS = 30_000;
 
 /**
  * Builds the Chart (and Efficiency) data in the background, like the VS Code extension does at
@@ -380,6 +382,8 @@ async function warmChartData(): Promise<void> {
     try {
         // A Chart open waiting on this same walk loads its page itself once it finishes.
         await getChartPayload();
+        // Persist the enriched sessions so the next launch's warm-up only parses what changed.
+        await saveCache();
     } catch { /* retried on demand */ } finally {
         isWarmingViewStats = false;
     }
@@ -404,6 +408,7 @@ async function loadViewStats(): Promise<ViewStats> {
             files => {
                 const generation = dataGeneration;
                 return calculateViewStats(files, false, undefined, {
+                    yieldBetweenFiles: isWarmingViewStats,
                     // Hidden to the tray counts as "nobody waiting" too: closing the window only
                     // hides it and leaves currentPanel unchanged.
                     isCancelled: () => generation !== dataGeneration
@@ -1262,7 +1267,8 @@ app.whenReady().then(async () => {
         navigateToPanel(currentPanel);
         return getUsageStats();
     }).catch(() => { /* surfaced per-panel via the error page */ })
-        .finally(() => { void warmChartData(); });
+        // Deferred so the first minute after launch stays fully responsive.
+        .finally(() => { setTimeout(() => { void warmChartData(); }, CHART_WARM_DELAY_MS).unref(); });
 
     // Keep the data fresh after the startup scan: re-scan every 5 minutes. refreshStats() is
     // a no-op while another refresh is running, and reuses the session cache, so only new or
