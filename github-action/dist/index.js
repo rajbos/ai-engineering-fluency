@@ -147,6 +147,16 @@ async function upsertPrComment(token, owner, repo, prNumber, body) {
 // src/runCli.js
 import { spawnSync } from "node:child_process";
 var CLI_TIMEOUT_MS = 10 * 6e4;
+var CREDENTIAL_ENV = /TOKEN/i;
+function buildCliEnv(env) {
+  const clean = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (!CREDENTIAL_ENV.test(key)) {
+      clean[key] = value;
+    }
+  }
+  return clean;
+}
 async function runWorkItemsJson({ cliVersion, windowDays, repository, prNumber, workspace }) {
   const empty = {
     lastUpdated: (/* @__PURE__ */ new Date()).toISOString(),
@@ -158,6 +168,9 @@ async function runWorkItemsJson({ cliVersion, windowDays, repository, prNumber, 
     totals: { sessions: 0, tokens: 0, interactions: 0 }
   };
   const pkg = `@rajbos/ai-engineering-fluency@${cliVersion || "latest"}`;
+  if (!cliVersion || cliVersion === "latest") {
+    console.warn('[pr-ai-cost] cli-version is "latest" \u2014 pin it (e.g. cli-version: 0.8.1) so a compromised package release cannot run on this runner');
+  }
   const args = ["-y", pkg, "work-items", "--json", "--window", String(windowDays)];
   if (repository) {
     args.push("--repository", repository);
@@ -171,7 +184,7 @@ async function runWorkItemsJson({ cliVersion, windowDays, repository, prNumber, 
     encoding: "utf8",
     timeout: CLI_TIMEOUT_MS,
     maxBuffer: 64 * 1024 * 1024,
-    env: { ...process.env }
+    env: buildCliEnv(process.env)
   });
   if (result.error) {
     console.warn(`[pr-ai-cost] could not spawn npx (${result.error.message}); continuing without local data`);

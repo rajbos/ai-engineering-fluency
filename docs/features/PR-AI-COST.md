@@ -119,6 +119,11 @@ See [`github-action/README.md`](../../github-action/README.md) for the full tabl
 `comment-url`, `pr-sessions`, `pr-tokens`, `pr-cost-usd`, `pr-ai-credits`, `pr-corrections`,
 `ai-spend-reported`).
 
+**Pin `cli-version`** (e.g. `cli-version: 0.8.1`) in real repositories: the action spawns
+`npx` with a scrubbed environment (no token env vars reach the child process), but pinning
+keeps a compromised package release from running on your runner at all. The action logs a
+warning when `cli-version` is `latest`.
+
 ## Privacy
 
 - The action sends the sharing server **repo-level aggregates only** (sessions, tokens, cost,

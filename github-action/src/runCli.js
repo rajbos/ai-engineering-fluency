@@ -11,6 +11,26 @@ import { spawnSync } from 'node:child_process';
 const CLI_TIMEOUT_MS = 10 * 60_000;
 
 /**
+ * Any env var whose name contains TOKEN (GH_TOKEN, GITHUB_TOKEN,
+ * INPUT_GITHUB_TOKEN, INPUT_SHARING_SERVER_TOKEN, ACTIONS_RUNTIME_TOKEN, ...) is a
+ * credential, so none of them may reach the spawned CLI process: a compromised or
+ * buggy package release would otherwise run with the runner's tokens.
+ */
+const CREDENTIAL_ENV = /TOKEN/i;
+
+/**
+ * The environment for the spawned CLI: the runner's env minus every credential.
+ * Pure (and exported) so tests can assert no token leaks into the child process.
+ */
+export function buildCliEnv(env) {
+	const clean = {};
+	for (const [key, value] of Object.entries(env)) {
+		if (!CREDENTIAL_ENV.test(key)) { clean[key] = value; }
+	}
+	return clean;
+}
+
+/**
  * @returns {Promise<object>} the `work-items --json` payload, or an empty-shaped payload on failure.
  */
 export async function runWorkItemsJson({ cliVersion, windowDays, repository, prNumber, workspace }) {
@@ -24,6 +44,9 @@ export async function runWorkItemsJson({ cliVersion, windowDays, repository, prN
 		totals: { sessions: 0, tokens: 0, interactions: 0 },
 	};
 	const pkg = `@rajbos/ai-engineering-fluency@${cliVersion || 'latest'}`;
+	if (!cliVersion || cliVersion === 'latest') {
+		console.warn('[pr-ai-cost] cli-version is "latest" — pin it (e.g. cli-version: 0.8.1) so a compromised package release cannot run on this runner');
+	}
 	const args = ['-y', pkg, 'work-items', '--json', '--window', String(windowDays)];
 	if (repository) { args.push('--repository', repository); }
 	if (prNumber !== undefined) { args.push('--pr', String(prNumber)); }
@@ -34,7 +57,7 @@ export async function runWorkItemsJson({ cliVersion, windowDays, repository, prN
 		encoding: 'utf8',
 		timeout: CLI_TIMEOUT_MS,
 		maxBuffer: 64 * 1024 * 1024,
-		env: { ...process.env },
+		env: buildCliEnv(process.env),
 	});
 	if (result.error) {
 		console.warn(`[pr-ai-cost] could not spawn npx (${result.error.message}); continuing without local data`);
