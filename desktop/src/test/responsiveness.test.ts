@@ -7,7 +7,9 @@ import {
     createBusyTracker,
     createResponsivenessStats,
     formatStall,
+    inputObserverStatusFor,
     parseInputDelayReport,
+    parseInputObserverStatus,
     toInputDelayReport,
 } from '../responsiveness';
 
@@ -108,4 +110,37 @@ test('stats: describe() reports the worst of each measurement and what ran durin
 
 test('formatStall: omits the running part when nothing was tracked', () => {
     assert.equal(formatStall({ at: 0, maxMs: 300, p99Ms: 20, windowMs: 2_000, busy: [] }), 'worst tick 300 ms (p99 20 ms over 2000 ms)');
+});
+
+test('inputObserverStatusFor: running only when the renderer supports Event Timing', () => {
+    assert.deepEqual(inputObserverStatusFor(['event', 'longtask']), { state: 'running' });
+    assert.deepEqual(inputObserverStatusFor(['longtask']), { state: 'unsupported' });
+    assert.deepEqual(inputObserverStatusFor([]), { state: 'unsupported' });
+    assert.deepEqual(inputObserverStatusFor(undefined), { state: 'unsupported' }, 'no PerformanceObserver support list at all');
+});
+
+test('parseInputObserverStatus: accepts the three states from a page and drops anything else', () => {
+    assert.deepEqual(parseInputObserverStatus({ state: 'running' }), { state: 'running' });
+    assert.deepEqual(parseInputObserverStatus({ state: 'unsupported', extra: 1 }), { state: 'unsupported' });
+    assert.deepEqual(parseInputObserverStatus({ state: 'failed', message: 'boom' }), { state: 'failed', message: 'boom' });
+    assert.equal(parseInputObserverStatus({ state: 'failed', message: 'x'.repeat(500) })!.state, 'failed');
+    assert.equal((parseInputObserverStatus({ state: 'failed', message: 'x'.repeat(500) }) as { message: string }).message.length, 200, 'the message is bounded');
+    for (const bad of [null, 'running', {}, { state: 'failed' }, { state: 'nope' }, { state: 5 }]) {
+        assert.equal(parseInputObserverStatus(bad), null, JSON.stringify(bad));
+    }
+});
+
+test('stats: a quiet input-delay line is only claimed while the observer is running', () => {
+    const stats = createResponsivenessStats();
+    assert.match(stats.describe().join('\n'), /Page input delay: none at or above/, 'before any page reported');
+    stats.recordInputObserverStatus({ state: 'running' });
+    assert.match(stats.describe().join('\n'), /Page input delay: none at or above/);
+    stats.recordInputObserverStatus({ state: 'unsupported' });
+    assert.match(stats.describe().join('\n'), /not measured — this renderer has no Event Timing support/);
+    stats.recordInputObserverStatus({ state: 'failed', message: 'boom' });
+    assert.match(stats.describe().join('\n'), /not measured — the observer failed to start \(boom\)/);
+    // A delay that was measured stays visible while the observer runs.
+    stats.recordInputObserverStatus({ state: 'running' });
+    stats.recordInputDelay({ name: 'click', delayMs: 250, durationMs: 400 }, 'chart', 1_000);
+    assert.match(stats.describe(2_000).join('\n'), /worst 250 ms for click on chart/);
 });

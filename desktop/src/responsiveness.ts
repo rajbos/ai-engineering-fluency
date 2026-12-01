@@ -106,6 +106,26 @@ export function toInputDelayReport(entry: InputTimingEntry, thresholdMs = INPUT_
     return { name: String(entry.name).slice(0, 40), delayMs, durationMs: Math.round(entry.duration) };
 }
 
+/** Whether the page's input-delay observer is running; without it "no slow input" would look the same as "not measured". */
+export type InputObserverStatus =
+    | { state: 'running' }
+    | { state: 'unsupported' }
+    | { state: 'failed'; message: string };
+
+/** The status for a renderer whose Event Timing entry types are `supportedTypes` (undefined: no PerformanceObserver). */
+export function inputObserverStatusFor(supportedTypes: readonly string[] | undefined): InputObserverStatus {
+    return supportedTypes?.includes('event') ? { state: 'running' } : { state: 'unsupported' };
+}
+
+/** Validates a status that arrived over IPC from a page; anything malformed is dropped. */
+export function parseInputObserverStatus(value: unknown): InputObserverStatus | null {
+    if (typeof value !== 'object' || value === null) { return null; }
+    const { state, message } = value as Record<string, unknown>;
+    if (state === 'running' || state === 'unsupported') { return { state }; }
+    if (state === 'failed' && typeof message === 'string') { return { state, message: message.slice(0, 200) }; }
+    return null;
+}
+
 /** Validates a report that arrived over IPC from a page; anything malformed is dropped. */
 export function parseInputDelayReport(value: unknown): InputDelayReport | null {
     if (typeof value !== 'object' || value === null) { return null; }
@@ -127,6 +147,8 @@ export interface ResponsivenessStats {
     recordStall(stall: StallRecord): void;
     recordClick(command: string, latencyMs: number, at?: number): void;
     recordInputDelay(report: InputDelayReport, panel: string, at?: number): void;
+    /** The latest page's observer status; an observer that is not running is stated in the report. */
+    recordInputObserverStatus(status: InputObserverStatus): void;
     /** Plain-text lines for the Diagnostics report. */
     describe(now?: number): string[];
 }
@@ -144,12 +166,20 @@ export function formatStall(stall: StallRecord): string {
     return `worst tick ${stall.maxMs} ms (p99 ${stall.p99Ms} ms over ${stall.windowMs} ms)${busy}`;
 }
 
+function describeInputDelay(status: InputObserverStatus | undefined, worst: InputDelayRecord | undefined, count: number, now: number): string {
+    if (status?.state === 'failed') { return `  Page input delay: not measured — the observer failed to start (${status.message})`; }
+    if (status?.state === 'unsupported') { return '  Page input delay: not measured — this renderer has no Event Timing support'; }
+    if (!worst) { return `  Page input delay: none at or above ${INPUT_DELAY_REPORT_THRESHOLD_MS} ms`; }
+    return `  Page input delay: worst ${worst.delayMs} ms for ${worst.name} on ${worst.panel} (${ago(worst.at, now)}); ${count} at or above ${INPUT_DELAY_REPORT_THRESHOLD_MS} ms`;
+}
+
 /** Keeps the worst and the most recent of each measurement since the app started. */
 export function createResponsivenessStats(): ResponsivenessStats {
     let worstStall: StallRecord | undefined;
     let lastStall: StallRecord | undefined;
     let worstClick: ClickRecord | undefined;
     let worstInput: InputDelayRecord | undefined;
+    let observerStatus: InputObserverStatus | undefined;
     let stalls = 0;
     let slowClicks = 0;
     let slowInputs = 0;
@@ -167,6 +197,7 @@ export function createResponsivenessStats(): ResponsivenessStats {
             slowInputs++;
             if (!worstInput || report.delayMs > worstInput.delayMs) { worstInput = { ...report, at, panel }; }
         },
+        recordInputObserverStatus(status) { observerStatus = status; },
         describe(now = Date.now()) {
             const lines = ['Responsiveness (since the app started):'];
             lines.push(worstStall
@@ -176,9 +207,7 @@ export function createResponsivenessStats(): ResponsivenessStats {
             lines.push(worstClick
                 ? `  Click to handler: worst ${worstClick.latencyMs} ms for "${worstClick.command}" (${ago(worstClick.at, now)}); ${slowClicks} at or above ${CLICK_LATENCY_LOG_THRESHOLD_MS} ms`
                 : '  Click to handler: no clicks measured yet');
-            lines.push(worstInput
-                ? `  Page input delay: worst ${worstInput.delayMs} ms for ${worstInput.name} on ${worstInput.panel} (${ago(worstInput.at, now)}); ${slowInputs} at or above ${INPUT_DELAY_REPORT_THRESHOLD_MS} ms`
-                : `  Page input delay: none at or above ${INPUT_DELAY_REPORT_THRESHOLD_MS} ms`);
+            lines.push(describeInputDelay(observerStatus, worstInput, slowInputs, now));
             return lines;
         },
     };

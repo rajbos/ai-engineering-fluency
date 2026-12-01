@@ -21,7 +21,7 @@ import {
     saveCache,
 } from '../../cli/src/helpers';
 import { startEventLoopMonitor, type EventLoopMonitor } from '../../src/utils/eventLoopMonitor';
-import { CLICK_LATENCY_LOG_THRESHOLD_MS, clickLatencyMs, createBusyTracker, createResponsivenessStats, formatStall, parseInputDelayReport } from './responsiveness';
+import { CLICK_LATENCY_LOG_THRESHOLD_MS, clickLatencyMs, createBusyTracker, createResponsivenessStats, formatStall, parseInputDelayReport, parseInputObserverStatus } from './responsiveness';
 import { setCopilotCliOtelLogger, setCopilotCliOtelSnapshotPath } from '../../src/copilotCliOtel';
 import { getExtensionOtelIndexSnapshotPaths, type ExtensionStorageEnv } from '../../src/extensionSessionCache';
 import * as os from 'os';
@@ -1081,6 +1081,16 @@ function pushTeamServerStateToDiagnostics(): void {
 // ---------------------------------------------------------------------------
 
 function registerIpcHandlers(): void {
+    // Whether the page's input-delay observer is running (reported once per page load), so a quiet
+    // report can be told apart from an observer that never worked.
+    ipcMain.on('input-observer-status', (_event, value: unknown) => {
+        const status = parseInputObserverStatus(value);
+        if (!status) { return; }
+        responsiveness.recordInputObserverStatus(status);
+        const detail = status.state === 'failed' ? `: ${status.message}` : '';
+        console.log(`[responsiveness] page input-delay observer on "${currentPanel}": ${status.state}${detail}`);
+    });
+
     // The page's own input delay (a busy page, not a busy main process), reported by the preload.
     ipcMain.on('input-delay', (_event, value: unknown) => {
         const report = parseInputDelayReport(value);

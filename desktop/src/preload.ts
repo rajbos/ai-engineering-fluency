@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import { createPersistedViewState } from '../../src/webview/shared/persistedViewState';
-import { toInputDelayReport, type InputTimingEntry } from './responsiveness';
+import { inputObserverStatusFor, toInputDelayReport, type InputObserverStatus, type InputTimingEntry } from './responsiveness';
 
 // Expose a VS Code-compatible API shim so the existing IIFE webview bundles
 // (compiled with `external: ['vscode']`) can call acquireVsCodeApi() as a global.
@@ -37,13 +37,26 @@ ipcRenderer.on('host-message', (_event, message: unknown) => {
 });
 
 // Report input events this page took long to start handling (its own thread was busy), so a slow
-// click can be told apart from one the main process delayed. Best effort: Event Timing may be
-// unavailable, in which case only the main-process measurements exist.
-try {
+// click can be told apart from one the main process delayed. The observer's own status is reported
+// too, so "no slow input" in Diagnostics can be told apart from "not measured" when Event Timing is
+// unavailable or the observer cannot start.
+function startInputDelayObserver(): InputObserverStatus {
+    const supported = (PerformanceObserver as { supportedEntryTypes?: readonly string[] }).supportedEntryTypes;
+    const status = inputObserverStatusFor(supported);
+    if (status.state !== 'running') { return status; }
     new PerformanceObserver((list) => {
         for (const entry of list.getEntries()) {
             const report = toInputDelayReport(entry as unknown as InputTimingEntry);
             if (report) { ipcRenderer.send('input-delay', report); }
         }
     }).observe({ type: 'event', durationThreshold: 104, buffered: true } as PerformanceObserverInit);
-} catch { /* not supported in this renderer */ }
+    return status;
+}
+
+let observerStatus: InputObserverStatus;
+try {
+    observerStatus = startInputDelayObserver();
+} catch (err) {
+    observerStatus = { state: 'failed', message: err instanceof Error ? err.message : String(err) };
+}
+ipcRenderer.send('input-observer-status', observerStatus);
