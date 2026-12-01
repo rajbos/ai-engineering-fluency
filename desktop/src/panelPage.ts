@@ -165,8 +165,9 @@ function panelPayloadScript(windowKey: string, data: object, host: PanelHost): s
 }
 
 /** Plain-text diagnostic report, shown in the Diagnostics view and copied by "Copy report". */
-export function buildDiagnosticReport(sessionFileCount: number, appVersion: string): string {
-    return `AI Engineering Fluency — Desktop Diagnostic Report\n${'='.repeat(50)}\n\nVersion: ${appVersion}\nSession files found: ${sessionFileCount}\nTimestamp: ${new Date().toISOString()}`;
+export function buildDiagnosticReport(sessionFileCount: number, appVersion: string, responsivenessLines: string[] = []): string {
+    const responsiveness = responsivenessLines.length > 0 ? `\n\n${responsivenessLines.join('\n')}` : '';
+    return `AI Engineering Fluency — Desktop Diagnostic Report\n${'='.repeat(50)}\n\nVersion: ${appVersion}\nSession files found: ${sessionFileCount}\nTimestamp: ${new Date().toISOString()}${responsiveness}`;
 }
 
 /** Same bounds the extension applies to the Diagnostics session table. */
@@ -270,6 +271,8 @@ export interface PanelDataSource {
     getCustomizationMatrix?(): Promise<WorkspaceCustomizationMatrix | undefined>;
     /** The desktop's GitHub sign-in and Team Server state, for the Diagnostics view's GitHub and Backend tabs. */
     getTeamServerSnapshot?(): TeamServerSnapshot | undefined;
+    /** Main-process stall, click-latency and input-delay summary for the Diagnostics report. */
+    getResponsivenessLines?(): string[];
 }
 
 /**
@@ -385,7 +388,7 @@ export async function buildPanelHtml(panel: PanelId, host: PanelHost, data: Pane
         const cache = getCacheStats();
         const diagData = {
             ...buildDiagnosticsViewData({
-                report: buildDiagnosticReport(files.length, appVersion),
+                report: buildDiagnosticReport(files.length, appVersion, data.getResponsivenessLines?.()),
                 sessionFiles,
                 detailedSessionFiles,
                 sessionFolders: buildSessionFolderData(files, { findEcosystem: f => getEcosystems().find(e => e.handles(f)) ?? null, homeDir: os.homedir() }),

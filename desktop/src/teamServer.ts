@@ -144,6 +144,8 @@ export interface TeamServerSyncHooks {
     onStatusChange: (status: TeamServerStatus) => void;
     /** The fluency score the Fluency Score panel shows; uploaded to `/api/fluency-score` after the rollups. */
     getFluencyScore: () => Promise<FluencyScoreSource>;
+    /** Optional: records the sync as main-process work, so a stall during it is attributed (see responsiveness.ts). */
+    trackBusy?: <T>(label: string, fn: () => Promise<T>) => Promise<T>;
 }
 
 export class DesktopTeamServerSync {
@@ -259,7 +261,7 @@ export class DesktopTeamServerSync {
     /** Upload now. A sync already running is joined rather than started twice. */
     syncNow(): Promise<TeamServerStatus> {
         if (this.inFlight) { return this.inFlight; }
-        const run = this.runSync().finally(() => { this.inFlight = undefined; });
+        const run = (this.hooks.trackBusy ? this.hooks.trackBusy('team server sync', () => this.runSync()) : this.runSync()).finally(() => { this.inFlight = undefined; });
         this.inFlight = run;
         return run;
     }

@@ -126,7 +126,7 @@ test('scanWorkspaceCustomizationFiles: excluded directories are not descended in
 test('getModeType: object modes resolve by kind', () => {
 	assert.equal(getModeType({}), 'ask');
 	assert.equal(getModeType({ kind: 'ask' }), 'ask');
-	assert.equal(getModeType({ kind: 'edit' }), 'edit');
+	assert.equal(getModeType({ kind: 'edit' }), 'ask');
 	assert.equal(getModeType({ kind: 'unknown-kind' }), 'ask');
 	assert.equal(getModeType({ kind: 'agent' }), 'agent');
 	assert.equal(getModeType({ kind: 'agent', id: 'agent' }), 'agent');

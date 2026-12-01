@@ -105,7 +105,7 @@ type FluencyMetrics = NonNullable<DailyRollupValue['fluencyMetrics']>;
 
 /** Fluency metric keys representing simple counts that are summed during rollup merge. */
 const NUMERIC_FLUENCY_FIELDS = [
-	'askModeCount', 'editModeCount', 'agentModeCount', 'planModeCount',
+	'askModeCount', 'agentModeCount', 'planModeCount',
 	'customAgentModeCount', 'cliModeCount', 'multiTurnSessions', 'multiFileEdits', 'sessionCount'
 ] as const satisfies ReadonlyArray<keyof FluencyMetrics>;
 

@@ -67,7 +67,7 @@ export interface UploadRow {
  */
 export interface UploadActivity {
 	sessions?: number;
-	modes?: { ask?: number; edit?: number; agent?: number; plan?: number; customAgent?: number; cli?: number };
+	modes?: { ask?: number; agent?: number; plan?: number; customAgent?: number; cli?: number };
 	toolCalls?: number;
 	toolsByName?: Record<string, number>;
 	mcpCalls?: number;

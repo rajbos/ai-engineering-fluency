@@ -33,7 +33,7 @@ The extension's `calculateMaturityScores()` method computes fluency scores based
 
 | Category | Metrics |
 |----------|---------|
-| **Mode Usage** | • ask, edit, agent, plan, customAgent counts |
+| **Mode Usage** | • ask, agent, plan, customAgent counts |
 | **Tool Calls** | • Total calls<br>• Breakdown by tool name (slash commands) |
 | **Context References** | • 13+ reference types: #file, #selection, @workspace, etc.<br>• Breakdown by kind and path |
 | **MCP Tools** | • Total MCP invocations<br>• Usage by server and tool |
@@ -78,7 +78,6 @@ The extension's `calculateMaturityScores()` method computes fluency scores based
 {
   // Mode usage counts
   askModeCount: 10,
-  editModeCount: 2,
   agentModeCount: 3,
   planModeCount: 0,
   customAgentModeCount: 0,

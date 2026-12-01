@@ -681,7 +681,6 @@ export interface ToolCallUsage {
 
 export interface ModeUsage {
   ask: number; // Regular chat mode
-  edit: number; // Edit mode interactions
   agent: number; // Agent mode interactions (standard agent mode)
   plan: number; // Plan mode interactions (built-in plan agent)
   customAgent: number; // Custom agent mode interactions (.agent.md files)
@@ -1142,7 +1141,6 @@ export interface ConversationPatterns {
 }
 
 export interface AgentTypeUsage {
-  editsAgent: number; // github.copilot.editsAgent usage
   defaultAgent: number; // github.copilot.default usage
   workspaceAgent: number; // github.copilot.workspace usage
   other: number; // Other agents
@@ -1710,7 +1708,7 @@ export interface ChatTurn {
   timestamp: string | null;
   /** ISO time of the last assistant/tool event of this turn, when the source records it. Absent means unknown, never an estimate. */
   endTimestamp?: string | null;
-  mode: "ask" | "edit" | "agent" | "plan" | "customAgent" | "cli";
+  mode: "ask" | "agent" | "plan" | "customAgent" | "cli";
   userMessage: string;
   assistantResponse: string;
   model: string | null;

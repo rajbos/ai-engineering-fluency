@@ -25,7 +25,7 @@ export function escapeHtml(text: unknown): string {
 }
 
 export const MODE_LABELS: Record<(typeof MODE_KEYS)[number], string> = {
-	ask: 'Ask', edit: 'Edit', agent: 'Agent', plan: 'Plan', customAgent: 'Custom agent', cli: 'CLI / desktop agent',
+	ask: 'Ask', agent: 'Agent', plan: 'Plan', customAgent: 'Custom agent', cli: 'CLI / desktop agent',
 };
 
 function modeTotal(totals: ActivityTotals): number {

@@ -14,7 +14,11 @@ export const MAX_INTERACTIONS = 100_000;
 /** Maximum JSON payload size (bytes) for the fluencyMetrics field per entry. */
 export const MAX_FLUENCY_METRICS_JSON_BYTES = 10_000; // 10 KB per entry
 
-/** Interaction-mode counters accepted in `activity.modes`; anything else is rejected. */
+/**
+ * Interaction-mode counters accepted in `activity.modes`; anything else is rejected.
+ * `edit` is a retired Copilot mode: older clients still send it, so it stays accepted
+ * (and ignored) rather than rejecting their uploads.
+ */
 export const ACTIVITY_MODE_KEYS = ['ask', 'edit', 'agent', 'plan', 'customAgent', 'cli'] as const;
 
 /**

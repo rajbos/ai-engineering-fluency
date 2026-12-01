@@ -19,7 +19,7 @@ describe('validateEntry: team-safe extras', () => {
 		assert.equal(validateEntry({
 			...base, estimatedCostUsd: 0.125, clientVersion: '0.42.0',
 			activity: {
-				sessions: 3, modes: { ask: 1, edit: 0, agent: 4, plan: 1, customAgent: 0, cli: 2 },
+				sessions: 3, modes: { ask: 1, agent: 4, plan: 1, customAgent: 0, cli: 2 },
 				toolCalls: 12, toolsByName: { read_file: 7, run_in_terminal: 5 },
 				mcpCalls: 2, mcpByServer: { github: 2 },
 			},

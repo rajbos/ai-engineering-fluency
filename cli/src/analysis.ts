@@ -239,7 +239,7 @@ export function createEmptyUsageAnalysisPeriod(): UsageAnalysisPeriod {
 	return {
 		sessions: 0,
 		toolCalls: { total: 0, byTool: {} },
-		modeUsage: { ask: 0, edit: 0, agent: 0, plan: 0, customAgent: 0, cli: 0 },
+		modeUsage: { ask: 0, agent: 0, plan: 0, customAgent: 0, cli: 0 },
 		contextReferences: createEmptyContextRefs(),
 		mcpTools: { total: 0, byServer: {}, byTool: {} },
 		modelSwitching: {
@@ -298,7 +298,6 @@ export function createEmptyUsageAnalysisPeriod(): UsageAnalysisPeriod {
 			maxTurnsInSession: 0,
 		},
 		agentTypes: {
-			editsAgent: 0,
 			defaultAgent: 0,
 			workspaceAgent: 0,
 			other: 0,

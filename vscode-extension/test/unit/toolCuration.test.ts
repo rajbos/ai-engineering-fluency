@@ -45,7 +45,7 @@ function emptyPeriod(): UsageAnalysisPeriod {
 	return {
 		sessions: 0,
 		toolCalls: { total: 0, byTool: {} },
-		modeUsage: { ask: 0, edit: 0, agent: 0, plan: 0, customAgent: 0, cli: 0 },
+		modeUsage: { ask: 0, agent: 0, plan: 0, customAgent: 0, cli: 0 },
 		contextReferences: {
 			file: 0, selection: 0, implicitSelection: 0, symbol: 0, codebase: 0,
 			workspace: 0, terminal: 0, vscode: 0, terminalLastCommand: 0,
@@ -69,7 +69,7 @@ function emptyPeriod(): UsageAnalysisPeriod {
 		applyUsage: { totalApplies: 0, totalCodeBlocks: 0, applyRate: 0 },
 		sessionDuration: { totalDurationMs: 0, avgDurationMs: 0, avgFirstProgressMs: 0, avgTotalElapsedMs: 0, avgWaitTimeMs: 0, activeDurationMs: 0 },
 		conversationPatterns: { multiTurnSessions: 0, singleTurnSessions: 0, avgTurnsPerSession: 0, maxTurnsInSession: 0 },
-		agentTypes: { editsAgent: 0, defaultAgent: 0, workspaceAgent: 0, other: 0 },
+		agentTypes: { defaultAgent: 0, workspaceAgent: 0, other: 0 },
 	};
 }
 

@@ -25,7 +25,6 @@ You can access the Usage Analysis Dashboard in three ways:
 The dashboard tracks these interaction modes:
 
 - **💬 Ask Mode (Chat)**: Regular conversational interactions where you ask Copilot questions or request explanations in the chat panel
-- **✏️ Edit Mode**: Interactions where Copilot directly edits your code inline using the edits agent (triggered via inline edit UI or commands)
 - **🤖 Agent Mode**: Autonomous task execution where Copilot operates as an independent agent in the chat panel
 - **📋 Plan Mode / ⚡ Custom Agent**: Plan-mode and custom-agent (.agent.md) interactions
 - **🖥️ CLI**: Interactions in terminal-based agent CLIs (Copilot CLI, Claude Code CLI, OpenCode, Crush, Mistral Vibe, Hermes, Pi, etc.)
@@ -36,14 +35,12 @@ The dashboard tracks these interaction modes:
 **Data Source**: 
 - JSON files: 
   - Agent mode: `mode.id = "agent"` at session level
-  - Edit mode: `agent.id = "github.copilot.editsAgent"` at request level
-  - Ask mode: Default when neither agent nor edit mode indicators are present
+  - Ask mode: Default when no agent mode indicator is present
 - JSONL files: All treated as agent mode (Copilot CLI sessions)
 
 **Key Points:**
 - Agent mode is determined at the **session level**, not per-request
 - When you start an agent mode session in VS Code, ALL interactions in that session count as agent mode
-- Inline code edits (Edit Mode) use a specific agent ID and override the session mode
 - JSONL files from `~/.copilot/session-state/` are always agent mode (Copilot CLI)
 
 ### 2. Context References
@@ -149,7 +146,6 @@ Session analysis data is cached alongside token counts to improve performance:
 ### Mode Usage Patterns
 
 - **High Ask Mode**: You primarily use Copilot for questions and guidance
-- **High Edit Mode**: You frequently use Copilot to directly modify code
 - **High Agent Mode**: You leverage autonomous features or use Copilot CLI
 
 ### Context Reference Patterns
@@ -176,7 +172,7 @@ Session analysis data is cached alongside token counts to improve performance:
 ## Tips for Optimization
 
 1. **Provide Rich Context**: Use #file, #selection, #terminalLastCommand, #changes, and @workspace to give Copilot better context
-2. **Try Different Modes**: Experiment with ask vs. edit mode for different tasks
+2. **Try Different Modes**: Experiment with ask vs. agent mode for different tasks
 3. **Leverage Agent Mode**: For complex tasks, consider using agent mode or Copilot CLI
 4. **Monitor Tool Usage**: Tools can extend Copilot's capabilities - check which are being used
 5. **Explore MCP**: If available, MCP tools can provide additional functionality

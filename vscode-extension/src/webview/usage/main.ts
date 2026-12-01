@@ -699,7 +699,6 @@ readonly gradient: string;
 
 const MODE_BAR_CONFIGS: readonly ModeBarConfig[] = [
 { label: '\u{1F4AC} Ask Mode',    key: 'ask',         gradient: 'linear-gradient(90deg, #3b82f6, #60a5fa)' },
-{ label: '\u270F\uFE0F Edit Mode',   key: 'edit',        gradient: 'linear-gradient(90deg, #10b981, #34d399)' },
 { label: '\u{1F916} Agent Mode',  key: 'agent',       gradient: 'linear-gradient(90deg, #7c3aed, #a855f7)' },
 { label: '\u{1F4CB} Plan Mode',   key: 'plan',        gradient: 'linear-gradient(90deg, #f59e0b, #fbbf24)' },
 { label: '\u26A1 Custom Agent',   key: 'customAgent', gradient: 'linear-gradient(90deg, #ec4899, #f472b6)' },
@@ -721,7 +720,7 @@ return `
 
 /** Renders the full bar-chart column for a single time period's mode usage. */
 function renderModeBarChart(modeUsage: ModeUsage, title: string): string {
-const total = modeUsage.ask + modeUsage.edit + modeUsage.agent + modeUsage.plan + modeUsage.customAgent + modeUsage.cli + (modeUsage.cliApp ?? 0) + (modeUsage.claudeDesktop ?? 0) + (modeUsage.claudeVsCode ?? 0);
+const total = modeUsage.ask + modeUsage.agent + modeUsage.plan + modeUsage.customAgent + modeUsage.cli + (modeUsage.cliApp ?? 0) + (modeUsage.claudeDesktop ?? 0) + (modeUsage.claudeVsCode ?? 0);
 const bars = MODE_BAR_CONFIGS
 .map(({ label, key, gradient }) => renderModeBarItem(label, modeUsage[key] ?? 0, total, gradient))
 .join('');
@@ -1391,7 +1390,6 @@ function sanitizeModeUsage(mode: unknown): ModeUsage {
 	const m = asRecord(mode) ?? {};
 	return {
 		ask: coerceNumber(m.ask),
-		edit: coerceNumber(m.edit),
 		agent: coerceNumber(m.agent),
 		plan: coerceNumber(m.plan),
 		customAgent: coerceNumber(m.customAgent),

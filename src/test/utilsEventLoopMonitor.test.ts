@@ -1,7 +1,7 @@
 import test from 'node:test';
 import * as assert from 'node:assert/strict';
 
-import { startEventLoopMonitor, type EventLoopLagReport } from '../../src/utils/eventLoopMonitor';
+import { startEventLoopMonitor, type EventLoopLagReport } from '../utils/eventLoopMonitor';
 
 /** Blocks the event loop synchronously for `ms` — the exact failure mode being monitored. */
 function blockFor(ms: number): void {

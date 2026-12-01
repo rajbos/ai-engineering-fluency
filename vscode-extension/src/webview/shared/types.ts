@@ -21,7 +21,7 @@ export type CategoryLevelData = {
 	levels: LevelInfo[];
 };
 
-export type ModeUsage = { ask: number; edit: number; agent: number; plan: number; customAgent: number; cli: number; cliApp?: number; claudeDesktop?: number; claudeVsCode?: number };
+export type ModeUsage = { ask: number; agent: number; plan: number; customAgent: number; cli: number; cliApp?: number; claudeDesktop?: number; claudeVsCode?: number };
 
 /**
  * ModeUsage keys computed from session *content* (not just path) that distinguish an

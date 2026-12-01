@@ -58,7 +58,7 @@ export interface EclipseTurn {
 	userText: string;
 	assistantText: string;
 	model: string | null;
-	/** Eclipse chat mode for the user record (e.g. "agent", "ask", "edit"). */
+	/** Eclipse chat mode for the user record (e.g. "agent", "ask"). */
 	mode: string | null;
 	/** Reasoning effort reported on the copilot reply (e.g. "medium"), when present. */
 	reasoningEffort: string | null;

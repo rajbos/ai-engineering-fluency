@@ -19,7 +19,7 @@ import type { UsageAnalysisStats, UsageAnalysisPeriod, WorkspaceCustomizationMat
 
 function emptyFd() {
     return {
-        askModeCount: 0, editModeCount: 0, agentModeCount: 0,
+        askModeCount: 0, agentModeCount: 0,
         planModeCount: 0, customAgentModeCount: 0, cliModeCount: 0,
         toolCallsTotal: 0, toolCallsByTool: {} as Record<string, number>,
         ctxFile: 0, ctxSelection: 0, ctxSymbol: 0,
@@ -33,7 +33,7 @@ function emptyFd() {
         standardModels: new Set<string>(), premiumModels: new Set<string>(),
         lowCostModels: new Set<string>(), mediumCostModels: new Set<string>(), highCostModels: new Set<string>(),
         multiFileEdits: 0, filesPerEditSum: 0, filesPerEditCount: 0,
-        editsAgentCount: 0, workspaceAgentCount: 0,
+        workspaceAgentCount: 0,
         autoSessions: 0, foundryWindowsSessions: 0, unknownProviderSessions: 0,
         selectedModelExtensions: new Set<string>(), unknownProviderModels: new Set<string>(),
         repositories: new Set<string>(), repositoriesWithCustomization: new Set<string>(),
@@ -47,7 +47,7 @@ function emptyPeriod(): UsageAnalysisPeriod {
     return {
         sessions: 0,
         toolCalls: { total: 0, byTool: {} },
-        modeUsage: { ask: 0, edit: 0, agent: 0, plan: 0, customAgent: 0, cli: 0 },
+        modeUsage: { ask: 0, agent: 0, plan: 0, customAgent: 0, cli: 0 },
         contextReferences: {
             file: 0, selection: 0, implicitSelection: 0, symbol: 0, codebase: 0,
             workspace: 0, terminal: 0, vscode: 0, terminalLastCommand: 0,
@@ -70,7 +70,7 @@ function emptyPeriod(): UsageAnalysisPeriod {
         applyUsage: { totalApplies: 0, totalCodeBlocks: 0, applyRate: 0 },
         sessionDuration: { totalDurationMs: 0, avgDurationMs: 0, avgFirstProgressMs: 0, avgTotalElapsedMs: 0, avgWaitTimeMs: 0, activeDurationMs: 0 },
         conversationPatterns: { multiTurnSessions: 0, singleTurnSessions: 0, avgTurnsPerSession: 0, maxTurnsInSession: 0 },
-        agentTypes: { editsAgent: 0, defaultAgent: 0, workspaceAgent: 0, other: 0 },
+        agentTypes: { defaultAgent: 0, workspaceAgent: 0, other: 0 },
     };
 }
 
@@ -582,15 +582,6 @@ test('calculateMaturityScores: AG delegation tool-call volume adds evidence with
     assert.ok(ag.evidence.some(e => e.includes('sub-agent/delegate tool calls executed') && e.includes('avg 3.0 per delegating session')));
 });
 
-test('calculateMaturityScores: AG editsAgent sessions provide evidence', async () => {
-    const stats = emptyStats();
-    stats.last30Days.agentTypes.editsAgent = 5;
-    const result = await calculateMaturityScores(undefined, async () => stats);
-    const ag = result.categories.find(c => c.category === 'Agentic')!;
-    assert.ok(ag.stage >= 2, 'editsAgent sessions should push to at least Stage 2');
-    assert.ok(ag.evidence.some(e => e.includes('edits agent')), 'evidence should mention edits agent');
-});
-
 // ---------------------------------------------------------------------------
 // calculateMaturityScores — Tool Usage via period data
 // ---------------------------------------------------------------------------
@@ -769,13 +760,6 @@ test('calculateMaturityScores: WI CLI as third mode counts toward modesUsed', as
 // ---------------------------------------------------------------------------
 // calculateFluencyScoreForTeamMember — edge cases for _calcFluency* helpers
 // ---------------------------------------------------------------------------
-
-test('AG (team): editsAgentCount > 0 boosts to at least Stage 2', () => {
-    const fd = emptyFd();
-    fd.editsAgentCount = 1;
-    const ag = calculateFluencyScoreForTeamMember(fd, 0).categories.find(c => c.category === 'Agentic')!;
-    assert.ok(ag.stage >= 2, `expected AG >= 2 with editsAgentCount=1, got ${ag.stage}`);
-});
 
 test('AG (team): multiFileEdits ≥ 20 + avgFilesPerSession ≥ 3 → Stage 4', () => {
     const fd = emptyFd();
@@ -959,15 +943,6 @@ test('calculateMaturityScores: AG Stage 4 via 50+ agent interactions + 5 non-aut
     const result = await calculateMaturityScores(undefined, async () => stats);
     const ag = result.categories.find(c => c.category === 'Agentic')!;
     assert.equal(ag.stage, 4);
-});
-
-test('calculateMaturityScores: AG with edit mode interactions adds evidence', async () => {
-    const stats = emptyStats();
-    stats.last30Days.modeUsage.edit = 5;
-    stats.last30Days.toolCalls.total = 3;
-    const result = await calculateMaturityScores(undefined, async () => stats);
-    const ag = result.categories.find(c => c.category === 'Agentic')!;
-    assert.ok(ag.evidence.some(e => e.includes('edit-mode')), 'evidence should include edit-mode interactions');
 });
 
 test('calculateMaturityScores: TU 2+ MCP servers → Stage 4 (period-based)', async () => {
@@ -1313,13 +1288,6 @@ test('TU: workspaceAgentCount > 0 boosts to Stage 3', () => {
 });
 
 
-test('AG: editsAgentCount > 0 boosts to Stage 2', () => {
-    const fd = emptyFd();
-    fd.editsAgentCount = 1;
-    const ag = calculateFluencyScoreForTeamMember(fd, 0).categories.find(c => c.category === 'Agentic')!;
-    assert.ok(ag.stage >= 2);
-});
-
 test('TU: mcpTotal = 0 with empty mcpByServer stays Stage 1', () => {
     const fd = emptyFd();
     fd.mcpTotal = 0;
@@ -1398,7 +1366,7 @@ function teamFdForStages(v: StageVector): ReturnType<typeof emptyFd> {
     if (v['Prompt Engineering'] === 3) { fd.turnsPerSessionSum = 5; fd.turnsPerSessionCount = 1; }
     if (v['Context Engineering'] === 2) { fd.ctxFile = 1; }
     if (v['Context Engineering'] === 3) { fd.ctxByKind = { promptFile: 1 }; }
-    if (v.Agentic === 2) { fd.editsAgentCount = 1; }
+    if (v.Agentic === 2) { fd.multiFileEdits = 1; }
     if (v.Agentic === 3) { fd.filesPerEditSum = 3; fd.filesPerEditCount = 1; }
     if (v.Agentic === 4) { fd.multiFileEdits = 20; fd.filesPerEditSum = 3; fd.filesPerEditCount = 1; }
     if (v['Tool Usage'] === 2) { fd.toolCallsByTool = { fetch_webpage: 1 }; }

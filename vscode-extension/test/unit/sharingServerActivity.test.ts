@@ -23,7 +23,7 @@ import type { DailyRollupValue } from '../../src/backend/types';
 test('buildSharingServerActivity projects mode counts, tool and MCP JSON into the validated shape', () => {
 	const activity = buildSharingServerActivity({
 		sessionCount: 3,
-		askModeCount: 2, editModeCount: 0, agentModeCount: 5, planModeCount: 1, customAgentModeCount: 0, cliModeCount: 4,
+		askModeCount: 2, agentModeCount: 5, planModeCount: 1, customAgentModeCount: 0, cliModeCount: 4,
 		toolCallsJson: JSON.stringify({ total: 12, byTool: { read_file: 7, run_in_terminal: 5 }, outputTokensByTool: { read_file: 999 } }),
 		mcpToolsJson: JSON.stringify({ total: 2, byServer: { github: 2 }, byTool: { 'github/list_prs': 2 } }),
 		contextRefsJson: JSON.stringify({ secret: 'never copied' }),

@@ -180,7 +180,7 @@ describe('aggregateModeStats', () => {
 
 	test('mixed modes are sorted by count descending with the top one as primary', () => {
 		const s = aggregateModeStats(session([
-			turn({ mode: 'edit' }), turn({ mode: 'customAgent' }), turn({ mode: 'customAgent' }), turn({ mode: 'ask' }),
+			turn({ mode: 'agent' }), turn({ mode: 'customAgent' }), turn({ mode: 'customAgent' }), turn({ mode: 'ask' }),
 		]));
 		assert.deepEqual(s.modeEntries[0], ['customAgent', 2]);
 		assert.equal(s.modeEntries.length, 3);
@@ -236,8 +236,8 @@ describe('buildSummaryStats', () => {
 });
 
 describe('getModeTextColor', () => {
-	test('uses dark text on the light cli, edit and plan badges', () => {
-		for (const mode of ['cli', 'edit', 'plan']) {
+	test('uses dark text on the light cli and plan badges', () => {
+		for (const mode of ['cli', 'plan']) {
 			assert.equal(getModeTextColor(mode), '#0b1220');
 		}
 	});

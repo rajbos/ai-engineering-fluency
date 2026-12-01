@@ -14,7 +14,7 @@ import type { DailyRollupValue } from './types';
 
 export interface SharingServerActivity {
 	sessions?: number;
-	modes?: { ask?: number; edit?: number; agent?: number; plan?: number; customAgent?: number; cli?: number };
+	modes?: { ask?: number; agent?: number; plan?: number; customAgent?: number; cli?: number };
 	toolCalls?: number;
 	toolsByName?: Record<string, number>;
 	mcpCalls?: number;
@@ -85,7 +85,7 @@ export function buildSharingServerActivity(metrics: FluencyMetrics | undefined):
 
 function buildModes(metrics: FluencyMetrics): SharingServerActivity['modes'] {
 	const modes = stripUndefined({
-		ask: count(metrics.askModeCount), edit: count(metrics.editModeCount), agent: count(metrics.agentModeCount),
+		ask: count(metrics.askModeCount), agent: count(metrics.agentModeCount),
 		plan: count(metrics.planModeCount), customAgent: count(metrics.customAgentModeCount), cli: count(metrics.cliModeCount),
 	});
 	return modes;

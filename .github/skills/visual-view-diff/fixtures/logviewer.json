@@ -125,7 +125,6 @@
     },
     "modeUsage": {
       "ask": 2,
-      "edit": 0,
       "agent": 1,
       "plan": 0,
       "customAgent": 0,

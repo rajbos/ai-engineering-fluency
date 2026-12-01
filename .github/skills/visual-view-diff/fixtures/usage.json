@@ -424,7 +424,6 @@
     },
     "modeUsage": {
       "ask": 9,
-      "edit": 5,
       "agent": 8,
       "plan": 1,
       "customAgent": 1,
@@ -784,7 +783,6 @@
     },
     "modeUsage": {
       "ask": 99,
-      "edit": 55,
       "agent": 88,
       "plan": 11,
       "customAgent": 11,
@@ -1166,7 +1164,6 @@
     },
     "modeUsage": {
       "ask": 108,
-      "edit": 60,
       "agent": 96,
       "plan": 12,
       "customAgent": 12,
@@ -1354,7 +1351,6 @@
     },
     "modeUsage": {
       "ask": 81,
-      "edit": 45,
       "agent": 72,
       "plan": 9,
       "customAgent": 9,

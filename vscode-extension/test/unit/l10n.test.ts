@@ -1694,7 +1694,7 @@ test('insights l10n: the catalog actually has keys to cover', () => {
 	// Guards the tests below against silently passing on an empty set if the
 	// catalog is ever refactored to a different key prefix.
 	assert.ok(insightKeys().length > 150, `expected the insight catalog's keys, got ${insightKeys().length}`);
-	assert.equal(INSIGHT_CATALOG.length, 57, 'catalog size changed — update the expected count deliberately');
+	assert.equal(INSIGHT_CATALOG.length, 56, 'catalog size changed — update the expected count deliberately');
 });
 
 test('insights l10n: every catalog title and action label resolves in English', () => {

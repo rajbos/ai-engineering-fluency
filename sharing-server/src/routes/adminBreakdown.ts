@@ -30,7 +30,7 @@ function emptyUser(login: string): UserBreakdown {
 	return {
 		login, totalTokens: 0, interactions: 0, estimatedCostUsd: 0,
 		models: new Map(), editors: new Map(), repositories: new Map(),
-		activity: { sessions: 0, toolCalls: 0, mcpCalls: 0, uploadersWithActivity: 0, modes: { ask: 0, edit: 0, agent: 0, plan: 0, customAgent: 0, cli: 0 } },
+		activity: { sessions: 0, toolCalls: 0, mcpCalls: 0, uploadersWithActivity: 0, modes: { ask: 0, agent: 0, plan: 0, customAgent: 0, cli: 0 } },
 		hasActivity: false, mcpServers: new Set(), clientVersions: new Set(),
 	};
 }

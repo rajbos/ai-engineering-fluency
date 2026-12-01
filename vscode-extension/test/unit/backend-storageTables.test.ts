@@ -194,7 +194,7 @@ test('listAggDailyEntitiesFromTableClient includes fluency metrics when present'
 			yield {
 				model: 'gpt-4o', workspaceId: 'ws1', machineId: 'm1',
 				inputTokens: 10, outputTokens: 20, interactions: 1,
-				askModeCount: 3, editModeCount: 2, agentModeCount: 1,
+				askModeCount: 3, agentModeCount: 1,
 				planModeCount: 0, customAgentModeCount: 5,
 				toolCallsJson: '{"total":10}',
 				contextRefsJson: '{"file":2}',
@@ -226,7 +226,6 @@ test('listAggDailyEntitiesFromTableClient includes fluency metrics when present'
 
 	const e = results[0];
 	assert.equal(e.askModeCount, 3);
-	assert.equal(e.editModeCount, 2);
 	assert.equal(e.agentModeCount, 1);
 	assert.equal(e.planModeCount, 0);
 	assert.equal(e.customAgentModeCount, 5);
@@ -344,7 +343,7 @@ test('createDailyAggEntity schema version 4: with fluency metrics', () => {
 		inputTokens: 100, outputTokens: 200, interactions: 5,
 		fluencyMetrics: {
 			askModeCount: 3,
-			editModeCount: 2,
+			
 			toolCallsJson: '{"total":10}',
 			sessionCount: 5,
 		},
@@ -352,7 +351,6 @@ test('createDailyAggEntity schema version 4: with fluency metrics', () => {
 
 	assert.equal(entity.schemaVersion, 4);
 	assert.equal(entity.askModeCount, 3);
-	assert.equal(entity.editModeCount, 2);
 	assert.equal(entity.toolCallsJson, '{"total":10}');
 	assert.equal(entity.sessionCount, 5);
 	// Absent fluency metrics should not be present
@@ -390,7 +388,7 @@ test('createDailyAggEntity fluency metrics with all fields', () => {
 		workspaceId: 'ws1', machineId: 'm1',
 		inputTokens: 100, outputTokens: 200, interactions: 5,
 		fluencyMetrics: {
-			askModeCount: 1, editModeCount: 2, agentModeCount: 3,
+			askModeCount: 1, agentModeCount: 3,
 			planModeCount: 4, customAgentModeCount: 5,
 			toolCallsJson: '{}', contextRefsJson: '{}', mcpToolsJson: '{}',
 			modelSwitchingJson: '{}', editScopeJson: '{}', agentTypesJson: '{}',
@@ -403,7 +401,6 @@ test('createDailyAggEntity fluency metrics with all fields', () => {
 
 	assert.equal(entity.schemaVersion, 4);
 	assert.equal(entity.askModeCount, 1);
-	assert.equal(entity.editModeCount, 2);
 	assert.equal(entity.agentModeCount, 3);
 	assert.equal(entity.planModeCount, 4);
 	assert.equal(entity.customAgentModeCount, 5);

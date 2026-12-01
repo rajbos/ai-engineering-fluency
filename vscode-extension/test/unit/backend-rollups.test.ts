@@ -81,7 +81,7 @@ test('upsertDailyRollup merges fluency metrics numeric counts', () => {
 
 	upsertDailyRollup(map, key, {
 		inputTokens: 100, outputTokens: 50, interactions: 1,
-		fluencyMetrics: { askModeCount: 5, editModeCount: 3, sessionCount: 1 }
+		fluencyMetrics: { askModeCount: 5, sessionCount: 1 }
 	});
 	upsertDailyRollup(map, key, {
 		inputTokens: 200, outputTokens: 100, interactions: 2,
@@ -90,7 +90,6 @@ test('upsertDailyRollup merges fluency metrics numeric counts', () => {
 
 	const entry = [...map.values()][0];
 	assert.equal(entry.value.fluencyMetrics?.askModeCount, 15);
-	assert.equal(entry.value.fluencyMetrics?.editModeCount, 3);
 	assert.equal(entry.value.fluencyMetrics?.agentModeCount, 2);
 	assert.equal(entry.value.fluencyMetrics?.sessionCount, 3);
 });
