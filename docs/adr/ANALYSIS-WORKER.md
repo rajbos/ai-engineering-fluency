@@ -1,6 +1,6 @@
 # Session analysis runs on worker threads, not the extension host
 
-**Status:** Implemented (VS Code extension) · **Decided/added:** 2026-10-02 · **Verified against code on:** 2026-10-11 (`vscode-extension/src/analysis/` and `utils/eventLoopMonitor.ts` exist). **Applies to:** `vscode-extension/src/analysis/`, `vscode-extension/src/utils/eventLoopMonitor.ts`.
+**Status:** Implemented (VS Code extension) · **Decided/added:** 2026-10-02 · **Verified against code on:** 2026-10-11 (`vscode-extension/src/analysis/` and `src/utils/eventLoopMonitor.ts` exist). **Applies to:** `vscode-extension/src/analysis/`, `src/utils/eventLoopMonitor.ts`.
 
 ## The problem
 
@@ -114,7 +114,7 @@ Both `Worker` constructors pass `execArgv: []`. A worker otherwise inherits the 
 
 ## Keeping it fixed
 
-* **`startEventLoopMonitor`** (`utils/eventLoopMonitor.ts`) samples event-loop delay with Node's built-in
+* **`startEventLoopMonitor`** (`src/utils/eventLoopMonitor.ts`) samples event-loop delay with Node's built-in
   histogram and logs `Extension host event loop stalled: worst tick N ms ...` to the *AI Engineering Fluency*
   output channel whenever a 2 s window contains a tick over 250 ms. If users report a freeze, this line says
   how long, and when.

@@ -20,6 +20,8 @@ import {
     loadCache,
     saveCache,
 } from '../../cli/src/helpers';
+import { startEventLoopMonitor, type EventLoopMonitor } from '../../src/utils/eventLoopMonitor';
+import { CLICK_LATENCY_LOG_THRESHOLD_MS, clickLatencyMs, createBusyTracker, createResponsivenessStats, formatStall, parseInputDelayReport } from './responsiveness';
 import { setCopilotCliOtelLogger, setCopilotCliOtelSnapshotPath } from '../../src/copilotCliOtel';
 import { getExtensionOtelIndexSnapshotPaths, type ExtensionStorageEnv } from '../../src/extensionSessionCache';
 import * as os from 'os';
@@ -82,6 +84,24 @@ async function inMachineParseTurn<T>(parse: (noteProgress: () => void) => Promis
     } finally {
         await turn.end();
     }
+}
+
+// What the main process was busy with, and the responsiveness numbers the Diagnostics report shows
+// (see responsiveness.ts). A stall is logged with the work that was running while it happened.
+const busy = createBusyTracker();
+const responsiveness = createResponsivenessStats();
+let eventLoopMonitor: EventLoopMonitor | undefined;
+
+/** Starts logging main-process event-loop stalls, tagged with the work running during each. */
+function startResponsivenessMonitor(): void {
+    eventLoopMonitor = startEventLoopMonitor({
+        onStall: (report) => {
+            const at = Date.now();
+            const stall = { ...report, at, busy: busy.labelsDuring(at - report.windowMs, at) };
+            responsiveness.recordStall(stall);
+            console.warn(`[responsiveness] main process stalled: ${formatStall(stall)} — clicks were delayed by up to that long`);
+        },
+    });
 }
 
 let mainWindow: BrowserWindow | null = null;
@@ -158,7 +178,7 @@ async function getSessionFiles(): Promise<string[]> {
     // is already cached could hand back the list that promise was started for,
     // which a refresh may have replaced since.
     if (cachedSessionFiles) { return cachedSessionFiles; }
-    return shareInFlight('sessionFiles', loadSessionFiles);
+    return shareInFlight('sessionFiles', () => busy.track('discover session files', loadSessionFiles));
 }
 
 async function loadSessionFiles(): Promise<string[]> {
@@ -245,7 +265,7 @@ function buildLoadingProgressCallback(editors: { icon: string; name: string }[])
 }
 
 function getStats(): Promise<DetailedStats> {
-    return shareInFlight('stats', loadStats);
+    return shareInFlight('stats', () => busy.track('session stats', loadStats));
 }
 
 /** Where the VS Code extension keeps its files on this machine (read only; see below). */
@@ -299,7 +319,7 @@ async function loadStats(): Promise<DetailedStats> {
 }
 
 function getUsageStats(): Promise<UsageAnalysisStats> {
-    return shareInFlight('usage', loadUsageStats);
+    return shareInFlight('usage', () => busy.track('usage analysis', loadUsageStats));
 }
 
 async function loadUsageStats(): Promise<UsageAnalysisStats> {
@@ -318,7 +338,7 @@ async function loadUsageStats(): Promise<UsageAnalysisStats> {
 }
 
 function getCustomizationMatrix(): Promise<WorkspaceCustomizationMatrix | undefined> {
-    return shareInFlight('customization', loadCustomizationMatrix);
+    return shareInFlight('customization', () => busy.track('customization matrix', loadCustomizationMatrix));
 }
 
 async function loadCustomizationMatrix(): Promise<WorkspaceCustomizationMatrix | undefined> {
@@ -338,7 +358,7 @@ async function loadCustomizationMatrix(): Promise<WorkspaceCustomizationMatrix |
  * on every open of the Chart view left the window black until it finished.
  */
 function getChartPayload(): Promise<object> {
-    return shareInFlight('chart', loadChartPayload);
+    return shareInFlight('chart', () => busy.track('chart payload', loadChartPayload));
 }
 
 async function loadChartPayload(): Promise<object> {
@@ -429,7 +449,7 @@ async function loadViewStats(): Promise<ViewStats> {
  * Chart's daily stats; the usage analysis (a separate, recent-files pass) runs alongside.
  */
 function getEfficiencyPayload(): Promise<object> {
-    return shareInFlight('efficiency', loadEfficiencyPayload);
+    return shareInFlight('efficiency', () => busy.track('efficiency payload', loadEfficiencyPayload));
 }
 
 async function loadEfficiencyPayload(): Promise<object> {
@@ -513,7 +533,11 @@ async function loadPanelData(panel: PanelId): Promise<void> {
     }
 }
 
-async function refreshStats(): Promise<void> {
+function refreshStats(): Promise<void> {
+    return busy.track('background refresh', refreshStatsNow);
+}
+
+async function refreshStatsNow(): Promise<void> {
     if (isRefreshing) { return; }
     isRefreshing = true;
     try {
@@ -593,7 +617,7 @@ function buildPanelHtml(panel: PanelId): Promise<string> {
     return buildPanelPage(
         panel,
         { locale: app.getLocale(), isDark: nativeTheme.shouldUseDarkColors, ...getDisplaySettings() },
-        { getStats, getChartPayload, getEfficiencyPayload, getUsageStats, getSessionFiles, getCustomizationMatrix, getTeamServerSnapshot: () => teamServerSync?.getSnapshot() },
+        { getStats, getChartPayload, getEfficiencyPayload, getUsageStats, getSessionFiles, getCustomizationMatrix, getTeamServerSnapshot: () => teamServerSync?.getSnapshot(), getResponsivenessLines: () => responsiveness.describe() },
         app.getVersion(),
     );
 }
@@ -705,7 +729,7 @@ function registerProtocol(): void {
         if (url.host === 'panel') {
             const panel = url.pathname.slice(1) as PanelId;
             try {
-                const html = await buildPanelHtml(panel);
+                const html = await busy.track(`build ${panel} page`, () => buildPanelHtml(panel));
                 return new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
             } catch (err) {
                 // Surface failures instead of leaving a blank window.
@@ -1057,7 +1081,24 @@ function pushTeamServerStateToDiagnostics(): void {
 // ---------------------------------------------------------------------------
 
 function registerIpcHandlers(): void {
-    ipcMain.on('webview-message', async (_event, message: { command: string; [key: string]: unknown }) => {
+    // The page's own input delay (a busy page, not a busy main process), reported by the preload.
+    ipcMain.on('input-delay', (_event, value: unknown) => {
+        const report = parseInputDelayReport(value);
+        if (!report) { return; }
+        responsiveness.recordInputDelay(report, currentPanel);
+        console.warn(`[responsiveness] page on "${currentPanel}" took ${report.delayMs} ms to start handling a ${report.name} event`);
+    });
+
+    ipcMain.on('webview-message', async (_event, message: { command: string; [key: string]: unknown }, meta?: unknown) => {
+        // The preload stamps each click's message. A large gap means the main process was busy when it
+        // arrived; the same click shows as input delay instead when the page itself was busy.
+        const latency = clickLatencyMs(meta, Date.now());
+        if (latency !== null) {
+            responsiveness.recordClick(String(message.command), latency);
+            if (latency >= CLICK_LATENCY_LOG_THRESHOLD_MS) {
+                console.warn(`[responsiveness] "${String(message.command)}" reached the main process ${latency} ms after the click`);
+            }
+        }
         switch (message.command) {
             case 'refresh':
                 await refreshStats();
@@ -1109,7 +1150,7 @@ function registerIpcHandlers(): void {
 
             case 'copyReport':
                 // Built on demand, so the copy never depends on which views were opened first.
-                clipboard.writeText(buildDiagnosticReport((await getSessionFiles()).length, app.getVersion()));
+                clipboard.writeText(buildDiagnosticReport((await getSessionFiles()).length, app.getVersion(), responsiveness.describe()));
                 break;
 
             case 'openIssue':
@@ -1245,9 +1286,11 @@ app.whenReady().then(async () => {
     }
 
     registerProtocol();
+    startResponsivenessMonitor();
     registerIpcHandlers();
     teamServerSync = new DesktopTeamServerSync({
         onStatusChange: onTeamServerStatus,
+        trackBusy: (label, fn) => busy.track(label, fn),
         // The same score the Fluency Score panel shows, from the same cached usage stats.
         getFluencyScore: () => computeFluencyScore({ getUsageStats, getCustomizationMatrix }),
     });
@@ -1336,5 +1379,6 @@ app.on('activate', () => {
 app.on('before-quit', async () => {
     if (scanTimer) { clearInterval(scanTimer); scanTimer = undefined; }
     teamServerSync?.stop();
+    eventLoopMonitor?.dispose();
     await saveCache();
 });

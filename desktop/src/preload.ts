@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import { createPersistedViewState } from '../../src/webview/shared/persistedViewState';
+import { toInputDelayReport, type InputTimingEntry } from './responsiveness';
 
 // Expose a VS Code-compatible API shim so the existing IIFE webview bundles
 // (compiled with `external: ['vscode']`) can call acquireVsCodeApi() as a global.
@@ -14,7 +15,8 @@ contextBridge.exposeInMainWorld('acquireVsCodeApi', () => {
     const state = createPersistedViewState<unknown>(storage, `webview-state:${window.location.pathname}`);
     return {
         postMessage: (message: unknown) => {
-            ipcRenderer.send('webview-message', message);
+            // The stamp lets the main process measure how long the click waited before it was handled.
+            ipcRenderer.send('webview-message', message, { sentAt: Date.now() });
         },
         setState: state.setState,
         getState: state.getState,
@@ -33,3 +35,15 @@ ipcRenderer.on('loading-message', (_event, message: unknown) => {
 ipcRenderer.on('host-message', (_event, message: unknown) => {
     window.postMessage(message, '*');
 });
+
+// Report input events this page took long to start handling (its own thread was busy), so a slow
+// click can be told apart from one the main process delayed. Best effort: Event Timing may be
+// unavailable, in which case only the main-process measurements exist.
+try {
+    new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) {
+            const report = toInputDelayReport(entry as unknown as InputTimingEntry);
+            if (report) { ipcRenderer.send('input-delay', report); }
+        }
+    }).observe({ type: 'event', durationThreshold: 104, buffered: true } as PerformanceObserverInit);
+} catch { /* not supported in this renderer */ }
