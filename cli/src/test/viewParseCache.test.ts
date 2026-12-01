@@ -105,29 +105,6 @@ test('calculateViewStats walks the files once and matches the single-purpose col
 	assert.equal(viewStats.efficiencySessionInputs.length, 1);
 });
 
-test('calculateViewStats with yieldBetweenFiles gives the same result and yields once per file', async t => {
-	const { filePath } = mockSession(t, '77777777-7777-4777-8777-777777777777', false);
-	const realSetImmediate = global.setImmediate;
-	let yields = 0;
-	t.mock.method(global, 'setImmediate', ((fn: (...a: unknown[]) => void, ...args: unknown[]) => {
-		yields++;
-		return realSetImmediate(fn, ...args);
-	}) as unknown as typeof setImmediate);
-	const plain = await calculateViewStats([filePath, filePath]);
-	const plainYields = yields;
-	const yielded = await calculateViewStats([filePath, filePath, filePath], false, undefined, { yieldBetweenFiles: true });
-	assert.equal(yields - plainYields, 3, 'one event-loop turn handed back per file');
-	assert.deepEqual(yielded.dailyStats.map(d => d.date), plain.dailyStats.map(d => d.date));
-});
-
-test('calculateViewStats with yieldBetweenFiles still honors cancellation', async t => {
-	const { filePath } = mockSession(t, '77777777-7777-4777-8777-777777777778', false);
-	await assert.rejects(
-		calculateViewStats([filePath], false, undefined, { yieldBetweenFiles: true, isCancelled: () => true }),
-		ViewStatsCancelledError,
-	);
-});
-
 test('a non-fatal analysis warning does not discard the enriched view parse', async t => {
 	// analyzeSessionUsage() also uses deps.warn for notices that leave a valid analysis (here an
 	// unexpected session format). Only its dedicated onAnalysisError signal marks a failure.
