@@ -37,7 +37,7 @@ export interface DimensionTrend {
 	daily: Array<{ day: string; team: number[]; own: number[] }>;
 }
 
-export type ActivityModeKey = 'ask' | 'edit' | 'agent' | 'plan' | 'customAgent' | 'cli';
+export type ActivityModeKey = 'ask' | 'agent' | 'plan' | 'customAgent' | 'cli';
 
 export interface ActivityTotals {
 	sessions: number;
@@ -78,14 +78,14 @@ export interface TeamBreakdowns {
 	cost: { totalCostUsd: number; ownCostUsd: number; activeUsersWithCost: number };
 }
 
-export const MODE_KEYS: ActivityModeKey[] = ['ask', 'edit', 'agent', 'plan', 'customAgent', 'cli'];
+export const MODE_KEYS: ActivityModeKey[] = ['ask', 'agent', 'plan', 'customAgent', 'cli'];
 const TREND_LABEL_CAP = 8;
 const NAMED_ACTIVITY_CAP = 15;
 
 function emptyTotals(): ActivityTotals {
 	return {
 		sessions: 0, toolCalls: 0, mcpCalls: 0, uploadersWithActivity: 0,
-		modes: { ask: 0, edit: 0, agent: 0, plan: 0, customAgent: 0, cli: 0 },
+		modes: { ask: 0, agent: 0, plan: 0, customAgent: 0, cli: 0 },
 	};
 }
 

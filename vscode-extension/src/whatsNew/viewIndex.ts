@@ -152,7 +152,7 @@ export const VIEW_INDEX: readonly ViewIndexView[] = [
 						nav: { tab: 'activity' },
 						children: [
 							{ id: 'usage.activity.sessions-summary', title: 'Sessions Summary', description: 'Session counts for today, the last 30 days, this month and last month.', nav: { anchor: 'section-sessions-summary' } },
-							{ id: 'usage.activity.interaction-modes', title: 'Interaction Modes', description: 'How often you use Ask, Edit, Agent, Plan and CLI modes, today and over the last 30 days.', keywords: ['ask', 'edit', 'agent', 'plan'], nav: { anchor: 'section-interaction-modes' } },
+							{ id: 'usage.activity.interaction-modes', title: 'Interaction Modes', description: 'How often you use Ask, Agent, Plan and CLI modes, today and over the last 30 days.', keywords: ['ask', 'agent', 'plan'], nav: { anchor: 'section-interaction-modes' } },
 							{ id: 'usage.activity.custom-agents', title: 'Custom Agents', description: 'Which custom agents you used, today and over the last 30 days.', keywords: ['agent', 'mode'], nav: { anchor: 'section-custom-agents' }, condition: 'When a custom agent was used today or in the last 30 days' },
 							{ id: 'usage.activity.model-cost', title: 'Model Cost Usage', description: 'Share of requests on low, medium and high cost models, and mixed-cost sessions, for three periods.', keywords: ['tier', 'expensive', 'mixed cost'], nav: { anchor: 'section-model-cost' } },
 							{ id: 'usage.activity.multi-model', title: 'Multi-Model Usage', description: 'How many models you use and how often you switch between them within a conversation.', keywords: ['switching'], nav: { anchor: 'section-multi-model' } },

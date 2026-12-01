@@ -149,12 +149,11 @@ test('mergeModelEfficiencyTokens: folds per-session model usage tokens and cost 
 test('mergeUsageAnalysis: accumulates mode usage counts', () => {
     const period = emptyPeriod();
     const a = emptyAnalysis();
-    a.modeUsage = { ask: 5, edit: 2, agent: 3, plan: 1, customAgent: 0, cli: 0 };
+    a.modeUsage = { ask: 5, agent: 3, plan: 1, customAgent: 0, cli: 0 };
     mergeUsageAnalysis(period, a);
     mergeUsageAnalysis(period, a); // merge twice
 
     assert.equal(period.modeUsage.ask, 10);
-    assert.equal(period.modeUsage.edit, 4);
     assert.equal(period.modeUsage.agent, 6);
     assert.equal(period.modeUsage.plan, 2);
 });
@@ -464,9 +463,8 @@ test('mergeUsageAnalysis: conversationPatterns with both zero sessions skips avg
 test('mergeUsageAnalysis: merges agentTypes counts', () => {
     const period = emptyPeriod();
     const a = emptyAnalysis();
-    a.agentTypes = { editsAgent: 2, defaultAgent: 3, workspaceAgent: 1, other: 4 };
+    a.agentTypes = { defaultAgent: 3, workspaceAgent: 1, other: 4 };
     mergeUsageAnalysis(period, a);
-    assert.equal(period.agentTypes.editsAgent, 2);
     assert.equal(period.agentTypes.defaultAgent, 3);
     assert.equal(period.agentTypes.workspaceAgent, 1);
     assert.equal(period.agentTypes.other, 4);
@@ -475,10 +473,9 @@ test('mergeUsageAnalysis: merges agentTypes counts', () => {
 test('mergeUsageAnalysis: accumulates agentTypes on repeated merge', () => {
     const period = emptyPeriod();
     const a = emptyAnalysis();
-    a.agentTypes = { editsAgent: 1, defaultAgent: 1, workspaceAgent: 0, other: 0 };
+    a.agentTypes = { defaultAgent: 1, workspaceAgent: 0, other: 0 };
     mergeUsageAnalysis(period, a);
     mergeUsageAnalysis(period, a);
-    assert.equal(period.agentTypes.editsAgent, 2);
     assert.equal(period.agentTypes.defaultAgent, 2);
 });
 

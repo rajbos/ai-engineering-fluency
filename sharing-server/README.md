@@ -216,7 +216,7 @@ Content-Type: application/json
     "clientVersion": "0.52.0",
     "activity": {
       "sessions": 3,
-      "modes": { "ask": 4, "edit": 1, "agent": 30, "plan": 2, "customAgent": 0, "cli": 5 },
+      "modes": { "ask": 4, "agent": 30, "plan": 2, "customAgent": 0, "cli": 5 },
       "toolCalls": 118,
       "toolsByName": { "read_file": 61, "run_in_terminal": 40, "edit_file": 17 },
       "mcpCalls": 6,

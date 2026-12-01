@@ -39,7 +39,7 @@ are the [data separation contract](../../sharing-server/AGENTS.md).
 | `datasetId` | existing | Deployment tag | Never | Yes | Named |
 | `estimatedCostUsd` | **new** | Derived from tokens and the public price list | Team cost by model/editor + own | Yes | Named per user |
 | `activity.sessions` | **new** | Count | Team total + own | Yes | Named |
-| `activity.modes` (ask/edit/agent/plan/customAgent/cli) | **new** | Counts of interaction modes | Team mix + own mix | Yes | Named |
+| `activity.modes` (ask/agent/plan/customAgent/cli) | **new** | Counts of interaction modes | Team mix + own mix | Yes | Named |
 | `activity.toolCalls`, `activity.toolsByName` | **new** | Tool names are product vocabulary; counts only | Team top tools + own calls | Yes | Named |
 | `activity.mcpCalls`, `activity.mcpByServer` | **new** | MCP server names are team configuration | Team top servers (calls, uploader count) + own | Yes | Named |
 | `clientVersion` | **new** | Extension version string | Never | Yes | Named (spot outdated installs) |
@@ -91,7 +91,7 @@ fields above let the pages answer:
   is displacing an old one, and what that costs. (`model`, `estimatedCostUsd`)
 - **Editors over time**: whether usage moves from chat in the IDE to CLI agents.
   (`editor`)
-- **Working style**: ask vs. edit vs. agent mode, how many sessions, how much
+- **Working style**: ask vs. agent vs. plan mode, how many sessions, how much
   tool and MCP use, which MCP servers the team relies on. (`activity`)
 - **Where the work lands**: which repositories get AI help, and how many
   teammates work on each. (`workspaceName`)

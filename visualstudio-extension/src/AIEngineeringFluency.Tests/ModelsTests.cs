@@ -246,12 +246,12 @@ namespace AIEngineeringFluency.Tests
                 ""overallStage"": 2,
                 ""overallLabel"": ""Stage 2: Copilot Explorer"",
                 ""categories"": [
-                    { ""category"": ""Mode Usage"", ""icon"": ""🎯"", ""stage"": 3, ""evidence"": [""Uses ask and edit modes""], ""tips"": [""Try agent mode""] },
+                    { ""category"": ""Mode Usage"", ""icon"": ""🎯"", ""stage"": 3, ""evidence"": [""Uses ask and agent modes""], ""tips"": [""Try agent mode""] },
                     { ""category"": ""Tool Usage"", ""icon"": ""🔧"", ""stage"": 1, ""evidence"": [], ""tips"": [""Enable MCP tools""] }
                 ],
                 ""period"": {
                     ""sessions"": 25,
-                    ""modeUsage"": { ""ask"": 15, ""edit"": 8, ""agent"": 2, ""plan"": 0, ""customAgent"": 0 },
+                    ""modeUsage"": { ""ask"": 15, ""agent"": 2, ""plan"": 0, ""customAgent"": 0 },
                     ""toolCalls"": { ""total"": 10, ""byTool"": { ""readFile"": 5, ""writeFile"": 5 } },
                     ""mcpTools"": { ""total"": 0, ""byServer"": {}, ""byTool"": {} },
                     ""contextReferences"": { ""file"": 20, ""selection"": 5, ""codebase"": 0, ""workspace"": 0, ""terminal"": 2, ""vscode"": 0 }
@@ -267,7 +267,6 @@ namespace AIEngineeringFluency.Tests
             Assert.AreEqual(2, maturity!.OverallStage);
             Assert.AreEqual(25, maturity.Period.Sessions);
             Assert.AreEqual(15, maturity.Period.ModeUsage.Ask);
-            Assert.AreEqual(8, maturity.Period.ModeUsage.Edit);
             Assert.AreEqual(10, maturity.Period.ToolCalls.Total);
             Assert.AreEqual(20, maturity.Period.ContextReferences.File);
             Assert.AreEqual(2, maturity.Period.ContextReferences.Terminal);
@@ -293,7 +292,7 @@ namespace AIEngineeringFluency.Tests
         [TestMethod]
         public void ModeUsage_RoundTrip()
         {
-            var mode = new ModeUsage { Ask = 10, Edit = 5, Agent = 3, Plan = 1, CustomAgent = 0 };
+            var mode = new ModeUsage { Ask = 10, Agent = 3, Plan = 1, CustomAgent = 0 };
 
             var json = JsonSerializer.Serialize(mode);
             var opts = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
@@ -301,7 +300,6 @@ namespace AIEngineeringFluency.Tests
 
             Assert.IsNotNull(deserialized);
             Assert.AreEqual(10, deserialized!.Ask);
-            Assert.AreEqual(5, deserialized.Edit);
             Assert.AreEqual(3, deserialized.Agent);
             Assert.AreEqual(1, deserialized.Plan);
             Assert.AreEqual(0, deserialized.CustomAgent);

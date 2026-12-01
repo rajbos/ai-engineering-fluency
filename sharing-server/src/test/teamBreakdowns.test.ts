@@ -143,17 +143,17 @@ describe('team breakdowns', () => {
 		});
 		upload(peer.id, {
 			inputTokens: 20,
-			activity: { sessions: 5, modes: { edit: 2, agent: 2, cli: 6 }, toolCalls: 9, toolsByName: { read_file: 9 }, mcpCalls: 3, mcpByServer: { github: 1, playwright: 2 } },
+			activity: { sessions: 5, modes: { agent: 2, cli: 6 }, toolCalls: 9, toolsByName: { read_file: 9 }, mcpCalls: 3, mcpByServer: { github: 1, playwright: 2 } },
 		});
 		upload(silent.id, { inputTokens: 30 });
 		const result = getTeamInsights(viewer.id, 7);
 		assert.deepEqual(result.activity.team, {
 			sessions: 7, toolCalls: 16, mcpCalls: 7, uploadersWithActivity: 2,
-			modes: { ask: 1, edit: 2, agent: 5, plan: 0, customAgent: 0, cli: 6 },
+			modes: { ask: 1, agent: 5, plan: 0, customAgent: 0, cli: 6 },
 		});
 		assert.deepEqual(result.activity.self, {
 			sessions: 2, toolCalls: 7, mcpCalls: 4, uploadersWithActivity: 1,
-			modes: { ask: 1, edit: 0, agent: 3, plan: 0, customAgent: 0, cli: 0 },
+			modes: { ask: 1, agent: 3, plan: 0, customAgent: 0, cli: 0 },
 		});
 		assert.deepEqual(result.activity.mcpServers, [
 			{ name: 'github', calls: 5, activeUsers: 2, ownCalls: 4 },

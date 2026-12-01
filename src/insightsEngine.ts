@@ -534,22 +534,6 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 	},
 
 	// ── Agentic ─────────────────────────────────────────────────────────────
-	{
-		id: 'try-agent-mode',
-		category: 'agentic',
-		severity: 'tip',
-		titleKey: 'insight.tryAgentMode.title',
-		buildBody: (ctx) => {
-			const editCount = ctx.last30Days.modeUsage.edit ?? 0;
-			return ctx.translate(plural('insight.tryAgentMode.body', editCount), editCount);
-		},
-		appliesTo: (ctx) => {
-			if (ctx.last30Days.sessions < 5) { return false; }
-			const m = ctx.last30Days.modeUsage;
-			return (m.agent ?? 0) === 0 && (m.edit ?? 0) > 3;
-		},
-		weight: 60,
-	},
 
 	// ── Context quality ──────────────────────────────────────────────────────
 	{
@@ -664,7 +648,7 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 			const m = ctx.last30Days.modeUsage;
 			const ask = m.ask ?? 0;
 			const agentic = (m.agent ?? 0) + (m.plan ?? 0) + (m.customAgent ?? 0) + (m.cli ?? 0) + (m.cliApp ?? 0);
-			const total = ask + (m.edit ?? 0) + agentic;
+			const total = ask + agentic;
 			if (total > 0 && ask > 0.85 * total) {
 				return ctx.translate('insight.modeDiversityLow.body.mostlyAsk');
 			}
@@ -678,7 +662,7 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 			// Copilot desktop app) are autonomous agent-mode-style usage — count them
 			// as agentic, not as "ask-only".
 			const agentic = (m.agent ?? 0) + (m.plan ?? 0) + (m.customAgent ?? 0) + (m.cli ?? 0) + (m.cliApp ?? 0);
-			const total = ask + (m.edit ?? 0) + agentic;
+			const total = ask + agentic;
 			if (total < 10) { return false; }
 			if (agentic > 0.15 * total) { return false; }
 			return ask > 0.85 * total
@@ -736,8 +720,7 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 		appliesTo: (ctx) => {
 			if (ctx.last30Days.sessions < 10) { return false; }
 			const m = ctx.last30Days.modeUsage;
-			// Only show when try-agent-mode wouldn't fire (edit <= 3)
-			return (m.agent ?? 0) === 0 && (m.edit ?? 0) <= 3 && ctx.last30Days.mcpTools.total === 0;
+			return (m.agent ?? 0) === 0 && ctx.last30Days.mcpTools.total === 0;
 		},
 		weight: 40,
 	},
@@ -799,16 +782,16 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 		severity: 'celebration',
 		titleKey: 'insight.agentModeGrowth.title',
 		buildBody: (ctx) => {
-			const todayTotal = ctx.today.modeUsage.ask + ctx.today.modeUsage.edit + ctx.today.modeUsage.agent;
-			const last30Total = ctx.last30Days.modeUsage.ask + ctx.last30Days.modeUsage.edit + ctx.last30Days.modeUsage.agent;
+			const todayTotal = ctx.today.modeUsage.ask + ctx.today.modeUsage.agent;
+			const last30Total = ctx.last30Days.modeUsage.ask + ctx.last30Days.modeUsage.agent;
 			const todayPct = Math.round((ctx.today.modeUsage.agent / todayTotal) * 100);
 			const last30Pct = Math.round((ctx.last30Days.modeUsage.agent / last30Total) * 100);
 			return ctx.translate('insight.agentModeGrowth.body', todayPct, last30Pct);
 		},
 		appliesTo: (ctx) => {
 			if (ctx.last30Days.modeUsage.agent <= 0 || ctx.today.modeUsage.agent <= 0) { return false; }
-			const todayTotal = ctx.today.modeUsage.ask + ctx.today.modeUsage.edit + ctx.today.modeUsage.agent;
-			const last30Total = ctx.last30Days.modeUsage.ask + ctx.last30Days.modeUsage.edit + ctx.last30Days.modeUsage.agent;
+			const todayTotal = ctx.today.modeUsage.ask + ctx.today.modeUsage.agent;
+			const last30Total = ctx.last30Days.modeUsage.ask + ctx.last30Days.modeUsage.agent;
 			if (todayTotal <= 0 || last30Total <= 0) { return false; }
 			const todayShare = ctx.today.modeUsage.agent / todayTotal;
 			const last30Share = ctx.last30Days.modeUsage.agent / last30Total;

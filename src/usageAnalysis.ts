@@ -73,7 +73,7 @@ interface TaskClassificationBias {
 }
 
 function _asuGetTaskClassificationBias(analysis: SessionUsageAnalysis): TaskClassificationBias {
-	const planMin = (analysis.modeUsage.plan > 0 && analysis.modeUsage.plan >= analysis.modeUsage.agent && analysis.modeUsage.plan >= analysis.modeUsage.edit) ? 0.6 : 0;
+	const planMin = (analysis.modeUsage.plan > 0 && analysis.modeUsage.plan >= analysis.modeUsage.agent) ? 0.6 : 0;
 	const delegationMin = analysis.modeUsage.customAgent > 0
 		? Math.min(1, analysis.modeUsage.customAgent / Math.max(1, analysis.taskClassification.turnCount))
 		: 0;
@@ -146,8 +146,6 @@ function _asuFinalizeTaskClassification(analysis: SessionUsageAnalysis, turns: T
 function incrementModeUsage(modeType: string, modeUsage: ModeUsage): void {
 	if (modeType === 'agent') {
 		modeUsage.agent++;
-	} else if (modeType === 'edit') {
-		modeUsage.edit++;
 	} else if (modeType === 'plan') {
 		modeUsage.plan++;
 	} else if (modeType === 'customAgent') {
@@ -471,13 +469,11 @@ function _jsonRequestAssistantText(req: SessionRequestRaw): string | undefined {
 function _pjsrDetermineMode(request: SessionRequestRaw, sessionContent: ParsedSessionJson): string {
 	if (request.agent?.id) {
 		const agentId = request.agent.id.toLowerCase();
-		if (agentId.includes('edit')) { return 'edit'; }
 		if (agentId.includes('agent')) { return 'agent'; }
 	}
 	if (sessionContent.mode?.id) {
 		const modeId = sessionContent.mode.id.toLowerCase();
 		if (modeId.includes('agent')) { return 'agent'; }
-		if (modeId.includes('edit')) { return 'edit'; }
 	}
 	return 'ask';
 }
@@ -513,7 +509,6 @@ function _pjsrProcessRequest(
 ): void {
 	const requestMode = _pjsrDetermineMode(request, sessionContent);
 	if (requestMode === 'agent') { analysis.modeUsage.agent++; }
-	else if (requestMode === 'edit') { analysis.modeUsage.edit++; }
 	else { analysis.modeUsage.ask++; }
 	analyzeRequestContext(request, analysis.contextReferences);
 	if (request.response && Array.isArray(request.response)) {
@@ -595,7 +590,7 @@ export function addSkillCall(analysis: SessionUsageAnalysis, skillName: string):
 export function createEmptySessionUsageAnalysis(): SessionUsageAnalysis {
 	return {
 		toolCalls: { total: 0, byTool: {} },
-		modeUsage: { ask: 0, edit: 0, agent: 0, plan: 0, customAgent: 0, cli: 0 },
+		modeUsage: { ask: 0, agent: 0, plan: 0, customAgent: 0, cli: 0 },
 		contextReferences: createEmptyContextRefs(),
 		mcpTools: { total: 0, byServer: {}, byTool: {} },
 		taskClassification: createEmptyTaskClassificationResult(),

@@ -15,7 +15,7 @@ The Copilot Fluency Score maps your GitHub Copilot usage patterns from the **las
 
 ## Surface-aware scoring
 
-Not every tool offers the same ways to prompt. `#file`, `@workspace`, slash commands and the ask/edit/agent mode picker belong to Copilot Chat in the VS Code family. The Copilot app, Copilot CLI, Claude Code, Claude Desktop, Codex CLI, Cursor, Kiro and the other agent-first tools either do not have them or leave no trace of them in their session logs. Someone who moves there stops producing those signals without becoming less fluent: they steer the agent through instructions files, skills, MCP servers and sub-agents instead.
+Not every tool offers the same ways to prompt. `#file`, `@workspace`, slash commands and the ask/agent mode picker belong to Copilot Chat in the VS Code family. The Copilot app, Copilot CLI, Claude Code, Claude Desktop, Codex CLI, Cursor, Kiro and the other agent-first tools either do not have them or leave no trace of them in their session logs. Someone who moves there stops producing those signals without becoming less fluent: they steer the agent through instructions files, skills, MCP servers and sub-agents instead.
 
 The score therefore splits your last 30 days of interactions by surface:
 
@@ -24,7 +24,7 @@ The score therefore splits your last 30 days of interactions by surface:
 | **Explicit-context** | VS Code, VS Code Insiders, VS Code Exploration, VS Code Server, VSCodium | `#`/`@` references, slash commands, ask/agent modes |
 | **Agent-first** | every other editor and CLI | context levers, skills, plan mode, custom agents, autopilot |
 
-The split uses the editor each session ran in. Where that is not known (team dashboards built from uploaded rollups), CLI-style interactions count as agent-first and ask/edit/agent/plan interactions as explicit-context.
+The split uses the editor each session ran in. Where that is not known (team dashboards built from uploaded rollups), CLI-style interactions count as agent-first and ask/agent/plan interactions as explicit-context.
 
 Two rules keep the result fair in both directions:
 
@@ -44,7 +44,7 @@ Measures how you interact with Copilot through prompts, structured prompting, an
 | Stage | Criteria |
 |-------|----------|
 | 1 | Fewer than 5 total interactions |
-| 2 | At least 5 total interactions (ask + edit + agent) |
+| 2 | At least 5 total interactions (ask + agent) |
 | 3 | 30+ interactions **and** (2+ structured-prompting signals **or** agent mode used) |
 | 4 | 100+ interactions **and** agent mode used **and** (model switching **or** 3+ structured-prompting signals) |
 

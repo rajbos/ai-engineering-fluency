@@ -41,7 +41,7 @@ export function agentSurfaceInteractions(m: ModeUsage): number {
 
 /** Every interaction a session's mode counters recorded, whatever the mode. */
 export function totalModeInteractions(m: ModeUsage): number {
-	return (m.ask ?? 0) + (m.edit ?? 0) + (m.agent ?? 0) + (m.plan ?? 0) + (m.customAgent ?? 0) + agentSurfaceInteractions(m);
+	return (m.ask ?? 0) + (m.agent ?? 0) + (m.plan ?? 0) + (m.customAgent ?? 0) + agentSurfaceInteractions(m);
 }
 
 function buildMix(explicitInteractions: number, agentNativeInteractions: number, agentNativeSurfaces: string[]): SurfaceMix {

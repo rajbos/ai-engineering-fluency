@@ -167,8 +167,7 @@
         "description": "Regular use of agent mode with diverse tools",
         "thresholds": [
           "At least 10 agent-mode interactions AND 3+ intentional tools used OR",
-          "Average 3+ files per edit session OR",
-          "Using edits agent for focused editing tasks"
+          "Average 3+ files per edit session"
         ],
         "tips": [
           "Tackle complex refactoring or debugging tasks in [agent mode](https://code.visualstudio.com/docs/copilot/agents/overview) for deeper autonomous workflows",

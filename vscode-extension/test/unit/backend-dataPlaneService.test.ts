@@ -179,7 +179,7 @@ test('listAllEntitiesForRange includes fluency metrics when present', async () =
 			outputTokens: 200,
 			interactions: 5,
 			askModeCount: 3,
-			editModeCount: 2,
+			
 			toolCallsJson: '{"search":1}',
 			schemaVersion: 4,
 		}],
@@ -192,7 +192,6 @@ test('listAllEntitiesForRange includes fluency metrics when present', async () =
 	});
 	assert.equal(result.length, 1);
 	assert.equal(result[0].askModeCount, 3);
-	assert.equal(result[0].editModeCount, 2);
 	assert.equal(result[0].toolCallsJson, '{"search":1}');
 	assert.equal(result[0].schemaVersion, 4);
 });

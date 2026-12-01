@@ -109,7 +109,7 @@ function makeMockDeps(overrides: Partial<{
             getModelUsage: overrides.openCodeModelUsage ?? (async () => ({})),
             // Implement IAnalyzableEcosystem so analyzeUsage is available
             analyzeUsage: async () => ({
-                modeUsage: { ask: 0, agent: 0, edit: 0, inline: 0, unknown: 0 },
+                modeUsage: { ask: 0, agent: 0, inline: 0, unknown: 0 },
                 toolCalls: { total: 0, byTool: {} },
                 mcpTools: { total: 0, byServer: {}, byTool: {} },
                 contextReferences: { total: 0, byType: {}, byRepository: {} },
@@ -525,10 +525,9 @@ test('trackEnhancedMetrics: agent IDs are classified into correct buckets', asyn
     const analysis = emptyAnalysis();
     const deps = { warn: (_: string) => {} };
     await trackEnhancedMetrics(deps, FAKE_JSON_PATH, analysis, content);
-    assert.equal(analysis.agentTypes!.editsAgent, 1);
     assert.equal(analysis.agentTypes!.defaultAgent, 1);
     assert.equal(analysis.agentTypes!.workspaceAgent, 1);
-    assert.equal(analysis.agentTypes!.other, 1);
+    assert.equal(analysis.agentTypes!.other, 2, 'the retired edits agent id and an unknown plugin both land in other');
 });
 
 // ---------------------------------------------------------------------------
@@ -553,21 +552,6 @@ test('analyzeSessionUsage: regular JSON session counts ask mode requests', async
     const result = await analyzeSessionUsage(deps, FAKE_JSON_PATH, content);
     assert.equal(result.modeUsage.ask, 2);
     assert.equal(result.modeUsage.agent, 0);
-});
-
-test('analyzeSessionUsage: request with editsAgent ID counts as edit mode', async () => {
-    const content = JSON.stringify({
-        requests: [{
-            modelId: 'copilot/gpt-4o',
-            agent: { id: 'copilot.editsAgent' },
-            message: { text: 'refactor this' },
-            result: { promptTokens: 10, outputTokens: 5 },
-        }]
-    });
-    const deps = makeMockDeps();
-    const result = await analyzeSessionUsage(deps, FAKE_JSON_PATH, content);
-    assert.equal(result.modeUsage.edit, 1);
-    assert.equal(result.modeUsage.ask, 0);
 });
 
 test('analyzeSessionUsage: session-level agent mode is inherited by requests without a request-specific agent', async () => {
@@ -1576,19 +1560,6 @@ test('analyzeSessionUsage: JSON session with no requests field returns empty ana
     const result = await analyzeSessionUsage(deps, FAKE_JSON_PATH, content);
     assert.equal(result.modeUsage.ask, 0);
     assert.equal(result.toolCalls.total, 0);
-});
-
-test('analyzeSessionUsage: JSON session with session-level edit mode counts edit requests', async () => {
-    const content = JSON.stringify({
-        mode: { id: 'copilot.editMode' },
-        requests: [
-            { modelId: 'copilot/gpt-4o', message: { text: 'refactor this' }, result: { promptTokens: 10, outputTokens: 5 } },
-        ]
-    });
-    const deps = makeMockDeps();
-    const result = await analyzeSessionUsage(deps, FAKE_JSON_PATH, content);
-    assert.equal(result.modeUsage.edit, 1);
-    assert.equal(result.modeUsage.ask, 0);
 });
 
 test('analyzeSessionUsage: JSON session with request agentId containing "agent" counts as agent mode', async () => {
@@ -2673,14 +2644,6 @@ test('analyzeSessionUsage: delta JSONL with agent mode increments modeUsage.agen
     const deps = makeMockDeps();
     const result = await analyzeSessionUsage(deps, '/fake-sessions/test.jsonl', line0);
     assert.equal(result.modeUsage.agent, 1, 'agent mode should be counted via incrementModeUsage');
-});
-
-test('analyzeSessionUsage: delta JSONL with edit mode increments modeUsage.edit (lines 69-70)', async () => {
-    const req = { requestId: 'r1', modelId: 'copilot/gpt-4o', result: { promptTokens: 50, outputTokens: 20 } };
-    const line0 = JSON.stringify({ kind: 0, v: { version: 3, requests: [req], inputState: { mode: 'edit' } } });
-    const deps = makeMockDeps();
-    const result = await analyzeSessionUsage(deps, '/fake-sessions/test.jsonl', line0);
-    assert.equal(result.modeUsage.edit, 1, 'edit mode should be counted via incrementModeUsage');
 });
 
 test('analyzeSessionUsage: delta JSONL with plan-agent mode increments modeUsage.plan (lines 72-73)', async () => {

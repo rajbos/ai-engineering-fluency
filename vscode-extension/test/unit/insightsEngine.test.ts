@@ -22,7 +22,7 @@ function emptyPeriod(): UsageAnalysisPeriod {
 	return {
 		sessions: 0,
 		toolCalls: { total: 0, byTool: {} },
-		modeUsage: { ask: 0, edit: 0, agent: 0, plan: 0, customAgent: 0, cli: 0 },
+		modeUsage: { ask: 0, agent: 0, plan: 0, customAgent: 0, cli: 0 },
 		contextReferences: {
 			file: 0, selection: 0, implicitSelection: 0, symbol: 0, codebase: 0,
 			workspace: 0, terminal: 0, vscode: 0, terminalLastCommand: 0,
@@ -45,7 +45,7 @@ function emptyPeriod(): UsageAnalysisPeriod {
 		applyUsage: { totalApplies: 0, totalCodeBlocks: 0, applyRate: 0 },
 		sessionDuration: { totalDurationMs: 0, avgDurationMs: 0, avgFirstProgressMs: 0, avgTotalElapsedMs: 0, avgWaitTimeMs: 0, activeDurationMs: 0 },
 		conversationPatterns: { multiTurnSessions: 0, singleTurnSessions: 0, avgTurnsPerSession: 0, maxTurnsInSession: 0 },
-		agentTypes: { editsAgent: 0, defaultAgent: 0, workspaceAgent: 0, other: 0 },
+		agentTypes: { defaultAgent: 0, workspaceAgent: 0, other: 0 },
 	};
 }
 
@@ -856,14 +856,13 @@ test('mode-diversity-low: does NOT fire when Plan/Custom Agent usage is signific
 		'plan and custom-agent interactions count as agentic — no false "haven\'t tried Agent mode" claim');
 });
 
-test('mode-diversity-low: fires with "haven\'t tried Agent mode" body when no agentic usage at all', () => {
+test('mode-diversity-low: fires with the "mostly Ask mode" body when there is no agentic usage at all', () => {
 	const ctx = makeCtx();
 	ctx.last30Days.modeUsage.ask = 10;
-	ctx.last30Days.modeUsage.edit = 8;
 	const results = evaluateInsights(ctx, {}, 7, null);
 	const insight = results.find(i => i.id === MODE_DIVERSITY_ID);
 	assert.ok(insight, 'should fire when there is no agent/CLI usage and enough interactions');
-	assert.ok(insight!.body.includes('haven\'t tried Agent mode'));
+	assert.ok(insight!.body.includes('mostly use Ask mode'));
 });
 
 test('mode-diversity-low: still fires when agentic share is small', () => {

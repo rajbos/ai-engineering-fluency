@@ -7,11 +7,10 @@ import { createEmptyContextRefs } from '../tokenEstimation';
 import { createEmptySessionUsageAnalysis } from '../usageAnalysis';
 import { applyModelSwitchingStats } from './modelSwitching';
 
-/** Map an Eclipse chatMode value (e.g. "Agent", "Ask", "Edit") to a ChatTurn mode. */
+/** Map an Eclipse chatMode value (e.g. "Agent", "Ask") to a ChatTurn mode. */
 function mapEclipseMode(chatMode: string | null): ChatTurn['mode'] {
 	switch ((chatMode || '').toLowerCase()) {
 		case 'agent': return 'agent';
-		case 'edit': return 'edit';
 		case 'plan': return 'plan';
 		case 'ask': return 'ask';
 		default: return 'ask';
@@ -139,7 +138,6 @@ export class EclipseAdapter implements IEcosystemAdapter, IDiscoverableEcosystem
 	private tallyMode(analysis: SessionUsageAnalysis, chatMode: string | null): void {
 		const mode = mapEclipseMode(chatMode);
 		if (mode === 'agent') { analysis.modeUsage.agent++; }
-		else if (mode === 'edit') { analysis.modeUsage.edit++; }
 		else { analysis.modeUsage.ask++; }
 	}
 }

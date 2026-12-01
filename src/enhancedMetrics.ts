@@ -17,7 +17,7 @@ export interface TimingMetrics {
 
 /** Agent type classification extracted from a single request */
 export interface AgentMetrics {
-	agentType: 'editsAgent' | 'defaultAgent' | 'workspaceAgent' | 'other' | null;
+	agentType: 'defaultAgent' | 'workspaceAgent' | 'other' | null;
 }
 
 /** Edit and codeblock metrics extracted from a single request */
@@ -59,9 +59,7 @@ export function extractAgentMetrics(req: SessionRequestRaw): AgentMetrics {
 		return { agentType: null };
 	}
 	const agentId = req.agent.id;
-	if (agentId.includes('edit')) {
-		return { agentType: 'editsAgent' };
-	} else if (agentId.includes('default')) {
+	if (agentId.includes('default')) {
 		return { agentType: 'defaultAgent' };
 	} else if (agentId.includes('workspace')) {
 		return { agentType: 'workspaceAgent' };
@@ -202,7 +200,7 @@ export type TemState = {
 	allLanguageUsage: LanguageUsage; editedFiles: Set<string>; timestamps: number[];
 	timingsData: { firstProgress?: number; totalElapsed?: number }[]; waitTimes: number[];
 	activeIntervals: { start: number; end: number }[];
-	agentCounts: { editsAgent: number; defaultAgent: number; workspaceAgent: number; other: number };
+	agentCounts: { defaultAgent: number; workspaceAgent: number; other: number };
 };
 
 /**
@@ -398,7 +396,7 @@ export async function trackEnhancedMetrics(deps: Pick<UsageAnalysisDeps, 'warn'>
 			totalApplies: 0, totalCodeBlocks: 0, totalLinesAdded: 0, totalLinesRemoved: 0,
 			allLanguageUsage: {}, editedFiles: new Set<string>(), timestamps: [], timingsData: [], waitTimes: [],
 			activeIntervals: [],
-			agentCounts: { editsAgent: 0, defaultAgent: 0, workspaceAgent: 0, other: 0 },
+			agentCounts: { defaultAgent: 0, workspaceAgent: 0, other: 0 },
 		};
 		if (isJsonl) {
 			const lines = fileContent.trim().split('\n').filter((l: string) => l.trim());

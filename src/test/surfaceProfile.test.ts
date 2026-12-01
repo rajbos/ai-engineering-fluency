@@ -6,7 +6,7 @@ import { blendSurfaceStages } from '../maturityScoring';
 import type { ModeUsage, UsageAnalysisPeriod } from '../types';
 
 function modes(overrides: Partial<ModeUsage> = {}): ModeUsage {
-	return { ask: 0, edit: 0, agent: 0, plan: 0, customAgent: 0, cli: 0, ...overrides };
+	return { ask: 0, agent: 0, plan: 0, customAgent: 0, cli: 0, ...overrides };
 }
 
 test('hasExplicitContextAffordance: only the VS Code family logs the #/@ catalogue', () => {
@@ -19,7 +19,7 @@ test('hasExplicitContextAffordance: only the VS Code family logs the #/@ catalog
 });
 
 test('totalModeInteractions: sums every mode bucket including the optional CLI splits', () => {
-	assert.equal(totalModeInteractions(modes({ ask: 1, edit: 2, agent: 3, plan: 4, customAgent: 5, cli: 6, cliApp: 7, claudeDesktop: 8, claudeVsCode: 9 })), 45);
+	assert.equal(totalModeInteractions(modes({ ask: 1, agent: 3, plan: 4, customAgent: 5, cli: 6, cliApp: 7, claudeDesktop: 8, claudeVsCode: 9 })), 43);
 	assert.equal(totalModeInteractions(modes()), 0);
 });
 

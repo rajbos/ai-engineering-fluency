@@ -135,7 +135,7 @@ export function analyzeVariableData(variableData: unknown, refs: ContextReferenc
  * Called before every return in analyzeSessionUsage to ensure all file formats get patterns.
  */
 export function deriveConversationPatterns(analysis: SessionUsageAnalysis): void {
-	const totalRequests = analysis.modeUsage.ask + analysis.modeUsage.edit + analysis.modeUsage.agent + analysis.modeUsage.cli;
+	const totalRequests = analysis.modeUsage.ask + analysis.modeUsage.agent + analysis.modeUsage.cli;
 	analysis.conversationPatterns = {
 		multiTurnSessions: totalRequests > 1 ? 1 : 0,
 		singleTurnSessions: totalRequests === 1 ? 1 : 0,

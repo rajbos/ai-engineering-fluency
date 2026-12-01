@@ -215,12 +215,11 @@ test('extractFluencyMetricsFromCache extracts mode usage with ratio=1', () => {
 	const svc = makeService();
 	const cached = {
 		usageAnalysis: {
-			modeUsage: { ask: 10, edit: 5, agent: 3, plan: 2, customAgent: 1, cli: 0 }
+			modeUsage: { ask: 10, agent: 3, plan: 2, customAgent: 1, cli: 0 }
 		}
 	};
 	const result = (svc as any).extractFluencyMetricsFromCache(cached, 1);
 	assert.equal(result.askModeCount, 10);
-	assert.equal(result.editModeCount, 5);
 	assert.equal(result.agentModeCount, 3);
 	assert.equal(result.planModeCount, 2);
 	assert.equal(result.customAgentModeCount, 1);
@@ -231,12 +230,11 @@ test('extractFluencyMetricsFromCache applies ratio to mode usage', () => {
 	const svc = makeService();
 	const cached = {
 		usageAnalysis: {
-			modeUsage: { ask: 10, edit: 4 }
+			modeUsage: { ask: 10 }
 		}
 	};
 	const result = (svc as any).extractFluencyMetricsFromCache(cached, 0.5);
 	assert.equal(result.askModeCount, 5);
-	assert.equal(result.editModeCount, 2);
 });
 
 test('extractFluencyMetricsFromCache serializes toolCalls as JSON', () => {
@@ -337,7 +335,7 @@ test('extractFluencyMetricsFromCache handles all metrics combined', () => {
 	const svc = makeService();
 	const cached = {
 		usageAnalysis: {
-			modeUsage: { ask: 1, edit: 2, agent: 3, plan: 0, customAgent: 0, cli: 0 },
+			modeUsage: { ask: 1, agent: 3, plan: 0, customAgent: 0, cli: 0 },
 			toolCalls: { search: 1 },
 			contextReferences: { file: 1 },
 			mcpTools: { t: 1 },

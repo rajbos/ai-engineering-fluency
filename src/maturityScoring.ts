@@ -306,7 +306,7 @@ function _scorePromptEngineering(p: UsageAnalysisPeriod, mix: SurfaceMix): Categ
  * Add evidence for mode usage counts.
  */
 function _speAddModeEvidence(evidence: string[], p: UsageAnalysisPeriod): void {
-	const totalInteractions = p.modeUsage.ask + p.modeUsage.edit + p.modeUsage.agent + cliTotal(p.modeUsage);
+	const totalInteractions = p.modeUsage.ask + p.modeUsage.agent + cliTotal(p.modeUsage);
 	if (totalInteractions > 0) { evidence.push(`${fmt(totalInteractions)} total interactions`); }
 	if (p.modeUsage.ask > 0) { evidence.push(`${fmt(p.modeUsage.ask)} ask-mode conversations`); }
 	if (p.modeUsage.agent > 0) { evidence.push(`${fmt(p.modeUsage.agent)} agent-mode interactions`); }
@@ -353,7 +353,7 @@ function _speComputeEvidence(p: UsageAnalysisPeriod): SpeResult {
 	
 	_speAddModeEvidence(evidence, p);
 	
-	const totalInteractions = p.modeUsage.ask + p.modeUsage.edit + p.modeUsage.agent + cliTotal(p.modeUsage);
+	const totalInteractions = p.modeUsage.ask + p.modeUsage.agent + cliTotal(p.modeUsage);
 	let stage: Stage = _applyPeConversationStage(p, evidence, 1);
 	if (totalInteractions >= T.stage2MinInteractions) { stage = 2; }
 
@@ -665,7 +665,6 @@ function _agAddBasicEvidence(evidence: string[], p: UsageAnalysisPeriod, stage: 
 	if (p.modeUsage.agent > 0) { evidence.push(`${fmt(p.modeUsage.agent)} agent-mode interactions`); result = 2; }
 	if (cliTotal(p.modeUsage) > 0) { evidence.push(`${fmt(cliTotal(p.modeUsage))} CLI interactions`); result = promoteStage(result, 2); }
 	if (p.toolCalls.total > 0) { evidence.push(`${fmt(p.toolCalls.total)} tool calls executed`); }
-	if (p.modeUsage.edit > 0) { evidence.push(`${fmt(p.modeUsage.edit)} edit-mode interactions`); }
 	return result;
 }
 
@@ -696,8 +695,6 @@ function _agAddEditScopeEvidence(evidence: string[], p: UsageAnalysisPeriod, sta
  */
 function _agApplyStageQualifications(stage: Stage, p: UsageAnalysisPeriod, T: typeof STAGE_THRESHOLDS.agentic, evidence: string[]): Stage {
 	let result = stage;
-	
-	if (p.agentTypes?.editsAgent) { evidence.push(`${fmt(p.agentTypes.editsAgent)} edits agent sessions`); result = promoteStage(result, 2); }
 
 	const nonAutoToolCount = countNonAutoTools(p.toolCalls.byTool);
 	const agentInteractions = p.modeUsage.agent + cliTotal(p.modeUsage);
@@ -1198,7 +1195,7 @@ export function getFluencyLevelData(isDebugMode: boolean): {
 
 /** Input data shape for calculateFluencyScoreForTeamMember. */
 type FluencyInputData = {
-	askModeCount: number; editModeCount: number; agentModeCount: number;
+	askModeCount: number; agentModeCount: number;
 	planModeCount: number; customAgentModeCount: number; cliModeCount: number;
 	toolCallsTotal: number; toolCallsByTool: Record<string, number>;
 	ctxFile: number; ctxSelection: number; ctxSymbol: number;
@@ -1212,7 +1209,7 @@ type FluencyInputData = {
 	standardModels: Set<string>; premiumModels: Set<string>;
 	lowCostModels: Set<string>; mediumCostModels: Set<string>; highCostModels: Set<string>;
 	multiFileEdits: number; filesPerEditSum: number; filesPerEditCount: number;
-	editsAgentCount: number; workspaceAgentCount: number;
+	workspaceAgentCount: number;
 	repositories: Set<string>; repositoriesWithCustomization: Set<string>;
 	autoSessions: number; foundryWindowsSessions: number; unknownProviderSessions: number;
 	selectedModelExtensions: Set<string>; unknownProviderModels: Set<string>;
@@ -1327,7 +1324,6 @@ function _calcFluencyAg(fd: FluencyInputData, cv: FluencyVars): FluencyStageResu
 	if (cv.hasAgentMode) { stage = 2; }
 	if (fd.multiFileEdits > 0) { stage = promoteStage(stage, 2); }
 	if (cv.avgFilesPerSession >= T.stage3MinAvgFilesPerSession) { stage = promoteStage(stage, 3); }
-	if (fd.editsAgentCount > 0) { stage = promoteStage(stage, 2); }
 	if (fd.agentModeCount >= T.stage3MinAgentInteractions && cv.nonAutoToolCount >= T.stage3MinNonAutoTools) { stage = promoteStage(stage, 3); }
 	if (fd.agentModeCount >= T.stage4MinAgentInteractions && cv.nonAutoToolCount >= T.stage4MinNonAutoTools) { stage = 4; }
 	if (fd.multiFileEdits >= T.stage4MinMultiFileEdits && cv.avgFilesPerSession >= T.stage3MinAvgFilesPerSession) { stage = promoteStage(stage, 4); }
@@ -1440,7 +1436,7 @@ function _calcFluencyWi(fd: FluencyInputData, cv: FluencyVars, effectiveSessions
  * Extracted to reduce complexity of calculateFluencyScoreForTeamMember.
  */
 function _buildFluencyVars(fd: FluencyInputData): FluencyVars {
-	const totalInteractions = fd.askModeCount + fd.editModeCount + fd.agentModeCount + fd.cliModeCount;
+	const totalInteractions = fd.askModeCount + fd.agentModeCount + fd.cliModeCount;
 	const avgTurnsPerSession = fd.turnsPerSessionCount > 0 ? fd.turnsPerSessionSum / fd.turnsPerSessionCount : 0;
 	const switchingFrequency = fd.switchingFreqCount > 0 ? fd.switchingFreqSum / fd.switchingFreqCount : 0;
 	
@@ -1463,7 +1459,7 @@ function _buildFluencyVars(fd: FluencyInputData): FluencyVars {
 		skills: 0, planMode: fd.planModeCount > 0, customAgents: fd.customAgentModeCount > 0, effortSwitching: false,
 	});
 	const mix = computeSurfaceMix({
-		ask: fd.askModeCount, edit: fd.editModeCount, agent: fd.agentModeCount,
+		ask: fd.askModeCount, agent: fd.agentModeCount,
 		plan: fd.planModeCount, customAgent: fd.customAgentModeCount, cli: fd.cliModeCount,
 	});
 

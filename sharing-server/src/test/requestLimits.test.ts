@@ -104,7 +104,7 @@ describe('upload body limit headroom', () => {
 		const toolsByName = fillMap(MAX_ACTIVITY_JSON_BYTES - 200, MAX_STRING_LENGTHS.activityKey, '\u0001');
 		const activity = {
 			sessions: 10_000_000, toolCalls: 10_000_000, mcpCalls: 10_000_000,
-			modes: { ask: 10_000_000, edit: 10_000_000, agent: 10_000_000, plan: 10_000_000, customAgent: 10_000_000, cli: 10_000_000 },
+			modes: { ask: 10_000_000, agent: 10_000_000, plan: 10_000_000, customAgent: 10_000_000, cli: 10_000_000 },
 			toolsByName,
 			mcpByServer: fillMap(MAX_ACTIVITY_JSON_BYTES - 200 - jsonBytes(toolsByName), MAX_STRING_LENGTHS.activityKey, '\u0001'),
 		};

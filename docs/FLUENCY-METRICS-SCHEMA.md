@@ -55,7 +55,6 @@ Additional fields for fluency score calculation:
 ```typescript
 {
   askModeCount: number;          // Ask-mode interactions
-  editModeCount: number;         // Edit-mode interactions (inline code edits)
   agentModeCount: number;        // Agent-mode interactions (autonomous coding)
   planModeCount: number;         // Plan-mode interactions
   customAgentModeCount: number;  // Custom agent interactions
@@ -194,7 +193,7 @@ only the sessions that recorded the value.
 When multiple sessions contribute to the same rollup key (same day+model+workspace+machine+user), metrics are aggregated as follows:
 
 #### Numeric Counts (Addition)
-- `askModeCount`, `editModeCount`, `agentModeCount`, etc. are summed
+- `askModeCount`, `agentModeCount`, etc. are summed
 - `multiTurnSessions`, `multiFileEdits`, `sessionCount` are summed
 
 #### JSON Objects (Deep Merge)
@@ -267,7 +266,6 @@ To add new metrics:
   "outputTokens": 3000,
   "interactions": 15,
   "askModeCount": 10,
-  "editModeCount": 2,
   "agentModeCount": 3,
   "planModeCount": 0,
   "customAgentModeCount": 0,

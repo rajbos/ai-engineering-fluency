@@ -303,11 +303,11 @@ test('getModeType: every branch', () => {
 	assert.equal(getModeType(undefined), 'ask');
 	assert.equal(getModeType(null), 'ask');
 	assert.equal(getModeType(''), 'ask');
-	assert.equal(getModeType('edit'), 'edit');
+	assert.equal(getModeType('edit'), 'ask');
 	assert.equal(getModeType('agent'), 'agent');
 	assert.equal(getModeType('other'), 'ask');
 	assert.equal(getModeType({} as never), 'ask');
-	assert.equal(getModeType({ kind: 'edit' } as never), 'edit');
+	assert.equal(getModeType({ kind: 'edit' } as never), 'ask');
 	assert.equal(getModeType({ kind: 'ask' } as never), 'ask');
 	assert.equal(getModeType({ kind: 'weird' } as never), 'ask');
 	assert.equal(getModeType({ kind: 'agent' } as never), 'agent');
