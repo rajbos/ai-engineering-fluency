@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { Hono } from 'hono';
 import { closeDb, getDb, upsertUpload, upsertUser, upsertUserFluencyScore, type UploadEntry } from '../db.js';
 import { getTeamInsights, type TeamInsights } from '../teamInsights.js';
-import { computeTeamPracticeInsightsFromRows } from '../teamPracticeInsights.js';
+import { computeAdminPracticeInsights, computeTeamPracticeInsightsFromRows } from '../teamPracticeInsights.js';
+import { renderAdminBreakdown } from '../routes/adminBreakdown.js';
 import { renderTeamInsights } from '../routes/teamPage.js';
 import { api } from '../routes/api.js';
 import { validateEntry, validatePractice } from '../validation/uploadSchema.js';
@@ -68,7 +69,11 @@ function keys(value: object, allowed: string[]): void {
 }
 
 function assertPracticeAllowlist(practice: TeamInsights['practice']): void {
-	keys(practice, ['skillCandidates', 'corrections', 'skills', 'mcpAdoption', 'fluency']);
+	keys(practice, ['skillCandidates', 'corrections', 'skills', 'mcpAdoption', 'fluency', 'trends']);
+	keys(practice.trends, ['corrections', 'skillCalls', 'mcpCalls']);
+	for (const trend of [practice.trends.corrections, practice.trends.skillCalls, practice.trends.mcpCalls]) {
+		for (const point of trend) keys(point, ['day', 'team', 'own']);
+	}
 	for (const candidate of practice.skillCandidates) keys(candidate, ['id', 'sessions', 'uploaders', 'ownSessions']);
 	keys(practice.corrections, ['team', 'self', 'byRepository']);
 	keys(practice.corrections.team, ['moments', 'userCorrections', 'sessions', 'sessionsWithCorrections', 'uploaders']);
@@ -361,6 +366,15 @@ describe('practice insights on the /team page', () => {
 		for (const id of ['team-practice-candidates', 'team-practice-corrections', 'team-practice-skills', 'team-practice-mcp', 'team-practice-fluency']) {
 			assert.ok(html.includes(`id="${id}"`), `missing section ${id}`);
 		}
+		// Trend line chart with mode buttons and the two adoption bar charts.
+		assert.ok(html.includes('id="team-practice-trends-chart"'));
+		for (const mode of ['corrections', 'skillCalls', 'mcpCalls']) {
+			assert.ok(html.includes(`data-practice-trend="${mode}"`), `missing trend mode ${mode}`);
+		}
+		assert.ok(html.includes('id="team-practice-mcp-chart"'));
+		assert.ok(html.includes('id="team-practice-skills-chart"'));
+		// Chart payload carries only numeric series keyed by server-generated dates.
+		assert.ok(html.includes('&quot;trends&quot;') || html.includes('"trends"'));
 		assert.ok(html.includes(`<code>${CANDIDATE_A}</code>`));
 		assert.ok(html.includes('<th scope="row">shared-repo</th>'));
 		assert.ok(html.includes('<th scope="row">peer-repo</th>'));
@@ -387,5 +401,86 @@ describe('practice insights on the /team page', () => {
 		const html = renderTeamInsights(getTeamInsights(viewer.id, 30), 'nonce');
 		assert.ok(html.includes('id="team-practice"'));
 		assert.ok(html.includes('No practice insights were uploaded in this period yet.'));
+	});
+});
+
+describe('practice trends', () => {
+	test('per-day team and own series for corrections, skill calls and MCP calls, zero-filled over the period', () => {
+		const viewer = user();
+		const peer = user();
+		upload(viewer.id, {
+			practice: practice({ corrections: { moments: 2, userCorrections: 1, sessions: 4, sessionsWithCorrections: 1 }, skillsByName: { pdf: 2 } }),
+			activity: { mcpByServer: { github: 3 } },
+		});
+		upload(viewer.id, {
+			day: '2026-02-28',
+			practice: practice({ corrections: { moments: 1, userCorrections: 0, sessions: 2, sessionsWithCorrections: 1 }, skillsByName: { pdf: 1 } }),
+			activity: { mcpByServer: { github: 1 } },
+		});
+		upload(peer.id, {
+			day: '2026-02-28', workspaceId: `${SENTINEL}-ws-2`,
+			practice: practice({ corrections: { moments: 5, userCorrections: 2, sessions: 6, sessionsWithCorrections: 4 }, skillsByName: { review: 4 } }),
+			activity: { mcpByServer: { context7: 2 } },
+		});
+		const result = getTeamInsights(viewer.id, 7);
+		assertPracticeAllowlist(result.practice);
+		const trends = result.practice.trends;
+		for (const series of [trends.corrections, trends.skillCalls, trends.mcpCalls]) {
+			assert.equal(series.length, 7);
+			assert.deepEqual(series.map(p => p.day), ['2026-02-23', '2026-02-24', '2026-02-25', '2026-02-26', '2026-02-27', '2026-02-28', '2026-03-01']);
+		}
+		const byDay = (series: typeof trends.corrections) => Object.fromEntries(series.map(p => [p.day, p]));
+		assert.deepEqual(byDay(trends.corrections)['2026-03-01'], { day: '2026-03-01', team: 2, own: 2 });
+		assert.deepEqual(byDay(trends.corrections)['2026-02-28'], { day: '2026-02-28', team: 6, own: 1 });
+		assert.deepEqual(byDay(trends.corrections)['2026-02-27'], { day: '2026-02-27', team: 0, own: 0 });
+		assert.deepEqual(byDay(trends.skillCalls)['2026-03-01'], { day: '2026-03-01', team: 2, own: 2 });
+		assert.deepEqual(byDay(trends.skillCalls)['2026-02-28'], { day: '2026-02-28', team: 5, own: 1 });
+		assert.deepEqual(byDay(trends.mcpCalls)['2026-03-01'], { day: '2026-03-01', team: 3, own: 3 });
+		assert.deepEqual(byDay(trends.mcpCalls)['2026-02-28'], { day: '2026-02-28', team: 3, own: 1 });
+		assert.ok(!JSON.stringify(result).includes(SENTINEL));
+	});
+
+	test('rows outside the period do not enter the trends', () => {
+		const viewer = user();
+		upload(viewer.id, { practice: practice() });
+		upload(viewer.id, { day: '2026-02-20', practice: practice({ corrections: { moments: 99, userCorrections: 0, sessions: 99, sessionsWithCorrections: 99 } }) });
+		const result = getTeamInsights(viewer.id, 7);
+		assert.ok(result.practice.trends.corrections.every(p => p.team <= 4));
+	});
+});
+
+describe('admin named practice view', () => {
+	test('computeAdminPracticeInsights rolls practice rows up per login with sibling-row dedup', () => {
+		const rows = [
+			{ id: 1, user_id: 1, dataset_id: 'default', day: TODAY, workspace_id: 'ws1', workspace_name: 'repo-a', practice_json: JSON.stringify(practice()), github_login: 'alice' },
+			// A second model row of the same (user, dataset, day, workspace): deduplicated, not summed.
+			{ id: 2, user_id: 1, dataset_id: 'default', day: TODAY, workspace_id: 'ws1', workspace_name: 'repo-a', practice_json: JSON.stringify(practice()), github_login: 'alice' },
+			{ id: 3, user_id: 2, dataset_id: 'default', day: TODAY, workspace_id: 'ws2', workspace_name: 'repo-b', practice_json: JSON.stringify(practice({ skillCandidates: [{ id: CANDIDATE_B, sessions: 4 }], corrections: { moments: 7, userCorrections: 3, sessions: 8, sessionsWithCorrections: 5 }, skillsByName: { review: 9, pdf: 1 } })), github_login: 'bob' },
+		];
+		const users = computeAdminPracticeInsights(rows as never[]);
+		assert.equal(users.length, 2);
+		const alice = users.find(u => u.login === 'alice')!;
+		assert.equal(alice.skillCandidateSessions, 3);
+		assert.equal(alice.skillCandidates, 1);
+		assert.deepEqual(alice.corrections, { moments: 4, userCorrections: 2, sessions: 9, sessionsWithCorrections: 3 });
+		assert.deepEqual(alice.topSkills, [{ name: 'pdf', calls: 2 }]);
+		const bob = users.find(u => u.login === 'bob')!;
+		assert.equal(bob.skillCandidateSessions, 4);
+		assert.equal(bob.skillCandidates, 1);
+		assert.deepEqual(bob.corrections, { moments: 7, userCorrections: 3, sessions: 8, sessionsWithCorrections: 5 });
+		assert.deepEqual(bob.topSkills, [{ name: 'review', calls: 9 }, { name: 'pdf', calls: 1 }]);
+	});
+
+	test('renderAdminBreakdown renders the named practice table; empty state without rows', () => {
+		const rows = [
+			{ id: 1, user_id: 1, dataset_id: 'default', day: TODAY, workspace_id: 'ws1', workspace_name: 'repo-a', practice_json: JSON.stringify(practice()), github_login: `${SENTINEL}-alice` },
+		];
+		const withRows = renderAdminBreakdown([], 30, [TODAY], 'nonce', rows as never[]);
+		assert.ok(withRows.html.includes('id="admin-practice-table"'));
+		assert.ok(withRows.html.includes(`${SENTINEL}-alice</a>`));
+		assert.ok(withRows.html.includes('Practice insights — named'));
+		const empty = renderAdminBreakdown([], 30, [TODAY], 'nonce', []);
+		assert.ok(empty.html.includes('No practice insights uploaded yet'));
+		assert.ok(!empty.html.includes('id="admin-practice-table"'));
 	});
 });

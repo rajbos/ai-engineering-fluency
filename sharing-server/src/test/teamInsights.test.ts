@@ -95,7 +95,15 @@ function assertPrivateProjection(result: TeamInsights): void {
 		keys(named, ['name', 'calls', 'activeUsers', 'ownCalls']);
 	}
 	keys(result.cost, ['totalCostUsd', 'ownCostUsd', 'activeUsersWithCost']);
-	keys(result.practice, ['skillCandidates', 'corrections', 'skills', 'mcpAdoption', 'fluency']);
+	keys(result.practice, ['skillCandidates', 'corrections', 'skills', 'mcpAdoption', 'fluency', 'trends']);
+	keys(result.practice.trends, ['corrections', 'skillCalls', 'mcpCalls']);
+	for (const trend of [result.practice.trends.corrections, result.practice.trends.skillCalls, result.practice.trends.mcpCalls]) {
+		assert.equal(trend.length, result.days);
+		for (const point of trend) {
+			keys(point, ['day', 'team', 'own']);
+			assert.match(point.day, /^\d{4}-\d{2}-\d{2}$/);
+		}
+	}
 	for (const candidate of result.practice.skillCandidates) {
 		keys(candidate, ['id', 'sessions', 'uploaders', 'ownSessions']);
 		assert.match(candidate.id, /^[0-9a-f]{16}$/);

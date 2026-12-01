@@ -76,6 +76,18 @@ a group carry the same payload and are never summed twice.
 - **Team fluency distribution** is computed server-side from the stored fluency-score
   blobs of the period's active uploaders — a histogram of members per stage (overall and
   per category), never a per-member score; the viewer sees only their own stage.
+- **Practice trends** (`practice.trends` in the projection, no new upload field) are a
+  server-side per-day series `{ day, team, own }` for correction moments, skill calls and
+  MCP calls over the selected period, zero-filled per day and rendered as a Team/You line
+  chart on `/team`. MCP calls are additive across rows; corrections and skill calls use
+  the same representative-row dedup as the totals, so multi-model days are not
+  double-counted. Only the server-generated ISO day and two counts per point leave the
+  database — no labels, no identity.
+- **Admin named practice view**: `/admin` (already the named surface) additionally lists
+  these aggregates per GitHub login — skill-candidate sessions, distinct candidate
+  hashes, correction totals and the top skills (≤5) — via `getAdminPracticeRows` joining
+  `users` and `computeAdminPracticeInsights`. Member pages and exports never render this
+  table.
 
 Model mix vs. estimated cost per team is covered by the existing `model` +
 `estimatedCostUsd` aggregates (per-model tokens, share, uploaders, cost) and the model

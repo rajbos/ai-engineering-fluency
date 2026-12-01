@@ -1,5 +1,6 @@
-import type { AdminBreakdownRow } from '../db.js';
+import type { AdminBreakdownRow, AdminPracticeRow } from '../db.js';
 import { computeTeamBreakdownsFromRows, MODE_KEYS, type ActivityTotals, type DimensionSlice } from '../teamBreakdowns.js';
+import { computeAdminPracticeInsights } from '../teamPracticeInsights.js';
 import { agentSharePercent, escapeHtml as h } from './teamBreakdownPage.js';
 
 /**
@@ -104,12 +105,20 @@ export interface AdminBreakdownHtml {
 /**
  * Render the admin breakdown cards for the last `days` days. `dayLabels` is the ordered
  * list of UTC dates the trend chart should cover. `nonce` is the request's CSP nonce for the
- * inline `<style>`; the caller tags the returned `script` with it.
+ * inline `<style>`; the caller tags the returned `script` with it. `practiceRows` feed the
+ * admin-only named practice view (issue #2799).
  */
-export function renderAdminBreakdown(rows: AdminBreakdownRow[], days: number, dayLabels: string[], nonce: string): AdminBreakdownHtml {
+export function renderAdminBreakdown(
+	rows: AdminBreakdownRow[],
+	days: number,
+	dayLabels: string[],
+	nonce: string,
+	practiceRows: AdminPracticeRow[] = [],
+): AdminBreakdownHtml {
 	// A viewer id no user can have: the admin page wants team totals only, no "own" overlay.
 	const team = computeTeamBreakdownsFromRows(rows, -1, dayLabels);
 	const users = computeUserBreakdowns(rows);
+	const practiceUsers = computeAdminPracticeInsights(practiceRows);
 	const showCost = team.cost.totalCostUsd > 0;
 	const teamAgent = agentSharePercent(team.activity.team);
 
@@ -184,6 +193,29 @@ export function renderAdminBreakdown(rows: AdminBreakdownRow[], days: number, da
   </div>
 </div>`;
 
+	const practiceHtml = `
+<div class="card">
+  <div class="card-header"><h3>Practice insights — named, last ${days} days</h3></div>
+  <p class="team-muted">Aggregate-only practice signals per GitHub login (issue #2799): skill-candidate sessions and distinct task hashes, correction counters, and most-used skills. Counts and names only — no prompts, snippets or per-session detail. Administrators only.</p>
+  ${practiceUsers.length ? `<div class="table-scroll">
+  <table id="admin-practice-table" class="sticky-first">
+    <thead>
+      <tr><th scope="col">Login</th><th scope="col">Candidate sessions</th><th scope="col">Candidates</th><th scope="col">Correction moments</th><th scope="col">Sessions with corrections</th><th scope="col">Top skills</th></tr>
+    </thead>
+    <tbody>
+      ${practiceUsers.map(user => `<tr>
+        <th scope="row"><a href="https://github.com/${h(user.login)}" target="_blank" rel="noopener">${h(user.login)}</a></th>
+        <td>${exact(user.skillCandidateSessions)}</td>
+        <td>${user.skillCandidates}</td>
+        <td>${exact(user.corrections.moments)}</td>
+        <td>${exact(user.corrections.sessionsWithCorrections)} / ${exact(user.corrections.sessions)}</td>
+        <td>${user.topSkills.length ? user.topSkills.map(s => `${h(s.name)} (${exact(s.calls)})`).join(', ') : '—'}</td>
+      </tr>`).join('')}
+    </tbody>
+  </table>
+  </div>` : '<p class="team-muted">No practice insights uploaded yet (needs a client version that sends <code>practice</code>).</p>'}
+</div>`;
+
 	const trendData = JSON.stringify({ models: team.trends.models, editors: team.trends.editors })
 		.replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026');
 	const script = `
@@ -234,5 +266,5 @@ export function renderAdminBreakdown(rows: AdminBreakdownRow[], days: number, da
   });
 })();`;
 
-	return { html: dimensionsHtml + usersHtml, script };
+	return { html: dimensionsHtml + usersHtml + practiceHtml, script };
 }
