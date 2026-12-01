@@ -328,3 +328,130 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] .title {
 	text-shadow: 2px 2px 0 var(--vscode-panel-border);
 	white-space: nowrap;
 }
+
+/* Cross-session search (issue #2808): bar + results in the sessions tab and log viewer. */
+.search-bar {
+	display: flex;
+	gap: 6px;
+	align-items: center;
+	margin: 8px 0;
+}
+
+.search-input {
+	flex: 1;
+	min-width: 160px;
+	padding: 4px 8px;
+	background: var(--bg-secondary);
+	color: var(--vscode-foreground);
+	border: 1px solid var(--border-subtle);
+	border-radius: 4px;
+	font-size: 12px;
+}
+
+.search-button {
+	padding: 4px 10px;
+	background: var(--button-secondary-bg);
+	color: var(--button-secondary-fg);
+	border: 1px solid var(--border-subtle);
+	border-radius: 4px;
+	cursor: pointer;
+	font-size: 12px;
+}
+
+.search-button:hover {
+	background: var(--button-secondary-hover-bg);
+}
+
+.search-results {
+	margin: 4px 0 12px;
+	border: 1px solid var(--border-subtle);
+	border-radius: 6px;
+	background: var(--bg-secondary);
+	max-height: 320px;
+	overflow-y: auto;
+}
+
+.search-results-header {
+	padding: 6px 10px;
+	font-weight: 600;
+	font-size: 12px;
+	color: var(--vscode-foreground);
+	border-bottom: 1px solid var(--border-subtle);
+	position: sticky;
+	top: 0;
+	background: var(--bg-secondary);
+}
+
+.search-results-group {
+	padding: 4px 10px 2px;
+	font-size: 11px;
+	color: var(--text-secondary);
+	text-transform: uppercase;
+	letter-spacing: 0.5px;
+}
+
+.search-results-empty {
+	padding: 10px;
+	font-size: 12px;
+	color: var(--text-secondary);
+}
+
+.search-hit {
+	display: block;
+	width: 100%;
+	text-align: left;
+	padding: 6px 10px;
+	background: transparent;
+	color: var(--vscode-foreground);
+	border: none;
+	border-bottom: 1px solid var(--border-subtle);
+	cursor: pointer;
+}
+
+.search-hit:hover,
+.search-hit:focus-visible {
+	background: var(--bg-tertiary);
+	outline: none;
+}
+
+.search-hit-head {
+	display: flex;
+	gap: 8px;
+	align-items: baseline;
+	font-size: 12px;
+}
+
+.search-hit-editor {
+	font-weight: 600;
+	white-space: nowrap;
+}
+
+.search-hit-where {
+	color: var(--text-secondary);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	flex: 1;
+}
+
+.search-hit-score {
+	color: var(--text-secondary);
+	font-size: 11px;
+	white-space: nowrap;
+}
+
+.search-hit-meta {
+	display: block;
+	font-size: 11px;
+	color: var(--text-secondary);
+	margin-top: 2px;
+}
+
+.search-hit-snippet {
+	display: block;
+	font-size: 12px;
+	margin-top: 2px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}

@@ -18,6 +18,8 @@ import dataTableStyles from '../shared/dataTable.css';
 import styles from './styles.css';
 import { getWindowData } from '../../../../src/webview/shared/dataLoader';
 import { localize, localizeFormat } from '../shared/localization';
+import { registerMessageHandler } from '../shared/messageHandler';
+import { handleLogviewerSearchMessage, logviewerSearchBarHtml, wireLogviewerSearch } from './searchPanel';
 import {
 	getDataTableState,
 	renderDataTable,
@@ -116,11 +118,11 @@ getState: () => TState | undefined;
 };
 
 declare global {
-interface Window { __INITIAL_LOGDATA__?: SessionLogData & { focusedTurnNumber?: number; }; }
+interface Window { __INITIAL_LOGDATA__?: SessionLogData & { focusedTurnNumber?: number; searchSupported?: boolean; }; }
 }
 
 const vscode = acquireVsCodeApi();
-const initialData = getWindowData<SessionLogData & { focusedTurnNumber?: number; localization?: Record<string, string> }>('__INITIAL_LOGDATA__');
+const initialData = getWindowData<SessionLogData & { focusedTurnNumber?: number; searchSupported?: boolean; localization?: Record<string, string> }>('__INITIAL_LOGDATA__');
 
 // Initialize localization for webview
 applyWebviewLocale(initialData);
@@ -1337,6 +1339,9 @@ logViewerClicksBound = true;
 document.addEventListener('click', handleLogViewerClick);
 }
 wireUpHydraFusionHandlers();
+if (initialData) {
+	wireLogviewerSearch(initialData, (message) => vscode.postMessage(message), scrollAndFocusTurn);
+}
 }
 
 // ── Entry-point renderers (signatures preserved) ─────────────────────────────
@@ -1459,8 +1464,11 @@ ${renderTurnsOverviewTable(data, hydraTurnMatches)}
 <div class="turns-header">
 <span>📝</span>
 <span>Chat Turns (${data.turns.length})${data.title ? ` - ${escapeHtml(data.title)}` : ''}</span>
+${logviewerSearchBarHtml(data)}
 <vscode-button id="btn-refresh-session" appearance="secondary" style="margin-left: auto;">🔄 Refresh</vscode-button>
 </div>
+
+<div id="logviewer-search-results"></div>
 
 <div class="turns-list">
 ${data.turns.length > 0 
@@ -1519,6 +1527,11 @@ function focusRequestedTurn(data: SessionLogData & { focusedTurnNumber?: number;
 
 async function bootstrap(): Promise<void> {
 await import('@vscode-elements/elements/dist/vscode-button/index.js');
+
+// Host → webview: cross-session search results (issue #2808).
+registerMessageHandler<Record<string, unknown>>((message) => {
+	handleLogviewerSearchMessage(message);
+});
 
 if (!initialData) {
 const root = document.getElementById('root');
