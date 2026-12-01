@@ -13,7 +13,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
 import { DailyRollupBuilder } from '../../src/teamServer/dailyRollupBuilder';
-import { buildTeamServerEntries, canonicalTeamServerUrl } from '../../src/teamServer/teamServerEntries';
+import { buildTeamServerEntries, canonicalTeamServerUrl, practiceGetForRollup } from '../../src/teamServer/teamServerEntries';
 import { SharingServerUploadService } from '../../src/teamServer/sharingServerUploadService';
 import { buildFluencyScorePayload, type FluencyScoreSource } from '../../src/teamServer/fluencyScorePayload';
 import { computeBackendSharingPolicy, parseBackendSharingProfile, type BackendSharingProfile } from '../../src/teamServer/sharingProfile';
@@ -410,7 +410,7 @@ async function uploadToTeamServer(settings: StoredSettingsFile, token: string, u
         },
         getMachineId: () => settings.machineId,
     });
-    const { rollups, workspaceNamesById, machineNamesById, filesFailed } = await builder.computeRollups({
+    const { rollups, workspaceNamesById, machineNamesById, practiceSources, filesFailed } = await builder.computeRollups({
         lookbackDays: settings.lookbackDays,
         includeEditorDimension: true,
     });
@@ -431,6 +431,9 @@ async function uploadToTeamServer(settings: StoredSettingsFile, token: string, u
         pricing: modelPricing,
         clientVersion: `desktop-${app.getVersion()}`,
         getDefaultEditor: () => 'Unknown',
+        // Aggregate-only practice insights (issue #2799), grouped per (day, workspace) from the
+        // sources the rollup scan collected; counts and task hashes only, never prompt text.
+        getPracticeForRollup: practiceGetForRollup(practiceSources),
     });
     const result = await uploader.uploadRollups(canonicalTeamServerUrl(settings.endpointUrl), token, entries, log, warn);
     if (!result.success) {
