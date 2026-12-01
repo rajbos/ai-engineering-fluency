@@ -19,6 +19,7 @@ import { calculateMaturityScores, getFluencyLevelData } from '../../src/maturity
 import { buildUsageAnalysisViewData } from '../../src/usageAnalysisViewBuilder';
 import { buildTeamServerDiagnostics, type TeamServerSnapshot } from './teamServerSettings';
 import type { DisplaySettings } from './displaySettings';
+import { PANEL_UPDATE_COMMANDS } from './panelUpdate';
 import { buildCacheInfo, buildDiagnosticsViewData, buildSessionFolderData } from '../../src/diagnosticsViewBuilder';
 import { getSkippedSessionFiles } from '../../src/utils/safeFileRead';
 import { getEcosystems } from '../../cli/src/sessionProcessing';
@@ -153,7 +154,12 @@ function desktopWebviewLocalization(language: string): Record<string, string> {
  * escaping that each call site previously repeated.
  */
 function panelPayloadScript(windowKey: string, data: object, host: PanelHost): string {
-    const payload = {
+    return `window.${windowKey}=${JSON.stringify(withLocalization(data, host)).replace(/</g, '\\u003c')};`;
+}
+
+/** A payload with the localization dictionary and display language every panel's page needs. */
+function withLocalization(data: object, host: PanelHost): object {
+    return {
         ...data,
         localization: desktopWebviewLocalization(host.locale),
         // Display language — which strings. Separate from `locale` below, which
@@ -161,7 +167,6 @@ function panelPayloadScript(windowKey: string, data: object, host: PanelHost): s
         // system wants 1.234,56 with English UI.
         language: resolvedLocale(host.locale),
     };
-    return `window.${windowKey}=${JSON.stringify(payload).replace(/</g, '\\u003c')};`;
 }
 
 /** Plain-text diagnostic report, shown in the Diagnostics view and copied by "Copy report". */
@@ -292,6 +297,80 @@ export async function computeFluencyScore(data: Pick<PanelDataSource, 'getUsageS
     return calculateMaturityScores(await data.getCustomizationMatrix?.(), () => data.getUsageStats());
 }
 
+// ---------------------------------------------------------------------------
+// Payloads shared by a panel's first page and by the update pushed to an open one
+// ---------------------------------------------------------------------------
+
+function statsWindowKey(panel: 'details' | 'environmental'): string {
+    return panel === 'details' ? '__INITIAL_DETAILS__' : '__INITIAL_ENVIRONMENTAL__';
+}
+
+/**
+ * Details / Environmental payload. An update leaves out the sort settings: the open view keeps the
+ * user's own sort choices, as the extension's silent background update does.
+ */
+async function statsPayload(panel: 'details' | 'environmental', host: PanelHost, data: PanelDataSource, options: { forUpdate: boolean }): Promise<object> {
+    const stats = await data.getStats();
+    return {
+        ...stats,
+        backendConfigured: false,
+        compactNumbers: host.compactNumbers,
+        skippedSessionFileCount: getSkippedSessionFiles().length,
+        ...(panel === 'details' && !options.forUpdate ? {
+            sortSettings: {
+                editor: { key: 'last30Days', dir: 'desc' },
+                model: { key: 'last30Days', dir: 'desc' },
+                modelOtherExpanded: false,
+                editorOtherExpanded: false,
+            },
+        } : {}),
+    };
+}
+
+/** An update leaves out the initial toggles: the open view keeps the period, metric and split the user chose. */
+async function chartPayload(host: PanelHost, data: PanelDataSource, options: { forUpdate: boolean }): Promise<object> {
+    return {
+        ...await data.getChartPayload(),
+        ...(options.forUpdate ? {} : { initialPeriod: 'day', initialView: 'total', initialMetric: 'tokens', initialSplit: 'total' }),
+        monthlyBudget: 0,
+        // Set per page, not baked into the cached payload, so toggling it needs no rebuild.
+        compactNumbers: host.compactNumbers,
+    };
+}
+
+async function usagePayload(host: PanelHost, data: PanelDataSource): Promise<object> {
+    const usageStats = await data.getUsageStats();
+    const locale = Intl.DateTimeFormat().resolvedOptions().locale;
+    // The shared builder the extension and CLI use. This host keeps no insight state:
+    // every applicable insight shows as new, and the cards' dismiss/snooze messages
+    // (`insightAction`) are not handled here yet.
+    return buildUsageAnalysisViewData(
+        usageStats,
+        {
+            ...standaloneUsageAnalysisViewInputs(locale, resolvedLocale(host.locale)),
+            // The desktop's own View menu settings, in place of the CLI's fixed values.
+            use24HourTime: host.use24HourTime,
+            hideAutomaticToolCalls: host.hideAutomaticToolCalls,
+        },
+    );
+}
+
+/**
+ * The message the open panel's page handles to show fresh data without reloading, the same one the
+ * VS Code extension posts (`updateStats`, `updateChartData`). Null for panels with no such handler
+ * (they have to be reloaded). The payload gets the same localization fields as a first page's.
+ */
+export async function buildPanelUpdate(panel: PanelId, host: PanelHost, data: PanelDataSource): Promise<{ command: string; data: object } | null> {
+    const command = Object.prototype.hasOwnProperty.call(PANEL_UPDATE_COMMANDS, panel) ? PANEL_UPDATE_COMMANDS[panel] : undefined;
+    if (!command) { return null; }
+    let payload: object;
+    if (panel === 'details' || panel === 'environmental') { payload = await statsPayload(panel, host, data, { forUpdate: true }); }
+    else if (panel === 'chart') { payload = await chartPayload(host, data, { forUpdate: true }); }
+    else { payload = await usagePayload(host, data); }
+    return { command, data: withLocalization(payload, host) };
+}
+
+
 export async function buildPanelHtml(panel: PanelId, host: PanelHost, data: PanelDataSource, appVersion: string): Promise<string> {
     const isDark = host.isDark;
     const themeKind = isDark ? 'vscode-dark' : 'vscode-light';
@@ -305,39 +384,12 @@ export async function buildPanelHtml(panel: PanelId, host: PanelHost, data: Pane
     let title = 'AI Engineering Fluency';
 
     if (panel === 'details' || panel === 'environmental') {
-        const stats = await data.getStats();
-        const windowKey = panel === 'details' ? '__INITIAL_DETAILS__' : '__INITIAL_ENVIRONMENTAL__';
         title = panel === 'details' ? 'AI Engineering Fluency' : 'Environmental Impact';
-        const dataWithMeta = {
-            ...stats,
-            backendConfigured: false,
-            compactNumbers: host.compactNumbers,
-            skippedSessionFileCount: getSkippedSessionFiles().length,
-            ...(panel === 'details' ? {
-                sortSettings: {
-                    editor: { key: 'last30Days', dir: 'desc' },
-                    model: { key: 'last30Days', dir: 'desc' },
-                    modelOtherExpanded: false,
-                    editorOtherExpanded: false,
-                },
-            } : {}),
-        };
-        initialDataScript = panelPayloadScript(windowKey, dataWithMeta, host);
+        initialDataScript = panelPayloadScript(statsWindowKey(panel), await statsPayload(panel, host, data, { forUpdate: false }), host);
 
     } else if (panel === 'chart') {
         title = 'Token Usage Chart';
-        const chartPayload = await data.getChartPayload();
-        const chartData = {
-            ...chartPayload,
-            initialPeriod: 'day',
-            initialView: 'total',
-            initialMetric: 'tokens',
-            initialSplit: 'total',
-            monthlyBudget: 0,
-            // Set per page, not baked into the cached payload, so toggling it needs no rebuild.
-            compactNumbers: host.compactNumbers,
-        };
-        initialDataScript = panelPayloadScript('__INITIAL_CHART__', chartData, host);
+        initialDataScript = panelPayloadScript('__INITIAL_CHART__', await chartPayload(host, data, { forUpdate: false }), host);
 
     } else if (panel === 'efficiency') {
         title = 'AI Efficiency Trends';
@@ -345,21 +397,7 @@ export async function buildPanelHtml(panel: PanelId, host: PanelHost, data: Pane
 
     } else if (panel === 'usage') {
         title = 'Usage Analysis';
-        const usageStats = await data.getUsageStats();
-        const locale = Intl.DateTimeFormat().resolvedOptions().locale;
-        // The shared builder the extension and CLI use. This host keeps no insight state:
-        // every applicable insight shows as new, and the cards' dismiss/snooze messages
-        // (`insightAction`) are not handled here yet.
-        const usageData = buildUsageAnalysisViewData(
-            usageStats,
-            {
-                ...standaloneUsageAnalysisViewInputs(locale, resolvedLocale(host.locale)),
-                // The desktop's own View menu settings, in place of the CLI's fixed values.
-                use24HourTime: host.use24HourTime,
-                hideAutomaticToolCalls: host.hideAutomaticToolCalls,
-            },
-        );
-        initialDataScript = panelPayloadScript('__INITIAL_USAGE__', usageData, host);
+        initialDataScript = panelPayloadScript('__INITIAL_USAGE__', await usagePayload(host, data), host);
 
     } else if (panel === 'diagnostics') {
         title = 'Diagnostics';

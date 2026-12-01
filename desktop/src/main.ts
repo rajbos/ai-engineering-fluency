@@ -2,7 +2,8 @@ import { app, BrowserWindow, Tray, Menu, clipboard, ipcMain, nativeTheme, protoc
 import * as path from 'path';
 import * as fs from 'fs';
 import { randomBytes } from 'crypto';
-import { buildDiagnosticReport, buildPanelHtml as buildPanelPage, computeFluencyScore, teamServerDiagnostics, sessionEditorName, VSCODE_THEME_VARS, PANEL_ASSET_PREFIX, type PanelId } from './panelPage';
+import { buildDiagnosticReport, buildPanelHtml as buildPanelPage, buildPanelUpdate as buildPanelUpdatePayload, computeFluencyScore, teamServerDiagnostics, sessionEditorName, VSCODE_THEME_VARS, PANEL_ASSET_PREFIX, type PanelHost, type PanelDataSource, type PanelId } from './panelPage';
+import { canPushPanelUpdate } from './panelUpdate';
 import { checkForUpdates, getUpdateState, installUpdate, startUpdateChecks } from './updater';
 import { DesktopTeamServerSync, isGitHubSignInConfigured, type TeamServerStatus } from './teamServer';
 import { buildTeamServerPageHtml } from './teamServerPage';
@@ -626,12 +627,34 @@ function setDisplaySetting(key: keyof DisplaySettings, enabled: boolean): void {
 
 /** The panel's page, built from this app's cached data. */
 function buildPanelHtml(panel: PanelId): Promise<string> {
-    return buildPanelPage(
-        panel,
-        { locale: app.getLocale(), isDark: nativeTheme.shouldUseDarkColors, ...getDisplaySettings() },
-        { getStats, getChartPayload, getEfficiencyPayload, getUsageStats, getSessionFiles, getCustomizationMatrix, getTeamServerSnapshot: () => teamServerSync?.getSnapshot(), getResponsivenessLines: () => responsiveness.describe() },
-        app.getVersion(),
-    );
+    return buildPanelPage(panel, currentPanelHost(), panelDataSource(), app.getVersion());
+}
+
+function currentPanelHost(): PanelHost {
+    return { locale: app.getLocale(), isDark: nativeTheme.shouldUseDarkColors, ...getDisplaySettings() };
+}
+
+function panelDataSource(): PanelDataSource {
+    return { getStats, getChartPayload, getEfficiencyPayload, getUsageStats, getSessionFiles, getCustomizationMatrix, getTeamServerSnapshot: () => teamServerSync?.getSnapshot(), getResponsivenessLines: () => responsiveness.describe() };
+}
+
+/**
+ * Shows fresh data in the open panel without reloading its page (so scroll position, selected tab
+ * and expanded sections stay), by posting the same update message the VS Code extension does.
+ * False when this panel cannot be updated in place right now; the caller then reloads it.
+ */
+async function pushPanelUpdate(win: BrowserWindow, panel: PanelId): Promise<boolean> {
+    if (win.isDestroyed() || !canPushPanelUpdate(panel, win.webContents.getURL())) { return false; }
+    try {
+        const update = await busy.track(`build ${panel} update`, () => buildPanelUpdatePayload(panel, currentPanelHost(), panelDataSource()));
+        // The user may have moved on while it was built; the page that is open now must still be this panel's.
+        if (!update || win.isDestroyed() || currentPanel !== panel || !canPushPanelUpdate(panel, win.webContents.getURL())) { return false; }
+        win.webContents.send('host-message', update);
+        return true;
+    } catch (err) {
+        console.warn(`[panel:${panel}] in-place update failed, reloading instead:`, err);
+        return false;
+    }
 }
 
 /** App icon as a data URI so the loading page (served from a data: URL) can embed it. */
@@ -881,6 +904,9 @@ async function reloadVisiblePanelQuietly(): Promise<void> {
     const panel = currentPanel;
     try { await loadPanelData(panel); } catch { /* the navigation below surfaces it on the panel's error page */ }
     // The user may have switched panel, hidden the window or triggered another refresh meanwhile.
+    if (win.isDestroyed() || !win.isVisible() || currentPanel !== panel) { return; }
+    // In place where the panel's view can take it; otherwise (Efficiency, Diagnostics, ...) reload the page.
+    if (await pushPanelUpdate(win, panel)) { return; }
     if (win.isDestroyed() || !win.isVisible() || currentPanel !== panel) { return; }
     navigateToPanel(panel);
 }
