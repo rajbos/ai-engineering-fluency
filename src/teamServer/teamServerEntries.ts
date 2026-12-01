@@ -7,7 +7,7 @@
 
 import { getPricingSourceForEditor } from '../chartDataBuilder';
 import type { ModelPricing } from '../types';
-import type { PracticeInsightsUpload } from '../teamInsights';
+import { buildPracticeInsightsLookup, practiceLookupKey, type PracticeInsightSessionSource, type PracticeInsightsUpload } from '../teamInsights';
 import type { DailyRollupMap } from './dailyRollupBuilder';
 import { computeBackendSharingPolicy, hashMachineIdForTeam, hashWorkspaceIdForTeam } from './sharingProfile';
 import { buildSharingServerActivity, estimateEntryCostUsd } from './sharingServerActivity';
@@ -62,6 +62,20 @@ export interface TeamServerEntryOptions {
 	 * Omit the callback to upload without practice insights.
 	 */
 	getPracticeForRollup?: (key: { day: string; workspaceId: string }) => PracticeInsightsUpload | undefined;
+}
+
+/**
+ * Build the `getPracticeForRollup` callback from the practice sources a rollup scan collected
+ * (DailyRollupBuilder's `practiceSources`). Returns undefined when there are no sources, so
+ * hosts without session analysis upload unchanged. Shared by every host (extension, desktop)
+ * so the grouping semantics live in exactly one place.
+ */
+export function practiceGetForRollup(
+	practiceSources: readonly PracticeInsightSessionSource[] | undefined,
+): TeamServerEntryOptions['getPracticeForRollup'] {
+	if (!practiceSources?.length) { return undefined; }
+	const lookup = buildPracticeInsightsLookup(practiceSources);
+	return ({ day, workspaceId }) => lookup.get(practiceLookupKey(day, workspaceId));
 }
 
 /**
