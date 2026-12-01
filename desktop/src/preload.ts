@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import { createPersistedViewState } from '../../src/webview/shared/persistedViewState';
+import { inputObserverStatusFor, toInputDelayReport, type InputObserverStatus, type InputTimingEntry } from './responsiveness';
 
 // Expose a VS Code-compatible API shim so the existing IIFE webview bundles
 // (compiled with `external: ['vscode']`) can call acquireVsCodeApi() as a global.
@@ -14,7 +15,8 @@ contextBridge.exposeInMainWorld('acquireVsCodeApi', () => {
     const state = createPersistedViewState<unknown>(storage, `webview-state:${window.location.pathname}`);
     return {
         postMessage: (message: unknown) => {
-            ipcRenderer.send('webview-message', message);
+            // The stamp lets the main process measure how long the click waited before it was handled.
+            ipcRenderer.send('webview-message', message, { sentAt: Date.now() });
         },
         setState: state.setState,
         getState: state.getState,
@@ -33,3 +35,28 @@ ipcRenderer.on('loading-message', (_event, message: unknown) => {
 ipcRenderer.on('host-message', (_event, message: unknown) => {
     window.postMessage(message, '*');
 });
+
+// Report input events this page took long to start handling (its own thread was busy), so a slow
+// click can be told apart from one the main process delayed. The observer's own status is reported
+// too, so "no slow input" in Diagnostics can be told apart from "not measured" when Event Timing is
+// unavailable or the observer cannot start.
+function startInputDelayObserver(): InputObserverStatus {
+    const supported = (PerformanceObserver as { supportedEntryTypes?: readonly string[] }).supportedEntryTypes;
+    const status = inputObserverStatusFor(supported);
+    if (status.state !== 'running') { return status; }
+    new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) {
+            const report = toInputDelayReport(entry as unknown as InputTimingEntry);
+            if (report) { ipcRenderer.send('input-delay', report); }
+        }
+    }).observe({ type: 'event', durationThreshold: 104, buffered: true } as PerformanceObserverInit);
+    return status;
+}
+
+let observerStatus: InputObserverStatus;
+try {
+    observerStatus = startInputDelayObserver();
+} catch (err) {
+    observerStatus = { state: 'failed', message: err instanceof Error ? err.message : String(err) };
+}
+ipcRenderer.send('input-observer-status', observerStatus);

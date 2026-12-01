@@ -251,7 +251,7 @@ import { createWorkerOtelLookup, type WorkerOtelLookup } from './otelIndexLookup
 import { createWakeupGate, createSemaphore, yieldToEventLoop, TimeoutError as _TimeoutError, withTimeout as _withTimeout, type Semaphore } from './utils/promises';
 import { WebviewMessageReplay } from './webviewMessageReplay';
 import { disposePanels } from './panelDisposal';
-import { startEventLoopMonitor, type EventLoopMonitor } from './utils/eventLoopMonitor';
+import { startEventLoopMonitor, type EventLoopMonitor } from '../../src/utils/eventLoopMonitor';
 import {
 	analyzeSessionFile as _analyzeSessionFile,
 	supplementCacheWithDebugLog as _supplementCacheWithDebugLog,
