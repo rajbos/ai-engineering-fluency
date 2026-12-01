@@ -109,8 +109,9 @@ fields above let the pages answer:
   panel lists the fields (l10n keys under `teamServer.*`). Practice aggregates are
   computed by the shared `src/teamInsights.ts` (`buildPracticeInsightsLookup` over the
   `practiceSources` that `DailyRollupBuilder` collects during the rollup scan) and
-  attached through the `getPracticeForRollup` callback of
-  `buildTeamServerEntries` in `src/teamServer/teamServerEntries.ts`.
+  attached through the shared `practiceGetForRollup()` callback of
+  `buildTeamServerEntries` in `src/teamServer/teamServerEntries.ts` — used by the
+  extension's `SyncService` and by the desktop app's `uploadToTeamServer`.
 - Server: `sharing-server/src/validation/uploadSchema.ts` rejects anything outside
   the shape above (`validatePractice` for the `practice` object);
   `teamBreakdowns.ts` builds the identity-free aggregates and
