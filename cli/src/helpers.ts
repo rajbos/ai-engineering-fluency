@@ -1085,8 +1085,12 @@ export class ViewStatsCancelledError extends Error {
  * (the desktop app, when the user leaves Chart/Efficiency): once it returns true the remaining
  * files are skipped and the walk throws {@link ViewStatsCancelledError} instead of returning a
  * partial result, so nothing incomplete is cached.
+ *
+ * `yieldBetweenFiles` lets a host that runs the walk on its UI thread (the desktop app's
+ * background warm-up) hand the event loop back before each file, so clicks and paints are not
+ * starved behind thousands of CPU-bound parses.
  */
-export async function calculateViewStats(sessionFiles: string[], verbose = false, weeksBack = EFFICIENCY_BEHAVIOR_WEEKS, options: { isCancelled?: () => boolean } = {}): Promise<{
+export async function calculateViewStats(sessionFiles: string[], verbose = false, weeksBack = EFFICIENCY_BEHAVIOR_WEEKS, options: { isCancelled?: () => boolean; yieldBetweenFiles?: boolean } = {}): Promise<{
 	dailyStats: DailyTokenStats[];
 	efficiencySessionInputs: EfficiencySessionInput[];
 }> {
@@ -1097,7 +1101,10 @@ export async function calculateViewStats(sessionFiles: string[], verbose = false
 	const isCancelled = () => (cancelled ||= options.isCancelled?.() ?? false);
 	if (isCancelled()) { throw new ViewStatsCancelledError(); }
 	const walkCache = createSessionAttributesCache();
-	const sessions = await runWithConcurrency(sessionFiles, async (file) => (isCancelled() ? null : processSessionFileForViews(file, verbose, walkCache)));
+	const sessions = await runWithConcurrency(sessionFiles, async (file) => {
+		if (options.yieldBetweenFiles) { await new Promise<void>(resolve => setImmediate(resolve)); }
+		return isCancelled() ? null : processSessionFileForViews(file, verbose, walkCache);
+	});
 	if (isCancelled()) { throw new ViewStatsCancelledError(); }
 	return {
 		dailyStats: dailyStatsFromSessions(sessions),

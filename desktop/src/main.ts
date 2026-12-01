@@ -365,6 +365,30 @@ function getViewStats(): Promise<ViewStats> {
     return shareInFlight('viewStats', loadViewStats);
 }
 
+/** True while the background warm-up (see warmChartData) owns the view stats walk. */
+let isWarmingViewStats = false;
+/** Delay before the startup warm-up, so the app is fully responsive right after launch. */
+const CHART_WARM_DELAY_MS = 30_000;
+
+/**
+ * Builds the Chart (and Efficiency) data in the background, like the VS Code extension does at
+ * startup, so opening Chart does not sit behind "Building Activity Index". A panel opened
+ * meanwhile joins this walk through shareInFlight. Failures are ignored: opening the panel
+ * retries on demand behind the loading screen.
+ */
+async function warmChartData(): Promise<void> {
+    if (isWarmingViewStats || cachedChartPayload !== null) { return; }
+    isWarmingViewStats = true;
+    try {
+        // A Chart open waiting on this same walk loads its page itself once it finishes.
+        await getChartPayload();
+        // Persist the enriched sessions so the next launch's warm-up only parses what changed.
+        await saveCache();
+    } catch { /* retried on demand */ } finally {
+        isWarmingViewStats = false;
+    }
+}
+
 /** The panels that wait on the view stats walk; leaving them all cancels it. */
 const VIEW_STATS_PANELS: ReadonlySet<PanelId> = new Set<PanelId>(['chart', 'efficiency']);
 
@@ -384,10 +408,13 @@ async function loadViewStats(): Promise<ViewStats> {
             files => {
                 const generation = dataGeneration;
                 return calculateViewStats(files, false, undefined, {
+                    yieldBetweenFiles: isWarmingViewStats,
                     // Hidden to the tray counts as "nobody waiting" too: closing the window only
                     // hides it and leaves currentPanel unchanged.
-                    isCancelled: () => generation !== dataGeneration || !VIEW_STATS_PANELS.has(currentPanel)
-                        || !(mainWindow?.isVisible() ?? false),
+                    isCancelled: () => generation !== dataGeneration
+                        // A background warm-up is wanted whichever panel is showing, window hidden or not.
+                        || (!isWarmingViewStats && (!VIEW_STATS_PANELS.has(currentPanel)
+                            || !(mainWindow?.isVisible() ?? false))),
                 });
             },
             (viewStats) => { cachedViewStats ??= viewStats; },
@@ -804,6 +831,22 @@ function navigateToPanel(panel: PanelId): void {
             // A loading page that failed for another reason falls through to the panel itself.
             win.loadURL(`app://panel/${panel}`);
         });
+}
+
+/**
+ * After a background refresh: rebuild the visible panel's data while its current page stays on
+ * screen, then swap in the new page. navigateToPanel() alone would put the loading screen up,
+ * because the refresh cleared the caches the panel reads, and that flashed "Building Activity
+ * Index" every few minutes over a page that was fine.
+ */
+async function reloadVisiblePanelQuietly(): Promise<void> {
+    const win = mainWindow;
+    if (!win || win.isDestroyed() || !win.isVisible()) { return; }
+    const panel = currentPanel;
+    try { await loadPanelData(panel); } catch { /* the navigation below surfaces it on the panel's error page */ }
+    // The user may have switched panel, hidden the window or triggered another refresh meanwhile.
+    if (win.isDestroyed() || !win.isVisible() || currentPanel !== panel) { return; }
+    navigateToPanel(panel);
 }
 
 /** Panels in the order they appear in the tray and Go menus. */
@@ -1232,22 +1275,26 @@ app.whenReady().then(async () => {
     // histories) and run synchronously, so pre-warm BOTH at startup — otherwise
     // the first open of Usage Analysis / Fluency Score freezes the UI mid-click
     // and looks like the panel never loads.
-    // The Chart/Efficiency walk is deliberately NOT pre-warmed: it analyzes every
-    // historical session (usage analysis + repository lookup), which on a large
-    // history runs for minutes on this main process. Unattended, after Details is
-    // already showing, that would freeze the visible window; on demand it runs
-    // behind the loading screen showPanel() puts up first.
+    // The Chart/Efficiency walk (every historical session: usage analysis + repository
+    // lookup) is warmed last, once the cheaper panels are ready, like the VS Code extension
+    // does, so opening Chart does not wait behind "Building Activity Index". It is also
+    // re-warmed after every refresh below, which clears it.
     getStats().then(() => {
         navigateToPanel(currentPanel);
         return getUsageStats();
-    }).catch(() => { /* surfaced per-panel via the error page */ });
+    }).catch(() => { /* surfaced per-panel via the error page */ })
+        // Deferred so the first minute after launch stays fully responsive.
+        .finally(() => { setTimeout(() => { void warmChartData(); }, CHART_WARM_DELAY_MS).unref(); });
 
     // Keep the data fresh after the startup scan: re-scan every 5 minutes. refreshStats() is
     // a no-op while another refresh is running, and reuses the session cache, so only new or
     // changed session files are re-parsed.
     scanTimer = setInterval(() => {
         void refreshStats()
-            .then(() => { if (mainWindow?.isVisible()) { navigateToPanel(currentPanel); } })
+            .then(async () => {
+                await reloadVisiblePanelQuietly();
+                void warmChartData();
+            })
             .catch(() => { /* a failed background scan is retried on the next tick */ });
     }, SCAN_INTERVAL_MS);
     scanTimer.unref();
