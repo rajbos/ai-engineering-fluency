@@ -1010,5 +1010,18 @@
   "efficiency.compare.empty": "No harness has per-model data in this window. Pick a longer window.",
   "efficiency.compare.sameModel.title": "Same model, different harness",
   "efficiency.compare.sameModel.note": "Hold the model constant and compare two harnesses head to head, to separate the effect of the harness from the effect of the model.",
-  "efficiency.compare.sameModel.button": "Open the same-model comparison"
+  "efficiency.compare.sameModel.button": "Open the same-model comparison",
+  "search.placeholder": "Search all sessions…",
+  "search.ariaLabel": "Search across all sessions",
+  "search.button": "Search",
+  "search.indexing": "Searching… (the first search builds the local index)",
+  "search.resultsTitle": "{0} matches in {1} sessions",
+  "search.noMatches": "No matches in your session history.",
+  "search.emptyIndex": "The search index is empty — it builds automatically on the first search.",
+  "search.error": "Search failed; the local index may be unreadable.",
+  "search.inThisSession": "In this session",
+  "search.otherSessions": "Other sessions",
+  "search.hitMeta": "turn {0} · {1} · {2}",
+  "search.score": "score {0}",
+  "search.openHit": "Open in session viewer at turn {0}"
 }

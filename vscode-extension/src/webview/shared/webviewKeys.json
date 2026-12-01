@@ -1010,5 +1010,18 @@
   "efficiency.compare.empty",
   "efficiency.compare.sameModel.title",
   "efficiency.compare.sameModel.note",
-  "efficiency.compare.sameModel.button"
+  "efficiency.compare.sameModel.button",
+  "search.placeholder",
+  "search.ariaLabel",
+  "search.button",
+  "search.indexing",
+  "search.resultsTitle",
+  "search.noMatches",
+  "search.emptyIndex",
+  "search.error",
+  "search.inThisSession",
+  "search.otherSessions",
+  "search.hitMeta",
+  "search.score",
+  "search.openHit"
 ]

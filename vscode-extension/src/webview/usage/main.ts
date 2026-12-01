@@ -40,6 +40,7 @@ import styles from './styles.css';
 import { getWindowData } from '../../../../src/webview/shared/dataLoader';
 import type { UsageAnalysisViewData } from '../../../../src/usageAnalysisViewBuilder';
 import { registerMessageHandler } from '../shared/messageHandler';
+import { handleSessionsSearchMessage, noteHostSearchSupport, sessionsSearchBarHtml, wireSessionsSearch } from './sessionSearch';
 import { getModelDisplayName, getModelLookupCandidates } from '../../../../src/webview/shared/modelUtils';
 import { getModelBillingProvider } from '../../../../src/chartDataBuilder';
 import { getVendorBrand, renderVendorBadgeSvg } from '../../../../src/vendorBrands';
@@ -360,7 +361,7 @@ function traceCurationOnce(key: string, stage: string, details?: Record<string, 
 }
 
 type WorktreeBackgroundScanData = { scannedAt: string; totalBytes: number; worktreeCount: number; worktrees: unknown[] };
-type InitialUsageData = UsageAnalysisStats & { customizationMatrix?: WorkspaceCustomizationMatrix | null; missedPotential?: MissedPotentialWorkspace[]; worktreeScanRoots?: string[]; localization?: Record<string, string>; worktreeBackgroundScan?: WorktreeBackgroundScanData | null };
+type InitialUsageData = UsageAnalysisStats & { customizationMatrix?: WorkspaceCustomizationMatrix | null; missedPotential?: MissedPotentialWorkspace[]; worktreeScanRoots?: string[]; localization?: Record<string, string>; worktreeBackgroundScan?: WorktreeBackgroundScanData | null; searchSupported?: boolean };
 
 /*
  * Compile-time contract with the shared payload builder (src/usageAnalysisViewBuilder.ts), which
@@ -389,6 +390,9 @@ type UsagePayloadContract = [
 const usagePayloadContract = [] as unknown as UsagePayloadContract;
 void usagePayloadContract;
 const initialData = getWindowData<InitialUsageData>('__INITIAL_USAGE__');
+// Cross-session search (issue #2808): bind once at module scope so the document-level
+// listeners survive every re-render of the sessions tab.
+wireSessionsSearch(initialData?.searchSupported === true, (message) => vscode.postMessage(message));
 
 // Initialize localization for webview
 applyWebviewLocale(initialData);
@@ -4300,6 +4304,8 @@ function buildSessionsTabPanelHtml(stats: UsageAnalysisStats): string {
 					${buildSessionColumnsMenuHtml()}
 				</div>
 				<div class="section-subtitle">Individual session breakdown for the selected period — sorted by number of interactions (most active first).</div>
+				${sessionsSearchBarHtml()}
+				<div id="sessions-search-results"></div>
 				<div id="sessions-panel-body" style="margin-top: 12px;">
 					${bodyHtml}
 				</div>
@@ -5813,6 +5819,9 @@ registerMessageHandler<HostMessage>((message) => {
 	// webview devtools, which nobody has open — the panel just silently stays on "Loading…".
 	// Report it back to the extension so it lands in the Output channel instead.
 	try {
+		// Cross-session search results (issue #2808) are handled before the main dispatch.
+		if (message.command === 'searchResults') { handleSessionsSearchMessage(message); return; }
+		noteHostSearchSupport(message.searchSupported);
 		handleExtensionMessage(message);
 	} catch (err) {
 		traceToHost('handleExtensionMessage.threw', {
