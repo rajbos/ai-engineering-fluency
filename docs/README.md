@@ -1,7 +1,7 @@
 ---
 title: Documentation Index
 created: 2026-01-19
-updated: 2026-11-25
+updated: 2026-11-30
 status: active
 type: reference
 tags: [documentation, index]
@@ -47,6 +47,7 @@ Per-component guides and READMEs.
 | [release-video/](../release-video/README.md) | Making the extension's narrated release-notes video locally (`npm run video -- build --since <last covered version>`); agents use the `release-video` skill |
 | [specs/backend.md](specs/backend.md) | Backend API specification |
 | [specs/nonCopilotFilesDetection.md](specs/nonCopilotFilesDetection.md) | Non-Copilot file detection spec |
+| [specs/optimization-backlog-ui.md](specs/optimization-backlog-ui.md) | Optimization backlog extension UI follow-up: Apply + diff-preview section spec for #2806 |
 
 ## Log File Schemas
 
@@ -98,6 +99,7 @@ Detailed documentation for individual features.
 | [features/CORRECTIONS.md](features/CORRECTIONS.md) | Corrections tab — detect moments where the agent or the user had to correct the conversation |
 | [features/REPEATED-TASKS.md](features/REPEATED-TASKS.md) | Skill Suggestions — find tasks you keep prompting for across sessions and turn them into skills |
 | [features/COPILOT-MEMORY-FILES-INSIGHT.md](features/COPILOT-MEMORY-FILES-INSIGHT.md) | Copilot memory-files hygiene: shared analysis module, insight card, CLI `memory-files` command, and a Tools-tab UI section |
+| [features/OPTIMIZATION-BACKLOG.md](features/OPTIMIZATION-BACKLOG.md) | Optimization backlog (#2806): insight findings turned into reviewable one-click changes — shared `src/optimizationBacklog.ts`, CLI `backlog` command, dry-run plans, workspace-confined apply, PR-via-gh flow |
 | [features/COPILOT-SERVER-MEMORIES.md](features/COPILOT-SERVER-MEMORIES.md) | Copilot's server-side per-repository memory store: undocumented API contract, and turning re-learned facts into `AGENTS.md` entries |
 | [features/CLOUD-AGENT-COST.md](features/CLOUD-AGENT-COST.md) | Cloud Agent tab — per-repository AI credits, and the hourly cached snapshot behind it |
 | [features/GITHUB-ACTIVITY-CACHE.md](features/GITHUB-ACTIVITY-CACHE.md) | The per-entity cache behind the Repository PRs and Cloud Agent tabs — scope, retention, TTL/manual refresh, partial results, migration |

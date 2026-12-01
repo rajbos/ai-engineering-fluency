@@ -348,6 +348,25 @@ Skill Suggestions — repeated tasks
 
 ---
 
+### `backlog` — Optimization Backlog
+
+Turns the insight engines' findings — repeated tasks (`skill-suggestions`), unused MCP servers and skills (`curation`), and this workspace's repo-scope Copilot memory files (`memory-files`) — into a list of actionable **backlog items**, each with a stable id and a one-click remediation plan. All planning and applying goes through the shared `src/optimizationBacklog.ts`; see [features/OPTIMIZATION-BACKLOG.md](../features/OPTIMIZATION-BACKLOG.md).
+
+```bash
+ai-engineering-fluency backlog                            # Text list of backlog items for the current workspace
+ai-engineering-fluency backlog --json                     # JSON payload: { workspaceRoot, count, items, groups }
+ai-engineering-fluency backlog --apply <id> --dry-run     # Print the planned ChangeSet (before/after per file); writes nothing
+ai-engineering-fluency backlog --apply <id>               # Write the ChangeSet — only inside the current workspace
+ai-engineering-fluency backlog --apply <id> --pr          # Apply, commit on a new branch, open a PR via gh (never merges)
+ai-engineering-fluency backlog --apply <id> --json        # JSON payload of the apply: { item, dryRun, changeSet, applied }
+ai-engineering-fluency backlog --window 7                # Use a 7-day look-back window for curation (default: 30)
+ai-engineering-fluency backlog --json --include-prompts   # Include prompt/memory text in --json ChangeSet output
+```
+
+The workspace is the git toplevel of the current directory (or the current directory outside a repo). Safety rules: `--apply --dry-run` never writes; `--apply` writes only inside that workspace; removed MCP server entries are preserved as a `.bak` copy (strict JSON config) or a commented-out block (JSONC config), a removed skill is moved to `SKILL.md.disabled`, and a promoted memory file is left untouched — nothing is ever silently deleted. `--pr` refuses to run on `main`/`master`, commits only on a fresh `feat/optimization-backlog-<id>` branch, and opens the PR with `gh pr create`; it never merges and never commits to main. `--dry-run` and `--pr` require `--apply <id>` and cannot be combined with each other. `--json` ChangeSet content is redacted (`<redacted N chars, fnv1a:…>`) unless `--include-prompts` is passed. With no findings the list is empty and `--json` reports `count: 0`.
+
+---
+
 ### `segment` — Prompt Segment
 
 A compact token-usage string for shell prompts such as [oh-my-posh](https://ohmyposh.dev/), backed by its own short-lived cache so each prompt render returns immediately. Setup: [omp-segment/README.md](../../omp-segment/README.md).
