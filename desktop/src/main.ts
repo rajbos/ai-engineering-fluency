@@ -833,6 +833,22 @@ function navigateToPanel(panel: PanelId): void {
         });
 }
 
+/**
+ * After a background refresh: rebuild the visible panel's data while its current page stays on
+ * screen, then swap in the new page. navigateToPanel() alone would put the loading screen up,
+ * because the refresh cleared the caches the panel reads, and that flashed "Building Activity
+ * Index" every few minutes over a page that was fine.
+ */
+async function reloadVisiblePanelQuietly(): Promise<void> {
+    const win = mainWindow;
+    if (!win || win.isDestroyed() || !win.isVisible()) { return; }
+    const panel = currentPanel;
+    try { await loadPanelData(panel); } catch { /* the navigation below surfaces it on the panel's error page */ }
+    // The user may have switched panel, hidden the window or triggered another refresh meanwhile.
+    if (win.isDestroyed() || !win.isVisible() || currentPanel !== panel) { return; }
+    navigateToPanel(panel);
+}
+
 /** Panels in the order they appear in the tray and Go menus. */
 const PANEL_MENU: { label: string; panel: PanelId }[] = [
     { label: 'Details', panel: 'details' },
@@ -1275,8 +1291,8 @@ app.whenReady().then(async () => {
     // changed session files are re-parsed.
     scanTimer = setInterval(() => {
         void refreshStats()
-            .then(() => {
-                if (mainWindow?.isVisible()) { navigateToPanel(currentPanel); }
+            .then(async () => {
+                await reloadVisiblePanelQuietly();
                 void warmChartData();
             })
             .catch(() => { /* a failed background scan is retried on the next tick */ });
