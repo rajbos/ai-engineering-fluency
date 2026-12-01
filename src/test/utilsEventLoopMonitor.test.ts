@@ -1,53 +1,99 @@
 import test from 'node:test';
 import * as assert from 'node:assert/strict';
 
-import { startEventLoopMonitor, type EventLoopLagReport } from '../utils/eventLoopMonitor';
-
-/** Blocks the event loop synchronously for `ms` — the exact failure mode being monitored. */
-function blockFor(ms: number): void {
-	const until = Date.now() + ms;
-	while (Date.now() < until) { /* spin */ }
-}
+import { startEventLoopMonitor, type EventLoopDelayHistogram, type EventLoopLagReport } from '../utils/eventLoopMonitor';
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Waits for `condition`, up to a generous deadline, so a loaded CI runner delaying the report timer cannot fail the test. */
-async function waitFor(condition: () => boolean, timeoutMs = 3_000): Promise<void> {
+async function waitFor(condition: () => boolean, timeoutMs = 5_000): Promise<void> {
 	const deadline = Date.now() + timeoutMs;
-	while (!condition() && Date.now() < deadline) { await sleep(20); }
+	while (!condition() && Date.now() < deadline) { await sleep(5); }
 }
 
-test('reports a stall when the event loop is blocked past the threshold', async () => {
+/**
+ * A scripted delay histogram. Readings (in ms, as the real histogram records the whole timer interval)
+ * are set by the test, so outcomes never depend on how the OS schedules real timers or on blocking the
+ * real event loop (flaky on loaded Windows runners).
+ */
+function scriptedHistogram(): EventLoopDelayHistogram & { readingMs: number; resets: number; enabled: boolean } {
+	const h = {
+		readingMs: 0,
+		resets: 0,
+		enabled: false,
+		get max() { return h.readingMs * 1e6; },
+		percentile: () => h.readingMs * 1e6,
+		enable: () => { h.enabled = true; },
+		disable: () => { h.enabled = false; },
+		reset: () => { h.resets++; },
+	};
+	return h;
+}
+
+test('reports a stall when the loop delay reaches the threshold', async () => {
+	const histogram = scriptedHistogram();
 	const stalls: EventLoopLagReport[] = [];
 	const monitor = startEventLoopMonitor({
 		resolutionMs: 10,
-		reportIntervalMs: 100,
+		reportIntervalMs: 10,
 		stallThresholdMs: 150,
+		createHistogram: () => histogram,
 		onStall: (r) => stalls.push(r),
 	});
 	try {
-		await sleep(30);
-		blockFor(400);
+		// A healthy reading is just the resolution baseline: nothing to report.
+		histogram.readingMs = 10;
+		await waitFor(() => histogram.resets >= 2);
+		assert.equal(stalls.length, 0, 'a healthy loop must not be reported');
+		// A 400ms stall reads as 400 + baseline in the histogram.
+		histogram.readingMs = 400 + 10;
 		await waitFor(() => stalls.length >= 1);
-		assert.ok(stalls.length >= 1, 'a 400ms synchronous block must be reported');
-		assert.ok(stalls[0].maxMs >= 150, `reported worst tick ${stalls[0].maxMs}ms should reach the threshold`);
-		assert.ok(monitor.lastStall && monitor.lastStall.maxMs >= 150);
-		assert.ok(monitor.worstMs >= 150);
+		assert.ok(stalls.length >= 1, 'a 400ms stall must be reported');
+		assert.equal(stalls[0].maxMs, 400, 'the resolution baseline is subtracted');
+		assert.equal(stalls[0].p99Ms, 400);
+		assert.ok(stalls[0].windowMs >= 0);
+		assert.equal(monitor.lastStall?.maxMs, 400);
+		assert.equal(monitor.worstMs, 400);
+	} finally {
+		monitor.dispose();
+	}
+});
+
+test('a reading just under the threshold is not reported but still counts toward worstMs', async () => {
+	const histogram = scriptedHistogram();
+	const stalls: EventLoopLagReport[] = [];
+	const monitor = startEventLoopMonitor({
+		resolutionMs: 10,
+		reportIntervalMs: 10,
+		stallThresholdMs: 150,
+		createHistogram: () => histogram,
+		onStall: (r) => stalls.push(r),
+	});
+	try {
+		histogram.readingMs = 149 + 10;
+		await waitFor(() => histogram.resets >= 3);
+		assert.equal(stalls.length, 0);
+		assert.equal(monitor.lastStall, undefined);
+		assert.equal(monitor.worstMs, 149);
 	} finally {
 		monitor.dispose();
 	}
 });
 
 test('stays quiet while the loop is healthy', async () => {
+	const histogram = scriptedHistogram();
 	const stalls: EventLoopLagReport[] = [];
 	const monitor = startEventLoopMonitor({
 		resolutionMs: 10,
-		reportIntervalMs: 50,
+		reportIntervalMs: 10,
 		stallThresholdMs: 2_000,
+		createHistogram: () => histogram,
 		onStall: (r) => stalls.push(r),
 	});
 	try {
-		await sleep(250);
+		histogram.readingMs = 10;
+		await waitFor(() => histogram.resets >= 5);
+		assert.ok(histogram.resets >= 5, 'the monitor kept inspecting windows');
 		assert.equal(stalls.length, 0);
 		assert.equal(monitor.lastStall, undefined);
 	} finally {
