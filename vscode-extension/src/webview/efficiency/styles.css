@@ -831,3 +831,14 @@
 .ttft-series.ttft-hidden { display: none; }
 .ttft-legend-swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
 .ttft-table-wrap { margin-top: 12px; }
+
+/* Vendors tab: brand badge next to the vendor name. */
+.vendor-name {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.vendor-badge {
+	flex: none;
+}

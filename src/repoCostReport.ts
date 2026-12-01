@@ -15,6 +15,7 @@
 import {
 	groupWorkspaces,
 	groupFolders,
+	repositoryIdentity,
 	samePathKey,
 	stripWindowsLongPathPrefix,
 	type WorkspaceGroup,
@@ -108,7 +109,7 @@ export interface RepoCostReport {
 const UNKNOWN_ROW_KEY = '\0unknown';
 
 /** The grouping inputs for these sessions: one entry per session that has a workspace path. */
-export function repoCostEntries(sessions: RepoCostSessionInput[]): WorkspaceUsageEntry[] {
+export function repoCostEntries(sessions: Pick<RepoCostSessionInput, 'workspacePath' | 'repository' | 'interactions'>[]): WorkspaceUsageEntry[] {
 	const entries: WorkspaceUsageEntry[] = [];
 	for (const s of sessions) {
 		if (!s.workspacePath) { continue; }
@@ -205,8 +206,43 @@ function groupIndex(groups: WorkspaceGroup[], platform: string): Map<string, Wor
 	return groupByPath;
 }
 
+/** Where one session's work belongs: its repository and the rule bucket that repository falls into. */
+export interface RepoGroupResolution {
+	/** Rule bucket name, else the repository identity, else the display name. */
+	bucket: string;
+	/** Repository name when known, else the folder name; `Unknown` when the session named neither. */
+	displayName: string;
+	repositoryId?: string;
+	/** False when the session named no workspace and no repository. */
+	known: boolean;
+}
+
+export const UNKNOWN_REPO_NAME = 'Unknown';
+
+/**
+ * Resolves each session to its repository and rule bucket with the same grouping and rules as
+ * {@link buildRepoCostReport}, for reports that cross repositories with another dimension.
+ * A session with a git remote but no workspace folder is still placed by that remote.
+ */
+export function createRepoGroupResolver(
+	sessions: Pick<RepoCostSessionInput, 'workspacePath' | 'repository' | 'interactions'>[],
+	deps: Pick<RepoCostReportDeps, 'probes' | 'rules'>,
+): (session: Pick<RepoCostSessionInput, 'workspacePath' | 'repository'>) => RepoGroupResolution {
+	const platform = deps.probes.platform;
+	const rules = deps.rules ?? [];
+	const groupByPath = groupIndex(groupWorkspaces(repoCostEntries(sessions), deps.probes), platform);
+	return session => {
+		const { group } = sessionRowKey(session, groupByPath, platform);
+		const repositoryId = group?.repositoryId ?? repositoryIdentity(session.repository);
+		if (!group && !repositoryId) { return { bucket: UNKNOWN_REPO_NAME, displayName: UNKNOWN_REPO_NAME, known: false }; }
+		const displayName = group?.displayName ?? repositoryId!.split('/').pop()!;
+		const bucket = repoCostBucketOf({ repositoryId, displayName, canonicalPath: group?.canonicalPath ?? '' }, rules, platform);
+		return { bucket, displayName, ...(repositoryId ? { repositoryId } : {}), known: true };
+	};
+}
+
 /** The row key a session lands in: its group's canonical path, or the Unknown row. */
-function sessionRowKey(s: RepoCostSessionInput, groupByPath: Map<string, WorkspaceGroup>, platform: string): { key: string; group?: WorkspaceGroup } {
+function sessionRowKey(s: Pick<RepoCostSessionInput, 'workspacePath'>,groupByPath: Map<string, WorkspaceGroup>, platform: string): { key: string; group?: WorkspaceGroup } {
 	if (!s.workspacePath) { return { key: UNKNOWN_ROW_KEY }; }
 	const group = groupByPath.get(samePathKey(stripWindowsLongPathPrefix(s.workspacePath), platform));
 	return group ? { key: group.canonicalPath, group } : { key: UNKNOWN_ROW_KEY };

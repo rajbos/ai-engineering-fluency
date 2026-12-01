@@ -91,6 +91,8 @@ import { registerMessageHandler } from '../shared/messageHandler';
 import { createEfficiencyWebviewReadyNotifier, isValueSignalsPayload } from './valueUpdate';
 import { renderModelMixTable } from './modelMixTable';
 import { COMPARE_SAME_MODEL_BUTTON_ID, COMPARE_SCOPE_SELECT_ID, COMPARE_WINDOW_SELECT_ID, renderCompareTab } from './compareTab';
+import { VENDORS_VENDOR_SELECT_ID, VENDORS_WINDOW_SELECT_ID, renderVendorsTab, vendorWindowOptions, type VendorsTabState } from './vendorsTab';
+import { summarizeVendorOverview } from '../../../../src/vendorOverview';
 import { fmtValue, renderModelComparisonTable, renderSkillImpactTable, renderSkillUsageTable } from './efficiencyTables';
 import { currentTtftSelection, handleTtftResult, renderTtftTab, restoreTtftSelection, wireTtftTab, type TtftResultMessage, type TtftSelection } from './ttftTab';
 import { buildAttributionTooltip } from './attributionText';
@@ -135,7 +137,7 @@ async function loadChartModule(): Promise<void> {
 	Chart = mod.default as ChartConstructor;
 }
 
-type TabId = 'trends' | 'skills' | 'ttft' | 'deltas' | 'attribution' | 'cache' | 'models' | 'compare' | 'value' | 'combined';
+type TabId = 'trends' | 'skills' | 'ttft' | 'deltas' | 'attribution' | 'cache' | 'models' | 'compare' | 'vendors' | 'value' | 'combined';
 let activeTab: TabId = 'trends';
 
 const TABS: { id: TabId; label: string; labelKey?: string }[] = [
@@ -147,17 +149,19 @@ const TABS: { id: TabId; label: string; labelKey?: string }[] = [
 	{ id: 'cache', label: '⚡ Prompt Cache' },
 	{ id: 'models', label: '🤖 Models' },
 	{ id: 'compare', label: '⚖️ Compare', labelKey: 'efficiency.tab.compare' },
+	{ id: 'vendors', label: '🏷️ Vendors', labelKey: 'efficiency.tab.vendors' },
 	{ id: 'value', label: '🎁 Value' },
 	{ id: 'combined', label: '🧩 Combined' },
 ];
 
 /**
  * Tabs to show for this dataset. The Prompt Cache tab only exists when there is
- * cache-breakage data to put in it (Claude Code / Claude Desktop sessions), and the
- * TTFT tab only on a host that can answer its scan request.
+ * cache-breakage data to put in it (Claude Code / Claude Desktop sessions), the
+ * TTFT tab only on a host that can answer its scan request, and the Vendors tab only
+ * on a host that gathers the per-vendor overview.
  */
 function visibleTabs(d: EfficiencyViewData): { id: TabId; label: string; labelKey?: string }[] {
-	return TABS.filter(t => (t.id !== 'cache' || d.cacheBreakage) && (t.id !== 'ttft' || d.ttftAvailable));
+	return TABS.filter(t => (t.id !== 'cache' || d.cacheBreakage) && (t.id !== 'ttft' || d.ttftAvailable) && (t.id !== 'vendors' || d.vendorOverview));
 }
 
 
@@ -1818,6 +1822,21 @@ function renderCompareView(d: EfficiencyViewData): string {
 	return renderCompareTab(cmp, compareState.scope, compareState.window, d.behaviorWindowDays);
 }
 
+/** The Vendors tab's own pickers; it spans every vendor and surface, so it carries no shared scope toolbar. */
+const vendorsState: VendorsTabState = { days: 30, vendor: '' };
+
+function renderVendorsView(d: EfficiencyViewData): string {
+	const overview = d.vendorOverview;
+	if (!overview) { return ''; }
+	// Snap to a period this payload covers (a host may collect fewer days than the default).
+	const windows = vendorWindowOptions(overview);
+	if (!windows.includes(vendorsState.days)) { vendorsState.days = windows[windows.length - 1]; }
+	const summary = summarizeVendorOverview(overview, { days: vendorsState.days, now: payloadNow(d), vendor: vendorsState.vendor || undefined });
+	// A vendor with no activity in the newly picked period falls back to all vendors.
+	if (!summary.vendors.includes(vendorsState.vendor)) { vendorsState.vendor = ''; }
+	return renderVendorsTab(overview, summary, vendorsState);
+}
+
 function renderActiveTab(d: EfficiencyViewData, s: ScopedData): string {
 	switch (activeTab) {
 		case 'trends': return renderTrendsTab(d, s);
@@ -1828,6 +1847,7 @@ function renderActiveTab(d: EfficiencyViewData, s: ScopedData): string {
 		case 'cache': return renderCacheTab(d);
 		case 'models': return renderModelsTab(d, s);
 		case 'compare': return renderCompareView(d);
+		case 'vendors': return renderVendorsView(d);
 		case 'value': return renderValueTab(d);
 		case 'combined': return renderCombinedTab(d, s);
 	}
@@ -2006,6 +2026,18 @@ function wireCompareControls(): void {
 	});
 }
 
+/** Wires the Vendors tab: both pickers re-render. */
+function wireVendorsControls(): void {
+	document.getElementById(VENDORS_WINDOW_SELECT_ID)?.addEventListener('change', ev => {
+		vendorsState.days = Number((ev.target as HTMLSelectElement).value);
+		render();
+	});
+	document.getElementById(VENDORS_VENDOR_SELECT_ID)?.addEventListener('change', ev => {
+		vendorsState.vendor = (ev.target as HTMLSelectElement).value;
+		render();
+	});
+}
+
 function wireEvents(): void {
 	document.querySelectorAll<HTMLButtonElement>('.eff-tab').forEach(btn => {
 		btn.addEventListener('click', () => {
@@ -2021,6 +2053,7 @@ function wireEvents(): void {
 	wireBucketControls();
 	wireModelControls();
 	wireCompareControls();
+	wireVendorsControls();
 	document.getElementById('btn-refresh')?.addEventListener('click', () => { vscode.postMessage({ command: 'refresh' }); });
 	document.getElementById('btn-details')?.addEventListener('click', () => { vscode.postMessage({ command: 'showDetails' }); });
 	document.getElementById('btn-chart')?.addEventListener('click', () => { vscode.postMessage({ command: 'showChart' }); });

@@ -328,6 +328,7 @@ import {
   toEfficiencySessionInput as _toEfficiencySessionInput,
   EFFICIENCY_BEHAVIOR_WEEKS,
 } from '../../src/efficiencyViewBuilder';
+import { addVendorSession as _addVendorSession, gatherVendorOverview as _gatherVendorOverview } from './vendorOverviewSessions';
 
 import { DARK_FACTORY_CACHE_KEY, isReportStale, parseCacheEntry, readinessScopeKey, scanDarkFactoryReadiness } from './darkFactoryService';
 
@@ -12562,11 +12563,6 @@ private async resetDismissedFluencyTips(): Promise<void> {
 		};
 	}
 
-	/** Maps one cached session to the pure-module input shape for efficiency trends. */
-	private toEfficiencySessionInput(sessionData: SessionFileCache, mtime: number, editor?: string): EfficiencySessionInput {
-		return _toEfficiencySessionInput(sessionData, this.computeLastActivityKey(sessionData, mtime), editor);
-	}
-
 	/**
 	 * Collect per-session inputs (duration, retries, apply usage, skill calls) for the
 	 * trailing trend weeks.
@@ -12594,7 +12590,8 @@ private async resetDismissedFluencyTips(): Promise<void> {
 				// Must be the same resolver `calculateDailyStats` uses for `editorUsage`,
 				// or an editor filter would match the daily aggregates and miss the
 				// session-derived behaviour for the same editor.
-				inputs.push(this.toEfficiencySessionInput(r.sessionData, r.mtime, this.getEditorTypeFromPath(r.sessionFile)));
+				inputs.push(_toEfficiencySessionInput(r.sessionData, this.computeLastActivityKey(r.sessionData, r.mtime), this.getEditorTypeFromPath(r.sessionFile)));
+				_addVendorSession(inputs, r.sessionData, this.computeLastActivityKey(r.sessionData, r.mtime), this.getEditorTypeFromPath(r.sessionFile));
 			}
 			this.lastEfficiencySessionInputs = inputs;
 			this._statsGeneration.sessionInputs = startedAtGeneration;
@@ -12788,6 +12785,7 @@ private async resetDismissedFluencyTips(): Promise<void> {
 			isDebugMode: this.context.extensionMode === vscode.ExtensionMode.Development,
 			extraSkillDescriptions: this._buildSkillDescriptions(sessionInputs),
 			ttftAvailable: true,
+			vendorOverview: await _gatherVendorOverview(sessionInputs, (message) => this.warn(message)),
 		});
 	}
 
