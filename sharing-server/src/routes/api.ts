@@ -174,6 +174,11 @@ function validRepoSlug(value: string): boolean {
  * (optionally keyed to one PR). Bearer-authenticated like /api/upload; the uploader identity
  * comes from the token, never the body. Only allowlisted aggregate fields are accepted
  * (validation/aiSpendSchema.ts) — no per-user rows, session detail, paths or prompt text.
+ *
+ * Trust model (docs/sharing-server/TEAM-DATA-SCOPE.md#repo-ai-spend): any authenticated team
+ * member may report for any valid owner/repo slug — verifying repo access would need extra
+ * GitHub scopes and was deliberately ruled out. Rows are per-uploader, upserted idempotently
+ * per (user, repo, period, pr), rate-limited, and never exposed per user on member surfaces.
  */
 api.post('/repos/:owner/:repo/ai-spend', limitBody(MAX_AI_SPEND_BODY_BYTES), requireBearerAuth, async (c) => {
 	const user = c.get('user');
