@@ -9,7 +9,8 @@
  *
  *   - an uncaught script error, a console error or a failed/4xx request;
  *   - an empty `#root` (the bundle threw while rendering, e.g. on a payload field
- *     the desktop does not provide);
+ *     the desktop does not provide), including after the in-place update message a
+ *     refresh posts to Details, Environmental, Chart and Usage Analysis;
  *   - a codicon font that does not load.
  *
  * The app serves a panel's page from `app://panel` and its scripts from
@@ -179,7 +180,7 @@ function buildPages(tmp, bundle, now) {
   }
 }
 
-async function renderOne(browser, name, url, { theme, screenshot, now } = {}) {
+async function renderOne(browser, name, url, { theme, screenshot, now, update } = {}) {
   const problems = [];
   const context = await browser.newContext({ colorScheme: theme, ...(screenshot ? { viewport: SCREENSHOT_VIEWPORT } : {}) });
   if (now !== undefined) { await context.clock.setFixedTime(now); }
@@ -208,6 +209,14 @@ async function renderOne(browser, name, url, { theme, screenshot, now } = {}) {
     await page.waitForTimeout(500);
     const fontLoaded = await page.evaluate(async () => (await document.fonts.load('16px codicon')).length > 0);
     if (!fontLoaded) { problems.push('the codicon font did not load'); }
+    if (update) {
+      // A refresh updates the open page in place (desktop/src/main.ts pushPanelUpdate): deliver the
+      // message the way the preload does, a window message, and require the view to survive it.
+      await page.evaluate((message) => window.postMessage(message, '*'), update);
+      await page.waitForTimeout(500);
+      const stillRendered = await page.evaluate(() => (document.getElementById('root')?.children.length ?? 0) > 0);
+      if (!stillRendered) { problems.push(`#root was emptied by the in-place update (${update.command})`); }
+    }
     if (screenshot) {
       // Charts animate in; give them the same settle time the webview diff does.
       await page.waitForTimeout(SCREENSHOT_SETTLE_MS);
@@ -298,7 +307,9 @@ async function main() {
           }
           const route = `/${scenario}/${theme}/${view}`;
           panelRoutes.set(route, { html: html.replaceAll('app://panel', panelOrigin).replaceAll('app://static', staticOrigin) });
+          const updateFile = path.join(tmp, scenario, `${view}.${theme}.update.json`);
           jobs.push({
+            update: fs.existsSync(updateFile) ? JSON.parse(fs.readFileSync(updateFile, 'utf8')) : undefined,
             name: `${view} (${scenario}, ${theme})`,
             url: panelOrigin + route,
             theme,
@@ -313,7 +324,7 @@ async function main() {
     try {
       console.log('🖥️  Desktop app headless render\n');
       for (const job of jobs) {
-        const result = await renderOne(browser, job.name, job.url, { theme: job.theme, screenshot: job.screenshot, now });
+        const result = await renderOne(browser, job.name, job.url, { theme: job.theme, screenshot: job.screenshot, now, update: job.update });
         console.log(`   ${result.problems.length ? '❌' : '✅'} ${result.name}`);
         for (const p of result.problems) { console.log(`        ${p}`); }
         if (result.problems.length) { failures.push(result); }

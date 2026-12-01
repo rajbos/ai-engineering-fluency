@@ -18,7 +18,7 @@ import {
     buildEfficiencyPayload,
 } from '../../../cli/src/helpers';
 import { withUsageAnalysisViewStats } from '../../../cli/src/usageAnalysisView';
-import { buildPanelHtml, PANEL_IDS, type PanelDataSource } from '../panelPage';
+import { buildPanelHtml, buildPanelUpdate, PANEL_IDS, type PanelDataSource } from '../panelPage';
 import { DEFAULT_TEAM_SERVER_SETTINGS } from '../teamServerSettings';
 import { DEFAULT_DISPLAY_SETTINGS } from '../displaySettings';
 
@@ -80,8 +80,14 @@ async function main(): Promise<void> {
     fs.mkdirSync(outDir, { recursive: true });
     for (const isDark of [true, false]) {
         for (const panel of PANEL_IDS) {
-            const html = await buildPanelHtml(panel, { locale: 'en-US', isDark, ...DEFAULT_DISPLAY_SETTINGS }, source, '0.0.0-render-check');
-            fs.writeFileSync(path.join(outDir, `${panel}.${isDark ? 'dark' : 'light'}.html`), html);
+            const host = { locale: 'en-US', isDark, ...DEFAULT_DISPLAY_SETTINGS };
+            const theme = isDark ? 'dark' : 'light';
+            const html = await buildPanelHtml(panel, host, source, '0.0.0-render-check');
+            fs.writeFileSync(path.join(outDir, `${panel}.${theme}.html`), html);
+            // The message main.ts posts to the open page for a refresh (panels with an update handler only),
+            // so the check can deliver it to the loaded page the way the preload does.
+            const update = await buildPanelUpdate(panel, host, source);
+            if (update) { fs.writeFileSync(path.join(outDir, `${panel}.${theme}.update.json`), JSON.stringify(update)); }
         }
     }
     console.log(JSON.stringify({ sessionFiles: files.length, panels: [...PANEL_IDS] }));

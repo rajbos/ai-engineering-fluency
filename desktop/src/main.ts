@@ -2,7 +2,8 @@ import { app, BrowserWindow, Tray, Menu, clipboard, ipcMain, nativeTheme, protoc
 import * as path from 'path';
 import * as fs from 'fs';
 import { randomBytes } from 'crypto';
-import { buildDiagnosticReport, buildPanelHtml as buildPanelPage, computeFluencyScore, teamServerDiagnostics, sessionEditorName, VSCODE_THEME_VARS, PANEL_ASSET_PREFIX, type PanelId } from './panelPage';
+import { buildDiagnosticReport, buildPanelHtml as buildPanelPage, buildPanelUpdate as buildPanelUpdatePayload, computeFluencyScore, teamServerDiagnostics, sessionEditorName, VSCODE_THEME_VARS, PANEL_ASSET_PREFIX, type PanelHost, type PanelDataSource, type PanelId } from './panelPage';
+import { canPushPanelUpdate } from './panelUpdate';
 import { checkForUpdates, getUpdateState, installUpdate, startUpdateChecks } from './updater';
 import { DesktopTeamServerSync, isGitHubSignInConfigured, type TeamServerStatus } from './teamServer';
 import { buildTeamServerPageHtml } from './teamServerPage';
@@ -10,22 +11,19 @@ import { DISPLAY_SETTING_KEYS, readDisplaySettings, writeDisplaySettings, type D
 import {
     discoverSessionFiles,
     calculateDetailedStats,
-    calculateUsageAnalysisStats,
     buildChartPayload,
     buildEfficiencyPayload,
     getSessionBackingPath,
-    buildCustomizationMatrix,
     importExtensionSessionCache,
     loadCache,
     saveCache,
 } from '../../cli/src/helpers';
-import { startViewStatsWalk, type ViewStatsChild, type ViewStatsWalk } from './viewStatsProtocol';
+import { createJobQueue, type JobChild, type JobName, type JobResults } from './jobProtocol';
 import { startEventLoopMonitor, type EventLoopMonitor } from '../../src/utils/eventLoopMonitor';
 import { CLICK_LATENCY_LOG_THRESHOLD_MS, clickLatencyMs, createBusyTracker, createResponsivenessStats, formatStall, parseInputDelayReport, parseInputObserverStatus } from './responsiveness';
 import { setCopilotCliOtelLogger, setCopilotCliOtelSnapshotPath } from '../../src/copilotCliOtel';
 import { getExtensionOtelIndexSnapshotPaths, type ExtensionStorageEnv } from '../../src/extensionSessionCache';
 import * as os from 'os';
-import { withUsageAnalysisViewStats } from '../../cli/src/usageAnalysisView';
 import type { DailyTokenStats, DetailedStats, UsageAnalysisStats, WorkspaceCustomizationMatrix } from '../../src/types';
 import type { EfficiencySessionInput } from '../../src/efficiencyAnalysis';
 import { getEnvironmentalMethodologySourceUrl } from '../../src/environmentalImpact';
@@ -319,7 +317,7 @@ async function loadStats(): Promise<DetailedStats> {
 }
 
 function getUsageStats(): Promise<UsageAnalysisStats> {
-    return shareInFlight('usage', () => busy.track('usage analysis', loadUsageStats));
+    return shareInFlight('usage', loadUsageStats);
 }
 
 async function loadUsageStats(): Promise<UsageAnalysisStats> {
@@ -328,9 +326,8 @@ async function loadUsageStats(): Promise<UsageAnalysisStats> {
     // this function resuming; the next pass then computes against the new data.
     while (!cachedUsageStats) {
         await computeForCurrentFiles(
-            // The CLI's collectors fill customization and curation the way `usage-analysis`
-            // does; with no open workspace only user-level skills count as available tools.
-            async files => withUsageAnalysisViewStats(files, await calculateUsageAnalysisStats(files), { workspaceFolderPaths: [] }),
+            // Runs in the job worker (jobWorker.ts), off this process.
+            files => runJobInChild('usage-analysis', files),
             (usageStats) => { cachedUsageStats ??= usageStats; },
         );
     }
@@ -338,14 +335,14 @@ async function loadUsageStats(): Promise<UsageAnalysisStats> {
 }
 
 function getCustomizationMatrix(): Promise<WorkspaceCustomizationMatrix | undefined> {
-    return shareInFlight('customization', () => busy.track('customization matrix', loadCustomizationMatrix));
+    return shareInFlight('customization', loadCustomizationMatrix);
 }
 
 async function loadCustomizationMatrix(): Promise<WorkspaceCustomizationMatrix | undefined> {
     expireCachesOnDateChange();
     while (!cachedCustomizationMatrix) {
         await computeForCurrentFiles(
-            async files => ({ value: await buildCustomizationMatrix(files) }),
+            files => runJobInChild('customization-matrix', files),
             (matrix) => { cachedCustomizationMatrix ??= matrix; },
         );
     }
@@ -412,50 +409,45 @@ function otelSnapshotConfig(): { file: string; seedFrom: string[] } {
     };
 }
 
-/** The walk currently running in a utility process, if any; at most one is active. */
-let activeViewStatsWalk: ViewStatsWalk | null = null;
+/**
+ * The heavy whole-history jobs (view stats, usage analysis, customization matrix) run one at a
+ * time in a utility process (jobWorker.ts), so parsing thousands of sessions never blocks this
+ * process, whichever panel is showing and whether or not the window is hidden.
+ *
+ * Each child works on the session cache file, not this process's memory: it is saved right before
+ * the child starts, so the child begins from what this process already parsed, and reloaded after
+ * it finishes, so the sessions the child parsed are not dropped by this process's next save. (An
+ * entry this process parsed in between is simply parsed again later.) Jobs are serialised because
+ * two children saving that file at once would drop each other's entries.
+ */
+const jobQueue = createJobQueue(
+    () => utilityProcess.fork(path.join(__dirname, 'jobWorker.js'), [], { serviceName: 'Session jobs' }) as unknown as JobChild,
+    {
+        // track() runs its callback synchronously, so the save has finished before the child forks.
+        beforeStart: () => { busy.track('session cache save', () => saveCache()).catch(() => { /* best effort */ }); },
+        afterFinish: () => { busy.track('session cache reload', () => loadCache()).catch(() => { /* best effort */ }); },
+    },
+);
 
-/** Stops the running view stats walk: its data was replaced (a refresh) or the app is quitting. */
-function cancelViewStatsWalk(): void {
-    activeViewStatsWalk?.cancel();
-    activeViewStatsWalk = null;
+function runJobInChild<N extends JobName>(job: N, files: string[]): Promise<JobResults[N]> {
+    const otel = otelSnapshotConfig();
+    return jobQueue.run({ type: 'run', job, files, otelSnapshotPath: otel.file, otelSeedPaths: otel.seedFrom }).promise;
 }
 
-/**
- * Walks every session in a utility process (viewStatsWorker.ts), so parsing thousands of sessions
- * never blocks this process, whichever panel is showing and whether or not the window is hidden.
- *
- * The child works on the session cache file, not this process's memory: it is saved first, so the
- * child starts from what this process already parsed, and reloaded afterwards, so the sessions the
- * child enriched are not dropped by this process's next save. (An entry this process parsed in
- * between is simply parsed again later.)
- */
-async function walkViewStatsInChild(files: string[]): Promise<ViewStats> {
-    saveCache();
-    const otel = otelSnapshotConfig();
-    const walk = startViewStatsWalk(
-        () => utilityProcess.fork(path.join(__dirname, 'viewStatsWorker.js'), [], { serviceName: 'View stats' }) as unknown as ViewStatsChild,
-        { type: 'run', files, otelSnapshotPath: otel.file, otelSeedPaths: otel.seedFrom },
-    );
-    activeViewStatsWalk = walk;
-    try {
-        const result = await walk.promise;
-        loadCache();
-        return result;
-    } finally {
-        if (activeViewStatsWalk === walk) { activeViewStatsWalk = null; }
-    }
+/** Stops every queued and running job: its data was replaced (a refresh) or the app is quitting. */
+function cancelJobs(): void {
+    jobQueue.cancelAll();
 }
 
 async function loadViewStats(): Promise<ViewStats> {
     expireCachesOnDateChange();
     while (!cachedViewStats) {
         await computeForCurrentFiles(
-            // Runs in a utility process. A refresh that replaces the data this walk was computed
+            // Runs in the job worker. A refresh that replaces the data this walk was computed
             // for cancels it (refreshStats), so the old walk does not keep going while
             // computeForCurrentFiles() retries; the cancellation also ends the retry loop for the
             // obsolete caller. Nothing partial is cached.
-            files => walkViewStatsInChild(files),
+            files => runJobInChild('view-stats', files),
             (viewStats) => { cachedViewStats ??= viewStats; },
         );
     }
@@ -503,7 +495,7 @@ function expireCachesOnDateChange(): void {
         // A calculation that started yesterday must not cache yesterday's
         // totals under today's day: make its generation check fail so it retries.
         dataGeneration++;
-        cancelViewStatsWalk();
+        cancelJobs();
     }
     cachedDataDay = today;
 }
@@ -566,7 +558,7 @@ async function refreshStatsNow(): Promise<void> {
         // Swap everything in one synchronous step, so no reader can pair the new
         // file list with stats, usage or chart data computed from the old one.
         dataGeneration++;
-        cancelViewStatsWalk(); // it was walking the old file list
+        cancelJobs(); // it was walking the old file list
         cachedSessionFiles = files;
         cachedStats = stats;
         // The day these stats describe is the one their period boundaries were
@@ -635,12 +627,34 @@ function setDisplaySetting(key: keyof DisplaySettings, enabled: boolean): void {
 
 /** The panel's page, built from this app's cached data. */
 function buildPanelHtml(panel: PanelId): Promise<string> {
-    return buildPanelPage(
-        panel,
-        { locale: app.getLocale(), isDark: nativeTheme.shouldUseDarkColors, ...getDisplaySettings() },
-        { getStats, getChartPayload, getEfficiencyPayload, getUsageStats, getSessionFiles, getCustomizationMatrix, getTeamServerSnapshot: () => teamServerSync?.getSnapshot(), getResponsivenessLines: () => responsiveness.describe() },
-        app.getVersion(),
-    );
+    return buildPanelPage(panel, currentPanelHost(), panelDataSource(), app.getVersion());
+}
+
+function currentPanelHost(): PanelHost {
+    return { locale: app.getLocale(), isDark: nativeTheme.shouldUseDarkColors, ...getDisplaySettings() };
+}
+
+function panelDataSource(): PanelDataSource {
+    return { getStats, getChartPayload, getEfficiencyPayload, getUsageStats, getSessionFiles, getCustomizationMatrix, getTeamServerSnapshot: () => teamServerSync?.getSnapshot(), getResponsivenessLines: () => responsiveness.describe() };
+}
+
+/**
+ * Shows fresh data in the open panel without reloading its page (so scroll position, selected tab
+ * and expanded sections stay), by posting the same update message the VS Code extension does.
+ * False when this panel cannot be updated in place right now; the caller then reloads it.
+ */
+async function pushPanelUpdate(win: BrowserWindow, panel: PanelId): Promise<boolean> {
+    if (win.isDestroyed() || !canPushPanelUpdate(panel, win.webContents.getURL())) { return false; }
+    try {
+        const update = await busy.track(`build ${panel} update`, () => buildPanelUpdatePayload(panel, currentPanelHost(), panelDataSource()));
+        // The user may have moved on while it was built; the page that is open now must still be this panel's.
+        if (!update || win.isDestroyed() || currentPanel !== panel || !canPushPanelUpdate(panel, win.webContents.getURL())) { return false; }
+        win.webContents.send('host-message', update);
+        return true;
+    } catch (err) {
+        console.warn(`[panel:${panel}] in-place update failed, reloading instead:`, err);
+        return false;
+    }
 }
 
 /** App icon as a data URI so the loading page (served from a data: URL) can embed it. */
@@ -890,6 +904,9 @@ async function reloadVisiblePanelQuietly(): Promise<void> {
     const panel = currentPanel;
     try { await loadPanelData(panel); } catch { /* the navigation below surfaces it on the panel's error page */ }
     // The user may have switched panel, hidden the window or triggered another refresh meanwhile.
+    if (win.isDestroyed() || !win.isVisible() || currentPanel !== panel) { return; }
+    // In place where the panel's view can take it; otherwise (Efficiency, Diagnostics, ...) reload the page.
+    if (await pushPanelUpdate(win, panel)) { return; }
     if (win.isDestroyed() || !win.isVisible() || currentPanel !== panel) { return; }
     navigateToPanel(panel);
 }
@@ -1409,7 +1426,7 @@ app.on('activate', () => {
 app.on('before-quit', async () => {
     if (scanTimer) { clearInterval(scanTimer); scanTimer = undefined; }
     teamServerSync?.stop();
-    cancelViewStatsWalk();
+    cancelJobs();
     eventLoopMonitor?.dispose();
     await saveCache();
 });
