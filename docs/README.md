@@ -129,6 +129,7 @@ Decisions and plans captured during development. Every ADR starts with a **Statu
 | [adr/VS-WEBVIEW-BUNDLE-SOURCING.md](adr/VS-WEBVIEW-BUNDLE-SOURCING.md) | Implemented, **release gate open** | Visual Studio webview bundles are generated at build time, not committed; **a human must still verify the built VSIX contains them** (checklist at the top) |
 | [adr/EXTENSION-TS-DECOMPOSITION.md](adr/EXTENSION-TS-DECOMPOSITION.md) | Proposed | Plan for breaking up the `extension.ts` god-object (nothing executed yet) |
 | [adr/SHARED-SRC-API-BOUNDARY.md](adr/SHARED-SRC-API-BOUNDARY.md) | Proposed | Analysis and recommended incremental API boundary for the shared `src/` folder |
+| [adr/TEAM-BUDGET-DEFERRED.md](adr/TEAM-BUDGET-DEFERRED.md) | Rejected for now | Why the sharing server gets no team budget/ceiling of its own — GitHub owns Copilot spend budgets natively (issue #2804) |
 
 ### Historical PR and implementation notes
 
