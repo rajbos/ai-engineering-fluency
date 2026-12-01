@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Tray, Menu, clipboard, ipcMain, nativeTheme, protocol, shell } from 'electron';
+import { app, BrowserWindow, Tray, Menu, clipboard, ipcMain, nativeTheme, protocol, shell, utilityProcess } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
 import { randomBytes } from 'crypto';
@@ -11,7 +11,6 @@ import {
     discoverSessionFiles,
     calculateDetailedStats,
     calculateUsageAnalysisStats,
-    calculateViewStats,
     buildChartPayload,
     buildEfficiencyPayload,
     getSessionBackingPath,
@@ -20,6 +19,7 @@ import {
     loadCache,
     saveCache,
 } from '../../cli/src/helpers';
+import { startViewStatsWalk, type ViewStatsChild, type ViewStatsWalk } from './viewStatsProtocol';
 import { setCopilotCliOtelLogger, setCopilotCliOtelSnapshotPath } from '../../src/copilotCliOtel';
 import { getExtensionOtelIndexSnapshotPaths, type ExtensionStorageEnv } from '../../src/extensionSessionCache';
 import * as os from 'os';
@@ -365,8 +365,6 @@ function getViewStats(): Promise<ViewStats> {
     return shareInFlight('viewStats', loadViewStats);
 }
 
-/** True while the background warm-up (see warmChartData) owns the view stats walk. */
-let isWarmingViewStats = false;
 /** Delay before the startup warm-up, so the app is fully responsive right after launch. */
 const CHART_WARM_DELAY_MS = 30_000;
 
@@ -377,46 +375,67 @@ const CHART_WARM_DELAY_MS = 30_000;
  * retries on demand behind the loading screen.
  */
 async function warmChartData(): Promise<void> {
-    if (isWarmingViewStats || cachedChartPayload !== null) { return; }
-    isWarmingViewStats = true;
+    if (cachedChartPayload !== null) { return; }
     try {
         // A Chart open waiting on this same walk loads its page itself once it finishes.
         await getChartPayload();
         // Persist the enriched sessions so the next launch's warm-up only parses what changed.
         await saveCache();
-    } catch { /* retried on demand */ } finally {
-        isWarmingViewStats = false;
-    }
+    } catch { /* retried on demand */ }
 }
 
-/** The panels that wait on the view stats walk; leaving them all cancels it. */
-const VIEW_STATS_PANELS: ReadonlySet<PanelId> = new Set<PanelId>(['chart', 'efficiency']);
+/** Where the Copilot CLI OTel index snapshot lives (and the other hosts' snapshots a cold start may begin from). */
+function otelSnapshotConfig(): { file: string; seedFrom: string[] } {
+    return {
+        file: path.join(app.getPath('userData'), 'copilot-cli-otel-index.json'),
+        seedFrom: getExtensionOtelIndexSnapshotPaths(extensionStorageEnv()),
+    };
+}
+
+/** The walk currently running in a utility process, if any; at most one is active. */
+let activeViewStatsWalk: ViewStatsWalk | null = null;
+
+/** Stops the running view stats walk: its data was replaced (a refresh) or the app is quitting. */
+function cancelViewStatsWalk(): void {
+    activeViewStatsWalk?.cancel();
+    activeViewStatsWalk = null;
+}
+
+/**
+ * Walks every session in a utility process (viewStatsWorker.ts), so parsing thousands of sessions
+ * never blocks this process, whichever panel is showing and whether or not the window is hidden.
+ *
+ * The child works on the session cache file, not this process's memory: it is saved first, so the
+ * child starts from what this process already parsed, and reloaded afterwards, so the sessions the
+ * child enriched are not dropped by this process's next save. (An entry this process parsed in
+ * between is simply parsed again later.)
+ */
+async function walkViewStatsInChild(files: string[]): Promise<ViewStats> {
+    saveCache();
+    const otel = otelSnapshotConfig();
+    const walk = startViewStatsWalk(
+        () => utilityProcess.fork(path.join(__dirname, 'viewStatsWorker.js'), [], { serviceName: 'View stats' }) as unknown as ViewStatsChild,
+        { type: 'run', files, otelSnapshotPath: otel.file, otelSeedPaths: otel.seedFrom },
+    );
+    activeViewStatsWalk = walk;
+    try {
+        const result = await walk.promise;
+        loadCache();
+        return result;
+    } finally {
+        if (activeViewStatsWalk === walk) { activeViewStatsWalk = null; }
+    }
+}
 
 async function loadViewStats(): Promise<ViewStats> {
     expireCachesOnDateChange();
     while (!cachedViewStats) {
         await computeForCurrentFiles(
-            // The walk can run for minutes on a large history, on this main process, so it stops
-            // between files and throws (ViewStatsCancelledError) as soon as nobody needs it:
-            //  - the user left Chart and Efficiency; reopening either starts a fresh walk, which
-            //    reuses the session cache this one filled;
-            //  - a refresh replaced the data it was computed for (dataGeneration moved). The
-            //    refreshed navigation owns the walk for the new data; without this the old walk
-            //    kept going and computeForCurrentFiles() then retried it, so two ran at once.
-            // Nothing partial is cached, and the throw also ends computeForCurrentFiles()'s retry
-            // loop for the obsolete caller.
-            files => {
-                const generation = dataGeneration;
-                return calculateViewStats(files, false, undefined, {
-                    yieldBetweenFiles: isWarmingViewStats,
-                    // Hidden to the tray counts as "nobody waiting" too: closing the window only
-                    // hides it and leaves currentPanel unchanged.
-                    isCancelled: () => generation !== dataGeneration
-                        // A background warm-up is wanted whichever panel is showing, window hidden or not.
-                        || (!isWarmingViewStats && (!VIEW_STATS_PANELS.has(currentPanel)
-                            || !(mainWindow?.isVisible() ?? false))),
-                });
-            },
+            // Runs in a utility process. A refresh that replaces the data this walk was computed
+            // for cancels it (refreshStats), so the old walk does not keep going while
+            // computeForCurrentFiles() retries; the cancellation also ends the retry loop for the
+            // obsolete caller. Nothing partial is cached.
+            files => walkViewStatsInChild(files),
             (viewStats) => { cachedViewStats ??= viewStats; },
         );
     }
@@ -464,6 +483,7 @@ function expireCachesOnDateChange(): void {
         // A calculation that started yesterday must not cache yesterday's
         // totals under today's day: make its generation check fail so it retries.
         dataGeneration++;
+        cancelViewStatsWalk();
     }
     cachedDataDay = today;
 }
@@ -522,6 +542,7 @@ async function refreshStats(): Promise<void> {
         // Swap everything in one synchronous step, so no reader can pair the new
         // file list with stats, usage or chart data computed from the old one.
         dataGeneration++;
+        cancelViewStatsWalk(); // it was walking the old file list
         cachedSessionFiles = files;
         cachedStats = stats;
         // The day these stats describe is the one their period boundaries were
@@ -1243,9 +1264,8 @@ app.whenReady().then(async () => {
     // Copilot CLI sessions waited on it). A cold start begins from the index VS Code's extension
     // already saved, read only, when that one is further along.
     setCopilotCliOtelLogger((m) => console.log(`[otel] ${m}`));
-    setCopilotCliOtelSnapshotPath(path.join(app.getPath('userData'), 'copilot-cli-otel-index.json'), {
-        seedFrom: getExtensionOtelIndexSnapshotPaths(extensionStorageEnv()),
-    });
+    const otelSnapshot = otelSnapshotConfig();
+    setCopilotCliOtelSnapshotPath(otelSnapshot.file, { seedFrom: otelSnapshot.seedFrom });
 
     // Pre-load the cache so the first panel render is fast
     await loadCache();
@@ -1320,5 +1340,6 @@ app.on('activate', () => {
 app.on('before-quit', async () => {
     if (scanTimer) { clearInterval(scanTimer); scanTimer = undefined; }
     teamServerSync?.stop();
+    cancelViewStatsWalk();
     await saveCache();
 });

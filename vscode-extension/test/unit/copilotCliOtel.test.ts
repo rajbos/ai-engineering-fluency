@@ -436,6 +436,28 @@ test('the OTel index is saved to disk and restored, so a restart reads only what
 	});
 });
 
+test('a read-only snapshot is restored but never rewritten, so a helper process cannot race its host on the file', async (t) => {
+	await withHomedir(t, async (homeDir) => {
+		const otelDir = path.join(homeDir, '.copilot', 'otel');
+		const snapshot = path.join(homeDir, 'storage', 'otel-index.json');
+		setCopilotCliOtelSnapshotPath(snapshot);
+		t.after(() => setCopilotCliOtelSnapshotPath(undefined));
+		writeOtelSpans(otelDir, [chatSpan(SESSION_ID)]);
+		await loadCopilotCliOtelIndex();
+		await waitForFile(snapshot);
+		const before = readFileState(snapshot);
+
+		// The helper restores the host's snapshot, reads what was appended since, and must not save it.
+		appendOtelSpans(otelDir, [chatSpan(SESSION_ID, { 'gen_ai.usage.input_tokens': 50, 'gen_ai.usage.output_tokens': 5 })]);
+		clearCopilotCliOtelCache();
+		setCopilotCliOtelSnapshotPath(snapshot, { readOnly: true });
+		const usage = await getCopilotCliOtelUsage(eventsJsonlPath(homeDir, SESSION_ID));
+		assert.ok(usage, 'the index still loads');
+		await new Promise((r) => setTimeout(r, 100));
+		assert.deepEqual(readFileState(snapshot), before, 'the snapshot file is untouched');
+	});
+});
+
 test('a cold start with no snapshot of its own restores from a seed (another host\'s snapshot) and never writes the seed', async (t) => {
 	await withHomedir(t, async (homeDir) => {
 		const otelDir = path.join(homeDir, '.copilot', 'otel');

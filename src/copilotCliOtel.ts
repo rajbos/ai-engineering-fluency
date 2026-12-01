@@ -470,6 +470,8 @@ interface OtelSnapshot {
 
 /** Other hosts' saved indexes a cold start may begin from (read only); see setCopilotCliOtelSnapshotPath(). */
 let snapshotSeedPaths: string[] = [];
+/** True when this process may restore the saved index but never write it (a helper process of the host that owns it). */
+let snapshotReadOnly = false;
 
 /**
  * Where the index is saved between runs; unset (the default) keeps it in memory only, as the CLI does.
@@ -478,9 +480,13 @@ let snapshotSeedPaths: string[] = [];
  * edition's global storage). They are only ever read: when one has consumed more of the export than
  * this host's own snapshot, the start restores from it and reads only what was appended since, instead
  * of the whole export. The result is then saved to `file`, never to a seed.
+ *
+ * `readOnly` restores from `file` (and the seeds) like normal but never writes it: for a helper process
+ * working beside the host that owns the snapshot, so the two do not race on the file.
  */
-export function setCopilotCliOtelSnapshotPath(file: string | undefined, options: { seedFrom?: string[] } = {}): void {
+export function setCopilotCliOtelSnapshotPath(file: string | undefined, options: { seedFrom?: string[]; readOnly?: boolean } = {}): void {
 	snapshotPath = file;
+	snapshotReadOnly = options.readOnly === true;
 	snapshotSeedPaths = file ? (options.seedFrom ?? []).filter(seed => path.resolve(seed) !== path.resolve(file)) : [];
 	persistedBytes = -1;
 	persistGeneration++;
@@ -587,7 +593,7 @@ function sumOffsets(offsets: Map<string, number>): number {
 /** Saves the index when it has consumed more of the export than the last saved one. Best effort: a failure costs a rebuild. */
 async function persistSnapshot(): Promise<void> {
 	const target = snapshotPath;
-	if (!target || !cachedIndex) { return; }
+	if (!target || !cachedIndex || snapshotReadOnly) { return; }
 	const total = sumOffsets(fileOffsets);
 	if (total === persistedBytes) { return; }
 	const generation = persistGeneration;

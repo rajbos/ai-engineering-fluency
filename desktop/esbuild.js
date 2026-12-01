@@ -51,6 +51,8 @@ async function main() {
     await Promise.all([
       esbuild.build({ ...sharedNodeOptions, entryPoints: ['src/main.ts'], outfile: 'dist/main.js' }),
       esbuild.build({ ...sharedNodeOptions, entryPoints: ['src/preload.ts'], outfile: 'dist/preload.js' }),
+      // Runs in an Electron utilityProcess (see viewStatsProtocol.ts); sql-wasm.wasm sits next to it.
+      esbuild.build({ ...sharedNodeOptions, entryPoints: ['src/viewStatsWorker.ts'], outfile: 'dist/viewStatsWorker.js' }),
       esbuild.build({ ...sandboxedPreloadOptions, entryPoints: ['src/teamServerPreload.ts'], outfile: 'dist/teamServerPreload.js' }),
     ]);
     console.log(`Desktop built (${production ? 'production' : 'development'})`);
@@ -103,6 +105,7 @@ async function main() {
   const [mainCtx, preloadCtx, teamServerPreloadCtx] = await Promise.all([
     esbuild.context({ ...sharedNodeOptions, entryPoints: ['src/main.ts'], outfile: 'dist/main.js', plugins: [rebuildPlugin] }),
     esbuild.context({ ...sharedNodeOptions, entryPoints: ['src/preload.ts'], outfile: 'dist/preload.js', plugins: [rebuildPlugin] }),
+    esbuild.context({ ...sharedNodeOptions, entryPoints: ['src/viewStatsWorker.ts'], outfile: 'dist/viewStatsWorker.js', plugins: [rebuildPlugin] }),
     esbuild.context({ ...sandboxedPreloadOptions, entryPoints: ['src/teamServerPreload.ts'], outfile: 'dist/teamServerPreload.js', plugins: [rebuildPlugin] }),
   ]);
 
