@@ -1,5 +1,6 @@
 import type { ApplyButtonUsage, DailyModelEfficiency, DailyModelEfficiencyEntry, DailyTokenStats, ModelEfficiencyCounters, ModelSessionRecord, ModelUsage, UsageAnalysisPeriod } from './types';
 import type { CacheBreakagePeriodStats } from './cacheBreakage';
+import type { VendorOverviewData } from './vendorOverview';
 import { getModelDisplayName } from './webview/shared/modelUtils';
 import { getModelBillingProvider } from './chartDataBuilder';
 import { addRetryShare, cacheContractViolated, createEmptyDailyModelEfficiencyEntry, deriveModelEfficiencyRates, medianTurnSeconds, mergeDailyModelEfficiency, mergeTurnLatency, outputTokensPerSecond, retryShareOf, turnTokenBasis } from './modelEfficiency';
@@ -2691,6 +2692,12 @@ export interface EfficiencyViewData {
 	 * than shown empty.
 	 */
 	cacheBreakage: CacheBreakagePeriodStats | null;
+	/**
+	 * Cost, sessions and lines per vendor, surface and repo group (see vendorOverview.ts).
+	 * Absent on hosts that do not gather it, in which case the Vendors tab is hidden.
+	 * Carries repository names, so it is rendered locally and never uploaded.
+	 */
+	vendorOverview?: VendorOverviewData;
 	lastUpdated: string;
 	backendConfigured: boolean;
 	compactNumbers?: boolean;

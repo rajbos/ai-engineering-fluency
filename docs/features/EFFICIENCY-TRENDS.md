@@ -169,6 +169,7 @@ support is worse than no filter, because it produces a confident wrong number.
 | **Cost Attribution** | Time pair only | Its purpose is to explain a *whole population's* model-mix cost change. A mixed-model session appears in several categorical groups at once, which would double-count the volume term |
 | **Month vs Month** | Existing adjacent calendar periods | Its detailed metrics are global; a filter could not produce exact duration/retry/apply values |
 | **Value** | None (global 30-day context) | PR outcomes are not currently attributable to a session, editor or model |
+| **Vendors** | Its own period and vendor pickers | It spans every vendor and surface at once, over the 12-week session window |
 
 ## Vendor is not the biller
 
@@ -184,6 +185,43 @@ One case blurs the distinction, and the filter does not pretend otherwise: a
 configured for it (e.g. `Mistral (Custom)`), because that endpoint both serves
 and bills the call. The filter shows that label verbatim rather than guessing
 at the model behind the endpoint.
+
+The **Vendors** tab is the other question, and uses `getBillingGroup()`: it is
+an actual-biller view, and says so in its intro. See the next section.
+
+## Vendors tab: what the spend at each vendor went into
+
+One table per vendor, then the same figures per **repo group** and per
+**surface** (editor or CLI), each kept together per vendor. Columns: sessions,
+estimated cost and its share, lines changed, cost per 1K lines, and the task
+mix (the session task categories, by share of sessions). The per-vendor table
+adds "Where it went": the repo groups by share of that vendor's cost.
+
+**Repo groups** are the user's own classification of repositories ("work",
+"open source", a client). They come from `~/.ai-fluency/repo-groups.json`, the
+same file and rules the CLI's `cost-by-repo` command reads
+(`{ "groups": [ { "name": "work", "remotePrefix": "github.com/myorg/" } ] }`,
+first match wins). A repository no rule matches is its own group; without the
+file every repository is, and the tab says how to add one. A file that does not
+parse is logged and ignored rather than breaking the view. Repositories are
+resolved with the shared workspace grouping, so worktrees and clones of one
+repository count once; a session that named no workspace and no remote lands in
+`Unknown`.
+
+Attribution, all in `src/vendorOverview.ts`:
+
+- Cost and tokens are exact per vendor. A session that used models billed by two
+  vendors adds to both.
+- The session itself (its count, lines and task category) goes to the vendor
+  that billed most of its tokens, so nothing is counted twice.
+- Lines follow the "not measured is not zero" rule above: a row whose surfaces
+  record no lines shows **Not measured**, a measured zero shows **No lines
+  changed**, and cost per 1K lines divides only the cost of the sessions that
+  measured lines.
+- A session counts on the day of its last activity.
+
+Pull requests per vendor are not shown yet: the PR counts the Value tab uses are
+per repository, not per session.
 
 ## Editor scoping and what it excludes
 
@@ -208,7 +246,9 @@ numeric aggregates once — up to 365 days of per-day volume (with the per-edito
 split), the per-session behavioural counters over the session window, and the
 per-(day, editor) model slices — and the webview recomputes every scoped series
 from them client-side. The payload carries numbers and skill names only: never
-session prompts, file paths, titles or repository names.
+session prompts, file paths or titles. The one exception is `vendorOverview`,
+which carries repository and repo-group names (never paths) for the Vendors
+tab; like the rest of the payload it is rendered locally and never uploaded.
 
 Chart.js instances are destroyed on every redraw (`destroyCharts()` at the top
 of `render()`), so changing scope repeatedly does not leak canvases.
@@ -222,6 +262,9 @@ of `render()`), so changing scope repeatedly does not leak canvases.
 | Toolbar rendering, chart wiring | `vscode-extension/src/webview/efficiency/main.ts` |
 | Per-editor daily aggregation, payload assembly | `vscode-extension/src/extension.ts` |
 | Model vendor grouping | `src/chartDataBuilder.ts` (`getModelBillingProvider`) |
+| Vendors tab: payload types and view-side rollup | `src/vendorOverview.ts` |
+| Vendors tab: per-session folding, repo-group rules file | `src/vendorOverviewBuilder.ts`, `src/vendorOverviewInputs.ts`, `src/repoGroupRulesFile.ts` |
+| Vendors tab: markup | `vscode-extension/src/webview/efficiency/vendorsTab.ts` |
 
 `buildEfficiencyTrends`, `buildSkillUsageTrends` and `buildModelWeeklySeries`
 are now thin wrappers over the bucketed builders, so the host-computed default

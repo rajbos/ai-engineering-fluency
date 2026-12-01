@@ -462,7 +462,7 @@ ai-engineering-fluency cost-by-repo --groups my-groups.json --group work   # fol
 - `--csv <file>` — the same rows as CSV (`bucket, repository, displayName, canonicalPath, sessions, inputTokens, cachedReadTokens, cacheCreationTokens, outputTokens, thinkingTokens, tokens, costUsd, firstSeen, lastSeen, models, memberPaths`), CRLF line endings; `-` writes to stdout.
 - `--pricing <source>` — `provider` (default, API rates) or `copilot` (each model's Copilot AI-credit pricing when the price list has it).
 - `--since <date>` — only sessions active since `YYYY-MM-DD`.
-- `--groups <file>` — repo-group rules JSON; defaults to `~/.ai-fluency/repo-groups.json` when that file exists. Shape: `{ "groups": [ { "name": "work", "remotePrefix": "github.com/myorg/" }, { "name": "client-x", "pathPrefix": "C:/clients/x/" } ] }` — first matching rule wins, unmatched repositories stay one row each.
+- `--groups <file>` — repo-group rules JSON; defaults to `~/.ai-fluency/repo-groups.json` when that file exists. Shape: `{ "groups": [ { "name": "work", "remotePrefix": "github.com/myorg/" }, { "name": "client-x", "pathPrefix": "C:/clients/x/" } ] }` — first matching rule wins, unmatched repositories stay one row each. The VS Code extension reads the same default file for the Efficiency view's Vendors tab ([features/EFFICIENCY-TRENDS.md](../features/EFFICIENCY-TRENDS.md#vendors-tab-what-the-spend-at-each-vendor-went-into)).
 - `--group <name>` — only show rows in that bucket.
 ---
 

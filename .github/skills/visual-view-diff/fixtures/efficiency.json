@@ -14846,5 +14846,156 @@
     "unmeasured": [
       "Claude Code"
     ]
+  },
+  "vendorOverview": {
+    "windowDays": 84,
+    "hasGroupRules": true,
+    "cells": [
+      {
+        "dayKey": "2026-02-20",
+        "vendor": "GitHub Copilot",
+        "surface": "VS Code",
+        "group": "work",
+        "repo": "widget",
+        "sessions": 14,
+        "costUsd": 21.4,
+        "tokens": 9200000,
+        "lines": 3100,
+        "linesCostUsd": 21.4,
+        "tasks": {
+          "Feature Dev": 8,
+          "Debugging": 4,
+          "Testing": 2
+        }
+      },
+      {
+        "dayKey": "2026-03-02",
+        "vendor": "GitHub Copilot",
+        "surface": "VS Code",
+        "group": "work",
+        "repo": "billing-api",
+        "sessions": 9,
+        "costUsd": 12.75,
+        "tokens": 5400000,
+        "lines": 1450,
+        "linesCostUsd": 12.75,
+        "tasks": {
+          "Debugging": 5,
+          "Refactoring": 4
+        }
+      },
+      {
+        "dayKey": "2026-03-10",
+        "vendor": "GitHub Copilot",
+        "surface": "Copilot CLI",
+        "group": "open source",
+        "repo": "token-tracker",
+        "sessions": 6,
+        "costUsd": 4.1,
+        "tokens": 1900000,
+        "lines": 0,
+        "linesCostUsd": 4.1,
+        "tasks": {
+          "Git Ops": 4,
+          "Exploration": 2
+        }
+      },
+      {
+        "dayKey": "2026-02-25",
+        "vendor": "Anthropic",
+        "surface": "Claude Code",
+        "group": "work",
+        "repo": "widget",
+        "sessions": 11,
+        "costUsd": 38.2,
+        "tokens": 14800000,
+        "lines": 5200,
+        "linesCostUsd": 38.2,
+        "tasks": {
+          "Feature Dev": 6,
+          "Refactoring": 3,
+          "Planning": 2
+        }
+      },
+      {
+        "dayKey": "2026-03-08",
+        "vendor": "Anthropic",
+        "surface": "Claude Code",
+        "group": "open source",
+        "repo": "token-tracker",
+        "sessions": 16,
+        "costUsd": 44.9,
+        "tokens": 17100000,
+        "lines": 6900,
+        "linesCostUsd": 44.9,
+        "tasks": {
+          "Feature Dev": 9,
+          "Testing": 4,
+          "Debugging": 3
+        }
+      },
+      {
+        "dayKey": "2026-03-12",
+        "vendor": "Anthropic",
+        "surface": "Claude Code",
+        "group": "github.com/example/dotfiles",
+        "repo": "dotfiles",
+        "sessions": 2,
+        "costUsd": 1.2,
+        "tokens": 420000,
+        "lines": 80,
+        "linesCostUsd": 1.2,
+        "tasks": {
+          "Build/Deploy": 2
+        }
+      },
+      {
+        "dayKey": "2026-03-11",
+        "vendor": "Anthropic",
+        "surface": "Claude Desktop",
+        "group": "Unknown",
+        "repo": "Unknown",
+        "sessions": 7,
+        "costUsd": 6.3,
+        "tokens": 2300000,
+        "lines": null,
+        "linesCostUsd": 0,
+        "tasks": {
+          "Brainstorming": 4,
+          "Planning": 3
+        }
+      },
+      {
+        "dayKey": "2026-03-05",
+        "vendor": "OpenAI",
+        "surface": "Codex CLI",
+        "group": "work",
+        "repo": "billing-api",
+        "sessions": 4,
+        "costUsd": 5.6,
+        "tokens": 2100000,
+        "lines": 900,
+        "linesCostUsd": 5.6,
+        "tasks": {
+          "Debugging": 3,
+          "Testing": 1
+        }
+      },
+      {
+        "dayKey": "2025-12-28",
+        "vendor": "OpenAI",
+        "surface": "Codex CLI",
+        "group": "open source",
+        "repo": "token-tracker",
+        "sessions": 3,
+        "costUsd": 2.9,
+        "tokens": 1100000,
+        "lines": 350,
+        "linesCostUsd": 2.9,
+        "tasks": {
+          "Exploration": 3
+        }
+      }
+    ]
   }
 }

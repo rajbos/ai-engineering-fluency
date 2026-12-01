@@ -17,6 +17,8 @@ import { preferActualTokens } from './statsHelpers';
 import { countDistinctSessions } from './sessionCounting';
 import { addRetryShare } from './modelEfficiency';
 import { skillDescriptionsFromStats } from './diagnosticsViewBuilder';
+import { buildVendorOverview, type VendorOverviewDeps } from './vendorOverviewBuilder';
+import type { VendorOverviewSessionInput } from './vendorOverview';
 import {
 	buildEfficiencyTrends,
 	buildSkillUsageTrends,
@@ -199,6 +201,11 @@ export interface EfficiencyViewInputs {
 	extraSkillDescriptions?: Record<string, string>;
 	/** True for a host that answers the TTFT tab's `analyzeTtft` request. */
 	ttftAvailable: boolean;
+	/**
+	 * Sessions and repository grouping behind the Vendors tab, over the same window as
+	 * `sessionInputs`. Omitted by a host that does not gather them; the tab is then hidden.
+	 */
+	vendorOverview?: { sessions: VendorOverviewSessionInput[] } & Pick<VendorOverviewDeps, 'probes' | 'rules'>;
 }
 
 /** No PR data: the Value tab shows its "load repository PRs" hint instead of zeroes. */
@@ -278,6 +285,12 @@ export function buildEfficiencyViewData(inputs: EfficiencyViewInputs): Efficienc
 		editors: listEfficiencyEditors(dailyVolume),
 		behaviorWindowDays: EFFICIENCY_BEHAVIOR_WEEKS * 7,
 		cacheBreakage: usage.last30Days.cacheBreakage ?? null,
+		...(inputs.vendorOverview ? { vendorOverview: buildVendorOverview(inputs.vendorOverview.sessions, {
+			probes: inputs.vendorOverview.probes,
+			rules: inputs.vendorOverview.rules,
+			calculateEstimatedCost: inputs.calculateEstimatedCost,
+			windowDays: EFFICIENCY_BEHAVIOR_WEEKS * 7,
+		}) } : {}),
 		lastUpdated: now.toISOString(),
 		backendConfigured: inputs.backendConfigured,
 		compactNumbers: inputs.compactNumbers,

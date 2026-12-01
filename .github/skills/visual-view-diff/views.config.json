@@ -525,6 +525,23 @@
           "expect": ".eff-tab.active[data-tab=\"compare\"]"
         },
         {
+          "id": "vendors",
+          "title": "Vendors tab, all vendors",
+          "$comment": "Three vendors over four surfaces and three repo groups; Claude Desktop records no lines (Not measured) and Copilot CLI recorded a measured zero (No lines changed).",
+          "steps": [{ "click": ".eff-tab[data-tab=\"vendors\"]" }],
+          "expect": ".eff-tab.active[data-tab=\"vendors\"]"
+        },
+        {
+          "id": "vendors-one-vendor",
+          "title": "Vendors tab, filtered to one vendor over the full window",
+          "steps": [
+            { "click": ".eff-tab[data-tab=\"vendors\"]" },
+            { "select": "#vendors-window", "value": "84" },
+            { "select": "#vendors-vendor", "value": "Anthropic" }
+          ],
+          "expect": ".eff-tab.active[data-tab=\"vendors\"]"
+        },
+        {
           "id": "compare-kinds",
           "title": "Compare tab, per kind of harness",
           "steps": [

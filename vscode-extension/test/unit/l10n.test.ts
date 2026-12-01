@@ -2888,3 +2888,23 @@ test('l10n: Team Server panel practice-insights strings resolve in English and z
 	}
 });
 
+test('l10n: efficiency Vendors tab strings resolve in English and zh-cn, with placeholders kept', () => {
+	assert.equal(t('efficiency.tab.vendors'), '🏷️ Vendors');
+	assert.equal(t('efficiency.vendors.vendor.all'), 'All vendors');
+	assert.equal(t('efficiency.vendors.window.days', '30'), 'Last 30 days');
+	assert.equal(t('efficiency.vendors.col.costPer1kLines'), 'Cost / 1K lines');
+	assert.equal(t('efficiency.vendors.more', '2'), '+2 more');
+	assert.match(t('efficiency.vendors.linesScope', 'Claude Code', 'Claude Desktop'), /record lines changed: Claude Code\. Not measured, and left out of both: Claude Desktop\./);
+	assert.match(t('efficiency.vendors.noGroupsHint', '~/.ai-fluency/repo-groups.json'), /create ~\/\.ai-fluency\/repo-groups\.json,/);
+	assert.notEqual(t('efficiency.vendors.notMeasuredTitle'), t('efficiency.vendors.noLinesTitle'));
+	mock.setLanguage('zh-cn');
+	try {
+		assert.equal(t('efficiency.tab.vendors'), '🏷️ 供应商');
+		assert.equal(t('efficiency.vendors.vendor.all'), '所有供应商');
+		assert.equal(t('efficiency.vendors.window.days', '30'), '最近 30 天');
+		assert.match(t('efficiency.vendors.linesScope', 'Claude Code', 'Claude Desktop'), /Claude Code.*Claude Desktop/);
+		assert.match(t('efficiency.vendors.noGroupsHint', 'FILE'), /FILE/);
+	} finally {
+		mock.setLanguage('en');
+	}
+});

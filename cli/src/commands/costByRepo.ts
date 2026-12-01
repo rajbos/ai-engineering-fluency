@@ -31,13 +31,13 @@ import { prefetchWorkspaceGroupingProbes } from '../../../src/workspaceGroupingP
 import {
 	buildRepoCostReport,
 	filterRepoCostReportByBucket,
-	parseRepoGroupRules,
 	repoCostEntries,
 	repoCostReportToCsv,
 	type RepoCostReport,
 	type RepoCostSessionInput,
 	type RepoGroupRule,
 } from '../../../src/repoCostReport';
+import { loadRepoGroupRules } from '../../../src/repoGroupRulesFile';
 import type { ModelPricing } from '../../../src/types';
 
 interface CostByRepoOptions {
@@ -69,7 +69,7 @@ export const costByRepoCommand = new Command('cost-by-repo')
 		}
 		let rules: RepoGroupRule[];
 		try {
-			rules = await loadGroupRules(options.groups);
+			rules = await loadRepoGroupRules(options.groups);
 		} catch (e) {
 			console.error(chalk.red((e as Error).message));
 			process.exitCode = 1;
@@ -170,27 +170,6 @@ function emitReport(report: RepoCostReport, options: CostByRepoOptions, json: bo
 		return;
 	}
 	printTable(report, showBucket);
-}
-
-/** Default repo-group rules location; used when --groups is not given and the file exists. */
-function defaultGroupsPath(): string {
-	return path.join(os.homedir(), '.ai-fluency', 'repo-groups.json');
-}
-
-async function loadGroupRules(explicit?: string): Promise<RepoGroupRule[]> {
-	const file = explicit ?? defaultGroupsPath();
-	let raw: string;
-	try {
-		raw = await fs.promises.readFile(file, 'utf8');
-	} catch {
-		if (explicit) { throw new Error(`Cannot read repo groups file: ${file}`); }
-		return [];
-	}
-	try {
-		return parseRepoGroupRules(JSON.parse(raw));
-	} catch (e) {
-		throw new Error(`Invalid repo groups file ${file}: ${(e as Error).message}`);
-	}
 }
 
 function printTable(report: RepoCostReport, showBucket: boolean): void {
