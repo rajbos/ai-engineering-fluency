@@ -60,7 +60,7 @@ type ChatTurn = {
 instructionSource?: 'delegated';
 turnNumber: number;
 timestamp: string | null;
-mode: 'ask' | 'edit' | 'agent' | 'plan' | 'customAgent';
+mode: 'ask' | 'agent' | 'plan' | 'customAgent';
 userMessage: string;
 assistantResponse: string;
 model: string | null;
@@ -244,7 +244,6 @@ function renderContextReferencesDetailed(refs: ContextReferenceUsage, turnNumber
 function getModeColor(mode: string): string {
 switch (mode) {
 case 'ask': return '#3b82f6';
-case 'edit': return '#10b981';
 case 'agent': return '#7c3aed';
 case 'plan': return '#f59e0b';
 case 'customAgent': return '#ec4899';

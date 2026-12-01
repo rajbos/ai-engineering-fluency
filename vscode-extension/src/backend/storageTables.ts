@@ -43,7 +43,6 @@ export interface BackendAggDailyEntityLike {
 	
 	// Fluency metrics (schema version 4+)
 	askModeCount?: number;
-	editModeCount?: number;
 	agentModeCount?: number;
 	planModeCount?: number;
 	customAgentModeCount?: number;
@@ -53,7 +52,7 @@ export interface BackendAggDailyEntityLike {
 	mcpToolsJson?: string; // Serialized McpToolUsage: { total, byServer, byTool }
 	modelSwitchingJson?: string; // Serialized ModelSwitchingAnalysis
 	editScopeJson?: string; // Serialized EditScopeUsage: { multiFileEdits, singleFileEdits, avgFilesPerSession, totalEditedFiles }
-	agentTypesJson?: string; // Serialized AgentTypeUsage: { editsAgent, workspaceAgent, etc. }
+	agentTypesJson?: string; // Serialized AgentTypeUsage: { defaultAgent, workspaceAgent, etc. }
 	repositoriesJson?: string; // Serialized string[] of repositories
 	applyUsageJson?: string; // Serialized ApplyButtonUsage: { applyRate, totalApplied, totalCodeBlocks }
 	sessionDurationJson?: string; // Serialized SessionDurationData
@@ -152,7 +151,6 @@ export function normalizeFluencyMetrics(source: Partial<BackendAggDailyEntityLik
 function normalizeNumericFluencyMetrics(source: Partial<BackendAggDailyEntityLike>): Partial<BackendAggDailyEntityLike> {
 	return {
 		...(typeof source.askModeCount === 'number' ? { askModeCount: source.askModeCount } : {}),
-		...(typeof source.editModeCount === 'number' ? { editModeCount: source.editModeCount } : {}),
 		...(typeof source.agentModeCount === 'number' ? { agentModeCount: source.agentModeCount } : {}),
 		...(typeof source.planModeCount === 'number' ? { planModeCount: source.planModeCount } : {}),
 		...(typeof source.customAgentModeCount === 'number' ? { customAgentModeCount: source.customAgentModeCount } : {}),
@@ -295,7 +293,6 @@ export function createDailyAggEntity(args: {
 	// Fluency metrics (optional)
 	fluencyMetrics?: {
 		askModeCount?: number;
-		editModeCount?: number;
 		agentModeCount?: number;
 		planModeCount?: number;
 		customAgentModeCount?: number;

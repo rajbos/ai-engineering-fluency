@@ -47,7 +47,7 @@ function mapEntityToAggDailyEntity(entity: any): BackendAggDailyEntityLike {
     interactions: entity.interactions, workspaceName: entity.workspaceName,
     machineName: entity.machineName,
     schemaVersion: typeof entity.schemaVersion === "number" ? entity.schemaVersion : undefined,
-    ...pickNum(entity, 'askModeCount'), ...pickNum(entity, 'editModeCount'),
+    ...pickNum(entity, 'askModeCount'),
     ...pickNum(entity, 'agentModeCount'), ...pickNum(entity, 'planModeCount'),
     ...pickNum(entity, 'customAgentModeCount'), ...pickStr(entity, 'toolCallsJson'),
     ...pickStr(entity, 'contextRefsJson'), ...pickStr(entity, 'mcpToolsJson'),

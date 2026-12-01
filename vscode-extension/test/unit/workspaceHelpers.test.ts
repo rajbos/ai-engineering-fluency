@@ -34,8 +34,8 @@ test('getModeType: kind=ask returns ask', () => {
     assert.equal(getModeType({ kind: 'ask' }), 'ask');
 });
 
-test('getModeType: kind=edit returns edit', () => {
-    assert.equal(getModeType({ kind: 'edit' }), 'edit');
+test('getModeType: retired kind=edit falls back to ask', () => {
+    assert.equal(getModeType({ kind: 'edit' }), 'ask');
 });
 
 test('getModeType: kind=agent with no id returns agent', () => {
@@ -1415,8 +1415,8 @@ test('getRepositoryUrl: returned URL does not contain git+ prefix', () => {
 // getModeType: string input branches
 // ---------------------------------------------------------------------------
 
-test('getModeType: string "edit" returns edit', () => {
-    assert.equal(getModeType('edit'), 'edit');
+test('getModeType: retired string "edit" falls back to ask', () => {
+    assert.equal(getModeType('edit'), 'ask');
 });
 
 test('getModeType: string "agent" returns agent', () => {

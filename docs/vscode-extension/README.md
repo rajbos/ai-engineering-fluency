@@ -182,7 +182,7 @@ The extension includes a comprehensive usage analysis dashboard that helps you u
 
 **Tracked Metrics:**
 
-- **Interaction Modes**: Ask (chat), Edit (code modifications), Agent (autonomous tasks)
+- **Interaction Modes**: Ask (chat), Agent (autonomous tasks)
 - **Context References**: `#file`, `#selection`, `#symbol`, `#codebase`, `@workspace`, `@terminal`, `@vscode`
 - **Tool Calls**: Functions and tools invoked by Copilot
 - **MCP Tools**: Model Context Protocol server and tool usage

@@ -225,7 +225,7 @@ See the **Executable Scripts** section for available utilities:
 - **Output tokens**: estimated from `assistant.message.data.text`
 - **Thinking tokens**: estimated from `assistant.message.data.thinking.text`
 - **Actual tokens**: always 0 — JetBrains does not record API-side usage counts in the session file
-- **Mode**: presence of any `tool.execution_start` event ⇒ `agent`, otherwise `ask` (no edit/plan/customAgent)
+- **Mode**: presence of any `tool.execution_start` event ⇒ `agent`, otherwise `ask` (no plan/customAgent)
 - **Model**: not in the file. Best-effort heuristic from `toolCallId` prefix (`toolu_*` ⇒ Anthropic Claude, `call_*` ⇒ OpenAI), otherwise `unknown`
 - **First/last interaction**: timestamps of the first `user.message` and the last `assistant.turn_end` (or `assistant.message`) event
 

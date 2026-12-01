@@ -204,7 +204,6 @@ function _muaMergeEnhancedMetrics(period: UsageAnalysisPeriod, analysis: Session
 		}
 	}
 	if (analysis.agentTypes) {
-		period.agentTypes.editsAgent += analysis.agentTypes.editsAgent;
 		period.agentTypes.defaultAgent += analysis.agentTypes.defaultAgent;
 		period.agentTypes.workspaceAgent += analysis.agentTypes.workspaceAgent;
 		period.agentTypes.other += analysis.agentTypes.other;
@@ -223,7 +222,6 @@ function _muaMergeModelEfficiency(period: UsageAnalysisPeriod, analysis: Session
 /** Merge a session's mode usage counters (incl. the optional cliApp/claudeDesktop/claudeVsCode splits) into the period aggregate. */
 function _muaMergeModeUsage(period: UsageAnalysisPeriod, analysis: SessionUsageAnalysis): void {
 	period.modeUsage.ask += analysis.modeUsage.ask;
-	period.modeUsage.edit += analysis.modeUsage.edit;
 	period.modeUsage.agent += analysis.modeUsage.agent;
 	period.modeUsage.plan += analysis.modeUsage.plan;
 	period.modeUsage.customAgent += analysis.modeUsage.customAgent;

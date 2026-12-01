@@ -110,14 +110,11 @@ export const fluencyCommand = new Command('fluency')
 		console.log(chalk.dim('─'.repeat(55)));
 		console.log(`  Sessions analyzed:       ${chalk.bold(fmt(p.sessions))}`);
 
-		const totalInteractions = p.modeUsage.ask + p.modeUsage.edit + p.modeUsage.agent + p.modeUsage.cli + (p.modeUsage.cliApp ?? 0) + (p.modeUsage.claudeDesktop ?? 0) + (p.modeUsage.claudeVsCode ?? 0);
+		const totalInteractions = p.modeUsage.ask + p.modeUsage.agent + p.modeUsage.cli + (p.modeUsage.cliApp ?? 0) + (p.modeUsage.claudeDesktop ?? 0) + (p.modeUsage.claudeVsCode ?? 0);
 		console.log(`  Total interactions:      ${chalk.bold(fmt(totalInteractions))}`);
 
 		if (p.modeUsage.ask > 0) {
 			console.log(`    Ask mode:              ${fmt(p.modeUsage.ask)}`);
-		}
-		if (p.modeUsage.edit > 0) {
-			console.log(`    Edit mode:             ${fmt(p.modeUsage.edit)}`);
 		}
 		if (p.modeUsage.agent > 0) {
 			console.log(`    Agent mode:            ${fmt(p.modeUsage.agent)}`);

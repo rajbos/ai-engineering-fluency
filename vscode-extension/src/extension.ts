@@ -1812,9 +1812,9 @@ class CopilotTokenTracker implements vscode.Disposable {
 	 */
 	/**
 	 * Detect the actual mode type from inputState.mode object.
-	 * Returns 'ask', 'edit', 'agent', 'plan', or 'customAgent'.
+	 * Returns 'ask', 'agent', 'plan', or 'customAgent'.
 	 */
-	private getModeType(mode: any): 'ask' | 'edit' | 'agent' | 'plan' | 'customAgent' {
+	private getModeType(mode: any): 'ask' | 'agent' | 'plan' | 'customAgent' {
 		return _getModeType(mode);
 	}
 
@@ -8200,7 +8200,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		return {
 			sessions: 0,
 			toolCalls: { total: 0, byTool: {} },
-			modeUsage: { ask: 0, edit: 0, agent: 0, plan: 0, customAgent: 0, cli: 0 },
+			modeUsage: { ask: 0, agent: 0, plan: 0, customAgent: 0, cli: 0 },
 			contextReferences: {
 				file: 0, selection: 0, implicitSelection: 0, symbol: 0, codebase: 0,
 				workspace: 0, terminal: 0, vscode: 0, terminalLastCommand: 0, terminalSelection: 0,
@@ -8224,7 +8224,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			applyUsage: { totalApplies: 0, totalCodeBlocks: 0, applyRate: 0 },
 			sessionDuration: { totalDurationMs: 0, avgDurationMs: 0, avgFirstProgressMs: 0, avgTotalElapsedMs: 0, avgWaitTimeMs: 0, activeDurationMs: 0 },
 			conversationPatterns: { multiTurnSessions: 0, singleTurnSessions: 0, avgTurnsPerSession: 0, maxTurnsInSession: 0 },
-			agentTypes: { editsAgent: 0, defaultAgent: 0, workspaceAgent: 0, other: 0 },
+			agentTypes: { defaultAgent: 0, workspaceAgent: 0, other: 0 },
 			taskCategoryPrimarySessions: {},
 			taskCategoryWeightedSessions: {},
 		};
@@ -8412,7 +8412,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 	private buildDefaultSessionAnalysis(): SessionUsageAnalysis {
 		return {
 			toolCalls: { total: 0, byTool: {} },
-			modeUsage: { ask: 0, edit: 0, agent: 0, plan: 0, customAgent: 0, cli: 0 },
+			modeUsage: { ask: 0, agent: 0, plan: 0, customAgent: 0, cli: 0 },
 			contextReferences: {
 				file: 0, selection: 0, implicitSelection: 0, symbol: 0, codebase: 0,
 				workspace: 0, terminal: 0, vscode: 0, terminalLastCommand: 0, terminalSelection: 0,
@@ -9488,7 +9488,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 	private buildDefaultUsageAnalysis(): SessionUsageAnalysis {
 		return {
 			toolCalls: { total: 0, byTool: {} },
-			modeUsage: { ask: 0, edit: 0, agent: 0, plan: 0, customAgent: 0, cli: 0 },
+			modeUsage: { ask: 0, agent: 0, plan: 0, customAgent: 0, cli: 0 },
 			contextReferences: {
 				file: 0, selection: 0, implicitSelection: 0, symbol: 0, codebase: 0,
 				workspace: 0, terminal: 0, vscode: 0,
@@ -9704,7 +9704,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		const { effortByRequestId } = _buildReasoningEffortTimeline(lines);
 		const rawUsageFallback = this.extractPerRequestUsageFromRawLines(lines);
 
-		let sessionMode: 'ask' | 'edit' | 'agent' | 'plan' | 'customAgent' = 'ask';
+		let sessionMode: 'ask' | 'agent' | 'plan' | 'customAgent' = 'ask';
 		let currentModel: string | null = null;
 		if (sessionState.inputState?.mode) {
 			sessionMode = this.getModeType(sessionState.inputState.mode);
@@ -9723,7 +9723,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		return turns;
 	}
 
-	private buildDeltaTurn(i: number, request: any, sessionMode: 'ask' | 'edit' | 'agent' | 'plan' | 'customAgent', currentModel: string | null, effortByRequestId: Map<string, string>, rawUsageFallback: Map<number, { promptTokens: number; outputTokens: number }>): ChatTurn {
+	private buildDeltaTurn(i: number, request: any, sessionMode: 'ask' | 'agent' | 'plan' | 'customAgent', currentModel: string | null, effortByRequestId: Map<string, string>, rawUsageFallback: Map<number, { promptTokens: number; outputTokens: number }>): ChatTurn {
 		const contextRefs = this.createEmptyContextRefs();
 		const userMessage = request.message?.text || '';
 		this.analyzeRequestContext(request, contextRefs);
@@ -9955,17 +9955,16 @@ class CopilotTokenTracker implements vscode.Disposable {
 
 	private buildJsonSessionTurns(sessionContent: any): ChatTurn[] {
 		if (!sessionContent.requests || !Array.isArray(sessionContent.requests)) { return []; }
-		let sessionMode: 'ask' | 'edit' | 'agent' | 'plan' | 'customAgent' = 'ask';
+		let sessionMode: 'ask' | 'agent' | 'plan' | 'customAgent' = 'ask';
 		if (sessionContent.mode) { sessionMode = this.getModeType(sessionContent.mode); }
 		return sessionContent.requests.map((request: any, idx: number) => this.buildJsonRequestTurn(request, idx + 1, sessionMode));
 	}
 
-	private buildJsonRequestTurn(request: any, turnNumber: number, sessionMode: 'ask' | 'edit' | 'agent' | 'plan' | 'customAgent'): ChatTurn {
+	private buildJsonRequestTurn(request: any, turnNumber: number, sessionMode: 'ask' | 'agent' | 'plan' | 'customAgent'): ChatTurn {
 		let requestMode = sessionMode;
 		if (request.agent?.id) {
 			const agentId = request.agent.id.toLowerCase();
-			if (agentId.includes('edit')) { requestMode = 'edit'; }
-			else if (agentId.includes('agent')) { requestMode = 'agent'; }
+			if (agentId.includes('agent')) { requestMode = 'agent'; }
 		}
 		let userMessage = '';
 		if (request.message?.text) { userMessage = request.message.text; }
@@ -13125,7 +13124,6 @@ private async resetDismissedFluencyTips(): Promise<void> {
     if (!userFluencyMap.has(userKey)) { userFluencyMap.set(userKey, this.createUserFluencyAccumulator()); }
     const fd = userFluencyMap.get(userKey)!;
     fd.askModeCount += typeof entity.askModeCount === "number" ? entity.askModeCount : 0;
-    fd.editModeCount += typeof entity.editModeCount === "number" ? entity.editModeCount : 0;
     fd.agentModeCount += typeof entity.agentModeCount === "number" ? entity.agentModeCount : 0;
     fd.planModeCount += typeof entity.planModeCount === "number" ? entity.planModeCount : 0;
     fd.customAgentModeCount += typeof entity.customAgentModeCount === "number" ? entity.customAgentModeCount : 0;
@@ -13137,7 +13135,7 @@ private async resetDismissedFluencyTips(): Promise<void> {
   }
 
   private createUserFluencyAccumulator(): any {
-			return { askModeCount: 0, editModeCount: 0, agentModeCount: 0, planModeCount: 0, customAgentModeCount: 0, cliModeCount: 0, toolCallsTotal: 0, toolCallsByTool: {}, ctxFile: 0, ctxSelection: 0, ctxSymbol: 0, ctxCodebase: 0, ctxWorkspace: 0, ctxTerminal: 0, ctxVscode: 0, ctxClipboard: 0, ctxChanges: 0, ctxProblemsPanel: 0, ctxOutputPanel: 0, ctxTerminalLastCommand: 0, ctxTerminalSelection: 0, ctxByKind: {}, mcpTotal: 0, mcpByServer: {}, mixedTierSessions: 0, mixedCostSessions: 0, switchingFreqSum: 0, switchingFreqCount: 0, autoSessions: 0, foundryWindowsSessions: 0, unknownProviderSessions: 0, selectedModelExtensions: new Set(), unknownProviderModels: new Set(), standardModels: new Set(), premiumModels: new Set(), lowCostModels: new Set(), mediumCostModels: new Set(), highCostModels: new Set(), multiFileEdits: 0, filesPerEditSum: 0, filesPerEditCount: 0, editsAgentCount: 0, workspaceAgentCount: 0, repositories: new Set(), repositoriesWithCustomization: new Set(), applyRateSum: 0, applyRateCount: 0, multiTurnSessions: 0, turnsPerSessionSum: 0, turnsPerSessionCount: 0, sessionCount: 0, durationMsSum: 0, durationMsCount: 0 };
+			return { askModeCount: 0, agentModeCount: 0, planModeCount: 0, customAgentModeCount: 0, cliModeCount: 0, toolCallsTotal: 0, toolCallsByTool: {}, ctxFile: 0, ctxSelection: 0, ctxSymbol: 0, ctxCodebase: 0, ctxWorkspace: 0, ctxTerminal: 0, ctxVscode: 0, ctxClipboard: 0, ctxChanges: 0, ctxProblemsPanel: 0, ctxOutputPanel: 0, ctxTerminalLastCommand: 0, ctxTerminalSelection: 0, ctxByKind: {}, mcpTotal: 0, mcpByServer: {}, mixedTierSessions: 0, mixedCostSessions: 0, switchingFreqSum: 0, switchingFreqCount: 0, autoSessions: 0, foundryWindowsSessions: 0, unknownProviderSessions: 0, selectedModelExtensions: new Set(), unknownProviderModels: new Set(), standardModels: new Set(), premiumModels: new Set(), lowCostModels: new Set(), mediumCostModels: new Set(), highCostModels: new Set(), multiFileEdits: 0, filesPerEditSum: 0, filesPerEditCount: 0, workspaceAgentCount: 0, repositories: new Set(), repositoriesWithCustomization: new Set(), applyRateSum: 0, applyRateCount: 0, multiTurnSessions: 0, turnsPerSessionSum: 0, turnsPerSessionCount: 0, sessionCount: 0, durationMsSum: 0, durationMsCount: 0 };
   }
 
   private accumulateEntityJsonFields(entity: any, fd: any): void {
@@ -13221,7 +13219,7 @@ private async resetDismissedFluencyTips(): Promise<void> {
     if (!entity.agentTypesJson) { return; }
     try {
       const at = JSON.parse(entity.agentTypesJson);
-      fd.editsAgentCount += at.editsAgent ?? 0; fd.workspaceAgentCount += at.workspaceAgent ?? 0;
+      fd.workspaceAgentCount += at.workspaceAgent ?? 0;
     } catch { /* ignore */ }
   }
 

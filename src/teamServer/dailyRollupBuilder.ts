@@ -775,7 +775,6 @@ return this.buildDayModelInteractionsFromJson(content, fileMtimeMs, startMs, ses
 		if (!analysis.modeUsage) { return {}; }
 		return {
 			askModeCount: Math.round((analysis.modeUsage.ask || 0) * ratio),
-			editModeCount: Math.round((analysis.modeUsage.edit || 0) * ratio),
 			agentModeCount: Math.round((analysis.modeUsage.agent || 0) * ratio),
 			planModeCount: Math.round((analysis.modeUsage.plan || 0) * ratio),
 			customAgentModeCount: Math.round((analysis.modeUsage.customAgent || 0) * ratio),

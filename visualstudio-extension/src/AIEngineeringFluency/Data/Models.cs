@@ -225,9 +225,6 @@ namespace AIEngineeringFluency.Data
         [JsonPropertyName("ask")]
         public int Ask { get; set; }
 
-        [JsonPropertyName("edit")]
-        public int Edit { get; set; }
-
         [JsonPropertyName("agent")]
         public int Agent { get; set; }
 

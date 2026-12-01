@@ -22,7 +22,7 @@ export function emptyPeriod(): UsageAnalysisPeriod {
 	return {
 		sessions: 0,
 		toolCalls: { total: 0, byTool: {} },
-		modeUsage: { ask: 0, edit: 0, agent: 0, plan: 0, customAgent: 0, cli: 0 },
+		modeUsage: { ask: 0, agent: 0, plan: 0, customAgent: 0, cli: 0 },
 		contextReferences: {
 			file: 0, selection: 0, implicitSelection: 0, symbol: 0, codebase: 0,
 			workspace: 0, terminal: 0, vscode: 0, terminalLastCommand: 0,
@@ -45,7 +45,7 @@ export function emptyPeriod(): UsageAnalysisPeriod {
 		applyUsage: { totalApplies: 0, totalCodeBlocks: 0, applyRate: 0 },
 		sessionDuration: { totalDurationMs: 0, avgDurationMs: 0, avgFirstProgressMs: 0, avgTotalElapsedMs: 0, avgWaitTimeMs: 0, activeDurationMs: 0 },
 		conversationPatterns: { multiTurnSessions: 0, singleTurnSessions: 0, avgTurnsPerSession: 0, maxTurnsInSession: 0 },
-		agentTypes: { editsAgent: 0, defaultAgent: 0, workspaceAgent: 0, other: 0 },
+		agentTypes: { defaultAgent: 0, workspaceAgent: 0, other: 0 },
 	};
 }
 
@@ -107,11 +107,10 @@ export function insightFixtureContexts(translate: Translate): InsightContext[] {
 		contexts.push(ctx);
 	}
 
-	// Context references: none at all, plus edit-only usage and low apply rate.
+	// Context references: none at all, plus low apply rate.
 	{
 		const ctx = base(translate);
 		ctx.last30Days.sessions = 30;
-		ctx.last30Days.modeUsage.edit = 20;
 		ctx.last30Days.conversationPatterns = { multiTurnSessions: 2, singleTurnSessions: 28, avgTurnsPerSession: 1.2, maxTurnsInSession: 3 };
 		ctx.last30Days.applyUsage = { totalApplies: 6, totalCodeBlocks: 30, applyRate: 20 };
 		ctx.last30Days.editScope = { singleFileEdits: 15, multiFileEdits: 0, totalEditedFiles: 15, avgFilesPerSession: 1 };
@@ -124,7 +123,6 @@ export function insightFixtureContexts(translate: Translate): InsightContext[] {
 		const ctx = base(translate);
 		ctx.last30Days.sessions = 30;
 		ctx.last30Days.contextReferences.file = 1;
-		ctx.last30Days.modeUsage.edit = 1;
 		contexts.push(ctx);
 	}
 
@@ -147,9 +145,9 @@ export function insightFixtureContexts(translate: Translate): InsightContext[] {
 	{
 		const ctx = base(translate);
 		ctx.last30Days.sessions = 30;
-		ctx.last30Days.modeUsage = { ask: 50, edit: 20, agent: 10, plan: 0, customAgent: 0, cli: 0 };
+		ctx.last30Days.modeUsage = { ask: 50, agent: 10, plan: 0, customAgent: 0, cli: 0 };
 		ctx.today.sessions = 5;
-		ctx.today.modeUsage = { ask: 2, edit: 2, agent: 10, plan: 0, customAgent: 0, cli: 0 };
+		ctx.today.modeUsage = { ask: 2, agent: 10, plan: 0, customAgent: 0, cli: 0 };
 		ctx.todaySessions = [session({ interactions: 30, editor: 'VS Code' })];
 		contexts.push(ctx);
 	}
@@ -165,7 +163,7 @@ export function insightFixtureContexts(translate: Translate): InsightContext[] {
 	{
 		const ctx = base(translate);
 		ctx.last30Days.sessions = 20;
-		ctx.last30Days.modeUsage = { ask: 100, edit: 2, agent: 0, plan: 0, customAgent: 0, cli: 0 };
+		ctx.last30Days.modeUsage = { ask: 100, agent: 0, plan: 0, customAgent: 0, cli: 0 };
 		ctx.last30Days.conversationPatterns = { multiTurnSessions: 1, singleTurnSessions: 19, avgTurnsPerSession: 1.1, maxTurnsInSession: 2 };
 		contexts.push(ctx);
 	}

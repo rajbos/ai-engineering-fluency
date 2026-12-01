@@ -10,7 +10,6 @@ export interface DailyRollupValue {
 	// Fluency metrics (optional, aggregated from session analysis)
 	fluencyMetrics?: {
 		askModeCount?: number;
-		editModeCount?: number;
 		agentModeCount?: number;
 		planModeCount?: number;
 		customAgentModeCount?: number;

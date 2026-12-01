@@ -5,7 +5,7 @@ import { ContextReferenceUsage, getTotalContextRefs, getImplicitContextRefs, get
 import type { McpToolUsage, ModeUsage, ToolCallUsage } from '../shared/types';
 
 /** The modes `aggregateModeStats` initializes counters for (excludes ModeUsage's optional content-derived keys). */
-export type AggregatedMode = 'ask' | 'edit' | 'agent' | 'plan' | 'customAgent' | 'cli';
+export type AggregatedMode = 'ask' | 'agent' | 'plan' | 'customAgent' | 'cli';
 
 /** The subset of a chat turn that stats aggregation reads. */
 export type SummaryStatsTurn = {
@@ -101,7 +101,6 @@ return Object.entries(map)
 export function getModeIcon(mode: string): string {
 switch (mode) {
 case 'ask': return '💬';
-case 'edit': return '✏️';
 case 'agent': return '🤖';
 case 'plan': return '📋';
 case 'customAgent': return '⚡';
@@ -113,7 +112,7 @@ default: return '❓';
 /** Text colour with enough contrast on the badge background used for the mode (light cyan/green/amber need dark text). */
 export function getModeTextColor(mode: string): string {
 	switch (mode) {
-		case 'edit': case 'plan': case 'cli': return '#0b1220';
+		case 'plan': case 'cli': return '#0b1220';
 		default: return '#ffffff';
 	}
 }
@@ -244,7 +243,7 @@ export type ModeStats = {
 };
 
 export function aggregateModeStats(data: SummaryStatsSource): ModeStats {
-	const modeUsage: ModeUsage = { ask: 0, edit: 0, agent: 0, plan: 0, customAgent: 0, cli: 0 };
+	const modeUsage: ModeUsage = { ask: 0, agent: 0, plan: 0, customAgent: 0, cli: 0 };
 	for (const turn of data.turns) {
 		modeUsage[turn.mode]++;
 	}
