@@ -9,7 +9,7 @@ import {
 } from '../session.js';
 import {
 	getUserById, getUserByGithubId, getUploadsForUser, upsertUser,
-	getAdminUserSummaries, getAdminDailyTotals, getAdminBreakdownRows, type AdminBreakdownRow, isConfiguredAdminLogin,
+	getAdminUserSummaries, getAdminDailyTotals, getAdminBreakdownRows, getAdminPracticeRows, type AdminBreakdownRow, type AdminPracticeRow, isConfiguredAdminLogin,
 	getRepoAiSpendBreakdown, getRepoAiSpendForUser,
 	type UploadRow, type UserRow, type UserUsageSummary, type AdminDailyRow,
 } from '../db.js';
@@ -274,8 +274,9 @@ dashboard.get('/admin', (c) => {
 	const userSummaries = getAdminUserSummaries(30);
 	const dailyTotals = getAdminDailyTotals(90);
 	const breakdownRows = getAdminBreakdownRows(30);
+	const practiceRows = getAdminPracticeRows(30);
 
-	return c.html(adminDashboardPage(c, user, userSummaries, dailyTotals, breakdownRows));
+	return c.html(adminDashboardPage(c, user, userSummaries, dailyTotals, breakdownRows, practiceRows));
 });
 
 function getSessionUser(c: Context): UserRow | undefined {
@@ -1413,6 +1414,7 @@ function adminDashboardPage(
 	userSummaries: UserUsageSummary[],
 	dailyTotals: AdminDailyRow[],
 	breakdownRows: AdminBreakdownRow[] = [],
+	practiceRows: AdminPracticeRow[] = [],
 ): string {
 	const totalUsers = userSummaries.length;
 	const breakdownDays = 30;
@@ -1422,7 +1424,7 @@ function adminDashboardPage(
 		date.setUTCDate(date.getUTCDate() - (breakdownDays - 1 - index));
 		return date.toISOString().slice(0, 10);
 	});
-	const breakdown = renderAdminBreakdown(breakdownRows, breakdownDays, breakdownDayLabels, cspNonce(c));
+	const breakdown = renderAdminBreakdown(breakdownRows, breakdownDays, breakdownDayLabels, cspNonce(c), practiceRows);
 
 	const stats7  = computeAdminPeriodStats(dailyTotals, 7);
 	const stats30 = computeAdminPeriodStats(dailyTotals, 30);

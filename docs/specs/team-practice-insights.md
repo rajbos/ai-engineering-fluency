@@ -151,16 +151,34 @@ A new "Practice insights" group of cards on `/team` (rendered by
 `routes/teamPracticePage.ts`, inserted from `teamPage.ts` like the breakdown sections),
 inside the existing 7/30/90-day tabs and Team/You semantics:
 
-1. **Skill candidates** — id (short hash), team sessions, uploaders, your sessions.
-2. **Correction hotspots** — per repository: moments, sessions with corrections, share of
+1. **Practice trends** — per-day line chart (Chart.js, bundled locally) with Team/You
+   datasets and mode buttons for corrections, skill calls and MCP calls; zero-filled per
+   period day. Series points are `{ day, team, own }` only (`practice.trends` in the
+   projection); MCP calls are additive across rows, corrections/skill calls use the same
+   per-(user, dataset, day, workspace) representative-row dedup as the totals.
+2. **Skill candidates** — id (short hash), team sessions, uploaders, your sessions.
+3. **Correction hotspots** — per repository: moments, sessions with corrections, share of
    sessions, uploaders, your moments.
-3. **Skill adoption** — name, team calls, uploaders, your calls.
-4. **MCP adoption** — name, calls, uploaders, adoption %, your calls.
-5. **Team fluency distribution** — members per stage (overall + per category), with your
+4. **Skill adoption** — name, team calls, uploaders, your calls, plus a bar chart of
+   adoption % (active users / active uploaders).
+5. **MCP adoption** — name, calls, uploaders, adoption %, your calls, plus a bar chart.
+6. **Team fluency distribution** — members per stage (overall + per category), with your
    own stage marked.
 
 All labels are HTML-escaped; candidate ids are hex. The page's existing "names are hidden,
 not guaranteed anonymous" warning covers the re-identification note for these counts.
+
+## Admin-side named view
+
+`/admin` gets an additional "Practice insights — named" card
+(`renderAdminBreakdown` in `routes/adminBreakdown.ts`, fed by `getAdminPracticeRows(days)`
+in `db.ts` joining `users` for the GitHub login and `computeAdminPracticeInsights` in
+`teamPracticeInsights.ts`): per login — skill-candidate sessions, distinct candidate
+hashes, correction totals (moments / user-corrected / sessions / sessions-with) and the top
+skills (≤5). The same representative-row dedup applies, so multi-model days are not
+double-counted. This is admin-only surface: the contract in
+`docs/sharing-server/TEAM-DATA-SCOPE.md` already allows named rows on `/admin`, and member
+pages never render this table.
 
 ## Tests
 
@@ -168,13 +186,19 @@ not guaranteed anonymous" warning covers the re-identification note for these co
   content-freedom, top-N cap, corrections summing, skills capping, empty input.
 - `sharing-server/src/test/teamPracticeInsights.test.ts` — fixture DB: projection key
   allowlist, sentinel absence (peer logins, fluency blobs, prompts), dedup semantics,
-  per-repository hotspots, adoption %, fluency histogram, route auth (401 unauthenticated,
-  bearer OK, `private, no-store`), `/team` HTML contains the sections and no sentinels.
+  per-repository hotspots, adoption %, fluency histogram, per-day trend series
+  (zero-filled, team/own, out-of-period rows excluded), `/team` HTML chart elements, admin
+  named view (`computeAdminPracticeInsights` + `renderAdminBreakdown`), route auth (401
+  unauthenticated, bearer OK, `private, no-store`), `/team` HTML contains the sections
+  and no sentinels.
+- `sharing-server/src/test/teamDashboard.test.ts` — `/admin` carries the named practice
+  card while member `/team` never renders `admin-practice-table`.
 - `sharing-server/src/test/uploadSchema.test.ts` — `validatePractice` accept/reject cases.
 - `sharing-server/src/test/teamInsights.test.ts` — extend the projection allowlist with
   `practice`.
 
 ## Follow-up slices (not in this one)
 
-- Per-day trend series for practice signals; MCP/skill adoption charts.
-- Admin-side named view of the new aggregates (member surfaces only for now).
+- Deeper trend analytics (week-over-week deltas, per-repository trend drill-down).
+- Client-side prompts/suggestions driven by the aggregates (e.g. "promote this candidate to
+  a skill").

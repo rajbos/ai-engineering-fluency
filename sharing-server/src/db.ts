@@ -630,6 +630,32 @@ export function getFluencyScoresForUsers(userIds: readonly number[]): Array<{ id
 	`).all(...userIds) as unknown as Array<{ id: number; fluency_score_json: string | null }>;
 }
 
+/**
+ * Admin-only: practice-insight rows joined to the uploader's GitHub login, for the named
+ * admin practice view. Only ever rendered on `/admin` behind the server-side admin check.
+ */
+export interface AdminPracticeRow {
+	id: number;
+	user_id: number;
+	dataset_id: string;
+	day: string;
+	workspace_id: string;
+	workspace_name: string | null;
+	practice_json: string | null;
+	github_login: string;
+}
+
+export function getAdminPracticeRows(days: number): AdminPracticeRow[] {
+	return getDb().prepare(`
+		SELECT uu.id, uu.user_id, uu.dataset_id, uu.day, uu.workspace_id, uu.workspace_name, uu.practice_json,
+		       u.github_login
+		FROM usage_uploads uu
+		JOIN users u ON uu.user_id = u.id
+		WHERE uu.day >= date('now', '-' || ? || ' days')
+		ORDER BY uu.id
+	`).all(days) as unknown as AdminPracticeRow[];
+}
+
 export interface AdminUploadRow extends UploadRow {
 	github_login: string;
 }

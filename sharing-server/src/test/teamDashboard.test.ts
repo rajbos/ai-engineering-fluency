@@ -165,9 +165,15 @@ describe('member dashboard privacy boundary', () => {
 		}
 		assert.ok(adminHtml.includes('id="admin-dimension-chart"'));
 		assert.ok(adminHtml.includes('Models &amp; editors — team, last 30 days'));
+		// The named practice view is admin-only; the /team page never renders it.
+		assert.ok(adminHtml.includes('Practice insights — named'));
 		const memberHtml = await (await request('/team', viewer)).text();
 		assert.ok(!memberHtml.includes('admin-user-breakdown'));
 		assert.ok(!memberHtml.includes('admin-dimension-chart'));
+		assert.ok(!memberHtml.includes('admin-practice-table'));
+		// ...while members get the aggregate practice cards, trend chart included.
+		assert.ok(memberHtml.includes('id="team-practice-trends"'));
+		assert.ok(memberHtml.includes('id="team-practice-trends-chart"'));
 	});
 
 	test('full JSON exports equal the shared allowlisted projection and ignore identity selectors', async () => {

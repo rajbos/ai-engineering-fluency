@@ -55,6 +55,7 @@ export function renderTeamInsights(data: TeamInsights, nonce: string): string {
 	const nonceAttr = nonce.replace(/[^A-Za-z0-9+/=_-]/g, '');
 	const { summary, self } = data;
 	const breakdowns = renderTeamBreakdowns(data);
+	const practice = renderTeamPractice(data);
 	let peer = 0;
 	const rows = data.members.map(member => `<tr${member.isSelf ? ' class="team-self" data-self="true"' : ''}>
   <th scope="row">${member.isSelf ? '<strong>You</strong>' : `Peer ${++peer}`}</th>
@@ -166,7 +167,7 @@ ${breakdowns.selfStats}
 
   ${breakdowns.sections}
 
-  ${renderTeamPractice(data)}
+  ${practice.sections}
 
   <section class="card" aria-labelledby="team-members">
     <div class="card-header"><h3 id="team-members">Raw numbers by active uploader</h3>
@@ -245,5 +246,6 @@ ${breakdowns.selfStats}
   });
 })();
 </script>
-<script nonce="${nonceAttr}">${breakdowns.script}</script>`;
+<script nonce="${nonceAttr}">${breakdowns.script}</script>
+<script nonce="${nonceAttr}">${practice.script}</script>`;
 }

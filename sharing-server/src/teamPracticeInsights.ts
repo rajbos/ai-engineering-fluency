@@ -1,6 +1,7 @@
 import {
 	getFluencyScoresForUsers,
 	getTeamPracticeRows,
+	type AdminPracticeRow,
 	type TeamPracticeRow,
 	type UploadActivity,
 	type UploadPractice,
@@ -81,6 +82,13 @@ export interface TeamPracticeFluency {
 	categories: FluencyCategoryDistribution[];
 }
 
+/** One day of a practice trend: the team aggregate and the viewer's own value. */
+export interface PracticeTrendPoint {
+	day: string;
+	team: number;
+	own: number;
+}
+
 export interface TeamPracticeInsights {
 	skillCandidates: SkillCandidateSlice[];
 	corrections: {
@@ -91,6 +99,16 @@ export interface TeamPracticeInsights {
 	skills: PracticeNamedSlice[];
 	mcpAdoption: McpAdoptionSlice[];
 	fluency: TeamPracticeFluency;
+	/**
+	 * Per-day series (one zero-filled point per day of the period) for the practice signals:
+	 * correction moments, skill calls and MCP calls — team aggregate plus the viewer's own,
+	 * never a per-peer series (see sharing-server/AGENTS.md).
+	 */
+	trends: {
+		corrections: PracticeTrendPoint[];
+		skillCalls: PracticeTrendPoint[];
+		mcpCalls: PracticeTrendPoint[];
+	};
 }
 
 const NAMED_SLICE_CAP = 15;
@@ -187,6 +205,11 @@ export function computeTeamPracticeInsightsFromRows(
 	const workspaceGroups = new Map<string, { row: TeamPracticeRow; practice: UploadPractice }>();
 	const dayGroups = new Map<string, { row: TeamPracticeRow; practice: UploadPractice }>();
 	const mcpServers = new Map<string, NamedAccumulator>();
+	// Per-day trend accumulators, zero-filled for every day of the period.
+	const newTrendMap = (): Map<string, { team: number; own: number }> => new Map(days.map(day => [day, { team: 0, own: 0 }]));
+	const correctionsTrend = newTrendMap();
+	const skillCallsTrend = newTrendMap();
+	const mcpCallsTrend = newTrendMap();
 
 	for (const row of rows) {
 		if (!daySet.has(row.day)) continue;
@@ -202,6 +225,7 @@ export function computeTeamPracticeInsightsFromRows(
 		// activity breakdowns), so they are read from every row, not just representatives.
 		const activity = asActivity(parseJson(row.activity_json));
 		if (activity?.mcpByServer) {
+			const point = mcpCallsTrend.get(row.day);
 			for (const [name, calls] of Object.entries(activity.mcpByServer)) {
 				const count = nonNegativeInt(calls);
 				if (!name || count <= 0) continue;
@@ -210,6 +234,10 @@ export function computeTeamPracticeInsightsFromRows(
 				entry.users.add(row.user_id);
 				if (isSelf) entry.ownCalls += count;
 				mcpServers.set(name, entry);
+				if (point) {
+					point.team += count;
+					if (isSelf) point.own += count;
+				}
 			}
 		}
 	}
@@ -241,6 +269,11 @@ export function computeTeamPracticeInsightsFromRows(
 			addCorrections(teamCorrections, practice.corrections);
 			teamCorrections.users.add(row.user_id);
 			if (isSelf) addCorrections(selfCorrections, practice.corrections);
+			const trend = correctionsTrend.get(row.day);
+			if (trend) {
+				trend.team += nonNegativeInt(practice.corrections.moments);
+				if (isSelf) trend.own += nonNegativeInt(practice.corrections.moments);
+			}
 			const label = (row.workspace_name ?? '').trim() || UNNAMED_REPOSITORY_LABEL;
 			let repo = byRepository.get(label);
 			if (!repo) {
@@ -260,14 +293,21 @@ export function computeTeamPracticeInsightsFromRows(
 			}
 		}
 		if (practice.skillsByName) {
+			let dayCalls = 0;
 			for (const [name, calls] of Object.entries(practice.skillsByName)) {
 				const count = nonNegativeInt(calls);
 				if (!name || count <= 0) continue;
+				dayCalls += count;
 				const entry = skills.get(name) ?? { calls: 0, ownCalls: 0, users: new Set<number>() };
 				entry.calls += count;
 				entry.users.add(row.user_id);
 				if (isSelf) entry.ownCalls += count;
 				skills.set(name, entry);
+			}
+			const trend = skillCallsTrend.get(row.day);
+			if (trend && dayCalls > 0) {
+				trend.team += dayCalls;
+				if (isSelf) trend.own += dayCalls;
 			}
 		}
 	}
@@ -318,7 +358,17 @@ export function computeTeamPracticeInsightsFromRows(
 		skills: finishNamed(skills),
 		mcpAdoption,
 		fluency: buildFluencyDistribution(fluencyScores, activeSet, viewerId),
+		trends: {
+			corrections: finishTrend(correctionsTrend),
+			skillCalls: finishTrend(skillCallsTrend),
+			mcpCalls: finishTrend(mcpCallsTrend),
+		},
 	};
+}
+
+/** Zero-filled daily series in period order: team aggregate plus the viewer's own value. */
+function finishTrend(map: Map<string, { team: number; own: number }>): PracticeTrendPoint[] {
+	return [...map.entries()].map(([day, point]) => ({ day, team: point.team, own: point.own }));
 }
 
 function buildFluencyDistribution(
@@ -363,4 +413,75 @@ function buildFluencyDistribution(
 			.sort((a, b) => a[0].localeCompare(b[0]))
 			.map(([category, stages]) => ({ category, stages: stageCounts(stages) })),
 	};
+}
+
+// ---------------------------------------------------------------------------
+// Admin-only named view
+// ---------------------------------------------------------------------------
+
+/** Per-login practice aggregates for the admin dashboard. Admin-only surface (see /admin). */
+export interface AdminPracticeUser {
+	login: string;
+	/** Sum of sessions across the user's distinct skill-candidate hashes. */
+	skillCandidateSessions: number;
+	/** Number of distinct skill-candidate hashes the user uploaded. */
+	skillCandidates: number;
+	corrections: PracticeCorrectionsTotals;
+	/** Most-used skills by this user, by calls. */
+	topSkills: Array<{ name: string; calls: number }>;
+}
+
+const ADMIN_TOP_SKILLS = 5;
+
+/**
+ * Admin-only: roll the practice rows up per GitHub login. Same dedup as the member view —
+ * one representative row per (user, dataset, day, workspace) — then sum per login. Pure;
+ * exported for tests. Never reachable from member surfaces.
+ */
+export function computeAdminPracticeInsights(rows: AdminPracticeRow[]): AdminPracticeUser[] {
+	const groups = new Map<string, { row: AdminPracticeRow; practice: UploadPractice }>();
+	for (const row of rows) {
+		const practice = asPractice(parseJson(row.practice_json));
+		if (!practice) continue;
+		groups.set(`${row.user_id}\u0000${row.dataset_id}\u0000${row.day}\u0000${row.workspace_id}`, { row, practice });
+	}
+	const users = new Map<string, AdminPracticeUser & { candidateIds: Set<string>; skills: Map<string, number> }>();
+	for (const { row, practice } of groups.values()) {
+		let user = users.get(row.github_login);
+		if (!user) {
+			user = {
+				login: row.github_login,
+				skillCandidateSessions: 0,
+				skillCandidates: 0,
+				corrections: { moments: 0, userCorrections: 0, sessions: 0, sessionsWithCorrections: 0 },
+				topSkills: [],
+				candidateIds: new Set<string>(),
+				skills: new Map<string, number>(),
+			};
+			users.set(row.github_login, user);
+		}
+		for (const candidate of practice.skillCandidates ?? []) {
+			if (typeof candidate?.id !== 'string' || !SKILL_CANDIDATE_ID_PATTERN.test(candidate.id)) continue;
+			const sessions = nonNegativeInt(candidate.sessions);
+			if (sessions <= 0) continue;
+			user.skillCandidateSessions += sessions;
+			user.candidateIds.add(candidate.id);
+		}
+		if (practice.corrections) addCorrections(user.corrections, practice.corrections);
+		for (const [name, calls] of Object.entries(practice.skillsByName ?? {})) {
+			const count = nonNegativeInt(calls);
+			if (!name || count <= 0) continue;
+			user.skills.set(name, (user.skills.get(name) ?? 0) + count);
+		}
+	}
+	return [...users.values()]
+		.map(({ candidateIds, skills, ...user }) => ({
+			...user,
+			skillCandidates: candidateIds.size,
+			topSkills: [...skills.entries()]
+				.map(([name, calls]) => ({ name, calls }))
+				.sort((a, b) => b.calls - a.calls || a.name.localeCompare(b.name))
+				.slice(0, ADMIN_TOP_SKILLS),
+		}))
+		.sort((a, b) => b.skillCandidateSessions - a.skillCandidateSessions || b.corrections.moments - a.corrections.moments || a.login.localeCompare(b.login));
 }
