@@ -17,7 +17,7 @@ branch: vibe/implement-budgets-quotas-alerts
 | Burn-rate anomaly detection (per-session vs own median, per-day vs 30-day average) | **Implemented** | `src/anomalyDetection.ts` (shared) |
 | CLI budget config + `budget` command + `budget` key in `usage --json` / `segment --json` / `all --json` | **Implemented** | `cli/src/config.ts`, `cli/src/commands/budget.ts`, `cli/src/commands/{usage,segment,payloads,all}.ts` |
 | VS Code settings `aiEngineeringFluency.budget.*` / `aiEngineeringFluency.alerts.anomaliesEnabled`, status bar `spent / budget` + threshold coloring, tooltip lines, once-a-day anomaly notification | **Implemented** | `vscode-extension/package.json`, `vscode-extension/src/budgetStatus.ts`, `extension.ts` status-bar path |
-| Team budget on the sharing server (admin setting, dashboard card, DB migration) | **Designed, not implemented** | §3 below |
+| Team budget on the sharing server (admin setting, dashboard card, DB migration) | **Deferred — decided against for now**: GitHub owns Copilot spend budgets natively; see [ADR: TEAM-BUDGET-DEFERRED](../adr/TEAM-BUDGET-DEFERRED.md). Design kept in §3 below as reference | §3 below |
 | Weekly digest webhook (Slack/Teams/generic POST) — local and team-level | **Designed, not implemented** | §4 below |
 
 Out of scope for v1 (unchanged from the issue): hard enforcement/blocking of agent usage
@@ -58,9 +58,14 @@ Out of scope for v1 (unchanged from the issue): hard enforcement/blocking of age
   default on); CLI `budget` command prints day + session anomalies and exposes them in
   `--json` under `anomalies: { day, sessions }`. Never uploaded anywhere by default.
 
-## 3. Team budget on the sharing server (designed, not yet implemented)
+## 3. Team budget on the sharing server (deferred — reference design only)
 
-Goal: an admin sets a monthly team budget; the dashboard shows team spend vs budget;
+> **Decision 2026-11-30 (see [ADR: TEAM-BUDGET-DEFERRED](../adr/TEAM-BUDGET-DEFERRED.md)):**
+> not implemented. GitHub already provides enforced Copilot spend budgets natively, so the
+> sharing server stays read-only observability (team spend aggregates, no server-side cap).
+> The design below is kept as the reference if this is ever revisited.
+
+Original goal: an admin sets a monthly team budget; the dashboard shows team spend vs budget;
 per-member proximity to the cap is visible to admins only, consistent with the data
 separation contract in `sharing-server/AGENTS.md`.
 
