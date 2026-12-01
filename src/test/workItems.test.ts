@@ -211,3 +211,26 @@ test('buildWorkItems: an undated session links to nothing by branch', () => {
 	assert.equal(report.items.length, 3);
 	assert.ok(report.items.every(i => i.confidence === 'strong'));
 });
+
+test('buildWorkItems: per-session cost, credit and correction signals are carried and summed per item', () => {
+	const pr = { repositoryId: REPO_ID, number: 12, kind: 'pull-request' as const };
+	const report = buildWorkItems([
+		session('a', { refs: [pr], tokens: 100, interactions: 2, costUsd: 0.5, copilotCredits: 3, corrections: 1 }),
+		session('b', { refs: [pr], tokens: 50, interactions: 1, costUsd: 0.25, corrections: 2 }),
+		session('c', { branches: ['other'], tokens: 10 }),
+	], { now: NOW });
+	const prItem = report.items.find(i => i.refs.some(r => r.number === 12))!;
+	assert.equal(prItem.costUsd, 0.75);
+	assert.equal(prItem.copilotCredits, 3);
+	assert.equal(prItem.corrections, 3);
+	assert.deepEqual(prItem.sessions.find(s => s.sessionFile === 'a'), {
+		sessionFile: 'a', editor: 'Claude Code', lastInteraction: '2026-11-29T11:00:00Z',
+		tokens: 100, costUsd: 0.5, copilotCredits: 3, corrections: 1,
+	});
+	// An item whose sessions carry no such fields omits them entirely.
+	const branchItem = report.items.find(i => i.branches.includes('other'))!;
+	assert.equal(branchItem.costUsd, undefined);
+	assert.equal(branchItem.copilotCredits, undefined);
+	assert.equal(branchItem.corrections, undefined);
+	assert.ok(!('costUsd' in branchItem.sessions[0]));
+});

@@ -9,6 +9,18 @@ import * as childProcess from 'child_process';
 // for why vscode.l10n.t() cannot be used directly with key-based strings)
 import { t as l10nT, resolvedLocale } from './l10n';
 import { buildWebviewLocalization } from './webviewLocalization';
+import {
+	anomalyTooltipLines,
+	budgetStatusFromStats,
+	budgetProgressText,
+	budgetTooltipLine,
+	dayAnomalyFromDailyStats,
+	sessionAnomaliesFromRecentSessions,
+	getAnomaliesEnabled,
+	hasBudgetConfigured,
+	type SessionAnomalyInfo,
+} from './budgetStatus';
+import type { DayAnomaly } from '../../src/anomalyDetection';
 const l10n = { t: l10nT };
 
 // --- JSON data files ---
@@ -370,7 +382,7 @@ import { countDelegationToolCalls } from '../../src/taskClassification';
 // --- Stats helpers ---
 import { addModelUsage, addLanguageUsage, computeUtcDateRanges, aggregatePeriodStats, makePeriodAccumulator, computeSessionTotalTokens, computeSessionDurationMs, type SessionAggregateInput } from '../../src/statsHelpers';
 import { repositoryKey, addTaskCategoryToDailyEntry as _addTaskCategoryToDailyEntry, recordDaySession, sessionCountingForCache, type SessionCounting } from '../../src/statsHelpers';
-import { LAST_30_DAYS, sessionCountsAsSession } from '../../src/sessionCounting';
+import { LAST_30_DAYS, sessionContributesToTotals, sessionCountsAsSession } from '../../src/sessionCounting';
 
 // --- GitHub & agent sessions ---
 import {
@@ -404,6 +416,7 @@ import {
 	writeAgentTasksSnapshot,
 	type AgentTasksCacheEnvelope,
 } from './agentTasksCache';
+import { cloudAgentCreditsForMonth, utcMonthKey, withCloudAgentCost } from './cloudAgentCredits';
 import {
 	REPO_PRS_CACHE_SCHEMA_VERSION,
 	REPO_PRS_REFRESH_INTERVAL_MS,
@@ -454,7 +467,7 @@ import { insightCardElementId } from './insightAnchors';
 import { getNonce, buildCspMeta, getCodiconStylesheetTag } from './utils/webviewUtils';
 import { getAzureTableStorageEndpoint } from './utils/azureEndpoints';
 import { getUnknownToolNames } from '../../src/utils/toolUtils';
-import { toLocalDayKey } from '../../src/utils/dayKeys';
+import { toLocalDayKey, toUtcDayKey } from '../../src/utils/dayKeys';
 import { buildRecentSessionBuckets as bucketRecentSessions, collectSessionModelIds } from '../../src/recentSessions';
 import { determineOnboardingAction } from './onboarding';
 import { registerBadgeSetup, type BadgeSnapshot } from './badge/registerBadgeSetup';
@@ -1196,7 +1209,8 @@ class CopilotTokenTracker implements vscode.Disposable {
 	// v89: "lines changed" distinguishes not measured (absent) from measured zero (stored as 0), and the
 	// Claude / Mistral / OpenCode / Kilo adapters now measure it: existing entries would keep the old
 	// zeros-for-everything lines until re-parsed.
-	private static readonly CACHE_VERSION = 89;
+	// v90 (#2815): Copilot CLI apply_patch edits count toward lines changed.
+	private static readonly CACHE_VERSION = 90;
 	/** Initial stats should not wait indefinitely for one inaccessible or stalled session. */
 	private static readonly SESSION_PRELOAD_TIMEOUT_MS = 15_000;
 	/**
@@ -1418,6 +1432,8 @@ class CopilotTokenTracker implements vscode.Disposable {
 	}
 	private outputChannel!: vscode.OutputChannel;
 	private lastDetailedStats: DetailedStats | undefined;
+	/** UTC day key for which a burn-rate anomaly notification was already shown (once per day). */
+	private _lastNotifiedAnomalyDay: string | undefined;
 	private lastDailyStats: DailyTokenStats[] | undefined;
 	/** Full-year daily stats (up to 365 days) for the chart Week/Month period views. */
 	private lastFullDailyStats: DailyTokenStats[] | undefined;
@@ -1757,6 +1773,11 @@ class CopilotTokenTracker implements vscode.Disposable {
 
 	// Cached cloud agent sessions result for the cloud agent tab (mirrors the shared snapshot on disk)
 	private _lastAgentSessionsData?: AgentSessionsResult;
+
+	// Cloud-agent credits by UTC month, from the shared snapshot. They feed the month's GitHub
+	// Copilot cost (GitHub's quota counts them; local session logs never do). Undefined until a
+	// snapshot has been read, so stats built before then simply omit them.
+	private _cloudAgentCreditsByMonth?: Record<string, number>;
 
 	// True while this window is refreshing the shared cloud-agent snapshot from the GitHub API
 	private _agentSessionsRefreshInFlight = false;
@@ -3352,6 +3373,8 @@ class CopilotTokenTracker implements vscode.Disposable {
 		context.subscriptions.push(
 			vscode.workspace.onDidChangeConfiguration(e => {
 				if (e.affectsConfiguration('aiEngineeringFluency.display')) { this.refreshOpenPanelsForSettingChange(); }
+				// Budget/alert settings change the status bar text, color and tooltip (issue #2804)
+				if (e.affectsConfiguration('aiEngineeringFluency.budget') || e.affectsConfiguration('aiEngineeringFluency.alerts')) { this.refreshOpenPanelsForSettingChange(); }
 				// Repointing the Enterprise host changes *which identity's* data the activity caches
 				// describe, exactly as switching accounts does — but it arrives as a setting change,
 				// not an auth event, and the auth listener filters out events from the old provider
@@ -4212,6 +4235,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 	private async _discardInMemoryGitHubActivity(reason: string): Promise<void> {
 		this._lastRepoPrStats = undefined;
 		this._lastAgentSessionsData = undefined;
+		this._cloudAgentCreditsByMonth = undefined;
 		this._githubActivityScopeInMemory = undefined;
 		this.analysisMessageReplay.forget('repoPrStats', 'agentSessions');
 		// Any pass already in flight belongs to the generation being discarded, so its result must
@@ -4613,8 +4637,41 @@ class CopilotTokenTracker implements vscode.Disposable {
 	private async publishAgentSessions(result: AgentSessionsResult): Promise<void> {
 		const stamped: AgentSessionsResult = { ...result, refreshIntervalMs: AGENT_TASKS_REFRESH_INTERVAL_MS };
 		this._lastAgentSessionsData = stamped;
+		// An empty placeholder (never fetched) says nothing about credits and must not wipe a figure
+		// already loaded from the on-disk snapshot.
+		if (stamped.fetchedAt) { this.adoptCloudAgentCredits(stamped.creditsByMonth); }
 		const { delivered, wasReady } = await this.analysisMessageReplay.publish('agentSessions', { command: 'agentSessionsLoaded', data: stamped });
 		this.log(`🤖 Cloud agent snapshot posted (${stamped.repos.length} repo(s), delivered=${delivered}, webviewReady=${wasReady})`);
+	}
+
+	/**
+	 * Remember the snapshot's per-month cloud-agent credits. When this month's figure changes, the
+	 * already-built month stats are stale, so recompute them (silent, and skipped if a refresh is
+	 * already running) — at most once an hour, as the snapshot itself only refreshes that often.
+	 */
+	private adoptCloudAgentCredits(creditsByMonth: Record<string, number> | undefined): void {
+		const month = utcMonthKey(new Date()) ?? '';
+		const before = cloudAgentCreditsForMonth(this._cloudAgentCreditsByMonth, month);
+		this._cloudAgentCreditsByMonth = creditsByMonth ?? {};
+		if (cloudAgentCreditsForMonth(this._cloudAgentCreditsByMonth, month) === before) { return; }
+		void this.updateTokenStats(true, true).catch((err) => this.warn(`Refreshing stats after the cloud-agent snapshot changed failed: ${err}`));
+	}
+
+	/**
+	 * Read this month's cloud-agent credits from the shared on-disk snapshot when no snapshot has
+	 * been adopted yet (a window that never opened the Cloud Agent tab, or a follower window). Never
+	 * calls GitHub: it only reads the file the leader window writes.
+	 */
+	private async ensureCloudAgentCreditsLoaded(): Promise<void> {
+		if (this._cloudAgentCreditsByMonth !== undefined || this._githubSignedOutByUser) { return; }
+		const account = this.githubSession?.account.label;
+		if (!account) { return; }
+		try {
+			const snapshot = await _withTimeout(readAgentTasksSnapshot(this.agentTasksCachePath(account)), 10_000, 'Reading the cloud agent snapshot');
+			if (snapshot) { this._cloudAgentCreditsByMonth = snapshot.data.creditsByMonth ?? {}; }
+		} catch (err) {
+			this.warn(`Could not read the cloud agent snapshot for cost stats: ${err}`);
+		}
 	}
 
 	/**
@@ -5388,7 +5445,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 	/** A preload entry built from cached data alone, without a stat (the instant paint, a stopped WSL distro). */
 	private preloadFromCacheEntry(sessionFile: string, sessionData: SessionFileCache): SessionFilePreload {
 		const stat = { size: sessionData.size ?? 0, mtime: new Date(sessionData.mtime) } as unknown as import('fs').Stats;
-		const details = sessionData.interactions > 0 ? this.buildMinimalPreloadDetails(sessionFile, stat, sessionData) : undefined;
+		const details = this.isSessionDataCountable(sessionFile, sessionData) ? this.buildMinimalPreloadDetails(sessionFile, stat, sessionData) : undefined;
 		return { sessionFile, mtime: sessionData.mtime, fileSize: sessionData.size ?? 0, sessionData, wasCached: true, details };
 	}
 
@@ -5738,7 +5795,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		// for delta-based .jsonl files) during the hot preloading loop. Use the detail cache when
 		// already populated (e.g. warm run), or fall back to a lightweight stub built from sessionData.
 		// The details panel fetches full details on demand; repository is not needed for stats.
-		const details = sessionData.interactions > 0
+		const details = this.isSessionDataCountable(sessionFile, sessionData)
 			? ((await this.getSessionFileDetailsFromCache(sessionFile, fileStats)) ?? this.buildMinimalPreloadDetails(sessionFile, fileStats, sessionData))
 			: undefined;
 		preloaded.push({ sessionFile, mtime, fileSize, sessionData, wasCached, details } as SessionFilePreload);
@@ -5749,6 +5806,12 @@ class CopilotTokenTracker implements vscode.Disposable {
 			// Yield after CPU-intensive cache-miss work to keep VS Code responsive
 			await yieldToEventLoop();
 		}
+	}
+
+	/** Whether a cached session file feeds the totals: has interactions, or is a sub-agent transcript with tokens (issue #2834). */
+	private isSessionDataCountable(sessionFile: string, sessionData: Pick<SessionFileCache, 'tokens' | 'actualTokens' | 'interactions'>): boolean {
+		const tokens = (sessionData.actualTokens ?? 0) > 0 ? sessionData.actualTokens! : sessionData.tokens;
+		return sessionContributesToTotals({ tokens, interactions: sessionData.interactions, file: sessionFile });
 	}
 
 	/**
@@ -6303,6 +6366,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		}
 		this.statusBarItem.tooltip = this.buildTooltipMarkdown(detailedStats);
 		this.updateStatusBarBackgroundColor(detailedStats);
+		this.notifyDayAnomalyIfNeeded();
 	}
 
 	/**
@@ -6472,7 +6536,27 @@ class CopilotTokenTracker implements vscode.Disposable {
 		if (accountLines.length > 0) {
 			tooltip.appendMarkdown(`\n---\n**${l10n.t('accountBudgets.title')}**\n\n${accountLines.join('\n')}\n`);
 		}
+		this.appendBudgetAndAnomalySection(tooltip, detailedStats);
 		return tooltip;
+	}
+
+	/** Appends the monthly budget line and any active burn-rate anomalies (issue #2804). Local-only data. */
+	private appendBudgetAndAnomalySection(tooltip: vscode.MarkdownString, detailedStats: DetailedStats): void {
+		const budgetLine = budgetTooltipLine(budgetStatusFromStats(detailedStats), l10n.t);
+		const recent = this.currentUsageAnalysisStats?.recentSessions;
+		const lines = [
+			...(budgetLine ? [budgetLine] : []),
+			...anomalyTooltipLines(
+				this.currentFullDailyStats ?? this.currentDailyStats,
+				recent ? (recent.currentMonth?.length ? recent.currentMonth : (recent.last30 ?? [])) : undefined,
+				getAnomaliesEnabled(),
+				l10n.t,
+				(n) => this.formatCompact(n)
+			),
+		];
+		if (lines.length > 0) {
+			tooltip.appendMarkdown(`\n---\n${lines.join('\n')}\n`);
+		}
 	}
 
 	/** Sums per-provider costs into a total-across-all-providers figure. */
@@ -6784,6 +6868,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 	}
 
 	private async calculateDetailedStats(progressCallback?: (completed: number, total: number) => void, preloaded?: SessionFilePreload[]): Promise<{ stats: DetailedStats; dailyStats: DailyTokenStats[] }> {
+		await this.ensureCloudAgentCreditsLoaded();
 		const now = new Date();
 		const { todayUtcKey, monthUtcStartKey, lastMonthUtcStartKey, lastMonthUtcEndKey, last30DaysUtcStartKey, last30DaysStartMs, lastMonthStartMs } = computeUtcDateRanges(now);
 		const fileLoadCutoffMs = Math.min(last30DaysStartMs, lastMonthStartMs);
@@ -6803,7 +6888,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 
 			if (preloaded) {
 				sessionDataResults = preloaded.map(p => {
-					if (p.sessionData.interactions === 0 || !p.details) { return null; }
+					if (!this.isSessionDataCountable(p.sessionFile, p.sessionData) || !p.details) { return null; }
 					return { sessionFile: p.sessionFile, sessionData: p.sessionData, details: p.details, mtime: p.mtime, wasCached: p.wasCached };
 				});
 			} else {
@@ -6855,7 +6940,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			const cachedData = this.getCachedSessionData(sessionFile);
 			const wasCached = isFullCacheHit(cachedData, mtime, fileSize);
 			const sessionData = await this.getSessionFileDataCached(sessionFile, mtime, fileSize);
-			if (sessionData.interactions === 0) { this.debugCrashLog(`done  [${i + 1}/${sessionFiles.length}] ${sessionFile} (0 interactions, skipped)`); return null; }
+			if (!this.isSessionDataCountable(sessionFile, sessionData)) { this.debugCrashLog(`done  [${i + 1}/${sessionFiles.length}] ${sessionFile} (0 interactions, skipped)`); return null; }
 			const details = await this.getSessionFileDetails(sessionFile);
 			this.debugCrashLog(`done  [${i + 1}/${sessionFiles.length}] ${sessionFile}`);
 			return { sessionFile, sessionData, details, mtime, wasCached };
@@ -6931,7 +7016,10 @@ class CopilotTokenTracker implements vscode.Disposable {
 	): DetailedStats {
 		return {
 			today: this.buildSinglePeriodStats(todayStats),
-			month: this.buildSinglePeriodStats(monthStats),
+			month: withCloudAgentCost(
+					this.buildSinglePeriodStats(monthStats),
+					cloudAgentCreditsForMonth(this._cloudAgentCreditsByMonth, utcMonthKey(now) ?? ''),
+				),
 			lastMonth: this.buildSinglePeriodStats(lastMonthStats),
 			last30Days: this.buildSinglePeriodStats(last30DaysStats),
 			lastUpdated: now
@@ -7043,6 +7131,23 @@ class CopilotTokenTracker implements vscode.Disposable {
 	 *  Uses VS Code's built-in theme colors: warning (yellow) at ≥75%, error (red/orange) at ≥90%.
 	 *  Clears the background when no budget is configured or spend is below 75%. */
 	private updateStatusBarBackgroundColor(stats: DetailedStats): void {
+		// The budget.* settings (issue #2804) drive the color at their own configurable
+		// thresholds; when they are unset, fall back to the legacy monthlyBudget behavior.
+		if (hasBudgetConfigured()) {
+			const status = budgetStatusFromStats(stats);
+			if (!status) {
+				this.statusBarItem.backgroundColor = undefined;
+				return;
+			}
+			if (status.state === 'exceeded') {
+				this.statusBarItem.backgroundColor = new vscode.ThemeColor('statusBarItem.errorBackground');
+			} else if (status.state === 'warning') {
+				this.statusBarItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
+			} else {
+				this.statusBarItem.backgroundColor = undefined;
+			}
+			return;
+		}
 		const budget = this.getEffectiveMonthlyBudget();
 		if (budget <= 0) {
 			this.statusBarItem.backgroundColor = undefined;
@@ -7103,8 +7208,48 @@ class CopilotTokenTracker implements vscode.Disposable {
 		if (showCost !== 'none') {
 			parts.push(`$(credit-card) ${this.buildCostParts(showCost, stats).join(' | ')}`);
 		}
+		// Monthly budget (issue #2804): "spent / limit" for the active budget, when configured.
+		const budget = budgetStatusFromStats(stats);
+		if (budget) {
+			const icon = budget.kind === 'cost' ? '$(credit-card)' : '$(symbol-numeric)';
+			parts.push(`${icon} ${budgetProgressText(budget)}`);
+		}
+		// Burn-rate anomaly warning (issue #2804): local-only signal, shown as an icon.
+		if (getAnomaliesEnabled() && this.getActiveAnomaly() !== null) {
+			parts.push('$(warning)');
+		}
 
         return parts.length > 0 ? parts.join('  ') : `$(symbol-numeric) ${l10n.t('statusBar.defaultText')}`;
+	}
+
+	/** The strongest active burn-rate anomaly (day or session) right now, or null. Local-only. */
+	private getActiveAnomaly(): DayAnomaly | SessionAnomalyInfo | null {
+		const daily = this.currentFullDailyStats ?? this.currentDailyStats;
+		const day = daily ? dayAnomalyFromDailyStats(daily) : null;
+		if (day) { return day; }
+		const recent = this.currentUsageAnalysisStats?.recentSessions;
+		const sessions = recent ? sessionAnomaliesFromRecentSessions(recent.currentMonth?.length ? recent.currentMonth : (recent.last30 ?? []), 1) : [];
+		return sessions.length > 0 ? sessions[0] : null;
+	}
+
+	/** Shows a warning notification at most once per day when today's spend is anomalous. */
+	private notifyDayAnomalyIfNeeded(): void {
+		if (!getAnomaliesEnabled()) { return; }
+		const daily = this.currentFullDailyStats ?? this.currentDailyStats;
+		if (!daily) { return; }
+		const now = new Date();
+		const day = dayAnomalyFromDailyStats(daily, now);
+		if (!day) { return; }
+		const todayKey = toUtcDayKey(now);
+		if (this._lastNotifiedAnomalyDay === todayKey) { return; }
+		this._lastNotifiedAnomalyDay = todayKey;
+		void vscode.window.showWarningMessage(l10n.t(
+			'budget.anomaly.dayNotification',
+			this.formatCompact(day.value),
+			String(day.ratio),
+			String(day.windowDays),
+			this.formatCompact(Math.round(day.baseline))
+		));
 	}
 
 	private refreshOpenPanelsForSettingChange(): void {
@@ -8722,7 +8867,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		const interactions = sessionData.interactions;
 		const sessionTokens = (sessionData.actualTokens ?? 0) > 0 ? sessionData.actualTokens! : sessionData.tokens;
 		// A file without tokens or interactions is not a session, anywhere (src/sessionCounting.ts).
-		if (interactions === 0 || sessionTokens <= 0) { return; }
+		if (!sessionContributesToTotals({ tokens: sessionTokens, interactions, file: sessionFile })) { return; }
 		// A sub-agent transcript adds its usage to the period but is folded into its parent session (0 or 1).
 		const counts = Number(sessionCountsAsSession({ tokens: sessionTokens, interactions, file: sessionFile }));
 		const analysis = sessionData.usageAnalysis || this.buildDefaultSessionAnalysis();
@@ -10798,6 +10943,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			copilotApiBalance: this._buildCopilotApiBalance(),
 			accountBudgets: this._accountBudgets,
 			monthBillingGroupCosts: this.currentDetailedStats?.month.billingGroupCosts ?? null,
+			monthCloudAgentCostUsd: this.currentDetailedStats?.month.cloudAgentCostUsd ?? null,
 		};
 	}
 

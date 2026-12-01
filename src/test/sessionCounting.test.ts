@@ -7,7 +7,7 @@ import test from 'node:test';
 import * as assert from 'node:assert/strict';
 
 import {
-	countDistinctSessions, isSubAgentTranscriptPath, lastActiveDayKey, last30DaysStartKey, opaqueSessionId,
+	countDistinctSessions, isSubAgentTranscriptPath, sessionContributesToTotals, lastActiveDayKey, last30DaysStartKey, opaqueSessionId,
 	sessionCountsAsSession, sessionCountsInWindow,
 } from '../sessionCounting';
 import { aggregatePeriodStats, addSessionToDailyStats, computeUtcDateRanges, sortedDailyStats, type SessionAggregateInput } from '../statsHelpers';
@@ -60,6 +60,15 @@ test('sessionCountsAsSession: needs tokens, interactions and a non-sub-agent fil
 	assert.equal(sessionCountsAsSession({ tokens: 1, interactions: 0 }), false);
 	assert.equal(sessionCountsAsSession({ tokens: 1, interactions: 1, file: 'C:\\p\\s\\subagents\\a.jsonl' }), false);
 	assert.equal(isSubAgentTranscriptPath('/p/subagents-notes/a.jsonl'), false);
+});
+
+test('sessionContributesToTotals: a sub-agent transcript with tokens feeds totals but is never a session (#2834)', () => {
+	const sub = { tokens: 500, interactions: 0, file: '/p/s1/subagents/agent-1.jsonl' };
+	assert.equal(sessionContributesToTotals(sub), true);
+	assert.equal(sessionCountsAsSession(sub), false);
+	assert.equal(sessionContributesToTotals({ ...sub, tokens: 0 }), false);
+	assert.equal(sessionContributesToTotals({ tokens: 500, interactions: 0, file: '/p/s1.jsonl' }), false);
+	assert.equal(sessionContributesToTotals({ tokens: 500, interactions: 2, file: '/p/s1.jsonl' }), true);
 });
 
 test('sessionCountsInWindow: decided by event days, not file mtime', () => {

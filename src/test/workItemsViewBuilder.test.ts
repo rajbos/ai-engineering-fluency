@@ -2,12 +2,16 @@ import test from 'node:test';
 import * as assert from 'node:assert/strict';
 import type { WorkItem } from '../workItems';
 import {
+	buildWorkItemsJsonPayload,
 	buildWorkItemsViewData,
 	filterWorkItems,
+	filterWorkItemsByRef,
+	filterWorkItemsByRepository,
 	hoursSince,
 	summarizeWorkItems,
 	workItemEditors,
 	workItemRepositoryLabel,
+	workItemsTotals,
 	WORK_ITEMS_WINDOW_DAYS,
 } from '../workItemsViewBuilder';
 
@@ -65,4 +69,56 @@ test('hoursSince: whole hours, never negative, undefined for a missing or bad ti
 	assert.equal(hoursSince('2026-11-29T13:00:00Z', now), 0);
 	assert.equal(hoursSince(null, now), undefined);
 	assert.equal(hoursSince('nope', now), undefined);
+});
+
+test('filterWorkItemsByRepository: normalises owner/name and keeps only that repository', () => {
+	const items = [
+		item('a', { repositoryId: 'github.com/acme/widget' }),
+		item('b', { repositoryId: 'github.com/acme/other' }),
+		item('c'),
+	];
+	assert.deepEqual(filterWorkItemsByRepository(items, 'acme/widget').map(i => i.id), ['a']);
+	assert.deepEqual(filterWorkItemsByRepository(items, 'https://github.com/acme/Widget.git').map(i => i.id), ['a']);
+	// An unparseable filter changes nothing rather than dropping everything.
+	assert.deepEqual(filterWorkItemsByRepository(items, '???').length, 3);
+});
+
+test('filterWorkItemsByRef: keeps items linked to the PR number, optionally in one repository', () => {
+	const pr = { repositoryId: 'github.com/acme/widget', number: 12, kind: 'pull-request' as const };
+	const items = [
+		item('a', { refs: [pr], repositoryId: 'github.com/acme/widget' }),
+		item('b', { refs: [{ repositoryId: 'github.com/acme/other', number: 12, kind: 'pull-request' }] }),
+		item('c', { refs: [{ repositoryId: 'github.com/acme/widget', number: 13, kind: 'issue' }] }),
+		item('d'),
+	];
+	assert.deepEqual(filterWorkItemsByRef(items, 12).map(i => i.id).sort(), ['a', 'b']);
+	assert.deepEqual(filterWorkItemsByRef(items, 12, 'acme/widget').map(i => i.id), ['a']);
+	assert.deepEqual(filterWorkItemsByRef(items, 0).length, 4);
+});
+
+test('workItemsTotals and buildWorkItemsJsonPayload: totals sum sessions and optional fields', () => {
+	const now = new Date('2026-11-29T12:00:00Z');
+	const pr = { repositoryId: 'github.com/acme/widget', number: 12, kind: 'pull-request' as const };
+	const report = {
+		items: [
+			item('a', { refs: [pr], repositoryId: 'github.com/acme/widget', sessions: [{ sessionFile: 's1', editor: 'Claude Code', tokens: 100, costUsd: 0.5, corrections: 1 }], tokens: 100, interactions: 2, costUsd: 0.5, corrections: 1 }),
+			item('b', { sessions: [{ sessionFile: 's2', editor: 'VS Code', tokens: 40 }], tokens: 40, interactions: 1 }),
+		],
+		ungrouped: [{ sessionFile: 'u', editor: 'VS Code', tokens: 5 }],
+	};
+	assert.deepEqual(workItemsTotals(report.items), { sessions: 2, tokens: 140, interactions: 3, costUsd: 0.5, corrections: 1 });
+
+	const payload = buildWorkItemsJsonPayload(report, now, 30, { repository: 'acme/widget', pr: 12 });
+	assert.equal(payload.lastUpdated, '2026-11-29T12:00:00.000Z');
+	assert.equal(payload.windowDays, 30);
+	assert.equal(payload.repository, 'github.com/acme/widget');
+	assert.equal(payload.pr, 12);
+	assert.deepEqual(payload.items.map(i => i.id), ['a']);
+	assert.equal(payload.ungroupedCount, 1);
+	assert.deepEqual(payload.totals, { sessions: 1, tokens: 100, interactions: 2, costUsd: 0.5, corrections: 1 });
+
+	// No filter: everything passes through, no filter keys in the payload.
+	const unfiltered = buildWorkItemsJsonPayload(report, now);
+	assert.equal(unfiltered.items.length, 2);
+	assert.ok(!('repository' in unfiltered) && !('pr' in unfiltered));
 });

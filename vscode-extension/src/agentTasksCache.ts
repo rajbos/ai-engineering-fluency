@@ -29,8 +29,12 @@ export const AGENT_TASKS_REFRESH_INTERVAL_MS = 60 * 60 * 1000;
  * no v2 → v3 migration: a v2 file is ignored and the first refresh after upgrading rebuilds the
  * records in the background, exactly as a first-ever run does. That costs one full (already
  * budgeted) pass once; every pass after it is incremental.
+ *
+ * **v4** added `creditsByMonth` to each task aggregate, so cloud-agent credits can be compared with
+ * GitHub's calendar-month quota. A v3 aggregate cannot be split by month after the fact, so v3
+ * files are rebuilt the same way.
  */
-export const AGENT_TASKS_CACHE_SCHEMA_VERSION = 3;
+export const AGENT_TASKS_CACHE_SCHEMA_VERSION = 4;
 
 /**
  * Bounds on the locally stored task records. A record is a few hundred bytes, so 4,000 of them is
@@ -99,7 +103,11 @@ function isUsableTaskAggregate(aggregate: AgentTaskRecord['aggregate']): boolean
 	// Non-negative, not merely finite: `foldAggregateIntoRow()` *adds* these straight into the
 	// displayed totals, so a negative would subtract credits or sessions a repo really used. None
 	// of these quantities can be negative in the API, so one on disk means the record is corrupt.
-	return (['tasks', 'sessions', 'credits', 'premiumRequests'] as const)
+	const byMonth = aggregate.creditsByMonth;
+	const monthsUsable = byMonth === undefined
+		|| (typeof byMonth === 'object' && byMonth !== null
+			&& Object.values(byMonth).every((credits) => Number.isFinite(credits) && credits >= 0));
+	return monthsUsable && (['tasks', 'sessions', 'credits', 'premiumRequests'] as const)
 		.every((field) => Number.isFinite(aggregate[field]) && aggregate[field] >= 0);
 }
 

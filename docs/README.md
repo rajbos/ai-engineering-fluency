@@ -47,6 +47,7 @@ Per-component guides and READMEs.
 | [release-video/](../release-video/README.md) | Making the extension's narrated release-notes video locally (`npm run video -- build --since <last covered version>`); agents use the `release-video` skill |
 | [specs/backend.md](specs/backend.md) | Backend API specification |
 | [specs/nonCopilotFilesDetection.md](specs/nonCopilotFilesDetection.md) | Non-Copilot file detection spec |
+| [specs/session-search.md](specs/session-search.md) | Cross-session search spec: shared index, CLI `query`, planned editor search UI |
 
 ## Log File Schemas
 
@@ -97,6 +98,7 @@ Detailed documentation for individual features.
 | [features/EFFICIENCY-TRENDS.md](features/EFFICIENCY-TRENDS.md) | Efficiency trends — time presets, drill-down, and the per-tab filter policy |
 | [features/CORRECTIONS.md](features/CORRECTIONS.md) | Corrections tab — detect moments where the agent or the user had to correct the conversation |
 | [features/REPEATED-TASKS.md](features/REPEATED-TASKS.md) | Skill Suggestions — find tasks you keep prompting for across sessions and turn them into skills |
+| [features/SESSION-SEARCH.md](features/SESSION-SEARCH.md) | Cross-session search (`query`) — local-only searchable agent history |
 | [features/COPILOT-MEMORY-FILES-INSIGHT.md](features/COPILOT-MEMORY-FILES-INSIGHT.md) | Copilot memory-files hygiene: shared analysis module, insight card, CLI `memory-files` command, and a Tools-tab UI section |
 | [features/COPILOT-SERVER-MEMORIES.md](features/COPILOT-SERVER-MEMORIES.md) | Copilot's server-side per-repository memory store: undocumented API contract, and turning re-learned facts into `AGENTS.md` entries |
 | [features/CLOUD-AGENT-COST.md](features/CLOUD-AGENT-COST.md) | Cloud Agent tab — per-repository AI credits, and the hourly cached snapshot behind it |
@@ -104,6 +106,8 @@ Detailed documentation for individual features.
 | [features/DARK-FACTORY-READINESS.md](features/DARK-FACTORY-READINESS.md) | Dark Factory Readiness — per-repository governance control scan on the Fluency Score view |
 | [features/WORKSPACE-GROUPING.md](features/WORKSPACE-GROUPING.md) | Workspace grouping — folding worktrees, clones and remote spellings of one repository into one workspace, shared by the extension and the CLI |
 | [features/WORK-ITEMS.md](features/WORK-ITEMS.md) | Work view: agent sessions grouped into work items by pull request, issue and branch across editors |
+| [features/LOCAL-API.md](features/LOCAL-API.md) | CLI `serve`: a localhost HTTP JSON API (bearer-token auth) so widgets, dashboards and CI can poll stats, usage, fluency and work items |
+| [features/PR-AI-COST.md](features/PR-AI-COST.md) | PR AI cost — the reusable GitHub Action that comments per-PR AI cost on pull requests and reports repo AI spend to the sharing server |
 | [features/TTFT-TRENDS.md](features/TTFT-TRENDS.md) | Efficiency > TTFT tab — time-to-first-token averages and per-model trendlines from VS Code Chat's debug log |
 | [features/BADGE-SETUP-PLAN.md](features/BADGE-SETUP-PLAN.md) | GitHub Universe 2026 badge: design decisions, payload format, controls and roadmap (Wi-Fi push, motion features) |
 | [features/BADGE-SETUP.md](features/BADGE-SETUP.md) | Badge setup view: install the badge app and sync the fluency payload over USB, theme colours, what is sent |

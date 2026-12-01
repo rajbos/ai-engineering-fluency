@@ -228,6 +228,8 @@ type UsageAnalysisStats = {
 	accountBudgets?: AccountBudgetView[];
 	/** Current-month billing group costs in USD from the extension's local session tracking. */
 	monthBillingGroupCosts?: Record<string, number> | null;
+	/** Part of this month's GitHub Copilot cost (in `monthBillingGroupCosts`) that came from cloud-agent tasks. */
+	monthCloudAgentCostUsd?: number | null;
 	/**
 	 * How many Claude Desktop sessions have a transcript this machine can actually read. Drives the
 	 * note explaining why Claude Desktop's own session list is longer than this table. Null/absent
@@ -370,7 +372,7 @@ type InitialUsageData = UsageAnalysisStats & { customizationMatrix?: WorkspaceCu
  *  - every shared field's value, as the builder types it, is accepted by this view's type.
  */
 /** Fields this view reads that hosts add on top of the shared payload (extension-only today). */
-type UsageHostExtraField = 'serverMemoriesAnalysis' | 'sessionColumnSettings' | 'copilotApiBalance' | 'accountBudgets' | 'monthBillingGroupCosts';
+type UsageHostExtraField = 'serverMemoriesAnalysis' | 'sessionColumnSettings' | 'copilotApiBalance' | 'accountBudgets' | 'monthBillingGroupCosts' | 'monthCloudAgentCostUsd';
 type UsageFieldsMissingFromView = Exclude<keyof UsageAnalysisViewData, keyof UsageAnalysisStats>;
 type UsageFieldsNotFromBuilder = Exclude<keyof UsageAnalysisStats, keyof UsageAnalysisViewData | UsageHostExtraField>;
 type UsageFieldsWithIncompatibleTypes = {
@@ -4369,7 +4371,7 @@ function _billingApiBalanceHtml(api: CopilotApiBalance, copilotCostUsd: number):
 		</div>`;
 }
 
-function _billingCoverageAnalysisHtml(api: CopilotApiBalance | null | undefined, copilotCostUsd: number, nonCopilotCostUsd: number, gapUsd: number): string {
+function _billingCoverageAnalysisHtml(api: CopilotApiBalance | null | undefined, copilotCostUsd: number, nonCopilotCostUsd: number, gapUsd: number, cloudAgentCostUsd = 0): string {
 	if (!api) {
 		return `
 			<div style="font-size:11px; color:var(--text-muted); margin-bottom:8px; line-height:1.5;">
@@ -4379,22 +4381,29 @@ function _billingCoverageAnalysisHtml(api: CopilotApiBalance | null | undefined,
 	}
 	if (copilotCostUsd <= 0 && api.usedAiCredits <= 0) { return ''; }
 	const apiUsedUsd = api.usedAiCredits * 0.01;
+	// `copilotCostUsd` already includes the cloud-agent cost, so the local figure is what is left.
+	const cloudUsd = Math.min(Math.max(0, cloudAgentCostUsd), copilotCostUsd);
+	const localUsd = copilotCostUsd - cloudUsd;
 	const gapCredits = Math.round(gapUsd * 100);
 	const gapRow = gapCredits > 0
 		? `<div style="display:flex; justify-content:space-between; padding-top:6px; border-top:1px solid var(--border-subtle); color:var(--text-secondary);"><span>Gap (untracked Copilot usage)</span><span>$${formatFixed(gapUsd, 2)} (${formatNumber(gapCredits)} credits)</span></div>`
+		: '';
+	const cloudRow = cloudUsd > 0.001
+		? `<div style="display:flex; justify-content:space-between;"><span>${escapeHtml(localize('usage.billing.cloudAgent'))}</span><span style="font-weight:600;">${escapeHtml(localizeFormat('usage.billing.costWithCredits', '$' + formatFixed(cloudUsd, 2), formatNumber(Math.round(cloudUsd * 100))))}</span></div>`
 		: '';
 	const otherRow = nonCopilotCostUsd > 0.001
 		? `<div style="display:flex; justify-content:space-between;"><span>Other providers (not in Copilot API)</span><span>$${formatFixed(nonCopilotCostUsd, 2)}</span></div>`
 		: '';
 	const note = gapCredits > 0
-		? `<div style="margin-top:8px; font-size:11px; color:var(--text-muted); line-height:1.5;">ℹ️ The gap represents Copilot usage the extension cannot track: <strong>github.com/copilot</strong> web chat, <strong>cloud agent</strong> sessions, and <strong>Copilot review agent</strong> — all counted against your AI Credit budget.</div>`
+		? `<div style="margin-top:8px; font-size:11px; color:var(--text-muted); line-height:1.5;">${escapeHtml(localize('usage.billing.gapNote'))}</div>`
 		: `<div style="margin-top:8px; font-size:11px; color:var(--text-muted);">✅ Extension-tracked Copilot usage matches the API — no significant untracked usage from web chat, cloud agent, or review agent.</div>`;
 	return `
 		<div style="background:var(--bg-tertiary); border:1px solid var(--border-subtle); border-radius:6px; padding:12px 14px; margin-bottom:12px;">
 			<div style="font-size:12px; font-weight:600; color:var(--text-secondary); margin-bottom:8px;">Coverage analysis</div>
 			<div style="display:flex; flex-direction:column; gap:6px; font-size:12px; color:var(--text-primary);">
 				<div style="display:flex; justify-content:space-between;"><span>API total Copilot usage</span><span style="font-weight:600;">$${formatFixed(apiUsedUsd, 2)} (${formatNumber(api.usedAiCredits)} credits)</span></div>
-				<div style="display:flex; justify-content:space-between;"><span>Extension tracked (Copilot IDE sessions)</span><span style="font-weight:600;">$${formatFixed(copilotCostUsd, 2)} (${formatNumber(Math.round(copilotCostUsd * 100))} credits)</span></div>
+				<div style="display:flex; justify-content:space-between;"><span>${escapeHtml(localize('usage.billing.extensionTracked'))}</span><span style="font-weight:600;">${escapeHtml(localizeFormat('usage.billing.costWithCredits', '$' + formatFixed(localUsd, 2), formatNumber(Math.round(localUsd * 100))))}</span></div>
+				${cloudRow}
 				${gapRow}${otherRow}
 			</div>
 			${note}
@@ -4431,7 +4440,7 @@ function buildBillingComparisonSectionHtml(stats: UsageAnalysisStats): string {
 	const nonCopilotCostUsd = totalCostUsd - copilotCostUsd;
 
 	const apiHtml = api ? _billingApiBalanceHtml(api, copilotCostUsd) : '';
-	const deltaHtml = _billingCoverageAnalysisHtml(api, copilotCostUsd, nonCopilotCostUsd, billingOtherSessionsCostUsd(groupCosts ?? {}, api));
+	const deltaHtml = _billingCoverageAnalysisHtml(api, copilotCostUsd, nonCopilotCostUsd, billingOtherSessionsCostUsd(groupCosts ?? {}, api), stats.monthCloudAgentCostUsd ?? 0);
 
 	return `
 		<div class="section" id="section-billing-coverage">

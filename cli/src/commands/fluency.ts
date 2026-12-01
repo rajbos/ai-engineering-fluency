@@ -3,11 +3,10 @@
  */
 import { Command } from 'commander';
 import chalk from 'chalk';
-import { discoverSessionFiles, calculateUsageAnalysisStats, fmt, buildCustomizationMatrix } from '../helpers';
+import { discoverSessionFiles, calculateUsageAnalysisStats, fmt } from '../helpers';
 import { ProgressTracker } from '../progress';
-import { calculateMaturityScores } from '../../../src/maturityScoring';
 import { shouldOutputJson } from '../commandUtils';
-import { createFluencyPayload } from './payloads';
+import { buildFluencyPayload } from './payloads';
 
 export const fluencyCommand = new Command('fluency')
 	.description('Show your Copilot Fluency Score and improvement tips')
@@ -39,20 +38,14 @@ export const fluencyCommand = new Command('fluency')
 		const usageStats = await calculateUsageAnalysisStats(files);
 		progress.done();
 
-		// Build a customization matrix from workspace folder paths inferred from session file paths.
-		// This matches what the VS Code extension does (scanning workspace folders for instructions files).
-		const customizationMatrix = await buildCustomizationMatrix(files);
-
-		// Calculate maturity scores
-		const scores = await calculateMaturityScores(
-			customizationMatrix,
-			async () => usageStats,
-			false
-		);
+		// Customization matrix from workspace folder paths inferred from session file paths (as the
+		// VS Code extension does), maturity scores over the usage stats, shared payload — the same
+		// assembly the `serve` API's GET /fluency uses.
+		const scores = await buildFluencyPayload(files, usageStats);
 
 		if (json) {
 			// Machine-readable output: emit pure JSON to stdout and exit
-			process.stdout.write(JSON.stringify(createFluencyPayload(scores)));
+			process.stdout.write(JSON.stringify(scores));
 			return;
 		}
 

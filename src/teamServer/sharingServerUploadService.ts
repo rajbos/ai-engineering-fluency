@@ -5,8 +5,10 @@
 
 import { safeStringifyError } from '../utils/errors';
 import type { SharingServerActivity } from './sharingServerActivity';
+import type { PracticeInsightsUpload } from '../teamInsights';
 
 export type { SharingServerActivity };
+export type { PracticeInsightsUpload };
 
 export interface SharingServerEntry {
 	day: string;
@@ -27,6 +29,12 @@ export interface SharingServerEntry {
 	clientVersion?: string;
 	/** Validated activity counters (sessions, modes, tool and MCP calls). See sharingServerActivity.ts. */
 	activity?: SharingServerActivity;
+	/**
+	 * Aggregate-only practice insights for the entry's (day, workspace): skill candidates,
+	 * correction counts and skill calls. Counts and hashes only — never prompt text. See
+	 * src/teamInsights.ts and docs/specs/team-practice-insights.md.
+	 */
+	practice?: PracticeInsightsUpload;
 }
 
 /**

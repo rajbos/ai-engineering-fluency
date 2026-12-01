@@ -49,7 +49,8 @@ node .github/skills/local-data-review/local-review.js
 | `--reuse-payloads` | Skip the payload build and re-render from `<out>/payloads`. Use it while iterating on a view. |
 | `--view <id>[,<id>]` | Only render these views (ids from `visual-view-diff/views.config.json`). |
 | `--theme dark\|light` | Default `dark`. |
-| `--days <n>` | Window of the comparison report. Default 90. |
+| `--window <id>` | Window of the comparison report, an Efficiency › Compare window: `last30`, `prev30`, `last90`, `thisMonth`, `lastMonth`. Default `last90`. |
+| `--compare-only` | Only rewrite `comparison.md`/`comparison.json` from the previous run's `payloads/efficiency.json` (seconds). |
 | `--workspace <dir>` | Folder whose MCP/skill customization the usage view reads. Default: the repo root. |
 | `--out <dir>` | Default `local-review-output/`. Another directory must be empty or a previous output of this skill. |
 
@@ -86,8 +87,11 @@ local-review-output/
    with the network blocked. It renders the initial state plus every `state`
    declared in `views.config.json`, except states that `post` a synthetic host
    message. The clock is **not** frozen: local payloads are relative to today.
-3. **Compare.** `compare-harnesses.js` sums the Efficiency payload's per-editor
-   counters into the indicators below.
+3. **Compare.** `compare-harnesses.ts` is bundled the same way and runs the shared
+   `compareHarnesses()` (Efficiency › Compare) for the per-editor and per-kind
+   tables and `compareModelAcrossHarnesses()` (Efficiency › Models, "harnesses"
+   mode) for the same-model tables, so the report cannot disagree with the product.
+   It adds only the pair selection, top skill names and the Markdown.
 
 ### What it cannot show
 
@@ -129,8 +133,10 @@ Headline indicators, to be read **together**:
 
 - **$/turn**: what one human request costs. Comparable across editors: a turn is
   one human request in every adapter.
-- **$/1K lines**: what a changed line costs. Only Copilot CLI and VS Code Copilot
-  Chat record lines; elsewhere it is "—" (not measured, not zero).
+- **$/1K lines**: what a changed line costs: the cost of the sessions that measured
+  lines over their lines. Which editors record lines in the window is listed in
+  `comparison.md` (and `linesMeasuredBy` / `linesNotMeasuredBy` in
+  `comparison.json`), taken from the data; elsewhere it reads "not measured", not zero.
 
 Supporting indicators: **$/one-shot edit** (cost ÷ edit turns that landed without a
 retry or self-correction, the closest thing to cost per result), one-shot rate,
@@ -149,13 +155,16 @@ Known limits of the underlying counters, each flagged in the tables:
   whether it keeps MCP calls. Small differences between harnesses are noise.
 - **Skill counts are detection counts.** 0 can mean the adapter does not detect
   skills for that harness.
-- Rows below the sample floors (20 turns, 5 sessions, 10 edit turns) are flagged.
+- Below the shared sample floors (20 turns, 10 edit turns, 5 sessions for skills)
+  a ratio is "—" and the row is flagged.
 
 ## Files
 
 - `local-review.js`: orchestrator (payloads, render, reports).
 - `build-payloads.ts`: payload builder, bundled at run time.
-- `compare-harnesses.js`: comparison report; also runs alone on an
-  `efficiency.json` (`node compare-harnesses.js <file> --days 30`).
-- `compare-harnesses.test.js`: `node --test .github/skills/local-data-review/compare-harnesses.test.js`
+- `compare-harnesses.ts`: comparison report over the shared Compare-tab code,
+  bundled at run time; rerun it alone with `local-review.js --compare-only`.
+- `bundle.js`: the esbuild settings both TypeScript entry points are bundled with.
+- Tests: `node --test .github/skills/local-data-review/` (needs `pnpm install` in
+  `vscode-extension/` for esbuild).
 - `SECURITY.md`: what the scripts read, write and run.

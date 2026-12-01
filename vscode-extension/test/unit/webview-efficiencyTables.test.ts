@@ -142,6 +142,23 @@ test('model comparison table: keeps the analytics order by default and sorts by 
 	}
 });
 
+test('model comparison table: the retry share reads as a percentage and retries per edit turn as a plain number', () => {
+	const cmp = {
+		...comparison(),
+		rows: [
+			{ ...row('retry-share', 'Edit retry share', 0.3, 0.2, -33, 'b', true), unit: 'percent' },
+			{ ...row('retries-per-edit-turn', 'Retries per edit turn', 2.1, 0.4, -81, 'b', true), unit: 'ratio' },
+		],
+	} as unknown as ModelComparison;
+	const html = renderModelComparisonTable(cmp, 'x');
+	assert.match(html, />Edit retry share</);
+	assert.match(html, />Retries per edit turn</);
+	assert.match(html, />30\.0%</);
+	assert.match(html, />2\.1</);
+	assert.match(html, />0\.4</);
+	assert.doesNotMatch(html, /210|Edit retry rate/);
+});
+
 test('fmtValue: turn latency units render with their suffix, null as an em dash', () => {
 	assert.equal(fmtValue(12.34, 'seconds'), '12.3 s');
 	assert.equal(fmtValue(41.26, 'tokensPerSecond'), '41.3 tok/s');

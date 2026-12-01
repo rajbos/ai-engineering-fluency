@@ -6,6 +6,7 @@ import { buildDiagnosticReport, buildPanelHtml as buildPanelPage, computeFluency
 import { checkForUpdates, getUpdateState, installUpdate, startUpdateChecks } from './updater';
 import { DesktopTeamServerSync, isGitHubSignInConfigured, type TeamServerStatus } from './teamServer';
 import { buildTeamServerPageHtml } from './teamServerPage';
+import { DISPLAY_SETTING_KEYS, readDisplaySettings, writeDisplaySettings, type DisplaySettings } from './displaySettings';
 import {
     discoverSessionFiles,
     calculateDetailedStats,
@@ -15,9 +16,13 @@ import {
     buildEfficiencyPayload,
     getSessionBackingPath,
     buildCustomizationMatrix,
+    importExtensionSessionCache,
     loadCache,
     saveCache,
 } from '../../cli/src/helpers';
+import { setCopilotCliOtelLogger, setCopilotCliOtelSnapshotPath } from '../../src/copilotCliOtel';
+import { getExtensionOtelIndexSnapshotPaths, type ExtensionStorageEnv } from '../../src/extensionSessionCache';
+import * as os from 'os';
 import { withUsageAnalysisViewStats } from '../../cli/src/usageAnalysisView';
 import type { DailyTokenStats, DetailedStats, UsageAnalysisStats, WorkspaceCustomizationMatrix } from '../../src/types';
 import type { EfficiencySessionInput } from '../../src/efficiencyAnalysis';
@@ -66,8 +71,8 @@ let parseTurnCounter = 0;
  * Run a full session parse inside a machine-wide parse turn shared with VS Code stable/Insiders
  * (src/machineParseLock.ts): wait briefly for a host already parsing the same session files instead
  * of competing with it, and report progress so a hung parse here is taken over by them. The desktop
- * fills its own cli-cache.json (a different format from the VS Code snapshot), so it gains the
- * serialization, not the other host's parsed entries.
+ * fills its own cli-cache.json (a different format from the VS Code snapshot); its first parse is
+ * seeded from the extension's snapshot by importExtensionCacheOnce(), converted on import.
  */
 async function inMachineParseTurn<T>(parse: (noteProgress: () => void) => Promise<T>): Promise<T> {
     const owner: LockOwner = { id: `${PARSE_LOCK_ID_PREFIX}-${++parseTurnCounter}`, pid: process.pid, host: 'desktop' };
@@ -99,6 +104,9 @@ let resumePanelOnShow = false;
 // overnight must rebuild them rather than keep showing yesterday as today.
 let cachedDataDay = '';
 let isRefreshing = false;
+/** How often the background re-scan runs after the startup scan. */
+const SCAN_INTERVAL_MS = 5 * 60 * 1000;
+let scanTimer: NodeJS.Timeout | undefined;
 // Bumped whenever a refresh replaces the session-file list. A computation that
 // started against an older list must not cache its result over the newer data.
 let dataGeneration = 0;
@@ -240,12 +248,43 @@ function getStats(): Promise<DetailedStats> {
     return shareInFlight('stats', loadStats);
 }
 
+/** Where the VS Code extension keeps its files on this machine (read only; see below). */
+function extensionStorageEnv(): ExtensionStorageEnv {
+    return { platform: process.platform, homedir: os.homedir(), appData: process.env.APPDATA, xdgConfigHome: process.env.XDG_CONFIG_HOME };
+}
+
+let extensionCacheImport: Promise<void> | null = null;
+
+/**
+ * Once per process, before the first full parse: seed the session cache from what an installed
+ * VS Code / VS Code Insiders copy of the extension already parsed (read only, entries checked
+ * against each file's current mtime and size), so a first launch parses only what is new or
+ * changed since. Later loads find those entries in the desktop's own cache.
+ */
+function importExtensionCacheOnce(files: string[]): Promise<void> {
+    extensionCacheImport ??= (async () => {
+        try {
+            const result = await importExtensionSessionCache(files);
+            for (const snapshot of result.snapshots) {
+                console.log(`[cache-import] ${snapshot.path}: ${snapshot.used ? `${snapshot.entries} entries (cache v${snapshot.cacheVersion})` : `skipped, ${snapshot.reason}`}`);
+            }
+            console.log(`[cache-import] imported ${result.imported} of ${result.candidates} sessions (${result.stale} changed since, ${result.alreadyCached} already cached) in ${result.elapsedMs}ms`);
+            if (result.imported > 0) { saveCache(); }
+        } catch (err) {
+            // Only an optimization: a failure means the sessions are parsed as before.
+            console.warn('[cache-import] failed:', err);
+        }
+    })();
+    return extensionCacheImport;
+}
+
 async function loadStats(): Promise<DetailedStats> {
     expireCachesOnDateChange();
     while (!cachedStats) {
         sendLoadingMessage({ command: 'loadingStep', step: 'discovering' });
         await computeForCurrentFiles(
-            files => {
+            async files => {
+                await importExtensionCacheOnce(files);
                 const onProgress = buildLoadingProgressCallback(detectLoadingEditors(files));
                 return inMachineParseTurn(noteProgress => calculateDetailedStats(files, (done, total) => {
                     noteProgress();
@@ -473,11 +512,60 @@ async function refreshStats(): Promise<void> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Display settings (display-settings.json in userData)
+// ---------------------------------------------------------------------------
+
+let displaySettings: DisplaySettings | null = null;
+
+function displaySettingsPath(): string { return path.join(app.getPath('userData'), 'display-settings.json'); }
+
+function getDisplaySettings(): DisplaySettings {
+    displaySettings ??= readDisplaySettings(displaySettingsPath());
+    return displaySettings;
+}
+
+/** Menu labels of the display settings, in the order DISPLAY_SETTING_KEYS lists them. */
+const DISPLAY_SETTING_LABELS: Record<keyof DisplaySettings, string> = {
+    compactNumbers: 'Compact numbers (1.2M)',
+    use24HourTime: '24-hour clock',
+    hideAutomaticToolCalls: 'Hide automatic tool calls',
+};
+
+/**
+ * The display settings checkboxes, shared by the tray menu, the View menu and the popup the
+ * Diagnostics view's "Open Display Settings" button opens. All read the same stored settings.
+ */
+function displaySettingMenuItems(): Electron.MenuItemConstructorOptions[] {
+    const current = getDisplaySettings();
+    return DISPLAY_SETTING_KEYS.map((key) => ({
+        label: DISPLAY_SETTING_LABELS[key],
+        type: 'checkbox',
+        checked: current[key],
+        click: (item) => setDisplaySetting(key, item.checked),
+    }));
+}
+
+/** Save the choice, sync the menus' checkboxes and re-render the open panel with it. */
+function setDisplaySetting(key: keyof DisplaySettings, enabled: boolean): void {
+    displaySettings = { ...getDisplaySettings(), [key]: enabled };
+    try {
+        writeDisplaySettings(displaySettingsPath(), displaySettings);
+    } catch (err) {
+        console.error('[desktop] Could not save display settings:', err);
+    }
+    Menu.setApplicationMenu(buildAppMenu());
+    if (tray) { updateTrayMenu(tray); }
+    if (mainWindow?.isVisible()) {
+        navigateToPanel(currentPanel);
+    }
+}
+
 /** The panel's page, built from this app's cached data. */
 function buildPanelHtml(panel: PanelId): Promise<string> {
     return buildPanelPage(
         panel,
-        { locale: app.getLocale(), isDark: nativeTheme.shouldUseDarkColors },
+        { locale: app.getLocale(), isDark: nativeTheme.shouldUseDarkColors, ...getDisplaySettings() },
         { getStats, getChartPayload, getEfficiencyPayload, getUsageStats, getSessionFiles, getCustomizationMatrix, getTeamServerSnapshot: () => teamServerSync?.getSnapshot() },
         app.getVersion(),
     );
@@ -780,6 +868,7 @@ function updateTrayMenu(t: Tray): void {
         { type: 'separator' },
         ...teamServerMenuItems(),
         { type: 'separator' },
+        ...displaySettingMenuItems(),
         {
             label: 'Launch at startup',
             type: 'checkbox',
@@ -1001,6 +1090,26 @@ function registerIpcHandlers(): void {
                 }
                 break;
 
+            // Diagnostics' GitHub and Team Server buttons. Sign-in is the Team Server window's
+            // device flow, so "Authenticate" and "Configure" both open that window; the view
+            // re-renders from the status change (pushTeamServerStateToDiagnostics).
+            case 'authenticateGitHub':
+            case 'configureTeamServer':
+                showTeamServerWindow();
+                break;
+
+            case 'signOutGitHub':
+                teamServerSync?.signOut();
+                break;
+
+            // Diagnostics' "Open Display Settings" (Number Formatting card): the desktop's
+            // settings are menu checkboxes, so show the same ones as a popup.
+            case 'openDisplaySettings':
+                if (mainWindow && !mainWindow.isDestroyed()) {
+                    Menu.buildFromTemplate(displaySettingMenuItems()).popup({ window: mainWindow });
+                }
+                break;
+
             case 'openMethodologySource': {
                 // Fixed id -> URL lookup: the webview never supplies the address itself.
                 const url = getEnvironmentalMethodologySourceUrl(message.source);
@@ -1026,6 +1135,8 @@ function registerIpcHandlers(): void {
  */
 function buildAppMenu(): Menu {
     const viewSubmenu: Electron.MenuItemConstructorOptions[] = [
+        ...displaySettingMenuItems(),
+        { type: 'separator' },
         { role: 'resetZoom' },
         { role: 'zoomIn' },
         { role: 'zoomOut' },
@@ -1100,6 +1211,15 @@ app.whenReady().then(async () => {
     registerTeamServerIpc(teamServerSync);
     Menu.setApplicationMenu(buildAppMenu());
 
+    // Keep the Copilot CLI OTel usage index between runs. The export it indexes is append-only and
+    // can reach many GB, and without a saved index every start read all of it again (minutes, while
+    // Copilot CLI sessions waited on it). A cold start begins from the index VS Code's extension
+    // already saved, read only, when that one is further along.
+    setCopilotCliOtelLogger((m) => console.log(`[otel] ${m}`));
+    setCopilotCliOtelSnapshotPath(path.join(app.getPath('userData'), 'copilot-cli-otel-index.json'), {
+        seedFrom: getExtensionOtelIndexSnapshotPaths(extensionStorageEnv()),
+    });
+
     // Pre-load the cache so the first panel render is fast
     await loadCache();
 
@@ -1121,6 +1241,16 @@ app.whenReady().then(async () => {
         navigateToPanel(currentPanel);
         return getUsageStats();
     }).catch(() => { /* surfaced per-panel via the error page */ });
+
+    // Keep the data fresh after the startup scan: re-scan every 5 minutes. refreshStats() is
+    // a no-op while another refresh is running, and reuses the session cache, so only new or
+    // changed session files are re-parsed.
+    scanTimer = setInterval(() => {
+        void refreshStats()
+            .then(() => { if (mainWindow?.isVisible()) { navigateToPanel(currentPanel); } })
+            .catch(() => { /* a failed background scan is retried on the next tick */ });
+    }, SCAN_INTERVAL_MS);
+    scanTimer.unref();
 
     // Uploads run on their own timer; the first one waits a minute so the startup stats walk
     // has warmed the session cache it reuses.
@@ -1157,6 +1287,7 @@ app.on('activate', () => {
 });
 
 app.on('before-quit', async () => {
+    if (scanTimer) { clearInterval(scanTimer); scanTimer = undefined; }
     teamServerSync?.stop();
     await saveCache();
 });

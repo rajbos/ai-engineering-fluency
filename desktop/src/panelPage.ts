@@ -18,6 +18,7 @@ import { standaloneUsageAnalysisViewInputs } from '../../cli/src/usageAnalysisVi
 import { calculateMaturityScores, getFluencyLevelData } from '../../src/maturityScoring';
 import { buildUsageAnalysisViewData } from '../../src/usageAnalysisViewBuilder';
 import { buildTeamServerDiagnostics, type TeamServerSnapshot } from './teamServerSettings';
+import type { DisplaySettings } from './displaySettings';
 import { buildCacheInfo, buildDiagnosticsViewData, buildSessionFolderData } from '../../src/diagnosticsViewBuilder';
 import { getSkippedSessionFiles } from '../../src/utils/safeFileRead';
 import { getEcosystems } from '../../cli/src/sessionProcessing';
@@ -65,7 +66,21 @@ ${themeLightCss}
 const HIDDEN_CONTROL_SELECTORS: string[] = [...new Set(Object.values(unsupportedWebviewCommands.commands)
     .flatMap(entry => (entry as { hiddenBy?: string[] }).hiddenBy ?? []))];
 
+/**
+ * Text around hidden controls that only describes VS Code, hidden with them so no empty card is
+ * left. The controls themselves are hidden through unsupportedWebviewCommands.json (whose check
+ * accepts only simple #id/.class selectors); these are layout, not the contract.
+ */
+const VSCODE_ONLY_CONTEXT_SELECTORS: string[] = [
+    // Diagnostics Display tab: the intro about the VS Code status bar, and the status-bar and
+    // monthly-budget cards (updateDisplaySetting).
+    '#tab-display > .info-box:first-child',
+    '.backend-card:has(#select-show-tokens)',
+    '.backend-card:has(#input-monthly-budget)',
+];
+
 export const BASE_BODY_STYLE = `
+${VSCODE_ONLY_CONTEXT_SELECTORS.join(',\n')} { display: none !important; }
 body {
     margin: 0;
     padding: 0;
@@ -235,11 +250,13 @@ async function buildDetailedSessionFiles(sessionFiles: { file: string; size: num
 }
 
 /** What the page needs from the Electron shell, so this module never imports `electron`. */
-export interface PanelHost {
+export interface PanelHost extends DisplaySettings {
     /** `app.getLocale()` */
     locale: string;
     /** `nativeTheme.shouldUseDarkColors` */
     isDark: boolean;
+    // Plus the desktop's display settings (display-settings.json): compact numbers, the
+    // 24-hour clock and hiding automatic tool calls; the views format and filter with them.
 }
 
 /** The session-derived inputs of the panels; main.ts caches them, the render check computes them directly. */
@@ -291,7 +308,7 @@ export async function buildPanelHtml(panel: PanelId, host: PanelHost, data: Pane
         const dataWithMeta = {
             ...stats,
             backendConfigured: false,
-            compactNumbers: false,
+            compactNumbers: host.compactNumbers,
             skippedSessionFileCount: getSkippedSessionFiles().length,
             ...(panel === 'details' ? {
                 sortSettings: {
@@ -314,12 +331,14 @@ export async function buildPanelHtml(panel: PanelId, host: PanelHost, data: Pane
             initialMetric: 'tokens',
             initialSplit: 'total',
             monthlyBudget: 0,
+            // Set per page, not baked into the cached payload, so toggling it needs no rebuild.
+            compactNumbers: host.compactNumbers,
         };
         initialDataScript = panelPayloadScript('__INITIAL_CHART__', chartData, host);
 
     } else if (panel === 'efficiency') {
         title = 'AI Efficiency Trends';
-        initialDataScript = panelPayloadScript('__INITIAL_EFFICIENCY__', await data.getEfficiencyPayload(), host);
+        initialDataScript = panelPayloadScript('__INITIAL_EFFICIENCY__', { ...await data.getEfficiencyPayload(), compactNumbers: host.compactNumbers }, host);
 
     } else if (panel === 'usage') {
         title = 'Usage Analysis';
@@ -330,7 +349,12 @@ export async function buildPanelHtml(panel: PanelId, host: PanelHost, data: Pane
         // (`insightAction`) are not handled here yet.
         const usageData = buildUsageAnalysisViewData(
             usageStats,
-            standaloneUsageAnalysisViewInputs(locale, resolvedLocale(host.locale)),
+            {
+                ...standaloneUsageAnalysisViewInputs(locale, resolvedLocale(host.locale)),
+                // The desktop's own View menu settings, in place of the CLI's fixed values.
+                use24HourTime: host.use24HourTime,
+                hideAutomaticToolCalls: host.hideAutomaticToolCalls,
+            },
         );
         initialDataScript = panelPayloadScript('__INITIAL_USAGE__', usageData, host);
 
@@ -371,6 +395,8 @@ export async function buildPanelHtml(panel: PanelId, host: PanelHost, data: Pane
                 backendConfigured: false,
                 isDebugMode: false,
                 globalStateCounters: { openCount: 0, unknownMcpOpenCount: 0, fluencyBannerDismissed: false, unknownMcpDismissedVersion: '' },
+                // Status bar and budget settings: VS Code only, and their inputs are hidden
+                // in this app (unsupportedWebviewCommands.json, updateDisplaySetting).
                 displaySettings: { showTokens: true, showCost: true, monthlyBudget: 0 },
                 quotaEntitlements: null,
                 accountBudgets: [],

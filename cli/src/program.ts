@@ -18,6 +18,11 @@ import { curationCommand } from './commands/curation';
 import { memoryFilesCommand } from './commands/memoryFiles';
 import { skillSuggestionsCommand } from './commands/skillSuggestions';
 import { costByRepoCommand } from './commands/costByRepo';
+import { serveCommand } from './commands/serve';
+import { workItemsCommand } from './commands/workItems';
+import { queryCommand } from './commands/query';
+import { budgetCommand } from './commands/budget';
+import { backlogCommand } from './commands/backlog';
 import { loadCache, saveCache, saveCacheOnSignals, disableCache } from './helpers';
 import { setWslScanDisabled } from '../../src/wslDiscovery';
 
@@ -62,6 +67,11 @@ export function createProgram(): Command {
 	program.addCommand(memoryFilesCommand);
 	program.addCommand(skillSuggestionsCommand);
 	program.addCommand(costByRepoCommand);
+	program.addCommand(serveCommand);
+	program.addCommand(workItemsCommand);
+	program.addCommand(queryCommand);
+	program.addCommand(budgetCommand);
+	program.addCommand(backlogCommand);
 
 	return program;
 }

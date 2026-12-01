@@ -1148,3 +1148,45 @@ test('collectAgentSessions: a task both listings disagree about is refetched, no
 	// An uncacheable candidate is never persisted, so the contested aggregate cannot be reused later.
 	assert.deepEqual(result.taskRecords, []);
 });
+
+// ---------------------------------------------------------------------------
+// collectAgentSessions — credits bucketed by the UTC month a session was created in
+// ---------------------------------------------------------------------------
+
+test('collectAgentSessions: buckets credits by the UTC month each session was created in', async () => {
+	const task = makeAccountTask('a1', 'octo/remote-repo', '2026-11-02T00:00:00Z');
+	const sessions = [
+		{ ...makeSession('cloud-model', 5), created_at: '2026-10-31T23:59:59Z' },
+		{ ...makeSession('cloud-model', 3), created_at: '2026-11-01T00:00:00Z' },
+		{ ...makeSession('cloud-model', 2), created_at: '2026-11-20T12:00:00Z' },
+		{ ...makeSession('cloud-model', 1), created_at: undefined },
+	];
+	const { result } = await collectWithCache([task], [], { sessions });
+
+	assert.equal(result.totalCredits, 11, 'a session with no date still counts toward the total');
+	assert.deepEqual(result.creditsByMonth, { '2026-10': 5, '2026-11': 5 }, 'but not toward any month');
+	assert.deepEqual(result.repos[0].creditsByMonth, { '2026-10': 5, '2026-11': 5 });
+	assert.deepEqual(result.taskRecords[0].aggregate?.creditsByMonth, { '2026-10': 5, '2026-11': 5 }, 'the buckets are cached with the task');
+});
+
+test('collectAgentSessions: month buckets from the cache and a fresh fetch are summed together', async () => {
+	const cachedTask = makeAccountTask('a1', 'octo/remote-repo', '2026-11-01T00:00:00Z');
+	const freshTask = makeAccountTask('a2', 'octo/remote-repo', '2026-11-03T00:00:00Z');
+	const cached = [cachedRecordFor('a1', 'octo/remote-repo', '2026-11-01T00:00:00Z', {
+		aggregate: { tasks: 1, sessions: 1, credits: 7, premiumRequests: 0, creditsByMonth: { '2026-11': 7 } },
+	})];
+	const sessions = [{ ...makeSession('cloud-model', 4), created_at: '2026-11-03T08:00:00Z' }];
+	const { result } = await collectWithCache([cachedTask, freshTask], cached, { sessions });
+
+	assert.equal(result.totalCredits, 11);
+	assert.deepEqual(result.creditsByMonth, { '2026-11': 11 });
+});
+
+test('collectAgentSessions: premium-request sessions add no credits to any month', async () => {
+	const task = makeAccountTask('a1', 'octo/remote-repo', '2026-04-02T00:00:00Z');
+	const sessions = [{ id: 's', model: 'm', state: 'completed', created_at: '2026-04-01T00:00:00Z', usage: { type: 'premium_requests', amount: 3 } }];
+	const { result } = await collectWithCache([task], [], { sessions });
+
+	assert.equal(result.totalPremiumRequests, 3);
+	assert.deepEqual(result.creditsByMonth, {});
+});

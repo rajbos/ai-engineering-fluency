@@ -468,9 +468,20 @@ interface OtelSnapshot {
 	sessions: Array<[string, CopilotCliOtelSessionUsage]>;
 }
 
-/** Where the index is saved between runs; unset (the default) keeps it in memory only, as the CLI does. */
-export function setCopilotCliOtelSnapshotPath(file: string | undefined): void {
+/** Other hosts' saved indexes a cold start may begin from (read only); see setCopilotCliOtelSnapshotPath(). */
+let snapshotSeedPaths: string[] = [];
+
+/**
+ * Where the index is saved between runs; unset (the default) keeps it in memory only, as the CLI does.
+ *
+ * `seedFrom` lists snapshots another host saved for the same export (the VS Code extension's, in each
+ * edition's global storage). They are only ever read: when one has consumed more of the export than
+ * this host's own snapshot, the start restores from it and reads only what was appended since, instead
+ * of the whole export. The result is then saved to `file`, never to a seed.
+ */
+export function setCopilotCliOtelSnapshotPath(file: string | undefined, options: { seedFrom?: string[] } = {}): void {
 	snapshotPath = file;
+	snapshotSeedPaths = file ? (options.seedFrom ?? []).filter(seed => path.resolve(seed) !== path.resolve(file)) : [];
 	persistedBytes = -1;
 	persistGeneration++;
 }
@@ -532,23 +543,39 @@ function logSnapshotRestoreFailure(error: unknown): void {
 	otelLog?.(`OTel index snapshot could not be used (${error instanceof Error ? error.message : String(error)}); rebuilding from the export`);
 }
 
-/** Loads the saved index into the in-memory state when it still describes the files on disk; otherwise leaves it empty. */
-async function restoreSnapshot(dir: string, sizes: Map<string, number>): Promise<void> {
-	if (!snapshotPath) { return; }
+/** A saved index that still describes the files on disk, or null (logging why, unless it is simply missing). */
+async function readRestorableSnapshot(file: string, dir: string, sizes: Map<string, number>): Promise<{ index: Map<string, CopilotCliOtelSessionUsage>; offsets: Map<string, number> } | null> {
 	try {
-		const snapshot = JSON.parse(await fs.promises.readFile(snapshotPath, 'utf8')) as OtelSnapshot;
-		if (!isUsableSnapshot(snapshot)) { return; }
+		const snapshot = JSON.parse(await fs.promises.readFile(file, 'utf8')) as OtelSnapshot;
+		if (!isUsableSnapshot(snapshot)) { return null; }
 		const offsets = await restoreSnapshotOffsets(dir, snapshot.files, sizes);
-		if (!offsets) { return; }
-		const index = restoreSnapshotSessions(snapshot.sessions);
-		cachedIndex = index;
-		fileOffsets = offsets;
-		persistedBytes = sumOffsets(offsets);
-		const totalSize = sumOffsets(sizes);
-		otelLog?.(`OTel index restored from disk (${index.size} sessions); reading ${formatMb(Math.max(0, totalSize - persistedBytes))} of new data`);
+		if (!offsets) { return null; }
+		return { index: restoreSnapshotSessions(snapshot.sessions), offsets };
 	} catch (error) {
 		logSnapshotRestoreFailure(error);
+		return null;
 	}
+}
+
+/**
+ * Loads the saved index into the in-memory state when it still describes the files on disk; otherwise leaves it empty.
+ * Of this host's own snapshot and the seeds, the one that consumed the most of the export wins (the own one on a tie).
+ */
+async function restoreSnapshot(dir: string, sizes: Map<string, number>): Promise<void> {
+	if (!snapshotPath) { return; }
+	let best: { index: Map<string, CopilotCliOtelSessionUsage>; offsets: Map<string, number>; source: string } | null = null;
+	for (const source of [snapshotPath, ...snapshotSeedPaths]) {
+		const restored = await readRestorableSnapshot(source, dir, sizes);
+		if (restored && (!best || sumOffsets(restored.offsets) > sumOffsets(best.offsets))) { best = { ...restored, source }; }
+	}
+	if (!best) { return; }
+	cachedIndex = best.index;
+	fileOffsets = best.offsets;
+	// A seed's progress is not on disk at this host's own path yet: leave it unsaved so the next load writes it.
+	persistedBytes = best.source === snapshotPath ? sumOffsets(best.offsets) : -1;
+	const totalSize = sumOffsets(sizes);
+	const from = best.source === snapshotPath ? 'disk' : `another host's snapshot (${best.source})`;
+	otelLog?.(`OTel index restored from ${from} (${best.index.size} sessions); reading ${formatMb(Math.max(0, totalSize - sumOffsets(best.offsets)))} of new data`);
 }
 
 function sumOffsets(offsets: Map<string, number>): number {

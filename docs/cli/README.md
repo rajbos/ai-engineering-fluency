@@ -35,12 +35,17 @@ Requires **Node.js 22.14 or later**. The first run parses every session file it 
 | [`memory-files`](#memory-files--copilot-memory-files-hygiene-report) | Copilot agent memory-file hygiene | `--json`, `--stale-days`, `--large-kb`, `--server`, `--repo`, `--limit`, `--promote` |
 | [`curation`](#curation--tool-curation-report) | MCP servers and skills you load but don't use | `--json`, `--window` |
 | [`skill-suggestions`](#skill-suggestions--repeated-tasks) | Tasks you keep prompting for by hand (skill candidates) | `--json`, `--include-prompts` |
+| [`backlog`](#backlog--optimization-backlog) | Turn insights into reviewable changes: skill scaffolds, unused MCP/skill removal, memory promotion | `--json`, `--include-prompts`, `--server`, `--repo`, `--window`, `--apply`, `--write` |
 | [`segment`](#segment--prompt-segment) | Compact, cached one-liner for shell prompts | `--ttl`, `--refresh`, `--hide-zero`, `--json` |
+| [`budget`](#budget--monthly-budget--alerts) | Monthly token/cost budget and burn-rate alerts | `--json`; subcommands `set`, `clear` |
 | [`chart`](#integration-commands-chart-usage-analysis-all) | Daily usage payload (integration) | `--json`, `-v, --verbose` |
 | [`usage-analysis`](#integration-commands-chart-usage-analysis-all) | Usage-analysis payload (integration) | `--json`, `--repeated-tasks` |
 | [`all`](#integration-commands-chart-usage-analysis-all) | Every payload in one call (integration) | `--json` (required) |
 | [`compare`](#compare--compare-harnesses) | Efficiency › Compare per editor or kind of harness: cost per turn, cost per 1K lines, one-shot rate, skills, tool failures | `--scope` (editor or kind), `--window`, `--json` |
 | [`cost-by-repo`](#cost-by-repo--cost-per-repository) | Estimated cost per repository (worktrees/clones count once), with JSON/CSV export | `--json`, `--csv`, `--pricing`, `--since`, `--groups`, `--group` |
+| [`serve`](#serve--local-http-api) | Localhost HTTP API serving every payload as JSON, for widgets, dashboards and CI | `--port`, `--host`, `--token`, `--allow-remote` |
+| [`work-items`](#work-items--work-items-grouped-by-pr-issue-branch) | Sessions of the recent window grouped into work items (PR / issue / branch) across editors | `--json`, `--window`, `--repository`, `--pr` |
+| [`query`](#query--cross-session-search) | Full-text search over all sessions' message text, with snippets | `<text>`, `--editor`, `--repo`, `--since`, `--role`, `--limit`, `--json`, `--reindex` |
 
 Global options, valid before any command:
 
@@ -138,6 +143,10 @@ ai-engineering-fluency usage --json    # Machine-readable JSON output
 ```
 
 Costs are estimates from the bundled model price list (`modelPricing.json`), not your bill. Requests that Copilot's **Auto** model routing handled get the shared 10% Auto discount; manual model choices and non-Copilot providers are priced undiscounted.
+
+With `--json`, the payload gains a top-level `budget` key: the active monthly budget from the [CLI config file](#configuration) as `{ kind: "tokens" | "cost", unit, limit, spent, pct, state: "ok" | "warning" | "exceeded", warningThresholdPct, exceededThresholdPct, period: "month", monthKey }`, or `null` when no budget is configured. In the human report a **Budget (this month)** section prints `spent / limit`, the percentage and the state (colored at the warning/exceeded thresholds).
+
+If no files are found, `--json` prints the empty payload with `budget` still present (`null` or the configured budget with zero spend).
 
 ---
 
@@ -349,6 +358,23 @@ Skill Suggestions — repeated tasks
 
 ---
 
+### `backlog` — Optimization Backlog
+
+Turn insights into changes you can review: scaffold a skill for a repeated task, remove an MCP server you never call, disable an unused workspace skill, or promote repeated Copilot server memories into `AGENTS.md`. The items and the planned changes come from the shared `src/optimizationBacklog.ts`; see [features/OPTIMIZATION-BACKLOG.md](../features/OPTIMIZATION-BACKLOG.md).
+
+```bash
+ai-engineering-fluency backlog                       # List items with stable ids
+ai-engineering-fluency backlog --json                # JSON; prompt-derived skill names withheld
+ai-engineering-fluency backlog --json --include-prompts
+ai-engineering-fluency backlog --server              # Also consider server-side Copilot memories (network + gh)
+ai-engineering-fluency backlog --apply <id>          # Dry run: print the planned change
+ai-engineering-fluency backlog --apply <id> --write  # Write it, then review with git diff
+```
+
+`--apply` never writes without `--write`, and writes only inside the current directory. Nothing is deleted: a removed MCP entry leaves a `.bak` copy of the whole config file, and a disabled skill's `SKILL.md` is renamed to `SKILL.md.bak`. `--window` sets the look-back (days) for "unused"; `--repo` selects the repository for server memories (and implies `--server`).
+
+---
+
 ### `segment` — Prompt Segment
 
 A compact token-usage string for shell prompts such as [oh-my-posh](https://ohmyposh.dev/), backed by its own short-lived cache so each prompt render returns immediately. Setup: [omp-segment/README.md](../../omp-segment/README.md).
@@ -361,19 +387,43 @@ ai-engineering-fluency segment --hide-zero   # Print nothing when today and 30-d
 ai-engineering-fluency segment --json        # Structured output, same cache
 ```
 
+When a [budget](#budget--monthly-budget--alerts) is configured, the formatted string also shows `spent / limit` for the current month, e.g. `8.4M today · 1.2B month · 1.9B 30d · $3.20/$10.00` (or `42.0M/100.0M` for a token budget).
+
 `--json` output:
 
 ```json
 {
   "today": 8400000, "month": 1200000000, "last30Days": 1900000000,
   "todayFormatted": "8.4M", "monthFormatted": "1.2B", "last30DaysFormatted": "1.9B",
-  "formatted": "8.4M today · 1.2B month · 1.9B 30d",
+  "formatted": "8.4M today · 1.2B month · 1.9B 30d · $3.20/$10.00",
+  "budget": { "kind": "cost", "unit": "USD", "limit": 10, "spent": 3.2, "pct": 32, "state": "ok", "warningThresholdPct": 80, "exceededThresholdPct": 100, "period": "month", "monthKey": "2026-09" },
   "updatedAt": "2026-09-29T10:30:00.000Z",
   "cached": true
 }
 ```
 
+`budget` is `null` when no budget is configured (and in segment caches written before budgets existed).
+
 For custom prompt hooks, prefer `segment --json` over `usage --json`: it is served from the segment cache, while `usage` recomputes every period on each call.
+
+---
+
+### `budget` — Monthly Budget & Alerts
+
+Show the monthly token and/or cost budget from the [CLI config file](#configuration), this month's spend against it, and burn-rate anomalies (a day at 3x your 30-day average, a session at 5x your median rate) computed from your own session history. Nothing is uploaded anywhere; budgets and alerts are local-only.
+
+```bash
+ai-engineering-fluency budget                          # Human report: limits, spent/limit, pct, state, anomalies
+ai-engineering-fluency budget --json                   # Machine-readable: { config, tokensStatus, costStatus, budget, anomalies, lastUpdated }
+ai-engineering-fluency budget set --tokens 100000000   # Monthly token budget (0 clears it)
+ai-engineering-fluency budget set --cost 25            # Monthly cost budget in USD, Copilot AI-Credit rates (0 clears it)
+ai-engineering-fluency budget set --warning-threshold 80 --exceeded-threshold 100
+ai-engineering-fluency budget clear --tokens           # Clear only the token budget
+ai-engineering-fluency budget clear --cost             # Clear only the cost budget
+ai-engineering-fluency budget clear                    # Clear the whole budget configuration
+```
+
+`budget` takes `--json`; `set` and `clear` write the config file and print the saved budget (or `{ "budget": … }` when the parent `--json` flag is given). When both a token and a cost limit are set, `budget` reports the one with the higher percentage spent (cost wins ties). `state` is `ok` below the warning threshold, `warning` at or above it (default 80%), and `exceeded` at or above the exceeded threshold (default 100%).
 
 ---
 
@@ -413,6 +463,90 @@ ai-engineering-fluency cost-by-repo --groups my-groups.json --group work   # fol
 - `--since <date>` — only sessions active since `YYYY-MM-DD`.
 - `--groups <file>` — repo-group rules JSON; defaults to `~/.ai-fluency/repo-groups.json` when that file exists. Shape: `{ "groups": [ { "name": "work", "remotePrefix": "github.com/myorg/" }, { "name": "client-x", "pathPrefix": "C:/clients/x/" } ] }` — first matching rule wins, unmatched repositories stay one row each.
 - `--group <name>` — only show rows in that bucket.
+---
+
+### `work-items` — Work Items Grouped by PR / Issue / Branch
+
+Agent sessions of the last 30 days grouped into **work items** — the sessions that belong to the same pull request, issue or branch, whichever editor they ran in — the same grouping the VS Code extension's Work view shows, built by the same shared code ([features/WORK-ITEMS.md](../features/WORK-ITEMS.md)). With `--json` this is the stable machine-readable payload the [GitHub Action](../../github-action/README.md) consumes (see [docs/specs/pr-ai-cost-action.md](../specs/pr-ai-cost-action.md)).
+
+```bash
+ai-engineering-fluency work-items                          # Text summary
+ai-engineering-fluency work-items --json                   # Machine-readable JSON payload
+ai-engineering-fluency work-items --window 90              # Longer window (default: 30, max 365)
+ai-engineering-fluency work-items --repository acme/widget # Only one repository
+ai-engineering-fluency work-items --pr 2805                # Only items linked to PR/issue #2805
+ai-engineering-fluency work-items --json --repository acme/widget --pr 2805
+```
+
+`--json` output shape (stable, safe for scripts):
+
+```json
+{
+  "lastUpdated": "2026-11-29T12:00:00.000Z",
+  "windowDays": 30,
+  "repository": "github.com/acme/widget",
+  "pr": 2805,
+  "items": [
+    {
+      "id": "ref:github.com/acme/widget#2805",
+      "repositoryId": "github.com/acme/widget",
+      "title": "…",
+      "evidence": ["pull-request"],
+      "confidence": "strong",
+      "refs": [{ "repositoryId": "github.com/acme/widget", "number": 2805, "kind": "pull-request" }],
+      "branches": ["vibe/pr-ai-cost-action-2805"],
+      "editors": ["Claude Code", "Copilot CLI"],
+      "sessions": [{ "sessionFile": "…", "editor": "Claude Code", "tokens": 412000, "costUsd": 1.23, "copilotCredits": 2.5, "corrections": 3 }],
+      "tokens": 812000,
+      "interactions": 42,
+      "costUsd": 2.5,
+      "copilotCredits": 2.5,
+      "corrections": 4,
+      "firstInteraction": "2026-11-20T09:00:00.000Z",
+      "lastInteraction": "2026-11-29T11:00:00.000Z",
+      "status": "active"
+    }
+  ],
+  "ungroupedCount": 3,
+  "totals": { "sessions": 5, "tokens": 812000, "interactions": 42, "costUsd": 2.5, "copilotCredits": 2.5, "corrections": 4 }
+}
+```
+
+`repository` and `pr` appear only when the matching filter was given. `costUsd` is the estimate from the bundled model price list (`modelPricing.json`) at provider rates, computed per session by the shared `calculateEstimatedCost()`; `copilotCredits` is the exact billed amount (nano-AIU / 1e9) where the session recorded it; `corrections` counts detected correction moments. Those three fields are present only when at least one session carried them. Session `title`s and `sessionFile` paths are local identifiers and are included as-is — strip them before forwarding the payload anywhere shared. With no sessions in the window the payload has empty `items` and zeroed `totals`.
+### `query` — Cross-Session Search
+
+Search the message text of every discovered agent session — "which sessions touched auth.py last week?", "what did I ask about migrations?" — and print matching sessions newest first, each with the matching turns and a snippet. The results come from a local, incrementally built search index (`search-index.json`, see [Cache files](#cache-files)): only new or changed session files are re-parsed, so the first run builds the index and later runs are fast. Everything stays on your machine; nothing is uploaded (see [Privacy](#privacy)). Design and the planned editor-UI follow-up: [specs/session-search.md](../specs/session-search.md).
+
+```bash
+ai-engineering-fluency query "migration"
+ai-engineering-fluency query "auth.py" --editor claudecode --since 30d
+ai-engineering-fluency query '"database migration"' --role user --json
+```
+
+| Option | Effect |
+|---|---|
+| `<text>` | Search text (required). Bare words match whole tokens, any of them; wrap a phrase in `"quotes"` for a verbatim match. |
+| `--editor <name>` | Only sessions from this editor: the adapter id (`claudecode`, `vscode`, ...) or (part of) its display name (`"Claude Code"`). |
+| `--repo <name>` | Only sessions whose repository or workspace path contains this text (case-insensitive). |
+| `--since <time>` | Only messages at/after this time: `24h`, `30d`, `4w`, or a `YYYY-MM-DD` / ISO date. |
+| `--role <role>` | Only `user` or `assistant` messages. |
+| `--limit <n>` | Maximum number of hits to show (default: 50). |
+| `--json` | Machine-readable JSON on stdout: `{ query, indexStats, sessionsMatched, totalMatchingMessages, hits[] }`, each hit with `sessionFile`, `editor`, `repository`, `role`, `timestamp`, `model`, `score`, `matchedTerms` and `snippet`. |
+| `--reindex` | Rebuild the whole index, ignoring stored fingerprints. |
+
+Ranking combines term frequency, how rare each term is across your history, exact-phrase bonuses and a recency boost (newest first on ties). With `--no-cache` the on-disk index is neither read nor written for the run, same as `cli-cache.json`.
+
+```
+🔍 Search: "migration" — 2 session(s), 3 matching message(s)
+   index: 1,204 session(s) · 98,412 message(s) · 41,007 term(s) · this run: 3 indexed, 1,201 unchanged, 0 removed
+
+Claude Code · rajbos/ai-engineering-fluency
+  ~/.claude/projects/…/session.jsonl
+  turn 3 · user · 2026-10-08T10:30:00.000Z · claude-sonnet-4-5 · score 8.42
+  …how do we handle the database migration in auth.py…
+```
+
+---
 
 ### Integration commands: `chart`, `usage-analysis`, `all`
 
@@ -426,9 +560,72 @@ These print the JSON payloads that the editor front-ends render — the Visual S
 
 ---
 
+### `serve` — Local HTTP API
+
+Run a small HTTP server (plain `node:http`, no extra dependencies) that serves the same JSON payloads the commands above print, so external tools — Stream Deck buttons, custom widgets, CI steps, Hammerspoon/Alfred scripts, internal dashboards — can poll them instead of shelling out to the CLI per call. Full reference with curl and poller examples: [features/LOCAL-API.md](../features/LOCAL-API.md).
+
+```bash
+ai-engineering-fluency serve                   # http://127.0.0.1:4770, random token printed once on start
+ai-engineering-fluency serve --port 8080
+ai-engineering-fluency serve --token my-secret # fixed token instead of a generated one
+ai-engineering-fluency serve --host 0.0.0.0 --allow-remote   # beyond localhost: refused without --allow-remote
+```
+
+| Option | Effect |
+|---|---|
+| `-p, --port <port>` | Port to listen on (default: `4770`; `0` picks a free port). |
+| `--host <host>` | Address to bind (default: `127.0.0.1`). A non-loopback host is **refused** unless `--allow-remote` is also passed — the data is sensitive — and a warning is printed when remote binding is allowed. |
+| `--token <token>` | Bearer token every request must send as `Authorization: Bearer <token>`. Default: randomly generated and printed once on start (never stored). A missing or wrong token gets `401`. |
+| `--allow-remote` | Allow binding a non-loopback `--host`. Every request still requires the token. |
+| `--watch-interval <ms>` | Re-stat the discovered session files every `<ms>` and push a `session` event on `GET /events` when one changes (default: `10000`; `0` disables). New files are picked up on the next `POST /refresh`. |
+
+Endpoints — all JSON, all requiring the token, and **no CORS headers** are ever sent (no `Access-Control-Allow-Origin`), so only local/same-origin tools can call the API:
+
+| Endpoint | Payload |
+|---|---|
+| `GET /health` | `{ status, version, lastParse, … }` |
+| `GET /stats` | Same payload as `stats --json` |
+| `GET /usage` | Same payload as `usage --json`. Like the CLI's JSON form, it always includes the per-model and cost breakdowns, so `?models` / `?cost` are accepted for parity with the CLI flags. |
+| `GET /fluency` | Same payload as `fluency --json` |
+| `GET /environmental` | Per-period CO₂/water/tree figures plus last-30-days comparisons |
+| `GET /work-items` | Work items grouped by pull request, issue and branch (the Work view's report) |
+| `GET /chart` | Same payload as `chart --json` |
+| `GET /usage-analysis` | Same payload as `usage-analysis --json` (never includes prompt text) |
+| `GET /sessions/recent?limit=N` | Most recently active sessions (default limit 10, clamped to max 200) |
+| `GET /events` | Server-Sent Events stream: `hello` on connect, `parse` after each (re-)parse, `session` when a watched session file changes on disk — live refresh without polling |
+| `POST /refresh` | Re-discover and re-parse the local session files. Rate-limited: at most one re-parse per 5 seconds by default — `429` with `retryAfterMs` when too soon, `202` while one is already running. |
+
+Every data endpoint also accepts `?fields=a.b,c` — a comma-separated list of dot-separated paths into the payload — so widgets can request smaller responses, e.g. `/usage?fields=today.tokens,today.estimatedCost`. Unknown paths are ignored; an empty `?fields=` gets `400`. See [features/LOCAL-API.md](../features/LOCAL-API.md) for the SSE stream and field-filter details.
+
+Every data response is wrapped in an envelope carrying `generatedAt` (when the response was built), `lastParse` (when the session files were last parsed — the freshness of the data) and `cache` (the parse cache's state):
+
+```json
+{ "generatedAt": "2026-10-15T10:30:00.000Z", "lastParse": "2026-10-15T10:29:58.000Z", "cache": { "enabled": true, "entries": 1204 }, "data": { } }
+```
+
+With no session files on the machine the endpoints return their usual empty payloads (`{}`, an empty chart, …) — never errors. The server is **read-only over local data**: `POST /refresh` only re-parses local files, and nothing is ever uploaded anywhere.
+
+---
+
 ## Configuration
 
-The CLI has **no configuration file and no settings of its own**. What it finds, and where, is controlled by the command-line options above, a handful of environment variables, and opt-ins in the tools it reads.
+What the CLI finds, and where, is controlled by the command-line options above, a handful of environment variables, and opt-ins in the tools it reads. In addition, the CLI keeps **one config file** for settings that have no flag of their own — today the monthly budget (see [`budget`](#budget--monthly-budget--alerts)):
+
+- **`~/.copilot-token-tracker/cli-config.json`** — plain JSON, managed with `ai-engineering-fluency budget set|clear` (hand-editing works; unknown keys are preserved). Shape:
+
+```json
+{
+  "version": 1,
+  "budget": {
+    "monthlyTokens": 100000000,
+    "monthlyCostUsd": 25,
+    "warningThresholdPct": 80,
+    "exceededThresholdPct": 100
+  }
+}
+```
+
+`monthlyTokens` / `monthlyCostUsd` are the monthly limits (0 or absent = disabled; cost is estimated at Copilot AI-Credit rates from `modelPricing.json`). `warningThresholdPct` / `exceededThresholdPct` are the alert thresholds (defaults 80 / 100). The configured budget shows up as `budget: { limit, spent, pct, … }` in `usage --json`, `all --json` and `segment --json`, and in the human `usage` / `segment` output.
 
 > Settings of the VS Code extension (`aiEngineeringFluency.*`, for example `sampleDataDirectory`) **do not apply** to the CLI.
 
@@ -477,7 +674,9 @@ The CLI writes these files under `~/.copilot-token-tracker/` (the folder name pr
 | File | Contents | Lifetime |
 |---|---|---|
 | `cli-cache.json` | Parsed per-file results, keyed on file path and modification time, so unchanged files are not re-parsed. Holds at most 20,000 entries. Saved every 30 seconds during a long run and when the CLI is stopped with Ctrl+C or `SIGTERM`, so an interrupted run keeps its progress. | Until the file changes. Discarded automatically when a new CLI version changes the cache format. |
-| `omp-segment-cache.json` | Last `segment` output. Once older than `--ttl`, it is still printed while one background process refreshes it. | `--ttl` minutes (default 5). |
+| `search-index.json` | The `query` command's inverted index over session message text (session file, editor, repo, timestamp, role, text, model per message). Re-indexed incrementally: only new or changed session files are re-parsed. | Until the file changes. Rebuilt automatically when the index format version changes; `--reindex` forces a rebuild. |
+| `cli-config.json` | The CLI's own settings (see [Configuration](#configuration)) — today the `budget` block. Written only by `budget set` / `budget clear`. | Until you change it. |
+| `omp-segment-cache.json` | Last `segment` output, including the `budget` state. Once older than `--ttl`, it is still printed while one background process refreshes it. | `--ttl` minutes (default 5). |
 | `omp-segment-refresh.lock` | ID of the process refreshing the `segment` output, so other terminals don't start a second scan. | Removed when that refresh ends; taken over if its process has exited. |
 
 To bypass the parse cache for one run, use `--no-cache`. To reset everything, delete the folder — it is rebuilt on the next run. The [library entry point](#programmatic-use) keeps its cache in memory and never touches these files.
@@ -524,6 +723,7 @@ Run `ai-engineering-fluency diagnostics` to see exactly which of these locations
 - With `--json`, progress output is suppressed and the result is written to **stdout** as a single JSON document, so `ai-engineering-fluency usage --json > usage.json` is safe. Errors and diagnostic log lines (such as a skipped oversized session file) go to **stderr**.
 - Token counts are plain numbers; the `…Formatted` fields in `segment --json` are display strings.
 - `stats --json`, `segment --json` and `memory-files --json` have small, documented shapes (above) that are intended for scripts. The integration payloads (`chart`, `usage-analysis`, `all`, and the `usage` / `fluency` payloads) mirror the extension's views and can change between releases — pin the package version if you depend on them.
+- For continuous consumption (a widget, a dashboard, a CI step that polls), run [`serve`](#serve--local-http-api) once and poll its localhost HTTP API instead — same payloads, continuously available, bearer-token auth. See [features/LOCAL-API.md](../features/LOCAL-API.md).
 - Exit code is `0` on success, including when no sessions are found (the JSON is then an empty object or empty payload), and when a `memory-files --json --server` read fails (see `serverMemories.error`). It is `1` when `memory-files --promote` cannot read the server memories, and on any unexpected error, which is printed to stderr.
 
 ---
@@ -593,7 +793,9 @@ Every session file is parsed once; later runs only re-parse files that changed.
 ## Privacy
 
 - Everything runs locally. The CLI reads session files from your disk and writes only its [cache files](#cache-files).
+- `query` searches a 100% local index (`search-index.json`): queries never leave your machine and the index is never added to any upload or sharing payload.
 - Nothing is uploaded. The only network call is `memory-files --server` (and `--repo` / `--promote`), which takes your github.com token from the GitHub CLI (`gh auth token`) and reads the repository's Copilot memories from `api.githubcopilot.com`. It is read-only.
+- [`serve`](#serve--local-http-api) exposes the same local data over a localhost HTTP API: loopback-only by default, a bearer token required on every request, no CORS headers, and read-only — its only mutating endpoint (`POST /refresh`) re-parses local files. It never uploads anything either.
 - `memory-files` reads local memory files' metadata only, never their content.
 - `skill-suggestions` prints the first prompt of your sessions in its text report. Its `--json` output leaves prompt text, the keywords taken from it and session titles out unless you pass `--include-prompts`, and `usage-analysis --json` only includes them with `--repeated-tasks`.
 

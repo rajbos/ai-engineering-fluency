@@ -10,11 +10,14 @@ import {
 import {
 	getUserById, getUserByGithubId, getUploadsForUser, upsertUser,
 	getAdminUserSummaries, getAdminDailyTotals, getAdminBreakdownRows, type AdminBreakdownRow, isConfiguredAdminLogin,
+	getRepoAiSpendBreakdown, getRepoAiSpendForUser,
 	type UploadRow, type UserRow, type UserUsageSummary, type AdminDailyRow,
 } from '../db.js';
 import { OAUTH_STATE_MAX_AGE_SECONDS } from '../config.js';
 import { getTeamInsights, parseTeamDays } from '../teamInsights.js';
 import { renderTeamInsights, teamInsightsCsv } from './teamPage.js';
+import { buildAiSpendPageData, renderAiSpendPage } from './aiSpendPage.js';
+import { PERIOD_RE, currentUtcPeriod } from '../validation/aiSpendSchema.js';
 import { renderAdminBreakdown } from './adminBreakdown.js';
 import { renderNavExtra } from '../nav.js';
 import { htmlSecurityHeaders, cspNonce } from '../securityHeaders.js';
@@ -294,6 +297,7 @@ dashboard.get('/team', (c) => {
     ${user.is_admin === 1 ? '<a href="/admin" class="nav-admin">Admin Dashboard</a>' : ''}
     <a href="/dashboard">My Dashboard</a>
     <strong aria-current="page">Team Insights</strong>
+    <a href="/ai-spend">AI spend</a>
     ${renderNavExtra(c, '/team')}
   </nav>
   <div class="header-user">
@@ -317,6 +321,43 @@ dashboard.get('/team/export', (c) => {
 	c.header('Content-Disposition', `attachment; filename="team-insights-${data.days}days.${format}"`);
 	if (format === 'json') return c.json(data);
 	return c.body(teamInsightsCsv(data), 200, { 'Content-Type': 'text/csv; charset=utf-8' });
+});
+
+/**
+ * GET /ai-spend?period=YYYY-MM — the "AI spend" panel: per-repository team aggregates reported
+ * by the PR AI-cost GitHub Action, for one UTC month (default: the current one). Cookie-auth;
+ * the projection is the team aggregate plus the viewer's own share (sharing-server/AGENTS.md).
+ */
+dashboard.get('/ai-spend', (c) => {
+	const user = getSessionUser(c);
+	if (!user) return c.redirect('/dashboard');
+
+	const period = c.req.query('period') ?? currentUtcPeriod();
+	if (!PERIOD_RE.test(period)) {
+		return c.text('"period" must be a YYYY-MM string.', 400);
+	}
+
+	const data = buildAiSpendPageData(getRepoAiSpendBreakdown(period), getRepoAiSpendForUser(user.id, period), period);
+	return c.html(layout(c, 'AI spend', `
+<div class="header">
+  <h1><img src="/icon.png" class="header-icon" alt="AI Engineering Fluency"></h1>
+  <span class="spacer"></span>
+  <nav class="header-nav" aria-label="Pages">
+    ${user.is_admin === 1 ? '<a href="/admin" class="nav-admin">Admin Dashboard</a>' : ''}
+    <a href="/dashboard">My Dashboard</a>
+    <a href="/team">Team Insights</a>
+    <strong aria-current="page">AI spend</strong>
+    ${renderNavExtra(c, '/ai-spend')}
+  </nav>
+  <div class="header-user">
+    ${user.avatar_url ? `<img src="${h(user.avatar_url)}" class="avatar-sm" alt="">` : ''}
+    <span class="user-name">${h(user.github_name ?? user.github_login)}</span>
+    <a href="/auth/logout">Sign out</a>
+  </div>
+</div>
+<div class="content">
+${renderAiSpendPage(data, cspNonce(c))}
+</div>`));
 });
 
 // ── HTML Rendering ────────────────────────────────────────────────────────────
@@ -1275,6 +1316,7 @@ function dashboardPage(c: Context, user: UserRow, uploads: UploadRow[], isAdmin:
     ${isAdmin ? '<a href="/admin" class="nav-admin">Admin Dashboard</a>' : ''}
     <strong aria-current="page">My Dashboard</strong>
     <a href="/team">Team Insights</a>
+    <a href="/ai-spend">AI spend</a>
     ${renderNavExtra(c, '/dashboard')}
   </nav>
   <div class="header-user">
@@ -1668,6 +1710,7 @@ function adminDashboardPage(
     <strong aria-current="page">Admin Dashboard</strong>
     <a href="/dashboard">My Dashboard</a>
     <a href="/team">Team Insights</a>
+    <a href="/ai-spend">AI spend</a>
     ${renderNavExtra(c, '/admin')}
   </nav>
   <div class="header-user">

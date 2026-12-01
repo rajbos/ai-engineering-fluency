@@ -4,8 +4,7 @@
 import { Command } from 'commander';
 import { discoverSessionFiles, calculateUsageAnalysisStats } from '../helpers';
 import { shouldOutputJson } from '../commandUtils';
-import { createEmptyUsageAnalysisStats, createUsageAnalysisPayload } from './payloads';
-import { withUsageAnalysisViewStats } from '../usageAnalysisView';
+import { buildUsageAnalysisPayload, createEmptyUsageAnalysisStats } from './payloads';
 
 export const usageAnalysisCommand = new Command('usage-analysis')
 	.description('Output usage analysis stats for the usage analysis webview')
@@ -24,7 +23,7 @@ export const usageAnalysisCommand = new Command('usage-analysis')
 		const sessionStats = files.length === 0
 			? createEmptyUsageAnalysisStats(now)
 			: await calculateUsageAnalysisStats(files, { includeRepeatedTasks: Boolean(options.repeatedTasks) });
-		const stats = await withUsageAnalysisViewStats(files, sessionStats, { workspaceFolderPaths: [process.cwd()] });
-		const payload = createUsageAnalysisPayload(stats, now);
+		// Shared with the `serve` API's GET /usage-analysis (without repeated tasks there: they carry prompt text)
+		const payload = await buildUsageAnalysisPayload(files, sessionStats, now);
 		process.stdout.write(JSON.stringify(payload));
 	});
