@@ -17,8 +17,8 @@ Backlog items are local-only; nothing is uploaded.
 
 ## CLI
 
-See [`backlog` in the CLI reference](../cli/README.md#backlog--optimization-backlog). `--apply <id>` is a dry run until `--write` is added.
+See [`backlog` in the CLI reference](../cli/README.md#backlog--optimization-backlog). `--apply <id>` is a dry run until `--write` is added. `--apply <id> --pr` opens a pull request through `openBacklogPr()` in `src/optimizationBacklogPr.ts` (git and `gh` are injected, so it is testable and host-neutral).
 
 ## Not yet done
 
-Follow-ups from #2806: the `--pr` option (branch, commit, `gh pr create`), the extension/other-host view with an Apply button and diff preview, and localized strings for it.
+Follow-ups from #2806: the extension/other-host view with an Apply button and diff preview, and localized strings for it.
