@@ -35,7 +35,7 @@ Requires **Node.js 22.14 or later**. The first run parses every session file it 
 | [`memory-files`](#memory-files--copilot-memory-files-hygiene-report) | Copilot agent memory-file hygiene | `--json`, `--stale-days`, `--large-kb`, `--server`, `--repo`, `--limit`, `--promote` |
 | [`curation`](#curation--tool-curation-report) | MCP servers and skills you load but don't use | `--json`, `--window` |
 | [`skill-suggestions`](#skill-suggestions--repeated-tasks) | Tasks you keep prompting for by hand (skill candidates) | `--json`, `--include-prompts` |
-| [`backlog`](#backlog--optimization-backlog) | Turn insights into reviewable changes: skill scaffolds, unused MCP/skill removal, memory promotion | `--json`, `--include-prompts`, `--server`, `--repo`, `--window`, `--apply`, `--write` |
+| [`backlog`](#backlog--optimization-backlog) | Turn insights into reviewable changes: skill scaffolds, unused MCP/skill removal, memory promotion | `--json`, `--include-prompts`, `--server`, `--repo`, `--window`, `--apply`, `--write`, `--pr` |
 | [`segment`](#segment--prompt-segment) | Compact, cached one-liner for shell prompts | `--ttl`, `--refresh`, `--hide-zero`, `--json` |
 | [`budget`](#budget--monthly-budget--alerts) | Monthly token/cost budget and burn-rate alerts | `--json`; subcommands `set`, `clear` |
 | [`chart`](#integration-commands-chart-usage-analysis-all) | Daily usage payload (integration) | `--json`, `-v, --verbose` |
@@ -368,9 +368,10 @@ ai-engineering-fluency backlog --json --include-prompts
 ai-engineering-fluency backlog --server              # Also consider server-side Copilot memories (network + gh)
 ai-engineering-fluency backlog --apply <id>          # Dry run: print the planned change
 ai-engineering-fluency backlog --apply <id> --write  # Write it, then review with git diff
+ai-engineering-fluency backlog --apply <id> --pr     # New branch, commit, push, open a PR with gh (never merges)
 ```
 
-`--apply` never writes without `--write`, and writes only inside the current directory. Nothing is deleted: a removed MCP entry leaves a `.bak` copy of the whole config file, and a disabled skill's `SKILL.md` is renamed to `SKILL.md.bak`. `--window` sets the look-back (days) for "unused"; `--repo` selects the repository for server memories (and implies `--server`).
+`--pr` needs a clean working tree and a checked-out branch, creates `backlog/<id>`, commits only the touched files, pushes, and runs `gh pr create` against the branch you started on; it never commits to your current branch and never merges. `--apply` never writes without `--write` (or `--pr`), and writes only inside the current directory. Nothing is deleted: a removed MCP entry leaves a `.bak` copy of the whole config file, and a disabled skill's `SKILL.md` is renamed to `SKILL.md.bak`. `--window` sets the look-back (days) for "unused"; `--repo` selects the repository for server memories (and implies `--server`).
 
 ---
 
