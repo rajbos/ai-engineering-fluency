@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "description": "Model pricing data - costs per million tokens. Each model has direct provider/API pricing at the top level (used as a reference); models billed through GitHub Copilot AI Credits also include a `copilotPricing` block reflecting GitHub's published per-token rates (1 AI credit = $0.01).",
   "metadata": {
-    "lastUpdated": "2026-11-22",
+    "lastUpdated": "2026-11-30",
     "sources": [
       {
         "name": "OpenAI API Pricing",
@@ -20,6 +20,12 @@
         "url": "https://pricepertoken.com/pricing-page/provider/mistral-ai",
         "retrievedDate": "2026-05-06",
         "note": "Cross-referenced with https://openrouter.ai/mistralai and https://ai-pricing.info/mistral"
+      },
+      {
+        "name": "Mistral Large 4 rates via litellm model catalog",
+        "url": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
+        "retrievedDate": "2026-11-30",
+        "note": "mistral/mistral-large-4 and mistral/mistral-large-4-0 entries (input $0.70/M, cached read $0.07/M, output $2.10/M); each entry's source field points at https://docs.mistral.ai/models/mistral-large-4-0"
       },
       {
         "name": "Anthropic Claude Pricing",
@@ -823,8 +829,9 @@
       "cachedInputCostPerMillion": 0.5
     },
     "mistral-large-4-0-3": {
-      "inputCostPerMillion": 0.5,
-      "outputCostPerMillion": 1.5,
+      "inputCostPerMillion": 0.7,
+      "cachedInputCostPerMillion": 0.07,
+      "outputCostPerMillion": 2.1,
       "category": "Mistral models",
       "tier": "unknown",
       "displayNames": [
@@ -832,8 +839,9 @@
       ]
     },
     "mistral-large-4-0": {
-      "inputCostPerMillion": 0.5,
-      "outputCostPerMillion": 1.5,
+      "inputCostPerMillion": 0.7,
+      "cachedInputCostPerMillion": 0.07,
+      "outputCostPerMillion": 2.1,
       "category": "Mistral models",
       "tier": "unknown",
       "displayNames": [
