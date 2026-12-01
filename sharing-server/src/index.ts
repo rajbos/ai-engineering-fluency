@@ -50,8 +50,10 @@ export {
 	type TeamPracticeFluency,
 	type FluencyStageCount,
 	type FluencyCategoryDistribution,
+	type PracticeTrendPoint,
+	type AdminPracticeUser,
 } from './teamInsights.js';
-export { computeTeamPracticeInsights, computeTeamPracticeInsightsFromRows } from './teamPracticeInsights.js';
+export { computeTeamPracticeInsights, computeTeamPracticeInsightsFromRows, computeAdminPracticeInsights } from './teamPracticeInsights.js';
 
 // Auth — reuse so downstream endpoints authenticate the *same* user as core uploads.
 // This is what makes the two datasets joinable on `user_id`.
@@ -95,12 +97,14 @@ export {
 	getUserFluencyScore,
 	getAdminUserSummaries,
 	getAdminDailyTotals,
+	getAdminPracticeRows,
 	type SchemaExtension,
 	type UserRow,
 	type UserUsageSummary,
 	type AdminDailyRow,
 	type UploadRow,
 	type AdminUploadRow,
+	type AdminPracticeRow,
 	type UploadEntry,
 	type UploadPractice,
 } from './db.js';
