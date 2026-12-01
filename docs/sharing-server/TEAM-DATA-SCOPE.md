@@ -81,6 +81,25 @@ Model mix vs. estimated cost per team is covered by the existing `model` +
 `estimatedCostUsd` aggregates (per-model tokens, share, uploaders, cost) and the model
 trend; no additional field was needed.
 
+## Repo AI spend (issue #2805)
+
+The PR AI-cost GitHub Action (`github-action/`) reports **repo-level aggregates only** to
+`POST /api/repos/:owner/:repo/ai-spend` (sessions, interactions, tokens, estimated cost,
+Copilot AI credits, corrections, work-item count — a closed allowlist enforced by
+`validation/aiSpendSchema.ts`; no session detail, titles, paths or prompt text). The
+`/ai-spend` dashboard panel and `GET /api/repos/:owner/:repo/ai-spend` render these as
+**team aggregates per repository label plus the distinct-uploader count and the viewer's
+own totals/share** — the same label projection as the work-context breakdowns above.
+
+**Trust model (deliberate, no repo-ownership check):** any bearer-authenticated team
+member may report aggregates for any valid `owner/repo` slug. Verifying that the token
+holder can actually see the repository would need extra GitHub API calls and scopes (more
+login complexity), which was ruled out for this server: it is a trusted-team tool where
+every member is authenticated, rows are stored per uploader and upserted idempotently per
+(user, repo, period, PR), the upload rate limit applies, and per-user rows are never
+exposed on any member surface. The accepted residual risk is that a member can inflate
+another repo's aggregates — the same trust level as the existing `/api/upload`.
+
 ## Why this set
 
 The question the Team Server answers for a team lead is *"how is the team
@@ -115,7 +134,10 @@ fields above let the pages answer:
   the shape above (`validatePractice` for the `practice` object);
   `teamBreakdowns.ts` builds the identity-free aggregates and
   `teamPracticeInsights.ts` the practice projection; `routes/adminBreakdown.ts`
-  renders the named admin detail.
+  renders the named admin detail. The repo AI-spend surface is enforced by
+  `validation/aiSpendSchema.ts` (closed allowlist on ingest) and
+  `routes/aiSpendPage.ts` (team aggregate + uploader count + own share only on the
+  `/ai-spend` panel).
 - Tests: `sharing-server/src/test/teamInsights.test.ts`,
   `sharing-server/src/test/teamPracticeInsights.test.ts` and
   `teamDashboard.test.ts` seed peer identity sentinels and assert they never reach
