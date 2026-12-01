@@ -17,6 +17,7 @@ import { segmentCommand } from './commands/segment';
 import { curationCommand } from './commands/curation';
 import { memoryFilesCommand } from './commands/memoryFiles';
 import { skillSuggestionsCommand } from './commands/skillSuggestions';
+import { costByRepoCommand } from './commands/costByRepo';
 import { serveCommand } from './commands/serve';
 import { workItemsCommand } from './commands/workItems';
 import { queryCommand } from './commands/query';
@@ -65,6 +66,7 @@ export function createProgram(): Command {
 	program.addCommand(curationCommand);
 	program.addCommand(memoryFilesCommand);
 	program.addCommand(skillSuggestionsCommand);
+	program.addCommand(costByRepoCommand);
 	program.addCommand(serveCommand);
 	program.addCommand(workItemsCommand);
 	program.addCommand(queryCommand);
