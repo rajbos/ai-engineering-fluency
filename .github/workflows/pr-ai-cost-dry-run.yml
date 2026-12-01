@@ -1,0 +1,58 @@
+name: PR AI cost (dry run)
+
+# In-repo dry run of the distributable action in github-action/ (issue #2805,
+# follow-up #2858). Runs on every PR but only posts a comment when the PR carries
+# the `ai-cost-test` label — everything else is a dry run (comment-on-pr: false),
+# so the action's outputs are computed and logged without touching the PR.
+#
+# NOTE: this file is under .github/workflows/, which guard-agent-config.yml
+# protects for agent-authored PRs — merging requires the `agent-config-approved`
+# label applied by a human (rajbos).
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+    inputs:
+      pr-number:
+        description: 'PR to attribute (default: the pull_request event PR; set for manual runs)'
+        required: false
+        type: string
+      mode:
+        description: 'Action mode'
+        required: false
+        type: choice
+        default: comment
+        options: [comment, report, both]
+
+permissions:
+  contents: read
+  pull-requests: write   # only used when the ai-cost-test label is present
+
+concurrency:
+  group: pr-ai-cost-dry-run-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ai-cost:
+    name: AI cost (dry run)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: PR AI cost
+        uses: ./github-action
+        with:
+          mode: ${{ inputs.mode || 'comment' }}
+          # Dry run unless the PR is labeled ai-cost-test.
+          comment-on-pr: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ai-cost-test') }}
+          pr-number: ${{ inputs.pr-number }}
+          window-days: '30'
+          cli-version: latest
