@@ -1719,4 +1719,9 @@
   ,"mssql_list_databases": "MSSQL List Databases"
   ,"nuget": "NuGet"
   ,"uninstall_system_dotnet_sdk": "Uninstall System .NET SDK"
+  ,"pylance-mcp-server-pylanceImports": "PyCharm MCP: Imports"
+  ,"pylance-mcp-server-pylanceInstalledTopLevelModules": "PyCharm MCP: Installed Top-Level Modules"
+  ,"pylance-mcp-server-pylancePythonEnvironments": "PyCharm MCP: Python Environments"
+  ,"pylance-mcp-server-pylanceRunCodeSnippet": "PyCharm MCP: Run Code Snippet"
+  ,"report_customization_migration": "Report Customization Migration"
 }
