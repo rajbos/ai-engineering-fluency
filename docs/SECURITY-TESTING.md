@@ -1,0 +1,192 @@
+# Security testing and pen-test plan
+
+This document defines the security checks we want in place for everything we publish.
+It is the catalog the pen test is derived from: each check has a stable ID, a tier (how
+often it runs) and a status, so each gap can become an issue.
+
+- To **report** a vulnerability, follow [SECURITY.md](../SECURITY.md); do not open a public issue.
+- The sharing server's privacy contract is authoritative in
+  [sharing-server/AGENTS.md](../sharing-server/AGENTS.md). This plan tests it, it does not restate it.
+- [VALIDATION.md](VALIDATION.md) describes the functional checks that already exist.
+
+## Method
+
+1. **Inventory** the surfaces and their trust boundaries (below).
+2. **Threat-model each surface with STRIDE** (below): for every surface, ask which of the six
+   threat categories apply and write the concrete threat.
+3. **Turn each threat into a check** with an ID, a tier and a status.
+4. **Rank** gaps by likelihood × impact and file one issue per implementable check.
+
+### STRIDE categories used here
+
+| Letter | Threat | Violated property | Typical question for us |
+|---|---|---|---|
+| **S** | Spoofing | Authenticity | Can someone act as another user, server, publisher or workflow? |
+| **T** | Tampering | Integrity | Can data, code, a build artifact or an update be altered? |
+| **R** | Repudiation | Non-repudiation | Can an action happen with no trace of who did it? |
+| **I** | Information disclosure | Confidentiality | Can prompts, paths, repo names, tokens or peer data leak? |
+| **D** | Denial of service | Availability | Can input exhaust CPU, memory, disk or the service? |
+| **E** | Elevation of privilege | Authorization | Can a lower-privileged actor reach higher-privileged behavior? |
+
+### Tiers
+
+| Tier | Meaning |
+|---|---|
+| **PR** | Automated on every pull request |
+| **Sched** | Automated on a schedule or per release |
+| **Manual** | Hands-on pen test, per release or quarterly; agent-assisted where possible |
+
+### Status
+
+**Have** (exists today), **Partial** (exists but incomplete), **Gap** (to implement).
+Status reflects what was observed in the repository when this was written; verify before relying on it.
+
+### Rules of engagement
+
+- Test only isolated fixtures and local instances. Never read user or production data, never call
+  live GitHub, never attack the production sharing-server deployment or the marketplaces.
+- Never launch a real editor or IDE (see [AGENTS.md](../AGENTS.md)); use headless tooling.
+- Use synthetic sentinel values in test data (fake peer names, repo names, tokens) so a leak is greppable.
+- Findings go to private vulnerability reporting while unfixed; file public issues only for
+  hardening work that discloses nothing exploitable.
+
+## Surfaces and trust boundaries
+
+| ID | Surface | What crosses the boundary | Highest-risk data |
+|---|---|---|---|
+| **SS** | Sharing server (`sharing-server/`, npm package, `ghcr.io` image) | Network requests from members, admins, anonymous users; GitHub OAuth; uploads from extensions | Personal rollups, team data, identity |
+| **WV** | Webviews (VS Code, Visual Studio, JetBrains, desktop panels) | Untrusted text from session logs rendered as HTML; `postMessage` commands | Prompts, file paths, repo names |
+| **DK** | Desktop app (`desktop/`, Electron) | IPC, external URLs, auto-update, stored credentials | Team-server token, local logs |
+| **PA** | Local parsers and shared `src/` (also used by CLI) | Session files written by other tools or by an attacker-influenced repo | Host filesystem, CPU, memory |
+| **CL** | CLI, npm package, `github-action/` | Arguments, environment, uploads, action inputs | Tokens, uploaded rollups |
+| **AG** | Agents and skills (`.github/`, `.claude/`, Copilot plugin `copilot-app/`) | Model input from issues/PRs/log files; commands skills run | Repo write access, secrets |
+| **CI** | CI/CD and release workflows (`.github/workflows/`) | Fork PRs, issue text, third-party actions, publish tokens | Publish credentials, repo write |
+| **DS** | Distribution (VS Code Marketplace, Open VSX, JetBrains, Visual Studio, npm, GitHub Releases) | Installed artifacts | Users' machines |
+| **DA** | Data at rest and exported/shared data (local caches, exports, share cards, Azure storage loader, badge app) | Files and uploads | PII, repo names, tokens |
+
+## STRIDE analysis per surface
+
+Each row is a threat and the check that tests or prevents it.
+
+### SS: Sharing server
+
+| Check | STRIDE | Threat | Check / pen-test action | Tier | Status |
+|---|---|---|---|---|---|
+| SS-01 | S | Forged or replayed session cookie, bearer token or OAuth callback (state/CSRF) | Fuzz session and token handling; verify OAuth `state` and redirect URI validation; cookie flags (`HttpOnly`, `Secure`, `SameSite`) | Manual | Gap |
+| SS-02 | S | Uploader claims another user's identity | Verify identity is derived only from the authenticated principal, never from body or query | PR | Partial (contract tests) |
+| SS-03 | T | State-changing routes accept cross-site requests | CSRF test on every non-GET route and on logout/admin actions | Manual | Gap |
+| SS-04 | T | Upload payload alters another user's data or injects stored script | Boundary-value and malformed upload tests; stored-XSS sentinel in every uploaded string | PR | Partial |
+| SS-05 | R | Admin actions leave no audit trail | Review which admin and delete actions are logged and for how long | Manual | Gap |
+| SS-06 | I | IDOR: user A reads user B's personal data via ids or query params | Authorization matrix: anonymous / user A / user B / admin against every route | PR | Partial |
+| SS-07 | I | Team surfaces leak peer identity or label-to-peer pairing | Sentinel tests over full HTML, embedded scripts, JSON, CSV (contract in `sharing-server/AGENTS.md`) | PR | Have |
+| SS-08 | I | Personalized responses cached by a proxy | Assert `Cache-Control: private, no-store` on personal, team and admin responses | PR | Partial |
+| SS-09 | I | Error pages, stack traces or headers disclose internals | Review error handling and response headers | Manual | Gap |
+| SS-10 | T/I | XSS in server-rendered pages | Verify CSP nonce coverage (`securityHeaders.ts`) and escaping on every rendered field; CSP evaluator pass | PR + Manual | Partial |
+| SS-11 | T/I | SQL injection or unsafe query construction | Static review of `db.ts` and routes for string-built SQL; fuzz query params | Sched | Gap |
+| SS-12 | D | Large or many uploads, expensive aggregate queries, unauthenticated floods | Body size limits, rate limiting, query-cost review, period-parameter abuse | Manual | Gap |
+| SS-13 | E | Non-admin reaches admin routes or the breakdown page | Server-side authz test for every admin route; no reliance on hidden links | PR | Partial |
+| SS-14 | E | Downstream `extend` routes bypass the contract | Document and test that `createApp({ extend })` routes must authenticate | Manual | Gap |
+| SS-15 | T | Container image or deploy pipeline compromise | Scan the `ghcr.io` image (CVE scan), run as non-root, minimal base, verify attestation | Sched | Gap |
+| SS-16 | I | Secrets (OAuth client secret, DB path) leak through config, logs or the image | Secret scan of the image and config docs; log review | Sched | Gap |
+
+### WV: Webviews
+
+| Check | STRIDE | Threat | Check / pen-test action | Tier | Status |
+|---|---|---|---|---|---|
+| WV-01 | T/E | Hostile session text (prompt, path, tool name, workspace name) becomes script in a panel | Render every panel with XSS sentinels in every string field; assert no execution and escaped output | PR | Gap |
+| WV-02 | E | Webview `postMessage` commands trigger privileged host actions with attacker-chosen arguments | Review each handler in the message contract; send malformed and out-of-contract messages; validate args (paths, URLs, ids) | PR | Partial (`check:contract`) |
+| WV-03 | T | Missing or weak CSP in a host's webview | Assert a nonce-based CSP in every panel and every host (VS Code, VS, JetBrains, desktop) | PR | Partial |
+| WV-04 | S/E | Webview opens arbitrary URLs or `file:` / `command:` links | Allowlist link schemes; test link-click handling | PR | Gap |
+| WV-05 | I | Panels fetch remote resources (images, fonts) that leak usage | Assert no unexpected network requests during render | Sched | Gap |
+
+### DK: Desktop app (Electron)
+
+| Check | STRIDE | Threat | Check / pen-test action | Tier | Status |
+|---|---|---|---|---|---|
+| DK-01 | E | Renderer compromise reaches Node | Assert `contextIsolation: true`, `nodeIntegration: false`, and `sandbox: true` on **every** `BrowserWindow`. The main panel window currently sets `sandbox: false` (`desktop/src/main.ts`); confirm it is required or fix | PR | Partial |
+| DK-02 | E | IPC channels trust renderer input | Inventory IPC handlers, validate sender and arguments | Manual | Gap |
+| DK-03 | S/E | `shell.openExternal` and navigation open attacker URLs | Verify scheme allowlist (`https` only) and `will-navigate` / `setWindowOpenHandler` | PR | Partial |
+| DK-04 | T | Auto-update serves a tampered build | Confirm update channel is signed/verified and uses HTTPS; check attestation use | Manual | Gap |
+| DK-05 | I | Team-server token stored in plaintext | Verify storage uses OS-backed encryption (`safeStorage`) and is never logged | Manual | Gap |
+| DK-06 | T | Electron fuses and ASAR integrity not hardened | Run electronegativity/fuse check on the packaged app | Sched | Gap |
+
+### PA: Local parsers and shared `src/`
+
+| Check | STRIDE | Threat | Check / pen-test action | Tier | Status |
+|---|---|---|---|---|---|
+| PA-01 | D | Crafted session file causes catastrophic regex backtracking or unbounded memory | Fuzz each editor adapter's parser with oversized, deeply nested and malformed JSONL/SQLite; time and memory budgets | Sched | Gap |
+| PA-02 | T/I | Path traversal or symlink following from paths stored in session logs | Test every place a path from a log is opened or displayed | PR | Gap |
+| PA-03 | T | Prototype pollution via parsed JSON keys (`__proto__`, `constructor`) | Fuzz-in `__proto__` keys through every parser and merge helper | PR | Gap |
+| PA-04 | E | Parsers execute or evaluate content (dynamic `require`, `eval`, shell-out) | Lint rules and a grep gate against `eval`, `new Function`, `child_process` with interpolation | PR | Partial (ESLint, CodeQL) |
+| PA-05 | I | SQLite readers load attacker-controlled DBs unsafely | Open read-only; review extension loading is disabled | Manual | Gap |
+
+### CL: CLI, npm package and GitHub Action
+
+| Check | STRIDE | Threat | Check / pen-test action | Tier | Status |
+|---|---|---|---|---|---|
+| CL-01 | E | Argument or environment injection into spawned processes | Review every `spawn`/`exec`; require argument arrays, no shell | PR | Partial (CodeQL) |
+| CL-02 | I | Tokens leak to logs, error output or upload payloads | Sentinel-token test across CLI commands, the Action and its logs | PR | Gap |
+| CL-03 | T | Action inputs (repo, PR title) used unsafely in the Action or its shell steps | Review `github-action/` for script injection from event data | Manual | Gap |
+| CL-04 | S | Dependency confusion or typosquat of the npm package names | Reserve and monitor the names; verify package provenance | Sched | Gap |
+| CL-05 | T | Committed `github-action/dist` differs from its source | CI check that rebuilding `dist` yields no diff | PR | Gap |
+
+### AG: Agents and skills
+
+| Check | STRIDE | Threat | Check / pen-test action | Tier | Status |
+|---|---|---|---|---|---|
+| AG-01 | T/E | Prompt injection through issue/PR/log text drives an agent to run commands or exfiltrate secrets | Classify skills by risk (see `.github/skills/README.md`); test agents with injected issue bodies; least-privilege tokens | Manual | Partial |
+| AG-02 | E | Agent changes CI or agent config without review | `guard-agent-config` workflow enforces human review | PR | Have |
+| AG-03 | I | Skills that read real session data send it off-machine | Review each skill's network and upload behavior against its classification | Manual | Partial |
+| AG-04 | T | Mirror drift between `.github` and `.claude` hides unreviewed changes | `validate-agent-mirror` | PR | Have |
+
+### CI: CI/CD and release pipeline
+
+| Check | STRIDE | Threat | Check / pen-test action | Tier | Status |
+|---|---|---|---|---|---|
+| CI-01 | E | Workflow script injection from untrusted event text (`${{ github.event.* }}` in `run:`) | actionlint plus zizmor on every PR | PR | Partial (actionlint) |
+| CI-02 | E | `pull_request_target` or `workflow_run` runs fork code with secrets | Grep gate and review; documented exceptions only | PR | Partial |
+| CI-03 | T | Third-party actions not pinned to a commit SHA | Pinning check (`actions-lock`) | PR | Have |
+| CI-04 | E | Over-broad `GITHUB_TOKEN` permissions | Require top-level `permissions: {}` or read-only with job-level grants | PR | Partial |
+| CI-05 | T/I | Publish tokens exposed to PR-triggered jobs | Review environment protection and secret scope for the publish workflows | Manual | Gap |
+| CI-06 | T | Vulnerable or malicious dependencies | `dependency-review`, Dependabot, `pnpm audit` in CI, lockfile integrity | PR | Partial |
+| CI-07 | T | Repo posture drift | OpenSSF Scorecards | Sched | Have |
+| CI-08 | T | Static analysis gaps | CodeQL | PR | Have |
+
+### DS: Distribution
+
+| Check | STRIDE | Threat | Check / pen-test action | Tier | Status |
+|---|---|---|---|---|---|
+| DS-01 | T | Released artifact differs from the built one | Artifact attestations verified in a release dry run (`gh attestation verify`) | Sched | Partial |
+| DS-02 | S | Lookalike listing of the extension on a marketplace | Periodic search and report of impostors | Sched | Gap |
+| DS-03 | T | Unneeded files (source maps, test data, `.env`) shipped in packages | Inspect each packaged artifact's file list in CI | PR | Gap |
+| DS-04 | I | Extension requests broader permissions or activation than needed | Review manifests (`package.json`, JetBrains `plugin.xml`, VS manifest) | Manual | Gap |
+
+### DA: Data at rest and shared data
+
+| Check | STRIDE | Threat | Check / pen-test action | Tier | Status |
+|---|---|---|---|---|---|
+| DA-01 | I | Local caches or exports contain prompts, titles or repo URLs and sit world-readable | File permission review; confirm sensitive fields are off by default | Manual | Partial |
+| DA-02 | I | Share cards and exports reveal more than intended | Inspect output with sentinel data | PR | Gap |
+| DA-03 | I | Azure storage data and loader credentials | Review credential handling and the data classification of stored entities | Manual | Gap |
+| DA-04 | T | Badge app code fetched and run on a device | Verify source integrity and what the device can do with it | Manual | Gap |
+
+## Cross-cutting: repudiation and logging
+
+Repudiation (R) is the weakest STRIDE area for a local-first product. The only server-side
+checks are SS-05 (admin audit trail) and a review that logs never contain tokens or peer data (CL-02).
+Decide explicitly whether the sharing server should keep an audit log before treating R as covered.
+
+## Suggested order
+
+1. **SS** (network-facing, multi-user) → 2. **WV + DK** (XSS and Electron isolation) →
+3. **CI + DS** (supply chain) → 4. **PA + CL** (parsers, CLI) → 5. **AG, DA**.
+
+## Turning checks into work
+
+- File one issue per **Gap** or **Partial** check, titled with the check ID (for example
+  `SS-03: CSRF test for state-changing routes`), carrying its STRIDE letter, tier and
+  where the test should live.
+- Automated checks (tier PR/Sched) belong in `pnpm test`, `check:interaction`, or a workflow;
+  update the check's status here when it lands.
+- Re-run the manual tier before each release and after a significant change to the sharing server,
+  the webview message contract, or the desktop IPC surface.
