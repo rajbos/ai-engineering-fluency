@@ -51,7 +51,7 @@ workflows:
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880'
         - 'dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d'
-        - 'github/codeql-action@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea'
+        - 'github/codeql-action@915412ff23e8b7659517e607487dbeae018f2934'
         - 'gradle/actions@8da46b539cd8fe6ab27ca75128919a18d757604c'
         - 'microsoft/setup-msbuild@30375c66a4eea26614e0d39710365f22f8b0af57'
         - 'step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c'
@@ -164,7 +164,7 @@ workflows:
     '.github/workflows/scorecards.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
-        - 'github/codeql-action@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea'
+        - 'github/codeql-action@915412ff23e8b7659517e607487dbeae018f2934'
         - 'ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5'
         - 'step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c'
     '.github/workflows/sharing-server-bootstrap.yml':
@@ -384,9 +384,9 @@ dependencies:
         commit: 'sha1-39c9da973b7ce3fd4d9632672a0c355bdd733d89'
         owner_id: 250887205
         repo_id: 1141647711
-    'github/codeql-action@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea':
-        ref: 'v4.39.4'
-        commit: 'sha1-1bd86f2fdb4b86187fa4059f16f31a3202acc9ea'
+    'github/codeql-action@915412ff23e8b7659517e607487dbeae018f2934':
+        ref: 'v4.39.5'
+        commit: 'sha1-915412ff23e8b7659517e607487dbeae018f2934'
         owner_id: 9919
         repo_id: 259445878
     'github/evals-action@cd81fcdd4c5c9155d7324ff2e4e77ad805bc8d46':
