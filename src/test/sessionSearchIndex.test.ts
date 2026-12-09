@@ -9,7 +9,9 @@ import * as path from 'path';
 import {
 	compactIndex,
 	createEmptyIndex,
+	DEFAULT_MAX_INDEXED_SESSIONS,
 	deserializeIndex,
+	enforceSessionCap,
 	extractMessagesFromSessionContent,
 	fingerprintKey,
 	indexStats,
@@ -95,10 +97,10 @@ test('updateSearchIndex indexes new files and skips unchanged fingerprints', () 
 	const index = createEmptyIndex();
 	const s = source('/sessions/a.jsonl', [{ role: 'user', text: 'how do migrations work' }], stamp(1000, 50));
 	const first = updateSearchIndex(index, [s]);
-	assert.deepEqual(first, { indexed: 1, unchanged: 0, removed: 0, messagesIndexed: 1 });
+	assert.deepEqual(first, { indexed: 1, unchanged: 0, removed: 0, capped: 0, messagesIndexed: 1 });
 
 	const second = updateSearchIndex(index, [s]);
-	assert.deepEqual(second, { indexed: 0, unchanged: 1, removed: 0, messagesIndexed: 0 });
+	assert.deepEqual(second, { indexed: 0, unchanged: 1, removed: 0, capped: 0, messagesIndexed: 0 });
 	assert.equal(indexStats(index).messages, 1);
 });
 
@@ -152,6 +154,48 @@ test('pruneIndex + compact keeps queries correct for surviving sessions', () => 
 	compactIndex(index);
 	assert.equal(index.terms['drop'], undefined);
 	assert.ok(index.terms['keep']);
+});
+
+test('recency cap keeps the most recently active sessions and drops the rest', () => {
+	const index = createEmptyIndex();
+	const sessions = [1, 2, 3, 4, 5].map(i => source(`/s/s${i}.jsonl`, [
+		{ role: 'user', text: `term${i} payload` },
+	], stamp(1000 + i), { lastInteraction: `2026-10-0${i}T00:00:00.000Z` }));
+	const stats = updateSearchIndex(index, sessions, { maxSessions: 3 });
+	assert.equal(stats.capped, 2);
+	assert.deepEqual(index.sessions.map(s => s.file).sort(), ['/s/s3.jsonl', '/s/s4.jsonl', '/s/s5.jsonl'], 'the three newest survive');
+	assert.deepEqual(Object.keys(index.byFile).sort(), ['/s/s3.jsonl', '/s/s4.jsonl', '/s/s5.jsonl']);
+	// Dropped sessions' postings are removed eagerly (ordinals rewritten, no aliasing).
+	assert.equal(searchIndex(index, { text: 'term1' }).totalMatchingMessages, 0);
+	assert.equal(searchIndex(index, { text: 'term5' }).totalMatchingMessages, 1);
+	assert.equal(index.terms['term1'], undefined, 'dropped session postings removed');
+	assert.ok(index.terms['term5']);
+	compactIndex(index);
+	assert.ok(index.terms['term5'], 'compaction keeps live postings');
+});
+
+test('recency cap ranks by message timestamps when lastInteraction is unknown', () => {
+	const index = createEmptyIndex();
+	const old = source('/s/old.jsonl', [{ role: 'user', text: 'ancient alpha' }], stamp(1));
+	old.messages[0].timestamp = '2025-01-01T00:00:00.000Z';
+	const fresh = source('/s/new.jsonl', [{ role: 'user', text: 'modern beta' }], stamp(2));
+	fresh.messages[0].timestamp = '2026-11-01T00:00:00.000Z';
+	const stats = updateSearchIndex(index, [old, fresh], { maxSessions: 1 });
+	assert.equal(stats.capped, 1);
+	assert.deepEqual(index.sessions.map(s => s.file), ['/s/new.jsonl']);
+});
+
+test('recency cap: maxSessions 0 disables it, and the default cap is a no-op below the limit', () => {
+	const index = createEmptyIndex();
+	const sessions = [1, 2, 3].map(i => source(`/s/s${i}.jsonl`, [{ role: 'user', text: `cap term${i}` }], stamp(i)));
+	const uncapped = updateSearchIndex(index, sessions, { maxSessions: 0 });
+	assert.equal(uncapped.capped, 0);
+	assert.equal(index.sessions.length, 3);
+	// Default cap (DEFAULT_MAX_INDEXED_SESSIONS) leaves a small index untouched.
+	const defaulted = updateSearchIndex(index, [], { maxSessions: DEFAULT_MAX_INDEXED_SESSIONS });
+	assert.equal(defaulted.capped, 0);
+	assert.equal(enforceSessionCap(index), 0, 'default cap does not touch a 3-session index');
+	assert.ok(DEFAULT_MAX_INDEXED_SESSIONS >= 1000, 'default cap is a real bound, not a token number');
 });
 
 test('indexSession replaces the session entry in place (ordinal stable)', () => {

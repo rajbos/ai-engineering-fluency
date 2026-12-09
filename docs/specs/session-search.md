@@ -62,6 +62,12 @@ src/sessionSearch.ts searchIndex() ──▶ ranked hits with snippets ──▶
 - **Graceful degradation**: sessions from adapters without `buildTurns()` (Copilot Chat paths,
   JetBrains msgpack) or with unparseable content are indexed with zero messages — they never match
   and never fail the run.
+- **Recency cap**: at most `DEFAULT_MAX_INDEXED_SESSIONS` (5,000) sessions stay indexed, ranked by
+  last interaction (falling back to the newest message timestamp); older sessions are dropped via
+  `enforceSessionCap()`, which rewrites the surviving sessions' ordinals in all postings so a
+  dropped session can never match, and the update stats report the dropped count as `capped`. This
+  bounds `search-index.json` (~88 MB on a years-long history without it) at a fixed session count.
+  Hosts override via `updateSearchIndex(..., { maxSessions })`; `0` disables the cap.
 - **Message extraction** reuses the shared parsers: `buildTurns()` for adapter-owned files;
   `extractMessagesFromSessionContent()` (delta JSONL via `reconstructJsonlStateAsync`, VS Code
   JSON `requests`/`history`, event JSONL `user.message`/`assistant.message`) for the rest. No
@@ -147,7 +153,7 @@ src/sessionSearch.ts searchIndex() ──▶ ranked hits with snippets ──▶
 
 ## Acceptance criteria (from the issue) — where each lands
 
-- [x] `src/sessionSearchIndex.ts` + tests: incremental indexing, empty/missing data, adapters without turns skipped safely
+- [x] `src/sessionSearchIndex.ts` + tests: incremental indexing, empty/missing data, adapters without turns skipped safely, 5,000-session recency cap (`enforceSessionCap` rewrites postings so dropped sessions cannot alias a renumbered ordinal; `capped` stat)
 - [x] `src/sessionSearch.ts` + tests: text + filters → ranked results with snippets; recency + term frequency; no external services
 - [x] CLI `query` incl. `--json`, wired like other commands, tests in `cli/src/test/`
 - [x] Extension log-viewer/session-list search with localized strings (`search.*` keys + `l10n.test.ts` coverage) and webview contract checks (`check:contract` / `check:interaction` pass); friendly empty state via `searchSupported` for hosts without an index
