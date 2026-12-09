@@ -165,6 +165,15 @@ namespace AIEngineeringFluency.Tests
         }
 
         [TestMethod]
+        public void Build_HidesWrappedButton()
+        {
+            // The Details bundle renders it; Visual Studio does not ship the Wrapped view, so it would be a dead click.
+            var html = ThemedHtmlBuilder.Build("details", "{}");
+            Assert.IsTrue(html.Contains("#btn-wrapped { display: none !important; }"),
+                "Should hide the Wrapped button");
+        }
+
+        [TestMethod]
         public void Build_HidesRepositoryViewToggle()
         {
             var html = ThemedHtmlBuilder.Build("details", "{}");

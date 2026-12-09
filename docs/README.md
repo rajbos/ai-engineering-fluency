@@ -114,6 +114,7 @@ Detailed documentation for individual features.
 | [features/DARK-FACTORY-READINESS.md](features/DARK-FACTORY-READINESS.md) | Dark Factory Readiness — per-repository governance control scan on the Fluency Score view |
 | [features/WORKSPACE-GROUPING.md](features/WORKSPACE-GROUPING.md) | Workspace grouping — folding worktrees, clones and remote spellings of one repository into one workspace, shared by the extension and the CLI |
 | [features/WORK-ITEMS.md](features/WORK-ITEMS.md) | Work view: agent sessions grouped into work items by pull request, issue and branch across editors |
+| [features/WRAPPED.md](features/WRAPPED.md) | Wrapped: an animated year-in-review of tokens, models, tools, rhythm and usage style |
 | [features/LOCAL-API.md](features/LOCAL-API.md) | CLI `serve`: a localhost HTTP JSON API (bearer-token auth) so widgets, dashboards and CI can poll stats, usage, fluency and work items |
 | [features/PR-AI-COST.md](features/PR-AI-COST.md) | PR AI cost — the reusable GitHub Action that comments per-PR AI cost on pull requests and reports repo AI spend to the sharing server |
 | [features/TTFT-TRENDS.md](features/TTFT-TRENDS.md) | Efficiency > TTFT tab — time-to-first-token averages and per-model trendlines from VS Code Chat's debug log |

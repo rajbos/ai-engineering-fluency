@@ -6,6 +6,7 @@ import { MAX_ENTRIES_PER_UPLOAD, MAX_UPLOAD_BODY_BYTES, MAX_FLUENCY_SCORE_BODY_B
 import { validateEntry } from '../validation/uploadSchema.js';
 import { validateAiSpendReport, PERIOD_RE, currentUtcPeriod } from '../validation/aiSpendSchema.js';
 import { getTeamInsights, parseTeamDays } from '../teamInsights.js';
+import { wrappedShareApi } from './wrappedShareApi.js';
 
 // Fluency score payload limits
 const MAX_FLUENCY_LABEL_LENGTH = 128;
@@ -245,6 +246,9 @@ api.get('/repos/:owner/:repo/ai-spend', requireBearerAuth, (c) => {
 		aggregate: getRepoAiSpendAggregate(owner, repo, period, prNumber),
 	});
 });
+
+// Publishing a Wrapped review to an anonymous link (routes/wrappedShareApi.ts).
+api.route('/wrapped-shares', wrappedShareApi);
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 

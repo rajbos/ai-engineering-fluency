@@ -1,7 +1,8 @@
 {
   "//": "Colors that are legitimately fixed in webview CSS and are not counted by check-hardcoded-colors.mjs. A color entry has a reason and may be scoped to CSS properties; keep scopes as narrow as the reason.",
   "files": {
-    "vscode-extension/src/webview/shared/theme.css": "Defines the semantic palette (stage colors, shadows, high-contrast neon) that every other stylesheet consumes via var()."
+    "vscode-extension/src/webview/shared/theme.css": "Defines the semantic palette (stage colors, shadows, high-contrast neon) that every other stylesheet consumes via var().",
+    "vscode-extension/src/webview/wrapped/styles.css": "Wrapped is a fixed dark stage by design: its type sits over a three.js scene and matches the saved summary image, so it uses its own palette in every theme (high-contrast themes get explicit overrides in the same file)."
   },
   "colors": {
     "#fff": { "properties": ["color"], "reason": "Text on a saturated semantic fill (badges, filled buttons) where the fill itself is fixed. Not for backgrounds or borders." },
