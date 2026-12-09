@@ -198,12 +198,15 @@ import {
   mergeInsightStates as _mergeInsightStates,
   countNewInsights as _countNewInsights,
   pickToastInsight as _pickToastInsight, insightToastMessage as _insightToastMessage, insightTooltipTitle as _insightTooltipTitle, reopenFailingAutomationInsight as _reopenFailingAutomationInsight,
+  DEFAULT_INSIGHT_CADENCE_DAYS, SCHEDULED_AUTOMATION_FAILING_INSIGHT_ID,
 } from '../../src/insightsEngine';
+import { NotificationBudget, showWithTurnOff } from './notificationBudget';
 
 // --- Worktree background scan (once-daily, leader-only disk-usage scan) ---
 import {
   shouldRunDailyWorktreeScan as _shouldRunDailyWorktreeScan,
   shouldNotifyWorktreeFindings as _shouldNotifyWorktreeFindings,
+  WORKTREE_SCAN_NOTIFY_MIN_DAYS as _WORKTREE_SCAN_NOTIFY_MIN_DAYS,
   formatBytesForNotification as _formatBytesForNotification,
   sumWorktreeBytes as _sumWorktreeBytes,
   parseCleanupPushedWorktreesMessage as _parseCleanupPushedWorktreesMessage,
@@ -1309,6 +1312,8 @@ class CopilotTokenTracker implements vscode.Disposable {
 	private insightsStatusBarItem!: vscode.StatusBarItem;
 	private readonly extensionUri: vscode.Uri;
 	private readonly context: vscode.ExtensionContext;
+	/** Shared once-a-day budget for unsolicited notifications; see notificationBudget.ts. */
+	private readonly notifyBudget: NotificationBudget;
 	private _devBranch: string | undefined;
 	/** Dev-mode-only path for debugCrashLog(); undefined disables it entirely (never set outside Development mode). */
 	private _crashDebugLogPath: string | undefined;
@@ -2676,6 +2681,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 	constructor(extensionUri: vscode.Uri, context: vscode.ExtensionContext) {
 		this.extensionUri = extensionUri;
 		this.context = context;
+		this.notifyBudget = new NotificationBudget(context.globalStorageUri.fsPath, (m) => this.warn(m));
 		this.initializeAdapters(extensionUri, context);
 		this.analysisPool = this.createAnalysisPool(extensionUri);
 		this.initializeOutputChannel(context);
@@ -2853,7 +2859,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 	//   1. Every panel open (and every tab switch inside one) stamps a timestamp,
 	//      so we can tell what the user found on their own.
 	//   2. On an upgrade, the catalog's features for the crossed versions are
-	//      queued — at most three per release.
+	//      queued — at most one per release.
 	//   3. The startup pass announces at most one queued feature per calendar day,
 	//      skipping anything the user has since opened themselves.
 	// The full rule set lives in `src/whatsNew/announcer.ts`; keep it there rather
@@ -2929,6 +2935,8 @@ class CopilotTokenTracker implements vscode.Disposable {
 		// The startup delay makes this all but certain already, but announcing
 		// against a half-loaded queue would double-announce, so make it explicit.
 		await this._whatsNewReady;
+		// Leave the queue untouched while another notification already used today's budget.
+		if (!(await this.notifyBudget.canShow('whatsNew'))) { return; }
 		const plan = planAnnouncement({
 			releases: WHATS_NEW_RELEASES,
 			state: this._whatsNewState,
@@ -2947,8 +2955,10 @@ class CopilotTokenTracker implements vscode.Disposable {
 		const kindLabel = feature.kind === 'view' ? 'view' : feature.kind === 'tab' ? 'tab' : 'section';
 		const takeMeThere = l10n.t('whatsNew.takeMeThere');
 		const seeAll = l10n.t('whatsNew.seeAll');
-		const choice = await vscode.window.showInformationMessage(
+		await this.notifyBudget.tryClaim('whatsNew');
+		const choice = await showWithTurnOff('info',
 			`✨ New ${kindLabel}: ${l10nT(feature.titleKey)} — ${l10nT(feature.descriptionKey)}`,
+			'whatsNew.notificationsEnabled',
 			takeMeThere,
 			seeAll,
 		);
@@ -3674,6 +3684,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 				const message = l10n.t('onboarding.welcome.message');
 				const openFluencyScore = l10n.t('onboarding.welcome.openFluencyScore');
 				const learnMore = l10n.t('onboarding.welcome.learnMore');
+				await this.notifyBudget.tryClaim('welcome', { urgent: true }); // first use: always shown, uses up today's budget
 				const choice = await vscode.window.showInformationMessage(
 					message,
 					openFluencyScore,
@@ -3688,6 +3699,8 @@ class CopilotTokenTracker implements vscode.Disposable {
 				break;
 			}
 			case 'diagnostics': {
+				// Shown on every startup while discovery keeps failing, so at most once a week.
+				if (!(await this.notifyBudget.tryClaim('onboardingDiagnostics', { minDaysBetween: 7 }))) { break; }
 				const message = l10n.t('onboarding.diagnostics.message');
 				const openDiagnostics = l10n.t('onboarding.diagnostics.openDiagnostics');
 				const choice = await vscode.window.showWarningMessage(
@@ -3736,6 +3749,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		if (openCount < 5) {
 			return;
 		}
+		if (!(await this.notifyBudget.tryClaim('fluencyScoreBanner'))) { return; }
 		const message = l10n.t('news.fluencyScoreBanner.message');
 		const open = l10n.t('news.fluencyScoreBanner.open');
 		const dismiss = l10n.t('news.fluencyScoreBanner.dismiss');
@@ -3760,6 +3774,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		if (this.context.globalState.get<boolean>(dismissedKey)) {
 			return;
 		}
+		if (!(await this.notifyBudget.tryClaim('efficiencyTabBanner'))) { return; }
 		await this.context.globalState.update(dismissedKey, true);
 		const message = l10n.t('news.efficiencyTabBanner.message');
 		const open = l10n.t('news.efficiencyTabBanner.open');
@@ -3790,7 +3805,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			this.toolNameMap,
 			vscode.workspace.getConfiguration('aiEngineeringFluency').get<string[]>('suppressedUnknownTools', []),
 		);
-		if (unknownTools.length === 0) {
+		if (unknownTools.length === 0 || !(await this.notifyBudget.tryClaim('unknownMcpTools'))) {
 			return;
 		}
 		const open = l10n.t('button.openUsageAnalysis');
@@ -3837,6 +3852,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 
 		const names = editorsToNotify.join(', ');
 		this.log(`🆕 New editor${editorsToNotify.length > 1 ? 's' : ''} discovered: ${names}`);
+		if (!(await this.notifyBudget.tryClaim('newEditor'))) { return; } // today's notification was already used
 		void vscode.window.showInformationMessage(
 			editorsToNotify.length === 1
 				? `🆕 New editor detected: ${editorsToNotify[0]}. New session data from this editor is now included in your stats.`
@@ -6761,7 +6777,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		const insightsEnabled = vscode.workspace.getConfiguration('aiEngineeringFluency').get<boolean>('insights.enabled', true);
 		if (!insightsEnabled) { return; }
 
-		const cadenceDays = vscode.workspace.getConfiguration('aiEngineeringFluency').get<number>('insights.cadenceDays', 2);
+		const cadenceDays = vscode.workspace.getConfiguration('aiEngineeringFluency').get<number>('insights.cadenceDays', DEFAULT_INSIGHT_CADENCE_DAYS);
 		const now = new Date().toISOString();
 
 		// A scheduled task that started failing since the last refresh re-opens its insight, even if dismissed.
@@ -6789,6 +6805,8 @@ class CopilotTokenTracker implements vscode.Disposable {
 		// Rate-limited by the cadence, except a scheduled automation that just started failing.
 		const toastCandidate = _pickToastInsight(evaluated, cadenceDays, this._lastInsightNudgeAt, now, failing.reopened);
 		if (!toastCandidate) { return; }
+		// A newly failing automation is urgent; every other insight waits for a day with no other notification.
+		if (!(await this.notifyBudget.tryClaim('insight', { urgent: toastCandidate.id === SCHEDULED_AUTOMATION_FAILING_INSIGHT_ID }))) { return; }
 
 		this._lastInsightNudgeAt = now;
 		await this.context.globalState.update('insights.lastNudgeAt', now);
@@ -6798,8 +6816,9 @@ class CopilotTokenTracker implements vscode.Disposable {
 
 		const view = l10n.t('button.openInsightsTab');
 		const dismiss = l10n.t('button.dismiss');
-		const choice = await vscode.window.showInformationMessage(
+		const choice = await showWithTurnOff('info',
 			_insightToastMessage(toastCandidate),
+			'insights.toastsEnabled',
 			view,
 			dismiss,
 		);
@@ -6828,7 +6847,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			// itself — the host injects it (issue #2081).
 			translate: l10nT,
 			stateBag: this._insightStateBag,
-			cadenceDays: vscode.workspace.getConfiguration('aiEngineeringFluency').get<number>('insights.cadenceDays', 2),
+			cadenceDays: vscode.workspace.getConfiguration('aiEngineeringFluency').get<number>('insights.cadenceDays', DEFAULT_INSIGHT_CADENCE_DAYS),
 			lastNudgeAt: this._lastInsightNudgeAt,
 		};
 	}
@@ -7244,13 +7263,11 @@ class CopilotTokenTracker implements vscode.Disposable {
 		const todayKey = toUtcDayKey(now);
 		if (this._lastNotifiedAnomalyDay === todayKey) { return; }
 		this._lastNotifiedAnomalyDay = todayKey;
-		void vscode.window.showWarningMessage(l10n.t(
-			'budget.anomaly.dayNotification',
-			this.formatCompact(day.value),
-			String(day.ratio),
-			String(day.windowDays),
-			this.formatCompact(Math.round(day.baseline))
-		));
+		// The in-memory day above only covers this window; the budget's per-kind day covers every
+		// window and reload. A spend spike is urgent, so it does not wait for the shared daily budget.
+		const message = l10n.t('budget.anomaly.dayNotification', this.formatCompact(day.value), String(day.ratio), String(day.windowDays), this.formatCompact(Math.round(day.baseline)));
+		void this.notifyBudget.tryClaim('anomaly', { urgent: true, minDaysBetween: 1 })
+			.then((allowed) => allowed ? showWithTurnOff('warning', message, 'alerts.anomaliesEnabled') : undefined);
 	}
 
 	private refreshOpenPanelsForSettingChange(): void {
@@ -14202,7 +14219,9 @@ ${this.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
     this.postWorktreeBackgroundResults();
 
     const lastNotifiedBytes = this.context.globalState.get<number>(CopilotTokenTracker.WORKTREE_BG_SCAN_NOTIFIED_BYTES_KEY);
-    if (_shouldNotifyWorktreeFindings(totalBytes, lastNotifiedBytes)) {
+    if (vscode.workspace.getConfiguration('aiEngineeringFluency').get<boolean>('worktrees.notificationsEnabled', true)
+      && _shouldNotifyWorktreeFindings(totalBytes, lastNotifiedBytes)
+      && await this.notifyBudget.tryClaim('worktreeFindings', { minDaysBetween: _WORKTREE_SCAN_NOTIFY_MIN_DAYS })) {
       await this.context.globalState.update(CopilotTokenTracker.WORKTREE_BG_SCAN_NOTIFIED_BYTES_KEY, totalBytes);
       this.showWorktreeFindingsNotification(totalBytes, discovered.length);
     }
@@ -14213,8 +14232,9 @@ ${this.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
   private showWorktreeFindingsNotification(totalBytes: number, count: number): void {
     const sizeLabel = _formatBytesForNotification(totalBytes);
     void (async () => {
-      const choice = await vscode.window.showInformationMessage(
+      const choice = await showWithTurnOff('info',
         `We found ${sizeLabel} of data hidden in ${count} git worktree${count === 1 ? "" : "s"} that might no longer be needed.`,
+        'worktrees.notificationsEnabled',
         "Show Me",
       );
       if (choice === "Show Me") { await this.showUsageAnalysisOnWorktreesTab(); }

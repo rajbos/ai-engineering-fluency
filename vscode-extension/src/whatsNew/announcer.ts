@@ -12,7 +12,7 @@
  *   - **Only what is new *to this user*.** Features are queued when the
  *     extension notices its version changed, not when a panel opens, so
  *     announcements track upgrades rather than usage.
- *   - **At most 3 per release** ({@link WHATS_NEW_MAX_ANNOUNCEMENTS_PER_RELEASE}),
+ *   - **At most 1 per release** ({@link WHATS_NEW_MAX_ANNOUNCEMENTS_PER_RELEASE}),
  *     picked in catalog order — so the catalog's ordering is the editorial
  *     decision about what mattered most.
  *   - **At most one per calendar day**, and one at a time.

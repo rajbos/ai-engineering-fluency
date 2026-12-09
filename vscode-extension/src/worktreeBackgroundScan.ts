@@ -38,8 +38,15 @@ export const WORKTREE_BACKGROUND_SCAN_INTERVAL_MS = 24 * 60 * 60 * 1000;
 /** Minimum stale-worktree footprint before we bother the user with a notification at all. */
 export const WORKTREE_SCAN_NOTIFY_MIN_BYTES = 200 * 1024 * 1024; // 200 MB
 
-/** Re-notify once the total has drifted by at least this fraction since the last notification. */
-export const WORKTREE_SCAN_NOTIFY_DELTA_RATIO = 0.1;
+/**
+ * Re-notify only once the total has grown by at least this fraction since the last notification.
+ * Worktree footprints drift every day for anyone working with agents, so a small threshold turned
+ * this into a near-daily toast. Shrinking never re-notifies: less data is not news.
+ */
+export const WORKTREE_SCAN_NOTIFY_GROWTH_RATIO = 0.5;
+
+/** Minimum whole days between two worktree-findings notifications (enforced by the notification budget). */
+export const WORKTREE_SCAN_NOTIFY_MIN_DAYS = 7;
 
 /**
  * Whether it's time to kick off another daily background scan: never run before, or the
@@ -60,19 +67,19 @@ export function shouldRunDailyWorktreeScan(
 
 /**
  * Whether a just-completed scan's total should surface a notification: the total must clear the
- * minimum footprint, and either this is the first notification ever or the total has moved by at
- * least `deltaRatio` since the last total the user was actually notified about.
+ * minimum footprint, and either this is the first notification ever or the total has grown by at
+ * least `growthRatio` since the last total the user was actually notified about. The weekly
+ * spacing ({@link WORKTREE_SCAN_NOTIFY_MIN_DAYS}) is applied by the caller's notification budget.
  */
 export function shouldNotifyWorktreeFindings(
 	totalBytes: number,
 	lastNotifiedBytes: number | undefined,
 	minBytes: number = WORKTREE_SCAN_NOTIFY_MIN_BYTES,
-	deltaRatio: number = WORKTREE_SCAN_NOTIFY_DELTA_RATIO,
+	growthRatio: number = WORKTREE_SCAN_NOTIFY_GROWTH_RATIO,
 ): boolean {
 	if (totalBytes < minBytes) { return false; }
 	if (lastNotifiedBytes === undefined || lastNotifiedBytes <= 0) { return true; }
-	const delta = Math.abs(totalBytes - lastNotifiedBytes) / lastNotifiedBytes;
-	return delta >= deltaRatio;
+	return (totalBytes - lastNotifiedBytes) / lastNotifiedBytes >= growthRatio;
 }
 
 /**
