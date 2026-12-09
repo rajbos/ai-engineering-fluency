@@ -2908,3 +2908,22 @@ test('l10n: efficiency Vendors tab strings resolve in English and zh-cn, with pl
 		mock.setLanguage('en');
 	}
 });
+
+test('l10n: notification turn-off strings resolve in English and zh-cn', () => {
+	const translations = [
+		['notifications.dontShowThese', "Don't show these", '不再显示此类通知'],
+		['notifications.turnedOff', 'Turned off. You can turn these notifications back on with the {0} setting.', '已关闭。您可以通过 {0} 设置重新开启这些通知。'],
+	];
+	try {
+		for (const [language, column] of [['en', 1], ['zh-cn', 2]] as const) {
+			mock.setLanguage(language);
+			for (const entry of translations) {
+				assert.equal(t(entry[0]), entry[column]);
+			}
+		}
+		mock.setLanguage('en');
+		assert.equal(t('notifications.turnedOff', 'aiEngineeringFluency.x'), 'Turned off. You can turn these notifications back on with the aiEngineeringFluency.x setting.');
+	} finally {
+		mock.setLanguage('en');
+	}
+});

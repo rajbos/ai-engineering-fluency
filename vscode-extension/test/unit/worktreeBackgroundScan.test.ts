@@ -11,6 +11,7 @@ import {
 	validateWorktreeRepoRootFromSessionPaths,
 	WORKTREE_BACKGROUND_SCAN_INTERVAL_MS,
 	WORKTREE_SCAN_NOTIFY_MIN_BYTES,
+	WORKTREE_SCAN_NOTIFY_GROWTH_RATIO,
 } from '../../src/worktreeBackgroundScan';
 import { scanWorktreeRootsWithTimeout } from '../../src/worktreeScan';
 
@@ -64,22 +65,22 @@ test('shouldNotifyWorktreeFindings: first time above the minimum -> notifies', (
 	assert.equal(shouldNotifyWorktreeFindings(WORKTREE_SCAN_NOTIFY_MIN_BYTES, undefined), true);
 });
 
-test('shouldNotifyWorktreeFindings: small delta from last-notified baseline -> does not renotify', () => {
+test('shouldNotifyWorktreeFindings: growth below half of the last-notified baseline -> does not renotify', () => {
 	const baseline = 1_000_000_000; // 1 GB
-	const smallGrowth = baseline * 1.05; // 5%
-	assert.equal(shouldNotifyWorktreeFindings(smallGrowth, baseline), false);
+	assert.equal(shouldNotifyWorktreeFindings(baseline * 1.1, baseline), false); // the old 10% threshold
+	assert.equal(shouldNotifyWorktreeFindings(baseline * 1.49, baseline), false);
 });
 
-test('shouldNotifyWorktreeFindings: >= 10% growth from last-notified baseline -> renotifies', () => {
+test('shouldNotifyWorktreeFindings: >= 50% growth from last-notified baseline -> renotifies', () => {
 	const baseline = 1_000_000_000; // 1 GB
-	const bigGrowth = baseline * 1.1; // exactly 10%
-	assert.equal(shouldNotifyWorktreeFindings(bigGrowth, baseline), true);
+	assert.equal(WORKTREE_SCAN_NOTIFY_GROWTH_RATIO, 0.5);
+	assert.equal(shouldNotifyWorktreeFindings(baseline * 1.5, baseline), true);
 });
 
-test('shouldNotifyWorktreeFindings: >= 10% shrink from last-notified baseline also renotifies', () => {
-	const baseline = 1_000_000_000;
-	const shrunk = baseline * 0.85; // -15%
-	assert.equal(shouldNotifyWorktreeFindings(shrunk, baseline), true);
+test('shouldNotifyWorktreeFindings: shrinking never renotifies, however much', () => {
+	const baseline = 4_000_000_000;
+	assert.equal(shouldNotifyWorktreeFindings(baseline * 0.85, baseline), false);
+	assert.equal(shouldNotifyWorktreeFindings(baseline * 0.1, baseline), false);
 });
 
 test('shouldNotifyWorktreeFindings: a zero/negative baseline is treated like "never notified"', () => {

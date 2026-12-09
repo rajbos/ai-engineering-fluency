@@ -10,7 +10,7 @@ import {
 	sanitizeState,
 	type WhatsNewState,
 } from '../../src/whatsNew/announcer';
-import type { WhatsNewRelease } from '../../src/whatsNew/catalog';
+import { WHATS_NEW_MAX_ANNOUNCEMENTS_PER_RELEASE, type WhatsNewRelease } from '../../src/whatsNew/catalog';
 
 const NOW = new Date('2026-09-07T12:00:00.000Z');
 
@@ -80,7 +80,7 @@ test('reconcileVersion', async (t) => {
 		// crossed, so anything older than the running build is left to the
 		// What's New view rather than guessed at.
 		const next = reconcileVersion({ releases: RELEASES, state: state(), currentVersion: '2.0.0', now: NOW, isFreshInstall: false });
-		assert.deepEqual(next.pending, ['f-a', 'f-b', 'f-c']);
+		assert.deepEqual(next.pending, ['f-a']);
 		assert.equal(next.lastKnownVersion, '2.0.0');
 	});
 
@@ -100,15 +100,16 @@ test('reconcileVersion', async (t) => {
 		assert.equal(reconcileVersion({ releases: RELEASES, state: before, currentVersion: '2.0.0', now: NOW }), before);
 	});
 
-	await t.test('an upgrade queues at most three features per release, in catalog order', () => {
+	await t.test('an upgrade queues at most one feature per release, the first in catalog order', () => {
 		const next = reconcileVersion({
 			releases: RELEASES,
 			state: state({ lastKnownVersion: '1.5.0', versionSeenAt: '2026-08-21T00:00:00.000Z' }),
 			currentVersion: '2.0.0',
 			now: NOW,
 		});
-		// 'f-d' is the fourth feature of 2.0.0 and is deliberately dropped.
-		assert.deepEqual(next.pending, ['f-a', 'f-b', 'f-c']);
+		// 'f-b', 'f-c' and 'f-d' are later features of 2.0.0 and are deliberately dropped.
+		assert.equal(WHATS_NEW_MAX_ANNOUNCEMENTS_PER_RELEASE, 1);
+		assert.deepEqual(next.pending, ['f-a']);
 	});
 
 	await t.test('crossing several releases queues each one separately', () => {
@@ -118,7 +119,7 @@ test('reconcileVersion', async (t) => {
 			currentVersion: '2.0.0',
 			now: NOW,
 		});
-		assert.deepEqual(next.pending, ['f-a', 'f-b', 'f-c', 'f-e']);
+		assert.deepEqual(next.pending, ['f-a', 'f-e']);
 	});
 
 	await t.test('releases the user was already on are not re-queued', () => {
@@ -134,11 +135,11 @@ test('reconcileVersion', async (t) => {
 	await t.test('features already announced spend the release\'s budget rather than making room for more', () => {
 		const next = reconcileVersion({
 			releases: RELEASES,
-			state: state({ lastKnownVersion: '1.5.0', versionSeenAt: '2026-08-21T00:00:00.000Z', announced: ['f-a', 'f-b'] }),
+			state: state({ lastKnownVersion: '1.5.0', versionSeenAt: '2026-08-21T00:00:00.000Z', announced: ['f-a'] }),
 			currentVersion: '2.0.0',
 			now: NOW,
 		});
-		assert.deepEqual(next.pending, ['f-c']);
+		assert.deepEqual(next.pending, []);
 	});
 
 	await t.test('a stale release is skipped, so a long-dormant install is not spammed', () => {

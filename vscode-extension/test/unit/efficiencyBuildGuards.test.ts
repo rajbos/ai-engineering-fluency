@@ -860,7 +860,7 @@ test('wiring: a helper that publishes after its own await checks the generation 
 	assert.ok(
 		insights.indexOf("await this.context.globalState.update('insights.lastNudgeAt', now);")
 		< insights.lastIndexOf('if (!this.mayPublishAt(originGeneration)) { return; }')
-		&& insights.lastIndexOf('if (!this.mayPublishAt(originGeneration)) { return; }') < insights.indexOf('showInformationMessage('),
+		&& insights.lastIndexOf('if (!this.mayPublishAt(originGeneration)) { return; }') < insights.indexOf('showWithTurnOff('),
 		'the toast must be guarded after its own state write, not before it',
 	);
 	// The insight pass only gets a generation because the refresh hands it one.

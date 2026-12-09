@@ -34,11 +34,14 @@ are testable and there is one place to look when the pacing feels wrong.
 - **Only what is new to *this* user.** Features are queued when the extension
   notices its own version changed — not when a panel opens — so announcements
   track upgrades, not usage.
-- **At most three per release**, picked in catalog order. That cap counts
+- **At most one per release**, the first in catalog order. That cap counts
   everything already announced or queued for that release, so two upgrades in a
-  week cannot add up to six notifications about one version.
+  week cannot add up to two notifications about one version.
 - **At most one per calendar day**, in the user's own timezone, and one at a
-  time.
+  time. On top of that, the extension-wide notification budget
+  (`vscode-extension/src/notificationBudget.ts`) allows one unsolicited
+  notification per day across *all* features, so What's New waits for a day on
+  which no insight, worktree or banner notification was shown.
 - **Nothing they already found.** A queued feature is dropped, silently and
   unannounced, the moment the user opens its tab themselves.
 - **Nothing stale.** Features from releases older than 60 days are dropped
@@ -46,7 +49,8 @@ are testable and there is one place to look when the pacing feels wrong.
   instead of a fortnight of daily toasts.
 
 Users who want none of it can set
-`aiEngineeringFluency.whatsNew.notificationsEnabled` to `false`; the view stays.
+`aiEngineeringFluency.whatsNew.notificationsEnabled` to `false`, or click
+**Don't show these** on the notification itself; the view stays.
 
 ### What "already found it" means
 

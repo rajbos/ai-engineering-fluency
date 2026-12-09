@@ -99,7 +99,7 @@ export interface WhatsNewRelease {
 export const WHATS_NEW_MAX_RELEASES = 5;
 
 /** How many features from a single release may ever be announced as a toast. */
-export const WHATS_NEW_MAX_ANNOUNCEMENTS_PER_RELEASE = 3;
+export const WHATS_NEW_MAX_ANNOUNCEMENTS_PER_RELEASE = 1;
 
 /**
  * Stop announcing features from a release once it is this old, so someone

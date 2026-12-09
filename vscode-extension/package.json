@@ -565,6 +565,11 @@
           "default": true,
           "description": "%config.whatsNew.notificationsEnabled.description%"
         },
+        "aiEngineeringFluency.worktrees.notificationsEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "%config.worktrees.notificationsEnabled.description%"
+        },
         "aiEngineeringFluency.serverMemories.enabled": {
           "type": "boolean",
           "default": true,
@@ -572,7 +577,7 @@
         },
         "aiEngineeringFluency.insights.cadenceDays": {
           "type": "number",
-          "default": 2,
+          "default": 7,
           "minimum": 1,
           "maximum": 30,
           "description": "%config.insights.cadenceDays.description%"
