@@ -50,6 +50,9 @@ Per-component guides and READMEs.
 | [specs/nonCopilotFilesDetection.md](specs/nonCopilotFilesDetection.md) | Non-Copilot file detection spec |
 | [specs/session-search.md](specs/session-search.md) | Cross-session search spec: shared index, CLI `query`, planned editor search UI |
 | [specs/optimization-backlog-ui.md](specs/optimization-backlog-ui.md) | Optimization backlog extension UI follow-up spec (#2806): Apply + diff-preview section in the Usage Analysis view |
+| [specs/budgets-alerts.md](specs/budgets-alerts.md) | Budgets, quotas and burn-rate alerts spec (#2804): local budgets implemented, team budget + weekly webhook digest designed |
+| [specs/pr-ai-cost-action.md](specs/pr-ai-cost-action.md) | Spec: per-PR AI cost attribution via a reusable top-level `github-action/` |
+| [specs/team-practice-insights.md](specs/team-practice-insights.md) | Spec: team-level practice insights (#2799) |
 
 ## Log File Schemas
 
@@ -64,6 +67,8 @@ Documentation and JSON schemas for Copilot session log file formats across diffe
 | [logFilesSchema/vscode-chat-debug-log-format.md](logFilesSchema/vscode-chat-debug-log-format.md) | VS Code Copilot Chat debug log — exact tokens and the AI Unit billing path |
 | [logFilesSchema/antigravity-session-format.md](logFilesSchema/antigravity-session-format.md) | Antigravity (Google) JSONL session format — research notes |
 | [logFilesSchema/cline-session-format.md](logFilesSchema/cline-session-format.md) | Cline (VS Code extension `saoudrizwan.claude-dev`) per-task storage under `globalStorage` |
+| [logFilesSchema/mistral-vibe-session-schema.md](logFilesSchema/mistral-vibe-session-schema.md) | Mistral Vibe CLI session schema (JSONL session-state files) |
+| [logFilesSchema/mistral-vibe-desktop-session-schema.md](logFilesSchema/mistral-vibe-desktop-session-schema.md) | Mistral Vibe Desktop session schema (its own editor as of the Vibe Desktop session tracking) |
 | [logFilesSchema/codex-cli-session-format.md](logFilesSchema/codex-cli-session-format.md) | OpenAI Codex CLI session files under `$CODEX_HOME` |
 | [logFilesSchema/devin-cli-session-format.md](logFilesSchema/devin-cli-session-format.md) | Devin CLI (ACP-based, separate from the desktop app) SQLite `sessions.db` |
 | [logFilesSchema/devin-windsurf-session-format.md](logFilesSchema/devin-windsurf-session-format.md) | Devin desktop app and Windsurf shared Cascade storage format |
