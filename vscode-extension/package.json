@@ -316,6 +316,24 @@
           "default": true,
           "description": "%config.alerts.anomaliesEnabled.description%"
         },
+        "aiEngineeringFluency.digest.webhookUrl": {
+          "type": "string",
+          "default": "",
+          "maxLength": 2048,
+          "description": "%config.digest.webhookUrl.description%"
+        },
+        "aiEngineeringFluency.digest.dayOfWeek": {
+          "type": "number",
+          "default": 1,
+          "minimum": 0,
+          "maximum": 6,
+          "description": "%config.digest.dayOfWeek.description%"
+        },
+        "aiEngineeringFluency.digest.includeAnomalies": {
+          "type": "boolean",
+          "default": true,
+          "description": "%config.digest.includeAnomalies.description%"
+        },
         "aiEngineeringFluency.backend.enabled": {
           "type": "boolean",
           "default": false,

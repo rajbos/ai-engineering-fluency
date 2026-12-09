@@ -19,6 +19,8 @@ import { renderTeamInsights, teamInsightsCsv } from './teamPage.js';
 import { buildAiSpendPageData, renderAiSpendPage } from './aiSpendPage.js';
 import { PERIOD_RE, currentUtcPeriod } from '../validation/aiSpendSchema.js';
 import { renderAdminBreakdown } from './adminBreakdown.js';
+import { computeTeamBudgetStatus, computeAdminBudgetMembers } from '../teamBudget.js';
+import { renderAdminBudgetCard } from './budgetCard.js';
 import { renderNavExtra } from '../nav.js';
 import { htmlSecurityHeaders, cspNonce } from '../securityHeaders.js';
 export const dashboard = new Hono();
@@ -275,8 +277,13 @@ dashboard.get('/admin', (c) => {
 	const dailyTotals = getAdminDailyTotals(90);
 	const breakdownRows = getAdminBreakdownRows(30);
 	const practiceRows = getAdminPracticeRows(30);
+	// Team budget (issue #2804): admin card with the named per-member proximity table.
+	// Rendered only here, behind the server-side admin check above.
+	const budgetResult = computeTeamBudgetStatus();
+	const budgetMembers = computeAdminBudgetMembers(budgetResult.monthKey);
+	const budgetHtml = renderAdminBudgetCard(budgetResult.monthKey, budgetResult.budget, budgetMembers.members, cspNonce(c));
 
-	return c.html(adminDashboardPage(c, user, userSummaries, dailyTotals, breakdownRows, practiceRows));
+	return c.html(adminDashboardPage(c, user, userSummaries, dailyTotals, breakdownRows, practiceRows, budgetHtml));
 });
 
 function getSessionUser(c: Context): UserRow | undefined {
@@ -290,6 +297,9 @@ dashboard.get('/team', (c) => {
 	if (!user) return c.redirect('/dashboard');
 
 	const data = getTeamInsights(user.id, parseTeamDays(c.req.query('days')));
+	// Team-aggregate budget status (issue #2804) — safe for every member; the card
+	// renders only when an admin has set a budget.
+	const budget = computeTeamBudgetStatus().budget;
 	return c.html(layout(c, 'Team Insights', `
 <div class="header">
   <h1><img src="/icon.png" class="header-icon" alt="AI Engineering Fluency"></h1>
@@ -308,7 +318,7 @@ dashboard.get('/team', (c) => {
   </div>
 </div>
 <script ${nonceAttr(c)}>${_chartJsCode}</script>
-${renderTeamInsights(data, cspNonce(c))}`));
+${renderTeamInsights(data, cspNonce(c), budget)}`));
 });
 
 dashboard.get('/team/export', (c) => {
@@ -1415,6 +1425,7 @@ function adminDashboardPage(
 	dailyTotals: AdminDailyRow[],
 	breakdownRows: AdminBreakdownRow[] = [],
 	practiceRows: AdminPracticeRow[] = [],
+	budgetHtml = '',
 ): string {
 	const totalUsers = userSummaries.length;
 	const breakdownDays = 30;
@@ -1723,6 +1734,7 @@ function adminDashboardPage(
 </div>
 <div class="content">
   ${overviewHtml}
+  ${budgetHtml}
   ${chartHtml}
   ${breakdown.html}
   ${tableHtml}
