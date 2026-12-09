@@ -61,6 +61,8 @@ let scene: WrappedScene | undefined;
 let transition = 0;
 let running: Playback[] = [];
 let progress: Playback | undefined;
+/** The last slide's timer ran out: pressing play starts the story again from the intro. */
+let storyFinished = false;
 /** The "How this was counted" overlay while it is open, and whether autoplay was running when it opened. */
 let coverage: { layer: HTMLElement; resume: boolean; opener: HTMLElement | null } | undefined;
 
@@ -281,12 +283,20 @@ function animateIn(slide: HTMLElement, direction: number): void {
 /** Fills the current progress segment over the slide's time and then moves on. */
 function startProgress(): void {
 	const fill = document.querySelector<HTMLElement>('.segment.is-current .segment-fill');
-	if (!fill || reducedMotion || slideIndex >= slides.length - 1) { return; }
+	if (!fill || reducedMotion || slides.length < 2) { return; }
 	const started = transition;
+	const last = slideIndex >= slides.length - 1;
+	storyFinished = false;
 	progress = animate(fill, { scaleX: [0, 1] }, {
 		duration: slideSeconds(slides[slideIndex].id),
 		ease: 'linear',
-		onComplete: () => { if (started === transition && playing) { goTo(slideIndex + 1); } },
+		onComplete: () => {
+			if (started !== transition || !playing) { return; }
+			if (!last) { goTo(slideIndex + 1); return; }
+			// The last slide fills its segment like the others, then the story stops, like a player at its end.
+			storyFinished = true;
+			togglePlaying();
+		},
 	});
 	if (!playing) { progress.pause(); }
 }
@@ -331,6 +341,7 @@ function goTo(index: number): void {
 
 function togglePlaying(): void {
 	playing = !playing;
+	if (playing && storyFinished) { storyFinished = false; goTo(0); }
 	const button = document.getElementById('wrapped-play');
 	const label = localize(playing ? 'wrapped.nav.pause' : 'wrapped.nav.play');
 	button?.setAttribute('aria-label', label);

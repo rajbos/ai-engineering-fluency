@@ -161,7 +161,8 @@ remembers a published link on this machine only.
   swipe left for the next slide and right for the previous one.
 - Space (or the media play/pause key) pauses and resumes autoplay.
 - Slides advance by themselves; denser slides stay up longer (8 seconds for a simple one, up to
-  18 for the grid of figures). The pause button, or Space, stops that.
+  18 for the grid of figures). The pause button, or Space, stops that. The last slide's segment fills
+  too, then the story stops; play starts it again from the intro.
 
 ## Motion, themes and fallbacks
 
