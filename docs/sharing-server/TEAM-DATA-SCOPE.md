@@ -142,7 +142,12 @@ fields above let the pages answer:
   `practiceSources` that `DailyRollupBuilder` collects during the rollup scan) and
   attached through the shared `practiceGetForRollup()` callback of
   `buildTeamServerEntries` in `src/teamServer/teamServerEntries.ts` — used by the
-  extension's `SyncService` and by the desktop app's `uploadToTeamServer`.
+  extension's `SyncService` and by the desktop app's `uploadToTeamServer`. Only these two
+  hosts upload to a Team Server: the CLI (its `--json` is a local payload), the copilot-app
+  canvas, the JetBrains plugin and the Visual Studio extension have no upload path, so
+  `/team` shows its friendly "no practice insights uploaded yet" empty state until
+  uploading clients send the field (see docs/specs/team-practice-insights.md, "Host
+  coverage").
 - Server: `sharing-server/src/validation/uploadSchema.ts` rejects anything outside
   the shape above (`validatePractice` for the `practice` object);
   `teamBreakdowns.ts` builds the identity-free aggregates and
