@@ -1,11 +1,13 @@
-import { Hono, type MiddlewareHandler } from 'hono';
+import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { requireBearerAuth, checkUploadRateLimit, type AuthVariables } from '../auth.js';
 import { upsertUpload, deleteUploadsForDays, getUploadsForUser, getDb, upsertUserFluencyScore, upsertRepoAiSpend, getRepoAiSpendAggregate, type UploadEntry } from '../db.js';
-import { MAX_ENTRIES_PER_UPLOAD, MAX_UPLOAD_BODY_BYTES, MAX_FLUENCY_SCORE_BODY_BYTES, MAX_AI_SPEND_BODY_BYTES } from '../config.js';
+import { MAX_ENTRIES_PER_UPLOAD, MAX_UPLOAD_BODY_BYTES, MAX_FLUENCY_SCORE_BODY_BYTES, MAX_AI_SPEND_BODY_BYTES, MAX_ADMIN_ACTION_BODY_BYTES } from '../config.js';
 import { validateEntry } from '../validation/uploadSchema.js';
 import { validateAiSpendReport, PERIOD_RE, currentUtcPeriod } from '../validation/aiSpendSchema.js';
 import { getTeamInsights, parseTeamDays } from '../teamInsights.js';
+import { computeTeamBudgetStatus, computeAdminBudgetMembers, validateTeamBudgetPayload, setTeamBudget, clearTeamBudget } from '../teamBudget.js';
+import { runDigestNow } from '../digest.js';
 import { wrappedShareApi } from './wrappedShareApi.js';
 
 // Fluency score payload limits
@@ -247,6 +249,105 @@ api.get('/repos/:owner/:repo/ai-spend', requireBearerAuth, (c) => {
 	});
 });
 
+// ── Team budget (issue #2804, team side — docs/specs/budgets-alerts.md §3) ────
+
+/** Server-side admin gate for the admin-only API routes: non-admins get 403, never the data. */
+function adminOnly(c: Context<{ Variables: AuthVariables }>): Response | null {
+	const user = c.get('user');
+	if (user.is_admin !== 1) {
+		return c.json({ error: 'Forbidden — admin access required.' }, 403);
+	}
+	return null;
+}
+
+function parseMonthKey(c: Context<{ Variables: AuthVariables }>): { monthKey: string } | { error: Response } {
+	const monthKey = c.req.query('monthKey') ?? currentUtcPeriod();
+	if (!PERIOD_RE.test(monthKey)) {
+		return { error: c.json({ error: '"monthKey" must be a YYYY-MM string (UTC month, e.g. "2026-11").' }, 400) };
+	}
+	return { monthKey };
+}
+
+/**
+ * GET /api/team/budget?monthKey=YYYY-MM — the team-aggregate budget status for one UTC
+ * month (default: current). Team-level numbers are part of the team projection, so any
+ * authenticated member may read this (sharing-server/AGENTS.md). `budget` is null when
+ * no budget is set.
+ */
+api.get('/team/budget', requireBearerAuth, (c) => {
+	c.header('Cache-Control', 'private, no-store');
+	const parsed = parseMonthKey(c);
+	if ('error' in parsed) { return parsed.error; }
+	return c.json(computeTeamBudgetStatus(parsed.monthKey));
+});
+
+/**
+ * PUT /api/team/budget — admin-only upsert of the advisory monthly team budget.
+ * Body: { monthKey?, kind: 'tokens'|'cost_usd', limit, warningPct?, exceededPct? }.
+ * Upserts the row and writes an audit-log entry. Never enforced — GitHub's native
+ * Copilot spend budgets remain the real ceiling.
+ */
+api.put('/team/budget', limitBody(MAX_ADMIN_ACTION_BODY_BYTES), requireBearerAuth, async (c) => {
+	const denied = adminOnly(c);
+	if (denied) { return denied; }
+	const user = c.get('user');
+	let body: unknown;
+	try {
+		body = await c.req.json();
+	} catch {
+		return c.json({ error: 'Invalid JSON body.' }, 400);
+	}
+	const parsed = validateTeamBudgetPayload(body);
+	if (!parsed.ok) { return c.json({ error: parsed.error }, 400); }
+	const result = setTeamBudget(user.github_login, parsed.value);
+	c.header('Cache-Control', 'private, no-store');
+	return c.json(result);
+});
+
+/** DELETE /api/team/budget?kind=tokens|cost_usd[&monthKey=YYYY-MM] — admin-only clear + audit-log entry. */
+api.delete('/team/budget', requireBearerAuth, (c) => {
+	const denied = adminOnly(c);
+	if (denied) { return denied; }
+	const user = c.get('user');
+	const kind = c.req.query('kind');
+	if (kind !== 'tokens' && kind !== 'cost_usd') {
+		return c.json({ error: '"kind" must be "tokens" or "cost_usd".' }, 400);
+	}
+	const parsed = parseMonthKey(c);
+	if ('error' in parsed) { return parsed.error; }
+	clearTeamBudget(user.github_login, parsed.monthKey, kind);
+	c.header('Cache-Control', 'private, no-store');
+	return c.json(computeTeamBudgetStatus(parsed.monthKey));
+});
+
+/**
+ * GET /api/admin/budget/members?monthKey=YYYY-MM — admin-only per-member proximity to the
+ * active team budget: { userId, login, spent, pct } sorted by pct desc. Named
+ * administrator detail: never exposed on /team, /api/team-insights or any other member
+ * surface (sharing-server/AGENTS.md).
+ */
+api.get('/admin/budget/members', requireBearerAuth, (c) => {
+	const denied = adminOnly(c);
+	if (denied) { return denied; }
+	const parsed = parseMonthKey(c);
+	if ('error' in parsed) { return parsed.error; }
+	c.header('Cache-Control', 'private, no-store');
+	return c.json(computeAdminBudgetMembers(parsed.monthKey));
+});
+
+/**
+ * POST /api/admin/digest/send — admin-only manual weekly digest run (issue #2804 §4).
+ * Sends the team aggregate to the configured DIGEST_WEBHOOK_URL; 502 when the webhook is
+ * not configured or all retry attempts failed.
+ */
+api.post('/admin/digest/send', limitBody(MAX_ADMIN_ACTION_BODY_BYTES), requireBearerAuth, async (c) => {
+	const denied = adminOnly(c);
+	if (denied) { return denied; }
+	const user = c.get('user');
+	const result = await runDigestNow();
+	c.header('Cache-Control', 'private, no-store');
+	return c.json({ actor: user.github_login, ...result }, result.ok ? 200 : 502);
+});
 // Publishing a Wrapped review to an anonymous link (routes/wrappedShareApi.ts).
 api.route('/wrapped-shares', wrappedShareApi);
 

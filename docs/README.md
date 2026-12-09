@@ -50,7 +50,7 @@ Per-component guides and READMEs.
 | [specs/nonCopilotFilesDetection.md](specs/nonCopilotFilesDetection.md) | Non-Copilot file detection spec |
 | [specs/session-search.md](specs/session-search.md) | Cross-session search spec: shared index, CLI `query`, planned editor search UI |
 | [specs/optimization-backlog-ui.md](specs/optimization-backlog-ui.md) | Optimization backlog extension UI follow-up spec (#2806): Apply + diff-preview section in the Usage Analysis view |
-| [specs/budgets-alerts.md](specs/budgets-alerts.md) | Budgets, quotas and burn-rate alerts spec (#2804): local budgets implemented, team budget + weekly webhook digest designed |
+| [specs/budgets-alerts.md](specs/budgets-alerts.md) | Budgets, quotas and burn-rate alerts spec (#2804): local budgets, team budget and weekly webhook digest implemented (advisory team side); local digest sender pending |
 | [specs/pr-ai-cost-action.md](specs/pr-ai-cost-action.md) | Spec: per-PR AI cost attribution via a reusable top-level `github-action/` |
 | [specs/team-practice-insights.md](specs/team-practice-insights.md) | Spec: team-level practice insights (#2799) |
 
@@ -117,6 +117,7 @@ Detailed documentation for individual features.
 | [features/WRAPPED.md](features/WRAPPED.md) | Wrapped: an animated year-in-review of tokens, models, tools, rhythm and usage style |
 | [features/LOCAL-API.md](features/LOCAL-API.md) | CLI `serve`: a localhost HTTP JSON API (bearer-token auth) so widgets, dashboards and CI can poll stats, usage, fluency and work items |
 | [features/PR-AI-COST.md](features/PR-AI-COST.md) | PR AI cost — the reusable GitHub Action that comments per-PR AI cost on pull requests and reports repo AI spend to the sharing server |
+| [features/WEEKLY-DIGEST.md](features/WEEKLY-DIGEST.md) | Weekly digest webhook (#2804) — payload schema, retry policy, and the config on the extension, CLI and sharing server |
 | [features/TTFT-TRENDS.md](features/TTFT-TRENDS.md) | Efficiency > TTFT tab — time-to-first-token averages and per-model trendlines from VS Code Chat's debug log |
 | [features/BADGE-SETUP-PLAN.md](features/BADGE-SETUP-PLAN.md) | GitHub Universe 2026 badge: design decisions, payload format, controls and roadmap (Wi-Fi push, motion features) |
 | [features/BADGE-SETUP.md](features/BADGE-SETUP.md) | Badge setup view: install the badge app and sync the fluency payload over USB, theme colours, what is sent |

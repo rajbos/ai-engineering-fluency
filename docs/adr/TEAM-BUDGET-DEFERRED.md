@@ -1,6 +1,6 @@
 # Team budget on the sharing server is deferred — GitHub already owns the ceiling
 
-> **Status:** Rejected for now (deferred, not implemented) · **Decided/added:** 2026-11-30 · **Context:** issue #2804, spec `docs/specs/budgets-alerts.md` §3, local slice shipped in PR #2839
+> **Status:** Superseded — the deferral below was reversed on `vibe/team-budget-digest`: an **advisory** team budget is now implemented (spec §3), because the weekly digest webhook (spec §4, one of this ADR's own revisit triggers) landed together with it and teams want budget proximity in the digest. The enforcement argument still stands: GitHub's native Copilot spend budgets remain the only enforced ceiling; the server budget is observability, never a cap. · **Decided/added:** 2026-11-30 · **Superseded:** 2026-12-09 · **Context:** issue #2804, spec `docs/specs/budgets-alerts.md` §3, local slice shipped in PR #2839
 
 ## Context
 
@@ -27,6 +27,8 @@ give admins two places to look that say different things. The sharing server sta
 - No `team_budgets` table, no `PUT /api/team/budget`, no admin per-member proximity route,
   no dashboard budget card on the sharing server. §3 of
   `docs/specs/budgets-alerts.md` is parked as design-only, marked deferred by this ADR.
+  *(Superseded 2026-12-09: all four now exist as an advisory-only feature on
+  `vibe/team-budget-digest` — the server shows spend vs budget but never enforces it.)*
 - The team dashboard keeps showing team spend aggregates (already in the team projection);
   admins who need a ceiling configure it in GitHub, where it is enforced.
 - Local per-user budgets and burn-rate alerts (PR #2839) are unaffected — they are

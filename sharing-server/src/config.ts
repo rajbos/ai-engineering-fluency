@@ -169,3 +169,27 @@ export const PUBLIC_SHARE_CACHE_TTL_MS = 60 * 1000;
 
 /** How often (ms) the database is backed up to Azure Files. */
 export const BACKUP_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
+
+// ── Team budget & weekly digest webhook (issue #2804, team side) ─────────────
+
+/**
+ * Maximum request body (bytes) accepted by the small admin JSON endpoints
+ * (PUT/DELETE /api/team/budget, POST /api/admin/digest/send): a closed allowlist of a
+ * few bounded fields, so 4 KB is generous headroom.
+ */
+export const MAX_ADMIN_ACTION_BODY_BYTES = 4 * 1024;
+
+/** How often (ms) the scheduled weekly-digest check runs. */
+export const DIGEST_CHECK_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
+
+/** Default UTC day of week the weekly digest is sent on (1 = Monday). */
+export const DIGEST_DEFAULT_DAY_OF_WEEK = 1;
+
+/** Default timeout (ms) for one webhook delivery attempt. */
+export const DIGEST_TIMEOUT_MS = 10_000;
+
+/** Delivery attempts per digest: 1 initial try + 2 retries. */
+export const DIGEST_MAX_ATTEMPTS = 3;
+
+/** Backoff (ms) between attempts on 5xx / timeout / network errors. */
+export const DIGEST_RETRY_BACKOFF_MS = [1_000, 5_000, 25_000] as const;

@@ -2927,6 +2927,21 @@ test('l10n: budget and anomaly alert strings (issue #2804) resolve in English an
 		mock.setLanguage('en');
 	}
 });
+
+test('l10n: weekly digest webhook settings (issue #2804) resolve in English and zh-cn', () => {
+	mock.setLanguage('en');
+	assert.equal(t('config.digest.webhookUrl.description'), 'Weekly digest webhook URL (a Slack or Teams incoming webhook, or any HTTPS endpoint that accepts a JSON POST). When set, a weekly summary — tokens, estimated cost, top models, fluency stage delta and budget status, aggregate numbers only, never prompt content — is posted to this URL. Empty (default) disables the digest.');
+	assert.equal(t('config.digest.dayOfWeek.description'), 'Day of the week the weekly digest is sent, 0 (Sunday) to 6 (Saturday). Default 1 (Monday), in UTC.');
+	assert.equal(t('config.digest.includeAnomalies.description'), 'Include burn-rate anomalies (days or sessions well above your own average) in the weekly digest.');
+	mock.setLanguage('zh-cn');
+	try {
+		assert.equal(t('config.digest.webhookUrl.description'), '每周摘要的 Webhook URL（Slack 或 Teams 的传入 Webhook，或任何接受 JSON POST 的 HTTPS 端点）。设置后，每周会向该 URL 发送一次摘要——令牌数、预估费用、主要模型、熟练度阶段变化和预算状态，仅包含聚合数字，绝不包含提示词内容。默认为空，即禁用摘要。');
+		assert.equal(t('config.digest.dayOfWeek.description'), '发送每周摘要的星期几，0（周日）到 6（周六）。默认为 1（周一），按 UTC 计算。');
+		assert.equal(t('config.digest.includeAnomalies.description'), '在每周摘要中包含燃烧速率异常（用量明显高于自身平均水平的日期或会话）。');
+	} finally {
+		mock.setLanguage('en');
+	}
+});
 test('l10n: Team Server panel practice-insights strings resolve in English and zh-cn', () => {
 	mock.setLanguage('en');
 	assert.equal(t('teamServer.fields.practiceName'), 'practice');
