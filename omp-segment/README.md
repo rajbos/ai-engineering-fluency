@@ -155,6 +155,55 @@ The hook updates `$env:COPILOT_TOKENS_TODAY`, `$env:COPILOT_TOKENS_MONTH`, and `
 
 ---
 
+## API mode: read from a running `serve` instance
+
+If you already run the CLI's local HTTP API (`ai-engineering-fluency serve`, see [docs/features/LOCAL-API.md](../docs/features/LOCAL-API.md)) — e.g. for a Stream Deck button or a dashboard widget — the segment can read its values from that long-running process instead of starting a CLI process that parses session files on every prompt tick.
+
+Set two environment variables (in your `$PROFILE`, or as user environment variables) and **every** segment method above — Method 1's `{{ cmd "ai-engineering-fluency" "segment" }}`, the Method 2 hook, and both statuslines — picks up API mode automatically, because they all call the `segment` command:
+
+```powershell
+# In $PROFILE:
+$env:AI_ENGINEERING_FLUENCY_API_URL   = 'http://127.0.0.1:4770'   # where `serve` listens
+$env:AI_ENGINEERING_FLUENCY_API_TOKEN = '<token>'                  # see below
+# Optional: how long the segment waits for the API before falling back (default 1500 ms)
+$env:AI_ENGINEERING_FLUENCY_API_TIMEOUT_MS = '1500'
+```
+
+### How to start `serve` and where the token lives
+
+```powershell
+ai-engineering-fluency serve
+# Local API listening on http://127.0.0.1:4770
+# Bearer token (shown once, do not share): 3xKq…
+```
+
+- The server generates a random token and prints it **once** on start — it is never stored anywhere. Copy it into `$env:AI_ENGINEERING_FLUENCY_API_TOKEN` right away, or start the server with a token of your own so it is reproducible: `ai-engineering-fluency serve --token <your-token>`.
+- Run `serve` as a background process that survives logoff if you want the segment to use it in every terminal (a scheduled task, a login item, or a terminal that stays open). The port defaults to `4770` (`-p, --port <port>` to change).
+- Sanity-check the wiring before relying on it:
+
+```powershell
+curl -s -H "Authorization: Bearer $env:AI_ENGINEERING_FLUENCY_API_TOKEN" `
+  "$env:AI_ENGINEERING_FLUENCY_API_URL/usage?fields=today.tokens,month.tokens,last30Days.tokens"
+ai-engineering-fluency segment    # with the env vars set, this now reads from the API
+```
+
+### What the segment does with it
+
+- It fetches `GET {URL}/usage?fields=today.tokens,month.tokens,last30Days.tokens,lastUpdated,budget` — a slim slice of the same `usage --json` payload — with the bearer token and a short timeout (default 1.5 s, `AI_ENGINEERING_FLUENCY_API_TIMEOUT_MS` to change). The heavy parsing happens once inside the `serve` process (kept fresh via `POST /refresh` / its file watcher), not in a CLI process per prompt tick.
+- **Fallback:** on *any* error — server down, wrong token, timeout, malformed response — the segment silently falls back to the existing local CLI path (segment cache + background refresh), so the prompt never breaks and never hangs. The last API values are also written to the usual segment cache, so the fallback starts from fresh data. `segment --refresh` still recomputes locally on purpose.
+- With no session files on the machine, `serve` answers `/usage` with `{}`; the segment maps that to `0 today · 0 month · 0 30d` (and `--hide-zero` hides it) rather than triggering a local re-parse.
+
+### Security note
+
+The API serves sensitive data (session titles, repositories, token counts, costs), so it is locked down — and the segment inherits that posture:
+
+- **Loopback only by default.** `serve` binds `127.0.0.1`; a non-loopback `--host` is refused unless `--allow-remote` is passed explicitly. Don't expose the port on your network.
+- **Bearer token on every request.** Missing/wrong token → `401`. Treat the token like a password: it grants access to *all* endpoints, not just `/usage`. It lives only in your shell profile / user environment variables — never commit it, never put it in a theme file or script that you share.
+- **No CORS.** The server never sends `Access-Control-Allow-Origin`, so browser pages from other origins cannot read the responses; and responses are `Cache-Control: no-store` with `X-Content-Type-Options: nosniff`.
+- The server makes no outbound network connections at all — nothing is uploaded anywhere.
+
+---
+
 ## Style Variants
 
 ### Powerline style (arrow separators)
@@ -310,6 +359,8 @@ oh-my-posh init pwsh --config "$env:TEMP\test.omp.json" | Invoke-Expression
 | Icon shows as a box / `?` | Not using a Nerd Font | Replace `\uec1e` with `🤖` or remove the icon |
 | Prompt slows down | OMP cache not set (Method 1 only) | Add `"cache": {"duration": "5m", "strategy": "session"}` to the `{{ cmd }}` segment |
 | New terminal / profile reload hangs for 45s+ | Method 2 hook calling `usage --json` synchronously (old version) | Update to the current [`posh-hook.ps1`](./posh-hook.ps1) + [`Update-PoshContextCache.ps1`](./Update-PoshContextCache.ps1), which read from a cache file and refresh in a detached background process instead |
+| Segment ignores my running `serve` instance | `AI_ENGINEERING_FLUENCY_API_URL` / `AI_ENGINEERING_FLUENCY_API_TOKEN` not set in that shell, `serve` not running, or token mismatch | Set both env vars (see [API mode](#api-mode-read-from-a-running-serve-instance)); verify with `curl -H "Authorization: Bearer $env:AI_ENGINEERING_FLUENCY_API_TOKEN" "$env:AI_ENGINEERING_FLUENCY_API_URL/health"`. On any error the segment silently falls back to the local path, so a stale-looking segment usually means the API call is failing |
+| Prompt froze after enabling API mode | `serve` hung (e.g. mid-re-parse of a huge history) | The fetch has a short timeout (default 1.5 s, `AI_ENGINEERING_FLUENCY_API_TIMEOUT_MS`) and falls back to the local path, so the prompt cannot hang on the API; check `serve`'s terminal and `POST /refresh` rate limiting |
 
 ---
 

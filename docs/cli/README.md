@@ -407,6 +407,25 @@ When a [budget](#budget--monthly-budget--alerts) is configured, the formatted st
 
 For custom prompt hooks, prefer `segment --json` over `usage --json`: it is served from the segment cache, while `usage` recomputes every period on each call.
 
+#### API mode: read from a running `serve` instance
+
+When both of these environment variables are set, `segment` fetches the slim
+`/usage?fields=today.tokens,month.tokens,last30Days.tokens,lastUpdated,budget` payload from a
+running [`serve`](#serve--local-http-api) instance instead of parsing session files in its own
+process — so prompt segments, statuslines and hooks can share one long-running server:
+
+| Variable | Effect |
+|---|---|
+| `AI_ENGINEERING_FLUENCY_API_URL` | Base URL of the `serve` instance, e.g. `http://127.0.0.1:4770`. API mode is off when this or the token is missing or the URL is not http(s). |
+| `AI_ENGINEERING_FLUENCY_API_TOKEN` | Bearer token the server requires on every request (printed once on start, or your `--token` value). |
+| `AI_ENGINEERING_FLUENCY_API_TIMEOUT_MS` | Fetch timeout in ms (default `1500`, clamped to 60000). The segment runs on the prompt path, so it must never hang. |
+
+On any error or timeout the command silently falls back to the normal local path (segment cache +
+background refresh) — the prompt never breaks because the API is down — and the fetched values are
+still written to `omp-segment-cache.json`, so the fallback starts from fresh data. `segment
+--refresh` always recomputes locally. Setup details and the security model (loopback + bearer
+token only): [omp-segment/README.md](../../omp-segment/README.md#api-mode-read-from-a-running-serve-instance).
+
 ---
 
 ### `budget` — Monthly Budget & Alerts
