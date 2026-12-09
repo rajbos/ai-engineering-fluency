@@ -26,6 +26,9 @@ Design spec and the planned in-editor search UI: [docs/specs/session-search.md](
    Filters: `--editor`, `--repo`, `--since` (`24h`/`30d`/`4w`/ISO date), `--role user|assistant`,
    `--limit`. `--json` prints the same results as JSON for scripting.
 
+To keep the index file bounded, only the **5,000 most recently active sessions** are indexed and
+searchable; older sessions drop out automatically as new activity arrives.
+
 ## Privacy
 
 - The index and every query are **100% local**. The index is never uploaded and is not part of any

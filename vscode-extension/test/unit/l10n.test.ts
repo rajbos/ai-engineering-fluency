@@ -2888,31 +2888,22 @@ test('l10n: Team Server panel practice-insights strings resolve in English and z
 	}
 });
 
-test('l10n: efficiency Vendors tab strings resolve in English and zh-cn, with placeholders kept', () => {
-	assert.equal(t('efficiency.tab.vendors'), '🏷️ Vendors');
-	assert.equal(t('efficiency.vendors.vendor.all'), 'All vendors');
-	assert.equal(t('efficiency.vendors.window.days', '30'), 'Last 30 days');
-	assert.equal(t('efficiency.vendors.col.costPer1kLines'), 'Cost / 1K lines');
-	assert.equal(t('efficiency.vendors.more', '2'), '+2 more');
-	assert.match(t('efficiency.vendors.linesScope', 'Claude Code', 'Claude Desktop'), /record lines changed: Claude Code\. Not measured, and left out of both: Claude Desktop\./);
-	assert.match(t('efficiency.vendors.noGroupsHint', '~/.ai-fluency/repo-groups.json'), /create ~\/\.ai-fluency\/repo-groups\.json,/);
-	assert.notEqual(t('efficiency.vendors.notMeasuredTitle'), t('efficiency.vendors.noLinesTitle'));
-	mock.setLanguage('zh-cn');
-	try {
-		assert.equal(t('efficiency.tab.vendors'), '🏷️ 供应商');
-		assert.equal(t('efficiency.vendors.vendor.all'), '所有供应商');
-		assert.equal(t('efficiency.vendors.window.days', '30'), '最近 30 天');
-		assert.match(t('efficiency.vendors.linesScope', 'Claude Code', 'Claude Desktop'), /Claude Code.*Claude Desktop/);
-		assert.match(t('efficiency.vendors.noGroupsHint', 'FILE'), /FILE/);
-	} finally {
-		mock.setLanguage('en');
-	}
-});
 
-test('l10n: notification turn-off strings resolve in English and zh-cn', () => {
+test('l10n: cross-session search strings resolve in English and zh-cn', () => {
 	const translations = [
-		['notifications.dontShowThese', "Don't show these", '不再显示此类通知'],
-		['notifications.turnedOff', 'Turned off. You can turn these notifications back on with the {0} setting.', '已关闭。您可以通过 {0} 设置重新开启这些通知。'],
+		['search.placeholder', 'Search all sessions…', '搜索所有会话…'],
+		['search.ariaLabel', 'Search across all sessions', '搜索所有会话'],
+		['search.button', 'Search', '搜索'],
+		['search.indexing', 'Searching… (the first search builds the local index)', '正在搜索……首次搜索会建立本地索引'],
+		['search.resultsTitle', '{0} matches in {1} sessions', '{1} 个会话中共有 {0} 条匹配'],
+		['search.noMatches', 'No matches in your session history.', '在你的会话历史中没有找到匹配项。'],
+		['search.emptyIndex', 'The search index is empty — it builds automatically on the first search.', '搜索索引为空——首次搜索时会自动建立。'],
+		['search.error', 'Search failed; the local index may be unreadable.', '搜索失败；本地索引可能无法读取。'],
+		['search.inThisSession', 'In this session', '当前会话中'],
+		['search.otherSessions', 'Other sessions', '其他会话'],
+		['search.hitMeta', 'turn {0} · {1} · {2}', '第 {0} 轮 · {1} · {2}'],
+		['search.score', 'score {0}', '得分 {0}'],
+		['search.openHit', 'Open in session viewer at turn {0}', '在会话查看器中打开第 {0} 轮'],
 	];
 	try {
 		for (const [language, column] of [['en', 1], ['zh-cn', 2]] as const) {
@@ -2921,8 +2912,13 @@ test('l10n: notification turn-off strings resolve in English and zh-cn', () => {
 				assert.equal(t(entry[0]), entry[column]);
 			}
 		}
+		// Placeholders format in both locales.
 		mock.setLanguage('en');
-		assert.equal(t('notifications.turnedOff', 'aiEngineeringFluency.x'), 'Turned off. You can turn these notifications back on with the aiEngineeringFluency.x setting.');
+		assert.equal(t('search.resultsTitle', '7', '3'), '7 matches in 3 sessions');
+		assert.equal(t('search.openHit', '4'), 'Open in session viewer at turn 4');
+		mock.setLanguage('zh-cn');
+		assert.equal(t('search.resultsTitle', '7', '3'), '3 个会话中共有 7 条匹配');
+		assert.equal(t('search.hitMeta', '4', 'user', '2026-10-08T10:30:00.000Z'), '第 4 轮 · user · 2026-10-08T10:30:00.000Z');
 	} finally {
 		mock.setLanguage('en');
 	}

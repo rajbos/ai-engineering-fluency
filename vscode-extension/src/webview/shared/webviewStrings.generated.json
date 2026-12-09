@@ -1038,5 +1038,18 @@
   "efficiency.vendors.linesScopeNone": "No surface in this period records lines changed, so lines and cost per 1K lines are not measured.",
   "efficiency.vendors.attributionNote": "A session that used models billed by two vendors adds its cost to both, but is counted once, with its lines and task, under the vendor that billed most of its tokens. Each session counts on the day of its last activity. Where it went is by share of cost; task mix is by share of sessions.",
   "efficiency.vendors.noGroupsHint": "No repo groups are defined, so every repository is its own group. To fold repositories into groups such as work or open source, create {0}, the same file the CLI's cost-by-repo command reads.",
-  "efficiency.vendors.empty": "No sessions in this period. Pick a longer period."
+  "efficiency.vendors.empty": "No sessions in this period. Pick a longer period.",
+  "search.placeholder": "Search all sessions…",
+  "search.ariaLabel": "Search across all sessions",
+  "search.button": "Search",
+  "search.indexing": "Searching… (the first search builds the local index)",
+  "search.resultsTitle": "{0} matches in {1} sessions",
+  "search.noMatches": "No matches in your session history.",
+  "search.emptyIndex": "The search index is empty — it builds automatically on the first search.",
+  "search.error": "Search failed; the local index may be unreadable.",
+  "search.inThisSession": "In this session",
+  "search.otherSessions": "Other sessions",
+  "search.hitMeta": "turn {0} · {1} · {2}",
+  "search.score": "score {0}",
+  "search.openHit": "Open in session viewer at turn {0}"
 }

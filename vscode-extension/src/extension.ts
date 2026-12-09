@@ -460,6 +460,8 @@ import {
 // --- Backend & UI ---
 import { assertViewableSessionTurns, createExtensionApi, type AiFluencyExtensionApi, type ExtensionPointButton } from './extensionPoints';
 import { REPO_HYGIENE_SKILL } from './backend/repoHygieneSkill';
+import { SessionSearchService } from './backend/sessionSearchService';
+import { handleWebviewSearchSessions, tryHandleLogViewerSearchCommand, type SessionSearchCommandDeps } from './backend/sessionSearchCommands';
 import { deferWhileApplyingSettings } from './backend/settingsBatch';
 import { BackendFacade } from './backend/facade';
 import { BackendCommandHandler } from './backend/commands';
@@ -1273,6 +1275,34 @@ class CopilotTokenTracker implements vscode.Disposable {
 	private logViewerSessionFilePath: string = '';
 	private logViewerStrict = false;
 	private logViewerCurrentData?: SessionLogData;
+	/** Cross-session search index (issue #2808); built lazily on the first search. 100% local. */
+	private _sessionSearch?: SessionSearchService;
+	private get sessionSearch(): SessionSearchService {
+		return this._sessionSearch ??= new SessionSearchService({
+			storageDir: this.context.globalStorageUri.fsPath,
+			getSessionFiles: () => this.sessionDiscovery.getCopilotSessionFiles(),
+			ecosystems: () => this.ecosystems,
+			statFile: (file) => this.statSessionFile(file),
+			getLastActivity: async (file) => {
+				const eco = this.findEcosystem(file);
+				return eco?.getLastActivity ? eco.getLastActivity(file).catch(() => null) : null;
+			},
+			detectEditor: (file) => _detectEditorSource(file, (p) => this.findEcosystem(p)?.id === 'opencode'),
+			log: (msg) => this.log(msg),
+		});
+	}
+	/** Host deps for the search webview commands, kept out of this file by the max-lines pin. */
+	private get searchCommandDeps(): SessionSearchCommandDeps {
+		return {
+			search: (q) => this.sessionSearch.search(q),
+			error: (m, e) => this.error(m, e),
+			showError: (m) => { void vscode.window.showErrorMessage(m); },
+			dispatch: (k, fn) => this.dispatch(k, fn),
+			checkSessionFile: (f, s) => this.checkWebviewSessionFile(f, s),
+			openLogViewer: (f, t) => this.showLogViewer(f, t),
+			logViewerPanel: () => this.logViewerPanel,
+		};
+	}
 	public openCode!: OpenCodeDataAccess;
 	public crush!: CrushDataAccess;
 	public visualStudio!: VisualStudioDataAccess;
@@ -10795,6 +10825,8 @@ class CopilotTokenTracker implements vscode.Disposable {
 		});
 	}
 
+
+
 	private _getAnalysisMessageHandlers(): Record<string, (message: any) => Promise<void> | void> {
 		return {
 			refresh: () => this.dispatch('refresh:analysis', () => this.refreshAnalysisPanel()),
@@ -10833,6 +10865,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			refreshGitHubActivity: () => this.dispatch('refreshGitHubActivity', () => this.refreshGitHubActivity()),
 			loadRecentSessions: (message) => this.dispatch(`loadRecentSessions:${message.period}`, () => this.loadRecentSessions(message.period as ChartTimeWindow)),
 			openSessionFile: (message) => this._handleOpenSessionFile(message),
+			searchSessions: (message) => handleWebviewSearchSessions(this.searchCommandDeps, message, this.analysisPanel),
 			usageWebviewReady: async (message) => {
 				this.analysisWebviewReady = true;
 				const reason = typeof message.reason === 'string' ? message.reason : 'unknown';
@@ -10956,6 +10989,9 @@ class CopilotTokenTracker implements vscode.Disposable {
 	/** Usage Analysis fields only the extension has: its API quota, budgets and server memories. */
 	private usageAnalysisExtensionOnlyFields(): object {
 		return {
+			// The extension host can serve cross-session search; hosts without an index
+			// (desktop/JetBrains/VS sidecars) omit this and the webview hides the search box.
+			searchSupported: true,
 			serverMemoriesAnalysis: this.buildServerMemoriesView(),
 			copilotApiBalance: this._buildCopilotApiBalance(),
 			accountBudgets: this._accountBudgets,
@@ -11416,6 +11452,7 @@ Return ONLY the JSON object, no markdown formatting, no explanations.`;
 
 	private async handleLogViewerMessage(message: any): Promise<void> {
 		if (await this.dispatchSharedCommand(message)) { return; }
+		if (await tryHandleLogViewerSearchCommand(this.searchCommandDeps, message)) { return; }
 		const logData = this.logViewerCurrentData;
 		const sessionFilePath = this.logViewerSessionFilePath;
 		switch (message.command) {
@@ -11606,7 +11643,7 @@ Return ONLY the JSON object, no markdown formatting, no explanations.`;
 		const nonce = getNonce();
 		const scriptUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'dist', 'webview', 'logviewer.js'));
 
-		const initialData = JSON.stringify({ ...logData, focusedTurnNumber, compactNumbers: this.getCompactNumbersSetting(), ...this.getWebviewLocaleFields() }).replace(/</g, '\\u003c');
+		const initialData = JSON.stringify({ ...logData, focusedTurnNumber, compactNumbers: this.getCompactNumbersSetting(), searchSupported: true, ...this.getWebviewLocaleFields() }).replace(/</g, '\\u003c');
 
 		return `<!DOCTYPE html>
 		<html lang="${webviewDocumentLanguage(vscode.env.language)}">

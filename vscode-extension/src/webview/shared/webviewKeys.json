@@ -1038,5 +1038,18 @@
   "efficiency.vendors.linesScopeNone",
   "efficiency.vendors.attributionNote",
   "efficiency.vendors.noGroupsHint",
-  "efficiency.vendors.empty"
+  "efficiency.vendors.empty",
+  "search.placeholder",
+  "search.ariaLabel",
+  "search.button",
+  "search.indexing",
+  "search.resultsTitle",
+  "search.noMatches",
+  "search.emptyIndex",
+  "search.error",
+  "search.inThisSession",
+  "search.otherSessions",
+  "search.hitMeta",
+  "search.score",
+  "search.openHit"
 ]
