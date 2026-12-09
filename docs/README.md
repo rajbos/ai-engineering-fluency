@@ -1,7 +1,7 @@
 ---
 title: Documentation Index
 created: 2026-01-19
-updated: 2026-11-25
+updated: 2026-12-01
 status: active
 type: reference
 tags: [documentation, index]
@@ -49,6 +49,7 @@ Per-component guides and READMEs.
 | [specs/backend.md](specs/backend.md) | Backend API specification |
 | [specs/nonCopilotFilesDetection.md](specs/nonCopilotFilesDetection.md) | Non-Copilot file detection spec |
 | [specs/session-search.md](specs/session-search.md) | Cross-session search spec: shared index, CLI `query`, planned editor search UI |
+| [specs/optimization-backlog-ui.md](specs/optimization-backlog-ui.md) | Optimization backlog extension UI follow-up spec (#2806): Apply + diff-preview section in the Usage Analysis view |
 
 ## Log File Schemas
 
@@ -101,6 +102,7 @@ Detailed documentation for individual features.
 | [features/REPEATED-TASKS.md](features/REPEATED-TASKS.md) | Skill Suggestions — find tasks you keep prompting for across sessions and turn them into skills |
 | [features/SESSION-SEARCH.md](features/SESSION-SEARCH.md) | Cross-session search (`query`) — local-only searchable agent history |
 | [features/COPILOT-MEMORY-FILES-INSIGHT.md](features/COPILOT-MEMORY-FILES-INSIGHT.md) | Copilot memory-files hygiene: shared analysis module, insight card, CLI `memory-files` command, and a Tools-tab UI section |
+| [features/OPTIMIZATION-BACKLOG.md](features/OPTIMIZATION-BACKLOG.md) | Optimization backlog (#2806): insights turned into reviewable changes — shared module, CLI `backlog` command, `--apply/--write/--pr` flow |
 | [features/COPILOT-SERVER-MEMORIES.md](features/COPILOT-SERVER-MEMORIES.md) | Copilot's server-side per-repository memory store: undocumented API contract, and turning re-learned facts into `AGENTS.md` entries |
 | [features/CLOUD-AGENT-COST.md](features/CLOUD-AGENT-COST.md) | Cloud Agent tab — per-repository AI credits, and the hourly cached snapshot behind it |
 | [features/GITHUB-ACTIVITY-CACHE.md](features/GITHUB-ACTIVITY-CACHE.md) | The per-entity cache behind the Repository PRs and Cloud Agent tabs — scope, retention, TTL/manual refresh, partial results, migration |
