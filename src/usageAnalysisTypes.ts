@@ -3,7 +3,6 @@
  */
 import type { ModelPricing, TokenEstimator } from './types';
 import type { IEcosystemAdapter } from './ecosystemAdapter';
-import { analyzeSessionUsage } from './usageAnalysis';
 
 // ---------------------------------------------------------------------------
 // Internal types for parsed session log JSON structures
@@ -171,7 +170,7 @@ export interface ResponseItemRaw {
 export interface UsageAnalysisDeps {
 	warn: (msg: string) => void;
 	/**
-	 * Called when {@link analyzeSessionUsage} could not analyze the session at all (the read,
+	 * Called when `analyzeSessionUsage` could not analyze the session at all (the read,
 	 * parse or adapter call threw) and is returning an empty analysis in its place. Distinct
 	 * from `warn`, which also carries non-fatal notices (a sub-step that failed, an unexpected
 	 * format) whose analysis is still valid. Lets a caller avoid caching an empty result from a
