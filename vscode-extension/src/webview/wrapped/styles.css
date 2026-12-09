@@ -13,6 +13,7 @@ body {
 
 .wrapped {
 	touch-action: pan-y;
+
 	--accent-a: #8b6bff;
 	--accent-b: #ff4fa3;
 	--ink: #fff;
@@ -69,6 +70,7 @@ body {
 	width: 100%;
 	height: 100%;
 	display: block;
+	transition: opacity 0.8s ease;
 }
 
 .sr-only {
@@ -255,10 +257,6 @@ body {
 }
 
 /* In a narrow panel the 3D object sits behind the text instead of beside it, so it steps back. */
-.scene {
-	transition: opacity 0.8s ease;
-}
-
 @media (aspect-ratio < 5 / 4) {
 	.wrapped:has(.hero-beside) .scene {
 		opacity: 0.38;
@@ -268,6 +266,7 @@ body {
 @media (aspect-ratio >= 5 / 4) {
 	.slide.hero-beside {
 		box-sizing: border-box;
+
 		/* 48% of the stage, but never more than 48% of the slide's 1080px cap, or a wide window squeezes the text. */
 		padding-right: min(48%, 518px);
 
@@ -320,6 +319,7 @@ body {
 	background-clip: text;
 	color: transparent;
 	text-shadow: none;
+
 	/* Gradient text paints only inside its own box, and the line height is tighter than the
 	   descenders (the "g" of Delegator); the padding gives them room, the negative margin
 	   keeps the layout where it was. */
