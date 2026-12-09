@@ -86,6 +86,11 @@
         "category": "AI Engineering Fluency"
       },
       {
+        "command": "aiEngineeringFluency.showWrapped",
+        "title": "%command.showWrapped.title%",
+        "category": "AI Engineering Fluency"
+      },
+      {
         "command": "aiEngineeringFluency.showDashboard",
         "title": "%command.showDashboard.title%",
         "category": "AI Engineering Fluency"
@@ -680,6 +685,7 @@
     "@types/mocha": "^10.0.10",
     "@types/node": "26.6.11",
     "@types/sql.js": "1.16.1",
+    "@types/three": "^0.187.0",
     "@types/vscode": "1.140.0",
     "@typescript-eslint/eslint-plugin": "^8.74.0",
     "@typescript-eslint/parser": "^8.74.0",
@@ -713,8 +719,10 @@
     "html2canvas": "1.4.1",
     "jsdom": "^31.0.1",
     "jspdf": "4.2.1",
+    "motion": "^15.0.2",
     "pptxgenjs": "4.0.1",
-    "sql.js": "1.17.0"
+    "sql.js": "1.17.0",
+    "three": "^0.187.0"
   },
   "packageManager": "pnpm@11.2.2",
   "overrides": {

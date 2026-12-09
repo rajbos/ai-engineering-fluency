@@ -383,6 +383,22 @@ function initSchema(db: DatabaseSync): void {
 			last_fluency_stage INTEGER
 		);
 	`);
+	// Wrapped reviews a member chose to publish to an anonymous link (src/wrappedShares.ts).
+	// `id` is the unguessable link token; one row per (user, period), so republishing a
+	// period keeps its link. `payload_json` holds only the validated public projection.
+	db.exec(`
+		CREATE TABLE IF NOT EXISTS wrapped_shares (
+			id           TEXT PRIMARY KEY,
+			user_id      INTEGER NOT NULL REFERENCES users(id),
+			period_key   TEXT NOT NULL,
+			payload_json TEXT NOT NULL,
+			image        BLOB,
+			created_at   TEXT NOT NULL,
+			updated_at   TEXT NOT NULL,
+			expires_at   TEXT NOT NULL,
+			UNIQUE(user_id, period_key)
+		);
+	`);
 }
 
 export type SchemaExtension = (db: DatabaseSync) => void;

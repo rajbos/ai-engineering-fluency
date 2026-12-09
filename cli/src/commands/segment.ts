@@ -9,6 +9,10 @@
  * When the cached value has expired, the stale value is printed right away and a single
  * detached background process recomputes it. A lock file keeps prompts and statuslines that
  * refresh every few seconds from each starting their own full re-parse while one is running.
+ *
+ * Optional API mode: when AI_ENGINEERING_FLUENCY_API_URL/_TOKEN point at a running `serve`
+ * instance, the segment is fetched from its slim /usage endpoint (short timeout) instead, with
+ * the local path above as fallback on any error — see the "API mode" section below.
  */
 import { Command, Option } from 'commander';
 import { spawn } from 'child_process';
@@ -266,6 +270,160 @@ function emitSegment(entry: SegmentCacheFile, options: SegmentOptions, cached: b
 	process.stdout.write(options.json ? buildJsonPayload(entry, cached) : entry.formatted);
 }
 
+// ── Optional API mode: read the segment from a running `serve` instance ─────
+//
+// When AI_ENGINEERING_FLUENCY_API_URL and AI_ENGINEERING_FLUENCY_API_TOKEN point at a running
+// `ai-engineering-fluency serve` instance (see docs/features/LOCAL-API.md), `segment` asks it for
+// the slim `/usage?fields=…` payload instead of parsing session files in this short-lived process.
+// The fetch has a short timeout and ANY failure falls back to the local path below — the prompt
+// must never break because the API is down, slow or misconfigured.
+
+export const SEGMENT_API_URL_ENV = 'AI_ENGINEERING_FLUENCY_API_URL';
+export const SEGMENT_API_TOKEN_ENV = 'AI_ENGINEERING_FLUENCY_API_TOKEN';
+export const SEGMENT_API_TIMEOUT_MS_ENV = 'AI_ENGINEERING_FLUENCY_API_TIMEOUT_MS';
+/** Default fetch timeout: the segment runs on the prompt path, so it must never hang. */
+export const DEFAULT_SEGMENT_API_TIMEOUT_MS = 1_500;
+/**
+ * The slim `/usage?fields=` the segment asks for. `lastUpdated` distinguishes "the server has a
+ * parsed snapshot" from the documented empty-machine payload (`/usage` returns `{}` when no
+ * session files exist, which the segment maps to zeros); `budget` is taken whole so the formatted
+ * string can append `spent / budget`.
+ */
+export const SEGMENT_API_FIELDS = 'today.tokens,month.tokens,last30Days.tokens,lastUpdated,budget';
+
+/** Where to reach a running `serve` instance, plus the bearer token and fetch timeout. */
+export interface SegmentApiSource {
+	url: string;
+	token: string;
+	timeoutMs: number;
+}
+
+/**
+ * Reads the API mode config from the environment. Returns null when API mode is off (either var
+ * missing) or the URL is not a usable http(s) URL — in both cases the segment uses the local path.
+ */
+export function segmentApiSourceFromEnv(env: NodeJS.ProcessEnv = process.env): SegmentApiSource | null {
+	const rawUrl = env[SEGMENT_API_URL_ENV]?.trim();
+	const token = env[SEGMENT_API_TOKEN_ENV]?.trim();
+	if (!rawUrl || !token) { return null; }
+	let parsed: URL;
+	try {
+		parsed = new URL(rawUrl);
+	} catch {
+		return null;
+	}
+	if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') { return null; }
+	const rawTimeout = Number(env[SEGMENT_API_TIMEOUT_MS_ENV]);
+	const timeoutMs = Number.isFinite(rawTimeout) && rawTimeout > 0
+		? Math.min(rawTimeout, 60_000)
+		: DEFAULT_SEGMENT_API_TIMEOUT_MS;
+	// No trailing slash, so `${url}/usage` below joins correctly.
+	return { url: parsed.toString().replace(/\/+$/, ''), token, timeoutMs };
+}
+
+/** Builds the cache entry (formatted string + budget suffix) from the three token totals. */
+function buildSegmentEntry(todayTokens: number, thisMonthTokens: number, last30DaysTokens: number, budget: BudgetStatus | null, updatedAt: string): SegmentCacheFile {
+	const base = `${formatTokens(todayTokens)} today · ${formatTokens(thisMonthTokens)} month · ${formatTokens(last30DaysTokens)} 30d`;
+	return {
+		updatedAt,
+		formatted: budget ? `${base} · ${formatBudgetProgress(budget)}` : base,
+		todayTokens,
+		thisMonthTokens,
+		last30DaysTokens,
+		budget,
+	};
+}
+
+/** Coerces a `?fields=` value to a finite, non-negative token count; undefined when absent/invalid. */
+function apiTokenCount(value: unknown): number | undefined {
+	if (value === undefined || value === null) { return undefined; }
+	const n = Number(value);
+	return Number.isFinite(n) && n >= 0 ? n : undefined;
+}
+
+/** The `tokens` field of one period object in the filtered /usage payload. */
+function apiPeriodTokens(data: Record<string, unknown>, period: string): number | undefined {
+	const p = data[period];
+	if (typeof p !== 'object' || p === null || Array.isArray(p)) { return undefined; }
+	return apiTokenCount((p as Record<string, unknown>).tokens);
+}
+
+/** The token totals + budget + timestamp extracted from one filtered /usage envelope. */
+interface ApiUsageValues {
+	todayTokens: number;
+	monthTokens: number;
+	last30DaysTokens: number;
+	budget: BudgetStatus | null;
+	updatedAt: string;
+}
+
+/**
+ * Validates one `/usage?fields=…` envelope and extracts the values the segment needs. Throws on a
+ * malformed body; the documented empty-machine payload (`data: {}`) maps to zeros.
+ */
+function parseApiUsageEnvelope(envelope: unknown): ApiUsageValues {
+	if (typeof envelope !== 'object' || envelope === null) {
+		throw new Error('serve API response is not an object');
+	}
+	const { generatedAt, data } = envelope as { generatedAt?: unknown; data?: unknown };
+	if (typeof data !== 'object' || data === null || Array.isArray(data)) {
+		throw new Error('serve API response has no data object');
+	}
+	const record = data as Record<string, unknown>;
+	const updatedAt = typeof generatedAt === 'string' && !Number.isNaN(Date.parse(generatedAt))
+		? generatedAt
+		: new Date().toISOString();
+
+	// Documented empty-machine payload: /usage returns {} when no session files were found.
+	if (Object.keys(record).length === 0) {
+		return { todayTokens: 0, monthTokens: 0, last30DaysTokens: 0, budget: null, updatedAt };
+	}
+	if (typeof record.lastUpdated !== 'string') {
+		throw new Error('serve API /usage payload is missing lastUpdated');
+	}
+	const todayTokens = apiPeriodTokens(record, 'today');
+	const monthTokens = apiPeriodTokens(record, 'month');
+	const last30DaysTokens = apiPeriodTokens(record, 'last30Days');
+	if (todayTokens === undefined || monthTokens === undefined || last30DaysTokens === undefined) {
+		throw new Error('serve API /usage payload is missing period token counts');
+	}
+	const budget = record.budget === undefined ? null : record.budget;
+	if (budget !== null && (typeof budget !== 'object' || Array.isArray(budget))) {
+		throw new Error('serve API budget field is malformed');
+	}
+	return { todayTokens, monthTokens, last30DaysTokens, budget: budget as BudgetStatus | null, updatedAt };
+}
+
+/**
+ * Fetches the slim `/usage` payload from a running `serve` instance and maps it to a segment cache
+ * entry. Throws on any HTTP error, timeout, malformed body or missing field — callers fall back to
+ * the local path, so this never needs to be caught for the prompt's sake (see
+ * tryFetchSegmentEntryFromApi).
+ */
+export async function fetchSegmentEntryFromApi(source: SegmentApiSource, fetchImpl: typeof fetch = fetch): Promise<SegmentCacheFile> {
+	const target = `${source.url}/usage?fields=${encodeURIComponent(SEGMENT_API_FIELDS)}`;
+	const res = await fetchImpl(target, {
+		headers: { Authorization: `Bearer ${source.token}` },
+		signal: AbortSignal.timeout(source.timeoutMs),
+	});
+	if (!res.ok) { throw new Error(`serve API responded with HTTP ${res.status}`); }
+	const values = parseApiUsageEnvelope(await res.json());
+	return buildSegmentEntry(values.todayTokens, values.monthTokens, values.last30DaysTokens, values.budget, values.updatedAt);
+}
+
+/**
+ * Tries the API source once: resolves to the entry on success and to null on ANY failure (HTTP
+ * error, timeout, malformed payload, network error). Never rejects — the segment must never break
+ * the prompt because the API is unreachable.
+ */
+export async function tryFetchSegmentEntryFromApi(source: SegmentApiSource, fetchImpl: typeof fetch = fetch): Promise<SegmentCacheFile | null> {
+	try {
+		return await fetchSegmentEntryFromApi(source, fetchImpl);
+	} catch {
+		return null;
+	}
+}
+
 /** Discover session files and compute today/month/30d token totals plus the budget state (cache-miss path). */
 async function computeSegmentEntry(): Promise<SegmentCacheFile> {
 	const files = await discoverSessionFiles();
@@ -288,15 +446,7 @@ async function computeSegmentEntry(): Promise<SegmentCacheFile> {
 		budget = computeBudgetStatus(getBudgetConfig(), { monthTokens: 0, monthCostUsd: 0 });
 	}
 
-	const base = `${formatTokens(todayTokens)} today · ${formatTokens(thisMonthTokens)} month · ${formatTokens(last30DaysTokens)} 30d`;
-	return {
-		updatedAt: new Date().toISOString(),
-		formatted: budget ? `${base} · ${formatBudgetProgress(budget)}` : base,
-		todayTokens,
-		thisMonthTokens,
-		last30DaysTokens,
-		budget,
-	};
+	return buildSegmentEntry(todayTokens, thisMonthTokens, last30DaysTokens, budget, new Date().toISOString());
 }
 
 /** Detached worker: recompute the cache at low priority, then release the lock it was handed. */
@@ -339,7 +489,7 @@ async function serveSegment(options: SegmentOptions, ttl: number, globalArgs: st
 }
 
 export const segmentCommand = new Command('segment')
-	.description('Output a compact token usage string for use in oh-my-posh prompt segments')
+	.description('Output a compact token usage string for use in oh-my-posh prompt segments. When AI_ENGINEERING_FLUENCY_API_URL and AI_ENGINEERING_FLUENCY_API_TOKEN point at a running `serve` instance, the values are read from its /usage endpoint instead, falling back to the local computation on any error')
 	.option('--ttl <minutes>', `Segment cache TTL in minutes (default: ${DEFAULT_TTL_MINUTES})`, `${DEFAULT_TTL_MINUTES}`)
 	.option('--refresh', 'Force refresh — bypass the segment output cache')
 	.option('--hide-zero', 'Output nothing when both today and 30-day token counts are zero')
@@ -360,5 +510,23 @@ export const segmentCommand = new Command('segment')
 		const parsedTtl = Number(options.ttl);
 		const ttl = Number.isFinite(parsedTtl) && parsedTtl >= 0 ? parsedTtl : DEFAULT_TTL_MINUTES;
 		const globalArgs = command.parent?.opts().cache === false ? ['--no-cache'] : [];
+
+		// Optional API mode: when pointed at a running `serve` instance, read the slim /usage
+		// payload from it instead of parsing session files in this process. Any error or timeout
+		// falls through to the local path below — the prompt must never break because the API is
+		// down, slow or misconfigured. `--refresh` stays local on purpose: it explicitly asks for
+		// a local recompute.
+		const apiSource = segmentApiSourceFromEnv();
+		if (apiSource) {
+			const entry = await tryFetchSegmentEntryFromApi(apiSource);
+			if (entry) {
+				// Keep the on-disk cache warm, so the local fallback still has fresh values if
+				// `serve` stops between two prompt renders.
+				writeSegmentCache(entry);
+				emitSegment(entry, options, true);
+				return;
+			}
+		}
+
 		await serveSegment(options, ttl, globalArgs);
 	});

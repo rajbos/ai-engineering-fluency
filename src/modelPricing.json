@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "description": "Model pricing data - costs per million tokens. Each model has direct provider/API pricing at the top level (used as a reference); models billed through GitHub Copilot AI Credits also include a `copilotPricing` block reflecting GitHub's published per-token rates (1 AI credit = $0.01).",
   "metadata": {
-    "lastUpdated": "2026-11-30",
+    "lastUpdated": "2026-12-09",
     "sources": [
       {
         "name": "OpenAI API Pricing",
@@ -1416,14 +1416,14 @@
       "cacheCreationCostPerMillion": 0.125
     },
     "gemini-4-argon": {
-      "inputCostPerMillion": 2.0,
-      "outputCostPerMillion": 10.0,
+      "inputCostPerMillion": 4.0,
+      "outputCostPerMillion": 20.0,
       "category": "Google Gemini models",
       "tier": "standard",
       "displayNames": [
         "Gemini 4 Argon"
       ],
-      "cachedInputCostPerMillion": 0.1
+      "cachedInputCostPerMillion": 0.2
     },
     "gpt-6.1-terra": {
       "inputCostPerMillion": 1.0,
@@ -1448,14 +1448,14 @@
       "cacheCreationCostPerMillion": 10.0
     },
     "gemini-4-carbon": {
-      "inputCostPerMillion": 2.0,
-      "outputCostPerMillion": 10.0,
+      "inputCostPerMillion": 4.0,
+      "outputCostPerMillion": 20.0,
       "category": "Google Gemini models",
       "tier": "standard",
       "displayNames": [
         "Gemini 4 Carbon"
       ],
-      "cachedInputCostPerMillion": 0.1
+      "cachedInputCostPerMillion": 0.2
     },
     "gemini-4-hydrogen": {
       "inputCostPerMillion": 1.5,
