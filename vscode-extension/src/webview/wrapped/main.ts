@@ -193,7 +193,8 @@ function render(): void {
 	if (period) { scene?.setData(period); }
 	if (slides.length === 0) {
 		setHtml(slide, messageHtml());
-		slide.className = 'slide slide-message';
+		// Beside the scene, like the intro: the intro's hero sits on the right while the review is built.
+		slide.className = 'slide slide-message hero-beside';
 		setAccent('intro');
 		scene?.setMood('intro');
 		return;

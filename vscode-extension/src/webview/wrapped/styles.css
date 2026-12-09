@@ -276,6 +276,15 @@ body {
 		container-type: inline-size;
 	}
 
+	/* Wide panels: the loading or empty message reads in the left column, clear of the scene. */
+	.slide-message.hero-beside {
+		text-align: left;
+	}
+
+	.slide-message.hero-beside .lead {
+		margin-inline: 0;
+	}
+
 	.slide.hero-beside .display {
 		font-size: clamp(30px, 8.6cqw, 104px);
 	}
