@@ -22,7 +22,7 @@ export interface WrappedSlide {
 export const DEFAULT_SLIDE_SECONDS = 8;
 /** Denser slides (rankings, grids of figures, the radar replay) get time to be read. */
 const SLIDE_SECONDS: Partial<Record<SceneMood, number>> = {
-	skyline: 10, models: 12, tools: 14, places: 14, archetype: 12, moments: 18, journey: 12, fluency: 15,
+	skyline: 10, models: 12, tools: 14, places: 14, archetype: 12, moments: 18, journey: 12, fluency: 15, months: 13,
 };
 
 /** How long autoplay keeps a slide on screen, in seconds. */
@@ -61,7 +61,12 @@ function formatDay(dayKey: string): string {
 	return new Intl.DateTimeFormat(getCurrentLanguage(), { month: 'long', day: 'numeric', timeZone: 'UTC' }).format(dayOf(dayKey));
 }
 
-function formatMonth(monthKey: string): string {
+/** Short month name ("Jan") for the bars of the month slide and the counting panel. */
+export function formatShortMonth(monthKey: string): string {
+	return new Intl.DateTimeFormat(getCurrentLanguage(), { month: 'short', timeZone: 'UTC' }).format(dayOf(`${monthKey}-01`));
+}
+
+export function formatMonth(monthKey: string): string {
 	return new Intl.DateTimeFormat(getCurrentLanguage(), { month: 'long', timeZone: 'UTC' }).format(dayOf(`${monthKey}-01`));
 }
 
@@ -266,6 +271,33 @@ function journeySlide(period: WrappedPeriodData, journey: NonNullable<WrappedPer
 	};
 }
 
+/** The button that opens "How this was counted"; on the month slide and the summary slide. */
+export function coverageButton(className = 'link-button'): string {
+	return `<button type="button" class="${className}" data-open-coverage><span class="codicon codicon-checklist" aria-hidden="true"></span>${escapeHtml(localize('wrapped.coverage.open'))}</button>`;
+}
+
+function monthsSlide(period: WrappedPeriodData): WrappedSlide {
+	const top = period.months.reduce((best, month) => (month.tokens > best.tokens ? month : best), period.months[0]);
+	const max = Math.max(1, top.tokens);
+	const bars = period.months.map((month, index) => {
+		const height = month.tokens > 0 ? Math.max(3, Math.round((month.tokens / max) * 100)) : 0;
+		const peak = month.month === top.month ? ' is-peak' : '';
+		return `<li class="month${peak}" data-reveal style="--i:${index}">`
+			+ `<span class="month-value">${month.tokens > 0 ? escapeHtml(formatCompact(month.tokens)) : ''}</span>`
+			+ `<span class="month-bar"><span class="month-bar-fill" data-bar-y style="height:${height}%"></span></span>`
+			+ `<span class="month-name">${escapeHtml(formatShortMonth(month.month))}</span></li>`;
+	}).join('');
+	return {
+		id: 'months',
+		hero: 'none',
+		html: kicker('wrapped.months.kicker')
+			+ `<h2 class="headline" data-reveal>${escapeHtml(localizeFormat('wrapped.months.peak', formatMonth(top.month)))}</h2>`
+			+ `<p class="lead" data-reveal>${escapeHtml(localizeFormat('wrapped.months.peak.body', formatCompact(top.tokens), formatNumber(top.sessions)))}</p>`
+			+ `<ol class="months" aria-label="${escapeHtml(localize('wrapped.months.chartLabel'))}">${bars}</ol>`
+			+ `<p class="footnote" data-reveal>${coverageButton()}</p>`,
+	};
+}
+
 function shareControls(shareUrl: string | undefined): string {
 	if (!shareUrl) {
 		return `<button type="button" class="pill-button pill-quiet" id="wrapped-share"><span class="codicon codicon-link" aria-hidden="true"></span>${escapeHtml(localize('wrapped.summary.share'))}</button>`;
@@ -288,6 +320,7 @@ function summarySlide(shareUrl: string | undefined): WrappedSlide {
 			+ `<button type="button" class="pill-button" id="wrapped-save"><span class="codicon codicon-desktop-download" aria-hidden="true"></span>${escapeHtml(localize('wrapped.summary.save'))}</button>`
 			+ `<button type="button" class="pill-button pill-quiet" id="wrapped-copy"><span class="codicon codicon-copy" aria-hidden="true"></span>${escapeHtml(localize('wrapped.summary.copy'))}</button>`
 			+ shareControls(shareUrl)
+			+ coverageButton('pill-button pill-quiet')
 			+ `<button type="button" class="pill-button pill-quiet" id="wrapped-replay"><span class="codicon codicon-debug-restart" aria-hidden="true"></span>${escapeHtml(localize('wrapped.nav.replay'))}</button>`
 			+ `</p>`
 			+ (shareUrl ? `<p class="footnote share-status" data-reveal>${escapeHtml(localize('wrapped.summary.shared'))} <span class="share-url">${escapeHtml(shareUrl)}</span></p>` : '')
@@ -309,6 +342,8 @@ export function buildSlides(period: WrappedPeriodData, shareUrl?: string): Wrapp
 	if (period.habits.analyzedSessions > 0) { slides.push(archetypeSlide(period), momentsSlide(period)); }
 	if (period.journey) { slides.push(journeySlide(period, period.journey)); }
 	if (period.fluency) { slides.push({ id: 'fluency', hero: 'none', html: fluencySlideHtml(period.fluency) }); }
+	// The receipts before the wrap-up: month totals to check against the Chart, with the way they were counted.
+	if (period.months.filter(month => month.tokens > 0).length >= 2) { slides.push(monthsSlide(period)); }
 	slides.push(summarySlide(shareUrl));
 	return slides;
 }

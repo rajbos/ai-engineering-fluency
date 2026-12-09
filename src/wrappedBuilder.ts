@@ -30,7 +30,7 @@ import { getRepoDisplayName } from './workspaceHelpers';
 import { WRAPPED_PERIOD_IDS } from './wrappedData';
 import type {
 	WrappedArchetype, WrappedArchetypeId, WrappedChronotype, WrappedData, WrappedHabits, WrappedJourneyPoint, WrappedPeriodData,
-	WrappedPeriodId, WrappedRankedItem, WrappedRhythm, WrappedStreak, WrappedTotals,
+	WrappedMonth, WrappedPeriodId, WrappedRankedItem, WrappedRhythm, WrappedStreak, WrappedTotals,
 } from './wrappedData';
 
 export * from './wrappedData';
@@ -427,6 +427,26 @@ function buildJourney(days: readonly DailyTokenStats[], sessions: readonly Habit
 	return { first: journeyPoint(firstMonth, firstDays, sessions), last: journeyPoint(lastMonth, lastDays, sessions) };
 }
 
+/** Every calendar month from the window's first day to its last, with that month's totals. */
+export function buildMonths(days: readonly DailyTokenStats[], startDay: string, endDay: string): WrappedMonth[] {
+	const months: WrappedMonth[] = [];
+	for (let month = startDay.slice(0, 7); month <= endDay.slice(0, 7); month = nextMonth(month)) {
+		const inMonth = days.filter(day => day.date.startsWith(month));
+		months.push({
+			month,
+			tokens: inMonth.reduce((sum, day) => sum + day.tokens, 0),
+			sessions: countDistinctSessions(inMonth),
+			activeDays: inMonth.length,
+		});
+	}
+	return months;
+}
+
+function nextMonth(month: string): string {
+	const [year, index] = month.split('-').map(Number);
+	return index === 12 ? `${year + 1}-01` : `${year}-${String(index + 1).padStart(2, '0')}`;
+}
+
 interface PeriodWindow {
 	id: WrappedPeriodId;
 	startDay: string;
@@ -479,6 +499,7 @@ function buildPeriod(window: PeriodWindow, allDays: readonly DailyTokenStats[], 
 		habits: toHabits(habitAcc, options.toolNameMap),
 		archetype: pickArchetype(habitAcc),
 		journey: buildJourney(days, sessions),
+		months: buildMonths(days, window.startDay, window.endDay),
 	};
 }
 

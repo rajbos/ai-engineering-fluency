@@ -21,6 +21,7 @@ import { buildSlides, formatCount, periodName, slideSeconds, summaryText, type C
 import { renderShareCard } from './shareCard';
 import { playFluencyRadar } from './fluencyRadar';
 import { onHorizontalSwipe } from './swipe';
+import { coverageHtml } from './coverage';
 
 declare function acquireVsCodeApi<TState = unknown>(): {
 	postMessage: (message: unknown) => void;
@@ -30,7 +31,8 @@ declare function acquireVsCodeApi<TState = unknown>(): {
 
 type ShareLinks = Partial<Record<WrappedPeriodId, string>>;
 type InitialWrapped = WebviewLocaleFields & { data: WrappedData | null; loading?: boolean; shares?: ShareLinks };
-type HostMessage = { command: 'data'; data: WrappedData; shares?: ShareLinks } | { command: 'shares'; shares: ShareLinks } | { command: 'progress'; done: number; total: number } | { command: 'error' };
+type Position = { period: WrappedPeriodId; slide: number };
+type HostMessage = { command: 'data'; data: WrappedData; shares?: ShareLinks; resume?: Position } | { command: 'shares'; shares: ShareLinks } | { command: 'progress'; done: number; total: number } | { command: 'error' };
 type ViewState = { period: WrappedPeriodId | ''; slide: number };
 type Playback = { stop: () => void; pause: () => void; play: () => void };
 
@@ -59,6 +61,8 @@ let scene: WrappedScene | undefined;
 let transition = 0;
 let running: Playback[] = [];
 let progress: Playback | undefined;
+/** The "How this was counted" overlay while it is open, and whether autoplay was running when it opened. */
+let coverage: { layer: HTMLElement; resume: boolean; opener: HTMLElement | null } | undefined;
 
 function currentPeriod(): WrappedPeriodData | undefined {
 	return data?.periods[periodId];
@@ -161,6 +165,7 @@ function render(): void {
 	const root = document.getElementById('root');
 	if (!root) { return; }
 	stopRunning();
+	coverage = undefined;
 	const period = currentPeriod();
 	slides = period && period.totals.tokens > 0 && !hasError ? buildSlides(period, shares[period.id]) : [];
 	slideIndex = Math.min(slideIndex, Math.max(0, slides.length - 1));
@@ -227,6 +232,7 @@ function wireSlide(period: WrappedPeriodData): void {
 	});
 	const card = document.getElementById('wrapped-card') as HTMLCanvasElement | null;
 	if (card) { renderShareCard(card, period); }
+	document.querySelectorAll<HTMLElement>('[data-open-coverage]').forEach(button => button.addEventListener('click', () => { openCoverage(button); }));
 	document.getElementById('wrapped-share')?.addEventListener('click', () => {
 		vscode.postMessage({ command: 'share', period: period.id, dataUrl: card?.toDataURL('image/png') });
 	});
@@ -260,6 +266,11 @@ function animateIn(slide: HTMLElement, direction: number): void {
 	});
 	const radar = playFluencyRadar(slide, 0.9);
 	if (radar) { running.push(radar); }
+	const columns = Array.from(slide.querySelectorAll<HTMLElement>('[data-bar-y]'));
+	if (columns.length > 0) {
+		for (const column of columns) { column.style.transform = 'scaleY(0)'; }
+		running.push(animate(columns, { scaleY: [0, 1] }, { duration: 0.9, delay: stagger(0.05, { startDelay: 0.35 }), ease: EASE_OUT }));
+	}
 	const bars = Array.from(slide.querySelectorAll<HTMLElement>('[data-bar]'));
 	if (bars.length > 0) {
 		for (const bar of bars) { bar.style.transform = 'scaleX(0)'; }
@@ -291,6 +302,8 @@ function fillSlide(slide: HTMLElement, animated: boolean, direction: number): vo
 	setAccent(spec.id);
 	scene?.setMood(spec.id);
 	viewState.patch({ slide: slideIndex, period: periodId });
+	// The host keeps it too: the webview's own state is gone once the panel is closed.
+	vscode.postMessage({ command: 'position', period: periodId, slide: slideIndex });
 	if (animated) { animateIn(slide, direction); }
 	startProgress();
 }
@@ -334,12 +347,59 @@ function selectPeriod(id: WrappedPeriodId): void {
 	render();
 }
 
+/** The position this webview saved before it was hidden, when it had one. */
+function savedPosition(): Position | undefined {
+	const saved = viewState.restore();
+	return saved.period ? { period: saved.period, slide: saved.slide } : undefined;
+}
+
+/**
+ * Continues the story where the user left it, paused, instead of replaying it from the intro:
+ * coming back to the panel should show the slide they were reading, not start the clock again.
+ */
+function resumeAt(position: Position | undefined): void {
+	if (!position || !data?.periods[position.period] || data.periods[position.period].totals.tokens === 0) { return; }
+	periodId = position.period;
+	slideIndex = Math.max(0, position.slide);
+	if (slideIndex > 0) { playing = false; }
+}
+
 function adoptData(next: WrappedData): void {
 	data = next;
 	if (!next.periods[periodId] || next.periods[periodId].totals.tokens === 0) { periodId = next.defaultPeriod; }
 }
 
+/** Opens "How this was counted" over the slide, pausing autoplay while it is read. */
+function openCoverage(opener: HTMLElement | null): void {
+	const period = currentPeriod();
+	const root = document.querySelector<HTMLElement>('.wrapped');
+	if (coverage || !data || !period || !root) { return; }
+	const resume = playing;
+	if (playing) { togglePlaying(); }
+	const layer = el('div', 'coverage-layer');
+	setHtml(layer, coverageHtml(data, period));
+	root.append(layer);
+	coverage = { layer, resume, opener };
+	layer.querySelectorAll<HTMLElement>('[data-close-coverage]').forEach(target => target.addEventListener('click', closeCoverage));
+	layer.querySelector('#wrapped-open-chart')?.addEventListener('click', () => { vscode.postMessage({ command: 'openChart' }); });
+	layer.querySelector<HTMLElement>('#wrapped-coverage-close')?.focus();
+}
+
+function closeCoverage(): void {
+	if (!coverage) { return; }
+	const { layer, resume, opener } = coverage;
+	coverage = undefined;
+	layer.remove();
+	if (resume && !playing) { togglePlaying(); }
+	opener?.focus();
+}
+
 function onKeyDown(event: KeyboardEvent): void {
+	if (coverage) {
+		// The overlay is a dialog: Escape closes it, and the deck does not move behind it.
+		if (event.key === 'Escape') { event.preventDefault(); closeCoverage(); }
+		return;
+	}
 	const target = event.target as HTMLElement | null;
 	if (target && ['SELECT', 'INPUT', 'TEXTAREA'].includes(target.tagName)) { return; }
 	const step: Record<string, () => void> = {
@@ -375,8 +435,10 @@ registerMessageHandler<HostMessage>(message => {
 	if (message.command === 'data') {
 		loading = false;
 		hasError = false;
+		const first = !data;
 		adoptData(message.data);
 		shares = message.shares ?? shares;
+		if (first) { resumeAt(message.resume ?? savedPosition()); }
 	} else if (message.command === 'progress') {
 		analysis = { done: message.done, total: message.total };
 		// Only the count changes: no re-render, so the scene and the page stay put.
@@ -395,10 +457,9 @@ registerMessageHandler<HostMessage>(message => {
 });
 
 function bootstrap(): void {
-	const saved = viewState.restore();
 	if (data) {
 		adoptData(data);
-		if (saved.period && data.periods[saved.period]?.totals.tokens > 0) { periodId = saved.period; slideIndex = saved.slide; }
+		resumeAt(savedPosition());
 	}
 	createScene();
 	render();
@@ -407,7 +468,7 @@ function bootstrap(): void {
 	if (root && typeof ResizeObserver !== 'undefined') { new ResizeObserver(() => { scene?.resize(); }).observe(root); }
 	document.addEventListener('visibilitychange', () => { if (document.hidden) { scene?.stop(); } else { scene?.start(); } });
 	document.addEventListener('keydown', onKeyDown);
-	onHorizontalSwipe(document, direction => { goTo(slideIndex + direction); });
+	onHorizontalSwipe(document, direction => { if (!coverage) { goTo(slideIndex + direction); } });
 	window.addEventListener('unload', () => { scene?.dispose(); });
 	if (!initial.data) { vscode.postMessage({ command: 'ready' }); }
 }

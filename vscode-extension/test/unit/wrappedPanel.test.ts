@@ -2,7 +2,7 @@ import test from 'node:test';
 import * as assert from 'node:assert/strict';
 import type { SessionFileCache } from '../../../src/types';
 import type { SessionAggregateInput } from '../../../src/statsHelpers';
-import { WRAPPED_SHARES_STATE_KEY, decodePngDataUrl, readStoredShares, shareLinks, wrappedCutoffMs, wrappedSessionInputs } from '../../src/wrappedPanel';
+import { WRAPPED_SHARES_STATE_KEY, decodePngDataUrl, readPosition, readStoredShares, shareLinks, wrappedCutoffMs, wrappedSessionInputs } from '../../src/wrappedPanel';
 import { buildWrappedData } from '../../../src/wrappedBuilder';
 import { SWIPE_MAX_MS, SWIPE_MIN_DISTANCE, swipeDirection } from '../../src/webview/wrapped/swipe';
 import { DEFAULT_SLIDE_SECONDS, slideSeconds } from '../../src/webview/wrapped/slides';
@@ -14,7 +14,11 @@ function cached(extra: Partial<SessionFileCache> = {}): SessionFileCache {
 	return { tokens: 100, interactions: 2, modelUsage: {}, mtime: 0, ...extra };
 }
 
-function host(entries: Record<string, SessionFileCache | undefined | 'throws'>, retained: SessionAggregateInput[] = []) {
+/** A session file as the test host serves it: analysed, last written before the window ('old'), or unreadable. */
+type Entry = SessionFileCache | 'old' | 'throws';
+const OLD_MTIME = new Date(2025, 5, 1).getTime();
+
+function host(entries: Record<string, Entry>, retained: SessionAggregateInput[] = [], tooLarge: string[] = []) {
 	const calls: Array<{ liveFiles: readonly string[]; cutoffMs: number }> = [];
 	const loaded: Array<{ file: string; cutoffMs: number }> = [];
 	let active = 0;
@@ -29,9 +33,11 @@ function host(entries: Record<string, SessionFileCache | undefined | 'throws'>, 
 			await new Promise(resolve => setTimeout(resolve, 1));
 			active--;
 			const entry = entries[file];
-			if (entry === 'throws') { throw new Error('unreadable'); }
-			return entry;
+			if (entry === 'throws' || entry === undefined) { throw new Error('unreadable'); }
+			if (entry === 'old') { return { mtimeMs: OLD_MTIME }; }
+			return { mtimeMs: NOW.getTime(), session: entry };
 		},
+		tooLargeFiles: () => new Set(tooLarge),
 		getEditorName: (file: string) => (file.startsWith('cli') ? 'Copilot CLI' : 'VS Code'),
 		getRetainedSessions: (liveFiles: readonly string[], cutoffMs: number) => { calls.push({ liveFiles, cutoffMs }); return retained; },
 	};
@@ -74,7 +80,7 @@ test('wrappedSessionInputs: asks for every file, including ones the cache has no
 });
 
 test('wrappedSessionInputs: leaves out files with nothing to analyse, details-only placeholders and unreadable files, and counts the unreadable ones', async () => {
-	const { inputs, failed } = await wrappedSessionInputs(host({ real: cached(), placeholder: cached({ detailsOnly: true }), tooOld: undefined, broken: 'throws' }), ['real', 'placeholder', 'tooOld', 'broken'], NOW);
+	const { inputs, failed } = await wrappedSessionInputs(host({ real: cached(), placeholder: cached({ detailsOnly: true }), tooOld: 'old', broken: 'throws' }), ['real', 'placeholder', 'tooOld', 'broken'], NOW);
 	assert.deepEqual(inputs.map(i => i.sessionFile), ['real']);
 	assert.equal(failed, 1);
 });
@@ -94,6 +100,31 @@ test('wrappedSessionInputs: stops analysing once cancelled', async () => {
 	const source = host(Object.fromEntries(files.map(file => [file, cached()])));
 	await wrappedSessionInputs(source, files, NOW, { isCancelled: () => source.loaded.length >= 10 });
 	assert.ok(source.loaded.length < 60, `loaded ${source.loaded.length} of 200 after cancelling`);
+});
+
+test('wrappedSessionInputs: records what happened to every file, per editor', async () => {
+	const source = host(
+		{ a: cached(), b: cached(), huge: cached({ tokens: 0, interactions: 0 }), old: 'old', cliBroken: 'throws', cliOk: cached() },
+		[{ editorType: 'Claude Code', sessionData: cached({ tokens: 900 }), mtime: 1, sessionFile: '/gone.jsonl' }],
+		['huge'],
+	);
+	const { inputs, coverage } = await wrappedSessionInputs(source, ['a', 'b', 'huge', 'old', 'cliBroken', 'cliOk'], NOW);
+	assert.ok(!inputs.some(input => input.sessionFile === 'huge'), 'a file refused for size is not counted');
+	assert.equal(coverage.files, 6);
+	assert.deepEqual(coverage.editors.map(({ oldestLogDay, ...rest }) => rest), [
+		{ editor: 'VS Code', files: 4, analysed: 2, beforeWindow: 1, tooLarge: 1, unreadable: 0 },
+		{ editor: 'Copilot CLI', files: 2, analysed: 1, beforeWindow: 0, tooLarge: 0, unreadable: 1 },
+	]);
+	assert.equal(coverage.editors[0].oldestLogDay, '2025-06-01', 'the oldest file on disk, including ones before the window');
+	assert.deepEqual([coverage.retainedSessions, coverage.retainedTokens], [1, 900]);
+});
+
+test('readPosition: accepts a period and a slide index, and nothing else', () => {
+	assert.deepEqual(readPosition({ period: 'year', slide: 4 }), { period: 'year', slide: 4 });
+	assert.deepEqual(readPosition({ period: 'last30', slide: 0 }), { period: 'last30', slide: 0 });
+	for (const bad of [{ period: 'month', slide: 1 }, { period: 'year', slide: -1 }, { period: 'year', slide: 1.5 }, { period: 'year', slide: '2' }, { period: 'year', slide: 1000 }, {}]) {
+		assert.equal(readPosition(bad), undefined, JSON.stringify(bad));
+	}
 });
 
 test('wrappedSessionInputs: appends retained sessions, asked for with the live files and the cutoff', async () => {

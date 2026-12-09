@@ -48,7 +48,32 @@ A slide is left out when the period has nothing to say for it.
 | Moments | Corrections, longest focused session, biggest session, sub-agent hand-offs, prompt-cache share and estimated spend |
 | How you changed | The first month against the latest: tokens per active day, share of prompts in agent modes, tool calls per session. Needs two months with at least three active days each. |
 | Fluency over time | Year period only. A radar of the six fluency categories that moves from quarter to quarter, the category that gained the most stages, and the overall stage per quarter. See [Fluency per quarter](#fluency-per-quarter) |
+| Month by month | Tokens per month as labelled bars, the biggest month, and the way into **How this was counted**. Needs two months with activity |
 | That's a wrap | A summary card you can save as a PNG, a one-paragraph text summary to copy, and a link you can publish |
+
+## Checking the numbers
+
+**How this was counted** (on the month slide and the last slide) opens a panel that makes the totals
+checkable:
+
+- **Month by month:** tokens, sessions and active days per month of the period on screen. They are
+  counted day by day the same way as the Chart view, so each month should match the Chart's Month
+  view. **Open in Chart, by month** opens the Chart on Month and All time to compare (an open Chart
+  is reopened on those toggles).
+- **Session files per editor:** files found, analysed, last written before the period (not opened:
+  they cannot hold activity in it), too large for the parser (skipped by every view), unreadable,
+  and the date of the oldest log on disk. An editor whose oldest log is recent has deleted older
+  ones, which is the usual reason a month looks smaller than remembered.
+- **Logs that are gone:** sessions and tokens kept from files the extension saw before they were
+  deleted.
+
+The Details view's **Projected Year** is not a total: it scales the last 30 days up to a full year,
+so it will not match these numbers.
+
+## Leaving and coming back
+
+Switching to another tab and back, or closing Wrapped and reopening it within 30 minutes, continues
+on the slide you were on, paused, with the review already built. **Refresh** rebuilds it.
 
 ## Where the numbers come from
 

@@ -92,6 +92,42 @@ export interface WrappedJourneyPoint {
 	toolCallsPerSession: number;
 }
 
+/** One calendar month of a period. */
+export interface WrappedMonth {
+	/** `YYYY-MM`. */
+	month: string;
+	tokens: number;
+	/** Distinct sessions active that month; a session spanning two months counts in both. */
+	sessions: number;
+	activeDays: number;
+}
+
+/** What happened to the session files of one editor while the review was built. */
+export interface WrappedEditorCoverage {
+	editor: string;
+	/** Session files found on this machine. */
+	files: number;
+	/** Read and analysed: active in the period's window and readable. */
+	analysed: number;
+	/** Last written before the window started, so they cannot hold activity inside it. */
+	beforeWindow: number;
+	/** Over the size limit the parser reads; their usage is missing everywhere, not only here. */
+	tooLarge: number;
+	/** Could not be read or parsed. */
+	unreadable: number;
+	/** Day the oldest file was last written: how far back this editor's logs on disk reach. */
+	oldestLogDay: string | null;
+}
+
+/** How the review was counted, so its totals can be checked. */
+export interface WrappedCoverage {
+	files: number;
+	editors: WrappedEditorCoverage[];
+	/** Sessions whose files are gone but whose usage the extension kept when it saw them. */
+	retainedSessions: number;
+	retainedTokens: number;
+}
+
 /** The six fluency categories, in the order every `stages` array uses. */
 export const WRAPPED_FLUENCY_CATEGORIES = ['promptEngineering', 'contextEngineering', 'agentic', 'toolUsage', 'customization', 'workflowIntegration'] as const;
 export type WrappedFluencyCategoryId = typeof WRAPPED_FLUENCY_CATEGORIES[number];
@@ -138,12 +174,16 @@ export interface WrappedPeriodData {
 	habits: WrappedHabits;
 	archetype: WrappedArchetype;
 	journey: { first: WrappedJourneyPoint; last: WrappedJourneyPoint } | null;
+	/** Every calendar month the window touches, oldest first, zero-filled. */
+	months: WrappedMonth[];
 	/** Fluency score per quarter; only on the `year` period, and only once a quarter could be scored. */
 	fluency?: WrappedFluency;
 }
 
 export interface WrappedData {
 	generatedAt: string;
+	/** Set by the host that analysed the files; absent from payloads built elsewhere. */
+	coverage?: WrappedCoverage;
 	defaultPeriod: WrappedPeriodId;
 	periods: Record<WrappedPeriodId, WrappedPeriodData>;
 }

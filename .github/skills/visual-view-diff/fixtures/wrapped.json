@@ -605,6 +605,80 @@
 						"toolCallsPerSession": 45.9667
 					}
 				},
+				"months": [
+					{
+						"month": "2026-01",
+						"tokens": 749059,
+						"sessions": 10,
+						"activeDays": 8
+					},
+					{
+						"month": "2026-02",
+						"tokens": 1866449,
+						"sessions": 16,
+						"activeDays": 12
+					},
+					{
+						"month": "2026-03",
+						"tokens": 2220415,
+						"sessions": 17,
+						"activeDays": 13
+					},
+					{
+						"month": "2026-04",
+						"tokens": 3665886,
+						"sessions": 32,
+						"activeDays": 16
+					},
+					{
+						"month": "2026-05",
+						"tokens": 2816215,
+						"sessions": 19,
+						"activeDays": 10
+					},
+					{
+						"month": "2026-06",
+						"tokens": 7432330,
+						"sessions": 39,
+						"activeDays": 18
+					},
+					{
+						"month": "2026-07",
+						"tokens": 4854027,
+						"sessions": 26,
+						"activeDays": 9
+					},
+					{
+						"month": "2026-08",
+						"tokens": 9730823,
+						"sessions": 52,
+						"activeDays": 18
+					},
+					{
+						"month": "2026-09",
+						"tokens": 14594775,
+						"sessions": 56,
+						"activeDays": 19
+					},
+					{
+						"month": "2026-10",
+						"tokens": 24700245,
+						"sessions": 68,
+						"activeDays": 20
+					},
+					{
+						"month": "2026-11",
+						"tokens": 17031974,
+						"sessions": 65,
+						"activeDays": 18
+					},
+					{
+						"month": "2026-12",
+						"tokens": 9751842,
+						"sessions": 30,
+						"activeDays": 7
+					}
+				],
 				"fluency": {
 					"quarters": [
 						{
@@ -1018,7 +1092,33 @@
 						"agenticShare": 0.8448,
 						"toolCallsPerSession": 45.9667
 					}
-				}
+				},
+				"months": [
+					{
+						"month": "2026-09",
+						"tokens": 10329427,
+						"sessions": 37,
+						"activeDays": 12
+					},
+					{
+						"month": "2026-10",
+						"tokens": 24700245,
+						"sessions": 68,
+						"activeDays": 20
+					},
+					{
+						"month": "2026-11",
+						"tokens": 17031974,
+						"sessions": 65,
+						"activeDays": 18
+					},
+					{
+						"month": "2026-12",
+						"tokens": 9751842,
+						"sessions": 30,
+						"activeDays": 7
+					}
+				]
 			},
 			"last30": {
 				"id": "last30",
@@ -1307,8 +1407,74 @@
 						"agenticShare": 0.8448,
 						"toolCallsPerSession": 45.9667
 					}
-				}
+				},
+				"months": [
+					{
+						"month": "2026-11",
+						"tokens": 11921692,
+						"sessions": 46,
+						"activeDays": 12
+					},
+					{
+						"month": "2026-12",
+						"tokens": 9751842,
+						"sessions": 30,
+						"activeDays": 7
+					}
+				]
 			}
+		},
+		"coverage": {
+			"files": 672,
+			"editors": [
+				{
+					"editor": "VS Code",
+					"files": 353,
+					"analysed": 192,
+					"beforeWindow": 160,
+					"tooLarge": 0,
+					"unreadable": 1,
+					"oldestLogDay": "2025-04-02"
+				},
+				{
+					"editor": "Copilot CLI",
+					"files": 172,
+					"analysed": 92,
+					"beforeWindow": 80,
+					"tooLarge": 0,
+					"unreadable": 0,
+					"oldestLogDay": "2025-04-01"
+				},
+				{
+					"editor": "Claude Code",
+					"files": 99,
+					"analysed": 98,
+					"beforeWindow": 0,
+					"tooLarge": 1,
+					"unreadable": 0,
+					"oldestLogDay": "2026-01-28"
+				},
+				{
+					"editor": "Visual Studio",
+					"files": 27,
+					"analysed": 27,
+					"beforeWindow": 0,
+					"tooLarge": 0,
+					"unreadable": 0,
+					"oldestLogDay": "2026-02-19"
+				},
+				{
+					"editor": "JetBrains",
+					"files": 21,
+					"analysed": 21,
+					"beforeWindow": 0,
+					"tooLarge": 0,
+					"unreadable": 0,
+					"oldestLogDay": "2026-02-26"
+				}
+			],
+			"retainedSessions": 12,
+			"retainedTokens": 961040
 		}
 	},
 	"loading": false

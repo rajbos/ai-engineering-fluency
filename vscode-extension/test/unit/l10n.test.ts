@@ -2836,6 +2836,13 @@ test('l10n: Wrapped strings resolve in English and zh-cn', () => {
 	assert.equal(t('wrapped.loading.progress', '1,200', '7,000'), 'Analyzing your sessions: 1,200 of 7,000');
 	assert.equal(t('wrapped.moments.unpriced', '12%'), '12% of your tokens went through models without a known price, so the spend estimate leaves them out.');
 	assert.equal(t('nav.btnWrapped'), 'Wrapped');
+	assert.equal(t('wrapped.months.peak', 'October'), 'Your biggest month was October');
+	assert.equal(t('wrapped.months.peak.body', '24.7M', '68'), '24.7M tokens across 68 sessions.');
+	assert.equal(t('wrapped.coverage.title'), 'How this was counted');
+	assert.equal(t('wrapped.coverage.intro', '7,012'), '7,012 session files were found on this machine.');
+	assert.equal(t('wrapped.coverage.col.before', 'Jan 1, 2026'), 'Before Jan 1, 2026');
+	assert.equal(t('wrapped.coverage.retained', '12', '3.4M'), '12 sessions (3.4M tokens) come from logs that are no longer on this machine: the extension kept their usage when it saw them.');
+	assert.equal(t('wrapped.coverage.openChart'), 'Open in Chart, by month');
 	assert.equal(t('wrapped.summary.share'), 'Share a link');
 	assert.equal(t('wrapped.share.confirm', '2026', 'https://team.example.test'), 'Publish your Wrapped for 2026 to https://team.example.test?');
 	assert.match(t('wrapped.share.confirm.detail'), /does not show your name, repositories, MCP servers or cost/);
@@ -2855,6 +2862,9 @@ test('l10n: Wrapped strings resolve in English and zh-cn', () => {
 		assert.equal(t('wrapped.fluency.growth', '智能体'), '成长最多：智能体');
 		assert.equal(t('wrapped.fluency.growth.body', '阶段 1', '阶段 3', '第 1 季度', '第 4 季度'), '从 第 1 季度 到 第 4 季度，由阶段 1升至阶段 3。');
 		assert.equal(t('wrapped.summary.share'), '分享链接');
+		assert.equal(t('wrapped.months.peak', '十月'), '你最忙的月份是 十月');
+		assert.equal(t('wrapped.coverage.col.before', '2026年1月1日'), '2026年1月1日 之前');
+		assert.equal(t('wrapped.coverage.title'), '统计方式说明');
 		assert.equal(t('wrapped.share.confirm', '2026', 'https://team.example.test'), '要将你的 2026 回顾发布到 https://team.example.test 吗？');
 		assert.equal(t('wrapped.summary.text.totals', 2026, '99.4M', 430, 168), '我的 AI 工程回顾（2026）：168 个活跃日、430 次会话，共 99.4M 个 token。');
 	} finally {

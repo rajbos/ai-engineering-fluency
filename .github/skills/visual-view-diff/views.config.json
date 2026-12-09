@@ -174,9 +174,21 @@
           "expect": ".slide-fluency"
         },
         {
+          "id": "months",
+          "title": "Month by month",
+          "steps": [{ "click": ".segment[data-slide=\"11\"]" }],
+          "expect": ".slide-months"
+        },
+        {
+          "id": "coverage",
+          "title": "How this was counted",
+          "steps": [{ "click": ".segment[data-slide=\"11\"]" }, { "click": ".slide-months [data-open-coverage]" }],
+          "expect": ".coverage"
+        },
+        {
           "id": "summary",
           "title": "Summary card",
-          "steps": [{ "click": ".segment[data-slide=\"11\"]" }],
+          "steps": [{ "click": ".segment[data-slide=\"12\"]" }],
           "expect": ".slide-summary"
         },
         {
@@ -196,7 +208,10 @@
             { "click": "#wrapped-prev" },
             { "select": "#wrapped-period", "value": "last90" },
             { "select": "#wrapped-period", "value": "year" },
-            { "click": ".segment[data-slide=\"11\"]" },
+            { "click": ".segment[data-slide=\"12\"]" },
+            { "click": ".slide-summary [data-open-coverage]" },
+            { "click": "#wrapped-open-chart", "expectPosted": "openChart" },
+            { "click": "#wrapped-coverage-close" },
             { "click": "#wrapped-copy", "expectPosted": "copySummary" },
             { "click": "#wrapped-save", "expectPosted": "saveImage" },
             { "click": "#wrapped-share", "expectPosted": "share" },

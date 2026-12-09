@@ -12,9 +12,10 @@ import type { SessionFileCache } from '../../src/types';
 import type { SessionAggregateInput } from '../../src/statsHelpers';
 import { buildWrappedData, wrappedPeriodWindows, type WrappedSessionInput } from '../../src/wrappedBuilder';
 import { addWrappedFluency } from '../../src/wrappedFluency';
+import { buildWrappedCoverage, type WrappedFileRecord } from '../../src/wrappedCoverage';
 import { buildWrappedSharePayload, wrappedSharePeriodKey } from '../../src/wrappedShare';
 import { publishWrappedShare, removeWrappedShare } from '../../src/teamServer/wrappedShareClient';
-import type { WrappedData, WrappedPeriodData, WrappedPeriodId } from '../../src/wrappedData';
+import type { WrappedCoverage, WrappedData, WrappedPeriodData, WrappedPeriodId } from '../../src/wrappedData';
 import modelPricingData from '../../src/modelPricing.json';
 import toolNamesData from '../../src/toolNames.json';
 import type { ModelPricing } from '../../src/types';
@@ -34,11 +35,15 @@ export interface WrappedHost {
 	extensionUri: vscode.Uri;
 	getSessionFiles(): Promise<string[]>;
 	/**
-	 * The fully analysed session in `sessionFile`: served from the cache when it is current,
-	 * otherwise parsed now (and cached for next time). Undefined for a file that cannot hold
-	 * activity at or after `cutoffMs` (nothing in it to analyse) or that cannot be read.
+	 * The file's last-write time and, when it can hold activity at or after `cutoffMs`, its fully
+	 * analysed session: served from the cache when current, otherwise parsed now (and cached for
+	 * next time). Throws when the file cannot be read.
 	 */
-	loadSession(sessionFile: string, cutoffMs: number): Promise<SessionFileCache | undefined>;
+	loadSession(sessionFile: string, cutoffMs: number): Promise<{ mtimeMs: number; session?: SessionFileCache }>;
+	/** Files the parser refused for size (`getSkippedSessionFiles()`); read once, after loading. */
+	tooLargeFiles(): ReadonlySet<string>;
+	/** Opens the Chart grouped by month over all its history, to check the review's month totals against. */
+	openChartByMonth(): Promise<void>;
 	getEditorName(sessionFile: string): string;
 	/** Sessions whose files are gone but whose usage was retained, active on or after `cutoffMs`. */
 	getRetainedSessions(liveFiles: readonly string[], cutoffMs: number): SessionAggregateInput[];
@@ -107,11 +112,12 @@ export type WrappedProgress = (done: number, total: number) => void;
  * are gone. A file that cannot be analysed is skipped and counted in `failed`.
  */
 export async function wrappedSessionInputs(
-	host: Pick<WrappedHost, 'loadSession' | 'getEditorName' | 'getRetainedSessions'>, sessionFiles: readonly string[], now: Date,
+	host: Pick<WrappedHost, 'loadSession' | 'tooLargeFiles' | 'getEditorName' | 'getRetainedSessions'>, sessionFiles: readonly string[], now: Date,
 	options: { onProgress?: WrappedProgress; isCancelled?: () => boolean } = {},
-): Promise<{ inputs: WrappedSessionInput[]; failed: number }> {
+): Promise<{ inputs: WrappedSessionInput[]; failed: number; coverage: WrappedCoverage }> {
 	const cutoffMs = wrappedCutoffMs(now);
 	const loaded: Array<WrappedSessionInput | undefined> = new Array(sessionFiles.length);
+	const records: Array<WrappedFileRecord | undefined> = new Array(sessionFiles.length);
 	let next = 0;
 	let done = 0;
 	let failed = 0;
@@ -126,11 +132,14 @@ export async function wrappedSessionInputs(
 		while (next < sessionFiles.length && !options.isCancelled?.()) {
 			const index = next++;
 			const sessionFile = sessionFiles[index];
+			const editor = host.getEditorName(sessionFile);
 			try {
-				const session = await host.loadSession(sessionFile, cutoffMs);
-				if (session && !session.detailsOnly) { loaded[index] = { editor: host.getEditorName(sessionFile), session, sessionFile }; }
+				const { mtimeMs, session } = await host.loadSession(sessionFile, cutoffMs);
+				records[index] = { editor, outcome: session ? 'analysed' : 'beforeWindow', mtimeMs };
+				if (session && !session.detailsOnly) { loaded[index] = { editor, session, sessionFile }; }
 			} catch {
 				failed++;
+				records[index] = { editor, outcome: 'unreadable' };
 			}
 			done++;
 			report(false);
@@ -138,11 +147,18 @@ export async function wrappedSessionInputs(
 	};
 	await Promise.all(Array.from({ length: Math.min(LOAD_CONCURRENCY, sessionFiles.length) }, worker));
 	report(true);
+	// The parser records a file it refused for size instead of failing; it returns an empty session.
+	const tooLarge = host.tooLargeFiles();
+	sessionFiles.forEach((file, index) => {
+		const record = records[index];
+		if (record?.outcome === 'analysed' && tooLarge.has(file)) { records[index] = { ...record, outcome: 'tooLarge' }; loaded[index] = undefined; }
+	});
 	const inputs = loaded.filter((input): input is WrappedSessionInput => input !== undefined);
-	for (const retained of host.getRetainedSessions(sessionFiles, cutoffMs)) {
-		inputs.push({ editor: retained.editorType, session: retained.sessionData, sessionFile: retained.sessionFile });
-	}
-	return { inputs, failed };
+	const retained: WrappedSessionInput[] = host.getRetainedSessions(sessionFiles, cutoffMs)
+		.map(entry => ({ editor: entry.editorType, session: entry.sessionData, sessionFile: entry.sessionFile }));
+	inputs.push(...retained);
+	const coverage = buildWrappedCoverage(records.filter((record): record is WrappedFileRecord => record !== undefined), retained);
+	return { inputs, failed, coverage };
 }
 
 /** The bytes of a PNG data URL, or undefined when it is not one, is empty or is implausibly large. */
@@ -155,12 +171,31 @@ export function decodePngDataUrl(dataUrl: unknown): Buffer | undefined {
 	return isPng && bytes.length <= MAX_IMAGE_BYTES ? bytes : undefined;
 }
 
-type WrappedMessage = { command?: string; dataUrl?: unknown; text?: unknown; fileName?: unknown; period?: unknown };
+type WrappedMessage = { command?: string; dataUrl?: unknown; text?: unknown; fileName?: unknown; period?: unknown; slide?: unknown };
+
+/** Where the user was in the story, so a reopened or re-shown panel continues there instead of restarting. */
+export interface WrappedPosition {
+	period: WrappedPeriodId;
+	slide: number;
+}
+
+/** A payload this recent is shown again as is when the panel comes back; older ones are rebuilt. */
+export const WRAPPED_REUSE_MS = 30 * 60 * 1000;
+
+/** The position a webview reported, or undefined when it is not one. */
+export function readPosition(message: { period?: unknown; slide?: unknown }): WrappedPosition | undefined {
+	const { period, slide } = message;
+	if (period !== 'year' && period !== 'last90' && period !== 'last30') { return undefined; }
+	if (typeof slide !== 'number' || !Number.isInteger(slide) || slide < 0 || slide > 100) { return undefined; }
+	return { period, slide };
+}
 
 export class WrappedPanel {
 	private panel: vscode.WebviewPanel | undefined;
 	private building: Promise<void> | undefined;
 	private data: WrappedData | undefined;
+	private builtAt = 0;
+	private position: WrappedPosition | undefined;
 
 	constructor(private readonly host: WrappedHost) {}
 
@@ -189,8 +224,18 @@ export class WrappedPanel {
 	private async handleMessage(message: WrappedMessage): Promise<void> {
 		switch (message?.command) {
 			case 'ready':
+				// The webview was (re)loaded: revealing a hidden panel reloads it. Show what was built
+				// moments ago where the user left off, rather than restarting the story and the analysis.
+				if (this.data && Date.now() - this.builtAt < WRAPPED_REUSE_MS) { this.postData(this.data, this.position); } else { await this.build(); }
+				break;
 			case 'refresh':
 				await this.build();
+				break;
+			case 'openChart':
+				await this.host.openChartByMonth();
+				break;
+			case 'position':
+				this.position = readPosition(message) ?? this.position;
 				break;
 			case 'saveImage':
 				await this.saveImage(message);
@@ -224,7 +269,7 @@ export class WrappedPanel {
 		try {
 			const now = new Date();
 			const panel = this.panel;
-			const { inputs, failed } = await wrappedSessionInputs(this.host, await this.host.getSessionFiles(), now, {
+			const { inputs, failed, coverage } = await wrappedSessionInputs(this.host, await this.host.getSessionFiles(), now, {
 				onProgress: (done, total) => this.post({ command: 'progress', done, total }),
 				// The panel was closed while sessions were still being analysed: stop, the cache keeps what was done.
 				isCancelled: () => this.panel !== panel,
@@ -236,8 +281,10 @@ export class WrappedPanel {
 				modelPricing: modelPricingData.pricing as { [key: string]: ModelPricing },
 				toolNameMap: toolNamesData as Record<string, string>,
 			}), inputs, now);
+			data.coverage = coverage;
 			this.data = data;
-			this.post({ command: 'data', data, shares: shareLinks(data, readStoredShares(this.host.state)) });
+			this.builtAt = Date.now();
+			this.postData(data, this.position);
 		} catch (error) {
 			this.host.warn(`Wrapped: could not build the review: ${String(error)}`);
 			this.post({ command: 'error' });
@@ -266,6 +313,11 @@ export class WrappedPanel {
 		if (typeof text !== 'string' || text.length === 0 || text.length > MAX_SUMMARY_LENGTH) { return; }
 		await vscode.env.clipboard.writeText(text);
 		void vscode.window.showInformationMessage(l10nT('wrapped.copy.done'));
+	}
+
+	/** Posts the payload; `resume` asks a freshly loaded webview to continue at that slide, paused. */
+	private postData(data: WrappedData, resume: WrappedPosition | undefined): void {
+		this.post({ command: 'data', data, shares: shareLinks(data, readStoredShares(this.host.state)), ...(resume ? { resume } : {}) });
 	}
 
 	private periodOf(id: unknown): WrappedPeriodData | undefined {

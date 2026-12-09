@@ -8,6 +8,7 @@ import type { SessionAggregateInput } from '../../src/statsHelpers';
 import { RepoHeatmapPanel, createRepoHeatmapHost, type RepoHeatmapTrackerSource } from './repoHeatmapPanel';
 import { WorkItemsPanel } from './workItemsPanel';
 import { WrappedPanel } from './wrappedPanel';
+import { getSkippedSessionFiles } from '../../src/utils/safeFileRead';
 
 /** The slice of `CopilotTokenTracker` these panels need; all of it is already public. */
 export interface LocalPanelsTrackerSource extends RepoHeatmapTrackerSource {
@@ -18,6 +19,7 @@ export interface LocalPanelsTrackerSource extends RepoHeatmapTrackerSource {
 	getEditorTypeFromPath(sessionFile: string): string;
 	statSessionFile(sessionFile: string): Promise<{ mtime: Date; size: number }>;
 	getSessionFileDataCached(sessionFile: string, mtime: number, size: number): Promise<SessionFileCache>;
+	showChartByMonth(): Promise<void>;
 	backend?: { getSettings(): { sharingServerEnabled: boolean; sharingServerEndpointUrl: string } };
 	githubSession?: { accessToken: string };
 }
@@ -37,9 +39,12 @@ export function registerLocalPanels(context: vscode.ExtensionContext, tracker: L
 		getSessionFiles: () => tracker.sessionDiscovery.getCopilotSessionFiles(),
 		loadSession: async (file, cutoffMs) => {
 			const { mtime, size } = await tracker.statSessionFile(file);
+			const mtimeMs = mtime.getTime();
 			// A file last written before the window cannot hold activity inside it.
-			return mtime.getTime() < cutoffMs ? undefined : tracker.getSessionFileDataCached(file, mtime.getTime(), size);
+			return mtimeMs < cutoffMs ? { mtimeMs } : { mtimeMs, session: await tracker.getSessionFileDataCached(file, mtimeMs, size) };
 		},
+		tooLargeFiles: () => new Set(getSkippedSessionFiles().map(skipped => skipped.file)),
+		openChartByMonth: () => tracker.showChartByMonth(),
 		getEditorName: file => tracker.getEditorTypeFromPath(file),
 		getRetainedSessions: (liveFiles, cutoffMs) => tracker.cacheManager.usageHistory.toAggregateInputs(liveFiles, file => tracker.getEditorTypeFromPath(file), cutoffMs),
 		warn: message => tracker.warn(message),

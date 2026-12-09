@@ -10568,6 +10568,17 @@ class CopilotTokenTracker implements vscode.Disposable {
 		}
 	}
 
+	/**
+	 * Opens the Chart by month over all time (Wrapped's "Open in Chart"). An open Chart restores its
+	 * own saved toggles, so it is closed first and comes back on the new ones.
+	 */
+	public async showChartByMonth(): Promise<void> {
+		this.lastChartPeriod = 'month';
+		this.lastChartTimeWindow = 'allTime';
+		this.chartPanel?.dispose();
+		await this.openView('chart');
+	}
+
 	private setChartPeriodPreference(period: string): void {
 		if (period === 'day' || period === 'week' || period === 'month') { this.lastChartPeriod = period; }
 	}

@@ -630,6 +630,201 @@ body {
 	font-weight: 700;
 }
 
+/* ── Month by month ──────────────────────────────────────────────────── */
+
+.months {
+	display: grid;
+	grid-auto-columns: minmax(0, 1fr);
+	grid-auto-flow: column;
+	align-items: end;
+	gap: clamp(4px, 1vw, 12px);
+	height: min(36vh, 300px);
+	margin: 28px 0 0;
+	padding: 0;
+	list-style: none;
+}
+
+.month {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 6px;
+	height: 100%;
+	min-width: 0;
+}
+
+.month-value {
+	min-height: 1.2em;
+	color: var(--ink-soft);
+	font-size: clamp(10px, 1.1vw, 13px);
+	font-weight: 700;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.month-bar {
+	display: flex;
+	flex: 1;
+	align-items: flex-end;
+	width: 100%;
+	border-radius: 8px 8px 3px 3px;
+	background: rgb(255 255 255 / 6%);
+}
+
+.month-bar-fill {
+	display: block;
+	width: 100%;
+	border-radius: 8px 8px 3px 3px;
+	background: linear-gradient(180deg, var(--accent-b), var(--accent-a));
+	transform-origin: bottom;
+}
+
+.month.is-peak .month-value {
+	color: var(--ink);
+}
+
+.month-name {
+	color: var(--ink-soft);
+	font-size: clamp(10px, 1.1vw, 13px);
+	font-weight: 600;
+	text-transform: uppercase;
+}
+
+.link-button {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--ink);
+	font: inherit;
+	text-decoration: underline;
+	text-underline-offset: 3px;
+	cursor: pointer;
+}
+
+.link-button:focus-visible {
+	outline: 2px solid var(--ink);
+	outline-offset: 3px;
+}
+
+/* ── How this was counted ────────────────────────────────────────────── */
+
+.coverage-layer {
+	position: absolute;
+	z-index: 10;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 24px;
+}
+
+.coverage-backdrop {
+	position: absolute;
+	inset: 0;
+	background: rgb(7 6 15 / 72%);
+	backdrop-filter: blur(6px);
+}
+
+.coverage {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	width: min(920px, 100%);
+	max-height: 100%;
+	border: 1px solid var(--ink-faint);
+	border-radius: 18px;
+	background: rgb(18 16 34 / 96%);
+	box-shadow: 0 30px 80px rgb(0 0 0 / 55%);
+}
+
+.coverage-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 18px 22px 10px;
+}
+
+.coverage-title {
+	margin: 0;
+	font-size: 22px;
+	font-weight: 800;
+}
+
+.coverage-body {
+	padding: 0 22px 22px;
+	overflow: auto;
+}
+
+.coverage-heading {
+	margin: 18px 0 6px;
+	color: var(--accent-b);
+	font-size: 12px;
+	font-weight: 800;
+	letter-spacing: 0.12em;
+	text-transform: uppercase;
+}
+
+.coverage-text {
+	margin: 8px 0;
+	color: var(--ink-soft);
+	font-size: 13px;
+	line-height: 1.5;
+}
+
+.coverage-muted {
+	margin-top: 18px;
+	padding-top: 12px;
+	border-top: 1px solid var(--ink-faint);
+}
+
+.coverage-actions {
+	margin: 12px 0 4px;
+}
+
+.coverage-table {
+	overflow-x: auto;
+}
+
+.coverage-table table {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: 13px;
+}
+
+.coverage-table th,
+.coverage-table td {
+	padding: 6px 10px;
+	border-bottom: 1px solid var(--ink-faint);
+	text-align: left;
+	white-space: nowrap;
+}
+
+.coverage-table thead th {
+	color: var(--ink-soft);
+	font-size: 11px;
+	font-weight: 700;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+}
+
+.coverage-table tbody th {
+	font-weight: 600;
+}
+
+.coverage-table .num {
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+}
+
+.coverage-table tbody tr:last-child th,
+.coverage-table tbody tr:last-child td {
+	border-bottom: 0;
+}
+
 /* ── Summary ─────────────────────────────────────────────────────────── */
 
 .summary {
@@ -743,4 +938,22 @@ body.vscode-high-contrast .nav-button {
 
 .reduced .pulse {
 	animation: none;
+}
+
+body.vscode-high-contrast .month-bar {
+	border: 1px solid var(--ink);
+	background: none;
+}
+
+body.vscode-high-contrast .month-bar-fill {
+	background: var(--ink);
+}
+
+body.vscode-high-contrast .coverage {
+	border-color: var(--ink);
+	background: var(--stage);
+}
+
+body.vscode-high-contrast .coverage-backdrop {
+	backdrop-filter: none;
 }
