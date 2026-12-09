@@ -23,8 +23,8 @@ import type { ModelPricing } from '../../../../src/types';
 import { SyncLock } from './syncLock';
 import { type IBlobUploadService } from './blobUploadService';
 import { DailyRollupBuilder, type DailyRollupBuilderDeps } from '../../../../src/teamServer/dailyRollupBuilder';
-import { applyIdStrategies, buildTeamServerEntries, canonicalTeamServerUrl } from '../../../../src/teamServer/teamServerEntries';
-import { buildPracticeInsightsLookup, practiceLookupKey, type PracticeInsightSessionSource } from '../../../../src/teamInsights';
+import { applyIdStrategies, buildTeamServerEntries, canonicalTeamServerUrl, practiceGetForRollup } from '../../../../src/teamServer/teamServerEntries';
+import type { PracticeInsightSessionSource } from '../../../../src/teamInsights';
 
 export type { SyncServiceLogger, SyncServiceSessionHandlers, SyncServiceEditorHandlers } from '../../../../src/teamServer/dailyRollupBuilder';
 export { stripLatencyHistograms } from '../../../../src/teamServer/dailyRollupBuilder';
@@ -768,7 +768,6 @@ export class SyncService extends DailyRollupBuilder {
 	): SharingServerEntry[] {
 		// Aggregate-only practice insights (issue #2799): group the scanned sessions' sources
 		// into per-(day, workspace) payloads; counts and task hashes only, never prompt text.
-		const practiceLookup = practiceSources?.length ? buildPracticeInsightsLookup(practiceSources) : undefined;
 		return buildTeamServerEntries(rollups, {
 			datasetId: settings.datasetId,
 			sharingPolicy,
@@ -777,9 +776,7 @@ export class SyncService extends DailyRollupBuilder {
 			pricing: this.deps.getModelPricing?.() ?? (modelPricingData.pricing as Record<string, ModelPricing>),
 			clientVersion: this.resolveClientVersion(),
 			getDefaultEditor: () => this.normalizeEditorName(vscode.env.appName),
-			getPracticeForRollup: practiceLookup
-				? ({ day, workspaceId }) => practiceLookup.get(practiceLookupKey(day, workspaceId))
-				: undefined,
+			getPracticeForRollup: practiceGetForRollup(practiceSources),
 		});
 	}
 

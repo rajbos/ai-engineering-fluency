@@ -42,6 +42,15 @@ export const MIN_TERM_LENGTH = 2;
 /** Upper bound on tokens indexed per message, so one huge message cannot dominate memory. */
 export const MAX_TERMS_PER_MESSAGE = 2000;
 
+/**
+ * Default cap on how many sessions the index keeps: the most recently active ones.
+ * Bounds the on-disk index on machines with years of history (a big dev box here
+ * measured ~88 MB for 7.8k sessions at the 4,000-char message cap); older sessions
+ * silently drop out of search results. Pass `maxSessions: 0` to updateSearchIndex
+ * to disable the cap.
+ */
+export const DEFAULT_MAX_INDEXED_SESSIONS = 5_000;
+
 export type SearchMessageRole = 'user' | 'assistant';
 
 export interface IndexedMessage {
@@ -339,20 +348,76 @@ export function sessionNeedsReindex(index: SearchIndex, file: string, fingerprin
 	return index.sessions[ordinal].fingerprint !== fingerprint;
 }
 
+/** Rebuild the path → ordinal map after the sessions array changed. */
+function rebuildByFile(index: SearchIndex): void {
+	const byFile = createKeyMap<number>();
+	index.sessions.forEach((session, ordinal) => { byFile[session.file] = ordinal; });
+	index.byFile = byFile;
+}
+
+/**
+ * Drop every session whose file is not in `keep`, and rewrite the surviving
+ * sessions' ordinals in all postings. The rewrite matters: postings store a
+ * session ordinal, so merely filtering the array would renumber sessions and let
+ * a dropped session's postings alias whichever session landed on that ordinal
+ * (with a matching epoch, they would wrongly match). Returns how many sessions
+ * were dropped; their postings are removed immediately.
+ */
+function dropSessions(index: SearchIndex, keep: ReadonlySet<string>): number {
+	if (index.sessions.every(session => keep.has(session.file))) { return 0; }
+	const before = index.sessions.length;
+	const oldToNew = new Map<number, number>();
+	const kept: IndexedSession[] = [];
+	index.sessions.forEach((session, oldOrdinal) => {
+		if (keep.has(session.file)) {
+			oldToNew.set(oldOrdinal, kept.length);
+			kept.push(session);
+		}
+	});
+	index.sessions = kept;
+	rebuildByFile(index);
+	for (const term of Object.keys(index.terms)) {
+		const rewritten: Posting[] = [];
+		for (const posting of index.terms[term]) {
+			const newOrdinal = oldToNew.get(posting[0]);
+			if (newOrdinal !== undefined) { rewritten.push([newOrdinal, posting[1], posting[2], posting[3]]); }
+		}
+		if (rewritten.length === 0) { delete index.terms[term]; } else { index.terms[term] = rewritten; }
+	}
+	return before - kept.length;
+}
+
 /** Drop sessions whose file is not in `liveFiles`; returns how many were removed. */
 export function pruneIndex(index: SearchIndex, liveFiles: ReadonlySet<string>): number {
-	const live: IndexedSession[] = [];
-	const byFile = createKeyMap<number>();
-	for (const session of index.sessions) {
-		if (liveFiles.has(session.file)) {
-			byFile[session.file] = live.length;
-			live.push(session);
-		}
+	return dropSessions(index, liveFiles);
+}
+
+/** A session's activity time in ms: its recorded last interaction, else its newest message's timestamp, else indexedAt. */
+function sessionActivityMs(session: IndexedSession): number {
+	if (session.lastInteraction) {
+		const recorded = Date.parse(session.lastInteraction);
+		if (!Number.isNaN(recorded)) { return recorded; }
 	}
-	const removed = index.sessions.length - live.length;
-	index.sessions = live;
-	index.byFile = byFile;
-	return removed;
+	let newest = 0;
+	for (const message of session.messages) {
+		if (!message.timestamp) { continue; }
+		const time = Date.parse(message.timestamp);
+		if (!Number.isNaN(time)) { newest = Math.max(newest, time); }
+	}
+	return newest > 0 ? newest : Date.parse(session.indexedAt) || 0;
+}
+
+/**
+ * Recency cap: keep at most `maxSessions` sessions — the most recently active ones —
+ * and drop the rest (postings rewritten, so dropped sessions cannot match anymore).
+ * Returns how many were dropped. `maxSessions <= 0` disables the cap.
+ */
+export function enforceSessionCap(index: SearchIndex, maxSessions: number = DEFAULT_MAX_INDEXED_SESSIONS): number {
+	if (maxSessions <= 0 || index.sessions.length <= maxSessions) { return 0; }
+	const ranked = [...index.sessions].sort((a, b) =>
+		sessionActivityMs(b) - sessionActivityMs(a) || a.file.localeCompare(b.file));
+	const keep = new Set(ranked.slice(0, maxSessions).map(session => session.file));
+	return dropSessions(index, keep);
 }
 
 /** One host-supplied session: metadata plus fingerprint plus extracted messages. */
@@ -364,6 +429,8 @@ export interface SearchIndexUpdateStats {
 	indexed: number;
 	unchanged: number;
 	removed: number;
+	/** Sessions dropped by the recency cap ({@link enforceSessionCap}). */
+	capped: number;
 	messagesIndexed: number;
 }
 
@@ -371,11 +438,13 @@ export interface SearchIndexUpdateStats {
  * Apply a batch of session sources to the index. Sources whose fingerprint matches
  * the stored one are skipped (incremental indexing); the rest are (re-)indexed.
  * With `pruneFiles`, sessions not in that list are dropped (deleted session files).
+ * Afterwards the recency cap keeps at most `maxSessions` sessions (default
+ * DEFAULT_MAX_INDEXED_SESSIONS; 0 disables), so the on-disk index stays bounded.
  */
 export function updateSearchIndex(
 	index: SearchIndex,
 	sources: readonly SearchIndexSource[],
-	opts: { pruneFiles?: readonly string[]; now?: Date } = {},
+	opts: { pruneFiles?: readonly string[]; now?: Date; maxSessions?: number } = {},
 ): SearchIndexUpdateStats {
 	const now = opts.now ?? new Date();
 	let indexed = 0;
@@ -389,10 +458,11 @@ export function updateSearchIndex(
 		messagesIndexed += source.messages.length;
 	}
 	const removed = opts.pruneFiles ? pruneIndex(index, new Set(opts.pruneFiles)) : 0;
-	return { indexed, unchanged, removed, messagesIndexed };
+	const capped = enforceSessionCap(index, opts.maxSessions ?? DEFAULT_MAX_INDEXED_SESSIONS);
+	return { indexed, unchanged, removed, capped, messagesIndexed };
 }
 
-/** Drop postings that no live session references (stale epochs, pruned sessions). */
+/** Drop postings that no live session references (stale epochs from re-indexing). */
 export function compactIndex(index: SearchIndex): void {
 	for (const [term, postings] of Object.entries(index.terms)) {
 		const kept = postings.filter(([ordinal, , , epoch]) => {

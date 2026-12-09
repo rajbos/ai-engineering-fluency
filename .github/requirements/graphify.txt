@@ -4,9 +4,9 @@
 #
 #    pip-compile --allow-unsafe --generate-hashes --output-file=graphify.txt --strip-extras graphify.in
 #
-graphifyy==0.9.115 \
-    --hash=sha256:1b8f1f8ffd246792ce5d8e9097611fa42c1f55a39e1283e799d37e26667d09a7 \
-    --hash=sha256:b9398052672f0679c22889735ad279edbb91657e2f9388ab16daebc146bd24c5
+graphifyy==0.9.123 \
+    --hash=sha256:91d8602f7f6a9d17f53cabd928c5ebf37e334071d542466283684584b5b70b9d \
+    --hash=sha256:e98aaa0ea602a5026071ef5d72776c5fa702eba7184ed6f74bcac4364b977799
     # via -r graphify.in
 networkx==3.7 \
     --hash=sha256:e3fd2c13a7814cee3746340d8d7f8598a67f16a58bf47fb7f8793fab6efca1b0 \

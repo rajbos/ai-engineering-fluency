@@ -3,7 +3,7 @@ import * as assert from 'node:assert/strict';
 import type * as fs from 'fs';
 
 import { DailyRollupBuilder } from '../teamServer/dailyRollupBuilder';
-import { buildTeamServerEntries, canonicalTeamServerUrl } from '../teamServer/teamServerEntries';
+import { buildTeamServerEntries, canonicalTeamServerUrl, practiceGetForRollup } from '../teamServer/teamServerEntries';
 import { buildFluencyScorePayload } from '../teamServer/fluencyScorePayload';
 import { computeBackendSharingPolicy, hashMachineIdForTeam, hashWorkspaceIdForTeam } from '../teamServer/sharingProfile';
 import { buildPracticeInsightsLookup, practiceLookupKey } from '../teamInsights';
@@ -179,6 +179,59 @@ test('DailyRollupBuilder: collects aggregate-only practice sources from the cach
 	assert.deepEqual(payload.skillsByName, { pdf: 2 });
 	assert.equal(payload.skillCandidates, undefined); // one session is below the cluster threshold, so the field is omitted
 	assert.ok(!JSON.stringify(payload).includes('test suite'), 'prompt text must not reach the payload');
+});
+
+test('practiceGetForRollup: undefined without sources, otherwise keyed per (day, workspace)', () => {
+	assert.equal(practiceGetForRollup(undefined), undefined);
+	assert.equal(practiceGetForRollup([]), undefined);
+	const sources = [
+		{ file: '/s/1.jsonl', day: today, workspaceId: 'ws-a', firstUserPrompt: 'run the full test suite and fix the failures now' },
+		{ file: '/s/2.jsonl', day: today, workspaceId: 'ws-a', firstUserPrompt: 'please run the test suite and fix failures' },
+		{ file: '/s/3.jsonl', day: today, workspaceId: 'ws-b', firstUserPrompt: 'run the full test suite and fix the failures now' },
+	];
+	const getPractice = practiceGetForRollup(sources)!;
+	assert.ok(getPractice);
+	const payloadA = getPractice({ day: today, workspaceId: 'ws-a' })!;
+	const payloadB = getPractice({ day: today, workspaceId: 'ws-b' })!;
+	assert.ok(payloadA && payloadB);
+	// Day-level skill candidates are shared by every workspace of the day.
+	assert.deepEqual(payloadA.skillCandidates, payloadB.skillCandidates);
+	assert.equal(payloadA.skillCandidates![0].sessions, 3);
+	assert.equal(getPractice({ day: today, workspaceId: 'ws-other' }), undefined);
+	assert.equal(getPractice({ day: '2000-01-01', workspaceId: 'ws-a' }), undefined);
+	assert.ok(!JSON.stringify([payloadA, payloadB]).includes('test suite'));
+});
+
+test('buildTeamServerEntries: attaches the practice payload via getPracticeForRollup', () => {
+	const sources = [
+		{ file: '/s/1.jsonl', day: today, workspaceId: 'ws-raw', firstUserPrompt: 'run the full test suite and fix the failures now', correctionCounts: { userCorrections: 1, editRetries: 0, editSelfCorrections: 0, toolErrors: 0, toolErrorsRetried: 0, agentSelfCorrections: 0, escalatedUserCorrections: 0 }, skillCalls: { total: 2, byName: { pdf: 2 } } },
+		{ file: '/s/2.jsonl', day: today, workspaceId: 'ws-raw', firstUserPrompt: 'please run the test suite and fix failures' },
+	];
+	const entries = buildTeamServerEntries(rollupsFixture(), {
+		datasetId: 'ds',
+		sharingPolicy: computeBackendSharingPolicy({ enabled: true, profile: 'teamAnonymized', shareWorkspaceMachineNames: true }),
+		workspaceNamesById: { 'ws-raw': 'my-repo' },
+		machineNamesById: {},
+		pricing: {},
+		getDefaultEditor: () => 'Unknown',
+		getPracticeForRollup: practiceGetForRollup(sources),
+	});
+	assert.equal(entries.length, 1);
+	const practice = entries[0].practice!;
+	assert.ok(practice, 'the entry carries the practice payload for its (day, workspace)');
+	assert.deepEqual(Object.keys(practice).sort(), ['corrections', 'skillCandidates', 'skillsByName']);
+	assert.equal(practice.skillCandidates![0].sessions, 2);
+	assert.deepEqual(practice.corrections, { moments: 1, userCorrections: 1, sessions: 2, sessionsWithCorrections: 1 });
+	assert.deepEqual(practice.skillsByName, { pdf: 2 });
+	assert.ok(!JSON.stringify(entries).includes('test suite'), 'no prompt text in the upload');
+	// Without sources the callback is undefined and entries upload unchanged.
+	const plain = buildTeamServerEntries(rollupsFixture(), {
+		datasetId: 'ds',
+		sharingPolicy: computeBackendSharingPolicy({ enabled: true, profile: 'teamAnonymized', shareWorkspaceMachineNames: true }),
+		workspaceNamesById: {}, machineNamesById: {}, pricing: {}, getDefaultEditor: () => 'Unknown',
+		getPracticeForRollup: practiceGetForRollup(undefined),
+	});
+	assert.equal(plain[0].practice, undefined);
 });
 
 test('buildFluencyScorePayload: sends stages, labels and tips but never the per-category evidence', () => {

@@ -1694,7 +1694,7 @@ export interface InsightEvaluationState {
 }
 
 /** Default `aiEngineeringFluency.insights.cadenceDays`. */
-export const DEFAULT_INSIGHT_CADENCE_DAYS = 2;
+export const DEFAULT_INSIGHT_CADENCE_DAYS = 7;
 
 /** Evaluates the insights for usage-analysis stats against the host's insight state. */
 export function evaluateUsageInsights(stats: UsageAnalysisStats, state: InsightEvaluationState): EvaluatedInsight[] {

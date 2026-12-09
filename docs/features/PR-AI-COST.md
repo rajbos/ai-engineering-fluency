@@ -119,6 +119,11 @@ See [`github-action/README.md`](../../github-action/README.md) for the full tabl
 `comment-url`, `pr-sessions`, `pr-tokens`, `pr-cost-usd`, `pr-ai-credits`, `pr-corrections`,
 `ai-spend-reported`).
 
+**Pin `cli-version`** (e.g. `cli-version: 0.8.1`) in real repositories: the action spawns
+`npx` with a scrubbed environment (no token env vars reach the child process), but pinning
+keeps a compromised package release from running on your runner at all. The action logs a
+warning when `cli-version` is `latest`.
+
 ## Privacy
 
 - The action sends the sharing server **repo-level aggregates only** (sessions, tokens, cost,
@@ -127,3 +132,7 @@ See [`github-action/README.md`](../../github-action/README.md) for the full tabl
 - The PR comment is posted by the workflow's bot token and carries the marker; session titles in
   it are sanitized (control characters, bidi overrides, HTML comments stripped) and truncated.
 - The CLI itself never uploads anything; its only network call remains `memory-files --server`.
+  The action runs only `work-items --json` (local-only) and spawns `npx` with every `*TOKEN*`
+  env var stripped, so the child process holds no credentials; the package is public on npm,
+  so no `NODE_AUTH_TOKEN`/private-registry env is needed either (see
+  [`github-action/README.md`](../../github-action/README.md)).

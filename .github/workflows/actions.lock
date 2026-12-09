@@ -5,7 +5,7 @@ version: 'v0.0.3'
 workflows:
     '.github/workflows/actionlint.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
-        - 'devops-actions/actionlint@216abcda9203ffeaeb953db1b151c94e1927c5bf'
+        - 'devops-actions/actionlint@1127887bc5b38beddaafc906b5f293430ef6d255'
         - 'step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c'
     '.github/workflows/actions-lock.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
@@ -51,7 +51,7 @@ workflows:
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880'
         - 'dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d'
-        - 'github/codeql-action@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea'
+        - 'github/codeql-action@915412ff23e8b7659517e607487dbeae018f2934'
         - 'gradle/actions@8da46b539cd8fe6ab27ca75128919a18d757604c'
         - 'microsoft/setup-msbuild@30375c66a4eea26614e0d39710365f22f8b0af57'
         - 'step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c'
@@ -133,6 +133,9 @@ workflows:
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
         - 'pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115'
         - 'step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c'
+    '.github/workflows/pr-ai-cost-dry-run.yml':
+        - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
+        - 'step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c'
     '.github/workflows/pr-risk-review.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1'
@@ -164,7 +167,7 @@ workflows:
     '.github/workflows/scorecards.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
-        - 'github/codeql-action@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea'
+        - 'github/codeql-action@915412ff23e8b7659517e607487dbeae018f2934'
         - 'ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5'
         - 'step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c'
     '.github/workflows/sharing-server-bootstrap.yml':
@@ -344,9 +347,9 @@ dependencies:
         commit: 'sha1-a641126d1b8aa4d1fa005f4f92df94a3a4c4c906'
         owner_id: 6844498
         repo_id: 210798615
-    'devops-actions/actionlint@216abcda9203ffeaeb953db1b151c94e1927c5bf':
-        ref: 'v1.0.0'
-        commit: 'sha1-216abcda9203ffeaeb953db1b151c94e1927c5bf'
+    'devops-actions/actionlint@1127887bc5b38beddaafc906b5f293430ef6d255':
+        ref: 'v2.0.1'
+        commit: 'sha1-1127887bc5b38beddaafc906b5f293430ef6d255'
         owner_id: 94139416
         repo_id: 613259780
     'devops-actions/issue-comment-tag@d142a09c7661623a1f80b4267ee80ee321c20e3c':
@@ -384,9 +387,9 @@ dependencies:
         commit: 'sha1-39c9da973b7ce3fd4d9632672a0c355bdd733d89'
         owner_id: 250887205
         repo_id: 1141647711
-    'github/codeql-action@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea':
-        ref: 'v4.39.4'
-        commit: 'sha1-1bd86f2fdb4b86187fa4059f16f31a3202acc9ea'
+    'github/codeql-action@915412ff23e8b7659517e607487dbeae018f2934':
+        ref: 'v4.39.5'
+        commit: 'sha1-915412ff23e8b7659517e607487dbeae018f2934'
         owner_id: 9919
         repo_id: 259445878
     'github/evals-action@cd81fcdd4c5c9155d7324ff2e4e77ad805bc8d46':

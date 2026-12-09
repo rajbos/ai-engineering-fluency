@@ -9,6 +9,7 @@ export type {
 export type {
 	TeamPracticeInsights, SkillCandidateSlice, PracticeCorrectionsTotals, CorrectionRepositorySlice,
 	PracticeNamedSlice, McpAdoptionSlice, TeamPracticeFluency, FluencyStageCount, FluencyCategoryDistribution,
+	PracticeTrendPoint, AdminPracticeUser,
 } from './teamPracticeInsights.js';
 
 export type UsageCohort = 'Light' | 'Medium' | 'Heavy' | 'Very heavy';

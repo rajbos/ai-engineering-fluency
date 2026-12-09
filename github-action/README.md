@@ -81,7 +81,7 @@ per repository, as team aggregates plus each viewer's own share.
 | `sharing-server-token` | `''` | Bearer token for the sharing server (needed for `report`/`both`) |
 | `window-days` | `30` | Local session window (`work-items --window`) |
 | `pr-number` | event PR | PR to attribute |
-| `cli-version` | `latest` | CLI version for `npx`, e.g. `0.8.1` |
+| `cli-version` | `latest` | CLI version for `npx`, e.g. `0.8.1`. **Pin it** in real repos — the action warns on `latest` |
 | `include-cloud-agent` | `false` | Add cloud-agent AI credits from `gh api /agents/repos/.../tasks` |
 
 ## Outputs
@@ -116,8 +116,22 @@ cd github-action
 npm ci          # or: npm install
 npm run build   # esbuild → dist/index.js
 npm test        # node --test on src/*.test.js
-npm run check   # node --check dist/index.js
+npm run check   # verify dist/index.js matches a fresh build of src/, then node --check
 ```
+
+Security notes: the spawned `npx` process gets a **scrubbed environment** — every env var
+whose name contains `TOKEN` (GitHub token, sharing-server token, runner tokens) is stripped
+before spawn (`buildCliEnv()` in `src/runCli.js`, unit-tested), so a compromised package
+release cannot run with the runner's credentials. Pin `cli-version` anyway; the action logs
+a warning when it is `latest`. `npm run check` fails if the committed `dist/index.js` does
+not byte-match a fresh build from `src/`.
+
+The scrubbing is safe for the default flow: the action only ever runs `work-items --json`,
+which is **local-only** (the CLI's sole network call is `memory-files --server`, which this
+action never invokes), and `@rajbos/ai-engineering-fluency` is published on the public npm
+registry, so `npx` needs no `NODE_AUTH_TOKEN` or private-registry credentials either. If
+you mirror the package into a private registry that requires auth, allowlist that one
+variable deliberately — do not widen the filter.
 
 Note: this repo's convention for **in-repo** actions is `.github/actions/<name>` (see
 `.github/instructions/workflows.instructions.md`); this directory is the **distributable** action
