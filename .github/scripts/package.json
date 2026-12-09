@@ -9,7 +9,7 @@
     "scrape": "node scrape-models.js"
   },
   "dependencies": {
-    "puppeteer": "^25.0.4"
+    "puppeteer": "^25.19.0"
   },
   "overrides": {
     "js-yaml": "^4.3.2",
