@@ -126,6 +126,13 @@ release cannot run with the runner's credentials. Pin `cli-version` anyway; the 
 a warning when it is `latest`. `npm run check` fails if the committed `dist/index.js` does
 not byte-match a fresh build from `src/`.
 
+The scrubbing is safe for the default flow: the action only ever runs `work-items --json`,
+which is **local-only** (the CLI's sole network call is `memory-files --server`, which this
+action never invokes), and `@rajbos/ai-engineering-fluency` is published on the public npm
+registry, so `npx` needs no `NODE_AUTH_TOKEN` or private-registry credentials either. If
+you mirror the package into a private registry that requires auth, allowlist that one
+variable deliberately — do not widen the filter.
+
 Note: this repo's convention for **in-repo** actions is `.github/actions/<name>` (see
 `.github/instructions/workflows.instructions.md`); this directory is the **distributable** action
 that other repos reference as `owner/repo/github-action@ref`, which must live in a top-level

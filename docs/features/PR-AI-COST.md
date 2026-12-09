@@ -132,3 +132,7 @@ warning when `cli-version` is `latest`.
 - The PR comment is posted by the workflow's bot token and carries the marker; session titles in
   it are sanitized (control characters, bidi overrides, HTML comments stripped) and truncated.
 - The CLI itself never uploads anything; its only network call remains `memory-files --server`.
+  The action runs only `work-items --json` (local-only) and spawns `npx` with every `*TOKEN*`
+  env var stripped, so the child process holds no credentials; the package is public on npm,
+  so no `NODE_AUTH_TOKEN`/private-registry env is needed either (see
+  [`github-action/README.md`](../../github-action/README.md)).
