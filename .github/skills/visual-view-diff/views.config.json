@@ -227,6 +227,22 @@
             { "click": "#section-server-memories .server-memory-draft-btn", "expectPosted": "draftServerMemoryPromotion" },
             { "click": "#section-server-memories .server-memory-open-btn", "expectPosted": "openServerMemoryCitation" }
           ]
+        },
+        {
+          "name": "Optimization backlog Preview and Apply buttons post their messages",
+          "expect": "#section-optimization-backlog",
+          "$comment": [
+            "The one-pass crawl only clicks the initial tab, so it never reaches these",
+            "buttons. Preview posts backlogPreview (the host plans a dry run); Apply posts",
+            "backlogApply (the host writes inside the workspace only). expectPosted fails",
+            "the step if the message is not sent."
+          ],
+          "steps": [
+            { "click": ".group-tab[data-group=\"coaching\"]" },
+            { "click": ".tab-button[data-tab=\"insights\"]" },
+            { "click": "#section-optimization-backlog .backlog-item[data-id=\"create-skill-1a2b3c4d\"] .backlog-preview-btn", "expectPosted": "backlogPreview" },
+            { "click": "#section-optimization-backlog .backlog-item[data-id=\"create-skill-1a2b3c4d\"] .backlog-apply-btn", "expectPosted": "backlogApply" }
+          ]
         }
       ],
       "states": [
@@ -261,6 +277,21 @@
             { "click": "#section-skill-suggestions .skill-suggestion-card[data-cluster-index=\"0\"] details > summary" }
           ],
           "expect": "#section-skill-suggestions .skill-suggestion-card[data-cluster-index=\"0\"] details[open] #data-table-root-skill-sessions-0"
+        },
+        {
+          "id": "insights-optimization-backlog",
+          "title": "Coaching › Insights with the Optimization backlog section",
+          "$comment": [
+            "The backlog section renders from the shared payload's optimizationBacklog",
+            "items. Preview/Apply post backlogPreview/backlogApply to the host, which",
+            "plans (dry run) or writes inside the workspace; the scenario below asserts",
+            "those messages are actually sent."
+          ],
+          "steps": [
+            { "click": ".group-tab[data-group=\"coaching\"]" },
+            { "click": ".tab-button[data-tab=\"insights\"]" }
+          ],
+          "expect": "#section-optimization-backlog .backlog-item"
         },
         {
           "id": "tools-mcp-by-tool",

@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
-	collectBacklog, writeChangeSet, describeChangeSet, backlogItemId, isInsideWorkspace, removeMcpServerFromJson,
+	collectBacklog, writeChangeSet, describeChangeSet, describeFileChange, toBacklogItemViews, backlogItemId, isInsideWorkspace, removeMcpServerFromJson,
 } from '../optimizationBacklog';
 import type { RepeatedTaskCluster, RepeatedTaskReport, ToolCurationAnalysis, ServerMemoriesAnalysis } from '../types';
 
@@ -131,4 +131,30 @@ test('empty input gives an empty backlog; helpers behave', () => {
 	assert.equal(removeMcpServerFromJson('not json', 'x'), undefined);
 	assert.equal(removeMcpServerFromJson('{"servers":{}}', 'x'), undefined);
 	assert.match(describeChangeSet({ changes: [{ action: 'create', path: '/p', after: 'a' }], notes: ['n'] }), /create \/p\n\+ a\nnote: n/);
+});
+
+test('toBacklogItemViews: serializable view carries id/kind/title/evidence and no apply function', () => {
+	const root = tmp();
+	try {
+		const items = collectBacklog({ workspaceRoot: root, repeatedTasks: report(cluster()), curation: curation(root) });
+		const view = toBacklogItemViews(items);
+		assert.equal(view.items.length, 2);
+		for (const item of view.items) {
+			assert.deepEqual(Object.keys(item).sort(), ['evidence', 'id', 'kind', 'title']);
+			assert.equal(typeof (item as any).apply, 'undefined');
+		}
+		// Round-trips through JSON unchanged (it is a payload).
+		assert.deepEqual(JSON.parse(JSON.stringify(view)), view);
+		// The view never carries prompt text even though the scaffold input did.
+		assert.ok(!JSON.stringify(view).includes('SECRET'));
+	} finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('describeFileChange: per-change preview lines for create/modify/rename', () => {
+	assert.deepEqual(describeFileChange({ action: 'create', path: '/p', after: 'a\nb' }), ['create /p', '+ a', '+ b']);
+	assert.deepEqual(
+		describeFileChange({ action: 'modify', path: '/p', before: 'a\nb', after: 'a\nc' }),
+		['modify /p', '- b', '+ c'],
+	);
+	assert.deepEqual(describeFileChange({ action: 'rename', path: '/p', renameTo: '/p.bak' }), ['rename /p -> /p.bak']);
 });

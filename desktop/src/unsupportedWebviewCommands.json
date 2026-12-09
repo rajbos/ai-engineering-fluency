@@ -13,6 +13,8 @@
     "vscode-extension/src/webview/usage/main.ts#wireInsightCardButtons:command": "Insight 'execute' buttons post a VS Code command id taken from the insight data. The desktop sends insights: [], so no such button is rendered."
   },
   "commands": {
+    "backlogPreview": { "status": "gap", "reason": "Usage Analysis optimization backlog: previewing a remediation plan is unhandled in the desktop app (VS Code-only flow; the desktop sends no optimizationBacklog payload)." },
+    "backlogApply": { "status": "gap", "reason": "Usage Analysis optimization backlog: applying a remediation writes workspace files; only the VS Code extension implements it, and the desktop sends no optimizationBacklog payload." },
     "showUsageAnalysisRepoPrs": {
       "status": "hidden",
       "hiddenBy": ["#btn-open-repo-prs", ".value-hint"],

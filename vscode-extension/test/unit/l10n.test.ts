@@ -286,6 +286,40 @@ test('l10n: skill suggestion UI strings resolve in English and zh-cn', () => {
 	}
 });
 
+test('l10n: optimization backlog UI strings resolve in English and zh-cn', () => {
+	const translations: Array<[string, string, string]> = [
+		["usage.optimization.title", "Optimization backlog ({0})", "优化待办清单（{0}）"],
+		["usage.optimization.subtitle", "Ready-to-review changes from your insights. Preview shows the exact file changes (nothing is written); Apply writes them inside this workspace only — removed entries are kept as .bak.", "根据你的洞察生成的可直接审阅的改动。预览只显示将要修改的文件（不会写入任何内容）；应用会把改动写入当前工作区，被移除的条目会保留为 .bak。"],
+		["usage.optimization.empty", "Nothing actionable right now — no repeated-task skill candidates, unused MCP servers/skills or promotable memories.", "暂无可操作事项——没有重复任务的技能候选、未使用的 MCP 服务器/技能，也没有可晋升的记忆。"],
+		["usage.optimization.preview", "Preview", "预览"],
+		["usage.optimization.apply", "Apply", "应用"],
+		["usage.optimization.previewTooltip", "Show the planned file changes (dry run — nothing is written)", "显示计划中的文件改动（试运行——不会写入任何内容）"],
+		["usage.optimization.applyTooltip", "Write the planned changes inside this workspace (removed entries are preserved as .bak)", "把计划中的改动写入当前工作区（被移除的条目会保留为 .bak）"],
+		["usage.optimization.previewTitle", "Planned changes (dry run)", "计划中的改动（试运行）"],
+		["usage.optimization.applied", "Applied {0} change(s). Review with git diff before committing.", "已应用 {0} 项改动。提交前请用 git diff 审阅。"],
+		["usage.optimization.skipped", "Skipped: {0}", "已跳过：{0}"],
+		["usage.optimization.previewFailed", "Preview failed: {0}", "预览失败：{0}"],
+		["usage.optimization.applyFailed", "Apply failed: {0}", "应用失败：{0}"],
+		["usage.optimization.kind.create-skill", "create skill", "创建技能"],
+		["usage.optimization.kind.remove-unused-mcp", "remove unused MCP server", "移除未使用的 MCP 服务器"],
+		["usage.optimization.kind.remove-unused-skill", "disable unused skill", "停用未使用的技能"],
+		["usage.optimization.kind.promote-memory", "promote memory", "晋升记忆"],
+	];
+	for (const [language, column] of [['en', 1], ['zh-cn', 2]] as const) {
+		mock.setLanguage(language);
+		for (const entry of translations) {
+			assert.equal(t(entry[0]), entry[column]);
+		}
+	}
+	mock.setLanguage('zh-cn');
+	try {
+		assert.equal(t('usage.optimization.title', 3), '优化待办清单（3）');
+		assert.equal(t('usage.optimization.applied', 2), '已应用 2 项改动。提交前请用 git diff 审阅。');
+	} finally {
+		mock.setLanguage('en');
+	}
+});
+
 test('l10n: tool curation UI strings resolve in English and zh-cn', () => {
 	const translations: Array<[string, string, string]> = [
 		['usage.toolCuration.column.server', 'Server', '服务器'],

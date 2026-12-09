@@ -19,6 +19,10 @@ Backlog items are local-only; nothing is uploaded.
 
 See [`backlog` in the CLI reference](../cli/README.md#backlog--optimization-backlog). `--apply <id>` is a dry run until `--write` is added. `--apply <id> --pr` opens a pull request through `openBacklogPr()` in `src/optimizationBacklogPr.ts` (git and `gh` are injected, so it is testable and host-neutral).
 
+## Extension (VS Code)
+
+The Usage Analysis view's Insights tab has an **Optimization backlog** section listing the same items. **Preview** plans the item host-side (`apply()` — a dry run) and shows the exact per-file changes; **Apply** writes them through `writeChangeSet(..., { dryRun: false })` inside the open workspace only. The webview renders from the shared payload's `optimizationBacklog` field (item list only — plans are recomputed host-side on every click) and posts `backlogPreview`/`backlogApply`; the host replies with `backlogPreviewResult`/`backlogApplyResult`. Strings are localized (`usage.optimization.*` in `package.nls.json` + `zh-cn`).
+
 ## Not yet done
 
-Follow-ups from #2806: the extension/other-host view with an Apply button and diff preview, and localized strings for it.
+Follow-ups from #2806: the same view in the other hosts (desktop, Visual Studio, JetBrains — they can render the shared `optimizationBacklog` payload / CLI `backlog --json` with no per-host logic), and a PR button in the extension UI (the CLI already has `--pr`).

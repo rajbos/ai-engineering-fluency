@@ -21,7 +21,7 @@ import * as path from 'path';
 
 import { resolveSkillTarget, suggestSkillName, describeCadence } from './repeatedTasks';
 import { renderPromotionMarkdown } from './copilotServerMemories';
-import type { RepeatedTaskCluster, RepeatedTaskReport, ServerMemoriesAnalysis, ToolCurationAnalysis } from './types';
+import type { OptimizationBacklogView, RepeatedTaskCluster, RepeatedTaskReport, ServerMemoriesAnalysis, ToolCurationAnalysis } from './types';
 
 export type BacklogKind = 'create-skill' | 'remove-unused-mcp' | 'remove-unused-skill' | 'promote-memory';
 
@@ -335,6 +335,17 @@ export function writeChangeSet(changeSet: ChangeSet, workspaceRoot: string, opti
 	return { dryRun, applied, skipped };
 }
 
+/**
+ * The serializable view of the backlog: the item fields every host can render or
+ * print, without the `apply` planning function (hosts recompute items by id when
+ * the user previews/applies, so plans are always fresh).
+ */
+export function toBacklogItemViews(items: readonly BacklogItem[]): OptimizationBacklogView {
+	return {
+		items: items.map(i => ({ id: i.id, kind: i.kind, title: i.title, evidence: i.evidence })),
+	};
+}
+
 function describeChange(c: FileChange): string[] {
 	if (c.action === 'rename') { return [`rename ${c.path} -> ${c.renameTo}`]; }
 	const afterLines = (c.after ?? '').split('\n');
@@ -350,6 +361,11 @@ function describeChange(c: FileChange): string[] {
 }
 
 /** Plain-text preview of a change set (a unified-style summary, not a full diff). */
+/** Preview lines for one planned file change (`create …`/`modify …` + `-`/`+` lines, or `rename …`). Exported so hosts can send structured per-change previews to a webview. */
+export function describeFileChange(c: FileChange): string[] {
+	return describeChange(c);
+}
+
 export function describeChangeSet(changeSet: ChangeSet): string {
 	return [...changeSet.changes.flatMap(describeChange), ...changeSet.notes.map(n => `note: ${n}`)].join('\n');
 }

@@ -79,6 +79,7 @@ import type {
   RepeatedTaskReport,
   ScheduledTaskSummary,
   MemoryFilesAnalysis,
+  OptimizationBacklogView,
   ServerMemoriesAnalysis,
   ServerMemoriesAnalysisView,
 } from '../../src/types';
@@ -121,6 +122,8 @@ import {
   findSkillDescriptionInWorkspaces as _findSkillDescriptionInWorkspaces,
   mergeAvailableToolEntries as _mergeAvailableToolEntries,
 } from '../../src/toolCuration';
+import { collectBacklog as _collectBacklog, toBacklogItemViews as _toBacklogItemViews } from '../../src/optimizationBacklog';
+import { handleBacklogApply, handleBacklogPreview, type OptimizationBacklogUiDeps } from './backend/optimizationBacklogUi';
 import { buildUsageAnalysisViewData as _buildUsageAnalysisViewData, type UsageAnalysisViewInputs } from '../../src/usageAnalysisViewBuilder';
 import { buildWorkspaceCustomization as _buildWorkspaceCustomization, copilotCustomizationTypes as _copilotCustomizationTypes } from '../../src/customizationMatrix';
 
@@ -7613,6 +7616,50 @@ class CopilotTokenTracker implements vscode.Disposable {
 	}
 
 	/**
+	 * Build the optimization backlog view (item list only — plans are recomputed on
+	 * preview/apply) from the repeated-task report and curation analysis. Null when
+	 * no workspace folder is open: without a root there is nothing changes can be
+	 * confined to, so the section stays hidden.
+	 */
+	private computeOptimizationBacklog(repeatedTasks: RepeatedTaskReport | undefined, curation: ToolCurationAnalysis | null): OptimizationBacklogView | null {
+		try {
+			const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+			if (!root) { return null; }
+			return _toBacklogItemViews(_collectBacklog({ workspaceRoot: root, repeatedTasks: repeatedTasks ?? null, curation }));
+		} catch (err) {
+			this.log(`⚠️ Optimization backlog failed: ${String(err)}`);
+			return null;
+		}
+	}
+
+	/** Deps the backlog UI handlers (backend/optimizationBacklogUi.ts) run against. */
+	private _optimizationBacklogDeps(): OptimizationBacklogUiDeps {
+		return {
+			getWorkspaceRoot: () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
+			getInputs: () => ({
+				repeatedTasks: this.currentUsageAnalysisStats?.repeatedTasks ?? null,
+				curation: this.currentUsageAnalysisStats?.curationAnalysis ?? null,
+			}),
+			postMessage: (message) => { this.analysisPanel?.webview.postMessage(message); },
+			refresh: () => { void this.refreshAnalysisPanel(); },
+			log: (message) => this.log(message),
+		};
+	}
+
+	/**
+	 * Optimization backlog (issue #2806) webview handlers: preview plans (dry run),
+	 * apply writes inside the open workspace only. Logic lives in
+	 * backend/optimizationBacklogUi.ts; kept out of _getAnalysisMessageHandlers so that
+	 * record stays under the per-function line ceiling.
+	 */
+	private _backlogAnalysisHandlers(): Record<string, (message: { id?: unknown }) => Promise<void> | void> {
+		return {
+			backlogPreview: (message) => this.dispatch('backlogPreview', () => handleBacklogPreview(message, this._optimizationBacklogDeps())),
+			backlogApply: (message) => this.dispatch('backlogApply', () => handleBacklogApply(message, this._optimizationBacklogDeps())),
+		};
+	}
+
+	/**
 	 * Build a ToolCurationAnalysis from runtime tools + workspace files + recent usage.
 	 * Returns null when there are no available tools to analyse.
 	 */
@@ -10833,6 +10880,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			refreshGitHubActivity: () => this.dispatch('refreshGitHubActivity', () => this.refreshGitHubActivity()),
 			loadRecentSessions: (message) => this.dispatch(`loadRecentSessions:${message.period}`, () => this.loadRecentSessions(message.period as ChartTimeWindow)),
 			openSessionFile: (message) => this._handleOpenSessionFile(message),
+			...this._backlogAnalysisHandlers(),
 			usageWebviewReady: async (message) => {
 				this.analysisWebviewReady = true;
 				const reason = typeof message.reason === 'string' ? message.reason : 'unknown';
@@ -10940,7 +10988,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 
 	/** The shared Usage Analysis payload (src/usageAnalysisViewBuilder.ts) with this host's settings. */
 	private buildUsageAnalysisViewData(stats: UsageAnalysisStats, locale: string): ReturnType<typeof _buildUsageAnalysisViewData> {
-		return _buildUsageAnalysisViewData(stats, {
+		const data = _buildUsageAnalysisViewData(stats, {
 			locale,
 			backendConfigured: this.isBackendConfigured(),
 			readinessAvailable: true,
@@ -10951,6 +10999,10 @@ class CopilotTokenTracker implements vscode.Disposable {
 			toolFamilies: getToolFamilies(),
 			insights: this.insightEvaluationState(),
 		});
+		// The extension computes the backlog view from the open workspace and the curation
+		// it just ran; other hosts leave it null (the shared builder emits null already).
+		data.optimizationBacklog = this.computeOptimizationBacklog(stats.repeatedTasks, stats.curationAnalysis ?? null);
+		return data;
 	}
 
 	/** Usage Analysis fields only the extension has: its API quota, budgets and server memories. */

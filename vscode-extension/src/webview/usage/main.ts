@@ -28,7 +28,7 @@ import {
 // Imported from the shared contract rather than re-declared locally, so a shape
 // change in src/types.ts surfaces here as a type error instead of silently
 // drifting out of sync with what the extension host actually sends.
-import type { AgentSource, AgentUsage, AutomaticCompactionStats, TodaySessionSummary, AvailableToolEntry, ContextPressureStats, ContextWindowStats, MemoryFilesAnalysisView, ServerMemoriesAnalysisView, ToolCurationAnalysis } from '../../../../src/types';
+import type { AgentSource, AgentUsage, AutomaticCompactionStats, TodaySessionSummary, AvailableToolEntry, ContextPressureStats, ContextWindowStats, MemoryFilesAnalysisView, OptimizationBacklogView, ServerMemoriesAnalysisView, ToolCurationAnalysis } from '../../../../src/types';
 import { getSessionContextFillPercent, isSessionNearContextLimit } from '../../../../src/utils/contextFill';
 
 import type { McpToolUsage, ModeUsage, ModelSwitchingAnalysis as BaseModelSwitchingAnalysis, ToolCallUsage } from '../shared/types';
@@ -75,6 +75,7 @@ import { sanitizeServerMemoriesAnalysis as _sanitizeServerMemoriesAnalysis, buil
 import { buildBuiltinToolsHtml, buildUnusedMcpHtml, buildUnusedSkillsHtml } from './toolCurationTables';
 import { renderAgentPluginsFilter, renderAgentPluginsTable, renderMemoryFilesTable, renderMissedPotentialTable, renderRepoHygieneListTable, type RepoHygieneListRow } from './usageListTables';
 import { buildScheduledAutomationsSectionHtml, buildSkillSuggestionsSectionHtml, sanitizeRepeatedTaskReport, wireSkillSuggestions, type RepeatedTaskReport, type SkillSuggestionsMessage } from './skillSuggestions';
+import { buildOptimizationBacklogSectionHtml, installBacklogMessageListener, sanitizeOptimizationBacklog, wireOptimizationBacklog, type OptimizationBacklogMessage } from './optimizationBacklog';
 
 type ModelSwitchingAnalysis = BaseModelSwitchingAnalysis & {
 	minModelsPerSession: number;
@@ -209,6 +210,8 @@ type UsageAnalysisStats = {
 	/** Repeated-task candidates (skill suggestions). Null when no repeated task was found. */
 	repeatedTasks?: RepeatedTaskReport | null;
 	curationAnalysis?: ToolCurationAnalysis | null;
+	/** Optimization backlog (item list only — the host recomputes plans on preview/apply). Null when the host has no workspace to confine changes to. */
+	optimizationBacklog?: OptimizationBacklogView | null;
 	/** Compact projection of the memory-files hygiene analysis (counts/rollup scalars only — no per-file paths). Null when none found. */
 	memoryFilesAnalysis?: MemoryFilesAnalysisView | null;
 	/** Copilot Fusion router aggregate per period; a period is null when no session routed through it. */
@@ -392,6 +395,8 @@ const initialData = getWindowData<InitialUsageData>('__INITIAL_USAGE__');
 
 // Initialize localization for webview
 applyWebviewLocale(initialData);
+// Optimization backlog: host replies (backlogPreviewResult/backlogApplyResult) render into the section.
+installBacklogMessageListener();
 let hygieneMatrixState: WorkspaceCustomizationMatrix | null = null;
 const repoAnalysisState = new Map<string, RepoAnalysisRecord>();
 /** Paths with an in-flight hygiene analysis; drives the disabled/secondary "Analyzing…" button state. */
@@ -447,6 +452,11 @@ let currentMemoryFilesAnalysis: MemoryFilesAnalysisView | null = null;
 let currentServerMemoriesAnalysis: ServerMemoriesAnalysisView | null = null;
 // Skill Suggestions read the report on click, so the buttons act on what is rendered.
 let currentRepeatedTasks: RepeatedTaskReport | null = null;
+// The optimization backlog's Preview/Apply buttons carry the item id; the host
+// recomputes plans, so the webview needs no cached copy of the item list.
+const optimizationBacklogWiring = {
+	postMessage: (message: OptimizationBacklogMessage) => vscode.postMessage(message),
+};
 const skillSuggestionsWiring = {
 	getReport: () => currentRepeatedTasks,
 	getWorkspacePaths: () => currentWorkspacePaths,
@@ -1645,6 +1655,7 @@ function sanitizeOptionalReports(sanitized: UsageAnalysisStats, raw: Record<stri
 		sanitized.correctionReport = sanitizeCorrectionReport(raw.correctionReport);
 	}
 	sanitized.repeatedTasks = sanitizeRepeatedTaskReport(raw.repeatedTasks);
+	sanitized.optimizationBacklog = sanitizeOptimizationBacklog(raw.optimizationBacklog);
 	sanitized.autoCompactionsLast7Days = sanitizeAutomaticCompactions(raw?.autoCompactionsLast7Days);
 	sanitized.hydraFusion = sanitizeRouterPayload(raw?.hydraFusion);
 }
@@ -3260,7 +3271,7 @@ function buildInsightCardHtml(insight: EvaluatedInsight): string {
 		</div>`;
 }
 
-function buildInsightsTabPanelHtml(insights: EvaluatedInsight[], repeatedTasks: RepeatedTaskReport | null): string {
+function buildInsightsTabPanelHtml(insights: EvaluatedInsight[], repeatedTasks: RepeatedTaskReport | null, optimizationBacklog: OptimizationBacklogView | null): string {
 	const applicable = insights.filter(i => i.status !== 'dismissed');
 	const newInsights = applicable.filter(i => i.status === 'new');
 	const otherInsights = applicable.filter(i => i.status !== 'new' && i.status !== 'done');
@@ -3293,7 +3304,7 @@ function buildInsightsTabPanelHtml(insights: EvaluatedInsight[], repeatedTasks: 
 					${allSection}
 				</div>
 			</div>
-			${safeSectionHtml('Skill Suggestions', () => buildSkillSuggestionsSectionHtml(repeatedTasks))}${safeSectionHtml('Scheduled automations', () => buildScheduledAutomationsSectionHtml(repeatedTasks))}
+			${safeSectionHtml('Skill Suggestions', () => buildSkillSuggestionsSectionHtml(repeatedTasks))}${safeSectionHtml('Scheduled automations', () => buildScheduledAutomationsSectionHtml(repeatedTasks))}${safeSectionHtml('Optimization backlog', () => buildOptimizationBacklogSectionHtml(optimizationBacklog))}
 		</div>`;
 }
 
@@ -3749,7 +3760,7 @@ function buildUsageRootHtml(
 			${safeSectionHtml('AI Billing', () => buildBillingTabPanelHtml(stats))}
 			${safeSectionHtml('AI Readiness', () => darkFactoryTab.panel(activeTab))}
 			${safeSectionHtml('Worktrees', () => buildWorktreesTabPanelHtml())}
-			${safeSectionHtml('Insights', () => buildInsightsTabPanelHtml(stats.insights ?? [], stats.repeatedTasks ?? null))}
+			${safeSectionHtml('Insights', () => buildInsightsTabPanelHtml(stats.insights ?? [], stats.repeatedTasks ?? null, stats.optimizationBacklog ?? null))}
 			${safeSectionHtml('Corrections', () => buildCorrectionsTabPanelHtml(stats.correctionReport))}
 			<div class="footer">
 				Last updated: ${escapeHtml(new Date(stats.lastUpdated).toLocaleString())} · Updates every 5 minutes
@@ -5218,6 +5229,7 @@ function _wireRenderedLayout(stats: UsageAnalysisStats): void {
 	wireCurationButtons();
 	wireServerMemoriesButtons(message => vscode.postMessage(message));
 	wireSkillSuggestions(skillSuggestionsWiring);
+	wireOptimizationBacklog(optimizationBacklogWiring);
 	renderRepositoryHygienePanels();
 	// Before setupTabs(): its first-visit replay marks new insights as seen when the render opens
 	// on the Insights tab (a deep link can), and that reads currentInsights. Assigned after, the
