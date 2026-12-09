@@ -34,7 +34,7 @@ import { createLatencyHistogram, recordLatencyMs } from './latencyHistogram';
 import { DeltaSessionState, ParsedSessionJson, ResponseItemRaw, SessionRequestRaw, UsageAnalysisDeps, isParsedSessionJson } from './usageAnalysisTypes';
 import { analyzeContentReferences, analyzeRequestContext, analyzeVariableData, deriveConversationPatterns } from './contextReferences';
 import { applyModelTierClassification, calculateModelSwitching } from './modelSwitching';
-import { _accumulateRequestTiming, normalizeExtension, trackEnhancedMetrics, _asuIsDeltaBased } from './enhancedMetrics';
+import { normalizeExtension, trackEnhancedMetrics, _asuIsDeltaBased } from './enhancedMetrics';
 export { isParsedSessionJson } from './usageAnalysisTypes';
 export type { ParsedSessionJson, UsageAnalysisDeps } from './usageAnalysisTypes';
 export { analyzeContextReferences, analyzeContentReferences, analyzeVariableData, deriveConversationPatterns, analyzeRequestContext } from './contextReferences';
