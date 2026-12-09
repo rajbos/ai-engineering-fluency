@@ -26,13 +26,13 @@ jobs:
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: block
-          # Allowlist inferred from the harden-runner audit output of the 10 most
-          # recent successful runs of this workflow (run ids 28548602130..28791579209).
+          # actionlint downloads its pinned jactionlint binary from GitHub Releases.
           allowed-endpoints: >
             auth.docker.io:443
             docker-images-prod.s3.dualstack.us-east-1.amazonaws.com:443
             github.com:443
             production.cloudfront.docker.com:443
+            release-assets.githubusercontent.com:443
             registry-1.docker.io:443
             results-receiver.actions.githubusercontent.com:443
 
