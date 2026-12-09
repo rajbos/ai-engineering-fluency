@@ -1,7 +1,7 @@
 ---
 title: Documentation Index
 created: 2026-01-19
-updated: 2026-11-25
+updated: 2026-12-01
 status: active
 type: reference
 tags: [documentation, index]
@@ -49,6 +49,10 @@ Per-component guides and READMEs.
 | [specs/backend.md](specs/backend.md) | Backend API specification |
 | [specs/nonCopilotFilesDetection.md](specs/nonCopilotFilesDetection.md) | Non-Copilot file detection spec |
 | [specs/session-search.md](specs/session-search.md) | Cross-session search spec: shared index, CLI `query`, planned editor search UI |
+| [specs/optimization-backlog-ui.md](specs/optimization-backlog-ui.md) | Optimization backlog extension UI follow-up spec (#2806): Apply + diff-preview section in the Usage Analysis view |
+| [specs/budgets-alerts.md](specs/budgets-alerts.md) | Budgets, quotas and burn-rate alerts spec (#2804): local budgets implemented, team budget + weekly webhook digest designed |
+| [specs/pr-ai-cost-action.md](specs/pr-ai-cost-action.md) | Spec: per-PR AI cost attribution via a reusable top-level `github-action/` |
+| [specs/team-practice-insights.md](specs/team-practice-insights.md) | Spec: team-level practice insights (#2799) |
 
 ## Log File Schemas
 
@@ -63,6 +67,8 @@ Documentation and JSON schemas for Copilot session log file formats across diffe
 | [logFilesSchema/vscode-chat-debug-log-format.md](logFilesSchema/vscode-chat-debug-log-format.md) | VS Code Copilot Chat debug log — exact tokens and the AI Unit billing path |
 | [logFilesSchema/antigravity-session-format.md](logFilesSchema/antigravity-session-format.md) | Antigravity (Google) JSONL session format — research notes |
 | [logFilesSchema/cline-session-format.md](logFilesSchema/cline-session-format.md) | Cline (VS Code extension `saoudrizwan.claude-dev`) per-task storage under `globalStorage` |
+| [logFilesSchema/mistral-vibe-session-schema.md](logFilesSchema/mistral-vibe-session-schema.md) | Mistral Vibe CLI session schema (JSONL session-state files) |
+| [logFilesSchema/mistral-vibe-desktop-session-schema.md](logFilesSchema/mistral-vibe-desktop-session-schema.md) | Mistral Vibe Desktop session schema (its own editor as of the Vibe Desktop session tracking) |
 | [logFilesSchema/codex-cli-session-format.md](logFilesSchema/codex-cli-session-format.md) | OpenAI Codex CLI session files under `$CODEX_HOME` |
 | [logFilesSchema/devin-cli-session-format.md](logFilesSchema/devin-cli-session-format.md) | Devin CLI (ACP-based, separate from the desktop app) SQLite `sessions.db` |
 | [logFilesSchema/devin-windsurf-session-format.md](logFilesSchema/devin-windsurf-session-format.md) | Devin desktop app and Windsurf shared Cascade storage format |
@@ -101,6 +107,7 @@ Detailed documentation for individual features.
 | [features/REPEATED-TASKS.md](features/REPEATED-TASKS.md) | Skill Suggestions — find tasks you keep prompting for across sessions and turn them into skills |
 | [features/SESSION-SEARCH.md](features/SESSION-SEARCH.md) | Cross-session search (`query`) — local-only searchable agent history |
 | [features/COPILOT-MEMORY-FILES-INSIGHT.md](features/COPILOT-MEMORY-FILES-INSIGHT.md) | Copilot memory-files hygiene: shared analysis module, insight card, CLI `memory-files` command, and a Tools-tab UI section |
+| [features/OPTIMIZATION-BACKLOG.md](features/OPTIMIZATION-BACKLOG.md) | Optimization backlog (#2806): insights turned into reviewable changes — shared module, CLI `backlog` command, `--apply/--write/--pr` flow |
 | [features/COPILOT-SERVER-MEMORIES.md](features/COPILOT-SERVER-MEMORIES.md) | Copilot's server-side per-repository memory store: undocumented API contract, and turning re-learned facts into `AGENTS.md` entries |
 | [features/CLOUD-AGENT-COST.md](features/CLOUD-AGENT-COST.md) | Cloud Agent tab — per-repository AI credits, and the hourly cached snapshot behind it |
 | [features/GITHUB-ACTIVITY-CACHE.md](features/GITHUB-ACTIVITY-CACHE.md) | The per-entity cache behind the Repository PRs and Cloud Agent tabs — scope, retention, TTL/manual refresh, partial results, migration |
@@ -129,6 +136,7 @@ Decisions and plans captured during development. Every ADR starts with a **Statu
 | [adr/VS-WEBVIEW-BUNDLE-SOURCING.md](adr/VS-WEBVIEW-BUNDLE-SOURCING.md) | Implemented, **release gate open** | Visual Studio webview bundles are generated at build time, not committed; **a human must still verify the built VSIX contains them** (checklist at the top) |
 | [adr/EXTENSION-TS-DECOMPOSITION.md](adr/EXTENSION-TS-DECOMPOSITION.md) | Proposed | Plan for breaking up the `extension.ts` god-object (nothing executed yet) |
 | [adr/SHARED-SRC-API-BOUNDARY.md](adr/SHARED-SRC-API-BOUNDARY.md) | Proposed | Analysis and recommended incremental API boundary for the shared `src/` folder |
+| [adr/TEAM-BUDGET-DEFERRED.md](adr/TEAM-BUDGET-DEFERRED.md) | Rejected for now | Why the sharing server gets no team budget/ceiling of its own — GitHub owns Copilot spend budgets natively (issue #2804) |
 
 ### Historical PR and implementation notes
 
