@@ -5,6 +5,7 @@ import type { SessionAggregateInput } from '../../../src/statsHelpers';
 import { WRAPPED_SHARES_STATE_KEY, decodePngDataUrl, readStoredShares, shareLinks, wrappedCutoffMs, wrappedSessionInputs } from '../../src/wrappedPanel';
 import { buildWrappedData } from '../../../src/wrappedBuilder';
 import { SWIPE_MAX_MS, SWIPE_MIN_DISTANCE, swipeDirection } from '../../src/webview/wrapped/swipe';
+import { DEFAULT_SLIDE_SECONDS, slideSeconds } from '../../src/webview/wrapped/slides';
 
 const NOW = new Date(2026, 11, 9, 12, 0, 0);
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -13,11 +14,24 @@ function cached(extra: Partial<SessionFileCache> = {}): SessionFileCache {
 	return { tokens: 100, interactions: 2, modelUsage: {}, mtime: 0, ...extra };
 }
 
-function host(entries: Record<string, SessionFileCache | undefined>, retained: SessionAggregateInput[] = []) {
+function host(entries: Record<string, SessionFileCache | undefined | 'throws'>, retained: SessionAggregateInput[] = []) {
 	const calls: Array<{ liveFiles: readonly string[]; cutoffMs: number }> = [];
+	const loaded: Array<{ file: string; cutoffMs: number }> = [];
+	let active = 0;
+	let peak = 0;
 	return {
 		calls,
-		getCachedSession: (file: string) => entries[file],
+		loaded,
+		peak: () => peak,
+		loadSession: async (file: string, cutoffMs: number) => {
+			loaded.push({ file, cutoffMs });
+			active++; peak = Math.max(peak, active);
+			await new Promise(resolve => setTimeout(resolve, 1));
+			active--;
+			const entry = entries[file];
+			if (entry === 'throws') { throw new Error('unreadable'); }
+			return entry;
+		},
 		getEditorName: (file: string) => (file.startsWith('cli') ? 'Copilot CLI' : 'VS Code'),
 		getRetainedSessions: (liveFiles: readonly string[], cutoffMs: number) => { calls.push({ liveFiles, cutoffMs }); return retained; },
 	};
@@ -40,25 +54,52 @@ test('wrappedCutoffMs: early in the year the rolling 90 days reach back further 
 	assert.equal(wrappedCutoffMs(new Date(2026, 1, 10, 8, 0, 0)), new Date(2025, 10, 13).getTime());
 });
 
-test('wrappedSessionInputs: maps analysed cache entries with their editor and file', () => {
+test('wrappedSessionInputs: analyses each file and maps it with its editor and file, in order', async () => {
 	const a = cached({ tokens: 500 });
 	const cli = cached();
-	const inputs = wrappedSessionInputs(host({ a, cli }), ['a', 'cli'], NOW);
+	const { inputs, failed } = await wrappedSessionInputs(host({ a, cli }), ['a', 'cli'], NOW);
+	assert.equal(failed, 0);
 	assert.deepEqual(inputs, [
 		{ editor: 'VS Code', session: a, sessionFile: 'a' },
 		{ editor: 'Copilot CLI', session: cli, sessionFile: 'cli' },
 	]);
 });
 
-test('wrappedSessionInputs: leaves out uncached files and details-only placeholders', () => {
-	const inputs = wrappedSessionInputs(host({ real: cached(), placeholder: cached({ detailsOnly: true }) }), ['real', 'placeholder', 'missing'], NOW);
-	assert.deepEqual(inputs.map(i => i.sessionFile), ['real']);
+test('wrappedSessionInputs: asks for every file, including ones the cache has not seen, with the window cutoff', async () => {
+	const source = host({ cachedBefore: cached(), neverAnalysed: cached({ tokens: 7 }) });
+	const { inputs } = await wrappedSessionInputs(source, ['cachedBefore', 'neverAnalysed'], NOW);
+	assert.deepEqual(source.loaded.map(call => call.file).sort(), ['cachedBefore', 'neverAnalysed']);
+	assert.ok(source.loaded.every(call => call.cutoffMs === wrappedCutoffMs(NOW)));
+	assert.equal(inputs.length, 2, 'both count, not only the already-cached one');
 });
 
-test('wrappedSessionInputs: appends retained sessions, asked for with the live files and the cutoff', () => {
+test('wrappedSessionInputs: leaves out files with nothing to analyse, details-only placeholders and unreadable files, and counts the unreadable ones', async () => {
+	const { inputs, failed } = await wrappedSessionInputs(host({ real: cached(), placeholder: cached({ detailsOnly: true }), tooOld: undefined, broken: 'throws' }), ['real', 'placeholder', 'tooOld', 'broken'], NOW);
+	assert.deepEqual(inputs.map(i => i.sessionFile), ['real']);
+	assert.equal(failed, 1);
+});
+
+test('wrappedSessionInputs: analyses a bounded number of files at once and reports progress up to the total', async () => {
+	const files = Array.from({ length: 40 }, (_, i) => `f${i}`);
+	const source = host(Object.fromEntries(files.map(file => [file, cached()])));
+	const reports: Array<[number, number]> = [];
+	await wrappedSessionInputs(source, files, NOW, { onProgress: (done, total) => reports.push([done, total]) });
+	assert.ok(source.peak() > 1 && source.peak() <= 8, `peak concurrency ${source.peak()}`);
+	assert.deepEqual(reports.at(-1), [40, 40]);
+	assert.ok(reports.every(([done], index) => index === 0 || done >= reports[index - 1][0]), 'progress never goes backwards');
+});
+
+test('wrappedSessionInputs: stops analysing once cancelled', async () => {
+	const files = Array.from({ length: 200 }, (_, i) => `f${i}`);
+	const source = host(Object.fromEntries(files.map(file => [file, cached()])));
+	await wrappedSessionInputs(source, files, NOW, { isCancelled: () => source.loaded.length >= 10 });
+	assert.ok(source.loaded.length < 60, `loaded ${source.loaded.length} of 200 after cancelling`);
+});
+
+test('wrappedSessionInputs: appends retained sessions, asked for with the live files and the cutoff', async () => {
 	const gone = cached({ tokens: 900 });
 	const source = host({ a: cached() }, [{ editorType: 'Claude Code', sessionData: gone, mtime: 1, sessionFile: '/gone.jsonl' }]);
-	const inputs = wrappedSessionInputs(source, ['a'], NOW);
+	const { inputs } = await wrappedSessionInputs(source, ['a'], NOW);
 	assert.deepEqual(inputs.at(-1), { editor: 'Claude Code', session: gone, sessionFile: '/gone.jsonl' });
 	assert.deepEqual(source.calls, [{ liveFiles: ['a'], cutoffMs: wrappedCutoffMs(NOW) }]);
 });
@@ -119,4 +160,12 @@ test('swipeDirection: taps, slow drags and vertical scrolls are not swipes', () 
 	assert.equal(swipeDirection(-200, 0, SWIPE_MAX_MS + 1), 0, 'too slow');
 	assert.equal(swipeDirection(-100, 90, 200), 0, 'mostly a vertical scroll');
 	assert.equal(swipeDirection(60, 300, 200), 0);
+});
+
+test('slideSeconds: denser slides stay up longer than the default, none shorter', () => {
+	assert.equal(slideSeconds('scale'), DEFAULT_SLIDE_SECONDS);
+	assert.ok(slideSeconds('moments') > slideSeconds('models'), 'a grid of six figures needs more time than a top-three list');
+	for (const mood of ['skyline', 'models', 'tools', 'places', 'archetype', 'moments', 'journey', 'fluency'] as const) {
+		assert.ok(slideSeconds(mood) > DEFAULT_SLIDE_SECONDS, mood);
+	}
 });

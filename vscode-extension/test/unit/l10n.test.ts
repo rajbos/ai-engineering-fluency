@@ -2833,6 +2833,9 @@ test('l10n: Wrapped strings resolve in English and zh-cn', () => {
 	for (const id of ['promptEngineering', 'contextEngineering', 'agentic', 'toolUsage', 'customization', 'workflowIntegration']) {
 		assert.notEqual(t(`wrapped.fluency.category.${id}`), `wrapped.fluency.category.${id}`, `fluency category ${id} has a name`);
 	}
+	assert.equal(t('wrapped.loading.progress', '1,200', '7,000'), 'Analyzing your sessions: 1,200 of 7,000');
+	assert.equal(t('wrapped.moments.unpriced', '12%'), '12% of your tokens went through models without a known price, so the spend estimate leaves them out.');
+	assert.equal(t('nav.btnWrapped'), 'Wrapped');
 	assert.equal(t('wrapped.summary.share'), 'Share a link');
 	assert.equal(t('wrapped.share.confirm', '2026', 'https://team.example.test'), 'Publish your Wrapped for 2026 to https://team.example.test?');
 	assert.match(t('wrapped.share.confirm.detail'), /does not show your name, repositories, MCP servers or cost/);

@@ -13,6 +13,11 @@
     "vscode-extension/src/webview/usage/main.ts#wireInsightCardButtons:command": "Insight 'execute' buttons post a VS Code command id taken from the insight data. The desktop sends insights: [], so no such button is rendered."
   },
   "commands": {
+    "showWrapped": {
+      "status": "hidden",
+      "hiddenBy": ["#btn-wrapped"],
+      "reason": "Details: the Wrapped year-in-review view (three.js scene, team-server sharing) is a VS Code panel; the desktop app has no Wrapped bundle yet."
+    },
     "showUsageAnalysisRepoPrs": {
       "status": "hidden",
       "hiddenBy": ["#btn-open-repo-prs", ".value-hint"],

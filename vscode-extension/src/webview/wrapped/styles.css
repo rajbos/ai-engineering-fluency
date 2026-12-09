@@ -268,7 +268,16 @@ body {
 @media (aspect-ratio >= 5 / 4) {
 	.slide.hero-beside {
 		box-sizing: border-box;
-		padding-right: 48%;
+		/* 48% of the stage, but never more than 48% of the slide's 1080px cap, or a wide window squeezes the text. */
+		padding-right: min(48%, 518px);
+
+		/* The text column is what is left of the slide; sizing the big title from it (not from the
+		   window) keeps a long word such as "Conversationalist" on one line instead of breaking it. */
+		container-type: inline-size;
+	}
+
+	.slide.hero-beside .display {
+		font-size: clamp(30px, 8.6cqw, 104px);
 	}
 }
 
@@ -302,6 +311,11 @@ body {
 	background-clip: text;
 	color: transparent;
 	text-shadow: none;
+	/* Gradient text paints only inside its own box, and the line height is tighter than the
+	   descenders (the "g" of Delegator); the padding gives them room, the negative margin
+	   keeps the layout where it was. */
+	padding-block: 0.08em 0.22em;
+	margin-block: -0.08em -0.22em;
 }
 
 .headline {

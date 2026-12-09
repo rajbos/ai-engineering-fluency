@@ -18,6 +18,18 @@ export interface WrappedSlide {
 	html: string;
 }
 
+/** Seconds a slide stays up before autoplay moves on, unless it has its own entry in {@link SLIDE_SECONDS}. */
+export const DEFAULT_SLIDE_SECONDS = 8;
+/** Denser slides (rankings, grids of figures, the radar replay) get time to be read. */
+const SLIDE_SECONDS: Partial<Record<SceneMood, number>> = {
+	skyline: 10, models: 12, tools: 14, places: 14, archetype: 12, moments: 18, journey: 12, fluency: 15,
+};
+
+/** How long autoplay keeps a slide on screen, in seconds. */
+export function slideSeconds(id: SceneMood): number {
+	return SLIDE_SECONDS[id] ?? DEFAULT_SLIDE_SECONDS;
+}
+
 /** Formats a counted value; shared by the static markup and the count-up animation. */
 export function formatCount(value: number, format: CountFormat): string {
 	switch (format) {
@@ -222,7 +234,10 @@ function momentsSlide(period: WrappedPeriodData): WrappedSlide {
 		hero: 'none',
 		html: kicker('wrapped.moments.kicker')
 			+ `<div class="stats stats-grid">${tiles.join('')}</div>`
-			+ `<p class="footnote" data-reveal>${escapeHtml(localizeFormat('wrapped.coverage', formatNumber(habits.analyzedSessions)))}</p>`,
+			+ `<p class="footnote" data-reveal>${escapeHtml(localizeFormat('wrapped.coverage', formatNumber(habits.analyzedSessions)))}</p>`
+			+ (totals.costUsd > 0 && totals.unpricedShare >= 0.01
+				? `<p class="footnote" data-reveal>${escapeHtml(localizeFormat('wrapped.moments.unpriced', formatPercent(totals.unpricedShare * 100, 0)))}</p>`
+				: ''),
 	};
 }
 

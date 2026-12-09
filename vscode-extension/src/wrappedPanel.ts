@@ -33,7 +33,12 @@ const MAX_SUMMARY_LENGTH = 4000;
 export interface WrappedHost {
 	extensionUri: vscode.Uri;
 	getSessionFiles(): Promise<string[]>;
-	getCachedSession(sessionFile: string): SessionFileCache | undefined;
+	/**
+	 * The fully analysed session in `sessionFile`: served from the cache when it is current,
+	 * otherwise parsed now (and cached for next time). Undefined for a file that cannot hold
+	 * activity at or after `cutoffMs` (nothing in it to analyse) or that cannot be read.
+	 */
+	loadSession(sessionFile: string, cutoffMs: number): Promise<SessionFileCache | undefined>;
 	getEditorName(sessionFile: string): string;
 	/** Sessions whose files are gone but whose usage was retained, active on or after `cutoffMs`. */
 	getRetainedSessions(liveFiles: readonly string[], cutoffMs: number): SessionAggregateInput[];
@@ -88,24 +93,56 @@ export function wrappedCutoffMs(now: Date): number {
 	return new Date(`${earliest}T00:00:00`).getTime();
 }
 
+/** Session files analysed at once: enough to keep the disk busy without flooding the extension host. */
+const LOAD_CONCURRENCY = 8;
+/** Progress is reported at most this often (ms), so a fast cache pass does not flood the webview. */
+const PROGRESS_INTERVAL_MS = 150;
+
+export type WrappedProgress = (done: number, total: number) => void;
+
 /**
- * Every session the builder should see: the fully analysed cache entries of the files that
- * exist, plus the retained usage of files that are gone. A details-only placeholder carries no
- * real totals and is left out.
+ * Every session the builder should see: the fully analysed sessions of the files that exist
+ * (analysing the ones the cache does not hold yet, which is what makes the whole period count
+ * rather than only what the Chart view already looked at), plus the retained usage of files that
+ * are gone. A file that cannot be analysed is skipped and counted in `failed`.
  */
-export function wrappedSessionInputs(
-	host: Pick<WrappedHost, 'getCachedSession' | 'getEditorName' | 'getRetainedSessions'>, sessionFiles: readonly string[], now: Date,
-): WrappedSessionInput[] {
-	const inputs: WrappedSessionInput[] = [];
-	for (const sessionFile of sessionFiles) {
-		const cached = host.getCachedSession(sessionFile);
-		if (!cached || cached.detailsOnly) { continue; }
-		inputs.push({ editor: host.getEditorName(sessionFile), session: cached, sessionFile });
-	}
-	for (const retained of host.getRetainedSessions(sessionFiles, wrappedCutoffMs(now))) {
+export async function wrappedSessionInputs(
+	host: Pick<WrappedHost, 'loadSession' | 'getEditorName' | 'getRetainedSessions'>, sessionFiles: readonly string[], now: Date,
+	options: { onProgress?: WrappedProgress; isCancelled?: () => boolean } = {},
+): Promise<{ inputs: WrappedSessionInput[]; failed: number }> {
+	const cutoffMs = wrappedCutoffMs(now);
+	const loaded: Array<WrappedSessionInput | undefined> = new Array(sessionFiles.length);
+	let next = 0;
+	let done = 0;
+	let failed = 0;
+	let lastReportAt = 0;
+	const report = (force: boolean): void => {
+		const at = Date.now();
+		if (!force && at - lastReportAt < PROGRESS_INTERVAL_MS) { return; }
+		lastReportAt = at;
+		options.onProgress?.(done, sessionFiles.length);
+	};
+	const worker = async (): Promise<void> => {
+		while (next < sessionFiles.length && !options.isCancelled?.()) {
+			const index = next++;
+			const sessionFile = sessionFiles[index];
+			try {
+				const session = await host.loadSession(sessionFile, cutoffMs);
+				if (session && !session.detailsOnly) { loaded[index] = { editor: host.getEditorName(sessionFile), session, sessionFile }; }
+			} catch {
+				failed++;
+			}
+			done++;
+			report(false);
+		}
+	};
+	await Promise.all(Array.from({ length: Math.min(LOAD_CONCURRENCY, sessionFiles.length) }, worker));
+	report(true);
+	const inputs = loaded.filter((input): input is WrappedSessionInput => input !== undefined);
+	for (const retained of host.getRetainedSessions(sessionFiles, cutoffMs)) {
 		inputs.push({ editor: retained.editorType, session: retained.sessionData, sessionFile: retained.sessionFile });
 	}
-	return inputs;
+	return { inputs, failed };
 }
 
 /** The bytes of a PNG data URL, or undefined when it is not one, is empty or is implausibly large. */
@@ -186,7 +223,14 @@ export class WrappedPanel {
 	private async runBuild(): Promise<void> {
 		try {
 			const now = new Date();
-			const inputs = wrappedSessionInputs(this.host, await this.host.getSessionFiles(), now);
+			const panel = this.panel;
+			const { inputs, failed } = await wrappedSessionInputs(this.host, await this.host.getSessionFiles(), now, {
+				onProgress: (done, total) => this.post({ command: 'progress', done, total }),
+				// The panel was closed while sessions were still being analysed: stop, the cache keeps what was done.
+				isCancelled: () => this.panel !== panel,
+			});
+			if (this.panel !== panel) { return; }
+			if (failed > 0) { this.host.warn(`Wrapped: ${failed} session file(s) could not be analysed and are not counted.`); }
 			const data = await addWrappedFluency(buildWrappedData(inputs, {
 				now,
 				modelPricing: modelPricingData.pricing as { [key: string]: ModelPricing },

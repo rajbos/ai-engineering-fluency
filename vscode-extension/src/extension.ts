@@ -2055,6 +2055,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			showDashboard:          () => this.openView('dashboard'),
 			showEnvironmental:      () => this.openView('environmental'),
 			showEfficiency:         () => this.openView('efficiency'),
+			showWrapped:            () => vscode.commands.executeCommand('aiEngineeringFluency.showWrapped'),
 			showFluencyLevelViewer: () => this.openView('fluency-level-viewer'),
 			showWhatsNew:           () => this.openView('whatsnew'),
 			// Panels report their own tab switches so the what's-new announcer can tell

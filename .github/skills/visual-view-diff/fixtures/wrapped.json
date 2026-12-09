@@ -13,13 +13,14 @@
 					"sessions": 430,
 					"interactions": 3803,
 					"activeDays": 168,
-					"costUsd": 297.5064,
-					"co2Grams": 11992.5461,
-					"waterLiters": 213.2548,
+					"costUsd": 287.309,
+					"co2Grams": 12180.3729,
+					"waterLiters": 216.5948,
 					"linesAdded": 40031,
 					"linesRemoved": 11812,
 					"novels": 828.4503,
-					"cacheReadShare": 0.62
+					"cacheReadShare": 0.62,
+					"unpricedShare": 0.0462
 				},
 				"dailyTokens": [
 					0,
@@ -418,31 +419,31 @@
 				"models": [
 					{
 						"name": "claude-sonnet-4.5",
-						"value": 43333497,
-						"share": 0.4359
+						"value": 41196581,
+						"share": 0.4144
 					},
 					{
 						"name": "gpt-5",
-						"value": 19305456,
-						"share": 0.1942
+						"value": 19193192,
+						"share": 0.1931
 					},
 					{
 						"name": "claude-opus-4.5",
-						"value": 15400866,
-						"share": 0.1549
+						"value": 14948803,
+						"share": 0.1504
 					},
 					{
 						"name": "gemini-2.5-pro",
-						"value": 12078579,
-						"share": 0.1215
+						"value": 12181604,
+						"share": 0.1225
 					},
 					{
 						"name": "gpt-5-mini",
-						"value": 9295642,
-						"share": 0.0935
+						"value": 7303986,
+						"share": 0.0735
 					}
 				],
-				"modelCount": 5,
+				"modelCount": 6,
 				"editors": [
 					{
 						"name": "VS Code",
@@ -679,13 +680,14 @@
 					"sessions": 200,
 					"interactions": 1736,
 					"activeDays": 57,
-					"costUsd": 179.0503,
-					"co2Grams": 7218.8409,
-					"waterLiters": 128.3675,
+					"costUsd": 175.23,
+					"co2Grams": 7528.759,
+					"waterLiters": 133.8785,
 					"linesAdded": 18410,
 					"linesRemoved": 5429,
 					"novels": 515.1124,
-					"cacheReadShare": 0.62
+					"cacheReadShare": 0.62,
+					"unpricedShare": 0.0569
 				},
 				"dailyTokens": [
 					542960,
@@ -831,31 +833,31 @@
 				"models": [
 					{
 						"name": "claude-sonnet-4.5",
-						"value": 24011000,
-						"share": 0.3884
+						"value": 22571688,
+						"share": 0.3652
 					},
 					{
 						"name": "gpt-5",
-						"value": 13104541,
-						"share": 0.212
+						"value": 12835566,
+						"share": 0.2076
 					},
 					{
 						"name": "claude-opus-4.5",
-						"value": 9221003,
-						"share": 0.1492
+						"value": 9528180,
+						"share": 0.1541
 					},
 					{
 						"name": "gemini-2.5-pro",
-						"value": 8805250,
-						"share": 0.1424
+						"value": 9234173,
+						"share": 0.1494
 					},
 					{
 						"name": "gpt-5-mini",
-						"value": 6671694,
-						"share": 0.1079
+						"value": 4128119,
+						"share": 0.0668
 					}
 				],
-				"modelCount": 5,
+				"modelCount": 6,
 				"editors": [
 					{
 						"name": "VS Code",
@@ -1027,13 +1029,14 @@
 					"sessions": 76,
 					"interactions": 646,
 					"activeDays": 19,
-					"costUsd": 60.9113,
-					"co2Grams": 2450.3056,
-					"waterLiters": 43.572,
+					"costUsd": 60.3211,
+					"co2Grams": 2625.8688,
+					"waterLiters": 46.6939,
 					"linesAdded": 7260,
 					"linesRemoved": 2148,
 					"novels": 180.6128,
-					"cacheReadShare": 0.62
+					"cacheReadShare": 0.62,
+					"unpricedShare": 0.0669
 				},
 				"dailyTokens": [
 					1779366,
@@ -1119,31 +1122,31 @@
 				"models": [
 					{
 						"name": "claude-sonnet-4.5",
-						"value": 7176924,
-						"share": 0.3311
+						"value": 6251390,
+						"share": 0.2884
 					},
 					{
 						"name": "gpt-5",
-						"value": 5041762,
-						"share": 0.2326
+						"value": 4585664,
+						"share": 0.2116
 					},
 					{
 						"name": "claude-opus-4.5",
-						"value": 3404800,
-						"share": 0.1571
-					},
-					{
-						"name": "gpt-5-mini",
-						"value": 3036828,
-						"share": 0.1401
+						"value": 3971114,
+						"share": 0.1832
 					},
 					{
 						"name": "gemini-2.5-pro",
-						"value": 3013220,
-						"share": 0.139
+						"value": 3491357,
+						"share": 0.1611
+					},
+					{
+						"name": "gpt-5-mini",
+						"value": 1924088,
+						"share": 0.0888
 					}
 				],
-				"modelCount": 5,
+				"modelCount": 6,
 				"editors": [
 					{
 						"name": "VS Code",

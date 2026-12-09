@@ -1,6 +1,6 @@
 # Wrapped
 
-**Command:** `AI Engineering Fluency: Show Wrapped (Your Year in Review)` (`aiEngineeringFluency.showWrapped`)
+**Command:** `AI Engineering Fluency: Show Wrapped (Your Year in Review)` (`aiEngineeringFluency.showWrapped`), also the **Wrapped** button in the Details view's button row
 
 A year-in-review of how you built with AI, told as a short story of animated slides over a 3D
 scene. Everything is computed on this machine from the session logs the extension already
@@ -18,6 +18,18 @@ The view opens on the longest period that has any activity. How far back the yea
 depends on how long your tools keep their session logs: usage of a session whose file is gone
 is still counted (see the retained usage history, issue #2728), but only from the moment the
 extension first saw it.
+
+## The first time it opens
+
+Wrapped analyses every session file that was active in the period, not only the ones other views
+already looked at (the Chart and Usage views read about the last two months). Sessions it has not
+analysed before are parsed on the spot and remembered, so the first open of a year of history can
+take a few minutes and shows how far it is ("Analyzing your sessions: 1,200 of 7,000"). Later
+opens, and the Refresh button, only look at what changed. Closing the panel stops the analysis;
+what was done is kept.
+
+The session count is sessions, not files: a sub-agent transcript adds its tokens to its parent's
+session and is not counted again, so a folder of 7,000 log files shows fewer sessions.
 
 ## The slides
 
@@ -48,7 +60,9 @@ A slide is left out when the period has nothing to say for it.
   last active day. These cover only sessions whose log file is still on disk; the Moments slide
   says how many that is.
 - **Estimated spend** uses provider API rates from `src/modelPricing.json`, not your Copilot
-  plan. **Longest focused session** is active time (requests and tool runs), not wall-clock
+  plan. Prompt-cache reads are billed at about a tenth of the normal input rate, so a cache-heavy
+  year costs far less than its token count suggests. A model with no price entry counts as free;
+  when it is 1% or more of your tokens the slide says how much. **Longest focused session** is active time (requests and tool runs), not wall-clock
   time, so a session left open overnight does not win.
 
 ### Style archetypes
@@ -121,7 +135,8 @@ remembers a published link on this machine only.
   slides; so do the arrows at the edges and the progress segments at the top. On a touch screen,
   swipe left for the next slide and right for the previous one.
 - Space (or the media play/pause key) pauses and resumes autoplay.
-- Slides advance by themselves every 8 seconds; the pause button stops that.
+- Slides advance by themselves; denser slides stay up longer (8 seconds for a simple one, up to
+  18 for the grid of figures). The pause button, or Space, stops that.
 
 ## Motion, themes and fallbacks
 

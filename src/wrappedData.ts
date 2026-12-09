@@ -31,6 +31,8 @@ export interface WrappedTotals {
 	novels: number;
 	/** Share of input tokens served from the prompt cache, 0-1. */
 	cacheReadShare: number;
+	/** Share (0-1) of tokens that went through models without a price entry, which `costUsd` counts as free. */
+	unpricedShare: number;
 }
 
 export interface WrappedStreak {

@@ -360,9 +360,14 @@ function buildTotals(merged: MergedDays, days: readonly DailyTokenStats[], prici
 	const impact = calculateEnvironmentalImpact(merged.modelUsage, merged.tokens, pricing);
 	let inputTokens = 0;
 	let cachedReadTokens = 0;
-	for (const usage of Object.values(merged.modelUsage)) {
+	let unpricedTokens = 0;
+	for (const [model, usage] of Object.entries(merged.modelUsage)) {
 		inputTokens += usage.inputTokens;
 		cachedReadTokens += usage.cachedReadTokens ?? 0;
+		// A model with no price entry costs 0 here, so the estimate would silently leave it out:
+		// measure how much that is instead of hiding it.
+		const tokens = usage.inputTokens + usage.outputTokens;
+		if (tokens > 0 && calculateEstimatedCost({ [model]: usage }, pricing) === 0) { unpricedTokens += tokens; }
 	}
 	return {
 		tokens: merged.tokens,
@@ -376,6 +381,7 @@ function buildTotals(merged: MergedDays, days: readonly DailyTokenStats[], prici
 		linesRemoved: merged.linesRemoved,
 		novels: merged.tokens / TOKENS_PER_NOVEL,
 		cacheReadShare: Math.min(1, safeDivide(cachedReadTokens, inputTokens)),
+		unpricedShare: Math.min(1, safeDivide(unpricedTokens, merged.tokens)),
 	};
 }
 

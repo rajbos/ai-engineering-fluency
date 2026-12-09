@@ -11,13 +11,13 @@ import dataTableStyles from '../shared/dataTable.css';
 import styles from './styles.css';
 import { getWindowData } from '../../../../src/webview/shared/dataLoader';
 import { registerMessageHandler } from '../shared/messageHandler';
-import { escapeHtml } from '../shared/formatUtils';
+import { escapeHtml, formatNumber } from '../shared/formatUtils';
 import { localize, localizeFormat } from '../shared/localization';
 import { applyWebviewLocale, type WebviewLocaleFields } from '../shared/webviewLocale';
 import { createViewStateManager } from '../shared/viewState';
 import { WRAPPED_PERIOD_IDS, type WrappedData, type WrappedPeriodData, type WrappedPeriodId } from '../../../../src/wrappedData';
 import { WrappedScene, moodCssColors, type SceneMood } from './scene';
-import { buildSlides, formatCount, periodName, summaryText, type CountFormat, type WrappedSlide } from './slides';
+import { buildSlides, formatCount, periodName, slideSeconds, summaryText, type CountFormat, type WrappedSlide } from './slides';
 import { renderShareCard } from './shareCard';
 import { playFluencyRadar } from './fluencyRadar';
 import { onHorizontalSwipe } from './swipe';
@@ -30,12 +30,10 @@ declare function acquireVsCodeApi<TState = unknown>(): {
 
 type ShareLinks = Partial<Record<WrappedPeriodId, string>>;
 type InitialWrapped = WebviewLocaleFields & { data: WrappedData | null; loading?: boolean; shares?: ShareLinks };
-type HostMessage = { command: 'data'; data: WrappedData; shares?: ShareLinks } | { command: 'shares'; shares: ShareLinks } | { command: 'error' };
+type HostMessage = { command: 'data'; data: WrappedData; shares?: ShareLinks } | { command: 'shares'; shares: ShareLinks } | { command: 'progress'; done: number; total: number } | { command: 'error' };
 type ViewState = { period: WrappedPeriodId | ''; slide: number };
 type Playback = { stop: () => void; pause: () => void; play: () => void };
 
-/** How long a slide stays up before autoplay moves on. */
-const SLIDE_SECONDS = 8;
 const EASE_OUT: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
 const vscode = acquireVsCodeApi<ViewState>();
@@ -50,6 +48,8 @@ let data: WrappedData | null = initial.data;
 let shares: ShareLinks = initial.shares ?? {};
 let loading = initial.loading === true || !initial.data;
 let hasError = false;
+/** Sessions analysed so far while the review is being built. */
+let analysis: { done: number; total: number } | undefined;
 let periodId: WrappedPeriodId = 'year';
 let slides: WrappedSlide[] = [];
 let slideIndex = 0;
@@ -135,7 +135,7 @@ function buildTopBar(): HTMLElement {
 		controls.append(play);
 	}
 	const refresh = iconButton('wrapped-refresh', 'refresh', localize('wrapped.nav.refresh'));
-	refresh.addEventListener('click', () => { loading = true; render(); vscode.postMessage({ command: 'refresh' }); });
+	refresh.addEventListener('click', () => { loading = true; analysis = undefined; render(); vscode.postMessage({ command: 'refresh' }); });
 	controls.append(refresh);
 	bar.append(brand, controls);
 	top.append(buildProgress(), bar);
@@ -146,7 +146,15 @@ function buildTopBar(): HTMLElement {
 function messageHtml(): string {
 	const key = hasError ? 'wrapped.error' : loading ? 'wrapped.loading' : 'wrapped.empty.body';
 	const title = !hasError && !loading ? `<h2 class="headline">${escapeHtml(localize('wrapped.empty.title'))}</h2>` : '';
-	return `${title}<p class="lead${loading && !hasError ? ' pulse' : ''}">${escapeHtml(localize(key))}</p>`;
+	const detail = loading && !hasError ? `<p class="footnote" id="wrapped-progress">${escapeHtml(analysisText())}</p>` : '';
+	return `${title}<p class="lead${loading && !hasError ? ' pulse' : ''}">${escapeHtml(localize(key))}</p>${detail}`;
+}
+
+/** What the loading state says under its headline: the count so far, or what to expect before the first count. */
+function analysisText(): string {
+	return analysis && analysis.total > 0
+		? localizeFormat('wrapped.loading.progress', formatNumber(analysis.done), formatNumber(analysis.total))
+		: localize('wrapped.loading.note');
 }
 
 function render(): void {
@@ -265,7 +273,7 @@ function startProgress(): void {
 	if (!fill || reducedMotion || slideIndex >= slides.length - 1) { return; }
 	const started = transition;
 	progress = animate(fill, { scaleX: [0, 1] }, {
-		duration: SLIDE_SECONDS,
+		duration: slideSeconds(slides[slideIndex].id),
 		ease: 'linear',
 		onComplete: () => { if (started === transition && playing) { goTo(slideIndex + 1); } },
 	});
@@ -369,6 +377,12 @@ registerMessageHandler<HostMessage>(message => {
 		hasError = false;
 		adoptData(message.data);
 		shares = message.shares ?? shares;
+	} else if (message.command === 'progress') {
+		analysis = { done: message.done, total: message.total };
+		// Only the count changes: no re-render, so the scene and the page stay put.
+		const line = document.getElementById('wrapped-progress');
+		if (line && loading) { line.textContent = analysisText(); }
+		return;
 	} else if (message.command === 'shares') {
 		shares = message.shares;
 	} else if (message.command === 'error') {

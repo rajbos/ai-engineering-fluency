@@ -237,6 +237,20 @@ test('buildWrappedData: cache read share is cached reads over input tokens', () 
 	assert.equal(buildWrappedData([input(cache)], OPTIONS).periods.year.totals.cacheReadShare, 0.75);
 });
 
+test('buildWrappedData: unpriced share is the share of tokens through models with no price entry', () => {
+	const mixed = session({ '2026-06-01': 1000 });
+	mixed.dailyRollups!['2026-06-01'].modelUsage = {
+		'model-a': { inputTokens: 300, outputTokens: 100, sessions: 1 },
+		'model-without-a-price': { inputTokens: 450, outputTokens: 150, sessions: 1 },
+	};
+	mixed.modelUsage = mixed.dailyRollups!['2026-06-01'].modelUsage;
+	mixed.tokens = 1000;
+	const totals = buildWrappedData([input(mixed)], OPTIONS).periods.year.totals;
+	assert.equal(totals.unpricedShare, 0.6);
+	assert.ok(totals.costUsd > 0, 'the priced model still counts');
+	assert.equal(buildWrappedData([input(session({ '2026-06-01': 1000 }))], OPTIONS).periods.year.totals.unpricedShare, 0);
+});
+
 test('buildWrappedData: journey compares the first and latest month with enough active days', () => {
 	const month = (prefix: string, tokens: number, modes: { ask: number; agent: number }, file: string) => input(
 		session({ [`${prefix}-01`]: tokens, [`${prefix}-02`]: tokens, [`${prefix}-03`]: tokens }, {

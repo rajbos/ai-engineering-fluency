@@ -2,7 +2,7 @@
 import { getModelDisplayName, isCustomProviderGroup } from '../../../../src/webview/shared/modelUtils';
 import { getCharsPerToken, formatPercent, formatNumber, formatCost, formatCompact, setCompactNumbers, escapeHtml } from '../shared/formatUtils';
 import { el, createButton, iconHeading, setHtml } from '../shared/domUtils';
-import { getNavButtons } from '../shared/buttonConfig';
+import { BUTTONS, getNavButtons } from '../shared/buttonConfig';
 import { wireExtensionPointButtons } from '../shared/extensionPoints';
 import { localize, localizeFormat } from '../shared/localization';
 import { buildEditorLogo, syncLogoTheme } from '../shared/editorLogos';
@@ -54,6 +54,7 @@ type WebviewMessage =
 | { command: 'showDashboard' }
 | { command: 'showEnvironmental' }
 | { command: 'showEfficiency' }
+| { command: 'showWrapped' }
 | { command: 'saveSortSettings'; settings: {
 editor: { key: TableSortKey; dir: SortDir };
 model: { key: TableSortKey; dir: SortDir };
@@ -286,7 +287,7 @@ const headerLeft = el('div', 'header-left');
 headerLeft.append(el('div', 'title', 'AI Engineering Fluency'));
 const buttonRow = el('div', 'button-row');
 
-buttonRow.append(...getNavButtons('btn-details', !!stats.backendConfigured).map(config => createButton(config)));
+buttonRow.append(...getNavButtons('btn-details', !!stats.backendConfigured).map(config => createButton(config)), createButton(BUTTONS['btn-wrapped']));
 
 header.append(headerLeft, buttonRow);
 
@@ -1158,6 +1159,9 @@ environmental?.addEventListener('click', () => vscode.postMessage({ command: 'sh
 
 const efficiency = document.getElementById('btn-efficiency');
 efficiency?.addEventListener('click', () => vscode.postMessage({ command: 'showEfficiency' }));
+
+const wrapped = document.getElementById('btn-wrapped');
+wrapped?.addEventListener('click', () => vscode.postMessage({ command: 'showWrapped' }));
 
 // Cast to the looser signature required by the shared wireExtensionPointButtons utility,
 // which posts extension-point-specific messages not modelled in WebviewMessage.

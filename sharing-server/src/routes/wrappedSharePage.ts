@@ -92,6 +92,9 @@ function hourLabel(hour: number): string {
 	return `${hour % 12 === 0 ? 12 : hour % 12} ${hour < 12 ? 'AM' : 'PM'}`;
 }
 
+/** Milliseconds each kind of card stays up when the story plays itself: more content, more time. */
+const CARD_MS = { cover: 7000, stats: 9000, ranking: 11000, style: 8000, fluency: 14000, poster: 9000 } as const;
+
 /** Children of a card rise in one after another; `--i` is the position in that order. */
 function rise(index: number, html: string, tag = 'p', className = ''): string {
 	return `<${tag} class="rise${className ? ` ${className}` : ''}" style="--i:${index}">${html}</${tag}>`;
@@ -105,7 +108,7 @@ function ranking(title: string, items: readonly WrappedShareRanked[]): string {
 			+ `<span class="rank-value">${Math.round(item.share * 100)}%</span>`
 			+ `<span class="bar"><span class="bar-fill" style="width:${width}%"></span></span></li>`;
 	}).join('');
-	return `<section class="card">${rise(0, escapeHtml(title), 'p', 'kicker')}${rise(1, escapeHtml(items[0].name), 'h2')}<ol class="rank">${rows}</ol></section>`;
+	return `<section class="card" data-ms="${CARD_MS.ranking}">${rise(0, escapeHtml(title), 'p', 'kicker')}${rise(1, escapeHtml(items[0].name), 'h2')}<ol class="rank">${rows}</ol></section>`;
 }
 
 const RADAR_SIZE = 300;
@@ -137,7 +140,7 @@ function fluencyCard(fluency: NonNullable<WrappedSharePayload['fluency']>): stri
 		? `From Stage ${fluency.growth.from} to Stage ${fluency.growth.to} between Q${first.quarter} and Q${last.quarter}.`
 		: fluency.quarters.length > 1 ? `Holding steady from Q${first.quarter} to Q${last.quarter}.` : `At the end of Q${last.quarter}.`;
 	const chips = fluency.quarters.map((quarter, index) => `<li class="chip${index === fluency.quarters.length - 1 ? ' is-active' : ''}">Q${quarter.quarter} · Stage ${quarter.overall}</li>`).join('');
-	return `<section class="card" data-radar>${rise(0, 'Fluency over time', 'p', 'kicker')}${rise(1, escapeHtml(headline), 'h2')}${rise(2, escapeHtml(detail))}`
+	return `<section class="card" data-radar data-ms="${CARD_MS.fluency}">${rise(0, 'Fluency over time', 'p', 'kicker')}${rise(1, escapeHtml(headline), 'h2')}${rise(2, escapeHtml(detail))}`
 		+ `<svg class="radar rise" style="--i:3" viewBox="-80 -6 ${RADAR_SIZE + 160} ${RADAR_SIZE + 12}" role="img" aria-label="Fluency stage per category, quarter by quarter">`
 		+ `${rings}${labels}${ghost}<polygon class="shape" data-frames="${frames}" points="${radarPolygon(last.stages)}"></polygon></svg>`
 		+ `<ol class="chips rise" style="--i:4">${chips}</ol></section>`;
@@ -158,9 +161,9 @@ function cards(id: string, share: PublicShare): string[] {
 	const { payload } = share;
 	const { totals } = payload;
 	const list = [
-		`<section class="card">${rise(0, 'AI Engineering Fluency', 'p', 'kicker')}${rise(1, escapeHtml(periodTitle(payload.period)), 'h1')}`
+		`<section class="card" data-ms="${CARD_MS.cover}">${rise(0, 'AI Engineering Fluency', 'p', 'kicker')}${rise(1, escapeHtml(periodTitle(payload.period)), 'h1')}`
 			+ `${rise(2, escapeHtml(compact(totals.tokens)), 'p', 'mega')}${rise(3, 'tokens moved with AI')}${weeksSvg(payload.weeklyTokens)}</section>`,
-		`<section class="card">${rise(0, 'The scale of it', 'p', 'kicker')}<div class="stats">`
+		`<section class="card" data-ms="${CARD_MS.stats}">${rise(0, 'The scale of it', 'p', 'kicker')}<div class="stats">`
 			+ `${rise(1, `<b>${whole(totals.sessions)}</b><span>sessions</span>`, 'div', 'stat')}`
 			+ `${rise(2, `<b>${whole(totals.interactions)}</b><span>prompts</span>`, 'div', 'stat')}`
 			+ `${rise(3, `<b>${whole(totals.activeDays)}</b><span>active days</span>`, 'div', 'stat')}`
@@ -172,13 +175,13 @@ function cards(id: string, share: PublicShare): string[] {
 		const rhythm = payload.chronotype
 			? `${CHRONOTYPE_NAMES[payload.chronotype]}${payload.peakHour >= 0 ? `, busiest around ${hourLabel(payload.peakHour)}` : ''}`
 			: '';
-		list.push(`<section class="card">${rise(0, 'Style', 'p', 'kicker')}`
+		list.push(`<section class="card" data-ms="${CARD_MS.style}">${rise(0, 'Style', 'p', 'kicker')}`
 			+ (payload.archetype ? rise(1, escapeHtml(ARCHETYPE_NAMES[payload.archetype]), 'h2', 'accent') : '')
 			+ (rhythm ? rise(2, escapeHtml(rhythm)) : '') + `</section>`);
 	}
 	if (payload.fluency) { list.push(fluencyCard(payload.fluency)); }
 	if (share.hasImage) {
-		list.push(`<section class="card">${rise(0, "That's a wrap", 'p', 'kicker')}`
+		list.push(`<section class="card" data-ms="${CARD_MS.poster}">${rise(0, "That's a wrap", 'p', 'kicker')}`
 			+ `<img class="poster rise" style="--i:1" src="/w/${id}/card.png" alt="Summary card for ${escapeHtml(periodTitle(payload.period))}" width="1080" height="1350" loading="lazy">`
 			+ `${rise(2, 'Made with AI Engineering Fluency, from local session logs.', 'p', 'fine')}</section>`);
 	}
@@ -193,7 +196,7 @@ body{margin:0;min-height:100vh;font-family:system-ui,-apple-system,"Segoe UI",Ro
 .card{margin:0 0 72px}
 .kicker{margin:0 0 14px;color:var(--b);font-size:13px;font-weight:700;letter-spacing:.14em;text-transform:uppercase}
 h1,h2{margin:0 0 12px;font-size:clamp(34px,7vw,60px);line-height:1.05;letter-spacing:-.02em}
-.accent{background:linear-gradient(90deg,var(--a),var(--b));-webkit-background-clip:text;background-clip:text;color:transparent}
+.accent{background:linear-gradient(90deg,var(--a),var(--b));-webkit-background-clip:text;background-clip:text;color:transparent;padding-block:.08em .22em;margin-block:-.08em -.22em}
 p{margin:0 0 10px;color:var(--soft);font-size:18px}
 .mega{margin:8px 0 0;color:var(--ink);font-size:clamp(84px,22vw,190px);font-weight:900;line-height:.95;letter-spacing:-.04em}
 .fine{font-size:13px}
@@ -245,11 +248,11 @@ const SCRIPT = `(() => {
 	const dots = Array.from(document.querySelectorAll('.dot'));
 	const pause = document.querySelector('.pause');
 	if (cards.length < 2) { return; }
-	const SLIDE_MS = 6000;
+	const DEFAULT_MS = 8000;
 	const root = document.documentElement;
-	root.style.setProperty('--slide-ms', SLIDE_MS + 'ms');
+	const slideMs = (card) => Number(card.dataset.ms) || DEFAULT_MS;
 	root.classList.add('play');
-	let index = 0, timer = 0, remaining = SLIDE_MS, startedAt = 0, paused = false, frame = 0;
+	let index = 0, timer = 0, remaining = DEFAULT_MS, startedAt = 0, paused = false, frame = 0;
 	const points = (stages) => stages.map((stage, axis) => {
 		const angle = -Math.PI / 2 + axis * Math.PI * 2 / stages.length;
 		const distance = stage / 4 * ${RADAR_RADIUS};
@@ -284,7 +287,8 @@ const SCRIPT = `(() => {
 		cards.forEach((card, at) => card.classList.toggle('is-active', at === index));
 		dots.forEach((dot, at) => { dot.classList.toggle('is-done', at < index); dot.classList.toggle('is-current', at === index); dot.setAttribute('aria-current', at === index ? 'step' : 'false'); });
 		playRadar(cards[index]);
-		remaining = SLIDE_MS;
+		remaining = slideMs(cards[index]);
+		root.style.setProperty('--slide-ms', remaining + 'ms');
 		schedule();
 	};
 	dots.forEach((dot, at) => dot.addEventListener('click', () => show(at)));
