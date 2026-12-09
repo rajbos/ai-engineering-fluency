@@ -1,0 +1,120 @@
+/**
+ * The Wrapped payload: the shapes `src/wrappedBuilder.ts` produces and the Wrapped webview
+ * renders. Kept free of imports so the browser bundle can use them without pulling in the
+ * Node-side aggregation code.
+ */
+export type WrappedPeriodId = 'year' | 'last90' | 'last30';
+export const WRAPPED_PERIOD_IDS: readonly WrappedPeriodId[] = ['year', 'last90', 'last30'];
+
+export type WrappedArchetypeId = 'delegator' | 'terminalNative' | 'toolsmith' | 'contextCurator' | 'conversationalist' | 'pairProgrammer';
+export type WrappedChronotype = 'earlyBird' | 'daytime' | 'evening' | 'nightOwl';
+
+export interface WrappedRankedItem {
+	name: string;
+	/** The ranking measure: tokens for models/editors/repositories, calls for tools, lines for languages. */
+	value: number;
+	/** Share of the period total, 0-1. */
+	share: number;
+	sessions?: number;
+}
+
+export interface WrappedTotals {
+	tokens: number;
+	sessions: number;
+	interactions: number;
+	activeDays: number;
+	costUsd: number;
+	co2Grams: number;
+	waterLiters: number;
+	linesAdded: number;
+	linesRemoved: number;
+	novels: number;
+	/** Share of input tokens served from the prompt cache, 0-1. */
+	cacheReadShare: number;
+}
+
+export interface WrappedStreak {
+	days: number;
+	start: string;
+	end: string;
+}
+
+export interface WrappedRhythm {
+	/** Tokens per weekday, Monday first. */
+	weekdayTokens: number[];
+	/** Index into `weekdayTokens` of the busiest weekday, or -1 without activity. */
+	topWeekday: number;
+	/** Sessions started per local hour, 0-23. */
+	hourSessions: number[];
+	/** Busiest local hour, or -1 when no session has a start time. */
+	peakHour: number;
+	chronotype: WrappedChronotype | null;
+}
+
+export interface WrappedHabits {
+	/** Sessions with a usage analysis; the figures below cover only these. */
+	analyzedSessions: number;
+	toolCalls: number;
+	distinctTools: number;
+	tools: WrappedRankedItem[];
+	mcpCalls: number;
+	mcpServers: WrappedRankedItem[];
+	skillCalls: number;
+	/** Interactions per mode. */
+	askInteractions: number;
+	agenticInteractions: number;
+	/** Share of interactions run with autonomy granted, 0-1; null when no surface reported it. */
+	autonomousShare: number | null;
+	userCorrections: number;
+	contextReferences: number;
+	subAgentCalls: number;
+	/** Longest active (not wall-clock) session in ms, 0 when none recorded a duration. */
+	longestSessionMs: number;
+	/** Largest single session in tokens. */
+	biggestSessionTokens: number;
+}
+
+export interface WrappedArchetype {
+	id: WrappedArchetypeId;
+	/** Shares (0-1) the slide shows as evidence. */
+	agenticShare: number;
+	autonomousShare: number | null;
+	toolCallsPerSession: number;
+}
+
+export interface WrappedJourneyPoint {
+	/** `YYYY-MM`. */
+	month: string;
+	tokensPerActiveDay: number;
+	agenticShare: number;
+	toolCallsPerSession: number;
+}
+
+export interface WrappedPeriodData {
+	id: WrappedPeriodId;
+	/** Calendar year the `year` period covers; absent for the rolling periods. */
+	year?: number;
+	startDay: string;
+	endDay: string;
+	totals: WrappedTotals;
+	/** Tokens per day, one entry per calendar day from `startDay` to `endDay`. */
+	dailyTokens: number[];
+	peakDay: { date: string; tokens: number } | null;
+	streak: WrappedStreak | null;
+	rhythm: WrappedRhythm;
+	models: WrappedRankedItem[];
+	modelCount: number;
+	editors: WrappedRankedItem[];
+	repositories: WrappedRankedItem[];
+	repositoryCount: number;
+	languages: WrappedRankedItem[];
+	habits: WrappedHabits;
+	archetype: WrappedArchetype;
+	journey: { first: WrappedJourneyPoint; last: WrappedJourneyPoint } | null;
+}
+
+export interface WrappedData {
+	generatedAt: string;
+	defaultPeriod: WrappedPeriodId;
+	periods: Record<WrappedPeriodId, WrappedPeriodData>;
+}

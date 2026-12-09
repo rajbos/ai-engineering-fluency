@@ -1,0 +1,630 @@
+/*
+ * Wrapped is a fixed, dark, cinematic stage: unlike every other panel it does not follow the
+ * editor theme, because the 3D scene and the saved summary image are designed against one
+ * backdrop. The accent pair (--accent-a / --accent-b) changes per slide and is set from
+ * scene.ts so the type and the scene always agree.
+ */
+
+body {
+	margin: 0;
+	padding: 0;
+	overflow: hidden;
+}
+
+.wrapped {
+	--accent-a: #8b6bff;
+	--accent-b: #ff4fa3;
+	--ink: #fff;
+	--ink-soft: rgb(255 255 255 / 76%);
+	--ink-faint: rgb(255 255 255 / 14%);
+	--stage: #07060f;
+
+	position: fixed;
+	inset: 0;
+	overflow: hidden;
+	background: var(--stage);
+	color: var(--ink);
+	font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", sans-serif;
+	font-size: 16px;
+	line-height: 1.35;
+}
+
+/* Two blurred accent glows: the whole backdrop when WebGL is unavailable, atmosphere when it is not. */
+.wrapped::before,
+.wrapped::after {
+	position: absolute;
+	border-radius: 50%;
+	content: "";
+	filter: blur(110px);
+	opacity: 0.5;
+	pointer-events: none;
+	transition: background-color 1.4s ease;
+}
+
+.wrapped::before {
+	top: -30vh;
+	left: -18vw;
+	width: 70vw;
+	height: 70vh;
+	background-color: var(--accent-a);
+}
+
+.wrapped::after {
+	right: -20vw;
+	bottom: -34vh;
+	width: 72vw;
+	height: 72vh;
+	background-color: var(--accent-b);
+}
+
+.wrapped.no-webgl::before,
+.wrapped.no-webgl::after {
+	opacity: 0.62;
+}
+
+.scene {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	display: block;
+}
+
+.sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+
+/* ── Top bar ─────────────────────────────────────────────────────────── */
+
+.top {
+	position: absolute;
+	z-index: 3;
+	inset: 0 0 auto;
+	padding: 12px 20px 26px;
+	background: linear-gradient(rgb(7 6 15 / 72%), rgb(7 6 15 / 0%));
+}
+
+.progress {
+	display: flex;
+	gap: 6px;
+}
+
+.segment {
+	position: relative;
+	flex: 1;
+	height: 16px;
+	padding: 0;
+	border: 0;
+	background: none;
+	cursor: pointer;
+}
+
+.segment:disabled {
+	cursor: default;
+}
+
+.segment::before,
+.segment-fill {
+	position: absolute;
+	top: 6px;
+	left: 0;
+	width: 100%;
+	height: 4px;
+	border-radius: 2px;
+	content: "";
+}
+
+.segment::before {
+	background: var(--ink-faint);
+}
+
+.segment-fill {
+	background: var(--ink);
+	transform: scaleX(0);
+	transform-origin: left center;
+}
+
+.segment.is-done .segment-fill,
+.reduced .segment.is-current .segment-fill {
+	transform: scaleX(1);
+}
+
+.bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	margin-top: 8px;
+}
+
+.brand {
+	font-size: 14px;
+	font-weight: 800;
+	letter-spacing: 0.16em;
+	text-transform: uppercase;
+}
+
+.controls {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.period-select {
+	height: 32px;
+	padding: 0 10px;
+	border: 1px solid var(--ink-faint);
+	border-radius: 16px;
+	background: rgb(7 6 15 / 55%);
+	color: var(--ink);
+	font: inherit;
+	font-size: 13px;
+	font-weight: 600;
+}
+
+.period-select option {
+	background: var(--stage);
+	color: var(--ink);
+}
+
+.icon-button,
+.nav-button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	border: 1px solid transparent;
+	border-radius: 50%;
+	background: rgb(255 255 255 / 12%);
+	color: var(--ink);
+	cursor: pointer;
+	transition: background-color 0.15s ease;
+}
+
+.icon-button {
+	width: 32px;
+	height: 32px;
+}
+
+.icon-button:hover,
+.nav-button:hover:not(:disabled) {
+	background: rgb(255 255 255 / 24%);
+}
+
+.nav-button {
+	position: absolute;
+	z-index: 3;
+	top: 50%;
+	width: 44px;
+	height: 44px;
+	transform: translateY(-50%);
+}
+
+.nav-prev {
+	left: 14px;
+}
+
+.nav-next {
+	right: 14px;
+}
+
+.nav-button:disabled {
+	cursor: default;
+	opacity: 0.25;
+}
+
+.wrapped button:focus-visible,
+.wrapped select:focus-visible {
+	outline: 2px solid var(--ink);
+	outline-offset: 2px;
+}
+
+/* ── Stage and slides ────────────────────────────────────────────────── */
+
+.stage {
+	position: absolute;
+	z-index: 2;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	padding: 92px clamp(72px, 9vw, 132px) 44px;
+	overflow: hidden auto;
+}
+
+.slide {
+	width: 100%;
+	max-width: 1080px;
+	margin: 0 auto;
+	text-shadow: 0 2px 24px rgb(7 6 15 / 55%);
+}
+
+.slide-message {
+	text-align: center;
+}
+
+.slide-message .lead {
+	margin-inline: auto;
+}
+
+.slide.hero-below {
+	align-self: flex-start;
+}
+
+/* In a narrow panel the 3D object sits behind the text instead of beside it, so it steps back. */
+.scene {
+	transition: opacity 0.8s ease;
+}
+
+@media (aspect-ratio < 5 / 4) {
+	.wrapped:has(.hero-beside) .scene {
+		opacity: 0.38;
+	}
+}
+
+@media (aspect-ratio >= 5 / 4) {
+	.slide.hero-beside {
+		box-sizing: border-box;
+		padding-right: 48%;
+	}
+}
+
+.kicker {
+	margin: 0 0 14px;
+	color: var(--accent-b);
+	font-size: clamp(12px, 1.15vw, 15px);
+	font-weight: 700;
+	letter-spacing: 0.2em;
+	text-transform: uppercase;
+	transition: color 1s ease;
+}
+
+.display,
+.headline,
+.mega {
+	margin: 0;
+	font-weight: 800;
+	letter-spacing: -0.03em;
+	overflow-wrap: anywhere;
+}
+
+.display {
+	font-size: clamp(40px, 7.4vw, 104px);
+	line-height: 0.96;
+}
+
+.display-accent,
+.mega {
+	background: linear-gradient(100deg, var(--ink) 10%, var(--accent-b) 95%);
+	background-clip: text;
+	color: transparent;
+	text-shadow: none;
+}
+
+.headline {
+	font-size: clamp(28px, 4.4vw, 60px);
+	line-height: 1.02;
+}
+
+.mega {
+	font-size: clamp(72px, 16vw, 232px);
+	font-variant-numeric: tabular-nums;
+	font-weight: 900;
+	line-height: 0.9;
+}
+
+.mega-unit {
+	margin: 6px 0 0;
+	font-size: clamp(14px, 1.6vw, 22px);
+	font-weight: 700;
+	letter-spacing: 0.3em;
+	text-transform: uppercase;
+}
+
+.lead {
+	max-width: 34em;
+	margin: 16px 0 0;
+	color: var(--ink-soft);
+	font-size: clamp(15px, 1.65vw, 22px);
+}
+
+.pulse {
+	animation: wrapped-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes wrapped-pulse {
+	50% {
+		opacity: 0.45;
+	}
+}
+
+.footnote {
+	margin: 28px 0 0;
+	color: var(--ink-soft);
+	font-size: 13px;
+}
+
+/* ── Stats ───────────────────────────────────────────────────────────── */
+
+.stats {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 20px clamp(24px, 4vw, 56px);
+	margin-top: clamp(20px, 3.4vh, 40px);
+}
+
+.stats-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+	gap: clamp(22px, 4vh, 44px) clamp(24px, 4vw, 56px);
+}
+
+.stat-value {
+	font-size: clamp(26px, 3.6vw, 50px);
+	font-variant-numeric: tabular-nums;
+	font-weight: 800;
+	letter-spacing: -0.02em;
+	line-height: 1.05;
+}
+
+.stat-label {
+	max-width: 22em;
+	margin-top: 4px;
+	color: var(--ink-soft);
+	font-size: clamp(11px, 1vw, 13px);
+	font-weight: 600;
+	letter-spacing: 0.1em;
+	text-transform: uppercase;
+}
+
+/* ── Rankings ────────────────────────────────────────────────────────── */
+
+.rank-list {
+	max-width: 560px;
+	margin: clamp(18px, 3vh, 32px) 0 0;
+	padding: 0;
+	list-style: none;
+}
+
+.rank-row {
+	display: grid;
+	grid-template-columns: 26px minmax(0, 1fr) auto;
+	align-items: baseline;
+	gap: 4px 10px;
+	margin-bottom: clamp(8px, 1.5vh, 14px);
+}
+
+.rank-index {
+	color: var(--ink-soft);
+	font-size: 14px;
+	font-variant-numeric: tabular-nums;
+	font-weight: 700;
+}
+
+.rank-name {
+	overflow: hidden;
+	font-size: clamp(15px, 1.7vw, 21px);
+	font-weight: 700;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.rank-value {
+	color: var(--ink-soft);
+	font-size: 14px;
+	font-variant-numeric: tabular-nums;
+	font-weight: 600;
+}
+
+.rank-bar {
+	grid-column: 2 / -1;
+	height: 5px;
+	border-radius: 3px;
+	background: var(--ink-faint);
+}
+
+.rank-bar-fill {
+	display: block;
+	height: 100%;
+	border-radius: 3px;
+	background: linear-gradient(90deg, var(--accent-a), var(--accent-b));
+	transform-origin: left center;
+}
+
+.columns {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+	gap: 12px clamp(24px, 4vw, 56px);
+	margin-top: clamp(14px, 2.4vh, 28px);
+}
+
+.column-title {
+	margin: 0;
+	color: var(--ink-soft);
+	font-size: 12px;
+	font-weight: 700;
+	letter-spacing: 0.16em;
+	text-transform: uppercase;
+}
+
+.columns .rank-list {
+	margin-top: 12px;
+}
+
+.chip-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	margin: 18px 0 0;
+}
+
+.chip-label {
+	margin-right: 4px;
+	color: var(--ink-soft);
+	font-size: 12px;
+	font-weight: 700;
+	letter-spacing: 0.14em;
+	text-transform: uppercase;
+}
+
+.chip {
+	padding: 4px 12px;
+	border: 1px solid var(--ink-faint);
+	border-radius: 999px;
+	background: rgb(255 255 255 / 8%);
+	font-size: 13px;
+	font-weight: 600;
+}
+
+/* ── Journey ─────────────────────────────────────────────────────────── */
+
+.journey {
+	display: grid;
+	gap: clamp(14px, 2.6vh, 26px);
+	max-width: 760px;
+	margin-top: clamp(22px, 4vh, 44px);
+}
+
+.journey-row {
+	display: grid;
+	grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 28px minmax(0, 1fr);
+	align-items: baseline;
+	gap: 14px;
+	padding-bottom: clamp(12px, 2.2vh, 22px);
+	border-bottom: 1px solid var(--ink-faint);
+}
+
+.journey-label {
+	color: var(--ink-soft);
+	font-size: clamp(12px, 1.1vw, 14px);
+	font-weight: 700;
+	letter-spacing: 0.1em;
+	text-transform: uppercase;
+}
+
+.journey-from {
+	color: var(--ink-soft);
+	font-size: clamp(20px, 2.6vw, 34px);
+	font-variant-numeric: tabular-nums;
+	font-weight: 700;
+	text-align: right;
+}
+
+.journey-to {
+	font-size: clamp(26px, 3.6vw, 50px);
+	font-variant-numeric: tabular-nums;
+	font-weight: 800;
+}
+
+.journey-arrow {
+	align-self: center;
+	color: var(--ink-soft);
+}
+
+.journey-up {
+	color: var(--accent-b);
+}
+
+/* ── Summary ─────────────────────────────────────────────────────────── */
+
+.summary {
+	display: grid;
+	grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+	align-items: center;
+	gap: clamp(24px, 5vw, 72px);
+}
+
+.summary-canvas {
+	display: block;
+	width: auto;
+	max-width: 42vw;
+	height: min(66vh, 620px);
+	border-radius: 22px;
+	box-shadow: 0 30px 80px rgb(0 0 0 / 55%), 0 0 0 1px var(--ink-faint);
+}
+
+.actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 10px;
+	margin: 28px 0 0;
+}
+
+.pill-button {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	padding: 11px 22px;
+	border: 1px solid var(--ink);
+	border-radius: 999px;
+	background: var(--ink);
+	color: var(--stage);
+	cursor: pointer;
+	font: inherit;
+	font-size: 14px;
+	font-weight: 700;
+	text-shadow: none;
+	transition: transform 0.15s ease, background-color 0.15s ease;
+}
+
+.pill-button:hover {
+	transform: translateY(-1px);
+}
+
+.pill-quiet {
+	border-color: var(--ink-faint);
+	background: rgb(255 255 255 / 10%);
+	color: var(--ink);
+}
+
+.pill-quiet:hover {
+	background: rgb(255 255 255 / 20%);
+}
+
+@media (width <= 720px) {
+	.stage {
+		padding-inline: 68px;
+	}
+
+	.summary {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.summary-canvas {
+		max-width: 100%;
+		height: min(40vh, 420px);
+	}
+}
+
+/* High-contrast themes: drop the glows and give every control a visible edge. */
+body.vscode-high-contrast .wrapped::before,
+body.vscode-high-contrast .wrapped::after {
+	display: none;
+}
+
+body.vscode-high-contrast .wrapped {
+	--ink-soft: #fff;
+	--ink-faint: #fff;
+	--stage: #000;
+}
+
+body.vscode-high-contrast .icon-button,
+body.vscode-high-contrast .nav-button {
+	border-color: var(--ink);
+	background: var(--stage);
+}
+
+.reduced .kicker,
+.reduced .scene,
+.reduced .pill-button,
+.reduced.wrapped::before,
+.reduced.wrapped::after {
+	transition: none;
+}
+
+.reduced .pulse {
+	animation: none;
+}

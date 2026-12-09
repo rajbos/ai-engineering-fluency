@@ -1,0 +1,1247 @@
+{
+	"data": {
+		"generatedAt": "2026-12-09T12:00:00.000Z",
+		"defaultPeriod": "year",
+		"periods": {
+			"year": {
+				"id": "year",
+				"year": 2026,
+				"startDay": "2026-01-01",
+				"endDay": "2026-12-09",
+				"totals": {
+					"tokens": 99414040,
+					"sessions": 430,
+					"interactions": 3803,
+					"activeDays": 168,
+					"costUsd": 297.5064,
+					"co2Grams": 11992.5461,
+					"waterLiters": 213.2548,
+					"linesAdded": 40031,
+					"linesRemoved": 11812,
+					"novels": 828.4503,
+					"cacheReadShare": 0.62
+				},
+				"dailyTokens": [
+					0,
+					0,
+					0,
+					0,
+					0,
+					0,
+					0,
+					0,
+					139011,
+					0,
+					0,
+					0,
+					0,
+					0,
+					0,
+					142157,
+					0,
+					0,
+					0,
+					156217,
+					0,
+					76262,
+					52186,
+					0,
+					0,
+					0,
+					77189,
+					39155,
+					0,
+					66882,
+					0,
+					0,
+					116748,
+					205414,
+					0,
+					155027,
+					0,
+					0,
+					0,
+					0,
+					302021,
+					84052,
+					307929,
+					0,
+					0,
+					0,
+					0,
+					0,
+					160761,
+					24087,
+					0,
+					0,
+					0,
+					33247,
+					91691,
+					0,
+					93966,
+					291506,
+					0,
+					0,
+					104083,
+					0,
+					113689,
+					0,
+					214336,
+					0,
+					0,
+					188323,
+					0,
+					129394,
+					0,
+					173758,
+					0,
+					0,
+					215335,
+					71879,
+					151957,
+					0,
+					277654,
+					0,
+					0,
+					0,
+					179295,
+					0,
+					0,
+					128790,
+					0,
+					0,
+					0,
+					271922,
+					106444,
+					77466,
+					198147,
+					0,
+					0,
+					217838,
+					0,
+					367421,
+					169017,
+					266119,
+					0,
+					0,
+					366450,
+					210795,
+					0,
+					165155,
+					276907,
+					0,
+					0,
+					112690,
+					300212,
+					0,
+					0,
+					0,
+					0,
+					0,
+					139127,
+					0,
+					243074,
+					449024,
+					232849,
+					0,
+					0,
+					70903,
+					0,
+					0,
+					595414,
+					173618,
+					0,
+					0,
+					0,
+					0,
+					709423,
+					222392,
+					0,
+					0,
+					0,
+					256325,
+					90361,
+					422919,
+					0,
+					0,
+					0,
+					0,
+					0,
+					0,
+					0,
+					42011,
+					0,
+					0,
+					0,
+					366496,
+					266765,
+					382953,
+					0,
+					314653,
+					0,
+					0,
+					133515,
+					309458,
+					395312,
+					213494,
+					667921,
+					0,
+					0,
+					335583,
+					821171,
+					403378,
+					131063,
+					165865,
+					0,
+					0,
+					651690,
+					0,
+					736198,
+					413382,
+					723433,
+					0,
+					0,
+					0,
+					0,
+					0,
+					0,
+					353353,
+					0,
+					0,
+					490538,
+					0,
+					525678,
+					720340,
+					392395,
+					0,
+					0,
+					125660,
+					1046908,
+					661959,
+					0,
+					537196,
+					0,
+					0,
+					0,
+					0,
+					0,
+					0,
+					0,
+					0,
+					0,
+					0,
+					0,
+					0,
+					0,
+					0,
+					0,
+					0,
+					310973,
+					0,
+					876445,
+					165530,
+					392168,
+					0,
+					0,
+					234012,
+					705541,
+					0,
+					605938,
+					458776,
+					0,
+					0,
+					1169483,
+					597912,
+					786156,
+					33965,
+					725875,
+					0,
+					0,
+					911335,
+					1031212,
+					0,
+					384570,
+					63254,
+					0,
+					0,
+					277678,
+					1046868,
+					0,
+					469150,
+					351752,
+					0,
+					0,
+					802205,
+					92778,
+					519325,
+					983270,
+					542960,
+					0,
+					0,
+					0,
+					1279669,
+					915727,
+					215960,
+					812855,
+					0,
+					0,
+					737689,
+					0,
+					1093374,
+					306821,
+					1124333,
+					0,
+					0,
+					1540979,
+					702539,
+					1056521,
+					1261296,
+					600680,
+					0,
+					0,
+					977072,
+					1575050,
+					277485,
+					436094,
+					1364264,
+					0,
+					0,
+					0,
+					1170230,
+					1712551,
+					1116386,
+					0,
+					0,
+					0,
+					209656,
+					1160765,
+					1170181,
+					1557632,
+					688494,
+					0,
+					0,
+					356846,
+					883327,
+					597554,
+					6319194,
+					1265488,
+					0,
+					0,
+					370357,
+					985984,
+					1116580,
+					1157431,
+					1141090,
+					0,
+					0,
+					338840,
+					1779366,
+					0,
+					566645,
+					0,
+					0,
+					0,
+					254581,
+					1199117,
+					246982,
+					536378,
+					1144231,
+					0,
+					0,
+					668015,
+					2870216,
+					976553,
+					0,
+					671647,
+					0,
+					0,
+					1007961,
+					1580111,
+					545386,
+					1812054,
+					1155980,
+					0,
+					0,
+					1183830,
+					3300308,
+					174173
+				],
+				"peakDay": {
+					"date": "2026-10-29",
+					"tokens": 6319194
+				},
+				"streak": {
+					"days": 5,
+					"start": "2026-11-30",
+					"end": "2026-12-04"
+				},
+				"rhythm": {
+					"weekdayTokens": [
+						15276063,
+						26362291,
+						17698760,
+						21784343,
+						18292583,
+						0,
+						0
+					],
+					"topWeekday": 1,
+					"hourSessions": [
+						0,
+						0,
+						0,
+						0,
+						0,
+						0,
+						0,
+						0,
+						0,
+						17,
+						36,
+						36,
+						33,
+						44,
+						36,
+						42,
+						52,
+						56,
+						27,
+						9,
+						6,
+						14,
+						9,
+						13
+					],
+					"peakHour": 17,
+					"chronotype": "daytime"
+				},
+				"models": [
+					{
+						"name": "claude-sonnet-4.5",
+						"value": 43333497,
+						"share": 0.4359
+					},
+					{
+						"name": "gpt-5",
+						"value": 19305456,
+						"share": 0.1942
+					},
+					{
+						"name": "claude-opus-4.5",
+						"value": 15400866,
+						"share": 0.1549
+					},
+					{
+						"name": "gemini-2.5-pro",
+						"value": 12078579,
+						"share": 0.1215
+					},
+					{
+						"name": "gpt-5-mini",
+						"value": 9295642,
+						"share": 0.0935
+					}
+				],
+				"modelCount": 5,
+				"editors": [
+					{
+						"name": "VS Code",
+						"value": 46442878,
+						"share": 0.4672
+					},
+					{
+						"name": "Claude Code",
+						"value": 20614327,
+						"share": 0.2074
+					},
+					{
+						"name": "Copilot CLI",
+						"value": 19896492,
+						"share": 0.2001
+					},
+					{
+						"name": "JetBrains",
+						"value": 6371754,
+						"share": 0.0641
+					},
+					{
+						"name": "Visual Studio",
+						"value": 6088589,
+						"share": 0.0612
+					}
+				],
+				"repositories": [
+					{
+						"name": "example/ai-engineering-fluency",
+						"value": 36668665,
+						"share": 0.3825
+					},
+					{
+						"name": "example/sharing-server",
+						"value": 21824951,
+						"share": 0.2277
+					},
+					{
+						"name": "example/docs-site",
+						"value": 16735094,
+						"share": 0.1746
+					},
+					{
+						"name": "example/infra",
+						"value": 13245319,
+						"share": 0.1382
+					},
+					{
+						"name": "example/mobile-app",
+						"value": 7386088,
+						"share": 0.0771
+					}
+				],
+				"repositoryCount": 5,
+				"languages": [
+					{
+						"name": ".ts",
+						"value": 16900,
+						"share": 0.326
+					},
+					{
+						"name": ".md",
+						"value": 12265,
+						"share": 0.2366
+					},
+					{
+						"name": ".json",
+						"value": 8216,
+						"share": 0.1585
+					},
+					{
+						"name": ".cs",
+						"value": 7229,
+						"share": 0.1394
+					},
+					{
+						"name": ".kt",
+						"value": 4480,
+						"share": 0.0864
+					}
+				],
+				"habits": {
+					"analyzedSessions": 430,
+					"toolCalls": 13820,
+					"distinctTools": 8,
+					"tools": [
+						{
+							"name": "Read File",
+							"value": 4214,
+							"share": 0.3049
+						},
+						{
+							"name": "Replace String In File",
+							"value": 3003,
+							"share": 0.2173
+						},
+						{
+							"name": "Run In Terminal",
+							"value": 2477,
+							"share": 0.1792
+						},
+						{
+							"name": "Grep Search",
+							"value": 1619,
+							"share": 0.1171
+						},
+						{
+							"name": "File Search",
+							"value": 1111,
+							"share": 0.0804
+						}
+					],
+					"mcpCalls": 373,
+					"mcpServers": [
+						{
+							"name": "github",
+							"value": 241,
+							"share": 0.6461
+						},
+						{
+							"name": "playwright",
+							"value": 92,
+							"share": 0.2466
+						},
+						{
+							"name": "azure",
+							"value": 40,
+							"share": 0.1072
+						}
+					],
+					"skillCalls": 0,
+					"askInteractions": 1302,
+					"agenticInteractions": 2501,
+					"autonomousShare": 0.2635,
+					"userCorrections": 128,
+					"contextReferences": 472,
+					"subAgentCalls": 70,
+					"longestSessionMs": 10741747,
+					"biggestSessionTokens": 2925397
+				},
+				"archetype": {
+					"id": "pairProgrammer",
+					"agenticShare": 0.6576,
+					"autonomousShare": 0.2635,
+					"toolCallsPerSession": 33.007
+				},
+				"journey": {
+					"first": {
+						"month": "2026-01",
+						"tokensPerActiveDay": 93632.375,
+						"agenticShare": 0.3398,
+						"toolCallsPerSession": 19.4
+					},
+					"last": {
+						"month": "2026-12",
+						"tokensPerActiveDay": 1393120.2857,
+						"agenticShare": 0.8448,
+						"toolCallsPerSession": 45.9667
+					}
+				}
+			},
+			"last90": {
+				"id": "last90",
+				"startDay": "2026-09-11",
+				"endDay": "2026-12-09",
+				"totals": {
+					"tokens": 61813488,
+					"sessions": 200,
+					"interactions": 1736,
+					"activeDays": 57,
+					"costUsd": 179.0503,
+					"co2Grams": 7218.8409,
+					"waterLiters": 128.3675,
+					"linesAdded": 18410,
+					"linesRemoved": 5429,
+					"novels": 515.1124,
+					"cacheReadShare": 0.62
+				},
+				"dailyTokens": [
+					542960,
+					0,
+					0,
+					0,
+					1279669,
+					915727,
+					215960,
+					812855,
+					0,
+					0,
+					737689,
+					0,
+					1093374,
+					306821,
+					1124333,
+					0,
+					0,
+					1540979,
+					702539,
+					1056521,
+					1261296,
+					600680,
+					0,
+					0,
+					977072,
+					1575050,
+					277485,
+					436094,
+					1364264,
+					0,
+					0,
+					0,
+					1170230,
+					1712551,
+					1116386,
+					0,
+					0,
+					0,
+					209656,
+					1160765,
+					1170181,
+					1557632,
+					688494,
+					0,
+					0,
+					356846,
+					883327,
+					597554,
+					6319194,
+					1265488,
+					0,
+					0,
+					370357,
+					985984,
+					1116580,
+					1157431,
+					1141090,
+					0,
+					0,
+					338840,
+					1779366,
+					0,
+					566645,
+					0,
+					0,
+					0,
+					254581,
+					1199117,
+					246982,
+					536378,
+					1144231,
+					0,
+					0,
+					668015,
+					2870216,
+					976553,
+					0,
+					671647,
+					0,
+					0,
+					1007961,
+					1580111,
+					545386,
+					1812054,
+					1155980,
+					0,
+					0,
+					1183830,
+					3300308,
+					174173
+				],
+				"peakDay": {
+					"date": "2026-10-29",
+					"tokens": 6319194
+				},
+				"streak": {
+					"days": 5,
+					"start": "2026-11-30",
+					"end": "2026-12-04"
+				},
+				"rhythm": {
+					"weekdayTokens": [
+						7645826,
+						18486682,
+						9883067,
+						15285891,
+						10512022,
+						0,
+						0
+					],
+					"topWeekday": 1,
+					"hourSessions": [
+						0,
+						0,
+						0,
+						0,
+						0,
+						0,
+						0,
+						0,
+						0,
+						4,
+						15,
+						14,
+						19,
+						23,
+						16,
+						17,
+						25,
+						26,
+						16,
+						7,
+						3,
+						5,
+						4,
+						6
+					],
+					"peakHour": 17,
+					"chronotype": "daytime"
+				},
+				"models": [
+					{
+						"name": "claude-sonnet-4.5",
+						"value": 24011000,
+						"share": 0.3884
+					},
+					{
+						"name": "gpt-5",
+						"value": 13104541,
+						"share": 0.212
+					},
+					{
+						"name": "claude-opus-4.5",
+						"value": 9221003,
+						"share": 0.1492
+					},
+					{
+						"name": "gemini-2.5-pro",
+						"value": 8805250,
+						"share": 0.1424
+					},
+					{
+						"name": "gpt-5-mini",
+						"value": 6671694,
+						"share": 0.1079
+					}
+				],
+				"modelCount": 5,
+				"editors": [
+					{
+						"name": "VS Code",
+						"value": 27055136,
+						"share": 0.4377
+					},
+					{
+						"name": "Claude Code",
+						"value": 12771759,
+						"share": 0.2066
+					},
+					{
+						"name": "Copilot CLI",
+						"value": 12005178,
+						"share": 0.1942
+					},
+					{
+						"name": "JetBrains",
+						"value": 5014696,
+						"share": 0.0811
+					},
+					{
+						"name": "Visual Studio",
+						"value": 4966719,
+						"share": 0.0804
+					}
+				],
+				"repositories": [
+					{
+						"name": "example/ai-engineering-fluency",
+						"value": 23281292,
+						"share": 0.3931
+					},
+					{
+						"name": "example/sharing-server",
+						"value": 12750574,
+						"share": 0.2153
+					},
+					{
+						"name": "example/docs-site",
+						"value": 12681359,
+						"share": 0.2141
+					},
+					{
+						"name": "example/infra",
+						"value": 7495540,
+						"share": 0.1266
+					},
+					{
+						"name": "example/mobile-app",
+						"value": 3014986,
+						"share": 0.0509
+					}
+				],
+				"repositoryCount": 5,
+				"languages": [
+					{
+						"name": ".ts",
+						"value": 6474,
+						"share": 0.2716
+					},
+					{
+						"name": ".md",
+						"value": 5937,
+						"share": 0.249
+					},
+					{
+						"name": ".json",
+						"value": 4622,
+						"share": 0.1939
+					},
+					{
+						"name": ".cs",
+						"value": 3107,
+						"share": 0.1303
+					},
+					{
+						"name": ".kt",
+						"value": 2638,
+						"share": 0.1107
+					}
+				],
+				"habits": {
+					"analyzedSessions": 200,
+					"toolCalls": 7565,
+					"distinctTools": 8,
+					"tools": [
+						{
+							"name": "Read File",
+							"value": 2360,
+							"share": 0.312
+						},
+						{
+							"name": "Replace String In File",
+							"value": 1650,
+							"share": 0.2181
+						},
+						{
+							"name": "Run In Terminal",
+							"value": 1324,
+							"share": 0.175
+						},
+						{
+							"name": "Grep Search",
+							"value": 889,
+							"share": 0.1175
+						},
+						{
+							"name": "File Search",
+							"value": 591,
+							"share": 0.0781
+						}
+					],
+					"mcpCalls": 171,
+					"mcpServers": [
+						{
+							"name": "github",
+							"value": 103,
+							"share": 0.6023
+						},
+						{
+							"name": "playwright",
+							"value": 47,
+							"share": 0.2749
+						},
+						{
+							"name": "azure",
+							"value": 21,
+							"share": 0.1228
+						}
+					],
+					"skillCalls": 0,
+					"askInteractions": 369,
+					"agenticInteractions": 1367,
+					"autonomousShare": 0.3151,
+					"userCorrections": 61,
+					"contextReferences": 220,
+					"subAgentCalls": 30,
+					"longestSessionMs": 10684362,
+					"biggestSessionTokens": 2925397
+				},
+				"archetype": {
+					"id": "pairProgrammer",
+					"agenticShare": 0.7874,
+					"autonomousShare": 0.3151,
+					"toolCallsPerSession": 38.68
+				},
+				"journey": {
+					"first": {
+						"month": "2026-09",
+						"tokensPerActiveDay": 860785.5833,
+						"agenticShare": 0.7196,
+						"toolCallsPerSession": 33.2432
+					},
+					"last": {
+						"month": "2026-12",
+						"tokensPerActiveDay": 1393120.2857,
+						"agenticShare": 0.8448,
+						"toolCallsPerSession": 45.9667
+					}
+				}
+			},
+			"last30": {
+				"id": "last30",
+				"startDay": "2026-11-10",
+				"endDay": "2026-12-09",
+				"totals": {
+					"tokens": 21673534,
+					"sessions": 76,
+					"interactions": 646,
+					"activeDays": 19,
+					"costUsd": 60.9113,
+					"co2Grams": 2450.3056,
+					"waterLiters": 43.572,
+					"linesAdded": 7260,
+					"linesRemoved": 2148,
+					"novels": 180.6128,
+					"cacheReadShare": 0.62
+				},
+				"dailyTokens": [
+					1779366,
+					0,
+					566645,
+					0,
+					0,
+					0,
+					254581,
+					1199117,
+					246982,
+					536378,
+					1144231,
+					0,
+					0,
+					668015,
+					2870216,
+					976553,
+					0,
+					671647,
+					0,
+					0,
+					1007961,
+					1580111,
+					545386,
+					1812054,
+					1155980,
+					0,
+					0,
+					1183830,
+					3300308,
+					174173
+				],
+				"peakDay": {
+					"date": "2026-12-08",
+					"tokens": 3300308
+				},
+				"streak": {
+					"days": 5,
+					"start": "2026-11-30",
+					"end": "2026-12-04"
+				},
+				"rhythm": {
+					"weekdayTokens": [
+						3114387,
+						10729118,
+						1943094,
+						2915077,
+						2971858,
+						0,
+						0
+					],
+					"topWeekday": 1,
+					"hourSessions": [
+						0,
+						0,
+						0,
+						0,
+						0,
+						0,
+						0,
+						0,
+						0,
+						3,
+						4,
+						9,
+						4,
+						5,
+						4,
+						10,
+						9,
+						11,
+						4,
+						3,
+						2,
+						4,
+						2,
+						2
+					],
+					"peakHour": 17,
+					"chronotype": "daytime"
+				},
+				"models": [
+					{
+						"name": "claude-sonnet-4.5",
+						"value": 7176924,
+						"share": 0.3311
+					},
+					{
+						"name": "gpt-5",
+						"value": 5041762,
+						"share": 0.2326
+					},
+					{
+						"name": "claude-opus-4.5",
+						"value": 3404800,
+						"share": 0.1571
+					},
+					{
+						"name": "gpt-5-mini",
+						"value": 3036828,
+						"share": 0.1401
+					},
+					{
+						"name": "gemini-2.5-pro",
+						"value": 3013220,
+						"share": 0.139
+					}
+				],
+				"modelCount": 5,
+				"editors": [
+					{
+						"name": "VS Code",
+						"value": 10298504,
+						"share": 0.4752
+					},
+					{
+						"name": "Claude Code",
+						"value": 6470925,
+						"share": 0.2986
+					},
+					{
+						"name": "Copilot CLI",
+						"value": 3549397,
+						"share": 0.1638
+					},
+					{
+						"name": "JetBrains",
+						"value": 917250,
+						"share": 0.0423
+					},
+					{
+						"name": "Visual Studio",
+						"value": 437458,
+						"share": 0.0202
+					}
+				],
+				"repositories": [
+					{
+						"name": "example/ai-engineering-fluency",
+						"value": 9649946,
+						"share": 0.4653
+					},
+					{
+						"name": "example/infra",
+						"value": 3565980,
+						"share": 0.172
+					},
+					{
+						"name": "example/docs-site",
+						"value": 3326742,
+						"share": 0.1604
+					},
+					{
+						"name": "example/sharing-server",
+						"value": 2957912,
+						"share": 0.1426
+					},
+					{
+						"name": "example/mobile-app",
+						"value": 1237689,
+						"share": 0.0597
+					}
+				],
+				"repositoryCount": 5,
+				"languages": [
+					{
+						"name": ".md",
+						"value": 2775,
+						"share": 0.295
+					},
+					{
+						"name": ".ts",
+						"value": 2248,
+						"share": 0.2389
+					},
+					{
+						"name": ".json",
+						"value": 1863,
+						"share": 0.198
+					},
+					{
+						"name": ".kt",
+						"value": 1284,
+						"share": 0.1365
+					},
+					{
+						"name": ".cs",
+						"value": 792,
+						"share": 0.0842
+					}
+				],
+				"habits": {
+					"analyzedSessions": 76,
+					"toolCalls": 3103,
+					"distinctTools": 8,
+					"tools": [
+						{
+							"name": "Read File",
+							"value": 978,
+							"share": 0.3152
+						},
+						{
+							"name": "Replace String In File",
+							"value": 683,
+							"share": 0.2201
+						},
+						{
+							"name": "Run In Terminal",
+							"value": 534,
+							"share": 0.1721
+						},
+						{
+							"name": "Grep Search",
+							"value": 370,
+							"share": 0.1192
+						},
+						{
+							"name": "File Search",
+							"value": 246,
+							"share": 0.0793
+						}
+					],
+					"mcpCalls": 88,
+					"mcpServers": [
+						{
+							"name": "github",
+							"value": 48,
+							"share": 0.5455
+						},
+						{
+							"name": "playwright",
+							"value": 28,
+							"share": 0.3182
+						},
+						{
+							"name": "azure",
+							"value": 12,
+							"share": 0.1364
+						}
+					],
+					"skillCalls": 0,
+					"askInteractions": 105,
+					"agenticInteractions": 541,
+					"autonomousShare": 0.339,
+					"userCorrections": 24,
+					"contextReferences": 84,
+					"subAgentCalls": 16,
+					"longestSessionMs": 10683745,
+					"biggestSessionTokens": 527395
+				},
+				"archetype": {
+					"id": "pairProgrammer",
+					"agenticShare": 0.8375,
+					"autonomousShare": 0.339,
+					"toolCallsPerSession": 41.9868
+				},
+				"journey": {
+					"first": {
+						"month": "2026-11",
+						"tokensPerActiveDay": 993474.3333,
+						"agenticShare": 0.832,
+						"toolCallsPerSession": 39.3913
+					},
+					"last": {
+						"month": "2026-12",
+						"tokensPerActiveDay": 1393120.2857,
+						"agenticShare": 0.8448,
+						"toolCallsPerSession": 45.9667
+					}
+				}
+			}
+		}
+	},
+	"loading": false
+}

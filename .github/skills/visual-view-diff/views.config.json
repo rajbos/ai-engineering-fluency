@@ -107,6 +107,99 @@
       ]
     },
     {
+      "id": "wrapped",
+      "title": "Wrapped",
+      "bundle": "wrapped",
+      "global": "__INITIAL_WRAPPED__",
+      "fixture": "wrapped.json",
+      "states": [
+        {
+          "id": "scale",
+          "title": "The scale of it",
+          "steps": [{ "click": ".segment[data-slide=\"1\"]" }],
+          "expect": ".slide-scale"
+        },
+        {
+          "id": "skyline",
+          "title": "Skyline: peak day and streak",
+          "steps": [{ "click": ".segment[data-slide=\"2\"]" }],
+          "expect": ".slide-skyline"
+        },
+        {
+          "id": "models",
+          "title": "Top models",
+          "steps": [{ "click": ".segment[data-slide=\"3\"]" }],
+          "expect": ".slide-models"
+        },
+        {
+          "id": "tools",
+          "title": "Top tools",
+          "steps": [{ "click": ".segment[data-slide=\"4\"]" }],
+          "expect": ".slide-tools"
+        },
+        {
+          "id": "places",
+          "title": "Editors, repositories and file types",
+          "steps": [{ "click": ".segment[data-slide=\"5\"]" }],
+          "expect": ".slide-places"
+        },
+        {
+          "id": "rhythm",
+          "title": "Rhythm",
+          "steps": [{ "click": ".segment[data-slide=\"6\"]" }],
+          "expect": ".slide-rhythm"
+        },
+        {
+          "id": "archetype",
+          "title": "Style archetype",
+          "steps": [{ "click": ".segment[data-slide=\"7\"]" }],
+          "expect": ".slide-archetype"
+        },
+        {
+          "id": "moments",
+          "title": "Moments",
+          "steps": [{ "click": ".segment[data-slide=\"8\"]" }],
+          "expect": ".slide-moments"
+        },
+        {
+          "id": "journey",
+          "title": "First month versus latest",
+          "steps": [{ "click": ".segment[data-slide=\"9\"]" }],
+          "expect": ".slide-journey"
+        },
+        {
+          "id": "summary",
+          "title": "Summary card",
+          "steps": [{ "click": ".segment[data-slide=\"10\"]" }],
+          "expect": ".slide-summary"
+        },
+        {
+          "id": "last30",
+          "title": "Last 30 days period",
+          "steps": [{ "select": "#wrapped-period", "value": "last30" }, { "click": ".segment[data-slide=\"2\"]" }],
+          "expect": ".slide-skyline"
+        }
+      ],
+      "scenarios": [
+        {
+          "name": "Step through the story, switch period, save and copy the summary",
+          "expect": "#wrapped-slide",
+          "steps": [
+            { "click": "#wrapped-start" },
+            { "click": "#wrapped-next" },
+            { "click": "#wrapped-prev" },
+            { "select": "#wrapped-period", "value": "last90" },
+            { "select": "#wrapped-period", "value": "year" },
+            { "click": ".segment[data-slide=\"10\"]" },
+            { "click": "#wrapped-copy", "expectPosted": "copySummary" },
+            { "click": "#wrapped-save", "expectPosted": "saveImage" },
+            { "click": "#wrapped-replay" },
+            { "click": "#wrapped-refresh", "expectPosted": "refresh" }
+          ]
+        }
+      ]
+    },
+    {
       "id": "environmental",
       "title": "Environmental Impact",
       "bundle": "environmental",
