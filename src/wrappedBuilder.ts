@@ -100,7 +100,7 @@ function safeDivide(numerator: number, denominator: number): number {
 }
 
 /** The day keys a session was active on with each day's share of its tokens. */
-function dailyFractionsOf(input: WrappedSessionInput): Record<string, number> {
+export function dailyFractionsOf(input: WrappedSessionInput): Record<string, number> {
 	const { session } = input;
 	const fractions: Record<string, number> = {};
 	const rollups = Object.entries(session.dailyRollups ?? {}).filter(([day]) => !isUnsafeObjectKey(day));

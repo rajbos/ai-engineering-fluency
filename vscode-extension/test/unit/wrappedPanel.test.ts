@@ -2,7 +2,9 @@ import test from 'node:test';
 import * as assert from 'node:assert/strict';
 import type { SessionFileCache } from '../../../src/types';
 import type { SessionAggregateInput } from '../../../src/statsHelpers';
-import { decodePngDataUrl, wrappedCutoffMs, wrappedSessionInputs } from '../../src/wrappedPanel';
+import { WRAPPED_SHARES_STATE_KEY, decodePngDataUrl, readStoredShares, shareLinks, wrappedCutoffMs, wrappedSessionInputs } from '../../src/wrappedPanel';
+import { buildWrappedData } from '../../../src/wrappedBuilder';
+import { SWIPE_MAX_MS, SWIPE_MIN_DISTANCE, swipeDirection } from '../../src/webview/wrapped/swipe';
 
 const NOW = new Date(2026, 11, 9, 12, 0, 0);
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -81,4 +83,40 @@ test('decodePngDataUrl: rejects anything that is not a PNG data URL', () => {
 test('decodePngDataUrl: rejects an implausibly large image', () => {
 	const huge = Buffer.concat([Buffer.from(PNG_SIGNATURE), Buffer.alloc(12 * 1024 * 1024)]);
 	assert.equal(decodePngDataUrl(`data:image/png;base64,${huge.toString('base64')}`), undefined);
+});
+
+const memento = (value: unknown) => ({ get: <T>(key: string): T | undefined => (key === WRAPPED_SHARES_STATE_KEY ? value as T : undefined) });
+const stored = { id: 'AbCdEfGhIjKlMnOpQrStUv', url: 'https://team.example.test/w/AbCdEfGhIjKlMnOpQrStUv', endpointUrl: 'https://team.example.test' };
+
+test('readStoredShares: returns the well-formed entries and ignores everything else', () => {
+	assert.deepEqual(readStoredShares(memento(undefined)), {});
+	assert.deepEqual(readStoredShares(memento('nonsense')), {});
+	assert.deepEqual(readStoredShares(memento({
+		'year-2026': stored,
+		last90: { ...stored, extra: 'dropped' },
+		last30: { id: 'x', url: 'javascript:alert(1)', endpointUrl: 'https://team.example.test' },
+		broken: null,
+		partial: { id: 'x' },
+	})), { 'year-2026': stored, last90: stored });
+});
+
+test('shareLinks: maps each published period of the payload to its link', () => {
+	const data = buildWrappedData([], { now: NOW, modelPricing: {}, toolNameMap: {} });
+	assert.deepEqual(shareLinks(data, { 'year-2026': stored, last30: { ...stored, url: 'https://team.example.test/w/other' } }), { year: stored.url, last30: 'https://team.example.test/w/other' });
+	assert.deepEqual(shareLinks(data, { 'year-2025': stored }), {}, 'a share of another year is not this year\'s');
+	assert.deepEqual(shareLinks(undefined, { 'year-2026': stored }), {});
+});
+
+test('swipeDirection: a finger moving left goes to the next slide, moving right to the previous', () => {
+	assert.equal(swipeDirection(-120, 10, 200), 1);
+	assert.equal(swipeDirection(120, -10, 200), -1);
+	assert.equal(swipeDirection(-SWIPE_MIN_DISTANCE, 0, SWIPE_MAX_MS), 1, 'exactly at both limits still counts');
+});
+
+test('swipeDirection: taps, slow drags and vertical scrolls are not swipes', () => {
+	assert.equal(swipeDirection(0, 0, 50), 0, 'a tap');
+	assert.equal(swipeDirection(-(SWIPE_MIN_DISTANCE - 1), 0, 200), 0, 'too short');
+	assert.equal(swipeDirection(-200, 0, SWIPE_MAX_MS + 1), 0, 'too slow');
+	assert.equal(swipeDirection(-100, 90, 200), 0, 'mostly a vertical scroll');
+	assert.equal(swipeDirection(60, 300, 200), 0);
 });

@@ -188,6 +188,8 @@ stubbed GitHub access, never production data or live GitHub; see the
 | `PORT` | ❌ | HTTP port (default: `3000`) |
 | `DB_PATH` | ❌ | SQLite database path (default: `/data/sharing.db`) |
 | `ALLOWED_GITHUB_ORG` | ❌ | If set, only members of this GitHub org can upload data |
+| `WRAPPED_SHARING_ENABLED` | ❌ | Set to `true` to let members publish their Wrapped review to an anonymous link (`/w/<id>`). Off by default: it is the only route that serves data without signing in |
+| `WRAPPED_SHARE_TTL_DAYS` | ❌ | Days a published Wrapped stays reachable (1-3650, default `365`) |
 | `ADMIN_GITHUB_LOGINS` | ❌ | Comma-separated GitHub logins to auto-grant admin access (e.g. `alice,bob`). When set, this list is authoritative: listed users get admin, all others do not. Leave unset to manage admins manually via SQLite. |
 
 ## REST API
@@ -254,6 +256,11 @@ uploads are safe and idempotent.
 | `GET` | `/api/team-insights?days=30` | Bearer token | Identity-free team totals and own comparison |
 | `POST` | `/api/repos/:owner/:repo/ai-spend` | Bearer token | Store a repo-level AI-spend aggregate (optionally keyed to a PR); allowlisted aggregate fields only — see [docs/specs/pr-ai-cost-action.md](../docs/specs/pr-ai-cost-action.md) |
 | `GET` | `/api/repos/:owner/:repo/ai-spend?period=YYYY-MM[&pr=N]` | Bearer token | Identity-free team aggregate of reported AI spend for one repo+month (or PR) |
+| `POST` | `/api/wrapped-shares` | Bearer token | Publish (or replace) your Wrapped review for one period: `{ payload, image? }`. Returns `{ id, path }`. `403` unless `WRAPPED_SHARING_ENABLED=true` |
+| `GET` | `/api/wrapped-shares` | Bearer token | Your own published reviews |
+| `DELETE` | `/api/wrapped-shares/:id` | Bearer token | Stop sharing one of your reviews |
+| `GET` | `/w/:id` | **Public** | A published Wrapped review as a short animated page (plain scrolling page with reduced motion or without script) |
+| `GET` | `/w/:id/card.png` | **Public** | Its summary image; also the link preview (`og:image`) |
 
 ### Team Insights
 
@@ -343,6 +350,14 @@ There are no stable member aliases or peer-specific daily rows.
 |---|---|
 | Per IP (all requests) | 200 requests / minute |
 | Per user (uploads) | 100 upload requests / hour |
+| Per IP (public `/w/*` pages) | 60 requests / minute, then `429` with `Retry-After` |
+| All clients together (public `/w/*` pages) | 1,200 requests / minute, then `503` with `Retry-After` |
+
+The two public limits run before any database lookup, and the shared one holds even when a
+flood rotates or spoofs client addresses (`x-forwarded-for` is only as trustworthy as the
+proxy in front of the server). Public responses are cacheable for 5 minutes, so put a
+reverse proxy or CDN in front if the links will be posted widely: the in-process limits
+keep the server responsive, they do not absorb a volumetric attack.
 
 ## Extending this server
 
@@ -450,6 +465,10 @@ await startServer(app);
   `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and HSTS. Pages you add
   through `createApp({ extend })` are not covered; apply `secureHeaders` from
   `hono/secure-headers` to them yourself.
+- **Anonymous Wrapped pages are opt-in** — `/w/<id>` answers only when
+  `WRAPPED_SHARING_ENABLED=true`, only for reviews a signed-in member published, and only
+  with a validated allowlist of fields that has no place for a name, repository or cost.
+  Link ids are 128 random bits. See the [data separation contract](AGENTS.md#public-wrapped-shares).
 - **No API keys** — authentication is fully managed by GitHub OAuth; there are no
   API keys to issue, rotate, or leak.
 
@@ -459,6 +478,10 @@ Unlike the Azure Storage backend which supports anonymized and pseudonymous mode
 the sharing server is **identified mode only** — every upload is linked to a GitHub
 user ID. Workspace and machine names are included or excluded based on the extension's
 `shareWorkspaceMachineNames` setting (off by default).
+
+A published Wrapped review is the exception a member opts into per review: the public
+page shows their totals, top models and tools, style and fluency stages, without their
+name. They can remove it at any time, and it expires after a year by default.
 
 Identified storage does not grant peers access to those fields. The personal
 dashboard, identity-free Team Insights and named admin views have separate

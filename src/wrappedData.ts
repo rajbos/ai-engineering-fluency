@@ -90,6 +90,31 @@ export interface WrappedJourneyPoint {
 	toolCallsPerSession: number;
 }
 
+/** The six fluency categories, in the order every `stages` array uses. */
+export const WRAPPED_FLUENCY_CATEGORIES = ['promptEngineering', 'contextEngineering', 'agentic', 'toolUsage', 'customization', 'workflowIntegration'] as const;
+export type WrappedFluencyCategoryId = typeof WRAPPED_FLUENCY_CATEGORIES[number];
+
+/** The fluency score as it stood at the end of one quarter. */
+export interface WrappedFluencyQuarter {
+	/** 1-4. */
+	quarter: number;
+	/** Last day of the 30-day window the score was computed over. */
+	endDay: string;
+	/** Analysed sessions in that window. */
+	sessions: number;
+	/** Overall stage, 1-4. */
+	overall: number;
+	/** Stage (1-4) per category, in {@link WRAPPED_FLUENCY_CATEGORIES} order. */
+	stages: number[];
+}
+
+export interface WrappedFluency {
+	/** Quarters with enough sessions to score, oldest first. */
+	quarters: WrappedFluencyQuarter[];
+	/** The category that gained the most stages between the first and the latest quarter; null when none grew. */
+	growth: { category: WrappedFluencyCategoryId; from: number; to: number } | null;
+}
+
 export interface WrappedPeriodData {
 	id: WrappedPeriodId;
 	/** Calendar year the `year` period covers; absent for the rolling periods. */
@@ -111,6 +136,8 @@ export interface WrappedPeriodData {
 	habits: WrappedHabits;
 	archetype: WrappedArchetype;
 	journey: { first: WrappedJourneyPoint; last: WrappedJourneyPoint } | null;
+	/** Fluency score per quarter; only on the `year` period, and only once a quarter could be scored. */
+	fluency?: WrappedFluency;
 }
 
 export interface WrappedData {

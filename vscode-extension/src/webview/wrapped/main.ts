@@ -19,6 +19,8 @@ import { WRAPPED_PERIOD_IDS, type WrappedData, type WrappedPeriodData, type Wrap
 import { WrappedScene, moodCssColors, type SceneMood } from './scene';
 import { buildSlides, formatCount, periodName, summaryText, type CountFormat, type WrappedSlide } from './slides';
 import { renderShareCard } from './shareCard';
+import { playFluencyRadar } from './fluencyRadar';
+import { onHorizontalSwipe } from './swipe';
 
 declare function acquireVsCodeApi<TState = unknown>(): {
 	postMessage: (message: unknown) => void;
@@ -26,8 +28,9 @@ declare function acquireVsCodeApi<TState = unknown>(): {
 	getState: () => TState | undefined;
 };
 
-type InitialWrapped = WebviewLocaleFields & { data: WrappedData | null; loading?: boolean };
-type HostMessage = { command: 'data'; data: WrappedData } | { command: 'error' };
+type ShareLinks = Partial<Record<WrappedPeriodId, string>>;
+type InitialWrapped = WebviewLocaleFields & { data: WrappedData | null; loading?: boolean; shares?: ShareLinks };
+type HostMessage = { command: 'data'; data: WrappedData; shares?: ShareLinks } | { command: 'shares'; shares: ShareLinks } | { command: 'error' };
 type ViewState = { period: WrappedPeriodId | ''; slide: number };
 type Playback = { stop: () => void; pause: () => void; play: () => void };
 
@@ -43,6 +46,8 @@ const viewState = createViewStateManager<ViewState>(vscode, { period: '', slide:
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 let data: WrappedData | null = initial.data;
+/** Link of each period that is published on the team server. */
+let shares: ShareLinks = initial.shares ?? {};
 let loading = initial.loading === true || !initial.data;
 let hasError = false;
 let periodId: WrappedPeriodId = 'year';
@@ -149,7 +154,7 @@ function render(): void {
 	if (!root) { return; }
 	stopRunning();
 	const period = currentPeriod();
-	slides = period && period.totals.tokens > 0 && !hasError ? buildSlides(period) : [];
+	slides = period && period.totals.tokens > 0 && !hasError ? buildSlides(period, shares[period.id]) : [];
 	slideIndex = Math.min(slideIndex, Math.max(0, slides.length - 1));
 
 	const style = document.createElement('style');
@@ -214,6 +219,11 @@ function wireSlide(period: WrappedPeriodData): void {
 	});
 	const card = document.getElementById('wrapped-card') as HTMLCanvasElement | null;
 	if (card) { renderShareCard(card, period); }
+	document.getElementById('wrapped-share')?.addEventListener('click', () => {
+		vscode.postMessage({ command: 'share', period: period.id, dataUrl: card?.toDataURL('image/png') });
+	});
+	document.getElementById('wrapped-copy-link')?.addEventListener('click', () => { vscode.postMessage({ command: 'copyLink', period: period.id }); });
+	document.getElementById('wrapped-unshare')?.addEventListener('click', () => { vscode.postMessage({ command: 'unshare', period: period.id }); });
 	document.getElementById('wrapped-save')?.addEventListener('click', () => {
 		if (!card) { return; }
 		const suffix = period.id === 'year' ? String(period.year ?? 'year') : period.id;
@@ -240,6 +250,8 @@ function animateIn(slide: HTMLElement, direction: number): void {
 		if (!Number.isFinite(value) || value === 0) { return; }
 		running.push(animate(0, value, { duration: 1.7, delay: 0.3, ease: EASE_OUT, onUpdate: latest => { node.textContent = formatCount(latest, format); } }));
 	});
+	const radar = playFluencyRadar(slide, 0.9);
+	if (radar) { running.push(radar); }
 	const bars = Array.from(slide.querySelectorAll<HTMLElement>('[data-bar]'));
 	if (bars.length > 0) {
 		for (const bar of bars) { bar.style.transform = 'scaleX(0)'; }
@@ -329,7 +341,13 @@ function onKeyDown(event: KeyboardEvent): void {
 		PageUp: () => goTo(slideIndex - 1),
 		Home: () => goTo(0),
 		End: () => goTo(slides.length - 1),
+		// The keyboard's media keys, where the system passes them on.
+		MediaTrackNext: () => goTo(slideIndex + 1),
+		MediaTrackPrevious: () => goTo(slideIndex - 1),
+		MediaPlayPause: () => { if (!reducedMotion) { togglePlaying(); } },
 	};
+	// Space pauses and resumes, unless it is activating the button that has focus.
+	if (event.key === ' ' && target?.tagName !== 'BUTTON' && !reducedMotion && slides.length > 1) { step[' '] = togglePlaying; }
 	const action = step[event.key];
 	if (!action) { return; }
 	event.preventDefault();
@@ -350,6 +368,9 @@ registerMessageHandler<HostMessage>(message => {
 		loading = false;
 		hasError = false;
 		adoptData(message.data);
+		shares = message.shares ?? shares;
+	} else if (message.command === 'shares') {
+		shares = message.shares;
 	} else if (message.command === 'error') {
 		loading = false;
 		hasError = true;
@@ -372,6 +393,7 @@ function bootstrap(): void {
 	if (root && typeof ResizeObserver !== 'undefined') { new ResizeObserver(() => { scene?.resize(); }).observe(root); }
 	document.addEventListener('visibilitychange', () => { if (document.hidden) { scene?.stop(); } else { scene?.start(); } });
 	document.addEventListener('keydown', onKeyDown);
+	onHorizontalSwipe(document, direction => { goTo(slideIndex + direction); });
 	window.addEventListener('unload', () => { scene?.dispose(); });
 	if (!initial.data) { vscode.postMessage({ command: 'ready' }); }
 }

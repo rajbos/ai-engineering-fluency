@@ -298,6 +298,7 @@ import { isFullCacheHit, isDetailsOnlyPlaceholder, resolveFullResultAgainstCurre
 import { sweepStaleWalTempFiles } from '../../src/utils/sqliteWal';
 import { HookManager } from './hookManager';
 
+import { createEmptyUsageAnalysisPeriod as _createEmptyUsagePeriod } from '../../src/usageAnalysisMerge';
 // --- Usage analysis ---
 import {
   mergeUsageAnalysis as _mergeUsageAnalysis,
@@ -8197,39 +8198,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		}
 	}
 
-	private createEmptyUsagePeriod(): UsageAnalysisPeriod {
-		return {
-			sessions: 0,
-			toolCalls: { total: 0, byTool: {} },
-			modeUsage: { ask: 0, agent: 0, plan: 0, customAgent: 0, cli: 0 },
-			contextReferences: {
-				file: 0, selection: 0, implicitSelection: 0, symbol: 0, codebase: 0,
-				workspace: 0, terminal: 0, vscode: 0, terminalLastCommand: 0, terminalSelection: 0,
-				clipboard: 0, changes: 0, outputPanel: 0, problemsPanel: 0, pullRequest: 0,
-				byKind: {}, copilotInstructions: 0, agentsMd: 0, byPath: {}
-			},
-			mcpTools: { total: 0, byServer: {}, byTool: {} },
-			modelSwitching: {
-				modelsPerSession: [], totalSessions: 0, averageModelsPerSession: 0,
-				maxModelsPerSession: 0, minModelsPerSession: 0, switchingFrequency: 0,
-				autoSessions: 0, foundryWindowsSessions: 0, unknownProviderSessions: 0,
-				selectedModelExtensions: [], unknownProviderModels: [],
-				standardModels: [], premiumModels: [], unknownModels: [], mixedTierSessions: 0,
-				standardRequests: 0, premiumRequests: 0, unknownRequests: 0, totalRequests: 0,
-				lowCostModels: [], mediumCostModels: [], highCostModels: [], mixedCostSessions: 0,
-				lowCostRequests: 0, mediumCostRequests: 0, highCostRequests: 0
-			},
-			repositories: [],
-			repositoriesWithCustomization: [],
-			editScope: { singleFileEdits: 0, multiFileEdits: 0, totalEditedFiles: 0, avgFilesPerSession: 0 },
-			applyUsage: { totalApplies: 0, totalCodeBlocks: 0, applyRate: 0 },
-			sessionDuration: { totalDurationMs: 0, avgDurationMs: 0, avgFirstProgressMs: 0, avgTotalElapsedMs: 0, avgWaitTimeMs: 0, activeDurationMs: 0 },
-			conversationPatterns: { multiTurnSessions: 0, singleTurnSessions: 0, avgTurnsPerSession: 0, maxTurnsInSession: 0 },
-			agentTypes: { defaultAgent: 0, workspaceAgent: 0, other: 0 },
-			taskCategoryPrimarySessions: {},
-			taskCategoryWeightedSessions: {},
-		};
-	}
+	private createEmptyUsagePeriod(): UsageAnalysisPeriod { return _createEmptyUsagePeriod(); }
 
 	/** The multi-agent sources this host knows: the host-only Copilot data.db source plus the shared src/ sources (Hermes state.db, Vibe meta.json). */
 	private _multiAgentSources(): MultiAgentSource[] {

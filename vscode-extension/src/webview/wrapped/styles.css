@@ -12,6 +12,7 @@ body {
 }
 
 .wrapped {
+	touch-action: pan-y;
 	--accent-a: #8b6bff;
 	--accent-b: #ff4fa3;
 	--ink: #fff;
@@ -528,6 +529,93 @@ body {
 	color: var(--accent-b);
 }
 
+/* ── Fluency over time ───────────────────────────────────────────────── */
+
+.fluency {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+	align-items: center;
+	gap: clamp(20px, 4vw, 64px);
+}
+
+.radar {
+	display: block;
+	width: 100%;
+	max-height: min(62vh, 520px);
+	overflow: visible;
+}
+
+.radar-ring,
+.radar-axis {
+	fill: none;
+	stroke: var(--ink-faint);
+	stroke-width: 1;
+}
+
+.radar-ghost {
+	fill: none;
+	stroke: var(--ink-soft);
+	stroke-width: 1.5;
+	stroke-dasharray: 5 5;
+}
+
+.radar-shape {
+	fill: color-mix(in srgb, var(--accent-a) 34%, transparent);
+	stroke: var(--accent-a);
+	stroke-width: 3;
+	stroke-linejoin: round;
+	filter: drop-shadow(0 0 14px color-mix(in srgb, var(--accent-a) 60%, transparent));
+}
+
+.radar-label {
+	fill: var(--ink-soft);
+	font-size: 13px;
+	font-weight: 600;
+}
+
+.radar-label-growth {
+	fill: var(--accent-a);
+}
+
+.quarters {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 10px;
+	margin: 26px 0 0;
+	padding: 0;
+	list-style: none;
+}
+
+.quarter {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 84px;
+	padding: 10px 14px;
+	border: 1px solid var(--ink-faint);
+	border-radius: 14px;
+	background: rgb(255 255 255 / 6%);
+	transition: border-color 0.3s ease, background-color 0.3s ease;
+}
+
+.quarter.is-active {
+	border-color: var(--accent-a);
+	background: color-mix(in srgb, var(--accent-a) 20%, transparent);
+}
+
+.quarter-name {
+	color: var(--ink-soft);
+	font-size: 12px;
+	font-weight: 700;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+}
+
+.quarter-stage {
+	font-size: 17px;
+	font-weight: 700;
+}
+
 /* ── Summary ─────────────────────────────────────────────────────────── */
 
 .summary {
@@ -584,6 +672,12 @@ body {
 	background: rgb(255 255 255 / 20%);
 }
 
+.share-url {
+	color: var(--ink);
+	overflow-wrap: anywhere;
+	user-select: all;
+}
+
 @media (width <= 720px) {
 	.stage {
 		padding-inline: 68px;
@@ -591,6 +685,14 @@ body {
 
 	.summary {
 		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.fluency {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.radar {
+		max-height: 34vh;
 	}
 
 	.summary-canvas {

@@ -2825,6 +2825,18 @@ test('l10n: Wrapped strings resolve in English and zh-cn', () => {
 		assert.match(t(`wrapped.archetype.${id}.name`), /^The /, `archetype ${id} has a name`);
 		assert.notEqual(t(`wrapped.archetype.${id}.body`), `wrapped.archetype.${id}.body`, `archetype ${id} has a description`);
 	}
+	assert.equal(t('wrapped.fluency.growth', 'Agentic'), 'Biggest growth: Agentic');
+	assert.equal(t('wrapped.fluency.growth.body', 'Stage 1', 'Stage 3', 'Q1', 'Q4'), 'From Stage 1 to Stage 3 between Q1 and Q4.');
+	assert.equal(t('wrapped.fluency.single', 'Stage 2', 'Q4'), 'Stage 2 at the end of Q4');
+	assert.equal(t('wrapped.fluency.quarter', 3), 'Q3');
+	assert.equal(t('wrapped.fluency.stage', 4), 'Stage 4');
+	for (const id of ['promptEngineering', 'contextEngineering', 'agentic', 'toolUsage', 'customization', 'workflowIntegration']) {
+		assert.notEqual(t(`wrapped.fluency.category.${id}`), `wrapped.fluency.category.${id}`, `fluency category ${id} has a name`);
+	}
+	assert.equal(t('wrapped.summary.share'), 'Share a link');
+	assert.equal(t('wrapped.share.confirm', '2026', 'https://team.example.test'), 'Publish your Wrapped for 2026 to https://team.example.test?');
+	assert.match(t('wrapped.share.confirm.detail'), /does not show your name, repositories, MCP servers or cost/);
+	assert.equal(t('wrapped.share.failed', 'HTTP 502'), 'Could not publish your Wrapped: HTTP 502');
 	for (const id of ['earlyBird', 'daytime', 'evening', 'nightOwl']) {
 		assert.notEqual(t(`wrapped.chronotype.${id}.name`), `wrapped.chronotype.${id}.name`, `chronotype ${id} has a name`);
 		assert.notEqual(t(`wrapped.chronotype.${id}.body`), `wrapped.chronotype.${id}.body`, `chronotype ${id} has a description`);
@@ -2837,6 +2849,10 @@ test('l10n: Wrapped strings resolve in English and zh-cn', () => {
 		assert.equal(t('wrapped.nav.slide', 2, 11), '第 2 页，共 11 页');
 		assert.equal(t('wrapped.tools.lead', '12K', 8), '你的智能体使用 8 种不同的工具进行了 12K 次工具调用。');
 		assert.equal(t('wrapped.archetype.toolsmith.name'), '工具匠');
+		assert.equal(t('wrapped.fluency.growth', '智能体'), '成长最多：智能体');
+		assert.equal(t('wrapped.fluency.growth.body', '阶段 1', '阶段 3', '第 1 季度', '第 4 季度'), '从 第 1 季度 到 第 4 季度，由阶段 1升至阶段 3。');
+		assert.equal(t('wrapped.summary.share'), '分享链接');
+		assert.equal(t('wrapped.share.confirm', '2026', 'https://team.example.test'), '要将你的 2026 回顾发布到 https://team.example.test 吗？');
 		assert.equal(t('wrapped.summary.text.totals', 2026, '99.4M', 430, 168), '我的 AI 工程回顾（2026）：168 个活跃日、430 次会话，共 99.4M 个 token。');
 	} finally {
 		mock.setLanguage('en');

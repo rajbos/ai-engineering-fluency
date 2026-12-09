@@ -4,6 +4,14 @@ All notable changes to the sharing server (`@rajbos/ai-engineering-fluency-shari
 
 ## [Unreleased]
 
+### Features
+- **Published Wrapped reviews.** A member can publish their Wrapped review from the VS Code extension to an anonymous link: `GET /w/:id` is a short animated page and `GET /w/:id/card.png` the summary image (also the link preview). Publishing, listing and deleting go through bearer-authenticated `/api/wrapped-shares`, so only signed-in members can put anything on a public page. The public payload is a validated allowlist with no name, repository or cost. Off unless `WRAPPED_SHARING_ENABLED=true`; shares expire after `WRAPPED_SHARE_TTL_DAYS` (default 365)
+- The public pages are rate limited per client address (60/minute) and across all clients (1,200/minute) before any database lookup, and are cacheable for 5 minutes
+- `createApp({ mountPublicShares: false })` leaves the `/w` routes out
+
+### Upgrade notes
+- A `wrapped_shares` table is created automatically on startup. Nothing is served from it until `WRAPPED_SHARING_ENABLED=true`
+
 ## [0.4.0] - 2026-11-26
 
 ### Upgrade notes

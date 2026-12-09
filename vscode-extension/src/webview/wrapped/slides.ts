@@ -7,6 +7,7 @@ import type { WrappedPeriodData, WrappedRankedItem } from '../../../../src/wrapp
 import { escapeHtml, formatCompact, formatCost, formatDurationShort, formatFixed, formatNumber, formatPercent } from '../shared/formatUtils';
 import { getCurrentLanguage, localize, localizeFormat } from '../shared/localization';
 import type { SceneMood } from './scene';
+import { fluencySlideHtml } from './fluencyRadar';
 
 export type CountFormat = 'compact' | 'number' | 'percent' | 'cost' | 'decimal';
 export type HeroPlacement = 'none' | 'beside' | 'below';
@@ -250,7 +251,15 @@ function journeySlide(period: WrappedPeriodData, journey: NonNullable<WrappedPer
 	};
 }
 
-function summarySlide(): WrappedSlide {
+function shareControls(shareUrl: string | undefined): string {
+	if (!shareUrl) {
+		return `<button type="button" class="pill-button pill-quiet" id="wrapped-share"><span class="codicon codicon-link" aria-hidden="true"></span>${escapeHtml(localize('wrapped.summary.share'))}</button>`;
+	}
+	return `<button type="button" class="pill-button pill-quiet" id="wrapped-copy-link"><span class="codicon codicon-link" aria-hidden="true"></span>${escapeHtml(localize('wrapped.summary.copyLink'))}</button>`
+		+ `<button type="button" class="pill-button pill-quiet" id="wrapped-unshare"><span class="codicon codicon-circle-slash" aria-hidden="true"></span>${escapeHtml(localize('wrapped.summary.unshare'))}</button>`;
+}
+
+function summarySlide(shareUrl: string | undefined): WrappedSlide {
 	return {
 		id: 'summary',
 		hero: 'none',
@@ -263,8 +272,11 @@ function summarySlide(): WrappedSlide {
 			+ `<p class="actions" data-reveal>`
 			+ `<button type="button" class="pill-button" id="wrapped-save"><span class="codicon codicon-desktop-download" aria-hidden="true"></span>${escapeHtml(localize('wrapped.summary.save'))}</button>`
 			+ `<button type="button" class="pill-button pill-quiet" id="wrapped-copy"><span class="codicon codicon-copy" aria-hidden="true"></span>${escapeHtml(localize('wrapped.summary.copy'))}</button>`
+			+ shareControls(shareUrl)
 			+ `<button type="button" class="pill-button pill-quiet" id="wrapped-replay"><span class="codicon codicon-debug-restart" aria-hidden="true"></span>${escapeHtml(localize('wrapped.nav.replay'))}</button>`
-			+ `</p></div></div>`,
+			+ `</p>`
+			+ (shareUrl ? `<p class="footnote share-status" data-reveal>${escapeHtml(localize('wrapped.summary.shared'))} <span class="share-url">${escapeHtml(shareUrl)}</span></p>` : '')
+			+ `</div></div>`,
 	};
 }
 
@@ -273,7 +285,7 @@ function summarySlide(): WrappedSlide {
  * say for it (no tool calls recorded, no session start times, a single month of activity), so
  * the story never shows an empty ranking.
  */
-export function buildSlides(period: WrappedPeriodData): WrappedSlide[] {
+export function buildSlides(period: WrappedPeriodData, shareUrl?: string): WrappedSlide[] {
 	const slides = [introSlide(period), scaleSlide(period), skylineSlide(period)];
 	if (period.models.length > 0) { slides.push(modelsSlide(period)); }
 	if (period.habits.tools.length > 0) { slides.push(toolsSlide(period)); }
@@ -281,7 +293,8 @@ export function buildSlides(period: WrappedPeriodData): WrappedSlide[] {
 	if (period.rhythm.peakHour >= 0) { slides.push(rhythmSlide(period)); }
 	if (period.habits.analyzedSessions > 0) { slides.push(archetypeSlide(period), momentsSlide(period)); }
 	if (period.journey) { slides.push(journeySlide(period, period.journey)); }
-	slides.push(summarySlide());
+	if (period.fluency) { slides.push({ id: 'fluency', hero: 'none', html: fluencySlideHtml(period.fluency) }); }
+	slides.push(summarySlide(shareUrl));
 	return slides;
 }
 
@@ -291,5 +304,7 @@ export function summaryText(period: WrappedPeriodData): string {
 	const lines = [localizeFormat('wrapped.summary.text.totals', periodName(period), formatCompact(totals.tokens), formatNumber(totals.sessions), formatNumber(totals.activeDays))];
 	if (period.models[0]) { lines.push(localizeFormat('wrapped.summary.text.model', period.models[0].name)); }
 	if (period.habits.analyzedSessions > 0) { lines.push(localizeFormat('wrapped.summary.text.style', localize(`wrapped.archetype.${period.archetype.id}.name`))); }
+	const latest = period.fluency?.quarters.at(-1);
+	if (latest) { lines.push(localizeFormat('wrapped.summary.text.fluency', String(latest.overall))); }
 	return lines.join(' ');
 }

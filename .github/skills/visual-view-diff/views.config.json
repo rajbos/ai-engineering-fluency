@@ -168,9 +168,15 @@
           "expect": ".slide-journey"
         },
         {
+          "id": "fluency",
+          "title": "Fluency over time",
+          "steps": [{ "click": ".segment[data-slide=\"10\"]" }],
+          "expect": ".slide-fluency"
+        },
+        {
           "id": "summary",
           "title": "Summary card",
-          "steps": [{ "click": ".segment[data-slide=\"10\"]" }],
+          "steps": [{ "click": ".segment[data-slide=\"11\"]" }],
           "expect": ".slide-summary"
         },
         {
@@ -182,7 +188,7 @@
       ],
       "scenarios": [
         {
-          "name": "Step through the story, switch period, save and copy the summary",
+          "name": "Step through the story, switch period, save, copy and share the summary",
           "expect": "#wrapped-slide",
           "steps": [
             { "click": "#wrapped-start" },
@@ -190,9 +196,10 @@
             { "click": "#wrapped-prev" },
             { "select": "#wrapped-period", "value": "last90" },
             { "select": "#wrapped-period", "value": "year" },
-            { "click": ".segment[data-slide=\"10\"]" },
+            { "click": ".segment[data-slide=\"11\"]" },
             { "click": "#wrapped-copy", "expectPosted": "copySummary" },
             { "click": "#wrapped-save", "expectPosted": "saveImage" },
+            { "click": "#wrapped-share", "expectPosted": "share" },
             { "click": "#wrapped-replay" },
             { "click": "#wrapped-refresh", "expectPosted": "refresh" }
           ]

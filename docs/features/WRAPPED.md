@@ -4,8 +4,7 @@
 
 A year-in-review of how you built with AI, told as a short story of animated slides over a 3D
 scene. Everything is computed on this machine from the session logs the extension already
-reads. Nothing is uploaded; the summary image leaves the machine only if you save it and share
-it yourself.
+reads. Nothing is uploaded unless you publish a link yourself (see [Sharing](#sharing)).
 
 ## Periods
 
@@ -36,7 +35,8 @@ A slide is left out when the period has nothing to say for it.
 | Your style | A usage archetype, with the figures behind it |
 | Moments | Corrections, longest focused session, biggest session, sub-agent hand-offs, prompt-cache share and estimated spend |
 | How you changed | The first month against the latest: tokens per active day, share of prompts in agent modes, tool calls per session. Needs two months with at least three active days each. |
-| That's a wrap | A summary card you can save as a PNG, and a one-paragraph text summary to copy |
+| Fluency over time | Year period only. A radar of the six fluency categories that moves from quarter to quarter, the category that gained the most stages, and the overall stage per quarter. See [Fluency per quarter](#fluency-per-quarter) |
+| That's a wrap | A summary card you can save as a PNG, a one-paragraph text summary to copy, and a link you can publish |
 
 ## Where the numbers come from
 
@@ -67,13 +67,61 @@ reaches 0.4. Scores are shares between 0 and 1.
 These describe how you use the tools. They are not a proficiency judgment; the
 [Fluency Score](../FLUENCY-LEVELS.md) is the place for that.
 
+### Fluency per quarter
+
+The [Fluency Score](../FLUENCY-LEVELS.md) is calibrated for 30 days of activity, so a quarter is
+not scored over its 90 days (count thresholds would be three times easier to reach). Each
+quarter shows the score as it stood at its end: the same scoring over the 30 days up to the
+quarter's last day, or up to today for the quarter still running.
+
+- A quarter needs at least 5 analysed sessions in that window, otherwise it is left out. With
+  one scored quarter the slide shows that stage; the growth story needs two.
+- **Biggest growth** is the category that gained the most stages between the first and the
+  latest scored quarter. On a tie the first category in the list wins. When no category gained
+  a stage the slide says so.
+- Two inputs of the live Fluency Score view describe today and cannot be known for the past:
+  the scan of customization files in your repositories, and your Copilot plan's MCP setting.
+  Neither is used here, for any quarter, so the quarters stay comparable. The latest quarter
+  can therefore differ from the Fluency Score view, mostly in Customization and Context
+  engineering.
+- Only sessions whose log is still on disk can be scored, so early quarters disappear once a
+  tool has cleaned up its old logs.
+
+## Sharing
+
+Three ways, all from the last slide:
+
+- **Save image** writes the summary card (1080 × 1350 PNG) to a file you choose.
+- **Copy summary** puts a short text version on the clipboard.
+- **Share a link** publishes the review to your team server and copies a link anyone can open
+  without signing in. The page replays a short version of the story and unfurls with the
+  summary card in chat and social apps.
+
+Share a link needs the team server enabled in the settings, a GitHub sign-in, and a server
+whose operator has set `WRAPPED_SHARING_ENABLED=true`. Before anything is sent, a dialog lists
+what the page will show:
+
+| Published | Never published |
+|---|---|
+| Period, total tokens, sessions, prompts, active days, longest streak, tokens per week | Your name, GitHub login or avatar |
+| Your top three models and top three tools, with their shares | Repositories, editors, file types, MCP servers |
+| Style and rhythm (the labels, and the busiest hour) | Estimated spend, corrections, session lengths |
+| Fluency stage per category per quarter, and the biggest growth | Anything from other periods |
+| The summary card image | |
+
+The summary card is the image you see on the slide, so check it shows what you want public.
+The published page plays by itself; viewers can also swipe left and right, use the arrow keys,
+or tap the progress bars, and Space pauses it. Publishing a period again replaces it and keeps the link. **Stop sharing** removes it from the
+server; otherwise it expires after a year (the server operator can change that). The extension
+remembers a published link on this machine only.
+
 ## Controls
 
-- Arrow keys, Page Up/Down, Home and End move between slides; so do the arrows at the edges and
-  the progress segments at the top.
+- Arrow keys, Page Up/Down, Home, End and the keyboard's media next/previous keys move between
+  slides; so do the arrows at the edges and the progress segments at the top. On a touch screen,
+  swipe left for the next slide and right for the previous one.
+- Space (or the media play/pause key) pauses and resumes autoplay.
 - Slides advance by themselves every 8 seconds; the pause button stops that.
-- **Save image** writes the summary card (1080 × 1350 PNG) to a file you choose. **Copy
-  summary** puts a short text version on the clipboard.
 
 ## Motion, themes and fallbacks
 
@@ -87,5 +135,5 @@ These describe how you use the tools. They are not a proficiency judgment; the
 
 ## Where it is available
 
-The VS Code extension only. The payload builder (`src/wrappedBuilder.ts`) is shared and
-editor-neutral, so the CLI, desktop app and other hosts can adopt the view later.
+The VS Code extension only. The payload builders (`src/wrappedBuilder.ts`,
+`src/wrappedFluency.ts`, `src/wrappedShare.ts`) are shared and editor-neutral, so the CLI, desktop app and other hosts can adopt the view later.
