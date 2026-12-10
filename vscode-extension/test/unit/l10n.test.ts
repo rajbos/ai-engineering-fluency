@@ -286,6 +286,47 @@ test('l10n: skill suggestion UI strings resolve in English and zh-cn', () => {
 	}
 });
 
+test('l10n: optimization backlog UI strings resolve in English and zh-cn', () => {
+	const translations: Array<[string, string, string]> = [
+		["usage.optimization.title", "Optimization", "优化"],
+		["usage.optimization.subtitle", "Reviewable changes proposed from your usage patterns. Preview the exact file edits first — applying writes only inside this workspace.", "根据你的使用模式提出的可审查变更。先预览将要修改的具体文件——应用只会写入当前工作区内的文件。"],
+		["usage.optimization.empty", "Nothing actionable right now — no repeated tasks, unused tools or promotable memories found.", "暂时没有可操作的事项——没有发现重复任务、未使用的工具或可提升的记忆。"],
+		["usage.optimization.kind.create-skill", "Create skill", "创建技能"],
+		["usage.optimization.kind.remove-unused-mcp", "Remove unused MCP server", "移除未使用的 MCP 服务器"],
+		["usage.optimization.kind.remove-unused-skill", "Disable unused skill", "停用未使用的技能"],
+		["usage.optimization.kind.promote-memory", "Promote memories", "提升记忆"],
+		["usage.optimization.preview", "Preview", "预览"],
+		["usage.optimization.previewTooltip", "Show the planned file changes (dry run — nothing is written)", "显示计划的文件变更（试运行——不会写入任何内容）"],
+		["usage.optimization.apply", "Apply…", "应用…"],
+		["usage.optimization.applyTooltip", "Review the preview first, then write the changes inside this workspace", "先查看预览，再将变更写入当前工作区"],
+		["usage.optimization.confirmApply", "Apply changes", "应用变更"],
+		["usage.optimization.confirmHint", "Dry run passed — writing these changes now, inside this workspace only.", "试运行已通过——现在写入这些变更，仅限当前工作区内。"],
+		["usage.optimization.plannedChanges", "Planned changes (dry run)", "计划的变更（试运行）"],
+		["usage.optimization.dryRunSummary", "{0} change(s) would be written, {1} would be skipped.", "将写入 {0} 项变更，跳过 {1} 项。"],
+		["usage.optimization.skippedList", "Skipped: {0}", "已跳过：{0}"],
+		["usage.optimization.applied", "Applied {0} change(s). Review with git diff.", "已应用 {0} 项变更。请用 git diff 查看。"],
+		["usage.optimization.applyRefused", "Not applied — {0} change(s) failed the safety checks: {1}", "未应用——{0} 项变更未通过安全检查：{1}"],
+		["usage.optimization.notFound", "That item is no longer in the backlog. Refresh to see the current list.", "该事项已不在待办列表中。刷新以查看最新列表。"],
+		["usage.optimization.error", "Could not plan this change: {0}", "无法规划此变更：{0}"],
+		["usage.optimization.contentHidden", "File contents are hidden in this preview (enable \"Include prompt content in backlog previews\" to show them).", "此预览中隐藏了文件内容（启用“在待办预览中包含提示内容”可显示）。"],
+		["config.optimizationBacklog.includePromptContent.description", "Show prompt-derived file contents in the Optimization backlog preview instead of redacted placeholders.", "在优化待办列表的预览中显示源自提示的文件内容，而不是已脱敏的占位符。"],
+	];
+	for (const [key, english] of translations) {
+		assert.equal(t(key), english, key);
+	}
+	assert.equal(t('usage.optimization.dryRunSummary', 2, 1), '2 change(s) would be written, 1 would be skipped.');
+	assert.equal(t('usage.optimization.applied', 3), 'Applied 3 change(s). Review with git diff.');
+	mock.setLanguage('zh-cn');
+	try {
+		for (const [key, , chinese] of translations) {
+			assert.equal(t(key), chinese, key);
+		}
+		assert.equal(t('usage.optimization.dryRunSummary', 2, 1), '将写入 2 项变更，跳过 1 项。');
+	} finally {
+		mock.setLanguage('en');
+	}
+});
+
 test('l10n: tool curation UI strings resolve in English and zh-cn', () => {
 	const translations: Array<[string, string, string]> = [
 		['usage.toolCuration.column.server', 'Server', '服务器'],

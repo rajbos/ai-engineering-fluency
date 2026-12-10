@@ -76,6 +76,7 @@ import { sanitizeServerMemoriesAnalysis as _sanitizeServerMemoriesAnalysis, buil
 import { buildBuiltinToolsHtml, buildUnusedMcpHtml, buildUnusedSkillsHtml } from './toolCurationTables';
 import { renderAgentPluginsFilter, renderAgentPluginsTable, renderMemoryFilesTable, renderMissedPotentialTable, renderRepoHygieneListTable, type RepoHygieneListRow } from './usageListTables';
 import { buildScheduledAutomationsSectionHtml, buildSkillSuggestionsSectionHtml, sanitizeRepeatedTaskReport, wireSkillSuggestions, type RepeatedTaskReport, type SkillSuggestionsMessage } from './skillSuggestions';
+import { buildOptimizationBacklogSectionHtml, handleOptimizationBacklogMessage, sanitizeBacklogPayload, wireOptimizationBacklog, type BacklogJson, type OptimizationBacklogMessage } from './optimizationBacklog';
 
 type ModelSwitchingAnalysis = BaseModelSwitchingAnalysis & {
 	minModelsPerSession: number;
@@ -221,6 +222,12 @@ type UsageAnalysisStats = {
 	 * store could not be read.
 	 */
 	serverMemoriesAnalysis?: ServerMemoriesAnalysisView | null;
+	/**
+	 * Optimization backlog projected by the host with the shared `toBacklogJson()`
+	 * (plain items only — the `apply()` functions stay host-side). Null/absent when
+	 * no workspace folder is open.
+	 */
+	optimizationBacklog?: BacklogJson | null;
 	/** Persisted "Recent Sessions" column visibility (optional column ids). Absent/invalid entries mean "show all". */
 	sessionColumnSettings?: { enabledColumns?: string[] };
 	/** Copilot API quota balance snapshot (available when the extension has fetched quota data). */
@@ -373,7 +380,7 @@ type InitialUsageData = UsageAnalysisStats & { customizationMatrix?: WorkspaceCu
  *  - every shared field's value, as the builder types it, is accepted by this view's type.
  */
 /** Fields this view reads that hosts add on top of the shared payload (extension-only today). */
-type UsageHostExtraField = 'serverMemoriesAnalysis' | 'sessionColumnSettings' | 'copilotApiBalance' | 'accountBudgets' | 'monthBillingGroupCosts' | 'monthCloudAgentCostUsd';
+type UsageHostExtraField = 'serverMemoriesAnalysis' | 'sessionColumnSettings' | 'copilotApiBalance' | 'accountBudgets' | 'monthBillingGroupCosts' | 'monthCloudAgentCostUsd' | 'optimizationBacklog';
 type UsageFieldsMissingFromView = Exclude<keyof UsageAnalysisViewData, keyof UsageAnalysisStats>;
 type UsageFieldsNotFromBuilder = Exclude<keyof UsageAnalysisStats, keyof UsageAnalysisViewData | UsageHostExtraField>;
 type UsageFieldsWithIncompatibleTypes = {
@@ -449,12 +456,17 @@ let currentMemoryFilesAnalysis: MemoryFilesAnalysisView | null = null;
 // trip — a refresh that omits them must keep showing the last good read rather than blank
 // the section while the next fetch is in flight.
 let currentServerMemoriesAnalysis: ServerMemoriesAnalysisView | null = null;
+// Same rationale for the optimization backlog: a partial refresh must not blank the section.
+let currentOptimizationBacklog: BacklogJson | null = null;
 // Skill Suggestions read the report on click, so the buttons act on what is rendered.
 let currentRepeatedTasks: RepeatedTaskReport | null = null;
 const skillSuggestionsWiring = {
 	getReport: () => currentRepeatedTasks,
 	getWorkspacePaths: () => currentWorkspacePaths,
 	postMessage: (message: SkillSuggestionsMessage) => vscode.postMessage(message),
+};
+const optimizationBacklogWiring = {
+	postMessage: (message: OptimizationBacklogMessage) => vscode.postMessage(message),
 };
 
 type WorktreeResult = {
@@ -1695,6 +1707,9 @@ function applyMemoryFilesAnalysis(sanitized: UsageAnalysisStats, raw: Record<str
 	}
 	if (Object.prototype.hasOwnProperty.call(raw ?? {}, 'serverMemoriesAnalysis')) {
 		sanitized.serverMemoriesAnalysis = _sanitizeServerMemoriesAnalysis(raw.serverMemoriesAnalysis);
+	}
+	if (Object.prototype.hasOwnProperty.call(raw ?? {}, 'optimizationBacklog')) {
+		sanitized.optimizationBacklog = sanitizeBacklogPayload(raw.optimizationBacklog);
 	}
 }
 
@@ -3297,7 +3312,7 @@ function buildInsightsTabPanelHtml(insights: EvaluatedInsight[], repeatedTasks: 
 					${allSection}
 				</div>
 			</div>
-			${safeSectionHtml('Skill Suggestions', () => buildSkillSuggestionsSectionHtml(repeatedTasks))}${safeSectionHtml('Scheduled automations', () => buildScheduledAutomationsSectionHtml(repeatedTasks))}
+			${safeSectionHtml('Skill Suggestions', () => buildSkillSuggestionsSectionHtml(repeatedTasks))}${safeSectionHtml('Scheduled automations', () => buildScheduledAutomationsSectionHtml(repeatedTasks))}${safeSectionHtml('Optimization', () => buildOptimizationBacklogSectionHtml(currentOptimizationBacklog))}
 		</div>`;
 }
 
@@ -5147,6 +5162,7 @@ function syncRenderLayoutState(stats: UsageAnalysisStats): WorkspaceCustomizatio
 	// handleUpdateStats before this runs, so a plain overwrite here is safe either way.
 	currentMemoryFilesAnalysis = stats.memoryFilesAnalysis ?? null;
 	currentServerMemoriesAnalysis = stats.serverMemoriesAnalysis ?? null;
+	currentOptimizationBacklog = stats.optimizationBacklog ?? null;
 	return matrix;
 }
 
@@ -5224,6 +5240,7 @@ function _wireRenderedLayout(stats: UsageAnalysisStats): void {
 	wireCurationButtons();
 	wireServerMemoriesButtons(message => vscode.postMessage(message));
 	wireSkillSuggestions(skillSuggestionsWiring);
+	wireOptimizationBacklog(optimizationBacklogWiring);
 	renderRepositoryHygienePanels();
 	// Before setupTabs(): its first-visit replay marks new insights as seen when the render opens
 	// on the Insights tab (a deep link can), and that reads currentInsights. Assigned after, the
@@ -5456,6 +5473,10 @@ function handleUpdateStats(message: HostMessage): void {
 		if (!Object.prototype.hasOwnProperty.call(message.data ?? {}, 'serverMemoriesAnalysis')) {
 			sanitized.serverMemoriesAnalysis = currentServerMemoriesAnalysis;
 		}
+		// Same preservation rule for the optimization backlog section.
+		if (!Object.prototype.hasOwnProperty.call(message.data ?? {}, 'optimizationBacklog')) {
+			sanitized.optimizationBacklog = currentOptimizationBacklog;
+		}
 		// CLI-backed hosts include all buckets; VS Code omits them and keeps using lazy loading.
 		replaceRecentSessionsCache(sanitized.recentSessions);
 		renderLayout(sanitized);
@@ -5583,6 +5604,9 @@ function handleTabMessage(message: HostMessage): boolean {
 		renderCcrActivityResult(String(message.owner ?? ''), String(message.repo ?? ''), Number(message.prNumber), message);
 		return true;
 	}
+	// Section-level replies (the Optimization backlog's preview/apply results) live on the
+	// insights tab; dispatching here keeps handleExtensionMessage under the complexity cap.
+	if (handleOptimizationBacklogMessage(message)) { return true; }
 	return false;
 }
 

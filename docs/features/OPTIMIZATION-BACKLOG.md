@@ -37,8 +37,24 @@ Backlog items are local-only; nothing is uploaded.
 
 See [`backlog` in the CLI reference](../cli/README.md#backlog--optimization-backlog). `--apply <id>` is a dry run until `--write` is added. `--apply <id> --pr` opens a pull request through `openBacklogPr()` in `src/optimizationBacklogPr.ts` (git and `gh` are injected, so it is testable and host-neutral).
 
-## Not yet done
+## Extension UI
 
-Follow-ups from #2806: the extension/other-host view with an Apply button and diff
-preview, and localized strings for it — specified in
-[../specs/optimization-backlog-ui.md](../specs/optimization-backlog-ui.md).
+Usage Analysis → Insights has an **Optimization** section (issue #2806, specified in
+[../specs/optimization-backlog-ui.md](../specs/optimization-backlog-ui.md)). The host
+projects the items with the shared `toBacklogJson()` into the usage payload; the section
+renders one card per item with a kind badge, title, evidence, **Preview** and **Apply**.
+
+- **Preview** asks the host for the planned `ChangeSet` plus `describeChangeSet()` text;
+  the host dry-runs `writeChangeSet()` and replies with the change set — **redacted**
+  (`redactChangeSet()`) unless the new `aiEngineeringFluency.optimizationBacklog.includePromptContent`
+  setting is on — and the webview renders the per-change action, path and `-`/`+` lines.
+- **Apply** always follows the preview: the confirm button inside the preview posts
+  `backlogApply`; the host re-plans from a fresh read, dry-runs first (any skipped change
+  refuses the whole item), then writes with `writeChangeSet(..., { dryRun: false })`,
+  which re-validates every path against the workspace and refuses clobbers at write time.
+  The analysis then refreshes so the applied item disappears.
+
+All planning and writing lives in `src/optimizationBacklog.ts`; the host side is
+`vscode-extension/src/backend/optimizationBacklog.ts`, the webview side
+`vscode-extension/src/webview/usage/optimizationBacklog.ts`. The webview only imports
+types from the shared module, so no `fs` reaches the webview bundle.
