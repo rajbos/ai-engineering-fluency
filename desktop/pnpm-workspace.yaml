@@ -6,4 +6,6 @@ allowBuilds:
 overrides:
   brace-expansion: '>=5.0.12'
   tar: '>=8.0.2 <9'
+  # tar 8 rejects the streamed extract node-gyp 12 does; 13.2.0 is the first that supports it
+  node-gyp: '>=13.2.0 <14'
   fast-uri: '>=4.2.1'
