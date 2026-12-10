@@ -463,6 +463,7 @@ import { assertViewableSessionTurns, createExtensionApi, type AiFluencyExtension
 import { REPO_HYGIENE_SKILL } from './backend/repoHygieneSkill';
 import { SessionSearchService } from './backend/sessionSearchService';
 import { handleWebviewSearchSessions, tryHandleLogViewerSearchCommand, type SessionSearchCommandDeps } from './backend/sessionSearchCommands';
+import { buildOptimizationBacklogPayload, handleBacklogMessage, type OptimizationBacklogHostDeps } from './backend/optimizationBacklog';
 import { deferWhileApplyingSettings } from './backend/settingsBatch';
 import { BackendFacade } from './backend/facade';
 import { BackendCommandHandler } from './backend/commands';
@@ -10894,6 +10895,14 @@ class CopilotTokenTracker implements vscode.Disposable {
 	}
 
 	private async handleAnalysisMessage(message: any): Promise<void> {
+		// Optimization backlog section: preview (dry run) and apply. All planning and
+		// writing stay in the shared module via backend/optimizationBacklog.ts; these two
+		// commands are handled here rather than in the handler map to keep that method
+		// under the max-lines-per-function ceiling.
+		if (message?.command === 'backlogPreview' || message?.command === 'backlogApply') {
+			await this.dispatch(`${String(message.command)}:analysis`, () => handleBacklogMessage(this.optimizationBacklogHostDeps(), message));
+			return;
+		}
 		const handler = this._getAnalysisMessageHandlers()[message.command];
 		if (!handler) {
 			// Silently dropping unknown commands hides real wiring bugs (a webview posting a
@@ -10974,10 +10983,29 @@ class CopilotTokenTracker implements vscode.Disposable {
 			// (desktop/JetBrains/VS sidecars) omit this and the webview hides the search box.
 			searchSupported: true,
 			serverMemoriesAnalysis: this.buildServerMemoriesView(),
+			optimizationBacklog: buildOptimizationBacklogPayload(this.optimizationBacklogHostDeps()),
 			copilotApiBalance: this._buildCopilotApiBalance(),
 			accountBudgets: this._accountBudgets,
 			monthBillingGroupCosts: this.currentDetailedStats?.month.billingGroupCosts ?? null,
 			monthCloudAgentCostUsd: this.currentDetailedStats?.month.cloudAgentCostUsd ?? null,
+		};
+	}
+
+	/**
+	 * The host dependencies of the Optimization backlog section (backend/optimizationBacklog.ts).
+	 * `promote-memory` items only enter the list when the server-memories switch is on — the
+	 * same opt-in the CLI requires `--server` for — and prompt-derived content stays redacted
+	 * in previews unless `optimizationBacklog.includePromptContent` is enabled.
+	 */
+	private optimizationBacklogHostDeps(): OptimizationBacklogHostDeps {
+		return {
+			getWorkspaceRoot: () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
+			getUsageStats: () => this.currentUsageAnalysisStats,
+			getServerMemoriesAnalysis: () => (this.getServerMemoriesEnabledSetting() ? this._serverMemoriesAnalysis ?? undefined : undefined),
+			includePromptContent: () => vscode.workspace.getConfiguration('aiEngineeringFluency').get<boolean>('optimizationBacklog.includePromptContent', false),
+			postMessage: (message) => { void this.analysisPanel?.webview.postMessage(message); },
+			log: (message) => this.log(message),
+			refreshAnalysis: () => { void this.refreshAnalysisPanel(); },
 		};
 	}
 
