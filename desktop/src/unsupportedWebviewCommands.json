@@ -13,31 +13,12 @@
     "vscode-extension/src/webview/usage/main.ts#wireInsightCardButtons:command": "Insight 'execute' buttons post a VS Code command id taken from the insight data. The desktop sends insights: [], so no such button is rendered."
   },
   "commands": {
-    "backlogApply": {
+    "showWrapped": {
       "status": "hidden",
       "hiddenBy": [
-        "#section-optimization-backlog",
-        ".backlog-preview-btn",
-        ".backlog-apply-btn",
-        ".backlog-confirm-btn"
+        "#btn-wrapped"
       ],
-      "reason": "Usage Analysis Insights tab: the Optimization backlog section. The desktop host never sends an optimizationBacklog payload (applying writes is a VS Code workspace feature), so the section renders empty; the selectors also hide its controls if a payload ever arrives.",
-      "unresolvedControlSites": {
-        "vscode-extension/src/webview/usage/optimizationBacklog.ts#wireOptimizationBacklog": "One delegated listener on the section resolves the clicked button via closest('button.backlog-*'), which the check cannot trace to a literal selector. The whole section is hidden by #section-optimization-backlog and never renders in the desktop app (no optimizationBacklog payload), so no control is visible."
-      }
-    },
-    "backlogPreview": {
-      "status": "hidden",
-      "hiddenBy": [
-        "#section-optimization-backlog",
-        ".backlog-preview-btn",
-        ".backlog-apply-btn",
-        ".backlog-confirm-btn"
-      ],
-      "reason": "Usage Analysis Insights tab: the Optimization backlog section. The desktop host never sends an optimizationBacklog payload (applying writes is a VS Code workspace feature), so the section renders empty; the selectors also hide its controls if a payload ever arrives.",
-      "unresolvedControlSites": {
-        "vscode-extension/src/webview/usage/optimizationBacklog.ts#wireOptimizationBacklog": "One delegated listener on the section resolves the clicked button via closest('button.backlog-*'), which the check cannot trace to a literal selector. The whole section is hidden by #section-optimization-backlog and never renders in the desktop app (no optimizationBacklog payload), so no control is visible."
-      }
+      "reason": "Details: the Wrapped year-in-review view (three.js scene, team-server sharing) is a VS Code panel; the desktop app has no Wrapped bundle yet."
     },
     "showUsageAnalysisRepoPrs": {
       "status": "hidden",
@@ -374,6 +355,32 @@
     "shareToSocialFailed": {
       "status": "no-op",
       "reason": "Failure notice; the extension shows an error toast, the desktop has none."
+    },
+    "backlogApply": {
+      "status": "hidden",
+      "hiddenBy": [
+        "#section-optimization-backlog",
+        ".backlog-preview-btn",
+        ".backlog-apply-btn",
+        ".backlog-confirm-btn"
+      ],
+      "reason": "Usage Analysis Insights tab: the Optimization backlog section. The desktop host never sends an optimizationBacklog payload (applying writes is a VS Code workspace feature), so the section renders empty; the selectors also hide its controls if a payload ever arrives.",
+      "unresolvedControlSites": {
+        "vscode-extension/src/webview/usage/optimizationBacklog.ts#wireOptimizationBacklog": "One delegated listener on the section resolves the clicked button via closest('button.backlog-*'), which the check cannot trace to a literal selector. The whole section is hidden by #section-optimization-backlog and never renders in the desktop app (no optimizationBacklog payload), so no control is visible."
+      }
+    },
+    "backlogPreview": {
+      "status": "hidden",
+      "hiddenBy": [
+        "#section-optimization-backlog",
+        ".backlog-preview-btn",
+        ".backlog-apply-btn",
+        ".backlog-confirm-btn"
+      ],
+      "reason": "Usage Analysis Insights tab: the Optimization backlog section. The desktop host never sends an optimizationBacklog payload (applying writes is a VS Code workspace feature), so the section renders empty; the selectors also hide its controls if a payload ever arrives.",
+      "unresolvedControlSites": {
+        "vscode-extension/src/webview/usage/optimizationBacklog.ts#wireOptimizationBacklog": "One delegated listener on the section resolves the clicked button via closest('button.backlog-*'), which the check cannot trace to a literal selector. The whole section is hidden by #section-optimization-backlog and never renders in the desktop app (no optimizationBacklog payload), so no control is visible."
+      }
     }
   }
 }
