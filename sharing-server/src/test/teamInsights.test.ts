@@ -1,54 +1,12 @@
-import { after, afterEach, before, beforeEach, describe, mock, test } from 'node:test';
+import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
 import { Hono } from 'hono';
-import { closeDb, getDb, upsertUpload, upsertUser, upsertUserFluencyScore, type UploadEntry } from '../db.js';
+import { getDb, upsertUpload, upsertUserFluencyScore, type UploadEntry } from '../db.js';
 import { getTeamInsights, parseTeamDays, type TeamInsights } from '../teamInsights.js';
 import { api } from '../routes/api.js';
+import { SENTINEL, TODAY, useTeamFixture } from './teamFixture.js';
 
-const NOW = Date.parse('2026-03-01T00:30:00Z');
-const TODAY = '2026-03-01';
-const SENTINEL = 'FORBIDDEN-PEER-IDENTITY';
-const originalEnv = {
-	LOCAL_DATA_DIR: process.env.LOCAL_DATA_DIR,
-	ALLOWED_GITHUB_ORG: process.env.ALLOWED_GITHUB_ORG,
-	ADMIN_GITHUB_LOGINS: process.env.ADMIN_GITHUB_LOGINS,
-};
-const realFetch = globalThis.fetch;
-let dataDir: string;
-let nextGithubId = 800000;
-
-before(() => {
-	// Keep the real SQLite fixture inside the workspace, never in a user/server database.
-	dataDir = mkdtempSync(join(process.cwd(), '.team-insights-test-'));
-	process.env.LOCAL_DATA_DIR = dataDir;
-	delete process.env.ALLOWED_GITHUB_ORG;
-	delete process.env.ADMIN_GITHUB_LOGINS;
-});
-
-beforeEach(() => {
-	mock.timers.enable({ apis: ['Date'], now: NOW });
-	globalThis.fetch = async () => { throw new Error('Unexpected network request'); };
-	getDb().exec('DELETE FROM usage_uploads; DELETE FROM users;');
-});
-
-afterEach(() => mock.timers.reset());
-
-after(() => {
-	globalThis.fetch = realFetch;
-	closeDb();
-	for (const [key, value] of Object.entries(originalEnv)) {
-		if (value === undefined) delete process.env[key];
-		else process.env[key] = value;
-	}
-	rmSync(dataDir, { recursive: true, force: true });
-});
-
-function user() {
-	const id = ++nextGithubId;
-	return upsertUser(id, `${SENTINEL}-login-${id}`, `${SENTINEL}-name`, `https://example.test/${SENTINEL}`);
-}
+const { user } = useTeamFixture({ dirPrefix: '.team-insights-test-', firstGithubId: 800000 });
 
 // Model, editor and workspace *names* are team-shared work context and may appear as team
 // aggregates (see sharing-server/AGENTS.md); everything identifying a person, machine or
