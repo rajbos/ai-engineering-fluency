@@ -16,22 +16,13 @@ import { buildServerMemoriesAnalysis } from './memoryFiles';
 import { buildMcpEntriesFromJson, discoverSkillEntries, analyzeToolCuration, mergeAvailableToolEntries } from '../../../src/toolCuration';
 import { sanitizeForDisplay } from '../../../src/copilotServerMemories';
 import { openBacklogPr } from '../../../src/optimizationBacklogPr';
-import { collectBacklog, describeChangeSet, writeChangeSet, type BacklogItem } from '../../../src/optimizationBacklog';
+import { collectBacklog, describeChangeSet, writeChangeSet, toBacklogJson, type BacklogItem } from '../../../src/optimizationBacklog';
+
+// The `--json` payload shape lives in the shared module so every host serializes items
+// the same way; re-exported for the CLI tests.
+export { toBacklogJson };
 
 const DEFAULT_WINDOW_DAYS = 30;
-
-/** JSON shape of one item. Skill names derive from prompt keywords, so they are withheld unless `includePrompts`. */
-export function toBacklogJson(items: BacklogItem[], includePrompts: boolean) {
-	return {
-		promptsIncluded: includePrompts,
-		items: items.map(i => ({
-			id: i.id,
-			kind: i.kind,
-			title: i.kind === 'create-skill' && !includePrompts ? 'Create a skill for a repeated task' : i.title,
-			evidence: i.evidence,
-		})),
-	};
-}
 
 interface ApplyOptions { apply: string; write?: boolean; pr?: boolean }
 

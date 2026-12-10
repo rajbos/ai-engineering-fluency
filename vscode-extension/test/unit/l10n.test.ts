@@ -286,6 +286,47 @@ test('l10n: skill suggestion UI strings resolve in English and zh-cn', () => {
 	}
 });
 
+test('l10n: optimization backlog UI strings resolve in English and zh-cn', () => {
+	const translations: Array<[string, string, string]> = [
+		["usage.optimization.title", "Optimization", "优化"],
+		["usage.optimization.subtitle", "Reviewable changes proposed from your usage patterns. Preview the exact file edits first — applying writes only inside this workspace.", "根据你的使用模式提出的可审查变更。先预览将要修改的具体文件——应用只会写入当前工作区内的文件。"],
+		["usage.optimization.empty", "Nothing actionable right now — no repeated tasks, unused tools or promotable memories found.", "暂时没有可操作的事项——没有发现重复任务、未使用的工具或可提升的记忆。"],
+		["usage.optimization.kind.create-skill", "Create skill", "创建技能"],
+		["usage.optimization.kind.remove-unused-mcp", "Remove unused MCP server", "移除未使用的 MCP 服务器"],
+		["usage.optimization.kind.remove-unused-skill", "Disable unused skill", "停用未使用的技能"],
+		["usage.optimization.kind.promote-memory", "Promote memories", "提升记忆"],
+		["usage.optimization.preview", "Preview", "预览"],
+		["usage.optimization.previewTooltip", "Show the planned file changes (dry run — nothing is written)", "显示计划的文件变更（试运行——不会写入任何内容）"],
+		["usage.optimization.apply", "Apply…", "应用…"],
+		["usage.optimization.applyTooltip", "Review the preview first, then write the changes inside this workspace", "先查看预览，再将变更写入当前工作区"],
+		["usage.optimization.confirmApply", "Apply changes", "应用变更"],
+		["usage.optimization.confirmHint", "Dry run passed — writing these changes now, inside this workspace only.", "试运行已通过——现在写入这些变更，仅限当前工作区内。"],
+		["usage.optimization.plannedChanges", "Planned changes (dry run)", "计划的变更（试运行）"],
+		["usage.optimization.dryRunSummary", "{0} change(s) would be written, {1} would be skipped.", "将写入 {0} 项变更，跳过 {1} 项。"],
+		["usage.optimization.skippedList", "Skipped: {0}", "已跳过：{0}"],
+		["usage.optimization.applied", "Applied {0} change(s). Review with git diff.", "已应用 {0} 项变更。请用 git diff 查看。"],
+		["usage.optimization.applyRefused", "Not applied — {0} change(s) failed the safety checks: {1}", "未应用——{0} 项变更未通过安全检查：{1}"],
+		["usage.optimization.notFound", "That item is no longer in the backlog. Refresh to see the current list.", "该事项已不在待办列表中。刷新以查看最新列表。"],
+		["usage.optimization.error", "Could not plan this change: {0}", "无法规划此变更：{0}"],
+		["usage.optimization.contentHidden", "File contents are hidden in this preview (enable \"Include prompt content in backlog previews\" to show them).", "此预览中隐藏了文件内容（启用“在待办预览中包含提示内容”可显示）。"],
+		["config.optimizationBacklog.includePromptContent.description", "Show prompt-derived file contents in the Optimization backlog preview instead of redacted placeholders.", "在优化待办列表的预览中显示源自提示的文件内容，而不是已脱敏的占位符。"],
+	];
+	for (const [key, english] of translations) {
+		assert.equal(t(key), english, key);
+	}
+	assert.equal(t('usage.optimization.dryRunSummary', 2, 1), '2 change(s) would be written, 1 would be skipped.');
+	assert.equal(t('usage.optimization.applied', 3), 'Applied 3 change(s). Review with git diff.');
+	mock.setLanguage('zh-cn');
+	try {
+		for (const [key, , chinese] of translations) {
+			assert.equal(t(key), chinese, key);
+		}
+		assert.equal(t('usage.optimization.dryRunSummary', 2, 1), '将写入 2 项变更，跳过 1 项。');
+	} finally {
+		mock.setLanguage('en');
+	}
+});
+
 test('l10n: tool curation UI strings resolve in English and zh-cn', () => {
 	const translations: Array<[string, string, string]> = [
 		['usage.toolCuration.column.server', 'Server', '服务器'],
@@ -2806,6 +2847,72 @@ test('l10n: efficiency Compare tab strings resolve in English and zh-cn, with pl
 	}
 });
 
+test('l10n: Wrapped strings resolve in English and zh-cn', () => {
+	mock.setLanguage('en');
+	assert.equal(t('command.showWrapped.title'), 'Show Wrapped (Your Year in Review)');
+	assert.equal(t('wrapped.title'), 'Wrapped');
+	assert.equal(t('wrapped.intro.title.year', 2026), 'Your 2026, wrapped');
+	assert.equal(t('wrapped.nav.slide', 2, 11), 'Slide 2 of 11');
+	assert.equal(t('wrapped.scale.novels', '828'), "That is roughly 828 novels' worth of text.");
+	assert.equal(t('wrapped.skyline.peak', 'October 29'), 'Your biggest day was October 29');
+	assert.equal(t('wrapped.tools.lead', '12K', 8), 'Your agents made 12K tool calls across 8 different tools.');
+	assert.equal(t('wrapped.places.lead', 5, 7), '5 editors, 7 repositories');
+	assert.equal(t('wrapped.journey.lead', 'January', 'December'), 'January versus December');
+	assert.equal(t('wrapped.coverage', 430), 'Tool, style and moment figures cover the 430 sessions whose logs are still on this machine.');
+	assert.equal(t('wrapped.summary.text.totals', 2026, '99.4M', 430, 168), 'My AI engineering wrapped for 2026: 99.4M tokens across 430 sessions on 168 active days.');
+	assert.equal(t('wrapped.save.done', '/tmp/wrapped.png'), 'Saved your Wrapped image to /tmp/wrapped.png');
+	assert.equal(t('wrapped.copy.done'), 'Summary copied to the clipboard.');
+	for (const id of ['delegator', 'terminalNative', 'toolsmith', 'contextCurator', 'conversationalist', 'pairProgrammer']) {
+		assert.match(t(`wrapped.archetype.${id}.name`), /^The /, `archetype ${id} has a name`);
+		assert.notEqual(t(`wrapped.archetype.${id}.body`), `wrapped.archetype.${id}.body`, `archetype ${id} has a description`);
+	}
+	assert.equal(t('wrapped.fluency.growth', 'Agentic'), 'Biggest growth: Agentic');
+	assert.equal(t('wrapped.fluency.growth.body', 'Stage 1', 'Stage 3', 'Q1', 'Q4'), 'From Stage 1 to Stage 3 between Q1 and Q4.');
+	assert.equal(t('wrapped.fluency.single', 'Stage 2', 'Q4'), 'Stage 2 at the end of Q4');
+	assert.equal(t('wrapped.fluency.quarter', 3), 'Q3');
+	assert.equal(t('wrapped.fluency.stage', 4), 'Stage 4');
+	for (const id of ['promptEngineering', 'contextEngineering', 'agentic', 'toolUsage', 'customization', 'workflowIntegration']) {
+		assert.notEqual(t(`wrapped.fluency.category.${id}`), `wrapped.fluency.category.${id}`, `fluency category ${id} has a name`);
+	}
+	assert.equal(t('wrapped.loading.progress', '1,200', '7,000'), 'Analyzing your sessions: 1,200 of 7,000');
+	assert.equal(t('wrapped.moments.unpriced', '12%'), '12% of your tokens went through models without a known price, so the spend estimate leaves them out.');
+	assert.equal(t('nav.btnWrapped'), 'Wrapped');
+	assert.equal(t('wrapped.months.peak', 'October'), 'Your biggest month was October');
+	assert.equal(t('wrapped.months.peak.body', '24.7M', '68'), '24.7M tokens across 68 sessions.');
+	assert.equal(t('wrapped.coverage.title'), 'How this was counted');
+	assert.equal(t('wrapped.coverage.intro', '7,012'), '7,012 session files were found on this machine.');
+	assert.equal(t('wrapped.coverage.col.before', 'Jan 1, 2026'), 'Before Jan 1, 2026');
+	assert.equal(t('wrapped.coverage.retained', '12', '3.4M'), '12 sessions (3.4M tokens) come from logs that are no longer on this machine: the extension kept their usage when it saw them.');
+	assert.equal(t('wrapped.coverage.openChart'), 'Open in Chart, by month');
+	assert.equal(t('wrapped.summary.share'), 'Share a link');
+	assert.equal(t('wrapped.share.confirm', '2026', 'https://team.example.test'), 'Publish your Wrapped for 2026 to https://team.example.test?');
+	assert.match(t('wrapped.share.confirm.detail'), /does not show your name, repositories, MCP servers or cost/);
+	assert.equal(t('wrapped.share.failed', 'HTTP 502'), 'Could not publish your Wrapped: HTTP 502');
+	for (const id of ['earlyBird', 'daytime', 'evening', 'nightOwl']) {
+		assert.notEqual(t(`wrapped.chronotype.${id}.name`), `wrapped.chronotype.${id}.name`, `chronotype ${id} has a name`);
+		assert.notEqual(t(`wrapped.chronotype.${id}.body`), `wrapped.chronotype.${id}.body`, `chronotype ${id} has a description`);
+	}
+	mock.setLanguage('zh-cn');
+	try {
+		assert.equal(t('command.showWrapped.title'), '显示年度回顾 (Wrapped)');
+		assert.equal(t('wrapped.title'), '年度回顾');
+		assert.equal(t('wrapped.intro.title.year', 2026), '你的 2026 年度回顾');
+		assert.equal(t('wrapped.nav.slide', 2, 11), '第 2 页，共 11 页');
+		assert.equal(t('wrapped.tools.lead', '12K', 8), '你的智能体使用 8 种不同的工具进行了 12K 次工具调用。');
+		assert.equal(t('wrapped.archetype.toolsmith.name'), '工具匠');
+		assert.equal(t('wrapped.fluency.growth', '智能体'), '成长最多：智能体');
+		assert.equal(t('wrapped.fluency.growth.body', '阶段 1', '阶段 3', '第 1 季度', '第 4 季度'), '从 第 1 季度 到 第 4 季度，由阶段 1升至阶段 3。');
+		assert.equal(t('wrapped.summary.share'), '分享链接');
+		assert.equal(t('wrapped.months.peak', '十月'), '你最忙的月份是 十月');
+		assert.equal(t('wrapped.coverage.col.before', '2026年1月1日'), '2026年1月1日 之前');
+		assert.equal(t('wrapped.coverage.title'), '统计方式说明');
+		assert.equal(t('wrapped.share.confirm', '2026', 'https://team.example.test'), '要将你的 2026 回顾发布到 https://team.example.test 吗？');
+		assert.equal(t('wrapped.summary.text.totals', 2026, '99.4M', 430, 168), '我的 AI 工程回顾（2026）：168 个活跃日、430 次会话，共 99.4M 个 token。');
+	} finally {
+		mock.setLanguage('en');
+	}
+});
+
 test('l10n: Work view strings resolve in English and zh-cn', () => {
 	mock.setLanguage('en');
 	assert.equal(t('command.showWorkItems.title'), 'Show Work Items');
@@ -2857,6 +2964,21 @@ test('l10n: budget and anomaly alert strings (issue #2804) resolve in English an
 		assert.equal(t('tooltip.anomalyDay', '32.0M', '4.1', '30', '7.8M'), '日异常：今日 32.0M 令牌是过去 30 天平均值（7.8M/天）的 4.1 倍');
 		assert.equal(t('tooltip.anomalySession', 'my session', '6', '燃烧速率'), '会话异常：my session —— 是你中位数 燃烧速率 的 6 倍');
 		assert.equal(t('budget.anomaly.dayNotification', '32.0M', '4.1', '30', '7.8M'), '今日令牌用量（32.0M）是过去 30 天平均值（7.8M 令牌/天）的 4.1 倍。');
+	} finally {
+		mock.setLanguage('en');
+	}
+});
+
+test('l10n: weekly digest webhook settings (issue #2804) resolve in English and zh-cn', () => {
+	mock.setLanguage('en');
+	assert.equal(t('config.digest.webhookUrl.description'), 'Weekly digest webhook URL (a Slack or Teams incoming webhook, or any HTTPS endpoint that accepts a JSON POST). When set, a weekly summary — tokens, estimated cost, top models, fluency stage delta and budget status, aggregate numbers only, never prompt content — is posted to this URL. Empty (default) disables the digest.');
+	assert.equal(t('config.digest.dayOfWeek.description'), 'Day of the week the weekly digest is sent, 0 (Sunday) to 6 (Saturday). Default 1 (Monday), in UTC.');
+	assert.equal(t('config.digest.includeAnomalies.description'), 'Include burn-rate anomalies (days or sessions well above your own average) in the weekly digest.');
+	mock.setLanguage('zh-cn');
+	try {
+		assert.equal(t('config.digest.webhookUrl.description'), '每周摘要的 Webhook URL（Slack 或 Teams 的传入 Webhook，或任何接受 JSON POST 的 HTTPS 端点）。设置后，每周会向该 URL 发送一次摘要——令牌数、预估费用、主要模型、熟练度阶段变化和预算状态，仅包含聚合数字，绝不包含提示词内容。默认为空，即禁用摘要。');
+		assert.equal(t('config.digest.dayOfWeek.description'), '发送每周摘要的星期几，0（周日）到 6（周六）。默认为 1（周一），按 UTC 计算。');
+		assert.equal(t('config.digest.includeAnomalies.description'), '在每周摘要中包含燃烧速率异常（用量明显高于自身平均水平的日期或会话）。');
 	} finally {
 		mock.setLanguage('en');
 	}

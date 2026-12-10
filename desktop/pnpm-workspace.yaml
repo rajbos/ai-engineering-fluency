@@ -8,3 +8,4 @@ overrides:
   tar: '>=7.5.21'
   fast-uri: '>=4.2.1'
   minimatch@>=7: '>=11.0.10 <12'
+  cross-spawn@>=7 <8: '>=7.1.1 <8'

@@ -251,16 +251,22 @@ export function checkUploadRateLimit(userId: number): boolean {
 export type AuthVariables = { user: UserRow };
 
 /**
+ * The client address a rate limit is keyed on. `x-forwarded-for` may carry a comma-separated
+ * chain; only the first (client) entry is used. The header is only as trustworthy as the
+ * proxy in front of the server, so limits keyed on it need a global backstop.
+ */
+export function clientIp(c: Context): string {
+	const forwardedFor = c.req.header('x-forwarded-for')?.split(',')[0]?.trim();
+	return forwardedFor || c.req.header('x-real-ip') || 'unknown';
+}
+
+/**
  * Hono middleware that enforces Bearer token authentication on API routes.
  * Applies IP-level rate limiting before token validation, then resolves the
  * token to a user and stores it in the Hono context for downstream handlers.
  */
 export async function requireBearerAuth(c: Context, next: Next): Promise<Response | void> {
-	// x-forwarded-for may contain a comma-separated chain; use only the first (client) IP.
-	const forwardedFor = c.req.header('x-forwarded-for')?.split(',')[0]?.trim();
-	const ip = forwardedFor || c.req.header('x-real-ip') || 'unknown';
-
-	if (!checkIpRateLimit(ip)) {
+	if (!checkIpRateLimit(clientIp(c))) {
 		return c.json({ error: 'Too many requests' }, 429);
 	}
 

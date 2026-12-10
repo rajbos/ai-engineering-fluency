@@ -8,10 +8,17 @@
  * is written until a host passes that change set to {@link writeChangeSet}.
  *
  * Safety rules (see docs/features/OPTIMIZATION-BACKLOG.md):
- *  - every path is confined to the workspace root; anything else is skipped
+ *  - every path is confined to the workspace root; anything else is skipped — paths are
+ *    re-validated (symlinks resolved) at write time in `writeChangeSet()`, not just at
+ *    planning time
+ *  - no clobbering: `create` never overwrites, `modify` is refused when the file changed
+ *    since planning — the precondition is checked even in dry runs, so a preview cannot
+ *    promise a change the real write would refuse
  *  - user content is never deleted: removed MCP entries leave a `.bak` copy of
  *    the whole file, removed skills are renamed to `SKILL.md.bak`
- *  - the scaffolded skill never embeds prompt text, only shared keywords
+ *  - the scaffolded skill never embeds prompt text, only shared keywords; payloads that
+ *    must not carry prompt or memory text go out redacted (`redactChangeSet()`,
+ *    `toBacklogJson()` without `promptsIncluded`)
  *
  * Pure Node (fs/path/crypto), no VS Code API, so the extension and the CLI share it.
  */
@@ -60,6 +67,37 @@ export interface BacklogInput {
 	repeatedTasks?: RepeatedTaskReport | null;
 	curation?: ToolCurationAnalysis | null;
 	serverMemories?: ServerMemoriesAnalysis | null;
+}
+
+/** The serializable view of one backlog item (what hosts send to a webview / print as JSON). */
+export interface BacklogItemJson {
+	id: string;
+	kind: BacklogKind;
+	title: string;
+	evidence: string;
+}
+
+/** The plain-JSON backlog payload — the shape of `backlog --json`. */
+export interface BacklogJson {
+	promptsIncluded: boolean;
+	items: BacklogItemJson[];
+}
+
+/**
+ * The plain-JSON view of the backlog, shared by the CLI (`--json`) and every host UI so
+ * none of them reimplements the shape. Skill names derive from prompt keywords, so
+ * `create-skill` titles are withheld unless `promptsIncluded`.
+ */
+export function toBacklogJson(items: readonly BacklogItem[], promptsIncluded: boolean): BacklogJson {
+	return {
+		promptsIncluded,
+		items: items.map(i => ({
+			id: i.id,
+			kind: i.kind,
+			title: i.kind === 'create-skill' && !promptsIncluded ? 'Create a skill for a repeated task' : i.title,
+			evidence: i.evidence,
+		})),
+	};
 }
 
 // ---------------------------------------------------------------------------
@@ -317,9 +355,34 @@ function writeOne(change: FileChange): string | undefined {
 }
 
 /**
+ * No-clobber precondition for one planned change, checked against the disk as it is
+ * *now* — in dry runs too, so a preview reports a change that could not be written
+ * instead of promising it. `create` must not overwrite anything, `modify` must find
+ * exactly the planned `before`, `rename` needs the source present and the target free.
+ */
+function checkWritePrecondition(change: FileChange): string | undefined {
+	if (change.action === 'rename') {
+		if (!change.renameTo) { return 'rename target missing'; }
+		if (!fs.existsSync(change.path)) { return 'source file is gone'; }
+		if (fs.existsSync(change.renameTo)) { return 'rename target exists'; }
+		return undefined;
+	}
+	if (change.action === 'create') {
+		return fs.existsSync(change.path) ? 'already exists' : undefined;
+	}
+	if (!fs.existsSync(change.path)) { return 'file is gone'; }
+	try {
+		return fs.readFileSync(change.path, 'utf8') === change.before ? undefined : 'changed since it was planned';
+	} catch {
+		return 'could not be read';
+	}
+}
+
+/**
  * Write a change set. Dry-run by default: nothing touches disk unless `dryRun` is false.
- * Every path is re-checked against the workspace, and a `modify` is refused when the
- * file changed since it was planned.
+ * Every path is re-checked against the workspace (symlinks resolved) at write time, and
+ * the no-clobber precondition is evaluated even in a dry run, so a preview cannot promise
+ * a change that the real write would refuse.
  */
 export function writeChangeSet(changeSet: ChangeSet, workspaceRoot: string, options: { dryRun?: boolean } = {}): WriteResult {
 	const dryRun = options.dryRun !== false;
@@ -328,9 +391,19 @@ export function writeChangeSet(changeSet: ChangeSet, workspaceRoot: string, opti
 	for (const change of changeSet.changes) {
 		const targets = [change.path, ...(change.renameTo ? [change.renameTo] : [])];
 		const reason = targets.every(t => realInsideWorkspace(workspaceRoot, t))
-			? (dryRun ? undefined : writeOne(change))
+			? checkWritePrecondition(change)
 			: 'outside the workspace';
-		if (reason) { skipped.push(`${change.path}: ${reason}`); } else { applied.push(change); }
+		if (reason) {
+			skipped.push(`${change.path}: ${reason}`);
+			continue;
+		}
+		if (!dryRun) {
+			// writeOne re-checks a `modify` through one open descriptor, so a file that
+			// changes between the precondition above and the write is still not clobbered.
+			const writeFailure = writeOne(change);
+			if (writeFailure) { skipped.push(`${change.path}: ${writeFailure}`); continue; }
+		}
+		applied.push(change);
 	}
 	return { dryRun, applied, skipped };
 }
@@ -352,4 +425,27 @@ function describeChange(c: FileChange): string[] {
 /** Plain-text preview of a change set (a unified-style summary, not a full diff). */
 export function describeChangeSet(changeSet: ChangeSet): string {
 	return [...changeSet.changes.flatMap(describeChange), ...changeSet.notes.map(n => `note: ${n}`)].join('\n');
+}
+
+/** Placeholder replacing file content in a redacted change set; the hash lets two redacted payloads be compared without revealing the content. */
+function redactContent(content: string): string {
+	const hash = crypto.createHash('sha256').update(content).digest('hex').slice(0, 12);
+	return `<redacted ${content.length} chars, sha256:${hash}>`;
+}
+
+/**
+ * A change set with every file content replaced by a `<redacted …>` placeholder, keeping
+ * the structure (actions, paths, which side exists). Hosts send this to a webview — or
+ * print it as JSON — unless the user explicitly opted into including prompt-derived
+ * content, because the planned text can quote prompts or memory contents.
+ */
+export function redactChangeSet(changeSet: ChangeSet): ChangeSet {
+	return {
+		notes: changeSet.notes,
+		changes: changeSet.changes.map(c => ({
+			...c,
+			before: c.before === undefined ? undefined : redactContent(c.before),
+			after: c.after === undefined ? undefined : redactContent(c.after),
+		})),
+	};
 }

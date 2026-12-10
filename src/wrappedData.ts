@@ -1,0 +1,189 @@
+/**
+ * The Wrapped payload: the shapes `src/wrappedBuilder.ts` produces and the Wrapped webview
+ * renders. Kept free of imports so the browser bundle can use them without pulling in the
+ * Node-side aggregation code.
+ */
+export type WrappedPeriodId = 'year' | 'last90' | 'last30';
+export const WRAPPED_PERIOD_IDS: readonly WrappedPeriodId[] = ['year', 'last90', 'last30'];
+
+export type WrappedArchetypeId = 'delegator' | 'terminalNative' | 'toolsmith' | 'contextCurator' | 'conversationalist' | 'pairProgrammer';
+export type WrappedChronotype = 'earlyBird' | 'daytime' | 'evening' | 'nightOwl';
+
+export interface WrappedRankedItem {
+	name: string;
+	/** The ranking measure: tokens for models/editors/repositories, calls for tools, lines for languages. */
+	value: number;
+	/** Share of the period total, 0-1. */
+	share: number;
+	sessions?: number;
+}
+
+export interface WrappedTotals {
+	tokens: number;
+	sessions: number;
+	interactions: number;
+	activeDays: number;
+	costUsd: number;
+	co2Grams: number;
+	waterLiters: number;
+	linesAdded: number;
+	linesRemoved: number;
+	novels: number;
+	/** Share of input tokens served from the prompt cache, 0-1. */
+	cacheReadShare: number;
+	/** Share (0-1) of tokens that went through models without a price entry, which `costUsd` counts as free. */
+	unpricedShare: number;
+}
+
+export interface WrappedStreak {
+	days: number;
+	start: string;
+	end: string;
+}
+
+export interface WrappedRhythm {
+	/** Tokens per weekday, Monday first. */
+	weekdayTokens: number[];
+	/** Index into `weekdayTokens` of the busiest weekday, or -1 without activity. */
+	topWeekday: number;
+	/** Sessions started per local hour, 0-23. */
+	hourSessions: number[];
+	/** Busiest local hour, or -1 when no session has a start time. */
+	peakHour: number;
+	chronotype: WrappedChronotype | null;
+}
+
+export interface WrappedHabits {
+	/** Sessions with a usage analysis; the figures below cover only these. */
+	analyzedSessions: number;
+	toolCalls: number;
+	distinctTools: number;
+	tools: WrappedRankedItem[];
+	mcpCalls: number;
+	mcpServers: WrappedRankedItem[];
+	skillCalls: number;
+	/** Interactions per mode. */
+	askInteractions: number;
+	agenticInteractions: number;
+	/** Share of interactions run with autonomy granted, 0-1; null when no surface reported it. */
+	autonomousShare: number | null;
+	userCorrections: number;
+	contextReferences: number;
+	subAgentCalls: number;
+	/** Longest active (not wall-clock) session in ms, 0 when none recorded a duration. */
+	longestSessionMs: number;
+	/** Largest single session in tokens. */
+	biggestSessionTokens: number;
+}
+
+export interface WrappedArchetype {
+	id: WrappedArchetypeId;
+	/** Shares (0-1) the slide shows as evidence. */
+	agenticShare: number;
+	autonomousShare: number | null;
+	toolCallsPerSession: number;
+}
+
+export interface WrappedJourneyPoint {
+	/** `YYYY-MM`. */
+	month: string;
+	tokensPerActiveDay: number;
+	agenticShare: number;
+	toolCallsPerSession: number;
+}
+
+/** One calendar month of a period. */
+export interface WrappedMonth {
+	/** `YYYY-MM`. */
+	month: string;
+	tokens: number;
+	/** Distinct sessions active that month; a session spanning two months counts in both. */
+	sessions: number;
+	activeDays: number;
+}
+
+/** What happened to the session files of one editor while the review was built. */
+export interface WrappedEditorCoverage {
+	editor: string;
+	/** Session files found on this machine. */
+	files: number;
+	/** Read and analysed: active in the period's window and readable. */
+	analysed: number;
+	/** Last written before the window started, so they cannot hold activity inside it. */
+	beforeWindow: number;
+	/** Over the size limit the parser reads; their usage is missing everywhere, not only here. */
+	tooLarge: number;
+	/** Could not be read or parsed. */
+	unreadable: number;
+	/** Day the oldest file was last written: how far back this editor's logs on disk reach. */
+	oldestLogDay: string | null;
+}
+
+/** How the review was counted, so its totals can be checked. */
+export interface WrappedCoverage {
+	files: number;
+	editors: WrappedEditorCoverage[];
+	/** Sessions whose files are gone but whose usage the extension kept when it saw them. */
+	retainedSessions: number;
+	retainedTokens: number;
+}
+
+/** The six fluency categories, in the order every `stages` array uses. */
+export const WRAPPED_FLUENCY_CATEGORIES = ['promptEngineering', 'contextEngineering', 'agentic', 'toolUsage', 'customization', 'workflowIntegration'] as const;
+export type WrappedFluencyCategoryId = typeof WRAPPED_FLUENCY_CATEGORIES[number];
+
+/** The fluency score as it stood at the end of one quarter. */
+export interface WrappedFluencyQuarter {
+	/** 1-4. */
+	quarter: number;
+	/** Last day of the 30-day window the score was computed over. */
+	endDay: string;
+	/** Analysed sessions in that window. */
+	sessions: number;
+	/** Overall stage, 1-4. */
+	overall: number;
+	/** Stage (1-4) per category, in {@link WRAPPED_FLUENCY_CATEGORIES} order. */
+	stages: number[];
+}
+
+export interface WrappedFluency {
+	/** Quarters with enough sessions to score, oldest first. */
+	quarters: WrappedFluencyQuarter[];
+	/** The category that gained the most stages between the first and the latest quarter; null when none grew. */
+	growth: { category: WrappedFluencyCategoryId; from: number; to: number } | null;
+}
+
+export interface WrappedPeriodData {
+	id: WrappedPeriodId;
+	/** Calendar year the `year` period covers; absent for the rolling periods. */
+	year?: number;
+	startDay: string;
+	endDay: string;
+	totals: WrappedTotals;
+	/** Tokens per day, one entry per calendar day from `startDay` to `endDay`. */
+	dailyTokens: number[];
+	peakDay: { date: string; tokens: number } | null;
+	streak: WrappedStreak | null;
+	rhythm: WrappedRhythm;
+	models: WrappedRankedItem[];
+	modelCount: number;
+	editors: WrappedRankedItem[];
+	repositories: WrappedRankedItem[];
+	repositoryCount: number;
+	languages: WrappedRankedItem[];
+	habits: WrappedHabits;
+	archetype: WrappedArchetype;
+	journey: { first: WrappedJourneyPoint; last: WrappedJourneyPoint } | null;
+	/** Every calendar month the window touches, oldest first, zero-filled. */
+	months: WrappedMonth[];
+	/** Fluency score per quarter; only on the `year` period, and only once a quarter could be scored. */
+	fluency?: WrappedFluency;
+}
+
+export interface WrappedData {
+	generatedAt: string;
+	/** Set by the host that analysed the files; absent from payloads built elsewhere. */
+	coverage?: WrappedCoverage;
+	defaultPeriod: WrappedPeriodId;
+	periods: Record<WrappedPeriodId, WrappedPeriodData>;
+}

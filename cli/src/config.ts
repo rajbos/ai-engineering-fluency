@@ -3,9 +3,10 @@
  *
  * Holds the settings that have no command-line flag of their own — today the per-user
  * budget (monthly token and/or cost limit plus alert thresholds), consumed by `usage`,
- * `segment` and the `budget` command through the shared src/budgets.ts. Managed with
- * `ai-engineering-fluency budget set|clear`; hand-editing works too, the file is plain
- * JSON and unknown/extra keys are preserved on save.
+ * `segment` and the `budget` command through the shared src/budgets.ts, and the weekly
+ * digest webhook block (`digest`), mirroring the extension settings
+ * `aiEngineeringFluency.digest.*`. Managed with `ai-engineering-fluency budget set|clear`;
+ * hand-editing works too, the file is plain JSON and unknown/extra keys are preserved on save.
  *
  * Resolved on use (not at import) so tests can point the home directory at a temp folder.
  */
@@ -15,9 +16,27 @@ import * as os from 'os';
 import type { BudgetConfig } from '../../src/budgets';
 import { writeFileAtomic } from './cliCache';
 
+/**
+ * Weekly digest webhook config (issue #2804 §4) — the `digest` block of cli-config.json,
+ * sharing one schema with the extension settings `aiEngineeringFluency.digest.*` and the
+ * server-side DIGEST_WEBHOOK_URL on the sharing server. A digest carries aggregate numbers
+ * only — tokens, cost, top models, fluency stage delta, budget status — never prompt content.
+ */
+export interface DigestConfig {
+	/** Outgoing webhook URL (Slack/Teams incoming webhook or generic JSON POST). Empty/unset = off. */
+	webhookUrl?: string;
+	/** Day of week to send, 0 (Sunday) to 6 (Saturday); default 1 (Monday), UTC. */
+	dayOfWeek?: number;
+	/** Include burn-rate anomalies in the digest (default true). */
+	includeAnomalies?: boolean;
+	/** Period key of the last sent digest — the at-most-once-per-period state. */
+	lastSentPeriod?: string;
+}
+
 export interface CliConfig {
 	version: 1;
 	budget?: BudgetConfig;
+	digest?: DigestConfig;
 	/** Preserved so hand-edits and future keys survive a `budget set`. */
 	[extra: string]: unknown;
 }
@@ -40,6 +59,14 @@ export function loadCliConfig(configPath: string = getConfigPath()): CliConfig {
 		if (config.budget !== undefined && (typeof config.budget !== 'object' || config.budget === null || Array.isArray(config.budget))) {
 			delete config.budget;
 		}
+		if (config.digest !== undefined) {
+			const digest = sanitizeDigestConfig(config.digest);
+			if (digest) {
+				config.digest = digest;
+			} else {
+				delete config.digest;
+			}
+		}
 		return config;
 	} catch {
 		return { version: CLI_CONFIG_VERSION };
@@ -52,9 +79,49 @@ export function saveCliConfig(config: CliConfig, configPath: string = getConfigP
 	writeFileAtomic(configPath, JSON.stringify({ ...config, version: CLI_CONFIG_VERSION }, null, '\t') + '\n');
 }
 
+/** Validates the `digest` block on load: invalid sections or fields are dropped, never throw. */
+function sanitizeDigestConfig(value: unknown): DigestConfig | undefined {
+	if (typeof value !== 'object' || value === null || Array.isArray(value)) { return undefined; }
+	const d = value as Record<string, unknown>;
+	const out: DigestConfig = {};
+	if (typeof d.webhookUrl === 'string' && d.webhookUrl.length <= 2048) { out.webhookUrl = d.webhookUrl; }
+	if (Number.isInteger(d.dayOfWeek) && (d.dayOfWeek as number) >= 0 && (d.dayOfWeek as number) <= 6) { out.dayOfWeek = d.dayOfWeek as number; }
+	if (typeof d.includeAnomalies === 'boolean') { out.includeAnomalies = d.includeAnomalies; }
+	if (typeof d.lastSentPeriod === 'string' && d.lastSentPeriod.length <= 32) { out.lastSentPeriod = d.lastSentPeriod; }
+	return Object.keys(out).length > 0 ? out : undefined;
+}
+
 /** The budget section of the config, or an empty object when unset. */
 export function getBudgetConfig(configPath?: string): BudgetConfig {
 	return loadCliConfig(configPath).budget ?? {};
+}
+
+/** The digest section of the config, or an empty object when unset. */
+export function getDigestConfig(configPath?: string): DigestConfig {
+	return loadCliConfig(configPath).digest ?? {};
+}
+
+/**
+ * Merges a patch into the digest section and saves. `undefined` values remove the key.
+ * Returns the updated digest section.
+ */
+export function updateDigestConfig(patch: Partial<DigestConfig>, configPath: string = getConfigPath()): DigestConfig {
+	const config = loadCliConfig(configPath);
+	const digest: DigestConfig = { ...(config.digest ?? {}) };
+	for (const [key, value] of Object.entries(patch)) {
+		if (value === undefined) {
+			delete (digest as Record<string, unknown>)[key];
+		} else {
+			(digest as Record<string, unknown>)[key] = value;
+		}
+	}
+	if (Object.keys(digest).length === 0) {
+		delete config.digest;
+	} else {
+		config.digest = digest;
+	}
+	saveCliConfig(config, configPath);
+	return config.digest ?? {};
 }
 
 /**

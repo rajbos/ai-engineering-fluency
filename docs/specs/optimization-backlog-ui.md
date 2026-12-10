@@ -2,7 +2,7 @@
 title: Optimization Backlog — extension UI spec (follow-up for #2806)
 description: Spec for the VS Code extension "Optimization" section that lists backlog items with an Apply button and a diff preview before writing — the remaining open slice of #2806 after #2848/#2854 landed the shared module and CLI command on main
 created: 2026-12-01
-status: proposed
+status: implemented (extension Usage Analysis → Insights "Optimization" section; the optional per-item PR button is not implemented yet)
 ---
 
 # Optimization Backlog — extension UI (follow-up for #2806)

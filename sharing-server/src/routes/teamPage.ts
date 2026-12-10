@@ -1,6 +1,8 @@
 import type { TeamInsights, TeamMember } from '../teamInsights.js';
+import type { TeamBudgetStatus } from '../teamBudget.js';
 import { renderTeamBreakdowns } from './teamBreakdownPage.js';
 import { renderTeamPractice } from './teamPracticePage.js';
+import { renderBudgetCard } from './budgetCard.js';
 
 const exact = (n: number): string => n.toLocaleString('en-US', { maximumFractionDigits: 2 });
 const percent = (n: number): string => `${n.toFixed(1)}%`;
@@ -50,8 +52,13 @@ function cohortCards(data: TeamInsights): string {
 </div>`).join('');
 }
 
-/** `nonce` is the request's CSP nonce, applied to the inline style and script blocks. */
-export function renderTeamInsights(data: TeamInsights, nonce: string): string {
+/**
+ * `nonce` is the request's CSP nonce, applied to the inline style and script blocks.
+ * `budget` is the optional team-aggregate budget status (issue #2804): the "Team budget"
+ * card renders only when a budget is set — same render-nothing-when-unset rule as the
+ * local hosts. Team aggregate only; per-member proximity is admin-only (/admin).
+ */
+export function renderTeamInsights(data: TeamInsights, nonce: string, budget: TeamBudgetStatus | null = null): string {
 	const nonceAttr = nonce.replace(/[^A-Za-z0-9+/=_-]/g, '');
 	const { summary, self } = data;
 	const breakdowns = renderTeamBreakdowns(data);
@@ -131,6 +138,8 @@ ${breakdowns.selfStats}
     </div>
     <p class="team-muted">Active means positive tokens or interactions in this period. Totals reflect uploaded data, not necessarily all usage. Means and medians include you when active.</p>
   </section>
+
+  ${renderBudgetCard(budget, nonce)}
 
   <section class="card" aria-labelledby="your-position">
     <div class="card-header"><h3 id="your-position">Where you stand</h3><a href="/dashboard">Your detailed dashboard</a></div>

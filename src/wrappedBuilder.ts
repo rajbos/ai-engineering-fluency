@@ -1,0 +1,515 @@
+/**
+ * "Wrapped": a year-in-review story built from the session cache.
+ *
+ * One payload feeds the Wrapped webview: per period (calendar year, last 90 days, last 30
+ * days) the totals, the day-by-day series the 3D skyline is drawn from, the rankings (models,
+ * tools, editors, repositories, languages), the rhythm (weekday and hour of day), a usage
+ * archetype and a first-month versus latest-month comparison.
+ *
+ * Two sources, deliberately kept apart:
+ * - Token, model, editor, repository and lines-of-code figures come from the same per-day
+ *   aggregation every other view uses ({@link addSessionToDailyStats}), so a Wrapped total
+ *   matches the Chart view for the same days.
+ * - Habit figures (tools, modes, autonomy, corrections, session length) come from each
+ *   session's `usageAnalysis`, attributed to the session's last active day. Sessions whose log
+ *   file is gone keep their tokens (usage history) but have no analysis, so
+ *   {@link WrappedHabits.analyzedSessions} says how many sessions the habit figures cover.
+ *
+ * Editor-neutral: no `vscode` import; pricing and tool names are injected.
+ */
+import type { DailyTokenStats, LanguageUsage, ModelPricing, ModelUsage, SessionFileCache, SessionUsageAnalysis } from './types';
+import { addLanguageUsage, addModelUsage, addSessionToDailyStats, preferActualTokens, sortedDailyStats } from './statsHelpers';
+import { countDistinctSessions, sessionContributesToTotals, sessionCountsAsSession } from './sessionCounting';
+import { calculateEstimatedCost } from './tokenEstimation';
+import { calculateEnvironmentalImpact } from './environmentalImpact';
+import { addDaysUtc, getDayKeysInclusive, toLocalDayKey } from './utils/dayKeys';
+import { isUnsafeObjectKey } from './utils/protoGuard';
+import { lookupKnownToolName } from './utils/toolUtils';
+import { getModelDisplayName } from './webview/shared/modelUtils';
+import { getRepoDisplayName } from './workspaceHelpers';
+import { WRAPPED_PERIOD_IDS } from './wrappedData';
+import type {
+	WrappedArchetype, WrappedArchetypeId, WrappedChronotype, WrappedData, WrappedHabits, WrappedJourneyPoint, WrappedPeriodData,
+	WrappedMonth, WrappedPeriodId, WrappedRankedItem, WrappedRhythm, WrappedStreak, WrappedTotals,
+} from './wrappedData';
+
+export * from './wrappedData';
+
+/** Rough size of a novel in tokens (about 90,000 words), for the scale comparison. */
+export const TOKENS_PER_NOVEL = 120_000;
+const RANKING_LIMIT = 5;
+/** A month needs this many active days before the journey slide compares it. */
+const JOURNEY_MIN_ACTIVE_DAYS = 3;
+/** Below this score no specific archetype is claimed and the balanced one is used. */
+const ARCHETYPE_THRESHOLD = 0.4;
+
+/** One session as the builder needs it: the cache entry plus what the host knows about the file. */
+export interface WrappedSessionInput {
+	editor: string;
+	session: SessionFileCache;
+	/** The session's file or virtual path; identifies sub-agent transcripts and de-duplicates multi-day sessions. */
+	sessionFile?: string;
+}
+
+export interface WrappedBuildOptions {
+	now: Date;
+	modelPricing: { [model: string]: ModelPricing };
+	toolNameMap: Record<string, string>;
+	/** Local hour (0-23) of a timestamp; injectable so tests do not depend on the host time zone. */
+	localHour?: (timestampMs: number) => number;
+}
+
+/** A session reduced to what the per-period habit figures read. */
+interface HabitSession {
+	lastDay: string;
+	tokens: number;
+	countsAsSession: boolean;
+	firstInteractionMs: number;
+	subAgentCalls: number;
+	analysis: SessionUsageAnalysis | undefined;
+}
+
+interface HabitAccumulator {
+	sessions: number;
+	analyzedSessions: number;
+	toolCalls: number;
+	tools: Record<string, number>;
+	mcpCalls: number;
+	mcpServers: Record<string, number>;
+	skillCalls: number;
+	ask: number;
+	agentic: number;
+	cli: number;
+	customAgent: number;
+	autonomous: number;
+	autonomyTotal: number;
+	userCorrections: number;
+	contextReferences: number;
+	subAgentCalls: number;
+	longestSessionMs: number;
+	biggestSessionTokens: number;
+}
+
+const CONTEXT_REFERENCE_FIELDS = [
+	'file', 'selection', 'implicitSelection', 'symbol', 'codebase', 'workspace', 'terminal', 'vscode',
+	'terminalLastCommand', 'terminalSelection', 'clipboard', 'changes', 'outputPanel', 'problemsPanel', 'pullRequest',
+] as const;
+
+function safeDivide(numerator: number, denominator: number): number {
+	return denominator > 0 ? numerator / denominator : 0;
+}
+
+/** The day keys a session was active on with each day's share of its tokens. */
+export function dailyFractionsOf(input: WrappedSessionInput): Record<string, number> {
+	const { session } = input;
+	const fractions: Record<string, number> = {};
+	const rollups = Object.entries(session.dailyRollups ?? {}).filter(([day]) => !isUnsafeObjectKey(day));
+	const dayTokens = rollups.map(([day, rollup]): [string, number] => [day, preferActualTokens(rollup.actualTokens, rollup.tokens)]);
+	const total = dayTokens.reduce((sum, [, tokens]) => sum + tokens, 0);
+	if (total > 0) {
+		for (const [day, tokens] of dayTokens) { fractions[day] = tokens / total; }
+		return fractions;
+	}
+	// No per-day rollup: the whole session lands on its last activity day, as in aggregatePeriodStats().
+	const lastMs = session.lastInteraction ? Date.parse(session.lastInteraction) : NaN;
+	const last = new Date(Number.isNaN(lastMs) ? session.mtime : lastMs);
+	if (!Number.isNaN(last.getTime())) { fractions[toLocalDayKey(last)] = 1; }
+	return fractions;
+}
+
+/** Folds every session into the per-day map and keeps the reduced form the habit figures need. */
+function collectSessions(inputs: readonly WrappedSessionInput[]): { days: DailyTokenStats[]; habitSessions: HabitSession[] } {
+	const dailyStatsMap = new Map<string, DailyTokenStats>();
+	const habitSessions: HabitSession[] = [];
+	for (const input of inputs) {
+		const { session } = input;
+		const tokens = preferActualTokens(session.actualTokens, session.tokens);
+		const countable = { tokens, interactions: session.interactions, file: input.sessionFile };
+		if (!sessionContributesToTotals(countable)) { continue; }
+		const dailyFractions = dailyFractionsOf(input);
+		const lastDay = Object.keys(dailyFractions).sort().at(-1);
+		if (!lastDay) { continue; }
+		addSessionToDailyStats(dailyStatsMap, {
+			editorType: input.editor,
+			repository: session.repository,
+			tokens,
+			interactions: session.interactions,
+			modelUsage: session.modelUsage,
+			dailyFractions,
+			linesAdded: session.linesAdded,
+			linesRemoved: session.linesRemoved,
+			languageUsage: session.languageUsage,
+			file: input.sessionFile,
+		});
+		habitSessions.push({
+			lastDay,
+			tokens,
+			countsAsSession: sessionCountsAsSession(countable),
+			firstInteractionMs: session.firstInteraction ? Date.parse(session.firstInteraction) : NaN,
+			subAgentCalls: session.subAgentCalls ?? 0,
+			analysis: session.usageAnalysis,
+		});
+	}
+	return { days: sortedDailyStats(dailyStatsMap), habitSessions };
+}
+
+function addCounts(target: Record<string, number>, source: Record<string, number> | undefined): void {
+	for (const [key, count] of Object.entries(source ?? {})) {
+		if (isUnsafeObjectKey(key) || !(count > 0)) { continue; }
+		target[key] = (target[key] ?? 0) + count;
+	}
+}
+
+function makeHabitAccumulator(): HabitAccumulator {
+	return {
+		sessions: 0, analyzedSessions: 0, toolCalls: 0, tools: {}, mcpCalls: 0, mcpServers: {}, skillCalls: 0,
+		ask: 0, agentic: 0, cli: 0, customAgent: 0, autonomous: 0, autonomyTotal: 0, userCorrections: 0,
+		contextReferences: 0, subAgentCalls: 0, longestSessionMs: 0, biggestSessionTokens: 0,
+	};
+}
+
+function addModes(acc: HabitAccumulator, modes: SessionUsageAnalysis['modeUsage'] | undefined): void {
+	if (!modes) { return; }
+	const cli = modes.cli ?? 0;
+	const customAgent = modes.customAgent ?? 0;
+	acc.ask += modes.ask ?? 0;
+	acc.cli += cli;
+	acc.customAgent += customAgent;
+	acc.agentic += (modes.agent ?? 0) + (modes.plan ?? 0) + customAgent + cli;
+}
+
+function addAutonomy(acc: HabitAccumulator, autonomy: SessionUsageAnalysis['autonomyUsage']): void {
+	if (!autonomy) { return; }
+	acc.autonomous += autonomy.autonomous;
+	acc.autonomyTotal += autonomy.autonomous + autonomy.supervised + autonomy.plan + autonomy.other;
+}
+
+function addToolUse(acc: HabitAccumulator, analysis: SessionUsageAnalysis): void {
+	acc.toolCalls += analysis.toolCalls?.total ?? 0;
+	addCounts(acc.tools, analysis.toolCalls?.byTool);
+	acc.mcpCalls += analysis.mcpTools?.total ?? 0;
+	addCounts(acc.mcpServers, analysis.mcpTools?.byServer);
+	acc.skillCalls += analysis.skillCalls?.total ?? 0;
+}
+
+function addAnalysis(acc: HabitAccumulator, analysis: SessionUsageAnalysis): void {
+	acc.analyzedSessions += 1;
+	addToolUse(acc, analysis);
+	addModes(acc, analysis.modeUsage);
+	addAutonomy(acc, analysis.autonomyUsage);
+	acc.userCorrections += analysis.correctionCounts?.userCorrections ?? 0;
+	const refs = analysis.contextReferences;
+	if (refs) { for (const field of CONTEXT_REFERENCE_FIELDS) { acc.contextReferences += refs[field] ?? 0; } }
+	acc.longestSessionMs = Math.max(acc.longestSessionMs, analysis.sessionDuration?.activeDurationMs ?? 0);
+}
+
+function accumulateHabits(sessions: readonly HabitSession[]): HabitAccumulator {
+	const acc = makeHabitAccumulator();
+	for (const session of sessions) {
+		if (session.countsAsSession) { acc.sessions += 1; }
+		acc.subAgentCalls += session.subAgentCalls;
+		acc.biggestSessionTokens = Math.max(acc.biggestSessionTokens, session.tokens);
+		if (session.analysis) { addAnalysis(acc, session.analysis); }
+	}
+	return acc;
+}
+
+/** The top entries of a count map, largest first; ties break on the name so the order is stable. */
+function rank(counts: Record<string, number>, displayName: (key: string) => string, limit = RANKING_LIMIT): WrappedRankedItem[] {
+	const merged = new Map<string, number>();
+	for (const [key, value] of Object.entries(counts)) {
+		if (!(value > 0)) { continue; }
+		const name = displayName(key);
+		merged.set(name, (merged.get(name) ?? 0) + value);
+	}
+	const total = [...merged.values()].reduce((sum, value) => sum + value, 0);
+	return [...merged.entries()]
+		.sort(([nameA, a], [nameB, b]) => b - a || nameA.localeCompare(nameB))
+		.slice(0, limit)
+		.map(([name, value]) => ({ name, value, share: safeDivide(value, total) }));
+}
+
+function toHabits(acc: HabitAccumulator, toolNameMap: Record<string, string>): WrappedHabits {
+	return {
+		analyzedSessions: acc.analyzedSessions,
+		toolCalls: acc.toolCalls,
+		distinctTools: Object.keys(acc.tools).length,
+		tools: rank(acc.tools, id => lookupKnownToolName(id, toolNameMap) ?? id),
+		mcpCalls: acc.mcpCalls,
+		mcpServers: rank(acc.mcpServers, name => name, 3),
+		skillCalls: acc.skillCalls,
+		askInteractions: acc.ask,
+		agenticInteractions: acc.agentic,
+		autonomousShare: acc.autonomyTotal > 0 ? acc.autonomous / acc.autonomyTotal : null,
+		userCorrections: acc.userCorrections,
+		contextReferences: acc.contextReferences,
+		subAgentCalls: acc.subAgentCalls,
+		longestSessionMs: acc.longestSessionMs,
+		biggestSessionTokens: acc.biggestSessionTokens,
+	};
+}
+
+/**
+ * Picks the usage archetype: the highest-scoring specific pattern, or the balanced
+ * "pair programmer" when none is pronounced. Scores are 0-1 shares, so the rule is readable:
+ * mostly ask mode, mostly terminal agents, mostly autonomous, heavy on MCP/skills/custom
+ * agents, or heavy on explicit context references.
+ */
+export function pickArchetype(acc: Pick<HabitAccumulator, 'ask' | 'agentic' | 'cli' | 'customAgent' | 'autonomous' | 'autonomyTotal' | 'mcpCalls' | 'toolCalls' | 'skillCalls' | 'contextReferences' | 'subAgentCalls' | 'sessions' | 'analyzedSessions'>): WrappedArchetype {
+	const interactions = acc.ask + acc.agentic;
+	const autonomousShare = acc.autonomyTotal > 0 ? acc.autonomous / acc.autonomyTotal : null;
+	const scores: Array<[WrappedArchetypeId, number]> = [
+		['delegator', Math.min(1, (autonomousShare ?? 0) * 0.8 + Math.min(1, safeDivide(acc.subAgentCalls, acc.sessions)) * 0.4)],
+		['toolsmith', Math.min(1, safeDivide(acc.mcpCalls, acc.toolCalls + acc.mcpCalls) * 2 + safeDivide(acc.customAgent + acc.skillCalls, interactions))],
+		['contextCurator', Math.min(1, safeDivide(acc.contextReferences, interactions))],
+		['terminalNative', safeDivide(acc.cli, interactions) * 0.75],
+		['conversationalist', safeDivide(acc.ask, interactions) * 0.75],
+	];
+	let best: [WrappedArchetypeId, number] = ['pairProgrammer', ARCHETYPE_THRESHOLD];
+	for (const candidate of scores) {
+		if (candidate[1] > best[1]) { best = candidate; }
+	}
+	return {
+		id: best[0],
+		agenticShare: safeDivide(acc.agentic, interactions),
+		autonomousShare,
+		toolCallsPerSession: safeDivide(acc.toolCalls + acc.mcpCalls, acc.analyzedSessions),
+	};
+}
+
+/** Monday-first weekday index (0-6) of a `YYYY-MM-DD` key. */
+function weekdayIndex(dayKey: string): number {
+	return (new Date(`${dayKey}T00:00:00.000Z`).getUTCDay() + 6) % 7;
+}
+
+function indexOfMax(values: readonly number[]): number {
+	let best = -1;
+	for (let i = 0; i < values.length; i++) {
+		if (values[i] > 0 && (best === -1 || values[i] > values[best])) { best = i; }
+	}
+	return best;
+}
+
+function chronotypeOf(peakHour: number): WrappedChronotype | null {
+	if (peakHour < 0) { return null; }
+	if (peakHour >= 5 && peakHour < 9) { return 'earlyBird'; }
+	if (peakHour >= 9 && peakHour < 18) { return 'daytime'; }
+	if (peakHour >= 18 && peakHour < 22) { return 'evening'; }
+	return 'nightOwl';
+}
+
+function buildRhythm(days: readonly DailyTokenStats[], sessions: readonly HabitSession[], localHour: (ms: number) => number): WrappedRhythm {
+	const weekdayTokens = new Array<number>(7).fill(0);
+	for (const day of days) { weekdayTokens[weekdayIndex(day.date)] += day.tokens; }
+	const hourSessions = new Array<number>(24).fill(0);
+	for (const session of sessions) {
+		if (!session.countsAsSession || Number.isNaN(session.firstInteractionMs)) { continue; }
+		const hour = localHour(session.firstInteractionMs);
+		if (hour >= 0 && hour < 24) { hourSessions[hour] += 1; }
+	}
+	const peakHour = indexOfMax(hourSessions);
+	return { weekdayTokens, topWeekday: indexOfMax(weekdayTokens), hourSessions, peakHour, chronotype: chronotypeOf(peakHour) };
+}
+
+/** Longest run of consecutive calendar days with activity; the latest run wins a tie. */
+function longestStreak(activeDayKeys: readonly string[]): WrappedStreak | null {
+	let best: WrappedStreak | null = null;
+	let runStart = '';
+	let previous = '';
+	let runLength = 0;
+	for (const day of activeDayKeys) {
+		if (previous && addDaysUtc(previous, 1) === day) {
+			runLength += 1;
+		} else {
+			runStart = day;
+			runLength = 1;
+		}
+		previous = day;
+		if (!best || runLength >= best.days) { best = { days: runLength, start: runStart, end: day }; }
+	}
+	return best;
+}
+
+interface MergedDays {
+	tokens: number;
+	interactions: number;
+	modelUsage: ModelUsage;
+	editors: Record<string, number>;
+	repositories: Record<string, number>;
+	languages: LanguageUsage;
+	linesAdded: number;
+	linesRemoved: number;
+}
+
+function mergeDays(days: readonly DailyTokenStats[]): MergedDays {
+	const merged: MergedDays = { tokens: 0, interactions: 0, modelUsage: {}, editors: {}, repositories: {}, languages: {}, linesAdded: 0, linesRemoved: 0 };
+	for (const day of days) {
+		merged.tokens += day.tokens;
+		merged.interactions += day.interactions;
+		addModelUsage(merged.modelUsage, day.modelUsage);
+		addCounts(merged.editors, Object.fromEntries(Object.entries(day.editorUsage).map(([name, usage]) => [name, usage.tokens])));
+		addCounts(merged.repositories, Object.fromEntries(Object.entries(day.repositoryUsage).map(([name, usage]) => [name, usage.tokens])));
+		if (day.languageUsage) { addLanguageUsage(merged.languages, day.languageUsage); }
+		merged.linesAdded += day.linesAdded ?? 0;
+		merged.linesRemoved += day.linesRemoved ?? 0;
+	}
+	return merged;
+}
+
+function buildTotals(merged: MergedDays, days: readonly DailyTokenStats[], pricing: WrappedBuildOptions['modelPricing']): WrappedTotals {
+	const impact = calculateEnvironmentalImpact(merged.modelUsage, merged.tokens, pricing);
+	let inputTokens = 0;
+	let cachedReadTokens = 0;
+	let unpricedTokens = 0;
+	for (const [model, usage] of Object.entries(merged.modelUsage)) {
+		inputTokens += usage.inputTokens;
+		cachedReadTokens += usage.cachedReadTokens ?? 0;
+		// A model with no price entry costs 0 here, so the estimate would silently leave it out:
+		// measure how much that is instead of hiding it.
+		const tokens = usage.inputTokens + usage.outputTokens;
+		if (tokens > 0 && calculateEstimatedCost({ [model]: usage }, pricing) === 0) { unpricedTokens += tokens; }
+	}
+	return {
+		tokens: merged.tokens,
+		sessions: countDistinctSessions(days),
+		interactions: merged.interactions,
+		activeDays: days.length,
+		costUsd: calculateEstimatedCost(merged.modelUsage, pricing),
+		co2Grams: impact.co2,
+		waterLiters: impact.waterUsage,
+		linesAdded: merged.linesAdded,
+		linesRemoved: merged.linesRemoved,
+		novels: merged.tokens / TOKENS_PER_NOVEL,
+		cacheReadShare: Math.min(1, safeDivide(cachedReadTokens, inputTokens)),
+		unpricedShare: Math.min(1, safeDivide(unpricedTokens, merged.tokens)),
+	};
+}
+
+function modelTokens(modelUsage: ModelUsage): Record<string, number> {
+	const tokens: Record<string, number> = {};
+	for (const [model, usage] of Object.entries(modelUsage)) {
+		if (isUnsafeObjectKey(model) || model === 'unknown') { continue; }
+		tokens[model] = usage.inputTokens + usage.outputTokens;
+	}
+	return tokens;
+}
+
+function languageLines(languages: LanguageUsage): Record<string, number> {
+	const lines: Record<string, number> = {};
+	for (const [extension, usage] of Object.entries(languages)) {
+		if (!isUnsafeObjectKey(extension)) { lines[extension] = usage.linesAdded + usage.linesRemoved; }
+	}
+	return lines;
+}
+
+function journeyPoint(month: string, days: readonly DailyTokenStats[], sessions: readonly HabitSession[]): WrappedJourneyPoint {
+	const acc = accumulateHabits(sessions.filter(session => session.lastDay.startsWith(month)));
+	return {
+		month,
+		tokensPerActiveDay: safeDivide(days.reduce((sum, day) => sum + day.tokens, 0), days.length),
+		agenticShare: safeDivide(acc.agentic, acc.ask + acc.agentic),
+		toolCallsPerSession: safeDivide(acc.toolCalls + acc.mcpCalls, acc.analyzedSessions),
+	};
+}
+
+/** The first and the latest month with enough activity to compare, or null when there are not two. */
+function buildJourney(days: readonly DailyTokenStats[], sessions: readonly HabitSession[]): WrappedPeriodData['journey'] {
+	const byMonth = new Map<string, DailyTokenStats[]>();
+	for (const day of days) {
+		const month = day.date.slice(0, 7);
+		const list = byMonth.get(month);
+		if (list) { list.push(day); } else { byMonth.set(month, [day]); }
+	}
+	const months = [...byMonth.entries()].filter(([, monthDays]) => monthDays.length >= JOURNEY_MIN_ACTIVE_DAYS).sort(([a], [b]) => a.localeCompare(b));
+	if (months.length < 2) { return null; }
+	const [firstMonth, firstDays] = months[0];
+	const [lastMonth, lastDays] = months[months.length - 1];
+	return { first: journeyPoint(firstMonth, firstDays, sessions), last: journeyPoint(lastMonth, lastDays, sessions) };
+}
+
+/** Every calendar month from the window's first day to its last, with that month's totals. */
+export function buildMonths(days: readonly DailyTokenStats[], startDay: string, endDay: string): WrappedMonth[] {
+	const months: WrappedMonth[] = [];
+	for (let month = startDay.slice(0, 7); month <= endDay.slice(0, 7); month = nextMonth(month)) {
+		const inMonth = days.filter(day => day.date.startsWith(month));
+		months.push({
+			month,
+			tokens: inMonth.reduce((sum, day) => sum + day.tokens, 0),
+			sessions: countDistinctSessions(inMonth),
+			activeDays: inMonth.length,
+		});
+	}
+	return months;
+}
+
+function nextMonth(month: string): string {
+	const [year, index] = month.split('-').map(Number);
+	return index === 12 ? `${year + 1}-01` : `${year}-${String(index + 1).padStart(2, '0')}`;
+}
+
+interface PeriodWindow {
+	id: WrappedPeriodId;
+	startDay: string;
+	endDay: string;
+	year?: number;
+}
+
+/**
+ * The windows Wrapped reports. `year` is the calendar year of `now`, except in January, when
+ * the year that just ended is the one worth reviewing.
+ */
+export function wrappedPeriodWindows(now: Date): PeriodWindow[] {
+	const today = toLocalDayKey(now);
+	const reviewLastYear = now.getMonth() === 0;
+	const year = reviewLastYear ? now.getFullYear() - 1 : now.getFullYear();
+	return [
+		{ id: 'year', year, startDay: `${year}-01-01`, endDay: reviewLastYear ? `${year}-12-31` : today },
+		{ id: 'last90', startDay: addDaysUtc(today, -89), endDay: today },
+		{ id: 'last30', startDay: addDaysUtc(today, -29), endDay: today },
+	];
+}
+
+function buildPeriod(window: PeriodWindow, allDays: readonly DailyTokenStats[], allSessions: readonly HabitSession[], options: WrappedBuildOptions): WrappedPeriodData {
+	const inWindow = (day: string): boolean => day >= window.startDay && day <= window.endDay;
+	const days = allDays.filter(day => inWindow(day.date) && day.tokens > 0);
+	const sessions = allSessions.filter(session => inWindow(session.lastDay));
+	const merged = mergeDays(days);
+	const tokensByDay = new Map(days.map(day => [day.date, day.tokens]));
+	const peak = days.reduce<DailyTokenStats | undefined>((best, day) => (!best || day.tokens > best.tokens ? day : best), undefined);
+	const habitAcc = accumulateHabits(sessions);
+	const models = modelTokens(merged.modelUsage);
+	const repositories = { ...merged.repositories };
+	delete repositories.Unknown;
+	return {
+		id: window.id,
+		...(window.year !== undefined ? { year: window.year } : {}),
+		startDay: window.startDay,
+		endDay: window.endDay,
+		totals: buildTotals(merged, days, options.modelPricing),
+		dailyTokens: getDayKeysInclusive(window.startDay, window.endDay).map(day => tokensByDay.get(day) ?? 0),
+		peakDay: peak ? { date: peak.date, tokens: peak.tokens } : null,
+		streak: longestStreak(days.map(day => day.date)),
+		rhythm: buildRhythm(days, sessions, options.localHour ?? (ms => new Date(ms).getHours())),
+		models: rank(models, getModelDisplayName),
+		modelCount: Object.keys(models).length,
+		editors: rank(merged.editors, name => name),
+		repositories: rank(repositories, getRepoDisplayName),
+		repositoryCount: Object.keys(repositories).length,
+		languages: rank(languageLines(merged.languages), extension => extension),
+		habits: toHabits(habitAcc, options.toolNameMap),
+		archetype: pickArchetype(habitAcc),
+		journey: buildJourney(days, sessions),
+		months: buildMonths(days, window.startDay, window.endDay),
+	};
+}
+
+/** Builds the whole Wrapped payload. The default period is the longest one that has any activity. */
+export function buildWrappedData(inputs: readonly WrappedSessionInput[], options: WrappedBuildOptions): WrappedData {
+	const { days, habitSessions } = collectSessions(inputs);
+	const periods = {} as Record<WrappedPeriodId, WrappedPeriodData>;
+	for (const window of wrappedPeriodWindows(options.now)) {
+		periods[window.id] = buildPeriod(window, days, habitSessions, options);
+	}
+	const defaultPeriod = WRAPPED_PERIOD_IDS.find(id => periods[id].totals.tokens > 0) ?? 'year';
+	return { generatedAt: options.now.toISOString(), defaultPeriod, periods };
+}

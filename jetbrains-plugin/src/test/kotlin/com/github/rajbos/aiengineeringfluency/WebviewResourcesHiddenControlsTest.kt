@@ -27,6 +27,11 @@ class WebviewResourcesHiddenControlsTest {
     }
 
     @Test
+    fun `the Wrapped button of the Details view is hidden, the plugin does not ship Wrapped`() {
+        assertTrue(hiddenSelectors("details").contains("#btn-wrapped"), "details: #btn-wrapped is not hidden")
+    }
+
+    @Test
     fun `the Efficiency nav button is hidden in every shipped view`() {
         for (view in listOf("details", "chart", "usage", "diagnostics", "environmental", "maturity", "fluency-level-viewer")) {
             assertTrue(hiddenSelectors(view).contains("#btn-efficiency"), "$view: #btn-efficiency is not hidden")

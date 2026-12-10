@@ -348,6 +348,57 @@ function initSchema(db: DatabaseSync): void {
 		);
 		CREATE INDEX IF NOT EXISTS idx_repo_ai_spend_repo_period ON repo_ai_spend(owner, repo, period);
 	`);
+
+	// Team budget + weekly digest state (issue #2804, team side — docs/specs/budgets-alerts.md).
+	// Additive tables: one advisory budget row per (UTC month, kind) set by an admin, an
+	// audit trail for admin mutations, and a singleton row tracking the last weekly
+	// digest delivery. Never widened with per-member budget data; per-member proximity is
+	// derived at read time and only ever leaves through admin-guarded routes.
+	db.exec(`
+		CREATE TABLE IF NOT EXISTS team_budgets (
+			id            INTEGER PRIMARY KEY,
+			month_key     TEXT NOT NULL,
+			limit_kind    TEXT NOT NULL CHECK (limit_kind IN ('tokens','cost_usd')),
+			limit_value   REAL NOT NULL,
+			warning_pct   REAL NOT NULL DEFAULT 80,
+			exceeded_pct  REAL NOT NULL DEFAULT 100,
+			created_by    TEXT NOT NULL,
+			created_at    TEXT NOT NULL DEFAULT (datetime('now')),
+			UNIQUE(month_key, limit_kind)
+		);
+		CREATE TABLE IF NOT EXISTS audit_log (
+			id          INTEGER PRIMARY KEY,
+			actor       TEXT NOT NULL,
+			action      TEXT NOT NULL,
+			detail_json TEXT,
+			created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+		);
+		CREATE INDEX IF NOT EXISTS idx_audit_log_created ON audit_log(created_at);
+		CREATE TABLE IF NOT EXISTS digest_state (
+			id                 INTEGER PRIMARY KEY CHECK (id = 1),
+			last_sent_period   TEXT,
+			last_sent_at       TEXT,
+			last_status        TEXT,
+			last_error         TEXT,
+			last_fluency_stage INTEGER
+		);
+	`);
+	// Wrapped reviews a member chose to publish to an anonymous link (src/wrappedShares.ts).
+	// `id` is the unguessable link token; one row per (user, period), so republishing a
+	// period keeps its link. `payload_json` holds only the validated public projection.
+	db.exec(`
+		CREATE TABLE IF NOT EXISTS wrapped_shares (
+			id           TEXT PRIMARY KEY,
+			user_id      INTEGER NOT NULL REFERENCES users(id),
+			period_key   TEXT NOT NULL,
+			payload_json TEXT NOT NULL,
+			image        BLOB,
+			created_at   TEXT NOT NULL,
+			updated_at   TEXT NOT NULL,
+			expires_at   TEXT NOT NULL,
+			UNIQUE(user_id, period_key)
+		);
+	`);
 }
 
 export type SchemaExtension = (db: DatabaseSync) => void;
@@ -912,4 +963,219 @@ export function getAdminDailyTotals(days: number): AdminDailyRow[] {
 		GROUP BY uu.day, u.github_login
 		ORDER BY uu.day, u.github_login
 	`).all(days) as unknown as AdminDailyRow[];
+}
+
+// ── Team budget & weekly digest state (issue #2804, team side) ─────────────────
+
+export type TeamBudgetKind = 'tokens' | 'cost_usd';
+
+/** One row of the `team_budgets` table (see the additive migration in initSchema). */
+export interface TeamBudgetRow {
+	id: number;
+	month_key: string;
+	limit_kind: TeamBudgetKind;
+	limit_value: number;
+	warning_pct: number;
+	exceeded_pct: number;
+	created_by: string;
+	created_at: string;
+}
+
+/** Upsert one team budget row for (monthKey, kind); returns the stored row. */
+export function upsertTeamBudget(
+	monthKey: string,
+	kind: TeamBudgetKind,
+	limitValue: number,
+	warningPct: number,
+	exceededPct: number,
+	createdBy: string,
+): TeamBudgetRow {
+	getDb().prepare(`
+		INSERT INTO team_budgets (month_key, limit_kind, limit_value, warning_pct, exceeded_pct, created_by)
+		VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT(month_key, limit_kind) DO UPDATE SET
+			limit_value  = excluded.limit_value,
+			warning_pct  = excluded.warning_pct,
+			exceeded_pct = excluded.exceeded_pct,
+			created_by   = excluded.created_by,
+			created_at   = datetime('now')
+	`).run(monthKey, kind, limitValue, warningPct, exceededPct, createdBy);
+	return getDb()
+		.prepare('SELECT * FROM team_budgets WHERE month_key = ? AND limit_kind = ?')
+		.get(monthKey, kind) as unknown as TeamBudgetRow;
+}
+
+/** Delete one team budget row; returns whether a row was actually removed. */
+export function deleteTeamBudget(monthKey: string, kind: TeamBudgetKind): boolean {
+	const result = getDb()
+		.prepare('DELETE FROM team_budgets WHERE month_key = ? AND limit_kind = ?')
+		.run(monthKey, kind);
+	return result.changes > 0;
+}
+
+/** All budget rows for one UTC month (0, 1 or 2 rows). */
+export function getTeamBudgets(monthKey: string): TeamBudgetRow[] {
+	return getDb()
+		.prepare('SELECT * FROM team_budgets WHERE month_key = ? ORDER BY limit_kind')
+		.all(monthKey) as unknown as TeamBudgetRow[];
+}
+
+export interface AuditLogRow {
+	id: number;
+	actor: string;
+	action: string;
+	detail_json: string | null;
+	created_at: string;
+}
+
+/** Append one admin-mutation audit entry (budget upsert/delete, manual digest send). */
+export function logAudit(actor: string, action: string, detail?: Record<string, unknown>): void {
+	getDb().prepare('INSERT INTO audit_log (actor, action, detail_json) VALUES (?, ?, ?)')
+		.run(actor, action, detail ? JSON.stringify(detail) : null);
+}
+
+/** Most recent audit entries, newest first. */
+export function getRecentAuditLog(limit = 50): AuditLogRow[] {
+	return getDb().prepare('SELECT * FROM audit_log ORDER BY id DESC LIMIT ?').all(limit) as unknown as AuditLogRow[];
+}
+
+export interface DigestStateRow {
+	last_sent_period: string | null;
+	last_sent_at: string | null;
+	last_status: string | null;
+	last_error: string | null;
+	last_fluency_stage: number | null;
+}
+
+/** The singleton digest_state row (all nulls before the first digest is sent). */
+export function getDigestState(): DigestStateRow {
+	const row = getDb().prepare(
+		'SELECT last_sent_period, last_sent_at, last_status, last_error, last_fluency_stage FROM digest_state WHERE id = 1',
+	).get() as unknown as DigestStateRow | undefined;
+	return row ?? {
+		last_sent_period: null, last_sent_at: null,
+		last_status: null, last_error: null, last_fluency_stage: null,
+	};
+}
+
+/** Record one digest delivery attempt (at-most-once-per-period state lives here). */
+export function recordDigestSend(periodKey: string, status: 'ok' | 'error', error: string | null, fluencyStage: number | null): void {
+	getDb().prepare(`
+		INSERT INTO digest_state (id, last_sent_period, last_sent_at, last_status, last_error, last_fluency_stage)
+		VALUES (1, ?, datetime('now'), ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET
+			last_sent_period   = excluded.last_sent_period,
+			last_sent_at       = excluded.last_sent_at,
+			last_status        = excluded.last_status,
+			last_error         = excluded.last_error,
+			last_fluency_stage = excluded.last_fluency_stage
+	`).run(periodKey, status, error, fluencyStage);
+}
+
+/** First and last UTC day (YYYY-MM-DD) of a YYYY-MM month key. */
+export function monthDayRange(monthKey: string): { startDay: string; endDay: string } {
+	const [year, month] = monthKey.split('-').map(Number);
+	const start = new Date(Date.UTC(year, month - 1, 1));
+	const end = new Date(Date.UTC(year, month, 0));
+	return { startDay: start.toISOString().slice(0, 10), endDay: end.toISOString().slice(0, 10) };
+}
+
+/** Team-aggregate spend for one UTC month, from the usage_uploads rollup. */
+export interface TeamMonthSpend {
+	monthKey: string;
+	tokens: number;
+	costUsd: number;
+	interactions: number;
+	sessions: number;
+	activeUsers: number;
+}
+
+/**
+ * Team spend for one UTC month — the same aggregation the team insights use, summed over
+ * all uploaders. `costUsd` is the sum of the uploaders' own cost estimates (the server has
+ * no pricing table of its own; the dashboard labels these as estimates). `sessions` comes
+ * from the validated activity counters. Never split per user here.
+ */
+export function getTeamMonthSpend(monthKey: string): TeamMonthSpend {
+	const { startDay, endDay } = monthDayRange(monthKey);
+	const rows = getDb().prepare(`
+		SELECT user_id, input_tokens, output_tokens, interactions, estimated_cost_usd, activity_json
+		FROM usage_uploads
+		WHERE day >= ? AND day <= ?
+	`).all(startDay, endDay) as unknown as Array<{
+		user_id: number; input_tokens: number; output_tokens: number; interactions: number;
+		estimated_cost_usd: number | null; activity_json: string | null;
+	}>;
+	let tokens = 0;
+	let costUsd = 0;
+	let interactions = 0;
+	let sessions = 0;
+	const users = new Set<number>();
+	for (const row of rows) {
+		tokens += row.input_tokens + row.output_tokens;
+		costUsd += row.estimated_cost_usd ?? 0;
+		interactions += row.interactions;
+		users.add(row.user_id);
+		if (row.activity_json) {
+			try {
+				const activity = JSON.parse(row.activity_json) as { sessions?: number };
+				sessions += typeof activity.sessions === 'number' && Number.isFinite(activity.sessions) ? activity.sessions : 0;
+			} catch { /* malformed stored activity: skip */ }
+		}
+	}
+	return { monthKey, tokens, costUsd, interactions, sessions, activeUsers: users.size };
+}
+
+/** Admin-only per-member month spend joined to the login. Never exposed on member routes. */
+export interface TeamMemberMonthSpend {
+	user_id: number;
+	github_login: string;
+	tokens: number;
+	costUsd: number;
+	interactions: number;
+}
+
+export function getTeamMemberMonthSpend(monthKey: string): TeamMemberMonthSpend[] {
+	const { startDay, endDay } = monthDayRange(monthKey);
+	const rows = getDb().prepare(`
+		SELECT
+			uu.user_id,
+			u.github_login,
+			SUM(uu.input_tokens + uu.output_tokens) AS tokens,
+			COALESCE(SUM(uu.estimated_cost_usd), 0) AS cost_usd,
+			SUM(uu.interactions)                    AS interactions
+		FROM usage_uploads uu
+		JOIN users u ON uu.user_id = u.id
+		WHERE uu.day >= ? AND uu.day <= ?
+		GROUP BY uu.user_id
+		ORDER BY tokens DESC
+	`).all(startDay, endDay) as unknown as Array<{
+		user_id: number; github_login: string; tokens: number; cost_usd: number; interactions: number;
+	}>;
+	return rows.map(r => ({
+		user_id: r.user_id,
+		github_login: r.github_login,
+		tokens: r.tokens,
+		costUsd: r.cost_usd,
+		interactions: r.interactions,
+	}));
+}
+
+/** Team-only daily totals (no per-user split), for the digest's day-anomaly scan. */
+export interface TeamDailyTotalRow {
+	day: string;
+	totalTokens: number;
+	interactions: number;
+}
+
+export function getTeamDailyTotals(startDay: string, endDay: string): TeamDailyTotalRow[] {
+	return getDb().prepare(`
+		SELECT day,
+			SUM(input_tokens + output_tokens) AS totalTokens,
+			SUM(interactions)                 AS interactions
+		FROM usage_uploads
+		WHERE day >= ? AND day <= ?
+		GROUP BY day
+		ORDER BY day
+	`).all(startDay, endDay) as unknown as TeamDailyTotalRow[];
 }
