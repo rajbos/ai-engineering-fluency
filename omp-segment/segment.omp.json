@@ -2,6 +2,7 @@
   "_comment": "Paste this segment object into a 'segments' array inside a block in your oh-my-posh theme file.",
   "_comment2": "Requires: ai-engineering-fluency CLI installed globally (npm install -g @rajbos/ai-engineering-fluency)",
   "_comment3": "The Copilot icon (\\uec1e) requires a Nerd Font. Remove it if you do not use one.",
+  "_comment4": "Optional API mode: with AI_ENGINEERING_FLUENCY_API_URL + AI_ENGINEERING_FLUENCY_API_TOKEN set (pointing at a running 'ai-engineering-fluency serve'), 'segment' reads /usage from the API instead — see README.md 'API mode'.",
   "type": "text",
   "style": "diamond",
   "leading_diamond": "\ue0b6",

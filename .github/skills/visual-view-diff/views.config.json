@@ -107,6 +107,121 @@
       ]
     },
     {
+      "id": "wrapped",
+      "title": "Wrapped",
+      "bundle": "wrapped",
+      "global": "__INITIAL_WRAPPED__",
+      "fixture": "wrapped.json",
+      "states": [
+        {
+          "id": "scale",
+          "title": "The scale of it",
+          "steps": [{ "click": ".segment[data-slide=\"1\"]" }],
+          "expect": ".slide-scale"
+        },
+        {
+          "id": "skyline",
+          "title": "Skyline: peak day and streak",
+          "steps": [{ "click": ".segment[data-slide=\"2\"]" }],
+          "expect": ".slide-skyline"
+        },
+        {
+          "id": "models",
+          "title": "Top models",
+          "steps": [{ "click": ".segment[data-slide=\"3\"]" }],
+          "expect": ".slide-models"
+        },
+        {
+          "id": "tools",
+          "title": "Top tools",
+          "steps": [{ "click": ".segment[data-slide=\"4\"]" }],
+          "expect": ".slide-tools"
+        },
+        {
+          "id": "places",
+          "title": "Editors, repositories and file types",
+          "steps": [{ "click": ".segment[data-slide=\"5\"]" }],
+          "expect": ".slide-places"
+        },
+        {
+          "id": "rhythm",
+          "title": "Rhythm",
+          "steps": [{ "click": ".segment[data-slide=\"6\"]" }],
+          "expect": ".slide-rhythm"
+        },
+        {
+          "id": "archetype",
+          "title": "Style archetype",
+          "steps": [{ "click": ".segment[data-slide=\"7\"]" }],
+          "expect": ".slide-archetype"
+        },
+        {
+          "id": "moments",
+          "title": "Moments",
+          "steps": [{ "click": ".segment[data-slide=\"8\"]" }],
+          "expect": ".slide-moments"
+        },
+        {
+          "id": "journey",
+          "title": "First month versus latest",
+          "steps": [{ "click": ".segment[data-slide=\"9\"]" }],
+          "expect": ".slide-journey"
+        },
+        {
+          "id": "fluency",
+          "title": "Fluency over time",
+          "steps": [{ "click": ".segment[data-slide=\"10\"]" }],
+          "expect": ".slide-fluency"
+        },
+        {
+          "id": "months",
+          "title": "Month by month",
+          "steps": [{ "click": ".segment[data-slide=\"11\"]" }],
+          "expect": ".slide-months"
+        },
+        {
+          "id": "coverage",
+          "title": "How this was counted",
+          "steps": [{ "click": ".segment[data-slide=\"11\"]" }, { "click": ".slide-months [data-open-coverage]" }],
+          "expect": ".coverage"
+        },
+        {
+          "id": "summary",
+          "title": "Summary card",
+          "steps": [{ "click": ".segment[data-slide=\"12\"]" }],
+          "expect": ".slide-summary"
+        },
+        {
+          "id": "last30",
+          "title": "Last 30 days period",
+          "steps": [{ "select": "#wrapped-period", "value": "last30" }, { "click": ".segment[data-slide=\"2\"]" }],
+          "expect": ".slide-skyline"
+        }
+      ],
+      "scenarios": [
+        {
+          "name": "Step through the story, switch period, save, copy and share the summary",
+          "expect": "#wrapped-slide",
+          "steps": [
+            { "click": "#wrapped-start" },
+            { "click": "#wrapped-next" },
+            { "click": "#wrapped-prev" },
+            { "select": "#wrapped-period", "value": "last90" },
+            { "select": "#wrapped-period", "value": "year" },
+            { "click": ".segment[data-slide=\"12\"]" },
+            { "click": ".slide-summary [data-open-coverage]" },
+            { "click": "#wrapped-open-chart", "expectPosted": "openChart" },
+            { "click": "#wrapped-coverage-close" },
+            { "click": "#wrapped-copy", "expectPosted": "copySummary" },
+            { "click": "#wrapped-save", "expectPosted": "saveImage" },
+            { "click": "#wrapped-share", "expectPosted": "share" },
+            { "click": "#wrapped-replay" },
+            { "click": "#wrapped-refresh", "expectPosted": "refresh" }
+          ]
+        }
+      ]
+    },
+    {
       "id": "environmental",
       "title": "Environmental Impact",
       "bundle": "environmental",
@@ -211,40 +326,6 @@
         "leaf button fails to render at all, which takes the visual diff, the CI",
         "screenshots and the release video's shot of that tab down with it."
       ],
-      "scenarios": [
-        {
-          "name": "Tools tab: repository memories Ask Copilot and Open file buttons",
-          "expect": "#section-server-memories",
-          "$comment": [
-            "The one-pass crawl only clicks the initial tab, so it never reaches these",
-            "buttons. Ask Copilot posts draftServerMemoryPromotion (the host re-probes the",
-            "target and drafts, never submits); Open file posts openServerMemoryCitation for a documented",
-            "memory's cited file. expectPosted fails the step if the message is not sent."
-          ],
-          "steps": [
-            { "click": ".group-tab[data-group=\"workspace\"]" },
-            { "click": ".tab-button[data-tab=\"tools\"]" },
-            { "click": "#section-server-memories .server-memory-draft-btn", "expectPosted": "draftServerMemoryPromotion" },
-            { "click": "#section-server-memories .server-memory-open-btn", "expectPosted": "openServerMemoryCitation" }
-          ]
-        },
-        {
-          "name": "Optimization backlog Preview and Apply buttons post their messages",
-          "expect": "#section-optimization-backlog",
-          "$comment": [
-            "The one-pass crawl only clicks the initial tab, so it never reaches these",
-            "buttons. Preview posts backlogPreview (the host plans a dry run); Apply posts",
-            "backlogApply (the host writes inside the workspace only). expectPosted fails",
-            "the step if the message is not sent."
-          ],
-          "steps": [
-            { "click": ".group-tab[data-group=\"coaching\"]" },
-            { "click": ".tab-button[data-tab=\"insights\"]" },
-            { "click": "#section-optimization-backlog .backlog-item[data-id=\"create-skill-1a2b3c4d\"] .backlog-preview-btn", "expectPosted": "backlogPreview" },
-            { "click": "#section-optimization-backlog .backlog-item[data-id=\"create-skill-1a2b3c4d\"] .backlog-apply-btn", "expectPosted": "backlogApply" }
-          ]
-        }
-      ],
       "states": [
         {
           "id": "sessions",
@@ -283,9 +364,7 @@
           "title": "Coaching › Insights with the Optimization backlog section",
           "$comment": [
             "The backlog section renders from the shared payload's optimizationBacklog",
-            "items. Preview/Apply post backlogPreview/backlogApply to the host, which",
-            "plans (dry run) or writes inside the workspace; the scenario below asserts",
-            "those messages are actually sent."
+            "items. The scenario below covers the Preview, Apply and confirm buttons."
           ],
           "steps": [
             { "click": ".group-tab[data-group=\"coaching\"]" },
@@ -456,6 +535,42 @@
         }
       ],
       "scenarios": [
+        {
+          "name": "Workspace Health: repository memories Ask Copilot and Open file buttons",
+          "expect": ".group-tab[data-group=\"workspace\"]",
+          "$comment": [
+            "The one-pass crawl only clicks the initial tab, so it never reaches these",
+            "buttons. Ask Copilot posts draftServerMemoryPromotion (the host re-probes the",
+            "target and drafts, never submits); Open file posts openServerMemoryCitation for a documented",
+            "memory's cited file. expectPosted fails the step if the message is not sent."
+          ],
+          "steps": [
+            { "click": ".group-tab[data-group=\"workspace\"]" },
+            { "click": ".tab-button[data-tab=\"health\"]", "expect": "#section-server-memories" },
+            { "click": "#section-server-memories .server-memory-draft-btn", "expectPosted": "draftServerMemoryPromotion" },
+            { "click": "#section-server-memories .server-memory-open-btn", "expectPosted": "openServerMemoryCitation" }
+          ]
+        },
+        {
+          "name": "Optimization backlog previews first, and only a confirmed Apply posts backlogApply",
+          "expect": ".group-tab[data-group=\"coaching\"]",
+          "$comment": [
+            "The one-pass crawl only clicks the initial tab, so it never reaches these buttons.",
+            "Apply must ask for a preview first: backlogApply writes workspace files, so only",
+            "the confirm button inside an Apply-started preview may post it. The host's replies",
+            "are injected with post steps."
+          ],
+          "steps": [
+            { "click": ".group-tab[data-group=\"coaching\"]" },
+            { "click": ".tab-button[data-tab=\"insights\"]", "expect": "#section-optimization-backlog" },
+            { "click": "#section-optimization-backlog .backlog-item[data-id=\"create-skill-1a2b3c4d\"] .backlog-preview-btn", "expectPosted": "backlogPreview" },
+            { "post": { "command": "backlogPreviewResult", "id": "create-skill-1a2b3c4d", "ok": true, "promptsIncluded": false, "changeSet": { "changes": [{ "action": "create", "path": "/work/web-app/.github/skills/linter-fix/SKILL.md", "after": "[content hidden]" }], "notes": [] }, "description": "create /work/web-app/.github/skills/linter-fix/SKILL.md", "notes": [], "dryRun": { "applied": 1, "skipped": [] } }, "expect": "#section-optimization-backlog .backlog-item[data-id=\"create-skill-1a2b3c4d\"] .backlog-diff", "expectHidden": "#section-optimization-backlog .backlog-item[data-id=\"create-skill-1a2b3c4d\"] .backlog-confirm-btn" },
+            { "click": "#section-optimization-backlog .backlog-item[data-id=\"create-skill-1a2b3c4d\"] .backlog-apply-btn", "expectPosted": "backlogPreview" },
+            { "post": { "command": "backlogPreviewResult", "id": "create-skill-1a2b3c4d", "ok": true, "promptsIncluded": false, "changeSet": { "changes": [{ "action": "create", "path": "/work/web-app/.github/skills/linter-fix/SKILL.md", "after": "[content hidden]" }], "notes": [] }, "description": "create /work/web-app/.github/skills/linter-fix/SKILL.md", "notes": [], "dryRun": { "applied": 1, "skipped": [] } }, "expect": "#section-optimization-backlog .backlog-item[data-id=\"create-skill-1a2b3c4d\"] .backlog-confirm-btn" },
+            { "click": "#section-optimization-backlog .backlog-item[data-id=\"create-skill-1a2b3c4d\"] .backlog-confirm-btn", "expectPosted": "backlogApply" },
+            { "post": { "command": "backlogApplied", "id": "create-skill-1a2b3c4d", "ok": true, "applied": [{ "action": "create", "path": "/work/web-app/.github/skills/linter-fix/SKILL.md" }], "skipped": [], "notes": [] }, "expect": "#section-optimization-backlog .backlog-item[data-id=\"create-skill-1a2b3c4d\"] .backlog-apply-btn:disabled" }
+          ]
+        },
         {
           "name": "Tools tab: MCP Tools By Server / By Tool toggle switches the table both ways",
           "expect": "#tab-panel-tools",

@@ -1259,13 +1259,6 @@ todaySessions?: TodaySessionSummary[];
 recentSessions?: { last7: TodaySessionSummary[]; last30: TodaySessionSummary[]; currentMonth: TodaySessionSummary[] };
 /** Optional tool curation analysis (VS Code only; absent in CLI/VS/JetBrains). */
 curationAnalysis?: ToolCurationAnalysis | null;
-/**
- * The optimization backlog as sent to a view/JSON payload (see
- * src/optimizationBacklog.ts): the item list only, never the `apply` functions —
- * hosts recompute the items when the user previews/applies. Null when the host
- * has no workspace to confine changes to.
- */
-optimizationBacklog?: OptimizationBacklogView | null;
 /** Automatic context compactions observed across recent Copilot CLI and Claude sessions. */
 autoCompactionsLast7Days?: AutomaticCompactionStats;
 /**
@@ -1953,29 +1946,6 @@ export interface ToolCurationAnalysis {
   estimatedPromptBloat: { totalTokens: number; byServer: Record<string, number> };
   /** Prioritised list of recommendations. */
   recommendations: ToolCurationRecommendation[];
-}
-
-// ---------------------------------------------------------------------------
-// Optimization Backlog
-// ---------------------------------------------------------------------------
-
-/**
- * One optimization-backlog item as sent to a webview/JSON payload
- * (see src/optimizationBacklog.ts): the serializable fields only, never the
- * `apply` planning function — hosts recompute items when the user previews/applies.
- */
-export interface OptimizationBacklogItemView {
-  /** Stable id (`<kind>-<hash of the finding>`). */
-  id: string;
-  kind: 'create-skill' | 'remove-unused-mcp' | 'remove-unused-skill' | 'promote-memory';
-  title: string;
-  /** Human-readable evidence for the finding (counts, files — never full prompt text). */
-  evidence: string;
-}
-
-/** The optimization backlog payload shape: the item list, nothing else. */
-export interface OptimizationBacklogView {
-  items: OptimizationBacklogItemView[];
 }
 
 // ---------------------------------------------------------------------------

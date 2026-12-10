@@ -55,6 +55,41 @@ export {
 } from './teamInsights.js';
 export { computeTeamPracticeInsights, computeTeamPracticeInsightsFromRows, computeAdminPracticeInsights } from './teamPracticeInsights.js';
 
+// Team budget (issue #2804, team side) — the member-safe status is the team aggregate;
+// the per-member proximity is admin-only and must only be served behind an admin check.
+export {
+	computeTeamBudgetStatus,
+	computeAdminBudgetMembers,
+	setTeamBudget,
+	clearTeamBudget,
+	validateTeamBudgetPayload,
+	budgetStateForPct,
+	resolveThresholds,
+	DEFAULT_WARNING_THRESHOLD_PCT,
+	DEFAULT_EXCEEDED_THRESHOLD_PCT,
+	type TeamBudgetStatus,
+	type TeamBudgetMemberProximity,
+	type TeamBudgetPayload,
+	type BudgetState,
+} from './teamBudget.js';
+
+// Weekly digest webhook (issue #2804 §4) — aggregate team payloads only.
+export {
+	buildTeamDigest,
+	currentDigestPeriod,
+	sendDigest,
+	runDigestNow,
+	maybeSendScheduledDigest,
+	getDigestConfigFromEnv,
+	adaptPayloadForUrl,
+	digestMarkdown,
+	type WeeklyDigestPayload,
+	type DigestPeriod,
+	type DigestConfig,
+	type DigestSendResult,
+	type ScheduledDigestResult,
+} from './digest.js';
+
 // Auth — reuse so downstream endpoints authenticate the *same* user as core uploads.
 // This is what makes the two datasets joinable on `user_id`.
 export {
@@ -98,6 +133,24 @@ export {
 	getAdminUserSummaries,
 	getAdminDailyTotals,
 	getAdminPracticeRows,
+	upsertTeamBudget,
+	deleteTeamBudget,
+	getTeamBudgets,
+	logAudit,
+	getRecentAuditLog,
+	getDigestState,
+	recordDigestSend,
+	monthDayRange,
+	getTeamMonthSpend,
+	getTeamMemberMonthSpend,
+	getTeamDailyTotals,
+	type TeamBudgetKind,
+	type TeamBudgetRow,
+	type AuditLogRow,
+	type DigestStateRow,
+	type TeamMonthSpend,
+	type TeamMemberMonthSpend,
+	type TeamDailyTotalRow,
 	type SchemaExtension,
 	type UserRow,
 	type UserUsageSummary,

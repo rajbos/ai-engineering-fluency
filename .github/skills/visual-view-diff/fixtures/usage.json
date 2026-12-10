@@ -3263,12 +3263,13 @@
     "recommendations": []
   },
   "optimizationBacklog": {
+    "promptsIncluded": false,
     "items": [
       {
         "id": "create-skill-1a2b3c4d",
         "kind": "create-skill",
-        "title": "Create skill \"linter-fix\" for a repeated task",
-        "evidence": "12 sessions across acme/web-app, acme/data-tools; last seen 2026-03-14"
+        "title": "Create a skill for a repeated task",
+        "evidence": "12 similar sessions across acme/web-app, acme/data-tools"
       },
       {
         "id": "remove-unused-mcp-5e6f7a8b",

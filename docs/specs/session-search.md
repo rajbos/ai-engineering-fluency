@@ -21,10 +21,10 @@ knowledge base — **all local, nothing uploaded**.
 
 | Slice | State |
 |---|---|
-| Shared index — `src/sessionSearchIndex.ts` | **Landed** (this PR): incremental on-disk inverted index, content extraction, persistence |
-| Query API — `src/sessionSearch.ts` | **Landed**: text + filters → ranked hits with snippets; unit tests incl. 100k-message perf |
-| CLI `query` command (+ `--json`) | **Landed**: `cli/src/commands/query.ts`, wired in `program.ts`, tests in `cli/src/test/query.test.ts` |
-| Extension search UI (log viewer search box / session-list search) | **Designed below, not implemented** — next PR |
+| Shared index — `src/sessionSearchIndex.ts` | **Landed** (PR #2837, merged): incremental on-disk inverted index, content extraction, persistence |
+| Query API — `src/sessionSearch.ts` | **Landed** (PR #2837, merged): text + filters → ranked hits with snippets; unit tests incl. 100k-message perf |
+| CLI `query` command (+ `--json`) | **Landed** (PR #2837, merged): `cli/src/commands/query.ts`, wired in `program.ts`, tests in `cli/src/test/query.test.ts` |
+| Extension search UI (log-viewer search box + Usage Analysis sessions-tab search, deep-linking to the matching turn) | **Landed** (this PR): host service + webview wiring, see below |
 | Sharing server / team search | Out of scope (privacy contract) — possible later as aggregate-only follow-up |
 
 ## Design
@@ -62,6 +62,12 @@ src/sessionSearch.ts searchIndex() ──▶ ranked hits with snippets ──▶
 - **Graceful degradation**: sessions from adapters without `buildTurns()` (Copilot Chat paths,
   JetBrains msgpack) or with unparseable content are indexed with zero messages — they never match
   and never fail the run.
+- **Recency cap**: at most `DEFAULT_MAX_INDEXED_SESSIONS` (5,000) sessions stay indexed, ranked by
+  last interaction (falling back to the newest message timestamp); older sessions are dropped via
+  `enforceSessionCap()`, which rewrites the surviving sessions' ordinals in all postings so a
+  dropped session can never match, and the update stats report the dropped count as `capped`. This
+  bounds `search-index.json` (~88 MB on a years-long history without it) at a fixed session count.
+  Hosts override via `updateSearchIndex(..., { maxSessions })`; `0` disables the cap.
 - **Message extraction** reuses the shared parsers: `buildTurns()` for adapter-owned files;
   `extractMessagesFromSessionContent()` (delta JSONL via `reconstructJsonlStateAsync`, VS Code
   JSON `requests`/`history`, event JSONL `user.message`/`assistant.message`) for the rest. No
@@ -98,32 +104,35 @@ src/sessionSearch.ts searchIndex() ──▶ ranked hits with snippets ──▶
 - Queries over 100k+ messages return in < 1s — asserted in `src/test/sessionSearchIndex.test.ts`
   with 200 sessions × 500 synthetic messages (build + two queries measured together).
 
-## Extension search UI — designed next (not in this PR)
+## Extension search UI — implemented
 
-Goal: a search box in the **Session Log Viewer** and/or a lightweight **Search** section in the
-session list, running the same shared `searchIndex()` and deep-linking into the session viewer at
-the matching turn.
-
-1. **Index build in the extension host**: reuse the same shared modules with the extension's
-   `this.ecosystems` adapters; store the index under `globalStorage` (not the CLI's cache dir) with
-   the same atomic-write/versioning. Build lazily on first search, incrementally on the existing
-   5-minute refresh (fingerprints come from `statSessionFile()` + `getLastActivity()`).
-2. **Log viewer search box**: a filter input above the turn list that runs `searchIndex()` scoped
-   to the open session (or across all sessions, with a scope toggle); matches highlight in the
-   rendered turn text and clicking a cross-session result opens that session at `turnNumber`.
-3. **Session-list search**: a "Search" tab/section listing result rows (session title, editor,
-   repo, snippet, score) that deep-link into the viewer.
-4. **Empty state**: when the index is absent/empty, show a friendly "search your history" empty
-   state with a "Build index" action — never a blank/broken view (JetBrains/VS/desktop/copilot-app
-   render the same payloads and must not show an empty search UI).
-
-### Extension checklist when implemented
-
-- New webview strings → `package.nls.json` + `package.nls.zh-cn.json` + `l10n.test.ts` coverage.
-- New view/tab → `.github/skills/visual-view-diff/views.config.json` entry, and
-  `pnpm run check:contract` + `check:interaction` (+ `visual:diff`) must pass.
-- No per-host search logic: the webview sends `{ type: 'searchSessions', query }`, the extension
-  host calls the shared `searchIndex()` and posts back hits.
+- **Host service** — `vscode-extension/src/backend/sessionSearchService.ts` (no `vscode` imports;
+  deps injected, unit-tested in `test/unit/sessionSearchService.test.ts`): lazily builds and
+  incrementally updates the index at `globalStorage/search-index.json` through the shared
+  `src/sessionSearchIndex.ts`, using the extension's `ecosystems`, `statSessionFile()` and
+  adapter `getLastActivity()` for fingerprints (same rules as the CLI). Queries run through the
+  shared `src/sessionSearch.ts` — no per-host search logic.
+- **Message flow** — webviews post `{ command: 'searchSessions', requestId, query }`; the host
+  (Usage Analysis handler map + log-viewer handler) answers with
+  `{ command: 'searchResults', requestId, response | error }`. `check:contract` covers both
+  directions.
+- **Log viewer** — search box in the turns header (`webview/logviewer/searchPanel.ts`); results
+  render grouped "In this session" / "Other sessions"; a hit in the open session scrolls to and
+  highlights the turn, a hit elsewhere posts `openSearchResult` → `showLogViewer(file, turnNumber)`.
+- **Usage Analysis sessions tab** — search bar above the sessions table
+  (`webview/usage/sessionSearch.ts`); result rows post the existing `openSessionFile` command with
+  `{ file, turnNumber }`, deep-linking into the log viewer at the matching turn.
+- **Shared rendering** — `webview/shared/searchResults.ts` builds the bar and result rows for both
+  views; styles live in `webview/shared/theme.css` (CSS variables only).
+- **Empty state / other hosts** — the payloads carry `searchSupported: true` only from the
+  extension host; webviews hide the search box when it is absent, so desktop/JetBrains/VS hosts
+  that ship these bundles without an index show no dead search UI. Empty index / no matches /
+  error are localized empty states (`search.emptyIndex` / `search.noMatches` / `search.error`).
+- **Localization** — 13 `search.*` keys in `package.nls.json` + `package.nls.zh-cn.json` +
+  `webviewKeys.json` (+ regenerated `webviewStrings.generated.json`), with `l10n.test.ts`
+  coverage in both locales. No new webview panel or tab was added, so no
+  `views.config.json` registration was needed (and `.github/**` is untouched by this PR);
+  `check:contract` and `check:interaction` pass.
 
 ## Privacy contract
 
@@ -144,9 +153,9 @@ the matching turn.
 
 ## Acceptance criteria (from the issue) — where each lands
 
-- [x] `src/sessionSearchIndex.ts` + tests: incremental indexing, empty/missing data, adapters without turns skipped safely
+- [x] `src/sessionSearchIndex.ts` + tests: incremental indexing, empty/missing data, adapters without turns skipped safely, 5,000-session recency cap (`enforceSessionCap` rewrites postings so dropped sessions cannot alias a renumbered ordinal; `capped` stat)
 - [x] `src/sessionSearch.ts` + tests: text + filters → ranked results with snippets; recency + term frequency; no external services
 - [x] CLI `query` incl. `--json`, wired like other commands, tests in `cli/src/test/`
-- [ ] Extension log-viewer/session-list search with localized strings and webview contract checks — **designed above, next PR**
+- [x] Extension log-viewer/session-list search with localized strings (`search.*` keys + `l10n.test.ts` coverage) and webview contract checks (`check:contract` / `check:interaction` pass); friendly empty state via `searchSupported` for hosts without an index
 - [x] Privacy: 100% local; documented in `docs/cli/README.md` and `docs/features/SESSION-SEARCH.md`
 - [x] Performance: incremental first build; 100k+ message queries < 1s measured in tests

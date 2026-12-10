@@ -103,6 +103,7 @@ object WebviewResources {
                        JetBrains doesn't address here). */
                     #btn-diagnostics,
                     #btn-efficiency,
+                    #btn-wrapped,
                     #btn-open-tool-families-settings,
                     #view-repository,
                     .share-section,

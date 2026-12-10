@@ -4,7 +4,8 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
-	collectBacklog, writeChangeSet, describeChangeSet, describeFileChange, toBacklogItemViews, backlogItemId, isInsideWorkspace, removeMcpServerFromJson,
+	collectBacklog, writeChangeSet, describeChangeSet, backlogItemId, isInsideWorkspace, removeMcpServerFromJson,
+	redactChangeSet, toBacklogJson,
 } from '../optimizationBacklog';
 import type { RepeatedTaskCluster, RepeatedTaskReport, ToolCurationAnalysis, ServerMemoriesAnalysis } from '../types';
 
@@ -133,28 +134,110 @@ test('empty input gives an empty backlog; helpers behave', () => {
 	assert.match(describeChangeSet({ changes: [{ action: 'create', path: '/p', after: 'a' }], notes: ['n'] }), /create \/p\n\+ a\nnote: n/);
 });
 
-test('toBacklogItemViews: serializable view carries id/kind/title/evidence and no apply function', () => {
+test('toBacklogJson withholds prompt-derived skill names unless prompts are included', () => {
 	const root = tmp();
 	try {
-		const items = collectBacklog({ workspaceRoot: root, repeatedTasks: report(cluster()), curation: curation(root) });
-		const view = toBacklogItemViews(items);
-		assert.equal(view.items.length, 2);
-		for (const item of view.items) {
-			assert.deepEqual(Object.keys(item).sort(), ['evidence', 'id', 'kind', 'title']);
-			assert.equal(typeof (item as any).apply, 'undefined');
-		}
-		// Round-trips through JSON unchanged (it is a payload).
-		assert.deepEqual(JSON.parse(JSON.stringify(view)), view);
-		// The view never carries prompt text even though the scaffold input did.
-		assert.ok(!JSON.stringify(view).includes('SECRET'));
+		const items = collectBacklog({ workspaceRoot: root, repeatedTasks: report(cluster()) });
+		const redacted = toBacklogJson(items, false);
+		assert.equal(redacted.promptsIncluded, false);
+		assert.ok(!JSON.stringify(redacted).includes('release-notes'));
+		assert.equal(redacted.items[0].title, 'Create a skill for a repeated task');
+		assert.equal(redacted.items[0].id, items[0].id);
+		assert.equal(redacted.items[0].kind, 'create-skill');
+		assert.ok(redacted.items[0].evidence.length > 0);
+		const full = toBacklogJson(items, true);
+		assert.equal(full.promptsIncluded, true);
+		assert.ok(full.items[0].title.includes('release-notes'));
 	} finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('describeFileChange: per-change preview lines for create/modify/rename', () => {
-	assert.deepEqual(describeFileChange({ action: 'create', path: '/p', after: 'a\nb' }), ['create /p', '+ a', '+ b']);
-	assert.deepEqual(
-		describeFileChange({ action: 'modify', path: '/p', before: 'a\nb', after: 'a\nc' }),
-		['modify /p', '- b', '+ c'],
-	);
-	assert.deepEqual(describeFileChange({ action: 'rename', path: '/p', renameTo: '/p.bak' }), ['rename /p -> /p.bak']);
+test('redactChangeSet hides file contents but keeps the change structure', () => {
+	const root = tmp();
+	try {
+		const [item] = collectBacklog({ workspaceRoot: root, repeatedTasks: report(cluster()) });
+		const plan = item.apply();
+		const redacted = redactChangeSet(plan);
+		assert.equal(redacted.changes.length, plan.changes.length);
+		assert.equal(redacted.changes[0].action, 'create');
+		assert.equal(redacted.changes[0].path, plan.changes[0].path);
+		assert.match(redacted.changes[0].after!, /^<redacted \d+ chars, sha256:[0-9a-f]{12}>$/, 'content replaced by a placeholder');
+		assert.ok(!describeChangeSet(redacted).includes('SECRET'));
+		// The redaction is stable: same content, same placeholder hash.
+		assert.equal(redactChangeSet(plan).changes[0].after, redacted.changes[0].after);
+		// The original plan is untouched.
+		assert.ok(plan.changes[0].after!.includes('release-notes'));
+	} finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('writeChangeSet dry run reports no-clobber violations instead of promising them', () => {
+	const root = tmp();
+	try {
+		const f = path.join(root, 'f.txt');
+		fs.writeFileSync(f, 'changed on disk');
+		// A stale modify and an already-existing create are both refused by the dry run.
+		const dry = writeChangeSet({
+			changes: [
+				{ action: 'modify', path: f, before: 'old', after: 'new' },
+				{ action: 'create', path: f, after: 'something else' },
+				{ action: 'rename', path: path.join(root, 'gone.txt'), renameTo: path.join(root, 'gone.txt.bak') },
+			],
+			notes: [],
+		}, root, { dryRun: true });
+		assert.equal(dry.applied.length, 0);
+		assert.deepEqual(dry.skipped.map(s => s.slice(s.lastIndexOf(': ') + 2)), ['changed since it was planned', 'already exists', 'source file is gone']);
+		assert.equal(fs.readFileSync(f, 'utf8'), 'changed on disk');
+		// A matching modify passes the dry run and still writes nothing.
+		const ok = writeChangeSet({ changes: [{ action: 'modify', path: f, before: 'changed on disk', after: 'new' }], notes: [] }, root);
+		assert.equal(ok.applied.length, 1);
+		assert.equal(fs.readFileSync(f, 'utf8'), 'changed on disk');
+	} finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('writeChangeSet revalidates paths at write time, including through a symlink', () => {
+	const root = tmp(); const outside = tmp();
+	try {
+		const target = path.join(outside, 'secret.txt');
+		fs.writeFileSync(target, 'outside');
+		// Lexical escape is refused without any filesystem help.
+		const escape = writeChangeSet({ changes: [{ action: 'create', path: path.join(root, '..', 'escape.txt'), after: 'x' }], notes: [] }, root, { dryRun: false });
+		assert.equal(escape.applied.length, 0);
+		assert.ok(escape.skipped[0].includes('outside the workspace'));
+		// A symlink inside the workspace that points outside is refused too — but only
+		// where symlinks can be created (Windows needs privileges, so skip there).
+		let link: string | undefined;
+		try {
+			link = path.join(root, 'link.txt');
+			fs.symlinkSync(target, link);
+		} catch {
+			link = undefined;
+		}
+		if (link) {
+			const viaLink = writeChangeSet({ changes: [{ action: 'modify', path: link, before: 'outside', after: 'pwned' }], notes: [] }, root, { dryRun: false });
+			assert.equal(viaLink.applied.length, 0);
+			assert.ok(viaLink.skipped[0].includes('outside the workspace'));
+			assert.equal(fs.readFileSync(target, 'utf8'), 'outside');
+			const dryViaLink = writeChangeSet({ changes: [{ action: 'create', path: link, after: 'x' }], notes: [] }, root, { dryRun: true });
+			assert.equal(dryViaLink.applied.length, 0);
+		}
+	} finally { fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(outside, { recursive: true, force: true }); }
+});
+
+test('remove-unused-mcp plans the .bak preservation before the edit that removes the entry', () => {
+	const root = tmp();
+	try {
+		const file = path.join(root, '.vscode', 'mcp.json');
+		fs.mkdirSync(path.dirname(file));
+		fs.writeFileSync(file, '{"servers":{"old":{},"keep":{}}}');
+		const [item] = collectBacklog({ workspaceRoot: root, curation: curation(root) });
+		const plan = item.apply();
+		assert.equal(plan.changes.length, 2);
+		assert.deepEqual(plan.changes.map(c => c.action), ['create', 'modify']);
+		assert.equal(plan.changes[0].path, `${file}.bak`);
+		assert.equal(plan.changes[0].after, '{"servers":{"old":{},"keep":{}}}');
+		// A second apply after the write has nothing left to remove.
+		writeChangeSet(plan, root, { dryRun: false });
+		const replan = item.apply();
+		assert.equal(replan.changes.length, 0);
+		assert.ok(replan.notes[0].includes('not editable'));
+	} finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

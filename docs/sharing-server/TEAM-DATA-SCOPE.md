@@ -49,6 +49,18 @@ are the [data separation contract](../../sharing-server/AGENTS.md).
 | `practice.skillsByName` | **new (issue #2799)** | Skill names are workspace/user configuration vocabulary, same class as tool and MCP server names; counts only | **Team top skills (calls, uploader count) + your calls** | Yes | Named per user |
 | team fluency distribution | **new (issue #2799)** | Server-side histogram of `users.fluency_score_json` over active uploaders: members per stage, overall and per category; no per-member score is ever emitted | **Histogram + your own stage** | Score only | Score only |
 
+### Published Wrapped reviews
+
+Separate from the uploads above, and only when a member presses **Share a link** in the
+extension's Wrapped view and confirms: a public projection of that one review is sent to
+`POST /api/wrapped-shares` and served to anyone with the link at `/w/<id>`. It holds the
+period, total tokens, sessions, prompts, active days and longest streak, tokens per week, up
+to three model names and three tool names with their shares, the style and rhythm labels, the
+fluency stage per category per quarter, and the summary image. It holds no name, login,
+repository, MCP server, editor, file type or cost, and the server rejects any other field.
+The member can remove it at any time; it expires after a year by default. The operator must
+enable this with `WRAPPED_SHARING_ENABLED=true`.
+
 Not sent, now or planned: prompt or completion text, repeated-task example prompts or
 shared keywords, correction snippets or matched-pattern labels, file names or paths, tool
 arguments or results, git remotes or commit data, session titles, per-request
@@ -142,7 +154,12 @@ fields above let the pages answer:
   `practiceSources` that `DailyRollupBuilder` collects during the rollup scan) and
   attached through the shared `practiceGetForRollup()` callback of
   `buildTeamServerEntries` in `src/teamServer/teamServerEntries.ts` — used by the
-  extension's `SyncService` and by the desktop app's `uploadToTeamServer`.
+  extension's `SyncService` and by the desktop app's `uploadToTeamServer`. Only these two
+  hosts upload to a Team Server: the CLI (its `--json` is a local payload), the copilot-app
+  canvas, the JetBrains plugin and the Visual Studio extension have no upload path, so
+  `/team` shows its friendly "no practice insights uploaded yet" empty state until
+  uploading clients send the field (see docs/specs/team-practice-insights.md, "Host
+  coverage").
 - Server: `sharing-server/src/validation/uploadSchema.ts` rejects anything outside
   the shape above (`validatePractice` for the `practice` object);
   `teamBreakdowns.ts` builds the identity-free aggregates and

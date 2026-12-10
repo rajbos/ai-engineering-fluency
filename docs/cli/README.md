@@ -407,6 +407,25 @@ When a [budget](#budget--monthly-budget--alerts) is configured, the formatted st
 
 For custom prompt hooks, prefer `segment --json` over `usage --json`: it is served from the segment cache, while `usage` recomputes every period on each call.
 
+#### API mode: read from a running `serve` instance
+
+When both of these environment variables are set, `segment` fetches the slim
+`/usage?fields=today.tokens,month.tokens,last30Days.tokens,lastUpdated,budget` payload from a
+running [`serve`](#serve--local-http-api) instance instead of parsing session files in its own
+process — so prompt segments, statuslines and hooks can share one long-running server:
+
+| Variable | Effect |
+|---|---|
+| `AI_ENGINEERING_FLUENCY_API_URL` | Base URL of the `serve` instance, e.g. `http://127.0.0.1:4770`. API mode is off when this or the token is missing or the URL is not http(s). |
+| `AI_ENGINEERING_FLUENCY_API_TOKEN` | Bearer token the server requires on every request (printed once on start, or your `--token` value). |
+| `AI_ENGINEERING_FLUENCY_API_TIMEOUT_MS` | Fetch timeout in ms (default `1500`, clamped to 60000). The segment runs on the prompt path, so it must never hang. |
+
+On any error or timeout the command silently falls back to the normal local path (segment cache +
+background refresh) — the prompt never breaks because the API is down — and the fetched values are
+still written to `omp-segment-cache.json`, so the fallback starts from fresh data. `segment
+--refresh` always recomputes locally. Setup details and the security model (loopback + bearer
+token only): [omp-segment/README.md](../../omp-segment/README.md#api-mode-read-from-a-running-serve-instance).
+
 ---
 
 ### `budget` — Monthly Budget & Alerts
@@ -675,7 +694,7 @@ The CLI writes these files under `~/.copilot-token-tracker/` (the folder name pr
 | File | Contents | Lifetime |
 |---|---|---|
 | `cli-cache.json` | Parsed per-file results, keyed on file path and modification time, so unchanged files are not re-parsed. Holds at most 20,000 entries. Saved every 30 seconds during a long run and when the CLI is stopped with Ctrl+C or `SIGTERM`, so an interrupted run keeps its progress. | Until the file changes. Discarded automatically when a new CLI version changes the cache format. |
-| `search-index.json` | The `query` command's inverted index over session message text (session file, editor, repo, timestamp, role, text, model per message). Re-indexed incrementally: only new or changed session files are re-parsed. | Until the file changes. Rebuilt automatically when the index format version changes; `--reindex` forces a rebuild. |
+| `search-index.json` | The `query` command's inverted index over session message text (session file, editor, repo, timestamp, role, text, model per message). Re-indexed incrementally: only new or changed session files are re-parsed. Keeps at most the 5,000 most recently active sessions (recency cap), so the file stays bounded on machines with years of history. | Until the file changes. Rebuilt automatically when the index format version changes; `--reindex` forces a rebuild. |
 | `cli-config.json` | The CLI's own settings (see [Configuration](#configuration)) — today the `budget` block. Written only by `budget set` / `budget clear`. | Until you change it. |
 | `omp-segment-cache.json` | Last `segment` output, including the `budget` state. Once older than `--ttl`, it is still printed while one background process refreshes it. | `--ttl` minutes (default 5). |
 | `omp-segment-refresh.lock` | ID of the process refreshing the `segment` output, so other terminals don't start a second scan. | Removed when that refresh ends; taken over if its process has exited. |

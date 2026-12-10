@@ -79,7 +79,6 @@ import type {
   RepeatedTaskReport,
   ScheduledTaskSummary,
   MemoryFilesAnalysis,
-  OptimizationBacklogView,
   ServerMemoriesAnalysis,
   ServerMemoriesAnalysisView,
 } from '../../src/types';
@@ -122,8 +121,6 @@ import {
   findSkillDescriptionInWorkspaces as _findSkillDescriptionInWorkspaces,
   mergeAvailableToolEntries as _mergeAvailableToolEntries,
 } from '../../src/toolCuration';
-import { collectBacklog as _collectBacklog, toBacklogItemViews as _toBacklogItemViews } from '../../src/optimizationBacklog';
-import { handleBacklogApply, handleBacklogPreview, type OptimizationBacklogUiDeps } from './backend/optimizationBacklogUi';
 import { buildUsageAnalysisViewData as _buildUsageAnalysisViewData, type UsageAnalysisViewInputs } from '../../src/usageAnalysisViewBuilder';
 import { buildWorkspaceCustomization as _buildWorkspaceCustomization, copilotCustomizationTypes as _copilotCustomizationTypes } from '../../src/customizationMatrix';
 
@@ -304,6 +301,7 @@ import { isFullCacheHit, isDetailsOnlyPlaceholder, resolveFullResultAgainstCurre
 import { sweepStaleWalTempFiles } from '../../src/utils/sqliteWal';
 import { HookManager } from './hookManager';
 
+import { createEmptyUsageAnalysisPeriod as _createEmptyUsagePeriod } from '../../src/usageAnalysisMerge';
 // --- Usage analysis ---
 import {
   mergeUsageAnalysis as _mergeUsageAnalysis,
@@ -463,6 +461,9 @@ import {
 // --- Backend & UI ---
 import { assertViewableSessionTurns, createExtensionApi, type AiFluencyExtensionApi, type ExtensionPointButton } from './extensionPoints';
 import { REPO_HYGIENE_SKILL } from './backend/repoHygieneSkill';
+import { SessionSearchService } from './backend/sessionSearchService';
+import { handleWebviewSearchSessions, tryHandleLogViewerSearchCommand, type SessionSearchCommandDeps } from './backend/sessionSearchCommands';
+import { buildOptimizationBacklogPayload, handleBacklogMessage, type OptimizationBacklogHostDeps } from './backend/optimizationBacklog';
 import { deferWhileApplyingSettings } from './backend/settingsBatch';
 import { BackendFacade } from './backend/facade';
 import { BackendCommandHandler } from './backend/commands';
@@ -1276,6 +1277,34 @@ class CopilotTokenTracker implements vscode.Disposable {
 	private logViewerSessionFilePath: string = '';
 	private logViewerStrict = false;
 	private logViewerCurrentData?: SessionLogData;
+	/** Cross-session search index (issue #2808); built lazily on the first search. 100% local. */
+	private _sessionSearch?: SessionSearchService;
+	private get sessionSearch(): SessionSearchService {
+		return this._sessionSearch ??= new SessionSearchService({
+			storageDir: this.context.globalStorageUri.fsPath,
+			getSessionFiles: () => this.sessionDiscovery.getCopilotSessionFiles(),
+			ecosystems: () => this.ecosystems,
+			statFile: (file) => this.statSessionFile(file),
+			getLastActivity: async (file) => {
+				const eco = this.findEcosystem(file);
+				return eco?.getLastActivity ? eco.getLastActivity(file).catch(() => null) : null;
+			},
+			detectEditor: (file) => _detectEditorSource(file, (p) => this.findEcosystem(p)?.id === 'opencode'),
+			log: (msg) => this.log(msg),
+		});
+	}
+	/** Host deps for the search webview commands, kept out of this file by the max-lines pin. */
+	private get searchCommandDeps(): SessionSearchCommandDeps {
+		return {
+			search: (q) => this.sessionSearch.search(q),
+			error: (m, e) => this.error(m, e),
+			showError: (m) => { void vscode.window.showErrorMessage(m); },
+			dispatch: (k, fn) => this.dispatch(k, fn),
+			checkSessionFile: (f, s) => this.checkWebviewSessionFile(f, s),
+			openLogViewer: (f, t) => this.showLogViewer(f, t),
+			logViewerPanel: () => this.logViewerPanel,
+		};
+	}
 	public openCode!: OpenCodeDataAccess;
 	public crush!: CrushDataAccess;
 	public visualStudio!: VisualStudioDataAccess;
@@ -2062,6 +2091,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			showDashboard:          () => this.openView('dashboard'),
 			showEnvironmental:      () => this.openView('environmental'),
 			showEfficiency:         () => this.openView('efficiency'),
+			showWrapped:            () => vscode.commands.executeCommand('aiEngineeringFluency.showWrapped'),
 			showFluencyLevelViewer: () => this.openView('fluency-level-viewer'),
 			showWhatsNew:           () => this.openView('whatsnew'),
 			// Panels report their own tab switches so the what's-new announcer can tell
@@ -7616,50 +7646,6 @@ class CopilotTokenTracker implements vscode.Disposable {
 	}
 
 	/**
-	 * Build the optimization backlog view (item list only — plans are recomputed on
-	 * preview/apply) from the repeated-task report and curation analysis. Null when
-	 * no workspace folder is open: without a root there is nothing changes can be
-	 * confined to, so the section stays hidden.
-	 */
-	private computeOptimizationBacklog(repeatedTasks: RepeatedTaskReport | undefined, curation: ToolCurationAnalysis | null): OptimizationBacklogView | null {
-		try {
-			const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-			if (!root) { return null; }
-			return _toBacklogItemViews(_collectBacklog({ workspaceRoot: root, repeatedTasks: repeatedTasks ?? null, curation }));
-		} catch (err) {
-			this.log(`⚠️ Optimization backlog failed: ${String(err)}`);
-			return null;
-		}
-	}
-
-	/** Deps the backlog UI handlers (backend/optimizationBacklogUi.ts) run against. */
-	private _optimizationBacklogDeps(): OptimizationBacklogUiDeps {
-		return {
-			getWorkspaceRoot: () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
-			getInputs: () => ({
-				repeatedTasks: this.currentUsageAnalysisStats?.repeatedTasks ?? null,
-				curation: this.currentUsageAnalysisStats?.curationAnalysis ?? null,
-			}),
-			postMessage: (message) => { this.analysisPanel?.webview.postMessage(message); },
-			refresh: () => { void this.refreshAnalysisPanel(); },
-			log: (message) => this.log(message),
-		};
-	}
-
-	/**
-	 * Optimization backlog (issue #2806) webview handlers: preview plans (dry run),
-	 * apply writes inside the open workspace only. Logic lives in
-	 * backend/optimizationBacklogUi.ts; kept out of _getAnalysisMessageHandlers so that
-	 * record stays under the per-function line ceiling.
-	 */
-	private _backlogAnalysisHandlers(): Record<string, (message: { id?: unknown }) => Promise<void> | void> {
-		return {
-			backlogPreview: (message) => this.dispatch('backlogPreview', () => handleBacklogPreview(message, this._optimizationBacklogDeps())),
-			backlogApply: (message) => this.dispatch('backlogApply', () => handleBacklogApply(message, this._optimizationBacklogDeps())),
-		};
-	}
-
-	/**
 	 * Build a ToolCurationAnalysis from runtime tools + workspace files + recent usage.
 	 * Returns null when there are no available tools to analyse.
 	 */
@@ -8261,39 +8247,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		}
 	}
 
-	private createEmptyUsagePeriod(): UsageAnalysisPeriod {
-		return {
-			sessions: 0,
-			toolCalls: { total: 0, byTool: {} },
-			modeUsage: { ask: 0, agent: 0, plan: 0, customAgent: 0, cli: 0 },
-			contextReferences: {
-				file: 0, selection: 0, implicitSelection: 0, symbol: 0, codebase: 0,
-				workspace: 0, terminal: 0, vscode: 0, terminalLastCommand: 0, terminalSelection: 0,
-				clipboard: 0, changes: 0, outputPanel: 0, problemsPanel: 0, pullRequest: 0,
-				byKind: {}, copilotInstructions: 0, agentsMd: 0, byPath: {}
-			},
-			mcpTools: { total: 0, byServer: {}, byTool: {} },
-			modelSwitching: {
-				modelsPerSession: [], totalSessions: 0, averageModelsPerSession: 0,
-				maxModelsPerSession: 0, minModelsPerSession: 0, switchingFrequency: 0,
-				autoSessions: 0, foundryWindowsSessions: 0, unknownProviderSessions: 0,
-				selectedModelExtensions: [], unknownProviderModels: [],
-				standardModels: [], premiumModels: [], unknownModels: [], mixedTierSessions: 0,
-				standardRequests: 0, premiumRequests: 0, unknownRequests: 0, totalRequests: 0,
-				lowCostModels: [], mediumCostModels: [], highCostModels: [], mixedCostSessions: 0,
-				lowCostRequests: 0, mediumCostRequests: 0, highCostRequests: 0
-			},
-			repositories: [],
-			repositoriesWithCustomization: [],
-			editScope: { singleFileEdits: 0, multiFileEdits: 0, totalEditedFiles: 0, avgFilesPerSession: 0 },
-			applyUsage: { totalApplies: 0, totalCodeBlocks: 0, applyRate: 0 },
-			sessionDuration: { totalDurationMs: 0, avgDurationMs: 0, avgFirstProgressMs: 0, avgTotalElapsedMs: 0, avgWaitTimeMs: 0, activeDurationMs: 0 },
-			conversationPatterns: { multiTurnSessions: 0, singleTurnSessions: 0, avgTurnsPerSession: 0, maxTurnsInSession: 0 },
-			agentTypes: { defaultAgent: 0, workspaceAgent: 0, other: 0 },
-			taskCategoryPrimarySessions: {},
-			taskCategoryWeightedSessions: {},
-		};
-	}
+	private createEmptyUsagePeriod(): UsageAnalysisPeriod { return _createEmptyUsagePeriod(); }
 
 	/** The multi-agent sources this host knows: the host-only Copilot data.db source plus the shared src/ sources (Hermes state.db, Vibe meta.json). */
 	private _multiAgentSources(): MultiAgentSource[] {
@@ -10662,6 +10616,17 @@ class CopilotTokenTracker implements vscode.Disposable {
 		}
 	}
 
+	/**
+	 * Opens the Chart by month over all time (Wrapped's "Open in Chart"). An open Chart restores its
+	 * own saved toggles, so it is closed first and comes back on the new ones.
+	 */
+	public async showChartByMonth(): Promise<void> {
+		this.lastChartPeriod = 'month';
+		this.lastChartTimeWindow = 'allTime';
+		this.chartPanel?.dispose();
+		await this.openView('chart');
+	}
+
 	private setChartPeriodPreference(period: string): void {
 		if (period === 'day' || period === 'week' || period === 'month') { this.lastChartPeriod = period; }
 	}
@@ -10842,6 +10807,8 @@ class CopilotTokenTracker implements vscode.Disposable {
 		});
 	}
 
+
+
 	private _getAnalysisMessageHandlers(): Record<string, (message: any) => Promise<void> | void> {
 		return {
 			refresh: () => this.dispatch('refresh:analysis', () => this.refreshAnalysisPanel()),
@@ -10880,7 +10847,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			refreshGitHubActivity: () => this.dispatch('refreshGitHubActivity', () => this.refreshGitHubActivity()),
 			loadRecentSessions: (message) => this.dispatch(`loadRecentSessions:${message.period}`, () => this.loadRecentSessions(message.period as ChartTimeWindow)),
 			openSessionFile: (message) => this._handleOpenSessionFile(message),
-			...this._backlogAnalysisHandlers(),
+			searchSessions: (message) => handleWebviewSearchSessions(this.searchCommandDeps, message, this.analysisPanel),
 			usageWebviewReady: async (message) => {
 				this.analysisWebviewReady = true;
 				const reason = typeof message.reason === 'string' ? message.reason : 'unknown';
@@ -10928,6 +10895,14 @@ class CopilotTokenTracker implements vscode.Disposable {
 	}
 
 	private async handleAnalysisMessage(message: any): Promise<void> {
+		// Optimization backlog section: preview (dry run) and apply. All planning and
+		// writing stay in the shared module via backend/optimizationBacklog.ts; these two
+		// commands are handled here rather than in the handler map to keep that method
+		// under the max-lines-per-function ceiling.
+		if (message?.command === 'backlogPreview' || message?.command === 'backlogApply') {
+			await this.dispatch(`${String(message.command)}:analysis`, () => handleBacklogMessage(this.optimizationBacklogHostDeps(), message));
+			return;
+		}
 		const handler = this._getAnalysisMessageHandlers()[message.command];
 		if (!handler) {
 			// Silently dropping unknown commands hides real wiring bugs (a webview posting a
@@ -10988,7 +10963,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 
 	/** The shared Usage Analysis payload (src/usageAnalysisViewBuilder.ts) with this host's settings. */
 	private buildUsageAnalysisViewData(stats: UsageAnalysisStats, locale: string): ReturnType<typeof _buildUsageAnalysisViewData> {
-		const data = _buildUsageAnalysisViewData(stats, {
+		return _buildUsageAnalysisViewData(stats, {
 			locale,
 			backendConfigured: this.isBackendConfigured(),
 			readinessAvailable: true,
@@ -10999,20 +10974,38 @@ class CopilotTokenTracker implements vscode.Disposable {
 			toolFamilies: getToolFamilies(),
 			insights: this.insightEvaluationState(),
 		});
-		// The extension computes the backlog view from the open workspace and the curation
-		// it just ran; other hosts leave it null (the shared builder emits null already).
-		data.optimizationBacklog = this.computeOptimizationBacklog(stats.repeatedTasks, stats.curationAnalysis ?? null);
-		return data;
 	}
 
 	/** Usage Analysis fields only the extension has: its API quota, budgets and server memories. */
 	private usageAnalysisExtensionOnlyFields(): object {
 		return {
+			// The extension host can serve cross-session search; hosts without an index
+			// (desktop/JetBrains/VS sidecars) omit this and the webview hides the search box.
+			searchSupported: true,
 			serverMemoriesAnalysis: this.buildServerMemoriesView(),
+			optimizationBacklog: buildOptimizationBacklogPayload(this.optimizationBacklogHostDeps()),
 			copilotApiBalance: this._buildCopilotApiBalance(),
 			accountBudgets: this._accountBudgets,
 			monthBillingGroupCosts: this.currentDetailedStats?.month.billingGroupCosts ?? null,
 			monthCloudAgentCostUsd: this.currentDetailedStats?.month.cloudAgentCostUsd ?? null,
+		};
+	}
+
+	/**
+	 * The host dependencies of the Optimization backlog section (backend/optimizationBacklog.ts).
+	 * `promote-memory` items only enter the list when the server-memories switch is on — the
+	 * same opt-in the CLI requires `--server` for — and prompt-derived content stays redacted
+	 * in previews unless `optimizationBacklog.includePromptContent` is enabled.
+	 */
+	private optimizationBacklogHostDeps(): OptimizationBacklogHostDeps {
+		return {
+			getWorkspaceRoot: () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
+			getUsageStats: () => this.currentUsageAnalysisStats,
+			getServerMemoriesAnalysis: () => (this.getServerMemoriesEnabledSetting() ? this._serverMemoriesAnalysis ?? undefined : undefined),
+			includePromptContent: () => vscode.workspace.getConfiguration('aiEngineeringFluency').get<boolean>('optimizationBacklog.includePromptContent', false),
+			postMessage: (message) => { void this.analysisPanel?.webview.postMessage(message); },
+			log: (message) => this.log(message),
+			refreshAnalysis: () => { void this.refreshAnalysisPanel(); },
 		};
 	}
 
@@ -11468,6 +11461,7 @@ Return ONLY the JSON object, no markdown formatting, no explanations.`;
 
 	private async handleLogViewerMessage(message: any): Promise<void> {
 		if (await this.dispatchSharedCommand(message)) { return; }
+		if (await tryHandleLogViewerSearchCommand(this.searchCommandDeps, message)) { return; }
 		const logData = this.logViewerCurrentData;
 		const sessionFilePath = this.logViewerSessionFilePath;
 		switch (message.command) {
@@ -11658,7 +11652,7 @@ Return ONLY the JSON object, no markdown formatting, no explanations.`;
 		const nonce = getNonce();
 		const scriptUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'dist', 'webview', 'logviewer.js'));
 
-		const initialData = JSON.stringify({ ...logData, focusedTurnNumber, compactNumbers: this.getCompactNumbersSetting(), ...this.getWebviewLocaleFields() }).replace(/</g, '\\u003c');
+		const initialData = JSON.stringify({ ...logData, focusedTurnNumber, compactNumbers: this.getCompactNumbersSetting(), searchSupported: true, ...this.getWebviewLocaleFields() }).replace(/</g, '\\u003c');
 
 		return `<!DOCTYPE html>
 		<html lang="${webviewDocumentLanguage(vscode.env.language)}">

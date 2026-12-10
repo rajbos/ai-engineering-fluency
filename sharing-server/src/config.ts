@@ -118,7 +118,78 @@ export const MAX_FLUENCY_SCORE_BODY_BYTES = 256 * 1024;
  */
 export const MAX_AI_SPEND_BODY_BYTES = 64 * 1024;
 
+// ── Public Wrapped shares ─────────────────────────────────────────────────────
+
+/**
+ * Whether members may publish a Wrapped review to an anonymous link (`/w/<id>`). Off unless
+ * `WRAPPED_SHARING_ENABLED=true`: it is the only route that serves data without signing in,
+ * so an operator has to choose it. Read per request so a test can toggle it.
+ */
+export function wrappedSharingEnabled(): boolean {
+	return process.env.WRAPPED_SHARING_ENABLED === 'true';
+}
+
+/** Days a published Wrapped stays reachable (`WRAPPED_SHARE_TTL_DAYS`, 1-3650, default 365). */
+export function wrappedShareTtlDays(): number {
+	const days = Number.parseInt(process.env.WRAPPED_SHARE_TTL_DAYS ?? '', 10);
+	return Number.isInteger(days) && days >= 1 && days <= 3650 ? days : 365;
+}
+
+/** Largest summary image (decoded PNG bytes) accepted with a Wrapped share. */
+export const MAX_WRAPPED_IMAGE_BYTES = 2 * 1024 * 1024;
+
+/** Largest pixel size accepted for the summary image; the extension's card is 1080 x 1350. */
+export const MAX_WRAPPED_IMAGE_WIDTH = 2400;
+export const MAX_WRAPPED_IMAGE_HEIGHT = 3000;
+
+/** Maximum request body (bytes) for POST /api/wrapped-shares: the base64 image plus the small payload. */
+export const MAX_WRAPPED_SHARE_BODY_BYTES = Math.ceil(MAX_WRAPPED_IMAGE_BYTES * 4 / 3) + 64 * 1024;
+
+/** Anonymous requests one IP may make to the public Wrapped routes per PUBLIC_RATE_WINDOW_MS. */
+export const PUBLIC_IP_RATE_MAX = 60;
+
+/**
+ * Anonymous requests all clients together may make to the public Wrapped routes per
+ * PUBLIC_RATE_WINDOW_MS. Bounds the work a flood can cause even when it rotates or spoofs
+ * client addresses, so the authenticated routes sharing this process stay responsive.
+ */
+export const PUBLIC_GLOBAL_RATE_MAX = 1200;
+
+/** Duration (ms) of the public rate-limit windows. */
+export const PUBLIC_RATE_WINDOW_MS = 60 * 1000;
+
+/** Seconds a browser or CDN may cache a public Wrapped page or image. */
+export const PUBLIC_CACHE_MAX_AGE_SECONDS = 300;
+
+/** Published shares kept in memory so repeat views skip the database, and for how long (ms). */
+export const PUBLIC_SHARE_CACHE_ENTRIES = 200;
+export const PUBLIC_SHARE_CACHE_TTL_MS = 60 * 1000;
+
 // ── Database / Backup ─────────────────────────────────────────────────────────
 
 /** How often (ms) the database is backed up to Azure Files. */
 export const BACKUP_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
+
+// ── Team budget & weekly digest webhook (issue #2804, team side) ─────────────
+
+/**
+ * Maximum request body (bytes) accepted by the small admin JSON endpoints
+ * (PUT/DELETE /api/team/budget, POST /api/admin/digest/send): a closed allowlist of a
+ * few bounded fields, so 4 KB is generous headroom.
+ */
+export const MAX_ADMIN_ACTION_BODY_BYTES = 4 * 1024;
+
+/** How often (ms) the scheduled weekly-digest check runs. */
+export const DIGEST_CHECK_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
+
+/** Default UTC day of week the weekly digest is sent on (1 = Monday). */
+export const DIGEST_DEFAULT_DAY_OF_WEEK = 1;
+
+/** Default timeout (ms) for one webhook delivery attempt. */
+export const DIGEST_TIMEOUT_MS = 10_000;
+
+/** Delivery attempts per digest: 1 initial try + 2 retries. */
+export const DIGEST_MAX_ATTEMPTS = 3;
+
+/** Backoff (ms) between attempts on 5xx / timeout / network errors. */
+export const DIGEST_RETRY_BACKOFF_MS = [1_000, 5_000, 25_000] as const;

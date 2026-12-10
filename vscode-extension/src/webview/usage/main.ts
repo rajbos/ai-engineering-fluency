@@ -28,7 +28,7 @@ import {
 // Imported from the shared contract rather than re-declared locally, so a shape
 // change in src/types.ts surfaces here as a type error instead of silently
 // drifting out of sync with what the extension host actually sends.
-import type { AgentSource, AgentUsage, AutomaticCompactionStats, TodaySessionSummary, AvailableToolEntry, ContextPressureStats, ContextWindowStats, MemoryFilesAnalysisView, OptimizationBacklogView, ServerMemoriesAnalysisView, ToolCurationAnalysis } from '../../../../src/types';
+import type { AgentSource, AgentUsage, AutomaticCompactionStats, TodaySessionSummary, AvailableToolEntry, ContextPressureStats, ContextWindowStats, MemoryFilesAnalysisView, ServerMemoriesAnalysisView, ToolCurationAnalysis } from '../../../../src/types';
 import { getSessionContextFillPercent, isSessionNearContextLimit } from '../../../../src/utils/contextFill';
 
 import type { McpToolUsage, ModeUsage, ModelSwitchingAnalysis as BaseModelSwitchingAnalysis, ToolCallUsage } from '../shared/types';
@@ -40,6 +40,7 @@ import styles from './styles.css';
 import { getWindowData } from '../../../../src/webview/shared/dataLoader';
 import type { UsageAnalysisViewData } from '../../../../src/usageAnalysisViewBuilder';
 import { registerMessageHandler } from '../shared/messageHandler';
+import { handleSessionsSearchMessage, noteHostSearchSupport, sessionsSearchBarHtml, wireSessionsSearch } from './sessionSearch';
 import { getModelDisplayName, getModelLookupCandidates } from '../../../../src/webview/shared/modelUtils';
 import { getModelBillingProvider } from '../../../../src/chartDataBuilder';
 import { getVendorBrand, renderVendorBadgeSvg } from '../../../../src/vendorBrands';
@@ -75,7 +76,7 @@ import { sanitizeServerMemoriesAnalysis as _sanitizeServerMemoriesAnalysis, buil
 import { buildBuiltinToolsHtml, buildUnusedMcpHtml, buildUnusedSkillsHtml } from './toolCurationTables';
 import { renderAgentPluginsFilter, renderAgentPluginsTable, renderMemoryFilesTable, renderMissedPotentialTable, renderRepoHygieneListTable, type RepoHygieneListRow } from './usageListTables';
 import { buildScheduledAutomationsSectionHtml, buildSkillSuggestionsSectionHtml, sanitizeRepeatedTaskReport, wireSkillSuggestions, type RepeatedTaskReport, type SkillSuggestionsMessage } from './skillSuggestions';
-import { buildOptimizationBacklogSectionHtml, installBacklogMessageListener, sanitizeOptimizationBacklog, wireOptimizationBacklog, type OptimizationBacklogMessage } from './optimizationBacklog';
+import { buildOptimizationBacklogSectionHtml, handleOptimizationBacklogMessage, sanitizeBacklogPayload, wireOptimizationBacklog, type BacklogJson, type OptimizationBacklogMessage } from './optimizationBacklog';
 
 type ModelSwitchingAnalysis = BaseModelSwitchingAnalysis & {
 	minModelsPerSession: number;
@@ -210,8 +211,6 @@ type UsageAnalysisStats = {
 	/** Repeated-task candidates (skill suggestions). Null when no repeated task was found. */
 	repeatedTasks?: RepeatedTaskReport | null;
 	curationAnalysis?: ToolCurationAnalysis | null;
-	/** Optimization backlog (item list only — the host recomputes plans on preview/apply). Null when the host has no workspace to confine changes to. */
-	optimizationBacklog?: OptimizationBacklogView | null;
 	/** Compact projection of the memory-files hygiene analysis (counts/rollup scalars only — no per-file paths). Null when none found. */
 	memoryFilesAnalysis?: MemoryFilesAnalysisView | null;
 	/** Copilot Fusion router aggregate per period; a period is null when no session routed through it. */
@@ -223,6 +222,12 @@ type UsageAnalysisStats = {
 	 * store could not be read.
 	 */
 	serverMemoriesAnalysis?: ServerMemoriesAnalysisView | null;
+	/**
+	 * Optimization backlog projected by the host with the shared `toBacklogJson()`
+	 * (plain items only — the `apply()` functions stay host-side). Null/absent when
+	 * no workspace folder is open.
+	 */
+	optimizationBacklog?: BacklogJson | null;
 	/** Persisted "Recent Sessions" column visibility (optional column ids). Absent/invalid entries mean "show all". */
 	sessionColumnSettings?: { enabledColumns?: string[] };
 	/** Copilot API quota balance snapshot (available when the extension has fetched quota data). */
@@ -363,7 +368,7 @@ function traceCurationOnce(key: string, stage: string, details?: Record<string, 
 }
 
 type WorktreeBackgroundScanData = { scannedAt: string; totalBytes: number; worktreeCount: number; worktrees: unknown[] };
-type InitialUsageData = UsageAnalysisStats & { customizationMatrix?: WorkspaceCustomizationMatrix | null; missedPotential?: MissedPotentialWorkspace[]; worktreeScanRoots?: string[]; localization?: Record<string, string>; worktreeBackgroundScan?: WorktreeBackgroundScanData | null };
+type InitialUsageData = UsageAnalysisStats & { customizationMatrix?: WorkspaceCustomizationMatrix | null; missedPotential?: MissedPotentialWorkspace[]; worktreeScanRoots?: string[]; localization?: Record<string, string>; worktreeBackgroundScan?: WorktreeBackgroundScanData | null; searchSupported?: boolean };
 
 /*
  * Compile-time contract with the shared payload builder (src/usageAnalysisViewBuilder.ts), which
@@ -375,7 +380,7 @@ type InitialUsageData = UsageAnalysisStats & { customizationMatrix?: WorkspaceCu
  *  - every shared field's value, as the builder types it, is accepted by this view's type.
  */
 /** Fields this view reads that hosts add on top of the shared payload (extension-only today). */
-type UsageHostExtraField = 'serverMemoriesAnalysis' | 'sessionColumnSettings' | 'copilotApiBalance' | 'accountBudgets' | 'monthBillingGroupCosts' | 'monthCloudAgentCostUsd';
+type UsageHostExtraField = 'serverMemoriesAnalysis' | 'sessionColumnSettings' | 'copilotApiBalance' | 'accountBudgets' | 'monthBillingGroupCosts' | 'monthCloudAgentCostUsd' | 'optimizationBacklog';
 type UsageFieldsMissingFromView = Exclude<keyof UsageAnalysisViewData, keyof UsageAnalysisStats>;
 type UsageFieldsNotFromBuilder = Exclude<keyof UsageAnalysisStats, keyof UsageAnalysisViewData | UsageHostExtraField>;
 type UsageFieldsWithIncompatibleTypes = {
@@ -392,11 +397,12 @@ type UsagePayloadContract = [
 const usagePayloadContract = [] as unknown as UsagePayloadContract;
 void usagePayloadContract;
 const initialData = getWindowData<InitialUsageData>('__INITIAL_USAGE__');
+// Cross-session search (issue #2808): bind once at module scope so the document-level
+// listeners survive every re-render of the sessions tab.
+wireSessionsSearch(initialData?.searchSupported === true, (message) => vscode.postMessage(message));
 
 // Initialize localization for webview
 applyWebviewLocale(initialData);
-// Optimization backlog: host replies (backlogPreviewResult/backlogApplyResult) render into the section.
-installBacklogMessageListener();
 let hygieneMatrixState: WorkspaceCustomizationMatrix | null = null;
 const repoAnalysisState = new Map<string, RepoAnalysisRecord>();
 /** Paths with an in-flight hygiene analysis; drives the disabled/secondary "Analyzing…" button state. */
@@ -450,17 +456,17 @@ let currentMemoryFilesAnalysis: MemoryFilesAnalysisView | null = null;
 // trip — a refresh that omits them must keep showing the last good read rather than blank
 // the section while the next fetch is in flight.
 let currentServerMemoriesAnalysis: ServerMemoriesAnalysisView | null = null;
+// Same rationale for the optimization backlog: a partial refresh must not blank the section.
+let currentOptimizationBacklog: BacklogJson | null = null;
 // Skill Suggestions read the report on click, so the buttons act on what is rendered.
 let currentRepeatedTasks: RepeatedTaskReport | null = null;
-// The optimization backlog's Preview/Apply buttons carry the item id; the host
-// recomputes plans, so the webview needs no cached copy of the item list.
-const optimizationBacklogWiring = {
-	postMessage: (message: OptimizationBacklogMessage) => vscode.postMessage(message),
-};
 const skillSuggestionsWiring = {
 	getReport: () => currentRepeatedTasks,
 	getWorkspacePaths: () => currentWorkspacePaths,
 	postMessage: (message: SkillSuggestionsMessage) => vscode.postMessage(message),
+};
+const optimizationBacklogWiring = {
+	postMessage: (message: OptimizationBacklogMessage) => vscode.postMessage(message),
 };
 
 type WorktreeResult = {
@@ -1655,7 +1661,6 @@ function sanitizeOptionalReports(sanitized: UsageAnalysisStats, raw: Record<stri
 		sanitized.correctionReport = sanitizeCorrectionReport(raw.correctionReport);
 	}
 	sanitized.repeatedTasks = sanitizeRepeatedTaskReport(raw.repeatedTasks);
-	sanitized.optimizationBacklog = sanitizeOptimizationBacklog(raw.optimizationBacklog);
 	sanitized.autoCompactionsLast7Days = sanitizeAutomaticCompactions(raw?.autoCompactionsLast7Days);
 	sanitized.hydraFusion = sanitizeRouterPayload(raw?.hydraFusion);
 }
@@ -1702,6 +1707,9 @@ function applyMemoryFilesAnalysis(sanitized: UsageAnalysisStats, raw: Record<str
 	}
 	if (Object.prototype.hasOwnProperty.call(raw ?? {}, 'serverMemoriesAnalysis')) {
 		sanitized.serverMemoriesAnalysis = _sanitizeServerMemoriesAnalysis(raw.serverMemoriesAnalysis);
+	}
+	if (Object.prototype.hasOwnProperty.call(raw ?? {}, 'optimizationBacklog')) {
+		sanitized.optimizationBacklog = sanitizeBacklogPayload(raw.optimizationBacklog);
 	}
 }
 
@@ -3271,7 +3279,7 @@ function buildInsightCardHtml(insight: EvaluatedInsight): string {
 		</div>`;
 }
 
-function buildInsightsTabPanelHtml(insights: EvaluatedInsight[], repeatedTasks: RepeatedTaskReport | null, optimizationBacklog: OptimizationBacklogView | null): string {
+function buildInsightsTabPanelHtml(insights: EvaluatedInsight[], repeatedTasks: RepeatedTaskReport | null): string {
 	const applicable = insights.filter(i => i.status !== 'dismissed');
 	const newInsights = applicable.filter(i => i.status === 'new');
 	const otherInsights = applicable.filter(i => i.status !== 'new' && i.status !== 'done');
@@ -3304,7 +3312,7 @@ function buildInsightsTabPanelHtml(insights: EvaluatedInsight[], repeatedTasks: 
 					${allSection}
 				</div>
 			</div>
-			${safeSectionHtml('Skill Suggestions', () => buildSkillSuggestionsSectionHtml(repeatedTasks))}${safeSectionHtml('Scheduled automations', () => buildScheduledAutomationsSectionHtml(repeatedTasks))}${safeSectionHtml('Optimization backlog', () => buildOptimizationBacklogSectionHtml(optimizationBacklog))}
+			${safeSectionHtml('Skill Suggestions', () => buildSkillSuggestionsSectionHtml(repeatedTasks))}${safeSectionHtml('Scheduled automations', () => buildScheduledAutomationsSectionHtml(repeatedTasks))}${safeSectionHtml('Optimization', () => buildOptimizationBacklogSectionHtml(currentOptimizationBacklog))}
 		</div>`;
 }
 
@@ -3760,7 +3768,7 @@ function buildUsageRootHtml(
 			${safeSectionHtml('AI Billing', () => buildBillingTabPanelHtml(stats))}
 			${safeSectionHtml('AI Readiness', () => darkFactoryTab.panel(activeTab))}
 			${safeSectionHtml('Worktrees', () => buildWorktreesTabPanelHtml())}
-			${safeSectionHtml('Insights', () => buildInsightsTabPanelHtml(stats.insights ?? [], stats.repeatedTasks ?? null, stats.optimizationBacklog ?? null))}
+			${safeSectionHtml('Insights', () => buildInsightsTabPanelHtml(stats.insights ?? [], stats.repeatedTasks ?? null))}
 			${safeSectionHtml('Corrections', () => buildCorrectionsTabPanelHtml(stats.correctionReport))}
 			<div class="footer">
 				Last updated: ${escapeHtml(new Date(stats.lastUpdated).toLocaleString())} · Updates every 5 minutes
@@ -4311,6 +4319,8 @@ function buildSessionsTabPanelHtml(stats: UsageAnalysisStats): string {
 					${buildSessionColumnsMenuHtml()}
 				</div>
 				<div class="section-subtitle">Individual session breakdown for the selected period — sorted by number of interactions (most active first).</div>
+				${sessionsSearchBarHtml()}
+				<div id="sessions-search-results"></div>
 				<div id="sessions-panel-body" style="margin-top: 12px;">
 					${bodyHtml}
 				</div>
@@ -5152,6 +5162,7 @@ function syncRenderLayoutState(stats: UsageAnalysisStats): WorkspaceCustomizatio
 	// handleUpdateStats before this runs, so a plain overwrite here is safe either way.
 	currentMemoryFilesAnalysis = stats.memoryFilesAnalysis ?? null;
 	currentServerMemoriesAnalysis = stats.serverMemoriesAnalysis ?? null;
+	currentOptimizationBacklog = stats.optimizationBacklog ?? null;
 	return matrix;
 }
 
@@ -5462,6 +5473,10 @@ function handleUpdateStats(message: HostMessage): void {
 		if (!Object.prototype.hasOwnProperty.call(message.data ?? {}, 'serverMemoriesAnalysis')) {
 			sanitized.serverMemoriesAnalysis = currentServerMemoriesAnalysis;
 		}
+		// Same preservation rule for the optimization backlog section.
+		if (!Object.prototype.hasOwnProperty.call(message.data ?? {}, 'optimizationBacklog')) {
+			sanitized.optimizationBacklog = currentOptimizationBacklog;
+		}
 		// CLI-backed hosts include all buckets; VS Code omits them and keeps using lazy loading.
 		replaceRecentSessionsCache(sanitized.recentSessions);
 		renderLayout(sanitized);
@@ -5589,6 +5604,9 @@ function handleTabMessage(message: HostMessage): boolean {
 		renderCcrActivityResult(String(message.owner ?? ''), String(message.repo ?? ''), Number(message.prNumber), message);
 		return true;
 	}
+	// Section-level replies (the Optimization backlog's preview/apply results) live on the
+	// insights tab; dispatching here keeps handleExtensionMessage under the complexity cap.
+	if (handleOptimizationBacklogMessage(message)) { return true; }
 	return false;
 }
 
@@ -5825,6 +5843,9 @@ registerMessageHandler<HostMessage>((message) => {
 	// webview devtools, which nobody has open — the panel just silently stays on "Loading…".
 	// Report it back to the extension so it lands in the Output channel instead.
 	try {
+		// Cross-session search results (issue #2808) are handled before the main dispatch.
+		if (message.command === 'searchResults') { handleSessionsSearchMessage(message); return; }
+		noteHostSearchSupport(message.searchSupported);
 		handleExtensionMessage(message);
 	} catch (err) {
 		traceToHost('handleExtensionMessage.threw', {

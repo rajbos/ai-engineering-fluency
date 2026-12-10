@@ -1,0 +1,202 @@
+import test from 'node:test';
+import * as assert from 'node:assert/strict';
+import type { SessionFileCache } from '../../../src/types';
+import type { SessionAggregateInput } from '../../../src/statsHelpers';
+import { WRAPPED_SHARES_STATE_KEY, decodePngDataUrl, readPosition, readStoredShares, shareLinks, wrappedCutoffMs, wrappedSessionInputs } from '../../src/wrappedPanel';
+import { buildWrappedData } from '../../../src/wrappedBuilder';
+import { SWIPE_MAX_MS, SWIPE_MIN_DISTANCE, swipeDirection } from '../../src/webview/wrapped/swipe';
+import { DEFAULT_SLIDE_SECONDS, slideSeconds } from '../../src/webview/wrapped/slides';
+
+const NOW = new Date(2026, 11, 9, 12, 0, 0);
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+function cached(extra: Partial<SessionFileCache> = {}): SessionFileCache {
+	return { tokens: 100, interactions: 2, modelUsage: {}, mtime: 0, ...extra };
+}
+
+/** A session file as the test host serves it: analysed, last written before the window ('old'), or unreadable. */
+type Entry = SessionFileCache | 'old' | 'throws';
+const OLD_MTIME = new Date(2025, 5, 1).getTime();
+
+function host(entries: Record<string, Entry>, retained: SessionAggregateInput[] = [], tooLarge: string[] = []) {
+	const calls: Array<{ liveFiles: readonly string[]; cutoffMs: number }> = [];
+	const loaded: Array<{ file: string; cutoffMs: number }> = [];
+	let active = 0;
+	let peak = 0;
+	return {
+		calls,
+		loaded,
+		peak: () => peak,
+		loadSession: async (file: string, cutoffMs: number) => {
+			loaded.push({ file, cutoffMs });
+			active++; peak = Math.max(peak, active);
+			await new Promise(resolve => setTimeout(resolve, 1));
+			active--;
+			const entry = entries[file];
+			if (entry === 'throws' || entry === undefined) { throw new Error('unreadable'); }
+			if (entry === 'old') { return { mtimeMs: OLD_MTIME }; }
+			return { mtimeMs: NOW.getTime(), session: entry };
+		},
+		tooLargeFiles: () => new Set(tooLarge),
+		getEditorName: (file: string) => (file.startsWith('cli') ? 'Copilot CLI' : 'VS Code'),
+		getRetainedSessions: (liveFiles: readonly string[], cutoffMs: number) => { calls.push({ liveFiles, cutoffMs }); return retained; },
+	};
+}
+
+function pngDataUrl(bytes: number[]): string {
+	return `data:image/png;base64,${Buffer.from(bytes).toString('base64')}`;
+}
+
+test('wrappedCutoffMs: reaches back to January 1 when the year is the longest period', () => {
+	assert.equal(wrappedCutoffMs(NOW), new Date(2026, 0, 1).getTime());
+});
+
+test('wrappedCutoffMs: in January the previous year is the earliest window', () => {
+	assert.equal(wrappedCutoffMs(new Date(2027, 0, 20, 8, 0, 0)), new Date(2026, 0, 1).getTime());
+});
+
+test('wrappedCutoffMs: early in the year the rolling 90 days reach back further than January 1', () => {
+	// February 10: the year starts January 1, but 90 days back is in the previous November.
+	assert.equal(wrappedCutoffMs(new Date(2026, 1, 10, 8, 0, 0)), new Date(2025, 10, 13).getTime());
+});
+
+test('wrappedSessionInputs: analyses each file and maps it with its editor and file, in order', async () => {
+	const a = cached({ tokens: 500 });
+	const cli = cached();
+	const { inputs, failed } = await wrappedSessionInputs(host({ a, cli }), ['a', 'cli'], NOW);
+	assert.equal(failed, 0);
+	assert.deepEqual(inputs, [
+		{ editor: 'VS Code', session: a, sessionFile: 'a' },
+		{ editor: 'Copilot CLI', session: cli, sessionFile: 'cli' },
+	]);
+});
+
+test('wrappedSessionInputs: asks for every file, including ones the cache has not seen, with the window cutoff', async () => {
+	const source = host({ cachedBefore: cached(), neverAnalysed: cached({ tokens: 7 }) });
+	const { inputs } = await wrappedSessionInputs(source, ['cachedBefore', 'neverAnalysed'], NOW);
+	assert.deepEqual(source.loaded.map(call => call.file).sort(), ['cachedBefore', 'neverAnalysed']);
+	assert.ok(source.loaded.every(call => call.cutoffMs === wrappedCutoffMs(NOW)));
+	assert.equal(inputs.length, 2, 'both count, not only the already-cached one');
+});
+
+test('wrappedSessionInputs: leaves out files with nothing to analyse, details-only placeholders and unreadable files, and counts the unreadable ones', async () => {
+	const { inputs, failed } = await wrappedSessionInputs(host({ real: cached(), placeholder: cached({ detailsOnly: true }), tooOld: 'old', broken: 'throws' }), ['real', 'placeholder', 'tooOld', 'broken'], NOW);
+	assert.deepEqual(inputs.map(i => i.sessionFile), ['real']);
+	assert.equal(failed, 1);
+});
+
+test('wrappedSessionInputs: analyses a bounded number of files at once and reports progress up to the total', async () => {
+	const files = Array.from({ length: 40 }, (_, i) => `f${i}`);
+	const source = host(Object.fromEntries(files.map(file => [file, cached()])));
+	const reports: Array<[number, number]> = [];
+	await wrappedSessionInputs(source, files, NOW, { onProgress: (done, total) => reports.push([done, total]) });
+	assert.ok(source.peak() > 1 && source.peak() <= 8, `peak concurrency ${source.peak()}`);
+	assert.deepEqual(reports.at(-1), [40, 40]);
+	assert.ok(reports.every(([done], index) => index === 0 || done >= reports[index - 1][0]), 'progress never goes backwards');
+});
+
+test('wrappedSessionInputs: stops analysing once cancelled', async () => {
+	const files = Array.from({ length: 200 }, (_, i) => `f${i}`);
+	const source = host(Object.fromEntries(files.map(file => [file, cached()])));
+	await wrappedSessionInputs(source, files, NOW, { isCancelled: () => source.loaded.length >= 10 });
+	assert.ok(source.loaded.length < 60, `loaded ${source.loaded.length} of 200 after cancelling`);
+});
+
+test('wrappedSessionInputs: records what happened to every file, per editor', async () => {
+	const source = host(
+		{ a: cached(), b: cached(), huge: cached({ tokens: 0, interactions: 0 }), old: 'old', cliBroken: 'throws', cliOk: cached() },
+		[{ editorType: 'Claude Code', sessionData: cached({ tokens: 900 }), mtime: 1, sessionFile: '/gone.jsonl' }],
+		['huge'],
+	);
+	const { inputs, coverage } = await wrappedSessionInputs(source, ['a', 'b', 'huge', 'old', 'cliBroken', 'cliOk'], NOW);
+	assert.ok(!inputs.some(input => input.sessionFile === 'huge'), 'a file refused for size is not counted');
+	assert.equal(coverage.files, 6);
+	assert.deepEqual(coverage.editors.map(({ oldestLogDay, ...rest }) => rest), [
+		{ editor: 'VS Code', files: 4, analysed: 2, beforeWindow: 1, tooLarge: 1, unreadable: 0 },
+		{ editor: 'Copilot CLI', files: 2, analysed: 1, beforeWindow: 0, tooLarge: 0, unreadable: 1 },
+	]);
+	assert.equal(coverage.editors[0].oldestLogDay, '2025-06-01', 'the oldest file on disk, including ones before the window');
+	assert.deepEqual([coverage.retainedSessions, coverage.retainedTokens], [1, 900]);
+});
+
+test('readPosition: accepts a period and a slide index, and nothing else', () => {
+	assert.deepEqual(readPosition({ period: 'year', slide: 4 }), { period: 'year', slide: 4 });
+	assert.deepEqual(readPosition({ period: 'last30', slide: 0 }), { period: 'last30', slide: 0 });
+	for (const bad of [{ period: 'month', slide: 1 }, { period: 'year', slide: -1 }, { period: 'year', slide: 1.5 }, { period: 'year', slide: '2' }, { period: 'year', slide: 1000 }, {}]) {
+		assert.equal(readPosition(bad), undefined, JSON.stringify(bad));
+	}
+});
+
+test('wrappedSessionInputs: appends retained sessions, asked for with the live files and the cutoff', async () => {
+	const gone = cached({ tokens: 900 });
+	const source = host({ a: cached() }, [{ editorType: 'Claude Code', sessionData: gone, mtime: 1, sessionFile: '/gone.jsonl' }]);
+	const { inputs } = await wrappedSessionInputs(source, ['a'], NOW);
+	assert.deepEqual(inputs.at(-1), { editor: 'Claude Code', session: gone, sessionFile: '/gone.jsonl' });
+	assert.deepEqual(source.calls, [{ liveFiles: ['a'], cutoffMs: wrappedCutoffMs(NOW) }]);
+});
+
+test('decodePngDataUrl: returns the bytes of a PNG data URL', () => {
+	const bytes = decodePngDataUrl(pngDataUrl([...PNG_SIGNATURE, 1, 2, 3]));
+	assert.ok(bytes);
+	assert.deepEqual([...bytes], [...PNG_SIGNATURE, 1, 2, 3]);
+});
+
+test('decodePngDataUrl: rejects anything that is not a PNG data URL', () => {
+	assert.equal(decodePngDataUrl(undefined), undefined);
+	assert.equal(decodePngDataUrl(42), undefined);
+	assert.equal(decodePngDataUrl(''), undefined);
+	assert.equal(decodePngDataUrl('data:image/png;base64,'), undefined);
+	assert.equal(decodePngDataUrl(`data:image/jpeg;base64,${Buffer.from(PNG_SIGNATURE).toString('base64')}`), undefined);
+	assert.equal(decodePngDataUrl('data:image/png;base64,not base64!'), undefined);
+	assert.equal(decodePngDataUrl(pngDataUrl([1, 2, 3, 4, 5, 6, 7, 8, 9])), undefined, 'right prefix, wrong signature');
+	assert.equal(decodePngDataUrl(pngDataUrl(PNG_SIGNATURE)), undefined, 'a signature with no content');
+});
+
+test('decodePngDataUrl: rejects an implausibly large image', () => {
+	const huge = Buffer.concat([Buffer.from(PNG_SIGNATURE), Buffer.alloc(12 * 1024 * 1024)]);
+	assert.equal(decodePngDataUrl(`data:image/png;base64,${huge.toString('base64')}`), undefined);
+});
+
+const memento = (value: unknown) => ({ get: <T>(key: string): T | undefined => (key === WRAPPED_SHARES_STATE_KEY ? value as T : undefined) });
+const stored = { id: 'AbCdEfGhIjKlMnOpQrStUv', url: 'https://team.example.test/w/AbCdEfGhIjKlMnOpQrStUv', endpointUrl: 'https://team.example.test' };
+
+test('readStoredShares: returns the well-formed entries and ignores everything else', () => {
+	assert.deepEqual(readStoredShares(memento(undefined)), {});
+	assert.deepEqual(readStoredShares(memento('nonsense')), {});
+	assert.deepEqual(readStoredShares(memento({
+		'year-2026': stored,
+		last90: { ...stored, extra: 'dropped' },
+		last30: { id: 'x', url: 'javascript:alert(1)', endpointUrl: 'https://team.example.test' },
+		broken: null,
+		partial: { id: 'x' },
+	})), { 'year-2026': stored, last90: stored });
+});
+
+test('shareLinks: maps each published period of the payload to its link', () => {
+	const data = buildWrappedData([], { now: NOW, modelPricing: {}, toolNameMap: {} });
+	assert.deepEqual(shareLinks(data, { 'year-2026': stored, last30: { ...stored, url: 'https://team.example.test/w/other' } }), { year: stored.url, last30: 'https://team.example.test/w/other' });
+	assert.deepEqual(shareLinks(data, { 'year-2025': stored }), {}, 'a share of another year is not this year\'s');
+	assert.deepEqual(shareLinks(undefined, { 'year-2026': stored }), {});
+});
+
+test('swipeDirection: a finger moving left goes to the next slide, moving right to the previous', () => {
+	assert.equal(swipeDirection(-120, 10, 200), 1);
+	assert.equal(swipeDirection(120, -10, 200), -1);
+	assert.equal(swipeDirection(-SWIPE_MIN_DISTANCE, 0, SWIPE_MAX_MS), 1, 'exactly at both limits still counts');
+});
+
+test('swipeDirection: taps, slow drags and vertical scrolls are not swipes', () => {
+	assert.equal(swipeDirection(0, 0, 50), 0, 'a tap');
+	assert.equal(swipeDirection(-(SWIPE_MIN_DISTANCE - 1), 0, 200), 0, 'too short');
+	assert.equal(swipeDirection(-200, 0, SWIPE_MAX_MS + 1), 0, 'too slow');
+	assert.equal(swipeDirection(-100, 90, 200), 0, 'mostly a vertical scroll');
+	assert.equal(swipeDirection(60, 300, 200), 0);
+});
+
+test('slideSeconds: denser slides stay up longer than the default, none shorter', () => {
+	assert.equal(slideSeconds('scale'), DEFAULT_SLIDE_SECONDS);
+	assert.ok(slideSeconds('moments') > slideSeconds('models'), 'a grid of six figures needs more time than a top-three list');
+	for (const mood of ['skyline', 'models', 'tools', 'places', 'archetype', 'moments', 'journey', 'fluency'] as const) {
+		assert.ok(slideSeconds(mood) > DEFAULT_SLIDE_SECONDS, mood);
+	}
+});

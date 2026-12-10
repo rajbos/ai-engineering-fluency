@@ -85,13 +85,34 @@ untouched).
 `DailyRollupBuilder.computeDailyRollupsFromLocalSessions` now also returns
 `practiceSources` (one per cached session, dated by its last interaction, tagged with its
 workspace id, carrying only `firstUserPrompt`/`correctionCounts`/`skillCalls` from the
-cached usage analysis). Both hosts attach the payloads through the shared
+cached usage analysis). Both uploading hosts attach the payloads through the shared
 `practiceGetForRollup()` helper (src/teamServer/teamServerEntries.ts), which groups the
 sources with `buildPracticeInsightsLookup()` (src/teamInsights.ts): the VS Code extension
 in `SyncService.buildSharingServerEntries`, the desktop app in `desktop/src/teamServer.ts`
-`uploadToTeamServer`. The Configure Team Server Backend panel lists the new `practice`
-field (l10n keys `teamServer.fields.practiceName` / `teamServer.fields.practiceExample`
-/ `teamServer.practiceNote`, covered in `vscode-extension/test/unit/l10n.test.ts`).
+`uploadToTeamServer` (payload composition extracted to the Electron-free
+`desktop/src/teamServerUpload.ts` `buildDesktopUploadEntries`, regression-tested in
+`desktop/src/test/teamServerUpload.test.ts`). The Configure Team Server Backend panel
+lists the new `practice` field (l10n keys `teamServer.fields.practiceName` /
+`teamServer.fields.practiceExample` / `teamServer.practiceNote`, covered in
+`vscode-extension/test/unit/l10n.test.ts`).
+
+## Host coverage (close-out)
+
+| Host | Uploads to a Team Server | Sends `practice` | Where |
+|---|---|---|---|
+| VS Code extension | yes | yes (slice 2, #2822) | `SyncService.buildSharingServerEntries` → shared `practiceGetForRollup()` |
+| Desktop app (Electron tray) | yes | yes (slice 3, #2865) | `uploadToTeamServer` → `buildDesktopUploadEntries` (desktop/src/teamServerUpload.ts) → shared `practiceGetForRollup()`; locked by `desktop/src/test/teamServerUpload.test.ts` |
+| CLI | no upload command (its `--json` is a local payload, deliberately untouched) | n/a | — |
+| copilot-app canvas | uploads nothing itself (runs the CLI against local logs; see `copilot-app/skills/ai-fluency/SKILL.md`) | n/a | — |
+| JetBrains plugin | no upload path (spawns the bundled CLI for local webview JSON only, `CliBridge.kt`) | n/a | — |
+| Visual Studio extension | no upload path (same `CliBridge.cs` pattern) | n/a | — |
+
+All upload decisions live in shared `src/`; no host reimplements the practice computation
+(AGENTS.md "CLI Must Reuse Shared Functions", desktop.instructions.md). Hosts that do not
+upload never produce empty sections on `/team`: when no uploader sent `practice` in the
+period, `renderTeamPractice` (sharing-server/src/routes/teamPracticePage.ts) renders one
+friendly empty-state card ("No practice insights were uploaded in this period yet…")
+instead of blank cards, and each individual card is omitted when its slice is empty.
 
 ## Server side
 
@@ -202,3 +223,9 @@ pages never render this table.
 - Deeper trend analytics (week-over-week deltas, per-repository trend drill-down).
 - Client-side prompts/suggestions driven by the aggregates (e.g. "promote this candidate to
   a skill").
+
+Status after the host-coverage close-out: per-day practice trends (`practice.trends`,
+Team/You line chart) and the skill/MCP adoption bar charts landed in slice 4 (#2865), so
+the follow-up list above is reduced to the week-over-week deltas, the per-repository trend
+drill-down and the client-side "promote to skill" suggestions — all still open, recorded on
+issue #2799.

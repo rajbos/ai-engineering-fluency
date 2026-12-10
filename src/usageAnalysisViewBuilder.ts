@@ -24,7 +24,6 @@ import type {
 	CorrectionReport,
 	MemoryFilesAnalysisView,
 	MissedPotentialWorkspace,
-	OptimizationBacklogView,
 	RepeatedTaskReport,
 	TodaySessionSummary,
 	ToolCurationAnalysis,
@@ -86,12 +85,6 @@ export interface UsageAnalysisViewData {
 	correctionReport: CorrectionReport | null;
 	repeatedTasks: RepeatedTaskReport | null;
 	curationAnalysis: ToolCurationAnalysis | null;
-	/**
-	 * The optimization backlog (item list only — see src/optimizationBacklog.ts).
-	 * Null when the host has no workspace to confine changes to; the view shows
-	 * nothing rather than an empty state in that case.
-	 */
-	optimizationBacklog: OptimizationBacklogView | null;
 	memoryFilesAnalysis: MemoryFilesAnalysisView | null;
 	/**
 	 * Copilot Fusion router aggregate per period (Copilot CLI sessions only). Each value is
@@ -106,7 +99,7 @@ export const USAGE_ANALYSIS_VIEW_KEYS: ReadonlyArray<keyof UsageAnalysisViewData
 	'customizationMatrix', 'missedPotential', 'lastUpdated', 'backendConfigured',
 	'readinessAvailable', 'currentWorkspacePaths', 'suppressedUnknownTools', 'toolFamilies', 'toolCallsByEditor',
 	'todaySessions', 'recentSessions', 'claudeDesktopCoverage', 'use24HourTime', 'hideAutomaticToolCalls',
-	'insights', 'correctionReport', 'repeatedTasks', 'curationAnalysis', 'optimizationBacklog', 'memoryFilesAnalysis', 'hydraFusion',
+	'insights', 'correctionReport', 'repeatedTasks', 'curationAnalysis', 'memoryFilesAnalysis', 'hydraFusion',
 ];
 
 export function buildUsageAnalysisViewData(stats: UsageAnalysisStats, inputs: UsageAnalysisViewInputs): UsageAnalysisViewData {
@@ -135,7 +128,6 @@ export function buildUsageAnalysisViewData(stats: UsageAnalysisStats, inputs: Us
 		correctionReport: stats.correctionReport ?? null,
 		repeatedTasks: stats.repeatedTasks ?? null,
 		curationAnalysis: stats.curationAnalysis ?? null,
-		optimizationBacklog: stats.optimizationBacklog ?? null,
 		memoryFilesAnalysis: toMemoryFilesAnalysisView(stats.memoryFilesAnalysis ?? null),
 		hydraFusion: {
 			today: hydraFusionAggregate(stats.today),
