@@ -25,4 +25,4 @@ overrides:
   serialize-javascript: '>=7.0.3'
   cheerio>undici: '>=7.29.1 <8'
   uuid: '^14.0.0'
-
+  cross-spawn@<7: '>=6.0.8 <7'
