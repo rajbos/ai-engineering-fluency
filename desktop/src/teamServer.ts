@@ -12,10 +12,10 @@ import { app, safeStorage } from 'electron';
 import * as fs from 'fs';
 import * as path from 'path';
 import { DailyRollupBuilder } from '../../src/teamServer/dailyRollupBuilder';
-import { buildTeamServerEntries, canonicalTeamServerUrl, practiceGetForRollup } from '../../src/teamServer/teamServerEntries';
+import { canonicalTeamServerUrl } from '../../src/teamServer/teamServerEntries';
 import { SharingServerUploadService } from '../../src/teamServer/sharingServerUploadService';
 import { buildFluencyScorePayload, type FluencyScoreSource } from '../../src/teamServer/fluencyScorePayload';
-import { computeBackendSharingPolicy } from '../../src/teamServer/sharingProfile';
+import { buildDesktopUploadEntries } from './teamServerUpload';
 import {
     normalizeTeamServerSettings, publicSettings, readSettingsFile, statusFromLastSync, validateEndpointUrl, writeSettingsFile,
     type StoredSettingsFile, type TeamServerSettings, type TeamServerSnapshot, type TeamServerStatus,
@@ -376,23 +376,15 @@ async function uploadToTeamServer(settings: StoredSettingsFile, token: string, u
         if (filesFailed > 0) { throw new Error(`Nothing to upload, but ${filesFailed} session file(s) could not be read.`); }
         return 'No usage in the lookback window — nothing to upload.';
     }
-    const sharingPolicy = computeBackendSharingPolicy({
-        enabled: true,
-        profile: settings.sharingProfile,
-        shareWorkspaceMachineNames: settings.shareWorkspaceMachineNames,
-    });
-    const entries = buildTeamServerEntries(rollups, {
-        datasetId: settings.datasetId,
-        sharingPolicy,
-        workspaceNamesById,
-        machineNamesById,
-        pricing: modelPricing,
-        clientVersion: `desktop-${app.getVersion()}`,
-        getDefaultEditor: () => 'Unknown',
-        // Aggregate-only practice insights (issue #2799), grouped per (day, workspace) from the
-        // sources the rollup scan collected; counts and task hashes only, never prompt text.
-        getPracticeForRollup: practiceGetForRollup(practiceSources),
-    });
+    // The entry payload (including the aggregate-only `practice` rollup of issue #2799) is
+    // composed by the shared, Electron-free helper in teamServerUpload.ts, so the desktop
+    // sends exactly what the VS Code extension sends.
+    const entries = buildDesktopUploadEntries(
+        { rollups, workspaceNamesById, machineNamesById, practiceSources },
+        settings,
+        `desktop-${app.getVersion()}`,
+        modelPricing,
+    );
     const result = await uploader.uploadRollups(canonicalTeamServerUrl(settings.endpointUrl), token, entries, log, warn);
     if (!result.success) {
         throw new Error(result.message.startsWith('HTTP 401') ? 'The team server rejected the GitHub token (401). Sign in again.' : result.message);

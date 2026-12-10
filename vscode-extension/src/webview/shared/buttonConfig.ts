@@ -5,7 +5,7 @@
 
 import { localize } from './localization';
 
-export type ButtonId = 'btn-refresh' | 'btn-details' | 'btn-chart' | 'btn-usage' | 'btn-diagnostics' | 'btn-maturity' | 'btn-dashboard' | 'btn-environmental' | 'btn-efficiency';
+export type ButtonId = 'btn-refresh' | 'btn-details' | 'btn-chart' | 'btn-usage' | 'btn-diagnostics' | 'btn-maturity' | 'btn-dashboard' | 'btn-environmental' | 'btn-efficiency' | 'btn-wrapped';
 
 export interface ButtonConfig {
 	id: ButtonId;
@@ -93,6 +93,15 @@ const BUTTON_DEFS: Record<ButtonId, Omit<ButtonConfig, 'label'> & { labelKey: st
 		labelKey: 'nav.btnEfficiency',
 		icon: 'dashboard',
 		iconColor: '#f472b6',
+		appearance: 'secondary'
+	},
+	// Not part of NAV_ORDER: only the Details view adds it (after the shared row), so the
+	// other views keep their row unchanged.
+	'btn-wrapped': {
+		id: 'btn-wrapped',
+		labelKey: 'nav.btnWrapped',
+		icon: 'sparkle',
+		iconColor: '#fbbf24',
 		appearance: 'secondary'
 	}
 };

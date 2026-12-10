@@ -1,7 +1,8 @@
 import { serve } from '@hono/node-server';
 import type { Hono } from 'hono';
 import { getDb, closeDb, restoreFromBackup, backupToAzureFiles, syncAdminLogins } from './db.js';
-import { BACKUP_INTERVAL_MS } from './config.js';
+import { BACKUP_INTERVAL_MS, DIGEST_CHECK_INTERVAL_MS } from './config.js';
+import { getDigestConfigFromEnv, maybeSendScheduledDigest } from './digest.js';
 import { assertSessionSecretConfigured } from './session.js';
 
 export interface StartServerOptions {
@@ -105,6 +106,17 @@ export async function startServer(app: Hono, options: StartServerOptions = {}): 
 	}
 
 	await options.onReady?.();
+
+	// Weekly team digest webhook (issue #2804): hourly check that sends at most once per
+	// period on the configured UTC day of week. Disabled when DIGEST_WEBHOOK_URL is unset,
+	// so an unconfigured server never makes outbound requests.
+	const digestConfig = getDigestConfigFromEnv();
+	if (digestConfig.webhookUrl) {
+		setInterval(() => {
+			maybeSendScheduledDigest().catch((err) => console.error('[digest] Scheduled digest run failed:', err));
+		}, DIGEST_CHECK_INTERVAL_MS).unref();
+		console.log(`  Weekly team digest webhook configured (UTC day of week ${digestConfig.dayOfWeek})`);
+	}
 
 	const org = process.env.ALLOWED_GITHUB_ORG;
 	const adminLogins = process.env.ADMIN_GITHUB_LOGINS;

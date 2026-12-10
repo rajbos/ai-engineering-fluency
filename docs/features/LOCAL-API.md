@@ -245,5 +245,8 @@ re-parses from scratch); `--no-wsl` skips WSL distro scanning on Windows.
 - The server consumes the shared CLI payloads only; the VS Code / JetBrains / Visual Studio
   extensions, the desktop app and the Copilot app are unaffected. If the extension later wants
   the same endpoint, it can reuse the same modules from `src/`.
-- Follow-ups (not in this change): the oh-my-posh segment (`omp-segment/`) could consume
-  `/usage` instead of shelling out to the CLI.
+- The oh-my-posh segment (`omp-segment/`) can consume `/usage` directly: set
+  `AI_ENGINEERING_FLUENCY_API_URL` + `AI_ENGINEERING_FLUENCY_API_TOKEN` and the CLI's `segment`
+  command fetches `/usage?fields=today.tokens,month.tokens,last30Days.tokens,lastUpdated,budget`
+  from the running server (short timeout, silent fallback to the local path on any error) —
+  see [omp-segment/README.md](../../omp-segment/README.md#api-mode-read-from-a-running-serve-instance).
