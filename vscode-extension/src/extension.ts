@@ -5904,6 +5904,18 @@ class CopilotTokenTracker implements vscode.Disposable {
 		return details;
 	}
 
+	/**
+	 * Starts the once-daily worktree scan and the hourly cloud-agent and repository-PRs snapshots,
+	 * piggybacking on the refresh-leader election: only the leader may start them, and they run detached.
+	 * Called when a refresh has published or failed, since next to it they competed with the first
+	 * parse for disk and CPU. A superseded refresh leaves it to the run that replaces it.
+	 */
+	private startLeaderBackgroundScans(): void {
+		void this.maybeStartBackgroundWorktreeScan();
+		void this.maybeRefreshAgentSessions();
+		void this.maybeRefreshRepoPrStats();
+	}
+
 	private async _runUpdateTokenStats(silent: boolean): Promise<DetailedStats | undefined> {
 		// Ensure the initial cache load from disk has completed before parsing.
 		if (this._cacheLoadPromise) {
@@ -5928,6 +5940,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			return await this._runRefreshCore(silent, isLeader);
 		} catch (error) {
 			this.error('Error updating token stats:', error);
+			if (isLeader) { this.startLeaderBackgroundScans(); }
 			this.setStatusBarText(l10n.t('statusBar.tokenError'));
 			this.statusBarItem.tooltip = l10n.t('statusBar.errorTooltip');
 			// A genuine throw here (unlike publishRefreshResult() returning false for a
@@ -5941,15 +5954,6 @@ class CopilotTokenTracker implements vscode.Disposable {
 			return undefined;
 		} finally {
 			if (isLeader) {
-				// Piggyback the once-daily background worktree scan on the same leader election: only
-				// the window that won this refresh's leader lock may start it, and it runs detached
-				// (drip-throttled, can take far longer than this refresh cycle) so it never blocks it.
-				// The hourly cloud-agent and repository-PRs snapshot refreshes ride along for the same
-				// reason, and this also gives them a run at startup. Started only now, after the
-				// refresh: next to it, they competed with the first parse for disk and CPU.
-				void this.maybeStartBackgroundWorktreeScan();
-				void this.maybeRefreshAgentSessions();
-				void this.maybeRefreshRepoPrStats();
 				// Deliberately NOT stopping the heartbeat yet: it renews the refresh-lock's
 				// timestamp every 30s so a legitimately long save/checkpoint here isn't mistaken for
 				// an abandoned lock by handleExistingLock()'s 5-minute staleness check. Stopping it
@@ -6116,6 +6120,8 @@ class CopilotTokenTracker implements vscode.Disposable {
 		await this.computeAndUploadFluencyScore(silent, preloaded, startedAtGeneration);
 		if (this.isRefreshSuperseded(startedAtGeneration)) { return false; }
 
+		// Before the insight pass, which can wait on a toast the user never answers.
+		if (isLeader) { this.startLeaderBackgroundScans(); }
 		await this.evaluateAndSurfaceInsights(startedAtGeneration);
 		if (this.isRefreshSuperseded(startedAtGeneration)) { return false; }
 

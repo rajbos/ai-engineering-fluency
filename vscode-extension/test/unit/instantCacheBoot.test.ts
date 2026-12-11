@@ -157,11 +157,14 @@ test('a refresh keeps numbers that are already on show instead of replacing them
 	assert.ok(step.indexOf('if (!this.currentDetailedStats)') < step.indexOf('this.statusBarItem.tooltip ='), 'the loading tooltip must not replace the numbers tooltip');
 });
 
-test('background scans start only after the refresh they ride along with', () => {
+test('background scans start after a refresh publishes or fails, and never wait for the insight toast', () => {
+	const publish = extractBracesBlock(EXTENSION_SRC, 'private async publishRefreshResult(');
+	const startAt = publish.indexOf('if (isLeader) { this.startLeaderBackgroundScans(); }');
+	assert.ok(startAt > publish.indexOf('await this.computeAndUploadFluencyScore('), 'not next to the heavy work');
+	assert.ok(startAt < publish.indexOf('await this.evaluateAndSurfaceInsights('), 'an unanswered toast must not hold them back');
 	const run = extractBracesBlock(EXTENSION_SRC, 'private async _runUpdateTokenStats(silent: boolean)');
-	for (const scan of ['this.maybeStartBackgroundWorktreeScan()', 'this.maybeRefreshAgentSessions()', 'this.maybeRefreshRepoPrStats()']) {
-		assert.ok(run.indexOf(scan) > run.indexOf('return await this._runRefreshCore('), scan);
-	}
+	assert.ok(run.slice(run.indexOf('} catch (error) {')).includes('if (isLeader) { this.startLeaderBackgroundScans(); }'), 'a failed refresh still starts them');
+	assert.ok(!run.slice(0, run.indexOf('await this._runRefreshCore(')).includes('startLeaderBackgroundScans'));
 });
 
 test('isUsableForInstantPaint() requires a finite positive interaction count, a finite mtime, and falling within the cutoff window', () => {
