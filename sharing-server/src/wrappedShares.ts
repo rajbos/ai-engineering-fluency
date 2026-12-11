@@ -7,7 +7,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { getDb } from './db.js';
-import { PUBLIC_SHARE_CACHE_ENTRIES, PUBLIC_SHARE_CACHE_TTL_MS } from './config.js';
+import { PUBLIC_SHARE_CACHE_ENTRIES, PUBLIC_SHARE_CACHE_TTL_MS, WRAPPED_SHARE_PURGE_INTERVAL_MS } from './config.js';
 import type { WrappedSharePayload } from './validation/wrappedShareSchema.js';
 
 export const SHARE_ID_RE = /^[A-Za-z0-9_-]{22}$/;
@@ -98,4 +98,34 @@ export function purgeExpiredWrappedShares(now: Date = new Date()): number {
 	const result = getDb().prepare('DELETE FROM wrapped_shares WHERE expires_at <= ?').run(now.toISOString());
 	if (Number(result.changes) > 0) { cache.clear(); }
 	return Number(result.changes);
+}
+
+export interface PurgeScheduleDeps {
+	purge: () => number;
+	log: Pick<Console, 'log' | 'error'>;
+}
+
+/**
+ * Deletes expired shares now and then every `intervalMs`, so they do not wait for the next
+ * publish to go (on a quiet server that could be never). Returns a function that stops it.
+ * A failed purge is logged, never thrown: it must not take the server down. The timer is
+ * unref'd, so it does not keep the process alive on its own.
+ */
+export function scheduleWrappedSharePurge(
+	intervalMs: number = WRAPPED_SHARE_PURGE_INTERVAL_MS,
+	deps: PurgeScheduleDeps = { purge: () => purgeExpiredWrappedShares(), log: console },
+): () => void {
+	const run = (): void => {
+		try {
+			const removed = deps.purge();
+			if (removed > 0) { deps.log.log(`[wrapped] Removed ${removed} expired shared Wrapped review(s)`); }
+		} catch (err) {
+			deps.log.error('[wrapped] Removing expired shared Wrapped reviews failed:', err);
+		}
+	};
+	run();
+	if (intervalMs <= 0) { return () => {}; }
+	const timer = setInterval(run, intervalMs);
+	timer.unref();
+	return () => clearInterval(timer);
 }

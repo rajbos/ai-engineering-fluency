@@ -81,12 +81,14 @@ owner's choice about the owner's data; it never widens what peers or the team se
   join `users`. The summary image is drawn by the uploader's client, so its pixels are
   the uploader's responsibility; only its container (PNG, size, dimensions) is checked.
 - **The link id is 128 random bits**, never derived from the user or period. Shares
-  expire (`WRAPPED_SHARE_TTL_DAYS`, default 365). Pages carry `noindex`.
+  expire (`WRAPPED_SHARE_TTL_DAYS`, default 365) and expired rows are deleted at startup,
+  hourly and on every publish. Pages carry `noindex`.
 - **Anonymous routes are rate limited before any lookup** (`requestThrottle.ts`): a
   per-address budget and a shared budget for all clients, with `Retry-After`. Ids are
   shape-checked before the database is touched. Responses are
   `Cache-Control: public, max-age=300` so a proxy or CDN can absorb repeat views; this
-  is the only place `private, no-store` does not apply. The throttle bounds application
+  is the only place `private, no-store` does not apply, so a deleted or replaced share can still
+  show from a browser or CDN copy for up to 5 minutes. The throttle bounds application
   load; it is not a substitute for network-level DDoS protection.
 
 Tests must request the public routes with no credentials, assert the absence of seeded

@@ -161,6 +161,9 @@ export const PUBLIC_RATE_WINDOW_MS = 60 * 1000;
 /** Seconds a browser or CDN may cache a public Wrapped page or image. */
 export const PUBLIC_CACHE_MAX_AGE_SECONDS = 300;
 
+/** How often (ms) expired Wrapped shares are deleted, besides once at startup and on every publish. */
+export const WRAPPED_SHARE_PURGE_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
+
 /** Published shares kept in memory so repeat views skip the database, and for how long (ms). */
 export const PUBLIC_SHARE_CACHE_ENTRIES = 200;
 export const PUBLIC_SHARE_CACHE_TTL_MS = 60 * 1000;
