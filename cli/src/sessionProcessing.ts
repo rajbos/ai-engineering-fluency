@@ -14,7 +14,7 @@ import type { IEcosystemAdapter } from '../../src/ecosystemAdapter';
 import { isMcpTool, extractMcpServerName, resolveDebugLogCandidatePaths } from '../../src/workspaceHelpers';
 import { parseSessionFileContent } from '../../src/sessionParser';
 import { estimateTokensFromText, getModelFromRequest, isJsonlContent, estimateTokensFromJsonlSession, extractAllTokensFromDebugLog } from '../../src/tokenEstimation';
-import { extractCopilotCliSessionId, getCopilotCliExactUsage, getCopilotCliStoreUsage, getCopilotCliOtelDir } from '../../src/copilotCliOtel';
+import { extractCopilotCliSessionId, getCopilotCliExactUsage, getCopilotCliOtelDir } from '../../src/copilotCliOtel';
 import { extractDailyFractions } from '../../src/dailyAttribution';
 import { toLocalDayKey } from '../../src/utils/dayKeys';
 import { isCopilotCliSessionPath, isJetBrainsSessionPath } from '../../src/adapters/adapterPredicates';
@@ -173,8 +173,8 @@ export interface AuxiliarySources {
  * Fingerprint (path + mtime + size) of the inputs processSessionFile reads besides the
  * session file itself, so a cache keyed on the session file can tell when one of them changed:
  *  - Copilot Chat debug logs next to a VS Code chat session (they replace its token counts)
- *  - for Copilot CLI sessions, ~/.copilot/session-store.db (exact billing rows) and, when the
- *    store has no rows for the session, the OTel export files under ~/.copilot/otel
+ *  - for Copilot CLI sessions, ~/.copilot/session-store.db (exact billing rows) and the OTel
+ *    export files under ~/.copilot/otel: the higher of the two is used (getCopilotCliExactUsage)
  * Keep in step with processSessionFile.
  */
 export async function getAuxiliarySourcesFingerprint(filePath: string): Promise<AuxiliarySources> {
@@ -182,16 +182,13 @@ export async function getAuxiliarySourcesFingerprint(filePath: string): Promise<
 	const otelFiles: string[] = [];
 	if (isCopilotCliPath(filePath)) {
 		sources.push(path.join(os.homedir(), '.copilot', 'session-store.db'));
-		// OTel is only the fallback for sessions without billing-store rows (getCopilotCliExactUsage);
-		// the store lookup is cached per DB mtime, so checking it here is cheap.
-		if (!(await getCopilotCliStoreUsage(filePath))) {
-			const otelDir = getCopilotCliOtelDir();
-			try {
-				const names = (await fs.promises.readdir(otelDir)).filter(name => name.endsWith('.jsonl')).sort();
-				otelFiles.push(...names.map(name => path.join(otelDir, name)));
-			} catch { /* no OTel export */ }
-			sources.push(...otelFiles);
-		}
+		// The export is weighed against the billing store for every session, with or without store rows.
+		const otelDir = getCopilotCliOtelDir();
+		try {
+			const names = (await fs.promises.readdir(otelDir)).filter(name => name.endsWith('.jsonl')).sort();
+			otelFiles.push(...names.map(name => path.join(otelDir, name)));
+		} catch { /* no OTel export */ }
+		sources.push(...otelFiles);
 	}
 	if (sources.length === 0) { return { fingerprint: '', otelLatestMtimeMs: 0 }; }
 	const otelSet = new Set(otelFiles);

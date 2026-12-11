@@ -384,7 +384,7 @@ export const VIEW_INDEX: readonly ViewIndexView[] = [
 					{ id: 'diagnostics.cache', title: 'Session Cache', description: "The extension's own session-parse cache: size, age and location, and buttons to clear or reset it (not LLM prompt caching).", nav: { tab: 'cache' } },
 					{ id: 'diagnostics.path-analyzer', title: 'Path Analyzer', description: 'Point at a folder to see which session files the extension finds there and how it reads them.', keywords: ['folder', 'scan'], nav: { tab: 'path-analyzer' } },
 					{ id: 'diagnostics.model-usage', title: 'Pricing Check', description: 'The tokens per price tier and estimated cost behind a total, for a chosen editor and time range. Spots model and pricing mismatches.', keywords: ['model usage', 'cost', 'unexpected cost'], nav: { tab: 'model-usage' } },
-					{ id: 'diagnostics.otel-delta', title: 'OTel Delta', description: 'Estimated against exact Copilot CLI token counts from OpenTelemetry export.', keywords: ['opentelemetry', 'accuracy'], nav: { tab: 'otel-delta' } },
+					{ id: 'diagnostics.otel-delta', title: 'Usage Sources', description: 'Which exact record each Copilot CLI token count comes from: billing table, OpenTelemetry export or the session file.', keywords: ['opentelemetry', 'otel', 'accuracy'], nav: { tab: 'otel-delta' } },
 				],
 			},
 			{

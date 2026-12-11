@@ -249,7 +249,9 @@ import { isJetBrainsSessionPath } from '../../src/adapters/adapterPredicates';
 import { detectJetBrainsModelHintFromContent } from '../../src/jetbrains';
 import { analyzeHydraFusionSession, aiuToUsd, isCopilotFusionAutoSession, resolveCopilotRouterModel } from '../../src/hydrafusion';
 import type { HydraFusionSummary } from '../../src/hydrafusion';
-import { extractCopilotCliSessionId, getCopilotCliExactUsage, getCopilotCliOtelStatus, getCopilotCliOtelUsage, loadCopilotCliOtelIndex, setCopilotCliOtelSnapshotPath, setCopilotCliOtelLogger } from '../../src/copilotCliOtel';
+import { getCopilotCliExactUsage, loadCopilotCliOtelIndex, setCopilotCliOtelSnapshotPath, setCopilotCliOtelLogger } from '../../src/copilotCliOtel';
+import { computeCopilotCliUsageComparison } from '../../src/copilotCliUsageComparisonBuilder';
+import type { CopilotCliUsageComparison } from '../../src/copilotCliUsageComparison';
 import { createWorkerOtelLookup, type WorkerOtelLookup } from './otelIndexLookup';
 import { createWakeupGate, createSemaphore, yieldToEventLoop, TimeoutError as _TimeoutError, withTimeout as _withTimeout, type Semaphore } from './utils/promises';
 import { WebviewMessageReplay } from './webviewMessageReplay';
@@ -1086,32 +1088,6 @@ function aggregateEditorModelUsageByBillingGroup(editorModelUsage: { [editor: st
 		}
 	}
 	return groupModelUsage;
-}
-
-/** One Copilot CLI session where OTel export data was found, for the diagnostics "OTel Delta" tab. */
-interface CopilotCliOtelComparisonSession {
-	file: string;
-	sessionId: string;
-	/** Token count the extension would have reported before OTel enrichment (0 for DB-only chat sessions). */
-	baselineTokens: number;
-	otelTokens: number;
-	delta: number;
-	models: string[];
-	/** Session file mtime (ISO string), used for the tab's date-range filter. Null if stat failed. */
-	lastActivity: string | null;
-}
-
-/** Summary of how much more/different token tracking is with the OTel export versus the estimate-only path. */
-interface CopilotCliOtelComparison {
-	otelDirExists: boolean;
-	otelFileCount: number;
-	otelSessionsIndexed: number;
-	sessionsChecked: number;
-	sessionsMatched: number;
-	totalBaselineTokens: number;
-	totalOtelTokens: number;
-	deltaTokens: number;
-	sessions: CopilotCliOtelComparisonSession[];
 }
 
 /**
@@ -14949,67 +14925,16 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
   }
 
   /**
-   * Compare "normal" (ratio-based estimate, or 0 for DB-only chat sessions) token
-   * counts against exact counts from the Copilot CLI OpenTelemetry file export, for
-   * every Copilot CLI session where OTel data is available. Powers the diagnostics
-   * "OTel Delta" tab, which shows how much more accurate/complete the OTel export
-   * makes token tracking versus the estimate-only path.
+   * For every Copilot CLI session the OpenTelemetry file export covers: what each exact source
+   * (billing table, OTel export, the session's own file) counted and which one is reported.
+   * Powers the diagnostics "Usage Sources" tab; see src/copilotCliUsageComparisonBuilder.ts.
    */
-  private async computeCopilotCliOtelComparison(sessionFiles: string[]): Promise<CopilotCliOtelComparison> {
-    const status = await getCopilotCliOtelStatus();
-    const candidates = sessionFiles
-      .map(file => ({ file, sessionId: extractCopilotCliSessionId(file) }))
-      .filter((c): c is { file: string; sessionId: string } => !!c.sessionId);
-
-    const sessions: CopilotCliOtelComparisonSession[] = [];
-    let totalBaselineTokens = 0;
-    let totalOtelTokens = 0;
-
-    for (const { file, sessionId } of candidates) {
-      const otel = await getCopilotCliOtelUsage(file);
-      if (!otel) { continue; }
-
-      // DB-only chat sessions (session-store.db#uuid) have no token data of their own
-      // and previously always reported 0 — that IS the "normal way" baseline for them.
-      let baselineTokens = 0;
-      if (file.endsWith('.jsonl')) {
-        try {
-          const content = await fs.promises.readFile(file, 'utf8');
-          baselineTokens = this.estimateTokensFromJsonlSession(content).actualTokens;
-        } catch { /* unreadable session file — treat baseline as 0 */ }
-      }
-
-      let lastActivity: string | null = null;
-      try { lastActivity = (await this.statSessionFile(file)).mtime.toISOString(); } catch { /* stat failed — leave null, filter treats as unknown */ }
-
-      totalBaselineTokens += baselineTokens;
-      totalOtelTokens += otel.actualTokens;
-      sessions.push({
-        file, sessionId, baselineTokens,
-        otelTokens: otel.actualTokens,
-        delta: otel.actualTokens - baselineTokens,
-        models: Object.keys(otel.modelUsage),
-        lastActivity,
-      });
-    }
-
-    sessions.sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
-
-    return {
-      otelDirExists: status.dirExists,
-      otelFileCount: status.fileCount,
-      otelSessionsIndexed: status.sessionsIndexed,
-      sessionsChecked: candidates.length,
-      sessionsMatched: sessions.length,
-      totalBaselineTokens,
-      totalOtelTokens,
-      deltaTokens: totalOtelTokens - totalBaselineTokens,
-      sessions: sessions.slice(0, 100),
-    };
+  private computeCopilotCliOtelComparison(sessionFiles: string[]): Promise<CopilotCliUsageComparison> {
+    return computeCopilotCliUsageComparison(sessionFiles, { statMtime: async (file) => (await this.statSessionFile(file)).mtime });
   }
 
   /** Computes the Copilot CLI OTel comparison, swallowing errors — this is an optional diagnostics enrichment. */
-  private async tryComputeCopilotCliOtelComparison(sessionFiles: string[]): Promise<CopilotCliOtelComparison | null> {
+  private async tryComputeCopilotCliOtelComparison(sessionFiles: string[]): Promise<CopilotCliUsageComparison | null> {
     try {
       return await this.computeCopilotCliOtelComparison(sessionFiles);
     } catch (error) {

@@ -12,6 +12,15 @@ import themeStyles from "../shared/theme.css";
 import dataTableStyles from "../shared/dataTable.css";
 import styles from "./styles.css";
 import { getWindowData } from "../../../../src/webview/shared/dataLoader";
+import {
+  COPILOT_CLI_USAGE_SOURCE_LABELS,
+  describeCopilotCliUsageSession,
+  isPartialCopilotCliUsageRecord,
+  summarizeCopilotCliUsageComparison,
+  type CopilotCliUsageComparison,
+  type CopilotCliUsageComparisonSession,
+  type CopilotCliUsageSourceId,
+} from "../../../../src/copilotCliUsageComparison";
 import { registerMessageHandler } from "../shared/messageHandler";
 import { localize, localizeFormat } from "../shared/localization";
 import type { AccountBudgetView } from "../usage/billingStatsSanitizer";
@@ -152,27 +161,8 @@ type QuotaEntitlements = {
   completions?: number;
 };
 
-type CopilotCliOtelComparisonSession = {
-  file: string;
-  sessionId: string;
-  baselineTokens: number;
-  otelTokens: number;
-  delta: number;
-  models: string[];
-  lastActivity: string | null;
-};
-
-type CopilotCliOtelComparison = {
-  otelDirExists: boolean;
-  otelFileCount: number;
-  otelSessionsIndexed: number;
-  sessionsChecked: number;
-  sessionsMatched: number;
-  totalBaselineTokens: number;
-  totalOtelTokens: number;
-  deltaTokens: number;
-  sessions: CopilotCliOtelComparisonSession[];
-};
+type CopilotCliOtelComparisonSession = CopilotCliUsageComparisonSession;
+type CopilotCliOtelComparison = CopilotCliUsageComparison;
 
 type SkippedSessionFileRow = { file: string; size: number; limit: number; reason: string };
 
@@ -2019,7 +2009,7 @@ function handleGithubAuthSection(message: DiagMessage): void {
   }
 }
 
-/** Re-renders the OTel Delta tab body from currentOtelComparison + currentOtelDeltaPeriod, preserving active/tab state. */
+/** Re-renders the Usage Sources tab body from currentOtelComparison + currentOtelDeltaPeriod, preserving active/tab state. */
 function rerenderOtelDeltaTab(): void {
   replaceTabContent("otel-delta", renderOtelDeltaTab(currentOtelComparison, currentOtelDeltaPeriod), setupOtelDeltaPeriodHandler);
 }
@@ -2547,34 +2537,25 @@ function renderOtelDeltaSetupNotice(comparison: CopilotCliOtelComparison | null 
 <div class="info-box-title">📡 Copilot CLI OpenTelemetry Detection Running</div>
 <div>
 Detecting Copilot CLI OpenTelemetry export data…<br/><br/>
-This check compares this extension's estimated token counts against exact counts from local OTel export files.
+Once found, this tab shows which exact record each Copilot CLI session's token count comes from.
 </div>
 </div>`;
   }
   if (comparison && comparison.otelSessionsIndexed > 0) { return ''; }
   const dirStatus = comparison?.otelDirExists
     ? `The export directory exists but no session data has been indexed from it yet (${Number(comparison.otelFileCount)} file(s) found).`
-    : `No <code>~/.copilot/otel</code> directory was found — the export isn't enabled yet.`;
+    : `No <code>~/.copilot/otel</code> directory was found, so the export is not switched on.`;
   return `<div class="info-box">
 <div class="info-box-title">📡 Copilot CLI OpenTelemetry Export Not Detected</div>
 <div>
-${dirStatus} Enabling it lets this extension read <strong>exact</strong> token counts (input, output, cache) straight from Copilot CLI instead of estimating them from ratios.<br/><br/>
-Set these three environment variables before starting a Copilot CLI session, then run a session and reopen this tab:
+${dirStatus} The export is optional: Copilot CLI token counts are already exact wherever its billing table or the session's own log has them. Switching the export on adds one more exact record per session, which this tab then lines up against the other two.<br/><br/>
+To switch it on, set these three environment variables before starting a Copilot CLI session, then run a session and reopen this tab:
 <pre style="margin-top:8px;">COPILOT_OTEL_ENABLED=true
 COPILOT_OTEL_EXPORTER_TYPE=file
 COPILOT_OTEL_FILE_EXPORTER_PATH=~/.copilot/otel/copilot-otel.jsonl</pre>
 See <code>docs/COPILOT-CLI-OTEL-EXPORT.md</code> in the repo for full setup steps (Windows/PowerShell and Unix shells) and how to verify it's working.
 </div>
 </div>`;
-}
-
-/** Formats a signed token delta as e.g. "+12.3K" / "-4.0K" / "0", with a class for coloring. */
-function formatTokenDelta(rawDelta: number): { text: string; cssClass: string } {
-  const delta = Number(rawDelta) || 0;
-  if (delta === 0) { return { text: '0', cssClass: '' }; }
-  const sign = delta > 0 ? '+' : '-';
-  const cssClass = delta > 0 ? 'otel-delta-positive' : 'otel-delta-negative';
-  return { text: `${sign}${formatTokenCount(Math.abs(delta))}`, cssClass };
 }
 
 /** Local (not UTC) start-of-day, for comparing a session's lastActivity against "today"/"yesterday". */
@@ -2604,21 +2585,12 @@ function otelSessionMatchesPeriod(lastActivity: string | null, period: OtelDelta
   return activity.getFullYear() === now.getFullYear() && activity.getMonth() === now.getMonth() && activity <= now;
 }
 
-/** Filters an OTel comparison to sessions matching the given period, recomputing the aggregate totals from the subset. */
+/** Filters a usage comparison to sessions matching the given period, recomputing the totals from the subset. */
 function filterOtelComparisonByPeriod(comparison: CopilotCliOtelComparison, period: OtelDeltaPeriod): CopilotCliOtelComparison {
   if (period === "all") { return comparison; }
   const now = new Date();
   const sessions = comparison.sessions.filter(s => otelSessionMatchesPeriod(s.lastActivity, period, now));
-  const totalBaselineTokens = sessions.reduce((sum, s) => sum + s.baselineTokens, 0);
-  const totalOtelTokens = sessions.reduce((sum, s) => sum + s.otelTokens, 0);
-  return {
-    ...comparison,
-    sessions,
-    sessionsMatched: sessions.length,
-    totalBaselineTokens,
-    totalOtelTokens,
-    deltaTokens: totalOtelTokens - totalBaselineTokens,
-  };
+  return { ...comparison, ...summarizeCopilotCliUsageComparison(sessions), sessions };
 }
 
 const OTEL_DELTA_PERIOD_LABELS: Record<OtelDeltaPeriod, string> = {
@@ -2636,44 +2608,66 @@ function renderOtelDeltaPeriodSelector(period: OtelDeltaPeriod): string {
 }
 
 function renderOtelDeltaSummaryCards(comparison: CopilotCliOtelComparison): string {
-  const delta = formatTokenDelta(comparison.deltaTokens);
   const sessionsMatched = Number(comparison.sessionsMatched) || 0;
-  const totalBaselineTokens = Number(comparison.totalBaselineTokens) || 0;
-  const totalOtelTokens = Number(comparison.totalOtelTokens) || 0;
-  const deltaTokens = Number(comparison.deltaTokens) || 0;
+  const reported = Number(comparison.totalReportedTokens) || 0;
+  const crossChecked = Number(comparison.sessionsCrossChecked) || 0;
+  const agreeing = Number(comparison.sessionsAgreeing) || 0;
+  const addedByOtel = Number(comparison.addedByOtelTokens) || 0;
   return `<div class="summary-cards">
 <div class="summary-card">
-<div class="summary-label">📡 Sessions With OTel Data</div>
+<div class="summary-label">📡 Sessions In The OTel Export</div>
 <div class="summary-value">${sessionsMatched.toLocaleString()}</div>
 </div>
 <div class="summary-card">
-<div class="summary-label">📊 Previous Estimate (Total)</div>
-<div class="summary-value" title="${totalBaselineTokens.toLocaleString()} tokens">${formatTokenCount(totalBaselineTokens)}</div>
+<div class="summary-label">🪙 Reported Tokens</div>
+<div class="summary-value" title="${reported.toLocaleString()} tokens">${formatTokenCount(reported)}</div>
+<div class="summary-sub">The fullest record of each session</div>
 </div>
 <div class="summary-card">
-<div class="summary-label">🎯 OTel Exact (Total)</div>
-<div class="summary-value" title="${totalOtelTokens.toLocaleString()} tokens">${formatTokenCount(totalOtelTokens)}</div>
+<div class="summary-label">✅ Records That Agree</div>
+<div class="summary-value">${agreeing.toLocaleString()} of ${crossChecked.toLocaleString()}</div>
+<div class="summary-sub">Sessions with two or more records</div>
 </div>
 <div class="summary-card">
-<div class="summary-label">Δ Delta</div>
-<div class="summary-value ${delta.cssClass}" title="${deltaTokens.toLocaleString()} tokens">${delta.text}</div>
+<div class="summary-label">➕ Filled In By The OTel Export</div>
+<div class="summary-value usage-source-added" title="${addedByOtel.toLocaleString()} tokens">${formatTokenCount(addedByOtel)}</div>
+<div class="summary-sub">Tokens no other record has</div>
 </div>
 </div>`;
 }
 
 const OTEL_DELTA_TABLE_ID = "diagnostics-otel-delta";
+/** Rows drawn in the session table; the summary cards always cover every session in the period. */
+const OTEL_DELTA_MAX_ROWS = 100;
+
+/** Short names for the "Reported From" column; the full name is the cell's tooltip. */
+const USAGE_SOURCE_SHORT_LABELS: Record<CopilotCliUsageSourceId, string> = {
+  store: "Billing table", otel: "OTel export", shutdown: "Session file", "usage-records": "Session file",
+};
 
 function otelSessionModels(s: CopilotCliOtelComparisonSession): string {
   return (Array.isArray(s.models) ? s.models : []).map(m => String(m)).join(', ') || '—';
 }
 
-function otelTokenColumn(id: string, label: string, value: (s: CopilotCliOtelComparisonSession) => number): DataTableColumn<CopilotCliOtelComparisonSession> {
+/** A record's token count for a session: "—" when it has nothing, muted when it holds only part of what is reported (the same threshold as the Note column). */
+function usageSourceColumn(id: string, label: string, value: (s: CopilotCliOtelComparisonSession) => number | null): DataTableColumn<CopilotCliOtelComparisonSession> {
+  const tokens = (s: CopilotCliOtelComparisonSession): number | null => {
+    const v = value(s);
+    return v === null || v === undefined ? null : Number(v) || 0;
+  };
   return {
     id,
     label,
     align: "right",
-    sortValue: value,
-    render: (s) => ({ html: `<span title="${value(s).toLocaleString()} tokens">${formatTokenCount(value(s))}</span>` }),
+    sortValue: (s) => tokens(s) ?? -1,
+    cellClassName: (s) => {
+      const v = tokens(s);
+      return v !== null && isPartialCopilotCliUsageRecord(v, s.reportedTokens) ? 'usage-source-partial' : undefined;
+    },
+    render: (s) => {
+      const v = tokens(s);
+      return { html: v === null ? '<span title="This record has nothing for the session">—</span>' : `<span title="${v.toLocaleString()} tokens">${formatTokenCount(v)}</span>` };
+    },
   };
 }
 
@@ -2685,34 +2679,48 @@ const OTEL_DELTA_COLUMNS: DataTableColumn<CopilotCliOtelComparisonSession>[] = [
     render: (s) => ({ html: `<code title="${escapeHtml(String(s.sessionId ?? ''))}">${escapeHtml(String(s.sessionId ?? '').slice(0, 8))}</code>` }),
   },
   { id: "models", label: "Model(s)", sortValue: otelSessionModels, render: otelSessionModels },
-  otelTokenColumn("baseline", "Previous Estimate", (s) => Number(s.baselineTokens) || 0),
-  otelTokenColumn("otel", "OTel Exact", (s) => Number(s.otelTokens) || 0),
+  usageSourceColumn("store", "Billing Table", (s) => s.storeTokens),
+  usageSourceColumn("otel", "OTel Export", (s) => s.otelTokens),
+  usageSourceColumn("file", "Session File", (s) => s.fileTokens),
   {
-    id: "delta",
-    label: "Delta",
+    id: "reported",
+    label: "Reported",
     align: "right",
-    sortValue: (s) => Number(s.delta) || 0,
-    cellClassName: (s) => formatTokenDelta(s.delta).cssClass || undefined,
-    render: (s) => ({ html: `<span title="${(Number(s.delta) || 0).toLocaleString()} tokens">${formatTokenDelta(s.delta).text}</span>` }),
+    sortValue: (s) => Number(s.reportedTokens) || 0,
+    render: (s) => ({ html: `<strong title="${(Number(s.reportedTokens) || 0).toLocaleString()} tokens">${formatTokenCount(Number(s.reportedTokens) || 0)}</strong>` }),
   },
+  {
+    id: "source",
+    label: "Reported From",
+    sortValue: (s) => USAGE_SOURCE_SHORT_LABELS[s.reportedSource] ?? '',
+    render: (s) => ({ html: `<span title="${escapeHtml(COPILOT_CLI_USAGE_SOURCE_LABELS[s.reportedSource] ?? '')}">${escapeHtml(USAGE_SOURCE_SHORT_LABELS[s.reportedSource] ?? '—')}</span>` }),
+  },
+  { id: "note", label: "Note", sortValue: describeCopilotCliUsageSession, render: describeCopilotCliUsageSession },
 ];
 
 function renderOtelDeltaSessionTable(sessions: CopilotCliOtelComparisonSession[]): string {
+  const shown = sessions.slice(0, OTEL_DELTA_MAX_ROWS);
+  const truncated = sessions.length > shown.length
+    ? `<div class="usage-source-table-note">Showing the ${shown.length.toLocaleString()} largest of ${sessions.length.toLocaleString()} sessions. The cards above cover all of them.</div>`
+    : '';
   return renderDataTable({
     tableId: OTEL_DELTA_TABLE_ID,
-    ariaLabel: "OTel vs. Estimated Token Counts",
-    rows: sessions,
+    ariaLabel: "Copilot CLI token counts by record",
+    rows: shown,
     columns: OTEL_DELTA_COLUMNS,
-  });
+  }) + truncated;
 }
+
+const OTEL_DELTA_TAB_TITLE = "📡 Where Copilot CLI Token Counts Come From";
+const OTEL_DELTA_TAB_INTRO = `Copilot CLI writes down a session's exact token usage in up to three places: its billing table, the OpenTelemetry (OTel) file export, and the session's own event log. Any one of them can hold only part of a session (a session resumed without the export switched on, a log that ends before a shutdown), so the extension reads all three and reports the fullest one.`;
 
 function renderOtelDeltaTab(comparison: CopilotCliOtelComparison | null | undefined, period: OtelDeltaPeriod = currentOtelDeltaPeriod): string {
   const setupNotice = renderOtelDeltaSetupNotice(comparison);
   if (!comparison || comparison.sessionsMatched === 0) {
     return `<div id="tab-otel-delta" class="tab-content">
 <div class="info-box">
-<div class="info-box-title">📡 OTel vs. Estimated Token Counts</div>
-<div>Compares the token counts this extension estimates for Copilot CLI sessions against exact counts read from Copilot CLI's OpenTelemetry export, when available.</div>
+<div class="info-box-title">${OTEL_DELTA_TAB_TITLE}</div>
+<div>${OTEL_DELTA_TAB_INTRO}</div>
 </div>
 ${setupNotice}
 </div>`;
@@ -2720,13 +2728,14 @@ ${setupNotice}
   const filtered = filterOtelComparisonByPeriod(comparison, period);
   const tableOrEmpty = filtered.sessions.length > 0
     ? renderOtelDeltaSessionTable(filtered.sessions)
-    : `<div class="info-box">No Copilot CLI sessions with OTel data in this period. Try a wider range.</div>`;
+    : `<div class="info-box">No Copilot CLI sessions from the OTel export in this period. Try a wider range.</div>`;
   return `<div id="tab-otel-delta" class="tab-content">
 <div class="info-box">
-<div class="info-box-title">📡 OTel vs. Estimated Token Counts</div>
+<div class="info-box-title">${OTEL_DELTA_TAB_TITLE}</div>
 <div>
-Compares the token counts this extension would normally estimate for each Copilot CLI session against the exact counts read from Copilot CLI's OpenTelemetry file export. A positive delta means OTel revealed usage the estimate missed entirely (e.g. chat-only sessions, which previously reported 0 tokens); near-zero deltas mean the estimate already had exact numbers from a session.shutdown event.<br/>
-Checked ${(Number(comparison.sessionsChecked) || 0).toLocaleString()} Copilot CLI session(s) found locally; ${(Number(comparison.otelSessionsIndexed) || 0).toLocaleString()} session(s) are present in the OTel export.
+${OTEL_DELTA_TAB_INTRO}<br/><br/>
+Below are the sessions found in your OTel export, with what each record holds. A dimmed number is a record that holds part of the session; the <strong>Reported</strong> column is what the rest of the extension shows. Nothing here needs action: it is a look at how the numbers are backed.<br/>
+${(Number(comparison.otelSessionsIndexed) || 0).toLocaleString()} session(s) are in the OTel export; ${(Number(comparison.sessionsMatched) || 0).toLocaleString()} of them match one of the ${(Number(comparison.sessionsChecked) || 0).toLocaleString()} Copilot CLI session(s) found on this machine.
 </div>
 </div>
 ${setupNotice}
@@ -2782,7 +2791,7 @@ function renderTabBars(data: DiagnosticsData, detailedFiles: SessionFileDetails[
 <button class="tab" data-tab="cache">💾 ${escapeHtml(localize('diagnostics.cache.tab'))}</button>
 <button class="tab" data-tab="path-analyzer">🔬 Path Analyzer</button>
 <button class="tab" data-tab="model-usage">🧮 ${escapeHtml(localize('diagnostics.pricingCheck.tab'))}</button>
-<button class="tab" data-tab="otel-delta">📡 OTel Delta</button>
+<button class="tab" data-tab="otel-delta">📡 Usage Sources</button>
 </div>
 
 <div class="tabs leaf-tabs" data-group="settings" style="display: none;">

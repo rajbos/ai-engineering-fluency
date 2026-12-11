@@ -97,7 +97,7 @@ Analysis. Copy it when a view outgrows one row of tabs.
 
 | Group | Leaf tabs |
 |---|---|
-| 🩺 Diagnostics | Report · Session Files · Session Cache · Path Analyzer · Pricing Check · OTel Delta |
+| 🩺 Diagnostics | Report · Session Files · Session Cache · Path Analyzer · Pricing Check · Usage Sources |
 | ⚙️ Settings | Display · Backend Storage (Azure Storage / Team Server sub-tabs) · GitHub Auth · Debug (debug mode only) |
 
 ### Efficiency (`efficiency`)

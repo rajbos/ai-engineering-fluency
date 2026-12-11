@@ -146,8 +146,8 @@ test('cache: a Copilot Chat debug log changing is picked up without the session 
 	assert.equal(second.totalTokens, 350);
 });
 
-test('cache: a Copilot CLI session that depends on OTel is not trusted until the OTel index can have refreshed', async () => {
-	// No session-store.db in this home, so the exact-usage lookup falls back to the OTel export.
+test('cache: a Copilot CLI session is not trusted until the OTel index can have refreshed', async () => {
+	// The OTel export is weighed against the billing store for every Copilot CLI session, with or without store rows.
 	const file = copilotCliSession();
 	const otelFile = path.join(fakeHome, '.copilot', 'otel', 'export.jsonl');
 	fs.mkdirSync(path.dirname(otelFile), { recursive: true });

@@ -1,7 +1,7 @@
 ---
 title: Copilot CLI OpenTelemetry File Export
 created: 2026-07-12
-updated: 2026-07-12
+updated: 2026-12-11
 status: active
 type: reference
 tags: [copilot-cli, opentelemetry, otel, token-usage, setup]
@@ -15,7 +15,19 @@ Verified against Copilot CLI **1.0.70** on Windows (the authoritative reference 
 
 ## Why this matters for this project
 
-The Copilot CLI adapter ([copilotCliAdapter.ts](../src/adapters/copilotCliAdapter.ts)) currently reads `~/.copilot/session-state/events.jsonl` and `session-store.db` and has to work with whatever those formats expose. The OTel export gives, per LLM call:
+The export is one of three places Copilot CLI records a session's exact token usage, and none of them is complete on its own (measured on a machine with five months of sessions, December 2026):
+
+| Record | Where | What it can miss |
+|---|---|---|
+| Billing table | `assistant_usage_events` in `~/.copilot/session-store.db` | Whole stretches of a session (14 rows for a 686-call session), and months in which it holds fewer calls than the export |
+| OTel export | `chat` spans in `~/.copilot/otel/*.jsonl` | Everything run in a process started without the environment variables below (a session resumed from another terminal or host); Copilot Fusion (`hydrafusion`) calls, whose spans carry no token counts |
+| Session file | `session.usage_record` events (CLI 1.0.93+, exact per call) or `session.shutdown` totals in `session-state/<id>/events.jsonl` | Database-only chat sessions have no file; older CLIs only write shutdown totals, which fall far short on long, often-resumed sessions |
+
+All three record real API calls and none counts a call twice, so **the highest total is reported**: [`getCopilotCliExactUsage()`](../src/copilotCliOtel.ts) takes the higher of the billing table and the export, and `estimateTokensFromJsonlSession()` / `getModelUsageFromSession()` keep the session file's own exact total when that is higher still ([cliUsageRecords.ts](../src/cliUsageRecords.ts)). On that machine 605 of 698 sessions present in both the billing table and the export agree within 5%.
+
+The Diagnostics view's **Usage Sources** tab lists the sessions found in the export with what each record holds and which one is reported.
+
+The OTel export gives, per LLM call:
 
 | Attribute | Meaning |
 |---|---|
@@ -28,9 +40,11 @@ The Copilot CLI adapter ([copilotCliAdapter.ts](../src/adapters/copilotCliAdapte
 | `github.copilot.cost` | Premium-request cost of the call |
 | `github.copilot.nano_aiu` | AI credits in nano-units (divide by 1e9; `8374400000` = 8.3744 credits, matching the "AI Credits 8.37" footer the CLI prints) |
 
-This is the same data source the [ccusage](https://github.com/ccusage/ccusage) project uses for exact (rather than estimated) Copilot CLI token accounting. A future adapter in this project could read these files the same way.
+This is the same data source the [ccusage](https://github.com/ccusage/ccusage) project uses for exact (rather than estimated) Copilot CLI token accounting. [copilotCliOtel.ts](../src/copilotCliOtel.ts) reads it. Newer CLI versions write the cache-creation count as `gen_ai.usage.cache_write.input_tokens`; both names are read.
 
 **Limitation:** only sessions started (or resumed) with the environment variables below produce OTel data. Historical sessions cannot be backfilled.
+
+**Size:** the export is append-only and never rotated. Most of it is metrics and tool spans this project does not read: one 12.6 GB export held 9.35 million lines, of which 52,000 were `chat` spans. The extension keeps a small saved index and reads only what was appended, but deleting or truncating the file discards the export's record of past sessions, which is the fullest one for some of them.
 
 ## How to enable
 

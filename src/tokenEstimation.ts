@@ -6,7 +6,8 @@ import type { ModelUsage, ModelPricing, ContextReferenceUsage, TokenEstimator, C
 import { toLocalDayKey } from './utils/dayKeys';
 import type { CopilotCliOtelSessionUsage } from './copilotCliOtel';
 import { getModelLookupCandidates } from './webview/shared/modelUtils';
-import { applyCliShutdownMetrics, createCliShutdownAccumulator, getCliShutdownTotals, type CliShutdownAccumulator, type CliShutdownModelMetricsEntry } from './cliShutdownMetrics';
+import { applyCliShutdownMetrics, createCliShutdownAccumulator, type CliShutdownAccumulator, type CliShutdownModelMetricsEntry } from './cliShutdownMetrics';
+import { applyCliUsageRecord, createCliUsageRecordAccumulator, inFileUsageWins, pickCliInFileUsage, type CliUsageRecordAccumulator } from './cliUsageRecords';
 
 /** Minimum request shape needed by getModelFromRequest. */
 interface ModelRequestSource {
@@ -279,6 +280,12 @@ export type TokenEstimationResult = {
 	maxRequestInputTokens?: number;
 	/** Copilot CLI context tier from session.start/resume/model_change events (e.g. "default"). */
 	contextTier?: string;
+	/**
+	 * Where an exact `actualTokens` came from: the session file's own `session.shutdown` totals or
+	 * `session.usage_record` events, or usage the caller looked up outside the file (`external`:
+	 * Copilot CLI's billing table or OpenTelemetry export). Absent when `actualTokens` is an estimate.
+	 */
+	actualTokensSource?: 'shutdown' | 'usage-records' | 'external';
 };
 
 /**
@@ -475,6 +482,10 @@ interface EjtsState {
 	cliShutdownModelUsage: ModelUsage | null;
 	/** Folded session.shutdown modelMetrics; null until the first shutdown with modelMetrics. */
 	cliShutdown: CliShutdownAccumulator | null;
+	/** Summed session.usage_record events (exact per-call usage); null until the first one. */
+	cliUsageRecords: CliUsageRecordAccumulator | null;
+	/** Which in-file event type the exact totals came from; null when the session has neither. */
+	cliExactSource: 'shutdown' | 'usage-records' | null;
 	cliRealOutputByModel: { [model: string]: number } | null;
 	totalEstToolCalls: number;
 	dailyActualTokens: Record<string, number>;
@@ -526,15 +537,28 @@ function _ejtsHandleShutdown(event: Record<string, unknown>, state: EjtsState): 
 	}
 }
 
-/** Copy the folded shutdown totals into the actual-token / cache-read / model-usage fields. */
-function _ejtsFinalizeShutdownTotals(state: EjtsState): void {
-	if (!state.cliShutdown) { return; }
-	const totals = getCliShutdownTotals(state.cliShutdown);
-	state.cliShutdownModelUsage = totals;
-	for (const u of Object.values(totals)) {
-		state.cliActualTokens += u.inputTokens + u.outputTokens;
-		state.cliCacheReadTokens += u.cachedReadTokens ?? 0;
+/**
+ * Copy the session's exact in-file usage into the actual-token / cache-read / model-usage fields:
+ * the usage records when they add up to more than the folded shutdown totals (see
+ * cliUsageRecords.ts), the shutdown totals otherwise. The usage records also say which day each
+ * call was made on, which replaces the shutdown-day attribution.
+ */
+function _ejtsFinalizeExactTotals(state: EjtsState): void {
+	const exact = pickCliInFileUsage(state.cliShutdown, state.cliUsageRecords);
+	if (!exact) { return; }
+	state.cliExactSource = exact.source;
+	state.cliShutdownModelUsage = exact.modelUsage;
+	state.cliActualTokens = exact.actualTokens;
+	state.cliCacheReadTokens = exact.cacheReadTokens;
+	if (exact.source === 'usage-records' && state.cliUsageRecords) {
+		state.dailyActualTokens = state.cliUsageRecords.dailyActualTokens;
 	}
+}
+
+/** Fold a session.usage_record event (one LLM API call's exact usage) into the state. */
+function _ejtsHandleUsageRecord(event: Record<string, unknown>, state: EjtsState): void {
+	if (!state.cliUsageRecords) { state.cliUsageRecords = createCliUsageRecordAccumulator(); }
+	applyCliUsageRecord(state.cliUsageRecords, event);
 }
 
 /** Handle session.start / session.resume / session.model_change — capture the Copilot CLI context tier. */
@@ -618,11 +642,25 @@ function _ejtsEstimateFromRealOutput(state: EjtsState): void {
 	}
 }
 
+/** Dispatch the `session.*` events that carry usage, billing, truncation or context-tier data. */
+function _ejtsHandleSessionEvent(event: Record<string, unknown>, state: EjtsState): void {
+	switch (event.type) {
+		case 'session.shutdown': _ejtsHandleShutdown(event, state); break;
+		case 'session.usage_checkpoint': _ejtsHandleNanoAiu(event, state); break;
+		case 'session.usage_record': _ejtsHandleUsageRecord(event, state); break;
+		case 'session.truncation': _ejtsHandleTruncation(event, state); break;
+		case 'session.start':
+		case 'session.resume':
+		case 'session.model_change': _ejtsHandleContextTier(event, state); break;
+	}
+}
+
 /**
  * Handles event-based JSONL format (Copilot CLI, JetBrains, and similar tools).
  *
  * Events are identified by a `type` string field. Supports:
  * - `session.shutdown`: exact token totals per model, daily attribution
+ * - `session.usage_record`: exact usage of one LLM API call (preferred over the shutdown totals when higher)
  * - `session.usage_checkpoint` / `session.shutdown`: running exact billing total (`totalNanoAiu`)
  * - `user.message` / `user.message_rendered`: user input estimation
  * - `assistant.message`: output estimation or real token counts
@@ -638,6 +676,8 @@ export class EventJsonlTokenStrategy implements TokenEstimationStrategy {
 			cliCacheReadTokens: 0,
 			cliShutdownModelUsage: null,
 			cliShutdown: null,
+			cliUsageRecords: null,
+			cliExactSource: null,
 			cliRealOutputByModel: null,
 			totalEstToolCalls: 0,
 			dailyActualTokens: {},
@@ -651,17 +691,14 @@ export class EventJsonlTokenStrategy implements TokenEstimationStrategy {
 			if (!line.trim()) { continue; }
 			try {
 				const event = JSON.parse(line) as Record<string, unknown>;
-				if (event.type === 'session.shutdown') { _ejtsHandleShutdown(event, state); }
-				else if (event.type === 'session.usage_checkpoint') { _ejtsHandleNanoAiu(event, state); }
-				else if (event.type === 'session.truncation') { _ejtsHandleTruncation(event, state); }
-				else if (event.type === 'session.start' || event.type === 'session.resume' || event.type === 'session.model_change') { _ejtsHandleContextTier(event, state); }
+				_ejtsHandleSessionEvent(event, state);
 				_ejtsHandleEventType(event, state);
 			} catch { /* skip invalid lines */ }
 		}
 
-		_ejtsFinalizeShutdownTotals(state);
+		_ejtsFinalizeExactTotals(state);
 
-		// No session.shutdown: use real outputTokens from assistant.message + observed input:output ratios.
+		// No exact usage in the file: use real outputTokens from assistant.message + observed input:output ratios.
 		if (!state.cliActualTokens) { _ejtsEstimateFromRealOutput(state); }
 
 		return {
@@ -671,7 +708,9 @@ export class EventJsonlTokenStrategy implements TokenEstimationStrategy {
 			cacheReadTokens: state.cliCacheReadTokens,
 			modelUsage: state.cliShutdownModelUsage ?? {},
 			dailyActualTokens: state.dailyActualTokens,
-			copilotNanoAiu: state.cliTotalNanoAiu,
+			// Both are exact and can only fall short (a checkpoint lags; records start with CLI ~1.0.93).
+			copilotNanoAiu: Math.max(state.cliTotalNanoAiu, state.cliUsageRecords?.nanoAiu ?? 0),
+			...(state.cliExactSource && state.cliActualTokens > 0 ? { actualTokensSource: state.cliExactSource } : {}),
 			...(state.truncationCount > 0 ? { truncationCount: state.truncationCount, messagesRemovedByTruncation: state.messagesRemovedByTruncation } : {}),
 			...(state.contextTier ? { contextTier: state.contextTier } : {}),
 		};
@@ -703,24 +742,28 @@ export function selectTokenEstimationStrategy(lines: string[]): TokenEstimationS
  * Each line is a separate JSON object representing an event in the session.
  *
  * `exactUsage`, when supplied by the caller (resolved via getCopilotCliExactUsage against
- * the session's file path), overrides actualTokens/cacheReadTokens/copilotNanoAiu with
- * exact counts from the Copilot CLI `assistant_usage_events` billing table or the
- * OpenTelemetry file export instead of the ratio-based estimate below — the same
- * "exact data wins" precedent as a session.shutdown event.
+ * the session's file path), is the exact count from the Copilot CLI `assistant_usage_events`
+ * billing table or the OpenTelemetry file export. It replaces a ratio-based estimate, and it
+ * replaces the file's own exact totals (session.shutdown / session.usage_record) unless those
+ * are higher: every one of these sources can miss part of a session and none over-counts, so
+ * the highest is the closest to what was really used.
  */
 export function estimateTokensFromJsonlSession(fileContent: string, exactUsage?: CopilotCliOtelSessionUsage | null): TokenEstimationResult {
 	const lines = fileContent.trim().split('\n');
 	const strategy = selectTokenEstimationStrategy(lines);
 	const result = strategy.estimate(lines);
-	if (exactUsage) {
-		return {
-			...result,
-			actualTokens: exactUsage.actualTokens,
-			cacheReadTokens: exactUsage.cacheReadTokens,
-			copilotNanoAiu: exactUsage.nanoAiu || result.copilotNanoAiu,
-		};
+	if (!exactUsage) { return result; }
+	// The file's own exact totals cover more of the session than the looked-up usage: keep them.
+	if (result.actualTokensSource && inFileUsageWins(result.actualTokens, exactUsage.actualTokens)) {
+		return { ...result, copilotNanoAiu: result.copilotNanoAiu || exactUsage.nanoAiu };
 	}
-	return result;
+	return {
+		...result,
+		actualTokens: exactUsage.actualTokens,
+		cacheReadTokens: exactUsage.cacheReadTokens,
+		copilotNanoAiu: exactUsage.nanoAiu || result.copilotNanoAiu,
+		actualTokensSource: 'external',
+	};
 }
 
 /**

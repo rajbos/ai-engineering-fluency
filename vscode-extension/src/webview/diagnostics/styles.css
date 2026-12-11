@@ -290,12 +290,19 @@ body {
 	margin-top: 6px;
 }
 
-.otel-delta-positive {
+.usage-source-added {
 	color: var(--success-fg);
 }
 
-.otel-delta-negative {
-	color: var(--error-fg);
+/* A record that holds only part of the session: present, just not the one reported. */
+.usage-source-partial {
+	color: var(--text-muted);
+}
+
+.usage-source-table-note {
+	font-size: 11px;
+	color: var(--text-muted);
+	margin-top: 8px;
 }
 
 .info-box pre {

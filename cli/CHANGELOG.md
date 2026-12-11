@@ -5,6 +5,7 @@ All notable changes to the CLI (@rajbos/ai-engineering-fluency) will be document
 ## [Unreleased]
 
 ### Bug Fixes
+- Copilot CLI token counts no longer shrink when one of Copilot's own records is incomplete. A session's exact usage is read from the billing table in `session-store.db`, the optional OpenTelemetry file export and the session's own event log (`session.usage_record` events from Copilot CLI 1.0.93 on, else the shutdown totals), and the fullest one is reported, for the token total and the per-model breakdown alike. Before, the first record that had anything was used, even when it held a fraction of the session.
 - OpenCode: reading each database session's last activity no longer opens four database connections per session. All sessions' times are read in one pass per database version, which took a session walk over a real 350 MB `opencode.db` from about 22 seconds to under one
 - Copilot CLI lines changed now include `apply_patch` edits, so `compare` and usage analysis no longer overstate Copilot CLI cost per 1K lines. The session cache is rebuilt once (#2815)
 - `usage`, `usage-analysis`, `fluency` and `all` count "sessions in the last 30 days" the same way as the VS Code extension: by event days (not file modification time), only sessions with tokens and interactions, sub-agent transcripts folded into their parent, over 30 calendar dates including today (#2767)
