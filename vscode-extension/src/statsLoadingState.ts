@@ -15,6 +15,9 @@
 /** The minimum of a webview panel needed to post to it. */
 interface Postable { webview: { postMessage(message: object): unknown } }
 
+/** How long a view waits for the scan before it starts its own full build anyway. */
+export const MAX_SCAN_WAIT_MS = 2 * 60 * 1000;
+
 export class StatsLoadingState<Preload> {
 	private _active = true;
 	private waiting: (() => void)[] = [];
@@ -25,9 +28,16 @@ export class StatsLoadingState<Preload> {
 
 	get active(): boolean { return this._active; }
 
-	/** Resolves as soon as the numbers are complete; at once when they already are. */
-	whenSettled(): Promise<void> {
-		return this._active ? new Promise(resolve => { this.waiting.push(resolve); }) : Promise.resolve();
+	/**
+	 * Resolves as soon as the numbers are complete; at once when they already are. With
+	 * `maxWaitMs` also when that takes longer: a scan that hangs or was dropped never settles.
+	 */
+	whenSettled(maxWaitMs?: number): Promise<void> {
+		if (!this._active) { return Promise.resolve(); }
+		return new Promise(resolve => {
+			const timer = maxWaitMs === undefined ? undefined : setTimeout(resolve, maxWaitMs);
+			this.waiting.push(() => { clearTimeout(timer); resolve(); });
+		});
 	}
 
 	/** Returns whether the state changed. A change is sent to every open view. */

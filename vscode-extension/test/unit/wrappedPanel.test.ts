@@ -1,8 +1,10 @@
 import test from 'node:test';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import * as assert from 'node:assert/strict';
 import type { SessionFileCache } from '../../../src/types';
 import type { SessionAggregateInput } from '../../../src/statsHelpers';
-import { decodePngDataUrl, readPosition, wrappedCutoffMs, wrappedSessionInputs } from '../../src/wrappedPanel';
+import { decodePngDataUrl, readPosition, wrappedCutoffMs, wrappedFeedbackUrl, wrappedSessionInputs } from '../../src/wrappedPanel';
 import { buildWrappedData } from '../../../src/wrappedBuilder';
 import { SWIPE_MAX_MS, SWIPE_MIN_DISTANCE, swipeDirection } from '../../src/webview/wrapped/swipe';
 import { DEFAULT_SLIDE_SECONDS, buildSlides, slideSeconds } from '../../src/webview/wrapped/slides';
@@ -155,6 +157,20 @@ test('decodePngDataUrl: rejects anything that is not a PNG data URL', () => {
 test('decodePngDataUrl: rejects an implausibly large image', () => {
 	const huge = Buffer.concat([Buffer.from(PNG_SIGNATURE), Buffer.alloc(12 * 1024 * 1024)]);
 	assert.equal(decodePngDataUrl(`data:image/png;base64,${huge.toString('base64')}`), undefined);
+});
+
+test('wrappedFeedbackUrl: opens an issue form that exists in this repository', () => {
+	let root = __dirname;
+	while (!fs.existsSync(path.join(root, '.github', 'ISSUE_TEMPLATE'))) {
+		assert.notEqual(path.dirname(root), root, 'repository root not found');
+		root = path.dirname(root);
+	}
+	for (const [kind, title] of [['problem', '[BUG][vscode] Wrapped: '], ['wish', '[FEATURE][vscode] Wrapped: ']] as const) {
+		const url = new URL(wrappedFeedbackUrl(kind));
+		assert.equal(url.origin + url.pathname, 'https://github.com/rajbos/ai-engineering-fluency/issues/new');
+		assert.equal(url.searchParams.get('title'), title);
+		assert.ok(fs.existsSync(path.join(root, '.github', 'ISSUE_TEMPLATE', url.searchParams.get('template') ?? '')), url.href);
+	}
 });
 
 test('swipeDirection: a finger moving left goes to the next slide, moving right to the previous', () => {

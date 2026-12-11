@@ -2859,6 +2859,19 @@ test('l10n: Wrapped strings resolve in English and zh-cn', () => {
 	assert.equal(t('wrapped.summary.text.totals', 2026, '99.4M', 430, 168), 'My AI engineering wrapped for 2026: 99.4M tokens across 430 sessions on 168 active days.');
 	assert.equal(t('wrapped.save.done', '/tmp/wrapped.png'), 'Saved your Wrapped image to /tmp/wrapped.png');
 	assert.equal(t('wrapped.copy.done'), 'Summary copied to the clipboard.');
+	assert.equal(t('wrapped.summary.card.footer', t('wrapped.intro.kicker')), 'Made with the AI Engineering Fluency VS Code extension');
+	assert.equal(t('wrapped.summary.saveVideo'), 'Save video');
+	assert.equal(t('wrapped.summary.feedback'), 'Report an issue or wish');
+	assert.equal(t('wrapped.feedback.problem'), 'Something is wrong');
+	assert.equal(t('wrapped.feedback.wish'), 'I have a wish');
+	assert.match(t('wrapped.feedback.placeholder'), /Nothing from your Wrapped is included/);
+	assert.match(t('wrapped.summary.privacy'), /leaves out repository, skill and MCP server names/);
+	assert.equal(t('wrapped.video.progress', 42), 'Creating your video: 42%. Keep this tab open.');
+	assert.equal(t('wrapped.video.cancel'), 'Cancel video');
+	assert.equal(t('wrapped.video.failed'), 'Could not create the video on this machine.');
+	assert.equal(t('wrapped.video.dialogTitle'), 'Save Wrapped Video');
+	assert.equal(t('wrapped.video.done', '/tmp/w.mp4'), 'Saved your Wrapped video to /tmp/w.mp4');
+	assert.equal(t('wrapped.video.saveFailed'), 'Could not save the Wrapped video. Check the extension log for details.');
 	for (const id of ['delegator', 'terminalNative', 'toolsmith', 'contextCurator', 'conversationalist', 'pairProgrammer']) {
 		assert.match(t(`wrapped.archetype.${id}.name`), /^The /, `archetype ${id} has a name`);
 		assert.notEqual(t(`wrapped.archetype.${id}.body`), `wrapped.archetype.${id}.body`, `archetype ${id} has a description`);
@@ -2895,6 +2908,8 @@ test('l10n: Wrapped strings resolve in English and zh-cn', () => {
 		assert.equal(t('wrapped.archetype.toolsmith.name'), '工具匠');
 		assert.equal(t('wrapped.fluency.growth', '智能体'), '成长最多：智能体');
 		assert.equal(t('wrapped.fluency.growth.body', '阶段 1', '阶段 3', '第 1 季度', '第 4 季度'), '从 第 1 季度 到 第 4 季度，由阶段 1升至阶段 3。');
+		assert.equal(t('wrapped.summary.saveVideo'), '保存视频');
+		assert.equal(t('wrapped.summary.feedback'), '报告问题或提出建议');
 		assert.equal(t('wrapped.months.peak', '十月'), '你最忙的月份是 十月');
 		assert.equal(t('wrapped.coverage.col.before', '2026年1月1日'), '2026年1月1日 之前');
 		assert.equal(t('wrapped.coverage.title'), '统计方式说明');

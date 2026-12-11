@@ -890,6 +890,10 @@ body {
 	background: rgb(255 255 255 / 20%);
 }
 
+.video-status:empty {
+	display: none;
+}
+
 @media (width <= 720px) {
 	.stage {
 		padding-inline: 68px;

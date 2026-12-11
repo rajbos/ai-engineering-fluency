@@ -19,6 +19,7 @@ import { WRAPPED_PERIOD_IDS, type WrappedData, type WrappedPeriodData, type Wrap
 import { WrappedScene, moodCssColors, type SceneMood } from './scene';
 import { buildSlides, formatCount, periodName, slideSeconds, summaryText, type CountFormat, type WrappedSlide } from './slides';
 import { renderShareCard } from './shareCard';
+import { wireVideoButton } from './videoControl';
 import { playFluencyRadar } from './fluencyRadar';
 import { onHorizontalSwipe } from './swipe';
 import { coverageHtml } from './coverage';
@@ -224,6 +225,10 @@ function updateChrome(): void {
 	if (next) { next.disabled = slideIndex === slides.length - 1; }
 }
 
+function fileBaseName(period: WrappedPeriodData): string {
+	return `ai-engineering-wrapped-${period.id === 'year' ? String(period.year ?? 'year') : period.id}`;
+}
+
 function wireSlide(period: WrappedPeriodData): void {
 	document.getElementById('wrapped-start')?.addEventListener('click', () => { goTo(1); });
 	document.getElementById('wrapped-replay')?.addEventListener('click', () => { goTo(0); });
@@ -233,10 +238,15 @@ function wireSlide(period: WrappedPeriodData): void {
 	const card = document.getElementById('wrapped-card') as HTMLCanvasElement | null;
 	if (card) { renderShareCard(card, period); }
 	document.querySelectorAll<HTMLElement>('[data-open-coverage]').forEach(button => button.addEventListener('click', () => { openCoverage(button); }));
+	document.getElementById('wrapped-feedback')?.addEventListener('click', () => { vscode.postMessage({ command: 'feedback' }); });
 	document.getElementById('wrapped-save')?.addEventListener('click', () => {
 		if (!card) { return; }
-		const suffix = period.id === 'year' ? String(period.year ?? 'year') : period.id;
-		vscode.postMessage({ command: 'saveImage', dataUrl: card.toDataURL('image/png'), fileName: `ai-engineering-wrapped-${suffix}.png` });
+		vscode.postMessage({ command: 'saveImage', dataUrl: card.toDataURL('image/png'), fileName: `${fileBaseName(period)}.png` });
+	});
+	wireVideoButton(period, {
+		styles,
+		save: (video, source) => { vscode.postMessage({ command: 'saveVideo', video, fileName: `${fileBaseName(source)}.mp4` }); },
+		onBusy: busy => { if (busy) { scene?.stop(); } else if (!document.hidden) { scene?.start(); } },
 	});
 }
 

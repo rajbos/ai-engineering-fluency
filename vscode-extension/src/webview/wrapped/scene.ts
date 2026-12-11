@@ -127,11 +127,14 @@ export class WrappedScene {
 	private frameHandle = 0;
 	private running = false;
 
-	/** Throws when WebGL is unavailable; the caller falls back to the CSS backdrop. */
-	constructor(private readonly canvas: HTMLCanvasElement, private readonly reducedMotion: boolean) {
+	/**
+	 * Throws when WebGL is unavailable; the caller falls back to the CSS backdrop. `fixedSize`
+	 * renders at that many pixels instead of following the canvas on the page (video export).
+	 */
+	constructor(private readonly canvas: HTMLCanvasElement, private readonly reducedMotion: boolean, private readonly fixedSize?: { width: number; height: number }) {
 		this.renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
 		this.renderer.setClearColor(0x000000, 0);
-		this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+		this.renderer.setPixelRatio(this.fixedSize ? 1 : Math.min(window.devicePixelRatio || 1, 2));
 		this.state = this.makeState();
 		this.target = this.makeState();
 		this.lightA.position.set(-9, 9, 10);
@@ -339,12 +342,16 @@ export class WrappedScene {
 		if (!this.running) { return; }
 		const deltaSeconds = Math.min(0.1, (time - (this.lastFrame || time)) / 1000);
 		this.lastFrame = time;
-		this.ease(1 - Math.exp(-deltaSeconds * EASE_RATE));
-		this.advance(deltaSeconds);
-		this.applyState();
-		this.renderer.render(this.scene, this.camera);
+		this.step(deltaSeconds);
 		this.frameHandle = requestAnimationFrame(this.frame);
 	};
+
+	/** Moves the scene on by this much time and draws it. */
+	step(deltaSeconds: number): void {
+		this.ease(1 - Math.exp(-deltaSeconds * EASE_RATE));
+		this.advance(deltaSeconds);
+		this.renderOnce();
+	}
 
 	private renderOnce(): void {
 		this.applyState();
@@ -366,8 +373,8 @@ export class WrappedScene {
 	}
 
 	resize(): void {
-		const width = this.canvas.clientWidth || 1;
-		const height = this.canvas.clientHeight || 1;
+		const width = this.fixedSize?.width ?? (this.canvas.clientWidth || 1);
+		const height = this.fixedSize?.height ?? (this.canvas.clientHeight || 1);
 		this.aspect = width / height;
 		this.renderer.setSize(width, height, false);
 		this.camera.aspect = this.aspect;
