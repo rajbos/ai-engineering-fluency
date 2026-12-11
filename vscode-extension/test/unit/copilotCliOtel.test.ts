@@ -23,6 +23,7 @@ import {
 	onCopilotCliOtelIndexReady,
 	whenCopilotCliOtelIndexReady,
 } from '../../../src/copilotCliOtel';
+import { makeTmpFixtureDir } from './tmpFixtureDirs';
 
 type StoreRow = {
 	session_id: string;
@@ -133,7 +134,7 @@ function chatSpan(sessionId: string, overrides: Record<string, unknown> = {}): s
  * don't leak state into each other.
  */
 async function withHomedir<T>(t: import('node:test').TestContext, fn: (homeDir: string) => Promise<T>): Promise<T | undefined> {
-	const homeDir = fs.mkdtempSync(path.join(process.cwd(), 'ctt-otel-test-'));
+	const homeDir = makeTmpFixtureDir('ctt-otel-test-');
 	const originalHome = process.env.HOME;
 	const originalUserProfile = process.env.USERPROFILE;
 	process.env.HOME = homeDir;
