@@ -445,6 +445,7 @@ function summarySlide(shareUrl: string | undefined): WrappedSlide {
 			+ `<button type="button" class="pill-button pill-quiet" id="wrapped-copy"><span class="codicon codicon-copy" aria-hidden="true"></span>${escapeHtml(localize('wrapped.summary.copy'))}</button>`
 			+ shareControls(shareUrl)
 			+ coverageButton('pill-button pill-quiet')
+			+ `<button type="button" class="pill-button pill-quiet" id="wrapped-feedback"><span class="codicon codicon-feedback" aria-hidden="true"></span>${escapeHtml(localize('wrapped.summary.feedback'))}</button>`
 			+ `<button type="button" class="pill-button pill-quiet" id="wrapped-replay"><span class="codicon codicon-debug-restart" aria-hidden="true"></span>${escapeHtml(localize('wrapped.nav.replay'))}</button>`
 			+ `</p>`
 			+ `<p class="footnote video-status" id="wrapped-video-status" role="status"></p>`

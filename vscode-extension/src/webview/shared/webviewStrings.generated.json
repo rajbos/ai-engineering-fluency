@@ -1087,6 +1087,7 @@
   "wrapped.summary.privacy": "Nothing here leaves this machine unless you save the image or video, or publish a link yourself. The video leaves out repository, skill and MCP server names.",
   "wrapped.summary.save": "Save image",
   "wrapped.summary.saveVideo": "Save video",
+  "wrapped.summary.feedback": "Report an issue or wish",
   "wrapped.video.progress": "Creating your video: {0}%. Keep this tab open.",
   "wrapped.video.cancel": "Cancel video",
   "wrapped.video.failed": "Could not create the video on this machine.",

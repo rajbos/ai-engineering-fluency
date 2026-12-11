@@ -156,6 +156,12 @@ The summary card is the image you see on the slide, so check it shows what you w
 The published page plays by itself; viewers can also swipe left and right, use the arrow keys,
 or tap the progress bars, and Space pauses it.
 
+### Feedback
+
+**Report an issue or wish** on the last slide asks whether something is wrong or you have a wish, and
+opens the matching new-issue form on GitHub. Only the title is filled in: nothing from your review
+is included, and nothing is sent until you submit the form.
+
 ### How long a shared link lasts
 
 - **A year by default.** A link stays reachable for 365 days after you publish it. The server

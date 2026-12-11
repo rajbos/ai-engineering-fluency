@@ -180,6 +180,19 @@ export function readMp4(video: unknown): Uint8Array | undefined {
 	return Buffer.from(bytes.subarray(4, 8)).toString('latin1') === 'ftyp' ? bytes : undefined;
 }
 
+export type WrappedFeedbackKind = 'problem' | 'wish';
+
+const NEW_ISSUE_URL = 'https://github.com/rajbos/ai-engineering-fluency/issues/new';
+
+/**
+ * The GitHub page for a new issue about Wrapped. It names the repository's issue form, because
+ * blank issues are turned off there; only the title is filled in, so nothing personal is sent.
+ */
+export function wrappedFeedbackUrl(kind: WrappedFeedbackKind): string {
+	const [template, title] = kind === 'problem' ? ['bug_report.md', '[BUG][vscode] Wrapped: '] : ['feature_request.md', '[FEATURE][vscode] Wrapped: '];
+	return `${NEW_ISSUE_URL}?template=${template}&title=${encodeURIComponent(title)}`;
+}
+
 type WrappedMessage = { command?: string; video?: unknown; dataUrl?: unknown; text?: unknown; fileName?: unknown; period?: unknown; slide?: unknown };
 
 /** Where the user was in the story, so a reopened or re-shown panel continues there instead of restarting. */
@@ -246,6 +259,14 @@ export class WrappedPanel {
 			case 'position':
 				this.position = readPosition(message) ?? this.position;
 				break;
+			default:
+				await this.handleSummaryMessage(message);
+		}
+	}
+
+	/** The buttons of the summary slide. */
+	private async handleSummaryMessage(message: WrappedMessage): Promise<void> {
+		switch (message?.command) {
 			case 'saveImage':
 				await this.saveImage(message);
 				break;
@@ -254,6 +275,9 @@ export class WrappedPanel {
 				break;
 			case 'copySummary':
 				await this.copySummary(message.text);
+				break;
+			case 'feedback':
+				await this.openFeedback();
 				break;
 			case 'share':
 				await this.share(message);
@@ -348,6 +372,16 @@ export class WrappedPanel {
 		if (typeof text !== 'string' || text.length === 0 || text.length > MAX_SUMMARY_LENGTH) { return; }
 		await vscode.env.clipboard.writeText(text);
 		void vscode.window.showInformationMessage(l10nT('wrapped.copy.done'));
+	}
+
+	/** Asks what kind of feedback it is and opens the matching new-issue page on GitHub. */
+	private async openFeedback(): Promise<void> {
+		const choices: Array<vscode.QuickPickItem & { feedback: WrappedFeedbackKind }> = [
+			{ label: `$(bug) ${l10nT('wrapped.feedback.problem')}`, feedback: 'problem' },
+			{ label: `$(lightbulb) ${l10nT('wrapped.feedback.wish')}`, feedback: 'wish' },
+		];
+		const picked = await vscode.window.showQuickPick(choices, { title: l10nT('wrapped.summary.feedback'), placeHolder: l10nT('wrapped.feedback.placeholder') });
+		if (picked) { await vscode.env.openExternal(vscode.Uri.parse(wrappedFeedbackUrl(picked.feedback))); }
 	}
 
 	/** Posts the payload; `resume` asks a freshly loaded webview to continue at that slide, paused. */

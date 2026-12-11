@@ -2861,6 +2861,10 @@ test('l10n: Wrapped strings resolve in English and zh-cn', () => {
 	assert.equal(t('wrapped.copy.done'), 'Summary copied to the clipboard.');
 	assert.equal(t('wrapped.summary.card.footer', t('wrapped.intro.kicker')), 'Made with the AI Engineering Fluency VS Code extension');
 	assert.equal(t('wrapped.summary.saveVideo'), 'Save video');
+	assert.equal(t('wrapped.summary.feedback'), 'Report an issue or wish');
+	assert.equal(t('wrapped.feedback.problem'), 'Something is wrong');
+	assert.equal(t('wrapped.feedback.wish'), 'I have a wish');
+	assert.match(t('wrapped.feedback.placeholder'), /Nothing from your Wrapped is included/);
 	assert.match(t('wrapped.summary.privacy'), /leaves out repository, skill and MCP server names/);
 	assert.equal(t('wrapped.video.progress', 42), 'Creating your video: 42%. Keep this tab open.');
 	assert.equal(t('wrapped.video.cancel'), 'Cancel video');
@@ -2909,6 +2913,8 @@ test('l10n: Wrapped strings resolve in English and zh-cn', () => {
 		assert.equal(t('wrapped.fluency.growth', '智能体'), '成长最多：智能体');
 		assert.equal(t('wrapped.fluency.growth.body', '阶段 1', '阶段 3', '第 1 季度', '第 4 季度'), '从 第 1 季度 到 第 4 季度，由阶段 1升至阶段 3。');
 		assert.equal(t('wrapped.summary.share'), '分享链接');
+		assert.equal(t('wrapped.summary.saveVideo'), '保存视频');
+		assert.equal(t('wrapped.summary.feedback'), '报告问题或提出建议');
 		assert.equal(t('wrapped.months.peak', '十月'), '你最忙的月份是 十月');
 		assert.equal(t('wrapped.coverage.col.before', '2026年1月1日'), '2026年1月1日 之前');
 		assert.equal(t('wrapped.coverage.title'), '统计方式说明');

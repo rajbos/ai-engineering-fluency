@@ -245,6 +245,7 @@ function wireSlide(period: WrappedPeriodData): void {
 		vscode.postMessage({ command: 'share', period: period.id, dataUrl: card?.toDataURL('image/png') });
 	});
 	document.getElementById('wrapped-copy-link')?.addEventListener('click', () => { vscode.postMessage({ command: 'copyLink', period: period.id }); });
+	document.getElementById('wrapped-feedback')?.addEventListener('click', () => { vscode.postMessage({ command: 'feedback' }); });
 	document.getElementById('wrapped-unshare')?.addEventListener('click', () => { vscode.postMessage({ command: 'unshare', period: period.id }); });
 	document.getElementById('wrapped-save')?.addEventListener('click', () => {
 		if (!card) { return; }

@@ -216,6 +216,7 @@
             { "click": "#wrapped-save", "expectPosted": "saveImage" },
             { "click": "#wrapped-save-video" },
             { "click": "#wrapped-save-video" },
+            { "click": "#wrapped-feedback", "expectPosted": "feedback" },
             { "click": "#wrapped-share", "expectPosted": "share" },
             { "click": "#wrapped-replay" },
             { "click": "#wrapped-refresh", "expectPosted": "refresh" }

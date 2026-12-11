@@ -1087,6 +1087,7 @@
   "wrapped.summary.privacy",
   "wrapped.summary.save",
   "wrapped.summary.saveVideo",
+  "wrapped.summary.feedback",
   "wrapped.video.progress",
   "wrapped.video.cancel",
   "wrapped.video.failed",
