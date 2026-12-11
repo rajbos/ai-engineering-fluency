@@ -1,12 +1,15 @@
 /**
  * Cross-instance file lock management for backend sync.
  * Prevents concurrent syncs across multiple VS Code windows.
+ *
+ * Built on the shared lock in `src/fileLock.ts`, so creating, judging (stale, dead owner, corrupt
+ * or still being written) and breaking the lock follow the same rules as every other lock.
  */
 
 import * as vscode from 'vscode';
-import * as fs from 'fs';
 import * as path from 'path';
 import { BACKEND_SYNC_MIN_INTERVAL_MS } from '../constants';
+import { readFileLock, releaseFileLock, tryAcquireFileLock, type LockOwner, type LockRecord } from '../../../../src/fileLock';
 
 /**
  * Manages an exclusive file-based lock so only one VS Code window
@@ -35,45 +38,20 @@ export class SyncLock {
 		const ctx = this.context;
 		if (!ctx) { return true; } // No context → allow (tests)
 		const lockPath = SyncLock.lockPath(ctx, lockName);
-		const lockContent = JSON.stringify({
-			sessionId: vscode.env.sessionId,
-			timestamp: Date.now(),
-			serverUrl,
+		const attempt = await tryAcquireFileLock(lockPath, SyncLock.owner(), {
+			staleMs: SyncLock.STALE_MS,
+			meta: serverUrl !== undefined ? { serverUrl } : undefined,
+			log: (m) => this.log(`Sync lock: ${m}`),
+			warn: (m) => this.warn(`Sync lock: ${m}`),
 		});
-		try {
-			await fs.promises.mkdir(path.dirname(lockPath), { recursive: true });
-			await fs.promises.writeFile(lockPath, lockContent, { flag: 'wx' });
+		if (attempt !== 'held') { return attempt === 'acquired'; }
+		// Different server URL → the lock does not apply to this instance.
+		const lockServerUrl = SyncLock.serverUrlOf(await readFileLock(lockPath));
+		if (serverUrl && lockServerUrl && lockServerUrl !== serverUrl) {
+			this.log(`Sync lock: lock is held for a different server (${lockServerUrl}), proceeding for ${serverUrl}`);
 			return true;
-		} catch (err: any) {
-			if (err.code !== 'EEXIST') {
-				this.warn(`Sync lock: unexpected error acquiring lock: ${err.message}`);
-				return false;
-			}
-			// Lock file exists — check if it belongs to a different server or is stale
-			try {
-				const content = await fs.promises.readFile(lockPath, 'utf-8');
-				const lock = this.parseLockContent(content);
-				if (!lock) {
-					// Corrupt/empty lock (owner killed between atomic create and
-					// write): the staleness check can never run on unparseable
-					// content, so it would block every sync attempt forever.
-					this.log('Sync lock: breaking corrupt lock (unparseable content)');
-					return this.breakAndRewrite(lockPath, lockContent);
-				}
-				// Different server URL → the lock does not apply to this instance.
-				if (serverUrl && lock.serverUrl && lock.serverUrl !== serverUrl) {
-					this.log(`Sync lock: lock is held for a different server (${lock.serverUrl}), proceeding for ${serverUrl}`);
-					return true;
-				}
-				if (Date.now() - lock.timestamp > SyncLock.STALE_MS) {
-					this.log('Sync lock: breaking stale lock from another window');
-					return this.breakAndRewrite(lockPath, lockContent);
-				}
-			} catch {
-				// Lock file may have been deleted by its owner
-			}
-			return false;
 		}
+		return false;
 	}
 
 	/**
@@ -87,24 +65,15 @@ export class SyncLock {
 		return path.join(ctx.globalStorageUri.fsPath, `backend_sync${suffix}.lock`);
 	}
 
-	private parseLockContent(content: string): { sessionId?: unknown; timestamp: number; serverUrl?: string } | undefined {
-		try {
-			const lock = JSON.parse(content);
-			if (!lock || typeof lock !== 'object' || typeof lock.timestamp !== 'number') { return undefined; }
-			return lock;
-		} catch {
-			return undefined;
-		}
+	private static owner(): LockOwner {
+		return { id: vscode.env.sessionId, pid: process.pid };
 	}
 
-	private async breakAndRewrite(lockPath: string, lockContent: string): Promise<boolean> {
-		try {
-			await fs.promises.unlink(lockPath);
-			await fs.promises.writeFile(lockPath, lockContent, { flag: 'wx' });
-			return true;
-		} catch {
-			return false;
-		}
+	/** Recorded server URL: in `meta` since the shared lock, at the top level from older builds. */
+	private static serverUrlOf(lock: LockRecord | null | undefined): string | undefined {
+		const raw = lock as (LockRecord & { serverUrl?: unknown }) | null | undefined;
+		const value = raw?.meta?.serverUrl ?? raw?.serverUrl;
+		return typeof value === 'string' ? value : undefined;
 	}
 
 	/**
@@ -114,14 +83,10 @@ export class SyncLock {
 	async isHeldByAnotherWindow(lockName: string | undefined, covers: (lockServerUrl: string | undefined) => boolean): Promise<boolean> {
 		const ctx = this.context;
 		if (!ctx) { return false; }
-		try {
-			const lock = this.parseLockContent(await fs.promises.readFile(SyncLock.lockPath(ctx, lockName), 'utf-8'));
-			if (!lock || lock.sessionId === vscode.env.sessionId) { return false; }
-			if (Date.now() - lock.timestamp > SyncLock.STALE_MS) { return false; }
-			return covers(lock.serverUrl);
-		} catch {
-			return false; // No lock file
-		}
+		const lock = await readFileLock(SyncLock.lockPath(ctx, lockName));
+		if (!lock || lock.sessionId === vscode.env.sessionId) { return false; } // missing, corrupt or ours
+		if (Date.now() - lock.timestamp > SyncLock.STALE_MS) { return false; }
+		return covers(SyncLock.serverUrlOf(lock));
 	}
 
 	/**
@@ -130,15 +95,6 @@ export class SyncLock {
 	async release(lockName?: string): Promise<void> {
 		const ctx = this.context;
 		if (!ctx) { return; }
-		const lockPath = SyncLock.lockPath(ctx, lockName);
-		try {
-			const content = await fs.promises.readFile(lockPath, 'utf-8');
-			const lock = JSON.parse(content);
-			if (lock.sessionId === vscode.env.sessionId) {
-				await fs.promises.unlink(lockPath);
-			}
-		} catch {
-			// Lock file already gone or unreadable
-		}
+		await releaseFileLock(SyncLock.lockPath(ctx, lockName), SyncLock.owner());
 	}
 }
