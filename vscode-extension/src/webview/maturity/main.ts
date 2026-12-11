@@ -12,6 +12,7 @@ import { wireSocialShareButtons, type SocialPlatform } from '../shared/socialSha
 import type { ShareCardPeriodData } from '../../shareCardData';
 import type { McpToolUsage, ModeUsage, ModelSwitchingAnalysis, ToolCallUsage, CategoryLevelData } from '../shared/types';
 import themeStyles from '../shared/theme.css';
+import { statsLoadingBannerHtml, watchStatsLoading } from '../shared/statsLoading';
 import dataTableStyles from '../shared/dataTable.css';
 import styles from './styles.css';
 import { getWindowData } from '../../../../src/webview/shared/dataLoader';
@@ -57,6 +58,8 @@ type MaturityData = {
 	period: UsageAnalysisPeriod;
 	lastUpdated: string;
 	agenticTrend?: AgenticTrendPoint[];
+	/** The scores come from cached sessions while the session scan is still running. */
+	statsLoading?: boolean;
 	dismissedTips?: string[];
 	isDebugMode?: boolean;
 	fluencyLevels?: CategoryLevelData[];
@@ -82,6 +85,7 @@ declare function acquireVsCodeApi<TState = unknown>(): {
 type MaturityViewState = { toolboxPeriod: ShareCardPeriodData['period']; shareKind: ShareKind };
 
 const vscode = acquireVsCodeApi<MaturityViewState>();
+watchStatsLoading(() => vscode.postMessage({ command: 'queryStatsLoading' }));
 installSurfaceNavigation(vscode, 'maturity');
 const initialData = getWindowData<MaturityData & { localization?: Record<string, string> }>('__INITIAL_MATURITY__');
 
@@ -517,6 +521,7 @@ function buildMaturityRootHtml(
           ${navButtonsHtml('btn-maturity', !!data.backendConfigured)}
         </div>
       </div>
+      ${statsLoadingBannerHtml(data.statsLoading)}
       <div class="info-box">
         <div class="info-box-title">📋 About This Dashboard</div>
         <div>

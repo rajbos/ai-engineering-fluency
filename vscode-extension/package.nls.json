@@ -661,6 +661,7 @@
   "diagnostics.pricingCheck.unreadable.body": "{0} session file(s) could not be read, so the total may be too low.",
   "diagnostics.skippedFiles.title": "{0} session file(s) skipped: larger than {1}",
   "diagnostics.skippedFiles.body": "These files are not read, so their usage is missing from every total and chart.",
+  "stats.stillLoading": "Still loading session data. Today's numbers and the other figures here can be too low until this is done.",
   "details.skippedSessionFiles": "{0} session file(s) were skipped because they are too large; their usage is not included. See Diagnostics.",
   "diagnostics.pricingCheck.scanFailed.title": "Could not scan session files",
   "diagnostics.pricingCheck.scanFailed.body": "The scan stopped before it finished, so no total is shown. Change the editor or time range to try again.",

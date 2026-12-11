@@ -17,6 +17,7 @@ import type { PeriodStats } from '../../../../src/types';
 import { getBillingGroup } from '../../../../src/chartDataBuilder';
 import { ALL_PERIODS, getAllProviders, getFilterableProviders, getActiveExcludedProviders } from './providerFilter';
 import { installSurfaceNavigation } from '../shared/surfaceNavigation';
+import { buildStatsLoadingBanner, watchStatsLoading } from '../shared/statsLoading';
 import { renderDataTable, rerenderDataTable, setDataTableState, type DataTableColumn, type DataTableOptions, type DataTableRowOptions, type DataTableState } from '../shared/dataTable';
 
 type TableSortKey = 'name' | 'today' | 'last30Days' | 'month' | 'lastMonth' | 'projected';
@@ -32,6 +33,8 @@ backendConfigured?: boolean;
 compactNumbers?: boolean;
 /** Session files skipped for being over the size cap (count only; paths stay in Diagnostics). */
 skippedSessionFileCount?: number;
+/** The numbers come from the cache while the session scan is still running, so they can be too low. */
+statsLoading?: boolean;
 sortSettings?: {
 editor?: { key?: string; dir?: string };
 model?: { key?: string; dir?: string };
@@ -55,6 +58,7 @@ type WebviewMessage =
 | { command: 'showEnvironmental' }
 | { command: 'showEfficiency' }
 | { command: 'showWrapped' }
+| { command: 'queryStatsLoading' }
 | { command: 'saveSortSettings'; settings: {
 editor: { key: TableSortKey; dir: SortDir };
 model: { key: TableSortKey; dir: SortDir };
@@ -319,7 +323,7 @@ if (modelSection) {
 sections.append(modelSection);
 }
 
-container.append(header, sections, ...(skippedNote ? [skippedNote] : []), footer);
+container.append(header, buildStatsLoadingBanner(stats.statsLoading), sections, ...(skippedNote ? [skippedNote] : []), footer);
 root.append(themeStyle, style, container);
 }
 
@@ -1197,4 +1201,5 @@ registerMessageHandler<{ command: string; data?: DetailedStats }>((message) => {
 	}
 });
 
+watchStatsLoading(() => vscode.postMessage({ command: 'queryStatsLoading' }));
 void bootstrap();

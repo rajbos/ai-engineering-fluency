@@ -26,7 +26,7 @@ const legacyAnyFiles = Object.keys(baselineRules["@typescript-eslint/no-explicit
 // file can cross 6000. The numbers are exactly what `max-lines` reports (it skips blank lines
 // and comments, so they are lower than `wc -l`); there is deliberately no slack. Shrink these numbers as the files are decomposed; never raise them.
 const MAX_LINES = 6000;
-const oversizedFiles = { "vscode-extension/src/extension.ts": 11141 };
+const oversizedFiles = { "vscode-extension/src/extension.ts": 11052 };
 
 // Calls that stop the thread until the disk or another process answers. On the extension host that is
 // the thread handling every click in VS Code, for every extension.

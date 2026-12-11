@@ -455,3 +455,39 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] .title {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
+
+/* "Still loading" banner: see shared/statsLoading.ts */
+.stats-loading-banner {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 8px 12px;
+	border: 1px solid var(--border-color);
+	border-radius: 8px;
+	background: var(--bg-secondary);
+	color: var(--text-primary);
+	font-size: 12px;
+	margin: 0 0 12px;
+}
+
+.stats-loading-banner[hidden] {
+	display: none;
+}
+
+.stats-loading-spinner {
+	flex: none;
+	width: 12px;
+	height: 12px;
+	border: 2px solid var(--border-color);
+	border-top-color: var(--text-primary);
+	border-radius: 50%;
+	animation: stats-loading-spin 0.8s linear infinite;
+}
+
+@keyframes stats-loading-spin {
+	to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.stats-loading-spinner { animation: none; }
+}

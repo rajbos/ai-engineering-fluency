@@ -40,6 +40,7 @@ import styles from './styles.css';
 import { getWindowData } from '../../../../src/webview/shared/dataLoader';
 import type { UsageAnalysisViewData } from '../../../../src/usageAnalysisViewBuilder';
 import { registerMessageHandler } from '../shared/messageHandler';
+import { statsLoadingBannerHtml, watchStatsLoading } from '../shared/statsLoading';
 import { handleSessionsSearchMessage, noteHostSearchSupport, sessionsSearchBarHtml, wireSessionsSearch } from './sessionSearch';
 import { getModelDisplayName, getModelLookupCandidates } from '../../../../src/webview/shared/modelUtils';
 import { getModelBillingProvider } from '../../../../src/chartDataBuilder';
@@ -184,6 +185,8 @@ type CorrectionReport = {
 };
 
 type UsageAnalysisStats = {
+	/** The numbers come from cached sessions while the session scan is still running. */
+	statsLoading?: boolean;
 	today: UsageAnalysisPeriod;
 	last30Days: UsageAnalysisPeriod;
 	month: UsageAnalysisPeriod;
@@ -380,7 +383,7 @@ type InitialUsageData = UsageAnalysisStats & { customizationMatrix?: WorkspaceCu
  *  - every shared field's value, as the builder types it, is accepted by this view's type.
  */
 /** Fields this view reads that hosts add on top of the shared payload (extension-only today). */
-type UsageHostExtraField = 'serverMemoriesAnalysis' | 'sessionColumnSettings' | 'copilotApiBalance' | 'accountBudgets' | 'monthBillingGroupCosts' | 'monthCloudAgentCostUsd' | 'optimizationBacklog';
+type UsageHostExtraField = 'serverMemoriesAnalysis' | 'sessionColumnSettings' | 'copilotApiBalance' | 'accountBudgets' | 'monthBillingGroupCosts' | 'monthCloudAgentCostUsd' | 'optimizationBacklog' | 'statsLoading';
 type UsageFieldsMissingFromView = Exclude<keyof UsageAnalysisViewData, keyof UsageAnalysisStats>;
 type UsageFieldsNotFromBuilder = Exclude<keyof UsageAnalysisStats, keyof UsageAnalysisViewData | UsageHostExtraField>;
 type UsageFieldsWithIncompatibleTypes = {
@@ -1753,6 +1756,7 @@ function sanitizeStats(input: unknown): UsageAnalysisStats | null {
 			lastMonth: sanitizePeriod(raw.lastMonth),
 			lastUpdated: typeof raw.lastUpdated === 'string' ? raw.lastUpdated : '',
 			backendConfigured: !!raw.backendConfigured,
+			statsLoading: raw.statsLoading === true,
 			readinessAvailable: raw.readinessAvailable === true,
 			locale: typeof raw.locale === 'string' ? raw.locale : undefined,
 			currentWorkspacePaths: Array.isArray(raw.currentWorkspacePaths)
@@ -3747,6 +3751,7 @@ function buildUsageRootHtml(
 				${navButtonsHtml('btn-usage', !!stats.backendConfigured)}
 				</div>
 			</div>
+			${statsLoadingBannerHtml(stats.statsLoading)}
 
 			<div class="info-box">
 				<div class="info-box-title info-box-toggle" id="about-info-toggle" role="button" tabindex="0" aria-expanded="${!aboutCollapsed}" aria-controls="about-info-body">
@@ -5838,6 +5843,7 @@ function traceToHost(stage: string, details: Record<string, unknown>): void {
 	vscode.postMessage({ command: 'usageWebviewTrace', stage, details });
 }
 
+watchStatsLoading(() => vscode.postMessage({ command: 'queryStatsLoading' }));
 registerMessageHandler<HostMessage>((message) => {
 	// An exception thrown here escapes the listener uncaught and is only visible in the
 	// webview devtools, which nobody has open — the panel just silently stays on "Loading…".

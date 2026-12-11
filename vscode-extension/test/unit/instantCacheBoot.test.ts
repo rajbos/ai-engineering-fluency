@@ -747,3 +747,26 @@ test('deferSessionPreloadRefresh() tracks each deferred parse\'s settle promise 
 	assert.ok(body.includes('this._deferredSessionPreloadPromises.delete(sessionFile);'),
 		'must untrack the promise once it settles (inside the .finally()), or the map would grow unboundedly across a long session');
 });
+
+// The instant paint showed "today: 0" with nothing saying the scan was still running.
+test('provisional numbers are marked as still loading until the real refresh publishes, fails or a follower gives up', () => {
+	const publish = extractBracesBlock(EXTENSION_SRC, 'private async publishRefreshResult(result: RefreshPublication, startedAtGeneration: number): Promise<boolean> {');
+	const settledAt = publish.indexOf('this.statsLoading.set(result.partial);');
+	assert.ok(settledAt !== -1 && settledAt < publish.indexOf('this.updateStatusBarAndTooltip('), 'must be settled before anything is painted');
+
+	const statusBar = extractBracesBlock(EXTENSION_SRC, 'private updateStatusBarAndTooltip(detailedStats: DetailedStats): void {');
+	assert.ok(statusBar.includes('if (this.statsLoading.active) { this.showStatusBarSpinner(); }'));
+	const details = extractBracesBlock(EXTENSION_SRC, 'private updateDetailsPanelIfOpen(detailedStats: DetailedStats, silent: boolean): void {');
+	assert.ok(details.includes('this.detailsPanel.visible !== false'), 'a hidden panel drops a silent update and would reload its old numbers');
+
+	// The instant paint hands its sessions on, so a view opened during the scan can be built from them.
+	const instant = extractBracesBlock(EXTENSION_SRC, 'private async renderInstantStatsFromCache(): Promise<void> {');
+	const heldAt = instant.indexOf('this.statsLoading.hold(preloaded, startedAtGeneration);');
+	assert.ok(heldAt !== -1 && heldAt > instant.indexOf('if (!this.canPublishInstantPaint(startedAtGeneration)) { return; }'), 'only a paint that may be published is kept');
+
+	// Neither path publishes again, so without these the loading signs would stay up forever.
+	const run = extractBracesBlock(EXTENSION_SRC, 'private async _runUpdateTokenStats(silent: boolean): Promise<DetailedStats | undefined> {');
+	assert.ok(run.indexOf('this.endProvisionalStats();') !== -1 && run.indexOf('this.endProvisionalStats();') < run.indexOf("l10n.t('statusBar.tokenError')"),
+		'a failed refresh must take the loading signs down before it shows the error');
+	assert.ok(EXTENSION_SRC.includes('if (retriesLeft <= 0) { this.endProvisionalStats(); return; }'));
+});

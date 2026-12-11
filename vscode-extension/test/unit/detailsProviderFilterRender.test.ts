@@ -77,7 +77,7 @@ function detailsData(costs: Record<Period, Costs>, excludedProviders: string[], 
 	};
 }
 
-async function renderDetails(data: Record<string, unknown>): Promise<Document> {
+async function renderDetails(data: Record<string, unknown>, posted: unknown[] = []): Promise<Document> {
 	const bundle = await bundleDetailsWebview();
 	const dom = new JSDOM('<!DOCTYPE html><html><body><div id="root"></div></body></html>', {
 		runScripts: 'outside-only',
@@ -85,7 +85,7 @@ async function renderDetails(data: Record<string, unknown>): Promise<Document> {
 		url: 'https://example.org/',
 	});
 	const window = dom.window as any;
-	window.acquireVsCodeApi = () => ({ postMessage() { /* no-op */ }, getState: () => undefined, setState: () => undefined });
+	window.acquireVsCodeApi = () => ({ postMessage(message: unknown) { posted.push(message); }, getState: () => undefined, setState: () => undefined });
 	window.HTMLElement.prototype.attachInternals = () => ({
 		setFormValue() { /* no-op */ }, setValidity() { /* no-op */ }, form: null, states: new Set(), role: null,
 	});
@@ -230,4 +230,29 @@ test('header does not render the Copilot plan badge even when the host sends a p
 	assert.ok(headerLeft, 'header should render');
 	assert.equal(doc.querySelector('.plan-badge'), null);
 	assert.doesNotMatch(headerLeft.textContent ?? '', /individual_max|credits/);
+});
+
+test('a banner says the numbers are still loading, for as long as the host says so', async () => {
+	const costs = { today: {}, last30Days: { 'GitHub Copilot': 1 }, month: { 'GitHub Copilot': 1 }, lastMonth: {} };
+	const posted: Array<{ command?: string }> = [];
+	const doc = await renderDetails({ ...detailsData(costs, []), statsLoading: true }, posted);
+	const banner = () => doc.querySelector('.stats-loading-banner') as HTMLElement | null;
+	assert.equal(banner()?.getAttribute('role'), 'status');
+	assert.equal(banner()?.hidden, false);
+	assert.match(banner()?.textContent ?? '', /Still loading session data/);
+	// A hidden panel misses the host's message and reloads its old HTML, so the view asks on load.
+	assert.ok(posted.some(message => message.command === 'queryStatsLoading'));
+
+	const window = doc.defaultView as any;
+	const send = (data: unknown) => window.dispatchEvent(new window.MessageEvent('message', { data }));
+	send({ command: 'statsLoading', loading: false });
+	assert.equal(banner()?.hidden, true, 'the host takes the banner down without a re-render');
+	// A re-render from a payload that still says "loading" must not bring it back.
+	send({ command: 'updateStats', data: { ...detailsData(costs, []), statsLoading: true } });
+	assert.equal(banner()?.hidden, true);
+	send({ command: 'statsLoading', loading: true });
+	assert.equal(banner()?.hidden, false);
+
+	const done = await renderDetails(detailsData(costs, []));
+	assert.equal((done.querySelector('.stats-loading-banner') as HTMLElement | null)?.hidden, true, 'hosts that never send the flag show no banner');
 });
