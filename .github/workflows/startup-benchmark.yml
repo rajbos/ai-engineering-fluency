@@ -1,0 +1,77 @@
+name: Startup benchmark
+
+# Starts the extension built from the base branch and from the pull request over thousands of
+# generated sessions, on the same runner. New blocking calls on the extension host fail the check;
+# slower timings only leave a warning. See scripts/benchmark/startup-bench.cjs.
+
+on:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'src/**'
+      - 'vscode-extension/src/**'
+      - '!vscode-extension/src/webview/**'
+      - 'vscode-extension/esbuild.js'
+      - 'vscode-extension/pnpm-lock.yaml'
+      - 'scripts/benchmark/**'
+      - '.github/workflows/startup-benchmark.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  startup:
+    name: Startup benchmark
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout the pull request
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Checkout the base branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: '11.2.2'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'pnpm'
+          cache-dependency-path: vscode-extension/pnpm-lock.yaml
+
+      - name: Test the benchmark itself
+        run: node --test scripts/benchmark/startup-bench.test.cjs
+
+      - name: Build the pull request
+        working-directory: vscode-extension
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          node esbuild.js
+
+      - name: Build the base branch
+        working-directory: base/vscode-extension
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          node esbuild.js
+
+      - name: Compare startup
+        run: node scripts/benchmark/startup-bench.cjs --base base/vscode-extension --head vscode-extension

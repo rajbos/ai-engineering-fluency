@@ -299,6 +299,29 @@ Two things to know about that comment:
   someone else writes to look like ours is left alone. After a PAT rotation the
   previous user's comment is no longer recognised and needs deleting by hand.
 
+### Startup benchmark
+
+`.github/workflows/startup-benchmark.yml` runs `scripts/benchmark/startup-bench.cjs` on pull requests
+that touch extension or shared source. It starts the built extension, with a stand-in for `vscode`,
+over a few thousand generated sessions, for both the base branch and the pull request.
+
+| What it finds | Result |
+|---|---|
+| 25 or more extra blocking calls on the extension host | the check **fails** and names the function |
+| A timing 25% and 250 ms slower | a **warning** on the pull request |
+
+The count decides because it is the same on a fast runner and a busy laptop; a file read per session
+takes a moment on one and freezes VS Code for minutes on the other. It sees what the extension does
+from activation to the end of its first refresh, so a view that blocks when opened is not covered,
+and neither are sessions kept in databases. ESLint covers the rest of the source: the ratchet below
+stops a file from adding a `…Sync` call.
+
+To run it locally, build (`node esbuild.js` in `vscode-extension/`) and then:
+
+```bash
+node scripts/benchmark/startup-bench.cjs --head vscode-extension
+```
+
 ## What is deliberately not covered
 
 - **The Team Dashboard view** needs a configured backend to render meaningful

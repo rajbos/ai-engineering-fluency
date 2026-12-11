@@ -205,6 +205,15 @@ For everything else, route the string through `localize()`/`t()` per the section
 - **Focused Modifications**: Make surgical, precise changes that address the specific requirements without affecting other functionality.
 - **Preserve Existing Structure**: Maintain the existing code organization and file structure. Don't refactor or reorganize code unless it's essential for the task.
 
+## Never Block the Extension Host per Session
+
+The extension host thread handles every click in VS Code, and users have thousands of sessions. So
+anything that runs once per session must not make a synchronous file or process call (`readFileSync`,
+`statSync`, `execSync`, ...), **including through a helper that looks pure**: check what a function
+calls before looping over it. Use the asynchronous version, or the analysis worker (`src/analysis/`).
+ESLint's ratchet stops new `…Sync` calls and the startup benchmark fails on new blocking work; see
+[docs/VALIDATION.md](../../docs/VALIDATION.md#startup-benchmark).
+
 ## Logging Best Practices
 
 Avoid adding debug logging (`this.log`, `console.log`) inside frequently-called

@@ -105,6 +105,33 @@
 			"src/loadingHtml.ts": 1,
 			"vscode-extension/src/extension.ts": 7
 		},
+		"no-restricted-properties": {
+			"src/adapters/copilotChatAdapter.ts": 1,
+			"src/adapters/visualStudioAdapter.ts": 1,
+			"src/claudedesktop.ts": 2,
+			"src/codexcli.ts": 2,
+			"src/copilotMemoryFiles.ts": 7,
+			"src/copilotServerMemories.ts": 7,
+			"src/crush.ts": 4,
+			"src/cursor.ts": 2,
+			"src/darkFactorySignals.ts": 5,
+			"src/openCodeFamilyDb.ts": 1,
+			"src/opencode.ts": 4,
+			"src/optimizationBacklog.ts": 22,
+			"src/repoHeatmapCollector.ts": 1,
+			"src/scheduledTaskSources.ts": 1,
+			"src/sessionDiscovery.ts": 1,
+			"src/toolCuration.ts": 14,
+			"src/utils/safeFileRead.ts": 6,
+			"src/utils/sqliteWal.ts": 16,
+			"src/windsurf.ts": 1,
+			"src/workspaceHelpers.ts": 26,
+			"src/workspacePathResolver.ts": 1,
+			"vscode-extension/src/badge/badgeSetupPanel.ts": 2,
+			"vscode-extension/src/cacheManager.ts": 1,
+			"vscode-extension/src/copilotAppData.ts": 6,
+			"vscode-extension/src/extension.ts": 17
+		},
 		"sonarjs/cognitive-complexity": {
 			"vscode-extension/src/extension.ts": 2
 		}
