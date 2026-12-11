@@ -22,7 +22,7 @@ export interface WrappedSlide {
 export const DEFAULT_SLIDE_SECONDS = 8;
 /** Denser slides (rankings, grids of figures, the radar replay) get time to be read. */
 const SLIDE_SECONDS: Partial<Record<SceneMood, number>> = {
-	skyline: 10, models: 12, tools: 14, places: 14, archetype: 12, moments: 18, journey: 12, fluency: 15, months: 13,
+	skyline: 10, models: 12, tools: 14, places: 14, spend: 14, archetype: 12, moments: 18, journey: 12, fluency: 15, months: 13,
 };
 
 /** How long autoplay keeps a slide on screen, in seconds. */
@@ -142,15 +142,24 @@ function skylineSlide(period: WrappedPeriodData): WrappedSlide {
 	return { id: 'skyline', hero: 'below', html: parts.join('') };
 }
 
+/** A labelled row of name + share chips, for a grouping shown above a detailed ranking. */
+function shareChips(labelKey: string, items: readonly WrappedRankedItem[]): string {
+	const chips = items.map(item => `<span class="chip">${escapeHtml(item.name)} ${escapeHtml(formatPercent(item.share * 100, 0))}</span>`).join('');
+	return `<p class="chip-row" data-reveal><span class="chip-label">${escapeHtml(localize(labelKey))}</span>${chips}</p>`;
+}
+
 function modelsSlide(period: WrappedPeriodData): WrappedSlide {
 	const lead = period.modelCount > 1 ? localizeFormat('wrapped.models.lead', formatNumber(period.modelCount)) : localize('wrapped.models.lead.one');
-	const top = period.models[0];
+	const families = period.modelFamilies ?? [];
+	// The headline is the family ("Claude Opus"), the list below it the versions that made it up.
+	const headline = families[0]?.name ?? period.models[0].name;
 	return {
 		id: 'models',
 		hero: 'beside',
 		html: kicker('wrapped.models.kicker')
-			+ `<h2 class="headline" data-reveal>${escapeHtml(top.name)}</h2>`
+			+ `<h2 class="headline" data-reveal>${escapeHtml(headline)}</h2>`
 			+ `<p class="lead" data-reveal>${escapeHtml(lead)}</p>`
+			+ (families.length > 0 ? shareChips('wrapped.models.families', families) : '')
 			+ rankList(period.models, item => formatPercent(item.share * 100, 0)),
 	};
 }
@@ -186,11 +195,35 @@ function placesSlide(period: WrappedPeriodData): WrappedSlide {
 		html: kicker('wrapped.places.kicker')
 			+ `<h2 class="headline" data-reveal>${escapeHtml(localizeFormat('wrapped.places.lead', formatNumber(period.editors.length), formatNumber(period.repositoryCount)))}</h2>`
 			+ lines
+			+ (period.products && period.products.length > 0 ? shareChips('wrapped.places.products', period.products) : '')
 			+ `<div class="columns">`
 			+ placesColumn('wrapped.places.editors', period.editors, item => formatPercent(item.share * 100, 0))
 			+ placesColumn('wrapped.places.repositories', period.repositories, item => formatCompact(item.value))
 			+ placesColumn('wrapped.places.languages', period.languages, item => formatCompact(item.value))
 			+ `</div>`,
+	};
+}
+
+/**
+ * Estimated spend per product and per editor at API list prices: what the usage would cost
+ * paid per token, for the user to hold against what their subscriptions cost them.
+ */
+function spendSlide(period: WrappedPeriodData, spend: NonNullable<WrappedPeriodData['spend']>): WrappedSlide {
+	const { totals } = period;
+	const costText = (item: WrappedRankedItem): string => formatCost(item.value);
+	return {
+		id: 'spend',
+		hero: 'none',
+		html: kicker('wrapped.spend.kicker')
+			+ `<h2 class="headline" data-reveal>${count(totals.costUsd, 'cost')}</h2>`
+			+ `<p class="lead" data-reveal>${escapeHtml(localize('wrapped.spend.lead'))}</p>`
+			+ `<div class="columns">`
+			+ placesColumn('wrapped.spend.products', spend.products, costText)
+			+ placesColumn('wrapped.places.editors', spend.editors, costText)
+			+ `</div>`
+			+ (totals.unpricedShare >= 0.01
+				? `<p class="footnote" data-reveal>${escapeHtml(localizeFormat('wrapped.moments.unpriced', formatPercent(totals.unpricedShare * 100, 0)))}</p>`
+				: ''),
 	};
 }
 
@@ -338,6 +371,7 @@ export function buildSlides(period: WrappedPeriodData, shareUrl?: string): Wrapp
 	if (period.models.length > 0) { slides.push(modelsSlide(period)); }
 	if (period.habits.tools.length > 0) { slides.push(toolsSlide(period)); }
 	if (period.editors.length > 0) { slides.push(placesSlide(period)); }
+	if (period.spend && period.spend.editors.length > 0 && period.totals.costUsd > 0) { slides.push(spendSlide(period, period.spend)); }
 	if (period.rhythm.peakHour >= 0) { slides.push(rhythmSlide(period)); }
 	if (period.habits.analyzedSessions > 0) { slides.push(archetypeSlide(period), momentsSlide(period)); }
 	if (period.journey) { slides.push(journeySlide(period, period.journey)); }

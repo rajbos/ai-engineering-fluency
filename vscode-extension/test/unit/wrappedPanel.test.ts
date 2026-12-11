@@ -5,7 +5,7 @@ import type { SessionAggregateInput } from '../../../src/statsHelpers';
 import { WRAPPED_SHARES_STATE_KEY, decodePngDataUrl, readPosition, readStoredShares, shareLinks, wrappedCutoffMs, wrappedSessionInputs } from '../../src/wrappedPanel';
 import { buildWrappedData } from '../../../src/wrappedBuilder';
 import { SWIPE_MAX_MS, SWIPE_MIN_DISTANCE, swipeDirection } from '../../src/webview/wrapped/swipe';
-import { DEFAULT_SLIDE_SECONDS, slideSeconds } from '../../src/webview/wrapped/slides';
+import { DEFAULT_SLIDE_SECONDS, buildSlides, slideSeconds } from '../../src/webview/wrapped/slides';
 
 const NOW = new Date(2026, 11, 9, 12, 0, 0);
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -196,7 +196,33 @@ test('swipeDirection: taps, slow drags and vertical scrolls are not swipes', () 
 test('slideSeconds: denser slides stay up longer than the default, none shorter', () => {
 	assert.equal(slideSeconds('scale'), DEFAULT_SLIDE_SECONDS);
 	assert.ok(slideSeconds('moments') > slideSeconds('models'), 'a grid of six figures needs more time than a top-three list');
-	for (const mood of ['skyline', 'models', 'tools', 'places', 'archetype', 'moments', 'journey', 'fluency'] as const) {
+	for (const mood of ['skyline', 'models', 'tools', 'places', 'spend', 'archetype', 'moments', 'journey', 'fluency'] as const) {
 		assert.ok(slideSeconds(mood) > DEFAULT_SLIDE_SECONDS, mood);
 	}
+});
+
+test('buildSlides: the models slide leads with the family and the spend slide splits cost by product and editor', () => {
+	const usage = (model: string, tokens: number) => ({ [model]: { inputTokens: tokens / 2, outputTokens: tokens / 2, sessions: 1 } });
+	const day = '2026-03-02';
+	const entry = (model: string, tokens: number): SessionFileCache => cached({
+		tokens, modelUsage: usage(model, tokens),
+		dailyRollups: { [day]: { tokens, actualTokens: 0, thinkingTokens: 0, interactions: 2, modelUsage: usage(model, tokens) } },
+	});
+	const period = buildWrappedData([
+		{ editor: 'VS Code', session: entry('claude-opus-4.5', 2_000_000), sessionFile: '/a' },
+		{ editor: 'Claude Code', session: entry('claude-sonnet-4.5', 1_000_000), sessionFile: '/b' },
+	], {
+		now: NOW, toolNameMap: {},
+		modelPricing: { 'claude-opus-4.5': { inputCostPerMillion: 5, outputCostPerMillion: 25 }, 'claude-sonnet-4.5': { inputCostPerMillion: 3, outputCostPerMillion: 15 } },
+	}).periods.year;
+	const slides = buildSlides(period);
+	const models = slides.find(slide => slide.id === 'models');
+	assert.ok(models?.html.includes('<h2 class="headline" data-reveal>Claude Opus</h2>'), models?.html);
+	const spend = slides.find(slide => slide.id === 'spend');
+	assert.ok(spend, 'a period with an estimated cost gets the spend slide');
+	assert.ok(spend.html.includes('GitHub Copilot') && spend.html.includes('Claude Code'), spend.html);
+	const places = slides.findIndex(slide => slide.id === 'places');
+	assert.equal(slides.indexOf(spend), places + 1, 'spend follows the places slide');
+	const unpriced = buildWrappedData([{ editor: 'VS Code', session: entry('model-without-a-price', 1000), sessionFile: '/a' }], { now: NOW, toolNameMap: {}, modelPricing: {} }).periods.year;
+	assert.equal(buildSlides(unpriced).some(slide => slide.id === 'spend'), false, 'no estimate, no spend slide');
 });
