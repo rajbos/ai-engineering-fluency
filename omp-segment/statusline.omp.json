@@ -26,7 +26,7 @@
           "powerline_symbol": ">",
           "foreground": "#193549",
           "background": "#FFA500",
-          "template": " ctx {{ .Env.COPILOT_STATUS_CONTEXT }} "
+          "template": "{{ if .Env.COPILOT_STATUS_CONTEXT }} ctx {{ .Env.COPILOT_STATUS_CONTEXT }} {{ end }}"
         },
         {
           "type": "text",
@@ -34,7 +34,7 @@
           "powerline_symbol": ">",
           "foreground": "#ffffff",
           "background": "#6CA35E",
-          "template": " {{ .Env.COPILOT_STATUS_GAUGE }} "
+          "template": "{{ if .Env.COPILOT_STATUS_GAUGE }} {{ .Env.COPILOT_STATUS_GAUGE }} {{ end }}"
         },
         {
           "type": "text",
