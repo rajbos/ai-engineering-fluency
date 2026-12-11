@@ -13,7 +13,7 @@ import { Command } from 'commander';
 import * as path from 'path';
 import { discoverSessionFiles, calculateUsageAnalysisStats } from '../helpers';
 import { shouldOutputJson } from '../commandUtils';
-import { createEmptyUsageAnalysisPeriod } from '../analysis';
+import { createEmptyUsageAnalysisPeriod } from '../../../src/usageAnalysisMerge';
 import {
 	buildMcpEntriesFromJson,
 	discoverSkillEntries,

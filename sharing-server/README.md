@@ -364,6 +364,23 @@ proxy in front of the server). Public responses are cacheable for 5 minutes, so 
 reverse proxy or CDN in front if the links will be posted widely: the in-process limits
 keep the server responsive, they do not absorb a volumetric attack.
 
+### Caching of published Wrapped reviews
+
+The public `/w/<id>` page and its `card.png` are the only responses meant to be cached by
+browsers and proxies. Every other route sends `Cache-Control: private, no-store`.
+
+| Layer | What is kept | For how long | When it is dropped |
+|---|---|---|---|
+| Browser, CDN or reverse proxy | The page or image | 5 minutes (`Cache-Control: public, max-age=300`) | After 5 minutes it asks again with the `ETag`; an unchanged share answers `304 Not Modified` with no body |
+| The server's own lookup | Up to 200 recent lookups, including ids that do not exist | 1 minute | At once, for that id, when its owner republishes or stops sharing |
+| The database | The share | `WRAPPED_SHARE_TTL_DAYS` (default 365) | When its owner stops sharing; expired shares are deleted at startup, every hour and on every publish |
+
+**What this means for stopping or replacing a share:** the server answers `404` (or the new
+version) immediately, but a browser or CDN that already fetched the page can keep showing the
+old copy for up to 5 minutes. A link already pasted into a chat app keeps the preview image that
+app stored when it unfurled the link; most apps fetch it once, so only the app can remove it.
+Rate-limited and error responses (`429`, `503`, `404`) are never cached as a share.
+
 ## Published Wrapped links
 
 Members publish a Wrapped review from the VS Code extension's Wrapped view (see
@@ -377,9 +394,9 @@ link per period: one per calendar year, one for the last 90 days and one for the
   affects only links published or republished afterwards; existing links keep their date.
 - Publishing the same period again replaces the page and image, **keeps the same URL**, and
   sets a fresh expiry date.
-- An expired link answers `404 Not found`, exactly like an unknown id. Expired rows stay in
-  the database until the next time anyone publishes, which deletes every expired share first.
-  Because of that, publishing a period whose link has expired creates a new URL.
+- An expired link answers `404 Not found`, exactly like an unknown id. Expired rows are
+  deleted at startup, every hour and before every publish, so publishing a period whose link
+  has expired creates a new URL.
 - The setting takes a whole number of days from 1 to 3650. Anything else (empty, `0`,
   `5000`, `abc`) silently falls back to 365, so check the value if links last longer than
   you expected.
@@ -393,20 +410,13 @@ their shares even while Wrapped sharing is turned off.
 
 ### Caching
 
-The public page and image are sent with `Cache-Control: public, max-age=300` and an `ETag`,
-and the server keeps recently viewed shares in memory for up to 60 seconds. Both exist only
-to make a widely posted link load fast and keep the database quiet:
-
-- Stop sharing and republishing clear the server's in-memory copy at once, so the server
-  itself answers the change on the next request.
-- A browser, proxy or CDN that fetched the page in the last 5 minutes may keep serving its copy
-  until that runs out. Near expiry the two caches can add up to about 6 minutes.
-- Nothing is cached for longer than that, so the cache never extends a link's lifetime in any
-  meaningful way. Chat and social apps that already unfurled a link keep their own preview
-  image; that is outside the server's control.
-
-If you run a CDN that ignores `Cache-Control` or caches `404` responses for a long time,
-configure it to honor the server's headers for `/w/*`, or removed links can stay visible.
+The cache only makes a widely posted link load fast; it never keeps a share alive. The layers
+and their lifetimes are in [Caching of published Wrapped reviews](#caching-of-published-wrapped-reviews).
+In short, the server answers a Stop sharing or a republish on the next request, but a browser
+or CDN that already fetched the page can keep showing its copy for up to 5 minutes. Near
+expiry, the server's 1-minute lookup cache and the 5-minute HTTP cache can add up to about 6
+minutes. `404` answers carry `Cache-Control: no-store`, so a CDN that honors the headers never
+hides a share behind a stored `404`.
 
 ### Turning sharing off
 

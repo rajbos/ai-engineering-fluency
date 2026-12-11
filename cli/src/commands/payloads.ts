@@ -11,7 +11,7 @@ import { calculateMaturityScores } from '../../../src/maturityScoring';
 import { collectWorkItemReport, type WorkItemSessionInput } from '../../../src/workItemCollector';
 import { buildWorkItemsViewData, WORK_ITEMS_WINDOW_DAYS, type WorkItemsViewData } from '../../../src/workItemsViewBuilder';
 import { standaloneUsageAnalysisViewInputs, withUsageAnalysisViewStats } from '../usageAnalysisView';
-import { createEmptyUsageAnalysisPeriod } from '../analysis';
+import { createEmptyUsageAnalysisPeriod } from '../../../src/usageAnalysisMerge';
 import {
 	ENVIRONMENTAL,
 	buildCustomizationMatrix,

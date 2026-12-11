@@ -17,7 +17,7 @@ import { MAX_WRAPPED_IMAGE_BYTES, MAX_WRAPPED_SHARE_BODY_BYTES, PUBLIC_GLOBAL_RA
 import { RequestThrottle } from '../requestThrottle.js';
 import { publicThrottle } from '../routes/wrappedSharePage.js';
 import { decodeWrappedImage, validateWrappedSharePayload, wrappedPeriodKey } from '../validation/wrappedShareSchema.js';
-import { clearWrappedShareCache, getPublicWrappedShare, purgeExpiredWrappedShares, upsertWrappedShare } from '../wrappedShares.js';
+import { clearWrappedShareCache, getPublicWrappedShare, purgeExpiredWrappedShares, scheduleWrappedSharePurge, upsertWrappedShare } from '../wrappedShares.js';
 
 const realFetch = globalThis.fetch;
 const ENV_KEYS = ['LOCAL_DATA_DIR', 'ADMIN_GITHUB_LOGINS', 'ALLOWED_GITHUB_ORG', 'WRAPPED_SHARING_ENABLED', 'WRAPPED_SHARE_TTL_DAYS', 'BASE_URL'] as const;
@@ -414,6 +414,7 @@ describe('GET /w/:id (anonymous)', () => {
 		for (const id of [expired.id, 'AAAAAAAAAAAAAAAAAAAAAA', 'short', 'a'.repeat(23), '..%2F..%2Fetc', "x'OR'1'='1xxxxxxxxxxxx"]) {
 			const res = await app.request(`/w/${id}`);
 			assert.equal(res.status, 404, id);
+			assert.equal(res.headers.get('Cache-Control'), 'no-store', 'a 404 must not be stored by a CDN');
 			assert.equal(await res.text(), 'Not found');
 		}
 		assert.equal(purgeExpiredWrappedShares(), 1);
@@ -422,8 +423,12 @@ describe('GET /w/:id (anonymous)', () => {
 	test('is a 404 for every id while sharing is not enabled, even for a stored share', async () => {
 		const id = await publishedId(signIn(1, 'alice'));
 		delete process.env.WRAPPED_SHARING_ENABLED;
-		assert.equal((await app.request(`/w/${id}`)).status, 404);
-		assert.equal((await app.request(`/w/${id}/card.png`)).status, 404);
+		const page = await app.request(`/w/${id}`);
+		assert.equal(page.status, 404);
+		assert.equal(page.headers.get('Cache-Control'), 'no-store');
+		const card = await app.request(`/w/${id}/card.png`);
+		assert.equal(card.status, 404);
+		assert.equal(card.headers.get('Cache-Control'), 'no-store');
 	});
 
 	test('does not fall through to the dashboard sign-in for /w paths', async () => {
@@ -471,5 +476,53 @@ describe('public rate limiting', () => {
 	test('requests for unknown ids count against the budget too', async () => {
 		for (let i = 0; i < PUBLIC_IP_RATE_MAX; i++) { await app.request('/w/AAAAAAAAAAAAAAAAAAAAAA', { headers: { 'x-forwarded-for': '203.0.113.9' } }); }
 		assert.equal((await app.request('/w/AAAAAAAAAAAAAAAAAAAAAA', { headers: { 'x-forwarded-for': '203.0.113.9' } })).status, 429);
+	});
+});
+
+describe('scheduleWrappedSharePurge', () => {
+	const quietLog = { log: () => {}, error: () => {} };
+
+	test('removes expired shares at once and keeps live ones', () => {
+		upsertUser(1, 'alice', 'alice', null);
+		const validated = validateWrappedSharePayload(validPayload());
+		assert.ok(validated.ok);
+		const expired = upsertWrappedShare(1, 'year-2025', validated.value, null, 1, new Date(Date.now() - 2 * 86_400_000));
+		const live = upsertWrappedShare(1, 'year-2026', validated.value, null, 365);
+		const messages: string[] = [];
+		const stop = scheduleWrappedSharePurge(60_000, { purge: () => purgeExpiredWrappedShares(), log: { log: (m: string) => messages.push(m), error: () => {} } });
+		stop();
+		const ids = (getDb().prepare('SELECT id FROM wrapped_shares').all() as Array<{ id: string }>).map(row => row.id);
+		assert.deepEqual(ids, [live.id]);
+		assert.ok(!ids.includes(expired.id));
+		assert.deepEqual(messages, ['[wrapped] Removed 1 expired shared Wrapped review(s)']);
+	});
+
+	test('runs again on every interval until stopped', async () => {
+		let runs = 0;
+		const stop = scheduleWrappedSharePurge(10, { purge: () => { runs++; return 0; }, log: quietLog });
+		await new Promise(resolve => setTimeout(resolve, 75));
+		stop();
+		const atStop = runs;
+		assert.ok(atStop >= 3, `ran ${atStop} times in 75 ms at a 10 ms interval`);
+		await new Promise(resolve => setTimeout(resolve, 40));
+		assert.equal(runs, atStop, 'no runs after stopping');
+	});
+
+	test('an interval of 0 purges once, at startup only', async () => {
+		let runs = 0;
+		scheduleWrappedSharePurge(0, { purge: () => { runs++; return 0; }, log: quietLog });
+		await new Promise(resolve => setTimeout(resolve, 30));
+		assert.equal(runs, 1);
+	});
+
+	test('a failing purge is logged, not thrown, and the schedule keeps going', async () => {
+		const errors: unknown[] = [];
+		let runs = 0;
+		const stop = scheduleWrappedSharePurge(10, { purge: () => { runs++; throw new Error('database is locked'); }, log: { log: () => {}, error: (...args: unknown[]) => errors.push(args) } });
+		await new Promise(resolve => setTimeout(resolve, 45));
+		stop();
+		assert.ok(runs >= 2, 'it tried again after the failure');
+		assert.equal(errors.length, runs);
+		assert.match(String((errors[0] as unknown[])[0]), /Removing expired shared Wrapped reviews failed/);
 	});
 });
