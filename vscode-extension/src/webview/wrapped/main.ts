@@ -30,10 +30,9 @@ declare function acquireVsCodeApi<TState = unknown>(): {
 	getState: () => TState | undefined;
 };
 
-type ShareLinks = Partial<Record<WrappedPeriodId, string>>;
-type InitialWrapped = WebviewLocaleFields & { data: WrappedData | null; loading?: boolean; shares?: ShareLinks };
+type InitialWrapped = WebviewLocaleFields & { data: WrappedData | null; loading?: boolean };
 type Position = { period: WrappedPeriodId; slide: number };
-type HostMessage = { command: 'data'; data: WrappedData; shares?: ShareLinks; resume?: Position } | { command: 'shares'; shares: ShareLinks } | { command: 'progress'; done: number; total: number } | { command: 'error' };
+type HostMessage = { command: 'data'; data: WrappedData; resume?: Position } | { command: 'progress'; done: number; total: number } | { command: 'error' };
 type ViewState = { period: WrappedPeriodId | ''; slide: number };
 type Playback = { stop: () => void; pause: () => void; play: () => void };
 
@@ -47,8 +46,6 @@ const viewState = createViewStateManager<ViewState>(vscode, { period: '', slide:
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 let data: WrappedData | null = initial.data;
-/** Link of each period that is published on the team server. */
-let shares: ShareLinks = initial.shares ?? {};
 let loading = initial.loading === true || !initial.data;
 let hasError = false;
 /** Sessions analysed so far while the review is being built. */
@@ -170,7 +167,7 @@ function render(): void {
 	stopRunning();
 	coverage = undefined;
 	const period = currentPeriod();
-	slides = period && period.totals.tokens > 0 && !hasError ? buildSlides(period, shares[period.id]) : [];
+	slides = period && period.totals.tokens > 0 && !hasError ? buildSlides(period) : [];
 	slideIndex = Math.min(slideIndex, Math.max(0, slides.length - 1));
 
 	const style = document.createElement('style');
@@ -241,12 +238,7 @@ function wireSlide(period: WrappedPeriodData): void {
 	const card = document.getElementById('wrapped-card') as HTMLCanvasElement | null;
 	if (card) { renderShareCard(card, period); }
 	document.querySelectorAll<HTMLElement>('[data-open-coverage]').forEach(button => button.addEventListener('click', () => { openCoverage(button); }));
-	document.getElementById('wrapped-share')?.addEventListener('click', () => {
-		vscode.postMessage({ command: 'share', period: period.id, dataUrl: card?.toDataURL('image/png') });
-	});
-	document.getElementById('wrapped-copy-link')?.addEventListener('click', () => { vscode.postMessage({ command: 'copyLink', period: period.id }); });
 	document.getElementById('wrapped-feedback')?.addEventListener('click', () => { vscode.postMessage({ command: 'feedback' }); });
-	document.getElementById('wrapped-unshare')?.addEventListener('click', () => { vscode.postMessage({ command: 'unshare', period: period.id }); });
 	document.getElementById('wrapped-save')?.addEventListener('click', () => {
 		if (!card) { return; }
 		vscode.postMessage({ command: 'saveImage', dataUrl: card.toDataURL('image/png'), fileName: `${fileBaseName(period)}.png` });
@@ -459,7 +451,6 @@ registerMessageHandler<HostMessage>(message => {
 		hasError = false;
 		const first = !data;
 		adoptData(message.data);
-		shares = message.shares ?? shares;
 		if (first) { resumeAt(message.resume ?? savedPosition()); }
 	} else if (message.command === 'progress') {
 		analysis = { done: message.done, total: message.total };
@@ -467,8 +458,6 @@ registerMessageHandler<HostMessage>(message => {
 		const line = document.getElementById('wrapped-progress');
 		if (line && loading) { line.textContent = analysisText(); }
 		return;
-	} else if (message.command === 'shares') {
-		shares = message.shares;
 	} else if (message.command === 'error') {
 		loading = false;
 		hasError = true;

@@ -255,7 +255,7 @@ export type AuthVariables = { user: UserRow };
  * chain; only the first (client) entry is used. The header is only as trustworthy as the
  * proxy in front of the server, so limits keyed on it need a global backstop.
  */
-export function clientIp(c: Context): string {
+function clientIp(c: Context): string {
 	const forwardedFor = c.req.header('x-forwarded-for')?.split(',')[0]?.trim();
 	return forwardedFor || c.req.header('x-real-ip') || 'unknown';
 }

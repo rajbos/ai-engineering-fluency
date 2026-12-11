@@ -188,8 +188,6 @@ stubbed GitHub access, never production data or live GitHub; see the
 | `PORT` | ❌ | HTTP port (default: `3000`) |
 | `DB_PATH` | ❌ | SQLite database path (default: `/data/sharing.db`) |
 | `ALLOWED_GITHUB_ORG` | ❌ | If set, only members of this GitHub org can upload data |
-| `WRAPPED_SHARING_ENABLED` | ❌ | Set to `true` to let members publish their Wrapped review to an anonymous link (`/w/<id>`). Off by default: it is the only route that serves data without signing in. See [Published Wrapped links](#published-wrapped-links) |
-| `WRAPPED_SHARE_TTL_DAYS` | ❌ | Days a published Wrapped stays reachable, counted from its latest publish (whole number 1-3650, default `365`; any other value falls back to `365`). Applies to links published after the change. See [Published Wrapped links](#published-wrapped-links) |
 | `ADMIN_GITHUB_LOGINS` | ❌ | Comma-separated GitHub logins to auto-grant admin access (e.g. `alice,bob`). When set, this list is authoritative: listed users get admin, all others do not. Leave unset to manage admins manually via SQLite. |
 
 ## REST API
@@ -261,11 +259,6 @@ uploads are safe and idempotent.
 | `DELETE` | `/api/team/budget?kind=…[&monthKey=…]` | Bearer token, **admin** | Clear one budget kind for a month; audit-logged |
 | `GET` | `/api/admin/budget/members?monthKey=YYYY-MM` | Bearer token, **admin** | Per-member proximity to the active team budget (`{ userId, login, spent, pct }`, pct desc) — admin-only, also shown on `/admin`; never on member surfaces |
 | `POST` | `/api/admin/digest/send` | Bearer token, **admin** | Send the weekly team digest to the configured `DIGEST_WEBHOOK_URL` now (the scheduler also sends it weekly — see [docs/features/WEEKLY-DIGEST.md](../docs/features/WEEKLY-DIGEST.md)) |
-| `POST` | `/api/wrapped-shares` | Bearer token | Publish (or replace) your Wrapped review for one period: `{ payload, image? }`. Returns `{ id, path }`. `403` unless `WRAPPED_SHARING_ENABLED=true` |
-| `GET` | `/api/wrapped-shares` | Bearer token | Your own published reviews |
-| `DELETE` | `/api/wrapped-shares/:id` | Bearer token | Stop sharing one of your reviews |
-| `GET` | `/w/:id` | **Public** | A published Wrapped review as a short animated page (plain scrolling page with reduced motion or without script) |
-| `GET` | `/w/:id/card.png` | **Public** | Its summary image; also the link preview (`og:image`) |
 
 ### Team Insights
 
@@ -355,85 +348,6 @@ There are no stable member aliases or peer-specific daily rows.
 |---|---|
 | Per IP (all requests) | 200 requests / minute |
 | Per user (uploads) | 100 upload requests / hour |
-| Per IP (public `/w/*` pages) | 60 requests / minute, then `429` with `Retry-After` |
-| All clients together (public `/w/*` pages) | 1,200 requests / minute, then `503` with `Retry-After` |
-
-The two public limits run before any database lookup, and the shared one holds even when a
-flood rotates or spoofs client addresses (`x-forwarded-for` is only as trustworthy as the
-proxy in front of the server). Public responses are cacheable for 5 minutes, so put a
-reverse proxy or CDN in front if the links will be posted widely: the in-process limits
-keep the server responsive, they do not absorb a volumetric attack.
-
-### Caching of published Wrapped reviews
-
-The public `/w/<id>` page and its `card.png` are the only responses meant to be cached by
-browsers and proxies. Every other route sends `Cache-Control: private, no-store`.
-
-| Layer | What is kept | For how long | When it is dropped |
-|---|---|---|---|
-| Browser, CDN or reverse proxy | The page or image | 5 minutes (`Cache-Control: public, max-age=300`) | After 5 minutes it asks again with the `ETag`; an unchanged share answers `304 Not Modified` with no body |
-| The server's own lookup | Up to 200 recent lookups, including ids that do not exist | 1 minute | At once, for that id, when its owner republishes or stops sharing |
-| The database | The share | `WRAPPED_SHARE_TTL_DAYS` (default 365) | When its owner stops sharing; expired shares are deleted at startup, every hour and on every publish |
-
-**What this means for stopping or replacing a share:** the server answers `404` (or the new
-version) immediately, but a browser or CDN that already fetched the page can keep showing the
-old copy for up to 5 minutes. A link already pasted into a chat app keeps the preview image that
-app stored when it unfurled the link; most apps fetch it once, so only the app can remove it.
-Rate-limited and error responses (`429`, `503`, `404`) are never cached as a share.
-
-## Published Wrapped links
-
-Members publish a Wrapped review from the VS Code extension's Wrapped view (see
-[docs/features/WRAPPED.md](../docs/features/WRAPPED.md#sharing)). Each member has at most one
-link per period: one per calendar year, one for the last 90 days and one for the last 30 days.
-
-### Lifetime
-
-- A link expires `WRAPPED_SHARE_TTL_DAYS` days (default 365) after it was **last** published.
-  The expiry date is stored with the share when it is published, so changing the setting
-  affects only links published or republished afterwards; existing links keep their date.
-- Publishing the same period again replaces the page and image, **keeps the same URL**, and
-  sets a fresh expiry date.
-- An expired link answers `404 Not found`, exactly like an unknown id. Expired rows are
-  deleted at startup, every hour and before every publish, so publishing a period whose link
-  has expired creates a new URL.
-- The setting takes a whole number of days from 1 to 3650. Anything else (empty, `0`,
-  `5000`, `abc`) silently falls back to 365, so check the value if links last longer than
-  you expected.
-
-### Stop sharing
-
-`DELETE /api/wrapped-shares/<id>` (the extension's **Stop sharing** button) deletes the row,
-image included, at once; a member can delete only their own shares. The link then answers
-`404` and cannot be restored: sharing again creates a new URL. Members can list and delete
-their shares even while Wrapped sharing is turned off.
-
-### Caching
-
-The cache only makes a widely posted link load fast; it never keeps a share alive. The layers
-and their lifetimes are in [Caching of published Wrapped reviews](#caching-of-published-wrapped-reviews).
-In short, the server answers a Stop sharing or a republish on the next request, but a browser
-or CDN that already fetched the page can keep showing its copy for up to 5 minutes. Near
-expiry, the server's 1-minute lookup cache and the 5-minute HTTP cache can add up to about 6
-minutes. `404` answers carry `Cache-Control: no-store`, so a CDN that honors the headers never
-hides a share behind a stored `404`.
-
-### Turning sharing off
-
-Set `WRAPPED_SHARING_ENABLED` to anything other than `true` (or remove it) and restart the
-server. While it is off:
-
-- every `/w/<id>` page and image answers `404`, like an unknown link;
-- `POST /api/wrapped-shares` answers `403`, so nobody can publish;
-- members can still list and delete their own shares.
-
-Turning it off does **not** delete anything. If you turn it back on, links that have not
-expired work again with the same URLs. To remove all published reviews for good, delete the
-rows from the `wrapped_shares` table (after a [backup](#backup); use your `DB_PATH` if it differs):
-
-```sh
-sqlite3 /data/sharing.db "DELETE FROM wrapped_shares;"
-```
 
 ## Extending this server
 
@@ -541,10 +455,6 @@ await startServer(app);
   `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and HSTS. Pages you add
   through `createApp({ extend })` are not covered; apply `secureHeaders` from
   `hono/secure-headers` to them yourself.
-- **Anonymous Wrapped pages are opt-in** — `/w/<id>` answers only when
-  `WRAPPED_SHARING_ENABLED=true`, only for reviews a signed-in member published, and only
-  with a validated allowlist of fields that has no place for a name, repository or cost.
-  Link ids are 128 random bits. See the [data separation contract](AGENTS.md#public-wrapped-shares).
 - **No API keys** — authentication is fully managed by GitHub OAuth; there are no
   API keys to issue, rotate, or leak.
 
@@ -554,11 +464,6 @@ Unlike the Azure Storage backend which supports anonymized and pseudonymous mode
 the sharing server is **identified mode only** — every upload is linked to a GitHub
 user ID. Workspace and machine names are included or excluded based on the extension's
 `shareWorkspaceMachineNames` setting (off by default).
-
-A published Wrapped review is the exception a member opts into per review: the public
-page shows their totals, top models and tools, style and fluency stages, without their
-name. They can remove it at any time, and it expires after a year by default (see
-[Published Wrapped links](#published-wrapped-links)).
 
 Identified storage does not grant peers access to those fields. The personal
 dashboard, identity-free Team Insights and named admin views have separate

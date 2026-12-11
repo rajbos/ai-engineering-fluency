@@ -13,9 +13,7 @@ import type { SessionAggregateInput } from '../../src/statsHelpers';
 import { buildWrappedData, wrappedPeriodWindows, type WrappedSessionInput } from '../../src/wrappedBuilder';
 import { addWrappedFluency } from '../../src/wrappedFluency';
 import { buildWrappedCoverage, type WrappedFileRecord } from '../../src/wrappedCoverage';
-import { buildWrappedSharePayload, wrappedSharePeriodKey } from '../../src/wrappedShare';
-import { publishWrappedShare, removeWrappedShare } from '../../src/teamServer/wrappedShareClient';
-import type { WrappedCoverage, WrappedData, WrappedPeriodData, WrappedPeriodId } from '../../src/wrappedData';
+import type { WrappedCoverage, WrappedData, WrappedPeriodId } from '../../src/wrappedData';
 import modelPricingData from '../../src/modelPricing.json';
 import toolNamesData from '../../src/toolNames.json';
 import type { ModelPricing } from '../../src/types';
@@ -50,48 +48,6 @@ export interface WrappedHost {
 	/** Sessions whose files are gone but whose usage was retained, active on or after `cutoffMs`. */
 	getRetainedSessions(liveFiles: readonly string[], cutoffMs: number): SessionAggregateInput[];
 	warn(message: string): void;
-	/** Where a review can be published: the configured team server and the signed-in GitHub token. Undefined without a team server. */
-	getShareTarget(): WrappedShareTarget | undefined;
-	/** Remembers which periods are published, across restarts. */
-	state: Pick<vscode.Memento, 'get' | 'update'>;
-}
-
-export interface WrappedShareTarget {
-	endpointUrl: string;
-	token: string | undefined;
-}
-
-/** A published review as remembered locally: enough to show its link and to remove it. */
-export interface StoredWrappedShare {
-	id: string;
-	url: string;
-	endpointUrl: string;
-}
-
-export const WRAPPED_SHARES_STATE_KEY = 'wrapped.publishedShares';
-
-/** The stored shares that are well-formed; anything else in the memento is ignored. */
-export function readStoredShares(state: Pick<vscode.Memento, 'get'>): Record<string, StoredWrappedShare> {
-	const raw = state.get<unknown>(WRAPPED_SHARES_STATE_KEY);
-	const shares: Record<string, StoredWrappedShare> = {};
-	if (typeof raw !== 'object' || raw === null) { return shares; }
-	for (const [key, value] of Object.entries(raw as Record<string, Partial<StoredWrappedShare> | null>)) {
-		if (value && typeof value.id === 'string' && typeof value.url === 'string' && typeof value.endpointUrl === 'string' && /^https?:\/\//.test(value.url)) {
-			shares[key] = { id: value.id, url: value.url, endpointUrl: value.endpointUrl };
-		}
-	}
-	return shares;
-}
-
-/** The link of each period of `data` that is currently published. */
-export function shareLinks(data: WrappedData | undefined, stored: Record<string, StoredWrappedShare>): Partial<Record<WrappedPeriodId, string>> {
-	const links: Partial<Record<WrappedPeriodId, string>> = {};
-	if (!data) { return links; }
-	for (const period of Object.values(data.periods)) {
-		const share = stored[wrappedSharePeriodKey(period)];
-		if (share) { links[period.id] = share.url; }
-	}
-	return links;
 }
 
 /** Start (ms) of the earliest day any Wrapped period reaches back to. */
@@ -279,15 +235,6 @@ export class WrappedPanel {
 			case 'feedback':
 				await this.openFeedback();
 				break;
-			case 'share':
-				await this.share(message);
-				break;
-			case 'unshare':
-				await this.unshare(message.period);
-				break;
-			case 'copyLink':
-				await this.copyLink(message.period);
-				break;
 		}
 	}
 
@@ -386,99 +333,7 @@ export class WrappedPanel {
 
 	/** Posts the payload; `resume` asks a freshly loaded webview to continue at that slide, paused. */
 	private postData(data: WrappedData, resume: WrappedPosition | undefined): void {
-		this.post({ command: 'data', data, shares: shareLinks(data, readStoredShares(this.host.state)), ...(resume ? { resume } : {}) });
-	}
-
-	private periodOf(id: unknown): WrappedPeriodData | undefined {
-		return typeof id === 'string' && this.data && Object.hasOwn(this.data.periods, id) ? this.data.periods[id as WrappedPeriodId] : undefined;
-	}
-
-	private postShares(): void {
-		this.post({ command: 'shares', shares: shareLinks(this.data, readStoredShares(this.host.state)) });
-	}
-
-	private async storeShare(key: string, share: StoredWrappedShare | undefined): Promise<void> {
-		const shares = readStoredShares(this.host.state);
-		if (share) { shares[key] = share; } else { delete shares[key]; }
-		await this.host.state.update(WRAPPED_SHARES_STATE_KEY, shares);
-		this.postShares();
-	}
-
-	/** The team server and token to publish with, after telling the user what is missing. */
-	private async shareTarget(): Promise<{ endpointUrl: string; token: string } | undefined> {
-		const target = this.host.getShareTarget();
-		if (!target) {
-			const open = l10nT('wrapped.share.openSettings');
-			const picked = await vscode.window.showInformationMessage(l10nT('wrapped.share.noServer'), open);
-			if (picked === open) { await vscode.commands.executeCommand('workbench.action.openSettings', 'aiEngineeringFluency.backend.sharingServer'); }
-			return undefined;
-		}
-		if (!target.token) {
-			void vscode.window.showWarningMessage(l10nT('wrapped.share.noToken'));
-			return undefined;
-		}
-		return { endpointUrl: target.endpointUrl, token: target.token };
-	}
-
-	/** Publishes the period to the team server's anonymous page, after the user confirms what goes public. */
-	private async share(message: WrappedMessage): Promise<void> {
-		const period = this.periodOf(message.period);
-		if (!period) { return; }
-		const target = await this.shareTarget();
-		if (!target) { return; }
-		// Absent image: publish without one. A present but invalid one is not ours, so nothing is sent.
-		const image = message.dataUrl === undefined ? undefined : decodePngDataUrl(message.dataUrl) ? message.dataUrl as string : null;
-		if (image === null) {
-			this.host.warn('Wrapped: ignored a summary image that is not a PNG.');
-			return;
-		}
-		const name = period.id === 'year' ? String(period.year ?? '') : l10nT(`wrapped.share.period.${period.id}`);
-		const publish = l10nT('wrapped.share.publish');
-		const confirmed = await vscode.window.showWarningMessage(
-			l10nT('wrapped.share.confirm', name, target.endpointUrl), { modal: true, detail: l10nT('wrapped.share.confirm.detail') }, publish,
-		);
-		if (confirmed !== publish) { return; }
-		const result = await publishWrappedShare(target.endpointUrl, target.token, buildWrappedSharePayload(period), image);
-		if (!result.ok) {
-			this.host.warn(`Wrapped: could not publish the review: ${result.error}`);
-			void vscode.window.showErrorMessage(l10nT('wrapped.share.failed', result.error));
-			return;
-		}
-		await this.storeShare(wrappedSharePeriodKey(period), { id: result.id, url: result.url, endpointUrl: target.endpointUrl });
-		await vscode.env.clipboard.writeText(result.url);
-		const open = l10nT('wrapped.share.open');
-		void vscode.window.showInformationMessage(l10nT('wrapped.share.done'), open).then(picked => {
-			if (picked === open) { void vscode.env.openExternal(vscode.Uri.parse(result.url)); }
-		});
-	}
-
-	/** Removes the period's published review from the server it was published to. */
-	private async unshare(periodId: unknown): Promise<void> {
-		const period = this.periodOf(periodId);
-		const key = period && wrappedSharePeriodKey(period);
-		const stored = key ? readStoredShares(this.host.state)[key] : undefined;
-		if (!key || !stored) { return; }
-		const token = this.host.getShareTarget()?.token;
-		if (!token) {
-			void vscode.window.showWarningMessage(l10nT('wrapped.share.noToken'));
-			return;
-		}
-		const result = await removeWrappedShare(stored.endpointUrl, token, stored.id);
-		if (!result.ok) {
-			this.host.warn(`Wrapped: could not remove the published review: ${result.error}`);
-			void vscode.window.showErrorMessage(l10nT('wrapped.share.removeFailed', result.error));
-			return;
-		}
-		await this.storeShare(key, undefined);
-		void vscode.window.showInformationMessage(l10nT('wrapped.share.removed'));
-	}
-
-	private async copyLink(periodId: unknown): Promise<void> {
-		const period = this.periodOf(periodId);
-		const stored = period ? readStoredShares(this.host.state)[wrappedSharePeriodKey(period)] : undefined;
-		if (!stored) { return; }
-		await vscode.env.clipboard.writeText(stored.url);
-		void vscode.window.showInformationMessage(l10nT('wrapped.share.linkCopied'));
+		this.post({ command: 'data', data, ...(resume ? { resume } : {}) });
 	}
 
 	private getHtml(webview: vscode.Webview): string {

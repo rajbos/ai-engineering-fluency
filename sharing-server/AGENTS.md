@@ -15,10 +15,6 @@ rather than maintaining separate, potentially conflicting privacy rules.
   projection, not extra details.
 - **Named administrator detail:** stays on separate admin-only routes with
   server-side authorization. Hiding links or columns is not access control.
-- **Published Wrapped reviews:** the one anonymous data surface. `GET /w/:id` and
-  `GET /w/:id/card.png` serve a review its owner explicitly published through the
-  bearer-authenticated `POST /api/wrapped-shares`. They are off (404) unless the
-  operator sets `WRAPPED_SHARING_ENABLED=true`. See [Public Wrapped shares](#public-wrapped-shares).
 - Reject unauthenticated data requests (HTML may redirect to login); deny non-admins
   access to admin data. Set `Cache-Control: private, no-store` on personalized and
   team responses. Any new export must reuse the same authorized projection.
@@ -60,41 +56,6 @@ cross-request alias.
 Exact numeric totals and comparisons can re-identify people, especially in small
 teams or by differencing aggregates. This risk is explicitly accepted: do not add
 minimum-team-size checks, suppression, rounding or noise to conceal these totals.
-
-## Public Wrapped shares
-
-A member may publish their own Wrapped review to a link anyone can open. This is the
-owner's choice about the owner's data; it never widens what peers or the team see.
-
-- **Upload needs identity, viewing does not.** Publishing, listing and deleting are
-  bearer-authenticated (and org-gated by `ALLOWED_GITHUB_ORG`); the owner is derived
-  from the token, never the body. A member can list and delete only their own shares,
-  and deleting someone else's id answers exactly like an unknown id.
-- **The public payload is a closed allowlist** (`validation/wrappedShareSchema.ts`):
-  period, numeric totals, weekly token totals, up to three model and three tool display
-  names with shares, archetype and chronotype ids, peak hour, and fluency stages per
-  quarter. Unknown fields are rejected, and what is stored is rebuilt from the allowlist,
-  never the request body. Names are restricted to letters, digits and light punctuation.
-- **Never on the public page or image route:** the owner's name, login, avatar, GitHub or
-  internal id, the period key, upload data, repository, workspace, machine or MCP-server
-  names, or cost. The public lookup reads only the payload and the image; it does not
-  join `users`. The summary image is drawn by the uploader's client, so its pixels are
-  the uploader's responsibility; only its container (PNG, size, dimensions) is checked.
-- **The link id is 128 random bits**, never derived from the user or period. Shares
-  expire (`WRAPPED_SHARE_TTL_DAYS`, default 365) and expired rows are deleted at startup,
-  hourly and on every publish. Pages carry `noindex`.
-- **Anonymous routes are rate limited before any lookup** (`requestThrottle.ts`): a
-  per-address budget and a shared budget for all clients, with `Retry-After`. Ids are
-  shape-checked before the database is touched. Responses are
-  `Cache-Control: public, max-age=300` so a proxy or CDN can absorb repeat views; this
-  is the only place `private, no-store` does not apply, so a deleted or replaced share can still
-  show from a browser or CDN copy for up to 5 minutes. The throttle bounds application
-  load; it is not a substitute for network-level DDoS protection.
-
-Tests must request the public routes with no credentials, assert the absence of seeded
-owner-identity sentinels in the full HTML, and cover: disabled server, unknown, malformed
-and expired ids, cross-user delete, unknown-field rejection, markup in names, image
-validation, both rate limits, and that `/w/*` never reaches the dashboard sign-in.
 
 ## Period and comparison semantics
 

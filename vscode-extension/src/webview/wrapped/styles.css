@@ -894,12 +894,6 @@ body {
 	display: none;
 }
 
-.share-url {
-	color: var(--ink);
-	overflow-wrap: anywhere;
-	user-select: all;
-}
-
 @media (width <= 720px) {
 	.stage {
 		padding-inline: 68px;
