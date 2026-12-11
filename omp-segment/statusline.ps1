@@ -38,11 +38,19 @@ $context = $json.context_window
 $cost    = $json.cost
 
 $currentTokens = if ($null -ne $context.current_context_tokens)       { [double]$context.current_context_tokens }       else { $null }
-$contextLimit  = if ($null -ne $context.displayed_context_limit)       { [double]$context.displayed_context_limit }       else { $null }
+$contextLimit  = if ($null -ne $context.displayed_context_limit) {
+    [double]$context.displayed_context_limit
+} elseif ($null -ne $context.context_window_size) {
+    [double]$context.context_window_size
+} else {
+    $null
+}
 $contextPercent = if ($null -ne $context.current_context_used_percentage) {
     [double]$context.current_context_used_percentage
 } elseif ($null -ne $context.used_percentage) {
     [double]$context.used_percentage
+} elseif ($null -ne $currentTokens -and $null -ne $contextLimit -and $contextLimit -gt 0) {
+    100 * $currentTokens / $contextLimit
 } else {
     $null
 }
@@ -50,8 +58,13 @@ $contextPercent = if ($null -ne $context.current_context_used_percentage) {
 $linesAdded   = if ($null -ne $cost.total_lines_added)   { [int]$cost.total_lines_added }   else { 0 }
 $linesRemoved = if ($null -ne $cost.total_lines_removed) { [int]$cost.total_lines_removed } else { 0 }
 
-$env:COPILOT_STATUS_CONTEXT  = "$(Format-TokenCount $currentTokens)/$(Format-TokenCount $contextLimit)"
-$env:COPILOT_STATUS_GAUGE    = New-Gauge $contextPercent
+$env:COPILOT_STATUS_CONTEXT = if ($null -ne $currentTokens) {
+    $currentDisplay = Format-TokenCount $currentTokens
+    if ($null -ne $contextLimit) { "$currentDisplay/$(Format-TokenCount $contextLimit)" } else { $currentDisplay }
+} else {
+    ''
+}
+$env:COPILOT_STATUS_GAUGE    = if ($null -ne $contextPercent) { New-Gauge $contextPercent } else { '' }
 $env:COPILOT_STATUS_DURATION = Format-Duration $cost.total_duration_ms
 $env:COPILOT_STATUS_CHANGES  = if ($linesAdded -or $linesRemoved) { "+$linesAdded/-$linesRemoved" } else { '' }
 
@@ -72,7 +85,10 @@ try {
     Write-Host -NoNewline $output.TrimEnd()
 } catch {
     # Plain-text fallback when oh-my-posh is unavailable
+    $contextDisplay = if ($env:COPILOT_STATUS_CONTEXT) { "ctx $($env:COPILOT_STATUS_CONTEXT)" } else { '' }
+    $gaugeDisplay   = if ($env:COPILOT_STATUS_GAUGE) { " $($env:COPILOT_STATUS_GAUGE)" } else { '' }
     $changes = if ($env:COPILOT_STATUS_CHANGES) { " | $($env:COPILOT_STATUS_CHANGES)" } else { '' }
     $tokens  = if ($env:COPILOT_TOKEN_USAGE)    { " | $($env:COPILOT_TOKEN_USAGE)" }    else { '' }
-    Write-Host -NoNewline "ctx $($env:COPILOT_STATUS_CONTEXT) $($env:COPILOT_STATUS_GAUGE) | $($env:COPILOT_STATUS_DURATION)$changes$tokens"
+    $contextSection = if ($contextDisplay) { "$contextDisplay$gaugeDisplay | " } else { '' }
+    Write-Host -NoNewline "$contextSection$($env:COPILOT_STATUS_DURATION)$changes$tokens"
 }

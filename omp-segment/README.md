@@ -117,23 +117,23 @@ Copy-Item .\Update-PoshContextCache.ps1 -Destination (Split-Path $PROFILE.Curren
 
 ### Step 2: Add the hook to your PowerShell profile
 
-Copy the function from [`posh-hook.ps1`](./posh-hook.ps1) into your `$PROFILE`:
+Copy the `Set-PoshContext` and `Register-PoshContextPrompt` functions from [`posh-hook.ps1`](./posh-hook.ps1) into your `$PROFILE`:
 
 ```powershell
 # Open your profile to edit
 notepad $PROFILE
 ```
 
-Paste the `Set-PoshContext` function at the end of the file, then add a call to it immediately after the function definition:
+Paste both functions **after** the `oh-my-posh init pwsh ... | Invoke-Expression` line, then call `Register-PoshContextPrompt` immediately after them:
 
 ```powershell
-# ... Set-PoshContext function above ...
+# ... Set-PoshContext and Register-PoshContextPrompt functions above ...
 
-# Pre-populate token env vars so the first prompt render shows values
-Set-PoshContext
+# Refresh token env vars before every prompt render, including the first one
+Register-PoshContextPrompt
 ```
 
-Without this, the segment shows empty values on the first prompt after every new terminal or profile reload (OMP reads env vars before the hook fires on the very first render).
+`Register-PoshContextPrompt` wraps the Oh My Posh prompt so `Set-PoshContext` runs before every render. Oh My Posh only calls its own built-in, empty `Set-PoshContext`, so without the wrapper your function runs once at profile load and an already-open shell keeps showing old values, including a `?` from a failed refresh. The wrapper passes the previous command's status and exit code through, so Oh My Posh's error indicator still works. It must run after `oh-my-posh init`, because it wraps the prompt that `init` installs.
 
 Save the file.
 
@@ -151,7 +151,7 @@ Save the file.
 }
 ```
 
-The hook updates `$env:COPILOT_TOKENS_TODAY`, `$env:COPILOT_TOKENS_MONTH`, and `$env:COPILOT_TOKENS_30D` at most once every 5 minutes, from a background process that never blocks your prompt.
+The hook re-reads the cache file before every prompt, so an open shell shows new values on the next prompt after a refresh. It refreshes that cache at most once every 5 minutes, from a background process that never blocks your prompt.
 
 ---
 
@@ -351,7 +351,8 @@ oh-my-posh init pwsh --config "$env:TEMP\test.omp.json" | Invoke-Expression
 | Command not found: `ai-engineering-fluency` | CLI not installed globally | `npm install -g @rajbos/ai-engineering-fluency` |
 | Segment shows `0 today · 0 month · 0 30d` | No session files found | Run `ai-engineering-fluency diagnostics` to check paths |
 | Segment shows `invalid template text` | `{{ cmd }}` not supported in your OMP version | Switch to [Method 2](#method-2-powershell-pre-prompt-hook--recommended) |
-| Segment shows `today · month · 30d` without values | `Set-PoshContext` not called before first render | Add `Set-PoshContext` call at end of `$PROFILE` after the function definition |
+| Segment shows `today · month · 30d` without values | `Register-PoshContextPrompt` not called after `oh-my-posh init` | Add the `Register-PoshContextPrompt` call at the end of `$PROFILE`, after the `oh-my-posh init` line |
+| An open shell keeps showing `?` or old totals while new terminals are correct (Method 2) | The profile calls `Set-PoshContext` only at load, so the open shell never re-reads the cache | Use `Register-PoshContextPrompt` from the current [`posh-hook.ps1`](./posh-hook.ps1). To recover an open shell without it, run `Set-PoshContext` twice a few seconds apart: the first call starts a refresh, the second loads the result |
 | Segment never updates | OMP cache too long | Set `cache.duration` to `"1m"` or use `--hide-zero` |
 | Stale numbers | CLI cache still valid | Run `ai-engineering-fluency segment --refresh` |
 | Prompt shows stale data even after refresh | OMP `cache` block on a Method 2 env var segment | **Remove** the `"cache"` block from the env var segment — OMP caches the rendered string, bypassing env var updates from `Set-PoshContext` |
@@ -383,6 +384,8 @@ Example statusline:
 ```
 main +2/-1 > ctx 123.5k/200.0k > ######.... > 00:12:34 > +42/-8 > 12.9M today · 45.3M month · 1443.5M 30d
 ```
+
+The context count and gauge use the values Copilot provides. If the context-window limit or usage percentage is unavailable, the statusline omits that value rather than displaying a misleading `?` or empty gauge.
 
 ### Files
 

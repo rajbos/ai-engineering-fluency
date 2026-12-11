@@ -31,8 +31,9 @@
 # 1. Copy Update-PoshContextCache.ps1 to the same folder as your PowerShell profile
 #    ($PROFILE), e.g. next to $PROFILE.CurrentUserCurrentHost.
 #
-# 2. Add the Set-PoshContext function below to your profile ($PROFILE).
-#    Open it with: notepad $PROFILE
+# 2. Add the Set-PoshContext and Register-PoshContextPrompt functions below to your
+#    profile ($PROFILE), after the `oh-my-posh init pwsh ... | Invoke-Expression` line,
+#    then call Register-PoshContextPrompt. Open it with: notepad $PROFILE
 #
 # 3. Add the environment-variable segment to your oh-my-posh theme (see README.md).
 #
@@ -43,12 +44,6 @@ function Set-PoshContext {
     $cacheFile     = Join-Path $cacheDir 'posh-hook-cache.json'
     $lockFile      = Join-Path $cacheDir 'posh-hook-cache.lock'
     $refreshScript = Join-Path $PSScriptRoot 'Update-PoshContextCache.ps1'
-    $cliCommand    = Get-Command 'ai-engineering-fluency.cmd' -CommandType Application -ErrorAction SilentlyContinue |
-        Select-Object -First 1
-    if (-not $cliCommand) {
-        $cliCommand = Get-Command 'ai-engineering-fluency' -CommandType Application, ExternalScript -ErrorAction SilentlyContinue |
-            Select-Object -First 1
-    }
 
     # 1. Show the last known values instantly - this never blocks shell startup.
     $lastRun = [DateTime]::MinValue
@@ -87,6 +82,13 @@ function Set-PoshContext {
         Remove-Item -Path $lockFile -Force -ErrorAction SilentlyContinue
     }
     if (([DateTime]::UtcNow - $lastRun).TotalMinutes -ge 5 -and -not (Test-Path $lockFile)) {
+        # Resolved only when a refresh is due, because this function runs before every prompt.
+        $cliCommand = Get-Command 'ai-engineering-fluency.cmd' -CommandType Application -ErrorAction Ignore |
+            Select-Object -First 1
+        if (-not $cliCommand) {
+            $cliCommand = Get-Command 'ai-engineering-fluency' -CommandType Application, ExternalScript -ErrorAction Ignore |
+                Select-Object -First 1
+        }
         if ((Test-Path $refreshScript) -and $cliCommand) {
             try {
                 New-Item -Path $cacheDir -ItemType Directory -Force | Out-Null
@@ -123,6 +125,34 @@ function Set-PoshContext {
     }
 }
 
-# Pre-populate token env vars so the first prompt render shows values
+# Oh My Posh calls its own empty Set-PoshContext from inside its module, so a
+# profile-defined Set-PoshContext would otherwise run only once, at profile load, and an
+# open shell would keep showing old values. Wrap the prompt so it runs before every render.
+function Register-PoshContextPrompt {
+    if ($global:PoshContextPrompt -and $function:global:prompt -eq $global:PoshContextPrompt) { return }
+    $innerPrompt = $function:global:prompt
+    $global:PoshContextPrompt = {
+        $lastStatus = $?
+        $lastExitCode = $global:LASTEXITCODE
+        $lastError = if ($global:Error.Count) { $global:Error[0] } else { $null }
+        try { Set-PoshContext } catch { }
+        # Oh My Posh reads $Error to color a failed command; drop anything the hook added.
+        while ($global:Error.Count -gt 0 -and -not [object]::ReferenceEquals($global:Error[0], $lastError)) {
+            $global:Error.RemoveAt(0)
+        }
+        $global:LASTEXITCODE = $lastExitCode
+
+        # Oh My Posh honors this variable (added for NVS) as the previous command's status.
+        $setStatus = $global:NVS_ORIGINAL_LASTEXECUTIONSTATUS -isnot [bool]
+        if ($setStatus) { $global:NVS_ORIGINAL_LASTEXECUTIONSTATUS = $lastStatus }
+        try { & $innerPrompt }
+        finally {
+            if ($setStatus) { Remove-Variable -Name NVS_ORIGINAL_LASTEXECUTIONSTATUS -Scope Global -ErrorAction Ignore }
+        }
+    }.GetNewClosure()
+    $function:global:prompt = $global:PoshContextPrompt
+}
+
+# Refresh token env vars before every prompt render, including the first one
 # (instant - reads the cache, refreshes asynchronously in the background)
-Set-PoshContext
+Register-PoshContextPrompt
