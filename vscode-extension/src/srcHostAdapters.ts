@@ -6,6 +6,7 @@
 import * as vscode from 'vscode';
 import type { SessionDiscoveryDeps } from '../../src/sessionDiscovery';
 import type { WindsurfHost } from '../../src/windsurf';
+import { busy } from './busy';
 import { discoverWslSessionFiles, isWslScanAllowedByEnvironment } from '../../src/wslDiscovery';
 
 export function createWindsurfHost(): WindsurfHost {
@@ -16,11 +17,12 @@ export function createWindsurfHost(): WindsurfHost {
 	};
 }
 
-export function createSessionDiscoveryHost(): Pick<SessionDiscoveryDeps, 'getConfiguredSampleDataDirectory' | 'getExtensionStatus' | 'getExtraSessionFiles'> {
+export function createSessionDiscoveryHost(): Pick<SessionDiscoveryDeps, 'getConfiguredSampleDataDirectory' | 'getExtensionStatus' | 'getExtraSessionFiles' | 'trackStep'> {
 	return {
 		getConfiguredSampleDataDirectory: () =>
 			vscode.workspace.getConfiguration('aiEngineeringFluency').get<string>('sampleDataDirectory'),
 		getExtensionStatus: (id) => vscode.extensions.getExtension(id),
+		trackStep: busy.track,
 		// Windows only; running WSL distros only (never starts one). Re-read on every scan so the setting applies without a reload.
 		getExtraSessionFiles: async () =>
 			isWslScanAllowedByEnvironment() && vscode.workspace.getConfiguration('aiEngineeringFluency').get<boolean>('wsl.scanRunningDistros', true)
