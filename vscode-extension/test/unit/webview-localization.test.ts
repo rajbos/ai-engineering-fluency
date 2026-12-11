@@ -32,6 +32,15 @@ test('localizeFormat: honours a translated template, including reordered placeho
 	initializeWebviewLocalization({});
 });
 
+test('localizeFormat: the Diagnostics editor panel stats line, in English and zh-cn', () => {
+	initializeWebviewLocalization({});
+	assert.equal(localizeFormat('diagnostics.sessionFiles.editorPanelStats', 9, 93), '9 sessions · 93 interactions');
+	const zh = JSON.parse(readFileSync(join(__dirname, '../../../../package.nls.zh-cn.json'), 'utf8')) as Record<string, string>;
+	initializeWebviewLocalization({ 'diagnostics.sessionFiles.editorPanelStats': zh['diagnostics.sessionFiles.editorPanelStats'] });
+	assert.equal(localizeFormat('diagnostics.sessionFiles.editorPanelStats', 9, 93), '9 个会话 · 93 次交互');
+	initializeWebviewLocalization({});
+});
+
 test('localizeFormat: leaves placeholders intact when an argument is missing', () => {
 	// Degrading to a visible "{1}" beats rendering the string "undefined".
 	initializeWebviewLocalization({});

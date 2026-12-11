@@ -1,0 +1,29 @@
+/* Editor logos from shared/editorLogos.ts. Sized relative to the surrounding text by default;
+   views override the size where a logo sits in a larger slot (editor panels, cards).
+   Flat single-colour marks ship a light and a dark variant: light is the default and
+   syncLogoTheme() sets body[data-logo-theme="dark"] from the host theme. */
+.editor-logo-wrap {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	vertical-align: -0.2em;
+	height: 1.15em;
+}
+
+.editor-logo {
+	height: 1.15em;
+	width: 1.15em;
+	object-fit: contain;
+}
+
+.editor-logo-dark {
+	display: none;
+}
+
+body[data-logo-theme="dark"] .editor-logo-dark {
+	display: inline;
+}
+
+body[data-logo-theme="dark"] .editor-logo-wrap > .editor-logo-light:has(+ .editor-logo-dark) {
+	display: none;
+}

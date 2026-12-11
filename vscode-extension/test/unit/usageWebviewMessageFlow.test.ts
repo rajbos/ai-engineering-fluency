@@ -30,7 +30,7 @@ function bundleUsageWebview(): Promise<string> {
 		platform: 'browser',
 		target: 'es2020',
 		nodePaths: [path.join(EXT_ROOT, 'node_modules')],
-		loader: { '.css': 'text' },
+		loader: { '.css': 'text', '.svg': 'dataurl', '.png': 'dataurl' },
 		logLevel: 'silent',
 	}).then((result) => result.outputFiles[0].text);
 	return bundlePromise;

@@ -537,6 +537,7 @@
   "diagnostics.pricingCheck.body",
   "diagnostics.pricingCheck.scope",
   "diagnostics.pricingCheck.scanProgress",
+  "diagnostics.sessionFiles.editorPanelStats",
   "diagnostics.pricingCheck.unreadable.title",
   "diagnostics.pricingCheck.unreadable.body",
   "diagnostics.skippedFiles.title",

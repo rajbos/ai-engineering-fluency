@@ -96,6 +96,37 @@ export const EDITOR_LOGOS: Readonly<Record<string, EditorLogo>> = {
 	'Windsurf': { light: windsurf, dark: windsurfDark },
 };
 
+type LogoTheme = 'dark' | 'light';
+
+/** True when the editor has an official logo (not just the emoji fallback). */
+export function hasEditorLogo(editor: string): boolean {
+	return Object.hasOwn(EDITOR_LOGOS, editor);
+}
+
+function escapeAttr(value: string): string {
+	return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+/**
+ * String form of {@link buildEditorLogo} for views that render HTML strings (and for code that must
+ * run without a DOM, such as unit-tested HTML builders). Pass `theme` to pin one variant, e.g. for a
+ * share card that is always rendered on a dark background whatever the host theme is.
+ */
+export function editorLogoHtml(editor: string, extraClass = '', theme?: LogoTheme): string {
+	const cls = `editor-logo-wrap ${extraClass}`.trim();
+	const logo = EDITOR_LOGOS[editor];
+	if (!logo) {
+		return `<span class="${escapeAttr(cls)} editor-logo-emoji" aria-hidden="true">${escapeAttr(getEditorIconByName(editor))}</span>`;
+	}
+	const img = (src: string, variant: string): string =>
+		`<img class="${`editor-logo ${variant}`.trim()}" src="${escapeAttr(src)}" alt="" aria-hidden="true">`;
+	let inner: string;
+	if (!logo.dark) { inner = img(logo.light, ''); }
+	else if (theme) { inner = img(theme === 'dark' ? logo.dark : logo.light, ''); }
+	else { inner = img(logo.light, 'editor-logo-light') + img(logo.dark, 'editor-logo-dark'); }
+	return `<span class="${escapeAttr(cls)}">${inner}</span>`;
+}
+
 function logoImg(src: string, extraClass: string): HTMLImageElement {
 	const img = document.createElement('img');
 	img.src = src;
@@ -127,7 +158,6 @@ export function buildEditorLogo(editor: string, doc: Document = document): HTMLE
 	return wrap;
 }
 
-type LogoTheme = 'dark' | 'light';
 
 /** Perceived brightness (0–255) of a CSS `rgb()/rgba()` colour, or undefined if it can't be parsed or is transparent. */
 function brightnessOf(color: string): number | undefined {

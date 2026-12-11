@@ -373,6 +373,18 @@ const originalResolveFilename = (Module as any)._resolveFilename;
 	if (request === 'vscode') {
 		return stubId;
 	}
+	// Webview code imports logo images, which esbuild inlines as data URLs; tsc leaves them as
+	// require() calls that resolve against out/ where no images exist. Stub each as a fake data URL.
+	const image = /\.(svg|png)$/i.exec(request);
+	if (image) {
+		const id = `__image_stub__:${request}`;
+		if (!require.cache[id]) {
+			const mime = image[1].toLowerCase() === 'svg' ? 'image/svg+xml' : 'image/png';
+			const url = `data:${mime};base64,${Buffer.from(request.split('/').pop() ?? '').toString('base64')}`;
+			require.cache[id] = { id, filename: id, loaded: true, exports: { __esModule: true, default: url } } as any;
+		}
+		return id;
+	}
 	return originalResolveFilename.call(this, request, parent, isMain, options);
 };
 

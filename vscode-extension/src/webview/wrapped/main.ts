@@ -9,6 +9,7 @@ import { el, setHtml } from '../shared/domUtils';
 import themeStyles from '../shared/theme.css';
 import dataTableStyles from '../shared/dataTable.css';
 import styles from './styles.css';
+import editorLogoStyles from '../shared/editorLogos.css';
 import { getWindowData } from '../../../../src/webview/shared/dataLoader';
 import { registerMessageHandler } from '../shared/messageHandler';
 import { escapeHtml, formatNumber } from '../shared/formatUtils';
@@ -171,7 +172,7 @@ function render(): void {
 	slideIndex = Math.min(slideIndex, Math.max(0, slides.length - 1));
 
 	const style = document.createElement('style');
-	style.textContent = `${themeStyles}\n${dataTableStyles}\n${styles}`;
+	style.textContent = `${themeStyles}\n${dataTableStyles}\n${editorLogoStyles}\n${styles}`;
 	const wrapped = el('div', `wrapped${scene ? '' : ' no-webgl'}${reducedMotion ? ' reduced' : ''}`);
 	const stage = el('main', 'stage');
 	const slide = el('section', 'slide');
