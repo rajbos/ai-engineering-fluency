@@ -11,7 +11,7 @@ export type WrappedChronotype = 'earlyBird' | 'daytime' | 'evening' | 'nightOwl'
 
 export interface WrappedRankedItem {
 	name: string;
-	/** The ranking measure: tokens for models/editors/repositories, calls for tools, lines for languages. */
+	/** The ranking measure: tokens for models/editors/repositories, calls for tools, lines for languages, USD for spend. */
 	value: number;
 	/** Share of the period total, 0-1. */
 	share: number;
@@ -167,7 +167,17 @@ export interface WrappedPeriodData {
 	rhythm: WrappedRhythm;
 	models: WrappedRankedItem[];
 	modelCount: number;
+	/** Models grouped by family with versions dropped ("Claude Opus", "GPT Codex"), by tokens. Absent on payloads built before it existed. */
+	modelFamilies?: WrappedRankedItem[];
 	editors: WrappedRankedItem[];
+	/** Editors grouped by product ("GitHub Copilot", "Claude"), by tokens; `editors` is the surface level below it. */
+	products?: WrappedRankedItem[];
+	/**
+	 * Estimated spend at the model vendors' API list prices, per product and per editor
+	 * (value in USD, share of the period's estimated cost). Not what the user paid: it is
+	 * the figure to hold against their own subscription price, which we do not know.
+	 */
+	spend?: { products: WrappedRankedItem[]; editors: WrappedRankedItem[] };
 	repositories: WrappedRankedItem[];
 	repositoryCount: number;
 	languages: WrappedRankedItem[];

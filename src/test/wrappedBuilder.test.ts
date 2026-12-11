@@ -145,6 +145,44 @@ test('buildWrappedData: rankings are sorted, share the period total and merge di
 	assert.equal(year.repositories[0].share, 1);
 });
 
+test('buildWrappedData: model families and products group the detailed rankings', () => {
+	const year = buildWrappedData([
+		input(session({ '2026-02-02': 3000 }, {}, 'claude-opus-4.5'), 'VS Code', '/a'),
+		input(session({ '2026-02-03': 1000 }, {}, 'claude-opus-4.6'), 'Copilot CLI', '/b'),
+		input(session({ '2026-02-04': 2000 }, {}, 'claude-sonnet-4.5'), 'Claude Code', '/c'),
+	], OPTIONS).periods.year;
+	assert.deepEqual(year.modelFamilies?.map(m => [m.name, m.value]), [['Claude Opus', 4000], ['Claude Sonnet', 2000]]);
+	assert.equal(year.models.length, 3, 'the version list stays as it was');
+	assert.deepEqual(year.products?.map(p => [p.name, p.value]), [['GitHub Copilot', 4000], ['Claude', 2000]]);
+	assert.deepEqual(year.editors.map(e => e.name), ['VS Code', 'Claude Code', 'Copilot CLI']);
+});
+
+test('buildWrappedData: spend per product and editor uses API list prices and adds up to the total', () => {
+	const pricing = {
+		'model-a': { inputCostPerMillion: 1, outputCostPerMillion: 10, copilotPricing: { inputCostPerMillion: 100, outputCostPerMillion: 100 } },
+	};
+	const year = buildWrappedData([
+		input(session({ '2026-03-01': 2_000_000 }), 'VS Code', '/a'),
+		input(session({ '2026-03-02': 1_000_000 }), 'Copilot CLI', '/b'),
+		input(session({ '2026-03-03': 2_000_000 }), 'Claude Code', '/c'),
+	], { ...OPTIONS, modelPricing: pricing }).periods.year;
+	const spend = year.spend;
+	assert.ok(spend);
+	// 1M in + 1M out at $1 / $10 is $11, at API rates even on Copilot surfaces.
+	assert.deepEqual(spend.editors.map(e => [e.name, e.value]), [['Claude Code', 11], ['VS Code', 11], ['Copilot CLI', 5.5]]);
+	assert.deepEqual(spend.products.map(p => [p.name, p.value]), [['GitHub Copilot', 16.5], ['Claude', 11]]);
+	assert.equal(spend.products[0].share, 0.6);
+	assert.equal(year.totals.costUsd, 27.5);
+});
+
+test('buildWrappedData: editors whose models have no price are left out of spend', () => {
+	const year = buildWrappedData([
+		input(session({ '2026-03-01': 1000 }), 'VS Code', '/a'),
+		input(session({ '2026-03-02': 1000 }, {}, 'model-without-a-price'), 'Cursor', '/b'),
+	], OPTIONS).periods.year;
+	assert.deepEqual(year.spend?.editors.map(e => e.name), ['VS Code']);
+});
+
 test('buildWrappedData: lines of code and languages are summed over the period', () => {
 	const cache = session({ '2026-02-02': 1000 }, {
 		linesAdded: 40, linesRemoved: 10,

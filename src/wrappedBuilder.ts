@@ -28,6 +28,7 @@ import { lookupKnownToolName } from './utils/toolUtils';
 import { getModelDisplayName } from './webview/shared/modelUtils';
 import { getRepoDisplayName } from './workspaceHelpers';
 import { WRAPPED_PERIOD_IDS } from './wrappedData';
+import { getEditorProduct, getModelFamily } from './wrappedGroups';
 import type {
 	WrappedArchetype, WrappedArchetypeId, WrappedChronotype, WrappedData, WrappedHabits, WrappedJourneyPoint, WrappedPeriodData,
 	WrappedMonth, WrappedPeriodId, WrappedRankedItem, WrappedRhythm, WrappedStreak, WrappedTotals,
@@ -335,6 +336,7 @@ interface MergedDays {
 	interactions: number;
 	modelUsage: ModelUsage;
 	editors: Record<string, number>;
+	editorModelUsage: Record<string, ModelUsage>;
 	repositories: Record<string, number>;
 	languages: LanguageUsage;
 	linesAdded: number;
@@ -342,12 +344,17 @@ interface MergedDays {
 }
 
 function mergeDays(days: readonly DailyTokenStats[]): MergedDays {
-	const merged: MergedDays = { tokens: 0, interactions: 0, modelUsage: {}, editors: {}, repositories: {}, languages: {}, linesAdded: 0, linesRemoved: 0 };
+	const merged: MergedDays = { tokens: 0, interactions: 0, modelUsage: {}, editors: {}, editorModelUsage: {}, repositories: {}, languages: {}, linesAdded: 0, linesRemoved: 0 };
 	for (const day of days) {
 		merged.tokens += day.tokens;
 		merged.interactions += day.interactions;
 		addModelUsage(merged.modelUsage, day.modelUsage);
 		addCounts(merged.editors, Object.fromEntries(Object.entries(day.editorUsage).map(([name, usage]) => [name, usage.tokens])));
+		for (const [editor, usage] of Object.entries(day.editorModelUsage ?? {})) {
+			if (isUnsafeObjectKey(editor)) { continue; }
+			if (!Object.hasOwn(merged.editorModelUsage, editor)) { merged.editorModelUsage[editor] = {}; }
+			addModelUsage(merged.editorModelUsage[editor], usage);
+		}
 		addCounts(merged.repositories, Object.fromEntries(Object.entries(day.repositoryUsage).map(([name, usage]) => [name, usage.tokens])));
 		if (day.languageUsage) { addLanguageUsage(merged.languages, day.languageUsage); }
 		merged.linesAdded += day.linesAdded ?? 0;
@@ -392,6 +399,32 @@ function modelTokens(modelUsage: ModelUsage): Record<string, number> {
 		tokens[model] = usage.inputTokens + usage.outputTokens;
 	}
 	return tokens;
+}
+
+/** Sums keyed counts into coarser groups, e.g. editors into products. */
+function groupCounts(counts: Record<string, number>, groupOf: (key: string) => string): Record<string, number> {
+	const grouped: Record<string, number> = {};
+	for (const [key, value] of Object.entries(counts)) {
+		const group = groupOf(key);
+		grouped[group] = (grouped[group] ?? 0) + value;
+	}
+	return grouped;
+}
+
+/**
+ * Estimated cost per product and per editor at the vendors' API list prices, the same rates
+ * as {@link WrappedTotals.costUsd}, so the parts add up to that total. Copilot surfaces are
+ * priced at API rates too: the point is what the usage would cost without the subscription.
+ */
+function buildSpend(merged: MergedDays, pricing: WrappedBuildOptions['modelPricing']): NonNullable<WrappedPeriodData['spend']> {
+	const editorCosts: Record<string, number> = {};
+	for (const [editor, usage] of Object.entries(merged.editorModelUsage)) {
+		editorCosts[editor] = calculateEstimatedCost(usage, pricing);
+	}
+	return {
+		products: rank(groupCounts(editorCosts, getEditorProduct), name => name),
+		editors: rank(editorCosts, name => name),
+	};
 }
 
 function languageLines(languages: LanguageUsage): Record<string, number> {
@@ -492,7 +525,10 @@ function buildPeriod(window: PeriodWindow, allDays: readonly DailyTokenStats[], 
 		rhythm: buildRhythm(days, sessions, options.localHour ?? (ms => new Date(ms).getHours())),
 		models: rank(models, getModelDisplayName),
 		modelCount: Object.keys(models).length,
+		modelFamilies: rank(models, getModelFamily),
 		editors: rank(merged.editors, name => name),
+		products: rank(groupCounts(merged.editors, getEditorProduct), name => name),
+		spend: buildSpend(merged, options.modelPricing),
 		repositories: rank(repositories, getRepoDisplayName),
 		repositoryCount: Object.keys(repositories).length,
 		languages: rank(languageLines(merged.languages), extension => extension),
