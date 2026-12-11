@@ -194,11 +194,18 @@ test('refresh lock: breaks stale lock owned by a recycled non-host PID (win32)',
 // 0-byte (or otherwise unparseable) lock behind. JSON.parse throwing used to be
 // swallowed by the same catch that handles "owner deleted the file", so the
 // corrupt lock blocked every acquire attempt forever and forced all windows
-// into follower mode.
+// into follower mode. A lock modified moments ago may still be being written, so
+// these tests back-date the file past that grace period.
+function ageFile(file: string): void {
+	const past = new Date(Date.now() - 60_000);
+	fs.utimesSync(file, past, past);
+}
+
 test('refresh lock: breaks corrupt (empty) lock file left by a crashed writer', async () => {
 	const dir = tmpDir();
 	const m = makeManager(dir);
 	fs.writeFileSync(m.getRefreshLockPath(), '');
+	ageFile(m.getRefreshLockPath());
 	assert.equal(await m.acquireRefreshLock(), true, 'empty lock must be treated as stale');
 	const content = JSON.parse(fs.readFileSync(m.getRefreshLockPath(), 'utf-8'));
 	assert.equal(typeof content.timestamp, 'number', 'lock must be rewritten with valid content');
@@ -210,10 +217,12 @@ test('refresh lock: breaks lock file with invalid JSON or missing fields', async
 	const m = makeManager(dir);
 
 	fs.writeFileSync(m.getRefreshLockPath(), '{not json');
+	ageFile(m.getRefreshLockPath());
 	assert.equal(await m.acquireRefreshLock(), true, 'invalid JSON lock must be treated as stale');
 	await m.releaseRefreshLock();
 
 	fs.writeFileSync(m.getRefreshLockPath(), JSON.stringify({ sessionId: 'old-session' }));
+	ageFile(m.getRefreshLockPath());
 	assert.equal(await m.acquireRefreshLock(), true, 'lock without timestamp must be treated as stale');
 	await m.releaseRefreshLock();
 });
@@ -222,6 +231,7 @@ test('cache lock: breaks corrupt (empty) lock file', async () => {
 	const dir = tmpDir();
 	const m = makeManager(dir);
 	fs.writeFileSync(m.getCacheLockPath(), '');
+	ageFile(m.getCacheLockPath());
 	assert.equal(await m.acquireCacheLock(), true, 'empty cache lock must be treated as stale');
 	await m.releaseCacheLock();
 });
