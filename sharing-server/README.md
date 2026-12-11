@@ -188,8 +188,8 @@ stubbed GitHub access, never production data or live GitHub; see the
 | `PORT` | ❌ | HTTP port (default: `3000`) |
 | `DB_PATH` | ❌ | SQLite database path (default: `/data/sharing.db`) |
 | `ALLOWED_GITHUB_ORG` | ❌ | If set, only members of this GitHub org can upload data |
-| `WRAPPED_SHARING_ENABLED` | ❌ | Set to `true` to let members publish their Wrapped review to an anonymous link (`/w/<id>`). Off by default: it is the only route that serves data without signing in |
-| `WRAPPED_SHARE_TTL_DAYS` | ❌ | Days a published Wrapped stays reachable (1-3650, default `365`) |
+| `WRAPPED_SHARING_ENABLED` | ❌ | Set to `true` to let members publish their Wrapped review to an anonymous link (`/w/<id>`). Off by default: it is the only route that serves data without signing in. See [Published Wrapped links](#published-wrapped-links) |
+| `WRAPPED_SHARE_TTL_DAYS` | ❌ | Days a published Wrapped stays reachable, counted from its latest publish (whole number 1-3650, default `365`; any other value falls back to `365`). Applies to links published after the change. See [Published Wrapped links](#published-wrapped-links) |
 | `ADMIN_GITHUB_LOGINS` | ❌ | Comma-separated GitHub logins to auto-grant admin access (e.g. `alice,bob`). When set, this list is authoritative: listed users get admin, all others do not. Leave unset to manage admins manually via SQLite. |
 
 ## REST API
@@ -381,6 +381,60 @@ old copy for up to 5 minutes. A link already pasted into a chat app keeps the pr
 app stored when it unfurled the link; most apps fetch it once, so only the app can remove it.
 Rate-limited and error responses (`429`, `503`, `404`) are never cached as a share.
 
+## Published Wrapped links
+
+Members publish a Wrapped review from the VS Code extension's Wrapped view (see
+[docs/features/WRAPPED.md](../docs/features/WRAPPED.md#sharing)). Each member has at most one
+link per period: one per calendar year, one for the last 90 days and one for the last 30 days.
+
+### Lifetime
+
+- A link expires `WRAPPED_SHARE_TTL_DAYS` days (default 365) after it was **last** published.
+  The expiry date is stored with the share when it is published, so changing the setting
+  affects only links published or republished afterwards; existing links keep their date.
+- Publishing the same period again replaces the page and image, **keeps the same URL**, and
+  sets a fresh expiry date.
+- An expired link answers `404 Not found`, exactly like an unknown id. Expired rows are
+  deleted at startup, every hour and before every publish, so publishing a period whose link
+  has expired creates a new URL.
+- The setting takes a whole number of days from 1 to 3650. Anything else (empty, `0`,
+  `5000`, `abc`) silently falls back to 365, so check the value if links last longer than
+  you expected.
+
+### Stop sharing
+
+`DELETE /api/wrapped-shares/<id>` (the extension's **Stop sharing** button) deletes the row,
+image included, at once; a member can delete only their own shares. The link then answers
+`404` and cannot be restored: sharing again creates a new URL. Members can list and delete
+their shares even while Wrapped sharing is turned off.
+
+### Caching
+
+The cache only makes a widely posted link load fast; it never keeps a share alive. The layers
+and their lifetimes are in [Caching of published Wrapped reviews](#caching-of-published-wrapped-reviews).
+In short, the server answers a Stop sharing or a republish on the next request, but a browser
+or CDN that already fetched the page can keep showing its copy for up to 5 minutes. Near
+expiry, the server's 1-minute lookup cache and the 5-minute HTTP cache can add up to about 6
+minutes. `404` answers carry `Cache-Control: no-store`, so a CDN that honors the headers never
+hides a share behind a stored `404`.
+
+### Turning sharing off
+
+Set `WRAPPED_SHARING_ENABLED` to anything other than `true` (or remove it) and restart the
+server. While it is off:
+
+- every `/w/<id>` page and image answers `404`, like an unknown link;
+- `POST /api/wrapped-shares` answers `403`, so nobody can publish;
+- members can still list and delete their own shares.
+
+Turning it off does **not** delete anything. If you turn it back on, links that have not
+expired work again with the same URLs. To remove all published reviews for good, delete the
+rows from the `wrapped_shares` table (after a [backup](#backup); use your `DB_PATH` if it differs):
+
+```sh
+sqlite3 /data/sharing.db "DELETE FROM wrapped_shares;"
+```
+
 ## Extending this server
 
 This server is also published as a library so you can build a customised server on top of
@@ -503,7 +557,8 @@ user ID. Workspace and machine names are included or excluded based on the exten
 
 A published Wrapped review is the exception a member opts into per review: the public
 page shows their totals, top models and tools, style and fluency stages, without their
-name. They can remove it at any time, and it expires after a year by default.
+name. They can remove it at any time, and it expires after a year by default (see
+[Published Wrapped links](#published-wrapped-links)).
 
 Identified storage does not grant peers access to those fields. The personal
 dashboard, identity-free Team Insights and named admin views have separate

@@ -150,11 +150,47 @@ what the page will show:
 
 The summary card is the image you see on the slide, so check it shows what you want public.
 The published page plays by itself; viewers can also swipe left and right, use the arrow keys,
-or tap the progress bars, and Space pauses it. Publishing a period again replaces it and keeps the link. **Stop sharing** removes it from the
-server at once; a browser or proxy that already loaded the page can keep showing its copy for up
-to 5 minutes, and a chat app that already showed the link's preview keeps that image. Otherwise
-a share expires after a year (the server operator can change that). The extension
-remembers a published link on this machine only.
+or tap the progress bars, and Space pauses it.
+
+### How long a shared link lasts
+
+- **A year by default.** A link stays reachable for 365 days after you publish it. The server
+  operator can set a different lifetime (see
+  [Published Wrapped links](../../sharing-server/README.md#published-wrapped-links)), so ask
+  them if you need to know. After that the link answers "Not found", exactly like a link that
+  never existed.
+- **One link per period.** You have one link per period on each server: one for each calendar
+  year, one for the last 90 days and one for the last 30 days. Publishing the same period again
+  (for example from another computer) replaces what the page shows, **keeps the same URL**,
+  and starts the lifetime again from that day. On the computer you published from, the summary slide shows **Copy link** and **Stop sharing**
+  instead of **Share a link**, so there you refresh a link by stopping and sharing again, which
+  gives a new URL.
+- **After it has expired,** sharing that period again gives a new URL; the old one stays dead.
+  The extension does not notice that a link expired, so **Copy link** can still copy it. Press
+  **Stop sharing** to clear it, then share again.
+
+### Stop sharing
+
+**Stop sharing** on the summary slide deletes the review from the server straight away: the
+page, its summary image and the stored numbers. The link then answers "Not found" and cannot
+be brought back; sharing again gives a new URL.
+
+Two things to know:
+
+- **Copies seen in the last few minutes can linger.** The page and image are sent with a
+  5-minute cache lifetime so that a link posted in a busy chat loads fast and does not swamp
+  the server. That cache only speeds up loading: it never keeps a link alive for more than
+  a few minutes past Stop sharing or its expiry. A browser, a company proxy or a
+  CDN that fetched the page within the last 5 minutes may keep showing its copy until that
+  time runs out. Chat and social apps that already unfurled the link may keep their own
+  preview of the summary image for longer; that is outside the server's control.
+- **The extension remembers a published link on this machine only.** To stop sharing a review
+  you published from another computer, press **Stop sharing** there, or call
+  `GET /api/wrapped-shares` and `DELETE /api/wrapped-shares/<id>` on the server with your
+  sign-in token (see the [server API](../../sharing-server/README.md#other-endpoints)).
+
+If the operator turns Wrapped sharing off, every link answers "Not found" while it is off
+(see [Published Wrapped links](../../sharing-server/README.md#published-wrapped-links)).
 
 ## Controls
 
