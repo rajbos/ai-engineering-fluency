@@ -33,6 +33,12 @@ function cleanup(dir: string): void {
 	fs.rmSync(dir, { recursive: true, force: true });
 }
 
+/** Back-date a file past the grace period in which an unparseable lock may still be being written. */
+function ageFile(file: string): void {
+	const past = new Date(Date.now() - 60_000);
+	fs.utimesSync(file, past, past);
+}
+
 const alive = () => true;
 const vscodeStable: LockOwner = { id: 'stable-window', pid: 1001, host: 'vscode-stable' };
 const vscodeInsiders: LockOwner = { id: 'insiders-window', pid: 1002, host: 'vscode-insiders' };
@@ -141,17 +147,39 @@ test('acquire: the default liveness probe keeps a lock held by this very process
 });
 
 for (const [label, content] of [['empty', ''], ['truncated JSON', '{"sessionId":"x","pi'], ['no timestamp', '{"sessionId":"x","pid":1}'], ['JSON null', 'null']] as const) {
-	test(`acquire: breaks a corrupt lock (${label})`, async () => {
+	test(`acquire: breaks an abandoned corrupt lock, but not one that may still be being written (${label})`, async () => {
 		const dir = tmpDir();
 		try {
 			const lockPath = path.join(dir, 'a.lock');
 			fs.writeFileSync(lockPath, content);
 			assert.equal(await readFileLock(lockPath), null, 'corrupt content reads as null, not missing');
+			assert.equal(await tryAcquireFileLock(lockPath, vscodeStable, { isOwnerAlive: alive }), 'held');
+			assert.equal(fs.readFileSync(lockPath, 'utf-8'), content, 'the half-written lock is left alone');
+			assert.equal(fs.existsSync(lockPath + '.break'), false, 'break mutex not taken');
+			ageFile(lockPath);
 			assert.equal(await acquireFileLock(lockPath, vscodeStable, { isOwnerAlive: alive }), true);
 			assert.equal(readRecord(lockPath).sessionId, 'stable-window');
 		} finally { cleanup(dir); }
 	});
 }
+
+test('acquire: breaking a stale lock spares a successor that is still being written', async () => {
+	const dir = tmpDir();
+	try {
+		const lockPath = path.join(dir, 'a.lock');
+		fs.writeFileSync(lockPath, JSON.stringify({ sessionId: 'dead', pid: 9, timestamp: 0 }));
+		// The probe runs after the stale record was read. Swap in what a peer that just won the lock
+		// has on disk between its atomic create and its write.
+		const isOwnerAlive = () => {
+			fs.unlinkSync(lockPath);
+			fs.writeFileSync(lockPath, '');
+			return false;
+		};
+		assert.equal(await tryAcquireFileLock(lockPath, vscodeStable, { isOwnerAlive }), 'held');
+		assert.equal(fs.readFileSync(lockPath, 'utf-8'), '', 'the successor\'s lock is left alone');
+		assert.equal(fs.existsSync(lockPath + '.break'), false, 'break mutex cleaned up');
+	} finally { cleanup(dir); }
+});
 
 test('hung leader: alive and heartbeating but no progress past stallMs is taken over', async () => {
 	const dir = tmpDir();

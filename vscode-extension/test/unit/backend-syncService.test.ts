@@ -2327,6 +2327,12 @@ test('acquireSyncLock breaks corrupt (empty) lock file', async () => {
 		// 0-byte lock; unparseable content must be treated as stale or the
 		// lock blocks every sync attempt forever.
 		fs.writeFileSync(lockPath, '');
+		// A lock modified moments ago may still be being written by its winner; only an
+		// abandoned one is broken.
+		const svcEarly = makeService({ context: { globalStorageUri: { fsPath: dir } } as any });
+		assert.equal(await (svcEarly as any).acquireSyncLock(), false, 'a just-created empty lock may still be being written');
+		const past = new Date(Date.now() - 60_000);
+		fs.utimesSync(lockPath, past, past);
 
 		const mockContext = {
 			globalStorageUri: { fsPath: dir },
@@ -2381,6 +2387,49 @@ test('acquireSyncLock returns true when lock is held for a different server URL'
 		const acquired = await (svc as any).acquireSyncLock(undefined, 'https://server-b.table.core.windows.net');
 		assert.equal(acquired, true, 'should be allowed when lock is for a different server URL');
 	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test('acquireSyncLock records the server URL in meta, and a peer for the same URL is blocked by it', async () => {
+	const dir = fs.mkdtempSync(path.join(process.cwd(), 'lock-test-'));
+	try {
+		const lockPath = path.join(dir, 'backend_sync.lock');
+		const svc = makeService({ context: { globalStorageUri: { fsPath: dir } } as any });
+		assert.equal(await (svc as any).acquireSyncLock(undefined, 'https://server-a'), true);
+		const record = JSON.parse(fs.readFileSync(lockPath, 'utf-8'));
+		assert.equal(record.meta.serverUrl, 'https://server-a');
+		assert.equal(record.pid, process.pid);
+
+		// Another window: same file, different session.
+		record.sessionId = 'other-session';
+		fs.writeFileSync(lockPath, JSON.stringify(record));
+		assert.equal(await (svc as any).acquireSyncLock(undefined, 'https://server-a'), false, 'same server: blocked');
+		assert.equal(await (svc as any).acquireSyncLock(undefined, 'https://server-b'), true, 'different server: not blocked');
+		await (svc as any).releaseSyncLock();
+		assert.ok(fs.existsSync(lockPath), 'release leaves another window\'s lock alone');
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test('acquireSyncLock: windows racing for a free lock produce exactly one winner', async () => {
+	const dir = fs.mkdtempSync(path.join(process.cwd(), 'lock-test-'));
+	const original = vscode.env.sessionId;
+	try {
+		const lockPath = path.join(dir, 'backend_sync.lock');
+		const svc = makeService({ context: { globalStorageUri: { fsPath: dir } } as any });
+		for (let round = 0; round < 50; round++) {
+			// The session id is read synchronously when each acquire starts, so every call is its own window.
+			const results = await Promise.all(['w1', 'w2', 'w3'].map(id => {
+				(vscode.env as any).sessionId = id;
+				return (svc as any).acquireSyncLock(undefined, 'https://server-a') as Promise<boolean>;
+			}));
+			assert.equal(results.filter(Boolean).length, 1, `round ${round}: one winner`);
+			fs.rmSync(lockPath, { force: true });
+		}
+	} finally {
+		(vscode.env as any).sessionId = original;
 		fs.rmSync(dir, { recursive: true, force: true });
 	}
 });

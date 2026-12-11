@@ -1,7 +1,8 @@
 import test from 'node:test';
 import * as assert from 'node:assert/strict';
 
-import { COPILOT_PRODUCT, getEditorProduct, getModelFamily } from '../wrappedGroups';
+import { COPILOT_PRODUCT, getEditorProduct, getModelFamily, getWrappedEditorName, groupRepositories } from '../wrappedGroups';
+import { getRepoDisplayName } from '../workspaceHelpers';
 
 test('getModelFamily: drops versions, dates and serving modes but keeps the line and tier', () => {
 	const cases: Array<[string, string]> = [
@@ -52,4 +53,29 @@ test('getEditorProduct: other tools group by product, or stand on their own', ()
 	assert.equal(getEditorProduct('Kiro CLI'), 'Kiro');
 	assert.equal(getEditorProduct('Cursor'), 'Cursor');
 	assert.equal(getEditorProduct('Gemini CLI'), 'Gemini CLI');
+});
+
+test('getWrappedEditorName: shortens the Copilot app label and keeps the rest', () => {
+	assert.equal(getWrappedEditorName('Copilot CLI (App)'), 'Copilot App');
+	assert.equal(getWrappedEditorName('Copilot CLI'), 'Copilot CLI');
+	assert.equal(getWrappedEditorName('constructor'), 'constructor');
+});
+
+test('groupRepositories: merges remote spellings, case and a bare name into its one owner/name', () => {
+	const grouped = groupRepositories({
+		'https://github.com/rajbos/ai-engineering-fluency.git': 100,
+		'git@github.com:RajBos/AI-Engineering-Fluency.git': 10,
+		'ai-engineering-fluency': 50,
+		'https://github.com/acme/tools': 5,
+		'https://github.com/other/tools': 7,
+		'tools': 3,
+		'scratch': 2,
+	}, getRepoDisplayName);
+	assert.deepEqual(grouped, {
+		'rajbos/ai-engineering-fluency': 160,
+		'acme/tools': 5,
+		'other/tools': 7,
+		'tools': 3,
+		'scratch': 2,
+	}, 'an ambiguous bare name and one with no match stay on their own');
 });
