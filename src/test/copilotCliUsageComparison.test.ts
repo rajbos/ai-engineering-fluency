@@ -4,6 +4,7 @@ import * as assert from 'node:assert/strict';
 import {
 	describeCopilotCliUsageSession,
 	isPartialCopilotCliUsageRecord,
+	relateCopilotCliUsageRecords,
 	summarizeCopilotCliUsageComparison,
 	type CopilotCliUsageComparisonSession,
 } from '../copilotCliUsageComparison';
@@ -83,4 +84,18 @@ test('isPartialCopilotCliUsageRecord: a record within 5% of the reported count i
 	assert.equal(isPartialCopilotCliUsageRecord(94, 100), true);
 	assert.equal(isPartialCopilotCliUsageRecord(0, 100), true);
 	assert.equal(isPartialCopilotCliUsageRecord(0, 0), false);
+});
+
+test('relateCopilotCliUsageRecords: the structure behind the note, for hosts that localize it', () => {
+	assert.deepEqual(relateCopilotCliUsageRecords(session({})), { kind: 'only' });
+	assert.deepEqual(relateCopilotCliUsageRecords(session({ storeTokens: 100, reportedSource: 'store' })), { kind: 'agree' });
+	assert.deepEqual(
+		relateCopilotCliUsageRecords(session({ storeTokens: 300, otelTokens: 0, fileTokens: 31, fileSource: 'usage-records', reportedTokens: 300, reportedSource: 'store', otelHasFusionCalls: true })),
+		{ kind: 'partial', records: [{ source: 'otel', percent: 0, fusionGap: true }, { source: 'usage-records', percent: 10, fusionGap: false }] },
+	);
+	assert.deepEqual(
+		relateCopilotCliUsageRecords(session({ storeTokens: 10, otelTokens: 480, reportedTokens: 480, otelHasFusionCalls: true })),
+		{ kind: 'partial', records: [{ source: 'store', percent: 2, fusionGap: false }] },
+		'Fusion is only the reason when the export is the partial record',
+	);
 });

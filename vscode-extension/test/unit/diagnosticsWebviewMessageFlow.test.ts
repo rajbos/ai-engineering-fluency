@@ -411,6 +411,44 @@ test('Usage Sources tab shows what each record holds and which one is reported, 
 	assert.match(cells(rows[2])[1], /<img src=x/);
 });
 
+test('Usage Sources tab renders from the host\'s dictionary, placeholders included', async () => {
+	await preloadBundle();
+	const localization = {
+		'diagnostics.usageSources.tab': 'TAB-XX',
+		'diagnostics.usageSources.title': 'TITLE-XX',
+		'diagnostics.usageSources.explain': 'before {0} after <b>',
+		'diagnostics.usageSources.col.reported': 'REPORTED-XX',
+		'diagnostics.usageSources.col.note': 'NOTE-XX',
+		'diagnostics.usageSources.counts': '{2}|{1}|{0}',
+		'diagnostics.usageSources.card.agreeValue': '{0}/{1}',
+		'diagnostics.usageSources.source.store': 'STORE-XX',
+		'diagnostics.usageSources.source.otel': 'OTEL-XX',
+		'diagnostics.usageSources.source.file': 'FILE-XX',
+		'diagnostics.usageSources.note.agree': 'AGREE-XX',
+		'diagnostics.usageSources.note.partial': '{0} => {1}',
+		'diagnostics.usageSources.note.partialFusion': '{0} => {1} (fusion)',
+	};
+	const harness = bootWebviewUnsettled(buildInitialData({ otelComparison: usageComparison(), localization }));
+	await harness.settle();
+	const doc = harness.window.document;
+	const tab = doc.getElementById('tab-otel-delta')!;
+	const text = tab.textContent ?? '';
+
+	assert.match(doc.querySelector('.tab[data-tab="otel-delta"]')?.textContent ?? '', /TAB-XX/);
+	assert.match(text, /TITLE-XX/);
+	assert.match(text, /before REPORTED-XX after <b>/, 'the column name is placed in the sentence, and translated text is not parsed as HTML');
+	assert.equal(tab.querySelector('.info-box strong')?.textContent, 'REPORTED-XX');
+	assert.match(text, /40\|3\|5/, 'placeholders may come in any order');
+	assert.match(elements(tab, '.summary-card')[2].textContent ?? '', /1\/3/);
+
+	const headers = elements(tab, 'thead th').map(th => (th.textContent ?? '').trim());
+	assert.ok(headers.some(h => h.includes('REPORTED-XX')) && headers.some(h => h.includes('NOTE-XX')), `translated column headers, got: ${headers.join(' | ')}`);
+	const rows = elements(tab, 'tbody tr').map(row => elements(row, 'th, td').map(cell => (cell.textContent ?? '').trim()));
+	assert.deepEqual(rows[0].slice(6), ['OTEL-XX', 'STORE-XX => 2']);
+	assert.deepEqual(rows[1].slice(6), ['STORE-XX', 'AGREE-XX']);
+	assert.deepEqual(rows[2].slice(6), ['FILE-XX', 'OTEL-XX => 0 (fusion)']);
+});
+
 test('Usage Sources tab explains the export is optional when none is found', async () => {
 	await preloadBundle();
 	const empty = { ...usageComparison(), otelDirExists: false, otelFileCount: 0, otelSessionsIndexed: 0, sessionsMatched: 0, sessions: [] };

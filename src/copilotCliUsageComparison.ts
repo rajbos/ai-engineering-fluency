@@ -118,19 +118,41 @@ export const COPILOT_CLI_USAGE_SOURCE_LABELS: Record<CopilotCliUsageSourceId, st
 	'usage-records': 'Session file (usage records)',
 };
 
-/**
- * One short line on how a session's sources relate: that they agree, or which ones hold only
- * part of the session and (where it is known) why.
- */
-export function describeCopilotCliUsageSession(s: CopilotCliUsageComparisonSession): string {
+/** How a session's records relate: the only one, all in agreement, or some holding only part of it. */
+export type CopilotCliUsageRelation =
+	| { kind: 'only' }
+	| { kind: 'agree' }
+	| {
+		kind: 'partial';
+		/** The records below AGREEMENT_TOLERANCE: whole percent of the reported count, and whether the known reason is Fusion calls. */
+		records: Array<{ source: CopilotCliUsageSourceId; percent: number; fusionGap: boolean }>;
+	};
+
+export function relateCopilotCliUsageRecords(s: CopilotCliUsageComparisonSession): CopilotCliUsageRelation {
 	const sources = availableSources(s);
-	if (sources.length < 2) { return 'Only record of this session'; }
+	if (sources.length < 2) { return { kind: 'only' }; }
 	const reported = num(s.reportedTokens);
 	const partial = sources.filter(([, tokens]) => shareOfReported(tokens, reported) < AGREEMENT_TOLERANCE);
-	if (partial.length === 0) { return 'Records agree'; }
-	return partial.map(([id, tokens]) => {
-		const percent = Math.floor(shareOfReported(tokens, reported) * 100);
-		const why = id === 'otel' && s.otelHasFusionCalls ? ' (Fusion calls carry no token counts there)' : '';
-		return `${COPILOT_CLI_USAGE_SOURCE_LABELS[id]} holds ${percent}% of this session${why}`;
-	}).join('; ');
+	if (partial.length === 0) { return { kind: 'agree' }; }
+	return {
+		kind: 'partial',
+		records: partial.map(([source, tokens]) => ({
+			source,
+			percent: Math.floor(shareOfReported(tokens, reported) * 100),
+			fusionGap: source === 'otel' && s.otelHasFusionCalls === true,
+		})),
+	};
+}
+
+/**
+ * One short English line on how a session's records relate: that they agree, or which ones hold
+ * only part of the session and (where it is known) why. The webview localizes the same relation.
+ */
+export function describeCopilotCliUsageSession(s: CopilotCliUsageComparisonSession): string {
+	const relation = relateCopilotCliUsageRecords(s);
+	if (relation.kind === 'only') { return 'Only record of this session'; }
+	if (relation.kind === 'agree') { return 'Records agree'; }
+	return relation.records.map(({ source, percent, fusionGap }) =>
+		`${COPILOT_CLI_USAGE_SOURCE_LABELS[source]} holds ${percent}% of this session${fusionGap ? ' (Fusion calls carry no token counts there)' : ''}`,
+	).join('; ');
 }
