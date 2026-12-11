@@ -74,6 +74,15 @@ export interface WrappedHabits {
 	longestSessionMs: number;
 	/** Largest single session in tokens. */
 	biggestSessionTokens: number;
+	/** Skills by call count. Absent on payloads built before it existed. */
+	skills?: WrappedRankedItem[];
+	/** Times the context window was full and older messages were dropped, and in how many sessions. */
+	truncations?: number;
+	truncatedSessions?: number;
+	/** The largest single request sent to a model, in input tokens. */
+	biggestRequestTokens?: number;
+	/** How far edits spread: sessions that edited one file, sessions that edited several, and files edited in total. */
+	editScope?: { singleFileSessions: number; multiFileSessions: number; editedFiles: number };
 }
 
 export interface WrappedArchetype {
@@ -184,6 +193,11 @@ export interface WrappedPeriodData {
 	habits: WrappedHabits;
 	archetype: WrappedArchetype;
 	journey: { first: WrappedJourneyPoint; last: WrappedJourneyPoint } | null;
+	/**
+	 * What the work was (Coding, Debugging, Feature Dev, ...), by tokens, over the sessions that
+	 * have a task classification; a session split across tasks counts toward each by its share.
+	 */
+	tasks?: WrappedRankedItem[];
 	/** Every calendar month the window touches, oldest first, zero-filled. */
 	months: WrappedMonth[];
 	/** Fluency score per quarter; only on the `year` period, and only once a quarter could be scored. */

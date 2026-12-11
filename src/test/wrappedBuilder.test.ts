@@ -183,6 +183,43 @@ test('buildWrappedData: editors whose models have no price are left out of spend
 	assert.deepEqual(year.spend?.editors.map(e => e.name), ['VS Code']);
 });
 
+test('buildWrappedData: tasks rank classified tokens by share, splitting mixed sessions and skipping unclassified ones', () => {
+	const year = buildWrappedData([
+		input(session({ '2026-04-01': 3000 }, { taskCategory: 'Debugging' }), 'VS Code', '/a'),
+		input(session({ '2026-04-02': 2000 }, { taskCategoryShares: { 'Feature Dev': 3, Testing: 1 } as never }), 'VS Code', '/b'),
+		input(session({ '2026-04-03': 9000 }), 'VS Code', '/c'),
+	], OPTIONS).periods.year;
+	assert.deepEqual(year.tasks?.map(t => [t.name, t.value]), [['Debugging', 3000], ['Feature Dev', 1500], ['Testing', 500]]);
+	assert.equal(year.tasks?.[0].share, 0.6, 'the unclassified session is not guessed into a category');
+});
+
+test('buildWrappedData: context-window truncations and the biggest request are counted', () => {
+	const year = buildWrappedData([
+		input(session({ '2026-04-01': 1000 }, { truncationCount: 3, maxRequestInputTokens: 150_000 }), 'VS Code', '/a'),
+		input(session({ '2026-04-02': 1000 }, { truncationCount: 1, maxRequestInputTokens: 90_000 }), 'VS Code', '/b'),
+		input(session({ '2026-04-03': 1000 }), 'VS Code', '/c'),
+	], OPTIONS).periods.year;
+	assert.equal(year.habits.truncations, 4);
+	assert.equal(year.habits.truncatedSessions, 2);
+	assert.equal(year.habits.biggestRequestTokens, 150_000);
+});
+
+test('buildWrappedData: skills are ranked by calls and edit scope is summed', () => {
+	const withAnalysis = (skills: Record<string, number>, single: number, multi: number, files: number, file: string) => input(
+		session({ '2026-04-01': 1000 }, {
+			usageAnalysis: analysis({
+				skillCalls: { total: Object.values(skills).reduce((a, b) => a + b, 0), byName: skills },
+				editScope: { singleFileEdits: single, multiFileEdits: multi, totalEditedFiles: files, avgFilesPerSession: 0 },
+			}),
+		}), 'VS Code', file);
+	const year = buildWrappedData([
+		withAnalysis({ 'pr-review': 4, deploy: 1 }, 1, 0, 1, '/a'),
+		withAnalysis({ 'pr-review': 2 }, 0, 1, 5, '/b'),
+	], OPTIONS).periods.year;
+	assert.deepEqual(year.habits.skills?.map(s => [s.name, s.value]), [['pr-review', 6], ['deploy', 1]]);
+	assert.deepEqual(year.habits.editScope, { singleFileSessions: 1, multiFileSessions: 1, editedFiles: 6 });
+});
+
 test('buildWrappedData: lines of code and languages are summed over the period', () => {
 	const cache = session({ '2026-02-02': 1000 }, {
 		linesAdded: 40, linesRemoved: 10,

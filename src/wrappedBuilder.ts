@@ -67,6 +67,10 @@ interface HabitSession {
 	countsAsSession: boolean;
 	firstInteractionMs: number;
 	subAgentCalls: number;
+	truncations: number;
+	maxRequestInputTokens: number;
+	/** Task category to share of the session, or empty when the session was never classified. */
+	taskShares: Record<string, number>;
 	analysis: SessionUsageAnalysis | undefined;
 }
 
@@ -89,6 +93,14 @@ interface HabitAccumulator {
 	subAgentCalls: number;
 	longestSessionMs: number;
 	biggestSessionTokens: number;
+	skills: Record<string, number>;
+	truncations: number;
+	truncatedSessions: number;
+	biggestRequestTokens: number;
+	singleFileSessions: number;
+	multiFileSessions: number;
+	editedFiles: number;
+	tasks: Record<string, number>;
 }
 
 const CONTEXT_REFERENCE_FIELDS = [
@@ -148,10 +160,27 @@ function collectSessions(inputs: readonly WrappedSessionInput[]): { days: DailyT
 			countsAsSession: sessionCountsAsSession(countable),
 			firstInteractionMs: session.firstInteraction ? Date.parse(session.firstInteraction) : NaN,
 			subAgentCalls: session.subAgentCalls ?? 0,
+			truncations: session.truncationCount ?? 0,
+			maxRequestInputTokens: session.maxRequestInputTokens ?? 0,
+			taskShares: taskSharesOf(session),
 			analysis: session.usageAnalysis,
 		});
 	}
 	return { days: sortedDailyStats(dailyStatsMap), habitSessions };
+}
+
+/** The session's task mix: its per-task shares, else its single category, else nothing (never a guessed default). */
+function taskSharesOf(session: SessionFileCache): Record<string, number> {
+	const shares: Record<string, number> = {};
+	for (const [category, share] of Object.entries(session.taskCategoryShares ?? {})) {
+		if (!isUnsafeObjectKey(category) && share > 0) { shares[category] = share; }
+	}
+	const total = Object.values(shares).reduce((sum, share) => sum + share, 0);
+	if (total > 0) {
+		for (const category of Object.keys(shares)) { shares[category] /= total; }
+		return shares;
+	}
+	return session.taskCategory && !isUnsafeObjectKey(session.taskCategory) ? { [session.taskCategory]: 1 } : {};
 }
 
 function addCounts(target: Record<string, number>, source: Record<string, number> | undefined): void {
@@ -166,6 +195,8 @@ function makeHabitAccumulator(): HabitAccumulator {
 		sessions: 0, analyzedSessions: 0, toolCalls: 0, tools: {}, mcpCalls: 0, mcpServers: {}, skillCalls: 0,
 		ask: 0, agentic: 0, cli: 0, customAgent: 0, autonomous: 0, autonomyTotal: 0, userCorrections: 0,
 		contextReferences: 0, subAgentCalls: 0, longestSessionMs: 0, biggestSessionTokens: 0,
+		skills: {}, truncations: 0, truncatedSessions: 0, biggestRequestTokens: 0,
+		singleFileSessions: 0, multiFileSessions: 0, editedFiles: 0, tasks: {},
 	};
 }
 
@@ -191,6 +222,7 @@ function addToolUse(acc: HabitAccumulator, analysis: SessionUsageAnalysis): void
 	acc.mcpCalls += analysis.mcpTools?.total ?? 0;
 	addCounts(acc.mcpServers, analysis.mcpTools?.byServer);
 	acc.skillCalls += analysis.skillCalls?.total ?? 0;
+	addCounts(acc.skills, analysis.skillCalls?.byName);
 }
 
 function addAnalysis(acc: HabitAccumulator, analysis: SessionUsageAnalysis): void {
@@ -202,6 +234,12 @@ function addAnalysis(acc: HabitAccumulator, analysis: SessionUsageAnalysis): voi
 	const refs = analysis.contextReferences;
 	if (refs) { for (const field of CONTEXT_REFERENCE_FIELDS) { acc.contextReferences += refs[field] ?? 0; } }
 	acc.longestSessionMs = Math.max(acc.longestSessionMs, analysis.sessionDuration?.activeDurationMs ?? 0);
+	const edits = analysis.editScope;
+	if (edits) {
+		acc.singleFileSessions += edits.singleFileEdits ?? 0;
+		acc.multiFileSessions += edits.multiFileEdits ?? 0;
+		acc.editedFiles += edits.totalEditedFiles ?? 0;
+	}
 }
 
 function accumulateHabits(sessions: readonly HabitSession[]): HabitAccumulator {
@@ -210,6 +248,12 @@ function accumulateHabits(sessions: readonly HabitSession[]): HabitAccumulator {
 		if (session.countsAsSession) { acc.sessions += 1; }
 		acc.subAgentCalls += session.subAgentCalls;
 		acc.biggestSessionTokens = Math.max(acc.biggestSessionTokens, session.tokens);
+		acc.truncations += session.truncations;
+		if (session.truncations > 0) { acc.truncatedSessions += 1; }
+		acc.biggestRequestTokens = Math.max(acc.biggestRequestTokens, session.maxRequestInputTokens);
+		for (const [category, share] of Object.entries(session.taskShares)) {
+			acc.tasks[category] = (acc.tasks[category] ?? 0) + session.tokens * share;
+		}
 		if (session.analysis) { addAnalysis(acc, session.analysis); }
 	}
 	return acc;
@@ -247,6 +291,11 @@ function toHabits(acc: HabitAccumulator, toolNameMap: Record<string, string>): W
 		subAgentCalls: acc.subAgentCalls,
 		longestSessionMs: acc.longestSessionMs,
 		biggestSessionTokens: acc.biggestSessionTokens,
+		skills: rank(acc.skills, name => name),
+		truncations: acc.truncations,
+		truncatedSessions: acc.truncatedSessions,
+		biggestRequestTokens: acc.biggestRequestTokens,
+		editScope: { singleFileSessions: acc.singleFileSessions, multiFileSessions: acc.multiFileSessions, editedFiles: acc.editedFiles },
 	};
 }
 
@@ -534,6 +583,7 @@ function buildPeriod(window: PeriodWindow, allDays: readonly DailyTokenStats[], 
 		languages: rank(languageLines(merged.languages), extension => extension),
 		habits: toHabits(habitAcc, options.toolNameMap),
 		archetype: pickArchetype(habitAcc),
+		tasks: rank(habitAcc.tasks, name => name),
 		journey: buildJourney(days, sessions),
 		months: buildMonths(days, window.startDay, window.endDay),
 	};
