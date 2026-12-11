@@ -33,6 +33,9 @@ publish.ps1
 # Test files
 **/*.test.ts
 **/*.test.js
+# Fixture directories a test run left behind (mkdtemp appends "-" plus six random characters)
+.test-fixtures/**
+*-??????/**
 **/*.map
 
 # Large documentation schema files (6MB+)
