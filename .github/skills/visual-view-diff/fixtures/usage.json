@@ -3262,6 +3262,23 @@
     },
     "recommendations": []
   },
+  "optimizationBacklog": {
+    "promptsIncluded": false,
+    "items": [
+      {
+        "id": "create-skill-1a2b3c4d",
+        "kind": "create-skill",
+        "title": "Create a skill for a repeated task",
+        "evidence": "12 similar sessions across acme/web-app, acme/data-tools"
+      },
+      {
+        "id": "remove-unused-mcp-5e6f7a8b",
+        "kind": "remove-unused-mcp",
+        "title": "Remove unused MCP server \"legacy-importer\"",
+        "evidence": "No tool of this server was called in the last 30 days; it is configured in 1 workspace file(s)"
+      }
+    ]
+  },
   "hydraFusion": {
     "today": null,
     "last30Days": {
