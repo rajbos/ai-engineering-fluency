@@ -2859,6 +2859,15 @@ test('l10n: Wrapped strings resolve in English and zh-cn', () => {
 	assert.equal(t('wrapped.summary.text.totals', 2026, '99.4M', 430, 168), 'My AI engineering wrapped for 2026: 99.4M tokens across 430 sessions on 168 active days.');
 	assert.equal(t('wrapped.save.done', '/tmp/wrapped.png'), 'Saved your Wrapped image to /tmp/wrapped.png');
 	assert.equal(t('wrapped.copy.done'), 'Summary copied to the clipboard.');
+	assert.equal(t('wrapped.summary.card.footer', t('wrapped.intro.kicker')), 'Made with the AI Engineering Fluency VS Code extension');
+	assert.equal(t('wrapped.summary.saveVideo'), 'Save video');
+	assert.match(t('wrapped.summary.privacy'), /leaves out repository, skill and MCP server names/);
+	assert.equal(t('wrapped.video.progress', 42), 'Creating your video: 42%. Keep this tab open.');
+	assert.equal(t('wrapped.video.cancel'), 'Cancel video');
+	assert.equal(t('wrapped.video.failed'), 'Could not create the video on this machine.');
+	assert.equal(t('wrapped.video.dialogTitle'), 'Save Wrapped Video');
+	assert.equal(t('wrapped.video.done', '/tmp/w.mp4'), 'Saved your Wrapped video to /tmp/w.mp4');
+	assert.equal(t('wrapped.video.saveFailed'), 'Could not save the Wrapped video. Check the extension log for details.');
 	for (const id of ['delegator', 'terminalNative', 'toolsmith', 'contextCurator', 'conversationalist', 'pairProgrammer']) {
 		assert.match(t(`wrapped.archetype.${id}.name`), /^The /, `archetype ${id} has a name`);
 		assert.notEqual(t(`wrapped.archetype.${id}.body`), `wrapped.archetype.${id}.body`, `archetype ${id} has a description`);
