@@ -12,6 +12,7 @@ import {
 	getCopilotCliOtelUsage,
 	getCopilotCliStoreUsage,
 	getCopilotCliExactUsage,
+	pickHigherCopilotCliUsage,
 	loadCopilotCliOtelIndex,
 	clearCopilotCliOtelCache,
 	expireCopilotCliOtelCacheForTests,
@@ -23,6 +24,9 @@ import {
 	onCopilotCliOtelIndexReady,
 	whenCopilotCliOtelIndexReady,
 } from '../../../src/copilotCliOtel';
+import { computeCopilotCliUsageComparison } from '../../../src/copilotCliUsageComparisonBuilder';
+import { getModelUsageFromSession } from '../../../src/sessionModelUsage';
+import { estimateTokensFromJsonlSession } from '../../../src/tokenEstimation';
 import { makeTmpFixtureDir } from './tmpFixtureDirs';
 
 type StoreRow = {
@@ -358,19 +362,37 @@ test('getCopilotCliStoreUsage: returns null when assistant_usage_events has no r
 	});
 });
 
-test('getCopilotCliExactUsage: prefers session-store.db over OTel file export', async (t) => {
+test('getCopilotCliExactUsage: uses whichever of session-store.db and the OTel export counted more', async (t) => {
 	await withHomedir(t, async (homeDir) => {
 		const otelDir = path.join(homeDir, '.copilot', 'otel');
-		writeOtelSpans(otelDir, [chatSpan(SESSION_ID, { 'gen_ai.usage.input_tokens': 999, 'github.copilot.nano_aiu': 999999 })]);
+		writeOtelSpans(otelDir, [
+			chatSpan(SESSION_ID, { 'gen_ai.usage.input_tokens': 999, 'github.copilot.nano_aiu': 999999 }),
+			chatSpan(SESSION_ID_2, { 'gen_ai.usage.input_tokens': 20 }),
+		]);
 		const storeAccess = createStoreAccess(homeDir, [
+			// A billing table holding a fraction of the session's calls must not shrink it.
 			{ session_id: SESSION_ID, model: 'claude-sonnet-5', input_tokens: 100, output_tokens: 10, cache_read_tokens: 0, cache_write_tokens: 0, total_nano_aiu: 12345 },
+			{ session_id: SESSION_ID_2, model: 'claude-sonnet-5', input_tokens: 500, output_tokens: 10, cache_read_tokens: 0, cache_write_tokens: 0, total_nano_aiu: 777 },
 		]);
 
-		const usage = await getCopilotCliExactUsage(eventsJsonlPath(homeDir, SESSION_ID), storeAccess);
-		assert.ok(usage);
-		assert.equal(usage!.actualTokens, 110, 'should use store data, not OTel');
-		assert.equal(usage!.nanoAiu, 12345);
+		const fromOtel = await getCopilotCliExactUsage(eventsJsonlPath(homeDir, SESSION_ID), storeAccess);
+		assert.equal(fromOtel!.actualTokens, 1009, 'the export counted more, so it is used');
+		assert.equal(fromOtel!.nanoAiu, 999999, 'billing follows the same source as the tokens');
+
+		const fromStore = await getCopilotCliExactUsage(eventsJsonlPath(homeDir, SESSION_ID_2), storeAccess);
+		assert.equal(fromStore!.actualTokens, 510, 'the billing table counted more, so it is used');
+		assert.equal(fromStore!.nanoAiu, 777);
 	});
+});
+
+test('pickHigherCopilotCliUsage: the billing table on a tie, the other one when either is missing', () => {
+	const usage = (actualTokens: number) => ({ modelUsage: {}, actualTokens, cacheReadTokens: 0, nanoAiu: 0 });
+	assert.equal(pickHigherCopilotCliUsage(usage(10), usage(10))?.source, 'store');
+	assert.equal(pickHigherCopilotCliUsage(usage(10), usage(11))?.source, 'otel');
+	assert.equal(pickHigherCopilotCliUsage(usage(11), usage(10))?.source, 'store');
+	assert.equal(pickHigherCopilotCliUsage(usage(0), null)?.source, 'store');
+	assert.equal(pickHigherCopilotCliUsage(null, usage(0))?.source, 'otel');
+	assert.equal(pickHigherCopilotCliUsage(null, null), null);
 });
 
 test('getCopilotCliExactUsage: falls back to OTel file export when session-store.db has no billing rows', async (t) => {
@@ -382,6 +404,155 @@ test('getCopilotCliExactUsage: falls back to OTel file export when session-store
 		const usage = await getCopilotCliExactUsage(eventsJsonlPath(homeDir, SESSION_ID), storeAccess);
 		assert.ok(usage);
 		assert.equal(usage!.actualTokens, 110);
+	});
+});
+
+test('getCopilotCliExactUsage: uses session-store.db when there is no OTel export', async (t) => {
+	await withHomedir(t, async (homeDir) => {
+		const storeAccess = createStoreAccess(homeDir, [
+			{ session_id: SESSION_ID, model: 'claude-sonnet-5', input_tokens: 100, output_tokens: 10, cache_read_tokens: 0, cache_write_tokens: 0, total_nano_aiu: 12345 },
+		]);
+		const usage = await getCopilotCliExactUsage(eventsJsonlPath(homeDir, SESSION_ID), storeAccess);
+		assert.equal(usage!.actualTokens, 110);
+		assert.equal(await getCopilotCliExactUsage(eventsJsonlPath(homeDir, SESSION_ID_2), storeAccess), null);
+	});
+});
+
+test('getCopilotCliOtelUsage: reads the cache counts under the attribute names newer CLIs write', async (t) => {
+	await withHomedir(t, async (homeDir) => {
+		const otelDir = path.join(homeDir, '.copilot', 'otel');
+		writeOtelSpans(otelDir, [
+			chatSpan(SESSION_ID, { 'gen_ai.usage.cache_creation.input_tokens': undefined, 'gen_ai.usage.cache_write.input_tokens': 30, 'gen_ai.usage.cache_read.input_tokens': 60 }),
+			chatSpan(SESSION_ID, { 'gen_ai.usage.cache_creation.input_tokens': 5, 'gen_ai.usage.cache_write.input_tokens': 999, 'gen_ai.usage.cache_read_input_tokens': 40 }),
+		]);
+		const usage = await getCopilotCliOtelUsage(eventsJsonlPath(homeDir, SESSION_ID));
+		assert.equal(usage!.modelUsage['claude-sonnet-5'].cacheCreationTokens, 35, 'cache_write is read when cache_creation is absent, and not added on top of it');
+		assert.equal(usage!.cacheReadTokens, 100, 'both spellings of the cache-read attribute are read');
+	});
+});
+
+// ── The session file's own exact totals, weighed against the looked-up ones ──
+
+function usageRecordLine(usageId: string, inputTokens: number, model = 'claude-opus-5.5'): string {
+	return JSON.stringify({ type: 'session.usage_record', timestamp: '2026-10-10T08:11:00.000Z', data: { usage: { model, inputTokens, outputTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0, accounting: { usageId } } } });
+}
+
+function writeEventsJsonl(homeDir: string, sessionId: string, lines: string[]): string {
+	const file = eventsJsonlPath(homeDir, sessionId);
+	fs.mkdirSync(path.dirname(file), { recursive: true });
+	fs.writeFileSync(file, lines.join('\n') + '\n');
+	return file;
+}
+
+const modelDeps = { warn: () => undefined, tokenEstimators: {}, modelPricing: {}, ecosystems: [] };
+
+test('getModelUsageFromSession: the per-model breakdown follows the same source as the token total', async (t) => {
+	await withHomedir(t, async (homeDir) => {
+		const otelDir = path.join(homeDir, '.copilot', 'otel');
+		// SESSION_ID: the export holds one call (110 tokens) of a session whose own file records 2,020.
+		// SESSION_ID_2: the export (5,010) holds more than the session file (1,010).
+		writeOtelSpans(otelDir, [chatSpan(SESSION_ID), chatSpan(SESSION_ID_2, { 'gen_ai.usage.input_tokens': 5000 })]);
+		const partialInExport = writeEventsJsonl(homeDir, SESSION_ID, [usageRecordLine('u1', 1000), usageRecordLine('u2', 1000)]);
+		const fullInExport = writeEventsJsonl(homeDir, SESSION_ID_2, [usageRecordLine('u1', 1000)]);
+
+		const fromFile = await getModelUsageFromSession(modelDeps, partialInExport);
+		assert.deepEqual(Object.keys(fromFile), ['claude-opus-5.5']);
+		assert.equal(fromFile['claude-opus-5.5'].inputTokens, 2000);
+		assert.equal(estimateTokensFromJsonlSession(fs.readFileSync(partialInExport, 'utf8'), await getCopilotCliExactUsage(partialInExport)).actualTokens, 2020);
+
+		const fromExport = await getModelUsageFromSession(modelDeps, fullInExport);
+		assert.deepEqual(Object.keys(fromExport), ['claude-sonnet-5']);
+		assert.equal(fromExport['claude-sonnet-5'].inputTokens, 5000);
+		assert.equal(estimateTokensFromJsonlSession(fs.readFileSync(fullInExport, 'utf8'), await getCopilotCliExactUsage(fullInExport)).actualTokens, 5010);
+	});
+});
+
+test('getModelUsageFromSession: usage records give the per-model breakdown when nothing was looked up', async (t) => {
+	await withHomedir(t, async (homeDir) => {
+		const file = writeEventsJsonl(homeDir, SESSION_ID, [
+			usageRecordLine('u1', 1000),
+			usageRecordLine('u2', 400, 'gpt-6-luna'),
+			JSON.stringify({ type: 'session.shutdown', data: { modelMetrics: { 'claude-opus-5.5': { usage: { inputTokens: 50, outputTokens: 1 } } } } }),
+		]);
+		const usage = await getModelUsageFromSession(modelDeps, file);
+		assert.equal(usage['claude-opus-5.5'].inputTokens, 1000, 'records, not the lower shutdown totals');
+		assert.equal(usage['gpt-6-luna'].inputTokens, 400);
+	});
+});
+
+// ── The diagnostics "Usage Sources" payload ──────────────────────────────────
+
+test('computeCopilotCliUsageComparison: lists exported sessions with every record and the one that is reported', async (t) => {
+	await withHomedir(t, async (homeDir) => {
+		const otelDir = path.join(homeDir, '.copilot', 'otel');
+		const THIRD = 'c39d0a57-d66c-4935-9f92-49a237515994';
+		const NOT_EXPORTED = 'd40e1b68-e77d-4a46-8a03-5ab348626aa5';
+		writeOtelSpans(otelDir, [
+			chatSpan(SESSION_ID, { 'gen_ai.usage.input_tokens': 5000 }),                                   // export is the fullest
+			chatSpan(SESSION_ID_2),                                                                          // session file is the fullest
+			JSON.stringify({ type: 'span', name: 'chat hydrafusion', attributes: { 'gen_ai.conversation.id': THIRD, 'gen_ai.request.model': 'hydrafusion' } }),
+		]);
+		const storeAccess = createStoreAccess(homeDir, [
+			{ session_id: SESSION_ID, model: 'claude-sonnet-5', input_tokens: 100, output_tokens: 10, cache_read_tokens: 0, cache_write_tokens: 0, total_nano_aiu: 1 },
+			{ session_id: THIRD, model: 'gpt-6-luna', input_tokens: 700, output_tokens: 7, cache_read_tokens: 0, cache_write_tokens: 0, total_nano_aiu: 1 },
+			{ session_id: NOT_EXPORTED, model: 'gpt-6-luna', input_tokens: 700, output_tokens: 7, cache_read_tokens: 0, cache_write_tokens: 0, total_nano_aiu: 1 },
+		]);
+		const files = [
+			dbVirtualPath(homeDir, SESSION_ID),
+			writeEventsJsonl(homeDir, SESSION_ID_2, [usageRecordLine('u1', 1000), usageRecordLine('u2', 1000)]),
+			dbVirtualPath(homeDir, THIRD),
+			dbVirtualPath(homeDir, NOT_EXPORTED),
+			path.join(homeDir, 'not-a-cli-session.json'),
+		];
+		const mtime = new Date('2026-12-01T10:00:00.000Z');
+
+		const comparison = await computeCopilotCliUsageComparison(files, {
+			statMtime: async (file) => { if (file.includes(THIRD)) { throw new Error('gone'); } return mtime; },
+			getStoreUsage: (file) => getCopilotCliStoreUsage(file, storeAccess),
+		});
+
+		assert.equal(comparison.otelDirExists, true);
+		assert.equal(comparison.otelSessionsIndexed, 3);
+		assert.equal(comparison.sessionsChecked, 4, 'every Copilot CLI session counts as checked; other files do not');
+		assert.equal(comparison.sessionsMatched, 3, 'a session the export does not have is not listed');
+		assert.deepEqual(comparison.sessions.map(s => s.sessionId), [SESSION_ID, SESSION_ID_2, THIRD], 'largest reported count first');
+
+		const [exportFullest, fileFullest, fusion] = comparison.sessions;
+		assert.deepEqual(
+			{ ...exportFullest, file: '' },
+			{ file: '', sessionId: SESSION_ID, models: ['claude-sonnet-5'], lastActivity: mtime.toISOString(), storeTokens: 110, otelTokens: 5010, fileTokens: null, fileSource: null, reportedTokens: 5010, reportedSource: 'otel', otelHasFusionCalls: false },
+		);
+		assert.equal(fileFullest.storeTokens, null);
+		assert.equal(fileFullest.otelTokens, 110);
+		assert.equal(fileFullest.fileTokens, 2020);
+		assert.equal(fileFullest.fileSource, 'usage-records');
+		assert.equal(fileFullest.reportedTokens, 2020);
+		assert.equal(fileFullest.reportedSource, 'usage-records');
+		assert.deepEqual(fileFullest.models, ['claude-opus-5.5']);
+		assert.equal(fusion.otelTokens, 0, 'Fusion spans carry no token counts');
+		assert.equal(fusion.otelHasFusionCalls, true);
+		assert.equal(fusion.reportedTokens, 707);
+		assert.equal(fusion.reportedSource, 'store');
+		assert.equal(fusion.lastActivity, null, 'a failed stat leaves the date unknown');
+
+		assert.equal(comparison.totalReportedTokens, 5010 + 2020 + 707);
+		assert.equal(comparison.addedByOtelTokens, 4900);
+		assert.equal(comparison.sessionsCrossChecked, 3);
+		assert.equal(comparison.sessionsAgreeing, 0);
+
+		// The tab reports exactly what the token pipeline reports for the same session.
+		const pipeline = estimateTokensFromJsonlSession(fs.readFileSync(files[1], 'utf8'), await getCopilotCliExactUsage(files[1], storeAccess));
+		assert.equal(pipeline.actualTokens, fileFullest.reportedTokens);
+	});
+});
+
+test('computeCopilotCliUsageComparison: no export means nothing to list, not an error', async (t) => {
+	await withHomedir(t, async (homeDir) => {
+		const comparison = await computeCopilotCliUsageComparison([dbVirtualPath(homeDir, SESSION_ID)], { statMtime: async () => new Date(0), getStoreUsage: async () => null });
+		assert.equal(comparison.otelDirExists, false);
+		assert.equal(comparison.sessionsChecked, 1);
+		assert.equal(comparison.sessionsMatched, 0);
+		assert.deepEqual(comparison.sessions, []);
 	});
 });
 

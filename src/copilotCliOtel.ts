@@ -35,7 +35,11 @@ interface OtelChatSpanAttributes {
 	'gen_ai.usage.input_tokens'?: number;
 	'gen_ai.usage.output_tokens'?: number;
 	'gen_ai.usage.cache_creation.input_tokens'?: number;
+	/** Newer CLIs write the cache-creation count under this name instead. */
+	'gen_ai.usage.cache_write.input_tokens'?: number;
 	'gen_ai.usage.cache_read.input_tokens'?: number;
+	/** A spelling a few CLI builds used for the cache-read count. */
+	'gen_ai.usage.cache_read_input_tokens'?: number;
 	'github.copilot.nano_aiu'?: number;
 }
 
@@ -89,8 +93,8 @@ function readOtelChatSpanUsage(attrs: OtelChatSpanAttributes | undefined): OtelC
 		model: attrs?.['gen_ai.response.model'] || attrs?.['gen_ai.request.model'] || 'unknown',
 		input: num(attrs?.['gen_ai.usage.input_tokens']),
 		output: num(attrs?.['gen_ai.usage.output_tokens']),
-		cacheCreation: num(attrs?.['gen_ai.usage.cache_creation.input_tokens']),
-		cacheRead: num(attrs?.['gen_ai.usage.cache_read.input_tokens']),
+		cacheCreation: num(attrs?.['gen_ai.usage.cache_creation.input_tokens']) || num(attrs?.['gen_ai.usage.cache_write.input_tokens']),
+		cacheRead: num(attrs?.['gen_ai.usage.cache_read.input_tokens']) || num(attrs?.['gen_ai.usage.cache_read_input_tokens']),
 		nanoAiu: num(attrs?.['github.copilot.nano_aiu']),
 	};
 }
@@ -673,8 +677,8 @@ let otelUsageResolver: OtelUsageResolver | undefined;
  *
  * The OTel index lives in this module's state, so a second thread that imports it builds its own — and the
  * export is append-only and can be multi-GB. The extension's analysis workers install a resolver that asks the
- * host, so there is one index however many threads are parsing. Only this fallback goes through the hook: the
- * session-store database lookup (the common case, and one that must not run on the host thread) stays local.
+ * host, so there is one index however many threads are parsing. Only the OTel lookup goes through the hook: the
+ * session-store database lookup (which must not run on the host thread) stays local.
  * Unset everywhere else (CLI, tests, the host itself).
  */
 export function setCopilotCliOtelUsageResolver(resolver: OtelUsageResolver | undefined): void {
@@ -720,19 +724,45 @@ export async function getCopilotCliStoreUsage(
 }
 
 
+/** Which lookup an exact usage came from: session-store.db's billing table or the OTel file export. */
+export type CopilotCliExactUsageSource = 'store' | 'otel';
+
 /**
- * Returns the most authoritative exact usage data available for a Copilot CLI session.
- * Prefers the always-available `assistant_usage_events` table in session-store.db;
- * falls back to the opt-in OpenTelemetry file export when the DB has no billing rows.
- * Returns null for non-CLI paths or when no exact data is available.
+ * Chooses between the billing table's usage and the OTel export's for one session: whichever
+ * counted more tokens, the billing table on a tie.
+ *
+ * Neither is complete on its own. The billing table has gaps (sessions with a handful of rows
+ * for hundreds of calls, and months where it recorded fewer calls than the export); the export
+ * only covers processes started with the OTel environment variables and carries no token counts
+ * for Copilot Fusion (`hydrafusion`) calls. Both record real API calls and neither counts one
+ * twice, so the higher total is the one that missed less.
+ */
+export function pickHigherCopilotCliUsage(
+	store: CopilotCliOtelSessionUsage | null,
+	otel: CopilotCliOtelSessionUsage | null,
+): { usage: CopilotCliOtelSessionUsage; source: CopilotCliExactUsageSource } | null {
+	if (store && (!otel || store.actualTokens >= otel.actualTokens)) { return { usage: store, source: 'store' }; }
+	if (otel) { return { usage: otel, source: 'otel' }; }
+	return null;
+}
+
+/**
+ * Returns the most complete exact usage data available for a Copilot CLI session: the higher of
+ * the `assistant_usage_events` table in session-store.db and the opt-in OpenTelemetry file
+ * export (see pickHigherCopilotCliUsage). Returns null for non-CLI paths or when neither has data.
+ *
+ * A session's own events.jsonl can hold exact totals too; estimateTokensFromJsonlSession() and
+ * getModelUsageFromSession() weigh those against what this returns.
  */
 export async function getCopilotCliExactUsage(
 	sessionFile: string,
 	storeAccess: CopilotCliStoreAccess = cliStoreAccess,
 ): Promise<CopilotCliOtelSessionUsage | null> {
-	const storeUsage = await getCopilotCliStoreUsage(sessionFile, storeAccess);
-	if (storeUsage) { return storeUsage; }
-	return getCopilotCliOtelUsage(sessionFile);
+	const [storeUsage, otelUsage] = await Promise.all([
+		getCopilotCliStoreUsage(sessionFile, storeAccess),
+		getCopilotCliOtelUsage(sessionFile),
+	]);
+	return pickHigherCopilotCliUsage(storeUsage, otelUsage)?.usage ?? null;
 }
 
 /** Whether the OTel export directory exists, how many export files it holds, and how many distinct sessions they cover. */

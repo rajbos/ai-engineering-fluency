@@ -7,7 +7,8 @@ import type { ModelUsage, TokenEstimator } from './types';
 import { applyDelta, isJsonlContent, isUuidPointerFile, getModelFromRequest, isCopilotAutoRequest, estimateTokensFromText, extractPerRequestUsageFromRawLines, extractSubAgentData, extractResponseItemText } from './tokenEstimation';
 import { extractCopilotCliSessionId, getCopilotCliExactUsage } from './copilotCliOtel';
 import { isUnsafeObjectKey } from './utils/protoGuard';
-import { applyCliShutdownMetrics, createCliShutdownAccumulator, getCliShutdownTotals, type CliShutdownAccumulator, type CliShutdownModelMetricsEntry } from './cliShutdownMetrics';
+import { applyCliShutdownMetrics, createCliShutdownAccumulator, type CliShutdownAccumulator, type CliShutdownModelMetricsEntry } from './cliShutdownMetrics';
+import { applyCliUsageRecord, createCliUsageRecordAccumulator, inFileUsageWins, pickCliInFileUsage, readCliInFileUsage, type CliUsageRecordAccumulator } from './cliUsageRecords';
 import { DeltaSessionState, ParsedSessionJson, ResponseItemRaw, SessionRequestRaw, UsageAnalysisDeps, isParsedSessionJson } from './usageAnalysisTypes';
 
 /**
@@ -73,6 +74,8 @@ export type GmusJsonlState = {
 	sessionState: DeltaSessionState;
 	/** Folded session.shutdown modelMetrics; null until the first shutdown with modelMetrics. */
 	cliShutdown: CliShutdownAccumulator | null;
+	/** Summed session.usage_record events (exact per-call usage); null until the first one. */
+	cliUsageRecords: CliUsageRecordAccumulator | null;
 	cliRealOutputByModel: { [model: string]: number } | null;
 	totalCliToolCalls: number;
 	/** The session selected `auto` and Copilot Fusion routed it (see isCopilotFusionAutoSession). */
@@ -103,12 +106,25 @@ export function _gmusHandleShutdownEvent(event: any, state: GmusJsonlState): voi
 	applyCliShutdownMetrics(state.cliShutdown, event.data.modelMetrics as Record<string, CliShutdownModelMetricsEntry>);
 }
 
+/** Handle the two event types that carry exact usage (shutdown totals, per-call usage records). True when the event was one of them. */
+export function _gmusHandleExactUsageEvent(event: Record<string, unknown>, state: GmusJsonlState): boolean {
+	if (event.type === 'session.shutdown') {
+		_gmusHandleShutdownEvent(event, state);
+		return true;
+	}
+	if (event.type === 'session.usage_record') {
+		if (!state.cliUsageRecords) { state.cliUsageRecords = createCliUsageRecordAccumulator(); }
+		applyCliUsageRecord(state.cliUsageRecords, event);
+		return true;
+	}
+	return false;
+}
+
 /** Dispatch a CLI-format JSONL event to the appropriate token accumulation handler. */
  
 export function _gmusProcessCliEventLine(event: any, model: string, state: GmusJsonlState, modelUsage: ModelUsage, deps: GmusDeps): void {
-	if (event.type === 'session.shutdown') {
-		_gmusHandleShutdownEvent(event, state);
-	} else if (event.type === 'user.message' && event.data?.content) {
+	if (_gmusHandleExactUsageEvent(event, state)) { return; }
+	if (event.type === 'user.message' && event.data?.content) {
 		modelUsage[model].inputTokens += estimateTokensFromText(event.data.content, model, deps.tokenEstimators);
 	} else if (event.type === 'assistant.message') {
 		_gmusHandleAssistantMessage(event, model, state, modelUsage, deps);
@@ -170,7 +186,7 @@ export function _gmusProcessJsonlLine(event: any, state: GmusJsonlState, modelUs
 export function _gmusParseJsonlLines(lines: string[], modelUsage: ModelUsage, deps: GmusDeps): GmusJsonlState {
 	const state: GmusJsonlState = {
 		defaultModel: 'unknown', isDeltaBased: false, sessionState: {},
-		cliShutdown: null, cliRealOutputByModel: null, totalCliToolCalls: 0,
+		cliShutdown: null, cliUsageRecords: null, cliRealOutputByModel: null, totalCliToolCalls: 0,
 		fusionAuto: isCopilotFusionAutoSession(lines),
 	};
 	for (const line of lines) {
@@ -256,7 +272,9 @@ export function _gmusBuildEstimatedCliUsage(state: GmusJsonlState, modelUsage: M
 /** Process all JSONL lines and return resolved model usage, or null to use accumulated modelUsage. */
 export function _gmusProcessJsonlContent(lines: string[], modelUsage: ModelUsage, deps: GmusDeps): ModelUsage | null {
 	const state = _gmusParseJsonlLines(lines, modelUsage, deps);
-	if (!state.isDeltaBased && state.cliShutdown) { return getCliShutdownTotals(state.cliShutdown); }
+	// Exact usage from the file itself: usage records when they cover more than the shutdown totals.
+	const exactInFile = state.isDeltaBased ? null : pickCliInFileUsage(state.cliShutdown, state.cliUsageRecords);
+	if (exactInFile) { return exactInFile.modelUsage; }
 	if (!state.isDeltaBased && state.cliRealOutputByModel) { return _gmusBuildEstimatedCliUsage(state, modelUsage); }
 	_gmusProcessDeltaRequests(state, modelUsage, deps);
 	_gmusDeltaFallbackExtraction(lines, state, modelUsage, deps);
@@ -309,16 +327,21 @@ export function _gmusProcessJsonRequests(sessionContent: ParsedSessionJson, mode
 	}
 }
 
-/** Resolve model usage for a JSONL-format session, preferring exact billing usage when available. */
+/** Resolve model usage for a JSONL-format session, preferring exact usage when available. */
 export async function _gmusResolveJsonl(sessionFile: string, fileContent: string, modelUsage: ModelUsage, deps: GmusDeps): Promise<ModelUsage> {
-	// Copilot CLI events.jsonl: prefer exact per-model usage from the
-	// session-store.db assistant_usage_events billing table, falling back to the
-	// opt-in OpenTelemetry file export and finally the ratio-based estimate below.
+	const lines = fileContent.trim().split('\n');
+	// Copilot CLI events.jsonl: exact per-model usage from the session-store.db
+	// assistant_usage_events billing table or the opt-in OpenTelemetry file export, unless the
+	// file's own exact totals (session.shutdown / session.usage_record) are higher. This is the
+	// same choice estimateTokensFromJsonlSession() makes for the token total, so the per-model
+	// breakdown and the total come from one source. The ratio-based estimate below is the last resort.
 	if (extractCopilotCliSessionId(sessionFile)) {
 		const exact = await getCopilotCliExactUsage(sessionFile);
-		if (exact && Object.keys(exact.modelUsage).length > 0) { return exact.modelUsage; }
+		if (exact && Object.keys(exact.modelUsage).length > 0) {
+			const inFile = readCliInFileUsage(lines);
+			return inFile && inFileUsageWins(inFile.actualTokens, exact.actualTokens) ? inFile.modelUsage : exact.modelUsage;
+		}
 	}
-	const lines = fileContent.trim().split('\n');
 	const result = _gmusProcessJsonlContent(lines, modelUsage, deps);
 	return result ?? modelUsage;
 }

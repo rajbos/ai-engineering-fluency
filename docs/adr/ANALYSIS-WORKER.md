@@ -155,10 +155,10 @@ missing.
   `whenCopilotCliOtelIndexReady` announce when it is built. A worker question (`otelIndexLookup.ts`) waits briefly for
   that, otherwise fails at once and remembers it; when the index is ready the host refreshes those sessions once.
 * **The Copilot CLI OTel index is the host's; the session-store lookup is the worker's.** For a Copilot CLI
-  session, exact usage comes from the `session-store.db` billing table first and from the OTel file export only
-  when the table has no rows. The export is append-only and was 9.8 GB on the measured machine, and its index
+  session, exact usage is the higher of the `session-store.db` billing table and the OTel file export (either can
+  hold only part of a session), so both are looked up for every session. The export is append-only and was 9.8 GB on the measured machine, and its index
   lives in module state, so each worker would build its own. Workers therefore install
-  `setCopilotCliOtelUsageResolver` and ask the host for *that fallback only* (`otelUsage` / `otelUsageReply`);
+  `setCopilotCliOtelUsageResolver` and ask the host for *the OTel lookup only* (`otelUsage` / `otelUsageReply`);
   the database lookup — frequent, and the database is reloaded whenever the CLI writes to it — stays in the
   worker, so the host thread never parses that 85 MB database. The hook is unset everywhere else (CLI, tests, the
   host itself).

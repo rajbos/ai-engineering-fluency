@@ -3051,3 +3051,103 @@ test('l10n: cross-session search strings resolve in English and zh-cn', () => {
 		mock.setLanguage('en');
 	}
 });
+
+test('l10n: the diagnostics Usage Sources tab resolves every string in English and zh-cn', () => {
+	const english: Record<string, string> = {
+		"tab": "Usage Sources",
+		"title": "Where Copilot CLI Token Counts Come From",
+		"intro": "Copilot CLI writes down a session's exact token usage in up to three places: its billing table, the OpenTelemetry (OTel) file export, and the session's own event log. Any one of them can hold only part of a session (a session resumed without the export switched on, a log that ends before a shutdown), so the extension reads all three and reports the fullest one.",
+		"explain": "Below are the sessions found in your OTel export, with what each record holds. A dimmed number is a record that holds part of the session; the {0} column is what the rest of the extension shows. Nothing here needs action: it is a look at how the numbers are backed.",
+		"counts": "{0} session(s) are in the OTel export; {1} of them match one of the {2} Copilot CLI session(s) found on this machine.",
+		"detectingBody": "Once found, this tab shows which exact record each Copilot CLI session's token count comes from.",
+		"dirMissing": "No {0} directory was found, so the export is not switched on.",
+		"optional": "The export is optional: Copilot CLI token counts are already exact wherever its billing table or the session's own log has them. Switching the export on adds one more exact record per session, which this tab then lines up against the other two.",
+		"howTo": "To switch it on, set these three environment variables before starting a Copilot CLI session, then run a session and reopen this tab:",
+		"card.sessions": "Sessions In The OTel Export",
+		"card.reported": "Reported Tokens",
+		"card.reportedSub": "The fullest record of each session",
+		"card.agree": "Records That Agree",
+		"card.agreeValue": "{0} of {1}",
+		"card.agreeSub": "Sessions with two or more records",
+		"card.filledIn": "Filled In By The OTel Export",
+		"card.filledInSub": "Tokens no other record has",
+		"tokensTooltip": "{0} tokens",
+		"noRecord": "This record has nothing for the session",
+		"col.session": "Session",
+		"col.models": "Model(s)",
+		"col.store": "Billing Table",
+		"col.otel": "OTel Export",
+		"col.file": "Session File",
+		"col.reported": "Reported",
+		"col.source": "Reported From",
+		"col.note": "Note",
+		"source.store": "Billing table",
+		"source.otel": "OTel export",
+		"source.file": "Session file",
+		"source.shutdown": "Session file (shutdown totals)",
+		"source.usageRecords": "Session file (usage records)",
+		"note.only": "Only record of this session",
+		"note.agree": "Records agree",
+		"note.partial": "{0} holds {1}% of this session",
+		"note.partialFusion": "{0} holds {1}% of this session (Fusion calls carry no token counts there)",
+		"tableNote": "Showing the {0} largest of {1} sessions. The cards above cover all of them.",
+		"emptyPeriod": "No Copilot CLI sessions from the OTel export in this period. Try a wider range.",
+		"tableLabel": "Copilot CLI token counts by record",
+	};
+	const chinese: Record<string, string> = {
+		"tab": "用量来源",
+		"title": "Copilot CLI 令牌计数的来源",
+		"intro": "Copilot CLI 最多会在三个位置记录一次会话的精确令牌用量：计费表、OpenTelemetry (OTel) 文件导出，以及会话自身的事件日志。其中任何一处都可能只包含会话的一部分（例如恢复会话时未开启导出，或日志在关闭事件之前就结束了），因此扩展会读取全部三处，并采用最完整的一条记录。",
+		"explain": "下面列出了在 OTel 导出中找到的会话，以及每条记录包含的内容。变暗的数字表示该记录只包含会话的一部分；“{0}”列是扩展其他位置显示的数值。这里无需任何操作：它只是展示这些数字的依据。",
+		"counts": "OTel 导出中有 {0} 个会话；其中 {1} 个与本机找到的 {2} 个 Copilot CLI 会话相匹配。",
+		"detectingBody": "找到后，此选项卡会显示每个 Copilot CLI 会话的令牌计数来自哪一条精确记录。",
+		"dirMissing": "未找到 {0} 目录，因此导出尚未开启。",
+		"optional": "导出是可选的：只要计费表或会话自身的日志中有数据，Copilot CLI 的令牌计数就已经是精确的。开启导出会为每个会话多提供一条精确记录，此选项卡会将它与另外两条记录并排对照。",
+		"howTo": "要开启导出，请在启动 Copilot CLI 会话之前设置以下三个环境变量，然后运行一次会话并重新打开此选项卡：",
+		"card.sessions": "OTel 导出中的会话",
+		"card.reported": "已报告的令牌",
+		"card.reportedSub": "每个会话最完整的记录",
+		"card.agree": "一致的记录",
+		"card.agreeValue": "{0} / {1}",
+		"card.agreeSub": "拥有两条或更多记录的会话",
+		"card.filledIn": "由 OTel 导出补全",
+		"card.filledInSub": "其他记录中没有的令牌",
+		"tokensTooltip": "{0} 个令牌",
+		"noRecord": "此记录中没有该会话的数据",
+		"col.session": "会话",
+		"col.models": "模型",
+		"col.store": "计费表",
+		"col.otel": "OTel 导出",
+		"col.file": "会话文件",
+		"col.reported": "已报告",
+		"col.source": "报告来源",
+		"col.note": "说明",
+		"source.store": "计费表",
+		"source.otel": "OTel 导出",
+		"source.file": "会话文件",
+		"source.shutdown": "会话文件（关闭时的总计）",
+		"source.usageRecords": "会话文件（用量记录）",
+		"note.only": "该会话的唯一记录",
+		"note.agree": "各记录一致",
+		"note.partial": "{0}包含该会话的 {1}%",
+		"note.partialFusion": "{0}包含该会话的 {1}%（Fusion 调用在其中没有令牌计数）",
+		"tableNote": "显示 {1} 个会话中最大的 {0} 个。上方的卡片涵盖全部会话。",
+		"emptyPeriod": "此时间段内没有来自 OTel 导出的 Copilot CLI 会话。请尝试更大的范围。",
+		"tableLabel": "按记录列出的 Copilot CLI 令牌计数",
+	};
+	const placeholders = (text: string): string[] => (text.match(/\{\d+\}/g) ?? []).sort();
+	mock.setLanguage('en');
+	for (const [key, text] of Object.entries(english)) {
+		assert.equal(t(`diagnostics.usageSources.${key}`), text);
+	}
+	mock.setLanguage('zh-cn');
+	try {
+		assert.deepEqual(Object.keys(chinese), Object.keys(english));
+		for (const [key, text] of Object.entries(chinese)) {
+			assert.equal(t(`diagnostics.usageSources.${key}`), text);
+			assert.deepEqual(placeholders(text), placeholders(english[key]), `${key} keeps the same placeholders in zh-cn`);
+		}
+	} finally {
+		mock.setLanguage('en');
+	}
+});

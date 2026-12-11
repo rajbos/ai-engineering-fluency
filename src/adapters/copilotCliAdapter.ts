@@ -163,7 +163,7 @@ export class CopilotCliAdapter implements IEcosystemAdapter, IDiscoverableEcosys
 	}
 
 	async getTokens(sessionFile: string): Promise<{ tokens: number; thinkingTokens: number; actualTokens: number; cacheReadTokens?: number }> {
-		// Prefer exact billing rows from session-store.db; fall back to OTel file export.
+		// The higher of the exact billing rows in session-store.db and the OTel file export.
 		const exact = await getCopilotCliExactUsage(sessionFile);
 		if (exact) {
 			return {
@@ -186,8 +186,8 @@ export class CopilotCliAdapter implements IEcosystemAdapter, IDiscoverableEcosys
 	// session-store.db now contains an `assistant_usage_events` table with exact per-LLM-call
 	// billing data (model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
 	// total_nano_aiu), keyed by the same session UUID used in events.jsonl paths and DB-only
-	// virtual paths. This is the authoritative source for both worktree and chat-only sessions;
-	// OpenTelemetry file export (when enabled) is used only as a fallback.
+	// virtual paths. It covers both worktree and chat-only sessions, but not always every call, so
+	// it is weighed against the OpenTelemetry file export (when enabled) and the higher one is used.
 	async getModelUsage(sessionFile: string): Promise<ModelUsage> {
 		const exact = await getCopilotCliExactUsage(sessionFile);
 		return exact?.modelUsage ?? {};

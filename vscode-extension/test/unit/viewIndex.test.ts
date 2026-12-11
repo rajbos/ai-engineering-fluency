@@ -167,7 +167,7 @@ test('view index: the tabs moved out of Diagnostics Research are listed where th
 	assert.equal(findViewIndexEntry('efficiency.ttft')?.view, 'efficiency');
 	assert.deepEqual(findViewIndexEntry('efficiency.ttft')?.nav, { tab: 'ttft' });
 	assert.deepEqual(findViewIndexEntry('diagnostics.model-usage')?.path, ['Diagnostic Report', 'Diagnostics', 'Pricing Check']);
-	assert.deepEqual(findViewIndexEntry('diagnostics.otel-delta')?.path, ['Diagnostic Report', 'Diagnostics', 'OTel Delta']);
+	assert.deepEqual(findViewIndexEntry('diagnostics.otel-delta')?.path, ['Diagnostic Report', 'Diagnostics', 'Usage Sources']);
 	for (const gone of ['diagnostics.group.research', 'diagnostics.tool-analysis', 'diagnostics.skill-usage', 'diagnostics.ttft']) {
 		assert.equal(findViewIndexEntry(gone), null, `${gone} should be gone`);
 	}

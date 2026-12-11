@@ -341,7 +341,7 @@ test('Diagnostics navigation and buttons remain interactive while session files 
 	assert.equal(harness.posted.at(-1)?.command, 'openIssue');
 });
 
-test('OTel Delta tab shows a detecting message while comparison data is still loading', async () => {
+test('Usage Sources tab shows a detecting message while comparison data is still loading', async () => {
 	await preloadBundle();
 	const harness = bootWebviewUnsettled(buildInitialData({ otelComparison: undefined }));
 	await harness.settle();
@@ -351,7 +351,137 @@ test('OTel Delta tab shows a detecting message while comparison data is still lo
 	assert.ok(rendered?.includes('Detecting Copilot CLI OpenTelemetry export data'), `expected detecting body, got: ${rendered}`);
 });
 
-test('restoring the OTel Delta tab reveals the Diagnostics leaf bar and marks it active', async () => {
+/** querySelectorAll as a typed array (the jsdom typings used here do not make NodeList iterable). */
+function elements(root: { querySelectorAll(selector: string): unknown }, selector: string): Element[] {
+	return Array.from(root.querySelectorAll(selector) as ArrayLike<Element>);
+}
+
+function usageComparison(): Record<string, unknown> {
+	const row = (overrides: Record<string, unknown>): Record<string, unknown> => ({
+		file: 'f', models: ['claude-opus-5.5'], lastActivity: null, storeTokens: null, otelTokens: 0, fileTokens: null, fileSource: null,
+		reportedSource: 'otel', otelHasFusionCalls: false, ...overrides,
+	});
+	const sessions = [
+		row({ sessionId: 'aaaaaaaa-0000-4000-8000-000000000001', storeTokens: 1_000_000, otelTokens: 48_400_000, reportedTokens: 48_400_000 }),
+		row({ sessionId: 'bbbbbbbb-0000-4000-8000-000000000002', storeTokens: 2_000_000, otelTokens: 2_000_000, fileTokens: 2_000_000, fileSource: 'shutdown', reportedTokens: 2_000_000, reportedSource: 'store' }),
+		row({ sessionId: 'cccccccc-0000-4000-8000-000000000003', models: ['<img src=x onerror=alert(1)>'], otelTokens: 0, fileTokens: 3_000_000, fileSource: 'usage-records', reportedTokens: 3_000_000, reportedSource: 'usage-records', otelHasFusionCalls: true }),
+	];
+	return {
+		otelDirExists: true, otelFileCount: 1, otelSessionsIndexed: 5, sessionsChecked: 40, sessionsMatched: 3,
+		totalReportedTokens: 53_400_000, sessionsCrossChecked: 3, sessionsAgreeing: 1, addedByOtelTokens: 47_400_000,
+		reportedBySource: { store: 1, otel: 1, shutdown: 0, 'usage-records': 1 },
+		sessions,
+	};
+}
+
+test('Usage Sources tab shows what each record holds and which one is reported, without framing it as missing data', async () => {
+	await preloadBundle();
+	const harness = bootWebviewUnsettled(buildInitialData({ otelComparison: usageComparison() }));
+	await harness.settle();
+	const doc = harness.window.document;
+	const tab = doc.getElementById('tab-otel-delta')!;
+	const text = tab.textContent ?? '';
+
+	assert.match(text, /Where Copilot CLI Token Counts Come From/);
+	assert.match(text, /reports the fullest one/);
+	assert.match(text, /5 session\(s\) are in the OTel export; 3 of them match one of the 40 Copilot CLI session\(s\)/);
+	assert.doesNotMatch(text, /Delta|Previous Estimate|missed/, 'the old estimate-versus-exact framing is gone');
+
+	const cards = elements(tab, '.summary-card').map(card => (card.textContent ?? '').replace(/\s+/g, ' ').trim());
+	assert.equal(cards.length, 4);
+	assert.match(cards[0], /Sessions In The OTel Export 3/);
+	assert.match(cards[1], /Reported Tokens 53\.4M/);
+	assert.match(cards[2], /Records That Agree 1 of 3/);
+	assert.match(cards[3], /Filled In By The OTel Export 47\.4M/);
+
+	const rows = elements(tab, 'tbody tr');
+	assert.equal(rows.length, 3);
+	const cells = (row: Element): string[] => elements(row, 'th, td').map(cell => (cell.textContent ?? '').trim());
+	assert.deepEqual(cells(rows[0]), ['aaaaaaaa', 'claude-opus-5.5', '1.0M', '48.4M', '—', '48.4M', 'OTel export', 'Billing table holds 2% of this session']);
+	assert.deepEqual(cells(rows[1]).slice(2), ['2.0M', '2.0M', '2.0M', '2.0M', 'Billing table', 'Records agree']);
+	assert.deepEqual(cells(rows[2]).slice(2), ['—', '0', '3.0M', '3.0M', 'Session file', 'OTel export holds 0% of this session (Fusion calls carry no token counts there)']);
+
+	// A record holding part of the session is dimmed; the reported one and agreeing ones are not.
+	const partial = (row: Element): string[] => elements(row, '.usage-source-partial').map(cell => (cell.textContent ?? '').trim());
+	assert.deepEqual(partial(rows[0]), ['1.0M']);
+	assert.deepEqual(partial(rows[1]), []);
+	assert.deepEqual(partial(rows[2]), ['0']);
+
+	assert.equal(tab.querySelector('img'), null, 'model names from the export are rendered as text');
+	assert.match(cells(rows[2])[1], /<img src=x/);
+});
+
+test('Usage Sources tab renders from the host\'s dictionary, placeholders included', async () => {
+	await preloadBundle();
+	const localization = {
+		'diagnostics.usageSources.tab': 'TAB-XX',
+		'diagnostics.usageSources.title': 'TITLE-XX',
+		'diagnostics.usageSources.explain': 'before {0} after <b>',
+		'diagnostics.usageSources.col.reported': 'REPORTED-XX',
+		'diagnostics.usageSources.col.note': 'NOTE-XX',
+		'diagnostics.usageSources.counts': '{2}|{1}|{0}',
+		'diagnostics.usageSources.card.agreeValue': '{0}/{1}',
+		'diagnostics.usageSources.source.store': 'STORE-XX',
+		'diagnostics.usageSources.source.otel': 'OTEL-XX',
+		'diagnostics.usageSources.source.file': 'FILE-XX',
+		'diagnostics.usageSources.note.agree': 'AGREE-XX',
+		'diagnostics.usageSources.note.partial': '{0} => {1}',
+		'diagnostics.usageSources.note.partialFusion': '{0} => {1} (fusion)',
+	};
+	const harness = bootWebviewUnsettled(buildInitialData({ otelComparison: usageComparison(), localization }));
+	await harness.settle();
+	const doc = harness.window.document;
+	const tab = doc.getElementById('tab-otel-delta')!;
+	const text = tab.textContent ?? '';
+
+	assert.match(doc.querySelector('.tab[data-tab="otel-delta"]')?.textContent ?? '', /TAB-XX/);
+	assert.match(text, /TITLE-XX/);
+	assert.match(text, /before REPORTED-XX after <b>/, 'the column name is placed in the sentence, and translated text is not parsed as HTML');
+	assert.equal(tab.querySelector('.info-box strong')?.textContent, 'REPORTED-XX');
+	assert.match(text, /40\|3\|5/, 'placeholders may come in any order');
+	assert.match(elements(tab, '.summary-card')[2].textContent ?? '', /1\/3/);
+
+	const headers = elements(tab, 'thead th').map(th => (th.textContent ?? '').trim());
+	assert.ok(headers.some(h => h.includes('REPORTED-XX')) && headers.some(h => h.includes('NOTE-XX')), `translated column headers, got: ${headers.join(' | ')}`);
+	const rows = elements(tab, 'tbody tr').map(row => elements(row, 'th, td').map(cell => (cell.textContent ?? '').trim()));
+	assert.deepEqual(rows[0].slice(6), ['OTEL-XX', 'STORE-XX => 2']);
+	assert.deepEqual(rows[1].slice(6), ['STORE-XX', 'AGREE-XX']);
+	assert.deepEqual(rows[2].slice(6), ['FILE-XX', 'OTEL-XX => 0 (fusion)']);
+});
+
+test('Usage Sources tab explains the export is optional when none is found', async () => {
+	await preloadBundle();
+	const empty = { ...usageComparison(), otelDirExists: false, otelFileCount: 0, otelSessionsIndexed: 0, sessionsMatched: 0, sessions: [] };
+	const harness = bootWebviewUnsettled(buildInitialData({ otelComparison: empty }));
+	await harness.settle();
+	const text = harness.text('#tab-otel-delta') ?? '';
+	assert.match(text, /The export is optional/);
+	assert.match(text, /already exact wherever its billing table or the session's own log has them/);
+	assert.match(text, /COPILOT_OTEL_FILE_EXPORTER_PATH/);
+	assert.doesNotMatch(text, /instead of estimating/);
+});
+
+test('Usage Sources tab recomputes its cards for the chosen period', async () => {
+	await preloadBundle();
+	const comparison = usageComparison();
+	(comparison.sessions as Array<Record<string, unknown>>)[1].lastActivity = new Date().toISOString();
+	const harness = bootWebviewUnsettled(buildInitialData({ otelComparison: comparison }));
+	await harness.settle();
+	const doc = harness.window.document;
+	const select = doc.getElementById('otel-delta-period') as HTMLSelectElement;
+	select.value = 'today';
+	select.dispatchEvent(new harness.window.Event('change'));
+
+	const tab = doc.getElementById('tab-otel-delta')!;
+	const cards = elements(tab, '.summary-card').map(card => (card.textContent ?? '').replace(/\s+/g, ' ').trim());
+	assert.match(cards[0], /Sessions In The OTel Export 1/);
+	assert.match(cards[1], /Reported Tokens 2\.0M/);
+	assert.match(cards[2], /Records That Agree 1 of 1/);
+	assert.match(cards[3], /Filled In By The OTel Export 0/);
+	assert.equal(tab.querySelectorAll('tbody tr').length, 1);
+});
+
+test('restoring the Usage Sources tab reveals the Diagnostics leaf bar and marks it active', async () => {
 	await preloadBundle();
 	const harness = bootWebviewUnsettled(buildInitialData(), { activeTab: 'otel-delta' });
 	await harness.settle();
@@ -364,8 +494,8 @@ test('restoring the OTel Delta tab reveals the Diagnostics leaf bar and marks it
 
 	assert.ok(groupTab?.classList.contains('active'), 'expected the Diagnostics group tab to be active');
 	assert.notEqual(leafBar?.style.display, 'none', 'expected the Diagnostics leaf tab bar to be visible');
-	assert.ok(otelTabButton?.classList.contains('active'), 'expected the OTel Delta tab button to be active');
-	assert.ok(otelTabContent?.classList.contains('active'), 'expected the OTel Delta tab content to be active');
+	assert.ok(otelTabButton?.classList.contains('active'), 'expected the Usage Sources tab button to be active');
+	assert.ok(otelTabContent?.classList.contains('active'), 'expected the Usage Sources tab content to be active');
 });
 
 test('a switchTab message (e.g. the What\'s New "Take me there" action) navigates to the requested tab and group', async () => {
@@ -378,8 +508,8 @@ test('a switchTab message (e.g. the What\'s New "Take me there" action) navigate
 
 	const doc = harness.window.document;
 	assert.ok(doc.querySelector('.group-tab[data-group="diagnostics"]')?.classList.contains('active'), 'expected the Diagnostics group tab to be active');
-	assert.ok(doc.querySelector('.tab[data-tab="otel-delta"]')?.classList.contains('active'), 'expected the OTel Delta tab button to be active');
-	assert.ok(doc.getElementById('tab-otel-delta')?.classList.contains('active'), 'expected the OTel Delta tab content to be active');
+	assert.ok(doc.querySelector('.tab[data-tab="otel-delta"]')?.classList.contains('active'), 'expected the Usage Sources tab button to be active');
+	assert.ok(doc.getElementById('tab-otel-delta')?.classList.contains('active'), 'expected the Usage Sources tab content to be active');
 });
 
 test('a switchTab message that arrives before the layout renders still lands on the requested tab', async () => {
@@ -397,7 +527,7 @@ test('a switchTab message that arrives before the layout renders still lands on 
 
 	const doc = harness.window.document;
 	assert.ok(doc.querySelector('.group-tab[data-group="diagnostics"]')?.classList.contains('active'), 'expected the Diagnostics group tab to be active');
-	assert.ok(doc.querySelector('.tab[data-tab="otel-delta"]')?.classList.contains('active'), 'expected the OTel Delta tab button to be active');
+	assert.ok(doc.querySelector('.tab[data-tab="otel-delta"]')?.classList.contains('active'), 'expected the Usage Sources tab button to be active');
 });
 
 test('a switchTab message naming an unknown tab is ignored rather than breaking navigation', async () => {
