@@ -33,9 +33,18 @@ export const publicThrottle = new RequestThrottle({
 
 const NOT_FOUND = 'Not found';
 
+/**
+ * A 404 says nothing cacheable: without this header a CDN may keep it heuristically, and a share
+ * published (or sharing enabled) afterwards would stay hidden behind the stored 404.
+ */
+function notFound(c: Context): Response {
+	c.header('Cache-Control', 'no-store');
+	return c.text(NOT_FOUND, 404);
+}
+
 wrappedSharePublic.use('*', async (c, next) => {
 	// A disabled server answers exactly like an unknown link.
-	if (!wrappedSharingEnabled()) { return c.text(NOT_FOUND, 404); }
+	if (!wrappedSharingEnabled()) { return notFound(c); }
 	const verdict = publicThrottle.check(clientIp(c));
 	if (!verdict.allowed) {
 		c.header('Retry-After', String(verdict.retryAfterSeconds));
@@ -384,16 +393,16 @@ function lookup(c: Context): { id: string; share: PublicShare } | null {
 
 wrappedSharePublic.get('/:id', (c) => {
 	const found = lookup(c);
-	if (!found) { return c.text(NOT_FOUND, 404); }
+	if (!found) { return notFound(c); }
 	if (notModified(c, found.share, 'page')) { return c.body(null, 304); }
 	return c.html(renderWrappedSharePage(found.id, found.share, cspNonce(c)));
 });
 
 wrappedSharePublic.get('/:id/card.png', (c) => {
 	const found = lookup(c);
-	if (!found?.share.hasImage) { return c.text(NOT_FOUND, 404); }
+	if (!found?.share.hasImage) { return notFound(c); }
 	if (notModified(c, found.share, 'card')) { return c.body(null, 304); }
 	const image = getWrappedShareImage(found.id);
-	if (!image) { return c.text(NOT_FOUND, 404); }
+	if (!image) { return notFound(c); }
 	return c.body(new Uint8Array(image), 200, { 'Content-Type': 'image/png', 'X-Content-Type-Options': 'nosniff' });
 });

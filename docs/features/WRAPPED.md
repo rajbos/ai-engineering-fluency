@@ -151,7 +151,9 @@ what the page will show:
 The summary card is the image you see on the slide, so check it shows what you want public.
 The published page plays by itself; viewers can also swipe left and right, use the arrow keys,
 or tap the progress bars, and Space pauses it. Publishing a period again replaces it and keeps the link. **Stop sharing** removes it from the
-server; otherwise it expires after a year (the server operator can change that). The extension
+server at once; a browser or proxy that already loaded the page can keep showing its copy for up
+to 5 minutes, and a chat app that already showed the link's preview keeps that image. Otherwise
+a share expires after a year (the server operator can change that). The extension
 remembers a published link on this machine only.
 
 ## Controls

@@ -364,6 +364,23 @@ proxy in front of the server). Public responses are cacheable for 5 minutes, so 
 reverse proxy or CDN in front if the links will be posted widely: the in-process limits
 keep the server responsive, they do not absorb a volumetric attack.
 
+### Caching of published Wrapped reviews
+
+The public `/w/<id>` page and its `card.png` are the only responses meant to be cached by
+browsers and proxies. Every other route sends `Cache-Control: private, no-store`.
+
+| Layer | What is kept | For how long | When it is dropped |
+|---|---|---|---|
+| Browser, CDN or reverse proxy | The page or image | 5 minutes (`Cache-Control: public, max-age=300`) | After 5 minutes it asks again with the `ETag`; an unchanged share answers `304 Not Modified` with no body |
+| The server's own lookup | Up to 200 recent lookups, including ids that do not exist | 1 minute | At once, for that id, when its owner republishes or stops sharing |
+| The database | The share | `WRAPPED_SHARE_TTL_DAYS` (default 365) | When its owner stops sharing; expired shares are deleted at startup, every hour and on every publish |
+
+**What this means for stopping or replacing a share:** the server answers `404` (or the new
+version) immediately, but a browser or CDN that already fetched the page can keep showing the
+old copy for up to 5 minutes. A link already pasted into a chat app keeps the preview image that
+app stored when it unfurled the link; most apps fetch it once, so only the app can remove it.
+Rate-limited and error responses (`429`, `503`, `404`) are never cached as a share.
+
 ## Extending this server
 
 This server is also published as a library so you can build a customised server on top of

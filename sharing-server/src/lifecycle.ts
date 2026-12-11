@@ -3,6 +3,7 @@ import type { Hono } from 'hono';
 import { getDb, closeDb, restoreFromBackup, backupToAzureFiles, syncAdminLogins } from './db.js';
 import { BACKUP_INTERVAL_MS, DIGEST_CHECK_INTERVAL_MS } from './config.js';
 import { getDigestConfigFromEnv, maybeSendScheduledDigest } from './digest.js';
+import { scheduleWrappedSharePurge } from './wrappedShares.js';
 import { assertSessionSecretConfigured } from './session.js';
 
 export interface StartServerOptions {
@@ -10,6 +11,12 @@ export interface StartServerOptions {
 	port?: number;
 	/** Interval between Azure Files backups in ms. Defaults to `BACKUP_INTERVAL_MS`. Set to 0 to disable. */
 	backupIntervalMs?: number;
+	/**
+	 * Interval between purges of expired shared Wrapped reviews in ms. They are also purged once at
+	 * startup and on every publish. Defaults to `WRAPPED_SHARE_PURGE_INTERVAL_MS`; 0 keeps only the
+	 * startup purge.
+	 */
+	wrappedSharePurgeIntervalMs?: number;
 	/** Extra work to run after the database is initialised but before listening. */
 	onReady?: () => void | Promise<void>;
 }
@@ -104,6 +111,9 @@ export async function startServer(app: Hono, options: StartServerOptions = {}): 
 		// Periodic backup in case of unexpected SIGKILL.
 		setInterval(() => backupToAzureFiles(), backupIntervalMs).unref();
 	}
+
+	// Expired shared Wrapped reviews: once now, then periodically, not only when someone publishes.
+	scheduleWrappedSharePurge(options.wrappedSharePurgeIntervalMs);
 
 	await options.onReady?.();
 
