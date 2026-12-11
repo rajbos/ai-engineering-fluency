@@ -21,8 +21,21 @@ import { addSessionIdToDay, opaqueSessionId, sessionCountsAsSession } from './se
 export const COPILOT_EDITOR_NAMES = new Set([
 	'VS Code', 'VS Code Insiders', 'VS Code Exploration',
 	'VS Code Server', 'VS Code Server (Insiders)', 'VSCodium',
-	'Visual Studio', 'JetBrains', 'Copilot CLI', 'Copilot CLI (App)', 'MS Scout (Copilot CLI)',
+	'Visual Studio', 'JetBrains', 'Copilot CLI', 'Copilot App', 'MS Scout (Copilot CLI)',
+	// Pre-rename label of 'Copilot App', still found in data synced or cached before the rename.
+	'Copilot CLI (App)',
 ]);
+
+/** Editor labels that were renamed, mapped to their current name. */
+const LEGACY_EDITOR_LABELS: Readonly<Record<string, string>> = { 'Copilot CLI (App)': 'Copilot App' };
+
+/**
+ * The current name for an editor label that may have been stored before a rename, so data
+ * persisted under the old label groups with new data instead of showing as a second editor.
+ */
+export function normalizeEditorLabel(label: string): string {
+	return Object.hasOwn(LEGACY_EDITOR_LABELS, label) ? LEGACY_EDITOR_LABELS[label] : label;
+}
 
 /**
  * The token count to trust for a session: the exact, API-reported count when

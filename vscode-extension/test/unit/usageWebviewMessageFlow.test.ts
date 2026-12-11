@@ -1102,7 +1102,7 @@ test('Recent Sessions Duration column falls back to wall-clock time when activeD
 	const cliSession = {
 		title: 'Long CLI session', filePath: 'cli-session.jsonl', interactions: 40, toolCalls: 53,
 		inputTokens: 3700000, outputTokens: 14300, thinkingTokens: 0, cachedTokens: 3600000, totalTokens: 3800000,
-		estimatedCost: 1.13, editor: 'Copilot CLI (App)', models: ['gpt-5.6-terra'],
+		estimatedCost: 1.13, editor: 'Copilot App', models: ['gpt-5.6-terra'],
 		lastActivity: '2026-09-06T11:00:00.000Z',
 		durationMs: 125 * 60_000, // 125 minutes of wall-clock time
 		activeDurationMs: 0, // no per-request timing available for this format
@@ -1123,7 +1123,7 @@ test('Recent Sessions pill filters narrow the table by editor, vendor, model, an
 		cachedTokens: 0, totalTokens: 1500, estimatedCost: 0.5, lastActivity: '2026-09-06T11:00:00.000Z',
 	};
 	stats.todaySessions = [
-		{ ...baseSession, title: 'CLI session', filePath: 'a.jsonl', editor: 'Copilot CLI (App)', models: ['claude-opus-5'] },
+		{ ...baseSession, title: 'CLI session', filePath: 'a.jsonl', editor: 'Copilot App', models: ['claude-opus-5'] },
 		{ ...baseSession, title: 'VS Code session', filePath: 'b.jsonl', editor: 'VS Code', models: ['gpt-5.6-terra'] },
 		{ ...baseSession, title: 'Copilot Fusion session', filePath: 'c.jsonl', editor: 'VS Code', models: ['hydrafusion'] },
 	];
@@ -1161,7 +1161,7 @@ test('the Context column reports each session\'s window fill and flags the near-
 	const baseSession = {
 		interactions: 10, toolCalls: 5, inputTokens: 1000, outputTokens: 500, thinkingTokens: 0,
 		cachedTokens: 0, totalTokens: 1500, estimatedCost: 0.5, lastActivity: '2026-09-06T11:00:00.000Z',
-		editor: 'Copilot CLI (App)', models: ['gpt-5.6-terra'],
+		editor: 'Copilot App', models: ['gpt-5.6-terra'],
 	};
 	stats.todaySessions = [
 		{ ...baseSession, title: 'Near limit', filePath: 'a.jsonl', contextWindowLimit: 200000, contextReachedTokens: 190000 },
@@ -1191,7 +1191,7 @@ test('the near-limit pill and the insight\'s switchTab preset both narrow Recent
 	const baseSession = {
 		interactions: 10, toolCalls: 5, inputTokens: 1000, outputTokens: 500, thinkingTokens: 0,
 		cachedTokens: 0, totalTokens: 1500, estimatedCost: 0.5, lastActivity: '2026-09-06T11:00:00.000Z',
-		editor: 'Copilot CLI (App)', models: ['gpt-5.6-terra'],
+		editor: 'Copilot App', models: ['gpt-5.6-terra'],
 	};
 	const sessions = [
 		{ ...baseSession, title: 'Near limit A', filePath: 'a.jsonl', contextWindowLimit: 200000, contextReachedTokens: 190000 },
@@ -1239,7 +1239,7 @@ test('a preset-forced column survives the saved column settings restored by boot
 	const baseSession = {
 		interactions: 10, toolCalls: 5, inputTokens: 1000, outputTokens: 500, thinkingTokens: 0,
 		cachedTokens: 0, totalTokens: 1500, estimatedCost: 0.5, lastActivity: '2026-09-06T11:00:00.000Z',
-		editor: 'Copilot CLI (App)', models: ['gpt-5.6-terra'],
+		editor: 'Copilot App', models: ['gpt-5.6-terra'],
 	};
 	const sessions = [
 		{ ...baseSession, title: 'Near limit', filePath: 'a.jsonl', contextWindowLimit: 200000, contextReachedTokens: 190000 },

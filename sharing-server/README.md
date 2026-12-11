@@ -207,7 +207,7 @@ Content-Type: application/json
     "workspaceName": "My Project",
     "machineId": "laptop-abc123",
     "machineName": "My Laptop",
-    "editor": "Copilot CLI (App)",
+    "editor": "Copilot App",
     "inputTokens": 15000,
     "outputTokens": 8000,
     "interactions": 42,

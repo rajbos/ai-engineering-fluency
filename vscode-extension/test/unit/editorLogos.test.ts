@@ -39,7 +39,7 @@ describe('editorLogoHtml', () => {
 		assert.ok(!editorLogoHtml('<b>x</b>', '"><script>').includes('<script>'), 'class names are escaped');
 	});
 
-	test('maps Wrapped\'s short Copilot App label to the Copilot logo', () => {
+	test('maps both the Copilot App label and its pre-rename spelling to the Copilot logo', () => {
 		assert.equal(hasEditorLogo('Copilot App'), true);
 		assert.deepEqual(EDITOR_LOGOS['Copilot App'], EDITOR_LOGOS['Copilot CLI (App)']);
 	});

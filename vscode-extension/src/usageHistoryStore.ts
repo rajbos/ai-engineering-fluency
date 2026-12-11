@@ -24,7 +24,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type { SessionFileCache } from '../../src/types';
-import type { SessionAggregateInput } from '../../src/statsHelpers';
+import { normalizeEditorLabel, type SessionAggregateInput } from '../../src/statsHelpers';
 import { acquireFileLock, releaseFileLock, type LockOwner } from '../../src/fileLock';
 
 /** One session whose file is gone, with the numbers it last had. */
@@ -55,6 +55,11 @@ const SCHEMA_VERSION = 1;
 const MAX_ENTRIES = 20_000;
 /** A UUID-like file name is unique to one session, wherever the file lives. */
 const SESSION_ID_FILE_NAME_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+
+/** The editor a retained session counts under: its stored label by its current name, or one resolved now. */
+function retainedEditorType(retained: RetainedSession, filePath: string, editorTypeOf: (filePath: string) => string): string {
+	return retained.editorType ? normalizeEditorLabel(retained.editorType) : editorTypeOf(filePath);
+}
 
 /** Path key used to match a retained session against live cache entries. */
 function pathKey(filePath: string): string {
@@ -144,7 +149,7 @@ export class UsageHistoryStore {
 			const { data } = retained;
 			const lastMs = data.lastInteraction ? Date.parse(data.lastInteraction) : NaN;
 			if (data.mtime < cutoffMs && !(lastMs >= cutoffMs)) { continue; }
-			inputs.push({ editorType: retained.editorType ?? editorTypeOf(filePath), sessionData: data, mtime: data.mtime, lastInteraction: data.lastInteraction, sessionFile: filePath });
+			inputs.push({ editorType: retainedEditorType(retained, filePath, editorTypeOf), sessionData: data, mtime: data.mtime, lastInteraction: data.lastInteraction, sessionFile: filePath });
 		}
 		return inputs;
 	}

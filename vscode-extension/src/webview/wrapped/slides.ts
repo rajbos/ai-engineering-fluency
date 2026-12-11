@@ -150,19 +150,62 @@ function shareChips(labelKey: string, items: readonly WrappedRankedItem[]): stri
 	return `<p class="chip-row" data-reveal><span class="chip-label">${escapeHtml(localize(labelKey))}</span>${chips}</p>`;
 }
 
+/** The top model families: the payload's family ranking, or the versions on payloads built before it existed. */
+export function rankedModels(period: WrappedPeriodData): readonly WrappedRankedItem[] {
+	return period.modelFamilies && period.modelFamilies.length > 0 ? period.modelFamilies : period.models;
+}
+
+function modelsLead(period: WrappedPeriodData): string {
+	if (period.modelCount <= 1) { return localize('wrapped.models.lead.one'); }
+	const families = period.modelFamilyCount;
+	return families !== undefined && families > 1
+		? localizeFormat('wrapped.models.lead.families', formatNumber(period.modelCount), formatNumber(families))
+		: localizeFormat('wrapped.models.lead', formatNumber(period.modelCount));
+}
+
+function triedText(tried: NonNullable<NonNullable<WrappedPeriodData['modelHighlights']>['tried']>): string {
+	if (tried.days === 1) {
+		return tried.sessions === 1
+			? localizeFormat('wrapped.models.tried.once', tried.name, formatDay(tried.firstDay))
+			: localizeFormat('wrapped.models.tried.oneDay', tried.name, formatNumber(tried.sessions), formatDay(tried.firstDay));
+	}
+	return tried.sessions === 1
+		? localizeFormat('wrapped.models.tried.oneSession', tried.name, formatNumber(tried.days))
+		: localizeFormat('wrapped.models.tried', tried.name, formatNumber(tried.sessions), formatNumber(tried.days));
+}
+
+/** What stood out in the model mix besides the ranking: a family on the rise and one only tried. */
+function modelHighlights(period: WrappedPeriodData): string {
+	const rows: string[] = [];
+	const rising = period.modelHighlights?.rising;
+	if (rising) {
+		const recent = formatPercent(rising.recentShare * 100, 0);
+		const text = rising.earlierShare > 0
+			? localizeFormat('wrapped.models.rising', rising.name, formatPercent(rising.earlierShare * 100, 0), recent, formatNumber(rising.recentDays))
+			: localizeFormat('wrapped.models.rising.new', rising.name, recent, formatNumber(rising.recentDays));
+		rows.push(highlight('wrapped.models.rising.tag', text));
+	}
+	const tried = period.modelHighlights?.tried;
+	if (tried) { rows.push(highlight('wrapped.models.tried.tag', triedText(tried))); }
+	return rows.length > 0 ? `<div class="highlights">${rows.join('')}</div>` : '';
+}
+
+function highlight(tagKey: string, text: string): string {
+	return `<p class="highlight" data-reveal><span class="highlight-tag">${escapeHtml(localize(tagKey))}</span> ${escapeHtml(text)}</p>`;
+}
+
 function modelsSlide(period: WrappedPeriodData): WrappedSlide {
-	const lead = period.modelCount > 1 ? localizeFormat('wrapped.models.lead', formatNumber(period.modelCount)) : localize('wrapped.models.lead.one');
-	const families = period.modelFamilies ?? [];
-	// The headline is the family ("Claude Opus"), the list below it the versions that made it up.
-	const headline = families[0]?.name ?? period.models[0].name;
+	// Families ("Claude Opus") rather than versions: a year spans several releases of each line,
+	// and ranking the versions splits one habit into many small bars.
+	const ranked = rankedModels(period);
 	return {
 		id: 'models',
 		hero: 'beside',
 		html: kicker('wrapped.models.kicker')
-			+ `<h2 class="headline" data-reveal>${escapeHtml(headline)}</h2>`
-			+ `<p class="lead" data-reveal>${escapeHtml(lead)}</p>`
-			+ (families.length > 0 ? shareChips('wrapped.models.families', families) : '')
-			+ rankList(period.models, item => formatPercent(item.share * 100, 0)),
+			+ `<h2 class="headline" data-reveal>${escapeHtml(ranked[0].name)}</h2>`
+			+ `<p class="lead" data-reveal>${escapeHtml(modelsLead(period))}</p>`
+			+ rankList(ranked, item => formatPercent(item.share * 100, 0))
+			+ modelHighlights(period),
 	};
 }
 
@@ -486,7 +529,8 @@ export function buildSlides(period: WrappedPeriodData): WrappedSlide[] {
 export function summaryText(period: WrappedPeriodData): string {
 	const { totals } = period;
 	const lines = [localizeFormat('wrapped.summary.text.totals', periodName(period), formatCompact(totals.tokens), formatNumber(totals.sessions), formatNumber(totals.activeDays))];
-	if (period.models[0]) { lines.push(localizeFormat('wrapped.summary.text.model', period.models[0].name)); }
+	const topModel = rankedModels(period)[0];
+	if (topModel) { lines.push(localizeFormat('wrapped.summary.text.model', topModel.name)); }
 	if (period.habits.analyzedSessions > 0) { lines.push(localizeFormat('wrapped.summary.text.style', localize(`wrapped.archetype.${period.archetype.id}.name`))); }
 	const latest = period.fluency?.quarters.at(-1);
 	if (latest) { lines.push(localizeFormat('wrapped.summary.text.fluency', String(latest.overall))); }

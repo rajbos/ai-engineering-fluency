@@ -17,7 +17,8 @@ export const EDITOR_ICON_MAP: Record<string, string> = {
 	'Codex CLI': '🌀',
 	'Continue': '▶️',
 	'Copilot CLI': '🤖',
-	'Copilot CLI (App)': '🤖',
+	'Copilot App': '🤖',
+	'Copilot CLI (App)': '🤖', // pre-rename label of 'Copilot App'
 	'Crush': '🦾',
 	'Cursor': '🖱️',
 	'Devin': '🧠',
@@ -93,7 +94,8 @@ export const HARNESS_KIND_MAP: Record<string, HarnessKind> = {
 	'Windsurf': 'ide',
 	'Claude Desktop': 'desktop',
 	'Claude Desktop Cowork': 'desktop',
-	'Copilot CLI (App)': 'desktop',
+	'Copilot App': 'desktop',
+	'Copilot CLI (App)': 'desktop', // pre-rename label of 'Copilot App'
 	'Mistral Vibe Desktop': 'desktop',
 };
 

@@ -4,9 +4,10 @@
 import type { WrappedPeriodData } from '../../../../src/wrappedData';
 import { writeMp4, type Mp4Sample } from './mp4';
 import { WrappedScene, moodCssColors, type SceneMood } from './scene';
-import { CARD_HEIGHT, CARD_WIDTH, renderShareCard } from './shareCard';
+import logoUrl from '../../../assets/logo.png';
+import { CARD_HEIGHT, CARD_WIDTH, fitText, renderShareCard } from './shareCard';
 import { SlidePicture, easeOut } from './videoFrame';
-import { videoPeriod, videoSlides, videoSlideSeconds } from './videoPlan';
+import { SHOUTOUT_SECONDS, videoPeriod, videoShoutout, videoSlides, videoSlideSeconds } from './videoPlan';
 
 const WIDTH = 1920;
 const HEIGHT = 1080;
@@ -46,15 +47,16 @@ interface Stage {
 }
 
 function buildShots(period: WrappedPeriodData, styles: string): Shot[] {
-	return videoSlides(period).map((spec): Shot => {
+	return videoSlides(period).flatMap((spec): Shot[] => {
 		const seconds = videoSlideSeconds(spec.id);
 		if (spec.id === 'summary') {
 			const card = document.createElement('canvas');
 			renderShareCard(card, videoPeriod(period));
-			return { mood: spec.id, frames: Math.round(seconds * FPS), prepare: async at => ctx => drawCard(ctx, card, at) };
+			// Where to get one of your own, just before the closing summary card.
+			return [shoutoutShot(), { mood: spec.id, frames: Math.round(seconds * FPS), prepare: async at => ctx => drawCard(ctx, card, at) }];
 		}
 		const picture = new SlidePicture(spec, styles);
-		return {
+		return [{
 			mood: spec.id,
 			// A busy slide is never cut off before everything on it has arrived and can be read.
 			frames: Math.round(Math.max(seconds, picture.settled + 1.6) * FPS),
@@ -62,8 +64,46 @@ function buildShots(period: WrappedPeriodData, styles: string): Shot[] {
 				const image = await picture.at(at);
 				return ctx => ctx.drawImage(image, 0, 0, WIDTH, HEIGHT);
 			},
-		};
+		}];
 	});
+}
+
+/** The extension's logo with where to download it; the logo is bundled, so the canvas stays readable. */
+function shoutoutShot(): Shot {
+	const logo = new Image();
+	logo.src = logoUrl;
+	let loaded: Promise<HTMLImageElement | undefined> | undefined;
+	return {
+		mood: 'summary',
+		frames: Math.round(SHOUTOUT_SECONDS * FPS),
+		prepare: async at => {
+			loaded ??= logo.decode().then(() => logo, () => undefined);
+			const image = await loaded;
+			return ctx => drawShoutout(ctx, image, at);
+		},
+	};
+}
+
+function drawShoutout(ctx: CanvasRenderingContext2D, logo: HTMLImageElement | undefined, seconds: number): void {
+	const { title, line } = videoShoutout();
+	const rise = (delay: number): number => easeOut((seconds - delay) / 0.8);
+	ctx.save();
+	ctx.textAlign = 'center';
+	ctx.textBaseline = 'alphabetic';
+	const logoShown = rise(0.1);
+	if (logo) {
+		const height = 460;
+		const width = height * (logo.naturalWidth / logo.naturalHeight);
+		ctx.globalAlpha = logoShown;
+		ctx.drawImage(logo, (WIDTH - width) / 2, 150 + 30 * (1 - logoShown), width, height);
+	}
+	ctx.fillStyle = '#ffffff';
+	ctx.globalAlpha = rise(0.35);
+	fitText(ctx, title, WIDTH / 2, 760 + 26 * (1 - rise(0.35)), WIDTH - 240, 800, 92);
+	ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+	ctx.globalAlpha = rise(0.55);
+	fitText(ctx, line, WIDTH / 2, 850 + 26 * (1 - rise(0.55)), WIDTH - 240, 600, 48);
+	ctx.restore();
 }
 
 function drawCard(ctx: CanvasRenderingContext2D, card: HTMLCanvasElement, seconds: number): void {

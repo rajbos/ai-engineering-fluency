@@ -444,6 +444,49 @@
 					}
 				],
 				"modelCount": 6,
+				"modelFamilies": [
+					{
+						"name": "Claude Sonnet",
+						"value": 41196581,
+						"share": 0.4345
+					},
+					{
+						"name": "GPT",
+						"value": 19193192,
+						"share": 0.2024
+					},
+					{
+						"name": "Claude Opus",
+						"value": 14948803,
+						"share": 0.1576
+					},
+					{
+						"name": "Gemini Pro",
+						"value": 12181604,
+						"share": 0.1285
+					},
+					{
+						"name": "GPT Mini",
+						"value": 7303986,
+						"share": 0.077
+					}
+				],
+				"modelFamilyCount": 5,
+				"modelHighlights": {
+					"rising": {
+						"name": "Claude Opus",
+						"earlierShare": 0.08,
+						"recentShare": 0.27,
+						"recentDays": 90
+					},
+					"tried": {
+						"name": "DeepSeek",
+						"sessions": 6,
+						"days": 4,
+						"firstDay": "2026-05-11",
+						"lastDay": "2026-05-19"
+					}
+				},
 				"editors": [
 					{
 						"name": "VS Code",
