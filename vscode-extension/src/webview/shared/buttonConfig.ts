@@ -124,6 +124,7 @@ export const BUTTONS: Record<ButtonId, ButtonConfig> = new Proxy({} as Record<Bu
 
 /**
  * Canonical order of the shared navigation button row rendered by every webview panel.
+ * Wrapped stays last, so it ends the row whether or not the Team Dashboard is shown.
  */
 const NAV_ORDER: ButtonId[] = [
 	'btn-refresh',
@@ -133,9 +134,9 @@ const NAV_ORDER: ButtonId[] = [
 	'btn-maturity',
 	'btn-efficiency',
 	'btn-environmental',
-	'btn-wrapped',
 	'btn-diagnostics',
-	'btn-dashboard'
+	'btn-dashboard',
+	'btn-wrapped'
 ];
 
 /**

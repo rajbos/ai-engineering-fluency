@@ -14,6 +14,12 @@ test('the shared navigation row includes Wrapped, whether or not a team server i
 	}
 });
 
+test('Wrapped is the last button of the shared navigation row, with or without the Team Dashboard', () => {
+	for (const backendConfigured of [true, false]) {
+		assert.equal(getNavButtons(null, backendConfigured).at(-1)?.id, 'btn-wrapped');
+	}
+});
+
 test('every button of the shared navigation row has a click handler in wireNavButtons', () => {
 	const wiring = read('shared', 'navButtons.ts');
 	for (const { id } of getNavButtons(null, true)) {
