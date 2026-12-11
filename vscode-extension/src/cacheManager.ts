@@ -156,6 +156,9 @@ export class CacheManager {
 	private readonly cacheVersion: number;
 	private readonly policy: CachePolicy<SessionFileCache>;
 	private lastLoadedSnapshotMtime = 0;
+	/** Entries of a snapshot written under another cache version; see takeOutdatedEntries(). */
+	private outdatedEntries: Map<string, SessionFileCache> = new Map();
+	private outdatedEntryCount = 0;
 	// Set by noteRefreshProgress(), consumed (written as progressAt) by the next renewRefreshLock().
 	private refreshProgressPending = false;
 	// Nesting count and start time of in-flight post-parse phases; see whileRefreshBusy().
@@ -228,6 +231,25 @@ export class CacheManager {
 
 	get cache(): Map<string, SessionFileCache> {
 		return this.sessionFileCache;
+	}
+
+	/**
+	 * How many session files to expect, for a progress total while discovery is still counting them:
+	 * what the snapshot knew, also when a cache-version bump means none of it can be reused.
+	 */
+	get expectedSessionCount(): number {
+		return Math.max(this.sessionFileCache.size, this.outdatedEntryCount);
+	}
+
+	/**
+	 * Hands over, once, what a snapshot from another cache version held. Such entries may be computed
+	 * differently from today's, so they never enter `cache` and are never saved: they are only good
+	 * for showing the previous numbers right after an update, while every session is parsed again.
+	 */
+	takeOutdatedEntries(): Map<string, SessionFileCache> {
+		const taken = this.outdatedEntries;
+		this.outdatedEntries = new Map();
+		return taken;
 	}
 
 	private usageHistoryStore: UsageHistoryStore | undefined;
@@ -310,6 +332,7 @@ export class CacheManager {
 	 */
 	clearAllCachedData(): void {
 		this.sessionFileCache.clear();
+		this.outdatedEntries.clear();
 		this.deletedFilePaths.clear();
 		this.cacheClearGeneration++;
 		this.resetCheckpointCounters();
@@ -1165,6 +1188,7 @@ export class CacheManager {
 			if (envelope.cacheVersion !== this.cacheVersion) {
 				this.deps.log(`Cache version mismatch (stored: ${envelope.cacheVersion}, current: ${this.cacheVersion}) for ${cacheId}. Clearing cache.`);
 				this.sessionFileCache = new Map();
+				this.keepOutdatedEntries(envelope);
 				try { this.context.globalState.update('backend.lastCleanSyncVersion', undefined); } catch { /* best-effort */ }
 				return;
 			}
@@ -1197,6 +1221,12 @@ export class CacheManager {
 		}
 	}
 
+	private keepOutdatedEntries(envelope: { schemaVersion?: unknown; entries?: unknown }): void {
+		if (envelope.schemaVersion !== CacheManager.SNAPSHOT_SCHEMA_VERSION || !envelope.entries || typeof envelope.entries !== 'object') { return; }
+		this.outdatedEntries = new Map(Object.entries(envelope.entries as Record<string, SessionFileCache>));
+		this.outdatedEntryCount = this.outdatedEntries.size;
+	}
+
 	/**
 	 * Clear guard run on every exit path of loadCacheFromStorage(), including its early returns.
 	 */
@@ -1218,6 +1248,7 @@ export class CacheManager {
 			// load finishes — the generation comparison alone sees nothing further change in that
 			// case, since the baseline already reflects the earlier bump.
 			this.sessionFileCache = new Map();
+			this.outdatedEntries = new Map();
 			// Also reset the mtime bookmark: the stat() above (if it ran) recorded the pre-clear
 			// snapshot's mtime, possibly *after* the concurrent deleteSharedSnapshot() already
 			// reset it to 0, silently restoring the stale value. Left in place, a post-clear
@@ -1474,6 +1505,7 @@ export class CacheManager {
 		}
 		this.deps.log(`Detected cache clear from another window (epoch ${this.clearEpoch} -> ${persisted}); dropping in-memory cache`);
 		this.sessionFileCache = new Map();
+		this.outdatedEntries = new Map();
 		this.deletedFilePaths = new Map();
 		this.clearEpoch = persisted;
 		this.cacheClearGeneration++;

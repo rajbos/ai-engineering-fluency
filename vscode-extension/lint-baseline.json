@@ -82,7 +82,6 @@
 			"src/chartDataBuilder.ts": 1,
 			"src/maturityScoring.ts": 1,
 			"src/usageAnalysis.ts": 1,
-			"src/usageAnalysisTypes.ts": 1,
 			"src/windsurf.ts": 3,
 			"src/workspaceHelpers.ts": 1,
 			"vscode-extension/src/backend/commands.ts": 1,

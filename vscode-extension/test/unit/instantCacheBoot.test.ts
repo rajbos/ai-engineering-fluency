@@ -93,7 +93,7 @@ test('renderInstantStatsFromCache() renders from the cache alone, with no discov
 	// suspended) and disposal (dispose() can also run during that same await, e.g. the window
 	// closing during startup) are checked via one extracted helper — moving both branches out of
 	// this function keeps its own cyclomatic complexity under the lint ceiling.
-	const cacheSizeCheckIndex = body.indexOf('if (this.cacheManager.cache.size === 0) { return; }');
+	const cacheSizeCheckIndex = body.indexOf('const entries = this.getInstantPaintEntries();');
 	const combinedGuardIndex = body.indexOf('if (this.shouldAbandonInstantPaintAfterCacheLoad()) { return; }');
 	assert.ok(combinedGuardIndex !== -1 && cacheFileWaitIndex < combinedGuardIndex && combinedGuardIndex < cacheSizeCheckIndex,
 		'must call shouldAbandonInstantPaintAfterCacheLoad() after awaiting _cacheFileLoadPromise, before reading the cache — a single check at the top of the function can go stale across that await');
@@ -110,7 +110,8 @@ test('renderInstantStatsFromCache() renders from the cache alone, with no discov
 	// keyed by whatever raw path string was recorded at write time, so two separator/case
 	// variants of the same physical file (e.g. on Windows) can coexist as separate entries and
 	// would otherwise get summed as if they were two different sessions.
-	assert.ok(body.includes('this.getDeduplicatedCacheEntries()'),
+	const entriesBody = extractBracesBlock(EXTENSION_SRC, 'private getInstantPaintEntries(): [string, SessionFileCache][] {');
+	assert.ok(entriesBody.includes('this.getDeduplicatedCacheEntries()') && body.includes('for (const [sessionFile, sessionData] of entries)'),
 		'must iterate getDeduplicatedCacheEntries(), not this.cacheManager.cache directly — a raw iteration can double-count a file that has two path-spelling variants in the cache');
 	assert.ok(!/for \(const \[sessionFile, sessionData\] of this\.cacheManager\.cache\)/.test(body),
 		'must not iterate this.cacheManager.cache directly — see getDeduplicatedCacheEntries()');
@@ -120,8 +121,8 @@ test('renderInstantStatsFromCache() renders from the cache alone, with no discov
 	const fromCacheBody = extractBracesBlock(EXTENSION_SRC, 'private preloadFromCacheEntry(sessionFile: string, sessionData: SessionFileCache): SessionFilePreload {');
 	assert.ok(fromCacheBody.includes('this.buildMinimalPreloadDetails('), 'must reuse buildMinimalPreloadDetails() to build SessionFileDetails without a fresh parse');
 	assert.ok(fromCacheBody.includes('wasCached: true'), 'an entry built from the cache alone is a cache hit');
-	assert.ok(body.includes('this.calculateDetailedStats(undefined, preloaded)'), 'must aggregate stats via calculateDetailedStats() like the real refresh does');
-	for (const renderCall of ['this.updateStatusBarAndTooltip(stats)', 'this.updateDetailsPanelIfOpen(stats, true)', 'this.updateChartPanelIfOpen(true)']) {
+	assert.ok(body.includes('this.calculateDetailedStats(undefined, preloaded, true)'), 'must aggregate stats via calculateDetailedStats() like the real refresh does');
+	for (const renderCall of ['this.updateStatusBarAndTooltip(stats)', 'this.updateDetailsPanelIfOpen(stats, !this._detailsPanelIsLoading)', 'this.updateChartPanelIfOpen(true)']) {
 		assert.ok(body.includes(renderCall), `renderInstantStatsFromCache() must call ${renderCall} so an already-open panel also gets the instant first paint`);
 	}
 
@@ -133,6 +134,34 @@ test('renderInstantStatsFromCache() renders from the cache alone, with no discov
 		'must compute the same UTC date ranges the real refresh uses to derive fileLoadCutoffMs');
 	assert.ok(/this\.isUsableForInstantPaint\(sessionData, instantPaintCutoffMs\)/.test(body),
 		'must filter each cache entry through isUsableForInstantPaint() with the computed cutoff before including it');
+});
+
+// On a real machine this froze the extension host for 162 seconds at startup: about 900 Claude Code sessions,
+// each opened and read synchronously to find its editor label, all in one tick.
+test('startup labels sessions without opening their files on the extension host', () => {
+	const fromCache = extractBracesBlock(EXTENSION_SRC, 'private preloadFromCacheEntry(sessionFile: string, sessionData: SessionFileCache): SessionFilePreload {');
+	assert.ok(fromCache.includes('_withoutEditorVariantReads(() => this.buildMinimalPreloadDetails('));
+	const stats = sliceBetween(EXTENSION_SRC, 'private async calculateDetailedStats(progressCallback', 'private async loadSessionDataStandalone(');
+	assert.ok(stats.includes('provisional ? _withoutEditorVariantReads(() => this.getEditorTypeFromPath(file))'));
+	const preload = sliceBetween(EXTENSION_SRC, 'private async _preloadSessionFiles(', 'private logPreloadSessionFileSummary(');
+	assert.ok(preload.includes('_withoutEditorVariantReads(() => this.detectEditorSource(file))'), 'discovery batches name editors for the loading screen only');
+	const perFile = sliceBetween(EXTENSION_SRC, 'private async processPreloadQueueFile(', 'private isSessionDataCountable(');
+	const primeAt = perFile.indexOf('await _primeSessionEditorVariant(sessionFile, mtime)');
+	assert.ok(primeAt !== -1 && primeAt < perFile.indexOf('this.buildMinimalPreloadDetails('), 'the label must be read asynchronously before it is looked up');
+});
+
+test('a refresh keeps numbers that are already on show instead of replacing them with a percentage', () => {
+	const progress = sliceBetween(EXTENSION_SRC, 'private buildProgressCallback(', 'private getEditorIconForLoader(');
+	assert.ok(progress.includes('percentage !== lastPercentage && !this.currentDetailedStats'));
+	const step = extractBracesBlock(EXTENSION_SRC, "private showLoadingTooltipForStep(step: 'discovering' | 'parsing' | 'computing', silent: boolean): void {");
+	assert.ok(step.indexOf('if (!this.currentDetailedStats)') < step.indexOf('this.statusBarItem.tooltip ='), 'the loading tooltip must not replace the numbers tooltip');
+});
+
+test('background scans start only after the refresh they ride along with', () => {
+	const run = extractBracesBlock(EXTENSION_SRC, 'private async _runUpdateTokenStats(silent: boolean)');
+	for (const scan of ['this.maybeStartBackgroundWorktreeScan()', 'this.maybeRefreshAgentSessions()', 'this.maybeRefreshRepoPrStats()']) {
+		assert.ok(run.indexOf(scan) > run.indexOf('return await this._runRefreshCore('), scan);
+	}
 });
 
 test('isUsableForInstantPaint() requires a finite positive interaction count, a finite mtime, and falling within the cutoff window', () => {
@@ -434,7 +463,7 @@ test('_runRefreshCore() skips the one-time full-year chart backfill when discove
 
 test('renderInstantStatsFromCache() never overwrites a real refresh that already completed while it was still computing', () => {
 	const instantBody = extractBracesBlock(EXTENSION_SRC, 'private async renderInstantStatsFromCache(): Promise<void> {');
-	const calcIndex = instantBody.indexOf('await this.calculateDetailedStats(undefined, preloaded)');
+	const calcIndex = instantBody.indexOf('await this.calculateDetailedStats(undefined, preloaded, true)');
 	const guardIndex = instantBody.indexOf('if (!this.canPublishInstantPaint(startedAtGeneration)) { return; }');
 	const commitIndex = instantBody.indexOf('this.recordDetailedStats(stats, startedAtGeneration);');
 	assert.ok(calcIndex !== -1 && guardIndex !== -1 && commitIndex !== -1 && calcIndex < guardIndex && guardIndex < commitIndex,

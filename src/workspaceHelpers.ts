@@ -1090,15 +1090,20 @@ export const CLAUDE_CODE_VSCODE_LABEL = 'Claude Code (VS Code)';
 export function detectClaudeCodeEditorVariant(filePath: string): string {
 	const known = claudeCodeVariantCache.get(filePath);
 	if (known !== undefined) { return known; }
+	if (mustNotReadForEditorVariant(filePath)) { return 'Claude Code'; }
 	const found = readClaudeCodeEditorVariant(filePath);
 	if (found !== undefined) {
 		// The entrypoint a session records never changes once written, so a definitive answer is kept. A file with
 		// no entrypoint yet is deliberately not cached: it may gain one, and must be re-read when it does.
-		if (claudeCodeVariantCache.size >= CLAUDE_CODE_VARIANT_CACHE_MAX) { claudeCodeVariantCache.clear(); }
-		claudeCodeVariantCache.set(filePath, found);
+		rememberClaudeCodeVariant(filePath, found);
 		return found;
 	}
 	return 'Claude Code';
+}
+
+function rememberClaudeCodeVariant(filePath: string, variant: string): void {
+	if (claudeCodeVariantCache.size >= CLAUDE_CODE_VARIANT_CACHE_MAX) { claudeCodeVariantCache.clear(); }
+	claudeCodeVariantCache.set(filePath, variant);
 }
 
 /**
@@ -1110,30 +1115,107 @@ const claudeCodeVariantCache = new Map<string, string>();
 const CLAUDE_CODE_VARIANT_CACHE_MAX = 50_000;
 
 /** Test hook: forget remembered variants so a test can rewrite a file at the same path. */
-export function resetClaudeCodeEditorVariantCacheForTests(): void { claudeCodeVariantCache.clear(); }
+export function resetClaudeCodeEditorVariantCacheForTests(): void { claudeCodeVariantCache.clear(); editorVariantUnmarkedAt.clear(); }
+
+// ── Labelling without blocking the caller's thread ─────────────────────────
+//
+// The two detectors in this section read the session file synchronously the first time they see it. One read is
+// cheap; a thousand in one tick is not. On a busy machine that froze VS Code's extension host for minutes at
+// startup, when every cached session is labelled at once. A host with an event loop to protect therefore
+// primes labels asynchronously, and labels without reading where no answer is ready yet.
+
+/** Claude Code / Vibe sessions primed but carrying no marker, with the mtime they were read at. */
+const editorVariantUnmarkedAt = new Map<string, number>();
+let editorVariantReadsBlocked = false;
+
+function mustNotReadForEditorVariant(filePath: string): boolean {
+	return editorVariantReadsBlocked || editorVariantUnmarkedAt.has(filePath);
+}
+
+/**
+ * Runs `fn` with editor labels resolved from the path and remembered answers only, never by opening a
+ * session file. A session not read yet gets its generic label ("Claude Code", "Mistral Vibe"), which is not
+ * remembered. `fn` must be synchronous: the block applies to this thread until it returns.
+ */
+export function withoutEditorVariantReads<T>(fn: () => T): T {
+	const before = editorVariantReadsBlocked;
+	editorVariantReadsBlocked = true;
+	try { return fn(); } finally { editorVariantReadsBlocked = before; }
+}
+
+/** Which content-labelled agent a session path belongs to, if any. */
+function editorVariantKind(filePath: string): 'claude' | 'vibe' | undefined {
+	const lowerPath = normalizePathForComparison(filePath);
+	if (lowerPath.includes('/.claude/projects/')) { return 'claude'; }
+	if (lowerPath.includes('/.vibe/logs/session/')) { return 'vibe'; }
+	const relocated = withoutEditorVariantReads(() => detectRelocatedAgentHomeFromPath(lowerPath, process.env, filePath));
+	if (relocated?.startsWith('Claude')) { return 'claude'; }
+	return relocated?.startsWith(MISTRAL_VIBE_LABEL) ? 'vibe' : undefined;
+}
+
+/**
+ * Reads, asynchronously, what the synchronous label lookups need to know about a session, so they answer from
+ * memory. A no-op for any other path, and for a session already known. A session with no marker is re-read once
+ * `mtimeMs` changes, so it is picked up when it gains one.
+ */
+export async function primeSessionEditorVariant(filePath: string, mtimeMs: number): Promise<void> {
+	if (claudeCodeVariantCache.has(filePath) || vibeSessionVariantCache.has(filePath)) { return; }
+	if (editorVariantUnmarkedAt.get(filePath) === mtimeMs) { return; }
+	const kind = editorVariantKind(filePath);
+	if (!kind) { return; }
+	try {
+		const found = kind === 'claude'
+			? parseClaudeCodeEditorVariant(await readFileHead(filePath, EDITOR_VARIANT_HEAD_BYTES))
+			: parseVibeSessionEditorVariant(filePath, await fs.promises.readFile(filePath, 'utf8'));
+		if (found === undefined) {
+			if (editorVariantUnmarkedAt.size >= CLAUDE_CODE_VARIANT_CACHE_MAX) { editorVariantUnmarkedAt.clear(); }
+			editorVariantUnmarkedAt.set(filePath, mtimeMs);
+			return;
+		}
+		editorVariantUnmarkedAt.delete(filePath);
+		if (kind === 'claude') { rememberClaudeCodeVariant(filePath, found); } else { rememberVibeSessionVariant(filePath, found); }
+	} catch { /* file unreadable — the lookups fall back to the generic label */ }
+}
+
+const EDITOR_VARIANT_HEAD_BYTES = 65536;
+
+async function readFileHead(filePath: string, maxBytes: number): Promise<string> {
+	const handle = await fs.promises.open(filePath, 'r');
+	try {
+		const buffer = Buffer.alloc(maxBytes);
+		const { bytesRead } = await handle.read(buffer, 0, maxBytes, 0);
+		return buffer.toString('utf8', 0, bytesRead);
+	} finally {
+		await handle.close();
+	}
+}
 
 /** Reads the entrypoint from the head of a session file; `undefined` when none is recorded (or it is unreadable). */
 function readClaudeCodeEditorVariant(filePath: string): string | undefined {
 	try {
 		const fd = fs.openSync(filePath, 'r');
 		try {
-			const buffer = Buffer.alloc(65536);
+			const buffer = Buffer.alloc(EDITOR_VARIANT_HEAD_BYTES);
 			const bytesRead = fs.readSync(fd, buffer, 0, buffer.length, 0);
-			const chunk = buffer.toString('utf8', 0, bytesRead);
-			for (const line of chunk.split('\n')) {
-				const trimmed = line.trim();
-				if (!trimmed) { continue; }
-				let event: any;
-				try { event = JSON.parse(trimmed); } catch { continue; } // partial/truncated line
-				if (event?.entrypoint === 'claude-desktop') { return 'Claude Desktop'; }
-				if (event?.entrypoint === 'cli') { return 'Claude Code CLI'; }
-				if (event?.entrypoint === 'claude-vscode') { return CLAUDE_CODE_VSCODE_LABEL; }
-				if (event?.entrypoint) { return 'Claude Code'; }
-			}
+			return parseClaudeCodeEditorVariant(buffer.toString('utf8', 0, bytesRead));
 		} finally {
 			fs.closeSync(fd);
 		}
 	} catch { /* file unreadable — fall back to default below */ }
+	return undefined;
+}
+
+function parseClaudeCodeEditorVariant(head: string): string | undefined {
+	for (const line of head.split('\n')) {
+		const trimmed = line.trim();
+		if (!trimmed) { continue; }
+		let event: any;
+		try { event = JSON.parse(trimmed); } catch { continue; } // partial/truncated line
+		if (event?.entrypoint === 'claude-desktop') { return 'Claude Desktop'; }
+		if (event?.entrypoint === 'cli') { return 'Claude Code CLI'; }
+		if (event?.entrypoint === 'claude-vscode') { return CLAUDE_CODE_VSCODE_LABEL; }
+		if (event?.entrypoint) { return 'Claude Code'; }
+	}
 	return undefined;
 }
 
@@ -1152,31 +1234,43 @@ export const MISTRAL_VIBE_LABEL = 'Mistral Vibe';
 export function detectVibeSessionEditorVariant(filePath: string): string {
 	const known = vibeSessionVariantCache.get(filePath);
 	if (known !== undefined) { return known; }
+	if (mustNotReadForEditorVariant(filePath)) { return MISTRAL_VIBE_LABEL; }
 	const found = readVibeSessionEditorVariant(filePath);
 	if (found !== undefined) {
-		if (vibeSessionVariantCache.size >= VIBE_SESSION_VARIANT_CACHE_MAX) { vibeSessionVariantCache.clear(); }
-		vibeSessionVariantCache.set(filePath, found);
+		rememberVibeSessionVariant(filePath, found);
 		return found;
 	}
 	return MISTRAL_VIBE_LABEL;
 }
 
+function rememberVibeSessionVariant(filePath: string, variant: string): void {
+	if (vibeSessionVariantCache.size >= VIBE_SESSION_VARIANT_CACHE_MAX) { vibeSessionVariantCache.clear(); }
+	vibeSessionVariantCache.set(filePath, variant);
+}
+
 /** Test hook: forget remembered variants so a test can rewrite a file at the same path. */
-export function resetVibeSessionEditorVariantCacheForTests(): void { vibeSessionVariantCache.clear(); }
+export function resetVibeSessionEditorVariantCacheForTests(): void { vibeSessionVariantCache.clear(); editorVariantUnmarkedAt.clear(); }
 
 const vibeSessionVariantCache = new Map<string, string>();
 const VIBE_SESSION_VARIANT_CACHE_MAX = 50_000;
 
 /** Reads `runtime_path` from a vibe session meta.json; `undefined` when none is recorded (or it is unreadable). */
 function readVibeSessionEditorVariant(filePath: string): string | undefined {
+	if (!isVibeSessionMetaPath(filePath)) { return undefined; }
 	try {
-		const normalized = normalizePathForComparison(filePath);
-		if (!normalized.endsWith('/meta.json') || !normalized.includes('/logs/session/')) { return undefined; }
-		const meta = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-		if (meta?.runtime_path === 'session_api') { return MISTRAL_VIBE_DESKTOP_LABEL; }
-		return undefined;
+		return parseVibeSessionEditorVariant(filePath, fs.readFileSync(filePath, 'utf8'));
 	} catch { /* file unreadable — fall back to default */ }
 	return undefined;
+}
+
+function isVibeSessionMetaPath(filePath: string): boolean {
+	const normalized = normalizePathForComparison(filePath);
+	return normalized.endsWith('/meta.json') && normalized.includes('/logs/session/');
+}
+
+function parseVibeSessionEditorVariant(filePath: string, content: string): string | undefined {
+	if (!isVibeSessionMetaPath(filePath)) { return undefined; }
+	return JSON.parse(content)?.runtime_path === 'session_api' ? MISTRAL_VIBE_DESKTOP_LABEL : undefined;
 }
 
 /**

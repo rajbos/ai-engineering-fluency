@@ -353,6 +353,8 @@ import {
   getEditorNameFromRoot as _getEditorNameFromRoot,
   getRepoDisplayName as _getRepoDisplayName,
   detectEditorSource as _detectEditorSource,
+  primeSessionEditorVariant as _primeSessionEditorVariant,
+  withoutEditorVariantReads as _withoutEditorVariantReads,
   resolveSessionWorkspaceName as _resolveSessionWorkspaceName,
   isMcpTool as _isMcpTool,
   extractMcpServerName as _extractMcpServerName,
@@ -3541,6 +3543,16 @@ class CopilotTokenTracker implements vscode.Disposable {
 	}
 
 	/**
+	 * What the instant paint shows: the cache or, right after an update that changed the cache version,
+	 * the previous version's results. Without that the first start of an update showed no numbers at all
+	 * until every session had been parsed again.
+	 */
+	private getInstantPaintEntries(): [string, SessionFileCache][] {
+		const outdated = this.cacheManager.takeOutdatedEntries();
+		return this.cacheManager.cache.size > 0 ? this.getDeduplicatedCacheEntries() : _dedupeByNormalizedKeyKeepGreatest(outdated, data => data.mtime);
+	}
+
+	/**
 	 * Paints the status bar (and any already-open Details/Chart panels) straight
 	 * from the on-disk cache — no filesystem discovery, no fs.stat, no parsing —
 	 * so a cold boot shows real numbers within a second or two instead of sitting
@@ -3631,7 +3643,8 @@ class CopilotTokenTracker implements vscode.Disposable {
 			// catch it. This re-checks immediately before that read, the same way every other reader
 			// of `cache` (loadSharedSnapshotIfChanged(), writeSharedSnapshot()) already does.
 			await this.cacheManager.checkClearEpoch();
-			if (this.cacheManager.cache.size === 0) { return; }
+			const entries = this.getInstantPaintEntries();
+			if (entries.length === 0) { return; }
 
 			// Same window the real refresh bounds `preloaded` to (see _preloadSessionFiles()'s own
 			// fileLoadCutoffMs) — without it, this provisional paint could include cache entries the
@@ -3642,20 +3655,21 @@ class CopilotTokenTracker implements vscode.Disposable {
 			const instantPaintCutoffMs = Math.min(instantLast30DaysStartMs, instantLastMonthStartMs);
 
 			const preloaded: SessionFilePreload[] = [];
-			for (const [sessionFile, sessionData] of this.getDeduplicatedCacheEntries()) {
+			for (const [sessionFile, sessionData] of entries) {
 				if (!this.isUsableForInstantPaint(sessionData, instantPaintCutoffMs)) { continue; }
 				preloaded.push(this.preloadFromCacheEntry(sessionFile, sessionData));
 			}
 			if (preloaded.length === 0) { return; }
 
-			const { stats, dailyStats } = await this.calculateDetailedStats(undefined, preloaded);
+			const { stats, dailyStats } = await this.calculateDetailedStats(undefined, preloaded, true);
 			if (!this.canPublishInstantPaint(startedAtGeneration)) { return; }
 			this.recordDetailedStats(stats, startedAtGeneration);
 			this.lastDailyStats = dailyStats;
 			this._statsGeneration.daily = startedAtGeneration;
 			this.mergeIntoFullDailyStats(dailyStats, startedAtGeneration);
 			this.updateStatusBarAndTooltip(stats);
-			this.updateDetailsPanelIfOpen(stats, true);
+			// A panel opened before this paint is on the loading screen, which ignores a silent update.
+			this.updateDetailsPanelIfOpen(stats, !this._detailsPanelIsLoading);
 			this.updateChartPanelIfOpen(true);
 			this.log(`⚡ Instant first paint from ${preloaded.length} cached session file(s) (provisional — full scan still running)`);
 		} catch (error) {
@@ -3681,9 +3695,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 				queued++;
 			}
 			if (queued > 0) {
-				if (queued > 0) {
-			this.log(`Queued ${queued} uncached OpenCode DB session(s) for startup refresh`);
-		}
+				this.log(`Queued ${queued} uncached OpenCode DB session(s) for startup refresh`);
 				this.sessionDiscovery.clearCache();
 			}
 		} catch (error) {
@@ -5484,7 +5496,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		let queued = 0;
 		for (const [filePath, data] of entries) {
 			seen.add(_normalizePathForDedup(filePath));
-			const editor = editorSet ? this.detectEditorSource(filePath) : undefined;
+			const editor = editorSet ? _withoutEditorVariantReads(() => this.detectEditorSource(filePath)) : undefined;
 			if (editor && editor !== 'Unknown') { editorSet?.add(editor); }
 			if (!isStoppedWsl(filePath)) { queue.push(filePath); queued++; }
 			else if (!data.detailsOnly) { preloaded.push(this.preloadFromCacheEntry(filePath, data)); }
@@ -5492,10 +5504,10 @@ class CopilotTokenTracker implements vscode.Disposable {
 		return queued;
 	}
 
-	/** A preload entry built from cached data alone, without a stat (the instant paint, a stopped WSL distro). */
+	/** A preload entry built from cached data alone, without touching the file (the instant paint, a stopped WSL distro). */
 	private preloadFromCacheEntry(sessionFile: string, sessionData: SessionFileCache): SessionFilePreload {
 		const stat = { size: sessionData.size ?? 0, mtime: new Date(sessionData.mtime) } as unknown as import('fs').Stats;
-		const details = this.isSessionDataCountable(sessionFile, sessionData) ? this.buildMinimalPreloadDetails(sessionFile, stat, sessionData) : undefined;
+		const details = this.isSessionDataCountable(sessionFile, sessionData) ? _withoutEditorVariantReads(() => this.buildMinimalPreloadDetails(sessionFile, stat, sessionData)) : undefined;
 		return { sessionFile, mtime: sessionData.mtime, fileSize: sessionData.size ?? 0, sessionData, wasCached: true, details };
 	}
 
@@ -5587,7 +5599,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 				return await this.sessionDiscovery.getCopilotSessionFilesStreaming((batch) => {
 					if (editorSet) {
 						for (const file of batch) {
-							const editor = this.detectEditorSource(file);
+							const editor = _withoutEditorVariantReads(() => this.detectEditorSource(file));
 							if (editor && editor !== 'Unknown') { editorSet.add(editor); }
 						}
 					}
@@ -5669,7 +5681,9 @@ class CopilotTokenTracker implements vscode.Disposable {
 					}
 				}
 				processed++;
-				if (progressCallback) { progressCallback(processed, totalDiscovered); }
+				// Until discovery is done its count is only what it found so far, which made the percentage
+				// jump back and forth; the previous run's file count is the better total.
+				if (progressCallback) { progressCallback(processed, discoveryDone ? totalDiscovered : Math.max(totalDiscovered, this.cacheManager.expectedSessionCount)); }
 				// Checkpoint cache periodically during long-running preload. Skipped in sample-data
 				// mode for the same reason persistRefreshResult() never saves there — a mid-parse
 				// checkpoint writes straight to the shared on-disk snapshot too, bypassing that guard.
@@ -5841,6 +5855,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			missBudget.remaining--;
 		}
 		const sessionData = await this.getSessionFileDataCached(sessionFile, mtime, fileSize);
+		await _primeSessionEditorVariant(sessionFile, mtime); // so the label lookups from here on need no synchronous read
 		// Avoid the expensive full getSessionFileDetails parse (which calls _reconstructJsonlStateAsync
 		// for delta-based .jsonl files) during the hot preloading loop. Use the detail cache when
 		// already populated (e.g. warm run), or fall back to a lightweight stub built from sessionData.
@@ -5909,18 +5924,6 @@ class CopilotTokenTracker implements vscode.Disposable {
 		catch (err) { this.warn(`Failed to acquire refresh lock, proceeding as leader: ${err}`); isLeader = true; }
 		await this.beginRefreshTurn(isLeader);
 
-		// Piggyback the once-daily background worktree scan on the same leader election: only
-		// the window that won this refresh's leader lock may start it, and it runs detached
-		// (drip-throttled, can take far longer than this refresh cycle) so it never blocks it.
-		// The hourly cloud-agent and repository-PRs snapshot refreshes ride along for the same
-		// reason: they are leader-only GitHub API work that must not hold up the parse, and this
-		// also gives them a run at startup.
-		if (isLeader) {
-			void this.maybeStartBackgroundWorktreeScan();
-			void this.maybeRefreshAgentSessions();
-			void this.maybeRefreshRepoPrStats();
-		}
-
 		try {
 			return await this._runRefreshCore(silent, isLeader);
 		} catch (error) {
@@ -5938,6 +5941,15 @@ class CopilotTokenTracker implements vscode.Disposable {
 			return undefined;
 		} finally {
 			if (isLeader) {
+				// Piggyback the once-daily background worktree scan on the same leader election: only
+				// the window that won this refresh's leader lock may start it, and it runs detached
+				// (drip-throttled, can take far longer than this refresh cycle) so it never blocks it.
+				// The hourly cloud-agent and repository-PRs snapshot refreshes ride along for the same
+				// reason, and this also gives them a run at startup. Started only now, after the
+				// refresh: next to it, they competed with the first parse for disk and CPU.
+				void this.maybeStartBackgroundWorktreeScan();
+				void this.maybeRefreshAgentSessions();
+				void this.maybeRefreshRepoPrStats();
 				// Deliberately NOT stopping the heartbeat yet: it renews the refresh-lock's
 				// timestamp every 30s so a legitimately long save/checkpoint here isn't mistaken for
 				// an abandoned lock by handleExistingLock()'s 5-minute staleness check. Stopping it
@@ -6091,34 +6103,18 @@ class CopilotTokenTracker implements vscode.Disposable {
 
 		this.updateStatusBarAndTooltip(detailedStats);
 		this.updateChartPanelIfOpen(silent);
-		// These sub-steps report real sub-progress on the Details/Environmental loading screen —
-		// including computeAndUploadFluencyScore, which runs calculateMaturityScores() and an
-		// optional network upload on every non-silent refresh regardless of whether the Maturity
-		// panel is even open (see that method). Both panels' real HTML/data is published right
-		// after, not before: publishing Details earlier than this used to swap its loading screen
-		// away before these sub-steps were even sent, so it never actually showed the progress
-		// they report.
-		this.sendLoadingPanelMessage({
-			command: 'loadingStep', step: 'computing',
-			percentage: CopilotTokenTracker.REFRESH_STEP_PCT.analysis, label: l10n.t('loading.refresh.analyzingUsage'),
-		});
-		await this.updateAnalysisPanelIfOpen(silent, preloaded, startedAtGeneration);
-		if (this.isRefreshSuperseded(startedAtGeneration)) { return false; }
-		this.sendLoadingPanelMessage({
-			command: 'loadingStep', step: 'computing',
-			percentage: CopilotTokenTracker.REFRESH_STEP_PCT.fluency, label: l10n.t('loading.refresh.scoringFluency'),
-		});
-		await this.computeAndUploadFluencyScore(silent, preloaded, startedAtGeneration);
-		if (this.isRefreshSuperseded(startedAtGeneration)) { return false; }
-
-		// Published here, before evaluateAndSurfaceInsights() rather than after: that call can
-		// await an interactive insight toast (vscode.window.showInformationMessage()) that only
-		// resolves once the user acts on or dismisses it — sitting behind that await would leave
-		// Details/Environmental stuck on the loading screen for as long as the toast sits
-		// unanswered, even though the refresh itself finished. The "finalizing insights" sub-step
-		// this displaces was never going to be visible on the loading screen after this anyway.
+		// Everything Details and Environmental show is known by now, so they are published before the
+		// steps below: those took minutes on a machine with thousands of sessions (usage analysis and
+		// fluency scoring run on every non-silent refresh, whether or not their panels are open), and
+		// evaluateAndSurfaceInsights() can wait for the user to answer a toast. Until then both
+		// panels sat on the loading screen, or on older numbers, while the status bar was already current.
 		this.updateDetailsPanelIfOpen(detailedStats, silent);
 		this.updateEnvironmentalPanelIfOpen(detailedStats, silent);
+
+		await this.updateAnalysisPanelIfOpen(silent, preloaded, startedAtGeneration);
+		if (this.isRefreshSuperseded(startedAtGeneration)) { return false; }
+		await this.computeAndUploadFluencyScore(silent, preloaded, startedAtGeneration);
+		if (this.isRefreshSuperseded(startedAtGeneration)) { return false; }
 
 		await this.evaluateAndSurfaceInsights(startedAtGeneration);
 		if (this.isRefreshSuperseded(startedAtGeneration)) { return false; }
@@ -6202,7 +6198,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 
 		this.sendLoadingPanelMessage({
 			command: 'loadingStep', step: 'computing',
-			percentage: CopilotTokenTracker.REFRESH_STEP_PCT.stats, label: l10n.t('loading.refresh.calculatingStats'),
+			percentage: CopilotTokenTracker.REFRESH_STATS_STEP_PCT, label: l10n.t('loading.refresh.calculatingStats'),
 		});
 		this.showLoadingTooltipForStep('computing', silent);
 
@@ -6338,7 +6334,8 @@ class CopilotTokenTracker implements vscode.Disposable {
 			if (!silent) {
 				// Only touch the status bar text when the rounded percentage actually
 				// changes, to avoid needless status-bar relayout on every callback.
-				if (percentage !== lastPercentage) {
+				// With numbers already on show they stay: a percentage in their place hid them for the whole refresh.
+				if (percentage !== lastPercentage && !this.currentDetailedStats) {
 					lastPercentage = percentage;
 					this.setStatusBarText(l10n.t('statusBar.analyzingLogs', percentage.toString()));
 				}
@@ -6358,7 +6355,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 					// climbing percentage stays visible in the status bar text instead.
 					// Skip entirely when the loading panel is already open — it shows progress itself.
 					if (!this._detailsPanelIsLoading) {
-						if (!silent) { this.statusBarItem.tooltip = this.buildLoadingTooltipMarkdown('parsing'); }
+						this.showLoadingTooltipForStep('parsing', silent);
 					}
 				}
 			}
@@ -6422,9 +6419,17 @@ class CopilotTokenTracker implements vscode.Disposable {
 	/**
 	 * Shows the loading tooltip for `step`, unless this is a silent refresh or the Details panel is
 	 * already showing its own loading screen (which owns the tooltip while it is up).
+	 *
+	 * With numbers already on show (the instant paint at startup, a manual refresh) they and their
+	 * tooltip stay readable, with a spinner in front, until updateStatusBarAndTooltip() replaces them.
 	 */
-	private showLoadingTooltipForStep(step: 'discovering' | 'computing', silent: boolean): void {
-		if (!silent && !this._detailsPanelIsLoading) { this.statusBarItem.tooltip = this.buildLoadingTooltipMarkdown(step); }
+	private showLoadingTooltipForStep(step: 'discovering' | 'parsing' | 'computing', silent: boolean): void {
+		if (silent) { return; }
+		if (!this.currentDetailedStats) {
+			if (!this._detailsPanelIsLoading) { this.statusBarItem.tooltip = this.buildLoadingTooltipMarkdown(step); }
+		} else if (!this._statusBarBaseText.startsWith('$(loading~spin)')) {
+			this.setStatusBarText(`$(loading~spin) ${this._statusBarBaseText}`);
+		}
 	}
 
 	private buildLoadingTooltipMarkdown(step: 'discovering' | 'parsing' | 'computing', percentage?: number): vscode.MarkdownString {
@@ -6920,8 +6925,9 @@ class CopilotTokenTracker implements vscode.Disposable {
 		};
 	}
 
-	private async calculateDetailedStats(progressCallback?: (completed: number, total: number) => void, preloaded?: SessionFilePreload[]): Promise<{ stats: DetailedStats; dailyStats: DailyTokenStats[] }> {
+	private async calculateDetailedStats(progressCallback?: (completed: number, total: number) => void, preloaded?: SessionFilePreload[], provisional = false): Promise<{ stats: DetailedStats; dailyStats: DailyTokenStats[] }> {
 		await this.ensureCloudAgentCreditsLoaded();
+		const editorTypeOf = (file: string) => provisional ? _withoutEditorVariantReads(() => this.getEditorTypeFromPath(file)) : this.getEditorTypeFromPath(file);
 		const now = new Date();
 		const { todayUtcKey, monthUtcStartKey, lastMonthUtcStartKey, lastMonthUtcEndKey, last30DaysUtcStartKey, last30DaysStartMs, lastMonthStartMs } = computeUtcDateRanges(now);
 		const fileLoadCutoffMs = Math.min(last30DaysStartMs, lastMonthStartMs);
@@ -6953,11 +6959,11 @@ class CopilotTokenTracker implements vscode.Disposable {
 				if (!r) { skippedFiles++; continue; }
 				if (r.wasCached) { cacheHits++; } else { cacheMisses++; }
 				try {
-					aggregateInputs.push({ editorType: this.getEditorTypeFromPath(r.sessionFile), sessionData: r.sessionData, mtime: r.mtime, lastInteraction: r.sessionData.lastInteraction || r.details.lastInteraction, sessionFile: r.sessionFile });
+					aggregateInputs.push({ editorType: editorTypeOf(r.sessionFile), sessionData: r.sessionData, mtime: r.mtime, lastInteraction: r.sessionData.lastInteraction || r.details.lastInteraction, sessionFile: r.sessionFile });
 				} catch (fileError) { this.warn(`Error processing session file ${r.sessionFile}: ${fileError}`); }
 			}
 			// Sessions whose files are gone keep counting (issue #2728); skipped for sample data.
-			if (!this.isSampleDataModeActive()) { aggregateInputs.push(...this.cacheManager.usageHistory.toAggregateInputs(this.cacheManager.cache.keys(), p => this.getEditorTypeFromPath(p), fileLoadCutoffMs)); }
+			if (!this.isSampleDataModeActive()) { aggregateInputs.push(...this.cacheManager.usageHistory.toAggregateInputs(this.cacheManager.cache.keys(), editorTypeOf, fileLoadCutoffMs)); }
 
 			const aggregated = aggregatePeriodStats(aggregateInputs, { todayUtcKey, monthUtcStartKey, lastMonthUtcStartKey, lastMonthUtcEndKey, last30DaysUtcStartKey, last30DaysStartMs, lastMonthStartMs });
 			todayStats = aggregated.todayStats; monthStats = aggregated.monthStats;
@@ -7358,10 +7364,11 @@ class CopilotTokenTracker implements vscode.Disposable {
 					const mtime = fileStats.mtime.getTime();
 					const fileSize = fileStats.size;
 					if (mtime < cutoffMs) { return null; }
+					await _primeSessionEditorVariant(sessionFile, mtime);
 					return { sessionFile, sessionData: await this.getSessionFileDataCached(sessionFile, mtime, fileSize), mtime };
 				} finally {
 					if (onProgress) {
-						const editor = this.detectEditorSource(sessionFile);
+						const editor = _withoutEditorVariantReads(() => this.detectEditorSource(sessionFile));
 						if (editor && editor !== 'Unknown') { editors.add(editor); }
 						onProgress(++completed, sessionFiles.length, editors);
 					}
@@ -12690,18 +12697,12 @@ private async resetDismissedFluencyTips(): Promise<void> {
 	} as const;
 
 	/**
-	 * Percentages the main updateTokenStats() refresh reports for its own compute sub-steps,
-	 * mirroring EFFICIENCY_STEP_PCT above. Parsing owns everything below the first of these
-	 * (see loadingHtml.ts's 85%/compute-phase split); without sub-steps here the bar parked at
-	 * a fixed 96% for the whole compute phase on any panel (Environmental) that doesn't swap
-	 * away from the loading screen until this run fully returns. Stops at `fluency`: Details/
-	 * Environmental are published right after that step (see publishRefreshResult()), before
-	 * evaluateAndSurfaceInsights() — which can await an interactive toast — ever runs, so a
-	 * fourth "finalizing insights" sub-step would never actually be seen on a loading screen.
+	 * Percentage the main updateTokenStats() refresh reports for its compute step, mirroring
+	 * EFFICIENCY_STEP_PCT above. Parsing owns everything below it (see loadingHtml.ts's
+	 * 85%/compute-phase split). There are no later sub-steps: Details and Environmental get their
+	 * real content as soon as this one finishes (see publishRefreshResult()).
 	 */
-	private static readonly REFRESH_STEP_PCT = {
-		stats: 88, analysis: 92, fluency: 96,
-	} as const;
+	private static readonly REFRESH_STATS_STEP_PCT = 88;
 
 	/**
 	 * The Efficiency panel's failure state.
@@ -13543,7 +13544,7 @@ ${this.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
 			<title>${l10n.t('htmlTitle')}</title>
 		</head>
 		<body>
-			<div id="root"></div>
+			<div id="root"><p style="padding:16px;margin:0;opacity:.7;">${l10n.t('htmlTitleLoading')}</p></div>
 			<script nonce="${nonce}">window.__INITIAL_DETAILS__ = ${initialData};</script>
 			${this.getJsonConfigScript(nonce)}
 			${this.extensionPointButtonsScript(nonce)}
