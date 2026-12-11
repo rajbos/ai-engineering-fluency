@@ -21,7 +21,9 @@ import { addSessionIdToDay, opaqueSessionId, sessionCountsAsSession } from './se
 export const COPILOT_EDITOR_NAMES = new Set([
 	'VS Code', 'VS Code Insiders', 'VS Code Exploration',
 	'VS Code Server', 'VS Code Server (Insiders)', 'VSCodium',
-	'Visual Studio', 'JetBrains', 'Copilot CLI', 'Copilot CLI (App)', 'MS Scout (Copilot CLI)',
+	'Visual Studio', 'JetBrains', 'Copilot CLI', 'Copilot App', 'MS Scout (Copilot CLI)',
+	// Pre-rename label of 'Copilot App', still found in data synced or cached before the rename.
+	'Copilot CLI (App)',
 ]);
 
 /**
