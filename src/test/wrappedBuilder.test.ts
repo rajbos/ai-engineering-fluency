@@ -136,13 +136,14 @@ test('buildWrappedData: rankings are sorted, share the period total and merge di
 		input(session({ '2026-02-02': 3000 }, { repository: 'https://github.com/acme/api.git' }, 'model-a'), 'VS Code', '/a'),
 		input(session({ '2026-02-03': 1000 }, { repository: 'git@github.com:acme/api.git' }, 'model-b'), 'Claude Code', '/b'),
 		input(session({ '2026-02-04': 1000 }, {}, 'model-b'), 'Claude Code', '/c'),
+		input(session({ '2026-02-05': 500 }, { repository: 'api' }, 'model-b'), 'Copilot CLI (App)', '/d'),
 	], OPTIONS).periods.year;
-	assert.deepEqual(year.models.map(m => [m.name, m.value]), [['model-a', 3000], ['model-b', 2000]]);
-	assert.equal(year.models[0].share, 0.6);
+	assert.deepEqual(year.models.map(m => [m.name, m.value]), [['model-a', 3000], ['model-b', 2500]]);
 	assert.equal(year.modelCount, 2);
-	assert.deepEqual(year.editors.map(e => [e.name, e.value]), [['VS Code', 3000], ['Claude Code', 2000]]);
-	assert.deepEqual(year.repositories.map(r => [r.name, r.value]), [['acme/api', 4000]], 'both remote spellings are one repository; Unknown is not ranked');
+	assert.deepEqual(year.editors.map(e => [e.name, e.value]), [['VS Code', 3000], ['Claude Code', 2000], ['Copilot App', 500]]);
+	assert.deepEqual(year.repositories.map(r => [r.name, r.value]), [['acme/api', 4500]], 'remote spellings and the bare folder name are one repository; Unknown is not ranked');
 	assert.equal(year.repositories[0].share, 1);
+	assert.equal(year.repositoryCount, 1);
 });
 
 test('buildWrappedData: model families and products group the detailed rankings', () => {
