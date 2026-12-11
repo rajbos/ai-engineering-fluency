@@ -28,6 +28,15 @@ const legacyAnyFiles = Object.keys(baselineRules["@typescript-eslint/no-explicit
 const MAX_LINES = 6000;
 const oversizedFiles = { "vscode-extension/src/extension.ts": 11141 };
 
+// Calls that stop the thread until the disk or another process answers. On the extension host that is
+// the thread handling every click in VS Code, for every extension.
+const blockingCalls = [
+    ...["access", "appendFile", "close", "copyFile", "cp", "exists", "fstat", "lstat", "mkdir", "mkdtemp", "open", "opendir", "read",
+        "readdir", "readFile", "readlink", "realpath", "rename", "rm", "rmdir", "stat", "truncate", "unlink", "utimes", "write", "writeFile"],
+    ...["exec", "execFile", "spawn"],
+].map(name => `${name}Sync`);
+const blockingCallMessage = "This blocks the extension host, and with it every click in VS Code. Use the asynchronous version, above all for anything done once per session.";
+
 export default [
   ...typescriptEslint.configs["flat/recommended"].map(c => ({ ...c, files: ["**/*.ts"] })),
   {
@@ -88,6 +97,9 @@ export default [
             },
         ],
 
+        // Held by the lint-baseline.json ratchet: existing calls stay, a file cannot add one.
+        "no-restricted-properties": ["warn", ...blockingCalls.map(property => ({ property, message: blockingCallMessage }))],
+
         // Complexity rules — violations are warnings (informational, do not break the build)
         "complexity": ["warn", 15],
         "sonarjs/cognitive-complexity": ["warn", 15],
@@ -123,4 +135,9 @@ export default [
 {
     files: ["**/*.test.ts", "**/test/**/*.ts"],
     rules: { "@typescript-eslint/no-explicit-any": "off" },
+},
+{
+    // Not on the extension host: tests, webviews, the CLI, and the analysis worker thread's entry point.
+    files: ["**/*.test.ts", "**/test/**/*.ts", "**/webview/**/*.ts", "**/cli/**/*.ts", "**/analysis/analysisWorker.ts"],
+    rules: { "no-restricted-properties": "off" },
 }];
