@@ -18,9 +18,9 @@ export function videoSlides(period: WrappedPeriodData): WrappedSlide[] {
 	return buildSlides(videoPeriod(period));
 }
 
-/** Seconds a slide is on screen in the video: shorter than in the panel, where people read at their own pace. */
+/** Seconds a slide is on screen in the video: the same pace as autoplay in the panel. */
 export function videoSlideSeconds(id: WrappedSlide['id']): number {
-	return Math.min(6, Math.max(3.4, slideSeconds(id) * 0.4));
+	return slideSeconds(id);
 }
 
 /** Where people get the extension, as the shoutout before the summary card spells it out. */

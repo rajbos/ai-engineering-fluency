@@ -5,7 +5,7 @@ import { buildWrappedData } from '../../../src/wrappedBuilder';
 import type { WrappedPeriodData } from '../../../src/wrappedData';
 import { readMp4 } from '../../src/wrappedPanel';
 import { writeMp4 } from '../../src/webview/wrapped/mp4';
-import { buildSlides } from '../../src/webview/wrapped/slides';
+import { buildSlides, slideSeconds } from '../../src/webview/wrapped/slides';
 import { PROJECT_URL, videoPeriod, videoShoutout, videoSlides, videoSlideSeconds } from '../../src/webview/wrapped/videoPlan';
 
 const NOW = new Date(2026, 11, 9, 12, 0, 0);
@@ -47,10 +47,12 @@ test('wrapped video: keeps the story and the repository count, and leaves the pa
 	assert.equal(period.habits.skills?.length, 1);
 });
 
-test('wrapped video: slides are shorter than in the panel but stay readable', () => {
-	assert.equal(videoSlideSeconds('intro'), 3.4);
-	assert.equal(videoSlideSeconds('moments'), 6);
-	assert.ok(videoSlideSeconds('models') > videoSlideSeconds('intro'));
+test('wrapped video: slides stay up as long as autoplay keeps them in the panel', () => {
+	for (const id of ['intro', 'models', 'moments', 'summary'] as const) {
+		assert.equal(videoSlideSeconds(id), slideSeconds(id));
+	}
+	assert.equal(videoSlideSeconds('intro'), 8);
+	assert.equal(videoSlideSeconds('moments'), 18);
 });
 
 test('wrapped video: the shoutout before the summary says where to get the extension', () => {
