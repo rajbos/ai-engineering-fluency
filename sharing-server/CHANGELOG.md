@@ -4,6 +4,9 @@ All notable changes to the sharing server (`@rajbos/ai-engineering-fluency-shari
 
 ## [Unreleased]
 
+### Upgrade notes
+- Public Wrapped links were removed before any release. A server that ran an unreleased build may still hold a `wrapped_shares` table, which nothing reads, serves or purges any more. If `WRAPPED_SHARING_ENABLED` was ever `true` there, back up the database and delete the published reviews with `sqlite3 /data/sharing.db "DROP TABLE IF EXISTS wrapped_shares;"` (use your `DB_PATH` if it differs)
+
 ## [0.4.0] - 2026-11-26
 
 ### Upgrade notes
