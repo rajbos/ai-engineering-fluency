@@ -212,6 +212,8 @@ test('buildSlides: the models slide leads with the family and the spend slide sp
 	const slides = buildSlides(period);
 	const models = slides.find(slide => slide.id === 'models');
 	assert.ok(models?.html.includes('<h2 class="headline" data-reveal>Claude Opus</h2>'), models?.html);
+	assert.ok(models?.html.includes('<span class="rank-name" title="Claude Sonnet">Claude Sonnet</span>'), 'the ranking lists families');
+	assert.ok(!models?.html.includes('claude-opus-4.5'), 'versions are not ranked on the slide');
 	const spend = slides.find(slide => slide.id === 'spend');
 	assert.ok(spend, 'a period with an estimated cost gets the spend slide');
 	assert.ok(spend.html.includes('GitHub Copilot') && spend.html.includes('Claude Code'), spend.html);
@@ -219,6 +221,25 @@ test('buildSlides: the models slide leads with the family and the spend slide sp
 	assert.equal(slides.indexOf(spend), places + 1, 'spend follows the places slide');
 	const unpriced = buildWrappedData([{ editor: 'VS Code', session: entry('model-without-a-price', 1000), sessionFile: '/a' }], { now: NOW, toolNameMap: {}, modelPricing: {} }).periods.year;
 	assert.equal(buildSlides(unpriced).some(slide => slide.id === 'spend'), false, 'no estimate, no spend slide');
+});
+
+test('buildSlides: the models slide tells what stood out: a rising family and one only tried', () => {
+	const usage = (model: string, tokens: number) => ({ [model]: { inputTokens: tokens / 2, outputTokens: tokens / 2, sessions: 1 } });
+	const entry = (model: string, days: Record<string, number>): SessionFileCache => {
+		const tokens = Object.values(days).reduce((sum, value) => sum + value, 0);
+		const dailyRollups: NonNullable<SessionFileCache['dailyRollups']> = {};
+		for (const [day, value] of Object.entries(days)) { dailyRollups[day] = { tokens: value, actualTokens: 0, thinkingTokens: 0, interactions: 2, modelUsage: usage(model, value) }; }
+		return cached({ tokens, modelUsage: usage(model, tokens), dailyRollups });
+	};
+	const period = buildWrappedData([
+		{ editor: 'VS Code', session: entry('claude-sonnet-4.5', { '2026-03-02': 90_000 }), sessionFile: '/a' },
+		{ editor: 'VS Code', session: entry('claude-opus-4.6', { '2026-11-20': 90_000 }), sessionFile: '/b' },
+		{ editor: 'VS Code', session: entry('deepseek-v3', { '2026-05-10': 500, '2026-05-12': 500 }), sessionFile: '/c' },
+	], { now: NOW, toolNameMap: {}, modelPricing: {} }).periods.year;
+	const html = buildSlides(period).find(slide => slide.id === 'models')?.html ?? '';
+	assert.ok(html.includes('On the rise') && html.includes('Claude Opus is new'), html);
+	assert.ok(html.includes('Side quest') && html.includes('You tried DeepSeek in one session over 2 days.'), html);
+	assert.ok(html.includes('from 3 families'), html);
 });
 
 test('buildSlides: tasks, skills and edits, and context-window moments get their slides only when there is data', () => {
