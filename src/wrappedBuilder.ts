@@ -28,7 +28,7 @@ import { lookupKnownToolName } from './utils/toolUtils';
 import { getModelDisplayName } from './webview/shared/modelUtils';
 import { getRepoDisplayName } from './workspaceHelpers';
 import { WRAPPED_PERIOD_IDS } from './wrappedData';
-import { getEditorProduct, getModelFamily } from './wrappedGroups';
+import { getEditorProduct, getModelFamily, getWrappedEditorName, groupRepositories } from './wrappedGroups';
 import type {
 	WrappedArchetype, WrappedArchetypeId, WrappedChronotype, WrappedData, WrappedHabits, WrappedJourneyPoint, WrappedPeriodData,
 	WrappedMonth, WrappedPeriodId, WrappedRankedItem, WrappedRhythm, WrappedStreak, WrappedTotals,
@@ -473,7 +473,7 @@ function buildSpend(merged: MergedDays, pricing: WrappedBuildOptions['modelPrici
 	}
 	return {
 		products: rank(groupCounts(editorCosts, getEditorProduct), name => name),
-		editors: rank(editorCosts, name => name),
+		editors: rank(editorCosts, getWrappedEditorName),
 	};
 }
 
@@ -561,8 +561,9 @@ function buildPeriod(window: PeriodWindow, allDays: readonly DailyTokenStats[], 
 	const peak = days.reduce<DailyTokenStats | undefined>((best, day) => (!best || day.tokens > best.tokens ? day : best), undefined);
 	const habitAcc = accumulateHabits(sessions);
 	const models = modelTokens(merged.modelUsage);
-	const repositories = { ...merged.repositories };
-	delete repositories.Unknown;
+	const rawRepositories = { ...merged.repositories };
+	delete rawRepositories.Unknown;
+	const repositories = groupRepositories(rawRepositories, getRepoDisplayName);
 	return {
 		id: window.id,
 		...(window.year !== undefined ? { year: window.year } : {}),
@@ -576,10 +577,10 @@ function buildPeriod(window: PeriodWindow, allDays: readonly DailyTokenStats[], 
 		models: rank(models, getModelDisplayName),
 		modelCount: Object.keys(models).length,
 		modelFamilies: rank(models, getModelFamily),
-		editors: rank(merged.editors, name => name),
+		editors: rank(merged.editors, getWrappedEditorName),
 		products: rank(groupCounts(merged.editors, getEditorProduct), name => name),
 		spend: buildSpend(merged, options.modelPricing),
-		repositories: rank(repositories, getRepoDisplayName),
+		repositories: rank(repositories, name => name),
 		repositoryCount: Object.keys(repositories).length,
 		languages: rank(languageLines(merged.languages), extension => extension),
 		habits: toHabits(habitAcc, options.toolNameMap),

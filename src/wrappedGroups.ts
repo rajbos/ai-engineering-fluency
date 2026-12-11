@@ -29,6 +29,47 @@ export function getEditorProduct(editor: string): string {
 	return PRODUCT_PREFIXES.find(([prefix]) => editor.startsWith(prefix))?.[1] ?? editor;
 }
 
+/** Shorter Wrapped labels for editors whose full name is clumsy on a card. */
+const WRAPPED_EDITOR_NAMES: Readonly<Record<string, string>> = { 'Copilot CLI (App)': 'Copilot App' };
+
+/** The name Wrapped shows for an editor. */
+export function getWrappedEditorName(editor: string): string {
+	return Object.hasOwn(WRAPPED_EDITOR_NAMES, editor) ? WRAPPED_EDITOR_NAMES[editor] : editor;
+}
+
+/**
+ * Groups repository keys into one entry per repository. Keys are remote URLs in any spelling
+ * or, from sources that only know the folder, a bare name. Spellings that differ only in case
+ * count together, and a bare name joins the one `owner/name` repository it matches (it stays
+ * on its own when no repository, or several, end in that name).
+ */
+export function groupRepositories(counts: Record<string, number>, displayName: (key: string) => string): Record<string, number> {
+	const byLower = new Map<string, { name: string; value: number }>();
+	for (const [key, value] of Object.entries(counts)) {
+		const name = displayName(key);
+		const lower = name.toLowerCase();
+		const entry = byLower.get(lower);
+		if (entry) { entry.value += value; } else { byLower.set(lower, { name, value }); }
+	}
+	const ownersByRepo = new Map<string, string[]>();
+	for (const lower of byLower.keys()) {
+		const slash = lower.lastIndexOf('/');
+		if (slash < 0) { continue; }
+		const repo = lower.slice(slash + 1);
+		ownersByRepo.set(repo, [...(ownersByRepo.get(repo) ?? []), lower]);
+	}
+	for (const [lower, entry] of [...byLower.entries()]) {
+		if (lower.includes('/')) { continue; }
+		const matches = ownersByRepo.get(lower);
+		if (matches?.length !== 1) { continue; }
+		byLower.get(matches[0])!.value += entry.value;
+		byLower.delete(lower);
+	}
+	const grouped: Record<string, number> = {};
+	for (const { name, value } of byLower.values()) { grouped[name] = value; }
+	return grouped;
+}
+
 /** Id words that say how a model was served, not which model it is. */
 const NOISE_WORDS = new Set(['latest', 'preview', 'fast', 'mode', 'free', 'turbo', 'exp', 'experimental']);
 /** Words written in capitals in model names. */
