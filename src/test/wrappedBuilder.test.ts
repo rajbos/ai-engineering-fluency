@@ -139,6 +139,7 @@ test('buildWrappedData: rankings are sorted, share the period total and merge di
 		input(session({ '2026-02-05': 500 }, { repository: 'api' }, 'model-b'), 'Copilot CLI (App)', '/d'),
 	], OPTIONS).periods.year;
 	assert.deepEqual(year.models.map(m => [m.name, m.value]), [['model-a', 3000], ['model-b', 2500]]);
+	assert.equal(year.models[0].share, 3000 / 5500);
 	assert.equal(year.modelCount, 2);
 	assert.deepEqual(year.editors.map(e => [e.name, e.value]), [['VS Code', 3000], ['Claude Code', 2000], ['Copilot App', 500]]);
 	assert.deepEqual(year.repositories.map(r => [r.name, r.value]), [['acme/api', 4500]], 'remote spellings and the bare folder name are one repository; Unknown is not ranked');
