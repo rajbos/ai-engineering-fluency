@@ -31,6 +31,7 @@ The shared nav row (`src/webview/shared/buttonConfig.ts`, `NAV_ORDER`) is the ca
 | Fluency Score | `maturity` | — | How mature is my AI engineering practice? |
 | Efficiency | `efficiency` | 9 tabs | Am I getting more output per dollar over time? |
 | Environmental Impact | `environmental` | — | What is the energy/water/carbon footprint? |
+| Wrapped | `wrapped` | — | What did my year (or last 90 / 30 days) with AI look like? |
 | Diagnostics | `diagnostics` | 2 groups → 10 tabs | Is the extension itself seeing my data correctly? |
 | Team Dashboard | `dashboard` | 2 tabs | How does my team compare? (only when a backend is configured) |
 

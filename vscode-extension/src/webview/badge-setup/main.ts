@@ -1,5 +1,6 @@
 // Badge setup webview
 import { buttonHtml, getNavButtons } from '../shared/buttonConfig';
+import { wireNavButtons } from '../shared/navButtons';
 import { setHtml } from '../shared/domUtils';
 import { escapeHtml, formatAbsoluteDate, formatNumber } from '../shared/formatUtils';
 import { localize, localizeFormat } from '../shared/localization';
@@ -48,18 +49,6 @@ const LINK_LABEL_KEYS: Record<BadgeLinkId, string> = {
 	tufty: 'badge.link.tufty',
 	badgeware: 'badge.link.badgeware',
 	badgewareDocs: 'badge.link.badgewareDocs',
-};
-
-const NAV_COMMANDS: Record<string, string> = {
-	'btn-details': 'showDetails',
-	'btn-chart': 'showChart',
-	'btn-usage': 'showUsageAnalysis',
-	'btn-maturity': 'showMaturity',
-	'btn-efficiency': 'showEfficiency',
-	'btn-environmental': 'showEnvironmental',
-	'btn-diagnostics': 'showDiagnostics',
-	'btn-dashboard': 'showDashboard',
-	'btn-refresh': 'refresh',
 };
 
 let lastSync: BadgeLastSync | undefined = initialData?.lastSync;
@@ -243,9 +232,7 @@ function layoutHtml(): string {
 }
 
 function wire(): void {
-	for (const [id, command] of Object.entries(NAV_COMMANDS)) {
-		document.getElementById(id)?.addEventListener('click', () => { vscode.postMessage({ command }); });
-	}
+	wireNavButtons(vscode);
 	document.getElementById('btn-badge-sync')?.addEventListener('click', () => {
 		syncing = true;
 		statusMessage = localize('badge.sync.running');

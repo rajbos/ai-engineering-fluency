@@ -1,6 +1,6 @@
 # Wrapped
 
-**Command:** `AI Engineering Fluency: Show Wrapped (Your Year in Review)` (`aiEngineeringFluency.showWrapped`), also the **Wrapped** button in the Details view's button row
+**Command:** `AI Engineering Fluency: Show Wrapped (Your Year in Review)` (`aiEngineeringFluency.showWrapped`), also the **Wrapped** button in the navigation row of every view
 
 A year-in-review of how you built with AI, told as a short story of animated slides over a 3D
 scene. Everything is computed on this machine from the session logs the extension already
@@ -49,7 +49,7 @@ A slide is left out when the period has nothing to say for it.
 | How you changed | The first month against the latest: tokens per active day, share of prompts in agent modes, tool calls per session. Needs two months with at least three active days each. |
 | Fluency over time | Year period only. A radar of the six fluency categories that moves from quarter to quarter, the category that gained the most stages, and the overall stage per quarter. See [Fluency per quarter](#fluency-per-quarter) |
 | Month by month | Tokens per month as labelled bars, the biggest month, and the way into **How this was counted**. Needs two months with activity |
-| That's a wrap | A summary card you can save as a PNG, a one-paragraph text summary to copy, and a link you can publish |
+| That's a wrap | A summary card you can save as a PNG, the whole story as a video, a one-paragraph text summary to copy, and a link you can publish |
 
 ## Checking the numbers
 
@@ -128,9 +128,13 @@ quarter's last day, or up to today for the quarter still running.
 
 ## Sharing
 
-Three ways, all from the last slide:
+Four ways, all from the last slide:
 
 - **Save image** writes the summary card (1080 × 1350 PNG) to a file you choose.
+- **Save video** renders the story to a silent 1920 × 1080 MP4 and asks where to save it. It is
+  made for sharing, so **repository, skill and MCP server names are left out**; the counts stay,
+  and so does the estimated spend. Keep the tab open while it renders, and press the button again
+  to cancel.
 - **Copy summary** puts a short text version on the clipboard.
 - **Share a link** publishes the review to your team server and copies a link anyone can open
   without signing in. The page replays a short version of the story and unfurls with the
@@ -151,6 +155,12 @@ what the page will show:
 The summary card is the image you see on the slide, so check it shows what you want public.
 The published page plays by itself; viewers can also swipe left and right, use the arrow keys,
 or tap the progress bars, and Space pauses it.
+
+### Feedback
+
+**Report an issue or wish** on the last slide asks whether something is wrong or you have a wish, and
+opens the matching new-issue form on GitHub. Only the title is filled in: nothing from your review
+is included, and nothing is sent until you submit the form.
 
 ### How long a shared link lasts
 

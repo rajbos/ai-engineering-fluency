@@ -1,5 +1,6 @@
 // Import shared utilities
 import { BUTTONS, getNavButtons } from "../shared/buttonConfig";
+import { wireNavButtons } from "../shared/navButtons";
 import { createButton, el, setHtml } from "../shared/domUtils";
 import { escapeHtml, formatCost, formatNumber, formatCompact, setCompactNumbers } from "../shared/formatUtils";
 import { getModelDisplayName } from "../../../../src/webview/shared/modelUtils";
@@ -705,43 +706,13 @@ function showTeamServerView(url: string, failureMessage?: string): void {
 }
 
 function wireButtons(): void {
-  document.getElementById("btn-refresh")?.addEventListener("click", () => {
-    vscode.postMessage({ command: "refresh" });
-  });
-
   document
     .getElementById("btn-configure-backend")
     ?.addEventListener("click", () => {
       vscode.postMessage({ command: "configureBackend" });
     });
 
-  document.getElementById("btn-details")?.addEventListener("click", () => {
-    vscode.postMessage({ command: "showDetails" });
-  });
-
-  document.getElementById("btn-chart")?.addEventListener("click", () => {
-    vscode.postMessage({ command: "showChart" });
-  });
-
-  document.getElementById("btn-usage")?.addEventListener("click", () => {
-    vscode.postMessage({ command: "showUsageAnalysis" });
-  });
-
-  document.getElementById("btn-diagnostics")?.addEventListener("click", () => {
-    vscode.postMessage({ command: "showDiagnostics" });
-  });
-
-  document.getElementById("btn-maturity")?.addEventListener("click", () => {
-    vscode.postMessage({ command: "showMaturity" });
-  });
-  document.getElementById("btn-environmental")?.addEventListener("click", () => {
-    vscode.postMessage({ command: "showEnvironmental" });
-  });
-  document.getElementById("btn-efficiency")?.addEventListener("click", () => {
-    vscode.postMessage({ command: "showEfficiency" });
-  });
-
-  // Note: No dashboard button handler - users are already on the dashboard
+  wireNavButtons(vscode);
   wireExtensionPointButtons(vscode);
 }
 

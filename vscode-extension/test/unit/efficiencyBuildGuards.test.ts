@@ -385,7 +385,7 @@ test('wiring: the Efficiency sink and build queue use the tested helpers', () =>
 	// outlived its panel must still be barred from drawing its result over the replacement.
 	assert.equal(
 		EXTENSION_SRC.split('this.efficiencyPanel !== panel').length - 1,
-		5,
+		7, // includes showProvisionalEfficiency() and its caller, which re-check after waiting for the scan
 		'each Efficiency render path must keep its own panel-identity check',
 	);
 	// The build is wrapped rather than passed straight through, so the queue can tell a build that

@@ -484,7 +484,9 @@ import { toLocalDayKey, toUtcDayKey } from '../../src/utils/dayKeys';
 import { buildRecentSessionBuckets as bucketRecentSessions, collectSessionModelIds } from '../../src/recentSessions';
 import { determineOnboardingAction } from './onboarding';
 import { buildBarSvg, buildTwoSegmentBarSvg } from './tooltipBars';
-import { StatsLoadingState } from './statsLoadingState';
+import { MAX_SCAN_WAIT_MS, StatsLoadingState } from './statsLoadingState';
+import { roundRobinSelect } from './roundRobinSelect';
+import { dedupePathList } from './dedupePathList';
 import { generateLoadingSvg } from './loadingTooltipSvg';
 import { registerBadgeSetup, type BadgeSnapshot } from './badge/registerBadgeSetup';
 import { registerUsageHistoryCommands } from './usageHistoryCommands';
@@ -1779,7 +1781,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 	 */
 	private _hasCompletedRealRefresh = false;
 	/** Whether the numbers on show are still being filled in; see statsLoadingState.ts. */
-	private readonly statsLoading = new StatsLoadingState<SessionFilePreload>(() => [this.detailsPanel, this.environmentalPanel, this.analysisPanel, this.maturityPanel]);
+	private readonly statsLoading = new StatsLoadingState<SessionFilePreload>(() => [this.detailsPanel, this.environmentalPanel, this.analysisPanel, this.maturityPanel, this.chartPanel]);
 	/**
 	 * OpenCode DB virtual session paths discovered at startup that are missing from the
 	 * persisted cache. These paths bypass the mtime cutoff once so new DB sessions are
@@ -10932,7 +10934,10 @@ class CopilotTokenTracker implements vscode.Disposable {
 	private async provisionalUsageStats(): Promise<UsageAnalysisStats | undefined> {
 		const held = this.statsLoading.heldFor(this._cacheGeneration);
 		if (!held || this.currentUsageAnalysisStats) { return this.currentUsageAnalysisStats; }
-		return this.calculateUsageAnalysisStats(true, held, this._cacheGeneration);
+		const stats = await this.calculateUsageAnalysisStats(true, held, this._cacheGeneration);
+		// Good enough to show meanwhile, not to keep: a later view must not read it as the full result.
+		void this.statsLoading.whenSettled().then(() => { delete this._statsGeneration.usage; });
+		return stats;
 	}
 
 	/**
@@ -12378,6 +12383,8 @@ private async resetDismissedFluencyTips(): Promise<void> {
 		void (async () => {
 			let generation = this._cacheGeneration;
 			try {
+				await this.showProvisionalEfficiency(panel);
+				if (this.efficiencyPanel !== panel) { return; }
 				const data = await this.runEfficiencyBuild(startedAt => {
 					generation = startedAt;
 					return this.buildEfficiencyViewData(false, this.efficiencyLoadingSink(), generation);
@@ -12404,13 +12411,37 @@ private async resetDismissedFluencyTips(): Promise<void> {
 		})();
 	}
 
+	/**
+	 * During the first scan: shows Efficiency built from the cached sessions the status bar already
+	 * shows, marked as still loading, then waits for that scan so the full build after it finds every
+	 * session parsed. Returns at once when there are no such sessions.
+	 */
+	private async showProvisionalEfficiency(panel: vscode.WebviewPanel): Promise<void> {
+		const generation = this._cacheGeneration;
+		const held = this.statsLoading.heldFor(generation);
+		const dailyStats = this.currentFullDailyStats ?? this.currentDailyStats;
+		if (!held || !dailyStats) { return; }
+		try {
+			const usage = await this.provisionalUsageStats();
+			if (!usage) { return; }
+			const data = await this.assembleEfficiencyViewData({ dailyStats, usage, sessionInputs: this.toEfficiencySessionInputs(held) });
+			if (!this.statsLoading.active || this.efficiencyPanel !== panel || !this.mayPublishAt(generation)) { return; }
+			await this.renderEfficiencyData(panel, data, true);
+			await this.statsLoading.whenSettled(MAX_SCAN_WAIT_MS);
+			// Waited long enough: the full build must not reuse the incomplete usage stats.
+			if (this.statsLoading.active) { delete this._statsGeneration.usage; }
+		} catch (error) {
+			this.warn(`Efficiency could not be built from the cached sessions, waiting for the full build: ${error}`);
+		}
+	}
+
 	private async refreshEfficiencyPanel(): Promise<void> {
 		const panel = this.efficiencyPanel;
 		if (!panel) { return; }
 		this.log('🔄 Refreshing Efficiency view');
 		this.ttftScanCache.clear();
-		// Refresh forces all three walks to recompute, so it is as slow as a cold open —
-		// show the same loading screen with live progress rather than a frozen view.
+		// Refresh forces all three walks to recompute, so it is as slow as a cold open: the figures
+		// on show stay, marked as still loading, or the loading screen goes up when there are none.
 		let data: EfficiencyViewData;
 		// Captured inside the queued callback, not here: a refresh waiting behind another build
 		// reads the caches as they are when it finally runs, so a clear that lands during that
@@ -12419,9 +12450,12 @@ private async resetDismissedFluencyTips(): Promise<void> {
 		try {
 			data = await this.runEfficiencyBuild(async startedAt => {
 				generation = startedAt;
-				// Swap in the loading screen only once this refresh actually starts; queued
-				// behind an initial build, it would otherwise blank the panel and sit there.
-				if (this.efficiencyPanel === panel) { this.installEfficiencyDocument(panel, this.getLoadingHtml(panel.webview)); }
+				// Only once this refresh actually starts; queued behind an initial build, the
+				// loading screen would otherwise blank the panel and sit there.
+				if (this.efficiencyPanel === panel) {
+					if (this._lastEfficiencyViewData) { void panel.webview.postMessage({ command: 'statsLoading', loading: true }); }
+					else { this.installEfficiencyDocument(panel, this.getLoadingHtml(panel.webview)); }
+				}
 				return this.buildEfficiencyViewData(true, this.efficiencyLoadingSink(), generation);
 			});
 			// Same reasoning as the initial build: show something now — the last good payload if
@@ -12470,9 +12504,9 @@ private async resetDismissedFluencyTips(): Promise<void> {
 	 * publishing it when it disagrees with what was just rendered closes that race; the replay
 	 * buffer holds the message until the new document announces readiness.
 	 */
-	private async renderEfficiencyData(panel: vscode.WebviewPanel, data: EfficiencyViewData): Promise<void> {
+	private async renderEfficiencyData(panel: vscode.WebviewPanel, data: EfficiencyViewData, statsLoading = false): Promise<void> {
 		this._lastEfficiencyViewData = data;
-		this.installEfficiencyDocument(panel, this.getEfficiencyHtml(panel.webview, data));
+		this.installEfficiencyDocument(panel, this.getEfficiencyHtml(panel.webview, data, statsLoading));
 		await this.notifyEfficiencyValueSignals();
 	}
 
@@ -12574,21 +12608,27 @@ private async resetDismissedFluencyTips(): Promise<void> {
 		const startedAtGeneration = originGeneration ?? this._cacheGeneration;
 		const now = new Date();
 		const cutoff = new Date(now.getFullYear(), now.getMonth(), now.getDate() - weeksBack * 7);
-		const inputs: EfficiencySessionInput[] = [];
+		let inputs: EfficiencySessionInput[] = [];
 		try {
 			const { results } = await this.loadUsageSessionFiles(undefined, cutoff.getTime());
-			for (const r of results) {
-				if (!r || r.sessionData.interactions === 0) { continue; }
-				// Must be the same resolver `calculateDailyStats` uses for `editorUsage`,
-				// or an editor filter would match the daily aggregates and miss the
-				// session-derived behaviour for the same editor.
-				inputs.push(_toEfficiencySessionInput(r.sessionData, this.computeLastActivityKey(r.sessionData, r.mtime), this.getEditorTypeFromPath(r.sessionFile)));
-				_addVendorSession(inputs, r.sessionData, this.computeLastActivityKey(r.sessionData, r.mtime), this.getEditorTypeFromPath(r.sessionFile));
-			}
+			inputs = this.toEfficiencySessionInputs(results);
 			this.lastEfficiencySessionInputs = inputs;
 			this._statsGeneration.sessionInputs = startedAtGeneration;
 		} catch (error) {
 			this.error('Error collecting efficiency session inputs:', error);
+		}
+		return inputs;
+	}
+
+	private toEfficiencySessionInputs(sessions: (Pick<SessionFilePreload, 'sessionFile' | 'sessionData' | 'mtime'> | null | undefined)[]): EfficiencySessionInput[] {
+		const inputs: EfficiencySessionInput[] = [];
+		for (const r of sessions) {
+			if (!r || r.sessionData.interactions === 0) { continue; }
+			// Must be the same resolver `calculateDailyStats` uses for `editorUsage`,
+			// or an editor filter would match the daily aggregates and miss the
+			// session-derived behaviour for the same editor.
+			inputs.push(_toEfficiencySessionInput(r.sessionData, this.computeLastActivityKey(r.sessionData, r.mtime), this.getEditorTypeFromPath(r.sessionFile)));
+			_addVendorSession(inputs, r.sessionData, this.computeLastActivityKey(r.sessionData, r.mtime), this.getEditorTypeFromPath(r.sessionFile));
 		}
 		return inputs;
 	}
@@ -12662,6 +12702,7 @@ private async resetDismissedFluencyTips(): Promise<void> {
 	/** Renders the failure state on `panel`, if it is still the live Efficiency panel. */
 	private showEfficiencyError(panel: vscode.WebviewPanel, error: unknown): void {
 		if (this.efficiencyPanel !== panel) { return; }
+		this._lastEfficiencyViewData = undefined; // nothing on show any more: the retry gets the loading screen
 		this.installEfficiencyDocument(panel, this.getEfficiencyErrorHtml(panel.webview, error));
 	}
 
@@ -12703,9 +12744,7 @@ private async resetDismissedFluencyTips(): Promise<void> {
 	 */
 	private async collectEfficiencyInputs(
 		forceRecalc: boolean, send: (msg: object) => void, originGeneration: number | undefined,
-	): Promise<{
-		dailyStats: DailyTokenStats[]; usage: UsageAnalysisStats; sessionInputs: EfficiencySessionInput[];
-	}> {
+	): Promise<{ dailyStats: DailyTokenStats[]; usage: UsageAnalysisStats; sessionInputs: EfficiencySessionInput[] }> {
 		const stepPct = CopilotTokenTracker.EFFICIENCY_STEP_PCT;
 		let dailyStats: DailyTokenStats[];
 		const cachedDaily = this.currentFullDailyStats;
@@ -12754,8 +12793,13 @@ private async resetDismissedFluencyTips(): Promise<void> {
 		send: (msg: object) => void = () => { /* no loading screen to report to */ },
 		originGeneration?: number,
 	): Promise<EfficiencyViewData> {
+		return this.assembleEfficiencyViewData(await this.collectEfficiencyInputs(forceRecalc, send, originGeneration));
+	}
+
+	private async assembleEfficiencyViewData(
+		{ dailyStats, usage, sessionInputs }: { dailyStats: DailyTokenStats[]; usage: UsageAnalysisStats; sessionInputs: EfficiencySessionInput[] },
+	): Promise<EfficiencyViewData> {
 		const now = new Date();
-		const { dailyStats, usage, sessionInputs } = await this.collectEfficiencyInputs(forceRecalc, send, originGeneration);
 		// Assembly is shared with the desktop app (src/efficiencyViewBuilder.ts); this host only
 		// gathers the inputs and supplies its settings (#2316).
 		return _buildEfficiencyViewData({
@@ -12775,13 +12819,14 @@ private async resetDismissedFluencyTips(): Promise<void> {
 		});
 	}
 
-	private getEfficiencyHtml(webview: vscode.Webview, data: EfficiencyViewData): string {
+	private getEfficiencyHtml(webview: vscode.Webview, data: EfficiencyViewData, statsLoading: boolean): string {
 		const nonce = getNonce();
 		const scriptUri = webview.asWebviewUri(
 			vscode.Uri.joinPath(this.extensionUri, 'dist', 'webview', 'efficiency.js'),
 		);
 		const dataWithLocalization = {
 			...data,
+			statsLoading,
 			...this.getWebviewLocaleFields(),
 		};
 		const initialData = JSON.stringify(dataWithLocalization).replace(/</g, '\\u003c');
@@ -13405,24 +13450,12 @@ private async resetDismissedFluencyTips(): Promise<void> {
 ${buildCspMeta(webview, nonce)}
 <title>${l10n.t('htmlTitleLoading')}</title>
 <style>
-${this.getLoadingHtmlCssBase()}
-${this.getLoadingHtmlCssSteps()}
+${loadingHtml.getLoadingHtmlCssBase()}
+${loadingHtml.getLoadingHtmlCssSteps()}
 </style>
 </head>
-${this.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
+${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
 </html>`;
-  }
-
-  private getLoadingHtmlCssBase(): string {
-    return loadingHtml.getLoadingHtmlCssBase();
-  }
-
-  private getLoadingHtmlCssSteps(): string {
-    return loadingHtml.getLoadingHtmlCssSteps();
-  }
-
-  private getLoadingHtmlBody(nonce: string, iconUri?: string, startedAtMs: number = Date.now()): string {
-    return loadingHtml.getLoadingHtmlBody(nonce, iconUri, startedAtMs);
   }
 
   private getDetailsHtml(
@@ -14883,21 +14916,6 @@ ${this.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
     return result;
   }
 
-  /** Deduplicate a path list case/separator-insensitively, preserving first-seen order. */
-  private dedupePathList(paths: (string | undefined)[]): string[] {
-    const seen = new Set<string>();
-    const merged: string[] = [];
-    for (const r of paths) {
-      const value = (typeof r === "string" ? r : "").trim();
-      if (!value) { continue; }
-      const key = _normalizePathForDedup(value);
-      if (seen.has(key)) { continue; }
-      seen.add(key);
-      merged.push(value);
-    }
-    return merged;
-  }
-
   /**
    * Merge freshly discovered roots into the persisted worktrees.scanRoots set (existing entries
    * kept first), persist the union, and return it. This is what enables reboot hydration: the
@@ -14905,7 +14923,7 @@ ${this.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
    */
   private async mergeAndPersistWorktreeRoots(newRoots: string[]): Promise<string[]> {
     const existing = this.context.globalState.get<string[]>("worktrees.scanRoots") ?? [];
-    const merged = this.dedupePathList([...existing, ...newRoots]);
+    const merged = dedupePathList([...existing, ...newRoots]);
     await this.context.globalState.update("worktrees.scanRoots", merged);
     return merged;
   }
@@ -14921,13 +14939,13 @@ ${this.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
     const dirs = candidatePaths.filter((cp) => {
       try { return fs.statSync(cp.path).isDirectory(); } catch { return false; }
     });
-    return this.dedupePathList(dirs.map((cp) => cp.path));
+    return dedupePathList(dirs.map((cp) => cp.path));
   }
 
   /** Union of persisted scan roots and known-folder roots, for the initial diagnostics render. */
   private buildInitialWorktreeRoots(): string[] {
     const persisted = this.context.globalState.get<string[]>("worktrees.scanRoots") ?? [];
-    return this.dedupePathList([...persisted, ...this.getKnownFolderWorktreeRoots()]);
+    return dedupePathList([...persisted, ...this.getKnownFolderWorktreeRoots()]);
   }
 
   /**
@@ -15206,28 +15224,6 @@ ${this.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
     return byEditor;
   }
 
-  /** Round-robins through each editor's (already sorted, most-recent-first) file list, up to `maxFiles` total. */
-  private roundRobinSelect(byEditor: Map<string, { file: string; mtime: number }[]>, maxFiles: number): string[] {
-    const editors = [...byEditor.keys()];
-    const cursors = new Map<string, number>(editors.map((e) => [e, 0]));
-    const selected: string[] = [];
-    let anyLeft = true;
-    while (selected.length < maxFiles && anyLeft) {
-      anyLeft = false;
-      for (const editor of editors) {
-        if (selected.length >= maxFiles) { break; }
-        const idx = cursors.get(editor)!;
-        const list = byEditor.get(editor)!;
-        if (idx < list.length) {
-          selected.push(list[idx].file);
-          cursors.set(editor, idx + 1);
-          anyLeft = true;
-        }
-      }
-    }
-    return selected;
-  }
-
   /**
    * Selects up to 500 session files, within the last 14 days, round-robin across
    * editors (most-recent-first within each editor) instead of a flat global
@@ -15249,7 +15245,7 @@ ${this.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
       })
     );
     const byEditor = this.groupSessionFilesByEditor(withStats, cutoffMs);
-    return this.roundRobinSelect(byEditor, 500);
+    return roundRobinSelect(byEditor, 500);
   }
 
   private async sendBgLoadResults(panel: vscode.WebviewPanel, detailedSessionFiles: SessionFileDetails[], initialCacheHits: number, initialCacheMisses: number): Promise<void> {
@@ -15525,13 +15521,13 @@ ${this.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
     return null;
   }
 
-  private buildChartData(fullDailyStats: DailyTokenStats[]): ChartDataPayload {
-    return _buildChartData(fullDailyStats, {
+  private buildChartData(fullDailyStats: DailyTokenStats[]): ChartDataPayload & { statsLoading: boolean } {
+    return { statsLoading: this.statsLoading.active, ..._buildChartData(fullDailyStats, {
       getRepoDisplayName: _getRepoDisplayName,
       calculateEstimatedCost: (modelUsage, pricingSource) => _calculateEstimatedCost(modelUsage, this.modelPricing, pricingSource),
       backendConfigured: this.isBackendConfigured(),
       compactNumbers: this.getCompactNumbersSetting(),
-    });
+    }) };
   }
 
   private getChartHtml(
