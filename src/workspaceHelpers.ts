@@ -292,54 +292,62 @@ function scanOneLevelPattern(ctx: PatternScanContext, excludeDirs: string[]): Cu
 	return results;
 }
 
+/** A `recursive` pattern being matched during the walk, and what it has matched so far. */
+interface RecursiveMatcher { ctx: PatternScanContext; regex: RegExp; maxDepth: number; found: CustomizationFileEntry[] }
+
+function offerToMatchers(filePath: string, rel: string, matchers: RecursiveMatcher[]): void {
+	for (const matcher of matchers) {
+		if (!matcher.regex.test(rel)) { continue; }
+		try { matcher.found.push(buildCustomizationEntry(matcher.ctx, filePath)); } catch { /* gone since it was listed */ }
+	}
+}
+
 /**
- * Recursively walk `dir` up to `depth` levels, collecting files that match `regex`.
- * @internal
+ * Walk `dir`, `level` folders below the workspace, offering every file to the matchers that reach this deep.
+ * `relDir` is `dir` relative to the workspace, ending in a slash unless it is the workspace itself.
  */
-function walkDirectoryForPattern(
-	dir: string,
-	depth: number,
-	ctx: PatternScanContext,
-	regex: RegExp,
-	excludeDirs: string[]
-): CustomizationFileEntry[] {
-	if (depth < 0) { return []; }
+function walkForMatchers(dir: string, level: number, relDir: string, matchers: RecursiveMatcher[], excludeDirs: string[]): void {
+	const active = matchers.filter(m => level <= m.maxDepth);
+	if (active.length === 0) { return; }
 	const children = withErrorRecoverySync(
 		() => fs.readdirSync(dir, { withFileTypes: true }),
 		[] as fs.Dirent[],
-		`walkDirectoryForPattern readdir(${dir})`
+		`walkForMatchers readdir(${dir})`
 	);
-	const results: CustomizationFileEntry[] = [];
 	for (const child of children) {
 		const childPath = path.join(dir, child.name);
 		if (child.isDirectory() && !excludeDirs.includes(child.name)) {
-			results.push(...walkDirectoryForPattern(childPath, depth - 1, ctx, regex, excludeDirs));
+			walkForMatchers(childPath, level + 1, `${relDir}${child.name}/`, active, excludeDirs);
 		} else if (child.isFile()) {
-			const rel = normalizePath(path.relative(ctx.workspaceFolderPath, childPath));
-			if (regex.test(rel)) {
-				results.push(buildCustomizationEntry(ctx, childPath));
-			}
+			offerToMatchers(childPath, relDir + child.name, active);
 		}
 	}
-	return results;
 }
 
-/** Handle `scanMode: "recursive"` — glob-match files at any depth. */
-function scanRecursivePattern(ctx: PatternScanContext, excludeDirs: string[]): CustomizationFileEntry[] {
-	const { workspaceFolderPath, pattern } = ctx;
-	const maxDepth = typeof pattern.maxDepth === 'number' ? pattern.maxDepth : 6;
-	const regex = globToRegExp(pattern.path, !!pattern.caseInsensitive);
-	return walkDirectoryForPattern(workspaceFolderPath, maxDepth, ctx, regex, excludeDirs);
+/**
+ * Handle `scanMode: "recursive"` — glob-match files at any depth. All recursive patterns share one walk:
+ * there are over a dozen, and walking the workspace again for each made this the slowest part of a refresh.
+ */
+function scanRecursivePatterns(contexts: PatternScanContext[], workspaceFolderPath: string, excludeDirs: string[]): Map<CustomizationPattern, CustomizationFileEntry[]> {
+	const matchers: RecursiveMatcher[] = [];
+	for (const ctx of contexts) {
+		try {
+			const { path: glob, caseInsensitive, maxDepth } = ctx.pattern;
+			matchers.push({ ctx, regex: globToRegExp(glob, !!caseInsensitive), maxDepth: typeof maxDepth === 'number' ? maxDepth : 6, found: [] });
+		} catch { /* ignore per-pattern errors */ }
+	}
+	walkForMatchers(workspaceFolderPath, 0, '', matchers, excludeDirs);
+	return new Map(matchers.map(m => [m.ctx.pattern, m.found]));
 }
 
-function _runPatternScan(ctx: PatternScanContext, excludeDirs: string[]): CustomizationFileEntry[] {
+function _runPatternScan(ctx: PatternScanContext, excludeDirs: string[], recursive: Map<CustomizationPattern, CustomizationFileEntry[]>): CustomizationFileEntry[] {
 	const scanMode = ctx.pattern.scanMode ?? 'exact';
 	if (scanMode === 'exact') {
 		const entry = scanExactPattern(ctx);
 		return entry ? [entry] : [];
 	}
 	if (scanMode === 'oneLevel') { return scanOneLevelPattern(ctx, excludeDirs); }
-	if (scanMode === 'recursive') { return scanRecursivePattern(ctx, excludeDirs); }
+	if (scanMode === 'recursive') { return recursive.get(ctx.pattern) ?? []; }
 	return [];
 }
 
@@ -354,11 +362,12 @@ export function scanWorkspaceCustomizationFiles(workspaceFolderPath: string): Cu
 	const stalenessDays = typeof cfg.stalenessThresholdDays === 'number' ? cfg.stalenessThresholdDays : 90;
 	const excludeDirs: string[] = Array.isArray(cfg.excludeDirs) ? cfg.excludeDirs : [];
 
+	const contexts = (cfg.patterns ?? []).map((pattern): PatternScanContext => ({ workspaceFolderPath, pattern, stalenessDays }));
+	const recursive = scanRecursivePatterns(contexts.filter(ctx => ctx.pattern.scanMode === 'recursive'), workspaceFolderPath, excludeDirs);
 	const results: CustomizationFileEntry[] = [];
-	for (const pattern of (cfg.patterns ?? [])) {
+	for (const ctx of contexts) {
 		try {
-			const ctx: PatternScanContext = { workspaceFolderPath, pattern, stalenessDays };
-			results.push(..._runPatternScan(ctx, excludeDirs));
+			results.push(..._runPatternScan(ctx, excludeDirs, recursive));
 		} catch {
 			// ignore per-pattern errors
 		}

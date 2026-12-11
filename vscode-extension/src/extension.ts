@@ -254,6 +254,8 @@ import { createWorkerOtelLookup, type WorkerOtelLookup } from './otelIndexLookup
 import { createWakeupGate, createSemaphore, yieldToEventLoop, TimeoutError as _TimeoutError, withTimeout as _withTimeout, type Semaphore } from './utils/promises';
 import { WebviewMessageReplay } from './webviewMessageReplay';
 import { disposePanels } from './panelDisposal';
+import { busy } from './busy';
+import { describeStallCause } from '../../src/utils/busyTracker';
 import { startEventLoopMonitor, type EventLoopMonitor } from '../../src/utils/eventLoopMonitor';
 import {
 	analyzeSessionFile as _analyzeSessionFile,
@@ -265,6 +267,7 @@ import {
 import { AnalysisWorkerPool } from './analysis/analysisWorkerPool';
 import { computeAnalysisPoolSize, decideAnalysisPool } from './analysis/poolConfig';
 import { ExclusiveRunner } from './analysis/exclusiveRunner';
+import { CustomizationScanCache } from './customizationScanCache';
 import { runOffHostThread as _runOffHostThread } from './analysis/runOffHostThread';
 import { computeSessionFileDetails as _computeSessionFileDetails } from './analysis/sessionDetailsAnalyzer';
 import { scanCustomizationFilesForWorkspace as _scanCustomizationFilesForWorkspace } from './analysis/workspaceCustomizationScan';
@@ -1604,6 +1607,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 	 * most recently started one.
 	 */
 	private trackFullYearBackfill<T>(backfill: Promise<T>): Promise<T> {
+		void busy.track('full-year chart data', () => backfill).catch(() => undefined);
 		this._pendingFullYearBackfills.add(backfill);
 		backfill.finally(() => { this._pendingFullYearBackfills.delete(backfill); }).catch(() => undefined);
 		return backfill;
@@ -1716,6 +1720,10 @@ class CopilotTokenTracker implements vscode.Disposable {
 	private _customizationFilesCache: Map<string, CustomizationFileEntry[]> = new Map();
 	/** Workspaces whose customization scan has been requested but not yet run (see resolvePendingCustomizationScans). */
 	private readonly _pendingCustomizationScans = new Set<string>();
+	/** Scans kept between runs; `_customizationFilesCache` only lives for one. */
+	private readonly _customizationScans = new CustomizationScanCache();
+	/** The sessions `lastUsageAnalysisStats` was computed from, when a refresh supplied them. */
+	private _lastAnalyzedSessions: WeakRef<SessionFilePreload[]> | undefined;
 	/** Tail of the serialized calculateUsageAnalysisStats runs. */
 	private readonly _usageAnalysisRuns = new ExclusiveRunner();
 
@@ -2013,7 +2021,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		}
 		this._inFlightCommands.add(commandKey);
 		try {
-			await handler();
+			await busy.track(`command ${commandKey}`, handler);
 		} catch (error) {
 			this.error(`Webview command '${commandKey}' failed`, error);
 			vscode.window.showErrorMessage(`Operation failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -2762,7 +2770,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		// A webview click can only be delivered between event-loop ticks, so a long synchronous
 		// stretch on this thread is what the user feels as "navigation is blocked". Surface it.
 		this._eventLoopMonitor = startEventLoopMonitor({
-			onStall: (r) => this.warn(`Extension host event loop stalled: worst tick ${r.maxMs}ms (p99 ${r.p99Ms}ms) in the last ${r.windowMs}ms — webview clicks were delayed by that long.`),
+			onStall: (r) => this.warn(`Extension host event loop stalled: worst tick ${r.maxMs}ms (p99 ${r.p99Ms}ms) in the last ${r.windowMs}ms — webview clicks were delayed by that long. ${describeStallCause(busy, r, Date.now())}`),
 		});
 	}
 
@@ -3477,7 +3485,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		// fs.stat, no parsing — just the cache already loaded into memory — so a
 		// cold boot shows a real status bar within a second or two instead of
 		// blank/zero for however long the full scan takes. See issue #2018 fix #2.
-		void this.renderInstantStatsFromCache();
+		void busy.track('first paint from the cache', () => this.renderInstantStatsFromCache());
 		// Use a longer delay (3 s) so that:
 		// 1. VS Code and other extensions finish their own startup work first.
 		// 2. On macOS, the TCC privacy framework has time to resolve any first-time
@@ -3663,10 +3671,12 @@ class CopilotTokenTracker implements vscode.Disposable {
 			const instantPaintCutoffMs = Math.min(instantLast30DaysStartMs, instantLastMonthStartMs);
 
 			const preloaded: SessionFilePreload[] = [];
-			for (const [sessionFile, sessionData] of entries) {
-				if (!this.isUsableForInstantPaint(sessionData, instantPaintCutoffMs)) { continue; }
-				preloaded.push(this.preloadFromCacheEntry(sessionFile, sessionData));
-			}
+			busy.trackSync('reading cached sessions for the first paint', () => {
+				for (const [sessionFile, sessionData] of entries) {
+					if (!this.isUsableForInstantPaint(sessionData, instantPaintCutoffMs)) { continue; }
+					preloaded.push(this.preloadFromCacheEntry(sessionFile, sessionData));
+				}
+			});
 			if (preloaded.length === 0) { return; }
 
 			const { stats, dailyStats } = await this.calculateDetailedStats(undefined, preloaded, true);
@@ -5599,13 +5609,13 @@ class CopilotTokenTracker implements vscode.Disposable {
 		const seen = new Set<string>();
 		// Which cached paths sit in a WSL distro that is not running now: never stat'ed this refresh.
 		const isStoppedWsl = await this.cacheManager.createStoppedWslPathFilter();
-		const seededCount = this.seedPreloadQueueFromCache(queue, seen, cutoffMs, isStoppedWsl, preloaded, editorSet);
+		const seededCount = busy.trackSync('queueing cached sessions', () => this.seedPreloadQueueFromCache(queue, seen, cutoffMs, isStoppedWsl, preloaded, editorSet));
 		totalDiscovered += seededCount;
 
 		// Discovery fills the queue via onBatch callback
 		const discoveryPromise = (async () => {
 			try {
-				return await this.sessionDiscovery.getCopilotSessionFilesStreaming((batch) => {
+				return await this.sessionDiscovery.getCopilotSessionFilesStreaming((batch) => busy.trackSync('queueing found sessions', () => {
 					if (editorSet) {
 						for (const file of batch) {
 							const editor = _withoutEditorVariantReads(() => this.detectEditorSource(file));
@@ -5622,7 +5632,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 					queue.push(...newFiles);
 					totalDiscovered += newFiles.length;
 					gate.signal();
-				});
+				}));
 			} finally {
 				discoveryDone = true;
 				gate.signal();
@@ -5715,7 +5725,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			...Array.from({ length: CONCURRENCY }, () => worker()),
 		]);
 
-		preloaded = this.reconcilePreloadedAgainstDiscovery(preloaded, sessionFiles, isStoppedWsl);
+		preloaded = busy.trackSync('comparing cached and found sessions', () => this.reconcilePreloadedAgainstDiscovery(preloaded, sessionFiles, isStoppedWsl));
 
 		// Defer expired-cache cleanup to avoid blocking discovery/workers startup. Scheduled
 		// unconditionally (not only on a successful, non-empty scan) so a cached entry for a file
@@ -5922,8 +5932,8 @@ class CopilotTokenTracker implements vscode.Disposable {
 	 */
 	private startLeaderBackgroundScans(): void {
 		void this.maybeStartBackgroundWorktreeScan();
-		void this.maybeRefreshAgentSessions();
-		void this.maybeRefreshRepoPrStats();
+		void busy.track('cloud agent snapshot', () => this.maybeRefreshAgentSessions());
+		void busy.track('pull request snapshot', () => this.maybeRefreshRepoPrStats());
 	}
 
 	private async _runUpdateTokenStats(silent: boolean): Promise<DetailedStats | undefined> {
@@ -6204,7 +6214,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			[...discoveredEditorSet].map(name => ({ icon: this.getEditorIconForLoader(name), name }))
 		);
 		const missBudget = isLeader ? undefined : { remaining: CopilotTokenTracker.FOLLOWER_MISS_BUDGET };
-		const { sessionFiles, preloaded } = await this._preloadSessionFiles(fileLoadCutoffMs, progressCallback, discoveredEditorSet, missBudget, isLeader);
+		const { sessionFiles, preloaded } = await busy.track('finding and reading sessions', () => this._preloadSessionFiles(fileLoadCutoffMs, progressCallback, discoveredEditorSet, missBudget, isLeader));
 		if (!isLeader && preloaded.length < sessionFiles.length) {
 			this.log(`Follower with cold cache: stats below are partial (${preloaded.length}/${sessionFiles.length} files within date range parsed within the follower budget). Will resync once the leader publishes its snapshot.`);
 		}
@@ -6760,7 +6770,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 
 	private async computeAndUploadFluencyScore(silent: boolean, preloaded?: SessionFilePreload[], originGeneration?: number): Promise<void> {
 		const freshMaturityData = (!silent || this.maturityPanel)
-			? await this.calculateMaturityScores(false, preloaded, originGeneration)
+			? await busy.track('fluency scoring', () => this.calculateMaturityScores(false, preloaded, originGeneration))
 			: undefined;
 		if (!this.mayPublishAt(originGeneration)) { return; }
 		if (this.maturityPanel && !silent && freshMaturityData) {
@@ -6770,7 +6780,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		const settings = this.backend.getSettings();
 		// Skip the score computation when the service would refuse the upload anyway.
 		if (!settings.sharingServerEnabled || !settings.sharingServerEndpointUrl || settings.sharingProfile === 'off') { return; }
-		const maturityData = await (freshMaturityData ?? this.calculateMaturityScores(false));
+		const maturityData = await (freshMaturityData ?? this.calculateMaturityScores(false, preloaded, originGeneration));
 		const scorePayload = buildFluencyScorePayload(maturityData);
 		// Gated on the way in, not ordered on the way out: this upload is detached, so two of them
 		// can still land out of order and leave the server holding the older score. Making that
@@ -6959,17 +6969,17 @@ class CopilotTokenTracker implements vscode.Disposable {
 			}
 
 			const aggregateInputs: SessionAggregateInput[] = [];
-			for (const r of sessionDataResults) {
+			busy.trackSync('collecting session totals', () => { for (const r of sessionDataResults) {
 				if (!r) { skippedFiles++; continue; }
 				if (r.wasCached) { cacheHits++; } else { cacheMisses++; }
 				try {
 					aggregateInputs.push({ editorType: editorTypeOf(r.sessionFile), sessionData: r.sessionData, mtime: r.mtime, lastInteraction: r.sessionData.lastInteraction || r.details.lastInteraction, sessionFile: r.sessionFile });
 				} catch (fileError) { this.warn(`Error processing session file ${r.sessionFile}: ${fileError}`); }
-			}
+			} });
 			// Sessions whose files are gone keep counting (issue #2728); skipped for sample data.
 			if (!this.isSampleDataModeActive()) { aggregateInputs.push(...this.cacheManager.usageHistory.toAggregateInputs(this.cacheManager.cache.keys(), editorTypeOf, fileLoadCutoffMs)); }
 
-			const aggregated = aggregatePeriodStats(aggregateInputs, { todayUtcKey, monthUtcStartKey, lastMonthUtcStartKey, lastMonthUtcEndKey, last30DaysUtcStartKey, last30DaysStartMs, lastMonthStartMs });
+			const aggregated = busy.trackSync('adding up session totals', () => aggregatePeriodStats(aggregateInputs, { todayUtcKey, monthUtcStartKey, lastMonthUtcStartKey, lastMonthUtcEndKey, last30DaysUtcStartKey, last30DaysStartMs, lastMonthStartMs }));
 			todayStats = aggregated.todayStats; monthStats = aggregated.monthStats;
 			lastMonthStats = aggregated.lastMonthStats; last30DaysStats = aggregated.last30DaysStats;
 			dailyStatsMap = aggregated.dailyStatsMap; skippedFiles += aggregated.skippedCount;
@@ -7552,12 +7562,21 @@ class CopilotTokenTracker implements vscode.Disposable {
 		return this._usageAnalysisRuns.run(() => this.calculateUsageAnalysisStatsExclusive(useCache, preloaded, originGeneration));
 	}
 
+	/**
+	 * The last usage analysis, when the caller accepts a cached one or when it was computed from these very
+	 * sessions: one refresh asks twice, for the Usage Analysis panel and for the fluency score.
+	 */
+	private reusableUsageStats(useCache: boolean, preloaded: SessionFilePreload[] | undefined): UsageAnalysisStats | undefined {
+		const cached = this.currentUsageAnalysisStats;
+		const sameSessions = preloaded !== undefined && this._lastAnalyzedSessions?.deref() === preloaded;
+		if (!cached || !(useCache || sameSessions)) { return undefined; }
+		this.log('🔍 [Usage Analysis] Using cached stats');
+		return cached;
+	}
+
 	private async calculateUsageAnalysisStatsExclusive(useCache = true, preloaded?: SessionFilePreload[], originGeneration?: number): Promise<UsageAnalysisStats> {
-		const cachedUsage = this.currentUsageAnalysisStats;
-		if (useCache && cachedUsage) {
-			this.log('🔍 [Usage Analysis] Using cached stats');
-			return cachedUsage;
-		}
+		const cachedUsage = this.reusableUsageStats(useCache, preloaded);
+		if (cachedUsage) { return cachedUsage; }
 		const startedAtGeneration = originGeneration ?? this._cacheGeneration;
 		const now = new Date();
 		const { todayUtcKey, last30DaysUtcStartKey, monthUtcStartKey, lastMonthUtcStartKey, lastMonthUtcEndKey, last30DaysStartMs, lastMonthStartMs } = computeUtcDateRanges(now);
@@ -7629,6 +7648,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			toolCallsByEditor: this._buildToolCallsByEditor(),
 		};
 		this.lastUsageAnalysisStats = stats;
+		this._lastAnalyzedSessions = preloaded && new WeakRef(preloaded);
 		this._statsGeneration.usage = startedAtGeneration;
 		return stats;
 	}
@@ -8752,9 +8772,9 @@ class CopilotTokenTracker implements vscode.Disposable {
 		this._pendingCustomizationScans.clear();
 		const generation = this._cacheGeneration;
 		await Promise.all(workspaces.map(async (norm) => {
-			let files: CustomizationFileEntry[] | undefined;
+			let files = this._customizationScans.get(norm, generation);
 			try {
-				files = await this.runOffHostThread(
+				files ??= await this.runOffHostThread(
 					(pool) => pool.scanCustomizationFiles(norm),
 					async () => { await yieldToEventLoop(); return _scanCustomizationFilesForWorkspace(norm); },
 				);
@@ -8764,6 +8784,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			// is itself being discarded as stale (see isRefreshSuperseded).
 			if (files && generation === this._cacheGeneration && !this._customizationFilesCache.has(norm)) {
 				this._customizationFilesCache.set(norm, files);
+				this._customizationScans.set(norm, generation, files);
 			}
 		}));
 	}

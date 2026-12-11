@@ -26,6 +26,7 @@ import { readGitOriginUrl } from './darkFactorySignals';
 import { repoDisplayName } from './repeatedTasks';
 import { RECENT_RUN_LIMIT } from './scheduledTasks';
 import type { ScheduledTaskDefinition, ScheduledTaskRun } from './types';
+import { mapLimited } from './utils/mapLimited';
 
 const SESSION_DIR_NAMES = CLAUDE_DESKTOP_SESSION_DIR_NAMES;
 
@@ -119,11 +120,8 @@ async function readRuns(folder: string, now: number): Promise<Map<string, Schedu
 	const runs = new Map<string, ScheduledTaskRun[]>();
 	let names: string[] = [];
 	try { names = await fs.promises.readdir(folder); } catch { return runs; }
-	const texts: string[] = [];
-	for (const name of names.filter(n => n.startsWith('local_') && n.endsWith('.json'))) {
-		const text = await readTextOrNull(path.join(folder, name));
-		if (text !== null) { texts.push(text); }
-	}
+	const metadata = names.filter(n => n.startsWith('local_') && n.endsWith('.json'));
+	const texts = (await mapLimited(metadata, 16, name => readTextOrNull(path.join(folder, name)))).filter(text => text !== null);
 	// Any session here recording finished turns means this app version writes `completedTurns`.
 	const tracksTurns = texts.some(text => text.includes('"completedTurns"'));
 	for (const text of texts) {
