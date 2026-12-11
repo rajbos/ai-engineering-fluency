@@ -22,7 +22,7 @@ export interface WrappedSlide {
 export const DEFAULT_SLIDE_SECONDS = 8;
 /** Denser slides (rankings, grids of figures, the radar replay) get time to be read. */
 const SLIDE_SECONDS: Partial<Record<SceneMood, number>> = {
-	skyline: 10, models: 12, tools: 14, places: 14, spend: 14, archetype: 12, moments: 18, journey: 12, fluency: 15, months: 13,
+	skyline: 10, models: 12, tools: 14, places: 14, spend: 14, tasks: 12, craft: 14, archetype: 12, moments: 18, journey: 12, fluency: 15, months: 13,
 };
 
 /** How long autoplay keeps a slide on screen, in seconds. */
@@ -242,6 +242,51 @@ function rhythmSlide(period: WrappedPeriodData): WrappedSlide {
 	};
 }
 
+/** What the work was: task categories by share of the classified tokens. */
+function tasksSlide(tasks: readonly WrappedRankedItem[]): WrappedSlide {
+	const top = tasks[0];
+	return {
+		id: 'tasks',
+		hero: 'none',
+		html: kicker('wrapped.tasks.kicker')
+			+ `<h2 class="headline" data-reveal>${escapeHtml(top.name)}</h2>`
+			+ `<p class="lead" data-reveal>${escapeHtml(localizeFormat('wrapped.tasks.lead', formatPercent(top.share * 100, 0)))}</p>`
+			+ rankList(tasks, item => formatPercent(item.share * 100, 0)),
+	};
+}
+
+/** Whether a period has anything for the skills-and-edits slide. */
+function hasCraft(period: WrappedPeriodData): boolean {
+	const edits = period.habits.editScope;
+	return (period.habits.skills?.length ?? 0) > 0 || (edits !== undefined && edits.singleFileSessions + edits.multiFileSessions > 0);
+}
+
+/** The skills the user leaned on and how far their edits spread. */
+function craftSlide(period: WrappedPeriodData): WrappedSlide {
+	const { habits } = period;
+	const skills = habits.skills ?? [];
+	const edits = habits.editScope;
+	const parts = [kicker('wrapped.craft.kicker')];
+	if (skills.length > 0) {
+		parts.push(
+			`<h2 class="headline" data-reveal>${escapeHtml(skills[0].name)}</h2>`,
+			`<p class="lead" data-reveal>${escapeHtml(localizeFormat('wrapped.craft.skillsLead', formatNumber(habits.skillCalls)))}</p>`,
+			rankList(skills, item => formatCompact(item.value)),
+		);
+	} else {
+		parts.push(`<h2 class="headline" data-reveal>${escapeHtml(localize('wrapped.craft.editsHeadline'))}</h2>`);
+	}
+	if (edits && edits.singleFileSessions + edits.multiFileSessions > 0) {
+		const tiles = [
+			stat(count(edits.singleFileSessions, 'number'), 'wrapped.craft.singleFile'),
+			stat(count(edits.multiFileSessions, 'number'), 'wrapped.craft.multiFile'),
+		];
+		if (edits.editedFiles > 0) { tiles.push(stat(count(edits.editedFiles, 'number'), 'wrapped.craft.files')); }
+		parts.push(`<div class="stats">${tiles.join('')}</div>`);
+	}
+	return { id: 'craft', hero: 'none', html: parts.join('') };
+}
+
 function archetypeSlide(period: WrappedPeriodData): WrappedSlide {
 	const { archetype } = period;
 	const stats = [stat(count(archetype.agenticShare, 'percent'), 'wrapped.archetype.evidence.agentic')];
@@ -265,6 +310,8 @@ function momentsSlide(period: WrappedPeriodData): WrappedSlide {
 	if (habits.longestSessionMs > 0) { tiles.push(stat(escapeHtml(formatDurationShort(habits.longestSessionMs)), 'wrapped.moments.longest')); }
 	if (habits.biggestSessionTokens > 0) { tiles.push(stat(count(habits.biggestSessionTokens, 'compact'), 'wrapped.moments.biggest')); }
 	if (habits.subAgentCalls > 0) { tiles.push(stat(count(habits.subAgentCalls, 'number'), 'wrapped.moments.subagents')); }
+	if ((habits.truncations ?? 0) > 0) { tiles.push(stat(count(habits.truncations ?? 0, 'number'), 'wrapped.moments.truncations')); }
+	if ((habits.biggestRequestTokens ?? 0) > 0) { tiles.push(stat(count(habits.biggestRequestTokens ?? 0, 'compact'), 'wrapped.moments.biggestRequest')); }
 	if (totals.cacheReadShare > 0) { tiles.push(stat(count(totals.cacheReadShare, 'percent'), 'wrapped.moments.cache')); }
 	if (totals.costUsd > 0) { tiles.push(stat(count(totals.costUsd, 'cost'), 'wrapped.moments.cost')); }
 	return {
@@ -370,8 +417,10 @@ export function buildSlides(period: WrappedPeriodData, shareUrl?: string): Wrapp
 	const slides = [introSlide(period), scaleSlide(period), skylineSlide(period)];
 	if (period.models.length > 0) { slides.push(modelsSlide(period)); }
 	if (period.habits.tools.length > 0) { slides.push(toolsSlide(period)); }
+	if (hasCraft(period)) { slides.push(craftSlide(period)); }
 	if (period.editors.length > 0) { slides.push(placesSlide(period)); }
 	if (period.spend && period.spend.editors.length > 0 && period.totals.costUsd > 0) { slides.push(spendSlide(period, period.spend)); }
+	if (period.tasks && period.tasks.length > 0) { slides.push(tasksSlide(period.tasks)); }
 	if (period.rhythm.peakHour >= 0) { slides.push(rhythmSlide(period)); }
 	if (period.habits.analyzedSessions > 0) { slides.push(archetypeSlide(period), momentsSlide(period)); }
 	if (period.journey) { slides.push(journeySlide(period, period.journey)); }

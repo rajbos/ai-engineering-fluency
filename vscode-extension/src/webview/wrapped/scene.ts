@@ -8,7 +8,7 @@ import {
 } from 'three';
 import type { WrappedPeriodData } from '../../../../src/wrappedData';
 
-export type SceneMood = 'intro' | 'scale' | 'skyline' | 'models' | 'tools' | 'places' | 'spend' | 'rhythm' | 'archetype' | 'moments' | 'journey' | 'fluency' | 'months' | 'summary';
+export type SceneMood = 'intro' | 'scale' | 'skyline' | 'models' | 'tools' | 'places' | 'spend' | 'tasks' | 'craft' | 'rhythm' | 'archetype' | 'moments' | 'journey' | 'fluency' | 'months' | 'summary';
 type HeroObject = 'skyline' | 'orbits' | 'clock' | 'core';
 
 interface MoodSpec {
@@ -32,6 +32,8 @@ export const MOODS: Record<SceneMood, MoodSpec> = {
 	tools: { colors: [0xff7a3d, 0xffd23f], camera: [3, 1, 12], lookAt: [0, 0, 0], show: {}, heroBeside: false, speed: 2.2 },
 	places: { colors: [0x2ee6c8, 0x2f9bff], camera: [-3, 2, 12], lookAt: [0, 0, 0], show: {}, heroBeside: false, speed: 1.4 },
 	spend: { colors: [0xffd166, 0x3ddc84], camera: [3, -1, 12], lookAt: [0, 0, 0], show: {}, heroBeside: false, speed: 1.2 },
+	tasks: { colors: [0xff8a5c, 0x8b6bff], camera: [-2, 1, 12], lookAt: [0, 0, 0], show: {}, heroBeside: false, speed: 1 },
+	craft: { colors: [0xffd23f, 0x2ee6c8], camera: [2, 2, 12], lookAt: [0, 0, 0], show: {}, heroBeside: false, speed: 1.6 },
 	rhythm: { colors: [0xb97bff, 0x5c7cff], camera: [0, 7, 11], lookAt: [0, 0.6, 0], show: { clock: 1 }, heroBeside: true, speed: 0.3 },
 	archetype: { colors: [0xff4fa3, 0xffb02e], camera: [0, 0, 10], lookAt: [0, 0, 0], show: { core: 1 }, heroBeside: true, speed: 0.8 },
 	moments: { colors: [0x3ddc84, 0xd4ff3d], camera: [2, -1, 12], lookAt: [0, 0, 0], show: {}, heroBeside: false, speed: 1.8 },

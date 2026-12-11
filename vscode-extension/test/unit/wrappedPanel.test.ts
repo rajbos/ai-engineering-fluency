@@ -196,7 +196,7 @@ test('swipeDirection: taps, slow drags and vertical scrolls are not swipes', () 
 test('slideSeconds: denser slides stay up longer than the default, none shorter', () => {
 	assert.equal(slideSeconds('scale'), DEFAULT_SLIDE_SECONDS);
 	assert.ok(slideSeconds('moments') > slideSeconds('models'), 'a grid of six figures needs more time than a top-three list');
-	for (const mood of ['skyline', 'models', 'tools', 'places', 'spend', 'archetype', 'moments', 'journey', 'fluency'] as const) {
+	for (const mood of ['skyline', 'models', 'tools', 'places', 'spend', 'tasks', 'craft', 'archetype', 'moments', 'journey', 'fluency'] as const) {
 		assert.ok(slideSeconds(mood) > DEFAULT_SLIDE_SECONDS, mood);
 	}
 });
@@ -225,4 +225,36 @@ test('buildSlides: the models slide leads with the family and the spend slide sp
 	assert.equal(slides.indexOf(spend), places + 1, 'spend follows the places slide');
 	const unpriced = buildWrappedData([{ editor: 'VS Code', session: entry('model-without-a-price', 1000), sessionFile: '/a' }], { now: NOW, toolNameMap: {}, modelPricing: {} }).periods.year;
 	assert.equal(buildSlides(unpriced).some(slide => slide.id === 'spend'), false, 'no estimate, no spend slide');
+});
+
+test('buildSlides: tasks, skills and edits, and context-window moments get their slides only when there is data', () => {
+	const day = '2026-03-02';
+	const usage = { 'model-a': { inputTokens: 500, outputTokens: 500, sessions: 1 } };
+	const entry = (extra: Partial<SessionFileCache>): SessionFileCache => cached({
+		tokens: 1000, modelUsage: usage,
+		dailyRollups: { [day]: { tokens: 1000, actualTokens: 0, thinkingTokens: 0, interactions: 2, modelUsage: usage } },
+		...extra,
+	});
+	const options = { now: NOW, toolNameMap: {}, modelPricing: {} };
+	const rich = buildWrappedData([{
+		editor: 'VS Code', sessionFile: '/a', session: entry({
+			taskCategory: 'Debugging', truncationCount: 2, maxRequestInputTokens: 120_000,
+			usageAnalysis: {
+				toolCalls: { total: 0, byTool: {} }, modeUsage: { ask: 1, agent: 0, plan: 0, customAgent: 0, cli: 0 },
+				mcpTools: { total: 0, byServer: {}, byTool: {} }, skillCalls: { total: 3, byName: { 'pr-review': 3 } },
+				editScope: { singleFileEdits: 2, multiFileEdits: 1, totalEditedFiles: 4, avgFilesPerSession: 0 },
+			} as never,
+		}),
+	}], options).periods.year;
+	const slides = buildSlides(rich);
+	const tasks = slides.find(slide => slide.id === 'tasks');
+	assert.ok(tasks?.html.includes('Debugging'), tasks?.html);
+	const craft = slides.find(slide => slide.id === 'craft');
+	assert.ok(craft?.html.includes('pr-review'), craft?.html);
+	assert.ok(craft?.html.includes('data-count="2"') && craft.html.includes('data-count="4"'), 'single-file sessions and files edited are shown');
+	const moments = slides.find(slide => slide.id === 'moments');
+	assert.ok(moments?.html.includes('data-count="120000"') && moments.html.includes('data-count="2"'), moments?.html);
+
+	const plain = buildSlides(buildWrappedData([{ editor: 'VS Code', sessionFile: '/a', session: entry({}) }], options).periods.year);
+	assert.equal(plain.some(slide => slide.id === 'tasks' || slide.id === 'craft'), false);
 });
