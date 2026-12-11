@@ -11,7 +11,7 @@ import { execFileSync } from 'child_process';
 import { Command } from 'commander';
 import { discoverSessionFiles, calculateUsageAnalysisStats } from '../helpers';
 import { shouldOutputJson } from '../commandUtils';
-import { createEmptyUsageAnalysisPeriod } from '../analysis';
+import { createEmptyUsageAnalysisPeriod } from '../../../src/usageAnalysisMerge';
 import { buildServerMemoriesAnalysis } from './memoryFiles';
 import { buildMcpEntriesFromJson, discoverSkillEntries, analyzeToolCuration, mergeAvailableToolEntries } from '../../../src/toolCuration';
 import { sanitizeForDisplay } from '../../../src/copilotServerMemories';

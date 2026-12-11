@@ -12,8 +12,7 @@ import { normalizePathForComparison, detectClaudeCodeEditorVariant, detectReloca
 import { buildChartData } from '../../src/chartDataBuilder';
 import { buildEfficiencyViewData, formatAttributionDateEnUs, NO_PR_VALUE_INPUTS, type EfficiencySessionAnalysis } from '../../src/efficiencyViewBuilder';
 import type { EfficiencySessionInput, EfficiencyViewData } from '../../src/efficiencyAnalysis';
-import { createEmptyContextRefs } from '../../src/tokenEstimation';
-import type { ChartDataPayload, DailyTokenStats, LanguageUsage, ModelUsage, ModelPricing, PeriodStats, UsageAnalysisPeriod, UsageAnalysisStats } from '../../src/types';
+import type { ChartDataPayload, DailyTokenStats, LanguageUsage, ModelUsage, ModelPricing, PeriodStats, UsageAnalysisStats } from '../../src/types';
 import type { TaskCategory, TaskCategoryBreakdown } from '../../src/taskClassification';
 export type { PeriodStats, UsageAnalysisPeriod } from '../../src/types';
 
@@ -233,78 +232,6 @@ export function aggregateIntoPeriod(period: PeriodStats, data: SessionData, frac
 	}
 	period.editorUsage[data.editorSource].tokens += displayTok;
 	if (countsAsSession) { period.editorUsage[data.editorSource].sessions++; }
-}
-
-export function createEmptyUsageAnalysisPeriod(): UsageAnalysisPeriod {
-	return {
-		sessions: 0,
-		toolCalls: { total: 0, byTool: {} },
-		modeUsage: { ask: 0, agent: 0, plan: 0, customAgent: 0, cli: 0 },
-		contextReferences: createEmptyContextRefs(),
-		mcpTools: { total: 0, byServer: {}, byTool: {} },
-		modelSwitching: {
-			modelsPerSession: [],
-			totalSessions: 0,
-			averageModelsPerSession: 0,
-			maxModelsPerSession: 0,
-			minModelsPerSession: 0,
-			switchingFrequency: 0,
-			autoSessions: 0,
-			foundryWindowsSessions: 0,
-			unknownProviderSessions: 0,
-			selectedModelExtensions: [],
-			unknownProviderModels: [],
-			standardModels: [],
-			premiumModels: [],
-			lowCostModels: [],
-			mediumCostModels: [],
-			highCostModels: [],
-			unknownModels: [],
-			mixedTierSessions: 0,
-			mixedCostSessions: 0,
-			standardRequests: 0,
-			premiumRequests: 0,
-			unknownRequests: 0,
-			totalRequests: 0,
-			lowCostRequests: 0,
-			mediumCostRequests: 0,
-			highCostRequests: 0,
-		},
-		repositories: [],
-		repositoriesWithCustomization: [],
-		editScope: {
-			singleFileEdits: 0,
-			multiFileEdits: 0,
-			totalEditedFiles: 0,
-			avgFilesPerSession: 0,
-		},
-		applyUsage: {
-			totalApplies: 0,
-			totalCodeBlocks: 0,
-			applyRate: 0,
-		},
-		sessionDuration: {
-			totalDurationMs: 0,
-			avgDurationMs: 0,
-			avgFirstProgressMs: 0,
-			avgTotalElapsedMs: 0,
-			avgWaitTimeMs: 0,
-			activeDurationMs: 0,
-		},
-		conversationPatterns: {
-			multiTurnSessions: 0,
-			singleTurnSessions: 0,
-			avgTurnsPerSession: 0,
-			maxTurnsInSession: 0,
-		},
-		agentTypes: {
-			defaultAgent: 0,
-			workspaceAgent: 0,
-			other: 0,
-		},
-		taskCategoryPrimarySessions: {},
-		taskCategoryWeightedSessions: {},
-	};
 }
 
 // ── Chart payload ─────────────────────────────────────────────────────────────────────────────────────────
