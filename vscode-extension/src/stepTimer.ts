@@ -3,6 +3,8 @@
  * log shows which stage a slow run spent its time in instead of one silent gap.
  */
 
+import { busy } from './busy';
+
 /** Steps faster than this are not logged, to keep the output channel quiet on a healthy run. */
 export const SLOW_STEP_LOG_THRESHOLD_MS = 250;
 
@@ -16,11 +18,11 @@ function report(log: StepLog, label: string, startedAt: number): void {
 /** Runs `fn`, logging its duration when it was slow. Re-throws what `fn` throws. */
 export function timedStepSync<T>(log: StepLog, label: string, fn: () => T): T {
 	const startedAt = Date.now();
-	try { return fn(); } finally { report(log, label, startedAt); }
+	try { return busy.trackSync(label, fn); } finally { report(log, label, startedAt); }
 }
 
 /** Awaits `fn()`, logging its duration when it was slow. Re-throws what `fn` rejects with. */
 export async function timedStep<T>(log: StepLog, label: string, fn: () => Promise<T>): Promise<T> {
 	const startedAt = Date.now();
-	try { return await fn(); } finally { report(log, label, startedAt); }
+	try { return await busy.track(label, fn); } finally { report(log, label, startedAt); }
 }

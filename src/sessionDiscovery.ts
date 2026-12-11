@@ -49,6 +49,8 @@ export interface SessionDiscoveryDeps {
 	 * changed since the last scan. Must never start a stopped WSL distro.
 	 */
 	getExtraSessionFiles?: () => Promise<string[]>;
+	/** Runs a named step, so a host that watches for stalls can say which one was running. */
+	trackStep?: <T>(label: string, step: () => Promise<T>) => Promise<T>;
 }
 
 /** Status label for one installed (or missing) editor extension in the startup log. */
@@ -282,8 +284,9 @@ export class SessionDiscovery {
 		this.deps.log(`🔍 Searching for session files via ${discoverableAdapters.length} discoverable ecosystem adapter(s) (parallel)`);
 
 		let totalRaw = 0;
+		const trackStep = this.deps.trackStep ?? (<T>(_label: string, step: () => Promise<T>) => step());
 		const adapterTasks = discoverableAdapters.map(eco =>
-			eco.discover(this.deps.log).then(
+			trackStep(`finding ${eco.displayName} sessions`, () => eco.discover(this.deps.log)).then(
 				result => {
 					totalRaw += result.sessionFiles.length;
 					this.addDedupedBatch(result.sessionFiles, seen, allDeduped, onBatch);

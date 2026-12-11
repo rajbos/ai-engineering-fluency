@@ -4,7 +4,6 @@ import {
     CLICK_LATENCY_LOG_THRESHOLD_MS,
     INPUT_DELAY_REPORT_THRESHOLD_MS,
     clickLatencyMs,
-    createBusyTracker,
     createResponsivenessStats,
     formatStall,
     inputObserverStatusFor,
@@ -12,55 +11,6 @@ import {
     parseInputObserverStatus,
     toInputDelayReport,
 } from '../responsiveness';
-
-/** A controllable clock for the busy tracker. */
-function fakeClock(start = 1_000): { now: () => number; advance: (ms: number) => void } {
-    let t = start;
-    return { now: () => t, advance: (ms) => { t += ms; } };
-}
-
-test('busy tracker: names work that overlapped a window, once each, in start order', async () => {
-    const clock = fakeClock();
-    const busy = createBusyTracker(clock.now);
-    await busy.track('usage analysis', async () => { clock.advance(500); });
-    await busy.track('session stats', async () => { clock.advance(200); });
-    await busy.track('usage analysis', async () => { clock.advance(100); });
-    assert.deepEqual(busy.labelsDuring(1_000, 1_800), ['usage analysis', 'session stats']);
-    assert.deepEqual(busy.labelsDuring(1_600, 1_650), ['session stats'], 'only work overlapping the window');
-    assert.deepEqual(busy.labelsDuring(5_000, 6_000), []);
-});
-
-test('busy tracker: work still running counts until it settles', async () => {
-    const clock = fakeClock();
-    const busy = createBusyTracker(clock.now);
-    let finish!: () => void;
-    const running = busy.track('refresh', () => new Promise<void>((resolve) => { finish = resolve; }));
-    clock.advance(10_000);
-    assert.deepEqual(busy.labelsDuring(clock.now() - 100, clock.now()), ['refresh']);
-    finish();
-    await running;
-    clock.advance(5_000);
-    assert.deepEqual(busy.labelsDuring(clock.now() - 100, clock.now()), [], 'finished work is not blamed for later windows');
-});
-
-test('busy tracker: returns the result, and a throw (sync or async) propagates and still ends the interval', async () => {
-    const clock = fakeClock();
-    const busy = createBusyTracker(clock.now);
-    assert.equal(await busy.track('a', () => 42), 42);
-    await assert.rejects(busy.track('b', () => { throw new Error('sync'); }), /sync/);
-    await assert.rejects(busy.track('c', async () => { throw new Error('async'); }), /async/);
-    clock.advance(1_000);
-    assert.deepEqual(busy.labelsDuring(clock.now() - 10, clock.now()), []);
-});
-
-test('busy tracker: forgets finished work older than the retention window', async () => {
-    const clock = fakeClock();
-    const busy = createBusyTracker(clock.now, 1_000);
-    await busy.track('old', async () => { clock.advance(10); });
-    clock.advance(5_000);
-    await busy.track('new', async () => { clock.advance(10); }); // finishing prunes
-    assert.deepEqual(busy.labelsDuring(0, clock.now()), ['new']);
-});
 
 test('clickLatencyMs: the gap between the stamp and the receipt; bad stamps are ignored', () => {
     assert.equal(clickLatencyMs({ sentAt: 1_000 }, 1_450), 450);
