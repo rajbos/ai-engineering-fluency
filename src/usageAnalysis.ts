@@ -23,6 +23,7 @@ function _setFirstUserPrompt(analysis: SessionUsageAnalysis, prompt: string | un
 import { isCopilotAppClientName } from './copilotCliStore';
 import { readTextFileWithSizeGuard } from './utils/safeFileRead';
 import { pathExists } from './utils/fsAsync';
+import { lookupMcpServerName } from './utils/toolUtils';
 import { getModeType, isMcpTool, normalizeMcpToolName, extractMcpServerName } from './workspaceHelpers';
 import { isCopilotCliSessionPath, isJetBrainsSessionPath } from './adapters/adapterPredicates';
 import { detectJetBrainsModeFromContent, type JetBrainsMode } from './jetbrains';
@@ -491,7 +492,8 @@ function _pjsrProcessResponseItem(
 	if (responseItem.kind === 'mcpServersStarting' && responseItem.didStartServerIds) {
 		for (const serverId of responseItem.didStartServerIds) {
 			analysis.mcpTools.total++;
-			analysis.mcpTools.byServer[serverId] = (analysis.mcpTools.byServer[serverId] || 0) + 1;
+			const server = lookupMcpServerName(serverId, deps.toolNameMap) ?? serverId;
+			analysis.mcpTools.byServer[server] = (analysis.mcpTools.byServer[server] || 0) + 1;
 		}
 	}
 	if (responseItem.kind === 'inlineReference' && responseItem.inlineReference) {
@@ -942,7 +944,7 @@ function _asuHandleToolCallEvent(event: any, analysis: SessionUsageAnalysis, too
 	if (event.type !== 'tool.call' && event.type !== 'tool.result' && event.type !== 'tool.execution_start') { return; }
 	// Events tagged with an MCP server are counted by _asuHandleMcpToolEvent only — never
 	// here as well, otherwise one MCP call would land in both toolCalls and mcpTools.
-	if (_asuEventMcpServerName(event)) { return; }
+	if (_asuEventMcpServerName(event, toolNameMap)) { return; }
 	const toolName = event.data?.toolName || event.toolName || 'unknown';
 	recordToolOrMcpInvocation(toolName, analysis, toolNameMap);
 	// Copilot CLI wraps autonomous skill invocations behind a generic "skill" tool call
@@ -956,24 +958,27 @@ function _asuHandleToolCallEvent(event: any, analysis: SessionUsageAnalysis, too
 }
 
 /**
- * MCP server name an event is tagged with, or undefined for a non-MCP event.
+ * MCP server name (friendly when known) an event is tagged with, or undefined for a non-MCP event.
  * Copilot CLI's `tool.execution_start` events for MCP tools carry `data.mcpServerName`
  * (plus `data.mcpToolName`) rather than `data.mcpServer`, and their `toolName` is
  * `<server>-<tool>` (e.g. `github-mcp-server-get_file_contents`), which `isMcpTool()`
  * does not recognise — so the server tag is the only reliable MCP signal there.
  */
-function _asuEventMcpServerName(event: any): string | undefined {
+function _asuEventMcpServerName(event: any, toolNameMap: { [key: string]: string }): string | undefined {
 	// First non-empty tag wins: a blank `mcpServer` must not mask a valid `mcpServerName`.
 	for (const candidate of [event?.data?.mcpServer, event?.data?.mcpServerName]) {
-		if (typeof candidate === 'string' && candidate.trim()) { return candidate.trim(); }
+		if (typeof candidate === 'string' && candidate.trim()) {
+			const serverId = candidate.trim();
+			return lookupMcpServerName(serverId, toolNameMap) ?? serverId;
+		}
 	}
 	return undefined;
 }
 
 /** Handle mcp.tool.call events and events with data.mcpServer / data.mcpServerName set. */
  
-function _asuHandleMcpToolEvent(event: any, analysis: SessionUsageAnalysis): void {
-	const taggedServer = _asuEventMcpServerName(event);
+function _asuHandleMcpToolEvent(event: any, analysis: SessionUsageAnalysis, toolNameMap: { [key: string]: string }): void {
+	const taggedServer = _asuEventMcpServerName(event, toolNameMap);
 	if (event.type !== 'mcp.tool.call' && !taggedServer) { return; }
 	analysis.mcpTools.total++;
 	const serverName = taggedServer || 'unknown';
@@ -987,7 +992,7 @@ function _asuHandleMcpToolEvent(event: any, analysis: SessionUsageAnalysis): voi
  
 function _asuHandleToolAndMcpEvents(event: any, analysis: SessionUsageAnalysis, toolNameMap: { [key: string]: string }): void {
 	_asuHandleToolCallEvent(event, analysis, toolNameMap);
-	_asuHandleMcpToolEvent(event, analysis);
+	_asuHandleMcpToolEvent(event, analysis, toolNameMap);
 }
 
 /** Count non-empty lines in text, ignoring a trailing newline. */
@@ -1013,7 +1018,7 @@ function _asuHandleToolStart(event: any, cliState: AsuCliState, toolNameMap: { [
 		// An untagged start whose name isMcpTool() recognises (JetBrains, older Copilot CLI) was
 		// counted under mcpTools by recordToolOrMcpInvocation; derive the same server here so its
 		// completion is recorded against that server rather than under toolCalls.
-		const mcpServerName = _asuEventMcpServerName(event)
+		const mcpServerName = _asuEventMcpServerName(event, toolNameMap)
 			?? (isMcpTool(toolName) ? extractMcpServerName(toolName, toolNameMap) : undefined);
 		cliState.pendingToolCalls.set(toolCallId, { toolName, args: args ?? {}, mcpServerName, effCall, startedAt: _asuEventEpochMs(event) });
 	}

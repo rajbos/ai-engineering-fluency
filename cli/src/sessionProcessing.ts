@@ -27,6 +27,7 @@ import { type SessionData, getEditorSourceFromPath } from './analysis';
 
 import tokenEstimatorsData from '../../src/tokenEstimators.json';
 import modelPricingData from '../../src/modelPricing.json';
+import toolNamesData from '../../src/toolNames.json';
 
 export const tokenEstimators: { [key: string]: number } = tokenEstimatorsData.estimators;
 export const modelPricing = modelPricingData.pricing as { [key: string]: any };
@@ -84,7 +85,7 @@ export function getEcosystems(): IEcosystemAdapter[] {
 		...getDataAccessInstances(),
 		estimateTokens: (t, m) => estimateTokensFromText(t, m ?? 'gpt-4', tokenEstimators),
 		isMcpTool,
-		extractMcpServerName,
+		extractMcpServerName: (toolName) => extractMcpServerName(toolName, toolNamesData as Record<string, string>),
 	});
 	return _ecosystems;
 }

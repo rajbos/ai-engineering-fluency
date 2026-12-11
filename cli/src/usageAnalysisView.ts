@@ -14,7 +14,7 @@ import { mergeToolFamilies } from '../../src/toolFamilies';
 import type { WorkspaceCustomization } from '../../src/customizationMatrix';
 import type { UsageAnalysisViewInputs } from '../../src/usageAnalysisViewBuilder';
 import { createTranslator } from './l10n';
-import { buildWorkspaceCustomizationForSessions } from './helpers';
+import { buildWorkspaceCustomizationForSessions, toolNameMap } from './helpers';
 
 /** Look-back window for tool curation; the extension's `curation.timeWindowDays` default. */
 export const CURATION_WINDOW_DAYS = 30;
@@ -40,7 +40,7 @@ export async function withUsageAnalysisViewStats(
 	const curationAnalysis = buildCurationAnalysis({
 		mcpJson: buildMcpEntriesFromJson(options.workspaceFolderPaths),
 		skills: discoverSkillEntries(options.workspaceFolderPaths),
-	}, stats.last30Days, CURATION_WINDOW_DAYS);
+	}, stats.last30Days, CURATION_WINDOW_DAYS, toolNameMap);
 	return {
 		...stats,
 		customizationMatrix: customization?.customizationMatrix,

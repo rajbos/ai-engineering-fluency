@@ -9,7 +9,7 @@
  */
 import { execFileSync } from 'child_process';
 import { Command } from 'commander';
-import { discoverSessionFiles, calculateUsageAnalysisStats } from '../helpers';
+import { discoverSessionFiles, calculateUsageAnalysisStats, toolNameMap } from '../helpers';
 import { shouldOutputJson } from '../commandUtils';
 import { createEmptyUsageAnalysisPeriod } from '../../../src/usageAnalysisMerge';
 import { buildServerMemoriesAnalysis } from './memoryFiles';
@@ -75,7 +75,7 @@ export const backlogCommand = new Command('backlog')
 			skills: discoverSkillEntries([cwd]),
 		});
 		const curation = tools.length > 0 || stats
-			? analyzeToolCuration(tools, stats?.last30Days ?? createEmptyUsageAnalysisPeriod(), windowDays)
+			? analyzeToolCuration(tools, stats?.last30Days ?? createEmptyUsageAnalysisPeriod(), windowDays, toolNameMap)
 			: null;
 		const serverMemories = options.server || options.repo
 			? await buildServerMemoriesAnalysis(cwd, options.repo, 100)

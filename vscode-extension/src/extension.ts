@@ -1220,7 +1220,8 @@ class CopilotTokenTracker implements vscode.Disposable {
 	// Claude / Mistral / OpenCode / Kilo adapters now measure it: existing entries would keep the old
 	// zeros-for-everything lines until re-parsed.
 	// v90 (#2815): Copilot CLI apply_patch edits count toward lines changed.
-	private static readonly CACHE_VERSION = 90;
+	// v91: MCP calls are keyed on one friendly name per server; cached entries keep the split names.
+	private static readonly CACHE_VERSION = 91;
 	/** Initial stats should not wait indefinitely for one inaccessible or stalled session. */
 	private static readonly SESSION_PRELOAD_TIMEOUT_MS = 15_000;
 	/**
@@ -7720,7 +7721,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 				skills: skillEntries.length,
 			}, originGeneration);
 
-			const result = _analyzeToolCuration(availableTools, last30Days, windowDays);
+			const result = _analyzeToolCuration(availableTools, last30Days, windowDays, this.toolNameMap);
 			this.postUsageLoadingProgress('curation:done', {
 				availableTools: availableTools.length,
 				unusedTools: result.unusedTools.length,

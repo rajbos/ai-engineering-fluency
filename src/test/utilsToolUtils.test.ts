@@ -252,7 +252,7 @@ test('isKnownToolDisplayName: raw tool ids and unknown names are not display nam
 });
 
 test('isKnownToolDisplayName: issue #2223 server names are recognized in the real toolNames.json', () => {
-	for (const name of ['CCD Session', 'Claude Browser', 'GitHub MCP (Local)', 'MCP Claude Browser', 'MCP Scheduled Tasks']) {
+	for (const name of ['CCD Session', 'Claude Browser', 'GitHub MCP (Local)', 'Claude in Chrome', 'Scheduled Tasks MCP']) {
 		assert.equal(isKnownToolDisplayName(name, toolNamesData as Record<string, string>), true, name);
 	}
 	for (const id of ['ccd_host', 'mcp__ccd_host__sync_with_base_branch', 'mcp__ccd_pr__bind_pr', 'mcp__ccd_pr__set_monitor']) {

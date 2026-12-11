@@ -10,6 +10,7 @@ import type {
 } from '../ecosystemAdapter';
 import { ClineDataAccess } from '../cline';
 import type { ClineTurn } from '../cline';
+import { lookupMcpServerName } from '../utils/toolUtils';
 import { createEmptyContextRefs } from '../tokenEstimation';
 import { createEmptySessionUsageAnalysis, applyModelTierClassification } from '../usageAnalysis';
 
@@ -124,7 +125,8 @@ export class ClineAdapter implements IEcosystemAdapter, IDiscoverableEcosystem, 
 			}
 			for (const mcp of turn.mcpTools) {
 				analysis.mcpTools.total++;
-				analysis.mcpTools.byServer[mcp.server] = (analysis.mcpTools.byServer[mcp.server] || 0) + 1;
+				const server = lookupMcpServerName(mcp.server, ctx.toolNameMap) ?? mcp.server;
+				analysis.mcpTools.byServer[server] = (analysis.mcpTools.byServer[server] || 0) + 1;
 				analysis.mcpTools.byTool[mcp.tool] = (analysis.mcpTools.byTool[mcp.tool] || 0) + 1;
 			}
 		}

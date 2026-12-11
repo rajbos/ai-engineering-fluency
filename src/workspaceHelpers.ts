@@ -24,7 +24,7 @@ import {
 	toPlatformPath
 } from './utils/pathUtils';
 import { withErrorRecoverySync } from './utils/errors';
-import { isGuidMcpTool, lookupKnownToolName } from './utils/toolUtils';
+import { isGuidMcpTool, lookupMcpServerName, lookupMcpServerNameFromTool } from './utils/toolUtils';
 import { isCopilotAppClientName } from './copilotCliStore';
 import { isCustomAgentFile } from './agentUsage';
 
@@ -675,16 +675,15 @@ export function normalizeMcpToolName(toolName: string): string {
  * MCP tool names follow the format: mcp.server.tool or mcp_server_tool
  * Claude Code uses double-underscore format: mcp__server__tool
  * For example: "mcp.io.github.git.assign_copilot_to_issue" → "GitHub MCP"
- * Uses the display name from toolNames.json (the part before the colon).
- * Falls back to extracting the second segment if no mapping exists.
+ * For `mcp__server__tool` names the server id decides, so every tool of a server gets the same
+ * name; otherwise the tool's display name from toolNames.json is used (the part before the colon).
+ * Falls back to the server segment of the tool name if no mapping exists.
  */
 export function extractMcpServerName(toolName: string, toolNameMap: { [key: string]: string } = {}): string {
-	// First, try to get the display name from toolNames.json and extract the server part
-	const displayName = lookupKnownToolName(toolName, toolNameMap);
-	if (displayName && displayName.includes(':')) {
-		// Extract the part before the colon (e.g., "GitHub MCP" from "GitHub MCP: Issue Read")
-		return displayName.split(':')[0].trim();
-	}
+	const rawServerId = /^mcp__(.+?)(?:__|$)/.exec(toolName)?.[1];
+	const friendlyName = (rawServerId && lookupMcpServerName(rawServerId, toolNameMap))
+		|| lookupMcpServerNameFromTool(toolName, toolNameMap);
+	if (friendlyName) { return friendlyName; }
 
 	// Fallback: recognize known MCP server prefixes for unlisted tools
 	if (toolName.startsWith('mcp_io_github_git_') || toolName.startsWith('mcp.io.github.git.')) {
