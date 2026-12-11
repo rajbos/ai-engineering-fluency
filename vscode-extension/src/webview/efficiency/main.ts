@@ -3,6 +3,7 @@
 // decomposition (volume vs. efficiency vs. model mix), value signals, and a
 // combined indexed chart that overlays the ratio series with output.
 import { navButtonsHtml } from '../shared/buttonConfig';
+import { wireNavButtons } from '../shared/navButtons';
 import { setHtml } from '../shared/domUtils';
 import { createViewStateManager } from '../shared/viewState';
 import type { WebviewStateApi } from '../shared/viewState';
@@ -2056,16 +2057,9 @@ function wireEvents(): void {
 	wireModelControls();
 	wireCompareControls();
 	wireVendorsControls();
-	document.getElementById('btn-refresh')?.addEventListener('click', () => { vscode.postMessage({ command: 'refresh' }); });
-	document.getElementById('btn-details')?.addEventListener('click', () => { vscode.postMessage({ command: 'showDetails' }); });
-	document.getElementById('btn-chart')?.addEventListener('click', () => { vscode.postMessage({ command: 'showChart' }); });
-	document.getElementById('btn-usage')?.addEventListener('click', () => { vscode.postMessage({ command: 'showUsageAnalysis' }); });
-	document.getElementById('btn-maturity')?.addEventListener('click', () => { vscode.postMessage({ command: 'showMaturity' }); });
-	document.getElementById('btn-environmental')?.addEventListener('click', () => { vscode.postMessage({ command: 'showEnvironmental' }); });
-	document.getElementById('btn-diagnostics')?.addEventListener('click', () => { vscode.postMessage({ command: 'showDiagnostics' }); });
-	document.getElementById('btn-dashboard')?.addEventListener('click', () => { vscode.postMessage({ command: 'showDashboard' }); });
 	// Value tab empty state: reveal Usage Analysis already on the Repository PRs tab.
 	document.getElementById('btn-open-repo-prs')?.addEventListener('click', () => { vscode.postMessage({ command: 'showUsageAnalysisRepoPrs' }); });
+	wireNavButtons(vscode);
 	wireExtensionPointButtons(vscode);
 }
 

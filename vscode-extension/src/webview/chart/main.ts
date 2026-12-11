@@ -1,5 +1,6 @@
 import { el, createButton, iconHeading } from '../shared/domUtils';
 import { getNavButtons } from '../shared/buttonConfig';
+import { wireNavButtons } from '../shared/navButtons';
 import { formatCompact, setCompactNumbers } from '../shared/formatUtils';
 import { buildEditorLogo, syncLogoTheme } from '../shared/editorLogos';
 import { wireExtensionPointButtons } from '../shared/extensionPoints';
@@ -646,30 +647,7 @@ function wireInteractions(data: InitialChartData): void {
 	wireEditorCards(data);
 	syncLogoTheme();
 
-	const refresh = document.getElementById('btn-refresh');
-	refresh?.addEventListener('click', () => vscode.postMessage({ command: 'refresh' }));
-
-	const details = document.getElementById('btn-details');
-	details?.addEventListener('click', () => vscode.postMessage({ command: 'showDetails' }));
-
-	const usage = document.getElementById('btn-usage');
-	usage?.addEventListener('click', () => vscode.postMessage({ command: 'showUsageAnalysis' }));
-
-	const diagnostics = document.getElementById('btn-diagnostics');
-	diagnostics?.addEventListener('click', () => vscode.postMessage({ command: 'showDiagnostics' }));
-
-	const maturity = document.getElementById('btn-maturity');
-	maturity?.addEventListener('click', () => vscode.postMessage({ command: 'showMaturity' }));
-
-	const dashboard = document.getElementById('btn-dashboard');
-	dashboard?.addEventListener('click', () => vscode.postMessage({ command: 'showDashboard' }));
-
-	const environmental = document.getElementById('btn-environmental');
-	environmental?.addEventListener('click', () => vscode.postMessage({ command: 'showEnvironmental' }));
-
-	const efficiency = document.getElementById('btn-efficiency');
-	efficiency?.addEventListener('click', () => vscode.postMessage({ command: 'showEfficiency' }));
-
+	wireNavButtons(vscode);
 	wireExtensionPointButtons(vscode);
 
 	// Period toggle buttons
