@@ -5,6 +5,7 @@
 import test from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
+import realFs = require('node:fs');
 import * as os from 'node:os';
 import * as path from 'node:path';
 import customizationPatternsData from '../../../src/customizationPatterns.json';
@@ -263,6 +264,37 @@ test('scan recursive: default depth of 6 includes level 6 and excludes level 7',
 		for (let i = 1; i <= 7; i++) { p = path.join(p, `l${i}`); write(path.join(p, `f${i}.md`)); }
 		const found = withPatterns([{ path: '**/*.md', scanMode: 'recursive' }], () => scanWorkspaceCustomizationFiles(dir).map(e => e.name).sort());
 		assert.deepEqual(found, ['f1.md', 'f2.md', 'f3.md', 'f4.md', 'f5.md', 'f6.md']);
+	});
+});
+
+test('scan recursive: patterns with different depths share one walk and keep their own limits and order', () => {
+	withTmp(dir => {
+		write(path.join(dir, 'a.md'));
+		write(path.join(dir, 'd1', 'b.md'));
+		write(path.join(dir, 'd1', 'd2', 'c.md'));
+		const patterns = [
+			{ path: '**/*.md', scanMode: 'recursive', maxDepth: 2, label: 'deep' },
+			{ path: '*.md', scanMode: 'recursive', maxDepth: 0, label: 'top' },
+			{ path: 'd1/*.md', scanMode: 'recursive', maxDepth: 1, label: 'd1' },
+		];
+		const original = realFs.readdirSync;
+		const listed: string[] = [];
+		(realFs as { readdirSync: unknown }).readdirSync = (...args: Parameters<typeof original>) => { listed.push(String(args[0])); return original(...args); };
+		try {
+			const labels = Object.fromEntries(withPatterns(patterns, () => scanWorkspaceCustomizationFiles(dir)).map(e => [e.relativePath, e.label]));
+			// A file several patterns match belongs to the last of them.
+			assert.deepEqual(labels, { 'a.md': 'top', 'd1/b.md': 'd1', 'd1/d2/c.md': 'deep' });
+		} finally {
+			(realFs as { readdirSync: unknown }).readdirSync = original;
+		}
+		assert.equal(new Set(listed).size, listed.length, 'no folder may be listed once per pattern');
+	});
+});
+
+test('scan recursive: a negative maxDepth matches nothing', () => {
+	withTmp(dir => {
+		write(path.join(dir, 'a.md'));
+		assert.deepEqual(withPatterns([{ path: '**/*.md', scanMode: 'recursive', maxDepth: -1 }], () => scanWorkspaceCustomizationFiles(dir)), []);
 	});
 });
 

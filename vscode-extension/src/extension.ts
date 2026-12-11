@@ -265,6 +265,7 @@ import {
 import { AnalysisWorkerPool } from './analysis/analysisWorkerPool';
 import { computeAnalysisPoolSize, decideAnalysisPool } from './analysis/poolConfig';
 import { ExclusiveRunner } from './analysis/exclusiveRunner';
+import { CustomizationScanCache } from './customizationScanCache';
 import { runOffHostThread as _runOffHostThread } from './analysis/runOffHostThread';
 import { computeSessionFileDetails as _computeSessionFileDetails } from './analysis/sessionDetailsAnalyzer';
 import { scanCustomizationFilesForWorkspace as _scanCustomizationFilesForWorkspace } from './analysis/workspaceCustomizationScan';
@@ -1712,6 +1713,10 @@ class CopilotTokenTracker implements vscode.Disposable {
 	private _customizationFilesCache: Map<string, CustomizationFileEntry[]> = new Map();
 	/** Workspaces whose customization scan has been requested but not yet run (see resolvePendingCustomizationScans). */
 	private readonly _pendingCustomizationScans = new Set<string>();
+	/** Scans kept between runs; `_customizationFilesCache` only lives for one. */
+	private readonly _customizationScans = new CustomizationScanCache();
+	/** The sessions `lastUsageAnalysisStats` was computed from, when a refresh supplied them. */
+	private _lastAnalyzedSessions: WeakRef<SessionFilePreload[]> | undefined;
 	/** Tail of the serialized calculateUsageAnalysisStats runs. */
 	private readonly _usageAnalysisRuns = new ExclusiveRunner();
 
@@ -6773,7 +6778,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		const settings = this.backend.getSettings();
 		// Skip the score computation when the service would refuse the upload anyway.
 		if (!settings.sharingServerEnabled || !settings.sharingServerEndpointUrl || settings.sharingProfile === 'off') { return; }
-		const maturityData = await (freshMaturityData ?? this.calculateMaturityScores(false));
+		const maturityData = await (freshMaturityData ?? this.calculateMaturityScores(false, preloaded, originGeneration));
 		const scorePayload = buildFluencyScorePayload(maturityData);
 		// Gated on the way in, not ordered on the way out: this upload is detached, so two of them
 		// can still land out of order and leave the server holding the older score. Making that
@@ -7554,12 +7559,21 @@ class CopilotTokenTracker implements vscode.Disposable {
 		return this._usageAnalysisRuns.run(() => this.calculateUsageAnalysisStatsExclusive(useCache, preloaded, originGeneration));
 	}
 
+	/**
+	 * The last usage analysis, when the caller accepts a cached one or when it was computed from these very
+	 * sessions: one refresh asks twice, for the Usage Analysis panel and for the fluency score.
+	 */
+	private reusableUsageStats(useCache: boolean, preloaded: SessionFilePreload[] | undefined): UsageAnalysisStats | undefined {
+		const cached = this.currentUsageAnalysisStats;
+		const sameSessions = preloaded !== undefined && this._lastAnalyzedSessions?.deref() === preloaded;
+		if (!cached || !(useCache || sameSessions)) { return undefined; }
+		this.log('🔍 [Usage Analysis] Using cached stats');
+		return cached;
+	}
+
 	private async calculateUsageAnalysisStatsExclusive(useCache = true, preloaded?: SessionFilePreload[], originGeneration?: number): Promise<UsageAnalysisStats> {
-		const cachedUsage = this.currentUsageAnalysisStats;
-		if (useCache && cachedUsage) {
-			this.log('🔍 [Usage Analysis] Using cached stats');
-			return cachedUsage;
-		}
+		const cachedUsage = this.reusableUsageStats(useCache, preloaded);
+		if (cachedUsage) { return cachedUsage; }
 		const startedAtGeneration = originGeneration ?? this._cacheGeneration;
 		const now = new Date();
 		const { todayUtcKey, last30DaysUtcStartKey, monthUtcStartKey, lastMonthUtcStartKey, lastMonthUtcEndKey, last30DaysStartMs, lastMonthStartMs } = computeUtcDateRanges(now);
@@ -7631,6 +7645,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			toolCallsByEditor: this._buildToolCallsByEditor(),
 		};
 		this.lastUsageAnalysisStats = stats;
+		this._lastAnalyzedSessions = preloaded && new WeakRef(preloaded);
 		this._statsGeneration.usage = startedAtGeneration;
 		return stats;
 	}
@@ -8754,9 +8769,9 @@ class CopilotTokenTracker implements vscode.Disposable {
 		this._pendingCustomizationScans.clear();
 		const generation = this._cacheGeneration;
 		await Promise.all(workspaces.map(async (norm) => {
-			let files: CustomizationFileEntry[] | undefined;
+			let files = this._customizationScans.get(norm, generation);
 			try {
-				files = await this.runOffHostThread(
+				files ??= await this.runOffHostThread(
 					(pool) => pool.scanCustomizationFiles(norm),
 					async () => { await yieldToEventLoop(); return _scanCustomizationFilesForWorkspace(norm); },
 				);
@@ -8766,6 +8781,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			// is itself being discarded as stale (see isRefreshSuperseded).
 			if (files && generation === this._cacheGeneration && !this._customizationFilesCache.has(norm)) {
 				this._customizationFilesCache.set(norm, files);
+				this._customizationScans.set(norm, generation, files);
 			}
 		}));
 	}
