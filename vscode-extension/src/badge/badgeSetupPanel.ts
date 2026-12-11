@@ -144,6 +144,7 @@ export class BadgeSetupPanel {
 			badgeRequestPreview: () => this.postPreview(),
 			badgeHideButton: () => this.deps.hideButton(),
 			badgeOpenLink: () => this.openLink(message?.id),
+			showWrapped: () => vscode.commands.executeCommand('aiEngineeringFluency.showWrapped'),
 			refresh: () => this.rerender(),
 		};
 		if (Object.prototype.hasOwnProperty.call(handlers, command)) {

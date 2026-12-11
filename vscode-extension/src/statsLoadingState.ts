@@ -17,6 +17,7 @@ interface Postable { webview: { postMessage(message: object): unknown } }
 
 export class StatsLoadingState<Preload> {
 	private _active = true;
+	private waiting: (() => void)[] = [];
 	private held: { preloaded: Preload[]; generation: number } | undefined;
 
 	/** @param panels Every open panel that shows the banner; closed ones are `undefined`. */
@@ -24,12 +25,18 @@ export class StatsLoadingState<Preload> {
 
 	get active(): boolean { return this._active; }
 
+	/** Resolves as soon as the numbers are complete; at once when they already are. */
+	whenSettled(): Promise<void> {
+		return this._active ? new Promise(resolve => { this.waiting.push(resolve); }) : Promise.resolve();
+	}
+
 	/** Returns whether the state changed. A change is sent to every open view. */
 	set(active: boolean): boolean {
 		if (!active) { this.held = undefined; }
 		if (this._active === active) { return false; }
 		this._active = active;
 		this.broadcast();
+		if (!active) { for (const resolve of this.waiting.splice(0)) { resolve(); } }
 		return true;
 	}
 

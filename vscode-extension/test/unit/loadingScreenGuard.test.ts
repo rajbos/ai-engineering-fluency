@@ -37,8 +37,8 @@ const FULL_SCREEN_LOADERS: Record<string, { calls: number; why: string }> = {
 	loadEnvironmentalIntoPanel: { calls: 1, why: 'same as Details: only when no detailed stats are held' },
 	showLogViewer: { calls: 1, why: 'parses one session file on demand; nothing of it is held before' },
 	showMaturity: { calls: 1, why: 'scores are computed on open; during the first scan from the cached sessions (provisionalUsageStats), so this is short' },
-	showEfficiency: { calls: 1, why: 'needs the full-year walk and session signals, which nothing holds until they are built once' },
-	refreshEfficiencyPanel: { calls: 1, why: 'the Refresh button recomputes all of it and reports real progress' },
+	showEfficiency: { calls: 1, why: 'needs session signals nothing holds until they are built once; during the first scan showProvisionalEfficiency() replaces it with the cached sessions' },
+	refreshEfficiencyPanel: { calls: 1, why: 'only when there are no figures on show to keep while it recomputes' },
 };
 
 /** Name of the class method each `this.getLoadingHtml(` call sits in. */
@@ -93,6 +93,12 @@ test('views that hold data check for it before they fall back to the loader', ()
 	before(extractBracesBlock(EXTENSION_SRC, 'public async showMaturity(): Promise<void> {'),
 		'await this.provisionalUsageStats();', 'this.calculateMaturityScores(true)',
 		'Fluency Score must try the cached sessions before it walks every session file.');
+	before(extractBracesBlock(EXTENSION_SRC, 'public async showEfficiency(): Promise<void> {'),
+		'await this.showProvisionalEfficiency(panel);', 'await this.runEfficiencyBuild(',
+		'Efficiency must try the cached sessions before its own full build.');
+	before(extractBracesBlock(EXTENSION_SRC, 'private async refreshEfficiencyPanel(): Promise<void> {'),
+		"if (this._lastEfficiencyViewData) { void panel.webview.postMessage({ command: 'statsLoading', loading: true }); }", 'this.getLoadingHtml(',
+		'Refreshing Efficiency must keep the figures on show.');
 });
 
 /** Host payload builders and the view that renders them. A view listed here shows numbers that can be provisional. */
@@ -101,6 +107,8 @@ const VIEWS_WITH_PROVISIONAL_NUMBERS: { view: string; panel: string; payloads: s
 	{ view: 'environmental', panel: 'this.environmentalPanel', payloads: ['private getEnvironmentalHtml(webview: vscode.Webview, stats: DetailedStats): string {', 'private updateEnvironmentalPanelIfOpen(detailedStats: DetailedStats, silent: boolean): void {'] },
 	{ view: 'usage', panel: 'this.analysisPanel', payloads: ['private _buildAnalysisUpdateData(', 'private _buildUsageAnalysisInitialData('] },
 	{ view: 'maturity', panel: 'this.maturityPanel', payloads: ['private getMaturityHtml('] },
+	// Every Chart payload, first render and updates alike, goes through this one builder.
+	{ view: 'chart', panel: 'this.chartPanel', payloads: ['private buildChartData('] },
 ];
 
 test('every payload with provisional numbers says so, and its view shows and updates the banner', () => {
@@ -119,6 +127,40 @@ test('every payload with provisional numbers says so, and its view shows and upd
 		assert.ok(main.includes('watchStatsLoading('), `the ${view} view must call watchStatsLoading() so the host can switch the banner`);
 	}
 	assert.ok(EXTENSION_SRC.includes('queryStatsLoading:      () => this.statsLoading.broadcast(),'), 'a view asking on load must get an answer');
+});
+
+// Not in the list above: Efficiency's figures come from a build of its own, which is done later
+// than the scan. The scan's "done" message must not take its banner away, so it is not a panel of
+// StatsLoadingState; the finished build replaces the document instead.
+test('Efficiency marks figures built from the cached sessions, until its own build replaces them', () => {
+	const registered = /new StatsLoadingState<SessionFilePreload>\(\(\) => \[([^\]]*)\]\)/.exec(EXTENSION_SRC)?.[1] ?? '';
+	assert.ok(registered && !registered.includes('this.efficiencyPanel'));
+	const provisional = extractBracesBlock(EXTENSION_SRC, 'private async showProvisionalEfficiency(panel: vscode.WebviewPanel): Promise<void> {');
+	const shownAt = provisional.indexOf('await this.renderEfficiencyData(panel, data, true);');
+	assert.ok(shownAt !== -1 && shownAt < provisional.indexOf('await this.statsLoading.whenSettled();'), 'shown as loading first, then wait for the scan');
+	const html = EXTENSION_SRC.slice(EXTENSION_SRC.indexOf('private getEfficiencyHtml('));
+	assert.match(html.slice(0, 900), /\.\.\.data,\s*statsLoading,/);
+	const main = fs.readFileSync(path.join(SRC_DIR, 'webview', 'efficiency', 'main.ts'), 'utf8');
+	assert.ok(main.includes('statsLoadingBannerHtml(data.statsLoading)') && main.includes('watchStatsLoading();'));
+});
+
+test('usage stats from the cached sessions do not outlive the scan', () => {
+	const body = extractBracesBlock(EXTENSION_SRC, 'private async provisionalUsageStats(): Promise<UsageAnalysisStats | undefined> {');
+	assert.ok(body.includes('this.statsLoading.whenSettled().then(() => { delete this._statsGeneration.usage; });'),
+		'otherwise a view opened after the scan reads the incomplete stats as the full result');
+});
+
+test('StatsLoadingState: whenSettled waits for the scan, and not once it is done', async () => {
+	const state = new StatsLoadingState<string>(() => []);
+	let settled = 0;
+	const waiting = [state.whenSettled(), state.whenSettled()].map(done => done.then(() => { settled++; }));
+	state.set(true);
+	await Promise.resolve();
+	assert.equal(settled, 0);
+	state.set(false);
+	await Promise.all(waiting);
+	assert.equal(settled, 2);
+	await state.whenSettled();
 });
 
 test('StatsLoadingState: provisional from the start, tells every open view on a change, and drops held sessions when done', () => {

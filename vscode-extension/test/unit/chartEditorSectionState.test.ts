@@ -54,7 +54,7 @@ function bundleChartWebview(): Promise<string> {
 async function bootChart(
 	state: { current: unknown },
 	editorTotalsMap?: Record<string, number>,
-	host?: { initial?: boolean; posted?: any[] },
+	host?: { initial?: boolean; posted?: any[]; statsLoading?: boolean },
 ): Promise<any> {
 	const bundle = await bundleChartWebview();
 	const data = JSON.parse(fs.readFileSync(FIXTURE, 'utf8'));
@@ -87,6 +87,7 @@ async function bootChart(
 		}));
 	}
 	if (host?.initial !== undefined) { data.initialEditorListCollapsed = host.initial; }
+	if (host?.statsLoading) { data.statsLoading = true; }
 	window.__INITIAL_CHART__ = data;
 	window.eval(bundle);
 	for (let i = 0; i < 20; i++) { await new Promise((resolve) => setImmediate(resolve)); }
@@ -95,6 +96,26 @@ async function bootChart(
 
 const isCollapsed = (window: any): boolean =>
 	window.document.getElementById('editor-cards').classList.contains('hidden');
+
+test('the still-loading banner follows the payload, then the host', async () => {
+	const posted: any[] = [];
+	const window = await bootChart({ current: undefined }, undefined, { posted, statsLoading: true });
+	const banner = (): any => window.document.querySelector('.stats-loading-banner');
+	const send = (data: unknown): void => {
+		const event = new window.MessageEvent('message', { data, origin: window.location.origin });
+		Object.defineProperty(event, 'source', { value: {} });
+		window.dispatchEvent(event);
+	};
+	assert.equal(banner().hidden, false);
+	assert.ok(posted.some(message => message.command === 'queryStatsLoading'));
+	send({ command: 'statsLoading', loading: false });
+	assert.equal(banner().hidden, true);
+	send({ command: 'updateChartData', data: JSON.parse(fs.readFileSync(FIXTURE, 'utf8')) });
+	assert.equal(banner().hidden, true, 'stays hidden on a re-render');
+
+	const complete = await bootChart({ current: undefined });
+	assert.equal(complete.document.querySelector('.stats-loading-banner').hidden, true);
+});
 
 test('By Editor section starts expanded when nothing was saved', async () => {
 	const window = await bootChart({ current: undefined });

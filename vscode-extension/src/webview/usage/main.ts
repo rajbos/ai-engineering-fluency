@@ -2,6 +2,7 @@
 import { el, setHtml } from '../shared/domUtils';
 import { createPeriodSelector, PERIOD_LABELS, type Period } from '../shared/periodSelector';
 import { navButtonsHtml } from '../shared/buttonConfig';
+import { wireNavButtons } from '../shared/navButtons';
 import { ContextReferenceUsage, getTotalContextRefs } from '../shared/contextRefUtils';
 import {
 	AGENT_SESSIONS_PARTIAL_NOTE_KEY,
@@ -5317,36 +5318,13 @@ function wireMcpPeriodToggle(): void {
 
 /** Wires up top-level navigation toolbar buttons (refresh, details, chart, etc.). */
 function wireNavigationButtons(): void {
-	document.getElementById('btn-refresh')?.addEventListener('click', () => {
-		vscode.postMessage({ command: 'refresh' });
-	});
-	document.getElementById('btn-details')?.addEventListener('click', () => {
-		vscode.postMessage({ command: 'showDetails' });
-	});
 	document.getElementById(BILLING_DETAILS_BUTTON_ID)?.addEventListener('click', () => {
 		vscode.postMessage({ command: 'showDetails' });
-	});
-	document.getElementById('btn-chart')?.addEventListener('click', () => {
-		vscode.postMessage({ command: 'showChart' });
-	});
-	document.getElementById('btn-diagnostics')?.addEventListener('click', () => {
-		vscode.postMessage({ command: 'showDiagnostics' });
-	});
-	document.getElementById('btn-maturity')?.addEventListener('click', () => {
-		vscode.postMessage({ command: 'showMaturity' });
-	});
-	document.getElementById('btn-dashboard')?.addEventListener('click', () => {
-		vscode.postMessage({ command: 'showDashboard' });
-	});
-	document.getElementById('btn-environmental')?.addEventListener('click', () => {
-		vscode.postMessage({ command: 'showEnvironmental' });
 	});
 	document.getElementById('btn-open-tool-families-settings')?.addEventListener('click', () => {
 		vscode.postMessage({ command: 'openToolFamiliesSettings' });
 	});
-	document.getElementById('btn-efficiency')?.addEventListener('click', () => {
-		vscode.postMessage({ command: 'showEfficiency' });
-	});
+	wireNavButtons(vscode);
 	wireExtensionPointButtons(vscode);
 }
 

@@ -2,7 +2,8 @@
 import { getModelDisplayName, isCustomProviderGroup } from '../../../../src/webview/shared/modelUtils';
 import { getCharsPerToken, formatPercent, formatNumber, formatCost, formatCompact, setCompactNumbers, escapeHtml } from '../shared/formatUtils';
 import { el, createButton, iconHeading, setHtml } from '../shared/domUtils';
-import { BUTTONS, getNavButtons } from '../shared/buttonConfig';
+import { getNavButtons } from '../shared/buttonConfig';
+import { wireNavButtons } from '../shared/navButtons';
 import { wireExtensionPointButtons } from '../shared/extensionPoints';
 import { localize, localizeFormat } from '../shared/localization';
 import { buildEditorLogo, syncLogoTheme } from '../shared/editorLogos';
@@ -291,7 +292,7 @@ const headerLeft = el('div', 'header-left');
 headerLeft.append(el('div', 'title', 'AI Engineering Fluency'));
 const buttonRow = el('div', 'button-row');
 
-buttonRow.append(...getNavButtons('btn-details', !!stats.backendConfigured).map(config => createButton(config)), createButton(BUTTONS['btn-wrapped']));
+buttonRow.append(...getNavButtons('btn-details', !!stats.backendConfigured).map(config => createButton(config)));
 
 header.append(headerLeft, buttonRow);
 
@@ -1142,33 +1143,9 @@ return section;
 }
 
 function wireButtons(): void {
-const refresh = document.getElementById('btn-refresh');
-const chart = document.getElementById('btn-chart');
-const usage = document.getElementById('btn-usage');
-const diagnostics = document.getElementById('btn-diagnostics');
-
-refresh?.addEventListener('click', () => vscode.postMessage({ command: 'refresh' }));
-chart?.addEventListener('click', () => vscode.postMessage({ command: 'showChart' }));
-usage?.addEventListener('click', () => vscode.postMessage({ command: 'showUsageAnalysis' }));
-diagnostics?.addEventListener('click', () => vscode.postMessage({ command: 'showDiagnostics' }));
-
-const maturity = document.getElementById('btn-maturity');
-maturity?.addEventListener('click', () => vscode.postMessage({ command: 'showMaturity' }));
-
-const dashboard = document.getElementById('btn-dashboard');
-dashboard?.addEventListener('click', () => vscode.postMessage({ command: 'showDashboard' }));
-
-const environmental = document.getElementById('btn-environmental');
-environmental?.addEventListener('click', () => vscode.postMessage({ command: 'showEnvironmental' }));
-
-const efficiency = document.getElementById('btn-efficiency');
-efficiency?.addEventListener('click', () => vscode.postMessage({ command: 'showEfficiency' }));
-
-const wrapped = document.getElementById('btn-wrapped');
-wrapped?.addEventListener('click', () => vscode.postMessage({ command: 'showWrapped' }));
-
-// Cast to the looser signature required by the shared wireExtensionPointButtons utility,
-// which posts extension-point-specific messages not modelled in WebviewMessage.
+// Cast to the looser signature the shared wiring helpers require; extension-point messages
+// are not modelled in WebviewMessage.
+wireNavButtons(vscode as { postMessage: (message: unknown) => void });
 wireExtensionPointButtons(vscode as { postMessage: (message: unknown) => void });
 }
 

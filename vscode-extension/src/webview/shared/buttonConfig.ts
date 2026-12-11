@@ -95,8 +95,6 @@ const BUTTON_DEFS: Record<ButtonId, Omit<ButtonConfig, 'label'> & { labelKey: st
 		iconColor: '#f472b6',
 		appearance: 'secondary'
 	},
-	// Not part of NAV_ORDER: only the Details view adds it (after the shared row), so the
-	// other views keep their row unchanged.
 	'btn-wrapped': {
 		id: 'btn-wrapped',
 		labelKey: 'nav.btnWrapped',
@@ -135,6 +133,7 @@ const NAV_ORDER: ButtonId[] = [
 	'btn-maturity',
 	'btn-efficiency',
 	'btn-environmental',
+	'btn-wrapped',
 	'btn-diagnostics',
 	'btn-dashboard'
 ];
