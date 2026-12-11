@@ -404,15 +404,29 @@ function getMcpServerLabels(toolNameMap: Record<string, string>): Map<string, st
 }
 
 /**
+ * Other ids one MCP server is registered under (lowercase), mapped to the id toolNames.json lists.
+ * Kept here because toolNames.json may not repeat a friendly name (lint-toolnames.yml).
+ */
+const MCP_SERVER_ID_ALIASES: Readonly<Record<string, string>> = {
+	'github/github-mcp-server': 'github-mcp-server',
+	'io.github.github/github-mcp-server': 'github-mcp-server',
+	'microsoft/playwright-mcp': 'playwright',
+	'microsoft_playwright-mcp': 'playwright',
+	'claude_in_chrome': 'claude-in-chrome',
+};
+
+/**
  * Friendly name of an MCP server id (e.g. "ccd_turn" → "CCD Turn"), or undefined when unknown.
  * The server's own toolNames.json entry wins, then the label of any of its known tools. Resolving
  * per server rather than per tool keeps one server under one name even when some of its tools
  * have no label yet.
  */
 export function lookupMcpServerName(serverId: string, toolNameMap: Record<string, string>): string | undefined {
-	const entry = toolNameMap[serverId] ?? toolNameMap[serverId.toLowerCase()];
+	const lowerId = serverId.toLowerCase();
+	const id = Object.hasOwn(MCP_SERVER_ID_ALIASES, lowerId) ? MCP_SERVER_ID_ALIASES[lowerId] : serverId;
+	const entry = toolNameMap[id] ?? toolNameMap[id.toLowerCase()];
 	if (entry) { return entry.includes(':') ? serverPartOfLabel(entry) : entry; }
-	return getMcpServerLabels(toolNameMap).get(serverId.toLowerCase());
+	return getMcpServerLabels(toolNameMap).get(id.toLowerCase());
 }
 
 /** Friendly server name taken from the label of an individual MCP tool, or undefined. */
