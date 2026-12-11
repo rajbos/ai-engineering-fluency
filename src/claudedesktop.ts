@@ -76,6 +76,10 @@ import type { ModelUsage, ModelId } from './types';
 import { isUnsafeObjectKey } from './utils/protoGuard';
 import { isHumanUserTurn } from './utils/claudeUserTurns';
 import { normalizePathForComparison, normalizePath } from './workspaceHelpers';
+import { mapLimited } from './utils/mapLimited';
+
+/** How many of Claude Desktop's small metadata files and folders are read at once. */
+const METADATA_READ_CONCURRENCY = 16;
 
 /** Package name for the Claude Desktop Windows Store app. */
 const CLAUDE_DESKTOP_PACKAGE = 'Claude_pzs8sxrjxfjjc';
@@ -261,16 +265,7 @@ export class ClaudeDesktopDataAccess {
 		let knownSessions = 0;
 		let withTranscript = 0;
 
-		// Transcript filenames are `<cliSessionId>.jsonl` bucketed under an opaque per-workspace slug,
-		// so the slug list is read once and each session id probed against it.
-		let projectSlugs: string[] = [];
-		try {
-			projectSlugs = (await fs.promises.readdir(claudeProjectsDir, { withFileTypes: true }))
-				.filter(e => e.isDirectory())
-				.map(e => e.name);
-		} catch {
-			// No ~/.claude/projects at all — every record then counts as missing, which is accurate.
-		}
+		const transcripts = await this.listSharedTranscripts(claudeProjectsDir);
 
 		// Same record in two locations (moved install) counts once; the newest location wins.
 		const seen = new Set<string>();
@@ -281,17 +276,33 @@ export class ClaudeDesktopDataAccess {
 			} catch {
 				continue;
 			}
+			const records: string[] = [];
 			for (const entry of entries) {
 				if (!entry.startsWith('local_') || !entry.endsWith('.json')) { continue; }
 				const key = relativeSessionKey(baseDir, path.join(machineDir, entry));
 				if (seen.has(key)) { continue; }
 				seen.add(key);
-				knownSessions++;
-				if (await this.hasLocalTranscript(machineDir, entry, claudeProjectsDir, projectSlugs)) { withTranscript++; }
+				records.push(entry);
 			}
+			knownSessions += records.length;
+			const present = await mapLimited(records, METADATA_READ_CONCURRENCY, entry => this.hasLocalTranscript(machineDir, entry, transcripts));
+			withTranscript += present.filter(Boolean).length;
 		}
 
 		return { knownSessions, withTranscript, missingTranscript: knownSessions - withTranscript };
+	}
+
+	/**
+	 * Names (lower case) of the transcripts in `~/.claude/projects/<slug>/<cliSessionId>.jsonl`. The slug is
+	 * opaque, so looking for one session means trying every slug: listing each folder once instead saves tens
+	 * of thousands of file checks. Empty without a projects folder; every record then counts as missing.
+	 */
+	private async listSharedTranscripts(claudeProjectsDir: string): Promise<Set<string>> {
+		const slugDirs = await this.readSubdirectories(claudeProjectsDir);
+		const listings = await mapLimited(slugDirs, METADATA_READ_CONCURRENCY, async dir => {
+			try { return await fs.promises.readdir(dir); } catch { return []; }
+		});
+		return new Set(listings.flat().filter(name => name.endsWith('.jsonl')).map(name => name.toLowerCase()));
 	}
 
 	/** Resolve the `<base>/<app-uuid>/<machine-uuid>` directories that hold `local_<id>.json` records. */
@@ -318,7 +329,7 @@ export class ClaudeDesktopDataAccess {
 	}
 
 	/** Whether a `local_<id>.json` record's transcript is present in either supported location. */
-	private async hasLocalTranscript(machineDir: string, metadataFile: string, claudeProjectsDir: string, projectSlugs: string[]): Promise<boolean> {
+	private async hasLocalTranscript(machineDir: string, metadataFile: string, sharedTranscripts: Set<string>): Promise<boolean> {
 		let cliSessionId: string | undefined;
 		try {
 			const raw = await fs.promises.readFile(path.join(machineDir, metadataFile), 'utf8');
@@ -329,15 +340,7 @@ export class ClaudeDesktopDataAccess {
 		}
 
 		// Modern layout: transcript in the shared ~/.claude/projects tree, keyed by cliSessionId.
-		// Reject path separators so a hostile id can't escape the projects directory.
-		if (cliSessionId && !/[\\/]/.test(cliSessionId)) {
-			for (const slug of projectSlugs) {
-				try {
-					await fs.promises.access(path.join(claudeProjectsDir, slug, `${cliSessionId}.jsonl`));
-					return true;
-				} catch { /* try the next slug */ }
-			}
-		}
+		if (cliSessionId && sharedTranscripts.has(`${cliSessionId}.jsonl`.toLowerCase())) { return true; }
 
 		// Legacy layout: a local_<id>/ directory beside the metadata holding the transcript.
 		const nested = path.join(machineDir, metadataFile.replace(/\.json$/, ''));
