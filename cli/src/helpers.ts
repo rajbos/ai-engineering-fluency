@@ -15,6 +15,7 @@ import { calculateEstimatedCost, NANO_AIU_TO_DOLLARS } from '../../src/tokenEsti
 import { toLocalDayKey } from '../../src/utils/dayKeys';
 import type { AgenticTrendPoint, CustomizationFileEntry, DailyRollupEntry, DailyTokenStats, DetailedStats, ScheduledTaskDefinition, SessionFileCache, SessionUsageAnalysis, UsageAnalysisStats, WorkspaceCustomizationMatrix, TodaySessionSummary } from '../../src/types';
 import { analyzeSessionUsage, mergeUsageAnalysis } from '../../src/usageAnalysis';
+import { createEmptyUsageAnalysisPeriod } from '../../src/usageAnalysisMerge';
 import { activeSessionDays, addSessionToDailyStats, scaleModelUsage, sortedDailyStats, sessionLocFromUsageAnalysis } from '../../src/statsHelpers';
 import { resolveSessionTaskAttribution, countSessionSubAgentCalls } from '../../src/taskClassification';
 import { createSessionAttributesCache, resolveSessionAttributes, type SessionAttributesCache } from '../../src/sessionRepository';
@@ -60,7 +61,6 @@ import {
 	runWithConcurrency,
 	createEmptyPeriodStats,
 	aggregateIntoPeriod,
-	createEmptyUsageAnalysisPeriod,
 	buildChartPayload,
 	fmt,
 	formatTokens,

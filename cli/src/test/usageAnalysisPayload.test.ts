@@ -4,7 +4,7 @@ import { createEmptyUsageAnalysisPayload, createEmptyUsageAnalysisStats, createU
 import { withUsageAnalysisViewStats } from '../usageAnalysisView';
 import * as fs from 'fs';
 import * as path from 'path';
-import { createEmptyUsageAnalysisPeriod } from '../analysis';
+import { createEmptyUsageAnalysisPeriod } from '../../../src/usageAnalysisMerge';
 import { USAGE_ANALYSIS_VIEW_KEYS } from '../../../src/usageAnalysisViewBuilder';
 import type { UsageAnalysisStats } from '../../../src/types';
 
