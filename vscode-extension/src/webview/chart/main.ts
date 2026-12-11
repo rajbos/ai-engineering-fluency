@@ -19,6 +19,7 @@ import dataTableStyles from '../shared/dataTable.css';
 import styles from './styles.css';
 import { getWindowData } from '../../../../src/webview/shared/dataLoader';
 import { registerMessageHandler } from '../shared/messageHandler';
+import { buildStatsLoadingBanner, watchStatsLoading } from '../shared/statsLoading';
 import { installSurfaceNavigation } from '../shared/surfaceNavigation';
 
 type ChartModule = typeof import('chart.js/auto', { with: { 'resolution-mode': 'import' } });
@@ -48,6 +49,8 @@ type InitialChartData = Omit<ChartDataPayload, 'backendConfigured'> & {
 	/** Host-persisted collapsed state of "By Editor"; outlives the panel, unlike webview state. */
 	initialEditorListCollapsed?: boolean;
 	monthlyBudget?: number;
+	/** The session scan is still running, so the numbers can be too low. */
+	statsLoading?: boolean;
 };
 
 // VS Code injects this in the webview environment
@@ -437,7 +440,7 @@ function renderLayout(data: InitialChartData): void {
 	if (locNote) { footer.append(document.createElement('br'), locNote); }
 	footer.id = 'chart-footer';
 	const container = el('div', 'container');
-	container.append(buildChartHeader(data), summarySection, chartSection, footer);
+	container.append(buildChartHeader(data), buildStatsLoadingBanner(data.statsLoading), summarySection, chartSection, footer);
 	root.append(themeStyle, style, container);
 	wireInteractions(data);
 	void setupChart(canvas, data);
@@ -1392,6 +1395,7 @@ async function bootstrap(): Promise<void> {
 	renderLayout(initialData);
 }
 
+watchStatsLoading(() => vscode.postMessage({ command: 'queryStatsLoading' }));
 void bootstrap();
 
 // Listen for background data updates from the extension

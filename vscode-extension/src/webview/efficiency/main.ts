@@ -88,6 +88,7 @@ import type { EfficiencyScopeState } from './viewState';
 import { localize, localizeFormat } from '../shared/localization';
 import { applyWebviewLocale } from '../shared/webviewLocale';
 import { registerMessageHandler } from '../shared/messageHandler';
+import { statsLoadingBannerHtml, watchStatsLoading } from '../shared/statsLoading';
 import { createEfficiencyWebviewReadyNotifier, isValueSignalsPayload } from './valueUpdate';
 import { renderModelMixTable } from './modelMixTable';
 import { COMPARE_SAME_MODEL_BUTTON_ID, COMPARE_SCOPE_SELECT_ID, COMPARE_WINDOW_SELECT_ID, renderCompareTab } from './compareTab';
@@ -123,7 +124,7 @@ const notifyEfficiencyWebviewReady = createEfficiencyWebviewReadyNotifier(
 );
 // Mutable: the host pushes a fresh Value snapshot when Repository PR data lands after this
 // document was rendered (see `valueSignalsUpdated` below), which must survive tab switches.
-let data = getWindowData<EfficiencyViewData & { localization?: Record<string, string> }>('__INITIAL_EFFICIENCY__');
+let data = getWindowData<EfficiencyViewData & { localization?: Record<string, string>; statsLoading?: boolean }>('__INITIAL_EFFICIENCY__');
 
 // Initialize localization for webview
 applyWebviewLocale(data);
@@ -1877,6 +1878,7 @@ function render(): void {
 				</div>
 				<div class="button-row">${navButtonsHtml('btn-efficiency', !!data.backendConfigured)}</div>
 			</div>
+			${statsLoadingBannerHtml(data.statsLoading)}
 			<p class="eff-subtitle">Are you working more efficiently with AI over time — and is it coming from using AI differently, cheaper models, or leaner sessions? Last updated ${escapeHtml(new Date(data.lastUpdated).toLocaleString())}.</p>
 			<div class="eff-verdict ${verdict.cls}"><span class="verdict-icon">${verdict.icon}</span><span class="verdict-text">${verdict.text}</span></div>
 			<div class="eff-tabs">
@@ -2097,6 +2099,7 @@ registerMessageHandler<{ command?: string; value?: unknown }>((message) => {
 	if (message?.command !== 'valueSignalsUpdated' || !isValueSignalsPayload(message.value)) { return; }
 	applyValueSignals(message.value);
 });
+watchStatsLoading();
 notifyEfficiencyWebviewReady('listener-registered');
 
 async function bootstrap(): Promise<void> {
