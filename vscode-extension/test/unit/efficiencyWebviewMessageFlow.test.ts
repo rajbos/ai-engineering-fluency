@@ -205,6 +205,19 @@ test('a Value update replaces the never-loaded hint without recreating the docum
 	assert.equal(harness.window.document.querySelector('.eff-tab.active').dataset.tab, 'value');
 });
 
+test('figures from the cached sessions show the still-loading banner, and a refresh switches it on', async () => {
+	const banner = (h: Harness): any => h.window.document.querySelector('.stats-loading-banner');
+	const provisional = await bootWebview(neverLoadedValue(), { data: { statsLoading: true } });
+	assert.equal(banner(provisional).hidden, false);
+
+	const h = await bootWebview(neverLoadedValue());
+	assert.equal(banner(h).hidden, true, 'a finished build shows no banner');
+	h.postFromHost({ command: 'statsLoading', loading: true });
+	assert.equal(banner(h).hidden, false);
+	h.clickTab('value');
+	assert.equal(banner(h).hidden, false, 'a tab switch renders the view again');
+});
+
 test('a Value update arriving while another tab is active is retained for the next tab switch', async () => {
 	const harness = await bootWebview(neverLoadedValue());
 	const trendsContent = harness.tabContent().innerHTML;

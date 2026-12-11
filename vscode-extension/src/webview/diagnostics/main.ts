@@ -1,5 +1,6 @@
 // Diagnostics Report webview with tabbed interface
 import { navButtonsHtml } from "../shared/buttonConfig";
+import { wireNavButtons } from "../shared/navButtons";
 import { setHtml } from "../shared/domUtils";
 import { renderDataTable, setDataTableState, type DataTableColumn, type DataTableSortValue } from "../shared/dataTable";
 import { wireExtensionPointButtons } from "../shared/extensionPoints";
@@ -1905,55 +1906,6 @@ function handleGlobalClickEvent(event: MouseEvent): void {
   }
 }
 
-function wireNavButtons(): void {
-  document
-    .getElementById("btn-refresh")
-    ?.addEventListener("click", () =>
-      vscode.postMessage({ command: "refresh" }),
-    );
-  document
-    .getElementById("btn-chart")
-    ?.addEventListener("click", () =>
-      vscode.postMessage({ command: "showChart" }),
-    );
-  document
-    .getElementById("btn-usage")
-    ?.addEventListener("click", () =>
-      vscode.postMessage({ command: "showUsageAnalysis" }),
-    );
-  document
-    .getElementById("btn-details")
-    ?.addEventListener("click", () =>
-      vscode.postMessage({ command: "showDetails" }),
-    );
-  document
-    .getElementById("btn-diagnostics")
-    ?.addEventListener("click", () =>
-      vscode.postMessage({ command: "showDiagnostics" }),
-    );
-  document
-    .getElementById("btn-maturity")
-    ?.addEventListener("click", () =>
-      vscode.postMessage({ command: "showMaturity" }),
-    );
-  document
-    .getElementById("btn-dashboard")
-    ?.addEventListener("click", () =>
-      vscode.postMessage({ command: "showDashboard" }),
-    );
-  document
-    .getElementById("btn-environmental")
-    ?.addEventListener("click", () =>
-      vscode.postMessage({ command: "showEnvironmental" }),
-    );
-  document
-    .getElementById("btn-efficiency")
-    ?.addEventListener("click", () =>
-      vscode.postMessage({ command: "showEfficiency" }),
-    );
-  wireExtensionPointButtons(vscode);
-}
-
 function setupButtonHandlers(): void {
   document.getElementById("btn-copy")?.addEventListener("click", () => {
     vscode.postMessage({ command: "copyReport" });
@@ -1965,7 +1917,8 @@ function setupButtonHandlers(): void {
 
   document.addEventListener("click", handleGlobalClickEvent);
 
-  wireNavButtons();
+  wireNavButtons(vscode);
+  wireExtensionPointButtons(vscode);
 }
 
 type DiagMessage = Record<string, any>;

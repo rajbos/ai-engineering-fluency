@@ -3,6 +3,7 @@
 // decomposition (volume vs. efficiency vs. model mix), value signals, and a
 // combined indexed chart that overlays the ratio series with output.
 import { navButtonsHtml } from '../shared/buttonConfig';
+import { wireNavButtons } from '../shared/navButtons';
 import { setHtml } from '../shared/domUtils';
 import { createViewStateManager } from '../shared/viewState';
 import type { WebviewStateApi } from '../shared/viewState';
@@ -88,6 +89,7 @@ import type { EfficiencyScopeState } from './viewState';
 import { localize, localizeFormat } from '../shared/localization';
 import { applyWebviewLocale } from '../shared/webviewLocale';
 import { registerMessageHandler } from '../shared/messageHandler';
+import { statsLoadingBannerHtml, watchStatsLoading } from '../shared/statsLoading';
 import { createEfficiencyWebviewReadyNotifier, isValueSignalsPayload } from './valueUpdate';
 import { renderModelMixTable } from './modelMixTable';
 import { COMPARE_SAME_MODEL_BUTTON_ID, COMPARE_SCOPE_SELECT_ID, COMPARE_WINDOW_SELECT_ID, renderCompareTab } from './compareTab';
@@ -123,7 +125,7 @@ const notifyEfficiencyWebviewReady = createEfficiencyWebviewReadyNotifier(
 );
 // Mutable: the host pushes a fresh Value snapshot when Repository PR data lands after this
 // document was rendered (see `valueSignalsUpdated` below), which must survive tab switches.
-let data = getWindowData<EfficiencyViewData & { localization?: Record<string, string> }>('__INITIAL_EFFICIENCY__');
+let data = getWindowData<EfficiencyViewData & { localization?: Record<string, string>; statsLoading?: boolean }>('__INITIAL_EFFICIENCY__');
 
 // Initialize localization for webview
 applyWebviewLocale(data);
@@ -1877,6 +1879,7 @@ function render(): void {
 				</div>
 				<div class="button-row">${navButtonsHtml('btn-efficiency', !!data.backendConfigured)}</div>
 			</div>
+			${statsLoadingBannerHtml(data.statsLoading)}
 			<p class="eff-subtitle">Are you working more efficiently with AI over time — and is it coming from using AI differently, cheaper models, or leaner sessions? Last updated ${escapeHtml(new Date(data.lastUpdated).toLocaleString())}.</p>
 			<div class="eff-verdict ${verdict.cls}"><span class="verdict-icon">${verdict.icon}</span><span class="verdict-text">${verdict.text}</span></div>
 			<div class="eff-tabs">
@@ -2054,16 +2057,9 @@ function wireEvents(): void {
 	wireModelControls();
 	wireCompareControls();
 	wireVendorsControls();
-	document.getElementById('btn-refresh')?.addEventListener('click', () => { vscode.postMessage({ command: 'refresh' }); });
-	document.getElementById('btn-details')?.addEventListener('click', () => { vscode.postMessage({ command: 'showDetails' }); });
-	document.getElementById('btn-chart')?.addEventListener('click', () => { vscode.postMessage({ command: 'showChart' }); });
-	document.getElementById('btn-usage')?.addEventListener('click', () => { vscode.postMessage({ command: 'showUsageAnalysis' }); });
-	document.getElementById('btn-maturity')?.addEventListener('click', () => { vscode.postMessage({ command: 'showMaturity' }); });
-	document.getElementById('btn-environmental')?.addEventListener('click', () => { vscode.postMessage({ command: 'showEnvironmental' }); });
-	document.getElementById('btn-diagnostics')?.addEventListener('click', () => { vscode.postMessage({ command: 'showDiagnostics' }); });
-	document.getElementById('btn-dashboard')?.addEventListener('click', () => { vscode.postMessage({ command: 'showDashboard' }); });
 	// Value tab empty state: reveal Usage Analysis already on the Repository PRs tab.
 	document.getElementById('btn-open-repo-prs')?.addEventListener('click', () => { vscode.postMessage({ command: 'showUsageAnalysisRepoPrs' }); });
+	wireNavButtons(vscode);
 	wireExtensionPointButtons(vscode);
 }
 
@@ -2097,6 +2093,7 @@ registerMessageHandler<{ command?: string; value?: unknown }>((message) => {
 	if (message?.command !== 'valueSignalsUpdated' || !isValueSignalsPayload(message.value)) { return; }
 	applyValueSignals(message.value);
 });
+watchStatsLoading();
 notifyEfficiencyWebviewReady('listener-registered');
 
 async function bootstrap(): Promise<void> {

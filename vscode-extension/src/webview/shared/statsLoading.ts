@@ -39,8 +39,9 @@ export function statsLoadingBannerHtml(payloadFlag: unknown): string {
 /**
  * Call once when the view's script starts. `askHost` posts `{ command: 'queryStatsLoading' }`;
  * the view posts it itself so the host contract checks see a literal command name.
+ * Efficiency passes none: its figures come from a build of its own, not from the scan.
  */
-export function watchStatsLoading(askHost: () => void): void {
+export function watchStatsLoading(askHost?: () => void): void {
 	registerMessageHandler<{ command?: string; loading?: unknown }>((message) => {
 		if (message.command === 'statsLoading') {
 			hostLoading = message.loading === true;
@@ -49,5 +50,5 @@ export function watchStatsLoading(askHost: () => void): void {
 			}
 		}
 	});
-	askHost();
+	askHost?.();
 }

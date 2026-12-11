@@ -1,5 +1,6 @@
 import { el, createButton, iconHeading } from '../shared/domUtils';
 import { getNavButtons } from '../shared/buttonConfig';
+import { wireNavButtons } from '../shared/navButtons';
 import { formatCompact, setCompactNumbers } from '../shared/formatUtils';
 import { buildEditorLogo, syncLogoTheme } from '../shared/editorLogos';
 import { wireExtensionPointButtons } from '../shared/extensionPoints';
@@ -19,6 +20,7 @@ import dataTableStyles from '../shared/dataTable.css';
 import styles from './styles.css';
 import { getWindowData } from '../../../../src/webview/shared/dataLoader';
 import { registerMessageHandler } from '../shared/messageHandler';
+import { buildStatsLoadingBanner, watchStatsLoading } from '../shared/statsLoading';
 import { installSurfaceNavigation } from '../shared/surfaceNavigation';
 
 type ChartModule = typeof import('chart.js/auto', { with: { 'resolution-mode': 'import' } });
@@ -48,6 +50,8 @@ type InitialChartData = Omit<ChartDataPayload, 'backendConfigured'> & {
 	/** Host-persisted collapsed state of "By Editor"; outlives the panel, unlike webview state. */
 	initialEditorListCollapsed?: boolean;
 	monthlyBudget?: number;
+	/** The session scan is still running, so the numbers can be too low. */
+	statsLoading?: boolean;
 };
 
 // VS Code injects this in the webview environment
@@ -437,7 +441,7 @@ function renderLayout(data: InitialChartData): void {
 	if (locNote) { footer.append(document.createElement('br'), locNote); }
 	footer.id = 'chart-footer';
 	const container = el('div', 'container');
-	container.append(buildChartHeader(data), summarySection, chartSection, footer);
+	container.append(buildChartHeader(data), buildStatsLoadingBanner(data.statsLoading), summarySection, chartSection, footer);
 	root.append(themeStyle, style, container);
 	wireInteractions(data);
 	void setupChart(canvas, data);
@@ -643,30 +647,7 @@ function wireInteractions(data: InitialChartData): void {
 	wireEditorCards(data);
 	syncLogoTheme();
 
-	const refresh = document.getElementById('btn-refresh');
-	refresh?.addEventListener('click', () => vscode.postMessage({ command: 'refresh' }));
-
-	const details = document.getElementById('btn-details');
-	details?.addEventListener('click', () => vscode.postMessage({ command: 'showDetails' }));
-
-	const usage = document.getElementById('btn-usage');
-	usage?.addEventListener('click', () => vscode.postMessage({ command: 'showUsageAnalysis' }));
-
-	const diagnostics = document.getElementById('btn-diagnostics');
-	diagnostics?.addEventListener('click', () => vscode.postMessage({ command: 'showDiagnostics' }));
-
-	const maturity = document.getElementById('btn-maturity');
-	maturity?.addEventListener('click', () => vscode.postMessage({ command: 'showMaturity' }));
-
-	const dashboard = document.getElementById('btn-dashboard');
-	dashboard?.addEventListener('click', () => vscode.postMessage({ command: 'showDashboard' }));
-
-	const environmental = document.getElementById('btn-environmental');
-	environmental?.addEventListener('click', () => vscode.postMessage({ command: 'showEnvironmental' }));
-
-	const efficiency = document.getElementById('btn-efficiency');
-	efficiency?.addEventListener('click', () => vscode.postMessage({ command: 'showEfficiency' }));
-
+	wireNavButtons(vscode);
 	wireExtensionPointButtons(vscode);
 
 	// Period toggle buttons
@@ -1392,6 +1373,7 @@ async function bootstrap(): Promise<void> {
 	renderLayout(initialData);
 }
 
+watchStatsLoading(() => vscode.postMessage({ command: 'queryStatsLoading' }));
 void bootstrap();
 
 // Listen for background data updates from the extension
