@@ -771,7 +771,7 @@ if (usage) {
 const byPath = await analyzeSessionFiles([claudeSessionPath, copilotEventsPath]);
 ```
 
-Pass absolute paths (for example built with `os.homedir()`). Node does not expand `~`. `analyzeSessionFile(filePath, { cache? })` resolves to a `SessionUsage`, or to `null` for a missing, unknown or unparsable file, a session file over 100 MB, and a session with no activity recorded yet (no turns, tokens, models or billing). Database-backed sessions (`…/state.db#<id>`, `session-store.db#<id>`, …) are not size-capped, because one database holds every session. It never throws for a bad file, never writes to the console and never exits the process. Each `SessionUsage` has these fields:
+Pass absolute paths (for example built with `os.homedir()`). Node does not expand `~`. `analyzeSessionFile(filePath, { cache? })` resolves to a `SessionUsage`, or to `null` for a missing, unknown or unparsable file, a session file over 100 MB, and a session with no activity recorded yet (no turns, tokens, models or billing). Database-backed sessions (`…/state.db#<id>`, `session-store.db#<id>`, …) are not size-capped, because one database holds every session. A Copilot CLI event log (`session-state/<id>/events.jsonl`) over 100 MB is not loaded either, but it is still counted: it is read as a stream for its exact usage records and weighed against Copilot's billing table and OpenTelemetry export, and it is `null` only when none of those has any usage for it. It never throws for a bad file, never writes to the console and never exits the process. Each `SessionUsage` has these fields:
 
 | Field | Meaning |
 |---|---|

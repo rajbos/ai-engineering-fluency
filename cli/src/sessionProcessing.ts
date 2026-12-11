@@ -22,7 +22,8 @@ import { parseJetBrainsPartition } from '../../src/jetbrains';
 import type { ModelUsage } from '../../src/types';
 import { getModelUsageFromSession } from '../../src/usageAnalysis';
 import { preserveAutoRouting, reconcileModelUsageToActualTokens } from '../../src/statsHelpers';
-import { readTextFileWithSizeGuard } from '../../src/utils/safeFileRead';
+import { isPathInsideSystemTempDir, MAX_SESSION_FILE_BYTES, readTextFileWithSizeGuard, recordSkippedSessionFile } from '../../src/utils/safeFileRead';
+import { resolveCliExactUsage, scanCliSessionFile } from '../../src/cliSessionFileScan';
 import { type SessionData, getEditorSourceFromPath } from './analysis';
 
 import tokenEstimatorsData from '../../src/tokenEstimators.json';
@@ -38,7 +39,7 @@ export const modelPricing = modelPricingData.pricing as { [key: string]: any };
  * other tools' `<db>#<uuid>` paths (Crush, Devin, Cursor, ...), which must not be matched
  * against Copilot's billing store or OTel export.
  */
-function isCopilotCliPath(filePath: string): boolean {
+export function isCopilotCliPath(filePath: string): boolean {
 	return (isCopilotCliSessionPath(filePath) || filePath.includes('session-store.db#'))
 		&& extractCopilotCliSessionId(filePath) !== null;
 }
@@ -247,6 +248,47 @@ export async function readDebugLogTokensForSession(sessionFilePath: string, verb
 	return null;
 }
 
+/** Whether a path is a Copilot CLI event log (`session-state/<id>/events.jsonl`), not a `session-store.db#<id>` virtual path. */
+export function isCopilotCliEventLog(filePath: string): boolean {
+	return isCopilotCliPath(filePath) && !filePath.includes('session-store.db#');
+}
+
+/** Each day's share of the session's tokens (summing to 1), or the whole session on `fallbackDate` when no day is known. */
+function dailyFractionsFromTokens(dailyTokens: Record<string, number>, fallbackDate: Date): Record<string, number> {
+	const total = Object.values(dailyTokens).reduce((sum, tokens) => sum + tokens, 0);
+	if (total <= 0) { return { [toLocalDayKey(fallbackDate)]: 1.0 }; }
+	return Object.fromEntries(Object.entries(dailyTokens).map(([day, tokens]) => [day, tokens / total]));
+}
+
+/**
+ * A Copilot CLI event log over the size cap. It is not loaded: a long session's exact usage does
+ * not depend on its message text, so the log is read as a stream for its exact records
+ * (scanCliSessionFile) and weighed against the billing table and the OTel export like any other
+ * session. Nothing is estimated; a log with no exact usage anywhere is skipped, as before.
+ */
+async function processOversizedCopilotCliEventLog(filePath: string, stats: fs.Stats): Promise<SessionData | null> {
+	if (isPathInsideSystemTempDir(filePath)) { return null; }
+	const [scan, lookedUp] = await Promise.all([scanCliSessionFile(filePath), getCopilotCliExactUsage(filePath)]);
+	const exact = resolveCliExactUsage(scan, lookedUp);
+	if (!exact) {
+		recordSkippedSessionFile(filePath, stats.size);
+		return null;
+	}
+	return {
+		file: filePath,
+		tokens: exact.actualTokens,
+		thinkingTokens: 0,
+		actualTokens: exact.actualTokens,
+		interactions: scan.userMessages,
+		modelUsage: exact.modelUsage,
+		copilotNanoAiu: exact.nanoAiu,
+		lastModified: stats.mtime,
+		editorSource: getEditorSourceFromPath(filePath),
+		// The usage records date every call; without them the session counts on its last-modified day.
+		dailyFractions: dailyFractionsFromTokens(exact.source === 'usage-records' ? scan.dailyActualTokens : {}, stats.mtime),
+	};
+}
+
 /**
  * Process a single session file and extract its data.
  *
@@ -295,6 +337,12 @@ export async function processSessionFile(filePath: string, options: ProcessSessi
 			};
 			cache.set(filePath, stamp.mtimeMs, stamp.size, ecoResult);
 			return ecoResult;
+		}
+
+		if (stats.size > MAX_SESSION_FILE_BYTES && isCopilotCliEventLog(filePath)) {
+			const oversized = await processOversizedCopilotCliEventLog(filePath, stats);
+			if (oversized) { cache.set(filePath, stamp.mtimeMs, stamp.size, oversized); }
+			return oversized;
 		}
 
 		// Bounded read, as in the extension's adapters: refuses oversized files and files in the

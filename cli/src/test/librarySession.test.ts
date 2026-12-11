@@ -15,6 +15,7 @@ import * as path from 'node:path';
 
 import { analyzeSessionFile, analyzeSessionFiles } from '../lib/session';
 import modelPricingData from '../../../src/modelPricing.json';
+import { clearSkippedSessionFiles, getSkippedSessionFiles, MAX_SESSION_FILE_BYTES } from '../../../src/utils/safeFileRead';
 
 // Not under os.tmpdir(): the shared safe file reader refuses to read session files there.
 // cli/out/ is git-ignored build output.
@@ -166,6 +167,59 @@ test('cache: a Copilot CLI session is not trusted until the OTel index can have 
 	assert.ok(settled);
 	assert.equal(await analyzeSessionFile(file), settled, 'outside the window: cache hit');
 	fs.rmSync(path.dirname(otelFile), { recursive: true, force: true });
+});
+
+/** A Copilot CLI event log padded past the size cap; the padding is one endless line, as a runaway log would be. */
+function oversizedCopilotCliLog(lines: string[]): string {
+	const file = path.join(fakeHome, '.copilot', 'session-state', `33333333-3333-4333-8333-${String(++counter).padStart(12, '0')}`, 'events.jsonl');
+	fs.mkdirSync(path.dirname(file), { recursive: true });
+	fs.writeFileSync(file, lines.join('\n') + '\n');
+	fs.truncateSync(file, MAX_SESSION_FILE_BYTES + 1024);
+	return file;
+}
+
+const usageRecordLine = (usageId: string, inputTokens: number, model: string, timestamp: string): string => JSON.stringify({
+	type: 'session.usage_record', timestamp,
+	data: { usage: { model, inputTokens, outputTokens: 10, cacheReadTokens: 100, cacheWriteTokens: 0, accounting: { usageId }, copilotUsage: { totalNanoAiu: 1_000_000_000 } } },
+});
+
+test('a Copilot CLI event log over the size cap is counted from its exact usage records instead of skipped', async () => {
+	const file = oversizedCopilotCliLog([
+		JSON.stringify({ type: 'user.message', data: { content: 'one' } }),
+		usageRecordLine('u1', 1000, 'claude-sonnet-4.5', '2026-10-10T12:00:00.000Z'),
+		JSON.stringify({ type: 'user.message', data: { content: 'two' } }),
+		usageRecordLine('u2', 3000, 'claude-haiku-4.5', '2026-10-12T12:00:00.000Z'),
+	]);
+	clearSkippedSessionFiles();
+
+	const usage = await analyzeSessionFile(file);
+	assert.ok(usage, 'an oversized Copilot CLI log with exact records is not refused');
+	assert.equal(usage.totalTokens, 4020);
+	assert.equal(usage.interactions, 2);
+	assert.deepEqual(usage.models, ['claude-haiku-4.5', 'claude-sonnet-4.5']);
+	assert.equal(usage.modelUsage['claude-sonnet-4.5'].inputTokens, 1000);
+	assert.equal(usage.modelUsage['claude-haiku-4.5'].cachedReadTokens, 100);
+	assert.equal(usage.copilotNanoAiu, 2_000_000_000);
+	assert.deepEqual(getSkippedSessionFiles(), [], 'it was read, so it is not listed as skipped');
+	assert.equal(await analyzeSessionFile(file), usage, 'and it is cached like any other session');
+});
+
+test('a Copilot CLI event log over the size cap with no exact usage is still skipped, and listed', async () => {
+	const file = oversizedCopilotCliLog([
+		JSON.stringify({ type: 'user.message', data: { content: 'one' } }),
+		JSON.stringify({ type: 'assistant.message', data: { model: 'claude-sonnet-4.5', outputTokens: 500, content: 'nothing exact here' } }),
+	]);
+	clearSkippedSessionFiles();
+	assert.equal(await analyzeSessionFile(file), null, 'nothing is estimated from a log that is not loaded');
+	assert.deepEqual(getSkippedSessionFiles().map(skipped => skipped.file), [file]);
+});
+
+test('other session files over the size cap are still refused', async () => {
+	const file = path.join(fakeHome, '.claude', 'projects', '-work-demo', '44444444-4444-4444-8444-444444444444.jsonl');
+	fs.mkdirSync(path.dirname(file), { recursive: true });
+	fs.writeFileSync(file, usageRecordLine('u1', 1000, 'claude-sonnet-4.5', '2026-10-10T12:00:00.000Z') + '\n');
+	fs.truncateSync(file, MAX_SESSION_FILE_BYTES + 1024);
+	assert.equal(await analyzeSessionFile(file), null);
 });
 
 test('cache: { cache: false } always re-parses', async () => {

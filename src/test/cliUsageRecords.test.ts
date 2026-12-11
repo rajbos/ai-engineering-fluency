@@ -1,5 +1,8 @@
 import test from 'node:test';
 import * as assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 
 import { applyCliShutdownMetrics, createCliShutdownAccumulator } from '../cliShutdownMetrics';
 import {
@@ -9,6 +12,7 @@ import {
 	pickCliInFileUsage,
 	readCliInFileUsage,
 } from '../cliUsageRecords';
+import { resolveCliExactUsage, scanCliSessionFile } from '../cliSessionFileScan';
 import { estimateTokensFromJsonlSession } from '../tokenEstimation';
 
 /** One `session.usage_record` event as Copilot CLI ~1.0.93+ writes it (fields we do not read are left out). */
@@ -187,4 +191,84 @@ test('estimateTokensFromJsonlSession: looked-up usage always replaces an estimat
 	assert.ok(estimated > 10);
 	assert.equal(result.actualTokens, 10);
 	assert.equal(result.actualTokensSource, 'external');
+});
+
+// ── scanCliSessionFile: a session file read as a stream ──────────────────
+
+function writeScanFixture(t: import('node:test').TestContext, content: string | Buffer): string {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ctt-cli-scan-'));
+	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+	const file = path.join(dir, 'events.jsonl');
+	fs.writeFileSync(file, content);
+	return file;
+}
+
+/** A tool result big enough that the events around it land in different read chunks (the stream reads 64 KiB at a time). */
+const bulkyLine = (bytes: number): string => JSON.stringify({ type: 'tool.execution_complete', data: { result: { content: 'x'.repeat(bytes) } } });
+
+test('scanCliSessionFile: finds the same exact usage as reading the whole file, across read-chunk boundaries', async (t) => {
+	const lines = [
+		JSON.stringify({ type: 'user.message', data: { content: 'first' } }),
+		bulkyLine(70_000),
+		...toLines(usageRecord({}, 'u1', '2026-10-10T12:00:00.000Z')),
+		bulkyLine(150_000),
+		JSON.stringify({ type: 'user.message', data: { content: 'second, quoting "session.usage_record"' } }),
+		...toLines(usageRecord({}, 'u2', '2026-10-12T12:00:00.000Z'), usageRecord({}, 'u2', '2026-10-12T12:00:00.000Z')),
+		JSON.stringify({ type: 'user.message_rendered', data: { renderedMessage: 'not a second interaction' } }),
+		...toLines({ type: 'session.shutdown', timestamp: '2026-10-12T13:00:00.000Z', data: { totalNanoAiu: 20_000, modelMetrics: { 'claude-opus-5.5': { usage: { inputTokens: 300, outputTokens: 30 } } } } }),
+	];
+	const scan = await scanCliSessionFile(writeScanFixture(t, lines.join('\n') + '\n'));
+
+	assert.deepEqual(scan.inFile, readCliInFileUsage(lines));
+	assert.equal(scan.inFile?.source, 'usage-records');
+	assert.equal(scan.inFile?.actualTokens, 2100, 'the replayed record is counted once');
+	assert.equal(scan.userMessages, 2);
+	assert.equal(scan.nanoAiu, 20_000, 'the shutdown\'s running total is higher than the summed records (14,000)');
+	assert.deepEqual(Object.values(scan.dailyActualTokens), [1050, 1050]);
+});
+
+test('scanCliSessionFile: a last line without a newline is still read', async (t) => {
+	const scan = await scanCliSessionFile(writeScanFixture(t, toLines(usageRecord({}, 'u1'), usageRecord({}, 'u2')).join('\n')));
+	assert.equal(scan.inFile?.actualTokens, 2100);
+});
+
+test('scanCliSessionFile: an over-long line is skipped without losing the lines around it', async (t) => {
+	const hugeUserMessage = JSON.stringify({ type: 'user.message', data: { content: 'y'.repeat(300_000) } });
+	const hugeRecord = JSON.stringify(usageRecord({ padding: 'z'.repeat(300_000) }, 'too-long'));
+	const lines = [...toLines(usageRecord({}, 'u1')), hugeUserMessage, hugeRecord, bulkyLine(300_000), ...toLines(usageRecord({}, 'u2'))];
+	const scan = await scanCliSessionFile(writeScanFixture(t, lines.join('\n') + '\n'), 100_000);
+
+	assert.equal(scan.inFile?.actualTokens, 2100, 'the records before and after the long lines are read; the over-long record is not parsed');
+	assert.equal(scan.userMessages, 1, 'a user message is told from the first bytes of its line, however long the line is');
+});
+
+test('scanCliSessionFile: a file that is one endless line is read without buffering it, and holds nothing', async (t) => {
+	const scan = await scanCliSessionFile(writeScanFixture(t, Buffer.alloc(1_000_000)), 100_000);
+	assert.deepEqual(scan, { inFile: null, nanoAiu: 0, dailyActualTokens: {}, userMessages: 0 });
+});
+
+test('scanCliSessionFile: an empty file holds nothing, a missing one rejects', async (t) => {
+	assert.equal((await scanCliSessionFile(writeScanFixture(t, ''))).inFile, null);
+	await assert.rejects(scanCliSessionFile(path.join(os.tmpdir(), 'ctt-cli-scan-missing', 'events.jsonl')));
+});
+
+test('resolveCliExactUsage: the looked-up usage unless the file holds more, with billing from whichever has it', () => {
+	const records = createCliUsageRecordAccumulator();
+	applyCliUsageRecord(records, usageRecord());
+	const inFile = pickCliInFileUsage(null, records)!; // 1,050 tokens
+	const looked = (actualTokens: number, nanoAiu = 99) => ({ modelUsage: { m: { inputTokens: actualTokens, outputTokens: 0, sessions: 0 } }, actualTokens, cacheReadTokens: 7, nanoAiu });
+
+	const fileWins = resolveCliExactUsage({ inFile, nanoAiu: 7000 }, looked(40));
+	assert.deepEqual({ source: fileWins?.source, actualTokens: fileWins?.actualTokens, cacheReadTokens: fileWins?.cacheReadTokens, nanoAiu: fileWins?.nanoAiu }, { source: 'usage-records', actualTokens: 1050, cacheReadTokens: 800, nanoAiu: 7000 });
+	assert.equal(resolveCliExactUsage({ inFile, nanoAiu: 0 }, looked(40))?.nanoAiu, 99, 'no billing in the file: the looked-up billing is kept');
+	assert.equal(resolveCliExactUsage({ inFile, nanoAiu: 7000 }, null)?.actualTokens, 1050);
+
+	const lookedUpWins = resolveCliExactUsage({ inFile, nanoAiu: 7000 }, looked(5000));
+	assert.deepEqual({ source: lookedUpWins?.source, actualTokens: lookedUpWins?.actualTokens, nanoAiu: lookedUpWins?.nanoAiu }, { source: 'external', actualTokens: 5000, nanoAiu: 99 });
+	assert.equal(resolveCliExactUsage({ inFile, nanoAiu: 7000 }, looked(1050))?.source, 'external', 'a tie goes to the looked-up usage');
+	assert.equal(resolveCliExactUsage({ inFile, nanoAiu: 7000 }, looked(5000, 0))?.nanoAiu, 7000, 'no looked-up billing: the file\'s is kept');
+
+	assert.equal(resolveCliExactUsage({ inFile: null, nanoAiu: 0 }, looked(5000))?.source, 'external');
+	assert.equal(resolveCliExactUsage({ inFile: null, nanoAiu: 0 }, looked(0)), null, 'no tokens anywhere');
+	assert.equal(resolveCliExactUsage({ inFile: null, nanoAiu: 0 }, null), null);
 });

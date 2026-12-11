@@ -17,6 +17,7 @@ import {
 	statSessionFile,
 	getSessionBackingPath,
 	getAuxiliarySourcesFingerprint,
+	isCopilotCliEventLog,
 	modelPricing,
 	type AuxiliarySources,
 } from '../sessionProcessing';
@@ -168,11 +169,13 @@ async function parse(filePath: string): Promise<SessionUsage | null> {
  *  - nothing whose backing file is in the OS temp directory is read (as safeFileRead does);
  *  - a plain session file over MAX_SESSION_FILE_BYTES is not read. DB-backed stores are
  *    exempt from the size cap: they legitimately grow past it (one DB holds every session).
+ *    So are Copilot CLI event logs: processSessionFile() streams an oversized one for its
+ *    exact usage records instead of loading it, and records it as skipped if it has none.
  */
 function isRefusedPath(filePath: string, size: number): boolean {
 	const backingPath = getSessionBackingPath(filePath);
 	if (isPathInsideSystemTempDir(backingPath)) { return true; }
-	if (backingPath === filePath && size > MAX_SESSION_FILE_BYTES) {
+	if (backingPath === filePath && size > MAX_SESSION_FILE_BYTES && !isCopilotCliEventLog(filePath)) {
 		recordSkippedSessionFile(filePath, size);
 		return true;
 	}

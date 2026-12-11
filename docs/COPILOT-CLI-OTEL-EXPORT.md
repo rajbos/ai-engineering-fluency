@@ -25,6 +25,8 @@ The export is one of three places Copilot CLI records a session's exact token us
 
 All three record real API calls and none counts a call twice, so **the highest total is reported**: [`getCopilotCliExactUsage()`](../src/copilotCliOtel.ts) takes the higher of the billing table and the export, and `estimateTokensFromJsonlSession()` / `getModelUsageFromSession()` keep the session file's own exact total when that is higher still ([cliUsageRecords.ts](../src/cliUsageRecords.ts)). On that machine 605 of 698 sessions present in both the billing table and the export agree within 5%.
 
+In the CLI and its library, where session files over 100 MB are not loaded, an oversized Copilot CLI event log is streamed for the same exact records ([cliSessionFileScan.ts](../src/cliSessionFileScan.ts)) instead of being skipped. The VS Code extension has no such cap on these logs.
+
 The Diagnostics view's **Usage Sources** tab lists the sessions found in the export with what each record holds and which one is reported.
 
 The OTel export gives, per LLM call:
