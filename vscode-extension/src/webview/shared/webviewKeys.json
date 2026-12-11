@@ -1099,6 +1099,8 @@
   "wrapped.video.progress",
   "wrapped.video.cancel",
   "wrapped.video.failed",
+  "wrapped.video.shoutout.title",
+  "wrapped.video.shoutout.line",
   "wrapped.summary.copy",
   "wrapped.summary.cardLabel",
   "wrapped.summary.card.title",

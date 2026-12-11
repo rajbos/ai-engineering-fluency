@@ -1641,6 +1641,8 @@
   "wrapped.video.progress": "正在生成视频：{0}%。请保持此标签页打开。",
   "wrapped.video.cancel": "取消视频",
   "wrapped.video.failed": "无法在本机上生成视频。",
+  "wrapped.video.shoutout.title": "生成你自己的回顾",
+  "wrapped.video.shoutout.line": "前往 {0} 下载此扩展",
   "wrapped.video.dialogTitle": "保存年度回顾视频",
   "wrapped.video.done": "已将年度回顾视频保存到 {0}",
   "wrapped.video.saveFailed": "无法保存年度回顾视频。请查看扩展日志了解详情。",

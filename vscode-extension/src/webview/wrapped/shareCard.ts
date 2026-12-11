@@ -38,7 +38,7 @@ function drawBackdrop(ctx: CanvasRenderingContext2D): void {
 }
 
 /** Draws text, shrinking the font until it fits `maxWidth`; returns nothing, mutates the canvas. */
-function fitText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, maxWidth: number, weight: number, size: number): void {
+export function fitText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, maxWidth: number, weight: number, size: number): void {
 	let fitted = size;
 	ctx.font = font(weight, fitted);
 	while (fitted > 24 && ctx.measureText(text).width > maxWidth) {

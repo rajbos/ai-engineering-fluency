@@ -1099,6 +1099,8 @@
   "wrapped.video.progress": "Creating your video: {0}%. Keep this tab open.",
   "wrapped.video.cancel": "Cancel video",
   "wrapped.video.failed": "Could not create the video on this machine.",
+  "wrapped.video.shoutout.title": "Get your own",
+  "wrapped.video.shoutout.line": "Go to {0} to download the extension",
   "wrapped.summary.copy": "Copy summary",
   "wrapped.summary.cardLabel": "Summary card with your totals, top models and top tools",
   "wrapped.summary.card.title": "AI Engineering Wrapped",
