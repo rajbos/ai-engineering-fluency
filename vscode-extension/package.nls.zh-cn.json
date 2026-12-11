@@ -720,6 +720,7 @@
   "diagnostics.pricingCheck.body": "对照背后的令牌核对意外的成本总额：仪表板使用的精确分模型令牌数和估算成本，可查看单个编辑器或全部编辑器。可用于发现模型或定价不匹配，例如令牌被归到错误的模型层级。要比较各模型对您的实际效果，请查看“使用情况分析 › 本地模型排行榜”。更改下方的编辑器或时间范围后会自动更新。",
   "diagnostics.pricingCheck.scope": "统计在此计算机上找到的所有会话文件，而不仅是“会话文件”中列出的近期文件。整个会话计入其最后活动所在的时段，因此跨越两个时段的会话只会出现在较晚的时段中。",
   "diagnostics.pricingCheck.scanProgress": "⏳ 正在扫描会话文件…（{0}/{1}）",
+  "diagnostics.sessionFiles.editorPanelStats": "{0} 个会话 · {1} 次交互",
   "diagnostics.pricingCheck.unreadable.title": "部分会话文件未计入",
   "diagnostics.pricingCheck.unreadable.body": "有 {0} 个会话文件无法读取，因此总额可能偏低。",
   "diagnostics.skippedFiles.title": "已跳过 {0} 个会话文件：大于 {1}",

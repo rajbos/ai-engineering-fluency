@@ -657,6 +657,7 @@
   "diagnostics.pricingCheck.body": "Checks an unexpected cost total against the tokens behind it: the exact per-model tokens and estimated cost the dashboard uses, for a single editor or across all of them. Use it to spot model or pricing mismatches, such as tokens attributed to the wrong model tier. To compare how well models work for you, see Usage Analysis › Local Model Leaderboard. Updates automatically when you change the editor or time range below.",
   "diagnostics.pricingCheck.scope": "Counts every session file found on this computer, not only the recent ones listed under Session Files. A whole session counts in the period of its last activity, so one that spans two periods appears only in the later one.",
   "diagnostics.pricingCheck.scanProgress": "⏳ Scanning session files… ({0}/{1})",
+  "diagnostics.sessionFiles.editorPanelStats": "{0} sessions · {1} interactions",
   "diagnostics.pricingCheck.unreadable.title": "Some session files are not counted",
   "diagnostics.pricingCheck.unreadable.body": "{0} session file(s) could not be read, so the total may be too low.",
   "diagnostics.skippedFiles.title": "{0} session file(s) skipped: larger than {1}",
