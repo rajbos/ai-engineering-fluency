@@ -137,7 +137,8 @@ test('Efficiency marks figures built from the cached sessions, until its own bui
 	assert.ok(registered && !registered.includes('this.efficiencyPanel'));
 	const provisional = extractBracesBlock(EXTENSION_SRC, 'private async showProvisionalEfficiency(panel: vscode.WebviewPanel): Promise<void> {');
 	const shownAt = provisional.indexOf('await this.renderEfficiencyData(panel, data, true);');
-	assert.ok(shownAt !== -1 && shownAt < provisional.indexOf('await this.statsLoading.whenSettled();'), 'shown as loading first, then wait for the scan');
+	assert.ok(shownAt !== -1 && shownAt < provisional.indexOf('await this.statsLoading.whenSettled(MAX_SCAN_WAIT_MS);'), 'shown as loading first, then wait for the scan, but never forever');
+	assert.ok(provisional.includes('if (this.statsLoading.active) { delete this._statsGeneration.usage; }'), 'after giving up on the scan the full build must not reuse incomplete usage stats');
 	const html = EXTENSION_SRC.slice(EXTENSION_SRC.indexOf('private getEfficiencyHtml('));
 	assert.match(html.slice(0, 900), /\.\.\.data,\s*statsLoading,/);
 	const main = fs.readFileSync(path.join(SRC_DIR, 'webview', 'efficiency', 'main.ts'), 'utf8');
@@ -161,6 +162,11 @@ test('StatsLoadingState: whenSettled waits for the scan, and not once it is done
 	await Promise.all(waiting);
 	assert.equal(settled, 2);
 	await state.whenSettled();
+
+	const hung = new StatsLoadingState<string>(() => []);
+	await hung.whenSettled(5);
+	assert.equal(hung.active, true, 'a scan that never ends does not keep a view waiting');
+	hung.set(false);
 });
 
 test('StatsLoadingState: provisional from the start, tells every open view on a change, and drops held sessions when done', () => {

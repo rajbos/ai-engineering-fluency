@@ -484,7 +484,7 @@ import { toLocalDayKey, toUtcDayKey } from '../../src/utils/dayKeys';
 import { buildRecentSessionBuckets as bucketRecentSessions, collectSessionModelIds } from '../../src/recentSessions';
 import { determineOnboardingAction } from './onboarding';
 import { buildBarSvg, buildTwoSegmentBarSvg } from './tooltipBars';
-import { StatsLoadingState } from './statsLoadingState';
+import { MAX_SCAN_WAIT_MS, StatsLoadingState } from './statsLoadingState';
 import { roundRobinSelect } from './roundRobinSelect';
 import { dedupePathList } from './dedupePathList';
 import { generateLoadingSvg } from './loadingTooltipSvg';
@@ -12427,11 +12427,12 @@ private async resetDismissedFluencyTips(): Promise<void> {
 			const data = await this.assembleEfficiencyViewData({ dailyStats, usage, sessionInputs: this.toEfficiencySessionInputs(held) });
 			if (!this.statsLoading.active || this.efficiencyPanel !== panel || !this.mayPublishAt(generation)) { return; }
 			await this.renderEfficiencyData(panel, data, true);
+			await this.statsLoading.whenSettled(MAX_SCAN_WAIT_MS);
+			// Waited long enough: the full build must not reuse the incomplete usage stats.
+			if (this.statsLoading.active) { delete this._statsGeneration.usage; }
 		} catch (error) {
 			this.warn(`Efficiency could not be built from the cached sessions, waiting for the full build: ${error}`);
-			return;
 		}
-		await this.statsLoading.whenSettled();
 	}
 
 	private async refreshEfficiencyPanel(): Promise<void> {
