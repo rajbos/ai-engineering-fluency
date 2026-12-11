@@ -159,6 +159,50 @@ test('buildWrappedData: model families and products group the detailed rankings'
 	assert.deepEqual(year.editors.map(e => e.name), ['VS Code', 'Claude Code', 'Copilot CLI']);
 });
 
+test('buildWrappedData: a family that took off in the last 90 days of the year is the rising one', () => {
+	const year = buildWrappedData([
+		input(session({ '2026-03-02': 9000, '2026-10-01': 1000 }, {}, 'claude-sonnet-4.5'), 'VS Code', '/a'),
+		input(session({ '2026-03-03': 1000 }, {}, 'claude-opus-4.5'), 'VS Code', '/b'),
+		input(session({ '2026-11-02': 3000 }, {}, 'claude-opus-4.6'), 'VS Code', '/c'),
+	], OPTIONS).periods.year;
+	// Before 2026-09-11: Sonnet 9000, Opus 1000. From then on: Sonnet 1000, Opus 3000.
+	assert.deepEqual(year.modelHighlights?.rising, { name: 'Claude Opus', earlierShare: 0.1, recentShare: 0.75, recentDays: 90 });
+	assert.equal(year.modelFamilyCount, 2);
+	assert.equal(year.modelCount, 3);
+});
+
+test('buildWrappedData: a family first used in the closing stretch is rising from zero; none without earlier usage', () => {
+	const year = buildWrappedData([
+		input(session({ '2026-03-02': 5000 }, {}, 'claude-sonnet-4.5'), 'VS Code', '/a'),
+		input(session({ '2026-12-01': 5000 }, {}, 'gpt-5.1-codex'), 'VS Code', '/b'),
+	], OPTIONS).periods.year;
+	assert.equal(year.modelHighlights?.rising?.name, 'GPT Codex');
+	assert.equal(year.modelHighlights?.rising?.earlierShare, 0);
+	const recentOnly = buildWrappedData([input(session({ '2026-12-01': 5000 }, {}, 'claude-sonnet-4.5'), 'VS Code', '/a')], OPTIONS).periods.year;
+	assert.equal(recentOnly.modelHighlights?.rising, null, 'nothing before the stretch, nothing to compare');
+});
+
+test('buildWrappedData: a small family used on a few days is the one tried, counted by sessions and days', () => {
+	const year = buildWrappedData([
+		input(session({ '2026-02-02': 50_000, '2026-04-04': 50_000 }, {}, 'claude-sonnet-4.5'), 'VS Code', '/a'),
+		input(session({ '2026-05-10': 500 }, {}, 'deepseek-v3'), 'VS Code', '/b'),
+		input(session({ '2026-05-10': 500, '2026-05-12': 500 }, {}, 'deepseek-v3.1'), 'VS Code', '/c'),
+		input(session({ '2026-06-01': 300 }, {}, 'gemini-2.5-pro'), 'VS Code', '/d'),
+	], OPTIONS).periods.year;
+	assert.deepEqual(year.modelHighlights?.tried, { name: 'DeepSeek', sessions: 2, days: 2, firstDay: '2026-05-10', lastDay: '2026-05-12' });
+	assert.notEqual(year.modelHighlights?.tried?.name, 'Claude Sonnet', 'the top family is never a side quest');
+});
+
+test('buildWrappedData: no family is "tried" when every one is a big share or used on many days', () => {
+	const days = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`2026-03-${String(i + 1).padStart(2, '0')}`, 100]));
+	const year = buildWrappedData([
+		input(session({ '2026-02-02': 10_000 }, {}, 'claude-sonnet-4.5'), 'VS Code', '/a'),
+		input(session(days, {}, 'deepseek-v3'), 'VS Code', '/b'),
+		input(session({ '2026-05-10': 5000 }, {}, 'gemini-2.5-pro'), 'VS Code', '/c'),
+	], OPTIONS).periods.year;
+	assert.equal(year.modelHighlights?.tried, null);
+});
+
 test('buildWrappedData: spend per product and editor uses API list prices and adds up to the total', () => {
 	const pricing = {
 		'model-a': { inputCostPerMillion: 1, outputCostPerMillion: 10, copilotPricing: { inputCostPerMillion: 100, outputCostPerMillion: 100 } },

@@ -54,6 +54,14 @@ const STAR_COUNT = 1400;
 const STAR_DEPTH = 60;
 /** How quickly the scene eases towards a new mood, per second. */
 const EASE_RATE = 2.6;
+/**
+ * How quickly a hero object that is leaving fades out, per second: faster than the rest of
+ * the scene, so the previous slide's object is gone (about 0.6 s) before the next one is up,
+ * instead of lingering while the camera swings towards the new mood.
+ */
+const HIDE_RATE = 7.5;
+/** Below this visibility a hero object is not drawn at all. */
+const HIDDEN_BELOW = 0.02;
 /** Panels wider than this (width / height) put the hero object beside the text. */
 const WIDE_ASPECT = 1.25;
 const HERO_OFFSET_X = 3.9;
@@ -105,6 +113,23 @@ function disposeObject(object: Group): void {
 		if (Array.isArray(material)) { material.forEach(m => m.dispose()); } else { material?.dispose(); }
 	});
 	object.clear();
+}
+
+/**
+ * Fades every material in a hero object with its visibility, on top of the opacity the
+ * material was built with, so an object leaving the stage dims as it shrinks instead of
+ * staying solid until it is switched off.
+ */
+function fadeGroup(object: Group, visibility: number): void {
+	const opacity = Math.min(1, Math.max(0, visibility));
+	object.traverse(child => {
+		const material = (child as Mesh).material;
+		for (const m of Array.isArray(material) ? material : material ? [material] : []) {
+			if (m.userData.baseOpacity === undefined) { m.userData.baseOpacity = m.opacity; m.userData.baseTransparent = m.transparent; }
+			m.opacity = m.userData.baseOpacity * opacity;
+			m.transparent = m.userData.baseTransparent || opacity < 1;
+		}
+	});
 }
 
 export class WrappedScene {
@@ -181,7 +206,7 @@ export class WrappedScene {
 	/** Rebuilds the data-driven objects for a period. */
 	setData(period: WrappedPeriodData): void {
 		this.buildSkyline(period.dailyTokens);
-		this.buildOrbits(period.models.map(model => model.share));
+		this.buildOrbits((period.modelFamilies && period.modelFamilies.length > 0 ? period.modelFamilies : period.models).map(model => model.share));
 		this.buildClock(period.rhythm.hourSessions, period.rhythm.peakHour);
 		this.resize();
 	}
@@ -215,7 +240,7 @@ export class WrappedScene {
 		this.skylineScale = Math.min(1.5, 23 / columns);
 	}
 
-	/** The top models as planets around a core, sized by their share of tokens. */
+	/** The top model families as planets around a core, sized by their share of tokens. */
 	private buildOrbits(shares: readonly number[]): void {
 		const group = this.groups.orbits;
 		disposeObject(group);
@@ -287,9 +312,13 @@ export class WrappedScene {
 		this.ease(1);
 	}
 
-	private ease(amount: number): void {
+	/** `hideAmount` is the faster step a fading hero object takes; it defaults to `amount`. */
+	private ease(amount: number, hideAmount = amount): void {
 		const { state, target } = this;
-		for (const name of HERO_OBJECTS) { state.show[name] += (target.show[name] - state.show[name]) * amount; }
+		for (const name of HERO_OBJECTS) {
+			const step = target.show[name] < state.show[name] ? hideAmount : amount;
+			state.show[name] += (target.show[name] - state.show[name]) * step;
+		}
 		state.camera.lerp(target.camera, amount);
 		state.lookAt.lerp(target.lookAt, amount);
 		state.heroX += (target.heroX - state.heroX) * amount;
@@ -309,11 +338,17 @@ export class WrappedScene {
 		for (const name of HERO_OBJECTS) {
 			const group = this.groups[name];
 			const visibility = state.show[name];
-			group.visible = visibility > 0.01;
+			group.visible = visibility > HIDDEN_BELOW;
 			const scale = name === 'skyline' ? this.skylineScale * narrow : 0.6 + 0.4 * narrow;
-			// The skyline grows up from the ground; everything else scales in from a point.
-			group.scale.set(scale * (name === 'skyline' ? 1 : visibility), scale * visibility, scale * (name === 'skyline' ? 1 : visibility));
+			// The skyline grows up from the ground (its footprint shrinks a little too, so no flat
+			// floor of tiles is left behind); everything else scales in from a point.
+			const spread = name === 'skyline' ? 0.7 + 0.3 * visibility : visibility;
+			group.scale.set(scale * spread, scale * visibility, scale * spread);
 			group.position.x = name === 'skyline' ? 0 : state.heroX;
+			// A leaving skyline also sinks, so its last tiles drop out of view below the text
+			// instead of lying across it while the camera swings to the next mood.
+			group.position.y = name === 'skyline' ? -3 * (1 - visibility) : 0;
+			if (group.visible) { fadeGroup(group, visibility); }
 		}
 		const wire = this.groups.core.getObjectByName('core-wire') as Mesh | undefined;
 		const dots = this.groups.core.getObjectByName('core-dots') as Points | undefined;
@@ -348,7 +383,7 @@ export class WrappedScene {
 
 	/** Moves the scene on by this much time and draws it. */
 	step(deltaSeconds: number): void {
-		this.ease(1 - Math.exp(-deltaSeconds * EASE_RATE));
+		this.ease(1 - Math.exp(-deltaSeconds * EASE_RATE), 1 - Math.exp(-deltaSeconds * HIDE_RATE));
 		this.advance(deltaSeconds);
 		this.renderOnce();
 	}

@@ -40,7 +40,7 @@ A slide is left out when the period has nothing to say for it.
 | Intro | The period |
 | The scale of it | Tokens, sessions, prompts, active days, and the token total as novels (120,000 tokens each, about 90,000 words) |
 | Every day, one tower | The busiest day, the longest streak of consecutive active days and the busiest weekday. The scene shows one tower per day, seven days to a column. |
-| Top models | The five models with the most tokens and their share. The scene shows them as planets sized by share. |
+| Top model families | The five model families with the most tokens and their share, versions dropped (`claude-opus-4.5` and `claude-opus-4.6` both count as Claude Opus). Below them, what stood out: **On the rise**, the family whose share grew most in the closing stretch (the last 90 days of the year, 30 of the 90-day period, 10 of the 30-day one; at least 5% of that stretch and 5 points up), and **Side quest**, a family under 5% of the period used on at most 14 days, with its sessions and days. The scene shows the families as planets sized by share. |
 | Top tools | The five most-called tools, total tool calls, and the MCP servers used most |
 | Where the work happened | Editors, repositories and file types, with lines added and removed |
 | Your rhythm | The hour most sessions start in (local time) and what that makes you: early bird (5-9), daylight builder (9-18), evening shipper (18-22) or night owl. The scene shows a 24-hour ring. |
@@ -133,8 +133,9 @@ Three ways, all from the last slide:
 - **Save image** writes the summary card (1080 × 1350 PNG) to a file you choose.
 - **Save video** renders the story to a silent 1920 × 1080 MP4 and asks where to save it. It is
   made for sharing, so **repository, skill and MCP server names are left out**; the counts stay,
-  and so does the estimated spend. Keep the tab open while it renders, and press the button again
-  to cancel.
+  and so does the estimated spend. Just before the closing summary card, a short shot shows the
+  extension's logo and where to get your own (github.com/rajbos/ai-engineering-fluency). Keep
+  the tab open while it renders, and press the button again to cancel.
 - **Copy summary** puts a short text version on the clipboard.
 
 The summary card is the image you see on the slide, so check it shows what you want to share.

@@ -477,6 +477,32 @@ body {
 	margin-top: 12px;
 }
 
+.highlights {
+	display: grid;
+	gap: 8px;
+	margin: 22px 0 0;
+}
+
+.highlight {
+	max-width: 36em;
+	margin: 0;
+	color: var(--ink-soft);
+	font-size: 14px;
+}
+
+.highlight-tag {
+	margin-right: 6px;
+	padding: 2px 10px;
+	border: 1px solid var(--ink-faint);
+	border-radius: 999px;
+	background: rgb(255 255 255 / 8%);
+	color: var(--ink);
+	font-size: 11px;
+	font-weight: 700;
+	letter-spacing: 0.12em;
+	text-transform: uppercase;
+}
+
 .chip-row {
 	display: flex;
 	flex-wrap: wrap;

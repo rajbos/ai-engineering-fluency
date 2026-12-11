@@ -4,7 +4,7 @@
 import type { WrappedPeriodData } from '../../../../src/wrappedData';
 import { formatCompact, formatNumber } from '../shared/formatUtils';
 import { localize, localizeFormat } from '../shared/localization';
-import { periodName } from './slides';
+import { periodName, rankedModels } from './slides';
 
 export const CARD_WIDTH = 1080;
 export const CARD_HEIGHT = 1350;
@@ -38,7 +38,7 @@ function drawBackdrop(ctx: CanvasRenderingContext2D): void {
 }
 
 /** Draws text, shrinking the font until it fits `maxWidth`; returns nothing, mutates the canvas. */
-function fitText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, maxWidth: number, weight: number, size: number): void {
+export function fitText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, maxWidth: number, weight: number, size: number): void {
 	let fitted = size;
 	ctx.font = font(weight, fitted);
 	while (fitted > 24 && ctx.measureText(text).width > maxWidth) {
@@ -116,7 +116,7 @@ export function renderShareCard(canvas: HTMLCanvasElement, period: WrappedPeriod
 		drawStat(ctx, localize(`wrapped.archetype.${period.archetype.id}.name`), localize('wrapped.archetype.kicker'), columnB, 800, half);
 	}
 
-	drawRanking(ctx, localize('wrapped.models.kicker'), period.models.map(model => model.name), MARGIN, 920, half);
+	drawRanking(ctx, localize('wrapped.models.kicker'), rankedModels(period).map(model => model.name), MARGIN, 920, half);
 	drawRanking(ctx, localize('wrapped.tools.kicker'), period.habits.tools.map(tool => tool.name), columnB, 920, half);
 
 	drawWeeks(ctx, period.dailyTokens, 1120, 130);
