@@ -8,6 +8,7 @@ import { escapeHtml, formatCompact, formatCost, formatDurationShort, formatFixed
 import { getCurrentLanguage, localize, localizeFormat } from '../shared/localization';
 import type { SceneMood } from './scene';
 import { fluencySlideHtml } from './fluencyRadar';
+import { CO2_GRAMS_PER_CAR_KM, WATER_LITERS_PER_BATHTUB, WATER_LITERS_PER_MUG, WATER_LITERS_PER_SHOWER_MINUTE } from '../shared/environmentalAnalogies';
 
 export type CountFormat = 'compact' | 'number' | 'percent' | 'cost' | 'decimal';
 export type HeroPlacement = 'none' | 'beside' | 'below';
@@ -22,7 +23,7 @@ export interface WrappedSlide {
 export const DEFAULT_SLIDE_SECONDS = 8;
 /** Denser slides (rankings, grids of figures, the radar replay) get time to be read. */
 const SLIDE_SECONDS: Partial<Record<SceneMood, number>> = {
-	skyline: 10, models: 12, tools: 14, places: 14, spend: 14, tasks: 12, craft: 14, archetype: 12, moments: 18, journey: 12, fluency: 15, months: 13,
+	skyline: 10, models: 12, tools: 14, places: 14, spend: 14, tasks: 12, craft: 14, planet: 14, archetype: 12, moments: 18, journey: 12, fluency: 15, months: 13,
 };
 
 /** How long autoplay keeps a slide on screen, in seconds. */
@@ -227,6 +228,48 @@ function spendSlide(period: WrappedPeriodData, spend: NonNullable<WrappedPeriodD
 	};
 }
 
+/** A friendly rounding for comparisons: one decimal below 10, whole numbers above. */
+function roughly(value: number): string {
+	return value < 10 ? formatFixed(value, 1) : formatNumber(Math.round(value));
+}
+
+function formatCo2(grams: number): string {
+	return grams >= 1000 ? `${roughly(grams / 1000)} kg` : `${formatNumber(Math.round(grams))} g`;
+}
+
+/**
+ * The footprint, told in trees and water: how many trees would need a year to absorb the CO₂
+ * (or, under one tree, how many days one tree would need), then everyday comparisons.
+ */
+function planetSlide(period: WrappedPeriodData): WrappedSlide {
+	const { co2Grams, waterLiters } = period.totals;
+	const trees = period.totals.treesEquivalent ?? 0;
+	const [headline, lead] = trees >= 1
+		? [localizeFormat('wrapped.planet.trees', roughly(trees)), localize('wrapped.planet.trees.lead')]
+		: [localizeFormat('wrapped.planet.days', roughly(trees * 365.25)), localize('wrapped.planet.days.lead')];
+	const comparisons: string[] = [];
+	const add = (amount: number, key: string): void => {
+		if (amount >= 1) { comparisons.push(`<span class="chip">${escapeHtml(localizeFormat(key, roughly(amount)))}</span>`); }
+	};
+	add(co2Grams / CO2_GRAMS_PER_CAR_KM, 'wrapped.planet.car');
+	add(waterLiters / WATER_LITERS_PER_MUG, 'wrapped.planet.mugs');
+	add(waterLiters / WATER_LITERS_PER_SHOWER_MINUTE, 'wrapped.planet.shower');
+	add(waterLiters / WATER_LITERS_PER_BATHTUB, 'wrapped.planet.bathtubs');
+	return {
+		id: 'planet',
+		hero: 'none',
+		html: kicker('wrapped.planet.kicker')
+			+ `<h2 class="headline" data-reveal>${escapeHtml(headline)}</h2>`
+			+ `<p class="lead" data-reveal>${escapeHtml(lead)}</p>`
+			+ `<div class="stats">`
+			+ `<div class="stat" data-reveal><div class="stat-value">${escapeHtml(formatCo2(co2Grams))}</div><div class="stat-label">${escapeHtml(localize('wrapped.planet.co2'))}</div></div>`
+			+ `<div class="stat" data-reveal><div class="stat-value">${escapeHtml(`${roughly(waterLiters)} L`)}</div><div class="stat-label">${escapeHtml(localize('wrapped.planet.water'))}</div></div>`
+			+ `</div>`
+			+ (comparisons.length > 0 ? `<p class="chip-row" data-reveal><span class="chip-label">${escapeHtml(localize('wrapped.planet.about'))}</span>${comparisons.join('')}</p>` : '')
+			+ `<p class="footnote" data-reveal>${escapeHtml(localize('wrapped.planet.footnote'))}</p>`,
+	};
+}
+
 function rhythmSlide(period: WrappedPeriodData): WrappedSlide {
 	const { rhythm } = period;
 	const chronotype = rhythm.chronotype ?? 'daytime';
@@ -408,6 +451,17 @@ function summarySlide(shareUrl: string | undefined): WrappedSlide {
 	};
 }
 
+/** Where the work happened, what it cost, its footprint and what it was for. */
+function workSlides(period: WrappedPeriodData): WrappedSlide[] {
+	const slides: WrappedSlide[] = [];
+	if (period.editors.length > 0) { slides.push(placesSlide(period)); }
+	if (period.spend && period.spend.editors.length > 0 && period.totals.costUsd > 0) { slides.push(spendSlide(period, period.spend)); }
+	// Gated on the tree figure, not CO₂: payloads built before it existed have no trees to lead with.
+	if ((period.totals.treesEquivalent ?? 0) > 0) { slides.push(planetSlide(period)); }
+	if (period.tasks && period.tasks.length > 0) { slides.push(tasksSlide(period.tasks)); }
+	return slides;
+}
+
 /**
  * The slides for a period, in story order. A slide is left out when the period has nothing to
  * say for it (no tool calls recorded, no session start times, a single month of activity), so
@@ -418,9 +472,7 @@ export function buildSlides(period: WrappedPeriodData, shareUrl?: string): Wrapp
 	if (period.models.length > 0) { slides.push(modelsSlide(period)); }
 	if (period.habits.tools.length > 0) { slides.push(toolsSlide(period)); }
 	if (hasCraft(period)) { slides.push(craftSlide(period)); }
-	if (period.editors.length > 0) { slides.push(placesSlide(period)); }
-	if (period.spend && period.spend.editors.length > 0 && period.totals.costUsd > 0) { slides.push(spendSlide(period, period.spend)); }
-	if (period.tasks && period.tasks.length > 0) { slides.push(tasksSlide(period.tasks)); }
+	slides.push(...workSlides(period));
 	if (period.rhythm.peakHour >= 0) { slides.push(rhythmSlide(period)); }
 	if (period.habits.analyzedSessions > 0) { slides.push(archetypeSlide(period), momentsSlide(period)); }
 	if (period.journey) { slides.push(journeySlide(period, period.journey)); }

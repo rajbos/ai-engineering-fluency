@@ -433,6 +433,7 @@ function buildTotals(merged: MergedDays, days: readonly DailyTokenStats[], prici
 		costUsd: calculateEstimatedCost(merged.modelUsage, pricing),
 		co2Grams: impact.co2,
 		waterLiters: impact.waterUsage,
+		treesEquivalent: impact.treesEquivalent,
 		linesAdded: merged.linesAdded,
 		linesRemoved: merged.linesRemoved,
 		novels: merged.tokens / TOKENS_PER_NOVEL,

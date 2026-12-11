@@ -220,6 +220,12 @@ test('buildWrappedData: skills are ranked by calls and edit scope is summed', ()
 	assert.deepEqual(year.habits.editScope, { singleFileSessions: 1, multiFileSessions: 1, editedFiles: 6 });
 });
 
+test('buildWrappedData: trees are the CO2 estimate in mature-tree years', () => {
+	const totals = buildWrappedData([input(session({ '2026-04-01': 1_000_000 }))], OPTIONS).periods.year.totals;
+	assert.ok(totals.co2Grams > 0);
+	assert.equal(totals.treesEquivalent, totals.co2Grams / 21000);
+});
+
 test('buildWrappedData: lines of code and languages are summed over the period', () => {
 	const cache = session({ '2026-02-02': 1000 }, {
 		linesAdded: 40, linesRemoved: 10,

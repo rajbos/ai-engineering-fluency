@@ -196,7 +196,7 @@ test('swipeDirection: taps, slow drags and vertical scrolls are not swipes', () 
 test('slideSeconds: denser slides stay up longer than the default, none shorter', () => {
 	assert.equal(slideSeconds('scale'), DEFAULT_SLIDE_SECONDS);
 	assert.ok(slideSeconds('moments') > slideSeconds('models'), 'a grid of six figures needs more time than a top-three list');
-	for (const mood of ['skyline', 'models', 'tools', 'places', 'spend', 'tasks', 'craft', 'archetype', 'moments', 'journey', 'fluency'] as const) {
+	for (const mood of ['skyline', 'models', 'tools', 'places', 'spend', 'tasks', 'craft', 'planet', 'archetype', 'moments', 'journey', 'fluency'] as const) {
 		assert.ok(slideSeconds(mood) > DEFAULT_SLIDE_SECONDS, mood);
 	}
 });
@@ -257,4 +257,21 @@ test('buildSlides: tasks, skills and edits, and context-window moments get their
 
 	const plain = buildSlides(buildWrappedData([{ editor: 'VS Code', sessionFile: '/a', session: entry({}) }], options).periods.year);
 	assert.equal(plain.some(slide => slide.id === 'tasks' || slide.id === 'craft'), false);
+});
+
+test('buildSlides: the footprint slide leads with trees, or with days for one tree, and gives everyday comparisons', () => {
+	const period = (co2Grams: number, waterLiters: number) => {
+		const data = buildWrappedData([], { now: NOW, toolNameMap: {}, modelPricing: {} }).periods.year;
+		return { ...data, totals: { ...data.totals, tokens: 1, co2Grams, waterLiters, treesEquivalent: co2Grams / 21000 } };
+	};
+	const many = buildSlides(period(63_000, 300)).find(slide => slide.id === 'planet');
+	assert.ok(many, 'a period with a footprint gets the slide');
+	assert.ok(many.html.includes('>3.0 trees<'), many.html);
+	assert.ok(many.html.includes('525 km in a petrol car') && many.html.includes('2.0 full bathtubs'), many.html);
+	const few = buildSlides(period(2100, 0.1)).find(slide => slide.id === 'planet');
+	assert.ok(few?.html.includes('>37 days<'), few?.html);
+	assert.equal(few?.html.includes('bathtubs'), false, 'comparisons under one are left out');
+	const legacy = buildWrappedData([], { now: NOW, toolNameMap: {}, modelPricing: {} }).periods.year;
+	const { treesEquivalent: _omit, ...oldTotals } = legacy.totals;
+	assert.equal(buildSlides({ ...legacy, totals: { ...oldTotals, co2Grams: 5000 } }).some(slide => slide.id === 'planet'), false, 'payloads without the tree figure keep their slide order');
 });

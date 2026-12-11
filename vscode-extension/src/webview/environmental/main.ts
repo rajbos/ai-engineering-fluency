@@ -13,31 +13,20 @@ import { localize } from '../shared/localization';
 import { applyWebviewLocale } from '../shared/webviewLocale';
 import { installSurfaceNavigation } from '../shared/surfaceNavigation';
 
-// --- Analogy constants ---
-/** Average EU petrol car CO₂ emissions per km (grams) */
-const CO2_GRAMS_PER_CAR_KM = 120;
-/** CO₂ emitted for one full kettle boil (2 L, EU average grid) (grams) */
-const CO2_GRAMS_PER_KETTLE_BOIL = 20;
-/** CO₂ emitted per km on EU intercity rail (grams) */
-const CO2_GRAMS_PER_TRAIN_KM = 41;
-/** CO₂ emitted per km flying economy short-haul (grams, ICAO average per passenger) */
-const CO2_GRAMS_PER_FLIGHT_KM = 180;
-/** Approximate CO₂ to charge a smartphone once on EU average grid (grams) */
-const CO2_GRAMS_PER_PHONE_CHARGE = 8;
-/** CO₂ to run a 10 W LED bulb for one hour on EU average grid (grams) */
-const CO2_GRAMS_PER_LED_HOUR = 3;
-/** Water used per minute in a typical shower (liters) */
-const WATER_LITERS_PER_SHOWER_MINUTE = 8;
-/** Water per modern washing machine load (liters) */
-const WATER_LITERS_PER_WASHER_LOAD = 50;
-/** Water per mug of tea or coffee (liters) */
-const WATER_LITERS_PER_MUG = 0.25;
-/** Water in a standard bathtub fill (liters) */
-const WATER_LITERS_PER_BATHTUB = 150;
-/** Water per modern dishwasher cycle (liters) */
-const WATER_LITERS_PER_DISHWASHER = 12;
-/** Daily drinking water per person (liters) */
-const WATER_LITERS_DAILY_DRINKING = 2;
+import {
+	CO2_GRAMS_PER_CAR_KM,
+	CO2_GRAMS_PER_KETTLE_BOIL,
+	CO2_GRAMS_PER_TRAIN_KM,
+	CO2_GRAMS_PER_FLIGHT_KM,
+	CO2_GRAMS_PER_PHONE_CHARGE,
+	CO2_GRAMS_PER_LED_HOUR,
+	WATER_LITERS_PER_SHOWER_MINUTE,
+	WATER_LITERS_PER_WASHER_LOAD,
+	WATER_LITERS_PER_MUG,
+	WATER_LITERS_PER_BATHTUB,
+	WATER_LITERS_PER_DISHWASHER,
+	WATER_LITERS_DAILY_DRINKING,
+} from '../shared/environmentalAnalogies';
 
 type PeriodStats = {
 	tokens: number;
