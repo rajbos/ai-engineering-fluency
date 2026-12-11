@@ -6,7 +6,7 @@ import type { WrappedPeriodData } from '../../../src/wrappedData';
 import { readMp4 } from '../../src/wrappedPanel';
 import { writeMp4 } from '../../src/webview/wrapped/mp4';
 import { buildSlides } from '../../src/webview/wrapped/slides';
-import { videoPeriod, videoSlides, videoSlideSeconds } from '../../src/webview/wrapped/videoPlan';
+import { PROJECT_URL, videoPeriod, videoShoutout, videoSlides, videoSlideSeconds } from '../../src/webview/wrapped/videoPlan';
 
 const NOW = new Date(2026, 11, 9, 12, 0, 0);
 const ranked = (name: string) => [{ name, value: 10, share: 1 }];
@@ -51,6 +51,13 @@ test('wrapped video: slides are shorter than in the panel but stay readable', ()
 	assert.equal(videoSlideSeconds('intro'), 3.4);
 	assert.equal(videoSlideSeconds('moments'), 6);
 	assert.ok(videoSlideSeconds('models') > videoSlideSeconds('intro'));
+});
+
+test('wrapped video: the shoutout before the summary says where to get the extension', () => {
+	const { title, line } = videoShoutout();
+	assert.equal(title, 'Get your own');
+	assert.equal(line, `Go to ${PROJECT_URL} to download the extension`);
+	assert.equal(PROJECT_URL, 'github.com/rajbos/ai-engineering-fluency');
 });
 
 /** The payload of the first box of a type, searched through the boxes that contain others. */
