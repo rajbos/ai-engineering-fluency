@@ -4,7 +4,7 @@
 
 A year-in-review of how you built with AI, told as a short story of animated slides over a 3D
 scene. Everything is computed on this machine from the session logs the extension already
-reads. Nothing is uploaded unless you publish a link yourself (see [Sharing](#sharing)).
+reads, and nothing is uploaded. You share it as an image (see [Sharing](#sharing)).
 
 ## Periods
 
@@ -128,69 +128,12 @@ quarter's last day, or up to today for the quarter still running.
 
 ## Sharing
 
-Three ways, all from the last slide:
+Two ways, both from the last slide:
 
 - **Save image** writes the summary card (1080 × 1350 PNG) to a file you choose.
 - **Copy summary** puts a short text version on the clipboard.
-- **Share a link** publishes the review to your team server and copies a link anyone can open
-  without signing in. The page replays a short version of the story and unfurls with the
-  summary card in chat and social apps.
 
-Share a link needs the team server enabled in the settings, a GitHub sign-in, and a server
-whose operator has set `WRAPPED_SHARING_ENABLED=true`. Before anything is sent, a dialog lists
-what the page will show:
-
-| Published | Never published |
-|---|---|
-| Period, total tokens, sessions, prompts, active days, longest streak, tokens per week | Your name, GitHub login or avatar |
-| Your top three models and top three tools, with their shares | Repositories, editors, file types, MCP servers |
-| Style and rhythm (the labels, and the busiest hour) | Estimated spend, corrections, session lengths |
-| Fluency stage per category per quarter, and the biggest growth | Anything from other periods |
-| The summary card image | |
-
-The summary card is the image you see on the slide, so check it shows what you want public.
-The published page plays by itself; viewers can also swipe left and right, use the arrow keys,
-or tap the progress bars, and Space pauses it.
-
-### How long a shared link lasts
-
-- **A year by default.** A link stays reachable for 365 days after you publish it. The server
-  operator can set a different lifetime (see
-  [Published Wrapped links](../../sharing-server/README.md#published-wrapped-links)), so ask
-  them if you need to know. After that the link answers "Not found", exactly like a link that
-  never existed.
-- **One link per period.** You have one link per period on each server: one for each calendar
-  year, one for the last 90 days and one for the last 30 days. Publishing the same period again
-  (for example from another computer) replaces what the page shows, **keeps the same URL**,
-  and starts the lifetime again from that day. On the computer you published from, the summary slide shows **Copy link** and **Stop sharing**
-  instead of **Share a link**, so there you refresh a link by stopping and sharing again, which
-  gives a new URL.
-- **After it has expired,** sharing that period again gives a new URL; the old one stays dead.
-  The extension does not notice that a link expired, so **Copy link** can still copy it. Press
-  **Stop sharing** to clear it, then share again.
-
-### Stop sharing
-
-**Stop sharing** on the summary slide deletes the review from the server straight away: the
-page, its summary image and the stored numbers. The link then answers "Not found" and cannot
-be brought back; sharing again gives a new URL.
-
-Two things to know:
-
-- **Copies seen in the last few minutes can linger.** The page and image are sent with a
-  5-minute cache lifetime so that a link posted in a busy chat loads fast and does not swamp
-  the server. That cache only speeds up loading: it never keeps a link alive for more than
-  a few minutes past Stop sharing or its expiry. A browser, a company proxy or a
-  CDN that fetched the page within the last 5 minutes may keep showing its copy until that
-  time runs out. Chat and social apps that already unfurled the link may keep their own
-  preview of the summary image for longer; that is outside the server's control.
-- **The extension remembers a published link on this machine only.** To stop sharing a review
-  you published from another computer, press **Stop sharing** there, or call
-  `GET /api/wrapped-shares` and `DELETE /api/wrapped-shares/<id>` on the server with your
-  sign-in token (see the [server API](../../sharing-server/README.md#other-endpoints)).
-
-If the operator turns Wrapped sharing off, every link answers "Not found" while it is off
-(see [Published Wrapped links](../../sharing-server/README.md#published-wrapped-links)).
+The summary card is the image you see on the slide, so check it shows what you want to share.
 
 ## Controls
 
@@ -215,4 +158,4 @@ If the operator turns Wrapped sharing off, every link answers "Not found" while 
 ## Where it is available
 
 The VS Code extension only. The payload builders (`src/wrappedBuilder.ts`,
-`src/wrappedFluency.ts`, `src/wrappedShare.ts`) are shared and editor-neutral, so the CLI, desktop app and other hosts can adopt the view later.
+`src/wrappedFluency.ts`) are shared and editor-neutral, so the CLI, desktop app and other hosts can adopt the view later.

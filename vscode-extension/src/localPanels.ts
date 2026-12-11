@@ -20,8 +20,6 @@ export interface LocalPanelsTrackerSource extends RepoHeatmapTrackerSource {
 	statSessionFile(sessionFile: string): Promise<{ mtime: Date; size: number }>;
 	getSessionFileDataCached(sessionFile: string, mtime: number, size: number): Promise<SessionFileCache>;
 	showChartByMonth(): Promise<void>;
-	backend?: { getSettings(): { sharingServerEnabled: boolean; sharingServerEndpointUrl: string } };
-	githubSession?: { accessToken: string };
 }
 
 export function registerLocalPanels(context: vscode.ExtensionContext, tracker: LocalPanelsTrackerSource): vscode.Disposable[] {
@@ -48,12 +46,6 @@ export function registerLocalPanels(context: vscode.ExtensionContext, tracker: L
 		getEditorName: file => tracker.getEditorTypeFromPath(file),
 		getRetainedSessions: (liveFiles, cutoffMs) => tracker.cacheManager.usageHistory.toAggregateInputs(liveFiles, file => tracker.getEditorTypeFromPath(file), cutoffMs),
 		warn: message => tracker.warn(message),
-		getShareTarget: () => {
-			const settings = tracker.backend?.getSettings();
-			if (!settings?.sharingServerEnabled || !settings.sharingServerEndpointUrl) { return undefined; }
-			return { endpointUrl: settings.sharingServerEndpointUrl, token: tracker.githubSession?.accessToken };
-		},
-		state: context.globalState,
 	});
 	return [
 		vscode.commands.registerCommand('aiEngineeringFluency.showWrapped', () => wrapped.show()),

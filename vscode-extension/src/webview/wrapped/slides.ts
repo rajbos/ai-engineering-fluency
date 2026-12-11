@@ -421,15 +421,7 @@ function monthsSlide(period: WrappedPeriodData): WrappedSlide {
 	};
 }
 
-function shareControls(shareUrl: string | undefined): string {
-	if (!shareUrl) {
-		return `<button type="button" class="pill-button pill-quiet" id="wrapped-share"><span class="codicon codicon-link" aria-hidden="true"></span>${escapeHtml(localize('wrapped.summary.share'))}</button>`;
-	}
-	return `<button type="button" class="pill-button pill-quiet" id="wrapped-copy-link"><span class="codicon codicon-link" aria-hidden="true"></span>${escapeHtml(localize('wrapped.summary.copyLink'))}</button>`
-		+ `<button type="button" class="pill-button pill-quiet" id="wrapped-unshare"><span class="codicon codicon-circle-slash" aria-hidden="true"></span>${escapeHtml(localize('wrapped.summary.unshare'))}</button>`;
-}
-
-function summarySlide(shareUrl: string | undefined): WrappedSlide {
+function summarySlide(): WrappedSlide {
 	return {
 		id: 'summary',
 		hero: 'none',
@@ -442,11 +434,9 @@ function summarySlide(shareUrl: string | undefined): WrappedSlide {
 			+ `<p class="actions" data-reveal>`
 			+ `<button type="button" class="pill-button" id="wrapped-save"><span class="codicon codicon-desktop-download" aria-hidden="true"></span>${escapeHtml(localize('wrapped.summary.save'))}</button>`
 			+ `<button type="button" class="pill-button pill-quiet" id="wrapped-copy"><span class="codicon codicon-copy" aria-hidden="true"></span>${escapeHtml(localize('wrapped.summary.copy'))}</button>`
-			+ shareControls(shareUrl)
 			+ coverageButton('pill-button pill-quiet')
 			+ `<button type="button" class="pill-button pill-quiet" id="wrapped-replay"><span class="codicon codicon-debug-restart" aria-hidden="true"></span>${escapeHtml(localize('wrapped.nav.replay'))}</button>`
 			+ `</p>`
-			+ (shareUrl ? `<p class="footnote share-status" data-reveal>${escapeHtml(localize('wrapped.summary.shared'))} <span class="share-url">${escapeHtml(shareUrl)}</span></p>` : '')
 			+ `</div></div>`,
 	};
 }
@@ -467,7 +457,7 @@ function workSlides(period: WrappedPeriodData): WrappedSlide[] {
  * say for it (no tool calls recorded, no session start times, a single month of activity), so
  * the story never shows an empty ranking.
  */
-export function buildSlides(period: WrappedPeriodData, shareUrl?: string): WrappedSlide[] {
+export function buildSlides(period: WrappedPeriodData): WrappedSlide[] {
 	const slides = [introSlide(period), scaleSlide(period), skylineSlide(period)];
 	if (period.models.length > 0) { slides.push(modelsSlide(period)); }
 	if (period.habits.tools.length > 0) { slides.push(toolsSlide(period)); }
@@ -479,7 +469,7 @@ export function buildSlides(period: WrappedPeriodData, shareUrl?: string): Wrapp
 	if (period.fluency) { slides.push({ id: 'fluency', hero: 'none', html: fluencySlideHtml(period.fluency) }); }
 	// The receipts before the wrap-up: month totals to check against the Chart, with the way they were counted.
 	if (period.months.filter(month => month.tokens > 0).length >= 2) { slides.push(monthsSlide(period)); }
-	slides.push(summarySlide(shareUrl));
+	slides.push(summarySlide());
 	return slides;
 }
 

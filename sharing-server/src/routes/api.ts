@@ -8,7 +8,6 @@ import { validateAiSpendReport, PERIOD_RE, currentUtcPeriod } from '../validatio
 import { getTeamInsights, parseTeamDays } from '../teamInsights.js';
 import { computeTeamBudgetStatus, computeAdminBudgetMembers, validateTeamBudgetPayload, setTeamBudget, clearTeamBudget } from '../teamBudget.js';
 import { runDigestNow } from '../digest.js';
-import { wrappedShareApi } from './wrappedShareApi.js';
 
 // Fluency score payload limits
 const MAX_FLUENCY_LABEL_LENGTH = 128;
@@ -348,8 +347,6 @@ api.post('/admin/digest/send', limitBody(MAX_ADMIN_ACTION_BODY_BYTES), requireBe
 	c.header('Cache-Control', 'private, no-store');
 	return c.json({ actor: user.github_login, ...result }, result.ok ? 200 : 502);
 });
-// Publishing a Wrapped review to an anonymous link (routes/wrappedShareApi.ts).
-api.route('/wrapped-shares', wrappedShareApi);
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 

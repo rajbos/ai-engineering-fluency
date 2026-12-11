@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { api } from './routes/api.js';
 import { dashboard } from './routes/dashboard.js';
-import { wrappedSharePublic } from './routes/wrappedSharePage.js';
 import { assertSessionSecretConfigured } from './session.js';
 import { navExtraMiddleware, type NavLink } from './nav.js';
 
@@ -28,8 +27,6 @@ export interface CreateAppOptions {
 	mountApi?: boolean;
 	/** Mount the built-in dashboard and OAuth routes. Default: true. */
 	mountDashboard?: boolean;
-	/** Mount the anonymous `/w/<id>` pages for published Wrapped reviews. Default: true; they stay 404 unless `WRAPPED_SHARING_ENABLED=true`. */
-	mountPublicShares?: boolean;
 	/**
 	 * Directory holding static assets such as `icon.png`. Defaults to the `images/`
 	 * folder next to the bundle. A downstream server that bundles to its own `dist/`
@@ -92,12 +89,6 @@ export function createApp(options: CreateAppOptions = {}): Hono {
 	// API routes (bearer token auth)
 	if (options.mountApi !== false) {
 		app.route('/api', api);
-	}
-
-	// Published Wrapped reviews: anonymous, rate limited, and 404 unless WRAPPED_SHARING_ENABLED=true.
-	// Mounted before the dashboard so its sign-in redirect never sees these paths.
-	if (options.mountPublicShares !== false) {
-		app.route('/w', wrappedSharePublic);
 	}
 
 	// Dashboard + auth routes (session cookie)

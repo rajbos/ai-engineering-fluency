@@ -890,12 +890,6 @@ body {
 	background: rgb(255 255 255 / 20%);
 }
 
-.share-url {
-	color: var(--ink);
-	overflow-wrap: anywhere;
-	user-select: all;
-}
-
 @media (width <= 720px) {
 	.stage {
 		padding-inline: 68px;

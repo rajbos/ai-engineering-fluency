@@ -200,7 +200,7 @@
       ],
       "scenarios": [
         {
-          "name": "Step through the story, switch period, save, copy and share the summary",
+          "name": "Step through the story, switch period, save and copy the summary",
           "expect": "#wrapped-slide",
           "steps": [
             { "click": "#wrapped-start" },
@@ -214,7 +214,6 @@
             { "click": "#wrapped-coverage-close" },
             { "click": "#wrapped-copy", "expectPosted": "copySummary" },
             { "click": "#wrapped-save", "expectPosted": "saveImage" },
-            { "click": "#wrapped-share", "expectPosted": "share" },
             { "click": "#wrapped-replay" },
             { "click": "#wrapped-refresh", "expectPosted": "refresh" }
           ]
