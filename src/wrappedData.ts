@@ -26,6 +26,8 @@ export interface WrappedTotals {
 	costUsd: number;
 	co2Grams: number;
 	waterLiters: number;
+	/** Mature trees needed for a full year to absorb `co2Grams`. Absent on payloads built before it existed. */
+	treesEquivalent?: number;
 	linesAdded: number;
 	linesRemoved: number;
 	novels: number;
