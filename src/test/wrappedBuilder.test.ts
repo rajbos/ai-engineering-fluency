@@ -136,7 +136,7 @@ test('buildWrappedData: rankings are sorted, share the period total and merge di
 		input(session({ '2026-02-02': 3000 }, { repository: 'https://github.com/acme/api.git' }, 'model-a'), 'VS Code', '/a'),
 		input(session({ '2026-02-03': 1000 }, { repository: 'git@github.com:acme/api.git' }, 'model-b'), 'Claude Code', '/b'),
 		input(session({ '2026-02-04': 1000 }, {}, 'model-b'), 'Claude Code', '/c'),
-		input(session({ '2026-02-05': 500 }, { repository: 'api' }, 'model-b'), 'Copilot CLI (App)', '/d'),
+		input(session({ '2026-02-05': 500 }, { repository: 'api' }, 'model-b'), 'Copilot App', '/d'),
 	], OPTIONS).periods.year;
 	assert.deepEqual(year.models.map(m => [m.name, m.value]), [['model-a', 3000], ['model-b', 2500]]);
 	assert.equal(year.models[0].share, 3000 / 5500);

@@ -711,7 +711,7 @@ test('syncToSharingServer preserves the Copilot App editor label in uploaded rol
 		makeDeps({
 			getGithubToken: () => 'github-token',
 			getCopilotSessionFiles: async () => [sessionFile],
-			getEditorLabel: () => 'Copilot CLI (App)',
+			getEditorLabel: () => 'Copilot App',
 			statSessionFile: async () => ({ mtimeMs: Date.now(), size: 100 } as any),
 			getSessionFileDataCached: async () => ({
 				tokens: 300,
@@ -746,7 +746,7 @@ test('syncToSharingServer preserves the Copilot App editor label in uploaded rol
 		{ allowCloudSync: true, includeUserDimension: false, includeNames: false },
 	);
 
-	assert.deepEqual(uploadedEntries.map(entry => entry.editor), ['Copilot CLI (App)']);
+	assert.deepEqual(uploadedEntries.map(entry => entry.editor), ['Copilot App']);
 });
 
 test('computeDailyRollupsFromLocalSessions skips files older than lookback', async () => {

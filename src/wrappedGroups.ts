@@ -29,14 +29,6 @@ export function getEditorProduct(editor: string): string {
 	return PRODUCT_PREFIXES.find(([prefix]) => editor.startsWith(prefix))?.[1] ?? editor;
 }
 
-/** Shorter Wrapped labels for editors whose full name is clumsy on a card. */
-const WRAPPED_EDITOR_NAMES: Readonly<Record<string, string>> = { 'Copilot CLI (App)': 'Copilot App' };
-
-/** The name Wrapped shows for an editor. */
-export function getWrappedEditorName(editor: string): string {
-	return Object.hasOwn(WRAPPED_EDITOR_NAMES, editor) ? WRAPPED_EDITOR_NAMES[editor] : editor;
-}
-
 /**
  * Groups repository keys into one entry per repository. Keys are remote URLs in any spelling
  * or, from sources that only know the folder, a bare name. Spellings that differ only in case

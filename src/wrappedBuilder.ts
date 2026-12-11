@@ -28,7 +28,7 @@ import { lookupKnownToolName } from './utils/toolUtils';
 import { getModelDisplayName } from './webview/shared/modelUtils';
 import { getRepoDisplayName } from './workspaceHelpers';
 import { WRAPPED_PERIOD_IDS } from './wrappedData';
-import { getEditorProduct, getModelFamily, getWrappedEditorName, groupRepositories } from './wrappedGroups';
+import { getEditorProduct, getModelFamily, groupRepositories } from './wrappedGroups';
 import type {
 	WrappedArchetype, WrappedArchetypeId, WrappedChronotype, WrappedData, WrappedHabits, WrappedJourneyPoint, WrappedPeriodData,
 	WrappedModelHighlights, WrappedMonth, WrappedPeriodId, WrappedRankedItem, WrappedRhythm, WrappedStreak, WrappedTotals,
@@ -493,7 +493,7 @@ function buildSpend(merged: MergedDays, pricing: WrappedBuildOptions['modelPrici
 	}
 	return {
 		products: rank(groupCounts(editorCosts, getEditorProduct), name => name),
-		editors: rank(editorCosts, getWrappedEditorName),
+		editors: rank(editorCosts, name => name),
 	};
 }
 
@@ -697,7 +697,7 @@ function buildPeriod(window: PeriodWindow, allDays: readonly DailyTokenStats[], 
 		modelFamilyCount: new Set(Object.keys(models).map(getModelFamily)).size,
 		// The top family is the headline already; a "tried" one is by definition a small share.
 		modelHighlights: { rising, tried: findTriedModel(days, sessions, [modelFamilies[0]?.name ?? '', rising?.name ?? '']) },
-		editors: rank(merged.editors, getWrappedEditorName),
+		editors: rank(merged.editors, name => name),
 		products: rank(groupCounts(merged.editors, getEditorProduct), name => name),
 		spend: buildSpend(merged, options.modelPricing),
 		repositories: rank(repositories, name => name),

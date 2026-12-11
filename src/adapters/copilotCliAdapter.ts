@@ -88,7 +88,7 @@ export class CopilotCliAdapter implements IEcosystemAdapter, IDiscoverableEcosys
 	 * Returns the per-session display name.
 	 * Sessions whose cwd is under Documents\Microsoft Scout are shown as
 	 * "MS Scout (Copilot CLI)" to distinguish them from regular CLI sessions.
-	 * Sessions started via the Copilot desktop app are shown as "Copilot CLI (App)".
+	 * Sessions started via the Copilot desktop app are shown as "Copilot App".
 	 */
 	getDisplayName(sessionFile: string): string {
 		// DB virtual path: session-store.db#<uuid>
@@ -99,7 +99,7 @@ export class CopilotCliAdapter implements IEcosystemAdapter, IDiscoverableEcosys
 			return 'MS Scout (Copilot CLI)';
 		}
 		if ((sessionId && this._appSessionIds.has(sessionId)) || (eventsUuid && this._appSessionIds.has(eventsUuid))) {
-			return 'Copilot CLI (App)';
+			return 'Copilot App';
 		}
 		return 'Copilot CLI';
 	}
@@ -107,7 +107,7 @@ export class CopilotCliAdapter implements IEcosystemAdapter, IDiscoverableEcosys
 	/**
 	 * Called for files that were *discovered* by this adapter but not *handled*
 	 * (i.e. events.jsonl files, which are parsed by the JSONL fallback parser).
-	 * Returns 'MS Scout (Copilot CLI)' or 'Copilot CLI (App)' when the session UUID
+	 * Returns 'MS Scout (Copilot CLI)' or 'Copilot App' when the session UUID
 	 * was marked as such during discover(), undefined otherwise.
 	 */
 	getDisplayNameForDiscoveredPath(sessionFile: string): string | undefined {
@@ -116,7 +116,7 @@ export class CopilotCliAdapter implements IEcosystemAdapter, IDiscoverableEcosys
 			return 'MS Scout (Copilot CLI)';
 		}
 		if (eventsUuid && this._appSessionIds.has(eventsUuid)) {
-			return 'Copilot CLI (App)';
+			return 'Copilot App';
 		}
 		return undefined;
 	}
