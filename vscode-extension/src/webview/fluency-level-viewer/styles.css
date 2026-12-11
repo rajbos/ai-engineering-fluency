@@ -35,13 +35,13 @@
 .debug-badge {
 	display: inline-block;
 	padding: 4px 10px;
-	background: rgba(255, 152, 0, 0.2);
+	background: rgb(255, 152, 0, 0.2);
 	color: var(--warning-fg);
 	border-radius: 12px;
 	font-size: 11px;
 	font-weight: 600;
 	margin-left: 12px;
-	border: 1px solid rgba(255, 152, 0, 0.4);
+	border: 1px solid rgb(255, 152, 0, 0.4);
 }
 
 .info-box {
@@ -115,7 +115,7 @@
 
 .level-card:hover {
 	border-color: var(--vscode-focusBorder);
-	box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+	box-shadow: 0 2px 8px rgb(0,0,0,0.2);
 }
 
 .level-card.stage-1 { border-left: 4px solid #93c5fd; }
@@ -142,10 +142,25 @@
 	font-weight: 600;
 }
 
-.badge-1 { background: rgba(147, 197, 253, 0.2); color: #93c5fd; }
-.badge-2 { background: rgba(167, 139, 250, 0.2); color: #a78bfa; }
-.badge-3 { background: rgba(59, 130, 246, 0.2); color: #3b82f6; }
-.badge-4 { background: rgba(34, 211, 238, 0.2); color: #22d3ee; }
+.badge-1 {
+	background: rgb(147, 197, 253, 0.2);
+	color: #93c5fd;
+}
+
+.badge-2 {
+	background: rgb(167, 139, 250, 0.2);
+	color: #a78bfa;
+}
+
+.badge-3 {
+	background: rgb(59, 130, 246, 0.2);
+	color: #3b82f6;
+}
+
+.badge-4 {
+	background: rgb(34, 211, 238, 0.2);
+	color: #22d3ee;
+}
 
 .level-description {
 	font-size: 12px;

@@ -631,7 +631,7 @@
   "scripts": {
     "vscode:prepublish": "pnpm run package",
     "compile": "node esbuild.js",
-    "validate": "pnpm run check-types && pnpm run lint && pnpm run compile",
+    "validate": "pnpm run check-types && pnpm run lint && pnpm run lint:css && pnpm run compile",
     "watch": "npm-run-all -p watch:*",
     "watch:esbuild": "node esbuild.js --watch",
     "watch:tsc": "tsc --noEmit --watch --project tsconfig.json",

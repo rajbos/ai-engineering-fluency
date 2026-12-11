@@ -64,7 +64,7 @@
 	--stage-4-color: #22d3ee;
 
 	/* Stage progress pip empty fill */
-	--stage-pip-empty-bg: rgba(128, 128, 128, 0.2);
+	--stage-pip-empty-bg: rgb(128, 128, 128, 0.2);
 
 	/* Semantic muted foreground */
 	--fg-muted: var(--vscode-disabledForeground);
@@ -79,12 +79,13 @@ body[data-vscode-theme-kind="vscode-light"],
 body[data-vscode-theme-kind="vscode-high-contrast-light"] {
 	--shadow-color: rgb(0, 0, 0, 0.08);
 	--shadow-hover-color: rgb(0, 0, 0, 0.12);
+
 	/* Stage colors darkened for readable contrast on light backgrounds */
 	--stage-1-color: #1d6fa4;
 	--stage-2-color: #7c3aed;
 	--stage-3-color: #2563eb;
 	--stage-4-color: #0891b2;
-	--stage-pip-empty-bg: rgba(0, 0, 0, 0.12);
+	--stage-pip-empty-bg: rgb(0, 0, 0, 0.12);
 }
 
 /* Default navigation button row — native look for normal themes */
@@ -187,10 +188,10 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] {
 
 /* High contrast dark — stark neon stage colors */
 body[data-vscode-theme-kind="vscode-high-contrast"] {
-	--stage-1-color: #ff00ff; /* Magenta */
-	--stage-2-color: #00ffff; /* Cyan */
-	--stage-3-color: #ffff00; /* Yellow */
-	--stage-4-color: #00ff00; /* Green */
+	--stage-1-color: #f0f; /* Magenta */
+	--stage-2-color: #0ff; /* Cyan */
+	--stage-3-color: #ff0; /* Yellow */
+	--stage-4-color: #0f0; /* Green */
 }
 
 /* High contrast light — darkened neon for readable contrast */
@@ -205,7 +206,7 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] {
    colors are a normal-theme-only affordance and must not dilute that contrast. */
 body[data-vscode-theme-kind="vscode-high-contrast"] .button-row .nav-icon,
 body[data-vscode-theme-kind="vscode-high-contrast-light"] .button-row .nav-icon {
-	color: currentColor;
+	color: currentcolor;
 }
 
 /* Industrial navigation tab bar (high contrast only) */
@@ -222,9 +223,7 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] .button-row {
 
 body[data-vscode-theme-kind="vscode-high-contrast"] .button-row > *,
 body[data-vscode-theme-kind="vscode-high-contrast-light"] .button-row > * {
-	flex-grow: 1; /* Stretch to fill */
-	flex-shrink: 1;
-	flex-basis: auto;
+	flex: 1 1 auto; /* Stretch to fill */
 	text-align: center;
 }
 

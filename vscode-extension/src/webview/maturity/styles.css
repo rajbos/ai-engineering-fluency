@@ -89,10 +89,13 @@ body {
 /* Light theme: darken pale stage colors for readable contrast */
 body[data-vscode-theme-kind="vscode-light"] .stage-1,
 body[data-vscode-theme-kind="vscode-high-contrast-light"] .stage-1 { color: #1d6fa4 !important; }
+
 body[data-vscode-theme-kind="vscode-light"] .stage-2,
 body[data-vscode-theme-kind="vscode-high-contrast-light"] .stage-2 { color: #7c3aed !important; }
+
 body[data-vscode-theme-kind="vscode-light"] .stage-3,
 body[data-vscode-theme-kind="vscode-high-contrast-light"] .stage-3 { color: #2563eb !important; }
+
 body[data-vscode-theme-kind="vscode-light"] .stage-4,
 body[data-vscode-theme-kind="vscode-high-contrast-light"] .stage-4 { color: #0891b2 !important; }
 
@@ -247,36 +250,39 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] .radar-svg .radar-grid
 
 /* Dark theme badge backgrounds */
 .badge-1 {
-	background: rgba(147, 197, 253, 0.15);
+	background: rgb(147, 197, 253, 0.15);
 	color: #93c5fd;
-	border: 1px solid rgba(147, 197, 253, 0.4);
+	border: 1px solid rgb(147, 197, 253, 0.4);
 }
 
 .badge-2 {
-	background: rgba(167, 139, 250, 0.15);
+	background: rgb(167, 139, 250, 0.15);
 	color: #a78bfa;
-	border: 1px solid rgba(167, 139, 250, 0.4);
+	border: 1px solid rgb(167, 139, 250, 0.4);
 }
 
 .badge-3 {
-	background: rgba(59, 130, 246, 0.15);
+	background: rgb(59, 130, 246, 0.15);
 	color: #3b82f6;
-	border: 1px solid rgba(59, 130, 246, 0.4);
+	border: 1px solid rgb(59, 130, 246, 0.4);
 }
 
 .badge-4 {
-	background: rgba(34, 211, 238, 0.15);
+	background: rgb(34, 211, 238, 0.15);
 	color: #22d3ee;
-	border: 1px solid rgba(34, 211, 238, 0.4);
+	border: 1px solid rgb(34, 211, 238, 0.4);
 }
 
 /* Light theme badge overrides — use darker text for contrast */
 body[data-vscode-theme-kind="vscode-light"] .badge-1,
 body[data-vscode-theme-kind="vscode-high-contrast-light"] .badge-1 { color: #1d6fa4; }
+
 body[data-vscode-theme-kind="vscode-light"] .badge-2,
 body[data-vscode-theme-kind="vscode-high-contrast-light"] .badge-2 { color: #7c3aed; }
+
 body[data-vscode-theme-kind="vscode-light"] .badge-3,
 body[data-vscode-theme-kind="vscode-high-contrast-light"] .badge-3 { color: #2563eb; }
+
 body[data-vscode-theme-kind="vscode-light"] .badge-4,
 body[data-vscode-theme-kind="vscode-high-contrast-light"] .badge-4 { color: #0891b2; }
 
@@ -505,8 +511,8 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] .badge-4 { color: #089
 	gap: 10px;
 	margin-top: 12px;
 	padding: 12px 14px;
-	background: rgba(245, 158, 11, 0.1);
-	border: 1px solid rgba(245, 158, 11, 0.4);
+	background: rgb(245, 158, 11, 0.1);
+	border: 1px solid rgb(245, 158, 11, 0.4);
 	border-radius: 6px;
 	font-size: 12px;
 	color: var(--warning-fg);
@@ -524,6 +530,7 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] .badge-4 { color: #089
 
 .share-header {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
 	gap: 10px;
 	margin-bottom: 8px;
@@ -574,59 +581,62 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] .badge-4 { color: #089
 
 .share-btn-linkedin {
 	color: #0a66c2;
-	border-color: rgba(10, 102, 194, 0.5);
+	border-color: rgb(10, 102, 194, 0.5);
 }
 
 .share-btn-linkedin:hover {
-	background: rgba(10, 102, 194, 0.12);
+	background: rgb(10, 102, 194, 0.12);
 	border-color: #0a66c2;
 	transform: translateY(-2px);
-	box-shadow: 0 4px 12px rgba(10, 102, 194, 0.25);
+	box-shadow: 0 4px 12px rgb(10, 102, 194, 0.25);
 }
 
 .share-btn-bluesky {
 	color: #1285fe;
-	border-color: rgba(18, 133, 254, 0.5);
+	border-color: rgb(18, 133, 254, 0.5);
 }
 
 .share-btn-bluesky:hover {
-	background: rgba(18, 133, 254, 0.12);
+	background: rgb(18, 133, 254, 0.12);
 	border-color: #1285fe;
 	transform: translateY(-2px);
-	box-shadow: 0 4px 12px rgba(18, 133, 254, 0.25);
+	box-shadow: 0 4px 12px rgb(18, 133, 254, 0.25);
 }
 
 .share-btn-mastodon {
 	color: #6364ff;
-	border-color: rgba(99, 100, 255, 0.5);
+	border-color: rgb(99, 100, 255, 0.5);
 }
 
 .share-btn-mastodon:hover {
-	background: rgba(99, 100, 255, 0.12);
+	background: rgb(99, 100, 255, 0.12);
 	border-color: #6364ff;
 	transform: translateY(-2px);
-	box-shadow: 0 4px 12px rgba(99, 100, 255, 0.25);
+	box-shadow: 0 4px 12px rgb(99, 100, 255, 0.25);
 }
 
 .share-btn-download {
 	color: #10b981;
-	border-color: rgba(16, 185, 129, 0.5);
+	border-color: rgb(16, 185, 129, 0.5);
 }
 
 .share-btn-download:hover {
-	background: rgba(16, 185, 129, 0.12);
+	background: rgb(16, 185, 129, 0.12);
 	border-color: #10b981;
 	transform: translateY(-2px);
-	box-shadow: 0 4px 12px rgba(16, 185, 129, 0.25);
+	box-shadow: 0 4px 12px rgb(16, 185, 129, 0.25);
 }
 
 /* Light theme overrides for share button text colors */
 body[data-vscode-theme-kind="vscode-light"] .share-btn-linkedin,
 body[data-vscode-theme-kind="vscode-high-contrast-light"] .share-btn-linkedin { color: #0a66c2; }
+
 body[data-vscode-theme-kind="vscode-light"] .share-btn-bluesky,
 body[data-vscode-theme-kind="vscode-high-contrast-light"] .share-btn-bluesky { color: #0369a1; }
+
 body[data-vscode-theme-kind="vscode-light"] .share-btn-mastodon,
 body[data-vscode-theme-kind="vscode-high-contrast-light"] .share-btn-mastodon { color: #4f46e5; }
+
 body[data-vscode-theme-kind="vscode-light"] .share-btn-download,
 body[data-vscode-theme-kind="vscode-high-contrast-light"] .share-btn-download { color: #059669; }
 
@@ -709,7 +719,7 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] .share-btn-download { 
 
 .share-issue-btn {
 	flex-shrink: 0;
-	background: rgba(245, 158, 11, 0.1);
+	background: rgb(245, 158, 11, 0.1);
 	border: 1px solid var(--warning-fg);
 	color: var(--warning-fg);
 	padding: 6px 14px;
@@ -722,9 +732,9 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] .share-btn-download { 
 }
 
 .share-issue-btn:hover {
-	background: rgba(245, 158, 11, 0.2);
+	background: rgb(245, 158, 11, 0.2);
 	transform: translateY(-1px);
-	box-shadow: 0 4px 8px rgba(245, 158, 11, 0.2);
+	box-shadow: 0 4px 8px rgb(245, 158, 11, 0.2);
 }
 
 .share-issue-btn:active {
@@ -895,17 +905,35 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] .share-btn-download { 
 	color: var(--text-secondary);
 }
 
-.demo-step-active.demo-step-1 { background: rgba(147, 197, 253, 0.2); color: #93c5fd; }
-.demo-step-active.demo-step-2 { background: rgba(167, 139, 250, 0.2); color: #a78bfa; }
-.demo-step-active.demo-step-3 { background: rgba(59, 130, 246, 0.2); color: #3b82f6; }
-.demo-step-active.demo-step-4 { background: rgba(34, 211, 238, 0.2); color: #22d3ee; }
+.demo-step-active.demo-step-1 {
+	background: rgb(147, 197, 253, 0.2);
+	color: #93c5fd;
+}
+
+.demo-step-active.demo-step-2 {
+	background: rgb(167, 139, 250, 0.2);
+	color: #a78bfa;
+}
+
+.demo-step-active.demo-step-3 {
+	background: rgb(59, 130, 246, 0.2);
+	color: #3b82f6;
+}
+
+.demo-step-active.demo-step-4 {
+	background: rgb(34, 211, 238, 0.2);
+	color: #22d3ee;
+}
 
 body[data-vscode-theme-kind="vscode-light"] .demo-step-active.demo-step-1,
 body[data-vscode-theme-kind="vscode-high-contrast-light"] .demo-step-active.demo-step-1 { color: #1d6fa4; }
+
 body[data-vscode-theme-kind="vscode-light"] .demo-step-active.demo-step-2,
 body[data-vscode-theme-kind="vscode-high-contrast-light"] .demo-step-active.demo-step-2 { color: #7c3aed; }
+
 body[data-vscode-theme-kind="vscode-light"] .demo-step-active.demo-step-3,
 body[data-vscode-theme-kind="vscode-high-contrast-light"] .demo-step-active.demo-step-3 { color: #2563eb; }
+
 body[data-vscode-theme-kind="vscode-light"] .demo-step-active.demo-step-4,
 body[data-vscode-theme-kind="vscode-high-contrast-light"] .demo-step-active.demo-step-4 { color: #0891b2; }
 
@@ -1043,10 +1071,6 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] .demo-step-active.demo
 }
 
 /* Share section: Score/Toolbox switch and the score's card, which mirrors the toolbox card */
-.share-header {
-	flex-wrap: wrap;
-}
-
 .share-kind-switch {
 	display: inline-flex;
 	margin-left: auto;
