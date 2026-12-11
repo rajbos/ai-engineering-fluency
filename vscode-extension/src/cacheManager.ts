@@ -18,6 +18,7 @@ import {
 import { mergePlaceholderDetails } from './detailsOnlyCache';
 import { type CachePolicy, VsCodeCachePolicy } from '../../src/cachePolicy';
 import { UsageHistoryStore } from './usageHistoryStore';
+import { busy } from './busy';
 import { createStoppedWslPathFilter } from '../../src/wslDiscovery';
 
 export interface CacheManagerDeps {
@@ -1176,7 +1177,7 @@ export class CacheManager {
 		const snapshotPath = this.getSharedSnapshotPath();
 		try {
 			const content = await fs.promises.readFile(snapshotPath, 'utf-8');
-			const envelope = JSON.parse(content);
+			const envelope = busy.trackSync('loading the session cache', () => JSON.parse(content));
 
 			if (!envelope || typeof envelope !== 'object') {
 				this.deps.log(`No valid snapshot found for ${cacheId}, starting with empty cache`);
@@ -1315,7 +1316,7 @@ export class CacheManager {
 			// Persist to the shared on-disk snapshot only (no globalState write to
 			// avoid VS Code's large-extension-state warning).
 			this.deps.log(`Saving ${this.sessionFileCache.size} cached session files to disk snapshot (version ${this.cacheVersion}, ${cacheId})`);
-			return await this.writeSharedSnapshot();
+			return await busy.track('saving the session cache', () => this.writeSharedSnapshot());
 		} catch (error) {
 			this.deps.error(`Error saving cache to storage: ${error}`);
 			return false;
@@ -1577,7 +1578,7 @@ export class CacheManager {
 				entries,
 			};
 			await fs.promises.mkdir(path.dirname(snapshotPath), { recursive: true });
-			await fs.promises.writeFile(tmpPath, JSON.stringify(envelope));
+			await fs.promises.writeFile(tmpPath, busy.trackSync('saving the session cache', () => JSON.stringify(envelope)));
 			// checkClearEpoch() is awaited first, unconditionally, rather than combined into one `||`
 			// with the generation comparison short-circuiting it: `a || await b()` only evaluates `b`
 			// when `a` is already false, checked synchronously before that await even starts — a clear
@@ -1838,7 +1839,7 @@ export class CacheManager {
 	private async readSnapshotEntries(snapshotPath: string): Promise<Record<string, SessionFileCache> | undefined> {
 		try {
 			const content = await fs.promises.readFile(snapshotPath, 'utf-8');
-			const envelope = JSON.parse(content);
+			const envelope = busy.trackSync('loading the session cache', () => JSON.parse(content));
 			if (
 				!envelope ||
 				envelope.schemaVersion !== CacheManager.SNAPSHOT_SCHEMA_VERSION ||

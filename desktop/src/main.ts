@@ -20,7 +20,8 @@ import {
 } from '../../cli/src/helpers';
 import { createJobQueue, type JobChild, type JobName, type JobResults } from './jobProtocol';
 import { startEventLoopMonitor, type EventLoopMonitor } from '../../src/utils/eventLoopMonitor';
-import { CLICK_LATENCY_LOG_THRESHOLD_MS, clickLatencyMs, createBusyTracker, createResponsivenessStats, formatStall, parseInputDelayReport, parseInputObserverStatus } from './responsiveness';
+import { createBusyTracker } from '../../src/utils/busyTracker';
+import { CLICK_LATENCY_LOG_THRESHOLD_MS, clickLatencyMs, createResponsivenessStats, formatStall, parseInputDelayReport, parseInputObserverStatus } from './responsiveness';
 import { setCopilotCliOtelLogger, setCopilotCliOtelSnapshotPath } from '../../src/copilotCliOtel';
 import { getExtensionOtelIndexSnapshotPaths, type ExtensionStorageEnv } from '../../src/extensionSessionCache';
 import * as os from 'os';

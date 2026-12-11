@@ -5,56 +5,10 @@
  * A click reaches the main process only between event-loop ticks, and a page handles its own
  * input only between its own tasks. Three numbers tell the two apart:
  *  - event-loop stalls on the main process (src/utils/eventLoopMonitor.ts), tagged with the work
- *    that was running (the busy tracker below);
+ *    that was running (src/utils/busyTracker.ts);
  *  - click-to-handler latency: the preload stamps each click's message, the IPC handler compares;
  *  - renderer input delay: how long the page itself took to start handling an input event.
  */
-
-// ---------------------------------------------------------------------------
-// What was the main process busy with?
-// ---------------------------------------------------------------------------
-
-interface BusyInterval { label: string; start: number; end?: number }
-
-export interface BusyTracker {
-    /** Runs `fn`, recording `label` as busy from now until it settles (sync throws included). */
-    track<T>(label: string, fn: () => Promise<T> | T): Promise<T>;
-    /** Distinct labels whose work overlapped [from, to], in the order they started. */
-    labelsDuring(from: number, to: number): string[];
-}
-
-/**
- * Records when named pieces of main-process work ran, so a stall report (which arrives up to a
- * report interval after the stall) can say what was running while it happened. Intervals older
- * than `retainMs` are dropped. Concurrent work is listed together: the labels are a lead, not proof
- * of which one blocked the loop.
- */
-export function createBusyTracker(now: () => number = Date.now, retainMs = 60_000): BusyTracker {
-    let intervals: BusyInterval[] = [];
-    const prune = (): void => {
-        const cutoff = now() - retainMs;
-        intervals = intervals.filter(i => i.end === undefined || i.end >= cutoff);
-    };
-    return {
-        async track<T>(label: string, fn: () => Promise<T> | T): Promise<T> {
-            const interval: BusyInterval = { label, start: now() };
-            intervals.push(interval);
-            try {
-                return await fn();
-            } finally {
-                interval.end = now();
-                prune();
-            }
-        },
-        labelsDuring(from: number, to: number): string[] {
-            const labels: string[] = [];
-            for (const i of intervals) {
-                if (i.start <= to && (i.end ?? Number.POSITIVE_INFINITY) >= from && !labels.includes(i.label)) { labels.push(i.label); }
-            }
-            return labels;
-        },
-    };
-}
 
 // ---------------------------------------------------------------------------
 // Click-to-handler latency (main process)
