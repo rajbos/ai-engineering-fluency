@@ -1,6 +1,6 @@
 # Wrapped
 
-**Command:** `AI Engineering Fluency: Show Wrapped (Your Year in Review)` (`aiEngineeringFluency.showWrapped`), also the **Wrapped** button in the Details view's button row
+**Command:** `AI Engineering Fluency: Show Wrapped (Your Year in Review)` (`aiEngineeringFluency.showWrapped`), also the **Wrapped** button in the navigation row of every view
 
 A year-in-review of how you built with AI, told as a short story of animated slides over a 3D
 scene. Everything is computed on this machine from the session logs the extension already
