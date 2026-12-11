@@ -44,6 +44,12 @@ test('retain() keeps real usage and ignores placeholders and sessions without in
 	assert.equal(input.sessionData.usageAnalysis, undefined, 'per-session analysis detail is not kept');
 });
 
+test('toAggregateInputs() reports a session retained under a renamed editor label by its current name', () => {
+	const store = makeStore(makeTmpFixtureDir('ctt-usage-history-'));
+	store.retain(`/p/${SESSION_A}.jsonl`, entry(NOW), 'Copilot CLI (App)');
+	assert.equal(store.toAggregateInputs([], editorOf, 0)[0].editorType, 'Copilot App');
+});
+
 test('retain() keeps the newer version of a path', () => {
 	const store = makeStore(makeTmpFixtureDir('ctt-usage-history-'));
 	store.retain('/p/a.jsonl', entry(NOW, 200));

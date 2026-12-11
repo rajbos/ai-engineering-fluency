@@ -26,6 +26,17 @@ export const COPILOT_EDITOR_NAMES = new Set([
 	'Copilot CLI (App)',
 ]);
 
+/** Editor labels that were renamed, mapped to their current name. */
+const LEGACY_EDITOR_LABELS: Readonly<Record<string, string>> = { 'Copilot CLI (App)': 'Copilot App' };
+
+/**
+ * The current name for an editor label that may have been stored before a rename, so data
+ * persisted under the old label groups with new data instead of showing as a second editor.
+ */
+export function normalizeEditorLabel(label: string): string {
+	return Object.hasOwn(LEGACY_EDITOR_LABELS, label) ? LEGACY_EDITOR_LABELS[label] : label;
+}
+
 /**
  * The token count to trust for a session: the exact, API-reported count when
  * there is one, otherwise the character-based estimate.

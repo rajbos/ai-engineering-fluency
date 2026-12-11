@@ -25,7 +25,7 @@ type UtcDateRanges,
 } from '../statsHelpers';
 import type { DailyTokenStats } from '../types';
 import type { ModelUsage, EditorUsage, SessionFileCache, DailyRollupEntry } from '../types';
-import { scaleModelUsage, preserveAutoRouting, reconcileDebugLogModelUsage, addTaskCategoryToDailyEntry } from '../statsHelpers';
+import { scaleModelUsage, preserveAutoRouting, reconcileDebugLogModelUsage, addTaskCategoryToDailyEntry, normalizeEditorLabel } from '../statsHelpers';
 import { calculateEstimatedCost } from '../tokenEstimation';
 import { TASK_CATEGORIES, type TaskCategory, type TaskCategoryBreakdown } from '../taskClassification';
 import { getTimeWindowStartDayKey } from '../timeWindows';
@@ -2045,4 +2045,11 @@ const result = aggregatePeriodStats([withActual, estimateOnly], ranges);
 assert.equal(result.todayStats.estimatedTokens, 500);
 assert.equal(result.todayStats.actualTokens, 150);
 assert.equal(result.todayStats.estimatedTokensWithActual, 100, 'the estimate-only session is excluded so overhead compares like with like');
+});
+
+test('normalizeEditorLabel: maps a renamed label to its current name and keeps the rest', () => {
+	assert.equal(normalizeEditorLabel('Copilot CLI (App)'), 'Copilot App');
+	assert.equal(normalizeEditorLabel('Copilot App'), 'Copilot App');
+	assert.equal(normalizeEditorLabel('Copilot CLI'), 'Copilot CLI');
+	assert.equal(normalizeEditorLabel('constructor'), 'constructor');
 });
