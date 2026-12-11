@@ -1,4 +1,5 @@
 import { escapeHtml, formatCompact, getEditorIcon } from '../shared/formatUtils';
+import { editorLogoHtml } from '../shared/editorLogos';
 import { localize, localizeFormat } from '../shared/localization';
 import { PERIOD_LABELS } from '../shared/periodSelector';
 import type { ShareCardPeriodData } from '../../shareCardData';
@@ -24,7 +25,7 @@ export function buildToolboxSummaryText(data: ShareCardPeriodData): string {
 /** The card and its period control for one period. The period dropdown is mounted into `#toolbox-period-selector`. */
 export function buildToolboxCardHtml(data: ShareCardPeriodData): string {
 	const pills = data.editors
-		.map((e) => `<div class="toolbox-pill"><span>${getEditorIcon(e.name)}</span><span>${escapeHtml(e.name)}</span><span class="toolbox-pill-count">${e.sessions}</span></div>`)
+		.map((e) => `<div class="toolbox-pill">${editorLogoHtml(e.name)}<span>${escapeHtml(e.name)}</span><span class="toolbox-pill-count">${e.sessions}</span></div>`)
 		.join('');
 	const emptyNotice = data.sessions === 0
 		? `<div class="toolbox-empty">${escapeHtml(localize('share.toolbox.empty'))}</div>`

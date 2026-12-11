@@ -435,6 +435,10 @@ body {
 	white-space: nowrap;
 }
 
+.rank-name .rank-logo {
+	margin-right: 8px;
+}
+
 .rank-value {
 	color: var(--ink-soft);
 	font-size: 14px;

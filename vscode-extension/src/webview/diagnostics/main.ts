@@ -11,6 +11,8 @@ import { createViewStateManager } from "../shared/viewState";
 import themeStyles from "../shared/theme.css";
 import dataTableStyles from "../shared/dataTable.css";
 import styles from "./styles.css";
+import editorLogoStyles from "../shared/editorLogos.css";
+import { editorLogoHtml, syncLogoTheme } from "../shared/editorLogos";
 import { getWindowData } from "../../../../src/webview/shared/dataLoader";
 import { registerMessageHandler } from "../shared/messageHandler";
 import { localize, localizeFormat } from "../shared/localization";
@@ -329,7 +331,7 @@ function renderCandidatePathsTable(candidatePaths: CandidatePath[]): string {
       label: "Source",
       width: "140px",
       sortValue: (row) => row.source,
-      render: (row) => ({ html: `<span class="${getEditorBadgeClass(row.source)}">${escapeHtml(`${getEditorIcon(row.source)} ${row.source}`)}</span>` }),
+      render: (row) => ({ html: `<span class="${getEditorBadgeClass(row.source)}">${editorLogoHtml(row.source)} ${escapeHtml(row.source)}</span>` }),
     },
     { id: "path", label: "Path", sortValue: (row) => row.paths[0]?.path, cellClassName: () => "diag-path-cell data-table-wrap-anywhere", render: (row) => ({ html: renderCandidatePathCell(row) }) },
   ];
@@ -561,7 +563,7 @@ function aggregateContextRefs(filteredFiles: SessionFileDetails[]): ContextRefCo
 function buildEditorPanelsHtml(detailedFiles: SessionFileDetails[], editorStats: Record<string, { count: number; interactions: number }>, editors: string[]): string {
   return `<div class="editor-filter-panels">
     <div class="editor-panel ${currentEditorFilter === null ? "active" : ""}" data-editor=""><div class="editor-panel-icon">🌐</div><div class="editor-panel-name">All Editors</div><div class="editor-panel-stats">${detailedFiles.length} sessions</div></div>
-    ${editors.map((editor) => `<div class="editor-panel ${currentEditorFilter === editor ? "active" : ""}" data-editor="${escapeHtml(editor)}"><div class="editor-panel-icon">${getEditorIcon(editor)}</div><div class="editor-panel-name">${escapeHtml(editor)}</div><div class="editor-panel-stats">${editorStats[editor].count} sessions · ${editorStats[editor].interactions} interactions</div></div>`).join("")}
+    ${editors.map((editor) => `<div class="editor-panel ${currentEditorFilter === editor ? "active" : ""}" data-editor="${escapeHtml(editor)}"><div class="editor-panel-icon">${editorLogoHtml(editor)}</div><div class="editor-panel-name">${escapeHtml(editor)}</div><div class="editor-panel-stats">${editorStats[editor].count} sessions · ${editorStats[editor].interactions} interactions</div></div>`).join("")}
   </div>`;
 }
 
@@ -641,7 +643,7 @@ function buildSessionColumns(anchors: Map<SessionFileDetails, SessionFileDetails
       sortValue: byFamily((sf) => sf.editorName || sf.editorSource),
       render: (sf) => {
         const editorLabel = sf.editorName || sf.editorSource;
-        return { html: `<span class="${getEditorBadgeClass(editorLabel)}" title="${escapeHtml(sf.editorSource)}">${getEditorIcon(editorLabel)} ${escapeHtml(editorLabel)}</span>` };
+        return { html: `<span class="${getEditorBadgeClass(editorLabel)}" title="${escapeHtml(sf.editorSource)}">${editorLogoHtml(editorLabel)} ${escapeHtml(editorLabel)}</span>` };
       },
     },
     { id: "title", label: "Title", sortValue: byFamily((sf) => sf.title || null), cellClassName: () => "session-title", render: (sf) => ({ html: renderSessionTitleCell(sf) }) },
@@ -1344,7 +1346,7 @@ function buildSessionFolderColumns(home: string | null): DataTableColumn<Session
       sortValue: (sf) => sf.editorName || "Unknown",
       render: (sf) => {
         const editorName = sf.editorName || "Unknown";
-        return { html: `<span class="${getEditorBadgeClass(editorName)}">${escapeHtml(`${getEditorIcon(editorName)} ${editorName}`)}</span>` };
+        return { html: `<span class="${getEditorBadgeClass(editorName)}">${editorLogoHtml(editorName)} ${escapeHtml(editorName)}</span>` };
       },
     },
     { id: "count", label: "# of Sessions", align: "right", width: "110px", sortValue: (sf) => sf.count, render: (sf) => String(sf.count ?? 0) },
@@ -2800,7 +2802,7 @@ function buildDiagRootHtml(
 ): string {
   return `
 <style>${themeStyles}</style><style>${dataTableStyles}</style>
-<style>${styles}</style>
+<style>${editorLogoStyles}</style><style>${styles}</style>
 <div class="container">
 <div class="header">
 <div class="header-left">
@@ -2880,6 +2882,7 @@ function renderLayout(data: DiagnosticsData): void {
     ? LOADING_MESSAGE.trim()
     : removeSessionFilesSection(escapeHtml(data.report));
 
+  syncLogoTheme();
   setHtml(root, buildDiagRootHtml({ ...data, ...earlyBackendState }, detailedFiles, escapedReport));
 
   // Render session folders via DOM API (XSS-safe, no innerHTML)

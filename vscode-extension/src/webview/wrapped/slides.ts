@@ -8,6 +8,7 @@ import { escapeHtml, formatCompact, formatCost, formatDurationShort, formatFixed
 import { getCurrentLanguage, localize, localizeFormat } from '../shared/localization';
 import type { SceneMood } from './scene';
 import { fluencySlideHtml } from './fluencyRadar';
+import { editorLogoHtml, hasEditorLogo } from '../shared/editorLogos';
 import { CO2_GRAMS_PER_CAR_KM, WATER_LITERS_PER_BATHTUB, WATER_LITERS_PER_MUG, WATER_LITERS_PER_SHOWER_MINUTE } from '../shared/environmentalAnalogies';
 
 export type CountFormat = 'compact' | 'number' | 'percent' | 'cost' | 'decimal';
@@ -85,13 +86,13 @@ export function periodName(period: WrappedPeriodData): string {
 	return period.id === 'year' ? String(period.year ?? '') : localize(`wrapped.period.${period.id}`);
 }
 
-function rankList(items: readonly WrappedRankedItem[], valueText: (item: WrappedRankedItem) => string): string {
+function rankList(items: readonly WrappedRankedItem[], valueText: (item: WrappedRankedItem) => string, icon?: (item: WrappedRankedItem) => string): string {
 	const top = items[0]?.value ?? 0;
 	const rows = items.map((item, index) => {
 		const width = top > 0 ? Math.max(4, Math.round((item.value / top) * 100)) : 0;
 		return `<li class="rank-row" data-reveal>`
 			+ `<span class="rank-index">${index + 1}</span>`
-			+ `<span class="rank-name" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</span>`
+			+ `<span class="rank-name" title="${escapeHtml(item.name)}">${icon?.(item) ?? ''}${escapeHtml(item.name)}</span>`
 			+ `<span class="rank-value">${escapeHtml(valueText(item))}</span>`
 			+ `<span class="rank-bar"><span class="rank-bar-fill" data-bar style="width:${width}%"></span></span>`
 			+ `</li>`;
@@ -180,9 +181,14 @@ function toolsSlide(period: WrappedPeriodData): WrappedSlide {
 	return { id: 'tools', hero: 'none', html: parts.join('') };
 }
 
-function placesColumn(titleKey: string, items: readonly WrappedRankedItem[], valueText: (item: WrappedRankedItem) => string): string {
+function placesColumn(titleKey: string, items: readonly WrappedRankedItem[], valueText: (item: WrappedRankedItem) => string, icon?: (item: WrappedRankedItem) => string): string {
 	if (items.length === 0) { return ''; }
-	return `<section class="column"><h3 class="column-title" data-reveal>${escapeHtml(localize(titleKey))}</h3>${rankList(items.slice(0, 4), valueText)}</section>`;
+	return `<section class="column"><h3 class="column-title" data-reveal>${escapeHtml(localize(titleKey))}</h3>${rankList(items.slice(0, 4), valueText, icon)}</section>`;
+}
+
+/** Official logo in front of an editor's name; editors without one keep the plain name. The stage is always dark. */
+function editorRankIcon(item: WrappedRankedItem): string {
+	return hasEditorLogo(item.name) ? editorLogoHtml(item.name, 'rank-logo', 'dark') : '';
 }
 
 function placesSlide(period: WrappedPeriodData): WrappedSlide {
@@ -198,7 +204,7 @@ function placesSlide(period: WrappedPeriodData): WrappedSlide {
 			+ lines
 			+ (period.products && period.products.length > 0 ? shareChips('wrapped.places.products', period.products) : '')
 			+ `<div class="columns">`
-			+ placesColumn('wrapped.places.editors', period.editors, item => formatPercent(item.share * 100, 0))
+			+ placesColumn('wrapped.places.editors', period.editors, item => formatPercent(item.share * 100, 0), editorRankIcon)
 			+ placesColumn('wrapped.places.repositories', period.repositories, item => formatCompact(item.value))
 			+ placesColumn('wrapped.places.languages', period.languages, item => formatCompact(item.value))
 			+ `</div>`,
@@ -220,7 +226,7 @@ function spendSlide(period: WrappedPeriodData, spend: NonNullable<WrappedPeriodD
 			+ `<p class="lead" data-reveal>${escapeHtml(localize('wrapped.spend.lead'))}</p>`
 			+ `<div class="columns">`
 			+ placesColumn('wrapped.spend.products', spend.products, costText)
-			+ placesColumn('wrapped.places.editors', spend.editors, costText)
+			+ placesColumn('wrapped.places.editors', spend.editors, costText, editorRankIcon)
 			+ `</div>`
 			+ (totals.unpricedShare >= 0.01
 				? `<p class="footnote" data-reveal>${escapeHtml(localizeFormat('wrapped.moments.unpriced', formatPercent(totals.unpricedShare * 100, 0)))}</p>`

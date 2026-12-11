@@ -16,6 +16,8 @@ import themeStyles from '../shared/theme.css';
 import { statsLoadingBannerHtml, watchStatsLoading } from '../shared/statsLoading';
 import dataTableStyles from '../shared/dataTable.css';
 import styles from './styles.css';
+import editorLogoStyles from '../shared/editorLogos.css';
+import { syncLogoTheme } from '../shared/editorLogos';
 import { getWindowData } from '../../../../src/webview/shared/dataLoader';
 import { applyWebviewLocale } from '../shared/webviewLocale';
 import { localize } from '../shared/localization';
@@ -511,7 +513,7 @@ function buildMaturityRootHtml(
     : data.overallStage;
   return `
     <style>${themeStyles}</style><style>${dataTableStyles}</style>
-    <style>${styles}</style>
+    <style>${editorLogoStyles}</style><style>${styles}</style>
     <div class="container">
       <div class="header">
         <div class="header-left">
@@ -796,6 +798,7 @@ function wireExportHandlers(): void {
 }
 
 function renderLayout(data: MaturityData): void {
+	syncLogoTheme();
   const root = document.getElementById('root');
   if (!root) { return; }
 

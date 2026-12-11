@@ -6,7 +6,8 @@
  * All visible text goes through localize()/localizeFormat() and all session data
  * through escapeHtml — session text is untrusted.
  */
-import { escapeHtml, getEditorIcon } from './formatUtils';
+import { escapeHtml } from './formatUtils';
+import { editorLogoHtml } from './editorLogos';
 import { localize, localizeFormat } from './localization';
 import type { SearchHit, SessionSearchResponse } from '../../../../src/sessionSearch';
 
@@ -27,7 +28,7 @@ function searchHitRowHtml(hit: SearchHit): string {
 	const file = escapeHtml(hit.sessionFile);
 	const turn = hit.turnNumber;
 	const title = escapeHtml(localizeFormat('search.openHit', turn));
-	const editor = escapeHtml(`${getEditorIcon(hit.editor)} ${hit.editor}`);
+	const editor = `${editorLogoHtml(hit.editor)} ${escapeHtml(hit.editor)}`;
 	const where = escapeHtml(hit.repository ?? hit.workspacePath ?? hit.sessionFile);
 	const sessionTitle = hit.title ? ` “${escapeHtml(hit.title)}”` : '';
 	const meta = escapeHtml(localizeFormat('search.hitMeta', hit.turnNumber, hit.role, hit.timestamp ?? ''));

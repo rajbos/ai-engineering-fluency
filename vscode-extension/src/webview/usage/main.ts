@@ -38,6 +38,8 @@ import themeStyles from '../shared/theme.css';
 import dataTableStyles from '../shared/dataTable.css';
 import { renderDataTable, rerenderDataTable, setDataTableState, type DataTableColumn, type DataTableSortValue } from '../shared/dataTable';
 import styles from './styles.css';
+import editorLogoStyles from '../shared/editorLogos.css';
+import { syncLogoTheme } from '../shared/editorLogos';
 import { getWindowData } from '../../../../src/webview/shared/dataLoader';
 import type { UsageAnalysisViewData } from '../../../../src/usageAnalysisViewBuilder';
 import { registerMessageHandler } from '../shared/messageHandler';
@@ -3741,7 +3743,7 @@ function buildUsageRootHtml(
 ): string {
 	return `
 		<style>${themeStyles}</style><style>${dataTableStyles}</style>
-		<style>${styles}</style>
+		<style>${editorLogoStyles}</style><style>${styles}</style>
 		<div class="container">
 			<div class="header">
 				<div class="header-left">
@@ -5122,6 +5124,7 @@ function buildToolsTabPanelHtml(stats: UsageAnalysisStats): string {
  */
 function assignUsageRootHtml(root: HTMLElement, build: () => string): boolean {
 	try {
+		syncLogoTheme();
 		setHtml(root, build());
 		return true;
 	} catch (error) {

@@ -33,7 +33,7 @@ function bundleDiagnosticsWebview(): Promise<string> {
 		platform: 'browser',
 		target: 'es2020',
 		nodePaths: [path.join(EXT_ROOT, 'node_modules')],
-		loader: { '.css': 'text' },
+		loader: { '.css': 'text', '.svg': 'dataurl', '.png': 'dataurl' },
 		logLevel: 'silent',
 	}).then((result) => result.outputFiles[0].text);
 	return bundlePromise;
@@ -465,7 +465,8 @@ test('session table: newest first, children follow their parent in every sort or
 	assert.deepEqual(titles(), ['parent.json', 'child.json', 'other.json']);
 
 	const root = harness.window.document.getElementById(`data-table-root-${tableId}`);
-	assert.equal(root.querySelector('img'), null, 'a session title must never become markup');
+	// Editor logos are <img class="editor-logo">; any other image would be the injected title.
+	assert.equal(root.querySelector('img:not(.editor-logo)'), null, 'a session title must never become markup');
 	assert.ok(root.textContent.includes(xssTitle));
 
 	// Links keep working after the table re-rendered itself for the sort.

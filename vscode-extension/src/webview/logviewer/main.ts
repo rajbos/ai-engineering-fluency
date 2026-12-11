@@ -1,8 +1,8 @@
 // Log Viewer webview - displays session file details and chat turns
 import { ContextReferenceUsage, getTotalContextRefs } from '../shared/contextRefUtils';
 import { setHtml } from '../shared/domUtils';
-import { escapeHtml, formatCompact, formatCost, formatFileSize, setCompactNumbers, getEditorIcon } from '../shared/formatUtils';
-import { buildEditorLogo, syncLogoTheme } from '../shared/editorLogos';
+import { escapeHtml, formatCompact, formatCost, formatFileSize, setCompactNumbers } from '../shared/formatUtils';
+import { buildEditorLogo, editorLogoHtml, syncLogoTheme } from '../shared/editorLogos';
 import { getModelDisplayName } from '../../../../src/webview/shared/modelUtils';
 import type { McpToolUsage, ModeUsage, ToolCallUsage } from '../shared/types';
 import { aggregateTokenStats, aggregateActualUsageStats, aggregateModeStats, buildSummaryStats, getEffortDisplayName, getModeIcon, getModeTextColor, getWallTimeMs, formatWallTime, getCacheHitRate, getTokensPerTurn, MODE_LABELS, type ActualUsageStats, type BreakdownEntry, type SummaryStats, type ThinkingEffortUsage } from './summaryStats';
@@ -897,7 +897,7 @@ function buildTruncationCard(data: SessionLogData): string {
  */
 function renderEditorInfoPanel(data: SessionLogData): string {
 	if (!data.editorNote?.items?.length) { return ''; }
-	const icon = getEditorIcon(data.editorName);
+	const icon = editorLogoHtml(data.editorName);
 	const items = data.editorNote.items.map(i => `<li>${escapeHtml(i)}</li>`).join('');
 	return `<div class="editor-info-panel">
 <div class="editor-info-header">

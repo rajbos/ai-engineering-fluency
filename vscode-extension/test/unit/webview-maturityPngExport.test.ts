@@ -35,7 +35,7 @@ function bundleMaturityWebview(): Promise<string> {
     platform: 'browser',
     target: 'es2020',
     nodePaths: [path.join(EXT_ROOT, 'node_modules')],
-    loader: { '.css': 'text' },
+    loader: { '.css': 'text', '.svg': 'dataurl', '.png': 'dataurl' },
     alias: { html2canvas: HTML2CANVAS_STUB },
     logLevel: 'silent',
   }).then((result) => result.outputFiles[0].text);
