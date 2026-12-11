@@ -1,6 +1,7 @@
 // What the Wrapped video shows: the story's slides without the names that are private, and how
 // long each one stays up.
 import type { WrappedPeriodData } from '../../../../src/wrappedData';
+import { localize, localizeFormat } from '../shared/localization';
 import { buildSlides, slideSeconds, type WrappedSlide } from './slides';
 
 /**
@@ -20,4 +21,18 @@ export function videoSlides(period: WrappedPeriodData): WrappedSlide[] {
 /** Seconds a slide is on screen in the video: shorter than in the panel, where people read at their own pace. */
 export function videoSlideSeconds(id: WrappedSlide['id']): number {
 	return Math.min(6, Math.max(3.4, slideSeconds(id) * 0.4));
+}
+
+/** Where people get the extension, as the shoutout before the summary card spells it out. */
+export const PROJECT_URL = 'github.com/rajbos/ai-engineering-fluency';
+
+/** Seconds the shoutout stays up: long enough to read the address. */
+export const SHOUTOUT_SECONDS = 4.2;
+
+/** The words of the shoutout shot that comes just before the summary card. */
+export function videoShoutout(): { title: string; line: string } {
+	return {
+		title: localize('wrapped.video.shoutout.title'),
+		line: localizeFormat('wrapped.video.shoutout.line', PROJECT_URL),
+	};
 }

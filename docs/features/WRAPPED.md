@@ -133,8 +133,9 @@ Three ways, all from the last slide:
 - **Save image** writes the summary card (1080 × 1350 PNG) to a file you choose.
 - **Save video** renders the story to a silent 1920 × 1080 MP4 and asks where to save it. It is
   made for sharing, so **repository, skill and MCP server names are left out**; the counts stay,
-  and so does the estimated spend. Keep the tab open while it renders, and press the button again
-  to cancel.
+  and so does the estimated spend. Just before the closing summary card, a short shot shows the
+  extension's logo and where to get your own (github.com/rajbos/ai-engineering-fluency). Keep
+  the tab open while it renders, and press the button again to cancel.
 - **Copy summary** puts a short text version on the clipboard.
 
 The summary card is the image you see on the slide, so check it shows what you want to share.
