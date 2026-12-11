@@ -40,7 +40,7 @@ A slide is left out when the period has nothing to say for it.
 | Intro | The period |
 | The scale of it | Tokens, sessions, prompts, active days, and the token total as novels (120,000 tokens each, about 90,000 words) |
 | Every day, one tower | The busiest day, the longest streak of consecutive active days and the busiest weekday. The scene shows one tower per day, seven days to a column. |
-| Top models | The five models with the most tokens and their share. The scene shows them as planets sized by share. |
+| Top model families | The five model families with the most tokens and their share, versions dropped (`claude-opus-4.5` and `claude-opus-4.6` both count as Claude Opus). Below them, what stood out: **On the rise**, the family whose share grew most in the closing stretch (the last 90 days of the year, 30 of the 90-day period, 10 of the 30-day one; at least 5% of that stretch and 5 points up), and **Side quest**, a family under 5% of the period used on at most 14 days, with its sessions and days. The scene shows the families as planets sized by share. |
 | Top tools | The five most-called tools, total tool calls, and the MCP servers used most |
 | Where the work happened | Editors, repositories and file types, with lines added and removed |
 | Your rhythm | The hour most sessions start in (local time) and what that makes you: early bird (5-9), daylight builder (9-18), evening shipper (18-22) or night owl. The scene shows a 24-hour ring. |

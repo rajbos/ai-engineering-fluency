@@ -31,7 +31,7 @@ import { WRAPPED_PERIOD_IDS } from './wrappedData';
 import { getEditorProduct, getModelFamily, getWrappedEditorName, groupRepositories } from './wrappedGroups';
 import type {
 	WrappedArchetype, WrappedArchetypeId, WrappedChronotype, WrappedData, WrappedHabits, WrappedJourneyPoint, WrappedPeriodData,
-	WrappedMonth, WrappedPeriodId, WrappedRankedItem, WrappedRhythm, WrappedStreak, WrappedTotals,
+	WrappedModelHighlights, WrappedMonth, WrappedPeriodId, WrappedRankedItem, WrappedRhythm, WrappedStreak, WrappedTotals,
 } from './wrappedData';
 
 export * from './wrappedData';
@@ -41,6 +41,14 @@ export const TOKENS_PER_NOVEL = 120_000;
 const RANKING_LIMIT = 5;
 /** A month needs this many active days before the journey slide compares it. */
 const JOURNEY_MIN_ACTIVE_DAYS = 3;
+/** The closing stretch a rising model family is measured over, per period. */
+const RISING_RECENT_DAYS: Record<WrappedPeriodId, number> = { year: 90, last90: 30, last30: 10 };
+/** A family is rising when it holds at least this share of the closing stretch and gained at least this much. */
+const RISING_MIN_SHARE = 0.05;
+const RISING_MIN_GAIN = 0.05;
+/** A family counts as "tried" below this share of the period's tokens, on at most this many days. */
+const TRIED_MAX_SHARE = 0.05;
+const TRIED_MAX_DAYS = 14;
 /** Below this score no specific archetype is claimed and the balanced one is used. */
 const ARCHETYPE_THRESHOLD = 0.4;
 
@@ -72,6 +80,8 @@ interface HabitSession {
 	/** Task category to share of the session, or empty when the session was never classified. */
 	taskShares: Record<string, number>;
 	analysis: SessionUsageAnalysis | undefined;
+	/** The model families the session used. */
+	modelFamilies: string[];
 }
 
 interface HabitAccumulator {
@@ -164,9 +174,19 @@ function collectSessions(inputs: readonly WrappedSessionInput[]): { days: DailyT
 			maxRequestInputTokens: session.maxRequestInputTokens ?? 0,
 			taskShares: taskSharesOf(session),
 			analysis: session.usageAnalysis,
+			modelFamilies: sessionModelFamilies(session),
 		});
 	}
 	return { days: sortedDailyStats(dailyStatsMap), habitSessions };
+}
+
+function sessionModelFamilies(session: SessionFileCache): string[] {
+	const families = new Set<string>();
+	for (const [model, usage] of Object.entries(session.modelUsage ?? {})) {
+		if (isUnsafeObjectKey(model) || model === 'unknown' || !(usage.inputTokens + usage.outputTokens > 0)) { continue; }
+		families.add(getModelFamily(model));
+	}
+	return [...families];
 }
 
 /** The session's task mix: its per-task shares, else its single category, else nothing (never a guessed default). */
@@ -510,6 +530,101 @@ function buildJourney(days: readonly DailyTokenStats[], sessions: readonly Habit
 	return { first: journeyPoint(firstMonth, firstDays, sessions), last: journeyPoint(lastMonth, lastDays, sessions) };
 }
 
+/** Routers pick a model for the user, so they are not a model anyone "tried" or took up. */
+const ROUTER_FAMILIES = new Set(['auto', 'hydrafusion'].map(getModelFamily));
+
+/** Tokens per model family for a set of days. */
+function familyTokensOf(days: readonly DailyTokenStats[]): Record<string, number> {
+	const tokens: Record<string, number> = {};
+	for (const day of days) {
+		for (const [model, value] of Object.entries(modelTokens(day.modelUsage))) {
+			const family = getModelFamily(model);
+			tokens[family] = (tokens[family] ?? 0) + value;
+		}
+	}
+	return tokens;
+}
+
+function sumValues(counts: Record<string, number>): number {
+	return Object.values(counts).reduce((sum, value) => sum + value, 0);
+}
+
+/**
+ * The family whose share of tokens grew most in the period's closing stretch compared with
+ * the time before it. Needs usage on both sides of the split, so a period that only started
+ * recently has nothing to compare and gets none.
+ */
+export function findRisingModel(days: readonly DailyTokenStats[], window: { id: WrappedPeriodId; endDay: string }): WrappedModelHighlights['rising'] {
+	const recentDays = RISING_RECENT_DAYS[window.id];
+	const splitDay = addDaysUtc(window.endDay, -(recentDays - 1));
+	const earlier = familyTokensOf(days.filter(day => day.date < splitDay));
+	const recent = familyTokensOf(days.filter(day => day.date >= splitDay));
+	const earlierTotal = sumValues(earlier);
+	const recentTotal = sumValues(recent);
+	if (earlierTotal <= 0 || recentTotal <= 0) { return null; }
+	let best: WrappedModelHighlights['rising'] = null;
+	for (const [name, value] of Object.entries(recent)) {
+		if (ROUTER_FAMILIES.has(name)) { continue; }
+		const recentShare = value / recentTotal;
+		const earlierShare = (earlier[name] ?? 0) / earlierTotal;
+		const gain = recentShare - earlierShare;
+		if (recentShare < RISING_MIN_SHARE || gain < RISING_MIN_GAIN) { continue; }
+		const bestGain = best ? best.recentShare - best.earlierShare : -1;
+		if (gain > bestGain || (gain === bestGain && best && name < best.name)) { best = { name, earlierShare, recentShare, recentDays }; }
+	}
+	return best;
+}
+
+/** The sorted days each model family was used on. */
+function familyActiveDays(days: readonly DailyTokenStats[]): Map<string, string[]> {
+	const active = new Map<string, Set<string>>();
+	for (const day of days) {
+		for (const model of Object.keys(modelTokens(day.modelUsage))) {
+			const family = getModelFamily(model);
+			const set = active.get(family) ?? new Set<string>();
+			set.add(day.date);
+			active.set(family, set);
+		}
+	}
+	return new Map([...active.entries()].map(([family, set]) => [family, [...set].sort()]));
+}
+
+function familySessionCounts(sessions: readonly HabitSessionFamilies[]): Record<string, number> {
+	const counts: Record<string, number> = {};
+	for (const session of sessions) {
+		for (const family of session.modelFamilies) { counts[family] = (counts[family] ?? 0) + 1; }
+	}
+	return counts;
+}
+
+/** More sessions first, then more days, then by name, so the pick is stable. */
+function compareTried(a: NonNullable<WrappedModelHighlights['tried']>, b: NonNullable<WrappedModelHighlights['tried']>): number {
+	return b.sessions - a.sessions || b.days - a.days || a.name.localeCompare(b.name);
+}
+
+/**
+ * A family the user dipped into: a small share of the period, on a handful of days, in at
+ * least one session. Of those the one with the most sessions (then days) is the story.
+ */
+export function findTriedModel(days: readonly DailyTokenStats[], sessions: readonly HabitSessionFamilies[], exclude: readonly string[]): WrappedModelHighlights['tried'] {
+	const tokens = familyTokensOf(days);
+	const total = sumValues(tokens);
+	if (total <= 0) { return null; }
+	const activeDays = familyActiveDays(days);
+	const sessionCounts = familySessionCounts(sessions);
+	const candidates: Array<NonNullable<WrappedModelHighlights['tried']>> = [];
+	for (const [name, value] of Object.entries(tokens)) {
+		const dates = activeDays.get(name) ?? [];
+		const sessionCount = sessionCounts[name] ?? 0;
+		const small = value / total < TRIED_MAX_SHARE && dates.length > 0 && dates.length <= TRIED_MAX_DAYS;
+		if (!small || sessionCount === 0 || ROUTER_FAMILIES.has(name) || exclude.includes(name)) { continue; }
+		candidates.push({ name, sessions: sessionCount, days: dates.length, firstDay: dates[0], lastDay: dates[dates.length - 1] });
+	}
+	return candidates.sort(compareTried)[0] ?? null;
+}
+
+type HabitSessionFamilies = Pick<HabitSession, 'modelFamilies'>;
+
 /** Every calendar month from the window's first day to its last, with that month's totals. */
 export function buildMonths(days: readonly DailyTokenStats[], startDay: string, endDay: string): WrappedMonth[] {
 	const months: WrappedMonth[] = [];
@@ -561,6 +676,8 @@ function buildPeriod(window: PeriodWindow, allDays: readonly DailyTokenStats[], 
 	const peak = days.reduce<DailyTokenStats | undefined>((best, day) => (!best || day.tokens > best.tokens ? day : best), undefined);
 	const habitAcc = accumulateHabits(sessions);
 	const models = modelTokens(merged.modelUsage);
+	const modelFamilies = rank(models, getModelFamily);
+	const rising = findRisingModel(days, window);
 	const rawRepositories = { ...merged.repositories };
 	delete rawRepositories.Unknown;
 	const repositories = groupRepositories(rawRepositories, getRepoDisplayName);
@@ -576,7 +693,10 @@ function buildPeriod(window: PeriodWindow, allDays: readonly DailyTokenStats[], 
 		rhythm: buildRhythm(days, sessions, options.localHour ?? (ms => new Date(ms).getHours())),
 		models: rank(models, getModelDisplayName),
 		modelCount: Object.keys(models).length,
-		modelFamilies: rank(models, getModelFamily),
+		modelFamilies,
+		modelFamilyCount: new Set(Object.keys(models).map(getModelFamily)).size,
+		// The top family is the headline already; a "tried" one is by definition a small share.
+		modelHighlights: { rising, tried: findTriedModel(days, sessions, [modelFamilies[0]?.name ?? '', rising?.name ?? '']) },
 		editors: rank(merged.editors, getWrappedEditorName),
 		products: rank(groupCounts(merged.editors, getEditorProduct), name => name),
 		spend: buildSpend(merged, options.modelPricing),

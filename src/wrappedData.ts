@@ -164,6 +164,30 @@ export interface WrappedFluency {
 	growth: { category: WrappedFluencyCategoryId; from: number; to: number } | null;
 }
 
+/** A model family whose share of tokens grew most in the closing part of the period. */
+export interface WrappedRisingModel {
+	name: string;
+	/** Share (0-1) of the tokens before the closing stretch, and inside it. 0 before means it is new. */
+	earlierShare: number;
+	recentShare: number;
+	/** Length of the closing stretch in days (90 for the year, 30 and 10 for the rolling periods). */
+	recentDays: number;
+}
+
+/** A model family the user only tried briefly: a small share, used on a handful of days. */
+export interface WrappedTriedModel {
+	name: string;
+	sessions: number;
+	days: number;
+	firstDay: string;
+	lastDay: string;
+}
+
+export interface WrappedModelHighlights {
+	rising: WrappedRisingModel | null;
+	tried: WrappedTriedModel | null;
+}
+
 export interface WrappedPeriodData {
 	id: WrappedPeriodId;
 	/** Calendar year the `year` period covers; absent for the rolling periods. */
@@ -180,6 +204,10 @@ export interface WrappedPeriodData {
 	modelCount: number;
 	/** Models grouped by family with versions dropped ("Claude Opus", "GPT Codex"), by tokens. Absent on payloads built before it existed. */
 	modelFamilies?: WrappedRankedItem[];
+	/** Distinct model families. Absent on payloads built before it existed. */
+	modelFamilyCount?: number;
+	/** What stood out in the model mix: a family on the rise, and one only tried. Absent on older payloads. */
+	modelHighlights?: WrappedModelHighlights;
 	editors: WrappedRankedItem[];
 	/** Editors grouped by product ("GitHub Copilot", "Claude"), by tokens; `editors` is the surface level below it. */
 	products?: WrappedRankedItem[];

@@ -327,6 +327,10 @@ function showSlide(withExit: boolean, direction = 1): void {
 	stopRunning();
 	const id = ++transition;
 	if (reducedMotion || !withExit) { fillSlide(slide, !reducedMotion, direction); return; }
+	// The scene starts towards the next slide while the text leaves, so the old hero object is
+	// already fading when the new text arrives rather than only starting to then.
+	const next = slides[slideIndex];
+	if (next) { scene?.setMood(next.id); }
 	running.push(animate(slide, { opacity: [1, 0], x: [0, -36 * direction], filter: ['blur(0px)', 'blur(8px)'] }, {
 		duration: 0.26,
 		ease: 'easeIn',
