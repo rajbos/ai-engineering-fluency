@@ -785,7 +785,7 @@ test('wiring: a refresh superseded by a clear publishes nothing at all', () => {
 	);
 	for (const [awaited, next] of [
 		['await this.updateAnalysisPanelIfOpen(', 'await this.computeAndUploadFluencyScore('],
-		['await this.computeAndUploadFluencyScore(', 'this.updateEnvironmentalPanelIfOpen('],
+		['await this.computeAndUploadFluencyScore(', 'await this.evaluateAndSurfaceInsights(startedAtGeneration);'],
 		['await this.evaluateAndSurfaceInsights(startedAtGeneration);', 'this.persistRefreshResult(isLeader);'],
 	]) {
 		// indexOf(-1) silently restarts from 0, which would match the entry gate and pass
@@ -797,6 +797,11 @@ test('wiring: a refresh superseded by a clear publishes nothing at all', () => {
 			recheck !== -1 && recheck < core.indexOf(next),
 			`a superseded run must not reach ${next} after awaiting ${awaited}`,
 		);
+	}
+	// Details and Environmental already have everything they show, so they must not wait for the
+	// usage analysis and fluency scoring, which can take minutes.
+	for (const panel of ['this.updateDetailsPanelIfOpen(', 'this.updateEnvironmentalPanelIfOpen(']) {
+		assert.ok(core.indexOf(panel) < core.indexOf('await '), `${panel} must be published before the first await`);
 	}
 	// The detailed stats must be recorded before the analysis payload is built: it reads
 	// monthBillingGroupCosts through currentDetailedStats, which is empty until the stamp lands.
@@ -997,7 +1002,7 @@ test('wiring: the instant paint checks the live generation before publishing', (
 	for (const published of [
 		'this.recordDetailedStats(stats, startedAtGeneration);',
 		'this.updateStatusBarAndTooltip(stats);',
-		'this.updateDetailsPanelIfOpen(stats, true);',
+		'this.updateDetailsPanelIfOpen(stats, !this._detailsPanelIsLoading);',
 		'this.updateChartPanelIfOpen(true);',
 	]) {
 		assert.ok(render.indexOf(published) > gateAt, `${published} must come after the generation gate`);

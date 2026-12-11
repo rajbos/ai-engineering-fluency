@@ -280,6 +280,22 @@ test('loadCacheFromStorage: clears cache and resets lastCleanSyncVersion on vers
 	assert.ok(logs.some(l => l.includes('version mismatch')), 'should log version mismatch');
 	assert.equal(context.globalState.get('backend.lastCleanSyncVersion'), undefined,
 		'lastCleanSyncVersion should be cleared on version mismatch');
+	// The previous numbers stay available for the first paint after an update, apart from the cache.
+	assert.equal(reader.expectedSessionCount, 1, 'the old count is still the best progress total');
+	assert.deepEqual([...reader.takeOutdatedEntries().keys()], ['/a.json']);
+	assert.equal(reader.takeOutdatedEntries().size, 0, 'handed over once');
+	assert.equal(reader.cache.size, 0, 'outdated entries must never become cache hits');
+});
+
+test('outdated entries do not survive a cache clear', async () => {
+	const dir = tmpDir();
+	const writer = makeManager(dir, 1);
+	writer.setCachedSessionData('/a.json', entry(1000), 10);
+	await writer.writeSharedSnapshot();
+	const reader = makeManager(dir, 2);
+	await reader.loadCacheFromStorage();
+	reader.clearAllCachedData();
+	assert.equal(reader.takeOutdatedEntries().size, 0);
 });
 
 test('loadCacheFromStorage: removes large globalState cache entries (migration)', async () => {

@@ -348,6 +348,8 @@ import {
         getEditorTypeFromPath,
         detectEditorSource,
         detectClaudeCodeEditorVariant,
+        primeSessionEditorVariant,
+        withoutEditorVariantReads,
         resetClaudeCodeEditorVariantCacheForTests,
         detectVibeSessionEditorVariant,
         resetVibeSessionEditorVariantCacheForTests,
@@ -561,6 +563,66 @@ test('detectClaudeCodeEditorVariant: a session with no entrypoint yet is not rem
         } finally {
                 fs.rmSync(dir, { recursive: true, force: true });
                 resetClaudeCodeEditorVariantCacheForTests();
+        }
+});
+
+/** Runs `fn` with a fresh `.claude/projects` session file holding `event`, and clean label caches. */
+async function withClaudeSession(event: object, fn: (file: string) => Promise<void>): Promise<void> {
+        resetClaudeCodeEditorVariantCacheForTests();
+        const dir = fs.mkdtempSync(path.join(process.cwd(), 'claude-variant-'));
+        const file = path.join(dir, '.claude', 'projects', 'p', 'session.jsonl');
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, JSON.stringify(event) + '\n');
+        try { await fn(file); } finally {
+                fs.rmSync(dir, { recursive: true, force: true });
+                resetClaudeCodeEditorVariantCacheForTests();
+        }
+}
+
+test('withoutEditorVariantReads: labels without opening the file, and does not remember the generic answer', () =>
+        withClaudeSession({ entrypoint: 'cli' }, async (file) => {
+                assert.equal(withoutEditorVariantReads(() => detectClaudeCodeEditorVariant(file)), 'Claude Code');
+                assert.throws(() => withoutEditorVariantReads(() => { throw new Error('x'); }));
+                assert.equal(detectClaudeCodeEditorVariant(file), 'Claude Code CLI', 'reads are allowed again, also after a throw');
+        }));
+
+test('primeSessionEditorVariant: later lookups answer from memory', () =>
+        withClaudeSession({ entrypoint: 'claude-desktop' }, async (file) => {
+                await primeSessionEditorVariant(file, 1);
+                fs.rmSync(file);
+                assert.equal(withoutEditorVariantReads(() => detectClaudeCodeEditorVariant(file)), 'Claude Desktop');
+        }));
+
+test('primeSessionEditorVariant: an unmarked session is not re-read until its mtime changes', () =>
+        withClaudeSession({ type: 'queue-operation' }, async (file) => {
+                await primeSessionEditorVariant(file, 1);
+                fs.writeFileSync(file, JSON.stringify({ entrypoint: 'cli' }) + '\n');
+                assert.equal(detectClaudeCodeEditorVariant(file), 'Claude Code', 'known to be unmarked, so not opened');
+                await primeSessionEditorVariant(file, 1);
+                assert.equal(detectClaudeCodeEditorVariant(file), 'Claude Code');
+                await primeSessionEditorVariant(file, 2);
+                assert.equal(detectClaudeCodeEditorVariant(file), 'Claude Code CLI');
+        }));
+
+test('primeSessionEditorVariant: ignores other editors and missing files', async () => {
+        await primeSessionEditorVariant('/home/user/.config/Code/User/x.json', 1);
+        await primeSessionEditorVariant('/nonexistent/.claude/projects/p/s.jsonl', 1);
+        assert.equal(detectClaudeCodeEditorVariant('/nonexistent/.claude/projects/p/s.jsonl'), 'Claude Code');
+});
+
+test('primeSessionEditorVariant: recognizes a Vibe Desktop session', async () => {
+        resetVibeSessionEditorVariantCacheForTests();
+        const dir = fs.mkdtempSync(path.join(process.cwd(), 'vibe-variant-'));
+        const file = path.join(dir, '.vibe', 'logs', 'session', 'unified', 'x', 'meta.json');
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, JSON.stringify({ runtime_path: 'session_api' }));
+        try {
+                assert.equal(withoutEditorVariantReads(() => detectVibeSessionEditorVariant(file)), 'Mistral Vibe');
+                await primeSessionEditorVariant(file, 1);
+                assert.equal(withoutEditorVariantReads(() => detectVibeSessionEditorVariant(file)), 'Mistral Vibe Desktop');
+        } finally {
+                fs.rmSync(dir, { recursive: true, force: true });
+                resetVibeSessionEditorVariantCacheForTests();
         }
 });
 
