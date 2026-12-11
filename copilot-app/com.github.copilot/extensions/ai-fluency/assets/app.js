@@ -17,7 +17,7 @@ const VIEWS = {
 const TABS = Object.keys(VIEWS);
 const EDITOR_ICONS = {
     Antigravity: "🚀", "Claude Code": "🟠", "Claude Code CLI": "🟠", "Claude Desktop": "🟠", "Claude Desktop Cowork": "🟠", Cline: "🤖",
-    "Codex CLI": "🌀", Continue: "▶️", "Copilot CLI": "🤖", "Copilot CLI (App)": "🤖", Crush: "🦾", Cursor: "🖱️", Devin: "🧠", "Devin CLI": "🧠",
+    "Codex CLI": "🌀", Continue: "▶️", "Copilot CLI": "🤖", "Copilot App": "🤖", "Copilot CLI (App)": "🤖", Crush: "🦾", Cursor: "🖱️", Devin: "🧠", "Devin CLI": "🧠",
     Eclipse: "🌑", "Gemini CLI": "💎", Hermes: "🪽", JetBrains: "🧩", "Kilo Code": "🟣", Kiro: "👻", "Kiro CLI": "👻", "Mistral Vibe": "🔥",
     OpenCode: "🟢", Pi: "π", SSMS: "🗄️", "Visual Studio": "🪟", "VS Code": "💙", "VS Code Insiders": "💚", "VS Code Server": "☁️", VSCodium: "🔷", Windsurf: "🏄",
 };

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import * as assert from 'node:assert/strict';
 
-import { COPILOT_PRODUCT, getEditorProduct, getModelFamily, getWrappedEditorName, groupRepositories } from '../wrappedGroups';
+import { COPILOT_PRODUCT, getEditorProduct, getModelFamily, groupRepositories } from '../wrappedGroups';
 import { getRepoDisplayName } from '../workspaceHelpers';
 
 test('getModelFamily: drops versions, dates and serving modes but keeps the line and tier', () => {
@@ -41,7 +41,7 @@ test('getModelFamily: routers keep their own name', () => {
 });
 
 test('getEditorProduct: every Copilot surface is GitHub Copilot', () => {
-	for (const editor of ['VS Code', 'VS Code Insiders', 'Copilot CLI', 'Copilot CLI (App)', 'JetBrains', 'Visual Studio', 'Eclipse', 'SSMS']) {
+	for (const editor of ['VS Code', 'VS Code Insiders', 'Copilot CLI', 'Copilot App', 'Copilot CLI (App)', 'JetBrains', 'Visual Studio', 'Eclipse', 'SSMS']) {
 		assert.equal(getEditorProduct(editor), COPILOT_PRODUCT, editor);
 	}
 });
@@ -53,12 +53,6 @@ test('getEditorProduct: other tools group by product, or stand on their own', ()
 	assert.equal(getEditorProduct('Kiro CLI'), 'Kiro');
 	assert.equal(getEditorProduct('Cursor'), 'Cursor');
 	assert.equal(getEditorProduct('Gemini CLI'), 'Gemini CLI');
-});
-
-test('getWrappedEditorName: shortens the Copilot app label and keeps the rest', () => {
-	assert.equal(getWrappedEditorName('Copilot CLI (App)'), 'Copilot App');
-	assert.equal(getWrappedEditorName('Copilot CLI'), 'Copilot CLI');
-	assert.equal(getWrappedEditorName('constructor'), 'constructor');
 });
 
 test('groupRepositories: merges remote spellings, case and a bare name into its one owner/name', () => {

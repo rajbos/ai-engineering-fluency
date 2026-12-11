@@ -84,7 +84,7 @@ export interface BackendFacadeDeps {
   }>;
   // Visual Studio session detection (binary MessagePack — cannot be parsed as JSON)
   isVSSessionFile?: (sessionFile: string) => boolean;
-  /** Resolves session-specific labels such as Copilot CLI (App). */
+  /** Resolves session-specific labels such as Copilot App. */
   getEditorLabel?: (sessionFile: string) => string;
   /** Returns the current GitHub OAuth access token, or undefined if not authenticated. */
   getGithubToken?: () => string | undefined;

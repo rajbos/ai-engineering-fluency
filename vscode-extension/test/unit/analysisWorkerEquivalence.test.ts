@@ -255,7 +255,7 @@ test('a Copilot CLI session keeps its App / Scout label when analysed in the wor
 		const label = async (...kinds: Array<'app' | 'scout'>) =>
 			(await pool.computeDetails(dbSession, stat.mtime.getTime(), 1, detailsSkeleton(dbSession, stat), kinds)).details.editorName;
 		assert.equal(await label(), 'Copilot CLI');
-		assert.equal(await label('app'), 'Copilot CLI (App)');
+		assert.equal(await label('app'), 'Copilot App');
 		assert.equal(await label('scout'), 'MS Scout (Copilot CLI)');
 		assert.equal(await label('app', 'scout'), 'MS Scout (Copilot CLI)', 'both flags travel; the label keeps Scout precedence');
 	} finally {

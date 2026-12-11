@@ -68,7 +68,8 @@ export const EDITOR_LOGOS: Readonly<Record<string, EditorLogo>> = {
 	'Cline': { light: cline, dark: clineDark },
 	'Continue': { light: continueLogo },
 	'Copilot CLI': COPILOT,
-	'Copilot CLI (App)': COPILOT,
+	'Copilot App': COPILOT,
+	'Copilot CLI (App)': COPILOT, // pre-rename label of 'Copilot App'
 	'Crush': { light: crush },
 	'Cursor': { light: cursor },
 	'Devin': DEVIN,

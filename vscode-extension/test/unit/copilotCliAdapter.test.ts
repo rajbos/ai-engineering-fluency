@@ -58,7 +58,7 @@ test('CopilotCliAdapter.getSessionKinds / noteSessionKinds: a classification mad
     assert.equal(worker.getDisplayName(dbPath(appId)), 'Copilot CLI', 'a fresh instance knows nothing');
     worker.noteSessionKinds(dbPath(appId), ['app']);
     worker.noteSessionKinds(dbPath(scoutId), ['scout']);
-    assert.equal(worker.getDisplayName(dbPath(appId)), 'Copilot CLI (App)');
+    assert.equal(worker.getDisplayName(dbPath(appId)), 'Copilot App');
     assert.equal(worker.getDisplayName(dbPath(scoutId)), 'MS Scout (Copilot CLI)');
     assert.deepEqual(worker.getSessionKinds(dbPath(appId)), ['app']);
 });
@@ -110,21 +110,21 @@ test('CopilotCliAdapter.getDisplayName: returns MS Scout label for tracked Scout
     }
 });
 
-test('CopilotCliAdapter.getDisplayName: returns Copilot CLI (App) label for tracked app sessions via DB virtual path', () => {
+test('CopilotCliAdapter.getDisplayName: returns Copilot App label for tracked app sessions via DB virtual path', () => {
     const appSessionId = '44444444-4444-4444-4444-444444444444';
     const appVirtualPath = path.join(os.homedir(), '.copilot', `session-store.db#${appSessionId}`);
     const appSessionIds = (adapter as unknown as { _appSessionIds: Set<string> })._appSessionIds;
 
     appSessionIds.add(appSessionId);
     try {
-        assert.equal(adapter.getDisplayName(appVirtualPath), 'Copilot CLI (App)');
+        assert.equal(adapter.getDisplayName(appVirtualPath), 'Copilot App');
         assert.equal(adapter.getDisplayName(path.join(os.homedir(), '.copilot', 'session-store.db#other-session')), 'Copilot CLI');
     } finally {
         appSessionIds.delete(appSessionId);
     }
 });
 
-test('CopilotCliAdapter.getDisplayNameForDiscoveredPath: returns Copilot CLI (App) label for tracked app UUID, undefined otherwise', () => {
+test('CopilotCliAdapter.getDisplayNameForDiscoveredPath: returns Copilot App label for tracked app UUID, undefined otherwise', () => {
     const appUuid = '55555555-5555-5555-5555-555555555555';
     const eventsPath = path.join(os.homedir(), '.copilot', 'session-state', appUuid, 'events.jsonl');
     const otherPath = path.join(os.homedir(), '.copilot', 'session-state', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'events.jsonl');
@@ -132,7 +132,7 @@ test('CopilotCliAdapter.getDisplayNameForDiscoveredPath: returns Copilot CLI (Ap
 
     appSessionIds.add(appUuid);
     try {
-        assert.equal(adapter.getDisplayNameForDiscoveredPath!(eventsPath), 'Copilot CLI (App)');
+        assert.equal(adapter.getDisplayNameForDiscoveredPath!(eventsPath), 'Copilot App');
         assert.equal(adapter.getDisplayNameForDiscoveredPath!(otherPath), undefined);
     } finally {
         appSessionIds.delete(appUuid);
@@ -438,8 +438,8 @@ test('CopilotCliAdapter.discover: marks sessions with client_name: github/autopi
     const appEventsPath = path.join(appDir, 'events.jsonl');
     const cliEventsPath = path.join(cliDir, 'events.jsonl');
 
-    assert.equal(fresh.getDisplayName(appEventsPath), 'Copilot CLI (App)',
-        'App-wrapped session should be labelled Copilot CLI (App)');
+    assert.equal(fresh.getDisplayName(appEventsPath), 'Copilot App',
+        'App-wrapped session should be labelled Copilot App');
     assert.equal(fresh.getDisplayName(cliEventsPath), 'Copilot CLI',
         'Terminal CLI session should be labelled Copilot CLI');
 });
