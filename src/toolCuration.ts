@@ -21,6 +21,7 @@ import type {
 	UsageAnalysisPeriod,
 } from './types';
 import { isMcpTool, extractMcpServerName } from './workspaceHelpers';
+import { lookupMcpServerName } from './utils/toolUtils';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -755,10 +756,18 @@ function buildUsedCounts(usagePeriod: UsageAnalysisPeriod): Record<string, numbe
 	return counts;
 }
 
+/** Calls to a configured server: usage is keyed on the friendly server name, configuration on the raw id. */
+function mcpServerCallCount(server: string, usagePeriod: UsageAnalysisPeriod, toolNameMap: Record<string, string>): number {
+	const { byServer } = usagePeriod.mcpTools;
+	const friendly = lookupMcpServerName(server, toolNameMap);
+	return (byServer[server] ?? 0) + (friendly && friendly !== server ? byServer[friendly] ?? 0 : 0);
+}
+
 function computeUnderusedMcpServers(
 	availableTools: AvailableToolEntry[],
 	usedNames: Set<string>,
 	usagePeriod: UsageAnalysisPeriod,
+	toolNameMap: Record<string, string>,
 ): { server: string; availableToolCount: number; usedToolCount: number; configFiles?: string[]; extensionId?: string; enabled?: boolean; extensionActive?: boolean }[] {
 	const mcpServers = new Set<string>();
 	for (const t of availableTools) {
@@ -772,7 +781,7 @@ function computeUnderusedMcpServers(
 		const usedServerTools = serverTools.filter(t => {
 			const isStub = t.name === `mcp__${server}`;
 			if (isStub) {
-				return (usagePeriod.mcpTools.byServer[server] ?? 0) >= MCP_SERVER_USE_THRESHOLD;
+				return mcpServerCallCount(server, usagePeriod, toolNameMap) >= MCP_SERVER_USE_THRESHOLD;
 			}
 			return usedNames.has(t.name);
 		});
@@ -874,11 +883,13 @@ function computeUnderusedAgentPlugins(
  * @param availableTools  - Tools visible in the current environment (runtime + mcp.json + skills).
  * @param usagePeriod     - Aggregated usage from the look-back window (use `last30Days` or custom).
  * @param windowDays      - Look-back window used to label the result (informational only).
+ * @param toolNameMap     - toolNames.json, to match configured server ids to friendly usage keys.
  */
 export function analyzeToolCuration(
 	availableTools: AvailableToolEntry[],
 	usagePeriod: UsageAnalysisPeriod,
 	windowDays: number,
+	toolNameMap: Record<string, string> = {},
 ): ToolCurationAnalysis {
 	const usedCounts = buildUsedCounts(usagePeriod);
 	const usedToolsArray = Object.entries(usedCounts)
@@ -900,14 +911,14 @@ export function analyzeToolCuration(
 			// Per-tool entries (name === `mcp__<server>__<tool>`) support exact per-tool matching.
 			const isStub = t.name === `mcp__${t.server}`;
 			if (isStub) {
-				return (usagePeriod.mcpTools.byServer[t.server] ?? 0) < MCP_SERVER_USE_THRESHOLD;
+				return mcpServerCallCount(t.server, usagePeriod, toolNameMap) < MCP_SERVER_USE_THRESHOLD;
 			}
 			return !usedNames.has(t.name);
 		}
 		return !usedNames.has(t.name);
 	});
 
-	const underusedMcpServers = computeUnderusedMcpServers(availableTools, usedNames, usagePeriod);
+	const underusedMcpServers = computeUnderusedMcpServers(availableTools, usedNames, usagePeriod, toolNameMap);
 	const underusedAgentPlugins = computeUnderusedAgentPlugins(availableTools, usedNames);
 	const estimatedPromptBloat = buildBloatEstimate(unusedTools);
 	const recommendations = buildCurationRecommendations(underusedMcpServers, unusedTools, windowDays);
@@ -975,7 +986,8 @@ export function buildCurationAnalysis(
 	sources: AvailableToolSources,
 	usagePeriod: UsageAnalysisPeriod,
 	windowDays: number,
+	toolNameMap: Record<string, string> = {},
 ): ToolCurationAnalysis | null {
 	const availableTools = mergeAvailableToolEntries(sources);
-	return availableTools.length > 0 ? analyzeToolCuration(availableTools, usagePeriod, windowDays) : null;
+	return availableTools.length > 0 ? analyzeToolCuration(availableTools, usagePeriod, windowDays, toolNameMap) : null;
 }

@@ -4,6 +4,9 @@
  * such as GUID-keyed MCP server registrations.
  */
 
+/** Built-in tools that manage MCP configuration; they run in the host, so no MCP server is involved. */
+const MCP_MANAGEMENT_TOOLS = new Set(['mcp_reload', 'mcp_validate']);
+
 /**
  * Check if a tool name indicates it's an MCP (Model Context Protocol) tool.
  * MCP tools are identified by names starting with "mcp." or "mcp_";
@@ -12,6 +15,7 @@
  * pulling in the `vscode` module.
  */
 export function isMcpTool(toolName: string): boolean {
+	if (MCP_MANAGEMENT_TOOLS.has(toolName)) { return false; }
 	return toolName.startsWith('mcp.') || toolName.startsWith('mcp_') || toolName.startsWith('mcp__');
 }
 
@@ -370,6 +374,50 @@ export function lookupKnownToolName(id: string, toolNameMap: Record<string, stri
 	const lower = id.toLowerCase();
 	if (toolNameMap[lower]) { return toolNameMap[lower]; }
 	return getCanonicalIndex(toolNameMap).get(canonicalizeToolId(id));
+}
+
+/**
+ * Server part of a "<Server>: <Tool>" label, or undefined when the label names no server. A bare
+ * "MCP" is the protocol rather than a server: used as a key it would lump unrelated servers together.
+ */
+function serverPartOfLabel(label: string | undefined): string | undefined {
+	const colonIdx = label?.indexOf(':') ?? -1;
+	const server = label && colonIdx > 0 ? label.slice(0, colonIdx).trim() : '';
+	return server && server.toLowerCase() !== 'mcp' ? server : undefined;
+}
+
+/** Friendly server name per `mcp__<server>__<tool>` server id, derived from that server's tool labels. */
+const mcpServerLabelCache = new WeakMap<Record<string, string>, Map<string, string>>();
+
+function getMcpServerLabels(toolNameMap: Record<string, string>): Map<string, string> {
+	let labels = mcpServerLabelCache.get(toolNameMap);
+	if (!labels) {
+		labels = new Map();
+		for (const [key, label] of Object.entries(toolNameMap)) {
+			const serverId = /^mcp__(.+?)__/.exec(key)?.[1].toLowerCase();
+			const server = serverId && serverPartOfLabel(label);
+			if (serverId && server && !labels.has(serverId)) { labels.set(serverId, server); }
+		}
+		mcpServerLabelCache.set(toolNameMap, labels);
+	}
+	return labels;
+}
+
+/**
+ * Friendly name of an MCP server id (e.g. "ccd_turn" → "CCD Turn"), or undefined when unknown.
+ * The server's own toolNames.json entry wins, then the label of any of its known tools. Resolving
+ * per server rather than per tool keeps one server under one name even when some of its tools
+ * have no label yet.
+ */
+export function lookupMcpServerName(serverId: string, toolNameMap: Record<string, string>): string | undefined {
+	const entry = toolNameMap[serverId] ?? toolNameMap[serverId.toLowerCase()];
+	if (entry) { return entry.includes(':') ? serverPartOfLabel(entry) : entry; }
+	return getMcpServerLabels(toolNameMap).get(serverId.toLowerCase());
+}
+
+/** Friendly server name taken from the label of an individual MCP tool, or undefined. */
+export function lookupMcpServerNameFromTool(toolName: string, toolNameMap: Record<string, string>): string | undefined {
+	return serverPartOfLabel(lookupKnownToolName(toolName, toolNameMap));
 }
 
 /** The tool and MCP server counts of one usage period that friendly names are checked against. */

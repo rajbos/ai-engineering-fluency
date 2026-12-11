@@ -11,7 +11,7 @@
  */
 import { Command } from 'commander';
 import * as path from 'path';
-import { discoverSessionFiles, calculateUsageAnalysisStats } from '../helpers';
+import { discoverSessionFiles, calculateUsageAnalysisStats, toolNameMap } from '../helpers';
 import { shouldOutputJson } from '../commandUtils';
 import { createEmptyUsageAnalysisPeriod } from '../../../src/usageAnalysisMerge';
 import {
@@ -53,7 +53,7 @@ export const curationCommand = new Command('curation')
 			return;
 		}
 
-		const analysis = analyzeToolCuration(availableTools, last30Days ?? createEmptyUsageAnalysisPeriod(), windowDays);
+		const analysis = analyzeToolCuration(availableTools, last30Days ?? createEmptyUsageAnalysisPeriod(), windowDays, toolNameMap);
 
 		if (shouldOutputJson(options)) {
 			process.stdout.write(JSON.stringify(createCurationPayload(analysis)));

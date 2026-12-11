@@ -23,7 +23,8 @@ import { CliCachePolicy } from '../../src/cachePolicy';
 // 18: lines changed distinguishes not measured (absent) from measured zero; Claude/Mistral/OpenCode/Kilo adapters now measure it.
 // 19 (#2776): a session's sessionDuration runs to its last request's end and active time never exceeds it.
 // 20 (#2815): Copilot CLI apply_patch edits count toward lines changed.
-const CACHE_VERSION = 20;
+// 21: MCP calls are keyed on one friendly name per server.
+const CACHE_VERSION = 21;
 
 /**
  * Maximum number of entries to keep in the cache file. Real histories reach several thousand
