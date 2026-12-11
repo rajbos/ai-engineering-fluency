@@ -80,6 +80,8 @@ jobs:
               # whole directory stays in scope deliberately.
               - 'scripts/**'
               - '.vscode/*.json'
+              # lint:css reads its rules from the repo root.
+              - '.stylelintrc.json'
               - '.devcontainer/devcontainer.json'
               - 'docs/logFilesSchema/session-file-schema.json'
               - 'docs/logFilesSchema/session-file-schema-analysis.json'
@@ -347,6 +349,10 @@ jobs:
     - name: Run linting
       working-directory: vscode-extension
       run: pnpm run lint
+
+    - name: Lint webview CSS
+      working-directory: vscode-extension
+      run: pnpm run lint:css
 
     - name: Run complexity analysis
       working-directory: vscode-extension

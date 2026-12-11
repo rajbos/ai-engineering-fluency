@@ -376,7 +376,7 @@ body {
 .candidate-paths-table .editor-badge,
 .session-folders-table .editor-badge {
 	white-space: normal;
-	word-break: break-word;
+	overflow-wrap: anywhere;
 }
 
 /* MS Scout: Microsoft brand blue on dark navy */
@@ -389,14 +389,15 @@ body {
 .editor-badge-crush {
 	background: #3d0a4f;
 	color: #ff3dff;
-	border: 1px solid #cc00cc;
+	border: 1px solid #c0c;
 }
 
 .editor-badge-vs {
 	background: #5c2d91;
-	color: #ffffff;
+	color: #fff;
 	border: 1px solid #7b3fbe;
 }
+
 .editor-badge-mistral-vibe {
 background: #1a0800;
 color: #FF8205;
@@ -441,7 +442,7 @@ border: 1px solid #1f6feb;
 /* Cursor: dark theme matching Cursor's brand (charcoal + bright white) */
 .editor-badge-cursor {
 	background: #1a1a2e;
-	color: #ffffff;
+	color: #fff;
 	border: 1px solid #4a4a8a;
 }
 
@@ -509,27 +510,27 @@ border: 1px solid #1f6feb;
 }
 
 .hierarchy-parent {
-	background: rgba(100, 60, 180, 0.2);
+	background: rgb(100, 60, 180, 0.2);
 	color: var(--stage-2-color);
-	border: 1px solid rgba(100, 60, 180, 0.4);
+	border: 1px solid rgb(100, 60, 180, 0.4);
 	cursor: pointer;
 }
 
 .hierarchy-parent:hover {
-	background: rgba(100, 60, 180, 0.35);
+	background: rgb(100, 60, 180, 0.35);
 	color: var(--stage-2-color);
 	opacity: 0.85;
 }
 
 .hierarchy-children {
-	background: rgba(30, 120, 80, 0.2);
+	background: rgb(30, 120, 80, 0.2);
 	color: var(--success-fg);
-	border: 1px solid rgba(30, 120, 80, 0.4);
+	border: 1px solid rgb(30, 120, 80, 0.4);
 }
 
 /* Child session rows — subtle left border to visually group them under parent */
 .child-session-row {
-	border-left: 2px solid rgba(30, 120, 80, 0.5);
+	border-left: 2px solid rgb(30, 120, 80, 0.5);
 }
 
 .child-session-row td:first-child {

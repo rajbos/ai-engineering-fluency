@@ -397,7 +397,7 @@ body[data-logo-theme="dark"] .editor-logo-wrap > .editor-logo-light:has(+ .edito
 .heatmap-date-header {
 	height: 56px;
 	vertical-align: bottom;
-	padding: 0 0 2px 0;
+	padding: 0 0 2px;
 	text-align: center;
 }
 
@@ -436,6 +436,6 @@ body[data-logo-theme="dark"] .editor-logo-wrap > .editor-logo-light:has(+ .edito
 
 .heatmap-data-cell:hover {
 	opacity: 0.75;
-	outline: 1px solid rgba(34, 197, 94, 0.7);
+	outline: 1px solid rgb(34, 197, 94, 0.7);
 	outline-offset: -1px;
 }

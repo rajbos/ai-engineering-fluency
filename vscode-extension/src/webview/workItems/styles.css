@@ -165,6 +165,7 @@ body {
 }
 
 .tag-pull-request { --tag-color: var(--vscode-charts-green); }
+
 .tag-issue,
 .tag-unknown { --tag-color: var(--vscode-charts-blue); }
 .tag-weak { --tag-color: var(--vscode-charts-yellow); }

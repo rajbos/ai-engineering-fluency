@@ -61,6 +61,7 @@ this is meant to prevent.
 |---|---|---|
 | `types` | `pnpm run check-types` | type errors |
 | `lint` | `pnpm run lint` | lint errors, and ESLint warnings growing past `lint-baseline.json` |
+| `css` | `pnpm run lint:css` | any Stylelint finding in webview CSS (rules in the root `.stylelintrc.json`) |
 | `json` | `pnpm run lint:json` | malformed data files |
 | `l10n` | `pnpm run lint:l10n` | localization keys out of sync |
 | `compile` | `pnpm run compile` | build failures |
@@ -230,7 +231,7 @@ rule out machine load.
 
 | Job | Checks |
 |---|---|
-| `build` | types, lint, json, l10n, compile, **contract**, unit tests |
+| `build` | types, lint, css, json, l10n, compile, **contract**, unit tests |
 | `ui-checks` (PRs only) | **interaction smoke**, **visual view diff vs the merge base** (extension changes); **badge emulator screenshots vs the merge base** (`badge-app/` changes, see [badge-app/README.md](../badge-app/README.md#try-it-in-the-emulator)); **desktop panel screenshots vs the merge base** (`desktop/` changes, see [Desktop app](#desktop-app)) |
 | `ui-checks-comment.yml` (`workflow_run`, same-repo PRs) | posts the screenshots as a PR comment (holds `GH_PAT`; runs from the default branch) |
 | `desktop-build` (`desktop-build.yml`) | desktop type-check, **desktop message contract**, **webview page shell**, production build, **headless render of every view**, build-output check; host view sync (informational); **NSIS installer build + DPI-aware manifest check** (Windows job, only when `desktop/build/**`, `desktop/package.json` or `desktop/pnpm-lock.yaml` change) |

@@ -246,7 +246,9 @@ body {
 	border-radius: 6px;
 	padding: 12px;
 	margin-bottom: 12px;
-}.bar-item {
+}
+
+.bar-item {
 	margin-bottom: 8px;
 }
 
@@ -1388,7 +1390,7 @@ background: var(--bg-tertiary);
 .worktree-cleanup-log-reason {
 	color: var(--text-muted);
 	font-size: 11px;
-	word-break: break-word;
+	overflow-wrap: anywhere;
 }
 
 .worktree-cleanup-chips {
@@ -1591,9 +1593,20 @@ background: var(--bg-tertiary);
 	color: var(--text-primary);
 }
 
-.df-dot.df-verdict-attained { background: color-mix(in srgb, var(--success-fg) 28%, transparent); color: var(--text-primary); }
-.df-dot.df-verdict-blocked { background: color-mix(in srgb, var(--error-fg) 28%, transparent); color: var(--text-primary); }
-.df-dot.df-verdict-unverified { background: color-mix(in srgb, var(--warning-fg) 28%, transparent); color: var(--text-primary); }
+.df-dot.df-verdict-attained {
+	background: color-mix(in srgb, var(--success-fg) 28%, transparent);
+	color: var(--text-primary);
+}
+
+.df-dot.df-verdict-blocked {
+	background: color-mix(in srgb, var(--error-fg) 28%, transparent);
+	color: var(--text-primary);
+}
+
+.df-dot.df-verdict-unverified {
+	background: color-mix(in srgb, var(--warning-fg) 28%, transparent);
+	color: var(--text-primary);
+}
 
 .df-counts {
 	display: inline-flex;
@@ -1845,6 +1858,7 @@ background: var(--bg-tertiary);
 
 .df-state-present .df-state-icon { color: var(--success-fg); }
 .df-state-absent .df-state-icon { color: var(--error-fg); }
+
 .df-state-unknown .df-state-icon,
 .df-state-advisory .df-state-icon { color: var(--warning-fg); }
 .df-state-na .df-state-icon { color: var(--text-muted); }
@@ -1985,8 +1999,16 @@ background: var(--bg-tertiary);
 .tool-exec-bar-success,
 .tool-exec-bar-p50 { fill: var(--vscode-charts-purple, #a78bfa); }
 .tool-exec-bar-failure { fill: var(--vscode-charts-red, #fb7185); }
-.tool-exec-bar-p95 { fill: var(--vscode-charts-purple, #a78bfa); opacity: 0.3; }
-.tool-exec-marker-p95 { stroke: var(--text-primary); stroke-width: 2; }
+
+.tool-exec-bar-p95 {
+	fill: var(--vscode-charts-purple, #a78bfa);
+	opacity: 0.3;
+}
+
+.tool-exec-marker-p95 {
+	stroke: var(--text-primary);
+	stroke-width: 2;
+}
 .tool-exec-bar-mcp { fill: var(--vscode-charts-yellow, #fbbf24); }
 
 .tool-exec-kind-builtin { fill: var(--vscode-charts-blue, #22d3ee); }

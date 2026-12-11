@@ -69,6 +69,15 @@ const CHECKS = [
     command: ['npm', 'run', 'lint'],
   },
   {
+    id: 'css',
+    stage: 'static',
+    title: 'Stylelint (webview CSS)',
+    cwd: EXT_DIR,
+    command: ['npm', 'run', 'lint:css'],
+    // Stylelint exits 2 for ordinary lint findings, not for "could not run here".
+    exit2IsFailure: true,
+  },
+  {
     id: 'json',
     stage: 'static',
     title: 'JSON data files',
@@ -265,8 +274,9 @@ function runCheck(check) {
 
   // The repo's validate-* scripts share a convention: 2 means "could not run
   // here" (no data, no sqlite, no network), which on a developer machine is
-  // information, not a failed release gate.
-  if (result.status === 2) {
+  // information, not a failed release gate. A third-party tool that uses 2 for
+  // real findings opts out with `exit2IsFailure`.
+  if (result.status === 2 && !check.exit2IsFailure) {
     return { ...check, status: 'unavailable', durationMs, stdout, stderr };
   }
 
