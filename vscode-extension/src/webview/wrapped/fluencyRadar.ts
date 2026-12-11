@@ -95,8 +95,8 @@ function readFrames(shape: Element): number[][] {
 	}
 }
 
-/** Replays the quarters on the slide's radar, highlighting the quarter on screen. Returns undefined when there is nothing to replay. */
-export function playFluencyRadar(slide: HTMLElement, delaySeconds: number): Playback | undefined {
+/** Puts the slide's radar at any point between its quarters (0 is the first, `last` the latest). Undefined when there is nothing to replay. */
+export function fluencyRadarStepper(slide: HTMLElement): { last: number; show: (position: number) => void } | undefined {
 	const shape = slide.querySelector('.radar-shape');
 	const frames = shape ? readFrames(shape) : [];
 	if (!shape || frames.length < 2) { return undefined; }
@@ -109,12 +109,20 @@ export function playFluencyRadar(slide: HTMLElement, delaySeconds: number): Play
 		const active = Math.round(position);
 		chips.forEach((chip, index) => { chip.classList.toggle('is-active', index === active); });
 	};
+	return { last: frames.length - 1, show };
+}
+
+/** Replays the quarters on the slide's radar, highlighting the quarter on screen. Returns undefined when there is nothing to replay. */
+export function playFluencyRadar(slide: HTMLElement, delaySeconds: number): Playback | undefined {
+	const stepper = fluencyRadarStepper(slide);
+	if (!stepper) { return undefined; }
+	const { last, show } = stepper;
 	show(0);
-	return animate(0, frames.length - 1, {
-		duration: SECONDS_PER_QUARTER * (frames.length - 1),
+	return animate(0, last, {
+		duration: SECONDS_PER_QUARTER * last,
 		delay: delaySeconds,
 		ease: 'easeInOut',
 		onUpdate: show,
-		onComplete: () => { show(frames.length - 1); },
+		onComplete: () => { show(last); },
 	});
 }

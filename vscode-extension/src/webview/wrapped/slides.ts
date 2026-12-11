@@ -441,11 +441,14 @@ function summarySlide(shareUrl: string | undefined): WrappedSlide {
 			+ `<p class="lead" data-reveal>${escapeHtml(localize('wrapped.summary.privacy'))}</p>`
 			+ `<p class="actions" data-reveal>`
 			+ `<button type="button" class="pill-button" id="wrapped-save"><span class="codicon codicon-desktop-download" aria-hidden="true"></span>${escapeHtml(localize('wrapped.summary.save'))}</button>`
+			+ `<button type="button" class="pill-button" id="wrapped-save-video"><span class="codicon codicon-device-camera-video" aria-hidden="true"></span><span class="label">${escapeHtml(localize('wrapped.summary.saveVideo'))}</span></button>`
 			+ `<button type="button" class="pill-button pill-quiet" id="wrapped-copy"><span class="codicon codicon-copy" aria-hidden="true"></span>${escapeHtml(localize('wrapped.summary.copy'))}</button>`
 			+ shareControls(shareUrl)
 			+ coverageButton('pill-button pill-quiet')
+			+ `<button type="button" class="pill-button pill-quiet" id="wrapped-feedback"><span class="codicon codicon-feedback" aria-hidden="true"></span>${escapeHtml(localize('wrapped.summary.feedback'))}</button>`
 			+ `<button type="button" class="pill-button pill-quiet" id="wrapped-replay"><span class="codicon codicon-debug-restart" aria-hidden="true"></span>${escapeHtml(localize('wrapped.nav.replay'))}</button>`
 			+ `</p>`
+			+ `<p class="footnote video-status" id="wrapped-video-status" role="status"></p>`
 			+ (shareUrl ? `<p class="footnote share-status" data-reveal>${escapeHtml(localize('wrapped.summary.shared'))} <span class="share-url">${escapeHtml(shareUrl)}</span></p>` : '')
 			+ `</div></div>`,
 	};

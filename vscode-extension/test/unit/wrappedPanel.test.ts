@@ -1,8 +1,10 @@
 import test from 'node:test';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import * as assert from 'node:assert/strict';
 import type { SessionFileCache } from '../../../src/types';
 import type { SessionAggregateInput } from '../../../src/statsHelpers';
-import { WRAPPED_SHARES_STATE_KEY, decodePngDataUrl, readPosition, readStoredShares, shareLinks, wrappedCutoffMs, wrappedSessionInputs } from '../../src/wrappedPanel';
+import { WRAPPED_SHARES_STATE_KEY, decodePngDataUrl, readPosition, readStoredShares, shareLinks, wrappedCutoffMs, wrappedFeedbackUrl, wrappedSessionInputs } from '../../src/wrappedPanel';
 import { buildWrappedData } from '../../../src/wrappedBuilder';
 import { SWIPE_MAX_MS, SWIPE_MIN_DISTANCE, swipeDirection } from '../../src/webview/wrapped/swipe';
 import { DEFAULT_SLIDE_SECONDS, buildSlides, slideSeconds } from '../../src/webview/wrapped/slides';
@@ -177,6 +179,20 @@ test('shareLinks: maps each published period of the payload to its link', () => 
 	assert.deepEqual(shareLinks(data, { 'year-2026': stored, last30: { ...stored, url: 'https://team.example.test/w/other' } }), { year: stored.url, last30: 'https://team.example.test/w/other' });
 	assert.deepEqual(shareLinks(data, { 'year-2025': stored }), {}, 'a share of another year is not this year\'s');
 	assert.deepEqual(shareLinks(undefined, { 'year-2026': stored }), {});
+});
+
+test('wrappedFeedbackUrl: opens an issue form that exists in this repository', () => {
+	let root = __dirname;
+	while (!fs.existsSync(path.join(root, '.github', 'ISSUE_TEMPLATE'))) {
+		assert.notEqual(path.dirname(root), root, 'repository root not found');
+		root = path.dirname(root);
+	}
+	for (const [kind, title] of [['problem', '[BUG][vscode] Wrapped: '], ['wish', '[FEATURE][vscode] Wrapped: ']] as const) {
+		const url = new URL(wrappedFeedbackUrl(kind));
+		assert.equal(url.origin + url.pathname, 'https://github.com/rajbos/ai-engineering-fluency/issues/new');
+		assert.equal(url.searchParams.get('title'), title);
+		assert.ok(fs.existsSync(path.join(root, '.github', 'ISSUE_TEMPLATE', url.searchParams.get('template') ?? '')), url.href);
+	}
 });
 
 test('swipeDirection: a finger moving left goes to the next slide, moving right to the previous', () => {
