@@ -214,6 +214,25 @@ calls before looping over it. Use the asynchronous version, or the analysis work
 ESLint's ratchet stops new `…Sync` calls and the startup benchmark fails on new blocking work; see
 [docs/VALIDATION.md](../../docs/VALIDATION.md#startup-benchmark).
 
+## Views Open With the Data Already Held
+
+The status bar shows cached numbers within seconds of a start, long before the session scan is
+done. A view that opens on the full-screen loader in that time, or shows those numbers with no
+sign that more are coming (`today: 0`), looks broken next to it. This has been fixed per view
+more than once, so it is now a rule with a test:
+
+- **Open with what is held.** Render the current stats (`currentDetailedStats`,
+  `currentUsageAnalysisStats`, ...) when they exist. During the first scan, build from the cached
+  sessions the instant paint used (`provisionalUsageStats()`) instead of waiting for the scan or
+  walking every session file again.
+- **Say that more is coming.** Send `statsLoading: this.statsLoading.active` in the payload,
+  render the shared banner (`src/webview/shared/statsLoading.ts`), call `watchStatsLoading()`
+  once in the view's script, and add the panel to the `StatsLoadingState` list in
+  `extension.ts` so the banner goes away when the scan publishes.
+- **The full-screen loader (`getLoadingHtml()`) is only for a view with nothing to show.**
+  Every call site is listed, with its reason, in `test/unit/loadingScreenGuard.test.ts`; a new
+  one fails that test until it is added there with a reason a reviewer accepts.
+
 ## Logging Best Practices
 
 Avoid adding debug logging (`this.log`, `console.log`) inside frequently-called

@@ -541,6 +541,7 @@
   "diagnostics.pricingCheck.unreadable.body",
   "diagnostics.skippedFiles.title",
   "diagnostics.skippedFiles.body",
+  "stats.stillLoading",
   "details.skippedSessionFiles",
   "diagnostics.pricingCheck.scanFailed.title",
   "diagnostics.pricingCheck.scanFailed.body",

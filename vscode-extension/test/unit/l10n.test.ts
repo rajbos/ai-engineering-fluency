@@ -2699,6 +2699,7 @@ test('l10n: strings for the tabs moved out of Diagnostics Research resolve in bo
 	assert.equal(t('diagnostics.pricingCheck.scanFailed.title'), 'Could not scan session files');
 	assert.match(t('diagnostics.pricingCheck.scanFailed.body'), /no total is shown/);
 	assert.equal(t('diagnostics.skippedFiles.title', 2, '100 MB'), '2 session file(s) skipped: larger than 100 MB');
+	assert.match(t('stats.stillLoading'), /^Still loading session data/);
 	assert.match(t('details.skippedSessionFiles', 2), /^2 session file\(s\) were skipped/);
 	assert.equal(t('whatsNew.feature.diagnostics.ttft-tab.title'), 'Efficiency → TTFT');
 	mock.setLanguage('zh-cn');

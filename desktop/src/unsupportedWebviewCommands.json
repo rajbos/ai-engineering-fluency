@@ -381,6 +381,10 @@
       "unresolvedControlSites": {
         "vscode-extension/src/webview/usage/optimizationBacklog.ts#wireOptimizationBacklog": "One delegated listener on the section resolves the clicked button via closest('button.backlog-*'), which the check cannot trace to a literal selector. The whole section is hidden by #section-optimization-backlog and never renders in the desktop app (no optimizationBacklog payload), so no control is visible."
       }
+    },
+    "queryStatsLoading": {
+      "status": "no-op",
+      "reason": "Views ask whether the numbers are still loading so the VS Code extension can switch its \"still loading\" banner. The desktop app renders a view only once its scan is done and never sends statsLoading, so the banner stays hidden."
     }
   }
 }

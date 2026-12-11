@@ -480,6 +480,8 @@ import { getUnknownToolNames } from '../../src/utils/toolUtils';
 import { toLocalDayKey, toUtcDayKey } from '../../src/utils/dayKeys';
 import { buildRecentSessionBuckets as bucketRecentSessions, collectSessionModelIds } from '../../src/recentSessions';
 import { determineOnboardingAction } from './onboarding';
+import { buildBarSvg, buildTwoSegmentBarSvg } from './tooltipBars';
+import { StatsLoadingState } from './statsLoadingState';
 import { registerBadgeSetup, type BadgeSnapshot } from './badge/registerBadgeSetup';
 import { registerUsageHistoryCommands } from './usageHistoryCommands';
 import { formatWindsurfDiagnosticsContent } from './windsurfDiagnosticsReport';
@@ -759,6 +761,8 @@ interface RefreshPublication {
 	preloaded: SessionFilePreload[];
 	silent: boolean;
 	isLeader: boolean;
+	/** Files were left out (follower parse budget); the leader's snapshot still has to fill them in. */
+	partial: boolean;
 }
 
 /** The minimum of a webview panel this module needs in order to post to it. */
@@ -1765,6 +1769,8 @@ class CopilotTokenTracker implements vscode.Disposable {
 	 * last and silently overwrite verified, freshly discovered stats with older cache-only ones.
 	 */
 	private _hasCompletedRealRefresh = false;
+	/** Whether the numbers on show are still being filled in; see statsLoadingState.ts. */
+	private readonly statsLoading = new StatsLoadingState<SessionFilePreload>(() => [this.detailsPanel, this.environmentalPanel, this.analysisPanel, this.maturityPanel]);
 	/**
 	 * OpenCode DB virtual session paths discovered at startup that are missing from the
 	 * persisted cache. These paths bypass the mtime cutoff once so new DB sessions are
@@ -2097,6 +2103,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			showWrapped:            () => vscode.commands.executeCommand('aiEngineeringFluency.showWrapped'),
 			showFluencyLevelViewer: () => this.openView('fluency-level-viewer'),
 			showWhatsNew:           () => this.openView('whatsnew'),
+			queryStatsLoading:      () => this.statsLoading.broadcast(),
 			// Panels report their own tab switches so the what's-new announcer can tell
 			// which subviews the user has already found. Fire-and-forget by design: the
 			// webview must never wait on bookkeeping to render a tab.
@@ -3665,6 +3672,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			const { stats, dailyStats } = await this.calculateDetailedStats(undefined, preloaded, true);
 			if (!this.canPublishInstantPaint(startedAtGeneration)) { return; }
 			this.recordDetailedStats(stats, startedAtGeneration);
+			this.statsLoading.hold(preloaded, startedAtGeneration);
 			this.lastDailyStats = dailyStats;
 			this._statsGeneration.daily = startedAtGeneration;
 			this.mergeIntoFullDailyStats(dailyStats, startedAtGeneration);
@@ -5852,7 +5860,8 @@ class CopilotTokenTracker implements vscode.Disposable {
 		// stampede. Serve cache hits freely, but only parse a bounded number of
 		// cache-miss files; skip the rest until the leader publishes a snapshot.
 		if (!wasCached && missBudget && !forceStartupOpenCodeLoad) {
-			if (missBudget.remaining <= 0) { return; }
+			// Below zero marks that a file was skipped, so the resulting stats are partial.
+			if (missBudget.remaining <= 0) { missBudget.remaining = -1; return; }
 			missBudget.remaining--;
 		}
 		const sessionData = await this.getSessionFileDataCached(sessionFile, mtime, fileSize);
@@ -5942,6 +5951,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		} catch (error) {
 			this.error('Error updating token stats:', error);
 			if (isLeader) { this.startLeaderBackgroundScans(); }
+			this.endProvisionalStats();
 			this.setStatusBarText(l10n.t('statusBar.tokenError'));
 			this.statusBarItem.tooltip = l10n.t('statusBar.errorTooltip');
 			// A genuine throw here (unlike publishRefreshResult() returning false for a
@@ -6096,6 +6106,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		// its own, older cache-only results — it must never see this as false once real data has
 		// already started being published, or it can overwrite an already-correct status bar.
 		this._hasCompletedRealRefresh = true;
+		this.statsLoading.set(result.partial);
 		this.lastDailyStats = dailyStats;
 		this._statsGeneration.daily = startedAtGeneration;
 		this.mergeIntoFullDailyStats(dailyStats, startedAtGeneration);
@@ -6213,7 +6224,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		const endBusy = this.cacheManager.beginRefreshBusy();
 		const { stats: detailedStats, dailyStats } = await this.calculateDetailedStats(undefined, preloaded);
 		const published = await this.publishRefreshResult(
-			{ detailedStats, dailyStats, preloaded, silent, isLeader }, startedAtGeneration,
+			{ detailedStats, dailyStats, preloaded, silent, isLeader, partial: (missBudget?.remaining ?? 0) < 0 }, startedAtGeneration,
 		);
 		endBusy();
 		if (!published) { return undefined; }
@@ -6303,7 +6314,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 	 */
 	private scheduleFollowerResync(retriesLeft: number = CopilotTokenTracker.FOLLOWER_RESYNC_MAX_RETRIES): void {
 		if (this._followerResyncTimer) { return; }
-		if (retriesLeft <= 0) { return; }
+		if (retriesLeft <= 0) { this.endProvisionalStats(); return; }
 		this._followerResyncTimer = setTimeout(() => {
 			this._followerResyncTimer = undefined;
 			void (async () => {
@@ -6413,11 +6424,9 @@ class CopilotTokenTracker implements vscode.Disposable {
 
 	private updateStatusBarAndTooltip(detailedStats: DetailedStats): void {
 		this._lastDetailedStats = detailedStats;
-		if (detailedStats.today.sessions === 0 && detailedStats.last30Days.sessions === 0) {
-			this.setStatusBarText(l10n.t('statusBar.noSessionData'));
-		} else {
-			this.setStatusBarText(this.buildStatusBarText(detailedStats));
-		}
+		const hasNoSessions = detailedStats.today.sessions === 0 && detailedStats.last30Days.sessions === 0;
+		this.setStatusBarText(hasNoSessions ? l10n.t('statusBar.noSessionData') : this.buildStatusBarText(detailedStats));
+		if (this.statsLoading.active) { this.showStatusBarSpinner(); }
 		this.statusBarItem.tooltip = this.buildTooltipMarkdown(detailedStats);
 		this.updateStatusBarBackgroundColor(detailedStats);
 		this.notifyDayAnomalyIfNeeded();
@@ -6434,9 +6443,22 @@ class CopilotTokenTracker implements vscode.Disposable {
 		if (silent) { return; }
 		if (!this.currentDetailedStats) {
 			if (!this._detailsPanelIsLoading) { this.statusBarItem.tooltip = this.buildLoadingTooltipMarkdown(step); }
-		} else if (!this._statusBarBaseText.startsWith('$(loading~spin)')) {
-			this.setStatusBarText(`$(loading~spin) ${this._statusBarBaseText}`);
+		} else {
+			this.showStatusBarSpinner();
 		}
+	}
+
+	/** Puts a spinner in front of the current status bar text, once. */
+	private showStatusBarSpinner(): void {
+		if (this._statusBarBaseText.startsWith('$(loading~spin)')) { return; }
+		this.setStatusBarText(`$(loading~spin) ${this._statusBarBaseText}`);
+	}
+
+	/** Takes the loading signs down when nothing more is coming: the scan failed, or a follower gave up waiting. */
+	private endProvisionalStats(): void {
+		if (!this.statsLoading.set(false)) { return; }
+		const stats = this.currentDetailedStats;
+		if (stats) { this.updateStatusBarAndTooltip(stats); }
 	}
 
 	private buildLoadingTooltipMarkdown(step: 'discovering' | 'parsing' | 'computing', percentage?: number): vscode.MarkdownString {
@@ -6637,7 +6659,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			monthCosts,
 			this.sumBillingGroupCosts(monthCosts),
 			budget > 0 ? this.buildCopilotBudgetGauge(monthCosts['GitHub Copilot'] ?? 0, budget, source) : null,
-			(ratio) => `![](data:image/svg+xml;charset=utf-8,${encodeURIComponent(this.buildBarSvg(ratio, '#5B9BD5'))})`,
+			(ratio) => `![](data:image/svg+xml;charset=utf-8,${encodeURIComponent(buildBarSvg(ratio, '#5B9BD5'))})`,
 		));
 	}
 
@@ -6661,45 +6683,20 @@ class CopilotTokenTracker implements vscode.Disposable {
 			// the figure is already implied by the "$X / $Y" pair. It is a sub-row instead —
 			// see buildCopilotBudgetSubRowLabels().
 			usedOfBudget: `$${totalUsed.toFixed(2)} / $${budget.toFixed(2)}`,
-			barCell: `![](data:image/svg+xml;charset=utf-8,${encodeURIComponent(this.buildTwoSegmentBarSvg(trackedRatio, gapRatio, color))})`,
+			barCell: `![](data:image/svg+xml;charset=utf-8,${encodeURIComponent(buildTwoSegmentBarSvg(trackedRatio, gapRatio, color))})`,
 			subRowLabels: buildCopilotBudgetSubRowLabels(copilotCost, remaining, gapUsd),
 			source,
 		};
 	}
 
-	/** Generates a small SVG progress bar with two fill segments sharing one color: a solid
-	 *  segment for locally-tracked usage, and a diagonally-hatched segment for usage the
-	 *  Copilot API reports but this device has no local session data for (other devices,
-	 *  WSL, web chat, cloud agent, review agent). Ratios are 0–1 fractions of the bar width;
-	 *  the remainder is left as unfilled track. */
-	private buildTwoSegmentBarSvg(trackedRatio: number, gapRatio: number, fillColor: string): string {
-		const W = 130, H = 12, R = 4;
-		const clampedTracked = Math.max(0, Math.min(1, trackedRatio));
-		const clampedGap = Math.max(0, Math.min(1 - clampedTracked, gapRatio));
-		const trackedW = Math.round(clampedTracked * W);
-		const gapW = Math.round(clampedGap * W);
-		const pctLabel = `${Math.round((clampedTracked + clampedGap) * 100)}%`;
-		const segments = gapW > 0
-			? `<rect x="0" y="1" width="${trackedW}" height="${H - 2}" fill="${fillColor}"/><rect x="${trackedW}" y="1" width="${gapW}" height="${H - 2}" fill="url(#gapHatch)"/>`
-			: `<rect x="0" y="1" width="${trackedW}" height="${H - 2}" fill="${fillColor}"/>`;
-		return `<svg xmlns="http://www.w3.org/2000/svg" width="${W + 36}" height="${H}"><defs><pattern id="gapHatch" width="4" height="4" patternTransform="rotate(45)" patternUnits="userSpaceOnUse"><rect width="4" height="4" fill="${fillColor}"/><line x1="0" y1="0" x2="0" y2="4" stroke="#000" stroke-opacity="0.35" stroke-width="2"/></pattern><clipPath id="barClip"><rect x="0" y="1" width="${W}" height="${H - 2}" rx="${R}"/></clipPath></defs><rect x="0" y="1" width="${W}" height="${H - 2}" rx="${R}" fill="#444"/><g clip-path="url(#barClip)">${segments}</g><text x="${W + 4}" y="${H - 1}" font-family="sans-serif" font-size="9" fill="#ccc">${pctLabel}</text></svg>`;
-	}
-
-	/** Generates a small SVG progress bar with the given fill ratio (0–1) and color. */
-	private buildBarSvg(ratio: number, fillColor: string): string {
-		const W = 130, H = 12, R = 4;
-		const clampedRatio = Math.min(1, Math.max(0, ratio));
-		const fillW = Math.max(R * 2, Math.round(clampedRatio * W));
-		const pctLabel = `${Math.round(ratio * 100)}%`;
-		return `<svg xmlns="http://www.w3.org/2000/svg" width="${W + 36}" height="${H}"><rect x="0" y="1" width="${W}" height="${H - 2}" rx="${R}" fill="#444"/><rect x="0" y="1" width="${fillW}" height="${H - 2}" rx="${R}" fill="${fillColor}"/><text x="${W + 4}" y="${H - 1}" font-family="sans-serif" font-size="9" fill="#ccc">${pctLabel}</text></svg>`;
-	}
-
 	private updateDetailsPanelIfOpen(detailedStats: DetailedStats, silent: boolean): void {
 		if (!this.detailsPanel) { return; }
-		if (silent) {
+		// A hidden panel drops messages and reloads its last HTML when shown again, so replace that instead.
+		if (silent && this.detailsPanel.visible !== false) {
 			void this.detailsPanel.webview.postMessage({
 				command: 'updateStats',
 				data: {
+					statsLoading: this.statsLoading.active,
 					today: detailedStats.today, month: detailedStats.month,
 					lastMonth: detailedStats.lastMonth, last30Days: detailedStats.last30Days,
 					lastUpdated: detailedStats.lastUpdated.toISOString(),
@@ -6795,7 +6792,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 					lastMonth: detailedStats.lastMonth, last30Days: detailedStats.last30Days,
 					lastUpdated: detailedStats.lastUpdated.toISOString(),
 					backendConfigured: this.isBackendConfigured(), compactNumbers: this.getCompactNumbersSetting(),
-					skippedSessionFileCount: getSkippedSessionFiles().length,
+					skippedSessionFileCount: getSkippedSessionFiles().length, statsLoading: this.statsLoading.active,
 				},
 			});
 		} else {
@@ -7321,6 +7318,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		if (!stats) { return; }
 		// Refresh status bar text and background color (respects new display settings)
 		this.setStatusBarText(this.buildStatusBarText(stats));
+		if (this.statsLoading.active) { this.showStatusBarSpinner(); }
 		this.updateStatusBarBackgroundColor(stats);
 		this.statusBarItem.tooltip = this.buildTooltipMarkdown(stats);
 		if (this.detailsPanel) {
@@ -10495,10 +10493,6 @@ class CopilotTokenTracker implements vscode.Disposable {
 
 		const panel = this.environmentalPanel;
 		if (this.currentDetailedStats) {
-			// Cached stats exist — updateTokenStats() below is a no-op (see the ?? short-circuit),
-			// so this loading screen is only ever painted for an instant before being replaced and
-			// never needs to receive progress messages.
-			panel.webview.html = this.getLoadingHtml(panel.webview);
 			void (async () => {
 				const stats = this.currentDetailedStats;
 				if (this.environmentalPanel !== panel || !stats) { return; }
@@ -10526,6 +10520,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			...stats,
 			backendConfigured: this.isBackendConfigured(),
 			compactNumbers: this.getCompactNumbersSetting(),
+			statsLoading: this.statsLoading.active,
 			...this.getWebviewLocaleFields(),
 		};
 		const initialData = JSON.stringify(dataWithBackend).replace(/</g, '\\u003c');
@@ -10972,6 +10967,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			// non-English VS Code until the panel is reopened with stats already cached.
 			...this.getWebviewLocaleFields(),
 			...this.usageAnalysisExtensionOnlyFields(),
+			statsLoading: this.statsLoading.active,
 		};
 	}
 
@@ -11035,12 +11031,32 @@ class CopilotTokenTracker implements vscode.Disposable {
 		return computeApiBalance(this._copilotQuotaEntitlements.premium_interactions, this._copilotQuotaEntitlements.premium_interactions_remaining);
 	}
 
+	/** Usage stats from the cached sessions the instant paint used, while the first scan is still running. */
+	private async provisionalUsageStats(): Promise<UsageAnalysisStats | undefined> {
+		const held = this.statsLoading.heldFor(this._cacheGeneration);
+		if (!held || this.currentUsageAnalysisStats) { return this.currentUsageAnalysisStats; }
+		return this.calculateUsageAnalysisStats(true, held, this._cacheGeneration);
+	}
+
+	/**
+	 * Shows the Usage Analysis panel those stats, marked as still loading. Returns false when there
+	 * are none to show, or the scan has published meanwhile: the caller then loads as before.
+	 * When it returns true, the scan that is still running publishes its own stats to the panel.
+	 */
+	private async postProvisionalUsageStats(panel: vscode.WebviewPanel, originGeneration: number): Promise<boolean> {
+		const provisional = await this.provisionalUsageStats();
+		if (!provisional || !this.statsLoading.active || !this.mayPublishAt(originGeneration)) { return false; }
+		if (this.analysisPanel === panel) { void panel.webview.postMessage({ command: 'updateStats', data: this._buildAnalysisUpdateData(provisional) }); }
+		return true;
+	}
+
 	private async loadAnalysisStatsInBackground(panel: vscode.WebviewPanel): Promise<void> {
 		// Captured before the walk and handed to it, so the generation this result is stamped with
 		// and the one gated on below are the same number by construction rather than by timing.
 		const startedAtGeneration = this._cacheGeneration;
 		try {
 			this.postUsageLoadingProgress('start');
+			if (await this.postProvisionalUsageStats(panel, startedAtGeneration)) { return; }
 			const analysisStats = await this.calculateUsageAnalysisStats(true, undefined, startedAtGeneration);
 			if (!this.analysisPanel || this.analysisPanel !== panel) { return; }
 			// Same boundary as the helpers publishRefreshResult() gates: this posts straight to the
@@ -11872,6 +11888,7 @@ Return ONLY the JSON object, no markdown formatting, no explanations.`;
 		const panel = this.maturityPanel;
 		panel.webview.html = this.getLoadingHtml(panel.webview);
 		void (async () => {
+			await this.provisionalUsageStats(); // so the scores below need no session walk of their own during the first scan
 			const [, maturityData, dismissedTips] = await Promise.all([
 				this.context.globalState.update('fluencyScore.everOpened', true),
 				this.calculateMaturityScores(true),
@@ -12373,6 +12390,7 @@ private async resetDismissedFluencyTips(): Promise<void> {
     const dataWithBackend = {
       ...data,
       backendConfigured: this.isBackendConfigured(),
+      statsLoading: this.statsLoading.active,
       ...this.getWebviewLocaleFields(),
     };
     const initialData = JSON.stringify(dataWithBackend).replace(
@@ -13534,6 +13552,7 @@ ${this.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
       compactNumbers: this.getCompactNumbersSetting(),
       copilotPlan: this._copilotPlanResolved,
       skippedSessionFileCount: getSkippedSessionFiles().length,
+      statsLoading: this.statsLoading.active,
       ...this.getWebviewLocaleFields(),
     };
     const initialData = JSON.stringify(dataWithBackend).replace(
@@ -15692,6 +15711,7 @@ ${this.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
     return JSON.stringify({
       ...this.buildUsageAnalysisViewData(stats, detectedLocale),
       ...this.usageAnalysisExtensionOnlyFields(),
+      statsLoading: this.statsLoading.active,
       sessionColumnSettings,
       worktreeScanRoots: this.buildInitialWorktreeRoots(),
       ...this.getWebviewLocaleFields(),

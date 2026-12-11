@@ -9,6 +9,7 @@ import dataTableStyles from '../shared/dataTable.css';
 import styles from './styles.css';
 import { getWindowData } from '../../../../src/webview/shared/dataLoader';
 import { registerMessageHandler } from '../shared/messageHandler';
+import { buildStatsLoadingBanner, watchStatsLoading } from '../shared/statsLoading';
 import { localize } from '../shared/localization';
 import { applyWebviewLocale } from '../shared/webviewLocale';
 import { installSurfaceNavigation } from '../shared/surfaceNavigation';
@@ -148,7 +149,7 @@ function render(stats: EnvironmentalStats): void {
 	sections.append(buildImpactCards(stats, projectedTokens, projectedCo2, projectedWater, projectedTrees));
 	sections.append(buildEstimatesSection());
 
-	container.append(header, sections, footer);
+	container.append(header, buildStatsLoadingBanner((stats as { statsLoading?: boolean }).statsLoading), sections, footer);
 	root.append(themeStyle, style, container);
 
 	wireButtons();
@@ -311,6 +312,7 @@ function wireButtons(): void {
 	wireExtensionPointButtons(vscode);
 }
 
+watchStatsLoading(() => vscode.postMessage({ command: 'queryStatsLoading' }));
 registerMessageHandler<{ command: string; data?: EnvironmentalStats }>((message) => {
 	if (message.command === 'updateStats') {
 		render(message.data as EnvironmentalStats);
