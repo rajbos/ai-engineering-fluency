@@ -21,7 +21,9 @@
  * - **Overlong hold** — the holder declared a `maxHoldMs` and `acquiredAt` is older than that: a
  *   hard backstop for work that cannot report fine-grained progress.
  * - **Corrupt** — the content cannot be parsed (e.g. the owner died between the atomic create and
- *   the write). Without breaking it every future acquire would fail forever.
+ *   the write) and the file has not changed for {@link CORRUPT_LOCK_GRACE_MS}. Without breaking it
+ *   every future acquire would fail forever. A *recently* modified unparseable file is instead a lock
+ *   whose winner is between the create and the write, so it counts as held.
  *
  * The `sessionId` / `pid` / `timestamp` field names are kept from the original VS Code-only lock so
  * a newer host and an older extension build still understand each other's lock files; the extra
@@ -213,13 +215,34 @@ export async function tryAcquireFileLock(lockPath: string, owner: LockOwner, opt
 		// Released between our create attempt and the read: one more try, no loop.
 		return toAttempt(await createLockFile(lockPath, owner, options, onError));
 	}
-	if (!evaluateLock(record, options)) { return 'held'; }
+	if (!(await judgeLock(lockPath, record, options))) { return 'held'; }
 	return breakAndAcquire(lockPath, owner, options, log, onError);
 }
 
 function toAttempt(result: CreateResult): LockAttempt {
 	if (result === 'created') { return 'acquired'; }
 	return result === 'exists' ? 'held' : 'unavailable';
+}
+
+/**
+ * How long unparseable lock content is presumed to be a write in progress. The `wx` create and the
+ * write of the content are two steps, so a peer can read the new lock while it is still empty. The
+ * gap is normally well under a millisecond; this is generous for a machine that is thrashing.
+ */
+const CORRUPT_LOCK_GRACE_MS = 30 * 1000;
+
+/** {@link evaluateLock} for a lock file on disk, which is not corrupt while it may still be being written. */
+async function judgeLock(lockPath: string, record: LockRecord | null, options: FileLockOptions): Promise<LockBreakReason | undefined> {
+	const reason = evaluateLock(record, options);
+	if (reason !== 'corrupt') { return reason; }
+	try {
+		// Real clock, not `options.now`: it is compared against a file system timestamp. Absolute, so
+		// an mtime in the future (clock change) cannot keep a corrupt lock alive indefinitely.
+		const { mtimeMs } = await fs.promises.stat(lockPath);
+		return Math.abs(Date.now() - mtimeMs) > CORRUPT_LOCK_GRACE_MS ? reason : undefined;
+	} catch {
+		return undefined; // Gone (released or broken meanwhile): nothing left to break.
+	}
 }
 
 /** A break mutex older than this belongs to a contender that died mid-break. */
@@ -250,7 +273,7 @@ async function breakAndAcquire(
 	try {
 		const record = await readFileLock(lockPath);
 		if (record !== undefined) {
-			const reason = evaluateLock(record, options);
+			const reason = await judgeLock(lockPath, record, options);
 			if (!reason) { return 'held'; }
 			log(`Breaking lock ${path.basename(lockPath)} (${BREAK_MESSAGES[reason]}${record?.host ? `, held by ${record.host}` : ''})`);
 			try { await fs.promises.unlink(lockPath); } catch { /* removed by its owner meanwhile */ }
