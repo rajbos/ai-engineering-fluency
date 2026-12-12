@@ -28,6 +28,10 @@ import type { AccountBudgetView } from "../usage/billingStatsSanitizer";
 import { accountBudgetsHtml } from "../shared/accountBudgets";
 import { applyWebviewLocale } from "../shared/webviewLocale";
 import { installSurfaceNavigation } from "../shared/surfaceNavigation";
+import {
+  ABOUT_TABS, aboutGroupButtonHtml, aboutLeafTabsHtml, aboutStyles, aboutTabPanelsHtml, hasAboutGroup, mountAboutGroup,
+  type AboutGroupData, type ViewIndexPersistedState,
+} from "./about/aboutGroup";
 
 // Constants
 const LOADING_PLACEHOLDER = "Loading...";
@@ -185,7 +189,7 @@ type DiagnosticsData = {
   /** Copilot budget per GitHub account signed in to VS Code. */
   accountBudgets?: AccountBudgetView[];
   otelComparison?: CopilotCliOtelComparison | null;
-};
+} & AboutGroupData;
 
 type OtelDeltaPeriod = "all" | "today" | "yesterday" | "week" | "month";
 
@@ -193,6 +197,8 @@ type DiagnosticsViewState = {
   activeTab?: string;
   activeSubtab?: string;
   otelDeltaPeriod?: OtelDeltaPeriod;
+  /** The View index search and folds, kept across webview reloads. */
+  viewIndex?: ViewIndexPersistedState;
 };
 
 type FolderFileResult = {
@@ -1434,13 +1440,14 @@ function activateTab(tabId: string): boolean {
   return false;
 }
 
-/** Which group tab (Diagnostics / Settings) each leaf tab lives under. */
+/** Which group tab (Diagnostics / Settings / About) each leaf tab lives under. */
 const TAB_GROUPS: Record<string, string[]> = {
   // Keep in step with the leaf-tab bars in renderTabBars: a tab rendered in a bar but missing
   // here can never be picked by firstAvailableTabInGroup, and groupOfTab only resolves it by
   // falling through to the "diagnostics" default rather than by actually knowing its group.
   diagnostics: ["report", "sessions", "cache", "path-analyzer", "model-usage", "otel-delta"],
   settings: ["display", "backend", "github", "debug"],
+  about: [...ABOUT_TABS],
 };
 
 function groupOfTab(tabId: string): string {
@@ -2814,12 +2821,13 @@ ${skippedSessionFilesSlotHtml(skipped)}
 </div>`;
 }
 
-/** The group-tab bars (Diagnostics / Settings) atop the diagnostics panel. */
+/** The group-tab bars (Diagnostics / Settings / About) atop the diagnostics panel. */
 function renderTabBars(data: DiagnosticsData, detailedFiles: SessionFileDetails[]): string {
   return `
 <div class="tabs group-tabs">
 <button class="group-tab active" data-group="diagnostics">🩺 Diagnostics</button>
 <button class="group-tab" data-group="settings">⚙️ Settings</button>
+${hasAboutGroup(data) ? aboutGroupButtonHtml() : ''}
 </div>
 
 <div class="tabs leaf-tabs" data-group="diagnostics" style="display: flex;">
@@ -2836,7 +2844,8 @@ function renderTabBars(data: DiagnosticsData, detailedFiles: SessionFileDetails[
 <button class="tab" data-tab="backend">☁️ Backend Storage</button>
 <button class="tab" data-tab="github">🔑 GitHub Auth</button>
 ${data.isDebugMode ? '<button class="tab" data-tab="debug">🐛 Debug</button>' : ''}
-</div>`;
+</div>
+${hasAboutGroup(data) ? aboutLeafTabsHtml() : ''}`;
 }
 
 function buildDiagRootHtml(
@@ -2846,7 +2855,7 @@ function buildDiagRootHtml(
 ): string {
   return `
 <style>${themeStyles}</style><style>${dataTableStyles}</style>
-<style>${editorLogoStyles}</style><style>${styles}</style>
+<style>${editorLogoStyles}</style><style>${styles}</style><style>${aboutStyles}</style>
 <div class="container">
 <div class="header">
 <div class="header-left">
@@ -2888,6 +2897,7 @@ ${renderFolderAnalyzerTab()}
 ${renderModelUsageTab(detailedFiles, isLoading)}
 </div>
 ${renderOtelDeltaTab(data.otelComparison)}
+${hasAboutGroup(data) ? aboutTabPanelsHtml() : ''}
 </div>
 `;
 }
@@ -2939,6 +2949,14 @@ function renderLayout(data: DiagnosticsData): void {
     }
   }
 
+  if (hasAboutGroup(data)) {
+    mountAboutGroup(
+      data,
+      (message) => vscode.postMessage(message),
+      diagState.restore().viewIndex ?? { query: "", toggled: {} },
+      (viewIndex) => diagState.patch({ viewIndex }),
+    );
+  }
   setupTabHandlers();
   setupGroupHandlers();
   setupEditorFilterHandlers();

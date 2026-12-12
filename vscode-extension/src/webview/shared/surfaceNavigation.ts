@@ -34,7 +34,7 @@ export type SurfaceRevealRequest = {
 type PostMessageApi = { postMessage(message: unknown): void };
 
 /** The tab-button classes the panels use. A `data-tab` on anything else (e.g. a panel) is not a button. */
-const TAB_BUTTON_SELECTORS = ['.tab-button', '.tab', '.eff-tab', '.tab-btn', '.wn-tab'];
+const TAB_BUTTON_SELECTORS = ['.tab-button', '.tab', '.eff-tab', '.tab-btn'];
 
 /**
  * How long one reveal may wait in total for its tab, sub-tab and section to

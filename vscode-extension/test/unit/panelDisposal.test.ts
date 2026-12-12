@@ -59,7 +59,7 @@ function findDisposedPanelFields(source: string): string[] {
 test('extension.ts dispose() releases every vscode.WebviewPanel field', () => {
 	const source = loadExtensionSource();
 	const fields = findPanelFields(source);
-	assert.ok(fields.length >= 11, `expected to find the panel fields, found: ${fields.join(', ')}`);
+	assert.ok(fields.length >= 10, `expected to find the panel fields, found: ${fields.join(', ')}`);
 	const disposed = findDisposedPanelFields(source);
 	const missing = fields.filter(f => !disposed.includes(f));
 	assert.deepEqual(missing, [], `WebviewPanel fields not in panelsToDispose: ${missing.join(', ')}`);

@@ -5,11 +5,11 @@
  * view of its own: it only opens on a specific session, so it is listed where
  * you open it from (Recent Sessions, Diagnostics › Session Files).
  *
- * Rendered as the **View index** tab of the What's New panel, where it can be
+ * Rendered as the **View index** tab of Diagnostics › About, where it can be
  * fuzzy-searched and every line can open its surface — the view, the right
  * tab, scrolled to the right section.
  *
- * Pure data, no `vscode` import: the What's New webview bundles it directly
+ * Pure data, no `vscode` import: the Diagnostics webview bundles it directly
  * (so the index costs nothing in the panel's initial payload), and the host
  * imports it to resolve an entry id back into somewhere to navigate to.
  *
@@ -417,16 +417,17 @@ export const VIEW_INDEX: readonly ViewIndexView[] = [
 					{ id: 'diagnostics.debug', title: 'Debug', description: 'Global state counters and dismissed flags, for working on the extension itself.', keywords: ['global state', 'notifications'], nav: { tab: 'debug' }, condition: 'Only while debugging the extension' },
 				],
 			},
-		],
-	},
-	{
-		id: 'whatsnew',
-		view: 'whatsnew',
-		title: "What's New",
-		description: 'The last few releases in plain English, and this index.',
-		children: [
-			{ id: 'whatsnew.releases', title: 'Releases', description: 'What each recent release added, with a button to go and look.', keywords: ['changelog'], nav: { tab: 'releases' } },
-			{ id: 'whatsnew.index', title: 'View index', description: 'Every view, tab and section, searchable — you are here.', keywords: ['map', 'search', 'find'], nav: { tab: 'index' } },
+			{
+				id: 'diagnostics.group.about',
+				title: 'About',
+				description: 'The version you are running, where the project lives, what changed recently and this index.',
+				nav: { tab: 'about' },
+				children: [
+					{ id: 'diagnostics.about', title: 'About', description: 'What the extension does, the installed version and its release date, and links to the repository, issues and changelog.', keywords: ['version', 'release date', 'repository', 'github', 'license'], nav: { tab: 'about' } },
+					{ id: 'diagnostics.whats-new', title: "What's New", description: 'The last few releases in plain English, with a button to go and look at each new thing.', keywords: ['changelog', 'releases'], nav: { tab: 'whats-new' } },
+					{ id: 'diagnostics.view-index', title: 'View index', description: 'Every view, tab and section, searchable — you are here.', keywords: ['map', 'search', 'find'], nav: { tab: 'view-index' } },
+				],
+			},
 		],
 	},
 ];

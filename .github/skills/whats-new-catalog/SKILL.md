@@ -141,7 +141,7 @@ means the trim point is a display decision rather than a data-loss one.
 - `vscode-extension/src/whatsNew/catalog.ts` — the catalog itself
 - `vscode-extension/src/whatsNew/announcer.ts` — the pacing rules (caps, daily gate, staleness)
 - `vscode-extension/src/whatsNew/visits.ts` — the per-view/per-tab last-opened stamps
-- `vscode-extension/src/webview/whatsnew/main.ts` — the view
+- `vscode-extension/src/webview/diagnostics/about/` — the view: the What's New and View index tabs of Diagnostics › About
 - `vscode-extension/test/unit/whatsNewCatalog.test.ts` — ordering, unique ids, prose length
 - `docs/features/WHATS-NEW.md` — how the whole feature works
 - `.github/skills/sync-host-views/` — the sibling skill for a *new view* that the

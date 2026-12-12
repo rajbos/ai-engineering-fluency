@@ -31,13 +31,13 @@ The shared nav row (`src/webview/shared/buttonConfig.ts`, `NAV_ORDER`) is the ca
 | Fluency Score | `maturity` | — | How mature is my AI engineering practice? |
 | Efficiency | `efficiency` | 9 tabs | Am I getting more output per dollar over time? |
 | Environmental Impact | `environmental` | — | What is the energy/water/carbon footprint? |
-| Diagnostics | `diagnostics` | 2 groups → 10 tabs | Is the extension itself seeing my data correctly? |
+| Diagnostics | `diagnostics` | 3 groups → 13 tabs | Is the extension itself seeing my data correctly? |
 | Team Dashboard | `dashboard` | 2 tabs | How does my team compare? (only when a backend is configured) |
 | Wrapped | `wrapped` | — | What did my year (or last 90 / 30 days) with AI look like? |
 
 Further panels are reached contextually rather than from the nav row: **Log Viewer**
 (`logviewer`, opened from a session row), **Fluency Level Viewer** (`fluency-level-viewer`,
-opened from the Fluency Score view), **What's New** (`whatsnew`, opened on upgrade), and
+opened from the Fluency Score view), and
 **Badge Setup** (`badge-setup`) and **Repository Heatmap** (`repo-heatmap`), which have their
 own commands.
 
@@ -99,6 +99,7 @@ Analysis. Copy it when a view outgrows one row of tabs.
 |---|---|
 | 🩺 Diagnostics | Report · Session Files · Session Cache · Path Analyzer · Pricing Check · Usage Sources |
 | ⚙️ Settings | Display · Backend Storage (Azure Storage / Team Server sub-tabs) · GitHub Auth · Debug (debug mode only) |
+| ℹ️ About | About (version, release date, project links) · What's New · View index |
 
 ### Efficiency (`efficiency`)
 
@@ -140,7 +141,7 @@ no tab id. That is the point: it is the one regrouping that costs nothing to try
 ### 2. Leaf tabs under a group tab — the Diagnostics pattern
 
 Use it when a view's tab strip **wraps or exceeds ~8 tabs** and the tabs fall into groups a
-reader picks between before picking a tab. It is what keeps Diagnostics' 10 tabs and Usage
+reader picks between before picking a tab. It is what keeps Diagnostics' 13 tabs and Usage
 Analysis' 11 legible.
 
 Keep the leaf tab ids exactly as they were and this costs no migration at all: the

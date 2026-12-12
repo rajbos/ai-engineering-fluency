@@ -8,7 +8,7 @@
  * fuzzy subsequence ("mcphlth" → "MCP server health"). Substrings score above
  * subsequences, word starts above mid-word hits, and titles above descriptions.
  */
-import type { ViewIndexEntry } from '../../whatsNew/viewIndex';
+import type { ViewIndexEntry } from '../../../whatsNew/viewIndex';
 
 export type ViewIndexSearchResult = {
 	/** Entry ids that matched, best first. */

@@ -46,8 +46,7 @@ export type FeatureViewId =
 	| 'diagnostics'
 	| 'logviewer'
 	| 'fluency-level-viewer'
-	| 'dashboard'
-	| 'whatsnew';
+	| 'dashboard';
 
 /**
  * Where a feature lives, precise enough both to open it and to tell whether the
@@ -155,7 +154,7 @@ export const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
 				titleKey: 'whatsNew.feature.whatsnew.view-index.title',
 				descriptionKey: 'whatsNew.feature.whatsnew.view-index.description',
 				kind: 'tab',
-				surface: { view: 'whatsnew', tab: 'index' },
+				surface: { view: 'diagnostics', tab: 'view-index' },
 			},
 		],
 	},
@@ -247,7 +246,7 @@ export const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
 				titleKey: 'whatsNew.feature.whatsnew.view.title',
 				descriptionKey: 'whatsNew.feature.whatsnew.view.description',
 				kind: 'view',
-				surface: { view: 'whatsnew' },
+				surface: { view: 'diagnostics', tab: 'whats-new' },
 			},
 		],
 	},

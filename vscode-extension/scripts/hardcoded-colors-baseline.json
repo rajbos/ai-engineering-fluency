@@ -10,6 +10,6 @@
     "vscode-extension/src/webview/logviewer/styles.css": 151,
     "vscode-extension/src/webview/maturity/styles.css": 69,
     "vscode-extension/src/webview/usage/styles.css": 11,
-    "vscode-extension/src/webview/whatsnew/styles.css": 10
+    "vscode-extension/src/webview/diagnostics/about/styles.css": 10
   }
 }
