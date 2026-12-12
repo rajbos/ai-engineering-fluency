@@ -54,6 +54,20 @@ step_output() {
     }'
 }
 
+# Workflow-command escaping (as in @actions/core): data escapes % CR LF,
+# properties also : and ,.
+escape_data() {
+  local s="${1//%/%25}"
+  s="${s//$'\r'/%0D}"
+  printf '%s' "${s//$'\n'/%0A}"
+}
+escape_property() {
+  local s
+  s=$(escape_data "$1")
+  s="${s//:/%3A}"
+  printf '%s' "${s//,/%2C}"
+}
+
 summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
 printed=0
 while IFS= read -r job; do
@@ -94,8 +108,14 @@ while IFS= read -r job; do
   sed 's/^/  | /' <<< "$details"
   # Repeat the first line as an annotation, so it shows on the PR's checks
   # page and the run summary without opening any log.
-  echo "::error title=$name failed::$(head -n1 <<< "$details")"
-  { echo '```'; echo "$details"; echo '```'; } >> "$summary"
+  # The text comes from job logs, so escape it as workflow-command data: it
+  # can then only ever be this annotation's message, never a command.
+  echo "::error title=$(escape_property "$name failed")::$(escape_data "$(head -n1 <<< "$details")")"
+  # A fence longer than any backtick run in the text, so log lines cannot
+  # close it and turn into summary markdown.
+  fence='```'
+  while grep -qF -- "$fence" <<< "$details"; do fence="$fence\`"; done
+  { echo "$fence"; echo "$details"; echo "$fence"; } >> "$summary"
 done <<< "$jobs_json"
 
 if [ "$printed" -eq 0 ]; then
