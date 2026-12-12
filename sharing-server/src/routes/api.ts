@@ -20,6 +20,14 @@ const MAX_FLUENCY_SCORE_JSON_BYTES = 100_000; // 100 KB
 
 export const api = new Hono<{ Variables: AuthVariables }>();
 
+// Every API response is personalized (or an error about the caller's request), so none may
+// be stored by a shared proxy or the browser. Registered before any route so it also covers
+// auth rejections, body-limit 413s, validation errors and handlers that return early.
+api.use('*', async (c, next) => {
+	c.header('Cache-Control', 'private, no-store');
+	await next();
+});
+
 /**
  * Reject bodies over `maxSize` with 413 before they are buffered or parsed. Runs ahead of
  * auth so an oversized request costs neither a GitHub token check nor a full read: a
