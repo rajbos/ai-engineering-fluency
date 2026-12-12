@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "description": "Model pricing data - costs per million tokens. Each model has direct provider/API pricing at the top level (used as a reference); models billed through GitHub Copilot AI Credits also include a `copilotPricing` block reflecting GitHub's published per-token rates (1 AI credit = $0.01).",
   "metadata": {
-    "lastUpdated": "2026-12-09",
+    "lastUpdated": "2026-12-12",
     "sources": [
       {
         "name": "OpenAI API Pricing",
@@ -1518,6 +1518,17 @@
         "Gemini 4 Neon"
       ],
       "cachedInputCostPerMillion": 0.15
+    },
+    "gpt-6.3-astra": {
+      "inputCostPerMillion": 8.0,
+      "outputCostPerMillion": 40.0,
+      "category": "OpenAI models",
+      "tier": "standard",
+      "displayNames": [
+        "GPT-6.3 Astra"
+      ],
+      "cachedInputCostPerMillion": 0.4,
+      "cacheCreationCostPerMillion": 10.0
     }
   }
 }
