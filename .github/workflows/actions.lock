@@ -190,6 +190,11 @@ workflows:
         - 'hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e'
         - 'pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115'
         - 'step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c'
+    '.github/workflows/sharing-server-image-scan.yml':
+        - 'anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6'
+        - 'docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550'
+        - 'github/codeql-action@915412ff23e8b7659517e607487dbeae018f2934'
+        - 'step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c'
     '.github/workflows/sharing-server-publish.yml':
         - 'actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8'
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
@@ -341,6 +346,11 @@ dependencies:
         commit: 'sha1-66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c'
         owner_id: 16208487
         repo_id: 399925381
+    'anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6':
+        ref: 'v7.4.3'
+        commit: 'sha1-11983a512817154c80a9db660c1a184be7513ed6'
+        owner_id: 16208487
+        repo_id: 212692077
     'azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906':
         ref: 'v3.1.0'
         commit: 'sha1-a641126d1b8aa4d1fa005f4f92df94a3a4c4c906'

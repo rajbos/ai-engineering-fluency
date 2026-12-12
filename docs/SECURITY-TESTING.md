@@ -86,7 +86,7 @@ Each row is a threat and the check that tests or prevents it.
 | SS-12 | D | Large or many uploads, expensive aggregate queries, unauthenticated floods | Body size limits, rate limiting, query-cost review, period-parameter abuse | Manual | Gap |
 | SS-13 | E | Non-admin reaches admin routes or the breakdown page | Server-side authz test for every admin route; no reliance on hidden links | PR | Partial |
 | SS-14 | E | Downstream `extend` routes bypass the contract | Document and test that `createApp({ extend })` routes must authenticate | Manual | Gap |
-| SS-15 | T | Container image or deploy pipeline compromise | Scan the `ghcr.io` image (CVE scan), run as non-root, minimal base, verify attestation | Sched | Gap |
+| SS-15 | T | Container image or deploy pipeline compromise | Scan the `ghcr.io` image (CVE scan), run as non-root, minimal base, verify attestation | Sched | Have (`sharing-server-image-scan.yml` weekly: provenance verify, non-root + writable `/data`, Grype CVE scan to code scanning; deploy attests and verifies each build; Dependabot bumps the pinned `node:24-slim` base) |
 | SS-16 | I | Secrets (OAuth client secret, DB path) leak through config, logs or the image | Secret scan of the image and config docs; log review | Sched | Gap |
 
 ### WV: Webviews
