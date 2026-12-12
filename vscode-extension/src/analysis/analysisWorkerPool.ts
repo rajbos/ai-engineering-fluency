@@ -26,6 +26,7 @@ import type { SessionDetailsResult } from './sessionDetailsAnalyzer';
 import type { QuickSessionAnalysis } from './sessionFileAnalyzer';
 import type { CopilotCliOtelSessionUsage } from '../../../src/copilotCliOtel';
 import type { AnalysisHostMessage, AnalysisRequest, AnalysisWorkerData, AnalysisWorkerMessage, CopilotCliSessionKind } from './analysisProtocol';
+import { SharedInFlight } from './sharedInFlight';
 
 export type AnalysisFailureKind = 'unavailable' | 'timeout' | 'failed';
 
@@ -104,7 +105,16 @@ interface Pending {
 	hostLookups: number;
 	/** When it was handed to a worker (for stall diagnostics). */
 	postedAt: number;
+	/** Served before every normal request still in the queue (see AnalysisPriority). */
+	high: boolean;
 }
+
+/**
+ * `high` is for a view the user is waiting on that needs files no other view has parsed yet (Wrapped
+ * reads a whole year): its requests go ahead of the background scans' queued ones instead of behind
+ * thousands of them. Requests already on a worker are never pre-empted.
+ */
+export type AnalysisPriority = 'normal' | 'high';
 
 interface Slot {
 	worker: WorkerLike;
@@ -174,6 +184,18 @@ export function createThreadWorker(workerPath: string, data: AnalysisWorkerData,
 export class AnalysisWorkerPool {
 	private readonly slots: Slot[] = [];
 	private readonly queue: Pending[] = [];
+	/**
+	 * Analyses under way, by path|mtime|size. A second caller for the same file version (Wrapped reaching a file the
+	 * startup scan or the full-year chart walk already queued) waits on that request instead of queueing an identical
+	 * one behind it; a high-priority joiner moves the queued request forward.
+	 *
+	 * The key leaves out `existingRepository` and `copilotCliKinds` on purpose: both describe the file, not the caller
+	 * (the repository its cache entry already holds, and how this window's discovery classified the session), and every
+	 * caller reads them from the same host state, so two callers of one file version pass the same values. A joiner
+	 * shares the first request's outcome, failure included, exactly as if it had made that request; a settled request
+	 * is forgotten at once, so the next call for the file submits afresh.
+	 */
+	private readonly analyses = new SharedInFlight<SessionFileCache>();
 	private nextRequestId = 1;
 	private readonly deathTimestamps: number[] = [];
 	private broken = false;
@@ -199,17 +221,42 @@ export class AnalysisWorkerPool {
 		return !this.disposed && !this.broken;
 	}
 
-	analyze(path: string, mtime: number, size: number, existingRepository?: string, copilotCliKinds?: CopilotCliSessionKind[]): Promise<SessionFileCache> {
-		return this.submit((id) => ({ id, op: 'analyze', path, mtime, size, ...(existingRepository !== undefined ? { existingRepository } : {}), ...(copilotCliKinds?.length ? { copilotCliKinds } : {}) }))
+	analyze(path: string, mtime: number, size: number, existingRepository?: string, copilotCliKinds?: CopilotCliSessionKind[], priority: AnalysisPriority = 'normal'): Promise<SessionFileCache> {
+		const start = () => this.submit((id) => ({ id, op: 'analyze', path, mtime, size, ...(existingRepository !== undefined ? { existingRepository } : {}), ...(copilotCliKinds?.length ? { copilotCliKinds } : {}) }), priority)
 			.then((result) => {
 				if (!result) { throw new AnalysisWorkerError(`Worker returned no entry for ${path}`, 'failed'); }
 				return result as SessionFileCache;
 			});
+		return this.analyses.run(`${path}|${mtime}|${size}`, start, () => { if (priority === 'high') { this.prioritize(path); } });
 	}
 
 	/** Resolves `null` when the session has no usable debug log (mirrors the in-process analyzer). */
-	supplement(cached: SessionFileCache, path: string): Promise<SessionFileCache | null> {
-		return this.submit((id) => ({ id, op: 'supplement', path, cached })) as Promise<SessionFileCache | null>;
+	supplement(cached: SessionFileCache, path: string, priority: AnalysisPriority = 'normal'): Promise<SessionFileCache | null> {
+		return this.submit((id) => ({ id, op: 'supplement', path, cached }), priority) as Promise<SessionFileCache | null>;
+	}
+
+	/**
+	 * Moves this file's queued requests ahead of the normal ones, for a high-priority caller that found
+	 * the file already being parsed for someone else and is waiting on that same parse. Returns how many
+	 * were moved; requests already on a worker stay where they are.
+	 */
+	prioritize(path: string): number {
+		const promoted: Pending[] = [];
+		for (let i = this.queue.length - 1; i >= 0; i--) {
+			const pending = this.queue[i];
+			if (!pending.high && 'path' in pending.request && pending.request.path === path) {
+				this.queue.splice(i, 1);
+				pending.high = true;
+				promoted.unshift(pending);
+			}
+		}
+		for (const pending of promoted) { this.enqueue(pending); }
+		return promoted.length;
+	}
+
+	/** Requests waiting for a worker, high-priority ones first (for tests and diagnostics). */
+	queuedPaths(): string[] {
+		return this.queue.map((pending) => describeRequestTarget(pending.request, ''));
 	}
 
 	/** Fills in the host-prepared `details` skeleton from the session file (see sessionDetailsAnalyzer.ts). */
@@ -251,7 +298,7 @@ export class AnalysisWorkerPool {
 
 	// ── Submission ──────────────────────────────────────────────────────────
 
-	private submit(build: (id: number) => AnalysisRequest): Promise<AnalysisResult> {
+	private submit(build: (id: number) => AnalysisRequest, priority: AnalysisPriority = 'normal'): Promise<AnalysisResult> {
 		const request = build(this.nextRequestId++);
 		const key = quarantineKey(request);
 		// Checked before availability: a dangerous file must stay rejected even once the pool is broken.
@@ -262,10 +309,17 @@ export class AnalysisWorkerPool {
 			return Promise.reject(new AnalysisWorkerError('Analysis worker pool is not available', 'unavailable'));
 		}
 		return new Promise<AnalysisResult>((resolve, reject) => {
-			this.queue.push({ request, resolve, reject, timer: undefined, retries: 0, timedOut: false, hostLookups: 0, postedAt: 0 });
+			this.enqueue({ request, resolve, reject, timer: undefined, retries: 0, timedOut: false, hostLookups: 0, postedAt: 0, high: priority === 'high' });
 			this.startStallWatch();
 			this.pump();
 		});
+	}
+
+	/** FIFO within each priority: a high request goes after the queued high ones and before every normal one. */
+	private enqueue(pending: Pending): void {
+		if (!pending.high) { this.queue.push(pending); return; }
+		const firstNormal = this.queue.findIndex((queued) => !queued.high);
+		if (firstNormal === -1) { this.queue.push(pending); } else { this.queue.splice(firstNormal, 0, pending); }
 	}
 
 	/** Hands queued requests to workers with spare capacity, growing the pool (up to `size`) when needed. */
