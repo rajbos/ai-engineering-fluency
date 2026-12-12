@@ -132,7 +132,7 @@ export interface BeginMachineParseOptions {
 	heartbeatMs?: number;
 	log?: (message: string) => void;
 	/** Injectable for tests; defaults as in {@link FileLockOptions}. */
-	isOwnerAlive?: (pid: unknown) => boolean;
+	isOwnerAlive?: FileLockOptions['isOwnerAlive'];
 	now?: () => number;
 	sleep?: (ms: number) => Promise<void>;
 }
