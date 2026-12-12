@@ -154,31 +154,23 @@ async function findMarkerComment(token, owner, repo, prNumber) {
   }
   return comments.find((c) => typeof c.body === "string" && c.body.includes(COMMENT_MARKER)) ?? null;
 }
-function toCommentRef(comment) {
+function toCommentRef(comment, { owner, repo, prNumber, serverUrl = process.env.GITHUB_SERVER_URL || "https://github.com" }) {
   const id = comment?.id;
   if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) {
     throw new Error("GitHub API returned a comment without a valid id");
   }
-  let url;
-  try {
-    url = new URL(String(comment?.html_url ?? ""));
-  } catch {
-    throw new Error("GitHub API returned a comment without a valid html_url");
-  }
-  if (url.protocol !== "https:") {
-    throw new Error("GitHub API returned a comment html_url that is not https");
-  }
-  return { id, url: url.href };
+  return { id, url: `${serverUrl.replace(/\/+$/, "")}/${owner}/${repo}/pull/${prNumber}#issuecomment-${id}` };
 }
 async function upsertPrComment(token, owner, repo, prNumber, body) {
+  const where = { owner, repo, prNumber };
   const existing = await findMarkerComment(token, owner, repo, prNumber);
   if (existing) {
-    const existingId = toCommentRef(existing).id;
+    const existingId = toCommentRef(existing, where).id;
     const updated = await request(token, "PATCH", `/repos/${owner}/${repo}/issues/comments/${existingId}`, { body });
-    return toCommentRef(updated);
+    return toCommentRef(updated, where);
   }
   const created = await request(token, "POST", `/repos/${owner}/${repo}/issues/${prNumber}/comments`, { body });
-  return toCommentRef(created);
+  return toCommentRef(created, where);
 }
 
 // src/runCli.js

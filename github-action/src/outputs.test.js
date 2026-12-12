@@ -21,18 +21,16 @@ test('formatOutputValue rejects values that could inject extra output lines', ()
 	assert.throws(() => formatOutputValue(undefined));
 });
 
-test('toCommentRef keeps a valid id and https URL only', () => {
+test('toCommentRef takes only a valid numeric id from the response and builds the URL itself', () => {
+	const where = { owner: 'o', repo: 'r', prNumber: 7, serverUrl: 'https://github.com/' };
 	assert.deepEqual(
-		toCommentRef({ id: 123, html_url: 'https://github.com/o/r/pull/1#issuecomment-123', body: 'x', user: {} }),
-		{ id: 123, url: 'https://github.com/o/r/pull/1#issuecomment-123' },
+		toCommentRef({ id: 123, html_url: 'https://evil.example/x\nevil=1', body: 'x', user: {} }, where),
+		{ id: 123, url: 'https://github.com/o/r/pull/7#issuecomment-123' },
 	);
-	assert.throws(() => toCommentRef({ id: '12\n', html_url: 'https://github.com/x' }));
-	assert.throws(() => toCommentRef({ id: -1, html_url: 'https://github.com/x' }));
-	assert.throws(() => toCommentRef({ id: 1, html_url: 'javascript:alert(1)' }));
-	assert.throws(() => toCommentRef({ id: 1, html_url: 'not a url' }));
-	assert.throws(() => toCommentRef(null));
-	// A newline in the URL is percent-encoded by URL parsing, so it cannot start a new output line.
-	assert.ok(!toCommentRef({ id: 1, html_url: 'https://github.com/a b\nc=1' }).url.includes('\n'));
+	assert.throws(() => toCommentRef({ id: '12' }, where));
+	assert.throws(() => toCommentRef({ id: -1 }, where));
+	assert.throws(() => toCommentRef({ id: 1.5 }, where));
+	assert.throws(() => toCommentRef(null, where));
 });
 
 test('finiteOrZero turns missing or malformed totals into 0', () => {

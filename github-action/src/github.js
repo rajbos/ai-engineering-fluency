@@ -39,30 +39,26 @@ export async function findMarkerComment(token, owner, repo, prNumber) {
 }
 
 /**
- * Reduce a comment from the API response to a checked { id, url }: the values become step
- * outputs (written to $GITHUB_OUTPUT), so nothing from the response is passed on unchecked.
+ * Reduce a comment from the API response to { id, url }. Both become step outputs (written to
+ * $GITHUB_OUTPUT), so only the id is taken from the response, and only when it is a positive
+ * integer. The URL is built from the runner's own values: a PR comment's html_url is always
+ * <server>/<owner>/<repo>/pull/<number>#issuecomment-<id>.
  */
-export function toCommentRef(comment) {
+export function toCommentRef(comment, { owner, repo, prNumber, serverUrl = process.env.GITHUB_SERVER_URL || 'https://github.com' }) {
 	const id = comment?.id;
 	if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0) { throw new Error('GitHub API returned a comment without a valid id'); }
-	let url;
-	try {
-		url = new URL(String(comment?.html_url ?? ''));
-	} catch {
-		throw new Error('GitHub API returned a comment without a valid html_url');
-	}
-	if (url.protocol !== 'https:') { throw new Error('GitHub API returned a comment html_url that is not https'); }
-	return { id, url: url.href };
+	return { id, url: `${serverUrl.replace(/\/+$/, '')}/${owner}/${repo}/pull/${prNumber}#issuecomment-${id}` };
 }
 
 /** Create the marker comment, or update the existing one. Returns { id, url }. */
 export async function upsertPrComment(token, owner, repo, prNumber, body) {
+	const where = { owner, repo, prNumber };
 	const existing = await findMarkerComment(token, owner, repo, prNumber);
 	if (existing) {
-		const existingId = toCommentRef(existing).id;
+		const existingId = toCommentRef(existing, where).id;
 		const updated = await request(token, 'PATCH', `/repos/${owner}/${repo}/issues/comments/${existingId}`, { body });
-		return toCommentRef(updated);
+		return toCommentRef(updated, where);
 	}
 	const created = await request(token, 'POST', `/repos/${owner}/${repo}/issues/${prNumber}/comments`, { body });
-	return toCommentRef(created);
+	return toCommentRef(created, where);
 }
