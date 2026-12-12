@@ -158,7 +158,7 @@ describe('buildDarkFactorySectionHtml', () => {
 		assert.match(html, /<li class="df-control df-state-advisory">\s*<span class="df-state-icon codicon codicon-warning"/, 'advice, not a blocker');
 		const ladder = html.slice(html.indexOf('class="df-ladder"'));
 		const stage1 = ladder.slice(ladder.indexOf('Standardized software delivery'), ladder.indexOf('AI-assisted engineers'));
-		assert.match(stage1, /0 of 6 in place/);
+		assert.match(stage1, /0 of 5 in place/);
 		assert.equal(/\d+ missing/.test(stage1), false, 'a missing recommended control is not a stage blocker');
 	});
 

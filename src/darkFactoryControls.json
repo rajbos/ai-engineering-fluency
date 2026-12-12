@@ -80,8 +80,9 @@
       "label": "Infrastructure as code",
       "tier": "filesystem",
       "evidence": "heuristic",
-      "why": "Environments that are clicked together by hand cannot be rebuilt or rolled back automatically. Only assessed when the workflows deploy to cloud infrastructure.",
-      "remediation": "Describe the environment in Terraform, Bicep, Pulumi, Helm or Kubernetes manifests."
+      "recommended": true,
+      "why": "Environments that are clicked together by hand cannot be rebuilt or rolled back automatically. Recommended rather than required: the infrastructure may be managed from another repository, and agents change code long before they change environments. Only assessed when the workflows deploy to cloud infrastructure.",
+      "remediation": "Describe the environment in Terraform, Bicep, Pulumi, Helm or Kubernetes manifests, at the root or in a subproject folder such as server/infra."
     },
     {
       "id": "code-scanning",
