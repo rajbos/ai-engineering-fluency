@@ -1,5 +1,6 @@
 import * as crypto from 'crypto';
 import * as vscode from 'vscode';
+import { isAllowedExternalUrl } from '../../../src/externalLinks';
 
 /**
  * Generates a cryptographically secure random nonce for use in webview Content Security Policy.
@@ -52,4 +53,23 @@ export function getCodiconStylesheetTag(webview: vscode.Webview, extensionUri: v
 		vscode.Uri.joinPath(extensionUri, 'dist', 'webview', 'codicons', 'codicon.css')
 	);
 	return `<link id="vscode-codicon-stylesheet" rel="stylesheet" href="${href}" />`;
+}
+
+/**
+ * Opens a URL a webview asked the host to open, but only when its scheme is on the
+ * shared http/https allowlist (security check WV-04). Anything else — `file:`,
+ * `command:`, `vscode:`, OS protocol handlers — is refused and reported via `warn`.
+ * Returns whether the URL was opened.
+ */
+export async function openAllowedExternalUrl(
+	url: unknown,
+	warn: (message: string) => void,
+	openExternal: (uri: vscode.Uri) => Thenable<boolean> = (uri) => vscode.env.openExternal(uri),
+): Promise<boolean> {
+	if (!isAllowedExternalUrl(url)) {
+		warn('Refused to open a webview link with a disallowed scheme (WV-04)');
+		return false;
+	}
+	await openExternal(vscode.Uri.parse(url));
+	return true;
 }

@@ -479,7 +479,7 @@ import { ConfirmationMessages } from './backend/ui/messages';
 
 // --- Utilities ---
 import { insightCardElementId } from './insightAnchors';
-import { getNonce, buildCspMeta, getCodiconStylesheetTag } from './utils/webviewUtils';
+import { getNonce, buildCspMeta, getCodiconStylesheetTag, openAllowedExternalUrl } from './utils/webviewUtils';
 import { getAzureTableStorageEndpoint } from './utils/azureEndpoints';
 import { getUnknownToolNames } from '../../src/utils/toolUtils';
 import { toLocalDayKey, toUtcDayKey } from '../../src/utils/dayKeys';
@@ -12834,7 +12834,7 @@ private async resetDismissedFluencyTips(): Promise<void> {
         case "configureTeamServer": await this.dispatch('configureTeamServer:dashboard', () => vscode.commands.executeCommand("aiEngineeringFluency.configureTeamServer")); break;
         case "deleteUserDataset": await this.dispatch('deleteUserDataset', () => this.handleDeleteUserDataset(message.userId, message.datasetId)); break;
         case "backfillHistoricalData": await this.dispatch('backfillHistoricalData', () => this.handleBackfillHistoricalData()); break;
-        case "openExternal": if (typeof message.url === 'string') { await vscode.env.openExternal(vscode.Uri.parse(message.url)); } break;
+        case "openExternal": await openAllowedExternalUrl(message.url, (m) => this.warn(m)); break;
       }
     });
     this.dashboardPanel.onDidDispose(() => { this.log("📊 Team Dashboard closed"); this.dashboardPanel = undefined; });
