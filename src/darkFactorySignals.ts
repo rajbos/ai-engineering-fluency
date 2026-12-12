@@ -170,7 +170,7 @@ interface DirListing {
 	inconclusive: boolean;
 }
 
-/** A capped shallow listing with entry types, for the bounded subproject search. */
+/** A capped shallow listing with entry types, and whether it is a complete view of the directory. */
 function listDirEntries(dir: string): { entries: fs.Dirent[]; inconclusive: boolean } {
 	try {
 		const all = fs.readdirSync(dir, { withFileTypes: true });
@@ -181,12 +181,8 @@ function listDirEntries(dir: string): { entries: fs.Dirent[]; inconclusive: bool
 }
 
 function listDir(dir: string): DirListing {
-	try {
-		const all = fs.readdirSync(dir);
-		return { entries: all.slice(0, MAX_DIR_ENTRIES), inconclusive: all.length > MAX_DIR_ENTRIES };
-	} catch (error) {
-		return { entries: [], inconclusive: !isMissingError(error) };
-	}
+	const { entries, inconclusive } = listDirEntries(dir);
+	return { entries: entries.map(entry => entry.name), inconclusive };
 }
 
 /**
@@ -376,19 +372,44 @@ function findNestedIac(repoRoot: string): NestedIacSearch {
 		for (const rel of level) {
 			if (opened >= IAC_SEARCH_MAX_DIRS) { return { inconclusive: true }; }
 			opened++;
-			const listing = listDirEntries(path.join(repoRoot, rel));
-			inconclusive = inconclusive || listing.inconclusive;
-			for (const entry of listing.entries) {
-				const child = rel ? `${rel}/${entry.name}` : entry.name;
-				if (entry.isFile() && isIacFile(entry.name)) { return { found: child, inconclusive: false }; }
-				if (entry.isDirectory() && !entry.name.startsWith('.') && !IAC_SEARCH_SKIP.has(entry.name.toLowerCase())) {
-					next.push(child);
-				}
-			}
+			const result = scanForIac(repoRoot, rel, next);
+			if (result.found) { return result; }
+			inconclusive = inconclusive || result.inconclusive;
 		}
 		level = next;
 	}
 	return { inconclusive };
+}
+
+/** Look in one directory for an infrastructure definition, queueing the subdirectories worth searching. */
+function scanForIac(repoRoot: string, rel: string, next: string[]): NestedIacSearch {
+	const listing = listDirEntries(path.join(repoRoot, rel));
+	for (const entry of listing.entries) {
+		const child = rel ? `${rel}/${entry.name}` : entry.name;
+		if (entry.isFile() && isIacFile(entry.name)) { return { found: child, inconclusive: false }; }
+		if (entry.isDirectory() && isSearchableDir(entry.name)) { next.push(child); }
+	}
+	return { inconclusive: listing.inconclusive };
+}
+
+function isSearchableDir(name: string): boolean {
+	return !name.startsWith('.') && !IAC_SEARCH_SKIP.has(name.toLowerCase());
+}
+
+/** The first positive sign of infrastructure as code, or the reason the conventional places could not be read. */
+function findIacEvidence(repoRoot: string, scan: WorkflowScan): { present?: DarkFactoryObservation; nested: NestedIacSearch; byDirectory: DarkFactoryObservation; rootInconclusive: boolean } {
+	const { entries, inconclusive: rootInconclusive } = listDir(repoRoot);
+	const byDirectory = observePath(repoRoot, IAC_PATHS, 'any');
+	const noNested: NestedIacSearch = { inconclusive: false };
+	if (entries.some(name => hasExtension(name, IAC_EXTENSIONS))) {
+		return { present: { state: 'present', detail: 'Infrastructure definitions in the repository root' }, nested: noNested, byDirectory, rootInconclusive };
+	}
+	if (byDirectory.state === 'present') { return { present: byDirectory, nested: noNested, byDirectory, rootInconclusive }; }
+	const byTool = observeWorkflowPattern(scan, IAC_TOOL_DEPLOY_PATTERN, 'deploys with infrastructure tooling');
+	if (byTool.state === 'present') { return { present: byTool, nested: noNested, byDirectory, rootInconclusive }; }
+	const nested = findNestedIac(repoRoot);
+	const present: DarkFactoryObservation | undefined = nested.found ? { state: 'present', detail: nested.found } : undefined;
+	return { present, nested, byDirectory, rootInconclusive };
 }
 
 /**
@@ -399,23 +420,14 @@ function findNestedIac(repoRoot: string): NestedIacSearch {
  * nothing does.
  */
 function observeInfrastructureAsCode(repoRoot: string, scan: WorkflowScan, deployment: DarkFactoryObservation): DarkFactoryObservation {
-	const { entries, inconclusive } = listDir(repoRoot);
-	if (entries.some(name => hasExtension(name, IAC_EXTENSIONS))) {
-		return { state: 'present', detail: 'Infrastructure definitions in the repository root' };
-	}
-	const byDirectory = observePath(repoRoot, IAC_PATHS, 'any');
-	if (byDirectory.state === 'present') { return byDirectory; }
-	const byTool = observeWorkflowPattern(scan, IAC_TOOL_DEPLOY_PATTERN, 'deploys with infrastructure tooling');
-	if (byTool.state === 'present') { return byTool; }
-	const nested = findNestedIac(repoRoot);
-	if (nested.found) { return { state: 'present', detail: nested.found }; }
+	const { present, nested, byDirectory, rootInconclusive } = findIacEvidence(repoRoot, scan);
+	if (present) { return present; }
 	if (byDirectory.state === 'unknown') { return byDirectory; }
-	if (inconclusive) { return { state: 'unknown', detail: 'The repository root could not be listed in full' }; }
+	if (rootInconclusive) { return { state: 'unknown', detail: 'The repository root could not be listed in full' }; }
 	if (deployment.state === 'present') {
-		if (nested.inconclusive) {
-			return { state: 'unknown', detail: `${deployment.detail}, and the repository could not be searched in full for infrastructure definitions` };
-		}
-		return { state: 'absent', detail: `${deployment.detail}, but no infrastructure definitions were found` };
+		return nested.inconclusive
+			? { state: 'unknown', detail: `${deployment.detail}, and the repository could not be searched in full for infrastructure definitions` }
+			: { state: 'absent', detail: `${deployment.detail}, but no infrastructure definitions were found` };
 	}
 	return deployment.state === 'unknown' ? deployment : { state: 'not-applicable', detail: NO_DEPLOYMENT_DETAIL };
 }

@@ -49,7 +49,6 @@
 			"vscode-extension/src/backend/services/azureResourceService.ts": 7,
 			"vscode-extension/src/backend/services/dataPlaneService.ts": 3,
 			"vscode-extension/src/backend/services/queryService.ts": 1,
-			"vscode-extension/src/backend/services/syncLock.ts": 1,
 			"vscode-extension/src/backend/services/syncService.ts": 4,
 			"vscode-extension/src/backend/settings.ts": 1,
 			"vscode-extension/src/backend/teamServerConfigPanel.ts": 1,
