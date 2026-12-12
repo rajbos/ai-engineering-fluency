@@ -24,6 +24,12 @@
  *   - exposes, as a function, every `window.<api>.<member>` the desktop page sources call
  *     (also through an alias such as `const api = window.teamServer; api.load()`).
  *
+ * It also asserts (DK-01 in docs/SECURITY-TESTING.md) that every `new BrowserWindow` /
+ * `BrowserView` / `WebContentsView` in desktop/src passes an inline webPreferences literal with
+ * contextIsolation: true, nodeIntegration: false and sandbox: true, and none of
+ * nodeIntegrationInSubFrames, nodeIntegrationInWorker, webviewTag, webSecurity: false or
+ * allowRunningInsecureContent.
+ *
  * No Electron window is opened. Needs the built desktop app (`pnpm run build` in desktop/).
  * check:render runs it too, so CI gates on it.
  *
@@ -109,6 +115,85 @@ function membersUsed(sources, key) {
   return used;
 }
 
+/** Settings every window's webPreferences must state explicitly (DK-01 in docs/SECURITY-TESTING.md). */
+const REQUIRED_ISOLATION = [
+  ['contextIsolation', 'true'],
+  ['nodeIntegration', 'false'],
+  ['sandbox', 'true'],
+];
+
+/** Settings that re-open a path from page content to Node or weaken the renderer's origin checks. */
+const FORBIDDEN_PREFERENCES = [
+  ['nodeIntegrationInSubFrames', 'true'],
+  ['nodeIntegrationInWorker', 'true'],
+  ['webviewTag', 'true'],
+  ['webSecurity', 'false'],
+  ['allowRunningInsecureContent', 'true'],
+];
+
+/**
+ * Isolation findings for every `new BrowserWindow` / `BrowserView` / `WebContentsView` in one
+ * source file. Each must pass an inline `webPreferences: { … }` literal that sets
+ * contextIsolation true, nodeIntegration false and sandbox true, and none of the forbidden
+ * settings above. A window whose preferences come from a variable or spread cannot be read
+ * here, so it is reported too: keep them inline where this check (and a reviewer) can see them.
+ */
+function windowIsolationFindings(source, fileName) {
+  const findings = [];
+  let windows = 0;
+  const ctor = /new\s+(BrowserWindow|BrowserView|WebContentsView)\s*\(/g;
+  let m;
+  while ((m = ctor.exec(source))) {
+    windows++;
+    const line = source.slice(0, m.index).split('\n').length;
+    const where = `${fileName}:${line} (${m[1]})`;
+    const open = source.indexOf('{', m.index + m[0].length);
+    const between = open === -1 ? '' : source.slice(m.index + m[0].length, open);
+    if (open === -1 || between.trim() !== '') {
+      findings.push(`${where}: options are not an inline object literal, so its isolation settings cannot be checked`);
+      continue;
+    }
+    const options = objectLiteralAt(source, open);
+    const prefsMatch = /webPreferences\s*:\s*\{/.exec(options);
+    if (!prefsMatch) {
+      findings.push(`${where}: no inline webPreferences literal; set contextIsolation: true, nodeIntegration: false and sandbox: true explicitly`);
+      continue;
+    }
+    const prefs = objectLiteralAt(options, prefsMatch.index + prefsMatch[0].length - 1);
+    if (/\.\.\./.test(prefs)) {
+      findings.push(`${where}: webPreferences spreads another object, so its isolation settings cannot be checked`);
+    }
+    for (const [key, value] of REQUIRED_ISOLATION) {
+      const set = new RegExp(`\\b${key}\\s*:\\s*(\\w+)`).exec(prefs);
+      if (!set || set[1] !== value) {
+        findings.push(`${where}: webPreferences must set ${key}: ${value} (found ${set ? `${key}: ${set[1]}` : 'nothing'})`);
+      }
+    }
+    for (const [key, value] of FORBIDDEN_PREFERENCES) {
+      if (new RegExp(`\\b${key}\\s*:\\s*${value}\\b`).test(prefs)) {
+        findings.push(`${where}: webPreferences must not set ${key}: ${value}`);
+      }
+    }
+  }
+  return { findings, windows };
+}
+
+/** DK-01: every window in desktop/src runs isolated (context isolation, no Node, sandboxed). */
+function checkWindowIsolation(desktopDir) {
+  const srcDir = path.join(desktopDir, 'src');
+  const findings = [];
+  let windows = 0;
+  for (const file of fs.readdirSync(srcDir).filter((f) => f.endsWith('.ts')).sort()) {
+    const result = windowIsolationFindings(fs.readFileSync(path.join(srcDir, file), 'utf8'), `desktop/src/${file}`);
+    findings.push(...result.findings);
+    windows += result.windows;
+  }
+  if (windows === 0) {
+    findings.push('desktop/src: found no `new BrowserWindow(`; the isolation check no longer sees the app\'s windows');
+  }
+  return { findings, windows };
+}
+
 function checkSandboxedPreloads(desktopDir) {
   const findings = [];
   const srcDir = path.join(desktopDir, 'src');
@@ -149,14 +234,17 @@ function main() {
   const argv = process.argv.slice(2);
   const i = argv.indexOf('--desktop-dir');
   const desktopDir = path.resolve(i === -1 ? path.join(__dirname, '..', 'desktop') : argv[i + 1]);
+  const isolation = checkWindowIsolation(desktopDir);
   const { findings, checked } = checkSandboxedPreloads(desktopDir);
+  findings.unshift(...isolation.findings);
   if (findings.length) {
     for (const f of findings) { console.error(`❌ ${f}`); }
     process.exit(1);
   }
+  console.log(`✅ All ${isolation.windows} window(s) set contextIsolation, nodeIntegration: false and sandbox`);
   console.log(`✅ Sandboxed preloads load and expose their bridge: ${checked.join('; ') || 'none'}`);
 }
 
 if (require.main === module) { main(); }
 
-module.exports = { checkSandboxedPreloads, readWindowPreloads, loadSandboxedPreload, membersUsed };
+module.exports = { checkWindowIsolation, windowIsolationFindings, checkSandboxedPreloads, readWindowPreloads, loadSandboxedPreload, membersUsed };

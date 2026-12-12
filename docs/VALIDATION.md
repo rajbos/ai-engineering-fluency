@@ -315,7 +315,8 @@ The count decides because it is the same on a fast runner and a busy laptop; a f
 takes a moment on one and freezes VS Code for minutes on the other. It sees what the extension does
 from activation to the end of its first refresh, so a view that blocks when opened is not covered,
 and neither are sessions kept in databases. ESLint covers the rest of the source: the ratchet below
-stops a file from adding a `…Sync` call.
+stops a file from adding a `…Sync` call, and a `no-restricted-syntax` selector rejects importing one by name
+(`import { execFileSync } from 'child_process'`), which the ratchet's property rule cannot see.
 
 To run it locally, build (`node esbuild.js` in `vscode-extension/`) and then:
 
@@ -430,6 +431,12 @@ or from the repo root, `./build.ps1 -Project desktop -Target test`.
   `window.<api>.<member>` the desktop page calls. A sandboxed preload that throws
   leaves its window's buttons dead with no visible error; the Team Server window
   shipped that way because the shared esbuild banner read `__filename`.
+  It also asserts (security check DK-01) that every `new BrowserWindow`,
+  `BrowserView` or `WebContentsView` in `desktop/src/*.ts` passes an inline
+  `webPreferences` literal with `contextIsolation: true`, `nodeIntegration: false`
+  and `sandbox: true`, and sets none of `nodeIntegrationInSubFrames`,
+  `nodeIntegrationInWorker`, `webviewTag`, `webSecurity: false` or
+  `allowRunningInsecureContent`; unit tests in `scripts/validate-desktop-preloads.test.js`.
   `check:render` runs it first (not for a `--repo-root` baseline), so CI gates on it.
 - **`check:views`** — the `sync-host-views` skill, which reports extension views
   the desktop (like Visual Studio and JetBrains) does not ship, and desktop views

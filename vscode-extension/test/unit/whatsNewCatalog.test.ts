@@ -137,7 +137,13 @@ test('catalog integrity', async (t) => {
 		const views: FeatureViewId[] = [
 			'details', 'chart', 'usage', 'maturity', 'efficiency',
 			'environmental', 'diagnostics', 'logviewer', 'fluency-level-viewer', 'dashboard',
+			'wrapped', 'work-items',
 		];
+		// The ids are esbuild entry points, so a renamed bundle fails here rather than in a dead button.
+		const esbuild = fs.readFileSync(path.resolve(__dirname, '../../../../esbuild.js'), 'utf8');
+		for (const view of views) {
+			assert.match(esbuild, new RegExp(`^\\s*(?:'${view}'|${view}):`, 'm'), `${view} is not an esbuild entry point`);
+		}
 		for (const release of WHATS_NEW_RELEASES) {
 			for (const feature of release.features) {
 				assert.ok(views.includes(feature.surface.view), `${feature.id}: unknown view ${feature.surface.view}`);
@@ -185,4 +191,15 @@ test('findFeature', async (t) => {
 test('catalog: the TTFT entry keeps its id and takes the user to the tab\'s new home', () => {
 	const feature = WHATS_NEW_RELEASES.flatMap((release) => release.features).find((f) => f.id === 'diagnostics.ttft-tab');
 	assert.deepEqual(feature?.surface, { view: 'efficiency', tab: 'ttft' });
+});
+
+test('catalog: 0.22.0 announces Wrapped and the Work view as views, after the Compare tab', () => {
+	const release = WHATS_NEW_RELEASES.find((r) => r.version === '0.22.0');
+	const features = release?.features ?? [];
+	assert.equal(features[0]?.id, 'efficiency.compare-tab', 'the announced (first) feature stays the Compare tab');
+	assert.deepEqual(features.find((f) => f.id === 'wrapped.view')?.surface, { view: 'wrapped' });
+	assert.deepEqual(features.find((f) => f.id === 'work-items.view')?.surface, { view: 'work-items' });
+	for (const id of ['wrapped.view', 'work-items.view']) {
+		assert.equal(features.find((f) => f.id === id)?.kind, 'view', id);
+	}
 });
