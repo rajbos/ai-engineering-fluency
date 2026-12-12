@@ -99,7 +99,9 @@ api.post('/upload', limitBody(MAX_UPLOAD_BODY_BYTES), requireBearerAuth, async (
 				getDb().exec('COMMIT');
 			} catch (err) {
 				getDb().exec('ROLLBACK');
-				errors.push(`Dataset "${datasetId}": ${String(err)}`);
+				// Log the database error; the client only learns that this dataset failed.
+				console.error(`[api/upload] Storing dataset for user ${user.id} failed:`, err);
+				errors.push(`Dataset "${datasetId}": could not be stored.`);
 			}
 		}
 	}
@@ -207,7 +209,8 @@ api.post('/repos/:owner/:repo/ai-spend', limitBody(MAX_AI_SPEND_BODY_BYTES), req
 	try {
 		upsertRepoAiSpend(user.id, owner, repo, body as Parameters<typeof upsertRepoAiSpend>[3]);
 	} catch (err) {
-		return c.json({ error: `Could not store report: ${String(err)}` }, 500);
+		console.error(`[api/ai-spend] Storing report for user ${user.id} failed:`, err);
+		return c.json({ error: 'Could not store report.' }, 500);
 	}
 
 	c.header('Cache-Control', 'private, no-store');
