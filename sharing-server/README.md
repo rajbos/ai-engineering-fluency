@@ -346,8 +346,15 @@ There are no stable member aliases or peer-specific daily rows.
 
 | Scope | Limit |
 |---|---|
-| Per IP (all requests) | 200 requests / minute |
+| Per IP (API requests and OAuth sign-in callbacks) | 200 requests / minute |
 | Per user (uploads) | 100 upload requests / hour |
+| Whole server (GitHub identity checks: uncached bearer tokens and sign-ins) | 120 / minute |
+
+The per-IP limit is keyed on `x-forwarded-for` (first entry) or `x-real-ip`, so it is only
+as trustworthy as your reverse proxy. The server-wide GitHub-check budget is the backstop:
+however many addresses or tokens a client rotates, the server makes at most 120 identity
+checks against GitHub per minute. Tokens already in the 10-minute cache are not counted, so
+signed-in clients keep working while it is exhausted; new ones get `429` with `Retry-After`.
 
 ## Extending this server
 

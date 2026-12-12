@@ -83,7 +83,7 @@ Each row is a threat and the check that tests or prevents it.
 | SS-09 | I | Error pages, stack traces or headers disclose internals | Review error handling and response headers; `errorDisclosure.test.ts` forces database, network and unhandled errors and asserts generic responses with no exception text or server banner headers | PR + Manual | Have |
 | SS-10 | T/I | XSS in server-rendered pages | Verify CSP nonce coverage (`securityHeaders.ts`) and escaping on every rendered field; CSP evaluator pass | PR + Manual | Partial |
 | SS-11 | T/I | SQL injection or unsafe query construction | Static review of `db.ts` and routes for string-built SQL; fuzz query params | Sched | Gap |
-| SS-12 | D | Large or many uploads, expensive aggregate queries, unauthenticated floods | Body size limits, rate limiting, query-cost review, period-parameter abuse | Manual | Gap |
+| SS-12 | D | Large or many uploads, expensive aggregate queries, unauthenticated floods | Body size limits, rate limiting, query-cost review, period-parameter abuse | Manual | Have (`requestLimits`, `abuseLimits` tests; a server-wide GitHub-check budget backs the spoofable per-IP limit; periods are allowlisted and queries use the `day` indexes) |
 | SS-13 | E | Non-admin reaches admin routes or the breakdown page | Server-side authz test for every admin route; no reliance on hidden links | PR | Have (`sharing-server/src/test/adminAuthz.test.ts`) |
 | SS-14 | E | Downstream `extend` routes bypass the contract | Document and test that `createApp({ extend })` routes must authenticate | Manual | Gap |
 | SS-15 | T | Container image or deploy pipeline compromise | Scan the `ghcr.io` image (CVE scan), run as non-root, minimal base, verify attestation | Sched | Gap |
