@@ -39,7 +39,7 @@ function tabBadgeHtml(count: number, rgba: string): string {
  */
 export function usageLeafTabButtons(input: UsageTabStripInput): Record<string, string> {
 	const btn = (tab: string, icon: string, extra = ''): string =>
-		`<button class="tab-button ${input.activeTab === tab ? 'active' : ''}" data-tab="${tab}"><span class="codicon codicon-${icon}"></span> ${escapeHtml(localize(`usage.tab.${tab}`))}${extra}</button>`;
+		`<button class="tab-button ${input.activeTab === tab ? 'active' : ''}" data-tab="${tab}" aria-pressed="${input.activeTab === tab}"><span class="codicon codicon-${icon}"></span> ${escapeHtml(localize(`usage.tab.${tab}`))}${extra}</button>`;
 	return {
 		activity: btn('activity', 'pulse'),
 		sessions: btn('sessions', 'history'),

@@ -2421,7 +2421,9 @@ function activateUsageTab(tab: string): boolean {
 	lastTabPerGroup[group] = tab;
 	activateUsageGroup(group);
 	document.querySelectorAll<HTMLElement>('.tab-button').forEach(btn => {
-		btn.classList.toggle('active', btn.getAttribute('data-tab') === tab);
+		const selected = btn.getAttribute('data-tab') === tab;
+		btn.classList.toggle('active', selected);
+		btn.setAttribute('aria-pressed', String(selected));
 	});
 	document.querySelectorAll<HTMLElement>('.tab-panel').forEach(p => { p.style.display = 'none'; });
 	panel.style.display = 'block';
@@ -3333,37 +3335,33 @@ function usageTabStripInput(stats: UsageAnalysisStats): UsageTabStripInput {
 	};
 }
 
-const CORRECTION_TYPE_META: Record<CorrectionMomentType, { label: string; color: string }> = {
-	'user-correction': { label: 'You corrected the agent', color: 'rgba(251,191,36,0.85)' },
-	'tool-error': { label: 'Tool failed', color: 'rgba(248,113,113,0.85)' },
-	'edit-retry': { label: 'Edit retry', color: 'rgba(251,146,60,0.85)' },
-	'edit-self-correction': { label: 'Edit self-correction', color: 'rgba(251,146,60,0.85)' },
-	'agent-self-correction': { label: 'Agent caught itself', color: 'rgba(96,165,250,0.85)' },
+const CORRECTION_TYPE_LABEL_KEYS: Record<CorrectionMomentType, string> = {
+	'user-correction': 'usage.corrections.type.user',
+	'tool-error': 'usage.corrections.type.tool',
+	'edit-retry': 'usage.corrections.type.retry',
+	'edit-self-correction': 'usage.corrections.type.edit',
+	'agent-self-correction': 'usage.corrections.type.agent',
 };
 
 function buildCorrectionMomentHtml(moment: CorrectionMoment, sessionFile: string): string {
-	const meta = CORRECTION_TYPE_META[moment.type] ?? { label: moment.type, color: 'rgba(148,163,184,0.85)' };
+	const label = localize(CORRECTION_TYPE_LABEL_KEYS[moment.type]);
 	const time = moment.timestamp ? new Date(moment.timestamp) : null;
 	const timeLabel = time && !isNaN(time.getTime()) ? time.toLocaleString() : '';
 	const detail = moment.type === 'tool-error'
-		? `tool \`${moment.tool ?? '?'}\`${moment.retried ? ' — retried shortly after' : ''}`
-		: (moment.matchedPattern ? `matched ${moment.matchedPattern}` : '');
+		? localizeFormat('usage.corrections.toolDetail', moment.tool ?? '?') + (moment.retried ? ` · ${localize('usage.corrections.retried')}` : '')
+		: (moment.matchedPattern ? localizeFormat('usage.corrections.matched', moment.matchedPattern) : '');
 	const escalationBadge = moment.escalated
-		? `<span title="Clustered with an earlier correction a few turns back" style="flex-shrink:0; font-size:10px; font-weight:700; padding:2px 8px; border-radius:10px; border:1px solid rgba(248,113,113,0.85); color:var(--text-primary); background:rgba(248,113,113,0.12); white-space:nowrap;">📈 escalating</span>`
+		? `<span class="correction-badge" title="${escapeHtml(localize('usage.corrections.escalatingHint'))}">${escapeHtml(localize('usage.corrections.escalating'))}</span>`
 		: '';
 	const intensityBadge = moment.intensity === 'strong'
-		? `<span title="Shouting / repeated punctuation / an intensifier like &quot;again&quot;" style="flex-shrink:0; font-size:10px; font-weight:700; padding:2px 8px; border-radius:10px; border:1px solid rgba(248,113,113,0.85); color:var(--text-primary); background:rgba(248,113,113,0.12); white-space:nowrap;">🔥 intense</span>`
+		? `<span class="correction-badge" title="${escapeHtml(localize('usage.corrections.intenseHint'))}">${escapeHtml(localize('usage.corrections.intense'))}</span>`
 		: '';
 	return `
-		<button type="button" class="correction-moment" data-correction-file="${escapeHtml(sessionFile)}" data-correction-turn="${moment.turnNumber}" title="Open this turn in the session log viewer" style="display:flex; width:100%; gap:10px; align-items:flex-start; padding:8px 0; border:0; border-bottom:1px solid var(--bg-tertiary); background:none; color:inherit; cursor:pointer; text-align:left;">
-			<span style="flex-shrink:0; font-size:10px; font-weight:700; letter-spacing:0.03em; padding:2px 8px; border-radius:10px; border:1px solid ${meta.color}; color:var(--text-primary); background:${meta.color.replace('0.85', '0.12')}; white-space:nowrap;">${escapeHtml(meta.label)}</span>
-			${escalationBadge}${intensityBadge}
-			<div style="flex:1; min-width:0;">
-				<div style="font-size:12px; color:var(--text-primary); opacity:0.9; overflow-wrap:anywhere;">${escapeHtml(moment.snippet)}</div>
-				<div style="font-size:11px; color:var(--text-secondary); margin-top:3px;">
-					turn ${moment.turnNumber}${detail ? ` · ${escapeHtml(detail)}` : ''}${timeLabel ? ` · ${escapeHtml(timeLabel)}` : ''}
-				</div>
-			</div>
+		<button type="button" class="correction-moment" data-correction-file="${escapeHtml(sessionFile)}" data-correction-turn="${moment.turnNumber}" title="${escapeHtml(localize('usage.corrections.openTurn'))}">
+			<span class="correction-moment-labels"><span class="correction-type">${escapeHtml(label)}</span>${escalationBadge}${intensityBadge}</span>
+			<span class="correction-excerpt">${escapeHtml(moment.snippet)}</span>
+			<span class="correction-metadata">${escapeHtml(localizeFormat('usage.corrections.turn', moment.turnNumber))}${detail ? ` · ${escapeHtml(detail)}` : ''}${timeLabel ? ` · ${escapeHtml(timeLabel)}` : ''}</span>
+			<span class="correction-open-turn">${escapeHtml(localize('usage.corrections.viewTurn'))}<span class="codicon codicon-arrow-right" aria-hidden="true"></span></span>
 		</button>`;
 }
 
@@ -3373,38 +3371,36 @@ function buildCorrectionSessionHtml(session: CorrectionSessionEntry, moments: Co
 	const dateLabel = date && !isNaN(date.getTime()) ? date.toLocaleDateString() : '';
 	const totalMoments = session.totalMoments ?? session.moments.length;
 	const truncatedLabel = totalMoments > session.moments.length
-		? ` · showing ${session.moments.length} of ${totalMoments} moments`
+		? ` · ${localizeFormat('usage.corrections.sample', session.moments.length, totalMoments)}`
 		: '';
 	return `
-		<div style="margin:10px 0 4px; padding:10px 12px; background:var(--bg-tertiary); border-radius:6px;">
-			<div style="font-size:12px; font-weight:600; color:var(--text-primary); overflow-wrap:anywhere;">
-				${escapeHtml(title)}${dateLabel || truncatedLabel ? ` <span style="font-weight:400; color:var(--text-secondary);">${dateLabel ? `· ${escapeHtml(dateLabel)}` : ''}${escapeHtml(truncatedLabel)}</span>` : ''}
-			</div>
+		<div class="correction-session">
+			<h4 class="correction-session-title">${escapeHtml(title)}</h4>
+			${dateLabel || truncatedLabel ? `<p class="correction-metadata">${escapeHtml(dateLabel)}${escapeHtml(truncatedLabel)}</p>` : ''}
 			${moments.map(moment => buildCorrectionMomentHtml(moment, session.file)).join('')}
 		</div>`;
 }
 
-/** "Ask Copilot to fix this" + "Copy prompt" buttons for one repository's correction section. */
+/** Prompt actions for one repository; opening chat does not apply changes. */
 function buildCorrectionRepoActionsHtml(repository: string): string {
 	const repoAttr = escapeHtml(repository);
 	return `
-		<div style="display:flex; gap:6px;">
+		<div class="correction-actions">
 			<button type="button" class="correction-ask-copilot" data-correction-repo="${repoAttr}"
-				title="Send these correction examples to Copilot Chat and ask how to improve this workspace's setup"
-				style="font-size:11px; padding:3px 10px; border-radius:5px; border:1px solid var(--vscode-focusBorder); background:var(--vscode-button-secondaryBackground); color:var(--text-primary); cursor:pointer;">🤖 Ask Copilot to fix this</button>
+				title="${escapeHtml(localize('usage.corrections.askHint'))}">${escapeHtml(localize('usage.corrections.ask'))}</button>
 			<button type="button" class="correction-copy-prompt" data-correction-repo="${repoAttr}"
-				title="Copy the same prompt to paste into another workspace's Copilot Chat"
-				style="font-size:11px; padding:3px 10px; border-radius:5px; border:1px solid transparent; background:var(--bg-tertiary); color:var(--text-primary); cursor:pointer;">📋 Copy prompt</button>
-		</div>`;
+				title="${escapeHtml(localize('usage.corrections.copyHint'))}">${escapeHtml(localize('usage.corrections.copy'))}</button>
+		</div>
+		<p class="correction-action-status" role="status" aria-live="polite"></p>`;
 }
 
-const CORRECTION_FILTER_LABELS: Record<CorrectionFilter, string> = {
-	'user-correction': 'User corrections',
-	'tool-error': 'Tool errors',
-	'edit-retry': 'Edit retries',
-	'edit-self-correction': 'Edit self-corrections',
-	'agent-self-correction': 'Agent self-corrections',
-	'escalated': 'Escalating corrections',
+const CORRECTION_FILTER_LABEL_KEYS: Record<CorrectionFilter, string> = {
+	'user-correction': 'usage.corrections.filter.user',
+	'tool-error': 'usage.corrections.filter.tool',
+	'edit-retry': 'usage.corrections.filter.retry',
+	'edit-self-correction': 'usage.corrections.filter.edit',
+	'agent-self-correction': 'usage.corrections.filter.agent',
+	'escalated': 'usage.corrections.filter.escalated',
 };
 
 /** True when a moment satisfies the active corrections filter (null filter = everything). */
@@ -3414,43 +3410,43 @@ function correctionMomentMatchesFilter(moment: CorrectionMoment, filter: Correct
 	return moment.type === filter;
 }
 
-/** Small "✕ Clear filter" button shown whenever a corrections filter is active. */
 function buildCorrectionClearFilterButtonHtml(): string {
-	return `<button type="button" class="correction-clear-filter" title="Show every correction moment again" style="font-size:11px; padding:2px 10px; border-radius:10px; border:1px solid var(--border-color, transparent); background:var(--bg-tertiary); color:var(--text-primary); cursor:pointer;">✕ Clear filter</button>`;
+	return `<button type="button" class="correction-clear-filter">${escapeHtml(localize('usage.corrections.clear'))}</button>`;
 }
 
-/** One filter pill. Active pills are outlined, bold and carry a ✕ so the active state is unmistakable. */
-function correctionFilterChipHtml(count: number, label: string, filter: CorrectionFilter, accent?: string): string {
+function correctionFilterChipHtml(count: number, filter: CorrectionFilter): string {
 	if (!(count > 0)) { return ''; }
 	const active = activeCorrectionFilter === filter;
-	const border = active ? 'var(--vscode-focusBorder)' : (accent ?? 'transparent');
-	const background = active ? 'var(--vscode-button-secondaryBackground, var(--bg-tertiary))' : (accent ? accent.replace('0.85', '0.12') : 'var(--bg-tertiary)');
-	const title = active ? `Showing only ${label} — select again to clear` : `Show only ${label}`;
-	return `<button type="button" data-correction-filter="${filter}" aria-pressed="${active}" title="${escapeHtml(title)}" style="font-size:11px; font-weight:${active ? '700' : '400'}; padding:2px 10px; border-radius:10px; border:1px solid ${border}; background:${background}; color:var(--text-primary); cursor:pointer; box-shadow:${active ? '0 0 0 1px var(--vscode-focusBorder)' : 'none'};">${count} ${escapeHtml(label)}${active ? ' ✕' : ''}</button>`;
+	const label = localize(CORRECTION_FILTER_LABEL_KEYS[filter]);
+	const title = localizeFormat(active ? 'usage.corrections.filterActiveHint' : 'usage.corrections.filterHint', label);
+	return `<button type="button" class="correction-filter" data-correction-filter="${filter}" aria-pressed="${active}" title="${escapeHtml(title)}"><span class="correction-filter-count">${count}</span> ${escapeHtml(label)}</button>`;
 }
 
 /** The full pill row, including the escalating pill which filters across types. */
 function buildCorrectionFilterChipsHtml(c: CorrectionCounts): string {
 	return [
-		correctionFilterChipHtml(c.userCorrections, 'user corrections', 'user-correction'),
-		correctionFilterChipHtml(c.toolErrors, 'tool errors', 'tool-error'),
-		correctionFilterChipHtml(c.editRetries, 'edit retries', 'edit-retry'),
-		correctionFilterChipHtml(c.editSelfCorrections, 'edit self-corrections', 'edit-self-correction'),
-		correctionFilterChipHtml(c.agentSelfCorrections, 'agent self-corrections', 'agent-self-correction'),
-		correctionFilterChipHtml(c.escalatedUserCorrections, '📈 escalating', 'escalated', 'rgba(248,113,113,0.85)'),
+		correctionFilterChipHtml(c.userCorrections, 'user-correction'),
+		correctionFilterChipHtml(c.toolErrors, 'tool-error'),
+		correctionFilterChipHtml(c.editRetries, 'edit-retry'),
+		correctionFilterChipHtml(c.editSelfCorrections, 'edit-self-correction'),
+		correctionFilterChipHtml(c.agentSelfCorrections, 'agent-self-correction'),
+		correctionFilterChipHtml(c.escalatedUserCorrections, 'escalated'),
 	].filter(Boolean).join(' ');
+}
+
+function correctionFilterStatusText(report: CorrectionReport): string {
+	const sampled = report.repos.flatMap(repo => repo.sessions.flatMap(session => session.moments));
+	const shown = sampled.filter(moment => correctionMomentMatchesFilter(moment, activeCorrectionFilter)).length;
+	return activeCorrectionFilter
+		? localizeFormat('usage.corrections.filteredStatus', shown, sampled.length, localize(CORRECTION_FILTER_LABEL_KEYS[activeCorrectionFilter]))
+		: localizeFormat('usage.corrections.allStatus', sampled.length);
 }
 
 /** "Showing X of Y moments" bar so it is always clear what the list below is filtered to. */
 function buildCorrectionFilterStatusHtml(report: CorrectionReport): string {
-	const sampled = report.repos.flatMap(repo => repo.sessions.flatMap(session => session.moments));
-	const shown = sampled.filter(moment => correctionMomentMatchesFilter(moment, activeCorrectionFilter)).length;
-	const summary = activeCorrectionFilter
-		? `Showing <strong>${shown}</strong> of <strong>${sampled.length}</strong> listed correction moments — filtered by <strong>${escapeHtml(CORRECTION_FILTER_LABELS[activeCorrectionFilter])}</strong>`
-		: `Showing all <strong>${sampled.length}</strong> listed correction moments — no filter active`;
 	return `
-		<div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-top:10px; padding:6px 10px; border-radius:6px; background:var(--bg-tertiary); border-left:3px solid ${activeCorrectionFilter ? 'var(--vscode-focusBorder)' : 'transparent'}; font-size:11px; color:var(--text-secondary);">
-			<span id="corrections-filter-status">${summary}</span>
+		<div class="corrections-filter-summary">
+			<span id="corrections-filter-status" role="status" aria-live="polite">${escapeHtml(correctionFilterStatusText(report))}</span>
 			${activeCorrectionFilter ? buildCorrectionClearFilterButtonHtml() : ''}
 		</div>`;
 }
@@ -3466,70 +3462,42 @@ function buildCorrectionRepoSectionHtml(repo: CorrectionRepoGroup, activeFilter:
 	if (sessions.length === 0) { return ''; }
 	const shownMoments = sessions.reduce((sum, { moments }) => sum + moments.length, 0);
 	const sessionLabel = activeFilter
-		? `— ${sessions.length} of ${repo.sessions.length} session${repo.sessions.length !== 1 ? 's' : ''} match · ${shownMoments} moment${shownMoments !== 1 ? 's' : ''}`
-		: `— ${sessions.length} session${sessions.length !== 1 ? 's' : ''} with moments · ${shownMoments} moment${shownMoments !== 1 ? 's' : ''}`;
+		? localizeFormat('usage.corrections.repoFiltered', sessions.length, repo.sessions.length, shownMoments)
+		: localizeFormat('usage.corrections.repoSummary', sessions.length, shownMoments);
 	return `
-	<div style="margin-top:18px;">
-		<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
-			<div style="font-size:12px; font-weight:700; color:var(--text-primary);">
-				${escapeHtml(repo.repository)}
-				<span style="font-weight:400; color:var(--text-secondary);">${escapeHtml(sessionLabel)}</span>
-			</div>
+	<section class="correction-repository">
+		<div class="correction-repo-header">
+			<div><h3>${escapeHtml(repo.repository)}</h3><p class="correction-metadata">${escapeHtml(sessionLabel)}</p></div>
+			<div>
 			${buildCorrectionRepoActionsHtml(repo.repository)}
+			</div>
 		</div>
 		${sessions.map(({ session, moments }) => buildCorrectionSessionHtml(session, moments)).join('')}
-	</div>`;
+	</section>`;
 }
 
-/** The Corrections tab's contents, without the panel element: a filter click re-renders just this into the live panel. */
+function buildCorrectionResultsHtml(report: CorrectionReport): string {
+	const sections = report.repos.map(repo => buildCorrectionRepoSectionHtml(repo, activeCorrectionFilter)).join('');
+	if (sections || !activeCorrectionFilter) { return sections; }
+	return `<p class="corrections-state">${escapeHtml(localizeFormat('usage.corrections.emptyFilter', localize(CORRECTION_FILTER_LABEL_KEYS[activeCorrectionFilter])))}</p>`;
+}
+
 function buildCorrectionsTabContentHtml(report: CorrectionReport | null | undefined): string {
-	if (typeof report === 'undefined') {
-		return `
-		<div class="section">
-			<div class="section-title"><span>🔁</span><span>Corrections</span></div>
-			<div class="section-subtitle">Moments where the agent corrected itself after an error, or you had to correct the agent.</div>
-			<div style="margin-top:16px; padding:16px; background:var(--bg-tertiary); border-radius:8px; font-size:12px; color:var(--text-secondary); text-align:center;">
-				⏳ Scanning recent sessions for correction moments…
-			</div>
-		</div>`;
-	}
-
+	const heading = `<div class="section-title"><span class="codicon codicon-debug-restart" aria-hidden="true"></span><span>${escapeHtml(localize('usage.tab.corrections'))}</span></div>
+		<p class="corrections-intro">${escapeHtml(localize('usage.corrections.intro'))}</p>`;
 	if (!report || report.repos.length === 0) {
-		return `
-		<div class="section">
-			<div class="section-title"><span>🔁</span><span>Corrections</span></div>
-			<div class="section-subtitle">Moments where the agent corrected itself after an error, or you had to correct the agent.</div>
-			<div style="margin-top:16px; padding:16px; background:var(--bg-tertiary); border-radius:8px; font-size:12px; color:var(--text-secondary); text-align:center;">
-				✨ No correction moments detected in your recent sessions — nice and smooth!
-			</div>
-		</div>`;
+		const state = typeof report === 'undefined' ? 'usage.corrections.loading' : 'usage.corrections.empty';
+		return `<div class="section corrections-section" aria-busy="${typeof report === 'undefined'}">${heading}<p class="corrections-state" role="status">${escapeHtml(localize(state))}</p></div>`;
 	}
-
-	const summaryChips = buildCorrectionFilterChipsHtml(report.counts);
-	const repoSections = report.repos.map(repo => buildCorrectionRepoSectionHtml(repo, activeCorrectionFilter)).join('');
-	const statusBar = buildCorrectionFilterStatusHtml(report);
-	const emptyFilteredState = activeCorrectionFilter && !repoSections
-		? `<div style="margin-top:16px; padding:16px; background:var(--bg-tertiary); border-radius:8px; font-size:12px; color:var(--text-secondary); text-align:center;">
-				No <strong>${escapeHtml(CORRECTION_FILTER_LABELS[activeCorrectionFilter].toLowerCase())}</strong> appear in the detail sample below.
-				The pill counts cover every detected moment, while each long session only lists a capped sample of its moments — so a counted moment can sit outside this list.
-				<div style="margin-top:10px;">${buildCorrectionClearFilterButtonHtml()}</div>
-			</div>`
-		: '';
 
 	return `
-		<div class="section">
-			<div class="section-title"><span>🔁</span><span>Corrections</span></div>
-			<div class="section-subtitle">
-				Moments where the agent corrected itself after an error, or you had to correct the agent —
-				heuristic detection over each repository's ${report.sessionsPerRepo} most recent sessions with detected moments —
-				sessions without corrections are not listed. Summary counts include all detected moments; long sessions show a capped detail sample.
-				Pattern-based matches are candidates, not verdicts; open the session in the log viewer for full context.
-			</div>
-			<div style="font-size:11px; color:var(--text-secondary); margin-top:12px;">Filter the list below — select a pill to drill down, select it again to clear.</div>
-			<div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:6px;">${summaryChips}</div>
-			${statusBar}
-			${repoSections}
-			${emptyFilteredState}
+		<div class="section corrections-section">
+			${heading}
+			<details class="corrections-method"><summary>${escapeHtml(localize('usage.corrections.methodTitle'))}</summary><p>${escapeHtml(localizeFormat('usage.corrections.method', report.sessionsPerRepo))}</p></details>
+			<p class="corrections-filter-help" id="corrections-filter-help">${escapeHtml(localize('usage.corrections.filterHelp'))}</p>
+			<div class="corrections-filters" role="group" aria-label="${escapeHtml(localize('usage.corrections.filters'))}" aria-describedby="corrections-filter-help">${buildCorrectionFilterChipsHtml(report.counts)}</div>
+			${buildCorrectionFilterStatusHtml(report)}
+			<div class="corrections-results">${buildCorrectionResultsHtml(report)}</div>
 		</div>`;
 }
 
@@ -3543,7 +3511,22 @@ function buildCorrectionPromptForRepo(repository: string): string | null {
 	return repo ? buildCorrectionImprovementPrompt(repo) : null;
 }
 
-/** Handles a click on either the "Ask Copilot to fix this" or "Copy prompt" correction button. Returns true if handled. */
+async function copyCorrectionPrompt(button: HTMLButtonElement, prompt: string): Promise<void> {
+	const status = button.closest('.correction-repo-header')?.querySelector<HTMLElement>('.correction-action-status');
+	button.disabled = true;
+	if (status) { status.textContent = ''; }
+	try {
+		if (!navigator.clipboard?.writeText) { throw new Error('Clipboard API unavailable'); }
+		await navigator.clipboard.writeText(prompt);
+		if (status) { status.textContent = localize('usage.corrections.copied'); }
+	} catch (error) {
+		console.error('Failed to copy correction prompt', error);
+		if (status) { status.textContent = localize('usage.corrections.copyFailed'); }
+	} finally {
+		button.disabled = false;
+	}
+}
+
 function handleCorrectionPromptButtonClick(target: HTMLElement): boolean {
 	const askCopilotButton = target.closest<HTMLButtonElement>('button.correction-ask-copilot');
 	if (askCopilotButton) {
@@ -3557,11 +3540,7 @@ function handleCorrectionPromptButtonClick(target: HTMLElement): boolean {
 		const repository = copyPromptButton.getAttribute('data-correction-repo');
 		const prompt = repository ? buildCorrectionPromptForRepo(repository) : null;
 		if (prompt) {
-			navigator.clipboard.writeText(prompt).then(() => {
-				const original = copyPromptButton.textContent;
-				copyPromptButton.textContent = '✅ Copied!';
-				setTimeout(() => { copyPromptButton.textContent = original; }, 2000);
-			});
+			void copyCorrectionPrompt(copyPromptButton, prompt);
 		}
 		return true;
 	}
@@ -3575,8 +3554,10 @@ function wireCorrectionInteractions(): void {
 	panel.addEventListener('click', (event) => {
 		const target = event.target as HTMLElement;
 		if (target.closest('button.correction-clear-filter')) {
+			const previousFilter = activeCorrectionFilter;
 			activeCorrectionFilter = null;
-			renderCorrectionsPanel();
+			updateCorrectionFilterResults();
+			panel.querySelector<HTMLButtonElement>(`button[data-correction-filter="${previousFilter}"]`)?.focus();
 			return;
 		}
 		const filterButton = target.closest<HTMLButtonElement>('button[data-correction-filter]');
@@ -3584,7 +3565,7 @@ function wireCorrectionInteractions(): void {
 			const filter = filterButton.getAttribute('data-correction-filter') as CorrectionFilter | null;
 			if (!filter || !CORRECTION_FILTERS.includes(filter)) { return; }
 			activeCorrectionFilter = activeCorrectionFilter === filter ? null : filter;
-			renderCorrectionsPanel();
+			updateCorrectionFilterResults();
 			return;
 		}
 		if (handleCorrectionPromptButtonClick(target)) { return; }
@@ -3598,11 +3579,28 @@ function wireCorrectionInteractions(): void {
 	});
 }
 
-function renderCorrectionsPanel(): void {
+/** Keep the filter controls and live region mounted so keyboard focus and announcements survive. */
+function updateCorrectionFilterResults(): void {
 	const panel = document.getElementById('tab-panel-corrections');
-	if (!panel) { return; }
-	// The delegated click listener lives on the panel itself, which this keeps in place.
-	setHtml(panel, buildCorrectionsTabContentHtml(currentCorrectionReport));
+	const report = currentCorrectionReport;
+	if (!panel || !report) { return; }
+	panel.querySelectorAll<HTMLButtonElement>('button[data-correction-filter]').forEach(button => {
+		const filter = button.dataset.correctionFilter as CorrectionFilter;
+		const active = activeCorrectionFilter === filter;
+		button.setAttribute('aria-pressed', String(active));
+		button.title = localizeFormat(active ? 'usage.corrections.filterActiveHint' : 'usage.corrections.filterHint', localize(CORRECTION_FILTER_LABEL_KEYS[filter]));
+	});
+	const summary = panel.querySelector<HTMLElement>('.corrections-filter-summary');
+	const status = panel.querySelector<HTMLElement>('#corrections-filter-status');
+	const results = panel.querySelector<HTMLElement>('.corrections-results');
+	if (status) { status.textContent = correctionFilterStatusText(report); }
+	summary?.querySelector('.correction-clear-filter')?.remove();
+	if (activeCorrectionFilter && summary) {
+		const clear = el('button', 'correction-clear-filter', localize('usage.corrections.clear'));
+		clear.type = 'button';
+		summary.append(clear);
+	}
+	if (results) { setHtml(results, buildCorrectionResultsHtml(report)); }
 }
 
 

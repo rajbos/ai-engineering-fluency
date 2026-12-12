@@ -52,6 +52,9 @@ describe('usageLeafTabButtons', () => {
 		const buttons = usageLeafTabButtons(input('worktrees'));
 		const active = allUsageTabs().filter(tab => buttons[tab].includes('class="tab-button active"'));
 		assert.deepEqual(active, ['worktrees']);
+		for (const tab of allUsageTabs()) {
+			assert.ok(buttons[tab].includes(`aria-pressed="${tab === 'worktrees'}"`), `${tab} has the wrong selected state`);
+		}
 	});
 
 	test('shows the badge counts only when they are non-zero', () => {
