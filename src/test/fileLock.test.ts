@@ -8,6 +8,7 @@ import {
 	acquireFileLock,
 	DEFAULT_LOCK_STALE_MS,
 	defaultIsOwnerAlive,
+	HOST_VERDICT_TTL_MS,
 	evaluateLock,
 	type LockOwner,
 	type LockRecord,
@@ -605,6 +606,56 @@ test('defaultIsOwnerAlive (Windows): the check does not block the event loop whi
 
 test('defaultIsOwnerAlive (Windows): this process is alive without asking tasklist', async () => {
 	assert.equal(await defaultIsOwnerAlive(1, windows(async () => { throw new Error('must not run'); })), true);
+});
+
+// Spawning tasklist blocks the event loop even through the async API (process creation runs on the
+// calling thread), so a confirmed host verdict is reused while a waiter polls the lock.
+const countingTasklist = (image: string) => {
+	const runner = async () => { runner.runs++; return `"${image}","4242","Console","1","1 K"\r\n`; };
+	runner.runs = 0;
+	return runner;
+};
+
+test('defaultIsOwnerAlive (Windows): a confirmed host verdict is reused until it expires', async () => {
+	const tasklist = countingTasklist('Code.exe');
+	const hostVerdicts = new Map<number, number>();
+	let now = 1_000_000;
+	const deps = { ...windows(tasklist), hostVerdicts, now: () => now };
+	assert.equal(await defaultIsOwnerAlive(4242, deps), true);
+	now += HOST_VERDICT_TTL_MS - 1;
+	assert.equal(await defaultIsOwnerAlive(4242, deps), true);
+	assert.equal(tasklist.runs, 1, 'second check within the TTL spawns nothing');
+	now += 1;
+	assert.equal(await defaultIsOwnerAlive(4242, deps), true);
+	assert.equal(tasklist.runs, 2, 'an expired verdict is checked again');
+});
+
+test('defaultIsOwnerAlive (Windows): a remembered holder whose pid is gone is still dead', async () => {
+	const tasklist = countingTasklist('Code.exe');
+	const hostVerdicts = new Map<number, number>();
+	assert.equal(await defaultIsOwnerAlive(4242, { ...windows(tasklist), hostVerdicts }), true);
+	assert.equal(await defaultIsOwnerAlive(4242, { ...windows(tasklist, goneErr), hostVerdicts }), false);
+	assert.equal(tasklist.runs, 1);
+});
+
+test('defaultIsOwnerAlive (Windows): a non-host image and a failed probe are not remembered', async () => {
+	const hostVerdicts = new Map<number, number>();
+	const notepad = countingTasklist('notepad.exe');
+	assert.equal(await defaultIsOwnerAlive(4242, { ...windows(notepad), hostVerdicts }), false);
+	assert.equal(await defaultIsOwnerAlive(4242, { ...windows(notepad), hostVerdicts }), false);
+	assert.equal(notepad.runs, 2);
+	let failures = 0;
+	const failing = async () => { failures++; throw new Error('ETIMEDOUT'); };
+	assert.equal(await defaultIsOwnerAlive(4242, { ...windows(failing), hostVerdicts }), true);
+	assert.equal(await defaultIsOwnerAlive(4242, { ...windows(failing), hostVerdicts }), true);
+	assert.equal(failures, 2, 'a presumed-alive guess is asked again, never cached');
+	assert.equal(hostVerdicts.size, 0);
+});
+
+test('defaultIsOwnerAlive (Windows): expired verdicts are pruned', async () => {
+	const hostVerdicts = new Map<number, number>([[7, 10], [8, 20]]);
+	await defaultIsOwnerAlive(4242, { ...windows(countingTasklist('Code.exe')), hostVerdicts, now: () => 1000 });
+	assert.deepEqual([...hostVerdicts.keys()], [4242]);
 });
 
 test('defaultIsOwnerAlive (non-Windows): a live pid is alive, a gone pid is dead, and tasklist is never used', async () => {
