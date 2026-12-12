@@ -14,7 +14,7 @@ Detects which of the five releasable components have changed, bumps their versio
 | Component | Version file | Last release tag prefix | Workflow to run after merge |
 |-----------|-------------|------------------------|----------------------------|
 | **VS Code extension** | `vscode-extension/package.json` → `version` | `vscode/v` | `release.yml` (Actions → _Extensions - Release_ → Run workflow) |
-| **CLI** | `cli/package.json` → `version` | `cli/v` | `cli-publish.yml` (Actions → _CLI - Publish to npm and GitHub_ → Run workflow) |
+| **CLI** | `cli/package.json` → `version` | `cli/v` | `cli-publish.yml` (push a `cli/v` tag; never Run workflow, which re-bumps the version, see Step 11) |
 | **Visual Studio extension** | `visualstudio-extension/src/AIEngineeringFluency/source.extension.vsixmanifest` → `Identity.Version` | `vs/v` | `visualstudio-publish.yml` (Actions → _Visual Studio Extension - Publish_ → Run workflow, set `publish_marketplace: true`; plus a `vs/v` tag for the GitHub release, see Step 11) |
 | **JetBrains plugin** | `jetbrains-plugin/gradle.properties` → `pluginVersion` | `jetbrains/v` | `jetbrains-publish.yml` — triggered by pushing a `jetbrains/vX.Y.Z` tag (see Step 11) |
 | **Desktop app** | `desktop/package.json` → `version` | `desktop/v` | `desktop-publish.yml` — triggered by pushing a `desktop/vX.Y.Z` tag (see Step 11); a manual run only builds an installer and releases nothing |
@@ -244,7 +244,7 @@ After the PR is created, output a clear summary:
 - Optionally set `publish_marketplace: true` (default: true for workflow_dispatch)
 
 #### 2. CLI (if bumped)
-- Go to **Actions → CLI - Publish to npm and GitHub → Run workflow** (on `main`)
+- Push a `cli/vX.X.X` tag on `main` (see Step 11); do not use Run workflow, which bumps the version a second time
 - This publishes **@rajbos/ai-engineering-fluency@X.X.X** to npm
 
 #### 3. Visual Studio Extension (if bumped)
