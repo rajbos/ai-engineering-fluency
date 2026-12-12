@@ -189,12 +189,21 @@ function parseUsageTabs() {
   return new Set([...block[1].matchAll(/['"]([\w-]+)['"]/g)].map((m) => m[1]));
 }
 
-/** Diagnostics tabs, from the `data-tab="…"` buttons its shell renders. */
+/**
+ * Diagnostics tabs, from the `data-tab="…"` buttons its shell renders. The
+ * shell is split across files (the About group lives in `about/`), so every
+ * non-test `.ts` file under `webview/diagnostics/` is read, not just main.ts.
+ */
 function parseDiagnosticsTabs() {
-  const src = read(PATHS.diagnosticsMain);
-  const tabs = new Set([...src.matchAll(/data-tab="([\w-]+)"/g)].map((m) => m[1]));
-  // The selector-building call sites use a template literal, not a literal name.
-  tabs.delete('${tabId}');
+  const dir = path.dirname(PATHS.diagnosticsMain);
+  const files = fs.readdirSync(dir, { recursive: true })
+    .map(String)
+    .filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts'));
+  const tabs = new Set();
+  for (const f of files) {
+    const src = read(path.join(dir, f));
+    for (const m of src.matchAll(/data-tab="([\w-]+)"/g)) { tabs.add(m[1]); }
+  }
   return tabs;
 }
 
