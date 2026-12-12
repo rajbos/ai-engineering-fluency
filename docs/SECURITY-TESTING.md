@@ -72,19 +72,19 @@ Each row is a threat and the check that tests or prevents it.
 
 | Check | STRIDE | Threat | Check / pen-test action | Tier | Status |
 |---|---|---|---|---|---|
-| SS-01 | S | Forged or replayed session cookie, bearer token or OAuth callback (state/CSRF) | Fuzz session and token handling; verify OAuth `state` and redirect URI validation; cookie flags (`HttpOnly`, `Secure`, `SameSite`) | Manual | Gap |
+| SS-01 | S | Forged or replayed session cookie, bearer token or OAuth callback (state/CSRF) | Fuzz session and token handling; verify OAuth `state` and redirect URI validation; cookie flags (`HttpOnly`, `Secure`, `SameSite`). Automated in `sharing-server/src/test/authSpoofing.test.ts` and `cookieSecurity.test.ts`; open items: cookie sessions cannot be revoked server-side (sign-out only clears the browser copy) and org membership is checked only at sign-in, so a removed member keeps dashboard access until the 7-day cookie expires | Manual + PR | Partial |
 | SS-02 | S | Uploader claims another user's identity | Verify identity is derived only from the authenticated principal, never from body or query | PR | Have (`sharing-server/src/test/uploaderIdentity.test.ts`) |
-| SS-03 | T | State-changing routes accept cross-site requests | CSRF test on every non-GET route and on logout/admin actions | Manual | Gap |
+| SS-03 | T | State-changing routes accept cross-site requests | CSRF test on every non-GET route and on logout/admin actions (`sharing-server/src/test/csrf.test.ts`: routes enumerated from the app; non-GET routes are bearer-only, cookie GET pages are read-only, no CORS) | PR | Have |
 | SS-04 | T | Upload payload alters another user's data or injects stored script | Boundary-value and malformed upload tests; stored-XSS sentinel in every uploaded string (`sharing-server/src/test/uploadSecurity.test.ts`) | PR | Have |
 | SS-05 | R | Admin actions leave no audit trail | Review which admin and delete actions are logged and for how long ([review](#ss-05-admin-audit-trail-review)); `auditLog.test.ts` covers the audited actions | Manual + PR | Have |
-| SS-06 | I | IDOR: user A reads user B's personal data via ids or query params | Authorization matrix: anonymous / user A / user B / admin against every route | PR | Partial |
+| SS-06 | I | IDOR: user A reads user B's personal data via ids or query params | Authorization matrix: anonymous / user A / user B / admin against every route (`sharing-server/src/test/authzMatrix.test.ts`; fails when a new route is not classified) | PR | Have |
 | SS-07 | I | Team surfaces leak peer identity or label-to-peer pairing | Sentinel tests over full HTML, embedded scripts, JSON, CSV (contract in `sharing-server/AGENTS.md`) | PR | Have |
 | SS-08 | I | Personalized responses cached by a proxy | Assert `Cache-Control: private, no-store` on personal, team and admin responses, exports, redirects and API errors (`sharing-server/src/test/cacheControl.test.ts`) | PR | Have |
-| SS-09 | I | Error pages, stack traces or headers disclose internals | Review error handling and response headers | Manual | Gap |
+| SS-09 | I | Error pages, stack traces or headers disclose internals | Review error handling and response headers; `errorDisclosure.test.ts` forces database, network and unhandled errors and asserts generic responses with no exception text or server banner headers | PR + Manual | Have |
 | SS-10 | T/I | XSS in server-rendered pages | Verify CSP nonce coverage (`securityHeaders.ts`) and escaping on every rendered field; CSP evaluator pass | PR + Manual | Partial |
 | SS-11 | T/I | SQL injection or unsafe query construction | Static review of `db.ts` and routes for string-built SQL; fuzz query params | Sched | Gap |
 | SS-12 | D | Large or many uploads, expensive aggregate queries, unauthenticated floods | Body size limits, rate limiting, query-cost review, period-parameter abuse | Manual | Gap |
-| SS-13 | E | Non-admin reaches admin routes or the breakdown page | Server-side authz test for every admin route; no reliance on hidden links | PR | Partial |
+| SS-13 | E | Non-admin reaches admin routes or the breakdown page | Server-side authz test for every admin route; no reliance on hidden links | PR | Have (`sharing-server/src/test/adminAuthz.test.ts`) |
 | SS-14 | E | Downstream `extend` routes bypass the contract | Document and test that `createApp({ extend })` routes must authenticate | Manual | Gap |
 | SS-15 | T | Container image or deploy pipeline compromise | Scan the `ghcr.io` image (CVE scan), run as non-root, minimal base, verify attestation | Sched | Gap |
 | SS-16 | I | Secrets (OAuth client secret, DB path) leak through config, logs or the image | Secret scan of the image and config docs; log review | Sched | Gap |
