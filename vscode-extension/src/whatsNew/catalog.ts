@@ -112,6 +112,34 @@ export const WHATS_NEW_MAX_ANNOUNCEMENT_AGE_DAYS = 60;
  */
 export const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
 	{
+		version: '0.22.0',
+		date: '2026-12-12',
+		headlineKey: 'whatsNew.release.0.22.0.headline',
+		features: [
+			{
+				id: 'efficiency.compare-tab',
+				titleKey: 'whatsNew.feature.efficiency.compare-tab.title',
+				descriptionKey: 'whatsNew.feature.efficiency.compare-tab.description',
+				kind: 'tab',
+				surface: { view: 'efficiency', tab: 'compare' },
+			},
+			{
+				id: 'usage.optimization-backlog',
+				titleKey: 'whatsNew.feature.usage.optimization-backlog.title',
+				descriptionKey: 'whatsNew.feature.usage.optimization-backlog.description',
+				kind: 'section',
+				surface: { view: 'usage', tab: 'insights', anchor: 'section-optimization-backlog' },
+			},
+			{
+				id: 'efficiency.vendors-tab',
+				titleKey: 'whatsNew.feature.efficiency.vendors-tab.title',
+				descriptionKey: 'whatsNew.feature.efficiency.vendors-tab.description',
+				kind: 'tab',
+				surface: { view: 'efficiency', tab: 'vendors' },
+			},
+		],
+	},
+	{
 		version: '0.21.0',
 		date: '2026-11-26',
 		headlineKey: 'whatsNew.release.0.21.0.headline',
