@@ -620,3 +620,18 @@ test('a second analyze of the same file version shares the queued request, and a
 	assert.equal(workers[0].received.filter((r) => 'path' in r && r.path === 'shared').length, 2, 'one request per file version');
 	await pool.dispose();
 });
+
+test('a failed shared analysis rejects every caller of it and is forgotten, so the next call for the file submits afresh', async () => {
+	const { pool, workers } = makePool({ size: 1 });
+	const first = pool.analyze('flaky.json', 3, 4);
+	const joiner = pool.analyze('flaky.json', 3, 4, undefined, undefined, 'high');
+	assert.equal(workers[0].received.length, 1, 'joined, not sent twice');
+	workers[0].reply({ type: 'result', id: workers[0].received[0].id, ok: false, error: 'Error: EBUSY', code: 'EBUSY' });
+	await assert.rejects(first, (e: unknown) => e instanceof AnalysisWorkerError && e.code === 'EBUSY');
+	await assert.rejects(joiner, (e: unknown) => e instanceof AnalysisWorkerError && e.code === 'EBUSY');
+	const retry = pool.analyze('flaky.json', 3, 4);
+	assert.equal(workers[0].received.length, 2, 'the retry is a new request, not the settled failure');
+	workers[0].reply({ type: 'result', id: workers[0].received[1].id, ok: true, result: entry(11) });
+	assert.equal((await retry).tokens, 11);
+	await pool.dispose();
+});

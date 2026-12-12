@@ -188,6 +188,12 @@ export class AnalysisWorkerPool {
 	 * Analyses under way, by path|mtime|size. A second caller for the same file version (Wrapped reaching a file the
 	 * startup scan or the full-year chart walk already queued) waits on that request instead of queueing an identical
 	 * one behind it; a high-priority joiner moves the queued request forward.
+	 *
+	 * The key leaves out `existingRepository` and `copilotCliKinds` on purpose: both describe the file, not the caller
+	 * (the repository its cache entry already holds, and how this window's discovery classified the session), and every
+	 * caller reads them from the same host state, so two callers of one file version pass the same values. A joiner
+	 * shares the first request's outcome, failure included, exactly as if it had made that request; a settled request
+	 * is forgotten at once, so the next call for the file submits afresh.
 	 */
 	private readonly analyses = new SharedInFlight<SessionFileCache>();
 	private nextRequestId = 1;

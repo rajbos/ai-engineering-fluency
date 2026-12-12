@@ -5911,6 +5911,14 @@ class CopilotTokenTracker implements vscode.Disposable {
 	}
 
 	/**
+	 * No full-year data yet, none being built (currentFullDailyStats stays empty until a walk ends, so on a cold cache
+	 * every refresh meanwhile used to start another walk over every session file), and no open Chart building its own.
+	 */
+	private fullYearBackfillWanted(): boolean {
+		return !this.currentFullDailyStats && this._pendingFullYearBackfills.size === 0 && !this.chartPanel;
+	}
+
+	/**
 	 * Whether this run's discovery can't be trusted to be complete, and the one-time full-year
 	 * chart backfill (calculateDailyStats(365, sessionFiles)) must therefore be skipped.
 	 *
@@ -5930,14 +5938,6 @@ class CopilotTokenTracker implements vscode.Disposable {
 	 * on a transient empty-discovery run too, and still hit the exact bug this guard exists to avoid
 	 * if only `preloaded` were checked.
 	 */
-	/**
-	 * No full-year data yet, none being built (currentFullDailyStats stays empty until a walk ends, so on a cold cache
-	 * every refresh meanwhile used to start another walk over every session file), and no open Chart building its own.
-	 */
-	private fullYearBackfillWanted(): boolean {
-		return !this.currentFullDailyStats && this._pendingFullYearBackfills.size === 0 && !this.chartPanel;
-	}
-
 	private isDiscoveryUntrustworthyForBackfill(sessionFiles: string[], preloaded: SessionFilePreload[]): boolean {
 		return this.sessionDiscovery.lastDiscoveryHadError
 			|| (sessionFiles.length === 0 && (preloaded.length > 0 || this.cacheManager.cache.size > 0));
