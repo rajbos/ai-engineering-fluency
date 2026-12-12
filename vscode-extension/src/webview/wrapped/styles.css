@@ -287,6 +287,13 @@ body {
 	.slide.hero-beside .display {
 		font-size: clamp(30px, 8.6cqw, 104px);
 	}
+
+	/* The model highlights are single sentences: let them run under the scene to the slide's full
+	   width instead of wrapping in the text column. The negative margin cancels the padding-right
+	   above, expressed against the column: 48% of the slide is 48/52 = 92.3077% of the column. */
+	.slide.hero-beside .highlights {
+		margin-right: calc(-1 * min(92.3077%, 518px));
+	}
 }
 
 .kicker {
@@ -488,7 +495,6 @@ body {
 }
 
 .highlight {
-	max-width: 36em;
 	margin: 0;
 	color: var(--ink-soft);
 	font-size: 14px;
