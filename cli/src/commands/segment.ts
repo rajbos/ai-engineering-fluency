@@ -370,9 +370,9 @@ function parseApiUsageEnvelope(envelope: unknown): ApiUsageValues {
 		throw new Error('serve API response has no data object');
 	}
 	const record = data as Record<string, unknown>;
-	const updatedAt = typeof generatedAt === 'string' && !Number.isNaN(Date.parse(generatedAt))
-		? generatedAt
-		: new Date().toISOString();
+	// Re-serialized rather than copied, so only a well-formed timestamp reaches the cache file.
+	const generatedMs = typeof generatedAt === 'string' ? Date.parse(generatedAt) : Number.NaN;
+	const updatedAt = new Date(Number.isNaN(generatedMs) ? Date.now() : generatedMs).toISOString();
 
 	// Documented empty-machine payload: /usage returns {} when no session files were found.
 	if (Object.keys(record).length === 0) {
@@ -387,11 +387,55 @@ function parseApiUsageEnvelope(envelope: unknown): ApiUsageValues {
 	if (todayTokens === undefined || monthTokens === undefined || last30DaysTokens === undefined) {
 		throw new Error('serve API /usage payload is missing period token counts');
 	}
-	const budget = record.budget === undefined ? null : record.budget;
-	if (budget !== null && (typeof budget !== 'object' || Array.isArray(budget))) {
+	// A budget that fails validation (e.g. a value a newer server added) is dropped, not fatal:
+	// the token totals are still good, so the segment just shows them without the budget suffix.
+	let budget: BudgetStatus | null = null;
+	if (record.budget !== undefined && record.budget !== null) {
+		try {
+			budget = parseApiBudget(record.budget);
+		} catch {
+			budget = null;
+		}
+	}
+	return { todayTokens, monthTokens, last30DaysTokens, budget, updatedAt };
+}
+
+/** Picks one of the allowed string values, or throws: the API value is never copied as-is. */
+function apiEnum<T extends string>(value: unknown, allowed: readonly T[], field: string): T {
+	const match = allowed.find((candidate) => candidate === value);
+	if (match === undefined) { throw new Error(`serve API budget field ${field} is malformed`); }
+	return match;
+}
+
+/** A finite number from the API, or throws. */
+function apiNumber(value: unknown, field: string): number {
+	if (typeof value !== 'number' || !Number.isFinite(value)) { throw new Error(`serve API budget field ${field} is malformed`); }
+	return value;
+}
+
+/**
+ * Rebuilds the budget from the known BudgetStatus fields only. The entry is persisted to the
+ * segment cache file, so a server response must not put unchecked values or extra keys on disk.
+ */
+function parseApiBudget(value: unknown): BudgetStatus {
+	if (typeof value !== 'object' || value === null || Array.isArray(value)) {
 		throw new Error('serve API budget field is malformed');
 	}
-	return { todayTokens, monthTokens, last30DaysTokens, budget: budget as BudgetStatus | null, updatedAt };
+	const b = value as Record<string, unknown>;
+	const monthKey = typeof b.monthKey === 'string' ? /^(\d{4})-(\d{2})$/.exec(b.monthKey) : null;
+	if (!monthKey) { throw new Error('serve API budget field monthKey is malformed'); }
+	return {
+		kind: apiEnum(b.kind, ['tokens', 'cost'] as const, 'kind'),
+		unit: apiEnum(b.unit, ['tokens', 'USD'] as const, 'unit'),
+		limit: apiNumber(b.limit, 'limit'),
+		spent: apiNumber(b.spent, 'spent'),
+		pct: apiNumber(b.pct, 'pct'),
+		state: apiEnum(b.state, ['ok', 'warning', 'exceeded'] as const, 'state'),
+		warningThresholdPct: apiNumber(b.warningThresholdPct, 'warningThresholdPct'),
+		exceededThresholdPct: apiNumber(b.exceededThresholdPct, 'exceededThresholdPct'),
+		period: apiEnum(b.period, ['month'] as const, 'period'),
+		monthKey: `${monthKey[1]}-${monthKey[2]}`,
+	};
 }
 
 /**
