@@ -266,7 +266,7 @@ import {
 	toUsageAnalysisDeps,
 	type SessionAnalyzerDeps,
 } from './analysis/sessionFileAnalyzer';
-import { AnalysisWorkerPool } from './analysis/analysisWorkerPool';
+import { AnalysisWorkerPool, type AnalysisPriority } from './analysis/analysisWorkerPool';
 import { computeAnalysisPoolSize, decideAnalysisPool } from './analysis/poolConfig';
 import { ExclusiveRunner } from './analysis/exclusiveRunner';
 import { CustomizationScanCache } from './customizationScanCache';
@@ -5930,6 +5930,14 @@ class CopilotTokenTracker implements vscode.Disposable {
 	 * on a transient empty-discovery run too, and still hit the exact bug this guard exists to avoid
 	 * if only `preloaded` were checked.
 	 */
+	/**
+	 * No full-year data yet, none being built (currentFullDailyStats stays empty until a walk ends, so on a cold cache
+	 * every refresh meanwhile used to start another walk over every session file), and no open Chart building its own.
+	 */
+	private fullYearBackfillWanted(): boolean {
+		return !this.currentFullDailyStats && this._pendingFullYearBackfills.size === 0 && !this.chartPanel;
+	}
+
 	private isDiscoveryUntrustworthyForBackfill(sessionFiles: string[], preloaded: SessionFilePreload[]): boolean {
 		return this.sessionDiscovery.lastDiscoveryHadError
 			|| (sessionFiles.length === 0 && (preloaded.length > 0 || this.cacheManager.cache.size > 0));
@@ -6158,7 +6166,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		// cost this PR exists to cut. A follower that skips this still renders correctly: every
 		// lastFullDailyStats read elsewhere already falls back to lastDailyStats or computes its own
 		// full-year data lazily on demand (e.g. when Chart is opened).
-		if (isLeader && !this.currentFullDailyStats && !this.chartPanel && !this.isDiscoveryUntrustworthyForBackfill(sessionFiles, preloaded)) {
+		if (isLeader && this.fullYearBackfillWanted() && !this.isDiscoveryUntrustworthyForBackfill(sessionFiles, preloaded)) {
 			// Tracked (not just detached) so clearCache() can wait it out — see
 			// _pendingFullYearBackfills' own doc comment.
 			this.trackFullYearBackfill(this.calculateDailyStats(365, sessionFiles));
@@ -9054,11 +9062,15 @@ class CopilotTokenTracker implements vscode.Disposable {
 
 
 	// Cached versions of session file reading methods
-	public async getSessionFileDataCached(sessionFilePath: string, mtime: number, fileSize: number): Promise<SessionFileCache> {
+	/**
+	 * `priority: 'high'` is for a view the user is waiting on (Wrapped): its parses go ahead of the
+	 * background scans' queued ones in the worker pool, see AnalysisPriority.
+	 */
+	public async getSessionFileDataCached(sessionFilePath: string, mtime: number, fileSize: number, priority: AnalysisPriority = 'normal'): Promise<SessionFileCache> {
 		const cached = this.getCachedSessionData(sessionFilePath);
 		if (isFullCacheHit(cached, mtime, fileSize)) {
 			if (cached.debugLogInputTokens === undefined && !cached.debugLogChecked) {
-				const supplemented = await this.supplementCachedSessionWithDebugLog(cached, sessionFilePath, fileSize);
+				const supplemented = await this.supplementCachedSessionWithDebugLog(cached, sessionFilePath, fileSize, priority);
 				if (supplemented) { return supplemented; }
 			}
 			this._cacheHits++;
@@ -9066,7 +9078,8 @@ class CopilotTokenTracker implements vscode.Disposable {
 		}
 
 		this._cacheMisses++;
-		const sessionData = await this.analyzeSessionFileOffHostThread(sessionFilePath, mtime, fileSize, cached);
+		// The pool shares a parse already under way for this file version (another view's walk) instead of queueing a second one.
+		const sessionData = await this.analyzeSessionFileOffHostThread(sessionFilePath, mtime, fileSize, cached, priority);
 		// Re-read: a concurrent details parse may have written a placeholder while we analyzed.
 		const toStore = resolveFullResultAgainstCurrent(sessionData, this.getCachedSessionData(sessionFilePath));
 		this.setCachedSessionData(sessionFilePath, toStore, fileSize);
@@ -9086,18 +9099,15 @@ class CopilotTokenTracker implements vscode.Disposable {
 		return adapter?.getSessionKinds?.(sessionFile) ?? [];
 	}
 
-	private analyzeSessionFileOffHostThread(sessionFilePath: string, mtime: number, fileSize: number, previous: SessionFileCache | undefined): Promise<SessionFileCache> {
+	private analyzeSessionFileOffHostThread(sessionFilePath: string, mtime: number, fileSize: number, previous: SessionFileCache | undefined, priority: AnalysisPriority = 'normal'): Promise<SessionFileCache> {
 		const inProcess = () => _analyzeSessionFile(this.analyzerDeps, sessionFilePath, mtime, fileSize, previous);
 		if (this.windsurf.isWindsurfSessionFile(sessionFilePath)) { return inProcess(); }
 		const kinds = this.copilotCliKindsFor(sessionFilePath);
-		return this.runOffHostThread((pool) => pool.analyze(sessionFilePath, mtime, fileSize, previous?.repository, kinds), inProcess);
+		return this.runOffHostThread((pool) => pool.analyze(sessionFilePath, mtime, fileSize, previous?.repository, kinds, priority), inProcess);
 	}
 
-	private async supplementCachedSessionWithDebugLog(cached: SessionFileCache, sessionFilePath: string, fileSize: number): Promise<SessionFileCache | null> {
-		const supplemented = await this.runOffHostThread(
-			(pool) => pool.supplement(cached, sessionFilePath),
-			() => _supplementCacheWithDebugLog(cached, sessionFilePath),
-		);
+	private async supplementCachedSessionWithDebugLog(cached: SessionFileCache, sessionFilePath: string, fileSize: number, priority: AnalysisPriority = 'normal'): Promise<SessionFileCache | null> {
+		const supplemented = await this.runOffHostThread((pool) => pool.supplement(cached, sessionFilePath, priority), () => _supplementCacheWithDebugLog(cached, sessionFilePath));
 		if (!supplemented) {
 			// No usable debug log: remember that so the lookup is not repeated for this entry.
 			this.setCachedSessionData(sessionFilePath, { ...cached, debugLogChecked: true as const }, fileSize);

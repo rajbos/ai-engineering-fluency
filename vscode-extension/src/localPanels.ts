@@ -10,6 +10,7 @@ import { WorkItemsPanel } from './workItemsPanel';
 import { WrappedPanel } from './wrappedPanel';
 import { getSkippedSessionFiles } from '../../src/utils/safeFileRead';
 import type { FeatureViewId } from './whatsNew/catalog';
+import type { AnalysisPriority } from './analysis/analysisWorkerPool';
 
 /**
  * The commands that open the local panels a What's New feature can live in, by catalog view id.
@@ -34,7 +35,7 @@ export interface LocalPanelsTrackerSource extends RepoHeatmapTrackerSource {
 	};
 	getEditorTypeFromPath(sessionFile: string): string;
 	statSessionFile(sessionFile: string): Promise<{ mtime: Date; size: number }>;
-	getSessionFileDataCached(sessionFile: string, mtime: number, size: number): Promise<SessionFileCache>;
+	getSessionFileDataCached(sessionFile: string, mtime: number, size: number, priority?: AnalysisPriority): Promise<SessionFileCache>;
 	showChartByMonth(): Promise<void>;
 	/** Records that the user opened a view, so What's New does not announce what they already found. */
 	recordViewVisit(view: FeatureViewId): void;
@@ -57,8 +58,9 @@ export function registerLocalPanels(context: vscode.ExtensionContext, tracker: L
 		loadSession: async (file, cutoffMs) => {
 			const { mtime, size } = await tracker.statSessionFile(file);
 			const mtimeMs = mtime.getTime();
-			// A file last written before the window cannot hold activity inside it.
-			return mtimeMs < cutoffMs ? { mtimeMs } : { mtimeMs, session: await tracker.getSessionFileDataCached(file, mtimeMs, size) };
+			// A file last written before the window cannot hold activity inside it. High priority: the
+			// user is watching this panel load, so its parses go ahead of the background scans' queue.
+			return mtimeMs < cutoffMs ? { mtimeMs } : { mtimeMs, session: await tracker.getSessionFileDataCached(file, mtimeMs, size, 'high') };
 		},
 		tooLargeFiles: () => new Set(getSkippedSessionFiles().map(skipped => skipped.file)),
 		openChartByMonth: () => tracker.showChartByMonth(),
