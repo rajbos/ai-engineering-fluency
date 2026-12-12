@@ -47,6 +47,8 @@ export interface WrappedHost {
 	getEditorName(sessionFile: string): string;
 	/** Sessions whose files are gone but whose usage was retained, active on or after `cutoffMs`. */
 	getRetainedSessions(liveFiles: readonly string[], cutoffMs: number): SessionAggregateInput[];
+	/** Called every time the panel is opened or revealed, so What's New knows the user found it. */
+	onShown(): void;
 	warn(message: string): void;
 }
 
@@ -179,6 +181,7 @@ export class WrappedPanel {
 
 	/** Opens the panel, or reveals it when already open. */
 	show(): void {
+		this.host.onShown();
 		if (this.panel) { this.panel.reveal(); return; }
 		const panel = vscode.window.createWebviewPanel(
 			WRAPPED_VIEW_TYPE,

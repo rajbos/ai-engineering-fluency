@@ -460,8 +460,18 @@ test('_runRefreshCore() skips the one-time full-year chart backfill when discove
 	// a generation-aware accessor, so a set left behind by a build that was already running when the
 	// caches were cleared reads as absent and the backfill runs. The isLeader requirement this test
 	// exists for is unchanged.
-	assert.ok(/if \(isLeader && !this\.currentFullDailyStats && !this\.chartPanel && !this\.isDiscoveryUntrustworthyForBackfill\(sessionFiles, preloaded\)\) \{/.test(body),
+	assert.ok(/if \(isLeader && this\.fullYearBackfillWanted\(\) && !this\.isDiscoveryUntrustworthyForBackfill\(sessionFiles, preloaded\)\) \{/.test(body),
 		'the backfill call must also require isLeader — calculateDailyStats(365, ...) has no follower miss-budget of its own, so running it on a follower would reparse the entire session history unbounded, defeating the FOLLOWER_MISS_BUDGET stampede protection used just above it');
+});
+
+test('the refresh starts a full-year backfill only when none has finished, none is running and no open Chart is building one', () => {
+	const body = extractBracesBlock(EXTENSION_SRC, 'private fullYearBackfillWanted(): boolean {');
+	assert.ok(/!this\.currentFullDailyStats/.test(body), 'not again once full-year data exists');
+	// currentFullDailyStats stays empty until a walk finishes: on a cold cache (a release that bumps the
+	// cache version) every refresh in the meantime used to start one more walk over every session file,
+	// all of them competing with each other and with Wrapped for the analysis workers.
+	assert.ok(/this\._pendingFullYearBackfills\.size === 0/.test(body), 'not while another full-year walk is still running');
+	assert.ok(/!this\.chartPanel/.test(body), 'not while an open Chart builds its own');
 });
 
 test('renderInstantStatsFromCache() never overwrites a real refresh that already completed while it was still computing', () => {

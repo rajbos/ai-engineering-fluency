@@ -57,7 +57,7 @@ const { spawnSync } = require('child_process');
 
 const { loadChromium } = require('../.github/skills/visual-view-diff/lib/browser.js');
 const { readDesktopViews } = require('./validate-desktop-contract.js');
-const { checkSandboxedPreloads } = require('./validate-desktop-preloads.js');
+const { checkSandboxedPreloads, checkWindowIsolation } = require('./validate-desktop-preloads.js');
 
 const SCENARIOS = ['populated', 'empty'];
 const THEMES = ['dark', 'light'];
@@ -257,11 +257,13 @@ async function main() {
     process.exit(1);
   }
 
-  // The sandboxed preloads (validate-desktop-preloads.js) are checked here so CI gates on them
+  // Window isolation (DK-01) and the sandboxed preloads (validate-desktop-preloads.js) are checked here so CI gates on them
   // with the build it already made. Only for this checkout: a --repo-root baseline is rendered
   // for screenshots and may predate a fix.
   if (!option(argv, 'repo-root')) {
+    const isolation = checkWindowIsolation(checkout.desktopDir);
     const preloads = checkSandboxedPreloads(checkout.desktopDir);
+    preloads.findings.unshift(...isolation.findings);
     if (preloads.findings.length) {
       for (const f of preloads.findings) { console.error(`❌ ${f}`); }
       process.exit(1);
