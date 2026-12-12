@@ -80,7 +80,7 @@ Each row is a threat and the check that tests or prevents it.
 | SS-06 | I | IDOR: user A reads user B's personal data via ids or query params | Authorization matrix: anonymous / user A / user B / admin against every route | PR | Partial |
 | SS-07 | I | Team surfaces leak peer identity or label-to-peer pairing | Sentinel tests over full HTML, embedded scripts, JSON, CSV (contract in `sharing-server/AGENTS.md`) | PR | Have |
 | SS-08 | I | Personalized responses cached by a proxy | Assert `Cache-Control: private, no-store` on personal, team and admin responses | PR | Partial |
-| SS-09 | I | Error pages, stack traces or headers disclose internals | Review error handling and response headers | Manual | Gap |
+| SS-09 | I | Error pages, stack traces or headers disclose internals | Review error handling and response headers; `errorDisclosure.test.ts` forces database, network and unhandled errors and asserts generic responses with no exception text or server banner headers | PR + Manual | Have |
 | SS-10 | T/I | XSS in server-rendered pages | Verify CSP nonce coverage (`securityHeaders.ts`) and escaping on every rendered field; CSP evaluator pass | PR + Manual | Partial |
 | SS-11 | T/I | SQL injection or unsafe query construction | Static review of `db.ts` and routes for string-built SQL; fuzz query params | Sched | Gap |
 | SS-12 | D | Large or many uploads, expensive aggregate queries, unauthenticated floods | Body size limits, rate limiting, query-cost review, period-parameter abuse | Manual | Gap |
