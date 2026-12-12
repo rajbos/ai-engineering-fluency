@@ -28,8 +28,6 @@ const SECRET_VARS = ['GITHUB_CLIENT_SECRET', 'SESSION_SECRET', 'GITHUB_ORG_CHECK
 
 const SECRET_PATTERNS: Array<[string, RegExp]> = [
 	['GitHub token', /\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,})\b/],
-	['Slack webhook URL', /hooks\.slack\.com\/services\/T[A-Z0-9]{8,}\/B[A-Z0-9]{8,}\/[A-Za-z0-9]{20,}/],
-	['Teams webhook URL', /webhook\.office\.com\/webhookb2\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}@/i],
 	['private key', /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----/],
 	['Azure storage key', /AccountKey=[A-Za-z0-9+/]{40,}={0,2}/],
 ];
@@ -45,6 +43,17 @@ function findSecrets(text: string): string[] {
 	const findings: string[] = [];
 	for (const [name, pattern] of SECRET_PATTERNS) {
 		if (pattern.test(text)) { findings.push(name); }
+	}
+	// Webhook URLs: parse each URL and compare the host exactly, then match the path shape.
+	for (const m of text.matchAll(/https:\/\/[^\s'"`<>)\]]+/g)) {
+		let parsed: URL;
+		try { parsed = new URL(m[0]); } catch { continue; }
+		if (parsed.hostname === 'hooks.slack.com' && /^\/services\/T[A-Z0-9]{8,}\/B[A-Z0-9]{8,}\/[A-Za-z0-9]{20,}/.test(parsed.pathname)) {
+			findings.push('Slack webhook URL');
+		}
+		if (parsed.hostname.endsWith('.webhook.office.com') && /^\/webhookb2\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}@/i.test(parsed.pathname)) {
+			findings.push('Teams webhook URL');
+		}
 	}
 	const assignment = new RegExp(`^[ \\t>*-]*(${SECRET_VARS.join('|')})[ \\t]*[=:][ \\t]*(\\S*)`, 'gm');
 	for (const m of text.matchAll(assignment)) {
@@ -68,6 +77,7 @@ describe('SS-16 secret scan: scanner self-check', () => {
 			'gh' + 'p_' + 'A'.repeat(36),
 			'github' + '_pat_' + 'B'.repeat(60),
 			'https://hooks.slack.com/services/T' + 'ABCDEFGH1' + '/B' + 'ABCDEFGH2' + '/' + 'c'.repeat(24),
+			'https://contoso.webhook.office.com/webhookb2/' + '12345678-1234-1234-1234-123456789abc' + '@tenant/IncomingWebhook/x',
 			'-----BEGIN ' + 'PRIVATE KEY-----',
 			'GITHUB_CLIENT_SECRET=' + 'd'.repeat(40),
 			'- SESSION_SECRET=' + 'e'.repeat(64),

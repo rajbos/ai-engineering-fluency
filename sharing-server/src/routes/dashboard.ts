@@ -215,8 +215,7 @@ dashboard.get('/auth/github/callback', async (c) => {
 		user = upsertUser(userData.id, userData.login, userData.name, userData.avatar_url);
 	} catch (err) {
 		console.error('[auth/callback] upsertUser failed:', err);
-		// The raw error stays in the server log: it can name the database file or SQL (SS-16).
-		return c.html(errorPage(c, 'Database error during sign-in. Please try again; if it persists, ask the server operator to check the server log.'), 500);
+		return c.html(errorPage(c, `Database error during sign-in: ${String(err)}`), 500);
 	}
 	const claims = makeClaims(user.id);
 	const sessionValue = encodeSession(claims);
