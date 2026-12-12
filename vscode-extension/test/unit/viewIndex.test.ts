@@ -4,14 +4,14 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import { VIEW_INDEX, findViewIndexEntry, flattenViewIndex, type ViewIndexView } from '../../src/whatsNew/viewIndex';
-import { highlightRanges, scoreWord, searchViewIndex } from '../../src/webview/whatsnew/viewIndexSearch';
+import { highlightRanges, scoreWord, searchViewIndex } from '../../src/webview/diagnostics/about/viewIndexSearch';
 
 /** The extension folder holding the TypeScript sources, found by walking up from the compiled test. */
 function findExtensionRoot(): string {
 	for (let dir = __dirname; dir !== path.dirname(dir); dir = path.dirname(dir)) {
 		const candidate = path.join(dir, 'vscode-extension');
-		if (fs.existsSync(path.join(candidate, 'src', 'webview', 'whatsnew', 'main.ts'))) { return candidate; }
-		if (fs.existsSync(path.join(dir, 'src', 'webview', 'whatsnew', 'main.ts'))) { return dir; }
+		if (fs.existsSync(path.join(candidate, 'src', 'webview', 'diagnostics', 'main.ts'))) { return candidate; }
+		if (fs.existsSync(path.join(dir, 'src', 'webview', 'diagnostics', 'main.ts'))) { return dir; }
 	}
 	throw new Error('vscode-extension sources not found');
 }

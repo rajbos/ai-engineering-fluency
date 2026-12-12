@@ -498,12 +498,9 @@ import { TtftScanResultCache } from './ttftAnalysisCache';
 import { countFilesByEditor as _countFilesByEditor, scanPricingCheckFiles as _scanPricingCheckFiles } from './pricingCheckScan';
 import {
 	WHATS_NEW_RELEASES,
-	WHATS_NEW_MAX_RELEASES,
 	findFeature,
 	type FeatureSurface,
 	type FeatureViewId,
-	type WhatsNewFeature,
-	type WhatsNewRelease,
 } from './whatsNew/catalog';
 import {
 	EMPTY_WHATS_NEW_STATE,
@@ -513,6 +510,7 @@ import {
 	type WhatsNewState,
 } from './whatsNew/announcer';
 import { hasVisitedSince, recordVisit, sanitizeVisits, type ViewVisitMap } from './whatsNew/visits';
+import { buildAboutViewData } from './whatsNew/aboutViewData';
 import { findViewIndexEntry, type ViewIndexNavigation } from './whatsNew/viewIndex';
 import { SurfaceRevealQueue } from './whatsNew/surfaceRevealQueue';
 import { toolCallsByEditorToRecord } from './webview/usage/toolEditors';
@@ -1412,7 +1410,6 @@ class CopilotTokenTracker implements vscode.Disposable {
 		2_000,
 		(error) => this.warn(`Efficiency message delivery failed: ${error}`),
 	);
-	private whatsNewPanel: vscode.WebviewPanel | undefined;
 	/**
 	 * "Take me there" requests waiting for their panel to load or acknowledge
 	 * them. See whatsNew/surfaceRevealQueue.ts for the handshake.
@@ -2062,7 +2059,6 @@ class CopilotTokenTracker implements vscode.Disposable {
 			this.fluencyLevelViewerPanel,
 			this.environmentalPanel,
 			this.efficiencyPanel,
-			this.whatsNewPanel,
 		];
 		for (const panel of panels) {
 			if (panel && this.isPanelOpen(panel)) {
@@ -2106,7 +2102,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			showEfficiency:         () => this.openView('efficiency'),
 			showWrapped:            () => vscode.commands.executeCommand('aiEngineeringFluency.showWrapped'),
 			showFluencyLevelViewer: () => this.openView('fluency-level-viewer'),
-			showWhatsNew:           () => this.openView('whatsnew'),
+			showWhatsNew:           () => this.showWhatsNew(),
 			queryStatsLoading:      () => this.statsLoading.broadcast(),
 			// Panels report their own tab switches so the what's-new announcer can tell
 			// which subviews the user has already found. Fire-and-forget by design: the
@@ -2489,7 +2485,6 @@ class CopilotTokenTracker implements vscode.Disposable {
 			{ id: 'maturity', title: 'Fluency Score', timeoutMs: 25000, expectations: { minRootChildren: 1, minBodyTextLength: 120, minRootTextLength: 80 }, dataPoints: [{ label: 'overall', value: maturityData.overallLabel }, { label: 'categories', value: maturityData.categories.length }, { label: 'with evidence', value: categoriesWithEvidence }], reset: () => this.maturityPanel?.dispose(), open: () => this.showMaturity() },
 			{ id: 'environmental', title: 'Environmental Impact', timeoutMs: 25000, expectations: { minRootChildren: 1, minBodyTextLength: 100, minRootTextLength: 70 }, dataPoints: [{ label: '30d tokens', value: detailedStats.last30Days.tokens }, { label: 'CO2 g', value: detailedStats.last30Days.co2.toFixed(2) }, { label: 'water L', value: detailedStats.last30Days.waterUsage.toFixed(2) }], reset: () => this.environmentalPanel?.dispose(), open: () => this.showEnvironmental() },
 			{ id: 'diagnostics', title: 'Diagnostics', timeoutMs: 30000, expectations: { minRootChildren: 1, minBodyTextLength: 140, minRootTextLength: 80, disallowTextPatterns: ['loading...'] }, dataPoints: [{ label: 'session files', value: sessionFiles.length }, { label: 'report lines', value: diagnosticReport.split(/\r?\n/).length }], reset: () => this.diagnosticsPanel?.dispose(), open: () => this.showDiagnosticReport() },
-			{ id: 'whatsnew', title: "What's New", timeoutMs: 20000, expectations: { minRootChildren: 1, minBodyTextLength: 120, minRootTextLength: 80 }, dataPoints: [{ label: 'releases', value: WHATS_NEW_RELEASES.slice(0, WHATS_NEW_MAX_RELEASES).length }, { label: 'features', value: WHATS_NEW_RELEASES.slice(0, WHATS_NEW_MAX_RELEASES).reduce((sum, r) => sum + r.features.length, 0) }], reset: () => this.whatsNewPanel?.dispose(), open: () => this.showWhatsNew() },
 			{ id: 'fluency-level-viewer', title: 'Fluency Level Viewer', timeoutMs: 25000, expectations: { minRootChildren: 1, minBodyTextLength: 120, minRootTextLength: 80 }, dataPoints: [{ label: 'categories', value: fluencyLevelData.categories.length }, { label: 'levels', value: totalFluencyLevels }], reset: () => this.fluencyLevelViewerPanel?.dispose(), open: () => this.showFluencyLevelViewer() },
 		];
 	}
@@ -3068,7 +3063,6 @@ class CopilotTokenTracker implements vscode.Disposable {
 			diagnostics: this.diagnosticsPanel,
 			'fluency-level-viewer': this.fluencyLevelViewerPanel,
 			dashboard: this.dashboardPanel,
-			whatsnew: this.whatsNewPanel,
 		};
 		return panels[view];
 	}
@@ -3115,7 +3109,6 @@ class CopilotTokenTracker implements vscode.Disposable {
 			// session file, so it can never be the destination of a catalog entry.
 			'fluency-level-viewer': () => this.showFluencyLevelViewer(),
 			dashboard: () => this.showDashboard(),
-			whatsnew: () => this.showWhatsNew(),
 		};
 		const open = openers[view];
 		if (!open) { return; }
@@ -3187,110 +3180,23 @@ class CopilotTokenTracker implements vscode.Disposable {
 		if (nav) { void panel.webview.postMessage({ command: 'revealSurface', requestId: this.surfaceReveals.currentId(view), ...nav }); }
 	}
 
-	/** Projects the catalog into the shape the What's New webview renders. */
-	private buildWhatsNewViewData(): {
-		currentVersion: string;
-		releases: Array<{
-			version: string;
-			date: string | null;
-			headline: string;
-			isCurrent: boolean;
-			features: Array<{ id: string; title: string; description: string; kind: WhatsNewFeature['kind']; isUnseen: boolean }>;
-		}>;
-		backendConfigured: boolean;
-		localization: Record<string, string>;
-	} {
-		const projectFeature = (feature: WhatsNewFeature) => ({
-			id: feature.id,
-			// Resolved here, at the render boundary: catalog.ts is pure and holds keys.
-			title: l10nT(feature.titleKey),
-			description: l10nT(feature.descriptionKey),
-			kind: feature.kind,
-			// "Not opened yet" is measured from when this build first ran, not from
-			// the dawn of time: a tab visited a year ago on an older version says
-			// nothing about whether the user has seen what changed in it since.
-			isUnseen: !hasVisitedSince(this._viewVisits, feature.surface, this._whatsNewState.versionSeenAt),
+	/** The About card and What's New release list shown in Diagnostics › About. */
+	private buildAboutGroupData(): ReturnType<typeof buildAboutViewData> {
+		return buildAboutViewData({
+			pkg: packageJson,
+			displayName: l10nT('displayName'),
+			description: l10nT('description'),
+			t: l10nT,
+			// "Not opened yet" is measured from when this build first ran, not from the dawn of
+			// time: a tab visited on an older version says nothing about what changed in it since.
+			isUnseen: (feature) => !hasVisitedSince(this._viewVisits, feature.surface, this._whatsNewState.versionSeenAt),
 		});
-		const projectRelease = (release: WhatsNewRelease) => ({
-			version: release.version,
-			date: release.date,
-			headline: l10nT(release.headlineKey),
-			isCurrent: release.version === packageJson.version,
-			features: release.features.map(projectFeature),
-		});
-		return {
-			currentVersion: packageJson.version,
-			releases: WHATS_NEW_RELEASES.slice(0, WHATS_NEW_MAX_RELEASES).map(projectRelease),
-			backendConfigured: this.isBackendConfigured(),
-			...this.getWebviewLocaleFields(),
-		};
 	}
 
-	/** Opens the What's New panel: the last few releases, described in prose. */
+	/** Opens What's New, which lives in Diagnostics › About. */
 	public async showWhatsNew(): Promise<void> {
-		this.log("📣 Opening What's New view");
-		this.recordViewVisit('whatsnew');
-
-		if (this.whatsNewPanel) {
-			this.whatsNewPanel.reveal();
-			return;
-		}
-
-		this.whatsNewPanel = vscode.window.createWebviewPanel(
-			'copilotWhatsNew',
-			"What's New",
-			{ viewColumn: vscode.ViewColumn.One, preserveFocus: true },
-			{
-				enableScripts: true,
-				retainContextWhenHidden: false,
-				localResourceRoots: [
-					vscode.Uri.joinPath(this.extensionUri, 'dist', 'webview'),
-					vscode.Uri.joinPath(this.extensionUri, 'media'),
-				],
-			}
-		);
-
-		this.whatsNewPanel.webview.onDidReceiveMessage(async (message) => {
-			if (this.handleLocalViewRegressionMessage(message)) { return; }
-			if (await this.dispatchSharedCommand(message)) { return; }
-			if (message.command === 'refresh' && this.whatsNewPanel) {
-				this.whatsNewPanel.webview.postMessage({ command: 'updateWhatsNew', data: this.buildWhatsNewViewData() });
-			}
-		});
-
-		this.whatsNewPanel.onDidDispose(() => {
-			this.log("📣 What's New view closed");
-			this.whatsNewPanel = undefined;
-		});
-
-		this.whatsNewPanel.webview.html = this.getWhatsNewHtml(this.whatsNewPanel.webview);
-	}
-
-	private getWhatsNewHtml(webview: vscode.Webview): string {
-		const nonce = getNonce();
-		const scriptUri = webview.asWebviewUri(
-			vscode.Uri.joinPath(this.extensionUri, 'dist', 'webview', 'whatsnew.js')
-		);
-		const initialData = JSON.stringify(this.buildWhatsNewViewData()).replace(/</g, '\\u003c');
-
-		return `<!DOCTYPE html>
-		<html lang="${webviewDocumentLanguage(vscode.env.language)}">
-		<head>
-			<meta charset="UTF-8" />
-			<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-			${buildCspMeta(webview, nonce)}
-			${getCodiconStylesheetTag(webview, this.extensionUri)}
-			<title>What's New</title>
-		</head>
-		<body>
-			<div id="root"></div>
-			<script nonce="${nonce}">window.__INITIAL_WHATSNEW__ = ${initialData};</script>
-			${this.getJsonConfigScript(nonce)}
-			${this.extensionPointButtonsScript(nonce)}
-			${this.getLocalViewRegressionProbeScript('whatsnew', nonce)}
-			<script nonce="${nonce}" src="${scriptUri}"></script>
-		</body>
-		</html>`;
+		this.log("📣 Opening What's New (Diagnostics › About)");
+		await this.openViewSurface('diagnostics', { tab: 'whats-new' });
 	}
 
 	private initializeOutputChannel(context: vscode.ExtensionContext): void {
@@ -15445,6 +15351,7 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
         quotaEntitlements: this._copilotQuotaEntitlements,
         accountBudgets: this._accountBudgets,
       }),
+      ...this.buildAboutGroupData(),
       ...this.getWebviewLocaleFields(),
     }).replace(/</g, "\\u003c");
 
@@ -15665,7 +15572,7 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
     const panelsToDispose = [
       this.detailsPanel, this.chartPanel, this.analysisPanel, this.maturityPanel,
       this.dashboardPanel, this.fluencyLevelViewerPanel, this.environmentalPanel,
-      this.efficiencyPanel, this.whatsNewPanel, this.logViewerPanel, this.diagnosticsPanel,
+      this.efficiencyPanel, this.logViewerPanel, this.diagnosticsPanel,
     ];
     // Save cache to storage before disposing (fire-and-forget async operation)
     // Note: Cache loss during abnormal shutdown is acceptable as it will rebuild on next startup
@@ -15971,7 +15878,7 @@ function registerSecondaryViewCommands(context: vscode.ExtensionContext, tokenTr
     "aiEngineeringFluency.showWhatsNew",
     async () => {
       tokenTracker.log("Show what's new command called");
-      await tokenTracker.openView('whatsnew');
+      await tokenTracker.showWhatsNew();
     },
   );
   const openMcpJsonCommand = vscode.commands.registerCommand(

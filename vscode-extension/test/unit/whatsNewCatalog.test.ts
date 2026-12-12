@@ -136,7 +136,7 @@ test('catalog integrity', async (t) => {
 	await t.test('every feature points at a view the extension actually ships', () => {
 		const views: FeatureViewId[] = [
 			'details', 'chart', 'usage', 'maturity', 'efficiency',
-			'environmental', 'diagnostics', 'logviewer', 'fluency-level-viewer', 'dashboard', 'whatsnew',
+			'environmental', 'diagnostics', 'logviewer', 'fluency-level-viewer', 'dashboard',
 		];
 		for (const release of WHATS_NEW_RELEASES) {
 			for (const feature of release.features) {

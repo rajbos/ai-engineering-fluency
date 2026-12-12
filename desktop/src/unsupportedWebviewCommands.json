@@ -10,7 +10,8 @@
     "unresolvedComputedCommands: postMessage sites ('file#function:expression') whose command name is computed at runtime and cannot be resolved from data-* markup or a literal-union parameter; each needs a reason."
   ],
   "unresolvedComputedCommands": {
-    "vscode-extension/src/webview/usage/main.ts#wireInsightCardButtons:command": "Insight 'execute' buttons post a VS Code command id taken from the insight data. The desktop sends insights: [], so no such button is rendered."
+    "vscode-extension/src/webview/usage/main.ts#wireInsightCardButtons:command": "Insight 'execute' buttons post a VS Code command id taken from the insight data. The desktop sends insights: [], so no such button is rendered.",
+    "vscode-extension/src/webview/diagnostics/main.ts#renderLayout>mountAboutGroup:message": "The Diagnostics About group (About, What's New, View index) forwards openWhatsNewFeature and openViewIndexEntry, which navigate between VS Code panels. It is rendered only when the host sends about and whatsNew data; the desktop sends neither, so the group and its buttons never appear."
   },
   "commands": {
     "showWrapped": {

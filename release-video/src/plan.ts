@@ -34,8 +34,12 @@ export interface PlanOptions {
 	readonly useLlm?: boolean;
 }
 
-/** The view used for the opening and closing cards. */
-const BOOKEND_VIEW = 'whatsnew';
+/** The screen used for the opening and closing cards: What's New, under Diagnostics › About. */
+const BOOKEND_TARGET: ShotTarget = { view: 'diagnostics', state: 'whats-new' };
+
+function isBookend(feature: ResolvedFeature): boolean {
+	return feature.surface.view === BOOKEND_TARGET.view && feature.surface.tab === BOOKEND_TARGET.state;
+}
 
 /**
  * Where the feature's screenshot lives, and what to focus the zoom on.
@@ -94,9 +98,9 @@ export async function plan(config: Config, options: PlanOptions = {}): Promise<M
 
 	// The bookend view gets its own scenes, so a feature that *is* that view
 	// would otherwise be shown three times. Drop it from the body.
-	const body = features.filter((feature) => feature.surface.view !== BOOKEND_VIEW);
+	const body = features.filter((feature) => !isBookend(feature));
 	if (body.length !== features.length) {
-		log.info(`Skipping the ${BOOKEND_VIEW} feature in the body — it is already the opening and closing card`);
+		log.info("Skipping the What's New feature in the body — it is already the opening and closing card");
 	}
 
 	const previous = options.keepNarration ? readPreviousNarration() : new Map<string, string>();
@@ -109,7 +113,7 @@ export async function plan(config: Config, options: PlanOptions = {}): Promise<M
 	const heroFeature = body[0];
 	const heroImage = heroFeature
 		? screenshotRelativePath(shotTargetFor(heroFeature))
-		: screenshotRelativePath({ view: BOOKEND_VIEW });
+		: screenshotRelativePath(BOOKEND_TARGET);
 
 	scenes.push({
 		id: 'cold-open',

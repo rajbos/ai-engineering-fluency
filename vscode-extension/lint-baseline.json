@@ -63,7 +63,6 @@
 			"vscode-extension/src/webview/environmental/main.ts": 1,
 			"vscode-extension/src/webview/usage/ccrActivity.ts": 2,
 			"vscode-extension/src/webview/usage/skillSuggestions.ts": 4,
-			"vscode-extension/src/webview/whatsnew/main.ts": 1,
 			"vscode-extension/src/worktreeBackgroundScan.ts": 3
 		},
 		"@typescript-eslint/no-require-imports": {

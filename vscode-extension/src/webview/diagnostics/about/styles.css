@@ -1,35 +1,4 @@
-body {
-	margin: 0;
-	background: var(--bg-primary);
-	color: var(--text-primary);
-	font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-}
-
-.container {
-	padding: 16px;
-	display: flex;
-	flex-direction: column;
-	gap: 14px;
-	max-width: 900px;
-	margin: 0 auto;
-}
-
-.header {
-	display: flex;
-	justify-content: space-between;
-	align-items: center;
-	gap: 12px;
-	padding-bottom: 4px;
-}
-
-.title {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	font-size: 16px;
-	font-weight: 700;
-	color: var(--text-primary);
-}
+/* Diagnostics › About: the About card, the What's New release list and the View index tree. */
 
 .intro {
 	font-size: 13px;
@@ -156,51 +125,6 @@ body {
 	font-size: 11px;
 	color: var(--text-secondary);
 	padding-top: 4px;
-}
-
-/* ── Tabs ─────────────────────────────────────────────────────────────── */
-
-.wn-tabs {
-	display: flex;
-	gap: 4px;
-	border-bottom: 1px solid var(--border-color);
-}
-
-.wn-tab {
-	background: transparent;
-	border: none;
-	border-bottom: 2px solid transparent;
-	margin-bottom: -1px;
-	padding: 6px 12px;
-	font: inherit;
-	font-size: 13px;
-	color: var(--text-secondary);
-	cursor: pointer;
-}
-
-.wn-tab:hover {
-	color: var(--text-primary);
-}
-
-.wn-tab.active {
-	color: var(--text-primary);
-	font-weight: 600;
-	border-bottom-color: var(--vscode-focusBorder, #3794ff);
-}
-
-.wn-tab:focus-visible {
-	outline: 1px solid var(--vscode-focusBorder, #3794ff);
-	outline-offset: -1px;
-}
-
-.wn-tab-panel {
-	display: flex;
-	flex-direction: column;
-	gap: 14px;
-}
-
-.wn-tab-panel[hidden] {
-	display: none;
 }
 
 /* ── View index ───────────────────────────────────────────────────────── */
@@ -405,4 +329,78 @@ body {
 	background: rgb(250 204 21 / 35%);
 	color: inherit;
 	border-radius: 2px;
+}
+
+/* ── About card ──────────────────────────────────────────────────────── */
+
+.about-panel,
+.releases-panel,
+.index-panel {
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+	max-width: 900px;
+}
+
+.about-card {
+	background: var(--bg-secondary);
+	border: 1px solid var(--border-color);
+	border-radius: 10px;
+	padding: 16px 18px;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+
+.about-name {
+	font-size: 16px;
+	font-weight: 700;
+	color: var(--text-primary);
+}
+
+.about-description {
+	margin: 0;
+	font-size: 13px;
+	line-height: 1.55;
+	color: var(--text-secondary);
+	max-width: 70ch;
+}
+
+.about-facts {
+	display: grid;
+	grid-template-columns: max-content 1fr;
+	gap: 4px 16px;
+	font-size: 13px;
+}
+
+.about-fact {
+	display: contents;
+}
+
+.about-fact-label {
+	color: var(--text-secondary);
+}
+
+.about-fact-value {
+	color: var(--text-primary);
+	font-weight: 600;
+}
+
+.about-links {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px 16px;
+}
+
+.about-link {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 13px;
+	color: var(--link-color);
+	text-decoration: none;
+}
+
+.about-link:hover {
+	text-decoration: underline;
 }

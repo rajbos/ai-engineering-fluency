@@ -71,7 +71,6 @@ const PANEL_MESSAGE_HOSTS = {
   logviewer: 'logViewerPanel',
   maturity: 'maturityPanel',
   usage: 'analysisPanel',
-  whatsnew: 'whatsNewPanel',
 };
 
 /** dispatchSharedCommand forwards these to the VS Code command of the same name. */

@@ -2,7 +2,8 @@
 
 Two halves of one feature:
 
-- a **What's New view** listing the last five releases in plain English, and
+- a **What's New tab** (Diagnostics › About › What's New) listing the last five
+  releases in plain English, next to the searchable **View index**, and
 - a **one-at-a-time notification** that points out a new view, tab, or section
   after an update — but only if the user hasn't already found it themselves.
 
@@ -20,7 +21,8 @@ actively harmful.
 | `vscode-extension/src/whatsNew/catalog.ts` | Hand-written data: releases, their prose headline, and the features each added |
 | `vscode-extension/src/whatsNew/visits.ts` | Last-opened timestamps per view and per tab |
 | `vscode-extension/src/whatsNew/announcer.ts` | All the pacing rules, as pure functions |
-| `vscode-extension/src/webview/whatsnew/main.ts` | The view |
+| `vscode-extension/src/webview/diagnostics/about/` | The view: the What's New tab of Diagnostics › About (with the About and View index tabs) |
+| `vscode-extension/src/whatsNew/aboutViewData.ts` | Projects the catalog and package.json into the About and What's New tab data |
 
 Nothing here leaves the machine. The visit map exists solely to keep the
 extension quiet about things the user already found; it is not analytics.

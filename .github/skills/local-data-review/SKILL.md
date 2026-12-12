@@ -100,7 +100,7 @@ local-review-output/
   sub-agent session counts) appear empty or signed-out. An empty section may be a
   host gap rather than a view bug; check where the field is computed before filing.
 - Views without a desktop payload are skipped and listed in `report.md`:
-  `repo-heatmap`, `logviewer`, `dashboard`, `whatsnew`, `badge-setup`.
+  `repo-heatmap`, `logviewer`, `dashboard`, `badge-setup`.
 - `unreachable` states are tabs or expanders that do not exist for this data.
 
 ## Reviewing the result

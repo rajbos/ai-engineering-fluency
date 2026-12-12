@@ -1,7 +1,7 @@
-// View index tab of the What's New panel: a searchable tree of every view, tab and section.
-import { el } from '../shared/domUtils';
-import { localize, localizeFormat } from '../shared/localization';
-import { VIEW_INDEX, flattenViewIndex, type ViewIndexNode } from '../../whatsNew/viewIndex';
+// View index tab of Diagnostics › About: a searchable tree of every view, tab and section.
+import { el } from '../../shared/domUtils';
+import { localize, localizeFormat } from '../../shared/localization';
+import { VIEW_INDEX, flattenViewIndex, type ViewIndexNode } from '../../../whatsNew/viewIndex';
 import { highlightRanges, searchViewIndex } from './viewIndexSearch';
 
 type PostMessage = (message: unknown) => void;
@@ -15,9 +15,8 @@ export type ViewIndexPersistedState = {
 
 /**
  * Current state. Seeded from the webview's saved state by {@link buildViewIndexTab}
- * and handed back through its `persist` callback on every change, because the
- * What's New panel does not retain its context while hidden — opening a view
- * from the index hides it.
+ * and handed back through its `persist` callback on every change, so the search
+ * and the folds survive the Diagnostics webview being reloaded.
  */
 const state: ViewIndexPersistedState = { query: '', toggled: {} };
 let persistState: (state: ViewIndexPersistedState) => void = () => {};
