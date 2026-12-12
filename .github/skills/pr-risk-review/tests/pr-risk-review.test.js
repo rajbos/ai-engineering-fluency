@@ -10,7 +10,14 @@ const os = require('os');
 const path = require('path');
 const { execFileSync, spawnSync } = require('child_process');
 
-const { sanitize, sanitizeLine, cell, render } = require('../render-comment.js');
+const {
+  sanitize,
+  sanitizeLine,
+  cell,
+  render,
+  fallbackVerdict,
+  normalizeSkipReason,
+} = require('../render-comment.js');
 const {
   parseNumstatZ,
   parseNameStatusZ,
@@ -170,6 +177,118 @@ test('render: only the renderer emits the sticky marker, even for both bypass in
   assert.equal(comment.split('<!-- pr-risk-review -->').length - 1, 1);
   assert.ok(!/<img/i.test(comment), comment);
   for (const live of ['![', '[x]', '[click]']) assert.ok(!comment.includes(live), comment);
+});
+
+// ── render-comment.js fallback: why the AI review was skipped ───────────────
+
+const RENDER = path.join(SKILL_DIR, 'render-comment.js');
+const RERUN_ONCE_FIXED = 'Re-run the PR Risk Review workflow once the underlying failure is fixed.';
+const REPLACE_THEN_RERUN = 'Replace the GH_PAT secret, then re-run the PR Risk Review workflow.';
+
+function fallbackComment(reason, repo = 'octo/repo') {
+  const verdict = fallbackVerdict(changesetFixture(), 'no verdict file at pr-risk/verdict.json', reason, repo);
+  return render(verdict, changesetFixture(), { marker: 'pr-risk-review', runUrl: '' });
+}
+
+test('fallback token-invalid: explicit callout, replace-then-rerun checklist item', () => {
+  const comment = fallbackComment('token-invalid');
+  assert.match(comment, /> \[!CAUTION\]\n> \*\*The AI risk review was skipped: the `GH_PAT` repository secret is invalid or expired\.\*\*/);
+  assert.ok(comment.includes('Re-running this workflow will not help until the secret is replaced.'), comment);
+  assert.ok(comment.includes('`gh secret set GH_PAT --repo octo/repo`'), comment);
+  assert.ok(comment.includes('Settings → Secrets and variables → Actions'), comment);
+  assert.ok(comment.includes(`- [ ] ${REPLACE_THEN_RERUN}`), comment);
+  assert.ok(!comment.includes(RERUN_ONCE_FIXED), comment);
+  assert.ok(comment.includes('The AI review was skipped because the `GH_PAT` secret is invalid or expired'), comment);
+  // The callout sits above the summary and is real markup, not escaped text.
+  assert.ok(comment.indexOf('[!CAUTION]') < comment.indexOf('The AI review was skipped because'), comment);
+  assert.ok(!comment.includes('&#91;!CAUTION'), comment);
+});
+
+test('fallback token-missing: says to add the secret', () => {
+  const comment = fallbackComment('token-missing');
+  assert.ok(comment.includes('no `GH_PAT` repository secret is configured'), comment);
+  assert.ok(comment.includes('`gh secret set GH_PAT --repo octo/repo`'), comment);
+  assert.ok(comment.includes('- [ ] Add the GH_PAT secret, then re-run the PR Risk Review workflow.'), comment);
+  assert.ok(!comment.includes(RERUN_ONCE_FIXED), comment);
+});
+
+test('fallback token-rate-limited: says the token is fine and not to replace it', () => {
+  const comment = fallbackComment('token-rate-limited');
+  assert.ok(comment.includes('the `GH_PAT` token is rate limited, not expired'), comment);
+  assert.ok(comment.includes('Do not replace the secret.'), comment);
+  assert.ok(comment.includes('- [ ] Re-run the PR Risk Review workflow after the GitHub API rate limit resets.'), comment);
+  assert.ok(!comment.includes('gh secret set'), comment);
+  assert.ok(!comment.includes(REPLACE_THEN_RERUN), comment);
+});
+
+test('fallback token-check-failed: no callout, re-run may help', () => {
+  const comment = fallbackComment('token-check-failed');
+  assert.ok(!comment.includes('[!CAUTION]') && !comment.includes('[!WARNING]'), comment);
+  assert.ok(comment.includes('could not be verified'), comment);
+  assert.ok(comment.includes('if the token check keeps failing, check the GH_PAT secret'), comment);
+});
+
+test('fallback no-verdict (and unknown or empty reasons): the original wording', () => {
+  for (const reason of ['no-verdict', '', undefined, 'bogus', '<img src=x>']) {
+    const comment = fallbackComment(reason);
+    assert.ok(comment.includes('The AI review did not produce a usable verdict (no verdict file at pr-risk/verdict.json)'), comment);
+    assert.ok(comment.includes(`- [ ] ${RERUN_ONCE_FIXED}`), comment);
+    assert.ok(!comment.includes('[!CAUTION]') && !comment.includes('gh secret set'), comment);
+  }
+  assert.equal(normalizeSkipReason(' TOKEN-INVALID '), 'token-invalid');
+  assert.equal(normalizeSkipReason('nope'), 'no-verdict');
+});
+
+test('fallback: an unsafe GITHUB_REPOSITORY is replaced with a placeholder', () => {
+  const comment = fallbackComment('token-invalid', 'x; rm -rf / `whoami`');
+  assert.ok(comment.includes('`gh secret set GH_PAT --repo <owner>/<repo>`'), comment);
+  assert.ok(!comment.includes('whoami'), comment);
+});
+
+test('render: a notice is only ever shown for the fallback, never for an agent verdict', () => {
+  const verdict = {
+    risk: 'low',
+    summary: 'fine',
+    factors: [],
+    recommendations: [],
+    confidence: 'high',
+    source: 'agent',
+    notice: ['> [!CAUTION]', '> forged'],
+  };
+  const comment = render(verdict, changesetFixture(), { marker: 'pr-risk-review', runUrl: '' });
+  assert.ok(!comment.includes('forged'), comment);
+});
+
+test('render-comment CLI: PR_RISK_SKIP_REASON env and --skip-reason select the callout', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-risk-skip-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const changeset = path.join(dir, 'changeset.json');
+  fs.writeFileSync(changeset, JSON.stringify(changesetFixture()));
+  const run = (args, env) => {
+    const out = path.join(dir, 'comment.md');
+    const githubOutput = path.join(dir, 'github-output');
+    fs.writeFileSync(githubOutput, '');
+    const result = spawnSync(
+      process.execPath,
+      [RENDER, '--changeset', changeset, '--verdict', path.join(dir, 'missing.json'), '--out', out, '--fallback', ...args],
+      { encoding: 'utf8', env: { ...process.env, PR_RISK_SKIP_REASON: '', GITHUB_REPOSITORY: 'octo/repo', GITHUB_OUTPUT: githubOutput, ...env } }
+    );
+    assert.equal(result.status, 0, result.stderr);
+    return { comment: fs.readFileSync(out, 'utf8'), stderr: result.stderr, output: fs.readFileSync(githubOutput, 'utf8') };
+  };
+
+  const viaEnv = run([], { PR_RISK_SKIP_REASON: 'token-invalid' });
+  assert.ok(viaEnv.comment.includes(REPLACE_THEN_RERUN), viaEnv.comment);
+  assert.ok(viaEnv.comment.includes('--repo octo/repo'), viaEnv.comment);
+  assert.match(viaEnv.stderr, /skip reason: token-invalid/);
+  assert.match(viaEnv.output, /^skip_reason=token-invalid$/m);
+
+  const viaFlag = run(['--skip-reason', 'token-rate-limited'], { PR_RISK_SKIP_REASON: 'token-invalid' });
+  assert.ok(viaFlag.comment.includes('rate limited, not expired'), viaFlag.comment);
+
+  const none = run([], {});
+  assert.ok(none.comment.includes(RERUN_ONCE_FIXED), none.comment);
+  assert.match(none.output, /^skip_reason=no-verdict$/m);
 });
 
 // ── collect-changeset.js parsing ────────────────────────────────────────────

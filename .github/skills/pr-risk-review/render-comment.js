@@ -24,6 +24,18 @@
  *   --run-url <url>     Workflow run URL to link from the comment footer.
  *   --marker <string>   HTML marker that makes the comment stickily updatable.
  *                       Default: pr-risk-review
+ *   --skip-reason <r>   Why the AI review produced no verdict, so the fallback
+ *                       comment can say what to do about it: token-missing,
+ *                       token-invalid, token-rate-limited, token-check-failed
+ *                       or no-verdict.
+ *                       Default: the PR_RISK_SKIP_REASON environment variable,
+ *                       else no-verdict. (The workflow uses the variable: it
+ *                       runs the renderer from the PR's BASE commit, and an
+ *                       older renderer rejects options it does not know.)
+ *
+ * Environment:
+ *   GITHUB_REPOSITORY   owner/repo, used in the "replace the GH_PAT secret"
+ *                       instructions. Set by GitHub Actions.
  *
  * Exit codes: 0 when a comment was rendered, 1 when the verdict was unusable
  * and --fallback was not given, 2 on a usage error.
@@ -40,6 +52,18 @@ const MAX_SUMMARY_CHARS = 2400;
 const MAX_FIELD_CHARS = 400;
 const MAX_FACTORS = 8;
 const MAX_RECOMMENDATIONS = 8;
+
+// Why the AI review produced no verdict. Set by the workflow's token check;
+// anything else (or nothing) means the review ran and wrote no usable verdict.
+const SKIP_REASONS = [
+  'token-missing',
+  'token-invalid',
+  'token-rate-limited',
+  'token-check-failed',
+  'no-verdict',
+];
+const DEFAULT_SKIP_REASON = 'no-verdict';
+const REPO_PATTERN = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
 
 // Invisible characters that make text read differently to a human reviewer than
 // to a model — the same classes `.github/workflows/validate-input.sh` rejects on
@@ -166,6 +190,8 @@ function parseArgs(argv) {
     fallback: false,
     runUrl: '',
     marker: 'pr-risk-review',
+    skipReason: process.env.PR_RISK_SKIP_REASON || '',
+    repo: process.env.GITHUB_REPOSITORY || '',
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -181,6 +207,7 @@ function parseArgs(argv) {
     else if (arg === '--fallback') opts.fallback = true;
     else if (arg === '--run-url') opts.runUrl = next();
     else if (arg === '--marker') opts.marker = next();
+    else if (arg === '--skip-reason') opts.skipReason = next();
     else if (arg === '--help' || arg === '-h') {
       console.log(fs.readFileSync(__filename, 'utf8').split('*/')[0]);
       process.exit(0);
@@ -250,15 +277,96 @@ function loadVerdict(file) {
   };
 }
 
+/** An allowlisted skip reason; anything unknown is treated as no-verdict. */
+function normalizeSkipReason(value) {
+  const reason = String(value || '')
+    .trim()
+    .toLowerCase();
+  return SKIP_REASONS.includes(reason) ? reason : DEFAULT_SKIP_REASON;
+}
+
+/**
+ * What the fallback comment says about why there is no AI verdict, per skip
+ * reason. `notice` is a trusted, renderer-authored alert block shown above the
+ * summary (never model text, so it is not sanitised); `recommendation` replaces
+ * the generic "re-run once fixed" checklist item.
+ */
+function skipExplanation(reason, problem, repo) {
+  const target = REPO_PATTERN.test(repo || '') ? repo : '<owner>/<repo>';
+  const replaceHow =
+    `Create a new token, then run \`gh secret set GH_PAT --repo ${target}\` ` +
+    `(or update it under the repository's **Settings → Secrets and variables → Actions**).`;
+  switch (reason) {
+    case 'token-invalid':
+      return {
+        cause: 'the `GH_PAT` secret is invalid or expired',
+        notice: [
+          '> [!CAUTION]',
+          '> **The AI risk review was skipped: the `GH_PAT` repository secret is invalid or expired.**',
+          '> Re-running this workflow will not help until the secret is replaced.',
+          `> ${replaceHow}`,
+        ],
+        recommendation: 'Replace the GH_PAT secret, then re-run the PR Risk Review workflow.',
+      };
+    case 'token-missing':
+      return {
+        cause: 'the `GH_PAT` secret is not configured',
+        notice: [
+          '> [!WARNING]',
+          '> **The AI risk review was skipped: no `GH_PAT` repository secret is configured.**',
+          '> Re-running this workflow will not help until the secret is added.',
+          `> ${replaceHow}`,
+        ],
+        recommendation: 'Add the GH_PAT secret, then re-run the PR Risk Review workflow.',
+      };
+    case 'token-rate-limited':
+      // GitHub rate limits are per account, shared by every token and tool of
+      // the PAT's owner, so local CLIs and agents can use it up. `gh auth
+      // status` used to report this as an invalid token, which sent the
+      // maintainer to replace a PAT that was fine.
+      return {
+        cause: "the GitHub API rate limit of the `GH_PAT` owner's account was exhausted",
+        notice: [
+          '> [!WARNING]',
+          '> **The AI risk review was skipped: the `GH_PAT` token is rate limited, not expired.**',
+          "> GitHub's API rate limit is per account and shared by every token and tool of the token's owner; it resets within the hour.",
+          '> Re-run this workflow after the limit resets. Do not replace the secret.',
+        ],
+        recommendation: 'Re-run the PR Risk Review workflow after the GitHub API rate limit resets.',
+      };
+    case 'token-check-failed':
+      return {
+        cause: 'the `GH_PAT` token could not be verified (GitHub API error or network failure)',
+        notice: [],
+        recommendation:
+          'Re-run the PR Risk Review workflow; if the token check keeps failing, check the GH_PAT secret.',
+      };
+    default:
+      return {
+        cause: problem,
+        notice: [],
+        recommendation: 'Re-run the PR Risk Review workflow once the underlying failure is fixed.',
+      };
+  }
+}
+
 /** Build a verdict from the mechanical baseline when the agent produced none. */
-function fallbackVerdict(changeset, problem) {
+function fallbackVerdict(changeset, problem, skipReason, repo) {
   const { baseline, stats, signals } = changeset;
+  const reason = normalizeSkipReason(skipReason);
+  const explanation = skipExplanation(reason, problem, repo);
+  const opening =
+    reason === DEFAULT_SKIP_REASON
+      ? `The AI review did not produce a usable verdict (${problem}), so this level `
+      : `The AI review was skipped because ${explanation.cause}, so this level `;
   const summary =
-    `The AI review did not produce a usable verdict (${problem}), so this level ` +
+    opening +
     `comes from the repository's mechanical risk signals alone: ` +
     `${stats.files} file(s) changed, +${stats.insertions}/-${stats.deletions} lines. ` +
     `Treat it as a floor, not a review — a human still needs to read the diff.`;
   return {
+    notice: explanation.notice,
+    skipReason: reason,
     risk: baseline.level,
     // Same caps and sanitising as the agent path: this content comes from
     // risk-signals.json rather than a model, but a comment that silently grows
@@ -274,7 +382,7 @@ function fallbackVerdict(changeset, problem) {
     })),
     recommendations: [
       'Review the changeset manually — no AI reasoning backs this label.',
-      'Re-run the PR Risk Review workflow once the underlying failure is fixed.',
+      explanation.recommendation,
     ].slice(0, MAX_RECOMMENDATIONS),
     confidence: 'low',
     source: 'heuristic',
@@ -290,6 +398,12 @@ function render(verdict, changeset, opts) {
     `## ${LEVEL_EMOJI[verdict.risk]} PR risk review — **${verdict.risk.toUpperCase()}**`
   );
   lines.push('');
+  // Only fallbackVerdict() sets a notice; loadVerdict() never copies one from
+  // the model's JSON, so this block is always renderer-authored text.
+  if (verdict.source !== 'agent' && Array.isArray(verdict.notice) && verdict.notice.length > 0) {
+    lines.push(...verdict.notice);
+    lines.push('');
+  }
   lines.push(verdict.summary);
   lines.push('');
 
@@ -381,8 +495,11 @@ function main() {
       console.error(`error: ${problem}`);
       return 1;
     }
-    console.error(`warning: ${problem} — falling back to the mechanical baseline`);
-    finalVerdict = fallbackVerdict(changeset, problem);
+    const reason = normalizeSkipReason(opts.skipReason);
+    console.error(
+      `warning: ${problem} (skip reason: ${reason}) — falling back to the mechanical baseline`
+    );
+    finalVerdict = fallbackVerdict(changeset, problem, reason, opts.repo);
   }
 
   const comment = render(finalVerdict, changeset, opts);
@@ -392,6 +509,7 @@ function main() {
   writeGithubOutput({
     risk: finalVerdict.risk,
     source: finalVerdict.source,
+    skip_reason: finalVerdict.skipReason || '',
     baseline: changeset.baseline.level,
     comment_file: opts.out,
   });
@@ -404,4 +522,13 @@ function main() {
 
 if (require.main === module) process.exit(main());
 
-module.exports = { sanitize, sanitizeLine, cell, normalizeLevel, loadVerdict, render };
+module.exports = {
+  sanitize,
+  sanitizeLine,
+  cell,
+  normalizeLevel,
+  normalizeSkipReason,
+  loadVerdict,
+  fallbackVerdict,
+  render,
+};

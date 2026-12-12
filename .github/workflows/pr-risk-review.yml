@@ -269,23 +269,79 @@ jobs:
           cp pr-risk/changeset.json "$TRUSTED/changeset.json"
           cat pr-risk/changeset.md >> "$GITHUB_STEP_SUMMARY"
 
+      # Records WHY the AI review is skipped as `skip_reason`, so the comment can
+      # tell a dead token (re-running cannot help) from a transient failure:
+      #   token-missing       the secret is empty or not configured
+      #   token-invalid       GitHub answered 401: the PAT is expired or revoked
+      #   token-rate-limited  the token owner's API rate limit is used up. GitHub
+      #                       limits are per USER, shared by every token and tool
+      #                       of that account, so local CLIs and agents can
+      #                       exhaust it. Resets within the hour.
+      #   token-check-failed  any other failure (5xx, network): may be transient
+      #
+      # This used to be `gh auth status`, which reports an exhausted GraphQL
+      # rate limit as "The token in GH_TOKEN is invalid": a healthy PAT looked
+      # expired. The check is now one REST call to /user, which also tells us
+      # WHICH token this is: the owning login and, for a PAT with an expiry, the
+      # Github-Authentication-Token-Expiration header (match it against the
+      # expiry dates under Settings > Developer settings > Personal access
+      # tokens). Neither is secret; the token itself is never printed, and from
+      # an error only the HTTP status and a rate-limit match are used.
+      # Annotations only; the step always exits 0.
       - name: Check the Copilot CLI token
         id: auth
         env:
           GH_TOKEN: ${{ secrets.GH_PAT }}
+          REPO: ${{ github.repository }}
         run: |
-          set -euo pipefail
+          set -uo pipefail
+          REPLACE_HINT="Create a new token and run 'gh secret set GH_PAT --repo ${REPO}' (or update it under Settings > Secrets and variables > Actions); re-running without that will not help."
           if [ -z "${GH_TOKEN:-}" ]; then
-            echo "⚠️ No GH_PAT secret configured; the AI review will be skipped."
+            echo "::warning title=GH_PAT secret not configured::The AI risk review was skipped: no GH_PAT secret is configured. ${REPLACE_HINT}"
             printf '> [!WARNING]\n> **GH_PAT is not configured.** The risk level below comes from the mechanical baseline only.\n' >> "$GITHUB_STEP_SUMMARY"
-            echo "auth_ok=false" >> "$GITHUB_OUTPUT"
-          elif gh auth status 2>&1; then
-            echo "auth_ok=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "⚠️ GH_PAT is invalid or expired; the AI review will be skipped."
-            printf '> [!WARNING]\n> **GH_PAT is invalid or expired.** Renew the PAT and update the repository secret named **GH_PAT** to re-enable the AI risk review.\n' >> "$GITHUB_STEP_SUMMARY"
-            echo "auth_ok=false" >> "$GITHUB_OUTPUT"
+            { echo "auth_ok=false"; echo "skip_reason=token-missing"; } >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+
+          ERR_FILE="$(mktemp)"
+          RESPONSE="$(gh api -i user --jq .login 2>"$ERR_FILE")"
+          RC=$?
+          API_ERROR="$(cat "$ERR_FILE")"
+          rm -f "$ERR_FILE"
+          header() { printf '%s\n' "$RESPONSE" | grep -i "^$1:" | head -n 1 | cut -d: -f2- | tr -d '\r' | sed 's/^ *//'; }
+          REMAINING="$(header x-ratelimit-remaining)"
+          [ -n "$REMAINING" ] && echo "Core rate limit remaining: ${REMAINING} / $(header x-ratelimit-limit)"
+
+          if [ "$RC" -eq 0 ]; then
+            # With -i, the last line is the --jq output: the owning login.
+            echo "GH_PAT is valid; it belongs to: $(printf '%s\n' "$RESPONSE" | tail -n 1 | tr -d '\r')"
+            EXPIRES="$(header github-authentication-token-expiration)"
+            echo "GH_PAT expires: ${EXPIRES:-no expiry reported (no expiration date, or not a PAT)}"
+            echo "auth_ok=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # gh reports failures as "gh: <message> (HTTP <status>)"; keep only
+          # the status code so nothing else from the response reaches the log.
+          HTTP_STATUS="$(printf '%s' "$API_ERROR" | grep -oE 'HTTP [0-9]{3}' | head -n 1 | grep -oE '[0-9]{3}' || true)"
+          if printf '%s' "$API_ERROR" | grep -qi 'rate limit' || [ "$HTTP_STATUS" = "429" ]; then
+            RESET="$(header x-ratelimit-reset)"
+            RESETS="$( [ -n "$RESET" ] && date -u -d "@${RESET}" '+at %H:%M UTC' 2>/dev/null || echo 'within the hour')"
+            echo "::warning title=GH_PAT rate limited::The AI risk review was skipped: the GitHub API rate limit of the GH_PAT owner is exhausted (HTTP ${HTTP_STATUS:-none}). The token itself is fine. The limit is shared by every token and tool on that account and resets ${RESETS}; re-run after that."
+            printf '> [!WARNING]\n> **GH_PAT is rate limited** (HTTP %s), not expired. The limit is per account, shared by all its tokens and tools, and resets %s. Re-run after that.\n' "${HTTP_STATUS:-none}" "$RESETS" >> "$GITHUB_STEP_SUMMARY"
+            { echo "auth_ok=false"; echo "skip_reason=token-rate-limited"; } >> "$GITHUB_OUTPUT"
+          elif [ "$HTTP_STATUS" = "401" ]; then
+            echo "::error title=GH_PAT secret is invalid or expired::The AI risk review was skipped: GitHub rejected the GH_PAT secret (HTTP 401). ${REPLACE_HINT}"
+            # The backticks are Markdown code spans for the summary, not shell expansions.
+            # shellcheck disable=SC2016
+            printf '> [!CAUTION]\n> **GH_PAT is invalid or expired** (HTTP 401). The AI risk review was skipped, and re-running will not help until the secret is replaced: create a new token and run `gh secret set GH_PAT --repo %s`.\n' "$REPO" >> "$GITHUB_STEP_SUMMARY"
+            { echo "auth_ok=false"; echo "skip_reason=token-invalid"; } >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning title=GH_PAT check failed::Could not verify the GH_PAT secret (HTTP ${HTTP_STATUS:-none}: API error or network failure). The AI risk review was skipped; a re-run may succeed."
+            printf '> [!WARNING]\n> **The GH_PAT check failed** (HTTP %s). The risk level below comes from the mechanical baseline only; a re-run may succeed.\n' "${HTTP_STATUS:-none}" >> "$GITHUB_STEP_SUMMARY"
+            { echo "auth_ok=false"; echo "skip_reason=token-check-failed"; } >> "$GITHUB_OUTPUT"
+          fi
+          exit 0
 
       # Step 2 of the skill: the judgement. Non-fatal by design — a model outage
       # must degrade to the mechanical baseline, not fail a contributor's PR.
@@ -392,6 +448,11 @@ jobs:
         id: render
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          # An environment variable, not --skip-reason: the renderer runs from
+          # the PR's BASE commit, and a base older than that option would reject
+          # an unknown flag. Empty when the review ran, which the renderer reads
+          # as "ran but produced no verdict".
+          PR_RISK_SKIP_REASON: ${{ steps.auth.outputs.skip_reason }}
         run: |
           set -euo pipefail
           TRUSTED="${RUNNER_TEMP}/pr-risk-review"
