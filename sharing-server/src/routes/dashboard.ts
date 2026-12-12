@@ -4,7 +4,7 @@ import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { createRequire } from 'module';
 import {
-	encodeSession, decodeSession, makeClaims,
+	encodeSession, decodeSession, makeClaims, createOAuthState, oauthStateMatches,
 	COOKIE_NAME, OAUTH_STATE_COOKIE, SESSION_MAX_AGE, shouldUseSecureCookies,
 } from '../session.js';
 import {
@@ -96,7 +96,7 @@ dashboard.get('/auth/github', (c) => {
 	if (!GITHUB_CLIENT_ID) {
 		return c.html(errorPage(c, 'GitHub OAuth is not configured on this server.'), 503);
 	}
-	const state = randomState();
+	const state = createOAuthState();
 	const params = new URLSearchParams({
 		client_id: GITHUB_CLIENT_ID,
 		redirect_uri: `${BASE_URL}/auth/github/callback`,
@@ -122,7 +122,7 @@ dashboard.get('/auth/github/callback', async (c) => {
 
 	// Validate CSRF state
 	deleteCookie(c, OAUTH_STATE_COOKIE, { path: '/' });
-	if (!code || !state || !storedState || state !== storedState) {
+	if (!code || !oauthStateMatches(state, storedState)) {
 		return c.html(errorPage(c, 'Invalid or expired authentication state. Please try again.'), 400);
 	}
 
@@ -1756,8 +1756,4 @@ function errorPage(c: Context, message: string): string {
   <p style="color:#8b949e">${h(message)}</p>
   <a href="/dashboard" class="btn btn-secondary">Back to Dashboard</a>
 </div>`);
-}
-
-function randomState(): string {
-	return Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
 }

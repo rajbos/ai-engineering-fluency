@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from 'crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { SESSION_MAX_AGE_SECONDS } from './config.js';
 
 /** Insecure fallback, used only when NODE_ENV is explicitly `development` or `test`. Public in the source, so it must never sign a real cookie. */
@@ -104,27 +104,46 @@ export function decodeSession(cookie: string): SessionClaims | null {
 	const payload = cookie.slice(0, dotIndex);
 	const signature = cookie.slice(dotIndex + 1);
 
-	const expected = sign(payload);
-	try {
-		const sigBuf = Buffer.from(signature, 'base64url');
-		const expBuf = Buffer.from(expected, 'base64url');
-		if (sigBuf.length !== expBuf.length || !timingSafeEqual(sigBuf, expBuf)) {
-			return null;
-		}
-	} catch {
-		return null;
-	}
+	// Compare the signature text, not its decoded bytes: Node's base64url decoder skips
+	// characters outside the alphabet, so a byte comparison would accept many spellings
+	// of one signature. Only the exact string the server issued is valid.
+	if (!constantTimeEqual(signature, sign(payload))) return null;
 
 	try {
-		const claims = JSON.parse(Buffer.from(payload, 'base64url').toString()) as SessionClaims;
-		// Reject expired sessions
-		if (typeof claims.exp !== 'number' || claims.exp < Date.now() / 1000) {
-			return null;
-		}
-		return claims;
+		const claims = JSON.parse(Buffer.from(payload, 'base64url').toString()) as unknown;
+		return isLiveSessionClaims(claims) ? claims : null;
 	} catch {
 		return null;
 	}
+}
+
+/** Shape and expiry check for verified claims: `sub` must be a real row id and `exp` in the future. */
+function isLiveSessionClaims(claims: unknown): claims is SessionClaims {
+	if (!claims || typeof claims !== 'object') return false;
+	const c = claims as Record<string, unknown>;
+	return Number.isSafeInteger(c.sub) && (c.sub as number) > 0
+		&& typeof c.exp === 'number' && Number.isFinite(c.exp) && c.exp >= Date.now() / 1000;
+}
+
+/** Constant-time string comparison; unequal lengths are unequal without comparing contents. */
+function constantTimeEqual(a: string, b: string): boolean {
+	const aBuf = Buffer.from(a, 'utf8');
+	const bBuf = Buffer.from(b, 'utf8');
+	return aBuf.length === bBuf.length && timingSafeEqual(aBuf, bBuf);
+}
+
+/**
+ * A fresh OAuth `state` value: 256 bits from the OS CSPRNG. It binds the GitHub callback to
+ * the browser that started sign-in, so it must not be predictable (`Math.random` is not a
+ * CSPRNG and its outputs can be reconstructed from earlier ones).
+ */
+export function createOAuthState(): string {
+	return randomBytes(32).toString('base64url');
+}
+
+/** Whether the callback's `state` query value matches the one stored in the state cookie. */
+export function oauthStateMatches(fromQuery: string | undefined, fromCookie: string | undefined): boolean {
+	return Boolean(fromQuery) && Boolean(fromCookie) && constantTimeEqual(fromQuery!, fromCookie!);
 }
 
 export function makeClaims(userId: number): SessionClaims {
