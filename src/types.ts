@@ -154,8 +154,8 @@ export interface PeriodStats {
   billingGroupCosts?: Record<string, number>;
   /**
    * Month period only: the part of the "GitHub Copilot" billing-group cost (and of
-   * `estimatedCostCopilot`) that came from Copilot cloud-agent tasks reported by the GitHub agent
-   * tasks API rather than from local session logs. Absent when there is none or the cloud-agent
+   * `estimatedCostCopilot` and `estimatedCost`) that came from Copilot cloud-agent tasks reported
+   * by the GitHub agent tasks API rather than from local session logs. Absent when there is none or the cloud-agent
    * snapshot has not been fetched.
    */
   cloudAgentCostUsd?: number;

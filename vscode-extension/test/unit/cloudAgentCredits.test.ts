@@ -76,3 +76,25 @@ test('withCloudAgentCost: does not mutate the input, and returns it unchanged fo
 		assert.equal(withCloudAgentCost(input, none), input, String(none));
 	}
 });
+
+const sumGroups = (p: PeriodStats) => Object.values(p.billingGroupCosts ?? {}).reduce((a, b) => a + b, 0);
+
+test('withCloudAgentCost: adds the cloud-agent cost to the month total exactly once (#3006)', () => {
+	const input = period({
+		estimatedCost: 14,
+		estimatedCostCopilot: 10,
+		billingGroupCosts: { 'GitHub Copilot': 10, Anthropic: 4 },
+	});
+	assert.equal(input.estimatedCost, sumGroups(input));
+	const result = withCloudAgentCost(input, 750);
+	assert.equal(result.estimatedCost, 21.5);
+	assert.equal(result.estimatedCost, sumGroups(result));
+	assert.equal(input.estimatedCost, 14);
+});
+
+test('withCloudAgentCost: total grows by the cloud-agent cost even with no local usage', () => {
+	const result = withCloudAgentCost(period({ estimatedCost: 0 }), 100);
+	assert.equal(result.estimatedCost, 1);
+	assert.equal(result.estimatedCost, sumGroups(result));
+	assert.equal(withCloudAgentCost(period({}), 100).estimatedCost, 1);
+});
