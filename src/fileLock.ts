@@ -364,7 +364,28 @@ export interface OwnerAliveDeps {
 	/** This process's pid, which always counts as alive. */
 	selfPid?: number;
 	runTasklist?: TasklistRunner;
+	/**
+	 * Remembered "this pid is one of our hosts" verdicts (pid → expiry, ms since epoch). Defaults to a
+	 * module-wide map when the real `tasklist` runs; tests that inject a runner get none unless they
+	 * pass one, so verdicts never leak between them.
+	 */
+	hostVerdicts?: Map<number, number>;
+	/** Clock for {@link hostVerdicts}, injectable for tests. */
+	now?: () => number;
 }
+
+/**
+ * How long a confirmed "the holder is one of our hosts" verdict is reused. Starting `tasklist` blocks
+ * the event loop even through the async API: on Windows the process creation itself runs on the
+ * calling thread (measured ~300 ms per spawn on a busy machine), and a window waiting for the parse
+ * lock checks the holder every few seconds. Reusing the verdict turns that into one spawn a minute.
+ * The cost is bounded: if the holder dies and Windows hands its pid to an unrelated process within
+ * this window, the lock is broken up to this much later than it could have been (the pid-gone check
+ * still runs every time, and the heartbeat timeout is far longer anyway).
+ */
+export const HOST_VERDICT_TTL_MS = 60 * 1000;
+
+const sharedHostVerdicts = new Map<number, number>();
 
 /** How long the Windows image-name check may take before the owner is presumed alive. */
 const TASKLIST_TIMEOUT_MS = 5000;
@@ -397,21 +418,37 @@ export async function defaultIsOwnerAlive(pid: unknown, deps: OwnerAliveDeps = {
 		if ((killErr as NodeJS.ErrnoException)?.code === 'ESRCH') { return false; }
 		return true; // EPERM: exists, owned by another user
 	}
-	if ((deps.platform ?? process.platform) === 'win32') {
-		return pid === (deps.selfPid ?? process.pid) || isWindowsHostProcess(pid, deps.runTasklist ?? defaultRunTasklist);
-	}
-	return true;
+	if ((deps.platform ?? process.platform) !== 'win32' || pid === (deps.selfPid ?? process.pid)) { return true; }
+	return isWindowsHostOwner(pid, deps);
 }
 
-async function isWindowsHostProcess(pid: number, runTasklist: TasklistRunner): Promise<boolean> {
+/** Windows: is the live `pid` one of our host processes? Reuses a recent "yes" (see {@link HOST_VERDICT_TTL_MS}). */
+async function isWindowsHostOwner(pid: number, deps: OwnerAliveDeps): Promise<boolean> {
+	const verdicts = deps.hostVerdicts ?? (deps.runTasklist ? undefined : sharedHostVerdicts);
+	const now = (deps.now ?? Date.now)();
+	if ((verdicts?.get(pid) ?? 0) > now) { return true; }
+	const image = await windowsImageOf(pid, deps.runTasklist ?? defaultRunTasklist);
+	if (image === undefined) { return true; } // probe failed: presume alive, and ask again next time
+	const isHost = image !== null && HOST_IMAGE_PATTERN.test(image);
+	if (verdicts) { rememberHostVerdict(verdicts, pid, isHost, now); }
+	return isHost;
+}
+
+/** Record (or drop) a pid's verdict, pruning expired entries so the map stays small. */
+function rememberHostVerdict(verdicts: Map<number, number>, pid: number, isHost: boolean, now: number): void {
+	for (const [knownPid, expiresAt] of verdicts) { if (expiresAt <= now) { verdicts.delete(knownPid); } }
+	if (isHost) { verdicts.set(pid, now + HOST_VERDICT_TTL_MS); } else { verdicts.delete(pid); }
+}
+
+/** Lower-cased image name of a running pid; `null` when no such task; `undefined` when the probe failed. */
+async function windowsImageOf(pid: number, runTasklist: TasklistRunner): Promise<string | null | undefined> {
 	let out: string;
 	try {
 		out = await runTasklist(pid);
 	} catch {
-		return true;
+		return undefined;
 	}
 	// No match → "INFO: No tasks are running which match the specified criteria."
-	if (!out.startsWith('"')) { return false; }
-	const image = (out.split('","')[0] ?? '').replace(/^"/, '').toLowerCase();
-	return HOST_IMAGE_PATTERN.test(image);
+	if (!out.startsWith('"')) { return null; }
+	return (out.split('","')[0] ?? '').replace(/^"/, '').toLowerCase();
 }
