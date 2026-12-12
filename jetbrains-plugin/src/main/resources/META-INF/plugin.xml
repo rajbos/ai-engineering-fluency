@@ -28,6 +28,12 @@
     ]]></description>
 
     <change-notes><![CDATA[
+        <h3>0.7.0</h3>
+        <ul>
+            <li>Updated shared webview bundles: official editor logos instead of emoji, sessions from the GitHub Copilot app labelled Copilot App, one "sessions in the last 30 days" number in every view, a vendor filter on the model leaderboard, a Fluency Score that follows the surface you work on, and an About group in Diagnostics</li>
+            <li>Updated bundled CLI: Claude Code sub-agent tokens are counted, Copilot CLI token counts no longer shrink when one of Copilot's records is incomplete, and lines changed are now measured for Copilot CLI <code>apply_patch</code> edits, Claude Code, Mistral Vibe, OpenCode and Kilo Code</li>
+            <li>Removed Copilot Edit mode, which Copilot no longer offers, from every view and metric</li>
+        </ul>
         <h3>0.6.0</h3>
         <ul>
             <li>Updated shared webview bundles: a Scheduled automations table in Usage Analysis → Insights with failing and stale tasks and what their failed runs cost, cadence badges in Skill Suggestions, a filter-by-editor option in the Chart view, and the full stage ladder in AI Readiness</li>

@@ -4,6 +4,15 @@ All notable changes to the Visual Studio extension will be documented in this fi
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-12
+
+### ✨ Features & Improvements
+- Updated webview bundles with the latest shared-view changes: official editor logos instead of emoji, sessions from the GitHub Copilot app labelled **Copilot App**, one "sessions in the last 30 days" number in every view, a vendor filter with brand badges on the model leaderboard, Fluency Score that follows the surface you work on (Copilot app, CLIs and other agent-first tools are no longer scored on `#` references and slash commands), and an About group in Diagnostics
+- Updated bundled CLI: Claude Code sub-agent tokens are counted, Copilot CLI token counts no longer shrink when one of Copilot's records is incomplete, Copilot CLI `apply_patch` edits count as lines changed, and lines changed are now measured for Claude Code, Mistral Vibe, OpenCode and Kilo Code
+
+### 🐛 Bug Fixes
+- Removed Copilot **Edit mode**, which Copilot no longer offers, from every view and metric
+
 ## [1.4.4] - 2026-11-25
 
 ### ✨ Features & Improvements
