@@ -7,9 +7,11 @@ import * as path from 'path';
 import {
 	acquireFileLock,
 	DEFAULT_LOCK_STALE_MS,
+	defaultIsOwnerAlive,
 	evaluateLock,
 	type LockOwner,
 	type LockRecord,
+	type OwnerAliveDeps,
 	readFileLock,
 	releaseFileLock,
 	renewFileLock,
@@ -202,7 +204,7 @@ test('hung leader: alive and heartbeating but no progress past stallMs is taken 
 			now += 30_000;
 			assert.equal(await renewFileLock(lockPath, vscodeStable, {}, { now: () => now }), true);
 		}
-		assert.equal(evaluateLock(await readFileLock(lockPath) as LockRecord, { now: () => now, isOwnerAlive: alive }), 'stalled');
+		assert.equal(await evaluateLock(await readFileLock(lockPath) as LockRecord, { now: () => now, isOwnerAlive: alive }), 'stalled');
 		assert.equal(await acquireFileLock(lockPath, vscodeInsiders, opts), true, 'stuck leader is taken over');
 
 		// The old leader notices on its next beat and can never touch the new holder's lock.
@@ -214,9 +216,9 @@ test('hung leader: alive and heartbeating but no progress past stallMs is taken 
 
 test('hung leader: the holder-declared stallMs applies even when the contender passes none', async () => {
 	const record: LockRecord = { sessionId: 'x', pid: 1, timestamp: 1_000_000, acquiredAt: 0, progressAt: 0, stallMs: 1000 };
-	assert.equal(evaluateLock(record, { now: () => 1_000_001, isOwnerAlive: alive }), 'stalled');
+	assert.equal(await evaluateLock(record, { now: () => 1_000_001, isOwnerAlive: alive }), 'stalled');
 	// A legacy record (no stallMs) is only judged by liveness and heartbeat age.
-	assert.equal(evaluateLock({ sessionId: 'x', pid: 1, timestamp: 1_000_000 }, { now: () => 1_000_001, isOwnerAlive: alive }), undefined);
+	assert.equal(await evaluateLock({ sessionId: 'x', pid: 1, timestamp: 1_000_000 }, { now: () => 1_000_001, isOwnerAlive: alive }), undefined);
 });
 
 test('max hold: a progressing holder is still taken over after its declared maxHoldMs', async () => {
@@ -559,5 +561,70 @@ test('beginMachineParse: an unusable lock dir returns at once and logs one warni
 		assert.equal(logs.filter(l => /Unexpected error acquiring lock/.test(l)).length, 1, 'one warning');
 		turn.noteProgress();
 		await turn.end();
+	} finally { cleanup(dir); }
+});
+
+// ── Default owner liveness probe (#3007) ─────────────────────────────────────
+// Every OS branch is driven through injected deps, so these run anywhere and never spawn tasklist.
+
+const alivePid = () => { /* process.kill(pid, 0) succeeds: the pid exists */ };
+const goneErr = () => { throw Object.assign(new Error('gone'), { code: 'ESRCH' }); };
+const tasklistRow = (image: string) => async () => `"${image}","4242","Console","1","123,456 K"\r\n`;
+const windows = (runTasklist: OwnerAliveDeps['runTasklist'], kill: OwnerAliveDeps['kill'] = alivePid): OwnerAliveDeps =>
+	({ platform: 'win32', kill, selfPid: 1, runTasklist });
+
+test('defaultIsOwnerAlive (Windows): a live holder that is one of our hosts is alive', async () => {
+	assert.equal(await defaultIsOwnerAlive(4242, windows(tasklistRow('Code - Insiders.exe'))), true);
+	assert.equal(await defaultIsOwnerAlive(4242, windows(tasklistRow('AI Engineering Fluency.exe'))), true);
+});
+
+test('defaultIsOwnerAlive (Windows): a dead or recycled holder pid is dead', async () => {
+	let ran = false;
+	assert.equal(await defaultIsOwnerAlive(4242, windows(async () => { ran = true; return ''; }, goneErr)), false, 'pid gone');
+	assert.equal(ran, false, 'no tasklist for a pid that no longer exists');
+	assert.equal(await defaultIsOwnerAlive(4242, windows(tasklistRow('notepad.exe'))), false, 'pid recycled by an unrelated process');
+	assert.equal(await defaultIsOwnerAlive(4242, windows(async () => 'INFO: No tasks are running which match the specified criteria.\r\n')), false);
+});
+
+test('defaultIsOwnerAlive (Windows): a tasklist that times out or errors keeps the lock (presumed alive)', async () => {
+	const timedOut = async () => { throw Object.assign(new Error('spawn tasklist ETIMEDOUT'), { killed: true, signal: 'SIGTERM' }); };
+	assert.equal(await defaultIsOwnerAlive(4242, windows(timedOut)), true);
+	assert.equal(await defaultIsOwnerAlive(4242, windows(async () => { throw new Error('ENOENT'); })), true);
+});
+
+test('defaultIsOwnerAlive (Windows): the check does not block the event loop while tasklist runs', async () => {
+	let finish!: (out: string) => void;
+	const slow = () => new Promise<string>(resolve => { finish = resolve; });
+	const verdict = defaultIsOwnerAlive(4242, windows(slow));
+	let ticked = false;
+	await new Promise<void>(resolve => setImmediate(() => { ticked = true; resolve(); }));
+	assert.equal(ticked, true, 'the event loop kept turning while the probe was pending');
+	finish('"Code.exe","4242","Console","1","1 K"');
+	assert.equal(await verdict, true);
+});
+
+test('defaultIsOwnerAlive (Windows): this process is alive without asking tasklist', async () => {
+	assert.equal(await defaultIsOwnerAlive(1, windows(async () => { throw new Error('must not run'); })), true);
+});
+
+test('defaultIsOwnerAlive (non-Windows): a live pid is alive, a gone pid is dead, and tasklist is never used', async () => {
+	const never = async () => { throw new Error('must not run'); };
+	assert.equal(await defaultIsOwnerAlive(4242, { platform: 'linux', kill: alivePid, runTasklist: never }), true);
+	assert.equal(await defaultIsOwnerAlive(4242, { platform: 'darwin', kill: goneErr, runTasklist: never }), false);
+	assert.equal(await defaultIsOwnerAlive(4242, { platform: 'linux', kill: () => { throw Object.assign(new Error('perm'), { code: 'EPERM' }); } }), true);
+	assert.equal(await defaultIsOwnerAlive('not-a-pid'), true, 'unknown pid shape is treated as alive');
+});
+
+test('acquire: an async liveness probe still keeps a live holder and reclaims a dead one', async () => {
+	const dir = tmpDir();
+	try {
+		const lockPath = path.join(dir, 'a.lock');
+		assert.equal(await acquireFileLock(lockPath, vscodeStable, { isOwnerAlive: alive }), true);
+		const asyncAlive = async () => true;
+		assert.equal(await tryAcquireFileLock(lockPath, desktop, { isOwnerAlive: asyncAlive }), 'held', 'live holder is never broken');
+		assert.equal(readRecord(lockPath).sessionId, 'stable-window');
+		const asyncDead = async () => false;
+		assert.equal(await tryAcquireFileLock(lockPath, desktop, { isOwnerAlive: asyncDead }), 'acquired', 'dead holder is reclaimed');
+		assert.notEqual(readRecord(lockPath).sessionId, 'stable-window');
 	} finally { cleanup(dir); }
 });

@@ -36,6 +36,37 @@ const blockingCalls = [
     ...["exec", "execFile", "spawn"],
 ].map(name => `${name}Sync`);
 const blockingCallMessage = "This blocks the extension host, and with it every click in VS Code. Use the asynchronous version, above all for anything done once per session.";
+// The same calls imported by name (`import { execFileSync } from 'child_process'`), which the
+// property rule cannot see (#3007). No file does this today, so it is an error outright. A selector,
+// not no-restricted-imports, because that rule also rejects every `import * as fs from 'fs'`.
+const blockingImport = {
+    selector: `ImportDeclaration[source.value=/^(node:)?(fs|child_process)$/] > ImportSpecifier[imported.name=/^(${blockingCalls.join("|")})$/]`,
+    message: blockingCallMessage,
+};
+
+// Webview XSS hardening: session-log data (titles, tool names, model names, file paths)
+// is untrusted — it can be shaped by a malicious repo or a prompt-injected agent — so
+// direct HTML-sink writes are banned everywhere except through the sanctioned
+// `setHtml()` wrapper in src/webview/shared/domUtils.ts, which carries an inline
+// eslint-disable documenting the trust contract callers must uphold.
+const htmlSinkSelectors = [
+    {
+        selector: "AssignmentExpression[left.property.name='innerHTML']",
+        message: "Direct innerHTML assignment is banned. Untrusted session-log data flows into these webviews — build the HTML with escapeHtml()/escapeAttr() and write it via setHtml(el, html) from src/webview/shared/domUtils.ts instead.",
+    },
+    {
+        selector: "AssignmentExpression[left.property.name='outerHTML']",
+        message: "Direct outerHTML assignment is banned. Use setHtml(el, html) from src/webview/shared/domUtils.ts instead.",
+    },
+    {
+        selector: "CallExpression[callee.property.name='insertAdjacentHTML']",
+        message: "insertAdjacentHTML() is banned. Use setHtml(el, html) from src/webview/shared/domUtils.ts instead.",
+    },
+    {
+        selector: "CallExpression[callee.object.name='document'][callee.property.name='write']",
+        message: "document.write() is banned in webview code.",
+    },
+];
 
 export default [
   ...typescriptEslint.configs["flat/recommended"].map(c => ({ ...c, files: ["**/*.ts"] })),
@@ -73,29 +104,8 @@ export default [
         "no-throw-literal": "warn",
         semi: "warn",
 
-        // Webview XSS hardening: session-log data (titles, tool names, model names, file paths)
-        // is untrusted — it can be shaped by a malicious repo or a prompt-injected agent — so
-        // direct HTML-sink writes are banned everywhere except through the sanctioned
-        // `setHtml()` wrapper in src/webview/shared/domUtils.ts, which carries an inline
-        // eslint-disable documenting the trust contract callers must uphold.
-        "no-restricted-syntax": ["error",
-            {
-                selector: "AssignmentExpression[left.property.name='innerHTML']",
-                message: "Direct innerHTML assignment is banned. Untrusted session-log data flows into these webviews — build the HTML with escapeHtml()/escapeAttr() and write it via setHtml(el, html) from src/webview/shared/domUtils.ts instead.",
-            },
-            {
-                selector: "AssignmentExpression[left.property.name='outerHTML']",
-                message: "Direct outerHTML assignment is banned. Use setHtml(el, html) from src/webview/shared/domUtils.ts instead.",
-            },
-            {
-                selector: "CallExpression[callee.property.name='insertAdjacentHTML']",
-                message: "insertAdjacentHTML() is banned. Use setHtml(el, html) from src/webview/shared/domUtils.ts instead.",
-            },
-            {
-                selector: "CallExpression[callee.object.name='document'][callee.property.name='write']",
-                message: "document.write() is banned in webview code.",
-            },
-        ],
+        // HTML sinks (see htmlSinkSelectors) and blocking imports (see blockingImport).
+        "no-restricted-syntax": ["error", ...htmlSinkSelectors, blockingImport],
 
         // Held by the lint-baseline.json ratchet: existing calls stay, a file cannot add one.
         "no-restricted-properties": ["warn", ...blockingCalls.map(property => ({ property, message: blockingCallMessage }))],
@@ -139,5 +149,5 @@ export default [
 {
     // Not on the extension host: tests, webviews, the CLI, and the analysis worker thread's entry point.
     files: ["**/*.test.ts", "**/test/**/*.ts", "**/webview/**/*.ts", "**/cli/**/*.ts", "**/analysis/analysisWorker.ts"],
-    rules: { "no-restricted-properties": "off" },
+    rules: { "no-restricted-properties": "off", "no-restricted-syntax": ["error", ...htmlSinkSelectors] },
 }];

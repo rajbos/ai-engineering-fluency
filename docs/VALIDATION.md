@@ -315,7 +315,8 @@ The count decides because it is the same on a fast runner and a busy laptop; a f
 takes a moment on one and freezes VS Code for minutes on the other. It sees what the extension does
 from activation to the end of its first refresh, so a view that blocks when opened is not covered,
 and neither are sessions kept in databases. ESLint covers the rest of the source: the ratchet below
-stops a file from adding a `…Sync` call.
+stops a file from adding a `…Sync` call, and a `no-restricted-syntax` selector rejects importing one by name
+(`import { execFileSync } from 'child_process'`), which the ratchet's property rule cannot see.
 
 To run it locally, build (`node esbuild.js` in `vscode-extension/`) and then:
 
