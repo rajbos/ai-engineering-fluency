@@ -1,7 +1,7 @@
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { requireBearerAuth, checkUploadRateLimit, type AuthVariables } from '../auth.js';
-import { upsertUpload, deleteUploadsForDays, getUploadsForUser, getDb, upsertUserFluencyScore, upsertRepoAiSpend, getRepoAiSpendAggregate, type UploadEntry } from '../db.js';
+import { upsertUpload, deleteUploadsForDays, getUploadsForUser, getUserById, getDb, upsertUserFluencyScore, upsertRepoAiSpend, getRepoAiSpendAggregate, type UploadEntry } from '../db.js';
 import { MAX_ENTRIES_PER_UPLOAD, MAX_UPLOAD_BODY_BYTES, MAX_FLUENCY_SCORE_BODY_BYTES, MAX_AI_SPEND_BODY_BYTES, MAX_ADMIN_ACTION_BODY_BYTES } from '../config.js';
 import { validateEntry } from '../validation/uploadSchema.js';
 import { validateAiSpendReport, PERIOD_RE, currentUtcPeriod } from '../validation/aiSpendSchema.js';
@@ -250,10 +250,15 @@ api.get('/repos/:owner/:repo/ai-spend', requireBearerAuth, (c) => {
 
 // ── Team budget (issue #2804, team side — docs/specs/budgets-alerts.md §3) ────
 
-/** Server-side admin gate for the admin-only API routes: non-admins get 403, never the data. */
+/**
+ * Server-side admin gate for the admin-only API routes: non-admins get 403, never the data.
+ * Re-reads is_admin from the database rather than trusting the bearer-token cache's copy of
+ * the user row, so a demoted admin loses access at once (as on the cookie-authenticated
+ * /admin page) instead of keeping it until the cached token expires.
+ */
 function adminOnly(c: Context<{ Variables: AuthVariables }>): Response | null {
-	const user = c.get('user');
-	if (user.is_admin !== 1) {
+	const user = getUserById(c.get('user').id);
+	if (user?.is_admin !== 1) {
 		return c.json({ error: 'Forbidden — admin access required.' }, 403);
 	}
 	return null;
