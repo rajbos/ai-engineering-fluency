@@ -1,7 +1,7 @@
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { requireBearerAuth, checkUploadRateLimit, type AuthVariables } from '../auth.js';
-import { upsertUpload, deleteUploadsForDays, getUploadsForUser, getUserById, getDb, upsertUserFluencyScore, upsertRepoAiSpend, getRepoAiSpendAggregate, type UploadEntry } from '../db.js';
+import { upsertUpload, deleteUploadsForDays, getUploadsForUser, getUserById, getDb, logAudit, upsertUserFluencyScore, upsertRepoAiSpend, getRepoAiSpendAggregate, type UploadEntry } from '../db.js';
 import { MAX_ENTRIES_PER_UPLOAD, MAX_UPLOAD_BODY_BYTES, MAX_FLUENCY_SCORE_BODY_BYTES, MAX_AI_SPEND_BODY_BYTES, MAX_ADMIN_ACTION_BODY_BYTES } from '../config.js';
 import { validateEntry } from '../validation/uploadSchema.js';
 import { validateAiSpendReport, PERIOD_RE, currentUtcPeriod } from '../validation/aiSpendSchema.js';
@@ -19,6 +19,14 @@ const MAX_FLUENCY_TIP_LENGTH = 512;
 const MAX_FLUENCY_SCORE_JSON_BYTES = 100_000; // 100 KB
 
 export const api = new Hono<{ Variables: AuthVariables }>();
+
+// Every API response is personalized (or an error about the caller's request), so none may
+// be stored by a shared proxy or the browser. Registered before any route so it also covers
+// auth rejections, body-limit 413s, validation errors and handlers that return early.
+api.use('*', async (c, next) => {
+	c.header('Cache-Control', 'private, no-store');
+	await next();
+});
 
 /**
  * Reject bodies over `maxSize` with 413 before they are buffered or parsed. Runs ahead of
@@ -349,6 +357,14 @@ api.post('/admin/digest/send', limitBody(MAX_ADMIN_ACTION_BODY_BYTES), requireBe
 	if (denied) { return denied; }
 	const user = c.get('user');
 	const result = await runDigestNow();
+	// Audit the attempt, not just successes. No webhook URL or error text: the error can
+	// echo server configuration, and the audit log must never hold secrets.
+	logAudit(user.github_login, 'digest.manual-send', {
+		period: result.period?.key ?? null,
+		ok: result.ok,
+		attempts: result.attempts,
+		status: result.status,
+	});
 	c.header('Cache-Control', 'private, no-store');
 	return c.json({ actor: user.github_login, ...result }, result.ok ? 200 : 502);
 });
