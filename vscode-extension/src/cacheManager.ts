@@ -54,6 +54,9 @@ function isSameFileVersion(a: SessionFileCache, b: SessionFileCache): boolean {
 	return a.mtime === b.mtime && a.size === b.size;
 }
 
+/** The envelope fields the loaders look at; everything else in a parsed snapshot is ignored. */
+type ParsedSnapshot = { schemaVersion?: unknown; cacheVersion?: unknown; entries?: unknown };
+
 /**
  * A path removed via deleteCachedSessionData() must not be resurrected from whatever
  * another (or this) window already published to disk — see deletedFilePaths' doc comment.
@@ -61,9 +64,6 @@ function isSameFileVersion(a: SessionFileCache, b: SessionFileCache): boolean {
  * newer disk entry means another window republished this path after this deletion decision
  * was made, and that newer publish must survive, not be silently destroyed.
  */
-/** The envelope fields the loaders look at; everything else in a parsed snapshot is ignored. */
-type ParsedSnapshot = { schemaVersion?: unknown; cacheVersion?: unknown; entries?: unknown };
-
 function stripTombstonedEntries(merged: Record<string, SessionFileCache>, tombstones: Map<string, number>): void {
 	for (const [deletedPath, tombstoneMtime] of tombstones) {
 		const diskEntry = merged[deletedPath];
@@ -1208,9 +1208,13 @@ export class CacheManager {
 				return;
 			}
 
-			this.sessionFileCache = new Map(
-				Object.entries(envelope.entries as Record<string, SessionFileCache>),
-			);
+			// Merge rather than replace: the parse yields to the event loop, so a session parsed or
+			// deleted while it ran is already in this window's state and must survive the snapshot
+			// (same rules a save applies: tombstones strip no-newer entries, a no-older live entry wins).
+			const loaded = { ...(envelope.entries as Record<string, SessionFileCache>) };
+			stripTombstonedEntries(loaded, this.deletedFilePaths);
+			for (const [filePath, live] of this.sessionFileCache) { mergeLiveEntry(loaded, filePath, live); }
+			this.sessionFileCache = new Map(Object.entries(loaded));
 			this.deps.log(`Loaded ${this.sessionFileCache.size} cached session files from disk snapshot (${cacheId}) in ${Date.now() - loadStartedAt}ms`);
 
 			// Record the snapshot mtime so loadSharedSnapshotIfChanged won't reload it redundantly.
