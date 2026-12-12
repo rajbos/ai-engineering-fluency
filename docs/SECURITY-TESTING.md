@@ -82,7 +82,7 @@ Each row is a threat and the check that tests or prevents it.
 | SS-08 | I | Personalized responses cached by a proxy | Assert `Cache-Control: private, no-store` on personal, team and admin responses | PR | Partial |
 | SS-09 | I | Error pages, stack traces or headers disclose internals | Review error handling and response headers | Manual | Gap |
 | SS-10 | T/I | XSS in server-rendered pages | Verify CSP nonce coverage (`securityHeaders.ts`) and escaping on every rendered field; CSP evaluator pass | PR + Manual | Partial |
-| SS-11 | T/I | SQL injection or unsafe query construction | Static review of `db.ts` and routes for string-built SQL; fuzz query params | Sched | Gap |
+| SS-11 | T/I | SQL injection or unsafe query construction | Static review of `db.ts` and routes for string-built SQL; fuzz query params (`sharing-server/src/test/sqlInjection.test.ts`, runs in `pnpm test`) | PR | Have |
 | SS-12 | D | Large or many uploads, expensive aggregate queries, unauthenticated floods | Body size limits, rate limiting, query-cost review, period-parameter abuse | Manual | Gap |
 | SS-13 | E | Non-admin reaches admin routes or the breakdown page | Server-side authz test for every admin route; no reliance on hidden links | PR | Partial |
 | SS-14 | E | Downstream `extend` routes bypass the contract | Document and test that `createApp({ extend })` routes must authenticate | Manual | Gap |
