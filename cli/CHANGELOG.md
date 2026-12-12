@@ -4,7 +4,13 @@ All notable changes to the CLI (@rajbos/ai-engineering-fluency) will be document
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-12
+
 ### Bug Fixes
+- Claude Code sub-agent transcripts now count toward token totals. They were dropped everywhere because they record no interactions of their own; they still do not count as extra sessions (#2851)
+- Sessions from the GitHub Copilot app are labelled **Copilot App** everywhere, instead of "Copilot CLI (App)" (#2989)
+- Copilot **Edit mode**, which Copilot no longer offers, is no longer shown or counted in `fluency` output (#2864)
+- Mistral Large 4 uses its official rates ($0.70 input, $0.07 cached, $2.10 output per million tokens) (#2870)
 - A Copilot CLI session whose event log is over 100 MB is no longer left out of every command. Such a log is still not loaded into memory; it is read as a stream for its exact usage records (and its number of turns), and the session is reported from those, the billing table or the OpenTelemetry export, whichever holds the most. Nothing is estimated for it, so a log this size with no exact usage anywhere is still skipped and listed under skipped session files. Other tools' session files over 100 MB are skipped as before.
 - Copilot CLI token counts no longer shrink when one of Copilot's own records is incomplete. A session's exact usage is read from the billing table in `session-store.db`, the optional OpenTelemetry file export and the session's own event log (`session.usage_record` events from Copilot CLI 1.0.93 on, else the shutdown totals), and the fullest one is reported, for the token total and the per-model breakdown alike. Before, the first record that had anything was used, even when it held a fraction of the session.
 - OpenCode: reading each database session's last activity no longer opens four database connections per session. All sessions' times are read in one pass per database version, which took a session walk over a real 350 MB `opencode.db` from about 22 seconds to under one
@@ -14,6 +20,9 @@ All notable changes to the CLI (@rajbos/ai-engineering-fluency) will be document
 - `compare`: a harness that measures lines but changed none shows "No lines changed" (with a new `Lines` column) instead of "Not measured", and cost per 1K lines divides only the cost of sessions that recorded lines. `--json` rows carry `costPer1kLinesGap` (`not-measured` | `no-lines` | null) (#2810)
 
 ### Features
+- New `query` command: cross-session full-text search over every session's message text, with snippets. Filter with `--editor`, `--repo`, `--since`, `--role` and `--limit`; `--json` for scripts, `--reindex` to rebuild the index (#2837)
+- New `cost-by-repo` command: estimated cost per repository, with worktrees, scratch clones and remote spellings of one repository counted once. Export with `--json` or `--csv`, and fold repositories into your own named groups with `~/.ai-fluency/repo-groups.json` (`--groups`, `--group`) (#2852)
+- New `backlog` command: turns insights into reviewable changes (skill scaffolds for repeated tasks, removing unused MCP servers and skills, promoting Copilot memories). `--apply <id>` prints the planned change, `--write` writes it inside the repository, and `--pr` commits it on a new branch and opens a pull request with `gh` (it never merges) (#2848, #2854)
 - `serve`: `GET /events` now also pushes a `session` event (`{ changed, files, checked, lastParse }`) whenever a watched session file changes on disk between re-parses, so widgets can refresh live. The watcher re-stats the discovered files every `--watch-interval` ms (default 10000, `0` disables; new files are picked up by `POST /refresh`); `/health` and the SSE `hello` event report the watch state (#2809)
 - `serve`: new `GET /events` Server-Sent Events stream — a `hello` event on connect and a `parse` event (`{ lastParse, files }`) pushed to every connected client whenever a (re-)parse finishes, so widgets can refresh live instead of polling. Same bearer-token header auth as every endpoint; no CORS headers, so use local tools that can set headers (`curl -N`, `fetch`, ...) rather than browser `EventSource` (#2809)
 - `serve`: data endpoints now accept `?fields=a.b,c` (dot-separated paths into the payload, numeric segments index arrays) to return only the requested fields, e.g. `/usage?fields=today.tokens,today.estimatedCost`; unknown paths are ignored, an empty list gets `400` (#2809)

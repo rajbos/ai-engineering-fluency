@@ -4,8 +4,20 @@ All notable changes to the sharing server (`@rajbos/ai-engineering-fluency-shari
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-12
+
 ### Upgrade notes
 - Public Wrapped links were removed before any release. A server that ran an unreleased build may still hold a `wrapped_shares` table, which nothing reads, serves or purges any more. If `WRAPPED_SHARING_ENABLED` was ever `true` there, back up the database and delete the published reviews with `sqlite3 /data/sharing.db "DROP TABLE IF EXISTS wrapped_shares;"` (use your `DB_PATH` if it differs)
+
+### Features
+- **Team budget**: an admin can set a monthly team budget (`PUT`/`DELETE /api/team/budget`, audit-logged). `/team` shows a Team budget card with the team's spend against it, and `/admin` shows how close each named member is. Advisory only: GitHub's own Copilot budgets remain the enforced limit (#2950)
+- **Weekly digest webhook**: set `DIGEST_WEBHOOK_URL` (with `DIGEST_DAY_OF_WEEK`) to post a weekly, aggregate-only team summary to Slack, Teams or any JSON endpoint, at most once a week, with retries. Admins can send one now with `POST /api/admin/digest/send`. See [WEEKLY-DIGEST.md](../docs/features/WEEKLY-DIGEST.md) (#2950)
+- **Team practice insights**: the extension and the desktop app now upload count-only practice signals, and `/team` shows them as team aggregates: skill candidates, correction hotspots per repository, skill and MCP server adoption, a fluency distribution, and team-vs-you trends for corrections, skill calls and MCP calls. `/admin` adds a named per-member practice view (#2822, #2865)
+- **AI spend**: the new PR AI-cost GitHub Action can report repository AI spend (`POST /api/repos/:owner/:repo/ai-spend`), shown as identity-free team aggregates on the new `/ai-spend` page and via `GET /api/repos/:owner/:repo/ai-spend` (#2824)
+
+### Bug Fixes
+- Sessions from the GitHub Copilot app are labelled **Copilot App** instead of "Copilot CLI (App)" (#2989)
+- Copilot **Edit mode**, which Copilot no longer offers, is no longer counted in team rollups (#2864)
 
 ## [0.4.0] - 2026-11-26
 
