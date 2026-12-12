@@ -4,7 +4,7 @@ import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { createRequire } from 'module';
 import {
-	encodeSession, decodeSession, makeClaims,
+	encodeSession, decodeSession, makeClaims, createOAuthState, oauthStateMatches,
 	COOKIE_NAME, OAUTH_STATE_COOKIE, SESSION_MAX_AGE, shouldUseSecureCookies,
 } from '../session.js';
 import {
@@ -96,7 +96,7 @@ dashboard.get('/auth/github', (c) => {
 	if (!GITHUB_CLIENT_ID) {
 		return c.html(errorPage(c, 'GitHub OAuth is not configured on this server.'), 503);
 	}
-	const state = randomState();
+	const state = createOAuthState();
 	const params = new URLSearchParams({
 		client_id: GITHUB_CLIENT_ID,
 		redirect_uri: `${BASE_URL}/auth/github/callback`,
@@ -122,7 +122,7 @@ dashboard.get('/auth/github/callback', async (c) => {
 
 	// Validate CSRF state
 	deleteCookie(c, OAUTH_STATE_COOKIE, { path: '/' });
-	if (!code || !state || !storedState || state !== storedState) {
+	if (!code || !oauthStateMatches(state, storedState)) {
 		return c.html(errorPage(c, 'Invalid or expired authentication state. Please try again.'), 400);
 	}
 
@@ -146,7 +146,8 @@ dashboard.get('/auth/github/callback', async (c) => {
 		}
 		accessToken = tokenData.access_token;
 	} catch (err) {
-		return c.html(errorPage(c, `Failed to reach GitHub: ${String(err)}`), 502);
+		console.error('[auth/callback] OAuth token exchange failed:', err);
+		return c.html(errorPage(c, 'Failed to reach GitHub. Please try again.'), 502);
 	}
 
 	// Fetch user profile
@@ -165,7 +166,8 @@ dashboard.get('/auth/github/callback', async (c) => {
 		}
 		userData = await userRes.json() as typeof userData;
 	} catch (err) {
-		return c.html(errorPage(c, `Failed to reach GitHub: ${String(err)}`), 502);
+		console.error('[auth/callback] GitHub profile request failed:', err);
+		return c.html(errorPage(c, 'Failed to reach GitHub. Please try again.'), 502);
 	}
 
 	// Optional org membership check
@@ -215,7 +217,7 @@ dashboard.get('/auth/github/callback', async (c) => {
 		user = upsertUser(userData.id, userData.login, userData.name, userData.avatar_url);
 	} catch (err) {
 		console.error('[auth/callback] upsertUser failed:', err);
-		return c.html(errorPage(c, `Database error during sign-in: ${String(err)}`), 500);
+		return c.html(errorPage(c, 'Sign-in failed because of a server error. Please try again.'), 500);
 	}
 	const claims = makeClaims(user.id);
 	const sessionValue = encodeSession(claims);
@@ -1757,8 +1759,4 @@ function errorPage(c: Context, message: string): string {
   <p style="color:#8b949e">${h(message)}</p>
   <a href="/dashboard" class="btn btn-secondary">Back to Dashboard</a>
 </div>`);
-}
-
-function randomState(): string {
-	return Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
 }
