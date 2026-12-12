@@ -14,6 +14,7 @@ import {
 	type UploadRow, type UserRow, type UserUsageSummary, type AdminDailyRow,
 } from '../db.js';
 import { OAUTH_STATE_MAX_AGE_SECONDS } from '../config.js';
+import { checkIpRateLimit, checkGitHubCheckBudget, githubCheckRetryAfterSeconds, clientIp } from '../auth.js';
 import { getTeamInsights, parseTeamDays } from '../teamInsights.js';
 import { renderTeamInsights, teamInsightsCsv } from './teamPage.js';
 import { buildAiSpendPageData, renderAiSpendPage } from './aiSpendPage.js';
@@ -116,6 +117,11 @@ dashboard.get('/auth/github', (c) => {
 
 /** GET /auth/github/callback — GitHub OAuth callback. */
 dashboard.get('/auth/github/callback', async (c) => {
+	// Unauthenticated and it calls GitHub: limit per client IP, then (after the cheap
+	// state check) against the server-wide GitHub-check budget that spoofed IPs can't dodge.
+	if (!checkIpRateLimit(clientIp(c))) {
+		return c.html(errorPage(c, 'Too many sign-in attempts. Please wait a minute and try again.'), 429);
+	}
 	const code = c.req.query('code');
 	const state = c.req.query('state');
 	const storedState = getCookie(c, OAUTH_STATE_COOKIE);
@@ -124,6 +130,10 @@ dashboard.get('/auth/github/callback', async (c) => {
 	deleteCookie(c, OAUTH_STATE_COOKIE, { path: '/' });
 	if (!code || !state || !storedState || state !== storedState) {
 		return c.html(errorPage(c, 'Invalid or expired authentication state. Please try again.'), 400);
+	}
+	if (!checkGitHubCheckBudget()) {
+		c.header('Retry-After', String(githubCheckRetryAfterSeconds()));
+		return c.html(errorPage(c, 'The server is handling too many sign-ins right now. Please try again in a minute.'), 429);
 	}
 
 	// Exchange code for access token

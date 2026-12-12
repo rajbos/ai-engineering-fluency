@@ -10,6 +10,8 @@ import {
 	IP_RATE_WINDOW_MS,
 	AUTH_MAP_MAX_ENTRIES,
 	AUTH_MAP_SWEEP_INTERVAL_MS,
+	GITHUB_CHECK_RATE_MAX,
+	GITHUB_CHECK_RATE_WINDOW_MS,
 } from './config.js';
 
 interface GitHubUserResponse {
@@ -56,6 +58,31 @@ const uploadRateMap = new Map<number, { count: number; resetAt: number }>();
 // Pre-auth IP rate limiter: IP → { count, resetAt }
 const ipRateMap = new Map<string, { count: number; resetAt: number }>();
 
+// Global (not per-IP) budget of GitHub identity checks: the backstop for spoofed IPs.
+let githubCheckWindow = { count: 0, resetAt: 0 };
+
+/**
+ * Spends one unit of the server-wide GitHub identity-check budget. Returns false when the
+ * budget for the current window is used up: the caller must then refuse the request
+ * without calling GitHub. Not keyed on any client value, so rotating `x-forwarded-for`
+ * or tokens cannot get around it.
+ */
+export function checkGitHubCheckBudget(): boolean {
+	const now = Date.now();
+	if (githubCheckWindow.resetAt <= now) {
+		githubCheckWindow = { count: 1, resetAt: now + GITHUB_CHECK_RATE_WINDOW_MS };
+		return true;
+	}
+	if (githubCheckWindow.count >= GITHUB_CHECK_RATE_MAX) return false;
+	githubCheckWindow.count++;
+	return true;
+}
+
+/** Whole seconds until the GitHub identity-check budget refills, for a `Retry-After` header. */
+export function githubCheckRetryAfterSeconds(now: number = Date.now()): number {
+	return Math.max(1, Math.ceil((githubCheckWindow.resetAt - now) / 1000));
+}
+
 /** Removes all expired entries from the auth/rate-limit maps to keep memory bounded. */
 export function sweepExpiredAuthEntries(now: number = Date.now()): void {
 	for (const [key, value] of tokenCache) if (value.expiresAt <= now) tokenCache.delete(key);
@@ -90,9 +117,18 @@ setInterval(sweepExpiredAuthEntries, AUTH_MAP_SWEEP_INTERVAL_MS).unref();
  * the GitHub API is unreachable, or the user is not a member of ALLOWED_GITHUB_ORG.
  *
  * Results are cached for 10 minutes (positive) or 1 minute (negative) to reduce
- * outbound GitHub API calls.
+ * outbound GitHub API calls. Also returns null, without caching, when the server-wide
+ * GitHub identity-check budget is exhausted (see GITHUB_CHECK_RATE_MAX).
  */
 export async function validateGitHubToken(token: string): Promise<UserRow | null> {
+	const result = await resolveGitHubToken(token);
+	return result === THROTTLED ? null : result;
+}
+
+const THROTTLED = Symbol('throttled');
+
+/** validateGitHubToken, but reports an exhausted GitHub-check budget as THROTTLED instead of null. */
+async function resolveGitHubToken(token: string): Promise<UserRow | null | typeof THROTTLED> {
 	const cacheKey = createHash('sha256').update(token).digest('hex');
 
 	// Check negative cache first
@@ -105,6 +141,11 @@ export async function validateGitHubToken(token: string): Promise<UserRow | null
 	const cached = tokenCache.get(cacheKey);
 	if (cached && cached.expiresAt > Date.now()) {
 		return cached.user;
+	}
+
+	// Cache miss: this would call GitHub. Not cached as invalid — the token may be fine.
+	if (!checkGitHubCheckBudget()) {
+		return THROTTLED;
 	}
 
 	let response: Response;
@@ -253,9 +294,10 @@ export type AuthVariables = { user: UserRow };
 /**
  * The client address a rate limit is keyed on. `x-forwarded-for` may carry a comma-separated
  * chain; only the first (client) entry is used. The header is only as trustworthy as the
- * proxy in front of the server, so limits keyed on it need a global backstop.
+ * proxy in front of the server, so limits keyed on it are backed by the global
+ * GitHub identity-check budget (checkGitHubCheckBudget).
  */
-function clientIp(c: Context): string {
+export function clientIp(c: Context): string {
 	const forwardedFor = c.req.header('x-forwarded-for')?.split(',')[0]?.trim();
 	return forwardedFor || c.req.header('x-real-ip') || 'unknown';
 }
@@ -280,7 +322,11 @@ export async function requireBearerAuth(c: Context, next: Next): Promise<Respons
 		return c.json({ error: 'Unauthorized' }, 401);
 	}
 
-	const user = await validateGitHubToken(token);
+	const user = await resolveGitHubToken(token);
+	if (user === THROTTLED) {
+		c.header('Retry-After', String(githubCheckRetryAfterSeconds()));
+		return c.json({ error: 'Too many requests' }, 429);
+	}
 	if (!user) {
 		return c.json({ error: 'Unauthorized' }, 401);
 	}
