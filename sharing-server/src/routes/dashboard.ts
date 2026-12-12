@@ -378,7 +378,8 @@ function h(text: unknown): string {
 		.replace(/&/g, '&amp;')
 		.replace(/</g, '&lt;')
 		.replace(/>/g, '&gt;')
-		.replace(/"/g, '&quot;');
+		.replace(/"/g, '&quot;')
+		.replace(/'/g, '&#39;');
 }
 
 /** Render a tip string: converts [text](url) markdown links to <a> tags, escapes everything else. */

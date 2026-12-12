@@ -73,7 +73,8 @@ function h(text: unknown): string {
 		.replace(/&/g, '&amp;')
 		.replace(/</g, '&lt;')
 		.replace(/>/g, '&gt;')
-		.replace(/"/g, '&quot;');
+		.replace(/"/g, '&quot;')
+		.replace(/'/g, '&#39;');
 }
 
 const REPO_SLUG = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
