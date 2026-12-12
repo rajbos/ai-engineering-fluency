@@ -7,6 +7,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import type { SessionFileCache } from '../../src/types';
 import { acquireFileLock, type FileLockOptions, type LockOwner, releaseFileLock, renewFileLock } from '../../src/fileLock';
+import { writeJsonEnvelopeIncrementally } from '../../src/utils/incrementalJsonWriter';
 import {
 	getMachineParseLockPath,
 	listPeerSnapshots,
@@ -157,6 +158,12 @@ export class CacheManager {
 	private readonly cacheVersion: number;
 	private readonly policy: CachePolicy<SessionFileCache>;
 	private lastLoadedSnapshotMtime = 0;
+	// The entries this window last published, with the snapshot file's mtime and size right after
+	// it was renamed into place. While the file on disk still has exactly that mtime and size, it is
+	// what this window wrote, so the next save merges from these entries instead of reading and
+	// JSON.parse-ing a snapshot of tens of megabytes on the extension host's only thread. Any other
+	// writer (a peer window, a clear) changes the file and so falls back to the full read.
+	private ownSnapshotMemo: { path: string; mtimeMs: number; size: number; entries: Record<string, SessionFileCache> } | undefined;
 	/** Entries of a snapshot written under another cache version; see takeOutdatedEntries(). */
 	private outdatedEntries: Map<string, SessionFileCache> = new Map();
 	private outdatedEntryCount = 0;
@@ -338,6 +345,7 @@ export class CacheManager {
 		this.cacheClearGeneration++;
 		this.resetCheckpointCounters();
 		this.clearInProgressCount++;
+		this.ownSnapshotMemo = undefined;
 	}
 
 	// Cache management methods
@@ -1569,16 +1577,18 @@ export class CacheManager {
 				this.deps.log('Skipping shared-snapshot write: cache was cleared while this checkpoint was building it');
 				return false;
 			}
-			const envelope = {
+			const head = {
 				schemaVersion: CacheManager.SNAPSHOT_SCHEMA_VERSION,
 				cacheVersion: this.cacheVersion,
 				cacheId: this.getCacheIdentifier(),
 				generatedAt: Date.now(),
 				entryCount: Object.keys(entries).length,
-				entries,
 			};
 			await fs.promises.mkdir(path.dirname(snapshotPath), { recursive: true });
-			await fs.promises.writeFile(tmpPath, busy.trackSync('saving the session cache', () => JSON.stringify(envelope)));
+			// Written as { ...head, entries }, entry by entry with event-loop turns in between: one
+			// JSON.stringify of the whole envelope (plus its UTF-8 conversion) blocked the extension host
+			// for ~0.5 s per save on a 30 MB snapshot.
+			const written = await writeJsonEnvelopeIncrementally(tmpPath, head, 'entries', entries);
 			// checkClearEpoch() is awaited first, unconditionally, rather than combined into one `||`
 			// with the generation comparison short-circuiting it: `a || await b()` only evaluates `b`
 			// when `a` is already false, checked synchronously before that await even starts — a clear
@@ -1597,7 +1607,12 @@ export class CacheManager {
 			try {
 				const stat = await fs.promises.stat(snapshotPath);
 				this.lastLoadedSnapshotMtime = stat.mtimeMs;
-			} catch { /* best-effort */ }
+				// Remember what we wrote, unless a peer already replaced it (the rename keeps our mtime).
+				const unchanged = stat.mtimeMs === written.mtimeMs && stat.size === written.size;
+				this.ownSnapshotMemo = unchanged && this.cacheClearGeneration === clearGenerationAtStart
+					? { path: snapshotPath, mtimeMs: stat.mtimeMs, size: stat.size, entries }
+					: undefined;
+			} catch { this.ownSnapshotMemo = undefined; }
 			return true;
 		} catch (error) {
 			this.deps.warn(`Failed to write shared cache snapshot: ${error}`);
@@ -1817,7 +1832,7 @@ export class CacheManager {
 	 * newer entry by mtime, and cap the result to the newest SNAPSHOT_MAX_ENTRIES.
 	 */
 	private async buildMergedSnapshotEntries(): Promise<Record<string, SessionFileCache>> {
-		const existing = await this.readSharedSnapshot();
+		const existing = await this.readSharedSnapshotForMerge();
 		const merged: Record<string, SessionFileCache> = existing ? { ...existing } : {};
 		stripTombstonedEntries(merged, this.deletedFilePaths);
 		for (const [filePath, entry] of this.sessionFileCache) {
@@ -1833,6 +1848,23 @@ export class CacheManager {
 	 */
 	async readSharedSnapshot(): Promise<Record<string, SessionFileCache> | undefined> {
 		return this.readSnapshotEntries(this.getSharedSnapshotPath());
+	}
+
+	/**
+	 * readSharedSnapshot(), except that a snapshot this window wrote itself and nobody has replaced
+	 * since is taken from {@link ownSnapshotMemo} instead of being read and parsed again. The
+	 * returned object is shared: callers copy it before changing it (buildMergedSnapshotEntries does).
+	 */
+	private async readSharedSnapshotForMerge(): Promise<Record<string, SessionFileCache> | undefined> {
+		const snapshotPath = this.getSharedSnapshotPath();
+		const memo = this.ownSnapshotMemo;
+		if (memo && memo.path === snapshotPath) {
+			try {
+				const stat = await fs.promises.stat(snapshotPath);
+				if (stat.mtimeMs === memo.mtimeMs && stat.size === memo.size && this.ownSnapshotMemo === memo) { return memo.entries; }
+			} catch { /* gone: the read below reports that */ }
+		}
+		return this.readSharedSnapshot();
 	}
 
 	/** readSharedSnapshot() for any snapshot path (this edition's or a compatible peer's). */

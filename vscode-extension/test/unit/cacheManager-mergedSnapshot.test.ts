@@ -1,6 +1,7 @@
 import './vscode-shim-register';
 import test from 'node:test';
 import * as assert from 'node:assert/strict';
+import * as fs from 'fs';
 import { makeTmpFixtureDir } from './tmpFixtureDirs';
 
 import { CacheManager } from '../../src/cacheManager';
@@ -126,4 +127,75 @@ test('buildMergedSnapshotEntries: caps the result to the newest SNAPSHOT_MAX_ENT
 	} finally {
 		cls.SNAPSHOT_MAX_ENTRIES = original;
 	}
+});
+
+// ── Own-snapshot reuse ───────────────────────────────────────────────────────
+// A save merges from what is on disk. When that is still exactly what this window wrote last, the
+// entries it wrote are reused instead of reading and JSON.parse-ing the file again on the host thread.
+
+function countSnapshotReads(m: CacheManager): { reads: number } {
+	const counter = { reads: 0 };
+	const original = m.readSharedSnapshot.bind(m);
+	m.readSharedSnapshot = async () => { counter.reads++; return original(); };
+	return counter;
+}
+
+async function readDiskEntries(dir: string): Promise<Record<string, SessionFileCache> | undefined> {
+	return makeManager(dir).readSharedSnapshot();
+}
+
+test('writeSharedSnapshot: a save after this window\'s own save reuses what it wrote instead of re-reading it', async () => {
+	const dir = makeTmpFixtureDir('ctt-merged-snapshot-');
+	const m = makeManager(dir);
+	m.setCachedSessionData('/a.json', entry(1000, 1), 10);
+	m.setCachedSessionData('/b.json', entry(2000, 2), 10);
+	assert.equal(await m.writeSharedSnapshot(), true);
+	const counter = countSnapshotReads(m);
+	(m as any).sessionFileCache.delete('/b.json'); // evicted from memory, still on disk
+	m.setCachedSessionData('/c.json', entry(3000, 3), 10);
+	assert.equal(await m.writeSharedSnapshot(), true);
+	assert.equal(counter.reads, 0, 'the snapshot was not read back');
+	const disk = await readDiskEntries(dir);
+	assert.deepEqual(Object.keys(disk ?? {}).sort(), ['/a.json', '/b.json', '/c.json'], 'the evicted entry survives the merge');
+	assert.equal(disk?.['/c.json'].tokens, 3);
+});
+
+test('writeSharedSnapshot: a snapshot replaced by another window is read again, and its entries are kept', async () => {
+	const dir = makeTmpFixtureDir('ctt-merged-snapshot-');
+	const m = makeManager(dir);
+	m.setCachedSessionData('/a.json', entry(1000, 1), 10);
+	assert.equal(await m.writeSharedSnapshot(), true);
+	await seedDisk(dir, { '/peer.json': entry(5000, 9) });
+	const counter = countSnapshotReads(m);
+	assert.equal(await m.writeSharedSnapshot(), true);
+	assert.equal(counter.reads, 1, 'the peer\'s snapshot was read');
+	assert.deepEqual(Object.keys(await readDiskEntries(dir) ?? {}).sort(), ['/a.json', '/peer.json']);
+});
+
+test('writeSharedSnapshot: clearing the cache forgets the remembered snapshot', async () => {
+	const dir = makeTmpFixtureDir('ctt-merged-snapshot-');
+	const m = makeManager(dir);
+	m.setCachedSessionData('/a.json', entry(1000, 1), 10);
+	assert.equal(await m.writeSharedSnapshot(), true);
+	assert.ok((m as any).ownSnapshotMemo, 'remembered after a save');
+	m.clearAllCachedData();
+	assert.equal((m as any).ownSnapshotMemo, undefined);
+});
+
+test('writeSharedSnapshot: a clear landing while the reused snapshot is being checked still aborts the save', async (t) => {
+	const dir = makeTmpFixtureDir('ctt-merged-snapshot-');
+	const m = makeManager(dir);
+	m.setCachedSessionData('/a.json', entry(1000, 1), 10);
+	assert.equal(await m.writeSharedSnapshot(), true);
+	m.setCachedSessionData('/b.json', entry(2000, 2), 10);
+	const originalStat = fs.promises.stat.bind(fs.promises) as (...a: unknown[]) => Promise<unknown>;
+	let intercepted = false;
+	t.mock.method(fs.promises as any, 'stat', async (...args: unknown[]) => {
+		const result = await originalStat(...args);
+		if (!intercepted && String(args[0]).endsWith('.snapshot.json')) { intercepted = true; m.clearAllCachedData(); }
+		return result;
+	});
+	assert.equal(await m.writeSharedSnapshot(), false);
+	assert.ok(intercepted, 'the clear landed during the reuse check');
+	assert.ok(!('/b.json' in (await readDiskEntries(dir) ?? {})), 'nothing captured before the clear was published');
 });

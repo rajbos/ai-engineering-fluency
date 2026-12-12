@@ -1245,6 +1245,9 @@ test('writeSharedSnapshot() aborts instead of persisting when clearAllCachedData
 	await m.writeSharedSnapshot();
 
 	m.setCachedSessionData('/b.json', entry(2000), 10);
+	// Forget the snapshot this window just wrote, so the save reads it from disk: that read is the
+	// window this test lands the clear in (an unchanged own snapshot is otherwise reused unread).
+	(m as any).ownSnapshotMemo = undefined;
 
 	const originalReadFile = fs.promises.readFile;
 	let intercepted = false;
@@ -1287,6 +1290,9 @@ test('writeSharedSnapshot() aborts when checkClearEpoch() detects a peer clear m
 	await m.writeSharedSnapshot(); // publish once, so there is pre-clear content on disk to resurrect
 
 	m.setCachedSessionData('/b.json', entry(2000), 10);
+	// Forget the snapshot this window just wrote, so the save reads it from disk: that read is the
+	// window this test lands the clear in (an unchanged own snapshot is otherwise reused unread).
+	(m as any).ownSnapshotMemo = undefined;
 
 	const originalReadFile = fs.promises.readFile.bind(fs.promises) as (...a: unknown[]) => Promise<unknown>;
 	let intercepted = false;
