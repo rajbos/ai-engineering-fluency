@@ -7,6 +7,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import type { SessionFileCache } from '../../src/types';
 import { acquireFileLock, type FileLockOptions, type LockOwner, releaseFileLock, renewFileLock } from '../../src/fileLock';
+import { parseJsonIncrementally } from '../../src/utils/incrementalJsonParser';
 import {
 	getMachineParseLockPath,
 	listPeerSnapshots,
@@ -60,6 +61,9 @@ function isSameFileVersion(a: SessionFileCache, b: SessionFileCache): boolean {
  * newer disk entry means another window republished this path after this deletion decision
  * was made, and that newer publish must survive, not be silently destroyed.
  */
+/** The envelope fields the loaders look at; everything else in a parsed snapshot is ignored. */
+type ParsedSnapshot = { schemaVersion?: unknown; cacheVersion?: unknown; entries?: unknown };
+
 function stripTombstonedEntries(merged: Record<string, SessionFileCache>, tombstones: Map<string, number>): void {
 	for (const [deletedPath, tombstoneMtime] of tombstones) {
 		const diskEntry = merged[deletedPath];
@@ -1176,8 +1180,10 @@ export class CacheManager {
 	private async _loadEntriesFromSharedSnapshot(cacheId: string, loadStartedAt: number): Promise<void> {
 		const snapshotPath = this.getSharedSnapshotPath();
 		try {
-			const content = await fs.promises.readFile(snapshotPath, 'utf-8');
-			const envelope = busy.trackSync('loading the session cache', () => JSON.parse(content));
+			const content = await fs.promises.readFile(snapshotPath);
+			// Parsed from the raw bytes, entry by entry with event-loop turns in between: one JSON.parse of
+			// a 30 MB snapshot (plus decoding it into one string) blocked the extension host for ~250 ms.
+			const envelope = await busy.track('loading the session cache', () => parseJsonIncrementally(content, 'entries')) as ParsedSnapshot | null;
 
 			if (!envelope || typeof envelope !== 'object') {
 				this.deps.log(`No valid snapshot found for ${cacheId}, starting with empty cache`);
@@ -1838,8 +1844,10 @@ export class CacheManager {
 	/** readSharedSnapshot() for any snapshot path (this edition's or a compatible peer's). */
 	private async readSnapshotEntries(snapshotPath: string): Promise<Record<string, SessionFileCache> | undefined> {
 		try {
-			const content = await fs.promises.readFile(snapshotPath, 'utf-8');
-			const envelope = busy.trackSync('loading the session cache', () => JSON.parse(content));
+			const content = await fs.promises.readFile(snapshotPath);
+			// Parsed from the raw bytes, entry by entry with event-loop turns in between: one JSON.parse of
+			// a 30 MB snapshot (plus decoding it into one string) blocked the extension host for ~250 ms.
+			const envelope = await busy.track('loading the session cache', () => parseJsonIncrementally(content, 'entries')) as ParsedSnapshot | null;
 			if (
 				!envelope ||
 				envelope.schemaVersion !== CacheManager.SNAPSHOT_SCHEMA_VERSION ||
