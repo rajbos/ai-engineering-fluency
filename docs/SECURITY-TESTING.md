@@ -97,7 +97,7 @@ Each row is a threat and the check that tests or prevents it.
 | WV-02 | E | Webview `postMessage` commands trigger privileged host actions with attacker-chosen arguments | Review each handler in the message contract; send malformed and out-of-contract messages; validate args (paths, URLs, ids) | PR | Partial (`check:contract`; VS Code path and global-state args validated by `webviewMessageGuards.ts` + `sessionFilePathGuard.ts`, tested in `webviewMessageGuards.test.ts`; URL args are WV-04; other hosts' handlers not yet covered) |
 | WV-03 | T | Missing or weak CSP in a host's webview | Assert a nonce-based CSP in every panel and every host (VS Code, VS, JetBrains, desktop) | PR | Partial |
 | WV-04 | S/E | Webview opens arbitrary URLs or `file:` / `command:` links | Allowlist link schemes; test link-click handling | PR | Gap |
-| WV-05 | I | Panels fetch remote resources (images, fonts) that leak usage | Assert no unexpected network requests during render | Sched | Gap |
+| WV-05 | I | Panels fetch remote resources (images, fonts) that leak usage | Assert no unexpected network requests during render | PR | Have (`check:interaction` fails on any request, WebSocket or popup beyond the page's local files; `scripts/webview-network-guard.js`) |
 
 ### DK: Desktop app (Electron)
 
