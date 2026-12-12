@@ -503,18 +503,10 @@ jobs:
         fi
         echo "✅ Build outputs verified"
 
-    - name: Install and start Xvfb
-      run: |
-        sudo apt-get install -y xvfb
-        Xvfb :99 -screen 0 1024x768x24 &
+    # No separate `pnpm test` step: "Run Node.js unit tests" above already runs
+    # every unit test file (with coverage), and test:lint-baseline has its own
+    # step. The unit tests use a vscode shim, so no Xvfb display is needed.
 
-    - name: Run tests
-      run: cd vscode-extension && pnpm test
-      env:
-        DISPLAY: :99
-      # coactions/setup-xvfb was abandoned on Node.js 20 (no node24 support).
-      # Using manual xvfb instead to avoid the Node.js deprecation warning.
-      
     - name: Upload build artifacts
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
