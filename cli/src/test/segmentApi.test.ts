@@ -165,6 +165,32 @@ test('a 200 /usage response is mapped to a segment entry with the budget suffix'
 	assert.equal(captured[0].hasSignal, true);
 });
 
+test('the budget is rebuilt from known fields only before it reaches the cache file', async () => {
+	const budget = { kind: 'tokens', unit: 'tokens', limit: 1000, spent: 500, pct: 50, state: 'warning', warningThresholdPct: 40, exceededThresholdPct: 100, period: 'month', monthKey: '2026-12' };
+	const entry = await fetchSegmentEntryFromApi(SOURCE, stubFetch(200, usageEnvelope({
+		today: { tokens: 1 }, month: { tokens: 2 }, last30Days: { tokens: 3 },
+		lastUpdated: '2026-12-09T09:59:58.000Z',
+		budget: { ...budget, injected: 'x'.repeat(100), nested: { a: 1 } },
+	}, '2026-12-09T10:00:00Z')));
+	assert.deepEqual(entry.budget, budget);
+	// The timestamp is re-serialized, not copied.
+	assert.equal(entry.updatedAt, '2026-12-09T10:00:00.000Z');
+
+	const usage = (b: unknown) => usageEnvelope({
+		today: { tokens: 1 }, month: { tokens: 2 }, last30Days: { tokens: 3 }, lastUpdated: 'x', budget: b,
+	});
+	for (const bad of [
+		{ ...budget, state: 'unknown' },
+		{ ...budget, unit: 'EUR' },
+		{ ...budget, limit: '1000' },
+		{ ...budget, spent: Number.NaN },
+		{ ...budget, monthKey: '2026-12\nx' },
+		{ ...budget, period: undefined },
+	]) {
+		assert.equal(await tryFetchSegmentEntryFromApi(SOURCE, stubFetch(200, usage(bad))), null, JSON.stringify(bad));
+	}
+});
+
 test('a 200 response without a budget formats without the suffix', async () => {
 	const entry = await fetchSegmentEntryFromApi(SOURCE, stubFetch(200, usageEnvelope({
 		today: { tokens: 0 },

@@ -94,6 +94,23 @@ function buildCommentBody(data) {
   });
 }
 
+// src/outputs.js
+function formatOutputValue(value) {
+  if (typeof value === "boolean") {
+    return value ? "true" : "false";
+  }
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) {
+      throw new Error(`invalid output value: ${value}`);
+    }
+    return String(value);
+  }
+  if (typeof value === "string" && /^[\x21-\x7e]*$/.test(value)) {
+    return value;
+  }
+  throw new Error("invalid output value: expected a number, boolean or single-token string");
+}
+
 // src/sanitize.js
 var CONTROL_AND_INVISIBLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u{E0000}-\u{E007F}]/gu;
 function sanitizeText(text, maxLength = 80) {
@@ -134,14 +151,31 @@ async function findMarkerComment(token, owner, repo, prNumber) {
   }
   return comments.find((c) => typeof c.body === "string" && c.body.includes(COMMENT_MARKER)) ?? null;
 }
+function toCommentRef(comment) {
+  const id = comment?.id;
+  if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) {
+    throw new Error("GitHub API returned a comment without a valid id");
+  }
+  let url;
+  try {
+    url = new URL(String(comment?.html_url ?? ""));
+  } catch {
+    throw new Error("GitHub API returned a comment without a valid html_url");
+  }
+  if (url.protocol !== "https:") {
+    throw new Error("GitHub API returned a comment html_url that is not https");
+  }
+  return { id, url: url.href };
+}
 async function upsertPrComment(token, owner, repo, prNumber, body) {
   const existing = await findMarkerComment(token, owner, repo, prNumber);
   if (existing) {
-    const updated = await request(token, "PATCH", `/repos/${owner}/${repo}/issues/comments/${existing.id}`, { body });
-    return { id: updated.id, url: updated.html_url };
+    const existingId = toCommentRef(existing).id;
+    const updated = await request(token, "PATCH", `/repos/${owner}/${repo}/issues/comments/${existingId}`, { body });
+    return toCommentRef(updated);
   }
   const created = await request(token, "POST", `/repos/${owner}/${repo}/issues/${prNumber}/comments`, { body });
-  return { id: created.id, url: created.html_url };
+  return toCommentRef(created);
 }
 
 // src/runCli.js
@@ -339,7 +373,7 @@ function setOutput(name, value) {
   if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(name)) {
     throw new Error(`invalid output name: ${name}`);
   }
-  appendFileSync(file, `${name}=${String(value).replace(/\r?\n/g, " ")}
+  appendFileSync(file, `${name}=${formatOutputValue(value)}
 `);
 }
 function fail(message) {

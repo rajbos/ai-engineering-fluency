@@ -13,6 +13,7 @@ import { appendFileSync, readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 
 import { buildCommentBody } from './commentTemplate.js';
+import { formatOutputValue } from './outputs.js';
 import { sanitizeText } from './sanitize.js';
 import { upsertPrComment } from './github.js';
 import { runWorkItemsJson } from './runCli.js';
@@ -38,7 +39,7 @@ function setOutput(name, value) {
 	// well-formed output name — nothing here may be influenced by event/issue data.
 	if (!file || !isAbsolute(file)) { return; }
 	if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(name)) { throw new Error(`invalid output name: ${name}`); }
-	appendFileSync(file, `${name}=${String(value).replace(/\r?\n/g, ' ')}\n`);
+	appendFileSync(file, `${name}=${formatOutputValue(value)}\n`);
 }
 
 function fail(message) {
