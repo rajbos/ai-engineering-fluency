@@ -9,6 +9,22 @@ import { RepoHeatmapPanel, createRepoHeatmapHost, type RepoHeatmapTrackerSource 
 import { WorkItemsPanel } from './workItemsPanel';
 import { WrappedPanel } from './wrappedPanel';
 import { getSkippedSessionFiles } from '../../src/utils/safeFileRead';
+import type { FeatureViewId } from './whatsNew/catalog';
+
+/**
+ * The commands that open the local panels a What's New feature can live in, by catalog view id.
+ * These panels have no tabs or sections, so "Take me there" only has to open them.
+ */
+export const LOCAL_PANEL_COMMANDS: Readonly<Partial<Record<FeatureViewId, string>>> = {
+	wrapped: 'aiEngineeringFluency.showWrapped',
+	'work-items': 'aiEngineeringFluency.showWorkItems',
+};
+
+/** The opener for a local panel's catalog view id, for `openViewSurface`; undefined for any other view. */
+export function localPanelOpener(view: FeatureViewId): (() => Promise<void>) | undefined {
+	const command = LOCAL_PANEL_COMMANDS[view];
+	return command ? async () => { await vscode.commands.executeCommand(command); } : undefined;
+}
 
 /** The slice of `CopilotTokenTracker` these panels need; all of it is already public. */
 export interface LocalPanelsTrackerSource extends RepoHeatmapTrackerSource {
@@ -20,6 +36,8 @@ export interface LocalPanelsTrackerSource extends RepoHeatmapTrackerSource {
 	statSessionFile(sessionFile: string): Promise<{ mtime: Date; size: number }>;
 	getSessionFileDataCached(sessionFile: string, mtime: number, size: number): Promise<SessionFileCache>;
 	showChartByMonth(): Promise<void>;
+	/** Records that the user opened a view, so What's New does not announce what they already found. */
+	recordViewVisit(view: FeatureViewId): void;
 }
 
 export function registerLocalPanels(context: vscode.ExtensionContext, tracker: LocalPanelsTrackerSource): vscode.Disposable[] {
@@ -30,6 +48,7 @@ export function registerLocalPanels(context: vscode.ExtensionContext, tracker: L
 		getSessionFiles: () => tracker.sessionDiscovery.getCopilotSessionFiles(),
 		getCachedSession: file => tracker.cacheManager.getCachedSessionData(file),
 		getEditorName: file => tracker.getEditorTypeFromPath(file),
+		onShown: () => tracker.recordViewVisit('work-items'),
 		warn: message => tracker.warn(message),
 	});
 	const wrapped = new WrappedPanel({
@@ -45,6 +64,7 @@ export function registerLocalPanels(context: vscode.ExtensionContext, tracker: L
 		openChartByMonth: () => tracker.showChartByMonth(),
 		getEditorName: file => tracker.getEditorTypeFromPath(file),
 		getRetainedSessions: (liveFiles, cutoffMs) => tracker.cacheManager.usageHistory.toAggregateInputs(liveFiles, file => tracker.getEditorTypeFromPath(file), cutoffMs),
+		onShown: () => tracker.recordViewVisit('wrapped'),
 		warn: message => tracker.warn(message),
 	});
 	return [
