@@ -75,7 +75,7 @@ Each row is a threat and the check that tests or prevents it.
 | SS-01 | S | Forged or replayed session cookie, bearer token or OAuth callback (state/CSRF) | Fuzz session and token handling; verify OAuth `state` and redirect URI validation; cookie flags (`HttpOnly`, `Secure`, `SameSite`) | Manual | Gap |
 | SS-02 | S | Uploader claims another user's identity | Verify identity is derived only from the authenticated principal, never from body or query | PR | Partial (contract tests) |
 | SS-03 | T | State-changing routes accept cross-site requests | CSRF test on every non-GET route and on logout/admin actions | Manual | Gap |
-| SS-04 | T | Upload payload alters another user's data or injects stored script | Boundary-value and malformed upload tests; stored-XSS sentinel in every uploaded string | PR | Partial |
+| SS-04 | T | Upload payload alters another user's data or injects stored script | Boundary-value and malformed upload tests; stored-XSS sentinel in every uploaded string (`sharing-server/src/test/uploadSecurity.test.ts`) | PR | Have |
 | SS-05 | R | Admin actions leave no audit trail | Review which admin and delete actions are logged and for how long | Manual | Gap |
 | SS-06 | I | IDOR: user A reads user B's personal data via ids or query params | Authorization matrix: anonymous / user A / user B / admin against every route | PR | Partial |
 | SS-07 | I | Team surfaces leak peer identity or label-to-peer pairing | Sentinel tests over full HTML, embedded scripts, JSON, CSV (contract in `sharing-server/AGENTS.md`) | PR | Have |
