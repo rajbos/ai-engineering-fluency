@@ -38,7 +38,7 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
-import { execFileSync } from 'child_process';
+import { execFile } from 'child_process';
 
 /** Who holds (or wants) a lock. */
 export interface LockOwner {
@@ -80,8 +80,11 @@ export interface FileLockOptions {
 	meta?: Record<string, unknown>;
 	/** Clock, injectable for tests. */
 	now?: () => number;
-	/** Owner liveness check, injectable for tests. Defaults to {@link defaultIsOwnerAlive}. */
-	isOwnerAlive?: (pid: unknown) => boolean;
+	/**
+	 * Owner liveness check, injectable for tests. Defaults to {@link defaultIsOwnerAlive}. May be
+	 * asynchronous: the default one is on Windows, so a contended lock never blocks the event loop.
+	 */
+	isOwnerAlive?: (pid: unknown) => boolean | Promise<boolean>;
 	/** Diagnostic log sink. */
 	log?: (message: string) => void;
 	/** Sink for unexpected I/O errors while acquiring. Defaults to `log`. */
@@ -119,11 +122,12 @@ export async function readFileLock(lockPath: string): Promise<LockRecord | null 
  * Decide whether a held lock can be broken. Pure apart from the liveness probe, so the takeover
  * rules can be tested directly.
  */
-export function evaluateLock(record: LockRecord | null, options: FileLockOptions = {}): LockBreakReason | undefined {
+export async function evaluateLock(record: LockRecord | null, options: FileLockOptions = {}): Promise<LockBreakReason | undefined> {
 	if (!record) { return 'corrupt'; }
-	const now = (options.now ?? Date.now)();
 	const isOwnerAlive = options.isOwnerAlive ?? defaultIsOwnerAlive;
-	if (!isOwnerAlive(record.pid)) { return 'dead-owner'; }
+	if (!(await isOwnerAlive(record.pid))) { return 'dead-owner'; }
+	// Read the clock after the (possibly slow) liveness probe, so the staleness checks use "now".
+	const now = (options.now ?? Date.now)();
 	if (now - record.timestamp > (options.staleMs ?? DEFAULT_LOCK_STALE_MS)) { return 'heartbeat-stale'; }
 	return evaluateHolderLimits(record, now);
 }
@@ -233,7 +237,7 @@ const CORRUPT_LOCK_GRACE_MS = 30 * 1000;
 
 /** {@link evaluateLock} for a lock file on disk, which is not corrupt while it may still be being written. */
 async function judgeLock(lockPath: string, record: LockRecord | null, options: FileLockOptions): Promise<LockBreakReason | undefined> {
-	const reason = evaluateLock(record, options);
+	const reason = await evaluateLock(record, options);
 	if (reason !== 'corrupt') { return reason; }
 	try {
 		// Real clock, not `options.now`: it is compared against a file system timestamp. Absolute, so
@@ -349,39 +353,102 @@ export async function releaseFileLock(lockPath: string, owner: LockOwner): Promi
 /** Image names of processes that can hold our locks: VS Code forks, Electron, the desktop app. */
 const HOST_IMAGE_PATTERN = /code|codium|electron|windsurf|cursor|kiro|antigravity|vibe|tray|fluency/;
 
+/** Runs `tasklist` for one pid and resolves with its CSV output; rejects on any failure or timeout. */
+export type TasklistRunner = (pid: number) => Promise<string>;
+
+/** Host services behind {@link defaultIsOwnerAlive}, injectable so every branch is testable on any OS. */
+export interface OwnerAliveDeps {
+	platform?: NodeJS.Platform;
+	/** `process.kill(pid, 0)`: throws ESRCH when the pid does not exist. */
+	kill?: (pid: number, signal: number) => void;
+	/** This process's pid, which always counts as alive. */
+	selfPid?: number;
+	runTasklist?: TasklistRunner;
+	/**
+	 * Remembered "this pid is one of our hosts" verdicts (pid → expiry, ms since epoch). Defaults to a
+	 * module-wide map when the real `tasklist` runs; tests that inject a runner get none unless they
+	 * pass one, so verdicts never leak between them.
+	 */
+	hostVerdicts?: Map<number, number>;
+	/** Clock for {@link hostVerdicts}, injectable for tests. */
+	now?: () => number;
+}
+
+/**
+ * How long a confirmed "the holder is one of our hosts" verdict is reused. Starting `tasklist` blocks
+ * the event loop even through the async API: on Windows the process creation itself runs on the
+ * calling thread (measured ~300 ms per spawn on a busy machine), and a window waiting for the parse
+ * lock checks the holder every few seconds. Reusing the verdict turns that into one spawn a minute.
+ * The cost is bounded: if the holder dies and Windows hands its pid to an unrelated process within
+ * this window, the lock is broken up to this much later than it could have been (the pid-gone check
+ * still runs every time, and the heartbeat timeout is far longer anyway).
+ */
+export const HOST_VERDICT_TTL_MS = 60 * 1000;
+
+const sharedHostVerdicts = new Map<number, number>();
+
+/** How long the Windows image-name check may take before the owner is presumed alive. */
+const TASKLIST_TIMEOUT_MS = 5000;
+
+/**
+ * Asynchronous on purpose: on the extension host a synchronous `tasklist` freezes every extension in
+ * the window for as long as it runs (up to the timeout) whenever two windows contend for a lock.
+ */
+const defaultRunTasklist: TasklistRunner = pid => new Promise((resolve, reject) => {
+	execFile(
+		'tasklist',
+		['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'],
+		{ encoding: 'utf-8', timeout: TASKLIST_TIMEOUT_MS, windowsHide: true },
+		(err, stdout) => { if (err) { reject(err); } else { resolve(stdout); } },
+	);
+});
+
 /**
  * Default owner liveness probe. A pid that is gone is dead. A live pid is not enough on its own on
  * Windows, which recycles pids aggressively: after a reboot or crash a stale lock can look "owned"
  * by an unrelated new process. There, a live pid only counts when it is this process or its image
- * is one of our host processes. Any probe failure assumes alive, so a lock in genuine use is never
- * broken by a flaky check (the heartbeat timeout still applies).
+ * is one of our host processes. Any probe failure (including a `tasklist` timeout) assumes alive,
+ * so a lock in genuine use is never broken by a flaky check (the heartbeat timeout still applies).
  */
-export function defaultIsOwnerAlive(pid: unknown): boolean {
+export async function defaultIsOwnerAlive(pid: unknown, deps: OwnerAliveDeps = {}): Promise<boolean> {
 	if (typeof pid !== 'number') { return true; }
 	try {
-		process.kill(pid, 0);
+		(deps.kill ?? process.kill)(pid, 0);
 	} catch (killErr: unknown) {
 		if ((killErr as NodeJS.ErrnoException)?.code === 'ESRCH') { return false; }
 		return true; // EPERM: exists, owned by another user
 	}
-	if (process.platform === 'win32') {
-		return pid === process.pid || isWindowsHostProcess(pid);
-	}
-	return true;
+	if ((deps.platform ?? process.platform) !== 'win32' || pid === (deps.selfPid ?? process.pid)) { return true; }
+	return isWindowsHostOwner(pid, deps);
 }
 
-function isWindowsHostProcess(pid: number): boolean {
+/** Windows: is the live `pid` one of our host processes? Reuses a recent "yes" (see {@link HOST_VERDICT_TTL_MS}). */
+async function isWindowsHostOwner(pid: number, deps: OwnerAliveDeps): Promise<boolean> {
+	const verdicts = deps.hostVerdicts ?? (deps.runTasklist ? undefined : sharedHostVerdicts);
+	const now = (deps.now ?? Date.now)();
+	if ((verdicts?.get(pid) ?? 0) > now) { return true; }
+	const image = await windowsImageOf(pid, deps.runTasklist ?? defaultRunTasklist);
+	if (image === undefined) { return true; } // probe failed: presume alive, and ask again next time
+	const isHost = image !== null && HOST_IMAGE_PATTERN.test(image);
+	if (verdicts) { rememberHostVerdict(verdicts, pid, isHost, now); }
+	return isHost;
+}
+
+/** Record (or drop) a pid's verdict, pruning expired entries so the map stays small. */
+function rememberHostVerdict(verdicts: Map<number, number>, pid: number, isHost: boolean, now: number): void {
+	for (const [knownPid, expiresAt] of verdicts) { if (expiresAt <= now) { verdicts.delete(knownPid); } }
+	if (isHost) { verdicts.set(pid, now + HOST_VERDICT_TTL_MS); } else { verdicts.delete(pid); }
+}
+
+/** Lower-cased image name of a running pid; `null` when no such task; `undefined` when the probe failed. */
+async function windowsImageOf(pid: number, runTasklist: TasklistRunner): Promise<string | null | undefined> {
+	let out: string;
 	try {
-		const out = execFileSync(
-			'tasklist',
-			['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'],
-			{ encoding: 'utf-8', timeout: 5000, windowsHide: true },
-		);
-		// No match → "INFO: No tasks are running which match the specified criteria."
-		if (!out.startsWith('"')) { return false; }
-		const image = (out.split('","')[0] ?? '').replace(/^"/, '').toLowerCase();
-		return HOST_IMAGE_PATTERN.test(image);
+		out = await runTasklist(pid);
 	} catch {
-		return true;
+		return undefined;
 	}
+	// No match → "INFO: No tasks are running which match the specified criteria."
+	if (!out.startsWith('"')) { return null; }
+	return (out.split('","')[0] ?? '').replace(/^"/, '').toLowerCase();
 }

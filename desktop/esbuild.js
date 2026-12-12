@@ -38,10 +38,10 @@ async function main() {
     logLevel: 'info',
   };
 
-  // The Team Server window runs its preload with `sandbox: true`. A sandboxed preload gets only
+  // Every window runs its preload with `sandbox: true`. A sandboxed preload gets only
   // a polyfilled `require` (electron, events, timers, url) and no `__filename`/`__dirname`, so
   // the Node banner above would throw on its first line and the window's bridge would never be
-  // exposed. It imports nothing that needs `import.meta.url`, so build it without banner/define.
+  // exposed. The preloads import nothing that needs `import.meta.url`, so build them without banner/define.
   // scripts/validate-desktop-preloads.js (run by check:render) loads it the way Electron does.
   const sandboxedPreloadOptions = { ...sharedNodeOptions, banner: undefined, define: undefined };
 
@@ -50,7 +50,7 @@ async function main() {
   if (!watchMode) {
     await Promise.all([
       esbuild.build({ ...sharedNodeOptions, entryPoints: ['src/main.ts'], outfile: 'dist/main.js' }),
-      esbuild.build({ ...sharedNodeOptions, entryPoints: ['src/preload.ts'], outfile: 'dist/preload.js' }),
+      esbuild.build({ ...sandboxedPreloadOptions, entryPoints: ['src/preload.ts'], outfile: 'dist/preload.js' }),
       // Runs in an Electron utilityProcess (see jobProtocol.ts); sql-wasm.wasm sits next to it.
       esbuild.build({ ...sharedNodeOptions, entryPoints: ['src/jobWorker.ts'], outfile: 'dist/jobWorker.js' }),
       esbuild.build({ ...sandboxedPreloadOptions, entryPoints: ['src/teamServerPreload.ts'], outfile: 'dist/teamServerPreload.js' }),
@@ -104,7 +104,7 @@ async function main() {
 
   const [mainCtx, preloadCtx, teamServerPreloadCtx] = await Promise.all([
     esbuild.context({ ...sharedNodeOptions, entryPoints: ['src/main.ts'], outfile: 'dist/main.js', plugins: [rebuildPlugin] }),
-    esbuild.context({ ...sharedNodeOptions, entryPoints: ['src/preload.ts'], outfile: 'dist/preload.js', plugins: [rebuildPlugin] }),
+    esbuild.context({ ...sandboxedPreloadOptions, entryPoints: ['src/preload.ts'], outfile: 'dist/preload.js', plugins: [rebuildPlugin] }),
     esbuild.context({ ...sharedNodeOptions, entryPoints: ['src/jobWorker.ts'], outfile: 'dist/jobWorker.js', plugins: [rebuildPlugin] }),
     esbuild.context({ ...sandboxedPreloadOptions, entryPoints: ['src/teamServerPreload.ts'], outfile: 'dist/teamServerPreload.js', plugins: [rebuildPlugin] }),
   ]);

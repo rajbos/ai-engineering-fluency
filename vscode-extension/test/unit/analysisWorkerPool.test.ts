@@ -562,3 +562,76 @@ test('toFailureResponse keeps the stack and a string Node error code only', () =
 	assert.ok(!thrownString.ok && thrownString.error === 'plain');
 	assert.ok(!('code' in thrownString));
 });
+
+test('a high-priority request is handed to a worker before normal requests that were queued earlier', async () => {
+	const { pool, workers } = makePool({ size: 1 });
+	const normal = ['n1', 'n2', 'n3', 'n4'].map((p) => pool.analyze(p, 1, 1));
+	const high = pool.analyze('wrapped', 1, 1, undefined, undefined, 'high');
+	assert.deepEqual(workers[0].received.map((r) => 'path' in r ? r.path : ''), ['n1', 'n2'], 'the worker window is full');
+	assert.deepEqual(pool.queuedPaths(), ['wrapped', 'n3', 'n4']);
+	// Finishing one request frees a slot: the high-priority one goes next, not n3.
+	workers[0].reply({ type: 'result', id: workers[0].received[0].id, ok: true, result: entry(1) });
+	await tick();
+	assert.equal((workers[0].received[2] as { path: string }).path, 'wrapped');
+	for (const r of workers[0].received.slice(1)) { workers[0].reply({ type: 'result', id: r.id, ok: true, result: entry(1) }); }
+	await tick();
+	for (const r of workers[0].received.slice(3)) { workers[0].reply({ type: 'result', id: r.id, ok: true, result: entry(1) }); }
+	await Promise.all([...normal, high]);
+	await pool.dispose();
+});
+
+test('high-priority requests stay first-in-first-out among themselves', async () => {
+	const { pool, workers } = makePool({ size: 1 });
+	const all = [pool.analyze('n1', 1, 1), pool.analyze('n2', 1, 1), pool.analyze('n3', 1, 1),
+		pool.analyze('h1', 1, 1, undefined, undefined, 'high'), pool.analyze('h2', 1, 1, undefined, undefined, 'high')];
+	assert.deepEqual(pool.queuedPaths(), ['h1', 'h2', 'n3']);
+	await pool.dispose();
+	await Promise.allSettled(all);
+});
+
+test('prioritize moves a file\'s queued request ahead of the normal queue, and leaves in-flight ones alone', async () => {
+	const { pool, workers } = makePool({ size: 1 });
+	const all = ['n1', 'n2', 'n3', 'shared', 'n5'].map((p) => pool.analyze(p, 1, 1));
+	assert.equal(pool.prioritize('n1'), 0, 'n1 is already on the worker');
+	assert.equal(pool.prioritize('shared'), 1);
+	assert.deepEqual(pool.queuedPaths(), ['shared', 'n3', 'n5']);
+	assert.equal(pool.prioritize('shared'), 0, 'already high: nothing to move');
+	assert.equal(workers.length, 1);
+	await pool.dispose();
+	await Promise.allSettled(all);
+});
+
+test('a second analyze of the same file version shares the queued request, and a high-priority joiner moves it forward', async () => {
+	const { pool, workers } = makePool({ size: 1 });
+	const background = ['n1', 'n2', 'n3', 'shared'].map((p) => pool.analyze(p, 5, 9));
+	assert.deepEqual(pool.queuedPaths(), ['n3', 'shared']);
+	const wrapped = pool.analyze('shared', 5, 9, undefined, undefined, 'high');
+	assert.deepEqual(pool.queuedPaths(), ['shared', 'n3'], 'joined, not queued twice, and moved ahead of the background walk');
+	const newerVersion = pool.analyze('shared', 6, 9, undefined, undefined, 'high');
+	assert.deepEqual(pool.queuedPaths(), ['shared', 'shared', 'n3'], 'a changed file is a different version and is parsed on its own');
+	// Answer everything as it reaches the worker.
+	for (let round = 0; round < 4; round++) {
+		for (const r of workers[0].received) { workers[0].reply({ type: 'result', id: r.id, ok: true, result: entry(r.id) }); }
+		await tick();
+	}
+	const [, , , sharedResult] = await Promise.all(background);
+	assert.equal(await wrapped, sharedResult, 'both callers get the one parse');
+	assert.notEqual((await newerVersion).tokens, sharedResult.tokens);
+	assert.equal(workers[0].received.filter((r) => 'path' in r && r.path === 'shared').length, 2, 'one request per file version');
+	await pool.dispose();
+});
+
+test('a failed shared analysis rejects every caller of it and is forgotten, so the next call for the file submits afresh', async () => {
+	const { pool, workers } = makePool({ size: 1 });
+	const first = pool.analyze('flaky.json', 3, 4);
+	const joiner = pool.analyze('flaky.json', 3, 4, undefined, undefined, 'high');
+	assert.equal(workers[0].received.length, 1, 'joined, not sent twice');
+	workers[0].reply({ type: 'result', id: workers[0].received[0].id, ok: false, error: 'Error: EBUSY', code: 'EBUSY' });
+	await assert.rejects(first, (e: unknown) => e instanceof AnalysisWorkerError && e.code === 'EBUSY');
+	await assert.rejects(joiner, (e: unknown) => e instanceof AnalysisWorkerError && e.code === 'EBUSY');
+	const retry = pool.analyze('flaky.json', 3, 4);
+	assert.equal(workers[0].received.length, 2, 'the retry is a new request, not the settled failure');
+	workers[0].reply({ type: 'result', id: workers[0].received[1].id, ok: true, result: entry(11) });
+	assert.equal((await retry).tokens, 11);
+	await pool.dispose();
+});

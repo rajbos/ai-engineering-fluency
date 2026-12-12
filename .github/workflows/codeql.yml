@@ -329,6 +329,12 @@ jobs:
   codeql-result:
     name: CodeQL result
     runs-on: ubuntu-latest
+    # Read-only: lets check-gated-results name the failed jobs' steps and
+    # error messages instead of only "<job>: failure".
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     timeout-minutes: 30
     needs: [check-changes, analyze]
     if: always()

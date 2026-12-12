@@ -448,6 +448,22 @@ test('l10n: AI Readiness command and navigation labels resolve in both languages
 	}
 });
 
+test('l10n: What\'s New Wrapped and Work view features resolve in English and zh-cn', () => {
+	assert.equal(t('whatsNew.feature.wrapped.view.title'), 'Wrapped');
+	assert.match(t('whatsNew.feature.wrapped.view.description'), /^Your year, last 90 days or last 30 days as a story of animated slides/);
+	assert.equal(t('whatsNew.feature.work-items.view.title'), 'Work view');
+	assert.match(t('whatsNew.feature.work-items.view.description'), /^Groups the agent sessions of the last 30 days into work items/);
+	mock.setLanguage('zh-cn');
+	try {
+		assert.equal(t('whatsNew.feature.wrapped.view.title'), '年度回顾 (Wrapped)');
+		assert.match(t('whatsNew.feature.wrapped.view.description'), /^以动画幻灯片故事的形式回顾你的一年/);
+		assert.equal(t('whatsNew.feature.work-items.view.title'), '工作视图');
+		assert.match(t('whatsNew.feature.work-items.view.description'), /^将最近 30 天的智能体会话/);
+	} finally {
+		mock.setLanguage('en');
+	}
+});
+
 test('l10n: Dark Factory Readiness overview and Copilot action strings resolve in both languages', () => {
 	assert.equal(t('readiness.summary.missingForStage', 3, 1), '3 missing for Stage 1');
 	assert.equal(t('readiness.summary.unchecked', 9), '9 unchecked');
