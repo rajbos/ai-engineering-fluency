@@ -802,7 +802,9 @@ function createWindow(): BrowserWindow {
             preload: path.join(__dirname, 'preload.js'),
             contextIsolation: true,
             nodeIntegration: false,
-            sandbox: false,
+            // The preload is built without the Node banner (esbuild.js) so it loads sandboxed;
+            // scripts/validate-desktop-preloads.js asserts these three on every window.
+            sandbox: true,
         },
     });
 
