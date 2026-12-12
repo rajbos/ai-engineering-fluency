@@ -15,7 +15,7 @@ Detects which of the five releasable components have changed, bumps their versio
 |-----------|-------------|------------------------|----------------------------|
 | **VS Code extension** | `vscode-extension/package.json` → `version` | `vscode/v` | `release.yml` (Actions → _Extensions - Release_ → Run workflow) |
 | **CLI** | `cli/package.json` → `version` | `cli/v` | `cli-publish.yml` (Actions → _CLI - Publish to npm and GitHub_ → Run workflow) |
-| **Visual Studio extension** | `visualstudio-extension/src/AIEngineeringFluency/source.extension.vsixmanifest` → `Identity.Version` | `vs/v` | `visualstudio-build.yml` (Actions → _Visual Studio Extension - Build & Package_ → Run workflow, set `publish_marketplace: true`) |
+| **Visual Studio extension** | `visualstudio-extension/src/AIEngineeringFluency/source.extension.vsixmanifest` → `Identity.Version` | `vs/v` | `visualstudio-publish.yml` (Actions → _Visual Studio Extension - Publish_ → Run workflow, set `publish_marketplace: true`; plus a `vs/v` tag for the GitHub release, see Step 11) |
 | **JetBrains plugin** | `jetbrains-plugin/gradle.properties` → `pluginVersion` | `jetbrains/v` | `jetbrains-publish.yml` — triggered by pushing a `jetbrains/vX.Y.Z` tag (see Step 11) |
 | **Desktop app** | `desktop/package.json` → `version` | `desktop/v` | `desktop-publish.yml` — triggered by pushing a `desktop/vX.Y.Z` tag (see Step 11); a manual run only builds an installer and releases nothing |
 
@@ -250,8 +250,9 @@ After the PR is created, output a clear summary:
 - This publishes **@rajbos/ai-engineering-fluency@X.X.X** to npm
 
 #### 3. Visual Studio Extension (if bumped)
-- Go to **Actions → Visual Studio Extension - Build & Package → Run workflow** (on `main`)
-- Set `publish_marketplace: true` to publish to the Visual Studio Marketplace
+- Go to **Actions → Visual Studio Extension - Publish → Run workflow** (on `main`), with `publish_marketplace: true`
+- Push a `vs/vX.X.X` tag on `main` for the GitHub release (see Step 11)
+- This publishes Visual Studio extension **vX.X.X** to the Visual Studio Marketplace
 
 #### 4. JetBrains plugin (if bumped)
 - Push a `jetbrains/vX.X.X` tag on `main` (see Step 11)
@@ -296,6 +297,21 @@ gh workflow run "Extensions - Release" --ref main \
 ```
 
 Only set `vscode_only=false` when the Visual Studio extension was *also* bumped in this release and should be published too.
+
+#### Visual Studio extension — run `visualstudio-publish.yml` and push a tag
+
+Use **Visual Studio Extension - Publish** (`visualstudio-publish.yml`), not *Visual Studio Extension - Build & Package* (`visualstudio-build.yml`): the build workflow has no `workflow_dispatch` trigger, so `gh workflow run` on it fails with HTTP 422.
+
+The publish workflow splits the two jobs by trigger. A manual run with `publish_marketplace=true` publishes to the Visual Studio Marketplace but creates no GitHub release; a `vs/v*` tag push creates the GitHub release (after checking the tag against the `.vsixmanifest` version) but does not publish to the Marketplace. Do both:
+
+```bash
+gh workflow run visualstudio-publish.yml --ref main -f publish_marketplace=true -f dry_run=false
+git fetch origin main
+git tag -a vs/vX.Y.Z origin/main -m "Release vs/vX.Y.Z"
+git push origin vs/vX.Y.Z
+```
+
+Skip this when the VS Code release ran with `vscode_only=false`, since `release.yml` then builds and publishes the Visual Studio extension too.
 
 #### JetBrains plugin — push a tag
 
