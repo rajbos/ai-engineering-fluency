@@ -291,10 +291,26 @@ test('wiring: every computed-stat cache is stamped with the generation its build
 		'this._statsGeneration.daily = startedAtGeneration;',
 		'this._statsGeneration.fullDaily = startedAtGeneration;',
 		'this._statsGeneration.usage = startedAtGeneration;',
-		'this._statsGeneration.sessionInputs = startedAtGeneration;',
+		'this._statsGeneration.sessionInputs = sample.generation;',
 	]) {
 		assert.ok(EXTENSION_SRC.includes(marker), `missing generation stamp: ${marker}`);
 	}
+	// The Efficiency session sample is stamped through setEfficiencySessionSample(), so its three
+	// producers (the Efficiency walk, the full-year walk, the refresh's merge) must each hand it
+	// their own capture rather than the live generation.
+	assert.equal(
+		EXTENSION_SRC.split('generation: startedAtGeneration }').length - 1,
+		2,
+		'the Efficiency walk and the full-year walk must stamp the sample with their pre-await capture',
+	);
+	assert.ok(
+		EXTENSION_SRC.includes('{ sources, generation: originGeneration }'),
+		'the refresh merge must stamp the spliced sample with its rows\' origin generation',
+	);
+	assert.ok(
+		!/generation: this\._cacheGeneration/.test(EXTENSION_SRC),
+		'the session sample must never be stamped with the generation read at write time',
+	);
 	// Nine captures: the six producers of a stamped cache, loadAnalysisStatsInBackground() (which
 	// stamps nothing but posts its walk's result straight to the panel and so needs the same
 	// capture to gate on), and showDetails()/showEnvironmental() (which gate whether a failed
@@ -331,16 +347,58 @@ test('wiring: every computed-stat cache is stamped with the generation its build
 	);
 });
 
+// Regression guards for the "AI Efficiency Trends sits on its loader for minutes" bug (#2999).
+// setFullDailyStats() retires the Efficiency session sample unless its caller hands over the
+// session files behind the new stats. When the refresh merge and the full-year walk did not, every
+// background refresh emptied the sample, and the next Efficiency open re-walked every session
+// file on its own: about 3s alone, minutes when it collided with a running refresh. Both
+// producers must keep renewing the sample, or that loader silently comes back.
+test('wiring: a refresh renews the Efficiency session sample instead of retiring it', () => {
+	const publish = methodBody('private async publishRefreshResult(');
+	assert.ok(
+		publish.includes('this.mergeIntoFullDailyStats(dailyStats, startedAtGeneration,')
+		&& publish.includes('{ preloaded, discovered: result.discovered, cutoffMs:'),
+		'publishRefreshResult() must hand the merge the files it read and discovered, so it can splice the sample',
+	);
+	assert.ok(
+		EXTENSION_SRC.includes('discovered: sessionFiles }, startedAtGeneration,'),
+		'_runRefreshCore() must pass its discovered file list into the publication',
+	);
+	assert.ok(
+		EXTENSION_SRC.includes('this.setFullDailyStats(merged, sources ? { sources, generation: originGeneration } : undefined);'),
+		'mergeIntoFullDailyStats() must pass the spliced sample on to setFullDailyStats()',
+	);
+});
+
+test('wiring: the full-year walk renews the Efficiency session sample from the files it read', () => {
+	const walk = methodBody('private async calculateDailyStats(');
+	assert.ok(
+		walk.includes('this.setFullDailyStats(result, sample);'),
+		'calculateDailyStats() must hand setFullDailyStats() the session sample it just read',
+	);
+	assert.ok(
+		/const sample = sampleCutoffMs >= cutoffMs && walked\s*\?\s*\{ sources: dailyResults\.filter\(/.test(walk),
+		'the full-year walk must build the sample from its own results whenever it reaches back far enough',
+	);
+	// Two producers of full-year stats, both renewing the sample. A new caller that passes no
+	// sample retires it and brings the slow open back, so it has to be added here deliberately.
+	assert.equal(
+		EXTENSION_SRC.split('this.setFullDailyStats(').length - 1,
+		2,
+		'every setFullDailyStats() caller must hand over a session sample; update this count only with that in mind',
+	);
+});
+
 test('wiring: the full-year merge is handed its input\'s origin generation, not the live one', () => {
 	// The guard is only a guard if the caller passes the generation its *rows* came from. Passing
 	// this._cacheGeneration would make the check trivially true at every call and restore exactly
 	// the bug: a pre-clear refresh splicing its rows into a post-clear, current-stamped year.
 	assert.ok(
-		EXTENSION_SRC.includes('private mergeIntoFullDailyStats(dailyStats: DailyTokenStats[], originGeneration: number): void {'),
+		EXTENSION_SRC.includes('private mergeIntoFullDailyStats(\n\t\tdailyStats: DailyTokenStats[], originGeneration: number,'),
 		'mergeIntoFullDailyStats() must take the incoming rows\' origin generation',
 	);
 	assert.equal(
-		EXTENSION_SRC.split('this.mergeIntoFullDailyStats(dailyStats, startedAtGeneration);').length - 1,
+		EXTENSION_SRC.split('this.mergeIntoFullDailyStats(dailyStats, startedAtGeneration').length - 1,
 		2,
 		'both callers (the instant paint and the refresh) must pass their own pre-await capture',
 	);
