@@ -188,8 +188,8 @@ test('stage 1: infrastructure as code does not apply to a repository that deploy
 	withRepo({ 'README.md': '' }, root => assert.equal(stateOf(root, 'infrastructure-as-code'), 'not-applicable'));
 });
 
-test('stage 1: infrastructure as code is missing once a workflow deploys without any', () => {
-	for (const step of ['uses: azure/webapps-deploy@v3', 'run: kubectl apply -f app.yaml', 'run: az containerapp update --name app', 'run: terraform apply -auto-approve', 'run: helm upgrade --install app ./chart']) {
+test('stage 1: infrastructure as code is missing once a workflow deploys an app without any', () => {
+	for (const step of ['uses: azure/webapps-deploy@v3', 'run: az containerapp update --name app', 'run: gcloud run deploy app', 'run: kubectl rollout restart deploy/app']) {
 		withRepo({ '.github/workflows/deploy.yml': `jobs:\n  d:\n    steps:\n      - ${step}\n` }, root => {
 			assert.equal(stateOf(root, 'infrastructure-as-code'), 'absent', `expected "${step}" to count as a deployment`);
 		});
@@ -212,6 +212,41 @@ test('stage 1: infrastructure as code is detected from a terraform directory', (
 	withRepo({ 'terraform/main.tf': '' }, root => {
 		assert.equal(stateOf(root, 'infrastructure-as-code'), 'present');
 	});
+});
+
+test('stage 1: a deploy run by an infrastructure tool counts as infrastructure as code', () => {
+	// The tool only works from definitions, wherever in the repository they live.
+	for (const step of ['run: terraform apply -auto-approve', 'uses: hashicorp/setup-terraform@v3', 'run: helm upgrade --install app ./chart', 'run: kubectl apply -f app.yaml', 'run: az deployment group create -f main.bicep', 'run: pulumi up --yes', 'uses: azure/arm-deploy@v2', 'run: npx cdk deploy']) {
+		withRepo({ '.github/workflows/deploy.yml': `jobs:\n  d:\n    steps:\n      - ${step}\n` }, root => {
+			const observed = collectDarkFactoryFileSignals(root).observations['infrastructure-as-code'];
+			assert.equal(observed.state, 'present', `expected "${step}" to count as infrastructure as code`);
+			assert.match(observed.detail ?? '', /deploy\.yml/);
+		});
+	}
+});
+
+test('stage 1: infrastructure definitions inside a subproject are found', () => {
+	const deploy = { '.github/workflows/deploy.yml': 'jobs:\n  d:\n    steps:\n      - uses: azure/webapps-deploy@v3\n' };
+	for (const file of ['server/infra/main.tf', 'apps/api/deploy/main.bicep', 'services/web/chart/Chart.yaml', 'platform/k8s/overlays/kustomization.yaml', 'tools/stack/Pulumi.yaml']) {
+		withRepo({ ...deploy, [file]: '' }, root => {
+			const observed = collectDarkFactoryFileSignals(root).observations['infrastructure-as-code'];
+			assert.equal(observed.state, 'present', `expected ${file} to be found`);
+			assert.equal(observed.detail, file);
+		});
+	}
+});
+
+test('stage 1: the subproject search skips dependencies, hidden folders and anything too deep', () => {
+	const deploy = { '.github/workflows/deploy.yml': 'jobs:\n  d:\n    steps:\n      - uses: azure/webapps-deploy@v3\n' };
+	for (const file of ['node_modules/pkg/main.tf', '.terraform/modules/x/main.tf', 'a/b/c/d/main.tf', 'server/src/charts/index.ts']) {
+		withRepo({ ...deploy, [file]: '' }, root => {
+			assert.equal(stateOf(root, 'infrastructure-as-code'), 'absent', `expected ${file} to be ignored`);
+		});
+	}
+});
+
+test('stage 1: nested infrastructure definitions count even when nothing deploys', () => {
+	withRepo({ 'server/infra/main.tf': '' }, root => assert.equal(stateOf(root, 'infrastructure-as-code'), 'present'));
 });
 
 test('stage 1: a missing CodeQL workflow reports absent so the scorer can turn it into unknown', () => {

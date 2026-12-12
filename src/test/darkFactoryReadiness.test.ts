@@ -88,8 +88,8 @@ test('catalogue: CODEOWNERS and reusable workflows are not readiness controls', 
 	assert.equal(ids.includes('reusable-workflows'), false);
 });
 
-test('catalogue: a dev environment and artifact attestations are recommended, not required', () => {
-	for (const id of ['devcontainer', 'artifact-attestations']) {
+test('catalogue: a dev environment, infrastructure as code and artifact attestations are recommended, not required', () => {
+	for (const id of ['devcontainer', 'infrastructure-as-code', 'artifact-attestations']) {
 		assert.equal(DARK_FACTORY_CONTROLS.find(c => c.id === id)?.recommended, true, `${id} should be recommended`);
 	}
 });
@@ -216,12 +216,13 @@ test('scoring: an unchecked recommended control is not counted as missing eviden
 });
 
 test('scoring: a not-applicable control neither blocks its stage nor leaves it unverified', () => {
-	const report = score(presentThrough(1, { 'infrastructure-as-code': { state: 'not-applicable', detail: 'nothing is deployed' } }));
-	const stage1 = report.stages.find(s => s.stage === 1);
-	assert.equal(stage1?.verdict, 'attained');
-	assert.deepEqual(stage1?.notApplicable, ['infrastructure-as-code']);
-	assert.equal(stage1?.present.includes('infrastructure-as-code'), false);
-	assert.equal(report.confirmedStage, 1);
+	const report = score(presentThrough(4, { 'deployment-environments': { state: 'not-applicable', detail: 'nothing is deployed' } }));
+	const stage4 = report.stages.find(s => s.stage === 4);
+	assert.deepEqual(stage4?.notApplicable, ['deployment-environments']);
+	for (const bucket of [stage4?.present, stage4?.missing, stage4?.unknown]) {
+		assert.equal(bucket?.includes('deployment-environments'), false);
+	}
+	assert.notEqual(stage4?.verdict, 'blocked');
 });
 
 test('scoring: on a non-GitHub remote, absent GitHub-only controls leave a stage unverified instead of blocked', () => {

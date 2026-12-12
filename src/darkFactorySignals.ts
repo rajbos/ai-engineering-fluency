@@ -8,8 +8,9 @@
  *
  * Cost is kept low on purpose so the scan can run alongside an existing view:
  * a bounded set of `existsSync` probes, one shallow `readdir` per interesting
- * directory, and a capped read of the workflow files. Nothing here walks the
- * whole working tree.
+ * directory, and a capped read of the workflow files. The one walk, looking for
+ * infrastructure definitions inside subprojects, is limited in depth and in the
+ * number of directories it opens. Nothing here walks the whole working tree.
  *
  * `absent` is only reported when every path the control needed was actually
  * readable. A path that exists but cannot be read — and a workflow scan cut
@@ -69,6 +70,27 @@ const INFRASTRUCTURE_DEPLOY_PATTERN = new RegExp([
 	'\\baws\\s+(?:cloudformation|ecs|lambda|eks)\\b',
 	'\\bgcloud\\s+(?:run|app|functions)\\s+deploy\\b',
 	'\\b(?:cdk|serverless|sls|flyctl|wrangler)\\s+deploy\\b',
+].join('|'), 'i');
+
+/**
+ * A deploy step whose tool only works from infrastructure definitions: running
+ * it is itself evidence that infrastructure is described as code somewhere,
+ * even where the definitions live outside the conventional folders. A subset of
+ * {@link INFRASTRUCTURE_DEPLOY_PATTERN}; an app deploy (`azure/webapps-deploy`,
+ * `az containerapp update`, `gcloud run deploy`) is deliberately not in it.
+ */
+const IAC_TOOL_DEPLOY_PATTERN = new RegExp([
+	'azure/arm-deploy@',
+	'aws-actions/aws-cloudformation-github-deploy@',
+	'hashicorp/setup-terraform@',
+	'pulumi/actions@',
+	'\\bterraform\\s+(?:apply|plan)\\b',
+	'\\bpulumi\\s+up\\b',
+	'\\bkubectl\\s+apply\\b',
+	'\\bhelm\\s+(?:upgrade|install)\\b',
+	'\\baz\\s+deployment\\b',
+	'\\baws\\s+cloudformation\\b',
+	'\\b(?:cdk|serverless|sls)\\s+deploy\\b',
 ].join('|'), 'i');
 
 /**
@@ -148,13 +170,19 @@ interface DirListing {
 	inconclusive: boolean;
 }
 
-function listDir(dir: string): DirListing {
+/** A capped shallow listing with entry types, and whether it is a complete view of the directory. */
+function listDirEntries(dir: string): { entries: fs.Dirent[]; inconclusive: boolean } {
 	try {
-		const all = fs.readdirSync(dir);
+		const all = fs.readdirSync(dir, { withFileTypes: true });
 		return { entries: all.slice(0, MAX_DIR_ENTRIES), inconclusive: all.length > MAX_DIR_ENTRIES };
 	} catch (error) {
 		return { entries: [], inconclusive: !isMissingError(error) };
 	}
+}
+
+function listDir(dir: string): DirListing {
+	const { entries, inconclusive } = listDirEntries(dir);
+	return { entries: entries.map(entry => entry.name), inconclusive };
 }
 
 /**
@@ -284,6 +312,21 @@ const IAC_PATHS = [
 	'Pulumi.yaml', 'helm', 'charts', 'k8s', 'kubernetes', 'deploy',
 ];
 
+/** File extensions that are infrastructure definitions wherever they appear. */
+const IAC_EXTENSIONS = ['.tf', '.bicep'];
+
+/** File names that are infrastructure definitions wherever they appear. */
+const IAC_FILE_NAMES = new Set(['pulumi.yaml', 'pulumi.yml', 'chart.yaml', 'kustomization.yaml', 'kustomization.yml']);
+
+/** How many directory levels below the root the subproject search descends. */
+const IAC_SEARCH_DEPTH = 3;
+
+/** The most directories the subproject search opens before giving up. */
+const IAC_SEARCH_MAX_DIRS = 300;
+
+/** Directories that hold dependencies or build output, never a project's own infrastructure. */
+const IAC_SEARCH_SKIP = new Set(['node_modules', 'out', 'dist', 'build', 'bin', 'obj', 'target', 'vendor', 'coverage', '__pycache__']);
+
 /** Directories that hold versioned specifications. */
 const SPEC_PATHS = ['specs', 'spec', 'docs/specs'];
 
@@ -303,22 +346,88 @@ function observeInfrastructureDeployment(scan: WorkflowScan): DarkFactoryObserva
 	return observeWorkflowPattern(scan, INFRASTRUCTURE_DEPLOY_PATTERN, 'deploys to cloud infrastructure');
 }
 
+function isIacFile(name: string): boolean {
+	return hasExtension(name, IAC_EXTENSIONS) || IAC_FILE_NAMES.has(name.toLowerCase());
+}
+
+/** Where the subproject search found an infrastructure definition, or why it could not say. */
+interface NestedIacSearch {
+	found?: string;
+	inconclusive: boolean;
+}
+
 /**
- * Infrastructure described as code, either at the repository root or in a
- * conventional directory. When none is found, the answer depends on whether
+ * Breadth-first search for an infrastructure definition inside subprojects,
+ * such as `server/infra/main.tf` in a monorepo. Bounded by
+ * {@link IAC_SEARCH_DEPTH} and {@link IAC_SEARCH_MAX_DIRS}; hidden directories
+ * and dependency or build folders are skipped. Only files count here: a nested
+ * folder merely named `deploy` or `charts` is too often something else.
+ */
+function findNestedIac(repoRoot: string): NestedIacSearch {
+	let inconclusive = false;
+	let opened = 0;
+	let level: string[] = [''];
+	for (let depth = 0; depth <= IAC_SEARCH_DEPTH && level.length > 0; depth++) {
+		const next: string[] = [];
+		for (const rel of level) {
+			if (opened >= IAC_SEARCH_MAX_DIRS) { return { inconclusive: true }; }
+			opened++;
+			const result = scanForIac(repoRoot, rel, next);
+			if (result.found) { return result; }
+			inconclusive = inconclusive || result.inconclusive;
+		}
+		level = next;
+	}
+	return { inconclusive };
+}
+
+/** Look in one directory for an infrastructure definition, queueing the subdirectories worth searching. */
+function scanForIac(repoRoot: string, rel: string, next: string[]): NestedIacSearch {
+	const listing = listDirEntries(path.join(repoRoot, rel));
+	for (const entry of listing.entries) {
+		const child = rel ? `${rel}/${entry.name}` : entry.name;
+		if (entry.isFile() && isIacFile(entry.name)) { return { found: child, inconclusive: false }; }
+		if (entry.isDirectory() && isSearchableDir(entry.name)) { next.push(child); }
+	}
+	return { inconclusive: listing.inconclusive };
+}
+
+function isSearchableDir(name: string): boolean {
+	return !name.startsWith('.') && !IAC_SEARCH_SKIP.has(name.toLowerCase());
+}
+
+/** The first positive sign of infrastructure as code, or the reason the conventional places could not be read. */
+function findIacEvidence(repoRoot: string, scan: WorkflowScan): { present?: DarkFactoryObservation; nested: NestedIacSearch; byDirectory: DarkFactoryObservation; rootInconclusive: boolean } {
+	const { entries, inconclusive: rootInconclusive } = listDir(repoRoot);
+	const byDirectory = observePath(repoRoot, IAC_PATHS, 'any');
+	const noNested: NestedIacSearch = { inconclusive: false };
+	if (entries.some(name => hasExtension(name, IAC_EXTENSIONS))) {
+		return { present: { state: 'present', detail: 'Infrastructure definitions in the repository root' }, nested: noNested, byDirectory, rootInconclusive };
+	}
+	if (byDirectory.state === 'present') { return { present: byDirectory, nested: noNested, byDirectory, rootInconclusive }; }
+	const byTool = observeWorkflowPattern(scan, IAC_TOOL_DEPLOY_PATTERN, 'deploys with infrastructure tooling');
+	if (byTool.state === 'present') { return { present: byTool, nested: noNested, byDirectory, rootInconclusive }; }
+	const nested = findNestedIac(repoRoot);
+	const present: DarkFactoryObservation | undefined = nested.found ? { state: 'present', detail: nested.found } : undefined;
+	return { present, nested, byDirectory, rootInconclusive };
+}
+
+/**
+ * Infrastructure described as code: at the repository root, in a conventional
+ * directory, implied by a workflow that deploys with an infrastructure tool, or
+ * inside a subproject. When none is found, the answer depends on whether
  * anything is deployed: missing where a workflow deploys, not applicable where
  * nothing does.
  */
-function observeInfrastructureAsCode(repoRoot: string, deployment: DarkFactoryObservation): DarkFactoryObservation {
-	const { entries, inconclusive } = listDir(repoRoot);
-	if (entries.some(name => hasExtension(name, ['.tf', '.bicep']))) {
-		return { state: 'present', detail: 'Infrastructure definitions in the repository root' };
-	}
-	const byDirectory = observePath(repoRoot, IAC_PATHS, 'any');
-	if (byDirectory.state !== 'absent') { return byDirectory; }
-	if (inconclusive) { return { state: 'unknown', detail: 'The repository root could not be listed in full' }; }
+function observeInfrastructureAsCode(repoRoot: string, scan: WorkflowScan, deployment: DarkFactoryObservation): DarkFactoryObservation {
+	const { present, nested, byDirectory, rootInconclusive } = findIacEvidence(repoRoot, scan);
+	if (present) { return present; }
+	if (byDirectory.state === 'unknown') { return byDirectory; }
+	if (rootInconclusive) { return { state: 'unknown', detail: 'The repository root could not be listed in full' }; }
 	if (deployment.state === 'present') {
-		return { state: 'absent', detail: `${deployment.detail}, but no infrastructure definitions were found` };
+		return nested.inconclusive
+			? { state: 'unknown', detail: `${deployment.detail}, and the repository could not be searched in full for infrastructure definitions` }
+			: { state: 'absent', detail: `${deployment.detail}, but no infrastructure definitions were found` };
 	}
 	return deployment.state === 'unknown' ? deployment : { state: 'not-applicable', detail: NO_DEPLOYMENT_DETAIL };
 }
@@ -332,7 +441,7 @@ function collectStage1(repoRoot: string, scan: WorkflowScan, deployment: DarkFac
 		'ci-test-execution': observeWorkflowPattern(scan, TEST_STEP_PATTERN, 'runs a test suite'),
 		'dependabot': observePath(repoRoot, DEPENDENCY_UPDATE_PATHS, 'file'),
 		'devcontainer': observePath(repoRoot, ENVIRONMENT_PATHS, 'any'),
-		'infrastructure-as-code': observeInfrastructureAsCode(repoRoot, deployment),
+		'infrastructure-as-code': observeInfrastructureAsCode(repoRoot, scan, deployment),
 		'code-scanning': observeWorkflowPattern(scan, CODEQL_PATTERN, 'runs CodeQL'),
 	};
 }

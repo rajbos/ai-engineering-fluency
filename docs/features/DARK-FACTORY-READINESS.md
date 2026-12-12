@@ -48,7 +48,9 @@ for delegating work to agents. Three mechanisms keep the ladder from demanding t
 - **Recommended controls** (`"recommended": true` in the catalogue) are listed and can be picked
   for the Copilot prompt, but never block a stage and are not counted as missing evidence. Today
   those are **Reproducible environment** (a dev container or `copilot-setup-steps.yml`: useful, but
-  a repository delivers reliably without one) and **Artifact attestations**. Attestations are the
+  a repository delivers reliably without one), **Infrastructure as code** (the infrastructure may be
+  managed from another repository, and agents change code long before they change environments)
+  and **Artifact attestations**. Attestations are the
   evidence that the artefact shipped is the one the governed pipeline built, which matters once
   nobody reads every line, but it is a supply-chain control first. So it sits at stage 4 as advice
   rather than at stage 1 as a gate.
@@ -58,6 +60,12 @@ for delegating work to agents. Three mechanisms keep the ladder from demanding t
   `gcloud` deploy commands). A desktop app, an extension or a library that only builds, tests and
   publishes gets `not-applicable`, which neither blocks the stage nor counts as unchecked. Signing
   in to a cloud, or pushing a package or container image, is not treated as a deployment.
+  *Infrastructure as code* is found at the repository root, in a conventional folder (`infra/`,
+  `terraform/`, `helm/`, ...), in a subproject up to three folders deep (`.tf`, `.bicep`,
+  `Pulumi.yaml`, `Chart.yaml`, `kustomization.yaml`; dependency, build and hidden folders are
+  skipped), or from a workflow that deploys with an infrastructure tool (`terraform apply`,
+  `pulumi up`, `helm upgrade`, `kubectl apply`, `az deployment`, `cdk deploy`, ...), since those
+  tools only run from definitions.
 - **GitHub-only controls** (`"platform": "github"`) are not judged absent when the repository's
   `origin` remote is on another host. They report `unknown` with the reason, because this scan has
   no way to look for the equivalent there. A control that was positively found still counts, and a
