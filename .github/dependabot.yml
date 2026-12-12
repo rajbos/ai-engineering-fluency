@@ -178,6 +178,26 @@ updates:
     labels:
       - "dependencies"
 
+  # Sharing-server base image (node:24-slim, pinned by digest in the Dockerfile).
+  # Without this the pinned digest never moves, so OS-package CVEs that the
+  # scheduled image scan (sharing-server-image-scan.yml) reports have no fix path.
+  - package-ecosystem: "docker"
+    directory: "/sharing-server"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "04:00"
+      timezone: "UTC"
+    # Wait 8 days after a release before proposing it (supply-chain safety).
+    cooldown:
+      default-days: 8
+    ignore:
+      # Stay on the Node 24 LTS line; a Node major is a deliberate migration.
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
+    labels:
+      - "dependencies"
+
   - package-ecosystem: npm
     directory: /.github/scripts
     schedule:

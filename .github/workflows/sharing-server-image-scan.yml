@@ -1,0 +1,113 @@
+name: Sharing Server - Image security scan
+
+# SS-15 (docs/SECURITY-TESTING.md): scheduled checks on the PUBLISHED production image,
+# ghcr.io/<owner>/copilot-sharing-server:latest, as anyone pulling it would get it.
+#
+#   1. Attestation: the image digest carries SLSA build provenance signed by
+#      sharing-server-deploy.yml on refs/heads/main, on a GitHub-hosted runner.
+#   2. Non-root: the image runs as an unprivileged user that can write /data
+#      (the SQLite volume) and cannot write its own code under /app.
+#   3. CVE scan: Grype over the image; results go to code scanning, and the job
+#      fails on a high or critical vulnerability that has a fix available.
+#
+# The deploy pipeline already attests and verifies at build time. This workflow catches
+# what changes after the build: new CVEs in an unchanged image, and a registry tag that
+# no longer points at an attested digest. Read-only: it pulls, inspects and scans.
+on:
+  schedule:
+    - cron: '23 5 * * 1' # Mondays 05:23 UTC, after Dependabot's 04:00 run
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sharing-server-image-scan
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    name: Verify, inspect and scan the published image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read         # pull the image from GHCR
+      attestations: read     # read the image's build provenance
+      security-events: write # upload the Grype SARIF to code scanning
+    env:
+      IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/copilot-sharing-server
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Resolve :latest to its digest once; every later step checks that exact digest,
+      # so a tag moved mid-run cannot make the checks disagree about what was scanned.
+      - name: Pull the image and pin its digest
+        id: image
+        run: |
+          docker pull "${IMAGE_NAME}:latest"
+          ref=$(docker inspect --format '{{index .RepoDigests 0}}' "${IMAGE_NAME}:latest")
+          case "$ref" in
+            "${IMAGE_NAME}@sha256:"*) ;;
+            *) echo "::error::Unexpected repo digest: $ref"; exit 1 ;;
+          esac
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "Scanning \`$ref\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify build provenance attestation
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE_REF: ${{ steps.image.outputs.ref }}
+        run: |
+          gh attestation verify "oci://${IMAGE_REF}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/sharing-server-deploy.yml" \
+            --source-ref refs/heads/main \
+            --deny-self-hosted-runners \
+            --predicate-type https://slsa.dev/provenance/v1
+
+      # The data volume must stay writable for the runtime user: an unwritable /data
+      # breaks the database and its backups (EPERM), so check it alongside non-root.
+      - name: Check the image runs as non-root
+        env:
+          IMAGE_REF: ${{ steps.image.outputs.ref }}
+        run: |
+          user=$(docker inspect --format '{{.Config.User}}' "$IMAGE_REF")
+          case "$user" in
+            ""|root|0|0:*|root:*) echo "::error::Image runs as root (USER='${user}')"; exit 1 ;;
+          esac
+          docker run --rm --network none --entrypoint sh "$IMAGE_REF" -c '
+            set -e
+            uid=$(id -u)
+            if [ "$uid" = 0 ]; then echo "::error::Process runs as uid 0"; exit 1; fi
+            if ! test -w /data; then echo "::error::/data is not writable by uid $uid"; exit 1; fi
+            if test -w /app || test -w /app/dist; then echo "::error::/app is writable by uid $uid"; exit 1; fi
+            echo "Runs as uid $uid; /data writable; /app read-only"
+          '
+          echo "Non-root: USER=\`${user}\`, /data writable, /app read-only" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Scan for vulnerabilities (Grype)
+        id: grype
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: ${{ steps.image.outputs.ref }}
+          output-format: sarif
+          severity-cutoff: high
+          only-fixed: true
+          fail-build: true
+
+      - name: Upload scan results to code scanning
+        if: ${{ !cancelled() && steps.grype.outputs.sarif != '' }}
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: ${{ steps.grype.outputs.sarif }}
+          category: sharing-server-image
