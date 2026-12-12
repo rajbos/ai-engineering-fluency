@@ -96,7 +96,7 @@ Each row is a threat and the check that tests or prevents it.
 | WV-01 | T/E | Hostile session text (prompt, path, tool name, workspace name) becomes script in a panel | Render every panel with XSS sentinels in every string field; assert no execution and escaped output | PR | Gap |
 | WV-02 | E | Webview `postMessage` commands trigger privileged host actions with attacker-chosen arguments | Review each handler in the message contract; send malformed and out-of-contract messages; validate args (paths, URLs, ids) | PR | Partial (`check:contract`) |
 | WV-03 | T | Missing or weak CSP in a host's webview | Assert a nonce-based CSP in every panel and every host (VS Code, VS, JetBrains, desktop) | PR | Partial |
-| WV-04 | S/E | Webview opens arbitrary URLs or `file:` / `command:` links | Allowlist link schemes; test link-click handling | PR | Gap |
+| WV-04 | S/E | Webview opens arbitrary URLs or `file:` / `command:` links | Allowlist link schemes; test link-click handling | PR | Done (http/https only via `src/externalLinks.ts` in VS Code host and markdown links, `ExternalLinkPolicy.cs` in Visual Studio; JetBrains opens fixed URLs only; desktop `shell.openExternal` is DK-03) |
 | WV-05 | I | Panels fetch remote resources (images, fonts) that leak usage | Assert no unexpected network requests during render | Sched | Gap |
 
 ### DK: Desktop app (Electron)
