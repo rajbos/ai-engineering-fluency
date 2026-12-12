@@ -94,6 +94,26 @@ function buildCommentBody(data) {
   });
 }
 
+// src/outputs.js
+function formatOutputValue(value) {
+  if (typeof value === "boolean") {
+    return value ? "true" : "false";
+  }
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) {
+      throw new Error(`invalid output value: ${value}`);
+    }
+    return String(value);
+  }
+  if (typeof value === "string" && /^[\x21-\x7e]*$/.test(value)) {
+    return value;
+  }
+  throw new Error("invalid output value: expected a number, boolean or single-token string");
+}
+function finiteOrZero(value) {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
 // src/sanitize.js
 var CONTROL_AND_INVISIBLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u{E0000}-\u{E007F}]/gu;
 function sanitizeText(text, maxLength = 80) {
@@ -134,14 +154,23 @@ async function findMarkerComment(token, owner, repo, prNumber) {
   }
   return comments.find((c) => typeof c.body === "string" && c.body.includes(COMMENT_MARKER)) ?? null;
 }
+function toCommentRef(comment, { owner, repo, prNumber, serverUrl = process.env.GITHUB_SERVER_URL || "https://github.com" }) {
+  const id = comment?.id;
+  if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) {
+    throw new Error("GitHub API returned a comment without a valid id");
+  }
+  return { id, url: `${serverUrl.replace(/\/+$/, "")}/${owner}/${repo}/pull/${prNumber}#issuecomment-${id}` };
+}
 async function upsertPrComment(token, owner, repo, prNumber, body) {
+  const where = { owner, repo, prNumber };
   const existing = await findMarkerComment(token, owner, repo, prNumber);
   if (existing) {
-    const updated = await request(token, "PATCH", `/repos/${owner}/${repo}/issues/comments/${existing.id}`, { body });
-    return { id: updated.id, url: updated.html_url };
+    const existingId = toCommentRef(existing, where).id;
+    const updated = await request(token, "PATCH", `/repos/${owner}/${repo}/issues/comments/${existingId}`, { body });
+    return toCommentRef(updated, where);
   }
   const created = await request(token, "POST", `/repos/${owner}/${repo}/issues/${prNumber}/comments`, { body });
-  return { id: created.id, url: created.html_url };
+  return toCommentRef(created, where);
 }
 
 // src/runCli.js
@@ -339,7 +368,7 @@ function setOutput(name, value) {
   if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(name)) {
     throw new Error(`invalid output name: ${name}`);
   }
-  appendFileSync(file, `${name}=${String(value).replace(/\r?\n/g, " ")}
+  appendFileSync(file, `${name}=${formatOutputValue(value)}
 `);
 }
 function fail(message) {
@@ -389,12 +418,12 @@ async function main() {
   });
   const totals = payload.totals ?? { sessions: 0, tokens: 0, interactions: 0 };
   const local = {
-    sessions: totals.sessions ?? 0,
-    tokens: totals.tokens ?? 0,
-    interactions: totals.interactions ?? 0,
-    costUsd: totals.costUsd ?? 0,
-    copilotCredits: totals.copilotCredits ?? 0,
-    corrections: totals.corrections ?? 0
+    sessions: finiteOrZero(totals.sessions),
+    tokens: finiteOrZero(totals.tokens),
+    interactions: finiteOrZero(totals.interactions),
+    costUsd: finiteOrZero(totals.costUsd),
+    copilotCredits: finiteOrZero(totals.copilotCredits),
+    corrections: finiteOrZero(totals.corrections)
   };
   const cloud = includeCloudAgent ? collectCloudAgentCredits(token, owner, repo) : { aiCredits: 0, premiumRequests: 0, tasksScanned: 0 };
   let server = { sessions: 0, tokens: 0, interactions: 0, costUsd: 0, copilotCredits: 0, corrections: 0 };
@@ -447,7 +476,7 @@ async function main() {
   setOutput("pr-sessions", local.sessions);
   setOutput("pr-tokens", local.tokens);
   setOutput("pr-cost-usd", local.costUsd);
-  setOutput("pr-ai-credits", local.copilotCredits + cloud.aiCredits);
+  setOutput("pr-ai-credits", local.copilotCredits + finiteOrZero(cloud.aiCredits));
   setOutput("pr-corrections", local.corrections);
   setOutput("ai-spend-reported", reported);
 }

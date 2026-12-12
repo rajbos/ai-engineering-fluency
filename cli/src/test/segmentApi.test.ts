@@ -165,6 +165,38 @@ test('a 200 /usage response is mapped to a segment entry with the budget suffix'
 	assert.equal(captured[0].hasSignal, true);
 });
 
+test('the budget is rebuilt from known fields only before it reaches the cache file', async () => {
+	const budget = { kind: 'tokens', unit: 'tokens', limit: 1000, spent: 500, pct: 50, state: 'warning', warningThresholdPct: 40, exceededThresholdPct: 100, period: 'month', monthKey: '2026-12' };
+	const entry = await fetchSegmentEntryFromApi(SOURCE, stubFetch(200, usageEnvelope({
+		today: { tokens: 1 }, month: { tokens: 2 }, last30Days: { tokens: 3 },
+		lastUpdated: '2026-12-09T09:59:58.000Z',
+		budget: { ...budget, injected: 'x'.repeat(100), nested: { a: 1 } },
+	}, '2026-12-09T10:00:00Z')));
+	assert.deepEqual(entry.budget, budget);
+	// The timestamp is re-serialized, not copied.
+	assert.equal(entry.updatedAt, '2026-12-09T10:00:00.000Z');
+
+	const usage = (b: unknown) => usageEnvelope({
+		today: { tokens: 1 }, month: { tokens: 2 }, last30Days: { tokens: 3 }, lastUpdated: 'x', budget: b,
+	});
+	// A budget that fails validation is dropped; the token totals are still used.
+	for (const bad of [
+		{ ...budget, state: 'unknown' },
+		{ ...budget, unit: 'EUR' },
+		{ ...budget, limit: '1000' },
+		{ ...budget, spent: Number.NaN },
+		{ ...budget, monthKey: '2026-12\nx' },
+		{ ...budget, period: undefined },
+		'not an object',
+		[1, 2],
+	]) {
+		const fallback = await tryFetchSegmentEntryFromApi(SOURCE, stubFetch(200, usage(bad)));
+		assert.ok(fallback, JSON.stringify(bad));
+		assert.equal(fallback.budget, null, JSON.stringify(bad));
+		assert.equal(fallback.formatted, '1 today · 2 month · 3 30d', JSON.stringify(bad));
+	}
+});
+
 test('a 200 response without a budget formats without the suffix', async () => {
 	const entry = await fetchSegmentEntryFromApi(SOURCE, stubFetch(200, usageEnvelope({
 		today: { tokens: 0 },
@@ -205,10 +237,6 @@ test('HTTP errors, malformed bodies and missing fields all reject (so the caller
 	}))), null);
 	assert.equal(await tryFetchSegmentEntryFromApi(source, stubFetch(200, usageEnvelope({
 		lastUpdated: 'x', today: { tokens: 'lots' }, month: { tokens: 2 }, last30Days: { tokens: 3 },
-	}))), null);
-	// Malformed budget field.
-	assert.equal(await tryFetchSegmentEntryFromApi(source, stubFetch(200, usageEnvelope({
-		lastUpdated: 'x', today: { tokens: 1 }, month: { tokens: 2 }, last30Days: { tokens: 3 }, budget: [1, 2],
 	}))), null);
 	// A network-level failure (fetch itself rejects).
 	const failing = (async () => { throw new Error('ECONNREFUSED'); }) as unknown as typeof fetch;
