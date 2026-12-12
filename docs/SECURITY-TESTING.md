@@ -76,7 +76,7 @@ Each row is a threat and the check that tests or prevents it.
 | SS-02 | S | Uploader claims another user's identity | Verify identity is derived only from the authenticated principal, never from body or query | PR | Partial (contract tests) |
 | SS-03 | T | State-changing routes accept cross-site requests | CSRF test on every non-GET route and on logout/admin actions | Manual | Gap |
 | SS-04 | T | Upload payload alters another user's data or injects stored script | Boundary-value and malformed upload tests; stored-XSS sentinel in every uploaded string | PR | Partial |
-| SS-05 | R | Admin actions leave no audit trail | Review which admin and delete actions are logged and for how long | Manual | Gap |
+| SS-05 | R | Admin actions leave no audit trail | Review which admin and delete actions are logged and for how long ([review](#ss-05-admin-audit-trail-review)); `auditLog.test.ts` covers the audited actions | Manual + PR | Have |
 | SS-06 | I | IDOR: user A reads user B's personal data via ids or query params | Authorization matrix: anonymous / user A / user B / admin against every route | PR | Partial |
 | SS-07 | I | Team surfaces leak peer identity or label-to-peer pairing | Sentinel tests over full HTML, embedded scripts, JSON, CSV (contract in `sharing-server/AGENTS.md`) | PR | Have |
 | SS-08 | I | Personalized responses cached by a proxy | Assert `Cache-Control: private, no-store` on personal, team and admin responses | PR | Partial |
@@ -175,6 +175,36 @@ Each row is a threat and the check that tests or prevents it.
 Repudiation (R) is the weakest STRIDE area for a local-first product. The only server-side
 checks are SS-05 (admin audit trail) and a review that logs never contain tokens or peer data (CL-02).
 Decide explicitly whether the sharing server should keep an audit log before treating R as covered.
+
+### SS-05: admin audit trail review
+
+Decision: the sharing server keeps an append-only `audit_log` table in its SQLite database
+(`actor`, `action`, `detail_json`, `created_at`), written by `logAudit()` in
+`sharing-server/src/db.ts`. Every state-changing admin action writes a row:
+
+| Action | Trigger | Actor | Detail |
+|---|---|---|---|
+| `team-budget.upsert` | `PUT /api/team/budget` (admin) | admin login | month, kind, limit, thresholds |
+| `team-budget.delete` | `DELETE /api/team/budget` (admin) | admin login | month, kind, rows removed |
+| `digest.manual-send` | `POST /api/admin/digest/send` (admin), success or failure | admin login | period, ok, attempts, HTTP status |
+| `admin-role.grant` / `admin-role.revoke` | `ADMIN_GITHUB_LOGINS` changes, applied at startup or on a listed user's first login | `env:ADMIN_GITHUB_LOGINS` | affected login |
+
+Not audited, by design: denied requests (401/403), read-only admin pages and APIs
+(`/admin`, `/api/admin/budget/members`), the scheduled digest (no human
+actor; its last run is in `digest_state` and stdout), and members replacing their **own**
+upload rows on re-upload (`deleteUploadsForDays`, scoped to the authenticated user). There is
+no admin route that deletes another user or their data.
+
+Detail never holds tokens, webhook URLs, error text or peer usage data.
+
+Retention: audit rows are never purged. They live as long as the database and travel with the
+Azure Files backup. The `[digest]`, `[auth]` and `[db]` console lines are process stdout,
+kept only as long as the hosting platform's log retention.
+
+Open follow-ups (not needed for SS-05): there is no in-app view of the audit log (read it with
+SQLite on the server, or through `getRecentAuditLog()` from a downstream route), and the log is
+writable by anyone with database access, so it is evidence against a dishonest admin, not
+against the server operator.
 
 ## Suggested order
 
