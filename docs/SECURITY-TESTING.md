@@ -103,7 +103,7 @@ Each row is a threat and the check that tests or prevents it.
 
 | Check | STRIDE | Threat | Check / pen-test action | Tier | Status |
 |---|---|---|---|---|---|
-| DK-01 | E | Renderer compromise reaches Node | Assert `contextIsolation: true`, `nodeIntegration: false`, and `sandbox: true` on **every** `BrowserWindow`. The main panel window currently sets `sandbox: false` (`desktop/src/main.ts`); confirm it is required or fix | PR | Partial |
+| DK-01 | E | Renderer compromise reaches Node | Assert `contextIsolation: true`, `nodeIntegration: false`, and `sandbox: true` on **every** `BrowserWindow` (also `BrowserView`/`WebContentsView`), and none of `nodeIntegrationInSubFrames`, `nodeIntegrationInWorker`, `webviewTag`, `webSecurity: false`, `allowRunningInsecureContent` | PR | Have (`check:preload` / `check:render`; the main panel window is now sandboxed) |
 | DK-02 | E | IPC channels trust renderer input | Inventory IPC handlers, validate sender and arguments | Manual | Gap |
 | DK-03 | S/E | `shell.openExternal` and navigation open attacker URLs | Verify scheme allowlist (`https` only) and `will-navigate` / `setWindowOpenHandler` | PR | Partial |
 | DK-04 | T | Auto-update serves a tampered build | Confirm update channel is signed/verified and uses HTTPS; check attestation use | Manual | Gap |
