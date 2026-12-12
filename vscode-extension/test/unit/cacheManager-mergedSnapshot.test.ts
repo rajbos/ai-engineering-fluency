@@ -206,17 +206,17 @@ test('writeSharedSnapshot: a peer write with the same size and mtime is still re
 	m.setCachedSessionData('/a.json', entry(1000, 1), 10);
 	assert.equal(await m.writeSharedSnapshot(), true);
 	const snapshotPath: string = (m as any).getSharedSnapshotPath();
-	const before = fs.statSync(snapshotPath);
-	// Same length, different writer: swap our writeId for another of the same length, keep the mtime.
+	// Same length, different writer: swap our writeId for another of the same length.
 	const text = fs.readFileSync(snapshotPath, 'utf8');
 	const ourId = /"writeId":"([^"]+)"/.exec(text)?.[1];
 	assert.ok(ourId, 'the snapshot carries a writeId');
-	fs.writeFileSync(snapshotPath, text.replace(ourId, ourId.replace(/[0-9a-f]/g, '0')));
-	const after = fs.statSync(snapshotPath);
-	assert.equal(after.size, before.size);
+	const peerText = text.replace(ourId, ourId.replace(/[0-9a-f]/g, '0'));
+	assert.equal(Buffer.byteLength(peerText), Buffer.byteLength(text), 'same size as our write');
+	fs.writeFileSync(snapshotPath, peerText);
 	// Setting a file time back loses sub-millisecond precision, so align the remembered mtime with the
 	// rewritten file instead: exactly the "same tick" collision the writeId check exists for.
-	(m as any).ownSnapshotMemo.mtimeMs = after.mtimeMs;
+	(m as any).ownSnapshotMemo.mtimeMs = fs.statSync(snapshotPath).mtimeMs;
+	assert.equal((m as any).ownSnapshotMemo.size, Buffer.byteLength(peerText));
 	const counter = countSnapshotReads(m);
 	assert.equal(await m.writeSharedSnapshot(), true);
 	assert.equal(counter.reads, 1, 'the replaced snapshot was read from disk');
