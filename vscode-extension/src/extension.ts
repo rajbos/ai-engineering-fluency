@@ -517,6 +517,7 @@ import { findViewIndexEntry, type ViewIndexNavigation } from './whatsNew/viewInd
 import { SurfaceRevealQueue } from './whatsNew/surfaceRevealQueue';
 import { toolCallsByEditorToRecord } from './webview/usage/toolEditors';
 import { checkWebviewSessionFilePath, parseWebviewTurnNumber } from './sessionFilePathGuard';
+import { spliceSessionSample } from './efficiencySessionSample';
 
 type LocalViewRegressionProbeResult = {
   pass: boolean;
@@ -534,6 +535,14 @@ type LocalViewRegressionCase = {
   reset: () => void;
   open: () => Promise<void>;
 };
+
+/** Local midnight `weeksBack` weeks ago: files modified before it are outside the Efficiency session sample. */
+function efficiencySampleCutoffMs(now: Date, weeksBack = EFFICIENCY_BEHAVIOR_WEEKS): number {
+	return new Date(now.getFullYear(), now.getMonth(), now.getDate() - weeksBack * 7).getTime();
+}
+
+/** One parsed session file feeding the Efficiency view's session sample. */
+type EfficiencySessionSource = Pick<SessionFilePreload, 'sessionFile' | 'sessionData' | 'mtime'>;
 
 /** Pre-loaded session file data shared across both analysis passes (detailed + usage analysis). */
 type SessionFilePreload = {
@@ -1417,6 +1426,12 @@ class CopilotTokenTracker implements vscode.Disposable {
 	private _whatsNewReady: Promise<void> | undefined;
 	/** Memoized per-session efficiency inputs; cleared wherever the daily/usage stat caches are. */
 	private lastEfficiencySessionInputs: EfficiencySessionInput[] | undefined;
+	/**
+	 * The parsed session files `lastEfficiencySessionInputs` was derived from, kept so a refresh can
+	 * splice its own (shorter) window into the sample instead of discarding it. Only meaningful while
+	 * `currentEfficiencySessionInputs` is defined; see spliceEfficiencySessionSources().
+	 */
+	private efficiencySessionSources: EfficiencySessionSource[] = [];
 	/**
 	 * Last successfully rendered Efficiency payload — restored if a refresh build fails, and the
 	 * base for Value-only updates.
@@ -6098,7 +6113,11 @@ class CopilotTokenTracker implements vscode.Disposable {
 		this.statsLoading.set(result.partial);
 		this.lastDailyStats = dailyStats;
 		this._statsGeneration.daily = startedAtGeneration;
-		this.mergeIntoFullDailyStats(dailyStats, startedAtGeneration);
+		// A partial (follower-budget) run did not read its whole window, so it cannot renew the
+		// Efficiency sample; the merge then retires it as before.
+		const { last30DaysStartMs, lastMonthStartMs } = computeUtcDateRanges(new Date());
+		this.mergeIntoFullDailyStats(dailyStats, startedAtGeneration,
+			result.partial ? undefined : { preloaded, cutoffMs: Math.min(last30DaysStartMs, lastMonthStartMs) });
 		// Recorded *before* the panels publish, not after. _buildAnalysisUpdateData() and the
 		// initial Usage Analysis payload both read monthBillingGroupCosts through
 		// currentDetailedStats, and that accessor reads empty until this stamp lands — so
@@ -6389,11 +6408,35 @@ class CopilotTokenTracker implements vscode.Disposable {
 	 * merge is refused when it is stale — see mergeDailyStatsIntoFullYear() for why guarding the
 	 * destination alone lets pre-clear rows into a current-stamped array.
 	 */
-	private mergeIntoFullDailyStats(dailyStats: DailyTokenStats[], originGeneration: number): void {
+	private mergeIntoFullDailyStats(
+		dailyStats: DailyTokenStats[], originGeneration: number,
+		refreshWindow?: { preloaded: SessionFilePreload[]; cutoffMs: number },
+	): void {
 		const merged = mergeDailyStatsIntoFullYear(
 			this.currentFullDailyStats, dailyStats, originGeneration, this._cacheGeneration,
 		);
-		if (merged) { this.setFullDailyStats(merged); }
+		if (!merged) { return; }
+		// The refresh re-read every file in its window, so the Efficiency sample can take the same
+		// splice the daily rows just did. Without it every refresh discarded the sample, and the next
+		// Efficiency open had to walk all session files again on its own — minutes when that walk
+		// collides with a running refresh.
+		const sources = refreshWindow && this.spliceEfficiencySessionSources(refreshWindow.preloaded, refreshWindow.cutoffMs);
+		this.setFullDailyStats(merged, sources ? { sources, generation: originGeneration } : undefined);
+	}
+
+	/**
+	 * The current Efficiency sample with a refresh's window swapped in: files whose mtime falls
+	 * inside the window come from `preloaded` (which read all of them), older ones are kept as they
+	 * were. Undefined when there is no current sample to splice into.
+	 */
+	private spliceEfficiencySessionSources(preloaded: SessionFilePreload[], windowCutoffMs: number): EfficiencySessionSource[] | undefined {
+		if (!this.currentEfficiencySessionInputs) { return undefined; }
+		return spliceSessionSample(this.efficiencySessionSources, preloaded, {
+			windowCutoffMs,
+			sampleCutoffMs: efficiencySampleCutoffMs(new Date()),
+			normalize: _normalizePathForDedup,
+			isDeferred: key => this._deferredSessionPreloadFiles.has(key),
+		});
 	}
 
 	/**
@@ -6404,11 +6447,20 @@ class CopilotTokenTracker implements vscode.Disposable {
 	 * series, the session sample the duration/retry/apply/skill series — so a
 	 * refresh that renewed only one would hand the webview a payload whose two
 	 * halves describe different moments. Assigning through one setter keeps that
-	 * impossible rather than merely remembered.
+	 * impossible rather than merely remembered. A caller that read the session files behind
+	 * `stats` passes them as `sessionSample`, renewing the sample instead of retiring it.
 	 */
-	private setFullDailyStats(stats: DailyTokenStats[]): void {
+	private setFullDailyStats(stats: DailyTokenStats[], sessionSample?: { sources: EfficiencySessionSource[]; generation: number }): void {
 		this.lastFullDailyStats = stats;
-		this.lastEfficiencySessionInputs = undefined;
+		this.setEfficiencySessionSample(sessionSample);
+	}
+
+	private setEfficiencySessionSample(sample: { sources: EfficiencySessionSource[]; generation: number } | undefined): EfficiencySessionInput[] {
+		const inputs = sample ? this.toEfficiencySessionInputs(sample.sources) : undefined;
+		this.efficiencySessionSources = sample?.sources ?? [];
+		this.lastEfficiencySessionInputs = inputs;
+		if (sample) { this._statsGeneration.sessionInputs = sample.generation; }
+		return inputs ?? [];
 	}
 
 	private updateStatusBarAndTooltip(detailedStats: DetailedStats): void {
@@ -7217,6 +7269,8 @@ class CopilotTokenTracker implements vscode.Disposable {
 		const cutoffStartKey = toLocalDayKey(cutoffStart);
 		const cutoffMs = cutoffStart.getTime();
 		const dailyStatsMap = new Map<string, DailyTokenStats>();
+		let dailyResults: (EfficiencySessionSource | null | undefined)[] = [];
+		let walked = false;
 
 		try {
 			const sessionFiles = knownSessionFiles ?? await this.sessionDiscovery.getCopilotSessionFiles();
@@ -7227,7 +7281,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			// so far and a reporter does not have to rebuild it from the single file each
 			// tick names.
 			const editors = new Set<string>();
-			const dailyResults = await this.runWithConcurrency(sessionFiles, async (sessionFile) => {
+			dailyResults = await this.runWithConcurrency(sessionFiles, async (sessionFile) => {
 				try {
 					const fileStats = await this.statSessionFile(sessionFile);
 					const mtime = fileStats.mtime.getTime();
@@ -7243,6 +7297,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 					}
 				}
 			});
+			walked = true;
 
 			for (const r of dailyResults) {
 				if (!r) { continue; }
@@ -7265,7 +7320,14 @@ class CopilotTokenTracker implements vscode.Disposable {
 		}
 
 		const result = Array.from(dailyStatsMap.values()).sort((a, b) => a.date.localeCompare(b.date));
-		this.setFullDailyStats(result);
+		// This walk read every file the Efficiency sample needs whenever it reaches back that far, so
+		// it renews the sample in the same step instead of leaving the next Efficiency open a second
+		// walk over every session file.
+		const sampleCutoffMs = efficiencySampleCutoffMs(now);
+		const sample = sampleCutoffMs >= cutoffMs && walked
+			? { sources: dailyResults.filter((r): r is EfficiencySessionSource => !!r && r.mtime >= sampleCutoffMs), generation: startedAtGeneration }
+			: undefined;
+		this.setFullDailyStats(result, sample);
 		this._statsGeneration.fullDaily = startedAtGeneration;
 		return result;
 	}
@@ -12582,18 +12644,14 @@ private async resetDismissedFluencyTips(): Promise<void> {
 			return cachedInputs;
 		}
 		const startedAtGeneration = originGeneration ?? this._cacheGeneration;
-		const now = new Date();
-		const cutoff = new Date(now.getFullYear(), now.getMonth(), now.getDate() - weeksBack * 7);
-		let inputs: EfficiencySessionInput[] = [];
 		try {
-			const { results } = await this.loadUsageSessionFiles(undefined, cutoff.getTime());
-			inputs = this.toEfficiencySessionInputs(results);
-			this.lastEfficiencySessionInputs = inputs;
-			this._statsGeneration.sessionInputs = startedAtGeneration;
+			const { results } = await this.loadUsageSessionFiles(undefined, efficiencySampleCutoffMs(new Date(), weeksBack));
+			const sources = results.filter((r): r is EfficiencySessionSource => !!r);
+			return this.setEfficiencySessionSample({ sources, generation: startedAtGeneration });
 		} catch (error) {
 			this.error('Error collecting efficiency session inputs:', error);
+			return [];
 		}
-		return inputs;
 	}
 
 	private toEfficiencySessionInputs(sessions: (Pick<SessionFilePreload, 'sessionFile' | 'sessionData' | 'mtime'> | null | undefined)[]): EfficiencySessionInput[] {

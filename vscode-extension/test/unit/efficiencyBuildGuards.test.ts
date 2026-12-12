@@ -291,10 +291,26 @@ test('wiring: every computed-stat cache is stamped with the generation its build
 		'this._statsGeneration.daily = startedAtGeneration;',
 		'this._statsGeneration.fullDaily = startedAtGeneration;',
 		'this._statsGeneration.usage = startedAtGeneration;',
-		'this._statsGeneration.sessionInputs = startedAtGeneration;',
+		'this._statsGeneration.sessionInputs = sample.generation;',
 	]) {
 		assert.ok(EXTENSION_SRC.includes(marker), `missing generation stamp: ${marker}`);
 	}
+	// The Efficiency session sample is stamped through setEfficiencySessionSample(), so its three
+	// producers (the Efficiency walk, the full-year walk, the refresh's merge) must each hand it
+	// their own capture rather than the live generation.
+	assert.equal(
+		EXTENSION_SRC.split('generation: startedAtGeneration }').length - 1,
+		2,
+		'the Efficiency walk and the full-year walk must stamp the sample with their pre-await capture',
+	);
+	assert.ok(
+		EXTENSION_SRC.includes('{ sources, generation: originGeneration }'),
+		'the refresh merge must stamp the spliced sample with its rows\' origin generation',
+	);
+	assert.ok(
+		!/generation: this\._cacheGeneration/.test(EXTENSION_SRC),
+		'the session sample must never be stamped with the generation read at write time',
+	);
 	// Nine captures: the six producers of a stamped cache, loadAnalysisStatsInBackground() (which
 	// stamps nothing but posts its walk's result straight to the panel and so needs the same
 	// capture to gate on), and showDetails()/showEnvironmental() (which gate whether a failed
@@ -336,11 +352,11 @@ test('wiring: the full-year merge is handed its input\'s origin generation, not 
 	// this._cacheGeneration would make the check trivially true at every call and restore exactly
 	// the bug: a pre-clear refresh splicing its rows into a post-clear, current-stamped year.
 	assert.ok(
-		EXTENSION_SRC.includes('private mergeIntoFullDailyStats(dailyStats: DailyTokenStats[], originGeneration: number): void {'),
+		EXTENSION_SRC.includes('private mergeIntoFullDailyStats(\n\t\tdailyStats: DailyTokenStats[], originGeneration: number,'),
 		'mergeIntoFullDailyStats() must take the incoming rows\' origin generation',
 	);
 	assert.equal(
-		EXTENSION_SRC.split('this.mergeIntoFullDailyStats(dailyStats, startedAtGeneration);').length - 1,
+		EXTENSION_SRC.split('this.mergeIntoFullDailyStats(dailyStats, startedAtGeneration').length - 1,
 		2,
 		'both callers (the instant paint and the refresh) must pass their own pre-await capture',
 	);
