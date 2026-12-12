@@ -332,6 +332,8 @@ jobs:
             { echo "auth_ok=false"; echo "skip_reason=token-rate-limited"; } >> "$GITHUB_OUTPUT"
           elif [ "$HTTP_STATUS" = "401" ]; then
             echo "::error title=GH_PAT secret is invalid or expired::The AI risk review was skipped: GitHub rejected the GH_PAT secret (HTTP 401). ${REPLACE_HINT}"
+            # The backticks are Markdown code spans for the summary, not shell expansions.
+            # shellcheck disable=SC2016
             printf '> [!CAUTION]\n> **GH_PAT is invalid or expired** (HTTP 401). The AI risk review was skipped, and re-running will not help until the secret is replaced: create a new token and run `gh secret set GH_PAT --repo %s`.\n' "$REPO" >> "$GITHUB_STEP_SUMMARY"
             { echo "auth_ok=false"; echo "skip_reason=token-invalid"; } >> "$GITHUB_OUTPUT"
           else
