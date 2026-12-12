@@ -780,6 +780,8 @@ interface RefreshPublication {
 	isLeader: boolean;
 	/** Files were left out (follower parse budget); the leader's snapshot still has to fill them in. */
 	partial: boolean;
+	/** Every session file this pass's discovery found, so a file missing from `preloaded` can be told apart from a deleted one. */
+	discovered: string[];
 }
 
 /** The minimum of a webview panel this module needs in order to post to it. */
@@ -6117,7 +6119,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		// Efficiency sample; the merge then retires it as before.
 		const { last30DaysStartMs, lastMonthStartMs } = computeUtcDateRanges(new Date());
 		this.mergeIntoFullDailyStats(dailyStats, startedAtGeneration,
-			result.partial ? undefined : { preloaded, cutoffMs: Math.min(last30DaysStartMs, lastMonthStartMs) });
+			result.partial ? undefined : { preloaded, discovered: result.discovered, cutoffMs: Math.min(last30DaysStartMs, lastMonthStartMs) });
 		// Recorded *before* the panels publish, not after. _buildAnalysisUpdateData() and the
 		// initial Usage Analysis payload both read monthBillingGroupCosts through
 		// currentDetailedStats, and that accessor reads empty until this stamp lands — so
@@ -6232,7 +6234,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		const endBusy = this.cacheManager.beginRefreshBusy();
 		const { stats: detailedStats, dailyStats } = await this.calculateDetailedStats(undefined, preloaded);
 		const published = await this.publishRefreshResult(
-			{ detailedStats, dailyStats, preloaded, silent, isLeader, partial: (missBudget?.remaining ?? 0) < 0 }, startedAtGeneration,
+			{ detailedStats, dailyStats, preloaded, silent, isLeader, partial: (missBudget?.remaining ?? 0) < 0, discovered: sessionFiles }, startedAtGeneration,
 		);
 		endBusy();
 		if (!published) { return undefined; }
@@ -6410,7 +6412,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 	 */
 	private mergeIntoFullDailyStats(
 		dailyStats: DailyTokenStats[], originGeneration: number,
-		refreshWindow?: { preloaded: SessionFilePreload[]; cutoffMs: number },
+		refreshWindow?: { preloaded: SessionFilePreload[]; discovered: string[]; cutoffMs: number },
 	): void {
 		const merged = mergeDailyStatsIntoFullYear(
 			this.currentFullDailyStats, dailyStats, originGeneration, this._cacheGeneration,
@@ -6420,22 +6422,29 @@ class CopilotTokenTracker implements vscode.Disposable {
 		// splice the daily rows just did. Without it every refresh discarded the sample, and the next
 		// Efficiency open had to walk all session files again on its own — minutes when that walk
 		// collides with a running refresh.
-		const sources = refreshWindow && this.spliceEfficiencySessionSources(refreshWindow.preloaded, refreshWindow.cutoffMs);
+		const sources = refreshWindow && this.spliceEfficiencySessionSources(refreshWindow);
 		this.setFullDailyStats(merged, sources ? { sources, generation: originGeneration } : undefined);
 	}
 
 	/**
 	 * The current Efficiency sample with a refresh's window swapped in: files whose mtime falls
-	 * inside the window come from `preloaded` (which read all of them), older ones are kept as they
-	 * were. Undefined when there is no current sample to splice into.
+	 * inside the window come from `preloaded`, older ones are kept as they were. An in-window file
+	 * the refresh did not return is dropped only when discovery no longer finds it (deleted); one
+	 * whose parse errored or was deferred keeps its previous reading. Undefined when there is no
+	 * current sample to splice into.
 	 */
-	private spliceEfficiencySessionSources(preloaded: SessionFilePreload[], windowCutoffMs: number): EfficiencySessionSource[] | undefined {
+	private spliceEfficiencySessionSources(
+		{ preloaded, discovered, cutoffMs }: { preloaded: SessionFilePreload[]; discovered: string[]; cutoffMs: number },
+	): EfficiencySessionSource[] | undefined {
 		if (!this.currentEfficiencySessionInputs) { return undefined; }
+		// A discovery that hit an error may have missed files that still exist: drop nothing then.
+		const discoveryHadError = this.sessionDiscovery.lastDiscoveryHadError;
+		const discoveredKeys = new Set(discovered.map(f => _normalizePathForDedup(f)));
 		return spliceSessionSample(this.efficiencySessionSources, preloaded, {
-			windowCutoffMs,
+			windowCutoffMs: cutoffMs,
 			sampleCutoffMs: efficiencySampleCutoffMs(new Date()),
 			normalize: _normalizePathForDedup,
-			isDeferred: key => this._deferredSessionPreloadFiles.has(key),
+			stillExists: key => discoveryHadError || discoveredKeys.has(key),
 		});
 	}
 

@@ -21,10 +21,11 @@ export interface SpliceOptions {
 	/** Normalizes a path so the same file spelled two ways is one entry. */
 	normalize: (sessionFile: string) => string;
 	/**
-	 * A file inside the window whose parse the refresh deferred to the background: it is missing
-	 * from `fresh`, so its previous reading is kept rather than dropping out of the sample.
+	 * For a file inside the window that is missing from `fresh`: whether it still exists. True keeps
+	 * its previous reading (its parse errored, or was deferred to the background); false drops it
+	 * from the sample (it was deleted).
 	 */
-	isDeferred: (normalizedFile: string) => boolean;
+	stillExists: (normalizedFile: string) => boolean;
 }
 
 export function spliceSessionSample<T>(
@@ -32,16 +33,16 @@ export function spliceSessionSample<T>(
 	fresh: readonly SampleSource<T>[],
 	options: SpliceOptions,
 ): SampleSource<T>[] {
-	const { windowCutoffMs, sampleCutoffMs, normalize, isDeferred } = options;
+	const { windowCutoffMs, sampleCutoffMs, normalize, stillExists } = options;
 	const incoming = fresh.filter(f => f.mtime >= sampleCutoffMs);
 	const incomingKeys = new Set(incoming.map(f => normalize(f.sessionFile)));
 	const kept = current.filter(s => {
 		if (s.mtime < sampleCutoffMs) { return false; }
 		const key = normalize(s.sessionFile);
 		if (incomingKeys.has(key)) { return false; }
-		// Inside the window the refresh saw every file that still exists, so an entry it did not
-		// return was deleted, unless its parse was only deferred.
-		return s.mtime < windowCutoffMs || isDeferred(key);
+		// Inside the window the refresh attempted every file it found, so an entry it did not
+		// return either failed to parse this time (keep the last good reading) or is gone.
+		return s.mtime < windowCutoffMs || stillExists(key);
 	});
 	return [
 		...kept,

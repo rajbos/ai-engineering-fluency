@@ -15,7 +15,7 @@ function opts(overrides: Partial<SpliceOptions> = {}): SpliceOptions {
 		windowCutoffMs: WINDOW_START,
 		sampleCutoffMs: SAMPLE_START,
 		normalize: f => f.toLowerCase().replace(/\\/g, '/'),
-		isDeferred: () => false,
+		stillExists: () => false,
 		...overrides,
 	};
 }
@@ -44,10 +44,18 @@ test('spliceSessionSample: an in-window file the refresh no longer found drops o
 	assert.deepEqual(spliceSessionSample(current, [], opts()), []);
 });
 
-test('spliceSessionSample: an in-window file whose parse was deferred keeps its previous reading', () => {
-	const current = [src('slow', 6_000, 'previous')];
-	const result = spliceSessionSample(current, [], opts({ isDeferred: key => key === 'slow' }));
+test('spliceSessionSample: an in-window file that still exists but was not read keeps its previous reading', () => {
+	// Its parse errored or was deferred to the background this refresh.
+	const current = [src('slow', 6_000, 'previous'), src('gone', 6_000)];
+	const result = spliceSessionSample(current, [], opts({ stillExists: key => key === 'slow' }));
 	assert.deepEqual(files(result), ['slow@6000:previous']);
+});
+
+test('spliceSessionSample: existence is checked by normalized path', () => {
+	const current = [src('C:\\A\\slow.jsonl', 6_000)];
+	const seen: string[] = [];
+	spliceSessionSample(current, [], opts({ stillExists: key => { seen.push(key); return true; } }));
+	assert.deepEqual(seen, ['c:/a/slow.jsonl']);
 });
 
 test('spliceSessionSample: entries that aged out of the sample are dropped, old and fresh alike', () => {
