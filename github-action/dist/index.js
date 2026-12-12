@@ -110,6 +110,9 @@ function formatOutputValue(value) {
   }
   throw new Error("invalid output value: expected a number, boolean or single-token string");
 }
+function finiteOrZero(value) {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
 
 // src/sanitize.js
 var CONTROL_AND_INVISIBLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u{E0000}-\u{E007F}]/gu;
@@ -423,12 +426,12 @@ async function main() {
   });
   const totals = payload.totals ?? { sessions: 0, tokens: 0, interactions: 0 };
   const local = {
-    sessions: totals.sessions ?? 0,
-    tokens: totals.tokens ?? 0,
-    interactions: totals.interactions ?? 0,
-    costUsd: totals.costUsd ?? 0,
-    copilotCredits: totals.copilotCredits ?? 0,
-    corrections: totals.corrections ?? 0
+    sessions: finiteOrZero(totals.sessions),
+    tokens: finiteOrZero(totals.tokens),
+    interactions: finiteOrZero(totals.interactions),
+    costUsd: finiteOrZero(totals.costUsd),
+    copilotCredits: finiteOrZero(totals.copilotCredits),
+    corrections: finiteOrZero(totals.corrections)
   };
   const cloud = includeCloudAgent ? collectCloudAgentCredits(token, owner, repo) : { aiCredits: 0, premiumRequests: 0, tasksScanned: 0 };
   let server = { sessions: 0, tokens: 0, interactions: 0, costUsd: 0, copilotCredits: 0, corrections: 0 };
@@ -481,7 +484,7 @@ async function main() {
   setOutput("pr-sessions", local.sessions);
   setOutput("pr-tokens", local.tokens);
   setOutput("pr-cost-usd", local.costUsd);
-  setOutput("pr-ai-credits", local.copilotCredits + cloud.aiCredits);
+  setOutput("pr-ai-credits", local.copilotCredits + finiteOrZero(cloud.aiCredits));
   setOutput("pr-corrections", local.corrections);
   setOutput("ai-spend-reported", reported);
 }

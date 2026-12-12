@@ -14,3 +14,11 @@ export function formatOutputValue(value) {
 	if (typeof value === 'string' && /^[\x21-\x7e]*$/.test(value)) { return value; }
 	throw new Error('invalid output value: expected a number, boolean or single-token string');
 }
+
+/**
+ * A finite number, or 0. Totals from the CLI JSON feed the numeric outputs, and a missing or
+ * malformed field must report 0 rather than fail the step in formatOutputValue.
+ */
+export function finiteOrZero(value) {
+	return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}

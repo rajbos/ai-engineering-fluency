@@ -13,7 +13,7 @@ import { appendFileSync, readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 
 import { buildCommentBody } from './commentTemplate.js';
-import { formatOutputValue } from './outputs.js';
+import { finiteOrZero, formatOutputValue } from './outputs.js';
 import { sanitizeText } from './sanitize.js';
 import { upsertPrComment } from './github.js';
 import { runWorkItemsJson } from './runCli.js';
@@ -94,12 +94,12 @@ async function main() {
 	});
 	const totals = payload.totals ?? { sessions: 0, tokens: 0, interactions: 0 };
 	const local = {
-		sessions: totals.sessions ?? 0,
-		tokens: totals.tokens ?? 0,
-		interactions: totals.interactions ?? 0,
-		costUsd: totals.costUsd ?? 0,
-		copilotCredits: totals.copilotCredits ?? 0,
-		corrections: totals.corrections ?? 0,
+		sessions: finiteOrZero(totals.sessions),
+		tokens: finiteOrZero(totals.tokens),
+		interactions: finiteOrZero(totals.interactions),
+		costUsd: finiteOrZero(totals.costUsd),
+		copilotCredits: finiteOrZero(totals.copilotCredits),
+		corrections: finiteOrZero(totals.corrections),
 	};
 
 	// 2. Cloud-agent credits for the repo, via gh api (optional).
@@ -159,7 +159,7 @@ async function main() {
 	setOutput('pr-sessions', local.sessions);
 	setOutput('pr-tokens', local.tokens);
 	setOutput('pr-cost-usd', local.costUsd);
-	setOutput('pr-ai-credits', local.copilotCredits + cloud.aiCredits);
+	setOutput('pr-ai-credits', local.copilotCredits + finiteOrZero(cloud.aiCredits));
 	setOutput('pr-corrections', local.corrections);
 	setOutput('ai-spend-reported', reported);
 }

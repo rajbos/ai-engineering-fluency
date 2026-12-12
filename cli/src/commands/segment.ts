@@ -387,7 +387,16 @@ function parseApiUsageEnvelope(envelope: unknown): ApiUsageValues {
 	if (todayTokens === undefined || monthTokens === undefined || last30DaysTokens === undefined) {
 		throw new Error('serve API /usage payload is missing period token counts');
 	}
-	const budget = record.budget === undefined || record.budget === null ? null : parseApiBudget(record.budget);
+	// A budget that fails validation (e.g. a value a newer server added) is dropped, not fatal:
+	// the token totals are still good, so the segment just shows them without the budget suffix.
+	let budget: BudgetStatus | null = null;
+	if (record.budget !== undefined && record.budget !== null) {
+		try {
+			budget = parseApiBudget(record.budget);
+		} catch {
+			budget = null;
+		}
+	}
 	return { todayTokens, monthTokens, last30DaysTokens, budget, updatedAt };
 }
 

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { formatOutputValue } from './outputs.js';
+import { finiteOrZero, formatOutputValue } from './outputs.js';
 import { toCommentRef } from './github.js';
 
 test('formatOutputValue passes numbers, booleans and single-token strings', () => {
@@ -33,4 +33,14 @@ test('toCommentRef keeps a valid id and https URL only', () => {
 	assert.throws(() => toCommentRef(null));
 	// A newline in the URL is percent-encoded by URL parsing, so it cannot start a new output line.
 	assert.ok(!toCommentRef({ id: 1, html_url: 'https://github.com/a b\nc=1' }).url.includes('\n'));
+});
+
+test('finiteOrZero turns missing or malformed totals into 0', () => {
+	assert.equal(finiteOrZero(12.5), 12.5);
+	assert.equal(finiteOrZero(undefined), 0);
+	assert.equal(finiteOrZero(null), 0);
+	assert.equal(finiteOrZero('7'), 0);
+	assert.equal(finiteOrZero(Number.NaN), 0);
+	assert.equal(finiteOrZero(Infinity), 0);
+	assert.doesNotThrow(() => formatOutputValue(finiteOrZero(undefined) + finiteOrZero(Number.NaN)));
 });
