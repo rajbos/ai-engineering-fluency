@@ -667,6 +667,7 @@
     "visual:diff": "node ../.github/skills/visual-view-diff/visual-diff.js",
     "check:contract": "node ../scripts/validate-webview-contract.js",
     "check:interaction": "node ../scripts/interaction-smoke.js",
+    "check:xss": "node ../scripts/webview-xss-sentinel.js",
     "check:editor-data": "node ../scripts/check-editor-data-coverage.js",
     "check:duplicates": "node ../scripts/check-code-duplication.js",
     "preflight": "node ../scripts/preflight.js",

@@ -41,7 +41,7 @@ let selectedCategoryIndex = 0;
 function renderCategorySelector(categories: CategoryLevelData[]): string {
 	return categories.map((cat, idx) => `
 		<button class="category-btn ${idx === selectedCategoryIndex ? 'active' : ''}" data-index="${idx}">
-			<span class="icon">${cat.icon}</span>
+			<span class="icon">${escapeHtml(cat.icon)}</span>
 			<span>${escapeHtml(cat.category)}</span>
 		</button>
 	`).join('');

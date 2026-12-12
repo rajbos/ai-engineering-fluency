@@ -93,7 +93,7 @@ Each row is a threat and the check that tests or prevents it.
 
 | Check | STRIDE | Threat | Check / pen-test action | Tier | Status |
 |---|---|---|---|---|---|
-| WV-01 | T/E | Hostile session text (prompt, path, tool name, workspace name) becomes script in a panel | Render every panel with XSS sentinels in every string field; assert no execution and escaped output | PR | Gap |
+| WV-01 | T/E | Hostile session text (prompt, path, tool name, workspace name) becomes script in a panel | Render every panel with XSS sentinels in every string field; assert no execution and escaped output (`pnpm run check:xss`, `scripts/webview-xss-sentinel.js`; all 14 bundled panels, which the desktop app reuses; the two inline-HTML backend settings panels show configuration, not session text, and are not covered) | PR | Have |
 | WV-02 | E | Webview `postMessage` commands trigger privileged host actions with attacker-chosen arguments | Review each handler in the message contract; send malformed and out-of-contract messages; validate args (paths, URLs, ids) | PR | Partial (`check:contract`) |
 | WV-03 | T | Missing or weak CSP in a host's webview | Assert a nonce-based CSP in every panel and every host (VS Code, VS, JetBrains, desktop) | PR | Partial |
 | WV-04 | S/E | Webview opens arbitrary URLs or `file:` / `command:` links | Allowlist link schemes; test link-click handling | PR | Gap |
