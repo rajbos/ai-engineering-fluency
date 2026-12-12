@@ -12,6 +12,22 @@ import { WHATS_NEW_RELEASES } from '../../src/whatsNew/catalog';
 
 const mock = (vscode as any).__mock;
 
+test('l10n: Corrections actions, sampling and failure feedback resolve in English and zh-cn', () => {
+	try {
+		mock.setLanguage('en');
+		assert.equal(t('usage.corrections.ask'), 'Discuss improvements in Copilot');
+		assert.equal(t('usage.corrections.filteredStatus', 1, 2, 'Tool errors'), 'Showing 1 of 2 listed correction moments — filtered by Tool errors');
+		assert.match(t('usage.corrections.copyFailed'), /Could not copy.*Try again/);
+		mock.setLanguage('zh-cn');
+		assert.equal(t('usage.corrections.ask'), '在 Copilot 中讨论改进');
+		assert.equal(t('usage.corrections.filteredStatus', 1, 2, '工具错误'), '显示 2 个已列出的纠正时刻中的 1 个 — 筛选条件：工具错误');
+		assert.match(t('usage.corrections.copyFailed'), /无法复制.*重试/);
+		assert.match(t('usage.corrections.empty'), /并不意味着/);
+	} finally {
+		mock.setLanguage('en');
+	}
+});
+
 test('l10n: Copilot Fusion view labels resolve in English and zh-cn', () => {
 	const translations = [
 		['logviewer.hydrafusion.title', 'Copilot Fusion Routing', 'Copilot Fusion 路由'],

@@ -1765,7 +1765,8 @@ test('filters corrections by type and opens the selected session turn', async ()
 	userCorrection.click();
 
 	assert.equal(harness.window.document.querySelectorAll('button.correction-moment').length, 1);
-	assert.match(harness.text('.correction-moment') ?? '', /^You corrected the agent No, use the existing endpoint\. turn 2 · matched no/);
+	assert.equal(harness.text('.correction-moment .correction-excerpt'), 'No, use the existing endpoint.');
+	assert.match(harness.text('.correction-moment .correction-metadata') ?? '', /^turn 2 · matched no/);
 	assert.equal(
 		harness.window.document.querySelector('button[data-correction-filter="user-correction"]')?.getAttribute('aria-pressed'),
 		'true',
@@ -1793,6 +1794,116 @@ test('corrections filter reports how many moments are shown and can be cleared',
 	harness.window.document.querySelector('button.correction-clear-filter')?.click();
 	assert.match(harness.text('#corrections-filter-status') ?? '', /Showing all 2 listed correction moments/);
 	assert.equal(harness.window.document.querySelectorAll('button.correction-moment').length, 2);
+});
+
+test('corrections filtering retains the focused control and live status, then returns focus on clear', async () => {
+	const harness = await bootWebview(buildStatsWithCorrections());
+	const document = harness.window.document;
+	const tab = document.querySelector('.tab-button[data-tab="corrections"]');
+	tab.click();
+	assert.equal(tab.getAttribute('aria-pressed'), 'true');
+	const filter = document.querySelector('button[data-correction-filter="tool-error"]');
+	const status = document.getElementById('corrections-filter-status');
+	filter.focus();
+	filter.click();
+	assert.equal(document.activeElement, filter);
+	assert.equal(document.getElementById('corrections-filter-status'), status);
+	assert.equal(status.getAttribute('role'), 'status');
+	assert.match(status.textContent, /Showing 1 of 2/);
+	filter.click();
+	assert.equal(document.activeElement, filter);
+	assert.equal(filter.getAttribute('aria-pressed'), 'false');
+	filter.click();
+	const clear = document.querySelector('.correction-clear-filter');
+	clear.focus();
+	clear.click();
+	assert.equal(document.activeElement, filter);
+	assert.equal(document.querySelector('.correction-clear-filter'), null);
+	assert.equal(document.querySelectorAll('.correction-moment').length, 2);
+	document.querySelector('.tab-button[data-tab="tools"]').click();
+	assert.equal(tab.getAttribute('aria-pressed'), 'false');
+});
+
+test('corrections chat and copy use the same repository prompt and show accessible copy feedback', async () => {
+	const harness = await bootWebview(buildStatsWithCorrections());
+	const document = harness.window.document;
+	document.querySelector('.tab-button[data-tab="corrections"]').click();
+	document.querySelector('.correction-ask-copilot').click();
+	const message = harness.posted.at(-1);
+	assert.equal(message.command, 'openCopilotChatWithPrompt');
+	assert.match(message.prompt, /acme\/web-app/);
+	assert.match(message.prompt, /No, use the existing endpoint/);
+	let copied = '';
+	Object.defineProperty(harness.window.navigator, 'clipboard', { value: {
+		writeText: async (prompt: string) => { copied = prompt; },
+	} });
+	const copy = document.querySelector('.correction-copy-prompt');
+	copy.click();
+	assert.equal(copy.disabled, true);
+	await harness.settle();
+	assert.equal(copied, message.prompt);
+	assert.equal(copy.disabled, false);
+	assert.equal(copy.textContent, 'Copy prompt');
+	assert.equal(harness.text('.correction-action-status'), 'Prompt copied.');
+	assert.equal(document.querySelector('.correction-action-status').getAttribute('role'), 'status');
+});
+
+for (const unavailable of [false, true]) {
+	test(`corrections copy failure is recoverable when clipboard is ${unavailable ? 'unavailable' : 'denied'}`, async () => {
+		const harness = await bootWebview(buildStatsWithCorrections());
+		const document = harness.window.document;
+		document.querySelector('.tab-button[data-tab="corrections"]').click();
+		if (!unavailable) {
+			Object.defineProperty(harness.window.navigator, 'clipboard', { value: {
+				writeText: async () => { throw new Error('Permission denied'); },
+			} });
+		}
+		const errors: unknown[] = [];
+		harness.window.console.error = (...args: unknown[]) => errors.push(args);
+		const copy = document.querySelector('.correction-copy-prompt');
+		copy.click();
+		await harness.settle();
+		assert.equal(errors.length, 1, 'clipboard failure must be logged');
+		assert.equal(copy.disabled, false, 'copy remains retryable');
+		assert.match(harness.text('.correction-action-status') ?? '', /Could not copy.*Try again.*Discuss improvements in Copilot/);
+		document.querySelector('.correction-ask-copilot').click();
+		assert.equal(harness.posted.at(-1).command, 'openCopilotChatWithPrompt');
+	});
+}
+
+test('corrections distinguishes loading, no detections and counts outside the detail sample', async () => {
+	const harness = await bootWebview(buildStats());
+	const document = harness.window.document;
+	document.querySelector('.tab-button[data-tab="corrections"]').click();
+	assert.equal(document.querySelector('.corrections-section').getAttribute('aria-busy'), 'true');
+	assert.match(harness.text('.corrections-state') ?? '', /Scanning/);
+	harness.post({ command: 'updateStats', data: { ...buildStats(), correctionReport: null } });
+	await harness.settle();
+	assert.match(harness.text('.corrections-state') ?? '', /No correction moments.*does not mean every interaction was error-free/);
+	const stats = buildStatsWithCorrections();
+	const report = stats.correctionReport as { counts: { editRetries: number } };
+	report.counts.editRetries = 5;
+	harness.post({ command: 'updateStats', data: stats });
+	await harness.settle();
+	document.querySelector('button[data-correction-filter="edit-retry"]').click();
+	assert.match(harness.text('#corrections-filter-status') ?? '', /Showing 0 of 2/);
+	assert.match(harness.text('.corrections-state') ?? '', /outside this capped list/);
+	document.querySelector('.correction-clear-filter').click();
+	assert.equal(document.querySelectorAll('.correction-moment').length, 2);
+});
+
+test('corrections uses the host localization for evidence and filters', async () => {
+	const localization = JSON.parse(readFileSync(path.join(EXT_ROOT, 'package.nls.zh-cn.json'), 'utf8'));
+	const harness = await bootWebview({ ...buildStatsWithCorrections(), localization });
+	const document = harness.window.document;
+	document.querySelector('.tab-button[data-tab="corrections"]').click();
+	assert.equal(harness.text('.correction-ask-copilot'), '在 Copilot 中讨论改进');
+	assert.equal(harness.text('.correction-type'), '你纠正了智能体');
+	assert.match(harness.text('.correction-metadata') ?? '', /包含纠正时刻的会话/);
+	document.querySelector('button[data-correction-filter="tool-error"]').click();
+	assert.match(harness.text('#corrections-filter-status') ?? '', /显示 2 个.*中的 1 个.*工具错误/);
+	assert.equal(harness.text('.correction-clear-filter'), '清除筛选');
+	assert.ok(!(harness.text('#tab-panel-corrections') ?? '').includes('usage.corrections.'));
 });
 
 test('Previous Month columns show the previous full month, not the current month to date', async () => {

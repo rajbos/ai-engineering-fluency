@@ -20,6 +20,19 @@ You can access the Usage Analysis Dashboard in three ways:
 
 ## Tracked Metrics
 
+### Coaching > Corrections
+
+Review possible user corrections, tool errors and agent self-corrections by repository.
+Select a type filter to narrow the listed evidence; select it again or use **Clear filter**
+to show all listed moments. Filter counts cover every detected moment, but long sessions
+show a capped detail sample. **How detection and sampling work** explains this distinction.
+These pattern-based matches are candidates, not verdicts.
+
+Each excerpt has a **View turn in log** action for its full context.
+**Discuss improvements in Copilot** opens a chat prompt with the repository's examples;
+it does not apply changes automatically. **Copy prompt** uses the same prompt and reports
+copy failures with a retry or chat alternative.
+
 ### 1. Interaction Modes
 
 The dashboard tracks these interaction modes:
