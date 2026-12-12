@@ -8,7 +8,11 @@ description: >-
   succeeded would let a transient checkout/paths-filter failure wave a PR
   through with no CI at all. This action therefore requires the gate to have
   succeeded before any downstream skip is read as a deliberate decision, then
-  requires every listed job to be "success" or "skipped".
+  requires every listed job to be "success" or "skipped". When one is not, it
+  also prints why: each failed job's failing step, link and error messages
+  (explain-failures.sh). That lookup reads the Actions API, so give the
+  calling job `actions: read` and `checks: read`; without them the verdict is
+  the same and only the explanation is missing.
 
 inputs:
   gate-name:
@@ -31,6 +35,8 @@ runs:
         GATE_NAME: ${{ inputs.gate-name }}
         GATE: ${{ inputs.gate-result }}
         RESULTS: ${{ inputs.results }}
+        GH_TOKEN: ${{ github.token }}
+        EXPLAIN: ${{ github.action_path }}/explain-failures.sh
       shell: bash
       run: |
         set -uo pipefail
@@ -46,4 +52,7 @@ runs:
             *) echo "::error::$job: $result"; status=1 ;;
           esac
         done <<< "$RESULTS"
+        if [ "$status" -ne 0 ]; then
+          bash "$EXPLAIN" || true
+        fi
         exit "$status"
