@@ -5,6 +5,7 @@
 import * as vscode from 'vscode';
 import * as fs from 'fs';
 import * as path from 'path';
+import { randomUUID } from 'crypto';
 import type { SessionFileCache } from '../../src/types';
 import { acquireFileLock, type FileLockOptions, type LockOwner, releaseFileLock, renewFileLock } from '../../src/fileLock';
 import { writeJsonEnvelopeIncrementally } from '../../src/utils/incrementalJsonWriter';
@@ -61,6 +62,19 @@ function isSameFileVersion(a: SessionFileCache, b: SessionFileCache): boolean {
  * newer disk entry means another window republished this path after this deletion decision
  * was made, and that newer publish must survive, not be silently destroyed.
  */
+/** Whether the file begins with exactly `prefix` (read as UTF-8); reads only that many bytes. */
+async function fileStartsWith(filePath: string, prefix: string): Promise<boolean> {
+	const expected = Buffer.from(prefix, 'utf8');
+	const handle = await fs.promises.open(filePath, 'r');
+	try {
+		const actual = Buffer.alloc(expected.length);
+		const { bytesRead } = await handle.read(actual, 0, expected.length, 0);
+		return bytesRead === expected.length && actual.equals(expected);
+	} finally {
+		await handle.close();
+	}
+}
+
 function stripTombstonedEntries(merged: Record<string, SessionFileCache>, tombstones: Map<string, number>): void {
 	for (const [deletedPath, tombstoneMtime] of tombstones) {
 		const diskEntry = merged[deletedPath];
@@ -162,8 +176,13 @@ export class CacheManager {
 	// it was renamed into place. While the file on disk still has exactly that mtime and size, it is
 	// what this window wrote, so the next save merges from these entries instead of reading and
 	// JSON.parse-ing a snapshot of tens of megabytes on the extension host's only thread. Any other
-	// writer (a peer window, a clear) changes the file and so falls back to the full read.
-	private ownSnapshotMemo: { path: string; mtimeMs: number; size: number; entries: Record<string, SessionFileCache> } | undefined;
+	// writer (a peer window, a clear) changes the file and so falls back to the full read. Equal
+	// mtime and size alone could in theory match a peer's same-size write within one timestamp
+	// tick, so each save also stamps a random `writeId` into the envelope head, and reuse requires
+	// the file to still start with exactly that head. The entries object mostly shares its values
+	// with sessionFileCache; what it keeps alive on its own is only what is on disk but no longer in
+	// memory, which the next save would read back from disk anyway.
+	private ownSnapshotMemo: { path: string; mtimeMs: number; size: number; headPrefix: string; entries: Record<string, SessionFileCache> } | undefined;
 	/** Entries of a snapshot written under another cache version; see takeOutdatedEntries(). */
 	private outdatedEntries: Map<string, SessionFileCache> = new Map();
 	private outdatedEntryCount = 0;
@@ -1583,6 +1602,8 @@ export class CacheManager {
 				cacheId: this.getCacheIdentifier(),
 				generatedAt: Date.now(),
 				entryCount: Object.keys(entries).length,
+				// Identifies this write: readSharedSnapshotForMerge() checks for it before reusing what it wrote.
+				writeId: randomUUID(),
 			};
 			await fs.promises.mkdir(path.dirname(snapshotPath), { recursive: true });
 			// Written as { ...head, entries }, entry by entry with event-loop turns in between: one
@@ -1610,7 +1631,7 @@ export class CacheManager {
 				// Remember what we wrote, unless a peer already replaced it (the rename keeps our mtime).
 				const unchanged = stat.mtimeMs === written.mtimeMs && stat.size === written.size;
 				this.ownSnapshotMemo = unchanged && this.cacheClearGeneration === clearGenerationAtStart
-					? { path: snapshotPath, mtimeMs: stat.mtimeMs, size: stat.size, entries }
+					? { path: snapshotPath, mtimeMs: stat.mtimeMs, size: stat.size, headPrefix: JSON.stringify(head).slice(0, -1), entries }
 					: undefined;
 			} catch { this.ownSnapshotMemo = undefined; }
 			return true;
@@ -1861,7 +1882,8 @@ export class CacheManager {
 		if (memo && memo.path === snapshotPath) {
 			try {
 				const stat = await fs.promises.stat(snapshotPath);
-				if (stat.mtimeMs === memo.mtimeMs && stat.size === memo.size && this.ownSnapshotMemo === memo) { return memo.entries; }
+				if (stat.mtimeMs === memo.mtimeMs && stat.size === memo.size && await fileStartsWith(snapshotPath, memo.headPrefix)
+					&& this.ownSnapshotMemo === memo) { return memo.entries; }
 			} catch { /* gone: the read below reports that */ }
 		}
 		return this.readSharedSnapshot();

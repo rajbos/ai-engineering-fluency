@@ -199,3 +199,25 @@ test('writeSharedSnapshot: a clear landing while the reused snapshot is being ch
 	assert.ok(intercepted, 'the clear landed during the reuse check');
 	assert.ok(!('/b.json' in (await readDiskEntries(dir) ?? {})), 'nothing captured before the clear was published');
 });
+
+test('writeSharedSnapshot: a peer write with the same size and mtime is still read, not mistaken for our own', async () => {
+	const dir = makeTmpFixtureDir('ctt-merged-snapshot-');
+	const m = makeManager(dir);
+	m.setCachedSessionData('/a.json', entry(1000, 1), 10);
+	assert.equal(await m.writeSharedSnapshot(), true);
+	const snapshotPath: string = (m as any).getSharedSnapshotPath();
+	const before = fs.statSync(snapshotPath);
+	// Same length, different writer: swap our writeId for another of the same length, keep the mtime.
+	const text = fs.readFileSync(snapshotPath, 'utf8');
+	const ourId = /"writeId":"([^"]+)"/.exec(text)?.[1];
+	assert.ok(ourId, 'the snapshot carries a writeId');
+	fs.writeFileSync(snapshotPath, text.replace(ourId, ourId.replace(/[0-9a-f]/g, '0')));
+	const after = fs.statSync(snapshotPath);
+	assert.equal(after.size, before.size);
+	// Setting a file time back loses sub-millisecond precision, so align the remembered mtime with the
+	// rewritten file instead: exactly the "same tick" collision the writeId check exists for.
+	(m as any).ownSnapshotMemo.mtimeMs = after.mtimeMs;
+	const counter = countSnapshotReads(m);
+	assert.equal(await m.writeSharedSnapshot(), true);
+	assert.equal(counter.reads, 1, 'the replaced snapshot was read from disk');
+});
