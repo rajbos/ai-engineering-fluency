@@ -46,7 +46,9 @@ export type FeatureViewId =
 	| 'diagnostics'
 	| 'logviewer'
 	| 'fluency-level-viewer'
-	| 'dashboard';
+	| 'dashboard'
+	| 'wrapped'
+	| 'work-items';
 
 /**
  * Where a feature lives, precise enough both to open it and to tell whether the
@@ -112,6 +114,12 @@ export const WHATS_NEW_MAX_ANNOUNCEMENT_AGE_DAYS = 60;
  */
 export const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
 	{
+		version: '0.22.1',
+		date: '2026-12-12',
+		headlineKey: 'whatsNew.release.0.22.1.headline',
+		features: [],
+	},
+	{
 		version: '0.22.0',
 		date: '2026-12-12',
 		headlineKey: 'whatsNew.release.0.22.0.headline',
@@ -136,6 +144,20 @@ export const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
 				descriptionKey: 'whatsNew.feature.efficiency.vendors-tab.description',
 				kind: 'tab',
 				surface: { view: 'efficiency', tab: 'vendors' },
+			},
+			{
+				id: 'wrapped.view',
+				titleKey: 'whatsNew.feature.wrapped.view.title',
+				descriptionKey: 'whatsNew.feature.wrapped.view.description',
+				kind: 'view',
+				surface: { view: 'wrapped' },
+			},
+			{
+				id: 'work-items.view',
+				titleKey: 'whatsNew.feature.work-items.view.title',
+				descriptionKey: 'whatsNew.feature.work-items.view.description',
+				kind: 'view',
+				surface: { view: 'work-items' },
 			},
 		],
 	},

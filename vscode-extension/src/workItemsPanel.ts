@@ -25,6 +25,8 @@ export interface WorkItemsHost {
 	getSessionFiles(): Promise<string[]>;
 	getCachedSession(sessionFile: string): SessionFileCache | undefined;
 	getEditorName(sessionFile: string): string;
+	/** Called every time the panel is opened or revealed, so What's New knows the user found it. */
+	onShown(): void;
 	warn(message: string): void;
 }
 
@@ -63,6 +65,7 @@ export class WorkItemsPanel {
 
 	/** Opens the panel, or reveals it when already open. */
 	show(): void {
+		this.host.onShown();
 		if (this.panel) { this.panel.reveal(); return; }
 		const panel = vscode.window.createWebviewPanel(
 			WORK_ITEMS_VIEW_TYPE,

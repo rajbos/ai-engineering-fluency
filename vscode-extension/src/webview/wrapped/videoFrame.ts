@@ -2,6 +2,9 @@
 // SVG image at a fixed size so the video looks the same at every panel size. The entrance is
 // computed from the time asked for, not played, so frames never depend on how fast they are drawn.
 import { setHtml } from '../shared/domUtils';
+// The video draws slides outside the panel's document, so it must bring the logo sizes itself:
+// without them an editor's SVG logo renders at its intrinsic size and covers the slide.
+import editorLogoStyles from '../shared/editorLogos.css';
 import { fluencyRadarStepper } from './fluencyRadar';
 import { moodCssColors } from './scene';
 import { formatCount, type CountFormat, type WrappedSlide } from './slides';
@@ -53,7 +56,7 @@ export class SlidePicture {
 		root.style.setProperty('--accent-a', a);
 		root.style.setProperty('--accent-b', b);
 		const style = document.createElement('style');
-		style.textContent = `${styles}\n${VIDEO_STYLES}`;
+		style.textContent = `${editorLogoStyles}\n${styles}\n${VIDEO_STYLES}`;
 		const stage = document.createElement('main');
 		stage.className = 'stage';
 		const slide = document.createElement('section');

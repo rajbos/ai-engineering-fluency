@@ -38,9 +38,12 @@ export function cloudAgentCreditsForMonth(byMonth: Record<string, number> | unde
 }
 
 /**
- * Returns `period` with the cloud-agent cost added to its GitHub Copilot figures, or the same
- * object when there is nothing to add. `cloudAgentCostUsd` records how much of the total it is, so
- * the views can show local and cloud usage separately.
+ * Returns `period` with the cloud-agent cost added to its total (`estimatedCost`) and to its GitHub
+ * Copilot figures, or the same object when there is nothing to add. Every cost figure grows by the
+ * same amount, so the total stays in step with the sum of `billingGroupCosts` and no view that
+ * reads one figure or falls back to another counts the cloud agent twice or not at all.
+ * `cloudAgentCostUsd` records how much of the total it is, so the views can show local and cloud
+ * usage separately.
  */
 export function withCloudAgentCost(period: PeriodStats, credits: number): PeriodStats {
 	if (!(credits > 0)) { return period; }
@@ -48,6 +51,7 @@ export function withCloudAgentCost(period: PeriodStats, credits: number): Period
 	const costs = period.billingGroupCosts ?? {};
 	return {
 		...period,
+		estimatedCost: (period.estimatedCost ?? 0) + usd,
 		estimatedCostCopilot: (period.estimatedCostCopilot ?? 0) + usd,
 		billingGroupCosts: { ...costs, 'GitHub Copilot': (costs['GitHub Copilot'] ?? 0) + usd },
 		cloudAgentCostUsd: usd,
