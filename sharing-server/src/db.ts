@@ -453,8 +453,24 @@ export function syncAdminLogins(): void {
 	if (logins.length === 0) return;
 	const db = getDb();
 	const placeholders = logins.map(() => '?').join(', ');
+	const before = adminLoginSet(db);
 	db.prepare(`UPDATE users SET is_admin = CASE WHEN LOWER(github_login) IN (${placeholders}) THEN 1 ELSE 0 END`).run(...logins);
+	const after = adminLoginSet(db);
+	for (const login of after) {
+		if (!before.has(login)) { logAudit(ADMIN_ENV_ACTOR, 'admin-role.grant', { login }); }
+	}
+	for (const login of before) {
+		if (!after.has(login)) { logAudit(ADMIN_ENV_ACTOR, 'admin-role.revoke', { login }); }
+	}
 	console.log(`[db] Admin sync from ADMIN_GITHUB_LOGINS: ${logins.join(', ')}`);
+}
+
+/** Audit actor for admin-role changes driven by the ADMIN_GITHUB_LOGINS env var (an operator action). */
+export const ADMIN_ENV_ACTOR = 'env:ADMIN_GITHUB_LOGINS';
+
+function adminLoginSet(db: DatabaseSync): Set<string> {
+	const rows = db.prepare('SELECT github_login FROM users WHERE is_admin = 1').all() as unknown as { github_login: string }[];
+	return new Set(rows.map(r => r.github_login));
 }
 
 export function upsertUser(
@@ -476,7 +492,8 @@ export function upsertUser(
 	// Apply env-var admin grant immediately so new users get the right role on first login.
 	const adminLogins = getAdminLoginsFromEnv();
 	if (adminLogins.includes(login.toLowerCase())) {
-		db.prepare('UPDATE users SET is_admin = 1 WHERE github_id = ?').run(githubId);
+		const granted = db.prepare('UPDATE users SET is_admin = 1 WHERE github_id = ? AND is_admin = 0').run(githubId);
+		if (Number(granted.changes) > 0) { logAudit(ADMIN_ENV_ACTOR, 'admin-role.grant', { login }); }
 	}
 	return db.prepare('SELECT * FROM users WHERE github_id = ?').get(githubId) as unknown as UserRow;
 }
@@ -1012,7 +1029,12 @@ export interface AuditLogRow {
 	created_at: string;
 }
 
-/** Append one admin-mutation audit entry (budget upsert/delete, manual digest send). */
+/**
+ * Append one admin-mutation audit entry: team-budget upsert/delete, manual digest send,
+ * admin-role grant/revoke. Rows are kept indefinitely (no purge) and travel with the
+ * database backup; see docs/SECURITY-TESTING.md (SS-05). Never put tokens, webhook URLs
+ * or peer usage data in `detail`.
+ */
 export function logAudit(actor: string, action: string, detail?: Record<string, unknown>): void {
 	getDb().prepare('INSERT INTO audit_log (actor, action, detail_json) VALUES (?, ?, ?)')
 		.run(actor, action, detail ? JSON.stringify(detail) : null);

@@ -73,13 +73,13 @@ Each row is a threat and the check that tests or prevents it.
 | Check | STRIDE | Threat | Check / pen-test action | Tier | Status |
 |---|---|---|---|---|---|
 | SS-01 | S | Forged or replayed session cookie, bearer token or OAuth callback (state/CSRF) | Fuzz session and token handling; verify OAuth `state` and redirect URI validation; cookie flags (`HttpOnly`, `Secure`, `SameSite`) | Manual | Gap |
-| SS-02 | S | Uploader claims another user's identity | Verify identity is derived only from the authenticated principal, never from body or query | PR | Partial (contract tests) |
+| SS-02 | S | Uploader claims another user's identity | Verify identity is derived only from the authenticated principal, never from body or query | PR | Have (`sharing-server/src/test/uploaderIdentity.test.ts`) |
 | SS-03 | T | State-changing routes accept cross-site requests | CSRF test on every non-GET route and on logout/admin actions (`sharing-server/src/test/csrf.test.ts`: routes enumerated from the app; non-GET routes are bearer-only, cookie GET pages are read-only, no CORS) | PR | Have |
 | SS-04 | T | Upload payload alters another user's data or injects stored script | Boundary-value and malformed upload tests; stored-XSS sentinel in every uploaded string | PR | Partial |
-| SS-05 | R | Admin actions leave no audit trail | Review which admin and delete actions are logged and for how long | Manual | Gap |
+| SS-05 | R | Admin actions leave no audit trail | Review which admin and delete actions are logged and for how long ([review](#ss-05-admin-audit-trail-review)); `auditLog.test.ts` covers the audited actions | Manual + PR | Have |
 | SS-06 | I | IDOR: user A reads user B's personal data via ids or query params | Authorization matrix: anonymous / user A / user B / admin against every route | PR | Partial |
 | SS-07 | I | Team surfaces leak peer identity or label-to-peer pairing | Sentinel tests over full HTML, embedded scripts, JSON, CSV (contract in `sharing-server/AGENTS.md`) | PR | Have |
-| SS-08 | I | Personalized responses cached by a proxy | Assert `Cache-Control: private, no-store` on personal, team and admin responses | PR | Partial |
+| SS-08 | I | Personalized responses cached by a proxy | Assert `Cache-Control: private, no-store` on personal, team and admin responses, exports, redirects and API errors (`sharing-server/src/test/cacheControl.test.ts`) | PR | Have |
 | SS-09 | I | Error pages, stack traces or headers disclose internals | Review error handling and response headers | Manual | Gap |
 | SS-10 | T/I | XSS in server-rendered pages | Verify CSP nonce coverage (`securityHeaders.ts`) and escaping on every rendered field; CSP evaluator pass | PR + Manual | Partial |
 | SS-11 | T/I | SQL injection or unsafe query construction | Static review of `db.ts` and routes for string-built SQL; fuzz query params | Sched | Gap |
@@ -94,16 +94,16 @@ Each row is a threat and the check that tests or prevents it.
 | Check | STRIDE | Threat | Check / pen-test action | Tier | Status |
 |---|---|---|---|---|---|
 | WV-01 | T/E | Hostile session text (prompt, path, tool name, workspace name) becomes script in a panel | Render every panel with XSS sentinels in every string field; assert no execution and escaped output | PR | Gap |
-| WV-02 | E | Webview `postMessage` commands trigger privileged host actions with attacker-chosen arguments | Review each handler in the message contract; send malformed and out-of-contract messages; validate args (paths, URLs, ids) | PR | Partial (`check:contract`) |
+| WV-02 | E | Webview `postMessage` commands trigger privileged host actions with attacker-chosen arguments | Review each handler in the message contract; send malformed and out-of-contract messages; validate args (paths, URLs, ids) | PR | Partial (`check:contract`; VS Code path and global-state args validated by `webviewMessageGuards.ts` + `sessionFilePathGuard.ts`, tested in `webviewMessageGuards.test.ts`; URL args are WV-04; other hosts' handlers not yet covered) |
 | WV-03 | T | Missing or weak CSP in a host's webview | Assert a nonce-based CSP in every panel and every host (VS Code, VS, JetBrains, desktop) | PR | Partial |
 | WV-04 | S/E | Webview opens arbitrary URLs or `file:` / `command:` links | Allowlist link schemes; test link-click handling | PR | Gap |
-| WV-05 | I | Panels fetch remote resources (images, fonts) that leak usage | Assert no unexpected network requests during render | Sched | Gap |
+| WV-05 | I | Panels fetch remote resources (images, fonts) that leak usage | Assert no unexpected network requests during render | PR | Have (`check:interaction` fails on any request, WebSocket or popup beyond the page's local files; `scripts/webview-network-guard.js`) |
 
 ### DK: Desktop app (Electron)
 
 | Check | STRIDE | Threat | Check / pen-test action | Tier | Status |
 |---|---|---|---|---|---|
-| DK-01 | E | Renderer compromise reaches Node | Assert `contextIsolation: true`, `nodeIntegration: false`, and `sandbox: true` on **every** `BrowserWindow`. The main panel window currently sets `sandbox: false` (`desktop/src/main.ts`); confirm it is required or fix | PR | Partial |
+| DK-01 | E | Renderer compromise reaches Node | Assert `contextIsolation: true`, `nodeIntegration: false`, and `sandbox: true` on **every** `BrowserWindow` (also `BrowserView`/`WebContentsView`), and none of `nodeIntegrationInSubFrames`, `nodeIntegrationInWorker`, `webviewTag`, `webSecurity: false`, `allowRunningInsecureContent` | PR | Have (`check:preload` / `check:render`; the main panel window is now sandboxed) |
 | DK-02 | E | IPC channels trust renderer input | Inventory IPC handlers, validate sender and arguments | Manual | Gap |
 | DK-03 | S/E | `shell.openExternal` and navigation open attacker URLs | Verify scheme allowlist (`https` only) and `will-navigate` / `setWindowOpenHandler` | PR | Partial |
 | DK-04 | T | Auto-update serves a tampered build | Confirm update channel is signed/verified and uses HTTPS; check attestation use | Manual | Gap |
@@ -175,6 +175,36 @@ Each row is a threat and the check that tests or prevents it.
 Repudiation (R) is the weakest STRIDE area for a local-first product. The only server-side
 checks are SS-05 (admin audit trail) and a review that logs never contain tokens or peer data (CL-02).
 Decide explicitly whether the sharing server should keep an audit log before treating R as covered.
+
+### SS-05: admin audit trail review
+
+Decision: the sharing server keeps an append-only `audit_log` table in its SQLite database
+(`actor`, `action`, `detail_json`, `created_at`), written by `logAudit()` in
+`sharing-server/src/db.ts`. Every state-changing admin action writes a row:
+
+| Action | Trigger | Actor | Detail |
+|---|---|---|---|
+| `team-budget.upsert` | `PUT /api/team/budget` (admin) | admin login | month, kind, limit, thresholds |
+| `team-budget.delete` | `DELETE /api/team/budget` (admin) | admin login | month, kind, rows removed |
+| `digest.manual-send` | `POST /api/admin/digest/send` (admin), success or failure | admin login | period, ok, attempts, HTTP status |
+| `admin-role.grant` / `admin-role.revoke` | `ADMIN_GITHUB_LOGINS` changes, applied at startup or on a listed user's first login | `env:ADMIN_GITHUB_LOGINS` | affected login |
+
+Not audited, by design: denied requests (401/403), read-only admin pages and APIs
+(`/admin`, `/api/admin/budget/members`), the scheduled digest (no human
+actor; its last run is in `digest_state` and stdout), and members replacing their **own**
+upload rows on re-upload (`deleteUploadsForDays`, scoped to the authenticated user). There is
+no admin route that deletes another user or their data.
+
+Detail never holds tokens, webhook URLs, error text or peer usage data.
+
+Retention: audit rows are never purged. They live as long as the database and travel with the
+Azure Files backup. The `[digest]`, `[auth]` and `[db]` console lines are process stdout,
+kept only as long as the hosting platform's log retention.
+
+Open follow-ups (not needed for SS-05): there is no in-app view of the audit log (read it with
+SQLite on the server, or through `getRecentAuditLog()` from a downstream route), and the log is
+writable by anyone with database access, so it is evidence against a dishonest admin, not
+against the server operator.
 
 ## Suggested order
 
