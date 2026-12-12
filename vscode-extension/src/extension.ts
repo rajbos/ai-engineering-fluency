@@ -297,7 +297,7 @@ import {
   type TtftSample,
 } from '../../src/tokenEstimation';
 import { SessionDiscovery } from '../../src/sessionDiscovery';
-import { registerLocalPanels } from './localPanels';
+import { registerLocalPanels, localPanelOpener } from './localPanels';
 
 // --- Cache ---
 import { CacheManager } from './cacheManager';
@@ -2950,7 +2950,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 	 * inside it). Fire-and-forget: this is a hint for suppressing notifications,
 	 * never something a panel should wait on.
 	 */
-	private recordViewVisit(view: FeatureViewId, tab?: string): void {
+	public recordViewVisit(view: FeatureViewId, tab?: string): void {
 		const surface: FeatureSurface = tab ? { view, tab } : { view };
 		const updated = recordVisit(this._viewVisits, surface, new Date().toISOString());
 		if (updated === this._viewVisits) { return; }
@@ -3111,7 +3111,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			'fluency-level-viewer': () => this.showFluencyLevelViewer(),
 			dashboard: () => this.showDashboard(),
 		};
-		const open = openers[view];
+		const open = openers[view] ?? localPanelOpener(view);
 		if (!open) { return; }
 		const hasTarget = !!(nav.tab || nav.subtab || nav.anchor || nav.selector);
 		if (!hasTarget) {
