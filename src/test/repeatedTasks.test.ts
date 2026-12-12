@@ -613,3 +613,61 @@ test('buildRepeatedTaskReport: links an inventory run to its analysed session by
     assert.equal(run.tokens, 5000);
     assert.equal(run.costUsd, 0.12);
 });
+
+// ── Indexed clustering (performance) ─────────────────────────────────────────
+// Clustering looks candidate clusters up through a token index instead of scanning every cluster.
+// These pin that it produces exactly what the original full scan produced.
+
+/** The original greedy full-scan clustering: file order, first best match, majority centroid. */
+function referenceClusterFiles(inputs: RepeatedTaskInput[]): string[][] {
+	const members = inputs
+		.map(input => ({ input, tokens: normalizePromptTokens(input.prompt) }))
+		.filter((m): m is { input: RepeatedTaskInput; tokens: Set<string> } => m.tokens !== null)
+		.sort((a, b) => a.input.session.file.localeCompare(b.input.session.file));
+	const clusters: { members: typeof members; centroid: Set<string> }[] = [];
+	for (const m of members) {
+		let best: (typeof clusters)[number] | null = null;
+		let bestSim = PROMPT_SIMILARITY_THRESHOLD;
+		for (const c of clusters) {
+			const sim = tokenSimilarity(c.centroid, m.tokens);
+			if (best === null ? sim >= PROMPT_SIMILARITY_THRESHOLD : sim > bestSim) { best = c; bestSim = sim; }
+		}
+		if (!best) { clusters.push({ members: [m], centroid: m.tokens }); continue; }
+		best.members.push(m);
+		const counts = new Map<string, number>();
+		for (const x of best.members) { for (const t of x.tokens) { counts.set(t, (counts.get(t) ?? 0) + 1); } }
+		const majority = Math.floor(best.members.length / 2) + 1;
+		best.centroid = new Set([...counts.entries()].filter(([, n]) => n >= majority).map(([t]) => t));
+	}
+	return clusters
+		.filter(c => c.members.length >= MIN_CLUSTER_SIZE)
+		.sort((a, b) => b.members.length - a.members.length)
+		.map(c => c.members.map(m => m.input.session.file).sort());
+}
+
+const clusterFiles = (clusters: RepeatedTaskCluster[]) => clusters.map(c => c.sessions.map(s => s.file).sort());
+
+test('detectRepeatedTasks: indexed clustering matches the full scan on random prompts', () => {
+	let seed = 99;
+	const rand = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+	const vocab = Array.from({ length: 40 }, (_, i) => `token${String.fromCharCode(97 + (i % 26))}${i}`);
+	for (let round = 0; round < 40; round++) {
+		const inputs: RepeatedTaskInput[] = Array.from({ length: 20 + Math.floor(rand() * 120) }, (_, i) => ({
+			prompt: Array.from({ length: 2 + Math.floor(rand() * 6) }, () => vocab[Math.floor(rand() ** 2 * vocab.length)]).join(' ') + ' padding text',
+			session: { file: `/s/${round}-${String(Math.floor(rand() * 1e6)).padStart(7, '0')}-${i}.jsonl`, lastInteraction: null },
+		}));
+		assert.deepEqual(clusterFiles(detectRepeatedTasks(inputs)), referenceClusterFiles(inputs), `round ${round}`);
+	}
+});
+
+test('detectRepeatedTasks: a prompt equally similar to two clusters joins the older one', () => {
+	const at = (file: string, prompt: string): RepeatedTaskInput => ({ prompt, session: { file, lastInteraction: null } });
+	const inputs = [
+		at('/1.jsonl', 'kangaroo zeppelin please'),
+		at('/2.jsonl', 'marmalade quixotic please'),
+		at('/3.jsonl', 'kangaroo zeppelin marmalade quixotic'), // 0.5 to both clusters
+		at('/4.jsonl', 'marmalade quixotic again'),
+	];
+	assert.deepEqual(clusterFiles(detectRepeatedTasks(inputs)), referenceClusterFiles(inputs));
+	assert.deepEqual(clusterFiles(detectRepeatedTasks(inputs)), [['/1.jsonl', '/3.jsonl'], ['/2.jsonl', '/4.jsonl']]);
+});

@@ -266,7 +266,7 @@ import {
 	toUsageAnalysisDeps,
 	type SessionAnalyzerDeps,
 } from './analysis/sessionFileAnalyzer';
-import { AnalysisWorkerPool } from './analysis/analysisWorkerPool';
+import { AnalysisWorkerPool, type AnalysisPriority } from './analysis/analysisWorkerPool';
 import { computeAnalysisPoolSize, decideAnalysisPool } from './analysis/poolConfig';
 import { ExclusiveRunner } from './analysis/exclusiveRunner';
 import { CustomizationScanCache } from './customizationScanCache';
@@ -297,7 +297,7 @@ import {
   type TtftSample,
 } from '../../src/tokenEstimation';
 import { SessionDiscovery } from '../../src/sessionDiscovery';
-import { registerLocalPanels } from './localPanels';
+import { registerLocalPanels, localPanelOpener } from './localPanels';
 
 // --- Cache ---
 import { CacheManager } from './cacheManager';
@@ -515,6 +515,7 @@ import { findViewIndexEntry, type ViewIndexNavigation } from './whatsNew/viewInd
 import { SurfaceRevealQueue } from './whatsNew/surfaceRevealQueue';
 import { toolCallsByEditorToRecord } from './webview/usage/toolEditors';
 import { checkWebviewSessionFilePath, parseWebviewTurnNumber } from './sessionFilePathGuard';
+import { checkWebviewLocalPath, checkWebviewLocalPaths, isWebviewDebugCounterUpdate, isWebviewDebugFlagUpdate } from './webviewMessageGuards';
 import { spliceSessionSample } from './efficiencySessionSample';
 import { migrateSecretsIfNeeded, migrateSettingsIfNeeded } from './legacyMigration';
 
@@ -2139,15 +2140,13 @@ class CopilotTokenTracker implements vscode.Disposable {
 				}
 			},
 			openFile:               () => {
-				if (typeof message.path === 'string' && message.path) {
-					void vscode.window.showTextDocument(vscode.Uri.file(message.path));
-				}
+				const filePath = checkWebviewLocalPath(message.path, 'openFile', m => this.log(m));
+				if (filePath) { void vscode.window.showTextDocument(vscode.Uri.file(filePath)); }
 			},
 			openToolPicker:         async () => this._handleOpenToolPickerCommand(),
 			openFileFromList:       async () => {
-				const paths: unknown = message.paths;
-				if (!Array.isArray(paths) || paths.length === 0) { return; }
-				const stringPaths = paths.filter((p): p is string => typeof p === 'string');
+				const stringPaths = checkWebviewLocalPaths(message.paths, 'openFileFromList', m => this.log(m));
+				if (stringPaths.length === 0) { return; }
 				if (stringPaths.length === 1) {
 					await vscode.window.showTextDocument(vscode.Uri.file(stringPaths[0]));
 					return;
@@ -2950,7 +2949,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 	 * inside it). Fire-and-forget: this is a hint for suppressing notifications,
 	 * never something a panel should wait on.
 	 */
-	private recordViewVisit(view: FeatureViewId, tab?: string): void {
+	public recordViewVisit(view: FeatureViewId, tab?: string): void {
 		const surface: FeatureSurface = tab ? { view, tab } : { view };
 		const updated = recordVisit(this._viewVisits, surface, new Date().toISOString());
 		if (updated === this._viewVisits) { return; }
@@ -3111,7 +3110,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			'fluency-level-viewer': () => this.showFluencyLevelViewer(),
 			dashboard: () => this.showDashboard(),
 		};
-		const open = openers[view];
+		const open = openers[view] ?? localPanelOpener(view);
 		if (!open) { return; }
 		const hasTarget = !!(nav.tab || nav.subtab || nav.anchor || nav.selector);
 		if (!hasTarget) {
@@ -5911,6 +5910,14 @@ class CopilotTokenTracker implements vscode.Disposable {
 	}
 
 	/**
+	 * No full-year data yet, none being built (currentFullDailyStats stays empty until a walk ends, so on a cold cache
+	 * every refresh meanwhile used to start another walk over every session file), and no open Chart building its own.
+	 */
+	private fullYearBackfillWanted(): boolean {
+		return !this.currentFullDailyStats && this._pendingFullYearBackfills.size === 0 && !this.chartPanel;
+	}
+
+	/**
 	 * Whether this run's discovery can't be trusted to be complete, and the one-time full-year
 	 * chart backfill (calculateDailyStats(365, sessionFiles)) must therefore be skipped.
 	 *
@@ -6158,7 +6165,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		// cost this PR exists to cut. A follower that skips this still renders correctly: every
 		// lastFullDailyStats read elsewhere already falls back to lastDailyStats or computes its own
 		// full-year data lazily on demand (e.g. when Chart is opened).
-		if (isLeader && !this.currentFullDailyStats && !this.chartPanel && !this.isDiscoveryUntrustworthyForBackfill(sessionFiles, preloaded)) {
+		if (isLeader && this.fullYearBackfillWanted() && !this.isDiscoveryUntrustworthyForBackfill(sessionFiles, preloaded)) {
 			// Tracked (not just detached) so clearCache() can wait it out — see
 			// _pendingFullYearBackfills' own doc comment.
 			this.trackFullYearBackfill(this.calculateDailyStats(365, sessionFiles));
@@ -9054,11 +9061,15 @@ class CopilotTokenTracker implements vscode.Disposable {
 
 
 	// Cached versions of session file reading methods
-	public async getSessionFileDataCached(sessionFilePath: string, mtime: number, fileSize: number): Promise<SessionFileCache> {
+	/**
+	 * `priority: 'high'` is for a view the user is waiting on (Wrapped): its parses go ahead of the
+	 * background scans' queued ones in the worker pool, see AnalysisPriority.
+	 */
+	public async getSessionFileDataCached(sessionFilePath: string, mtime: number, fileSize: number, priority: AnalysisPriority = 'normal'): Promise<SessionFileCache> {
 		const cached = this.getCachedSessionData(sessionFilePath);
 		if (isFullCacheHit(cached, mtime, fileSize)) {
 			if (cached.debugLogInputTokens === undefined && !cached.debugLogChecked) {
-				const supplemented = await this.supplementCachedSessionWithDebugLog(cached, sessionFilePath, fileSize);
+				const supplemented = await this.supplementCachedSessionWithDebugLog(cached, sessionFilePath, fileSize, priority);
 				if (supplemented) { return supplemented; }
 			}
 			this._cacheHits++;
@@ -9066,7 +9077,8 @@ class CopilotTokenTracker implements vscode.Disposable {
 		}
 
 		this._cacheMisses++;
-		const sessionData = await this.analyzeSessionFileOffHostThread(sessionFilePath, mtime, fileSize, cached);
+		// The pool shares a parse already under way for this file version (another view's walk) instead of queueing a second one.
+		const sessionData = await this.analyzeSessionFileOffHostThread(sessionFilePath, mtime, fileSize, cached, priority);
 		// Re-read: a concurrent details parse may have written a placeholder while we analyzed.
 		const toStore = resolveFullResultAgainstCurrent(sessionData, this.getCachedSessionData(sessionFilePath));
 		this.setCachedSessionData(sessionFilePath, toStore, fileSize);
@@ -9086,18 +9098,15 @@ class CopilotTokenTracker implements vscode.Disposable {
 		return adapter?.getSessionKinds?.(sessionFile) ?? [];
 	}
 
-	private analyzeSessionFileOffHostThread(sessionFilePath: string, mtime: number, fileSize: number, previous: SessionFileCache | undefined): Promise<SessionFileCache> {
+	private analyzeSessionFileOffHostThread(sessionFilePath: string, mtime: number, fileSize: number, previous: SessionFileCache | undefined, priority: AnalysisPriority = 'normal'): Promise<SessionFileCache> {
 		const inProcess = () => _analyzeSessionFile(this.analyzerDeps, sessionFilePath, mtime, fileSize, previous);
 		if (this.windsurf.isWindsurfSessionFile(sessionFilePath)) { return inProcess(); }
 		const kinds = this.copilotCliKindsFor(sessionFilePath);
-		return this.runOffHostThread((pool) => pool.analyze(sessionFilePath, mtime, fileSize, previous?.repository, kinds), inProcess);
+		return this.runOffHostThread((pool) => pool.analyze(sessionFilePath, mtime, fileSize, previous?.repository, kinds, priority), inProcess);
 	}
 
-	private async supplementCachedSessionWithDebugLog(cached: SessionFileCache, sessionFilePath: string, fileSize: number): Promise<SessionFileCache | null> {
-		const supplemented = await this.runOffHostThread(
-			(pool) => pool.supplement(cached, sessionFilePath),
-			() => _supplementCacheWithDebugLog(cached, sessionFilePath),
-		);
+	private async supplementCachedSessionWithDebugLog(cached: SessionFileCache, sessionFilePath: string, fileSize: number, priority: AnalysisPriority = 'normal'): Promise<SessionFileCache | null> {
+		const supplemented = await this.runOffHostThread((pool) => pool.supplement(cached, sessionFilePath, priority), () => _supplementCacheWithDebugLog(cached, sessionFilePath));
 		if (!supplemented) {
 			// No usable debug log: remember that so the lookup is not repeated for this entry.
 			this.setCachedSessionData(sessionFilePath, { ...cached, debugLogChecked: true as const }, fileSize);
@@ -13683,9 +13692,9 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
       case "updateDisplaySetting":
         if (typeof message.key === 'string' && message.value !== undefined) { await this.dispatch('updateDisplaySetting:diagnostics', () => this.diagHandleUpdateDisplaySetting(message.key, message.value)); } break;
       case "setDebugCounter":
-        if (typeof message.key === 'string' && typeof message.value === 'number') { await this.dispatch('setDebugCounter:diagnostics', () => this.diagHandleSetDebugCounter(message.key, message.value)); } break;
+        if (isWebviewDebugCounterUpdate(message.key, message.value)) { await this.dispatch('setDebugCounter:diagnostics', () => this.diagHandleSetDebugCounter(message.key, message.value)); } break;
       case "setDebugFlag":
-        if (typeof message.key === 'string' && typeof message.value === 'boolean') { await this.dispatch('setDebugFlag:diagnostics', () => this.diagHandleSetDebugFlag(message.key, message.value)); } break;
+        if (isWebviewDebugFlagUpdate(message.key, message.value)) { await this.dispatch('setDebugFlag:diagnostics', () => this.diagHandleSetDebugFlag(message.key, message.value)); } break;
     }
   }
 
@@ -13720,11 +13729,12 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
 
   private async diagHandleRevealPath(pathToReveal: string): Promise<void> {
     try {
-      const fsModule = require("fs");
-      const pathModule = require("path");
-      const normalized = pathModule.normalize(pathToReveal);
+      const checked = checkWebviewLocalPath(pathToReveal, "revealPath", m => this.log(m));
+      if (!checked) { return; }
+      const normalized = path.normalize(checked);
+      let isDirectory = false;
       try {
-        await fsModule.promises.stat(normalized);
+        isDirectory = (await fs.promises.stat(normalized)).isDirectory();
       } catch (err) {
         // Only a genuinely missing path is "gone"; permission/IO errors fall through to the reveal attempt.
         const code = (err as NodeJS.ErrnoException)?.code;
@@ -13733,12 +13743,12 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
           return;
         }
       }
-      // revealFileInOS works for folders and files alike; openExternal on a folder URI is
-      // silently ignored on some hosts, which made "Reveal folder" look dead.
+      // revealFileInOS works for folders and files alike (openExternal on a folder URI is silently ignored on
+      // some hosts). The openExternal fallback is folders only: on a file it would launch it with its default app.
       try {
         await vscode.commands.executeCommand("revealFileInOS", vscode.Uri.file(normalized));
       } catch {
-        await vscode.env.openExternal(vscode.Uri.file(normalized));
+        if (isDirectory) { await vscode.env.openExternal(vscode.Uri.file(normalized)); }
       }
     } catch {
       vscode.window.showErrorMessage("Could not reveal: " + pathToReveal);
@@ -14605,7 +14615,7 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
 
   /** Parse and normalize the delete-worktree webview message's fields, defaulting missing ones. */
   private _parseDeleteWorktreeMessage(message: any): { worktreePath: string; branch: string; repoLabel: string; pushed: "yes" | "no" | "?" } {
-    const worktreePath = typeof message?.path === "string" ? message.path.trim() : "";
+    const worktreePath = checkWebviewLocalPath(typeof message?.path === "string" ? message.path.trim() : undefined, "deleteWorktree", m => this.log(m)) ?? "";
     const branch = typeof message?.branch === "string" && message.branch ? message.branch : "?";
     const repoLabel = typeof message?.repoLabel === "string" && message.repoLabel ? message.repoLabel : path.basename(path.dirname(worktreePath));
     const pushed = message?.pushed === "yes" || message?.pushed === "no" ? message.pushed : "?";
@@ -14657,7 +14667,7 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
    * the current one so the Usage Analysis panel — and the cleanup report it is showing — survives.
    */
   private async diagHandleOpenWorktreeInEditor(message: any): Promise<void> {
-    const worktreePath = typeof message?.path === "string" ? message.path.trim() : "";
+    const worktreePath = checkWebviewLocalPath(typeof message?.path === "string" ? message.path.trim() : undefined, "openWorktreeInEditor", m => this.log(m)) ?? "";
     if (!worktreePath) { return; }
     try {
       const stat = await fs.promises.stat(worktreePath);
