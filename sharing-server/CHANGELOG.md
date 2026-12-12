@@ -4,6 +4,9 @@ All notable changes to the sharing server (`@rajbos/ai-engineering-fluency-shari
 
 ## [Unreleased]
 
+### Security
+- A failed weekly-digest delivery no longer writes the `DIGEST_WEBHOOK_URL` (a credential for Slack/Teams webhooks) into the server log or the admin-visible digest status; a sign-in database error no longer shows the raw error to the user; a `.dockerignore` keeps `.env` and database files out of the Docker build context (#2893)
+
 ## [0.5.0] - 2026-12-12
 
 ### Upgrade notes

@@ -1,0 +1,16 @@
+# Keep local secrets, databases and build output out of the Docker build context.
+# The builder stage runs `COPY . .`, so anything not listed here lands in a builder
+# layer (and in a registry/GHA build cache exported with mode=max). SS-16 in
+# docs/SECURITY-TESTING.md; src/test/secretScan.test.ts checks these entries.
+.env
+.env.*
+!.env.example
+*.db
+*.db-*
+*.sqlite
+data/
+node_modules/
+dist/
+out/
+lib/
+.git
