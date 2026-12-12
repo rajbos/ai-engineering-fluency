@@ -79,7 +79,7 @@ Each row is a threat and the check that tests or prevents it.
 | SS-05 | R | Admin actions leave no audit trail | Review which admin and delete actions are logged and for how long | Manual | Gap |
 | SS-06 | I | IDOR: user A reads user B's personal data via ids or query params | Authorization matrix: anonymous / user A / user B / admin against every route | PR | Partial |
 | SS-07 | I | Team surfaces leak peer identity or label-to-peer pairing | Sentinel tests over full HTML, embedded scripts, JSON, CSV (contract in `sharing-server/AGENTS.md`) | PR | Have |
-| SS-08 | I | Personalized responses cached by a proxy | Assert `Cache-Control: private, no-store` on personal, team and admin responses | PR | Partial |
+| SS-08 | I | Personalized responses cached by a proxy | Assert `Cache-Control: private, no-store` on personal, team and admin responses, exports, redirects and API errors (`sharing-server/src/test/cacheControl.test.ts`) | PR | Have |
 | SS-09 | I | Error pages, stack traces or headers disclose internals | Review error handling and response headers | Manual | Gap |
 | SS-10 | T/I | XSS in server-rendered pages | Verify CSP nonce coverage (`securityHeaders.ts`) and escaping on every rendered field; CSP evaluator pass | PR + Manual | Partial |
 | SS-11 | T/I | SQL injection or unsafe query construction | Static review of `db.ts` and routes for string-built SQL; fuzz query params | Sched | Gap |
