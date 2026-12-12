@@ -267,7 +267,8 @@ body {
 	.slide.hero-beside {
 		box-sizing: border-box;
 
-		/* 48% of the stage, but never more than 48% of the slide's 1080px cap, or a wide window squeezes the text. */
+		/* 48% of the stage, but never more than 48% of the slide's 1080px cap, or a wide window squeezes the text.
+		   Keep in step with `.slide.hero-beside .highlights` below, which cancels this padding. */
 		padding-right: min(48%, 518px);
 
 		/* The text column is what is left of the slide; sizing the big title from it (not from the
