@@ -25,6 +25,11 @@
  * The last one catches what the static check cannot: a command name computed at
  * runtime (`{ command: someVar }`) that resolves to something nobody handles.
  *
+ * Every page it opens also records the requests the panel attempts (WV-05 in
+ * docs/SECURITY-TESTING.md): anything beyond the page file, the bundle
+ * directory and inline `data:`/`blob:` URLs is an `unexpected-network-request`
+ * finding. The harness blocks those requests either way; this makes them fail.
+ *
  * One exception: a control that is *already selected* (the `.active` button in
  * a segmented group, a checked radio) is supposed to do nothing when clicked
  * again, so a no-op there is reported as `noop-selected`, not as a finding.
@@ -72,6 +77,7 @@ const { PICK_OPTION, applyStep, describeStep } = require(path.join(SKILL_DIR, 'l
 const { parseConcurrency, runPool } = require(path.join(SKILL_DIR, 'lib', 'pool.js'));
 
 const { collectHandledCommandsFromAst, widenHandledFromText, collectTsFiles } = require('./validate-webview-contract.js');
+const { watchNetwork } = require('./webview-network-guard.js');
 
 /**
  * What counts as a control a user can click. Kept deliberately broad — a false
@@ -255,7 +261,13 @@ function preparePage(view, fixturePath, bundlePath) {
   return { pageFile, tmpDir };
 }
 
-async function openPage(browser, pageFile, view, defaults) {
+/**
+ * Opens a fresh page on the view. Every request it attempts that is not part of
+ * the harness page itself (the page file, the bundle directory, inline URLs) is
+ * recorded in `network` under `phase`, so a panel reaching off the machine fails
+ * the run instead of surfacing as an ignorable console error (WV-05).
+ */
+async function openPage(browser, pageFile, view, defaults, network, phase) {
   const page = await browser.newPage({
     viewport: view.viewport || defaults.viewport,
     locale: 'en-US',
@@ -267,6 +279,7 @@ async function openPage(browser, pageFile, view, defaults) {
   // harness away from the page under test.
   page.on('dialog', (dialog) => void dialog.dismiss().catch(() => {}));
   await blockNetwork(page);
+  network.push({ phase, attempted: await watchNetwork(page, [path.dirname(pageFile), DIST_DIR]) });
   await page.addInitScript(INSTALL_VISIBILITY_HELPER);
   await page.goto(require('url').pathToFileURL(pageFile).href, { waitUntil: 'load' });
   await page.waitForTimeout(view.settleMs || defaults.settleMs || 1200);
@@ -489,7 +502,10 @@ async function smokeView({ browser, view, defaults, handledCommands, isolate }) 
   }
 
   const { pageFile, tmpDir } = preparePage(view, fixturePath, bundlePath);
-  let page = await openPage(browser, pageFile, view, defaults);
+  // Every page this view opens records the requests it attempted; they become
+  // findings once the view is done, whatever phase made them.
+  const network = [];
+  let page = await openPage(browser, pageFile, view, defaults, network, 'render and click pass');
 
   const renderErrors = await page.evaluate(() => window.__HARNESS_ERRORS__.slice());
   const controls = await page.evaluate(TAG_CONTROLS, INTERACTIVE_SELECTOR);
@@ -505,7 +521,7 @@ async function smokeView({ browser, view, defaults, handledCommands, isolate }) 
   for (const original of controls) {
     if (isolate && results.length > 0) {
       await page.close();
-      page = await openPage(browser, pageFile, view, defaults);
+      page = await openPage(browser, pageFile, view, defaults, network, 'render and click pass');
     }
     const current = await page.evaluate(TAG_CONTROLS, INTERACTIVE_SELECTOR);
     // Find *this* control again by identity. Matching by array position would
@@ -566,7 +582,7 @@ async function smokeView({ browser, view, defaults, handledCommands, isolate }) 
   // state the click pass left behind.
   const scenarios = [];
   for (const scenario of view.scenarios || []) {
-    const scenarioPage = await openPage(browser, pageFile, view, defaults);
+    const scenarioPage = await openPage(browser, pageFile, view, defaults, network, `scenario "${scenario.name}"`);
     const outcome = await runScenario(scenarioPage, view, scenario, handledCommands);
     await scenarioPage.close();
     scenarios.push({ name: outcome.name, steps: outcome.steps });
@@ -574,6 +590,23 @@ async function smokeView({ browser, view, defaults, handledCommands, isolate }) 
   }
 
   fs.rmSync(tmpDir, { recursive: true, force: true });
+
+  // `--isolate` reopens the page per control, so the same request can be seen
+  // many times; report each one once per phase.
+  const reported = new Set();
+  for (const { phase, attempted } of network) {
+    for (const { kind, url } of attempted) {
+      const key = `${phase}\n${kind}\n${url}`;
+      if (reported.has(key)) { continue; }
+      reported.add(key);
+      findings.push({
+        view: view.id,
+        kind: 'unexpected-network-request',
+        control: phase,
+        detail: `${kind} to ${url.length > 200 ? `${url.slice(0, 200)}…` : url} (panels must render from local resources only; see WV-05 in docs/SECURITY-TESTING.md)`,
+      });
+    }
+  }
 
   return {
     view: view.id,
@@ -667,7 +700,7 @@ async function main() {
     process.exit(1);
   }
 
-  console.log('\n✅ Every control does something when clicked or changed.\n');
+  console.log('\n✅ Every control does something when clicked or changed, and no panel attempted a network request.\n');
   process.exit(0);
 }
 

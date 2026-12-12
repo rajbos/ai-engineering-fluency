@@ -114,6 +114,12 @@ export const WHATS_NEW_MAX_ANNOUNCEMENT_AGE_DAYS = 60;
  */
 export const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
 	{
+		version: '0.22.1',
+		date: '2026-12-12',
+		headlineKey: 'whatsNew.release.0.22.1.headline',
+		features: [],
+	},
+	{
 		version: '0.22.0',
 		date: '2026-12-12',
 		headlineKey: 'whatsNew.release.0.22.0.headline',

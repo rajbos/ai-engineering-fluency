@@ -2314,3 +2314,36 @@ test('a full entry replacing a same-version placeholder keeps the placeholder re
 	assert.equal(onDisk.repository, 'r');
 	assert.equal(onDisk.repositoryResolved, true);
 });
+
+// The startup load parses the snapshot incrementally (it yields to the event loop), so sessions can
+// be parsed or deleted in this window while it runs. Those changes must survive the load instead of
+// being overwritten or resurrected by the snapshot's older contents.
+test('loadCacheFromStorage: sessions parsed or deleted while the snapshot loads survive the load', async (t) => {
+	const dir = tmpDir();
+	const writer = makeManager(dir);
+	writer.setCachedSessionData('/a.json', entry(1000, 1), 10);
+	writer.setCachedSessionData('/b.json', entry(2000, 2), 10);
+	writer.setCachedSessionData('/c.json', entry(3000, 3), 10);
+	assert.equal(await writer.writeSharedSnapshot(), true);
+
+	const m = makeManager(dir);
+	const originalReadFile = fs.promises.readFile.bind(fs.promises) as (...a: unknown[]) => Promise<unknown>;
+	let intercepted = false;
+	t.mock.method(fs.promises as any, 'readFile', async (...args: unknown[]) => {
+		const result = await originalReadFile(...args);
+		if (!intercepted && String(args[0]).endsWith('.snapshot.json')) {
+			intercepted = true;
+			m.setCachedSessionData('/new.json', entry(500, 4), 10); // not in the snapshot
+			m.setCachedSessionData('/b.json', entry(2500, 22), 10); // newer than the snapshot's
+			m.setCachedSessionData('/c.json', entry(3000, 3), 10);  // known here...
+			m.deleteCachedSessionData('/c.json');                    // ...then deleted: gone since the snapshot
+		}
+		return result;
+	});
+	await m.loadCacheFromStorage();
+	assert.ok(intercepted, 'the changes landed while the load was in progress');
+	assert.equal(m.cache.get('/a.json')?.tokens, 1, 'untouched snapshot entries load');
+	assert.equal(m.cache.get('/b.json')?.tokens, 22, 'a newer live entry wins');
+	assert.equal(m.cache.get('/new.json')?.tokens, 4, 'a live-only entry is kept');
+	assert.equal(m.cache.has('/c.json'), false, 'a deleted entry is not resurrected');
+});

@@ -6,6 +6,8 @@ All notable changes to the sharing server (`@rajbos/ai-engineering-fluency-shari
 
 ### Security
 - A failed weekly-digest delivery no longer writes the `DIGEST_WEBHOOK_URL` (a credential for Slack/Teams webhooks) into the server log or the admin-visible digest status; a `.dockerignore` keeps `.env` and database files out of the Docker build context (#2893)
+### Bug Fixes
+- An admin whose admin role is removed now loses access to the admin API (`/api/admin/*`, `PUT`/`DELETE /api/team/budget`) at once, instead of keeping it for up to 10 minutes through the cached bearer token (#2890)
 
 ## [0.5.0] - 2026-12-12
 

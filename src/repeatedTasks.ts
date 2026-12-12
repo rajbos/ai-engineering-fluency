@@ -146,15 +146,46 @@ function sharedKeywords(membersTokens: Set<string>[]): string[] {
 }
 
 interface TaskMember { input: RepeatedTaskInput; tokens: Set<string>; }
-interface TaskClusterState { members: TaskMember[]; centroid: Set<string>; }
+interface TaskClusterState {
+	members: TaskMember[];
+	centroid: Set<string>;
+	/** Creation order: ties between equally similar clusters go to the oldest, as a plain scan would. */
+	order: number;
+	/** How many members contain each token, kept up to date as members join. */
+	tokenCounts: Map<string, number>;
+}
 
-/** Find the most similar cluster above the threshold (null when none qualifies). */
-function bestMatchingCluster(clusters: TaskClusterState[], tokens: Set<string>): TaskClusterState | null {
+/**
+ * The clusters, plus an index from each token to the clusters whose centroid contains it. Two
+ * token sets with nothing in common have similarity 0, below the threshold, so a prompt can only
+ * join a cluster that shares a centroid token with it: looking those up replaces comparing every
+ * prompt with every cluster, which made clustering quadratic (~0.5 s on the extension host for a
+ * busy day during sharing-server sync). Results are identical to the full scan.
+ */
+interface ClusterSet {
+	clusters: TaskClusterState[];
+	byToken: Map<string, Set<TaskClusterState>>;
+}
+
+/**
+ * Find the most similar cluster above the threshold (null when none qualifies): the highest
+ * similarity, ties going to the oldest cluster, exactly as scanning every cluster in creation order
+ * and keeping only strict improvements would. The index holds exactly each centroid's tokens, so
+ * counting a cluster's hits while collecting candidates gives the intersection size, and the
+ * similarity follows without comparing the sets again (the same integers as {@link tokenSimilarity}).
+ */
+function bestMatchingCluster(set: ClusterSet, tokens: Set<string>): TaskClusterState | null {
+	const shared = new Map<TaskClusterState, number>();
+	for (const t of tokens) {
+		const holders = set.byToken.get(t);
+		if (holders) { for (const c of holders) { shared.set(c, (shared.get(c) ?? 0) + 1); } }
+	}
 	let best: TaskClusterState | null = null;
 	let bestSim = PROMPT_SIMILARITY_THRESHOLD;
-	for (const c of clusters) {
-		const sim = tokenSimilarity(c.centroid, tokens);
-		if (best === null ? sim >= PROMPT_SIMILARITY_THRESHOLD : sim > bestSim) {
+	for (const [c, intersection] of shared) {
+		const sim = intersection / (c.centroid.size + tokens.size - intersection);
+		if (sim < PROMPT_SIMILARITY_THRESHOLD) { continue; }
+		if (best === null || sim > bestSim || (sim === bestSim && c.order < best.order)) {
 			best = c;
 			bestSim = sim;
 		}
@@ -162,23 +193,44 @@ function bestMatchingCluster(clusters: TaskClusterState[], tokens: Set<string>):
 	return best;
 }
 
+/** Point the index at `cluster` for exactly the tokens of its centroid. */
+function reindexCentroid(set: ClusterSet, cluster: TaskClusterState, previous: Set<string>): void {
+	for (const t of previous) {
+		if (!cluster.centroid.has(t)) { set.byToken.get(t)?.delete(cluster); }
+	}
+	for (const t of cluster.centroid) {
+		if (previous.has(t)) { continue; }
+		let holders = set.byToken.get(t);
+		if (!holders) { holders = new Set(); set.byToken.set(t, holders); }
+		holders.add(cluster);
+	}
+}
+
 /** Recompute the centroid as the strict-majority token set of the members. */
 function recomputeCentroid(cluster: TaskClusterState): void {
-	const counts = new Map<string, number>();
-	for (const m of cluster.members) { for (const t of m.tokens) { counts.set(t, (counts.get(t) ?? 0) + 1); } }
 	const majority = Math.floor(cluster.members.length / 2) + 1;
-	cluster.centroid = new Set([...counts.entries()].filter(([, n]) => n >= majority).map(([t]) => t));
+	cluster.centroid = new Set([...cluster.tokenCounts.entries()].filter(([, n]) => n >= majority).map(([t]) => t));
 }
 
 /** Assign one normalized prompt to its best cluster, or start a new cluster. */
-function assignToCluster(clusters: TaskClusterState[], input: RepeatedTaskInput, tokens: Set<string>): void {
-	const best = bestMatchingCluster(clusters, tokens);
+function assignToCluster(set: ClusterSet, input: RepeatedTaskInput, tokens: Set<string>): void {
+	const best = bestMatchingCluster(set, tokens);
 	if (!best) {
-		clusters.push({ members: [{ input, tokens }], centroid: tokens });
+		const cluster: TaskClusterState = {
+			members: [{ input, tokens }],
+			centroid: tokens,
+			order: set.clusters.length,
+			tokenCounts: new Map([...tokens].map(t => [t, 1])),
+		};
+		set.clusters.push(cluster);
+		reindexCentroid(set, cluster, new Set());
 		return;
 	}
 	best.members.push({ input, tokens });
+	for (const t of tokens) { best.tokenCounts.set(t, (best.tokenCounts.get(t) ?? 0) + 1); }
+	const previous = best.centroid;
 	recomputeCentroid(best);
+	reindexCentroid(set, best, previous);
 }
 
 /** Trim a prompt and cut it at a word boundary to the display length. */
@@ -218,17 +270,17 @@ export function detectRepeatedTasks(inputs: RepeatedTaskInput[]): RepeatedTaskCl
 
 /** Cluster already-normalized prompts (see detectRepeatedTasks). */
 function clusterMembers(members: readonly TaskMember[]): RepeatedTaskCluster[] {
-	const clusters: TaskClusterState[] = [];
+	const set: ClusterSet = { clusters: [], byToken: new Map() };
 
 	// Sort by session file so identical data clusters identically across
 	// refreshes even when session discovery order varies by adapter/OS.
 	const sortedMembers = members.slice().sort((a, b) => a.input.session.file.localeCompare(b.input.session.file));
 
 	for (const { input, tokens } of sortedMembers) {
-		assignToCluster(clusters, input, tokens);
+		assignToCluster(set, input, tokens);
 	}
 
-	return clusters
+	return set.clusters
 		.filter(c => c.members.length >= MIN_CLUSTER_SIZE)
 		.map(c => {
 			const sessions = c.members
