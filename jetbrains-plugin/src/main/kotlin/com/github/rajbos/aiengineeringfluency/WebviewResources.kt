@@ -87,11 +87,16 @@ object WebviewResources {
             else "display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: calc(100vh - 32px); padding: 20px; box-sizing: border-box"
         val rootStyle = if (initialStatsJson != null) "" else "display: none"
 
+        // Every inline <script> (bundle included) carries this per-page nonce and the
+        // CSP allows no other script, so markup injected into the page cannot run (WV-03).
+        val nonce = newNonce()
+
         return """
             <!DOCTYPE html>
             <html lang="$lang">
             <head>
                 <meta charset="UTF-8">
+                <meta http-equiv="Content-Security-Policy" content="${panelCsp(nonce)}">
                 <style>
                     html, body { margin: 0; padding: 0; height: 100%; background: #1e1e1e; color: #d4d4d4;
                                  font-family: -apple-system, 'Segoe UI', sans-serif; }
@@ -192,10 +197,10 @@ object WebviewResources {
                         --vscode-contrastBorder: #6fc3df;
                     }
                 </style>
-                <script>$bridgeBootstrap</script>
-                <script>$shim</script>
-                <script>window.$globalKey = $safeInitialData;</script>
-                <script>$localizationScript</script>
+                <script nonce="$nonce">$bridgeBootstrap</script>
+                <script nonce="$nonce">$shim</script>
+                <script nonce="$nonce">window.$globalKey = $safeInitialData;</script>
+                <script nonce="$nonce">$localizationScript</script>
             </head>
             <body>
                 <div id="loading-overlay">
@@ -234,7 +239,7 @@ object WebviewResources {
                         <div class="loading-hint">This may take up to 2 minutes on the first run.</div>
                     </div>
                 </div>
-                <script>
+                <script nonce="$nonce">
                 (function () {
                     var t0 = Date.now();
                     setInterval(function () {
@@ -266,8 +271,8 @@ object WebviewResources {
                     &nbsp;&middot;&nbsp; Questions or issues?
                     <a href="https://github.com/rajbos/ai-engineering-fluency/issues" target="_blank">Open an issue</a>
                 </div>
-                <script>$bundle</script>
-                ${buildJbHideScript(view)}
+                <script nonce="$nonce">$bundle</script>
+                ${buildJbHideScript(view, nonce)}
             </body>
             </html>
         """.trimIndent()
@@ -282,6 +287,7 @@ object WebviewResources {
         return """
             <!DOCTYPE html>
             <html><head><meta charset="UTF-8">
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';">
             <style>
                 body { background: #1e1e1e; color: #d4d4d4; font-family: -apple-system, 'Segoe UI', sans-serif;
                        display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -302,6 +308,23 @@ object WebviewResources {
                 </div>
             </body></html>
         """.trimIndent()
+    }
+
+    /**
+     * The panel's Content-Security-Policy: scripts only with [nonce], no other
+     * script source, and nothing fetched beyond images and fonts. Mirrors
+     * `buildCspMeta` in vscode-extension/src/utils/webviewUtils.ts; JCEF serves
+     * everything inline, so there is no extension origin to allow.
+     */
+    internal fun panelCsp(nonce: String): String =
+        "default-src 'none'; img-src https: data:; style-src 'unsafe-inline'; " +
+            "font-src https: data:; script-src 'nonce-$nonce';"
+
+    /** A fresh CSP nonce: 16 bytes from [java.security.SecureRandom], base64-encoded. */
+    internal fun newNonce(): String {
+        val bytes = ByteArray(16)
+        java.security.SecureRandom().nextBytes(bytes)
+        return java.util.Base64.getEncoder().encodeToString(bytes)
     }
 
     fun viewToGlobalKey(view: String): String = when (view) {
@@ -428,9 +451,9 @@ object WebviewResources {
      * Returns a view-specific JS block injected after the bundle, mirroring
      * `ThemedHtmlBuilder.BuildVsHideScript` in the Visual Studio extension.
      */
-    private fun buildJbHideScript(view: String): String = when (view) {
+    private fun buildJbHideScript(view: String, nonce: String): String = when (view) {
         "usage" -> """
-            <script>
+            <script nonce="$nonce">
             (function () {
               function hideUnsupportedSections() {
                 document.querySelectorAll('.repo-hygiene-section').forEach(function(el) { el.style.display = 'none'; });
@@ -454,7 +477,7 @@ object WebviewResources {
         """.trimIndent()
 
         "maturity" -> """
-            <script>
+            <script nonce="$nonce">
             (function () {
               var GITHUB_MCP_DOCS = 'https://docs.github.com/en/copilot/customizing-copilot/using-model-context-protocol-with-github-copilot';
               function fixMcpLinks() {
