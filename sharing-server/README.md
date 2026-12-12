@@ -433,6 +433,16 @@ await startServer(app);
   including caching, charts and exports. Add the contract's HTTP/HTML privacy
   regression tests for custom routes; importing the library alone does not
   enforce these boundaries on your extensions.
+- **Authenticate every route you add through `extend`.** `createApp` applies no
+  authentication to them: a route without its own guard is public, and an override of
+  a built-in path (for example `/api/team-insights`) loses that path's protection unless
+  the override applies it again. Guard bearer routes with `requireBearerAuth`; guard
+  cookie pages by decoding the `COOKIE_NAME` cookie with `decodeSession` and loading the
+  user with `getUserById`, rejecting the request when either returns nothing. Check
+  `is_admin` on the server for admin routes. Take the user id only from that identity,
+  never from the query or body. Leave a route public only on purpose, as `/health` is.
+  [`extendAuth.test.ts`](https://github.com/rajbos/ai-engineering-fluency/blob/main/sharing-server/src/test/extendAuth.test.ts)
+  shows each pattern over real HTTP requests.
 - **Add tables, don't widen `usage_uploads`.** Keeping downstream tables separate means
   core migrations and your migrations never conflict.
 - **Join on `(user_id, dataset_id, day, workspace_id, machine_id)`** — the natural rollup
