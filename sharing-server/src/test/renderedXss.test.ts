@@ -104,7 +104,7 @@ function assertCspPassesEvaluator(res: Response, label: string): string {
 
 /** The HTML with every <script> body removed, leaving the markup a browser parses as HTML. */
 function markupOnly(html: string): string {
-	return html.replace(/(<script\b[^>]*>)[\s\S]*?(<\/script>)/gi, '$1$2');
+	return html.replace(/(<script\b[^>]*>)[\s\S]*?(<\/script\b[^>]*>)/gi, '$1$2');
 }
 
 /** No sentinel survives unescaped, and the markup carries no inline handlers or script URLs. */
