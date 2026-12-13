@@ -162,7 +162,7 @@ repository to the signing key.
 | CL-02 | I | Tokens leak to logs, error output or upload payloads | Sentinel-token test across CLI commands, the Action and its logs | PR | Gap |
 | CL-03 | T | Action inputs (repo, PR title) used unsafely in the Action or its shell steps | Review `github-action/` for script injection from event data | Manual | Gap |
 | CL-04 | S | Dependency confusion or typosquat of the npm package names | Reserve and monitor the names; verify package provenance | Sched | Gap |
-| CL-05 | T | Committed `github-action/dist` differs from its source | CI check that rebuilding `dist` yields no diff | PR | Gap |
+| CL-05 | T | Committed `github-action/dist` differs from its source | CI check that rebuilding `dist` yields no diff | PR | Done (`github-action-dist-check.yml` runs `github-action/scripts/verify-dist.js`) |
 
 ### AG: Agents and skills
 

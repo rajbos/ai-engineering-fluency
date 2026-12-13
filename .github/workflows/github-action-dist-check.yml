@@ -1,0 +1,47 @@
+name: GitHub Action dist check
+
+# CL-05 (docs/SECURITY-TESTING.md): the committed github-action/dist/index.js is
+# what `uses: rajbos/ai-engineering-fluency/github-action` runs, so it must be a
+# faithful build of github-action/src. The logic lives in
+# github-action/scripts/verify-dist.js (rebuild to a temp file, byte-compare).
+
+on:
+  pull_request:
+    paths:
+      - 'github-action/**'
+      - '.github/workflows/github-action-dist-check.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'github-action/**'
+
+permissions:
+  contents: read
+
+jobs:
+  dist-check:
+    name: dist matches source
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.x'
+
+      - name: Verify dist and run tests
+        working-directory: github-action
+        run: |
+          npm ci --ignore-scripts
+          npm run check
+          npm test
