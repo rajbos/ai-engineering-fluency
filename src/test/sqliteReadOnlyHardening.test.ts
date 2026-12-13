@@ -222,7 +222,7 @@ function listSourceFiles(dir: string, out: string[] = []): string[] {
 		if (['node_modules', 'out', 'dist', 'test', 'tests', '__tests__'].includes(entry.name)) { continue; }
 		const full = path.join(dir, entry.name);
 		if (entry.isDirectory()) { listSourceFiles(full, out); }
-		else if (/\.(ts|js|mjs|cjs)$/.test(entry.name) && !/\.test\.|\.d\.ts$/.test(entry.name)) { out.push(full); }
+		else if (/\.(ts|js|mjs|cjs)$/.test(entry.name) && !entry.name.includes('.test.') && !entry.name.endsWith('.d.ts')) { out.push(full); }
 	}
 	return out;
 }
