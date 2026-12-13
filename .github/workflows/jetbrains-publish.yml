@@ -7,6 +7,8 @@ name: JetBrains Plugin - Publish
 #
 # Required secret:
 #   JB_PUBLISH_TOKEN — personal token from https://plugins.jetbrains.com/author/me/tokens
+#   Keep it in the `jetbrains-marketplace` environment, not as a repository secret: the
+#   build-and-publish job enters that environment only when it will actually publish.
 #
 # Build pipeline:
 #   1. Three parallel CLI builds (Windows / macOS / Linux) produce platform binaries.
@@ -322,6 +324,11 @@ jobs:
     name: Build and Publish Plugin
     runs-on: ubuntu-latest
     needs: [build-cli-windows, build-cli-macos-arm64, build-cli-macos-x64, build-cli-linux, build-webview]
+    # Publishing runs enter the `jetbrains-marketplace` environment, which holds
+    # JB_PUBLISH_TOKEN and whose branch/tag policy and reviewers gate it. Dry runs and builds
+    # without publishing evaluate to '' (no environment), so they still run on any branch
+    # and never see the token. Same condition as the "Publish to JetBrains Marketplace" step.
+    environment: ${{ (inputs.dry_run != true && (github.event_name == 'push' || inputs.publish_marketplace == true)) && 'jetbrains-marketplace' || '' }}
     permissions:
       contents: write   # needed to create GitHub release on tag push
     outputs:

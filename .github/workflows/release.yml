@@ -516,6 +516,95 @@ jobs:
         # publish_if_needed "${{ steps.download_vsix.outputs.legacy_vsix_file }}" "RobBos.copilot-token-tracker" "legacy ID"  # legacy disabled
         publish_if_needed "${{ steps.download_vsix.outputs.vsix_file }}" "RobBos.ai-engineering-fluency" "new ID"
 
+    - name: Publish Summary
+      if: always()
+      run: |
+        {
+          echo "# 🚀 VS Code Marketplace"
+          echo ""
+          if [ "${{ steps.publish.outcome }}" == "success" ]; then
+            if [ "${{ inputs.publish_pre_release }}" == "true" ]; then
+              echo "✅ Extension v${{ needs.release.outputs.version }} published as **pre-release** to the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=RobBos.ai-engineering-fluency)"
+            else
+              echo "✅ Extension v${{ needs.release.outputs.version }} published to the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=RobBos.ai-engineering-fluency)"
+            fi
+          elif [ "${{ steps.version_check.outcome }}" == "failure" ]; then
+            echo "⏭️ Publish skipped — v${{ needs.release.outputs.version }} is already live on the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=RobBos.ai-engineering-fluency)."
+            echo ""
+            echo "Bump the version in \`vscode-extension/package.json\` before publishing again."
+          else
+            echo "❌ Failed to publish v${{ needs.release.outputs.version }} to marketplace."
+            echo ""
+            echo "Publishing uses Marketplace Trusted Publishing (OIDC). Check that the RobBos"
+            echo "publisher's Trusted Publishing policy for \`release.yml\` is active."
+          fi
+        } >> "$GITHUB_STEP_SUMMARY"
+
+  # Open VSX needs a long-lived token (it has no OIDC publishing), so it runs in its own job
+  # under the `open-vsx` environment: the token can live there instead of as a repository
+  # secret that every workflow on every branch can read, and the environment's branch policy
+  # and reviewers gate it. Kept out of the Marketplace job on purpose: adding `environment:`
+  # there would change the OIDC claims the Marketplace Trusted Publishing policy (no
+  # environment) checks. Runs after the Marketplace publish, as it did as a step.
+  publish-open-vsx:
+    needs: [release, publish]
+    name: Publish to Open VSX
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_marketplace && inputs.vs_only != true
+    runs-on: ubuntu-latest
+    environment: open-vsx
+    permissions:
+      contents: read
+      attestations: read    # gh attestation verify before publishing
+
+    steps:
+    - name: Harden the runner (Audit all outbound calls)
+      uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+      with:
+        egress-policy: audit
+
+    - name: Checkout code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Setup pnpm
+      uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      with:
+        version: '11.2.2'
+
+    - name: Setup Node.js
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version-file: '.nvmrc'
+        cache: 'pnpm'
+        cache-dependency-path: vscode-extension/pnpm-lock.yaml
+
+    # Only for the ovsx publish CLI; nothing is built in this job.
+    - name: Install dependencies
+      working-directory: vscode-extension
+      run: pnpm install --frozen-lockfile --ignore-scripts
+
+    - name: Download VSIX workflow artifact
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: vsix-package
+        path: .
+
+    - name: Verify VSIX attestation before publishing
+      id: download_vsix
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        PRIMARY_VSIX=$(find . -maxdepth 1 -name "ai-engineering-fluency-*.vsix" -exec basename {} \; | head -n 1)
+        if [ -z "$PRIMARY_VSIX" ]; then
+          echo "❌ No VSIX found in the vsix-package artifact."
+          exit 1
+        fi
+        echo "Primary VSIX: $PRIMARY_VSIX"
+        gh attestation verify "$PRIMARY_VSIX" --repo "${{ github.repository }}" \
+          --predicate-type https://slsa.dev/provenance/v1
+        echo "vsix_file=$PRIMARY_VSIX" >> "$GITHUB_OUTPUT"
+
     - name: Publish to Open VSX Registry
       id: publish_open_vsx
       env:
@@ -556,25 +645,6 @@ jobs:
       if: always()
       run: |
         {
-          echo "# 🚀 VS Code Marketplace"
-          echo ""
-          if [ "${{ steps.publish.outcome }}" == "success" ]; then
-            if [ "${{ inputs.publish_pre_release }}" == "true" ]; then
-              echo "✅ Extension v${{ needs.release.outputs.version }} published as **pre-release** to the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=RobBos.ai-engineering-fluency)"
-            else
-              echo "✅ Extension v${{ needs.release.outputs.version }} published to the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=RobBos.ai-engineering-fluency)"
-            fi
-          elif [ "${{ steps.version_check.outcome }}" == "failure" ]; then
-            echo "⏭️ Publish skipped — v${{ needs.release.outputs.version }} is already live on the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=RobBos.ai-engineering-fluency)."
-            echo ""
-            echo "Bump the version in \`vscode-extension/package.json\` before publishing again."
-          else
-            echo "❌ Failed to publish v${{ needs.release.outputs.version }} to marketplace."
-            echo ""
-            echo "Publishing uses Marketplace Trusted Publishing (OIDC). Check that the RobBos"
-            echo "publisher's Trusted Publishing policy for \`release.yml\` is active."
-          fi
-          echo ""
           echo "# 🌐 Open VSX Registry"
           echo ""
           if [ "${{ steps.publish_open_vsx.outcome }}" == "success" ]; then
@@ -584,7 +654,7 @@ jobs:
           else
             echo "❌ Failed to publish v${{ needs.release.outputs.version }} to the Open VSX Registry."
             echo ""
-            echo "Ensure the \`OPEN_VSX_TOKEN\` secret is configured with a valid Open VSX token."
+            echo "Ensure the \`OPEN_VSX_TOKEN\` secret is configured (in the \`open-vsx\` environment) with a valid Open VSX token."
           fi
         } >> "$GITHUB_STEP_SUMMARY"
 
