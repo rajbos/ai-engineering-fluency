@@ -108,7 +108,7 @@ Each row is a threat and the check that tests or prevents it.
 | DK-03 | S/E | `shell.openExternal` and navigation open attacker URLs | Verify scheme allowlist (`https` only) and `will-navigate` / `setWindowOpenHandler` | PR | Partial |
 | DK-04 | T | Auto-update serves a tampered build | Confirm update channel is signed/verified and uses HTTPS; check attestation use | Manual | Gap |
 | DK-05 | I | Team-server token stored in plaintext | Verify storage uses OS-backed encryption (`safeStorage`) and is never logged | Manual | Gap |
-| DK-06 | T | Electron fuses and ASAR integrity not hardened | Run electronegativity/fuse check on the packaged app | Sched | Gap |
+| DK-06 | T | Electron fuses and ASAR integrity not hardened | Run electronegativity/fuse check on the packaged app | PR | Have (`build.electronFuses` in `desktop/package.json`; `scripts/validate-desktop-fuses.js` reads the fuse wire, `app.asar`-only layout and embedded integrity hash of the packaged exe after every `pack`/`dist`, so the installer PR job and the release gate on it; installer is not Authenticode-signed) |
 
 ### PA: Local parsers and shared `src/`
 
