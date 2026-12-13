@@ -26,8 +26,16 @@ function keys(value: object, allowed: string[]): void {
 	assert.deepEqual(Object.keys(value).sort(), [...allowed].sort());
 }
 
-function assertPracticeAllowlist(practice: TeamInsights['practice']): void {
-	keys(practice, ['skillCandidates', 'corrections', 'skills', 'mcpAdoption', 'fluency', 'trends']);
+/** The pure form has no `deltas`; the full projection (`getTeamInsights`) must carry them. */
+function assertPracticeAllowlist(practice: Omit<TeamInsights['practice'], 'deltas'> & Partial<Pick<TeamInsights['practice'], 'deltas'>>): void {
+	const { deltas } = practice;
+	keys(practice, ['skillCandidates', 'corrections', 'skills', 'mcpAdoption', 'fluency', 'trends', ...(deltas ? ['deltas'] : [])]);
+	if (deltas) {
+		keys(deltas, ['previousStartDay', 'previousEndDay', 'correctionMoments', 'skillCalls', 'skillCandidateSessions', 'mcpCalls']);
+		for (const signal of [deltas.correctionMoments, deltas.skillCalls, deltas.skillCandidateSessions, deltas.mcpCalls]) {
+			keys(signal, ['team', 'previousTeam', 'teamChangePercent', 'own', 'previousOwn', 'ownChangePercent']);
+		}
+	}
 	keys(practice.trends, ['corrections', 'skillCalls', 'mcpCalls']);
 	for (const trend of [practice.trends.corrections, practice.trends.skillCalls, practice.trends.mcpCalls]) {
 		for (const point of trend) keys(point, ['day', 'team', 'own']);

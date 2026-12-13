@@ -53,7 +53,11 @@ function assertPrivateProjection(result: TeamInsights): void {
 		keys(named, ['name', 'calls', 'activeUsers', 'ownCalls']);
 	}
 	keys(result.cost, ['totalCostUsd', 'ownCostUsd', 'activeUsersWithCost']);
-	keys(result.practice, ['skillCandidates', 'corrections', 'skills', 'mcpAdoption', 'fluency', 'trends']);
+	keys(result.practice, ['skillCandidates', 'corrections', 'skills', 'mcpAdoption', 'fluency', 'trends', 'deltas']);
+	keys(result.practice.deltas, ['previousStartDay', 'previousEndDay', 'correctionMoments', 'skillCalls', 'skillCandidateSessions', 'mcpCalls']);
+	for (const signal of [result.practice.deltas.correctionMoments, result.practice.deltas.skillCalls, result.practice.deltas.skillCandidateSessions, result.practice.deltas.mcpCalls]) {
+		keys(signal, ['team', 'previousTeam', 'teamChangePercent', 'own', 'previousOwn', 'ownChangePercent']);
+	}
 	keys(result.practice.trends, ['corrections', 'skillCalls', 'mcpCalls']);
 	for (const trend of [result.practice.trends.corrections, result.practice.trends.skillCalls, result.practice.trends.mcpCalls]) {
 		assert.equal(trend.length, result.days);

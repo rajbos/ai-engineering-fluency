@@ -160,7 +160,7 @@ repository to the signing key.
 |---|---|---|---|---|---|
 | CL-01 | E | Argument or environment injection into spawned processes | Review every `spawn`/`exec`; require argument arrays, no shell | PR | Partial (CodeQL) |
 | CL-02 | I | Tokens leak to logs, error output or upload payloads | Sentinel-token test across CLI commands, the Action and its logs | PR | Gap |
-| CL-03 | T | Action inputs (repo, PR title) used unsafely in the Action or its shell steps | Review `github-action/` for script injection from event data | Manual | Gap |
+| CL-03 | T | Action inputs (repo, PR title) used unsafely in the Action or its shell steps | Review `github-action/` for script injection from event data. Reviewed: the action is a `node20` action with no `run:` steps and no `${{ }}` in a script, spawns only with argument arrays (no shell), and takes owner/repo/PR number from the runner, not from titles or branch names. Fixed: CLI-payload text (titles, ids, editor names) is now Markdown-escaped in the PR comment (no links, images, mentions, issue refs or extra lines), numeric fields are coerced, CLI stderr and API error bodies are logged on one line (no `::` workflow commands), `cli-version` must be a version or dist-tag, and agents-API task ids must be plain ids before entering a `gh api` path. `github-action/src/injection.test.js` pins all of it, plus a static check of `action.yml` and of the sources for `shell`/`exec`/`eval`. Those tests run with `npm test` in `github-action/`; no workflow runs them yet | Manual | Done |
 | CL-04 | S | Dependency confusion or typosquat of the npm package names | Reserve and monitor the names; verify package provenance | Sched | Gap |
 | CL-05 | T | Committed `github-action/dist` differs from its source | CI check that rebuilding `dist` yields no diff | PR | Gap |
 
@@ -168,7 +168,7 @@ repository to the signing key.
 
 | Check | STRIDE | Threat | Check / pen-test action | Tier | Status |
 |---|---|---|---|---|---|
-| AG-01 | T/E | Prompt injection through issue/PR/log text drives an agent to run commands or exfiltrate secrets | Classify skills by risk (see `.github/skills/README.md`); test agents with injected issue bodies; least-privilege tokens | Manual | Partial |
+| AG-01 | T/E | Prompt injection through issue/PR/log text drives an agent to run commands or exfiltrate secrets | Classify skills by risk (see `.github/skills/README.md`); least-privilege tokens; synthetic injected-diff and injected-session-log Vally evals plus a review of which agents read untrusted input ([`evals/prompt-injection/`](../evals/prompt-injection/README.md)). Not yet run in CI; `auto_issue_session` trigger scope unconfirmed | Manual | Partial |
 | AG-02 | E | Agent changes CI or agent config without review | `guard-agent-config` workflow enforces human review | PR | Have |
 | AG-03 | I | Skills that read real session data send it off-machine | Review each skill's network and upload behavior against its classification | Manual | Partial |
 | AG-04 | T | Mirror drift between `.github` and `.claude` hides unreviewed changes | `validate-agent-mirror` | PR | Have |
@@ -202,7 +202,31 @@ repository to the signing key.
 | DA-01 | I | Local caches or exports contain prompts, titles or repo URLs and sit world-readable | File permission review; confirm sensitive fields are off by default | Manual | Partial |
 | DA-02 | I | Share cards and exports reveal more than intended | Inspect output with sentinel data | PR | Gap |
 | DA-03 | I | Azure storage data and loader credentials | Review credential handling and the data classification of stored entities | Manual | Gap |
-| DA-04 | T | Badge app code fetched and run on a device | Verify source integrity and what the device can do with it | Manual | Gap |
+| DA-04 | T | Badge app code fetched and run on a device | Verify source integrity and what the device can do with it ([review](#da-04-badge-app-code-integrity-review)) | Manual | Have |
+
+### DA-04: badge app code integrity review
+
+Reviewed against `badge-app/fluency/` (the MicroPython app), the extension's
+`vscode-extension/src/badge/` install and sync services and the bundling step in
+`vscode-extension/esbuild.js`.
+
+How code reaches the badge: nothing is fetched over the network. The app ships inside the
+VSIX (the build copies `badge-app/fluency` to `dist/badge-app/fluency`), and **Install app on
+badge** copies that folder to `apps/fluency` on the `BADGER` USB drive, only when the drive
+also holds the badge's `apps` folder. **Sync over USB** writes one data file,
+`/state/fluency.json`, with `mpremote fs cp`. Anyone with USB access to the badge can already
+replace its code, so the trust boundary is physical access plus the extension's own integrity.
+
+| Property | Finding |
+|---|---|
+| Code injection from data | **OK.** The app never runs text it loads: no `exec`, `eval`, `compile` or `__import__`, and it opens no socket (no Wi-Fi code yet). `fluency.json` and `fluency_look.json` are parsed with `json.loads`, then type-checked field by field. A test fails if any of these appear in `badge-app/fluency/*.py`. |
+| Bounded parsing | **Fixed.** Reads were already capped at 8 KB, text fields truncated and stages range-checked, but token and session counts had no upper bound: a count like `10**400` parsed fine and then crashed the drawing code (float overflow in `compact()`). Counts are now capped at 10^15, categories at 8 and `updated` at 32 characters; deep nesting inside the 8 KB cap is rejected cleanly. |
+| Secrets | **Fixed.** The app reads only `GITHUB_USERNAME`, `CONTACT_NAME` and `CONTACT_LINKEDIN` from the badge's `secrets.py` and never logs them; the debug log holds memory, timing and tracebacks only. Because the app puts its own folder first on `sys.path`, a developer testing with `mpremote mount` would naturally drop a `secrets.py` (which can hold Wi-Fi credentials) into `badge-app/fluency/`. That file is now git-ignored and left out of the VSIX by the esbuild copy filter. |
+| Verifying what is installed | **Documented.** The copy on the badge should match the extension's bundled folder byte for byte; `badge-app/README.md` shows how to compare it with `git diff --no-index` against the release tag. Integrity of the bundled copy rests on the Marketplace VSIX. |
+| Emulator runtime (CI/dev only) | **Accepted.** `tools/emulator` downloads the badger.github.io WebAssembly runtime over HTTPS from raw.githubusercontent.com at a pinned commit, caches it with path checks and parses (never evaluates) the one source file it reads. It runs in headless Chromium, not on a device. |
+
+Open follow-up: when Wi-Fi push (milestone two of `docs/features/BADGE-SETUP-PLAN.md`) lands,
+revisit this check for TLS, the pairing token's storage and the network-facing parser.
 
 ## Cross-cutting: repudiation and logging
 

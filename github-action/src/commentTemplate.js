@@ -7,6 +7,9 @@
  * idempotent: the action updates the one existing comment that carries it instead of spamming.
  */
 
+import { finiteOrZero } from './outputs.js';
+import { commentText, escapeMarkdown } from './sanitize.js';
+
 export const COMMENT_MARKER = '<!-- ai-engineering-fluency:pr-ai-cost:v1 -->';
 
 const TEMPLATE = `${COMMENT_MARKER}
@@ -72,18 +75,23 @@ function fill(template, values) {
  * Build the PR comment body. `data`:
  *   local/server: { sessions, tokens, interactions, costUsd, copilotCredits, corrections } totals
  *   cloudCredits: number, items: WorkItem[], repository, prNumber, windowDays, cliPackage, updatedAt
- * All free-text fields (item titles) must already be sanitized by the caller.
+ * Work items come from session files on the runner, so every free-text field (title, id,
+ * editors) is sanitized and Markdown-escaped here and every number is coerced, whatever the
+ * caller already did: nothing from the CLI payload reaches the comment as raw Markdown.
  */
 export function buildCommentBody(data) {
-	const rows = (data.items ?? []).slice(0, 10).map((item) => fill(WORK_ITEM_ROW, {
-		title: item.title || item.id,
-		sessions: item.sessions?.length ?? 0,
-		tokens: formatTokens(item.tokens ?? 0),
-		cost: item.costUsd ? `, ${formatUsd(item.costUsd)} est.` : '',
-		credits: item.copilotCredits ? `, ${formatCredits(item.copilotCredits)} AI credits` : '',
-		corrections: item.corrections ? `, ${item.corrections} corrections` : '',
-		editors: (item.editors ?? []).join(', '),
-	}));
+	const rows = (data.items ?? []).slice(0, 10).map((item) => {
+		const corrections = finiteOrZero(item.corrections);
+		return fill(WORK_ITEM_ROW, {
+			title: commentText(item.title || (typeof item.id === 'string' ? item.id : '')),
+			sessions: Array.isArray(item.sessions) ? item.sessions.length : 0,
+			tokens: formatTokens(item.tokens ?? 0),
+			cost: finiteOrZero(item.costUsd) > 0 ? `, ${formatUsd(item.costUsd)} est.` : '',
+			credits: finiteOrZero(item.copilotCredits) > 0 ? `, ${formatCredits(item.copilotCredits)} AI credits` : '',
+			corrections: corrections > 0 ? `, ${corrections} corrections` : '',
+			editors: (Array.isArray(item.editors) ? item.editors : []).map((e) => commentText(e, 40)).filter(Boolean).join(', '),
+		});
+	});
 	const workItemsSection = rows.length > 0
 		? fill(WORK_ITEMS_TEMPLATE, { prNumber: data.prNumber, count: rows.length, rows: rows.join('\n') })
 		: fill(EMPTY_WORK_ITEMS, { prNumber: data.prNumber });
@@ -106,7 +114,7 @@ export function buildCommentBody(data) {
 		repository: data.repository,
 		prNumber: data.prNumber,
 		windowDays: data.windowDays,
-		cliPackage: data.cliPackage,
+		cliPackage: escapeMarkdown(String(data.cliPackage ?? '')),
 		updatedAt: data.updatedAt,
 	});
 }
