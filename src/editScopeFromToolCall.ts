@@ -51,16 +51,40 @@ const WRITE_TOOLS = new Set(['write', 'write_file', 'create', 'create_file', 'wr
 const MULTI_EDIT_TOOLS = new Set(['multiedit']);
 const SEARCH_REPLACE_TOOLS = new Set(['search_replace', 'searchreplace']);
 
+// The three parts of a SEARCH/REPLACE block, found one after the other. A single regex
+// with lazy `[\s\S]*?` bodies rescans the rest of the text from every header that has no
+// REPLACE after it, which is quadratic: a crafted 76 KB tool argument took ~27 s (PA-01).
+// The lookbehinds make each run of `<`, `=` or `>` a single match start.
+const SR_HEADER = /(?<!<)<{3,}\s*SEARCH\r?\n/g;
+const SR_DIVIDER = /\r?\n?(?<!=)={3,}\r?\n/g;
+const SR_FOOTER = /\r?\n?(?<!>)>{3,}\s*REPLACE/g;
+
+function execFrom(re: RegExp, text: string, from: number): RegExpExecArray | null {
+	re.lastIndex = from;
+	return re.exec(text);
+}
+
 /** Counts the lines of a Mistral Vibe SEARCH/REPLACE block body: SEARCH lines removed, REPLACE lines added. */
 function countSearchReplaceBlocks(content: string): { added: number; removed: number } | null {
-	const re = /<{3,}\s*SEARCH\r?\n([\s\S]*?)\r?\n?={3,}\r?\n([\s\S]*?)\r?\n?>{3,}\s*REPLACE/g;
 	let added = 0;
 	let removed = 0;
 	let matched = false;
-	for (let m = re.exec(content); m; m = re.exec(content)) {
+	let pos = 0;
+	for (;;) {
+		// Each search starts where the previous one ended, so the scan is linear. When a
+		// divider or footer is missing after this header, it is missing after every later one too.
+		const header = execFrom(SR_HEADER, content, pos);
+		if (!header) { break; }
+		const searchStart = header.index + header[0].length;
+		const divider = execFrom(SR_DIVIDER, content, searchStart);
+		if (!divider) { break; }
+		const replaceStart = divider.index + divider[0].length;
+		const footer = execFrom(SR_FOOTER, content, replaceStart);
+		if (!footer) { break; }
 		matched = true;
-		removed += countTextLines(m[1]);
-		added += countTextLines(m[2]);
+		removed += countTextLines(content.slice(searchStart, divider.index));
+		added += countTextLines(content.slice(replaceStart, footer.index));
+		pos = footer.index + footer[0].length;
 	}
 	return matched ? { added, removed } : null;
 }
