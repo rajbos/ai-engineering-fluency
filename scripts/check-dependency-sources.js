@@ -27,6 +27,18 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 
 const NPM_REGISTRY = 'https://registry.npmjs.org/';
+const NPM_REGISTRY_HOST = 'registry.npmjs.org';
+
+/** True only for an https URL whose host is exactly the public npm registry. */
+function isNpmRegistryUrl(value) {
+	if (typeof value !== 'string') return false;
+	try {
+		const url = new URL(value.trim());
+		return url.protocol === 'https:' && url.host === NPM_REGISTRY_HOST && !url.username && !url.password;
+	} catch {
+		return false;
+	}
+}
 
 /** Names we publish to npm. Both are under the @rajbos scope, which only the owner can publish to. */
 const OWNED_NPM_NAMES = Object.freeze([
@@ -51,7 +63,7 @@ const UNPUBLISHED_INTERNAL_NAMES = Object.freeze([
 ]);
 
 /** A dependency name matching this looks like one of ours and must be a name we publish. */
-const INTERNAL_LOOKING = /^@rajbos\/|ai-engineering-fluency|copilot-token-tracker/i;
+const INTERNAL_LOOKING = /^(?:@rajbos\/.*|.*ai-engineering-fluency.*|.*copilot-token-tracker.*)$/i;
 
 /** Well-known packages a typosquatter would imitate, in addition to our own direct dependencies. */
 const WELL_KNOWN_NAMES = Object.freeze([
@@ -210,7 +222,7 @@ function checkPnpmLock(text, relPath) {
 		const tarball = /tarball:\s*([^,}\s]+)/.exec(r);
 		if (/\b(repo|commit|directory|type):/.test(r)) {
 			findings.push(`${relPath}: ${e.key} resolves from a git repository or directory (${r})`);
-		} else if (tarball && !tarball[1].startsWith(NPM_REGISTRY)) {
+		} else if (tarball && !isNpmRegistryUrl(tarball[1])) {
 			findings.push(`${relPath}: ${e.key} resolves from ${tarball[1]}, not ${NPM_REGISTRY}`);
 		} else if (!/integrity:\s*sha512-/.test(r)) {
 			findings.push(`${relPath}: ${e.key} has no sha512 integrity hash`);
@@ -227,7 +239,7 @@ function checkNpmLock(lock, relPath) {
 		const i = key.lastIndexOf('node_modules/');
 		if (i < 0 || entry.link) continue; // workspace folder or a symlink to one
 		names.push(entry.name || key.slice(i + 'node_modules/'.length));
-		if (typeof entry.resolved !== 'string' || !entry.resolved.startsWith(NPM_REGISTRY)) {
+		if (!isNpmRegistryUrl(entry.resolved)) {
 			findings.push(`${relPath}: ${key} resolves from ${entry.resolved || '(nothing)'}, not ${NPM_REGISTRY}`);
 		} else if (typeof entry.integrity !== 'string' || !entry.integrity.startsWith('sha512-')) {
 			findings.push(`${relPath}: ${key} has no sha512 integrity hash`);
@@ -242,7 +254,7 @@ function checkNpmrc(text, relPath) {
 		const line = raw.trim();
 		if (!line || line.startsWith('#') || line.startsWith(';')) continue;
 		const m = /^((?:@[^:=\s]+:)?registry)\s*=\s*(.+)$/i.exec(line);
-		if (m && m[2].trim().replace(/\/?$/, '/') !== NPM_REGISTRY) {
+		if (m && !isNpmRegistryUrl(m[2])) {
 			findings.push(`${relPath}: ${m[1]} points at ${m[2].trim()}, not ${NPM_REGISTRY}`);
 		}
 	}
@@ -322,6 +334,7 @@ function run(repoRoot, files = listTrackedFiles(repoRoot)) {
 
 module.exports = {
 	NPM_REGISTRY,
+	isNpmRegistryUrl,
 	OWNED_NPM_NAMES,
 	UNPUBLISHED_INTERNAL_NAMES,
 	WELL_KNOWN_NAMES,

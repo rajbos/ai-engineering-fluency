@@ -25,6 +25,7 @@ const REPO_ROOT = findRepoRoot();
 type Result = { findings: string[] };
 const dep = requireFromHere(path.join(REPO_ROOT, 'scripts', 'check-dependency-sources.js')) as {
 	OWNED_NPM_NAMES: readonly string[];
+	isNpmRegistryUrl: (value: unknown) => boolean;
 	editDistance: (a: string, b: string, max?: number) => number;
 	findNearMiss: (name: string, known: Set<string>, allowlist?: readonly string[]) => string | null;
 	checkManifest: (manifest: unknown, relPath: string) => Result & { deps: { name: string; local: boolean }[] };
@@ -35,6 +36,17 @@ const dep = requireFromHere(path.join(REPO_ROOT, 'scripts', 'check-dependency-so
 	checkInternalName: (name: string, where: string) => string | null;
 	run: (repoRoot: string, files?: string[]) => string[];
 };
+
+/** Host of the first URL in a finding, parsed rather than substring-matched. */
+function hostIn(finding: string): string | null {
+	const m = /\b[a-z+]+:\/\/[^\s,)]+/i.exec(finding);
+	if (!m) return null;
+	try {
+		return new URL(m[0]).host;
+	} catch {
+		return null;
+	}
+}
 
 const SHA = 'sha512-' + 'A'.repeat(86) + '==';
 
@@ -84,8 +96,8 @@ test('pnpm lockfile: registry entries pass, tarball/git/missing-integrity entrie
 
 	const { findings } = dep.checkPnpmLock(lock, 'x/pnpm-lock.yaml');
 	assert.equal(findings.length, 4, findings.join('\n'));
-	assert.ok(findings.some((f) => f.includes('evil-tarball@1.0.0') && f.includes('attacker.example')));
-	assert.ok(findings.some((f) => f.includes('from-git@') && f.includes('codeload.github.com')));
+	assert.ok(findings.some((f) => f.includes('evil-tarball@1.0.0') && hostIn(f) === 'attacker.example'));
+	assert.ok(findings.some((f) => f.includes('from-git@') && hostIn(f) === 'codeload.github.com'));
 	assert.ok(findings.some((f) => f.includes('git-repo@1.0.0') && f.includes('git repository')));
 	assert.ok(findings.some((f) => f.includes('no-hash@1.0.0') && f.includes('integrity')));
 	assert.ok(!findings.some((f) => f.includes('@scope/ok') || f.includes('registry-tarball')));
@@ -108,8 +120,8 @@ test('npm lockfile: resolved must be registry.npmjs.org with a sha512 hash; link
 	const { findings, names } = dep.checkNpmLock(lock, 'p/package-lock.json');
 	assert.deepEqual(names, ['good', 'other-registry', 'git-dep', 'no-hash', 'real-name']);
 	assert.equal(findings.length, 3, findings.join('\n'));
-	assert.ok(findings.some((f) => f.includes('other-registry') && f.includes('npm.internal.example')));
-	assert.ok(findings.some((f) => f.includes('git-dep') && f.includes('git+ssh')));
+	assert.ok(findings.some((f) => f.includes('other-registry') && hostIn(f) === 'npm.internal.example'));
+	assert.ok(findings.some((f) => f.includes('git-dep') && hostIn(f) === 'github.com'));
 	assert.ok(findings.some((f) => f.includes('no-hash') && f.includes('integrity')));
 });
 
@@ -141,6 +153,18 @@ test('manifest: a package name outside the published/unpublished inventory fails
 	assert.match(dep.checkManifest({}, 'a').findings[0], /no "name"/);
 });
 
+test('registry URLs are compared by parsed host, not by prefix or substring', () => {
+	assert.equal(dep.isNpmRegistryUrl('https://registry.npmjs.org/a/-/a-1.0.0.tgz'), true);
+	assert.equal(dep.isNpmRegistryUrl('https://registry.npmjs.org'), true);
+	assert.equal(dep.isNpmRegistryUrl('http://registry.npmjs.org/a.tgz'), false);
+	assert.equal(dep.isNpmRegistryUrl('https://registry.npmjs.org.evil.example/a.tgz'), false);
+	assert.equal(dep.isNpmRegistryUrl('https://registry.npmjs.org@evil.example/a.tgz'), false);
+	assert.equal(dep.isNpmRegistryUrl('https://user:pw@registry.npmjs.org/a.tgz'), false);
+	assert.equal(dep.isNpmRegistryUrl('https://evil.example/registry.npmjs.org/a.tgz'), false);
+	assert.equal(dep.isNpmRegistryUrl('not a url'), false);
+	assert.equal(dep.isNpmRegistryUrl(undefined), false);
+});
+
 test('.npmrc: only registry.npmjs.org may be configured as a registry', () => {
 	const text = [
 		'# registry=https://commented.example/',
@@ -152,7 +176,7 @@ test('.npmrc: only registry.npmjs.org may be configured as a registry', () => {
 	const { findings } = dep.checkNpmrc(text, '.npmrc');
 	assert.equal(findings.length, 2, findings.join('\n'));
 	assert.ok(findings.some((f) => f.includes('@corp:registry')));
-	assert.ok(findings.some((f) => f.includes('mirror.example')));
+	assert.ok(findings.some((f) => hostIn(f) === 'mirror.example'));
 });
 
 test('internal names: only names we publish may come from the registry', () => {
