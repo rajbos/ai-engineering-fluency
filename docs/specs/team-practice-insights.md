@@ -220,11 +220,28 @@ pages never render this table.
 - `sharing-server/src/test/teamInsights.test.ts` — extend the projection allowlist with
   `practice`.
 
+## Client-side "promote to skill" prompt (#3048)
+
+The VS Code extension turns the anonymous candidate hashes back into something actionable,
+on the user's own machine only. After a successful Team Server upload, `SyncService`
+reads `practice.skillCandidates` from the existing authenticated `/api/team-insights?days=30`
+projection (`SharingServerUploadService.fetchTeamSkillCandidates`), and
+`matchTeamSkillCandidates` (src/teamSkillCandidates.ts) re-clusters the same local session
+sources per UTC day through `clusterSkillCandidates` — the one path the upload's
+`buildSkillCandidateAggregates` also uses — so a local cluster carries exactly the id the
+server aggregated it under. A candidate qualifies when at least two uploaders other than the
+viewer hit it. `vscode-extension/src/teamSkillPrompt.ts` then offers the best undismissed
+match ("Draft skill" / "Not this task" / "Don't show these"); "Draft skill" puts
+`buildSkillCreationPrompt` with the user's own example prompts into a new agent chat as a
+draft. Nothing new is uploaded and no server field changed. It uses the shared notification
+budget (kind `teamSkillCandidate`, at most once a week) and the
+`aiEngineeringFluency.teamSkillCandidates.notificationsEnabled` setting.
+
 ## Follow-up slices (not in this one)
 
 - Deeper trend analytics (week-over-week deltas, per-repository trend drill-down).
 - Client-side prompts/suggestions driven by the aggregates (e.g. "promote this candidate to
-  a skill").
+  a skill"): the VS Code part landed with #3048, see above; the desktop app does not prompt yet.
 
 Status after the host-coverage close-out: per-day practice trends (`practice.trends`,
 Team/You line chart) and the skill/MCP adoption bar charts landed in slice 4 (#2865), so

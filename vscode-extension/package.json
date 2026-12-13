@@ -593,6 +593,11 @@
           "default": true,
           "description": "%config.worktrees.notificationsEnabled.description%"
         },
+        "aiEngineeringFluency.teamSkillCandidates.notificationsEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "%config.teamSkillCandidates.notificationsEnabled.description%"
+        },
         "aiEngineeringFluency.serverMemories.enabled": {
           "type": "boolean",
           "default": true,
