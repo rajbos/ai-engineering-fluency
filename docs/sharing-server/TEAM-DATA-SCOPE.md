@@ -83,6 +83,14 @@ a group carry the same payload and are never summed twice.
   the same representative-row dedup as the totals, so multi-model days are not
   double-counted. Only the server-generated ISO day and two counts per point leave the
   database — no labels, no identity.
+- **Practice deltas** (`practice.deltas` in the projection, issue #3046, no new upload
+  field) compare each practice signal — correction moments, skill calls, skill-candidate
+  sessions and MCP calls — in the selected period with the N UTC dates immediately before
+  it (`previousStartDay`..`previousEndDay`). Each signal carries only six numbers: the team
+  total and your own total for both windows, plus the change percentage for each (`null`
+  when the previous window was zero). Totals use the same dedup as the trends and tables.
+  No labels, no peer rows, no per-peer deltas; `/team` renders them in the "Change vs
+  previous N days" card.
 - **Admin named practice view**: `/admin` (already the named surface) additionally lists
   these aggregates per GitHub login — skill-candidate sessions, distinct candidate
   hashes, correction totals and the top skills (≤5) — via `getAdminPracticeRows` joining
