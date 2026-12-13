@@ -201,7 +201,7 @@ repository to the signing key.
 |---|---|---|---|---|---|
 | DA-01 | I | Local caches or exports contain prompts, titles or repo URLs and sit world-readable | File permission review; confirm sensitive fields are off by default | Manual | Partial |
 | DA-02 | I | Share cards and exports reveal more than intended | Inspect output with sentinel data | PR | Gap |
-| DA-03 | I | Azure storage data and loader credentials | Review credential handling and the data classification of stored entities | Manual | Gap |
+| DA-03 | I | Azure storage data and loader credentials | Review credential handling and the data classification of stored entities | Manual | Done (reviewed: Entra ID is the default, the extension keeps the key in SecretStorage, the loader takes it only from `AZURE_STORAGE_KEY` and now redacts it from error output and tightens `--output` to `0600`; classification and the open CI account-key follow-up in `.github/skills/azure-storage-loader/SECURITY.md`) |
 | DA-04 | T | Badge app code fetched and run on a device | Verify source integrity and what the device can do with it | Manual | Gap |
 
 ## Cross-cutting: repudiation and logging

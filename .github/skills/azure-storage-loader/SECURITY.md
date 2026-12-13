@@ -8,7 +8,7 @@ Update it in the same PR as any change that adds or alters a trigger surface (se
 
 - `load-table-data.js` queries one Azure Table Storage table (default `usageAggDaily`),
   one partition per day, over HTTPS at `https://<storageAccount>.table.core.windows.net`
-  (`createTableClient`, line 212). `@azure/identity` additionally talks to Entra ID token
+  (`createTableClient`, line 225). `@azure/identity` additionally talks to Entra ID token
   endpoints when the default credential chain is used.
 - It writes the normalized entities (JSON or CSV) to the `--output` file when given,
   otherwise to stdout. Progress, counts and totals go to stderr.
@@ -19,32 +19,55 @@ Update it in the same PR as any change that adds or alters a trigger surface (se
 - Default: `DefaultAzureCredential` (Entra ID: whatever the `@azure/identity` chain finds,
   such as environment variables, `az login` or a managed identity).
 - Optional: an account key read from the `AZURE_STORAGE_KEY` environment variable
-  (`main`, line 487) and passed to `AzureNamedKeyCredential`. The old `--sharedKey`
-  argument is rejected, in both `--sharedKey <key>` and `--sharedKey=<key>` form, with an error that does not echo the value (line 74). The CI step
+  (`main`, line 503) and passed to `AzureNamedKeyCredential`. The old `--sharedKey`
+  argument is rejected, in both `--sharedKey <key>` and `--sharedKey=<key>` form, with an error that does not echo the value (line 70). The CI step
   in `.github/workflows/copilot-setup-steps.yml` maps `secrets.COPILOT_STORAGE_KEY` to that
   environment variable and no longer puts it on the command line.
-- The script itself never prints the key; stderr only says which auth mode is used (the
-  error handler does print `error.message` and the stack, lines 548-552).
+- The script itself never prints the key; stderr only says which auth mode is used. Error
+  text that could echo it (per-partition `error.message`, the fatal message and stack) goes
+  through `redactSecrets` with the key first (lines 197-206, 372, 569-573), the same
+  defense the extension applies with `safeStringifyError(e, secretsToRedact)`.
 
 ## Untrusted inputs parsed
 
 - Table entities returned by the storage account. Rows are written by every team member's
   client, so string fields (`model`, `workspaceName`, `machineName`, `userId`, ...) are
   attacker-influenceable text by anyone allowed to upload. They pass through
-  `normalizeEntity` / `sanitizeEntityString` (lines 235-307) before output.
+  `normalizeEntity` / `sanitizeEntityString` (lines 248-321) before output.
 - Command-line arguments (`--storageAccount`, `--tableName`, `--datasetId`, `--model`,
   `--workspaceId`, `--userId`, `--output`), which end up in the endpoint host, an OData
   filter and the output file path.
 
 ## What it writes and where
 
-- With `--output <path>`: that file only (parent directories created, new files created
-  with mode `0600`; `writeOutputFile`, lines 420-425). Nothing per-row goes to stdout.
+- With `--output <path>`: that file only (parent directories created, mode `0600` on POSIX
+  for new files and, via `chmod`, for an existing file it overwrites; `writeOutputFile`,
+  lines 433-445). Nothing per-row goes to stdout.
 - Without `--output`: the result goes to stdout, for interactive use.
 - In both cases the result is also kept in `module.exports.tresult`.
 - The payload contains `userId`, `machineName`, `workspaceName` and `workspaceId` per row.
   In CI it lands in `./usage-data/usage-agg-daily.json` (git-ignored), not the Actions log.
 - `example-usage.js` creates a `mkdtemp` directory under the OS temp dir and removes it.
+
+## Data classification of the stored entities (DA-03)
+
+Rows in `usageAggDaily` are written by the extension's backend sync
+(`vscode-extension/src/backend/storageTables.ts`). The loader reads only the fields below:
+`normalizeEntity` is an allowlist, so anything else on a row (for example `fluencyMetrics`)
+is dropped before output.
+
+| Field(s) | Class | When present |
+|---|---|---|
+| `inputTokens`, `outputTokens`, `interactions`, `day`, `model`, `schemaVersion`, `updatedAt` | Usage metrics: internal | Always |
+| `datasetId`, `partitionKey` | Configuration: internal | Always |
+| `workspaceId`, `machineId`, `rowKey` | Stable pseudonymous identifiers (raw or hashed per dataset, by sharing profile; `applyIdStrategies` in `src/teamServer/teamServerEntries.ts`): personal data when combined | Always (rowKey embeds model, workspace, machine and user IDs) |
+| `workspaceName`, `machineName` | Identifying (repository and host names) | Only with `backend.shareWorkspaceMachineNames` (default off) |
+| `userId`, `userKeyType` | Personal data; `entraObjectId` is a directory identifier | Only when a user identity is configured |
+| `shareWithTeam`, `consentAt` | Consent record | Only with team sharing and a user ID |
+
+The output is therefore personal data about the team and must stay local: the CI step
+writes it to the git-ignored `./usage-data/` and only counts reach the Actions log.
+No prompt text, file paths, titles or repository URLs are stored in these entities.
 
 ## External programs run
 
@@ -79,10 +102,10 @@ Update it in the same PR as any change that adds or alters a trigger surface (se
   the boolean `true`. Text fields are not type-checked: they are coerced with `String()`
   and then sanitized (an object becomes `"[object Object]"`), never passed through raw.
 - Totals (the loader's stderr summary and `example-usage.js`'s reports) are summed with
-  BigInt in `sumCounts` (lines 269-278), so many individually safe per-row counts cannot
+  BigInt in `sumCounts` (lines 282-291), so many individually safe per-row counts cannot
   overflow Number precision and produce an inexact total.
 - CSV cells that are strings starting with `=`, `+`, `-`, `@`, tab or CR are prefixed with
-  `'`; cells with commas, quotes or line breaks are quoted (`formatCsvCell`, lines 373-385).
+  `'`; cells with commas, quotes or line breaks are quoted (`formatCsvCell`, lines 386-398).
 - OData filter values are rejected if they contain `and`/`or`/`not` or newlines and have
   single quotes doubled; partition keys go through `sanitizeTableKey`.
 - Dates must match `YYYY-MM-DD`; `--format` is restricted to `json`/`csv`.
@@ -99,9 +122,17 @@ Update it in the same PR as any change that adds or alters a trigger surface (se
   the values as data.
 - Without `--output`, the dataset still goes to stdout, so an interactive run inside an
   agent session puts it in that transcript.
-- `--output` is not restricted to a directory; it overwrites any file the user can write,
-  and the `0600` mode applies only when the file is newly created.
+- `--output` is not restricted to a directory; it overwrites any file the user can write.
+  On Windows the file inherits the folder's ACL (Node's mode bits do not apply).
 - An environment variable is less exposed than argv but still readable by the same user
   (for example `/proc/<pid>/environ`) and inherited by child processes.
 - Per-partition query errors print the SDK's `error.message`, and fatal errors print the
-  stack, to stderr.
+  stack, to stderr, with the shared key redacted. Other identifiers (account name, partition
+  key, request IDs) are printed.
+- The Copilot setup workflow authenticates with a storage **account key**
+  (`COPILOT_STORAGE_KEY`), which grants full read/write/delete on the whole account, for a
+  job that only reads one table. Entra ID through GitHub OIDC (`azure/login` with a
+  federated credential and the `Storage Table Data Reader` role) would remove the long-lived
+  secret; a table-scoped read-only SAS with an expiry would at least narrow it. This is an
+  infrastructure change for the maintainer; the loader already supports Entra ID when
+  `AZURE_STORAGE_KEY` is unset.

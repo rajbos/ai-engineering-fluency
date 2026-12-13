@@ -191,6 +191,19 @@ function sanitizeTableKey(value) {
 	return result;
 }
 
+// Replace every occurrence of each secret in text with a placeholder, so an
+// SDK error message or stack trace that happens to echo the shared key is not
+// printed. Mirrors the extension's safeStringifyError(e, secretsToRedact).
+function redactSecrets(text, secrets) {
+	let result = String(text);
+	for (const secret of secrets || []) {
+		if (typeof secret === 'string' && secret.length > 0) {
+			result = result.split(secret).join('[REDACTED]');
+		}
+	}
+	return result;
+}
+
 // Build partition key for a specific dataset and day
 function buildPartitionKey(datasetId, dayKey) {
 	const raw = `ds:${datasetId}|d:${dayKey}`;
@@ -307,7 +320,7 @@ function normalizeEntity(entity, partitionKey, datasetId, dayKey) {
 }
 
 // Fetch entities from table for a date range
-async function fetchEntities(tableClient, datasetId, startDate, endDate, filters) {
+async function fetchEntities(tableClient, datasetId, startDate, endDate, filters, secretsToRedact = []) {
 	const dayKeys = getDayKeysInclusive(startDate, endDate);
 	const allEntities = [];
 
@@ -356,7 +369,7 @@ async function fetchEntities(tableClient, datasetId, startDate, endDate, filters
 
 			console.error(`    Found ${count} entities`);
 		} catch (error) {
-			console.error(`    Error querying partition ${partitionKey}:`, error.message);
+			console.error(`    Error querying partition ${partitionKey}:`, redactSecrets(error && error.message, secretsToRedact));
 		}
 	}
 
@@ -421,6 +434,12 @@ function writeOutputFile(outputPath, content) {
 	const resolved = path.resolve(outputPath);
 	fs.mkdirSync(path.dirname(resolved), { recursive: true });
 	fs.writeFileSync(resolved, content, { encoding: 'utf8', mode: 0o600 });
+	// The mode above applies only when the file is created. Tighten an existing
+	// file too, so overwriting an older, wider-permission export does not leave
+	// the per-user rows readable by others. (No effect on Windows ACLs.)
+	if (process.platform !== 'win32') {
+		fs.chmodSync(resolved, 0o600);
+	}
 	return resolved;
 }
 
@@ -481,10 +500,11 @@ async function main(argv = process.argv, env = process.env, createClient = creat
 	console.error('');
 
 	// Create table client
+	const sharedKey = env[SHARED_KEY_ENV_VAR] || null;
 	const tableClient = createClient(
 		args.storageAccount,
 		args.tableName,
-		env[SHARED_KEY_ENV_VAR] || null
+		sharedKey
 	);
 
 	// Fetch entities
@@ -497,7 +517,8 @@ async function main(argv = process.argv, env = process.env, createClient = creat
 			model: args.model,
 			workspaceId: args.workspaceId,
 			userId: args.userId
-		}
+		},
+		sharedKey ? [sharedKey] : []
 	);
 
 	console.error('');
@@ -545,10 +566,11 @@ if (require.main === module) {
 			process.exit(0);
 		})
 		.catch(error => {
+			const secrets = process.env[SHARED_KEY_ENV_VAR] ? [process.env[SHARED_KEY_ENV_VAR]] : [];
 			console.error('');
-			console.error('Error:', error.message || error);
-			if (error.stack) {
-				console.error('Stack trace:', error.stack);
+			console.error('Error:', redactSecrets((error && error.message) || error, secrets));
+			if (error && error.stack) {
+				console.error('Stack trace:', redactSecrets(error.stack, secrets));
 			}
 			process.exit(1);
 		});
@@ -561,6 +583,7 @@ module.exports = {
 	isValidDate,
 	getDayKeysInclusive,
 	sanitizeTableKey,
+	redactSecrets,
 	buildPartitionKey,
 	createTableClient,
 	sanitizeEntityString,

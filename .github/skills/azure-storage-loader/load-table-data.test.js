@@ -153,6 +153,57 @@ test('main with --output writes the file, takes the key from the env and reports
 	}
 });
 
+test('writeOutputFile tightens an existing wider-permission file to 0600', { skip: process.platform === 'win32' && 'POSIX modes only' }, () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asl-test-'));
+	try {
+		const target = path.join(dir, 'usage-agg-daily.json');
+		fs.writeFileSync(target, 'old', { mode: 0o644 });
+		fs.chmodSync(target, 0o644);
+		loader.writeOutputFile(target, '[]');
+		assert.equal(fs.statSync(target).mode & 0o777, 0o600);
+		assert.equal(fs.readFileSync(target, 'utf8'), '[]');
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test('redactSecrets replaces every occurrence of each secret and ignores empty ones', () => {
+	const key = 'SENTINEL-KEY+/abc==';
+	assert.equal(
+		loader.redactSecrets(`auth ${key} failed; retry ${key}`, [key]),
+		'auth [REDACTED] failed; retry [REDACTED]'
+	);
+	assert.equal(loader.redactSecrets('nothing here', ['', null, undefined]), 'nothing here');
+	assert.equal(loader.redactSecrets('plain', undefined), 'plain');
+	assert.equal(loader.redactSecrets(undefined, [key]), 'undefined');
+});
+
+test('main redacts the shared key from per-partition query errors', async () => {
+	const key = 'SENTINEL-SHARED-KEY-0123456789==';
+	const lines = [];
+	const originalError = console.error;
+	console.error = (...parts) => { lines.push(parts.join(' ')); };
+	try {
+		const result = await loader.main(
+			argv('--storageAccount', 'acct', ...VALID),
+			{ AZURE_STORAGE_KEY: key },
+			() => ({
+				// eslint-disable-next-line require-yield
+				async *listEntities() {
+					throw new Error(`Server rejected signature computed with ${key}`);
+				}
+			})
+		);
+		assert.equal(result.output, '[]');
+	} finally {
+		console.error = originalError;
+	}
+	const logged = lines.join('\n');
+	assert.ok(logged.includes('Error querying partition'), 'the error is still reported');
+	assert.ok(logged.includes('[REDACTED]'), 'the key is replaced by a placeholder');
+	assert.ok(!logged.includes(key), 'the key never reaches stderr');
+});
+
 test('main without --output leaves the result for stdout and uses Entra ID when no key is set', async () => {
 	let seenKey = 'unset';
 	const result = await loader.main(
