@@ -244,6 +244,9 @@ workflows:
         - 'flash-brew-digital/validate-skill@39c9da973b7ce3fd4d9632672a0c355bdd733d89'
         - 'pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115'
         - 'step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c'
+    '.github/workflows/verify-release-attestations.yml':
+        - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
+        - 'step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c'
     '.github/workflows/visualstudio-build.yml':
         - 'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9'
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'

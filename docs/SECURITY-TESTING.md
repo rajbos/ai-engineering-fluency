@@ -190,7 +190,7 @@ repository to the signing key.
 
 | Check | STRIDE | Threat | Check / pen-test action | Tier | Status |
 |---|---|---|---|---|---|
-| DS-01 | T | Released artifact differs from the built one | Artifact attestations verified in a release dry run (`gh attestation verify`) | Sched | Partial |
+| DS-01 | T | Released artifact differs from the built one | Artifact attestations verified with `gh attestation verify`. Each publish workflow attests its files and verifies them, and the release asset, in the same run. `.github/workflows/verify-release-attestations.yml` (weekly, and on demand for any tag) re-downloads the newest release asset of every component (VS Code and Visual Studio VSIX, JetBrains ZIP, desktop installer, CLI and sharing-server tarballs) and verifies it, pinned to this repository, the component's own publish workflow, the release tag or `main`, GitHub-hosted runners and SLSA v1 provenance, so an asset replaced after publishing fails the run. Logic in `scripts/verify-release-attestations.sh`, stub-tested by `verify-release-attestations.test.sh` on PRs that touch it. Dry runs attest nothing by design (no signed attestation for unreleased bytes). The container image is SS-15 | Sched | Have |
 | DS-02 | S | Lookalike listing of the extension on a marketplace | Periodic search and report of impostors | Sched | Gap |
 | DS-03 | T | Unneeded files (source maps, test data, `.env`) shipped in packages | Inspect each packaged artifact's file list in CI | PR | Gap |
 | DS-04 | I | Extension requests broader permissions or activation than needed | Review manifests (`package.json`, JetBrains `plugin.xml`, VS manifest) | Manual | Gap |
