@@ -34,7 +34,8 @@ export type UnsolicitedNotificationKind =
 	| 'insight'
 	| 'anomaly'
 	| 'worktreeFindings'
-	| 'newEditor';
+	| 'newEditor'
+	| 'teamSkillCandidate';
 
 export interface NotificationLedger {
 	/** Local `YYYY-MM-DD` of the last unsolicited notification of any kind. */

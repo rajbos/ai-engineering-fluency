@@ -83,6 +83,7 @@ import type {
   ServerMemoriesAnalysisView,
 } from '../../src/types';
 import { buildShareCardData, type ShareCardPeriodData } from './shareCardData';
+import { buildFluencyFeedbackIssueUrl } from './fluencyFeedbackIssue';
 import { buildFluencyScorePayload } from '../../src/teamServer/fluencyScorePayload';
 import {
 	ensureContextPressure,
@@ -11842,12 +11843,7 @@ Return ONLY the JSON object, no markdown formatting, no explanations.`;
 
 	private async maturityHandleShareToIssue(): Promise<void> {
 		const scores = await this.calculateMaturityScores();
-		const categorySections = scores.categories.map(c => {
-			const evidenceList = c.evidence.length > 0 ? c.evidence.map(e => `- ✅ ${e}`).join('\n') : '- No significant activity detected';
-			return `<h2>${c.icon} ${c.category} — Stage ${c.stage}</h2>\n\n${evidenceList}`;
-		}).join('\n\n');
-		const body = `<h2>${l10n.t('fluencyScoreFeedbackTitle')}</h2>\n\n**Overall Stage:** ${scores.overallLabel}\n\n${categorySections}\n\n<h2>Feedback</h2>\n<!-- Describe your feedback or suggestion here -->\n`;
-		const issueUrl = `https://github.com/rajbos/ai-engineering-fluency/issues/new?title=${encodeURIComponent('Fluency Score Feedback')}&body=${encodeURIComponent(body)}&labels=${encodeURIComponent('fluency-score')}`;
+		const issueUrl = buildFluencyFeedbackIssueUrl(l10n.t('fluencyScoreFeedbackTitle'), scores.overallLabel, scores.categories);
 		await vscode.env.openExternal(vscode.Uri.parse(issueUrl));
 	}
 

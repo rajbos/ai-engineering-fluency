@@ -4,6 +4,9 @@ All notable changes to the VS Code extension will be documented in this file.
 
 ## [Unreleased]
 
+### Features
+- Team Server: when a task you keep repeating is also one of your team's top skill candidates, hit by several teammates, a notification offers to turn it into a skill and drafts the skill-creation prompt (with your own example prompts) in a new chat for review. The match happens on your machine against the team's anonymous candidate hashes; nothing new is uploaded. At most once a week, dismissible per task, and off with `aiEngineeringFluency.teamSkillCandidates.notificationsEnabled` (#3048)
+
 ## [0.22.1] - 2026-12-12
 
 ### Bug Fixes

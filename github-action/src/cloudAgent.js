@@ -10,6 +10,12 @@ import { execFileSync } from 'node:child_process';
 
 const MAX_TASK_DETAILS = 100;
 
+/** A task id safe to put in an API path: a positive integer or a short [A-Za-z0-9_-] token. */
+export function isSafeTaskId(id) {
+	if (typeof id === 'number') { return Number.isSafeInteger(id) && id > 0; }
+	return typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(id);
+}
+
 function ghApi(token, path, jq) {
 	const args = ['api', path];
 	if (jq) { args.push('--jq', jq); }
@@ -33,7 +39,9 @@ export function collectCloudAgentCredits(token, owner, repo) {
 		let premium = 0;
 		for (const task of tasks.slice(0, MAX_TASK_DETAILS)) {
 			const id = task.id ?? task.task_id;
-			if (id === undefined || id === null) { continue; }
+			// The id comes from an API response and becomes part of the next `gh api` path, so only
+			// a plain id is accepted: no `/`, `..`, `?` or other path/query syntax.
+			if (!isSafeTaskId(id)) { continue; }
 			try {
 				const detail = JSON.parse(ghApi(token, `/agents/repos/${owner}/${repo}/tasks/${id}`));
 				for (const session of detail.sessions ?? []) {

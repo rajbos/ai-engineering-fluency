@@ -26,6 +26,7 @@ import {
 } from "./services/queryService";
 import { SharingServerUploadService } from "./services/sharingServerUploadService";
 import { SyncService } from "./services/syncService";
+import { createTeamSkillCandidatePrompt } from "../teamSkillPrompt";
 import { BackendUtility } from "./services/utilityService";
 import type { BackendQueryFilters, BackendSettings } from "./settings";
 import type { SyncResult } from "./types";
@@ -148,6 +149,7 @@ export class BackendFacade {
         },
         updateTokenStats: deps.updateTokenStats,
         getGithubToken: deps.getGithubToken,
+        onTeamSkillCandidateMatches: deps.context ? createTeamSkillCandidatePrompt(deps.context, deps.warn) : undefined,
         getEditorLabel: deps.getEditorLabel,
       },
       this.credentialService,

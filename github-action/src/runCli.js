@@ -8,6 +8,8 @@
  */
 import { spawnSync } from 'node:child_process';
 
+import { toLogLine } from './sanitize.js';
+
 const CLI_TIMEOUT_MS = 10 * 60_000;
 
 /**
@@ -64,7 +66,7 @@ export async function runWorkItemsJson({ cliVersion, windowDays, repository, prN
 		return empty;
 	}
 	if (result.status !== 0) {
-		console.warn(`[pr-ai-cost] CLI exited with ${result.status}; stderr: ${String(result.stderr).slice(0, 500)}`);
+		console.warn(`[pr-ai-cost] CLI exited with ${result.status}; stderr: ${toLogLine(result.stderr)}`);
 		return empty;
 	}
 	try {
@@ -72,7 +74,7 @@ export async function runWorkItemsJson({ cliVersion, windowDays, repository, prN
 		if (!parsed || !Array.isArray(parsed.items)) { throw new Error('payload has no items array'); }
 		return parsed;
 	} catch (err) {
-		console.warn(`[pr-ai-cost] could not parse CLI JSON output (${err.message}); continuing without local data`);
+		console.warn(`[pr-ai-cost] could not parse CLI JSON output (${toLogLine(err.message)}); continuing without local data`);
 		return empty;
 	}
 }

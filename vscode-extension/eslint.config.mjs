@@ -104,6 +104,13 @@ export default [
         "no-throw-literal": "warn",
         semi: "warn",
 
+        // PA-04 (docs/SECURITY-TESTING.md): never evaluate a string as code. Session logs and
+        // webview messages are untrusted. src/test/dynamicCodeGate.test.ts also scans the
+        // projects this config does not lint, and scripts embedded in template-literal HTML.
+        "no-eval": "error",
+        "no-new-func": "error",
+        "no-implied-eval": "error",
+
         // HTML sinks (see htmlSinkSelectors) and blocking imports (see blockingImport).
         "no-restricted-syntax": ["error", ...htmlSinkSelectors, blockingImport],
 
