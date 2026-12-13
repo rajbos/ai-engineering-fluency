@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import { randomBytes } from 'crypto';
 import { buildDiagnosticReport, buildPanelHtml as buildPanelPage, buildPanelUpdate as buildPanelUpdatePayload, computeFluencyScore, teamServerDiagnostics, sessionEditorName, VSCODE_THEME_VARS, PANEL_ASSET_PREFIX, type PanelHost, type PanelDataSource, type PanelId } from './panelPage';
 import { canPushPanelUpdate } from './panelUpdate';
+import { checkLocalPath, checkOpenFilePath, collectConfigFilePaths, isFromWindowMainFrame, parseCopyText, parseWebviewMessage } from './ipcGuards';
 import { checkForUpdates, getUpdateState, installUpdate, startUpdateChecks } from './updater';
 import { DesktopTeamServerSync, isGitHubSignInConfigured, type TeamServerStatus } from './teamServer';
 import { buildTeamServerPageHtml } from './teamServerPage';
@@ -1124,7 +1125,8 @@ function pushTeamServerStateToDiagnostics(): void {
 function registerIpcHandlers(): void {
     // Whether the page's input-delay observer is running (reported once per page load), so a quiet
     // report can be told apart from an observer that never worked.
-    ipcMain.on('input-observer-status', (_event, value: unknown) => {
+    ipcMain.on('input-observer-status', (event, value: unknown) => {
+        if (!isFromWindowMainFrame(event, mainWindow)) { return; }
         const status = parseInputObserverStatus(value);
         if (!status) { return; }
         responsiveness.recordInputObserverStatus(status);
@@ -1133,14 +1135,20 @@ function registerIpcHandlers(): void {
     });
 
     // The page's own input delay (a busy page, not a busy main process), reported by the preload.
-    ipcMain.on('input-delay', (_event, value: unknown) => {
+    ipcMain.on('input-delay', (event, value: unknown) => {
+        if (!isFromWindowMainFrame(event, mainWindow)) { return; }
         const report = parseInputDelayReport(value);
         if (!report) { return; }
         responsiveness.recordInputDelay(report, currentPanel);
         console.warn(`[responsiveness] page on "${currentPanel}" took ${report.delayMs} ms to start handling a ${report.name} event`);
     });
 
-    ipcMain.on('webview-message', async (_event, message: { command: string; [key: string]: unknown }, meta?: unknown) => {
+    // Every argument is checked here (DK-02, ipcGuards.ts): only the panel window may send, and a
+    // field the page supplies never names an arbitrary file, URL or clipboard payload.
+    ipcMain.on('webview-message', async (event, rawMessage: unknown, meta?: unknown) => {
+        if (!isFromWindowMainFrame(event, mainWindow)) { return; }
+        const message = parseWebviewMessage(rawMessage);
+        if (!message) { return; }
         // The preload stamps each click's message. A large gap means the main process was busy when it
         // arrived; the same click shows as input delay instead when the page itself was busy.
         const latency = clickLatencyMs(meta, Date.now());
@@ -1186,8 +1194,8 @@ function registerIpcHandlers(): void {
                 // showing it in Explorer never executes anything. Session entries
                 // from DB-backed editors are virtual paths (`opencode.db#<id>`),
                 // so resolve to the file that actually exists on disk first.
-                const requested = message.command === 'openSessionFile' ? message.file : message.path;
-                if (typeof requested !== 'string' || !requested) { break; }
+                const requested = checkLocalPath(message.command === 'openSessionFile' ? message.file : message.path, message.command, console.warn);
+                if (!requested) { break; }
                 const target = getSessionBackingPath(requested);
                 if (fs.existsSync(target)) {
                     shell.showItemInFolder(target);
@@ -1196,7 +1204,10 @@ function registerIpcHandlers(): void {
             }
 
             case 'copyText':
-                if (typeof message.text === 'string') { clipboard.writeText(message.text); }
+                {
+                    const text = parseCopyText(message.text);
+                    if (text !== undefined) { clipboard.writeText(text); }
+                }
                 break;
 
             case 'copyReport':
@@ -1219,11 +1230,14 @@ function registerIpcHandlers(): void {
                 break;
 
 
-            case 'openFile':
-                if (typeof message.path === 'string' && message.path) {
-                    shell.openPath(message.path);
-                }
+            case 'openFile': {
+                // Only a config or skill file the app found for Usage Analysis (its tool-curation
+                // links); any other path the page names is refused.
+                const discovered = collectConfigFilePaths(cachedUsageStats);
+                const target = checkOpenFilePath(message.path, discovered, 'openFile', console.warn);
+                if (target) { void shell.openPath(target); }
                 break;
+            }
 
             // Diagnostics' GitHub and Team Server buttons. Sign-in is the Team Server window's
             // device flow, so "Authenticate" and "Configure" both open that window; the view
