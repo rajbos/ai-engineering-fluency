@@ -22,7 +22,7 @@
     "check:installer": "node ../scripts/validate-desktop-installer.js",
     "check:fuses": "node ../scripts/validate-desktop-fuses.js --config-only",
     "check:fuses:packaged": "node ../scripts/validate-desktop-fuses.js",
-    "test": "esbuild src/test/teamServerSettings.test.ts src/test/teamServerUpload.test.ts src/test/teamServerToken.test.ts src/test/displaySettings.test.ts src/test/responsiveness.test.ts src/test/jobProtocol.test.ts src/test/jobHandlers.test.ts src/test/panelUpdate.test.ts src/test/ipcGuards.test.ts src/test/electronFuses.test.ts --bundle --platform=node --format=cjs --outdir=.unit-test --log-level=warning && node --test .unit-test/",
+    "test": "esbuild src/test/teamServerSettings.test.ts src/test/teamServerUpload.test.ts src/test/teamServerToken.test.ts src/test/displaySettings.test.ts src/test/responsiveness.test.ts src/test/jobProtocol.test.ts src/test/jobHandlers.test.ts src/test/panelUpdate.test.ts src/test/ipcGuards.test.ts src/test/navigationPolicy.test.ts src/test/electronFuses.test.ts --bundle --platform=node --format=cjs --outdir=.unit-test --log-level=warning && node --test .unit-test/",
     "check": "pnpm run check-types && pnpm run check:contract && pnpm run check:shell && pnpm run check:fuses && pnpm test"
   },
   "dependencies": {
