@@ -38,7 +38,8 @@
     "./package.json": "./package.json"
   },
   "files": [
-    "dist/**/*"
+    "dist/**/*",
+    "!dist/**/*.map"
   ],
   "scripts": {
     "build": "node esbuild.js",
