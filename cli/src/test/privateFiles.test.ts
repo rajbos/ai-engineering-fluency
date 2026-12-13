@@ -11,11 +11,13 @@ import { getCachePath, saveCache, setCached, writeFileAtomic } from '../cliCache
 import { CLI_CONFIG_VERSION, loadCliConfig, saveCliConfig } from '../config';
 import type { SessionData } from '../helpers';
 
-const posixOnly = { skip: process.platform === 'win32' ? 'no POSIX mode bits on Windows' : false };
+const POSIX = process.platform !== 'win32';
 const WEBHOOK = 'https://hooks.example.test/DA01-SENTINEL-webhook-secret';
 
-function modeOf(p: string): number {
-	return fs.statSync(p).mode & 0o777;
+/** Assert the POSIX mode; on Windows (no mode bits) only that the path exists. */
+function assertMode(p: string, expected: number, message?: string): void {
+	const mode = fs.statSync(p).mode & 0o777;
+	if (POSIX) { assert.equal(mode, expected, message ?? `${p} is 0o${mode.toString(8)}`); }
 }
 
 function withTempHome(t: { after: (fn: () => void) => void }): string {
@@ -31,22 +33,22 @@ function withTempHome(t: { after: (fn: () => void) => void }): string {
 	return home;
 }
 
-test('saveCliConfig writes the webhook-bearing config 0o600 in a 0o700 directory', posixOnly, t => {
+test('saveCliConfig writes the webhook-bearing config 0o600 in a 0o700 directory', t => {
 	const home = withTempHome(t);
 	const configPath = path.join(home, 'new-config-dir', 'config.json');
 	saveCliConfig({ version: CLI_CONFIG_VERSION, digest: { webhookUrl: WEBHOOK } }, configPath);
-	assert.equal(modeOf(configPath), 0o600);
-	assert.equal(modeOf(path.dirname(configPath)), 0o700);
+	assertMode(configPath, 0o600);
+	assertMode(path.dirname(configPath), 0o700);
 	assert.equal(loadCliConfig(configPath).digest?.webhookUrl, WEBHOOK);
 });
 
-test('re-saving over a world-readable config narrows it to 0o600', posixOnly, t => {
+test('re-saving over a world-readable config narrows it to 0o600', t => {
 	const home = withTempHome(t);
 	const configPath = path.join(home, 'config.json');
 	fs.writeFileSync(configPath, '{}');
 	fs.chmodSync(configPath, 0o644);
 	saveCliConfig({ version: CLI_CONFIG_VERSION, digest: { webhookUrl: WEBHOOK } }, configPath);
-	assert.equal(modeOf(configPath), 0o600);
+	assertMode(configPath, 0o600);
 });
 
 test('writeFileAtomic writes content and leaves no temp file', t => {
@@ -57,12 +59,12 @@ test('writeFileAtomic writes content and leaves no temp file', t => {
 	assert.deepEqual(fs.readdirSync(home), ['out.json']);
 });
 
-test('the CLI session cache is saved 0o600 in a 0o700 directory', posixOnly, t => {
+test('the CLI session cache is saved 0o600 in a 0o700 directory', t => {
 	withTempHome(t);
-	setCached('/sessions/da01.jsonl', 1, 1, { file: '/sessions/da01.jsonl' } as unknown as SessionData);
+	setCached('/sessions/da01.jsonl', 1, 1, { file: '/sessions/da01.jsonl', lastModified: new Date('2026-11-01T00:00:00Z'), tokens: 1, interactions: 1, modelUsage: {} } as unknown as SessionData);
 	saveCache();
 	const cachePath = getCachePath();
 	assert.ok(fs.existsSync(cachePath), 'cache was written');
-	assert.equal(modeOf(cachePath), 0o600);
-	assert.equal(modeOf(path.dirname(cachePath)), 0o700);
+	assertMode(cachePath, 0o600);
+	assertMode(path.dirname(cachePath), 0o700);
 });

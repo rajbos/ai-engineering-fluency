@@ -13,7 +13,7 @@ import {
 import { writeJsonEnvelopeIncrementally } from '../utils/incrementalJsonWriter';
 import { createEmptyIndex, indexSession, loadSearchIndexFromDisk, saveSearchIndexToDisk } from '../sessionSearchIndex';
 
-const posixOnly = { skip: process.platform === 'win32' ? 'no POSIX mode bits on Windows' : false };
+const POSIX = process.platform !== 'win32';
 const SENTINEL = 'DA01-SENTINEL-prompt-text';
 
 function tempDir(t: { after: (fn: () => void) => void }): string {
@@ -22,8 +22,10 @@ function tempDir(t: { after: (fn: () => void) => void }): string {
 	return dir;
 }
 
-function modeOf(p: string): number {
-	return fs.statSync(p).mode & 0o777;
+/** Assert the POSIX mode; on Windows (no mode bits) only that the path exists. */
+function assertMode(p: string, expected: number, message?: string): void {
+	const mode = fs.statSync(p).mode & 0o777;
+	if (POSIX) { assert.equal(mode, expected, message ?? `${p} is 0o${mode.toString(8)}`); }
 }
 
 /** A file left world-readable by an older version (or a crashed run), to prove it gets narrowed. */
@@ -44,29 +46,29 @@ test('writePrivateTempFile writes the content', async t => {
 	assert.equal(fs.readFileSync(path.join(dir, 'a.tmp'), 'utf8'), SENTINEL);
 });
 
-test('new files are 0o600, and a leftover world-readable temp file is narrowed', posixOnly, async t => {
+test('new files are 0o600, and a leftover world-readable temp file is narrowed', async t => {
 	const dir = tempDir(t);
 	const fresh = path.join(dir, 'fresh.tmp');
 	const leftover = path.join(dir, 'leftover.tmp');
 	worldReadable(leftover);
 	await writePrivateTempFile(fresh, SENTINEL);
 	await writePrivateTempFile(leftover, SENTINEL);
-	assert.equal(modeOf(fresh), PRIVATE_FILE_MODE);
-	assert.equal(modeOf(leftover), PRIVATE_FILE_MODE);
+	assertMode(fresh, PRIVATE_FILE_MODE);
+	assertMode(leftover, PRIVATE_FILE_MODE);
 });
 
-test('mkdirPrivate creates owner-only directories but leaves existing ones alone', posixOnly, async t => {
+test('mkdirPrivate creates owner-only directories but leaves existing ones alone', async t => {
 	const dir = tempDir(t);
 	const shared = path.join(dir, 'shared');
 	fs.mkdirSync(shared);
 	fs.chmodSync(shared, 0o755);
 	await mkdirPrivate(path.join(shared, 'ours', 'nested'));
-	assert.equal(modeOf(path.join(shared, 'ours')), PRIVATE_DIR_MODE);
-	assert.equal(modeOf(path.join(shared, 'ours', 'nested')), PRIVATE_DIR_MODE);
-	assert.equal(modeOf(shared), 0o755, 'an existing (possibly editor-owned) parent keeps its mode');
+	assertMode(path.join(shared, 'ours'), PRIVATE_DIR_MODE);
+	assertMode(path.join(shared, 'ours', 'nested'), PRIVATE_DIR_MODE);
+	assertMode(shared, 0o755, 'an existing (possibly editor-owned) parent keeps its mode');
 });
 
-test('the session search index (prompt text) is saved owner-only', posixOnly, async t => {
+test('the session search index (prompt text) is saved owner-only', async t => {
 	const dir = tempDir(t);
 	const indexPath = path.join(dir, 'search', 'index.json');
 	fs.mkdirSync(path.dirname(indexPath));
@@ -77,27 +79,27 @@ test('the session search index (prompt text) is saved owner-only', posixOnly, as
 		messages: [{ role: 'user', text: SENTINEL, timestamp: null, model: null, turnNumber: 1 }],
 	});
 	await saveSearchIndexToDisk(index, indexPath);
-	assert.equal(modeOf(indexPath), PRIVATE_FILE_MODE, 'replacing a 0o644 index must not keep 0o644');
+	assertMode(indexPath, PRIVATE_FILE_MODE, 'replacing a 0o644 index must not keep 0o644');
 	const reloaded = await loadSearchIndexFromDisk(indexPath);
 	assert.ok(reloaded.byFile['/sessions/a.jsonl'] !== undefined, 'the index still round-trips');
 });
 
-test('the search index directory is created owner-only', posixOnly, async t => {
+test('the search index directory is created owner-only', async t => {
 	const dir = tempDir(t);
 	const indexPath = path.join(dir, 'fresh-search-dir', 'index.json');
 	await saveSearchIndexToDisk(createEmptyIndex(), indexPath);
-	assert.equal(modeOf(path.dirname(indexPath)), PRIVATE_DIR_MODE);
-	assert.equal(modeOf(indexPath), PRIVATE_FILE_MODE);
+	assertMode(path.dirname(indexPath), PRIVATE_DIR_MODE);
+	assertMode(indexPath, PRIVATE_FILE_MODE);
 });
 
-test('the incremental snapshot writer creates and narrows its file to 0o600', posixOnly, async t => {
+test('the incremental snapshot writer creates and narrows its file to 0o600', async t => {
 	const dir = tempDir(t);
 	const fresh = path.join(dir, 'snapshot.json.tmp');
 	const leftover = path.join(dir, 'leftover.json.tmp');
 	worldReadable(leftover);
 	await writeJsonEnvelopeIncrementally(fresh, { v: 1 }, 'entries', { '/home/u/repo': { title: SENTINEL } });
 	await writeJsonEnvelopeIncrementally(leftover, { v: 1 }, 'entries', {});
-	assert.equal(modeOf(fresh), PRIVATE_FILE_MODE);
-	assert.equal(modeOf(leftover), PRIVATE_FILE_MODE);
+	assertMode(fresh, PRIVATE_FILE_MODE);
+	assertMode(leftover, PRIVATE_FILE_MODE);
 	assert.deepEqual(JSON.parse(fs.readFileSync(fresh, 'utf8')), { v: 1, entries: { '/home/u/repo': { title: SENTINEL } } });
 });
