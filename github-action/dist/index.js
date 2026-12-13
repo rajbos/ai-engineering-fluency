@@ -2,6 +2,51 @@
 import { appendFileSync, readFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
 
+// src/outputs.js
+function formatOutputValue(value) {
+  if (typeof value === "boolean") {
+    return value ? "true" : "false";
+  }
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) {
+      throw new Error(`invalid output value: ${value}`);
+    }
+    return String(value);
+  }
+  if (typeof value === "string" && /^[\x21-\x7e]*$/.test(value)) {
+    return value;
+  }
+  throw new Error("invalid output value: expected a number, boolean or single-token string");
+}
+function finiteOrZero(value) {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+// src/sanitize.js
+var CONTROL_AND_INVISIBLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u{E0000}-\u{E007F}]/gu;
+function sanitizeText(text, maxLength = 80) {
+  if (typeof text !== "string") {
+    return "";
+  }
+  return text.replace(CONTROL_AND_INVISIBLE, "").replace(/[<>]/g, "").replace(/\s+/g, " ").trim().slice(0, maxLength);
+}
+var ZWSP = "&#8203;";
+function escapeMarkdown(text) {
+  if (typeof text !== "string") {
+    return "";
+  }
+  return text.replace(/&/g, "&amp;").replace(/[\\`*_{}[\]()!|~]/g, "\\$&").replace(/[@#]/g, `$&${ZWSP}`).replace(/:\/\//g, `:${ZWSP}//`).replace(/www\./gi, (m) => `${m.slice(0, 3)}${ZWSP}.`);
+}
+function commentText(text, maxLength = 80) {
+  return escapeMarkdown(sanitizeText(text, maxLength));
+}
+function toLogLine(text, maxLength = 500) {
+  return String(text ?? "").replace(/[\r\n\u2028\u2029]+/g, " ").slice(0, maxLength);
+}
+function isValidCliVersion(version) {
+  return typeof version === "string" && /^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/.test(version);
+}
+
 // src/commentTemplate.js
 var COMMENT_MARKER = "<!-- ai-engineering-fluency:pr-ai-cost:v1 -->";
 var TEMPLATE = `${COMMENT_MARKER}
@@ -61,15 +106,18 @@ function fill(template, values) {
   return template.replace(/\{\{(\w+)\}\}/g, (all, key) => key in values ? String(values[key]) : all);
 }
 function buildCommentBody(data) {
-  const rows = (data.items ?? []).slice(0, 10).map((item) => fill(WORK_ITEM_ROW, {
-    title: item.title || item.id,
-    sessions: item.sessions?.length ?? 0,
-    tokens: formatTokens(item.tokens ?? 0),
-    cost: item.costUsd ? `, ${formatUsd(item.costUsd)} est.` : "",
-    credits: item.copilotCredits ? `, ${formatCredits(item.copilotCredits)} AI credits` : "",
-    corrections: item.corrections ? `, ${item.corrections} corrections` : "",
-    editors: (item.editors ?? []).join(", ")
-  }));
+  const rows = (data.items ?? []).slice(0, 10).map((item) => {
+    const corrections = finiteOrZero(item.corrections);
+    return fill(WORK_ITEM_ROW, {
+      title: commentText(item.title || (typeof item.id === "string" ? item.id : "")),
+      sessions: Array.isArray(item.sessions) ? item.sessions.length : 0,
+      tokens: formatTokens(item.tokens ?? 0),
+      cost: finiteOrZero(item.costUsd) > 0 ? `, ${formatUsd(item.costUsd)} est.` : "",
+      credits: finiteOrZero(item.copilotCredits) > 0 ? `, ${formatCredits(item.copilotCredits)} AI credits` : "",
+      corrections: corrections > 0 ? `, ${corrections} corrections` : "",
+      editors: (Array.isArray(item.editors) ? item.editors : []).map((e) => commentText(e, 40)).filter(Boolean).join(", ")
+    });
+  });
   const workItemsSection = rows.length > 0 ? fill(WORK_ITEMS_TEMPLATE, { prNumber: data.prNumber, count: rows.length, rows: rows.join("\n") }) : fill(EMPTY_WORK_ITEMS, { prNumber: data.prNumber });
   return fill(TEMPLATE, {
     localSessions: cell(data.local.sessions, String(data.local.sessions)),
@@ -89,38 +137,32 @@ function buildCommentBody(data) {
     repository: data.repository,
     prNumber: data.prNumber,
     windowDays: data.windowDays,
-    cliPackage: data.cliPackage,
+    cliPackage: escapeMarkdown(String(data.cliPackage ?? "")),
     updatedAt: data.updatedAt
   });
 }
 
-// src/outputs.js
-function formatOutputValue(value) {
-  if (typeof value === "boolean") {
-    return value ? "true" : "false";
-  }
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) {
-      throw new Error(`invalid output value: ${value}`);
+// src/redact.js
+function redactSecrets(text, secrets) {
+  let out = String(text);
+  for (const secret of secrets) {
+    if (typeof secret === "string" && secret.length > 0) {
+      out = out.split(secret).join("[REDACTED]");
     }
-    return String(value);
   }
-  if (typeof value === "string" && /^[\x21-\x7e]*$/.test(value)) {
-    return value;
-  }
-  throw new Error("invalid output value: expected a number, boolean or single-token string");
+  return out;
 }
-function finiteOrZero(value) {
-  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+async function errorDetail(response, token, maxLength) {
+  const body = await response.text().catch(() => "");
+  return redactSecrets(body, [token]).slice(0, maxLength);
 }
-
-// src/sanitize.js
-var CONTROL_AND_INVISIBLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u{E0000}-\u{E007F}]/gu;
-function sanitizeText(text, maxLength = 80) {
-  if (typeof text !== "string") {
-    return "";
+async function parseJsonBody(response, what) {
+  const text = await response.text();
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`${what} returned a body that is not JSON`);
   }
-  return text.replace(CONTROL_AND_INVISIBLE, "").replace(/[<>]/g, "").trim().slice(0, maxLength);
 }
 
 // src/github.js
@@ -138,10 +180,10 @@ async function request(token, method, path, body) {
     body: body !== void 0 ? JSON.stringify(body) : void 0
   });
   if (!response.ok) {
-    const detail = await response.text().catch(() => "");
-    throw new Error(`GitHub API ${method} ${path} failed: ${response.status} ${detail.slice(0, 300)}`);
+    const detail = await errorDetail(response, token, 300);
+    throw new Error(`GitHub API ${method} ${path} failed: ${response.status} ${toLogLine(detail, 300)}`);
   }
-  return response.status === 204 ? null : await response.json();
+  return response.status === 204 ? null : await parseJsonBody(response, `GitHub API ${method} ${path}`);
 }
 async function findMarkerComment(token, owner, repo, prNumber) {
   const comments = await request(
@@ -220,7 +262,7 @@ async function runWorkItemsJson({ cliVersion, windowDays, repository, prNumber, 
     return empty;
   }
   if (result.status !== 0) {
-    console.warn(`[pr-ai-cost] CLI exited with ${result.status}; stderr: ${String(result.stderr).slice(0, 500)}`);
+    console.warn(`[pr-ai-cost] CLI exited with ${result.status}; stderr: ${toLogLine(result.stderr)}`);
     return empty;
   }
   try {
@@ -230,7 +272,7 @@ async function runWorkItemsJson({ cliVersion, windowDays, repository, prNumber, 
     }
     return parsed;
   } catch (err) {
-    console.warn(`[pr-ai-cost] could not parse CLI JSON output (${err.message}); continuing without local data`);
+    console.warn(`[pr-ai-cost] could not parse CLI JSON output (${toLogLine(err.message)}); continuing without local data`);
     return empty;
   }
 }
@@ -238,6 +280,12 @@ async function runWorkItemsJson({ cliVersion, windowDays, repository, prNumber, 
 // src/cloudAgent.js
 import { execFileSync } from "node:child_process";
 var MAX_TASK_DETAILS = 100;
+function isSafeTaskId(id) {
+  if (typeof id === "number") {
+    return Number.isSafeInteger(id) && id > 0;
+  }
+  return typeof id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(id);
+}
 function ghApi(token, path, jq) {
   const args = ["api", path];
   if (jq) {
@@ -263,7 +311,7 @@ function collectCloudAgentCredits(token, owner, repo) {
     let premium = 0;
     for (const task of tasks.slice(0, MAX_TASK_DETAILS)) {
       const id = task.id ?? task.task_id;
-      if (id === void 0 || id === null) {
+      if (!isSafeTaskId(id)) {
         continue;
       }
       try {
@@ -301,10 +349,10 @@ async function request2(baseUrl, token, method, path, body) {
     signal: AbortSignal.timeout(3e4)
   });
   if (!response.ok) {
-    const detail = await response.text().catch(() => "");
-    throw new Error(`sharing server ${method} ${path} failed: ${response.status} ${detail.slice(0, 200)}`);
+    const detail = await errorDetail(response, token, 200);
+    throw new Error(`sharing server ${method} ${path} failed: ${response.status} ${toLogLine(detail, 200)}`);
   }
-  return response.json();
+  return parseJsonBody(response, `sharing server ${method} ${path}`);
 }
 async function getPrAiSpend(baseUrl, token, owner, repo, prNumber) {
   try {
@@ -372,7 +420,7 @@ function setOutput(name, value) {
 `);
 }
 function fail(message) {
-  console.error(`[pr-ai-cost] ${message}`);
+  console.error(`[pr-ai-cost] ${redactSecrets(message, [input("github-token"), input("sharing-server-token")])}`);
   process.exitCode = 1;
 }
 function readEvent() {
@@ -395,7 +443,10 @@ async function main() {
   const serverUrl = input("sharing-server-url").replace(/\/$/, "");
   const serverToken = input("sharing-server-token");
   const windowDays = Number.parseInt(input("window-days", "30"), 10) || 30;
-  const cliVersion = input("cli-version", "latest");
+  const cliVersion = input("cli-version", "latest") || "latest";
+  if (!isValidCliVersion(cliVersion)) {
+    throw new Error("invalid cli-version (expected an npm version such as 0.8.1, or a dist-tag such as latest)");
+  }
   const includeCloudAgent = inputBool("include-cloud-agent", false);
   const [owner, repo] = (process.env.GITHUB_REPOSITORY || "").split("/");
   if (!owner || !repo) {

@@ -85,6 +85,27 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(len(data["label"]), 24)
         self.assertEqual(len(data["categories"][0][0]), 16)
 
+    def test_huge_counts_rejected(self):
+        # A number this big would overflow float division in compact() and crash the drawing code.
+        huge = 10 ** 400
+        for overrides in (
+            {"days": [["2026-10-01", huge, 1]]},
+            {"days": [["2026-10-01", 1, huge]]},
+            {"tokens30": huge},
+            {"sessions30": fd.MAX_COUNT + 1},
+            {"today": [huge, 1]},
+        ):
+            with self.assertRaises(ValueError, msg=str(list(overrides))):
+                fd.parse(payload(**overrides))
+        self.assertEqual(fd.parse(payload(tokens30=fd.MAX_COUNT))["tokens30"], fd.MAX_COUNT)
+
+    def test_category_count_is_capped(self):
+        data = fd.parse(payload(categories=[["c%d" % i, 2] for i in range(50)]))
+        self.assertEqual(len(data["categories"]), fd.MAX_CATEGORIES)
+
+    def test_updated_text_is_cut(self):
+        self.assertEqual(len(fd.parse(payload(updated="9" * 500))["updated"]), 32)
+
 
 class LoadTests(unittest.TestCase):
     def write(self, text):
@@ -105,6 +126,11 @@ class LoadTests(unittest.TestCase):
     def test_invalid_json_rejected(self):
         with self.assertRaises(ValueError):
             fd.load(self.write("{not json"))
+
+    def test_deep_nesting_is_rejected_not_crashing(self):
+        depth = fd.MAX_BYTES // 2 - 1
+        with self.assertRaises(ValueError):
+            fd.load(self.write("[" * depth + "]" * depth))
 
     def test_round_trip(self):
         self.assertEqual(fd.load(self.write(json.dumps(payload())))["stage"], 3)
@@ -158,6 +184,24 @@ class FormatTests(unittest.TestCase):
     def test_linkedin_path_rejects_other_sites_and_empty(self):
         for value in ("", "   ", "https://example.com/in/bosrob", "example.com", "https://linkedin.com"):
             self.assertEqual(fd.linkedin_path(value), "", value)
+
+
+class CodeIntegrityTests(unittest.TestCase):
+    """DA-04: the app only reads data. Nothing it loads is ever run as code, and it opens no
+    network connection, so the only way to change what runs on the badge is to copy new
+    app files over USB. Adding Wi-Fi sync means revisiting docs/SECURITY-TESTING.md (DA-04)."""
+
+    FORBIDDEN = ("exec(", "eval(", "compile(", "__import__(", "import socket", "import network",
+                 "import urequests", "import requests", "import ssl", "import tls")
+
+    def test_app_never_runs_loaded_text_or_opens_the_network(self):
+        for name in sorted(os.listdir(APP_DIR)):
+            if not name.endswith(".py") or name == "secrets.py":  # a local, git-ignored settings file
+                continue
+            with open(os.path.join(APP_DIR, name), encoding="utf-8") as source:
+                text = source.read()
+            for needle in self.FORBIDDEN:
+                self.assertNotIn(needle, text, "%s contains %s" % (name, needle))
 
 
 if __name__ == "__main__":
