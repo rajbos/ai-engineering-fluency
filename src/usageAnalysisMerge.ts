@@ -4,11 +4,12 @@
  */
 import { createLatencyHistogram, mergeLatencyHistogram } from './latencyHistogram';
 import { addHydraFusionRollup, createEmptyHydraFusionRollup } from './hydrafusion';
-import type { SessionUsageAnalysis, SessionDurationData, ModelUsage, UsageAnalysisPeriod, ModelPricing, LatencyHistogram, VendorSessionStats, VendorToolOutcomes, ModelEfficiencyUsage } from './types';
+import type { SessionUsageAnalysis, SessionDurationData, ModelUsage, UsageAnalysisPeriod, ModelPricing, SessionFileCache, LatencyHistogram, VendorSessionStats, VendorToolOutcomes, ModelEfficiencyUsage } from './types';
 import { mergeAutonomyUsage } from './autonomy';
 import { totalModeInteractions } from './surfaceProfile';
 import { mergeAgentUsage } from './agentUsage';
 import { TASK_CATEGORIES } from './taskClassification';
+import { mergeTaskCategoryCost } from './taskCategoryCost';
 import { mergeModelEfficiency, applyModelUsageToEfficiency } from './modelEfficiency';
 import { mergeCorrectionCounts, summarizeCorrectionMoments } from './correctionDetection';
 import { createEmptyCacheBreakagePeriodStats, mergeCacheBreakageIntoPeriod } from './cacheBreakage';
@@ -248,6 +249,30 @@ export function mergeModelEfficiencyTokens(
 	if (!modelUsage || Object.keys(modelUsage).length === 0) { return; }
 	if (!period.modelEfficiency) { period.modelEfficiency = {}; }
 	applyModelUsageToEfficiency(period.modelEfficiency, modelUsage, modelPricing, sessionEfficiency);
+}
+
+/**
+ * Fold one cached session's spend into a period: its per-model efficiency tokens
+ * ({@link mergeModelEfficiencyTokens}) and its tokens, sessions and cost per task category
+ * (`taskCategoryCost.ts`). `weights.tokens` is the session's token total and
+ * `weights.sessionWeight` is 1 for a session, 0 for a sub-agent transcript.
+ */
+export function mergeSessionSpend(
+	period: UsageAnalysisPeriod,
+	session: Pick<SessionFileCache, 'modelUsage' | 'taskCategory' | 'taskCategoryShares' | 'copilotExactCostDollars'>,
+	sessionEfficiency: ModelEfficiencyUsage | undefined,
+	weights: { tokens: number; sessionWeight: number },
+	modelPricing: { [key: string]: ModelPricing },
+): void {
+	mergeModelEfficiencyTokens(period, session.modelUsage, modelPricing, sessionEfficiency);
+	mergeTaskCategoryCost(period, {
+		tokens: weights.tokens,
+		modelUsage: session.modelUsage,
+		taskCategory: session.taskCategory,
+		taskCategoryShares: session.taskCategoryShares,
+		exactCostDollars: session.copilotExactCostDollars,
+		sessionWeight: weights.sessionWeight,
+	}, modelPricing);
 }
 
 /** Count the session's interactions under its editor, for surface-aware fluency scoring (`surfaceProfile.ts`). */

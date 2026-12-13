@@ -165,6 +165,36 @@ test('l10n: customization files table controls resolve in English and zh-cn', ()
 	}
 });
 
+test('l10n: cost by task category strings resolve in English and zh-cn', () => {
+	const translations: Array<[string, string, string]> = [
+		['usage.taskCost.title', 'Cost by Task Category', '按任务类别的成本'],
+		['usage.taskCost.col.category', 'Task', '任务'],
+		['usage.taskCost.col.cost', 'Est. cost', '估算成本'],
+		['usage.taskCost.col.costShare', 'Cost share', '成本占比'],
+		['usage.taskCost.col.tokens', 'Tokens', 'Token'],
+		['usage.taskCost.col.tokenShare', 'Token share', 'Token 占比'],
+		['usage.taskCost.col.sessions', 'Sessions', '会话'],
+		['usage.taskCost.col.sessions.title', 'Weighted: a session split 60/40 across two categories counts 0.6 and 0.4.', '加权：按 60/40 拆分到两个类别的会话分别计为 0.6 和 0.4。'],
+		['usage.taskCost.col.costPerSession', 'Cost / session', '每会话成本'],
+		['usage.taskCost.total', 'Total', '合计'],
+		['usage.taskCost.empty', 'No classified sessions in this period.', '此期间没有已分类的会话。'],
+	];
+	for (const [key, english] of translations) {
+		assert.equal(t(key), english, key);
+	}
+	assert.match(t('usage.taskCost.subtitle'), /exact Copilot billing/);
+	assert.equal(t('usage.taskCost.gapNote', 'Delegation', '40%', '20%'), 'Delegation takes 40% of the cost but only 20% of the tokens: it runs on more expensive models.');
+	mock.setLanguage('zh-cn');
+	try {
+		for (const [key, , chinese] of translations) {
+			assert.equal(t(key), chinese, key);
+		}
+		assert.equal(t('usage.taskCost.gapNote', 'Delegation', '40%', '20%'), 'Delegation 占成本的 40%，但只占 token 的 20%：它运行在更昂贵的模型上。');
+	} finally {
+		mock.setLanguage('en');
+	}
+});
+
 test('l10n: tool × period table strings resolve in English and zh-cn', () => {
 	const translations: Array<[string, string, string]> = [
 		['usage.toolPeriod.colTool', 'Tool', '工具'],

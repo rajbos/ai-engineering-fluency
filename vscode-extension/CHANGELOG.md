@@ -4,6 +4,9 @@ All notable changes to the VS Code extension will be documented in this file.
 
 ## [Unreleased]
 
+### Features
+- Usage Analysis → Activity: a new **Cost by Task Category** card shows what each kind of work (Coding, Debugging, Delegation, …) cost today, over the last 30 days, this month or last month, next to its share of the tokens and its cost per session. A category whose share of the cost is well above its share of the tokens gets called out, since it runs on more expensive models. Sessions that mix kinds of work are split the same way as the Chart view's **By Task** split
+
 ## [0.22.1] - 2026-12-12
 
 ### Bug Fixes
