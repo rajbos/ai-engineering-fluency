@@ -182,7 +182,7 @@ repository to the signing key.
 | CI-03 | T | Third-party actions not pinned to a commit SHA | Pinning check (`actions-lock`) | PR | Have |
 | CI-04 | E | Over-broad `GITHUB_TOKEN` permissions | Require top-level `permissions: {}` or read-only with job-level grants | PR | Partial |
 | CI-05 | T/I | Publish tokens exposed to PR-triggered jobs | Review environment protection and secret scope for the publish workflows | Manual | Gap |
-| CI-06 | T | Vulnerable or malicious dependencies | `dependency-review`, Dependabot, `pnpm audit` in CI, lockfile integrity | PR | Partial |
+| CI-06 | T | Vulnerable or malicious dependencies | `dependency-review`, Dependabot, plus `dependency-audit.yml` (`scripts/dependency-audit.js`): `pnpm audit --audit-level=high --prod` for every pnpm project and a gate that every CI `pnpm install` uses `--frozen-lockfile`; runs on dependency/workflow PRs, pushes to main and weekly | PR + Sched | Have |
 | CI-07 | T | Repo posture drift | OpenSSF Scorecards | Sched | Have |
 | CI-08 | T | Static analysis gaps | CodeQL | PR | Have |
 

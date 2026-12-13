@@ -1,0 +1,70 @@
+name: Dependency audit
+
+# CI-06 (docs/SECURITY-TESTING.md): complements dependency-review and Dependabot.
+# scripts/dependency-audit.js checks that every `pnpm install` in CI uses
+# --frozen-lockfile and runs `pnpm audit --audit-level=high --prod` for each
+# pnpm project. It blocks only PRs that change dependencies or this gate, so a
+# newly published advisory does not fail unrelated PRs; the weekly run and pushes
+# to main catch advisories published after a lockfile was merged.
+
+on:
+  pull_request:
+    paths:
+      - '**/package.json'
+      - '**/pnpm-lock.yaml'
+      - '**/pnpm-workspace.yaml'
+      - '.github/workflows/**'
+      - '.github/actions/**'
+      - 'scripts/dependency-audit.js'
+      - 'scripts/dependency-audit.test.js'
+  push:
+    branches: [main]
+    paths:
+      - '**/package.json'
+      - '**/pnpm-lock.yaml'
+      - '**/pnpm-workspace.yaml'
+      - 'scripts/dependency-audit.js'
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  audit:
+    name: pnpm audit and lockfile integrity
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: '11.2.2'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: '.nvmrc'
+
+      - name: Test the gate
+        run: node --test scripts/dependency-audit.test.js
+
+      # Reads each pnpm-lock.yaml directly: nothing is installed or executed.
+      - name: Lockfile integrity and pnpm audit
+        run: node scripts/dependency-audit.js
