@@ -3203,8 +3203,8 @@ class CopilotTokenTracker implements vscode.Disposable {
 	private initializeOutputChannel(context: vscode.ExtensionContext): void {
 		if (context.extensionMode === vscode.ExtensionMode.Development) {
 			try {
-				this._devBranch = childProcess.execSync('git rev-parse --abbrev-ref HEAD', {
-					cwd: context.extensionUri.fsPath, encoding: 'utf8', timeout: 5000, stdio: ['pipe', 'pipe', 'pipe']
+				this._devBranch = childProcess.execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
+					cwd: context.extensionUri.fsPath, encoding: 'utf8', timeout: 5000, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']
 				}).trim();
 			} catch { /* Ignore git errors in dev mode */ }
 			this.initializeCrashDebugLog(context);
@@ -3218,8 +3218,8 @@ class CopilotTokenTracker implements vscode.Disposable {
 		let startupInfo = l10n.t('startupInfo', version, mode, CopilotTokenTracker.CACHE_VERSION);
 		if (context.extensionMode === vscode.ExtensionMode.Development) {
 			try {
-				const sha = childProcess.execSync('git rev-parse --short HEAD', {
-					cwd: context.extensionUri.fsPath, encoding: 'utf8', timeout: 3000, stdio: ['pipe', 'pipe', 'pipe']
+				const sha = childProcess.execFileSync('git', ['rev-parse', '--short', 'HEAD'], {
+					cwd: context.extensionUri.fsPath, encoding: 'utf8', timeout: 3000, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']
 				}).trim();
 				startupInfo += ` branch=${this._devBranch ?? 'unknown'} sha=${sha}`;
 			} catch { /* git unavailable */ }
@@ -11197,7 +11197,7 @@ Return ONLY the JSON object, no markdown formatting, no explanations.`;
 	}
 
 	/**
-	 * Repository hygiene analysis runs `git` (via child_process.execSync) and scans files
+	 * Repository hygiene analysis runs `git` (via child_process.execFileSync) and scans files
 	 * inside the workspace folder, so it must not run in untrusted or virtual workspaces
 	 * (see package.json `capabilities.untrustedWorkspaces`/`virtualWorkspaces`, both "limited").
 	 * This check runs fresh on every invocation (no cached result), so it automatically
@@ -11223,12 +11223,12 @@ Return ONLY the JSON object, no markdown formatting, no explanations.`;
 		let branchName = 'unknown';
 		let repoName = path.basename(workspaceRoot);
 		try {
-			branchName = childProcess.execSync('git rev-parse --abbrev-ref HEAD', {
-				cwd: workspaceRoot, encoding: 'utf8', timeout: 5000, stdio: ['pipe', 'pipe', 'pipe']
+			branchName = childProcess.execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
+				cwd: workspaceRoot, encoding: 'utf8', timeout: 5000, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']
 			}).trim();
 			try {
-				const remote = childProcess.execSync('git remote get-url origin', {
-					cwd: workspaceRoot, encoding: 'utf8', timeout: 5000, stdio: ['pipe', 'pipe', 'pipe']
+				const remote = childProcess.execFileSync('git', ['remote', 'get-url', 'origin'], {
+					cwd: workspaceRoot, encoding: 'utf8', timeout: 5000, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']
 				}).trim();
 				const match = remote.match(/[:/]([^/]+\/[^/]+?)(\.git)?$/);
 				if (match) { repoName = match[1]; }

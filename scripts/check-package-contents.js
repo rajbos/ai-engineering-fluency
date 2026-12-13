@@ -109,13 +109,28 @@ function findViolations(files, options = {}) {
   return violations.sort((a, b) => a.path.localeCompare(b.path) || a.rule.localeCompare(b.rule));
 }
 
+/**
+ * How to run npm without a shell (CL-01): npm is a .cmd shim on Windows, which Node will not spawn
+ * without one, so run npm's own entry point with the current Node binary when it can be found.
+ */
+function npmCommand() {
+  const nodeDir = path.dirname(process.execPath);
+  const candidates = [
+    path.join(nodeDir, 'node_modules', 'npm', 'bin', 'npm-cli.js'), // Windows layout
+    path.join(nodeDir, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'), // POSIX layout
+  ];
+  const cli = candidates.find((candidate) => fs.existsSync(candidate));
+  if (cli) { return { command: process.execPath, prefix: [cli] }; }
+  if (process.platform === 'win32') { throw new Error(`cannot find npm-cli.js next to ${process.execPath}`); }
+  return { command: 'npm', prefix: [] };
+}
+
 /** Files `npm pack` would put in the tarball, without running lifecycle scripts. */
 function listNpmPackFiles(dir) {
-  // A fixed command string through the shell: npm is npm.cmd on Windows.
-  const result = spawnSync('npm pack --dry-run --json --ignore-scripts', {
+  const npm = npmCommand();
+  const result = spawnSync(npm.command, [...npm.prefix, 'pack', '--dry-run', '--json', '--ignore-scripts'], {
     cwd: dir,
     encoding: 'utf8',
-    shell: true,
     maxBuffer: 64 * MiB,
   });
   if (result.error) { throw new Error(`npm pack failed to start: ${result.error.message}`); }
