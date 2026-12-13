@@ -1,5 +1,6 @@
 import { app, Notification } from 'electron';
 import { autoUpdater } from 'electron-updater';
+import { hardenUpdater } from './updateIntegrity';
 
 const INITIAL_CHECK_DELAY_MS = 15_000;
 const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
@@ -63,6 +64,7 @@ function reportFailure(error: unknown): void {
 function registerListeners(): void {
     if (listenersRegistered) { return; }
     listenersRegistered = true;
+    hardenUpdater(autoUpdater);
 
     autoUpdater.on('checking-for-update', () => {
         // A downloaded update outranks a fresh check: keep the install item up so

@@ -106,9 +106,43 @@ Each row is a threat and the check that tests or prevents it.
 | DK-01 | E | Renderer compromise reaches Node | Assert `contextIsolation: true`, `nodeIntegration: false`, and `sandbox: true` on **every** `BrowserWindow` (also `BrowserView`/`WebContentsView`), and none of `nodeIntegrationInSubFrames`, `nodeIntegrationInWorker`, `webviewTag`, `webSecurity: false`, `allowRunningInsecureContent` | PR | Have (`check:preload` / `check:render`; the main panel window is now sandboxed) |
 | DK-02 | E | IPC channels trust renderer input | Inventory IPC handlers, validate sender and arguments | PR | Have (`desktop/src/ipcGuards.ts`: every `ipcMain` handler checks its sender window/frame; message shape, paths and clipboard text are validated, `openFile` opens only files the app discovered; shared path check in `src/webviewLocalPath.ts`; `ipcGuards.test.ts` also asserts the handler inventory in `main.ts`) |
 | DK-03 | S/E | `shell.openExternal` and navigation open attacker URLs | Verify scheme allowlist (`https` only) and `will-navigate` / `setWindowOpenHandler` | PR | Have (`desktop/src/navigationPolicy.ts`: every `shell.openExternal` goes through the shared http/https allowlist from WV-04; panel windows deny `window.open` and stay on `app://panel`; `navigationPolicy.test.ts` in `pnpm test`) |
-| DK-04 | T | Auto-update serves a tampered build | Confirm update channel is signed/verified and uses HTTPS; check attestation use | Manual | Gap |
+| DK-04 | T | Auto-update serves a tampered build | Confirm update channel is signed/verified and uses HTTPS; check attestation use | Manual | Partial (reviewed, see [DK-04 review](#dk-04-auto-update-integrity-review); HTTPS feed, sha512, no-downgrade and the publish-side checks are guarded by `desktop/src/test/updateIntegrity.test.ts`; the installer is not code-signed, so the updater verifies no publisher signature) |
 | DK-05 | I | Team-server token stored in plaintext | Verify storage uses OS-backed encryption (`safeStorage`) and is never logged | PR | Have (`desktop/src/teamServerToken.ts`: `safeStorage`-encrypted since the token was introduced, no plaintext fallback, Linux `basic_text` treated as unencrypted, token redacted from upload logs and status; `desktop/src/test/teamServerToken.test.ts`) |
 | DK-06 | T | Electron fuses and ASAR integrity not hardened | Run electronegativity/fuse check on the packaged app | PR | Have (`build.electronFuses` in `desktop/package.json`; `scripts/validate-desktop-fuses.js` reads the fuse wire, `app.asar`-only layout and embedded integrity hash of the packaged exe after every `pack`/`dist`, so the installer PR job and the release gate on it; installer is not Authenticode-signed) |
+
+### DK-04: auto-update integrity review
+
+Reviewed against `desktop/src/updater.ts`, electron-builder's `build.publish` config in
+`desktop/package.json`, electron-updater 6.8 (`AppUpdater`, `NsisUpdater`) and
+`.github/workflows/desktop-publish.yml`.
+
+How an update reaches an installed app: every six hours the app fetches `latest.yml` from the
+rolling `desktop-latest` GitHub release (the URL is baked into the installer as
+`app-update.yml`). That feed names the installer of the versioned `desktop/vX.Y.Z` release by
+absolute URL, with its size and sha512. electron-updater downloads the installer, checks the
+sha512 and runs it on restart.
+
+| Property | Finding |
+|---|---|
+| Transport | **OK.** The feed URL is `https://github.com/...`, and the publish workflow refuses a feed with any `url`/`path` entry that is not `https://`. The app never sets a feed URL at runtime. |
+| Integrity of the download | **OK, against corruption and transport tampering only.** electron-updater rejects an installer whose sha512 differs from `latest.yml` (full and differential downloads). Both files come from the same GitHub releases, so the hash does not protect against someone who can write release assets. |
+| Publisher signature | **Gap.** The installer is not Authenticode-signed and `build.win` sets no `publisherName`, so `NsisUpdater.verifySignature()` returns early and no publisher check runs. Windows SmartScreen also shows "unknown publisher" on first install. |
+| Attestation | **Publish side only.** The `attest` job creates a build-provenance attestation for the installer and verifies it against the downloaded release asset, so the published bytes are the attested ones. The updater does not check the attestation on the client; a user can verify a downloaded installer with `gh attestation verify AI-Engineering-Fluency-Setup-X.Y.Z.exe --repo rajbos/ai-engineering-fluency`. |
+| Rollback / downgrade | **OK.** `hardenUpdater()` pins `allowDowngrade` and `allowPrerelease` to `false` instead of relying on library defaults. The app never assigns `autoUpdater.channel`, which would silently re-enable downgrades. The workflow only moves the feed forward and never replaces a published installer, so the sha512 it advertises stays true. |
+| Who can change the feed | Anyone, or any workflow, holding `contents: write` on the repository can replace `latest.yml` on `desktop-latest` and point installed apps at any HTTPS URL with a matching sha512. This is the trust root until the installer is signed. Publishing is limited to the tag-triggered `desktop-publish.yml` job, and tag pushes need write access. |
+
+`desktop/src/test/updateIntegrity.test.ts` (runs in `pnpm test` for `desktop/`) fails if the
+baked-in feed changes host or scheme, if `updater.ts` stops hardening the updater or starts
+using `setFeedURL`, `channel`, `forceDevUpdateConfig`, a custom `verifyUpdateCodeSignature` or
+an `http://` URL, or if the publish workflow loses its HTTPS-only feed check, its forward-only
+feed rule, its never-replace-the-installer rule or the installer attestation.
+
+Open follow-up (not exploitable on its own; needs the maintainer): sign the installer, for
+example with Azure Trusted Signing (`build.win.azureSignOptions`) or SignPath's free
+open-source program. electron-builder then writes the certificate's publisher name into
+`app-update.yml` (`build.win.verifyUpdateCodeSignature` defaults to `true`), and
+electron-updater rejects an update whose Authenticode publisher does not match. That moves the trust root from the GitHub
+repository to the signing key.
 
 ### PA: Local parsers and shared `src/`
 
