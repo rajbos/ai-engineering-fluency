@@ -202,7 +202,31 @@ repository to the signing key.
 | DA-01 | I | Local caches or exports contain prompts, titles or repo URLs and sit world-readable | File permission review; confirm sensitive fields are off by default | Manual | Partial |
 | DA-02 | I | Share cards and exports reveal more than intended | Inspect output with sentinel data | PR | Gap |
 | DA-03 | I | Azure storage data and loader credentials | Review credential handling and the data classification of stored entities | Manual | Gap |
-| DA-04 | T | Badge app code fetched and run on a device | Verify source integrity and what the device can do with it | Manual | Gap |
+| DA-04 | T | Badge app code fetched and run on a device | Verify source integrity and what the device can do with it ([review](#da-04-badge-app-code-integrity-review)) | Manual | Have |
+
+### DA-04: badge app code integrity review
+
+Reviewed against `badge-app/fluency/` (the MicroPython app), the extension's
+`vscode-extension/src/badge/` install and sync services and the bundling step in
+`vscode-extension/esbuild.js`.
+
+How code reaches the badge: nothing is fetched over the network. The app ships inside the
+VSIX (the build copies `badge-app/fluency` to `dist/badge-app/fluency`), and **Install app on
+badge** copies that folder to `apps/fluency` on the `BADGER` USB drive, only when the drive
+also holds the badge's `apps` folder. **Sync over USB** writes one data file,
+`/state/fluency.json`, with `mpremote fs cp`. Anyone with USB access to the badge can already
+replace its code, so the trust boundary is physical access plus the extension's own integrity.
+
+| Property | Finding |
+|---|---|
+| Code injection from data | **OK.** The app never runs text it loads: no `exec`, `eval`, `compile` or `__import__`, and it opens no socket (no Wi-Fi code yet). `fluency.json` and `fluency_look.json` are parsed with `json.loads`, then type-checked field by field. A test fails if any of these appear in `badge-app/fluency/*.py`. |
+| Bounded parsing | **Fixed.** Reads were already capped at 8 KB, text fields truncated and stages range-checked, but token and session counts had no upper bound: a count like `10**400` parsed fine and then crashed the drawing code (float overflow in `compact()`). Counts are now capped at 10^15, categories at 8 and `updated` at 32 characters; deep nesting inside the 8 KB cap is rejected cleanly. |
+| Secrets | **Fixed.** The app reads only `GITHUB_USERNAME`, `CONTACT_NAME` and `CONTACT_LINKEDIN` from the badge's `secrets.py` and never logs them; the debug log holds memory, timing and tracebacks only. Because the app puts its own folder first on `sys.path`, a developer testing with `mpremote mount` would naturally drop a `secrets.py` (which can hold Wi-Fi credentials) into `badge-app/fluency/`. That file is now git-ignored and left out of the VSIX by the esbuild copy filter. |
+| Verifying what is installed | **Documented.** The copy on the badge should match the extension's bundled folder byte for byte; `badge-app/README.md` shows how to compare it with `git diff --no-index` against the release tag. Integrity of the bundled copy rests on the Marketplace VSIX. |
+| Emulator runtime (CI/dev only) | **Accepted.** `tools/emulator` downloads the badger.github.io WebAssembly runtime over HTTPS from raw.githubusercontent.com at a pinned commit, caches it with path checks and parses (never evaluates) the one source file it reads. It runs in headless Chromium, not on a device. |
+
+Open follow-up: when Wi-Fi push (milestone two of `docs/features/BADGE-SETUP-PLAN.md`) lands,
+revisit this check for TLS, the pairing token's storage and the network-facing parser.
 
 ## Cross-cutting: repudiation and logging
 
