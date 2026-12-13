@@ -26,6 +26,21 @@ export const READ_ONLY_RETRY_COOLDOWN_MS = 5 * 60_000;
 /** How long a read-only query waits on a writer's lock before giving up. */
 export const READ_ONLY_BUSY_TIMEOUT_MS = 5000;
 
+/**
+ * Open options for another tool's live database (PA-05 in docs/SECURITY-TESTING.md): read-only,
+ * and native extension loading explicitly off (also node:sqlite's default) so a crafted
+ * database or query can never reach `load_extension()`. `immutable=1` is deliberately not used:
+ * it would make SQLite ignore the writer's pending WAL frames, which is the whole point of this
+ * backend (see docs/adr/SQLITE-WAL-READS.md).
+ */
+export const READ_ONLY_OPEN_OPTIONS = Object.freeze({ readOnly: true, allowExtension: false } as const);
+
+/**
+ * Per-connection pragmas run before any query. `trusted_schema = OFF` stops views, triggers and
+ * virtual tables defined in a crafted schema from calling non-innocuous SQL functions.
+ */
+export const READ_ONLY_CONNECTION_PRAGMAS = `PRAGMA busy_timeout = ${READ_ONLY_BUSY_TIMEOUT_MS}; PRAGMA trusted_schema = OFF;`;
+
 export class ReadOnlySqliteReader {
 	// `undefined` = not yet probed, `null` = require('node:sqlite') failed, so every path falls back.
 	private _module: NodeSqliteModule | null | undefined;
@@ -74,8 +89,8 @@ export class ReadOnlySqliteReader {
 		if (!mod || this.isDemoted(dbPath)) { return null; }
 		let db: import('node:sqlite').DatabaseSync | undefined;
 		try {
-			db = new mod.DatabaseSync(dbPath, { readOnly: true });
-			db.exec(`PRAGMA busy_timeout = ${READ_ONLY_BUSY_TIMEOUT_MS}`);
+			db = new mod.DatabaseSync(dbPath, { ...READ_ONLY_OPEN_OPTIONS });
+			db.exec(READ_ONLY_CONNECTION_PRAGMAS);
 			return db.prepare(sql).all(...(params as import('node:sqlite').SQLInputValue[])) as Array<Record<string, unknown>>;
 		} catch {
 			this.demote(dbPath);
