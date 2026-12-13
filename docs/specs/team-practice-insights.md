@@ -139,6 +139,8 @@ practice: {
     self: { moments; userCorrections; sessions; sessionsWithCorrections };
     byRepository: Array<{ label; moments; userCorrections; sessions; sessionsWithCorrections;
                           sharePercent; uploaders; ownMoments; ownSessionsWithCorrections; ownSessions }>;
+    // Issue #3047: one zero-filled daily series per byRepository entry, same order.
+    trendsByRepository: Array<{ label; points: Array<{ day; team; own }> }>;
   };
   skills: Array<{ name: string; calls: number; activeUsers: number; ownCalls: number }>;
   mcpAdoption: Array<{ name: string; calls: number; uploaders: number; adoptionPercent: number; ownCalls: number }>;
@@ -228,4 +230,7 @@ Status after the host-coverage close-out: per-day practice trends (`practice.tre
 Team/You line chart) and the skill/MCP adoption bar charts landed in slice 4 (#2865), so
 the follow-up list above is reduced to the week-over-week deltas, the per-repository trend
 drill-down and the client-side "promote to skill" suggestions — all still open, recorded on
-issue #2799.
+issue #2799. The deltas (#3046) have since landed as `practice.deltas`: each signal's team
+and own totals against the preceding window of the same length, rendered in the "Change vs
+previous N days" card (`routes/teamPracticeDeltasCard.ts`, computed in
+`teamPracticeDeltas.ts`).

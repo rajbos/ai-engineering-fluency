@@ -81,6 +81,13 @@ credits separately.
   chars and stripped of control characters, bidirectional-override and HTML-comment blocks (same
   threat model as `.github/workflows/validate-input.sh`). GitHub's Markdown renderer sanitises raw
   HTML, and the marker makes the comment clearly bot-authored.
+- Markdown escaping (CL-03): `buildCommentBody` itself runs every free-text value from the CLI
+  payload (title, id fallback, editor names) through `commentText()` in `src/sanitize.js`: line
+  breaks collapse to one space, Markdown punctuation is backslash-escaped, `&` becomes `&amp;`, and
+  `@`, `#`, `://` and `www.` get a zero-width-space entity so the text cannot ping people, reference
+  issues or autolink. Numeric item fields are coerced to finite numbers. Text that may echo untrusted
+  content into the job log (CLI stderr, API error bodies) is collapsed to one line first, so it
+  cannot start a `::` workflow command.
 
 ## CLI JSON contract
 

@@ -350,7 +350,7 @@ export async function fetchRepoMemories(
 	try {
 		response = await fetchFn(buildMemoryApiUrl(repo, 'recent', limit, apiBase), { headers, signal: requestTimeoutSignal(timeoutMs) });
 	} catch (error) {
-		return { repo, enabled, memories: [], error: `Memory request failed: ${errorMessage(error)}` };
+		return { repo, enabled, memories: [], error: `Memory request failed: ${redactToken(errorMessage(error), token)}` };
 	}
 
 	// 204 is the server's "this repository has no memories" — a successful empty read,
@@ -359,7 +359,7 @@ export async function fetchRepoMemories(
 		return { repo, enabled, memories: [] };
 	}
 	if (!response.ok) {
-		const body = await safeText(response);
+		const body = await safeText(response, token);
 		return { repo, enabled, memories: [], error: `HTTP ${response.status}: ${body}` };
 	}
 
@@ -367,7 +367,9 @@ export async function fetchRepoMemories(
 	try {
 		parsed = await response.json();
 	} catch (error) {
-		return { repo, enabled, memories: [], error: `Malformed memory response: ${errorMessage(error)}` };
+		// Only the error's name: JSON.parse quotes the start of the body in its message, and a
+		// cut-off quote can hold part of a reflected token that redaction would not match.
+		return { repo, enabled, memories: [], error: `Malformed memory response: ${error instanceof Error ? error.name : 'parse error'}` };
 	}
 	if (!Array.isArray(parsed)) {
 		return { repo, enabled, memories: [], error: 'Memory response was not an array.' };
@@ -402,12 +404,22 @@ function requestTimeoutSignal(timeoutMs: number): AbortSignal | undefined {
 	return typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(timeoutMs) : undefined;
 }
 
-async function safeText(response: Response): Promise<string> {
-	try { return (await response.text()).slice(0, 500); } catch { return '<unreadable body>'; }
+/** The start of an error body, redacted before it is cut so no partial token survives the cut. */
+async function safeText(response: Response, token: string): Promise<string> {
+	try { return redactToken(await response.text(), token).slice(0, 500); } catch { return '<unreadable body>'; }
 }
 
 function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Remove the bearer token from text that ends up in `error` (CL-02). Response bodies and
+ * error messages are echoed to the user, and a proxy or misbehaving server that reflects the
+ * request headers back would otherwise put the token on screen, in logs or in `--json` output.
+ */
+function redactToken(text: string, token: string): string {
+	return token ? text.split(token).join('[REDACTED]') : text;
 }
 
 /**
