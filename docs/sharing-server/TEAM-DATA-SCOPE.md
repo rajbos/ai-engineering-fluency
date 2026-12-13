@@ -71,6 +71,11 @@ a group carry the same payload and are never summed twice.
 - **Correction hotspots** answer "where do we keep correcting the agent?", per repository
   (readable names only; hashed-ID rows fold into one fixed "Unnamed workspaces" bucket) as
   moments, sessions with corrections and their share of the repository's sessions.
+  A per-repository drill-down (`corrections.trendsByRepository`, issue #3047) charts one
+  listed repository's daily correction moments as the team total next to the viewer's own
+  series — the same label + team aggregate + own pairing, never a per-peer series, and
+  bounded to the repositories already in the table (top 20). The chart payload carries
+  numeric arrays only; repository labels stay in the escaped `<select>` options.
 - **Skill and MCP adoption** answer "what is the team actually using?": calls and distinct
   uploader counts per skill / MCP server, plus an adoption share for MCP servers.
 - **Team fluency distribution** is computed server-side from the stored fluency-score

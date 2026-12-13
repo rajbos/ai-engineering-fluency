@@ -91,6 +91,7 @@ ${breakdowns.selfStats}
   .team-page .tab { text-decoration: none; }
   .team-page > .card { min-width: 0; }
   .team-page .chart-wrap { min-width: 0; }
+  .team-page select { max-width: 100%; }
   .team-page meter { width: 100%; accent-color: var(--team-accent); }
   .team-page #team-mode-table meter { width: 120px; vertical-align: middle; margin-right: 6px; }
   .team-page .team-self { outline: 1px solid var(--team-accent); outline-offset: -1px; }

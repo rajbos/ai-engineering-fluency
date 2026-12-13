@@ -33,7 +33,12 @@ function assertPracticeAllowlist(practice: TeamInsights['practice']): void {
 		for (const point of trend) keys(point, ['day', 'team', 'own']);
 	}
 	for (const candidate of practice.skillCandidates) keys(candidate, ['id', 'sessions', 'uploaders', 'ownSessions']);
-	keys(practice.corrections, ['team', 'self', 'byRepository']);
+	keys(practice.corrections, ['team', 'self', 'byRepository', 'trendsByRepository']);
+	assert.deepEqual(practice.corrections.trendsByRepository.map(t => t.label), practice.corrections.byRepository.map(r => r.label));
+	for (const trend of practice.corrections.trendsByRepository) {
+		keys(trend, ['label', 'points']);
+		for (const point of trend.points) keys(point, ['day', 'team', 'own']);
+	}
 	keys(practice.corrections.team, ['moments', 'userCorrections', 'sessions', 'sessionsWithCorrections', 'uploaders']);
 	keys(practice.corrections.self, ['moments', 'userCorrections', 'sessions', 'sessionsWithCorrections']);
 	for (const repo of practice.corrections.byRepository) {
@@ -404,6 +409,93 @@ describe('practice trends', () => {
 		upload(viewer.id, { day: '2026-02-20', practice: practice({ corrections: { moments: 99, userCorrections: 0, sessions: 99, sessionsWithCorrections: 99 } }) });
 		const result = getTeamInsights(viewer.id, 7);
 		assert.ok(result.practice.trends.corrections.every(p => p.team <= 4));
+	});
+});
+
+describe('per-repository correction trends (issue #3047)', () => {
+	const WEEK = ['2026-02-23', '2026-02-24', '2026-02-25', '2026-02-26', '2026-02-27', '2026-02-28', '2026-03-01'];
+	const corrections = (moments: number) => practice({ corrections: { moments, userCorrections: 0, sessions: moments, sessionsWithCorrections: moments } });
+
+	test('each listed repository gets a zero-filled daily team series plus only the viewer\'s own', () => {
+		const viewer = user();
+		const peer = user();
+		const otherPeer = user();
+		upload(viewer.id, { practice: corrections(2) });
+		upload(viewer.id, { model: 'other-model', practice: corrections(2) });
+		upload(peer.id, { day: '2026-02-28', workspaceId: `${SENTINEL}-ws-2`, practice: corrections(5) });
+		upload(otherPeer.id, { day: '2026-02-26', workspaceId: `${SENTINEL}-ws-3`, workspaceName: 'peer-only-repo', practice: corrections(7) });
+		const result = getTeamInsights(viewer.id, 7);
+		assertPracticeAllowlist(result.practice);
+		const trends = Object.fromEntries(result.practice.corrections.trendsByRepository.map(t => [t.label, t.points]));
+		for (const points of Object.values(trends)) assert.deepEqual(points.map(p => p.day), WEEK);
+		const byDay = (points: Array<{ day: string; team: number; own: number }>) => Object.fromEntries(points.map(p => [p.day, { team: p.team, own: p.own }]));
+		// Sibling model rows of one (day, workspace) are deduplicated, as in the totals.
+		assert.deepEqual(byDay(trends['shared-repo'])['2026-03-01'], { team: 2, own: 2 });
+		assert.deepEqual(byDay(trends['shared-repo'])['2026-02-28'], { team: 5, own: 0 });
+		assert.deepEqual(byDay(trends['shared-repo'])['2026-02-27'], { team: 0, own: 0 });
+		// A repository only a peer works in carries the team aggregate and a zero own series.
+		assert.deepEqual(byDay(trends['peer-only-repo'])['2026-02-26'], { team: 7, own: 0 });
+		assert.ok(trends['peer-only-repo'].every(p => p.own === 0));
+		// Series sum to the period totals in the table.
+		for (const repo of result.practice.corrections.byRepository) {
+			assert.equal(trends[repo.label].reduce((sum, p) => sum + p.team, 0), repo.moments);
+			assert.equal(trends[repo.label].reduce((sum, p) => sum + p.own, 0), repo.ownMoments);
+		}
+		assert.ok(!JSON.stringify(result).includes(SENTINEL));
+	});
+
+	test('the drill-down is bounded by the repository table cap', () => {
+		const rows = Array.from({ length: 25 }, (_, i) => ({
+			id: i + 1, user_id: 2, dataset_id: 'default', day: TODAY, workspace_id: `ws${i}`, workspace_name: `repo-${String(i).padStart(2, '0')}`,
+			practice_json: JSON.stringify(corrections(i + 1)), activity_json: null,
+		}));
+		const result = computeTeamPracticeInsightsFromRows(rows as never[], [], 1, WEEK, [2]);
+		assert.equal(result.corrections.byRepository.length, 20);
+		assert.equal(result.corrections.trendsByRepository.length, 20);
+		assert.deepEqual(result.corrections.trendsByRepository.map(t => t.label), result.corrections.byRepository.map(r => r.label));
+		assert.equal(result.corrections.trendsByRepository[0].label, 'repo-24');
+	});
+
+	test('/team renders the drill-down select with aggregate labels and a numbers-only chart payload', () => {
+		const viewer = user();
+		const peer = user();
+		upload(viewer.id, { practice: corrections(2) });
+		upload(peer.id, { workspaceId: `${SENTINEL}-ws-2`, workspaceName: 'peer-repo', practice: corrections(6) });
+		const html = renderTeamInsights(getTeamInsights(viewer.id, 7), 'nonce');
+		const drill = html.split('id="team-practice-repo-trend"')[1]?.split('</canvas>')[0] ?? '';
+		assert.ok(html.includes('<div id="team-practice-repo-trend" hidden>'), 'hidden until the chart script runs');
+		assert.ok(drill.includes('<option value="0">peer-repo</option>'));
+		assert.ok(drill.includes('<option value="1">shared-repo</option>'));
+		assert.ok(drill.includes('id="team-practice-repo-chart"'));
+		// The chart payload carries numeric arrays only: no labels, days or ids per repository.
+		const chartData = /var data = (\{"trends":.*?\});\n/.exec(html)?.[1];
+		assert.ok(chartData, 'practice chart payload present');
+		const parsed = (JSON.parse(chartData) as { repositoryTrends: Array<Record<string, unknown>> }).repositoryTrends;
+		const payload = JSON.stringify(parsed);
+		assert.equal(parsed.length, 2);
+		for (const series of parsed) {
+			keys(series, ['team', 'own']);
+			for (const values of [series.team, series.own] as unknown[][]) {
+				assert.equal(values.length, 7);
+				assert.ok(values.every(v => typeof v === 'number'));
+			}
+		}
+		assert.deepEqual((parsed[0].own as number[]).every(v => v === 0), true, 'peer-only repository has no own values');
+		assert.ok(!payload.includes('peer-repo') && !payload.includes('shared-repo'));
+		// Repository labels never reach the member table or the daily numbers.
+		for (const id of ['team-member-table', 'team-daily-numbers']) {
+			const section = html.split(`id="${id}"`)[1]?.split('</table>')[0] ?? '';
+			assert.ok(!section.includes('peer-repo'), `${id} carries a repository label`);
+		}
+		assert.ok(!html.includes(SENTINEL));
+	});
+
+	test('no drill-down when no repository has corrections', () => {
+		const viewer = user();
+		upload(viewer.id, { practice: practice({ corrections: undefined }) });
+		const result = getTeamInsights(viewer.id, 7);
+		assert.deepEqual(result.practice.corrections.trendsByRepository, []);
+		assert.ok(!renderTeamInsights(result, 'nonce').includes('id="team-practice-repo-trend"'));
 	});
 });
 

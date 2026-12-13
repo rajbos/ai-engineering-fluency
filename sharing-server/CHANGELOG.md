@@ -4,6 +4,8 @@ All notable changes to the sharing server (`@rajbos/ai-engineering-fluency-shari
 
 ## [Unreleased]
 
+### Features
+- Correction hotspots on `/team` get a per-repository drill-down: pick a listed repository to chart its daily correction moments, team total next to your own (`practice.corrections.trendsByRepository` in the projection) (#3047)
 ### Security
 - A failed weekly-digest delivery no longer writes the `DIGEST_WEBHOOK_URL` (a credential for Slack/Teams webhooks) into the server log or the admin-visible digest status; a `.dockerignore` keeps `.env` and database files out of the Docker build context (#2893)
 ### Bug Fixes
