@@ -3211,3 +3211,20 @@ test('l10n: the diagnostics Usage Sources tab resolves every string in English a
 		mock.setLanguage('en');
 	}
 });
+
+test('l10n: team skill candidate prompt resolves in English and zh-cn', () => {
+	try {
+		mock.setLanguage('en');
+		assert.equal(t('teamSkillCandidate.prompt', 'fix the tests', 3),
+			'You often start sessions with \u201cfix the tests\u201d, and 3 teammates repeat the same task. Turn it into a skill everyone can reuse?');
+		assert.equal(t('teamSkillCandidate.draftSkill'), 'Draft skill');
+		assert.equal(t('teamSkillCandidate.notThisOne'), 'Not this task');
+		mock.setLanguage('zh-cn');
+		assert.equal(t('teamSkillCandidate.prompt', 'fix the tests', 3),
+			'您经常以\u201cfix the tests\u201d开始会话，另有 3 位队友重复执行相同的任务。要将其转换为大家都能复用的技能吗？');
+		assert.equal(t('teamSkillCandidate.draftSkill'), '起草技能');
+		assert.equal(t('teamSkillCandidate.notThisOne'), '不是这个任务');
+	} finally {
+		mock.setLanguage('en');
+	}
+});

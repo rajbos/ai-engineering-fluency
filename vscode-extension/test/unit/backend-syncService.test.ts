@@ -14,6 +14,7 @@ import { computeBackendSharingPolicy } from '../../src/backend/sharingProfile';
 import { CredentialService } from '../../src/backend/services/credentialService';
 import { DataPlaneService } from '../../src/backend/services/dataPlaneService';
 import { BackendUtility } from '../../src/backend/services/utilityService';
+import { buildSkillCandidateAggregates } from '../../../src/teamInsights';
 
 /** Flat override shape that mirrors the original SyncServiceDeps properties for convenient test setup. */
 interface FlatDepsOverrides {
@@ -2835,4 +2836,26 @@ test('syncService: entries without practice sources upload unchanged (no practic
 	const entries = (svc as any).buildSharingServerEntries(rollups, settings, sharingPolicy, {}, {});
 	assert.equal(entries.length, 1);
 	assert.equal(entries[0].practice, undefined);
+});
+
+test('offerTeamSkillCandidates: matches local repeated tasks against the team list and never throws', async () => {
+	const prompts = ['run the full test suite and fix all failures in the auth module', 'please run the test suite and fix the failures in auth module'];
+	const sources = prompts.map((p, i) => ({ file: `/s/${i}.jsonl`, day: '2026-03-01', lastInteraction: '2026-03-01T10:00:00.000Z', firstUserPrompt: p }));
+	const [{ id }] = buildSkillCandidateAggregates(sources);
+	const received: Array<Array<{ id: string; teammates: number }>> = [];
+	const requested: Array<[string, string, number]> = [];
+	const deps = { ...makeDeps(), onTeamSkillCandidateMatches: async (m: Array<{ id: string; teammates: number }>) => { received.push(m); } };
+	const service = (fetchImpl: () => Promise<unknown[]>) => new SyncService(deps, {} as any, {} as any, undefined, BackendUtility, {
+		fetchTeamSkillCandidates: async (url: string, token: string, days: number) => { requested.push([url, token, days]); return fetchImpl(); },
+	} as any);
+
+	await (service(async () => [{ id, sessions: 9, uploaders: 4, ownSessions: 2 }]) as any).offerTeamSkillCandidates('https://team.example', 'tok', sources);
+	assert.deepEqual(requested, [['https://team.example', 'tok', 30]]);
+	assert.deepEqual(received.map(m => m.map(x => [x.id, x.teammates])), [[[id, 3]]]);
+
+	received.length = 0;
+	await (service(async () => [{ id: '0123456789abcdef', sessions: 9, uploaders: 4, ownSessions: 0 }]) as any).offerTeamSkillCandidates('https://team.example', 'tok', sources);
+	assert.deepEqual(received, [], 'no match, no prompt');
+	await (service(async () => { throw new Error('boom'); }) as any).offerTeamSkillCandidates('https://team.example', 'tok', sources);
+	assert.deepEqual(received, [], 'a failing fetch is swallowed');
 });
