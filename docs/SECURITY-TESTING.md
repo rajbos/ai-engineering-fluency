@@ -158,7 +158,7 @@ repository to the signing key.
 
 | Check | STRIDE | Threat | Check / pen-test action | Tier | Status |
 |---|---|---|---|---|---|
-| CL-01 | E | Argument or environment injection into spawned processes | Review every `spawn`/`exec`; require argument arrays, no shell | PR | Partial (CodeQL) |
+| CL-01 | E | Argument or environment injection into spawned processes | Review every `spawn`/`exec`; require argument arrays, no shell | PR | Done (`vscode-extension/test/unit/childProcessArgs.test.ts` scans first-party JS/TS: `exec`/`execSync` only with a fixed string literal, `shell` option only in two allowlisted fixed-command files; plus CodeQL) |
 | CL-02 | I | Tokens leak to logs, error output or upload payloads | Sentinel-token test across CLI commands, the Action and its logs | PR | Gap |
 | CL-03 | T | Action inputs (repo, PR title) used unsafely in the Action or its shell steps | Review `github-action/` for script injection from event data | Manual | Gap |
 | CL-04 | S | Dependency confusion or typosquat of the npm package names | Reserve and monitor the names; verify package provenance | Sched | Gap |
