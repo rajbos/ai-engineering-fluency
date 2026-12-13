@@ -20,6 +20,8 @@
  * root is done by `repoHeatmapViewBuilder.ts`, which knows the session's workspace.
  */
 
+import { appendAll } from './utils/deltaBounds';
+
 export type FileActivityKind = 'read' | 'edited' | 'created' | 'deleted';
 
 export const FILE_ACTIVITY_KINDS: readonly FileActivityKind[] = ['read', 'edited', 'created', 'deleted'];
@@ -93,7 +95,9 @@ function tokenizeShell(command: string): string[] {
 }
 
 const DELETE_COMMANDS = new Set(['rm', 'del', 'erase', 'remove-item', 'ri', 'unlink']);
-const COMMAND_SEPARATORS = /\s*(?:&&|\|\||;|\r?\n)\s*/;
+// No `\s*` around the separators: on a long whitespace run without one, that backtracks
+// quadratically (PA-01). tokenizeShell ignores the whitespace left on each segment.
+const COMMAND_SEPARATORS = /&&|\|\||;|\r?\n/;
 
 function looksLikeGlob(p: string): boolean { return /[*?[\]{}$`]/.test(p); }
 
@@ -112,10 +116,10 @@ function deletedPathsOfSegment(segment: string): string[] {
 	const paths: string[] = [];
 	for (let i = 1; i < tokens.length; i++) {
 		const t = tokens[i];
-		if (/^-(literal)?path$/i.test(t)) { if (tokens[i + 1]) { paths.push(...tokens[++i].split(',')); } continue; }
+		if (/^-(literal)?path$/i.test(t)) { if (tokens[i + 1]) { appendAll(paths, tokens[++i].split(',')); } continue; }
 		if (PS_VALUE_PARAMETERS.test(t)) { i++; continue; }
 		if (/^-{1,2}[a-z]/i.test(t) || /^\/[a-z]$/i.test(t)) { continue; }
-		paths.push(...t.split(','));
+		appendAll(paths, t.split(','));
 	}
 	// `Env:FOO`, `HKLM:\...`, `Variable:x` are PowerShell provider paths, not files.
 	return paths.filter(p => !looksLikeGlob(p) && !/^[A-Za-z]{2,}:/.test(p));

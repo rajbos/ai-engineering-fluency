@@ -5,6 +5,7 @@ export interface ModelUsage {
 import { extractSubAgentData, extractResponseItemText } from './tokenEstimation';
 import { safeJsonParse } from './utils/jsonParse';
 import { isUnsafeObjectKey } from './utils/protoGuard';
+import { appendAll, isBoundedDeltaArrayIndex } from './utils/deltaBounds';
 import { type JsonObject, isObject, isSafePathSegment, isArrayIndexSegment, normalizeModelId } from './utils/typeGuards';
 
 interface MessagePart {
@@ -41,6 +42,20 @@ interface ProcessableRequest {
   result?: RequestResult;
 }
 
+/**
+ * Get-or-create the child at array index `seg`, or null when the index is out of bounds:
+ * a huge index would make the array billions of elements long (PA-01), so the delta is dropped.
+ */
+function arrayChildAt(current: unknown[], seg: string, nextSeg: string): JsonObject | unknown[] | null {
+  if (!isBoundedDeltaArrayIndex(seg, current.length)) { return null; }
+  const idx = Number(seg);
+  const rawExisting = current[idx];
+  if (isObject(rawExisting)) { return rawExisting; }
+  const nextNode: JsonObject | unknown[] = isArrayIndexSegment(nextSeg) ? [] : Object.create(null);
+  current[idx] = nextNode;
+  return nextNode;
+}
+
 function traverseDeltaPath(
   root: JsonObject | unknown[],
   path: string[],
@@ -51,16 +66,9 @@ function traverseDeltaPath(
     const seg = path[i];
     const nextSeg = path[i + 1];
     if (Array.isArray(current) && isArrayIndexSegment(seg)) {
-      const idx = Number(seg);
-      const rawExisting = current[idx];
-      let nextNode: JsonObject | unknown[];
-      if (!isObject(rawExisting)) {
-        nextNode = isArrayIndexSegment(nextSeg) ? [] : Object.create(null);
-        current[idx] = nextNode;
-      } else {
-        nextNode = rawExisting;
-      }
-      current = nextNode;
+      const child = arrayChildAt(current, seg, nextSeg);
+      if (!child) { return null; }
+      current = child;
       continue;
     }
     // Non-index keys on an array (e.g. 'length') can't be traversed or replaced safely.
@@ -72,7 +80,7 @@ function traverseDeltaPath(
 
 function applyDeltaKind1(root: JsonObject | unknown[], current: JsonObject | unknown[], lastSeg: string, v: unknown): unknown {
   if (Array.isArray(current) && isArrayIndexSegment(lastSeg)) {
-    current[Number(lastSeg)] = v;
+    if (isBoundedDeltaArrayIndex(lastSeg, current.length)) { current[Number(lastSeg)] = v; }
     return root;
   }
   // Non-index keys on an array (e.g. 'length') would throw or corrupt it; ignore them.
@@ -85,6 +93,7 @@ function applyDeltaKind1(root: JsonObject | unknown[], current: JsonObject | unk
 function applyDeltaKind2(root: JsonObject | unknown[], current: JsonObject | unknown[], lastSeg: string, v: unknown): unknown {
   let target: unknown[] | undefined;
   if (Array.isArray(current) && isArrayIndexSegment(lastSeg)) {
+    if (!isBoundedDeltaArrayIndex(lastSeg, current.length)) { return root; }
     const idx = Number(lastSeg);
     if (!Array.isArray(current[idx])) { current[idx] = []; }
     target = current[idx] as unknown[];
@@ -95,7 +104,7 @@ function applyDeltaKind2(root: JsonObject | unknown[], current: JsonObject | unk
     target = current[lastSeg] as unknown[];
   }
   if (Array.isArray(target)) {
-    if (Array.isArray(v)) { target.push(...v); }
+    if (Array.isArray(v)) { appendAll(target, v); }
     else { target.push(v); }
   }
   return root;
