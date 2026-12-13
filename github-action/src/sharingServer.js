@@ -5,6 +5,7 @@
  * detail, no paths or prompt text ever leave this action).
  */
 import { errorDetail, parseJsonBody } from './redact.js';
+import { toLogLine } from './sanitize.js';
 
 async function request(baseUrl, token, method, path, body) {
 	const response = await fetch(`${baseUrl}${path}`, {
@@ -20,7 +21,7 @@ async function request(baseUrl, token, method, path, body) {
 	});
 	if (!response.ok) {
 		const detail = await errorDetail(response, token, 200);
-		throw new Error(`sharing server ${method} ${path} failed: ${response.status} ${detail}`);
+		throw new Error(`sharing server ${method} ${path} failed: ${response.status} ${toLogLine(detail, 200)}`);
 	}
 	return parseJsonBody(response, `sharing server ${method} ${path}`);
 }

@@ -1,5 +1,6 @@
 import type { TeamInsights } from '../teamInsights.js';
 import { escapeHtml } from './teamBreakdownPage.js';
+import { renderPracticeDeltasCard, hasPracticeDeltaData } from './teamPracticeDeltasCard.js';
 
 /**
  * Member-facing HTML for the practice-insights sections on Team Insights (issue #2799):
@@ -24,7 +25,8 @@ function hasPracticeData(data: TeamInsights): boolean {
 		|| practice.skills.length > 0
 		|| practice.mcpAdoption.length > 0
 		|| practice.fluency.scoredMembers > 0
-		|| hasTrendData(practice.trends);
+		|| hasTrendData(practice.trends)
+		|| hasPracticeDeltaData(practice.deltas);
 }
 
 function hasTrendData(trends: TeamInsights['practice']['trends']): boolean {
@@ -171,6 +173,7 @@ export function renderTeamPractice(data: TeamInsights): TeamPracticeHtml {
     <p class="team-muted">No practice insights were uploaded in this period yet. Skill candidates, correction hotspots, skill and MCP adoption, fluency distribution and practice trends appear here once teammates run a client version that sends them — all as team aggregates, never per person.</p>
   </section>`
 		: [
+			renderPracticeDeltasCard(data.practice.deltas, data.days),
 			trendsCard(data),
 			skillCandidatesCard(data),
 			correctionsCard(data),

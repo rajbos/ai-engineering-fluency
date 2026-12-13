@@ -4,6 +4,7 @@
  */
 import { COMMENT_MARKER } from './commentTemplate.js';
 import { errorDetail, parseJsonBody } from './redact.js';
+import { toLogLine } from './sanitize.js';
 
 const API_BASE = process.env.GITHUB_API_URL || 'https://api.github.com';
 
@@ -21,7 +22,7 @@ async function request(token, method, path, body) {
 	});
 	if (!response.ok) {
 		const detail = await errorDetail(response, token, 300);
-		throw new Error(`GitHub API ${method} ${path} failed: ${response.status} ${detail}`);
+		throw new Error(`GitHub API ${method} ${path} failed: ${response.status} ${toLogLine(detail, 300)}`);
 	}
 	return response.status === 204 ? null : await parseJsonBody(response, `GitHub API ${method} ${path}`);
 }
