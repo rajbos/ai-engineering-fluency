@@ -606,3 +606,27 @@ test('uploadFluencyScore: a server that never answers is abandoned after the req
 	assert.equal(uploaded, false);
 	assert.ok(warnMsgs.some(msg => msg.includes('failed')));
 });
+
+test('fetchTeamSkillCandidates: reads practice.skillCandidates from /api/team-insights with the bearer token', async () => {
+	const candidate = { id: '0123456789abcdef', sessions: 7, uploaders: 3, ownSessions: 2 };
+	mockFetchResponse = new Response(JSON.stringify({ members: [], practice: { skillCandidates: [candidate] } }), { status: 200 });
+	const result = await new SharingServerUploadService().fetchTeamSkillCandidates('https://team.example/', 'tok', 30, () => {});
+	assert.deepEqual(result, [candidate]);
+	assert.equal(mockFetchCalls.length, 1);
+	assert.equal(mockFetchCalls[0].url, 'https://team.example/api/team-insights?days=30');
+	assert.equal((mockFetchCalls[0].options.headers as Record<string, string>).Authorization, 'Bearer tok');
+	assert.equal(mockFetchCalls[0].options.method, undefined, 'a GET, nothing is sent');
+});
+
+test('fetchTeamSkillCandidates: HTTP errors, non-JSON bodies and network failures yield no candidates', async () => {
+	const logs: string[] = [];
+	const service = new SharingServerUploadService();
+	mockFetchResponse = new Response('nope', { status: 401 });
+	assert.deepEqual(await service.fetchTeamSkillCandidates('https://team.example', 'secret-test-token-xyz', 30, m => logs.push(m)), []);
+	mockFetchResponse = new Response('<html>', { status: 200 });
+	assert.deepEqual(await service.fetchTeamSkillCandidates('https://team.example', 'secret-test-token-xyz', 30, m => logs.push(m)), []);
+	global.fetch = async () => { throw new Error('offline'); };
+	assert.deepEqual(await service.fetchTeamSkillCandidates('https://team.example', 'secret-test-token-xyz', 30, m => logs.push(m)), []);
+	assert.equal(logs.length, 3);
+	assert.ok(logs.every(m => !m.includes('secret-test-token-xyz')), 'the token is never logged');
+});

@@ -83,6 +83,7 @@ import type {
   ServerMemoriesAnalysisView,
 } from '../../src/types';
 import { buildShareCardData, type ShareCardPeriodData } from './shareCardData';
+import { buildFluencyFeedbackIssueUrl } from './fluencyFeedbackIssue';
 import { buildFluencyScorePayload } from '../../src/teamServer/fluencyScorePayload';
 import {
 	ensureContextPressure,
@@ -479,7 +480,7 @@ import { ConfirmationMessages } from './backend/ui/messages';
 
 // --- Utilities ---
 import { insightCardElementId } from './insightAnchors';
-import { getNonce, buildCspMeta, getCodiconStylesheetTag } from './utils/webviewUtils';
+import { getNonce, buildCspMeta, getCodiconStylesheetTag, openAllowedExternalUrl } from './utils/webviewUtils';
 import { getAzureTableStorageEndpoint } from './utils/azureEndpoints';
 import { getUnknownToolNames } from '../../src/utils/toolUtils';
 import { toLocalDayKey, toUtcDayKey } from '../../src/utils/dayKeys';
@@ -515,6 +516,7 @@ import { findViewIndexEntry, type ViewIndexNavigation } from './whatsNew/viewInd
 import { SurfaceRevealQueue } from './whatsNew/surfaceRevealQueue';
 import { toolCallsByEditorToRecord } from './webview/usage/toolEditors';
 import { checkWebviewSessionFilePath, parseWebviewTurnNumber } from './sessionFilePathGuard';
+import { checkKnownWorkspacePath, checkWebviewLocalPath, checkWebviewLocalPaths, isWebviewDebugCounterUpdate, isWebviewDebugFlagUpdate } from './webviewMessageGuards';
 import { spliceSessionSample } from './efficiencySessionSample';
 import { migrateSecretsIfNeeded, migrateSettingsIfNeeded } from './legacyMigration';
 
@@ -2139,15 +2141,13 @@ class CopilotTokenTracker implements vscode.Disposable {
 				}
 			},
 			openFile:               () => {
-				if (typeof message.path === 'string' && message.path) {
-					void vscode.window.showTextDocument(vscode.Uri.file(message.path));
-				}
+				const filePath = checkWebviewLocalPath(message.path, 'openFile', m => this.log(m));
+				if (filePath) { void vscode.window.showTextDocument(vscode.Uri.file(filePath)); }
 			},
 			openToolPicker:         async () => this._handleOpenToolPickerCommand(),
 			openFileFromList:       async () => {
-				const paths: unknown = message.paths;
-				if (!Array.isArray(paths) || paths.length === 0) { return; }
-				const stringPaths = paths.filter((p): p is string => typeof p === 'string');
+				const stringPaths = checkWebviewLocalPaths(message.paths, 'openFileFromList', m => this.log(m));
+				if (stringPaths.length === 0) { return; }
 				if (stringPaths.length === 1) {
 					await vscode.window.showTextDocument(vscode.Uri.file(stringPaths[0]));
 					return;
@@ -10975,11 +10975,11 @@ class CopilotTokenTracker implements vscode.Disposable {
 	}
 
 	private async handleAnalyseRepository(workspacePath?: string): Promise<void> {
-		if (!this.analysisPanel) {
-			return;
-		}
+		if (!this.analysisPanel) { return; }
 
 		try {
+			// Runs git in the folder: only one this view listed, with a safe local-path shape (PA-02).
+			if (workspacePath !== undefined && !checkKnownWorkspacePath(workspacePath, (this._lastCustomizationMatrix?.workspaces ?? []).map(w => w.workspacePath), 'analyseRepository', m => this.log(m))) { throw new Error('Refused: not a local workspace listed in this view.'); }
 			this.log(`🏗️ Running repository hygiene analysis${workspacePath ? ` for ${workspacePath}` : ''}`);
 			const results = await this.runRepoHygieneAnalysis(workspacePath);
 			this.analysisPanel.webview.postMessage({
@@ -11843,12 +11843,7 @@ Return ONLY the JSON object, no markdown formatting, no explanations.`;
 
 	private async maturityHandleShareToIssue(): Promise<void> {
 		const scores = await this.calculateMaturityScores();
-		const categorySections = scores.categories.map(c => {
-			const evidenceList = c.evidence.length > 0 ? c.evidence.map(e => `- ✅ ${e}`).join('\n') : '- No significant activity detected';
-			return `<h2>${c.icon} ${c.category} — Stage ${c.stage}</h2>\n\n${evidenceList}`;
-		}).join('\n\n');
-		const body = `<h2>${l10n.t('fluencyScoreFeedbackTitle')}</h2>\n\n**Overall Stage:** ${scores.overallLabel}\n\n${categorySections}\n\n<h2>Feedback</h2>\n<!-- Describe your feedback or suggestion here -->\n`;
-		const issueUrl = `https://github.com/rajbos/ai-engineering-fluency/issues/new?title=${encodeURIComponent('Fluency Score Feedback')}&body=${encodeURIComponent(body)}&labels=${encodeURIComponent('fluency-score')}`;
+		const issueUrl = buildFluencyFeedbackIssueUrl(l10n.t('fluencyScoreFeedbackTitle'), scores.overallLabel, scores.categories);
 		await vscode.env.openExternal(vscode.Uri.parse(issueUrl));
 	}
 
@@ -12835,7 +12830,7 @@ private async resetDismissedFluencyTips(): Promise<void> {
         case "configureTeamServer": await this.dispatch('configureTeamServer:dashboard', () => vscode.commands.executeCommand("aiEngineeringFluency.configureTeamServer")); break;
         case "deleteUserDataset": await this.dispatch('deleteUserDataset', () => this.handleDeleteUserDataset(message.userId, message.datasetId)); break;
         case "backfillHistoricalData": await this.dispatch('backfillHistoricalData', () => this.handleBackfillHistoricalData()); break;
-        case "openExternal": if (typeof message.url === 'string') { await vscode.env.openExternal(vscode.Uri.parse(message.url)); } break;
+        case "openExternal": await openAllowedExternalUrl(message.url, (m) => this.warn(m)); break;
       }
     });
     this.dashboardPanel.onDidDispose(() => { this.log("📊 Team Dashboard closed"); this.dashboardPanel = undefined; });
@@ -13693,9 +13688,9 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
       case "updateDisplaySetting":
         if (typeof message.key === 'string' && message.value !== undefined) { await this.dispatch('updateDisplaySetting:diagnostics', () => this.diagHandleUpdateDisplaySetting(message.key, message.value)); } break;
       case "setDebugCounter":
-        if (typeof message.key === 'string' && typeof message.value === 'number') { await this.dispatch('setDebugCounter:diagnostics', () => this.diagHandleSetDebugCounter(message.key, message.value)); } break;
+        if (isWebviewDebugCounterUpdate(message.key, message.value)) { await this.dispatch('setDebugCounter:diagnostics', () => this.diagHandleSetDebugCounter(message.key, message.value)); } break;
       case "setDebugFlag":
-        if (typeof message.key === 'string' && typeof message.value === 'boolean') { await this.dispatch('setDebugFlag:diagnostics', () => this.diagHandleSetDebugFlag(message.key, message.value)); } break;
+        if (isWebviewDebugFlagUpdate(message.key, message.value)) { await this.dispatch('setDebugFlag:diagnostics', () => this.diagHandleSetDebugFlag(message.key, message.value)); } break;
     }
   }
 
@@ -13730,11 +13725,12 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
 
   private async diagHandleRevealPath(pathToReveal: string): Promise<void> {
     try {
-      const fsModule = require("fs");
-      const pathModule = require("path");
-      const normalized = pathModule.normalize(pathToReveal);
+      const checked = checkWebviewLocalPath(pathToReveal, "revealPath", m => this.log(m));
+      if (!checked) { return; }
+      const normalized = path.normalize(checked);
+      let isDirectory = false;
       try {
-        await fsModule.promises.stat(normalized);
+        isDirectory = (await fs.promises.stat(normalized)).isDirectory();
       } catch (err) {
         // Only a genuinely missing path is "gone"; permission/IO errors fall through to the reveal attempt.
         const code = (err as NodeJS.ErrnoException)?.code;
@@ -13743,12 +13739,12 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
           return;
         }
       }
-      // revealFileInOS works for folders and files alike; openExternal on a folder URI is
-      // silently ignored on some hosts, which made "Reveal folder" look dead.
+      // revealFileInOS works for folders and files alike (openExternal on a folder URI is silently ignored on
+      // some hosts). The openExternal fallback is folders only: on a file it would launch it with its default app.
       try {
         await vscode.commands.executeCommand("revealFileInOS", vscode.Uri.file(normalized));
       } catch {
-        await vscode.env.openExternal(vscode.Uri.file(normalized));
+        if (isDirectory) { await vscode.env.openExternal(vscode.Uri.file(normalized)); }
       }
     } catch {
       vscode.window.showErrorMessage("Could not reveal: " + pathToReveal);
@@ -14615,7 +14611,7 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
 
   /** Parse and normalize the delete-worktree webview message's fields, defaulting missing ones. */
   private _parseDeleteWorktreeMessage(message: any): { worktreePath: string; branch: string; repoLabel: string; pushed: "yes" | "no" | "?" } {
-    const worktreePath = typeof message?.path === "string" ? message.path.trim() : "";
+    const worktreePath = checkWebviewLocalPath(typeof message?.path === "string" ? message.path.trim() : undefined, "deleteWorktree", m => this.log(m)) ?? "";
     const branch = typeof message?.branch === "string" && message.branch ? message.branch : "?";
     const repoLabel = typeof message?.repoLabel === "string" && message.repoLabel ? message.repoLabel : path.basename(path.dirname(worktreePath));
     const pushed = message?.pushed === "yes" || message?.pushed === "no" ? message.pushed : "?";
@@ -14667,7 +14663,7 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
    * the current one so the Usage Analysis panel — and the cleanup report it is showing — survives.
    */
   private async diagHandleOpenWorktreeInEditor(message: any): Promise<void> {
-    const worktreePath = typeof message?.path === "string" ? message.path.trim() : "";
+    const worktreePath = checkWebviewLocalPath(typeof message?.path === "string" ? message.path.trim() : undefined, "openWorktreeInEditor", m => this.log(m)) ?? "";
     if (!worktreePath) { return; }
     try {
       const stat = await fs.promises.stat(worktreePath);

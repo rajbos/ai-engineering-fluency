@@ -67,8 +67,8 @@ namespace AIEngineeringFluency.Tests
         [TestMethod]
         public void BuildVsHideScript_UsageView_ReturnsScript()
         {
-            var result = ThemedHtmlBuilder.BuildVsHideScript("usage");
-            Assert.IsTrue(result.Contains("<script>"), "Usage view should return a script block");
+            var result = ThemedHtmlBuilder.BuildVsHideScript("usage", "test-nonce");
+            Assert.IsTrue(result.Contains("<script nonce=\"test-nonce\">"), "Usage view should return a script block");
             Assert.IsTrue(result.Contains("repo-hygiene-section"), "Should hide repo hygiene section");
             Assert.IsTrue(result.Contains("Copilot Customization Files"), "Should hide customization section");
         }
@@ -76,8 +76,8 @@ namespace AIEngineeringFluency.Tests
         [TestMethod]
         public void BuildVsHideScript_MaturityView_ReturnsScript()
         {
-            var result = ThemedHtmlBuilder.BuildVsHideScript("maturity");
-            Assert.IsTrue(result.Contains("<script>"), "Maturity view should return a script block");
+            var result = ThemedHtmlBuilder.BuildVsHideScript("maturity", "test-nonce");
+            Assert.IsTrue(result.Contains("<script nonce=\"test-nonce\">"), "Maturity view should return a script block");
             Assert.IsTrue(result.Contains("GITHUB_MCP_DOCS"), "Should rewrite MCP links");
             Assert.IsTrue(result.Contains("docs.github.com"), "Should contain GitHub docs URL");
         }
@@ -85,21 +85,21 @@ namespace AIEngineeringFluency.Tests
         [TestMethod]
         public void BuildVsHideScript_DetailsView_ReturnsEmpty()
         {
-            var result = ThemedHtmlBuilder.BuildVsHideScript("details");
+            var result = ThemedHtmlBuilder.BuildVsHideScript("details", "test-nonce");
             Assert.AreEqual(string.Empty, result);
         }
 
         [TestMethod]
         public void BuildVsHideScript_ChartView_ReturnsEmpty()
         {
-            var result = ThemedHtmlBuilder.BuildVsHideScript("chart");
+            var result = ThemedHtmlBuilder.BuildVsHideScript("chart", "test-nonce");
             Assert.AreEqual(string.Empty, result);
         }
 
         [TestMethod]
         public void BuildVsHideScript_EnvironmentalView_ReturnsEmpty()
         {
-            var result = ThemedHtmlBuilder.BuildVsHideScript("environmental");
+            var result = ThemedHtmlBuilder.BuildVsHideScript("environmental", "test-nonce");
             Assert.AreEqual(string.Empty, result);
         }
 

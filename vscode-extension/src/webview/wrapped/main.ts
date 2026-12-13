@@ -20,6 +20,7 @@ import { WRAPPED_PERIOD_IDS, type WrappedData, type WrappedPeriodData, type Wrap
 import { WrappedScene, moodCssColors, type SceneMood } from './scene';
 import { buildSlides, formatCount, periodName, slideSeconds, summaryText, type CountFormat, type WrappedSlide } from './slides';
 import { renderShareCard } from './shareCard';
+import { videoPeriod } from './videoPlan';
 import { wireVideoButton } from './videoControl';
 import { playFluencyRadar } from './fluencyRadar';
 import { onHorizontalSwipe } from './swipe';
@@ -237,7 +238,8 @@ function wireSlide(period: WrappedPeriodData): void {
 		vscode.postMessage({ command: 'copySummary', text: summaryText(period) });
 	});
 	const card = document.getElementById('wrapped-card') as HTMLCanvasElement | null;
-	if (card) { renderShareCard(card, period); }
+	// The card is what "Save image" exports, so it is drawn from the same scrubbed period as the video.
+	if (card) { renderShareCard(card, videoPeriod(period)); }
 	document.querySelectorAll<HTMLElement>('[data-open-coverage]').forEach(button => button.addEventListener('click', () => { openCoverage(button); }));
 	document.getElementById('wrapped-feedback')?.addEventListener('click', () => { vscode.postMessage({ command: 'feedback' }); });
 	document.getElementById('wrapped-save')?.addEventListener('click', () => {

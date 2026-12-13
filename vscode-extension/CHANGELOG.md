@@ -6,6 +6,7 @@ All notable changes to the VS Code extension will be documented in this file.
 
 ### Features
 - Usage Analysis → Activity: a new **Cost by Task Category** card shows what each kind of work (Coding, Debugging, Delegation, …) cost today, over the last 30 days, this month or last month, next to its share of the tokens and its cost per session. A category whose share of the cost is well above its share of the tokens gets called out, since it runs on more expensive models. Sessions that mix kinds of work are split the same way as the Chart view's **By Task** split
+- Team Server: when a task you keep repeating is also one of your team's top skill candidates, hit by several teammates, a notification offers to turn it into a skill and drafts the skill-creation prompt (with your own example prompts) in a new chat for review. The match happens on your machine against the team's anonymous candidate hashes; nothing new is uploaded. At most once a week, dismissible per task, and off with `aiEngineeringFluency.teamSkillCandidates.notificationsEnabled` (#3048)
 
 ## [0.22.1] - 2026-12-12
 

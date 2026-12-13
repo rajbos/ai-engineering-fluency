@@ -101,7 +101,8 @@ per repository, as team aggregates plus each viewer's own share.
 4. Posts/updates **one** comment, found by the marker
    `<!-- ai-engineering-fluency:pr-ai-cost:v1 -->` — re-runs update it, they never spam.
    All comment text lives in the single template file `src/commentTemplate.js` (edit/vendor that
-   one file to reword or localize). Session titles are sanitized and truncated before interpolation.
+   one file to reword or localize). Session titles, ids and editor names are sanitized, truncated and
+   Markdown-escaped before interpolation, so they render as plain text (no links, mentions or extra lines).
 5. In `report`/`both` mode, POSTs repo-level aggregates only to
    `POST {sharing-server-url}/api/repos/:owner/:repo/ai-spend` (schema and privacy contract in the
    spec; the server enforces an allowlist).

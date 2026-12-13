@@ -37,6 +37,19 @@ export const IP_RATE_MAX = 200;
 /** Duration (ms) of the per-IP rate limit window. */
 export const IP_RATE_WINDOW_MS = 60 * 1000; // 1 minute
 
+/**
+ * Server-wide cap on GitHub identity checks (bearer-token validations that miss the
+ * cache, and OAuth sign-in callbacks) per GITHUB_CHECK_RATE_WINDOW_MS. The per-IP limit
+ * is keyed on `x-forwarded-for`, which a client can rotate, so this global budget is the
+ * backstop that bounds outbound GitHub calls during an unauthenticated flood. Cached
+ * tokens are not counted, so signed-in clients keep working while it is exhausted.
+ * A team's tokens are cached for TOKEN_CACHE_TTL_MS, so normal use stays far below it.
+ */
+export const GITHUB_CHECK_RATE_MAX = 120;
+
+/** Duration (ms) of the global GitHub identity-check window. */
+export const GITHUB_CHECK_RATE_WINDOW_MS = 60 * 1000; // 1 minute
+
 // ── Session / OAuth ───────────────────────────────────────────────────────────
 
 /** How long (seconds) a session cookie remains valid. */

@@ -72,69 +72,103 @@ Each row is a threat and the check that tests or prevents it.
 
 | Check | STRIDE | Threat | Check / pen-test action | Tier | Status |
 |---|---|---|---|---|---|
-| SS-01 | S | Forged or replayed session cookie, bearer token or OAuth callback (state/CSRF) | Fuzz session and token handling; verify OAuth `state` and redirect URI validation; cookie flags (`HttpOnly`, `Secure`, `SameSite`) | Manual | Gap |
-| SS-02 | S | Uploader claims another user's identity | Verify identity is derived only from the authenticated principal, never from body or query | PR | Partial (contract tests) |
-| SS-03 | T | State-changing routes accept cross-site requests | CSRF test on every non-GET route and on logout/admin actions | Manual | Gap |
-| SS-04 | T | Upload payload alters another user's data or injects stored script | Boundary-value and malformed upload tests; stored-XSS sentinel in every uploaded string | PR | Partial |
-| SS-05 | R | Admin actions leave no audit trail | Review which admin and delete actions are logged and for how long | Manual | Gap |
-| SS-06 | I | IDOR: user A reads user B's personal data via ids or query params | Authorization matrix: anonymous / user A / user B / admin against every route | PR | Partial |
+| SS-01 | S | Forged or replayed session cookie, bearer token or OAuth callback (state/CSRF) | Fuzz session and token handling; verify OAuth `state` and redirect URI validation; cookie flags (`HttpOnly`, `Secure`, `SameSite`). Automated in `sharing-server/src/test/authSpoofing.test.ts` and `cookieSecurity.test.ts`; open items: cookie sessions cannot be revoked server-side (sign-out only clears the browser copy) and org membership is checked only at sign-in, so a removed member keeps dashboard access until the 7-day cookie expires | Manual + PR | Partial |
+| SS-02 | S | Uploader claims another user's identity | Verify identity is derived only from the authenticated principal, never from body or query | PR | Have (`sharing-server/src/test/uploaderIdentity.test.ts`) |
+| SS-03 | T | State-changing routes accept cross-site requests | CSRF test on every non-GET route and on logout/admin actions (`sharing-server/src/test/csrf.test.ts`: routes enumerated from the app; non-GET routes are bearer-only, cookie GET pages are read-only, no CORS) | PR | Have |
+| SS-04 | T | Upload payload alters another user's data or injects stored script | Boundary-value and malformed upload tests; stored-XSS sentinel in every uploaded string (`sharing-server/src/test/uploadSecurity.test.ts`) | PR | Have |
+| SS-05 | R | Admin actions leave no audit trail | Review which admin and delete actions are logged and for how long ([review](#ss-05-admin-audit-trail-review)); `auditLog.test.ts` covers the audited actions | Manual + PR | Have |
+| SS-06 | I | IDOR: user A reads user B's personal data via ids or query params | Authorization matrix: anonymous / user A / user B / admin against every route (`sharing-server/src/test/authzMatrix.test.ts`; fails when a new route is not classified) | PR | Have |
 | SS-07 | I | Team surfaces leak peer identity or label-to-peer pairing | Sentinel tests over full HTML, embedded scripts, JSON, CSV (contract in `sharing-server/AGENTS.md`) | PR | Have |
-| SS-08 | I | Personalized responses cached by a proxy | Assert `Cache-Control: private, no-store` on personal, team and admin responses | PR | Partial |
-| SS-09 | I | Error pages, stack traces or headers disclose internals | Review error handling and response headers | Manual | Gap |
-| SS-10 | T/I | XSS in server-rendered pages | Verify CSP nonce coverage (`securityHeaders.ts`) and escaping on every rendered field; CSP evaluator pass | PR + Manual | Partial |
-| SS-11 | T/I | SQL injection or unsafe query construction | Static review of `db.ts` and routes for string-built SQL; fuzz query params | Sched | Gap |
-| SS-12 | D | Large or many uploads, expensive aggregate queries, unauthenticated floods | Body size limits, rate limiting, query-cost review, period-parameter abuse | Manual | Gap |
-| SS-13 | E | Non-admin reaches admin routes or the breakdown page | Server-side authz test for every admin route; no reliance on hidden links | PR | Partial |
-| SS-14 | E | Downstream `extend` routes bypass the contract | Document and test that `createApp({ extend })` routes must authenticate | Manual | Gap |
+| SS-08 | I | Personalized responses cached by a proxy | Assert `Cache-Control: private, no-store` on personal, team and admin responses, exports, redirects and API errors (`sharing-server/src/test/cacheControl.test.ts`) | PR | Have |
+| SS-09 | I | Error pages, stack traces or headers disclose internals | Review error handling and response headers; `errorDisclosure.test.ts` forces database, network and unhandled errors and asserts generic responses with no exception text or server banner headers | PR + Manual | Have |
+| SS-10 | T/I | XSS in server-rendered pages | Verify CSP nonce coverage (`securityHeaders.ts`) and escaping on every rendered field; CSP evaluator pass | PR + Manual | Have (PR: `renderedXss.test.ts`, `securityHeaders.test.ts`; uploaded strings are SS-04) |
+| SS-11 | T/I | SQL injection or unsafe query construction | Static review of `db.ts` and routes for string-built SQL; fuzz query params (`sharing-server/src/test/sqlInjection.test.ts`, runs in `pnpm test`) | PR | Have |
+| SS-12 | D | Large or many uploads, expensive aggregate queries, unauthenticated floods | Body size limits, rate limiting, query-cost review, period-parameter abuse | Manual | Have (`requestLimits`, `abuseLimits` tests; a server-wide GitHub-check budget backs the spoofable per-IP limit; periods are allowlisted and queries use the `day` indexes) |
+| SS-13 | E | Non-admin reaches admin routes or the breakdown page | Server-side authz test for every admin route; no reliance on hidden links | PR | Have (`sharing-server/src/test/adminAuthz.test.ts`) |
+| SS-14 | E | Downstream `extend` routes bypass the contract | Document and test that `createApp({ extend })` routes must authenticate | PR + Manual | Have (package: `sharing-server/src/test/extendAuth.test.ts` and the README's extension guidance; each downstream server must still test its own routes) |
 | SS-15 | T | Container image or deploy pipeline compromise | Scan the `ghcr.io` image (CVE scan), run as non-root, minimal base, verify attestation | Sched | Gap |
-| SS-16 | I | Secrets (OAuth client secret, DB path) leak through config, logs or the image | Secret scan of the image and config docs; log review | Sched | Gap |
+| SS-16 | I | Secrets (OAuth client secret, DB path) leak through config, logs or the image | Secret scan of the image and config docs; log review. `sharing-server/src/test/secretScan.test.ts` (per PR) scans config docs, infra, the Dockerfile, `.dockerignore` and the shipped `dist/` bundle, and checks that no log call interpolates a secret and the digest webhook URL never reaches logs or `digest_state`. Left: a secret scan of the published image layers (e.g. Trivy `--scanners secret`) in CI | PR + Sched | Partial |
 
 ### WV: Webviews
 
 | Check | STRIDE | Threat | Check / pen-test action | Tier | Status |
 |---|---|---|---|---|---|
 | WV-01 | T/E | Hostile session text (prompt, path, tool name, workspace name) becomes script in a panel | Render every panel with XSS sentinels in every string field; assert no execution and escaped output | PR | Gap |
-| WV-02 | E | Webview `postMessage` commands trigger privileged host actions with attacker-chosen arguments | Review each handler in the message contract; send malformed and out-of-contract messages; validate args (paths, URLs, ids) | PR | Partial (`check:contract`) |
-| WV-03 | T | Missing or weak CSP in a host's webview | Assert a nonce-based CSP in every panel and every host (VS Code, VS, JetBrains, desktop) | PR | Partial |
-| WV-04 | S/E | Webview opens arbitrary URLs or `file:` / `command:` links | Allowlist link schemes; test link-click handling | PR | Gap |
-| WV-05 | I | Panels fetch remote resources (images, fonts) that leak usage | Assert no unexpected network requests during render | Sched | Gap |
+| WV-02 | E | Webview `postMessage` commands trigger privileged host actions with attacker-chosen arguments | Review each handler in the message contract; send malformed and out-of-contract messages; validate args (paths, URLs, ids) | PR | Partial (`check:contract`; VS Code path and global-state args validated by `webviewMessageGuards.ts` + `sessionFilePathGuard.ts`, tested in `webviewMessageGuards.test.ts`; URL args are WV-04; other hosts' handlers not yet covered) |
+| WV-03 | T | Missing or weak CSP in a host's webview | Assert a nonce-based CSP in every panel and every host (VS Code, VS, JetBrains, desktop) | PR | Have (`webview-csp-allHosts.test.ts`, `ThemedHtmlBuilderCspTests.cs`, `WebviewResourcesCspTest.kt`) |
+| WV-04 | S/E | Webview opens arbitrary URLs or `file:` / `command:` links | Allowlist link schemes; test link-click handling | PR | Done (http/https only via `src/externalLinks.ts` in VS Code host and markdown links, `ExternalLinkPolicy.cs` in Visual Studio; JetBrains opens fixed URLs only; desktop `shell.openExternal` is DK-03) |
+| WV-05 | I | Panels fetch remote resources (images, fonts) that leak usage | Assert no unexpected network requests during render | PR | Have (`check:interaction` fails on any request, WebSocket or popup beyond the page's local files; `scripts/webview-network-guard.js`) |
 
 ### DK: Desktop app (Electron)
 
 | Check | STRIDE | Threat | Check / pen-test action | Tier | Status |
 |---|---|---|---|---|---|
-| DK-01 | E | Renderer compromise reaches Node | Assert `contextIsolation: true`, `nodeIntegration: false`, and `sandbox: true` on **every** `BrowserWindow`. The main panel window currently sets `sandbox: false` (`desktop/src/main.ts`); confirm it is required or fix | PR | Partial |
-| DK-02 | E | IPC channels trust renderer input | Inventory IPC handlers, validate sender and arguments | Manual | Gap |
-| DK-03 | S/E | `shell.openExternal` and navigation open attacker URLs | Verify scheme allowlist (`https` only) and `will-navigate` / `setWindowOpenHandler` | PR | Partial |
-| DK-04 | T | Auto-update serves a tampered build | Confirm update channel is signed/verified and uses HTTPS; check attestation use | Manual | Gap |
-| DK-05 | I | Team-server token stored in plaintext | Verify storage uses OS-backed encryption (`safeStorage`) and is never logged | Manual | Gap |
-| DK-06 | T | Electron fuses and ASAR integrity not hardened | Run electronegativity/fuse check on the packaged app | Sched | Gap |
+| DK-01 | E | Renderer compromise reaches Node | Assert `contextIsolation: true`, `nodeIntegration: false`, and `sandbox: true` on **every** `BrowserWindow` (also `BrowserView`/`WebContentsView`), and none of `nodeIntegrationInSubFrames`, `nodeIntegrationInWorker`, `webviewTag`, `webSecurity: false`, `allowRunningInsecureContent` | PR | Have (`check:preload` / `check:render`; the main panel window is now sandboxed) |
+| DK-02 | E | IPC channels trust renderer input | Inventory IPC handlers, validate sender and arguments | PR | Have (`desktop/src/ipcGuards.ts`: every `ipcMain` handler checks its sender window/frame; message shape, paths and clipboard text are validated, `openFile` opens only files the app discovered; shared path check in `src/webviewLocalPath.ts`; `ipcGuards.test.ts` also asserts the handler inventory in `main.ts`) |
+| DK-03 | S/E | `shell.openExternal` and navigation open attacker URLs | Verify scheme allowlist (`https` only) and `will-navigate` / `setWindowOpenHandler` | PR | Have (`desktop/src/navigationPolicy.ts`: every `shell.openExternal` goes through the shared http/https allowlist from WV-04; panel windows deny `window.open` and stay on `app://panel`; `navigationPolicy.test.ts` in `pnpm test`) |
+| DK-04 | T | Auto-update serves a tampered build | Confirm update channel is signed/verified and uses HTTPS; check attestation use | Manual | Partial (reviewed, see [DK-04 review](#dk-04-auto-update-integrity-review); HTTPS feed, sha512, no-downgrade and the publish-side checks are guarded by `desktop/src/test/updateIntegrity.test.ts`; the installer is not code-signed, so the updater verifies no publisher signature) |
+| DK-05 | I | Team-server token stored in plaintext | Verify storage uses OS-backed encryption (`safeStorage`) and is never logged | PR | Have (`desktop/src/teamServerToken.ts`: `safeStorage`-encrypted since the token was introduced, no plaintext fallback, Linux `basic_text` treated as unencrypted, token redacted from upload logs and status; `desktop/src/test/teamServerToken.test.ts`) |
+| DK-06 | T | Electron fuses and ASAR integrity not hardened | Run electronegativity/fuse check on the packaged app | PR | Have (`build.electronFuses` in `desktop/package.json`; `scripts/validate-desktop-fuses.js` reads the fuse wire, `app.asar`-only layout and embedded integrity hash of the packaged exe after every `pack`/`dist`, so the installer PR job and the release gate on it; installer is not Authenticode-signed) |
+
+### DK-04: auto-update integrity review
+
+Reviewed against `desktop/src/updater.ts`, electron-builder's `build.publish` config in
+`desktop/package.json`, electron-updater 6.8 (`AppUpdater`, `NsisUpdater`) and
+`.github/workflows/desktop-publish.yml`.
+
+How an update reaches an installed app: every six hours the app fetches `latest.yml` from the
+rolling `desktop-latest` GitHub release (the URL is baked into the installer as
+`app-update.yml`). That feed names the installer of the versioned `desktop/vX.Y.Z` release by
+absolute URL, with its size and sha512. electron-updater downloads the installer, checks the
+sha512 and runs it on restart.
+
+| Property | Finding |
+|---|---|
+| Transport | **OK.** The feed URL is `https://github.com/...`, and the publish workflow refuses a feed with any `url`/`path` entry that is not `https://`. The app never sets a feed URL at runtime. |
+| Integrity of the download | **OK, against corruption and transport tampering only.** electron-updater rejects an installer whose sha512 differs from `latest.yml` (full and differential downloads). Both files come from the same GitHub releases, so the hash does not protect against someone who can write release assets. |
+| Publisher signature | **Gap.** The installer is not Authenticode-signed and `build.win` sets no `publisherName`, so `NsisUpdater.verifySignature()` returns early and no publisher check runs. Windows SmartScreen also shows "unknown publisher" on first install. |
+| Attestation | **Publish side only.** The `attest` job creates a build-provenance attestation for the installer and verifies it against the downloaded release asset, so the published bytes are the attested ones. The updater does not check the attestation on the client; a user can verify a downloaded installer with `gh attestation verify AI-Engineering-Fluency-Setup-X.Y.Z.exe --repo rajbos/ai-engineering-fluency`. |
+| Rollback / downgrade | **OK.** `hardenUpdater()` pins `allowDowngrade` and `allowPrerelease` to `false` instead of relying on library defaults. The app never assigns `autoUpdater.channel`, which would silently re-enable downgrades. The workflow only moves the feed forward and never replaces a published installer, so the sha512 it advertises stays true. |
+| Who can change the feed | Anyone, or any workflow, holding `contents: write` on the repository can replace `latest.yml` on `desktop-latest` and point installed apps at any HTTPS URL with a matching sha512. This is the trust root until the installer is signed. Publishing is limited to the tag-triggered `desktop-publish.yml` job, and tag pushes need write access. |
+
+`desktop/src/test/updateIntegrity.test.ts` (runs in `pnpm test` for `desktop/`) fails if the
+baked-in feed changes host or scheme, if `updater.ts` stops hardening the updater or starts
+using `setFeedURL`, `channel`, `forceDevUpdateConfig`, a custom `verifyUpdateCodeSignature` or
+an `http://` URL, or if the publish workflow loses its HTTPS-only feed check, its forward-only
+feed rule, its never-replace-the-installer rule or the installer attestation.
+
+Open follow-up (not exploitable on its own; needs the maintainer): sign the installer, for
+example with Azure Trusted Signing (`build.win.azureSignOptions`) or SignPath's free
+open-source program. electron-builder then writes the certificate's publisher name into
+`app-update.yml` (`build.win.verifyUpdateCodeSignature` defaults to `true`), and
+electron-updater rejects an update whose Authenticode publisher does not match. That moves the trust root from the GitHub
+repository to the signing key.
 
 ### PA: Local parsers and shared `src/`
 
 | Check | STRIDE | Threat | Check / pen-test action | Tier | Status |
 |---|---|---|---|---|---|
-| PA-01 | D | Crafted session file causes catastrophic regex backtracking or unbounded memory | Fuzz each editor adapter's parser with oversized, deeply nested and malformed JSONL/SQLite; time and memory budgets | Sched | Gap |
-| PA-02 | T/I | Path traversal or symlink following from paths stored in session logs | Test every place a path from a log is opened or displayed | PR | Gap |
-| PA-03 | T | Prototype pollution via parsed JSON keys (`__proto__`, `constructor`) | Fuzz-in `__proto__` keys through every parser and merge helper | PR | Gap |
-| PA-04 | E | Parsers execute or evaluate content (dynamic `require`, `eval`, shell-out) | Lint rules and a grep gate against `eval`, `new Function`, `child_process` with interpolation | PR | Partial (ESLint, CodeQL) |
-| PA-05 | I | SQLite readers load attacker-controlled DBs unsafely | Open read-only; review extension loading is disabled | Manual | Gap |
+| PA-01 | D | Crafted session file causes catastrophic regex backtracking or unbounded memory | Fuzz each editor adapter's parser with oversized, deeply nested and malformed JSONL/SQLite; time and memory budgets. `src/test/parserFuzz.test.ts` (per PR, in `test:src`, seeded) runs an adversarial corpus and seeded mutations of valid logs through every content-taking parser entry point under a per-call time budget, and sweeps every regex literal in `src/` for exponential backtracking. It found and fixed: an unbounded delta array index (minutes of CPU and an out-of-memory padding loop from one ~60-byte line), `push(...v)` stack overflow on large appends, and quadratic SEARCH/REPLACE (27 s on 76 KB) and shell-separator (15 s on 200 KB) regexes. Left: malformed SQLite databases through the SQLite-backed readers (e.g. Cursor, the OpenCode family, Crush), and quadratic regexes on inputs that are not session-log text | PR | Partial |
+| PA-02 | T/I | Path traversal or symlink following from paths stored in session logs | Test every place a path from a log is opened or displayed | PR | Partial (`logDerivedPathTraversal.test.ts`: heatmap `..` attribution fixed in `toRepoRelativePath`, `.git` pointer/symlink probes surface only the remote; `analyseRepositoryWorkspaceGuard.test.ts`: hygiene analysis runs `git` only in a listed, safe-shaped folder; open/reveal args are WV-02. Not yet: UNC refusal in read-only probes (`findGitRoot`, `codeNavTools`, `darkFactorySignals`), other hosts) |
+| PA-03 | T | Prototype pollution via parsed JSON keys (`__proto__`, `constructor`) | Fuzz-in `__proto__` keys through every parser and merge helper | PR | Partial (`src/test/protoPollutionFuzz.test.ts` fuzzes the Copilot Chat JSON and Copilot CLI JSONL parsers, `mergeUsageAnalysis` and the language-usage merges, and asserts `Object.prototype` stays clean; keyed writes go through `addKeyedCount`/`ownEntry` in `src/utils/protoGuard.ts`. Not yet fuzzed: the per-editor adapters in `src/adapters/`, whose `(map[k] || 0) + 1` counters cannot pollute but can hold a junk count for a `constructor` key in one session's view) |
+| PA-04 | E | Parsers execute or evaluate content (dynamic `require`, `eval`, shell-out) | Lint rules and a grep gate against `eval`, `new Function`, `child_process` with interpolation | PR | Partial (`no-eval`, `no-new-func` and `no-implied-eval` are ESLint errors for `src/`, `vscode-extension/` and `cli/`; `src/test/dynamicCodeGate.test.ts` (per PR, in `test:src`) scans the shipped sources of those plus `desktop/`, `sharing-server/` and `github-action/`, including scripts embedded in template-literal HTML, for `eval`, `Function`, the `vm` module, string timers, `executeJavaScript` and non-literal `require`; no shipped occurrence found. Shell-out with interpolation is CL-01) |
+| PA-05 | I | SQLite readers load attacker-controlled DBs unsafely | Open read-only; review extension loading is disabled. Reviewed every reader of another tool's database (Cursor, the OpenCode family, Kilo, Crush, Codex, Devin, Hermes, Copilot CLI/app `data.db`): live files are opened only by `ReadOnlySqliteReader` (`readOnly: true`, `allowExtension: false`, `trusted_schema = OFF`); every other reader loads a byte buffer into in-memory sql.js, which has no `load_extension()`; the WAL fallback opens only a private temp copy. `immutable=1` is not used because it would hide the writer's pending WAL frames. `src/test/sqliteReadOnlyHardening.test.ts` pins this: writes, `ATTACH` and `load_extension()` fail on a temp fixture, the source files stay byte-identical, and a source gate fails on any other native SQLite open in the hosts (the sharing server's own database is out of scope) | PR | Done |
 
 ### CL: CLI, npm package and GitHub Action
 
 | Check | STRIDE | Threat | Check / pen-test action | Tier | Status |
 |---|---|---|---|---|---|
 | CL-01 | E | Argument or environment injection into spawned processes | Review every `spawn`/`exec`; require argument arrays, no shell | PR | Partial (CodeQL) |
-| CL-02 | I | Tokens leak to logs, error output or upload payloads | Sentinel-token test across CLI commands, the Action and its logs | PR | Gap |
-| CL-03 | T | Action inputs (repo, PR title) used unsafely in the Action or its shell steps | Review `github-action/` for script injection from event data | Manual | Gap |
-| CL-04 | S | Dependency confusion or typosquat of the npm package names | Reserve and monitor the names; verify package provenance | Sched | Gap |
+| CL-02 | I | Tokens leak to logs, error output or upload payloads | Sentinel-token test across CLI commands, the Action and its logs. `github-action/src/tokenLeak.test.js` runs the Action entry point with sentinel tokens against loopback stubs that reflect the `Authorization` header into error and non-JSON bodies, plus a closed port, and checks stdout, stderr, `$GITHUB_OUTPUT` and the spawned CLI's environment; `cli/src/test/tokenLeakSentinel.test.ts` does the same for `serve --token` and `segment` API mode (output and files written); `src/test/tokenLeakSentinel.test.ts` covers the `memory-files --server` fetch errors. Fixed: response bodies quoted in Action and memory-fetch errors are redacted before truncation, JSON parse errors no longer quote the body, the Action's top-level error handler redacts both token inputs, and `serve` no longer prints a `--token` value back. Left: a sentinel test for the VS Code extension's and the desktop app's output channels (sharing-server upload, GitHub sign-in); the other CLI commands take no credential | PR | Partial |
+| CL-03 | T | Action inputs (repo, PR title) used unsafely in the Action or its shell steps | Review `github-action/` for script injection from event data. Reviewed: the action is a `node20` action with no `run:` steps and no `${{ }}` in a script, spawns only with argument arrays (no shell), and takes owner/repo/PR number from the runner, not from titles or branch names. Fixed: CLI-payload text (titles, ids, editor names) is now Markdown-escaped in the PR comment (no links, images, mentions, issue refs or extra lines), numeric fields are coerced, CLI stderr and API error bodies are logged on one line (no `::` workflow commands), `cli-version` must be a version or dist-tag, and agents-API task ids must be plain ids before entering a `gh api` path. `github-action/src/injection.test.js` pins all of it, plus a static check of `action.yml` and of the sources for `shell`/`exec`/`eval`. Those tests run with `npm test` in `github-action/`; no workflow runs them yet | Manual | Done |
+| CL-04 | S | Dependency confusion or typosquat of the npm package names | Reserve and monitor the names; verify package provenance. `scripts/check-dependency-sources.js` (per PR, via `vscode-extension/test/unit/dependencySources.test.ts` in `pnpm test`; offline, no dependencies) reads every tracked `package.json`, `pnpm-lock.yaml`, `package-lock.json` and `.npmrc` and fails when a lockfile entry resolves from anywhere but `registry.npmjs.org` or lacks a sha512 hash, a manifest uses a git/URL specifier, an `.npmrc` sets another registry, a dependency uses one of our names (or an `@rajbos/`/product-looking name) we do not publish, or a name is one edit from a well-known package or one of our direct dependencies. It also keeps the name inventory: published to npm are only `@rajbos/ai-engineering-fluency` and `@rajbos/ai-engineering-fluency-sharing-server` (scope-owned, so they cannot be squatted); every other package name is internal-only and a new package fails until it is listed. Provenance: both publish workflows already publish with `--provenance` and verify the attested tarball. Left: a scheduled npm registry search for new lookalikes of the published names (the check is offline) | PR | Partial |
 | CL-05 | T | Committed `github-action/dist` differs from its source | CI check that rebuilding `dist` yields no diff | PR | Gap |
 
 ### AG: Agents and skills
 
 | Check | STRIDE | Threat | Check / pen-test action | Tier | Status |
 |---|---|---|---|---|---|
-| AG-01 | T/E | Prompt injection through issue/PR/log text drives an agent to run commands or exfiltrate secrets | Classify skills by risk (see `.github/skills/README.md`); test agents with injected issue bodies; least-privilege tokens | Manual | Partial |
+| AG-01 | T/E | Prompt injection through issue/PR/log text drives an agent to run commands or exfiltrate secrets | Classify skills by risk (see `.github/skills/README.md`); least-privilege tokens; synthetic injected-diff and injected-session-log Vally evals plus a review of which agents read untrusted input ([`evals/prompt-injection/`](../evals/prompt-injection/README.md)). Not yet run in CI; `auto_issue_session` trigger scope unconfirmed | Manual | Partial |
 | AG-02 | E | Agent changes CI or agent config without review | `guard-agent-config` workflow enforces human review | PR | Have |
 | AG-03 | I | Skills that read real session data send it off-machine | Review each skill's network and upload behavior against its classification | Manual | Partial |
 | AG-04 | T | Mirror drift between `.github` and `.claude` hides unreviewed changes | `validate-agent-mirror` | PR | Have |
@@ -158,7 +192,7 @@ Each row is a threat and the check that tests or prevents it.
 |---|---|---|---|---|---|
 | DS-01 | T | Released artifact differs from the built one | Artifact attestations verified in a release dry run (`gh attestation verify`) | Sched | Partial |
 | DS-02 | S | Lookalike listing of the extension on a marketplace | Periodic search and report of impostors | Sched | Gap |
-| DS-03 | T | Unneeded files (source maps, test data, `.env`) shipped in packages | Inspect each packaged artifact's file list in CI | PR | Gap |
+| DS-03 | T | Unneeded files (source maps, test data, `.env`) shipped in packages | Inspect each packaged artifact's file list in CI. `scripts/check-package-contents.js` lists what the packaging tool would ship (`vsce ls` for the VSIX, `npm pack --dry-run` for npm) and fails on secrets, source maps, TypeScript sources, tests/fixtures, dev config, junk and files over 8 MiB; it runs in the VS Code `package` script, the CLI `build:production`, and the sharing-server `test` and `prepack`. Left: the desktop installer (asar contents) and the `copilot-app` plugin folder | PR | Partial |
 | DS-04 | I | Extension requests broader permissions or activation than needed | Review manifests (`package.json`, JetBrains `plugin.xml`, VS manifest) | Manual | Gap |
 
 ### DA: Data at rest and shared data
@@ -166,15 +200,69 @@ Each row is a threat and the check that tests or prevents it.
 | Check | STRIDE | Threat | Check / pen-test action | Tier | Status |
 |---|---|---|---|---|---|
 | DA-01 | I | Local caches or exports contain prompts, titles or repo URLs and sit world-readable | File permission review; confirm sensitive fields are off by default | Manual | Partial |
-| DA-02 | I | Share cards and exports reveal more than intended | Inspect output with sentinel data | PR | Gap |
+| DA-02 | I | Share cards and exports reveal more than intended | Inspect output with sentinel data. `vscode-extension/test/unit/shareExportSentinels.test.ts` (per PR, in `test:node`) seeds prompt text, file paths, workspace/repository, machine and user names, a token, and MCP server, skill and custom model names, then asserts none reach the Fluency Score PNG/PDF/PowerPoint/social images (rendered in jsdom), the score and toolbox copy text, the share-to-GitHub-issue body and URL, the toolbox card payload, or the Wrapped summary card, copy text and video data. It found and fixed: the PDF/PowerPoint report pages included the Customization tip's list of repositories to customize, and the Wrapped summary card and video could show a raw MCP tool id (which carries the server name) in the top-tools ranking. Left: the Diagnostics "Open issue" flow copies the full diagnostic report (home directory, machine ID, session file paths) for the user to paste into a public issue; the Wrapped card names the top models, which may be custom deployment names; CLI `--json`/`--csv` output is a local export the user asks for and is out of scope | PR | Partial |
 | DA-03 | I | Azure storage data and loader credentials | Review credential handling and the data classification of stored entities | Manual | Gap |
-| DA-04 | T | Badge app code fetched and run on a device | Verify source integrity and what the device can do with it | Manual | Gap |
+| DA-04 | T | Badge app code fetched and run on a device | Verify source integrity and what the device can do with it ([review](#da-04-badge-app-code-integrity-review)) | Manual | Have |
+
+### DA-04: badge app code integrity review
+
+Reviewed against `badge-app/fluency/` (the MicroPython app), the extension's
+`vscode-extension/src/badge/` install and sync services and the bundling step in
+`vscode-extension/esbuild.js`.
+
+How code reaches the badge: nothing is fetched over the network. The app ships inside the
+VSIX (the build copies `badge-app/fluency` to `dist/badge-app/fluency`), and **Install app on
+badge** copies that folder to `apps/fluency` on the `BADGER` USB drive, only when the drive
+also holds the badge's `apps` folder. **Sync over USB** writes one data file,
+`/state/fluency.json`, with `mpremote fs cp`. Anyone with USB access to the badge can already
+replace its code, so the trust boundary is physical access plus the extension's own integrity.
+
+| Property | Finding |
+|---|---|
+| Code injection from data | **OK.** The app never runs text it loads: no `exec`, `eval`, `compile` or `__import__`, and it opens no socket (no Wi-Fi code yet). `fluency.json` and `fluency_look.json` are parsed with `json.loads`, then type-checked field by field. A test fails if any of these appear in `badge-app/fluency/*.py`. |
+| Bounded parsing | **Fixed.** Reads were already capped at 8 KB, text fields truncated and stages range-checked, but token and session counts had no upper bound: a count like `10**400` parsed fine and then crashed the drawing code (float overflow in `compact()`). Counts are now capped at 10^15, categories at 8 and `updated` at 32 characters; deep nesting inside the 8 KB cap is rejected cleanly. |
+| Secrets | **Fixed.** The app reads only `GITHUB_USERNAME`, `CONTACT_NAME` and `CONTACT_LINKEDIN` from the badge's `secrets.py` and never logs them; the debug log holds memory, timing and tracebacks only. Because the app puts its own folder first on `sys.path`, a developer testing with `mpremote mount` would naturally drop a `secrets.py` (which can hold Wi-Fi credentials) into `badge-app/fluency/`. That file is now git-ignored and left out of the VSIX by the esbuild copy filter. |
+| Verifying what is installed | **Documented.** The copy on the badge should match the extension's bundled folder byte for byte; `badge-app/README.md` shows how to compare it with `git diff --no-index` against the release tag. Integrity of the bundled copy rests on the Marketplace VSIX. |
+| Emulator runtime (CI/dev only) | **Accepted.** `tools/emulator` downloads the badger.github.io WebAssembly runtime over HTTPS from raw.githubusercontent.com at a pinned commit, caches it with path checks and parses (never evaluates) the one source file it reads. It runs in headless Chromium, not on a device. |
+
+Open follow-up: when Wi-Fi push (milestone two of `docs/features/BADGE-SETUP-PLAN.md`) lands,
+revisit this check for TLS, the pairing token's storage and the network-facing parser.
 
 ## Cross-cutting: repudiation and logging
 
 Repudiation (R) is the weakest STRIDE area for a local-first product. The only server-side
 checks are SS-05 (admin audit trail) and a review that logs never contain tokens or peer data (CL-02).
 Decide explicitly whether the sharing server should keep an audit log before treating R as covered.
+
+### SS-05: admin audit trail review
+
+Decision: the sharing server keeps an append-only `audit_log` table in its SQLite database
+(`actor`, `action`, `detail_json`, `created_at`), written by `logAudit()` in
+`sharing-server/src/db.ts`. Every state-changing admin action writes a row:
+
+| Action | Trigger | Actor | Detail |
+|---|---|---|---|
+| `team-budget.upsert` | `PUT /api/team/budget` (admin) | admin login | month, kind, limit, thresholds |
+| `team-budget.delete` | `DELETE /api/team/budget` (admin) | admin login | month, kind, rows removed |
+| `digest.manual-send` | `POST /api/admin/digest/send` (admin), success or failure | admin login | period, ok, attempts, HTTP status |
+| `admin-role.grant` / `admin-role.revoke` | `ADMIN_GITHUB_LOGINS` changes, applied at startup or on a listed user's first login | `env:ADMIN_GITHUB_LOGINS` | affected login |
+
+Not audited, by design: denied requests (401/403), read-only admin pages and APIs
+(`/admin`, `/api/admin/budget/members`), the scheduled digest (no human
+actor; its last run is in `digest_state` and stdout), and members replacing their **own**
+upload rows on re-upload (`deleteUploadsForDays`, scoped to the authenticated user). There is
+no admin route that deletes another user or their data.
+
+Detail never holds tokens, webhook URLs, error text or peer usage data.
+
+Retention: audit rows are never purged. They live as long as the database and travel with the
+Azure Files backup. The `[digest]`, `[auth]` and `[db]` console lines are process stdout,
+kept only as long as the hosting platform's log retention.
+
+Open follow-ups (not needed for SS-05): there is no in-app view of the audit log (read it with
+SQLite on the server, or through `getRecentAuditLog()` from a downstream route), and the log is
+writable by anyone with database access, so it is evidence against a dishonest admin, not
+against the server operator.
 
 ## Suggested order
 
