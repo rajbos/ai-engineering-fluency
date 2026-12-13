@@ -47,6 +47,21 @@ export function checkWebviewLocalPath(candidate: unknown, source: string, log: (
 	return undefined;
 }
 
+/**
+ * A workspace folder named by a webview for an action that runs `git` in it or reads it (the
+ * repository hygiene analysis), kept only when it has an acceptable local-path shape *and* is one
+ * of the folders the host itself listed in that view (`knownPaths`). Those folders come from
+ * session logs, so the shape check also refuses a log-derived network share or `..` path; the
+ * known-list check stops a page from naming any other folder. See check PA-02.
+ */
+export function checkKnownWorkspacePath(candidate: unknown, knownPaths: Iterable<string>, source: string, log: (message: string) => void, platform?: NodeJS.Platform): string | undefined {
+	const checked = checkWebviewLocalPath(candidate, source, log, platform);
+	if (checked === undefined) { return undefined; }
+	for (const known of knownPaths) { if (known === checked) { return checked; } }
+	log(`⛔ [${source}] Refused webview-supplied workspace ${JSON.stringify(checked.slice(0, 300))}: not a workspace this view listed`);
+	return undefined;
+}
+
 /** The acceptable paths of a webview-supplied list; a non-array yields an empty list. */
 export function checkWebviewLocalPaths(candidates: unknown, source: string, log: (message: string) => void, platform?: NodeJS.Platform): string[] {
 	if (!Array.isArray(candidates)) { return []; }

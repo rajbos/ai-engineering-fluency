@@ -515,7 +515,7 @@ import { findViewIndexEntry, type ViewIndexNavigation } from './whatsNew/viewInd
 import { SurfaceRevealQueue } from './whatsNew/surfaceRevealQueue';
 import { toolCallsByEditorToRecord } from './webview/usage/toolEditors';
 import { checkWebviewSessionFilePath, parseWebviewTurnNumber } from './sessionFilePathGuard';
-import { checkWebviewLocalPath, checkWebviewLocalPaths, isWebviewDebugCounterUpdate, isWebviewDebugFlagUpdate } from './webviewMessageGuards';
+import { checkKnownWorkspacePath, checkWebviewLocalPath, checkWebviewLocalPaths, isWebviewDebugCounterUpdate, isWebviewDebugFlagUpdate } from './webviewMessageGuards';
 import { spliceSessionSample } from './efficiencySessionSample';
 import { migrateSecretsIfNeeded, migrateSettingsIfNeeded } from './legacyMigration';
 
@@ -10974,11 +10974,11 @@ class CopilotTokenTracker implements vscode.Disposable {
 	}
 
 	private async handleAnalyseRepository(workspacePath?: string): Promise<void> {
-		if (!this.analysisPanel) {
-			return;
-		}
+		if (!this.analysisPanel) { return; }
 
 		try {
+			// Runs git in the folder: only one this view listed, with a safe local-path shape (PA-02).
+			if (workspacePath !== undefined && !checkKnownWorkspacePath(workspacePath, (this._lastCustomizationMatrix?.workspaces ?? []).map(w => w.workspacePath), 'analyseRepository', m => this.log(m))) { throw new Error('Refused: not a local workspace listed in this view.'); }
 			this.log(`🏗️ Running repository hygiene analysis${workspacePath ? ` for ${workspacePath}` : ''}`);
 			const results = await this.runRepoHygieneAnalysis(workspacePath);
 			this.analysisPanel.webview.postMessage({

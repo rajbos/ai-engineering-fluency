@@ -9,13 +9,13 @@
  */
 
 import { app, safeStorage } from 'electron';
-import * as fs from 'fs';
 import * as path from 'path';
 import { DailyRollupBuilder } from '../../src/teamServer/dailyRollupBuilder';
 import { canonicalTeamServerUrl } from '../../src/teamServer/teamServerEntries';
 import { SharingServerUploadService } from '../../src/teamServer/sharingServerUploadService';
 import { buildFluencyScorePayload, type FluencyScoreSource } from '../../src/teamServer/fluencyScorePayload';
 import { buildDesktopUploadEntries } from './teamServerUpload';
+import { createTokenStore, redactSecret, type TokenStore } from './teamServerToken';
 import {
     normalizeTeamServerSettings, publicSettings, readSettingsFile, statusFromLastSync, validateEndpointUrl, writeSettingsFile,
     type StoredSettingsFile, type TeamServerSettings, type TeamServerSnapshot, type TeamServerStatus,
@@ -63,32 +63,17 @@ function tokenPath(): string { return path.join(app.getPath('userData'), 'team-s
 // GitHub token (encrypted at rest with the OS credential store)
 // ---------------------------------------------------------------------------
 
-let tokenInMemory: string | undefined;
+let tokenStore: TokenStore | undefined;
 
-function loadToken(): string | undefined {
-    if (tokenInMemory) { return tokenInMemory; }
-    try {
-        if (!safeStorage.isEncryptionAvailable()) { return undefined; }
-        tokenInMemory = safeStorage.decryptString(fs.readFileSync(tokenPath()));
-        return tokenInMemory;
-    } catch {
-        return undefined;
-    }
+/** Created lazily: `app.getPath` and `safeStorage` need the app to be ready. */
+function tokens(): TokenStore {
+    tokenStore ??= createTokenStore(tokenPath(), safeStorage);
+    return tokenStore;
 }
 
-function storeToken(token: string | undefined): void {
-    tokenInMemory = token;
-    try {
-        if (!token) { fs.rmSync(tokenPath(), { force: true }); return; }
-        // Never write a GitHub token to disk unencrypted: without OS encryption it lives for
-        // this session only and the user signs in again after a restart.
-        if (safeStorage.isEncryptionAvailable()) {
-            fs.writeFileSync(tokenPath(), safeStorage.encryptString(token));
-        }
-    } catch (err) {
-        console.warn('[team-server] could not persist the GitHub token:', err);
-    }
-}
+function loadToken(): string | undefined { return tokens().load(); }
+
+function storeToken(token: string | undefined): void { tokens().store(token); }
 
 // ---------------------------------------------------------------------------
 // GitHub device flow
@@ -310,7 +295,7 @@ export class DesktopTeamServerSync {
         try {
             rollupMessage = await uploadToTeamServer(settings, token, this.uploader);
         } catch (err) {
-            rollupError = err instanceof Error ? err.message : String(err);
+            rollupError = redactSecret(err instanceof Error ? err.message : String(err), token);
         }
         const scoreError = await this.uploadFluencyScore(settings, token);
         const attemptAt = Date.now();
@@ -344,13 +329,19 @@ export class DesktopTeamServerSync {
         } catch (err) {
             return `could not compute it (${err instanceof Error ? err.message : String(err)})`;
         }
-        const stored = await this.uploader.uploadFluencyScore(canonicalTeamServerUrl(settings.endpointUrl), token, payload, log, warn);
+        const out = redactingLogger(token);
+        const stored = await this.uploader.uploadFluencyScore(canonicalTeamServerUrl(settings.endpointUrl), token, payload, out.log, out.warn);
         return stored ? undefined : 'the server did not store it (see the log).';
     }
 }
 
 const log = (msg: string) => console.log(`[team-server] ${msg}`);
 const warn = (msg: string) => console.warn(`[team-server] ${msg}`);
+
+/** Log lines from the uploader can echo a server response body: keep the token out of them. */
+function redactingLogger(token: string): { log: (msg: string) => void; warn: (msg: string) => void } {
+    return { log: (msg) => log(redactSecret(msg, token)), warn: (msg) => warn(redactSecret(msg, token)) };
+}
 
 /**
  * One upload: build the rollups with the shared builder, shape them with the shared entry
@@ -385,7 +376,8 @@ async function uploadToTeamServer(settings: StoredSettingsFile, token: string, u
         `desktop-${app.getVersion()}`,
         modelPricing,
     );
-    const result = await uploader.uploadRollups(canonicalTeamServerUrl(settings.endpointUrl), token, entries, log, warn);
+    const out = redactingLogger(token);
+    const result = await uploader.uploadRollups(canonicalTeamServerUrl(settings.endpointUrl), token, entries, out.log, out.warn);
     if (!result.success) {
         throw new Error(result.message.startsWith('HTTP 401') ? 'The team server rejected the GitHub token (401). Sign in again.' : result.message);
     }
