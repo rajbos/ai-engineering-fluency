@@ -192,7 +192,7 @@ repository to the signing key.
 |---|---|---|---|---|---|
 | DS-01 | T | Released artifact differs from the built one | Artifact attestations verified in a release dry run (`gh attestation verify`) | Sched | Partial |
 | DS-02 | S | Lookalike listing of the extension on a marketplace | Periodic search and report of impostors | Sched | Gap |
-| DS-03 | T | Unneeded files (source maps, test data, `.env`) shipped in packages | Inspect each packaged artifact's file list in CI | PR | Gap |
+| DS-03 | T | Unneeded files (source maps, test data, `.env`) shipped in packages | Inspect each packaged artifact's file list in CI. `scripts/check-package-contents.js` lists what the packaging tool would ship (`vsce ls` for the VSIX, `npm pack --dry-run` for npm) and fails on secrets, source maps, TypeScript sources, tests/fixtures, dev config, junk and files over 8 MiB; it runs in the VS Code `package` script, the CLI `build:production`, and the sharing-server `test` and `prepack`. Left: the desktop installer (asar contents) and the `copilot-app` plugin folder | PR | Partial |
 | DS-04 | I | Extension requests broader permissions or activation than needed | Review manifests (`package.json`, JetBrains `plugin.xml`, VS manifest) | Manual | Gap |
 
 ### DA: Data at rest and shared data
