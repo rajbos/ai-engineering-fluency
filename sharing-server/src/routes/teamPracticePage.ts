@@ -68,7 +68,24 @@ function correctionsCard(data: TeamInsights): string {
       <thead><tr><th scope="col">Repository</th><th scope="col">Moments</th><th scope="col">Sessions with corrections</th><th scope="col">Share of sessions</th><th scope="col">Uploaders</th><th scope="col">Your moments</th></tr></thead>
       <tbody>${rows}</tbody>
     </table></div>
+    ${repositoryTrendDrillDown(data)}
   </section>`;
+}
+
+/**
+ * Per-repository drill-down (issue #3047): pick one of the repositories in the table above
+ * to chart its daily correction moments — the team total next to your own. Hidden until
+ * the chart script runs, so without JavaScript or Chart.js no dead control is shown.
+ */
+function repositoryTrendDrillDown(data: TeamInsights): string {
+	const trends = data.practice.corrections.trendsByRepository;
+	if (!trends.length) return '';
+	const options = trends.map((trend, index) => `<option value="${index}">${escapeHtml(trend.label)}</option>`).join('');
+	return `<div id="team-practice-repo-trend" hidden>
+      <h4><label for="team-practice-repo-select">Daily trend for repository</label></h4>
+      <select id="team-practice-repo-select">${options}</select>
+      <div class="chart-wrap"><canvas id="team-practice-repo-chart" role="img" aria-label="Daily correction moments in the selected repository, team total and your own. Period totals are in the table above."></canvas></div>
+    </div>`;
 }
 
 function skillsCard(data: TeamInsights): string {
@@ -186,6 +203,11 @@ export function renderTeamPractice(data: TeamInsights): TeamPracticeHtml {
 	const activeUsers = data.summary.activeUsers;
 	const chartData = JSON.stringify({
 		trends: data.practice.trends,
+		// Numbers only, indexed like the repository <select>; labels stay in escaped HTML.
+		repositoryTrends: data.practice.corrections.trendsByRepository.map(trend => ({
+			team: trend.points.map(p => p.team),
+			own: trend.points.map(p => p.own),
+		})),
 		adoption: {
 			mcp: data.practice.mcpAdoption.slice(0, 8).map(s => ({ name: s.name, value: s.adoptionPercent })),
 			skills: data.practice.skills.slice(0, 8).map(s => ({ name: s.name, value: activeUsers ? s.activeUsers / activeUsers * 100 : 0 })),
@@ -246,6 +268,38 @@ export function renderTeamPractice(data: TeamInsights): TeamPracticeHtml {
         chart.options.scales.y.title.text = modes[mode] || 'Count';
         chart.update();
       });
+    });
+  }
+  var repoTrend = document.getElementById('team-practice-repo-trend');
+  var repoSelect = document.getElementById('team-practice-repo-select');
+  var repoCanvas = document.getElementById('team-practice-repo-chart');
+  if (repoTrend && repoSelect && repoCanvas && data.repositoryTrends.length) {
+    repoTrend.hidden = false;
+    function repoDatasets(index) {
+      var series = data.repositoryTrends[index] || data.repositoryTrends[0];
+      return [
+        { label: 'Team total', data: series.team, borderColor: accent, backgroundColor: accent, borderWidth: 2, pointRadius: 2 },
+        { label: 'You', data: series.own, borderColor: own, backgroundColor: own, borderWidth: 2, pointRadius: 2 }
+      ];
+    }
+    var repoChart = new Chart(repoCanvas, {
+      type: 'line',
+      data: { labels: data.trends.corrections.map(function(p) { return p.day; }), datasets: repoDatasets(0) },
+      options: {
+        responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+        scales: {
+          x: { ticks: { color: muted, maxTicksLimit: narrow ? 6 : 12 }, grid: { color: grid } },
+          y: { beginAtZero: true, ticks: { color: muted, precision: 0 }, grid: { color: grid }, title: { display: !narrow, text: 'moments', color: muted } }
+        },
+        plugins: {
+          legend: { position: 'bottom', labels: { color: muted } },
+          tooltip: { callbacks: { label: function(context) { return context.dataset.label + ': ' + context.parsed.y.toLocaleString('en-US'); } } }
+        }
+      }
+    });
+    repoSelect.addEventListener('change', function() {
+      repoChart.data.datasets = repoDatasets(Number(repoSelect.value));
+      repoChart.update();
     });
   }
   function adoptionChart(id, entries) {

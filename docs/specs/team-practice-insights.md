@@ -139,6 +139,8 @@ practice: {
     self: { moments; userCorrections; sessions; sessionsWithCorrections };
     byRepository: Array<{ label; moments; userCorrections; sessions; sessionsWithCorrections;
                           sharePercent; uploaders; ownMoments; ownSessionsWithCorrections; ownSessions }>;
+    // Issue #3047: one zero-filled daily series per byRepository entry, same order.
+    trendsByRepository: Array<{ label; points: Array<{ day; team; own }> }>;
   };
   skills: Array<{ name: string; calls: number; activeUsers: number; ownCalls: number }>;
   mcpAdoption: Array<{ name: string; calls: number; uploaders: number; adoptionPercent: number; ownCalls: number }>;
