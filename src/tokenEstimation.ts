@@ -4,6 +4,7 @@
  */
 import type { ModelUsage, ModelPricing, ContextReferenceUsage, TokenEstimator, ChatTurn } from './types';
 import { toLocalDayKey } from './utils/dayKeys';
+import { appendAll, isBoundedDeltaArrayIndex } from './utils/deltaBounds';
 import type { CopilotCliOtelSessionUsage } from './copilotCliOtel';
 import { getModelLookupCandidates } from './webview/shared/modelUtils';
 import { applyCliShutdownMetrics, createCliShutdownAccumulator, type CliShutdownAccumulator, type CliShutdownModelMetricsEntry } from './cliShutdownMetrics';
@@ -1134,13 +1135,18 @@ export function isUuidPointerFile(content: string): boolean {
 
 // --- applyDelta helpers ---
 
-/** During path traversal, get-or-create the child node at `seg` inside `container`. */
+/**
+ * During path traversal, get-or-create the child node at `seg` inside `container`.
+ * Returns null for an array segment that is not a bounded index (PA-01: a huge index
+ * would make the array billions of elements long), so the caller drops the delta.
+ */
 function _adGetOrCreate(
 	container: Record<string, unknown> | unknown[],
 	seg: string,
 	wantsArray: boolean
-): Record<string, unknown> | unknown[] {
+): Record<string, unknown> | unknown[] | null {
 	if (Array.isArray(container)) {
+		if (!isBoundedDeltaArrayIndex(seg, container.length)) { return null; }
 		const idx = Number(seg);
 		if (!container[idx] || typeof container[idx] !== 'object') {
 			container[idx] = wantsArray ? [] : {};
@@ -1156,13 +1162,15 @@ function _adGetOrCreate(
 
 /** Set value at the last path segment (kind:1). */
 function _adApplyKind1(current: Record<string, unknown> | unknown[], lastSeg: string, v: unknown): void {
-	if (Array.isArray(current)) { current[Number(lastSeg)] = v; }
+	if (Array.isArray(current)) {
+		if (isBoundedDeltaArrayIndex(lastSeg, current.length)) { current[Number(lastSeg)] = v; }
+	}
 	else { current[lastSeg] = v; }
 }
 
 /** Push value(s) onto an array target. */
 function _adApplyKind2Target(target: unknown[], v: unknown): void {
-	if (Array.isArray(v)) { target.push(...(v as unknown[])); }
+	if (Array.isArray(v)) { appendAll(target, v as unknown[]); }
 	else { target.push(v); }
 }
 
@@ -1170,6 +1178,7 @@ function _adApplyKind2Target(target: unknown[], v: unknown): void {
 function _adApplyKind2(current: Record<string, unknown> | unknown[], lastSeg: string, v: unknown): void {
 	let target: unknown[];
 	if (Array.isArray(current)) {
+		if (!isBoundedDeltaArrayIndex(lastSeg, current.length)) { return; }
 		const idx = Number(lastSeg);
 		if (!Array.isArray(current[idx])) { current[idx] = []; }
 		target = current[idx] as unknown[];
@@ -1197,7 +1206,9 @@ export function applyDelta(state: unknown, delta: unknown): unknown {
 
 	// Traverse to the parent of the target location
 	for (let i = 0; i < pathArr.length - 1; i++) {
-		current = _adGetOrCreate(current, pathArr[i], /^\d+$/.test(pathArr[i + 1]));
+		const next = _adGetOrCreate(current, pathArr[i], /^\d+$/.test(pathArr[i + 1]));
+		if (next === null) { return root; }
+		current = next;
 	}
 
 	const lastSeg = pathArr[pathArr.length - 1];
