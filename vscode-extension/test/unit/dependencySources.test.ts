@@ -40,7 +40,9 @@ const dep = requireFromHere(path.join(REPO_ROOT, 'scripts', 'check-dependency-so
 /** Host of the first URL in a finding, parsed rather than substring-matched. */
 function hostIn(finding: string): string | null {
 	const m = /\b[a-z+]+:\/\/[^\s,)]+/i.exec(finding);
-	if (!m) return null;
+	if (!m) {
+		return null;
+	}
 	try {
 		return new URL(m[0]).host;
 	} catch {
