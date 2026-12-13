@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import { randomBytes } from 'crypto';
 import { buildDiagnosticReport, buildPanelHtml as buildPanelPage, buildPanelUpdate as buildPanelUpdatePayload, computeFluencyScore, teamServerDiagnostics, sessionEditorName, VSCODE_THEME_VARS, PANEL_ASSET_PREFIX, type PanelHost, type PanelDataSource, type PanelId } from './panelPage';
 import { canPushPanelUpdate } from './panelUpdate';
+import { handlePanelWindowOpen, openExternalIfAllowed, shouldBlockPanelNavigation } from './navigationPolicy';
 import { checkForUpdates, getUpdateState, installUpdate, startUpdateChecks } from './updater';
 import { DesktopTeamServerSync, isGitHubSignInConfigured, type TeamServerStatus } from './teamServer';
 import { buildTeamServerPageHtml } from './teamServerPage';
@@ -813,16 +814,11 @@ function createWindow(): BrowserWindow {
 
     win.once('ready-to-show', () => win.show());
 
-    // Prevent navigating away from the app (e.g. if a link is clicked)
-    win.webContents.setWindowOpenHandler(({ url }) => {
-        shell.openExternal(url);
-        return { action: 'deny' };
-    });
+    // Prevent navigating away from the app (e.g. if a link is clicked). Only http/https
+    // links reach the OS browser (DK-03, navigationPolicy.ts); other schemes are dropped.
+    win.webContents.setWindowOpenHandler(({ url }) => handlePanelWindowOpen(url, shell.openExternal));
     win.webContents.on('will-navigate', (event, navUrl) => {
-        if (!navUrl.startsWith('app://')) {
-            event.preventDefault();
-            shell.openExternal(navUrl);
-        }
+        if (shouldBlockPanelNavigation(navUrl, shell.openExternal)) { event.preventDefault(); }
     });
 
     // A data walk stopped while the window was hidden resumes when it is shown again.
@@ -1082,7 +1078,7 @@ function registerTeamServerIpc(sync: DesktopTeamServerSync): void {
     let lastDeviceCode = '';
     ipcMain.handle('team-server:sign-in', async (event) => {
         if (!fromTeamServerWindow(event)) { throw new Error('Not allowed.'); }
-        const prompt = await sync.beginSignIn((url) => { void shell.openExternal(url); });
+        const prompt = await sync.beginSignIn((url) => { openExternalIfAllowed(url, shell.openExternal); });
         lastDeviceCode = prompt.userCode;
         return prompt;
     });
@@ -1206,7 +1202,7 @@ function registerIpcHandlers(): void {
 
             case 'openIssue':
                 // Fixed address: the page never supplies the URL.
-                void shell.openExternal('https://github.com/rajbos/ai-engineering-fluency/issues/new');
+                openExternalIfAllowed('https://github.com/rajbos/ai-engineering-fluency/issues/new', shell.openExternal);
                 break;
 
             case 'showMaturity':
@@ -1248,7 +1244,7 @@ function registerIpcHandlers(): void {
             case 'openMethodologySource': {
                 // Fixed id -> URL lookup: the webview never supplies the address itself.
                 const url = getEnvironmentalMethodologySourceUrl(message.source);
-                if (url) { void shell.openExternal(url); }
+                if (url) { openExternalIfAllowed(url, shell.openExternal); }
                 break;
             }
 
