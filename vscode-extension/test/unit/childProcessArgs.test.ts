@@ -85,7 +85,7 @@ function scanSource(source: string): { execCalls: string[]; shellOptions: string
 	if (!new RegExp(CHILD_PROCESS).test(code)) { return { execCalls: [], shellOptions: [] }; }
 	const execCalls: string[] = [];
 	for (const callee of shellExecCallees(code)) {
-		const escaped = callee.replace(/\./g, '\\.');
+		const escaped = callee.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 		const call = new RegExp(String.raw`(?<![\w.$])${escaped}\s*\(\s*`, 'g');
 		for (const m of code.matchAll(call)) {
 			const rest = code.slice(m.index + m[0].length);
