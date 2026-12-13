@@ -433,12 +433,20 @@ function formatAsCSV(entities) {
 function writeOutputFile(outputPath, content) {
 	const resolved = path.resolve(outputPath);
 	fs.mkdirSync(path.dirname(resolved), { recursive: true });
-	fs.writeFileSync(resolved, content, { encoding: 'utf8', mode: 0o600 });
-	// The mode above applies only when the file is created. Tighten an existing
-	// file too, so overwriting an older, wider-permission export does not leave
-	// the per-user rows readable by others. (No effect on Windows ACLs.)
-	if (process.platform !== 'win32') {
-		fs.chmodSync(resolved, 0o600);
+	// Open once and work on the handle, so the file that is tightened is the
+	// file that is written (no check-then-use race on the path).
+	const fd = fs.openSync(resolved, 'w', 0o600);
+	try {
+		// The open mode applies only when the file is created. Tighten an
+		// existing file too, before writing, so overwriting an older,
+		// wider-permission export does not leave the per-user rows readable by
+		// others. (No effect on Windows ACLs.)
+		if (process.platform !== 'win32') {
+			fs.fchmodSync(fd, 0o600);
+		}
+		fs.writeFileSync(fd, content, 'utf8');
+	} finally {
+		fs.closeSync(fd);
 	}
 	return resolved;
 }

@@ -19,13 +19,13 @@ Update it in the same PR as any change that adds or alters a trigger surface (se
 - Default: `DefaultAzureCredential` (Entra ID: whatever the `@azure/identity` chain finds,
   such as environment variables, `az login` or a managed identity).
 - Optional: an account key read from the `AZURE_STORAGE_KEY` environment variable
-  (`main`, line 503) and passed to `AzureNamedKeyCredential`. The old `--sharedKey`
+  (`main`, line 511) and passed to `AzureNamedKeyCredential`. The old `--sharedKey`
   argument is rejected, in both `--sharedKey <key>` and `--sharedKey=<key>` form, with an error that does not echo the value (line 70). The CI step
   in `.github/workflows/copilot-setup-steps.yml` maps `secrets.COPILOT_STORAGE_KEY` to that
   environment variable and no longer puts it on the command line.
 - The script itself never prints the key; stderr only says which auth mode is used. Error
   text that could echo it (per-partition `error.message`, the fatal message and stack) goes
-  through `redactSecrets` with the key first (lines 197-206, 372, 569-573), the same
+  through `redactSecrets` with the key first (lines 197-206, 372, 577-581), the same
   defense the extension applies with `safeStringifyError(e, secretsToRedact)`.
 
 ## Untrusted inputs parsed
@@ -41,8 +41,8 @@ Update it in the same PR as any change that adds or alters a trigger surface (se
 ## What it writes and where
 
 - With `--output <path>`: that file only (parent directories created, mode `0600` on POSIX
-  for new files and, via `chmod`, for an existing file it overwrites; `writeOutputFile`,
-  lines 433-445). Nothing per-row goes to stdout.
+  for new files and, via `fchmod`, for an existing file it overwrites; `writeOutputFile`,
+  lines 433-452, one file handle: `openSync` + `fchmodSync`). Nothing per-row goes to stdout.
 - Without `--output`: the result goes to stdout, for interactive use.
 - In both cases the result is also kept in `module.exports.tresult`.
 - The payload contains `userId`, `machineName`, `workspaceName` and `workspaceId` per row.
