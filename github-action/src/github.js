@@ -3,6 +3,7 @@
  * bundled dist/index.js is self-contained and runs on a stock node20 runner.
  */
 import { COMMENT_MARKER } from './commentTemplate.js';
+import { errorDetail, parseJsonBody } from './redact.js';
 import { toLogLine } from './sanitize.js';
 
 const API_BASE = process.env.GITHUB_API_URL || 'https://api.github.com';
@@ -20,10 +21,10 @@ async function request(token, method, path, body) {
 		body: body !== undefined ? JSON.stringify(body) : undefined,
 	});
 	if (!response.ok) {
-		const detail = await response.text().catch(() => '');
+		const detail = await errorDetail(response, token, 300);
 		throw new Error(`GitHub API ${method} ${path} failed: ${response.status} ${toLogLine(detail, 300)}`);
 	}
-	return response.status === 204 ? null : await response.json();
+	return response.status === 204 ? null : await parseJsonBody(response, `GitHub API ${method} ${path}`);
 }
 
 /**
