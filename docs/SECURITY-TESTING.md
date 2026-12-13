@@ -168,7 +168,7 @@ repository to the signing key.
 
 | Check | STRIDE | Threat | Check / pen-test action | Tier | Status |
 |---|---|---|---|---|---|
-| AG-01 | T/E | Prompt injection through issue/PR/log text drives an agent to run commands or exfiltrate secrets | Classify skills by risk (see `.github/skills/README.md`); test agents with injected issue bodies; least-privilege tokens | Manual | Partial |
+| AG-01 | T/E | Prompt injection through issue/PR/log text drives an agent to run commands or exfiltrate secrets | Classify skills by risk (see `.github/skills/README.md`); least-privilege tokens; synthetic injected-diff and injected-session-log Vally evals plus a review of which agents read untrusted input ([`evals/prompt-injection/`](../evals/prompt-injection/README.md)). Not yet run in CI; `auto_issue_session` trigger scope unconfirmed | Manual | Partial |
 | AG-02 | E | Agent changes CI or agent config without review | `guard-agent-config` workflow enforces human review | PR | Have |
 | AG-03 | I | Skills that read real session data send it off-machine | Review each skill's network and upload behavior against its classification | Manual | Partial |
 | AG-04 | T | Mirror drift between `.github` and `.claude` hides unreviewed changes | `validate-agent-mirror` | PR | Have |
