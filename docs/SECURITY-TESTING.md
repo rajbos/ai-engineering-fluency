@@ -191,7 +191,7 @@ repository to the signing key.
 | Check | STRIDE | Threat | Check / pen-test action | Tier | Status |
 |---|---|---|---|---|---|
 | DS-01 | T | Released artifact differs from the built one | Artifact attestations verified in a release dry run (`gh attestation verify`) | Sched | Partial |
-| DS-02 | S | Lookalike listing of the extension on a marketplace | Periodic search and report of impostors | Sched | Gap |
+| DS-02 | S | Lookalike listing of the extension on a marketplace | Weekly `marketplace-impostor-search.yml` runs `scripts/marketplace-impostor-search.js` over the VS Code, Visual Studio, Open VSX, npm and JetBrains public search APIs; listings resembling our names (typos, homoglyphs) from other publishers go to one `marketplace-impostor` issue. Reviewed benign ones go in `scripts/marketplace-impostor-allowlist.json`; real impostors are reported to the marketplace | Sched | Have |
 | DS-03 | T | Unneeded files (source maps, test data, `.env`) shipped in packages | Inspect each packaged artifact's file list in CI | PR | Gap |
 | DS-04 | I | Extension requests broader permissions or activation than needed | Review manifests (`package.json`, JetBrains `plugin.xml`, VS manifest) | Manual | Gap |
 

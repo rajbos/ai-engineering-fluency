@@ -1,0 +1,123 @@
+name: Marketplace Impostor Search
+
+# DS-02 (docs/SECURITY-TESTING.md): weekly search of the VS Code Marketplace,
+# Visual Studio Marketplace, Open VSX, npm and the JetBrains Marketplace for
+# listings whose name resembles ours but whose publisher is not one of our
+# accounts. scripts/marketplace-impostor-search.js does the search using the
+# public, unauthenticated APIs; this workflow only reports.
+#
+# Reporting: one issue labelled `marketplace-impostor`. A run opens it, or
+# updates the open one and comments, only when a listing turns up that no
+# earlier issue with that label (open or closed) has reported. Reviewed,
+# benign listings go in scripts/marketplace-impostor-allowlist.json.
+
+on:
+  schedule:
+    - cron: '17 6 * * 1' # weekly, Monday 06:17 UTC
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/marketplace-impostor-search.yml
+      - scripts/marketplace-impostor-search.js
+      - scripts/marketplace-impostor-search.test.js
+      - scripts/marketplace-impostor-allowlist.json
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('marketplace-impostor-search-pr-{0}', github.ref) || 'marketplace-impostor-search' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: '.nvmrc'
+
+      - name: Run matcher unit tests
+        run: node --test scripts/marketplace-impostor-search.test.js
+
+  search:
+    needs: test
+    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request'
+    permissions:
+      contents: read
+      issues: write # open or update the single findings issue
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout trusted default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: '.nvmrc'
+
+      # Keys already reported come only from issues this workflow's bot wrote,
+      # so a hand-made issue with the label cannot silence a new finding.
+      - name: Collect keys already reported
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh label create marketplace-impostor --repo "$REPO" --color b60205 \
+            --description "DS-02: lookalike marketplace listing to review" 2>/dev/null || true
+          gh api --paginate "repos/$REPO/issues?labels=marketplace-impostor&state=all&per_page=100" \
+            --jq '.[] | select(.user.login == "github-actions[bot]") | .body' > "$RUNNER_TEMP/known.txt"
+
+      - name: Search the marketplaces
+        run: |
+          node scripts/marketplace-impostor-search.js --known "$RUNNER_TEMP/known.txt" \
+            --json "$RUNNER_TEMP/result.json" --markdown "$RUNNER_TEMP/report.md"
+          cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Open or update the findings issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          new=$(jq '.newKeys | length' "$RUNNER_TEMP/result.json")
+          if [ "$new" -eq 0 ]; then
+            echo "No new lookalike listings; nothing to report." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          number=$(gh issue list --repo "$REPO" --label marketplace-impostor --state open \
+            --author 'app/github-actions' --limit 1 --json number --jq '.[0].number // empty')
+          if [ -n "$number" ]; then
+            gh issue edit "$number" --repo "$REPO" --body-file "$RUNNER_TEMP/report.md"
+            gh issue comment "$number" --repo "$REPO" \
+              --body "$new new lookalike listing(s) found; the issue body now lists them (marked 🆕)."
+            echo "Updated issue #$number with $new new listing(s)." >> "$GITHUB_STEP_SUMMARY"
+          else
+            gh issue create --repo "$REPO" --title "DS-02: lookalike marketplace listings to review" \
+              --label marketplace-impostor --body-file "$RUNNER_TEMP/report.md"
+          fi
+
+      # A failed marketplace search must not pass silently: the report above
+      # already lists it, and the run goes red so someone looks.
+      - name: Fail when a marketplace search failed
+        run: |
+          failed=$(jq '.errors | length' "$RUNNER_TEMP/result.json")
+          if [ "$failed" -gt 0 ]; then
+            echo "::error::$failed marketplace search(es) failed; results are incomplete."
+            exit 1
+          fi
