@@ -115,7 +115,7 @@ Each row is a threat and the check that tests or prevents it.
 | Check | STRIDE | Threat | Check / pen-test action | Tier | Status |
 |---|---|---|---|---|---|
 | PA-01 | D | Crafted session file causes catastrophic regex backtracking or unbounded memory | Fuzz each editor adapter's parser with oversized, deeply nested and malformed JSONL/SQLite; time and memory budgets | Sched | Gap |
-| PA-02 | T/I | Path traversal or symlink following from paths stored in session logs | Test every place a path from a log is opened or displayed | PR | Gap |
+| PA-02 | T/I | Path traversal or symlink following from paths stored in session logs | Test every place a path from a log is opened or displayed | PR | Partial (`logDerivedPathTraversal.test.ts`: heatmap `..` attribution fixed in `toRepoRelativePath`, `.git` pointer/symlink probes surface only the remote; `analyseRepositoryWorkspaceGuard.test.ts`: hygiene analysis runs `git` only in a listed, safe-shaped folder; open/reveal args are WV-02. Not yet: UNC refusal in read-only probes (`findGitRoot`, `codeNavTools`, `darkFactorySignals`), other hosts) |
 | PA-03 | T | Prototype pollution via parsed JSON keys (`__proto__`, `constructor`) | Fuzz-in `__proto__` keys through every parser and merge helper | PR | Gap |
 | PA-04 | E | Parsers execute or evaluate content (dynamic `require`, `eval`, shell-out) | Lint rules and a grep gate against `eval`, `new Function`, `child_process` with interpolation | PR | Partial (ESLint, CodeQL) |
 | PA-05 | I | SQLite readers load attacker-controlled DBs unsafely | Open read-only; review extension loading is disabled | Manual | Gap |
