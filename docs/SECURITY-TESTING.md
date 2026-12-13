@@ -199,7 +199,7 @@ repository to the signing key.
 
 | Check | STRIDE | Threat | Check / pen-test action | Tier | Status |
 |---|---|---|---|---|---|
-| DA-01 | I | Local caches or exports contain prompts, titles or repo URLs and sit world-readable | File permission review; confirm sensitive fields are off by default | Manual | Partial |
+| DA-01 | I | Local caches or exports contain prompts, titles or repo URLs and sit world-readable | File permission review; confirm sensitive fields are off by default | PR | Done (caches holding prompt text, titles, paths or repo names and the CLI config with its digest webhook URL are written `0o600` in `0o700` dirs on POSIX via `src/utils/privateFs.ts`, tested in `src/test/privateFs.test.ts` and `cli/src/test/privateFiles.test.ts`; exports go to user-chosen paths; `load-cache-data` omits prompt fields by default) |
 | DA-02 | I | Share cards and exports reveal more than intended | Inspect output with sentinel data | PR | Gap |
 | DA-03 | I | Azure storage data and loader credentials | Review credential handling and the data classification of stored entities | Manual | Gap |
 | DA-04 | T | Badge app code fetched and run on a device | Verify source integrity and what the device can do with it | Manual | Gap |
