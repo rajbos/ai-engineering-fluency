@@ -180,7 +180,7 @@ repository to the signing key.
 | CI-01 | E | Workflow script injection from untrusted event text (`${{ github.event.* }}` in `run:`) | actionlint plus zizmor on every PR | PR | Partial (actionlint) |
 | CI-02 | E | `pull_request_target` or `workflow_run` runs fork code with secrets | Grep gate and review; documented exceptions only | PR | Partial |
 | CI-03 | T | Third-party actions not pinned to a commit SHA | Pinning check (`actions-lock`) | PR | Have |
-| CI-04 | E | Over-broad `GITHUB_TOKEN` permissions | Require top-level `permissions: {}` or read-only with job-level grants | PR | Partial |
+| CI-04 | E | Over-broad `GITHUB_TOKEN` permissions | Require top-level `permissions: {}` or read-only with job-level grants (`workflow-permissions` runs `.github/workflows/scripts/check-workflow-permissions.mjs`; rejects `read-all`/`write-all`) | PR | Have |
 | CI-05 | T/I | Publish tokens exposed to PR-triggered jobs | Review environment protection and secret scope for the publish workflows | Manual | Gap |
 | CI-06 | T | Vulnerable or malicious dependencies | `dependency-review`, Dependabot, `pnpm audit` in CI, lockfile integrity | PR | Partial |
 | CI-07 | T | Repo posture drift | OpenSSF Scorecards | Sched | Have |

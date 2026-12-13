@@ -27,7 +27,6 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write   # only used when the ai-cost-test label is present
 
 concurrency:
   group: pr-ai-cost-dry-run-${{ github.event.pull_request.number || github.ref }}
@@ -38,6 +37,9 @@ jobs:
     name: AI cost (dry run)
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write   # only used when the ai-cost-test label is present
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0

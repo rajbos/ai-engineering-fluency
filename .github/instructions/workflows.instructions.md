@@ -143,6 +143,12 @@ You do **not** need the script for:
 
 ## Permissions
 
+Every workflow declares a read-only top-level `permissions:` block
+(`permissions: {}` or `contents: read`) and grants write scopes only on the
+jobs that need them. Never use `read-all` or `write-all`. The
+`workflow-permissions` workflow enforces this (CI-04) with
+`.github/workflows/scripts/check-workflow-permissions.mjs`.
+
 The validation step requires the `issues: write` (or `pull-requests: write`)
 permission on the job so the `gh` CLI can post the warning comment:
 
