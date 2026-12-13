@@ -1,2 +1,5 @@
 preview/
 __pycache__/
+# Your own badge settings (GitHub username, LinkedIn, Wi-Fi) when testing with mpremote mount.
+# Never commit it; the extension build also leaves it out of the VSIX.
+fluency/secrets.py

@@ -14,7 +14,8 @@ import { isAbsolute } from 'node:path';
 
 import { buildCommentBody } from './commentTemplate.js';
 import { finiteOrZero, formatOutputValue } from './outputs.js';
-import { sanitizeText } from './sanitize.js';
+import { redactSecrets } from './redact.js';
+import { isValidCliVersion, sanitizeText } from './sanitize.js';
 import { upsertPrComment } from './github.js';
 import { runWorkItemsJson } from './runCli.js';
 import { collectCloudAgentCredits } from './cloudAgent.js';
@@ -43,7 +44,8 @@ function setOutput(name, value) {
 }
 
 function fail(message) {
-	console.error(`[pr-ai-cost] ${message}`);
+	// Last line of defense for anything thrown below: never print either credential input.
+	console.error(`[pr-ai-cost] ${redactSecrets(message, [input('github-token'), input('sharing-server-token')])}`);
 	process.exitCode = 1;
 }
 
@@ -69,7 +71,10 @@ async function main() {
 	const serverUrl = input('sharing-server-url').replace(/\/$/, '');
 	const serverToken = input('sharing-server-token');
 	const windowDays = Number.parseInt(input('window-days', '30'), 10) || 30;
-	const cliVersion = input('cli-version', 'latest');
+	const cliVersion = input('cli-version', 'latest') || 'latest';
+	if (!isValidCliVersion(cliVersion)) {
+		throw new Error('invalid cli-version (expected an npm version such as 0.8.1, or a dist-tag such as latest)');
+	}
 	const includeCloudAgent = inputBool('include-cloud-agent', false);
 
 	const [owner, repo] = (process.env.GITHUB_REPOSITORY || '').split('/');

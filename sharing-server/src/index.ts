@@ -54,6 +54,7 @@ export {
 	type AdminPracticeUser,
 } from './teamInsights.js';
 export { computeTeamPracticeInsights, computeTeamPracticeInsightsFromRows, computeAdminPracticeInsights } from './teamPracticeInsights.js';
+export { computeTeamPracticeDeltas, computeTeamPracticeDeltasFromRows, type TeamPracticeDeltas, type PracticeDeltaSignal } from './teamPracticeDeltas.js';
 
 // Team budget (issue #2804, team side) — the member-safe status is the team aggregate;
 // the per-member proximity is admin-only and must only be served behind an admin check.
