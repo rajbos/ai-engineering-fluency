@@ -1,12 +1,22 @@
 name: actionlint
 
+# zizmor also audits composite actions and reads its baseline and pinned
+# install from the files below, so a change to any of them re-runs the check.
 on:
   push:
     paths:
       - '.github/workflows/**'
+      - '.github/actions/**'
+      - '.github/zizmor.yml'
+      - '.github/requirements/zizmor.*'
+      - 'github-action/action.yml'
   pull_request:
     paths:
       - '.github/workflows/**'
+      - '.github/actions/**'
+      - '.github/zizmor.yml'
+      - '.github/requirements/zizmor.*'
+      - 'github-action/action.yml'
 
 permissions:
   contents: read
@@ -26,18 +36,41 @@ jobs:
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: block
-          # actionlint downloads its pinned jactionlint binary from GitHub Releases.
+          # actionlint downloads its pinned jactionlint binary from GitHub Releases;
+          # zizmor is pip-installed from PyPI (pypi.org + files.pythonhosted.org).
           allowed-endpoints: >
             auth.docker.io:443
             docker-images-prod.s3.dualstack.us-east-1.amazonaws.com:443
+            files.pythonhosted.org:443
             github.com:443
             production.cloudfront.docker.com:443
+            pypi.org:443
             release-assets.githubusercontent.com:443
             registry-1.docker.io:443
             results-receiver.actions.githubusercontent.com:443
 
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Run actionlint
         uses: devops-actions/actionlint@1127887bc5b38beddaafc906b5f293430ef6d255 # v2.0.1
+
+      # zizmor (CI-01): security static analysis for workflows and composite
+      # actions - template injection, dangerous triggers, cache poisoning,
+      # spoofable bot checks. Installed hash-pinned from
+      # .github/requirements/zizmor.txt (Dependabot keeps it current). Existing
+      # findings are baselined with reasons in .github/zizmor.yml, so only new
+      # ones fail. --offline skips the audits that call the GitHub API; action
+      # pinning is enforced by actions-lock.yml instead.
+      - name: Install zizmor
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zizmor"
+          "$RUNNER_TEMP/zizmor/bin/pip" install --require-hashes --only-binary :all: \
+            -r .github/requirements/zizmor.txt
+
+      - name: Run zizmor
+        run: |
+          "$RUNNER_TEMP/zizmor/bin/zizmor" --offline --min-severity low \
+            --config .github/zizmor.yml --format github .

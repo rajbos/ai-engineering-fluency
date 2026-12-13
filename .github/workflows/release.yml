@@ -115,7 +115,7 @@ jobs:
         if [ "${{ steps.trigger_type.outputs.is_manual }}" == "true" ]; then
           TAG_NAME="vscode/v${{ steps.extract_version.outputs.tag_version }}"
         else
-          TAG_NAME="${{ github.ref_name }}"
+          TAG_NAME="$GITHUB_REF_NAME"
         fi
         echo "tag_name=$TAG_NAME" >> "$GITHUB_OUTPUT"
         echo "Tag name: $TAG_NAME"
