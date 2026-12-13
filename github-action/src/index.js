@@ -14,6 +14,7 @@ import { isAbsolute } from 'node:path';
 
 import { buildCommentBody } from './commentTemplate.js';
 import { finiteOrZero, formatOutputValue } from './outputs.js';
+import { redactSecrets } from './redact.js';
 import { sanitizeText } from './sanitize.js';
 import { upsertPrComment } from './github.js';
 import { runWorkItemsJson } from './runCli.js';
@@ -43,7 +44,8 @@ function setOutput(name, value) {
 }
 
 function fail(message) {
-	console.error(`[pr-ai-cost] ${message}`);
+	// Last line of defense for anything thrown below: never print either credential input.
+	console.error(`[pr-ai-cost] ${redactSecrets(message, [input('github-token'), input('sharing-server-token')])}`);
 	process.exitCode = 1;
 }
 

@@ -114,6 +114,29 @@ function finiteOrZero(value) {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
 
+// src/redact.js
+function redactSecrets(text, secrets) {
+  let out = String(text);
+  for (const secret of secrets) {
+    if (typeof secret === "string" && secret.length > 0) {
+      out = out.split(secret).join("[REDACTED]");
+    }
+  }
+  return out;
+}
+async function errorDetail(response, token, maxLength) {
+  const body = await response.text().catch(() => "");
+  return redactSecrets(body, [token]).slice(0, maxLength);
+}
+async function parseJsonBody(response, what) {
+  const text = await response.text();
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`${what} returned a body that is not JSON`);
+  }
+}
+
 // src/sanitize.js
 var CONTROL_AND_INVISIBLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u{E0000}-\u{E007F}]/gu;
 function sanitizeText(text, maxLength = 80) {
@@ -138,10 +161,10 @@ async function request(token, method, path, body) {
     body: body !== void 0 ? JSON.stringify(body) : void 0
   });
   if (!response.ok) {
-    const detail = await response.text().catch(() => "");
-    throw new Error(`GitHub API ${method} ${path} failed: ${response.status} ${detail.slice(0, 300)}`);
+    const detail = await errorDetail(response, token, 300);
+    throw new Error(`GitHub API ${method} ${path} failed: ${response.status} ${detail}`);
   }
-  return response.status === 204 ? null : await response.json();
+  return response.status === 204 ? null : await parseJsonBody(response, `GitHub API ${method} ${path}`);
 }
 async function findMarkerComment(token, owner, repo, prNumber) {
   const comments = await request(
@@ -301,10 +324,10 @@ async function request2(baseUrl, token, method, path, body) {
     signal: AbortSignal.timeout(3e4)
   });
   if (!response.ok) {
-    const detail = await response.text().catch(() => "");
-    throw new Error(`sharing server ${method} ${path} failed: ${response.status} ${detail.slice(0, 200)}`);
+    const detail = await errorDetail(response, token, 200);
+    throw new Error(`sharing server ${method} ${path} failed: ${response.status} ${detail}`);
   }
-  return response.json();
+  return parseJsonBody(response, `sharing server ${method} ${path}`);
 }
 async function getPrAiSpend(baseUrl, token, owner, repo, prNumber) {
   try {
@@ -372,7 +395,7 @@ function setOutput(name, value) {
 `);
 }
 function fail(message) {
-  console.error(`[pr-ai-cost] ${message}`);
+  console.error(`[pr-ai-cost] ${redactSecrets(message, [input("github-token"), input("sharing-server-token")])}`);
   process.exitCode = 1;
 }
 function readEvent() {
