@@ -11,8 +11,8 @@
     "build:production": "node esbuild.js --production",
     "dev": "node esbuild.js --watch",
     "start": "pnpm run build && electron .",
-    "pack": "pnpm run build:production && electron-builder --dir",
-    "dist": "pnpm run build:production && electron-builder --win nsis --publish never",
+    "pack": "pnpm run build:production && electron-builder --dir && pnpm run check:fuses:packaged",
+    "dist": "pnpm run build:production && electron-builder --win nsis --publish never && pnpm run check:fuses:packaged",
     "check-types": "tsc --noEmit",
     "check:contract": "node ../scripts/validate-desktop-contract.js",
     "check:shell": "node ../scripts/validate-webview-shell.js",
@@ -20,8 +20,10 @@
     "check:preload": "node ../scripts/validate-desktop-preloads.js",
     "check:views": "node ../.github/skills/sync-host-views/sync-host-views.js",
     "check:installer": "node ../scripts/validate-desktop-installer.js",
-    "test": "esbuild src/test/teamServerSettings.test.ts src/test/teamServerUpload.test.ts src/test/teamServerToken.test.ts src/test/displaySettings.test.ts src/test/responsiveness.test.ts src/test/jobProtocol.test.ts src/test/jobHandlers.test.ts src/test/panelUpdate.test.ts src/test/ipcGuards.test.ts src/test/navigationPolicy.test.ts src/test/updateIntegrity.test.ts --bundle --platform=node --format=cjs --outdir=.unit-test --log-level=warning && node --test .unit-test/",
-    "check": "pnpm run check-types && pnpm run check:contract && pnpm run check:shell && pnpm test"
+    "check:fuses": "node ../scripts/validate-desktop-fuses.js --config-only",
+    "check:fuses:packaged": "node ../scripts/validate-desktop-fuses.js",
+    "test": "esbuild src/test/teamServerSettings.test.ts src/test/teamServerUpload.test.ts src/test/teamServerToken.test.ts src/test/displaySettings.test.ts src/test/responsiveness.test.ts src/test/jobProtocol.test.ts src/test/jobHandlers.test.ts src/test/panelUpdate.test.ts src/test/ipcGuards.test.ts src/test/navigationPolicy.test.ts src/test/electronFuses.test.ts src/test/updateIntegrity.test.ts --bundle --platform=node --format=cjs --outdir=.unit-test --log-level=warning && node --test .unit-test/",
+    "check": "pnpm run check-types && pnpm run check:contract && pnpm run check:shell && pnpm run check:fuses && pnpm test"
   },
   "dependencies": {
     "electron-updater": "^6.8.11"
@@ -45,6 +47,17 @@
     "artifactName": "AI-Engineering-Fluency-Setup-${version}.${ext}",
     "directories": {
       "output": "release"
+    },
+    "asar": true,
+    "electronFuses": {
+      "runAsNode": false,
+      "enableCookieEncryption": true,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true,
+      "loadBrowserProcessSpecificV8Snapshot": false,
+      "grantFileProtocolExtraPrivileges": false
     },
     "files": [
       "dist/**/*",
