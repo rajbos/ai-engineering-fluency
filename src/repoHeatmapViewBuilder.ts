@@ -80,19 +80,40 @@ function slashes(p: string): string { return p.replace(/\\/g, '/').replace(/\/+$
 function isAbsolute(p: string): boolean { return p.startsWith('/') || /^[a-zA-Z]:\//.test(p); }
 
 /**
+ * Resolves `.` and `..` segments of a `/`-separated path without touching the disk (this module
+ * also runs in the webview). Leading slashes are kept; a `..` that would climb above the start
+ * (or above a drive letter) is kept, so the caller still sees the escape and refuses it.
+ */
+function collapseDotSegments(p: string): string {
+	const lead = /^\/*/.exec(p)?.[0] ?? '';
+	const out: string[] = [];
+	for (const seg of p.slice(lead.length).split('/')) {
+		if (seg === '' || seg === '.') { continue; }
+		const last = out[out.length - 1];
+		const canPop = last !== undefined && last !== '..' && !(out.length === 1 && /^[a-zA-Z]:$/.test(last));
+		if (seg === '..' && canPop) { out.pop(); continue; }
+		out.push(seg);
+	}
+	const joined = lead + out.join('/');
+	// `C:/a/..` is the drive root, still absolute.
+	return /^[a-zA-Z]:$/.test(joined) ? `${joined}/` : joined;
+}
+
+/**
  * Makes `filePath` relative to `root` (case-insensitive, as Windows drives are). Returns
  * undefined when the file lives outside the root. A relative input is taken as already
  * relative to the workspace (shell deletes are logged relative to the working directory).
  */
 export function toRepoRelativePath(filePath: string, root: string | null | undefined): string | undefined {
-	const p = slashes(filePath);
+	// Both come from session logs: resolve `.`/`..` first, so `<root>/../x` or `a/../../x` cannot
+	// pass for a file in the repository (PA-02).
+	const p = collapseDotSegments(slashes(filePath));
 	if (!isAbsolute(p)) {
-		const rel = p.replace(/^\.\//, '');
 		// `../x` escapes the workspace.
-		return rel === '..' || rel.startsWith('../') ? undefined : rel;
+		return p === '' || p === '..' || p.startsWith('../') ? undefined : p;
 	}
 	if (!root) { return undefined; }
-	const r = slashes(root);
+	const r = collapseDotSegments(slashes(root));
 	if (p.toLowerCase().startsWith(`${r.toLowerCase()}/`)) { return p.slice(r.length + 1); }
 	return undefined;
 }
