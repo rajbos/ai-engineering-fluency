@@ -107,7 +107,7 @@ Each row is a threat and the check that tests or prevents it.
 | DK-02 | E | IPC channels trust renderer input | Inventory IPC handlers, validate sender and arguments | Manual | Gap |
 | DK-03 | S/E | `shell.openExternal` and navigation open attacker URLs | Verify scheme allowlist (`https` only) and `will-navigate` / `setWindowOpenHandler` | PR | Partial |
 | DK-04 | T | Auto-update serves a tampered build | Confirm update channel is signed/verified and uses HTTPS; check attestation use | Manual | Gap |
-| DK-05 | I | Team-server token stored in plaintext | Verify storage uses OS-backed encryption (`safeStorage`) and is never logged | Manual | Gap |
+| DK-05 | I | Team-server token stored in plaintext | Verify storage uses OS-backed encryption (`safeStorage`) and is never logged | PR | Have (`desktop/src/teamServerToken.ts`: `safeStorage`-encrypted since the token was introduced, no plaintext fallback, Linux `basic_text` treated as unencrypted, token redacted from upload logs and status; `desktop/src/test/teamServerToken.test.ts`) |
 | DK-06 | T | Electron fuses and ASAR integrity not hardened | Run electronegativity/fuse check on the packaged app | Sched | Gap |
 
 ### PA: Local parsers and shared `src/`
