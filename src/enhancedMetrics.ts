@@ -7,6 +7,12 @@ import { applyDelta, isJsonlContent, isUuidPointerFile } from './tokenEstimation
 import { APPLY_PATCH_TOOLS, applyPatchText, countApplyPatchLines } from './editScopeFromToolCall';
 import { DeltaSessionState, ResponseItemRaw, SessionRequestRaw, UsageAnalysisDeps, isParsedSessionJson } from './usageAnalysisTypes';
 import { deriveConversationPatterns } from './contextReferences';
+import { ownEntry } from './utils/protoGuard';
+
+/** Own per-extension entry; `undefined` for a file named e.g. `__proto__` (see protoGuard.ts). */
+function locEntry(usage: LanguageUsage, ext: string): LanguageUsage[string] | undefined {
+	return ownEntry(usage, ext, () => ({ linesAdded: 0, linesRemoved: 0 }));
+}
 
 /** Timing metrics extracted from a single request */
 export interface TimingMetrics {
@@ -79,14 +85,14 @@ export function _eemCountLineChanges(edit: unknown, ext: string, acc: EemAcc): v
 	if (typeof editObj.text === 'string' && editObj.text) {
 		const added = (editObj.text.match(/\n/g) ?? []).length + (editObj.text.endsWith('\n') ? 0 : 1);
 		acc.linesAdded += added;
-		if (!acc.languageUsage[ext]) { acc.languageUsage[ext] = { linesAdded: 0, linesRemoved: 0 }; }
-		acc.languageUsage[ext].linesAdded += added;
+		const entry = locEntry(acc.languageUsage, ext);
+		if (entry) { entry.linesAdded += added; }
 	}
 	if (editObj.range && typeof editObj.range.startLineNumber === 'number' && typeof editObj.range.endLineNumber === 'number') {
 		const removed = Math.max(0, editObj.range.endLineNumber - editObj.range.startLineNumber);
 		acc.linesRemoved += removed;
-		if (!acc.languageUsage[ext]) { acc.languageUsage[ext] = { linesAdded: 0, linesRemoved: 0 }; }
-		acc.languageUsage[ext].linesRemoved += removed;
+		const entry = locEntry(acc.languageUsage, ext);
+		if (entry) { entry.linesRemoved += removed; }
 	}
 }
 
@@ -131,9 +137,10 @@ export function extractEditMetrics(req: SessionRequestRaw): EditMetrics {
 /** Merge language usage stats from source into target, initialising missing entries. */
 export function _mergeLanguageUsage(target: LanguageUsage, source: LanguageUsage): void {
 	for (const [ext, usage] of Object.entries(source)) {
-		if (!target[ext]) { target[ext] = { linesAdded: 0, linesRemoved: 0 }; }
-		target[ext].linesAdded += usage.linesAdded;
-		target[ext].linesRemoved += usage.linesRemoved;
+		const entry = locEntry(target, ext);
+		if (!entry) { continue; }
+		entry.linesAdded += usage.linesAdded;
+		entry.linesRemoved += usage.linesRemoved;
 	}
 }
 
@@ -231,9 +238,10 @@ export function mergeIntervalsAndSumMs(intervals: { start: number; end: number }
 
 export function _temMergeLocUsage(dest: LanguageUsage, src: LanguageUsage): void {
 	for (const [ext, usage] of Object.entries(src)) {
-		if (!dest[ext]) { dest[ext] = { linesAdded: 0, linesRemoved: 0 }; }
-		dest[ext].linesAdded += usage.linesAdded;
-		dest[ext].linesRemoved += usage.linesRemoved;
+		const entry = locEntry(dest, ext);
+		if (!entry) { continue; }
+		entry.linesAdded += usage.linesAdded;
+		entry.linesRemoved += usage.linesRemoved;
 	}
 }
 
@@ -359,9 +367,11 @@ export function _temHandleExecutionComplete(
 		state.totalLinesRemoved += edit.removed;
 		state.editedFiles.add(edit.filePath);
 		const ext = normalizeExtension(edit.filePath);
-		if (!state.allLanguageUsage[ext]) { state.allLanguageUsage[ext] = { linesAdded: 0, linesRemoved: 0 }; }
-		state.allLanguageUsage[ext].linesAdded += edit.added;
-		state.allLanguageUsage[ext].linesRemoved += edit.removed;
+		const entry = locEntry(state.allLanguageUsage, ext);
+		if (entry) {
+			entry.linesAdded += edit.added;
+			entry.linesRemoved += edit.removed;
+		}
 	}
 }
 
