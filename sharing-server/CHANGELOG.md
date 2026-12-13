@@ -4,6 +4,8 @@ All notable changes to the sharing server (`@rajbos/ai-engineering-fluency-shari
 
 ## [Unreleased]
 
+### Features
+- **Practice deltas on Team Insights**: `/team` shows a "Change vs previous N days" card comparing correction moments, skill calls, skill-candidate sessions and MCP calls with the same-length window before the selected period, for the team total and for you. `/api/team-insights` carries the same numbers as `practice.deltas`; still team aggregates and your own numbers only, never per person (#3046)
 ### Security
 - A failed weekly-digest delivery no longer writes the `DIGEST_WEBHOOK_URL` (a credential for Slack/Teams webhooks) into the server log or the admin-visible digest status; a `.dockerignore` keeps `.env` and database files out of the Docker build context (#2893)
 ### Bug Fixes
