@@ -24,6 +24,7 @@ import * as path from 'path';
 import * as os from 'os';
 import initSqlJs from 'sql.js';
 import { readDbBufferWithWal } from '../../src/utils/sqliteWal';
+import { openSqlJsDatabase } from '../../src/utils/sqliteSchemaGuard';
 import { queryCopilotAutomationRuns, queryCopilotAutomations, repositoryFromFolder } from '../../src/copilotAutomationRuns';
 import type { ScheduledTaskDefinition } from '../../src/types';
 
@@ -122,7 +123,8 @@ export class CopilotAppDataAccess {
 			// Merge any pending WAL frames first — the Copilot app may still hold data.db
 			// open in WAL mode, so a bare file read can silently miss its most recent writes.
 			const buffer = await readDbBufferWithWal(dbPath);
-			const db = new SQL.Database(buffer);
+			// Drops any view from the in-memory copy so a crafted data.db cannot hang a query (PA-01).
+			const db = openSqlJsDatabase(SQL, buffer);
 			releaseSharedDb(dbPath);
 			const fresh: SharedDbEntry = { db, loadedAt: Date.now(), idleTimer: setTimeout(() => undefined, 0) };
 			armIdleTimer(dbPath, fresh);

@@ -27,6 +27,7 @@ import { withErrorRecoverySync } from './utils/errors';
 import { isGuidMcpTool, lookupMcpServerName, lookupMcpServerNameFromTool } from './utils/toolUtils';
 import { isCopilotAppClientName } from './copilotCliStore';
 import { isCustomAgentFile } from './agentUsage';
+import { isLocalProbePath, isLocalProbeTarget, resolveLocalGitdirPointer } from './localProbePath';
 
 export {
 	dedupeByNormalizedKeyKeepGreatest,
@@ -758,6 +759,8 @@ function collectFilePathsFromRefs(contentReferences: ContentReferenceItem[]): st
  * Returns paths ordered from deepest to shallowest.
  */
 function buildPotentialGitRoots(filePath: string): string[] {
+	// The path comes from a session log: never walk up a network share or device path (PA-02).
+	if (!isLocalProbePath(filePath)) { return []; }
 	const pathParts = splitNormalizedPath(filePath);
 	const isWindowsDrive = hasWindowsDriveSegment(pathParts[0]);
 	const roots: string[] = [];
@@ -773,11 +776,20 @@ function buildPotentialGitRoots(filePath: string): string[] {
 }
 
 /**
+ * False when `<root>/.git`, or the `config` inside it, is a link to a network share or device path:
+ * those are never read, since the root was derived from a session log (PA-02).
+ */
+async function isLocalGitEntry(potentialRoot: string): Promise<boolean> {
+	return await isLocalProbeTarget(path.join(potentialRoot, '.git')) && await isLocalProbeTarget(path.join(potentialRoot, '.git', 'config'));
+}
+
+/**
  * Try to read the remote origin URL from a standard `.git/config` file.
  * Returns undefined if the file does not exist or contains no origin remote.
  */
 async function tryReadGitConfigRemote(potentialRoot: string): Promise<string | undefined> {
 	try {
+		if (!(await isLocalGitEntry(potentialRoot))) { return undefined; }
 		const gitConfig = await fs.promises.readFile(path.join(potentialRoot, '.git', 'config'), 'utf8');
 		return parseGitRemoteUrl(gitConfig);
 	} catch {
@@ -793,17 +805,15 @@ async function tryReadGitConfigRemote(potentialRoot: string): Promise<string | u
  */
 async function tryReadWorktreeGitRemote(potentialRoot: string): Promise<string | undefined> {
 	try {
+		if (!(await isLocalGitEntry(potentialRoot))) { return undefined; }
 		const gitFileContent = await fs.promises.readFile(path.join(potentialRoot, '.git'), 'utf8');
-		const match = gitFileContent.match(/^gitdir:\s*(.+)$/m);
-		if (!match) { return undefined; }
-		const gitdirPath = match[1].trim();
-		const basePath = toPlatformPath(potentialRoot);
-		const resolvedGitdir = path.isAbsolute(gitdirPath)
-			? gitdirPath
-			: path.resolve(basePath, gitdirPath);
+		// A pointer to a network share or device path is not followed (PA-02).
+		const resolvedGitdir = resolveLocalGitdirPointer(toPlatformPath(potentialRoot), gitFileContent);
+		if (!resolvedGitdir) { return undefined; }
 		// Standard worktree: gitdir = <main>/.git/worktrees/<name>
 		// Main .git dir is 2 levels up; its config holds the remote URL.
 		const mainConfigPath = path.join(path.resolve(resolvedGitdir, '..', '..'), 'config');
+		if (!(await isLocalProbeTarget(mainConfigPath))) { return undefined; }
 		const gitConfig = await fs.promises.readFile(mainConfigPath, 'utf8');
 		return parseGitRemoteUrl(gitConfig);
 	} catch {
@@ -829,7 +839,7 @@ export async function findRepositoryRemoteForFolder(folderPath: string): Promise
 	for (const potentialRoot of buildPotentialGitRoots(`${folderPath.replace(/[\\/]+$/, '')}/_`)) {
 		// The nearest `.git` is the repository boundary: a nested clone without an origin has no
 		// remote, rather than borrowing the outer repository's.
-		const hasGit = await fs.promises.stat(path.join(potentialRoot, '.git')).then(() => true, () => false);
+		const hasGit = await isLocalGitEntry(potentialRoot) && await fs.promises.stat(path.join(potentialRoot, '.git')).then(() => true, () => false);
 		if (!hasGit) { continue; }
 		return await tryReadGitConfigRemote(potentialRoot) ?? await tryReadWorktreeGitRemote(potentialRoot);
 	}

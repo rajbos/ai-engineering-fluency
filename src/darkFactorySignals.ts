@@ -21,6 +21,7 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
+import { isLocalProbePath } from './localProbePath';
 import { evaluatorAgentNames, type DarkFactoryObservation, type DarkFactoryRepoFacts } from './darkFactoryReadiness';
 
 // ---------------------------------------------------------------------------
@@ -143,6 +144,10 @@ function isMissingError(error: unknown): boolean {
 type PathKind = 'file' | 'dir' | 'other' | 'missing' | 'unreadable';
 
 function probePath(target: string): PathKind {
+	// The root and any `gitdir:` / `commondir` hop come from session logs and the checkout: a network
+	// share or device path is reported as uninspectable, never touched (PA-02). Lexical only: this
+	// scan is synchronous, so a symlink inside a checkout is not resolved here.
+	if (!isLocalProbePath(target)) { return 'unreadable'; }
 	try {
 		const stats = fs.statSync(target);
 		if (stats.isFile()) { return 'file'; }
@@ -172,6 +177,7 @@ interface DirListing {
 
 /** A capped shallow listing with entry types, and whether it is a complete view of the directory. */
 function listDirEntries(dir: string): { entries: fs.Dirent[]; inconclusive: boolean } {
+	if (!isLocalProbePath(dir)) { return { entries: [], inconclusive: true }; }
 	try {
 		const all = fs.readdirSync(dir, { withFileTypes: true });
 		return { entries: all.slice(0, MAX_DIR_ENTRIES), inconclusive: all.length > MAX_DIR_ENTRIES };
@@ -547,6 +553,7 @@ export function isGitRepoRoot(repoRoot: string): boolean {
 
 /** Read a small git pointer file, trimmed. Undefined when it is missing, empty or unreadable. */
 function readPointerFile(target: string): string | undefined {
+	if (!isLocalProbePath(target)) { return undefined; }
 	try {
 		return fs.readFileSync(target, 'utf8').trim() || undefined;
 	} catch {
@@ -628,6 +635,7 @@ function isLinkedWorktree(repoRoot: string): boolean {
 
 /** `realpath` when the path exists, otherwise the plain resolved path. */
 function canonicalPath(target: string): string {
+	if (!isLocalProbePath(target)) { return path.resolve(target); }
 	try {
 		return fs.realpathSync.native(target);
 	} catch {

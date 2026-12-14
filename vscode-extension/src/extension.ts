@@ -84,6 +84,7 @@ import type {
 } from '../../src/types';
 import { buildShareCardData, type ShareCardPeriodData } from './shareCardData';
 import { buildFluencyFeedbackIssueUrl } from './fluencyFeedbackIssue';
+import { redactDiagnosticReportForHost } from './diagnosticReportRedaction';
 import { buildFluencyScorePayload } from '../../src/teamServer/fluencyScorePayload';
 import {
 	ensureContextPressure,
@@ -232,6 +233,7 @@ import type { IEcosystemAdapter } from '../../src/ecosystemAdapter';
 import type { CopilotCliAdapter } from '../../src/adapters/copilotCliAdapter';
 import { WindsurfDataAccess } from '../../src/windsurf';
 import { getEcosystemDisplayName } from '../../src/ecosystemAdapter';
+import { statusBarCostValues, statusBarTokenValues, sumBillingGroupCosts, type StatusBarDisplaySetting } from '../../src/statusBarText';
 import {
   buildCacheInfo,
   buildDiagnosticsViewData,
@@ -517,7 +519,7 @@ import { findViewIndexEntry, type ViewIndexNavigation } from './whatsNew/viewInd
 import { SurfaceRevealQueue } from './whatsNew/surfaceRevealQueue';
 import { toolCallsByEditorToRecord } from './webview/usage/toolEditors';
 import { checkWebviewSessionFilePath, parseWebviewTurnNumber } from './sessionFilePathGuard';
-import { checkKnownWorkspacePath, checkWebviewLocalPath, checkWebviewLocalPaths, isWebviewDebugCounterUpdate, isWebviewDebugFlagUpdate } from './webviewMessageGuards';
+import { checkKnownWorkspacePath, checkWebviewConfigFilePath, checkWebviewConfigFilePaths, checkWebviewLocalPath, collectConfigFilePaths, parseViewTabVisit, isWebviewDebugCounterUpdate, isWebviewDebugFlagUpdate } from './webviewMessageGuards';
 import { spliceSessionSample } from './efficiencySessionSample';
 import { migrateSecretsIfNeeded, migrateSettingsIfNeeded } from './legacyMigration';
 import { readUserLevelSetting } from './userLevelSettings';
@@ -558,7 +560,7 @@ type SessionFilePreload = {
 	details?: SessionFileDetails;
 };
 
-export type StatusBarDisplaySetting = 'none' | 'today' | 'last30days' | 'currentMonth' | 'both' | 'todayAndCurrentMonth';
+export type { StatusBarDisplaySetting };
 
 /**
  * Determines which secondary period section to show in the hover tooltip.
@@ -577,7 +579,7 @@ export function tooltipSecondaryPeriod(
 
 /** Sums per-provider costs into a total-across-all-providers figure. */
 export function defaultSumBillingGroupCosts(billingGroupCosts: Record<string, number> | undefined): number {
-	return Object.values(billingGroupCosts ?? {}).reduce((s, v) => s + v, 0);
+	return sumBillingGroupCosts(billingGroupCosts);
 }
 
 /** Whether Git refused to remove a worktree because it contains initialized submodules. */
@@ -1493,6 +1495,8 @@ class CopilotTokenTracker implements vscode.Disposable {
 	private lastChartSplit: 'total' | 'model' | 'editor' | 'repository' | 'language' | 'provider' | 'task' | 'taskCategory' = 'total';
 	private lastChartTimeWindow: ChartTimeWindow = 'last30';
 	private lastUsageAnalysisStats: UsageAnalysisStats | undefined;
+	/** Config/skill files the Usage view links to; the only files openFile may open (WV-02). Kept across cache resets. */
+	private discoveredConfigFiles: ReadonlySet<string> = new Set();
 	/** Cached result of the last memory-files filesystem scan, reused across recomputes within {@link MEMORY_FILES_SCAN_TTL_MS}. */
 	private _memoryFilesAnalysisCache: MemoryFilesAnalysis | null | undefined;
 	/**
@@ -2113,9 +2117,8 @@ class CopilotTokenTracker implements vscode.Disposable {
 			// which subviews the user has already found. Fire-and-forget by design: the
 			// webview must never wait on bookkeeping to render a tab.
 			viewTabOpened:          () => {
-				const view = typeof message.view === 'string' ? message.view : '';
-				const tab = typeof message.tab === 'string' ? message.tab : undefined;
-				if (view) { this.recordViewVisit(view as FeatureViewId, tab); }
+				const visit = parseViewTabVisit(message.view, message.tab);
+				if (visit) { this.recordViewVisit(visit.view, visit.tab); }
 			},
 			// Navigation is started, not awaited: dispatch() drops a command whose key is
 			// still in flight, so awaiting a slow cold open (e.g. Details loading its data)
@@ -2143,17 +2146,14 @@ class CopilotTokenTracker implements vscode.Disposable {
 				}
 			},
 			openFile:               () => {
-				const filePath = checkWebviewLocalPath(message.path, 'openFile', m => this.log(m));
+				const filePath = checkWebviewConfigFilePath(message.path, this.discoveredConfigFiles, 'openFile', m => this.log(m));
 				if (filePath) { void vscode.window.showTextDocument(vscode.Uri.file(filePath)); }
 			},
 			openToolPicker:         async () => this._handleOpenToolPickerCommand(),
 			openFileFromList:       async () => {
-				const stringPaths = checkWebviewLocalPaths(message.paths, 'openFileFromList', m => this.log(m));
+				const stringPaths = checkWebviewConfigFilePaths(message.paths, this.discoveredConfigFiles, 'openFileFromList', m => this.log(m));
 				if (stringPaths.length === 0) { return; }
-				if (stringPaths.length === 1) {
-					await vscode.window.showTextDocument(vscode.Uri.file(stringPaths[0]));
-					return;
-				}
+				if (stringPaths.length === 1) { await vscode.window.showTextDocument(vscode.Uri.file(stringPaths[0])); return; }
 				const items = stringPaths.map(p => ({ label: path.basename(path.dirname(p)) + '/' + path.basename(p), description: p, fsPath: p }));
 				const picked = await vscode.window.showQuickPick(items, { title: 'Open MCP config file', placeHolder: 'Select which config file to open' });
 				if (picked) { await vscode.window.showTextDocument(vscode.Uri.file(picked.fsPath)); }
@@ -7070,36 +7070,11 @@ class CopilotTokenTracker implements vscode.Disposable {
 	}
 
 	private buildTokenParts(show: StatusBarDisplaySetting, stats: DetailedStats): string[] {
-		const parts: string[] = [];
-		if (show === 'today' || show === 'both' || show === 'todayAndCurrentMonth') {
-			parts.push(this.formatCompact(stats.today.tokens));
-		}
-		if (show === 'last30days' || show === 'both') {
-			parts.push(this.formatCompact(stats.last30Days.tokens));
-		}
-		if (show === 'currentMonth' || show === 'todayAndCurrentMonth') {
-			parts.push(this.formatCompact(stats.month.tokens));
-		}
-		return parts;
+		return statusBarTokenValues(show, stats, (v) => this.formatCompact(v));
 	}
 
 	private buildCostParts(show: StatusBarDisplaySetting, stats: DetailedStats): string[] {
-		const fmt = (v: number) => `$${v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-		const totalCost = (period: PeriodStats) => {
-			const billingTotal = this.sumBillingGroupCosts(period.billingGroupCosts);
-			return billingTotal > 0 || period.billingGroupCosts ? billingTotal : (period.estimatedCostCopilot ?? 0);
-		};
-		const parts: string[] = [];
-		if (show === 'today' || show === 'both' || show === 'todayAndCurrentMonth') {
-			parts.push(fmt(totalCost(stats.today)));
-		}
-		if (show === 'last30days' || show === 'both') {
-			parts.push(fmt(totalCost(stats.last30Days)));
-		}
-		if (show === 'currentMonth' || show === 'todayAndCurrentMonth') {
-			parts.push(fmt(totalCost(stats.month)));
-		}
-		return parts;
+		return statusBarCostValues(show, stats);
 	}
 
 	private buildStatusBarText(stats: DetailedStats): string {
@@ -7490,6 +7465,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			toolCallsByEditor: this._buildToolCallsByEditor(),
 		};
 		this.lastUsageAnalysisStats = stats;
+		this.discoveredConfigFiles = collectConfigFilePaths(stats.curationAnalysis);
 		this._lastAnalyzedSessions = preloaded && new WeakRef(preloaded);
 		this._statsGeneration.usage = startedAtGeneration;
 		return stats;
@@ -13696,13 +13672,18 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
     }
   }
 
+  /** The report as it may be shared (see diagnosticReportRedaction.ts); the panel keeps the full text. */
+  private shareableDiagnosticReport(): string {
+    return redactDiagnosticReportForHost(this.lastDiagnosticReport, [vscode.env.machineId, vscode.env.sessionId, this.getGitHubAuthStatus().username]);
+  }
+
   private async diagHandleCopyReport(): Promise<void> {
-    await vscode.env.clipboard.writeText(this.lastDiagnosticReport);
+    await vscode.env.clipboard.writeText(this.shareableDiagnosticReport());
     vscode.window.showInformationMessage("Diagnostic report copied to clipboard");
   }
 
   private async diagHandleOpenIssue(): Promise<void> {
-    await vscode.env.clipboard.writeText(this.lastDiagnosticReport);
+    await vscode.env.clipboard.writeText(this.shareableDiagnosticReport());
     vscode.window.showInformationMessage("Diagnostic report copied to clipboard. Please paste it into the GitHub issue.");
     const shortBody = encodeURIComponent("The diagnostic report has been copied to the clipboard. Please paste it below.");
     await vscode.env.openExternal(vscode.Uri.parse(`${this.getRepositoryUrl()}/issues/new?body=${shortBody}`));

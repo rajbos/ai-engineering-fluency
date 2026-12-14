@@ -8,7 +8,7 @@
  * protection. These tests pin that behaviour (so the README's warning stays true)
  * and show the supported patterns working through real HTTP requests:
  *  - bearer routes via the exported `requireBearerAuth`
- *  - cookie pages via the exported `decodeSession` + `getUserById`
+ *  - cookie pages via the exported `resolveSessionUser` (rejects revoked cookies)
  *  - admin routes via a server-side `is_admin` check, not a hidden link
  * In each pattern the identity comes from the credential, never a query parameter.
  *
@@ -23,8 +23,9 @@ import { Hono, type Context, type Next } from 'hono';
 import { getCookie } from 'hono/cookie';
 import { createApp } from '../app.js';
 import { requireBearerAuth, type AuthVariables } from '../auth.js';
-import { COOKIE_NAME, decodeSession, encodeSession, makeClaims } from '../session.js';
-import { closeDb, getUserById, upsertUser, type UserRow } from '../db.js';
+import { COOKIE_NAME, encodeSession, makeClaims } from '../session.js';
+import { closeDb, upsertUser, type UserRow } from '../db.js';
+import { resolveSessionUser, revokeUserSessions } from '../sessionUser.js';
 
 const VALID_TOKEN = 'gho_fixture00000000000000000000000000000-ss14-valid-token';
 const ADMIN_LOGIN = 'ss14-admin';
@@ -71,9 +72,7 @@ beforeEach(() => { fetchCalls = 0; });
 /** The cookie-session guard a downstream page builds from the exported helpers. */
 type SessionVariables = { sessionUser: UserRow };
 async function requireSessionUser(c: Context<{ Variables: SessionVariables }>, next: Next) {
-	const cookie = getCookie(c, COOKIE_NAME);
-	const claims = cookie ? decodeSession(cookie) : null;
-	const user = claims ? getUserById(claims.sub) : undefined;
+	const user = resolveSessionUser(getCookie(c, COOKIE_NAME));
 	if (!user) return c.json({ error: 'Unauthorized' }, 401);
 	c.set('sessionUser', user);
 	await next();
@@ -147,7 +146,7 @@ describe('bearer-authenticated extend routes (requireBearerAuth)', () => {
 	});
 });
 
-describe('cookie-authenticated extend pages (decodeSession + getUserById)', () => {
+describe('cookie-authenticated extend pages (resolveSessionUser)', () => {
 	function pageApp() {
 		const page = new Hono<{ Variables: SessionVariables }>();
 		page.get('/vendor/me', requireSessionUser, (c) => c.json({ userId: c.get('sessionUser').id }));
@@ -173,6 +172,14 @@ describe('cookie-authenticated extend pages (decodeSession + getUserById)', () =
 			const res = await pageApp().request('/vendor/me', { headers: { Cookie: `${COOKIE_NAME}=${value}` } });
 			assert.equal(res.status, 401, `cookie ${value.slice(0, 12)}… must be rejected`);
 		}
+	});
+
+	test('rejects a cookie once the user\'s sessions are revoked', async () => {
+		const member = upsertUser(914_008, 'ss14-cookie-revoked', null, null);
+		const cookie = sessionCookie(member);
+		assert.equal((await pageApp().request('/vendor/me', { headers: { Cookie: cookie } })).status, 200);
+		revokeUserSessions(member.id);
+		assert.equal((await pageApp().request('/vendor/me', { headers: { Cookie: cookie } })).status, 401);
 	});
 
 	test('serves the cookie owner and ignores identity in the query', async () => {

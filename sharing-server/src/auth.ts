@@ -315,8 +315,19 @@ async function checkOrgMembership(userToken: string, username: string, org: stri
 	// doesn't need read:org or SAML SSO authorization.
 	const usingServerToken = Boolean(process.env.GITHUB_ORG_CHECK_TOKEN);
 	const checkToken = process.env.GITHUB_ORG_CHECK_TOKEN || userToken;
+	return (await orgMembershipStatus(checkToken, username, org, usingServerToken)) === 'member';
+}
+
+/**
+ * GitHub's answer to "is `username` a member of `org`": `member` (204), `not-member` (404),
+ * or `unknown` when the check itself failed (bad token, rate limit, network). Callers that
+ * revoke access act only on `not-member`, so an expired check token cannot sign everyone out.
+ */
+export async function orgMembershipStatus(
+	checkToken: string, username: string, org: string, usingServerToken: boolean,
+): Promise<'member' | 'not-member' | 'unknown'> {
 	try {
-		const res = await fetch(`https://api.github.com/orgs/${org}/members/${username}`, {
+		const res = await fetch(`https://api.github.com/orgs/${encodeURIComponent(org)}/members/${encodeURIComponent(username)}`, {
 			headers: {
 				Authorization: `Bearer ${checkToken}`,
 				'User-Agent': 'copilot-sharing-server/1.0',
@@ -324,12 +335,12 @@ async function checkOrgMembership(userToken: string, username: string, org: stri
 			},
 			signal: AbortSignal.timeout(10_000),
 		});
-		if (res.status === 204) return true;
+		if (res.status === 204) return 'member';
 		logOrgMembershipFailure(username, org, res.status, usingServerToken);
-		return false;
+		return res.status === 404 ? 'not-member' : 'unknown';
 	} catch (err) {
 		console.error(`[auth] Org membership check for '${username}' in '${org}' failed with a network/timeout error:`, err);
-		return false;
+		return 'unknown';
 	}
 }
 

@@ -314,6 +314,19 @@ describe('SS-13: admin route matrix', () => {
 		}
 	});
 
+	test('a revoked session (signed out everywhere) reaches neither the page nor any form', async () => {
+		const revokedAt = (getDb().prepare('SELECT session_epoch FROM users WHERE id = ?').get(demoted.id) as { session_epoch: number }).session_epoch;
+		const session = browser(demoted.id); // issued at epoch 0, valid until the epoch moves on
+		getDb().prepare('UPDATE users SET session_epoch = ? WHERE id = ?').run(revokedAt + 1, demoted.id);
+		try {
+			for (const route of ADMIN_ROUTES.filter(r => r.kind !== 'removed')) {
+				await assertDenied(route, 'revoked session', () => send(route, session.headers, '', session.csrf));
+			}
+		} finally {
+			getDb().prepare('UPDATE users SET session_epoch = ? WHERE id = ?').run(revokedAt, demoted.id);
+		}
+	});
+
 	test('positive control: an admin reaches the page and every form, so the denial assertions are meaningful', async () => {
 		const byKey = new Map(ADMIN_ROUTES.map(r => [routeKey(r), r]));
 		const get = (key: string): AdminRoute => byKey.get(key)!;

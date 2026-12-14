@@ -254,6 +254,20 @@ describe('CSRF and cross-site protection of the dashboard forms', () => {
 		assert.equal(res.status, 401);
 	});
 
+	test('a revoked session (signed out everywhere) is 401 even with its own CSRF token', async () => {
+		const before = tokenCount();
+		const cookie = cookieFor(alice);
+		const epoch = (getDb().prepare('SELECT session_epoch FROM users WHERE id = ?').get(alice.id) as { session_epoch: number }).session_epoch;
+		getDb().prepare('UPDATE users SET session_epoch = ? WHERE id = ?').run(epoch + 1, alice.id);
+		try {
+			const res = await postForm('/dashboard/upload-tokens', cookie, { label: 'after sign-out', expires: '30', csrf: csrfTokenForSession(cookie) });
+			assert.equal(res.status, 401);
+			assert.equal(tokenCount(), before);
+		} finally {
+			getDb().prepare('UPDATE users SET session_epoch = ? WHERE id = ?').run(epoch, alice.id);
+		}
+	});
+
 	test('a same-origin post without, or with someone else\'s, CSRF token is refused', async () => {
 		const before = tokenCount();
 		const cookie = cookieFor(alice);

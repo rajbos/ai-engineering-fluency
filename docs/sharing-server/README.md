@@ -198,7 +198,7 @@ authentication prompt, no API keys. It reuses your existing GitHub session from 
 | `PORT` | ❌ | `3000` | HTTP listen port |
 | `DB_PATH` | ❌ | `/data/sharing.db` | SQLite database file path |
 | `ALLOWED_GITHUB_ORG` | ❌ | *(any user)* | Restrict uploads and dashboard to members of this GitHub org |
-| `GITHUB_ORG_CHECK_TOKEN` | ❌ | *(none)* | Server-side token for org membership checks; lets the server re-check upload-token owners every 10 minutes |
+| `GITHUB_ORG_CHECK_TOKEN` | ❌ | *(user's token)* | Server PAT for the org membership check; also re-checks signed-in dashboard users and upload-token owners every 10 minutes, ending a leaver's sessions and tokens (without it, dashboard membership is checked only at sign-in) |
 | `ALLOW_GITHUB_TOKEN_UPLOADS` | ❌ | `false` | Also accept raw GitHub tokens from older clients (migration aid; logs a warning on start) |
 | `ADMIN_GITHUB_LOGINS` | ❌ | *(manual)* | Comma-separated GitHub logins that get the admin role; each is bound to the GitHub user ID that first signs in with it (see below) |
 | `ADMIN_GITHUB_IDS` | ❌ | — | Optional numeric GitHub user IDs that are admin without a login binding |

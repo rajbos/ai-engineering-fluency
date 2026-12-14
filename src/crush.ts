@@ -19,6 +19,7 @@ import { isUnsafeObjectKey } from './utils/protoGuard';
 import type { UriLike } from './opencode';
 import { normalizePath } from './utils/pathUtils';
 import { SqlJsLoader } from './utils/sqlJsLoader';
+import { openSqlJsDatabase } from './utils/sqliteSchemaGuard';
 
 // Access SqlJsStatic and Database via the globally declared initSqlJs namespace.
 type SqlJsStatic = initSqlJs.SqlJsStatic;
@@ -90,7 +91,7 @@ export class CrushDataAccess {
 		try {
 			const SQL = await this.initSqlJs();
 			const buffer = fs.readFileSync(dbPath);
-			db = new SQL.Database(buffer);
+			db = openSqlJsDatabase(SQL, buffer);
 		} catch {
 			return this._dbCache.get(dbPath)?.db ?? null;
 		}

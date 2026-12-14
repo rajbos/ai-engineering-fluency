@@ -196,7 +196,7 @@ stubbed GitHub access, never production data or live GitHub; see the
 | `PORT` | ❌ | HTTP port (default: `3000`) |
 | `DB_PATH` | ❌ | SQLite database path (default: `/data/sharing.db`) |
 | `ALLOWED_GITHUB_ORG` | ❌ | If set, only members of this GitHub org can sign in and upload data. Upload tokens are refused once their owner is no longer a member (see `GITHUB_ORG_CHECK_TOKEN`) |
-| `GITHUB_ORG_CHECK_TOKEN` | ❌ | A server-side token (classic PAT with `read:org`, SSO-authorized for the org) used for org membership checks. With it, an upload token's owner is re-checked with GitHub at most every 10 minutes, so a removed member's tokens stop working within that window. Without it, the server cannot check on its own and honours upload tokens only for 30 days after the owner's last dashboard sign-in |
+| `GITHUB_ORG_CHECK_TOKEN` | ❌ | Server PAT (classic, `read:org`, SSO-authorized for the org) for the `ALLOWED_GITHUB_ORG` membership check. With it, signed-in dashboard users and upload-token owners are re-checked with GitHub every 10 minutes, so a leaver's sessions end and their upload tokens stop working within that window. Without it, dashboard membership is checked only at sign-in, and upload tokens are honoured only for 30 days after the owner's last dashboard sign-in |
 | `ALLOW_GITHUB_TOKEN_UPLOADS` | ❌ | `true` to also accept raw GitHub tokens as API bearer tokens (clients from before upload tokens). **Default off.** Logs a warning on every start while on; see [Upgrading](#upgrading-to-upload-tokens) |
 | `TRUSTED_PROXY_HOPS` | ❌ | Number of trusted reverse proxies in front of the server (default `1`, right for Azure Container Apps' ingress). The client address for rate limits is the `x-forwarded-for` entry this many places from the right; `0` uses the TCP peer address. See [Client address behind a proxy](#client-address-behind-a-proxy). |
 | `ADMIN_GITHUB_LOGINS` | ❌ | Comma-separated GitHub logins to grant admin access (e.g. `alice,bob`, case-insensitive). Each login is bound to the GitHub user ID that first signs in with it; see [Admin role](#admin-role-logins-bound-to-github-ids). When this or `ADMIN_GITHUB_IDS` is set, the configuration is authoritative: entitled users get admin, all others do not. Leave both unset to manage admins manually via SQLite. |
@@ -528,8 +528,10 @@ and `"moduleResolution": "Node16"` to resolve Hono's ESM exports.
   authentication to them: a route without its own guard is public, and an override of
   a built-in path (for example `/api/team-insights`) loses that path's protection unless
   the override applies it again. Guard bearer routes with `requireBearerAuth`; guard
-  cookie pages by decoding the `COOKIE_NAME` cookie with `decodeSession` and loading the
-  user with `getUserById`, rejecting the request when either returns nothing. Check
+  cookie pages with `resolveSessionUser(getCookie(c, COOKIE_NAME))`, rejecting the request
+  when it returns nothing. It verifies the signature and expiry, loads the user and rejects
+  revoked cookies (sign-out ends every session of that user); `decodeSession` with
+  `getUserById` alone does not check revocation. Check
   `is_admin` on the server for admin routes. Take the user id only from that identity,
   never from the query or body. Leave a route public only on purpose, as `/health` is.
   [`extendAuth.test.ts`](https://github.com/rajbos/ai-engineering-fluency/blob/main/sharing-server/src/test/extendAuth.test.ts)

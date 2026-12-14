@@ -5,12 +5,12 @@ import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { createRequire } from 'module';
 import {
-	encodeSession, decodeSession, makeClaims, createOAuthState, oauthStateMatches,
+	encodeSession, makeClaims, createOAuthState, oauthStateMatches,
 	COOKIE_NAME, OAUTH_STATE_COOKIE, SESSION_MAX_AGE, shouldUseSecureCookies,
 	csrfTokenForSession, csrfTokenMatches,
 } from '../session.js';
 import {
-	getUserById, getUserByGithubId, getUploadsForUser, upsertUser,
+	getUserByGithubId, getUploadsForUser, upsertUser,
 	getAdminUserSummaries, getAdminDailyTotals, getAdminBreakdownRows, getAdminPracticeRows, type AdminBreakdownRow, type AdminPracticeRow, isConfiguredAdminLogin,
 	getAdminBindings, getPinnedAdminIds,
 	getRepoAiSpendBreakdown, getRepoAiSpendForUser,
@@ -37,6 +37,7 @@ import { getDigestConfigFromEnv, runDigestNow } from '../digest.js';
 import { renderAdminBindingsCard } from './adminBindingsCard.js';
 import { renderNavExtra } from '../nav.js';
 import { htmlSecurityHeaders, cspNonce } from '../securityHeaders.js';
+import { getSessionUserFromRequest, recheckSessionOrgMembership, resolveSessionUser, revokeUserSessions } from '../sessionUser.js';
 export const dashboard = new Hono();
 
 dashboard.use('*', async (c, next) => {
@@ -46,6 +47,9 @@ dashboard.use('*', async (c, next) => {
 
 // CSP (with a per-request nonce for the inline scripts/styles below), HSTS, framing and sniffing headers.
 dashboard.use('*', htmlSecurityHeaders());
+
+// Revokes a cookie session whose user has left ALLOWED_GITHUB_ORG (needs GITHUB_ORG_CHECK_TOKEN).
+dashboard.use('*', recheckSessionOrgMembership);
 
 const GITHUB_CLIENT_ID = process.env.GITHUB_CLIENT_ID ?? '';
 const GITHUB_CLIENT_SECRET = process.env.GITHUB_CLIENT_SECRET ?? '';
@@ -247,7 +251,7 @@ dashboard.get('/auth/github/callback', async (c) => {
 		console.error('[auth/callback] upsertUser failed:', err);
 		return c.html(errorPage(c, 'Sign-in failed because of a server error. Please try again.'), 500);
 	}
-	const claims = makeClaims(user.id);
+	const claims = makeClaims(user.id, user.session_epoch);
 	const sessionValue = encodeSession(claims);
 
 	setCookie(c, COOKIE_NAME, sessionValue, {
@@ -261,11 +265,35 @@ dashboard.get('/auth/github/callback', async (c) => {
 	return c.redirect('/dashboard');
 });
 
-/** GET /auth/logout — Clear session cookie and redirect to dashboard. */
+/**
+ * GET /auth/logout — Clear the session cookie and redirect to the dashboard. When the user
+ * signs out themself (the Sign out link, or typing the URL), also revoke their sessions
+ * server-side on every browser, so a copied cookie stops working too. A cross-site or
+ * prefetch request only clears this browser's cookie: GET routes stay free of server-side
+ * effects an attacker's page can trigger (SS-03).
+ */
 dashboard.get('/auth/logout', (c) => {
+	const user = getSessionUserFromRequest(c);
+	if (user && isUserInitiatedNavigation(c)) revokeUserSessions(user.id);
 	deleteCookie(c, COOKIE_NAME, { path: '/', secure: shouldUseSecureCookies() });
 	return c.redirect('/dashboard');
 });
+
+/**
+ * Whether this request is the user's own navigation: same-origin (a click on our Sign out
+ * link) or `none` (typed or bookmarked) per Fetch Metadata, falling back to a same-origin
+ * Referer for browsers without it. Prefetches never count.
+ */
+function isUserInitiatedNavigation(c: Context): boolean {
+	if (c.req.header('Sec-Purpose') || c.req.header('Purpose')) return false;
+	const site = c.req.header('Sec-Fetch-Site');
+	if (site) return site === 'same-origin' || site === 'none';
+	try {
+		return new URL(c.req.header('Referer') ?? '').origin === new URL(BASE_URL).origin;
+	} catch {
+		return false;
+	}
+}
 
 // ── Dashboard ─────────────────────────────────────────────────────────────────
 
@@ -274,24 +302,18 @@ dashboard.get('/', (c) => c.redirect('/dashboard'));
 
 /** GET /dashboard — Main web dashboard. */
 dashboard.get('/dashboard', (c) => {
-	const cookieValue = getCookie(c, COOKIE_NAME);
-	const claims = cookieValue ? decodeSession(cookieValue) : null;
-
-	if (!claims) {
-		return c.html(loginPage(c));
-	}
-
-	// Re-read user from DB on every request (so is_admin/name changes take effect)
-	const user = getUserById(claims.sub);
+	const hadCookie = getCookie(c, COOKIE_NAME) !== undefined;
+	// Re-read user from DB on every request (so is_admin/name changes and revocation take effect)
+	const user = getSessionUserFromRequest(c);
 	if (!user) {
-		deleteCookie(c, COOKIE_NAME, { path: '/' });
+		if (hadCookie) deleteCookie(c, COOKIE_NAME, { path: '/', secure: shouldUseSecureCookies() });
 		return c.html(loginPage(c));
 	}
 
 	const uploads = getUploadsForUser(user.id, 30);
 	const isAdmin = user.is_admin === 1;
 
-	return c.html(dashboardPage(c, user, uploads, isAdmin, uploadTokensCard(c, user, cookieValue!)));
+	return c.html(dashboardPage(c, user, uploads, isAdmin, uploadTokensCard(c, user, getCookie(c, COOKIE_NAME)!)));
 });
 
 // ── Upload tokens (cookie-authenticated, CSRF-protected forms) ─────────────────
@@ -345,8 +367,8 @@ async function authenticateDashboardForm(c: Context): Promise<
 	{ user: UserRow; sessionCookie: string; form: Record<string, string> } | { response: Response }
 > {
 	const sessionCookie = getCookie(c, COOKIE_NAME);
-	const claims = sessionCookie ? decodeSession(sessionCookie) : null;
-	const user = claims ? getUserById(claims.sub) : undefined;
+	// Same validity rules as every page: signature, expiry, and not revoked (SS-01).
+	const user = resolveSessionUser(sessionCookie);
 	if (!sessionCookie || !user) {
 		return { response: c.html(errorPage(c, 'Please sign in again.'), 401) };
 	}
@@ -446,15 +468,12 @@ function renderAdminPage(
 
 /** GET /admin — Admin-only dashboard showing all-user token usage and trends. */
 dashboard.get('/admin', (c) => {
-	const cookieValue = getCookie(c, COOKIE_NAME);
-	const claims = cookieValue ? decodeSession(cookieValue) : null;
-	if (!cookieValue || !claims) return c.redirect('/dashboard');
-
-	// Re-read from the database: the admin role (bound to the GitHub ID at sign-in) can change.
-	const user = getUserById(claims.sub);
+	// Re-read from the database: the admin role (bound to the GitHub ID at sign-in) can
+	// change, and a revoked session (SS-01) does not count.
+	const user = getSessionUserFromRequest(c);
 	if (!user || user.is_admin !== 1) return c.redirect('/dashboard');
 
-	return c.html(renderAdminPage(c, user, cookieValue));
+	return c.html(renderAdminPage(c, user, getCookie(c, COOKIE_NAME)!));
 });
 
 const limitAdminForm = bodyLimit({
@@ -542,9 +561,7 @@ dashboard.post('/admin/digest/send', limitAdminForm, async (c) => {
 });
 
 function getSessionUser(c: Context): UserRow | undefined {
-	const cookie = getCookie(c, COOKIE_NAME);
-	const claims = cookie ? decodeSession(cookie) : null;
-	return claims ? getUserById(claims.sub) : undefined;
+	return getSessionUserFromRequest(c);
 }
 
 dashboard.get('/team', (c) => {
