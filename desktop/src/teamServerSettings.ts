@@ -9,6 +9,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
 import { parseBackendSharingProfile, type BackendSharingProfile } from '../../src/teamServer/sharingProfile';
+import { validateTeamServerEndpointUrl } from '../../src/teamServer/endpointUrl';
 
 /** Sharing profiles a team server upload can use (`off` is expressed by `enabled: false`). */
 export type TeamServerProfile = Exclude<BackendSharingProfile, 'off'>;
@@ -58,17 +59,10 @@ export const DEFAULT_TEAM_SERVER_SETTINGS: TeamServerSettings = {
 
 /**
  * Validate an endpoint URL: https, or http only for a server on this machine. A bearer GitHub
- * token must never be sent in the clear to another host.
+ * token must never be sent in the clear to another host. The rule is shared with the VS Code
+ * extension and the CLI, and the upload service enforces it again before every request.
  */
-export function validateEndpointUrl(raw: string): string | undefined {
-    const value = raw.trim();
-    if (!value) { return 'Enter the team server URL.'; }
-    let url: URL;
-    try { url = new URL(value); } catch { return 'That is not a valid URL.'; }
-    if (url.protocol === 'https:') { return undefined; }
-    if (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) { return undefined; }
-    return 'Use an https:// URL (http:// is only allowed for localhost).';
-}
+export const validateEndpointUrl = validateTeamServerEndpointUrl;
 
 /** Coerce untrusted JSON (the settings file, or the settings page) into valid settings. */
 export function normalizeTeamServerSettings(raw: unknown): TeamServerSettings {

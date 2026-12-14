@@ -25,6 +25,7 @@ import { type IBlobUploadService } from './blobUploadService';
 import { DailyRollupBuilder, type DailyRollupBuilderDeps } from '../../../../src/teamServer/dailyRollupBuilder';
 import { applyIdStrategies, buildTeamServerEntries, canonicalTeamServerUrl, practiceGetForRollup } from '../../../../src/teamServer/teamServerEntries';
 import type { PracticeInsightSessionSource } from '../../../../src/teamInsights';
+import { matchTeamSkillCandidates, type TeamSkillCandidateMatch } from '../../../../src/teamSkillCandidates';
 
 export type { SyncServiceLogger, SyncServiceSessionHandlers, SyncServiceEditorHandlers } from '../../../../src/teamServer/dailyRollupBuilder';
 export { stripLatencyHistograms } from '../../../../src/teamServer/dailyRollupBuilder';
@@ -116,6 +117,11 @@ export interface SyncServiceDeps extends DailyRollupBuilderDeps {
 	getModelPricing?: () => Record<string, ModelPricing>;
 	/** Version reported to the Team Server as `clientVersion`. Defaults to this extension's package.json version. */
 	getClientVersion?: () => string | undefined;
+	/**
+	 * Called after a successful Team Server upload with the user's local repeated tasks that
+	 * match team skill candidates (issue #3048). Absent: the team candidates are not fetched.
+	 */
+	onTeamSkillCandidateMatches?: (matches: TeamSkillCandidateMatch[]) => Promise<void>;
 }
 
 /**
@@ -748,7 +754,24 @@ export class SyncService extends DailyRollupBuilder {
 		if (upload.entriesUploaded < entries.length) {
 			throw new Error(`server accepted ${upload.entriesUploaded} of ${entries.length} entries`);
 		}
+		void this.offerTeamSkillCandidates(settings.sharingServerEndpointUrl, githubToken, practiceSources);
 		return true;
+	}
+
+	/**
+	 * Best-effort, after the upload: match the user's local repeated tasks against the team's
+	 * skill candidates and hand the matches to the host's prompt. Never fails the sync.
+	 */
+	private async offerTeamSkillCandidates(endpointUrl: string, githubToken: string, practiceSources: PracticeInsightSessionSource[] | undefined): Promise<void> {
+		const notify = this.deps.onTeamSkillCandidateMatches;
+		if (!notify || !this.sharingServerUploadService || !practiceSources?.length) { return; }
+		try {
+			const team = await this.sharingServerUploadService.fetchTeamSkillCandidates(endpointUrl, githubToken, 30, this.deps.logger.log);
+			const matches = matchTeamSkillCandidates(practiceSources, team);
+			if (matches.length > 0) { await notify(matches); }
+		} catch (e: unknown) {
+			this.deps.logger.warn(`Team skill candidates: ${e instanceof Error ? e.message : String(e)}`);
+		}
 	}
 
 	/**

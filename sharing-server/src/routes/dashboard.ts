@@ -10,6 +10,7 @@ import {
 import {
 	getUserById, getUserByGithubId, getUploadsForUser, upsertUser,
 	getAdminUserSummaries, getAdminDailyTotals, getAdminBreakdownRows, getAdminPracticeRows, type AdminBreakdownRow, type AdminPracticeRow, isConfiguredAdminLogin,
+	getAdminBindings, getPinnedAdminIds,
 	getRepoAiSpendBreakdown, getRepoAiSpendForUser,
 	type UploadRow, type UserRow, type UserUsageSummary, type AdminDailyRow,
 } from '../db.js';
@@ -22,6 +23,7 @@ import { PERIOD_RE, currentUtcPeriod } from '../validation/aiSpendSchema.js';
 import { renderAdminBreakdown } from './adminBreakdown.js';
 import { computeTeamBudgetStatus, computeAdminBudgetMembers } from '../teamBudget.js';
 import { renderAdminBudgetCard } from './budgetCard.js';
+import { renderAdminBindingsCard } from './adminBindingsCard.js';
 import { renderNavExtra } from '../nav.js';
 import { htmlSecurityHeaders, cspNonce } from '../securityHeaders.js';
 export const dashboard = new Hono();
@@ -118,8 +120,9 @@ dashboard.get('/auth/github', (c) => {
 /** GET /auth/github/callback — GitHub OAuth callback. */
 dashboard.get('/auth/github/callback', async (c) => {
 	// Unauthenticated and it calls GitHub: limit per client IP, then (after the cheap
-	// state check) against the server-wide GitHub-check budget that spoofed IPs can't dodge.
-	if (!checkIpRateLimit(clientIp(c))) {
+	// state check) against the sign-in share of the GitHub-check budget.
+	const ip = clientIp(c);
+	if (!checkIpRateLimit(ip)) {
 		return c.html(errorPage(c, 'Too many sign-in attempts. Please wait a minute and try again.'), 429);
 	}
 	const code = c.req.query('code');
@@ -131,8 +134,9 @@ dashboard.get('/auth/github/callback', async (c) => {
 	if (!code || !oauthStateMatches(state, storedState)) {
 		return c.html(errorPage(c, 'Invalid or expired authentication state. Please try again.'), 400);
 	}
-	if (!checkGitHubCheckBudget()) {
-		c.header('Retry-After', String(githubCheckRetryAfterSeconds()));
+	// Sign-ins have their own reserved budget, so a bearer-token flood cannot block them.
+	if (!checkGitHubCheckBudget('oauth', ip)) {
+		c.header('Retry-After', String(githubCheckRetryAfterSeconds('oauth', ip)));
 		return c.html(errorPage(c, 'The server is handling too many sign-ins right now. Please try again in a minute.'), 429);
 	}
 
@@ -295,7 +299,10 @@ dashboard.get('/admin', (c) => {
 	const budgetMembers = computeAdminBudgetMembers(budgetResult.monthKey);
 	const budgetHtml = renderAdminBudgetCard(budgetResult.monthKey, budgetResult.budget, budgetMembers.members, cspNonce(c));
 
-	return c.html(adminDashboardPage(c, user, userSummaries, dailyTotals, breakdownRows, practiceRows, budgetHtml));
+	// Admin login -> GitHub ID bindings (trust on first use); admin page only.
+	const bindingsHtml = renderAdminBindingsCard(getAdminBindings(), getPinnedAdminIds());
+
+	return c.html(adminDashboardPage(c, user, userSummaries, dailyTotals, breakdownRows, practiceRows, budgetHtml, bindingsHtml));
 });
 
 function getSessionUser(c: Context): UserRow | undefined {
@@ -1439,6 +1446,7 @@ function adminDashboardPage(
 	breakdownRows: AdminBreakdownRow[] = [],
 	practiceRows: AdminPracticeRow[] = [],
 	budgetHtml = '',
+	bindingsHtml = '',
 ): string {
 	const totalUsers = userSummaries.length;
 	const breakdownDays = 30;
@@ -1751,6 +1759,7 @@ function adminDashboardPage(
   ${chartHtml}
   ${breakdown.html}
   ${tableHtml}
+  ${bindingsHtml}
 </div>
 
 <script ${nonceAttr(c)}>

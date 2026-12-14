@@ -16,7 +16,7 @@
  */
 import { createHash } from 'crypto';
 import { detectRepeatedTasks, type RepeatedTaskInput } from './repeatedTasks';
-import type { CorrectionCounts, SkillCallUsage } from './types';
+import type { CorrectionCounts, RepeatedTaskCluster, SkillCallUsage } from './types';
 import { capNamedCounts } from './teamServer/sharingServerActivity';
 
 // ---------------------------------------------------------------------------
@@ -74,13 +74,20 @@ export interface SkillCandidateAggregate {
 	sessions: number;
 }
 
+/** One local repeated-task cluster and the content-free id it is uploaded as. */
+export interface IdentifiedSkillCandidateCluster {
+	id: string;
+	/** The local cluster, prompts included. Stays on this machine; only `id` is ever uploaded. */
+	cluster: RepeatedTaskCluster;
+}
+
 /**
- * Cluster the sessions' first user prompts with the existing repeated-task detection and
- * reduce every cluster to `{ id, sessions }` — the representative prompt, example
- * prompts and the keywords themselves are dropped here. Clusters that hash to the same
- * id merge. Returns the top {@link PRACTICE_MAX_SKILL_CANDIDATES} by sessions.
+ * Cluster the sessions' first user prompts with the repeated-task detection and give every
+ * cluster its {@link hashSkillCandidateId} id. The one clustering path both the upload
+ * ({@link buildSkillCandidateAggregates}) and the client-side match against the team's
+ * candidates (teamSkillCandidates.ts) go through, so the two always agree on the id.
  */
-export function buildSkillCandidateAggregates(sources: readonly PracticeInsightSessionSource[]): SkillCandidateAggregate[] {
+export function clusterSkillCandidates(sources: readonly PracticeInsightSessionSource[]): IdentifiedSkillCandidateCluster[] {
 	const inputs: RepeatedTaskInput[] = [];
 	for (const source of sources) {
 		if (!source.firstUserPrompt) { continue; }
@@ -89,9 +96,18 @@ export function buildSkillCandidateAggregates(sources: readonly PracticeInsightS
 			session: { file: source.file, lastInteraction: source.lastInteraction ?? null },
 		});
 	}
+	return detectRepeatedTasks(inputs).map(cluster => ({ id: hashSkillCandidateId(cluster.sharedKeywords), cluster }));
+}
+
+/**
+ * Cluster the sessions' first user prompts with the existing repeated-task detection and
+ * reduce every cluster to `{ id, sessions }` — the representative prompt, example
+ * prompts and the keywords themselves are dropped here. Clusters that hash to the same
+ * id merge. Returns the top {@link PRACTICE_MAX_SKILL_CANDIDATES} by sessions.
+ */
+export function buildSkillCandidateAggregates(sources: readonly PracticeInsightSessionSource[]): SkillCandidateAggregate[] {
 	const byId = new Map<string, number>();
-	for (const cluster of detectRepeatedTasks(inputs)) {
-		const id = hashSkillCandidateId(cluster.sharedKeywords);
+	for (const { id, cluster } of clusterSkillCandidates(sources)) {
 		byId.set(id, (byId.get(id) ?? 0) + cluster.sessionCount);
 	}
 	return [...byId.entries()]

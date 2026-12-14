@@ -10,6 +10,7 @@ import type { SessionFileCache } from '../../src/types';
 import { acquireFileLock, type FileLockOptions, type LockOwner, releaseFileLock, renewFileLock } from '../../src/fileLock';
 import { parseJsonIncrementally } from '../../src/utils/incrementalJsonParser';
 import { writeJsonEnvelopeIncrementally } from '../../src/utils/incrementalJsonWriter';
+import { mkdirPrivate, writePrivateTempFile } from '../../src/utils/privateFs';
 import {
 	getMachineParseLockPath,
 	listPeerSnapshots,
@@ -1615,7 +1616,7 @@ export class CacheManager {
 				// Identifies this write: readSharedSnapshotForMerge() checks for it before reusing what it wrote.
 				writeId: randomUUID(),
 			};
-			await fs.promises.mkdir(path.dirname(snapshotPath), { recursive: true });
+			await mkdirPrivate(path.dirname(snapshotPath));
 			// Written as { ...head, entries }, entry by entry with event-loop turns in between: one
 			// JSON.stringify of the whole envelope (plus its UTF-8 conversion) blocked the extension host
 			// for ~0.5 s per save on a 30 MB snapshot.
@@ -1761,7 +1762,7 @@ export class CacheManager {
 				entryCount: 0,
 				entries: {},
 			};
-			await fs.promises.writeFile(replaceTmpPath, JSON.stringify(emptyEnvelope));
+			await writePrivateTempFile(replaceTmpPath, JSON.stringify(emptyEnvelope));
 			await fs.promises.rename(replaceTmpPath, snapshotPath);
 			this.lastLoadedSnapshotMtime = 0;
 			this.deps.log(`Replaced shared cache snapshot with an empty one after a failed delete (${this.getCacheIdentifier()})`);

@@ -38,11 +38,12 @@
     "./package.json": "./package.json"
   },
   "files": [
-    "dist/**/*"
+    "dist/**/*",
+    "!dist/**/*.map"
   ],
   "scripts": {
     "build": "node esbuild.js",
-    "build:production": "node esbuild.js --production",
+    "build:production": "node esbuild.js --production && node ../scripts/check-package-contents.js npm",
     "bundle-exe": "pwsh -NoProfile -File bundle-exe.ps1",
     "lint": "node ../vscode-extension/node_modules/eslint/bin/eslint.js src",
     "check-types": "tsc --noEmit",

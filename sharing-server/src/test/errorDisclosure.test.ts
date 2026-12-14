@@ -80,7 +80,7 @@ function stubBearerUser(id: number, login: string): void {
 	globalThis.fetch = async () => Response.json({ id, login, name: login, avatar_url: 'https://example.test/a' });
 }
 
-const bearer = (token: string) => ({ Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' });
+const bearer = (token: string) => ({ Authorization: `Bearer gho_fixture00000000000000000000000000000-${token}`, 'Content-Type': 'application/json' });
 
 /** Start the OAuth flow and return the callback request init carrying the state cookie. */
 async function oauthCallbackUrl(): Promise<{ url: string; init: RequestInit }> {

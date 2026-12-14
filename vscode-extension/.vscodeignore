@@ -26,6 +26,9 @@ scripts/**
 eslint.config.mjs
 tsconfig.json
 tsconfig.tests.json
+lint-baseline.json
+pnpm-workspace.yaml
+.node-version
 esbuild.js
 build.ps1
 publish.ps1
