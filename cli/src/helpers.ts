@@ -18,6 +18,7 @@ import { analyzeSessionUsage, mergeUsageAnalysis } from '../../src/usageAnalysis
 import { createEmptyUsageAnalysisPeriod } from '../../src/usageAnalysisMerge';
 import { activeSessionDays, addSessionToDailyStats, scaleModelUsage, sortedDailyStats, sessionLocFromUsageAnalysis } from '../../src/statsHelpers';
 import { resolveSessionTaskAttribution, countSessionSubAgentCalls } from '../../src/taskClassification';
+import { mergeTaskCategoryCost } from '../../src/taskCategoryCost';
 import { createSessionAttributesCache, resolveSessionAttributes, type SessionAttributesCache } from '../../src/sessionRepository';
 import { addSessionEfficiencyToDailyStats } from '../../src/modelEfficiency';
 import { EFFICIENCY_BEHAVIOR_WEEKS, toEfficiencySessionAnalysis, toEfficiencySessionInput } from '../../src/efficiencyViewBuilder';
@@ -884,10 +885,18 @@ export async function calculateUsageAnalysisStats(sessionFiles: string[], option
 			if (!data || !sessionContributesToTotals({ tokens: effectiveTokens(data), interactions: data.interactions, file })) { continue; }
 			// A sub-agent transcript adds its usage to the period but is folded into its parent session.
 			const countsAsSession = sessionCountsAsSession({ tokens: effectiveTokens(data), interactions: data.interactions, file });
+			const taskAttribution = resolveSessionTaskAttribution(analysis);
+			const taskCostInput = {
+				tokens: effectiveTokens(data), modelUsage: data.modelUsage,
+				taskCategory: taskAttribution.taskCategory, taskCategoryShares: taskAttribution.taskCategoryShares,
+				exactCostDollars: data.copilotNanoAiu > 0 ? data.copilotNanoAiu * NANO_AIU_TO_DOLLARS : undefined,
+				sessionWeight: countsAsSession ? 1 : 0,
+			};
 			if (dayKey >= last30DaysKey) {
 				mergeUsageAnalysis(last30DaysPeriod, analysis, editor);
+				mergeTaskCategoryCost(last30DaysPeriod, taskCostInput, modelPricing);
 				if (countsAsSession) { last30DaysPeriod.sessions++; }
-				if (countsAsSession && resolveSessionTaskAttribution(analysis).taskCategory === 'Delegation') {
+				if (countsAsSession && taskAttribution.taskCategory === 'Delegation') {
 					last30DaysPeriod.delegationSessions = (last30DaysPeriod.delegationSessions ?? 0) + 1;
 					delegationDayKeys.push(dayKey);
 				}
@@ -895,15 +904,18 @@ export async function calculateUsageAnalysisStats(sessionFiles: string[], option
 			}
 			if (dayKey >= monthKey) {
 				mergeUsageAnalysis(monthPeriod, analysis, editor);
+				mergeTaskCategoryCost(monthPeriod, taskCostInput, modelPricing);
 				if (countsAsSession) { monthPeriod.sessions++; }
 			}
 			if (dayKey === todayKey) {
 				mergeUsageAnalysis(todayPeriod, analysis, editor);
+				mergeTaskCategoryCost(todayPeriod, taskCostInput, modelPricing);
 				if (countsAsSession) { todayPeriod.sessions++; }
 				if (sessionSummary) { todaySessions.push(sessionSummary); }
 			}
 			if (dayKey >= lastMonthKey && dayKey < monthKey) {
 				mergeUsageAnalysis(lastMonthPeriod, analysis, editor);
+				mergeTaskCategoryCost(lastMonthPeriod, taskCostInput, modelPricing);
 				if (countsAsSession) { lastMonthPeriod.sessions++; }
 			}
 		} catch {

@@ -236,7 +236,9 @@ function performWalMerge(dbPath: string, walPath: string): Buffer {
 		fs.copyFileSync(walPath, tmpWal);
 		if (fs.existsSync(shmPath)) { fs.copyFileSync(shmPath, tmpShm); }
 
-		nativeDb = new DatabaseSync(tmpDb);
+		// Opens only the private temp copy (never the other tool's files), writable because the
+		// checkpoint below rewrites it; extension loading stays off (PA-05).
+		nativeDb = new DatabaseSync(tmpDb, { allowExtension: false });
 		nativeDb.exec('PRAGMA wal_checkpoint(TRUNCATE);');
 		nativeDb.close();
 		nativeDb = undefined;

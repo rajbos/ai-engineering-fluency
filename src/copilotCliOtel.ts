@@ -17,6 +17,7 @@ import { Worker } from 'worker_threads';
 import type { ModelUsage } from './types';
 import { CopilotCliStoreAccess } from './copilotCliStore';
 import { isUnsafeObjectKey } from './utils/protoGuard';
+import { mkdirPrivate, writePrivateTempFile } from './utils/privateFs';
 
 /** Per-session usage aggregated from OTel `chat <model>` spans. */
 export interface CopilotCliOtelSessionUsage {
@@ -609,9 +610,9 @@ async function persistSnapshot(): Promise<void> {
 		for (const [name, offset] of offsets) {
 			files[name] = { offset, head: offset > 0 ? await hashFileHead(path.join(getCopilotCliOtelDir(), name), offset) : '' };
 		}
-		await fs.promises.mkdir(path.dirname(target), { recursive: true });
+		await mkdirPrivate(path.dirname(target));
 		const tmp = `${target}.${process.pid}.tmp`;
-		await fs.promises.writeFile(tmp, `{"version":${SNAPSHOT_VERSION},"files":${JSON.stringify(files)},"sessions":${sessions}}`);
+		await writePrivateTempFile(tmp, `{"version":${SNAPSHOT_VERSION},"files":${JSON.stringify(files)},"sessions":${sessions}}`);
 		await fs.promises.rename(tmp, target);
 		if (generation === persistGeneration) { persistedBytes = total; }
 		otelLog?.(`OTel index saved to disk (${cachedIndex.size} sessions, ${formatMb(JSON.stringify(files).length + sessions.length)})`);

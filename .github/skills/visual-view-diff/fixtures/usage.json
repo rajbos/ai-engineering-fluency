@@ -402,6 +402,7 @@
     ]
   },
   "today": {
+    "taskCategoryCost": { "Coding": { "tokens": 410000, "sessions": 2.6, "costUsd": 1.92 }, "Debugging": { "tokens": 180000, "sessions": 1.1, "costUsd": 0.74 }, "Git Ops": { "tokens": 52000, "sessions": 0.8, "costUsd": 0.09 }, "Conversation": { "tokens": 61000, "sessions": 0.5, "costUsd": 0.12 } },
     "sessions": 24,
     "toolCalls": {
       "total": 186,
@@ -621,6 +622,7 @@
     }
   },
   "last30Days": {
+    "taskCategoryCost": { "Coding": { "tokens": 9800000, "sessions": 41.3, "costUsd": 38.4 }, "Conversation": { "tokens": 6200000, "sessions": 22.5, "costUsd": 14.1 }, "Delegation": { "tokens": 5100000, "sessions": 9.2, "costUsd": 46.8 }, "Debugging": { "tokens": 2900000, "sessions": 14.6, "costUsd": 11.2 }, "Git Ops": { "tokens": 2400000, "sessions": 19.1, "costUsd": 3.3 }, "Testing": { "tokens": 1300000, "sessions": 6.8, "costUsd": 5.1 }, "Planning": { "tokens": 700000, "sessions": 3.5, "costUsd": 4.6 } },
     "sessions": 264,
     "toolCalls": {
       "total": 2046,
@@ -1142,6 +1144,7 @@
     }
   ],
   "month": {
+    "taskCategoryCost": { "Coding": { "tokens": 4100000, "sessions": 17.4, "costUsd": 16.2 }, "Delegation": { "tokens": 2600000, "sessions": 4.1, "costUsd": 24.9 }, "Conversation": { "tokens": 2300000, "sessions": 9.8, "costUsd": 5.2 }, "Debugging": { "tokens": 1200000, "sessions": 6.2, "costUsd": 4.7 }, "Git Ops": { "tokens": 900000, "sessions": 8.3, "costUsd": 1.2 } },
     "sessions": 288,
     "toolCalls": {
       "total": 2232,
@@ -1329,6 +1332,7 @@
     "delegationSessions": 60
   },
   "lastMonth": {
+    "taskCategoryCost": { "Coding": { "tokens": 8700000, "sessions": 38.2, "costUsd": 31.5 }, "Conversation": { "tokens": 5900000, "sessions": 24.0, "costUsd": 12.4 }, "Debugging": { "tokens": 3300000, "sessions": 15.7, "costUsd": 12.9 }, "Delegation": { "tokens": 2100000, "sessions": 3.9, "costUsd": 17.6 }, "Git Ops": { "tokens": 1900000, "sessions": 17.2, "costUsd": 2.7 } },
     "sessions": 216,
     "toolCalls": {
       "total": 1674,
