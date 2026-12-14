@@ -25,7 +25,8 @@ import { mkdirPrivateSync, writePrivateTempFileSync } from './privateFsSync';
 // 19 (#2776): a session's sessionDuration runs to its last request's end and active time never exceeds it.
 // 20 (#2815): Copilot CLI apply_patch edits count toward lines changed.
 // 21: MCP calls are keyed on one friendly name per server.
-const CACHE_VERSION = 21;
+// 22: Copilot CLI sessions launched by the Copilot desktop app are labelled 'Copilot App'.
+const CACHE_VERSION = 22;
 
 /**
  * Maximum number of entries to keep in the cache file. Real histories reach several thousand
