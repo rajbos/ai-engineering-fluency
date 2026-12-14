@@ -9,6 +9,7 @@ import * as path from 'path';
 import * as os from 'os';
 import type { SessionData } from './helpers';
 import { CliCachePolicy } from '../../src/cachePolicy';
+import { mkdirPrivateSync, writePrivateTempFileSync } from './privateFsSync';
 
 /** Bump this when the SessionData shape changes to force a full re-parse. */
 // 8 (main): SessionData gains copilotNanoAiu (exact Copilot billing).
@@ -68,11 +69,14 @@ const cachePolicy = new CliCachePolicy<CacheEntry>(MAX_CACHE_ENTRIES);
 /**
  * Write a file so readers never see a partial file: write a temporary file next to it, then
  * rename it over the target. Throws on failure; the temporary file is removed.
+ *
+ * The file is owner-only (`0o600`, DA-01): callers write the CLI config (which can hold a digest
+ * webhook URL) and caches of session data.
  */
 export function writeFileAtomic(filePath: string, content: string): void {
 	const tempPath = `${filePath}.${process.pid}.tmp`;
 	try {
-		fs.writeFileSync(tempPath, content, 'utf-8');
+		writePrivateTempFileSync(tempPath, content);
 		fs.renameSync(tempPath, filePath);
 	} catch (error) {
 		fs.rmSync(tempPath, { force: true });
@@ -121,12 +125,12 @@ export function saveCache(): void {
 	try {
 		cachePolicy.evict(cache);
 
-		fs.mkdirSync(cacheDir(), { recursive: true });
+		mkdirPrivateSync(cacheDir());
 		const payload: CacheFile = {
 			version: CACHE_VERSION,
 			entries: Object.fromEntries(cache),
 		};
-		fs.writeFileSync(tmpPath, JSON.stringify(payload), 'utf-8');
+		writePrivateTempFileSync(tmpPath, JSON.stringify(payload));
 		fs.renameSync(tmpPath, cachePath);
 		dirty = false;
 	} catch {

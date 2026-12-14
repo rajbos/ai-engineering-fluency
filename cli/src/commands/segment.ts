@@ -21,6 +21,7 @@ import * as path from 'path';
 import * as os from 'os';
 import { discoverSessionFiles, calculateDetailedStats, formatTokens } from '../helpers';
 import { writeFileAtomic } from '../cliCache';
+import { mkdirPrivateSync } from '../privateFsSync';
 import { getBudgetConfig } from '../config';
 import { computeBudgetStatus, formatBudgetProgress, type BudgetStatus } from '../../../src/budgets';
 
@@ -83,7 +84,7 @@ export function readSegmentCache(ttlMinutes: number, cachePath: string = SEGMENT
 /** Persist the segment output to the cache file. Best-effort — never throws. */
 function writeSegmentCache(entry: SegmentCacheFile): void {
 	try {
-		fs.mkdirSync(SEGMENT_CACHE_DIR, { recursive: true });
+		mkdirPrivateSync(SEGMENT_CACHE_DIR);
 		writeFileAtomic(SEGMENT_CACHE_PATH, JSON.stringify(entry));
 	} catch {
 		// Best-effort: cache write failures must not crash the prompt
