@@ -11,8 +11,10 @@ Download `AI-Engineering-Fluency-Setup-<version>.exe` from the newest
 [releases page](https://github.com/rajbos/ai-engineering-fluency/releases) and
 run it. Windows x64 only for now.
 
-The installer is not code-signed, so Windows SmartScreen shows "Windows
-protected your PC" on first run — choose **More info → Run anyway**.
+Until code signing is set up (see
+[DK-04-code-signing.md](../docs/security/DK-04-code-signing.md)) the installer is
+not code-signed, so Windows SmartScreen shows "Windows protected your PC" on
+first run — choose **More info → Run anyway**.
 
 The app lives in the system tray. It checks for a new version shortly after
 launch and every six hours, downloads it in the background, and offers
@@ -156,7 +158,7 @@ cd ../vscode-extension && pnpm install && pnpm run compile
 | `pnpm run dev`           | Watch mode: rebuild on change and relaunch Electron.           |
 | `pnpm start`             | Build then launch Electron once.                               |
 | `pnpm run pack`          | Production build + `electron-builder --dir` (unpacked app), then `check:fuses:packaged`. |
-| `pnpm run dist`          | Production build + NSIS installer → `release/` (never publishes), then `check:fuses:packaged`. |
+| `pnpm run dist`          | Production build + NSIS installer → `release/` (never publishes), then `check:fuses:packaged`. Signs with Azure Artifact Signing when all `AZURE_SIGNING_*` variables are set ([`scripts/build-installer.js`](scripts/build-installer.js)), otherwise builds unsigned. |
 | `pnpm run check:fuses`   | `package.json` still asks for every hardened Electron fuse (no build needed). |
 | `pnpm run check-types`   | `tsc --noEmit`. See the caveat below.                          |
 

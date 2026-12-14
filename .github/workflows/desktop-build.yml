@@ -101,6 +101,7 @@ jobs:
               - 'desktop/build/**'
               - 'desktop/package.json'
               - 'desktop/pnpm-lock.yaml'
+              - 'desktop/scripts/build-installer.js'
               - 'scripts/validate-desktop-installer.js'
               - '.github/workflows/desktop-build.yml'
 

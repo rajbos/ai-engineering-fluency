@@ -5,6 +5,13 @@ name: Desktop - Build & Publish Windows installer
 # Manual run: build only — the installer is attached to the run as an artifact
 # and nothing is released, even when the run is dispatched against a tag. Use
 # it to try an installer before tagging.
+#
+# Code signing (DK-04, docs/security/DK-04-code-signing.md): runs from a desktop/v*
+# tag or main get the `desktop-signing` environment. When its AZURE_SIGNING_*
+# variables are set, electron-builder signs the app, the uninstaller and the
+# installer with Azure Artifact Signing over OIDC (no stored secret), before
+# latest.yml records the installer's sha512. Without them the build is unsigned
+# and the run says so with a warning.
 
 on:
   workflow_dispatch:
@@ -25,6 +32,12 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: write # create the GitHub release and upload its assets
+      id-token: write # OIDC token for the Azure Artifact Signing login
+    # The signing identity's federated credential trusts only this environment,
+    # and the environment's deployment policy allows only desktop/v* tags and
+    # main. Other refs (a dispatch from a branch) get no environment, so no
+    # signing variables, and build unsigned.
+    environment: ${{ ((github.ref_type == 'tag' && startsWith(github.ref_name, 'desktop/v')) || github.ref == 'refs/heads/main') && 'desktop-signing' || '' }}
     outputs:
       version: ${{ steps.version.outputs.version }}
     # One desktop publish at a time, never cancelled midway: two versions must
@@ -89,9 +102,97 @@ jobs:
         working-directory: desktop
         run: pnpm run check-types
 
+      # All or nothing: no AZURE_SIGNING_* variables means an unsigned build with
+      # a warning (Azure not set up yet, or a ref outside the environment); a
+      # partial set fails the run rather than silently releasing unsigned.
+      - name: Resolve code-signing configuration
+        id: signing
+        env:
+          AZURE_SIGNING_CLIENT_ID: ${{ vars.AZURE_SIGNING_CLIENT_ID }}
+          AZURE_SIGNING_TENANT_ID: ${{ vars.AZURE_SIGNING_TENANT_ID }}
+          AZURE_SIGNING_SUBSCRIPTION_ID: ${{ vars.AZURE_SIGNING_SUBSCRIPTION_ID }}
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+          AZURE_SIGNING_PUBLISHER: ${{ vars.AZURE_SIGNING_PUBLISHER }}
+        run: |
+          $names = @(
+            'AZURE_SIGNING_CLIENT_ID', 'AZURE_SIGNING_TENANT_ID', 'AZURE_SIGNING_SUBSCRIPTION_ID',
+            'AZURE_SIGNING_ENDPOINT', 'AZURE_SIGNING_ACCOUNT', 'AZURE_SIGNING_PROFILE', 'AZURE_SIGNING_PUBLISHER'
+          )
+          $missing = @($names | Where-Object { [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($_)) })
+          if ($missing.Count -eq $names.Count) {
+            $message = "Code signing is not configured for $env:GITHUB_REF, so this installer is UNSIGNED. Signing needs the desktop-signing environment (desktop/v* tags and main only) with its AZURE_SIGNING_* variables; see docs/security/DK-04-code-signing.md."
+            Write-Output "::warning title=Unsigned desktop installer::$message"
+            "### Unsigned desktop installer`n`n$message" >> $env:GITHUB_STEP_SUMMARY
+            "enabled=false" >> $env:GITHUB_OUTPUT
+          } elseif ($missing.Count -gt 0) {
+            throw "Code signing is partly configured in the desktop-signing environment; missing: $($missing -join ', '). Set them all, or remove them all for an unsigned build."
+          } else {
+            "### Signed desktop installer`n`nSigning with Azure Artifact Signing account ``$env:AZURE_SIGNING_ACCOUNT``, profile ``$env:AZURE_SIGNING_PROFILE``." >> $env:GITHUB_STEP_SUMMARY
+            "enabled=true" >> $env:GITHUB_OUTPUT
+          }
+
+      # Federated (OIDC) login as the dedicated signing identity, which holds only
+      # the Artifact Signing Certificate Profile Signer role on one certificate
+      # profile. electron-builder's signer (Invoke-TrustedSigning) authenticates
+      # through DefaultAzureCredential, which picks up this Azure CLI session.
+      - name: Azure login for code signing (OIDC)
+        if: steps.signing.outputs.enabled == 'true'
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_SIGNING_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_SIGNING_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SIGNING_SUBSCRIPTION_ID }}
+
+      # desktop/scripts/build-installer.js turns the AZURE_SIGNING_* values into
+      # electron-builder's win.azureSignOptions, so signing happens inside the
+      # build, before latest.yml records the installer's sha512 and before the
+      # attest job runs. Any signing error fails electron-builder and this step.
       - name: Build installer
         working-directory: desktop
+        env:
+          AZURE_SIGNING_ENDPOINT: ${{ steps.signing.outputs.enabled == 'true' && vars.AZURE_SIGNING_ENDPOINT || '' }}
+          AZURE_SIGNING_ACCOUNT: ${{ steps.signing.outputs.enabled == 'true' && vars.AZURE_SIGNING_ACCOUNT || '' }}
+          AZURE_SIGNING_PROFILE: ${{ steps.signing.outputs.enabled == 'true' && vars.AZURE_SIGNING_PROFILE || '' }}
+          AZURE_SIGNING_PUBLISHER: ${{ steps.signing.outputs.enabled == 'true' && vars.AZURE_SIGNING_PUBLISHER || '' }}
         run: pnpm run dist
+
+      # Proves the bytes about to be uploaded are signed by the expected publisher
+      # and timestamped (Artifact Signing certificates are valid for three days;
+      # the timestamp keeps the signature valid after that), and that the app
+      # will check the publisher of every future update.
+      - name: Verify Authenticode signature
+        if: steps.signing.outputs.enabled == 'true'
+        working-directory: desktop
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          EXPECTED_PUBLISHER: ${{ vars.AZURE_SIGNING_PUBLISHER }}
+        run: |
+          $files = @(
+            "release/AI-Engineering-Fluency-Setup-$env:VERSION.exe"
+            "release/win-unpacked/AI Engineering Fluency.exe"
+          )
+          foreach ($file in $files) {
+            if (-not (Test-Path -LiteralPath $file)) { throw "Expected $file after the build" }
+            $signature = Get-AuthenticodeSignature -LiteralPath $file
+            if ($signature.Status -ne 'Valid') { throw "${file}: signature status is $($signature.Status): $($signature.StatusMessage)" }
+            $subject = $signature.SignerCertificate.Subject
+            # A full DN must match exactly; a bare name is compared with the CN,
+            # mirroring how electron-updater matches publisherName.
+            $publisherMatches = if ($env:EXPECTED_PUBLISHER.Contains('=')) {
+              $subject -eq $env:EXPECTED_PUBLISHER
+            } else {
+              $signature.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -eq $env:EXPECTED_PUBLISHER
+            }
+            if (-not $publisherMatches) { throw "${file}: signed by '$subject', expected '$env:EXPECTED_PUBLISHER'" }
+            if ($null -eq $signature.TimeStamperCertificate) { throw "${file}: signature has no timestamp, so it stops validating when the certificate expires" }
+            Write-Host "${file}: signed by $subject, timestamped by $($signature.TimeStamperCertificate.Subject)"
+          }
+          $updateConfig = Get-Content -LiteralPath 'release/win-unpacked/resources/app-update.yml' -Raw
+          if ($updateConfig -notmatch '(?m)^publisherName:') {
+            throw "app-update.yml has no publisherName, so installed apps would not verify the publisher of future updates"
+          }
 
       - name: Upload installer as workflow artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
