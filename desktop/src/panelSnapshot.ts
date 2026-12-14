@@ -83,12 +83,16 @@ export function parsePanelSnapshot(text: string, expected: { appVersion: string;
 
 /** Reads the snapshot; a missing, oversized or unusable file gives undefined. */
 export async function readPanelSnapshot(file: string, expected: { appVersion: string; today: string }): Promise<PanelSnapshotData | undefined> {
+    // One open handle for the size check and the read, so both see the same file.
+    let handle: fs.promises.FileHandle | undefined;
     try {
-        const stat = await fs.promises.stat(file);
-        if (stat.size > MAX_PANEL_SNAPSHOT_BYTES) { return undefined; }
-        return parsePanelSnapshot(await fs.promises.readFile(file, 'utf8'), expected);
+        handle = await fs.promises.open(file, 'r');
+        if ((await handle.stat()).size > MAX_PANEL_SNAPSHOT_BYTES) { return undefined; }
+        return parsePanelSnapshot(await handle.readFile('utf8'), expected);
     } catch {
         return undefined;
+    } finally {
+        await handle?.close().catch(() => { /* already unusable */ });
     }
 }
 
