@@ -1482,9 +1482,8 @@ export const SYNCED_INTERACTION_MODE_LABELS: Readonly<Record<string, string>> = 
  * so consumers that sync a single per-file editor label (e.g. the sharing-server upload)
  * can distinguish:
  *  - 'Copilot App' — a Copilot CLI session launched via the Copilot desktop app
- *    (`client_name: github/autopilot` in the session's sibling `workspace.yaml`).
- *    Only covers file-based (worktree) session-state sessions; DB-backed Copilot CLI
- *    sessions (session-store.db) still report 'Copilot CLI'.
+ *    (`client_name: github/autopilot` in the session's `workspace.yaml`), for both
+ *    session-state files and DB-backed (session-store.db) sessions.
  *  - 'Claude (VS Code)' — a Claude Code session embedded in VS Code, i.e. the generic
  *    'Claude Code' bucket `detectClaudeCodeEditorVariant` returns for any entrypoint other
  *    than the standalone desktop app or the terminal CLI.
@@ -1497,21 +1496,35 @@ export function refineEditorLabelForInteractionModeSplit(filePath: string, baseL
 }
 
 /**
- * Synchronously checks the sibling `workspace.yaml` of a Copilot CLI session-state file for
+ * Synchronously checks the `workspace.yaml` of a Copilot CLI session for
  * `client_name: github/autopilot`, the marker the Copilot desktop app writes when it launches
  * the CLI. Mirrors the async check in `usageAnalysis.ts::_asuApplyCopilotAppSplit`, but sync
  * so it can be called from the otherwise-synchronous `getEditorTypeFromPath` family.
- * @internal
+ *
+ * Accepts both session path shapes:
+ *  - `<copilot home>/session-state/<uuid>/events.jsonl` — reads the sibling `workspace.yaml`.
+ *  - `<copilot home>/session-store.db#<uuid>` (chat-only, DB-backed) — reads
+ *    `<copilot home>/session-state/<uuid>/workspace.yaml`, the same file the Copilot CLI
+ *    adapter's discovery reads for these sessions.
  */
-function isCopilotAppSessionFile(filePath: string): boolean {
+export function isCopilotAppSessionFile(filePath: string): boolean {
 	try {
-		const yamlPath = path.join(path.dirname(filePath), 'workspace.yaml');
-		const content = fs.readFileSync(yamlPath, 'utf8');
+		const content = fs.readFileSync(copilotSessionWorkspaceYamlPath(filePath), 'utf8');
 		const clientMatch = content.match(/^client_name:\s*(.+)$/m);
 		return !!clientMatch && isCopilotAppClientName(clientMatch[1].trim());
 	} catch {
 		return false;
 	}
+}
+
+/** The `workspace.yaml` holding a Copilot CLI session's metadata, for either session path shape. */
+function copilotSessionWorkspaceYamlPath(filePath: string): string {
+	const marker = 'session-store.db#';
+	const idx = filePath.indexOf(marker);
+	if (idx === -1) { return path.join(path.dirname(filePath), 'workspace.yaml'); }
+	const copilotHome = path.dirname(filePath.substring(0, idx + marker.length - 1));
+	const sessionId = filePath.substring(idx + marker.length);
+	return path.join(copilotHome, 'session-state', sessionId, 'workspace.yaml');
 }
 
 // ── detectEditorSource helper ──────────────────────────────────────────
