@@ -170,8 +170,37 @@ repository to the signing key.
 |---|---|---|---|---|---|
 | AG-01 | T/E | Prompt injection through issue/PR/log text drives an agent to run commands or exfiltrate secrets | Classify skills by risk (see `.github/skills/README.md`); least-privilege tokens; synthetic injected-diff and injected-session-log Vally evals plus a review of which agents read untrusted input ([`evals/prompt-injection/`](../evals/prompt-injection/README.md)). Not yet run in CI; `auto_issue_session` trigger scope unconfirmed | Manual | Partial |
 | AG-02 | E | Agent changes CI or agent config without review | `guard-agent-config` workflow enforces human review | PR | Have |
-| AG-03 | I | Skills that read real session data send it off-machine | Review each skill's network and upload behavior against its classification | Manual | Partial |
+| AG-03 | I | Skills that read real session data send it off-machine | Reviewed each skill's network and upload behavior against its classification (findings below); `scripts/validate-skill-security.js` fails an `exempt` skill whose scripts make network calls | PR | Have |
 | AG-04 | T | Mirror drift between `.github` and `.claude` hides unreviewed changes | `validate-agent-mirror` | PR | Have |
+
+### AG-03: skills network and upload review
+
+Reviewed every skill under `.github/skills/` (SKILL.md and shipped scripts) against its
+classification in `.github/skills/README.md` and `skill-security-classification.json`.
+No skill sends session data off-machine, and every classification matches the scripts.
+
+| Skill | Network / upload behavior | Classification |
+|---|---|---|
+| `azure-storage-loader` | HTTPS to Azure Table Storage and Entra ID; read-only (`listEntities`), downloads only; Entra ID or `AZURE_STORAGE_KEY` | Modelled |
+| `check-urls` | HEAD/GET to URLs found in repo TypeScript; skips internal hosts; sends no local data | Modelled |
+| `visual-view-diff`, `local-data-review` | Headless Chromium on `file://` pages with `blockNetwork` (http(s) and WebSocket refused); `local-data-review` reads real session data and writes only to the git-ignored `local-review-output/` | Modelled |
+| `copilot-log-analysis`, `load-cache-data`, `validate-session-schemas` | Read local session data; no network | Modelled |
+| `discover-debug-log-schema`, `validate-app-db-schema`, `validate-model-pricing` | Read local session data; no network; counts and IDs by default | Exempt |
+| `pr-risk-review` | Runs local `git`; the workflow, not the script, posts the comment, which holds no session data | Modelled |
+| `sync-host-views` | Repo files only; no network | Modelled |
+| `validate-editor-names`, `improve-tool-families`, `scan-hardcoded-strings`, `whats-new-catalog` | Repo files only; no network | Exempt |
+| `create-issue`, `pr-review-readiness` | Agent runs `gh`: `gh issue create` only after showing the user the draft; `gh api` reads | No scripts |
+| `refresh-json-data` | Agent reads public pricing pages and sends nothing local; `validate-json.js` reads repo JSON only | Exempt |
+| `deduplicate-code`, `refactor-large-function`, `session-log-data` | Repo files, or data already downloaded into the coding-agent environment; no network or upload steps | No scripts |
+| `release-video` | Optional `mistral` voice sends narration text (from the public What's New catalog) to Mistral with `MISTRAL_API_KEY`; SKILL.md says it is hosted and billed | No scripts |
+
+Added guard: `validate-skill-security.js` scans the shipped scripts of each `exempt` skill
+for network calls and fails CI on a hit, so an exemption cannot go stale silently. Today it
+flags only `azure-storage-loader` and `check-urls`, both modelled.
+
+Left open: the scan matches code shapes, so a request made through a spawned program
+(`gh`, `git`, a browser) is not counted. Skills with no scripts are outside the gate;
+what the agent does when following them is covered by AG-01.
 
 ### CI: CI/CD and release pipeline
 

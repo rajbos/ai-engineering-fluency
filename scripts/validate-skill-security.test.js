@@ -19,6 +19,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const {
 	REQUIRED_HEADINGS,
+	findNetworkCalls,
 	findShippedScripts,
 	parseSections,
 	validateEntry,
@@ -252,6 +253,53 @@ test('CLI exits 1 with a readable message on violations and 0 when clean', () =>
 		const result = spawnSync(process.execPath, [SCRIPT, '--skills-dir', dir], { encoding: 'utf8' });
 		assert.equal(result.status, 0);
 		assert.match(result.stdout, /OK/);
+	});
+});
+
+const EXEMPT = { status: 'exempt', reason: 'Repo-only, no network.' };
+
+test('fails an exempt skill whose script makes network calls, naming the file', () => {
+	const cases = {
+		'net.js': "const https = require('https');",
+		'esm.mjs': "import http from 'node:http';",
+		'fetch.js': 'await fetch(url);',
+		'sdk.js': "require('@azure/data-tables');",
+		'web.ps1': 'Invoke-RestMethod -Uri $u',
+		'dl.sh': 'curl -sSL "$u" -o out',
+		'req.py': 'import requests',
+	};
+	for (const [file, content] of Object.entries(cases)) {
+		withSkillsDir({ demo: { [file]: content } }, classification({ demo: EXEMPT }), (dir) => {
+			const errors = validateSkillSecurity(dir);
+			assert.equal(errors.length, 1, `${file}: ${errors.join('; ')}`);
+			assert.match(errors[0], new RegExp(`demo: is "exempt" but ${file.replace('.', '\\.')} makes network calls`));
+		});
+	}
+});
+
+test('network calls are fine in a modelled skill, a pending skill and in tests', () => {
+	const net = { 'a.js': "require('https')" };
+	withSkillsDir(
+		{
+			modelled: { ...net, 'SECURITY.md': VALID_SECURITY_MD },
+			pending: net,
+			tested: { 'a.js': '1;', 'a.test.js': "require('https')", 'tests/b.js': 'fetch(u)' },
+		},
+		classification({ pending: { status: 'pending', issue: 1 }, tested: EXEMPT }),
+		(dir) => assert.deepEqual(validateSkillSecurity(dir), []),
+	);
+});
+
+test('URLs and network words in comments or strings are not network calls', () => {
+	withSkillsDir({
+		demo: {
+			'a.js': "// see https://example.com\nconst note = 'no fetch here, no http module';\nobj.fetch = 1; prefetch(x);",
+			'b.ps1': '# Invoke-WebRequest is not used\nWrite-Output "curling is a sport"',
+		},
+	}, null, (dir) => {
+		// The comment in b.ps1 does match the cmdlet name: the scan is deliberately
+		// conservative for PowerShell, where a comment hit is cheap to reword.
+		assert.deepEqual(findNetworkCalls(path.join(dir, 'demo')).map((h) => h.file), ['b.ps1']);
 	});
 });
 
