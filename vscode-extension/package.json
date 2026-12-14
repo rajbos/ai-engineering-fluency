@@ -55,9 +55,7 @@
         "aiEngineeringFluency.digest.webhookUrl",
         "aiEngineeringFluency.optimizationBacklog.includePromptContent",
         "aiEngineeringFluency.wsl.scanRunningDistros",
-        "copilotTokenTracker.windsurf.enabled",
-        "copilotTokenTracker.windsurf.includeCascadeDetails",
-        "copilotTokenTracker.windsurf.cacheCredentials"
+        "aiEngineeringFluency.windsurf.enabled"
       ],
       "description": "Repository hygiene analysis runs `git` commands and scans files inside the workspace folder, so it is disabled in untrusted workspaces. Token/session usage tracking, dashboards, and insights only read AI session logs from your user home directory and continue to work normally. Settings that choose where usage data is sent, who it is attributed to, whether prompt text is shared, which files are read, or which processes are started are only taken from your user settings, never from an untrusted workspace's settings."
     },
@@ -675,20 +673,10 @@
           "maximum": 30,
           "description": "%config.insights.cadenceDays.description%"
         },
-        "copilotTokenTracker.windsurf.enabled": {
+        "aiEngineeringFluency.windsurf.enabled": {
           "type": "boolean",
           "default": true,
-          "description": "%config.copilotTokenTracker.windsurf.enabled.description%"
-        },
-        "copilotTokenTracker.windsurf.includeCascadeDetails": {
-          "type": "boolean",
-          "default": true,
-          "description": "%config.copilotTokenTracker.windsurf.includeCascadeDetails.description%"
-        },
-        "copilotTokenTracker.windsurf.cacheCredentials": {
-          "type": "boolean",
-          "default": true,
-          "description": "%config.copilotTokenTracker.windsurf.cacheCredentials.description%"
+          "description": "%config.windsurf.enabled.description%"
         }
       }
     }
