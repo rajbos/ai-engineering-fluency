@@ -2,6 +2,7 @@
  * Tests for the admin audit trail (SS-05, docs/SECURITY-TESTING.md):
  *  - admin-role changes driven by ADMIN_GITHUB_LOGINS are audited, both at startup sync
  *    (grant + revoke, only on an actual change) and on a configured admin's first login
+ *    (which also binds the login to the GitHub ID; see adminBindings.test.ts)
  *  - POST /api/admin/digest/send writes an audit entry for every admin attempt (success
  *    and failure), with the acting login and no webhook URL; denied requests write none
  *
@@ -27,7 +28,7 @@ const tokenUsers = new Map<string, { id: number; login: string }>();
 let tokenSeq = 0;
 
 function tokenFor(user: UserRow): string {
-	const token = `tok-audit-${user.github_login}-${tokenSeq++}`;
+	const token = `gho_fixture00000000000000000000000000000-tok-audit-${user.github_login}-${tokenSeq++}`;
 	tokenUsers.set(token, { id: user.github_id, login: user.github_login });
 	return token;
 }
@@ -101,6 +102,7 @@ after(async () => {
 
 describe('admin-role audit (ADMIN_GITHUB_LOGINS)', () => {
 	beforeEach(() => { delete process.env.ADMIN_GITHUB_LOGINS; });
+	after(() => { delete process.env.ADMIN_GITHUB_LOGINS; });
 
 	test('startup sync audits grants and revocations, and only actual changes', () => {
 		const alice = upsertUser(940001, 'Audit-Alice', null, null);
@@ -108,11 +110,20 @@ describe('admin-role audit (ADMIN_GITHUB_LOGINS)', () => {
 		getDb().prepare('UPDATE users SET is_admin = 1 WHERE id = ?').run(bob.id);
 		clearAudit();
 
+		// Alice is listed but has no binding yet, so the startup sync does not grant her by
+		// login (she claims the login on her next sign-in); Bob is no longer listed.
 		process.env.ADMIN_GITHUB_LOGINS = 'audit-alice';
 		syncAdminLogins();
 		assert.deepEqual(auditActions(), [
-			{ actor: ADMIN_ENV_ACTOR, action: 'admin-role.grant', detail: { login: alice.github_login } },
 			{ actor: ADMIN_ENV_ACTOR, action: 'admin-role.revoke', detail: { login: 'audit-bob' } },
+		]);
+		clearAudit();
+		upsertUser(940001, 'Audit-Alice', null, null);
+		clearAudit();
+		getDb().prepare('UPDATE users SET is_admin = 0 WHERE id = ?').run(alice.id);
+		syncAdminLogins();
+		assert.deepEqual(auditActions(), [
+			{ actor: ADMIN_ENV_ACTOR, action: 'admin-role.grant', detail: { login: alice.github_login } },
 		]);
 
 		// A restart with the same configuration changes nothing and audits nothing.
@@ -131,6 +142,7 @@ describe('admin-role audit (ADMIN_GITHUB_LOGINS)', () => {
 		clearAudit();
 		upsertUser(940003, 'Audit-Carol', null, null);
 		assert.deepEqual(auditActions(), [
+			{ actor: ADMIN_ENV_ACTOR, action: 'admin-binding.bind', detail: { login: 'audit-carol', github_id: 940003, source: 'first-sign-in' } },
 			{ actor: ADMIN_ENV_ACTOR, action: 'admin-role.grant', detail: { login: 'Audit-Carol' } },
 		]);
 		clearAudit();

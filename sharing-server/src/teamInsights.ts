@@ -1,6 +1,7 @@
 import { getTeamUsageDays } from './db.js';
 import { computeTeamBreakdowns, type TeamBreakdowns } from './teamBreakdowns.js';
 import { computeTeamPracticeInsights, type TeamPracticeInsights } from './teamPracticeInsights.js';
+import { computeTeamPracticeDeltas, type TeamPracticeDeltas } from './teamPracticeDeltas.js';
 
 export type {
 	TeamBreakdowns, DimensionSlice, DimensionTrend, TeamActivity, ActivityTotals,
@@ -11,6 +12,7 @@ export type {
 	PracticeNamedSlice, McpAdoptionSlice, TeamPracticeFluency, FluencyStageCount, FluencyCategoryDistribution,
 	PracticeTrendPoint, AdminPracticeUser,
 } from './teamPracticeInsights.js';
+export type { TeamPracticeDeltas, PracticeDeltaSignal } from './teamPracticeDeltas.js';
 
 export type UsageCohort = 'Light' | 'Medium' | 'Heavy' | 'Very heavy';
 
@@ -54,8 +56,11 @@ export interface TeamInsights extends TeamBreakdowns {
 		activeUsers: number;
 	}>;
 	quartiles: { q1: number; q2: number; q3: number };
-	/** Aggregate-only practice insights (skill candidates, correction hotspots, skill/MCP adoption, fluency distribution). */
-	practice: TeamPracticeInsights;
+	/**
+	 * Aggregate-only practice insights (skill candidates, correction hotspots, skill/MCP adoption,
+	 * fluency distribution), plus period-over-period deltas (team and own totals only).
+	 */
+	practice: TeamPracticeInsights & { deltas: TeamPracticeDeltas };
 }
 
 export function parseTeamDays(raw: string | undefined): number {
@@ -162,7 +167,11 @@ export function getTeamInsights(viewerId: number, days: number): TeamInsights {
 		cohorts, daily, quartiles,
 		// Aggregate-only practice insights (issue #2799): counts and work-context labels
 		// with the viewer's own numbers, no per-peer rows or per-member scores.
-		practice: computeTeamPracticeInsights(viewerId, startDay, endDay, daily.map(day => day.day), [...byUser.keys()]),
+		practice: {
+			...computeTeamPracticeInsights(viewerId, startDay, endDay, daily.map(day => day.day), [...byUser.keys()]),
+			// Change versus the N dates before the period (issue #3046): team and own totals only.
+			deltas: computeTeamPracticeDeltas(viewerId, endDay, daily.map(day => day.day)),
+		},
 		// Work-context breakdowns (model, editor, repository, activity) as team aggregates
 		// plus the viewer's own share; still no per-peer labels.
 		...computeTeamBreakdowns(viewerId, startDay, endDay, daily.map(day => day.day)),

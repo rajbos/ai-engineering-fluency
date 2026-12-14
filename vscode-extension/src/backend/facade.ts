@@ -26,6 +26,7 @@ import {
 } from "./services/queryService";
 import { SharingServerUploadService } from "./services/sharingServerUploadService";
 import { SyncService } from "./services/syncService";
+import { createTeamSkillCandidatePrompt } from "../teamSkillPrompt";
 import { BackendUtility } from "./services/utilityService";
 import type { BackendQueryFilters, BackendSettings } from "./settings";
 import type { SyncResult } from "./types";
@@ -44,6 +45,7 @@ import {
   ErrorMessages,
   SuccessMessages,
 } from "./ui/messages";
+import { readUserLevelSetting } from "../userLevelSettings";
 
 // Re-export BackendQueryResultLike for external consumers
 export type { BackendQueryResultLike };
@@ -148,6 +150,7 @@ export class BackendFacade {
         },
         updateTokenStats: deps.updateTokenStats,
         getGithubToken: deps.getGithubToken,
+        onTeamSkillCandidateMatches: deps.context ? createTeamSkillCandidatePrompt(deps.context, deps.warn) : undefined,
         getEditorLabel: deps.getEditorLabel,
       },
       this.credentialService,
@@ -638,7 +641,7 @@ export class BackendFacade {
 
   private getShareWithTeamSuffix(): string {
     const config = vscode.workspace.getConfiguration("aiEngineeringFluency");
-    const enabled = config.get<boolean>("backend.shareWithTeam", false);
+    const enabled = readUserLevelSetting<boolean>(config, "backend.shareWithTeam", false);
     return enabled
       ? ""
       : " (Note: this only affects team sharing mode; personal mode always includes names)";

@@ -25,7 +25,7 @@
 
 'use strict';
 
-const { execSync } = require('child_process');
+const { execSync, execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
@@ -120,12 +120,11 @@ async function main() {
         } else {
             const imagesPath = path.join(ROOT, 'docs', 'images');
             try {
-                execSync(
-                    `powershell.exe -ExecutionPolicy Bypass -File "${captureScript}"` +
-                    ` -VsCodeStartupWait ${startupWait} -PanelRenderWait ${panelWait}` +
-                    ` -ExtensionPath "${ROOT}" -ImagesOutputPath "${imagesPath}"`,
-                    { cwd: ROOT, stdio: 'inherit' }
-                );
+                execFileSync('powershell.exe', [
+                    '-ExecutionPolicy', 'Bypass', '-File', captureScript,
+                    '-VsCodeStartupWait', String(startupWait), '-PanelRenderWait', String(panelWait),
+                    '-ExtensionPath', ROOT, '-ImagesOutputPath', imagesPath,
+                ], { cwd: ROOT, stdio: 'inherit' });
             } catch {
                 warn('Screenshot capture returned non-zero exit. Review output above.');
             }

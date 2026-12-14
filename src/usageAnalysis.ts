@@ -3,7 +3,7 @@
  * Analysis and aggregation functions extracted from CopilotTokenTracker.
  */
 import { analyzeHydraFusionSession, toHydraFusionRollup, isCopilotFusionAutoSession, resolveCopilotRouterModel } from './hydrafusion';
-export { mergeUsageAnalysis, mergeModelEfficiencyTokens } from './usageAnalysisMerge';
+export { mergeUsageAnalysis, mergeModelEfficiencyTokens, mergeSessionSpend } from './usageAnalysisMerge';
 import { MAX_PROMPT_LENGTH } from './repeatedTasks';
 import * as fs from 'fs';
 import * as path from 'path';

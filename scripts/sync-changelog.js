@@ -21,7 +21,7 @@
  *   - Paths resolve from the repository root, so any working directory works
  */
 
-const { execSync } = require('child_process');
+const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const https = require('https');
@@ -96,11 +96,11 @@ async function fetchGitHubReleases() {
   
   // Try GitHub CLI first (use `gh api` which supports the full release body field)
   try {
-    execSync('gh --version', { stdio: 'ignore' });
+    execFileSync('gh', ['--version'], { stdio: 'ignore' });
     const { owner: ownerCli, repo: repoCli } = getGitHubOwnerRepo();
     console.log('📡 Fetching GitHub releases using GitHub CLI (gh api)...');
-    const releasesJson = execSync(
-      `gh api repos/${ownerCli}/${repoCli}/releases?per_page=50`,
+    const releasesJson = execFileSync(
+      'gh', ['api', `repos/${ownerCli}/${repoCli}/releases?per_page=50`],
       { encoding: 'utf8' }
     );
     const apiReleases = JSON.parse(releasesJson);
@@ -359,7 +359,7 @@ async function writeChangelog(changelogPath, releases) {
   console.log(`💾 Added ${added.join(', ')} to ${changelogPath}`);
   
   try {
-    const diff = execSync(`git diff "${changelogPath}"`, { encoding: 'utf8', cwd: REPO_ROOT });
+    const diff = execFileSync('git', ['diff', '--', changelogPath], { encoding: 'utf8', cwd: REPO_ROOT });
     if (diff.trim()) {
       console.log(`📊 Changes made to ${changelogPath}:`);
       console.log(diff);
