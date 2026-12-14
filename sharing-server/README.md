@@ -483,6 +483,10 @@ const app = createApp({
 await startServer(app);
 ```
 
+The library uses Hono 5 and requires Node.js 22.14 or newer. CommonJS
+TypeScript consumers can use TypeScript 5.9 or newer with `"module": "Node20"`
+and `"moduleResolution": "Node16"` to resolve Hono's ESM exports.
+
 ### Extension points
 
 | Export | Purpose |
