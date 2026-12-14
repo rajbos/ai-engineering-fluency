@@ -301,7 +301,7 @@ export class ClineDataAccess {
 	private addRequestToModelUsage(usage: ModelUsage, model: string, inputTokens: number, outputTokens: number, cacheReads: number, cacheWrites: number): void {
 		// Untrusted `model` string from parsed session JSON — see protoGuard.ts.
 		if (isUnsafeObjectKey(model)) { return; }
-		if (!usage[model]) {
+		if (!Object.hasOwn(usage, model) || !usage[model]) {
 			usage[model] = { inputTokens: 0, outputTokens: 0, sessions: 0 };
 		}
 		usage[model].inputTokens += inputTokens;

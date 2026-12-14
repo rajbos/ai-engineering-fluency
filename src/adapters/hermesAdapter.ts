@@ -5,6 +5,7 @@ import type { IEcosystemAdapter, IDiscoverableEcosystem, IAnalyzableEcosystem, D
 import { HermesDataAccess, type HermesMessage, type HermesSession } from '../hermes';
 import { createEmptyContextRefs } from '../tokenEstimation';
 import { createEmptySessionUsageAnalysis, applyModelTierClassification } from '../usageAnalysis';
+import { addKeyedCount } from '../utils/protoGuard';
 
 /**
  * Adapter for Hermes Agent (open-source multi-platform AI assistant CLI/desktop app).
@@ -205,7 +206,7 @@ export class HermesAdapter implements IEcosystemAdapter, IDiscoverableEcosystem,
 			}
 			if (msg.role === 'tool' && msg.tool_name) {
 				analysis.toolCalls.total++;
-				analysis.toolCalls.byTool[msg.tool_name] = (analysis.toolCalls.byTool[msg.tool_name] || 0) + 1;
+				addKeyedCount(analysis.toolCalls.byTool, msg.tool_name, 1);
 			}
 		}
 

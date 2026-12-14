@@ -11,6 +11,7 @@ UsageAnalysisAdapterContext,
 } from '../ecosystemAdapter';
 import { AntigravityDataAccess } from '../antigravity';
 import { createEmptySessionUsageAnalysis } from '../usageAnalysis';
+import { addKeyedCount } from '../utils/protoGuard';
 
 export class AntigravityAdapter implements IEcosystemAdapter, IDiscoverableEcosystem, IAnalyzableEcosystem {
 readonly id = 'antigravity';
@@ -109,7 +110,7 @@ if (!Array.isArray(entry.tool_calls)) { continue; }
 for (const tc of entry.tool_calls) {
 if (!tc.name) { continue; }
 analysis.toolCalls.total++;
-analysis.toolCalls.byTool[tc.name] = (analysis.toolCalls.byTool[tc.name] || 0) + 1;
+addKeyedCount(analysis.toolCalls.byTool, tc.name, 1);
 }
 }
 

@@ -10,6 +10,7 @@ import { readTextFileWithSizeGuard } from '../utils/safeFileRead';
 import { applyModelSwitchingStats } from './modelSwitching';
 import { buildOpenCodeFamilyTurns, openCodeFamilyPartEditLines } from './openCodeFamilyTurns';
 import { EditScopeAccumulator } from '../editScopeFromToolCall';
+import { addKeyedCount } from '../utils/protoGuard';
 
 export class OpenCodeAdapter implements IEcosystemAdapter, IDiscoverableEcosystem, IAnalyzableEcosystem {
 	readonly id = 'opencode';
@@ -215,7 +216,7 @@ export class OpenCodeAdapter implements IEcosystemAdapter, IDiscoverableEcosyste
 		for (const part of parts) {
 			if (part.type !== 'tool' || !part.tool) { continue; }
 			analysis.toolCalls.total++;
-			analysis.toolCalls.byTool[part.tool] = (analysis.toolCalls.byTool[part.tool] || 0) + 1;
+			addKeyedCount(analysis.toolCalls.byTool, part.tool, 1);
 			const lines = openCodeFamilyPartEditLines(part);
 			if (lines) { edits.addLines(lines); }
 		}
