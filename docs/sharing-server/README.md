@@ -251,11 +251,17 @@ upgrading, are in the [server README](../../sharing-server/README.md#admin-role-
 ## Backup
 
 The entire server state lives in a single SQLite file (`/data/sharing.db` by default).
-Back it up with any file copy tool or:
+Back it up with SQLite itself (a plain copy of a WAL-mode database can miss recent rows):
 
 ```bash
-sqlite3 /data/sharing.db .dump > backup.sql
+sqlite3 /data/sharing.db ".backup backup.db"   # or: sqlite3 /data/sharing.db .dump > backup.sql
 ```
+
+The Azure deployment backs up automatically to the Azure Files share: a consistent
+snapshot every few minutes and on shutdown, written atomically, with 7 daily
+generations (`sharing.YYYY-MM-DD.db`), and it refuses to replace a backup that holds
+clearly more data than the live database. `GET /health` reports `backup.status`.
+Details: [sharing server README](../../sharing-server/README.md#backup).
 
 ---
 

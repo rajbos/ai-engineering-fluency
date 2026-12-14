@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync, existsSync, copyFileSync } from 'fs';
-import { dirname } from 'path';
+import { mkdirSync, existsSync, copyFileSync, renameSync, rmSync, statSync, readdirSync, type Stats } from 'fs';
+import { basename, dirname, extname, join } from 'path';
 import { getDatabasePath, getBackupPath } from './config/databaseConfig';
 import type { AiSpendReport } from './validation/aiSpendSchema.js';
 
@@ -112,6 +112,39 @@ export interface UploadEntry {
 
 let _db: DatabaseSync | undefined;
 
+/** Dated backup generations (`sharing.YYYY-MM-DD.db` beside the backup) kept after pruning. */
+export const BACKUP_GENERATIONS = 7;
+
+/**
+ * Health of the Azure Files backup, reported on `/health` so a failing backup is visible
+ * outside the logs. Deliberately carries no paths or error text (the endpoint is public).
+ * - `disabled`: no backup location configured (the database lives on the persistent volume).
+ * - `pending`: no backup attempted yet in this process.
+ * - `ok`: the last backup succeeded.
+ * - `failed`: the last backup threw (I/O error, share unavailable, …).
+ * - `refused`: the last backup was deliberately skipped to protect the existing backup:
+ *   the startup restore failed, or the backup holds clearly more data than this database.
+ */
+export type BackupState = 'disabled' | 'pending' | 'ok' | 'failed' | 'refused';
+
+export interface BackupStatus {
+	status: BackupState;
+	/** ISO timestamp of the last backup attempt in this process, or null. */
+	lastAttemptAt: string | null;
+	/** ISO timestamp of the last successful backup in this process, or null. */
+	lastSuccessAt: string | null;
+}
+
+let backupStatus: BackupStatus = { status: 'pending', lastAttemptAt: null, lastSuccessAt: null };
+
+/** Current backup health; `disabled` when no backup location is configured. */
+export function getBackupStatus(): BackupStatus {
+	if (!getBackupPath()) {
+		return { status: 'disabled', lastAttemptAt: null, lastSuccessAt: null };
+	}
+	return { ...backupStatus };
+}
+
 /**
  * Set when a backup exists but could not be restored. The live database is then not the
  * backed-up one (it starts empty), so copying it over the backup would destroy the only good
@@ -126,49 +159,209 @@ export function isBackupOverwriteBlocked(): boolean {
 	return backupOverwriteBlocked;
 }
 
+/** Reset module-level backup state between isolated test cases. */
+export function resetBackupStateForTests(): void {
+	backupOverwriteBlocked = false;
+	backupStatus = { status: 'pending', lastAttemptAt: null, lastSuccessAt: null };
+}
+
+function errnoCode(err: unknown): string | undefined {
+	return (err as NodeJS.ErrnoException | null)?.code;
+}
+
+/** `statSync` that returns undefined only for ENOENT and rethrows every other error. */
+function statOrMissing(path: string): Stats | undefined {
+	try {
+		return statSync(path);
+	} catch (err) {
+		if (errnoCode(err) === 'ENOENT') return undefined;
+		throw err;
+	}
+}
+
+/** `sharing.db` → `sharing.2026-12-14.db`, in the backup's directory. */
+function generationName(backupPath: string, day: string): string {
+	const ext = extname(backupPath);
+	return `${basename(backupPath, ext)}.${day}${ext}`;
+}
+
+function listGenerations(backupPath: string): string[] {
+	const ext = extname(backupPath);
+	const stem = basename(backupPath, ext);
+	const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+	const pattern = new RegExp(`^${escape(stem)}\\.\\d{4}-\\d{2}-\\d{2}${escape(ext)}$`);
+	return readdirSync(dirname(backupPath)).filter(f => pattern.test(f)).sort();
+}
+
+function failRestore(backupPath: string, err: unknown): false {
+	backupOverwriteBlocked = true;
+	backupStatus = { ...backupStatus, status: 'refused' };
+	console.error(`[db] Failed to restore from backup ${backupPath}. Backups are disabled until a restart restores it, so the existing backup is not overwritten; data uploaded meanwhile is not backed up:`, err);
+	return false;
+}
+
 /**
  * Restore the database from Azure Files backup (if one exists) onto local disk.
  *
- * Returns `false` when a backup exists but copying it failed. The server then runs on an empty
- * local database, and `backupToAzureFiles` refuses to overwrite the existing backup with it.
- * No backup at all (first deploy, or no backup location configured) is not a failure.
+ * Returns `false` when a backup exists, or may exist, but could not be restored. The server then
+ * runs on an empty local database, and `backupToAzureFiles` refuses to overwrite the existing
+ * backup with it. Only a backup path that stats as ENOENT (with no dated generations beside it)
+ * counts as "no backup yet": any other stat error, such as a transient SMB or permission error
+ * on the share, is a failure, because reading it as a first deploy would start the server empty
+ * and let the next backup replace the good one.
  */
 export function restoreFromBackup(): boolean {
 	const backupPath = getBackupPath();
-	if (!backupPath || !existsSync(backupPath)) {
+	if (!backupPath) {
 		backupOverwriteBlocked = false;
 		return true;
 	}
+	let stats: Stats | undefined;
+	try {
+		stats = statOrMissing(backupPath);
+		if (!stats) {
+			// The main backup is gone but dated generations remain: something removed or renamed
+			// it, so this is not a first deploy. Start blocked rather than overwrite history.
+			const generations = existsSync(dirname(backupPath)) ? listGenerations(backupPath) : [];
+			if (generations.length > 0) {
+				throw new Error(`backup file is missing but ${generations.length} dated generation(s) exist (newest: ${generations[generations.length - 1]}); restore one manually`);
+			}
+			backupOverwriteBlocked = false;
+			console.log('[db] No Azure Files backup found: starting with a new database (first deploy)');
+			return true;
+		}
+		if (!stats.isFile()) {
+			throw new Error('backup path is not a regular file');
+		}
+	} catch (err) {
+		return failRestore(backupPath, err);
+	}
 	const localPath = getDatabasePath();
+	const tmpPath = `${localPath}.restore.tmp`;
 	try {
 		mkdirSync(dirname(localPath), { recursive: true });
-		copyFileSync(backupPath, localPath);
+		// A stale -wal/-shm from another database would be replayed onto the restored file.
+		rmSync(`${localPath}-wal`, { force: true });
+		rmSync(`${localPath}-shm`, { force: true });
+		copyFileSync(backupPath, tmpPath);
+		renameSync(tmpPath, localPath);
 		backupOverwriteBlocked = false;
 		console.log('[db] Restored database from Azure Files backup');
 		return true;
 	} catch (err) {
-		backupOverwriteBlocked = true;
-		console.error(`[db] Failed to restore from backup ${backupPath}. Backups are disabled until a restart restores it, so the existing backup is not overwritten; data uploaded meanwhile is not backed up:`, err);
-		return false;
+		rmSync(tmpPath, { force: true });
+		return failRestore(backupPath, err);
 	}
 }
 
-/** Copy the local database to Azure Files for persistence across container restarts. */
+/** Rows in `users`, or 0 when the file is not a readable database or has no users table. */
+function countUsersIn(path: string): number {
+	let db: DatabaseSync | undefined;
+	try {
+		db = new DatabaseSync(path, { readOnly: true });
+		return (db.prepare('SELECT COUNT(*) AS n FROM users').get() as { n: number }).n;
+	} catch (err) {
+		console.warn(`[db] Could not count users in ${path}:`, err);
+		return 0;
+	} finally {
+		db?.close();
+	}
+}
+
+/**
+ * Write a consistent snapshot of the live database, including every committed row still in
+ * the WAL, to `snapshotPath` on local disk. `VACUUM INTO` reads through SQLite (so it sees the
+ * WAL) inside one read transaction, and does not block writers or need a checkpoint.
+ */
+function snapshotLiveDb(localPath: string, snapshotPath: string): void {
+	rmSync(snapshotPath, { force: true });
+	const db = _db ?? new DatabaseSync(localPath);
+	try {
+		db.prepare('VACUUM INTO ?').run(snapshotPath);
+	} finally {
+		if (db !== _db) db.close();
+	}
+}
+
+/** Copy `source` over `target` via a temporary file in the target's directory and a rename. */
+function copyAtomically(source: string, target: string): void {
+	const tmp = `${target}.${process.pid}.tmp`;
+	try {
+		copyFileSync(source, tmp);
+		renameSync(tmp, target);
+	} catch (err) {
+		rmSync(tmp, { force: true });
+		throw err;
+	}
+}
+
+/** Keep today's dated generation (written once per UTC day) and the newest `BACKUP_GENERATIONS`. */
+function rotateGenerations(snapshotPath: string, backupPath: string): void {
+	const today = new Date().toISOString().slice(0, 10);
+	const todayPath = join(dirname(backupPath), generationName(backupPath, today));
+	if (!statOrMissing(todayPath)) {
+		copyAtomically(snapshotPath, todayPath);
+	}
+	const generations = listGenerations(backupPath);
+	for (const old of generations.slice(0, Math.max(0, generations.length - BACKUP_GENERATIONS))) {
+		try {
+			rmSync(join(dirname(backupPath), old), { force: true });
+		} catch (err) {
+			console.warn(`[db] Could not prune old backup generation ${old}:`, err);
+		}
+	}
+}
+
+/**
+ * Copy the local database to Azure Files for persistence across container restarts.
+ *
+ * 1. `VACUUM INTO` a snapshot on local disk. SQLite never opens a file on the Azure Files SMB
+ *    mount (which lacks the byte-range locks SQLite needs); the share only sees plain copies.
+ * 2. Refuse when the existing backup has clearly more users than the snapshot (an accidental
+ *    empty start), unless `BACKUP_ALLOW_SHRINK=true`.
+ * 3. Copy the snapshot to a temporary file beside the backup and rename it over the backup, so
+ *    a crash or a full share mid-copy never leaves a torn backup.
+ * 4. Keep one dated generation per UTC day and prune all but the newest `BACKUP_GENERATIONS`.
+ */
 export function backupToAzureFiles(): void {
 	const backupPath = getBackupPath();
 	if (!backupPath) return;
+	const attemptAt = new Date().toISOString();
 	if (backupOverwriteBlocked) {
+		backupStatus = { ...backupStatus, status: 'refused', lastAttemptAt: attemptAt };
 		console.error(`[db] Not backing up: the startup restore from ${backupPath} failed, and overwriting it would replace the good backup with this database. Fix the restore and restart.`);
 		return;
 	}
 	const localPath = getDatabasePath();
-	if (!existsSync(localPath)) return;
+	const snapshotPath = `${localPath}.snapshot.tmp`;
+	const previousPath = `${localPath}.previous-backup.tmp`;
 	try {
+		if (!_db && !statOrMissing(localPath)) return;
+		snapshotLiveDb(localPath, snapshotPath);
+		const liveUsers = countUsersIn(snapshotPath);
+
 		mkdirSync(dirname(backupPath), { recursive: true });
-		copyFileSync(localPath, backupPath);
-		console.log('[db] Backed up database to Azure Files');
+		if (statOrMissing(backupPath)) {
+			// Count on a local copy: SQLite must not open files on the SMB share.
+			copyFileSync(backupPath, previousPath);
+			const backupUsers = countUsersIn(previousPath);
+			if (liveUsers * 2 < backupUsers && process.env.BACKUP_ALLOW_SHRINK !== 'true') {
+				backupStatus = { ...backupStatus, status: 'refused', lastAttemptAt: attemptAt };
+				console.error(`[db] Refusing to back up: the existing backup ${backupPath} has ${backupUsers} users but this database has only ${liveUsers}. This looks like an accidental empty start; the good backup is kept. Restore it and restart, or set BACKUP_ALLOW_SHRINK=true if the drop is intended.`);
+				return;
+			}
+		}
+
+		copyAtomically(snapshotPath, backupPath);
+		rotateGenerations(snapshotPath, backupPath);
+		backupStatus = { status: 'ok', lastAttemptAt: attemptAt, lastSuccessAt: attemptAt };
+		console.log(`[db] Backed up database to Azure Files (${liveUsers} users)`);
 	} catch (err) {
+		backupStatus = { ...backupStatus, status: 'failed', lastAttemptAt: attemptAt };
 		console.error('[db] Failed to backup to Azure Files:', err);
+	} finally {
+		rmSync(snapshotPath, { force: true });
+		rmSync(previousPath, { force: true });
 	}
 }
 
