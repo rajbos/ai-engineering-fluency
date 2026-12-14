@@ -6,7 +6,7 @@
   "publisher": "RobBos",
   "icon": "assets/logo.png",
   "engines": {
-    "vscode": "^1.140.0"
+    "vscode": "^1.144.0"
   },
   "repository": {
     "type": "git",
@@ -26,6 +26,33 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
+      "restrictedConfigurations": [
+        "aiEngineeringFluency.backend.enabled",
+        "aiEngineeringFluency.backend.backend",
+        "aiEngineeringFluency.backend.authMode",
+        "aiEngineeringFluency.backend.datasetId",
+        "aiEngineeringFluency.backend.sharingProfile",
+        "aiEngineeringFluency.backend.userId",
+        "aiEngineeringFluency.backend.shareWithTeam",
+        "aiEngineeringFluency.backend.shareWorkspaceMachineNames",
+        "aiEngineeringFluency.backend.shareConsentAt",
+        "aiEngineeringFluency.backend.userIdentityMode",
+        "aiEngineeringFluency.backend.userIdMode",
+        "aiEngineeringFluency.backend.subscriptionId",
+        "aiEngineeringFluency.backend.resourceGroup",
+        "aiEngineeringFluency.backend.storageAccount",
+        "aiEngineeringFluency.backend.aggTable",
+        "aiEngineeringFluency.backend.eventsTable",
+        "aiEngineeringFluency.backend.lookbackDays",
+        "aiEngineeringFluency.backend.includeMachineBreakdown",
+        "aiEngineeringFluency.backend.blobUploadEnabled",
+        "aiEngineeringFluency.backend.blobContainerName",
+        "aiEngineeringFluency.backend.blobUploadFrequencyHours",
+        "aiEngineeringFluency.backend.blobCompressFiles",
+        "aiEngineeringFluency.backend.sharingServer.enabled",
+        "aiEngineeringFluency.backend.sharingServer.endpointUrl",
+        "aiEngineeringFluency.sampleDataDirectory"
+      ],
       "description": "Repository hygiene analysis runs `git` commands and scans files inside the workspace folder, so it is disabled in untrusted workspaces. Token/session usage tracking, dashboards, and insights only read AI session logs from your user home directory and continue to work normally."
     },
     "virtualWorkspaces": {
@@ -341,11 +368,13 @@
         },
         "aiEngineeringFluency.backend.enabled": {
           "type": "boolean",
+          "scope": "application",
           "default": false,
           "description": "%config.backend.enabled.description%"
         },
         "aiEngineeringFluency.backend.backend": {
           "type": "string",
+          "scope": "application",
           "enum": [
             "storageTables",
             "sharingServer"
@@ -359,6 +388,7 @@
         },
         "aiEngineeringFluency.backend.authMode": {
           "type": "string",
+          "scope": "application",
           "enum": [
             "entraId",
             "sharedKey"
@@ -368,11 +398,13 @@
         },
         "aiEngineeringFluency.backend.datasetId": {
           "type": "string",
+          "scope": "application",
           "default": "default",
           "description": "%config.backend.datasetId.description%"
         },
         "aiEngineeringFluency.backend.sharingProfile": {
           "type": "string",
+          "scope": "application",
           "enum": [
             "off",
             "soloFull",
@@ -392,26 +424,31 @@
         },
         "aiEngineeringFluency.backend.userId": {
           "type": "string",
+          "scope": "application",
           "default": "",
           "description": "%config.backend.userId.description%"
         },
         "aiEngineeringFluency.backend.shareWithTeam": {
           "type": "boolean",
+          "scope": "application",
           "default": false,
           "description": "%config.backend.shareWithTeam.description%"
         },
         "aiEngineeringFluency.backend.shareWorkspaceMachineNames": {
           "type": "boolean",
+          "scope": "application",
           "default": false,
           "description": "%config.backend.shareWorkspaceMachineNames.description%"
         },
         "aiEngineeringFluency.backend.shareConsentAt": {
           "type": "string",
+          "scope": "application",
           "default": "",
           "description": "%config.backend.shareConsentAt.description%"
         },
         "aiEngineeringFluency.backend.userIdentityMode": {
           "type": "string",
+          "scope": "application",
           "enum": [
             "pseudonymous",
             "teamAlias",
@@ -422,6 +459,7 @@
         },
         "aiEngineeringFluency.backend.userIdMode": {
           "type": "string",
+          "scope": "application",
           "enum": [
             "alias",
             "custom"
@@ -431,31 +469,37 @@
         },
         "aiEngineeringFluency.backend.subscriptionId": {
           "type": "string",
+          "scope": "application",
           "default": "",
           "description": "%config.backend.subscriptionId.description%"
         },
         "aiEngineeringFluency.backend.resourceGroup": {
           "type": "string",
+          "scope": "application",
           "default": "",
           "description": "%config.backend.resourceGroup.description%"
         },
         "aiEngineeringFluency.backend.storageAccount": {
           "type": "string",
+          "scope": "application",
           "default": "",
           "description": "%config.backend.storageAccount.description%"
         },
         "aiEngineeringFluency.backend.aggTable": {
           "type": "string",
+          "scope": "application",
           "default": "usageAggDaily",
           "description": "%config.backend.aggTable.description%"
         },
         "aiEngineeringFluency.backend.eventsTable": {
           "type": "string",
+          "scope": "application",
           "default": "usageEvents",
           "description": "%config.backend.eventsTable.description%"
         },
         "aiEngineeringFluency.backend.lookbackDays": {
           "type": "number",
+          "scope": "application",
           "default": 30,
           "minimum": 1,
           "maximum": 90,
@@ -463,21 +507,25 @@
         },
         "aiEngineeringFluency.backend.includeMachineBreakdown": {
           "type": "boolean",
+          "scope": "application",
           "default": false,
           "description": "%config.backend.includeMachineBreakdown.description%"
         },
         "aiEngineeringFluency.backend.blobUploadEnabled": {
           "type": "boolean",
+          "scope": "application",
           "default": false,
           "description": "%config.backend.blobUploadEnabled.description%"
         },
         "aiEngineeringFluency.backend.blobContainerName": {
           "type": "string",
+          "scope": "application",
           "default": "copilot-session-logs",
           "description": "%config.backend.blobContainerName.description%"
         },
         "aiEngineeringFluency.backend.blobUploadFrequencyHours": {
           "type": "number",
+          "scope": "application",
           "default": 24,
           "minimum": 1,
           "maximum": 168,
@@ -485,16 +533,19 @@
         },
         "aiEngineeringFluency.backend.blobCompressFiles": {
           "type": "boolean",
+          "scope": "application",
           "default": true,
           "description": "%config.backend.blobCompressFiles.description%"
         },
         "aiEngineeringFluency.backend.sharingServer.enabled": {
           "type": "boolean",
+          "scope": "application",
           "default": false,
           "description": "%config.backend.sharingServer.enabled.description%"
         },
         "aiEngineeringFluency.backend.sharingServer.endpointUrl": {
           "type": "string",
+          "scope": "application",
           "default": "",
           "description": "%config.backend.sharingServer.endpointUrl.description%"
         },
@@ -505,6 +556,7 @@
         },
         "aiEngineeringFluency.sampleDataDirectory": {
           "type": "string",
+          "scope": "application",
           "default": "",
           "description": "%config.sampleDataDirectory.description%"
         },
@@ -673,6 +725,7 @@
     "visual:diff": "node ../.github/skills/visual-view-diff/visual-diff.js",
     "check:contract": "node ../scripts/validate-webview-contract.js",
     "check:interaction": "node ../scripts/interaction-smoke.js",
+    "check:xss": "node ../scripts/webview-xss-sentinel.js",
     "check:editor-data": "node ../scripts/check-editor-data-coverage.js",
     "check:duplicates": "node ../scripts/check-code-duplication.js",
     "preflight": "node ../scripts/preflight.js",
@@ -697,7 +750,7 @@
     "@types/node": "26.6.11",
     "@types/sql.js": "1.16.1",
     "@types/three": "^0.187.0",
-    "@types/vscode": "1.140.0",
+    "@types/vscode": "1.144.0",
     "@typescript-eslint/eslint-plugin": "^8.74.0",
     "@typescript-eslint/parser": "^8.74.0",
     "@vscode/codicons": "0.0.45",

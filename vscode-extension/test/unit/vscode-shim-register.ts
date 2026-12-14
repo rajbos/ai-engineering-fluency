@@ -5,7 +5,10 @@ import Module = require('module');
 type ConfigStore = Record<string, unknown>;
 
 type VscodeMockState = {
+	/** User-level (global) settings. */
 	config: ConfigStore;
+	/** Workspace-level settings, as a repository's `.vscode/settings.json` would set them. */
+	workspaceConfig: ConfigStore;
 	workspaceFolders: Array<{ uri: { fsPath: string; scheme?: string; toString: () => string } }> | undefined;
 	isTrusted: boolean;
 	clipboardText: string;
@@ -21,6 +24,7 @@ type VscodeMockState = {
 
 const state: VscodeMockState = {
 	config: {},
+	workspaceConfig: {},
 	workspaceFolders: undefined,
 	isTrusted: true,
 	clipboardText: '',
@@ -38,14 +42,31 @@ function normalizeGetKey(key: string): string {
 	return String(key ?? '').trim();
 }
 
+function hasOwn(store: ConfigStore, key: string): boolean {
+	return Object.prototype.hasOwnProperty.call(store, key);
+}
+
 function createConfiguration(section: string) {
+	const fullKeyOf = (key: string) => section ? `${section}.${normalizeGetKey(key)}` : normalizeGetKey(key);
 	return {
+		// Like VS Code, get() returns the merged value: a workspace value wins over the user's.
 		get<T>(key: string, defaultValue?: T): T {
-			const fullKey = section ? `${section}.${normalizeGetKey(key)}` : normalizeGetKey(key);
-			if (Object.prototype.hasOwnProperty.call(state.config, fullKey)) {
+			const fullKey = fullKeyOf(key);
+			if (hasOwn(state.workspaceConfig, fullKey)) {
+				return state.workspaceConfig[fullKey] as T;
+			}
+			if (hasOwn(state.config, fullKey)) {
 				return state.config[fullKey] as T;
 			}
 			return defaultValue as T;
+		},
+		inspect<T>(key: string): { key: string; globalValue?: T; workspaceValue?: T } {
+			const fullKey = fullKeyOf(key);
+			return {
+				key: fullKey,
+				globalValue: hasOwn(state.config, fullKey) ? state.config[fullKey] as T : undefined,
+				workspaceValue: hasOwn(state.workspaceConfig, fullKey) ? state.workspaceConfig[fullKey] as T : undefined,
+			};
 		},
 		async update(key: string, value: unknown, _target?: unknown): Promise<void> {
 			const fullKey = section ? `${section}.${normalizeGetKey(key)}` : normalizeGetKey(key);
@@ -91,6 +112,7 @@ function attachMock(target: any): void {
 		state,
 		reset(): void {
 			state.config = {};
+			state.workspaceConfig = {};
 			state.workspaceFolders = undefined;
 			state.isTrusted = true;
 			state.clipboardText = '';
@@ -105,6 +127,10 @@ function attachMock(target: any): void {
 		},
 		setConfig(values: ConfigStore): void {
 			state.config = { ...values };
+		},
+		/** Workspace-level values, layered over setConfig()'s user-level values by get(). */
+		setWorkspaceConfig(values: ConfigStore): void {
+			state.workspaceConfig = { ...values };
 		},
 		setWorkspaceFolders(folders: Array<{ fsPath: string; uriString?: string; scheme?: string }>): void {
 			state.workspaceFolders = folders.map((f) => ({

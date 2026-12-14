@@ -98,7 +98,7 @@ const CHECKS = [
     cwd: EXT_DIR,
     command: ['npm', 'run', 'compile'],
     // Everything in the ui stage renders these bundles.
-    required_by: ['interaction', 'visual'],
+    required_by: ['interaction', 'xss', 'visual'],
   },
   {
     id: 'contract',
@@ -126,6 +126,15 @@ const CHECKS = [
     cwd: REPO_ROOT,
     command: [NODE, path.join('scripts', 'interaction-smoke.js')],
     why: 'a control with no listener looks identical to a working one until you click it',
+    slow: true,
+  },
+  {
+    id: 'xss',
+    stage: 'ui',
+    title: 'Webview XSS sentinel (WV-01: hostile strings render as text)',
+    cwd: REPO_ROOT,
+    command: [NODE, path.join('scripts', 'webview-xss-sentinel.js')],
+    why: 'a prompt or repo name put into innerHTML unescaped runs as script in the panel',
     slow: true,
   },
   {

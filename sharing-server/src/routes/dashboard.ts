@@ -120,8 +120,9 @@ dashboard.get('/auth/github', (c) => {
 /** GET /auth/github/callback — GitHub OAuth callback. */
 dashboard.get('/auth/github/callback', async (c) => {
 	// Unauthenticated and it calls GitHub: limit per client IP, then (after the cheap
-	// state check) against the server-wide GitHub-check budget that spoofed IPs can't dodge.
-	if (!checkIpRateLimit(clientIp(c))) {
+	// state check) against the sign-in share of the GitHub-check budget.
+	const ip = clientIp(c);
+	if (!checkIpRateLimit(ip)) {
 		return c.html(errorPage(c, 'Too many sign-in attempts. Please wait a minute and try again.'), 429);
 	}
 	const code = c.req.query('code');
@@ -133,8 +134,9 @@ dashboard.get('/auth/github/callback', async (c) => {
 	if (!code || !oauthStateMatches(state, storedState)) {
 		return c.html(errorPage(c, 'Invalid or expired authentication state. Please try again.'), 400);
 	}
-	if (!checkGitHubCheckBudget()) {
-		c.header('Retry-After', String(githubCheckRetryAfterSeconds()));
+	// Sign-ins have their own reserved budget, so a bearer-token flood cannot block them.
+	if (!checkGitHubCheckBudget('oauth', ip)) {
+		c.header('Retry-After', String(githubCheckRetryAfterSeconds('oauth', ip)));
 		return c.html(errorPage(c, 'The server is handling too many sign-ins right now. Please try again in a minute.'), 429);
 	}
 

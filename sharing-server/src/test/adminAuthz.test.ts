@@ -36,7 +36,7 @@ let tokenSeq = 0;
 let webhookCalls = 0;
 
 function tokenFor(user: UserRow): string {
-	const token = `tok-ss13-${user.github_login}-${tokenSeq++}`;
+	const token = `gho_fixture00000000000000000000000000000-tok-ss13-${user.github_login}-${tokenSeq++}`;
 	tokenUsers.set(token, { id: user.github_id, login: user.github_login });
 	return token;
 }
@@ -203,7 +203,7 @@ describe('SS-13: admin route matrix', () => {
 			test('rejects an invalid credential', async () => {
 				const headers: Record<string, string> = route.auth === 'cookie'
 					? { Cookie: tamperedCookieFor(admin.id) }
-					: { Authorization: 'Bearer tok-ss13-not-a-real-token' };
+					: { Authorization: 'Bearer gho_fixture00000000000000000000000000000-tok-ss13-not-a-real-token' };
 				await assertDenied(route, 'invalid credential', () => send(route, headers));
 			});
 

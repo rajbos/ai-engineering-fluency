@@ -14,6 +14,11 @@
  * Always checks every skill, not just changed ones, so editing only the
  * classification file cannot leave a stale entry behind.
  *
+ * A skill declared `exempt` must also not contain network calls (trigger 1):
+ * its shipped scripts are scanned for HTTP/socket modules, `fetch`, cloud SDKs
+ * and download commands. A hit means the exemption is stale and the skill
+ * needs a SECURITY.md (security testing check AG-03).
+ *
  * Usage:
  *   node scripts/validate-skill-security.js [--skills-dir <dir>]
  *
@@ -29,6 +34,39 @@ const SCRIPT_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.ts', '.ps1', '.sh', 
 // Never descended into: dependencies, VCS data, and test directories.
 const SKIPPED_DIRS = new Set(['node_modules', '.git', 'tests']);
 const TEST_FILE = /\.(test|spec)\./i;
+
+/**
+ * Code shapes that make a network request, per script language. Deliberately
+ * narrow (module loads and call sites, not the word "http"), so a URL in a
+ * comment or string does not trip it. Extend it when a skill reaches the
+ * network some other way.
+ */
+const NETWORK_PATTERNS = [
+	{ label: 'Node network module', re: /\b(?:require\s*\(\s*|from\s+|import\s*\(\s*)['"](?:node:)?(?:https?|http2|net|tls|dgram|undici)['"]/ },
+	{ label: 'fetch() / XMLHttpRequest / WebSocket', re: /(?:^|[^\w.$])fetch\s*\(|\bXMLHttpRequest\b|\bnew\s+WebSocket\s*\(/ },
+	{ label: 'HTTP client or cloud SDK package', re: /['"](?:axios|node-fetch|got|ws|@azure\/[\w-]+|@aws-sdk\/[\w-]+|@google-cloud\/[\w-]+|@octokit\/[\w-]+)['"]/ },
+	{ label: 'PowerShell web cmdlet or .NET HTTP client', re: /\b(?:Invoke-WebRequest|Invoke-RestMethod|iwr|irm|Net\.WebClient|Net\.Http\.HttpClient|Start-BitsTransfer)\b/i, ext: ['.ps1'] },
+	{ label: 'curl / wget', re: /(?:^|[\s;|&(`$])(?:curl|wget)(?:\.exe)?\s/m, ext: ['.sh', '.ps1', '.py'] },
+	{ label: 'Python network module', re: /^\s*(?:import|from)\s+(?:requests|httpx|aiohttp|urllib\.request|urllib3|http\.client|socket)\b/m, ext: ['.py'] },
+];
+
+/**
+ * Network calls in a skill's shipped scripts, as `{ file, label }` pairs.
+ * Used to keep an `exempt` classification honest: exempt means no network.
+ */
+function findNetworkCalls(skillDir) {
+	const hits = [];
+	for (const rel of findShippedScripts(skillDir)) {
+		const ext = path.extname(rel).toLowerCase();
+		const content = fs.readFileSync(path.join(skillDir, rel), 'utf8');
+		for (const { label, re, ext: only } of NETWORK_PATTERNS) {
+			if ((!only || only.includes(ext)) && re.test(content)) {
+				hits.push({ file: rel, label });
+			}
+		}
+	}
+	return hits;
+}
 
 /** The sections of the lightweight SECURITY.md template. Keep in step with AGENTS.md. */
 const REQUIRED_HEADINGS = [
@@ -183,6 +221,12 @@ function validateSkillSecurity(skillsDir) {
 
 		if (classified) { errors.push(...validateEntry(skill, entry)); }
 
+		if (!hasSecurityMd && entry && entry.status === 'exempt') {
+			for (const { file, label } of findNetworkCalls(skillDir)) {
+				errors.push(`${skill}: is "exempt" but ${file} makes network calls (${label}); add a SECURITY.md and remove the entry`);
+			}
+		}
+
 		if (hasSecurityMd) {
 			if (classified) {
 				errors.push(`${skill}: has a SECURITY.md and is still listed in ${CLASSIFICATION_FILE}; remove the entry`);
@@ -227,7 +271,9 @@ if (require.main === module) {
 }
 
 module.exports = {
+	NETWORK_PATTERNS,
 	REQUIRED_HEADINGS,
+	findNetworkCalls,
 	findShippedScripts,
 	parseSections,
 	validateSecurityMd,

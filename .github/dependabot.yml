@@ -104,6 +104,11 @@ updates:
       - "rajbos"
     labels:
       - "dependencies"
+    # CodeQL 2.27.6 rejects Kotlin >= 2.4.30. Lift this ceiling only after
+    # the extractor supports the newer compiler; do not bypass CodeQL.
+    ignore:
+      - dependency-name: "jvm"
+        versions: [">= 2.4.30"]
     groups:
       minor-and-patch-updates:
         patterns:

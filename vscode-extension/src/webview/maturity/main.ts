@@ -152,7 +152,7 @@ function renderRadarChart(categories: CategoryScore[], overallStage: number): st
 		if (Math.cos(angle) < -0.3) { anchor = 'end'; }
 		else if (Math.cos(angle) > 0.3) { anchor = 'start'; }
 		return `<text x="${x}" y="${y}" text-anchor="${anchor}" dominant-baseline="central"
-			class="radar-label" font-size="14" font-weight="600">${cat.icon} ${cat.category}</text>`;
+			class="radar-label" font-size="14" font-weight="600">${escapeHtml(cat.icon)} ${escapeHtml(cat.category)}</text>`;
 	}).join('');
 
 	// Stage dots — use overall-stage color for consistency with polygon
@@ -243,7 +243,7 @@ function renderDemoControls(categories: CategoryScore[]): string {
 		).join('');
 		return `
 			<div class="demo-slider-row">
-				<label class="demo-slider-label">${cat.icon} ${escapeHtml(cat.category)}</label>
+				<label class="demo-slider-label">${escapeHtml(cat.icon)} ${escapeHtml(cat.category)}</label>
 				<div class="demo-step-group">${stageButtons}</div>
 				<span class="demo-slider-value badge-${currentStage}" data-value-index="${i}">${escapeHtml(STAGE_LABELS[currentStage] || '')}</span>
 			</div>
@@ -334,7 +334,7 @@ function buildDemoCategoryCardHtml(
   return `
     <div class="category-card demo-card-highlight">
       <div class="category-header">
-        <span class="category-name">${cat.icon} ${escapeHtml(cat.category)}</span>
+        <span class="category-name">${escapeHtml(cat.icon)} ${escapeHtml(cat.category)}</span>
         <span class="category-stage-badge badge-${displayStage}">Stage ${displayStage}</span>
       </div>
       <div class="category-stage-label">${escapeHtml(STAGE_LABELS[displayStage] || 'Unknown')}</div>
@@ -418,7 +418,7 @@ function buildCategoryCard(
   return `
     <div class="category-card">
       <div class="category-header">
-        <span class="category-name">${cat.icon} ${escapeHtml(cat.category)}</span>
+        <span class="category-name">${escapeHtml(cat.icon)} ${escapeHtml(cat.category)}</span>
         <span class="category-stage-badge badge-${cat.stage}">Stage ${cat.stage}</span>
       </div>
       <div class="category-stage-label">${escapeHtml(STAGE_LABELS[cat.stage] || 'Unknown')}</div>

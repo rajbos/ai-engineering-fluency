@@ -188,6 +188,7 @@ stubbed GitHub access, never production data or live GitHub; see the
 | `PORT` | ❌ | HTTP port (default: `3000`) |
 | `DB_PATH` | ❌ | SQLite database path (default: `/data/sharing.db`) |
 | `ALLOWED_GITHUB_ORG` | ❌ | If set, only members of this GitHub org can upload data |
+| `TRUSTED_PROXY_HOPS` | ❌ | Number of trusted reverse proxies in front of the server (default `1`, right for Azure Container Apps' ingress). The client address for rate limits is the `x-forwarded-for` entry this many places from the right; `0` uses the TCP peer address. See [Client address behind a proxy](#client-address-behind-a-proxy). |
 | `ADMIN_GITHUB_LOGINS` | ❌ | Comma-separated GitHub logins to grant admin access (e.g. `alice,bob`, case-insensitive). Each login is bound to the GitHub user ID that first signs in with it; see [Admin role](#admin-role-logins-bound-to-github-ids). When this or `ADMIN_GITHUB_IDS` is set, the configuration is authoritative: entitled users get admin, all others do not. Leave both unset to manage admins manually via SQLite. |
 | `ADMIN_GITHUB_IDS` | ❌ | Optional comma-separated numeric GitHub user IDs that are admin without a login binding (e.g. `583231`). |
 
@@ -379,14 +380,47 @@ There are no stable member aliases or peer-specific daily rows.
 | Scope | Limit |
 |---|---|
 | Per IP (API requests and OAuth sign-in callbacks) | 200 requests / minute |
+| Per IP (GitHub identity checks, each of bearer tokens and sign-ins) | 20 / minute |
 | Per user (uploads) | 100 upload requests / hour |
-| Whole server (GitHub identity checks: uncached bearer tokens and sign-ins) | 120 / minute |
+| Whole server (GitHub identity checks for uncached bearer tokens) | 60 / minute |
+| Whole server (GitHub identity checks for OAuth sign-ins) | 60 / minute |
 
-The per-IP limit is keyed on `x-forwarded-for` (first entry) or `x-real-ip`, so it is only
-as trustworthy as your reverse proxy. The server-wide GitHub-check budget is the backstop:
-however many addresses or tokens a client rotates, the server makes at most 120 identity
-checks against GitHub per minute. Tokens already in the 10-minute cache are not counted, so
-signed-in clients keep working while it is exhausted; new ones get `429` with `Retry-After`.
+A GitHub identity check is a call to GitHub to validate a bearer token the server has not
+seen recently, or the token exchange of an OAuth sign-in. Several layers keep one client
+from locking members out by using up those checks:
+
+- **Malformed tokens cost nothing.** A bearer token that does not have the shape of a GitHub
+  token (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_` or `github_pat_`, at least 36 characters
+  after the prefix; see `src/tokenFormat.ts`) gets `401` before any cache lookup, budget
+  or GitHub call. Pre-2021 tokens without a prefix are not accepted.
+- **Per-path budgets.** Bearer tokens and sign-ins have separate server-wide budgets, so a
+  flood of fake upload tokens cannot block sign-in, and the reverse.
+- **Per-address share.** One client address may spend at most 20 checks per minute on
+  each path, well below either server-wide budget.
+- **Known members keep working.** Tokens in the 10-minute cache are not counted. While the
+  bearer budget is exhausted, a token GitHub accepted in the last 24 hours is still
+  accepted (the server keeps only SHA-256 hashes, never tokens); unknown tokens get `429`
+  with `Retry-After`. A token GitHub rejects is dropped from that set at once; a token
+  revoked on GitHub in the last 24 hours keeps working only while the budget is exhausted,
+  and is refused at its next successful check.
+
+### Client address behind a proxy
+
+Per-IP limits key on the client address. Every proxy appends the address it received the
+request from to `x-forwarded-for`, so the server uses the entry `TRUSTED_PROXY_HOPS`
+places from the **right** and ignores everything further left, which the client wrote
+itself. A spoofed prefix can neither dodge a limit nor spend another address's quota.
+`x-real-ip` is never trusted.
+
+| Deployment | `TRUSTED_PROXY_HOPS` |
+|---|---|
+| Azure Container Apps ingress (the shipped Terraform), or one reverse proxy | `1` (default) |
+| Another proxy in front of that, such as Azure Front Door or a CDN | `2` |
+| Node exposed directly, no proxy | `0` (use the TCP peer address) |
+
+If the chain is shorter than the configured hops, its left-most entry is used. Setting
+the value too high lets clients choose their own address; too low makes all clients
+behind the outer proxy share one address.
 
 ## Extending this server
 

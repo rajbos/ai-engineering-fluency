@@ -45,7 +45,7 @@ function bearerFor(user: UserRow): Record<string, string> {
 		}
 		throw new Error(`Unexpected network request: ${url}`);
 	}) as typeof fetch;
-	return { Authorization: `Bearer ss04-token-${++tokenCounter}`, 'Content-Type': 'application/json' };
+	return { Authorization: `Bearer gho_fixture00000000000000000000000000000-ss04-token-${++tokenCounter}`, 'Content-Type': 'application/json' };
 }
 
 function upload(user: UserRow, body: string): Promise<Response> {
