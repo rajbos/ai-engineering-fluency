@@ -323,6 +323,7 @@ async function statsPayload(panel: 'details' | 'environmental', host: PanelHost,
         backendConfigured: false,
         compactNumbers: host.compactNumbers,
         skippedSessionFileCount: getSkippedSessionFiles().length,
+        ...statsLoadingField(data, panel),
         ...(panel === 'details' && !options.forUpdate ? {
             sortSettings: {
                 editor: { key: 'last30Days', dir: 'desc' },
