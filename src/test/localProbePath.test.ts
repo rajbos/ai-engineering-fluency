@@ -1,0 +1,218 @@
+/**
+ * PA-02 (docs/SECURITY-TESTING.md): background probes that start from a path in a session log must
+ * never touch a network share or device path, directly, through a `gitdir:` pointer or through a
+ * symlink. Temp folders, synthetic `.invalid` hosts and fs spies only; nothing is ever contacted.
+ */
+import test from 'node:test';
+import * as assert from 'node:assert/strict';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
+import { isLocalProbePath, isLocalProbeTarget, resolveLocalGitdirPointer, type LocalProbeFs } from '../localProbePath';
+import { readWorkspaceGitInfo, prefetchWorkspaceGroupingProbes } from '../workspaceGroupingProbes';
+import { extractRepositoryFromContentReferences, findRepositoryRemoteForFolder } from '../workspaceHelpers';
+import { resolveWorkspaceRoot } from '../repoHeatmapCollector';
+import { isGitRepoRoot, readGitOriginUrl, resolveRepoIdentity } from '../darkFactorySignals';
+import { detectCodeNavTools } from '../codeNavTools';
+
+const SHARE = '\\\\pa02-share.invalid\\share';
+const onWindows = process.platform === 'win32';
+
+// ── Shape rule ─────────────────────────────────────────────────────────────────────────────
+
+test('isLocalProbePath refuses network, device, relative, ".." and NUL paths on Windows', () => {
+	for (const p of [
+		'\\\\host\\share\\repo', '//host/share/repo', '\\\\?\\C:\\repo', '\\\\?\\UNC\\host\\share', '\\\\.\\pipe\\x',
+		'repo\\sub', 'C:repo', 'C:\\a\\..\\b', 'C:\\a\0b', '', 42, undefined,
+	]) {
+		assert.equal(isLocalProbePath(p, 'win32'), false, String(p));
+	}
+	for (const p of ['C:\\code\\repo', 'c:/code/repo', '\\\\wsl$\\Ubuntu\\home\\u\\repo', '\\\\wsl.localhost\\Ubuntu\\home\\u']) {
+		assert.equal(isLocalProbePath(p, 'win32'), true, p);
+	}
+});
+
+test('isLocalProbePath on POSIX: absolute paths only, no ".." or NUL', () => {
+	assert.equal(isLocalProbePath('/home/u/repo', 'linux'), true);
+	assert.equal(isLocalProbePath('home/u/repo', 'linux'), false);
+	assert.equal(isLocalProbePath('/home/u/../../etc', 'linux'), false);
+	assert.equal(isLocalProbePath('/home/u\0/x', 'darwin'), false);
+});
+
+test('resolveLocalGitdirPointer follows only local pointers', () => {
+	assert.equal(resolveLocalGitdirPointer('C:\\code\\wt', 'gitdir: C:\\code\\main\\.git\\worktrees\\wt\n', 'win32'), 'C:\\code\\main\\.git\\worktrees\\wt');
+	assert.equal(resolveLocalGitdirPointer('C:\\code\\wt', 'gitdir: ../main/.git/worktrees/wt', 'win32'), 'C:\\code\\main\\.git\\worktrees\\wt');
+	assert.equal(resolveLocalGitdirPointer('/w/wt', 'gitdir: /w/main/.git/worktrees/wt', 'linux'), '/w/main/.git/worktrees/wt');
+	assert.equal(resolveLocalGitdirPointer('C:\\code\\wt', `gitdir: ${SHARE}\\repo\\.git\\worktrees\\wt`, 'win32'), undefined);
+	assert.equal(resolveLocalGitdirPointer('C:\\code\\wt', 'gitdir: //pa02-share.invalid/share/.git/worktrees/wt', 'win32'), undefined);
+	assert.equal(resolveLocalGitdirPointer('C:\\code\\wt', 'gitdir: \\\\?\\UNC\\pa02-share.invalid\\s\\.git', 'win32'), undefined);
+	assert.equal(resolveLocalGitdirPointer('C:\\code\\wt', 'not a pointer', 'win32'), undefined);
+	assert.equal(resolveLocalGitdirPointer('C:\\code\\wt', undefined, 'win32'), undefined);
+});
+
+// ── Link following (injected fs: runs on every OS) ─────────────────────────────────────────
+
+function fakeFs(links: Record<string, string>, lstatCalls: string[] = []): LocalProbeFs {
+	return {
+		lstat: async (p) => { lstatCalls.push(p); return { isSymbolicLink: () => p in links }; },
+		readlink: async (p) => { if (p in links) { return links[p]; } throw new Error('EINVAL'); },
+	};
+}
+
+test('isLocalProbeTarget: a link (or chain of links) into a share is refused without touching the share', async () => {
+	const lstatCalls: string[] = [];
+	const links = {
+		'C:\\w\\direct': `${SHARE}\\x`,
+		'C:\\w\\hop1': 'C:\\w\\hop2',
+		'C:\\w\\hop2': '..\\hop3',
+		'C:\\hop3': '\\\\?\\UNC\\pa02-share.invalid\\share\\x',
+		'C:\\w\\fwd': '//pa02-share.invalid/share/x',
+		'C:\\w\\dev': '\\\\.\\pipe\\pa02',
+	};
+	for (const p of ['C:\\w\\direct', 'C:\\w\\hop1', 'C:\\w\\fwd', 'C:\\w\\dev']) {
+		assert.equal(await isLocalProbeTarget(p, 'win32', fakeFs(links, lstatCalls)), false, p);
+	}
+	assert.ok(lstatCalls.every(p => !p.includes('pa02')), `lstat reached a share: ${lstatCalls.join(', ')}`);
+});
+
+test('isLocalProbeTarget: local links, missing paths and plain files pass', async () => {
+	const links = { 'C:\\w\\to-d': 'D:\\data', 'C:\\w\\long': '\\\\?\\C:\\real', 'C:\\w\\rel': 'sub\\x', 'C:\\w\\wsl': '\\\\wsl$\\Ubuntu\\x' };
+	for (const p of ['C:\\w\\to-d', 'C:\\w\\long', 'C:\\w\\rel', 'C:\\w\\wsl', 'C:\\w\\plain']) {
+		assert.equal(await isLocalProbeTarget(p, 'win32', fakeFs(links)), true, p);
+	}
+	assert.equal(await isLocalProbeTarget('/w/link', 'linux', fakeFs({ '/w/link': '../etc/x' })), true);
+});
+
+test('isLocalProbeTarget: a link loop or unreadable link is refused', async () => {
+	assert.equal(await isLocalProbeTarget('C:\\w\\a', 'win32', fakeFs({ 'C:\\w\\a': 'C:\\w\\b', 'C:\\w\\b': 'C:\\w\\a' })), false);
+	const unreadable: LocalProbeFs = { lstat: async () => ({ isSymbolicLink: () => true }), readlink: async () => { throw new Error('EACCES'); } };
+	assert.equal(await isLocalProbeTarget('C:\\w\\x', 'win32', unreadable), false);
+	assert.equal(await isLocalProbeTarget(`${SHARE}\\x`, 'win32', fakeFs({})), false);
+});
+
+test('isLocalProbeTarget (real fs): local links and missing paths pass', async () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pa02-probe-'));
+	try {
+		const target = path.join(dir, 'target');
+		fs.mkdirSync(target);
+		const link = path.join(dir, 'link');
+		let linked = true;
+		try { fs.symlinkSync(target, link, 'junction'); } catch { linked = false; }
+		if (linked) { assert.equal(await isLocalProbeTarget(link), true); }
+		assert.equal(await isLocalProbeTarget(target), true);
+		assert.equal(await isLocalProbeTarget(path.join(dir, 'missing')), true);
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+// ── Every probe, end to end (Windows: UNC means SMB) ───────────────────────────────────────
+
+type Patched = { obj: Record<string, unknown>; key: string; original: unknown };
+
+/** Records every fs call whose path argument names the fake share, and lets it fail like ENOENT. */
+function spyOnShareAccess(): { hits: string[]; restore: () => void } {
+	// The real module object: `import * as fs` gives a getter-only copy under this compiler setup.
+	const rawFs = require('fs') as typeof fs;
+	const hits: string[] = [];
+	const patched: Patched[] = [];
+	const isShare = (arg: unknown) => typeof arg === 'string' && /pa02-share\.invalid/i.test(arg);
+	const wrap = (obj: Record<string, unknown>, key: string) => {
+		const original = obj[key] as (...args: unknown[]) => unknown;
+		patched.push({ obj, key, original });
+		obj[key] = function (this: unknown, ...args: unknown[]) {
+			if (isShare(args[0])) {
+				hits.push(`${key}(${String(args[0])})`);
+				const error = Object.assign(new Error('ENOENT (spy)'), { code: 'ENOENT' });
+				if (obj === (rawFs.promises as unknown)) { return Promise.reject(error); }
+				if (key === 'existsSync') { return false; }
+				throw error;
+			}
+			return original.apply(this, args);
+		};
+	};
+	const promises = rawFs.promises as unknown as Record<string, unknown>;
+	for (const key of ['stat', 'lstat', 'access', 'readFile', 'readdir', 'readlink', 'realpath']) { wrap(promises, key); }
+	const sync = rawFs as unknown as Record<string, unknown>;
+	for (const key of ['statSync', 'lstatSync', 'existsSync', 'readFileSync', 'readdirSync', 'readlinkSync', 'realpathSync']) { wrap(sync, key); }
+	const realpathSync = rawFs.realpathSync as unknown as Record<string, unknown>;
+	wrap(realpathSync, 'native');
+	return { hits, restore: () => { for (const p of patched.reverse()) { p.obj[p.key] = p.original; } } };
+}
+
+async function withTempDir(run: (dir: string) => Promise<void>): Promise<void> {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pa02-probe-'));
+	try { await run(dir); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+test('every log-derived probe leaves a network share untouched: folder, file path and .git pointer', { skip: !onWindows && 'UNC paths are network paths only on Windows' }, async () => {
+	await withTempDir(async (dir) => {
+		// A local workspace whose .git file points into the share.
+		const ws = path.join(dir, 'ws');
+		fs.mkdirSync(ws);
+		fs.writeFileSync(path.join(ws, '.git'), `gitdir: ${SHARE}\\repo\\.git\\worktrees\\ws\n`);
+		const spy = spyOnShareAccess();
+		try {
+			const folder = `${SHARE}\\repo`;
+			assert.equal(await readWorkspaceGitInfo(folder), undefined);
+			assert.equal(await readWorkspaceGitInfo(ws), undefined);
+			const probes = await prefetchWorkspaceGroupingProbes([{ path: folder, sessionCount: 1, interactionCount: 1 }, { path: ws, sessionCount: 1, interactionCount: 1 }], 'win32');
+			assert.equal(probes.pathExists?.(folder) ?? false, false);
+			assert.equal(await findRepositoryRemoteForFolder(folder), undefined);
+			assert.equal(await findRepositoryRemoteForFolder(ws), undefined);
+			assert.equal(await extractRepositoryFromContentReferences([
+				{ kind: 'reference', reference: { fsPath: `${folder}\\src\\a.ts` } },
+				{ kind: 'inlineReference', inlineReference: { fsPath: '//pa02-share.invalid/share/repo/b.ts' } },
+			] as never), undefined);
+			assert.equal(await resolveWorkspaceRoot(folder), folder);
+			assert.equal(isGitRepoRoot(folder), false);
+			assert.equal(readGitOriginUrl(folder), undefined);
+			assert.equal(readGitOriginUrl(ws), undefined);
+			resolveRepoIdentity(ws);
+			assert.deepEqual(await detectCodeNavTools(path.join(dir, 'home'), [folder]), []);
+		} finally {
+			spy.restore();
+		}
+		assert.deepEqual(spy.hits, []);
+	});
+});
+
+test('a .git symlinked into a share is not followed by the asynchronous probes', { skip: !onWindows && 'UNC paths are network paths only on Windows' }, async () => {
+	await withTempDir(async (dir) => {
+		const ws = path.join(dir, 'ws');
+		fs.mkdirSync(ws);
+		try { fs.symlinkSync(`${SHARE}\\repo\\.git`, path.join(ws, '.git'), 'dir'); } catch { return; /* no symlink right */ }
+		const spy = spyOnShareAccess();
+		try {
+			assert.equal(await readWorkspaceGitInfo(ws), undefined);
+			assert.equal(await findRepositoryRemoteForFolder(ws), undefined);
+			assert.equal(await resolveWorkspaceRoot(path.join(ws, 'src')), path.join(ws, 'src'));
+			// The synchronous dark-factory scan checks shapes only (see localProbePath.ts), so it is not run here.
+		} finally {
+			spy.restore();
+		}
+		assert.deepEqual(spy.hits, []);
+	});
+});
+
+// ── Wiring (runs on every OS) ──────────────────────────────────────────────────────────────
+
+test('wiring: each log-derived probe module goes through localProbePath', () => {
+	const root = path.join(__dirname, '../../../..');
+	const read = (rel: string) => fs.readFileSync(path.join(root, rel), 'utf8');
+	const expectations: Array<[string, RegExp[]]> = [
+		['src/workspaceGroupingProbes.ts', [/if \(!isLocalProbePath\(folderPath\)\)/, /resolveLocalGitdirPointer\(folderPath,/, /async function pathExistsAsync[^}]*isLocalProbeTarget/]],
+		['src/workspaceHelpers.ts', [/function buildPotentialGitRoots[^}]*isLocalProbePath\(filePath\)/, /resolveLocalGitdirPointer\(toPlatformPath\(potentialRoot\)/]],
+		['src/repoHeatmapCollector.ts', [/function findGitRoot[\s\S]*?isLocalProbePath\(dir\)[\s\S]*?isLocalProbeTarget\(dotGit\)/]],
+		['src/darkFactorySignals.ts', [/function probePath[^}]*isLocalProbePath\(target\)/, /function readPointerFile[^}]*isLocalProbePath\(target\)/, /function listDirEntries[\s\S]{0,200}isLocalProbePath\(dir\)/, /function canonicalPath[^}]*isLocalProbePath\(target\)/]],
+		['src/codeNavTools.ts', [/async function exists[^}]*isLocalProbeTarget/]],
+	];
+	for (const [file, patterns] of expectations) {
+		const src = read(file);
+		for (const pattern of patterns) { assert.match(src, pattern, `${file}: ${pattern}`); }
+	}
+	// No probe parses a gitdir pointer on its own any more, outside darkFactorySignals' guarded reader.
+	assert.doesNotMatch(read('src/workspaceGroupingProbes.ts'), /path\.resolve\(folderPath, pointer\)/);
+	assert.doesNotMatch(read('src/workspaceHelpers.ts'), /match\[1\]\.trim\(\)[\s\S]{0,80}path\.resolve\(basePath/);
+});

@@ -15,8 +15,10 @@
  *   window (`fromTeamServerWindow`); `save` normalizes and validates settings in teamServer.ts;
  *   `copy-device-code` copies only the code main handed out.
  */
-import * as path from 'path';
-import { findWebviewLocalPathProblem } from '../../src/webviewLocalPath';
+import { collectConfigFilePaths, findOpenFilePathProblem, findWebviewLocalPathProblem } from '../../src/webviewLocalPath';
+
+// The config-file allowlist is shared with the VS Code host (check WV-02).
+export { collectConfigFilePaths, findOpenFilePathProblem };
 
 /** The parts of an `IpcMainEvent` / `IpcMainInvokeEvent` the sender check reads. */
 export interface IpcSenderInfo {
@@ -59,59 +61,6 @@ export const MAX_COPY_TEXT_LENGTH = 1_000_000;
 /** The text when it is a string of bounded length, otherwise `undefined`. */
 export function parseCopyText(value: unknown): string | undefined {
     return typeof value === 'string' && value.length <= MAX_COPY_TEXT_LENGTH ? value : undefined;
-}
-
-/**
- * Every absolute path listed under a `configFiles` key anywhere in `value` (the Usage Analysis
- * stats the app computed: the MCP config and skill files its tool-curation tables link to).
- * These are the only files the `openFile` message may open.
- */
-export function collectConfigFilePaths(value: unknown): Set<string> {
-    const found = new Set<string>();
-    const seen = new Set<object>();
-    const visit = (node: unknown, depth: number): void => {
-        if (typeof node !== 'object' || node === null || depth > 12 || seen.has(node)) { return; }
-        seen.add(node);
-        if (Array.isArray(node)) {
-            for (const item of node) { visit(item, depth + 1); }
-            return;
-        }
-        for (const [key, child] of Object.entries(node)) {
-            if (key === 'configFiles' && Array.isArray(child)) {
-                addNonEmptyStrings(found, child);
-            } else {
-                visit(child, depth + 1);
-            }
-        }
-    };
-    visit(value, 0);
-    return found;
-}
-
-function addNonEmptyStrings(target: Set<string>, values: unknown[]): void {
-    for (const value of values) {
-        if (typeof value === 'string' && value) { target.add(value); }
-    }
-}
-
-function comparablePath(filePath: string, platform: NodeJS.Platform): string {
-    if (platform !== 'win32') { return path.posix.normalize(filePath); }
-    return path.win32.normalize(filePath).toLowerCase();
-}
-
-/**
- * Why a webview-supplied `openFile` path was refused, or `undefined` when it may be opened: it must
- * pass the shared local-path shape check and be one of the files the app discovered itself
- * (`allowed`, from {@link collectConfigFilePaths}).
- */
-export function findOpenFilePathProblem(candidate: unknown, allowed: Iterable<string>, platform: NodeJS.Platform = process.platform): string | undefined {
-    const problem = findWebviewLocalPathProblem(candidate, platform);
-    if (problem !== undefined) { return problem; }
-    const wanted = comparablePath(candidate as string, platform);
-    for (const file of allowed) {
-        if (comparablePath(file, platform) === wanted) { return undefined; }
-    }
-    return 'not a file the app discovered';
 }
 
 /**
