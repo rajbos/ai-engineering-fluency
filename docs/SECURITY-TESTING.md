@@ -211,7 +211,7 @@ what the agent does when following them is covered by AG-01.
 | CI-03 | T | Third-party actions not pinned to a commit SHA | Pinning check (`actions-lock`) | PR | Have |
 | CI-04 | E | Over-broad `GITHUB_TOKEN` permissions | Require top-level `permissions: {}` or read-only with job-level grants | PR | Partial |
 | CI-05 | T/I | Publish tokens exposed to PR-triggered jobs | Review environment protection and secret scope for the publish workflows | Manual | Partial (reviewed, see [CI-05 review](security/CI-05-publish-secrets.md); no publish job runs on a PR trigger, VS Code/Visual Studio Marketplace, Open VSX and npm publish over OIDC with no stored token; the JetBrains token step now runs under the `jetbrains-marketplace` environment; nightlies no longer go to Open VSX (one trusted publisher per extension); moving `JB_PUBLISH_TOKEN` out of repository scope and the environments' branch policies are maintainer settings still to apply) |
-| CI-06 | T | Vulnerable or malicious dependencies | `dependency-review`, Dependabot, `pnpm audit` in CI, lockfile integrity | PR | Partial |
+| CI-06 | T | Vulnerable or malicious dependencies | `dependency-review`, Dependabot, plus `dependency-audit.yml` (`scripts/dependency-audit.js`): `pnpm audit --audit-level=high --prod` for every pnpm project and a gate that every CI `pnpm install` uses `--frozen-lockfile`; runs on dependency/workflow PRs, pushes to main and weekly | PR + Sched | Have |
 | CI-07 | T | Repo posture drift | OpenSSF Scorecards | Sched | Have |
 | CI-08 | T | Static analysis gaps | CodeQL | PR | Have |
 
