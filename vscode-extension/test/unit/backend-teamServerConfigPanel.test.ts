@@ -507,7 +507,7 @@ function renderPanelWithProfile(inspected: string | undefined, values: Record<st
 	(vscode.workspace as any).getConfiguration = () => ({
 		// get() returns the package.json default for an unset profile, exactly like VS Code.
 		get: (key: string, defaultValue: any) => (key in values ? values[key] : defaultValue),
-		inspect: (key: string) => key === 'backend.sharingProfile' ? { globalValue: inspected } : undefined,
+		inspect: (key: string) => ({ globalValue: key === 'backend.sharingProfile' ? inspected : values[key] }),
 	});
 	const { TeamServerConfigPanel } = require('../../src/backend/teamServerConfigPanel');
 	TeamServerConfigPanel.current = undefined;

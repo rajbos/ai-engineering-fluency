@@ -45,6 +45,7 @@ import {
   ErrorMessages,
   SuccessMessages,
 } from "./ui/messages";
+import { readUserLevelSetting } from "../userLevelSettings";
 
 // Re-export BackendQueryResultLike for external consumers
 export type { BackendQueryResultLike };
@@ -640,7 +641,7 @@ export class BackendFacade {
 
   private getShareWithTeamSuffix(): string {
     const config = vscode.workspace.getConfiguration("aiEngineeringFluency");
-    const enabled = config.get<boolean>("backend.shareWithTeam", false);
+    const enabled = readUserLevelSetting<boolean>(config, "backend.shareWithTeam", false);
     return enabled
       ? ""
       : " (Note: this only affects team sharing mode; personal mode always includes names)";

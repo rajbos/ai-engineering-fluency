@@ -7,6 +7,7 @@ import { safeStringifyError } from '../utils/errors';
 import type { SharingServerActivity } from './sharingServerActivity';
 import type { PracticeInsightsUpload } from '../teamInsights';
 import { parseTeamSkillCandidates, type TeamSkillCandidate } from '../teamSkillCandidates';
+import { validateTeamServerEndpointUrl } from './endpointUrl';
 
 export type { SharingServerActivity };
 export type { PracticeInsightsUpload };
@@ -79,6 +80,16 @@ export function packEntriesByDay<T extends { day: string; datasetId?: string }>(
 	return { batches, oversized };
 }
 
+/**
+ * Why a request to `endpointUrl` must not be sent, or `undefined` when it may be. Every
+ * request carries the user's GitHub token, so the endpoint rule is checked here, before any
+ * request is made, whatever settings UI (or none) produced the URL.
+ */
+function refuseEndpoint(endpointUrl: string): string | undefined {
+	const problem = validateTeamServerEndpointUrl(endpointUrl);
+	return problem ? `Refusing to contact the team server: ${problem}` : undefined;
+}
+
 export class SharingServerUploadService {
 	constructor(private readonly requestTimeoutMs: number = UPLOAD_REQUEST_TIMEOUT_MS) {}
 
@@ -144,7 +155,12 @@ export class SharingServerUploadService {
 		log: (msg: string) => void,
 		warn: (msg: string) => void,
 	): Promise<{ success: boolean; entriesUploaded: number; message: string }> {
-		const baseUrl = endpointUrl.replace(/\/$/, '');
+		const refused = refuseEndpoint(endpointUrl);
+		if (refused) {
+			warn(`Sharing server upload: ${refused}`);
+			return { success: false, entriesUploaded: 0, message: refused };
+		}
+		const baseUrl = endpointUrl.trim().replace(/\/$/, '');
 		const url = `${baseUrl}/api/upload`;
 
 		const { batches, oversized } = packEntriesByDay(entries, BATCH_SIZE);
@@ -226,7 +242,12 @@ export class SharingServerUploadService {
 		log: (msg: string) => void,
 		warn: (msg: string) => void,
 	): Promise<boolean> {
-		const baseUrl = endpointUrl.replace(/\/$/, '');
+		const refused = refuseEndpoint(endpointUrl);
+		if (refused) {
+			warn(`Sharing server fluency-score upload: ${refused}`);
+			return false;
+		}
+		const baseUrl = endpointUrl.trim().replace(/\/$/, '');
 		const url = `${baseUrl}/api/fluency-score`;
 		try {
 			const response = await fetch(url, {
@@ -274,7 +295,12 @@ export class SharingServerUploadService {
 		days: 7 | 30 | 90,
 		log: (msg: string) => void,
 	): Promise<TeamSkillCandidate[]> {
-		const url = `${endpointUrl.replace(/\/$/, '')}/api/team-insights?days=${days}`;
+		const refused = refuseEndpoint(endpointUrl);
+		if (refused) {
+			log(`Sharing server team skill candidates: ${refused}, skipping`);
+			return [];
+		}
+		const url = `${endpointUrl.trim().replace(/\/$/, '')}/api/team-insights?days=${days}`;
 		try {
 			const response = await fetch(url, {
 				headers: { 'Authorization': `Bearer ${githubToken}` },
