@@ -630,3 +630,35 @@ test('fetchTeamSkillCandidates: HTTP errors, non-JSON bodies and network failure
 	assert.equal(logs.length, 3);
 	assert.ok(logs.every(m => !m.includes('secret-test-token-xyz')), 'the token is never logged');
 });
+
+// ── endpoint rule: the GitHub token only travels over https (or http to this machine) ──
+
+const sampleEntry = { day: '2026-01-01', model: 'gpt-4o', workspaceId: 'w', machineId: 'm', inputTokens: 1, outputTokens: 1, interactions: 1 };
+
+for (const endpoint of ['http://team.example.com', 'http://192.168.1.10:3000', 'ftp://team.example.com', 'http://localhost.example.com', 'not a url']) {
+	test(`every request is refused for ${endpoint} before fetch is called with the token`, async () => {
+		const service = new SharingServerUploadService();
+		const warns: string[] = [];
+		const logs: string[] = [];
+
+		const rollups = await service.uploadRollups(endpoint, 'secret-test-token-xyz', [sampleEntry], () => {}, m => warns.push(m));
+		assert.equal(rollups.success, false);
+		assert.equal(rollups.entriesUploaded, 0);
+		assert.match(rollups.message, /Refusing to contact the team server/);
+
+		assert.equal(await service.uploadFluencyScore(endpoint, 'secret-test-token-xyz', { score: 1 }, () => {}, m => warns.push(m)), false);
+		assert.deepEqual(await service.fetchTeamSkillCandidates(endpoint, 'secret-test-token-xyz', 30, m => logs.push(m)), []);
+
+		assert.equal(mockFetchCalls.length, 0, 'no request may be made, so the token is never sent');
+		assert.ok([...warns, ...logs].every(m => !m.includes('secret-test-token-xyz')), 'the token is never logged');
+	});
+}
+
+for (const endpoint of ['https://team.example.com', 'http://localhost:3000', 'http://127.0.0.1:3000', 'http://[::1]:3000']) {
+	test(`requests are allowed for ${endpoint}`, async () => {
+		const service = new SharingServerUploadService();
+		const result = await service.uploadRollups(endpoint, 'github-token', [sampleEntry], () => {}, () => {});
+		assert.equal(result.success, true);
+		assert.equal(mockFetchCalls.length, 1);
+	});
+}

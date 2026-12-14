@@ -1,6 +1,7 @@
 import { createHash } from 'crypto';
 import type { Context, Next } from 'hono';
-import { upsertUser, type UserRow } from './db.js';
+import { getUserById, upsertUser, type UserRow } from './db.js';
+import { classifyBearerToken, isPlausibleGitHubToken } from './tokenFormat.js';
 import {
 	TOKEN_CACHE_TTL_MS,
 	NEGATIVE_CACHE_TTL_MS,
@@ -10,8 +11,12 @@ import {
 	IP_RATE_WINDOW_MS,
 	AUTH_MAP_MAX_ENTRIES,
 	AUTH_MAP_SWEEP_INTERVAL_MS,
-	GITHUB_CHECK_RATE_MAX,
+	GITHUB_CHECK_BEARER_RATE_MAX,
+	GITHUB_CHECK_OAUTH_RATE_MAX,
 	GITHUB_CHECK_RATE_WINDOW_MS,
+	IP_GITHUB_CHECK_RATE_MAX,
+	KNOWN_TOKEN_TTL_MS,
+	DEFAULT_TRUSTED_PROXY_HOPS,
 } from './config.js';
 
 interface GitHubUserResponse {
@@ -58,29 +63,77 @@ const uploadRateMap = new Map<number, { count: number; resetAt: number }>();
 // Pre-auth IP rate limiter: IP → { count, resetAt }
 const ipRateMap = new Map<string, { count: number; resetAt: number }>();
 
-// Global (not per-IP) budget of GitHub identity checks: the backstop for spoofed IPs.
-let githubCheckWindow = { count: 0, resetAt: 0 };
+// Recently validated tokens: SHA-256(token) → { userId, expiresAt }. Accepted while the
+// GitHub-check budget is exhausted, so a flood of unknown tokens cannot lock members out.
+const knownTokens = new Map<string, { userId: number; expiresAt: number }>();
+
+/** What clientIp() returns when the request carries no usable client address. */
+const UNKNOWN_CLIENT = 'unknown';
+
+/** The two GitHub identity-check paths; each has its own budget so neither can starve the other. */
+export type GitHubCheckPath = 'bearer' | 'oauth';
+
+const GITHUB_CHECK_PATH_MAX: Record<GitHubCheckPath, number> = {
+	bearer: GITHUB_CHECK_BEARER_RATE_MAX,
+	oauth: GITHUB_CHECK_OAUTH_RATE_MAX,
+};
+
+// Global (not per-IP) budgets of GitHub identity checks, one per path: the backstop for many addresses.
+const githubCheckWindows: Record<GitHubCheckPath, { count: number; resetAt: number }> = {
+	bearer: { count: 0, resetAt: 0 },
+	oauth: { count: 0, resetAt: 0 },
+};
+
+// Per-client, per-path GitHub identity checks: `${path}|${clientKey}` → { count, resetAt }.
+const ipGithubCheckMap = new Map<string, { count: number; resetAt: number }>();
 
 /**
- * Spends one unit of the server-wide GitHub identity-check budget. Returns false when the
- * budget for the current window is used up: the caller must then refuse the request
- * without calling GitHub. Not keyed on any client value, so rotating `x-forwarded-for`
- * or tokens cannot get around it.
+ * Spends one unit of the GitHub identity-check budget for `path`, charged to both the
+ * client's own share (IP_GITHUB_CHECK_RATE_MAX) and the server-wide budget for that path.
+ * Returns false when either is used up: the caller must then refuse the request without
+ * calling GitHub. A single client cannot exhaust a server-wide budget, and the bearer and
+ * sign-in paths cannot starve each other. `clientKey` should come from `clientIp(c)`;
+ * without one (or with 'unknown') only the server-wide budget applies.
  */
-export function checkGitHubCheckBudget(): boolean {
+export function checkGitHubCheckBudget(path: GitHubCheckPath, client?: string): boolean {
 	const now = Date.now();
-	if (githubCheckWindow.resetAt <= now) {
-		githubCheckWindow = { count: 1, resetAt: now + GITHUB_CHECK_RATE_WINDOW_MS };
-		return true;
+	// 'unknown' means the deployment gives no client address at all (no proxy header, no
+	// socket): sharing one per-client bucket would let one client lock out everyone, so
+	// only the server-wide budget applies, as for callers that pass no key.
+	const clientKey = client === UNKNOWN_CLIENT ? undefined : client;
+	const ipKey = `${path}|${clientKey}`;
+	const ipEntry = clientKey === undefined ? undefined : ipGithubCheckMap.get(ipKey);
+	const ipLive = ipEntry && ipEntry.resetAt > now ? ipEntry : undefined;
+	if (ipLive && ipLive.count >= IP_GITHUB_CHECK_RATE_MAX) return false;
+
+	const window = githubCheckWindows[path];
+	if (window.resetAt <= now) {
+		window.count = 0;
+		window.resetAt = now + GITHUB_CHECK_RATE_WINDOW_MS;
 	}
-	if (githubCheckWindow.count >= GITHUB_CHECK_RATE_MAX) return false;
-	githubCheckWindow.count++;
+	if (window.count >= GITHUB_CHECK_PATH_MAX[path]) return false;
+	window.count++;
+
+	if (clientKey === undefined) return true;
+	if (ipLive) {
+		ipLive.count++;
+	} else {
+		ipGithubCheckMap.delete(ipKey); // an expired entry; re-insert at the newest position
+		ensureMapCapacity(ipGithubCheckMap);
+		ipGithubCheckMap.set(ipKey, { count: 1, resetAt: now + GITHUB_CHECK_RATE_WINDOW_MS });
+	}
 	return true;
 }
 
-/** Whole seconds until the GitHub identity-check budget refills, for a `Retry-After` header. */
-export function githubCheckRetryAfterSeconds(now: number = Date.now()): number {
-	return Math.max(1, Math.ceil((githubCheckWindow.resetAt - now) / 1000));
+/**
+ * Whole seconds until `path`'s GitHub identity-check budget refills for `clientKey`, for a
+ * `Retry-After` header: the later of the server-wide and the client's own window.
+ */
+export function githubCheckRetryAfterSeconds(path: GitHubCheckPath, clientKey?: string, now: number = Date.now()): number {
+	const ipEntry = ipGithubCheckMap.get(`${path}|${clientKey}`);
+	const ipBlockedUntil = ipEntry && ipEntry.count >= IP_GITHUB_CHECK_RATE_MAX ? ipEntry.resetAt : 0;
+	const resetAt = Math.max(githubCheckWindows[path].resetAt, ipBlockedUntil);
+	return Math.max(1, Math.ceil((resetAt - now) / 1000));
 }
 
 /** Removes all expired entries from the auth/rate-limit maps to keep memory bounded. */
@@ -89,6 +142,8 @@ export function sweepExpiredAuthEntries(now: number = Date.now()): void {
 	for (const [key, value] of negativeCache) if (value.bannedUntil <= now) negativeCache.delete(key);
 	for (const [key, value] of uploadRateMap) if (value.resetAt <= now) uploadRateMap.delete(key);
 	for (const [key, value] of ipRateMap) if (value.resetAt <= now) ipRateMap.delete(key);
+	for (const [key, value] of ipGithubCheckMap) if (value.resetAt <= now) ipGithubCheckMap.delete(key);
+	for (const [key, value] of knownTokens) if (value.expiresAt <= now) knownTokens.delete(key);
 }
 
 /**
@@ -117,18 +172,43 @@ setInterval(sweepExpiredAuthEntries, AUTH_MAP_SWEEP_INTERVAL_MS).unref();
  * the GitHub API is unreachable, or the user is not a member of ALLOWED_GITHUB_ORG.
  *
  * Results are cached for 10 minutes (positive) or 1 minute (negative) to reduce
- * outbound GitHub API calls. Also returns null, without caching, when the server-wide
- * GitHub identity-check budget is exhausted (see GITHUB_CHECK_RATE_MAX).
+ * outbound GitHub API calls. A string that cannot be a GitHub token (see tokenFormat.ts)
+ * is rejected without any lookup. Also returns null, without caching, when the GitHub
+ * identity-check budget is exhausted (see GITHUB_CHECK_BEARER_RATE_MAX) and the token was
+ * not validated within KNOWN_TOKEN_TTL_MS. Pass `clientKey` (from `clientIp(c)`) to also
+ * apply the per-client share of that budget (IP_GITHUB_CHECK_RATE_MAX), as
+ * requireBearerAuth does; omitted, only the server-wide budget applies.
  */
-export async function validateGitHubToken(token: string): Promise<UserRow | null> {
-	const result = await resolveGitHubToken(token);
+export async function validateGitHubToken(token: string, clientKey?: string): Promise<UserRow | null> {
+	const result = await resolveGitHubToken(token, clientKey);
 	return result === THROTTLED ? null : result;
 }
 
 const THROTTLED = Symbol('throttled');
 
+/** Forgets every cached acceptance of a token GitHub has just rejected. */
+function forgetToken(cacheKey: string): void {
+	tokenCache.delete(cacheKey);
+	knownTokens.delete(cacheKey);
+	ensureMapCapacity(negativeCache);
+	negativeCache.set(cacheKey, { bannedUntil: Date.now() + NEGATIVE_CACHE_TTL_MS });
+}
+
+/**
+ * The user behind a token GitHub accepted within KNOWN_TOKEN_TTL_MS, re-read from the
+ * database so a removed user is not served from memory. Used only while throttled.
+ */
+function knownTokenUser(cacheKey: string): UserRow | null {
+	const known = knownTokens.get(cacheKey);
+	if (!known || known.expiresAt <= Date.now()) return null;
+	return getUserById(known.userId) ?? null;
+}
+
 /** validateGitHubToken, but reports an exhausted GitHub-check budget as THROTTLED instead of null. */
-async function resolveGitHubToken(token: string): Promise<UserRow | null | typeof THROTTLED> {
+async function resolveGitHubToken(token: string, clientKey: string | undefined): Promise<UserRow | null | typeof THROTTLED> {
+	// Cheap shape check first: garbage never touches the caches, the budget or GitHub.
+	if (!isPlausibleGitHubToken(token)) return null;
+
 	const cacheKey = createHash('sha256').update(token).digest('hex');
 
 	// Check negative cache first
@@ -143,9 +223,10 @@ async function resolveGitHubToken(token: string): Promise<UserRow | null | typeo
 		return cached.user;
 	}
 
-	// Cache miss: this would call GitHub. Not cached as invalid — the token may be fine.
-	if (!checkGitHubCheckBudget()) {
-		return THROTTLED;
+	// Cache miss: this would call GitHub. When the budget is spent, a token GitHub accepted
+	// recently is still honoured; an unknown one is throttled (not cached as invalid — it may be fine).
+	if (!checkGitHubCheckBudget('bearer', clientKey)) {
+		return knownTokenUser(cacheKey) ?? THROTTLED;
 	}
 
 	let response: Response;
@@ -164,8 +245,8 @@ async function resolveGitHubToken(token: string): Promise<UserRow | null | typeo
 	}
 
 	if (!response.ok) {
-		ensureMapCapacity(negativeCache);
-		negativeCache.set(cacheKey, { bannedUntil: Date.now() + NEGATIVE_CACHE_TTL_MS });
+		// Revoked, expired or bogus: drop it from the known set at once.
+		forgetToken(cacheKey);
 		return null;
 	}
 
@@ -190,8 +271,7 @@ async function resolveGitHubToken(token: string): Promise<UserRow | null | typeo
 	if (allowedOrg) {
 		const isMember = await checkOrgMembership(token, data.login, allowedOrg);
 		if (!isMember) {
-			ensureMapCapacity(negativeCache);
-			negativeCache.set(cacheKey, { bannedUntil: Date.now() + NEGATIVE_CACHE_TTL_MS });
+			forgetToken(cacheKey);
 			return null;
 		}
 	}
@@ -200,6 +280,9 @@ async function resolveGitHubToken(token: string): Promise<UserRow | null | typeo
 
 	ensureMapCapacity(tokenCache);
 	tokenCache.set(cacheKey, { user, expiresAt: Date.now() + TOKEN_CACHE_TTL_MS });
+	knownTokens.delete(cacheKey); // re-insert so Map order tracks the latest validation
+	ensureMapCapacity(knownTokens);
+	knownTokens.set(cacheKey, { userId: user.id, expiresAt: Date.now() + KNOWN_TOKEN_TTL_MS });
 	return user;
 }
 
@@ -292,14 +375,42 @@ export function checkUploadRateLimit(userId: number): boolean {
 export type AuthVariables = { user: UserRow };
 
 /**
- * The client address a rate limit is keyed on. `x-forwarded-for` may carry a comma-separated
- * chain; only the first (client) entry is used. The header is only as trustworthy as the
- * proxy in front of the server, so limits keyed on it are backed by the global
- * GitHub identity-check budget (checkGitHubCheckBudget).
+ * Number of trusted reverse-proxy hops (env TRUSTED_PROXY_HOPS, default
+ * DEFAULT_TRUSTED_PROXY_HOPS = 1 for Azure Container Apps' ingress). Read per call so
+ * tests and embedders can change it; an invalid value falls back to the default.
+ */
+export function trustedProxyHops(): number {
+	const raw = process.env.TRUSTED_PROXY_HOPS?.trim();
+	if (!raw) return DEFAULT_TRUSTED_PROXY_HOPS;
+	const hops = Number(raw);
+	return Number.isInteger(hops) && hops >= 0 && hops <= 10 ? hops : DEFAULT_TRUSTED_PROXY_HOPS;
+}
+
+/** The TCP peer address, when the request came through @hono/node-server. */
+function socketAddress(c: Context): string | undefined {
+	const env = c.env as { incoming?: { socket?: { remoteAddress?: string } }; server?: { incoming?: { socket?: { remoteAddress?: string } } } } | undefined;
+	return (env?.server ?? env)?.incoming?.socket?.remoteAddress;
+}
+
+/**
+ * The client address rate limits are keyed on. Every trusted proxy appends the address it
+ * received the request from to `x-forwarded-for`, so the client is the entry
+ * `trustedProxyHops()` places from the right; anything further left was written by the
+ * client and is ignored (a spoofed prefix can neither dodge a limit nor spend a chosen
+ * victim's quota). If the chain is shorter than the configured hops, its left-most entry
+ * is used. With 0 hops, or without the header, the TCP peer address is used.
+ * `x-real-ip` is never trusted: a client can set it and ACA's ingress does not overwrite it.
  */
 export function clientIp(c: Context): string {
-	const forwardedFor = c.req.header('x-forwarded-for')?.split(',')[0]?.trim();
-	return forwardedFor || c.req.header('x-real-ip') || 'unknown';
+	const hops = trustedProxyHops();
+	if (hops > 0) {
+		const chain = (c.req.header('x-forwarded-for') ?? '')
+			.split(',')
+			.map((entry) => entry.trim())
+			.filter(Boolean);
+		if (chain.length > 0) return chain[Math.max(0, chain.length - hops)];
+	}
+	return socketAddress(c) || UNKNOWN_CLIENT;
 }
 
 /**
@@ -318,13 +429,17 @@ export async function requireBearerAuth(c: Context, next: Next): Promise<Respons
 	}
 
 	const token = authHeader.slice(7);
-	if (!token) {
+	// Shape check before any lookup or budget: a string that cannot be a GitHub token is
+	// refused outright. Server-issued token types belong here too, dispatched before the
+	// GitHub path so they never spend GitHub budget (see tokenFormat.ts).
+	if (!token || classifyBearerToken(token) !== 'github') {
 		return c.json({ error: 'Unauthorized' }, 401);
 	}
 
-	const user = await resolveGitHubToken(token);
+	const ip = clientIp(c);
+	const user = await resolveGitHubToken(token, ip);
 	if (user === THROTTLED) {
-		c.header('Retry-After', String(githubCheckRetryAfterSeconds()));
+		c.header('Retry-After', String(githubCheckRetryAfterSeconds('bearer', ip)));
 		return c.json({ error: 'Too many requests' }, 429);
 	}
 	if (!user) {

@@ -8,6 +8,10 @@ All notable changes to the VS Code extension will be documented in this file.
 - Usage Analysis → Activity: a new **Cost by Task Category** card shows what each kind of work (Coding, Debugging, Delegation, …) cost today, over the last 30 days, this month or last month, next to its share of the tokens and its cost per session. A category whose share of the cost is well above its share of the tokens gets called out, since it runs on more expensive models. Sessions that mix kinds of work are split the same way as the Chart view's **By Task** split
 - Team Server: when a task you keep repeating is also one of your team's top skill candidates, hit by several teammates, a notification offers to turn it into a skill and drafts the skill-creation prompt (with your own example prompts) in a new chat for review. The match happens on your machine against the team's anonymous candidate hashes; nothing new is uploaded. At most once a week, dismissible per task, and off with `aiEngineeringFluency.teamSkillCandidates.notificationsEnabled` (#3048)
 
+### Security
+- Settings that control where usage data and credentials are sent (every `aiEngineeringFluency.backend.*` setting) and `sampleDataDirectory` are now user-level only: a value in a workspace or folder `.vscode/settings.json` is ignored. Set them in your User settings. They are also restricted in untrusted workspaces.
+- The Team Server endpoint must use `https://` (`http://` only for `localhost`, `127.0.0.1` or `[::1]`); requests to any other endpoint are refused before they are sent. The Azure storage account name must be a valid account name (3-24 lowercase letters and numbers) before a storage URL is built.
+
 ## [0.22.1] - 2026-12-12
 
 ### Bug Fixes

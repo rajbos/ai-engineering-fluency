@@ -3,6 +3,7 @@
  * and the stored backend shared key. Each runs once, recorded in globalState.
  */
 import * as vscode from 'vscode';
+import { isUserLevelOnlySetting, readUserLevelSetting } from './userLevelSettings';
 
 const SETTINGS_MIGRATION_DONE_KEY = 'settingsMigrationFromCopilotTokenTrackerDone';
 
@@ -56,7 +57,9 @@ export async function migrateSettingsIfNeeded(context: vscode.ExtensionContext, 
       await newCfg.update(key, insp.globalValue, vscode.ConfigurationTarget.Global);
       migrated++;
     }
-    if (insp?.workspaceValue !== undefined) {
+    // Backend and sample-data settings are user-level only (userLevelSettings.ts); a
+    // workspace value is never carried over, and VS Code would refuse to write it.
+    if (insp?.workspaceValue !== undefined && !isUserLevelOnlySetting(key)) {
       await newCfg.update(key, insp.workspaceValue, vscode.ConfigurationTarget.Workspace);
       migrated++;
     }
@@ -84,7 +87,7 @@ export async function migrateSecretsIfNeeded(context: vscode.ExtensionContext, l
   }
 
   try {
-    const storageAccount = vscode.workspace.getConfiguration('aiEngineeringFluency').get<string>('backend.storageAccount', '');
+    const storageAccount = readUserLevelSetting<string>(vscode.workspace.getConfiguration('aiEngineeringFluency'), 'backend.storageAccount', '');
     if (storageAccount) {
       const oldKey = `copilotTokenTracker.backend.storageSharedKey:${storageAccount}`;
       const newKey = `aiEngineeringFluency.backend.storageSharedKey:${storageAccount}`;
