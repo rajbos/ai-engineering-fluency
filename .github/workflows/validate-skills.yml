@@ -63,7 +63,7 @@ jobs:
           # Find changed files in .github/skills and extract skill directories.
           # Filtered in jq, not grep: grep exits 1 on no match, which under
           # pipefail fails the job when no skill directory changed.
-          SKILLS=$(git diff --name-only $BASE $HEAD | \
+          SKILLS=$(git diff --name-only "$BASE" "$HEAD" | \
             jq -R -s -c '[split("\n")[]
               | select(startswith(".github/skills/"))
               | select(. != ".github/skills/README.md"
