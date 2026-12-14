@@ -6,7 +6,7 @@
  *  - Bounded-cache behavior: sweepExpiredAuthEntries and the per-map entry
  *    cap with oldest-first eviction
  *  - requireBearerAuth middleware: Authorization header handling and
- *    x-forwarded-for normalization
+ *    trusted-hop x-forwarded-for selection
  *
  * The GitHub API is never called: globalThis.fetch is replaced with a mock.
  * The database layer is real (node:sqlite) but pointed at a temp directory
@@ -98,7 +98,7 @@ let nextGithubId = 1000;
 let tokenSeq = 0;
 function uniqueToken(label: string): string {
 	nextGithubId++;
-	return `tok-${label}-${tokenSeq++}`;
+	return `gho_fixture00000000000000000000000000000-${label}-${tokenSeq++}`;
 }
 
 // ── suite setup ───────────────────────────────────────────────────────────────
@@ -423,59 +423,58 @@ describe('requireBearerAuth', () => {
 	}
 
 	test('rejects a request without an Authorization header', async () => {
-		const res = await request({ 'x-real-ip': 'mw-noheader' });
+		const res = await request({ 'x-forwarded-for': 'mw-noheader' });
 		assert.equal(res.status, 401);
 		assert.deepEqual(await res.json(), { error: 'Unauthorized' });
 	});
 
 	test('rejects a non-Bearer Authorization header', async () => {
-		const res = await request({ 'x-real-ip': 'mw-basic', Authorization: 'Basic dXNlcjpwYXNz' });
+		const res = await request({ 'x-forwarded-for': 'mw-basic', Authorization: 'Basic dXNlcjpwYXNz' });
 		assert.equal(res.status, 401);
 	});
 
 	test('rejects an empty Bearer token without calling GitHub', async () => {
 		const callsBefore = fetchCount();
-		const res = await request({ 'x-real-ip': 'mw-empty', Authorization: 'Bearer ' });
+		const res = await request({ 'x-forwarded-for': 'mw-empty', Authorization: 'Bearer ' });
 		assert.equal(res.status, 401);
 		assert.equal(fetchCount(), callsBefore, 'an empty token must be rejected before any GitHub call');
 	});
 
 	test('rejects an invalid token with 401', async () => {
 		fetchImpl = () => httpError(401);
-		const res = await request({ 'x-real-ip': 'mw-badtoken', Authorization: `Bearer ${uniqueToken('mwbad')}` });
+		const res = await request({ 'x-forwarded-for': 'mw-badtoken', Authorization: `Bearer ${uniqueToken('mwbad')}` });
 		assert.equal(res.status, 401);
 	});
 
 	test('accepts a valid token and exposes the user to downstream handlers', async () => {
 		fetchImpl = () => ghUser({ id: 43001, login: 'middleware-user' });
-		const res = await request({ 'x-real-ip': 'mw-valid', Authorization: `Bearer ${uniqueToken('mwok')}` });
+		const res = await request({ 'x-forwarded-for': 'mw-valid', Authorization: `Bearer ${uniqueToken('mwok')}` });
 		assert.equal(res.status, 200);
 		assert.deepEqual(await res.json(), { login: 'middleware-user' });
 	});
 
-	test('rate-limits by the first IP of a comma-separated x-forwarded-for chain', async () => {
-		// Exhaust the per-IP budget using varying proxy chains behind the same client IP.
+	test('rate-limits by the right-most x-forwarded-for entry (the one ACA ingress appended)', async () => {
+		// The client prepends whatever it likes; ingress appends the address it saw.
 		for (let i = 0; i < IP_RATE_MAX; i++) {
-			const res = await request({ 'x-forwarded-for': `xff-client , 10.0.0.${i % 250}` });
+			const res = await request({ 'x-forwarded-for': `10.0.0.${i % 250}, spoofed-${i}, xff-client` });
 			assert.equal(res.status, 401, 'pre-limit requests fail auth, not rate limiting');
 		}
 
-		// Same client IP with a different proxy tail — only first-IP normalization
-		// maps this onto the exhausted bucket.
-		const blocked = await request({ 'x-forwarded-for': 'xff-client, 172.16.0.1, 192.168.0.1' });
+		// A different client-written prefix cannot escape the exhausted bucket.
+		const blocked = await request({ 'x-forwarded-for': 'fresh-looking-ip, 172.16.0.1, xff-client' });
 		assert.equal(blocked.status, 429);
 		assert.deepEqual(await blocked.json(), { error: 'Too many requests' });
 
-		// A different client IP behind the same proxy is not affected.
-		const other = await request({ 'x-forwarded-for': 'xff-other-client, 10.0.0.1' });
-		assert.equal(other.status, 401, 'a different client IP must not share the exhausted bucket');
+		// Naming the exhausted address as a spoofed prefix does not spend or hit its bucket.
+		const other = await request({ 'x-forwarded-for': 'xff-client, xff-other-client' });
+		assert.equal(other.status, 401, 'a different real client must not share the exhausted bucket');
 	});
 
-	test('falls back to x-real-ip when x-forwarded-for is absent', async () => {
+	test('ignores x-real-ip: a client cannot pick its bucket with it', async () => {
 		for (let i = 0; i < IP_RATE_MAX; i++) {
-			await request({ 'x-real-ip': 'mw-realip-bucket' });
+			await request({ 'x-forwarded-for': 'mw-realip-bucket', 'x-real-ip': `rotating-${i}` });
 		}
-		const blocked = await request({ 'x-real-ip': 'mw-realip-bucket' });
+		const blocked = await request({ 'x-forwarded-for': 'mw-realip-bucket', 'x-real-ip': 'yet-another' });
 		assert.equal(blocked.status, 429);
 	});
 });
