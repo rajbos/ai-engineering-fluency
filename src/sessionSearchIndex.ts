@@ -28,6 +28,7 @@ import {
 } from './tokenEstimation';
 import { safeJsonParse } from './utils/jsonParse';
 import { isUnsafeObjectKey } from './utils/protoGuard';
+import { mkdirPrivate, writePrivateTempFile } from './utils/privateFs';
 import { isObject } from './utils/typeGuards';
 
 /** Bump when the on-disk shape changes; a mismatched file is discarded and rebuilt. */
@@ -531,13 +532,16 @@ export async function loadSearchIndexFromDisk(indexPath: string): Promise<Search
 	}
 }
 
-/** Compact, then write atomically (temp file + rename) so readers never see a partial index. */
+/**
+ * Compact, then write atomically (temp file + rename) so readers never see a partial index.
+ * The index holds prompt text, so the file is owner-only (DA-01).
+ */
 export async function saveSearchIndexToDisk(index: SearchIndex, indexPath: string): Promise<void> {
 	compactIndex(index);
-	await fs.promises.mkdir(path.dirname(indexPath), { recursive: true });
+	await mkdirPrivate(path.dirname(indexPath));
 	const tmpPath = `${indexPath}.${process.pid}.tmp`;
 	try {
-		await fs.promises.writeFile(tmpPath, serializeIndex(index), 'utf8');
+		await writePrivateTempFile(tmpPath, serializeIndex(index));
 		await fs.promises.rename(tmpPath, indexPath);
 	} catch (error) {
 		await fs.promises.rm(tmpPath, { force: true }).catch(() => undefined);

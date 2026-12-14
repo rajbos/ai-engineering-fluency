@@ -15,6 +15,7 @@ import * as path from 'path';
 import * as os from 'os';
 import type { BudgetConfig } from '../../src/budgets';
 import { writeFileAtomic } from './cliCache';
+import { mkdirPrivateSync } from './privateFsSync';
 
 /**
  * Weekly digest webhook config (issue #2804 §4) — the `digest` block of cli-config.json,
@@ -75,7 +76,7 @@ export function loadCliConfig(configPath: string = getConfigPath()): CliConfig {
 
 /** Writes the config file atomically. Throws on failure. */
 export function saveCliConfig(config: CliConfig, configPath: string = getConfigPath()): void {
-	fs.mkdirSync(path.dirname(configPath), { recursive: true });
+	mkdirPrivateSync(path.dirname(configPath));
 	writeFileAtomic(configPath, JSON.stringify({ ...config, version: CLI_CONFIG_VERSION }, null, '\t') + '\n');
 }
 

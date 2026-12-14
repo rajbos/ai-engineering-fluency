@@ -5,9 +5,9 @@
 		"moduleResolution": "node",
 		"outDir": "lib",
 		"declaration": true,
-		"declarationMap": true,
-		"sourceMap": true
+		"declarationMap": false,
+		"sourceMap": false
 	},
 	"include": ["src/**/*.ts"],
-	"exclude": ["node_modules", "dist", "lib"]
+	"exclude": ["node_modules", "dist", "lib", "src/test/**"]
 }

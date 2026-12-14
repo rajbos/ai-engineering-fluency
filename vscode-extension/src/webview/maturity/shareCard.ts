@@ -23,6 +23,17 @@ export function buildShareCardHeaderHtml(lastUpdated: string): string {
 }
 
 /**
+ * Marks markup that may show on the Fluency Score screen but must never reach an export
+ * (PNG, PDF, PowerPoint): repository and workspace names, for example.
+ */
+export const SHARE_EXCLUDE_ATTR = 'data-share-exclude';
+
+/** Removes every share-excluded element from an export clone before it is rendered to an image. */
+export function removeShareExcluded(root: Element): void {
+  root.querySelectorAll(`[${SHARE_EXCLUDE_ATTR}]`).forEach((el) => el.remove());
+}
+
+/**
  * The CSS text for the off-screen export card container. Kept as a constant so
  * the PNG export composes its card from a single, stable value that
  * snapshot-style assertions can pin.

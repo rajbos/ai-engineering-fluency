@@ -1508,6 +1508,15 @@ export interface AutomaticCompactionStats {
   };
 }
 
+/** One task category's totals in a Usage Analysis period (see `taskCategoryCost.ts`). */
+export interface TaskCategoryCostTotals {
+  tokens: number;
+  /** Weighted: a session split 60/40 across two categories counts 0.6 and 0.4. */
+  sessions: number;
+  /** Exact Copilot billing where known, otherwise the provider-rate estimate. */
+  costUsd: number;
+}
+
 export interface UsageAnalysisPeriod {
   sessions: number;
   /** Summed Copilot Fusion routing rollup across the period's sessions. Absent when none routed. */
@@ -1569,6 +1578,11 @@ export interface UsageAnalysisPeriod {
   /** Weighted task-category session totals for the period. */
   taskCategoryPrimarySessions?: Partial<Record<TaskCategory, number>>;
   taskCategoryWeightedSessions?: Partial<Record<TaskCategory, number>>;
+  /**
+   * Tokens, weighted sessions and cost per task category for the period, split by each
+   * session's category shares (`taskCategoryCost.ts`). Absent when no session was merged in.
+   */
+  taskCategoryCost?: { [category: string]: TaskCategoryCostTotals };
   /**
    * Per-model efficiency metrics aggregated across the period's sessions
    * (issue #1649). Absent when no session in the period carried

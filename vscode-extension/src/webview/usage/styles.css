@@ -2340,3 +2340,49 @@ background: var(--bg-tertiary);
 .ratio-better { color: var(--success-fg); }
 .ratio-worse { color: var(--error-fg); }
 .ratio-neutral { color: var(--text-secondary); }
+
+/* Cost by Task Category (taskCostSection.ts) */
+.task-cost-controls {
+	margin: 8px 0 12px;
+}
+
+.task-cost-note {
+	margin: 0 0 10px;
+	padding: 8px 10px;
+	border-left: 3px solid var(--warning-fg);
+	background: var(--bg-secondary);
+	border-radius: 4px;
+	font-size: 12px;
+	color: var(--text-primary);
+}
+
+.task-cost-empty {
+	color: var(--text-muted);
+	font-size: 12px;
+}
+
+.task-cost-share {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 120px;
+}
+
+.task-cost-share-track {
+	flex: 1;
+	height: 8px;
+	background: var(--bg-secondary);
+	border-radius: 4px;
+	overflow: hidden;
+}
+
+.task-cost-share-fill {
+	height: 100%;
+	border-radius: 4px;
+}
+
+.task-cost-share > span {
+	min-width: 36px;
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+}

@@ -165,3 +165,14 @@ Document any new threat type with:
 - A short comment explaining the attack and why it is dangerous.
 - An example of the Unicode code points or patterns being detected.
 - A human-readable finding message added to the `findings` list.
+
+---
+
+# Privileged Triggers Need an Allowlist Entry
+
+`pull_request_target`, `workflow_run` and `issue_comment` run the default branch's
+workflow with secrets and a writable token on behalf of outside input. Prefer
+`pull_request`. When one is really needed (e.g. `ui-checks-comment.yml` posting a
+comment from a `pull_request` run's artifact), add the file to `ALLOWLIST` in
+`.github/workflows/scripts/check-privileged-triggers.mjs` with the reason, and never
+check out or fetch the PR head in it. `privileged-triggers.yml` enforces both.

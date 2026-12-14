@@ -49,7 +49,7 @@ jobs:
       npm-verify-relevant: ${{ github.event_name == 'push' || steps.filter.outputs.npm-verify-relevant == 'true' }}
     steps:
       - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -75,7 +75,7 @@ jobs:
               # test -> run-node-unit-tests.js, check:contract ->
               # validate-webview-contract.js, check:duplicates ->
               # check-code-duplication.js, check:interaction ->
-              # interaction-smoke.js. Narrowing this glob would let a change to
+              # interaction-smoke.js, check:xss -> webview-xss-sentinel.js. Narrowing this glob would let a change to
               # the unit-test runner or the contract validator skip CI, so the
               # whole directory stays in scope deliberately.
               - 'scripts/**'
@@ -177,7 +177,7 @@ jobs:
     if: github.event_name == 'pull_request' && needs.check-changes.outputs.coverage-relevant == 'true'
     steps:
     - name: Harden the runner (Block all outbound calls except allowed)
-      uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+      uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
       with:
         egress-policy: block
         allowed-endpoints: >
@@ -217,7 +217,7 @@ jobs:
     if: needs.check-changes.outputs.duplication-relevant == 'true'
     steps:
     - name: Harden the runner (Audit all outbound calls)
-      uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+      uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
       with:
         egress-policy: audit
 
@@ -225,7 +225,7 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
     - name: Setup Node.js
-      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version-file: '.nvmrc'
 
@@ -245,7 +245,7 @@ jobs:
     if: needs.check-changes.outputs.npm-verify-relevant == 'true'
     steps:
     - name: Harden the runner (Block all outbound calls except allowed)
-      uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+      uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
       with:
         egress-policy: block
         allowed-endpoints: >
@@ -257,7 +257,7 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
     - name: Setup Node.js
-      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version-file: '.nvmrc'
 
@@ -280,7 +280,7 @@ jobs:
 
     steps:
     - name: Harden the runner (Block all outbound calls except allowed)
-      uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+      uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
       with:
         egress-policy: block
         # Allowlist inferred from the harden-runner audit output of the 10 most
@@ -308,7 +308,7 @@ jobs:
         version: '11.2.2'
 
     - name: Setup Node.js
-      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version-file: '.nvmrc'
         cache: 'pnpm'
@@ -485,10 +485,11 @@ jobs:
     # changelog sections that become the GitHub release notes;
     # fetch-copilot-memories.test.js covers that script's pure helpers.
     # desktop-visual-diff.test.js covers the desktop screenshot helpers.
+    # webview-xss-sentinel.test.js covers the WV-01 check's poisoning helpers.
     # (loc-stats.test.js runs in its own loc-stats.yml workflow.)
     - name: Run repository script tests
       shell: bash
-      run: node --test scripts/release-changelog.test.js scripts/sync-changelog.test.js scripts/fetch-copilot-memories.test.js scripts/bump-vscode-types.test.js scripts/desktop-visual-diff.test.js
+      run: node --test scripts/release-changelog.test.js scripts/sync-changelog.test.js scripts/fetch-copilot-memories.test.js scripts/bump-vscode-types.test.js scripts/desktop-visual-diff.test.js scripts/webview-xss-sentinel.test.js
 
     - name: Verify build outputs exist
       shell: bash
@@ -542,7 +543,7 @@ jobs:
 
     steps:
     - name: Harden the runner (Audit all outbound calls)
-      uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+      uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
       with:
         egress-policy: audit
 
@@ -556,7 +557,7 @@ jobs:
 
     # No package-manager cache on Windows (as in the former build.yml Windows leg).
     - name: Setup Node.js
-      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: '24.x'
 
@@ -615,7 +616,7 @@ jobs:
     
     steps:
     - name: Harden the runner (Block all outbound calls except allowed)
-      uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+      uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
       with:
         egress-policy: block
         # Allowlist inferred from the harden-runner audit output of the sampled
@@ -635,7 +636,7 @@ jobs:
       with:
         version: '11.2.2'
     - name: Setup Node.js
-      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version-file: '.nvmrc'
         cache: 'pnpm'
@@ -696,7 +697,7 @@ jobs:
       cancel-in-progress: true
     steps:
     - name: Harden the runner (Audit all outbound calls)
-      uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+      uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
       with:
         egress-policy: audit
 
@@ -720,7 +721,7 @@ jobs:
         version: '11.2.2'
 
     - name: Setup Node.js
-      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version-file: '.nvmrc'
         cache: 'pnpm'
@@ -783,6 +784,13 @@ jobs:
       if: needs.check-changes.outputs.ci-relevant == 'true'
       working-directory: vscode-extension
       run: pnpm run check:interaction
+
+    # WV-01 (docs/SECURITY-TESTING.md): every panel renders hostile session
+    # strings as text, never as markup or script.
+    - name: Webview XSS sentinel (hostile strings render as text)
+      if: needs.check-changes.outputs.ci-relevant == 'true'
+      working-directory: vscode-extension
+      run: pnpm run check:xss
 
     - name: Visual view diff vs merge base
       id: visual
@@ -870,7 +878,7 @@ jobs:
       contents: read
     steps:
     - name: Harden the runner (Audit all outbound calls)
-      uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+      uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
       with:
         egress-policy: audit
 
@@ -885,7 +893,7 @@ jobs:
         version: '11.2.2'
 
     - name: Setup Node.js
-      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version-file: '.nvmrc'
         cache: 'pnpm'
@@ -928,7 +936,7 @@ jobs:
     if: always()
     steps:
       - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 

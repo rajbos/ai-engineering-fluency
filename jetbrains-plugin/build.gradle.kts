@@ -17,9 +17,9 @@ import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.TaskAction
 
 plugins {
-    // Pinned below CodeQL's current Kotlin version ceiling: the CodeQL analysis
-    // job fails on 2.4.20 with "Kotlin version 2.4.20 is too recent". Keep the
-    // last known-good Kotlin line until CodeQL adds support for 2.4.20+.
+    // CodeQL 2.27.6 supports Kotlin < 2.4.30 and rejects 2.5.0.
+    // Keep this version and the ceiling in .github/dependabot.yml aligned
+    // until the CodeQL extractor supports newer Kotlin releases.
     kotlin("jvm") version "2.4.21"
     id("org.jetbrains.intellij.platform") version "2.20.1"
 }
