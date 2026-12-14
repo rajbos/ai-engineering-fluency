@@ -34,7 +34,7 @@ The data is sensitive (session titles, repositories, token counts, costs), so:
   ```
 
 - **Bearer-token auth on every request.** On start the server generates a random token and
-  prints it once (it is never stored), or you set one with `--token`. Every request must send
+  prints it once (it is never stored), or you set one with `--token` (not printed back). Every request must send
   `Authorization: Bearer <token>`; a missing or wrong token gets `401` with a
   `WWW-Authenticate: Bearer` header. The comparison is constant-time.
 

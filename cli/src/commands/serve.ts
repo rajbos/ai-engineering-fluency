@@ -823,7 +823,11 @@ export const serveCommand = new Command('serve')
 			process.stderr.write(`${chalk.yellow(t('serve.remoteWarning', host))}\n`);
 		}
 		console.log(chalk.bold.cyan(t('serve.banner.listening', handle.url)));
-		console.log(chalk.dim(t('serve.banner.token', handle.token)));
+		// Only a generated token is shown, since the user has no other way to learn it. A token
+		// passed with --token is already known, and echoing it would put it in service logs (CL-02).
+		if (options.token === undefined) {
+			console.log(chalk.dim(t('serve.banner.token', handle.token)));
+		}
 		console.log(chalk.dim(t('serve.banner.endpoints')));
 		console.log(chalk.dim(t('serve.banner.docs', handle.url)));
 		// The HTTP server keeps the process alive; Ctrl+C/SIGTERM save the parse cache and exit

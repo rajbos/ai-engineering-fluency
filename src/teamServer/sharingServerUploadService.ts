@@ -6,6 +6,7 @@
 import { safeStringifyError } from '../utils/errors';
 import type { SharingServerActivity } from './sharingServerActivity';
 import type { PracticeInsightsUpload } from '../teamInsights';
+import { parseTeamSkillCandidates, type TeamSkillCandidate } from '../teamSkillCandidates';
 
 export type { SharingServerActivity };
 export type { PracticeInsightsUpload };
@@ -258,6 +259,35 @@ export class SharingServerUploadService {
 		} catch (e: unknown) {
 			warn(`Sharing server fluency-score upload failed: ${safeStringifyError(e)}`);
 			return false;
+		}
+	}
+
+	/**
+	 * Read the team's top skill candidates (hashes and counts only) from the existing
+	 * authenticated `/api/team-insights` projection, for the client-side match in
+	 * src/teamSkillCandidates.ts. Best-effort: any failure (older server, HTTP error,
+	 * unexpected body) is logged and yields an empty list, never an error.
+	 */
+	async fetchTeamSkillCandidates(
+		endpointUrl: string,
+		githubToken: string,
+		days: 7 | 30 | 90,
+		log: (msg: string) => void,
+	): Promise<TeamSkillCandidate[]> {
+		const url = `${endpointUrl.replace(/\/$/, '')}/api/team-insights?days=${days}`;
+		try {
+			const response = await fetch(url, {
+				headers: { 'Authorization': `Bearer ${githubToken}` },
+				signal: AbortSignal.timeout(this.requestTimeoutMs),
+			});
+			if (!response.ok) {
+				log(`Sharing server team skill candidates: HTTP ${response.status}, skipping`);
+				return [];
+			}
+			return parseTeamSkillCandidates(await response.json());
+		} catch (e: unknown) {
+			log(`Sharing server team skill candidates: ${safeStringifyError(e)}, skipping`);
+			return [];
 		}
 	}
 }
