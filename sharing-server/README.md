@@ -13,7 +13,7 @@ the published npm package).
 
 ```
 [VS Code Extension]  ──Bearer token──►  POST /api/upload
-                         (GitHub session)       │
+                     (upload token aef_…)       │
                                         [Sharing Server]
                                                │
                                          SQLite DB (./data/)
@@ -24,10 +24,17 @@ the published npm package).
 The dashboard pages are responsive: sign in from a phone browser and the header,
 stat cards, charts and upload breakdown reflow to fit the screen.
 
-**The extension already holds a GitHub OAuth session** (the same one used by Copilot
-and GitHub PR statistics). When you configure a sharing server endpoint URL, the
-extension automatically uses that token for uploads — no API keys, no copy-paste,
-no new consent required.
+**Clients upload with a server-issued upload token.** Each member signs in to the
+dashboard with GitHub, creates an upload token under **Upload tokens** (shown once,
+revocable, optional expiry) and pastes it into their client: in VS Code with
+**AI Engineering Fluency: Set Team Server Upload Token** (stored in VS Code's secret
+storage), or as the GitHub Action's `sharing-server-token` secret. The server stores
+only a SHA-256 of each token.
+
+Older clients sent the user's GitHub sign-in token instead. The server accepts that only
+when the operator sets `ALLOW_GITHUB_TOKEN_UPLOADS=true` (see [Upgrading](#upgrading-to-upload-tokens)),
+because a GitHub token from *any* app the user ever authorized would otherwise act as a
+credential for this server.
 
 ## Quick start with Docker Compose
 
@@ -97,8 +104,9 @@ In VS Code settings (JSON):
 
 Or search for **AI Engineering Fluency: Backend** in the Settings UI and fill in the fields.
 
-That's it. The extension will start uploading data automatically. No authentication
-prompt — it reuses your existing GitHub session.
+Then sign in to the dashboard, create an upload token under **Upload tokens**, and run
+**AI Engineering Fluency: Set Team Server Upload Token** in VS Code to paste it. The
+extension uploads with that token from then on.
 
 ## Building from source
 
@@ -187,8 +195,9 @@ stubbed GitHub access, never production data or live GitHub; see the
 | `BASE_URL` | ✅ | Public base URL of the server (no trailing slash) |
 | `PORT` | ❌ | HTTP port (default: `3000`) |
 | `DB_PATH` | ❌ | SQLite database path (default: `/data/sharing.db`) |
-| `ALLOWED_GITHUB_ORG` | ❌ | If set, only members of this GitHub org can upload data |
-| `GITHUB_ORG_CHECK_TOKEN` | ❌ | Server PAT for the `ALLOWED_GITHUB_ORG` membership check (works under SAML SSO). Also lets the server re-check signed-in dashboard users every 10 minutes and end the sessions of anyone who has left the org; without it, dashboard membership is checked only at sign-in |
+| `ALLOWED_GITHUB_ORG` | ❌ | If set, only members of this GitHub org can sign in and upload data. Upload tokens are refused once their owner is no longer a member (see `GITHUB_ORG_CHECK_TOKEN`) |
+| `GITHUB_ORG_CHECK_TOKEN` | ❌ | Server PAT (classic, `read:org`, SSO-authorized for the org) for the `ALLOWED_GITHUB_ORG` membership check. With it, signed-in dashboard users and upload-token owners are re-checked with GitHub every 10 minutes, so a leaver's sessions end and their upload tokens stop working within that window. Without it, dashboard membership is checked only at sign-in, and upload tokens are honoured only for 30 days after the owner's last dashboard sign-in |
+| `ALLOW_GITHUB_TOKEN_UPLOADS` | ❌ | `true` to also accept raw GitHub tokens as API bearer tokens (clients from before upload tokens). **Default off.** Logs a warning on every start while on; see [Upgrading](#upgrading-to-upload-tokens) |
 | `TRUSTED_PROXY_HOPS` | ❌ | Number of trusted reverse proxies in front of the server (default `1`, right for Azure Container Apps' ingress). The client address for rate limits is the `x-forwarded-for` entry this many places from the right; `0` uses the TCP peer address. See [Client address behind a proxy](#client-address-behind-a-proxy). |
 | `ADMIN_GITHUB_LOGINS` | ❌ | Comma-separated GitHub logins to grant admin access (e.g. `alice,bob`, case-insensitive). Each login is bound to the GitHub user ID that first signs in with it; see [Admin role](#admin-role-logins-bound-to-github-ids). When this or `ADMIN_GITHUB_IDS` is set, the configuration is authoritative: entitled users get admin, all others do not. Leave both unset to manage admins manually via SQLite. |
 | `ADMIN_GITHUB_IDS` | ❌ | Optional comma-separated numeric GitHub user IDs that are admin without a login binding (e.g. `583231`). |
@@ -230,7 +239,7 @@ and any pinned IDs. Bindings never appear on member pages.
 
 ```
 POST /api/upload
-Authorization: Bearer <github-token>
+Authorization: Bearer <upload-token>
 Content-Type: application/json
 
 [
@@ -281,7 +290,9 @@ uploads are safe and idempotent.
 | `GET` | `/auth/github` | Public | Dashboard login (OAuth redirect) |
 | `GET` | `/auth/github/callback` | Public | OAuth callback |
 | `GET` | `/auth/logout` | Session | Clear session |
-| `GET` | `/dashboard` | Session cookie | Web dashboard |
+| `GET` | `/dashboard` | Session cookie | Web dashboard (includes the **Upload tokens** card) |
+| `POST` | `/dashboard/upload-tokens` | Session cookie + CSRF token | Create an upload token for the signed-in user (form: `label`, `expires` = `30`/`90`/`365`/`never`); the response page shows the token once. Audit-logged (`upload-token.create`, never the token or hash) |
+| `POST` | `/dashboard/upload-tokens/:id/revoke` | Session cookie + CSRF token | Revoke one of the signed-in user's own tokens; audit-logged (`upload-token.revoke`) |
 | `GET` | `/team?days=30` | Session cookie | Identity-free Team Insights page |
 | `GET` | `/ai-spend?period=YYYY-MM` | Session cookie | AI spend panel — per-repository team aggregates reported by the PR AI-cost GitHub Action |
 | `GET` | `/team/export?days=30&format=csv` | Session cookie | Team Insights download (`csv` or `json`), using the same safe projection |
@@ -289,10 +300,12 @@ uploads are safe and idempotent.
 | `POST` | `/api/repos/:owner/:repo/ai-spend` | Bearer token | Store a repo-level AI-spend aggregate (optionally keyed to a PR); allowlisted aggregate fields only — see [docs/specs/pr-ai-cost-action.md](../docs/specs/pr-ai-cost-action.md). Trust model: any authenticated team member may report for any repo slug (no repo-ownership check, by design — see [TEAM-DATA-SCOPE.md](../docs/sharing-server/TEAM-DATA-SCOPE.md#repo-ai-spend-issue-2805)); rows are per-uploader, idempotent and rate-limited, and per-user rows are never exposed |
 | `GET` | `/api/repos/:owner/:repo/ai-spend?period=YYYY-MM[&pr=N]` | Bearer token | Identity-free team aggregate of reported AI spend for one repo+month (or PR) |
 | `GET` | `/api/team/budget?monthKey=YYYY-MM` | Bearer token | Team-aggregate budget status for one UTC month (`budget: null` when unset); the same card renders on `/team` |
-| `PUT` | `/api/team/budget` | Bearer token, **admin** | Upsert the advisory monthly team budget `{ monthKey?, kind: "tokens"\|"cost_usd", limit, warningPct?, exceededPct? }`; writes an audit-log entry |
-| `DELETE` | `/api/team/budget?kind=…[&monthKey=…]` | Bearer token, **admin** | Clear one budget kind for a month; audit-logged |
-| `GET` | `/api/admin/budget/members?monthKey=YYYY-MM` | Bearer token, **admin** | Per-member proximity to the active team budget (`{ userId, login, spent, pct }`, pct desc) — admin-only, also shown on `/admin`; never on member surfaces |
-| `POST` | `/api/admin/digest/send` | Bearer token, **admin** | Send the weekly team digest to the configured `DIGEST_WEBHOOK_URL` now (the scheduler also sends it weekly — see [docs/features/WEEKLY-DIGEST.md](../docs/features/WEEKLY-DIGEST.md)) |
+| `GET` | `/admin` | Session cookie, **admin** | Admin dashboard: all-user usage, per-member budget proximity, admin bindings, and the **Admin actions** forms below |
+| `POST` | `/admin/team-budget` | Session cookie + CSRF token, **admin** | Upsert the advisory monthly team budget (form: `monthKey`, `kind` = `tokens`/`cost_usd`, `limit`, optional `warningPct`, `exceededPct`); audit-logged (`team-budget.upsert`) |
+| `POST` | `/admin/team-budget/clear` | Session cookie + CSRF token, **admin** | Clear one budget kind for a month (form: `monthKey`, `kind`); audit-logged (`team-budget.delete`) |
+| `POST` | `/admin/digest/send` | Session cookie + CSRF token, **admin** | Send the weekly team digest to the configured `DIGEST_WEBHOOK_URL` now (the scheduler also sends it weekly — see [docs/features/WEEKLY-DIGEST.md](../docs/features/WEEKLY-DIGEST.md)); audit-logged (`digest.manual-send`), success or failure |
+| `PUT`, `DELETE` | `/api/team/budget` | — | **Removed admin API**: `403 {"code":"admin_dashboard_only"}` for every caller. Use the `/admin` forms |
+| any | `/api/admin/*` | — | **Removed admin API** (was `GET /api/admin/budget/members`, `POST /api/admin/digest/send`): `403 {"code":"admin_dashboard_only"}` for every caller |
 
 ### Team Insights
 
@@ -497,7 +510,7 @@ and `"moduleResolution": "Node16"` to resolve Hono's ESM exports.
 | `createApp({ navExtra })` | Add links to the built-in page headers, so a page you mount through `extend` is reachable from the UI instead of by URL only. Scoped to that app. Labels are escaped, and an href that is not same-origin once the URL is parsed is dropped. |
 | `createApp({ mountApi, mountDashboard })` | Opt out of the built-in route groups. |
 | `registerSchemaExtension(name, fn)` | Add tables/indexes/migrations. Call before the first `getDb()`. |
-| `requireBearerAuth` | Authenticate with the same GitHub token as `/api/upload`, so your rows share the same `user_id`. |
+| `requireBearerAuth` | Authenticate with the same upload token as `/api/upload` (or a GitHub token when `ALLOW_GITHUB_TOKEN_UPLOADS=true`), so your rows share the same `user_id`. Sets `user` and `authKind` (`'upload-token'` or `'github-token'`) on the context; upload tokens are upload-scoped, so do not let them authorize admin actions. `validateGitHubToken` checks a GitHub token directly and ignores the flag. |
 | `getTeamInsights(viewerId, days)`, `parseTeamDays(raw)` | Reuse the safe Team Insights projection and supported-period parsing. Derive `viewerId` only from server-authenticated identity, never request/query input. |
 | `TeamInsights`, `TeamMember`, `UsageCohort` | Public TypeScript types for the identity-free projection. |
 | `renderNavExtra(c, currentPath)`, `NavLink` | Render the same downstream links inside your own page header, so navigation stays consistent across built-in and custom pages. |
@@ -533,10 +546,24 @@ and `"moduleResolution": "Node16"` to resolve Hono's ESM exports.
 
 ## Security
 
-- **Bearer token auth** — the extension sends your GitHub OAuth token. The server
-  validates it against `GET https://api.github.com/user` and caches the result for
-  10 minutes. Bad tokens are cached for 1 minute to prevent API spam.
-- **CSRF protection** — the dashboard OAuth flow uses a short-lived state cookie.
+- **Bearer token auth** — clients send a server-issued upload token (`aef_` + 256
+  random bits). Only its SHA-256 is stored, with its owner, label, creation and
+  last-use time and optional expiry. Tokens are owner-only, revocable from the
+  dashboard, never reach admin actions, and stop working when the owner fails the
+  `ALLOWED_GITHUB_ORG` check. With `ALLOW_GITHUB_TOKEN_UPLOADS=true` the server also
+  accepts a raw GitHub token, validated against `GET https://api.github.com/user`
+  (cached 10 minutes; bad tokens cached 1 minute). GitHub does not document a way to
+  tell which app issued a token from that call, so that path cannot be limited to
+  this project's clients: it is a migration aid only.
+- **Admin actions are browser-only** — setting or clearing the team budget and sending
+  the digest are forms on `/admin`, authorized server-side from the session's user row
+  (the admin role bound to the GitHub ID at sign-in). No bearer token, GitHub or
+  upload token, reaches an admin action, whatever `ALLOW_GITHUB_TOKEN_UPLOADS` says: the
+  former admin API answers `403` before authenticating.
+- **CSRF protection** — the dashboard OAuth flow uses a short-lived state cookie. The
+  upload-token and admin forms are the only cookie-authenticated POSTs: they refuse
+  cross-site requests (`Sec-Fetch-Site`, `Origin`) and require a CSRF token derived from
+  the session cookie with the server secret.
 - **Signed session cookies** — dashboard sessions use HMAC-SHA256-signed cookies
   storing only `{sub, iat, exp}`. User data is re-read from SQLite on each request.
 - **XSS prevention** — all user-supplied strings are HTML-escaped before rendering.
@@ -545,8 +572,25 @@ and `"moduleResolution": "Node16"` to resolve Hono's ESM exports.
   `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and HSTS. Pages you add
   through `createApp({ extend })` are not covered; apply `secureHeaders` from
   `hono/secure-headers` to them yourself.
-- **No API keys** — authentication is fully managed by GitHub OAuth; there are no
-  API keys to issue, rotate, or leak.
+
+## Upgrading to upload tokens
+
+Servers before upload tokens accepted any valid GitHub token as an API credential. From
+this version, **API bearer auth accepts only server-issued upload tokens unless you set
+`ALLOW_GITHUB_TOKEN_UPLOADS=true`**. Older clients get `401` with
+`{"code":"upload_token_required"}` until they switch.
+
+To upgrade an existing team without breaking uploads:
+
+1. Deploy with `ALLOW_GITHUB_TOKEN_UPLOADS=true`. Nothing changes for clients; the
+   server logs a warning on every start.
+2. Ask each member to sign in to the dashboard, create an upload token, and set it in
+   their client (VS Code: **Set Team Server Upload Token**; desktop app: **Team Server…** ›
+   **Upload token**; GitHub Action: the `sharing-server-token` secret). Clients with an upload token stop sending GitHub tokens.
+3. Remove `ALLOW_GITHUB_TOKEN_UPLOADS` (or set it to `false`) and restart.
+
+New deployments should leave the flag unset. If you use `ALLOWED_GITHUB_ORG`, also set
+`GITHUB_ORG_CHECK_TOKEN` so removed members' tokens stop working within 10 minutes.
 
 ## Privacy note
 

@@ -84,11 +84,11 @@ separation contract in `sharing-server/AGENTS.md`.
 
 ### API
 
-- `PUT /api/team/budget` (admin only): `{ monthKey?, kind, limit, warningPct?, exceededPct? }` → upsert + audit-log entry. `DELETE /api/team/budget?kind=…` clears.
+- Set / clear (admin only): forms on `/admin` (`POST /admin/team-budget` with `monthKey`, `kind`, `limit`, `warningPct?`, `exceededPct?` → upsert + audit-log entry; `POST /admin/team-budget/clear` clears). These replaced `PUT`/`DELETE /api/team/budget`, which now refuse every bearer token.
 - `GET /api/team/budget` (any authenticated team member): current month's `{ kind, limit, spent, pct, state }` for the team aggregate — team-level numbers are already in the team projection, so this is in-contract.
-- `GET /api/admin/budget/members` (admin only, separate admin route per the contract):
-  per-member `{ userId, spent, pct }` for the current month, sorted by pct desc. Never
-  exposed on `/team` or `/api/team-insights`.
+- Per-member proximity (admin only, on the `/admin` page per the contract; the former
+  `GET /api/admin/budget/members` was removed): per-member spend and pct for the current
+  month, sorted by pct desc. Never exposed on `/team` or `/api/team-insights`.
 
 ### Dashboard
 
@@ -102,7 +102,7 @@ separation contract in `sharing-server/AGENTS.md`.
 
 - [x] Migration runs on boot; `team_budgets` table exists; tests in `sharing-server/src/test/teamBudget.test.ts` cover upsert, auth (non-admin 403 on PUT and on the members route, 401 unauthenticated), the audit log, and the dashboard payload.
 - [x] Dashboard card renders `spent / limit`, `pct`, state; renders nothing when no team budget is set (same "render nothing when unset" rule as local hosts).
-- [x] Per-member proximity is admin-only (`/api/admin/budget/members`, `/admin` table); the team projection is unchanged (asserted in the new tests alongside the existing team-projection tests).
+- [x] Per-member proximity is admin-only (`/admin` table); the team projection is unchanged (asserted in the new tests alongside the existing team-projection tests).
 - [x] Budget state uses the shared `budgetStateForPct` semantics (defaults 80/100), mirrored in `sharing-server/src/teamBudget.ts` across the package boundary.
 
 ## 4. Weekly digest webhook (team side implemented; local sender pending)
@@ -140,7 +140,7 @@ weekly summary — local (per user) and team-level (from the sharing server to a
   (1s, 5s, 25s) on 5xx/timeout; failures are logged to the output channel, never shown as
   errors. **Never includes prompt/response content** — aggregate numbers only.
 - Team digest (sharing server): a scheduled job (hourly check in `startServer`, sent on
-  `DIGEST_DAY_OF_WEEK`, or `POST /api/admin/digest/send` for manual runs) posts the team
+  `DIGEST_DAY_OF_WEEK`, or the **Send the weekly digest now** form on `/admin` for manual runs) posts the team
   projection's weekly aggregate to a server-configured webhook (`DIGEST_WEBHOOK_URL`);
   per-member rows are never included (contract), only team totals + the same fields as
   above. Payload schema: [docs/features/WEEKLY-DIGEST.md](../features/WEEKLY-DIGEST.md).

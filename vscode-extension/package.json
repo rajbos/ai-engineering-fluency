@@ -192,6 +192,16 @@
         "category": "AI Engineering Fluency"
       },
       {
+        "command": "aiEngineeringFluency.setTeamServerUploadToken",
+        "title": "%command.setTeamServerUploadToken.title%",
+        "category": "AI Engineering Fluency"
+      },
+      {
+        "command": "aiEngineeringFluency.clearTeamServerUploadToken",
+        "title": "%command.clearTeamServerUploadToken.title%",
+        "category": "AI Engineering Fluency"
+      },
+      {
         "command": "aiEngineeringFluency.copyBackendConfig",
         "title": "%command.copyBackendConfig.title%",
         "category": "AI Engineering Fluency"

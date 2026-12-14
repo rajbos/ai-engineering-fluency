@@ -1227,6 +1227,8 @@ function registerTeamServerIpc(sync: DesktopTeamServerSync): void {
         status: sync.getStatus(),
         signedIn: sync.isSignedIn(),
         signInConfigured: isGitHubSignInConfigured(),
+        // Only whether one is set: the token itself never goes back to the renderer.
+        uploadTokenSet: sync.hasUploadToken(),
     });
     ipcMain.handle('team-server:load', (event) => fromTeamServerWindow(event) ? loadPayload() : undefined);
     ipcMain.handle('team-server:save', (event, settings: unknown) => {
@@ -1247,6 +1249,11 @@ function registerTeamServerIpc(sync: DesktopTeamServerSync): void {
         return true;
     });
     ipcMain.handle('team-server:sign-out', (event) => { if (fromTeamServerWindow(event)) { sync.signOut(); } });
+    ipcMain.handle('team-server:set-upload-token', (event, token: unknown) => {
+        if (!fromTeamServerWindow(event)) { return { error: 'Not allowed.' }; }
+        return sync.setUploadToken(token);
+    });
+    ipcMain.handle('team-server:clear-upload-token', (event) => { if (fromTeamServerWindow(event)) { sync.clearUploadToken(); } });
     ipcMain.handle('team-server:sync-now', async (event) => fromTeamServerWindow(event) ? sync.syncNow() : undefined);
 }
 

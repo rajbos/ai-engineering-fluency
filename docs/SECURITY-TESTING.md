@@ -72,9 +72,9 @@ Each row is a threat and the check that tests or prevents it.
 
 | Check | STRIDE | Threat | Check / pen-test action | Tier | Status |
 |---|---|---|---|---|---|
-| SS-01 | S | Forged or replayed session cookie, bearer token or OAuth callback (state/CSRF) | Fuzz session and token handling; verify OAuth `state` and redirect URI validation; cookie flags (`HttpOnly`, `Secure`, `SameSite`). Session revocation (a per-user `session_epoch`: sign-out ends every session of that user) and the 10-minute org re-check for cookie sessions (needs `GITHUB_ORG_CHECK_TOKEN`; without it membership is checked only at sign-in, as documented) are covered too. Automated in `sharing-server/src/test/authSpoofing.test.ts`, `cookieSecurity.test.ts` and `extendAuth.test.ts` | Manual + PR | Have |
+| SS-01 | S | Forged or replayed session cookie, bearer token or OAuth callback (state/CSRF) | Fuzz session and token handling; verify OAuth `state` and redirect URI validation; cookie flags (`HttpOnly`, `Secure`, `SameSite`). Session revocation (a per-user `session_epoch`: sign-out ends every session of that user) and the 10-minute org re-check for cookie sessions (needs `GITHUB_ORG_CHECK_TOKEN`; without it membership is checked only at sign-in, as documented) are covered too. Bearer auth uses server-issued, hashed, revocable upload tokens; raw GitHub tokens (from any app) only with `ALLOW_GITHUB_TOKEN_UPLOADS=true`, and upload-token owners are re-checked against `ALLOWED_GITHUB_ORG` on use (`uploadTokens.test.ts`). Automated in `sharing-server/src/test/authSpoofing.test.ts`, `cookieSecurity.test.ts` and `extendAuth.test.ts` | Manual + PR | Have |
 | SS-02 | S | Uploader claims another user's identity | Verify identity is derived only from the authenticated principal, never from body or query | PR | Have (`sharing-server/src/test/uploaderIdentity.test.ts`) |
-| SS-03 | T | State-changing routes accept cross-site requests | CSRF test on every non-GET route and on logout/admin actions (`sharing-server/src/test/csrf.test.ts`: routes enumerated from the app; non-GET routes are bearer-only, cookie GET pages are read-only, no CORS) | PR | Have |
+| SS-03 | T | State-changing routes accept cross-site requests | CSRF test on every non-GET route and on logout/admin actions (`sharing-server/src/test/csrf.test.ts`: routes enumerated from the app; non-GET routes are bearer-only except the upload-token and `/admin` forms, which refuse cross-site requests and need a per-session CSRF token; cookie GET pages are read-only, no CORS) | PR | Have |
 | SS-04 | T | Upload payload alters another user's data or injects stored script | Boundary-value and malformed upload tests; stored-XSS sentinel in every uploaded string (`sharing-server/src/test/uploadSecurity.test.ts`) | PR | Have |
 | SS-05 | R | Admin actions leave no audit trail | Review which admin and delete actions are logged and for how long ([review](#ss-05-admin-audit-trail-review)); `auditLog.test.ts` covers the audited actions | Manual + PR | Have |
 | SS-06 | I | IDOR: user A reads user B's personal data via ids or query params | Authorization matrix: anonymous / user A / user B / admin against every route (`sharing-server/src/test/authzMatrix.test.ts`; fails when a new route is not classified) | PR | Have |
@@ -273,16 +273,16 @@ Decision: the sharing server keeps an append-only `audit_log` table in its SQLit
 
 | Action | Trigger | Actor | Detail |
 |---|---|---|---|
-| `team-budget.upsert` | `PUT /api/team/budget` (admin) | admin login | month, kind, limit, thresholds |
-| `team-budget.delete` | `DELETE /api/team/budget` (admin) | admin login | month, kind, rows removed |
-| `digest.manual-send` | `POST /api/admin/digest/send` (admin), success or failure | admin login | period, ok, attempts, HTTP status |
+| `team-budget.upsert` | `POST /admin/team-budget` (admin form) | admin login | month, kind, limit, thresholds |
+| `team-budget.delete` | `POST /admin/team-budget/clear` (admin form) | admin login | month, kind, rows removed |
+| `digest.manual-send` | `POST /admin/digest/send` (admin form), success or failure | admin login | period, ok, attempts, HTTP status |
 | `admin-role.grant` / `admin-role.revoke` | `ADMIN_GITHUB_LOGINS` / `ADMIN_GITHUB_IDS` changes or a bound admin's rename, applied at startup or on sign-in | `env:ADMIN_GITHUB_LOGINS` | affected login |
 | `admin-binding.bind` | a listed login's first sign-in, or startup migration of an existing admin | `env:ADMIN_GITHUB_LOGINS` | login, GitHub user ID, source (`first-sign-in` / `existing-admin`) |
 | `admin-binding.move` / `admin-binding.remove` | startup, for a binding whose login is no longer listed (moved when the bound account now carries a newly listed login) | `env:ADMIN_GITHUB_LOGINS` | login(s), GitHub user ID |
 | `admin-role.binding-mismatch` | sign-in with a listed login by a different GitHub user ID than the one bound to it; admin refused | `env:ADMIN_GITHUB_LOGINS` | login, bound and presented GitHub user IDs |
 
 Not audited, by design: denied requests (401/403), read-only admin pages and APIs
-(`/admin`, `/api/admin/budget/members`), the scheduled digest (no human
+(`/admin`), the scheduled digest (no human
 actor; its last run is in `digest_state` and stdout), and members replacing their **own**
 upload rows on re-upload (`deleteUploadsForDays`, scoped to the authenticated user). There is
 no admin route that deletes another user or their data.

@@ -1,9 +1,11 @@
 /**
  * Upload service for the self-hosted sharing server.
- * Sends daily rollup data to a configured endpoint using a GitHub Bearer token.
+ * Sends daily rollup data to a configured endpoint with a Bearer token: a server-issued upload
+ * token, or (for servers that still allow it) the user's GitHub token. See uploadToken.ts.
  */
 
 import { redactSecretsInText, safeStringifyError } from '../utils/errors';
+import { describeTeamServerFailure } from './uploadToken';
 import type { SharingServerActivity } from './sharingServerActivity';
 import type { PracticeInsightsUpload } from '../teamInsights';
 import { parseTeamSkillCandidates, type TeamSkillCandidate } from '../teamSkillCandidates';
@@ -205,7 +207,7 @@ export class SharingServerUploadService {
 
 				if (!response.ok) {
 					const errorText = await response.text().catch(() => '');
-					const message = `HTTP ${response.status}: ${errorText}`;
+					const message = describeTeamServerFailure(response.status, errorText);
 					warn(`Sharing server upload: ${message}`);
 					return { success: false, entriesUploaded: totalUploaded, message };
 				}
@@ -292,7 +294,7 @@ export class SharingServerUploadService {
 			});
 			if (!response.ok) {
 				const errorText = await response.text().catch(() => '');
-				warn(`Sharing server fluency-score upload: HTTP ${response.status}: ${errorText}`);
+				warn(`Sharing server fluency-score upload: ${describeTeamServerFailure(response.status, errorText)}`);
 				return false;
 			}
 			let body: { ok?: unknown };

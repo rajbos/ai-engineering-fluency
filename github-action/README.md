@@ -78,7 +78,7 @@ per repository, as team aggregates plus each viewer's own share.
 | `github-token` | `${{ github.token }}` | PR read + comment write |
 | `comment-on-pr` | `true` | Set `false` to compute without commenting |
 | `sharing-server-url` | `''` | Empty = comment-only mode |
-| `sharing-server-token` | `''` | Bearer token for the sharing server (needed for `report`/`both`) |
+| `sharing-server-token` | `''` | Upload token for the sharing server (needed for `report`/`both`): create one on the server's dashboard under **Upload tokens** and store it as a repository secret. Use a dedicated token per repository so you can revoke it alone. Servers accept a GitHub token here only with `ALLOW_GITHUB_TOKEN_UPLOADS=true` |
 | `window-days` | `30` | Local session window (`work-items --window`) |
 | `pr-number` | event PR | PR to attribute |
 | `cli-version` | `latest` | CLI version for `npx`, e.g. `0.8.1`. **Pin it** in real repos — the action warns on `latest` |

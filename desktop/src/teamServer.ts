@@ -5,7 +5,8 @@
  * extension's `backend.sharingServer.*` settings do. Everything that decides *what* is uploaded
  * is shared: the rollup builder and the upload payload live in the repo-root
  * `src/teamServer/`, and each session is parsed by the CLI's own session processing. This file
- * only owns the desktop's settings file, its GitHub sign-in, and the sync schedule.
+ * only owns the desktop's settings file, its credentials (a pasted server-issued upload token,
+ * or the legacy GitHub sign-in), and the sync schedule.
  */
 
 import { app, safeStorage } from 'electron';
@@ -13,9 +14,10 @@ import * as path from 'path';
 import { DailyRollupBuilder } from '../../src/teamServer/dailyRollupBuilder';
 import { canonicalTeamServerUrl } from '../../src/teamServer/teamServerEntries';
 import { SharingServerUploadService } from '../../src/teamServer/sharingServerUploadService';
+import { chooseTeamServerBearerToken, isTeamServerUploadToken } from '../../src/teamServer/uploadToken';
 import { buildFluencyScorePayload, type FluencyScoreSource } from '../../src/teamServer/fluencyScorePayload';
 import { buildDesktopUploadEntries } from './teamServerUpload';
-import { createTokenStore, redactSecret, type TokenStore } from './teamServerToken';
+import { createTokenStore, parseUploadTokenInput, redactSecret, uploadFailureMessage, type TokenStore } from './teamServerToken';
 import {
     normalizeTeamServerSettings, publicSettings, readSettingsFile, statusFromLastSync, validateEndpointUrl, writeSettingsFile,
     type StoredSettingsFile, type TeamServerSettings, type TeamServerSnapshot, type TeamServerStatus,
@@ -58,6 +60,7 @@ const INITIAL_SYNC_DELAY_MS = 60 * 1000;
 
 function settingsPath(): string { return path.join(app.getPath('userData'), 'team-server.json'); }
 function tokenPath(): string { return path.join(app.getPath('userData'), 'team-server-token.bin'); }
+function uploadTokenPath(): string { return path.join(app.getPath('userData'), 'team-server-upload-token.bin'); }
 
 // ---------------------------------------------------------------------------
 // GitHub token (encrypted at rest with the OS credential store)
@@ -74,6 +77,19 @@ function tokens(): TokenStore {
 function loadToken(): string | undefined { return tokens().load(); }
 
 function storeToken(token: string | undefined): void { tokens().store(token); }
+
+// The server-issued upload token (`aef_…`) the user pastes; same at-rest protection.
+let uploadTokenStore: TokenStore | undefined;
+
+function uploadTokens(): TokenStore {
+    uploadTokenStore ??= createTokenStore(uploadTokenPath(), safeStorage, undefined, 'upload token');
+    return uploadTokenStore;
+}
+
+function loadUploadToken(): string | undefined { return uploadTokens().load(); }
+
+/** What to send as the bearer token: the upload token when one is set, else the GitHub token. */
+function bearerToken(): string | undefined { return chooseTeamServerBearerToken(loadUploadToken(), loadToken()); }
 
 // ---------------------------------------------------------------------------
 // GitHub device flow
@@ -154,6 +170,27 @@ export class DesktopTeamServerSync {
     getStatus(): TeamServerStatus { return this.status; }
 
     isSignedIn(): boolean { return !!loadToken(); }
+
+    hasUploadToken(): boolean { return isTeamServerUploadToken(loadUploadToken()); }
+
+    /**
+     * Store a pasted upload token (encrypted; never in the settings file). Returns an error, or a
+     * notice when this system has no OS encryption and the token lasts only until restart.
+     */
+    setUploadToken(raw: unknown): { error?: string; notice?: string } {
+        const parsed = parseUploadTokenInput(raw);
+        if ('error' in parsed) { return { error: parsed.error }; }
+        uploadTokens().store(parsed.token);
+        this.reschedule();
+        return uploadTokens().persists()
+            ? {}
+            : { notice: 'Saved for this session only: this system has no OS credential store, so paste it again after a restart.' };
+    }
+
+    clearUploadToken(): void {
+        uploadTokens().store(undefined);
+        this.reschedule();
+    }
 
     /** Settings, status and sign-in state together, for the Diagnostics view. */
     getSnapshot(): TeamServerSnapshot {
@@ -255,7 +292,7 @@ export class DesktopTeamServerSync {
         // The last result's times stay on every state, so the settings page can always show them.
         const times = { lastSyncAt: this.status.lastSyncAt, lastAttemptAt: this.status.lastAttemptAt };
         if (!this.file.enabled || !this.file.endpointUrl) { return { state: 'disabled', ...times }; }
-        if (!loadToken()) { return { state: 'signed-out', message: 'Sign in with GitHub to upload.', ...times }; }
+        if (!bearerToken()) { return { state: 'signed-out', message: 'Paste an upload token or sign in with GitHub to upload.', ...times }; }
         const keep = this.status.state === 'ok' || this.status.state === 'error' ? this.status : { state: 'idle' as const, ...times };
         return { ...keep, githubLogin: this.githubLogin };
     }
@@ -285,7 +322,7 @@ export class DesktopTeamServerSync {
             this.setStatus(base);
             return this.status;
         }
-        const token = loadToken()!;
+        const token = bearerToken()!;
         const settings = this.file;
         this.setStatus({ ...this.status, state: 'syncing', message: 'Uploading…' });
         // The rollups and the fluency score are separate POSTs with separate outcomes, as in the
@@ -379,7 +416,7 @@ async function uploadToTeamServer(settings: StoredSettingsFile, token: string, u
     const out = redactingLogger(token);
     const result = await uploader.uploadRollups(canonicalTeamServerUrl(settings.endpointUrl), token, entries, out.log, out.warn);
     if (!result.success) {
-        throw new Error(result.message.startsWith('HTTP 401') ? 'The team server rejected the GitHub token (401). Sign in again.' : result.message);
+        throw new Error(uploadFailureMessage(result.message, isTeamServerUploadToken(token)));
     }
     const failedNote = filesFailed > 0 ? ` (${filesFailed} session file(s) could not be read)` : '';
     return `${result.message}${failedNote}`;

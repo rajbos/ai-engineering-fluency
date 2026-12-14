@@ -248,10 +248,12 @@ describe('forged session cookies', () => {
 describe('bearer API does not accept the session cookie', () => {
 	test('a valid session cookie without a bearer token is 401 on /api routes', async () => {
 		const cookie = encodeSession(makeClaims(admin.id));
-		for (const path of ['/api/me', '/api/data', '/api/team-insights', '/api/admin/budget/members']) {
+		for (const path of ['/api/me', '/api/data', '/api/team-insights']) {
 			const res = await app.request(path, withSession(cookie));
 			assert.equal(res.status, 401, path);
 		}
+		// The former admin API refuses everyone, a session cookie included.
+		assert.equal((await app.request('/api/admin/budget/members', withSession(cookie))).status, 403);
 		assert.deepEqual(githubCalls, []);
 	});
 

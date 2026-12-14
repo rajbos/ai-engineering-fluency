@@ -1,16 +1,18 @@
 /**
  * SS-03 (docs/SECURITY-TESTING.md): state-changing routes must not accept cross-site requests.
  *
- * The server's CSRF defence is structural rather than token-based:
- *  - every non-GET route authenticates with an `Authorization: Bearer` header, which a browser
- *    never attaches on its own to a cross-site form post, image or fetch;
- *  - the dashboard session cookie only authenticates GET pages, and those pages are read-only;
+ * The server's CSRF defence:
+ *  - every `/api` non-GET route authenticates with an `Authorization: Bearer` header, which a
+ *    browser never attaches on its own to a cross-site form post, image or fetch (401);
+ *  - the dashboard session cookie authenticates GET pages, which are read-only, and the
+ *    upload-token forms (`/dashboard/upload-tokens…`), which refuse a cross-site request
+ *    (Sec-Fetch-Site / Origin) and any post without the per-session CSRF token (403);
  *  - no CORS headers are sent, so a cross-site page cannot read a response or pre-flight a
  *    credentialed request.
  *
- * These tests pin all three properties. Routes are enumerated from the real app, so a route
- * added later is covered automatically: a cookie-authenticated POST, or a GET page that writes
- * to the database, fails here.
+ * These tests pin all of that. Routes are enumerated from the real app, so a route added later
+ * is covered automatically: a cookie-authenticated POST that accepts a forged request, or a GET
+ * page that writes to the database, fails here.
  *
  * Isolated temporary SQLite database, synthetic users, network stubbed to fail (no GitHub).
  */
@@ -101,7 +103,7 @@ before(async () => {
 	app = createApp();
 
 	// Seed state each forged route could change: an admin (the most valuable victim), a member,
-	// uploads, and a budget that DELETE /api/team/budget would clear.
+	// uploads, and a budget that the /admin clear form would remove.
 	const admin = upsertUser(931001, ADMIN_LOGIN, 'CSRF Admin', null);
 	const member = upsertUser(931002, 'csrf-member', 'CSRF Member', null);
 	assert.equal(admin.is_admin, 1, 'fixture admin must be an admin');
@@ -141,7 +143,12 @@ describe('SS-03: cross-site requests cannot change server state', () => {
 			'POST /api/repos/csrf-param/csrf-param/ai-spend',
 			'PUT /api/team/budget',
 			'DELETE /api/team/budget',
-			'POST /api/admin/digest/send',
+			'POST /api/admin/csrf-wild',
+			'POST /admin/team-budget',
+			'POST /admin/team-budget/clear',
+			'POST /admin/digest/send',
+			'POST /dashboard/upload-tokens',
+			'POST /dashboard/upload-tokens/csrf-param/revoke',
 		]) {
 			assert.ok(found.includes(expected), `expected ${expected} in ${JSON.stringify(found)}`);
 		}
@@ -155,13 +162,18 @@ describe('SS-03: cross-site requests cannot change server state', () => {
 				const name = `${method} ${path} (${label})`;
 				const before = snapshotDb();
 				fetchCalls = [];
-				// Query params too, for routes (DELETE /api/team/budget) that read them instead of a body.
+				// Query params too, for routes that read them instead of a body.
 				const res = await app.request(`${path}?kind=tokens&monthKey=2026-03`, {
 					method,
 					headers: crossSiteHeaders(contentType),
 					body: method === 'DELETE' ? undefined : body,
 				});
-				assert.equal(res.status, 401, `${name}: expected 401, got ${res.status}`);
+				// /api routes have no bearer token (401), and the former admin API refuses everyone
+				// (403); the cookie-authenticated dashboard and /admin forms refuse the cross-site
+				// request before reading the body (403).
+				const removedAdminApi = path === '/api/team/budget' || path.startsWith('/api/admin/');
+				const expected = path.startsWith('/dashboard/') || path.startsWith('/admin/') || removedAdminApi ? 403 : 401;
+				assert.equal(res.status, expected, `${name}: expected ${expected}, got ${res.status}`);
 				assert.deepEqual(res.headers.getSetCookie(), [], `${name}: must not set cookies`);
 				assertNoCors(res, name);
 				assert.deepEqual(fetchCalls, [], `${name}: must not reach the network`);

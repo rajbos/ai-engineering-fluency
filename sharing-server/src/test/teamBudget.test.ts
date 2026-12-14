@@ -2,13 +2,15 @@
  * Tests for the team budget on the sharing server (issue #2804, team side —
  * docs/specs/budgets-alerts.md §3):
  *  - the additive migration creates team_budgets / audit_log / digest_state
- *  - PUT /api/team/budget: payload validation, admin-only (403 non-admin, 401 unauth),
- *    upsert + audit-log entry, state semantics (defaults 80/100, custom thresholds,
- *    both-kinds highest-pct-wins with cost winning ties)
- *  - DELETE /api/team/budget: admin-only clear + audit
+ *  - POST /admin/team-budget (cookie form): payload validation, admin-only (403 non-admin,
+ *    401 unauth), upsert + audit-log entry, state semantics (defaults 80/100, custom
+ *    thresholds, both-kinds highest-pct-wins with cost winning ties)
+ *  - POST /admin/team-budget/clear: admin-only clear + audit
+ *  - the former admin API (PUT/DELETE /api/team/budget, GET /api/admin/budget/members)
+ *    refuses every bearer token, an admin's included
  *  - GET /api/team/budget: any member reads the team aggregate; null when unset
- *  - GET /api/admin/budget/members: admin-only per-member proximity, sorted by pct desc;
- *    never present in the member team projection or the /team HTML
+ *  - per-member proximity: admin-only on /admin, sorted by pct desc; never present in the
+ *    member team projection or the /team HTML
  *  - /team renders the "Team budget" card (team aggregate only) when set, nothing when
  *    unset; /admin renders the named proximity table to admins only
  *
@@ -26,7 +28,7 @@ import {
 	getRecentAuditLog,
 	type UserRow,
 } from '../db.js';
-import { COOKIE_NAME, encodeSession, makeClaims } from '../session.js';
+import { COOKIE_NAME, csrfTokenForSession, encodeSession, makeClaims } from '../session.js';
 import { currentUtcPeriod } from '../validation/aiSpendSchema.js';
 import {
 	computeTeamBudgetStatus,
@@ -122,6 +124,18 @@ async function apiRequest(method: string, path: string, user?: UserRow, body?: u
 
 function cookie(user: UserRow): string {
 	return `${COOKIE_NAME}=${encodeSession(makeClaims(user.id))}`;
+}
+
+/** Posts an /admin form as `user`'s signed-in browser would: same-origin, with the session's CSRF token. */
+async function adminForm(path: string, user: UserRow | undefined, fields: Record<string, string>): Promise<Response> {
+	const headers: Record<string, string> = { 'Content-Type': 'application/x-www-form-urlencoded', 'Sec-Fetch-Site': 'same-origin' };
+	const form = new URLSearchParams(fields);
+	if (user) {
+		const session = encodeSession(makeClaims(user.id));
+		headers.Cookie = `${COOKIE_NAME}=${session}`;
+		form.set('csrf', csrfTokenForSession(session));
+	}
+	return app.request(path, { method: 'POST', headers, body: form.toString() });
 }
 
 // ── migration ──────────────────────────────────────────────────────────────────
@@ -226,42 +240,49 @@ describe('validateTeamBudgetPayload / budgetStateForPct', () => {
 
 // ── HTTP routes ────────────────────────────────────────────────────────────────
 
-describe('team budget API routes', () => {
-	test('PUT /api/team/budget rejects unauthenticated (401) and non-admin (403)', async () => {
-		const noAuth = await apiRequest('PUT', '/api/team/budget', undefined, { kind: 'tokens', limit: 1000 });
+describe('team budget admin forms', () => {
+	test('POST /admin/team-budget rejects unauthenticated (401) and non-admin (403)', async () => {
+		clearTeamBudget('budget-admin', monthKey, 'tokens');
+		const noAuth = await adminForm('/admin/team-budget', undefined, { kind: 'tokens', limit: '1000' });
 		assert.equal(noAuth.status, 401);
-		const nonAdmin = await apiRequest('PUT', '/api/team/budget', member, { kind: 'tokens', limit: 1000 });
+		const nonAdmin = await adminForm('/admin/team-budget', member, { kind: 'tokens', limit: '1000' });
 		assert.equal(nonAdmin.status, 403);
 		assert.equal(computeTeamBudgetStatus(monthKey).budget, null, 'no budget was written');
 	});
 
-	test('PUT validates the body and rejects bad payloads with 400', async () => {
-		for (const body of [
+	test('POST /admin/team-budget validates the form and rejects bad values with 400', async () => {
+		clearTeamBudget('budget-admin', monthKey, 'tokens');
+		for (const fields of <Array<Record<string, string>>>[
 			{},
-			{ kind: 'bogus', limit: 10 },
-			{ kind: 'tokens', limit: -1 },
-			{ kind: 'tokens', limit: 10, extra: true },
-			{ kind: 'tokens', limit: 10, monthKey: 'not-a-month' },
+			{ kind: 'bogus', limit: '10' },
+			{ kind: 'tokens', limit: '-1' },
+			{ kind: 'tokens', limit: 'ten' },
+			{ kind: 'tokens', limit: '10', monthKey: 'not-a-month' },
+			{ kind: 'tokens', limit: '10', warningPct: '150' },
 		]) {
-			const res = await apiRequest('PUT', '/api/team/budget', admin, body);
-			assert.equal(res.status, 400, JSON.stringify(body));
+			const res = await adminForm('/admin/team-budget', admin, fields);
+			assert.equal(res.status, 400, JSON.stringify(fields));
 		}
+		assert.equal(computeTeamBudgetStatus(monthKey).budget, null, 'no budget was written');
 	});
 
-	test('admin PUT upserts, returns the team status and writes an audit entry', async () => {
+	test('an admin sets the budget through the form: upsert, audit entry, page shows it', async () => {
 		clearTeamBudget('budget-admin', monthKey, 'tokens');
-		const res = await apiRequest('PUT', '/api/team/budget', admin, { kind: 'tokens', limit: 10_000 });
+		const res = await adminForm('/admin/team-budget', admin, { kind: 'tokens', limit: '10000', monthKey, warningPct: '', exceededPct: '' });
 		assert.equal(res.status, 200);
 		assert.equal(res.headers.get('cache-control'), 'private, no-store');
-		const body = await res.json() as { monthKey: string; budget: { kind: string; spent: number; pct: number; state: string } };
-		assert.equal(body.monthKey, monthKey);
-		assert.equal(body.budget.kind, 'tokens');
-		assert.equal(body.budget.spent, 4_500);
-		assert.equal(body.budget.pct, 45);
-		assert.equal(body.budget.state, 'ok');
+		const html = await res.text();
+		assert.match(html, /Team budget for \d{4}-\d{2} saved\./);
+		assert.ok(html.includes('id="admin-actions-card"'));
+		const status = computeTeamBudgetStatus(monthKey).budget;
+		assert.ok(status);
+		assert.equal(status.kind, 'tokens');
+		assert.equal(status.spent, 4_500);
+		assert.equal(status.pct, 45);
+		assert.equal(status.state, 'ok');
+		assert.equal(status.warningThresholdPct, 80, 'empty threshold fields use the defaults');
 
-		const audit = getRecentAuditLog(5);
-		const entry = audit.find(a => a.action === 'team-budget.upsert');
+		const entry = getRecentAuditLog(5).find(a => a.action === 'team-budget.upsert');
 		assert.ok(entry, 'audit entry written');
 		assert.equal(entry.actor, 'budget-admin');
 		const detail = JSON.parse(entry.detail_json!);
@@ -270,13 +291,15 @@ describe('team budget API routes', () => {
 		assert.equal(detail.monthKey, monthKey);
 
 		// Upserting the same (month, kind) replaces the row instead of duplicating it.
-		const again = await apiRequest('PUT', '/api/team/budget', admin, { kind: 'tokens', limit: 20_000 });
+		const again = await adminForm('/admin/team-budget', admin, { kind: 'tokens', limit: '20000', warningPct: '50', exceededPct: '90' });
 		assert.equal(again.status, 200);
 		const rows = getDb().prepare('SELECT COUNT(*) AS n FROM team_budgets WHERE month_key = ?').get(monthKey) as { n: number };
 		assert.equal(rows.n, 1);
-		const body2 = await again.json() as { budget: { limit: number; pct: number } };
-		assert.equal(body2.budget.limit, 20_000);
-		assert.equal(body2.budget.pct, 22.5);
+		const updated = computeTeamBudgetStatus(monthKey).budget!;
+		assert.equal(updated.limit, 20_000);
+		assert.equal(updated.pct, 22.5);
+		assert.equal(updated.warningThresholdPct, 50);
+		assert.equal(updated.exceededThresholdPct, 90);
 	});
 
 	test('GET /api/team/budget is readable by any member and null when unset', async () => {
@@ -287,7 +310,7 @@ describe('team budget API routes', () => {
 		const unsetBody = await unset.json() as { budget: unknown };
 		assert.equal(unsetBody.budget, null);
 
-		await apiRequest('PUT', '/api/team/budget', admin, { kind: 'tokens', limit: 10_000 });
+		setTeamBudget('budget-admin', { kind: 'tokens', limit: 10_000 });
 		const res = await apiRequest('GET', '/api/team/budget', member);
 		assert.equal(res.status, 200);
 		const body = await res.json() as { monthKey: string; budget: { kind: string; spent: number; pct: number } };
@@ -301,53 +324,66 @@ describe('team budget API routes', () => {
 		assert.equal(badMonth.status, 400);
 	});
 
-	test('DELETE /api/team/budget clears a kind, audits, and is admin-only', async () => {
-		await apiRequest('PUT', '/api/team/budget', admin, { kind: 'tokens', limit: 10_000 });
-		const nonAdmin = await apiRequest('DELETE', '/api/team/budget?kind=tokens', member);
+	test('POST /admin/team-budget/clear clears a kind, audits, and is admin-only', async () => {
+		setTeamBudget('budget-admin', { kind: 'tokens', limit: 10_000 });
+		const nonAdmin = await adminForm('/admin/team-budget/clear', member, { kind: 'tokens', monthKey });
 		assert.equal(nonAdmin.status, 403);
-		assert.ok(computeTeamBudgetStatus(monthKey).budget, 'non-admin delete must not clear');
+		assert.ok(computeTeamBudgetStatus(monthKey).budget, 'non-admin clear must not clear');
 
-		const badKind = await apiRequest('DELETE', '/api/team/budget?kind=bogus', admin);
+		const badKind = await adminForm('/admin/team-budget/clear', admin, { kind: 'bogus', monthKey });
 		assert.equal(badKind.status, 400);
+		const badMonth = await adminForm('/admin/team-budget/clear', admin, { kind: 'tokens', monthKey: '2026-13' });
+		assert.equal(badMonth.status, 400);
 
-		const res = await apiRequest('DELETE', '/api/team/budget?kind=tokens', admin);
+		const res = await adminForm('/admin/team-budget/clear', admin, { kind: 'tokens', monthKey });
 		assert.equal(res.status, 200);
-		const body = await res.json() as { budget: unknown };
-		assert.equal(body.budget, null);
-		const audit = getRecentAuditLog(5);
-		assert.ok(audit.some(a => a.action === 'team-budget.delete' && a.actor === 'budget-admin'));
+		assert.match(await res.text(), /cleared\./);
+		assert.equal(computeTeamBudgetStatus(monthKey).budget, null);
+		assert.ok(getRecentAuditLog(5).some(a => a.action === 'team-budget.delete' && a.actor === 'budget-admin'));
 	});
 
-	test('GET /api/admin/budget/members is admin-only, sorted by pct desc, with named rows', async () => {
-		await apiRequest('PUT', '/api/team/budget', admin, { kind: 'tokens', limit: 10_000 });
-
-		const unauth = await apiRequest('GET', '/api/admin/budget/members');
-		assert.equal(unauth.status, 401);
-		const nonAdmin = await apiRequest('GET', '/api/admin/budget/members', member);
-		assert.equal(nonAdmin.status, 403);
-
-		const res = await apiRequest('GET', '/api/admin/budget/members', admin);
-		assert.equal(res.status, 200);
-		assert.equal(res.headers.get('cache-control'), 'private, no-store');
-		const body = await res.json() as {
-			monthKey: string;
-			budget: { kind: string; pct: number };
-			members: Array<{ userId: number; login: string; spent: number; pct: number }>;
+	test('the admin forms refuse a missing, forged or other-session CSRF token and cross-site posts', async () => {
+		clearTeamBudget('budget-admin', monthKey, 'tokens');
+		const session = encodeSession(makeClaims(admin.id));
+		const other = encodeSession(makeClaims(member.id));
+		const post = (csrf: string | undefined, extra: Record<string, string> = {}) => {
+			const form = new URLSearchParams({ kind: 'tokens', limit: '1234' });
+			if (csrf !== undefined) form.set('csrf', csrf);
+			return app.request('/admin/team-budget', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: `${COOKIE_NAME}=${session}`, 'Sec-Fetch-Site': 'same-origin', ...extra },
+				body: form.toString(),
+			});
 		};
-		assert.equal(body.monthKey, monthKey);
-		assert.equal(body.budget.kind, 'tokens');
-		assert.deepEqual(
-			body.members.map(m => [m.login, m.spent, m.pct]),
-			[[PEER_LOGIN, 3000, 30], ['budget-member', 1500, 15]],
-			'per-member proximity, highest pct first',
-		);
-		assert.equal(body.members[0].userId, peer.id);
+		assert.equal((await post(undefined)).status, 403, 'missing token');
+		assert.equal((await post('forged')).status, 403, 'forged token');
+		assert.equal((await post(csrfTokenForSession(other))).status, 403, "another session's token");
+		assert.equal((await post(csrfTokenForSession(session), { 'Sec-Fetch-Site': 'cross-site' })).status, 403, 'cross-site');
+		assert.equal((await post(csrfTokenForSession(session), { 'Sec-Fetch-Site': 'same-site' })).status, 403, 'same-site');
+		assert.equal((await post(csrfTokenForSession(session), { Origin: 'https://attacker.example' })).status, 403, 'foreign Origin');
+		assert.equal(computeTeamBudgetStatus(monthKey).budget, null, 'nothing was written');
+		assert.ok(!getRecentAuditLog(20).some(a => a.action === 'team-budget.upsert' && JSON.parse(a.detail_json ?? '{}').limit === 1234), 'refusals are not audited as changes');
+	});
 
-		// The member team projection stays unchanged: no budget, no per-member rows.
-		const insights = await apiRequest('GET', '/api/team-insights?days=30', member);
-		const insightsText = JSON.stringify(await insights.json());
-		assert.ok(!insightsText.includes(PEER_LOGIN), 'team projection must not carry peer logins');
-		assert.ok(!insightsText.includes('"budget"'), 'team projection must not carry budget state');
+	test('the former admin API refuses every bearer token, an admin\'s included, and changes nothing', async () => {
+		setTeamBudget('budget-admin', { kind: 'tokens', limit: 10_000 });
+		const calls: Array<[string, string, unknown?]> = [
+			['PUT', '/api/team/budget', { kind: 'tokens', limit: 1 }],
+			['DELETE', '/api/team/budget?kind=tokens'],
+			['GET', '/api/admin/budget/members'],
+			['POST', '/api/admin/digest/send', {}],
+		];
+		for (const [method, path, body] of calls) {
+			for (const who of [admin, member, undefined]) {
+				const res = await apiRequest(method, path, who, body);
+				assert.equal(res.status, 403, `${method} ${path} as ${who?.github_login ?? 'anonymous'}`);
+				assert.equal(res.headers.get('cache-control'), 'private, no-store');
+				const json = await res.json() as { code?: string };
+				assert.equal(json.code, 'admin_dashboard_only');
+				assert.ok(!JSON.stringify(json).includes(PEER_LOGIN));
+			}
+		}
+		assert.equal(computeTeamBudgetStatus(monthKey).budget?.limit, 10_000, 'the budget was neither changed nor cleared');
 	});
 });
 
@@ -355,7 +391,7 @@ describe('team budget API routes', () => {
 
 describe('team budget dashboard surfaces', () => {
 	test('/team renders the budget card with team aggregates only, and nothing when unset', async () => {
-		await apiRequest('PUT', '/api/team/budget', admin, { kind: 'tokens', limit: 10_000 });
+		setTeamBudget('budget-admin', { kind: 'tokens', limit: 10_000 });
 		const res = await app.request('/team', { headers: { Cookie: cookie(member) } });
 		assert.equal(res.status, 200);
 		assert.equal(res.headers.get('cache-control'), 'private, no-store');
@@ -375,14 +411,14 @@ describe('team budget dashboard surfaces', () => {
 		const exportJson = await exportRes.json() as Record<string, unknown>;
 		assert.ok(!('budget' in exportJson), 'team export projection unchanged');
 
-		await apiRequest('DELETE', '/api/team/budget?kind=tokens', admin);
+		clearTeamBudget('budget-admin', monthKey, 'tokens');
 		const unsetRes = await app.request('/team', { headers: { Cookie: cookie(member) } });
 		const unsetHtml = await unsetRes.text();
 		assert.ok(!unsetHtml.includes('id="team-budget-card"'), 'renders nothing when no budget is set');
 	});
 
 	test('/admin shows the named per-member proximity table to admins only', async () => {
-		await apiRequest('PUT', '/api/team/budget', admin, { kind: 'tokens', limit: 10_000 });
+		setTeamBudget('budget-admin', { kind: 'tokens', limit: 10_000 });
 
 		const memberRes = await app.request('/admin', { headers: { Cookie: cookie(member) } });
 		assert.equal(memberRes.status, 302, 'non-admin is redirected away from /admin');
@@ -396,8 +432,11 @@ describe('team budget dashboard surfaces', () => {
 		assert.ok(table.includes(PEER_LOGIN), 'admin proximity table carries named rows');
 		assert.ok(table.includes('30.0%'));
 		assert.ok(table.includes('15.0%'));
+		assert.ok(table.indexOf(PEER_LOGIN) < table.indexOf('budget-member'), 'sorted by pct, highest first');
+		assert.ok(html.includes('action="/admin/team-budget"'), 'admin actions are forms on /admin');
+		assert.match(html, /name="csrf" value="[^"]+"/);
 
-		await apiRequest('DELETE', '/api/team/budget?kind=tokens', admin);
+		clearTeamBudget('budget-admin', monthKey, 'tokens');
 		const unsetRes = await app.request('/admin', { headers: { Cookie: cookie(admin) } });
 		const unsetHtml = await unsetRes.text();
 		assert.ok(unsetHtml.includes('id="admin-budget-card"'), 'card shell still renders');

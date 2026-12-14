@@ -1,13 +1,12 @@
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { requireBearerAuth, checkUploadRateLimit, type AuthVariables } from '../auth.js';
-import { upsertUpload, deleteUploadsForDays, getUploadsForUser, getUserById, getDb, logAudit, upsertUserFluencyScore, upsertRepoAiSpend, getRepoAiSpendAggregate, type UploadEntry } from '../db.js';
-import { MAX_ENTRIES_PER_UPLOAD, MAX_UPLOAD_BODY_BYTES, MAX_FLUENCY_SCORE_BODY_BYTES, MAX_AI_SPEND_BODY_BYTES, MAX_ADMIN_ACTION_BODY_BYTES } from '../config.js';
+import { upsertUpload, deleteUploadsForDays, getUploadsForUser, getDb, upsertUserFluencyScore, upsertRepoAiSpend, getRepoAiSpendAggregate, type UploadEntry } from '../db.js';
+import { MAX_ENTRIES_PER_UPLOAD, MAX_UPLOAD_BODY_BYTES, MAX_FLUENCY_SCORE_BODY_BYTES, MAX_AI_SPEND_BODY_BYTES } from '../config.js';
 import { validateEntry } from '../validation/uploadSchema.js';
 import { validateAiSpendReport, PERIOD_RE, currentUtcPeriod } from '../validation/aiSpendSchema.js';
 import { getTeamInsights, parseTeamDays } from '../teamInsights.js';
-import { computeTeamBudgetStatus, computeAdminBudgetMembers, validateTeamBudgetPayload, setTeamBudget, clearTeamBudget } from '../teamBudget.js';
-import { runDigestNow } from '../digest.js';
+import { computeTeamBudgetStatus } from '../teamBudget.js';
 
 // Fluency score payload limits
 const MAX_FLUENCY_LABEL_LENGTH = 128;
@@ -261,20 +260,6 @@ api.get('/repos/:owner/:repo/ai-spend', requireBearerAuth, (c) => {
 
 // ── Team budget (issue #2804, team side — docs/specs/budgets-alerts.md §3) ────
 
-/**
- * Server-side admin gate for the admin-only API routes: non-admins get 403, never the data.
- * Re-reads is_admin from the database rather than trusting the bearer-token cache's copy of
- * the user row, so a demoted admin loses access at once (as on the cookie-authenticated
- * /admin page) instead of keeping it until the cached token expires.
- */
-function adminOnly(c: Context<{ Variables: AuthVariables }>): Response | null {
-	const user = getUserById(c.get('user').id);
-	if (user?.is_admin !== 1) {
-		return c.json({ error: 'Forbidden — admin access required.' }, 403);
-	}
-	return null;
-}
-
 function parseMonthKey(c: Context<{ Variables: AuthVariables }>): { monthKey: string } | { error: Response } {
 	const monthKey = c.req.query('monthKey') ?? currentUtcPeriod();
 	if (!PERIOD_RE.test(monthKey)) {
@@ -297,80 +282,25 @@ api.get('/team/budget', requireBearerAuth, (c) => {
 });
 
 /**
- * PUT /api/team/budget — admin-only upsert of the advisory monthly team budget.
- * Body: { monthKey?, kind: 'tokens'|'cost_usd', limit, warningPct?, exceededPct? }.
- * Upserts the row and writes an audit-log entry. Never enforced — GitHub's native
- * Copilot spend budgets remain the real ceiling.
+ * Former admin API routes: PUT/DELETE /api/team/budget, GET /api/admin/budget/members and
+ * POST /api/admin/digest/send. Admin actions now live only on the cookie-authenticated
+ * /admin page (forms with CSRF protection), so no bearer token, GitHub or server-issued, can
+ * reach them whatever ALLOW_GITHUB_TOKEN_UPLOADS says. Refused before any authentication:
+ * a request here never spends a GitHub identity check.
  */
-api.put('/team/budget', limitBody(MAX_ADMIN_ACTION_BODY_BYTES), requireBearerAuth, async (c) => {
-	const denied = adminOnly(c);
-	if (denied) { return denied; }
-	const user = c.get('user');
-	let body: unknown;
-	try {
-		body = await c.req.json();
-	} catch {
-		return c.json({ error: 'Invalid JSON body.' }, 400);
-	}
-	const parsed = validateTeamBudgetPayload(body);
-	if (!parsed.ok) { return c.json({ error: parsed.error }, 400); }
-	const result = setTeamBudget(user.github_login, parsed.value);
-	c.header('Cache-Control', 'private, no-store');
-	return c.json(result);
-});
+const ADMIN_API_REMOVED = {
+	error: 'Forbidden — admin actions are available only on the /admin dashboard, from a signed-in session.',
+	code: 'admin_dashboard_only',
+} as const;
 
-/** DELETE /api/team/budget?kind=tokens|cost_usd[&monthKey=YYYY-MM] — admin-only clear + audit-log entry. */
-api.delete('/team/budget', requireBearerAuth, (c) => {
-	const denied = adminOnly(c);
-	if (denied) { return denied; }
-	const user = c.get('user');
-	const kind = c.req.query('kind');
-	if (kind !== 'tokens' && kind !== 'cost_usd') {
-		return c.json({ error: '"kind" must be "tokens" or "cost_usd".' }, 400);
-	}
-	const parsed = parseMonthKey(c);
-	if ('error' in parsed) { return parsed.error; }
-	clearTeamBudget(user.github_login, parsed.monthKey, kind);
+function refuseAdminApi(c: Context): Response {
 	c.header('Cache-Control', 'private, no-store');
-	return c.json(computeTeamBudgetStatus(parsed.monthKey));
-});
+	return c.json(ADMIN_API_REMOVED, 403);
+}
 
-/**
- * GET /api/admin/budget/members?monthKey=YYYY-MM — admin-only per-member proximity to the
- * active team budget: { userId, login, spent, pct } sorted by pct desc. Named
- * administrator detail: never exposed on /team, /api/team-insights or any other member
- * surface (sharing-server/AGENTS.md).
- */
-api.get('/admin/budget/members', requireBearerAuth, (c) => {
-	const denied = adminOnly(c);
-	if (denied) { return denied; }
-	const parsed = parseMonthKey(c);
-	if ('error' in parsed) { return parsed.error; }
-	c.header('Cache-Control', 'private, no-store');
-	return c.json(computeAdminBudgetMembers(parsed.monthKey));
-});
-
-/**
- * POST /api/admin/digest/send — admin-only manual weekly digest run (issue #2804 §4).
- * Sends the team aggregate to the configured DIGEST_WEBHOOK_URL; 502 when the webhook is
- * not configured or all retry attempts failed.
- */
-api.post('/admin/digest/send', limitBody(MAX_ADMIN_ACTION_BODY_BYTES), requireBearerAuth, async (c) => {
-	const denied = adminOnly(c);
-	if (denied) { return denied; }
-	const user = c.get('user');
-	const result = await runDigestNow();
-	// Audit the attempt, not just successes. No webhook URL or error text: the error can
-	// echo server configuration, and the audit log must never hold secrets.
-	logAudit(user.github_login, 'digest.manual-send', {
-		period: result.period?.key ?? null,
-		ok: result.ok,
-		attempts: result.attempts,
-		status: result.status,
-	});
-	c.header('Cache-Control', 'private, no-store');
-	return c.json({ actor: user.github_login, ...result }, result.ok ? 200 : 502);
-});
+api.put('/team/budget', refuseAdminApi);
+api.delete('/team/budget', refuseAdminApi);
+api.on(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], '/admin/*', refuseAdminApi);
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 

@@ -96,13 +96,17 @@ renders them into chat or HTML must escape them itself.
   `last_error`), never surfaced as user-facing errors.
 - Server-side scheduling: an hourly check (started in `startServer`) sends on
   `DIGEST_DAY_OF_WEEK` when `DIGEST_WEBHOOK_URL` is set; admins can trigger a manual run
-  with `POST /api/admin/digest/send` (bearer token, admin only).
+  with **Send the weekly digest now** under **Admin actions** on `/admin` (signed-in admin
+  session; `POST /admin/digest/send`).
 
 ## Server endpoints
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
-| `POST` | `/api/admin/digest/send` | Bearer, admin | Send the team digest now |
+| `POST` | `/admin/digest/send` | Session + CSRF, admin | Send the team digest now (form on `/admin`) |
 | `GET` | `/api/team/budget?monthKey=YYYY-MM` | Bearer, any member | Team budget status (also rendered as the card on `/team`) |
-| `PUT` / `DELETE` | `/api/team/budget` | Bearer, admin | Set / clear the advisory team budget (audit-logged) |
-| `GET` | `/api/admin/budget/members?monthKey=YYYY-MM` | Bearer, admin | Per-member budget proximity (admin-only) |
+| `POST` | `/admin/team-budget`, `/admin/team-budget/clear` | Session + CSRF, admin | Set / clear the advisory team budget (forms on `/admin`, audit-logged) |
+| `GET` | `/admin` | Session, admin | Per-member budget proximity (admin-only table) |
+
+The former bearer routes (`PUT`/`DELETE /api/team/budget`, `/api/admin/*`) answer `403` for
+every caller.

@@ -26,7 +26,7 @@ import {
 	getTeamMonthSpend, getTeamMemberMonthSpend, getTeamDailyTotals, getUserByGithubId,
 	type UserRow,
 } from '../db.js';
-import { COOKIE_NAME, encodeSession, makeClaims } from '../session.js';
+import { COOKIE_NAME, csrfTokenForSession, encodeSession, makeClaims } from '../session.js';
 
 // ── 1. static guard ──────────────────────────────────────────────────────────
 
@@ -352,27 +352,39 @@ describe('SS-11 HTTP fuzz: query and path parameters', () => {
 	}
 
 	const q = (p: string) => encodeURIComponent(p);
-	const routes: Array<{ method: string; path: (p: string) => string; as: 'viewer' | 'admin'; auth: 'bearer' | 'cookie' }> = [
+	/** An /admin form post: the admin's session, same-origin, its CSRF token and the fuzzed fields. */
+	function adminForm(fields: Record<string, string>): RequestInit {
+		const session = encodeSession(makeClaims(admin.id));
+		return {
+			method: 'POST',
+			headers: { Cookie: `${COOKIE_NAME}=${session}`, 'Sec-Fetch-Site': 'same-origin', 'Content-Type': 'application/x-www-form-urlencoded' },
+			body: new URLSearchParams({ ...fields, csrf: csrfTokenForSession(session) }).toString(),
+		};
+	}
+
+	const routes: Array<{ method: string; path: (p: string) => string; as: 'viewer' | 'admin'; auth: 'bearer' | 'cookie' | 'form'; form?: (p: string) => Record<string, string> }> = [
 		{ method: 'GET', path: p => `/api/data?days=${q(p)}`, as: 'viewer', auth: 'bearer' },
 		{ method: 'GET', path: p => `/api/team-insights?days=${q(p)}`, as: 'viewer', auth: 'bearer' },
 		{ method: 'GET', path: p => `/api/repos/${q(p)}/${q(p)}/ai-spend`, as: 'viewer', auth: 'bearer' },
 		{ method: 'GET', path: p => `/api/repos/octo/repo/ai-spend?period=${q(p)}`, as: 'viewer', auth: 'bearer' },
 		{ method: 'GET', path: p => `/api/repos/octo/repo/ai-spend?pr=${q(p)}`, as: 'viewer', auth: 'bearer' },
 		{ method: 'GET', path: p => `/api/team/budget?monthKey=${q(p)}`, as: 'viewer', auth: 'bearer' },
-		{ method: 'DELETE', path: p => `/api/team/budget?kind=${q(p)}`, as: 'admin', auth: 'bearer' },
-		{ method: 'DELETE', path: p => `/api/team/budget?kind=tokens&monthKey=${q(p)}`, as: 'admin', auth: 'bearer' },
-		{ method: 'GET', path: p => `/api/admin/budget/members?monthKey=${q(p)}`, as: 'admin', auth: 'bearer' },
+		{ method: 'POST', path: () => '/admin/team-budget/clear', as: 'admin', auth: 'form', form: p => ({ kind: p, monthKey: '2026-03' }) },
+		{ method: 'POST', path: () => '/admin/team-budget/clear', as: 'admin', auth: 'form', form: p => ({ kind: 'tokens', monthKey: p }) },
+		{ method: 'POST', path: () => '/admin/team-budget', as: 'admin', auth: 'form', form: p => ({ kind: p, limit: p, monthKey: p, warningPct: p, exceededPct: p }) },
 		{ method: 'GET', path: p => `/team?days=${q(p)}`, as: 'viewer', auth: 'cookie' },
 		{ method: 'GET', path: p => `/team/export?days=${q(p)}&format=${q(p)}`, as: 'viewer', auth: 'cookie' },
 		{ method: 'GET', path: p => `/ai-spend?period=${q(p)}`, as: 'viewer', auth: 'cookie' },
 	];
 
 	for (const route of routes) {
-		test(`${route.method} ${route.path('<payload>')} never errors or leaks`, async () => {
+		const label = route.form ? `${route.method} ${route.path('')} ${JSON.stringify(route.form('<payload>'))}` : `${route.method} ${route.path('<payload>')}`;
+		test(`${label} never errors or leaks`, async () => {
 			const user = route.as === 'admin' ? admin : viewer;
 			for (const p of PAYLOADS) {
-				const headers = route.auth === 'bearer' ? bearer(user) : cookie(user);
-				const res = await app.request(route.path(p), { method: route.method, headers });
+				const res = route.form
+					? await app.request(route.path(p), adminForm(route.form(p)))
+					: await app.request(route.path(p), { method: route.method, headers: route.auth === 'bearer' ? bearer(user) : cookie(user) });
 				const body = await res.text();
 				assert.ok(res.status < 500, `${route.method} ${route.path(p)} returned ${res.status}: ${body.slice(0, 200)}`);
 				assert.ok(![401, 403].includes(res.status) && !res.headers.get('location'),
@@ -382,7 +394,7 @@ describe('SS-11 HTTP fuzz: query and path parameters', () => {
 					assert.ok(!body.includes('SQLI_PEER_WORKSPACE_SENTINEL'), `${route.path(p)} leaked a peer workspace id`);
 				}
 			}
-			assertDatabaseIntact(`${route.method} ${route.path('<payload>')}`);
+			assertDatabaseIntact(label);
 		});
 	}
 });
