@@ -50,8 +50,14 @@ feed one server while VS Code and VS Code Insiders feed others.
   the same as the extension's `backend.sharingProfile`, `backend.datasetId`,
   `backend.lookbackDays` and `backend.shareWorkspaceMachineNames`. Use the same
   dataset ID as any other client uploading to the same server.
-- **Sign in with GitHub** uses the OAuth device flow (scope `read:user`); the
-  token is encrypted with Windows' credential protection (Electron
+- **Upload token**: paste a token created on the server's dashboard (**Upload
+  tokens** card; it starts with `aef_`). It is what the app sends when set, and
+  servers refuse GitHub sign-in tokens unless their operator allows them. It is
+  encrypted like the GitHub token below, in `team-server-upload-token.bin`;
+  without an OS credential store it is kept only until the app restarts. The
+  page never shows it again: **Remove token** deletes it.
+- **Sign in with GitHub** (for servers that still accept GitHub tokens) uses the
+  OAuth device flow (scope `read:user`); the token is encrypted with Windows' credential protection (Electron
   `safeStorage`) under `%APPDATA%\ai-engineering-fluency-desktop\team-server-token.bin`.
   Settings live next to it in `team-server.json`, with the last upload result.
 - **Save** confirms with "Saved." or shows why the settings were rejected. The

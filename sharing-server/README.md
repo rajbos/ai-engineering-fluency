@@ -576,8 +576,8 @@ To upgrade an existing team without breaking uploads:
 1. Deploy with `ALLOW_GITHUB_TOKEN_UPLOADS=true`. Nothing changes for clients; the
    server logs a warning on every start.
 2. Ask each member to sign in to the dashboard, create an upload token, and set it in
-   their client (VS Code: **Set Team Server Upload Token**; GitHub Action: the
-   `sharing-server-token` secret). Clients with an upload token stop sending GitHub tokens.
+   their client (VS Code: **Set Team Server Upload Token**; desktop app: **Team Server…** ›
+   **Upload token**; GitHub Action: the `sharing-server-token` secret). Clients with an upload token stop sending GitHub tokens.
 3. Remove `ALLOW_GITHUB_TOKEN_UPLOADS` (or set it to `false`) and restart.
 
 New deployments should leave the flag unset. If you use `ALLOWED_GITHUB_ORG`, also set

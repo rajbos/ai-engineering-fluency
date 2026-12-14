@@ -9,7 +9,9 @@ import * as os from 'os';
 import * as path from 'path';
 
 import { SharingServerUploadService } from '../../../src/teamServer/sharingServerUploadService';
-import { createTokenStore, hasOsEncryption, redactSecret, type TokenCipher } from '../teamServerToken';
+import { describeTeamServerFailure } from '../../../src/teamServer/uploadToken';
+import { createTokenStore, hasOsEncryption, parseUploadTokenInput, redactSecret, uploadFailureMessage, type TokenCipher } from '../teamServerToken';
+import { buildTeamServerPageHtml } from '../teamServerPage';
 
 const SENTINEL = 'gho_SENTINEL_dk05_not_a_real_token_0123456789';
 
@@ -161,4 +163,61 @@ test('a server that echoes the Authorization header cannot put the token into th
         assert.ok(!text.includes(SENTINEL), `token leaked into: ${text}`);
     }
     assert.ok(lines.some(l => l.includes('[redacted]')), 'the echoed header was redacted, not dropped');
+});
+
+// ---------------------------------------------------------------------------
+// Server-issued upload tokens (pasted on the Team Server page)
+// ---------------------------------------------------------------------------
+
+const UPLOAD_SENTINEL = `aef_${'S'.repeat(43)}`;
+
+test('parseUploadTokenInput accepts an aef_ token, trimming a copied newline', () => {
+    assert.deepEqual(parseUploadTokenInput(UPLOAD_SENTINEL), { token: UPLOAD_SENTINEL });
+    assert.deepEqual(parseUploadTokenInput(`  ${UPLOAD_SENTINEL}\r\n`), { token: UPLOAD_SENTINEL });
+});
+
+test('parseUploadTokenInput refuses anything else without echoing it', () => {
+    for (const bad of ['', '   ', undefined, 42, SENTINEL, `${UPLOAD_SENTINEL}x`, UPLOAD_SENTINEL.slice(0, -1), `Bearer ${UPLOAD_SENTINEL}`]) {
+        const result = parseUploadTokenInput(bad);
+        assert.ok('error' in result, String(bad));
+        if (typeof bad === 'string' && bad.trim()) { assert.ok(!result.error.includes(bad.trim()), 'the error must not repeat the input'); }
+    }
+});
+
+test('uploadFailureMessage turns the server\'s upload-token-required 401 into desktop guidance', () => {
+    const shared = describeTeamServerFailure(401, JSON.stringify({ error: 'Unauthorized', code: 'upload_token_required' }));
+    const message = uploadFailureMessage(shared, false);
+    assert.match(message, /requires an upload token/);
+    assert.match(message, /paste it under Upload token/);
+    assert.ok(!message.includes('VS Code'), 'desktop guidance, not the extension command');
+});
+
+test('uploadFailureMessage names the credential that a plain 401 refused, and passes other errors through', () => {
+    const plain = describeTeamServerFailure(401, '{"error":"Unauthorized"}');
+    assert.match(uploadFailureMessage(plain, true), /rejected the upload token/);
+    assert.match(uploadFailureMessage(plain, false), /rejected the GitHub token/);
+    assert.equal(uploadFailureMessage('HTTP 500: boom', true), 'HTTP 500: boom');
+});
+
+test('the upload token store is encrypted like the GitHub one and labels its warnings', (t) => {
+    const file = tempTokenPath(t);
+    const store = createTokenStore(file, fakeCipher(), () => {}, 'upload token');
+    store.store(UPLOAD_SENTINEL);
+    assert.ok(!fs.readFileSync(file).includes(Buffer.from(UPLOAD_SENTINEL)), 'never plaintext at rest');
+    assert.equal(createTokenStore(file, fakeCipher()).load(), UPLOAD_SENTINEL);
+
+    const warnings: string[] = [];
+    fs.writeFileSync(path.join(path.dirname(file), 'blocker'), '');
+    const blocked = createTokenStore(path.join(path.dirname(file), 'blocker', 'x.bin'), fakeCipher(), (m) => warnings.push(m), 'upload token');
+    blocked.store(UPLOAD_SENTINEL);
+    assert.ok(warnings.some(w => w.includes('could not persist the upload token')), warnings.join('\n'));
+    assert.ok(warnings.every(w => !w.includes(UPLOAD_SENTINEL)), 'warnings never carry the token');
+});
+
+test('the Team Server page takes the upload token in a masked field and never renders one', () => {
+    const html = buildTeamServerPageHtml(false);
+    assert.match(html, /<input type="password" id="uploadToken" autocomplete="off"/);
+    assert.ok(!/id="uploadToken"[^>]*value=/.test(html), 'no value attribute on the token field');
+    assert.match(html, /api\.setUploadToken\(/);
+    assert.match(html, /\$\('uploadToken'\)\.value = '';/, 'the field is cleared as soon as it is sent');
 });
