@@ -80,7 +80,11 @@ Field notes:
 **Slack / Teams adaptation:** when the webhook URL host is `hooks.slack.com` or ends with
 `.webhook.office.com`, the sender posts `{"text": "…"}` instead — a markdown rendering of
 the same numbers (period, tokens with top models, cost, sessions, fluency delta, budget,
-anomalies), which both platforms render as a chat message.
+anomalies), which both platforms render as a chat message. Model names come from member
+uploads, so each one is rendered inert: inside a code span, with `&`, `<` and `>` escaped
+for Slack and HTML and `[text](url)` link syntax removed for Teams, so a label cannot post
+`@channel` or a link. The JSON schema carries labels as plain string data; a consumer that
+renders them into chat or HTML must escape them itself.
 
 ## Delivery and retry policy
 

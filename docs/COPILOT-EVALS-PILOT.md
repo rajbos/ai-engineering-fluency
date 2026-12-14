@@ -8,9 +8,11 @@ behavior, including whether the skill was actually invoked.
 
 ## Running and prerequisites
 
-`.github/workflows/copilot-evals.yml` runs model-free Vally lint on both
-scheduled and manually dispatched runs. The scheduled job runs the eval suite
-weekly. A manual dispatch runs the model-backed suite only when
+`.github/workflows/copilot-evals.yml` runs model-free Vally lint on
+scheduled and manually dispatched runs, and on pull requests that touch the
+eval specs, `.vally.yaml`, the evaluated skills or the workflow. The scheduled
+job runs the eval suites weekly (this pilot and the AG-01
+[prompt-injection](../evals/prompt-injection/README.md) suite). A manual dispatch runs the model-backed suite only when
 `confirm_model_run` is checked; this is an explicit warning that Copilot
 workflow-token usage may be billable. A manual dispatch without that
 confirmation reports a failing “not run” job rather than a green workflow that

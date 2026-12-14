@@ -84,6 +84,8 @@ export {
 	getDigestConfigFromEnv,
 	adaptPayloadForUrl,
 	digestMarkdown,
+	formatDigestLabel,
+	type DigestChatTarget,
 	type WeeklyDigestPayload,
 	type DigestPeriod,
 	type DigestConfig,
