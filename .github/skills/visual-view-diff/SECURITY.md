@@ -1,8 +1,9 @@
 # Security model: visual-view-diff
 
 Lightweight model derived from reading `visual-diff.js`, `render-views.js`,
-`diff-screenshots.js` and `lib/*.js`, plus the two other consumers of the view registry
-and `lib/`: `scripts/interaction-smoke.js` and `release-video/src/shots.ts`. Update it in
+`diff-screenshots.js` and `lib/*.js`, plus the other consumers of the view registry
+and `lib/`: `scripts/interaction-smoke.js`, `scripts/webview-xss-sentinel.js` and
+`release-video/src/shots.ts`. Update it in
 the same PR as any change that adds or alters a trigger surface (see "Skill security
 classification" in `.github/skills/README.md`).
 
@@ -16,8 +17,8 @@ classification" in `.github/skills/README.md`).
   Playwright, optionally replays declared click/select/type/post steps (`lib/steps.js`),
   and takes screenshots.
 - `diff-screenshots.js` loads two PNGs into a Chromium page and compares pixels.
-- The scripts make no network requests themselves. In `render-views.js` and
-  `scripts/interaction-smoke.js`, the rendered bundle runs inside Chromium with every
+- The scripts make no network requests themselves. In `render-views.js`,
+  `scripts/interaction-smoke.js` and `scripts/webview-xss-sentinel.js`, the rendered bundle runs inside Chromium with every
   non-local request and WebSocket refused (`blockNetwork` in `lib/browser.js`).
   `release-video/src/shots.ts` renders the same bundles without that block (see Known
   gaps).
@@ -111,8 +112,8 @@ render processes run concurrently; each is awaited before the worktree is remove
 - View and state ids must match a strict allowlist, so ids cannot carry path separators
   into screenshot or temp file names (`lib/config.js` `ID_PATTERN`).
 - Every registry-derived path is resolved with `resolveInside` (`lib/harness.js`) in all
-  three consumers of the registry (`render-views.js`, `scripts/interaction-smoke.js`,
-  `release-video/src/shots.ts`): `view.bundle` against the dist directory, `view.fixture`
+  four consumers of the registry (`render-views.js`, `scripts/interaction-smoke.js`,
+  `scripts/webview-xss-sentinel.js`, `release-video/src/shots.ts`): `view.bundle` against the dist directory, `view.fixture`
   against the fixtures directory, and `$fromRepoJson` against the repo root (inside
   `loadFixture`). The registry value is passed as is, so a relative path that stays
   inside its root (for example `sub/../x.json`) is accepted. Absolute paths, paths that
