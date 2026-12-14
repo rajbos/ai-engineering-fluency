@@ -44,6 +44,14 @@ function ip(): Record<string, string> {
 	return { 'x-real-ip': `198.51.100.${++ipSeq % 250}-${ipSeq}` };
 }
 
+/** Whether a stubbed request went to exactly this GitHub API path (parsed, not a substring match). */
+function calledGitHub(pathname: string): boolean {
+	return fetchCalls.some((u) => {
+		const url = new URL(u);
+		return url.protocol === 'https:' && url.host === 'api.github.com' && url.pathname === pathname;
+	});
+}
+
 function cookieFor(user: UserRow): string {
 	return encodeSession(makeClaims(user.id));
 }
@@ -389,8 +397,8 @@ describe('org membership applies to upload tokens', () => {
 
 		assert.equal((await apiMe(memberToken.token)).status, 200);
 		assert.equal((await apiMe(removedToken.token)).status, 401);
-		assert.ok(fetchCalls.includes('https://api.github.com/orgs/ut-org/members/ut_member'));
-		assert.ok(fetchCalls.includes('https://api.github.com/orgs/ut-org/members/ut_removed'));
+		assert.ok(calledGitHub('/orgs/ut-org/members/ut_member'));
+		assert.ok(calledGitHub('/orgs/ut-org/members/ut_removed'));
 		// A successful check is cached; the token keeps working without another call.
 		fetchCalls = [];
 		assert.equal((await apiMe(memberToken.token)).status, 200);
