@@ -29,6 +29,7 @@ import { readDbBufferWithWalFingerprint } from './utils/sqliteWal';
 import { SqlJsLoader } from './utils/sqlJsLoader';
 import { ReadOnlySqliteReader } from './utils/readOnlySqlite';
 import { appendAll } from './utils/deltaBounds';
+import { openSqlJsDatabase } from './utils/sqliteSchemaGuard';
 
 type SqlJsStatic = initSqlJs.SqlJsStatic;
 
@@ -341,7 +342,7 @@ export class CursorDataAccess {
 					}
 				}
 
-				const db = new SQL.Database(result.buffer);
+				const db = openSqlJsDatabase(SQL, result.buffer);
 				const entry: CursorSqlJsDbCacheEntry = { db, ...resultFp };
 
 				if (!result.walIncluded) {
