@@ -10876,7 +10876,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			getWorkspaceRoot: () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
 			getUsageStats: () => this.currentUsageAnalysisStats,
 			getServerMemoriesAnalysis: () => (this.getServerMemoriesEnabledSetting() ? this._serverMemoriesAnalysis ?? undefined : undefined),
-			includePromptContent: () => vscode.workspace.getConfiguration('aiEngineeringFluency').get<boolean>('optimizationBacklog.includePromptContent', false),
+			includePromptContent: () => readUserLevelSetting<boolean>(vscode.workspace.getConfiguration('aiEngineeringFluency'), 'optimizationBacklog.includePromptContent', false),
 			postMessage: (message) => { void this.analysisPanel?.webview.postMessage(message); },
 			log: (message) => this.log(message),
 			refreshAnalysis: () => { void this.refreshAnalysisPanel(); },
