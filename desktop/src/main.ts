@@ -621,8 +621,7 @@ function setDisplaySetting(key: keyof DisplaySettings, enabled: boolean): void {
     } catch (err) {
         console.error('[desktop] Could not save display settings:', err);
     }
-    Menu.setApplicationMenu(buildAppMenu());
-    if (tray) { updateTrayMenu(tray); }
+    refreshMenus();
     if (mainWindow?.isVisible()) {
         navigateToPanel(currentPanel);
     }
@@ -957,6 +956,28 @@ function updateMenuItem(): Electron.MenuItemConstructorOptions {
     }
 }
 
+/** Shared by the tray and the window's File menu; toggling it re-syncs both checkboxes. */
+function launchAtStartupMenuItem(): Electron.MenuItemConstructorOptions {
+    return {
+        label: 'Launch at startup',
+        type: 'checkbox',
+        checked: app.getLoginItemSettings().openAtLogin,
+        click: (item) => {
+            app.setLoginItemSettings({ openAtLogin: item.checked });
+            refreshMenus();
+        },
+    };
+}
+
+/** Rebuild the window menu bar and the tray menu, so state-dependent items stay current in both. */
+function refreshMenus(): void {
+    Menu.setApplicationMenu(buildAppMenu());
+    if (tray) { updateTrayMenu(tray); }
+}
+
+const RELEASES_URL = 'https://github.com/rajbos/ai-engineering-fluency/releases';
+const NEW_ISSUE_URL = 'https://github.com/rajbos/ai-engineering-fluency/issues/new';
+
 function updateTrayMenu(t: Tray): void {
     const menu = Menu.buildFromTemplate([
         ...panelMenuItems(),
@@ -974,15 +995,7 @@ function updateTrayMenu(t: Tray): void {
         ...teamServerMenuItems(),
         { type: 'separator' },
         ...displaySettingMenuItems(),
-        {
-            label: 'Launch at startup',
-            type: 'checkbox',
-            checked: app.getLoginItemSettings().openAtLogin,
-            click: (item) => {
-                app.setLoginItemSettings({ openAtLogin: item.checked });
-                updateTrayMenu(t);
-            },
-        },
+        launchAtStartupMenuItem(),
         { type: 'separator' },
         { label: `Version ${app.getVersion()}`, enabled: false },
         updateMenuItem(),
@@ -1213,7 +1226,7 @@ function registerIpcHandlers(): void {
 
             case 'openIssue':
                 // Fixed address: the page never supplies the URL.
-                openExternalIfAllowed('https://github.com/rajbos/ai-engineering-fluency/issues/new', shell.openExternal);
+                openExternalIfAllowed(NEW_ISSUE_URL, shell.openExternal);
                 break;
 
             case 'showMaturity':
@@ -1299,6 +1312,8 @@ function buildAppMenu(): Menu {
                 // Same window as the tray's Team Server… item; it reuses an open one.
                 { label: 'Team Server…', click: () => showTeamServerWindow() },
                 { type: 'separator' },
+                launchAtStartupMenuItem(),
+                { type: 'separator' },
                 // The window 'close' handler hides to tray, so an explicit Quit
                 // must flag a real quit first (same as the tray's Quit item).
                 { label: 'Quit', accelerator: 'CmdOrCtrl+Q', click: () => { isQuitting = true; app.quit(); } },
@@ -1318,6 +1333,19 @@ function buildAppMenu(): Menu {
         },
         { label: 'View', submenu: viewSubmenu },
         { role: 'windowMenu' },
+        {
+            // Same version and update items as the tray, so they are findable from the window too.
+            label: 'Help',
+            submenu: [
+                { label: `Version ${app.getVersion()}`, enabled: false },
+                updateMenuItem(),
+                { type: 'separator' },
+                { label: 'Release Notes', click: () => { openExternalIfAllowed(RELEASES_URL, shell.openExternal); } },
+                { label: 'Report an Issue…', click: () => { openExternalIfAllowed(NEW_ISSUE_URL, shell.openExternal); } },
+                { type: 'separator' },
+                { label: 'Diagnostics', click: () => showPanel('diagnostics') },
+            ],
+        },
     ]);
 }
 
@@ -1407,7 +1435,7 @@ app.whenReady().then(async () => {
     void teamServerSync.start();
 
     startUpdateChecks({
-        onStateChange: () => { if (tray) { updateTrayMenu(tray); } },
+        onStateChange: () => refreshMenus(),
         // The window's 'close' handler hides to tray; flag a real quit so the
         // updater can actually close the app and run the installer.
         beforeInstall: () => { isQuitting = true; },
