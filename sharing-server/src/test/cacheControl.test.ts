@@ -12,7 +12,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { createApp } from '../app.js';
 import { closeDb, getDb, upsertUpload, upsertUser, type UserRow } from '../db.js';
-import { COOKIE_NAME, encodeSession, makeClaims } from '../session.js';
+import { COOKIE_NAME, csrfTokenForSession, encodeSession, makeClaims } from '../session.js';
 import { MAX_FLUENCY_SCORE_BODY_BYTES, MAX_UPLOAD_BODY_BYTES } from '../config.js';
 
 const PRIVATE = 'private, no-store';
@@ -76,7 +76,7 @@ async function expectPrivate(label: string, res: Response, status: number): Prom
 const month = new Date().toISOString().slice(0, 7);
 
 describe('SS-08: Cache-Control private, no-store on personalized responses', () => {
-	test('bearer API: successful personal, team and admin responses', async () => {
+	test('bearer API: successful personal and team responses', async () => {
 		const cases: Array<[string, string, Record<string, string>, string | undefined, number]> = [
 			['GET', '/api/me', bearer(member), undefined, 200],
 			['GET', '/api/data', bearer(member), undefined, 200],
@@ -86,7 +86,6 @@ describe('SS-08: Cache-Control private, no-store on personalized responses', () 
 			['POST', '/api/upload', bearer(member),
 				JSON.stringify([{ day: '2026-03-01', model: 'm', workspaceId: 'w', machineId: 'x', inputTokens: 1, outputTokens: 1, interactions: 1 }]), 200],
 			['POST', '/api/fluency-score', bearer(member), JSON.stringify({ overallStage: 2, categories: [] }), 200],
-			['GET', `/api/admin/budget/members?monthKey=${month}`, bearer(admin), undefined, 200],
 		];
 		for (const [method, path, headers, body, status] of cases) {
 			await expectPrivate(`${method} ${path}`, await app.request(path, { method, headers, body }), status);
@@ -103,6 +102,9 @@ describe('SS-08: Cache-Control private, no-store on personalized responses', () 
 			['POST', '/api/fluency-score', bearer(member), JSON.stringify({ overallStage: 9 }), 400],
 			['GET', '/api/repos/acme/widget/ai-spend?period=bad', bearer(member), undefined, 400],
 			['GET', `/api/admin/budget/members?monthKey=${month}`, bearer(member), undefined, 403],
+			// The former admin API refuses even an admin.
+			['GET', `/api/admin/budget/members?monthKey=${month}`, bearer(admin), undefined, 403],
+			['PUT', '/api/team/budget', bearer(admin), JSON.stringify({ kind: 'tokens', limit: 1 }), 403],
 			['POST', '/api/upload', noAuth, `[${' '.repeat(MAX_UPLOAD_BODY_BYTES)}]`, 413],
 			['POST', '/api/fluency-score', noAuth, `[${' '.repeat(MAX_FLUENCY_SCORE_BODY_BYTES)}]`, 413],
 		];
@@ -128,6 +130,31 @@ describe('SS-08: Cache-Control private, no-store on personalized responses', () 
 		];
 		for (const [path, headers, status] of cases) {
 			await expectPrivate(`GET ${path}`, await app.request(path, { headers }), status);
+		}
+	});
+
+	test('admin forms: success, refusals and validation errors', async () => {
+		const form = (user: UserRow | null, fields: Record<string, string>, csrf = true): RequestInit => {
+			const headers: Record<string, string> = { 'Content-Type': 'application/x-www-form-urlencoded', 'Sec-Fetch-Site': 'same-origin' };
+			const body = new URLSearchParams(fields);
+			if (user) {
+				const session = encodeSession(makeClaims(user.id));
+				headers.Cookie = `${COOKIE_NAME}=${session}`;
+				if (csrf) body.set('csrf', csrfTokenForSession(session));
+			}
+			return { method: 'POST', headers, body: body.toString() };
+		};
+		const cases: Array<[string, RequestInit, number]> = [
+			['/admin/team-budget', form(admin, { kind: 'tokens', limit: '1000', monthKey: month }), 200],
+			['/admin/team-budget', form(admin, { kind: 'tokens', limit: 'x' }), 400],
+			['/admin/team-budget/clear', form(admin, { kind: 'tokens', monthKey: month }), 200],
+			['/admin/digest/send', form(admin, {}), 502],
+			['/admin/team-budget', form(member, { kind: 'tokens', limit: '1' }), 403],
+			['/admin/team-budget', form(admin, { kind: 'tokens', limit: '1' }, false), 403],
+			['/admin/team-budget', form(null, { kind: 'tokens', limit: '1' }), 401],
+		];
+		for (const [path, init, status] of cases) {
+			await expectPrivate(`POST ${path} → ${status}`, await app.request(path, init), status);
 		}
 	});
 });

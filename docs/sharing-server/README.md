@@ -21,10 +21,10 @@ For server coding, testing or customization, follow the
 └──────────────────┘ token   └──────────────────┘         └────────────────┘
 ```
 
-1. **Upload** — The VS Code extension already holds a GitHub OAuth token (the same one
-   used by Copilot). When you enable the sharing server setting, the extension
-   automatically uploads daily usage rollups to your server. No new login, no API keys.
-2. **Store** — The server validates the GitHub token, identifies the user, and upserts
+1. **Upload** — Each member creates an upload token on the server's dashboard and sets
+   it in VS Code (**AI Engineering Fluency: Set Team Server Upload Token**). With the
+   sharing server setting enabled, the extension uploads daily usage rollups with it.
+2. **Store** — The server looks the token up by its hash, identifies the user, and upserts
    the rollup into a local SQLite database.
 3. **View** — Team members sign in to the web dashboard with GitHub OAuth and see their
    own usage — input/output tokens, interactions, days active, editor breakdown, and
@@ -198,7 +198,8 @@ authentication prompt, no API keys. It reuses your existing GitHub session from 
 | `PORT` | ❌ | `3000` | HTTP listen port |
 | `DB_PATH` | ❌ | `/data/sharing.db` | SQLite database file path |
 | `ALLOWED_GITHUB_ORG` | ❌ | *(any user)* | Restrict uploads and dashboard to members of this GitHub org |
-| `GITHUB_ORG_CHECK_TOKEN` | ❌ | *(user's token)* | Server PAT for the org membership check; also re-checks signed-in dashboard users every 10 minutes and ends a leaver's sessions (without it, dashboard membership is checked only at sign-in) |
+| `GITHUB_ORG_CHECK_TOKEN` | ❌ | *(user's token)* | Server PAT for the org membership check; also re-checks signed-in dashboard users and upload-token owners every 10 minutes, ending a leaver's sessions and tokens (without it, dashboard membership is checked only at sign-in) |
+| `ALLOW_GITHUB_TOKEN_UPLOADS` | ❌ | `false` | Also accept raw GitHub tokens from older clients (migration aid; logs a warning on start) |
 | `ADMIN_GITHUB_LOGINS` | ❌ | *(manual)* | Comma-separated GitHub logins that get the admin role; each is bound to the GitHub user ID that first signs in with it (see below) |
 | `ADMIN_GITHUB_IDS` | ❌ | — | Optional numeric GitHub user IDs that are admin without a login binding |
 
@@ -206,16 +207,23 @@ authentication prompt, no API keys. It reuses your existing GitHub session from 
 
 ## How authentication works
 
-The sharing server does **not** issue its own API keys.
-
-- **Data uploads** (from the VS Code extension) use a **Bearer token** — the same
-  GitHub OAuth token already held by VS Code. The server validates it by calling
-  `GET https://api.github.com/user` and caches the result for 10 minutes.
+- **Data uploads** (from the VS Code extension, the CLI, the desktop app and the GitHub
+  Action) use a **Bearer upload token** that the member creates on their dashboard
+  (**Upload tokens**: shown once, revocable, optional expiry). The server stores only its
+  SHA-256.
+- **Admin actions** (team budget, digest send) are forms on `/admin`, used from a signed-in
+  browser session. No API token, upload token or GitHub token, can perform them.
+- **Older clients** sent the user's GitHub sign-in token. The server accepts that only when
+  `ALLOW_GITHUB_TOKEN_UPLOADS=true`; it validates it with `GET https://api.github.com/user`,
+  which accepts a GitHub token from *any* app, so leave the flag off once your team has
+  switched. See [Upgrading to upload tokens](../../sharing-server/README.md#upgrading-to-upload-tokens).
 - **Web dashboard** login uses a standard **GitHub OAuth flow** (the OAuth App you
   created in step 1). Users sign in via the browser and receive a signed session cookie.
 
 If `ALLOWED_GITHUB_ORG` is set, both uploads and dashboard access are restricted to
-members of that GitHub organization.
+members of that GitHub organization. Set `GITHUB_ORG_CHECK_TOKEN` as well so a removed
+member's upload tokens stop working within 10 minutes; without it, upload tokens work for
+30 days after the owner's last dashboard sign-in.
 
 **Admins** are configured by login in `ADMIN_GITHUB_LOGINS`. Because a GitHub login can be
 renamed and re-registered by someone else, the server binds each listed login to the

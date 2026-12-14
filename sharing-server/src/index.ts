@@ -98,10 +98,23 @@ export {
 export {
 	requireBearerAuth,
 	validateGitHubToken,
+	githubTokenUploadsAllowed,
+	type BearerAuthKind,
 	checkIpRateLimit,
 	checkUploadRateLimit,
 	type AuthVariables,
 } from './auth.js';
+
+// Server-issued upload tokens: the bearer credential clients send to /api.
+export {
+	UPLOAD_TOKEN_PREFIX,
+	createUploadToken,
+	listUploadTokens,
+	revokeUploadToken,
+	revokeAllUploadTokens,
+	isUploadTokenFormat,
+	type UploadTokenSummary,
+} from './uploadTokens.js';
 
 export {
 	COOKIE_NAME,
@@ -112,6 +125,8 @@ export {
 	makeClaims,
 	assertSessionSecretConfigured,
 	shouldUseSecureCookies,
+	csrfTokenForSession,
+	csrfTokenMatches,
 	type SessionClaims,
 } from './session.js';
 

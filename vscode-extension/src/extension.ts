@@ -233,6 +233,7 @@ import type { IEcosystemAdapter } from '../../src/ecosystemAdapter';
 import type { CopilotCliAdapter } from '../../src/adapters/copilotCliAdapter';
 import { WindsurfDataAccess } from '../../src/windsurf';
 import { getEcosystemDisplayName } from '../../src/ecosystemAdapter';
+import { statusBarCostValues, statusBarTokenValues, sumBillingGroupCosts, type StatusBarDisplaySetting } from '../../src/statusBarText';
 import {
   buildCacheInfo,
   buildDiagnosticsViewData,
@@ -477,6 +478,7 @@ import { deferWhileApplyingSettings } from './backend/settingsBatch';
 import { BackendFacade } from './backend/facade';
 import { BackendCommandHandler } from './backend/commands';
 import { TeamServerConfigPanel } from './backend/teamServerConfigPanel';
+import { registerTeamServerUploadTokenCommands, teamServerBearerToken } from './teamServerUploadToken';
 import { ConfirmationMessages } from './backend/ui/messages';
 
 // --- Utilities ---
@@ -558,7 +560,7 @@ type SessionFilePreload = {
 	details?: SessionFileDetails;
 };
 
-export type StatusBarDisplaySetting = 'none' | 'today' | 'last30days' | 'currentMonth' | 'both' | 'todayAndCurrentMonth';
+export type { StatusBarDisplaySetting };
 
 /**
  * Determines which secondary period section to show in the hover tooltip.
@@ -577,7 +579,7 @@ export function tooltipSecondaryPeriod(
 
 /** Sums per-provider costs into a total-across-all-providers figure. */
 export function defaultSumBillingGroupCosts(billingGroupCosts: Record<string, number> | undefined): number {
-	return Object.values(billingGroupCosts ?? {}).reduce((s, v) => s + v, 0);
+	return sumBillingGroupCosts(billingGroupCosts);
 }
 
 /** Whether Git refused to remove a worktree because it contains initialized submodules. */
@@ -7068,36 +7070,11 @@ class CopilotTokenTracker implements vscode.Disposable {
 	}
 
 	private buildTokenParts(show: StatusBarDisplaySetting, stats: DetailedStats): string[] {
-		const parts: string[] = [];
-		if (show === 'today' || show === 'both' || show === 'todayAndCurrentMonth') {
-			parts.push(this.formatCompact(stats.today.tokens));
-		}
-		if (show === 'last30days' || show === 'both') {
-			parts.push(this.formatCompact(stats.last30Days.tokens));
-		}
-		if (show === 'currentMonth' || show === 'todayAndCurrentMonth') {
-			parts.push(this.formatCompact(stats.month.tokens));
-		}
-		return parts;
+		return statusBarTokenValues(show, stats, (v) => this.formatCompact(v));
 	}
 
 	private buildCostParts(show: StatusBarDisplaySetting, stats: DetailedStats): string[] {
-		const fmt = (v: number) => `$${v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-		const totalCost = (period: PeriodStats) => {
-			const billingTotal = this.sumBillingGroupCosts(period.billingGroupCosts);
-			return billingTotal > 0 || period.billingGroupCosts ? billingTotal : (period.estimatedCostCopilot ?? 0);
-		};
-		const parts: string[] = [];
-		if (show === 'today' || show === 'both' || show === 'todayAndCurrentMonth') {
-			parts.push(fmt(totalCost(stats.today)));
-		}
-		if (show === 'last30days' || show === 'both') {
-			parts.push(fmt(totalCost(stats.last30Days)));
-		}
-		if (show === 'currentMonth' || show === 'todayAndCurrentMonth') {
-			parts.push(fmt(totalCost(stats.month)));
-		}
-		return parts;
+		return statusBarCostValues(show, stats);
 	}
 
 	private buildStatusBarText(stats: DetailedStats): string {
@@ -15690,7 +15667,7 @@ function createBackendFacade(context: vscode.ExtensionContext, tokenTracker: Cop
       tokenTracker.crush.getCrushSessionData(sessionFile),
     isVSSessionFile: (sessionFile: string) =>
       tokenTracker.visualStudio.isVSSessionFile(sessionFile),
-    getGithubToken: () => tokenTracker.githubSession?.accessToken,
+    getGithubToken: () => teamServerBearerToken(tokenTracker.githubSession?.accessToken),
     getEditorLabel: (sessionFile: string) =>
       tokenTracker.getEditorTypeFromPath(sessionFile),
   });
@@ -15738,14 +15715,9 @@ function setupBackend(context: vscode.ExtensionContext, tokenTracker: CopilotTok
       );
     }
 
-    const configureTeamServerCommand = vscode.commands.registerCommand(
-      "aiEngineeringFluency.configureTeamServer",
-      async () => {
-        TeamServerConfigPanel.show(context);
-      },
-    );
-
-    context.subscriptions.push(configureTeamServerCommand);
+    context.subscriptions.push(vscode.commands.registerCommand(
+      "aiEngineeringFluency.configureTeamServer", () => TeamServerConfigPanel.show(context)));
+    registerTeamServerUploadTokenCommands(context);
   } catch (err) {
     // If backend wiring fails for any reason, don't block activation - fall back to settings behavior.
     tokenTracker.warn(
