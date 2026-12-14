@@ -6,7 +6,7 @@
   "publisher": "RobBos",
   "icon": "assets/logo.png",
   "engines": {
-    "vscode": "^1.140.0"
+    "vscode": "^1.144.0"
   },
   "repository": {
     "type": "git",
@@ -691,13 +691,13 @@
     "lint:locale": "node scripts/check-bare-tolocale.mjs"
   },
   "devDependencies": {
-    "@github/copilot": "^1.0.117",
+    "@github/copilot": "^1.0.121",
     "@stryker-mutator/core": "^10.1.1",
     "@types/mocha": "^10.0.10",
     "@types/node": "26.6.11",
     "@types/sql.js": "1.16.1",
     "@types/three": "^0.187.0",
-    "@types/vscode": "1.140.0",
+    "@types/vscode": "1.144.0",
     "@typescript-eslint/eslint-plugin": "^8.74.0",
     "@typescript-eslint/parser": "^8.74.0",
     "@vscode/codicons": "0.0.45",
