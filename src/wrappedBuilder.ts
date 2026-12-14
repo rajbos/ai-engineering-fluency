@@ -25,7 +25,7 @@ import { calculateEnvironmentalImpact } from './environmentalImpact';
 import { addDaysUtc, getDayKeysInclusive, toLocalDayKey } from './utils/dayKeys';
 import { isUnsafeObjectKey } from './utils/protoGuard';
 import { lookupKnownToolName } from './utils/toolUtils';
-import { getModelDisplayName } from './webview/shared/modelUtils';
+import { getModelDisplayName, getModelLookupCandidates } from './webview/shared/modelUtils';
 import { getRepoDisplayName } from './workspaceHelpers';
 import { WRAPPED_PERIOD_IDS } from './wrappedData';
 import { getEditorProduct, getModelFamily, groupRepositories } from './wrappedGroups';
@@ -462,6 +462,28 @@ function buildTotals(merged: MergedDays, days: readonly DailyTokenStats[], prici
 	};
 }
 
+/** Copilot's synthetic routers: public names without a pricing entry of their own. */
+const ROUTER_MODELS = new Set(['auto', 'hydrafusion']);
+
+/**
+ * Display and family names that come only from models without a pricing entry. Those are often
+ * custom deployments or private endpoints, named by their owners after projects or teams, so the
+ * shareable card and video leave them out (see videoPlan.ts). A name a listed model also produces
+ * stays public.
+ */
+function unlistedModelNames(models: Record<string, number>, pricing: { [model: string]: ModelPricing }): string[] {
+	const isListed = (model: string): boolean =>
+		ROUTER_MODELS.has(model) || getModelLookupCandidates(model).some(candidate => Object.prototype.hasOwnProperty.call(pricing, candidate));
+	const listed = new Set<string>();
+	const unlisted = new Set<string>();
+	for (const model of Object.keys(models)) {
+		const target = isListed(model) ? listed : unlisted;
+		target.add(getModelDisplayName(model));
+		target.add(getModelFamily(model));
+	}
+	return [...unlisted].filter(name => !listed.has(name)).sort();
+}
+
 function modelTokens(modelUsage: ModelUsage): Record<string, number> {
 	const tokens: Record<string, number> = {};
 	for (const [model, usage] of Object.entries(modelUsage)) {
@@ -695,6 +717,7 @@ function buildPeriod(window: PeriodWindow, allDays: readonly DailyTokenStats[], 
 		modelCount: Object.keys(models).length,
 		modelFamilies,
 		modelFamilyCount: new Set(Object.keys(models).map(getModelFamily)).size,
+		unlistedModelNames: unlistedModelNames(models, options.modelPricing),
 		// The top family is the headline already; a "tried" one is by definition a small share.
 		modelHighlights: { rising, tried: findTriedModel(days, sessions, [modelFamilies[0]?.name ?? '', rising?.name ?? '']) },
 		editors: rank(merged.editors, name => name),

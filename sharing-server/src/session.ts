@@ -24,6 +24,8 @@ export interface SessionClaims {
 	sub: number;  // users.id (internal DB id, not github_id)
 	iat: number;  // issued-at (epoch seconds)
 	exp: number;  // expires-at (epoch seconds)
+	/** users.session_epoch when issued; the cookie is revoked once the epoch moves on. Absent means 0. */
+	ver?: number;
 }
 
 /** NODE_ENV values for which the insecure dev fallback is tolerated. Anything else, including unset, needs a real secret. */
@@ -122,7 +124,8 @@ function isLiveSessionClaims(claims: unknown): claims is SessionClaims {
 	if (!claims || typeof claims !== 'object') return false;
 	const c = claims as Record<string, unknown>;
 	return Number.isSafeInteger(c.sub) && (c.sub as number) > 0
-		&& typeof c.exp === 'number' && Number.isFinite(c.exp) && c.exp >= Date.now() / 1000;
+		&& typeof c.exp === 'number' && Number.isFinite(c.exp) && c.exp >= Date.now() / 1000
+		&& (c.ver === undefined || (Number.isSafeInteger(c.ver) && (c.ver as number) >= 0));
 }
 
 /** Constant-time string comparison; unequal lengths are unequal without comparing contents. */
@@ -146,9 +149,9 @@ export function oauthStateMatches(fromQuery: string | undefined, fromCookie: str
 	return Boolean(fromQuery) && Boolean(fromCookie) && constantTimeEqual(fromQuery!, fromCookie!);
 }
 
-export function makeClaims(userId: number): SessionClaims {
+export function makeClaims(userId: number, sessionEpoch = 0): SessionClaims {
 	const now = Math.floor(Date.now() / 1000);
-	return { sub: userId, iat: now, exp: now + SESSION_MAX_AGE_SECONDS };
+	return { sub: userId, iat: now, exp: now + SESSION_MAX_AGE_SECONDS, ver: sessionEpoch };
 }
 
 export const SESSION_MAX_AGE = SESSION_MAX_AGE_SECONDS;

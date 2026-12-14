@@ -201,8 +201,9 @@ describe('SS-03: cross-site requests cannot change server state', () => {
 
 	test('cross-site logout only clears the browser cookie, never server state', async () => {
 		// Logout is a GET, and SameSite=Lax sends the cookie on a top-level cross-site navigation,
-		// so a foreign page can sign a user out. Sessions are stateless signed cookies: the only
-		// effect is that one browser's cookie is cleared. Accepted (nuisance, no data change).
+		// so a foreign page can sign a user out. Server-side revocation (SS-01) runs only for a
+		// same-origin or user-typed navigation, so here the only effect is that one browser's
+		// cookie is cleared. Accepted (nuisance, no data change).
 		const before = snapshotDb();
 		const res = await app.request('/auth/logout', { headers: crossSiteHeaders() });
 		assert.equal(res.status, 302);

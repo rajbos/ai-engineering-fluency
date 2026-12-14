@@ -208,6 +208,12 @@ export interface WrappedPeriodData {
 	modelFamilyCount?: number;
 	/** What stood out in the model mix: a family on the rise, and one only tried. Absent on older payloads. */
 	modelHighlights?: WrappedModelHighlights;
+	/**
+	 * Model and family names that come only from models without a pricing entry (custom deployments,
+	 * private endpoints). Shown in the panel, left out of the shareable card, video and copied text.
+	 * Absent on older payloads.
+	 */
+	unlistedModelNames?: string[];
 	editors: WrappedRankedItem[];
 	/** Editors grouped by product ("GitHub Copilot", "Claude"), by tokens; `editors` is the surface level below it. */
 	products?: WrappedRankedItem[];
