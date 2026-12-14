@@ -3,7 +3,7 @@
  * Sends daily rollup data to a configured endpoint using a GitHub Bearer token.
  */
 
-import { safeStringifyError } from '../utils/errors';
+import { redactSecretsInText, safeStringifyError } from '../utils/errors';
 import type { SharingServerActivity } from './sharingServerActivity';
 import type { PracticeInsightsUpload } from '../teamInsights';
 import { parseTeamSkillCandidates, type TeamSkillCandidate } from '../teamSkillCandidates';
@@ -90,6 +90,16 @@ function refuseEndpoint(endpointUrl: string): string | undefined {
 	return problem ? `Refusing to contact the team server: ${problem}` : undefined;
 }
 
+/**
+ * Wrap a log callback so it never receives the GitHub token (CL-02). Log lines and result
+ * messages quote server response bodies, and a server or proxy that reflects the
+ * Authorization header would otherwise put the token into the host's output channel, log
+ * or status text. Done here, once, rather than in every host that passes its logger in.
+ */
+function redacting(token: string, callback: (msg: string) => void): (msg: string) => void {
+	return (msg) => callback(redactSecretsInText(msg, [token]));
+}
+
 export class SharingServerUploadService {
 	constructor(private readonly requestTimeoutMs: number = UPLOAD_REQUEST_TIMEOUT_MS) {}
 
@@ -149,6 +159,17 @@ export class SharingServerUploadService {
 	 * through `warn` rather than thrown, so callers must check this result.
 	 */
 	async uploadRollups(
+		endpointUrl: string,
+		githubToken: string,
+		entries: SharingServerEntry[],
+		log: (msg: string) => void,
+		warn: (msg: string) => void,
+	): Promise<{ success: boolean; entriesUploaded: number; message: string }> {
+		const result = await this.uploadRollupsUnredacted(endpointUrl, githubToken, entries, redacting(githubToken, log), redacting(githubToken, warn));
+		return { ...result, message: redactSecretsInText(result.message, [githubToken]) };
+	}
+
+	private async uploadRollupsUnredacted(
 		endpointUrl: string,
 		githubToken: string,
 		entries: SharingServerEntry[],
@@ -242,6 +263,16 @@ export class SharingServerUploadService {
 		log: (msg: string) => void,
 		warn: (msg: string) => void,
 	): Promise<boolean> {
+		return this.uploadFluencyScoreUnredacted(endpointUrl, githubToken, score, redacting(githubToken, log), redacting(githubToken, warn));
+	}
+
+	private async uploadFluencyScoreUnredacted(
+		endpointUrl: string,
+		githubToken: string,
+		score: Record<string, unknown>,
+		log: (msg: string) => void,
+		warn: (msg: string) => void,
+	): Promise<boolean> {
 		const refused = refuseEndpoint(endpointUrl);
 		if (refused) {
 			warn(`Sharing server fluency-score upload: ${refused}`);
@@ -295,6 +326,15 @@ export class SharingServerUploadService {
 		days: 7 | 30 | 90,
 		log: (msg: string) => void,
 	): Promise<TeamSkillCandidate[]> {
+		return this.fetchTeamSkillCandidatesUnredacted(endpointUrl, githubToken, days, redacting(githubToken, log));
+	}
+
+	private async fetchTeamSkillCandidatesUnredacted(
+		endpointUrl: string,
+		githubToken: string,
+		days: 7 | 30 | 90,
+		log: (msg: string) => void,
+	): Promise<TeamSkillCandidate[]> {
 		const refused = refuseEndpoint(endpointUrl);
 		if (refused) {
 			log(`Sharing server team skill candidates: ${refused}, skipping`);
@@ -310,7 +350,16 @@ export class SharingServerUploadService {
 				log(`Sharing server team skill candidates: HTTP ${response.status}, skipping`);
 				return [];
 			}
-			return parseTeamSkillCandidates(await response.json());
+			let body: unknown;
+			try {
+				body = await response.json();
+			} catch {
+				// Not the parser's message: it quotes the start of the body, and a cut-off quote can
+				// hold part of a reflected token that redaction would not match.
+				log(`Sharing server team skill candidates: ${response.status} response is not JSON, skipping`);
+				return [];
+			}
+			return parseTeamSkillCandidates(body);
 		} catch (e: unknown) {
 			log(`Sharing server team skill candidates: ${safeStringifyError(e)}, skipping`);
 			return [];

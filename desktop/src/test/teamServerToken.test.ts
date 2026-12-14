@@ -160,5 +160,6 @@ test('a server that echoes the Authorization header cannot put the token into th
     for (const text of [...lines, shown]) {
         assert.ok(!text.includes(SENTINEL), `token leaked into: ${text}`);
     }
-    assert.ok(lines.some(l => l.includes('[redacted]')), 'the echoed header was redacted, not dropped');
+    // The shared uploader redacts first ([REDACTED]); this wrapper is the second layer ([redacted]).
+    assert.ok(lines.some(l => /\[redacted\]/i.test(l)), 'the echoed header was redacted, not dropped');
 });
