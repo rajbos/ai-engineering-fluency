@@ -12,12 +12,19 @@ import { agentWorktreeInfo, type RepoHeatmapSessionInput } from './repoHeatmapVi
 import { resolveSessionAttributes, type SessionAttributesCache } from './sessionRepository';
 import { resolveWorkspaceFolderWithFallback } from './workspaceHelpers';
 import { toLocalDayKey } from './utils/dayKeys';
+import { isLocalProbePath, isLocalProbeTarget } from './localProbePath';
 
-/** Nearest ancestor of `dir` holding a `.git` entry (file or directory), or undefined. */
-function findGitRoot(dir: string): string | undefined {
+/**
+ * Nearest ancestor of `dir` holding a `.git` entry (file or directory), or undefined. `dir` is a
+ * session's logged `cwd`: a network share or device path is not walked, and a `.git` linked to
+ * one is not followed (PA-02).
+ */
+async function findGitRoot(dir: string): Promise<string | undefined> {
+	if (!isLocalProbePath(dir)) { return undefined; }
 	let current = path.resolve(dir);
 	for (;;) {
-		if (fs.existsSync(path.join(current, '.git'))) { return current; }
+		const dotGit = path.join(current, '.git');
+		if (await isLocalProbeTarget(dotGit) && await fs.promises.access(dotGit).then(() => true, () => false)) { return current; }
 		const parent = path.dirname(current);
 		if (parent === current) { return undefined; }
 		current = parent;
@@ -28,8 +35,8 @@ function findGitRoot(dir: string): string | undefined {
  * The folder a session's file paths are made relative to. A path-shape rule comes first so an
  * agent worktree resolves even after it was deleted; then the git root on disk; else `cwd`.
  */
-export function resolveWorkspaceRoot(cwd: string): string {
-	return agentWorktreeInfo(cwd)?.root ?? findGitRoot(cwd) ?? cwd;
+export async function resolveWorkspaceRoot(cwd: string): Promise<string> {
+	return agentWorktreeInfo(cwd)?.root ?? await findGitRoot(cwd) ?? cwd;
 }
 
 export interface RepoHeatmapCollectDeps {
@@ -52,7 +59,7 @@ export async function collectRepoHeatmapSession(
 	if (touches.length === 0) { return undefined; }
 	const cwd = extractSessionCwd(content);
 	const workspace = cwd
-		? resolveWorkspaceRoot(cwd)
+		? await resolveWorkspaceRoot(cwd)
 		: resolveWorkspaceFolderWithFallback(sessionFile, deps.attributesCache?.workspaceFolders ?? new Map());
 	const attributes = await resolveSessionAttributes(deps.ecosystems, sessionFile, content, deps.attributesCache);
 	return {

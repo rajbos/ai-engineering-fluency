@@ -11,6 +11,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { parseGitRemoteUrl } from './workspaceHelpers';
+import { isLocalProbePath, isLocalProbeTarget, resolveLocalGitdirPointer } from './localProbePath';
 import {
 	workspaceProbePaths,
 	type WorkspaceGitInfo,
@@ -22,10 +23,14 @@ import {
 const PROBE_CONCURRENCY = 16;
 
 async function readFileOrUndefined(filePath: string): Promise<string | undefined> {
+	// A `.git` file or `config` linked to a network share is not read (PA-02).
+	if (!(await isLocalProbeTarget(filePath))) { return undefined; }
 	try { return await fs.promises.readFile(filePath, 'utf8'); } catch { return undefined; }
 }
 
+/** Workspace paths come from session logs: a network share or a link to one reads as missing (PA-02). */
 async function pathExistsAsync(filePath: string): Promise<boolean> {
+	if (!(await isLocalProbeTarget(filePath))) { return false; }
 	try { await fs.promises.access(filePath); return true; } catch { return false; }
 }
 
@@ -41,18 +46,21 @@ async function forEachLimited<T>(items: T[], fn: (item: T) => Promise<void>): Pr
  *  - `<folder>/.git` file (`gitdir: <main>/.git/worktrees/<name>`) → the main checkout's folder
  *    and the remote from `<main>/.git/config`.
  * Only the folder itself is inspected (no walking up), so a sub-folder of a repo reports nothing.
+ * The folder comes from a session log, so a network or device path, a `.git` linked to one, or a
+ * pointer to one reads as "no git" without touching it (PA-02).
  */
 export async function readWorkspaceGitInfo(folderPath: string): Promise<WorkspaceGitInfo | undefined> {
+	if (!isLocalProbePath(folderPath)) { return undefined; }
 	const dotGit = path.join(folderPath, '.git');
+	if (!(await isLocalProbeTarget(dotGit))) { return undefined; }
 	let stat: fs.Stats;
 	try { stat = await fs.promises.stat(dotGit); } catch { return undefined; }
 	if (stat.isDirectory()) {
 		const config = await readFileOrUndefined(path.join(dotGit, 'config'));
 		return config ? { remote: parseGitRemoteUrl(config) } : undefined;
 	}
-	const pointer = (await readFileOrUndefined(dotGit))?.match(/^gitdir:\s*(.+)$/m)?.[1]?.trim();
-	if (!pointer) { return undefined; }
-	const gitdir = path.resolve(folderPath, pointer);
+	const gitdir = resolveLocalGitdirPointer(folderPath, await readFileOrUndefined(dotGit));
+	if (!gitdir) { return undefined; }
 	const worktreesDir = path.dirname(gitdir);
 	if (path.basename(worktreesDir).toLowerCase() !== 'worktrees') { return undefined; }
 	const mainGitDir = path.dirname(worktreesDir);
