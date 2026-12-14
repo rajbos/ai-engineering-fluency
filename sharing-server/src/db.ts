@@ -383,6 +383,18 @@ function initSchema(db: DatabaseSync): void {
 			last_fluency_stage INTEGER
 		);
 	`);
+
+	// Admin bindings: trust-on-first-use pin of each ADMIN_GITHUB_LOGINS entry to the
+	// immutable numeric GitHub user ID that first claimed it, so a renamed or deleted
+	// admin login re-registered by someone else does not inherit the admin role.
+	// `login` is stored lowercased. Admin-only: rendered on /admin, never on member routes.
+	db.exec(`
+		CREATE TABLE IF NOT EXISTS admin_bindings (
+			login     TEXT PRIMARY KEY,
+			github_id INTEGER NOT NULL,
+			bound_at  TEXT NOT NULL DEFAULT (datetime('now'))
+		);
+	`);
 }
 
 export type SchemaExtension = (db: DatabaseSync) => void;
@@ -434,27 +446,144 @@ function getAdminLoginsFromEnv(): string[] {
 }
 
 /**
+ * Returns the parsed optional ADMIN_GITHUB_IDS env var: numeric GitHub user IDs that are
+ * admin outright, without a login binding. Non-numeric entries are ignored with a warning.
+ */
+function getAdminIdsFromEnv(): number[] {
+	const raw = process.env.ADMIN_GITHUB_IDS ?? '';
+	const ids: number[] = [];
+	for (const part of raw.split(',')) {
+		const entry = part.trim();
+		if (!entry) { continue; }
+		if (/^[1-9]\d{0,15}$/.test(entry)) {
+			ids.push(Number(entry));
+		} else {
+			console.warn('[db] Ignoring an ADMIN_GITHUB_IDS entry that is not a numeric GitHub user ID');
+		}
+	}
+	return ids;
+}
+
+/**
  * Returns true if `login` (case-insensitive) is listed in ADMIN_GITHUB_LOGINS.
  * Unlike is_admin on the users table, this can be checked before a user row
  * exists — e.g. to decide whether to show extra diagnostics to an admin who
  * is being rejected during login (such as an org-membership check failure).
+ * Being listed does not by itself make someone admin: see `upsertUser`.
  */
 export function isConfiguredAdminLogin(login: string): boolean {
 	return getAdminLoginsFromEnv().includes(login.toLowerCase());
 }
 
+/** Audit actor for admin-role changes driven by the ADMIN_GITHUB_LOGINS env var (an operator action). */
+export const ADMIN_ENV_ACTOR = 'env:ADMIN_GITHUB_LOGINS';
+
+/** One trust-on-first-use pin of a listed admin login to a numeric GitHub user ID. Admin page only. */
+export interface AdminBindingRow {
+	login: string;
+	github_id: number;
+	bound_at: string;
+}
+
+/** All admin login bindings, for the admin page. Never served on member routes. */
+export function getAdminBindings(): AdminBindingRow[] {
+	return getDb().prepare('SELECT login, github_id, bound_at FROM admin_bindings ORDER BY login')
+		.all() as unknown as AdminBindingRow[];
+}
+
+/** The numeric GitHub user IDs pinned via ADMIN_GITHUB_IDS, for the admin page. */
+export function getPinnedAdminIds(): number[] {
+	return getAdminIdsFromEnv();
+}
+
+function getAdminBinding(db: DatabaseSync, login: string): AdminBindingRow | undefined {
+	return db.prepare('SELECT login, github_id, bound_at FROM admin_bindings WHERE login = ?')
+		.get(login) as unknown as AdminBindingRow | undefined;
+}
+
+function bindAdminLogin(db: DatabaseSync, login: string, githubId: number, source: 'first-sign-in' | 'existing-admin'): void {
+	db.prepare('INSERT INTO admin_bindings (login, github_id) VALUES (?, ?)').run(login, githubId);
+	logAudit(ADMIN_ENV_ACTOR, 'admin-binding.bind', { login, github_id: githubId, source });
+	console.log(`[db] Admin login "${login}" bound to GitHub user ID ${githubId} (${source})`);
+}
+
 /**
- * Sync admin status for all existing users based on ADMIN_GITHUB_LOGINS.
- * When the env var is set and non-empty, it is authoritative: users in the list
- * get is_admin=1, all others get is_admin=0. When unset or empty, no changes are made.
+ * The admin rule. A user is admin when their numeric GitHub ID is pinned in
+ * ADMIN_GITHUB_IDS, or when their current login is listed in ADMIN_GITHUB_LOGINS and that
+ * login is bound to their GitHub ID. Admin therefore follows the bound ID only while its
+ * current login is listed: an admin who renames loses the role until the operator lists
+ * the new login.
+ */
+function isEntitledAdmin(db: DatabaseSync, githubId: number, login: string, logins: string[], ids: number[]): boolean {
+	if (ids.includes(githubId)) { return true; }
+	const key = login.toLowerCase();
+	if (!logins.includes(key)) { return false; }
+	return getAdminBinding(db, key)?.github_id === githubId;
+}
+
+/**
+ * Startup: handle bindings whose login is no longer listed. When the bound account has
+ * since been seen under a new login that is listed and unbound (the operator renamed the
+ * entry after the admin renamed on GitHub), the binding moves to that login, keeping the
+ * same GitHub ID. Otherwise it is removed, so re-adding the login later binds afresh on
+ * the next sign-in.
+ */
+function reconcileUnlistedBindings(db: DatabaseSync, logins: string[]): void {
+	const bindings = db.prepare('SELECT login, github_id, bound_at FROM admin_bindings').all() as unknown as AdminBindingRow[];
+	for (const binding of bindings) {
+		if (logins.includes(binding.login)) { continue; }
+		const user = db.prepare('SELECT github_login FROM users WHERE github_id = ?')
+			.get(binding.github_id) as unknown as { github_login: string } | undefined;
+		const currentLogin = user?.github_login.toLowerCase();
+		if (currentLogin && currentLogin !== binding.login && logins.includes(currentLogin) && !getAdminBinding(db, currentLogin)) {
+			db.prepare("UPDATE admin_bindings SET login = ?, bound_at = datetime('now') WHERE login = ?").run(currentLogin, binding.login);
+			logAudit(ADMIN_ENV_ACTOR, 'admin-binding.move', { from_login: binding.login, to_login: currentLogin, github_id: binding.github_id });
+			continue;
+		}
+		db.prepare('DELETE FROM admin_bindings WHERE login = ?').run(binding.login);
+		logAudit(ADMIN_ENV_ACTOR, 'admin-binding.remove', { login: binding.login, github_id: binding.github_id });
+	}
+}
+
+/**
+ * Startup migration: a listed, unbound login whose existing user already holds the admin
+ * role (granted before bindings existed) is bound to that user's GitHub ID, so upgrading
+ * neither demotes current admins nor leaves their login open to a first-come claim.
+ * Listed logins without such an admin wait for their first sign-in.
+ */
+function bindExistingAdmins(db: DatabaseSync, logins: string[]): void {
+	for (const login of logins) {
+		if (getAdminBinding(db, login)) { continue; }
+		const admins = db.prepare('SELECT github_id FROM users WHERE LOWER(github_login) = ? AND is_admin = 1')
+			.all(login) as unknown as { github_id: number }[];
+		if (admins.length === 1) {
+			bindAdminLogin(db, login, admins[0].github_id, 'existing-admin');
+		} else if (admins.length > 1) {
+			console.warn(`[db] SECURITY: ${admins.length} existing admin accounts carry the login "${login}"; not binding it. The first of them to sign in claims it.`);
+		}
+	}
+}
+
+/**
+ * Sync admin status for all existing users from ADMIN_GITHUB_LOGINS / ADMIN_GITHUB_IDS.
+ * When either is set and non-empty it is authoritative: users entitled by `isEntitledAdmin`
+ * get is_admin=1, all others get is_admin=0. When both are unset or empty, no changes are
+ * made (manually granted admins keep their role).
  */
 export function syncAdminLogins(): void {
 	const logins = getAdminLoginsFromEnv();
-	if (logins.length === 0) return;
+	const ids = getAdminIdsFromEnv();
+	if (logins.length === 0 && ids.length === 0) return;
 	const db = getDb();
-	const placeholders = logins.map(() => '?').join(', ');
 	const before = adminLoginSet(db);
-	db.prepare(`UPDATE users SET is_admin = CASE WHEN LOWER(github_login) IN (${placeholders}) THEN 1 ELSE 0 END`).run(...logins);
+	reconcileUnlistedBindings(db, logins);
+	bindExistingAdmins(db, logins);
+	const users = db.prepare('SELECT github_id, github_login, is_admin FROM users').all() as unknown as Pick<UserRow, 'github_id' | 'github_login' | 'is_admin'>[];
+	const setAdmin = db.prepare('UPDATE users SET is_admin = ? WHERE github_id = ?');
+	for (const u of users) {
+		const want = isEntitledAdmin(db, u.github_id, u.github_login, logins, ids) ? 1 : 0;
+		if ((u.is_admin === 1 ? 1 : 0) !== want) { setAdmin.run(want, u.github_id); }
+	}
 	const after = adminLoginSet(db);
 	for (const login of after) {
 		if (!before.has(login)) { logAudit(ADMIN_ENV_ACTOR, 'admin-role.grant', { login }); }
@@ -462,15 +591,44 @@ export function syncAdminLogins(): void {
 	for (const login of before) {
 		if (!after.has(login)) { logAudit(ADMIN_ENV_ACTOR, 'admin-role.revoke', { login }); }
 	}
-	console.log(`[db] Admin sync from ADMIN_GITHUB_LOGINS: ${logins.join(', ')}`);
+	console.log(`[db] Admin sync from ADMIN_GITHUB_LOGINS: ${logins.join(', ') || '(none)'}; ADMIN_GITHUB_IDS: ${ids.join(', ') || '(none)'}`);
 }
-
-/** Audit actor for admin-role changes driven by the ADMIN_GITHUB_LOGINS env var (an operator action). */
-export const ADMIN_ENV_ACTOR = 'env:ADMIN_GITHUB_LOGINS';
 
 function adminLoginSet(db: DatabaseSync): Set<string> {
 	const rows = db.prepare('SELECT github_login FROM users WHERE is_admin = 1').all() as unknown as { github_login: string }[];
 	return new Set(rows.map(r => r.github_login));
+}
+
+/**
+ * Sign-in: bind a listed, unbound login to the signing-in GitHub ID (trust on first use),
+ * refuse and audit a listed login presented by a different ID than the bound one, then set
+ * is_admin from `isEntitledAdmin`. No-op when neither env var is configured.
+ */
+function applyAdminRoleOnSignIn(db: DatabaseSync, githubId: number, login: string): void {
+	const logins = getAdminLoginsFromEnv();
+	const ids = getAdminIdsFromEnv();
+	if (logins.length === 0 && ids.length === 0) return;
+	const key = login.toLowerCase();
+	if (logins.includes(key)) {
+		const binding = getAdminBinding(db, key);
+		if (!binding) {
+			bindAdminLogin(db, key, githubId, 'first-sign-in');
+		} else if (binding.github_id !== githubId) {
+			logAudit(ADMIN_ENV_ACTOR, 'admin-role.binding-mismatch', {
+				login, bound_github_id: binding.github_id, presented_github_id: githubId,
+			});
+			console.warn(
+				`[db] SECURITY: GitHub login "${login}" is listed in ADMIN_GITHUB_LOGINS but bound to GitHub user ID ${binding.github_id}; `
+				+ `sign-in by GitHub user ID ${githubId} was NOT granted admin. If this account change is legitimate, remove the login, `
+				+ 'restart, re-add it and restart (or pin the ID in ADMIN_GITHUB_IDS).',
+			);
+		}
+	}
+	const want = isEntitledAdmin(db, githubId, login, logins, ids) ? 1 : 0;
+	const row = db.prepare('SELECT is_admin FROM users WHERE github_id = ?').get(githubId) as unknown as { is_admin: number } | undefined;
+	if ((row?.is_admin === 1 ? 1 : 0) === want) return;
+	db.prepare('UPDATE users SET is_admin = ? WHERE github_id = ?').run(want, githubId);
+	logAudit(ADMIN_ENV_ACTOR, want === 1 ? 'admin-role.grant' : 'admin-role.revoke', { login });
 }
 
 export function upsertUser(
@@ -489,12 +647,8 @@ export function upsertUser(
 			avatar_url   = excluded.avatar_url,
 			last_seen_at = datetime('now')
 	`).run(githubId, login, name, avatarUrl);
-	// Apply env-var admin grant immediately so new users get the right role on first login.
-	const adminLogins = getAdminLoginsFromEnv();
-	if (adminLogins.includes(login.toLowerCase())) {
-		const granted = db.prepare('UPDATE users SET is_admin = 1 WHERE github_id = ? AND is_admin = 0').run(githubId);
-		if (Number(granted.changes) > 0) { logAudit(ADMIN_ENV_ACTOR, 'admin-role.grant', { login }); }
-	}
+	// Apply the env-var admin rule immediately so a configured admin gets the role on first login.
+	applyAdminRoleOnSignIn(db, githubId, login);
 	return db.prepare('SELECT * FROM users WHERE github_id = ?').get(githubId) as unknown as UserRow;
 }
 

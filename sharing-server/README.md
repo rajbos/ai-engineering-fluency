@@ -189,7 +189,39 @@ stubbed GitHub access, never production data or live GitHub; see the
 | `DB_PATH` | ❌ | SQLite database path (default: `/data/sharing.db`) |
 | `ALLOWED_GITHUB_ORG` | ❌ | If set, only members of this GitHub org can upload data |
 | `TRUSTED_PROXY_HOPS` | ❌ | Number of trusted reverse proxies in front of the server (default `1`, right for Azure Container Apps' ingress). The client address for rate limits is the `x-forwarded-for` entry this many places from the right; `0` uses the TCP peer address. See [Client address behind a proxy](#client-address-behind-a-proxy). |
-| `ADMIN_GITHUB_LOGINS` | ❌ | Comma-separated GitHub logins to auto-grant admin access (e.g. `alice,bob`). When set, this list is authoritative: listed users get admin, all others do not. Leave unset to manage admins manually via SQLite. |
+| `ADMIN_GITHUB_LOGINS` | ❌ | Comma-separated GitHub logins to grant admin access (e.g. `alice,bob`, case-insensitive). Each login is bound to the GitHub user ID that first signs in with it; see [Admin role](#admin-role-logins-bound-to-github-ids). When this or `ADMIN_GITHUB_IDS` is set, the configuration is authoritative: entitled users get admin, all others do not. Leave both unset to manage admins manually via SQLite. |
+| `ADMIN_GITHUB_IDS` | ❌ | Optional comma-separated numeric GitHub user IDs that are admin without a login binding (e.g. `583231`). |
+
+### Admin role: logins bound to GitHub IDs
+
+`ADMIN_GITHUB_LOGINS` names admins by GitHub login, but a login can be renamed or
+deleted and then registered by someone else. The server therefore binds each listed
+login to the immutable numeric GitHub user ID that **first signs in** with it (trust on
+first use), stored in the `admin_bindings` table:
+
+- A user is admin when their current login is listed **and** bound to their GitHub ID,
+  or when their ID is pinned in `ADMIN_GITHUB_IDS`.
+- A different account signing in with a bound login (any letter case) gets no admin. The
+  server writes an `admin-role.binding-mismatch` audit entry (login, bound ID, presented
+  ID) and logs a `SECURITY` warning.
+- **Renaming:** admin follows the bound ID only while its current login is listed. An admin
+  who renames on GitHub loses the role at their next sign-in; the old login stays bound to
+  them, so nobody who registers the old name inherits it. Replace the old login with the
+  new one in `ADMIN_GITHUB_LOGINS` and restart: the binding moves to the new login when
+  the bound account has already signed in under it, otherwise the new login is bound on
+  that account's next sign-in.
+- **Removing** a login from the list revokes admin and deletes its binding at the next
+  start. Re-adding it later binds afresh on the next sign-in with that login, so remove and
+  re-add a login (two restarts) to deliberately hand it to a different account.
+- **Upgrading** from a version without bindings: at startup, each listed login whose
+  existing user already holds the admin role is bound to that user's ID, so current admins
+  are neither demoted nor left open to a first-come claim. A listed login whose user is not
+  yet admin is claimed on that user's next sign-in, not at startup.
+- `ADMIN_GITHUB_IDS` is optional, for operators who prefer to pin admins by ID up front
+  (find yours with `gh api user --jq .id`).
+
+The admin dashboard (`/admin`) lists every binding (login, bound GitHub ID, bound time)
+and any pinned IDs. Bindings never appear on member pages.
 
 ## REST API
 
@@ -526,6 +558,12 @@ server-enforced access boundaries; see the [data separation contract](AGENTS.md)
 users (
   id, github_id, github_login, github_name, avatar_url,
   created_at, last_seen_at, is_admin
+)
+
+admin_bindings (
+  login,       -- lowercased ADMIN_GITHUB_LOGINS entry (primary key)
+  github_id,   -- numeric GitHub user ID that first signed in with it
+  bound_at
 )
 
 usage_uploads (
