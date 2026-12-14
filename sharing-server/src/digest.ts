@@ -197,11 +197,57 @@ export function buildTeamDigest(now: Date = new Date()): WeeklyDigestPayload {
 	};
 }
 
-/** Markdown rendering of the digest for Slack/Teams `{"text": ...}` webhooks. Aggregate numbers only. */
-export function digestMarkdown(payload: WeeklyDigestPayload): string {
+/** Chat target of the markdown digest: Slack mrkdwn or Microsoft Teams markdown. */
+export type DigestChatTarget = 'slack' | 'teams';
+
+/** Longest label (in characters) the chat digest renders; longer labels are cut with an ellipsis. */
+export const DIGEST_LABEL_MAX_LENGTH = 80;
+
+/**
+ * Renders a member-supplied label (model, editor, workspace, tool or MCP-server name) as
+ * inert chat text (S7). Labels come from uploads, so a member could otherwise post
+ * `<!channel>`, a Slack `<https://evil|Team portal>` link, a Teams `[text](url)` link or
+ * formatting through the team bot. Every label that reaches the markdown digest MUST go
+ * through this function.
+ *
+ * - Control and invisible format characters (newlines, zero-width, bidi overrides) are
+ *   removed and whitespace collapsed, so a label cannot start a new line or hide text.
+ * - Backticks are removed and the label is wrapped in a code span: neither Slack nor Teams
+ *   renders links, auto-links, mentions or emphasis inside one.
+ * - Slack: `&`, `<` and `>` are entity-escaped as Slack requires, so `<!channel>`,
+ *   `<!here>`, `<!everyone>`, `<@U123>` and `<url|text>` render as literal text.
+ * - Teams: `<`, `>` and `&` are dropped (no HTML tags such as `<at>` or `<a>`, no entities
+ *   that decode into them), and `](` is split so `[text](url)` cannot form a link.
+ *
+ * Ordinary model and editor names (`gpt-4o`, `claude-opus-4-1[1m]`, `VS Code Insiders`)
+ * keep their text unchanged inside the code span.
+ */
+export function formatDigestLabel(raw: string, target: DigestChatTarget): string {
+	let label = String(raw)
+		.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ')
+		.replace(/`/g, '')
+		.replace(/\s+/g, ' ')
+		.trim();
+	if ([...label].length > DIGEST_LABEL_MAX_LENGTH) {
+		label = [...label].slice(0, DIGEST_LABEL_MAX_LENGTH - 1).join('').trimEnd() + '…';
+	}
+	if (target === 'slack') {
+		label = label.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+	} else {
+		label = label.replace(/[<>&]/g, '').replace(/\]\(/g, '] (');
+	}
+	label = label.trim();
+	return label ? `\`${label}\`` : '`(unnamed)`';
+}
+
+/**
+ * Markdown rendering of the digest for Slack/Teams `{"text": ...}` webhooks. Aggregate
+ * numbers only. Member-supplied labels go through formatDigestLabel for `target`.
+ */
+export function digestMarkdown(payload: WeeklyDigestPayload, target: DigestChatTarget = 'slack'): string {
 	const fmt = (n: number) => Math.round(n).toLocaleString('en-US');
 	const topModels = Object.entries(payload.tokens.byModel).slice(0, 3)
-		.map(([model, tokens]) => `${model} (${payload.tokens.total ? Math.round(tokens / payload.tokens.total * 100) : 0}%)`)
+		.map(([model, tokens]) => `${formatDigestLabel(model, target)} (${payload.tokens.total ? Math.round(tokens / payload.tokens.total * 100) : 0}%)`)
 		.join(', ');
 	const lines = [
 		`*AI Engineering Fluency — weekly team digest* (${payload.period.from} → ${payload.period.to}, ${payload.period.label})`,
@@ -223,14 +269,21 @@ export function digestMarkdown(payload: WeeklyDigestPayload): string {
 	return lines.join('\n');
 }
 
-/** Slack/Teams incoming webhooks accept `{"text": ...}`; every other URL gets the JSON schema. */
+/**
+ * Slack/Teams incoming webhooks accept `{"text": ...}`; every other URL gets the JSON schema.
+ * The JSON schema carries labels as plain JSON string data: a generic consumer that renders
+ * them into a chat or HTML surface must escape them for that surface itself.
+ */
 export function adaptPayloadForUrl(url: string, payload: WeeklyDigestPayload): { body: string } {
 	let host = '';
 	try {
 		host = new URL(url).hostname;
 	} catch { /* invalid URL — callers validate earlier; fall through to JSON */ }
-	if (host === 'hooks.slack.com' || host.endsWith('.webhook.office.com')) {
-		return { body: JSON.stringify({ text: digestMarkdown(payload) }) };
+	if (host === 'hooks.slack.com') {
+		return { body: JSON.stringify({ text: digestMarkdown(payload, 'slack') }) };
+	}
+	if (host.endsWith('.webhook.office.com')) {
+		return { body: JSON.stringify({ text: digestMarkdown(payload, 'teams') }) };
 	}
 	return { body: JSON.stringify(payload) };
 }
