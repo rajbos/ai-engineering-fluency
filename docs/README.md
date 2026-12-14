@@ -25,6 +25,8 @@ Essential reference documents covering the data model, scoring rules, and tracke
 | [COPILOT-CLI-OTEL-EXPORT.md](COPILOT-CLI-OTEL-EXPORT.md) | Enabling Copilot CLI's OpenTelemetry file export for exact token counts |
 | [VALIDATION.md](VALIDATION.md) | What each check catches, and the one-command release preflight (`pnpm run preflight`) |
 | [SECURITY-TESTING.md](SECURITY-TESTING.md) | STRIDE threat model and pen-test check catalog for every published surface |
+| [security/CI-05-publish-secrets.md](security/CI-05-publish-secrets.md) | CI-05 review: publish tokens, OIDC trusted publishing and environment protection |
+| [security/DK-04-code-signing.md](security/DK-04-code-signing.md) | DK-04 decision: desktop installer code-signing options evaluated, and why it stays unsigned |
 | [COPILOT-EVALS-PILOT.md](COPILOT-EVALS-PILOT.md) | Separate synthetic Vally pilot alongside the existing Agent Skills Eval |
 | [REPO-HEALTH-SCAN.md](REPO-HEALTH-SCAN.md) | Daily code-health scan (8 topics) → one issue → one PR, via GitHub Actions or a local Claude Code routine |
 
