@@ -36,19 +36,11 @@
  */
 
 /** The webview panels a feature can live in. Matches the esbuild entry point names. */
-export type FeatureViewId =
-	| 'details'
-	| 'chart'
-	| 'usage'
-	| 'maturity'
-	| 'efficiency'
-	| 'environmental'
-	| 'diagnostics'
-	| 'logviewer'
-	| 'fluency-level-viewer'
-	| 'dashboard'
-	| 'wrapped'
-	| 'work-items';
+export const FEATURE_VIEW_IDS = [
+	'details', 'chart', 'usage', 'maturity', 'efficiency', 'environmental', 'diagnostics',
+	'logviewer', 'fluency-level-viewer', 'dashboard', 'wrapped', 'work-items',
+] as const;
+export type FeatureViewId = typeof FEATURE_VIEW_IDS[number];
 
 /**
  * Where a feature lives, precise enough both to open it and to tell whether the
