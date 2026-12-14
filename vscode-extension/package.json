@@ -691,7 +691,7 @@
     "lint:locale": "node scripts/check-bare-tolocale.mjs"
   },
   "devDependencies": {
-    "@github/copilot": "^1.0.117",
+    "@github/copilot": "^1.0.121",
     "@stryker-mutator/core": "^10.1.1",
     "@types/mocha": "^10.0.10",
     "@types/node": "26.6.11",
