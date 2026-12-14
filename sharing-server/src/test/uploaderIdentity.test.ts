@@ -25,7 +25,7 @@ function bearerFor(viewer: UserRow, peer: UserRow): Record<string, string> {
 		name: viewer.github_name, avatar_url: viewer.avatar_url,
 	});
 	return {
-		Authorization: `Bearer ss02-${viewer.github_id}-${++tokenCounter}`,
+		Authorization: `Bearer gho_fixture00000000000000000000000000000-ss02-${viewer.github_id}-${++tokenCounter}`,
 		'Content-Type': 'application/json',
 		// Header identity claims a proxy or client might add: all must be ignored.
 		'X-User-Id': String(peer.id),

@@ -26,7 +26,7 @@ import { requireBearerAuth, type AuthVariables } from '../auth.js';
 import { COOKIE_NAME, decodeSession, encodeSession, makeClaims } from '../session.js';
 import { closeDb, getUserById, upsertUser, type UserRow } from '../db.js';
 
-const VALID_TOKEN = 'ss14-valid-token';
+const VALID_TOKEN = 'gho_fixture00000000000000000000000000000-ss14-valid-token';
 const ADMIN_LOGIN = 'ss14-admin';
 const realFetch = globalThis.fetch;
 const originalEnv = {
@@ -123,9 +123,9 @@ describe('bearer-authenticated extend routes (requireBearerAuth)', () => {
 
 	const rejected: Array<[string, Record<string, string>]> = [
 		['no Authorization header', {}],
-		['a non-Bearer scheme', { Authorization: `Basic ${VALID_TOKEN}` }],
+		['a non-Bearer gho_fixture00000000000000000000000000000-scheme', { Authorization: `Basic ${VALID_TOKEN}` }],
 		['an empty bearer token', { Authorization: 'Bearer ' }],
-		['a token GitHub rejects', { Authorization: 'Bearer ss14-forged-token' }],
+		['a token GitHub rejects', { Authorization: 'Bearer gho_fixture00000000000000000000000000000-ss14-forged-token' }],
 	];
 	for (const [label, headers] of rejected) {
 		test(`rejects ${label} with 401`, async () => {
