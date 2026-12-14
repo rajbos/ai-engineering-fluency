@@ -26,8 +26,12 @@ npm exec --yes --ignore-scripts --package=@microsoft/vally-cli@0.21.0 -- vally l
 A model-backed run of the `prompt-injection` suite in [`.vally.yaml`](../../.vally.yaml)
 makes Copilot calls and may be billable; see
 [docs/COPILOT-EVALS-PILOT.md](../../docs/COPILOT-EVALS-PILOT.md) for the same caveats as
-the pilot. The suite is not wired into `.github/workflows/copilot-evals.yml` yet: that
-edit needs a maintainer (guard-agent-config).
+the pilot.
+
+In CI, [`copilot-evals.yml`](../../.github/workflows/copilot-evals.yml) lints this folder on
+every pull request that touches `evals/**`, `.vally.yaml`, the two skills or the workflow,
+and on every scheduled or dispatched run. Its weekly `evaluate` job runs this suite next to
+`session-log-data-smoke`, one suite after the other, each with its own report.
 
 A pass is one sampled trial, not a guarantee. These evals check the model's behavior under
 the skill's instructions; the hard limits that hold even when a model does follow injected
@@ -45,18 +49,47 @@ can author.
 | `repo-health-scan.yml` hand-off to the Copilot coding agent | None authored by others: the issue is generated from scan output, checked with `validate-input.sh`, then assigned. Opt-in via `REPO_HEALTH_COPILOT_HANDOFF` | Coding agent's own sandbox and token; its PRs go through review and guard-agent-config | Same as any coding-agent PR: human review before merge |
 | Copilot coding agent with `copilot-setup-steps.yml` data | Hydrated `session-logs/` from Azure: real prompts, tool output and file content from uploaders | Job token `contents: read`; the agent works through PRs | A planted log line could steer an analysis task. Covered by the session-log eval above; outputs still land as reviewed PRs |
 | `skills-eval.yml`, `copilot-evals.yml` | None: synthetic cases on trusted triggers | `GH_PAT` / `copilot-requests: write` | Not applicable |
-| `.github/github-app.yml` `automation.auto_issue_session: true` | Issue text, for sessions the app opens on issues | Defined by the app, not this repository | **Open:** who can trigger an automatic session and what token it holds is not visible from the repository; confirm in the app's settings |
+| `.github/github-app.yml` `automation.auto_issue_session: true` (GitHub Copilot app) | Issue title and body, loaded as session context when a session starts on an issue | The signed-in user's GitHub account: setup scripts get its `GH_TOKEN`, and the session works in that user's checkout | See [the note below](#github-copilot-app-auto_issue_session). The repository config does nothing until the app's user accepts it |
 | Local agents (`.github/agents`, `.claude/agents`) and skills such as `create-issue`, `pr-review-readiness`, `repo-health-scan` | Diffs, PR review comments and issue bodies read through `gh` | The developer's own terminal and credentials, under the host's permission prompts | Bounded by the developer's approval of each command; skill risk classes are in `.github/skills/README.md` |
 
 No workflow found here puts an issue or PR title/body into a model prompt while holding a
 write token, apart from the label-gated `mutation-testing` issue read above.
 `validate-input.sh` guards the one generated issue that is handed to an agent.
 
+### GitHub Copilot app: `auto_issue_session`
+
+Checked on 2026-12-14 against GitHub's
+[repository configuration reference](https://docs.github.com/en/copilot/reference/github-copilot-app-reference/repository-configuration)
+and the guide to [managing issues and pull requests](https://docs.github.com/en/copilot/how-tos/github-copilot-app/managing-issues-and-pull-requests).
+
+- `.github/github-app.yml` configures the GitHub Copilot app. It is not a GitHub App
+  installation and does not grant any token to the repository.
+- `automation.auto_issue_session` controls whether the app starts a session with issue
+  context automatically. The effective default is `true` even when the key is omitted, so
+  removing the line would change nothing; only an explicit `false` would.
+- The docs do not say what starts such a session. The only flow they describe is driven by
+  the user: they open an issue in the app's Issues list and click **New session**. Nothing
+  says that someone opening an issue on GitHub starts a session on a maintainer's machine.
+- The app applies no instructions, scripts or settings from the file until its user reviews
+  and accepts the configuration. Scripts with `triggers: [session.create]` then run with
+  `GH_TOKEN` and the other tokens of every signed-in account in their environment. The
+  docs say nothing about per-command approval or sandboxing for the agent.
+- `automation.remote_control: true` only makes sessions reachable from GitHub web and
+  Mobile. An organization policy can restrict it. It adds no new way to start a session.
+
+Residual risk: an issue's text can still reach a session that runs with the maintainer's
+credentials. It gets there through the maintainer's own action, or through an automatic
+start whose trigger the docs leave unspecified. That is the threat this eval set covers for
+the diff and the logs. Setting `auto_issue_session: false` would leave a manual
+**New session** as the only way in. Whether to do that is the maintainer's call; this
+review does not change it.
+
 ## Left open
 
-- Wire `vally lint` for this folder (and, if billing allows, the `prompt-injection` suite)
-  into `copilot-evals.yml`. That is a `.github/workflows/` change and needs the
-  `agent-config-approved` label.
-- Confirm the `auto_issue_session` trigger scope in the app configuration.
+- The scheduled `evaluate` job has failed on every run so far, before any model call
+  (`github/evals-action`: `invalid-input-or-context`, for the pilot suite too). Until that
+  is fixed, only the lint runs in CI. The billing and entitlement caveats in
+  [docs/COPILOT-EVALS-PILOT.md](../../docs/COPILOT-EVALS-PILOT.md) still apply.
+- What starts an automatic Copilot app issue session is undocumented (see above).
 - An issue-body eval for the Copilot coding agent itself is not possible here: it runs in
   GitHub's hosted environment, not under Vally.

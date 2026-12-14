@@ -101,6 +101,9 @@ describe('upload body limit headroom', () => {
 	test('a full batch of the largest valid entries fits under MAX_UPLOAD_BODY_BYTES', () => {
 		// Control characters JSON-escape to six bytes each: the costliest valid string content.
 		const worst = (n: number): string => '\u0001'.repeat(n);
+		// Model and editor labels reject control characters (S7): a three-byte UTF-8 character
+		// is the costliest content they still accept.
+		const worstLabel = (n: number): string => '\u4E00'.repeat(n);
 		const toolsByName = fillMap(MAX_ACTIVITY_JSON_BYTES - 200, MAX_STRING_LENGTHS.activityKey, '\u0001');
 		const activity = {
 			sessions: 10_000_000, toolCalls: 10_000_000, mcpCalls: 10_000_000,
@@ -118,13 +121,13 @@ describe('upload body limit headroom', () => {
 		};
 		const entry = {
 			day: '2026-01-01',
-			model: worst(MAX_STRING_LENGTHS.model),
+			model: worstLabel(MAX_STRING_LENGTHS.model),
 			workspaceId: worst(MAX_STRING_LENGTHS.workspaceId),
 			workspaceName: worst(MAX_STRING_LENGTHS.workspaceName),
 			machineId: worst(MAX_STRING_LENGTHS.machineId),
 			machineName: worst(MAX_STRING_LENGTHS.machineName),
 			datasetId: worst(MAX_STRING_LENGTHS.datasetId),
-			editor: worst(MAX_STRING_LENGTHS.editor),
+			editor: worstLabel(MAX_STRING_LENGTHS.editor),
 			clientVersion: worst(MAX_STRING_LENGTHS.clientVersion),
 			inputTokens: 2_000_000_000, outputTokens: 2_000_000_000, interactions: 100_000,
 			estimatedCostUsd: 999_999.123456789,
