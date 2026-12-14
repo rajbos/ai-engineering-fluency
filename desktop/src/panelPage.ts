@@ -278,6 +278,13 @@ export interface PanelDataSource {
     getTeamServerSnapshot?(): TeamServerSnapshot | undefined;
     /** Main-process stall, click-latency and input-delay summary for the Diagnostics report. */
     getResponsivenessLines?(): string[];
+    /** Whether the panel is built from held data that is being rebuilt; its view then shows the "still loading" banner. */
+    isProvisional?(panel: PanelId): boolean;
+}
+
+/** The payload field the views read for their "still loading" banner's first paint. */
+function statsLoadingField(data: Pick<PanelDataSource, 'isProvisional'>, panel: PanelId): { statsLoading: boolean } {
+    return { statsLoading: data.isProvisional?.(panel) === true };
 }
 
 /**
@@ -316,6 +323,7 @@ async function statsPayload(panel: 'details' | 'environmental', host: PanelHost,
         backendConfigured: false,
         compactNumbers: host.compactNumbers,
         skippedSessionFileCount: getSkippedSessionFiles().length,
+        ...statsLoadingField(data, panel),
         ...(panel === 'details' && !options.forUpdate ? {
             sortSettings: {
                 editor: { key: 'last30Days', dir: 'desc' },
@@ -335,6 +343,7 @@ async function chartPayload(host: PanelHost, data: PanelDataSource, options: { f
         monthlyBudget: 0,
         // Set per page, not baked into the cached payload, so toggling it needs no rebuild.
         compactNumbers: host.compactNumbers,
+        ...statsLoadingField(data, 'chart'),
     };
 }
 
@@ -344,15 +353,18 @@ async function usagePayload(host: PanelHost, data: PanelDataSource): Promise<obj
     // The shared builder the extension and CLI use. This host keeps no insight state:
     // every applicable insight shows as new, and the cards' dismiss/snooze messages
     // (`insightAction`) are not handled here yet.
-    return buildUsageAnalysisViewData(
-        usageStats,
-        {
-            ...standaloneUsageAnalysisViewInputs(locale, resolvedLocale(host.locale)),
-            // The desktop's own View menu settings, in place of the CLI's fixed values.
-            use24HourTime: host.use24HourTime,
-            hideAutomaticToolCalls: host.hideAutomaticToolCalls,
-        },
-    );
+    return {
+        ...buildUsageAnalysisViewData(
+            usageStats,
+            {
+                ...standaloneUsageAnalysisViewInputs(locale, resolvedLocale(host.locale)),
+                // The desktop's own View menu settings, in place of the CLI's fixed values.
+                use24HourTime: host.use24HourTime,
+                hideAutomaticToolCalls: host.hideAutomaticToolCalls,
+            },
+        ),
+        ...statsLoadingField(data, 'usage'),
+    };
 }
 
 /**
@@ -393,7 +405,7 @@ export async function buildPanelHtml(panel: PanelId, host: PanelHost, data: Pane
 
     } else if (panel === 'efficiency') {
         title = 'AI Efficiency Trends';
-        initialDataScript = panelPayloadScript('__INITIAL_EFFICIENCY__', { ...await data.getEfficiencyPayload(), compactNumbers: host.compactNumbers }, host);
+        initialDataScript = panelPayloadScript('__INITIAL_EFFICIENCY__', { ...await data.getEfficiencyPayload(), compactNumbers: host.compactNumbers, ...statsLoadingField(data, 'efficiency') }, host);
 
     } else if (panel === 'usage') {
         title = 'Usage Analysis';
@@ -451,7 +463,7 @@ export async function buildPanelHtml(panel: PanelId, host: PanelHost, data: Pane
     } else if (panel === 'maturity') {
         title = 'AI Engineering Fluency Score';
         const maturityData = await computeFluencyScore(data);
-        const maturityWithMeta = { ...maturityData, backendConfigured: false, dismissedTips: [], isDebugMode: false };
+        const maturityWithMeta = { ...maturityData, backendConfigured: false, dismissedTips: [], isDebugMode: false, ...statsLoadingField(data, 'maturity') };
         initialDataScript = panelPayloadScript('__INITIAL_MATURITY__', maturityWithMeta, host);
 
     } else if (panel === 'fluency-level-viewer') {

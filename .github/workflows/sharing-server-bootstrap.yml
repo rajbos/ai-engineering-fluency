@@ -63,7 +63,7 @@ jobs:
       TF_VAR_location:            ${{ inputs.location }}
     steps:
       - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -83,6 +83,8 @@ jobs:
 
       - name: Output created resources
         working-directory: sharing-server/infra/bootstrap
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
         run: |
           {
             echo "## Terraform state storage created"
@@ -94,5 +96,5 @@ jobs:
             echo "| \`TF_STATE_CONTAINER\` | \`$(terraform output -raw container_name)\` |"
             echo "| _(resource group region)_ | \`$(terraform output -raw location)\` |"
             echo ""
-            echo "Set these as environment-scoped variables on the \`${{ inputs.environment }}\` GitHub Environment, then re-run the deploy workflow."
+            echo "Set these as environment-scoped variables on the \`${ENVIRONMENT}\` GitHub Environment, then re-run the deploy workflow."
           } >> "$GITHUB_STEP_SUMMARY"

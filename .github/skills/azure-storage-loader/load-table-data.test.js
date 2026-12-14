@@ -15,6 +15,17 @@ const SCRIPT = path.join(__dirname, 'load-table-data.js');
 const argv = (...args) => ['node', 'load-table-data.js', ...args];
 const VALID = ['--startDate', '2026-01-01', '--endDate', '2026-01-02'];
 
+// Read a file's content and permission bits through one handle, so the mode
+// asserted is the mode of the file whose content is asserted.
+function readWithMode(target) {
+	const fd = fs.openSync(target, 'r');
+	try {
+		return { mode: fs.fstatSync(fd).mode & 0o777, content: fs.readFileSync(fd, 'utf8') };
+	} finally {
+		fs.closeSync(fd);
+	}
+}
+
 test('isValidStorageAccountName accepts Azure account names', () => {
 	for (const name of ['abc', 'mycopilotusage', 'a1b2c3', 'x'.repeat(24)]) {
 		assert.equal(loader.isValidStorageAccountName(name), true, name);
@@ -119,9 +130,10 @@ test('writeOutputFile creates the parent directory and writes the content', () =
 		const target = path.join(dir, 'nested', 'usage-agg-daily.json');
 		const written = loader.writeOutputFile(target, '[{"a":1}]');
 		assert.equal(written, path.resolve(target));
-		assert.deepEqual(JSON.parse(fs.readFileSync(target, 'utf8')), [{ a: 1 }]);
+		const { mode, content } = readWithMode(target);
+		assert.deepEqual(JSON.parse(content), [{ a: 1 }]);
 		if (process.platform !== 'win32') {
-			assert.equal(fs.statSync(target).mode & 0o777, 0o600);
+			assert.equal(mode, 0o600);
 		}
 	} finally {
 		fs.rmSync(dir, { recursive: true, force: true });
@@ -151,6 +163,63 @@ test('main with --output writes the file, takes the key from the env and reports
 	} finally {
 		fs.rmSync(dir, { recursive: true, force: true });
 	}
+});
+
+test('writeOutputFile tightens an existing wider-permission file to 0600', { skip: process.platform === 'win32' && 'POSIX modes only' }, () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asl-test-'));
+	try {
+		const target = path.join(dir, 'usage-agg-daily.json');
+		// Seed an older, world-readable export (fchmod on the handle, since the
+		// umask may narrow the open mode).
+		const seed = fs.openSync(target, 'w', 0o644);
+		try {
+			fs.writeFileSync(seed, 'old');
+			fs.fchmodSync(seed, 0o644);
+		} finally {
+			fs.closeSync(seed);
+		}
+		loader.writeOutputFile(target, '[]');
+		assert.deepEqual(readWithMode(target), { mode: 0o600, content: '[]' });
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test('redactSecrets replaces every occurrence of each secret and ignores empty ones', () => {
+	const key = 'SENTINEL-KEY+/abc==';
+	assert.equal(
+		loader.redactSecrets(`auth ${key} failed; retry ${key}`, [key]),
+		'auth [REDACTED] failed; retry [REDACTED]'
+	);
+	assert.equal(loader.redactSecrets('nothing here', ['', null, undefined]), 'nothing here');
+	assert.equal(loader.redactSecrets('plain', undefined), 'plain');
+	assert.equal(loader.redactSecrets(undefined, [key]), 'undefined');
+});
+
+test('main redacts the shared key from per-partition query errors', async () => {
+	const key = 'SENTINEL-SHARED-KEY-0123456789==';
+	const lines = [];
+	const originalError = console.error;
+	console.error = (...parts) => { lines.push(parts.join(' ')); };
+	try {
+		const result = await loader.main(
+			argv('--storageAccount', 'acct', ...VALID),
+			{ AZURE_STORAGE_KEY: key },
+			() => ({
+				// eslint-disable-next-line require-yield
+				async *listEntities() {
+					throw new Error(`Server rejected signature computed with ${key}`);
+				}
+			})
+		);
+		assert.equal(result.output, '[]');
+	} finally {
+		console.error = originalError;
+	}
+	const logged = lines.join('\n');
+	assert.ok(logged.includes('Error querying partition'), 'the error is still reported');
+	assert.ok(logged.includes('[REDACTED]'), 'the key is replaced by a placeholder');
+	assert.ok(!logged.includes(key), 'the key never reaches stderr');
 });
 
 test('main without --output leaves the result for stdout and uses Entra ID when no key is set', async () => {

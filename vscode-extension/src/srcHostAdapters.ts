@@ -8,6 +8,7 @@ import type { SessionDiscoveryDeps } from '../../src/sessionDiscovery';
 import type { WindsurfHost } from '../../src/windsurf';
 import { busy } from './busy';
 import { discoverWslSessionFiles, isWslScanAllowedByEnvironment } from '../../src/wslDiscovery';
+import { readUserLevelSetting } from './userLevelSettings';
 
 export function createWindsurfHost(): WindsurfHost {
 	return {
@@ -20,7 +21,7 @@ export function createWindsurfHost(): WindsurfHost {
 export function createSessionDiscoveryHost(): Pick<SessionDiscoveryDeps, 'getConfiguredSampleDataDirectory' | 'getExtensionStatus' | 'getExtraSessionFiles' | 'trackStep'> {
 	return {
 		getConfiguredSampleDataDirectory: () =>
-			vscode.workspace.getConfiguration('aiEngineeringFluency').get<string>('sampleDataDirectory'),
+			readUserLevelSetting<string | undefined>(vscode.workspace.getConfiguration('aiEngineeringFluency'), 'sampleDataDirectory', undefined),
 		getExtensionStatus: (id) => vscode.extensions.getExtension(id),
 		trackStep: busy.track,
 		// Windows only; running WSL distros only (never starts one). Re-read on every scan so the setting applies without a reload.

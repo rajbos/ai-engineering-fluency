@@ -41,7 +41,7 @@ jobs:
         working-directory: cli
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -52,7 +52,7 @@ jobs:
         with:
           version: '11.2.2'
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: '.nvmrc'
           registry-url: 'https://registry.npmjs.org'
@@ -94,13 +94,16 @@ jobs:
 
       - name: Bump version (workflow_dispatch only)
         if: steps.trigger_type.outputs.is_tag != 'true'
-        run: pnpm version ${{ inputs.version_bump }} --no-git-tag-version
+        env:
+          VERSION_BUMP: ${{ inputs.version_bump }}
+        run: pnpm version "${VERSION_BUMP}" --no-git-tag-version
 
       - name: Verify version matches tag (tag trigger only)
         if: steps.trigger_type.outputs.is_tag == 'true'
+        env:
+          TAG_VERSION: ${{ steps.trigger_type.outputs.tag_version }}
         run: |
           PACKAGE_VERSION=$(node -p 'require("./package.json").version')
-          TAG_VERSION="${{ steps.trigger_type.outputs.tag_version }}"
           if [ "$PACKAGE_VERSION" != "$TAG_VERSION" ]; then
             echo "❌ Version mismatch!"
             echo "  package.json: $PACKAGE_VERSION"
@@ -116,9 +119,10 @@ jobs:
 
       - name: Check if version is already published
         id: check_published
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           PACKAGE_NAME=$(node -p 'require("./package.json").name')
-          VERSION="${{ steps.version.outputs.version }}"
           echo "Checking npm registry for ${PACKAGE_NAME}@${VERSION}..."
           if pnpm view "${PACKAGE_NAME}@${VERSION}" version 2>&1; then
             echo "Version ${VERSION} is already published to npm. Skipping publish."
@@ -205,17 +209,18 @@ jobs:
           cd ..
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -b cli/bump-version-v${{ steps.version.outputs.version }}
+          git checkout -b "cli/bump-version-v${VERSION}"
           git add cli/package.json cli/pnpm-lock.yaml
-          git commit -m "chore(cli): bump version to v${{ steps.version.outputs.version }}"
-          git push origin cli/bump-version-v${{ steps.version.outputs.version }}
+          git commit -m "chore(cli): bump version to v${VERSION}"
+          git push origin "cli/bump-version-v${VERSION}"
           gh pr create \
-            --title "chore(cli): bump version to v${{ steps.version.outputs.version }}" \
-            --body "Automated version bump after publishing \`@rajbos/ai-engineering-fluency@${{ steps.version.outputs.version }}\` to npm." \
+            --title "chore(cli): bump version to v${VERSION}" \
+            --body "Automated version bump after publishing \`@rajbos/ai-engineering-fluency@${VERSION}\` to npm." \
             --base main \
-            --head cli/bump-version-v${{ steps.version.outputs.version }}
+            --head "cli/bump-version-v${VERSION}"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
 
       # The notes are the "## [<version>]" section of cli/CHANGELOG.md, written in
       # the release-prep PR (scripts/release-changelog.js promote). The tag is
@@ -228,7 +233,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           TAG_NAME="cli/v${VERSION}"
-          if gh api "repos/${{ github.repository }}/releases/generate-notes" \
+          if gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
             -f tag_name="${TAG_NAME}" --jq '.body' > /tmp/generated_notes.md 2>/dev/null \
             && [ -s /tmp/generated_notes.md ]; then
             HAVE_GENERATED=true
@@ -263,34 +268,40 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TARBALL: ${{ steps.pack.outputs.tarball }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          TAG_NAME="cli/v${{ steps.version.outputs.version }}"
+          TAG_NAME="cli/v${VERSION}"
           # Attach the attested tarball npm serves, so `gh attestation verify` works on the download.
           gh release create "$TAG_NAME" \
-            --title "CLI v${{ steps.version.outputs.version }}" \
+            --title "CLI v${VERSION}" \
             --notes-file /tmp/release_notes.md \
             "$TARBALL"
           echo "✅ GitHub release created: $TAG_NAME"
         working-directory: .
 
       - name: Summary
+        env:
+          ALREADY_PUBLISHED: ${{ steps.check_published.outputs.already_published }}
+          VERSION: ${{ steps.version.outputs.version }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          IS_TAG: ${{ steps.trigger_type.outputs.is_tag }}
         run: |
           {
-            if [ "${{ steps.check_published.outputs.already_published }}" = "true" ]; then
+            if [ "${ALREADY_PUBLISHED}" = "true" ]; then
               echo "## CLI Package Publish Skipped ⏭️"
               echo ""
-              echo "Version **v${{ steps.version.outputs.version }}** is already published to npm."
+              echo "Version **v${VERSION}** is already published to npm."
             else
               echo "## CLI Package Published 📦"
               echo ""
-              echo "- **Version:** v${{ steps.version.outputs.version }}"
-              echo "- **Dry run:** ${{ inputs.dry_run }}"
+              echo "- **Version:** v${VERSION}"
+              echo "- **Dry run:** ${DRY_RUN}"
               echo ""
-              if [ "${{ inputs.dry_run }}" = "false" ]; then
+              if [ "${DRY_RUN}" = "false" ]; then
                 echo "Install with: \`npx @rajbos/ai-engineering-fluency\`"
                 echo ""
-                if [ "${{ steps.trigger_type.outputs.is_tag }}" = "true" ]; then
-                  echo "A GitHub release has been created: cli/v${{ steps.version.outputs.version }}"
+                if [ "${IS_TAG}" = "true" ]; then
+                  echo "A GitHub release has been created: cli/v${VERSION}"
                 else
                   echo "A PR has been opened to merge the version bump back to main."
                 fi

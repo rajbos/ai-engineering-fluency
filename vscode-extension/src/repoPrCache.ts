@@ -16,6 +16,7 @@ import * as path from 'path';
 import type { RepoPrRecord, RepoPrStatsResult } from './githubPrService';
 import { isCacheableRepoPrRecord } from './githubPrService';
 import { applyRecordBudget, approximateRecordBytes, parseEntityTimestamp, type RecordBudget } from './githubActivityCache';
+import { mkdirPrivate, writePrivateTempFile } from '../../src/utils/privateFs';
 
 /** How often the repository-PRs snapshot may be refreshed from the GitHub API: once an hour. */
 export const REPO_PRS_REFRESH_INTERVAL_MS = 60 * 60 * 1000;
@@ -237,12 +238,13 @@ export async function readRepoPrSnapshot(filePath: string): Promise<RepoPrCacheE
 
 /**
  * Write the shared snapshot. Writes to a temporary file first and renames it into place so a
- * window reading concurrently never sees a half-written file.
+ * window reading concurrently never sees a half-written file. Owner-only (DA-01): it holds
+ * repository names and titles.
  */
 export async function writeRepoPrSnapshot(filePath: string, envelope: RepoPrCacheEnvelope): Promise<void> {
-	await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
+	await mkdirPrivate(path.dirname(filePath));
 	const tempPath = `${filePath}.${process.pid}.tmp`;
-	await fs.promises.writeFile(tempPath, JSON.stringify(envelope), 'utf8');
+	await writePrivateTempFile(tempPath, JSON.stringify(envelope));
 	try {
 		await fs.promises.rename(tempPath, filePath);
 	} catch (err) {

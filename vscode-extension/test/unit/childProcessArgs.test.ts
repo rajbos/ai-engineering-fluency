@@ -79,11 +79,31 @@ function shellExecCallees(source: string): string[] {
 	return callees;
 }
 
+/**
+ * References to a shell-running `exec`/`execSync` other than a direct call: `promisify(exec)`,
+ * `const run = cp.execSync`, `require('child_process').exec(...)`. Each would hide the call from
+ * the literal-command check above, so they are not allowed at all.
+ */
+function indirectExecRefs(code: string): string[] {
+	const refs: string[] = [];
+	const inline = new RegExp(String.raw`require\(\s*${CHILD_PROCESS}\s*\)\s*\.\s*exec(?:Sync)?(?![\w$])`, 'g');
+	for (const m of code.matchAll(inline)) { refs.push(m[0]); }
+	const imports = new RegExp(String.raw`import\s*\{[^}]*\}\s*from\s*${CHILD_PROCESS}|\{[^}]*\}\s*=\s*require\(\s*${CHILD_PROCESS}\s*\)`, 'g');
+	const body = code.replace(imports, '');
+	for (const callee of shellExecCallees(code)) {
+		const escaped = callee.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+		for (const m of body.matchAll(new RegExp(String.raw`(?<![\w.$])${escaped}(?![\w$]|\s*\()`, 'g'))) {
+			refs.push(`${m[0]}${body.slice(m.index + m[0].length, m.index + m[0].length + 30).replace(/\s+/g, ' ')}`);
+		}
+	}
+	return refs;
+}
+
 /** Violations in one file's source: shell-run calls whose command is not a plain string literal, and `shell` options. */
 function scanSource(source: string): { execCalls: string[]; shellOptions: string[] } {
 	const code = stripComments(source);
 	if (!new RegExp(CHILD_PROCESS).test(code)) { return { execCalls: [], shellOptions: [] }; }
-	const execCalls: string[] = [];
+	const execCalls: string[] = indirectExecRefs(code).map(ref => `indirect reference ${ref}`);
 	for (const callee of shellExecCallees(code)) {
 		const escaped = callee.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 		const call = new RegExp(String.raw`(?<![\w.$])${escaped}\s*\(\s*`, 'g');
@@ -105,6 +125,10 @@ test('the scanner flags interpolated exec commands and shell options, and passes
 		"const { execSync } = require('child_process');\nexecSync(`git diff \"${file}\"`);",
 		"import { exec as run } from 'node:child_process';\nrun('gh api ' + repo, cb);",
 		"import * as cp from 'child_process';\ncp.execSync(command, {});",
+		// Indirect references hide the command from the literal check (PA-04).
+		"import { exec } from 'child_process';\nconst run = promisify(exec);\nrun(`git ${x}`);",
+		"import * as cp from 'node:child_process';\nconst run = cp.execSync;",
+		"require('child_process').execSync(cmd);",
 	];
 	for (const source of bad) {
 		assert.equal(scanSource(source).execCalls.length, 1, source);
@@ -118,6 +142,8 @@ test('the scanner flags interpolated exec commands and shell options, and passes
 		"const { spawn } = require('child_process');\nspawn(cmd, args, { shell: false });",
 		"// execSync(`git ${x}`) in a comment\nconst { execSync } = require('child_process');",
 		"const text = 'this file is the shell: it owns the deck';", // no child_process import
+		"import { exec, execFile } from 'child_process';\nconst run = promisify(execFile);\nexec('git status', cb);",
+		"import * as cp from 'child_process';\nconst f = cp.execFileSync;\nconst g = cp.execSyncLike;",
 	];
 	for (const source of good) {
 		assert.deepEqual(scanSource(source), { execCalls: [], shellOptions: [] }, source);

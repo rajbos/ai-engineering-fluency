@@ -313,7 +313,7 @@ import {
   mergeUsageAnalysis as _mergeUsageAnalysis,
   analyzeContextReferences as _analyzeContextReferences,
   analyzeRequestContext as _analyzeRequestContext,
-  mergeModelEfficiencyTokens as _mergeModelEfficiencyTokens,
+  mergeSessionSpend as _mergeSessionSpend,
   type UsageAnalysisDeps,
 } from '../../src/usageAnalysis';
 import { createEmptyTaskClassificationResult } from '../../src/taskClassification';
@@ -481,7 +481,7 @@ import { ConfirmationMessages } from './backend/ui/messages';
 // --- Utilities ---
 import { insightCardElementId } from './insightAnchors';
 import { getNonce, buildCspMeta, getCodiconStylesheetTag, openAllowedExternalUrl } from './utils/webviewUtils';
-import { getAzureTableStorageEndpoint } from './utils/azureEndpoints';
+import { getAzureTableStorageEndpoint, isValidAzureStorageAccountName } from './utils/azureEndpoints';
 import { getUnknownToolNames } from '../../src/utils/toolUtils';
 import { toLocalDayKey, toUtcDayKey } from '../../src/utils/dayKeys';
 import { buildRecentSessionBuckets as bucketRecentSessions, collectSessionModelIds } from '../../src/recentSessions';
@@ -519,6 +519,7 @@ import { checkWebviewSessionFilePath, parseWebviewTurnNumber } from './sessionFi
 import { checkKnownWorkspacePath, checkWebviewLocalPath, checkWebviewLocalPaths, isWebviewDebugCounterUpdate, isWebviewDebugFlagUpdate } from './webviewMessageGuards';
 import { spliceSessionSample } from './efficiencySessionSample';
 import { migrateSecretsIfNeeded, migrateSettingsIfNeeded } from './legacyMigration';
+import { readUserLevelSetting } from './userLevelSettings';
 
 type LocalViewRegressionProbeResult = {
   pass: boolean;
@@ -3435,7 +3436,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 	 */
 	private isSampleDataModeActive(): boolean {
 		const overrideValue = this.localRegressionSampleDataDir;
-		const sampleDir = overrideValue !== undefined ? overrideValue : vscode.workspace.getConfiguration('aiEngineeringFluency').get<string>('sampleDataDirectory');
+		const sampleDir = overrideValue !== undefined ? overrideValue : readUserLevelSetting<string | undefined>(vscode.workspace.getConfiguration('aiEngineeringFluency'), 'sampleDataDirectory', undefined);
 		if (!sampleDir || sampleDir.trim().length === 0) { return false; }
 		try {
 			return fs.statSync(sampleDir.trim()).isDirectory();
@@ -8772,7 +8773,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			periods.last30DaysStats.sessions += counts;
 			this.mergeUsageAnalysis(periods.last30DaysStats, analysis, sessionFile);
 			this._mergeContextWindowStats(periods.last30DaysStats, sessionData);
-			_mergeModelEfficiencyTokens(periods.last30DaysStats, sessionData.modelUsage, this.modelPricing, analysis.modelEfficiency);
+			_mergeSessionSpend(periods.last30DaysStats, sessionData, analysis.modelEfficiency, { tokens: sessionTokens, sessionWeight: counts }, this.modelPricing);
 			this._incrementDelegationSessions(periods.last30DaysStats, sessionData);
 			this.trackWorkspaceForSession(sessionFile, interactions,
 				wsMaps.workspaceSessionCounts, wsMaps.workspaceInteractionCounts,
@@ -8785,21 +8786,21 @@ class CopilotTokenTracker implements vscode.Disposable {
 			periods.monthStats.sessions += counts;
 			this.mergeUsageAnalysis(periods.monthStats, analysis, sessionFile);
 			this._mergeContextWindowStats(periods.monthStats, sessionData);
-			_mergeModelEfficiencyTokens(periods.monthStats, sessionData.modelUsage, this.modelPricing, analysis.modelEfficiency);
+			_mergeSessionSpend(periods.monthStats, sessionData, analysis.modelEfficiency, { tokens: sessionTokens, sessionWeight: counts }, this.modelPricing);
 			this._incrementDelegationSessions(periods.monthStats, sessionData);
 		}
 		if (inLastMonth) {
 			periods.lastMonthStats.sessions += counts;
 			this.mergeUsageAnalysis(periods.lastMonthStats, analysis, sessionFile);
 			this._mergeContextWindowStats(periods.lastMonthStats, sessionData);
-			_mergeModelEfficiencyTokens(periods.lastMonthStats, sessionData.modelUsage, this.modelPricing, analysis.modelEfficiency);
+			_mergeSessionSpend(periods.lastMonthStats, sessionData, analysis.modelEfficiency, { tokens: sessionTokens, sessionWeight: counts }, this.modelPricing);
 			this._incrementDelegationSessions(periods.lastMonthStats, sessionData);
 		}
 		if (lastActivityUtcKey === periods.todayUtcKey) {
 			periods.todayStats.sessions += counts;
 			this.mergeUsageAnalysis(periods.todayStats, analysis, sessionFile);
 			this._mergeContextWindowStats(periods.todayStats, sessionData);
-			_mergeModelEfficiencyTokens(periods.todayStats, sessionData.modelUsage, this.modelPricing, analysis.modelEfficiency);
+			_mergeSessionSpend(periods.todayStats, sessionData, analysis.modelEfficiency, { tokens: sessionTokens, sessionWeight: counts }, this.modelPricing);
 			this._incrementDelegationSessions(periods.todayStats, sessionData);
 			todaySessionsList.push(this.collectTodaySessionInfo(sessionData, sessionFile, analysis, interactions, mtime));
 		}
@@ -10875,7 +10876,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			getWorkspaceRoot: () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
 			getUsageStats: () => this.currentUsageAnalysisStats,
 			getServerMemoriesAnalysis: () => (this.getServerMemoriesEnabledSetting() ? this._serverMemoriesAnalysis ?? undefined : undefined),
-			includePromptContent: () => vscode.workspace.getConfiguration('aiEngineeringFluency').get<boolean>('optimizationBacklog.includePromptContent', false),
+			includePromptContent: () => readUserLevelSetting<boolean>(vscode.workspace.getConfiguration('aiEngineeringFluency'), 'optimizationBacklog.includePromptContent', false),
 			postMessage: (message) => { void this.analysisPanel?.webview.postMessage(message); },
 			log: (message) => this.log(message),
 			refreshAnalysis: () => { void this.refreshAnalysisPanel(); },
@@ -13348,7 +13349,7 @@ private async resetDismissedFluencyTips(): Promise<void> {
       settings?.storageAccount &&
       settings?.aggTable
     );
-    const azureStorageUrl = azureConfigured
+    const azureStorageUrl = azureConfigured && isValidAzureStorageAccountName(settings.storageAccount)
       ? getAzureTableStorageEndpoint(settings.storageAccount)
       : '';
     const teamServerUrl = this.buildTeamServerUrl(settings);
@@ -15300,7 +15301,7 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
       eventsTable: s.eventsTable ?? "usageEvents", authMode: s.authMode ?? "entraId",
       // The effective (inferred) profile, not get()'s 'off' default for an unset value: a Team
       // Server-only user with no explicit profile uploads as teamAnonymized.
-      sharingProfile: (s.sharingProfile ?? config.get("backend.sharingProfile", "off")) as string,
+      sharingProfile: (s.sharingProfile ?? readUserLevelSetting<string>(config, "backend.sharingProfile", "off")) as string,
     };
   }
 

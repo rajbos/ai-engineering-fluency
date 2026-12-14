@@ -22,6 +22,29 @@ export const MAX_FLUENCY_METRICS_JSON_BYTES = 10_000; // 10 KB per entry
 export const ACTIVITY_MODE_KEYS = ['ask', 'edit', 'agent', 'plan', 'customAgent', 'cli'] as const;
 
 /**
+ * Characters a model or editor label may never contain (S7): `<` / `>` (Slack `<!channel>`
+ * mentions and `<url|text>` links, HTML tags), backticks (they break out of the digest's
+ * code span), and control or invisible format characters (newlines, zero-width, bidi
+ * overrides). A denylist, not an allowlist, on purpose: real model IDs carry `[1m]`,
+ * `[^...]`, `/`, `:` and `@`, and a rejected entry would drop a member's usage. The chat
+ * digest escapes labels on output as well (formatDigestLabel in digest.ts).
+ */
+const UNSAFE_LABEL_CHARS = /[<>`\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+
+/**
+ * A whole-label placeholder such as Claude Code's `<synthetic>` model id. Allowed: without
+ * `!`, `@`, `#`, `:` or `|` it cannot form a Slack mention or link, nor carry an HTML attribute.
+ */
+const PLACEHOLDER_LABEL = /^<[A-Za-z0-9_-]+>$/;
+
+/** Returns an error for a model/editor label with characters from UNSAFE_LABEL_CHARS, else null. */
+function unsafeLabelError(field: 'model' | 'editor', value: string): string | null {
+	return UNSAFE_LABEL_CHARS.test(value) && !PLACEHOLDER_LABEL.test(value)
+		? `"${field}" contains characters that are not allowed (<, >, backtick or control characters)`
+		: null;
+}
+
+/**
  * Validates an individual upload entry from the request body.
  * Returns null when valid, or an error message describing the first failure.
  */
@@ -40,6 +63,8 @@ export function validateEntry(entry: unknown): string | null {
 	if (e.model.length > MAX_STRING_LENGTHS.model) {
 		return `"model" too long (max ${MAX_STRING_LENGTHS.model})`;
 	}
+	const modelLabelError = unsafeLabelError('model', e.model);
+	if (modelLabelError) return modelLabelError;
 	if (typeof e.workspaceId !== 'string' || e.workspaceId.length === 0) {
 		return '"workspaceId" must be a non-empty string';
 	}
@@ -82,6 +107,8 @@ export function validateEntry(entry: unknown): string | null {
 		if (e.editor.length > MAX_STRING_LENGTHS.editor) {
 			return `"editor" too long (max ${MAX_STRING_LENGTHS.editor})`;
 		}
+		const editorLabelError = unsafeLabelError('editor', e.editor);
+		if (editorLabelError) return editorLabelError;
 	}
 	if (e.clientVersion !== undefined && e.clientVersion !== null) {
 		if (typeof e.clientVersion !== 'string') return '"clientVersion" must be a string';

@@ -45,7 +45,7 @@ jobs:
 
     steps:
       - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -58,7 +58,7 @@ jobs:
           version: '11.2.2'
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: '.nvmrc'
           cache: 'pnpm'
@@ -212,7 +212,7 @@ jobs:
         run: |
           $tag = "vs/v$env:VERSION"
           $notesPath = Join-Path $env:RUNNER_TEMP "release_notes.md"
-          $generated = gh api repos/${{ github.repository }}/releases/generate-notes `
+          $generated = gh api repos/$env:GITHUB_REPOSITORY/releases/generate-notes `
             -f tag_name="$tag" `
             --jq '.body' 2>$null
           $haveGenerated = ($LASTEXITCODE -eq 0 -and $generated)
@@ -241,13 +241,16 @@ jobs:
         shell: pwsh
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LOCAL_VERSION: ${{ steps.version.outputs.local_version }}
+          VSIX_PATH: ${{ steps.vsix.outputs.vsix_path }}
+          NOTES_PATH: ${{ steps.release_notes.outputs.notes_path }}
         run: |
-          $tag = "vs/v${{ steps.version.outputs.local_version }}"
-          $vsix = "${{ steps.vsix.outputs.vsix_path }}"
+          $tag = "vs/v$env:LOCAL_VERSION"
+          $vsix = "$env:VSIX_PATH"
           Write-Host "Creating release $tag with $vsix ..."
           gh release create "$tag" `
-            --title "Visual Studio Extension v${{ steps.version.outputs.local_version }}" `
-            --notes-file "${{ steps.release_notes.outputs.notes_path }}" `
+            --title "Visual Studio Extension v$env:LOCAL_VERSION" `
+            --notes-file "$env:NOTES_PATH" `
             "$vsix"
           Write-Host "✅ GitHub release created: $tag"
 
@@ -257,9 +260,12 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.publish_marketplace == true
         id: vs_version_check
         shell: pwsh
+        env:
+          LOCAL_VERSION: ${{ steps.version.outputs.local_version }}
+          EXTENSION_ID: ${{ steps.version.outputs.extension_id }}
         run: |
-          $localVersion = "${{ steps.version.outputs.local_version }}"
-          $extensionId = "${{ steps.version.outputs.extension_id }}"
+          $localVersion = "$env:LOCAL_VERSION"
+          $extensionId = "$env:EXTENSION_ID"
           Write-Host "Local version : $localVersion"
           Write-Host "Extension Id  : $extensionId"
 
@@ -299,9 +305,11 @@ jobs:
         # Marketplace Trusted Publishing (OIDC): no PAT. The RobBos publisher has a
         # policy trusting this repository + this workflow file (no environment).
         shell: pwsh
+        env:
+          VSIX_PATH: ${{ steps.vsix.outputs.vsix_path }}
         run: |
           ./.github/workflows/scripts/publish-vs-marketplace.ps1 `
-            -Vsix "${{ steps.vsix.outputs.vsix_path }}" `
+            -Vsix "$env:VSIX_PATH" `
             -PublishManifest "visualstudio-extension/publish-manifest.json"
 
       - name: Tag Visual Studio release (vs/v<manifest version>)
@@ -345,11 +353,16 @@ jobs:
       - name: Build summary
         if: always()
         shell: pwsh
+        env:
+          VSIX_NAME: ${{ steps.vsix.outputs.vsix_name }}
+          LOCAL_VERSION: ${{ steps.version.outputs.local_version }}
+          IS_TAG: ${{ steps.version.outputs.is_tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          $vsixName = "${{ steps.vsix.outputs.vsix_name }}"
-          $version = "${{ steps.version.outputs.local_version }}"
-          $isTag = "${{ steps.version.outputs.is_tag }}"
-          $dryRun = "${{ inputs.dry_run }}"
+          $vsixName = "$env:VSIX_NAME"
+          $version = "$env:LOCAL_VERSION"
+          $isTag = "$env:IS_TAG"
+          $dryRun = "$env:DRY_RUN"
           if ($vsixName) {
             @"
           ## ✅ Visual Studio Extension Built Successfully
@@ -381,7 +394,7 @@ jobs:
 
     steps:
       - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
