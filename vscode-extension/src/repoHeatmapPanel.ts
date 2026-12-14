@@ -18,6 +18,7 @@ import {
 	type RepoHeatmapScanCache,
 } from '../../src/repoHeatmapCollector';
 import { CODE_NAV_TOOLS, detectCodeNavTools } from '../../src/codeNavTools';
+import { mkdirPrivate, writePrivateTempFile } from '../../src/utils/privateFs';
 import { buildRepoHeatmapViewData, type RepoHeatmapViewData } from '../../src/repoHeatmapViewBuilder';
 import { t as l10nT, resolvedLocale } from './l10n';
 import { buildWebviewLocalization } from './webviewLocalization';
@@ -123,8 +124,10 @@ export class RepoHeatmapPanel {
 
 	private async saveCache(cache: RepoHeatmapScanCache): Promise<void> {
 		try {
-			await fs.promises.mkdir(this.host.storageDir, { recursive: true });
-			await fs.promises.writeFile(this.cachePath, serializeRepoHeatmapCache(cache), 'utf8');
+			await mkdirPrivate(this.host.storageDir);
+			// Owner-only (DA-01): the cache holds repository paths. Written in place, so the helper
+			// also narrows a file an older version left world-readable.
+			await writePrivateTempFile(this.cachePath, serializeRepoHeatmapCache(cache));
 		} catch (error) {
 			// The cache is an optimisation; the next open simply re-scans.
 			this.host.warn(`Repository heatmap: could not write its cache: ${String(error)}`);

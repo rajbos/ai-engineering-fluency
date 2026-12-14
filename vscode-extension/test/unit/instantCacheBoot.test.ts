@@ -191,7 +191,7 @@ test('isSampleDataModeActive() picks the override only when it was actually set 
 	const body = extractBracesBlock(EXTENSION_SRC, 'private isSampleDataModeActive(): boolean {');
 	assert.ok(body.includes('this.localRegressionSampleDataDir'),
 		'must check localRegressionSampleDataDir — set by runLocalViewRegression()/the visual-view-diff harness');
-	assert.ok(body.includes("getConfiguration('aiEngineeringFluency').get<string>('sampleDataDirectory')"),
+	assert.ok(body.includes("readUserLevelSetting<string | undefined>(vscode.workspace.getConfiguration('aiEngineeringFluency'), 'sampleDataDirectory', undefined)"),
 		'must check the aiEngineeringFluency.sampleDataDirectory setting — this must mirror SessionDiscovery.tryGetSampleDataFiles()\'s own check exactly, or the two can disagree about whether sample mode is active');
 
 	// SessionDiscovery's real precedence is `sampleDataDirectoryOverride?.() ?? configured` — the

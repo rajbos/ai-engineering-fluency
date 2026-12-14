@@ -89,12 +89,24 @@ export interface PracticeTrendPoint {
 	own: number;
 }
 
+/**
+ * Per-day correction moments for one repository label (issue #3047): the team aggregate
+ * plus the viewer's own value — never a per-peer series. One entry per repository in
+ * `corrections.byRepository`, same order, so the drill-down is bounded by that cap.
+ */
+export interface RepositoryCorrectionTrend {
+	label: string;
+	points: PracticeTrendPoint[];
+}
+
 export interface TeamPracticeInsights {
 	skillCandidates: SkillCandidateSlice[];
 	corrections: {
 		team: PracticeCorrectionsTotals & { uploaders: number };
 		self: PracticeCorrectionsTotals;
 		byRepository: CorrectionRepositorySlice[];
+		/** Zero-filled daily correction moments for each repository in `byRepository`. */
+		trendsByRepository: RepositoryCorrectionTrend[];
 	};
 	skills: PracticeNamedSlice[];
 	mcpAdoption: McpAdoptionSlice[];
@@ -246,6 +258,7 @@ export function computeTeamPracticeInsightsFromRows(
 	const teamCorrections = emptyCorrections();
 	const selfCorrections: PracticeCorrectionsTotals = { moments: 0, userCorrections: 0, sessions: 0, sessionsWithCorrections: 0 };
 	const byRepository = new Map<string, RepositoryAccumulator>();
+	const repositoryTrends = new Map<string, Map<string, { team: number; own: number }>>();
 	const skills = new Map<string, NamedAccumulator>();
 
 	for (const { row, practice } of dayGroups.values()) {
@@ -280,6 +293,7 @@ export function computeTeamPracticeInsightsFromRows(
 				repo = { label, moments: 0, userCorrections: 0, sessions: 0, sessionsWithCorrections: 0, sharePercent: 0, uploaders: 0, ownMoments: 0, ownSessionsWithCorrections: 0, ownSessions: 0, users: new Set() };
 				byRepository.set(label, repo);
 			}
+			addRepositoryTrendPoint(repositoryTrends, label, row.day, nonNegativeInt(practice.corrections.moments), isSelf, days);
 			const c = practice.corrections;
 			repo.moments += nonNegativeInt(c.moments);
 			repo.userCorrections += nonNegativeInt(c.userCorrections);
@@ -354,6 +368,10 @@ export function computeTeamPracticeInsightsFromRows(
 			},
 			self: selfCorrections,
 			byRepository: repositories,
+			trendsByRepository: repositories.map(({ label }) => ({
+				label,
+				points: finishTrend(repositoryTrends.get(label) ?? new Map(days.map(day => [day, { team: 0, own: 0 }]))),
+			})),
 		},
 		skills: finishNamed(skills),
 		mcpAdoption,
@@ -364,6 +382,26 @@ export function computeTeamPracticeInsightsFromRows(
 			mcpCalls: finishTrend(mcpCallsTrend),
 		},
 	};
+}
+
+/** Add one representative row's correction moments to its repository's zero-filled daily series. */
+function addRepositoryTrendPoint(
+	trends: Map<string, Map<string, { team: number; own: number }>>,
+	label: string,
+	day: string,
+	moments: number,
+	isSelf: boolean,
+	days: readonly string[],
+): void {
+	let series = trends.get(label);
+	if (!series) {
+		series = new Map(days.map(d => [d, { team: 0, own: 0 }]));
+		trends.set(label, series);
+	}
+	const point = series.get(day);
+	if (!point) return;
+	point.team += moments;
+	if (isSelf) point.own += moments;
 }
 
 /** Zero-filled daily series in period order: team aggregate plus the viewer's own value. */

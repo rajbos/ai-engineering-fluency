@@ -409,11 +409,11 @@ The workflow automatically:
 3. Updates `CHANGELOG.md` in the VSIX package so the extension ships with current notes
 4. Runs the full build pipeline (lint, type-check, compile, test)
 5. Creates a GitHub Release with the VSIX attached
-6. Publishes to the VS Code Marketplace (using the `VSCE_PAT` secret)
-7. Publishes to the Open VSX Registry (using the `OPEN_VSX_TOKEN` secret)
+6. Publishes to the VS Code Marketplace (Trusted Publishing over OIDC; no stored token)
+7. Publishes to the Open VSX Registry (Trusted Publishing over OIDC, in the `open-vsx` environment; no stored token)
 8. Opens a PR to sync `CHANGELOG.md` in the repository
 
-> **Security:** Only users with repository write access can trigger the `workflow_dispatch`. The `VSCE_PAT` secret must be configured in repository settings (Settings → Secrets and variables → Actions). Create a PAT at https://dev.azure.com with the "Marketplace (Publish)" scope. The `OPEN_VSX_TOKEN` secret must also be configured; create a token at https://open-vsx.org/user-settings/tokens.
+> **Security:** Only users with repository write access can trigger the `workflow_dispatch`. The VS Code Marketplace publish uses the RobBos publisher's Trusted Publishing policy for `release.yml` (OIDC), so there is no Marketplace PAT. Open VSX publishing uses a trusted publisher on the RobBos namespace (https://open-vsx.org/user-settings/trusted-publishers) for `release.yml`, pinned to the `open-vsx` environment, so there is no Open VSX token either. Nightly pre-releases go to the VS Code Marketplace only: Open VSX allows one trusted publisher per extension, so the nightly workflow cannot publish there without a token. See the [CI-05 publish secrets review](docs/security/CI-05-publish-secrets.md).
 
 ### Tag-Based Release (Build Only)
 

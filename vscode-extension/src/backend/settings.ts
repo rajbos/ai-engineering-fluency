@@ -10,6 +10,7 @@ import {
 import type { BackendUserIdentityMode } from './identity';
 import { parseBackendSharingProfile, type BackendSharingProfile } from './sharingProfile';
 import { inferSharingProfile } from './settingsValidation';
+import { readUserLevelSetting } from '../userLevelSettings';
 
 export type BackendType = 'storageTables' | 'sharingServer';
 
@@ -68,22 +69,26 @@ export interface BackendQueryFilters {
  * The sharing profile the user explicitly set, or `undefined` when none is persisted. Uses
  * `inspect()` because `get()` returns the package.json default (`off`) for an unset value,
  * which would hide that the profile should be inferred.
+ *
+ * Only the user-level value counts: backend settings decide where data is sent, so a
+ * repository's workspace or folder settings must not change them (see userLevelSettings.ts).
  */
 export function readExplicitSharingProfile(config: vscode.WorkspaceConfiguration): BackendSharingProfile | undefined {
 	const sharingProfileInspect = typeof (config as any).inspect === 'function'
 		? config.inspect<string>('backend.sharingProfile')
 		: undefined;
-	// VS Code precedence: the most specific scope wins (folder → workspace → user).
-	return parseBackendSharingProfile(sharingProfileInspect?.workspaceFolderValue ?? sharingProfileInspect?.workspaceValue ?? sharingProfileInspect?.globalValue);
+	return parseBackendSharingProfile(sharingProfileInspect?.globalValue);
 }
 
 export function getBackendSettings(): BackendSettings {
 	const config = vscode.workspace.getConfiguration('aiEngineeringFluency');
+	// Backend settings are user-level only: a workspace value is ignored (userLevelSettings.ts).
+	const read = <T>(key: string, fallback: T): T => readUserLevelSetting(config, key, fallback);
 
-	const userId = config.get<string>('backend.userId', '').trim();
-	const userIdMode = config.get<'alias' | 'custom'>('backend.userIdMode', 'alias');
-	const userIdentityMode = config.get<BackendUserIdentityMode>('backend.userIdentityMode', 'pseudonymous');
-	const shareWithTeam = config.get<boolean>('backend.shareWithTeam', false);
+	const userId = read<string>('backend.userId', '').trim();
+	const userIdMode = read<'alias' | 'custom'>('backend.userIdMode', 'alias');
+	const userIdentityMode = read<BackendUserIdentityMode>('backend.userIdentityMode', 'pseudonymous');
+	const shareWithTeam = read<boolean>('backend.shareWithTeam', false);
 
 	const parsedSharingProfile = readExplicitSharingProfile(config);
 	// Default posture is minimizing: when either upload target (Azure Storage or the Team
@@ -91,37 +96,37 @@ export function getBackendSettings(): BackendSettings {
 	// no user dimension, names off). Enabling the Team Server alone is an explicit opt-in to
 	// uploading, so it must not infer 'off' just because the Azure toggle is unset.
 	// Legacy shareWithTeam only affects the profile when an explicit userIdentityMode is set.
-	const backendEnabled = config.get<boolean>('backend.enabled', false);
-	const sharingServerEnabled = config.get<boolean>('backend.sharingServer.enabled', false);
+	const backendEnabled = read<boolean>('backend.enabled', false);
+	const sharingServerEnabled = read<boolean>('backend.sharingServer.enabled', false);
 	const inferredSharingProfile: BackendSharingProfile = inferSharingProfile(parsedSharingProfile, backendEnabled || sharingServerEnabled, shareWithTeam, userIdentityMode);
 
 	return {
-		enabled: config.get<boolean>('backend.enabled', false),
-		backend: config.get<BackendType>('backend.backend', 'storageTables'),
-		authMode: config.get<BackendAuthMode>('backend.authMode', 'entraId'),
-		datasetId: config.get<string>('backend.datasetId', DEFAULT_DATASET_ID).trim() || DEFAULT_DATASET_ID,
+		enabled: read<boolean>('backend.enabled', false),
+		backend: read<BackendType>('backend.backend', 'storageTables'),
+		authMode: read<BackendAuthMode>('backend.authMode', 'entraId'),
+		datasetId: read<string>('backend.datasetId', DEFAULT_DATASET_ID).trim() || DEFAULT_DATASET_ID,
 		sharingProfile: inferredSharingProfile,
 		shareWithTeam,
-		shareWorkspaceMachineNames: config.get<boolean>('backend.shareWorkspaceMachineNames', false),
-		shareConsentAt: config.get<string>('backend.shareConsentAt', ''),
+		shareWorkspaceMachineNames: read<boolean>('backend.shareWorkspaceMachineNames', false),
+		shareConsentAt: read<string>('backend.shareConsentAt', ''),
 		userIdentityMode,
 		userId,
 		userIdMode,
-		subscriptionId: config.get<string>('backend.subscriptionId', ''),
-		resourceGroup: config.get<string>('backend.resourceGroup', ''),
-		storageAccount: config.get<string>('backend.storageAccount', ''),
-		aggTable: config.get<string>('backend.aggTable', DEFAULT_AGG_TABLE),
-		eventsTable: config.get<string>('backend.eventsTable', DEFAULT_EVENTS_TABLE),
-		lookbackDays: Math.max(MIN_LOOKBACK_DAYS, Math.min(MAX_LOOKBACK_DAYS, config.get<number>('backend.lookbackDays', DEFAULT_LOOKBACK_DAYS))),
-		includeMachineBreakdown: config.get<boolean>('backend.includeMachineBreakdown', false),
+		subscriptionId: read<string>('backend.subscriptionId', ''),
+		resourceGroup: read<string>('backend.resourceGroup', ''),
+		storageAccount: read<string>('backend.storageAccount', ''),
+		aggTable: read<string>('backend.aggTable', DEFAULT_AGG_TABLE),
+		eventsTable: read<string>('backend.eventsTable', DEFAULT_EVENTS_TABLE),
+		lookbackDays: Math.max(MIN_LOOKBACK_DAYS, Math.min(MAX_LOOKBACK_DAYS, read<number>('backend.lookbackDays', DEFAULT_LOOKBACK_DAYS))),
+		includeMachineBreakdown: read<boolean>('backend.includeMachineBreakdown', false),
 		// Blob upload settings
-		blobUploadEnabled: config.get<boolean>('backend.blobUploadEnabled', false),
-		blobContainerName: config.get<string>('backend.blobContainerName', 'copilot-session-logs').trim() || 'copilot-session-logs',
-		blobUploadFrequencyHours: Math.max(1, config.get<number>('backend.blobUploadFrequencyHours', 24)),
-		blobCompressFiles: config.get<boolean>('backend.blobCompressFiles', true),
+		blobUploadEnabled: read<boolean>('backend.blobUploadEnabled', false),
+		blobContainerName: read<string>('backend.blobContainerName', 'copilot-session-logs').trim() || 'copilot-session-logs',
+		blobUploadFrequencyHours: Math.max(1, read<number>('backend.blobUploadFrequencyHours', 24)),
+		blobCompressFiles: read<boolean>('backend.blobCompressFiles', true),
 		// Sharing server settings
 		sharingServerEnabled,
-		sharingServerEndpointUrl: config.get<string>('backend.sharingServer.endpointUrl', '').trim(),
+		sharingServerEndpointUrl: read<string>('backend.sharingServer.endpointUrl', '').trim(),
 	};
 }
 

@@ -342,7 +342,7 @@ describe('SS-11 HTTP fuzz: query and path parameters', () => {
 	const app = createApp();
 
 	function bearer(user: UserRow): Record<string, string> {
-		const token = `tok-sqli-${tokenSeq++}`;
+		const token = `gho_fixture00000000000000000000000000000-tok-sqli-${tokenSeq++}`;
 		tokenUsers.set(token, { id: user.github_id, login: user.github_login });
 		return { Authorization: `Bearer ${token}` };
 	}
