@@ -110,8 +110,10 @@ jobs:
         
     - name: Summary
       working-directory: current-repo
+      env:
+        CHANGED: ${{ steps.changes.outputs.changed }}
       run: |
-        if [ "${{ steps.changes.outputs.changed }}" == "true" ]; then
+        if [ "${CHANGED}" == "true" ]; then
           echo "✅ toolNames.json has been successfully updated with new tool names from vscode-copilot-chat"
           echo ""
           echo "A pull request has been created for review."

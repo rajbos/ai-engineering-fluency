@@ -46,19 +46,24 @@ jobs:
 
       - name: Get changed skills
         id: changed-skills
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.event.after }}
         run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            BASE=${{ github.event.pull_request.base.sha }}
-            HEAD=${{ github.event.pull_request.head.sha }}
+          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
+            BASE="${BASE_SHA}"
+            HEAD="${HEAD_SHA}"
           else
-            BASE=${{ github.event.before }}
-            HEAD=${{ github.event.after }}
+            BASE="${BEFORE_SHA}"
+            HEAD="${AFTER_SHA}"
           fi
 
           # Find changed files in .github/skills and extract skill directories.
           # Filtered in jq, not grep: grep exits 1 on no match, which under
           # pipefail fails the job when no skill directory changed.
-          SKILLS=$(git diff --name-only $BASE $HEAD | \
+          SKILLS=$(git diff --name-only "$BASE" "$HEAD" | \
             jq -R -s -c '[split("\n")[]
               | select(startswith(".github/skills/"))
               | select(. != ".github/skills/README.md"

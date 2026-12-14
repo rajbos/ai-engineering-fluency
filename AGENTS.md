@@ -135,10 +135,11 @@ model attribution (it is empty for delta-format sessions); call
 ## Agent Changes to CI and Agent Configuration Need a Human
 
 `.github/workflows/guard-agent-config.yml` fails a PR that touches `.github/**`,
-`.claude/**`, `.devcontainer/**`, `AGENTS.md` or `CLAUDE.md` and looks agent-authored
-(agent branch prefix such as `claude/`, `copilot/`, `agent-review/`; a bot author other
-than dependabot or github-actions; or any AI `Co-authored-by:` trailer, including GPT,
-Codex, Gemini, Mistral, Vibe, Devin, Cursor and Aider). That is the check working: say
+`.claude/**`, `.devcontainer/**`, `.vscode/**` (terminal auto-approve rules and tasks),
+`AGENTS.md` or `CLAUDE.md` and looks agent-authored (agent branch prefix such as
+`claude/`, `copilot/`, `agent-review/`; a bot author other than dependabot or
+github-actions; or any AI `Co-authored-by:` trailer, including GPT, Codex, Gemini,
+Mistral, Vibe, Devin, Cursor and Aider). That is the check working: say
 what you changed and why, and ask the maintainer to review and add the
 `agent-config-approved` label. Never route around it.
 

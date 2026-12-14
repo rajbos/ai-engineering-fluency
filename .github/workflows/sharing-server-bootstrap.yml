@@ -83,6 +83,8 @@ jobs:
 
       - name: Output created resources
         working-directory: sharing-server/infra/bootstrap
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
         run: |
           {
             echo "## Terraform state storage created"
@@ -94,5 +96,5 @@ jobs:
             echo "| \`TF_STATE_CONTAINER\` | \`$(terraform output -raw container_name)\` |"
             echo "| _(resource group region)_ | \`$(terraform output -raw location)\` |"
             echo ""
-            echo "Set these as environment-scoped variables on the \`${{ inputs.environment }}\` GitHub Environment, then re-run the deploy workflow."
+            echo "Set these as environment-scoped variables on the \`${ENVIRONMENT}\` GitHub Environment, then re-run the deploy workflow."
           } >> "$GITHUB_STEP_SUMMARY"

@@ -70,7 +70,7 @@ jobs:
     - name: Determine trigger type
       id: trigger_type
       run: |
-        if [ "${{ github.event_name }}" == "workflow_dispatch" ]; then
+        if [ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]; then
           echo "is_manual=true" >> "$GITHUB_OUTPUT"
           echo "Triggered manually via workflow_dispatch"
         else
@@ -87,10 +87,13 @@ jobs:
         
     - name: Extract version from tag
       id: extract_version
+      env:
+        IS_MANUAL: ${{ steps.trigger_type.outputs.is_manual }}
+        PACKAGE_VERSION: ${{ steps.package_version.outputs.package_version }}
       run: |
-        if [ "${{ steps.trigger_type.outputs.is_manual }}" == "true" ]; then
+        if [ "${IS_MANUAL}" == "true" ]; then
           # For manual triggers, use package.json version
-          TAG_VERSION="${{ steps.package_version.outputs.package_version }}"
+          TAG_VERSION="${PACKAGE_VERSION}"
         else
           # For tag triggers, strip the vscode/v prefix
           TAG_VERSION=${GITHUB_REF#refs/tags/vscode/v}
@@ -99,21 +102,27 @@ jobs:
         echo "Release version: $TAG_VERSION"
         
     - name: Verify version consistency
+      env:
+        TAG_VERSION: ${{ steps.extract_version.outputs.tag_version }}
+        PACKAGE_VERSION: ${{ steps.package_version.outputs.package_version }}
       run: |
-        if [ "${{ steps.extract_version.outputs.tag_version }}" != "${{ steps.package_version.outputs.package_version }}" ]; then
+        if [ "${TAG_VERSION}" != "${PACKAGE_VERSION}" ]; then
           echo "❌ Version mismatch!"
-          echo "Tag version: ${{ steps.extract_version.outputs.tag_version }}"
-          echo "Package.json version: ${{ steps.package_version.outputs.package_version }}"
+          echo "Tag version: ${TAG_VERSION}"
+          echo "Package.json version: ${PACKAGE_VERSION}"
           echo "Please ensure the tag version matches the version in package.json"
           exit 1
         fi
-        echo "✅ Version check passed: ${{ steps.extract_version.outputs.tag_version }}"
+        echo "✅ Version check passed: ${TAG_VERSION}"
         
     - name: Determine tag name
       id: tag_name
+      env:
+        IS_MANUAL: ${{ steps.trigger_type.outputs.is_manual }}
+        TAG_VERSION: ${{ steps.extract_version.outputs.tag_version }}
       run: |
-        if [ "${{ steps.trigger_type.outputs.is_manual }}" == "true" ]; then
-          TAG_NAME="vscode/v${{ steps.extract_version.outputs.tag_version }}"
+        if [ "${IS_MANUAL}" == "true" ]; then
+          TAG_NAME="vscode/v${TAG_VERSION}"
         else
           TAG_NAME="$GITHUB_REF_NAME"
         fi
@@ -136,7 +145,7 @@ jobs:
 
         # Append GitHub's generated PR list (contributors, full diff link) collapsed,
         # as a supplement to the curated notes. Optional: a failure here is ignored.
-        if gh api "repos/${{ github.repository }}/releases/generate-notes" \
+        if gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
           -f tag_name="${TAG_NAME}" --jq '.body' > /tmp/generated_notes.md 2>/dev/null \
           && [ -s /tmp/generated_notes.md ]; then
           {
@@ -157,8 +166,9 @@ jobs:
       if: steps.trigger_type.outputs.is_manual == 'true' && inputs.create_tag == true && inputs.vs_only != true
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        PACKAGE_VERSION: ${{ steps.package_version.outputs.package_version }}
       run: |
-        VERSION="vscode/v${{ steps.package_version.outputs.package_version }}"
+        VERSION="vscode/v${PACKAGE_VERSION}"
         echo "Creating tag: $VERSION"
         
         # Check if tag already exists on remote using exit code
@@ -228,9 +238,11 @@ jobs:
       # --baseImagesUrl ensures relative image paths in README.md resolve correctly
       # on the marketplace for this monorepo (extension root ≠ repo root).
       # --pre-release is added when publishing a pre-release version.
+      env:
+        PUBLISH_PRE_RELEASE: ${{ inputs.publish_pre_release }}
       run: |
         PRE_RELEASE_FLAG=""
-        if [ "${{ inputs.publish_pre_release }}" == "true" ]; then
+        if [ "${PUBLISH_PRE_RELEASE}" == "true" ]; then
           PRE_RELEASE_FLAG="--pre-release"
         fi
         npx vsce package $PRE_RELEASE_FLAG --no-dependencies --baseImagesUrl https://raw.githubusercontent.com/rajbos/ai-engineering-fluency/main/vscode-extension
@@ -284,21 +296,25 @@ jobs:
       shell: bash
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        TAG_NAME: ${{ steps.tag_name.outputs.tag_name }}
+        VSIX_FILE: ${{ steps.vsix_filename.outputs.vsix_file }}
+        LEGACY_VSIX_FILE: ${{ steps.vsix_filename.outputs.legacy_vsix_file }}
+        TAG_VERSION: ${{ steps.extract_version.outputs.tag_version }}
       continue-on-error: true
       run: |
         set -o pipefail
-        echo "Creating release for tag: ${{ steps.tag_name.outputs.tag_name }}"
+        echo "Creating release for tag: ${TAG_NAME}"
         
         # Create release (skip if it already exists — e.g. re-running after a downstream job failure)
-        TAG="${{ steps.tag_name.outputs.tag_name }}"
-        PRIMARY_VSIX="vscode-extension/${{ steps.vsix_filename.outputs.vsix_file }}"
-        # LEGACY_VSIX="vscode-extension/${{ steps.vsix_filename.outputs.legacy_vsix_file }}"  # legacy disabled
-        if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+        TAG="${TAG_NAME}"
+        PRIMARY_VSIX="vscode-extension/${VSIX_FILE}"
+        # LEGACY_VSIX="vscode-extension/${LEGACY_VSIX_FILE}"  # legacy disabled
+        if gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
           echo "ℹ️ Release $TAG already exists — uploading VSIX with --clobber"
           gh release upload "$TAG" "$PRIMARY_VSIX" --clobber 2>&1 | tee /tmp/release_output.txt
         else
           gh release create "$TAG" \
-            --title "VS Code Extension v${{ steps.extract_version.outputs.tag_version }}" \
+            --title "VS Code Extension v${TAG_VERSION}" \
             --notes-file /tmp/release_notes.md \
             "$PRIMARY_VSIX" 2>&1 | tee /tmp/release_output.txt
         fi
@@ -306,28 +322,33 @@ jobs:
     - name: Release Summary
       if: always()
       shell: bash
+      env:
+        CREATE_RELEASE_OUTCOME: ${{ steps.create_release.outcome }}
+        TAG_VERSION: ${{ steps.extract_version.outputs.tag_version }}
+        VSIX_FILE: ${{ steps.vsix_filename.outputs.vsix_file }}
+        TAG_NAME: ${{ steps.tag_name.outputs.tag_name }}
       run: |
-        if [ "${{ steps.create_release.outcome }}" == "skipped" ]; then
+        if [ "${CREATE_RELEASE_OUTCOME}" == "skipped" ]; then
           {
             echo "# ⏭️ VS Code Release Skipped (vs_only mode)"
             echo ""
-            echo "Version: ${{ steps.extract_version.outputs.tag_version }}"
+            echo "Version: ${TAG_VERSION}"
             echo "The Visual Studio extension job will build and upload to the existing release."
           } >> "$GITHUB_STEP_SUMMARY"
-        elif [ "${{ steps.create_release.outcome }}" == "success" ]; then
+        elif [ "${CREATE_RELEASE_OUTCOME}" == "success" ]; then
           {
             echo "# ✅ Release Created Successfully"
             echo ""
-            echo "🎉 Release ${{ steps.extract_version.outputs.tag_version }} created successfully!"
-            echo "📦 VSIX package: ${{ steps.vsix_filename.outputs.vsix_file }}"
-            echo "🔗 [Release URL](https://github.com/${{ github.repository }}/releases/tag/${{ steps.tag_name.outputs.tag_name }})"
+            echo "🎉 Release ${TAG_VERSION} created successfully!"
+            echo "📦 VSIX package: ${VSIX_FILE}"
+            echo "🔗 [Release URL](https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG_NAME})"
           } >> "$GITHUB_STEP_SUMMARY"
         else
           {
             echo "# ❌ Release Failed"
             echo ""
-            echo "**Version:** ${{ steps.extract_version.outputs.tag_version }}"
-            echo "**Tag:** ${{ steps.tag_name.outputs.tag_name }}"
+            echo "**Version:** ${TAG_VERSION}"
+            echo "**Tag:** ${TAG_NAME}"
             echo ""
             echo "## Error Details"
             echo ""
@@ -383,14 +404,16 @@ jobs:
     - name: Attach SBOMs to the GitHub release
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        VSIX_FILE: ${{ needs.release.outputs.vsix_file }}
+        TAG_NAME: ${{ needs.release.outputs.tag_name }}
       run: |
-        VSIX="${{ needs.release.outputs.vsix_file }}"
+        VSIX="${VSIX_FILE}"
         cp sbom/vsix.spdx.json "sbom/${VSIX}.spdx.json"
         cp sbom/dependencies.spdx.json "sbom/${VSIX%.vsix}-dependencies.spdx.json"
-        gh release upload "${{ needs.release.outputs.tag_name }}" \
+        gh release upload "${TAG_NAME}" \
           "sbom/${VSIX}.spdx.json" \
           "sbom/${VSIX%.vsix}-dependencies.spdx.json" \
-          --repo "${{ github.repository }}" --clobber
+          --repo "${GITHUB_REPOSITORY}" --clobber
 
   publish:
     needs: [release, attest]
@@ -417,8 +440,10 @@ jobs:
         version: '11.2.2'
     - name: Check marketplace version
       id: version_check
+      env:
+        VERSION: ${{ needs.release.outputs.version }}
       run: |
-        LOCAL_VERSION="${{ needs.release.outputs.version }}"
+        LOCAL_VERSION="${VERSION}"
         echo "Local version: $LOCAL_VERSION"
 
         MARKETPLACE_VERSION=$(curl -s -X POST \
@@ -474,7 +499,7 @@ jobs:
           exit 1
         fi
         echo "Primary VSIX: $PRIMARY_VSIX"
-        gh attestation verify "$PRIMARY_VSIX" --repo "${{ github.repository }}" \
+        gh attestation verify "$PRIMARY_VSIX" --repo "${GITHUB_REPOSITORY}" \
           --predicate-type https://slsa.dev/provenance/v1
         echo "vsix_file=$PRIMARY_VSIX" >> "$GITHUB_OUTPUT"
         # echo "legacy_vsix_file=$LEGACY_VSIX" >> "$GITHUB_OUTPUT"  # legacy disabled
@@ -484,6 +509,10 @@ jobs:
     # Renaming this file breaks publishing until the policy is updated to match.
     - name: Publish to VS Code Marketplace
       id: publish
+      env:
+        PUBLISH_PRE_RELEASE: ${{ inputs.publish_pre_release }}
+        LEGACY_VSIX_FILE: ${{ steps.download_vsix.outputs.legacy_vsix_file }}
+        VSIX_FILE: ${{ steps.download_vsix.outputs.vsix_file }}
       run: |
         # Legacy publishing disabled — migration flow is complete, no longer publishing copilot-token-tracker.
         # Publish legacy first to release the "AI Engineering Fluency" display name,
@@ -506,34 +535,39 @@ jobs:
           else
             echo "Publishing $vsix to VS Code Marketplace ($label)..."
             PRE_RELEASE_FLAG=""
-            if [ "${{ inputs.publish_pre_release }}" == "true" ]; then
+            if [ "${PUBLISH_PRE_RELEASE}" == "true" ]; then
               PRE_RELEASE_FLAG="--pre-release"
             fi
             vscode-extension/node_modules/.bin/vsce publish --packagePath "$vsix" --oidc $PRE_RELEASE_FLAG
           fi
         }
 
-        # publish_if_needed "${{ steps.download_vsix.outputs.legacy_vsix_file }}" "RobBos.copilot-token-tracker" "legacy ID"  # legacy disabled
-        publish_if_needed "${{ steps.download_vsix.outputs.vsix_file }}" "RobBos.ai-engineering-fluency" "new ID"
+        # publish_if_needed "${LEGACY_VSIX_FILE}" "RobBos.copilot-token-tracker" "legacy ID"  # legacy disabled
+        publish_if_needed "${VSIX_FILE}" "RobBos.ai-engineering-fluency" "new ID"
 
     - name: Publish Summary
       if: always()
+      env:
+        PUBLISH_OUTCOME: ${{ steps.publish.outcome }}
+        PUBLISH_PRE_RELEASE: ${{ inputs.publish_pre_release }}
+        VERSION: ${{ needs.release.outputs.version }}
+        VERSION_CHECK_OUTCOME: ${{ steps.version_check.outcome }}
       run: |
         {
           echo "# 🚀 VS Code Marketplace"
           echo ""
-          if [ "${{ steps.publish.outcome }}" == "success" ]; then
-            if [ "${{ inputs.publish_pre_release }}" == "true" ]; then
-              echo "✅ Extension v${{ needs.release.outputs.version }} published as **pre-release** to the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=RobBos.ai-engineering-fluency)"
+          if [ "${PUBLISH_OUTCOME}" == "success" ]; then
+            if [ "${PUBLISH_PRE_RELEASE}" == "true" ]; then
+              echo "✅ Extension v${VERSION} published as **pre-release** to the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=RobBos.ai-engineering-fluency)"
             else
-              echo "✅ Extension v${{ needs.release.outputs.version }} published to the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=RobBos.ai-engineering-fluency)"
+              echo "✅ Extension v${VERSION} published to the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=RobBos.ai-engineering-fluency)"
             fi
-          elif [ "${{ steps.version_check.outcome }}" == "failure" ]; then
-            echo "⏭️ Publish skipped — v${{ needs.release.outputs.version }} is already live on the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=RobBos.ai-engineering-fluency)."
+          elif [ "${VERSION_CHECK_OUTCOME}" == "failure" ]; then
+            echo "⏭️ Publish skipped — v${VERSION} is already live on the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=RobBos.ai-engineering-fluency)."
             echo ""
             echo "Bump the version in \`vscode-extension/package.json\` before publishing again."
           else
-            echo "❌ Failed to publish v${{ needs.release.outputs.version }} to marketplace."
+            echo "❌ Failed to publish v${VERSION} to marketplace."
             echo ""
             echo "Publishing uses Marketplace Trusted Publishing (OIDC). Check that the RobBos"
             echo "publisher's Trusted Publishing policy for \`release.yml\` is active."
@@ -603,12 +637,16 @@ jobs:
           exit 1
         fi
         echo "Primary VSIX: $PRIMARY_VSIX"
-        gh attestation verify "$PRIMARY_VSIX" --repo "${{ github.repository }}" \
+        gh attestation verify "$PRIMARY_VSIX" --repo "${GITHUB_REPOSITORY}" \
           --predicate-type https://slsa.dev/provenance/v1
         echo "vsix_file=$PRIMARY_VSIX" >> "$GITHUB_OUTPUT"
 
     - name: Publish to Open VSX Registry
       id: publish_open_vsx
+      env:
+        PUBLISH_PRE_RELEASE: ${{ inputs.publish_pre_release }}
+        LEGACY_VSIX_FILE: ${{ steps.download_vsix.outputs.legacy_vsix_file }}
+        VSIX_FILE: ${{ steps.download_vsix.outputs.vsix_file }}
       run: |
         # Legacy publishing disabled — migration flow is complete, no longer publishing copilot-token-tracker.
         # Publish legacy first, then new extension. Skip if already published (re-run safe).
@@ -625,28 +663,31 @@ jobs:
           else
             echo "Publishing $vsix to Open VSX Registry ($label)..."
             PRE_RELEASE_FLAG=""
-            if [ "${{ inputs.publish_pre_release }}" == "true" ]; then
+            if [ "${PUBLISH_PRE_RELEASE}" == "true" ]; then
               PRE_RELEASE_FLAG="--pre-release"
             fi
             vscode-extension/node_modules/.bin/ovsx publish --packagePath "$vsix" --trusted-publishing $PRE_RELEASE_FLAG
           fi
         }
 
-        # publish_if_needed "${{ steps.download_vsix.outputs.legacy_vsix_file }}" "RobBos/copilot-token-tracker" "legacy ID"  # legacy disabled
-        publish_if_needed "${{ steps.download_vsix.outputs.vsix_file }}" "RobBos/ai-engineering-fluency" "new ID"
+        # publish_if_needed "${LEGACY_VSIX_FILE}" "RobBos/copilot-token-tracker" "legacy ID"  # legacy disabled
+        publish_if_needed "${VSIX_FILE}" "RobBos/ai-engineering-fluency" "new ID"
 
     - name: Publish Summary
       if: always()
+      env:
+        PUBLISH_OPEN_VSX_OUTCOME: ${{ steps.publish_open_vsx.outcome }}
+        VERSION: ${{ needs.release.outputs.version }}
       run: |
         {
           echo "# 🌐 Open VSX Registry"
           echo ""
-          if [ "${{ steps.publish_open_vsx.outcome }}" == "success" ]; then
-            echo "✅ Extension v${{ needs.release.outputs.version }} published to the [Open VSX Registry](https://open-vsx.org/extension/RobBos/ai-engineering-fluency)"
-          elif [ "${{ steps.publish_open_vsx.outcome }}" == "skipped" ]; then
+          if [ "${PUBLISH_OPEN_VSX_OUTCOME}" == "success" ]; then
+            echo "✅ Extension v${VERSION} published to the [Open VSX Registry](https://open-vsx.org/extension/RobBos/ai-engineering-fluency)"
+          elif [ "${PUBLISH_OPEN_VSX_OUTCOME}" == "skipped" ]; then
             echo "⏭️ Open VSX publish skipped."
           else
-            echo "❌ Failed to publish v${{ needs.release.outputs.version }} to the Open VSX Registry."
+            echo "❌ Failed to publish v${VERSION} to the Open VSX Registry."
             echo ""
             echo "Publishing uses Open VSX Trusted Publishing (OIDC). Check that the RobBos namespace has a"
             echo "trusted publisher for \`release.yml\` with environment \`open-vsx\`."
@@ -776,10 +817,12 @@ jobs:
     - name: Upload .vsix to GitHub release
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        TAG_NAME: ${{ needs.release.outputs.tag_name }}
+        VSIX_PATH: ${{ steps.vsix.outputs.vsix_path }}
       shell: pwsh
       run: |
-        $tag = "${{ needs.release.outputs.tag_name }}"
-        $vsixPath = "${{ steps.vsix.outputs.vsix_path }}"
+        $tag = "$env:TAG_NAME"
+        $vsixPath = "$env:VSIX_PATH"
         Write-Host "Uploading $vsixPath to release $tag ..."
         gh release upload $tag $vsixPath --clobber
         if ($LASTEXITCODE -ne 0) { throw "Failed to upload .vsix to release" }
@@ -843,9 +886,11 @@ jobs:
       # Marketplace Trusted Publishing (OIDC): no PAT. Uses the RobBos publisher's
       # policy for this workflow file (release.yml, no environment).
       shell: pwsh
+      env:
+        VSIX_PATH: ${{ steps.vsix.outputs.vsix_path }}
       run: |
         ./.github/workflows/scripts/publish-vs-marketplace.ps1 `
-          -Vsix "${{ steps.vsix.outputs.vsix_path }}" `
+          -Vsix "$env:VSIX_PATH" `
           -PublishManifest "visualstudio-extension/publish-manifest.json"
 
     - name: Tag Visual Studio release (vs/v<manifest version>)
@@ -889,8 +934,11 @@ jobs:
     - name: Build summary
       if: always()
       shell: pwsh
+      env:
+        VSIX_NAME: ${{ steps.vsix.outputs.vsix_name }}
+        TAG_NAME: ${{ needs.release.outputs.tag_name }}
       run: |
-        $vsixName = "${{ steps.vsix.outputs.vsix_name }}"
+        $vsixName = "$env:VSIX_NAME"
         if ($vsixName) {
           @"
         ## ✅ Visual Studio Extension Built Successfully
@@ -898,8 +946,8 @@ jobs:
         | Item | Value |
         |------|-------|
         | VSIX | ``$vsixName`` |
-        | Release | ``${{ needs.release.outputs.tag_name }}`` |
-        | Commit | ``${{ github.sha }}`` |
+        | Release | ``$env:TAG_NAME`` |
+        | Commit | ``$env:GITHUB_SHA`` |
         "@ >> $env:GITHUB_STEP_SUMMARY
         } else {
           "## ❌ Build failed — no .vsix produced" >> $env:GITHUB_STEP_SUMMARY

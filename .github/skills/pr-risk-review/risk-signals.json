@@ -53,7 +53,8 @@
         ".github/actions/**",
         ".github/dependabot.yml",
         ".github/github-app.yml",
-        ".devcontainer/**"
+        ".devcontainer/**",
+        ".vscode/**"
       ]
     },
     {
