@@ -1,8 +1,10 @@
 import type * as vscode from 'vscode';
 
 /**
- * Settings that decide where usage data and credentials are sent (every `backend.*` key)
- * or which files are read as session data (`sampleDataDirectory`). package.json declares
+ * Settings that decide where usage data and credentials are sent (every `backend.*` key and
+ * `digest.webhookUrl`), whether prompt text leaves the machine
+ * (`optimizationBacklog.includePromptContent`) or which files are read as session data
+ * (`sampleDataDirectory`). package.json declares
  * them `"scope": "application"` and lists them under `restrictedConfigurations`, so a
  * repository's checked-in `.vscode/settings.json` cannot set them.
  *
@@ -10,7 +12,10 @@ import type * as vscode from 'vscode';
  * value is ignored even on a VS Code build that does not enforce the declared scope.
  */
 export function isUserLevelOnlySetting(key: string): boolean {
-	return key.startsWith('backend.') || key === 'sampleDataDirectory';
+	return key.startsWith('backend.')
+		|| key === 'sampleDataDirectory'
+		|| key === 'digest.webhookUrl'
+		|| key === 'optimizationBacklog.includePromptContent';
 }
 
 /**

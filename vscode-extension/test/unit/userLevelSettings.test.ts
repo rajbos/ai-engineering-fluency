@@ -36,7 +36,9 @@ test('every backend.* setting and sampleDataDirectory is application-scoped and 
 	}
 
 	const restricted: string[] = manifest.capabilities.untrustedWorkspaces.restrictedConfigurations ?? [];
-	assert.deepEqual([...restricted].sort(), [...userLevel].sort());
+	// Every user-level setting is restricted; the restricted list may also hold settings that are
+	// restricted only in untrusted workspaces (pinned in manifestSecurity.test.ts).
+	assert.deepEqual(userLevel.filter(k => !restricted.includes(k)), []);
 });
 
 test('readUserLevelSetting returns the user value and ignores workspace values', () => {
