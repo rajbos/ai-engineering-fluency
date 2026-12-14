@@ -198,6 +198,8 @@ authentication prompt, no API keys. It reuses your existing GitHub session from 
 | `PORT` | ❌ | `3000` | HTTP listen port |
 | `DB_PATH` | ❌ | `/data/sharing.db` | SQLite database file path |
 | `ALLOWED_GITHUB_ORG` | ❌ | *(any user)* | Restrict uploads and dashboard to members of this GitHub org |
+| `ADMIN_GITHUB_LOGINS` | ❌ | *(manual)* | Comma-separated GitHub logins that get the admin role; each is bound to the GitHub user ID that first signs in with it (see below) |
+| `ADMIN_GITHUB_IDS` | ❌ | — | Optional numeric GitHub user IDs that are admin without a login binding |
 
 ---
 
@@ -213,6 +215,14 @@ The sharing server does **not** issue its own API keys.
 
 If `ALLOWED_GITHUB_ORG` is set, both uploads and dashboard access are restricted to
 members of that GitHub organization.
+
+**Admins** are configured by login in `ADMIN_GITHUB_LOGINS`. Because a GitHub login can be
+renamed and re-registered by someone else, the server binds each listed login to the
+numeric GitHub user ID that first signs in with it, and afterwards grants admin only to
+that account. Another account presenting the same login is refused and audited. An admin
+who renames on GitHub loses the role until you list the new login and restart. The
+admin dashboard shows every binding. Details, including removing, re-adding and
+upgrading, are in the [server README](../../sharing-server/README.md#admin-role-logins-bound-to-github-ids).
 
 ---
 

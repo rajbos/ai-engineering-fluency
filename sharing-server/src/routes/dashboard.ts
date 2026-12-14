@@ -10,6 +10,7 @@ import {
 import {
 	getUserById, getUserByGithubId, getUploadsForUser, upsertUser,
 	getAdminUserSummaries, getAdminDailyTotals, getAdminBreakdownRows, getAdminPracticeRows, type AdminBreakdownRow, type AdminPracticeRow, isConfiguredAdminLogin,
+	getAdminBindings, getPinnedAdminIds,
 	getRepoAiSpendBreakdown, getRepoAiSpendForUser,
 	type UploadRow, type UserRow, type UserUsageSummary, type AdminDailyRow,
 } from '../db.js';
@@ -22,6 +23,7 @@ import { PERIOD_RE, currentUtcPeriod } from '../validation/aiSpendSchema.js';
 import { renderAdminBreakdown } from './adminBreakdown.js';
 import { computeTeamBudgetStatus, computeAdminBudgetMembers } from '../teamBudget.js';
 import { renderAdminBudgetCard } from './budgetCard.js';
+import { renderAdminBindingsCard } from './adminBindingsCard.js';
 import { renderNavExtra } from '../nav.js';
 import { htmlSecurityHeaders, cspNonce } from '../securityHeaders.js';
 export const dashboard = new Hono();
@@ -295,7 +297,10 @@ dashboard.get('/admin', (c) => {
 	const budgetMembers = computeAdminBudgetMembers(budgetResult.monthKey);
 	const budgetHtml = renderAdminBudgetCard(budgetResult.monthKey, budgetResult.budget, budgetMembers.members, cspNonce(c));
 
-	return c.html(adminDashboardPage(c, user, userSummaries, dailyTotals, breakdownRows, practiceRows, budgetHtml));
+	// Admin login -> GitHub ID bindings (trust on first use); admin page only.
+	const bindingsHtml = renderAdminBindingsCard(getAdminBindings(), getPinnedAdminIds());
+
+	return c.html(adminDashboardPage(c, user, userSummaries, dailyTotals, breakdownRows, practiceRows, budgetHtml, bindingsHtml));
 });
 
 function getSessionUser(c: Context): UserRow | undefined {
@@ -1439,6 +1444,7 @@ function adminDashboardPage(
 	breakdownRows: AdminBreakdownRow[] = [],
 	practiceRows: AdminPracticeRow[] = [],
 	budgetHtml = '',
+	bindingsHtml = '',
 ): string {
 	const totalUsers = userSummaries.length;
 	const breakdownDays = 30;
@@ -1751,6 +1757,7 @@ function adminDashboardPage(
   ${chartHtml}
   ${breakdown.html}
   ${tableHtml}
+  ${bindingsHtml}
 </div>
 
 <script ${nonceAttr(c)}>

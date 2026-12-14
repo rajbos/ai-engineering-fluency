@@ -121,6 +121,8 @@ export {
 	backupToAzureFiles,
 	isBackupOverwriteBlocked,
 	syncAdminLogins,
+	getAdminBindings,
+	getPinnedAdminIds,
 	upsertUser,
 	getUserById,
 	getUserByGithubId,
@@ -159,6 +161,7 @@ export {
 	type UploadRow,
 	type AdminUploadRow,
 	type AdminPracticeRow,
+	type AdminBindingRow,
 	type UploadEntry,
 	type UploadPractice,
 } from './db.js';
