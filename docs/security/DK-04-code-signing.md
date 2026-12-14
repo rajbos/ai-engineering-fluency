@@ -7,7 +7,7 @@ Decision record for check DK-04 in the [security testing plan](../SECURITY-TESTI
 
 ## Constraints
 
-- The maintainer is an individual in the Netherlands with no registered business.
+- The maintainer is an individual without a registered business entity, outside the US/Canada.
 - The project has a solo maintainer, so any per-release manual review or approval step is
   unworkable.
 - Signing must run unattended in CI, inside electron-builder during `pnpm run dist`. Signing
@@ -18,7 +18,7 @@ Decision record for check DK-04 in the [security testing plan](../SECURITY-TESTI
 
 | # | Option | Fits the constraints? | Why dismissed |
 |---|---|---|---|
-| 1 | **Azure Artifact Signing** (formerly Trusted Signing) | No | Built and then closed unmerged in #3112 (OIDC login, electron-builder `win.azureSignOptions`). Public Trust validation for **individuals is US and Canada only**. From the Netherlands it needs Organization validation: a legal business entity with a business identifier and an email on the entity's own domain, and the maintainer has no business. The Basic SKU (about $9.99/month) is billed from account creation. |
+| 1 | **Azure Artifact Signing** (formerly Trusted Signing) | No | Built and then closed unmerged in #3112 (OIDC login, electron-builder `win.azureSignOptions`). Public Trust validation for **individuals is US and Canada only**. Elsewhere it needs Organization validation: a legal business entity with a business identifier and an email on the entity's own domain, which the maintainer does not have. The Basic SKU (about $9.99/month) is billed from account creation. |
 | 2 | **SignPath Foundation** (free signing for open source, [terms](https://signpath.org/terms)) | No | Every signing request needs **manual approval**, and the terms require named Author, Reviewer and Approver roles, review of non-committer changes, MFA for all members, and treating CI config as reviewed source. That does not fit a solo maintainer with unattended releases. See the [risks list below](#signpath-foundation-other-risks). |
 | 3 | **SSL.com individual validation certificate + eSigner** cloud signing | Yes, technically | Validates individuals by ID, keeps the key in a cloud hardware module, and signs unattended in CI (eSigner key adapter / CodeSignTool) under the maintainer's own name. Dismissed **on cost**: roughly a few hundred USD a year for the certificate plus the eSigner subscription, for an unpaid open-source project. These amounts are approximate and unverified. |
 | 4 | **Certum Open Source Code Signing** | Partly | Cheap, and Certum validates individuals. But its cloud signing (SimplySign) needs a one-time code from a phone app. Unattended CI only works through an unofficial TOTP-seed workaround, which is fragile. |
