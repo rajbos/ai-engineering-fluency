@@ -20,10 +20,10 @@ import {
 	closeDb, getDb, getRepoAiSpendForUser, getUploadsForUser, getUserFluencyScore,
 	upsertRepoAiSpend, upsertUpload, upsertUser, upsertUserFluencyScore, type UserRow,
 } from '../db.js';
-import { COOKIE_NAME, encodeSession, makeClaims } from '../session.js';
+import { COOKIE_NAME, csrfTokenForSession, encodeSession, makeClaims } from '../session.js';
 import { currentUtcPeriod } from '../validation/aiSpendSchema.js';
 
-type Access = 'public' | 'auth-flow' | 'member' | 'member-write' | 'member-form' | 'admin';
+type Access = 'public' | 'auth-flow' | 'member' | 'member-write' | 'member-form' | 'admin' | 'admin-form' | 'removed';
 type Surface = 'api' | 'html';
 
 interface RouteSpec {
@@ -37,7 +37,10 @@ interface RouteSpec {
  * Every route the app registers, keyed `METHOD /pattern`. `member` routes may return only the
  * caller's own data plus the identity-free team projection; `member-form` routes are the
  * cookie-authenticated, CSRF-protected dashboard forms that act only on the caller's own rows
- * (covered in depth by uploadTokens.test.ts); `admin` routes are server-side gated.
+ * (covered in depth by uploadTokens.test.ts); `admin` routes are server-side gated;
+ * `admin-form` routes are the /admin action forms (session + CSRF + admin role, covered in
+ * depth by adminAuthz.test.ts); `removed` routes are the former bearer admin API, which
+ * refuses every caller with 403.
  * The authentication flow itself (OAuth state, callback, logout) is SS-01's scope.
  */
 const ROUTES: Record<string, RouteSpec> = {
@@ -62,10 +65,16 @@ const ROUTES: Record<string, RouteSpec> = {
 	'POST /api/repos/:owner/:repo/ai-spend':     { access: 'member-write', surface: 'api', path: '/api/repos/acme/widget/ai-spend' },
 	'POST /dashboard/upload-tokens':             { access: 'member-form', surface: 'html', path: '/dashboard/upload-tokens' },
 	'POST /dashboard/upload-tokens/:id/revoke':  { access: 'member-form', surface: 'html', path: '/dashboard/upload-tokens/1/revoke' },
-	'PUT /api/team/budget':                      { access: 'admin', surface: 'api', path: '/api/team/budget' },
-	'DELETE /api/team/budget':                   { access: 'admin', surface: 'api', path: '/api/team/budget?kind=tokens' },
-	'GET /api/admin/budget/members':             { access: 'admin', surface: 'api', path: '/api/admin/budget/members' },
-	'POST /api/admin/digest/send':               { access: 'admin', surface: 'api', path: '/api/admin/digest/send' },
+	'POST /admin/team-budget':                   { access: 'admin-form', surface: 'html', path: '/admin/team-budget' },
+	'POST /admin/team-budget/clear':             { access: 'admin-form', surface: 'html', path: '/admin/team-budget/clear' },
+	'POST /admin/digest/send':                   { access: 'admin-form', surface: 'html', path: '/admin/digest/send' },
+	'PUT /api/team/budget':                      { access: 'removed', surface: 'api', path: '/api/team/budget' },
+	'DELETE /api/team/budget':                   { access: 'removed', surface: 'api', path: '/api/team/budget?kind=tokens' },
+	'GET /api/admin/*':                          { access: 'removed', surface: 'api', path: '/api/admin/budget/members' },
+	'POST /api/admin/*':                         { access: 'removed', surface: 'api', path: '/api/admin/digest/send' },
+	'PUT /api/admin/*':                          { access: 'removed', surface: 'api', path: '/api/admin/budget' },
+	'PATCH /api/admin/*':                        { access: 'removed', surface: 'api', path: '/api/admin/budget' },
+	'DELETE /api/admin/*':                       { access: 'removed', surface: 'api', path: '/api/admin/budget' },
 };
 
 const routesWith = (...access: Access[]) =>
@@ -253,7 +262,7 @@ describe('route inventory', () => {
 });
 
 describe('anonymous caller', () => {
-	for (const [key] of routesWith('member-form')) {
+	for (const [key] of routesWith('member-form', 'admin-form')) {
 		test(`${key} is rejected without a session`, async () => {
 			const res = await call(key, 'anonymous', { body: {} });
 			assert.equal(res.status, 401);
@@ -389,6 +398,42 @@ describe('user A against user B (write IDOR)', () => {
 		assert.equal(bSnapshot(), before);
 		assert.equal(getRepoAiSpendForUser(userA.id, currentUtcPeriod()).length, 1, 'the report lands under A');
 	});
+});
+
+describe('former admin API', () => {
+	for (const [key] of routesWith('removed')) {
+		test(`${key} refuses every caller, an admin's upload token and session included`, async () => {
+			for (const caller of <Caller[]>['anonymous', 'A', 'admin']) {
+				const res = await call(key, caller, { body: method(key) === 'GET' || method(key) === 'DELETE' ? undefined : { kind: 'tokens', limit: 1 } });
+				assert.equal(res.status, 403, `${key} as ${caller}`);
+				assert.equal(res.headers.get('Cache-Control'), 'private, no-store');
+				const text = await res.text();
+				assert.equal((JSON.parse(text) as { code: string }).code, 'admin_dashboard_only');
+				assertNoBData(text, `${caller} ${key}`);
+			}
+			const cookie = await call(key, 'anonymous', { headers: { Cookie: `${COOKIE_NAME}=${encodeSession(makeClaims(admin.id))}` } });
+			assert.equal(cookie.status, 403, `${key} with an admin session cookie`);
+		});
+	}
+});
+
+describe('admin forms', () => {
+	for (const [key, spec] of routesWith('admin-form')) {
+		test(`${key} is denied to a member with a valid session and CSRF token`, async () => {
+			const session = encodeSession(makeClaims(userA.id));
+			const res = await app.request(spec.path, {
+				method: 'POST',
+				headers: {
+					Cookie: `${COOKIE_NAME}=${session}`, 'Sec-Fetch-Site': 'same-origin',
+					'Content-Type': 'application/x-www-form-urlencoded', 'x-forwarded-for': `authz-${requestSeq++}`,
+				},
+				body: new URLSearchParams({ csrf: csrfTokenForSession(session), kind: 'tokens', limit: '1' }).toString(),
+			});
+			assert.equal(res.status, 403);
+			assert.equal(res.headers.get('Cache-Control'), 'private, no-store');
+			assertNoBData(await res.text(), `member ${key}`);
+		});
+	}
 });
 
 describe('admin-only routes', () => {

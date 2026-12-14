@@ -3,7 +3,7 @@
  *  - admin-role changes driven by ADMIN_GITHUB_LOGINS are audited, both at startup sync
  *    (grant + revoke, only on an actual change) and on a configured admin's first login
  *    (which also binds the login to the GitHub ID; see adminBindings.test.ts)
- *  - POST /api/admin/digest/send writes an audit entry for every admin attempt (success
+ *  - POST /admin/digest/send (the /admin form) writes an audit entry for every admin attempt (success
  *    and failure), with the acting login and no webhook URL; denied requests write none
  *
  * Uses a real node:sqlite database in a temp directory, a mocked GitHub /user endpoint
@@ -22,6 +22,7 @@ import {
 	ADMIN_ENV_ACTOR, closeDb, getDb, getRecentAuditLog, syncAdminLogins, upsertUser,
 	type UserRow,
 } from '../db.js';
+import { COOKIE_NAME, csrfTokenForSession, encodeSession, makeClaims } from '../session.js';
 
 const realFetch = globalThis.fetch;
 const tokenUsers = new Map<string, { id: number; login: string }>();
@@ -155,7 +156,7 @@ describe('admin-role audit (ADMIN_GITHUB_LOGINS)', () => {
 	});
 });
 
-describe('POST /api/admin/digest/send audit', () => {
+describe('POST /admin/digest/send audit', () => {
 	let admin: UserRow;
 	let member: UserRow;
 
@@ -166,8 +167,14 @@ describe('POST /api/admin/digest/send audit', () => {
 	});
 
 	function send(user: UserRow | null): Promise<Response> {
-		const headers: Record<string, string> = user ? { Authorization: `Bearer ${tokenFor(user)}` } : {};
-		return Promise.resolve(app.request('/api/admin/digest/send', { method: 'POST', headers }));
+		const headers: Record<string, string> = { 'Content-Type': 'application/x-www-form-urlencoded', 'Sec-Fetch-Site': 'same-origin' };
+		const form = new URLSearchParams();
+		if (user) {
+			const session = encodeSession(makeClaims(user.id));
+			headers.Cookie = `${COOKIE_NAME}=${session}`;
+			form.set('csrf', csrfTokenForSession(session));
+		}
+		return Promise.resolve(app.request('/admin/digest/send', { method: 'POST', headers, body: form.toString() }));
 	}
 
 	test('denied requests write no audit entry', async () => {
@@ -176,6 +183,8 @@ describe('POST /api/admin/digest/send audit', () => {
 		try {
 			assert.equal((await send(null)).status, 401);
 			assert.equal((await send(member)).status, 403);
+			// The former bearer route refuses even an admin, before anything is audited.
+			assert.equal((await app.request('/api/admin/digest/send', { method: 'POST', headers: { Authorization: `Bearer ${tokenFor(admin)}` } })).status, 403);
 			assert.deepEqual(auditActions(), []);
 		} finally {
 			delete process.env.DIGEST_WEBHOOK_URL;
@@ -210,7 +219,9 @@ describe('POST /api/admin/digest/send audit', () => {
 		fixtureStatus = 400;
 		clearAudit();
 		try {
-			assert.equal((await send(admin)).status, 502);
+			const failed = await send(admin);
+			assert.equal(failed.status, 502);
+			assert.ok(!(await failed.text()).includes(WEBHOOK_SECRET_SENTINEL), 'the page never shows the webhook URL');
 		} finally {
 			delete process.env.DIGEST_WEBHOOK_URL;
 			fixtureStatus = 200;

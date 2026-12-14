@@ -10,7 +10,8 @@
  *    4xx, gives up after 3 attempts, retries network errors
  *  - maybeSendScheduledDigest: sends at most once per period, only on the configured UTC
  *    day of week, no-op when unconfigured; records digest_state
- *  - POST /api/admin/digest/send: admin-only manual run
+ *  - POST /admin/digest/send (cookie form on /admin): admin-only manual run; the former
+ *    bearer route POST /api/admin/digest/send refuses even an admin
  *
  * Uses a real node:sqlite database in a temp directory, a mocked GitHub /user endpoint
  * for bearer auth, and a loopback HTTP server as the webhook fixture — no live GitHub,
@@ -29,7 +30,7 @@ import {
 	getDigestState, recordDigestSend,
 	type UserRow,
 } from '../db.js';
-import { COOKIE_NAME, encodeSession, makeClaims } from '../session.js';
+import { COOKIE_NAME, csrfTokenForSession, encodeSession, makeClaims } from '../session.js';
 import { setTeamBudget } from '../teamBudget.js';
 import {
 	adaptPayloadForUrl,
@@ -380,36 +381,39 @@ describe('maybeSendScheduledDigest / runDigestNow', () => {
 
 // ── admin route ────────────────────────────────────────────────────────────────
 
-describe('POST /api/admin/digest/send', () => {
-	test('admin triggers a manual send; non-admin gets 403, unauthenticated 401', async () => {
+/** Posts the /admin "send digest" form as `user`'s signed-in browser would (same-origin, with the session's CSRF token). */
+function sendDigestForm(user: UserRow | null): Promise<Response> {
+	const headers: Record<string, string> = { 'Content-Type': 'application/x-www-form-urlencoded', 'Sec-Fetch-Site': 'same-origin' };
+	const form = new URLSearchParams();
+	if (user) {
+		const session = encodeSession(makeClaims(user.id));
+		headers.Cookie = `${COOKIE_NAME}=${session}`;
+		form.set('csrf', csrfTokenForSession(session));
+	}
+	return Promise.resolve(app.request('/admin/digest/send', { method: 'POST', headers, body: form.toString() }));
+}
+
+describe('POST /admin/digest/send', () => {
+	test('an admin sends the digest from /admin; non-admin gets 403, unauthenticated 401', async () => {
 		fixtureRequests = [];
 		fixtureBehavior = () => ({ status: 200, body: 'ok' });
 		getDb().prepare('DELETE FROM digest_state').run();
 		process.env.DIGEST_WEBHOOK_URL = fixtureUrl;
 		try {
-			const unauth = await app.request('/api/admin/digest/send', { method: 'POST' });
-			assert.equal(unauth.status, 401);
+			assert.equal((await sendDigestForm(null)).status, 401);
 
-			const nonAdmin = await app.request('/api/admin/digest/send', {
-				method: 'POST',
-				headers: { Authorization: `Bearer ${tokenFor(member)}` },
-			});
+			const nonAdmin = await sendDigestForm(member);
 			assert.equal(nonAdmin.status, 403);
 			assert.equal(fixtureRequests.length, 0, 'non-admin must not trigger a send');
 
-			const res = await app.request('/api/admin/digest/send', {
-				method: 'POST',
-				headers: { Authorization: `Bearer ${tokenFor(admin)}` },
-			});
+			const res = await sendDigestForm(admin);
 			assert.equal(res.status, 200);
 			assert.equal(res.headers.get('cache-control'), 'private, no-store');
-			const body = await res.json() as { ok: boolean; actor: string; period: { from: string; to: string; label: string; key: string } };
-			assert.equal(body.ok, true);
-			assert.equal(body.actor, 'digest-admin');
+			const html = await res.text();
 			// The route runs against the real clock: the period is the last 7 complete UTC days.
-			assert.equal(body.period.label, 'last 7 days');
-			assert.equal(body.period.key, body.period.from);
-			assert.equal(new Date(`${body.period.to}T00:00:00Z`).getTime() - new Date(`${body.period.from}T00:00:00Z`).getTime(), 6 * 86_400_000);
+			const sentFor = /Digest sent for (\d{4}-\d{2}-\d{2})\./.exec(html);
+			assert.ok(sentFor, 'the page confirms the send');
+			assert.equal(new Date(`${sentFor[1]}T00:00:00Z`).getTime(), Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate()) - 7 * 86_400_000);
 			assert.equal(fixtureRequests.length, 1);
 			assert.equal(getDigestState().last_status, 'ok');
 		} finally {
@@ -417,15 +421,23 @@ describe('POST /api/admin/digest/send', () => {
 		}
 	});
 
-	test('returns 502 when no webhook is configured', async () => {
+	test('returns 502 with the reason when no webhook is configured', async () => {
 		delete process.env.DIGEST_WEBHOOK_URL;
-		const res = await app.request('/api/admin/digest/send', {
-			method: 'POST',
-			headers: { Authorization: `Bearer ${tokenFor(admin)}` },
-		});
+		const res = await sendDigestForm(admin);
 		assert.equal(res.status, 502);
-		const body = await res.json() as { ok: boolean; error: string };
-		assert.equal(body.ok, false);
-		assert.ok(body.error.includes('DIGEST_WEBHOOK_URL'));
+		assert.match(await res.text(), /The digest was not sent: DIGEST_WEBHOOK_URL is not configured/);
+	});
+
+	test('the former bearer route refuses even an admin and sends nothing', async () => {
+		fixtureRequests = [];
+		process.env.DIGEST_WEBHOOK_URL = fixtureUrl;
+		try {
+			const res = await app.request('/api/admin/digest/send', { method: 'POST', headers: { Authorization: `Bearer ${tokenFor(admin)}` } });
+			assert.equal(res.status, 403);
+			assert.equal(((await res.json()) as { code: string }).code, 'admin_dashboard_only');
+			assert.equal(fixtureRequests.length, 0);
+		} finally {
+			delete process.env.DIGEST_WEBHOOK_URL;
+		}
 	});
 });

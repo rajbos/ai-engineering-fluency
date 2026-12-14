@@ -300,10 +300,12 @@ uploads are safe and idempotent.
 | `POST` | `/api/repos/:owner/:repo/ai-spend` | Bearer token | Store a repo-level AI-spend aggregate (optionally keyed to a PR); allowlisted aggregate fields only — see [docs/specs/pr-ai-cost-action.md](../docs/specs/pr-ai-cost-action.md). Trust model: any authenticated team member may report for any repo slug (no repo-ownership check, by design — see [TEAM-DATA-SCOPE.md](../docs/sharing-server/TEAM-DATA-SCOPE.md#repo-ai-spend-issue-2805)); rows are per-uploader, idempotent and rate-limited, and per-user rows are never exposed |
 | `GET` | `/api/repos/:owner/:repo/ai-spend?period=YYYY-MM[&pr=N]` | Bearer token | Identity-free team aggregate of reported AI spend for one repo+month (or PR) |
 | `GET` | `/api/team/budget?monthKey=YYYY-MM` | Bearer token | Team-aggregate budget status for one UTC month (`budget: null` when unset); the same card renders on `/team` |
-| `PUT` | `/api/team/budget` | Bearer token, **admin** | Upsert the advisory monthly team budget `{ monthKey?, kind: "tokens"\|"cost_usd", limit, warningPct?, exceededPct? }`; writes an audit-log entry |
-| `DELETE` | `/api/team/budget?kind=…[&monthKey=…]` | Bearer token, **admin** | Clear one budget kind for a month; audit-logged |
-| `GET` | `/api/admin/budget/members?monthKey=YYYY-MM` | Bearer token, **admin** | Per-member proximity to the active team budget (`{ userId, login, spent, pct }`, pct desc) — admin-only, also shown on `/admin`; never on member surfaces |
-| `POST` | `/api/admin/digest/send` | Bearer token, **admin** | Send the weekly team digest to the configured `DIGEST_WEBHOOK_URL` now (the scheduler also sends it weekly — see [docs/features/WEEKLY-DIGEST.md](../docs/features/WEEKLY-DIGEST.md)) |
+| `GET` | `/admin` | Session cookie, **admin** | Admin dashboard: all-user usage, per-member budget proximity, admin bindings, and the **Admin actions** forms below |
+| `POST` | `/admin/team-budget` | Session cookie + CSRF token, **admin** | Upsert the advisory monthly team budget (form: `monthKey`, `kind` = `tokens`/`cost_usd`, `limit`, optional `warningPct`, `exceededPct`); audit-logged (`team-budget.upsert`) |
+| `POST` | `/admin/team-budget/clear` | Session cookie + CSRF token, **admin** | Clear one budget kind for a month (form: `monthKey`, `kind`); audit-logged (`team-budget.delete`) |
+| `POST` | `/admin/digest/send` | Session cookie + CSRF token, **admin** | Send the weekly team digest to the configured `DIGEST_WEBHOOK_URL` now (the scheduler also sends it weekly — see [docs/features/WEEKLY-DIGEST.md](../docs/features/WEEKLY-DIGEST.md)); audit-logged (`digest.manual-send`), success or failure |
+| `PUT`, `DELETE` | `/api/team/budget` | — | **Removed admin API**: `403 {"code":"admin_dashboard_only"}` for every caller. Use the `/admin` forms |
+| any | `/api/admin/*` | — | **Removed admin API** (was `GET /api/admin/budget/members`, `POST /api/admin/digest/send`): `403 {"code":"admin_dashboard_only"}` for every caller |
 
 ### Team Insights
 
@@ -545,16 +547,21 @@ and `"moduleResolution": "Node16"` to resolve Hono's ESM exports.
 - **Bearer token auth** — clients send a server-issued upload token (`aef_` + 256
   random bits). Only its SHA-256 is stored, with its owner, label, creation and
   last-use time and optional expiry. Tokens are owner-only, revocable from the
-  dashboard, refused on admin API routes, and stop working when the owner fails the
+  dashboard, never reach admin actions, and stop working when the owner fails the
   `ALLOWED_GITHUB_ORG` check. With `ALLOW_GITHUB_TOKEN_UPLOADS=true` the server also
   accepts a raw GitHub token, validated against `GET https://api.github.com/user`
   (cached 10 minutes; bad tokens cached 1 minute). GitHub does not document a way to
   tell which app issued a token from that call, so that path cannot be limited to
   this project's clients: it is a migration aid only.
+- **Admin actions are browser-only** — setting or clearing the team budget and sending
+  the digest are forms on `/admin`, authorized server-side from the session's user row
+  (the admin role bound to the GitHub ID at sign-in). No bearer token, GitHub or
+  upload token, reaches an admin action, whatever `ALLOW_GITHUB_TOKEN_UPLOADS` says: the
+  former admin API answers `403` before authenticating.
 - **CSRF protection** — the dashboard OAuth flow uses a short-lived state cookie. The
-  upload-token forms are the only cookie-authenticated POSTs: they refuse cross-site
-  requests (`Sec-Fetch-Site`, `Origin`) and require a CSRF token derived from the
-  session cookie with the server secret.
+  upload-token and admin forms are the only cookie-authenticated POSTs: they refuse
+  cross-site requests (`Sec-Fetch-Site`, `Origin`) and require a CSRF token derived from
+  the session cookie with the server secret.
 - **Signed session cookies** — dashboard sessions use HMAC-SHA256-signed cookies
   storing only `{sub, iat, exp}`. User data is re-read from SQLite on each request.
 - **XSS prevention** — all user-supplied strings are HTML-escaped before rendering.

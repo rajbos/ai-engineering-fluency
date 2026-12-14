@@ -171,9 +171,8 @@ export const BACKUP_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
 // ── Team budget & weekly digest webhook (issue #2804, team side) ─────────────
 
 /**
- * Maximum request body (bytes) accepted by the small admin JSON endpoints
- * (PUT/DELETE /api/team/budget, POST /api/admin/digest/send): a closed allowlist of a
- * few bounded fields, so 4 KB is generous headroom.
+ * Maximum request body (bytes) accepted by the admin action forms on /admin (set/clear the
+ * team budget, send the digest): a few bounded fields, so 4 KB is generous headroom.
  */
 export const MAX_ADMIN_ACTION_BODY_BYTES = 4 * 1024;
 

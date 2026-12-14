@@ -210,7 +210,9 @@ authentication prompt, no API keys. It reuses your existing GitHub session from 
 - **Data uploads** (from the VS Code extension, the CLI, the desktop app and the GitHub
   Action) use a **Bearer upload token** that the member creates on their dashboard
   (**Upload tokens**: shown once, revocable, optional expiry). The server stores only its
-  SHA-256. Upload tokens cannot use the admin API.
+  SHA-256.
+- **Admin actions** (team budget, digest send) are forms on `/admin`, used from a signed-in
+  browser session. No API token, upload token or GitHub token, can perform them.
 - **Older clients** sent the user's GitHub sign-in token. The server accepts that only when
   `ALLOW_GITHUB_TOKEN_UPLOADS=true`; it validates it with `GET https://api.github.com/user`,
   which accepts a GitHub token from *any* app, so leave the flag off once your team has

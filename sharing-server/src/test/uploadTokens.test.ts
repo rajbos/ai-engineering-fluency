@@ -305,7 +305,19 @@ describe('admin routes', () => {
 				method, headers: { ...bearer(created.token), 'Content-Type': 'application/json' }, body,
 			});
 			assert.equal(res.status, 403, `${method} ${path}`);
+			assert.equal(((await res.json()) as { code: string }).code, 'admin_dashboard_only');
 		}
+	});
+
+	test("an admin's GitHub token is refused too, even with ALLOW_GITHUB_TOKEN_UPLOADS on, and GitHub is not called", async () => {
+		process.env.ALLOW_GITHUB_TOKEN_UPLOADS = 'true';
+		const token = `gho_admin_github_${'0'.repeat(30)}`;
+		githubUsers.set(token, { id: admin.github_id, login: admin.github_login, name: 'Admin', avatar_url: 'https://example.invalid/admin.png' });
+		assert.equal((await apiMe(token)).status, 200, 'the token itself is accepted for uploads');
+		fetchCalls.length = 0;
+		const res = await app.request('/api/admin/budget/members', { headers: bearer(token) });
+		assert.equal(res.status, 403);
+		assert.deepEqual(fetchCalls, [], 'refused before any GitHub identity check');
 	});
 });
 

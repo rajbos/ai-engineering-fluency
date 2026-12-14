@@ -16,7 +16,7 @@ import {
 	getRepoAiSpendBreakdown, getRepoAiSpendForUser,
 	type UploadRow, type UserRow, type UserUsageSummary, type AdminDailyRow, logAudit,
 } from '../db.js';
-import { OAUTH_STATE_MAX_AGE_SECONDS, MAX_UPLOAD_TOKEN_FORM_BYTES, ORG_VERIFICATION_MAX_AGE_MS } from '../config.js';
+import { OAUTH_STATE_MAX_AGE_SECONDS, MAX_UPLOAD_TOKEN_FORM_BYTES, ORG_VERIFICATION_MAX_AGE_MS, MAX_ADMIN_ACTION_BODY_BYTES } from '../config.js';
 import { checkIpRateLimit, checkGitHubCheckBudget, githubCheckRetryAfterSeconds, clientIp, githubTokenUploadsAllowed } from '../auth.js';
 import {
 	createUploadToken, listUploadTokens, revokeUploadToken, markOrgVerified, isRecentUtcDatetime,
@@ -28,8 +28,12 @@ import { renderTeamInsights, teamInsightsCsv } from './teamPage.js';
 import { buildAiSpendPageData, renderAiSpendPage } from './aiSpendPage.js';
 import { PERIOD_RE, currentUtcPeriod } from '../validation/aiSpendSchema.js';
 import { renderAdminBreakdown } from './adminBreakdown.js';
-import { computeTeamBudgetStatus, computeAdminBudgetMembers } from '../teamBudget.js';
+import {
+	computeTeamBudgetStatus, computeAdminBudgetMembers, validateTeamBudgetPayload, setTeamBudget, clearTeamBudget,
+} from '../teamBudget.js';
 import { renderAdminBudgetCard } from './budgetCard.js';
+import { renderAdminActionsCard, type AdminActionsCardOptions } from './adminActionsCard.js';
+import { getDigestConfigFromEnv, runDigestNow } from '../digest.js';
 import { renderAdminBindingsCard } from './adminBindingsCard.js';
 import { renderNavExtra } from '../nav.js';
 import { htmlSecurityHeaders, cspNonce } from '../securityHeaders.js';
@@ -408,29 +412,133 @@ dashboard.post('/dashboard/upload-tokens/:id/revoke', limitTokenForm, async (c) 
 			: { error: 'That token was not found or is already revoked.' }), true), revoked ? 200 : 404);
 });
 
-/** GET /admin — Admin-only dashboard showing all-user token usage and trends. */
-dashboard.get('/admin', (c) => {
-	const cookieValue = getCookie(c, COOKIE_NAME);
-	const claims = cookieValue ? decodeSession(cookieValue) : null;
-	if (!claims) return c.redirect('/dashboard');
-
-	const user = getUserById(claims.sub);
-	if (!user || user.is_admin !== 1) return c.redirect('/dashboard');
-
+/**
+ * Renders /admin for `user`, who the caller has already confirmed is an admin. `actions`
+ * carries the result of an admin form just submitted.
+ */
+function renderAdminPage(
+	c: Context, user: UserRow, sessionCookie: string,
+	actions: Pick<AdminActionsCardOptions, 'notice' | 'error'> = {},
+): string {
 	const userSummaries = getAdminUserSummaries(30);
 	const dailyTotals = getAdminDailyTotals(90);
 	const breakdownRows = getAdminBreakdownRows(30);
 	const practiceRows = getAdminPracticeRows(30);
 	// Team budget (issue #2804): admin card with the named per-member proximity table.
-	// Rendered only here, behind the server-side admin check above.
+	// Rendered only here, behind the server-side admin check.
 	const budgetResult = computeTeamBudgetStatus();
 	const budgetMembers = computeAdminBudgetMembers(budgetResult.monthKey);
-	const budgetHtml = renderAdminBudgetCard(budgetResult.monthKey, budgetResult.budget, budgetMembers.members, cspNonce(c));
+	const budgetHtml = renderAdminBudgetCard(budgetResult.monthKey, budgetResult.budget, budgetMembers.members, cspNonce(c))
+		+ renderAdminActionsCard({
+			csrfToken: csrfTokenForSession(sessionCookie),
+			nonce: cspNonce(c),
+			monthKey: budgetResult.monthKey,
+			budget: budgetResult.budget,
+			digestConfigured: getDigestConfigFromEnv().webhookUrl !== null,
+			...actions,
+		});
 
 	// Admin login -> GitHub ID bindings (trust on first use); admin page only.
 	const bindingsHtml = renderAdminBindingsCard(getAdminBindings(), getPinnedAdminIds());
 
-	return c.html(adminDashboardPage(c, user, userSummaries, dailyTotals, breakdownRows, practiceRows, budgetHtml, bindingsHtml));
+	return adminDashboardPage(c, user, userSummaries, dailyTotals, breakdownRows, practiceRows, budgetHtml, bindingsHtml);
+}
+
+/** GET /admin — Admin-only dashboard showing all-user token usage and trends. */
+dashboard.get('/admin', (c) => {
+	const cookieValue = getCookie(c, COOKIE_NAME);
+	const claims = cookieValue ? decodeSession(cookieValue) : null;
+	if (!cookieValue || !claims) return c.redirect('/dashboard');
+
+	// Re-read from the database: the admin role (bound to the GitHub ID at sign-in) can change.
+	const user = getUserById(claims.sub);
+	if (!user || user.is_admin !== 1) return c.redirect('/dashboard');
+
+	return c.html(renderAdminPage(c, user, cookieValue));
+});
+
+const limitAdminForm = bodyLimit({
+	maxSize: MAX_ADMIN_ACTION_BODY_BYTES,
+	onError: (c) => c.html(errorPage(c, 'Request too large.'), 413),
+});
+
+/**
+ * Authenticates an admin form post: everything authenticateDashboardForm checks (session,
+ * same-origin, CSRF token), then the admin role re-read from the database. Non-admins get
+ * 403 and nothing is changed.
+ */
+async function authenticateAdminForm(c: Context): Promise<
+	{ user: UserRow; sessionCookie: string; form: Record<string, string> } | { response: Response }
+> {
+	const auth = await authenticateDashboardForm(c);
+	if ('response' in auth) return auth;
+	if (auth.user.is_admin !== 1) {
+		return { response: c.html(errorPage(c, 'Admin access required.'), 403) };
+	}
+	return auth;
+}
+
+/** A number from a form field; undefined when the field is empty or absent. */
+function formNumber(value: string | undefined): number | undefined {
+	const trimmed = (value ?? '').trim();
+	return trimmed === '' ? undefined : Number(trimmed);
+}
+
+/** POST /admin/team-budget — set (upsert) the advisory team budget for a month. Audited in setTeamBudget. */
+dashboard.post('/admin/team-budget', limitAdminForm, async (c) => {
+	const auth = await authenticateAdminForm(c);
+	if ('response' in auth) return auth.response;
+	const { user, sessionCookie, form } = auth;
+	const payload: Record<string, unknown> = { kind: form.kind, limit: formNumber(form.limit) ?? Number.NaN };
+	if ((form.monthKey ?? '').trim()) payload.monthKey = form.monthKey.trim();
+	const warningPct = formNumber(form.warningPct);
+	const exceededPct = formNumber(form.exceededPct);
+	if (warningPct !== undefined) payload.warningPct = warningPct;
+	if (exceededPct !== undefined) payload.exceededPct = exceededPct;
+	const parsed = validateTeamBudgetPayload(payload);
+	if (!parsed.ok) {
+		return c.html(renderAdminPage(c, user, sessionCookie, { error: parsed.error }), 400);
+	}
+	const result = setTeamBudget(user.github_login, parsed.value);
+	return c.html(renderAdminPage(c, user, sessionCookie, { notice: `Team budget for ${result.monthKey} saved.` }));
+});
+
+/** POST /admin/team-budget/clear — remove the team budget of one kind for a month. Audited in clearTeamBudget. */
+dashboard.post('/admin/team-budget/clear', limitAdminForm, async (c) => {
+	const auth = await authenticateAdminForm(c);
+	if ('response' in auth) return auth.response;
+	const { user, sessionCookie, form } = auth;
+	const kind = form.kind;
+	const monthKey = (form.monthKey ?? '').trim() || currentUtcPeriod();
+	if (kind !== 'tokens' && kind !== 'cost_usd') {
+		return c.html(renderAdminPage(c, user, sessionCookie, { error: '"kind" must be "tokens" or "cost_usd".' }), 400);
+	}
+	if (!PERIOD_RE.test(monthKey)) {
+		return c.html(renderAdminPage(c, user, sessionCookie, { error: 'Month must be a YYYY-MM UTC month.' }), 400);
+	}
+	const removed = clearTeamBudget(user.github_login, monthKey, kind);
+	return c.html(renderAdminPage(c, user, sessionCookie, {
+		notice: removed ? `Team budget for ${monthKey} cleared.` : `No ${kind === 'tokens' ? 'token' : 'cost'} budget was set for ${monthKey}.`,
+	}));
+});
+
+/** POST /admin/digest/send — send the weekly digest now (issue #2804 §4). 502 when it could not be delivered. */
+dashboard.post('/admin/digest/send', limitAdminForm, async (c) => {
+	const auth = await authenticateAdminForm(c);
+	if ('response' in auth) return auth.response;
+	const { user, sessionCookie } = auth;
+	const result = await runDigestNow();
+	// Audit the attempt, not just successes. No webhook URL or error text: the error can
+	// echo server configuration, and the audit log must never hold secrets.
+	logAudit(user.github_login, 'digest.manual-send', {
+		period: result.period?.key ?? null,
+		ok: result.ok,
+		attempts: result.attempts,
+		status: result.status,
+	});
+	return result.ok
+		? c.html(renderAdminPage(c, user, sessionCookie, { notice: `Digest sent for ${result.period?.key ?? 'the last week'}.` }))
+		: c.html(renderAdminPage(c, user, sessionCookie, { error: `The digest was not sent: ${result.error ?? 'delivery failed'}` }), 502);
 });
 
 function getSessionUser(c: Context): UserRow | undefined {

@@ -3,10 +3,12 @@
  *
  * One matrix, every admin-only route, every non-admin identity. Hidden links are not access
  * control (sharing-server/AGENTS.md), so each case is a real HTTP request to the mounted app:
- *  - anonymous, an invalid bearer token / tampered cookie, a signed-in member, a member
- *    trying to escalate through query parameters or headers, an admin who was demoted
- *    after their credential was issued (and cached), and a cookie for a deleted user;
- *  - an admin's session cookie on the bearer-only admin API (no cookie auth there).
+ *  - the /admin page and its action forms (set/clear the team budget, send the digest):
+ *    anonymous, a tampered cookie, a signed-in member, a member trying to escalate through
+ *    query parameters or headers, an admin demoted after their session was issued, a cookie
+ *    for a deleted user, and an admin's bearer token without a session;
+ *  - the former admin API (PUT/DELETE /api/team/budget, /api/admin/*): refused for every
+ *    caller, an admin's GitHub token, upload token or session cookie included.
  * Every denial must carry no admin-only data (seeded sentinels) and cause no side effect
  * (team budget, audit log, digest webhook and digest state all unchanged). An admin
  * positive control proves the sentinels and side effects are reachable, so the denial
@@ -20,7 +22,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../app.js';
 import { closeDb, getDb, getRecentAuditLog, upsertUpload, upsertUser, type UserRow } from '../db.js';
-import { COOKIE_NAME, encodeSession, makeClaims } from '../session.js';
+import { COOKIE_NAME, csrfTokenForSession, encodeSession, makeClaims } from '../session.js';
+import { createUploadToken } from '../uploadTokens.js';
 import { currentUtcPeriod } from '../validation/aiSpendSchema.js';
 import { computeTeamBudgetStatus, setTeamBudget } from '../teamBudget.js';
 
@@ -107,54 +110,90 @@ after(() => {
 // ── the admin route matrix ─────────────────────────────────────────────────────
 
 interface AdminRoute {
-	method: 'GET' | 'PUT' | 'DELETE' | 'POST';
+	method: 'GET' | 'PUT' | 'PATCH' | 'DELETE' | 'POST';
 	/** The route pattern as Hono registers it (used by the completeness guard). */
 	pattern: string;
 	/** A concrete request path. */
 	path: string;
-	body?: unknown;
-	/** `cookie`: the /admin HTML page; `bearer`: the admin API. */
-	auth: 'cookie' | 'bearer';
+	/** Form fields for an admin form post. */
+	form?: Record<string, string>;
+	/**
+	 * `page`: the /admin HTML page (redirects when denied); `form`: an /admin action form
+	 * (session + CSRF + admin role); `removed`: the former bearer admin API, refused for all.
+	 */
+	kind: 'page' | 'form' | 'removed';
 }
 
 const ADMIN_ROUTES: AdminRoute[] = [
-	{ method: 'GET', pattern: '/admin', path: '/admin', auth: 'cookie' },
-	{ method: 'GET', pattern: '/api/admin/budget/members', path: `/api/admin/budget/members?monthKey=${monthKey}`, auth: 'bearer' },
-	{ method: 'POST', pattern: '/api/admin/digest/send', path: '/api/admin/digest/send', auth: 'bearer' },
-	{ method: 'PUT', pattern: '/api/team/budget', path: '/api/team/budget', body: { kind: 'tokens', limit: 1 }, auth: 'bearer' },
-	{ method: 'DELETE', pattern: '/api/team/budget', path: '/api/team/budget?kind=tokens', auth: 'bearer' },
+	{ method: 'GET', pattern: '/admin', path: '/admin', kind: 'page' },
+	{ method: 'POST', pattern: '/admin/team-budget', path: '/admin/team-budget', form: { kind: 'tokens', limit: '1', monthKey }, kind: 'form' },
+	{ method: 'POST', pattern: '/admin/team-budget/clear', path: '/admin/team-budget/clear', form: { kind: 'tokens', monthKey }, kind: 'form' },
+	{ method: 'POST', pattern: '/admin/digest/send', path: '/admin/digest/send', form: {}, kind: 'form' },
+	{ method: 'PUT', pattern: '/api/team/budget', path: '/api/team/budget', kind: 'removed' },
+	{ method: 'DELETE', pattern: '/api/team/budget', path: '/api/team/budget?kind=tokens', kind: 'removed' },
+	{ method: 'GET', pattern: '/api/admin/*', path: `/api/admin/budget/members?monthKey=${monthKey}`, kind: 'removed' },
+	{ method: 'POST', pattern: '/api/admin/*', path: '/api/admin/digest/send', kind: 'removed' },
+	{ method: 'PUT', pattern: '/api/admin/*', path: '/api/admin/budget', kind: 'removed' },
+	{ method: 'PATCH', pattern: '/api/admin/*', path: '/api/admin/budget', kind: 'removed' },
+	{ method: 'DELETE', pattern: '/api/admin/*', path: '/api/admin/budget', kind: 'removed' },
 ];
 
 function routeKey(r: { method: string; pattern: string }): string {
 	return `${r.method} ${r.pattern}`;
 }
 
+function sessionFor(userId: number): string {
+	return encodeSession(makeClaims(userId));
+}
+
 function cookieFor(userId: number): string {
-	return `${COOKIE_NAME}=${encodeSession(makeClaims(userId))}`;
+	return `${COOKIE_NAME}=${sessionFor(userId)}`;
 }
 
 /** A validly signed cookie whose payload was then swapped for another user's: must fail signature check. */
 function tamperedCookieFor(userId: number): string {
-	const [, signature] = encodeSession(makeClaims(member.id)).split('.');
+	const [, signature] = sessionFor(member.id).split('.');
 	const forgedPayload = Buffer.from(JSON.stringify(makeClaims(userId))).toString('base64url');
 	return `${COOKIE_NAME}=${forgedPayload}.${signature}`;
 }
 
-async function send(route: AdminRoute, headers: Record<string, string>, pathSuffix = ''): Promise<Response> {
-	const h = { ...headers };
-	if (route.body !== undefined) h['Content-Type'] = 'application/json';
+/** Headers for `userId`'s signed-in browser, plus the CSRF field its form would carry. */
+function browser(userId: number): { headers: Record<string, string>; csrf: string } {
+	const session = sessionFor(userId);
+	return { headers: { Cookie: `${COOKIE_NAME}=${session}` }, csrf: csrfTokenForSession(session) };
+}
+
+function uploadTokenFor(user: UserRow): string {
+	const created = createUploadToken(user.id, 'ss13', null);
+	if ('error' in created) throw new Error(created.error);
+	return created.token;
+}
+
+/**
+ * Sends `route`. Form routes post url-encoded same-origin bodies; `csrf` (when given) is
+ * added as the form's CSRF field, as the /admin page would.
+ */
+async function send(route: AdminRoute, headers: Record<string, string>, pathSuffix = '', csrf?: string): Promise<Response> {
+	const h: Record<string, string> = { ...headers };
+	let body: string | undefined;
+	if (route.kind === 'form') {
+		const form = new URLSearchParams(route.form);
+		if (csrf !== undefined) form.set('csrf', csrf);
+		body = form.toString();
+		h['Content-Type'] = 'application/x-www-form-urlencoded';
+		h['Sec-Fetch-Site'] ??= 'same-origin';
+	} else if (route.method !== 'GET' && route.method !== 'DELETE') {
+		body = JSON.stringify({ kind: 'tokens', limit: 1 });
+		h['Content-Type'] = 'application/json';
+	}
 	const sep = route.path.includes('?') ? '&' : '?';
-	return app.request(pathSuffix ? `${route.path}${sep}${pathSuffix}` : route.path, {
-		method: route.method,
-		headers: h,
-		body: route.body !== undefined ? JSON.stringify(route.body) : undefined,
-	});
+	return app.request(pathSuffix ? `${route.path}${sep}${pathSuffix}` : route.path, { method: route.method, headers: h, body });
 }
 
 function sideEffectSnapshot(): string {
 	return JSON.stringify({
 		budget: computeTeamBudgetStatus(monthKey).budget,
-		audit: getRecentAuditLog(1000).length,
+		audit: getRecentAuditLog(1000).filter(a => a.action !== 'upload-token.create').length,
 		digest: getDb().prepare('SELECT * FROM digest_state').all(),
 		webhookCalls,
 	});
@@ -165,16 +204,25 @@ async function assertDenied(route: AdminRoute, label: string, request: () => Pro
 	const before = sideEffectSnapshot();
 	const res = await request();
 	const text = await res.text();
-	if (route.auth === 'cookie') {
+	if (route.kind === 'page') {
 		assert.equal(res.status, 302, `${label}: ${routeKey(route)} must redirect`);
 		assert.equal(res.headers.get('location'), '/dashboard', `${label}: ${routeKey(route)} redirect target`);
+	} else if (route.kind === 'removed') {
+		assert.equal(res.status, 403, `${label}: ${routeKey(route)} returned ${res.status}`);
+		assert.equal((JSON.parse(text) as { code?: string }).code, 'admin_dashboard_only', `${label}: ${routeKey(route)} refusal code`);
 	} else {
 		assert.ok(res.status === 401 || res.status === 403, `${label}: ${routeKey(route)} returned ${res.status}`);
 	}
+	assert.equal(res.headers.get('cache-control'), 'private, no-store', `${label}: ${routeKey(route)} cache header`);
 	for (const sentinel of [PEER_LOGIN, PEER_NAME, 'admin-budget-members']) {
 		assert.ok(!text.includes(sentinel), `${label}: ${routeKey(route)} leaked ${sentinel}`);
 	}
 	assert.equal(sideEffectSnapshot(), before, `${label}: ${routeKey(route)} must not change state`);
+}
+
+/** Headers (and CSRF field) for `user` on `route`: a browser session for page/form routes, a bearer token for the API. */
+function credentialsFor(route: AdminRoute, user: UserRow): { headers: Record<string, string>; csrf?: string } {
+	return route.kind === 'removed' ? { headers: { Authorization: `Bearer ${tokenFor(user)}` } } : browser(user.id);
 }
 
 describe('SS-13: admin route matrix', () => {
@@ -182,7 +230,7 @@ describe('SS-13: admin route matrix', () => {
 		const covered = new Set(ADMIN_ROUTES.map(routeKey));
 		const registered = new Set(
 			app.routes
-				.filter(r => r.method !== 'ALL' && /(^|\/)admin(\/|$)/.test(r.path))
+				.filter(r => r.method !== 'ALL' && (/(^|\/)admin(\/|$)/.test(r.path) || (r.path === '/api/team/budget' && r.method !== 'GET')))
 				.map(r => routeKey({ method: r.method, pattern: r.path })),
 		);
 		assert.ok(registered.size >= 3, 'expected the built-in admin routes to be registered');
@@ -201,88 +249,98 @@ describe('SS-13: admin route matrix', () => {
 			});
 
 			test('rejects an invalid credential', async () => {
-				const headers: Record<string, string> = route.auth === 'cookie'
-					? { Cookie: tamperedCookieFor(admin.id) }
-					: { Authorization: 'Bearer gho_fixture00000000000000000000000000000-tok-ss13-not-a-real-token' };
-				await assertDenied(route, 'invalid credential', () => send(route, headers));
+				const headers: Record<string, string> = route.kind === 'removed'
+					? { Authorization: 'Bearer gho_fixture00000000000000000000000000000-tok-ss13-not-a-real-token' }
+					: { Cookie: tamperedCookieFor(admin.id) };
+				await assertDenied(route, 'invalid credential', () => send(route, headers, '', csrfTokenForSession(sessionFor(admin.id))));
 			});
 
 			test('rejects a signed-in non-admin, including escalation via query or headers', async () => {
-				const headers: Record<string, string> = route.auth === 'cookie'
-					? { Cookie: cookieFor(member.id) }
-					: { Authorization: `Bearer ${tokenFor(member)}` };
-				await assertDenied(route, 'member', () => send(route, headers));
+				const { headers, csrf } = credentialsFor(route, member);
+				await assertDenied(route, 'member', () => send(route, headers, '', csrf));
 				await assertDenied(route, 'member + escalation params', () => send(
 					route,
 					{ ...headers, 'X-Admin': '1', 'X-Is-Admin': 'true', 'X-Forwarded-User': admin.github_login },
 					`admin=1&is_admin=1&isAdmin=true&role=admin&userId=${admin.id}&sub=${admin.id}`,
+					csrf,
 				));
 			});
 
-			if (route.auth === 'cookie') {
-				test('rejects a valid session cookie for a deleted user', async () => {
-					await assertDenied(route, 'deleted user', () => send(route, { Cookie: cookieFor(999_999_999) }));
+			if (route.kind === 'removed') {
+				test("refuses an admin's GitHub token, upload token and session cookie alike", async () => {
+					await assertDenied(route, 'admin GitHub token', () => send(route, { Authorization: `Bearer ${tokenFor(admin)}` }));
+					await assertDenied(route, 'admin upload token', () => send(route, { Authorization: `Bearer ${uploadTokenFor(admin)}` }));
+					await assertDenied(route, 'admin cookie on API', () => send(route, { Cookie: cookieFor(admin.id) }));
 				});
 			} else {
-				test('does not accept an admin session cookie in place of a bearer token', async () => {
-					await assertDenied(route, 'admin cookie on API', () => send(route, { Cookie: cookieFor(admin.id) }));
+				test('rejects a valid session cookie for a deleted user', async () => {
+					await assertDenied(route, 'deleted user', () => send(route, { Cookie: cookieFor(999_999_999) }, '', csrfTokenForSession(sessionFor(999_999_999))));
+				});
+				test("does not accept an admin's bearer token in place of a session", async () => {
+					await assertDenied(route, 'admin GitHub token', () => send(route, { Authorization: `Bearer ${tokenFor(admin)}` }));
+					await assertDenied(route, 'admin upload token', () => send(route, { Authorization: `Bearer ${uploadTokenFor(admin)}` }));
+				});
+			}
+			if (route.kind === 'form') {
+				test("refuses an admin's post without a valid CSRF token or from another site", async () => {
+					const { headers, csrf } = browser(admin.id);
+					await assertDenied(route, 'missing CSRF', () => send(route, headers));
+					await assertDenied(route, 'forged CSRF', () => send(route, headers, '', 'forged'));
+					await assertDenied(route, "another session's CSRF", () => send(route, headers, '', csrfTokenForSession(sessionFor(member.id))));
+					await assertDenied(route, 'cross-site', () => send(route, { ...headers, 'Sec-Fetch-Site': 'cross-site' }, '', csrf));
+					await assertDenied(route, 'foreign Origin', () => send(route, { ...headers, Origin: 'https://attacker.example' }, '', csrf));
 				});
 			}
 		});
 	}
 
-	test('a demoted admin loses access at once, even with a cached bearer token', async () => {
+	test('a demoted admin loses access at once, with a session issued while still an admin', async () => {
 		getDb().prepare('UPDATE users SET is_admin = 1 WHERE id = ?').run(demoted.id);
-		const token = tokenFor(demoted);
+		const session = browser(demoted.id);
+		const githubToken = tokenFor(demoted);
 		// Prime the bearer-token cache while still an admin.
-		const primed = await app.request(`/api/admin/budget/members?monthKey=${monthKey}`, { headers: { Authorization: `Bearer ${token}` } });
+		const primed = await app.request('/api/me', { headers: { Authorization: `Bearer ${githubToken}` } });
 		assert.equal(primed.status, 200);
 		await primed.text();
 
 		getDb().prepare('UPDATE users SET is_admin = 0 WHERE id = ?').run(demoted.id);
 		try {
 			for (const route of ADMIN_ROUTES) {
-				const headers: Record<string, string> = route.auth === 'cookie'
-					? { Cookie: cookieFor(demoted.id) }
-					: { Authorization: `Bearer ${token}` };
-				await assertDenied(route, 'demoted admin', () => send(route, headers));
+				const headers = route.kind === 'removed' ? { Authorization: `Bearer ${githubToken}` } : session.headers;
+				await assertDenied(route, 'demoted admin', () => send(route, headers, '', session.csrf));
 			}
 		} finally {
 			getDb().prepare('UPDATE users SET is_admin = 1 WHERE id = ?').run(demoted.id);
 		}
 	});
 
-	test('positive control: an admin reaches every route, so the denial assertions are meaningful', async () => {
-		const adminHeaders = (route: AdminRoute): Record<string, string> => route.auth === 'cookie'
-			? { Cookie: cookieFor(admin.id) }
-			: { Authorization: `Bearer ${tokenFor(admin)}` };
+	test('positive control: an admin reaches the page and every form, so the denial assertions are meaningful', async () => {
 		const byKey = new Map(ADMIN_ROUTES.map(r => [routeKey(r), r]));
 		const get = (key: string): AdminRoute => byKey.get(key)!;
+		const { headers, csrf } = browser(admin.id);
 
-		const page = await send(get('GET /admin'), adminHeaders(get('GET /admin')));
+		const page = await send(get('GET /admin'), headers);
 		assert.equal(page.status, 200);
 		const html = await page.text();
 		assert.ok(html.includes(PEER_LOGIN), '/admin shows the named per-member detail to admins');
 		assert.ok(html.includes('admin-budget-members'), '/admin renders the per-member budget table to admins');
 
-		const members = await send(get('GET /api/admin/budget/members'), adminHeaders(get('GET /api/admin/budget/members')));
-		assert.equal(members.status, 200);
-		assert.ok((await members.text()).includes(PEER_LOGIN));
-
 		const auditBefore = getRecentAuditLog(1000).length;
-		const put = await send(get('PUT /api/team/budget'), adminHeaders(get('PUT /api/team/budget')));
-		assert.equal(put.status, 200);
-		await put.text();
+		const set = await send(get('POST /admin/team-budget'), headers, '', csrf);
+		assert.equal(set.status, 200);
+		await set.text();
 		assert.equal(computeTeamBudgetStatus(monthKey).budget?.limit, 1);
-		const del = await send(get('DELETE /api/team/budget'), adminHeaders(get('DELETE /api/team/budget')));
-		assert.equal(del.status, 200);
-		await del.text();
+		const clear = await send(get('POST /admin/team-budget/clear'), headers, '', csrf);
+		assert.equal(clear.status, 200);
+		await clear.text();
+		assert.equal(computeTeamBudgetStatus(monthKey).budget, null);
 		assert.equal(getRecentAuditLog(1000).length, auditBefore + 2, 'admin writes are audited');
 
 		const callsBefore = webhookCalls;
-		const digest = await send(get('POST /api/admin/digest/send'), adminHeaders(get('POST /api/admin/digest/send')));
+		const digest = await send(get('POST /admin/digest/send'), headers, '', csrf);
 		assert.equal(digest.status, 200);
 		await digest.text();
 		assert.equal(webhookCalls, callsBefore + 1, 'admin digest send reaches the webhook');
+		setTeamBudget(admin.github_login, { kind: 'tokens', limit: 10_000 });
 	});
 });
