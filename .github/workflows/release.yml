@@ -124,7 +124,7 @@ jobs:
         if [ "${IS_MANUAL}" == "true" ]; then
           TAG_NAME="vscode/v${TAG_VERSION}"
         else
-          TAG_NAME="${GITHUB_REF_NAME}"
+          TAG_NAME="$GITHUB_REF_NAME"
         fi
         echo "tag_name=$TAG_NAME" >> "$GITHUB_OUTPUT"
         echo "Tag name: $TAG_NAME"
@@ -545,45 +545,6 @@ jobs:
         # publish_if_needed "${LEGACY_VSIX_FILE}" "RobBos.copilot-token-tracker" "legacy ID"  # legacy disabled
         publish_if_needed "${VSIX_FILE}" "RobBos.ai-engineering-fluency" "new ID"
 
-    - name: Publish to Open VSX Registry
-      id: publish_open_vsx
-      env:
-        OPEN_VSX_TOKEN: ${{ secrets.OPEN_VSX_TOKEN }}
-        PUBLISH_PRE_RELEASE: ${{ inputs.publish_pre_release }}
-        LEGACY_VSIX_FILE: ${{ steps.download_vsix.outputs.legacy_vsix_file }}
-        VSIX_FILE: ${{ steps.download_vsix.outputs.vsix_file }}
-      run: |
-        if [ -z "$OPEN_VSX_TOKEN" ]; then
-          echo "❌ OPEN_VSX_TOKEN secret is not configured."
-          echo "   Create a token at https://open-vsx.org/user-settings/tokens"
-          exit 1
-        fi
-
-        # Legacy publishing disabled — migration flow is complete, no longer publishing copilot-token-tracker.
-        # Publish legacy first, then new extension. Skip if already published (re-run safe).
-        publish_if_needed() {
-          local vsix="$1" ext_id="$2" label="$3"
-          local local_ver
-          local_ver=$(unzip -p "$vsix" extension/package.json | python3 -c "import sys,json; print(json.load(sys.stdin)['version'])")
-          local ovsx_json ovsx_ver
-          ovsx_json=$(curl -sf "https://open-vsx.org/api/$ext_id/latest" \
-            2>/dev/null || echo "")
-          ovsx_ver=$(echo "$ovsx_json" | python3 -c "import sys,json; print(json.load(sys.stdin).get('version',''))" 2>/dev/null || echo "")
-          if [ "$local_ver" = "$ovsx_ver" ]; then
-            echo "⏭️  $label v$local_ver already published on Open VSX — skipping."
-          else
-            echo "Publishing $vsix to Open VSX Registry ($label)..."
-            PRE_RELEASE_FLAG=""
-            if [ "${PUBLISH_PRE_RELEASE}" == "true" ]; then
-              PRE_RELEASE_FLAG="--pre-release"
-            fi
-            vscode-extension/node_modules/.bin/ovsx publish --packagePath "$vsix" -p "$OPEN_VSX_TOKEN" $PRE_RELEASE_FLAG
-          fi
-        }
-
-        # publish_if_needed "${LEGACY_VSIX_FILE}" "RobBos/copilot-token-tracker" "legacy ID"  # legacy disabled
-        publish_if_needed "${VSIX_FILE}" "RobBos/ai-engineering-fluency" "new ID"
-
     - name: Publish Summary
       if: always()
       env:
@@ -591,7 +552,6 @@ jobs:
         PUBLISH_PRE_RELEASE: ${{ inputs.publish_pre_release }}
         VERSION: ${{ needs.release.outputs.version }}
         VERSION_CHECK_OUTCOME: ${{ steps.version_check.outcome }}
-        PUBLISH_OPEN_VSX_OUTCOME: ${{ steps.publish_open_vsx.outcome }}
       run: |
         {
           echo "# 🚀 VS Code Marketplace"
@@ -612,7 +572,114 @@ jobs:
             echo "Publishing uses Marketplace Trusted Publishing (OIDC). Check that the RobBos"
             echo "publisher's Trusted Publishing policy for \`release.yml\` is active."
           fi
-          echo ""
+        } >> "$GITHUB_STEP_SUMMARY"
+
+  # Open VSX Trusted Publishing (OIDC): no stored token. The RobBos namespace has a trusted
+  # publisher for rajbos/ai-engineering-fluency + this workflow file, pinned to the
+  # `open-vsx` environment, so only this job (and only refs the environment's branch policy
+  # allows) can get a publishing token. Renaming this file or the environment breaks
+  # publishing until the trusted publisher is updated to match. Kept out of the Marketplace
+  # job on purpose: an environment there would change the OIDC claims the Marketplace
+  # Trusted Publishing policy (no environment) checks. Runs after the Marketplace publish.
+  publish-open-vsx:
+    needs: [release, publish]
+    name: Publish to Open VSX
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_marketplace && inputs.vs_only != true
+    runs-on: ubuntu-latest
+    environment: open-vsx
+    permissions:
+      contents: read
+      attestations: read    # gh attestation verify before publishing
+      id-token: write       # OIDC token for Open VSX Trusted Publishing
+
+    steps:
+    - name: Harden the runner (Audit all outbound calls)
+      uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      with:
+        egress-policy: audit
+
+    - name: Checkout code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Setup pnpm
+      uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      with:
+        version: '11.2.2'
+
+    - name: Setup Node.js
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: '.nvmrc'
+        cache: 'pnpm'
+        cache-dependency-path: vscode-extension/pnpm-lock.yaml
+
+    # Only for the ovsx publish CLI; nothing is built in this job.
+    - name: Install dependencies
+      working-directory: vscode-extension
+      run: pnpm install --frozen-lockfile --ignore-scripts
+
+    - name: Download VSIX workflow artifact
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: vsix-package
+        path: .
+
+    - name: Verify VSIX attestation before publishing
+      id: download_vsix
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        PRIMARY_VSIX=$(find . -maxdepth 1 -name "ai-engineering-fluency-*.vsix" -exec basename {} \; | head -n 1)
+        if [ -z "$PRIMARY_VSIX" ]; then
+          echo "❌ No VSIX found in the vsix-package artifact."
+          exit 1
+        fi
+        echo "Primary VSIX: $PRIMARY_VSIX"
+        gh attestation verify "$PRIMARY_VSIX" --repo "${GITHUB_REPOSITORY}" \
+          --predicate-type https://slsa.dev/provenance/v1
+        echo "vsix_file=$PRIMARY_VSIX" >> "$GITHUB_OUTPUT"
+
+    - name: Publish to Open VSX Registry
+      id: publish_open_vsx
+      env:
+        PUBLISH_PRE_RELEASE: ${{ inputs.publish_pre_release }}
+        LEGACY_VSIX_FILE: ${{ steps.download_vsix.outputs.legacy_vsix_file }}
+        VSIX_FILE: ${{ steps.download_vsix.outputs.vsix_file }}
+      run: |
+        # Legacy publishing disabled — migration flow is complete, no longer publishing copilot-token-tracker.
+        # Publish legacy first, then new extension. Skip if already published (re-run safe).
+        publish_if_needed() {
+          local vsix="$1" ext_id="$2" label="$3"
+          local local_ver
+          local_ver=$(unzip -p "$vsix" extension/package.json | python3 -c "import sys,json; print(json.load(sys.stdin)['version'])")
+          local ovsx_json ovsx_ver
+          ovsx_json=$(curl -sf "https://open-vsx.org/api/$ext_id/latest" \
+            2>/dev/null || echo "")
+          ovsx_ver=$(echo "$ovsx_json" | python3 -c "import sys,json; print(json.load(sys.stdin).get('version',''))" 2>/dev/null || echo "")
+          if [ "$local_ver" = "$ovsx_ver" ]; then
+            echo "⏭️  $label v$local_ver already published on Open VSX — skipping."
+          else
+            echo "Publishing $vsix to Open VSX Registry ($label)..."
+            PRE_RELEASE_FLAG=""
+            if [ "${PUBLISH_PRE_RELEASE}" == "true" ]; then
+              PRE_RELEASE_FLAG="--pre-release"
+            fi
+            vscode-extension/node_modules/.bin/ovsx publish --packagePath "$vsix" --trusted-publishing $PRE_RELEASE_FLAG
+          fi
+        }
+
+        # publish_if_needed "${LEGACY_VSIX_FILE}" "RobBos/copilot-token-tracker" "legacy ID"  # legacy disabled
+        publish_if_needed "${VSIX_FILE}" "RobBos/ai-engineering-fluency" "new ID"
+
+    - name: Publish Summary
+      if: always()
+      env:
+        PUBLISH_OPEN_VSX_OUTCOME: ${{ steps.publish_open_vsx.outcome }}
+        VERSION: ${{ needs.release.outputs.version }}
+      run: |
+        {
           echo "# 🌐 Open VSX Registry"
           echo ""
           if [ "${PUBLISH_OPEN_VSX_OUTCOME}" == "success" ]; then
@@ -622,7 +689,8 @@ jobs:
           else
             echo "❌ Failed to publish v${VERSION} to the Open VSX Registry."
             echo ""
-            echo "Ensure the \`OPEN_VSX_TOKEN\` secret is configured with a valid Open VSX token."
+            echo "Publishing uses Open VSX Trusted Publishing (OIDC). Check that the RobBos namespace has a"
+            echo "trusted publisher for \`release.yml\` with environment \`open-vsx\`."
           fi
         } >> "$GITHUB_STEP_SUMMARY"
 

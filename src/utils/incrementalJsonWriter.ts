@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import { PRIVATE_FILE_MODE, restrictFileToOwner } from './privateFs';
 
 /** Bytes of serialized JSON gathered before they are handed to the file. */
 const DEFAULT_CHUNK_CHARS = 256 * 1024;
@@ -38,6 +39,9 @@ const defaultYield = (): Promise<void> => new Promise(resolve => setImmediate(re
  * (properties in the same order, `undefined` values and functions skipped, `toJSON` honored), so
  * readers need no change. `head` must not contain `field`, and `entries` must not be mutated
  * while the write is in progress.
+ *
+ * The file is created owner-only (`0o600`, DA-01): its only caller writes the session-cache
+ * snapshot, which holds workspace paths and session titles.
  */
 export async function writeJsonEnvelopeIncrementally(
 	filePath: string,
@@ -51,8 +55,9 @@ export async function writeJsonEnvelopeIncrementally(
 	const chunkChars = options.chunkChars ?? DEFAULT_CHUNK_CHARS;
 	const now = options.now ?? Date.now;
 	const yieldToEventLoop = options.yieldToEventLoop ?? defaultYield;
-	const handle = await fs.promises.open(filePath, 'w');
+	const handle = await fs.promises.open(filePath, 'w', PRIVATE_FILE_MODE);
 	try {
+		await restrictFileToOwner(filePath);
 		let buffer = '';
 		let sliceStart = now();
 		const flush = async (): Promise<void> => {

@@ -1,0 +1,56 @@
+# zizmor configuration (CI-01 in docs/SECURITY-TESTING.md).
+#
+# zizmor runs next to actionlint in .github/workflows/actionlint.yml with
+# --min-severity low, so the ~100 informational, low-confidence
+# template-injection hits on step/job outputs (`${{ steps.x.outputs.y }}`) are
+# not reported. High-confidence template injection from untrusted event text
+# (`${{ github.event.* }}`, `github.head_ref`, `github.ref_name`, ...) in a
+# `run:` block fails the check in every workflow.
+#
+# Everything below is a BASELINE of findings that existed when the check landed,
+# each with the reason it is not fixed here. Ignores are per file (not per line)
+# so unrelated edits that shift line numbers do not break the check; a finding of
+# the same kind in any other file still fails. Remove an entry when its file is
+# fixed. Docs: https://docs.zizmor.sh/configuration/
+rules:
+  # 66 checkouts without `persist-credentials: false`. The token left in
+  # .git/config only leaks if a job then uploads the checkout as an artifact,
+  # which none of these do; flipping it everywhere is a separate sweep that
+  # would collide with every in-flight workflow edit. Re-enable once done.
+  artipacked:
+    disable: true
+
+  # setup-node/setup-java caching in release and publish jobs (a poisoned cache
+  # written by a PR job could be restored into a release build). Belongs with
+  # the publish-workflow review (CI-05); fix by passing
+  # `package-manager-cache: false` / disabling the cache in those jobs.
+  cache-poisoning:
+    ignore:
+      - cli-publish.yml
+      - desktop-publish.yml
+      - jetbrains-publish.yml
+      - release.yml
+      - sharing-server-publish.yml
+      - visualstudio-publish.yml
+
+  # `workflow_run` trigger and the GITHUB_PATH write in its privileged job are
+  # owned by CI-02 (pull_request_target / workflow_run review).
+  dangerous-triggers:
+    ignore:
+      - ui-checks-comment.yml
+  github-env:
+    ignore:
+      - ui-checks-comment.yml
+
+  # `github.actor == 'dependabot[bot]'` style check; the job only regenerates
+  # lockfiles on Dependabot PRs and pushes nothing privileged. Switch it to
+  # `github.event.pull_request.user.login` in a follow-up.
+  bot-conditions:
+    ignore:
+      - jetbrains-lockfiles.yml
+
+  # `uses: ./github-action` should be `$/github-action` so actions.lock can pin
+  # it; changing it needs an actions.lock regeneration in that workflow's PR.
+  self-repository:
+    ignore:
+      - pr-ai-cost-dry-run.yml

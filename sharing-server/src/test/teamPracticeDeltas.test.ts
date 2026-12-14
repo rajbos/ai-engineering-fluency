@@ -179,7 +179,7 @@ describe('practice deltas over HTTP and on /team', () => {
 		});
 		// A userId query parameter must not switch the "own" side to the peer.
 		const response = await app.request('/api/team-insights?days=7&userId=' + peer.id, {
-			headers: { Authorization: `Bearer deltas-${viewer.github_id}` },
+			headers: { Authorization: `Bearer gho_fixture00000000000000000000000000000-deltas-${viewer.github_id}` },
 		});
 		assert.equal(response.status, 200);
 		assert.equal(response.headers.get('Cache-Control'), 'private, no-store');

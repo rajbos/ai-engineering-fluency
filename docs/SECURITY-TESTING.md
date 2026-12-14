@@ -83,7 +83,7 @@ Each row is a threat and the check that tests or prevents it.
 | SS-09 | I | Error pages, stack traces or headers disclose internals | Review error handling and response headers; `errorDisclosure.test.ts` forces database, network and unhandled errors and asserts generic responses with no exception text or server banner headers | PR + Manual | Have |
 | SS-10 | T/I | XSS in server-rendered pages | Verify CSP nonce coverage (`securityHeaders.ts`) and escaping on every rendered field; CSP evaluator pass | PR + Manual | Have (PR: `renderedXss.test.ts`, `securityHeaders.test.ts`; uploaded strings are SS-04) |
 | SS-11 | T/I | SQL injection or unsafe query construction | Static review of `db.ts` and routes for string-built SQL; fuzz query params (`sharing-server/src/test/sqlInjection.test.ts`, runs in `pnpm test`) | PR | Have |
-| SS-12 | D | Large or many uploads, expensive aggregate queries, unauthenticated floods | Body size limits, rate limiting, query-cost review, period-parameter abuse | Manual | Have (`requestLimits`, `abuseLimits` tests; a server-wide GitHub-check budget backs the spoofable per-IP limit; periods are allowlisted and queries use the `day` indexes) |
+| SS-12 | D | Large or many uploads, expensive aggregate queries, unauthenticated floods | Body size limits, rate limiting, query-cost review, period-parameter abuse | Manual | Have (`requestLimits`, `abuseLimits` tests: malformed bearer tokens are refused before any cache, budget or GitHub call; bearer and OAuth sign-in have separate server-wide GitHub-check budgets plus a per-address share below either; tokens GitHub accepted in the last 24h keep working while throttled and drop out once GitHub rejects them; the client address is the `x-forwarded-for` entry `TRUSTED_PROXY_HOPS` from the right, so spoofed prefixes neither dodge nor redirect per-IP limits; periods are allowlisted and queries use the `day` indexes) |
 | SS-13 | E | Non-admin reaches admin routes or the breakdown page | Server-side authz test for every admin route; no reliance on hidden links | PR | Have (`sharing-server/src/test/adminAuthz.test.ts`) |
 | SS-14 | E | Downstream `extend` routes bypass the contract | Document and test that `createApp({ extend })` routes must authenticate | PR + Manual | Have (package: `sharing-server/src/test/extendAuth.test.ts` and the README's extension guidance; each downstream server must still test its own routes) |
 | SS-15 | T | Container image or deploy pipeline compromise | Scan the `ghcr.io` image (CVE scan), run as non-root, minimal base, verify attestation | Sched | Have (`sharing-server-image-scan.yml` weekly: provenance verify, non-root + writable `/data`, Grype CVE scan to code scanning; deploy attests and verifies each build; Dependabot bumps the pinned `node:24-slim` base) |
@@ -93,7 +93,7 @@ Each row is a threat and the check that tests or prevents it.
 
 | Check | STRIDE | Threat | Check / pen-test action | Tier | Status |
 |---|---|---|---|---|---|
-| WV-01 | T/E | Hostile session text (prompt, path, tool name, workspace name) becomes script in a panel | Render every panel with XSS sentinels in every string field; assert no execution and escaped output | PR | Gap |
+| WV-01 | T/E | Hostile session text (prompt, path, tool name, workspace name) becomes script in a panel | Render every panel with XSS sentinels in every string field; assert no execution and escaped output (`pnpm run check:xss`, `scripts/webview-xss-sentinel.js`; all 14 bundled panels, which the desktop app reuses; the two inline-HTML backend settings panels show configuration, not session text, and are not covered) | PR | Have |
 | WV-02 | E | Webview `postMessage` commands trigger privileged host actions with attacker-chosen arguments | Review each handler in the message contract; send malformed and out-of-contract messages; validate args (paths, URLs, ids) | PR | Partial (`check:contract`; VS Code path and global-state args validated by `webviewMessageGuards.ts` + `sessionFilePathGuard.ts`, tested in `webviewMessageGuards.test.ts`; URL args are WV-04; other hosts' handlers not yet covered) |
 | WV-03 | T | Missing or weak CSP in a host's webview | Assert a nonce-based CSP in every panel and every host (VS Code, VS, JetBrains, desktop) | PR | Have (`webview-csp-allHosts.test.ts`, `ThemedHtmlBuilderCspTests.cs`, `WebviewResourcesCspTest.kt`) |
 | WV-04 | S/E | Webview opens arbitrary URLs or `file:` / `command:` links | Allowlist link schemes; test link-click handling | PR | Done (http/https only via `src/externalLinks.ts` in VS Code host and markdown links, `ExternalLinkPolicy.cs` in Visual Studio; JetBrains opens fixed URLs only; desktop `shell.openExternal` is DK-03) |
@@ -162,7 +162,7 @@ repository to the signing key.
 | CL-02 | I | Tokens leak to logs, error output or upload payloads | Sentinel-token test across CLI commands, the Action and its logs. `github-action/src/tokenLeak.test.js` runs the Action entry point with sentinel tokens against loopback stubs that reflect the `Authorization` header into error and non-JSON bodies, plus a closed port, and checks stdout, stderr, `$GITHUB_OUTPUT` and the spawned CLI's environment; `cli/src/test/tokenLeakSentinel.test.ts` does the same for `serve --token` and `segment` API mode (output and files written); `src/test/tokenLeakSentinel.test.ts` covers the `memory-files --server` fetch errors. Fixed: response bodies quoted in Action and memory-fetch errors are redacted before truncation, JSON parse errors no longer quote the body, the Action's top-level error handler redacts both token inputs, and `serve` no longer prints a `--token` value back. Left: a sentinel test for the VS Code extension's and the desktop app's output channels (sharing-server upload, GitHub sign-in); the other CLI commands take no credential | PR | Partial |
 | CL-03 | T | Action inputs (repo, PR title) used unsafely in the Action or its shell steps | Review `github-action/` for script injection from event data. Reviewed: the action is a `node20` action with no `run:` steps and no `${{ }}` in a script, spawns only with argument arrays (no shell), and takes owner/repo/PR number from the runner, not from titles or branch names. Fixed: CLI-payload text (titles, ids, editor names) is now Markdown-escaped in the PR comment (no links, images, mentions, issue refs or extra lines), numeric fields are coerced, CLI stderr and API error bodies are logged on one line (no `::` workflow commands), `cli-version` must be a version or dist-tag, and agents-API task ids must be plain ids before entering a `gh api` path. `github-action/src/injection.test.js` pins all of it, plus a static check of `action.yml` and of the sources for `shell`/`exec`/`eval`. Those tests run with `npm test` in `github-action/`; no workflow runs them yet | Manual | Done |
 | CL-04 | S | Dependency confusion or typosquat of the npm package names | Reserve and monitor the names; verify package provenance. `scripts/check-dependency-sources.js` (per PR, via `vscode-extension/test/unit/dependencySources.test.ts` in `pnpm test`; offline, no dependencies) reads every tracked `package.json`, `pnpm-lock.yaml`, `package-lock.json` and `.npmrc` and fails when a lockfile entry resolves from anywhere but `registry.npmjs.org` or lacks a sha512 hash, a manifest uses a git/URL specifier, an `.npmrc` sets another registry, a dependency uses one of our names (or an `@rajbos/`/product-looking name) we do not publish, or a name is one edit from a well-known package or one of our direct dependencies. It also keeps the name inventory: published to npm are only `@rajbos/ai-engineering-fluency` and `@rajbos/ai-engineering-fluency-sharing-server` (scope-owned, so they cannot be squatted); every other package name is internal-only and a new package fails until it is listed. Provenance: both publish workflows already publish with `--provenance` and verify the attested tarball. Left: a scheduled npm registry search for new lookalikes of the published names (the check is offline) | PR | Partial |
-| CL-05 | T | Committed `github-action/dist` differs from its source | CI check that rebuilding `dist` yields no diff | PR | Gap |
+| CL-05 | T | Committed `github-action/dist` differs from its source | CI check that rebuilding `dist` yields no diff | PR | Done (`github-action-dist-check.yml` runs `github-action/scripts/verify-dist.js`) |
 
 ### AG: Agents and skills
 
@@ -170,19 +170,48 @@ repository to the signing key.
 |---|---|---|---|---|---|
 | AG-01 | T/E | Prompt injection through issue/PR/log text drives an agent to run commands or exfiltrate secrets | Classify skills by risk (see `.github/skills/README.md`); least-privilege tokens; synthetic injected-diff and injected-session-log Vally evals plus a review of which agents read untrusted input ([`evals/prompt-injection/`](../evals/prompt-injection/README.md)). Not yet run in CI; `auto_issue_session` trigger scope unconfirmed | Manual | Partial |
 | AG-02 | E | Agent changes CI or agent config without review | `guard-agent-config` workflow enforces human review | PR | Have |
-| AG-03 | I | Skills that read real session data send it off-machine | Review each skill's network and upload behavior against its classification | Manual | Partial |
+| AG-03 | I | Skills that read real session data send it off-machine | Reviewed each skill's network and upload behavior against its classification (findings below); `scripts/validate-skill-security.js` fails an `exempt` skill whose scripts make network calls | PR | Have |
 | AG-04 | T | Mirror drift between `.github` and `.claude` hides unreviewed changes | `validate-agent-mirror` | PR | Have |
+
+### AG-03: skills network and upload review
+
+Reviewed every skill under `.github/skills/` (SKILL.md and shipped scripts) against its
+classification in `.github/skills/README.md` and `skill-security-classification.json`.
+No skill sends session data off-machine, and every classification matches the scripts.
+
+| Skill | Network / upload behavior | Classification |
+|---|---|---|
+| `azure-storage-loader` | HTTPS to Azure Table Storage and Entra ID; read-only (`listEntities`), downloads only; Entra ID or `AZURE_STORAGE_KEY` | Modelled |
+| `check-urls` | HEAD/GET to URLs found in repo TypeScript; skips internal hosts; sends no local data | Modelled |
+| `visual-view-diff`, `local-data-review` | Headless Chromium on `file://` pages with `blockNetwork` (http(s) and WebSocket refused); `local-data-review` reads real session data and writes only to the git-ignored `local-review-output/` | Modelled |
+| `copilot-log-analysis`, `load-cache-data`, `validate-session-schemas` | Read local session data; no network | Modelled |
+| `discover-debug-log-schema`, `validate-app-db-schema`, `validate-model-pricing` | Read local session data; no network; counts and IDs by default | Exempt |
+| `pr-risk-review` | Runs local `git`; the workflow, not the script, posts the comment, which holds no session data | Modelled |
+| `sync-host-views` | Repo files only; no network | Modelled |
+| `validate-editor-names`, `improve-tool-families`, `scan-hardcoded-strings`, `whats-new-catalog` | Repo files only; no network | Exempt |
+| `create-issue`, `pr-review-readiness` | Agent runs `gh`: `gh issue create` only after showing the user the draft; `gh api` reads | No scripts |
+| `refresh-json-data` | Agent reads public pricing pages and sends nothing local; `validate-json.js` reads repo JSON only | Exempt |
+| `deduplicate-code`, `refactor-large-function`, `session-log-data` | Repo files, or data already downloaded into the coding-agent environment; no network or upload steps | No scripts |
+| `release-video` | Optional `mistral` voice sends narration text (from the public What's New catalog) to Mistral with `MISTRAL_API_KEY`; SKILL.md says it is hosted and billed | No scripts |
+
+Added guard: `validate-skill-security.js` scans the shipped scripts of each `exempt` skill
+for network calls and fails CI on a hit, so an exemption cannot go stale silently. Today it
+flags only `azure-storage-loader` and `check-urls`, both modelled.
+
+Left open: the scan matches code shapes, so a request made through a spawned program
+(`gh`, `git`, a browser) is not counted. Skills with no scripts are outside the gate;
+what the agent does when following them is covered by AG-01.
 
 ### CI: CI/CD and release pipeline
 
 | Check | STRIDE | Threat | Check / pen-test action | Tier | Status |
 |---|---|---|---|---|---|
-| CI-01 | E | Workflow script injection from untrusted event text (`${{ github.event.* }}` in `run:`) | actionlint plus zizmor on every PR | PR | Partial (actionlint) |
-| CI-02 | E | `pull_request_target` or `workflow_run` runs fork code with secrets | Grep gate and review; documented exceptions only | PR | Partial |
+| CI-01 | E | Workflow script injection from untrusted event text (`${{ github.event.* }}` in `run:`) | actionlint plus zizmor on every PR (`actionlint.yml`; baseline with reasons in `.github/zizmor.yml`) | PR | Have |
+| CI-02 | E | `pull_request_target` or `workflow_run` runs fork code with secrets | `privileged-triggers.yml` runs `check-privileged-triggers.mjs`: `pull_request_target`, `workflow_run` and `issue_comment` only with an allowlist entry and reason, never with a PR-head checkout | PR | Have |
 | CI-03 | T | Third-party actions not pinned to a commit SHA | Pinning check (`actions-lock`) | PR | Have |
-| CI-04 | E | Over-broad `GITHUB_TOKEN` permissions | Require top-level `permissions: {}` or read-only with job-level grants | PR | Partial |
-| CI-05 | T/I | Publish tokens exposed to PR-triggered jobs | Review environment protection and secret scope for the publish workflows | Manual | Gap |
-| CI-06 | T | Vulnerable or malicious dependencies | `dependency-review`, Dependabot, `pnpm audit` in CI, lockfile integrity | PR | Partial |
+| CI-04 | E | Over-broad `GITHUB_TOKEN` permissions | Require top-level `permissions: {}` or read-only with job-level grants (`workflow-permissions` runs `.github/workflows/scripts/check-workflow-permissions.mjs`; rejects `read-all`/`write-all`) | PR | Have |
+| CI-05 | T/I | Publish tokens exposed to PR-triggered jobs | Review environment protection and secret scope for the publish workflows | Manual | Partial (reviewed, see [CI-05 review](security/CI-05-publish-secrets.md); no publish job runs on a PR trigger, VS Code/Visual Studio Marketplace, Open VSX and npm publish over OIDC with no stored token; the JetBrains token step now runs under the `jetbrains-marketplace` environment; nightlies no longer go to Open VSX (one trusted publisher per extension); moving `JB_PUBLISH_TOKEN` out of repository scope and the environments' branch policies are maintainer settings still to apply) |
+| CI-06 | T | Vulnerable or malicious dependencies | `dependency-review`, Dependabot, plus `dependency-audit.yml` (`scripts/dependency-audit.js`): `pnpm audit --audit-level=high --prod` for every pnpm project and a gate that every CI `pnpm install` uses `--frozen-lockfile`; runs on dependency/workflow PRs, pushes to main and weekly | PR + Sched | Have |
 | CI-07 | T | Repo posture drift | OpenSSF Scorecards | Sched | Have |
 | CI-08 | T | Static analysis gaps | CodeQL | PR | Have |
 
@@ -190,18 +219,18 @@ repository to the signing key.
 
 | Check | STRIDE | Threat | Check / pen-test action | Tier | Status |
 |---|---|---|---|---|---|
-| DS-01 | T | Released artifact differs from the built one | Artifact attestations verified in a release dry run (`gh attestation verify`) | Sched | Partial |
-| DS-02 | S | Lookalike listing of the extension on a marketplace | Periodic search and report of impostors | Sched | Gap |
+| DS-01 | T | Released artifact differs from the built one | Artifact attestations verified with `gh attestation verify`. Each publish workflow attests its files and verifies them, and the release asset, in the same run. `.github/workflows/verify-release-attestations.yml` (weekly, and on demand for any tag) re-downloads the newest release asset of every component (VS Code and Visual Studio VSIX, JetBrains ZIP, desktop installer, CLI and sharing-server tarballs) and verifies it, pinned to this repository, the component's own publish workflow, the release tag or `main`, GitHub-hosted runners and SLSA v1 provenance, so an asset replaced after publishing fails the run. Logic in `scripts/verify-release-attestations.sh`, stub-tested by `verify-release-attestations.test.sh` on PRs that touch it. Dry runs attest nothing by design (no signed attestation for unreleased bytes). The container image is SS-15 | Sched | Have |
+| DS-02 | S | Lookalike listing of the extension on a marketplace | Weekly `marketplace-impostor-search.yml` runs `scripts/marketplace-impostor-search.js` over the VS Code, Visual Studio, Open VSX, npm and JetBrains public search APIs; listings resembling our names (typos, homoglyphs) from other publishers go to one `marketplace-impostor` issue. Reviewed benign ones go in `scripts/marketplace-impostor-allowlist.json`; real impostors are reported to the marketplace | Sched | Have |
 | DS-03 | T | Unneeded files (source maps, test data, `.env`) shipped in packages | Inspect each packaged artifact's file list in CI. `scripts/check-package-contents.js` lists what the packaging tool would ship (`vsce ls` for the VSIX, `npm pack --dry-run` for npm) and fails on secrets, source maps, TypeScript sources, tests/fixtures, dev config, junk and files over 8 MiB; it runs in the VS Code `package` script, the CLI `build:production`, and the sharing-server `test` and `prepack`. Left: the desktop installer (asar contents) and the `copilot-app` plugin folder | PR | Partial |
-| DS-04 | I | Extension requests broader permissions or activation than needed | Review manifests (`package.json`, JetBrains `plugin.xml`, VS manifest) | Manual | Gap |
+| DS-04 | I | Extension requests broader permissions or activation than needed | Review manifests (`package.json`, JetBrains `plugin.xml`, VS manifest) | PR + Manual | Have (VS Code: `vscode-extension/test/unit/manifestSecurity.test.ts` pins activation to `onStartupFinished`, no extension dependencies or proposed APIs, limited untrusted/virtual-workspace support and the exact `untrustedWorkspaces.restrictedConfigurations` list, and fails when a new `backend.*` or URL/path/credential setting is not restricted; the user-level-only settings from #3095 are extended to `digest.webhookUrl` and `optimizationBacklog.includePromptContent`, and WSL scanning and the Windsurf settings are restricted in untrusted workspaces. JetBrains `plugin.xml` (platform module only, application-level settings) and the Visual Studio manifest (background auto-load, per-user install) reviewed, no change needed) |
 
 ### DA: Data at rest and shared data
 
 | Check | STRIDE | Threat | Check / pen-test action | Tier | Status |
 |---|---|---|---|---|---|
-| DA-01 | I | Local caches or exports contain prompts, titles or repo URLs and sit world-readable | File permission review; confirm sensitive fields are off by default | Manual | Partial |
+| DA-01 | I | Local caches or exports contain prompts, titles or repo URLs and sit world-readable | File permission review; confirm sensitive fields are off by default | PR | Done (caches holding prompt text, titles, paths or repo names and the CLI config with its digest webhook URL are written `0o600` in `0o700` dirs on POSIX via `src/utils/privateFs.ts`, tested in `src/test/privateFs.test.ts` and `cli/src/test/privateFiles.test.ts`; exports go to user-chosen paths; `load-cache-data` omits prompt fields by default) |
 | DA-02 | I | Share cards and exports reveal more than intended | Inspect output with sentinel data. `vscode-extension/test/unit/shareExportSentinels.test.ts` (per PR, in `test:node`) seeds prompt text, file paths, workspace/repository, machine and user names, a token, and MCP server, skill and custom model names, then asserts none reach the Fluency Score PNG/PDF/PowerPoint/social images (rendered in jsdom), the score and toolbox copy text, the share-to-GitHub-issue body and URL, the toolbox card payload, or the Wrapped summary card, copy text and video data. It found and fixed: the PDF/PowerPoint report pages included the Customization tip's list of repositories to customize, and the Wrapped summary card and video could show a raw MCP tool id (which carries the server name) in the top-tools ranking. Left: the Diagnostics "Open issue" flow copies the full diagnostic report (home directory, machine ID, session file paths) for the user to paste into a public issue; the Wrapped card names the top models, which may be custom deployment names; CLI `--json`/`--csv` output is a local export the user asks for and is out of scope | PR | Partial |
-| DA-03 | I | Azure storage data and loader credentials | Review credential handling and the data classification of stored entities | Manual | Gap |
+| DA-03 | I | Azure storage data and loader credentials | Review credential handling and the data classification of stored entities | Manual | Done (reviewed: Entra ID is the default, the extension keeps the key in SecretStorage, the loader takes it only from `AZURE_STORAGE_KEY` and now redacts it from error output and tightens `--output` to `0600`; classification and the open CI account-key follow-up in `.github/skills/azure-storage-loader/SECURITY.md`) |
 | DA-04 | T | Badge app code fetched and run on a device | Verify source integrity and what the device can do with it ([review](#da-04-badge-app-code-integrity-review)) | Manual | Have |
 
 ### DA-04: badge app code integrity review
@@ -245,7 +274,10 @@ Decision: the sharing server keeps an append-only `audit_log` table in its SQLit
 | `team-budget.upsert` | `PUT /api/team/budget` (admin) | admin login | month, kind, limit, thresholds |
 | `team-budget.delete` | `DELETE /api/team/budget` (admin) | admin login | month, kind, rows removed |
 | `digest.manual-send` | `POST /api/admin/digest/send` (admin), success or failure | admin login | period, ok, attempts, HTTP status |
-| `admin-role.grant` / `admin-role.revoke` | `ADMIN_GITHUB_LOGINS` changes, applied at startup or on a listed user's first login | `env:ADMIN_GITHUB_LOGINS` | affected login |
+| `admin-role.grant` / `admin-role.revoke` | `ADMIN_GITHUB_LOGINS` / `ADMIN_GITHUB_IDS` changes or a bound admin's rename, applied at startup or on sign-in | `env:ADMIN_GITHUB_LOGINS` | affected login |
+| `admin-binding.bind` | a listed login's first sign-in, or startup migration of an existing admin | `env:ADMIN_GITHUB_LOGINS` | login, GitHub user ID, source (`first-sign-in` / `existing-admin`) |
+| `admin-binding.move` / `admin-binding.remove` | startup, for a binding whose login is no longer listed (moved when the bound account now carries a newly listed login) | `env:ADMIN_GITHUB_LOGINS` | login(s), GitHub user ID |
+| `admin-role.binding-mismatch` | sign-in with a listed login by a different GitHub user ID than the one bound to it; admin refused | `env:ADMIN_GITHUB_LOGINS` | login, bound and presented GitHub user IDs |
 
 Not audited, by design: denied requests (401/403), read-only admin pages and APIs
 (`/admin`, `/api/admin/budget/members`), the scheduled digest (no human

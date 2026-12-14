@@ -274,7 +274,7 @@ describe('practice insights over HTTP', () => {
 			name: viewer.github_name, avatar_url: viewer.avatar_url,
 		});
 		const response = await app.request('/api/team-insights?days=7&userId=' + peer.id, {
-			headers: { Authorization: `Bearer practice-${viewer.github_id}` },
+			headers: { Authorization: `Bearer gho_fixture00000000000000000000000000000-practice-${viewer.github_id}` },
 		});
 		assert.equal(response.status, 200);
 		assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
@@ -292,7 +292,7 @@ describe('practice insights over HTTP', () => {
 		globalThis.fetch = async () => Response.json({
 			id: owner.github_id, login: owner.github_login, name: owner.github_name, avatar_url: 'https://example.test/avatar',
 		});
-		const headers = { Authorization: 'Bearer practice-upload', 'Content-Type': 'application/json' };
+		const headers = { Authorization: 'Bearer gho_fixture00000000000000000000000000000-practice-upload', 'Content-Type': 'application/json' };
 		const base = { day: TODAY, model: 'model-a', workspaceId: 'ws', machineId: 'm', inputTokens: 5, outputTokens: 1, interactions: 1 };
 
 		const first = await app.request('/api/upload', {

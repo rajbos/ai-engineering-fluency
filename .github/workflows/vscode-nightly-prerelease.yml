@@ -26,8 +26,13 @@ permissions:
 #   build   — runs the dependency install and the build; read-only token, no secrets.
 #   attest  — signs the VSIX the build job uploaded; the only job that can attest.
 #   publish — verifies that same VSIX, then publishes it; the only job with the
-#             marketplace credentials (OIDC for the VS Code Marketplace, a token
-#             for Open VSX) and the permission to push the nightly tag.
+#             marketplace credentials (OIDC for the VS Code Marketplace) and the
+#             permission to push the nightly tag.
+#
+# Nightlies go to the VS Code Marketplace only, not to Open VSX. Open VSX allows one
+# trusted publisher per extension, bound to one workflow file, and it is registered for
+# release.yml; publishing nightlies there would need a stored token again. Open VSX gets
+# stable releases only. See docs/security/CI-05-publish-secrets.md.
 jobs:
   build:
     name: Build Nightly VSIX
@@ -278,7 +283,7 @@ jobs:
         cache: 'pnpm'
         cache-dependency-path: vscode-extension/pnpm-lock.yaml
 
-    # Only for the vsce / ovsx publish CLIs; nothing is built in this job.
+    # Only for the vsce publish CLI; nothing is built in this job.
     - name: Install dependencies
       working-directory: vscode-extension
       run: pnpm install --frozen-lockfile --ignore-scripts
@@ -313,22 +318,6 @@ jobs:
           --oidc \
           --pre-release
 
-    - name: Publish to Open VSX Registry
-      id: publish_open_vsx
-      env:
-        OPEN_VSX_TOKEN: ${{ secrets.OPEN_VSX_TOKEN }}
-        VSIX_FILE: ${{ needs.build.outputs.vsix_file }}
-      run: |
-        if [ -z "$OPEN_VSX_TOKEN" ]; then
-          echo "❌ OPEN_VSX_TOKEN secret is not configured."
-          exit 1
-        fi
-        echo "Publishing ${VSIX_FILE} as pre-release to Open VSX Registry..."
-        vscode-extension/node_modules/.bin/ovsx publish \
-          --packagePath "dist/${VSIX_FILE}" \
-          -p "$OPEN_VSX_TOKEN" \
-          --pre-release
-
     - name: Tag nightly pre-release
       if: steps.publish_marketplace.outcome == 'success'
       env:
@@ -349,7 +338,6 @@ jobs:
         VERSION: ${{ needs.build.outputs.version }}
         STABLE_VERSION: ${{ needs.build.outputs.stable_version }}
         SINCE_TAG: ${{ needs.build.outputs.since_tag }}
-        PUBLISH_OPEN_VSX_OUTCOME: ${{ steps.publish_open_vsx.outcome }}
       run: |
         {
           if [ "${PUBLISH_MARKETPLACE_OUTCOME}" == "success" ]; then
@@ -358,9 +346,6 @@ jobs:
             echo "- **Version:** \`${VERSION}\` (based on stable \`${STABLE_VERSION}\`)"
             echo "- **Since tag:** \`${SINCE_TAG}\`"
             echo "- 🛒 [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=RobBos.ai-engineering-fluency)"
-            if [ "${PUBLISH_OPEN_VSX_OUTCOME}" == "success" ]; then
-              echo "- 🌐 [Open VSX Registry](https://open-vsx.org/extension/RobBos/ai-engineering-fluency)"
-            fi
           else
             echo "# ❌ Nightly Pre-Release Failed"
             echo ""

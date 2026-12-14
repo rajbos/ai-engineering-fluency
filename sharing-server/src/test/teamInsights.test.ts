@@ -296,7 +296,7 @@ describe('GET /api/team-insights', () => {
 	const app = new Hono().route('/api', api);
 
 	test('rejects missing, malformed and invalid bearer authentication', async () => {
-		for (const authorization of [undefined, 'Basic invalid', 'Bearer ', 'Bearer invalid-team-token']) {
+		for (const authorization of [undefined, 'Basic invalid', 'Bearer ', 'Bearer gho_fixture00000000000000000000000000000-invalid-team-token']) {
 			globalThis.fetch = async () => new Response('{}', { status: 401 });
 			const response = await app.request('/api/team-insights', {
 				headers: authorization ? { Authorization: authorization } : {},
@@ -318,7 +318,7 @@ describe('GET /api/team-insights', () => {
 		});
 		const selectors = `userId=${peer.id}&viewerId=${peer.id}&user_id=${peer.id}&login=${peer.github_login}`;
 		const response = await app.request(`/api/team-insights?days=7&${selectors}`, {
-			headers: { Authorization: `Bearer team-viewer-${viewer.github_id}`, 'X-User-Id': String(peer.id) },
+			headers: { Authorization: `Bearer gho_fixture00000000000000000000000000000-team-viewer-${viewer.github_id}`, 'X-User-Id': String(peer.id) },
 		});
 		assert.equal(response.status, 200);
 		assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
@@ -330,7 +330,7 @@ describe('GET /api/team-insights', () => {
 		assertPrivateProjection(result);
 
 		const fallback = await app.request('/api/team-insights?days=7junk', {
-			headers: { Authorization: `Bearer team-viewer-${viewer.github_id}` },
+			headers: { Authorization: `Bearer gho_fixture00000000000000000000000000000-team-viewer-${viewer.github_id}` },
 		});
 		assert.equal((await fallback.json() as TeamInsights).days, 30);
 	});
@@ -346,7 +346,7 @@ describe('GET /api/team-insights', () => {
 			id: viewer.github_id, login: viewer.github_login,
 			name: viewer.github_name, avatar_url: viewer.avatar_url,
 		});
-		const headers = { Authorization: `Bearer personal-viewer-${viewer.github_id}` };
+		const headers = { Authorization: `Bearer gho_fixture00000000000000000000000000000-personal-viewer-${viewer.github_id}` };
 		const response = await app.request(`/api/data?userId=${peer.id}&user_id=${peer.id}`, { headers });
 		assert.equal(response.status, 200);
 		assert.equal(response.headers.get('Cache-Control'), 'private, no-store');

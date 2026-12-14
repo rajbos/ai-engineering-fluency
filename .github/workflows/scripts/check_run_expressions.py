@@ -11,7 +11,8 @@ Stdlib only, line-based: a `run:` key's script is its own line plus every
 following line indented deeper than the key (blank lines included).
 
 Usage: check_run_expressions.py [FILE ...]
-With no arguments it scans .github/workflows/*.y*ml and .github/actions/**/*.y*ml.
+With no arguments it scans .github/workflows/*.y*ml, .github/actions/**/*.y*ml
+and the distributable github-action/action.yml.
 """
 
 import glob
@@ -53,6 +54,7 @@ def main(argv):
         + glob.glob(".github/workflows/*.yaml")
         + glob.glob(".github/actions/**/*.yml", recursive=True)
         + glob.glob(".github/actions/**/*.yaml", recursive=True)
+        + glob.glob("github-action/action.yml")
     )
     findings = [finding for path in files for finding in scan(path)]
     for finding in findings:

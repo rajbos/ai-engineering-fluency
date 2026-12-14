@@ -4,7 +4,7 @@ import * as assert from 'node:assert/strict';
 
 import { DataPlaneService } from '../../src/backend/services/dataPlaneService';
 import { BackendUtility } from '../../src/backend/services/utilityService';
-import { getAzureBlobStorageEndpoint } from '../../src/utils/azureEndpoints';
+import { getAzureBlobStorageEndpoint, getAzureTableStorageEndpoint, isValidAzureStorageAccountName } from '../../src/utils/azureEndpoints';
 import type { TableClientLike, BackendAggDailyEntityLike } from '../../src/backend/storageTables';
 
 function makeService(log?: (msg: string) => void): DataPlaneService {
@@ -39,9 +39,29 @@ test('getAzureBlobStorageEndpoint returns correct URL', () => {
 	assert.equal(getAzureBlobStorageEndpoint('mystorageacct'), 'https://mystorageacct.blob.core.windows.net');
 });
 
-test('getAzureBlobStorageEndpoint handles various account names', () => {
-	assert.equal(getAzureBlobStorageEndpoint('a'), 'https://a.blob.core.windows.net');
-	assert.equal(getAzureBlobStorageEndpoint('longstorageaccountname12345'), 'https://longstorageaccountname12345.blob.core.windows.net');
+test('getAzureBlobStorageEndpoint accepts names at both length limits', () => {
+	assert.equal(getAzureBlobStorageEndpoint('abc'), 'https://abc.blob.core.windows.net');
+	assert.equal(getAzureBlobStorageEndpoint('storageaccountname123456'), 'https://storageaccountname123456.blob.core.windows.net');
+});
+
+// The account name becomes the host an Azure credential is sent to, so anything that is not a
+// valid storage account name (3-24 lowercase letters and digits) is refused, not built into a URL.
+const malformedStorageAccounts = [
+	'', 'a', 'ab', 'storageaccountname1234567', 'MyStorage', 'my-storage',
+	'evil.example.com#', 'evil.example.com/x', 'user@evil', 'acct:443', 'acct?x=', ' acct ',
+];
+
+for (const name of malformedStorageAccounts) {
+	test(`Azure endpoint helpers refuse the storage account name ${JSON.stringify(name)}`, () => {
+		assert.equal(isValidAzureStorageAccountName(name), false);
+		assert.throws(() => getAzureBlobStorageEndpoint(name), /Invalid Azure storage account name/);
+		assert.throws(() => getAzureTableStorageEndpoint(name), /Invalid Azure storage account name/);
+	});
+}
+
+test('getAzureTableStorageEndpoint builds the table URL for a valid name', () => {
+	assert.equal(isValidAzureStorageAccountName('mystorageacct'), true);
+	assert.equal(getAzureTableStorageEndpoint('mystorageacct'), 'https://mystorageacct.table.core.windows.net');
 });
 
 // ── createTableClient ────────────────────────────────────────────────────

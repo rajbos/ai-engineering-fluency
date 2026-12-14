@@ -102,7 +102,7 @@ describe('POST /api/upload stores the extras', () => {
 		const owner = upsertUser(880001, 'uploader', 'Uploader', null);
 		globalThis.fetch = async () => Response.json({ id: owner.github_id, login: owner.github_login, name: owner.github_name, avatar_url: 'https://example.test/avatar' });
 		const { day } = getDb().prepare("SELECT date('now') AS day").get() as { day: string };
-		const headers = { Authorization: 'Bearer upload-extras-token', 'Content-Type': 'application/json' };
+		const headers = { Authorization: 'Bearer gho_fixture00000000000000000000000000000-upload-extras-token', 'Content-Type': 'application/json' };
 		const activity = { sessions: 2, modes: { agent: 3 }, toolCalls: 4, toolsByName: { read_file: 4 }, mcpCalls: 1, mcpByServer: { github: 1 } };
 
 		const first = await app.request('/api/upload', {
