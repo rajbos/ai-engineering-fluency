@@ -28,6 +28,7 @@ import { normalizePathForComparison } from './utils/pathUtils';
 import { readDbBufferWithWalFingerprint } from './utils/sqliteWal';
 import { SqlJsLoader } from './utils/sqlJsLoader';
 import { ReadOnlySqliteReader } from './utils/readOnlySqlite';
+import { appendAll } from './utils/deltaBounds';
 
 type SqlJsStatic = initSqlJs.SqlJsStatic;
 
@@ -531,7 +532,7 @@ export class CursorDataAccess {
 		for (const row of outcome.result.values) {
 			try {
 				const chunk = JSON.parse(row[0] as string);
-				if (Array.isArray(chunk)) { headers.push(...chunk); }
+				if (Array.isArray(chunk)) { appendAll(headers, chunk); }
 			} catch { /* skip a malformed chunk rather than dropping the whole session */ }
 		}
 		return headers;

@@ -4,6 +4,22 @@ All notable changes to the VS Code extension will be documented in this file.
 
 ## [Unreleased]
 
+### Features
+- Usage Analysis → Activity: a new **Cost by Task Category** card shows what each kind of work (Coding, Debugging, Delegation, …) cost today, over the last 30 days, this month or last month, next to its share of the tokens and its cost per session. A category whose share of the cost is well above its share of the tokens gets called out, since it runs on more expensive models. Sessions that mix kinds of work are split the same way as the Chart view's **By Task** split
+- Team Server: when a task you keep repeating is also one of your team's top skill candidates, hit by several teammates, a notification offers to turn it into a skill and drafts the skill-creation prompt (with your own example prompts) in a new chat for review. The match happens on your machine against the team's anonymous candidate hashes; nothing new is uploaded. At most once a week, dismissible per task, and off with `aiEngineeringFluency.teamSkillCandidates.notificationsEnabled` (#3048)
+
+## [0.22.1] - 2026-12-12
+
+### Bug Fixes
+- Usage Analysis → Coaching → Corrections: excerpts now use readable, full-width text and VS Code theme colors instead of tiny colored badges squeezing the evidence. Detection details are available in a disclosure, filters retain keyboard focus and announce their results, and source-turn links remain available. **Discuss improvements in Copilot** accurately names the chat action; copying the same prompt reports success or a recoverable failure. Corrections text is localized in English and Simplified Chinese (#3002)
+- GitHub Copilot cost this month: the month total now includes Copilot cloud agent runs too, so it no longer reads lower than the sum of its provider cards (#3028)
+- What's New now announces the new **Wrapped** and **Work** views, with a "Take me there" button that opens them (#3029)
+- Wrapped: editor logos in the saved video are drawn at the right size (#3026)
+- Wrapped opens faster: its session parses go ahead of background work, and the full-year walk is no longer done twice (#3032)
+- Windows: checking whether another VS Code window still holds the session parse lock no longer blocks the extension host, and a confirmed answer is reused instead of starting `tasklist` on every check (#3027, #3033)
+- Saving and loading the shared session cache no longer blocks the extension host for hundreds of milliseconds at startup and when another window publishes a newer cache (#3034, #3035)
+- Repeated-task detection (Skill Suggestions, sharing-server sync) compares each prompt only with similar candidate tasks instead of every one, removing pauses of up to half a second (#3038)
+
 ## [0.22.0] - 2026-12-12
 
 ### Features
@@ -19,7 +35,6 @@ All notable changes to the VS Code extension will be documented in this file.
 - Removed Copilot **Edit mode** everywhere it was shown or counted (Interaction Modes chart, log viewer, CLI `fluency` output, insights, maturity evidence, team rollups and the sharing server's activity mix), since Copilot no longer offers it. The "Try Agent mode" tip that fired for Edit-mode users is gone, the retired edits-agent signal no longer lifts the Agentic fluency stage, and older sessions logged as Edit mode now count as Ask. The sharing server still accepts an `edit` key from older clients so their uploads are not rejected.
 
 ### Bug Fixes
-- Usage Analysis → Coaching → Corrections: excerpts now use readable, full-width text and VS Code theme colors instead of tiny colored badges squeezing the evidence. Detection details are available in a disclosure, filters retain keyboard focus and announce their results, and source-turn links remain available. **Discuss improvements in Copilot** accurately names the chat action; copying the same prompt reports success or a recoverable failure. Corrections text is localized in English and Simplified Chinese.
 - Copilot CLI token counts no longer shrink when one of Copilot's own records is incomplete. A session's exact usage is kept in up to three places (the billing table in `session-store.db`, the optional OpenTelemetry file export, and the session's own event log), and any of them can hold only part of a session. The extension used the first one that had anything, so a billing table holding 14 calls of a 686-call session reported 1M tokens instead of 48M. It now reads all of them and reports the fullest one, for the token total and the per-model breakdown alike. The session's event log is also read more completely: `session.usage_record` events (Copilot CLI 1.0.93 and later) give exact per-call usage, including sub-agent and Copilot Fusion calls, for sessions that never wrote a shutdown. The OpenTelemetry export's cache counts are now read under the attribute names newer CLI versions write.
 - Diagnostics: the **OTel Delta** tab is now **Usage Sources**. It showed the OpenTelemetry export against an old estimate the extension no longer reports, which read as billions of missing tokens. It now shows, per session in the export, what each record holds, which one is reported and why a record holds only part of a session.
 - Two editors or the desktop app starting a session scan at the same moment could both get the shared parse lock and parse everything twice. A host that read the lock file in the instant between its creation and its content took it for a corrupt file and broke it. An unparseable lock is now only broken once it has not changed for 30 seconds. The backend sync lock, which had its own copy of the same logic, now uses the shared lock, so two windows can no longer both start a sync to the same endpoint this way

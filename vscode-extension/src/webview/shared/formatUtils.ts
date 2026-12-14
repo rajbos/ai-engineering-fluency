@@ -1,6 +1,7 @@
 import type { TokenEstimator } from '../../../../src/types';
 import { EDITOR_ICON_MAP as _EDITOR_ICON_MAP, getEditorIconByName } from '../../../../src/editorIcons';
 import { getWindowData } from '../../../../src/webview/shared/dataLoader';
+import { isAllowedExternalUrl } from '../../../../src/externalLinks';
 
 const _estimatorsData = getWindowData<{ estimators: Record<string, number> }>('__TOKEN_ESTIMATORS__');
 const tokenEstimators: Record<string, TokenEstimator> = _estimatorsData?.estimators ?? {};
@@ -274,11 +275,13 @@ export function formatAbsoluteDate(input: string | number | Date): string {
 /**
  * Converts markdown links to HTML anchor tags while escaping other HTML.
  * Converts [text](url) to <a href="url" target="_blank" rel="noopener noreferrer">text</a>
+ * only for http(s) URLs (WV-04); any other scheme (file:, command:, javascript:, ...)
+ * renders as the plain link text, with no anchor.
  */
 export function markdownToHtml(text: string): string {
-	let escaped = escapeHtml(text);
-	escaped = escaped.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
-	return escaped;
+	const escaped = escapeHtml(text);
+	return escaped.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_match, label: string, url: string) =>
+		isAllowedExternalUrl(url) ? `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>` : label);
 }
 
 /** Maps stage number (1–4) to its display label. */

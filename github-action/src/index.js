@@ -13,7 +13,9 @@ import { appendFileSync, readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 
 import { buildCommentBody } from './commentTemplate.js';
-import { sanitizeText } from './sanitize.js';
+import { finiteOrZero, formatOutputValue } from './outputs.js';
+import { redactSecrets } from './redact.js';
+import { isValidCliVersion, sanitizeText } from './sanitize.js';
 import { upsertPrComment } from './github.js';
 import { runWorkItemsJson } from './runCli.js';
 import { collectCloudAgentCredits } from './cloudAgent.js';
@@ -38,11 +40,12 @@ function setOutput(name, value) {
 	// well-formed output name — nothing here may be influenced by event/issue data.
 	if (!file || !isAbsolute(file)) { return; }
 	if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(name)) { throw new Error(`invalid output name: ${name}`); }
-	appendFileSync(file, `${name}=${String(value).replace(/\r?\n/g, ' ')}\n`);
+	appendFileSync(file, `${name}=${formatOutputValue(value)}\n`);
 }
 
 function fail(message) {
-	console.error(`[pr-ai-cost] ${message}`);
+	// Last line of defense for anything thrown below: never print either credential input.
+	console.error(`[pr-ai-cost] ${redactSecrets(message, [input('github-token'), input('sharing-server-token')])}`);
 	process.exitCode = 1;
 }
 
@@ -68,7 +71,10 @@ async function main() {
 	const serverUrl = input('sharing-server-url').replace(/\/$/, '');
 	const serverToken = input('sharing-server-token');
 	const windowDays = Number.parseInt(input('window-days', '30'), 10) || 30;
-	const cliVersion = input('cli-version', 'latest');
+	const cliVersion = input('cli-version', 'latest') || 'latest';
+	if (!isValidCliVersion(cliVersion)) {
+		throw new Error('invalid cli-version (expected an npm version such as 0.8.1, or a dist-tag such as latest)');
+	}
 	const includeCloudAgent = inputBool('include-cloud-agent', false);
 
 	const [owner, repo] = (process.env.GITHUB_REPOSITORY || '').split('/');
@@ -93,12 +99,12 @@ async function main() {
 	});
 	const totals = payload.totals ?? { sessions: 0, tokens: 0, interactions: 0 };
 	const local = {
-		sessions: totals.sessions ?? 0,
-		tokens: totals.tokens ?? 0,
-		interactions: totals.interactions ?? 0,
-		costUsd: totals.costUsd ?? 0,
-		copilotCredits: totals.copilotCredits ?? 0,
-		corrections: totals.corrections ?? 0,
+		sessions: finiteOrZero(totals.sessions),
+		tokens: finiteOrZero(totals.tokens),
+		interactions: finiteOrZero(totals.interactions),
+		costUsd: finiteOrZero(totals.costUsd),
+		copilotCredits: finiteOrZero(totals.copilotCredits),
+		corrections: finiteOrZero(totals.corrections),
 	};
 
 	// 2. Cloud-agent credits for the repo, via gh api (optional).
@@ -158,7 +164,7 @@ async function main() {
 	setOutput('pr-sessions', local.sessions);
 	setOutput('pr-tokens', local.tokens);
 	setOutput('pr-cost-usd', local.costUsd);
-	setOutput('pr-ai-credits', local.copilotCredits + cloud.aiCredits);
+	setOutput('pr-ai-credits', local.copilotCredits + finiteOrZero(cloud.aiCredits));
 	setOutput('pr-corrections', local.corrections);
 	setOutput('ai-spend-reported', reported);
 }

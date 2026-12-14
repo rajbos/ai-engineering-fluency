@@ -3,7 +3,7 @@
  * Analysis and aggregation functions extracted from CopilotTokenTracker.
  */
 import { analyzeHydraFusionSession, toHydraFusionRollup, isCopilotFusionAutoSession, resolveCopilotRouterModel } from './hydrafusion';
-export { mergeUsageAnalysis, mergeModelEfficiencyTokens } from './usageAnalysisMerge';
+export { mergeUsageAnalysis, mergeModelEfficiencyTokens, mergeSessionSpend } from './usageAnalysisMerge';
 import { MAX_PROMPT_LENGTH } from './repeatedTasks';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -29,7 +29,7 @@ import { isCopilotCliSessionPath, isJetBrainsSessionPath } from './adapters/adap
 import { detectJetBrainsModeFromContent, type JetBrainsMode } from './jetbrains';
 import type { IEcosystemAdapter } from './ecosystemAdapter';
 import { isAnalyzable } from './ecosystemAdapter';
-import { isUnsafeObjectKey } from './utils/protoGuard';
+import { addKeyedCount, isUnsafeObjectKey, ownEntry } from './utils/protoGuard';
 import { APPLY_PATCH_TOOLS, applyPatchText, countApplyPatchLines } from './editScopeFromToolCall';
 import { createLatencyHistogram, recordLatencyMs } from './latencyHistogram';
 import { DeltaSessionState, ParsedSessionJson, ResponseItemRaw, SessionRequestRaw, UsageAnalysisDeps, isParsedSessionJson } from './usageAnalysisTypes';
@@ -121,7 +121,7 @@ function _asuNormalizeTaskClassificationShares(analysis: SessionUsageAnalysis, s
 		return;
 	}
 
-	shares[analysis.taskClassification.primaryCategory] = (shares[analysis.taskClassification.primaryCategory] || 0) + remaining;
+	addKeyedCount(shares, analysis.taskClassification.primaryCategory, remaining);
 }
 
 function _asuFinalizeTaskClassificationPrimaryCategory(analysis: SessionUsageAnalysis, shares: Record<string, number>, delegationMin: number): void {
@@ -168,13 +168,13 @@ function recordToolOrMcpInvocation(
 		// Count as MCP tool
 		analysis.mcpTools.total++;
 		const serverName = extractMcpServerName(toolName, toolNameMap);
-		analysis.mcpTools.byServer[serverName] = (analysis.mcpTools.byServer[serverName] || 0) + 1;
+		addKeyedCount(analysis.mcpTools.byServer, serverName, 1);
 		const normalizedTool = normalizeMcpToolName(toolName);
-		analysis.mcpTools.byTool[normalizedTool] = (analysis.mcpTools.byTool[normalizedTool] || 0) + 1;
+		addKeyedCount(analysis.mcpTools.byTool, normalizedTool, 1);
 	} else {
 		// Count as regular tool call
 		analysis.toolCalls.total++;
-		analysis.toolCalls.byTool[toolName] = (analysis.toolCalls.byTool[toolName] || 0) + 1;
+		addKeyedCount(analysis.toolCalls.byTool, toolName, 1);
 	}
 }
 
@@ -210,11 +210,11 @@ export function recordToolOutcome(
 	const key = server ?? toolName;
 	if (success !== undefined) {
 		const completed = maps.completed();
-		completed[key] = (completed[key] || 0) + 1;
+		addKeyedCount(completed, key, 1);
 	}
 	if (success === false) {
 		const failures = maps.failures();
-		failures[key] = (failures[key] || 0) + 1;
+		addKeyedCount(failures, key, 1);
 	}
 	if (durationMs !== undefined && Number.isFinite(durationMs) && durationMs >= 0) {
 		const latency = maps.latency();
@@ -268,7 +268,7 @@ function _pdsaProcessRequest(
 	incrementModeUsage(sessionModeType, analysis.modeUsage);
 	if (request.agent?.id) {
 		analysis.toolCalls.total++;
-		analysis.toolCalls.byTool[request.agent.id] = (analysis.toolCalls.byTool[request.agent.id] || 0) + 1;
+		addKeyedCount(analysis.toolCalls.byTool, request.agent.id, 1);
 	}
 	analyzeRequestContext(request, analysis.contextReferences);
 	_pdsaProcessResponses(request, analysis, deps.toolNameMap);
@@ -333,7 +333,7 @@ function _pdsaExtractThinkingEffort(lines: string[], requests: SessionRequestRaw
 	if (defaultEffort === null && effortByRequestId.size === 0) { return; }
 	const byEffort: { [effort: string]: number } = {};
 	for (const [, effort] of effortByRequestId) {
-		byEffort[effort] = (byEffort[effort] || 0) + 1;
+		addKeyedCount(byEffort, effort, 1);
 	}
 	if (effortByRequestId.size === 0 && defaultEffort !== null) {
 		byEffort[defaultEffort] = requests.length;
@@ -493,7 +493,7 @@ function _pjsrProcessResponseItem(
 		for (const serverId of responseItem.didStartServerIds) {
 			analysis.mcpTools.total++;
 			const server = lookupMcpServerName(serverId, deps.toolNameMap) ?? serverId;
-			analysis.mcpTools.byServer[server] = (analysis.mcpTools.byServer[server] || 0) + 1;
+			addKeyedCount(analysis.mcpTools.byServer, server, 1);
 		}
 	}
 	if (responseItem.kind === 'inlineReference' && responseItem.inlineReference) {
@@ -583,7 +583,7 @@ export async function readClaudeCodeEventsForAnalysis(sessionFilePath: string): 
 export function addSkillCall(analysis: SessionUsageAnalysis, skillName: string): void {
 	if (!analysis.skillCalls) { analysis.skillCalls = { total: 0, byName: {} }; }
 	analysis.skillCalls.total++;
-	analysis.skillCalls.byName[skillName] = (analysis.skillCalls.byName[skillName] || 0) + 1;
+	addKeyedCount(analysis.skillCalls.byName, skillName, 1);
 }
 
 /**
@@ -749,7 +749,7 @@ function _asuProcessResponseItems(items: ResponseItemRaw[], analysis: SessionUsa
 		if (item.kind === 'toolInvocationSerialized' || item.kind === 'prepareToolInvocation') {
 			analysis.toolCalls.total++;
 			const toolName = _asuExtractToolName(item);
-			analysis.toolCalls.byTool[toolName] = (analysis.toolCalls.byTool[toolName] || 0) + 1;
+			addKeyedCount(analysis.toolCalls.byTool, toolName, 1);
 		}
 	}
 }
@@ -762,7 +762,7 @@ function _asuProcessResponseUpdates(items: unknown[], analysis: SessionUsageAnal
 		if (item.kind === 'toolInvocationSerialized') {
 			analysis.toolCalls.total++;
 			const toolName = _asuExtractToolName(item);
-			analysis.toolCalls.byTool[toolName] = (analysis.toolCalls.byTool[toolName] || 0) + 1;
+			addKeyedCount(analysis.toolCalls.byTool, toolName, 1);
 		}
 	}
 }
@@ -773,7 +773,7 @@ function _asuProcessRequest(request: any, analysis: SessionUsageAnalysis, sessio
 	if (request.requestId) { incrementModeUsage(sessionMode, analysis.modeUsage); }
 	if (request.agent?.id) {
 		analysis.toolCalls.total++;
-		analysis.toolCalls.byTool[request.agent.id] = (analysis.toolCalls.byTool[request.agent.id] || 0) + 1;
+		addKeyedCount(analysis.toolCalls.byTool, request.agent.id, 1);
 	}
 	analyzeRequestContext(request, analysis.contextReferences);
 	if (request.response && Array.isArray(request.response)) {
@@ -820,7 +820,7 @@ export function analyzeCliAttachments(attachments: unknown, refs: ContextReferen
 		if (typeof displayName !== 'string') { continue; }
 		if (/clipboard\.png$/i.test(displayName)) {
 			// Clipboard image pasted into the CLI chat
-			refs.byKind['copilot.image'] = (refs.byKind['copilot.image'] || 0) + 1;
+			addKeyedCount(refs.byKind, 'copilot.image', 1);
 		} else if (/^\d+ lines$/.test(displayName) || /\.[a-z0-9]+$/i.test(displayName)) {
 			// @file reference: either 'N lines' (code file) or 'filename.ext' (doc/text file)
 			refs.file++;
@@ -871,7 +871,7 @@ function _asuProcessCliEvents(event: any, cliState: AsuCliState, analysis: Sessi
 	if (event.type === 'user.message') {
 		cliState.requestCount++;
 		const effort = typeof event.data?.reasoningEffort === 'string' ? event.data.reasoningEffort : cliState.defaultEffort;
-		if (effort) { cliState.effortByRequest[effort] = (cliState.effortByRequest[effort] || 0) + 1; }
+		if (effort) { addKeyedCount(cliState.effortByRequest, effort, 1); }
 		cliState.efficiencyTurns.push(_asuCreateEfficiencyTurn(event, cliState));
 		analyzeCliAttachments(event.data?.attachments, analysis.contextReferences);
 		_asuHandleUserMessageMode(jetBrainsMode, analysis);
@@ -983,9 +983,9 @@ function _asuHandleMcpToolEvent(event: any, analysis: SessionUsageAnalysis, tool
 	analysis.mcpTools.total++;
 	const serverName = taggedServer || 'unknown';
 	const mcpToolName = event.data?.toolName || event.toolName || 'unknown';
-	analysis.mcpTools.byServer[serverName] = (analysis.mcpTools.byServer[serverName] || 0) + 1;
+	addKeyedCount(analysis.mcpTools.byServer, serverName, 1);
 	const normalizedMcpTool = normalizeMcpToolName(mcpToolName);
-	analysis.mcpTools.byTool[normalizedMcpTool] = (analysis.mcpTools.byTool[normalizedMcpTool] || 0) + 1;
+	addKeyedCount(analysis.mcpTools.byTool, normalizedMcpTool, 1);
 }
 
 /** Handle tool.call / tool.result / mcp.tool.call events. */
@@ -1069,9 +1069,11 @@ function _asuAddFileLoc(filePath: string, linesAdded: number, linesRemoved: numb
 	cliState.editedFilePaths.add(filePath);
 	const ext = normalizeExtension(filePath);
 	if (!analysis.editScope!.languageUsage) { analysis.editScope!.languageUsage = {}; }
-	if (!analysis.editScope!.languageUsage[ext]) { analysis.editScope!.languageUsage[ext] = { linesAdded: 0, linesRemoved: 0 }; }
-	analysis.editScope!.languageUsage[ext].linesAdded += linesAdded;
-	analysis.editScope!.languageUsage[ext].linesRemoved += linesRemoved;
+	// A file named e.g. `__proto__` yields that "extension" — skip it (see protoGuard.ts).
+	const entry = ownEntry(analysis.editScope!.languageUsage, ext, () => ({ linesAdded: 0, linesRemoved: 0 }));
+	if (!entry) { return; }
+	entry.linesAdded += linesAdded;
+	entry.linesRemoved += linesRemoved;
 }
 
 /**
@@ -1124,7 +1126,7 @@ function _asuHandleToolComplete(event: any, cliState: AsuCliState, analysis: Ses
 	if (!resultText) { return; }
 	const tokens = estimateTokensFromText(resultText);
 	if (!analysis.toolCalls.outputTokensByTool) { analysis.toolCalls.outputTokensByTool = {}; }
-	analysis.toolCalls.outputTokensByTool[pending.toolName] = (analysis.toolCalls.outputTokensByTool[pending.toolName] || 0) + tokens;
+	addKeyedCount(analysis.toolCalls.outputTokensByTool, pending.toolName, tokens);
 }
 
 /** Mark the efficiency tool call of a completed call as failed (correction detection). */

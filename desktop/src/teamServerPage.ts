@@ -3,6 +3,8 @@
  * the main process only through the `window.teamServer` bridge (teamServerPreload.ts).
  */
 
+import { randomBytes } from 'crypto';
+
 const PROFILE_OPTIONS: Array<{ value: string; label: string }> = [
     { value: 'teamAnonymized', label: 'Team, anonymized: hashed workspace/machine IDs, no names' },
     { value: 'teamPseudonymous', label: 'Team, pseudonymous: hashed IDs, names only if allowed below' },
@@ -11,10 +13,12 @@ const PROFILE_OPTIONS: Array<{ value: string; label: string }> = [
 ];
 
 export function buildTeamServerPageHtml(dark: boolean): string {
+    // The inline script runs only with this per-page nonce, like every other panel (WV-03).
+    const nonce = randomBytes(16).toString('base64');
     const options = PROFILE_OPTIONS.map(o => `<option value="${o.value}">${o.label}</option>`).join('');
     return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';">
 <title>Team Server</title>
 <style>
   :root { color-scheme: ${dark ? 'dark' : 'light'}; --bg: ${dark ? '#1f1f1f' : '#ffffff'}; --fg: ${dark ? '#cccccc' : '#1f1f1f'};
@@ -75,7 +79,7 @@ the same data the VS Code extension's Team Server sync sends. Session content is
   <div class="row"><button id="syncNow">Upload now</button></div>
 </fieldset>
 
-<script>
+<script nonce="${nonce}">
 const api = window.teamServer;
 const $ = (id) => document.getElementById(id);
 function fmtTime(ms) { return ms ? new Date(ms).toLocaleString() : ''; }

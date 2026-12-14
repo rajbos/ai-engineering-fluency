@@ -4,14 +4,16 @@
  */
 import { createLatencyHistogram, mergeLatencyHistogram } from './latencyHistogram';
 import { addHydraFusionRollup, createEmptyHydraFusionRollup } from './hydrafusion';
-import type { SessionUsageAnalysis, SessionDurationData, ModelUsage, UsageAnalysisPeriod, ModelPricing, LatencyHistogram, VendorSessionStats, VendorToolOutcomes, ModelEfficiencyUsage } from './types';
+import type { SessionUsageAnalysis, SessionDurationData, ModelUsage, UsageAnalysisPeriod, ModelPricing, SessionFileCache, LatencyHistogram, VendorSessionStats, VendorToolOutcomes, ModelEfficiencyUsage } from './types';
 import { mergeAutonomyUsage } from './autonomy';
 import { totalModeInteractions } from './surfaceProfile';
 import { mergeAgentUsage } from './agentUsage';
 import { TASK_CATEGORIES } from './taskClassification';
+import { mergeTaskCategoryCost } from './taskCategoryCost';
 import { mergeModelEfficiency, applyModelUsageToEfficiency } from './modelEfficiency';
 import { mergeCorrectionCounts, summarizeCorrectionMoments } from './correctionDetection';
 import { createEmptyCacheBreakagePeriodStats, mergeCacheBreakageIntoPeriod } from './cacheBreakage';
+import { addKeyedCount, ownEntry } from './utils/protoGuard';
 
 
 function _asuEnsureTaskCategoryMaps(period: UsageAnalysisPeriod): void {
@@ -26,12 +28,12 @@ function _asuEnsureTaskCategoryMaps(period: UsageAnalysisPeriod): void {
 function _muaMergeTaskCategories(period: UsageAnalysisPeriod, analysis: SessionUsageAnalysis): void {
 	_asuEnsureTaskCategoryMaps(period);
 	const primary = analysis.taskClassification?.primaryCategory ?? 'Conversation';
-	period.taskCategoryPrimarySessions![primary] = (period.taskCategoryPrimarySessions![primary] || 0) + 1;
+	addKeyedCount(period.taskCategoryPrimarySessions!, primary, 1);
 	const shares = analysis.taskClassification?.categoryShares;
 	for (const category of TASK_CATEGORIES) {
 		const share = shares?.[category] ?? 0;
 		if (share <= 0) { continue; }
-		period.taskCategoryWeightedSessions![category] = (period.taskCategoryWeightedSessions![category] || 0) + share;
+		addKeyedCount(period.taskCategoryWeightedSessions!, category, share);
 	}
 }
 
@@ -124,7 +126,7 @@ function _muaMergeThinkingEffort(period: UsageAnalysisPeriod, analysis: SessionU
 	period.thinkingEffortUsage.sessionCount++;
 	period.thinkingEffortUsage.switchCount += analysis.thinkingEffort.switchCount;
 	for (const [effort, count] of Object.entries(analysis.thinkingEffort.byEffort)) {
-		period.thinkingEffortUsage.byEffort[effort] = (period.thinkingEffortUsage.byEffort[effort] || 0) + count;
+		addKeyedCount(period.thinkingEffortUsage.byEffort, effort, count);
 	}
 }
 
@@ -136,7 +138,7 @@ const CONTEXT_REF_NUMERIC_KEYS = [
 
 function _muaMergeCountMap(target: Record<string, number>, source: Record<string, number>): void {
 	for (const [key, count] of Object.entries(source)) {
-		target[key] = (target[key] || 0) + count;
+		addKeyedCount(target, key, count);
 	}
 }
 
@@ -250,6 +252,30 @@ export function mergeModelEfficiencyTokens(
 	applyModelUsageToEfficiency(period.modelEfficiency, modelUsage, modelPricing, sessionEfficiency);
 }
 
+/**
+ * Fold one cached session's spend into a period: its per-model efficiency tokens
+ * ({@link mergeModelEfficiencyTokens}) and its tokens, sessions and cost per task category
+ * (`taskCategoryCost.ts`). `weights.tokens` is the session's token total and
+ * `weights.sessionWeight` is 1 for a session, 0 for a sub-agent transcript.
+ */
+export function mergeSessionSpend(
+	period: UsageAnalysisPeriod,
+	session: Pick<SessionFileCache, 'modelUsage' | 'taskCategory' | 'taskCategoryShares' | 'copilotExactCostDollars'>,
+	sessionEfficiency: ModelEfficiencyUsage | undefined,
+	weights: { tokens: number; sessionWeight: number },
+	modelPricing: { [key: string]: ModelPricing },
+): void {
+	mergeModelEfficiencyTokens(period, session.modelUsage, modelPricing, sessionEfficiency);
+	mergeTaskCategoryCost(period, {
+		tokens: weights.tokens,
+		modelUsage: session.modelUsage,
+		taskCategory: session.taskCategory,
+		taskCategoryShares: session.taskCategoryShares,
+		exactCostDollars: session.copilotExactCostDollars,
+		sessionWeight: weights.sessionWeight,
+	}, modelPricing);
+}
+
 /** Count the session's interactions under its editor, for surface-aware fluency scoring (`surfaceProfile.ts`). */
 function _muaMergeEditorInteractions(period: UsageAnalysisPeriod, analysis: SessionUsageAnalysis, editor: string | undefined): void {
 	if (!editor || editor === 'Unknown') { return; }
@@ -303,12 +329,12 @@ export function mergeUsageAnalysis(period: UsageAnalysisPeriod, analysis: Sessio
 	_muaMergeEditorInteractions(period, analysis, editor);
 	period.toolCalls.total += analysis.toolCalls.total;
 	for (const [tool, count] of Object.entries(analysis.toolCalls.byTool)) {
-		period.toolCalls.byTool[tool] = (period.toolCalls.byTool[tool] || 0) + count;
+		addKeyedCount(period.toolCalls.byTool, tool, count);
 	}
 	if (analysis.toolCalls.outputTokensByTool) {
 		if (!period.toolCalls.outputTokensByTool) { period.toolCalls.outputTokensByTool = {}; }
 		for (const [tool, tokens] of Object.entries(analysis.toolCalls.outputTokensByTool)) {
-			period.toolCalls.outputTokensByTool[tool] = (period.toolCalls.outputTokensByTool[tool] || 0) + tokens;
+			addKeyedCount(period.toolCalls.outputTokensByTool, tool, tokens);
 		}
 	}
 	_muaMergeToolOutcomes(period, analysis);
@@ -316,16 +342,16 @@ export function mergeUsageAnalysis(period: UsageAnalysisPeriod, analysis: Sessio
 	_muaMergeContextRefs(period, analysis);
 	period.mcpTools.total += analysis.mcpTools.total;
 	for (const [server, count] of Object.entries(analysis.mcpTools.byServer)) {
-		period.mcpTools.byServer[server] = (period.mcpTools.byServer[server] || 0) + count;
+		addKeyedCount(period.mcpTools.byServer, server, count);
 	}
 	for (const [tool, count] of Object.entries(analysis.mcpTools.byTool)) {
-		period.mcpTools.byTool[tool] = (period.mcpTools.byTool[tool] || 0) + count;
+		addKeyedCount(period.mcpTools.byTool, tool, count);
 	}
 	if (analysis.skillCalls) {
 		if (!period.skillCalls) { period.skillCalls = { total: 0, byName: {} }; }
 		period.skillCalls.total += analysis.skillCalls.total;
 		for (const [name, count] of Object.entries(analysis.skillCalls.byName)) {
-			period.skillCalls.byName[name] = (period.skillCalls.byName[name] || 0) + count;
+			addKeyedCount(period.skillCalls.byName, name, count);
 		}
 	}
 	_muaMergeModelSwitching(period, analysis);
@@ -370,7 +396,7 @@ function _muaMergeToolOutcomes(period: UsageAnalysisPeriod, analysis: SessionUsa
 function _muaSumCounts(into: { [key: string]: number } | undefined, from: { [key: string]: number }): { [key: string]: number } {
 	const target = into ?? {};
 	for (const [key, count] of Object.entries(from)) {
-		target[key] = (target[key] || 0) + count;
+		addKeyedCount(target, key, count);
 	}
 	return target;
 }
@@ -382,7 +408,8 @@ function _muaMergeHistograms(
 ): { [key: string]: LatencyHistogram } {
 	const target = into ?? {};
 	for (const [key, histogram] of Object.entries(from)) {
-		mergeLatencyHistogram(target[key] ??= createLatencyHistogram(), histogram);
+		const entry = ownEntry(target, key, createLatencyHistogram);
+		if (entry) { mergeLatencyHistogram(entry, histogram); }
 	}
 	return target;
 }

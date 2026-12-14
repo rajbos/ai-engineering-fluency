@@ -71,6 +71,11 @@ a group carry the same payload and are never summed twice.
 - **Correction hotspots** answer "where do we keep correcting the agent?", per repository
   (readable names only; hashed-ID rows fold into one fixed "Unnamed workspaces" bucket) as
   moments, sessions with corrections and their share of the repository's sessions.
+  A per-repository drill-down (`corrections.trendsByRepository`, issue #3047) charts one
+  listed repository's daily correction moments as the team total next to the viewer's own
+  series — the same label + team aggregate + own pairing, never a per-peer series, and
+  bounded to the repositories already in the table (top 20). The chart payload carries
+  numeric arrays only; repository labels stay in the escaped `<select>` options.
 - **Skill and MCP adoption** answer "what is the team actually using?": calls and distinct
   uploader counts per skill / MCP server, plus an adoption share for MCP servers.
 - **Team fluency distribution** is computed server-side from the stored fluency-score
@@ -83,6 +88,14 @@ a group carry the same payload and are never summed twice.
   the same representative-row dedup as the totals, so multi-model days are not
   double-counted. Only the server-generated ISO day and two counts per point leave the
   database — no labels, no identity.
+- **Practice deltas** (`practice.deltas` in the projection, issue #3046, no new upload
+  field) compare each practice signal — correction moments, skill calls, skill-candidate
+  sessions and MCP calls — in the selected period with the N UTC dates immediately before
+  it (`previousStartDay`..`previousEndDay`). Each signal carries only six numbers: the team
+  total and your own total for both windows, plus the change percentage for each (`null`
+  when the previous window was zero). Totals use the same dedup as the trends and tables.
+  No labels, no peer rows, no per-peer deltas; `/team` renders them in the "Change vs
+  previous N days" card.
 - **Admin named practice view**: `/admin` (already the named surface) additionally lists
   these aggregates per GitHub login — skill-candidate sessions, distinct candidate
   hashes, correction totals and the top skills (≤5) — via `getAdminPracticeRows` joining

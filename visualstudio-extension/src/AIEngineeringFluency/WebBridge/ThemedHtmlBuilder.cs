@@ -30,14 +30,17 @@ namespace AIEngineeringFluency.WebBridge
         /// </summary>
         public static string Build(string view, string statsJson)
         {
+            // Every inline and bundle <script> carries this per-page nonce and the CSP
+            // allows nothing else, so injected markup cannot run script (WV-03).
+            var nonce     = NewNonce();
             var shim      = LoadShim();
             string themeCss;
             try   { themeCss = BuildThemeCss(); }
             catch { themeCss = BuildFallbackThemeCss(); }
             var globalKey  = ViewToGlobalKey(view);
-            var vsHideJs   = BuildVsHideScript(view);
-            var jsonGlobals = BuildJsonGlobalsScript();
-            var localizationScript = BuildLocalizationScript(globalKey);
+            var vsHideJs   = BuildVsHideScript(view, nonce);
+            var jsonGlobals = BuildJsonGlobalsScript(nonce);
+            var localizationScript = BuildLocalizationScript(globalKey, nonce);
 
             // Prevent </script> injection in the JSON payload (OWASP XSS defence)
             var safeJson = statsJson.Replace("<", "\\u003c").Replace(">", "\\u003e");
@@ -48,7 +51,7 @@ namespace AIEngineeringFluency.WebBridge
 <meta charset=""UTF-8"">
 <meta http-equiv=""Content-Security-Policy""
       content=""default-src 'none';
-               script-src https://copilot-tracker.local 'unsafe-inline';
+               script-src 'nonce-{nonce}';
                style-src  'unsafe-inline';
                img-src    data: https:;
                connect-src 'none';"">
@@ -70,10 +73,10 @@ html, body {{ margin: 0; padding: 0; height: 100%; overflow: auto; }}
    we do not ship: the Export dropdown (image/PDF/PPTX) and Share-to-Issue (GitHub auth). */
 #btn-export-toggle, .export-dropdown-container, #export-dropdown, #btn-share-issue {{ display: none !important; }}
 </style>
-<script>
+<script nonce=""{nonce}"">
 {shim}
 </script>
-<script>
+<script nonce=""{nonce}"">
 window.{globalKey} = {safeJson};
 </script>
 {localizationScript}
@@ -81,9 +84,9 @@ window.{globalKey} = {safeJson};
 </head>
 <body>
 <div id=""root""></div>
-<script src=""https://copilot-tracker.local/{view}.js""></script>
+<script nonce=""{nonce}"" src=""https://copilot-tracker.local/{view}.js""></script>
 {vsHideJs}
-<script>
+<script nonce=""{nonce}"">
 // Relay unhandled JS errors back to the VS extension output window
 (function(){{
   window.onerror = function(msg, src, line, col) {{
@@ -107,16 +110,16 @@ window.{globalKey} = {safeJson};
         /// bundle has rendered them into the DOM.  Uses a MutationObserver so it still
         /// works even when the bundle renders asynchronously.
         /// </summary>
-        internal static string BuildVsHideScript(string view)
+        internal static string BuildVsHideScript(string view, string nonce)
         {
-            if (view == "maturity") { return BuildVsHideScriptMaturity(); }
+            if (view == "maturity") { return BuildVsHideScriptMaturity(nonce); }
             if (view != "usage") { return string.Empty; }
 
             // Hide the Customization Files section, the Missed Potential section, and the
             // Repository Hygiene section — none of which have data in Visual Studio.
             // Also hide the Workspace Health, Repository PRs, Cloud Agent, and Insights tabs
             // as those require GitHub auth / backend data not available in Visual Studio.
-            return @"<script>
+            return @"<script nonce=""" + nonce + @""">
 (function () {
   function hideUnsupportedSections() {
     // Hide the repo-hygiene-section by class (always present)
@@ -167,11 +170,11 @@ window.{globalKey} = {safeJson};
         /// Returns a JS block for the maturity view that rewrites VS Code-specific MCP
         /// registry links to IDE-neutral GitHub Copilot docs links.
         /// </summary>
-        private static string BuildVsHideScriptMaturity()
+        private static string BuildVsHideScriptMaturity(string nonce)
         {
             // Replace "VS Code MCP registry" anchor text/hrefs with the GitHub Copilot MCP docs.
             // Done via MutationObserver so it runs after the bundle renders asynchronously.
-            return @"<script>
+            return @"<script nonce=""" + nonce + @""">
 (function () {
   var GITHUB_MCP_DOCS = 'https://docs.github.com/en/copilot/customizing-copilot/using-model-context-protocol-with-github-copilot';
 
@@ -291,6 +294,19 @@ html, body {{
 
         // ── Private helpers ────────────────────────────────────────────────────
 
+        /// <summary>
+        /// A fresh CSP nonce: 16 cryptographically random bytes, base64-encoded.
+        /// </summary>
+        internal static string NewNonce()
+        {
+            var bytes = new byte[16];
+            using (var rng = System.Security.Cryptography.RandomNumberGenerator.Create())
+            {
+                rng.GetBytes(bytes);
+            }
+            return Convert.ToBase64String(bytes);
+        }
+
         internal static string ViewToGlobalKey(string view)
             => view switch
             {
@@ -338,7 +354,7 @@ html, body {{
         /// script) when the sidecar is missing, matching BuildJsonGlobalsScript's
         /// tolerance of a first run before the webview build has produced its files.
         /// </remarks>
-        private static string BuildLocalizationScript(string globalKey)
+        private static string BuildLocalizationScript(string globalKey, string nonce)
         {
             try
             {
@@ -349,7 +365,7 @@ html, body {{
                     var dictionary = File.ReadAllText(filePath)
                         .Replace("<", "\\u003c")
                         .Replace(">", "\\u003e");
-                    return "<script>" + Environment.NewLine
+                    return "<script nonce=\"" + nonce + "\">" + Environment.NewLine
                          + "(function () { var d = window." + globalKey + ";"
                          + " if (d && typeof d === 'object') { d.localization = " + dictionary + "; } })();" + Environment.NewLine
                          + "</script>";
@@ -419,7 +435,7 @@ html, body {{
         /// The webview bundles read these globals instead of bundling the JSON inline.
         /// Falls back gracefully if any file is missing (e.g. first run before build).
         /// </summary>
-        private static string BuildJsonGlobalsScript()
+        private static string BuildJsonGlobalsScript(string nonce)
         {
             try
             {
@@ -435,7 +451,7 @@ html, body {{
                     ("automaticTools.json",  "__AUTOMATIC_TOOLS__"),
                 };
 
-                var sb = new System.Text.StringBuilder("<script>\n");
+                var sb = new System.Text.StringBuilder("<script nonce=\"" + nonce + "\">\n");
                 foreach (var (file, key) in entries)
                 {
                     var filePath = Path.Combine(webviewDir, file);

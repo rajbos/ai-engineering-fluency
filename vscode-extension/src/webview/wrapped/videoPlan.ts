@@ -1,16 +1,20 @@
 // What the Wrapped video shows: the story's slides without the names that are private, and how
 // long each one stays up.
 import type { WrappedPeriodData } from '../../../../src/wrappedData';
+import { isMcpTool } from '../../../../src/utils/toolUtils';
 import { localize, localizeFormat } from '../shared/localization';
 import { buildSlides, slideSeconds, type WrappedSlide } from './slides';
 
 /**
- * The period without the names that must not be in a video meant for sharing. Repository names are
- * removed from the data rather than hidden on the slide, so no slide can show one; skill and MCP
- * server names go too, because people name those after their projects. The counts stay.
+ * The period without the names that must not be in a video or summary card meant for sharing.
+ * Repository names are removed from the data rather than hidden on the slide, so no slide can show
+ * one; skill and MCP server names go too, because people name those after their projects. A tool
+ * the name map does not know keeps its raw id in the tools ranking, and a raw MCP tool id
+ * (`mcp__<server>__<tool>`) carries its server's name, so those entries go as well. The counts stay.
  */
 export function videoPeriod(period: WrappedPeriodData): WrappedPeriodData {
-	return { ...period, repositories: [], habits: { ...period.habits, skills: [], mcpServers: [] } };
+	const tools = period.habits.tools.filter(tool => !isMcpTool(tool.name));
+	return { ...period, repositories: [], habits: { ...period.habits, tools, skills: [], mcpServers: [] } };
 }
 
 /** The slides of the video, in story order. */

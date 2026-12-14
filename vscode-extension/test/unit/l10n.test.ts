@@ -165,6 +165,36 @@ test('l10n: customization files table controls resolve in English and zh-cn', ()
 	}
 });
 
+test('l10n: cost by task category strings resolve in English and zh-cn', () => {
+	const translations: Array<[string, string, string]> = [
+		['usage.taskCost.title', 'Cost by Task Category', '按任务类别的成本'],
+		['usage.taskCost.col.category', 'Task', '任务'],
+		['usage.taskCost.col.cost', 'Est. cost', '估算成本'],
+		['usage.taskCost.col.costShare', 'Cost share', '成本占比'],
+		['usage.taskCost.col.tokens', 'Tokens', 'Token'],
+		['usage.taskCost.col.tokenShare', 'Token share', 'Token 占比'],
+		['usage.taskCost.col.sessions', 'Sessions', '会话'],
+		['usage.taskCost.col.sessions.title', 'Weighted: a session split 60/40 across two categories counts 0.6 and 0.4.', '加权：按 60/40 拆分到两个类别的会话分别计为 0.6 和 0.4。'],
+		['usage.taskCost.col.costPerSession', 'Cost / session', '每会话成本'],
+		['usage.taskCost.total', 'Total', '合计'],
+		['usage.taskCost.empty', 'No classified sessions in this period.', '此期间没有已分类的会话。'],
+	];
+	for (const [key, english] of translations) {
+		assert.equal(t(key), english, key);
+	}
+	assert.match(t('usage.taskCost.subtitle'), /exact Copilot billing/);
+	assert.equal(t('usage.taskCost.gapNote', 'Delegation', '40%', '20%'), 'Delegation takes 40% of the cost but only 20% of the tokens: it runs on more expensive models.');
+	mock.setLanguage('zh-cn');
+	try {
+		for (const [key, , chinese] of translations) {
+			assert.equal(t(key), chinese, key);
+		}
+		assert.equal(t('usage.taskCost.gapNote', 'Delegation', '40%', '20%'), 'Delegation 占成本的 40%，但只占 token 的 20%：它运行在更昂贵的模型上。');
+	} finally {
+		mock.setLanguage('en');
+	}
+});
+
 test('l10n: tool × period table strings resolve in English and zh-cn', () => {
 	const translations: Array<[string, string, string]> = [
 		['usage.toolPeriod.colTool', 'Tool', '工具'],
@@ -443,6 +473,22 @@ test('l10n: AI Readiness command and navigation labels resolve in both languages
 		assert.equal(t('whatsNew.release.0.19.0.headline'), "使用分析现在按“使用”“工作区”“GitHub”“辅导”分组，各部分按区块排列；图表视图显示官方编辑器图标，并为每个已登录的 GitHub 账户显示 Copilot 预算。");
 		assert.equal(t('whatsNew.feature.usage.group-tabs.title'), "分组标签页");
 		assert.equal(t('whatsNew.feature.usage.group-tabs.description'), "使用分析的十个标签页现在归入四个分组标签（使用、工作区、GitHub、辅导），“我的活动”则分为概览、支出与模型、上下文三个区块。");
+	} finally {
+		mock.setLanguage('en');
+	}
+});
+
+test('l10n: What\'s New Wrapped and Work view features resolve in English and zh-cn', () => {
+	assert.equal(t('whatsNew.feature.wrapped.view.title'), 'Wrapped');
+	assert.match(t('whatsNew.feature.wrapped.view.description'), /^Your year, last 90 days or last 30 days as a story of animated slides/);
+	assert.equal(t('whatsNew.feature.work-items.view.title'), 'Work view');
+	assert.match(t('whatsNew.feature.work-items.view.description'), /^Groups the agent sessions of the last 30 days into work items/);
+	mock.setLanguage('zh-cn');
+	try {
+		assert.equal(t('whatsNew.feature.wrapped.view.title'), '年度回顾 (Wrapped)');
+		assert.match(t('whatsNew.feature.wrapped.view.description'), /^以动画幻灯片故事的形式回顾你的一年/);
+		assert.equal(t('whatsNew.feature.work-items.view.title'), '工作视图');
+		assert.match(t('whatsNew.feature.work-items.view.description'), /^将最近 30 天的智能体会话/);
 	} finally {
 		mock.setLanguage('en');
 	}
@@ -3191,6 +3237,23 @@ test('l10n: the diagnostics Usage Sources tab resolves every string in English a
 			assert.equal(t(`diagnostics.usageSources.${key}`), text);
 			assert.deepEqual(placeholders(text), placeholders(english[key]), `${key} keeps the same placeholders in zh-cn`);
 		}
+	} finally {
+		mock.setLanguage('en');
+	}
+});
+
+test('l10n: team skill candidate prompt resolves in English and zh-cn', () => {
+	try {
+		mock.setLanguage('en');
+		assert.equal(t('teamSkillCandidate.prompt', 'fix the tests', 3),
+			'You often start sessions with \u201cfix the tests\u201d, and 3 teammates repeat the same task. Turn it into a skill everyone can reuse?');
+		assert.equal(t('teamSkillCandidate.draftSkill'), 'Draft skill');
+		assert.equal(t('teamSkillCandidate.notThisOne'), 'Not this task');
+		mock.setLanguage('zh-cn');
+		assert.equal(t('teamSkillCandidate.prompt', 'fix the tests', 3),
+			'您经常以\u201cfix the tests\u201d开始会话，另有 3 位队友重复执行相同的任务。要将其转换为大家都能复用的技能吗？');
+		assert.equal(t('teamSkillCandidate.draftSkill'), '起草技能');
+		assert.equal(t('teamSkillCandidate.notThisOne'), '不是这个任务');
 	} finally {
 		mock.setLanguage('en');
 	}

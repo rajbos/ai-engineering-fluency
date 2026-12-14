@@ -404,7 +404,15 @@ namespace AIEngineeringFluency.ToolWindow
             if (!uri.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
                 !uri.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
             {
-                return; // about:, data:, etc. — let WebView2 handle it
+                // about: and data: are how NavigateToString loads our own HTML. Any other
+                // scheme (file:, OS protocol handlers such as ms-msdt:) is refused (WV-04).
+                if (!uri.StartsWith("about:", StringComparison.OrdinalIgnoreCase) &&
+                    !uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+                {
+                    e.Cancel = true;
+                    Utilities.OutputLogger.LogWarning("Blocked a webview navigation with a disallowed scheme.");
+                }
+                return;
             }
             if (uri.IndexOf(VirtualHost, StringComparison.OrdinalIgnoreCase) >= 0)
             {
@@ -429,7 +437,16 @@ namespace AIEngineeringFluency.ToolWindow
         /// <summary>Launches <paramref name="url"/> in the default system browser.</summary>
         private static void OpenInBrowser(string url)
         {
-            if (string.IsNullOrWhiteSpace(url)) { return; }
+            if (!Utilities.ExternalLinkPolicy.IsAllowed(url))
+            {
+                // WV-04: never hand file:, command:, javascript: or OS protocol-handler
+                // URLs from the webview to the shell.
+                if (!string.IsNullOrWhiteSpace(url))
+                {
+                    Utilities.OutputLogger.LogWarning("Refused to open a webview link with a disallowed scheme.");
+                }
+                return;
+            }
             try
             {
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url)

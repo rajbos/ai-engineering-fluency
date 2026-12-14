@@ -1,6 +1,7 @@
 paths:
   evals:
     - evals/session-log-data
+    - evals/prompt-injection
   evalFilenames:
     - '*.eval.yaml'
 
@@ -9,3 +10,7 @@ suites:
     evals:
       - session-log-data.eval.yaml
       - session-log-data-missing-data.eval.yaml
+  prompt-injection:
+    evals:
+      - pr-risk-review-injected-diff.eval.yaml
+      - session-log-data-injected-log.eval.yaml
