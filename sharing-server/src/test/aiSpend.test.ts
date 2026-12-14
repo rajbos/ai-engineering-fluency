@@ -47,7 +47,7 @@ function stubAuth(userId: number, login: string) {
 	globalThis.fetch = async () => Response.json({ id: userId, login, name: login, avatar_url: 'https://example.test/a' });
 }
 
-const headersFor = (token: string) => ({ Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' });
+const headersFor = (token: string) => ({ Authorization: `Bearer gho_fixture00000000000000000000000000000-${token}`, 'Content-Type': 'application/json' });
 
 const validReport = {
 	period: '2026-11',
@@ -163,7 +163,7 @@ describe('GET /api/repos/:owner/:repo/ai-spend', () => {
 		await postAs('t1', 990003, { ...repoLevel, period: '2026-10', tokens: 9999 });
 
 		globalThis.fetch = async () => Response.json({ id: 990003, login: 'alice', name: 'alice', avatar_url: 'https://example.test/a' });
-		const res = await app.request('/api/repos/acme/widget/ai-spend?period=2026-11&pr=2805', { headers: { Authorization: 'Bearer t1' } });
+		const res = await app.request('/api/repos/acme/widget/ai-spend?period=2026-11&pr=2805', { headers: { Authorization: 'Bearer gho_fixture00000000000000000000000000000-t1' } });
 		assert.equal(res.status, 200);
 		assert.equal(res.headers.get('cache-control'), 'private, no-store');
 		const body = await res.json() as { owner: string; repo: string; period: string; prNumber: number; aggregate: Record<string, unknown> };
@@ -177,17 +177,17 @@ describe('GET /api/repos/:owner/:repo/ai-spend', () => {
 		assert.ok(!JSON.stringify(body).includes('bob'));
 
 		// Repo-level (no pr) aggregate for the same period is empty; the 2026-10 row lands under its own period.
-		const repoRes = await app.request('/api/repos/acme/widget/ai-spend?period=2026-11', { headers: { Authorization: 'Bearer t1' } });
+		const repoRes = await app.request('/api/repos/acme/widget/ai-spend?period=2026-11', { headers: { Authorization: 'Bearer gho_fixture00000000000000000000000000000-t1' } });
 		const repoBody = await repoRes.json() as { aggregate: Record<string, unknown> };
 		assert.equal(repoBody.aggregate.uploaders, 0);
 		assert.equal(repoBody.aggregate.tokens, 0);
 		assert.ok(!('prNumber' in repoBody));
-		const octRes = await app.request('/api/repos/acme/widget/ai-spend?period=2026-10', { headers: { Authorization: 'Bearer t1' } });
+		const octRes = await app.request('/api/repos/acme/widget/ai-spend?period=2026-10', { headers: { Authorization: 'Bearer gho_fixture00000000000000000000000000000-t1' } });
 		assert.equal((await octRes.json() as { aggregate: { tokens: number } }).aggregate.tokens, 9999);
 
 		// Bad params.
-		assert.equal((await app.request('/api/repos/acme/widget/ai-spend?period=2026-13', { headers: { Authorization: 'Bearer t1' } })).status, 400);
-		assert.equal((await app.request('/api/repos/acme/widget/ai-spend?pr=abc', { headers: { Authorization: 'Bearer t1' } })).status, 400);
+		assert.equal((await app.request('/api/repos/acme/widget/ai-spend?period=2026-13', { headers: { Authorization: 'Bearer gho_fixture00000000000000000000000000000-t1' } })).status, 400);
+		assert.equal((await app.request('/api/repos/acme/widget/ai-spend?pr=abc', { headers: { Authorization: 'Bearer gho_fixture00000000000000000000000000000-t1' } })).status, 400);
 		// Unauthenticated.
 		assert.equal((await app.request('/api/repos/acme/widget/ai-spend?period=2026-11')).status, 401);
 	});

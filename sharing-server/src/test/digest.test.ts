@@ -55,7 +55,7 @@ const tokenUsers = new Map<string, { id: number; login: string }>();
 let tokenSeq = 0;
 
 function tokenFor(user: UserRow): string {
-	const token = `tok-digest-${user.github_login}-${tokenSeq++}`;
+	const token = `gho_fixture00000000000000000000000000000-tok-digest-${user.github_login}-${tokenSeq++}`;
 	tokenUsers.set(token, { id: user.github_id, login: user.github_login });
 	return token;
 }

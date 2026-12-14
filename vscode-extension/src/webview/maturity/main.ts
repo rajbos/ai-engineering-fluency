@@ -5,7 +5,7 @@ import type { ContextReferenceUsage } from '../shared/contextRefUtils';
 import { setHtml } from '../shared/domUtils';
 import { escapeHtml, markdownToHtml, STAGE_LABELS, STAGE_DESCRIPTIONS } from '../shared/formatUtils';
 import { wireExtensionPointButtons } from '../shared/extensionPoints';
-import { buildShareCardHeaderHtml, shareCardContainerStyle } from './shareCard';
+import { buildShareCardHeaderHtml, removeShareExcluded, shareCardContainerStyle, SHARE_EXCLUDE_ATTR } from './shareCard';
 import { applyShareKind, buildScoreSummaryText, buildShareSectionHtml, SHARE_ID_PREFIX, type ShareKind, type ShareScore } from './shareSection';
 import { buildToolboxCardHtml, buildToolboxSummaryText } from './toolboxCard';
 import { createPeriodSelector, type Period } from '../shared/periodSelector';
@@ -152,7 +152,7 @@ function renderRadarChart(categories: CategoryScore[], overallStage: number): st
 		if (Math.cos(angle) < -0.3) { anchor = 'end'; }
 		else if (Math.cos(angle) > 0.3) { anchor = 'start'; }
 		return `<text x="${x}" y="${y}" text-anchor="${anchor}" dominant-baseline="central"
-			class="radar-label" font-size="14" font-weight="600">${cat.icon} ${cat.category}</text>`;
+			class="radar-label" font-size="14" font-weight="600">${escapeHtml(cat.icon)} ${escapeHtml(cat.category)}</text>`;
 	}).join('');
 
 	// Stage dots — use overall-stage color for consistency with polygon
@@ -243,7 +243,7 @@ function renderDemoControls(categories: CategoryScore[]): string {
 		).join('');
 		return `
 			<div class="demo-slider-row">
-				<label class="demo-slider-label">${cat.icon} ${escapeHtml(cat.category)}</label>
+				<label class="demo-slider-label">${escapeHtml(cat.icon)} ${escapeHtml(cat.category)}</label>
 				<div class="demo-step-group">${stageButtons}</div>
 				<span class="demo-slider-value badge-${currentStage}" data-value-index="${i}">${escapeHtml(STAGE_LABELS[currentStage] || '')}</span>
 			</div>
@@ -334,7 +334,7 @@ function buildDemoCategoryCardHtml(
   return `
     <div class="category-card demo-card-highlight">
       <div class="category-header">
-        <span class="category-name">${cat.icon} ${escapeHtml(cat.category)}</span>
+        <span class="category-name">${escapeHtml(cat.icon)} ${escapeHtml(cat.category)}</span>
         <span class="category-stage-badge badge-${displayStage}">Stage ${displayStage}</span>
       </div>
       <div class="category-stage-label">${escapeHtml(STAGE_LABELS[displayStage] || 'Unknown')}</div>
@@ -394,7 +394,8 @@ function buildCategoryCard(
         if (hasHeader && lines.length > 2) {
           const header = lines[1];
           const listItems = lines.slice(2).map(item => `<li>${markdownToHtml(item)}</li>`).join('');
-          return `<div class="tip-item">${markdownToHtml(summary)}<div style="margin-top: 8px; font-weight: 600; font-size: 11px; color: #999;">${markdownToHtml(header)}</div><ul style="margin: 6px 0 0 0; padding-left: 18px; list-style: disc;">${listItems}</ul></div>`;
+          // The repository names are for this screen only: the share-exclude marker keeps them out of exports.
+          return `<div class="tip-item">${markdownToHtml(summary)}<div ${SHARE_EXCLUDE_ATTR}><div style="margin-top: 8px; font-weight: 600; font-size: 11px; color: #999;">${markdownToHtml(header)}</div><ul style="margin: 6px 0 0 0; padding-left: 18px; list-style: disc;">${listItems}</ul></div></div>`;
         } else {
           return `<div class="tip-item">${lines.map(line => markdownToHtml(line)).join('<br>')}</div>`;
         }
@@ -417,7 +418,7 @@ function buildCategoryCard(
   return `
     <div class="category-card">
       <div class="category-header">
-        <span class="category-name">${cat.icon} ${escapeHtml(cat.category)}</span>
+        <span class="category-name">${escapeHtml(cat.icon)} ${escapeHtml(cat.category)}</span>
         <span class="category-stage-badge badge-${cat.stage}">Stage ${cat.stage}</span>
       </div>
       <div class="category-stage-label">${escapeHtml(STAGE_LABELS[cat.stage] || 'Unknown')}</div>
@@ -680,7 +681,9 @@ async function handleScreenshotExport(command: 'exportPdf' | 'exportPptx'): Prom
   for (const card of cards) {
     const wrapper = document.createElement('div');
     wrapper.style.cssText = 'position:absolute;left:-9999px;top:0;width:900px;background:#1b1b1e;padding:24px;border-radius:10px;';
-    wrapper.appendChild(card.cloneNode(true));
+    const clone = card.cloneNode(true) as HTMLElement;
+    removeShareExcluded(clone);
+    wrapper.appendChild(clone);
     document.body.appendChild(wrapper);
     try {
       const cardCanvas = await html2canvas(wrapper, { backgroundColor: '#1b1b1e', scale: 2, useCORS: true });

@@ -606,3 +606,59 @@ test('uploadFluencyScore: a server that never answers is abandoned after the req
 	assert.equal(uploaded, false);
 	assert.ok(warnMsgs.some(msg => msg.includes('failed')));
 });
+
+test('fetchTeamSkillCandidates: reads practice.skillCandidates from /api/team-insights with the bearer token', async () => {
+	const candidate = { id: '0123456789abcdef', sessions: 7, uploaders: 3, ownSessions: 2 };
+	mockFetchResponse = new Response(JSON.stringify({ members: [], practice: { skillCandidates: [candidate] } }), { status: 200 });
+	const result = await new SharingServerUploadService().fetchTeamSkillCandidates('https://team.example/', 'tok', 30, () => {});
+	assert.deepEqual(result, [candidate]);
+	assert.equal(mockFetchCalls.length, 1);
+	assert.equal(mockFetchCalls[0].url, 'https://team.example/api/team-insights?days=30');
+	assert.equal((mockFetchCalls[0].options.headers as Record<string, string>).Authorization, 'Bearer tok');
+	assert.equal(mockFetchCalls[0].options.method, undefined, 'a GET, nothing is sent');
+});
+
+test('fetchTeamSkillCandidates: HTTP errors, non-JSON bodies and network failures yield no candidates', async () => {
+	const logs: string[] = [];
+	const service = new SharingServerUploadService();
+	mockFetchResponse = new Response('nope', { status: 401 });
+	assert.deepEqual(await service.fetchTeamSkillCandidates('https://team.example', 'secret-test-token-xyz', 30, m => logs.push(m)), []);
+	mockFetchResponse = new Response('<html>', { status: 200 });
+	assert.deepEqual(await service.fetchTeamSkillCandidates('https://team.example', 'secret-test-token-xyz', 30, m => logs.push(m)), []);
+	global.fetch = async () => { throw new Error('offline'); };
+	assert.deepEqual(await service.fetchTeamSkillCandidates('https://team.example', 'secret-test-token-xyz', 30, m => logs.push(m)), []);
+	assert.equal(logs.length, 3);
+	assert.ok(logs.every(m => !m.includes('secret-test-token-xyz')), 'the token is never logged');
+});
+
+// ── endpoint rule: the GitHub token only travels over https (or http to this machine) ──
+
+const sampleEntry = { day: '2026-01-01', model: 'gpt-4o', workspaceId: 'w', machineId: 'm', inputTokens: 1, outputTokens: 1, interactions: 1 };
+
+for (const endpoint of ['http://team.example.com', 'http://192.168.1.10:3000', 'ftp://team.example.com', 'http://localhost.example.com', 'not a url']) {
+	test(`every request is refused for ${endpoint} before fetch is called with the token`, async () => {
+		const service = new SharingServerUploadService();
+		const warns: string[] = [];
+		const logs: string[] = [];
+
+		const rollups = await service.uploadRollups(endpoint, 'secret-test-token-xyz', [sampleEntry], () => {}, m => warns.push(m));
+		assert.equal(rollups.success, false);
+		assert.equal(rollups.entriesUploaded, 0);
+		assert.match(rollups.message, /Refusing to contact the team server/);
+
+		assert.equal(await service.uploadFluencyScore(endpoint, 'secret-test-token-xyz', { score: 1 }, () => {}, m => warns.push(m)), false);
+		assert.deepEqual(await service.fetchTeamSkillCandidates(endpoint, 'secret-test-token-xyz', 30, m => logs.push(m)), []);
+
+		assert.equal(mockFetchCalls.length, 0, 'no request may be made, so the token is never sent');
+		assert.ok([...warns, ...logs].every(m => !m.includes('secret-test-token-xyz')), 'the token is never logged');
+	});
+}
+
+for (const endpoint of ['https://team.example.com', 'http://localhost:3000', 'http://127.0.0.1:3000', 'http://[::1]:3000']) {
+	test(`requests are allowed for ${endpoint}`, async () => {
+		const service = new SharingServerUploadService();
+		const result = await service.uploadRollups(endpoint, 'github-token', [sampleEntry], () => {}, () => {});
+		assert.equal(result.success, true);
+		assert.equal(mockFetchCalls.length, 1);
+	});
+}

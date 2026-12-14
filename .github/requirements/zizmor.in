@@ -1,0 +1,9 @@
+# Top-level input for zizmor.txt, the hash-pinned install of zizmor (GitHub
+# Actions static analysis) used by the zizmor step in
+# .github/workflows/actionlint.yml. Findings are baselined in .github/zizmor.yml.
+#
+# zizmor.txt is GENERATED from this file - never hand-edit it. Regenerate the
+# same way as graphify.txt (see the header of graphify.in), substituting the
+# file names. zizmor ships as a dependency-free abi3 wheel, so the lock holds
+# only the one pin.
+zizmor==1.33.1

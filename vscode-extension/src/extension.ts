@@ -83,6 +83,7 @@ import type {
   ServerMemoriesAnalysisView,
 } from '../../src/types';
 import { buildShareCardData, type ShareCardPeriodData } from './shareCardData';
+import { buildFluencyFeedbackIssueUrl } from './fluencyFeedbackIssue';
 import { buildFluencyScorePayload } from '../../src/teamServer/fluencyScorePayload';
 import {
 	ensureContextPressure,
@@ -312,7 +313,7 @@ import {
   mergeUsageAnalysis as _mergeUsageAnalysis,
   analyzeContextReferences as _analyzeContextReferences,
   analyzeRequestContext as _analyzeRequestContext,
-  mergeModelEfficiencyTokens as _mergeModelEfficiencyTokens,
+  mergeSessionSpend as _mergeSessionSpend,
   type UsageAnalysisDeps,
 } from '../../src/usageAnalysis';
 import { createEmptyTaskClassificationResult } from '../../src/taskClassification';
@@ -480,7 +481,7 @@ import { ConfirmationMessages } from './backend/ui/messages';
 // --- Utilities ---
 import { insightCardElementId } from './insightAnchors';
 import { getNonce, buildCspMeta, getCodiconStylesheetTag, openAllowedExternalUrl } from './utils/webviewUtils';
-import { getAzureTableStorageEndpoint } from './utils/azureEndpoints';
+import { getAzureTableStorageEndpoint, isValidAzureStorageAccountName } from './utils/azureEndpoints';
 import { getUnknownToolNames } from '../../src/utils/toolUtils';
 import { toLocalDayKey, toUtcDayKey } from '../../src/utils/dayKeys';
 import { buildRecentSessionBuckets as bucketRecentSessions, collectSessionModelIds } from '../../src/recentSessions';
@@ -518,6 +519,7 @@ import { checkWebviewSessionFilePath, parseWebviewTurnNumber } from './sessionFi
 import { checkKnownWorkspacePath, checkWebviewLocalPath, checkWebviewLocalPaths, isWebviewDebugCounterUpdate, isWebviewDebugFlagUpdate } from './webviewMessageGuards';
 import { spliceSessionSample } from './efficiencySessionSample';
 import { migrateSecretsIfNeeded, migrateSettingsIfNeeded } from './legacyMigration';
+import { readUserLevelSetting } from './userLevelSettings';
 
 type LocalViewRegressionProbeResult = {
   pass: boolean;
@@ -3202,8 +3204,8 @@ class CopilotTokenTracker implements vscode.Disposable {
 	private initializeOutputChannel(context: vscode.ExtensionContext): void {
 		if (context.extensionMode === vscode.ExtensionMode.Development) {
 			try {
-				this._devBranch = childProcess.execSync('git rev-parse --abbrev-ref HEAD', {
-					cwd: context.extensionUri.fsPath, encoding: 'utf8', timeout: 5000, stdio: ['pipe', 'pipe', 'pipe']
+				this._devBranch = childProcess.execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
+					cwd: context.extensionUri.fsPath, encoding: 'utf8', timeout: 5000, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']
 				}).trim();
 			} catch { /* Ignore git errors in dev mode */ }
 			this.initializeCrashDebugLog(context);
@@ -3217,8 +3219,8 @@ class CopilotTokenTracker implements vscode.Disposable {
 		let startupInfo = l10n.t('startupInfo', version, mode, CopilotTokenTracker.CACHE_VERSION);
 		if (context.extensionMode === vscode.ExtensionMode.Development) {
 			try {
-				const sha = childProcess.execSync('git rev-parse --short HEAD', {
-					cwd: context.extensionUri.fsPath, encoding: 'utf8', timeout: 3000, stdio: ['pipe', 'pipe', 'pipe']
+				const sha = childProcess.execFileSync('git', ['rev-parse', '--short', 'HEAD'], {
+					cwd: context.extensionUri.fsPath, encoding: 'utf8', timeout: 3000, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']
 				}).trim();
 				startupInfo += ` branch=${this._devBranch ?? 'unknown'} sha=${sha}`;
 			} catch { /* git unavailable */ }
@@ -3434,7 +3436,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 	 */
 	private isSampleDataModeActive(): boolean {
 		const overrideValue = this.localRegressionSampleDataDir;
-		const sampleDir = overrideValue !== undefined ? overrideValue : vscode.workspace.getConfiguration('aiEngineeringFluency').get<string>('sampleDataDirectory');
+		const sampleDir = overrideValue !== undefined ? overrideValue : readUserLevelSetting<string | undefined>(vscode.workspace.getConfiguration('aiEngineeringFluency'), 'sampleDataDirectory', undefined);
 		if (!sampleDir || sampleDir.trim().length === 0) { return false; }
 		try {
 			return fs.statSync(sampleDir.trim()).isDirectory();
@@ -8771,7 +8773,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			periods.last30DaysStats.sessions += counts;
 			this.mergeUsageAnalysis(periods.last30DaysStats, analysis, sessionFile);
 			this._mergeContextWindowStats(periods.last30DaysStats, sessionData);
-			_mergeModelEfficiencyTokens(periods.last30DaysStats, sessionData.modelUsage, this.modelPricing, analysis.modelEfficiency);
+			_mergeSessionSpend(periods.last30DaysStats, sessionData, analysis.modelEfficiency, { tokens: sessionTokens, sessionWeight: counts }, this.modelPricing);
 			this._incrementDelegationSessions(periods.last30DaysStats, sessionData);
 			this.trackWorkspaceForSession(sessionFile, interactions,
 				wsMaps.workspaceSessionCounts, wsMaps.workspaceInteractionCounts,
@@ -8784,21 +8786,21 @@ class CopilotTokenTracker implements vscode.Disposable {
 			periods.monthStats.sessions += counts;
 			this.mergeUsageAnalysis(periods.monthStats, analysis, sessionFile);
 			this._mergeContextWindowStats(periods.monthStats, sessionData);
-			_mergeModelEfficiencyTokens(periods.monthStats, sessionData.modelUsage, this.modelPricing, analysis.modelEfficiency);
+			_mergeSessionSpend(periods.monthStats, sessionData, analysis.modelEfficiency, { tokens: sessionTokens, sessionWeight: counts }, this.modelPricing);
 			this._incrementDelegationSessions(periods.monthStats, sessionData);
 		}
 		if (inLastMonth) {
 			periods.lastMonthStats.sessions += counts;
 			this.mergeUsageAnalysis(periods.lastMonthStats, analysis, sessionFile);
 			this._mergeContextWindowStats(periods.lastMonthStats, sessionData);
-			_mergeModelEfficiencyTokens(periods.lastMonthStats, sessionData.modelUsage, this.modelPricing, analysis.modelEfficiency);
+			_mergeSessionSpend(periods.lastMonthStats, sessionData, analysis.modelEfficiency, { tokens: sessionTokens, sessionWeight: counts }, this.modelPricing);
 			this._incrementDelegationSessions(periods.lastMonthStats, sessionData);
 		}
 		if (lastActivityUtcKey === periods.todayUtcKey) {
 			periods.todayStats.sessions += counts;
 			this.mergeUsageAnalysis(periods.todayStats, analysis, sessionFile);
 			this._mergeContextWindowStats(periods.todayStats, sessionData);
-			_mergeModelEfficiencyTokens(periods.todayStats, sessionData.modelUsage, this.modelPricing, analysis.modelEfficiency);
+			_mergeSessionSpend(periods.todayStats, sessionData, analysis.modelEfficiency, { tokens: sessionTokens, sessionWeight: counts }, this.modelPricing);
 			this._incrementDelegationSessions(periods.todayStats, sessionData);
 			todaySessionsList.push(this.collectTodaySessionInfo(sessionData, sessionFile, analysis, interactions, mtime));
 		}
@@ -11196,7 +11198,7 @@ Return ONLY the JSON object, no markdown formatting, no explanations.`;
 	}
 
 	/**
-	 * Repository hygiene analysis runs `git` (via child_process.execSync) and scans files
+	 * Repository hygiene analysis runs `git` (via child_process.execFileSync) and scans files
 	 * inside the workspace folder, so it must not run in untrusted or virtual workspaces
 	 * (see package.json `capabilities.untrustedWorkspaces`/`virtualWorkspaces`, both "limited").
 	 * This check runs fresh on every invocation (no cached result), so it automatically
@@ -11222,12 +11224,12 @@ Return ONLY the JSON object, no markdown formatting, no explanations.`;
 		let branchName = 'unknown';
 		let repoName = path.basename(workspaceRoot);
 		try {
-			branchName = childProcess.execSync('git rev-parse --abbrev-ref HEAD', {
-				cwd: workspaceRoot, encoding: 'utf8', timeout: 5000, stdio: ['pipe', 'pipe', 'pipe']
+			branchName = childProcess.execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
+				cwd: workspaceRoot, encoding: 'utf8', timeout: 5000, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']
 			}).trim();
 			try {
-				const remote = childProcess.execSync('git remote get-url origin', {
-					cwd: workspaceRoot, encoding: 'utf8', timeout: 5000, stdio: ['pipe', 'pipe', 'pipe']
+				const remote = childProcess.execFileSync('git', ['remote', 'get-url', 'origin'], {
+					cwd: workspaceRoot, encoding: 'utf8', timeout: 5000, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']
 				}).trim();
 				const match = remote.match(/[:/]([^/]+\/[^/]+?)(\.git)?$/);
 				if (match) { repoName = match[1]; }
@@ -11842,12 +11844,7 @@ Return ONLY the JSON object, no markdown formatting, no explanations.`;
 
 	private async maturityHandleShareToIssue(): Promise<void> {
 		const scores = await this.calculateMaturityScores();
-		const categorySections = scores.categories.map(c => {
-			const evidenceList = c.evidence.length > 0 ? c.evidence.map(e => `- ✅ ${e}`).join('\n') : '- No significant activity detected';
-			return `<h2>${c.icon} ${c.category} — Stage ${c.stage}</h2>\n\n${evidenceList}`;
-		}).join('\n\n');
-		const body = `<h2>${l10n.t('fluencyScoreFeedbackTitle')}</h2>\n\n**Overall Stage:** ${scores.overallLabel}\n\n${categorySections}\n\n<h2>Feedback</h2>\n<!-- Describe your feedback or suggestion here -->\n`;
-		const issueUrl = `https://github.com/rajbos/ai-engineering-fluency/issues/new?title=${encodeURIComponent('Fluency Score Feedback')}&body=${encodeURIComponent(body)}&labels=${encodeURIComponent('fluency-score')}`;
+		const issueUrl = buildFluencyFeedbackIssueUrl(l10n.t('fluencyScoreFeedbackTitle'), scores.overallLabel, scores.categories);
 		await vscode.env.openExternal(vscode.Uri.parse(issueUrl));
 	}
 
@@ -13352,7 +13349,7 @@ private async resetDismissedFluencyTips(): Promise<void> {
       settings?.storageAccount &&
       settings?.aggTable
     );
-    const azureStorageUrl = azureConfigured
+    const azureStorageUrl = azureConfigured && isValidAzureStorageAccountName(settings.storageAccount)
       ? getAzureTableStorageEndpoint(settings.storageAccount)
       : '';
     const teamServerUrl = this.buildTeamServerUrl(settings);
@@ -15304,7 +15301,7 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
       eventsTable: s.eventsTable ?? "usageEvents", authMode: s.authMode ?? "entraId",
       // The effective (inferred) profile, not get()'s 'off' default for an unset value: a Team
       // Server-only user with no explicit profile uploads as teamAnonymized.
-      sharingProfile: (s.sharingProfile ?? config.get("backend.sharingProfile", "off")) as string,
+      sharingProfile: (s.sharingProfile ?? readUserLevelSetting<string>(config, "backend.sharingProfile", "off")) as string,
     };
   }
 
