@@ -410,10 +410,10 @@ The workflow automatically:
 4. Runs the full build pipeline (lint, type-check, compile, test)
 5. Creates a GitHub Release with the VSIX attached
 6. Publishes to the VS Code Marketplace (Trusted Publishing over OIDC; no stored token)
-7. Publishes to the Open VSX Registry (using the `OPEN_VSX_TOKEN` secret, from the `open-vsx` environment)
+7. Publishes to the Open VSX Registry (Trusted Publishing over OIDC, in the `open-vsx` environment; no stored token)
 8. Opens a PR to sync `CHANGELOG.md` in the repository
 
-> **Security:** Only users with repository write access can trigger the `workflow_dispatch`. The VS Code Marketplace publish uses the RobBos publisher's Trusted Publishing policy for `release.yml` (OIDC), so there is no Marketplace PAT. The `OPEN_VSX_TOKEN` secret belongs in the `open-vsx` environment (Settings → Environments), not in repository secrets; create a token at https://open-vsx.org/user-settings/tokens. See the [CI-05 publish secrets review](docs/security/CI-05-publish-secrets.md).
+> **Security:** Only users with repository write access can trigger the `workflow_dispatch`. The VS Code Marketplace publish uses the RobBos publisher's Trusted Publishing policy for `release.yml` (OIDC), so there is no Marketplace PAT. Open VSX publishing uses a trusted publisher on the RobBos namespace (https://open-vsx.org/user-settings/trusted-publishers) for `release.yml` and `vscode-nightly-prerelease.yml`, pinned to the `open-vsx` environment, so there is no Open VSX token either. See the [CI-05 publish secrets review](docs/security/CI-05-publish-secrets.md).
 
 ### Tag-Based Release (Build Only)
 

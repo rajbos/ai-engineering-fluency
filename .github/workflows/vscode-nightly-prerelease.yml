@@ -27,8 +27,8 @@ permissions:
 #   attest           — signs the VSIX the build job uploaded; the only job that can attest.
 #   publish          — verifies that same VSIX, then publishes it to the VS Code Marketplace
 #                      (OIDC, no stored secret) and pushes the nightly tag.
-#   publish-open-vsx — verifies the VSIX again and publishes it to Open VSX; the only job
-#                      with the Open VSX token, under the `open-vsx` environment.
+#   publish-open-vsx — verifies the VSIX again and publishes it to Open VSX (OIDC, no stored
+#                      secret), under the `open-vsx` environment its trusted publisher pins.
 jobs:
   build:
     name: Build Nightly VSIX
@@ -333,9 +333,10 @@ jobs:
           fi
         } >> "$GITHUB_STEP_SUMMARY"
 
-  # Open VSX has no OIDC publishing, so its long-lived token is isolated here, under the
-  # `open-vsx` environment (see release.yml's publish-open-vsx job for why it is not on the
-  # Marketplace job). Runs only after the Marketplace pre-release succeeded.
+  # Open VSX Trusted Publishing (OIDC): the RobBos namespace has a trusted publisher for this
+  # workflow file pinned to the `open-vsx` environment (see release.yml's publish-open-vsx
+  # job for why it is not on the Marketplace job). Runs only after the Marketplace
+  # pre-release succeeded.
   publish-open-vsx:
     needs: [build, publish]
     name: Publish Nightly to Open VSX
@@ -345,6 +346,7 @@ jobs:
     permissions:
       contents: read
       attestations: read    # gh attestation verify before publishing
+      id-token: write       # OIDC token for Open VSX Trusted Publishing
 
     steps:
     - name: Harden the runner (Audit all outbound calls)
@@ -389,15 +391,9 @@ jobs:
 
     - name: Publish to Open VSX Registry
       id: publish_open_vsx
-      env:
-        OPEN_VSX_TOKEN: ${{ secrets.OPEN_VSX_TOKEN }}
       run: |
-        if [ -z "$OPEN_VSX_TOKEN" ]; then
-          echo "❌ OPEN_VSX_TOKEN secret is not configured."
-          exit 1
-        fi
         echo "Publishing ${{ needs.build.outputs.vsix_file }} as pre-release to Open VSX Registry..."
         vscode-extension/node_modules/.bin/ovsx publish \
           --packagePath "dist/${{ needs.build.outputs.vsix_file }}" \
-          -p "$OPEN_VSX_TOKEN" \
+          --trusted-publishing \
           --pre-release

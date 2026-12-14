@@ -540,12 +540,13 @@ jobs:
           fi
         } >> "$GITHUB_STEP_SUMMARY"
 
-  # Open VSX needs a long-lived token (it has no OIDC publishing), so it runs in its own job
-  # under the `open-vsx` environment: the token can live there instead of as a repository
-  # secret that every workflow on every branch can read, and the environment's branch policy
-  # and reviewers gate it. Kept out of the Marketplace job on purpose: adding `environment:`
-  # there would change the OIDC claims the Marketplace Trusted Publishing policy (no
-  # environment) checks. Runs after the Marketplace publish, as it did as a step.
+  # Open VSX Trusted Publishing (OIDC): no stored token. The RobBos namespace has a trusted
+  # publisher for rajbos/ai-engineering-fluency + this workflow file, pinned to the
+  # `open-vsx` environment, so only this job (and only refs the environment's branch policy
+  # allows) can get a publishing token. Renaming this file or the environment breaks
+  # publishing until the trusted publisher is updated to match. Kept out of the Marketplace
+  # job on purpose: an environment there would change the OIDC claims the Marketplace
+  # Trusted Publishing policy (no environment) checks. Runs after the Marketplace publish.
   publish-open-vsx:
     needs: [release, publish]
     name: Publish to Open VSX
@@ -555,6 +556,7 @@ jobs:
     permissions:
       contents: read
       attestations: read    # gh attestation verify before publishing
+      id-token: write       # OIDC token for Open VSX Trusted Publishing
 
     steps:
     - name: Harden the runner (Audit all outbound calls)
@@ -607,15 +609,7 @@ jobs:
 
     - name: Publish to Open VSX Registry
       id: publish_open_vsx
-      env:
-        OPEN_VSX_TOKEN: ${{ secrets.OPEN_VSX_TOKEN }}
       run: |
-        if [ -z "$OPEN_VSX_TOKEN" ]; then
-          echo "❌ OPEN_VSX_TOKEN secret is not configured."
-          echo "   Create a token at https://open-vsx.org/user-settings/tokens"
-          exit 1
-        fi
-
         # Legacy publishing disabled — migration flow is complete, no longer publishing copilot-token-tracker.
         # Publish legacy first, then new extension. Skip if already published (re-run safe).
         publish_if_needed() {
@@ -634,7 +628,7 @@ jobs:
             if [ "${{ inputs.publish_pre_release }}" == "true" ]; then
               PRE_RELEASE_FLAG="--pre-release"
             fi
-            vscode-extension/node_modules/.bin/ovsx publish --packagePath "$vsix" -p "$OPEN_VSX_TOKEN" $PRE_RELEASE_FLAG
+            vscode-extension/node_modules/.bin/ovsx publish --packagePath "$vsix" --trusted-publishing $PRE_RELEASE_FLAG
           fi
         }
 
@@ -654,7 +648,8 @@ jobs:
           else
             echo "❌ Failed to publish v${{ needs.release.outputs.version }} to the Open VSX Registry."
             echo ""
-            echo "Ensure the \`OPEN_VSX_TOKEN\` secret is configured (in the \`open-vsx\` environment) with a valid Open VSX token."
+            echo "Publishing uses Open VSX Trusted Publishing (OIDC). Check that the RobBos namespace has a"
+            echo "trusted publisher for \`release.yml\` with environment \`open-vsx\`."
           fi
         } >> "$GITHUB_STEP_SUMMARY"
 

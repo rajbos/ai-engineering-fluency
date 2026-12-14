@@ -29,8 +29,8 @@ each run.
 |---|---|---|---|---|
 | VS Code Marketplace | `release.yml` / `publish` | OIDC Trusted Publishing (`vsce publish --oidc`), no stored token | none (the publisher policy is for this workflow with no environment) | `workflow_dispatch` |
 | VS Code Marketplace (nightly) | `vscode-nightly-prerelease.yml` / `publish` | OIDC Trusted Publishing | none | `schedule`, `push` to `main` (workflow file only), `workflow_dispatch` |
-| Open VSX | `release.yml` / `publish-open-vsx` | `OPEN_VSX_TOKEN` | **`open-vsx`** (added by this review) | `workflow_dispatch` |
-| Open VSX (nightly) | `vscode-nightly-prerelease.yml` / `publish-open-vsx` | `OPEN_VSX_TOKEN` | **`open-vsx`** (added by this review) | `schedule`, `push` to `main`, `workflow_dispatch` |
+| Open VSX | `release.yml` / `publish-open-vsx` | OIDC Trusted Publishing (`ovsx publish --trusted-publishing`), no stored token | **`open-vsx`**, pinned by the trusted publisher (added by this review) | `workflow_dispatch` |
+| Open VSX (nightly) | `vscode-nightly-prerelease.yml` / `publish-open-vsx` | OIDC Trusted Publishing, no stored token | **`open-vsx`**, pinned by the trusted publisher (added by this review) | `schedule`, `push` to `main`, `workflow_dispatch` |
 | Visual Studio Marketplace | `release.yml` / `build-visualstudio` | OIDC Trusted Publishing | none | `push` of `vscode/v*` tags, `workflow_dispatch` |
 | JetBrains Marketplace | `jetbrains-publish.yml` / `build-and-publish` | `JB_PUBLISH_TOKEN` | **`jetbrains-marketplace`** on publishing runs only (added by this review) | `push` of `jetbrains/v*` tags, `workflow_dispatch` |
 | npm (`@rajbos/ai-engineering-fluency` CLI) | `cli-publish.yml` / `publish` | npm trusted publishing (OIDC, `--provenance`), no `NPM_TOKEN` | none | `workflow_dispatch`, tag push |
@@ -39,7 +39,8 @@ each run.
 | GHCR image + Azure (sharing server) | `sharing-server-deploy.yml` / `build`, `deploy` | `GITHUB_TOKEN` (`packages: write`); Azure over OIDC federated login; app secrets | `testing` / `production` (environment secrets) | `push` to `main`, `workflow_dispatch` |
 | Azure bootstrap / cleanup | `sharing-server-bootstrap.yml`, `sharing-server-cleanup.yml` | Azure OIDC; app secrets | input-selected / `testing` | `workflow_dispatch`; cleanup also on branch `delete` |
 
-Repository-scoped secrets (names): `OPEN_VSX_TOKEN`, `JB_PUBLISH_TOKEN`, `GH_PAT`.
+Repository-scoped secrets (names) at review time: `OPEN_VSX_TOKEN` (no longer used after this
+review), `JB_PUBLISH_TOKEN`, `GH_PAT`.
 Environment-scoped: `copilot` (`COPILOT_STORAGE_KEY`), `testing` and `production` (Azure
 client/tenant/subscription IDs, `ORG_CHECK_TOKEN`, `SHARING_GITHUB_CLIENT_ID`,
 `SHARING_GITHUB_CLIENT_SECRET`, `SHARING_SESSION_SECRET`).
@@ -52,21 +53,23 @@ client/tenant/subscription IDs, `ORG_CHECK_TOKEN`, `SHARING_GITHUB_CLIENT_ID`,
    written, and it holds.
 2. **Most publishing already holds no token.** The VS Code and Visual Studio Marketplaces and
    both npm packages use OIDC trusted publishing. Nothing to move.
-3. **Two long-lived publish tokens were repository-scoped**: `OPEN_VSX_TOKEN` (Open VSX has no
-   OIDC publishing) and `JB_PUBLISH_TOKEN` (JetBrains Marketplace has none either). Any
-   workflow on any branch could read them. Fixed in the workflows by this review:
-   - The Open VSX publish moved out of the Marketplace jobs into its own `publish-open-vsx`
-     job, under `environment: open-vsx`, in `release.yml` and `vscode-nightly-prerelease.yml`.
-     It verifies the VSIX attestation again before publishing and runs after the Marketplace
-     job, as the step did. It is a separate job, not an environment on the Marketplace job,
-     because an environment changes the OIDC claims the Marketplace Trusted Publishing policy
-     checks.
-   - `jetbrains-publish.yml`'s `build-and-publish` job enters `environment:
+3. **Two long-lived publish tokens were repository-scoped**: `OPEN_VSX_TOKEN` and
+   `JB_PUBLISH_TOKEN`. Any workflow on any branch could read them. Fixed by this review:
+   - **Open VSX now uses Trusted Publishing (OIDC)**, supported by the pinned `ovsx` 1.4.0
+     (`ovsx publish --trusted-publishing`). The publish moved out of the Marketplace jobs into
+     its own `publish-open-vsx` job, with `id-token: write`, under `environment: open-vsx`, in
+     `release.yml` and `vscode-nightly-prerelease.yml`. It verifies the VSIX attestation again
+     before publishing and runs after the Marketplace job, as the step did. An Open VSX
+     trusted publisher is bound to a workflow file, not a branch, so pinning it to the
+     `open-vsx` environment is what lets the environment's branch policy decide which refs
+     can publish. It is a separate job, not an environment on the Marketplace job, because an
+     environment changes the OIDC claims the Marketplace Trusted Publishing policy checks.
+   - JetBrains Marketplace has no OIDC publishing, so `JB_PUBLISH_TOKEN` stays a token:
+     `jetbrains-publish.yml`'s `build-and-publish` job enters `environment:
      jetbrains-marketplace` only when it will publish (tag push, or dispatch with
      `publish_marketplace` and without `dry_run`). Dry runs and build-only dispatches evaluate
-     the environment to `''` and keep working from any branch, without the token.
-   - Until the maintainer moves the secrets (below), the jobs still read the repository
-     secrets, so nothing breaks in between.
+     the environment to `''` and keep working from any branch, without the token. Until the
+     maintainer moves the secret, the job still reads the repository secret.
 4. **`GH_PAT` is repository-scoped** and used by `pr-risk-review.yml`, `repo-health-scan.yml`,
    `skills-eval.yml`, `ui-checks-comment.yml` and `mutation-benchmark.yml`. It is not a publish
    token, so it is outside CI-05, but it has the same exposure. Follow-up: scope it to an
@@ -76,25 +79,35 @@ client/tenant/subscription IDs, `ORG_CHECK_TOKEN`, `SHARING_GITHUB_CLIENT_ID`,
 
 ## Settings only the maintainer can change
 
-Do these in order; each step is safe on its own.
+Do these in order.
 
-1. Merge the workflow change. First runs auto-create `open-vsx` and `jetbrains-marketplace` if
-   they do not exist yet; create them up front to set the rules before the first run.
-2. **`open-vsx`**: Settings → Environments → `open-vsx` → *Deployment branches and tags* →
-   *Selected branches and tags* → branch `main`. Optional: required reviewer (blocks the
-   unattended nightly until approved, so consider leaving it off and relying on the branch
-   policy). Add `OPEN_VSX_TOKEN` as an environment secret.
-3. **`jetbrains-marketplace`**: same, with branch `main` and tag `jetbrains/v*`. A required
-   reviewer is cheap here (manual releases). Add `JB_PUBLISH_TOKEN` as an environment secret.
-4. Delete the repository secrets `OPEN_VSX_TOKEN` and `JB_PUBLISH_TOKEN`
-   (Settings → Secrets and variables → Actions). Until then the environments add nothing.
+1. **Before the next Open VSX publish** (the nightly runs daily at 02:00 UTC), register the
+   trusted publishers, since the workflows no longer send a token. Signed in to open-vsx.org
+   as an owner of the `RobBos` namespace, open
+   <https://open-vsx.org/user-settings/trusted-publishers> and add two GitHub Actions
+   publishers, each with namespace `RobBos`, publisher GitHub, extension
+   `ai-engineering-fluency`, repository `rajbos` / `ai-engineering-fluency` and environment
+   name `open-vsx`: one with workflow filename `release.yml`, one with
+   `vscode-nightly-prerelease.yml`. The repository is public, so no registration code is
+   needed.
+2. Create the environments before their first run, so the rules apply from the start:
+   **`open-vsx`** with *Deployment branches and tags* → *Selected branches and tags* →
+   branch `main` (no secrets needed; a required reviewer would block the unattended
+   nightly, so rely on the branch policy), and **`jetbrains-marketplace`** with branch `main`
+   and tag `jetbrains/v*`, a required reviewer (cheap here: releases are manual), and
+   `JB_PUBLISH_TOKEN` as an environment secret.
+3. Merge the workflow change. Steps 1 and 2 first, so nothing breaks in between; merged
+   before step 1, Open VSX publishing fails until the trusted publishers exist.
+4. After the merge, delete the repository secrets `OPEN_VSX_TOKEN` and `JB_PUBLISH_TOKEN`
+   (Settings → Secrets and variables → Actions), and revoke the old Open VSX token at
+   <https://open-vsx.org/user-settings/tokens>. Rotate the JetBrains token, since it was
+   readable repository-wide.
 5. **`production`** (sharing server): restrict deployment branches to `main`, and consider a
    required reviewer. Its Azure federated credential trusts the environment, so the branch
    policy is what keeps a branch workflow from deploying. Restrict **`testing`** and
    **`copilot`** to the branches that use them where practical.
 6. Optional hardening: pin the npm trusted-publisher entries and the Marketplace Trusted
-   Publishing policies to an environment once those jobs run under one; rotate the Open VSX
-   and JetBrains tokens after moving them, since both were readable repository-wide.
+   Publishing policies to an environment once those jobs run under one.
 
 ## How to re-check
 
