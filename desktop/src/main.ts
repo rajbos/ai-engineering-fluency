@@ -1004,18 +1004,32 @@ function navigateToPanel(panel: PanelId): void {
  * caches the panel reads, and that flashed "Building Activity Index" every few minutes over a
  * page that was fine.
  */
+/** Bumped by every reloadVisiblePanelQuietly() call; only the latest one may switch the banner or the page. */
+let quietReloadGeneration = 0;
+
 async function reloadVisiblePanelQuietly(): Promise<void> {
     const win = mainWindow;
     if (!win || win.isDestroyed() || !win.isVisible()) { return; }
+    const generation = ++quietReloadGeneration;
     const panel = currentPanel;
     const provisional = isPanelProvisional(panel);
     if (provisional) { sendStatsLoading(win, true); }
-    try { await loadPanelData(panel); } catch { /* the navigation below surfaces it on the panel's error page */ }
-    // The user may have switched panel or triggered another refresh meanwhile.
+    let failed = false;
+    try { await loadPanelData(panel); } catch { failed = true; /* without held data, the navigation below surfaces it on the panel's error page */ }
+    // Superseded: a later refresh or navigation started its own rebuild (and cancelled this one's
+    // job), and owns the banner and the page now. Switching them here could turn its banner off.
+    if (generation !== quietReloadGeneration) { return; }
+    // The user may have switched panel meanwhile.
     if (win.isDestroyed() || currentPanel !== panel) { return; }
     // Hidden to the tray meanwhile: show the fresh page when the window comes back.
     if (!win.isVisible()) { if (provisional) { resumePanelOnShow = true; } return; }
-    if (provisional && !isPanelProvisional(panel)) { sendStatsLoading(win, false); }
+    if (provisional && isPanelProvisional(panel)) {
+        // The rebuild failed: keep the held data on show without claiming more is coming. The
+        // next background refresh (every SCAN_INTERVAL_MS) tries again.
+        if (failed) { sendStatsLoading(win, false); }
+        return;
+    }
+    if (provisional) { sendStatsLoading(win, false); }
     // In place where the panel's view can take it; otherwise (Efficiency, Diagnostics, ...) reload the page.
     if (await pushPanelUpdate(win, panel)) { return; }
     if (win.isDestroyed() || !win.isVisible() || currentPanel !== panel) { return; }
