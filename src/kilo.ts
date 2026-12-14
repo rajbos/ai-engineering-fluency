@@ -236,33 +236,24 @@ export class KiloDataAccess extends WalSqlJsDbCacheBase {
 	}
 
 	/**
-	 * Get all session data from a Kilo Code session in one call (for backend sync).
-	 * Returns tokens, interactions, model usage, and timestamp.
-	 * Includes per-model interaction counts in modelUsage.
+	 * Use the first message's creation time as the session timestamp, falling back to now.
+	 * Messages store their timestamp in the nested `time.created` field.
 	 */
-	async getKiloSessionData(sessionFilePath: string): Promise<{ tokens: number; interactions: number; modelUsage: KiloModelUsageWithInteractions; timestamp: number }> {
-		const messages = await this.getKiloMessagesForSession(sessionFilePath);
-
-		// Use the first message's creation time as the session timestamp.
-		// Messages store their timestamp in the nested `time.created` field.
-		let timestamp = Date.now();
+	private getKiloSessionTimestamp(messages: Array<{ time?: { created?: unknown } }>): number {
 		const created = messages[0]?.time?.created;
-		if (typeof created === 'number' && Number.isFinite(created)) {
-			timestamp = created;
-		} else if (typeof created === 'string') {
+		if (typeof created === 'number' && Number.isFinite(created)) { return created; }
+		if (typeof created === 'string') {
 			const parsed = Date.parse(created);
-			if (!Number.isNaN(parsed)) { timestamp = parsed; }
+			if (!Number.isNaN(parsed)) { return parsed; }
 		}
+		return Date.now();
+	}
 
-		const { tokens } = this.getTokensFromKiloMessages(messages);
-		const interactions = this.countKiloInteractionsFromMessages(messages);
-		const baseModelUsage = this.getKiloModelUsageFromMessages(messages);
+	/** Count interactions per model (each user turn -> 1 interaction for the model that responded). */
+	private countKiloModelInteractions(messages: Array<{ role?: string; id: string }>): { [model: string]: number } {
 		const assistantMessagesByParent = this.getAssistantMessagesByParent(messages);
-
-		// Count interactions per model (each user turn -> 1 interaction for the model that responded)
 		const modelInteractions: { [model: string]: number } = {};
-		for (let i = 0; i < messages.length; i++) {
-			const msg = messages[i];
+		for (const msg of messages) {
 			if (msg.role !== 'user') { continue; }
 			const turnAssistantMsgs = assistantMessagesByParent.get(msg.id) ?? [];
 			if (turnAssistantMsgs.length === 0) { continue; }
@@ -272,6 +263,22 @@ export class KiloDataAccess extends WalSqlJsDbCacheBase {
 			if (isUnsafeObjectKey(model)) { continue; }
 			modelInteractions[model] = (modelInteractions[model] || 0) + 1;
 		}
+		return modelInteractions;
+	}
+
+	/**
+	 * Get all session data from a Kilo Code session in one call (for backend sync).
+	 * Returns tokens, interactions, model usage, and timestamp.
+	 * Includes per-model interaction counts in modelUsage.
+	 */
+	async getKiloSessionData(sessionFilePath: string): Promise<{ tokens: number; interactions: number; modelUsage: KiloModelUsageWithInteractions; timestamp: number }> {
+		const messages = await this.getKiloMessagesForSession(sessionFilePath);
+
+		const timestamp = this.getKiloSessionTimestamp(messages);
+		const { tokens } = this.getTokensFromKiloMessages(messages);
+		const interactions = this.countKiloInteractionsFromMessages(messages);
+		const baseModelUsage = this.getKiloModelUsageFromMessages(messages);
+		const modelInteractions = this.countKiloModelInteractions(messages);
 
 		// Merge interaction counts into model usage. baseModelUsage's own keys are already
 		// guarded (see getKiloModelUsageFromMessages), so Object.entries only yields safe keys.
