@@ -12,55 +12,23 @@
  *  - Logs: no console.* call in server source interpolates a secret-holding variable, and
  *    a failed digest delivery never records or logs the webhook URL.
  *
+ *  - The published image (weekly, sharing-server-image-scan.yml): scripts/secret-scan.cjs
+ *    walks the exported filesystem and the image config/history; tested here on a fake rootfs.
+ *
  * Synthetic sentinels only (built at runtime so this file holds no token-shaped literal);
  * no network beyond an unparseable URL that fetch rejects locally, no production data.
  */
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, relative } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { redactWebhookUrl, sendDigest, type WeeklyDigestPayload } from '../digest.js';
+import { findSecrets, scanRootfs, scanImageMetadata } from '../../scripts/secret-scan.cjs';
 
 const SERVER_ROOT = join(__dirname, '..', '..');
 const REPO_ROOT = join(SERVER_ROOT, '..');
-
-const SECRET_VARS = ['GITHUB_CLIENT_SECRET', 'SESSION_SECRET', 'GITHUB_ORG_CHECK_TOKEN', 'DIGEST_WEBHOOK_URL'];
-
-const SECRET_PATTERNS: Array<[string, RegExp]> = [
-	['GitHub token', /\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,})\b/],
-	['private key', /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----/],
-	['Azure storage key', /AccountKey=[A-Za-z0-9+/]{40,}={0,2}/],
-];
-
-/** A value is a placeholder when it is empty, a variable/command reference or obviously fake. */
-function isPlaceholder(value: string): boolean {
-	const v = value.replace(/^["']|["']$/g, '');
-	return v === '' || v.startsWith('$') || v.startsWith('<') || /your_|example|xxx|changeme|placeholder|\.\.\./i.test(v);
-}
-
-/** Every finding in `text`: secret-shaped strings plus literal values assigned to secret vars. */
-function findSecrets(text: string): string[] {
-	const findings: string[] = [];
-	for (const [name, pattern] of SECRET_PATTERNS) {
-		if (pattern.test(text)) { findings.push(name); }
-	}
-	// Webhook URLs: parse each URL and compare the host exactly, then match the path shape.
-	for (const m of text.matchAll(/https:\/\/[^\s'"`<>)\]]+/g)) {
-		let parsed: URL;
-		try { parsed = new URL(m[0]); } catch { continue; }
-		if (parsed.hostname === 'hooks.slack.com' && /^\/services\/T[A-Z0-9]{8,}\/B[A-Z0-9]{8,}\/[A-Za-z0-9]{20,}/.test(parsed.pathname)) {
-			findings.push('Slack webhook URL');
-		}
-		if (parsed.hostname.endsWith('.webhook.office.com') && /^\/webhookb2\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}@/i.test(parsed.pathname)) {
-			findings.push('Teams webhook URL');
-		}
-	}
-	const assignment = new RegExp(`^[ \\t>*-]*(${SECRET_VARS.join('|')})[ \\t]*[=:][ \\t]*(\\S*)`, 'gm');
-	for (const m of text.matchAll(assignment)) {
-		if (!isPlaceholder(m[2])) { findings.push(`literal ${m[1]} value`); }
-	}
-	return findings;
-}
 
 function filesIn(dir: string, keep: (name: string) => boolean): string[] {
 	if (!existsSync(dir)) { return []; }
@@ -205,5 +173,98 @@ describe('SS-16 secret scan: logs', () => {
 		assert.equal(result.ok, false);
 		assert.ok(result.error, 'expected an error message');
 		assert.ok(!result.error.includes('SS16-SENTINEL'), `webhook URL leaked: ${result.error}`);
+	});
+});
+
+describe('SS-16 secret scan: published image (scripts/secret-scan.cjs)', () => {
+	const GH_TOKEN = 'gh' + 'p_' + 'F'.repeat(36);
+	let root: string;
+	let work: string;
+
+	function put(rel: string, content: string): void {
+		const full = join(root, rel);
+		mkdirSync(dirname(full), { recursive: true });
+		writeFileSync(full, content);
+	}
+
+	function cleanImage(): void {
+		root = mkdtempSync(join(tmpdir(), 'ss16-rootfs-'));
+		put('app/dist/server.js', 'console.log("listening");');
+		put('app/dist/images/icon.png', '\u0000PNG binary');
+		put('etc/ssl/certs/ca.pem', '-----BEGIN CERTIFICATE-----');
+		put('usr/local/lib/node_modules/npm/docs/config.md', `token example ${GH_TOKEN}`);
+		put('data/.keep', '');
+	}
+
+	test('a clean image has no findings, and base-image files are name-checked only', () => {
+		cleanImage();
+		try {
+			const { findings, files } = scanRootfs(root);
+			assert.deepEqual(findings, []);
+			assert.equal(files, 5);
+		} finally { rmSync(root, { recursive: true, force: true }); }
+	});
+
+	test('flags secret content in /app and secret or database files anywhere', () => {
+		cleanImage();
+		try {
+			put('app/dist/server.js', `const t = "${GH_TOKEN}";`);
+			put('app/.env', 'SESSION_SECRET=');
+			put('data/sharing.db', 'SQLite format 3');
+			put('usr/share/backup/sharing.sqlite-wal', '');
+			put('root/.git-credentials', '');
+			put('home/node/.ssh/id_ed25519', '-----BEGIN OPENSSH ' + 'PRIVATE KEY-----');
+			const found = scanRootfs(root).findings.map((f) => `${f.file}: ${f.finding}`).sort();
+			assert.deepEqual(found, [
+				'app/.env: .env file',
+				'app/dist/server.js: GitHub token',
+				'data/sharing.db: database file',
+				'home/node/.ssh/id_ed25519: SSH private key',
+				'home/node/.ssh/id_ed25519: private key',
+				'root/.git-credentials: git credentials',
+				'usr/share/backup/sharing.sqlite-wal: database file',
+			]);
+		} finally { rmSync(root, { recursive: true, force: true }); }
+	});
+
+	test('does not follow symlinks out of the image', (t) => {
+		cleanImage();
+		const outside = mkdtempSync(join(tmpdir(), 'ss16-outside-'));
+		try {
+			writeFileSync(join(outside, 'leak.txt'), GH_TOKEN);
+			try { symlinkSync(outside, join(root, 'app', 'link'), 'junction'); } catch { t.skip('symlinks not permitted here'); return; }
+			assert.deepEqual(scanRootfs(root).findings, []);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+			rmSync(outside, { recursive: true, force: true });
+		}
+	});
+
+	test('image config and history must not set a secret variable', () => {
+		work = mkdtempSync(join(tmpdir(), 'ss16-meta-'));
+		try {
+			const config = join(work, 'image-config.json');
+			writeFileSync(config, JSON.stringify([{ Config: { Env: ['NODE_ENV=production', 'DEPLOY_SHA=abc'] } }], null, 2));
+			assert.deepEqual(scanImageMetadata(config), []);
+			const history = join(work, 'image-history.txt');
+			writeFileSync(history, 'ENV NODE_ENV=production SESSION_SECRET=\n');
+			assert.deepEqual(scanImageMetadata(history).map((f) => f.finding), ['image sets SESSION_SECRET']);
+		} finally { rmSync(work, { recursive: true, force: true }); }
+	});
+
+	test('the CLI exits 1 on a finding, never prints the secret, and 0 when clean', () => {
+		cleanImage();
+		const script = join(SERVER_ROOT, 'scripts', 'secret-scan.cjs');
+		const env = { ...process.env, GITHUB_STEP_SUMMARY: '' };
+		try {
+			const clean = spawnSync(process.execPath, [script, root], { encoding: 'utf-8', env });
+			assert.equal(clean.status, 0, clean.stdout + clean.stderr);
+			put('app/dist/server.js', `const t = "${GH_TOKEN}";`);
+			const dirty = spawnSync(process.execPath, [script, root], { encoding: 'utf-8', env });
+			assert.equal(dirty.status, 1);
+			assert.match(dirty.stdout, /app\/dist\/server\.js.*GitHub token/);
+			assert.ok(!dirty.stdout.includes(GH_TOKEN) && !dirty.stderr.includes(GH_TOKEN), 'the secret value was printed');
+			assert.equal(spawnSync(process.execPath, [script, join(root, 'missing')], { env }).status, 2);
+		} finally { rmSync(root, { recursive: true, force: true }); }
 	});
 });
