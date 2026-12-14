@@ -413,7 +413,7 @@ The workflow automatically:
 7. Publishes to the Open VSX Registry (Trusted Publishing over OIDC, in the `open-vsx` environment; no stored token)
 8. Opens a PR to sync `CHANGELOG.md` in the repository
 
-> **Security:** Only users with repository write access can trigger the `workflow_dispatch`. The VS Code Marketplace publish uses the RobBos publisher's Trusted Publishing policy for `release.yml` (OIDC), so there is no Marketplace PAT. Open VSX publishing uses a trusted publisher on the RobBos namespace (https://open-vsx.org/user-settings/trusted-publishers) for `release.yml` and `vscode-nightly-prerelease.yml`, pinned to the `open-vsx` environment, so there is no Open VSX token either. See the [CI-05 publish secrets review](docs/security/CI-05-publish-secrets.md).
+> **Security:** Only users with repository write access can trigger the `workflow_dispatch`. The VS Code Marketplace publish uses the RobBos publisher's Trusted Publishing policy for `release.yml` (OIDC), so there is no Marketplace PAT. Open VSX publishing uses a trusted publisher on the RobBos namespace (https://open-vsx.org/user-settings/trusted-publishers) for `release.yml`, pinned to the `open-vsx` environment, so there is no Open VSX token either. Nightly pre-releases go to the VS Code Marketplace only: Open VSX allows one trusted publisher per extension, so the nightly workflow cannot publish there without a token. See the [CI-05 publish secrets review](docs/security/CI-05-publish-secrets.md).
 
 ### Tag-Based Release (Build Only)
 

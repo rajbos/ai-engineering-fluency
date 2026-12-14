@@ -21,14 +21,18 @@ on:
 permissions:
   contents: read
 
-# Four jobs, mirroring release.yml, so no single job can both build and sign, or both
+# Three jobs, mirroring release.yml, so no single job can both build and sign, or both
 # build and publish:
-#   build            — runs the dependency install and the build; read-only token, no secrets.
-#   attest           — signs the VSIX the build job uploaded; the only job that can attest.
-#   publish          — verifies that same VSIX, then publishes it to the VS Code Marketplace
-#                      (OIDC, no stored secret) and pushes the nightly tag.
-#   publish-open-vsx — verifies the VSIX again and publishes it to Open VSX (OIDC, no stored
-#                      secret), under the `open-vsx` environment its trusted publisher pins.
+#   build   — runs the dependency install and the build; read-only token, no secrets.
+#   attest  — signs the VSIX the build job uploaded; the only job that can attest.
+#   publish — verifies that same VSIX, then publishes it; the only job with the
+#             marketplace credentials (OIDC for the VS Code Marketplace) and the
+#             permission to push the nightly tag.
+#
+# Nightlies go to the VS Code Marketplace only, not to Open VSX. Open VSX allows one
+# trusted publisher per extension, bound to one workflow file, and it is registered for
+# release.yml; publishing nightlies there would need a stored token again. Open VSX gets
+# stable releases only. See docs/security/CI-05-publish-secrets.md.
 jobs:
   build:
     name: Build Nightly VSIX
@@ -270,7 +274,7 @@ jobs:
         cache: 'pnpm'
         cache-dependency-path: vscode-extension/pnpm-lock.yaml
 
-    # Only for the vsce / ovsx publish CLIs; nothing is built in this job.
+    # Only for the vsce publish CLI; nothing is built in this job.
     - name: Install dependencies
       working-directory: vscode-extension
       run: pnpm install --frozen-lockfile --ignore-scripts
@@ -332,68 +336,3 @@ jobs:
             echo "Check the job logs above for details."
           fi
         } >> "$GITHUB_STEP_SUMMARY"
-
-  # Open VSX Trusted Publishing (OIDC): the RobBos namespace has a trusted publisher for this
-  # workflow file pinned to the `open-vsx` environment (see release.yml's publish-open-vsx
-  # job for why it is not on the Marketplace job). Runs only after the Marketplace
-  # pre-release succeeded.
-  publish-open-vsx:
-    needs: [build, publish]
-    name: Publish Nightly to Open VSX
-    if: needs.build.outputs.has_changes == 'true'
-    runs-on: ubuntu-latest
-    environment: open-vsx
-    permissions:
-      contents: read
-      attestations: read    # gh attestation verify before publishing
-      id-token: write       # OIDC token for Open VSX Trusted Publishing
-
-    steps:
-    - name: Harden the runner (Audit all outbound calls)
-      uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
-      with:
-        egress-policy: audit
-
-    - name: Checkout code
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        persist-credentials: false
-
-    - name: Setup pnpm
-      uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      with:
-        version: '11.2.2'
-
-    - name: Setup Node.js
-      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-      with:
-        node-version-file: '.nvmrc'
-        cache: 'pnpm'
-        cache-dependency-path: vscode-extension/pnpm-lock.yaml
-
-    # Only for the ovsx publish CLI; nothing is built in this job.
-    - name: Install dependencies
-      working-directory: vscode-extension
-      run: pnpm install --frozen-lockfile --ignore-scripts
-
-    - name: Download VSIX workflow artifact
-      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-      with:
-        name: vsix-package
-        path: dist
-
-    - name: Verify VSIX attestation before publishing
-      env:
-        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      run: |
-        gh attestation verify "dist/${{ needs.build.outputs.vsix_file }}" --repo "${{ github.repository }}" \
-          --predicate-type https://slsa.dev/provenance/v1
-
-    - name: Publish to Open VSX Registry
-      id: publish_open_vsx
-      run: |
-        echo "Publishing ${{ needs.build.outputs.vsix_file }} as pre-release to Open VSX Registry..."
-        vscode-extension/node_modules/.bin/ovsx publish \
-          --packagePath "dist/${{ needs.build.outputs.vsix_file }}" \
-          --trusted-publishing \
-          --pre-release
