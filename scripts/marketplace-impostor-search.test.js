@@ -26,7 +26,12 @@ const {
   buildMarkdown,
   collectListings,
   parseArgs,
+  npmScopeReason,
+  scopeTypos,
+  npmProbeNames,
+  probeNpmName,
 } = require('./marketplace-impostor-search.js');
+const { OWNED_NPM_NAMES } = require('./check-dependency-sources.js');
 
 const listing = (over) => ({
   marketplace: 'vscode',
@@ -216,4 +221,114 @@ test('parseArgs accepts the documented flags and rejects others', () => {
     known: 'k.txt',
   });
   assert.throws(() => parseArgs(['--nope']), /Unknown argument/);
+});
+
+// ── CL-04: npm scope lookalikes and exact-name probes ───────────────────────
+
+test('npmScopeReason flags scopes resembling @rajbos, not ours or unrelated ones', () => {
+  const npm = (id) => listing({ marketplace: 'npm', id, name: id, displayName: id });
+  for (const id of ['@rajb0s/cli', '@rajbso/x', '@rajos/x', '@rajbos-dev/x', '@RAJB0S/x']) {
+    assert.match(npmScopeReason(npm(id)) || '', /npm scope resembles "@rajbos"/, id);
+  }
+  for (const id of ['@rajbos/ai-engineering-fluency', '@babel/core', '@iflow-mcp/rajbos_tools', 'rajbos-tools', '@robots/x']) {
+    assert.equal(npmScopeReason(npm(id)), null, id);
+  }
+  // Only npm has scopes.
+  assert.equal(npmScopeReason(listing({ id: '@rajb0s/x' })), null);
+});
+
+test('findImpostors reports a lookalike scope even when the package name is unrelated', () => {
+  const found = findImpostors([
+    listing({ marketplace: 'npm', id: '@rajb0s/utils', name: '@rajb0s/utils', displayName: '@rajb0s/utils', publisher: 'someone' }),
+    listing({ marketplace: 'npm', id: '@rajbos/utils', name: '@rajbos/utils', displayName: '@rajbos/utils', publisher: 'robbos' }),
+  ]);
+  assert.deepEqual(found.map((f) => f.key), ['npm:@rajb0s/utils']);
+  assert.match(found[0].reason, /npm scope resembles/);
+});
+
+test('scopeTypos lists one-edit variants and never the scope itself', () => {
+  const typos = scopeTypos('rajbos');
+  for (const t of ['ajbos', 'rajbo', 'rajos', 'rjabos', 'rajbso', 'rajb0s', 'rajbo5']) assert.ok(typos.includes(t), t);
+  assert.ok(!typos.includes('rajbos'));
+  assert.ok(typos.every((t) => t.length >= 5 && t.length <= 6));
+});
+
+test('npmProbeNames covers unscoped copies, separator variants, scope typos and product-named internal names', () => {
+  const names = npmProbeNames();
+  for (const name of [
+    'ai-engineering-fluency',
+    'ai_engineering_fluency',
+    'aiengineeringfluency',
+    'ai-engineering-fluency-sharing-server',
+    '@rajb0s/ai-engineering-fluency',
+    '@rajbso/ai-engineering-fluency-sharing-server',
+    'ai-engineering-fluency-desktop',
+  ]) {
+    assert.ok(names.includes(name), name);
+  }
+  // Never our own scope (nobody else can publish there), never generic internal names.
+  for (const owned of OWNED_NPM_NAMES) assert.ok(!names.includes(owned), owned);
+  assert.ok(!names.some((n) => n.startsWith('@rajbos/')));
+  assert.ok(!names.includes('release-video'));
+  // Every candidate is a valid npm name and would itself be reported if registered.
+  for (const name of names) {
+    assert.match(name, /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/, name);
+    assert.ok(matchReason({ marketplace: 'npm', id: name, name, displayName: name }), name);
+  }
+  assert.ok(names.length < 60, `keep the weekly probe small (${names.length})`);
+});
+
+/** Minimal fetch stub: answers by URL, records what was asked. */
+function stubFetch(responses) {
+  const calls = [];
+  const impl = async (url) => {
+    calls.push(url);
+    const r = responses[url];
+    if (!r) return { ok: false, status: 404, statusText: 'Not Found', json: async () => ({}) };
+    return { ok: r.status === 200, status: r.status, statusText: r.statusText || '', json: async () => r.body };
+  };
+  return { impl, calls };
+}
+
+test('probeNpmName returns null for an unregistered name and a listing for a registered one', async () => {
+  const { impl, calls } = stubFetch({
+    'https://registry.npmjs.org/@rajb0s%2Fai-engineering-fluency': {
+      status: 200,
+      body: { name: '@rajb0s/ai-engineering-fluency', description: 'Totally the real one', maintainers: [{ name: 'squatter', email: 'sentinel-email@example.invalid' }] },
+    },
+  });
+  assert.equal(await probeNpmName('ai-engineering-fluency', impl), null);
+  const found = await probeNpmName('@rajb0s/ai-engineering-fluency', impl);
+  assert.deepEqual(calls, ['https://registry.npmjs.org/ai-engineering-fluency', 'https://registry.npmjs.org/@rajb0s%2Fai-engineering-fluency']);
+  assert.equal(found.marketplace, 'npm');
+  assert.equal(found.id, '@rajb0s/ai-engineering-fluency');
+  assert.equal(found.publisher, 'squatter');
+  // Maintainer e-mail addresses are never carried into the report.
+  assert.ok(!JSON.stringify(found).includes('sentinel-email'));
+  const [finding] = findImpostors([found]);
+  assert.match(finding.reason, /contains "AI Engineering Fluency"/);
+  assert.match(finding.reason, /npm scope resembles "@rajbos"/);
+});
+
+test('probeNpmName throws on registry errors other than 404', async () => {
+  const { impl } = stubFetch({ 'https://registry.npmjs.org/ai-engineering-fluency': { status: 503, statusText: 'Service Unavailable' } });
+  await assert.rejects(probeNpmName('ai-engineering-fluency', impl), /503/);
+});
+
+test('collectListings runs probes after searches and records a failing probe per name', async () => {
+  const { listings, errors } = await collectListings(
+    { npm: async () => [listing({ marketplace: 'npm', id: 'from-search' })] },
+    ['q'],
+    {
+      npm: {
+        names: ['taken', 'free', 'broken'],
+        lookup: async (name) => {
+          if (name === 'broken') throw new Error('timeout');
+          return name === 'taken' ? listing({ marketplace: 'npm', id: 'taken' }) : null;
+        },
+      },
+    },
+  );
+  assert.deepEqual(listings.map((l) => l.id), ['from-search', 'taken']);
+  assert.deepEqual(errors, [{ marketplace: 'npm', query: 'exact name broken', message: 'timeout' }]);
 });

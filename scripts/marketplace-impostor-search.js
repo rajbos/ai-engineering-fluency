@@ -21,16 +21,27 @@
  *       markers; findings whose key appears there are not counted as new.
  *
  * Reviewed, benign lookalikes go in scripts/marketplace-impostor-allowlist.json.
+ *
+ * CL-04 (dependency confusion / typosquat of our npm names) adds two npm-only
+ * checks the text search cannot do: packages under a scope that resembles our
+ * `@rajbos` scope, and exact-name probes of the names a squatter would register
+ * (unscoped copies and scope typos of the names we publish, and our
+ * product-named internal package names). The name inventory comes from
+ * scripts/check-dependency-sources.js, the offline per-PR half of CL-04.
  */
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { OWNED_NPM_NAMES, UNPUBLISHED_INTERNAL_NAMES } = require('./check-dependency-sources.js');
 
 /** Names a user would recognise as ours, current and former. */
 const PROTECTED_NAMES = ['AI Engineering Fluency', 'Copilot Token Tracker'];
 
 /** Search terms sent to each marketplace; the matcher below decides what counts. */
-const QUERIES = ['ai engineering fluency', 'engineering fluency', 'copilot token tracker', 'copilot token usage'];
+const QUERIES = ['ai engineering fluency', 'engineering fluency', 'copilot token tracker', 'copilot token usage', 'rajbos'];
+
+/** npm scopes that are ours; a package under a scope resembling one of these is a lead. */
+const PROTECTED_NPM_SCOPES = ['@rajbos'];
 
 /**
  * Our own identities per marketplace. Publisher / namespace names are the
@@ -126,7 +137,25 @@ function matchReason(listing, protectedNames = PROTECTED_NAMES) {
       reasons.push(`description mentions "${name}"`);
     }
   }
+  const scopeReason = npmScopeReason(listing);
+  if (scopeReason) reasons.push(scopeReason);
   return reasons.length ? [...new Set(reasons)].join('; ') : null;
+}
+
+/**
+ * npm only: the scope resembles one of ours (one edit, homoglyphs folded, or
+ * ours with something added, like `@rajbos-dev`) without being ours.
+ */
+function npmScopeReason(listing, scopes = PROTECTED_NPM_SCOPES) {
+  if (listing.marketplace !== 'npm') return null;
+  const match = /^(@[^/]+)\//.exec(String(listing.id || ''));
+  if (!match) return null;
+  const scope = match[1].toLowerCase();
+  for (const ours of scopes) {
+    if (scope === ours) continue;
+    if (approxSubstringDistance(normalize(ours), normalize(scope)) <= 1) return `npm scope resembles "${ours}"`;
+  }
+  return null;
 }
 
 /** True when the listing was published by one of our own accounts. */
@@ -331,6 +360,75 @@ async function searchJetBrains(query) {
   }));
 }
 
+// ── npm exact-name probes (CL-04) ────────────────────────────────────────────
+
+/** Scope variants one edit from `scope` (without "@"): deletions, transpositions, digit homoglyphs. */
+function scopeTypos(scope) {
+  const out = new Set();
+  for (let i = 0; i < scope.length; i++) out.add(scope.slice(0, i) + scope.slice(i + 1));
+  for (let i = 0; i < scope.length - 1; i++) out.add(scope.slice(0, i) + scope[i + 1] + scope[i] + scope.slice(i + 2));
+  const digits = { o: '0', l: '1', i: '1', e: '3', s: '5' };
+  for (let i = 0; i < scope.length; i++) if (digits[scope[i]]) out.add(scope.slice(0, i) + digits[scope[i]] + scope.slice(i + 1));
+  out.delete(scope);
+  return [...out].filter(Boolean);
+}
+
+/**
+ * Names a squatter would register to catch an install of ours: for each name we
+ * publish, its unscoped copy (and the same with `_`, `.` or no separators) and
+ * the name under each one-edit typo of our scope; plus our internal package names
+ * that carry the product name, which only resolve locally today. Names under one
+ * of our own scopes are never probed: nobody else can publish there.
+ */
+function npmProbeNames(published = OWNED_NPM_NAMES, internal = UNPUBLISHED_INTERNAL_NAMES, protectedNames = PROTECTED_NAMES) {
+  const names = new Set();
+  for (const full of published) {
+    const match = /^@([^/]+)\/(.+)$/.exec(full);
+    const base = match ? match[2] : full;
+    for (const variant of [base, base.replace(/-/g, '_'), base.replace(/-/g, '.'), base.replace(/-/g, '')]) names.add(variant);
+    if (match) for (const typo of scopeTypos(match[1])) names.add(`@${typo}/${base}`);
+  }
+  const needles = protectedNames.map(normalize);
+  for (const name of internal) {
+    if (needles.some((n) => normalize(name).includes(n))) names.add(name);
+  }
+  for (const name of [...names]) {
+    if (OWNED.npm.scopes.some((scope) => name.startsWith(scope)) || !/^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(name)) {
+      names.delete(name);
+    }
+  }
+  return [...names].sort();
+}
+
+/**
+ * Look one exact name up in the npm registry. Returns null when it is not
+ * registered (404), otherwise a listing in the same shape as the search results.
+ * Only names are read from the packument; maintainer e-mail addresses are not.
+ */
+async function probeNpmName(name, fetchImpl = fetch) {
+  const encoded = name.startsWith('@') ? `@${encodeURIComponent(name.slice(1))}` : encodeURIComponent(name);
+  const res = await fetchImpl(`https://registry.npmjs.org/${encoded}`, {
+    headers: { 'User-Agent': USER_AGENT, Accept: 'application/vnd.npm.install-v1+json, application/json' },
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`${res.status} ${res.statusText} from registry.npmjs.org`);
+  const doc = await res.json();
+  const maintainers = (Array.isArray(doc.maintainers) ? doc.maintainers : []).map((m) => String(m?.name || '')).filter(Boolean);
+  return {
+    marketplace: 'npm',
+    id: String(doc.name || name),
+    name: String(doc.name || name),
+    displayName: String(doc.name || name),
+    description: typeof doc.description === 'string' ? doc.description : '',
+    publisher: maintainers[0] || '',
+  };
+}
+
+const PROBES = {
+  npm: { names: npmProbeNames(), lookup: (name) => probeNpmName(name) },
+};
+
 const SEARCHERS = {
   vscode: (q) => searchVsGallery('vscode', 'Microsoft.VisualStudio.Code', q),
   visualstudio: (q) => searchVsGallery('visualstudio', 'Microsoft.VisualStudio.Ide', q),
@@ -339,8 +437,12 @@ const SEARCHERS = {
   jetbrains: searchJetBrains,
 };
 
-/** Run every query on every marketplace; one failing marketplace does not stop the rest. */
-async function collectListings(searchers = SEARCHERS, queries = QUERIES) {
+/**
+ * Run every query on every marketplace, then every exact-name probe; one failing
+ * marketplace or name does not stop the rest. Probes default to none so callers
+ * (and tests) opt in; the CLI passes PROBES.
+ */
+async function collectListings(searchers = SEARCHERS, queries = QUERIES, probes = {}) {
   const listings = [];
   const errors = [];
   for (const [marketplace, search] of Object.entries(searchers)) {
@@ -349,6 +451,16 @@ async function collectListings(searchers = SEARCHERS, queries = QUERIES) {
         listings.push(...(await search(query)));
       } catch (err) {
         errors.push({ marketplace, query, message: err?.message || String(err) });
+      }
+    }
+  }
+  for (const [marketplace, probe] of Object.entries(probes)) {
+    for (const name of probe.names) {
+      try {
+        const found = await probe.lookup(name);
+        if (found) listings.push(found);
+      } catch (err) {
+        errors.push({ marketplace, query: `exact name ${name}`, message: err?.message || String(err) });
       }
     }
   }
@@ -378,7 +490,7 @@ async function main(argv = process.argv.slice(2)) {
   const allowlist = loadAllowlist(args.allowlist || path.join(__dirname, 'marketplace-impostor-allowlist.json'));
   const known = args.known && fs.existsSync(args.known) ? parseKnownKeys(fs.readFileSync(args.known, 'utf8')) : new Set();
 
-  const { listings, errors } = await collectListings();
+  const { listings, errors } = await collectListings(SEARCHERS, QUERIES, PROBES);
   const findings = findImpostors(listings, { allowlist });
   const newKeys = new Set(findings.map((f) => f.key).filter((k) => !known.has(k)));
   const markdown = buildMarkdown({ findings, errors, newKeys, checkedAt: new Date().toISOString().slice(0, 10) });
@@ -406,7 +518,12 @@ if (require.main === module) {
 
 module.exports = {
   PROTECTED_NAMES,
+  PROTECTED_NPM_SCOPES,
   OWNED,
+  npmScopeReason,
+  scopeTypos,
+  npmProbeNames,
+  probeNpmName,
   normalize,
   approxSubstringDistance,
   matchReason,
