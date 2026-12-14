@@ -1,7 +1,8 @@
 name: Guard agent config
 
-# CI, agent instructions and the devcontainer are the files that decide what
-# automation does and what it is allowed to do. An AI agent editing them can
+# CI, agent instructions, the devcontainer and .vscode/ (terminal auto-approve
+# rules and tasks) are the files that decide what automation does and what it
+# is allowed to do. An AI agent editing them can
 # widen its own permissions or rewrite the checks that watch it, so those paths
 # need a deliberate human act before an agent-authored PR can merge.
 #
@@ -121,7 +122,7 @@ jobs:
           changed=$(git diff --no-renames --name-only -z "origin/$BASE_REF...HEAD" | tr '\0' '\n')
           set +e
           protected=$(printf '%s\n' "$changed" \
-            | grep -E '^(\.github/|\.claude/|\.devcontainer/|AGENTS\.md$|CLAUDE\.md$)')
+            | grep -E '^(\.github/|\.claude/|\.devcontainer/|\.vscode/|AGENTS\.md$|CLAUDE\.md$)')
           grep_status=$?
           set -e
 

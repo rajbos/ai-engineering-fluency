@@ -113,13 +113,17 @@ jobs:
             maintenance
 
       - name: Summary
+        env:
+          PULL_REQUEST_CREATED: ${{ steps.create_pr.outputs.pull-request-created }}
+          PULL_REQUEST_URL: ${{ steps.create_pr.outputs.pull-request-url }}
+          PULL_REQUEST_NUMBER: ${{ steps.create_pr.outputs.pull-request-number }}
         run: |
-          if [ "${{ steps.create_pr.outputs.pull-request-created }}" == "true" ]; then
+          if [ "${PULL_REQUEST_CREATED}" == "true" ]; then
             echo "" >> "$GITHUB_STEP_SUMMARY"
-            echo "✅ Pull request created: ${{ steps.create_pr.outputs.pull-request-url }}" >> "$GITHUB_STEP_SUMMARY"
-          elif [ "${{ steps.create_pr.outputs.pull-request-number }}" != "" ]; then
+            echo "✅ Pull request created: ${PULL_REQUEST_URL}" >> "$GITHUB_STEP_SUMMARY"
+          elif [ "${PULL_REQUEST_NUMBER}" != "" ]; then
             echo "" >> "$GITHUB_STEP_SUMMARY"
-            echo "🔄 Existing pull request updated: ${{ steps.create_pr.outputs.pull-request-url }}" >> "$GITHUB_STEP_SUMMARY"
+            echo "🔄 Existing pull request updated: ${PULL_REQUEST_URL}" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "" >> "$GITHUB_STEP_SUMMARY"
             echo "ℹ️ Model data is already up to date — no pull request needed." >> "$GITHUB_STEP_SUMMARY"
