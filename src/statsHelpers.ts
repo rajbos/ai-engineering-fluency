@@ -639,7 +639,7 @@ function addTaskCategoryUsage(entry: DailyTokenStats, category: TaskCategory, to
  * Picks the category weights to attribute by: the breakdown when it has any positive share, else
  * the (safe) primary category, else "Conversation".
  */
-function resolveTaskCategoryShares(safeTaskCategory: TaskCategory | undefined, taskCategoryShares: TaskCategoryBreakdown | undefined): Partial<Record<string, number>> {
+export function resolveTaskCategoryShares(safeTaskCategory: TaskCategory | undefined, taskCategoryShares: TaskCategoryBreakdown | undefined): Partial<Record<string, number>> {
 	// TaskCategoryBreakdown is always a full, all-categories map (see taskClassification.ts), so
 	// Object.keys(...).length is always 12 — checking it alone would treat an all-zero breakdown
 	// as "meaningful" and skip every category below, leaving no attribution at all. Require at

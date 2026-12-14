@@ -2,8 +2,9 @@
 import { BUTTONS, getNavButtons } from "../shared/buttonConfig";
 import { wireNavButtons } from "../shared/navButtons";
 import { createButton, el, setHtml } from "../shared/domUtils";
-import { escapeHtml, formatCost, formatNumber, formatCompact, setCompactNumbers } from "../shared/formatUtils";
+import { escapeHtml, formatCost, formatNumber, formatCompact, markdownToHtml, setCompactNumbers } from "../shared/formatUtils";
 import { getModelDisplayName } from "../../../../src/webview/shared/modelUtils";
+import { isAllowedExternalUrl } from "../../../../src/externalLinks";
 import { wireExtensionPointButtons } from "../shared/extensionPoints";
 import themeStyles from "../shared/theme.css";
 import dataTableStyles from "../shared/dataTable.css";
@@ -554,11 +555,6 @@ function getFluencyStageIcon(stage: number): string {
 	return icons[stage] || '❓';
 }
 
-function markdownToHtml(text: string): string {
-	const escaped = escapeHtml(text);
-	return escaped.replace(/\[([^\]]+)\]\(([^)]+)\)/g,
-		'<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
-}
 
 /** Render a tip string as HTML, handling markdown links and multi-line repo lists. */
 function renderTipHtml(tip: string): string {
@@ -656,7 +652,7 @@ function buildTeamServerPanel(url: string): HTMLElement {
 
   const openBtn = createButton("btn-open-team-server", "↗ Open Team Server in Browser", "secondary") as HTMLButtonElement;
   openBtn.addEventListener("click", () => {
-    vscode.postMessage({ command: "openExternal", url });
+    if (isAllowedExternalUrl(url)) { vscode.postMessage({ command: "openExternal", url }); }
   });
 
   const note = el(

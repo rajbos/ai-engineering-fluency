@@ -236,6 +236,17 @@ export function adaptPayloadForUrl(url: string, payload: WeeklyDigestPayload): {
 }
 
 /**
+ * The webhook URL is a credential: a Slack or Teams incoming-webhook URL carries the token
+ * that lets anyone post to the channel. Error text is logged and stored in digest_state
+ * (shown to admins), and Node's fetch puts the full URL in some messages
+ * (`Failed to parse URL from <url>`), so strip it, and any other URL, first (SS-16).
+ */
+export function redactWebhookUrl(message: string, url: string): string {
+	const withoutUrl = url ? message.split(url).join('<DIGEST_WEBHOOK_URL>') : message;
+	return withoutUrl.replace(/[a-z][a-z0-9+.-]*:\/\/[^\s'"<>]+/gi, '<redacted URL>');
+}
+
+/**
  * POST the digest to `url`, retrying 5xx / timeout / network errors with exponential
  * backoff (DIGEST_RETRY_BACKOFF_MS). 4xx responses fail immediately (not retried).
  * Never throws: the result carries ok/attempts/status/error.
@@ -270,7 +281,7 @@ export async function sendDigest(url: string, payload: WeeklyDigestPayload, opti
 			lastError = `HTTP ${res.status}`;
 		} catch (err) {
 			lastStatus = null;
-			lastError = err instanceof Error ? err.message : String(err);
+			lastError = redactWebhookUrl(err instanceof Error ? err.message : String(err), url);
 		}
 		if (attempt < DIGEST_MAX_ATTEMPTS) {
 			await new Promise(resolve => setTimeout(resolve, backoff[attempt - 1] ?? backoff[backoff.length - 1]));

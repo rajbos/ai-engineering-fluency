@@ -70,6 +70,9 @@ async function main() {
 				inputTokens: (i + 1) * 100, outputTokens: 0, interactions: i + 1,
 				estimatedCostUsd: (i + 1) * 0.5,
 				activity: { sessions: i + 1, modes: { agent: i + 1 }, toolCalls: 2, toolsByName: { read_file: 2 }, mcpCalls: 1, mcpByServer: { github: 1 } },
+				// Correction hotspots: everyone in the shared repository, peer 3 alone in another.
+				workspaceName: i === 3 ? 'PEER_ONLY_REPO' : 'SHARED_REPO',
+				practice: { corrections: { moments: i + 1, userCorrections: 0, sessions: i + 1, sessionsWithCorrections: 1 } },
 			});
 			if (i === 0) fixture.upsertUpload(user.id, {
 				day: old.toISOString().slice(0, 10), workspaceId: 'own-old', machineId: 'own-old', model: 'own-old',
@@ -111,6 +114,14 @@ async function main() {
 		assert.equal(await page.evaluate(() => Chart.getChart(document.getElementById('team-models-chart')).data.datasets[0].data.at(-1)), 100);
 		await page.locator('[data-team-dimension="editors"][data-team-scope="own"]').click();
 		assert.equal(await page.evaluate(() => Chart.getChart(document.getElementById('team-editors-chart')).data.datasets[0].data.at(-1)), 100);
+		// Correction hotspots drill-down (#3047): pick a repository, chart its team total next to your own.
+		assert.ok(await page.locator('#team-practice-repo-trend').isVisible(), 'repository drill-down shown once the chart runs');
+		assert.deepEqual(await page.locator('#team-practice-repo-select option').allTextContents(), ['SHARED_REPO', 'PEER_ONLY_REPO']);
+		const repoSeries = () => page.evaluate(() => Chart.getChart(document.getElementById('team-practice-repo-chart')).data.datasets.map(d => d.data.at(-1)));
+		assert.deepEqual(await repoSeries(), [6, 1]);
+		await page.locator('#team-practice-repo-select').selectOption({ label: 'PEER_ONLY_REPO' });
+		assert.deepEqual(await repoSeries(), [4, 0]);
+		assert.ok(!(await page.locator('#team-member-table').innerText()).includes('PEER_ONLY_REPO'), 'repository label inside a peer row');
 
 		for (const days of [7, 90, 30]) {
 			await page.getByRole('link', { name: `Last ${days} days`, exact: true }).click();
@@ -263,7 +274,7 @@ async function main() {
 			return x.ticks.maxTicksLimit === 16 && y.title.display === true;
 		});
 		assert.deepEqual(errors, [], 'browser runtime errors');
-		console.log('Team interactions passed: period navigation (with/without JS), chart modes, daily table, exports, phone layout on every page, own dashboard, sign-out, privacy.');
+		console.log('Team interactions passed: period navigation (with/without JS), chart modes, repository drill-down, daily table, exports, phone layout on every page, own dashboard, sign-out, privacy.');
 	} finally {
 		if (browser) await browser.close();
 		if (server) await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));

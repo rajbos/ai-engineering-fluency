@@ -155,8 +155,9 @@ cd ../vscode-extension && pnpm install && pnpm run compile
 | `pnpm run build:production` | Production bundle (minified).                               |
 | `pnpm run dev`           | Watch mode: rebuild on change and relaunch Electron.           |
 | `pnpm start`             | Build then launch Electron once.                               |
-| `pnpm run pack`          | Production build + `electron-builder --dir` (unpacked app).    |
-| `pnpm run dist`          | Production build + NSIS installer → `release/` (never publishes). |
+| `pnpm run pack`          | Production build + `electron-builder --dir` (unpacked app), then `check:fuses:packaged`. |
+| `pnpm run dist`          | Production build + NSIS installer → `release/` (never publishes), then `check:fuses:packaged`. |
+| `pnpm run check:fuses`   | `package.json` still asks for every hardened Electron fuse (no build needed). |
 | `pnpm run check-types`   | `tsc --noEmit`. See the caveat below.                          |
 
 In development the app writes its Electron profile to `.dev-profile/` (kept out
@@ -173,6 +174,24 @@ they are never re-packaged into the next build). Target: NSIS (x64).
 electron-builder picks up automatically. It sets `ManifestDPIAware true` so the
 installer and uninstaller render sharply on scaled (HiDPI) displays instead of
 being bitmap-stretched by Windows.
+
+### Electron fuses and ASAR integrity
+
+`build.electronFuses` makes electron-builder flip Electron's
+[fuses](https://www.electronjs.org/docs/latest/tutorial/fuses) in the packaged exe:
+`ELECTRON_RUN_AS_NODE`, `NODE_OPTIONS` / `NODE_EXTRA_CA_CERTS` and `--inspect` are
+ignored, the app loads only from `resources/app.asar`, `file://` gets no extra
+privileges, cookies are encrypted, and the exe refuses to start if `app.asar` no
+longer matches the header hash electron-builder embeds in it. Background jobs
+use `utilityProcess`, which needs none of the disabled features, so keep it that
+way (`child_process.fork` of the app exe would need `ELECTRON_RUN_AS_NODE`).
+
+[`scripts/validate-desktop-fuses.js`](../scripts/validate-desktop-fuses.js) reads
+the packaged exe (it never launches it) and fails `pack` / `dist`, and so the
+installer PR check and the release, if a fuse is wrong, the app ships outside
+`app.asar`, or the embedded integrity hash does not match. The installer is not
+Authenticode-signed, so the integrity check stops a swapped `app.asar` but not
+someone who can also rewrite the exe.
 
 The bundled `makensis` cannot open paths longer than 260 characters. If
 `pnpm run dist` fails with `!include: could not open file` from a deeply nested
