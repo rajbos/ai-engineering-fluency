@@ -152,3 +152,18 @@ export function makeClaims(userId: number): SessionClaims {
 }
 
 export const SESSION_MAX_AGE = SESSION_MAX_AGE_SECONDS;
+
+/**
+ * CSRF token for the dashboard's cookie-authenticated forms (upload-token create/revoke).
+ * Derived from the session cookie with the server secret, so it needs no server-side state,
+ * changes with every new sign-in, and cannot be computed by a page that only makes the
+ * browser send the cookie.
+ */
+export function csrfTokenForSession(sessionCookie: string): string {
+	return createHmac('sha256', getSessionSecret()).update(`csrf:${sessionCookie}`).digest('base64url');
+}
+
+/** Whether `provided` is the CSRF token for `sessionCookie` (constant-time). */
+export function csrfTokenMatches(sessionCookie: string, provided: string | undefined): boolean {
+	return typeof provided === 'string' && provided.length > 0 && constantTimeEqual(provided, csrfTokenForSession(sessionCookie));
+}

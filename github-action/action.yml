@@ -25,7 +25,7 @@ inputs:
     required: false
     default: ''
   sharing-server-token:
-    description: 'Bearer token for the sharing server. Required when mode is report/both and sharing-server-url is set.'
+    description: 'Upload token (aef_...) created on the sharing server dashboard, stored as a repository secret. Required when mode is report/both and sharing-server-url is set. A GitHub token works only on servers that set ALLOW_GITHUB_TOKEN_UPLOADS=true.'
     required: false
     default: ''
   window-days:

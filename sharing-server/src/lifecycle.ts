@@ -1,5 +1,6 @@
 import { serve } from '@hono/node-server';
 import type { Hono } from 'hono';
+import { githubTokenUploadsAllowed } from './auth.js';
 import { getDb, closeDb, restoreFromBackup, backupToAzureFiles, syncAdminLogins } from './db.js';
 import { BACKUP_INTERVAL_MS, DIGEST_CHECK_INTERVAL_MS } from './config.js';
 import { getDigestConfigFromEnv, maybeSendScheduledDigest } from './digest.js';
@@ -130,5 +131,27 @@ export async function startServer(app: Hono, options: StartServerOptions = {}): 
 		if (adminLogins) {
 			console.log(`  Admin logins (ADMIN_GITHUB_LOGINS): ${adminLogins}`);
 		}
+		logBearerAuthMode();
 	});
+}
+
+/**
+ * Says how `/api` bearer auth is configured. Raw GitHub tokens (ALLOW_GITHUB_TOKEN_UPLOADS)
+ * are a migration aid, so leaving them on gets a loud warning on every start.
+ */
+export function logBearerAuthMode(env: NodeJS.ProcessEnv = process.env): void {
+	if (githubTokenUploadsAllowed(env)) {
+		console.warn(
+			'  WARNING: ALLOW_GITHUB_TOKEN_UPLOADS=true: /api also accepts raw GitHub tokens from any app that '
+			+ 'holds one for a user. Ask members to create upload tokens on /dashboard, then unset this flag.',
+		);
+	} else {
+		console.log('  API auth: server-issued upload tokens only (set ALLOW_GITHUB_TOKEN_UPLOADS=true to also accept GitHub tokens from older clients)');
+	}
+	if (env.ALLOWED_GITHUB_ORG && !env.GITHUB_ORG_CHECK_TOKEN) {
+		console.warn(
+			'  Upload tokens: no GITHUB_ORG_CHECK_TOKEN, so org membership is re-confirmed only when a member signs in; '
+			+ 'tokens stop working 30 days after the owner\'s last sign-in. Set GITHUB_ORG_CHECK_TOKEN to re-check every 10 minutes.',
+		);
+	}
 }

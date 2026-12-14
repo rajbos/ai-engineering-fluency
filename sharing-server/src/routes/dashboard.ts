@@ -1,20 +1,27 @@
 import { Hono, type Context } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
+import { bodyLimit } from 'hono/body-limit';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { createRequire } from 'module';
 import {
 	encodeSession, decodeSession, makeClaims, createOAuthState, oauthStateMatches,
 	COOKIE_NAME, OAUTH_STATE_COOKIE, SESSION_MAX_AGE, shouldUseSecureCookies,
+	csrfTokenForSession, csrfTokenMatches,
 } from '../session.js';
 import {
 	getUserById, getUserByGithubId, getUploadsForUser, upsertUser,
 	getAdminUserSummaries, getAdminDailyTotals, getAdminBreakdownRows, getAdminPracticeRows, type AdminBreakdownRow, type AdminPracticeRow, isConfiguredAdminLogin,
 	getRepoAiSpendBreakdown, getRepoAiSpendForUser,
-	type UploadRow, type UserRow, type UserUsageSummary, type AdminDailyRow,
+	type UploadRow, type UserRow, type UserUsageSummary, type AdminDailyRow, logAudit,
 } from '../db.js';
-import { OAUTH_STATE_MAX_AGE_SECONDS } from '../config.js';
-import { checkIpRateLimit, checkGitHubCheckBudget, githubCheckRetryAfterSeconds, clientIp } from '../auth.js';
+import { OAUTH_STATE_MAX_AGE_SECONDS, MAX_UPLOAD_TOKEN_FORM_BYTES, ORG_VERIFICATION_MAX_AGE_MS } from '../config.js';
+import { checkIpRateLimit, checkGitHubCheckBudget, githubCheckRetryAfterSeconds, clientIp, githubTokenUploadsAllowed } from '../auth.js';
+import {
+	createUploadToken, listUploadTokens, revokeUploadToken, markOrgVerified, isRecentUtcDatetime,
+	validateUploadTokenLabel, parseUploadTokenExpiry,
+} from '../uploadTokens.js';
+import { renderUploadTokensCard, type UploadTokensCardOptions } from './uploadTokensCard.js';
 import { getTeamInsights, parseTeamDays } from '../teamInsights.js';
 import { renderTeamInsights, teamInsightsCsv } from './teamPage.js';
 import { buildAiSpendPageData, renderAiSpendPage } from './aiSpendPage.js';
@@ -225,6 +232,9 @@ dashboard.get('/auth/github/callback', async (c) => {
 	let user;
 	try {
 		user = upsertUser(userData.id, userData.login, userData.name, userData.avatar_url);
+		// GitHub just confirmed ALLOWED_GITHUB_ORG membership: upload tokens rely on this
+		// when the server has no GITHUB_ORG_CHECK_TOKEN to re-check on its own.
+		if (allowedOrg) markOrgVerified(user.id);
 	} catch (err) {
 		console.error('[auth/callback] upsertUser failed:', err);
 		return c.html(errorPage(c, 'Sign-in failed because of a server error. Please try again.'), 500);
@@ -273,7 +283,125 @@ dashboard.get('/dashboard', (c) => {
 	const uploads = getUploadsForUser(user.id, 30);
 	const isAdmin = user.is_admin === 1;
 
-	return c.html(dashboardPage(c, user, uploads, isAdmin));
+	return c.html(dashboardPage(c, user, uploads, isAdmin, uploadTokensCard(c, user, cookieValue!)));
+});
+
+// ── Upload tokens (cookie-authenticated, CSRF-protected forms) ─────────────────
+//
+// The only non-GET routes that authenticate with the session cookie. A cross-site request
+// is refused before the body is read: Sec-Fetch-Site must be same-origin when the browser
+// sends it, Origin (when sent) must be this server, and the form must carry the CSRF token
+// derived from the caller's own session cookie (csrfTokenForSession). SameSite=Lax already
+// keeps the cookie off cross-site POSTs; these checks do not rely on it.
+
+/** Renders the upload-tokens card for `user`'s own dashboard. */
+function uploadTokensCard(
+	c: Context, user: UserRow, sessionCookie: string,
+	extra: Partial<Pick<UploadTokensCardOptions, 'newToken' | 'error' | 'notice'>> = {},
+): string {
+	const org = process.env.ALLOWED_GITHUB_ORG;
+	return renderUploadTokensCard({
+		tokens: listUploadTokens(user.id),
+		csrfToken: csrfTokenForSession(sessionCookie),
+		nonce: cspNonce(c),
+		githubTokensAllowed: githubTokenUploadsAllowed(),
+		reauthRequired: Boolean(org) && !process.env.GITHUB_ORG_CHECK_TOKEN
+			&& !isRecentUtcDatetime(user.org_verified_at, ORG_VERIFICATION_MAX_AGE_MS),
+		...extra,
+	});
+}
+
+/** Whether the Origin header (when present) names this server. */
+function isSameOriginRequest(c: Context): boolean {
+	const origin = c.req.header('origin');
+	if (origin === undefined) return true;
+	let originHost: string;
+	try {
+		originHost = new URL(origin).host;
+	} catch {
+		return false;
+	}
+	const allowed = new Set<string>([new URL(c.req.url).host]);
+	const hostHeader = c.req.header('host');
+	if (hostHeader) allowed.add(hostHeader);
+	try { allowed.add(new URL(BASE_URL).host); } catch { /* BASE_URL is validated elsewhere */ }
+	return allowed.has(originHost);
+}
+
+/**
+ * Authenticates a dashboard form post: session cookie, then cross-site checks, then the CSRF
+ * token in the form body. Returns the user, their cookie and the parsed form, or the response
+ * to send instead (401 without a session, 403 for a cross-site or token-less request).
+ */
+async function authenticateDashboardForm(c: Context): Promise<
+	{ user: UserRow; sessionCookie: string; form: Record<string, string> } | { response: Response }
+> {
+	const sessionCookie = getCookie(c, COOKIE_NAME);
+	const claims = sessionCookie ? decodeSession(sessionCookie) : null;
+	const user = claims ? getUserById(claims.sub) : undefined;
+	if (!sessionCookie || !user) {
+		return { response: c.html(errorPage(c, 'Please sign in again.'), 401) };
+	}
+	const fetchSite = c.req.header('sec-fetch-site');
+	if ((fetchSite !== undefined && fetchSite !== 'same-origin') || !isSameOriginRequest(c)) {
+		return { response: c.html(errorPage(c, 'This request came from another site and was refused.'), 403) };
+	}
+	let form: Record<string, string> = {};
+	try {
+		const body = await c.req.parseBody();
+		form = Object.fromEntries(Object.entries(body).filter((e): e is [string, string] => typeof e[1] === 'string'));
+	} catch {
+		form = {};
+	}
+	if (!csrfTokenMatches(sessionCookie, form.csrf)) {
+		return { response: c.html(errorPage(c, 'Your form expired. Reload the dashboard and try again.'), 403) };
+	}
+	return { user, sessionCookie, form };
+}
+
+const limitTokenForm = bodyLimit({
+	maxSize: MAX_UPLOAD_TOKEN_FORM_BYTES,
+	onError: (c) => c.html(errorPage(c, 'Request too large.'), 413),
+});
+
+/** POST /dashboard/upload-tokens — create an upload token for the signed-in user and show it once. */
+dashboard.post('/dashboard/upload-tokens', limitTokenForm, async (c) => {
+	const auth = await authenticateDashboardForm(c);
+	if ('response' in auth) return auth.response;
+	const { user, sessionCookie, form } = auth;
+	const label = (form.label ?? '').trim();
+	const expiry = parseUploadTokenExpiry(form.expires);
+	const problem = validateUploadTokenLabel(label) ?? ('error' in expiry ? expiry.error : null);
+	const render = (status: 200 | 400, extra: Parameters<typeof uploadTokensCard>[3]) =>
+		c.html(dashboardPage(c, user, getUploadsForUser(user.id, 30), user.is_admin === 1,
+			uploadTokensCard(c, user, sessionCookie, extra), true), status);
+	if (problem || 'error' in expiry) {
+		return render(400, { error: problem ?? 'Invalid request.' });
+	}
+	const created = createUploadToken(user.id, label, expiry.days);
+	if ('error' in created) {
+		return render(400, { error: created.error });
+	}
+	// Never the token or its hash: id, label and expiry identify it in the audit trail.
+	logAudit(user.github_login, 'upload-token.create', { tokenId: created.id, label, expiresAt: created.expiresAt });
+	return render(200, { newToken: { token: created.token, label, expiresAt: created.expiresAt } });
+});
+
+/** POST /dashboard/upload-tokens/:id/revoke — revoke one of the signed-in user's own tokens. */
+dashboard.post('/dashboard/upload-tokens/:id/revoke', limitTokenForm, async (c) => {
+	const auth = await authenticateDashboardForm(c);
+	if ('response' in auth) return auth.response;
+	const { user, sessionCookie } = auth;
+	const tokenId = Number(c.req.param('id'));
+	const revoked = Number.isSafeInteger(tokenId) && tokenId > 0 ? revokeUploadToken(user.id, tokenId) : null;
+	if (revoked) {
+		logAudit(user.github_login, 'upload-token.revoke', { tokenId, label: revoked.label });
+	}
+	// Same response whether the id was someone else's, unknown or already revoked: no oracle.
+	return c.html(dashboardPage(c, user, getUploadsForUser(user.id, 30), user.is_admin === 1,
+		uploadTokensCard(c, user, sessionCookie, revoked
+			? { notice: `Revoked "${revoked.label}". Clients using it can no longer upload.` }
+			: { error: 'That token was not found or is already revoked.' }), true), revoked ? 200 : 404);
 });
 
 /** GET /admin — Admin-only dashboard showing all-user token usage and trends. */
@@ -765,7 +893,10 @@ function loginPage(c: Context): string {
 </div>`);
 }
 
-function dashboardPage(c: Context, user: UserRow, uploads: UploadRow[], isAdmin: boolean): string {
+function dashboardPage(
+	c: Context, user: UserRow, uploads: UploadRow[], isAdmin: boolean,
+	uploadTokensHtml = '', uploadTokensFirst = false,
+): string {
 	// ── Per-period stats ───────────────────────────────────────────────────────
 	const today = new Date().toISOString().slice(0, 10);
 	const sevenDaysAgo = (() => {
@@ -922,7 +1053,8 @@ function dashboardPage(c: Context, user: UserRow, uploads: UploadRow[], isAdmin:
   </ul>
   Running <strong>AI Engineering Fluency: Configure Team Server Backend</strong> sets all three; pick a
   sharing profile other than <em>Off</em> there. The Azure Storage toggle is not needed for this server.
-  You also need to be signed in to GitHub in VS Code, since uploads are authenticated with that account.
+  Uploads are authenticated with an upload token: create one under <em>Upload tokens</em> below and set it
+  with <strong>AI Engineering Fluency: Set Team Server Upload Token</strong>.
   Saving the settings triggers an upload straight away; check the extension's output channel for
   <code>Sharing server upload:</code> if nothing arrives.
 </div>`;
@@ -1351,10 +1483,12 @@ function dashboardPage(c: Context, user: UserRow, uploads: UploadRow[], isAdmin:
 </div>
 <div class="content">
   ${profileHtml}
+  ${uploadTokensFirst ? uploadTokensHtml : ''}
   ${summaryHtml}
   ${editorsHtml}
   ${chartHtml}
   ${tableHtml}
+  ${uploadTokensFirst ? '' : uploadTokensHtml}
 </div>
 ${fluencyModalHtml}
 

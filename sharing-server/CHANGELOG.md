@@ -4,10 +4,15 @@ All notable changes to the sharing server (`@rajbos/ai-engineering-fluency-shari
 
 ## [Unreleased]
 
+### Upgrade notes
+- **API bearer auth now accepts only server-issued upload tokens by default.** Clients that send a GitHub token get `401` with `{"code":"upload_token_required"}`. To upgrade without breaking uploads, set `ALLOW_GITHUB_TOKEN_UPLOADS=true`, have members create upload tokens on `/dashboard` and set them in their clients, then remove the flag. With `ALLOWED_GITHUB_ORG`, also set `GITHUB_ORG_CHECK_TOKEN` so removed members' tokens stop working within 10 minutes (see the README's "Upgrading to upload tokens")
+
 ### Features
+- **Upload tokens**: members create, list and revoke revocable `aef_…` upload tokens (optional 30/90/365-day expiry) on their own dashboard. A token is shown once; only its SHA-256 is stored. Tokens are owner-only, refused on admin API routes, re-checked against `ALLOWED_GITHUB_ORG` on use, and their create/revoke actions are audit-logged
 - Correction hotspots on `/team` get a per-repository drill-down: pick a listed repository to chart its daily correction moments, team total next to your own (`practice.corrections.trendsByRepository` in the projection) (#3047)
 - **Practice deltas on Team Insights**: `/team` shows a "Change vs previous N days" card comparing correction moments, skill calls, skill-candidate sessions and MCP calls with the same-length window before the selected period, for the team total and for you. `/api/team-insights` carries the same numbers as `practice.deltas`; still team aggregates and your own numbers only, never per person (#3046)
 ### Security
+- Bearer auth no longer trusts any GitHub token for a user, whichever app issued it: the default credential is a server-issued upload token, and GitHub tokens are accepted only behind `ALLOW_GITHUB_TOKEN_UPLOADS=true`
 - A failed weekly-digest delivery no longer writes the `DIGEST_WEBHOOK_URL` (a credential for Slack/Teams webhooks) into the server log or the admin-visible digest status; a `.dockerignore` keeps `.env` and database files out of the Docker build context (#2893)
 ### Bug Fixes
 - An admin whose admin role is removed now loses access to the admin API (`/api/admin/*`, `PUT`/`DELETE /api/team/budget`) at once, instead of keeping it for up to 10 minutes through the cached bearer token (#2890)

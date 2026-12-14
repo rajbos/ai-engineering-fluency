@@ -476,6 +476,7 @@ import { deferWhileApplyingSettings } from './backend/settingsBatch';
 import { BackendFacade } from './backend/facade';
 import { BackendCommandHandler } from './backend/commands';
 import { TeamServerConfigPanel } from './backend/teamServerConfigPanel';
+import { registerTeamServerUploadTokenCommands, teamServerBearerToken } from './teamServerUploadToken';
 import { ConfirmationMessages } from './backend/ui/messages';
 
 // --- Utilities ---
@@ -15684,7 +15685,7 @@ function createBackendFacade(context: vscode.ExtensionContext, tokenTracker: Cop
       tokenTracker.crush.getCrushSessionData(sessionFile),
     isVSSessionFile: (sessionFile: string) =>
       tokenTracker.visualStudio.isVSSessionFile(sessionFile),
-    getGithubToken: () => tokenTracker.githubSession?.accessToken,
+    getGithubToken: () => teamServerBearerToken(tokenTracker.githubSession?.accessToken),
     getEditorLabel: (sessionFile: string) =>
       tokenTracker.getEditorTypeFromPath(sessionFile),
   });
@@ -15732,14 +15733,9 @@ function setupBackend(context: vscode.ExtensionContext, tokenTracker: CopilotTok
       );
     }
 
-    const configureTeamServerCommand = vscode.commands.registerCommand(
-      "aiEngineeringFluency.configureTeamServer",
-      async () => {
-        TeamServerConfigPanel.show(context);
-      },
-    );
-
-    context.subscriptions.push(configureTeamServerCommand);
+    context.subscriptions.push(vscode.commands.registerCommand(
+      "aiEngineeringFluency.configureTeamServer", () => TeamServerConfigPanel.show(context)));
+    registerTeamServerUploadTokenCommands(context);
   } catch (err) {
     // If backend wiring fails for any reason, don't block activation - fall back to settings behavior.
     tokenTracker.warn(

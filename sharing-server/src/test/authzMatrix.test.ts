@@ -15,6 +15,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../app.js';
+import { createUploadToken } from '../uploadTokens.js';
 import {
 	closeDb, getDb, getRepoAiSpendForUser, getUploadsForUser, getUserFluencyScore,
 	upsertRepoAiSpend, upsertUpload, upsertUser, upsertUserFluencyScore, type UserRow,
@@ -22,7 +23,7 @@ import {
 import { COOKIE_NAME, encodeSession, makeClaims } from '../session.js';
 import { currentUtcPeriod } from '../validation/aiSpendSchema.js';
 
-type Access = 'public' | 'auth-flow' | 'member' | 'member-write' | 'admin';
+type Access = 'public' | 'auth-flow' | 'member' | 'member-write' | 'member-form' | 'admin';
 type Surface = 'api' | 'html';
 
 interface RouteSpec {
@@ -34,7 +35,9 @@ interface RouteSpec {
 
 /**
  * Every route the app registers, keyed `METHOD /pattern`. `member` routes may return only the
- * caller's own data plus the identity-free team projection; `admin` routes are server-side gated.
+ * caller's own data plus the identity-free team projection; `member-form` routes are the
+ * cookie-authenticated, CSRF-protected dashboard forms that act only on the caller's own rows
+ * (covered in depth by uploadTokens.test.ts); `admin` routes are server-side gated.
  * The authentication flow itself (OAuth state, callback, logout) is SS-01's scope.
  */
 const ROUTES: Record<string, RouteSpec> = {
@@ -57,6 +60,8 @@ const ROUTES: Record<string, RouteSpec> = {
 	'POST /api/upload':                          { access: 'member-write', surface: 'api', path: '/api/upload' },
 	'POST /api/fluency-score':                   { access: 'member-write', surface: 'api', path: '/api/fluency-score' },
 	'POST /api/repos/:owner/:repo/ai-spend':     { access: 'member-write', surface: 'api', path: '/api/repos/acme/widget/ai-spend' },
+	'POST /dashboard/upload-tokens':             { access: 'member-form', surface: 'html', path: '/dashboard/upload-tokens' },
+	'POST /dashboard/upload-tokens/:id/revoke':  { access: 'member-form', surface: 'html', path: '/dashboard/upload-tokens/1/revoke' },
 	'PUT /api/team/budget':                      { access: 'admin', surface: 'api', path: '/api/team/budget' },
 	'DELETE /api/team/budget':                   { access: 'admin', surface: 'api', path: '/api/team/budget?kind=tokens' },
 	'GET /api/admin/budget/members':             { access: 'admin', surface: 'api', path: '/api/admin/budget/members' },
@@ -82,12 +87,14 @@ const B_SENTINELS = [...Object.values(B_PRIVATE), ...Object.values(B_IDENTITY)];
 
 const app = createApp();
 const realFetch = globalThis.fetch;
-const tokens = new Map<string, { id: number; login: string; name: string | null; avatar_url: string | null }>();
+/** One server-issued upload token per user, created on first use: the default bearer credential. */
+const uploadTokens = new Map<number, string>();
 const originalEnv = {
 	LOCAL_DATA_DIR: process.env.LOCAL_DATA_DIR,
 	ADMIN_GITHUB_LOGINS: process.env.ADMIN_GITHUB_LOGINS,
 	ALLOWED_GITHUB_ORG: process.env.ALLOWED_GITHUB_ORG,
 	DIGEST_WEBHOOK_URL: process.env.DIGEST_WEBHOOK_URL,
+	ALLOW_GITHUB_TOKEN_UPLOADS: process.env.ALLOW_GITHUB_TOKEN_UPLOADS,
 };
 let dataDir: string;
 let userA: UserRow;
@@ -97,8 +104,13 @@ let today: string;
 let requestSeq = 0;
 
 function bearerFor(user: UserRow): string {
-	const token = `tok-authz-${user.github_login}`;
-	tokens.set(token, { id: user.github_id, login: user.github_login, name: user.github_name, avatar_url: user.avatar_url });
+	let token = uploadTokens.get(user.id);
+	if (!token) {
+		const created = createUploadToken(user.id, 'authz matrix', null);
+		if ('error' in created) throw new Error(created.error);
+		token = created.token;
+		uploadTokens.set(user.id, token);
+	}
 	return token;
 }
 
@@ -183,15 +195,15 @@ before(() => {
 	delete process.env.ADMIN_GITHUB_LOGINS;
 	delete process.env.ALLOWED_GITHUB_ORG;
 	delete process.env.DIGEST_WEBHOOK_URL;
+	// Production default: bearer auth accepts only server-issued upload tokens.
+	delete process.env.ALLOW_GITHUB_TOKEN_UPLOADS;
 	// Freeze JS time at the real "now" so SQLite's date('now') and the app agree on today.
 	mock.timers.enable({ apis: ['Date'], now: Date.now() });
 	today = new Date().toISOString().slice(0, 10);
 
-	globalThis.fetch = (async (input: unknown, init?: { headers?: Record<string, string> }) => {
-		if (String(input) !== 'https://api.github.com/user') throw new Error(`Unexpected network request: ${String(input)}`);
-		const user = tokens.get((init?.headers?.Authorization ?? '').replace(/^Bearer /, ''));
-		if (!user) return { ok: false, status: 401, json: async () => ({ message: 'Bad credentials' }) } as unknown as Response;
-		return { ok: true, status: 200, json: async () => user } as unknown as Response;
+	// Upload tokens resolve locally; any network request is a bug.
+	globalThis.fetch = (async (input: unknown) => {
+		throw new Error(`Unexpected network request: ${String(input)}`);
 	}) as typeof fetch;
 
 	userA = upsertUser(920001, 'user_a', 'User A', 'https://example.invalid/a.png');
@@ -241,6 +253,14 @@ describe('route inventory', () => {
 });
 
 describe('anonymous caller', () => {
+	for (const [key] of routesWith('member-form')) {
+		test(`${key} is rejected without a session`, async () => {
+			const res = await call(key, 'anonymous', { body: {} });
+			assert.equal(res.status, 401);
+			assertNoBData(await res.text(), `anonymous ${key}`);
+		});
+	}
+
 	for (const [key, spec] of routesWith('member', 'member-write', 'admin')) {
 		test(`${key} is rejected without credentials`, async () => {
 			const res = await call(key, 'anonymous', { body: method(key) === 'GET' ? undefined : {} });

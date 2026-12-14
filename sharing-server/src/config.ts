@@ -159,3 +159,32 @@ export const DIGEST_MAX_ATTEMPTS = 3;
 
 /** Backoff (ms) between attempts on 5xx / timeout / network errors. */
 export const DIGEST_RETRY_BACKOFF_MS = [1_000, 5_000, 25_000] as const;
+
+// ── Server-issued upload tokens (bearer auth for /api) ───────────────────────
+
+/** Most unrevoked upload tokens one user may hold. */
+export const MAX_UPLOAD_TOKENS_PER_USER = 20;
+
+/** Longest label (characters) a user can give an upload token. */
+export const MAX_UPLOAD_TOKEN_LABEL_LENGTH = 64;
+
+/** Expiry options (days) offered on the dashboard; "never" is also allowed. */
+export const UPLOAD_TOKEN_EXPIRY_CHOICES_DAYS = [30, 90, 365] as const;
+
+/** Maximum request body (bytes) for the dashboard's token create/revoke forms. */
+export const MAX_UPLOAD_TOKEN_FORM_BYTES = 4 * 1024;
+
+/**
+ * With ALLOWED_GITHUB_ORG and GITHUB_ORG_CHECK_TOKEN set, how long (ms) a confirmed
+ * membership is trusted before an upload token's owner is checked with GitHub again.
+ * A removed member's tokens stop working within this window.
+ */
+export const ORG_RECHECK_INTERVAL_MS = 10 * 60 * 1000; // 10 minutes
+
+/**
+ * With ALLOWED_GITHUB_ORG set but no GITHUB_ORG_CHECK_TOKEN, the server cannot re-check
+ * membership on its own (it never stores a user's GitHub token). Upload tokens are then
+ * honoured only while the owner's last confirmed sign-in is younger than this; signing in
+ * to the dashboard again re-confirms membership and restarts the window.
+ */
+export const ORG_VERIFICATION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // 30 days

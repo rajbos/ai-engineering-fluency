@@ -268,6 +268,10 @@ api.get('/repos/:owner/:repo/ai-spend', requireBearerAuth, (c) => {
  * /admin page) instead of keeping it until the cached token expires.
  */
 function adminOnly(c: Context<{ Variables: AuthVariables }>): Response | null {
+	// Upload tokens are upload-scoped: they never authorize admin actions, even an admin's.
+	if (c.get('authKind') === 'upload-token') {
+		return c.json({ error: 'Forbidden — admin access required.' }, 403);
+	}
 	const user = getUserById(c.get('user').id);
 	if (user?.is_admin !== 1) {
 		return c.json({ error: 'Forbidden — admin access required.' }, 403);
