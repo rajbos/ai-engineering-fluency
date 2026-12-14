@@ -35,17 +35,6 @@ concurrency:
 
 permissions:
   contents: read
-  # Needed to REMOVE a stale approval label when new commits arrive. Approval
-  # has to die on every push, and the server doing the removing is the only
-  # party that cannot be lied to about when a push happened.
-  #
-  # A pull request's labels are read and written through the shared
-  # `issues/{number}/labels` endpoint, but on a PR that endpoint is authorized
-  # as a PULL REQUEST write: `issues: write` on its own returns 403. Both are
-  # declared because the endpoint is shared between the two resource types -
-  # `pr-risk-review.yml` pairs them the same way to apply its `risk: *` labels.
-  issues: write
-  pull-requests: write
 
 env:
   # Applied by a human on the PR to accept an agent-authored change to these
@@ -59,6 +48,19 @@ jobs:
   guard-agent-config:
     name: Agent config guard
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Needed to REMOVE a stale approval label when new commits arrive. Approval
+      # has to die on every push, and the server doing the removing is the only
+      # party that cannot be lied to about when a push happened.
+      #
+      # A pull request's labels are read and written through the shared
+      # `issues/{number}/labels` endpoint, but on a PR that endpoint is authorized
+      # as a PULL REQUEST write: `issues: write` on its own returns 403. Both are
+      # declared because the endpoint is shared between the two resource types -
+      # `pr-risk-review.yml` pairs them the same way to apply its `risk: *` labels.
+      issues: write
+      pull-requests: write
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
