@@ -65,9 +65,7 @@ const EXPECTED_RESTRICTED = [
 	'aiEngineeringFluency.sampleDataDirectory',
 	'aiEngineeringFluency.optimizationBacklog.includePromptContent',
 	'aiEngineeringFluency.wsl.scanRunningDistros',
-	'copilotTokenTracker.windsurf.enabled',
-	'copilotTokenTracker.windsurf.includeCascadeDetails',
-	'copilotTokenTracker.windsurf.cacheCredentials',
+	'aiEngineeringFluency.windsurf.enabled',
 ];
 
 describe('DS-04 manifest: activation', () => {
