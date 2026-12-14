@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import { randomBytes } from 'crypto';
 import { buildDiagnosticReport, buildPanelHtml as buildPanelPage, buildPanelUpdate as buildPanelUpdatePayload, computeFluencyScore, teamServerDiagnostics, sessionEditorName, VSCODE_THEME_VARS, PANEL_ASSET_PREFIX, type PanelHost, type PanelDataSource, type PanelId } from './panelPage';
 import { canPushPanelUpdate } from './panelUpdate';
+import { panelReadiness, slotStateOf, type DataSlot, type PanelReadiness } from './panelReadiness';
 import { handlePanelWindowOpen, openExternalIfAllowed, shouldBlockPanelNavigation } from './navigationPolicy';
 import { checkLocalPath, checkOpenFilePath, collectConfigFilePaths, isFromWindowMainFrame, parseCopyText, parseWebviewMessage } from './ipcGuards';
 import { checkForUpdates, getUpdateState, installUpdate, startUpdateChecks } from './updater';
@@ -117,6 +118,13 @@ let cachedChartPayload: object | null = null;
 // Session-derived inputs behind both the Chart and Efficiency payloads, from one session walk.
 let cachedViewStats: ViewStats | null = null;
 let cachedEfficiencyPayload: object | null = null;
+// The last complete whole-history results, kept when a refresh clears the caches above. A panel
+// opened while they are rebuilt shows these at once under the "still loading" banner, like the
+// VS Code extension, instead of the full-screen loader (panelReadiness.ts). Dropped on a new day.
+let heldUsageStats: UsageAnalysisStats | null = null;
+let heldCustomizationMatrix: { value: WorkspaceCustomizationMatrix | undefined } | null = null;
+let heldChartPayload: object | null = null;
+let heldEfficiencyPayload: object | null = null;
 // Set when a panel's data walk was stopped because the window was hidden to the tray;
 // showing the window again resumes that navigation (behind the loading screen).
 let resumePanelOnShow = false;
@@ -495,6 +503,10 @@ function expireCachesOnDateChange(): void {
         cachedChartPayload = null;
         cachedViewStats = null;
         cachedEfficiencyPayload = null;
+        heldUsageStats = null;
+        heldCustomizationMatrix = null;
+        heldChartPayload = null;
+        heldEfficiencyPayload = null;
         // A calculation that started yesterday must not cache yesterday's
         // totals under today's day: make its generation check fail so it retries.
         dataGeneration++;
@@ -503,24 +515,49 @@ function expireCachesOnDateChange(): void {
     cachedDataDay = today;
 }
 
-function isPanelDataReady(panel: PanelId): boolean {
-    expireCachesOnDateChange();
-    switch (panel) {
-        case 'details':
-        case 'environmental':
-            return cachedStats !== null;
-        case 'chart':
-            return cachedChartPayload !== null;
-        case 'efficiency':
-            return cachedEfficiencyPayload !== null;
-        case 'usage':
-        case 'maturity':
-            return cachedUsageStats !== null;
-        case 'diagnostics':
-            return cachedSessionFiles !== null;
-        default:
-            return true;
+function dataSlotState(slot: DataSlot) {
+    switch (slot) {
+        case 'stats': return slotStateOf(cachedStats, null);
+        case 'sessionFiles': return slotStateOf(cachedSessionFiles, null);
+        case 'usage': return slotStateOf(cachedUsageStats, heldUsageStats);
+        case 'customization': return slotStateOf(cachedCustomizationMatrix, heldCustomizationMatrix);
+        case 'chart': return slotStateOf(cachedChartPayload, heldChartPayload);
+        case 'efficiency': return slotStateOf(cachedEfficiencyPayload, heldEfficiencyPayload);
     }
+}
+
+function getPanelReadiness(panel: PanelId): PanelReadiness {
+    expireCachesOnDateChange();
+    return panelReadiness(panel, dataSlotState);
+}
+
+/** Whether a panel can render straight away, on current or held data, i.e. without a long computation first. */
+function isPanelDataReady(panel: PanelId): boolean {
+    return getPanelReadiness(panel) !== 'none';
+}
+
+/** Whether the panel's page shows held data that is being rebuilt: its "still loading" banner is on. */
+function isPanelProvisional(panel: PanelId): boolean {
+    return getPanelReadiness(panel) === 'held';
+}
+
+/** Switches the open page's "still loading" banner (src/webview/shared/statsLoading.ts). */
+function sendStatsLoading(win: BrowserWindow, loading: boolean): void {
+    if (!win.isDestroyed()) { win.webContents.send('host-message', { command: 'statsLoading', loading }); }
+}
+
+/** Keeps the last complete whole-history results for the panels to show while a refresh rebuilds them. */
+function holdPanelData(): void {
+    heldUsageStats = cachedUsageStats ?? heldUsageStats;
+    heldCustomizationMatrix = cachedCustomizationMatrix ?? heldCustomizationMatrix;
+    heldChartPayload = cachedChartPayload ?? heldChartPayload;
+    heldEfficiencyPayload = cachedEfficiencyPayload ?? heldEfficiencyPayload;
+}
+
+/** The current value when there is one, else the held one, else computed now. */
+function currentOrHeld<T>(current: T | null, held: T | null, compute: () => Promise<T>): Promise<T> {
+    if (current === null && held !== null) { return Promise.resolve(held); }
+    return compute();
 }
 
 /** Runs the computation a panel depends on, so the panel request itself returns quickly. */
@@ -537,8 +574,10 @@ async function loadPanelData(panel: PanelId): Promise<void> {
             await getEfficiencyPayload();
             break;
         case 'usage':
-        case 'maturity':
             await getUsageStats();
+            break;
+        case 'maturity':
+            await Promise.all([getUsageStats(), getCustomizationMatrix()]);
             break;
         case 'diagnostics':
             await getSessionFiles();
@@ -562,6 +601,7 @@ async function refreshStatsNow(): Promise<void> {
         // file list with stats, usage or chart data computed from the old one.
         dataGeneration++;
         cancelJobs(); // it was walking the old file list
+        holdPanelData();
         cachedSessionFiles = files;
         cachedStats = stats;
         // The day these stats describe is the one their period boundaries were
@@ -638,7 +678,18 @@ function currentPanelHost(): PanelHost {
 }
 
 function panelDataSource(): PanelDataSource {
-    return { getStats, getChartPayload, getEfficiencyPayload, getUsageStats, getSessionFiles, getCustomizationMatrix, getTeamServerSnapshot: () => teamServerSync?.getSnapshot(), getResponsivenessLines: () => responsiveness.describe() };
+    return {
+        getStats,
+        getSessionFiles,
+        // The panels open on held data while a refresh rebuilds it (isPanelProvisional).
+        getChartPayload: () => currentOrHeld(cachedChartPayload, heldChartPayload, getChartPayload),
+        getEfficiencyPayload: () => currentOrHeld(cachedEfficiencyPayload, heldEfficiencyPayload, getEfficiencyPayload),
+        getUsageStats: () => currentOrHeld(cachedUsageStats, heldUsageStats, getUsageStats),
+        getCustomizationMatrix: async () => (await currentOrHeld(cachedCustomizationMatrix, heldCustomizationMatrix, async () => ({ value: await getCustomizationMatrix() }))).value,
+        isProvisional: (panel) => isPanelProvisional(panel),
+        getTeamServerSnapshot: () => teamServerSync?.getSnapshot(),
+        getResponsivenessLines: () => responsiveness.describe(),
+    };
 }
 
 /**
@@ -866,6 +917,11 @@ function navigateToPanel(panel: PanelId): void {
     const isCurrent = () => generation === navigationGeneration && currentPanel === panel && !win.isDestroyed();
     if (isPanelDataReady(panel)) {
         win.loadURL(`app://panel/${panel}`);
+        // Opened on held data: rebuild it behind the page and swap the fresh data in. A hidden
+        // window rebuilds when it is shown again, like a walk stopped for the tray.
+        if (isPanelProvisional(panel)) {
+            if (win.isVisible()) { void reloadVisiblePanelQuietly(); } else { resumePanelOnShow = true; }
+        }
         return;
     }
     // The data behind this panel is still being computed, which can take a while
@@ -893,18 +949,24 @@ function navigateToPanel(panel: PanelId): void {
 }
 
 /**
- * After a background refresh: rebuild the visible panel's data while its current page stays on
- * screen, then swap in the new page. navigateToPanel() alone would put the loading screen up,
- * because the refresh cleared the caches the panel reads, and that flashed "Building Activity
- * Index" every few minutes over a page that was fine.
+ * After a background refresh, or a panel opened on held data: rebuild the visible panel's data
+ * while its current page stays on screen with the "still loading" banner, then swap in the new
+ * data. navigateToPanel() alone would put the loading screen up, because the refresh cleared the
+ * caches the panel reads, and that flashed "Building Activity Index" every few minutes over a
+ * page that was fine.
  */
 async function reloadVisiblePanelQuietly(): Promise<void> {
     const win = mainWindow;
     if (!win || win.isDestroyed() || !win.isVisible()) { return; }
     const panel = currentPanel;
+    const provisional = isPanelProvisional(panel);
+    if (provisional) { sendStatsLoading(win, true); }
     try { await loadPanelData(panel); } catch { /* the navigation below surfaces it on the panel's error page */ }
-    // The user may have switched panel, hidden the window or triggered another refresh meanwhile.
-    if (win.isDestroyed() || !win.isVisible() || currentPanel !== panel) { return; }
+    // The user may have switched panel or triggered another refresh meanwhile.
+    if (win.isDestroyed() || currentPanel !== panel) { return; }
+    // Hidden to the tray meanwhile: show the fresh page when the window comes back.
+    if (!win.isVisible()) { if (provisional) { resumePanelOnShow = true; } return; }
+    if (provisional && !isPanelProvisional(panel)) { sendStatsLoading(win, false); }
     // In place where the panel's view can take it; otherwise (Efficiency, Diagnostics, ...) reload the page.
     if (await pushPanelUpdate(win, panel)) { return; }
     if (win.isDestroyed() || !win.isVisible() || currentPanel !== panel) { return; }
@@ -1162,6 +1224,11 @@ function registerIpcHandlers(): void {
 
             case 'showDetails':
                 showPanel('details');
+                break;
+
+            case 'queryStatsLoading':
+                // A view asks on load whether its numbers are still being rebuilt (the banner).
+                if (mainWindow) { sendStatsLoading(mainWindow, isPanelProvisional(currentPanel)); }
                 break;
 
             case 'showEnvironmental':
