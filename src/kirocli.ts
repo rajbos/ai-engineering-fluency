@@ -24,6 +24,7 @@ import * as os from 'os';
 import type { ModelUsage } from './types';
 import { normalizePathForComparison } from './workspaceHelpers';
 import { toLocalDayKey } from './utils/dayKeys';
+import { isUnsafeObjectKey } from './utils/protoGuard';
 
 export interface KiroCliToolUse {
 	toolName: string;
@@ -300,7 +301,8 @@ export class KiroCliDataAccess {
 		const { inputTokens, outputTokens } = await this.estimateSessionTokens(sessionFilePath);
 		if (inputTokens === 0 && outputTokens === 0) { return {}; }
 		const model = meta?.modelId || 'unknown';
-		return { [model]: { inputTokens, outputTokens, sessions: 0 } };
+		// Untrusted model id from the session metadata — see protoGuard.ts.
+		return isUnsafeObjectKey(model) ? {} : { [model]: { inputTokens, outputTokens, sessions: 0 } };
 	}
 
 	/**

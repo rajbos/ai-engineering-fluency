@@ -11,6 +11,7 @@ import type {
 import { KiroCliDataAccess } from '../kirocli';
 import { createEmptyContextRefs } from '../tokenEstimation';
 import { createEmptySessionUsageAnalysis, applyModelTierClassification } from '../usageAnalysis';
+import { addKeyedCount } from '../utils/protoGuard';
 
 export class KiroCliAdapter implements IEcosystemAdapter, IDiscoverableEcosystem, IAnalyzableEcosystem {
 	readonly id = 'kirocli';
@@ -107,7 +108,7 @@ export class KiroCliAdapter implements IEcosystemAdapter, IDiscoverableEcosystem
 			models.push(model);
 			for (const toolCall of turn.toolCalls) {
 				analysis.toolCalls.total++;
-				analysis.toolCalls.byTool[toolCall.toolName] = (analysis.toolCalls.byTool[toolCall.toolName] || 0) + 1;
+				addKeyedCount(analysis.toolCalls.byTool, toolCall.toolName, 1);
 			}
 		}
 		const uniqueModels = [...new Set(models)];

@@ -7,6 +7,7 @@ import { createEmptyContextRefs } from '../tokenEstimation';
 import { createEmptySessionUsageAnalysis, applyModelTierClassification } from '../usageAnalysis';
 import { detectVibeSessionEditorVariant } from '../workspaceHelpers';
 import { EditScopeAccumulator, editScopeFromToolCall, type ToolCallEditLines } from '../editScopeFromToolCall';
+import { addKeyedCount } from '../utils/protoGuard';
 
 /**
  * Pairs Mistral Vibe `tool_calls` with the `tool` messages that answer them (by `tool_call_id`,
@@ -207,7 +208,7 @@ export class MistralVibeAdapter implements IEcosystemAdapter, IDiscoverableEcosy
 					for (const tc of msg.tool_calls) {
 						analysis.toolCalls.total++;
 						const toolName = String(tc.function?.name || tc.name || 'tool');
-						analysis.toolCalls.byTool[toolName] = (analysis.toolCalls.byTool[toolName] || 0) + 1;
+						addKeyedCount(analysis.toolCalls.byTool, toolName, 1);
 						edits.noteToolCall(tc, toolName);
 					}
 				}

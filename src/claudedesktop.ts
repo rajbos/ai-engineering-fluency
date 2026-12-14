@@ -456,7 +456,7 @@ export class ClaudeDesktopDataAccess {
 		const model = normalizeClaudeModelId(event.message?.model || 'unknown');
 		// Untrusted `model` string from parsed session JSON — see protoGuard.ts.
 		if (isUnsafeObjectKey(model)) { return; }
-		if (!modelUsage[model]) { modelUsage[model] = { inputTokens: 0, outputTokens: 0, sessions: 0 }; }
+		if (!Object.hasOwn(modelUsage, model) || !modelUsage[model]) { modelUsage[model] = { inputTokens: 0, outputTokens: 0, sessions: 0 }; }
 		this.applyDesktopTokenCounts(modelUsage[model], usage);
 	}
 

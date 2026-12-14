@@ -29,6 +29,7 @@ import { readDbBufferWithWalFingerprint } from './utils/sqliteWal';
 import { SqlJsLoader } from './utils/sqlJsLoader';
 import { ReadOnlySqliteReader } from './utils/readOnlySqlite';
 import { appendAll } from './utils/deltaBounds';
+import { isUnsafeObjectKey } from './utils/protoGuard';
 import { openSqlJsDatabase } from './utils/sqliteSchemaGuard';
 
 type SqlJsStatic = initSqlJs.SqlJsStatic;
@@ -634,6 +635,8 @@ export class CursorDataAccess {
 		const contextTokens = typeof data.contextTokensUsed === 'number' ? data.contextTokensUsed : 0;
 		if (contextTokens === 0) { return {}; }
 		const model = data.modelConfig?.modelName || 'unknown';
+		// Untrusted model name from the composer data — see protoGuard.ts.
+		if (isUnsafeObjectKey(model)) { return {}; }
 		return {
 			[model]: { inputTokens: contextTokens, outputTokens: 0, sessions: 0 }
 		};

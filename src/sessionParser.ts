@@ -193,7 +193,7 @@ export class TokenAccumulator {
         const m = this.ensureModel(model);
         // Untrusted `model` string from parsed session JSON — see protoGuard.ts.
         if (isUnsafeObjectKey(m)) { return; }
-        if (!this.modelUsage[m]) { this.modelUsage[m] = { inputTokens: 0, outputTokens: 0, sessions: 0 }; }
+        if (!Object.hasOwn(this.modelUsage, m) || !this.modelUsage[m]) { this.modelUsage[m] = { inputTokens: 0, outputTokens: 0, sessions: 0 }; }
         const t = this.estimateTokens(text, m);
         this.modelUsage[m].inputTokens += t;
         this.totalInputTokens += t;
@@ -203,7 +203,7 @@ export class TokenAccumulator {
         const m = this.ensureModel(model);
         // Untrusted `model` string from parsed session JSON — see protoGuard.ts.
         if (isUnsafeObjectKey(m)) { return; }
-        if (!this.modelUsage[m]) { this.modelUsage[m] = { inputTokens: 0, outputTokens: 0, sessions: 0 }; }
+        if (!Object.hasOwn(this.modelUsage, m) || !this.modelUsage[m]) { this.modelUsage[m] = { inputTokens: 0, outputTokens: 0, sessions: 0 }; }
         const t = this.estimateTokens(text, m);
         this.modelUsage[m].outputTokens += t;
         this.totalOutputTokens += t;

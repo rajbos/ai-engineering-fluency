@@ -7,6 +7,7 @@ import { buildClaudeChatTurns, type ClaudeAssistantTurnData } from './claudeTurn
 import { readClaudeCodeEventsForAnalysis, createEmptySessionUsageAnalysis, applyModelTierClassification } from '../usageAnalysis';
 import { normalizeClaudeModelId } from '../claudecode';
 import { extractClaudeSlashCommand, recordSkillCall, recordInvokedSkillCall, ClaudeToolOutcomeTracker } from './claudeCodeAdapter';
+import { addKeyedCount } from '../utils/protoGuard';
 
 export class ClaudeDesktopAdapter implements IEcosystemAdapter, IDiscoverableEcosystem, IAnalyzableEcosystem {
 	readonly id = 'claudedesktop';
@@ -165,7 +166,7 @@ export class ClaudeDesktopAdapter implements IEcosystemAdapter, IDiscoverableEco
 		if (cmd) {
 			const key = `__slash__${cmd}`;
 			// Note: do NOT increment analysis.toolCalls.total — slash commands are not tool calls
-			analysis.toolCalls.byTool[key] = (analysis.toolCalls.byTool[key] || 0) + 1;
+			addKeyedCount(analysis.toolCalls.byTool, key, 1);
 		}
 		recordInvokedSkillCall(analysis, event.message?.content);
 	}
@@ -183,12 +184,12 @@ export class ClaudeDesktopAdapter implements IEcosystemAdapter, IDiscoverableEco
 			if (this.isMcpToolFn(toolName)) {
 				const server = this.extractMcpServerNameFn(toolName);
 				analysis.mcpTools.total++;
-				analysis.mcpTools.byServer[server] = (analysis.mcpTools.byServer[server] || 0) + 1;
-				analysis.mcpTools.byTool[toolName] = (analysis.mcpTools.byTool[toolName] || 0) + 1;
+				addKeyedCount(analysis.mcpTools.byServer, server, 1);
+				addKeyedCount(analysis.mcpTools.byTool, toolName, 1);
 				continue;
 			}
 			analysis.toolCalls.total++;
-			analysis.toolCalls.byTool[toolName] = (analysis.toolCalls.byTool[toolName] || 0) + 1;
+			addKeyedCount(analysis.toolCalls.byTool, toolName, 1);
 			recordSkillCall(analysis, toolName, c.input);
 		}
 	}

@@ -218,7 +218,8 @@ export function recordToolOutcome(
 	}
 	if (durationMs !== undefined && Number.isFinite(durationMs) && durationMs >= 0) {
 		const latency = maps.latency();
-		recordLatencyMs(latency[key] ??= createLatencyHistogram(), durationMs);
+		const histogram = ownEntry(latency, key, createLatencyHistogram);
+		if (histogram) { recordLatencyMs(histogram, durationMs); }
 	}
 }
 

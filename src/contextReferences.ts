@@ -4,6 +4,7 @@
 import type { SessionUsageAnalysis, ContextReferenceUsage } from './types';
 import { normalizePathForComparison } from './workspaceHelpers';
 import { ContentRefItemRaw, ContentRefObject, VariableDataRaw } from './usageAnalysisTypes';
+import { addKeyedCount } from './utils/protoGuard';
 
 /** @internal lookup table for analyzeContextReferences */
 export const CONTEXT_REF_PATTERNS: ReadonlyArray<readonly [RegExp, keyof ContextReferenceUsage]> = [
@@ -52,7 +53,7 @@ export function _acrClassifyFilePath(fsPath: string, normalizedPath: string, ref
 		refs.file++;
 	}
 	const pathKey = fsPath.length > 100 ? '...' + fsPath.substring(fsPath.length - 97) : fsPath;
-	refs.byPath[pathKey] = (refs.byPath[pathKey] || 0) + 1;
+	addKeyedCount(refs.byPath, pathKey, 1);
 }
 
 export function _acrProcessReference(reference: ContentRefObject, kind: string | undefined, refs: ContextReferenceUsage): void {
@@ -64,7 +65,7 @@ export function _acrProcessReference(reference: ContentRefObject, kind: string |
 	if (typeof symbolName === 'string' && kind === 'reference') {
 		refs.symbol++;
 		const symbolKey = `#sym:${symbolName}`;
-		refs.byPath[symbolKey] = (refs.byPath[symbolKey] || 0) + 1;
+		addKeyedCount(refs.byPath, symbolKey, 1);
 	}
 }
 
@@ -80,7 +81,7 @@ export function analyzeContentReferences(contentReferences: unknown[], refs: Con
 		const contentRef = item as ContentRefItemRaw;
 		const kind = contentRef.kind;
 		if (typeof kind === 'string') {
-			refs.byKind[kind] = (refs.byKind[kind] || 0) + 1;
+			addKeyedCount(refs.byKind, kind, 1);
 		}
 		if (kind === 'pullRequest') { refs.pullRequest++; continue; }
 		const reference = _acrGetReference(contentRef);
@@ -93,7 +94,7 @@ export type VariableItemRaw = { kind?: string; name?: string; value?: { fsPath?:
 export function _avdProcessVariable(variable: VariableItemRaw, refs: ContextReferenceUsage): void {
 	const kind = variable.kind;
 	if (typeof kind === 'string') {
-		refs.byKind[kind] = (refs.byKind[kind] || 0) + 1;
+		addKeyedCount(refs.byKind, kind, 1);
 	}
 	// VS Code stores images with kind='image' in variableData; map to 'copilot.image' so
 	// maturity scoring (which checks byKind['copilot.image']) detects them correctly.
@@ -107,7 +108,7 @@ export function _avdProcessVariable(variable: VariableItemRaw, refs: ContextRefe
 	if (kind === 'generic' && typeof variable.name === 'string' && variable.name.startsWith('sym:')) {
 		refs.symbol++;
 		const symbolKey = `#${variable.name}`;
-		refs.byPath[symbolKey] = (refs.byPath[symbolKey] || 0) + 1;
+		addKeyedCount(refs.byPath, symbolKey, 1);
 	}
 }
 

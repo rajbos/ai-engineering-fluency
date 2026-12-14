@@ -15,7 +15,7 @@ import * as path from 'path';
 import * as os from 'os';
 import initSqlJs from 'sql.js';
 import type { ModelUsage } from './types';
-import { isUnsafeObjectKey } from './utils/protoGuard';
+import { addKeyedCount, isUnsafeObjectKey } from './utils/protoGuard';
 import type { UriLike } from './opencode';
 import { normalizePath } from './utils/pathUtils';
 import { SqlJsLoader } from './utils/sqlJsLoader';
@@ -336,7 +336,7 @@ export class CrushDataAccess {
 			const m = msg.model || 'unknown';
 			// Untrusted `model` string from the session database — see protoGuard.ts.
 			if (isUnsafeObjectKey(m)) { continue; }
-			modelCounts[m] = (modelCounts[m] || 0) + 1;
+			addKeyedCount(modelCounts, m, 1);
 		}
 		const totalMsgs = assistantMsgs.length;
 		for (const [model, count] of Object.entries(modelCounts)) {

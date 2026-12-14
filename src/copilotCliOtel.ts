@@ -108,7 +108,7 @@ function accumulateOtelChatSpanUsage(index: Map<string, CopilotCliOtelSessionUsa
 	const entry = index.get(sessionId)!;
 	// Untrusted `model` string read from OTel span attributes — see protoGuard.ts.
 	if (isUnsafeObjectKey(usage.model)) { return; }
-	if (!entry.modelUsage[usage.model]) { entry.modelUsage[usage.model] = { inputTokens: 0, outputTokens: 0, sessions: 0 }; }
+	if (!Object.hasOwn(entry.modelUsage, usage.model) || !entry.modelUsage[usage.model]) { entry.modelUsage[usage.model] = { inputTokens: 0, outputTokens: 0, sessions: 0 }; }
 	const modelEntry = entry.modelUsage[usage.model];
 
 	// gen_ai.usage.input_tokens is already the total (uncached + cache creation + cache read),

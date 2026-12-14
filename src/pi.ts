@@ -209,7 +209,7 @@ if (inputTokens + outputTokens === 0) { return; }
 const model: string = msg.model || 'unknown';
 // Untrusted `model` string from parsed session JSON — see protoGuard.ts.
 if (isUnsafeObjectKey(model)) { return; }
-if (!modelUsage[model]) { modelUsage[model] = { inputTokens: 0, outputTokens: 0, sessions: 0 }; }
+if (!Object.hasOwn(modelUsage, model) || !modelUsage[model]) { modelUsage[model] = { inputTokens: 0, outputTokens: 0, sessions: 0 }; }
 modelUsage[model].inputTokens += inputTokens;
 modelUsage[model].outputTokens += outputTokens;
 this.accumulateCacheTokens(usage, modelUsage[model]);

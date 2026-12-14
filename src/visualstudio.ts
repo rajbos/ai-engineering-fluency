@@ -480,7 +480,7 @@ const contextText = isRequest ? this.extractContextText(obj2Data.Context) : '';
 const model = this.getModelId(obj2Data, isRequest) || 'unknown';
 // Untrusted `model` string from the decoded session file — see protoGuard.ts.
 if ((!text && !contextText) || isUnsafeObjectKey(model)) { continue; }
-if (!modelTexts[model]) { modelTexts[model] = { input: '', output: '' }; }
+if (!Object.hasOwn(modelTexts, model) || !modelTexts[model]) { modelTexts[model] = { input: '', output: '' }; }
 if (isRequest) {
 modelTexts[model].input += text + contextText;
 } else {

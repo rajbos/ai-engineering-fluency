@@ -9,6 +9,7 @@ import type { CopilotCliOtelSessionUsage } from './copilotCliOtel';
 import { getModelLookupCandidates } from './webview/shared/modelUtils';
 import { applyCliShutdownMetrics, createCliShutdownAccumulator, type CliShutdownAccumulator, type CliShutdownModelMetricsEntry } from './cliShutdownMetrics';
 import { applyCliUsageRecord, createCliUsageRecordAccumulator, inFileUsageWins, pickCliInFileUsage, type CliUsageRecordAccumulator } from './cliUsageRecords';
+import { addKeyedCount } from './utils/protoGuard';
 
 /** Minimum request shape needed by getModelFromRequest. */
 interface ModelRequestSource {
@@ -589,7 +590,7 @@ function _ejtsAccumulateThinkingTokens(data: Record<string, unknown> | undefined
 function _ejtsAccumulateRealOutput(data: Record<string, unknown>, realOut: number, state: EjtsState): void {
 	if (!state.cliRealOutputByModel) { state.cliRealOutputByModel = {}; }
 	const m = String(data?.model ?? 'unknown');
-	state.cliRealOutputByModel[m] = (state.cliRealOutputByModel[m] ?? 0) + realOut;
+	addKeyedCount(state.cliRealOutputByModel, m, realOut);
 }
 
 /** Handle assistant.message event — accumulate real or estimated output tokens and thinking tokens. */
