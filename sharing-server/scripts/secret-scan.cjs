@@ -84,11 +84,19 @@ function findBakedSecretVars(text) {
 }
 
 function readText(file) {
-	const stat = fs.lstatSync(file);
-	if (!stat.isFile() || stat.size > MAX_CONTENT_BYTES) { return null; }
-	const buf = fs.readFileSync(file);
-	if (buf.subarray(0, 8192).includes(0)) { return null; } // binary
-	return buf.toString('utf-8');
+	// One handle for the check and the read, so the file cannot be swapped in between.
+	// O_NOFOLLOW refuses a symlink where the platform supports it (the CI runner does).
+	let fd;
+	try { fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0)); } catch { return null; }
+	try {
+		const stat = fs.fstatSync(fd);
+		if (!stat.isFile() || stat.size > MAX_CONTENT_BYTES) { return null; }
+		const buf = fs.readFileSync(fd);
+		if (buf.subarray(0, 8192).includes(0)) { return null; } // binary
+		return buf.toString('utf-8');
+	} finally {
+		fs.closeSync(fd);
+	}
 }
 
 /**
