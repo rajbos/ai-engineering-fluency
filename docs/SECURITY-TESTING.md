@@ -206,7 +206,7 @@ what the agent does when following them is covered by AG-01.
 
 | Check | STRIDE | Threat | Check / pen-test action | Tier | Status |
 |---|---|---|---|---|---|
-| CI-01 | E | Workflow script injection from untrusted event text (`${{ github.event.* }}` in `run:`) | actionlint plus zizmor on every PR | PR | Partial (actionlint) |
+| CI-01 | E | Workflow script injection from untrusted event text (`${{ github.event.* }}` in `run:`) | actionlint plus zizmor on every PR (`actionlint.yml`; baseline with reasons in `.github/zizmor.yml`) | PR | Have |
 | CI-02 | E | `pull_request_target` or `workflow_run` runs fork code with secrets | Grep gate and review; documented exceptions only | PR | Partial |
 | CI-03 | T | Third-party actions not pinned to a commit SHA | Pinning check (`actions-lock`) | PR | Have |
 | CI-04 | E | Over-broad `GITHUB_TOKEN` permissions | Require top-level `permissions: {}` or read-only with job-level grants | PR | Partial |
