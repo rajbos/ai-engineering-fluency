@@ -137,12 +137,13 @@ using `setFeedURL`, `channel`, `forceDevUpdateConfig`, a custom `verifyUpdateCod
 an `http://` URL, or if the publish workflow loses its HTTPS-only feed check, its forward-only
 feed rule, its never-replace-the-installer rule or the installer attestation.
 
-Open follow-up (not exploitable on its own; needs the maintainer): sign the installer, for
-example with Azure Trusted Signing (`build.win.azureSignOptions`) or SignPath's free
-open-source program. electron-builder then writes the certificate's publisher name into
-`app-update.yml` (`build.win.verifyUpdateCodeSignature` defaults to `true`), and
-electron-updater rejects an update whose Authenticode publisher does not match. That moves the trust root from the GitHub
-repository to the signing key.
+Code signing was declined (accepted risk; the reasons are in the DK-04 row above). If it is
+ever added: electron-builder writes `publisherName` into each installed copy's
+`app-update.yml`, and electron-updater then rejects any update not signed by a listed
+publisher. Configure `publisherName` as a list from the start, and add the new subject to
+it in a release before changing publisher or signing provider, otherwise installed apps
+are stranded on their current version. For the same reason, a signed release can never be
+followed by an unsigned one.
 
 ### PA: Local parsers and shared `src/`
 
