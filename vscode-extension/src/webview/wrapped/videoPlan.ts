@@ -10,11 +10,31 @@ import { buildSlides, slideSeconds, type WrappedSlide } from './slides';
  * Repository names are removed from the data rather than hidden on the slide, so no slide can show
  * one; skill and MCP server names go too, because people name those after their projects. A tool
  * the name map does not know keeps its raw id in the tools ranking, and a raw MCP tool id
- * (`mcp__<server>__<tool>`) carries its server's name, so those entries go as well. The counts stay.
+ * (`mcp__<server>__<tool>`) carries its server's name, so those entries go as well, and so do model
+ * names only unlisted models produce. The counts stay.
  */
 export function videoPeriod(period: WrappedPeriodData): WrappedPeriodData {
 	const tools = period.habits.tools.filter(tool => !isMcpTool(tool.name));
-	return { ...period, repositories: [], habits: { ...period.habits, tools, skills: [], mcpServers: [] } };
+	return { ...period, ...withoutUnlistedModels(period), repositories: [], habits: { ...period.habits, tools, skills: [], mcpServers: [] } };
+}
+
+/**
+ * The model rankings and highlights without names that only unlisted models produce: a custom
+ * deployment is named by its owner, often after a project. The model counts stay.
+ */
+function withoutUnlistedModels(period: WrappedPeriodData): Pick<WrappedPeriodData, 'models' | 'modelFamilies' | 'modelHighlights' | 'unlistedModelNames'> {
+	const unlisted = new Set(period.unlistedModelNames ?? []);
+	const keep = (item: { name: string }) => !unlisted.has(item.name);
+	const highlights = period.modelHighlights;
+	return {
+		models: period.models.filter(keep),
+		modelFamilies: period.modelFamilies?.filter(keep),
+		modelHighlights: highlights && {
+			rising: highlights.rising && keep(highlights.rising) ? highlights.rising : null,
+			tried: highlights.tried && keep(highlights.tried) ? highlights.tried : null,
+		},
+		unlistedModelNames: [],
+	};
 }
 
 /** The slides of the video, in story order. */

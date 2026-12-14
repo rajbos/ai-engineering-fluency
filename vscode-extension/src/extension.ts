@@ -84,6 +84,7 @@ import type {
 } from '../../src/types';
 import { buildShareCardData, type ShareCardPeriodData } from './shareCardData';
 import { buildFluencyFeedbackIssueUrl } from './fluencyFeedbackIssue';
+import { redactDiagnosticReportForHost } from './diagnosticReportRedaction';
 import { buildFluencyScorePayload } from '../../src/teamServer/fluencyScorePayload';
 import {
 	ensureContextPressure,
@@ -13695,13 +13696,18 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
     }
   }
 
+  /** The report as it may be shared (see diagnosticReportRedaction.ts); the panel keeps the full text. */
+  private shareableDiagnosticReport(): string {
+    return redactDiagnosticReportForHost(this.lastDiagnosticReport, [vscode.env.machineId, vscode.env.sessionId, this.getGitHubAuthStatus().username]);
+  }
+
   private async diagHandleCopyReport(): Promise<void> {
-    await vscode.env.clipboard.writeText(this.lastDiagnosticReport);
+    await vscode.env.clipboard.writeText(this.shareableDiagnosticReport());
     vscode.window.showInformationMessage("Diagnostic report copied to clipboard");
   }
 
   private async diagHandleOpenIssue(): Promise<void> {
-    await vscode.env.clipboard.writeText(this.lastDiagnosticReport);
+    await vscode.env.clipboard.writeText(this.shareableDiagnosticReport());
     vscode.window.showInformationMessage("Diagnostic report copied to clipboard. Please paste it into the GitHub issue.");
     const shortBody = encodeURIComponent("The diagnostic report has been copied to the clipboard. Please paste it below.");
     await vscode.env.openExternal(vscode.Uri.parse(`${this.getRepositoryUrl()}/issues/new?body=${shortBody}`));
