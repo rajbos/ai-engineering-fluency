@@ -506,5 +506,33 @@ usage_uploads (
 
 ## Backup
 
-The entire state is one SQLite file at `/data/sharing.db` (or the path in `DB_PATH`).
-Back it up with any tool that can copy files, or use `sqlite3 /data/sharing.db .dump`.
+The entire state is one SQLite file. Without `LOCAL_DATA_DIR` it lives at
+`$DATA_DIR/sharing.db`; back it up with `sqlite3 sharing.db ".backup copy.db"` or
+`sqlite3 sharing.db .dump` (a plain file copy of a WAL-mode database can miss recent rows).
+
+### Automatic backup to Azure Files (`LOCAL_DATA_DIR` set)
+
+In the Azure deployment SQLite runs on local container disk (`LOCAL_DATA_DIR`, set to
+`/tmp/db`) and `DATA_DIR` (`/data`, the Azure Files mount) is only a backup store, because
+SQLite cannot lock files on SMB. `startServer` restores on start and backs up every 5 minutes
+(`backupIntervalMs`) and on SIGTERM/SIGINT:
+
+- **Consistent snapshot.** Each backup is `VACUUM INTO` a temporary file on local disk, so it
+  holds every committed row, including rows still in the `-wal` file. SQLite never opens a
+  file on the share; the share only receives plain file copies.
+- **Atomic replace.** The snapshot is copied to a temporary file beside `/data/sharing.db` and
+  renamed over it, so a failed or interrupted copy never leaves a torn backup.
+- **Dated generations.** The first backup of each UTC day is also kept as
+  `/data/sharing.YYYY-MM-DD.db`; the newest 7 are kept and older ones pruned.
+- **Never overwrite a good backup with an empty start.** If the backup exists but cannot be
+  stat'ed or copied at startup (anything other than "file not found"), or `sharing.db` is
+  missing while dated generations exist, the server starts on an empty database and refuses
+  every backup until a restart restores it. A backup is also refused, with an error log line,
+  when the existing backup has more than twice as many `users` rows as the live database.
+  Set `BACKUP_ALLOW_SHRINK=true` for one run if such a drop is intended.
+- **Visible status.** `GET /health` includes `backup.status` (`ok`, `failed`, `refused`,
+  `pending` before the first attempt, or `disabled` without `LOCAL_DATA_DIR`) and
+  `backup.lastSuccessAt`. Alert on anything other than `ok`/`pending`.
+
+To restore an older generation, stop the server, copy `/data/sharing.YYYY-MM-DD.db` over
+`/data/sharing.db`, and start it again.
