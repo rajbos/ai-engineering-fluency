@@ -95,10 +95,12 @@ function runAudits(root, projects) {
   const failed = [];
   for (const dir of projects) {
     console.log(`::group::pnpm ${AUDIT_ARGS.join(' ')} (${dir})`);
-    // pnpm is a .cmd shim on Windows, which needs a shell; the arguments are constants.
+    // pnpm is a .cmd shim on Windows, which Node will not spawn directly. Start cmd.exe
+    // with fixed arguments instead of a shell option (CL-01): nothing here is
+    // built from input, and /d skips AutoRun commands.
     const win = process.platform === 'win32';
     const res = win
-      ? spawnSync(`pnpm ${AUDIT_ARGS.join(' ')}`, { cwd: path.join(root, dir), stdio: 'inherit', shell: true })
+      ? spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', 'pnpm', ...AUDIT_ARGS], { cwd: path.join(root, dir), stdio: 'inherit' })
       : spawnSync('pnpm', AUDIT_ARGS, { cwd: path.join(root, dir), stdio: 'inherit' });
     console.log('::endgroup::');
     if (res.status !== 0) { failed.push(dir); }
