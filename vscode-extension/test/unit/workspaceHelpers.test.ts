@@ -651,6 +651,19 @@ test('refineEditorLabelForInteractionModeSplit: relabels Copilot CLI as Copilot 
         }
 });
 
+test('refineEditorLabelForInteractionModeSplit: relabels DB-backed (session-store.db) Copilot app sessions too', () => {
+        const dir = fs.mkdtempSync(path.join(process.cwd(), 'copilot-app-db-'));
+        const sessionDir = path.join(dir, '.copilot', 'session-state', 'abc');
+        fs.mkdirSync(sessionDir, { recursive: true });
+        fs.writeFileSync(path.join(sessionDir, 'workspace.yaml'), 'cwd: /repo\nclient_name: github/autopilot\n');
+        try {
+                assert.equal(refineEditorLabelForInteractionModeSplit(`${path.join(dir, '.copilot', 'session-store.db')}#abc`, 'Copilot CLI'), 'Copilot App');
+                assert.equal(refineEditorLabelForInteractionModeSplit(`${path.join(dir, '.copilot', 'session-store.db')}#other`, 'Copilot CLI'), 'Copilot CLI');
+        } finally {
+                fs.rmSync(dir, { recursive: true, force: true });
+        }
+});
+
 test('refineEditorLabelForInteractionModeSplit: leaves Copilot CLI untouched for plain terminal CLI sessions', () => {
         const dir = fs.mkdtempSync(path.join(process.cwd(), 'copilot-cli-'));
         const sessionDir = path.join(dir, '.copilot', 'session-state', 'abc');

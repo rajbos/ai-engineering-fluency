@@ -38,17 +38,49 @@ export const IP_RATE_MAX = 200;
 export const IP_RATE_WINDOW_MS = 60 * 1000; // 1 minute
 
 /**
- * Server-wide cap on GitHub identity checks (bearer-token validations that miss the
- * cache, and OAuth sign-in callbacks) per GITHUB_CHECK_RATE_WINDOW_MS. The per-IP limit
- * is keyed on `x-forwarded-for`, which a client can rotate, so this global budget is the
- * backstop that bounds outbound GitHub calls during an unauthenticated flood. Cached
- * tokens are not counted, so signed-in clients keep working while it is exhausted.
- * A team's tokens are cached for TOKEN_CACHE_TTL_MS, so normal use stays far below it.
+ * Server-wide caps on GitHub identity checks per GITHUB_CHECK_RATE_WINDOW_MS, one budget per
+ * path so a flood on one cannot starve the other (SS-12):
+ *
+ * - GITHUB_CHECK_BEARER_RATE_MAX: bearer tokens that miss the token cache (uploads, API).
+ * - GITHUB_CHECK_OAUTH_RATE_MAX: OAuth sign-in callbacks (dashboard sign-in).
+ *
+ * Together they bound outbound GitHub calls during an unauthenticated flood from any number of
+ * addresses. Tokens that are cached, or recently validated (KNOWN_TOKEN_TTL_MS), are not
+ * counted, so members keep working while the bearer budget is exhausted; only unknown tokens
+ * get 429. Malformed tokens never reach the budget (see tokenFormat.ts).
  */
-export const GITHUB_CHECK_RATE_MAX = 120;
+export const GITHUB_CHECK_BEARER_RATE_MAX = 60;
 
-/** Duration (ms) of the global GitHub identity-check window. */
+/** Reserved sign-in share of the GitHub identity-check budget; see GITHUB_CHECK_BEARER_RATE_MAX. */
+export const GITHUB_CHECK_OAUTH_RATE_MAX = 60;
+
+/** Total GitHub identity checks per window across both paths. */
+export const GITHUB_CHECK_RATE_MAX = GITHUB_CHECK_BEARER_RATE_MAX + GITHUB_CHECK_OAUTH_RATE_MAX;
+
+/** Duration (ms) of the global GitHub identity-check windows. */
 export const GITHUB_CHECK_RATE_WINDOW_MS = 60 * 1000; // 1 minute
+
+/**
+ * Maximum GitHub identity checks one client address may spend per GITHUB_CHECK_RATE_WINDOW_MS
+ * on each path. Kept well below either global budget, so a single address can never exhaust
+ * one on its own; cached and recently validated tokens do not count against it.
+ */
+export const IP_GITHUB_CHECK_RATE_MAX = 20;
+
+/**
+ * How long (ms) a token GitHub accepted stays "known": while the GitHub-check budget is
+ * exhausted, a known token is still accepted (without revalidation) instead of getting 429.
+ * Only SHA-256 hashes are stored, never tokens. A token GitHub rejects is dropped at once.
+ */
+export const KNOWN_TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+
+/**
+ * Default number of trusted reverse-proxy hops in front of the server (env TRUSTED_PROXY_HOPS).
+ * The client address is the entry this many places from the right of `x-forwarded-for`,
+ * since every trusted proxy appends the address it saw. Azure Container Apps' ingress is one
+ * hop; use 2 behind another proxy such as Front Door, 0 when exposed directly.
+ */
+export const DEFAULT_TRUSTED_PROXY_HOPS = 1;
 
 // ── Session / OAuth ───────────────────────────────────────────────────────────
 

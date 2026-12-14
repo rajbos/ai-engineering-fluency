@@ -1,0 +1,48 @@
+name: Privileged triggers gate
+
+# CI-02 (docs/SECURITY-TESTING.md). `pull_request_target`, `workflow_run` and
+# `issue_comment` run with secrets and a writable token on behalf of outside
+# input, so each use must be listed with a reason in
+# .github/workflows/scripts/check-privileged-triggers.mjs and must never check
+# out or fetch the PR's own code. Dependency-free Node; no network needed.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/**'
+  pull_request:
+    paths:
+      - '.github/workflows/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: Check privileged workflow triggers
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Harden the runner (Block all outbound calls except allowed)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            results-receiver.actions.githubusercontent.com:443
+
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Test the gate
+        run: node --test .github/workflows/scripts/check-privileged-triggers.test.mjs
+
+      - name: Check workflows
+        run: node .github/workflows/scripts/check-privileged-triggers.mjs

@@ -39,7 +39,7 @@ before(() => {
 	for (const user of [member, admin]) {
 		upsertUpload(user.id, { day, model: 'm', workspaceId: 'w', machineId: 'x', inputTokens: 10, outputTokens: 5, interactions: 1 });
 	}
-	// Bearer tokens are "Bearer cache-control-<githubId>"; the stub answers GitHub's /user for it.
+	// Bearer gho_fixture00000000000000000000000000000-tokens are "Bearer gho_fixture00000000000000000000000000000-cache-control-<githubId>"; the stub answers GitHub's /user for it.
 	globalThis.fetch = async (_input, init) => {
 		const auth = new Headers(init?.headers).get('Authorization') ?? '';
 		const githubId = Number(auth.split('cache-control-')[1]);
@@ -60,7 +60,7 @@ after(() => {
 });
 
 function bearer(user: UserRow): Record<string, string> {
-	return { Authorization: `Bearer cache-control-${user.github_id}`, 'Content-Type': 'application/json' };
+	return { Authorization: `Bearer gho_fixture00000000000000000000000000000-cache-control-${user.github_id}`, 'Content-Type': 'application/json' };
 }
 
 function cookie(user: UserRow): Record<string, string> {
@@ -97,7 +97,7 @@ describe('SS-08: Cache-Control private, no-store on personalized responses', () 
 		const noAuth = { 'Content-Type': 'application/json' };
 		const cases: Array<[string, string, Record<string, string>, string | undefined, number]> = [
 			['GET', '/api/me', noAuth, undefined, 401],
-			['GET', '/api/team-insights', { Authorization: 'Bearer cache-control-unknown' }, undefined, 401],
+			['GET', '/api/team-insights', { Authorization: 'Bearer gho_fixture00000000000000000000000000000-cache-control-unknown' }, undefined, 401],
 			['POST', '/api/upload', noAuth, '[]', 401],
 			['POST', '/api/upload', bearer(member), '{not json', 400],
 			['POST', '/api/fluency-score', bearer(member), JSON.stringify({ overallStage: 9 }), 400],

@@ -119,7 +119,7 @@ type Caller = 'anonymous' | 'A' | 'B' | 'admin';
 /** Credentials matching the route's surface: a bearer token for /api, a session cookie for HTML. */
 function authHeaders(caller: Caller, surface: Surface): Record<string, string> {
 	// A distinct client IP per request keeps the per-IP rate limiter out of the matrix.
-	const headers: Record<string, string> = { 'x-real-ip': `authz-${requestSeq++}` };
+	const headers: Record<string, string> = { 'x-forwarded-for': `authz-${requestSeq++}` };
 	if (caller === 'anonymous') return headers;
 	const user = caller === 'A' ? userA : caller === 'B' ? userB : admin;
 	if (surface === 'api') headers.Authorization = `Bearer ${bearerFor(user)}`;
@@ -283,7 +283,7 @@ describe('anonymous caller', () => {
 	test('an invalid bearer token is rejected on every API route', async () => {
 		for (const [key, spec] of routesWith('member', 'member-write', 'admin')) {
 			if (spec.surface !== 'api') continue;
-			const res = await call(key, 'anonymous', { headers: { Authorization: 'Bearer not-a-real-token' } });
+			const res = await call(key, 'anonymous', { headers: { Authorization: 'Bearer gho_fixture00000000000000000000000000000-not-a-real-token' } });
 			assert.equal(res.status, 401, key);
 		}
 	});

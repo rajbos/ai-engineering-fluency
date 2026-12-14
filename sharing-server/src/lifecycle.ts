@@ -59,6 +59,10 @@ export async function restoreFromBackupWithRetry(maxAttempts = 5, baseDelayMs = 
 /**
  * Back up the DB to Azure Files then close cleanly on SIGTERM/SIGINT.
  *
+ * The backup runs while the database is still open: `backupToAzureFiles` snapshots it with
+ * `VACUUM INTO`, which reads through SQLite and so includes rows still in the WAL. (A plain
+ * file copy here missed them, so the last backup before every restart or deploy was stale.)
+ *
  * Idempotent: as a library this may be called both by a downstream app and by
  * `startServer`, and registering twice would double-run the backup on shutdown and
  * leak listeners (`MaxListenersExceededWarning`) across multiple servers in a test run.

@@ -78,6 +78,7 @@ this is meant to prevent.
 | Check | Command | Catches |
 |---|---|---|
 | `interaction` | `pnpm run check:interaction` | **a control that does nothing when clicked** |
+| `xss` | `pnpm run check:xss` | **session text (a prompt, path or repo name) parsed as markup in a panel** |
 | `visual` | `pnpm run visual:diff` | what the change looks like, next to the merge base |
 
 ### `local` — your real editor data on this machine
@@ -125,6 +126,34 @@ so a regression also fails the normal test suite.
 **If it flags something you believe is fine**, add it to `ALLOWED_UNHANDLED` in
 `scripts/validate-webview-contract.js` **with the reason**. Keep that list
 short — it is the escape hatch, not the norm.
+
+### `check:xss` — XSS sentinel render (WV-01)
+
+```bash
+pnpm run check:xss
+pnpm run check:xss --view usage,logviewer     # one or more views
+pnpm run check:xss --json                     # machine-readable result
+```
+
+Renders every registered panel with the same headless harness as
+`check:interaction`, after appending an HTML-injection payload
+(`"'><img … onerror=…><svg … onload=…>`) to every string in the view's fixture,
+to every object key that is data rather than a field name (model, editor and
+repository names used as map keys), and to every host message its declared
+`states` deliver. Each view is checked in
+its initial render and in every state. It **fails** when a payload handler runs,
+or when the payload's markup becomes a DOM element at any point (a
+`MutationObserver` catches elements a later re-render removed), or when a view
+renders nothing with the poisoned data. It reports, without failing, how often the
+payload is visible as escaped text per view: a view with zero has no coverage from
+its fixture. Dates, locale tags, colours, numeric strings, lower-case enum tokens
+(`pull-request`, `agent`) and the `command`, `locale`, `timeZone` and
+`currency` fields are left unpoisoned because they are structure, not session text.
+
+Before any view, it renders a canary page with a deliberate `innerHTML` sink and
+exits 2 if the detector does not flag it, so a broken detector cannot pass.
+The pure helpers are unit-tested in `scripts/webview-xss-sentinel.test.js`.
+This is check WV-01 in [SECURITY-TESTING.md](SECURITY-TESTING.md).
 
 ### `check:interaction` — interaction smoke
 
@@ -478,6 +507,16 @@ equals the attested tarball's SHA-512 and that npm holds a SLSA v1 provenance fo
 before the version-bump PR or GitHub release is created. The tarball is attached to the
 GitHub release. The sharing-server image is verified before the deploy job promotes its
 digest to Azure.
+
+After publishing, `.github/workflows/verify-release-attestations.yml` repeats the check
+weekly (DS-01): it downloads the newest release asset of every component and runs
+`scripts/verify-release-attestations.sh`, which verifies each one pinned to the
+component's own publish workflow, the release tag or `main`, and GitHub-hosted runners.
+A release asset replaced after publishing fails that run. Run it by hand for specific
+releases with `workflow_dispatch` (input `tags`) or locally:
+`bash scripts/verify-release-attestations.sh cli/v0.9.0` (needs `gh`, logged in).
+Its stubbed scenario tests (`scripts/verify-release-attestations.test.sh`) run on PRs
+that touch the script.
 
 Not covered yet: the Visual Studio and JetBrains marketplace uploads happen in the build
 job, before the attest job runs, so those publishes are not gated on verification the

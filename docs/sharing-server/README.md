@@ -200,6 +200,8 @@ authentication prompt, no API keys. It reuses your existing GitHub session from 
 | `ALLOWED_GITHUB_ORG` | ❌ | *(any user)* | Restrict uploads and dashboard to members of this GitHub org |
 | `GITHUB_ORG_CHECK_TOKEN` | ❌ | *(none)* | Server-side token for org membership checks; lets the server re-check upload-token owners every 10 minutes |
 | `ALLOW_GITHUB_TOKEN_UPLOADS` | ❌ | `false` | Also accept raw GitHub tokens from older clients (migration aid; logs a warning on start) |
+| `ADMIN_GITHUB_LOGINS` | ❌ | *(manual)* | Comma-separated GitHub logins that get the admin role; each is bound to the GitHub user ID that first signs in with it (see below) |
+| `ADMIN_GITHUB_IDS` | ❌ | — | Optional numeric GitHub user IDs that are admin without a login binding |
 
 ---
 
@@ -220,6 +222,14 @@ If `ALLOWED_GITHUB_ORG` is set, both uploads and dashboard access are restricted
 members of that GitHub organization. Set `GITHUB_ORG_CHECK_TOKEN` as well so a removed
 member's upload tokens stop working within 10 minutes; without it, upload tokens work for
 30 days after the owner's last dashboard sign-in.
+
+**Admins** are configured by login in `ADMIN_GITHUB_LOGINS`. Because a GitHub login can be
+renamed and re-registered by someone else, the server binds each listed login to the
+numeric GitHub user ID that first signs in with it, and afterwards grants admin only to
+that account. Another account presenting the same login is refused and audited. An admin
+who renames on GitHub loses the role until you list the new login and restart. The
+admin dashboard shows every binding. Details, including removing, re-adding and
+upgrading, are in the [server README](../../sharing-server/README.md#admin-role-logins-bound-to-github-ids).
 
 ---
 
@@ -248,11 +258,17 @@ member's upload tokens stop working within 10 minutes; without it, upload tokens
 ## Backup
 
 The entire server state lives in a single SQLite file (`/data/sharing.db` by default).
-Back it up with any file copy tool or:
+Back it up with SQLite itself (a plain copy of a WAL-mode database can miss recent rows):
 
 ```bash
-sqlite3 /data/sharing.db .dump > backup.sql
+sqlite3 /data/sharing.db ".backup backup.db"   # or: sqlite3 /data/sharing.db .dump > backup.sql
 ```
+
+The Azure deployment backs up automatically to the Azure Files share: a consistent
+snapshot every few minutes and on shutdown, written atomically, with 7 daily
+generations (`sharing.YYYY-MM-DD.db`), and it refuses to replace a backup that holds
+clearly more data than the live database. `GET /health` reports `backup.status`.
+Details: [sharing server README](../../sharing-server/README.md#backup).
 
 ---
 

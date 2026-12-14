@@ -316,8 +316,10 @@ jobs:
 
       - name: Set image output (digest-pinned reference)
         id: image-ref
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
         run: |
-          echo "image=ghcr.io/${{ github.repository_owner }}/copilot-sharing-server@${{ steps.build.outputs.digest }}" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER}/copilot-sharing-server@${DIGEST}" >> "$GITHUB_OUTPUT"
 
   # ── Terraform deploy ──────────────────────────────────────────────────────────
   deploy:
@@ -371,11 +373,14 @@ jobs:
         working-directory: sharing-server/infra
         env:
           STATE_KEY: ${{ needs.setup.outputs.state_key }}
+          TF_STATE_RESOURCE_GROUP: ${{ vars.TF_STATE_RESOURCE_GROUP }}
+          TF_STATE_STORAGE_ACCOUNT: ${{ vars.TF_STATE_STORAGE_ACCOUNT }}
+          TF_STATE_CONTAINER: ${{ vars.TF_STATE_CONTAINER }}
         run: |
           terraform init -reconfigure \
-            -backend-config="resource_group_name=${{ vars.TF_STATE_RESOURCE_GROUP }}" \
-            -backend-config="storage_account_name=${{ vars.TF_STATE_STORAGE_ACCOUNT }}" \
-            -backend-config="container_name=${{ vars.TF_STATE_CONTAINER }}" \
+            -backend-config="resource_group_name=${TF_STATE_RESOURCE_GROUP}" \
+            -backend-config="storage_account_name=${TF_STATE_STORAGE_ACCOUNT}" \
+            -backend-config="container_name=${TF_STATE_CONTAINER}" \
             -backend-config="key=${STATE_KEY}"
 
       # Azure CLI login (OIDC federated credential) — needed by the `az containerapp`

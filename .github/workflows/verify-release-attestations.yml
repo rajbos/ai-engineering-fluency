@@ -1,0 +1,58 @@
+# DS-01 (docs/SECURITY-TESTING.md): re-verify the build-provenance attestations of
+# the published release assets. The publish workflows verify at release time; this
+# catches an asset that was replaced on the release afterwards. Logic lives in
+# scripts/verify-release-attestations.sh; on PRs only its stubbed tests run.
+name: Verify release attestations
+
+on:
+  schedule:
+    - cron: '17 6 * * 1'   # weekly, Monday 06:17 UTC
+  workflow_dispatch:
+    inputs:
+      tags:
+        description: 'Space-separated release tags to verify (empty: newest release of every component)'
+        required: false
+        default: ''
+  pull_request:
+    paths:
+      - 'scripts/verify-release-attestations*.sh'
+      - '.github/workflows/verify-release-attestations.yml'
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify release attestations
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read        # list and download release assets
+      attestations: read    # gh attestation verify
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Test the verification script (stubbed gh)
+        run: bash scripts/verify-release-attestations.test.sh
+
+      - name: Verify published release assets
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAGS: ${{ inputs.tags }}
+        run: |
+          # TAGS is split on whitespace on purpose: one argument per tag.
+          # shellcheck disable=SC2086
+          bash scripts/verify-release-attestations.sh $TAGS

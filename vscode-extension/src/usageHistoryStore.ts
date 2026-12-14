@@ -26,6 +26,7 @@ import * as path from 'path';
 import type { SessionFileCache } from '../../src/types';
 import { normalizeEditorLabel, type SessionAggregateInput } from '../../src/statsHelpers';
 import { acquireFileLock, releaseFileLock, type LockOwner } from '../../src/fileLock';
+import { mkdirPrivate, writePrivateTempFile } from '../../src/utils/privateFs';
 
 /** One session whose file is gone, with the numbers it last had. */
 export interface RetainedSession {
@@ -194,9 +195,10 @@ export class UsageHistoryStore {
 			if (disk) { this.mergeFrom(disk); }
 			this.capEntries();
 			const body: UsageHistoryFile = { schemaVersion: SCHEMA_VERSION, clearedAt: this.clearedAt, entries: Object.fromEntries(this.entries) };
-			await fs.promises.mkdir(path.dirname(this.filePath), { recursive: true });
+			await mkdirPrivate(path.dirname(this.filePath));
 			const tmpPath = `${this.filePath}.${process.pid}.${this.now()}.tmp`;
-			await fs.promises.writeFile(tmpPath, JSON.stringify(body), 'utf8');
+			// Owner-only (DA-01): entries are keyed by session file path.
+			await writePrivateTempFile(tmpPath, JSON.stringify(body));
 			await fs.promises.rename(tmpPath, this.filePath);
 		} catch (err) {
 			this.dirty = true;

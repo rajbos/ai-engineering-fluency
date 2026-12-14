@@ -17,6 +17,7 @@
 
 import test from 'node:test';
 import * as assert from 'node:assert/strict';
+import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
@@ -199,4 +200,31 @@ test('relocated HERMES_HOME sessions are labelled and handled as Hermes', () => 
 	withAgentHomes({}, () => {
 		assert.notEqual(getEditorSourceFromPath(virtualPath), 'Hermes');
 	});
+});
+
+// Copilot CLI sessions the Copilot desktop app launched (`client_name: github/autopilot` in
+// workspace.yaml) are labelled 'Copilot App', matching the extension's Copilot CLI adapter.
+function withCopilotHome(clientName: string, run: (home: string, sessionId: string) => void): void {
+	const home = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-home-'));
+	const sessionId = '3ee22c56-1111-2222-3333-444455556666';
+	const sessionDir = path.join(home, '.copilot', 'session-state', sessionId);
+	fs.mkdirSync(sessionDir, { recursive: true });
+	fs.writeFileSync(path.join(sessionDir, 'events.jsonl'), '');
+	fs.writeFileSync(path.join(sessionDir, 'workspace.yaml'), `cwd: /repo\nclient_name: ${clientName}\n`);
+	try { run(home, sessionId); } finally { fs.rmSync(home, { recursive: true, force: true }); }
+}
+
+test('getEditorSourceFromPath: Copilot app sessions are labelled Copilot App (events.jsonl and session-store.db)', () => {
+	withCopilotHome('github/autopilot', (home, sessionId) => {
+		assert.equal(getEditorSourceFromPath(path.join(home, '.copilot', 'session-state', sessionId, 'events.jsonl')), 'Copilot App');
+		assert.equal(getEditorSourceFromPath(`${path.join(home, '.copilot', 'session-store.db')}#${sessionId}`), 'Copilot App');
+	});
+});
+
+test('getEditorSourceFromPath: terminal Copilot CLI sessions stay Copilot CLI', () => {
+	withCopilotHome('github/cli', (home, sessionId) => {
+		assert.equal(getEditorSourceFromPath(path.join(home, '.copilot', 'session-state', sessionId, 'events.jsonl')), 'Copilot CLI');
+		assert.equal(getEditorSourceFromPath(`${path.join(home, '.copilot', 'session-store.db')}#${sessionId}`), 'Copilot CLI');
+	});
+	assert.equal(getEditorSourceFromPath('/nonexistent/.copilot/session-store.db#no-such-session'), 'Copilot CLI');
 });

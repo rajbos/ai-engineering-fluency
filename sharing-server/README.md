@@ -198,7 +198,40 @@ stubbed GitHub access, never production data or live GitHub; see the
 | `ALLOWED_GITHUB_ORG` | ❌ | If set, only members of this GitHub org can sign in and upload data. Upload tokens are refused once their owner is no longer a member (see `GITHUB_ORG_CHECK_TOKEN`) |
 | `GITHUB_ORG_CHECK_TOKEN` | ❌ | A server-side token (classic PAT with `read:org`, SSO-authorized for the org) used for org membership checks. With it, an upload token's owner is re-checked with GitHub at most every 10 minutes, so a removed member's tokens stop working within that window. Without it, the server cannot check on its own and honours upload tokens only for 30 days after the owner's last dashboard sign-in |
 | `ALLOW_GITHUB_TOKEN_UPLOADS` | ❌ | `true` to also accept raw GitHub tokens as API bearer tokens (clients from before upload tokens). **Default off.** Logs a warning on every start while on; see [Upgrading](#upgrading-to-upload-tokens) |
-| `ADMIN_GITHUB_LOGINS` | ❌ | Comma-separated GitHub logins to auto-grant admin access (e.g. `alice,bob`). When set, this list is authoritative: listed users get admin, all others do not. Leave unset to manage admins manually via SQLite. |
+| `TRUSTED_PROXY_HOPS` | ❌ | Number of trusted reverse proxies in front of the server (default `1`, right for Azure Container Apps' ingress). The client address for rate limits is the `x-forwarded-for` entry this many places from the right; `0` uses the TCP peer address. See [Client address behind a proxy](#client-address-behind-a-proxy). |
+| `ADMIN_GITHUB_LOGINS` | ❌ | Comma-separated GitHub logins to grant admin access (e.g. `alice,bob`, case-insensitive). Each login is bound to the GitHub user ID that first signs in with it; see [Admin role](#admin-role-logins-bound-to-github-ids). When this or `ADMIN_GITHUB_IDS` is set, the configuration is authoritative: entitled users get admin, all others do not. Leave both unset to manage admins manually via SQLite. |
+| `ADMIN_GITHUB_IDS` | ❌ | Optional comma-separated numeric GitHub user IDs that are admin without a login binding (e.g. `583231`). |
+
+### Admin role: logins bound to GitHub IDs
+
+`ADMIN_GITHUB_LOGINS` names admins by GitHub login, but a login can be renamed or
+deleted and then registered by someone else. The server therefore binds each listed
+login to the immutable numeric GitHub user ID that **first signs in** with it (trust on
+first use), stored in the `admin_bindings` table:
+
+- A user is admin when their current login is listed **and** bound to their GitHub ID,
+  or when their ID is pinned in `ADMIN_GITHUB_IDS`.
+- A different account signing in with a bound login (any letter case) gets no admin. The
+  server writes an `admin-role.binding-mismatch` audit entry (login, bound ID, presented
+  ID) and logs a `SECURITY` warning.
+- **Renaming:** admin follows the bound ID only while its current login is listed. An admin
+  who renames on GitHub loses the role at their next sign-in; the old login stays bound to
+  them, so nobody who registers the old name inherits it. Replace the old login with the
+  new one in `ADMIN_GITHUB_LOGINS` and restart: the binding moves to the new login when
+  the bound account has already signed in under it, otherwise the new login is bound on
+  that account's next sign-in.
+- **Removing** a login from the list revokes admin and deletes its binding at the next
+  start. Re-adding it later binds afresh on the next sign-in with that login, so remove and
+  re-add a login (two restarts) to deliberately hand it to a different account.
+- **Upgrading** from a version without bindings: at startup, each listed login whose
+  existing user already holds the admin role is bound to that user's ID, so current admins
+  are neither demoted nor left open to a first-come claim. A listed login whose user is not
+  yet admin is claimed on that user's next sign-in, not at startup.
+- `ADMIN_GITHUB_IDS` is optional, for operators who prefer to pin admins by ID up front
+  (find yours with `gh api user --jq .id`).
+
+The admin dashboard (`/admin`) lists every binding (login, bound GitHub ID, bound time)
+and any pinned IDs. Bindings never appear on member pages.
 
 ## REST API
 
@@ -359,14 +392,47 @@ There are no stable member aliases or peer-specific daily rows.
 | Scope | Limit |
 |---|---|
 | Per IP (API requests and OAuth sign-in callbacks) | 200 requests / minute |
+| Per IP (GitHub identity checks, each of bearer tokens and sign-ins) | 20 / minute |
 | Per user (uploads) | 100 upload requests / hour |
-| Whole server (GitHub identity checks: uncached bearer tokens and sign-ins) | 120 / minute |
+| Whole server (GitHub identity checks for uncached bearer tokens) | 60 / minute |
+| Whole server (GitHub identity checks for OAuth sign-ins) | 60 / minute |
 
-The per-IP limit is keyed on `x-forwarded-for` (first entry) or `x-real-ip`, so it is only
-as trustworthy as your reverse proxy. The server-wide GitHub-check budget is the backstop:
-however many addresses or tokens a client rotates, the server makes at most 120 identity
-checks against GitHub per minute. Tokens already in the 10-minute cache are not counted, so
-signed-in clients keep working while it is exhausted; new ones get `429` with `Retry-After`.
+A GitHub identity check is a call to GitHub to validate a bearer token the server has not
+seen recently, or the token exchange of an OAuth sign-in. Several layers keep one client
+from locking members out by using up those checks:
+
+- **Malformed tokens cost nothing.** A bearer token that does not have the shape of a GitHub
+  token (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_` or `github_pat_`, at least 36 characters
+  after the prefix; see `src/tokenFormat.ts`) gets `401` before any cache lookup, budget
+  or GitHub call. Pre-2021 tokens without a prefix are not accepted.
+- **Per-path budgets.** Bearer tokens and sign-ins have separate server-wide budgets, so a
+  flood of fake upload tokens cannot block sign-in, and the reverse.
+- **Per-address share.** One client address may spend at most 20 checks per minute on
+  each path, well below either server-wide budget.
+- **Known members keep working.** Tokens in the 10-minute cache are not counted. While the
+  bearer budget is exhausted, a token GitHub accepted in the last 24 hours is still
+  accepted (the server keeps only SHA-256 hashes, never tokens); unknown tokens get `429`
+  with `Retry-After`. A token GitHub rejects is dropped from that set at once; a token
+  revoked on GitHub in the last 24 hours keeps working only while the budget is exhausted,
+  and is refused at its next successful check.
+
+### Client address behind a proxy
+
+Per-IP limits key on the client address. Every proxy appends the address it received the
+request from to `x-forwarded-for`, so the server uses the entry `TRUSTED_PROXY_HOPS`
+places from the **right** and ignores everything further left, which the client wrote
+itself. A spoofed prefix can neither dodge a limit nor spend another address's quota.
+`x-real-ip` is never trusted.
+
+| Deployment | `TRUSTED_PROXY_HOPS` |
+|---|---|
+| Azure Container Apps ingress (the shipped Terraform), or one reverse proxy | `1` (default) |
+| Another proxy in front of that, such as Azure Front Door or a CDN | `2` |
+| Node exposed directly, no proxy | `0` (use the TCP peer address) |
+
+If the chain is shorter than the configured hops, its left-most entry is used. Setting
+the value too high lets clients choose their own address; too low makes all clients
+behind the outer proxy share one address.
 
 ## Extending this server
 
@@ -428,6 +494,10 @@ const app = createApp({
 
 await startServer(app);
 ```
+
+The library uses Hono 5 and requires Node.js 22.14 or newer. CommonJS
+TypeScript consumers can use TypeScript 5.9 or newer with `"module": "Node20"`
+and `"moduleResolution": "Node16"` to resolve Hono's ESM exports.
 
 ### Extension points
 
@@ -532,6 +602,12 @@ users (
   created_at, last_seen_at, is_admin
 )
 
+admin_bindings (
+  login,       -- lowercased ADMIN_GITHUB_LOGINS entry (primary key)
+  github_id,   -- numeric GitHub user ID that first signed in with it
+  bound_at
+)
+
 usage_uploads (
   id, user_id, dataset_id, day, model,
   workspace_id, workspace_name, machine_id, machine_name, editor,
@@ -544,5 +620,33 @@ usage_uploads (
 
 ## Backup
 
-The entire state is one SQLite file at `/data/sharing.db` (or the path in `DB_PATH`).
-Back it up with any tool that can copy files, or use `sqlite3 /data/sharing.db .dump`.
+The entire state is one SQLite file. Without `LOCAL_DATA_DIR` it lives at
+`$DATA_DIR/sharing.db`; back it up with `sqlite3 sharing.db ".backup copy.db"` or
+`sqlite3 sharing.db .dump` (a plain file copy of a WAL-mode database can miss recent rows).
+
+### Automatic backup to Azure Files (`LOCAL_DATA_DIR` set)
+
+In the Azure deployment SQLite runs on local container disk (`LOCAL_DATA_DIR`, set to
+`/tmp/db`) and `DATA_DIR` (`/data`, the Azure Files mount) is only a backup store, because
+SQLite cannot lock files on SMB. `startServer` restores on start and backs up every 5 minutes
+(`backupIntervalMs`) and on SIGTERM/SIGINT:
+
+- **Consistent snapshot.** Each backup is `VACUUM INTO` a temporary file on local disk, so it
+  holds every committed row, including rows still in the `-wal` file. SQLite never opens a
+  file on the share; the share only receives plain file copies.
+- **Atomic replace.** The snapshot is copied to a temporary file beside `/data/sharing.db` and
+  renamed over it, so a failed or interrupted copy never leaves a torn backup.
+- **Dated generations.** The first backup of each UTC day is also kept as
+  `/data/sharing.YYYY-MM-DD.db`; the newest 7 are kept and older ones pruned.
+- **Never overwrite a good backup with an empty start.** If the backup exists but cannot be
+  stat'ed or copied at startup (anything other than "file not found"), or `sharing.db` is
+  missing while dated generations exist, the server starts on an empty database and refuses
+  every backup until a restart restores it. A backup is also refused, with an error log line,
+  when the existing backup has more than twice as many `users` rows as the live database.
+  Set `BACKUP_ALLOW_SHRINK=true` for one run if such a drop is intended.
+- **Visible status.** `GET /health` includes `backup.status` (`ok`, `failed`, `refused`,
+  `pending` before the first attempt, or `disabled` without `LOCAL_DATA_DIR`) and
+  `backup.lastSuccessAt`. Alert on anything other than `ok`/`pending`.
+
+To restore an older generation, stop the server, copy `/data/sharing.YYYY-MM-DD.db` over
+`/data/sharing.db`, and start it again.

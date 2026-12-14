@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync, existsSync, copyFileSync } from 'fs';
-import { dirname } from 'path';
+import { mkdirSync, existsSync, copyFileSync, renameSync, rmSync, statSync, readdirSync, type Stats } from 'fs';
+import { basename, dirname, extname, join } from 'path';
 import { getDatabasePath, getBackupPath } from './config/databaseConfig';
 import type { AiSpendReport } from './validation/aiSpendSchema.js';
 
@@ -114,6 +114,39 @@ export interface UploadEntry {
 
 let _db: DatabaseSync | undefined;
 
+/** Dated backup generations (`sharing.YYYY-MM-DD.db` beside the backup) kept after pruning. */
+export const BACKUP_GENERATIONS = 7;
+
+/**
+ * Health of the Azure Files backup, reported on `/health` so a failing backup is visible
+ * outside the logs. Deliberately carries no paths or error text (the endpoint is public).
+ * - `disabled`: no backup location configured (the database lives on the persistent volume).
+ * - `pending`: no backup attempted yet in this process.
+ * - `ok`: the last backup succeeded.
+ * - `failed`: the last backup threw (I/O error, share unavailable, …).
+ * - `refused`: the last backup was deliberately skipped to protect the existing backup:
+ *   the startup restore failed, or the backup holds clearly more data than this database.
+ */
+export type BackupState = 'disabled' | 'pending' | 'ok' | 'failed' | 'refused';
+
+export interface BackupStatus {
+	status: BackupState;
+	/** ISO timestamp of the last backup attempt in this process, or null. */
+	lastAttemptAt: string | null;
+	/** ISO timestamp of the last successful backup in this process, or null. */
+	lastSuccessAt: string | null;
+}
+
+let backupStatus: BackupStatus = { status: 'pending', lastAttemptAt: null, lastSuccessAt: null };
+
+/** Current backup health; `disabled` when no backup location is configured. */
+export function getBackupStatus(): BackupStatus {
+	if (!getBackupPath()) {
+		return { status: 'disabled', lastAttemptAt: null, lastSuccessAt: null };
+	}
+	return { ...backupStatus };
+}
+
 /**
  * Set when a backup exists but could not be restored. The live database is then not the
  * backed-up one (it starts empty), so copying it over the backup would destroy the only good
@@ -128,49 +161,209 @@ export function isBackupOverwriteBlocked(): boolean {
 	return backupOverwriteBlocked;
 }
 
+/** Reset module-level backup state between isolated test cases. */
+export function resetBackupStateForTests(): void {
+	backupOverwriteBlocked = false;
+	backupStatus = { status: 'pending', lastAttemptAt: null, lastSuccessAt: null };
+}
+
+function errnoCode(err: unknown): string | undefined {
+	return (err as NodeJS.ErrnoException | null)?.code;
+}
+
+/** `statSync` that returns undefined only for ENOENT and rethrows every other error. */
+function statOrMissing(path: string): Stats | undefined {
+	try {
+		return statSync(path);
+	} catch (err) {
+		if (errnoCode(err) === 'ENOENT') return undefined;
+		throw err;
+	}
+}
+
+/** `sharing.db` → `sharing.2026-12-14.db`, in the backup's directory. */
+function generationName(backupPath: string, day: string): string {
+	const ext = extname(backupPath);
+	return `${basename(backupPath, ext)}.${day}${ext}`;
+}
+
+function listGenerations(backupPath: string): string[] {
+	const ext = extname(backupPath);
+	const stem = basename(backupPath, ext);
+	const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+	const pattern = new RegExp(`^${escape(stem)}\\.\\d{4}-\\d{2}-\\d{2}${escape(ext)}$`);
+	return readdirSync(dirname(backupPath)).filter(f => pattern.test(f)).sort();
+}
+
+function failRestore(backupPath: string, err: unknown): false {
+	backupOverwriteBlocked = true;
+	backupStatus = { ...backupStatus, status: 'refused' };
+	console.error(`[db] Failed to restore from backup ${backupPath}. Backups are disabled until a restart restores it, so the existing backup is not overwritten; data uploaded meanwhile is not backed up:`, err);
+	return false;
+}
+
 /**
  * Restore the database from Azure Files backup (if one exists) onto local disk.
  *
- * Returns `false` when a backup exists but copying it failed. The server then runs on an empty
- * local database, and `backupToAzureFiles` refuses to overwrite the existing backup with it.
- * No backup at all (first deploy, or no backup location configured) is not a failure.
+ * Returns `false` when a backup exists, or may exist, but could not be restored. The server then
+ * runs on an empty local database, and `backupToAzureFiles` refuses to overwrite the existing
+ * backup with it. Only a backup path that stats as ENOENT (with no dated generations beside it)
+ * counts as "no backup yet": any other stat error, such as a transient SMB or permission error
+ * on the share, is a failure, because reading it as a first deploy would start the server empty
+ * and let the next backup replace the good one.
  */
 export function restoreFromBackup(): boolean {
 	const backupPath = getBackupPath();
-	if (!backupPath || !existsSync(backupPath)) {
+	if (!backupPath) {
 		backupOverwriteBlocked = false;
 		return true;
 	}
+	let stats: Stats | undefined;
+	try {
+		stats = statOrMissing(backupPath);
+		if (!stats) {
+			// The main backup is gone but dated generations remain: something removed or renamed
+			// it, so this is not a first deploy. Start blocked rather than overwrite history.
+			const generations = existsSync(dirname(backupPath)) ? listGenerations(backupPath) : [];
+			if (generations.length > 0) {
+				throw new Error(`backup file is missing but ${generations.length} dated generation(s) exist (newest: ${generations[generations.length - 1]}); restore one manually`);
+			}
+			backupOverwriteBlocked = false;
+			console.log('[db] No Azure Files backup found: starting with a new database (first deploy)');
+			return true;
+		}
+		if (!stats.isFile()) {
+			throw new Error('backup path is not a regular file');
+		}
+	} catch (err) {
+		return failRestore(backupPath, err);
+	}
 	const localPath = getDatabasePath();
+	const tmpPath = `${localPath}.restore.tmp`;
 	try {
 		mkdirSync(dirname(localPath), { recursive: true });
-		copyFileSync(backupPath, localPath);
+		// A stale -wal/-shm from another database would be replayed onto the restored file.
+		rmSync(`${localPath}-wal`, { force: true });
+		rmSync(`${localPath}-shm`, { force: true });
+		copyFileSync(backupPath, tmpPath);
+		renameSync(tmpPath, localPath);
 		backupOverwriteBlocked = false;
 		console.log('[db] Restored database from Azure Files backup');
 		return true;
 	} catch (err) {
-		backupOverwriteBlocked = true;
-		console.error(`[db] Failed to restore from backup ${backupPath}. Backups are disabled until a restart restores it, so the existing backup is not overwritten; data uploaded meanwhile is not backed up:`, err);
-		return false;
+		rmSync(tmpPath, { force: true });
+		return failRestore(backupPath, err);
 	}
 }
 
-/** Copy the local database to Azure Files for persistence across container restarts. */
+/** Rows in `users`, or 0 when the file is not a readable database or has no users table. */
+function countUsersIn(path: string): number {
+	let db: DatabaseSync | undefined;
+	try {
+		db = new DatabaseSync(path, { readOnly: true });
+		return (db.prepare('SELECT COUNT(*) AS n FROM users').get() as { n: number }).n;
+	} catch (err) {
+		console.warn(`[db] Could not count users in ${path}:`, err);
+		return 0;
+	} finally {
+		db?.close();
+	}
+}
+
+/**
+ * Write a consistent snapshot of the live database, including every committed row still in
+ * the WAL, to `snapshotPath` on local disk. `VACUUM INTO` reads through SQLite (so it sees the
+ * WAL) inside one read transaction, and does not block writers or need a checkpoint.
+ */
+function snapshotLiveDb(localPath: string, snapshotPath: string): void {
+	rmSync(snapshotPath, { force: true });
+	const db = _db ?? new DatabaseSync(localPath);
+	try {
+		db.prepare('VACUUM INTO ?').run(snapshotPath);
+	} finally {
+		if (db !== _db) db.close();
+	}
+}
+
+/** Copy `source` over `target` via a temporary file in the target's directory and a rename. */
+function copyAtomically(source: string, target: string): void {
+	const tmp = `${target}.${process.pid}.tmp`;
+	try {
+		copyFileSync(source, tmp);
+		renameSync(tmp, target);
+	} catch (err) {
+		rmSync(tmp, { force: true });
+		throw err;
+	}
+}
+
+/** Keep today's dated generation (written once per UTC day) and the newest `BACKUP_GENERATIONS`. */
+function rotateGenerations(snapshotPath: string, backupPath: string): void {
+	const today = new Date().toISOString().slice(0, 10);
+	const todayPath = join(dirname(backupPath), generationName(backupPath, today));
+	if (!statOrMissing(todayPath)) {
+		copyAtomically(snapshotPath, todayPath);
+	}
+	const generations = listGenerations(backupPath);
+	for (const old of generations.slice(0, Math.max(0, generations.length - BACKUP_GENERATIONS))) {
+		try {
+			rmSync(join(dirname(backupPath), old), { force: true });
+		} catch (err) {
+			console.warn(`[db] Could not prune old backup generation ${old}:`, err);
+		}
+	}
+}
+
+/**
+ * Copy the local database to Azure Files for persistence across container restarts.
+ *
+ * 1. `VACUUM INTO` a snapshot on local disk. SQLite never opens a file on the Azure Files SMB
+ *    mount (which lacks the byte-range locks SQLite needs); the share only sees plain copies.
+ * 2. Refuse when the existing backup has clearly more users than the snapshot (an accidental
+ *    empty start), unless `BACKUP_ALLOW_SHRINK=true`.
+ * 3. Copy the snapshot to a temporary file beside the backup and rename it over the backup, so
+ *    a crash or a full share mid-copy never leaves a torn backup.
+ * 4. Keep one dated generation per UTC day and prune all but the newest `BACKUP_GENERATIONS`.
+ */
 export function backupToAzureFiles(): void {
 	const backupPath = getBackupPath();
 	if (!backupPath) return;
+	const attemptAt = new Date().toISOString();
 	if (backupOverwriteBlocked) {
+		backupStatus = { ...backupStatus, status: 'refused', lastAttemptAt: attemptAt };
 		console.error(`[db] Not backing up: the startup restore from ${backupPath} failed, and overwriting it would replace the good backup with this database. Fix the restore and restart.`);
 		return;
 	}
 	const localPath = getDatabasePath();
-	if (!existsSync(localPath)) return;
+	const snapshotPath = `${localPath}.snapshot.tmp`;
+	const previousPath = `${localPath}.previous-backup.tmp`;
 	try {
+		if (!_db && !statOrMissing(localPath)) return;
+		snapshotLiveDb(localPath, snapshotPath);
+		const liveUsers = countUsersIn(snapshotPath);
+
 		mkdirSync(dirname(backupPath), { recursive: true });
-		copyFileSync(localPath, backupPath);
-		console.log('[db] Backed up database to Azure Files');
+		if (statOrMissing(backupPath)) {
+			// Count on a local copy: SQLite must not open files on the SMB share.
+			copyFileSync(backupPath, previousPath);
+			const backupUsers = countUsersIn(previousPath);
+			if (liveUsers * 2 < backupUsers && process.env.BACKUP_ALLOW_SHRINK !== 'true') {
+				backupStatus = { ...backupStatus, status: 'refused', lastAttemptAt: attemptAt };
+				console.error(`[db] Refusing to back up: the existing backup ${backupPath} has ${backupUsers} users but this database has only ${liveUsers}. This looks like an accidental empty start; the good backup is kept. Restore it and restart, or set BACKUP_ALLOW_SHRINK=true if the drop is intended.`);
+				return;
+			}
+		}
+
+		copyAtomically(snapshotPath, backupPath);
+		rotateGenerations(snapshotPath, backupPath);
+		backupStatus = { status: 'ok', lastAttemptAt: attemptAt, lastSuccessAt: attemptAt };
+		console.log(`[db] Backed up database to Azure Files (${liveUsers} users)`);
 	} catch (err) {
+		backupStatus = { ...backupStatus, status: 'failed', lastAttemptAt: attemptAt };
 		console.error('[db] Failed to backup to Azure Files:', err);
+	} finally {
+		rmSync(snapshotPath, { force: true });
+		rmSync(previousPath, { force: true });
 	}
 }
 
@@ -408,6 +601,18 @@ function initSchema(db: DatabaseSync): void {
 			last_fluency_stage INTEGER
 		);
 	`);
+
+	// Admin bindings: trust-on-first-use pin of each ADMIN_GITHUB_LOGINS entry to the
+	// immutable numeric GitHub user ID that first claimed it, so a renamed or deleted
+	// admin login re-registered by someone else does not inherit the admin role.
+	// `login` is stored lowercased. Admin-only: rendered on /admin, never on member routes.
+	db.exec(`
+		CREATE TABLE IF NOT EXISTS admin_bindings (
+			login     TEXT PRIMARY KEY,
+			github_id INTEGER NOT NULL,
+			bound_at  TEXT NOT NULL DEFAULT (datetime('now'))
+		);
+	`);
 }
 
 export type SchemaExtension = (db: DatabaseSync) => void;
@@ -459,27 +664,144 @@ function getAdminLoginsFromEnv(): string[] {
 }
 
 /**
+ * Returns the parsed optional ADMIN_GITHUB_IDS env var: numeric GitHub user IDs that are
+ * admin outright, without a login binding. Non-numeric entries are ignored with a warning.
+ */
+function getAdminIdsFromEnv(): number[] {
+	const raw = process.env.ADMIN_GITHUB_IDS ?? '';
+	const ids: number[] = [];
+	for (const part of raw.split(',')) {
+		const entry = part.trim();
+		if (!entry) { continue; }
+		if (/^[1-9]\d{0,15}$/.test(entry)) {
+			ids.push(Number(entry));
+		} else {
+			console.warn('[db] Ignoring an ADMIN_GITHUB_IDS entry that is not a numeric GitHub user ID');
+		}
+	}
+	return ids;
+}
+
+/**
  * Returns true if `login` (case-insensitive) is listed in ADMIN_GITHUB_LOGINS.
  * Unlike is_admin on the users table, this can be checked before a user row
  * exists — e.g. to decide whether to show extra diagnostics to an admin who
  * is being rejected during login (such as an org-membership check failure).
+ * Being listed does not by itself make someone admin: see `upsertUser`.
  */
 export function isConfiguredAdminLogin(login: string): boolean {
 	return getAdminLoginsFromEnv().includes(login.toLowerCase());
 }
 
+/** Audit actor for admin-role changes driven by the ADMIN_GITHUB_LOGINS env var (an operator action). */
+export const ADMIN_ENV_ACTOR = 'env:ADMIN_GITHUB_LOGINS';
+
+/** One trust-on-first-use pin of a listed admin login to a numeric GitHub user ID. Admin page only. */
+export interface AdminBindingRow {
+	login: string;
+	github_id: number;
+	bound_at: string;
+}
+
+/** All admin login bindings, for the admin page. Never served on member routes. */
+export function getAdminBindings(): AdminBindingRow[] {
+	return getDb().prepare('SELECT login, github_id, bound_at FROM admin_bindings ORDER BY login')
+		.all() as unknown as AdminBindingRow[];
+}
+
+/** The numeric GitHub user IDs pinned via ADMIN_GITHUB_IDS, for the admin page. */
+export function getPinnedAdminIds(): number[] {
+	return getAdminIdsFromEnv();
+}
+
+function getAdminBinding(db: DatabaseSync, login: string): AdminBindingRow | undefined {
+	return db.prepare('SELECT login, github_id, bound_at FROM admin_bindings WHERE login = ?')
+		.get(login) as unknown as AdminBindingRow | undefined;
+}
+
+function bindAdminLogin(db: DatabaseSync, login: string, githubId: number, source: 'first-sign-in' | 'existing-admin'): void {
+	db.prepare('INSERT INTO admin_bindings (login, github_id) VALUES (?, ?)').run(login, githubId);
+	logAudit(ADMIN_ENV_ACTOR, 'admin-binding.bind', { login, github_id: githubId, source });
+	console.log(`[db] Admin login "${login}" bound to GitHub user ID ${githubId} (${source})`);
+}
+
 /**
- * Sync admin status for all existing users based on ADMIN_GITHUB_LOGINS.
- * When the env var is set and non-empty, it is authoritative: users in the list
- * get is_admin=1, all others get is_admin=0. When unset or empty, no changes are made.
+ * The admin rule. A user is admin when their numeric GitHub ID is pinned in
+ * ADMIN_GITHUB_IDS, or when their current login is listed in ADMIN_GITHUB_LOGINS and that
+ * login is bound to their GitHub ID. Admin therefore follows the bound ID only while its
+ * current login is listed: an admin who renames loses the role until the operator lists
+ * the new login.
+ */
+function isEntitledAdmin(db: DatabaseSync, githubId: number, login: string, logins: string[], ids: number[]): boolean {
+	if (ids.includes(githubId)) { return true; }
+	const key = login.toLowerCase();
+	if (!logins.includes(key)) { return false; }
+	return getAdminBinding(db, key)?.github_id === githubId;
+}
+
+/**
+ * Startup: handle bindings whose login is no longer listed. When the bound account has
+ * since been seen under a new login that is listed and unbound (the operator renamed the
+ * entry after the admin renamed on GitHub), the binding moves to that login, keeping the
+ * same GitHub ID. Otherwise it is removed, so re-adding the login later binds afresh on
+ * the next sign-in.
+ */
+function reconcileUnlistedBindings(db: DatabaseSync, logins: string[]): void {
+	const bindings = db.prepare('SELECT login, github_id, bound_at FROM admin_bindings').all() as unknown as AdminBindingRow[];
+	for (const binding of bindings) {
+		if (logins.includes(binding.login)) { continue; }
+		const user = db.prepare('SELECT github_login FROM users WHERE github_id = ?')
+			.get(binding.github_id) as unknown as { github_login: string } | undefined;
+		const currentLogin = user?.github_login.toLowerCase();
+		if (currentLogin && currentLogin !== binding.login && logins.includes(currentLogin) && !getAdminBinding(db, currentLogin)) {
+			db.prepare("UPDATE admin_bindings SET login = ?, bound_at = datetime('now') WHERE login = ?").run(currentLogin, binding.login);
+			logAudit(ADMIN_ENV_ACTOR, 'admin-binding.move', { from_login: binding.login, to_login: currentLogin, github_id: binding.github_id });
+			continue;
+		}
+		db.prepare('DELETE FROM admin_bindings WHERE login = ?').run(binding.login);
+		logAudit(ADMIN_ENV_ACTOR, 'admin-binding.remove', { login: binding.login, github_id: binding.github_id });
+	}
+}
+
+/**
+ * Startup migration: a listed, unbound login whose existing user already holds the admin
+ * role (granted before bindings existed) is bound to that user's GitHub ID, so upgrading
+ * neither demotes current admins nor leaves their login open to a first-come claim.
+ * Listed logins without such an admin wait for their first sign-in.
+ */
+function bindExistingAdmins(db: DatabaseSync, logins: string[]): void {
+	for (const login of logins) {
+		if (getAdminBinding(db, login)) { continue; }
+		const admins = db.prepare('SELECT github_id FROM users WHERE LOWER(github_login) = ? AND is_admin = 1')
+			.all(login) as unknown as { github_id: number }[];
+		if (admins.length === 1) {
+			bindAdminLogin(db, login, admins[0].github_id, 'existing-admin');
+		} else if (admins.length > 1) {
+			console.warn(`[db] SECURITY: ${admins.length} existing admin accounts carry the login "${login}"; not binding it. The first of them to sign in claims it.`);
+		}
+	}
+}
+
+/**
+ * Sync admin status for all existing users from ADMIN_GITHUB_LOGINS / ADMIN_GITHUB_IDS.
+ * When either is set and non-empty it is authoritative: users entitled by `isEntitledAdmin`
+ * get is_admin=1, all others get is_admin=0. When both are unset or empty, no changes are
+ * made (manually granted admins keep their role).
  */
 export function syncAdminLogins(): void {
 	const logins = getAdminLoginsFromEnv();
-	if (logins.length === 0) return;
+	const ids = getAdminIdsFromEnv();
+	if (logins.length === 0 && ids.length === 0) return;
 	const db = getDb();
-	const placeholders = logins.map(() => '?').join(', ');
 	const before = adminLoginSet(db);
-	db.prepare(`UPDATE users SET is_admin = CASE WHEN LOWER(github_login) IN (${placeholders}) THEN 1 ELSE 0 END`).run(...logins);
+	reconcileUnlistedBindings(db, logins);
+	bindExistingAdmins(db, logins);
+	const users = db.prepare('SELECT github_id, github_login, is_admin FROM users').all() as unknown as Pick<UserRow, 'github_id' | 'github_login' | 'is_admin'>[];
+	const setAdmin = db.prepare('UPDATE users SET is_admin = ? WHERE github_id = ?');
+	for (const u of users) {
+		const want = isEntitledAdmin(db, u.github_id, u.github_login, logins, ids) ? 1 : 0;
+		if ((u.is_admin === 1 ? 1 : 0) !== want) { setAdmin.run(want, u.github_id); }
+	}
 	const after = adminLoginSet(db);
 	for (const login of after) {
 		if (!before.has(login)) { logAudit(ADMIN_ENV_ACTOR, 'admin-role.grant', { login }); }
@@ -487,15 +809,44 @@ export function syncAdminLogins(): void {
 	for (const login of before) {
 		if (!after.has(login)) { logAudit(ADMIN_ENV_ACTOR, 'admin-role.revoke', { login }); }
 	}
-	console.log(`[db] Admin sync from ADMIN_GITHUB_LOGINS: ${logins.join(', ')}`);
+	console.log(`[db] Admin sync from ADMIN_GITHUB_LOGINS: ${logins.join(', ') || '(none)'}; ADMIN_GITHUB_IDS: ${ids.join(', ') || '(none)'}`);
 }
-
-/** Audit actor for admin-role changes driven by the ADMIN_GITHUB_LOGINS env var (an operator action). */
-export const ADMIN_ENV_ACTOR = 'env:ADMIN_GITHUB_LOGINS';
 
 function adminLoginSet(db: DatabaseSync): Set<string> {
 	const rows = db.prepare('SELECT github_login FROM users WHERE is_admin = 1').all() as unknown as { github_login: string }[];
 	return new Set(rows.map(r => r.github_login));
+}
+
+/**
+ * Sign-in: bind a listed, unbound login to the signing-in GitHub ID (trust on first use),
+ * refuse and audit a listed login presented by a different ID than the bound one, then set
+ * is_admin from `isEntitledAdmin`. No-op when neither env var is configured.
+ */
+function applyAdminRoleOnSignIn(db: DatabaseSync, githubId: number, login: string): void {
+	const logins = getAdminLoginsFromEnv();
+	const ids = getAdminIdsFromEnv();
+	if (logins.length === 0 && ids.length === 0) return;
+	const key = login.toLowerCase();
+	if (logins.includes(key)) {
+		const binding = getAdminBinding(db, key);
+		if (!binding) {
+			bindAdminLogin(db, key, githubId, 'first-sign-in');
+		} else if (binding.github_id !== githubId) {
+			logAudit(ADMIN_ENV_ACTOR, 'admin-role.binding-mismatch', {
+				login, bound_github_id: binding.github_id, presented_github_id: githubId,
+			});
+			console.warn(
+				`[db] SECURITY: GitHub login "${login}" is listed in ADMIN_GITHUB_LOGINS but bound to GitHub user ID ${binding.github_id}; `
+				+ `sign-in by GitHub user ID ${githubId} was NOT granted admin. If this account change is legitimate, remove the login, `
+				+ 'restart, re-add it and restart (or pin the ID in ADMIN_GITHUB_IDS).',
+			);
+		}
+	}
+	const want = isEntitledAdmin(db, githubId, login, logins, ids) ? 1 : 0;
+	const row = db.prepare('SELECT is_admin FROM users WHERE github_id = ?').get(githubId) as unknown as { is_admin: number } | undefined;
+	if ((row?.is_admin === 1 ? 1 : 0) === want) return;
+	db.prepare('UPDATE users SET is_admin = ? WHERE github_id = ?').run(want, githubId);
+	logAudit(ADMIN_ENV_ACTOR, want === 1 ? 'admin-role.grant' : 'admin-role.revoke', { login });
 }
 
 export function upsertUser(
@@ -514,12 +865,8 @@ export function upsertUser(
 			avatar_url   = excluded.avatar_url,
 			last_seen_at = datetime('now')
 	`).run(githubId, login, name, avatarUrl);
-	// Apply env-var admin grant immediately so new users get the right role on first login.
-	const adminLogins = getAdminLoginsFromEnv();
-	if (adminLogins.includes(login.toLowerCase())) {
-		const granted = db.prepare('UPDATE users SET is_admin = 1 WHERE github_id = ? AND is_admin = 0').run(githubId);
-		if (Number(granted.changes) > 0) { logAudit(ADMIN_ENV_ACTOR, 'admin-role.grant', { login }); }
-	}
+	// Apply the env-var admin rule immediately so a configured admin gets the role on first login.
+	applyAdminRoleOnSignIn(db, githubId, login);
 	return db.prepare('SELECT * FROM users WHERE github_id = ?').get(githubId) as unknown as UserRow;
 }
 

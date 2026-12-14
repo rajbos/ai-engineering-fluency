@@ -1383,7 +1383,7 @@ return `
 <div class="turn-header">
 <div class="turn-meta">
 <span class="turn-number">#${turn.turnNumber}</span>
-<span class="turn-mode" style="background: ${getModeColor(turn.mode)}; color: ${getModeTextColor(turn.mode)};">${getModeIcon(turn.mode)} ${turn.mode}</span>
+<span class="turn-mode" style="background: ${getModeColor(turn.mode)}; color: ${getModeTextColor(turn.mode)};">${getModeIcon(turn.mode)} ${escapeHtml(turn.mode)}</span>
 ${turn.model ? renderTurnModelBadge(turn.model) : ''}
 ${turn.thinkingEffort ? `<span class="turn-effort">💡 ${escapeHtml(getEffortDisplayName(turn.thinkingEffort))}</span>` : ''}
 ${totalTokens > 0 ? `<span class="turn-tokens"${tokenTooltip}>📊 ${formatCompact(totalTokens)} tokens (↑${turn.inputTokensEstimate} ↓${turn.outputTokensEstimate})${tokenSuffix}</span>` : ''}

@@ -482,7 +482,7 @@ import { ConfirmationMessages } from './backend/ui/messages';
 // --- Utilities ---
 import { insightCardElementId } from './insightAnchors';
 import { getNonce, buildCspMeta, getCodiconStylesheetTag, openAllowedExternalUrl } from './utils/webviewUtils';
-import { getAzureTableStorageEndpoint } from './utils/azureEndpoints';
+import { getAzureTableStorageEndpoint, isValidAzureStorageAccountName } from './utils/azureEndpoints';
 import { getUnknownToolNames } from '../../src/utils/toolUtils';
 import { toLocalDayKey, toUtcDayKey } from '../../src/utils/dayKeys';
 import { buildRecentSessionBuckets as bucketRecentSessions, collectSessionModelIds } from '../../src/recentSessions';
@@ -520,6 +520,7 @@ import { checkWebviewSessionFilePath, parseWebviewTurnNumber } from './sessionFi
 import { checkKnownWorkspacePath, checkWebviewLocalPath, checkWebviewLocalPaths, isWebviewDebugCounterUpdate, isWebviewDebugFlagUpdate } from './webviewMessageGuards';
 import { spliceSessionSample } from './efficiencySessionSample';
 import { migrateSecretsIfNeeded, migrateSettingsIfNeeded } from './legacyMigration';
+import { readUserLevelSetting } from './userLevelSettings';
 
 type LocalViewRegressionProbeResult = {
   pass: boolean;
@@ -3436,7 +3437,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 	 */
 	private isSampleDataModeActive(): boolean {
 		const overrideValue = this.localRegressionSampleDataDir;
-		const sampleDir = overrideValue !== undefined ? overrideValue : vscode.workspace.getConfiguration('aiEngineeringFluency').get<string>('sampleDataDirectory');
+		const sampleDir = overrideValue !== undefined ? overrideValue : readUserLevelSetting<string | undefined>(vscode.workspace.getConfiguration('aiEngineeringFluency'), 'sampleDataDirectory', undefined);
 		if (!sampleDir || sampleDir.trim().length === 0) { return false; }
 		try {
 			return fs.statSync(sampleDir.trim()).isDirectory();
@@ -10876,7 +10877,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			getWorkspaceRoot: () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
 			getUsageStats: () => this.currentUsageAnalysisStats,
 			getServerMemoriesAnalysis: () => (this.getServerMemoriesEnabledSetting() ? this._serverMemoriesAnalysis ?? undefined : undefined),
-			includePromptContent: () => vscode.workspace.getConfiguration('aiEngineeringFluency').get<boolean>('optimizationBacklog.includePromptContent', false),
+			includePromptContent: () => readUserLevelSetting<boolean>(vscode.workspace.getConfiguration('aiEngineeringFluency'), 'optimizationBacklog.includePromptContent', false),
 			postMessage: (message) => { void this.analysisPanel?.webview.postMessage(message); },
 			log: (message) => this.log(message),
 			refreshAnalysis: () => { void this.refreshAnalysisPanel(); },
@@ -13349,7 +13350,7 @@ private async resetDismissedFluencyTips(): Promise<void> {
       settings?.storageAccount &&
       settings?.aggTable
     );
-    const azureStorageUrl = azureConfigured
+    const azureStorageUrl = azureConfigured && isValidAzureStorageAccountName(settings.storageAccount)
       ? getAzureTableStorageEndpoint(settings.storageAccount)
       : '';
     const teamServerUrl = this.buildTeamServerUrl(settings);
@@ -15301,7 +15302,7 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
       eventsTable: s.eventsTable ?? "usageEvents", authMode: s.authMode ?? "entraId",
       // The effective (inferred) profile, not get()'s 'off' default for an unset value: a Team
       // Server-only user with no explicit profile uploads as teamAnonymized.
-      sharingProfile: (s.sharingProfile ?? config.get("backend.sharingProfile", "off")) as string,
+      sharingProfile: (s.sharingProfile ?? readUserLevelSetting<string>(config, "backend.sharingProfile", "off")) as string,
     };
   }
 

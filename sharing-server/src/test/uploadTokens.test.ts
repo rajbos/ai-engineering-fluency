@@ -20,6 +20,7 @@ import { closeDb, getDb, getRecentAuditLog, getUploadsForUser, upsertUser, type 
 import { COOKIE_NAME, csrfTokenForSession, encodeSession, makeClaims } from '../session.js';
 import { createUploadToken, hashUploadToken, isUploadTokenFormat, listUploadTokens, markOrgVerified } from '../uploadTokens.js';
 import { MAX_UPLOAD_TOKENS_PER_USER, UPLOAD_RATE_MAX } from '../config.js';
+import { classifyBearerToken } from '../tokenFormat.js';
 
 const ENV_KEYS = [
 	'LOCAL_DATA_DIR', 'ADMIN_GITHUB_LOGINS', 'ALLOWED_GITHUB_ORG', 'GITHUB_ORG_CHECK_TOKEN', 'ALLOW_GITHUB_TOKEN_UPLOADS',
@@ -308,10 +309,30 @@ describe('admin routes', () => {
 	});
 });
 
+describe('bearer token shape check', () => {
+	test('routes upload tokens locally, GitHub-shaped tokens to GitHub, and refuses the rest', () => {
+		const created = createUploadToken(alice.id, 'shape', null);
+		if ('error' in created) throw new Error(created.error);
+		assert.equal(classifyBearerToken(created.token), 'upload');
+		assert.equal(classifyBearerToken(`gho_${'a'.repeat(36)}`), 'github');
+		for (const bad of ['aef_short', `aef_${'a'.repeat(44)}`, `aef_${'!'.repeat(43)}`, 'not-a-token']) {
+			assert.equal(classifyBearerToken(bad), 'invalid', bad);
+		}
+	});
+
+	test('a malformed token gets a plain 401 without calling GitHub, whatever the flag says', async () => {
+		process.env.ALLOW_GITHUB_TOKEN_UPLOADS = 'true';
+		const res = await apiMe('aef_short');
+		assert.equal(res.status, 401);
+		assert.equal(((await res.json()) as { code?: string }).code, undefined);
+		assert.deepEqual(fetchCalls, []);
+	});
+});
+
 describe('GitHub-token bearer auth (legacy)', () => {
 	test('is off by default: a GitHub token gets 401 with a hint, and GitHub is never called', async () => {
-		githubUsers.set('gho_legacy_alice', { id: alice.github_id, login: alice.github_login, name: 'Alice', avatar_url: 'https://example.invalid/a.png' });
-		const res = await apiMe('gho_legacy_alice');
+		githubUsers.set('gho_legacy_alice_000000000000000000000000000000', { id: alice.github_id, login: alice.github_login, name: 'Alice', avatar_url: 'https://example.invalid/a.png' });
+		const res = await apiMe('gho_legacy_alice_000000000000000000000000000000');
 		assert.equal(res.status, 401);
 		assert.equal(((await res.json()) as { code: string }).code, 'upload_token_required');
 		assert.deepEqual(fetchCalls, []);
@@ -319,11 +340,11 @@ describe('GitHub-token bearer auth (legacy)', () => {
 
 	test('is accepted with ALLOW_GITHUB_TOKEN_UPLOADS=true', async () => {
 		process.env.ALLOW_GITHUB_TOKEN_UPLOADS = 'true';
-		githubUsers.set('gho_legacy_bob', { id: bob.github_id, login: bob.github_login, name: 'Bob', avatar_url: 'https://example.invalid/b.png' });
-		const res = await apiMe('gho_legacy_bob');
+		githubUsers.set('gho_legacy_bob_000000000000000000000000000000', { id: bob.github_id, login: bob.github_login, name: 'Bob', avatar_url: 'https://example.invalid/b.png' });
+		const res = await apiMe('gho_legacy_bob_000000000000000000000000000000');
 		assert.equal(res.status, 200);
 		assert.deepEqual(fetchCalls, ['https://api.github.com/user']);
-		assert.equal((await apiMe('gho_unknown')).status, 401);
+		assert.equal((await apiMe('gho_unknown_000000000000000000000000000000')).status, 401);
 	});
 });
 

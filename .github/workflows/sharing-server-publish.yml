@@ -122,7 +122,9 @@ jobs:
 
       - name: Bump version (workflow_dispatch only)
         if: steps.trigger_type.outputs.is_tag != 'true'
-        run: pnpm version ${{ inputs.version_bump }} --no-git-tag-version
+        env:
+          VERSION_BUMP: ${{ inputs.version_bump }}
+        run: pnpm version "${VERSION_BUMP}" --no-git-tag-version
 
       - name: Verify version matches tag (tag trigger only)
         if: steps.trigger_type.outputs.is_tag == 'true'
@@ -256,7 +258,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           TAG_NAME="sharing-server/v${VERSION}"
-          if gh api "repos/${{ github.repository }}/releases/generate-notes" \
+          if gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
             -f tag_name="${TAG_NAME}" \
             --jq '.body' > /tmp/release_notes.md 2>/dev/null && [ -s /tmp/release_notes.md ]; then
             echo "✅ Generated release notes from merged PRs"
