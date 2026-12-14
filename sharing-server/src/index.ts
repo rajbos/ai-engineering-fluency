@@ -115,6 +115,8 @@ export {
 	type SessionClaims,
 } from './session.js';
 
+export { resolveSessionUser, revokeUserSessions } from './sessionUser.js';
+
 export {
 	getDb,
 	closeDb,
