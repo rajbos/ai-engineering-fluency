@@ -5,6 +5,7 @@ import { api } from './routes/api.js';
 import { dashboard } from './routes/dashboard.js';
 import { assertSessionSecretConfigured } from './session.js';
 import { navExtraMiddleware, type NavLink } from './nav.js';
+import { getBackupStatus } from './db.js';
 
 export interface CreateAppOptions {
 	/**
@@ -83,6 +84,9 @@ export function createApp(options: CreateAppOptions = {}): Hono {
 			branch: process.env.DEPLOY_BRANCH ?? 'unknown',
 			date:   process.env.DEPLOY_DATE   ?? 'unknown',
 		},
+		// Backup health, so a failing or refused backup is visible without reading logs. The
+		// top-level status stays 'ok' (this is a liveness probe; restarting would not fix it).
+		backup: (({ status, lastSuccessAt }) => ({ status, lastSuccessAt }))(getBackupStatus()),
 		...(options.healthExtra?.() ?? {}),
 	}));
 

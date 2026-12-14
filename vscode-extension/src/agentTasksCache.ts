@@ -15,6 +15,7 @@ import * as path from 'path';
 import type { AgentSessionsResult, AgentTaskRecord } from './agentSessionsService';
 import { agentTaskCacheKey } from './agentSessionsService';
 import { applyRecordBudget, parseEntityTimestamp, type RecordBudget } from './githubActivityCache';
+import { mkdirPrivate, writePrivateTempFile } from '../../src/utils/privateFs';
 
 /** How often the agent-task snapshot may be refreshed from the GitHub API: once an hour. */
 export const AGENT_TASKS_REFRESH_INTERVAL_MS = 60 * 60 * 1000;
@@ -230,12 +231,13 @@ export async function readAgentTasksSnapshot(filePath: string): Promise<AgentTas
 
 /**
  * Write the shared snapshot. Writes to a temporary file first and renames it into place so a
- * window reading concurrently never sees a half-written file.
+ * window reading concurrently never sees a half-written file. Owner-only (DA-01): it holds
+ * repository names and titles.
  */
 export async function writeAgentTasksSnapshot(filePath: string, envelope: AgentTasksCacheEnvelope): Promise<void> {
-	await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
+	await mkdirPrivate(path.dirname(filePath));
 	const tempPath = `${filePath}.${process.pid}.tmp`;
-	await fs.promises.writeFile(tempPath, JSON.stringify(envelope), 'utf8');
+	await writePrivateTempFile(tempPath, JSON.stringify(envelope));
 	try {
 		await fs.promises.rename(tempPath, filePath);
 	} catch (err) {

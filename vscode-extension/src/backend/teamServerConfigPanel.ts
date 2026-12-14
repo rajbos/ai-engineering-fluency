@@ -5,6 +5,8 @@ import { readExplicitSharingProfile } from './settings';
 import { applySettingsAtomically } from './settingsBatch';
 import { inferSharingProfile } from './settingsValidation';
 import type { BackendUserIdentityMode } from './identity';
+import { readUserLevelSetting } from '../userLevelSettings';
+import { validateTeamServerEndpointUrl } from '../../../src/teamServer/endpointUrl';
 
 export class TeamServerConfigPanel implements vscode.Disposable {
 	private static current: TeamServerConfigPanel | undefined;
@@ -46,8 +48,8 @@ export class TeamServerConfigPanel implements vscode.Disposable {
 
 	private open(): void {
 		const config = vscode.workspace.getConfiguration('aiEngineeringFluency');
-		const enabled: boolean = config.get<boolean>('backend.sharingServer.enabled', false);
-		const endpointUrl: string = config.get<string>('backend.sharingServer.endpointUrl', '');
+		const enabled: boolean = readUserLevelSetting<boolean>(config, 'backend.sharingServer.enabled', false);
+		const endpointUrl: string = readUserLevelSetting<string>(config, 'backend.sharingServer.endpointUrl', '');
 		// Preselect the explicit profile, or — when none is set — what an enabled Team Server infers
 		// (the same inference getBackendSettings applies, including legacy shareWithTeam). Reading
 		// get()'s 'off' default here would make an unchanged save persist an explicit 'off' and
@@ -55,8 +57,8 @@ export class TeamServerConfigPanel implements vscode.Disposable {
 		const sharingProfile: string = readExplicitSharingProfile(config) ?? inferSharingProfile(
 			undefined,
 			true,
-			config.get<boolean>('backend.shareWithTeam', false),
-			config.get<BackendUserIdentityMode>('backend.userIdentityMode', 'pseudonymous'),
+			readUserLevelSetting<boolean>(config, 'backend.shareWithTeam', false),
+			readUserLevelSetting<BackendUserIdentityMode>(config, 'backend.userIdentityMode', 'pseudonymous'),
 		);
 
 		this.panel = vscode.window.createWebviewPanel(
@@ -87,13 +89,12 @@ export class TeamServerConfigPanel implements vscode.Disposable {
 			return;
 		}
 
-		try {
-			new URL(endpointUrl || 'http://placeholder'); // validate URL only when non-empty
-		} catch {
-			if (endpointUrl) {
-				this.panel?.webview.postMessage({ command: 'validationError', field: 'endpointUrl', text: 'Endpoint URL must be a valid URL (e.g. https://your-server.example.com).' });
-				return;
-			}
+		// Same rule as the desktop app, and enforced again by the upload service: the GitHub
+		// token is sent with every request, so only https (or http to this machine) is accepted.
+		const endpointProblem = endpointUrl ? validateTeamServerEndpointUrl(endpointUrl) : undefined;
+		if (endpointProblem) {
+			this.panel?.webview.postMessage({ command: 'validationError', field: 'endpointUrl', text: `${endpointProblem} For example: https://your-server.example.com` });
+			return;
 		}
 
 		const validProfiles = ['off', 'soloFull', 'teamAnonymized', 'teamPseudonymous', 'teamIdentified'];
@@ -106,7 +107,7 @@ export class TeamServerConfigPanel implements vscode.Disposable {
 		const config = vscode.workspace.getConfiguration('aiEngineeringFluency');
 		const target = vscode.ConfigurationTarget.Global;
 		await applySettingsAtomically(async () => {
-			if (!enabled || config.get<boolean>('backend.sharingServer.enabled', false)) {
+			if (!enabled || readUserLevelSetting<boolean>(config, 'backend.sharingServer.enabled', false)) {
 				await config.update('backend.sharingServer.enabled', false, target);
 			}
 			await config.update('backend.sharingProfile', safeProfile, target);

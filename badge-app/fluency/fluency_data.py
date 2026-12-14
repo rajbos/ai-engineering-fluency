@@ -8,6 +8,10 @@ MAX_BYTES = 8192  # the extension keeps the file under about 4 KB
 DAYS = 30  # the default history length
 MAX_DAYS = 90  # the extension can push 30 or 90 days; the badge shows whatever it gets
 MAX_STAGE = 4
+MAX_CATEGORIES = 8  # the extension sends six
+# Ceiling for every token and session count. A bigger number is not real usage, and a
+# huge one would overflow float division in compact() and crash the drawing code.
+MAX_COUNT = 10 ** 15
 
 # The GitHub Universe palette (src/badgePayload.ts UNIVERSE_BADGE_THEME), used until a sync sends colours.
 DEFAULT_ACCENT = (95, 237, 131)  # Universe bright green
@@ -17,7 +21,7 @@ MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", 
 STAGE_LABELS = {1: "AI Skeptic", 2: "AI Explorer", 3: "AI Collaborator", 4: "AI Strategist"}
 
 
-def _int(value, name, low=0, high=None):
+def _int(value, name, low=0, high=MAX_COUNT):
     if isinstance(value, bool) or not isinstance(value, int):
         raise ValueError(name + " must be a whole number")
     if value < low or (high is not None and value > high):
@@ -51,6 +55,7 @@ def parse(raw):
         if not isinstance(entry, list) or len(entry) != 2:
             raise ValueError("each category must be [name, stage]")
         categories.append((_text(entry[0], "category name", 16), _int(entry[1], "category stage", 0, MAX_STAGE)))
+    categories = categories[:MAX_CATEGORIES]
     if not categories:
         raise ValueError("categories are missing")
 
@@ -69,7 +74,7 @@ def parse(raw):
 
     theme = raw.get("theme") if isinstance(raw.get("theme"), dict) else {}
     return {
-        "updated": raw.get("updated") if isinstance(raw.get("updated"), str) else "",
+        "updated": raw.get("updated")[:32] if isinstance(raw.get("updated"), str) else "",
         "stage": stage,
         "label": label,
         "categories": categories,

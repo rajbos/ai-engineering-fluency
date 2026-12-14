@@ -38,8 +38,10 @@
   "scripts": {
     "build": "node esbuild.js",
     "build:production": "node esbuild.js --production",
-    "build:lib": "tsc -p tsconfig.lib.json",
-    "prepack": "pnpm run build:lib",
+    "build:lib": "node -e \"require('fs').rmSync('lib',{recursive:true,force:true})\" && tsc -p tsconfig.lib.json",
+    "prepack": "pnpm run check:package",
+    "check:package": "pnpm run build:lib && pnpm run check:library-compat && node ../scripts/check-package-contents.js npm",
+    "check:library-compat": "tsc --noEmit --module Node20 --moduleResolution Node16 --target ES2022 --types node --esModuleInterop --strict scripts/library-compatibility.ts && node --test scripts/library-compatibility.test.cjs",
     "start": "node --env-file=.env dist/server.js",
     "dev": "node --env-file=.env --watch dist/server.js",
     "serve": "node esbuild.js && node --env-file=.env --watch dist/server.js",
@@ -47,11 +49,11 @@
     "update": "pnpm install --frozen-lockfile && node esbuild.js",
     "check-types": "tsc --noEmit",
     "check:interaction": "node scripts/check-team-interaction.cjs",
-    "test": "node esbuild.tests.js && node --require ./scripts/test-env.cjs --test \"out/test/*.test.js\""
+    "test": "node esbuild.tests.js && node --require ./scripts/test-env.cjs --test \"out/test/*.test.js\" && pnpm run check:package"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.1",
-    "hono": "^4.13.8"
+    "hono": "^5.0.1"
   },
   "peerDependencies": {
     "chart.js": "^4.4.7"

@@ -115,6 +115,23 @@ Give it data (the extension's **Sync over USB** button does the same with your r
 mpremote fs cp badge-app/fluency/assets/sample.json :/state/fluency.json
 ```
 
+### Check what you installed
+
+The app is never downloaded at run time: the extension ships it inside its VSIX and the
+install button copies that folder as is. To check that the copy on the badge is the code
+you expect, put the badge in USB disk mode and compare it with the source at the release
+tag. From a checkout of the tag for the extension version you installed (use your
+drive letter or mount point for `E:/`), no output means the files are identical:
+
+```sh
+git checkout vscode/vX.Y.Z
+git diff --no-index badge-app/fluency E:/apps/fluency
+```
+
+Ignore `__pycache__` and a `secrets.py` you put there yourself. If you keep your own
+`secrets.py` (GitHub username, LinkedIn, Wi-Fi) in `badge-app/fluency/` to test with
+`mpremote mount`, it is git-ignored and the extension build leaves it out of the VSIX.
+
 ### If it crashes or freezes
 
 The app writes `/state/fluency_debug.txt` each run. Every 10 seconds it logs

@@ -176,7 +176,8 @@ async function main() {
 	if (fs.existsSync(badgeAppSrc)) {
 		fs.cpSync(badgeAppSrc, path.join(__dirname, 'dist', 'badge-app', 'fluency'), {
 			recursive: true,
-			filter: (source) => path.basename(source) !== '__pycache__',
+			// secrets.py is a developer's own badge settings (git-ignored); it must never ship in the VSIX.
+			filter: (source) => !['__pycache__', 'secrets.py'].includes(path.basename(source)),
 		});
 	}
 

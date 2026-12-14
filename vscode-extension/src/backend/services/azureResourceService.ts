@@ -15,6 +15,7 @@ import type { BackendAuthMode, BackendSettings } from '../settings';
 import { validateTeamAlias, type BackendUserIdentityMode } from '../identity';
 import { CredentialService } from './credentialService';
 import { DataPlaneService } from './dataPlaneService';
+import { readUserLevelSetting } from '../../userLevelSettings';
 
 interface ResourceGroupResult {
 	resourceGroup: string;
@@ -322,7 +323,7 @@ export class AzureResourceService {
 	private async _configureTableSettings(config: vscode.WorkspaceConfiguration): Promise<TableConfig | null> {
 		const aggTable = await vscode.window.showInputBox({
 			title: 'Aggregate Table Name',
-			value: config.get<string>('backend.aggTable', 'usageAggDaily'),
+			value: readUserLevelSetting<string>(config, 'backend.aggTable', 'usageAggDaily'),
 			placeHolder: 'usageAggDaily',
 			validateInput: (v) => (v ? undefined : 'Table name is required')
 		});
@@ -336,7 +337,7 @@ export class AzureResourceService {
 
 		const datasetId = (await vscode.window.showInputBox({
 			title: 'Step 6 of 7: Dataset ID',
-			value: config.get<string>('backend.datasetId', 'default'),
+			value: readUserLevelSetting<string>(config, 'backend.datasetId', 'default'),
 			placeHolder: 'my-team-copilot'
 		}))?.trim();
 		if (!datasetId) { return null; }
@@ -359,7 +360,7 @@ export class AzureResourceService {
 		const sharingProfile = profilePick.profile;
 		const shareWithTeam = sharingProfile === 'teamPseudonymous' || sharingProfile === 'teamIdentified';
 		let shareConsentAt = '';
-		let userIdentityMode = config.get<BackendUserIdentityMode>('backend.userIdentityMode', 'pseudonymous');
+		let userIdentityMode = readUserLevelSetting<BackendUserIdentityMode>(config, 'backend.userIdentityMode', 'pseudonymous');
 		let userId = '';
 		let userIdMode: 'alias' | 'custom' = 'alias';
 		let shareWorkspaceMachineNames: boolean;
@@ -416,7 +417,7 @@ export class AzureResourceService {
 			const userIdInput = await vscode.window.showInputBox({
 				title: 'Step 7 of 7: Team Alias',
 				prompt: 'Enter a short, non-PII alias (lowercase letters/digits/dash only). Do not use email or real names.',
-				value: config.get<string>('backend.userId', ''),
+				value: readUserLevelSetting<string>(config, 'backend.userId', ''),
 				placeHolder: 'alex-dev',
 				ignoreFocusOut: true,
 				validateInput: (v) => { const res = validateTeamAlias(v); return res.valid ? undefined : res.error; }
@@ -427,7 +428,7 @@ export class AzureResourceService {
 			const objectIdInput = await vscode.window.showInputBox({
 				title: 'Step 7 of 7: Entra Object ID',
 				prompt: 'Enter your Entra object ID (GUID). WARNING: uniquely identifies you. Only enable if your team requires it.',
-				value: config.get<string>('backend.userId', ''),
+				value: readUserLevelSetting<string>(config, 'backend.userId', ''),
 				placeHolder: '00000000-0000-0000-0000-000000000000',
 				ignoreFocusOut: true,
 				validateInput: (v) => {
@@ -605,10 +606,10 @@ export class AzureResourceService {
 			return { shareWithTeam: true, shareWorkspaceMachineNames: false, userId: '', userIdMode: 'alias', userIdentityMode: 'pseudonymous', shareConsentAt: new Date().toISOString() };
 		}
 		if (newProfile === 'teamIdentified') {
-			const existingMode = config.get<'pseudonymous' | 'teamAlias' | 'entraObjectId'>('backend.userIdentityMode');
+			const existingMode = readUserLevelSetting<'pseudonymous' | 'teamAlias' | 'entraObjectId' | undefined>(config, 'backend.userIdentityMode', undefined);
 			const userIdentityMode = (existingMode === 'teamAlias' || existingMode === 'entraObjectId') ? existingMode : 'teamAlias';
-			const userId = config.get<string>('backend.userId', '');
-			const userIdMode = config.get<'alias' | 'custom'>('backend.userIdMode', 'alias');
+			const userId = readUserLevelSetting<string>(config, 'backend.userId', '');
+			const userIdMode = readUserLevelSetting<'alias' | 'custom'>(config, 'backend.userIdMode', 'alias');
 			return { shareWithTeam: true, shareWorkspaceMachineNames: false, userId, userIdMode, userIdentityMode, shareConsentAt: new Date().toISOString() };
 		}
 		return { shareWithTeam: newProfile === 'teamAnonymized' ? false : false, shareWorkspaceMachineNames: newProfile === 'soloFull', userId: '', userIdMode: 'alias', userIdentityMode: 'pseudonymous', shareConsentAt: '' };

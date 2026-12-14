@@ -49,10 +49,11 @@ import { getModelDisplayName, getModelLookupCandidates } from '../../../../src/w
 import { getModelBillingProvider } from '../../../../src/chartDataBuilder';
 import { getVendorBrand, renderVendorBadgeSvg } from '../../../../src/vendorBrands';
 import { buildContextWindowSectionHtml, NEAR_LIMIT_PERCENT } from './contextWindowSection';
+import { buildTaskCostSectionHtml, wireTaskCostSection } from './taskCostSection';
 import { buildRouterSectionHtml, sanitizeRouterPayload, type RouterPayload } from './fusionCard';
 import { deriveModelEfficiencyRates, computeEfficiencyLowUsageThreshold, computeLongTailModels } from '../../../../src/modelEfficiency';
 import { buildCorrectionImprovementPrompt } from '../../../../src/correctionDetection';
-import type { ModelEfficiencyUsage, ModelEfficiencyCounters } from '../../../../src/types';
+import type { ModelEfficiencyUsage, ModelEfficiencyCounters, TaskCategoryCostTotals } from '../../../../src/types';
 import { sanitizeCustomizationMatrix } from './customizationSanitizer';
 import { statusBadgeHtml, type CustomizationTypeStatus } from './statusBadge';
 import { buildCustomizationSectionHtml } from './customizationMatrixSection';
@@ -110,6 +111,7 @@ type UsageAnalysisPeriod = {
 	contextWindow?: ContextWindowStats;
 	contextPressure?: ContextPressureStats;
 	modelEfficiency?: ModelEfficiencyUsage;
+	taskCategoryCost?: { [category: string]: TaskCategoryCostTotals };
 };
 
 type InsightSeverity = 'tip' | 'opportunity' | 'celebration';
@@ -4512,6 +4514,7 @@ function buildActivityTabPanelHtml(
 	// shape it doesn't expect) renders an inline error card for that section only, instead of
 	// throwing out of this template literal and blanking the entire Activity tab.
 	const modelCostHtml = safeSectionHtml('Model Cost', () => buildModelCostSectionHtml(stats));
+	const taskCostHtml = safeSectionHtml('Task Category Cost', () => buildTaskCostSectionHtml(stats));
 	const modeUsageHtml = safeSectionHtml('Interaction Modes', () => `
 			<div class="section" id="section-interaction-modes">
 				<div class="section-title"><span>🎯</span><span>Interaction Modes</span></div>
@@ -4539,6 +4542,7 @@ function buildActivityTabPanelHtml(
 
 			${sectionGroupHeadingHtml('💵', 'usage.band.spend.title', 'usage.band.spend.subtitle')}
 			${modelCostHtml}
+			${taskCostHtml}
 			${multiModelHtml}
 			${modelEfficiencyHtml}
 			${thinkingEffortHtml}
@@ -5259,6 +5263,7 @@ function _wireRenderedLayout(stats: UsageAnalysisStats): void {
 	setupModelEfficiencySection();
 	setupContextRefSection();
 	renderModelEfficiencyPeriodSelector();
+	wireTaskCostSection();
 	renderSessionsLookbackSelector();
 	setupWorktreesHandlers();
 	wireCopyButtons();

@@ -32,7 +32,9 @@ async function withConfig(
 	const original = vscode.workspace.getConfiguration;
 	const updates: Update[] = [];
 	(vscode.workspace as any).getConfiguration = (section: string) => ({
-		inspect: (key: string) => (section === 'copilotTokenTracker' ? oldValues[key] : undefined),
+		inspect: (key: string) => (section === 'copilotTokenTracker'
+			? oldValues[key]
+			: { globalValue: key in newValues ? newValues[key] : undefined }),
 		get: (key: string, fallback?: unknown) => (section === 'aiEngineeringFluency' && key in newValues ? newValues[key] : fallback),
 		update: async (key: string, value: unknown, target: unknown) => { updates.push({ section, key, value, target }); },
 	});
@@ -48,21 +50,26 @@ test('migrateSettingsIfNeeded copies global and workspace values to the new name
 	const logs: string[] = [];
 	await withConfig({
 		'display.compactNumbers': { globalValue: false },
-		'backend.datasetId': { workspaceValue: 'team-a' },
+		'suppressedUnknownTools': { workspaceValue: ['x'] },
+		'backend.datasetId': { globalValue: 'mine', workspaceValue: 'team-a' },
+		'sampleDataDirectory': { workspaceValue: '/repo/fixtures' },
 		'notAMigratedKey': { globalValue: 'ignored' },
 	}, {}, async (updates) => {
 		await migrateSettingsIfNeeded(context, m => logs.push(m));
+		// Backend and sample-data settings are user-level only: their workspace values are not
+		// carried over (application-scoped settings cannot be written to the workspace).
 		assert.deepEqual(updates, [
 			{ section: 'aiEngineeringFluency', key: 'display.compactNumbers', value: false, target: vscode.ConfigurationTarget.Global },
-			{ section: 'aiEngineeringFluency', key: 'backend.datasetId', value: 'team-a', target: (vscode.ConfigurationTarget as any).Workspace },
+			{ section: 'aiEngineeringFluency', key: 'backend.datasetId', value: 'mine', target: vscode.ConfigurationTarget.Global },
+			{ section: 'aiEngineeringFluency', key: 'suppressedUnknownTools', value: ['x'], target: (vscode.ConfigurationTarget as any).Workspace },
 		]);
 		assert.equal(logs.length, 1);
-		assert.match(logs[0], /Migrated 2 setting\(s\)/);
+		assert.match(logs[0], /Migrated 3 setting\(s\)/);
 		assert.equal(state.get('settingsMigrationFromCopilotTokenTrackerDone'), true);
 
 		// Second run is a no-op: the done flag is recorded.
 		await migrateSettingsIfNeeded(context, m => logs.push(m));
-		assert.equal(updates.length, 2);
+		assert.equal(updates.length, 3);
 	});
 });
 
