@@ -137,7 +137,7 @@ jobs:
         run: |
           node --experimental-sea-config sea-config.json
           cp "$(which node)" dist/copilot-token-tracker-macos-arm64
-          npx --yes postject dist/copilot-token-tracker-macos-arm64 NODE_SEA_BLOB dist/sea-prep.blob \
+          npx --yes postject@1.0.0-alpha.6 dist/copilot-token-tracker-macos-arm64 NODE_SEA_BLOB dist/sea-prep.blob \
             --sentinel-fuse NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2 \
             --macho-segment-name NODE_SEA
           chmod +x dist/copilot-token-tracker-macos-arm64
@@ -200,7 +200,7 @@ jobs:
         run: |
           node --experimental-sea-config sea-config.json
           cp "$(which node)" dist/copilot-token-tracker-macos-x64
-          npx --yes postject dist/copilot-token-tracker-macos-x64 NODE_SEA_BLOB dist/sea-prep.blob \
+          npx --yes postject@1.0.0-alpha.6 dist/copilot-token-tracker-macos-x64 NODE_SEA_BLOB dist/sea-prep.blob \
             --sentinel-fuse NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2 \
             --macho-segment-name NODE_SEA
           chmod +x dist/copilot-token-tracker-macos-x64
@@ -262,7 +262,7 @@ jobs:
         run: |
           node --experimental-sea-config sea-config.json
           cp "$(which node)" dist/copilot-token-tracker-linux
-          npx --yes postject dist/copilot-token-tracker-linux NODE_SEA_BLOB dist/sea-prep.blob \
+          npx --yes postject@1.0.0-alpha.6 dist/copilot-token-tracker-linux NODE_SEA_BLOB dist/sea-prep.blob \
             --sentinel-fuse NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2
           chmod +x dist/copilot-token-tracker-linux
 
@@ -483,42 +483,49 @@ jobs:
         if: ${{ steps.version.outputs.is_tag == 'true' && inputs.dry_run != true }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PLUGIN_VERSION: ${{ steps.version.outputs.plugin_version }}
         run: |
-          TAG_NAME="jetbrains/v${{ steps.version.outputs.plugin_version }}"
-          if gh api "repos/${{ github.repository }}/releases/generate-notes" \
+          TAG_NAME="jetbrains/v${PLUGIN_VERSION}"
+          if gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
                -f tag_name="${TAG_NAME}" \
                --jq '.body' > /tmp/release_notes.md 2>/dev/null \
              && [ -s /tmp/release_notes.md ]; then
             echo "✅ Generated release notes from merged PRs"
           else
-            echo "JetBrains Plugin v${{ steps.version.outputs.plugin_version }}" > /tmp/release_notes.md
+            echo "JetBrains Plugin v${PLUGIN_VERSION}" > /tmp/release_notes.md
           fi
 
       - name: Create GitHub release
         if: ${{ steps.version.outputs.is_tag == 'true' && inputs.dry_run != true }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PLUGIN_VERSION: ${{ steps.version.outputs.plugin_version }}
         run: |
-          TAG_NAME="jetbrains/v${{ steps.version.outputs.plugin_version }}"
+          TAG_NAME="jetbrains/v${PLUGIN_VERSION}"
           ZIP=$(find jetbrains-plugin/build/distributions/ -name "*.zip" | head -1)
           gh release create "$TAG_NAME" \
-            --title "JetBrains Plugin v${{ steps.version.outputs.plugin_version }}" \
+            --title "JetBrains Plugin v${PLUGIN_VERSION}" \
             --notes-file /tmp/release_notes.md \
             "$ZIP"
           echo "✅ GitHub release created: $TAG_NAME"
 
       - name: Summary
+        env:
+          PLUGIN_VERSION: ${{ steps.version.outputs.plugin_version }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          DRY_RUN_LABEL: ${{ inputs.dry_run || 'false' }}
+          PUBLISH_MARKETPLACE: ${{ inputs.publish_marketplace }}
         run: |
           {
             echo "## JetBrains Plugin Build 🧩"
             echo ""
             echo "| | |"
             echo "|---|---|"
-            echo "| **Version** | v${{ steps.version.outputs.plugin_version }} |"
-            echo "| **Trigger** | ${{ github.event_name }} |"
-            echo "| **Dry run** | ${{ inputs.dry_run || 'false' }} |"
-            if [ "${{ inputs.dry_run }}" != "true" ] && \
-               { [ "${{ github.event_name }}" = "push" ] || [ "${{ inputs.publish_marketplace }}" = "true" ]; }; then
+            echo "| **Version** | v${PLUGIN_VERSION} |"
+            echo "| **Trigger** | ${GITHUB_EVENT_NAME} |"
+            echo "| **Dry run** | ${DRY_RUN_LABEL} |"
+            if [ "${DRY_RUN}" != "true" ] && \
+               { [ "${GITHUB_EVENT_NAME}" = "push" ] || [ "${PUBLISH_MARKETPLACE}" = "true" ]; }; then
               echo "| **Marketplace** | ✅ Published |"
             else
               echo "| **Marketplace** | ⏭️ Skipped |"

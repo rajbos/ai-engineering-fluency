@@ -235,7 +235,7 @@ function wireSlide(period: WrappedPeriodData): void {
 	document.getElementById('wrapped-start')?.addEventListener('click', () => { goTo(1); });
 	document.getElementById('wrapped-replay')?.addEventListener('click', () => { goTo(0); });
 	document.getElementById('wrapped-copy')?.addEventListener('click', () => {
-		vscode.postMessage({ command: 'copySummary', text: summaryText(period) });
+		vscode.postMessage({ command: 'copySummary', text: summaryText(videoPeriod(period)) });
 	});
 	const card = document.getElementById('wrapped-card') as HTMLCanvasElement | null;
 	// The card is what "Save image" exports, so it is drawn from the same scrubbed period as the video.

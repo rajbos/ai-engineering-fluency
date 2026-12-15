@@ -1,0 +1,4 @@
+{
+  "$comment": "DS-02: listings reviewed by a maintainer and judged not to be impostors. Each entry needs marketplace (vscode, visualstudio, openvsx, npm, jetbrains), id (as shown in the report) and a short reason. scripts/marketplace-impostor-search.js no longer reports them.",
+  "entries": []
+}

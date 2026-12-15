@@ -26,19 +26,19 @@ const claudeLog = (cwd: string, filePath: string): string => [
 	JSON.stringify({ type: 'assistant', cwd, timestamp: '2026-10-20T09:00:09.000Z', message: { role: 'assistant', content: [{ type: 'tool_use', id: 't2', name: 'Edit', input: { file_path: filePath } }] } }),
 ].join('\n');
 
-test('resolveWorkspaceRoot: agent worktree layouts resolve to the worktree root, even when it is gone', () => {
-	assert.equal(resolveWorkspaceRoot('C:\\Users\\me\\.claude\\worktrees\\repo\\feature-1\\vscode-extension'), 'C:/Users/me/.claude/worktrees/repo/feature-1');
-	assert.equal(resolveWorkspaceRoot('C:\\Users\\me\\.copilot\\copilot-worktrees\\repo\\local-sturdy'), 'C:/Users/me/.copilot/copilot-worktrees/repo/local-sturdy');
-	assert.equal(resolveWorkspaceRoot('/home/me/code/repo.worktrees/topic/src'), '/home/me/code/repo.worktrees/topic');
+test('resolveWorkspaceRoot: agent worktree layouts resolve to the worktree root, even when it is gone', async () => {
+	assert.equal(await resolveWorkspaceRoot('C:\\Users\\me\\.claude\\worktrees\\repo\\feature-1\\vscode-extension'), 'C:/Users/me/.claude/worktrees/repo/feature-1');
+	assert.equal(await resolveWorkspaceRoot('C:\\Users\\me\\.copilot\\copilot-worktrees\\repo\\local-sturdy'), 'C:/Users/me/.copilot/copilot-worktrees/repo/local-sturdy');
+	assert.equal(await resolveWorkspaceRoot('/home/me/code/repo.worktrees/topic/src'), '/home/me/code/repo.worktrees/topic');
 });
 
-test('resolveWorkspaceRoot: a plain folder resolves to its git root, else to itself', (t) => {
+test('resolveWorkspaceRoot: a plain folder resolves to its git root, else to itself', async (t) => {
 	const dir = makeTempDir(t);
 	const nested = path.join(dir, 'a', 'b');
 	fs.mkdirSync(nested, { recursive: true });
-	assert.equal(resolveWorkspaceRoot(nested), nested, 'no .git anywhere above: the cwd');
+	assert.equal(await resolveWorkspaceRoot(nested), nested, 'no .git anywhere above: the cwd');
 	fs.mkdirSync(path.join(dir, 'a', '.git'));
-	assert.equal(resolveWorkspaceRoot(nested), path.join(dir, 'a'));
+	assert.equal(await resolveWorkspaceRoot(nested), path.join(dir, 'a'));
 });
 
 test('extractSessionCwd: Claude events and Copilot CLI session.start both carry one', () => {

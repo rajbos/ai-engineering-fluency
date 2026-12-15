@@ -70,8 +70,10 @@ jobs:
         commit-message: "docs: sync per-project CHANGELOG files with GitHub release notes"
         
     - name: Summary
+      env:
+        CHANGED: ${{ steps.changes.outputs.changed }}
       run: |
-        if [ "${{ steps.changes.outputs.changed }}" == "true" ]; then
+        if [ "${CHANGED}" == "true" ]; then
           echo "✅ A PR has been created to update per-project CHANGELOG files with GitHub release notes"
         else
           echo "ℹ️ All CHANGELOG files were already up to date with GitHub release notes"

@@ -75,9 +75,8 @@ export function renderAdminBudgetCard(
 		return `
 <div class="card budget-card" id="admin-budget-card">
   <div class="card-header"><h3>Team budget</h3></div>
-  <p class="team-muted">No team budget set for ${h(monthKey)} (UTC). An admin can set one with
-    <code>PUT /api/team/budget</code> (<code>{ kind: "tokens"|"cost_usd", limit, warningPct?, exceededPct? }</code>)
-    and clear it with <code>DELETE /api/team/budget?kind=…</code>. The budget is advisory only.</p>
+  <p class="team-muted">No team budget set for ${h(monthKey)} (UTC). Set one under <a href="#admin-actions-card">Admin actions</a>.
+    The budget is advisory only.</p>
 </div>`;
 	}
 	const rows = members.map(m => `<tr>
@@ -94,7 +93,7 @@ ${adminBudgetStyles(nonce)}
     <div class="stat-card"><div class="label">Team spent</div><div class="value">${formatAmount(budget.kind, budget.spent)} / ${formatAmount(budget.kind, budget.limit)}</div></div>
     <div class="stat-card"><div class="label">Budget used</div><div class="value">${budget.pct.toFixed(1)}%</div></div>
   </div>
-  <p class="team-muted">Advisory only — change with <code>PUT /api/team/budget</code>, clear with <code>DELETE /api/team/budget?kind=…</code>.
+  <p class="team-muted">Advisory only — change or clear it under <a href="#admin-actions-card">Admin actions</a>.
     Warning at ${budget.warningThresholdPct}%, exceeded at ${budget.exceededThresholdPct}%. Per-member proximity below is visible to admins only.</p>
   <div class="table-scroll"><table id="admin-budget-members" class="sticky-first">
     <caption>Member spend vs the active team budget for ${h(monthKey)}, sorted by percentage used. Administrators only.</caption>

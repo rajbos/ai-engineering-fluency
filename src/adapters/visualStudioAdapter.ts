@@ -8,6 +8,7 @@ import { createEmptyContextRefs } from '../tokenEstimation';
 import { isMcpTool, normalizeMcpToolName, extractMcpServerName, normalizePathForComparison } from '../workspaceHelpers';
 import { createEmptySessionUsageAnalysis } from '../usageAnalysis';
 import { applyModelSwitchingStats } from './modelSwitching';
+import { addKeyedCount } from '../utils/protoGuard';
 
 export class VisualStudioAdapter implements IEcosystemAdapter, IDiscoverableEcosystem, IAnalyzableEcosystem {
 	readonly id = 'visualstudio';
@@ -184,12 +185,12 @@ export class VisualStudioAdapter implements IEcosystemAdapter, IDiscoverableEcos
 			if (isMcpTool(toolName)) {
 				analysis.mcpTools.total++;
 				const serverName = extractMcpServerName(toolName, ctx.toolNameMap);
-				analysis.mcpTools.byServer[serverName] = (analysis.mcpTools.byServer[serverName] || 0) + 1;
+				addKeyedCount(analysis.mcpTools.byServer, serverName, 1);
 				const normalizedTool = normalizeMcpToolName(toolName);
-				analysis.mcpTools.byTool[normalizedTool] = (analysis.mcpTools.byTool[normalizedTool] || 0) + 1;
+				addKeyedCount(analysis.mcpTools.byTool, normalizedTool, 1);
 				analysis.toolCalls.total--;
 			} else {
-				analysis.toolCalls.byTool[toolName] = (analysis.toolCalls.byTool[toolName] || 0) + 1;
+				addKeyedCount(analysis.toolCalls.byTool, toolName, 1);
 			}
 		}
 	}

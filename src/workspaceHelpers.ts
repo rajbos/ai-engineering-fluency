@@ -27,6 +27,7 @@ import { withErrorRecoverySync } from './utils/errors';
 import { isGuidMcpTool, lookupMcpServerName, lookupMcpServerNameFromTool } from './utils/toolUtils';
 import { isCopilotAppClientName } from './copilotCliStore';
 import { isCustomAgentFile } from './agentUsage';
+import { isLocalProbePath, isLocalProbeTarget, resolveLocalGitdirPointer } from './localProbePath';
 
 export {
 	dedupeByNormalizedKeyKeepGreatest,
@@ -758,6 +759,8 @@ function collectFilePathsFromRefs(contentReferences: ContentReferenceItem[]): st
  * Returns paths ordered from deepest to shallowest.
  */
 function buildPotentialGitRoots(filePath: string): string[] {
+	// The path comes from a session log: never walk up a network share or device path (PA-02).
+	if (!isLocalProbePath(filePath)) { return []; }
 	const pathParts = splitNormalizedPath(filePath);
 	const isWindowsDrive = hasWindowsDriveSegment(pathParts[0]);
 	const roots: string[] = [];
@@ -773,11 +776,20 @@ function buildPotentialGitRoots(filePath: string): string[] {
 }
 
 /**
+ * False when `<root>/.git`, or the `config` inside it, is a link to a network share or device path:
+ * those are never read, since the root was derived from a session log (PA-02).
+ */
+async function isLocalGitEntry(potentialRoot: string): Promise<boolean> {
+	return await isLocalProbeTarget(path.join(potentialRoot, '.git')) && await isLocalProbeTarget(path.join(potentialRoot, '.git', 'config'));
+}
+
+/**
  * Try to read the remote origin URL from a standard `.git/config` file.
  * Returns undefined if the file does not exist or contains no origin remote.
  */
 async function tryReadGitConfigRemote(potentialRoot: string): Promise<string | undefined> {
 	try {
+		if (!(await isLocalGitEntry(potentialRoot))) { return undefined; }
 		const gitConfig = await fs.promises.readFile(path.join(potentialRoot, '.git', 'config'), 'utf8');
 		return parseGitRemoteUrl(gitConfig);
 	} catch {
@@ -793,17 +805,15 @@ async function tryReadGitConfigRemote(potentialRoot: string): Promise<string | u
  */
 async function tryReadWorktreeGitRemote(potentialRoot: string): Promise<string | undefined> {
 	try {
+		if (!(await isLocalGitEntry(potentialRoot))) { return undefined; }
 		const gitFileContent = await fs.promises.readFile(path.join(potentialRoot, '.git'), 'utf8');
-		const match = gitFileContent.match(/^gitdir:\s*(.+)$/m);
-		if (!match) { return undefined; }
-		const gitdirPath = match[1].trim();
-		const basePath = toPlatformPath(potentialRoot);
-		const resolvedGitdir = path.isAbsolute(gitdirPath)
-			? gitdirPath
-			: path.resolve(basePath, gitdirPath);
+		// A pointer to a network share or device path is not followed (PA-02).
+		const resolvedGitdir = resolveLocalGitdirPointer(toPlatformPath(potentialRoot), gitFileContent);
+		if (!resolvedGitdir) { return undefined; }
 		// Standard worktree: gitdir = <main>/.git/worktrees/<name>
 		// Main .git dir is 2 levels up; its config holds the remote URL.
 		const mainConfigPath = path.join(path.resolve(resolvedGitdir, '..', '..'), 'config');
+		if (!(await isLocalProbeTarget(mainConfigPath))) { return undefined; }
 		const gitConfig = await fs.promises.readFile(mainConfigPath, 'utf8');
 		return parseGitRemoteUrl(gitConfig);
 	} catch {
@@ -829,7 +839,7 @@ export async function findRepositoryRemoteForFolder(folderPath: string): Promise
 	for (const potentialRoot of buildPotentialGitRoots(`${folderPath.replace(/[\\/]+$/, '')}/_`)) {
 		// The nearest `.git` is the repository boundary: a nested clone without an origin has no
 		// remote, rather than borrowing the outer repository's.
-		const hasGit = await fs.promises.stat(path.join(potentialRoot, '.git')).then(() => true, () => false);
+		const hasGit = await isLocalGitEntry(potentialRoot) && await fs.promises.stat(path.join(potentialRoot, '.git')).then(() => true, () => false);
 		if (!hasGit) { continue; }
 		return await tryReadGitConfigRemote(potentialRoot) ?? await tryReadWorktreeGitRemote(potentialRoot);
 	}
@@ -1482,9 +1492,8 @@ export const SYNCED_INTERACTION_MODE_LABELS: Readonly<Record<string, string>> = 
  * so consumers that sync a single per-file editor label (e.g. the sharing-server upload)
  * can distinguish:
  *  - 'Copilot App' — a Copilot CLI session launched via the Copilot desktop app
- *    (`client_name: github/autopilot` in the session's sibling `workspace.yaml`).
- *    Only covers file-based (worktree) session-state sessions; DB-backed Copilot CLI
- *    sessions (session-store.db) still report 'Copilot CLI'.
+ *    (`client_name: github/autopilot` in the session's `workspace.yaml`), for both
+ *    session-state files and DB-backed (session-store.db) sessions.
  *  - 'Claude (VS Code)' — a Claude Code session embedded in VS Code, i.e. the generic
  *    'Claude Code' bucket `detectClaudeCodeEditorVariant` returns for any entrypoint other
  *    than the standalone desktop app or the terminal CLI.
@@ -1497,21 +1506,35 @@ export function refineEditorLabelForInteractionModeSplit(filePath: string, baseL
 }
 
 /**
- * Synchronously checks the sibling `workspace.yaml` of a Copilot CLI session-state file for
+ * Synchronously checks the `workspace.yaml` of a Copilot CLI session for
  * `client_name: github/autopilot`, the marker the Copilot desktop app writes when it launches
  * the CLI. Mirrors the async check in `usageAnalysis.ts::_asuApplyCopilotAppSplit`, but sync
  * so it can be called from the otherwise-synchronous `getEditorTypeFromPath` family.
- * @internal
+ *
+ * Accepts both session path shapes:
+ *  - `<copilot home>/session-state/<uuid>/events.jsonl` — reads the sibling `workspace.yaml`.
+ *  - `<copilot home>/session-store.db#<uuid>` (chat-only, DB-backed) — reads
+ *    `<copilot home>/session-state/<uuid>/workspace.yaml`, the same file the Copilot CLI
+ *    adapter's discovery reads for these sessions.
  */
-function isCopilotAppSessionFile(filePath: string): boolean {
+export function isCopilotAppSessionFile(filePath: string): boolean {
 	try {
-		const yamlPath = path.join(path.dirname(filePath), 'workspace.yaml');
-		const content = fs.readFileSync(yamlPath, 'utf8');
+		const content = fs.readFileSync(copilotSessionWorkspaceYamlPath(filePath), 'utf8');
 		const clientMatch = content.match(/^client_name:\s*(.+)$/m);
 		return !!clientMatch && isCopilotAppClientName(clientMatch[1].trim());
 	} catch {
 		return false;
 	}
+}
+
+/** The `workspace.yaml` holding a Copilot CLI session's metadata, for either session path shape. */
+function copilotSessionWorkspaceYamlPath(filePath: string): string {
+	const marker = 'session-store.db#';
+	const idx = filePath.indexOf(marker);
+	if (idx === -1) { return path.join(path.dirname(filePath), 'workspace.yaml'); }
+	const copilotHome = path.dirname(filePath.substring(0, idx + marker.length - 1));
+	const sessionId = filePath.substring(idx + marker.length);
+	return path.join(copilotHome, 'session-state', sessionId, 'workspace.yaml');
 }
 
 // ── detectEditorSource helper ──────────────────────────────────────────

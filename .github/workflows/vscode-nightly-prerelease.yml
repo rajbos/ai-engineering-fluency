@@ -60,6 +60,8 @@ jobs:
 
     - name: Check for changes in vscode-extension/ since last pre-release
       id: check_changes
+      env:
+        FORCE: ${{ inputs.force }}
       run: |
         # Find the most recent nightly pre-release tag, fall back to last stable tag
         LAST_TAG=$(git tag --list 'vscode/nightly/*' --sort=-version:refname | head -1)
@@ -75,7 +77,7 @@ jobs:
           CHANGES=$(git diff --name-only "$LAST_TAG"..HEAD -- vscode-extension/ src/ | wc -l)
           echo "Changes in vscode-extension/ since $LAST_TAG: $CHANGES file(s)"
           echo "since_tag=$LAST_TAG" >> "$GITHUB_OUTPUT"
-          if [ "$CHANGES" -gt 0 ] || [ "${{ inputs.force }}" == "true" ]; then
+          if [ "$CHANGES" -gt 0 ] || [ "${FORCE}" == "true" ]; then
             echo "has_changes=true" >> "$GITHUB_OUTPUT"
           else
             echo "has_changes=false" >> "$GITHUB_OUTPUT"
@@ -107,14 +109,16 @@ jobs:
 
     - name: Bump version in package.json (no commit — build only)
       if: steps.check_changes.outputs.has_changes == 'true'
+      env:
+        VERSION: ${{ steps.version.outputs.version }}
       run: |
         node -e "
           const fs = require('fs');
           const pkg = JSON.parse(fs.readFileSync('./vscode-extension/package.json', 'utf8'));
-          pkg.version = '${{ steps.version.outputs.version }}';
+          pkg.version = process.env.VERSION;
           fs.writeFileSync('./vscode-extension/package.json', JSON.stringify(pkg, null, 2) + '\n');
         "
-        echo "✅ package.json version set to ${{ steps.version.outputs.version }} for build"
+        echo "✅ package.json version set to ${VERSION} for build"
 
     - name: Setup pnpm
       if: steps.check_changes.outputs.has_changes == 'true'
@@ -182,17 +186,22 @@ jobs:
 
     - name: Build Summary
       if: always()
+      env:
+        HAS_CHANGES: ${{ steps.check_changes.outputs.has_changes }}
+        SINCE_TAG: ${{ steps.check_changes.outputs.since_tag }}
+        JOB_STATUS: ${{ job.status }}
+        VERSION: ${{ steps.version.outputs.version }}
       run: |
         {
-          if [ "${{ steps.check_changes.outputs.has_changes }}" == "false" ]; then
+          if [ "${HAS_CHANGES}" == "false" ]; then
             echo "# ⏭️ Nightly Pre-Release Skipped"
             echo ""
-            echo "No changes to \`vscode-extension/\` since **${{ steps.check_changes.outputs.since_tag }}**."
+            echo "No changes to \`vscode-extension/\` since **${SINCE_TAG}**."
             echo "Re-run with **Force publish** checked to bypass this check."
-          elif [ "${{ job.status }}" != "success" ]; then
+          elif [ "${JOB_STATUS}" != "success" ]; then
             echo "# ❌ Nightly Pre-Release Build Failed"
             echo ""
-            echo "**Version:** \`${{ steps.version.outputs.version }}\`"
+            echo "**Version:** \`${VERSION}\`"
             echo ""
             echo "Nothing was attested or published. Check the job logs above for details."
           fi
@@ -290,8 +299,9 @@ jobs:
     - name: Verify VSIX attestation before publishing
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        VSIX_FILE: ${{ needs.build.outputs.vsix_file }}
       run: |
-        gh attestation verify "dist/${{ needs.build.outputs.vsix_file }}" --repo "${{ github.repository }}" \
+        gh attestation verify "dist/${VSIX_FILE}" --repo "${GITHUB_REPOSITORY}" \
           --predicate-type https://slsa.dev/provenance/v1
 
     # Marketplace Trusted Publishing (OIDC): no PAT. The RobBos publisher has a policy
@@ -299,10 +309,12 @@ jobs:
     # Renaming this file breaks publishing until the policy is updated to match.
     - name: Publish to VS Code Marketplace
       id: publish_marketplace
+      env:
+        VSIX_FILE: ${{ needs.build.outputs.vsix_file }}
       run: |
-        echo "Publishing ${{ needs.build.outputs.vsix_file }} as pre-release to VS Code Marketplace (OIDC)..."
+        echo "Publishing ${VSIX_FILE} as pre-release to VS Code Marketplace (OIDC)..."
         vscode-extension/node_modules/.bin/vsce publish \
-          --packagePath "dist/${{ needs.build.outputs.vsix_file }}" \
+          --packagePath "dist/${VSIX_FILE}" \
           --oidc \
           --pre-release
 
@@ -310,28 +322,34 @@ jobs:
       if: steps.publish_marketplace.outcome == 'success'
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        VERSION: ${{ needs.build.outputs.version }}
       run: |
-        TAG="vscode/nightly/v${{ needs.build.outputs.version }}"
+        TAG="vscode/nightly/v${VERSION}"
         git config --local user.name "github-actions[bot]"
         git config --local user.email "github-actions[bot]@users.noreply.github.com"
-        git tag -a "$TAG" -m "Nightly pre-release ${{ needs.build.outputs.version }}"
+        git tag -a "$TAG" -m "Nightly pre-release ${VERSION}"
         git push origin "$TAG"
         echo "✅ Tagged $TAG"
 
     - name: Nightly Pre-Release Summary
       if: always()
+      env:
+        PUBLISH_MARKETPLACE_OUTCOME: ${{ steps.publish_marketplace.outcome }}
+        VERSION: ${{ needs.build.outputs.version }}
+        STABLE_VERSION: ${{ needs.build.outputs.stable_version }}
+        SINCE_TAG: ${{ needs.build.outputs.since_tag }}
       run: |
         {
-          if [ "${{ steps.publish_marketplace.outcome }}" == "success" ]; then
+          if [ "${PUBLISH_MARKETPLACE_OUTCOME}" == "success" ]; then
             echo "# ✅ Nightly Pre-Release Published"
             echo ""
-            echo "- **Version:** \`${{ needs.build.outputs.version }}\` (based on stable \`${{ needs.build.outputs.stable_version }}\`)"
-            echo "- **Since tag:** \`${{ needs.build.outputs.since_tag }}\`"
+            echo "- **Version:** \`${VERSION}\` (based on stable \`${STABLE_VERSION}\`)"
+            echo "- **Since tag:** \`${SINCE_TAG}\`"
             echo "- 🛒 [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=RobBos.ai-engineering-fluency)"
           else
             echo "# ❌ Nightly Pre-Release Failed"
             echo ""
-            echo "**Version:** \`${{ needs.build.outputs.version }}\`"
+            echo "**Version:** \`${VERSION}\`"
             echo ""
             echo "Check the job logs above for details."
           fi

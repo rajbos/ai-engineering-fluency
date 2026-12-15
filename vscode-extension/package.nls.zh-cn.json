@@ -165,9 +165,7 @@
   "whatsNew.takeMeThere": "带我去看看",
   "whatsNew.seeAll": "查看其他新增内容",
   "config.insights.cadenceDays.description": "洞察通知之间的最少天数。",
-  "config.copilotTokenTracker.windsurf.enabled.description": "在 Windsurf 编辑器内运行时启用 Windsurf 会话跟踪。",
-  "config.copilotTokenTracker.windsurf.includeCascadeDetails.description": "在 Windsurf 会话分析中包含详细的 Cascade 轨迹信息。",
-  "config.copilotTokenTracker.windsurf.cacheCredentials.description": "缓存 Windsurf API 凭据以减少身份验证开销。Windsurf 重新启动时凭据会自动失效。",
+  "config.windsurf.enabled.description": "在 Windsurf 编辑器内运行时启用 Windsurf 会话跟踪。",
   "statusBar.name": "AI 工程熟练度",
   "statusBar.nameInsights": "AI 工程熟练度 —— 洞察",
   "statusBar.tooltip": "AI 工程熟练度 —— 每日和 30 天令牌使用量 - 单击打开详情",
@@ -1918,5 +1916,12 @@
   "efficiency.vendors.linesScopeNone": "此时间范围内没有工具记录变更行数，因此变更行数和每千行成本未测量。",
   "efficiency.vendors.attributionNote": "如果一个会话使用了由两个供应商计费的模型，其成本会分别计入两者，但会话本身及其变更行数和任务只计一次，归入令牌用量最多的供应商。每个会话计入其最后活动的那一天。支出去向按成本占比计算；任务构成按会话占比计算。",
   "efficiency.vendors.noGroupsHint": "尚未定义仓库分组，因此每个仓库各自成组。要将仓库归入“工作”或“开源”等分组，请创建 {0}，它与命令行 cost-by-repo 命令读取的是同一个文件。",
-  "efficiency.vendors.empty": "此时间范围内没有会话。请选择更长的时间范围。"
+  "efficiency.vendors.empty": "此时间范围内没有会话。请选择更长的时间范围。",
+  "command.setTeamServerUploadToken.title": "设置团队服务器上传令牌",
+  "command.clearTeamServerUploadToken.title": "清除团队服务器上传令牌",
+  "teamServer.uploadToken.promptTitle": "团队服务器上传令牌",
+  "teamServer.uploadToken.prompt": "粘贴你在团队服务器仪表板上创建的上传令牌（以 aef_ 开头）。它会保存在 VS Code 的机密存储中。",
+  "teamServer.uploadToken.invalid": "这不是上传令牌：上传令牌以 aef_ 开头，后跟 43 个字符。",
+  "teamServer.uploadToken.saved": "已保存团队服务器上传令牌。上传现在使用它，而不是你的 GitHub 登录。",
+  "teamServer.uploadToken.cleared": "已移除团队服务器上传令牌。上传将回退到你的 GitHub 登录，你的服务器可能不接受它。"
 }

@@ -6,6 +6,7 @@ import { EclipseDataAccess } from '../eclipse';
 import { createEmptyContextRefs } from '../tokenEstimation';
 import { createEmptySessionUsageAnalysis } from '../usageAnalysis';
 import { applyModelSwitchingStats } from './modelSwitching';
+import { addKeyedCount } from '../utils/protoGuard';
 
 /** Map an Eclipse chatMode value (e.g. "Agent", "Ask") to a ChatTurn mode. */
 function mapEclipseMode(chatMode: string | null): ChatTurn['mode'] {
@@ -128,7 +129,7 @@ export class EclipseAdapter implements IEcosystemAdapter, IDiscoverableEcosystem
 			if (turn.model) { models.push(turn.model); }
 			for (const tc of turn.toolCalls) {
 				analysis.toolCalls.total++;
-				analysis.toolCalls.byTool[tc.toolName] = (analysis.toolCalls.byTool[tc.toolName] || 0) + 1;
+				addKeyedCount(analysis.toolCalls.byTool, tc.toolName, 1);
 			}
 		}
 		applyModelSwitchingStats(analysis, models, ctx.modelPricing);

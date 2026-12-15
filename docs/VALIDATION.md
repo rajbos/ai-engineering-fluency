@@ -508,6 +508,16 @@ before the version-bump PR or GitHub release is created. The tarball is attached
 GitHub release. The sharing-server image is verified before the deploy job promotes its
 digest to Azure.
 
+After publishing, `.github/workflows/verify-release-attestations.yml` repeats the check
+weekly (DS-01): it downloads the newest release asset of every component and runs
+`scripts/verify-release-attestations.sh`, which verifies each one pinned to the
+component's own publish workflow, the release tag or `main`, and GitHub-hosted runners.
+A release asset replaced after publishing fails that run. Run it by hand for specific
+releases with `workflow_dispatch` (input `tags`) or locally:
+`bash scripts/verify-release-attestations.sh cli/v0.9.0` (needs `gh`, logged in).
+Its stubbed scenario tests (`scripts/verify-release-attestations.test.sh`) run on PRs
+that touch the script.
+
 Not covered yet: the Visual Studio and JetBrains marketplace uploads happen in the build
 job, before the attest job runs, so those publishes are not gated on verification the
 way the VS Code `publish` job is. The desktop app's `latest.yml` and `.blockmap` update

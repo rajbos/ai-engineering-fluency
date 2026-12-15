@@ -23,6 +23,7 @@ function runLoadingScript(): {
 	barWidth: () => string;
 	subtitle: () => string;
 	text: (id: string) => string;
+	pills: () => string[];
 } {
 	const makeEl = () => ({
 		textContent: '',
@@ -31,9 +32,10 @@ function runLoadingScript(): {
 		className: '',
 		classList: { add() { /* unused */ }, remove() { /* unused */ } },
 		querySelector: () => makeEl(),
-		appendChild() { /* unused */ },
+		appendChild(child: { innerHTML: string }) { pills.push(child); },
 	});
 	const els = new Map<string, ReturnType<typeof makeEl>>();
+	const pills: { innerHTML: string }[] = [];
 	const listeners: ((ev: { data: unknown }) => void)[] = [];
 
 	const sandbox = {
@@ -59,6 +61,7 @@ function runLoadingScript(): {
 		barWidth: () => els.get('prog-fill')?.style.width ?? '',
 		subtitle: () => read('subtitle', 'textContent'),
 		text: (id) => read(id, 'textContent'),
+		pills: () => pills.map(p => p.innerHTML),
 	};
 }
 
@@ -205,4 +208,20 @@ test('a fresh discovering step resets the bar/checklist state left behind by a s
 	// able to render as low, instead of being clamped to (or above) the old run's 92%.
 	ui.post({ command: 'loadingProgress', completed: 10, total: 400, percentage: 3 });
 	assert.equal(ui.pct(), '3%', 'a fresh run\'s own early parsing tick must not be clamped by the superseded run\'s compute percentage');
+});
+
+test('editor pills appear in step with parsing progress, once each and escaped', () => {
+	const ui = runLoadingScript();
+	const editors = [{ icon: 'A', name: 'First' }, { icon: 'B', name: '<Second>' }];
+
+	ui.post({ command: 'loadingProgress', completed: 1, total: 4, percentage: 25, editors });
+	assert.deepEqual(ui.pills(), []);
+
+	ui.post({ command: 'loadingProgress', completed: 2, total: 4, percentage: 50, editors });
+	assert.deepEqual(ui.pills(), ['<span>A</span>\u00a0<span class="chip-value">First</span>']);
+
+	ui.post({ command: 'loadingProgress', completed: 4, total: 4, percentage: 100, editors });
+	ui.post({ command: 'loadingProgress', completed: 4, total: 4, percentage: 100, editors });
+	assert.equal(ui.pills().length, 2);
+	assert.match(ui.pills()[1], /&lt;Second&gt;/);
 });

@@ -1,5 +1,6 @@
 import { serve } from '@hono/node-server';
 import type { Hono } from 'hono';
+import { githubTokenUploadsAllowed } from './auth.js';
 import { getDb, closeDb, restoreFromBackup, backupToAzureFiles, syncAdminLogins } from './db.js';
 import { BACKUP_INTERVAL_MS, DIGEST_CHECK_INTERVAL_MS } from './config.js';
 import { getDigestConfigFromEnv, maybeSendScheduledDigest } from './digest.js';
@@ -57,6 +58,10 @@ export async function restoreFromBackupWithRetry(maxAttempts = 5, baseDelayMs = 
 
 /**
  * Back up the DB to Azure Files then close cleanly on SIGTERM/SIGINT.
+ *
+ * The backup runs while the database is still open: `backupToAzureFiles` snapshots it with
+ * `VACUUM INTO`, which reads through SQLite and so includes rows still in the WAL. (A plain
+ * file copy here missed them, so the last backup before every restart or deploy was stale.)
  *
  * Idempotent: as a library this may be called both by a downstream app and by
  * `startServer`, and registering twice would double-run the backup on shutdown and
@@ -130,5 +135,27 @@ export async function startServer(app: Hono, options: StartServerOptions = {}): 
 		if (adminLogins) {
 			console.log(`  Admin logins (ADMIN_GITHUB_LOGINS): ${adminLogins}`);
 		}
+		logBearerAuthMode();
 	});
+}
+
+/**
+ * Says how `/api` bearer auth is configured. Raw GitHub tokens (ALLOW_GITHUB_TOKEN_UPLOADS)
+ * are a migration aid, so leaving them on gets a loud warning on every start.
+ */
+export function logBearerAuthMode(env: NodeJS.ProcessEnv = process.env): void {
+	if (githubTokenUploadsAllowed(env)) {
+		console.warn(
+			'  WARNING: ALLOW_GITHUB_TOKEN_UPLOADS=true: /api also accepts raw GitHub tokens from any app that '
+			+ 'holds one for a user. Ask members to create upload tokens on /dashboard, then unset this flag.',
+		);
+	} else {
+		console.log('  API auth: server-issued upload tokens only (set ALLOW_GITHUB_TOKEN_UPLOADS=true to also accept GitHub tokens from older clients)');
+	}
+	if (env.ALLOWED_GITHUB_ORG && !env.GITHUB_ORG_CHECK_TOKEN) {
+		console.warn(
+			'  Upload tokens: no GITHUB_ORG_CHECK_TOKEN, so org membership is re-confirmed only when a member signs in; '
+			+ 'tokens stop working 30 days after the owner\'s last sign-in. Set GITHUB_ORG_CHECK_TOKEN to re-check every 10 minutes.',
+		);
+	}
 }

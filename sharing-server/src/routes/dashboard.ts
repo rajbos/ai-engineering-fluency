@@ -1,29 +1,43 @@
 import { Hono, type Context } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
+import { bodyLimit } from 'hono/body-limit';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { createRequire } from 'module';
 import {
-	encodeSession, decodeSession, makeClaims, createOAuthState, oauthStateMatches,
+	encodeSession, makeClaims, createOAuthState, oauthStateMatches,
 	COOKIE_NAME, OAUTH_STATE_COOKIE, SESSION_MAX_AGE, shouldUseSecureCookies,
+	csrfTokenForSession, csrfTokenMatches,
 } from '../session.js';
 import {
-	getUserById, getUserByGithubId, getUploadsForUser, upsertUser,
+	getUserByGithubId, getUploadsForUser, upsertUser,
 	getAdminUserSummaries, getAdminDailyTotals, getAdminBreakdownRows, getAdminPracticeRows, type AdminBreakdownRow, type AdminPracticeRow, isConfiguredAdminLogin,
+	getAdminBindings, getPinnedAdminIds,
 	getRepoAiSpendBreakdown, getRepoAiSpendForUser,
-	type UploadRow, type UserRow, type UserUsageSummary, type AdminDailyRow,
+	type UploadRow, type UserRow, type UserUsageSummary, type AdminDailyRow, logAudit,
 } from '../db.js';
-import { OAUTH_STATE_MAX_AGE_SECONDS } from '../config.js';
-import { checkIpRateLimit, checkGitHubCheckBudget, githubCheckRetryAfterSeconds, clientIp } from '../auth.js';
+import { OAUTH_STATE_MAX_AGE_SECONDS, MAX_UPLOAD_TOKEN_FORM_BYTES, ORG_VERIFICATION_MAX_AGE_MS, MAX_ADMIN_ACTION_BODY_BYTES } from '../config.js';
+import { checkIpRateLimit, checkGitHubCheckBudget, githubCheckRetryAfterSeconds, clientIp, githubTokenUploadsAllowed } from '../auth.js';
+import {
+	createUploadToken, listUploadTokens, revokeUploadToken, markOrgVerified, isRecentUtcDatetime,
+	validateUploadTokenLabel, parseUploadTokenExpiry,
+} from '../uploadTokens.js';
+import { renderUploadTokensCard, type UploadTokensCardOptions } from './uploadTokensCard.js';
 import { getTeamInsights, parseTeamDays } from '../teamInsights.js';
 import { renderTeamInsights, teamInsightsCsv } from './teamPage.js';
 import { buildAiSpendPageData, renderAiSpendPage } from './aiSpendPage.js';
 import { PERIOD_RE, currentUtcPeriod } from '../validation/aiSpendSchema.js';
 import { renderAdminBreakdown } from './adminBreakdown.js';
-import { computeTeamBudgetStatus, computeAdminBudgetMembers } from '../teamBudget.js';
+import {
+	computeTeamBudgetStatus, computeAdminBudgetMembers, validateTeamBudgetPayload, setTeamBudget, clearTeamBudget,
+} from '../teamBudget.js';
 import { renderAdminBudgetCard } from './budgetCard.js';
+import { renderAdminActionsCard, type AdminActionsCardOptions } from './adminActionsCard.js';
+import { getDigestConfigFromEnv, runDigestNow } from '../digest.js';
+import { renderAdminBindingsCard } from './adminBindingsCard.js';
 import { renderNavExtra } from '../nav.js';
 import { htmlSecurityHeaders, cspNonce } from '../securityHeaders.js';
+import { getSessionUserFromRequest, recheckSessionOrgMembership, resolveSessionUser, revokeUserSessions } from '../sessionUser.js';
 export const dashboard = new Hono();
 
 dashboard.use('*', async (c, next) => {
@@ -33,6 +47,9 @@ dashboard.use('*', async (c, next) => {
 
 // CSP (with a per-request nonce for the inline scripts/styles below), HSTS, framing and sniffing headers.
 dashboard.use('*', htmlSecurityHeaders());
+
+// Revokes a cookie session whose user has left ALLOWED_GITHUB_ORG (needs GITHUB_ORG_CHECK_TOKEN).
+dashboard.use('*', recheckSessionOrgMembership);
 
 const GITHUB_CLIENT_ID = process.env.GITHUB_CLIENT_ID ?? '';
 const GITHUB_CLIENT_SECRET = process.env.GITHUB_CLIENT_SECRET ?? '';
@@ -227,11 +244,14 @@ dashboard.get('/auth/github/callback', async (c) => {
 	let user;
 	try {
 		user = upsertUser(userData.id, userData.login, userData.name, userData.avatar_url);
+		// GitHub just confirmed ALLOWED_GITHUB_ORG membership: upload tokens rely on this
+		// when the server has no GITHUB_ORG_CHECK_TOKEN to re-check on its own.
+		if (allowedOrg) markOrgVerified(user.id);
 	} catch (err) {
 		console.error('[auth/callback] upsertUser failed:', err);
 		return c.html(errorPage(c, 'Sign-in failed because of a server error. Please try again.'), 500);
 	}
-	const claims = makeClaims(user.id);
+	const claims = makeClaims(user.id, user.session_epoch);
 	const sessionValue = encodeSession(claims);
 
 	setCookie(c, COOKIE_NAME, sessionValue, {
@@ -245,11 +265,35 @@ dashboard.get('/auth/github/callback', async (c) => {
 	return c.redirect('/dashboard');
 });
 
-/** GET /auth/logout — Clear session cookie and redirect to dashboard. */
+/**
+ * GET /auth/logout — Clear the session cookie and redirect to the dashboard. When the user
+ * signs out themself (the Sign out link, or typing the URL), also revoke their sessions
+ * server-side on every browser, so a copied cookie stops working too. A cross-site or
+ * prefetch request only clears this browser's cookie: GET routes stay free of server-side
+ * effects an attacker's page can trigger (SS-03).
+ */
 dashboard.get('/auth/logout', (c) => {
+	const user = getSessionUserFromRequest(c);
+	if (user && isUserInitiatedNavigation(c)) revokeUserSessions(user.id);
 	deleteCookie(c, COOKIE_NAME, { path: '/', secure: shouldUseSecureCookies() });
 	return c.redirect('/dashboard');
 });
+
+/**
+ * Whether this request is the user's own navigation: same-origin (a click on our Sign out
+ * link) or `none` (typed or bookmarked) per Fetch Metadata, falling back to a same-origin
+ * Referer for browsers without it. Prefetches never count.
+ */
+function isUserInitiatedNavigation(c: Context): boolean {
+	if (c.req.header('Sec-Purpose') || c.req.header('Purpose')) return false;
+	const site = c.req.header('Sec-Fetch-Site');
+	if (site) return site === 'same-origin' || site === 'none';
+	try {
+		return new URL(c.req.header('Referer') ?? '').origin === new URL(BASE_URL).origin;
+	} catch {
+		return false;
+	}
+}
 
 // ── Dashboard ─────────────────────────────────────────────────────────────────
 
@@ -258,52 +302,266 @@ dashboard.get('/', (c) => c.redirect('/dashboard'));
 
 /** GET /dashboard — Main web dashboard. */
 dashboard.get('/dashboard', (c) => {
-	const cookieValue = getCookie(c, COOKIE_NAME);
-	const claims = cookieValue ? decodeSession(cookieValue) : null;
-
-	if (!claims) {
-		return c.html(loginPage(c));
-	}
-
-	// Re-read user from DB on every request (so is_admin/name changes take effect)
-	const user = getUserById(claims.sub);
+	const hadCookie = getCookie(c, COOKIE_NAME) !== undefined;
+	// Re-read user from DB on every request (so is_admin/name changes and revocation take effect)
+	const user = getSessionUserFromRequest(c);
 	if (!user) {
-		deleteCookie(c, COOKIE_NAME, { path: '/' });
+		if (hadCookie) deleteCookie(c, COOKIE_NAME, { path: '/', secure: shouldUseSecureCookies() });
 		return c.html(loginPage(c));
 	}
 
 	const uploads = getUploadsForUser(user.id, 30);
 	const isAdmin = user.is_admin === 1;
 
-	return c.html(dashboardPage(c, user, uploads, isAdmin));
+	return c.html(dashboardPage(c, user, uploads, isAdmin, uploadTokensCard(c, user, getCookie(c, COOKIE_NAME)!)));
 });
 
-/** GET /admin — Admin-only dashboard showing all-user token usage and trends. */
-dashboard.get('/admin', (c) => {
-	const cookieValue = getCookie(c, COOKIE_NAME);
-	const claims = cookieValue ? decodeSession(cookieValue) : null;
-	if (!claims) return c.redirect('/dashboard');
+// ── Upload tokens (cookie-authenticated, CSRF-protected forms) ─────────────────
+//
+// The only non-GET routes that authenticate with the session cookie. A cross-site request
+// is refused before the body is read: Sec-Fetch-Site must be same-origin when the browser
+// sends it, Origin (when sent) must be this server, and the form must carry the CSRF token
+// derived from the caller's own session cookie (csrfTokenForSession). SameSite=Lax already
+// keeps the cookie off cross-site POSTs; these checks do not rely on it.
 
-	const user = getUserById(claims.sub);
-	if (!user || user.is_admin !== 1) return c.redirect('/dashboard');
+/** Renders the upload-tokens card for `user`'s own dashboard. */
+function uploadTokensCard(
+	c: Context, user: UserRow, sessionCookie: string,
+	extra: Partial<Pick<UploadTokensCardOptions, 'newToken' | 'error' | 'notice'>> = {},
+): string {
+	const org = process.env.ALLOWED_GITHUB_ORG;
+	return renderUploadTokensCard({
+		tokens: listUploadTokens(user.id),
+		csrfToken: csrfTokenForSession(sessionCookie),
+		nonce: cspNonce(c),
+		githubTokensAllowed: githubTokenUploadsAllowed(),
+		reauthRequired: Boolean(org) && !process.env.GITHUB_ORG_CHECK_TOKEN
+			&& !isRecentUtcDatetime(user.org_verified_at, ORG_VERIFICATION_MAX_AGE_MS),
+		...extra,
+	});
+}
 
+/** Whether the Origin header (when present) names this server. */
+function isSameOriginRequest(c: Context): boolean {
+	const origin = c.req.header('origin');
+	if (origin === undefined) return true;
+	let originHost: string;
+	try {
+		originHost = new URL(origin).host;
+	} catch {
+		return false;
+	}
+	const allowed = new Set<string>([new URL(c.req.url).host]);
+	const hostHeader = c.req.header('host');
+	if (hostHeader) allowed.add(hostHeader);
+	try { allowed.add(new URL(BASE_URL).host); } catch { /* BASE_URL is validated elsewhere */ }
+	return allowed.has(originHost);
+}
+
+/**
+ * Authenticates a dashboard form post: session cookie, then cross-site checks, then the CSRF
+ * token in the form body. Returns the user, their cookie and the parsed form, or the response
+ * to send instead (401 without a session, 403 for a cross-site or token-less request).
+ */
+async function authenticateDashboardForm(c: Context): Promise<
+	{ user: UserRow; sessionCookie: string; form: Record<string, string> } | { response: Response }
+> {
+	const sessionCookie = getCookie(c, COOKIE_NAME);
+	// Same validity rules as every page: signature, expiry, and not revoked (SS-01).
+	const user = resolveSessionUser(sessionCookie);
+	if (!sessionCookie || !user) {
+		return { response: c.html(errorPage(c, 'Please sign in again.'), 401) };
+	}
+	const fetchSite = c.req.header('sec-fetch-site');
+	if ((fetchSite !== undefined && fetchSite !== 'same-origin') || !isSameOriginRequest(c)) {
+		return { response: c.html(errorPage(c, 'This request came from another site and was refused.'), 403) };
+	}
+	let form: Record<string, string> = {};
+	try {
+		const body = await c.req.parseBody();
+		form = Object.fromEntries(Object.entries(body).filter((e): e is [string, string] => typeof e[1] === 'string'));
+	} catch {
+		form = {};
+	}
+	if (!csrfTokenMatches(sessionCookie, form.csrf)) {
+		return { response: c.html(errorPage(c, 'Your form expired. Reload the dashboard and try again.'), 403) };
+	}
+	return { user, sessionCookie, form };
+}
+
+const limitTokenForm = bodyLimit({
+	maxSize: MAX_UPLOAD_TOKEN_FORM_BYTES,
+	onError: (c) => c.html(errorPage(c, 'Request too large.'), 413),
+});
+
+/** POST /dashboard/upload-tokens — create an upload token for the signed-in user and show it once. */
+dashboard.post('/dashboard/upload-tokens', limitTokenForm, async (c) => {
+	const auth = await authenticateDashboardForm(c);
+	if ('response' in auth) return auth.response;
+	const { user, sessionCookie, form } = auth;
+	const label = (form.label ?? '').trim();
+	const expiry = parseUploadTokenExpiry(form.expires);
+	const problem = validateUploadTokenLabel(label) ?? ('error' in expiry ? expiry.error : null);
+	const render = (status: 200 | 400, extra: Parameters<typeof uploadTokensCard>[3]) =>
+		c.html(dashboardPage(c, user, getUploadsForUser(user.id, 30), user.is_admin === 1,
+			uploadTokensCard(c, user, sessionCookie, extra), true), status);
+	if (problem || 'error' in expiry) {
+		return render(400, { error: problem ?? 'Invalid request.' });
+	}
+	const created = createUploadToken(user.id, label, expiry.days);
+	if ('error' in created) {
+		return render(400, { error: created.error });
+	}
+	// Never the token or its hash: id, label and expiry identify it in the audit trail.
+	logAudit(user.github_login, 'upload-token.create', { tokenId: created.id, label, expiresAt: created.expiresAt });
+	return render(200, { newToken: { token: created.token, label, expiresAt: created.expiresAt } });
+});
+
+/** POST /dashboard/upload-tokens/:id/revoke — revoke one of the signed-in user's own tokens. */
+dashboard.post('/dashboard/upload-tokens/:id/revoke', limitTokenForm, async (c) => {
+	const auth = await authenticateDashboardForm(c);
+	if ('response' in auth) return auth.response;
+	const { user, sessionCookie } = auth;
+	const tokenId = Number(c.req.param('id'));
+	const revoked = Number.isSafeInteger(tokenId) && tokenId > 0 ? revokeUploadToken(user.id, tokenId) : null;
+	if (revoked) {
+		logAudit(user.github_login, 'upload-token.revoke', { tokenId, label: revoked.label });
+	}
+	// Same response whether the id was someone else's, unknown or already revoked: no oracle.
+	return c.html(dashboardPage(c, user, getUploadsForUser(user.id, 30), user.is_admin === 1,
+		uploadTokensCard(c, user, sessionCookie, revoked
+			? { notice: `Revoked "${revoked.label}". Clients using it can no longer upload.` }
+			: { error: 'That token was not found or is already revoked.' }), true), revoked ? 200 : 404);
+});
+
+/**
+ * Renders /admin for `user`, who the caller has already confirmed is an admin. `actions`
+ * carries the result of an admin form just submitted.
+ */
+function renderAdminPage(
+	c: Context, user: UserRow, sessionCookie: string,
+	actions: Pick<AdminActionsCardOptions, 'notice' | 'error'> = {},
+): string {
 	const userSummaries = getAdminUserSummaries(30);
 	const dailyTotals = getAdminDailyTotals(90);
 	const breakdownRows = getAdminBreakdownRows(30);
 	const practiceRows = getAdminPracticeRows(30);
 	// Team budget (issue #2804): admin card with the named per-member proximity table.
-	// Rendered only here, behind the server-side admin check above.
+	// Rendered only here, behind the server-side admin check.
 	const budgetResult = computeTeamBudgetStatus();
 	const budgetMembers = computeAdminBudgetMembers(budgetResult.monthKey);
-	const budgetHtml = renderAdminBudgetCard(budgetResult.monthKey, budgetResult.budget, budgetMembers.members, cspNonce(c));
+	const budgetHtml = renderAdminBudgetCard(budgetResult.monthKey, budgetResult.budget, budgetMembers.members, cspNonce(c))
+		+ renderAdminActionsCard({
+			csrfToken: csrfTokenForSession(sessionCookie),
+			nonce: cspNonce(c),
+			monthKey: budgetResult.monthKey,
+			budget: budgetResult.budget,
+			digestConfigured: getDigestConfigFromEnv().webhookUrl !== null,
+			...actions,
+		});
 
-	return c.html(adminDashboardPage(c, user, userSummaries, dailyTotals, breakdownRows, practiceRows, budgetHtml));
+	// Admin login -> GitHub ID bindings (trust on first use); admin page only.
+	const bindingsHtml = renderAdminBindingsCard(getAdminBindings(), getPinnedAdminIds());
+
+	return adminDashboardPage(c, user, userSummaries, dailyTotals, breakdownRows, practiceRows, budgetHtml, bindingsHtml);
+}
+
+/** GET /admin — Admin-only dashboard showing all-user token usage and trends. */
+dashboard.get('/admin', (c) => {
+	// Re-read from the database: the admin role (bound to the GitHub ID at sign-in) can
+	// change, and a revoked session (SS-01) does not count.
+	const user = getSessionUserFromRequest(c);
+	if (!user || user.is_admin !== 1) return c.redirect('/dashboard');
+
+	return c.html(renderAdminPage(c, user, getCookie(c, COOKIE_NAME)!));
+});
+
+const limitAdminForm = bodyLimit({
+	maxSize: MAX_ADMIN_ACTION_BODY_BYTES,
+	onError: (c) => c.html(errorPage(c, 'Request too large.'), 413),
+});
+
+/**
+ * Authenticates an admin form post: everything authenticateDashboardForm checks (session,
+ * same-origin, CSRF token), then the admin role re-read from the database. Non-admins get
+ * 403 and nothing is changed.
+ */
+async function authenticateAdminForm(c: Context): Promise<
+	{ user: UserRow; sessionCookie: string; form: Record<string, string> } | { response: Response }
+> {
+	const auth = await authenticateDashboardForm(c);
+	if ('response' in auth) return auth;
+	if (auth.user.is_admin !== 1) {
+		return { response: c.html(errorPage(c, 'Admin access required.'), 403) };
+	}
+	return auth;
+}
+
+/** A number from a form field; undefined when the field is empty or absent. */
+function formNumber(value: string | undefined): number | undefined {
+	const trimmed = (value ?? '').trim();
+	return trimmed === '' ? undefined : Number(trimmed);
+}
+
+/** POST /admin/team-budget — set (upsert) the advisory team budget for a month. Audited in setTeamBudget. */
+dashboard.post('/admin/team-budget', limitAdminForm, async (c) => {
+	const auth = await authenticateAdminForm(c);
+	if ('response' in auth) return auth.response;
+	const { user, sessionCookie, form } = auth;
+	const payload: Record<string, unknown> = { kind: form.kind, limit: formNumber(form.limit) ?? Number.NaN };
+	if ((form.monthKey ?? '').trim()) payload.monthKey = form.monthKey.trim();
+	const warningPct = formNumber(form.warningPct);
+	const exceededPct = formNumber(form.exceededPct);
+	if (warningPct !== undefined) payload.warningPct = warningPct;
+	if (exceededPct !== undefined) payload.exceededPct = exceededPct;
+	const parsed = validateTeamBudgetPayload(payload);
+	if (!parsed.ok) {
+		return c.html(renderAdminPage(c, user, sessionCookie, { error: parsed.error }), 400);
+	}
+	const result = setTeamBudget(user.github_login, parsed.value);
+	return c.html(renderAdminPage(c, user, sessionCookie, { notice: `Team budget for ${result.monthKey} saved.` }));
+});
+
+/** POST /admin/team-budget/clear — remove the team budget of one kind for a month. Audited in clearTeamBudget. */
+dashboard.post('/admin/team-budget/clear', limitAdminForm, async (c) => {
+	const auth = await authenticateAdminForm(c);
+	if ('response' in auth) return auth.response;
+	const { user, sessionCookie, form } = auth;
+	const kind = form.kind;
+	const monthKey = (form.monthKey ?? '').trim() || currentUtcPeriod();
+	if (kind !== 'tokens' && kind !== 'cost_usd') {
+		return c.html(renderAdminPage(c, user, sessionCookie, { error: '"kind" must be "tokens" or "cost_usd".' }), 400);
+	}
+	if (!PERIOD_RE.test(monthKey)) {
+		return c.html(renderAdminPage(c, user, sessionCookie, { error: 'Month must be a YYYY-MM UTC month.' }), 400);
+	}
+	const removed = clearTeamBudget(user.github_login, monthKey, kind);
+	return c.html(renderAdminPage(c, user, sessionCookie, {
+		notice: removed ? `Team budget for ${monthKey} cleared.` : `No ${kind === 'tokens' ? 'token' : 'cost'} budget was set for ${monthKey}.`,
+	}));
+});
+
+/** POST /admin/digest/send — send the weekly digest now (issue #2804 §4). 502 when it could not be delivered. */
+dashboard.post('/admin/digest/send', limitAdminForm, async (c) => {
+	const auth = await authenticateAdminForm(c);
+	if ('response' in auth) return auth.response;
+	const { user, sessionCookie } = auth;
+	const result = await runDigestNow();
+	// Audit the attempt, not just successes. No webhook URL or error text: the error can
+	// echo server configuration, and the audit log must never hold secrets.
+	logAudit(user.github_login, 'digest.manual-send', {
+		period: result.period?.key ?? null,
+		ok: result.ok,
+		attempts: result.attempts,
+		status: result.status,
+	});
+	return result.ok
+		? c.html(renderAdminPage(c, user, sessionCookie, { notice: `Digest sent for ${result.period?.key ?? 'the last week'}.` }))
+		: c.html(renderAdminPage(c, user, sessionCookie, { error: `The digest was not sent: ${result.error ?? 'delivery failed'}` }), 502);
 });
 
 function getSessionUser(c: Context): UserRow | undefined {
-	const cookie = getCookie(c, COOKIE_NAME);
-	const claims = cookie ? decodeSession(cookie) : null;
-	return claims ? getUserById(claims.sub) : undefined;
+	return getSessionUserFromRequest(c);
 }
 
 dashboard.get('/team', (c) => {
@@ -767,7 +1025,10 @@ function loginPage(c: Context): string {
 </div>`);
 }
 
-function dashboardPage(c: Context, user: UserRow, uploads: UploadRow[], isAdmin: boolean): string {
+function dashboardPage(
+	c: Context, user: UserRow, uploads: UploadRow[], isAdmin: boolean,
+	uploadTokensHtml = '', uploadTokensFirst = false,
+): string {
 	// ── Per-period stats ───────────────────────────────────────────────────────
 	const today = new Date().toISOString().slice(0, 10);
 	const sevenDaysAgo = (() => {
@@ -924,7 +1185,8 @@ function dashboardPage(c: Context, user: UserRow, uploads: UploadRow[], isAdmin:
   </ul>
   Running <strong>AI Engineering Fluency: Configure Team Server Backend</strong> sets all three; pick a
   sharing profile other than <em>Off</em> there. The Azure Storage toggle is not needed for this server.
-  You also need to be signed in to GitHub in VS Code, since uploads are authenticated with that account.
+  Uploads are authenticated with an upload token: create one under <em>Upload tokens</em> below and set it
+  with <strong>AI Engineering Fluency: Set Team Server Upload Token</strong>.
   Saving the settings triggers an upload straight away; check the extension's output channel for
   <code>Sharing server upload:</code> if nothing arrives.
 </div>`;
@@ -1353,10 +1615,12 @@ function dashboardPage(c: Context, user: UserRow, uploads: UploadRow[], isAdmin:
 </div>
 <div class="content">
   ${profileHtml}
+  ${uploadTokensFirst ? uploadTokensHtml : ''}
   ${summaryHtml}
   ${editorsHtml}
   ${chartHtml}
   ${tableHtml}
+  ${uploadTokensFirst ? '' : uploadTokensHtml}
 </div>
 ${fluencyModalHtml}
 
@@ -1441,6 +1705,7 @@ function adminDashboardPage(
 	breakdownRows: AdminBreakdownRow[] = [],
 	practiceRows: AdminPracticeRow[] = [],
 	budgetHtml = '',
+	bindingsHtml = '',
 ): string {
 	const totalUsers = userSummaries.length;
 	const breakdownDays = 30;
@@ -1753,6 +2018,7 @@ function adminDashboardPage(
   ${chartHtml}
   ${breakdown.html}
   ${tableHtml}
+  ${bindingsHtml}
 </div>
 
 <script ${nonceAttr(c)}>

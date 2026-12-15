@@ -28,7 +28,7 @@
  */
 import type { ModelUsage } from './types';
 import { estimateTokensFromText } from './tokenEstimation';
-import { isUnsafeObjectKey } from './utils/protoGuard';
+import { addKeyedCount, isUnsafeObjectKey } from './utils/protoGuard';
 
 export type JetBrainsMode = 'ask' | 'agent';
 
@@ -286,7 +286,7 @@ function _jbpHandleToolExecutionStart(event: any, state: JbpState): void {
 		try { tc.arguments = JSON.stringify(d.arguments); } catch { /* ignore */ }
 	}
 	state.result.toolCalls.push(tc);
-	state.result.toolCounts[toolName] = (state.result.toolCounts[toolName] || 0) + 1;
+	addKeyedCount(state.result.toolCounts, toolName, 1);
 	if (typeof callId === 'string') { state.toolCallById.set(callId, tc); }
 }
 

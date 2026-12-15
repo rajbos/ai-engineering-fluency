@@ -469,7 +469,7 @@ export class CopilotCliStoreAccess extends SqlJsFileDbCacheBase {
 	private addUsageEventToModelUsage(modelUsage: ModelUsage, event: UsageEventRow): void {
 		// Untrusted `model` string read from session-store.db rows — see protoGuard.ts.
 		if (isUnsafeObjectKey(event.model)) { return; }
-		if (!modelUsage[event.model]) { modelUsage[event.model] = { inputTokens: 0, outputTokens: 0, sessions: 0 }; }
+		if (!Object.hasOwn(modelUsage, event.model) || !modelUsage[event.model]) { modelUsage[event.model] = { inputTokens: 0, outputTokens: 0, sessions: 0 }; }
 		const usage = modelUsage[event.model];
 		usage.inputTokens += event.inputTokens;
 		usage.outputTokens += event.outputTokens;

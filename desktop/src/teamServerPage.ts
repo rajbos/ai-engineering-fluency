@@ -29,7 +29,7 @@ export function buildTeamServerPageHtml(dark: boolean): string {
   fieldset { border: 1px solid var(--border); border-radius: 6px; padding: 12px 14px; margin: 0 0 14px; }
   legend { padding: 0 6px; font-weight: 600; }
   label { display: block; margin: 8px 0 3px; } label.inline { display: flex; gap: 8px; align-items: center; }
-  input[type=text], input[type=url], input[type=number], select { width: 100%; box-sizing: border-box; padding: 5px 7px;
+  input[type=text], input[type=url], input[type=number], input[type=password], select { width: 100%; box-sizing: border-box; padding: 5px 7px;
           background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 4px; font: inherit; }
   .hint { color: var(--muted); font-size: 12px; margin-top: 3px; }
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
@@ -38,7 +38,7 @@ export function buildTeamServerPageHtml(dark: boolean): string {
   button:disabled { opacity: .5; cursor: default; }
   .code { font: 600 20px/1 ui-monospace, Consolas, monospace; letter-spacing: 2px; user-select: all; -webkit-user-select: all; cursor: text; }
   #copyMsg { color: var(--ok); }
-  #status.ok, #saveMsg.ok { color: var(--ok); } #status.error, #saveMsg.error { color: var(--err); }
+  #status.ok, #saveMsg.ok, #uploadTokenMsg.ok { color: var(--ok); } #status.error, #saveMsg.error, #uploadTokenMsg.error { color: var(--err); }
   dl.result { display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px; margin: 8px 0 0; }
   dl.result dt { color: var(--muted); } dl.result dd { margin: 0; overflow-wrap: anywhere; }
 </style></head>
@@ -62,7 +62,16 @@ the same data the VS Code extension's Team Server sync sends. Session content is
   <div class="row"><button class="primary" id="save">Save</button><span id="saveMsg"></span></div>
 </fieldset>
 
-<fieldset><legend>GitHub account</legend>
+<fieldset><legend>Upload token</legend>
+  <div id="uploadTokenState">No upload token set.</div>
+  <label for="uploadToken">Paste an upload token</label>
+  <input type="password" id="uploadToken" autocomplete="off" spellcheck="false" placeholder="aef_…">
+  <div class="hint">Create one on your team server's dashboard under <b>Upload tokens</b>. It is stored encrypted with the
+  operating system's credential store and is sent instead of your GitHub sign-in, which many servers no longer accept.</div>
+  <div class="row"><button class="primary" id="saveUploadToken">Save token</button><button id="clearUploadToken" hidden>Remove token</button><span id="uploadTokenMsg" role="status" aria-live="polite"></span></div>
+</fieldset>
+
+<fieldset><legend>GitHub account (older servers)</legend>
   <div id="account">Not signed in.</div>
   <div id="device" hidden><p>Enter this code on the GitHub page that just opened:</p><div class="row"><div class="code" id="userCode"></div><button id="copyCode" aria-label="Copy the GitHub device code">Copy</button><span id="copyMsg" role="status" aria-live="polite"></span></div></div>
   <div class="row"><button id="signIn">Sign in with GitHub</button><button id="signOut" hidden>Sign out</button></div>
@@ -85,7 +94,7 @@ const $ = (id) => document.getElementById(id);
 function fmtTime(ms) { return ms ? new Date(ms).toLocaleString() : ''; }
 function renderStatus(s) {
   const el = $('status');
-  const labels = { disabled: 'Upload is off.', 'signed-out': 'Sign in with GitHub to upload.', idle: 'Waiting for the first upload.', syncing: 'Uploading…', ok: 'Last upload succeeded.', error: 'Last upload failed.' };
+  const labels = { disabled: 'Upload is off.', 'signed-out': 'Paste an upload token or sign in with GitHub to upload.', idle: 'Waiting for the first upload.', syncing: 'Uploading…', ok: 'Last upload succeeded.', error: 'Last upload failed.' };
   el.className = s.state === 'ok' ? 'ok' : s.state === 'error' ? 'error' : '';
   el.textContent = labels[s.state] || s.state;
   $('lastAttempt').textContent = fmtTime(s.lastAttemptAt) || 'Never';
@@ -109,11 +118,15 @@ function renderSettings(st) {
   $('enabled').checked = st.enabled; $('endpointUrl').value = st.endpointUrl; $('sharingProfile').value = st.sharingProfile;
   $('shareWorkspaceMachineNames').checked = st.shareWorkspaceMachineNames; $('datasetId').value = st.datasetId; $('lookbackDays').value = st.lookbackDays;
 }
-function renderLive(data) { renderAccount(data); renderStatus(data.status); }
+function renderUploadToken(data) {
+  $('uploadTokenState').textContent = data.uploadTokenSet ? 'An upload token is set; uploads use it.' : 'No upload token set.';
+  $('clearUploadToken').hidden = !data.uploadTokenSet;
+}
+function renderLive(data) { renderUploadToken(data); renderAccount(data); renderStatus(data.status); }
 async function refreshLive() { renderLive(await api.load()); }
 async function loadAll() { const data = await api.load(); renderSettings(data.settings); renderLive(data); }
 // An edit after a save makes the old "Saved." confirmation stale.
-document.querySelectorAll('fieldset input, fieldset select').forEach((el) => el.addEventListener('input', () => { $('saveMsg').textContent = ''; }));
+document.querySelectorAll('fieldset input:not(#uploadToken), fieldset select').forEach((el) => el.addEventListener('input', () => { $('saveMsg').textContent = ''; }));
 $('save').onclick = async () => {
   $('save').disabled = true;
   try {
@@ -139,6 +152,25 @@ $('save').onclick = async () => {
     $('save').disabled = false;
   }
 };
+function showUploadTokenMsg(kind, text) { $('uploadTokenMsg').className = kind; $('uploadTokenMsg').textContent = text; }
+$('uploadToken').addEventListener('input', () => showUploadTokenMsg('', ''));
+$('saveUploadToken').onclick = async () => {
+  const value = $('uploadToken').value;
+  // Clear the field at once: the token stays in main's encrypted store, never in this page.
+  $('uploadToken').value = '';
+  $('saveUploadToken').disabled = true;
+  try {
+    const result = await api.setUploadToken(value);
+    if (result && result.error) { showUploadTokenMsg('error', result.error); return; }
+    showUploadTokenMsg('ok', (result && result.notice) || 'Saved.');
+    await refreshLive();
+  } catch (e) {
+    showUploadTokenMsg('error', 'Could not save the token: ' + String(e && e.message || e));
+  } finally {
+    $('saveUploadToken').disabled = false;
+  }
+};
+$('clearUploadToken').onclick = async () => { await api.clearUploadToken(); showUploadTokenMsg('ok', 'Removed.'); await refreshLive(); };
 $('signIn').onclick = async () => {
   $('signIn').disabled = true;
   try {

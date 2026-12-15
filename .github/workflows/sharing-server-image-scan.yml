@@ -7,7 +7,10 @@ name: Sharing Server - Image security scan
 #      sharing-server-deploy.yml on refs/heads/main, on a GitHub-hosted runner.
 #   2. Non-root: the image runs as an unprivileged user that can write /data
 #      (the SQLite volume) and cannot write its own code under /app.
-#   3. CVE scan: Grype over the image; results go to code scanning, and the job
+#   3. Secret scan (SS-16): sharing-server/scripts/secret-scan.cjs walks the image's
+#      exported filesystem, config and history for baked-in secrets, .env and database
+#      files. Findings name the file and kind, never the value.
+#   4. CVE scan: Grype over the image; results go to code scanning, and the job
 #      fails on a high or critical vulnerability that has a fix available.
 #
 # The deploy pipeline already attests and verifies at build time. This workflow catches
@@ -94,6 +97,27 @@ jobs:
             echo "Runs as uid $uid; /data writable; /app read-only"
           '
           echo "Non-root: USER=\`${user}\`, /data writable, /app read-only" >> "$GITHUB_STEP_SUMMARY"
+
+      # Only the scanner script is needed from the repository; the image is what is scanned.
+      - name: Check out the secret scanner
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: sharing-server/scripts/secret-scan.cjs
+          sparse-checkout-cone-mode: false
+
+      - name: Scan the image for secrets
+        env:
+          IMAGE_REF: ${{ steps.image.outputs.ref }}
+        run: |
+          scan="$RUNNER_TEMP/image-secret-scan"
+          mkdir -p "$scan/rootfs"
+          cid=$(docker create "$IMAGE_REF")
+          docker export "$cid" | tar -x --no-same-owner --no-same-permissions --anchored --exclude=dev --exclude=proc --exclude=sys -C "$scan/rootfs"
+          docker rm "$cid" > /dev/null
+          docker inspect "$IMAGE_REF" > "$scan/image-config.json"
+          docker history --no-trunc --format '{{.CreatedBy}}' "$IMAGE_REF" > "$scan/image-history.txt"
+          node sharing-server/scripts/secret-scan.cjs "$scan/rootfs" "$scan/image-config.json" "$scan/image-history.txt"
 
       - name: Scan for vulnerabilities (Grype)
         id: grype

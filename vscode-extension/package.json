@@ -51,9 +51,13 @@
         "aiEngineeringFluency.backend.blobCompressFiles",
         "aiEngineeringFluency.backend.sharingServer.enabled",
         "aiEngineeringFluency.backend.sharingServer.endpointUrl",
-        "aiEngineeringFluency.sampleDataDirectory"
+        "aiEngineeringFluency.sampleDataDirectory",
+        "aiEngineeringFluency.digest.webhookUrl",
+        "aiEngineeringFluency.optimizationBacklog.includePromptContent",
+        "aiEngineeringFluency.wsl.scanRunningDistros",
+        "aiEngineeringFluency.windsurf.enabled"
       ],
-      "description": "Repository hygiene analysis runs `git` commands and scans files inside the workspace folder, so it is disabled in untrusted workspaces. Token/session usage tracking, dashboards, and insights only read AI session logs from your user home directory and continue to work normally."
+      "description": "Repository hygiene analysis runs `git` commands and scans files inside the workspace folder, so it is disabled in untrusted workspaces. Token/session usage tracking, dashboards, and insights only read AI session logs from your user home directory and continue to work normally. Settings that choose where usage data is sent, who it is attributed to, whether prompt text is shared, which files are read, or which processes are started are only taken from your user settings, never from an untrusted workspace's settings."
     },
     "virtualWorkspaces": {
       "supported": "limited",
@@ -185,6 +189,16 @@
       {
         "command": "aiEngineeringFluency.configureTeamServer",
         "title": "%command.configureTeamServer.title%",
+        "category": "AI Engineering Fluency"
+      },
+      {
+        "command": "aiEngineeringFluency.setTeamServerUploadToken",
+        "title": "%command.setTeamServerUploadToken.title%",
+        "category": "AI Engineering Fluency"
+      },
+      {
+        "command": "aiEngineeringFluency.clearTeamServerUploadToken",
+        "title": "%command.clearTeamServerUploadToken.title%",
         "category": "AI Engineering Fluency"
       },
       {
@@ -350,6 +364,7 @@
         },
         "aiEngineeringFluency.digest.webhookUrl": {
           "type": "string",
+          "scope": "application",
           "default": "",
           "maxLength": 2048,
           "description": "%config.digest.webhookUrl.description%"
@@ -657,6 +672,7 @@
         },
         "aiEngineeringFluency.optimizationBacklog.includePromptContent": {
           "type": "boolean",
+          "scope": "application",
           "default": false,
           "description": "%config.optimizationBacklog.includePromptContent.description%"
         },
@@ -667,20 +683,10 @@
           "maximum": 30,
           "description": "%config.insights.cadenceDays.description%"
         },
-        "copilotTokenTracker.windsurf.enabled": {
+        "aiEngineeringFluency.windsurf.enabled": {
           "type": "boolean",
           "default": true,
-          "description": "%config.copilotTokenTracker.windsurf.enabled.description%"
-        },
-        "copilotTokenTracker.windsurf.includeCascadeDetails": {
-          "type": "boolean",
-          "default": true,
-          "description": "%config.copilotTokenTracker.windsurf.includeCascadeDetails.description%"
-        },
-        "copilotTokenTracker.windsurf.cacheCredentials": {
-          "type": "boolean",
-          "default": true,
-          "description": "%config.copilotTokenTracker.windsurf.cacheCredentials.description%"
+          "description": "%config.windsurf.enabled.description%"
         }
       }
     }

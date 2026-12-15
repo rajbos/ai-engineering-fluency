@@ -346,8 +346,10 @@ jobs:
       - name: Build summary
         if: always()
         shell: pwsh
+        env:
+          VSIX_NAME: ${{ steps.vsix.outputs.vsix_name }}
         run: |
-          $vsixName = "${{ steps.vsix.outputs.vsix_name }}"
+          $vsixName = "$env:VSIX_NAME"
           if ($vsixName) {
             @"
           ## ✅ Visual Studio Extension Built Successfully
@@ -355,8 +357,8 @@ jobs:
           | Item | Value |
           |------|-------|
           | VSIX | ``$vsixName`` |
-          | Trigger | ``${{ github.event_name }}`` |
-          | Commit | ``${{ github.sha }}`` |
+          | Trigger | ``$env:GITHUB_EVENT_NAME`` |
+          | Commit | ``$env:GITHUB_SHA`` |
           "@ >> $env:GITHUB_STEP_SUMMARY
           } else {
             "## ❌ Build failed — no .vsix produced" >> $env:GITHUB_STEP_SUMMARY

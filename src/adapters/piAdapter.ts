@@ -4,6 +4,7 @@ import type { IEcosystemAdapter, IDiscoverableEcosystem, IAnalyzableEcosystem, D
 import { PiDataAccess } from '../pi';
 import { createEmptyContextRefs } from '../tokenEstimation';
 import { createEmptySessionUsageAnalysis, applyModelTierClassification } from '../usageAnalysis';
+import { addKeyedCount } from '../utils/protoGuard';
 
 export class PiAdapter implements IEcosystemAdapter, IDiscoverableEcosystem, IAnalyzableEcosystem {
 readonly id = 'pi';
@@ -193,7 +194,7 @@ for (const part of msg.content) {
 if (part.type === 'toolCall' && part.name) {
 analysis.toolCalls.total++;
 const toolName = part.name as string;
-analysis.toolCalls.byTool[toolName] = (analysis.toolCalls.byTool[toolName] || 0) + 1;
+addKeyedCount(analysis.toolCalls.byTool, toolName, 1);
 }
 }
 }

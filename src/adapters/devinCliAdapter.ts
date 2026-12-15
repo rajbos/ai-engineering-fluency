@@ -5,6 +5,7 @@ import type { IEcosystemAdapter, IDiscoverableEcosystem, IAnalyzableEcosystem, D
 import { DevinCliDataAccess } from '../devinCli';
 import { createEmptyContextRefs } from '../tokenEstimation';
 import { createEmptySessionUsageAnalysis, applyModelTierClassification } from '../usageAnalysis';
+import { addKeyedCount } from '../utils/protoGuard';
 
 /**
  * Adapter for Devin CLI (Cognition Labs' separate ACP-based CLI agent tool — NOT the
@@ -153,7 +154,7 @@ export class DevinCliAdapter implements IEcosystemAdapter, IDiscoverableEcosyste
 		analysis.toolCalls.total = toolCalls.length;
 		for (const tc of toolCalls) {
 			const toolName = this.extractToolName(tc.tool_call_json);
-			analysis.toolCalls.byTool[toolName] = (analysis.toolCalls.byTool[toolName] || 0) + 1;
+			addKeyedCount(analysis.toolCalls.byTool, toolName, 1);
 		}
 		const uniqueModels = [...new Set(models)];
 		analysis.modelSwitching.uniqueModels = uniqueModels;

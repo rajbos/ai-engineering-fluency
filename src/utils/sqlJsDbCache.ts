@@ -6,6 +6,7 @@
 import * as fs from 'fs';
 import initSqlJs from 'sql.js';
 import { SqlJsLoader } from './sqlJsLoader';
+import { openSqlJsDatabase } from './sqliteSchemaGuard';
 
 export type SqlJsStatic = initSqlJs.SqlJsStatic;
 export type SqlDatabase = initSqlJs.Database;
@@ -139,7 +140,7 @@ export abstract class SqlJsFileDbCacheBase {
 		try {
 			const SQL = await this.initSqlJs();
 			const buffer = await fs.promises.readFile(dbPath);
-			db = new SQL.Database(buffer);
+			db = openSqlJsDatabase(SQL, buffer);
 		} catch {
 			return this._dbCache.get(dbPath)?.db ?? null;
 		}

@@ -4,6 +4,9 @@ All notable changes to the CLI (@rajbos/ai-engineering-fluency) will be document
 
 ## [Unreleased]
 
+### Bug Fixes
+- `usage`, `stats` and the other commands label sessions started from the GitHub Copilot app as **Copilot App** instead of **Copilot CLI**, as the VS Code extension already did, including chat-only sessions kept in `session-store.db`
+
 ## [0.9.0] - 2026-12-12
 
 ### Bug Fixes

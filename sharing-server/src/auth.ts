@@ -3,6 +3,12 @@ import type { Context, Next } from 'hono';
 import { getUserById, upsertUser, type UserRow } from './db.js';
 import { classifyBearerToken, isPlausibleGitHubToken } from './tokenFormat.js';
 import {
+	findActiveUploadToken,
+	touchUploadToken,
+	markOrgVerified,
+	isRecentUtcDatetime,
+} from './uploadTokens.js';
+import {
 	TOKEN_CACHE_TTL_MS,
 	NEGATIVE_CACHE_TTL_MS,
 	UPLOAD_RATE_MAX,
@@ -17,6 +23,8 @@ import {
 	IP_GITHUB_CHECK_RATE_MAX,
 	KNOWN_TOKEN_TTL_MS,
 	DEFAULT_TRUSTED_PROXY_HOPS,
+	ORG_RECHECK_INTERVAL_MS,
+	ORG_VERIFICATION_MAX_AGE_MS,
 } from './config.js';
 
 interface GitHubUserResponse {
@@ -62,6 +70,9 @@ const uploadRateMap = new Map<number, { count: number; resetAt: number }>();
 
 // Pre-auth IP rate limiter: IP → { count, resetAt }
 const ipRateMap = new Map<string, { count: number; resetAt: number }>();
+
+// Org-membership re-checks for upload-token owners: users.id → { member, expiresAt }
+const orgCheckCache = new Map<number, { member: boolean; expiresAt: number }>();
 
 // Recently validated tokens: SHA-256(token) → { userId, expiresAt }. Accepted while the
 // GitHub-check budget is exhausted, so a flood of unknown tokens cannot lock members out.
@@ -144,6 +155,7 @@ export function sweepExpiredAuthEntries(now: number = Date.now()): void {
 	for (const [key, value] of ipRateMap) if (value.resetAt <= now) ipRateMap.delete(key);
 	for (const [key, value] of ipGithubCheckMap) if (value.resetAt <= now) ipGithubCheckMap.delete(key);
 	for (const [key, value] of knownTokens) if (value.expiresAt <= now) knownTokens.delete(key);
+	for (const [key, value] of orgCheckCache) if (value.expiresAt <= now) orgCheckCache.delete(key);
 }
 
 /**
@@ -277,6 +289,7 @@ async function resolveGitHubToken(token: string, clientKey: string | undefined):
 	}
 
 	const user = upsertUser(data.id, data.login, data.name, data.avatar_url);
+	if (allowedOrg) markOrgVerified(user.id);
 
 	ensureMapCapacity(tokenCache);
 	tokenCache.set(cacheKey, { user, expiresAt: Date.now() + TOKEN_CACHE_TTL_MS });
@@ -302,8 +315,19 @@ async function checkOrgMembership(userToken: string, username: string, org: stri
 	// doesn't need read:org or SAML SSO authorization.
 	const usingServerToken = Boolean(process.env.GITHUB_ORG_CHECK_TOKEN);
 	const checkToken = process.env.GITHUB_ORG_CHECK_TOKEN || userToken;
+	return (await orgMembershipStatus(checkToken, username, org, usingServerToken)) === 'member';
+}
+
+/**
+ * GitHub's answer to "is `username` a member of `org`": `member` (204), `not-member` (404),
+ * or `unknown` when the check itself failed (bad token, rate limit, network). Callers that
+ * revoke access act only on `not-member`, so an expired check token cannot sign everyone out.
+ */
+export async function orgMembershipStatus(
+	checkToken: string, username: string, org: string, usingServerToken: boolean,
+): Promise<'member' | 'not-member' | 'unknown'> {
 	try {
-		const res = await fetch(`https://api.github.com/orgs/${org}/members/${username}`, {
+		const res = await fetch(`https://api.github.com/orgs/${encodeURIComponent(org)}/members/${encodeURIComponent(username)}`, {
 			headers: {
 				Authorization: `Bearer ${checkToken}`,
 				'User-Agent': 'copilot-sharing-server/1.0',
@@ -311,12 +335,12 @@ async function checkOrgMembership(userToken: string, username: string, org: stri
 			},
 			signal: AbortSignal.timeout(10_000),
 		});
-		if (res.status === 204) return true;
+		if (res.status === 204) return 'member';
 		logOrgMembershipFailure(username, org, res.status, usingServerToken);
-		return false;
+		return res.status === 404 ? 'not-member' : 'unknown';
 	} catch (err) {
 		console.error(`[auth] Org membership check for '${username}' in '${org}' failed with a network/timeout error:`, err);
-		return false;
+		return 'unknown';
 	}
 }
 
@@ -372,7 +396,69 @@ export function checkUploadRateLimit(userId: number): boolean {
 	return true;
 }
 
-export type AuthVariables = { user: UserRow };
+/**
+ * How a bearer request was authenticated: a server-issued upload token (the default), or a
+ * raw GitHub token (legacy, only with ALLOW_GITHUB_TOKEN_UPLOADS=true).
+ */
+export type BearerAuthKind = 'upload-token' | 'github-token';
+
+export type AuthVariables = { user: UserRow; authKind: BearerAuthKind };
+
+/**
+ * Whether bearer auth still accepts raw GitHub tokens (any token GitHub's `/user` accepts,
+ * whichever app issued it). Off unless ALLOW_GITHUB_TOKEN_UPLOADS is explicitly true; a
+ * migration aid for clients that have not switched to server-issued upload tokens yet.
+ * Read per request so tests and operators can flip it without a rebuild.
+ */
+export function githubTokenUploadsAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
+	return /^(1|true|yes|on)$/i.test((env.ALLOW_GITHUB_TOKEN_UPLOADS ?? '').trim());
+}
+
+/**
+ * Resolves a server-issued upload token to its owner. Null when the token is unknown,
+ * revoked or expired, when the owner row is gone, or when the owner no longer passes the
+ * ALLOWED_GITHUB_ORG check; THROTTLED when that check would need GitHub and the
+ * GitHub-check budget is used up.
+ */
+async function resolveUploadToken(token: string, clientKey: string | undefined): Promise<UserRow | null | typeof THROTTLED> {
+	const found = findActiveUploadToken(token);
+	if (!found) return null;
+	const user = getUserById(found.userId);
+	if (!user) return null;
+	const allowedOrg = process.env.ALLOWED_GITHUB_ORG;
+	if (allowedOrg) {
+		const member = await confirmOrgMembership(user, allowedOrg, clientKey);
+		if (member !== true) return member === THROTTLED ? THROTTLED : null;
+	}
+	touchUploadToken(found.tokenId);
+	return user;
+}
+
+/**
+ * Whether an upload token's owner is still in ALLOWED_GITHUB_ORG. The server never stores
+ * the user's GitHub token, so:
+ *  - with GITHUB_ORG_CHECK_TOKEN it asks GitHub again, at most every ORG_RECHECK_INTERVAL_MS
+ *    per user (a removed member is refused within that window);
+ *  - without it, it trusts the last membership GitHub confirmed (at dashboard sign-in) for
+ *    ORG_VERIFICATION_MAX_AGE_MS, after which the user must sign in again.
+ */
+async function confirmOrgMembership(user: UserRow, org: string, clientKey: string | undefined): Promise<boolean | typeof THROTTLED> {
+	const serverToken = process.env.GITHUB_ORG_CHECK_TOKEN;
+	if (!serverToken) {
+		return isRecentUtcDatetime(user.org_verified_at, ORG_VERIFICATION_MAX_AGE_MS);
+	}
+	const cached = orgCheckCache.get(user.id);
+	if (cached && cached.expiresAt > Date.now()) return cached.member;
+	if (!checkGitHubCheckBudget('bearer', clientKey)) return THROTTLED;
+	const member = await checkOrgMembership(serverToken, user.github_login, org);
+	if (member) markOrgVerified(user.id);
+	ensureMapCapacity(orgCheckCache);
+	orgCheckCache.set(user.id, {
+		member,
+		expiresAt: Date.now() + (member ? ORG_RECHECK_INTERVAL_MS : NEGATIVE_CACHE_TTL_MS),
+	});
+	return member;
+}
 
 /**
  * Number of trusted reverse-proxy hops (env TRUSTED_PROXY_HOPS, default
@@ -416,7 +502,11 @@ export function clientIp(c: Context): string {
 /**
  * Hono middleware that enforces Bearer token authentication on API routes.
  * Applies IP-level rate limiting before token validation, then resolves the
- * token to a user and stores it in the Hono context for downstream handlers.
+ * token to a user and stores it (and how it was authenticated, `authKind`) in the
+ * Hono context for downstream handlers.
+ *
+ * Accepts server-issued upload tokens (`aef_…`, created on the dashboard). Raw GitHub
+ * tokens are accepted only when ALLOW_GITHUB_TOKEN_UPLOADS=true (legacy clients).
  */
 export async function requireBearerAuth(c: Context, next: Next): Promise<Response | void> {
 	if (!checkIpRateLimit(clientIp(c))) {
@@ -432,12 +522,29 @@ export async function requireBearerAuth(c: Context, next: Next): Promise<Respons
 	// Shape check before any lookup or budget: a string that cannot be a GitHub token is
 	// refused outright. Server-issued token types belong here too, dispatched before the
 	// GitHub path so they never spend GitHub budget (see tokenFormat.ts).
-	if (!token || classifyBearerToken(token) !== 'github') {
+	const kind = token ? classifyBearerToken(token) : 'invalid';
+	if (kind === 'invalid') {
 		return c.json({ error: 'Unauthorized' }, 401);
 	}
 
 	const ip = clientIp(c);
-	const user = await resolveGitHubToken(token, ip);
+	let user: UserRow | null | typeof THROTTLED;
+	let authKind: BearerAuthKind;
+	if (kind === 'upload') {
+		user = await resolveUploadToken(token, ip);
+		authKind = 'upload-token';
+	} else if (githubTokenUploadsAllowed()) {
+		user = await resolveGitHubToken(token, ip);
+		authKind = 'github-token';
+	} else {
+		// A GitHub-shaped token while GitHub tokens are switched off: refuse without calling
+		// GitHub. The code lets clients tell the user to create an upload token.
+		return c.json({
+			error: 'Unauthorized',
+			code: 'upload_token_required',
+			message: 'This server accepts only upload tokens. Create one on the server dashboard and set it in your client.',
+		}, 401);
+	}
 	if (user === THROTTLED) {
 		c.header('Retry-After', String(githubCheckRetryAfterSeconds('bearer', ip)));
 		return c.json({ error: 'Too many requests' }, 429);
@@ -447,5 +554,6 @@ export async function requireBearerAuth(c: Context, next: Next): Promise<Respons
 	}
 
 	c.set('user', user);
+	c.set('authKind', authKind);
 	await next();
 }

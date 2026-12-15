@@ -10,7 +10,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Hono } from 'hono';
-import { closeDb, upsertUser, type UserRow } from '../db.js';
+import { closeDb, getUserById, upsertUser, type UserRow } from '../db.js';
+import { resetOrgRecheckForTests, revokeUserSessions } from '../sessionUser.js';
 import {
 	COOKIE_NAME, OAUTH_STATE_COOKIE, createOAuthState, decodeSession, encodeSession,
 	makeClaims, oauthStateMatches, type SessionClaims,
@@ -18,7 +19,7 @@ import {
 
 const KEYS = [
 	'SESSION_SECRET', 'LOCAL_DATA_DIR', 'GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET',
-	'ALLOWED_GITHUB_ORG', 'ADMIN_GITHUB_LOGINS', 'BASE_URL',
+	'ALLOWED_GITHUB_ORG', 'GITHUB_ORG_CHECK_TOKEN', 'ADMIN_GITHUB_LOGINS', 'BASE_URL',
 ] as const;
 const SECRET = 'ss01-spoofing-test-secret-0123456789abcdef';
 const BASE_URL = 'https://sharing.example.test';
@@ -59,6 +60,7 @@ before(async () => {
 	process.env.BASE_URL = BASE_URL;
 	process.env.ADMIN_GITHUB_LOGINS = 'ss01-admin';
 	delete process.env.ALLOWED_GITHUB_ORG;
+	delete process.env.GITHUB_ORG_CHECK_TOKEN;
 	const { createApp } = await import('../app.js');
 	app = createApp();
 	admin = upsertUser(951001, 'ss01-admin', 'SS01 Admin', null);
@@ -246,10 +248,12 @@ describe('forged session cookies', () => {
 describe('bearer API does not accept the session cookie', () => {
 	test('a valid session cookie without a bearer token is 401 on /api routes', async () => {
 		const cookie = encodeSession(makeClaims(admin.id));
-		for (const path of ['/api/me', '/api/data', '/api/team-insights', '/api/admin/budget/members']) {
+		for (const path of ['/api/me', '/api/data', '/api/team-insights']) {
 			const res = await app.request(path, withSession(cookie));
 			assert.equal(res.status, 401, path);
 		}
+		// The former admin API refuses everyone, a session cookie included.
+		assert.equal((await app.request('/api/admin/budget/members', withSession(cookie))).status, 403);
 		assert.deepEqual(githubCalls, []);
 	});
 
@@ -264,5 +268,193 @@ describe('bearer API does not accept the session cookie', () => {
 		} finally {
 			globalThis.fetch = stub;
 		}
+	});
+});
+
+describe('server-side session revocation', () => {
+	function cookieFor(user: UserRow, ver?: number): string {
+		const claims = makeClaims(user.id, ver ?? getUserById(user.id)!.session_epoch);
+		return encodeSession(claims);
+	}
+	async function signedIn(cookie: string): Promise<boolean> {
+		const html = await (await app.request('/dashboard', withSession(cookie))).text();
+		return html.includes('/auth/logout');
+	}
+
+	test('sign-out revokes the cookie server-side, on every browser, not just the one that signed out', async () => {
+		const user = upsertUser(951010, 'ss01-revoke', null, null);
+		const laptop = cookieFor(user);
+		const desktop = cookieFor(user);
+		assert.equal(await signedIn(laptop), true);
+		assert.equal(await signedIn(desktop), true);
+
+		const logout = await app.request('/auth/logout', { headers: { Cookie: `${COOKIE_NAME}=${laptop}`, 'Sec-Fetch-Site': 'same-origin' } });
+		assert.equal(logout.status, 302);
+		assert.match(setCookieFor(logout, COOKIE_NAME)!, /Max-Age=0/i);
+		assert.equal(getUserById(user.id)!.session_epoch, 1);
+
+		for (const copied of [laptop, desktop]) {
+			assert.equal(await signedIn(copied), false, 'a copied cookie must not outlive sign-out');
+			assert.equal((await app.request('/team', withSession(copied))).headers.get('location'), '/dashboard');
+		}
+		assert.equal(await signedIn(cookieFor(user)), true, 'a cookie issued after sign-out works');
+	});
+
+	test('a revoked admin cookie no longer reaches /admin', async () => {
+		const cookie = cookieFor(admin);
+		assert.equal((await app.request('/admin', withSession(cookie))).status, 200);
+		revokeUserSessions(admin.id);
+		const res = await app.request('/admin', withSession(cookie));
+		assert.equal(res.status, 302);
+		assert.equal(res.headers.get('location'), '/dashboard');
+	});
+
+	test('a stale or future epoch is rejected; a cookie without one is epoch 0', async () => {
+		const user = upsertUser(951012, 'ss01-epoch', null, null);
+		assert.equal(user.session_epoch, 0);
+		const legacy = signWith(b64({ sub: user.id, iat: 0, exp: Math.floor(Date.now() / 1000) + 3600 }));
+		assert.equal(await signedIn(legacy), true, 'cookies issued before revocation existed keep working');
+		assert.equal(await signedIn(cookieFor(user, 1)), false, 'an epoch the server never issued is rejected');
+		revokeUserSessions(user.id);
+		assert.equal(await signedIn(legacy), false);
+		assert.equal(await signedIn(cookieFor(user, 0)), false);
+		assert.equal(await signedIn(cookieFor(user, 1)), true);
+		for (const ver of [-1, 1.5, '1']) {
+			const bad = signWith(b64({ sub: user.id, iat: 0, exp: Math.floor(Date.now() / 1000) + 3600, ver }));
+			assert.equal(decodeSession(bad), null, `ver ${JSON.stringify(ver)}`);
+		}
+	});
+
+	test('sign-out with no cookie or a forged cookie revokes nobody', async () => {
+		const before = getUserById(admin.id)!.session_epoch;
+		const forged = signWith(b64({ sub: admin.id, iat: 0, exp: 9e9 }), 'wrong-secret-0123456789abcdef0123456789');
+		await app.request('/auth/logout', { headers: { 'Sec-Fetch-Site': 'same-origin' } });
+		await app.request('/auth/logout', { headers: { Cookie: `${COOKIE_NAME}=${forged}`, 'Sec-Fetch-Site': 'same-origin' } });
+		assert.equal(getUserById(admin.id)!.session_epoch, before);
+	});
+
+	const logoutCases: Array<[string, Record<string, string>, boolean]> = [
+		['same-origin click', { 'Sec-Fetch-Site': 'same-origin' }, true],
+		['typed or bookmarked URL', { 'Sec-Fetch-Site': 'none' }, true],
+		['same-origin Referer without Fetch Metadata', { Referer: `${BASE_URL}/dashboard` }, true],
+		['cross-site navigation', { 'Sec-Fetch-Site': 'cross-site', Referer: 'https://attacker.example.test/' }, false],
+		['same-site sibling origin', { 'Sec-Fetch-Site': 'same-site' }, false],
+		['foreign Referer without Fetch Metadata', { Referer: 'https://attacker.example.test/' }, false],
+		['no Fetch Metadata and no Referer', {}, false],
+		['same-origin prefetch', { 'Sec-Fetch-Site': 'same-origin', 'Sec-Purpose': 'prefetch' }, false],
+	];
+	for (const [label, headers, revokes] of logoutCases) {
+		test(`sign-out from a ${label} ${revokes ? 'revokes server-side' : 'only clears the cookie'}`, async () => {
+			const user = upsertUser(951050 + logoutCases.findIndex(([l]) => l === label), `ss01-logout-${label}`, null, null);
+			const cookie = cookieFor(user);
+			const res = await app.request('/auth/logout', { headers: { Cookie: `${COOKIE_NAME}=${cookie}`, ...headers } });
+			assert.equal(res.status, 302);
+			assert.match(setCookieFor(res, COOKIE_NAME)!, /Max-Age=0/i);
+			assert.equal(getUserById(user.id)!.session_epoch, revokes ? 1 : 0);
+			assert.equal(await signedIn(cookie), !revokes);
+		});
+	}
+
+	test('the OAuth callback issues a cookie for the current epoch', async () => {
+		revokeUserSessions(member.id);
+		const start = await app.request('/auth/github');
+		const state = new URL(start.headers.get('location')!).searchParams.get('state')!;
+		const ok = await app.request(`/auth/github/callback?code=c&state=${state}`, {
+			headers: { Cookie: `${OAUTH_STATE_COOKIE}=${state}` },
+		});
+		const value = setCookieFor(ok, COOKIE_NAME)!.slice(COOKIE_NAME.length + 1).split(';')[0];
+		assert.equal(decodeSession(value)?.ver, getUserById(member.id)!.session_epoch);
+		assert.equal(await signedIn(value), true);
+	});
+});
+
+describe('org membership re-check for cookie sessions', () => {
+	const ORG = 'ss01-org';
+	let orgCalls: Array<{ url: string; auth: string | null }> = [];
+	let orgStatus: number | 'network-error' = 204;
+	let stub: typeof fetch;
+
+	beforeEach(() => {
+		stub = globalThis.fetch;
+		orgCalls = [];
+		orgStatus = 204;
+		resetOrgRecheckForTests();
+		process.env.ALLOWED_GITHUB_ORG = ORG;
+		process.env.GITHUB_ORG_CHECK_TOKEN = 'ghp_ss01_server_check_token';
+		globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+			const url = String(input instanceof Request ? input.url : input);
+			if (url.startsWith('https://api.github.com/orgs/')) {
+				orgCalls.push({ url, auth: new Headers(init?.headers).get('Authorization') });
+				if (orgStatus === 'network-error') throw new Error('stubbed network failure');
+				return new Response(null, { status: orgStatus });
+			}
+			return stub(input, init);
+		}) as typeof fetch;
+	});
+
+	after(() => {
+		delete process.env.ALLOWED_GITHUB_ORG;
+		delete process.env.GITHUB_ORG_CHECK_TOKEN;
+	});
+
+	function teardown(): void {
+		globalThis.fetch = stub;
+	}
+
+	test('a current member keeps access and is re-checked at most once per TTL with the server token', async (t) => {
+		t.after(teardown);
+		const user = upsertUser(951020, 'ss01-org-member', null, null);
+		const cookie = encodeSession(makeClaims(user.id, user.session_epoch));
+		assert.equal((await app.request('/team', withSession(cookie))).status, 200);
+		assert.equal((await app.request('/team', withSession(cookie))).status, 200);
+		assert.deepEqual(orgCalls, [{
+			url: `https://api.github.com/orgs/${ORG}/members/ss01-org-member`,
+			auth: 'Bearer ghp_ss01_server_check_token',
+		}]);
+	});
+
+	test('a member removed from the org loses every cookie session on the next re-check', async (t) => {
+		t.after(teardown);
+		const user = upsertUser(951021, 'ss01-org-leaver', null, null);
+		const cookie = encodeSession(makeClaims(user.id, user.session_epoch));
+		orgStatus = 404;
+		const res = await app.request('/team', withSession(cookie));
+		assert.equal(res.status, 302);
+		assert.equal(res.headers.get('location'), '/dashboard');
+		assert.equal(getUserById(user.id)!.session_epoch, user.session_epoch + 1);
+
+		// Revocation sticks even once the org gate is lifted.
+		delete process.env.ALLOWED_GITHUB_ORG;
+		assert.equal((await app.request('/team', withSession(cookie))).status, 302);
+	});
+
+	for (const status of [401, 403, 500, 'network-error'] as const) {
+		test(`an inconclusive check (${status}) keeps the session and does not revoke`, async (t) => {
+			t.after(teardown);
+			const user = upsertUser(951030 + (typeof status === 'number' ? status : 0), `ss01-org-unknown-${status}`, null, null);
+			const cookie = encodeSession(makeClaims(user.id, user.session_epoch));
+			orgStatus = status;
+			assert.equal((await app.request('/team', withSession(cookie))).status, 200);
+			assert.equal(getUserById(user.id)!.session_epoch, user.session_epoch);
+			assert.equal((await app.request('/team', withSession(cookie))).status, 200);
+			assert.equal(orgCalls.length, 1, 'retried only after NEGATIVE_CACHE_TTL_MS');
+		});
+	}
+
+	test('without GITHUB_ORG_CHECK_TOKEN no re-check is attempted', async (t) => {
+		t.after(teardown);
+		delete process.env.GITHUB_ORG_CHECK_TOKEN;
+		const user = upsertUser(951040, 'ss01-org-nopat', null, null);
+		const cookie = encodeSession(makeClaims(user.id, user.session_epoch));
+		assert.equal((await app.request('/team', withSession(cookie))).status, 200);
+		assert.deepEqual(orgCalls, []);
+	});
+
+	test('the user login is URL-encoded in the membership request', async (t) => {
+		t.after(teardown);
+		const user = upsertUser(951041, 'odd/login?x=1', null, null);
+		const cookie = encodeSession(makeClaims(user.id, user.session_epoch));
+		await app.request('/team', withSession(cookie));
+		assert.equal(orgCalls[0].url, `https://api.github.com/orgs/${ORG}/members/odd%2Flogin%3Fx%3D1`);
 	});
 });

@@ -5,7 +5,7 @@ import type { IEcosystemAdapter, IDiscoverableEcosystem, IAnalyzableEcosystem, D
 import { KiloDataAccess } from '../kilo';
 import { createEmptySessionUsageAnalysis } from '../usageAnalysis';
 import { pathExists } from '../utils/fsAsync';
-import { isUnsafeObjectKey } from '../utils/protoGuard';
+import { addKeyedCount, isUnsafeObjectKey } from '../utils/protoGuard';
 import { applyModelSwitchingStats } from './modelSwitching';
 import { buildOpenCodeFamilyTurns, openCodeFamilyPartEditLines } from './openCodeFamilyTurns';
 import { EditScopeAccumulator } from '../editScopeFromToolCall';
@@ -148,7 +148,7 @@ export class KiloAdapter implements IEcosystemAdapter, IDiscoverableEcosystem, I
 			if (part.type !== 'tool' || !part.tool) { continue; }
 			if (typeof part.tool !== 'string' || isUnsafeObjectKey(part.tool)) { continue; }
 			analysis.toolCalls.total++;
-			analysis.toolCalls.byTool[part.tool] = (analysis.toolCalls.byTool[part.tool] || 0) + 1;
+			addKeyedCount(analysis.toolCalls.byTool, part.tool, 1);
 			const lines = openCodeFamilyPartEditLines(part);
 			if (lines) { edits.addLines(lines); }
 		}

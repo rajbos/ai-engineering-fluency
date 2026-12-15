@@ -70,7 +70,7 @@
 			"src/utils/readOnlySqlite.ts": 1,
 			"src/utils/sqliteWal.ts": 2,
 			"vscode-extension/src/backend/integration.ts": 2,
-			"vscode-extension/src/extension.ts": 12
+			"vscode-extension/src/extension.ts": 10
 		},
 		"@typescript-eslint/no-unsafe-function-type": {
 			"vscode-extension/src/utils/processHandlerGuard.ts": 5
@@ -100,7 +100,6 @@
 			"vscode-extension/src/webview/usage/main.ts": 1
 		},
 		"max-lines-per-function": {
-			"src/loadingHtml.ts": 1,
 			"vscode-extension/src/extension.ts": 7
 		},
 		"no-restricted-properties": {
@@ -116,7 +115,6 @@
 			"src/openCodeFamilyDb.ts": 1,
 			"src/opencode.ts": 4,
 			"src/optimizationBacklog.ts": 22,
-			"src/repoHeatmapCollector.ts": 1,
 			"src/scheduledTaskSources.ts": 1,
 			"src/sessionDiscovery.ts": 1,
 			"src/toolCuration.ts": 14,

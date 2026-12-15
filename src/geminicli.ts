@@ -404,7 +404,7 @@ export class GeminiCliDataAccess {
 			if (isUnsafeObjectKey(model)) { continue; }
 			const tokenData = this.getTokenBreakdown(assistant.tokens);
 
-			if (!modelUsage[model]) {
+			if (!Object.hasOwn(modelUsage, model) || !modelUsage[model]) {
 				modelUsage[model] = { inputTokens: 0, outputTokens: 0, sessions: 0 };
 			}
 

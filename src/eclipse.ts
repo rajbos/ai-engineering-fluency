@@ -366,7 +366,7 @@ export class EclipseDataAccess {
 			const model: string = turn?.model || reply?.reply?.modelName || 'unknown';
 			// Untrusted `model` string from parsed session JSON — see protoGuard.ts.
 			if (isUnsafeObjectKey(model)) { continue; }
-			if (!usage[model]) { usage[model] = { inputTokens: 0, outputTokens: 0, sessions: 0 }; }
+			if (!Object.hasOwn(usage, model) || !usage[model]) { usage[model] = { inputTokens: 0, outputTokens: 0, sessions: 0 }; }
 			usage[model].inputTokens += this.estimate(this.userText(turn));
 			usage[model].outputTokens += this.estimate(this.assistantText(reply));
 		}

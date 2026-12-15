@@ -13,6 +13,7 @@ import {
 	normalizeGeminiModelId,
 } from '../geminicli';
 import { createEmptySessionUsageAnalysis, applyModelTierClassification } from '../usageAnalysis';
+import { addKeyedCount } from '../utils/protoGuard';
 
 export class GeminiCliAdapter implements IEcosystemAdapter, IDiscoverableEcosystem, IAnalyzableEcosystem {
 	readonly id = 'geminicli';
@@ -111,7 +112,7 @@ export class GeminiCliAdapter implements IEcosystemAdapter, IDiscoverableEcosyst
 			const toolName = this.resolveGeminiToolName(toolCall);
 			if (!toolName) { continue; }
 			analysis.toolCalls.total++;
-			analysis.toolCalls.byTool[toolName] = (analysis.toolCalls.byTool[toolName] || 0) + 1;
+			addKeyedCount(analysis.toolCalls.byTool, toolName, 1);
 		}
 	}
 

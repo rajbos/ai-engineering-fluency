@@ -74,3 +74,9 @@ jobs:
         run: |
           "$RUNNER_TEMP/zizmor/bin/zizmor" --offline --min-severity low \
             --config .github/zizmor.yml --format github .
+
+      # `${{ }}` inside a run: script is substituted into the script text before
+      # the shell parses it, so a step output or input becomes shell code. Values
+      # go through the step's env: and are read as quoted variables instead.
+      - name: No expressions interpolated into run scripts
+        run: python3 .github/workflows/scripts/check_run_expressions.py

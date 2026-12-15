@@ -8,7 +8,7 @@
 import { calculateEstimatedCost } from '../../src/tokenEstimation';
 import { addModelUsage, scaleModelUsage } from '../../src/statsHelpers';
 import { sessionCountsAsSession } from '../../src/sessionCounting';
-import { normalizePathForComparison, detectClaudeCodeEditorVariant, detectRelocatedAgentHomeFromPath, detectVibeSessionEditorVariant, getRepoDisplayName } from '../../src/workspaceHelpers';
+import { normalizePathForComparison, isCopilotAppSessionFile, detectClaudeCodeEditorVariant, detectRelocatedAgentHomeFromPath, detectVibeSessionEditorVariant, getRepoDisplayName } from '../../src/workspaceHelpers';
 import { buildChartData } from '../../src/chartDataBuilder';
 import { buildEfficiencyViewData, formatAttributionDateEnUs, NO_PR_VALUE_INPUTS, type EfficiencySessionAnalysis } from '../../src/efficiencyViewBuilder';
 import type { EfficiencySessionInput, EfficiencyViewData } from '../../src/efficiencyAnalysis';
@@ -112,8 +112,11 @@ export function getEditorSourceFromPath(filePath: string): string {
 	// JetBrains must be checked before the broad /.copilot/ check (both use /.copilot/).
 	if (normalized.includes('/.copilot/jb/')) { return 'JetBrains'; }
 	// Copilot CLI: check specific sub-paths to avoid misclassifying JetBrains or other /.copilot/ entries.
-	if (normalized.includes('/.copilot/session-store.db#')) { return 'Copilot CLI'; }
-	if (normalized.includes('/.copilot/session-state/')) { return 'Copilot CLI'; }
+	// Sessions the Copilot desktop app launched carry `client_name: github/autopilot` in their
+	// workspace.yaml; label them 'Copilot App' like the extension's Copilot CLI adapter does.
+	if (normalized.includes('/.copilot/session-store.db#') || normalized.includes('/.copilot/session-state/')) {
+		return isCopilotAppSessionFile(filePath) ? 'Copilot App' : 'Copilot CLI';
+	}
 	if (normalized.includes('/.crush/crush.db#')) { return 'Crush'; }
 	// Hermes (<HERMES_HOME>/state.db#<id>) and Devin CLI (<...>/devin/cli/sessions.db#<id>)
 	// virtual DB session paths — mirrors detectCliAgentStoreFromPath in src/workspaceHelpers.ts.

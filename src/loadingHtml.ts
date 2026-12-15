@@ -111,71 +111,15 @@ ${getLoadingHtmlScript(startedAtMs)}
 }
 
 /**
- * The loading screen's inline script.
+ * The loading script's `message` listener: a fragment of getLoadingHtmlScript(), which declares
+ * the state and functions it uses.
  *
- * On the 'computing' step the host may send a `percentage` and `label` per compute
- * sub-step so the bar keeps moving through a long aggregation phase; a host that
- * computes in one opaque block sends neither and gets the historical fixed 96%.
- *
- * `barPct` is the value behind the bar, fed by both phases: parsing progress is scaled
- * into the lower 85% and compute sub-steps occupy the rest. Parsing always ends on a
- * 100% tick, so without that split the first compute step would drop the bar (to 88%,
- * or to 96% for a host that sends no sub-steps at all).
- *
- * The clamp applies only once the compute phase has begun, not within parsing itself.
- * A parsing percentage can legitimately fall — `_preloadSessionFiles` reports against a
- * discovery total that grows as adapter batches arrive, so an early batch can read 1/1
- * and a later tick 2/400 — and clamping that would freeze the bar at the high-water mark
- * for the rest of the parse. After a compute sub-step, a parsing tick is stale (a
- * concurrent background refresh shares this channel) and must not drag the bar back.
- *
- * Kept as one function (not split further) deliberately: scripts/check-hardcoded-strings.mjs
- * scans this file's own string/template literals for embedded HTML tag structure, and splitting
- * this script across multiple functions/literals broke its ability to recognize the content as
- * a single opaque script body — see this PR's own history for the CI failure that caused.
+ * Keep HTML tags out of this literal. scripts/check-hardcoded-strings.mjs reads a literal that
+ * contains tags as markup and reports the script text around them as new UI strings, so all
+ * markup-building functions stay together in getLoadingHtmlScript().
  */
-export function getLoadingHtmlScript(startedAtMs: number = Date.now()): string {
-	return `(function () {
-    var t0 = ${Math.floor(startedAtMs)};
-    var EDITORS = [];
-    var editorsSeen = 0, barPct = 0, computing = false;
-    function updateElapsed() {
-        var s = Math.floor((Date.now() - t0) / 1000);
-        var el = document.getElementById('badge-elapsed');
-        if (!el) return;
-        if (s < 60) { el.textContent = s + 's'; } else { el.textContent = Math.floor(s / 60) + 'm ' + (s % 60) + 's'; }
-    }
-    updateElapsed();
-    setInterval(updateElapsed, 1000);
-    function esc(s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
-    function setDone(id) {
-        var el = document.getElementById(id); if (!el) return;
-        el.classList.remove('step-active'); el.classList.add('step-done');
-        var ico = el.querySelector('.step-ico'); if (ico) { ico.className = 'step-ico'; ico.innerHTML = '<span class="pop">✓</span>'; }
-    }
-    function setActive(id) {
-        var el = document.getElementById(id); if (!el) return;
-        el.classList.remove('step-done'); el.classList.add('step-active');
-        var ico = el.querySelector('.step-ico'); if (ico) { ico.className = 'step-ico'; ico.innerHTML = '<span class="spin-ico">↻</span>'; }
-    }
-    function setPending(id) {
-        var el = document.getElementById(id); if (!el) return;
-        el.classList.remove('step-active'); el.classList.remove('step-done');
-        var ico = el.querySelector('.step-ico'); if (ico) { ico.className = 'step-ico'; ico.innerHTML = '○'; }
-    }
-    // Advance the checklist into the parsing phase. Idempotent: the step transition runs
-    // once even if it is triggered by a loadingProgress message because the one-time
-    // loadingStep 'parsing' was posted before this webview's listener was attached.
-    var parsingShown = false;
-    function enterParsing(total) {
-        if (!parsingShown) {
-            parsingShown = true;
-            setDone('s-discover'); setActive('s-parse');
-            var chips = document.getElementById('chips'); if (chips) chips.style.display = 'flex';
-        }
-        if (total) { var sc = document.getElementById('sc-discover'); if (sc) sc.textContent = '(' + total + ' found)'; }
-    }
-    window.addEventListener('message', function (ev) {
+function getLoadingScriptMessageListener(): string {
+	return `    window.addEventListener('message', function (ev) {
         var m = ev.data; if (!m) return;
         if (m.command === 'loadingStep') {
             if (m.step === 'discovering') {
@@ -227,13 +171,79 @@ export function getLoadingHtmlScript(startedAtMs: number = Date.now()): string {
             var bf2 = document.getElementById('badge-files'); if (bf2) bf2.textContent = m.completed + '\\u202f/\\u202f' + m.total + ' files';
             var sc2 = document.getElementById('sc-parse'); if (sc2) sc2.textContent = '(' + m.completed + '/' + m.total + ')';
             var sub3 = document.getElementById('subtitle'); if (sub3) sub3.textContent = 'Parsing session ' + m.completed + '\\u202f/\\u202f' + m.total + '\\u2026';
-            var expectedPills = Math.min(EDITORS.length, Math.floor((m.completed / Math.max(1, m.total)) * EDITORS.length));
-            while (editorsSeen < expectedPills) {
-                var editor = EDITORS[editorsSeen]; editorsSeen++;
-                var row = document.getElementById('editors-row');
-                if (row) { var pill = document.createElement('div'); pill.className = 'chip'; pill.style.animation = 'pop-in 0.35s ease both'; pill.innerHTML = '<span>' + editor.icon + '</span>\\u00a0<span class="chip-value">' + esc(editor.name) + '</span>'; row.appendChild(pill); }
-            }
+            showEditorPills(m.completed, m.total);
         }
-    });
+    });`;
+}
+
+/**
+ * The loading screen's inline script.
+ *
+ * On the 'computing' step the host may send a `percentage` and `label` per compute
+ * sub-step so the bar keeps moving through a long aggregation phase; a host that
+ * computes in one opaque block sends neither and gets the historical fixed 96%.
+ *
+ * `barPct` is the value behind the bar, fed by both phases: parsing progress is scaled
+ * into the lower 85% and compute sub-steps occupy the rest. Parsing always ends on a
+ * 100% tick, so without that split the first compute step would drop the bar (to 88%,
+ * or to 96% for a host that sends no sub-steps at all).
+ *
+ * The clamp applies only once the compute phase has begun, not within parsing itself.
+ * A parsing percentage can legitimately fall — `_preloadSessionFiles` reports against a
+ * discovery total that grows as adapter batches arrive, so an early batch can read 1/1
+ * and a later tick 2/400 — and clamping that would freeze the bar at the high-water mark
+ * for the rest of the parse. After a compute sub-step, a parsing tick is stale (a
+ * concurrent background refresh shares this channel) and must not drag the bar back.
+ */
+export function getLoadingHtmlScript(startedAtMs: number = Date.now()): string {
+	return `(function () {
+    var t0 = ${Math.floor(startedAtMs)};
+    var EDITORS = [];
+    var editorsSeen = 0, barPct = 0, computing = false;
+    function updateElapsed() {
+        var s = Math.floor((Date.now() - t0) / 1000);
+        var el = document.getElementById('badge-elapsed');
+        if (!el) return;
+        if (s < 60) { el.textContent = s + 's'; } else { el.textContent = Math.floor(s / 60) + 'm ' + (s % 60) + 's'; }
+    }
+    updateElapsed();
+    setInterval(updateElapsed, 1000);
+    function esc(s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+    function setDone(id) {
+        var el = document.getElementById(id); if (!el) return;
+        el.classList.remove('step-active'); el.classList.add('step-done');
+        var ico = el.querySelector('.step-ico'); if (ico) { ico.className = 'step-ico'; ico.innerHTML = '<span class="pop">✓</span>'; }
+    }
+    function setActive(id) {
+        var el = document.getElementById(id); if (!el) return;
+        el.classList.remove('step-done'); el.classList.add('step-active');
+        var ico = el.querySelector('.step-ico'); if (ico) { ico.className = 'step-ico'; ico.innerHTML = '<span class="spin-ico">↻</span>'; }
+    }
+    function setPending(id) {
+        var el = document.getElementById(id); if (!el) return;
+        el.classList.remove('step-active'); el.classList.remove('step-done');
+        var ico = el.querySelector('.step-ico'); if (ico) { ico.className = 'step-ico'; ico.innerHTML = '○'; }
+    }
+    // Advance the checklist into the parsing phase. Idempotent: the step transition runs
+    // once even if it is triggered by a loadingProgress message because the one-time
+    // loadingStep 'parsing' was posted before this webview's listener was attached.
+    var parsingShown = false;
+    function enterParsing(total) {
+        if (!parsingShown) {
+            parsingShown = true;
+            setDone('s-discover'); setActive('s-parse');
+            var chips = document.getElementById('chips'); if (chips) chips.style.display = 'flex';
+        }
+        if (total) { var sc = document.getElementById('sc-discover'); if (sc) sc.textContent = '(' + total + ' found)'; }
+    }
+    function showEditorPills(completed, total) {
+        var expectedPills = Math.min(EDITORS.length, Math.floor((completed / Math.max(1, total)) * EDITORS.length));
+        while (editorsSeen < expectedPills) {
+            var editor = EDITORS[editorsSeen]; editorsSeen++;
+            var row = document.getElementById('editors-row');
+            if (row) { var pill = document.createElement('div'); pill.className = 'chip'; pill.style.animation = 'pop-in 0.35s ease both'; pill.innerHTML = '<span>' + editor.icon + '</span>\\u00a0<span class="chip-value">' + esc(editor.name) + '</span>'; row.appendChild(pill); }
+        }
+    }
+${getLoadingScriptMessageListener()}
 }());`;
 }

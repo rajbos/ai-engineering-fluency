@@ -277,10 +277,15 @@ describe('stored XSS sentinel in every uploaded string', () => {
 				skillsByName: { [tagged('skill')]: 2 },
 			},
 		};
-		assert.equal(validateEntry(entry), null, 'the sentinel entry must pass validation to reach the pages');
-		const res = await upload(attacker, JSON.stringify([entry]));
+		// Model and editor labels with `<`/`>` are rejected at upload (S7), so the sentinel reaches
+		// those two columns as a pre-existing stored row: the pages must still escape such data.
+		const uploadable = { ...entry, model: 'model-sentinel-row', editor: 'editor-sentinel-row' };
+		assert.match(validateEntry(entry)!, /"model" contains characters that are not allowed/);
+		assert.equal(validateEntry(uploadable), null, 'the sentinel entry must pass validation to reach the pages');
+		const res = await upload(attacker, JSON.stringify([uploadable]));
 		assert.equal(res.status, 200);
 		assert.deepEqual(await res.json(), { uploaded: 1 });
+		upsertUpload(attacker.id, { ...entry, datasetId: tagged('legacyDataset') });
 		return { attacker, admin, member };
 	}
 

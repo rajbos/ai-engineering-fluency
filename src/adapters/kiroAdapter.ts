@@ -12,6 +12,7 @@ import { KiroDataAccess } from '../kiro';
 import { createEmptyContextRefs } from '../tokenEstimation';
 import { createEmptySessionUsageAnalysis } from '../usageAnalysis';
 import { applyModelSwitchingStats } from './modelSwitching';
+import { addKeyedCount } from '../utils/protoGuard';
 
 export class KiroAdapter implements IEcosystemAdapter, IDiscoverableEcosystem, IAnalyzableEcosystem {
 	readonly id = 'kiro';
@@ -105,7 +106,7 @@ export class KiroAdapter implements IEcosystemAdapter, IDiscoverableEcosystem, I
 			if (turn.model) { models.push(turn.model); }
 			for (const toolCall of turn.toolCalls) {
 				analysis.toolCalls.total++;
-				analysis.toolCalls.byTool[toolCall.toolName] = (analysis.toolCalls.byTool[toolCall.toolName] || 0) + 1;
+				addKeyedCount(analysis.toolCalls.byTool, toolCall.toolName, 1);
 			}
 		}
 		applyModelSwitchingStats(analysis, models, ctx.modelPricing);

@@ -14,6 +14,7 @@ import { getWalStat, readDbBufferWithWalFingerprint, WAL_MERGE_MIN_INTERVAL_MS, 
 import type initSqlJs from 'sql.js';
 import { SqlJsDbCacheBase, type SqlDatabase } from './utils/sqlJsDbCache';
 import { ReadOnlySqliteReader, type SqliteQueryParam } from './utils/readOnlySqlite';
+import { openSqlJsDatabase } from './utils/sqliteSchemaGuard';
 
 /**
  * {@link SqlJsDbCacheBase} plus the stat and fingerprint checks used to decide
@@ -141,7 +142,7 @@ export abstract class WalSqlJsDbCacheBase extends SqlJsDbCacheBase {
 		let db: SqlDatabase;
 		try {
 			const SQL = await this.initSqlJs();
-			db = new SQL.Database(result.buffer);
+			db = openSqlJsDatabase(SQL, result.buffer);
 		} catch {
 			return this.getCachedDbForPath(dbPath);
 		}
