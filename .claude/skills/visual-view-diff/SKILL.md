@@ -126,6 +126,16 @@ node .github/skills/visual-view-diff/diff-screenshots.js \
 (changed / unchanged / added / removed), how many pixels moved, and the image
 size. `report.json` is the same data for scripting.
 
+**When renders fail, there is no comparison.** `visual-diff.js` stops as soon as
+either side reports a failed render (a click that timed out on a loaded runner,
+say), before the diff runs. It then writes a `report.json` with no comparisons
+and a `renderFailures` block instead: how many renders failed on each side and,
+for the first 50, the view, state, theme and reason. `report.md` opens with a
+warning built from it. Surfaces merged in afterwards (the badge and desktop
+steps use `mergeReportSection`) keep the block, and the PR comment turns it into a
+warning instead of an all-clear. It records the failure; it does not retry or
+raise any timeout, so re-run the job.
+
 Diff images paint changed pixels magenta over a dimmed copy of the new
 screenshot, so a change is easy to locate in context.
 

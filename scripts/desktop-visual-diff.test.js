@@ -53,3 +53,15 @@ test('mergeReportSection replaces only the prefixed entries and recounts the sum
 	assert.equal(merged.generatedAt, 'now');
 	assert.equal(mergeReportSection(null, desktop, 'desktop-').threshold, 0.5);
 });
+
+test('mergeReportSection keeps the failed-render record the webview diff left', () => {
+	const record = { baseline: { failed: 19, total: 176 }, current: { failed: 14, total: 176 }, failures: [] };
+	const existing = { threshold: 0.02, comparisons: [], renderFailures: record };
+	const desktop = { generatedAt: 'now', threshold: 0.02, comparisons: [{ view: 'desktop-chart', theme: 'dark', status: 'unchanged' }] };
+	const merged = mergeReportSection(existing, desktop, 'desktop-');
+	assert.deepEqual(merged.renderFailures, record);
+	// Running the other surface's merge on top of it keeps the record too.
+	const again = mergeReportSection(merged, { generatedAt: 'later', comparisons: [] }, 'badge-');
+	assert.deepEqual(again.renderFailures, record);
+	assert.deepEqual(again.comparisons.map((c) => c.view), ['desktop-chart']);
+});

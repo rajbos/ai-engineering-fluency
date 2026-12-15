@@ -31,6 +31,7 @@ const { execFileSync, spawn } = require('child_process');
 const { REPO_ROOT } = require('./lib/harness');
 const { parseArgs, parseThemes, readConfig, baselineRegistry } = require('./lib/config');
 const { parseConcurrency } = require('./lib/pool');
+const { collectRenderFailures, renderFailureReport, renderMarkdownReport } = require('./lib/report');
 
 const SKILL_DIR = __dirname;
 
@@ -192,6 +193,28 @@ function renderInto(outDir, { label, distDir, repoRoot, theme, view, allowMissin
 	if (allowMissing) { args.push('--allow-missing'); }
 	if (configPath) { args.push('--config', configPath); }
 	return runPrefixed(args, REPO_ROOT, label);
+}
+
+/**
+ * Leaves a record of failed renders in <diffDir>/report.json (and report.md) when
+ * the comparison cannot run. The failed side's own render-report.json says which
+ * targets failed and why. Without this the badge and desktop steps, which merge
+ * into whatever report exists, would write one holding only their screenshots,
+ * and the PR comment would call that a clean result. `renders` is the
+ * `Promise.allSettled` result for [baseline, current].
+ */
+function recordRenderFailures(diffDir, baselineDir, currentDir, renders) {
+	const message = (r) => (r.status === 'rejected' ? String((r.reason && r.reason.message) || r.reason) : undefined);
+	const failures = collectRenderFailures([
+		{ side: 'baseline', dir: baselineDir, error: message(renders[0]) },
+		{ side: 'current', dir: currentDir, error: message(renders[1]) },
+	]);
+	if (!failures) { return; }
+	const report = renderFailureReport(failures);
+	fs.mkdirSync(diffDir, { recursive: true });
+	fs.writeFileSync(path.join(diffDir, 'report.json'), JSON.stringify(report, null, 2) + '\n');
+	fs.writeFileSync(path.join(diffDir, 'report.md'), renderMarkdownReport(report));
+	console.log(`Recorded ${failures.baseline.failed + failures.current.failed} failed render(s) in ${path.join(diffDir, 'report.json')}.`);
 }
 
 /**
@@ -408,7 +431,13 @@ async function main() {
 			})),
 		]));
 		const failedRender = renders.find((r) => r.status === 'rejected');
-		if (failedRender) { throw failedRender.reason; }
+		if (failedRender) {
+			// Recording must never hide the render failure itself.
+			try { recordRenderFailures(diffDir, baselineDir, currentDir, renders); } catch (error) {
+				console.warn(`Could not record the failed renders: ${error && error.message || error}`);
+			}
+			throw failedRender.reason;
+		}
 
 		await timer.time('Compare', () => {
 			console.log(`\n▶ Comparing…`);
@@ -436,7 +465,7 @@ async function main() {
 	console.log(`\nScreenshots and report are under ${path.relative(process.cwd(), outRoot) || outRoot}/`);
 }
 
-module.exports = { buildEnv, prepareOutRoot, requireOptionValues, resolveBaseRef };
+module.exports = { buildEnv, prepareOutRoot, recordRenderFailures, requireOptionValues, resolveBaseRef };
 
 if (require.main === module) {
 	main().catch((error) => {

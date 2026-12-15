@@ -256,6 +256,14 @@ writes it to `visual-output/timings.md`; CI appends that table to the
 `ui-checks` job summary. If a diff looks noisy, rerun with `--concurrency 1` to
 rule out machine load.
 
+If a render fails (a click that timed out on a loaded runner, say), the diff does
+not run, and `visual-diff.js` writes `visual-output/diff/report.json` with a
+`renderFailures` block (failed renders per side, plus the view, state, theme and
+reason of the first 50) in place of the comparisons. The badge and desktop steps
+merge into it and keep the block; the job summary and the PR comment then open with
+a warning that the webview screenshots could not be compared, and never say "No
+visual changes". Nothing is retried and no timeout is raised: re-run the job.
+
 ## What CI runs
 
 | Job | Checks |
@@ -276,6 +284,11 @@ of screenshots is also uploaded as the `webview-screenshots` artifact and the
 report table goes into the job summary. The visual diff reports rather than
 gates — a visual change is usually intended — while the interaction smoke does
 gate, because a dead control never is.
+
+The comment script treats `report.json` as untrusted, `renderFailures` included:
+counts are clamped, ids and themes allowlisted, reason text stripped of Markdown,
+HTML, mentions and links, and everything bounded. Like the rest of that script it
+runs from the default branch, so a change to it only applies once merged.
 
 Two things to know about that comment:
 

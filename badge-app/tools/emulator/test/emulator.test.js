@@ -191,3 +191,13 @@ test('mergeReports replaces earlier badge entries and keeps the webview ones', (
 	assert.deepEqual(merged.summary, { changed: 1, unchanged: 0, added: 1, removed: 0 });
 	assert.equal(mergeReports(null, badge).comparisons.length, 1);
 });
+
+test('mergeReports keeps the failed-render record the webview diff left', () => {
+	const record = { baseline: { failed: 19, total: 176 }, current: { failed: 14, total: 176 }, failures: [] };
+	const existing = { summary: {}, comparisons: [], renderFailures: record };
+	const badge = { generatedAt: 'now', threshold: 0.02, comparisons: [{ view: 'badge-fluency', theme: 'dark', status: 'unchanged' }] };
+	const merged = mergeReports(existing, badge);
+	assert.deepEqual(merged.renderFailures, record);
+	assert.deepEqual(merged.summary, { changed: 0, unchanged: 1, added: 0, removed: 0 });
+	assert.equal(mergeReports(null, badge).renderFailures, undefined, 'no record appears out of nowhere');
+});
