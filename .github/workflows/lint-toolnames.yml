@@ -21,6 +21,7 @@ on:
     paths:
       - "src/toolNames.json"
       - ".github/scripts/*toolnames*.py"
+      - ".github/scripts/toolnames_benchmark.json"
       - ".github/scripts/start_ollama.sh"
       - ".github/tooling/ollama/Dockerfile"
       - ".github/workflows/lint-toolnames.yml"
@@ -29,6 +30,7 @@ on:
     paths:
       - "src/toolNames.json"
       - ".github/scripts/*toolnames*.py"
+      - ".github/scripts/toolnames_benchmark.json"
       - ".github/scripts/start_ollama.sh"
       - ".github/tooling/ollama/Dockerfile"
       - ".github/workflows/lint-toolnames.yml"
