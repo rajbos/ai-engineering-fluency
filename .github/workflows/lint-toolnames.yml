@@ -21,6 +21,7 @@ on:
     paths:
       - "src/toolNames.json"
       - ".github/scripts/*toolnames*.py"
+      - ".github/scripts/toolnames_benchmark.json"
       - ".github/scripts/start_ollama.sh"
       - ".github/tooling/ollama/Dockerfile"
       - ".github/workflows/lint-toolnames.yml"
@@ -29,6 +30,7 @@ on:
     paths:
       - "src/toolNames.json"
       - ".github/scripts/*toolnames*.py"
+      - ".github/scripts/toolnames_benchmark.json"
       - ".github/scripts/start_ollama.sh"
       - ".github/tooling/ollama/Dockerfile"
       - ".github/workflows/lint-toolnames.yml"
@@ -61,7 +63,7 @@ jobs:
 
       - name: Run unit tests
         run: |
-          for suite in toolnames_utils format_toolnames generate_toolnames sync_toolnames; do
+          for suite in toolnames_utils format_toolnames generate_toolnames benchmark_toolnames sync_toolnames; do
             python3 ".github/scripts/test_${suite}.py" -v
           done
 
