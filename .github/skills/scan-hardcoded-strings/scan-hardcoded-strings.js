@@ -4,7 +4,7 @@
  * Hardcoded UI String Inventory Scan
  *
  * Walks vscode-extension/src/webview/**\/*.ts and the get*Html()-named methods
- * in vscode-extension/src/extension.ts (the webview-HTML-producing code) looking
+ * in vscode-extension/src/extension.ts, panels/ and services/ (the webview-HTML-producing code) looking
  * for string/template literals that are rendered directly as UI text but are NOT
  * wrapped in localize(), t(), localizeFormat(), or vscode.l10n.t(). This is a
  * triage/inventory report, not a CI gate: it never exits non-zero and does not
@@ -40,6 +40,8 @@ const path = require('path');
 const REPO_ROOT = path.join(__dirname, '../../..');
 const WEBVIEW_DIR = path.join(REPO_ROOT, 'vscode-extension/src/webview');
 const EXTENSION_FILE = path.join(REPO_ROOT, 'vscode-extension/src/extension.ts');
+// Panels and services split out of extension.ts; the same get*Html() restriction applies to them.
+const HTML_METHOD_DIRS = ['panels', 'services'].map((dir) => path.join(REPO_ROOT, 'vscode-extension/src', dir));
 const REPORT_PATH = path.join(REPO_ROOT, 'hardcoded-strings-report.md');
 
 const TAG_NAMES = ['div', 'button', 'vscode-button', 'label', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'span', 'td', 'th', 'option', 'summary', 'caption', 'li', 'title', 'text'];
@@ -851,7 +853,7 @@ function buildMarkdownReport(results, total, scannedCount) {
     lines.push('');
     lines.push('This is an informational triage report, not a CI gate. It lists candidate UI');
     lines.push('strings under `vscode-extension/src/webview/**` and the `get*Html()` methods in');
-    lines.push('`vscode-extension/src/extension.ts` that are rendered as UI text but are not');
+    lines.push('`vscode-extension/src/extension.ts`, `panels/` and `services/` that are rendered as UI text but are not');
     lines.push('wrapped in `localize()`, `localizeFormat()`, `t()`, or `vscode.l10n.t()`. Some entries may be false');
     lines.push('positives (see the skill README for the exclusion rules) — triage each one');
     lines.push('before localizing.');
@@ -1023,14 +1025,15 @@ function findRegexLiteralEnd(content, start) {
 
 function runScan() {
     const files = [...collectTsFiles(WEBVIEW_DIR)];
-    if (fs.existsSync(EXTENSION_FILE)) { files.push(EXTENSION_FILE); }
+    const htmlMethodFiles = new Set([EXTENSION_FILE, ...HTML_METHOD_DIRS.filter((dir) => fs.existsSync(dir)).flatMap((dir) => collectTsFiles(dir))].filter((file) => fs.existsSync(file)));
+    files.push(...htmlMethodFiles);
 
     const results = []; // { file, findings }
     let total = 0;
 
     for (const file of files.sort()) {
         const content = maskBlockComments(fs.readFileSync(file, 'utf8'));
-        const allowedRanges = file === EXTENSION_FILE ? extractHtmlMethodRanges(content) : null;
+        const allowedRanges = htmlMethodFiles.has(file) ? extractHtmlMethodRanges(content) : null;
         const findings = scanFile(content, allowedRanges);
         if (findings.length > 0) {
             const rel = path.relative(REPO_ROOT, file);
@@ -1054,7 +1057,7 @@ function main() {
     if (jsonMode) {
         console.log(JSON.stringify({ total, files: results }, null, 2));
     } else {
-        console.log(`Scanned ${scannedCount} file(s) under vscode-extension/src/webview/ and extension.ts's get*Html() methods\n`);
+        console.log(`Scanned ${scannedCount} file(s) under vscode-extension/src/webview/ and the host's get*Html() methods\n`);
         if (total === 0) {
             console.log('No hardcoded UI strings found.');
         } else {

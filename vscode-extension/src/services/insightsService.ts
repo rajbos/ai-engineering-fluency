@@ -21,6 +21,7 @@ import { type NotificationBudget, showWithTurnOff } from '../notificationBudget'
 import { isPanelOpen, type PanelSlots } from '../panels/panelSlots';
 import type { StatusBarPresenter } from './statusBarPresenter';
 import type { UsageAnalysisPanel } from '../panels/usageAnalysisPanel';
+import type { StatsRefresher } from './statsRefresher';
 
 const l10n = { t: l10nT };
 
@@ -34,8 +35,7 @@ export interface InsightsServiceHost {
 	readonly currentUsageAnalysisStats: UsageAnalysisStats | undefined;
 	error(message: string, error?: unknown): void;
 	readonly statusBar: Pick<StatusBarPresenter, 'refreshStatusBarInsightBadge'>;
-	/** Whether a publication belonging to `originGeneration` may still reach a panel. */
-	mayPublishAt(originGeneration: number | undefined): boolean;
+	readonly refresher: Pick<StatsRefresher, 'mayPublishAt'>;
 	readonly usageAnalysisPanel: Pick<UsageAnalysisPanel, 'showUsageAnalysisOnInsightsTab'>;
 }
 
@@ -126,7 +126,7 @@ export class InsightsService {
 		this.refreshInsightBadgeFromState(now, evaluated);
 
 		await Promise.all([this.host.context.globalState.update('insights.state', this._insightStateBag), this.host.context.globalState.update('insights.notifiedFailingAutomations', failing.nextNotifiedKeys)]);
-		if (!this.host.mayPublishAt(originGeneration)) { return; }
+		if (!this.host.refresher.mayPublishAt(originGeneration)) { return; }
 
 		// Push updated insights to the analysis panel if it is open
 		if (this.host.panels.analysis) {
@@ -149,7 +149,7 @@ export class InsightsService {
 		await this.host.context.globalState.update('insights.lastNudgeAt', now);
 		// Second check, for the same reason as the first: the toast is a publication too, and this
 		// await is another window for a clear to land in.
-		if (!this.host.mayPublishAt(originGeneration)) { return; }
+		if (!this.host.refresher.mayPublishAt(originGeneration)) { return; }
 
 		const view = l10n.t('button.openInsightsTab');
 		const dismiss = l10n.t('button.dismiss');

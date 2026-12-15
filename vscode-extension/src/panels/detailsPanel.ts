@@ -14,6 +14,7 @@ import { webviewDocumentLanguage } from '../webviewDocumentLanguage';
 import type { PanelHost } from './panelHost';
 import { t as l10nT } from '../l10n';
 import type { DashboardPanel } from './dashboardPanel';
+import type { StatsRefresher } from '../services/statsRefresher';
 
 const l10n = { t: l10nT };
 
@@ -23,7 +24,7 @@ export interface DetailsPanelHost extends PanelHost {
 	readonly _cacheGeneration: number;
 	/** The computed-stat caches, readable only while they are still current. */
 	readonly currentDetailedStats: DetailedStats | undefined;
-	readonly _updateTokenStatsStartedAt: number | undefined;
+	readonly refresher: Pick<StatsRefresher, '_updateTokenStatsStartedAt' | 'isRefreshSuperseded' | 'updateTokenStats'>;
 	readonly _refreshLoadingPanels: Set<vscode.WebviewPanel>;
 	/** Whether the numbers on show are still being filled in; see statsLoadingState.ts. */
 	readonly statsLoading: StatsLoadingState<SessionFilePreload>;
@@ -33,9 +34,6 @@ export interface DetailsPanelHost extends PanelHost {
 	readonly github: Pick<GitHubAccountService, '_copilotPlanResolved'>;
 	/** The status bar items and their tooltip. */
 	readonly statusBar: Pick<StatusBarPresenter, 'statusBarItem'>;
-	updateTokenStats(silent?: boolean, skipIfBusy?: boolean): Promise<DetailedStats | undefined>;
-	/** Whether a cache clear landed after this refresh gathered its inputs. */
-	isRefreshSuperseded(startedAtGeneration: number): boolean;
 	getCompactNumbersSetting(): boolean;
 	/** Failure state for a panel that was showing the loading screen when updateTokenStats() returned no data. */
 	getRefreshFailedHtml(webview: vscode.Webview): string;
@@ -99,10 +97,10 @@ export class DetailsPanel {
 		this._detailsPanelIsLoading = true;
 		this.host._refreshLoadingPanels.add(panel);
 		this.host.statusBar.statusBarItem.tooltip = l10n.t('statusBar.loadingInPanel');
-		panel.webview.html = this.host.getLoadingHtml(panel.webview, this.host._updateTokenStatsStartedAt ?? Date.now());
+		panel.webview.html = this.host.getLoadingHtml(panel.webview, this.host.refresher._updateTokenStatsStartedAt ?? Date.now());
 
 		const startedAtGeneration = this.host._cacheGeneration;
-		const stats = await this.host.updateTokenStats();
+		const stats = await this.host.refresher.updateTokenStats();
 
 		if (this.host.panels.details !== panel) {
 			// panel was replaced (never disposed without going through onDidDispose, which already
@@ -111,7 +109,7 @@ export class DetailsPanel {
 			this.host._refreshLoadingPanels.delete(panel);
 			return;
 		}
-		if (!stats && this.host.isRefreshSuperseded(startedAtGeneration)) { return; }
+		if (!stats && this.host.refresher.isRefreshSuperseded(startedAtGeneration)) { return; }
 		this._detailsPanelIsLoading = false;
 		if (!this.host._refreshLoadingPanels.has(panel)) {
 			// Already given its terminal state by someone else: a successful, non-superseded
@@ -246,7 +244,7 @@ export class DetailsPanel {
 
 		this.host.log('🔄 Refreshing Details panel');
 		// Update token stats and refresh the webview content
-		const stats = await this.host.updateTokenStats();
+		const stats = await this.host.refresher.updateTokenStats();
 		if (stats) {
 			this.host.panels.details.webview.html = this.getDetailsHtml(this.host.panels.details.webview, stats);
 			this.host.log('✅ Details panel refreshed');

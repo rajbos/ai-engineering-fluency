@@ -6,19 +6,20 @@ import * as childProcess from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import type { WorkspaceCustomizationMatrix, WorkspaceCustomizationRow } from '../../../src/types';
+import type { WorkspaceCustomizationRow } from '../../../src/types';
 import { REPO_HYGIENE_SKILL } from '../backend/repoHygieneSkill';
 import { getGitHubAuthProviderId } from '../githubApiConfig';
 import { fetchPrCopilotReviewActivity } from '../githubPrService';
 import { t as l10nT } from '../l10n';
 import type { PanelSlots } from '../panels/panelSlots';
 import { checkKnownWorkspacePath } from '../webviewMessageGuards';
+import type { UsageStatsService } from './usageStatsService';
 
 /** What {@link RepoHygieneService} needs from the extension; `CopilotTokenTracker` provides it. */
 export interface RepoHygieneServiceHost {
 	/** The open panel of each view. */
 	readonly panels: Pick<PanelSlots, 'analysis'>;
-	readonly _lastCustomizationMatrix?: WorkspaceCustomizationMatrix;
+	readonly usageStats: Pick<UsageStatsService, '_lastCustomizationMatrix'>;
 	log(message: string): void;
 	warn(message: string): void;
 	error(message: string, error?: unknown): void;
@@ -32,7 +33,7 @@ export class RepoHygieneService {
 
 		try {
 			// Runs git in the folder: only one this view listed, with a safe local-path shape (PA-02).
-			if (workspacePath !== undefined && !checkKnownWorkspacePath(workspacePath, (this.host._lastCustomizationMatrix?.workspaces ?? []).map(w => w.workspacePath), 'analyseRepository', m => this.host.log(m))) { throw new Error('Refused: not a local workspace listed in this view.'); }
+			if (workspacePath !== undefined && !checkKnownWorkspacePath(workspacePath, (this.host.usageStats._lastCustomizationMatrix?.workspaces ?? []).map(w => w.workspacePath), 'analyseRepository', m => this.host.log(m))) { throw new Error('Refused: not a local workspace listed in this view.'); }
 			this.host.log(`🏗️ Running repository hygiene analysis${workspacePath ? ` for ${workspacePath}` : ''}`);
 			const results = await this.runRepoHygieneAnalysis(workspacePath);
 			this.host.panels.analysis.webview.postMessage({
@@ -93,7 +94,7 @@ export class RepoHygieneService {
 		}
 
 		// Get all workspaces from the customization matrix
-		const matrix = this.host._lastCustomizationMatrix;
+		const matrix = this.host.usageStats._lastCustomizationMatrix;
 		if (!matrix || !matrix.workspaces || matrix.workspaces.length === 0) {
 			this.host.warn('No workspaces available for batch analysis');
 			this.host.panels.analysis.webview.postMessage({

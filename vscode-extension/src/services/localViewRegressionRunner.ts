@@ -38,6 +38,9 @@ import type { DashboardPanel } from '../panels/dashboardPanel';
 import type { UsageAnalysisPanel } from '../panels/usageAnalysisPanel';
 import type { DiagnosticReportBuilder } from './diagnosticReportBuilder';
 import type { DiagnosticsPanel } from '../panels/diagnosticsPanel';
+import type { UsageStatsService } from './usageStatsService';
+import type { PeriodStatsService } from './periodStatsService';
+import type { StatsRefresher } from './statsRefresher';
 
 type LocalViewRegressionProbeResult = {
   pass: boolean;
@@ -77,15 +80,13 @@ export interface LocalViewRegressionRunnerHost {
 	lastFullDailyStats: DailyTokenStats[] | undefined;
 	lastUsageAnalysisStats: UsageAnalysisStats | undefined;
 	readonly dashboardPanel: Pick<DashboardPanel, 'lastDashboardData'>;
-	trackFullYearBackfill<T>(backfill: Promise<T>): Promise<T>;
+	readonly refresher: Pick<StatsRefresher, 'trackFullYearBackfill' | 'updateTokenStats'>;
 	log(message: string): void;
 	/** One-time migration: remove old per-session cache keys that were created by earlier versions of the extension (keys containing sessionId or timestamp). */
 	trySaveCacheToStorage(): Promise<boolean>;
 	isSampleDataModeActive(): boolean;
-	updateTokenStats(silent?: boolean, skipIfBusy?: boolean): Promise<DetailedStats | undefined>;
-	calculateDailyStats(daysBack?: number, knownSessionFiles?: string[], onProgress?: (completed: number, total: number, editors: ReadonlySet<string>) => void): Promise<DailyTokenStats[]>;
-	/** Runs are serialized. */
-	calculateUsageAnalysisStats(useCache?: boolean, preloaded?: SessionFilePreload[], originGeneration?: number): Promise<UsageAnalysisStats>;
+	readonly periodStats: Pick<PeriodStatsService, 'calculateDailyStats'>;
+	readonly usageStats: Pick<UsageStatsService, 'calculateUsageAnalysisStats'>;
 	readonly detailsPanel: Pick<DetailsPanel, 'showDetails'>;
 	readonly environmentalPanel: Pick<EnvironmentalPanel, 'showEnvironmental'>;
 	readonly chartPanel: Pick<ChartPanel, 'buildChartData' | 'showChart'>;
@@ -329,10 +330,10 @@ export class LocalViewRegressionRunner {
 	}
 
 	private async computeRegressionStats(dataSourceLabel: string, sessionFiles: string[]): Promise<{ detailedStats: any; dailyStats: any; usageStats: any; maturityData: any; diagnosticReport: string; fluencyLevelData: any; chartTotals: any }> {
-		const detailedStats = await this.host.updateTokenStats(true);
+		const detailedStats = await this.host.refresher.updateTokenStats(true);
 		if (!detailedStats) { throw new Error(`Failed to calculate detailed stats from ${dataSourceLabel}.`); }
-		const dailyStats = this.host.currentDailyStats ?? await this.host.trackFullYearBackfill(this.host.calculateDailyStats());
-		const usageStats = await this.host.calculateUsageAnalysisStats(false);
+		const dailyStats = this.host.currentDailyStats ?? await this.host.refresher.trackFullYearBackfill(this.host.periodStats.calculateDailyStats());
+		const usageStats = await this.host.usageStats.calculateUsageAnalysisStats(false);
 		const maturityData = await this.host.calculateMaturityScores(false);
 		const diagnosticReport = await this.host.diagnosticReport.generateDiagnosticReport();
 		const fluencyLevelData = this.host.fluencyLevelViewerPanel.getFluencyLevelData(true);

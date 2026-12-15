@@ -4,7 +4,7 @@
 import * as vscode from 'vscode';
 import { calculateFluencyScoreForTeamMember as _calculateFluencyScoreForTeamMember } from '../../../src/maturityScoring';
 import { addModelUsage } from '../../../src/statsHelpers';
-import type { AgenticTrendPoint, DailyTokenStats, DetailedStats, ModelUsage, UsageAnalysisPeriod } from '../../../src/types';
+import type { AgenticTrendPoint, DailyTokenStats, ModelUsage, UsageAnalysisPeriod } from '../../../src/types';
 import { toLocalDayKey } from '../../../src/utils/dayKeys';
 import type { BackendFacade } from '../backend/facade';
 import { ConfirmationMessages } from '../backend/ui/messages';
@@ -12,6 +12,7 @@ import type { ComputedStatsKey, SessionFilePreload } from '../refreshPolicy';
 import { getAzureTableStorageEndpoint, isValidAzureStorageAccountName } from '../utils/azureEndpoints';
 import { buildCspMeta, getCodiconStylesheetTag, getNonce, openAllowedExternalUrl } from '../utils/webviewUtils';
 import type { PanelHost } from './panelHost';
+import type { PeriodStatsService } from '../services/periodStatsService';
 
 /** What {@link DashboardPanel} needs from the extension; `CopilotTokenTracker` provides it. */
 export interface DashboardPanelHost extends PanelHost {
@@ -21,7 +22,7 @@ export interface DashboardPanelHost extends PanelHost {
 	readonly _statsGeneration: Partial<Record<ComputedStatsKey, number>>;
 	lastDailyStats: DailyTokenStats[] | undefined;
 	readonly backend: BackendFacade | undefined;
-	calculateDetailedStats(progressCallback?: (completed: number, total: number) => void, preloaded?: SessionFilePreload[], provisional?: boolean): Promise<{ stats: DetailedStats; dailyStats: DailyTokenStats[] }>;
+	readonly periodStats: Pick<PeriodStatsService, 'calculateDetailedStats'>;
 	getCompactNumbersSetting(): boolean;
 	calculateEstimatedCost(modelUsage: ModelUsage, pricingSource?: 'provider' | 'copilot'): number;
 	/** Calculate maturity scores across 6 categories using last 30 days of usage data. */
@@ -500,7 +501,7 @@ export class DashboardPanel {
   private async getLocalStatsForWindow(lookbackDays: number): Promise<{ localTokens: number | undefined; localInteractions: number | undefined }> {
     const startedAtGeneration = this.host._cacheGeneration;
     try {
-      const { dailyStats: freshDailyStats } = await this.host.calculateDetailedStats(undefined);
+      const { dailyStats: freshDailyStats } = await this.host.periodStats.calculateDetailedStats(undefined);
       this.host.lastDailyStats = freshDailyStats;
       this.host._statsGeneration.daily = startedAtGeneration;
       const cutoffDate = new Date();

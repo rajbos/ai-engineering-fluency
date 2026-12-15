@@ -16,7 +16,7 @@ import {
 	EFFICIENCY_BEHAVIOR_WEEKS,
 	toEfficiencySessionInput as _toEfficiencySessionInput,
 } from '../../../src/efficiencyViewBuilder';
-import type { DailyTokenStats, ModelUsage, SessionFileCache, UsageAnalysisStats } from '../../../src/types';
+import type { DailyTokenStats, ModelUsage, UsageAnalysisStats } from '../../../src/types';
 import type { RepoPrInfo } from '../githubPrService';
 import {
 	chainBuild,
@@ -40,6 +40,9 @@ import { t as l10nT } from '../l10n';
 import type { DashboardPanel } from './dashboardPanel';
 import type { UsageAnalysisPanel } from './usageAnalysisPanel';
 import type { DiagnosticsPanel } from './diagnosticsPanel';
+import type { UsageStatsService } from '../services/usageStatsService';
+import type { PeriodStatsService } from '../services/periodStatsService';
+import type { StatsRefresher } from '../services/statsRefresher';
 
 const l10n = { t: l10nT };
 
@@ -53,29 +56,17 @@ export interface EfficiencyPanelHost extends PanelHost {
 	readonly currentDailyStats: DailyTokenStats[] | undefined;
 	readonly currentFullDailyStats: DailyTokenStats[] | undefined;
 	readonly currentEfficiencySessionInputs: EfficiencySessionInput[] | undefined;
-	trackFullYearBackfill<T>(backfill: Promise<T>): Promise<T>;
+	readonly refresher: Pick<StatsRefresher, 'buildProgressCallback' | 'getEditorIconForLoader' | 'mayPublishAt' | 'setEfficiencySessionSample' | 'trackFullYearBackfill'>;
 	/** Whether the numbers on show are still being filled in; see statsLoadingState.ts. */
 	readonly statsLoading: StatsLoadingState<SessionFilePreload>;
 	/** Opens each view over sample data and checks what it renders. */
 	readonly viewRegression: Pick<LocalViewRegressionRunner, 'handleLocalViewRegressionMessage'>;
 	/** Repository PR statistics and cloud agent sessions, with their on-disk snapshots. */
 	readonly githubActivity: Pick<GitHubActivityService, '_lastRepoPrStats'>;
-	/** Extract custom agent name from a file:// URI pointing to a .agent.md file. */
 	getEditorTypeFromPath(filePath: string): string;
-	/** Whether a publication belonging to `originGeneration` may still reach a panel. */
-	mayPublishAt(originGeneration: number | undefined): boolean;
-	buildProgressCallback(silent: boolean, getEditors?: () => { icon: string; name: string }[], send?: (msg: object) => void): (completed: number, total: number) => void;
-	/** Maps known editor display names to emoji icons for the loader animation. */
-	getEditorIconForLoader(editorName: string): string;
-	setEfficiencySessionSample(sample: { sources: EfficiencySessionSource[]; generation: number } | undefined): EfficiencySessionInput[];
 	getCompactNumbersSetting(): boolean;
-	calculateDailyStats(daysBack?: number, knownSessionFiles?: string[], onProgress?: (completed: number, total: number, editors: ReadonlySet<string>) => void): Promise<DailyTokenStats[]>;
-	/** Runs are serialized. */
-	calculateUsageAnalysisStats(useCache?: boolean, preloaded?: SessionFilePreload[], originGeneration?: number): Promise<UsageAnalysisStats>;
-	loadUsageSessionFiles(preloaded: SessionFilePreload[] | undefined, cutoffMs: number): Promise<{ results: ({ sessionFile: string; sessionData: SessionFileCache; mtime: number } | null | undefined)[]; totalFiles: number }>;
-	computeLastActivityKey(sessionData: SessionFileCache, mtime: number): string;
-	/** Skill name -> description, for the Efficiency Skills tab. */
-	_buildSkillDescriptions(sessionInputs?: readonly { skillCalls?: Record<string, number> }[]): Record<string, string>;
+	readonly periodStats: Pick<PeriodStatsService, 'calculateDailyStats'>;
+	readonly usageStats: Pick<UsageStatsService, '_buildSkillDescriptions' | 'calculateUsageAnalysisStats' | 'computeLastActivityKey' | 'loadUsageSessionFiles'>;
 	calculateEstimatedCost(modelUsage: ModelUsage, pricingSource?: 'provider' | 'copilot'): number;
 	readonly usageAnalysisPanel: Pick<UsageAnalysisPanel, 'provisionalUsageStats'>;
 	readonly dashboardPanel: Pick<DashboardPanel, 'isBackendConfigured'>;
@@ -337,7 +328,7 @@ export class EfficiencyPanel {
 			const usage = await this.host.usageAnalysisPanel.provisionalUsageStats();
 			if (!usage) { return; }
 			const data = await this.assembleEfficiencyViewData({ dailyStats, usage, sessionInputs: this.toEfficiencySessionInputs(held) });
-			if (!this.host.statsLoading.active || this.host.panels.efficiency !== panel || !this.host.mayPublishAt(generation)) { return; }
+			if (!this.host.statsLoading.active || this.host.panels.efficiency !== panel || !this.host.refresher.mayPublishAt(generation)) { return; }
 			await this.renderEfficiencyData(panel, data, true);
 			await this.host.statsLoading.whenSettled(MAX_SCAN_WAIT_MS);
 			// Waited long enough: the full build must not reuse the incomplete usage stats.
@@ -519,9 +510,9 @@ export class EfficiencyPanel {
 		}
 		const startedAtGeneration = originGeneration ?? this.host._cacheGeneration;
 		try {
-			const { results } = await this.host.loadUsageSessionFiles(undefined, efficiencySampleCutoffMs(new Date(), weeksBack));
+			const { results } = await this.host.usageStats.loadUsageSessionFiles(undefined, efficiencySampleCutoffMs(new Date(), weeksBack));
 			const sources = results.filter((r): r is EfficiencySessionSource => !!r);
-			return this.host.setEfficiencySessionSample({ sources, generation: startedAtGeneration });
+			return this.host.refresher.setEfficiencySessionSample({ sources, generation: startedAtGeneration });
 		} catch (error) {
 			this.host.error('Error collecting efficiency session inputs:', error);
 			return [];
@@ -535,8 +526,8 @@ export class EfficiencyPanel {
 			// Must be the same resolver `calculateDailyStats` uses for `editorUsage`,
 			// or an editor filter would match the daily aggregates and miss the
 			// session-derived behaviour for the same editor.
-			inputs.push(_toEfficiencySessionInput(r.sessionData, this.host.computeLastActivityKey(r.sessionData, r.mtime), this.host.getEditorTypeFromPath(r.sessionFile)));
-			_addVendorSession(inputs, r.sessionData, this.host.computeLastActivityKey(r.sessionData, r.mtime), this.host.getEditorTypeFromPath(r.sessionFile));
+			inputs.push(_toEfficiencySessionInput(r.sessionData, this.host.usageStats.computeLastActivityKey(r.sessionData, r.mtime), this.host.getEditorTypeFromPath(r.sessionFile)));
+			_addVendorSession(inputs, r.sessionData, this.host.usageStats.computeLastActivityKey(r.sessionData, r.mtime), this.host.getEditorTypeFromPath(r.sessionFile));
 		}
 		return inputs;
 	}
@@ -665,14 +656,14 @@ export class EfficiencyPanel {
 			// The walk hands over the editors it has seen, so the Efficiency loader grows the
 			// same pills the details loader does instead of an always-empty row.
 			let seen: ReadonlySet<string> = new Set<string>();
-			const report = this.host.buildProgressCallback(
+			const report = this.host.refresher.buildProgressCallback(
 				true,
-				() => [...seen].map(name => ({ icon: this.host.getEditorIconForLoader(name), name })),
+				() => [...seen].map(name => ({ icon: this.host.refresher.getEditorIconForLoader(name), name })),
 				send,
 			);
 			// Tracked (not just awaited locally) so a concurrent clearCache() can wait it out too —
 			// see _pendingFullYearBackfills' own doc comment.
-			dailyStats = await this.host.trackFullYearBackfill(this.host.calculateDailyStats(365, undefined, (completed, total, editors) => {
+			dailyStats = await this.host.refresher.trackFullYearBackfill(this.host.periodStats.calculateDailyStats(365, undefined, (completed, total, editors) => {
 				seen = editors;
 				report(completed, total);
 			}));
@@ -687,7 +678,7 @@ export class EfficiencyPanel {
 		// cache. A clearCache() landing during that walk leaves pre-clear entries in it, and these
 		// two then read them as cache hits — so they are stamped with the generation this build's
 		// inputs were gathered in, not the newer one they happen to start in.
-		const usage = await this.host.calculateUsageAnalysisStats(!forceRecalc, undefined, originGeneration);
+		const usage = await this.host.usageStats.calculateUsageAnalysisStats(!forceRecalc, undefined, originGeneration);
 		this.postEfficiencyStep(send, stepPct.sessions, l10n.t('loading.efficiency.sessionSignals'));
 		const sessionInputs = await this.collectEfficiencySessionInputs(EFFICIENCY_BEHAVIOR_WEEKS, !forceRecalc, originGeneration);
 		this.postEfficiencyStep(send, stepPct.trends, l10n.t('loading.efficiency.buildingTrends'));
@@ -719,7 +710,7 @@ export class EfficiencyPanel {
 			backendConfigured: this.host.dashboardPanel.isBackendConfigured(),
 			compactNumbers: this.host.getCompactNumbersSetting(),
 			isDebugMode: this.host.context.extensionMode === vscode.ExtensionMode.Development,
-			extraSkillDescriptions: this.host._buildSkillDescriptions(sessionInputs),
+			extraSkillDescriptions: this.host.usageStats._buildSkillDescriptions(sessionInputs),
 			ttftAvailable: true,
 			vendorOverview: await _gatherVendorOverview(sessionInputs, (message) => this.host.warn(message)),
 		});

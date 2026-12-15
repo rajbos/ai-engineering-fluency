@@ -12,6 +12,7 @@ import { type SessionSearchCommandDeps, tryHandleLogViewerSearchCommand } from '
 import { buildCspMeta, getNonce } from '../utils/webviewUtils';
 import { webviewDocumentLanguage } from '../webviewDocumentLanguage';
 import type { PanelHost } from './panelHost';
+import type { SessionLogReader } from '../services/sessionLogReader';
 
 /** What {@link LogViewerPanel} needs from the extension; `CopilotTokenTracker` provides it. */
 export interface LogViewerPanelHost extends PanelHost {
@@ -21,8 +22,7 @@ export interface LogViewerPanelHost extends PanelHost {
 	/** Returns the first adapter that claims this session file, or null for Copilot Chat sessions. */
 	findEcosystem(sessionFile: string): IEcosystemAdapter | null;
 	getCompactNumbersSetting(): boolean;
-	/** Extract full session log data including chat turns for the log viewer. */
-	getSessionLogData(sessionFile: string, strict?: boolean): Promise<SessionLogData>;
+	readonly sessionLog: Pick<SessionLogReader, 'getSessionLogData'>;
 	isUuidPointerFile(content: string): boolean;
 	/** The shared loading screen — the one document that deliberately still declares `lang="en"`. */
 	getLoadingHtml(webview: vscode.Webview, startedAtMs?: number): string;
@@ -72,7 +72,7 @@ export class LogViewerPanel {
 		const panel = this.host.panels.logViewer;
 		panel.webview.html = this.host.getLoadingHtml(panel.webview);
 		const loading = (async () => {
-			const logData = await this.host.getSessionLogData(sessionFilePath, strict);
+			const logData = await this.host.sessionLog.getSessionLogData(sessionFilePath, strict);
 			if (this.host.panels.logViewer !== panel) {
 				if (strict) { throw new Error('Session viewer was closed or replaced before loading completed.'); }
 				return;
@@ -111,7 +111,7 @@ export class LogViewerPanel {
 			}
 			case 'refreshSession': {
 				try {
-					const newData = await this.host.getSessionLogData(sessionFilePath, this.logViewerStrict);
+					const newData = await this.host.sessionLog.getSessionLogData(sessionFilePath, this.logViewerStrict);
 					this.logViewerCurrentData = newData;
 					if (this.host.panels.logViewer) {
 						this.host.panels.logViewer.webview.html = this.getLogViewerHtml(this.host.panels.logViewer.webview, newData);

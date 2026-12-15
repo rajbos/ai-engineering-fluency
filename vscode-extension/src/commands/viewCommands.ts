@@ -2,11 +2,11 @@
  * Registers the commands that open a view, or a tab or section inside one.
  */
 import * as vscode from 'vscode';
-import type { DetailedStats } from '../../../src/types';
 import { registerLocalPanels, type LocalPanelsTrackerSource } from '../localPanels';
 import { t as l10nT } from '../l10n';
 import type { ViewNavigator } from '../services/viewNavigator';
 import type { UsageAnalysisPanel } from '../panels/usageAnalysisPanel';
+import type { StatsRefresher } from '../services/statsRefresher';
 
 const l10n = { t: l10nT };
 
@@ -14,7 +14,7 @@ const l10n = { t: l10nT };
 export interface ViewCommandsHost extends LocalPanelsTrackerSource {
 	log(message: string): void;
 	readonly navigation: Pick<ViewNavigator, 'openView' | 'openViewIndexEntry' | 'recordViewVisit' | 'showWhatsNew'>;
-	updateTokenStats(silent?: boolean, skipIfBusy?: boolean): Promise<DetailedStats | undefined>;
+	readonly refresher: Pick<StatsRefresher, 'updateTokenStats'>;
 	openMcpJson(): Promise<void>;
 	readonly usageAnalysisPanel: Pick<UsageAnalysisPanel, 'askCopilotAboutCorrections' | 'showContextPressureSessions' | 'showReadiness' | 'showUsageAnalysisOnActivityTab' | 'showUsageAnalysisOnCorrectionsTab' | 'showUsageAnalysisOnHealthTab' | 'showUsageAnalysisOnInsightsTab' | 'showUsageAnalysisOnTab' | 'showUsageAnalysisOnToolsTab'>;
 }
@@ -101,7 +101,7 @@ export function registerViewCommands(context: vscode.ExtensionContext, tokenTrac
     "aiEngineeringFluency.refresh",
     async () => {
       tokenTracker.log("Refresh command called");
-      await tokenTracker.updateTokenStats();
+      await tokenTracker.refresher.updateTokenStats();
       vscode.window.showInformationMessage(l10n.t('dataRefreshed'));
     },
   );

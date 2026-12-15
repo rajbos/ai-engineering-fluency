@@ -4,18 +4,17 @@
  */
 import * as vscode from 'vscode';
 import type { SessionDiscovery } from '../../../src/sessionDiscovery';
-import type { UsageAnalysisStats } from '../../../src/types';
 import { getUnknownToolNames } from '../../../src/utils/toolUtils';
 import * as packageJson from '../../package.json';
 import { mergeNotifiedEditors, mergeSeenEditors } from '../editorDiscovery';
 import type { NotificationBudget } from '../notificationBudget';
 import { determineOnboardingAction } from '../onboarding';
-import type { SessionFilePreload } from '../refreshPolicy';
 import { t as l10nT } from '../l10n';
 import type { MaturityPanel } from '../panels/maturityPanel';
 import type { EfficiencyPanel } from '../panels/efficiencyPanel';
 import type { UsageAnalysisPanel } from '../panels/usageAnalysisPanel';
 import type { DiagnosticsPanel } from '../panels/diagnosticsPanel';
+import type { UsageStatsService } from './usageStatsService';
 
 const l10n = { t: l10nT };
 
@@ -27,8 +26,7 @@ export interface StartupNoticesHost {
 	readonly notifyBudget: NotificationBudget;
 	readonly toolNameMap: { [key: string]: string };
 	log(message: string): void;
-	/** Runs are serialized. */
-	calculateUsageAnalysisStats(useCache?: boolean, preloaded?: SessionFilePreload[], originGeneration?: number): Promise<UsageAnalysisStats>;
+	readonly usageStats: Pick<UsageStatsService, 'calculateUsageAnalysisStats'>;
 	readonly usageAnalysisPanel: Pick<UsageAnalysisPanel, 'showUsageAnalysisOnToolsTab'>;
 	readonly maturityPanel: Pick<MaturityPanel, 'showMaturity'>;
 	readonly efficiencyPanel: Pick<EfficiencyPanel, 'showEfficiency'>;
@@ -167,7 +165,7 @@ export class StartupNotices {
 		if (openCount < 8) {
 			return;
 		}
-		const stats = await this.host.calculateUsageAnalysisStats(true);
+		const stats = await this.host.usageStats.calculateUsageAnalysisStats(true);
 		const unknownTools = getUnknownToolNames(
 			stats,
 			this.host.toolNameMap,

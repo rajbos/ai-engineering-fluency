@@ -97,8 +97,8 @@ const NAMING_DOMINANCE = 0.6;
 // Exports consumed by a host rather than by repo code.
 const EXPORT_ALLOWLIST = new Set(['activate', 'deactivate', 'default']);
 
-// Reported, but never auto-picked: extension.ts is being decomposed on its own
-// plan (docs/adr/EXTENSION-TS-DECOMPOSITION.md), not one daily PR at a time.
+// Reported, but never auto-picked: extension.ts wires the panels and services together, and what
+// is left to move out of it follows its own plan (docs/adr/EXTENSION-TS-DECOMPOSITION.md).
 const PICK_EXCLUDED_FILES = new Set(['vscode-extension/src/extension.ts']);
 
 // Layering rules for modularization. `from` is the importing tree; an import

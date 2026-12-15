@@ -3,7 +3,7 @@
  */
 import * as path from 'path';
 import * as vscode from 'vscode';
-import type { AgenticTrendPoint, DailyTokenStats, DetailedStats, UsageAnalysisPeriod } from '../../../src/types';
+import type { AgenticTrendPoint, DetailedStats, UsageAnalysisPeriod } from '../../../src/types';
 import { buildFluencyFeedbackIssueUrl } from '../fluencyFeedbackIssue';
 import type { HookManager } from '../hookManager';
 import type { SessionFilePreload } from '../refreshPolicy';
@@ -18,6 +18,7 @@ import { t as l10nT } from '../l10n';
 import type { FluencyLevelViewerPanel } from './fluencyLevelViewerPanel';
 import type { DashboardPanel } from './dashboardPanel';
 import type { UsageAnalysisPanel } from './usageAnalysisPanel';
+import type { PeriodStatsService } from '../services/periodStatsService';
 
 const l10n = { t: l10nT };
 
@@ -39,7 +40,7 @@ export interface MaturityPanelHost extends PanelHost {
 	readonly viewRegression: Pick<LocalViewRegressionRunner, 'handleLocalViewRegressionMessage'>;
 	/** The Chart view. */
 	readonly chartPanel: Pick<ChartPanel, 'downloadChartImage' | 'saveChartImageData'>;
-	calculateDetailedStats(progressCallback?: (completed: number, total: number) => void, preloaded?: SessionFilePreload[], provisional?: boolean): Promise<{ stats: DetailedStats; dailyStats: DailyTokenStats[] }>;
+	readonly periodStats: Pick<PeriodStatsService, 'calculateDetailedStats'>;
 	readonly usageAnalysisPanel: Pick<UsageAnalysisPanel, 'provisionalUsageStats'>;
 	/** Calculate maturity scores across 6 categories using last 30 days of usage data. */
 	calculateMaturityScores(useCache?: boolean, preloaded?: SessionFilePreload[], originGeneration?: number): Promise<{
@@ -181,7 +182,7 @@ export class MaturityPanel {
  */
 private async loadShareCardData(): Promise<ShareCardPeriodData[] | undefined> {
 	try {
-		const stats = this.host.currentDetailedStats ?? (await this.host.calculateDetailedStats()).stats;
+		const stats = this.host.currentDetailedStats ?? (await this.host.periodStats.calculateDetailedStats()).stats;
 		return buildShareCardData(stats);
 	} catch (err) {
 		this.host.warn(`Share card data unavailable: ${err}`);

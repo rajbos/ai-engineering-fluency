@@ -12,6 +12,7 @@ import { buildCspMeta, getCodiconStylesheetTag, getNonce } from '../utils/webvie
 import { webviewDocumentLanguage } from '../webviewDocumentLanguage';
 import type { PanelHost } from './panelHost';
 import type { DashboardPanel } from './dashboardPanel';
+import type { StatsRefresher } from '../services/statsRefresher';
 
 /** What {@link EnvironmentalPanel} needs from the extension; `CopilotTokenTracker` provides it. */
 export interface EnvironmentalPanelHost extends PanelHost {
@@ -19,15 +20,12 @@ export interface EnvironmentalPanelHost extends PanelHost {
 	readonly _cacheGeneration: number;
 	/** The computed-stat caches, readable only while they are still current. */
 	readonly currentDetailedStats: DetailedStats | undefined;
-	readonly _updateTokenStatsStartedAt: number | undefined;
+	readonly refresher: Pick<StatsRefresher, '_updateTokenStatsStartedAt' | 'isRefreshSuperseded' | 'updateTokenStats'>;
 	readonly _refreshLoadingPanels: Set<vscode.WebviewPanel>;
 	/** Whether the numbers on show are still being filled in; see statsLoadingState.ts. */
 	readonly statsLoading: StatsLoadingState<SessionFilePreload>;
 	/** Opens each view over sample data and checks what it renders. */
 	readonly viewRegression: Pick<LocalViewRegressionRunner, 'handleLocalViewRegressionMessage'>;
-	updateTokenStats(silent?: boolean, skipIfBusy?: boolean): Promise<DetailedStats | undefined>;
-	/** Whether a cache clear landed after this refresh gathered its inputs. */
-	isRefreshSuperseded(startedAtGeneration: number): boolean;
 	getCompactNumbersSetting(): boolean;
 	/** Failure state for a panel that was showing the loading screen when updateTokenStats() returned no data. */
 	getRefreshFailedHtml(webview: vscode.Webview): string;
@@ -72,10 +70,10 @@ export class EnvironmentalPanel {
 	/** Environmental's counterpart to loadDetailsIntoPanel() — see that method's doc comment. */
 	private async loadEnvironmentalIntoPanel(panel: vscode.WebviewPanel): Promise<void> {
 		this.host._refreshLoadingPanels.add(panel);
-		panel.webview.html = this.host.getLoadingHtml(panel.webview, this.host._updateTokenStatsStartedAt ?? Date.now());
+		panel.webview.html = this.host.getLoadingHtml(panel.webview, this.host.refresher._updateTokenStatsStartedAt ?? Date.now());
 
 		const startedAtGeneration = this.host._cacheGeneration;
-		const stats = await this.host.updateTokenStats();
+		const stats = await this.host.refresher.updateTokenStats();
 
 		if (this.host.panels.environmental !== panel) {
 			// See loadDetailsIntoPanel()'s identical guard: defensive-only, since onDidDispose()
@@ -83,7 +81,7 @@ export class EnvironmentalPanel {
 			this.host._refreshLoadingPanels.delete(panel);
 			return;
 		}
-		if (!stats && this.host.isRefreshSuperseded(startedAtGeneration)) { return; }
+		if (!stats && this.host.refresher.isRefreshSuperseded(startedAtGeneration)) { return; }
 		if (!this.host._refreshLoadingPanels.has(panel)) {
 			// See loadDetailsIntoPanel()'s identical check for why: already given its terminal
 			// state by publishRefreshResult()'s own non-silent render or, on a genuine failure, by
@@ -134,7 +132,7 @@ export class EnvironmentalPanel {
 			if (await this.host.dispatchSharedCommand(message)) { return; }
 			if (message.command === 'refresh') {
 				await this.host.dispatch('refresh:environmental', async () => {
-					const refreshed = await this.host.updateTokenStats();
+					const refreshed = await this.host.refresher.updateTokenStats();
 					if (refreshed && this.host.panels.environmental) {
 						this.host.panels.environmental.webview.html = this.getEnvironmentalHtml(this.host.panels.environmental.webview, refreshed);
 					}

@@ -33,7 +33,6 @@ import type { CacheManager } from '../cacheManager';
 import type { CopilotAppDataAccess } from '../copilotAppData';
 import { redactDiagnosticReportForHost } from '../diagnosticReportRedaction';
 import { countFilesByEditor as _countFilesByEditor, scanPricingCheckFiles as _scanPricingCheckFiles } from '../pricingCheckScan';
-import type { SessionFilePreload } from '../refreshPolicy';
 import { roundRobinSelect } from '../roundRobinSelect';
 import type { DiagnosticReportBuilder } from '../services/diagnosticReportBuilder';
 import type { GitHubAccountService } from '../services/githubAccountService';
@@ -57,6 +56,8 @@ import type { PanelHost } from './panelHost';
 import { isPanelOpen } from './panelSlots';
 import type { UsageAnalysisPanel } from './usageAnalysisPanel';
 import { t as l10nT } from '../l10n';
+import type { UsageStatsService } from '../services/usageStatsService';
+import type { StatsRefresher } from '../services/statsRefresher';
 
 const l10n = { t: l10nT };
 
@@ -98,9 +99,8 @@ export interface DiagnosticsPanelHost extends PanelHost {
 	/** Stat a session file, handling virtual paths for both OpenCode and Crush. */
 	statSessionFile(sessionFile: string): Promise<import('fs').Stats>;
 	clearCache(): Promise<void>;
-	updateTokenStats(silent?: boolean, skipIfBusy?: boolean): Promise<DetailedStats | undefined>;
-	/** Runs are serialized. */
-	calculateUsageAnalysisStats(useCache?: boolean, preloaded?: SessionFilePreload[], originGeneration?: number): Promise<UsageAnalysisStats>;
+	readonly refresher: Pick<StatsRefresher, 'updateTokenStats'>;
+	readonly usageStats: Pick<UsageStatsService, 'calculateUsageAnalysisStats'>;
 	/** Interaction count + token estimate for content the caller already read; parsed off the host thread. */
 	quickAnalyzeSessionContent(sessionFile: string, content: string, mtimeMs: number, size: number): Promise<QuickSessionAnalysis>;
 	/** Get detailed session file information for diagnostics view. */
@@ -237,7 +237,7 @@ export class DiagnosticsPanel {
     const panel = this.host.panels.diagnostics;
     if (!panel) { return; }
     this.host.log("🔄 Refreshing Diagnostic Report");
-    await this.host.updateTokenStats();
+    await this.host.refresher.updateTokenStats();
     await this.loadDiagnosticDataInBackground(panel);
   }
 
@@ -647,13 +647,13 @@ export class DiagnosticsPanel {
         this.host.log(
           "⚡ No cached stats found - forcing initial stats calculation to populate cache...",
         );
-        await this.host.updateTokenStats(true);
+        await this.host.refresher.updateTokenStats(true);
         this.host.log("✅ Cache populated, proceeding with diagnostics load");
       }
 
       if (!this.host.currentUsageAnalysisStats) {
         this.host.log("⚡ No usage analysis stats cached - computing for tool analysis tab...");
-        await this.host.calculateUsageAnalysisStats(false);
+        await this.host.usageStats.calculateUsageAnalysisStats(false);
         this.host.log("✅ Usage analysis stats computed");
       }
 

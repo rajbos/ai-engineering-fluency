@@ -496,7 +496,7 @@ All logs go to "AI Engineering Fluency" output channel.
 
 ### Diagnostic Report Generation
 **Method**: `generateDiagnosticReport()`
-**Location**: `src/extension.ts`
+**Location**: `src/services/diagnosticReportBuilder.ts`
 
 Creates comprehensive report including:
 - System information (OS, Node version, environment)

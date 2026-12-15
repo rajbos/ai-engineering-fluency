@@ -4,7 +4,7 @@
 import * as vscode from 'vscode';
 import { buildChartData as _buildChartData } from '../../../src/chartDataBuilder';
 import { calculateEstimatedCost as _calculateEstimatedCost } from '../../../src/tokenEstimation';
-import type { ChartDataPayload, ChartTimeWindow, DailyTokenStats, DetailedStats, ModelPricing } from '../../../src/types';
+import type { ChartDataPayload, ChartTimeWindow, DailyTokenStats, ModelPricing } from '../../../src/types';
 import { getRepoDisplayName as _getRepoDisplayName } from '../../../src/workspaceHelpers';
 import type { SessionFilePreload } from '../refreshPolicy';
 import type { LocalViewRegressionRunner } from '../services/localViewRegressionRunner';
@@ -16,6 +16,8 @@ import type { ViewNavigator } from '../services/viewNavigator';
 import type { PanelHost } from './panelHost';
 import { t as l10nT } from '../l10n';
 import type { DashboardPanel } from './dashboardPanel';
+import type { PeriodStatsService } from '../services/periodStatsService';
+import type { StatsRefresher } from '../services/statsRefresher';
 
 const l10n = { t: l10nT };
 
@@ -24,7 +26,7 @@ export interface ChartPanelHost extends PanelHost {
 	readonly navigation: PanelHost['navigation'] & Pick<ViewNavigator, 'openView'>;
 	readonly currentDailyStats: DailyTokenStats[] | undefined;
 	readonly currentFullDailyStats: DailyTokenStats[] | undefined;
-	trackFullYearBackfill<T>(backfill: Promise<T>): Promise<T>;
+	readonly refresher: Pick<StatsRefresher, 'trackFullYearBackfill' | 'updateTokenStats'>;
 	readonly modelPricing: { [key: string]: ModelPricing };
 	/** Whether the numbers on show are still being filled in; see statsLoadingState.ts. */
 	readonly statsLoading: StatsLoadingState<SessionFilePreload>;
@@ -32,9 +34,8 @@ export interface ChartPanelHost extends PanelHost {
 	readonly viewRegression: Pick<LocalViewRegressionRunner, 'handleLocalViewRegressionMessage'>;
 	/** The status bar items and their tooltip. */
 	readonly statusBar: Pick<StatusBarPresenter, 'getEffectiveMonthlyBudget'>;
-	updateTokenStats(silent?: boolean, skipIfBusy?: boolean): Promise<DetailedStats | undefined>;
 	getCompactNumbersSetting(): boolean;
-	calculateDailyStats(daysBack?: number, knownSessionFiles?: string[], onProgress?: (completed: number, total: number, editors: ReadonlySet<string>) => void): Promise<DailyTokenStats[]>;
+	readonly periodStats: Pick<PeriodStatsService, 'calculateDailyStats'>;
 	readonly dashboardPanel: Pick<DashboardPanel, 'isBackendConfigured'>;
 }
 
@@ -130,7 +131,7 @@ export class ChartPanel {
 			void (async () => {
 				// Tracked (not just detached) so clearCache() can wait it out — see
 				// _pendingFullYearBackfills' own doc comment.
-				const fullStats = await this.host.trackFullYearBackfill(this.host.calculateDailyStats());
+				const fullStats = await this.host.refresher.trackFullYearBackfill(this.host.periodStats.calculateDailyStats());
 				if (this.host.panels.chart) {
 					void this.host.panels.chart.webview.postMessage({
 						command: 'updateChartData',
@@ -185,9 +186,9 @@ export class ChartPanel {
 		// Refresh the full-year daily stats so week/month period views are up to date. Tracked (not
 		// just awaited locally) so a concurrent clearCache() can wait it out too — see
 		// _pendingFullYearBackfills' own doc comment.
-		await this.host.trackFullYearBackfill(this.host.calculateDailyStats());
+		await this.host.refresher.trackFullYearBackfill(this.host.periodStats.calculateDailyStats());
 		// Refresh all stats so the status bar and tooltip stay in sync
-		await this.host.updateTokenStats();
+		await this.host.refresher.updateTokenStats();
 		this.host.log('✅ Chart view refreshed');
 	}
 

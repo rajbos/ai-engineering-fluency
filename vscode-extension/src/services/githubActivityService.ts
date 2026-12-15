@@ -5,7 +5,7 @@
  */
 import * as fs from 'fs';
 import * as vscode from 'vscode';
-import type { AgentSessionsResult, DetailedStats, WorkspaceCustomizationMatrix } from '../../../src/types';
+import type { AgentSessionsResult } from '../../../src/types';
 import { collectAgentSessions } from '../agentSessionsService';
 import {
 	AGENT_TASKS_CACHE_SCHEMA_VERSION,
@@ -66,6 +66,8 @@ import { withTimeout as _withTimeout } from '../utils/promises';
 import type { GitHubAccountService } from './githubAccountService';
 import type { EfficiencyPanel } from '../panels/efficiencyPanel';
 import type { UsageAnalysisPanel } from '../panels/usageAnalysisPanel';
+import type { UsageStatsService } from './usageStatsService';
+import type { StatsRefresher } from './statsRefresher';
 
 /** What {@link GitHubActivityService} needs from the extension; `CopilotTokenTracker` provides it. */
 export interface GitHubActivityServiceHost {
@@ -74,13 +76,13 @@ export interface GitHubActivityServiceHost {
 	readonly cacheManager: CacheManager;
 	readonly context: vscode.ExtensionContext;
 	readonly usageAnalysisPanel: Pick<UsageAnalysisPanel, '_describeAnalysisPanel' | 'analysisMessageReplay'>;
-	readonly _lastCustomizationMatrix?: WorkspaceCustomizationMatrix;
+	readonly usageStats: Pick<UsageStatsService, '_lastCustomizationMatrix'>;
 	/** GitHub sign-in, and the Copilot plan, quota and budgets of the signed-in accounts. */
 	readonly github: Pick<GitHubAccountService, '_githubSignedOutByUser' | '_sessionRestorePromise' | 'githubSession' | 'syncSilentGitHubSession'>;
 	log(message: string): void;
 	warn(message: string): void;
 	error(message: string, error?: unknown): void;
-	updateTokenStats(silent?: boolean, skipIfBusy?: boolean): Promise<DetailedStats | undefined>;
+	readonly refresher: Pick<StatsRefresher, 'updateTokenStats'>;
 	readonly efficiencyPanel: Pick<EfficiencyPanel, 'notifyEfficiencyValueSignals'>;
 }
 
@@ -612,7 +614,7 @@ export class GitHubActivityService {
 		const before = cloudAgentCreditsForMonth(this._cloudAgentCreditsByMonth, month);
 		this._cloudAgentCreditsByMonth = creditsByMonth ?? {};
 		if (cloudAgentCreditsForMonth(this._cloudAgentCreditsByMonth, month) === before) { return; }
-		void this.host.updateTokenStats(true, true).catch((err) => this.host.warn(`Refreshing stats after the cloud-agent snapshot changed failed: ${err}`));
+		void this.host.refresher.updateTokenStats(true, true).catch((err) => this.host.warn(`Refreshing stats after the cloud-agent snapshot changed failed: ${err}`));
 	}
 
 	/**
@@ -863,7 +865,7 @@ export class GitHubActivityService {
 	/** Collect workspace paths from the customization matrix and currently open VS Code workspace folders. */
 	_buildWorkspacePaths(): string[] {
 		const workspacePaths: string[] = [];
-		const matrix = this.host._lastCustomizationMatrix;
+		const matrix = this.host.usageStats._lastCustomizationMatrix;
 		if (matrix && matrix.workspaces.length > 0) {
 			for (const ws of matrix.workspaces) {
 				if (!ws.workspacePath.startsWith('<unresolved:')) {

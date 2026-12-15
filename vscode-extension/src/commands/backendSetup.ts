@@ -5,7 +5,7 @@ import * as vscode from 'vscode';
 import type { CrushDataAccess } from '../../../src/crush';
 import type { OpenCodeDataAccess } from '../../../src/opencode';
 import type { SessionDiscovery } from '../../../src/sessionDiscovery';
-import type { DetailedStats, ModelUsage, SessionFileCache } from '../../../src/types';
+import type { ModelUsage, SessionFileCache } from '../../../src/types';
 import type { VisualStudioDataAccess } from '../../../src/visualstudio';
 import type { AnalysisPriority } from '../analysis/analysisWorkerPool';
 import { BackendCommandHandler } from '../backend/commands';
@@ -13,6 +13,7 @@ import { BackendFacade } from '../backend/facade';
 import { TeamServerConfigPanel } from '../backend/teamServerConfigPanel';
 import { registerTeamServerUploadTokenCommands, teamServerBearerToken } from '../teamServerUploadToken';
 import type { GitHubAccountService } from '../services/githubAccountService';
+import type { StatsRefresher } from '../services/statsRefresher';
 
 /** What this module needs from the extension; `CopilotTokenTracker` provides it. */
 export interface BackendSetupHost {
@@ -22,13 +23,12 @@ export interface BackendSetupHost {
 	readonly sessionDiscovery: SessionDiscovery;
 	readonly github: Pick<GitHubAccountService, 'githubSession'>;
 	backend: BackendFacade | undefined;
-	/** Extract custom agent name from a file:// URI pointing to a .agent.md file. */
 	getEditorTypeFromPath(filePath: string): string;
 	/** Stat a session file, handling virtual paths for both OpenCode and Crush. */
 	statSessionFile(sessionFile: string): Promise<import('fs').Stats>;
 	log(message: string): void;
 	warn(message: string): void;
-	updateTokenStats(silent?: boolean, skipIfBusy?: boolean): Promise<DetailedStats | undefined>;
+	readonly refresher: Pick<StatsRefresher, 'updateTokenStats'>;
 	getSessionFileDataCached(sessionFilePath: string, mtime: number, fileSize: number, priority?: AnalysisPriority): Promise<SessionFileCache>;
 	calculateEstimatedCost(modelUsage: ModelUsage, pricingSource?: 'provider' | 'copilot'): number;
 	getModelFromRequest(request: unknown): string;
@@ -40,7 +40,7 @@ function createBackendFacade(context: vscode.ExtensionContext, tokenTracker: Bac
     context,
     log: (m: string) => tokenTracker.log(m),
     warn: (m: string) => tokenTracker.warn(m),
-    updateTokenStats: async () => { await tokenTracker.updateTokenStats(); },
+    updateTokenStats: async () => { await tokenTracker.refresher.updateTokenStats(); },
     calculateEstimatedCost: (modelUsage: ModelUsage) => tokenTracker.calculateEstimatedCost(modelUsage),
     getCopilotSessionFiles: () =>
       tokenTracker.sessionDiscovery.getCopilotSessionFiles(),

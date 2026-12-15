@@ -38,6 +38,7 @@ import type { InsightsService } from './insightsService';
 import { t as l10nT } from '../l10n';
 import type { DetailsPanel } from '../panels/detailsPanel';
 import type { UsageAnalysisPanel } from '../panels/usageAnalysisPanel';
+import type { StatsRefresher } from './statsRefresher';
 
 const l10n = { t: l10nT };
 
@@ -55,7 +56,7 @@ export interface StatusBarPresenterHost {
 	_lastDetailedStats: DetailedStats | undefined;
 	readonly detailsPanel: Pick<DetailsPanel, '_detailsPanelIsLoading'>;
 	readonly _loadingEditors: { icon: string; name: string }[];
-	_prevLoadingPercentage: number;
+	readonly refresher: Pick<StatsRefresher, '_prevLoadingPercentage'>;
 	/** Whether the numbers on show are still being filled in; see statsLoadingState.ts. */
 	readonly statsLoading: StatsLoadingState<SessionFilePreload>;
 	/** GitHub sign-in, and the Copilot plan, quota and budgets of the signed-in accounts. */
@@ -168,8 +169,8 @@ export class StatusBarPresenter {
 	}
 
 	private buildLoadingTooltipMarkdown(step: 'discovering' | 'parsing' | 'computing', percentage?: number): vscode.MarkdownString {
-		const svg = generateLoadingSvg(step, this.host._loadingEditors, percentage, this.host._prevLoadingPercentage);
-		this.host._prevLoadingPercentage = percentage ?? this.host._prevLoadingPercentage;
+		const svg = generateLoadingSvg(step, this.host._loadingEditors, percentage, this.host.refresher._prevLoadingPercentage);
+		this.host.refresher._prevLoadingPercentage = percentage ?? this.host.refresher._prevLoadingPercentage;
 		const tooltip = new vscode.MarkdownString(`![Loading](data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)})`);
 		tooltip.isTrusted = true;
 		tooltip.supportThemeIcons = false;
