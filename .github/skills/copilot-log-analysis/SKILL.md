@@ -10,8 +10,8 @@ This skill documents the methods and approaches used by the AI Engineering Fluen
 ## Overview
 
 The extension analyzes two types of log files:
-- **`.json` files**: Standard VS Code Copilot Chat session files
-- **`.jsonl` files**: Copilot CLI/Agent mode sessions, JetBrains IDE Copilot Chat sessions, Claude Code sessions, Gemini CLI sessions, **Antigravity sessions**, and other ecosystem adapters (one JSON event per line)
+- **`.json` files**: VS Code Copilot Chat sessions stored as a single JSON document
+- **`.jsonl` files**: VS Code Copilot Chat sessions stored as a delta log, Copilot CLI/Agent mode sessions, JetBrains IDE Copilot Chat sessions, Claude Code sessions, Gemini CLI sessions, **Antigravity sessions**, and other ecosystem adapters (one JSON event per line)
 
 ## Session File Discovery
 
@@ -31,15 +31,15 @@ This method discovers session files across all VS Code variants and locations:
 
 **File Locations Checked:**
 
-1. **Workspace Storage**: `{VSCode User Path}/workspaceStorage/{workspace-id}/chatSessions/*.json`
-2. **Global Storage (Legacy)**: `{VSCode User Path}/globalStorage/emptyWindowChatSessions/*.json`
-3. **Copilot Chat Extension Storage**: `{VSCode User Path}/globalStorage/github.copilot-chat/**/*.json`
+1. **Workspace Storage**: `{VSCode User Path}/workspaceStorage/{workspace-id}/chatSessions/*.{json,jsonl}`
+2. **Global Storage (Legacy)**: `{VSCode User Path}/globalStorage/emptyWindowChatSessions/*.{json,jsonl}`
+3. **Copilot Chat Extension Storage**: `{VSCode User Path}/globalStorage/github.copilot-chat/**/*.{json,jsonl}`
 4. **Copilot CLI Sessions**: `~/.copilot/session-state/*.jsonl`
 5. **JetBrains IDE Copilot Sessions**: `~/.copilot/jb/{conversationId}/partition-{n}.jsonl`
 6. **Gemini CLI Sessions**: `~/.gemini/tmp/{project}/chats/session-*.jsonl`
 7. **Antigravity Sessions**: `~/.gemini/antigravity/brain/{session-uuid}/.system_generated/logs/transcript.jsonl`
 
-**Format difference:** items 1-3 are `.json` files (VS Code Copilot Chat; one JSON document per file). Items 4-7 are `.jsonl` files (CLI/agent style; **one JSON event per line**, not a single JSON document).
+**Format difference:** VS Code Copilot Chat (items 1-3) uses **both** formats, often side by side in the same folder, so always search for both extensions: `.json` files hold one JSON document per file, `.jsonl` files hold a delta log (see [JSONL File Structure (VS Code Sessions)](#jsonl-file-structure-vs-code-sessions)). Items 4-7 are always `.jsonl` files (CLI/agent style). Every `.jsonl` file has **one JSON event per line** and is not a single JSON document.
 
 **Platform-Specific Paths:**
 - **Windows**: `%APPDATA%/{Variant}/User`
@@ -66,7 +66,7 @@ Recursively scans directories for `.json` and `.jsonl` session files.
 
 **How it works:**
 1. Accepts raw file content along with callbacks for token estimation and model detection.
-2. Supports both `.json` (Copilot Chat) and `.jsonl` (CLI/agent) formats, including delta-based JSONL streams.
+2. Supports both `.json` (Copilot Chat) and `.jsonl` (Copilot Chat delta logs and CLI/agent events) formats.
 3. Counts interactions (user messages), input tokens, and output tokens while grouping by model.
 4. Uses `estimateTokensFromText()` (in `src/extension.ts`) for character-to-token estimation.
 
@@ -175,6 +175,22 @@ See the **Executable Scripts** section for available utilities:
 - Model ID: `requests[].result.metadata.modelId`
 - Model details: `requests[].result.details`
 - Interaction count: `requests.length`
+
+## JSONL File Structure (VS Code Sessions)
+
+VS Code also stores chat sessions as an incremental delta log. Each line is one change, and replaying all lines in order rebuilds the same session object as the `.json` format above:
+
+```jsonl
+{"kind": 0, "v": {"version": 3, "requests": []}}
+{"kind": 2, "k": ["requests"], "v": [{"message": {"text": "..."}, "response": []}]}
+{"kind": 1, "k": ["requests", 0, "result"], "v": {"metadata": {"modelId": "gpt-4o"}}}
+```
+
+- `kind: 0`: initial state, replaces everything with `v`
+- `kind: 1`: sets the value at key path `k` to `v`
+- `kind: 2`: appends `v` to the array at key path `k`
+
+A numeric `kind` on the first line identifies this format; CLI/agent events have a string `type` instead. Replay it with the shared `applyDelta()` in `src/tokenEstimation.ts` rather than reading single lines in isolation.
 
 ## JSONL File Structure (Copilot CLI)
 

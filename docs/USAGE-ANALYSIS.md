@@ -132,13 +132,13 @@ See [features/TOOL-CURATION.md](features/TOOL-CURATION.md) for the full referenc
 
 The extension analyzes two types of session files:
 
-1. **JSON files** (`.json`): Standard VS Code Copilot Chat sessions
+1. **JSON files** (`.json`): VS Code Copilot Chat sessions stored as one JSON document
    - Located in: `{AppData}/{VSCodeVariant}/User/workspaceStorage/*/chatSessions/*.json`
    - Contains structured request/response pairs with detailed metadata
 
-2. **JSONL files** (`.jsonl`): Copilot CLI and Agent mode sessions
-   - Located in: `~/.copilot/session-state/*.jsonl`
-   - Each line is a separate JSON event (user messages, assistant responses, tool calls)
+2. **JSONL files** (`.jsonl`): VS Code Copilot Chat sessions stored as a delta log, and Copilot CLI and Agent mode sessions
+   - Located in: `{AppData}/{VSCodeVariant}/User/workspaceStorage/*/chatSessions/*.jsonl` and `~/.copilot/session-state/*.jsonl`
+   - Each line is a separate JSON event (a change to the chat session, or a user message, assistant response or tool call)
 
 ### Time Periods
 

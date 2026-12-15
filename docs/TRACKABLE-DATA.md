@@ -13,9 +13,9 @@ This document describes what data can be extracted and tracked from GitHub Copil
 The extension scans multiple locations for session files:
 
 ### VS Code Variants
-- **Workspace sessions**: `{AppData}/{VSCodeVariant}/User/workspaceStorage/{workspaceId}/chatSessions/*.json`
-- **Global sessions**: `{AppData}/{VSCodeVariant}/User/globalStorage/emptyWindowChatSessions/*.json`
-- **Copilot Chat global**: `{AppData}/{VSCodeVariant}/User/globalStorage/github.copilot-chat/**/*.json`
+- **Workspace sessions**: `{AppData}/{VSCodeVariant}/User/workspaceStorage/{workspaceId}/chatSessions/*.{json,jsonl}`
+- **Global sessions**: `{AppData}/{VSCodeVariant}/User/globalStorage/emptyWindowChatSessions/*.{json,jsonl}`
+- **Copilot Chat global**: `{AppData}/{VSCodeVariant}/User/globalStorage/github.copilot-chat/**/*.{json,jsonl}`
 
 Supported variants: Code (Stable), Code - Insiders, Code - Exploration, VSCodium, Cursor
 
@@ -43,10 +43,10 @@ Supported variants: Code (Stable), Code - Insiders, Code - Exploration, VSCodium
 ## File Formats
 
 ### JSON Files (.json)
-Standard VS Code Copilot Chat sessions with structured request/response pairs.
+VS Code Copilot Chat sessions stored as one JSON document with structured request/response pairs.
 
 ### JSONL Files (.jsonl)
-Copilot CLI and Agent mode sessions - one JSON event per line.
+VS Code Copilot Chat sessions stored as a delta log, and Copilot CLI and Agent mode sessions - one JSON event per line.
 
 ## Currently Tracked Metrics
 

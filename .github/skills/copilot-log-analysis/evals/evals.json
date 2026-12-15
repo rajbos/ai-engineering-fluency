@@ -5,13 +5,14 @@
       "id": "session-file-locations",
       "name": "knows where Copilot session log files live",
       "prompt": "I want to find all GitHub Copilot session log files on a Linux developer machine so I can analyze token usage. Which file paths and file formats should I look at? Cover VS Code Chat, Copilot CLI, JetBrains, Gemini CLI, and Antigravity sessions.",
-      "expected_output": "The response lists workspaceStorage chatSessions .json files under the VS Code user directory, ~/.copilot/session-state/*.jsonl for Copilot CLI, ~/.copilot/jb/{conversationId}/partition-{n}.jsonl for JetBrains, ~/.gemini/tmp/{project}/chats/session-*.jsonl for Gemini CLI, and the Antigravity transcript.jsonl under ~/.gemini/antigravity/brain/, distinguishing .json (VS Code Chat) from .jsonl (CLI/agent) formats.",
+      "expected_output": "The response lists workspaceStorage chatSessions .json and .jsonl files under the VS Code user directory, ~/.copilot/session-state/*.jsonl for Copilot CLI, ~/.copilot/jb/{conversationId}/partition-{n}.jsonl for JetBrains, ~/.gemini/tmp/{project}/chats/session-*.jsonl for Gemini CLI, and the Antigravity transcript.jsonl under ~/.gemini/antigravity/brain/, distinguishing .json (one JSON document per file, VS Code Chat only) from .jsonl (one JSON event per line, used by VS Code Chat delta logs and by the CLI/agent sessions).",
       "assertions": [
-        "The output mentions VS Code Chat session .json files under workspaceStorage (chatSessions) in the VS Code user data directory.",
+        "The output mentions VS Code Chat session files under workspaceStorage (chatSessions) in the VS Code user data directory.",
         "The output identifies ~/.copilot/session-state/ as the location of Copilot CLI .jsonl sessions.",
         "The output identifies ~/.copilot/jb/ as the location of JetBrains Copilot session partition .jsonl files.",
         "The output identifies a Gemini CLI session location under ~/.gemini/tmp/ with session .jsonl files.",
-        "The output distinguishes the .json format (VS Code Copilot Chat) from the .jsonl format (CLI/agent style, one JSON event per line)."
+        "The output states that VS Code Copilot Chat sessions can be stored as either .json or .jsonl files.",
+        "The output distinguishes the .json format (a single JSON document per file) from the .jsonl format (one JSON event per line)."
       ]
     },
     {
