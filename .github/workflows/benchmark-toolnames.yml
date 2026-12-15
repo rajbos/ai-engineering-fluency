@@ -10,9 +10,7 @@ on:
       models:
         description: "Ollama models, separated by spaces; the others are compared with the first"
         required: true
-        default: "qwen2.5:1.5b qwen3:1.7b gemma3:1b"
-  push:  # temporary, until this workflow is on main
-    branches: [claude/eager-tu-526156]
+        default: "qwen2.5:1.5b qwen3:1.7b"
 
 permissions:
   contents: read
@@ -37,7 +35,7 @@ jobs:
 
       - name: Compare the models
         env:
-          MODELS: ${{ inputs.models || 'qwen2.5:1.5b qwen3:1.7b' }}
+          MODELS: ${{ inputs.models }}
         run: |
           read -ra models <<< "$MODELS"
           python3 .github/scripts/benchmark_toolnames.py "${models[@]}"
