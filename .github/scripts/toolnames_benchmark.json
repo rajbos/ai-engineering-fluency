@@ -259,8 +259,7 @@
   {
     "pr": 1582,
     "corrected": {
-      "mcp__claude-in-chrome__navigate": "Claude in Chrome: Navigate",
-      "mcp__claude-in-chrome__tabs_context_mcp": "Claude in Chrome: Tabs Context"
+      "mcp__claude-in-chrome__navigate": "Claude in Chrome: Navigate"
     }
   },
   {
@@ -441,7 +440,6 @@
       "initial_instructions": "Initial Instructions",
       "insert_after_symbol": "Insert After Symbol",
       "interrupt_agent": "Interrupt Agent",
-      "js": "JavaScript",
       "lint_files": "Lint Files",
       "list_database_connections": "List Database Connections",
       "list_debug_sessions": "List Debug Sessions",
@@ -486,7 +484,6 @@
     "accepted": {
       "agent_manager": "Agent Manager",
       "background_process": "Background Process",
-      "gitea-mcp_get_me": "Gitea MCP: Get Me",
       "mssql-dab_describe_entities": "MSSQL DAB: Describe Entities",
       "mssql-dab_read_records": "MSSQL DAB: Read Records",
       "plan_exit": "Plan Exit",

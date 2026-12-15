@@ -13,8 +13,9 @@ one case per PR. "corrected" names were changed or added by the maintainer, so
 the current model got most of them wrong; "accepted" names are model output that
 was merged unchanged, which favours the model that wrote it (qwen2.5:1.5b until
 December 2026). Read the two groups separately. Left out are names that are
-wrong, that break the prompt's own rules, that another id already uses, or that
-name a server in a way the id cannot tell.
+wrong, that break the prompt's own rules, that another id already uses, that
+name a server in a way the id cannot tell, or that the checks in name_tools
+never produce, even from a model that answers with the reviewed name.
 """
 
 import argparse

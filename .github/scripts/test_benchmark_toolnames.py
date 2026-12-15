@@ -74,7 +74,7 @@ class ScoreTests(unittest.TestCase):
 
 
 class FixtureTests(unittest.TestCase):
-    def test_cases_are_unique_valid_and_attainable(self) -> None:
+    def test_cases_are_unique_and_valid(self) -> None:
         cases = json.loads(CASES_PATH.read_text(encoding="utf-8"))
         names: dict[str, str] = {}
         for case in cases:
