@@ -43,6 +43,9 @@
  *
  * When GITHUB_OUTPUT is set, `has_report`, `has_changes` and `attachments` are
  * appended to it so the workflow can decide whether to post at all.
+ * `has_changes` is also true when the report records failed renders
+ * (`renderFailures`): the screenshots could not be compared, which is something
+ * to tell the reviewer, never an all-clear to stay quiet about.
  *
  * Exit codes: 0 always on a rendered or deliberately empty result, 2 on a
  * usage error. A missing report is not an error — the diff step may have
@@ -166,15 +169,18 @@ function safeAlt(text) {
  * something to Markdown or HTML.
  */
 function safeId(text) {
+  // Report fields are untrusted JSON: an object without toString would make String() throw.
+  if (typeof text !== 'string' && typeof text !== 'number') return '';
   return String(text).replace(/[^A-Za-z0-9_.-]+/g, '_').slice(0, 80);
 }
 
-function safeText(text) {
+function safeText(text, limit = 120) {
+  if (typeof text !== 'string' && typeof text !== 'number') return '';
   return String(text)
     .replace(/[<>|`\\[\]()@#*_~\r\n]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 120);
+    .slice(0, limit);
 }
 
 function formatPercent(value) {
@@ -219,6 +225,110 @@ function normalizeComparison(raw) {
     current: file(raw.current),
     diff: file(raw.diff),
   };
+}
+
+const THEMES = ['dark', 'light', 'hc', 'hc-light'];
+const MAX_FAILURES = 200;
+const MAX_COUNT = 1e6;
+// Long enough to keep the tail of a Playwright message, where the timeout is named.
+const MAX_REASON = 300;
+
+/** safeText for a free-form reason, without anything GitHub would turn into a link. */
+function safeReason(text) {
+  return safeText(String(text).replace(/:\/\//g, ': ').replace(/\bwww\./gi, 'www '), MAX_REASON);
+}
+
+const count = (v) => (Number.isFinite(v) ? Math.min(MAX_COUNT, Math.max(0, Math.floor(v))) : 0);
+
+/**
+ * The `renderFailures` block of report.json, reduced to inert values: counts are
+ * bounded integers, ids and themes are allowlisted, reasons go through safeText
+ * and are length-bounded. Returns null when there is no (usable) record, or the
+ * record says nothing failed.
+ */
+function normalizeRenderFailures(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const side = (v) => {
+    const o = v && typeof v === 'object' ? v : {};
+    return {
+      failed: count(o.failed),
+      total: count(o.total),
+      error: typeof o.error === 'string' ? safeReason(o.error) : '',
+    };
+  };
+  const baseline = side(raw.baseline);
+  const current = side(raw.current);
+  const stopped = typeof raw.error === 'string' ? safeReason(raw.error) : '';
+  const failures = (Array.isArray(raw.failures) ? raw.failures.slice(0, MAX_FAILURES) : [])
+    .filter((f) => f && typeof f === 'object')
+    .map((f) => ({
+      side: f.side === 'baseline' ? 'baseline' : 'current',
+      view: safeId(f.view || ''),
+      state: f.state ? safeId(f.state) : null,
+      theme: THEMES.includes(f.theme) ? f.theme : 'dark',
+      reason: typeof f.reason === 'string' ? safeReason(f.reason) : '',
+    }))
+    .filter((f) => f.view);
+  // The counts are the record; the list is only a bounded sample of it.
+  if (baseline.failed + current.failed === 0 && !baseline.error && !current.error && !stopped && failures.length === 0) return null;
+  return { baseline, current, failures, error: stopped };
+}
+
+/** "click timed out after 2000 ms" for a Playwright timeout, otherwise the reason itself. */
+function summarizeReason(reason) {
+  const timeout = /Timeout (\d{1,7})ms exceeded/.exec(reason);
+  if (timeout) {
+    const step = /could not (click|type|press|change)/.exec(reason);
+    return `${step ? step[1] : 'a step'} timed out after ${timeout[1]} ms`;
+  }
+  return reason || 'no reason recorded';
+}
+
+/** Most common reason among the sampled failures, with how many of the sample share it. */
+function topReason(failures) {
+  const tally = new Map();
+  for (const f of failures) {
+    const reason = summarizeReason(f.reason);
+    // Counted by the summarized reason itself: a timeout summary already drops the varying slide
+    // ids, while two different missing bundles stay two different reasons.
+    const entry = tally.get(reason) || { reason, n: 0 };
+    entry.n += 1;
+    tally.set(reason, entry);
+  }
+  return [...tally.values()].sort((a, b) => b.n - a.n)[0] || null;
+}
+
+/** The warning block placed under the heading when webview renders failed. */
+function renderFailureWarning(rf, opts) {
+  const total = rf.baseline.failed + rf.current.failed;
+  const sampled = rf.failures.length < total;
+  const lines = ['> [!WARNING]'];
+  if (total > 0) {
+    lines.push(`> The webview screenshots could not be compared on this push: ${total} render${total === 1 ? '' : 's'} failed (${rf.baseline.failed} baseline, ${rf.current.failed} current), so they are missing from this comment. Nothing here says the views are unchanged.`);
+  } else {
+    lines.push('> The webview screenshots could not be compared on this push: the render did not finish, so they are missing from this comment. Nothing here says the views are unchanged.');
+  }
+  if (rf.error) lines.push(`> The visual diff stopped: ${rf.error}`);
+  for (const name of ['baseline', 'current']) {
+    if (rf[name].error) lines.push(`> The ${name} render stopped: ${rf[name].error}`);
+  }
+  const top = topReason(rf.failures);
+  if (top) {
+    const share = sampled ? `${top.n} of the ${rf.failures.length} listed` : `${top.n} of ${total}`;
+    lines.push(`> Most common reason: ${top.reason} (${share}).`);
+  }
+  const perView = new Map();
+  for (const f of rf.failures) perView.set(f.view, (perView.get(f.view) || 0) + 1);
+  const views = [...perView.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  if (views.length > 0) {
+    const shown = views.slice(0, 10).map(([view, n]) => `\`${view}\` (${n})`).join(', ');
+    const more = views.length > 10 ? ` and ${views.length - 10} more` : '';
+    const note = sampled ? ` (counts are from the first ${rf.failures.length} of ${total} failures, so the real totals are higher)` : '';
+    lines.push(`> Affected views: ${shown}${more}${note}.`);
+  }
+  lines.push('> This is usually runner load: re-running the failed job often fixes it.' +
+    (opts.runUrl ? ` See the [workflow run](${opts.runUrl}) for the log.` : ''), '');
+  return lines;
 }
 
 /**
@@ -349,14 +459,20 @@ function renderImages(lines, shown, plan, titles) {
 }
 
 function renderBody(report, opts, titles, plan, { withImages }) {
-  const { summary, comparisons } = report;
+  const { summary, comparisons, renderFailures } = report;
   const lines = [`<!-- ${opts.marker} -->`, '## 📸 Webview screenshots', ''];
+  if (renderFailures) lines.push(...renderFailureWarning(renderFailures, opts));
 
   const total = comparisons.length;
   const noChanges = summary.changed === 0 && summary.added === 0 && summary.removed === 0;
   const baseNote = opts.base ? ` against the merge base \`${opts.base.slice(0, 12)}\`` : '';
 
-  if (noChanges) {
+  if (noChanges && renderFailures) {
+    // Never the all-clear: what could not be rendered was not compared.
+    lines.push(total > 0
+      ? `The ${total} screenshots that could be compared are pixel-identical${baseNote}; the webview screenshots are not part of that.`
+      : 'No screenshots could be compared.', '');
+  } else if (noChanges) {
     lines.push(`No visual changes: all ${total} view screenshots are pixel-identical${baseNote}.`, '');
   } else {
     const parts = [];
@@ -459,14 +575,17 @@ function main() {
   const roots = { root: opts.screenshots };
 
   const plan = planAttachments(comparisons, roots, opts.maxAttachments, titles);
-  const hasChanges = summary.changed + summary.added + summary.removed > 0;
+  const renderFailures = normalizeRenderFailures(report.renderFailures);
+  // A report that records failed renders is worth a comment even with no visual change.
+  const hasChanges = summary.changed + summary.added + summary.removed > 0 || renderFailures !== null;
+  const body = { summary, comparisons, renderFailures };
 
-  fs.writeFileSync(path.join(opts.outDir, 'comment.md'), renderBody({ summary, comparisons }, opts, titles, plan, { withImages: true }));
-  fs.writeFileSync(path.join(opts.outDir, 'comment-plain.md'), renderBody({ summary, comparisons }, opts, titles, plan, { withImages: false }));
+  fs.writeFileSync(path.join(opts.outDir, 'comment.md'), renderBody(body, opts, titles, plan, { withImages: true }));
+  fs.writeFileSync(path.join(opts.outDir, 'comment-plain.md'), renderBody(body, opts, titles, plan, { withImages: false }));
   fs.writeFileSync(path.join(opts.outDir, 'attachments.txt'),
     plan.attachments.map((f) => `${f.file}#${safeAlt(f.alt)}`).join('\n') + (plan.attachments.length ? '\n' : ''));
 
-  console.log(`${hasChanges ? 'Visual changes found' : 'No visual changes'}: ${summary.changed} changed, ${summary.added} added, ${summary.removed} removed, ${summary.unchanged} unchanged.`);
+  console.log(`${renderFailures ? 'Render failures recorded' : hasChanges ? 'Visual changes found' : 'No visual changes'}: ${summary.changed} changed, ${summary.added} added, ${summary.removed} removed, ${summary.unchanged} unchanged.`);
   console.log(`${plan.attachments.length} screenshot(s) to attach; comment written to ${opts.outDir}/comment.md`);
   emit('has_report', 'true');
   emit('has_changes', String(hasChanges));
@@ -484,4 +603,4 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { planAttachments, renderBody, resolveAttachment, normalizeComparison, safeAlt, safeId, safeText };
+module.exports = { normalizeRenderFailures, planAttachments, renderBody, resolveAttachment, normalizeComparison, safeAlt, safeId, safeText };
