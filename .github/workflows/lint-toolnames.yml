@@ -61,7 +61,7 @@ jobs:
 
       - name: Run unit tests
         run: |
-          for suite in toolnames_utils format_toolnames generate_toolnames sync_toolnames; do
+          for suite in toolnames_utils format_toolnames generate_toolnames benchmark_toolnames sync_toolnames; do
             python3 ".github/scripts/test_${suite}.py" -v
           done
 

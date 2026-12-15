@@ -1,0 +1,876 @@
+[
+  {
+    "pr": 879,
+    "accepted": {
+      "browser_wait_for": "Browser Wait For",
+      "explore_subagent": "Explore Subagent",
+      "handle_dialog": "Handle Dialog"
+    }
+  },
+  {
+    "pr": 920,
+    "accepted": {
+      "google_research": "Google Research",
+      "task_execution": "Task Execution"
+    }
+  },
+  {
+    "pr": 951,
+    "accepted": {
+      "FindDatabaseObjectsThat": "Find Database Objects That",
+      "GetTableColumnNames": "Get Table Column Names",
+      "SearchSchemasForOnePartName": "Search Schemas For One Part Name",
+      "ValidateGeneratedTSQL": "Validate Generated T-SQL",
+      "codesearch": "CodeSearch"
+    }
+  },
+  {
+    "pr": 1037,
+    "accepted": {
+      "mcp__linear__authenticate": "Linear MCP: Authenticate",
+      "mcp__linear__get_issue": "Linear MCP: Get Issue",
+      "mcp__linear__list_issues": "Linear MCP: List Issues",
+      "mcp__linear__list_teams": "Linear MCP: List Teams",
+      "mcp__linear__save_issue": "Linear MCP: Save Issue",
+      "debugger_evaluate_expressions": "Debugger Evaluate Expressions",
+      "debugger_get_output_window_text": "Debugger Get Output Window Text",
+      "get_symbols": "Get Symbols",
+      "lookup_vs": "Lookup VS"
+    }
+  },
+  {
+    "pr": 1038,
+    "corrected": {
+      "mcp__microsoft-docs-learn__microsoft_docs_fetch": "Microsoft Learn MCP: Microsoft Docs Fetch",
+      "mcp__microsoft-docs-learn__microsoft_docs_search": "Microsoft Learn MCP: Microsoft Docs Search"
+    }
+  },
+  {
+    "pr": 1252,
+    "accepted": {
+      "vote_memory": "Vote Memory"
+    }
+  },
+  {
+    "pr": 1297,
+    "corrected": {
+      "copilot_listCodeUsages": "Copilot: List Code Usages"
+    }
+  },
+  {
+    "pr": 1314,
+    "corrected": {
+      "__auto_compact__": "Auto Compact"
+    }
+  },
+  {
+    "pr": 1326,
+    "accepted": {
+      "glob_search": "Glob Search"
+    }
+  },
+  {
+    "pr": 1329,
+    "accepted": {
+      "codebase": "Codebase",
+      "invoke_subagent": "Invoke Subagent",
+      "list_permissions": "List Permissions",
+      "manage_task": "Manage Task",
+      "mcp__ccd_session__mark_chapter": "CCD Session: Mark Chapter",
+      "multi_replace_file_content": "Multi-Replace File Content",
+      "read_currently_open_file": "Read Currently Open File",
+      "replace_file_content": "Replace File Content",
+      "run_command": "Run Command",
+      "schedule": "Schedule",
+      "view_file": "View File",
+      "write_to_file": "Write To File"
+    }
+  },
+  {
+    "pr": 1335,
+    "accepted": {
+      "handoff": "Handoff"
+    }
+  },
+  {
+    "pr": 1362,
+    "corrected": {
+      "mcp__ccd_session__spawn_task": "CCD Session: Spawn Task"
+    }
+  },
+  {
+    "pr": 1368,
+    "accepted": {
+      "azure-devops-search_code": "Azure DevOps: Search Code",
+      "azure-devops-wiki": "Azure DevOps: Wiki",
+      "azure-devops-wiki_upsert_page": "Azure DevOps: Wiki Upsert Page",
+      "list_canvas_capabilities": "List Canvas Capabilities",
+      "open_canvas": "Open Canvas"
+    }
+  },
+  {
+    "pr": 1381,
+    "accepted": {
+      "subagent": "Subagent"
+    }
+  },
+  {
+    "pr": 1400,
+    "accepted": {
+      "find": "Find"
+    }
+  },
+  {
+    "pr": 1404,
+    "accepted": {
+      "mermaid-chart": "Mermaid Chart",
+      "mermaid-diagram-preview": "Mermaid Diagram Preview",
+      "mermaid-diagram-validator": "Mermaid Diagram Validator"
+    }
+  },
+  {
+    "pr": 1426,
+    "accepted": {
+      "find_symbol": "Find Symbol",
+      "finish_plan": "Finish Plan",
+      "search_text": "Search Text"
+    }
+  },
+  {
+    "pr": 1430,
+    "accepted": {
+      "ask_question": "Ask Question",
+      "create_cpp_performance_test": "Create C++ Performance Test",
+      "profile_unit_test": "Profile Unit Test",
+      "profiler_agent": "Profiler Agent",
+      "run_profiler": "Run Profiler"
+    }
+  },
+  {
+    "pr": 1440,
+    "accepted": {
+      "define_subagent": "Define Subagent",
+      "find_by_name": "Find by Name",
+      "manage_subagents": "Manage Subagents"
+    }
+  },
+  {
+    "pr": 1451,
+    "corrected": {
+      "mcp__computer-use__request_access": "Computer Use: Request Access",
+      "mcp__computer-use__screenshot": "Computer Use: Screenshot"
+    }
+  },
+  {
+    "pr": 1465,
+    "corrected": {
+      "mcp__scheduled-tasks__list_scheduled_tasks": "Scheduled Tasks MCP: List Scheduled Tasks"
+    },
+    "accepted": {
+      "CronList": "Cron List"
+    }
+  },
+  {
+    "pr": 1485,
+    "accepted": {
+      "generate_image": "Generate Image",
+      "read_url_content": "Read URL Content"
+    }
+  },
+  {
+    "pr": 1504,
+    "accepted": {
+      "dart_format": "Dart Format"
+    }
+  },
+  {
+    "pr": 1507,
+    "corrected": {
+      "mcp__scheduled-tasks__create_scheduled_task": "Scheduled Tasks MCP: Create Scheduled Task"
+    }
+  },
+  {
+    "pr": 1509,
+    "accepted": {
+      "Monitor": "Monitor"
+    }
+  },
+  {
+    "pr": 1537,
+    "corrected": {
+      "mcp__scheduled-tasks__update_scheduled_task": "Scheduled Tasks MCP: Update Scheduled Task"
+    },
+    "accepted": {
+      "create_project": "Create Project",
+      "respond_to_session_plan": "Respond To Session Plan",
+      "str_replace": "Str Replace"
+    }
+  },
+  {
+    "pr": 1562,
+    "accepted": {
+      "cache_docs": "Cache Docs",
+      "call_agent": "Call Agent",
+      "delegate_task": "Delegate Task",
+      "diff": "Diff",
+      "get_task_result": "Get Task Result",
+      "git_diff": "Git Diff",
+      "git_status": "Git Status",
+      "http": "HTTP",
+      "jq": "JQ",
+      "lsp_diagnostics": "LSP Diagnostics",
+      "sed_replace": "SED Replace",
+      "update_todo": "Update TODO"
+    }
+  },
+  {
+    "pr": 1572,
+    "corrected": {
+      "microsoft-learn-microsoft_docs_fetch": "Microsoft Learn: Microsoft Docs Fetch"
+    },
+    "accepted": {
+      "record_observation": "Record Observation"
+    }
+  },
+  {
+    "pr": 1574,
+    "corrected": {
+      "search": "Search",
+      "shell": "Shell",
+      "steering": "Steering"
+    },
+    "accepted": {
+      "readFiles": "Read Files"
+    }
+  },
+  {
+    "pr": 1579,
+    "accepted": {
+      "canvas-authoring-compile_canvas": "Canvas Authoring: Compile Canvas",
+      "canvas-authoring-connect": "Canvas Authoring: Connect",
+      "canvas-authoring-describe_control": "Canvas Authoring: Describe Control",
+      "canvas-authoring-get_data_source_schema": "Canvas Authoring: Get Data Source Schema",
+      "canvas-authoring-list_apis": "Canvas Authoring: List APIs",
+      "canvas-authoring-list_controls": "Canvas Authoring: List Controls",
+      "canvas-authoring-list_data_sources": "Canvas Authoring: List Data Sources",
+      "canvas-authoring-sync_canvas": "Canvas Authoring: Sync Canvas"
+    }
+  },
+  {
+    "pr": 1582,
+    "corrected": {
+      "mcp__claude-in-chrome__navigate": "Claude in Chrome: Navigate",
+      "mcp__claude-in-chrome__tabs_context_mcp": "Claude in Chrome: Tabs Context"
+    }
+  },
+  {
+    "pr": 1592,
+    "corrected": {
+      "mcp__Claude_Browser__preview_start": "Claude Browser: Preview Start"
+    }
+  },
+  {
+    "pr": 1595,
+    "corrected": {
+      "mcp__ccd_session__dismiss_task": "CCD Session: Dismiss Task"
+    }
+  },
+  {
+    "pr": 1613,
+    "corrected": {
+      "mcp__plugin_Notion_notion__authenticate": "Notion MCP: Authenticate"
+    }
+  },
+  {
+    "pr": 1617,
+    "corrected": {
+      "Workflow": "Workflow",
+      "atlassian-createJiraIssue": "Atlassian MCP: Create Jira Issue",
+      "github-mcp-server-add_issue_comment": "GitHub MCP: Add Issue Comment",
+      "github-mcp-server-add_reply_to_pull_request_comment": "GitHub MCP: Add Reply to Pull Request Comment",
+      "github-mcp-server-create_pull_request": "GitHub MCP: Create Pull Request",
+      "github-mcp-server-get_me": "GitHub MCP: Get Me",
+      "github-mcp-server-label_write": "GitHub MCP: Label Write",
+      "github-mcp-server-list_issue_types": "GitHub MCP: List Issue Types",
+      "github-mcp-server-list_label": "GitHub MCP: List Label",
+      "github-mcp-server-projects_list": "GitHub MCP: Projects List",
+      "github-mcp-server-pull_request_review_write": "GitHub MCP: Pull Request Review Write",
+      "github-mcp-server-semantic_issue_similarity_search": "GitHub MCP: Semantic Issue Similarity Search",
+      "github-mcp-server-semantic_issues_search": "GitHub MCP: Semantic Issues Search"
+    },
+    "accepted": {
+      "chmod": "Chmod"
+    }
+  },
+  {
+    "pr": 1631,
+    "corrected": {
+      "mcp__Claude_Browser__computer": "Claude Browser: Computer",
+      "mcp__Claude_Browser__find": "Claude Browser: Find",
+      "mcp__Claude_Browser__get_page_text": "Claude Browser: Get Page Text",
+      "mcp__Claude_Browser__navigate": "Claude Browser: Navigate",
+      "mcp__Claude_Browser__preview_list": "Claude Browser: Preview List",
+      "mcp__Claude_Browser__preview_logs": "Claude Browser: Preview Logs",
+      "mcp__Claude_Browser__preview_stop": "Claude Browser: Preview Stop",
+      "mcp__Claude_Browser__read_console_messages": "Claude Browser: Read Console Messages",
+      "mcp__Claude_Browser__read_page": "Claude Browser: Read Page",
+      "mcp__Claude_Browser__tabs_context": "Claude Browser: Tabs Context",
+      "mcp__Claude_Browser__tabs_create": "Claude Browser: Tabs Create",
+      "mcp__Claude_Browser__tabs_select": "Claude Browser: Tabs Select"
+    }
+  },
+  {
+    "pr": 1662,
+    "corrected": {
+      "mcp__dart__analyze_files": "Dart MCP: Analyze Files",
+      "mcp__dart__connect_dart_tooling_daemon": "Dart MCP: Connect Dart Tooling Daemon",
+      "mcp__dart__flutter_driver": "Dart MCP: Flutter Driver",
+      "mcp__dart__get_app_logs": "Dart MCP: Get App Logs",
+      "mcp__dart__get_runtime_errors": "Dart MCP: Get Runtime Errors",
+      "mcp__dart__get_widget_tree": "Dart MCP: Get Widget Tree",
+      "mcp__dart__hot_reload": "Dart MCP: Hot Reload",
+      "mcp__dart__launch_app": "Dart MCP: Launch App",
+      "mcp__dart__list_devices": "Dart MCP: List Devices",
+      "mcp__dart__list_running_apps": "Dart MCP: List Running Apps",
+      "mcp__dart__pub_dev_search": "Dart MCP: Pub Dev Search",
+      "mcp__dart__resolve_workspace_symbol": "Dart MCP: Resolve Workspace Symbol",
+      "mcp__dart__stop_app": "Dart MCP: Stop App"
+    }
+  },
+  {
+    "pr": 1701,
+    "accepted": {
+      "TaskGet": "Task Get",
+      "mcp_mcpsamples_aw_search_instructions": "MCPSamples: Search Instructions"
+    }
+  },
+  {
+    "pr": 1745,
+    "corrected": {
+      "actions-marketplace_resolveActionVersions": "Actions Marketplace MCP: Resolve Action Versions"
+    },
+    "accepted": {
+      "execute_code": "Execute Code",
+      "mcp__Claude_Browser__javascript_tool": "Claude Browser: JavaScript Tool",
+      "mcp__Claude_Browser__resize_window": "Claude Browser: Resize Window",
+      "patch": "Patch",
+      "skill_view": "Skill View"
+    }
+  },
+  {
+    "pr": 1749,
+    "corrected": {
+      "mcp__ccd_session_mgmt__get_session": "CCD Session Management: Get Session",
+      "mcp__ccd_session_mgmt__list_events": "CCD Session Management: List Events"
+    },
+    "accepted": {
+      "Grace": "Grace",
+      "ReportFindings": "Report Findings"
+    }
+  },
+  {
+    "pr": 1756,
+    "corrected": {
+      "mcp_azure_mcp_ser_compute": "Azure MCP: Compute"
+    },
+    "accepted": {
+      "get_instructions": "Get Instructions",
+      "get_scenarios": "Get Scenarios",
+      "get_state": "Get State"
+    }
+  },
+  {
+    "pr": 1774,
+    "accepted": {
+      "configure_python_notebook": "Configure Python Notebook"
+    }
+  },
+  {
+    "pr": 1775,
+    "accepted": {
+      "ShareOnboardingGuide": "Share Onboarding Guide",
+      "append": "Append",
+      "controlProcess": "Control Process",
+      "delete": "Delete",
+      "displayError": "Display Error",
+      "getDiagnostics": "Get Diagnostics",
+      "getProcessOutput": "Get Process Output",
+      "invokeSubAgent": "Invoke Sub-Agent",
+      "listProcesses": "List Processes",
+      "readCode": "Read Code",
+      "remote_web_search": "Remote Web Search",
+      "replace": "Replace",
+      "specAgent": "Spec Agent",
+      "subagent_response": "Subagent Response",
+      "taskStatus": "Task Status",
+      "wait": "Wait"
+    }
+  },
+  {
+    "pr": 1788,
+    "corrected": {
+      "mcp__ccd_session_mgmt__list_sessions": "CCD Session Management: List Sessions",
+      "mcp__ccd_session_mgmt__search_session_transcripts": "CCD Session Management: Search Session Transcripts"
+    }
+  },
+  {
+    "pr": 1824,
+    "corrected": {
+      "mcp__claude-in-chrome__browser_batch": "Claude in Chrome: Browser Batch"
+    }
+  },
+  {
+    "pr": 1835,
+    "accepted": {
+      "get_current_session": "Get Current Session",
+      "get_session_context": "Get Session Context",
+      "listComments": "List Comments",
+      "list_sessions": "List Sessions",
+      "problems": "Problems"
+    }
+  },
+  {
+    "pr": 1838,
+    "accepted": {
+      "findTests": "Find Tests",
+      "find_declaration": "Find Declaration",
+      "find_implementations": "Find Implementations",
+      "find_referencing_symbols": "Find Referencing Symbols",
+      "followup_task": "Follow-up Task",
+      "get_variables": "Get Variables",
+      "initial_instructions": "Initial Instructions",
+      "insert_after_symbol": "Insert After Symbol",
+      "interrupt_agent": "Interrupt Agent",
+      "js": "JavaScript",
+      "lint_files": "Lint Files",
+      "list_database_connections": "List Database Connections",
+      "list_debug_sessions": "List Debug Sessions",
+      "list_memories": "List Memories",
+      "load_workspace_dependencies": "Load Workspace Dependencies",
+      "open_file_in_editor": "Open File in Editor",
+      "post_edit_quality_check": "Post Edit Quality Check",
+      "read_memory": "Read Memory",
+      "reformat_file": "Reformat File",
+      "rename_symbol": "Rename Symbol",
+      "replace_in_files": "Replace In Files",
+      "replace_symbol_body": "Replace Symbol Body",
+      "run": "Run",
+      "safe_delete_symbol": "Safe Delete Symbol",
+      "search_file": "Search File",
+      "search_for_pattern": "Search for Pattern",
+      "search_regex": "Search Regex",
+      "search_symbol": "Search Symbol",
+      "shell_command": "Shell Command",
+      "skill_search": "Skill Search",
+      "spawn_agent": "Spawn Agent",
+      "update_plan": "Update Plan",
+      "wait_agent": "Wait Agent"
+    }
+  },
+  {
+    "pr": 1848,
+    "accepted": {
+      "archive_session": "Archive Session",
+      "reply_and_resolve_review_thread": "Reply And Resolve Review Thread",
+      "save_session_automation": "Save Session Automation"
+    }
+  },
+  {
+    "pr": 1936,
+    "accepted": {
+      "run_workflow": "Run Workflow"
+    }
+  },
+  {
+    "pr": 2001,
+    "accepted": {
+      "agent_manager": "Agent Manager",
+      "background_process": "Background Process",
+      "gitea-mcp_get_me": "Gitea MCP: Get Me",
+      "mssql-dab_describe_entities": "MSSQL DAB: Describe Entities",
+      "mssql-dab_read_records": "MSSQL DAB: Read Records",
+      "plan_exit": "Plan Exit",
+      "zai-vision_analyze_image": "ZAI Vision: Analyze Image"
+    }
+  },
+  {
+    "pr": 2126,
+    "corrected": {
+      "ccd_pr": "CCD PR",
+      "ccd_session_mgmt": "CCD Session Management",
+      "mcp__ccd_pr__get_status": "CCD PR: Get Status",
+      "mcp__ccd_session_mgmt__send_message": "CCD Session Management: Send Message",
+      "mcp__ccd_session_mgmt__unarchive_session": "CCD Session Management: Unarchive Session"
+    },
+    "accepted": {
+      "Claude_Browser": "Claude Browser",
+      "ExitWorktree": "Exit Worktree"
+    }
+  },
+  {
+    "pr": 2142,
+    "corrected": {
+      "mcp__terminal__read_terminal": "Terminal: Read Terminal"
+    },
+    "accepted": {
+      "jarvis": "Jarvis"
+    }
+  },
+  {
+    "pr": 2156,
+    "corrected": {
+      "ccd_view": "CCD View",
+      "mcp__ccd_view__show_pane": "CCD View: Show Pane"
+    },
+    "accepted": {
+      "SearchPlugins": "Search Plugins"
+    }
+  },
+  {
+    "pr": 2157,
+    "corrected": {
+      "get_web_pages": "Get Web Pages"
+    }
+  },
+  {
+    "pr": 2168,
+    "corrected": {
+      "desktop-comma": "Desktop Commander",
+      "markitdown": "MarkItDown",
+      "mcp_desktop-comma_read_file": "Desktop Commander: Read File",
+      "mcp_desktop-comma_write_file": "Desktop Commander: Write File",
+      "mcp_desktop-comma_write_pdf": "Desktop Commander: Write PDF",
+      "mcp_markitdown_convert_to_markdown": "MarkItDown: Convert to Markdown"
+    }
+  },
+  {
+    "pr": 2169,
+    "accepted": {
+      "request_user_input": "Request User Input",
+      "write_stdin": "Write StdIn"
+    }
+  },
+  {
+    "pr": 2175,
+    "accepted": {
+      "github": "GitHub"
+    }
+  },
+  {
+    "pr": 2224,
+    "corrected": {
+      "ccd_host": "CCD Host",
+      "mcp__ccd_host__sync_with_base_branch": "CCD Host: Sync With Base Branch",
+      "mcp__ccd_pr__bind_pr": "CCD PR: Bind PR",
+      "mcp__ccd_pr__set_monitor": "CCD PR: Set Monitor"
+    }
+  },
+  {
+    "pr": 2263,
+    "accepted": {
+      "get_main_session_transcript": "Get Main Session Transcript"
+    }
+  },
+  {
+    "pr": 2275,
+    "corrected": {
+      "mcp__ccd_session__read_widget_context": "CCD Session: Read Widget Context"
+    }
+  },
+  {
+    "pr": 2282,
+    "accepted": {
+      "list_workflows": "List Workflows",
+      "run_dynamic_workflow": "Run Dynamic Workflow"
+    }
+  },
+  {
+    "pr": 2331,
+    "corrected": {
+      "Azure-MCP-applens": "Azure MCP: App Lens",
+      "Azure-MCP-deploy": "Azure MCP: Deploy",
+      "Azure-MCP-policy": "Azure MCP: Policy",
+      "Azure-MCP-resourcehealth": "Azure MCP: Resource Health"
+    },
+    "accepted": {
+      "answer_session_input": "Answer Session Input",
+      "check_panel_open": "Check Panel Open",
+      "data_analysis_best_practice": "Data Analysis Best Practice",
+      "getPythonExecutableCommand": "Get Python Executable Command",
+      "get_table_schema": "Get Table Schema",
+      "installPythonPackage": "Install Python Package",
+      "read_rows": "Read Rows",
+      "respond_to_session_plan_v2": "Respond to Session Plan v2",
+      "usages": "Usages"
+    }
+  },
+  {
+    "pr": 2335,
+    "accepted": {
+      "add_artifact_or_reference": "Add Artifact or Reference"
+    }
+  },
+  {
+    "pr": 2350,
+    "corrected": {
+      "reply_to_review_thread": "Reply to review thread"
+    },
+    "accepted": {
+      "semantic_code_search": "Semantic Code Search"
+    }
+  },
+  {
+    "pr": 2357,
+    "accepted": {
+      "pylance": "Pylance",
+      "request_user_input_async": "Request User Input Async"
+    }
+  },
+  {
+    "pr": 2378,
+    "accepted": {
+      "rename_chat": "Rename Chat"
+    }
+  },
+  {
+    "pr": 2382,
+    "accepted": {
+      "ccd_sidebar": "CCD Sidebar",
+      "mcp__ccd_sidebar__mark_completed": "CCD Sidebar: Mark Completed"
+    }
+  },
+  {
+    "pr": 2443,
+    "accepted": {
+      "read_project_file": "Read Project File"
+    }
+  },
+  {
+    "pr": 2444,
+    "corrected": {
+      "appmod-check-quota": "App Modernization: Check Quota",
+      "appmod-debug-app-in-browser": "App Modernization: Debug App in Browser",
+      "appmod-get-available-region": "App Modernization: Get Available Region",
+      "appmod-get-available-region-sku": "App Modernization: Get Available Region SKU",
+      "appmod-get-iac-rules": "App Modernization: Get IAC Rules",
+      "mcp_azure_mcp_ser_applens": "Azure MCP: Applens",
+      "mcp_azure_mcp_ser_azd": "Azure MCP: AZD",
+      "mcp_azure_mcp_ser_monitor": "Azure MCP: Monitor",
+      "mcp_azure_mcp_ser_quota": "Azure MCP: Quota"
+    },
+    "accepted": {
+      "lexical_code_search": "Lexical Code Search",
+      "tavily-mcp": "Tavily MCP",
+      "upgrade": "Upgrade"
+    }
+  },
+  {
+    "pr": 2458,
+    "corrected": {
+      "ccd_turn": "CCD Turn",
+      "mcp__ccd_turn__wrap_up": "CCD Turn: Wrap Up"
+    }
+  },
+  {
+    "pr": 2496,
+    "corrected": {
+      "stepsecurity": "StepSecurity",
+      "stepsecurity-list_outbound_calls_in_run": "StepSecurity: List Outbound Calls in Run",
+      "stepsecurity-list_recent_workflow_runs": "StepSecurity: List Recent Workflow Runs"
+    },
+    "accepted": {
+      "analyze_anomalous_calls_by_process": "Analyze Anomalous Calls by Process",
+      "check_python_package_on_dev_machines": "Check Python Package on Dev Machines",
+      "export_workflow_actions": "Export Workflow Actions",
+      "get_actions_policy": "Get Actions Policy",
+      "get_control_detail": "Get Control Detail",
+      "get_dev_machine_inventory_item": "Get Dev Machine Inventory Item",
+      "get_my_tenant": "Get My Tenant",
+      "get_secure_registry_setup": "Get Secure Registry Setup",
+      "list_actions_secrets": "List Actions Secrets",
+      "list_arc_clusters": "List ARC Clusters",
+      "list_detections": "List Detections",
+      "list_github_api_calls_in_run": "List GitHub API Calls in Run",
+      "list_imposter_commit_detections": "List Imposter Commit Detections",
+      "list_outbound_calls_in_run": "List Outbound Calls in Run",
+      "list_repo_agent_skills": "List Repo Agent Skills",
+      "list_secrets_in_build_log": "List Secrets in Build Log",
+      "list_suspicious_process_events": "List Suspicious Process Events",
+      "preview_suppression_rule": "Preview Suppression Rule"
+    }
+  },
+  {
+    "pr": 2504,
+    "accepted": {
+      "claude-in-chrome": "Claude in Chrome",
+      "mcp__ccd_session__start_session": "CCD Session: Start Session",
+      "mcp__ccd_turn__update_plan": "CCD Turn: Update Plan",
+      "mcp__terminal__run_in_terminal": "Terminal: Run In Terminal"
+    }
+  },
+  {
+    "pr": 2531,
+    "accepted": {
+      "list_repositories": "List Repositories"
+    }
+  },
+  {
+    "pr": 2551,
+    "accepted": {
+      "relay_session_input": "Relay Session Input"
+    }
+  },
+  {
+    "pr": 2562,
+    "accepted": {
+      "openFile": "Open File"
+    }
+  },
+  {
+    "pr": 2584,
+    "accepted": {
+      "add_repository": "Add Repository",
+      "mcp__ccd_pr__set_auto_merge": "CCD PR: Set Auto Merge",
+      "publish_chat_update": "Publish Chat Update",
+      "set_regular_project_onboarding": "Set Regular Project Onboarding"
+    }
+  },
+  {
+    "pr": 2592,
+    "corrected": {
+      "pylance-mcp-pro-get_completions": "Pylance MCP Pro: Get Completions",
+      "pylance-mcp-pro-get_hover": "Pylance MCP Pro: Get Hover",
+      "pylance-mcp-pro-get_definition": "Pylance MCP Pro: Get Definition",
+      "pylance-mcp-pro-get_references": "Pylance MCP Pro: Get References",
+      "pylance-mcp-pro-rename_symbol": "Pylance MCP Pro: Rename Symbol",
+      "pylance-mcp-pro-get_diagnostics": "Pylance MCP Pro: Get Diagnostics",
+      "pylance-mcp-pro-format_document": "Pylance MCP Pro: Format Document",
+      "pylance-mcp-pro-apply_workspace_edit": "Pylance MCP Pro: Apply Workspace Edit",
+      "pylance-mcp-pro-get_signature_help": "Pylance MCP Pro: Get Signature Help",
+      "pylance-mcp-pro-get_code_actions": "Pylance MCP Pro: Get Code Actions",
+      "pylance-mcp-pro-get_document_symbols": "Pylance MCP Pro: Get Document Symbols",
+      "pylance-mcp-pro-get_workspace_symbols": "Pylance MCP Pro: Get Workspace Symbols",
+      "pylance-mcp-pro-health_check": "Pylance MCP Pro: Health Check"
+    }
+  },
+  {
+    "pr": 2600,
+    "accepted": {
+      "query_library": "Query Library",
+      "search_tool_functions": "Search Tool Functions"
+    }
+  },
+  {
+    "pr": 2614,
+    "accepted": {
+      "game-design": "Game Design",
+      "game-design-get_skill": "Game Design: Get Skill",
+      "game-design-list_skills": "Game Design: List Skills",
+      "openviking": "OpenViking",
+      "openviking-add_skill": "OpenViking: Add Skill",
+      "openviking-find": "OpenViking: Find",
+      "openviking-grep": "OpenViking: Grep",
+      "openviking-health": "OpenViking: Health",
+      "openviking-list": "OpenViking: List",
+      "openviking-privacy_tree": "OpenViking: Privacy Tree",
+      "openviking-privacy_upsert": "OpenViking: Privacy Upsert",
+      "openviking-read": "OpenViking: Read",
+      "openviking-remember": "OpenViking: Remember",
+      "openviking-search": "OpenViking: Search",
+      "openviking-write": "OpenViking: Write"
+    }
+  },
+  {
+    "pr": 2617,
+    "corrected": {
+      "mcp__terminal__stop_terminal_tab": "Terminal: Stop Terminal Tab"
+    }
+  },
+  {
+    "pr": 2695,
+    "accepted": {
+      "enable_computer_use": "Enable Computer Use",
+      "get_syntax_docs": "Get Syntax Docs"
+    }
+  },
+  {
+    "pr": 2731,
+    "accepted": {
+      "io-github-ChromeDevTools-chrome-devtools-mcp-list_pages": "Chrome DevTools: List Pages",
+      "io-github-ChromeDevTools-chrome-devtools-mcp-navigate_page": "Chrome DevTools: Navigate Page",
+      "io-github-ChromeDevTools-chrome-devtools-mcp-resize_page": "Chrome DevTools: Resize Page",
+      "io-github-ChromeDevTools-chrome-devtools-mcp-take_screenshot": "Chrome DevTools: Take Screenshot",
+      "microsoft-playwright-mcp-browser_emulate_media": "Playwright MCP: Browser Emulate Media",
+      "obsidian-second-brain": "Obsidian Second Brain",
+      "obsidian-second-brain-search_notes": "Obsidian Second Brain: Search Notes",
+      "remove_artifact_or_reference": "Remove Artifact or Reference",
+      "set_workspace": "Set Workspace"
+    }
+  },
+  {
+    "pr": 2844,
+    "accepted": {
+      "list_installed_dotnet_versions": "List Installed .NET Versions",
+      "mcp_nuget_mcp_ser_get_latest_package_version": "NuGet: Get Latest Package Version",
+      "mcp_nuget_mcp_ser_get_package_context": "NuGet: Get Package Context",
+      "nuget": "NuGet",
+      "uninstall_system_dotnet_sdk": "Uninstall System .NET SDK"
+    }
+  },
+  {
+    "pr": 2930,
+    "corrected": {
+      "pylance-mcp-server-pylanceImports": "Pylance: Imports",
+      "pylance-mcp-server-pylanceInstalledTopLevelModules": "Pylance: Installed Top-Level Modules",
+      "pylance-mcp-server-pylancePythonEnvironments": "Pylance: Python Environments",
+      "pylance-mcp-server-pylanceRunCodeSnippet": "Pylance: Run Code Snippet"
+    },
+    "accepted": {
+      "report_customization_migration": "Report Customization Migration"
+    }
+  },
+  {
+    "pr": 2938,
+    "accepted": {
+      "Data-Agent-Kit-MCP-get_active_editor_context": "Data Agent Kit MCP: Get Active Editor Context",
+      "Data-Agent-Kit-MCP-get_active_gcp_connection": "Data Agent Kit MCP: Get Active GCP Connection",
+      "Notebooks-MCP-delete_cell": "Notebooks: Delete Cell",
+      "Notebooks-MCP-get_cell_range": "Notebooks: Get Cell Range",
+      "Notebooks-MCP-get_notebook_info": "Notebooks: Get Notebook Info",
+      "Notebooks-MCP-insert_code_cell": "Notebooks: Insert Code Cell",
+      "Notebooks-MCP-insert_markdown_cell": "Notebooks: Insert Markdown Cell",
+      "Notebooks-MCP-list_cells": "Notebooks: List Cells",
+      "Notebooks-MCP-read_cell": "Notebooks: Read Cell",
+      "Notebooks-MCP-replace_cell": "Notebooks: Replace Cell",
+      "Notebooks-MCP-search_cells": "Notebooks: Search Cells"
+    }
+  },
+  {
+    "pr": 2959,
+    "corrected": {
+      "mcp__ccd_host__reveal_path": "CCD Host: Reveal Path",
+      "mcp__claude-in-chrome__switch_browser": "Claude in Chrome: Switch Browser"
+    },
+    "accepted": {
+      "add_repositories": "Add Repositories",
+      "create_persistent_project": "Create Persistent Project",
+      "read_resource": "Read Resource",
+      "update_project_memory": "Update Project Memory"
+    }
+  },
+  {
+    "pr": 2998,
+    "corrected": {
+      "vibe.list_sessions": "Vibe: List Sessions"
+    },
+    "accepted": {
+      "SubagentHandback": "Subagent Handback"
+    }
+  },
+  {
+    "pr": 3104,
+    "corrected": {
+      "mcp__ccd_session_mgmt__archive_session": "CCD Session Management: Archive Session"
+    }
+  }
+]

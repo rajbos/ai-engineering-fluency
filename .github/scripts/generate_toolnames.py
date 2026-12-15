@@ -240,20 +240,21 @@ def _ollama(path: str, payload: dict[str, Any] | None = None, timeout: int = 300
         return json.loads(response.read())
 
 
-def pull_model() -> None:
-    result = _ollama("/api/pull", {"model": MODEL, "stream": False}, timeout=600)
+def pull_model(model: str = MODEL) -> None:
+    result = _ollama("/api/pull", {"model": model, "stream": False}, timeout=600)
     if result.get("status") != "success":
-        raise RuntimeError(f"could not pull {MODEL}: {result}")
-    for model in _ollama("/api/tags").get("models", []):
-        print(f"Model {model['name']} ({model['digest'][:12]})")
+        raise RuntimeError(f"could not pull {model}: {result}")
+    for local in _ollama("/api/tags").get("models", []):
+        print(f"Model {local['name']} ({local['digest'][:12]})")
 
 
-def ask_model(tool_ids: list[str], known: dict[str, str]) -> dict[str, Any]:
+def ask_model(tool_ids: list[str], known: dict[str, str], model: str = MODEL) -> dict[str, Any]:
     answer = _ollama("/api/generate", {
-        "model": MODEL,
+        "model": model,
         "prompt": build_prompt(tool_ids, known),
         "format": response_schema(tool_ids),
         "stream": False,
+        "think": False,  # for models that reason first, such as qwen3
         "options": {"temperature": 0, "seed": 42, "num_ctx": 8192, "num_predict": 2048},
     }).get("response", "")
     print(f"Model response:\n{answer}")

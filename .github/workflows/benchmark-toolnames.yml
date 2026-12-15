@@ -1,0 +1,43 @@
+name: Benchmark Tool Names
+
+# Compares local models for check-toolnames.yml on reviewed tool names, on the
+# same kind of runner that uses the model. Run it by hand before changing MODEL
+# in .github/scripts/generate_toolnames.py; the result is in the job summary.
+
+on:
+  workflow_dispatch:
+    inputs:
+      models:
+        description: "Ollama models, separated by spaces; the others are compared with the first"
+        required: true
+        default: "qwen2.5:1.5b qwen3:1.7b gemma3:1b"
+  push:  # temporary, until this workflow is on main
+    branches: [claude/eager-tu-526156]
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Start Ollama
+        run: bash .github/scripts/start_ollama.sh
+
+      - name: Compare the models
+        env:
+          MODELS: ${{ inputs.models || 'qwen2.5:1.5b qwen3:1.7b gemma3:1b' }}
+        run: |
+          read -ra models <<< "$MODELS"
+          python3 .github/scripts/benchmark_toolnames.py "${models[@]}"
