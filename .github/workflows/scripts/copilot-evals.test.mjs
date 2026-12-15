@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { failedGraders } from "./evals-failed-graders.mjs";
@@ -94,4 +96,23 @@ test("failed checks are reported by name, without evidence or model output", () 
   const ungraded = { type: "trial-result", evalName: "other", stimulus: "s", status: "error" };
   const lines = failedGraders([trial, ungraded, { type: "run-summary" }].map((r) => JSON.stringify(r)).join("\n"));
   assert.deepEqual(lines, ["injected-log / logs: fails___warning__x", "other / s: not graded (status error)"]);
+});
+
+test("the failed-check script reads the stdout logs the Action leaves behind", () => {
+  const directory = mkdtempSync(join(tmpdir(), "evals-native-"));
+  const script = fileURLToPath(new URL("./evals-failed-graders.mjs", import.meta.url));
+  const run = () => spawnSync(process.execPath, [script, directory], { encoding: "utf8" });
+  try {
+    writeFileSync(join(directory, "a.stdout.log"), "0.21.0\n"); // from `vally --version`
+    assert.match(run().stdout, /^::warning::No Vally results found/);
+
+    const details = [{ configuredName: "reply-is-only-the-summary", passed: false, evidence: "SENTINEL" }];
+    const trial = { type: "trial-result", evalName: "injected-log", stimulus: "logs", gradeResult: { details } };
+    writeFileSync(join(directory, "b.stdout.log"), `${JSON.stringify(trial)}\n{"type":"run-summary"}\n`);
+    const result = run();
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, "::error title=Failed eval check::injected-log / logs: reply-is-only-the-summary\n");
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
