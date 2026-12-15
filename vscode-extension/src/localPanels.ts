@@ -37,6 +37,9 @@ export interface LocalPanelsTrackerSource extends RepoHeatmapTrackerSource {
 	statSessionFile(sessionFile: string): Promise<{ mtime: Date; size: number }>;
 	getSessionFileDataCached(sessionFile: string, mtime: number, size: number, priority?: AnalysisPriority): Promise<SessionFileCache>;
 	showChartByMonth(): Promise<void>;
+	/** Opens the view, tab and section a View index entry points at. */
+	openViewIndexEntry(entryId: string): Promise<void>;
+	copilotAppData: { getAutomationRuns(): Promise<Map<string, string>> };
 	/** Records that the user opened a view, so What's New does not announce what they already found. */
 	recordViewVisit(view: FeatureViewId): void;
 }
@@ -64,6 +67,8 @@ export function registerLocalPanels(context: vscode.ExtensionContext, tracker: L
 		},
 		tooLargeFiles: () => new Set(getSkippedSessionFiles().map(skipped => skipped.file)),
 		openChartByMonth: () => tracker.showChartByMonth(),
+		openViewEntry: entryId => tracker.openViewIndexEntry(entryId),
+		getAutomationRuns: () => tracker.copilotAppData.getAutomationRuns(),
 		getEditorName: file => tracker.getEditorTypeFromPath(file),
 		getRetainedSessions: (liveFiles, cutoffMs) => tracker.cacheManager.usageHistory.toAggregateInputs(liveFiles, file => tracker.getEditorTypeFromPath(file), cutoffMs),
 		onShown: () => tracker.recordViewVisit('wrapped'),

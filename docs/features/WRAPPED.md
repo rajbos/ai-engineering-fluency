@@ -49,6 +49,7 @@ A slide is left out when the period has nothing to say for it.
 | How you changed | The first month against the latest: tokens per active day, share of prompts in agent modes, tool calls per session. Needs two months with at least three active days each. |
 | Fluency over time | Year period only. A radar of the six fluency categories that moves from quarter to quarter, the category that gained the most stages, and the overall stage per quarter. See [Fluency per quarter](#fluency-per-quarter) |
 | Month by month | Tokens per month as labelled bars, the biggest month, and the way into **How this was counted**. Needs two months with activity |
+| What to do differently | Up to three slides, one per thing the period suggests changing: what happened, the figures behind it, one thing to try, and a button that opens the dashboard where you can look into it. See [What to do differently](#what-to-do-differently) |
 | That's a wrap | A summary card you can save as a PNG, the whole story as a video, and a one-paragraph text summary to copy |
 
 ## Checking the numbers
@@ -126,14 +127,42 @@ quarter's last day, or up to today for the quarter still running.
 - Only sessions whose log is still on disk can be scored, so early quarters disappear once a
   tool has cleaned up its old logs.
 
+### What to do differently
+
+The closing slides name the few things your sessions suggest doing differently. Each one is a
+pattern the session logs record as it happened, not a judgment of your work. A takeaway needs a
+minimum of evidence before it applies, the three strongest are shown, and a period where nothing
+stands out gets none. The same rules are used for the year, the last 90 days and the last 30
+days, each over its own sessions.
+
+| Takeaway | Applies when | The button opens |
+|---|---|---|
+| Sessions that went cold | You continued sessions at least 5 times after their prompt cache had expired, re-sending at least 1M tokens. The slide shows what writing those tokens again cost over reading them from the cache, at API list prices. Recorded by Claude Code and Claude Desktop | Efficiency › Prompt Cache |
+| Corrections you keep giving | You corrected the AI at least 5 times. A repository is named when 30% or more of the corrections happened in it | Usage Analysis › Corrections |
+| Requests you keep typing | At least 6 sessions opened with a request you had made three times or more. Runs of a Claude Code scheduled task or a GitHub Copilot automation are left out: those are already automated | Usage Analysis › Skill Suggestions |
+| Edits that took a second pass | At least 30 turns in which the AI edited a file, of which 25% or more went back to a file it had just changed (a retry or a self-correction). Two model families are compared when each has 50 edit turns and 5% of all of them, and their one-shot rates are 15 points or more apart | Usage Analysis › Local Model Leaderboard |
+| A tool that keeps failing | A tool with at least 30 recorded outcomes failed 15% of the time or more; of those, the one with the most failed calls. Recorded by Copilot CLI, JetBrains and Claude Code | Usage Analysis › Tool execution reliability |
+| Mostly asking, rarely delegating | At least 30 prompts, under 15% of them in an agent mode (agent, plan, custom agent, or a CLI or desktop agent) | Usage Analysis › Interaction Modes |
+
+The order is by a score from 0 to 1: a fixed weight per takeaway (in the order of the table, 1.0,
+0.9, 0.8, 0.7, 0.6 and, for ask mode, 0.75) times how far the period is past the point where the
+pattern matters most (5% of the estimated spend for the cache, 15% of sessions for corrections,
+20% of sessions for repeated requests, half of the edit turns, 40% of a tool's calls).
+
+The dashboards show your recent sessions (mostly the last 30 days), so their numbers are not
+the period's numbers: they are where you act on the pattern, not where you check the slide.
+
+These slides are for you. They are **left out of the saved image, the video and the copied
+summary**, also because a takeaway can name a repository or a tool.
+
 ## Sharing
 
 Three ways, all from the last slide:
 
 - **Save image** writes the summary card (1080 × 1350 PNG) to a file you choose.
 - **Save video** renders the story to a silent 1920 × 1080 MP4 and asks where to save it. It is
-  made for sharing, so **repository, skill and MCP server names are left out**; the counts stay,
-  and so does the estimated spend. Just before the closing summary card, a short shot shows the
+  made for sharing, so **repository, skill and MCP server names are left out**, and so are the
+  "What to do differently" slides; the counts stay, and so does the estimated spend. Just before the closing summary card, a short shot shows the
   extension's logo and where to get your own (github.com/rajbos/ai-engineering-fluency). Keep
   the tab open while it renders, and press the button again to cancel.
 - **Copy summary** puts a short text version on the clipboard.
@@ -169,4 +198,4 @@ is included, and nothing is sent until you submit the form.
 ## Where it is available
 
 The VS Code extension only. The payload builders (`src/wrappedBuilder.ts`,
-`src/wrappedFluency.ts`) are shared and editor-neutral, so the CLI, desktop app and other hosts can adopt the view later.
+`src/wrappedFluency.ts`, `src/wrappedTakeaways.ts`) are shared and editor-neutral, so the CLI, desktop app and other hosts can adopt the view later.

@@ -186,9 +186,45 @@
           "expect": ".coverage"
         },
         {
+          "id": "takeaway-cache",
+          "title": "What to do differently: sessions that went cold",
+          "steps": [{ "click": ".segment[data-slide=\"12\"]" }],
+          "expect": ".slide-takeaway [data-open-takeaway=\"cacheExpiry\"]"
+        },
+        {
+          "id": "takeaway-corrections",
+          "title": "What to do differently: corrections",
+          "steps": [{ "click": ".segment[data-slide=\"13\"]" }],
+          "expect": ".slide-takeaway [data-open-takeaway=\"corrections\"]"
+        },
+        {
+          "id": "takeaway-edits",
+          "title": "What to do differently: edit rework",
+          "steps": [{ "click": ".segment[data-slide=\"14\"]" }],
+          "expect": ".slide-takeaway [data-open-takeaway=\"editRework\"]"
+        },
+        {
+          "id": "takeaway-repeated",
+          "title": "What to do differently: repeated requests (last 90 days)",
+          "steps": [{ "select": "#wrapped-period", "value": "last90" }, { "click": ".segment[data-slide=\"11\"]" }],
+          "expect": ".slide-takeaway [data-open-takeaway=\"repeatedPrompts\"]"
+        },
+        {
+          "id": "takeaway-tools",
+          "title": "What to do differently: a failing tool (last 90 days)",
+          "steps": [{ "select": "#wrapped-period", "value": "last90" }, { "click": ".segment[data-slide=\"12\"]" }],
+          "expect": ".slide-takeaway [data-open-takeaway=\"toolFailures\"]"
+        },
+        {
+          "id": "takeaway-ask",
+          "title": "What to do differently: mostly ask mode (last 30 days)",
+          "steps": [{ "select": "#wrapped-period", "value": "last30" }, { "click": ".segment[data-slide=\"11\"]" }],
+          "expect": ".slide-takeaway [data-open-takeaway=\"askOnly\"]"
+        },
+        {
           "id": "summary",
           "title": "Summary card",
-          "steps": [{ "click": ".segment[data-slide=\"12\"]" }],
+          "steps": [{ "click": ".segment[data-slide=\"15\"]" }],
           "expect": ".slide-summary"
         },
         {
@@ -209,6 +245,8 @@
             { "select": "#wrapped-period", "value": "last90" },
             { "select": "#wrapped-period", "value": "year" },
             { "click": ".segment[data-slide=\"12\"]" },
+            { "click": ".slide-takeaway [data-open-takeaway]", "expectPosted": "openTakeaway" },
+            { "click": ".segment[data-slide=\"15\"]" },
             { "click": ".slide-summary [data-open-coverage]" },
             { "click": "#wrapped-open-chart", "expectPosted": "openChart" },
             { "click": "#wrapped-coverage-close" },

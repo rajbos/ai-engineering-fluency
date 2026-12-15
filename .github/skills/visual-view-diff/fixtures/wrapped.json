@@ -786,7 +786,42 @@
 						"from": 3,
 						"to": 4
 					}
-				}
+				},
+				"takeaways": [
+					{
+						"id": "cacheExpiry",
+						"score": 0.82,
+						"breaks": 64,
+						"sessions": 41,
+						"tokensRewritten": 9320000,
+						"extraCostUsd": 11.78
+					},
+					{
+						"id": "corrections",
+						"score": 0.61,
+						"corrections": 47,
+						"sessions": 39,
+						"escalated": 5,
+						"topRepository": {
+							"name": "octo-org/checkout-service",
+							"share": 0.43
+						}
+					},
+					{
+						"id": "editRework",
+						"score": 0.48,
+						"editTurns": 1260,
+						"reworkedShare": 0.34,
+						"best": {
+							"name": "GPT Codex",
+							"oneShotShare": 0.83
+						},
+						"worst": {
+							"name": "Claude Sonnet",
+							"oneShotShare": 0.58
+						}
+					}
+				]
 			},
 			"last90": {
 				"id": "last90",
@@ -1161,6 +1196,23 @@
 						"sessions": 30,
 						"activeDays": 7
 					}
+				],
+				"takeaways": [
+					{
+						"id": "repeatedPrompts",
+						"score": 0.66,
+						"sessions": 38,
+						"requests": 7,
+						"recurring": 2
+					},
+					{
+						"id": "toolFailures",
+						"score": 0.45,
+						"tool": "Fetch Web Page",
+						"calls": 212,
+						"failed": 64,
+						"failureShare": 0.3019
+					}
 				]
 			},
 			"last30": {
@@ -1463,6 +1515,14 @@
 						"tokens": 9751842,
 						"sessions": 30,
 						"activeDays": 7
+					}
+				],
+				"takeaways": [
+					{
+						"id": "askOnly",
+						"score": 0.5,
+						"askShare": 0.92,
+						"interactions": 310
 					}
 				]
 			}

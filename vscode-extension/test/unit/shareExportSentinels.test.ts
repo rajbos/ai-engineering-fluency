@@ -273,6 +273,11 @@ function sentinelWrappedPeriod(): WrappedPeriodData {
 			skills: ranked(SENTINELS.skill),
 			mcpServers: ranked(SENTINELS.mcpServer),
 		},
+		// The closing advice names the repository most corrections happened in and the tool that failed most.
+		takeaways: [
+			{ id: 'corrections', score: 0.9, corrections: 12, sessions: 8, escalated: 1, topRepository: { name: SENTINELS.repo, share: 0.6 } },
+			{ id: 'toolFailures', score: 0.5, tool: `mcp__${SENTINELS.mcpServer}__search`, calls: 100, failed: 40, failureShare: 0.4 },
+		],
 	};
 }
 
@@ -310,6 +315,13 @@ describe('DA-02 Wrapped share outputs', () => {
 		assert.deepEqual(scrubbed.habits.tools.map((tool) => tool.name), ['Bash', 'Read File']);
 		assert.equal(scrubbed.habits.toolCalls, 40);
 		assert.equal(scrubbed.repositoryCount, 2);
+	});
+
+	test('the "What to do differently" slides are in the panel and in nothing that is shared', () => {
+		const period = sentinelWrappedPeriod();
+		assert.equal(buildSlides(period).filter((slide) => slide.id === 'takeaway').length, 2);
+		assert.deepEqual(videoPeriod(period).takeaways, []);
+		assert.equal(videoSlides(period).some((slide) => slide.id === 'takeaway'), false);
 	});
 
 	test('the copied summary text and the video slides carry no sentinel', () => {

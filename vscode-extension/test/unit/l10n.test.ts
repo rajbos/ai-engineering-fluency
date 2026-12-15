@@ -3009,6 +3009,60 @@ test('l10n: Wrapped strings resolve in English and zh-cn', () => {
 	}
 });
 
+test('l10n: Wrapped "What to do differently" strings resolve in English and zh-cn', () => {
+	const ids = ['cacheExpiry', 'corrections', 'repeatedPrompts', 'editRework', 'toolFailures', 'askOnly'];
+	mock.setLanguage('en');
+	assert.equal(t('wrapped.takeaway.kicker'), 'What to do differently');
+	assert.equal(t('wrapped.takeaway.kicker.of', 2, 3), 'What to do differently · 2 of 3');
+	assert.equal(t('wrapped.takeaway.tip'), 'Try this');
+	assert.equal(t('wrapped.takeaway.private'), 'Only shown here: these slides are left out of the image, the video and the copied summary.');
+	assert.equal(t('wrapped.takeaway.cacheExpiry.title'), 'Sessions that went cold');
+	assert.match(t('wrapped.takeaway.cacheExpiry.body.other', 312), /^You came back to 312 sessions after their prompt cache had expired\./);
+	assert.match(t('wrapped.takeaway.cacheExpiry.body.one'), /^You kept coming back to one session after its prompt cache had expired\./);
+	assert.equal(t('wrapped.takeaway.cacheExpiry.stat.cost'), 'extra at API rates');
+	assert.match(t('wrapped.takeaway.corrections.body', 339), /^You stepped in to correct the AI 339 times\./);
+	assert.match(t('wrapped.takeaway.corrections.body.repository', 339, '54%', 'acme/shop'), /^You stepped in to correct the AI 339 times, 54% of them in acme\/shop\./);
+	assert.equal(t('wrapped.takeaway.corrections.stat.escalated'), 'corrections you had to repeat or sharpen');
+	assert.equal(t('wrapped.takeaway.repeatedPrompts.body', 354), '354 sessions opened with a request you had already made at least twice.');
+	assert.match(t('wrapped.takeaway.repeatedPrompts.body.recurring.one', 354), /One of those requests comes back on a regular rhythm\.$/);
+	assert.match(t('wrapped.takeaway.repeatedPrompts.body.recurring.other', 354, 12), /12 of those requests come back on a regular rhythm\.$/);
+	assert.equal(t('wrapped.takeaway.editRework.body', '38%'), 'In 38% of the turns where the AI edited a file, it went back to a file it had just changed.');
+	assert.match(t('wrapped.takeaway.editRework.body.models', '38%', 'GPT', '85%', 'Claude Opus', '52%'), /GPT landed 85% of its edit turns in one go, Claude Opus landed 52%\.$/);
+	assert.match(t('wrapped.takeaway.toolFailures.body', 'Web Fetch', 344, '1,369'), /^Web Fetch failed 344 of the 1,369 times the agent called it\./);
+	assert.match(t('wrapped.takeaway.askOnly.body', '95%', 400), /^95% of your 400 prompts were questions in ask mode\./);
+	assert.deepEqual(ids.map(id => t(`wrapped.takeaway.${id}.open`)), [
+		'Open Prompt Cache', 'Open Corrections', 'Open Skill Suggestions', 'Open Model Leaderboard', 'Open Tool Reliability', 'Open Interaction Modes',
+	]);
+	for (const id of ids) {
+		for (const part of ['title', 'tip', 'open']) {
+			assert.notEqual(t(`wrapped.takeaway.${id}.${part}`), `wrapped.takeaway.${id}.${part}`, `${id} has a ${part}`);
+		}
+	}
+	mock.setLanguage('zh-cn');
+	try {
+		assert.equal(t('wrapped.takeaway.kicker'), '下次可以换个做法');
+		assert.equal(t('wrapped.takeaway.kicker.of', 2, 3), '下次可以换个做法 · 2/3');
+		assert.equal(t('wrapped.takeaway.tip'), '试试这样');
+		assert.equal(t('wrapped.takeaway.cacheExpiry.title'), '放凉了的会话');
+		assert.match(t('wrapped.takeaway.cacheExpiry.body.other', 312), /^你在提示缓存过期后又回到了 312 个会话。/);
+		assert.match(t('wrapped.takeaway.corrections.body.repository', 339, '54%', 'acme/shop'), /^你出手纠正 AI 339 次，其中 54% 发生在 acme\/shop。/);
+		assert.equal(t('wrapped.takeaway.repeatedPrompts.body', 354), '有 354 个会话以你至少提过两次的请求开场。');
+		assert.match(t('wrapped.takeaway.editRework.body.models', '38%', 'GPT', '85%', 'Claude Opus', '52%'), /GPT 有 85% 的编辑轮次一次成功，Claude Opus 为 52%。$/);
+		assert.match(t('wrapped.takeaway.toolFailures.body', 'Web Fetch', 344, '1,369'), /^智能体调用 Web Fetch 共 1,369 次，其中 344 次失败。/);
+		assert.match(t('wrapped.takeaway.askOnly.body', '95%', 400), /^你的 400 条提示中有 95% 是 Ask 模式下的提问。/);
+		assert.equal(t('wrapped.takeaway.repeatedPrompts.open'), '打开技能建议');
+		for (const id of ids) {
+			for (const part of ['title', 'tip', 'open']) {
+				const key = `wrapped.takeaway.${id}.${part}`;
+				assert.notEqual(t(key), key, `${id} has a ${part} in zh-cn`);
+				assert.match(t(key), /[一-鿿]/, `${key} is translated`);
+			}
+		}
+	} finally {
+		mock.setLanguage('en');
+	}
+});
+
 test('l10n: Work view strings resolve in English and zh-cn', () => {
 	mock.setLanguage('en');
 	assert.equal(t('command.showWorkItems.title'), 'Show Work Items');

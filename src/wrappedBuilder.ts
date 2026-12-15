@@ -4,7 +4,8 @@
  * One payload feeds the Wrapped webview: per period (calendar year, last 90 days, last 30
  * days) the totals, the day-by-day series the 3D skyline is drawn from, the rankings (models,
  * tools, editors, repositories, languages), the rhythm (weekday and hour of day), a usage
- * archetype and a first-month versus latest-month comparison.
+ * archetype, a first-month versus latest-month comparison, and the few things to do differently
+ * ({@link buildWrappedTakeaways}).
  *
  * Two sources, deliberately kept apart:
  * - Token, model, editor, repository and lines-of-code figures come from the same per-day
@@ -29,6 +30,7 @@ import { getModelDisplayName, getModelLookupCandidates } from './webview/shared/
 import { getRepoDisplayName } from './workspaceHelpers';
 import { WRAPPED_PERIOD_IDS } from './wrappedData';
 import { getEditorProduct, getModelFamily, groupRepositories } from './wrappedGroups';
+import { buildWrappedTakeaways, type TakeawaySession } from './wrappedTakeaways';
 import type {
 	WrappedArchetype, WrappedArchetypeId, WrappedChronotype, WrappedData, WrappedHabits, WrappedJourneyPoint, WrappedPeriodData,
 	WrappedModelHighlights, WrappedMonth, WrappedPeriodId, WrappedRankedItem, WrappedRhythm, WrappedStreak, WrappedTotals,
@@ -58,6 +60,8 @@ export interface WrappedSessionInput {
 	session: SessionFileCache;
 	/** The session's file or virtual path; identifies sub-agent transcripts and de-duplicates multi-day sessions. */
 	sessionFile?: string;
+	/** Name of the scheduled automation this session is a run of, when the host knows it is one: a run is not a request the user typed. */
+	automation?: string;
 }
 
 export interface WrappedBuildOptions {
@@ -82,6 +86,8 @@ interface HabitSession {
 	analysis: SessionUsageAnalysis | undefined;
 	/** The model families the session used. */
 	modelFamilies: string[];
+	/** The session as the takeaways read it. */
+	takeaway: TakeawaySession;
 }
 
 interface HabitAccumulator {
@@ -164,10 +170,11 @@ function collectSessions(inputs: readonly WrappedSessionInput[]): { days: DailyT
 			languageUsage: session.languageUsage,
 			file: input.sessionFile,
 		});
+		const countsAsSession = sessionCountsAsSession(countable);
 		habitSessions.push({
 			lastDay,
 			tokens,
-			countsAsSession: sessionCountsAsSession(countable),
+			countsAsSession,
 			firstInteractionMs: session.firstInteraction ? Date.parse(session.firstInteraction) : NaN,
 			subAgentCalls: session.subAgentCalls ?? 0,
 			truncations: session.truncationCount ?? 0,
@@ -175,6 +182,7 @@ function collectSessions(inputs: readonly WrappedSessionInput[]): { days: DailyT
 			taskShares: taskSharesOf(session),
 			analysis: session.usageAnalysis,
 			modelFamilies: sessionModelFamilies(session),
+			takeaway: { ...input, countsAsSession },
 		});
 	}
 	return { days: sortedDailyStats(dailyStatsMap), habitSessions };
@@ -703,12 +711,13 @@ function buildPeriod(window: PeriodWindow, allDays: readonly DailyTokenStats[], 
 	const rawRepositories = { ...merged.repositories };
 	delete rawRepositories.Unknown;
 	const repositories = groupRepositories(rawRepositories, getRepoDisplayName);
+	const totals = buildTotals(merged, days, options.modelPricing);
 	return {
 		id: window.id,
 		...(window.year !== undefined ? { year: window.year } : {}),
 		startDay: window.startDay,
 		endDay: window.endDay,
-		totals: buildTotals(merged, days, options.modelPricing),
+		totals,
 		dailyTokens: getDayKeysInclusive(window.startDay, window.endDay).map(day => tokensByDay.get(day) ?? 0),
 		peakDay: peak ? { date: peak.date, tokens: peak.tokens } : null,
 		streak: longestStreak(days.map(day => day.date)),
@@ -731,6 +740,9 @@ function buildPeriod(window: PeriodWindow, allDays: readonly DailyTokenStats[], 
 		tasks: rank(habitAcc.tasks, name => name),
 		journey: buildJourney(days, sessions),
 		months: buildMonths(days, window.startDay, window.endDay),
+		takeaways: buildWrappedTakeaways(sessions.map(session => session.takeaway), {
+			now: options.now, modelPricing: options.modelPricing, toolNameMap: options.toolNameMap, periodCostUsd: totals.costUsd,
+		}),
 	};
 }
 

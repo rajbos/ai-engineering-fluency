@@ -437,3 +437,24 @@ test('pickArchetype: no interactions at all is the pair programmer, without divi
 	assert.equal(archetype.agenticShare, 0);
 	assert.equal(archetype.toolCallsPerSession, 0);
 });
+
+test('buildWrappedData: a period gets the takeaways of its own sessions', () => {
+	const correctionCounts = { userCorrections: 3, editRetries: 0, editSelfCorrections: 0, toolErrors: 0, toolErrorsRetried: 0, agentSelfCorrections: 0, escalatedUserCorrections: 0 };
+	const corrected = (day: string, file: string) => input(session({ [day]: 1000 }, { usageAnalysis: analysis({ correctionCounts }) }), 'VS Code', file);
+	const data = buildWrappedData([corrected('2026-03-02', '/logs/a.json'), corrected('2026-03-03', '/logs/b.json'), input(session({ '2026-12-01': 1000 }), 'VS Code', '/logs/c.json')], OPTIONS);
+	assert.deepEqual(data.periods.year.takeaways?.map(takeaway => takeaway.id), ['corrections']);
+	const [takeaway] = data.periods.year.takeaways!;
+	assert.ok(takeaway.id === 'corrections' && takeaway.corrections === 6 && takeaway.sessions === 2);
+	assert.deepEqual(data.periods.last30.takeaways, [], 'the corrections were in March, outside the last 30 days');
+	assert.deepEqual(buildWrappedData([], OPTIONS).periods.year.takeaways, []);
+});
+
+test('buildWrappedData: a run of a scheduled automation is not a request the user typed again', () => {
+	const firstUserPrompt = 'review the open dependabot pull requests and merge the green ones';
+	const runs = (automation?: string) => Array.from({ length: 6 }, (_, index): WrappedSessionInput => ({
+		...input(session({ [`2026-12-0${index + 1}`]: 1000 }, { usageAnalysis: analysis({ firstUserPrompt }) }), 'Copilot CLI', `/logs/run-${index}.jsonl`),
+		...(automation ? { automation } : {}),
+	}));
+	assert.deepEqual(buildWrappedData(runs(), OPTIONS).periods.last30.takeaways?.map(takeaway => takeaway.id), ['repeatedPrompts']);
+	assert.deepEqual(buildWrappedData(runs('Dependabot review'), OPTIONS).periods.last30.takeaways, []);
+});
