@@ -95,19 +95,96 @@ function extractFunctionBody(source, functionName) {
 // ---------------------------------------------------------------------------
 
 /**
- * Scans all `return 'SomeName'` and `return "SomeName"` statements and
- * collects the unique string values, excluding obvious non-name returns
- * (numbers, undefined, null, booleans, 0, 1).
+ * Helpers that read the session file to pick a variant label, mapped to the
+ * label they return when the file says nothing (always so for synthetic paths).
+ */
+const HELPER_DEFAULT_LABELS = {
+  detectClaudeCodeEditorVariant:  'Claude Code',
+  detectVibeSessionEditorVariant: 'Mistral Vibe',
+};
+
+/** Matches a whole `return <expression>;` statement; group 1 is the expression. */
+const RETURN_STATEMENT = /\breturn\s+((?:(?!\breturn\b)[^;{}])+);/g;
+
+/**
+ * Splits an expression on its first top-level `cond ? a : b` or `a ?? b`,
+ * ignoring operators inside strings and brackets and the `?.` operator.
+ * Returns null when there is neither.
+ */
+function splitConditional(expr) {
+  let depth = 0;
+  let quote = null;
+  let question = -1;
+  let nested = 0;
+  let nullish = -1;
+  for (let i = 0; i < expr.length; i++) {
+    const ch = expr[i];
+    if (quote) {
+      if (ch === '\\') i++;
+      else if (ch === quote) quote = null;
+    } else if (ch === "'" || ch === '"' || ch === '`') quote = ch;
+    else if (ch === '(' || ch === '[') depth++;
+    else if (ch === ')' || ch === ']') depth--;
+    else if (depth > 0) continue;
+    else if (ch === '?' && expr[i + 1] === '?') {
+      if (nullish === -1) nullish = i;
+      i++;
+    } else if (ch === '?' && expr[i + 1] !== '.') {
+      if (question === -1) question = i;
+      else nested++;
+    } else if (ch === ':' && question !== -1) {
+      if (nested > 0) { nested--; continue; }
+      return {
+        condition: expr.slice(0, question).trim(),
+        left:      expr.slice(question + 1, i),
+        right:     expr.slice(i + 1),
+      };
+    }
+  }
+  if (nullish === -1) return null;
+  return { condition: null, left: expr.slice(0, nullish), right: expr.slice(nullish + 2) };
+}
+
+/**
+ * Evaluates a returned expression to { names, name }: every editor name it can
+ * produce, and the one expected for a synthetic test path (null if unknown).
+ *
+ * A ternary's condition inspects the session file's content (the path itself is
+ * tested by the enclosing `if`), and a synthetic path has no file, so the
+ * condition is taken to be false: `isCopilotAppSessionFile(p) ? 'Copilot App' :
+ * 'Copilot CLI'` yields both names and expects 'Copilot CLI'. A leading `!`
+ * swaps the branches.
+ */
+function evaluateReturn(expression) {
+  const expr = expression.trim();
+  const literal = expr.match(/^(?:'([^']+)'|"([^"]+)")$/);
+  if (literal) {
+    const name = literal[1] ?? literal[2];
+    // Skip numeric strings or control values
+    return /^\d+$/.test(name) ? { names: [], name: null } : { names: [name], name };
+  }
+  const helper = expr.match(/^(\w+)\([^()]*\)$/);
+  if (helper && Object.hasOwn(HELPER_DEFAULT_LABELS, helper[1])) {
+    const name = HELPER_DEFAULT_LABELS[helper[1]];
+    return { names: [name], name };
+  }
+  const split = splitConditional(expr);
+  if (!split) return { names: [], name: null };
+  const left  = evaluateReturn(split.left);
+  const right = evaluateReturn(split.right);
+  const names = [...left.names, ...right.names];
+  if (split.condition === null) return { names, name: left.name }; // a ?? b
+  return { names, name: split.condition.startsWith('!') ? left.name : right.name };
+}
+
+/**
+ * Collects the unique editor names a function body can return: string literals,
+ * both branches of a conditional, and the default labels of known helpers.
  */
 function extractReturnedNames(body) {
   const names = new Set();
-  const re = /\breturn\s+['"]([^'"]+)['"]/g;
-  let m;
-  while ((m = re.exec(body)) !== null) {
-    const v = m[1];
-    // Skip numeric strings or control values
-    if (/^\d+$/.test(v)) continue;
-    names.add(v);
+  for (const m of body.matchAll(RETURN_STATEMENT)) {
+    for (const name of evaluateReturn(m[1]).names) names.add(name);
   }
   return names;
 }
@@ -147,16 +224,11 @@ function extractIconMapKeys(source) {
  */
 function extractIncludesRules(body) {
   const rules = [];
-  // Find every `return 'Name';` statement, then look backward for its `if (`.
-  // `return detectClaudeCodeEditorVariant(...)` is treated as 'Claude Code' and
-  // `return detectVibeSessionEditorVariant(...)` as 'Mistral Vibe' (those helpers'
-  // default labels) so the /.claude/projects/ and /.vibe/logs/session/ rules are
-  // still simulated.
-  const returnRe = /\breturn\s+(?:'([^']+)'|detectClaudeCodeEditorVariant\([^)]*\)|detectVibeSessionEditorVariant\([^)]*\))\s*;/g;
-  let m;
-  while ((m = returnRe.exec(body)) !== null) {
-    const name = m[1] ?? (m[0].includes('detectClaudeCodeEditorVariant') ? 'Claude Code' : 'Mistral Vibe');
-    if (/^\d+$/.test(name)) continue; // skip numeric strings
+  // Find every `return <expression>;` that yields an editor name (see
+  // evaluateReturn), then look backward for its `if (`.
+  for (const m of body.matchAll(RETURN_STATEMENT)) {
+    const { name } = evaluateReturn(m[1]);
+    if (name === null) continue;
 
     // Walk outward through the enclosing if-chain: for each `if (` found
     // before the return, extract its condition and block; when the return

@@ -33,6 +33,13 @@ key everywhere: chart labels, the session list, the stats command.
    appears before a more specific one (e.g. `/.copilot/jb/`) in the CLI
    function, which would cause the broad check to shadow the specific one.
 
+The script parses the source; it does not run it. It understands returned string
+literals, conditional returns (`isApp(p) ? 'A' : 'B'`: both names are checked
+for an icon, and the test paths expect the name for a false condition, since
+they have no session file to inspect) and the helpers listed in
+`HELPER_DEFAULT_LABELS`. Add a new content-reading helper to that table,
+otherwise its rule is skipped.
+
 ## Usage
 
 ```bash
