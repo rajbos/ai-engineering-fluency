@@ -794,7 +794,8 @@
 						"breaks": 64,
 						"sessions": 41,
 						"tokensRewritten": 9320000,
-						"extraCostUsd": 11.78
+						"extraCostUsd": 11.78,
+						"recent": true
 					},
 					{
 						"id": "corrections",
@@ -805,7 +806,8 @@
 						"topRepository": {
 							"name": "octo-org/checkout-service",
 							"share": 0.43
-						}
+						},
+						"recent": true
 					},
 					{
 						"id": "editRework",
@@ -819,7 +821,8 @@
 						"worst": {
 							"name": "Claude Sonnet",
 							"oneShotShare": 0.58
-						}
+						},
+						"recent": true
 					}
 				]
 			},
@@ -1203,7 +1206,8 @@
 						"score": 0.66,
 						"sessions": 38,
 						"requests": 7,
-						"recurring": 2
+						"recurring": 2,
+						"recent": false
 					},
 					{
 						"id": "toolFailures",
@@ -1211,7 +1215,8 @@
 						"tool": "Fetch Web Page",
 						"calls": 212,
 						"failed": 64,
-						"failureShare": 0.3019
+						"failureShare": 0.3019,
+						"recent": true
 					}
 				]
 			},
@@ -1522,7 +1527,8 @@
 						"id": "askOnly",
 						"score": 0.5,
 						"askShare": 0.92,
-						"interactions": 310
+						"interactions": 310,
+						"recent": true
 					}
 				]
 			}

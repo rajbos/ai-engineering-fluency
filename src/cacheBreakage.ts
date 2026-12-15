@@ -142,6 +142,12 @@ export interface CacheBreak {
 	gapMs: number;
 	/** TTL that applied at this turn, in ms — which one is chosen per-turn. */
 	ttlMs: number;
+	/**
+	 * Share (0-1) of this turn's cache writes made under the 1-hour TTL. A turn can write under both
+	 * TTLs, and they are billed at different rates, so pricing a re-write needs the split. Present
+	 * only when the turn wrote 1-hour entries; absent on breaks recorded before it was kept.
+	 */
+	oneHourWriteShare?: number;
 	/** Previous model, present only when `cause` is `model-switch`. */
 	previousModel?: string;
 }
@@ -202,6 +208,15 @@ function classifyBreak(current: CacheTurn, previous: CacheTurn, gapMs: number, t
 	return 'prefix-invalidated';
 }
 
+/** What a break record carries only in some cases: the 1-hour share of the turn's cache writes, and the model switched from. */
+function breakDetail(cause: CacheBreakCause, current: CacheTurn, previous: CacheTurn): Pick<CacheBreak, 'oneHourWriteShare' | 'previousModel'> {
+	const oneHourWrites = Math.min(current.cacheCreation1hTokens ?? 0, current.cacheCreationTokens);
+	return {
+		...(oneHourWrites > 0 ? { oneHourWriteShare: oneHourWrites / current.cacheCreationTokens } : {}),
+		...(cause === 'model-switch' ? { previousModel: previous.model } : {}),
+	};
+}
+
 /**
  * Find prompt-cache invalidations across one session's assistant turns.
  *
@@ -236,15 +251,7 @@ export function detectCacheBreakage(turns: CacheTurn[]): CacheBreakageResult {
 		counts[cause].breaks += 1;
 		counts[cause].tokensRewritten += tokensRewritten;
 		if (breaks.length < MAX_BREAKS_PER_SESSION) {
-			breaks.push({
-				turnIndex: i,
-				cause,
-				model: current.model,
-				tokensRewritten,
-				gapMs,
-				ttlMs,
-				...(cause === 'model-switch' ? { previousModel: previous.model } : {}),
-			});
+			breaks.push({ turnIndex: i, cause, model: current.model, tokensRewritten, gapMs, ttlMs, ...breakDetail(cause, current, previous) });
 		}
 	}
 

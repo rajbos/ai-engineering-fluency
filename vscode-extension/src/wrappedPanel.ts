@@ -12,6 +12,7 @@ import type { SessionFileCache } from '../../src/types';
 import type { SessionAggregateInput } from '../../src/statsHelpers';
 import { buildWrappedData, wrappedPeriodWindows, type WrappedSessionInput } from '../../src/wrappedBuilder';
 import { addWrappedFluency } from '../../src/wrappedFluency';
+import { addWrappedTakeaways } from '../../src/wrappedTakeaways';
 import { buildWrappedCoverage, type WrappedFileRecord } from '../../src/wrappedCoverage';
 import type { WrappedCoverage, WrappedData, WrappedPeriodId, WrappedTakeawayId } from '../../src/wrappedData';
 import { automationRunName } from '../../src/copilotAutomationRuns';
@@ -305,12 +306,16 @@ export class WrappedPanel {
 			});
 			if (this.panel !== panel) { return; }
 			if (failed > 0) { this.host.warn(`Wrapped: ${failed} session file(s) could not be analysed and are not counted.`); }
-			const data = await addWrappedFluency(buildWrappedData(inputs, {
-				now,
-				modelPricing: modelPricingData.pricing as { [key: string]: ModelPricing },
-				toolNameMap: toolNamesData as Record<string, string>,
-				onTakeawayError: error => this.host.warn(`Wrapped: could not work out what to do differently, so those slides are left out: ${String(error)}`),
-			}), inputs, now);
+			const modelPricing = modelPricingData.pricing as { [key: string]: ModelPricing };
+			const toolNameMap = toolNamesData as Record<string, string>;
+			const review = await addWrappedFluency(buildWrappedData(inputs, { now, modelPricing, toolNameMap }), inputs, now);
+			// Worked out in slices that hand the thread back: a year of prompts to cluster would otherwise hold the extension host.
+			const data = await addWrappedTakeaways(review, inputs, {
+				modelPricing,
+				toolNameMap,
+				onError: error => this.host.warn(`Wrapped: could not work out what to do differently, so those slides are left out: ${String(error)}`),
+			});
+			if (this.panel !== panel) { return; }
 			data.coverage = coverage;
 			this.data = data;
 			this.builtAt = Date.now();

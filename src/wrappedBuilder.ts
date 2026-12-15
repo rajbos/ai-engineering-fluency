@@ -4,8 +4,7 @@
  * One payload feeds the Wrapped webview: per period (calendar year, last 90 days, last 30
  * days) the totals, the day-by-day series the 3D skyline is drawn from, the rankings (models,
  * tools, editors, repositories, languages), the rhythm (weekday and hour of day), a usage
- * archetype, a first-month versus latest-month comparison, and the few things to do differently
- * ({@link buildWrappedTakeaways}).
+ * archetype and a first-month versus latest-month comparison.
  *
  * Two sources, deliberately kept apart:
  * - Token, model, editor, repository and lines-of-code figures come from the same per-day
@@ -30,10 +29,9 @@ import { getModelDisplayName, getModelLookupCandidates } from './webview/shared/
 import { getRepoDisplayName } from './workspaceHelpers';
 import { WRAPPED_PERIOD_IDS } from './wrappedData';
 import { getEditorProduct, getModelFamily, groupRepositories } from './wrappedGroups';
-import { buildWrappedTakeaways, type TakeawaySession } from './wrappedTakeaways';
 import type {
 	WrappedArchetype, WrappedArchetypeId, WrappedChronotype, WrappedData, WrappedHabits, WrappedJourneyPoint, WrappedPeriodData,
-	WrappedModelHighlights, WrappedMonth, WrappedPeriodId, WrappedRankedItem, WrappedRhythm, WrappedStreak, WrappedTakeaway, WrappedTotals,
+	WrappedModelHighlights, WrappedMonth, WrappedPeriodId, WrappedRankedItem, WrappedRhythm, WrappedStreak, WrappedTotals,
 } from './wrappedData';
 
 export * from './wrappedData';
@@ -70,8 +68,6 @@ export interface WrappedBuildOptions {
 	toolNameMap: Record<string, string>;
 	/** Local hour (0-23) of a timestamp; injectable so tests do not depend on the host time zone. */
 	localHour?: (timestampMs: number) => number;
-	/** Told when the takeaways of a period could not be worked out; that period is built without them. */
-	onTakeawayError?: (error: unknown) => void;
 }
 
 /** A session reduced to what the per-period habit figures read. */
@@ -88,8 +84,6 @@ interface HabitSession {
 	analysis: SessionUsageAnalysis | undefined;
 	/** The model families the session used. */
 	modelFamilies: string[];
-	/** The session as the takeaways read it. */
-	takeaway: TakeawaySession;
 }
 
 interface HabitAccumulator {
@@ -148,18 +142,37 @@ export function dailyFractionsOf(input: WrappedSessionInput): Record<string, num
 	return fractions;
 }
 
+/** Where a session lands in the review. */
+export interface WrappedSessionPlacement {
+	tokens: number;
+	/** Each active day's share of the session's tokens. */
+	dailyFractions: Record<string, number>;
+	/** The day its habit figures and takeaways are attributed to. */
+	lastDay: string;
+	/** A session of its own, as opposed to a sub-agent transcript that only adds tokens. */
+	countsAsSession: boolean;
+}
+
+/** Places a session in the review, or null when it adds nothing to the totals or has no day to land on. */
+export function placeWrappedSession(input: WrappedSessionInput): WrappedSessionPlacement | null {
+	const { session } = input;
+	const tokens = preferActualTokens(session.actualTokens, session.tokens);
+	const countable = { tokens, interactions: session.interactions, file: input.sessionFile };
+	if (!sessionContributesToTotals(countable)) { return null; }
+	const dailyFractions = dailyFractionsOf(input);
+	const lastDay = Object.keys(dailyFractions).sort().at(-1);
+	return lastDay ? { tokens, dailyFractions, lastDay, countsAsSession: sessionCountsAsSession(countable) } : null;
+}
+
 /** Folds every session into the per-day map and keeps the reduced form the habit figures need. */
 function collectSessions(inputs: readonly WrappedSessionInput[]): { days: DailyTokenStats[]; habitSessions: HabitSession[] } {
 	const dailyStatsMap = new Map<string, DailyTokenStats>();
 	const habitSessions: HabitSession[] = [];
 	for (const input of inputs) {
 		const { session } = input;
-		const tokens = preferActualTokens(session.actualTokens, session.tokens);
-		const countable = { tokens, interactions: session.interactions, file: input.sessionFile };
-		if (!sessionContributesToTotals(countable)) { continue; }
-		const dailyFractions = dailyFractionsOf(input);
-		const lastDay = Object.keys(dailyFractions).sort().at(-1);
-		if (!lastDay) { continue; }
+		const placement = placeWrappedSession(input);
+		if (!placement) { continue; }
+		const { tokens, dailyFractions, lastDay, countsAsSession } = placement;
 		addSessionToDailyStats(dailyStatsMap, {
 			editorType: input.editor,
 			repository: session.repository,
@@ -172,7 +185,6 @@ function collectSessions(inputs: readonly WrappedSessionInput[]): { days: DailyT
 			languageUsage: session.languageUsage,
 			file: input.sessionFile,
 		});
-		const countsAsSession = sessionCountsAsSession(countable);
 		habitSessions.push({
 			lastDay,
 			tokens,
@@ -184,7 +196,6 @@ function collectSessions(inputs: readonly WrappedSessionInput[]): { days: DailyT
 			taskShares: taskSharesOf(session),
 			analysis: session.usageAnalysis,
 			modelFamilies: sessionModelFamilies(session),
-			takeaway: { ...input, countsAsSession },
 		});
 	}
 	return { days: sortedDailyStats(dailyStatsMap), habitSessions };
@@ -713,13 +724,12 @@ function buildPeriod(window: PeriodWindow, allDays: readonly DailyTokenStats[], 
 	const rawRepositories = { ...merged.repositories };
 	delete rawRepositories.Unknown;
 	const repositories = groupRepositories(rawRepositories, getRepoDisplayName);
-	const totals = buildTotals(merged, days, options.modelPricing);
 	return {
 		id: window.id,
 		...(window.year !== undefined ? { year: window.year } : {}),
 		startDay: window.startDay,
 		endDay: window.endDay,
-		totals,
+		totals: buildTotals(merged, days, options.modelPricing),
 		dailyTokens: getDayKeysInclusive(window.startDay, window.endDay).map(day => tokensByDay.get(day) ?? 0),
 		peakDay: peak ? { date: peak.date, tokens: peak.tokens } : null,
 		streak: longestStreak(days.map(day => day.date)),
@@ -742,23 +752,7 @@ function buildPeriod(window: PeriodWindow, allDays: readonly DailyTokenStats[], 
 		tasks: rank(habitAcc.tasks, name => name),
 		journey: buildJourney(days, sessions),
 		months: buildMonths(days, window.startDay, window.endDay),
-		takeaways: takeawaysOf(sessions, totals.costUsd, options),
 	};
-}
-
-/**
- * The period's takeaways, or none when working them out fails. They are an addition to the story:
- * a session log in a shape nobody expected must cost the user those slides, not the whole review.
- */
-function takeawaysOf(sessions: readonly HabitSession[], periodCostUsd: number, options: WrappedBuildOptions): WrappedTakeaway[] {
-	try {
-		return buildWrappedTakeaways(sessions.map(session => session.takeaway), {
-			now: options.now, modelPricing: options.modelPricing, toolNameMap: options.toolNameMap, periodCostUsd,
-		});
-	} catch (error) {
-		options.onTakeawayError?.(error);
-		return [];
-	}
 }
 
 /** Builds the whole Wrapped payload. The default period is the longest one that has any activity. */

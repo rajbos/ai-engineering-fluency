@@ -198,17 +198,30 @@ export type WrappedTakeawayId = typeof WRAPPED_TAKEAWAY_IDS[number];
 interface WrappedTakeawayBase {
 	/** How strongly the period points at it, 0-1; the takeaways are ordered by it. */
 	score: number;
+	/**
+	 * Whether the last 30 days show the pattern too. The dashboard a takeaway links to covers recent
+	 * sessions only, so without this there is nothing there to open. Absent means not known.
+	 */
+	recent?: boolean;
 }
 
-/** Sessions continued after their prompt cache had expired, so the whole conversation was written again. */
+/**
+ * Sessions whose prompt cache expired between two requests, so the whole conversation was written
+ * again. The logs record the gap, not its reason: the user stepping away, or a tool or sub-agent
+ * that ran longer than the cache lasts.
+ */
 export interface WrappedCacheExpiryTakeaway extends WrappedTakeawayBase {
 	id: 'cacheExpiry';
-	/** Times a session was continued after the cache lifetime had passed, and in how many sessions. */
+	/** Times the cache lifetime had passed between two requests of a session, and in how many sessions. */
 	breaks: number;
 	sessions: number;
 	/** Tokens that were in the cache and had to be written again. */
 	tokensRewritten: number;
-	/** What writing them cost over reading them from the cache, at API list prices; 0 for models without a price. */
+	/**
+	 * What writing them cost over reading them from the cache, at API list prices; 0 for models
+	 * without a price. Where the split between the five-minute and the one-hour cache is not known,
+	 * the cheaper rate is used, so this never overstates.
+	 */
 	extraCostUsd: number;
 }
 

@@ -473,9 +473,9 @@ function monthsSlide(period: WrappedPeriodData): WrappedSlide {
 }
 
 /**
- * One thing to do differently: what happened, the figures behind it, something to try, and the
- * dashboard where it can be looked into. The same layout for every takeaway, so the last slides
- * read as one list.
+ * One thing to do differently: what happened, the figures behind it, something to try, and (when
+ * the pattern is recent enough to show there) the dashboard where it can be looked into. The same
+ * layout for every takeaway, so the last slides read as one list.
  */
 function takeawaySlide(takeaway: WrappedTakeaway, content: TakeawayContent, index: number, total: number): WrappedSlide {
 	const position = total > 1
@@ -483,6 +483,12 @@ function takeawaySlide(takeaway: WrappedTakeaway, content: TakeawayContent, inde
 		: localize('wrapped.takeaway.kicker');
 	const stats = content.stats.map(item => `<div class="stat" data-reveal><div class="stat-value">${count(item.value, item.format)}</div>`
 		+ `<div class="stat-label">${escapeHtml(item.label)}</div></div>`).join('');
+	// The dashboards show recent sessions only, and some hide the tab or section when they have nothing
+	// to show: a button is offered only when the last 30 days hold the pattern too.
+	const action = takeaway.recent === false
+		? `<p class="footnote takeaway-not-recent" data-reveal>${escapeHtml(localize('wrapped.takeaway.notRecent'))}</p>`
+		: `<p class="actions" data-reveal><button type="button" class="pill-button" data-open-takeaway="${escapeHtml(takeaway.id)}">`
+			+ `<span class="codicon codicon-link-external" aria-hidden="true"></span>${escapeHtml(content.open)}</button></p>`;
 	return {
 		id: 'takeaway',
 		hero: 'none',
@@ -491,8 +497,7 @@ function takeawaySlide(takeaway: WrappedTakeaway, content: TakeawayContent, inde
 			+ `<p class="lead" data-reveal>${escapeHtml(content.body)}</p>`
 			+ `<div class="stats">${stats}</div>`
 			+ `<p class="takeaway-tip" data-reveal><span class="highlight-tag">${escapeHtml(localize('wrapped.takeaway.tip'))}</span>${escapeHtml(content.tip)}</p>`
-			+ `<p class="actions" data-reveal><button type="button" class="pill-button" data-open-takeaway="${escapeHtml(takeaway.id)}">`
-			+ `<span class="codicon codicon-link-external" aria-hidden="true"></span>${escapeHtml(content.open)}</button></p>`
+			+ action
 			+ `<p class="footnote" data-reveal>${escapeHtml(localize('wrapped.takeaway.private'))}</p>`,
 	};
 }

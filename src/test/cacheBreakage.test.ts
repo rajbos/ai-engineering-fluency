@@ -280,3 +280,22 @@ test('mergeCacheBreakCounts accumulates across sessions and tolerates undefined'
     assert.equal(total['ttl-expiry'].tokensRewritten, 160_004);
     assert.equal(total['model-switch'].breaks, 0);
 });
+
+test('a break keeps the share of its turn\'s cache writes that went to the 1-hour TTL', () => {
+    // A turn can write under both TTLs, and they are billed at different rates.
+    const expired = (cacheCreation1hTokens?: number) => detectCacheBreakage([
+        turn({ timestamp: T0, cacheCreationTokens: 80_000 }),
+        turn({
+            timestamp: T0 + EXTENDED_CACHE_TTL_MS * 2,
+            cacheReadTokens: 0,
+            cacheCreationTokens: 80_000,
+            ...(cacheCreation1hTokens === undefined ? {} : { cacheCreation1hTokens }),
+        }),
+    ]).breaks[0];
+    assert.equal(expired(20_000).oneHourWriteShare, 0.25);
+    assert.equal(expired(20_000).ttlMs, EXTENDED_CACHE_TTL_MS);
+    assert.equal(expired(80_000).oneHourWriteShare, 1);
+    assert.equal(expired(200_000).oneHourWriteShare, 1, 'never more than the turn wrote');
+    assert.equal('oneHourWriteShare' in expired(), false, 'a turn without 1-hour writes records no share');
+    assert.equal('oneHourWriteShare' in expired(0), false);
+});

@@ -69,6 +69,17 @@ test('buildSlides: a takeaway this build has no words for is skipped, and the re
 	assert.equal(story.at(-1)?.id, 'summary', 'the story is still told');
 });
 
+test('buildSlides: a button into the dashboard is offered only when the last 30 days show the pattern too', () => {
+	// The dashboards cover recent sessions, and some hide the tab or section when they have nothing to show.
+	const [older, current, unknown] = buildSlides(period([{ ...CACHE, recent: false }, { ...CORRECTIONS, recent: true }, EDITS])).filter(slide => slide.id === 'takeaway');
+	assert.equal(older.html.includes('data-open-takeaway'), false, older.html);
+	assert.equal(older.html.includes('<button'), false, 'no button that would land on a hidden tab');
+	assert.ok(older.html.includes('class="footnote takeaway-not-recent"') && older.html.includes('Nothing like it in the last 30 days'), older.html);
+	assert.ok(older.html.includes('Try this'), 'the advice itself stays');
+	assert.ok(current.html.includes('data-open-takeaway="corrections"') && !current.html.includes('takeaway-not-recent'));
+	assert.ok(unknown.html.includes('data-open-takeaway="editRework"'), 'a payload that does not say keeps the button');
+});
+
 test('buildSlides: a takeaway slide stays up long enough to read the advice', () => {
 	assert.ok(slideSeconds('takeaway') > DEFAULT_SLIDE_SECONDS);
 });
@@ -92,10 +103,10 @@ function words(takeaway: WrappedTakeaway): TakeawayContent {
 test('takeawayContent: the cold-cache slide gives the returns, the tokens and what they cost', () => {
 	const content = words(CACHE);
 	assert.equal(content.title, 'Sessions that went cold');
-	assert.ok(content.body.startsWith('You came back to 312 sessions after their prompt cache had expired.'), content.body);
+	assert.ok(content.body.startsWith('In 312 sessions the prompt cache expired between two requests: after a break of yours, or a tool or sub-agent that ran longer than the cache lasts.'), content.body);
 	assert.deepEqual(content.stats.map(stat => [stat.value, stat.format]), [[590, 'number'], [93_700_000, 'compact'], [419.06, 'cost']]);
 	const oneSession = words({ ...CACHE, sessions: 1 });
-	assert.ok(oneSession.body.startsWith('You kept coming back to one session'), oneSession.body);
+	assert.ok(oneSession.body.startsWith('In one session the prompt cache kept expiring between two requests'), oneSession.body);
 	const unpriced = words({ ...CACHE, extraCostUsd: 0 });
 	assert.equal(unpriced.stats.some(stat => stat.format === 'cost'), false, 'no $0.00 for models without a price');
 });
@@ -111,9 +122,9 @@ test('takeawayContent: corrections name the repository when one stands out, and 
 });
 
 test('takeawayContent: repeated requests say how many follow a rhythm, in the singular and the plural', () => {
-	assert.equal(words(REPEATED).body, '354 sessions opened with a request you had already made at least twice. 12 of those requests come back on a regular rhythm.');
-	assert.equal(words({ ...REPEATED, recurring: 1 } as WrappedTakeaway).body, '354 sessions opened with a request you had already made at least twice. One of those requests comes back on a regular rhythm.');
-	assert.equal(words({ ...REPEATED, recurring: 0 } as WrappedTakeaway).body, '354 sessions opened with a request you had already made at least twice.');
+	assert.equal(words(REPEATED).body, '354 sessions opened with a request you made three times or more in this period. 12 of those requests come back on a regular rhythm.');
+	assert.equal(words({ ...REPEATED, recurring: 1 } as WrappedTakeaway).body, '354 sessions opened with a request you made three times or more in this period. One of those requests comes back on a regular rhythm.');
+	assert.equal(words({ ...REPEATED, recurring: 0 } as WrappedTakeaway).body, '354 sessions opened with a request you made three times or more in this period.');
 });
 
 test('takeawayContent: edit rework compares two model families only when the builder named them', () => {

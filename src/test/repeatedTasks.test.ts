@@ -2,6 +2,7 @@ import test from 'node:test';
 import * as assert from 'node:assert/strict';
 import {
     buildRepeatedTaskReport,
+    buildRepeatedTaskReportInSlices,
     detectRepeatedTasks,
     repoDisplayName,
     toRepeatedTaskInput,
@@ -670,4 +671,29 @@ test('detectRepeatedTasks: a prompt equally similar to two clusters joins the ol
 	];
 	assert.deepEqual(clusterFiles(detectRepeatedTasks(inputs)), referenceClusterFiles(inputs));
 	assert.deepEqual(clusterFiles(detectRepeatedTasks(inputs)), [['/1.jsonl', '/3.jsonl'], ['/2.jsonl', '/4.jsonl']]);
+});
+
+test('buildRepeatedTaskReportInSlices: the same report as in one go, with the thread handed back along the way', async () => {
+	let seed = 7;
+	const rand = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+	const vocab = Array.from({ length: 30 }, (_, i) => `token${String.fromCharCode(97 + (i % 26))}${i}`);
+	const sources = Array.from({ length: 150 }, (_, i) => ({
+		file: `/s/${String(Math.floor(rand() * 1e6)).padStart(7, '0')}-${i}.jsonl`,
+		firstUserPrompt: Array.from({ length: 2 + Math.floor(rand() * 5) }, () => vocab[Math.floor(rand() ** 2 * vocab.length)]).join(' ') + ' padding text',
+		lastInteraction: new Date(Date.UTC(2026, 10, 1 + (i % 28), 9)).toISOString(),
+		mtime: 0,
+		// Every tenth session is a run of an automation: summarized, not clustered, in both.
+		...(i % 10 === 0 ? { copilotAutomation: 'Nightly review' } : {}),
+	}));
+	const now = new Date(Date.UTC(2026, 11, 1));
+	const inOneGo = buildRepeatedTaskReport(sources, { now });
+	assert.ok(inOneGo && inOneGo.clusters.length > 0 && inOneGo.scheduledTasks?.length === 1, 'the sample clusters and has a scheduled task');
+	let pauses = 0;
+	// A slice of 0 ms ends after every step, so the hand-over is exercised without depending on the clock.
+	const inSlices = await buildRepeatedTaskReportInSlices(sources, async () => { pauses += 1; }, { now, sliceMs: 0 });
+	assert.deepEqual(inSlices, inOneGo);
+	assert.equal(pauses, sources.length + inOneGo.sessionsScanned, 'handed back after every prompt read and after every prompt clustered');
+	// With the default slice a small history is done before the first hand-over is due.
+	assert.deepEqual(await buildRepeatedTaskReportInSlices(sources, async () => { /* not needed */ }, { now }), inOneGo);
+	assert.equal(await buildRepeatedTaskReportInSlices([], async () => { /* not needed */ }), undefined);
 });

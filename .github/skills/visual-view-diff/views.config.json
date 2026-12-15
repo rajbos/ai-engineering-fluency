@@ -205,9 +205,9 @@
         },
         {
           "id": "takeaway-repeated",
-          "title": "What to do differently: repeated requests (last 90 days)",
+          "title": "What to do differently: repeated requests, not seen in the last 30 days (last 90 days)",
           "steps": [{ "select": "#wrapped-period", "value": "last90" }, { "click": ".segment[data-slide=\"11\"]" }],
-          "expect": ".slide-takeaway [data-open-takeaway=\"repeatedPrompts\"]"
+          "expect": ".slide-takeaway .takeaway-not-recent"
         },
         {
           "id": "takeaway-tools",
