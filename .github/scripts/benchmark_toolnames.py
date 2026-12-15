@@ -24,6 +24,7 @@ import os
 import re
 import sys
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -42,6 +43,7 @@ Ask = Callable[[list[str], dict[str, str]], dict[str, Any]]
 
 @dataclass
 class Answer:
+    pr: int
     tool_id: str
     group: str
     expected: str
@@ -96,7 +98,7 @@ def run_model(model: str, cases: list[dict[str, Any]], known: dict[str, str], as
 
         final = name_tools(list(expected), visible, timed_ask)
         result.answers += [
-            Answer(tool_id, group, name, raw.get(tool_id), final[tool_id])
+            Answer(case["pr"], tool_id, group, name, raw.get(tool_id), final[tool_id])
             for group in GROUPS for tool_id, name in case.get(group, {}).items()
         ]
     return result
@@ -141,19 +143,27 @@ def report(results: list[Result]) -> str:
     if len(results) > 1:
         lines += [
             "",
-            f"Final names compared with {baseline.model}, name by name (p: chance of a difference this "
-            "uneven between equally good models):",
+            f"Final names compared with {baseline.model}. Tools of one server tend to go right or wrong "
+            "together, so p is based on PRs, not names: the chance of a split this uneven between "
+            "equally good models.",
             "",
-            "| Model | Only this one correct | Only the first one correct | p |",
-            "| --- | --- | --- | --- |",
+            "| Model | Names only this one has right | Names only the first has right "
+            "| PRs where this one is better | PRs where the first is better | p |",
+            "| --- | --- | --- | --- | --- | --- |",
         ]
     for result in results[1:]:
-        pairs = [
-            (same_name(a.final, a.expected), same_name(b.final, b.expected))
-            for a, b in zip(result.answers, baseline.answers, strict=True)
-        ]
-        better, worse = pairs.count((True, False)), pairs.count((False, True))
-        lines.append(f"| {result.model} | {better} | {worse} | {sign_test(better, worse):.3f} |")
+        gains, losses = Counter(), Counter()
+        for ours, first in zip(result.answers, baseline.answers, strict=True):
+            right = same_name(ours.final, ours.expected)
+            if right != same_name(first.final, first.expected):
+                (gains if right else losses)[ours.pr] += 1
+        prs = gains.keys() | losses.keys()
+        better = sum(gains[pr] > losses[pr] for pr in prs)
+        worse = sum(gains[pr] < losses[pr] for pr in prs)
+        lines.append(
+            f"| {result.model} | {gains.total()} | {losses.total()} | {better} | {worse} "
+            f"| {sign_test(better, worse):.3f} |"
+        )
 
     for result in results:
         wrong = [a for a in result.answers if not same_name(a.final, a.expected)]

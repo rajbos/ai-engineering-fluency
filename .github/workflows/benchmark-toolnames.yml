@@ -37,7 +37,7 @@ jobs:
 
       - name: Compare the models
         env:
-          MODELS: ${{ inputs.models || 'qwen2.5:1.5b qwen3:1.7b gemma3:1b' }}
+          MODELS: ${{ inputs.models || 'qwen2.5:1.5b qwen3:1.7b' }}
         run: |
           read -ra models <<< "$MODELS"
           python3 .github/scripts/benchmark_toolnames.py "${models[@]}"

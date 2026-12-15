@@ -66,7 +66,7 @@ class ScoreTests(unittest.TestCase):
         rules = run_model(RULES_ONLY, CASES, KNOWN, lambda *_: {})
         text = report([good, bad, rules])
         self.assertIn("| good | 100.0% (3/3) | 100.0% (3/3) |", text)
-        self.assertIn("| bad | 0 | 1 | 1.000 |", text)
+        self.assertIn("| bad | 0 | 1 | 0 | 1 | 1.000 |", text)
         self.assertIn("| `read_file` | Read File | File Tool | File Tool |", text)
         self.assertNotIn("x | `y`", text)
         self.assertIn(f"| {RULES_ONLY} | - |", text)
