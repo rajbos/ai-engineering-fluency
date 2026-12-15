@@ -20,6 +20,7 @@
 import type { DailyTokenStats, LanguageUsage, ModelPricing, ModelUsage, SessionFileCache, SessionUsageAnalysis } from './types';
 import { addLanguageUsage, addModelUsage, addSessionToDailyStats, preferActualTokens, sortedDailyStats } from './statsHelpers';
 import { countDistinctSessions, sessionContributesToTotals, sessionCountsAsSession } from './sessionCounting';
+import { agentSurfaceInteractions } from './surfaceProfile';
 import { calculateEstimatedCost } from './tokenEstimation';
 import { calculateEnvironmentalImpact } from './environmentalImpact';
 import { addDaysUtc, getDayKeysInclusive, toLocalDayKey } from './utils/dayKeys';
@@ -220,14 +221,20 @@ function makeHabitAccumulator(): HabitAccumulator {
 	};
 }
 
+/**
+ * Adds a session's prompts per mode. Agentic is every agent surface: the agent, plan and custom
+ * agent modes, terminal CLIs, and the surfaces counted apart from `cli` (`cliApp` for the Copilot
+ * app, `claudeDesktop`, `claudeVsCode`); those are separate buckets, not subsets of `cli`.
+ * `acc.cli` stays terminal-only, since it is what makes a Terminal Native: a desktop app or an
+ * IDE is not a terminal.
+ */
 function addModes(acc: HabitAccumulator, modes: SessionUsageAnalysis['modeUsage'] | undefined): void {
 	if (!modes) { return; }
-	const cli = modes.cli ?? 0;
 	const customAgent = modes.customAgent ?? 0;
 	acc.ask += modes.ask ?? 0;
-	acc.cli += cli;
+	acc.cli += modes.cli ?? 0;
 	acc.customAgent += customAgent;
-	acc.agentic += (modes.agent ?? 0) + (modes.plan ?? 0) + customAgent + cli;
+	acc.agentic += (modes.agent ?? 0) + (modes.plan ?? 0) + customAgent + agentSurfaceInteractions(modes);
 }
 
 function addAutonomy(acc: HabitAccumulator, autonomy: SessionUsageAnalysis['autonomyUsage']): void {
