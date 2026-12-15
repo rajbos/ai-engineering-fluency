@@ -17,6 +17,9 @@
  * answer has to be declared with the state, and it has to be deterministic
  * (fixed dates, no `fetchedAt` that renders as "n minutes ago").
  *
+ * A click waits up to 2 seconds for its control; `"timeoutMs"` raises that for a page that is
+ * busy on purpose (cancelling a render on a machine without a graphics card).
+ *
  * This module only drives the page. What to conclude from a step — a smoke
  * finding, a screenshot, an error — is the caller's business.
  */
@@ -83,7 +86,7 @@ const DISPATCH_HOST_MESSAGE = (message) => {
 async function applyStep(page, step) {
 	if (step.click) {
 		try {
-			await page.locator(step.click).first().click({ timeout: 2000, noWaitAfter: true });
+			await page.locator(step.click).first().click({ timeout: step.timeoutMs ?? 2000, noWaitAfter: true });
 			return null;
 		} catch (error) {
 			return `could not click: ${String(error && error.message || error).split('\n')[0]}`;

@@ -253,7 +253,9 @@
             { "click": "#wrapped-copy", "expectPosted": "copySummary" },
             { "click": "#wrapped-save", "expectPosted": "saveImage" },
             { "click": "#wrapped-save-video" },
-            { "click": "#wrapped-save-video" },
+            { "click": "#wrapped-save-video", "timeoutMs": 15000 },
+            { "click": "#wrapped-save-pdf", "timeoutMs": 15000 },
+            { "click": "#wrapped-save-pdf", "timeoutMs": 15000 },
             { "click": "#wrapped-feedback", "expectPosted": "feedback" },
             { "click": "#wrapped-replay" },
             { "click": "#wrapped-refresh", "expectPosted": "refresh" }

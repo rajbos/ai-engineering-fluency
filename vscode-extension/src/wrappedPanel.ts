@@ -5,7 +5,7 @@
  * Self-contained so `extension.ts` only has to hand over a {@link WrappedHost}: the panel owns
  * its webview and builds its payload from the session cache plus the retained usage history
  * (`src/wrappedBuilder.ts`). Everything it shows is derived locally and is never uploaded; the
- * summary image or video leaves the machine only when the user saves and shares it themselves.
+ * summary image, video or PDF leaves the machine only when the user saves and shares it themselves.
  */
 import * as vscode from 'vscode';
 import type { SessionFileCache } from '../../src/types';
@@ -21,6 +21,7 @@ import toolNamesData from '../../src/toolNames.json';
 import type { ModelPricing } from '../../src/types';
 import { t as l10nT, resolvedLocale } from './l10n';
 import { buildWebviewLocalization } from './webviewLocalization';
+import { buildStoryPdf, readJpegPages } from './wrappedPdf';
 import { buildCspMeta, getCodiconStylesheetTag, getNonce } from './utils/webviewUtils';
 
 export const WRAPPED_VIEW_TYPE = 'aiFluencyWrapped';
@@ -163,7 +164,7 @@ export function wrappedFeedbackUrl(kind: WrappedFeedbackKind): string {
 	return `${NEW_ISSUE_URL}?template=${template}&title=${encodeURIComponent(title)}`;
 }
 
-type WrappedMessage = { command?: string; video?: unknown; dataUrl?: unknown; text?: unknown; fileName?: unknown; period?: unknown; slide?: unknown; takeaway?: unknown };
+type WrappedMessage = { command?: string; video?: unknown; pages?: unknown; dataUrl?: unknown; text?: unknown; fileName?: unknown; period?: unknown; slide?: unknown; takeaway?: unknown };
 
 /**
  * Where the button of each takeaway leads: the View index entry of the dashboard that shows the
@@ -276,6 +277,9 @@ export class WrappedPanel {
 			case 'saveVideo':
 				await this.saveVideo(message);
 				break;
+			case 'savePdf':
+				await this.savePdf(message);
+				break;
 			case 'copySummary':
 				await this.copySummary(message.text);
 				break;
@@ -351,6 +355,28 @@ export class WrappedPanel {
 			title: l10nT('wrapped.video.dialogTitle'),
 			done: path => l10nT('wrapped.video.done', path),
 			failed: () => l10nT('wrapped.video.saveFailed'),
+		});
+	}
+
+	private async savePdf(message: WrappedMessage): Promise<void> {
+		const pages = readJpegPages(message.pages);
+		if (!pages) {
+			this.host.warn('Wrapped: ignored PDF pages that are not JPEG images.');
+			return;
+		}
+		const requested = typeof message.fileName === 'string' && /^[\w-]{1,60}\.pdf$/.test(message.fileName) ? message.fileName : 'ai-engineering-wrapped.pdf';
+		let bytes: Uint8Array;
+		try {
+			bytes = await buildStoryPdf(pages, l10nT('wrapped.summary.card.title'));
+		} catch (error) {
+			this.host.warn(`Wrapped: could not create ${requested}: ${String(error)}`);
+			void vscode.window.showErrorMessage(l10nT('wrapped.pdf.saveFailed'));
+			return;
+		}
+		await this.saveFile(bytes, requested, { PDF: ['pdf'] }, {
+			title: l10nT('wrapped.pdf.dialogTitle'),
+			done: path => l10nT('wrapped.pdf.done', path),
+			failed: () => l10nT('wrapped.pdf.saveFailed'),
 		});
 	}
 

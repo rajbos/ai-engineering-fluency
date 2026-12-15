@@ -21,7 +21,7 @@ import { WrappedScene, moodCssColors, type SceneMood } from './scene';
 import { buildSlides, formatCount, periodName, slideSeconds, summaryText, type CountFormat, type WrappedSlide } from './slides';
 import { renderShareCard } from './shareCard';
 import { videoPeriod } from './videoPlan';
-import { wireVideoButton } from './videoControl';
+import { wireExportButtons } from './exportControl';
 import { playFluencyRadar } from './fluencyRadar';
 import { onHorizontalSwipe } from './swipe';
 import { coverageHtml } from './coverage';
@@ -249,9 +249,10 @@ function wireSlide(period: WrappedPeriodData): void {
 		if (!card) { return; }
 		vscode.postMessage({ command: 'saveImage', dataUrl: card.toDataURL('image/png'), fileName: `${fileBaseName(period)}.png` });
 	});
-	wireVideoButton(period, {
+	wireExportButtons(period, {
 		styles,
-		save: (video, source) => { vscode.postMessage({ command: 'saveVideo', video, fileName: `${fileBaseName(source)}.mp4` }); },
+		saveVideo: (video, source) => { vscode.postMessage({ command: 'saveVideo', video, fileName: `${fileBaseName(source)}.mp4` }); },
+		savePdf: (pages, source) => { vscode.postMessage({ command: 'savePdf', pages, fileName: `${fileBaseName(source)}.pdf` }); },
 		onBusy: busy => { if (busy) { scene?.stop(); } else if (!document.hidden) { scene?.start(); } },
 	});
 }
