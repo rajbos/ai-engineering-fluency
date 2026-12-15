@@ -8,6 +8,7 @@ import * as ts from 'typescript';
 import { assertViewableSessionTurns, createExtensionApi } from '../../src/extensionPoints';
 import { ClaudeCodeAdapter } from '../../../src/adapters/claudeCodeAdapter';
 import { ClaudeCodeDataAccess } from '../../../src/claudecode';
+import { readTrackerSource } from './sourceStructureTestHelpers';
 
 async function withSessionFiles(run: (files: string[], directory: string) => Promise<void>): Promise<void> {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'session-viewer-api-'));
@@ -90,7 +91,7 @@ test('API waits for loading, serializes calls and propagates failures without bl
 
 // Execute the production methods without activating a VS Code host or its background services.
 async function viewerMethods(globals: Record<string, unknown> = {}): Promise<Record<string, any>> {
-  const source = await fs.readFile(path.join(__dirname, '../../../../src/extension.ts'), 'utf8');
+  const source = readTrackerSource();
   const ast = ts.createSourceFile('extension.ts', source, ts.ScriptTarget.Latest, true);
   const tracker = ast.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === 'CopilotTokenTracker');
   assert.ok(tracker && ts.isClassDeclaration(tracker));

@@ -42,8 +42,9 @@ import {
 	sanitizeForDisplay,
 	INVALID_REPO_LABEL,
 } from '../../../src/copilotServerMemories';
-import { decideServerMemoriesRefresh, serverMemoriesDraftContextMatches, shouldRecheckServerMemories, shouldRestartServerMemoriesFetch } from '../../src/extension';
+import { decideServerMemoriesRefresh, serverMemoriesDraftContextMatches, shouldRecheckServerMemories, shouldRestartServerMemoriesFetch } from '../../src/serverMemoriesPolicy';
 import type { ServerMemory } from '../../../src/types';
+import { readTrackerSource } from './sourceStructureTestHelpers';
 
 // ---------------------------------------------------------------------------
 // Helpers. Every test here is offline: `fetchRepoMemories` takes its `fetch` as a
@@ -884,7 +885,7 @@ test('an in-flight fetch cannot publish across a cache invalidation', () => {
 	// other computed-stat caches.
 	const fs = require('node:fs') as typeof import('node:fs');
 	const path = require('node:path') as typeof import('node:path');
-	const extensionSrc = fs.readFileSync(path.join(__dirname, '../../../../src/extension.ts'), 'utf8');
+	const extensionSrc = readTrackerSource();
 
 	// Invalidation must bump the generation, and do it before clearing, so a request already
 	// running is disqualified rather than overwriting the clear when it returns.
@@ -922,7 +923,7 @@ test('the repo resolver walks up to the real git root rather than trusting the f
 	// also make every citation look missing.
 	const fs = require('node:fs') as typeof import('node:fs');
 	const path = require('node:path') as typeof import('node:path');
-	const extensionSrc = fs.readFileSync(path.join(__dirname, '../../../../src/extension.ts'), 'utf8');
+	const extensionSrc = readTrackerSource();
 
 	const resolverStart = extensionSrc.indexOf('private resolveWorkspaceRepoSlug()');
 	const resolverBody = extensionSrc.slice(resolverStart, extensionSrc.indexOf('\n\t}', resolverStart));
@@ -945,7 +946,7 @@ test('explicit sign-out clears the cache and stops the silent token lookup', () 
 	// point where cached data or a new fetch could outlive it.
 	const fs = require('node:fs') as typeof import('node:fs');
 	const path = require('node:path') as typeof import('node:path');
-	const extensionSrc = fs.readFileSync(path.join(__dirname, '../../../../src/extension.ts'), 'utf8');
+	const extensionSrc = readTrackerSource();
 
 	const signOutStart = extensionSrc.indexOf('public async signOutFromGitHub()');
 	assert.ok(signOutStart >= 0, 'expected signOutFromGitHub()');
@@ -977,7 +978,7 @@ test('the server-memory cache is invalidated on public-session and setting chang
 	// switched on. Both need an explicit nudge rather than waiting out the hour-long TTL.
 	const fs = require('node:fs') as typeof import('node:fs');
 	const path = require('node:path') as typeof import('node:path');
-	const extensionSrc = fs.readFileSync(path.join(__dirname, '../../../../src/extension.ts'), 'utf8');
+	const extensionSrc = readTrackerSource();
 
 	assert.ok(
 		/e\.provider\.id === PUBLIC_GITHUB_AUTH_PROVIDER_ID\) \{ this\.invalidateServerMemoriesCache\(\); \}/.test(extensionSrc),
@@ -1005,7 +1006,7 @@ test('the workspace repo resolver refuses untrusted and virtual workspaces', () 
 	// sits in a private method behind the VS Code workspace API.
 	const fs = require('node:fs') as typeof import('node:fs');
 	const path = require('node:path') as typeof import('node:path');
-	const extensionSrc = fs.readFileSync(path.join(__dirname, '../../../../src/extension.ts'), 'utf8');
+	const extensionSrc = readTrackerSource();
 
 	const start = extensionSrc.indexOf('private resolveWorkspaceRepoSlug()');
 	assert.ok(start >= 0, 'expected to find resolveWorkspaceRepoSlug()');
@@ -1026,7 +1027,7 @@ test('the server-memories fetch requests no broader OAuth scope than the rest of
 	// package root and into src/ the way the other source-scanning tests do.
 	const fs = require('node:fs') as typeof import('node:fs');
 	const path = require('node:path') as typeof import('node:path');
-	const extensionSrc = fs.readFileSync(path.join(__dirname, '../../../../src/extension.ts'), 'utf8');
+	const extensionSrc = readTrackerSource();
 
 	const scopes = Array.from(extensionSrc.matchAll(/getSession\([^,]+,\s*(\[[^\]]*\])/g)).map(m => m[1]);
 	assert.ok(scopes.length > 0, 'expected to find getSession() scope arrays to check');

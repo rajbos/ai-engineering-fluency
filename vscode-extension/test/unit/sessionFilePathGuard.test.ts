@@ -5,6 +5,7 @@ import * as os from 'os';
 import * as path from 'path';
 
 import { checkWebviewSessionFilePath, findSessionFilePathProblem, parseWebviewTurnNumber, type SessionFilePathGuardDeps } from '../../src/sessionFilePathGuard';
+import { readTrackerSource } from './sourceStructureTestHelpers';
 
 function withTempDir(run: (dir: string) => Promise<void>): () => Promise<void> {
 	return async () => {
@@ -108,7 +109,7 @@ test('parseWebviewTurnNumber keeps only positive safe integers', () => {
 });
 
 test('wiring: every webview handler that opens a session file goes through the path check', () => {
-	const src = fs.readFileSync(path.join(__dirname, '../../../../src/extension.ts'), 'utf8');
+	const src = readTrackerSource();
 	const analysis = src.slice(src.indexOf('private async _handleOpenSessionFile('), src.indexOf('private _getAnalysisMessageHandlers('));
 	assert.match(analysis, /const file = await this\.checkWebviewSessionFile\(message\.file, 'openSessionFile:analysis'\); if \(!file\) \{ return; \}/);
 	assert.doesNotMatch(analysis, /showLogViewer\(message\.file/);

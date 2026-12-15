@@ -10,9 +10,10 @@ import {
 	makeLivePanelSink,
 	mergeDailyStatsIntoFullYear,
 	planEfficiencyRebuild,
-	webviewDocumentLanguage,
 	type PostablePanel,
-} from '../../src/extension';
+} from '../../src/refreshPolicy';
+import { webviewDocumentLanguage } from '../../src/webviewDocumentLanguage';
+import { readTrackerSource } from './sourceStructureTestHelpers';
 
 // ---------------------------------------------------------------------------
 // isComputedStatsCurrent — the guard that keeps a pre-clear build's result from
@@ -247,7 +248,7 @@ test('chainBuild: a rejected predecessor chain still runs the next build', async
 
 // Compiled test output lives under out/vscode-extension/test/unit (tsconfig.tests.json's
 // rootDir is the repo root), so walk back up to the package root, then down into src/.
-const EXTENSION_SRC = fs.readFileSync(path.join(__dirname, '../../../../src/extension.ts'), 'utf8');
+const EXTENSION_SRC = readTrackerSource();
 
 /**
  * The full brace-balanced body of one method, or a loud failure.

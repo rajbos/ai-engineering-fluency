@@ -12,12 +12,10 @@
  */
 import test from 'node:test';
 import * as assert from 'node:assert/strict';
-import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { extractBracesBlock } from './sourceStructureTestHelpers';
+import { extractBracesBlock, readTrackerSource } from './sourceStructureTestHelpers';
 
-const EXTENSION_SRC_PATH = path.join(__dirname, '../../../../src/extension.ts');
-const EXTENSION_SRC = fs.readFileSync(EXTENSION_SRC_PATH, 'utf8');
+const EXTENSION_SRC = readTrackerSource();
 
 /**
  * Index of the "stay on the loading screen, a superseded run isn't a genuine failure" guard,

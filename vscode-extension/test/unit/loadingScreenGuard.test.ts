@@ -14,11 +14,11 @@ import test from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { extractBracesBlock } from './sourceStructureTestHelpers';
+import { extractBracesBlock, readTrackerSource } from './sourceStructureTestHelpers';
 import { StatsLoadingState } from '../../src/statsLoadingState';
 
 const SRC_DIR = path.join(__dirname, '../../../../src');
-const EXTENSION_SRC = fs.readFileSync(path.join(SRC_DIR, 'extension.ts'), 'utf8');
+const EXTENSION_SRC = readTrackerSource();
 
 const RULE = [
 	'A view must open with the data the extension already holds and mark it as still loading',

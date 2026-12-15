@@ -26,17 +26,14 @@
  */
 import test from 'node:test';
 import * as assert from 'node:assert/strict';
-import * as fs from 'node:fs';
-import * as path from 'node:path';
 import * as ts from 'typescript';
-import { extractBracesBlock } from './sourceStructureTestHelpers';
+import { extractBracesBlock, readTrackerSource } from './sourceStructureTestHelpers';
 import { USAGE_ANALYSIS_VIEW_KEYS } from '../../../src/usageAnalysisViewBuilder';
 
 // Compiled test output lives under out/vscode-extension/test/unit (tsconfig.tests.json's
 // rootDir is the repo root), so __dirname does not sit next to the real source tree —
 // walk back up to the vscode-extension package root, then down into src/.
-const EXTENSION_SRC_PATH = path.join(__dirname, '../../../../src/extension.ts');
-const EXTENSION_SRC = fs.readFileSync(EXTENSION_SRC_PATH, 'utf8');
+const EXTENSION_SRC = readTrackerSource();
 
 /** Find every balanced `marker(...)` call in `source` (marker must end with '('). */
 function findAllBalancedCalls(source: string, marker: string): string[] {

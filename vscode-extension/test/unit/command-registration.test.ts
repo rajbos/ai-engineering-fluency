@@ -2,6 +2,7 @@ import { test, describe } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { readTrackerSource } from './sourceStructureTestHelpers';
 
 // Tests run from out/vscode-extension/test/unit; walk up to the package root.
 function findPackageRoot(): string {
@@ -15,16 +16,16 @@ function findPackageRoot(): string {
 	throw new Error('vscode-extension root not found');
 }
 
-// Commands that are contributed but intentionally not registered in extension.ts.
+// Commands that are contributed but intentionally not registered.
 const INTENTIONALLY_UNREGISTERED: string[] = [];
 
-// Modules outside extension.ts that call registerCommand for contributed commands.
+// Modules outside extension.ts and src/commands/ that call registerCommand for contributed commands.
 const EXTRA_REGISTRATION_MODULES = [path.join('src', 'badge', 'registerBadgeSetup.ts'), path.join('src', 'usageHistoryCommands.ts'), path.join('src', 'localPanels.ts'), path.join('src', 'teamServerUploadToken.ts')];
 
 describe('contributed commands are registered', () => {
 	const root = findPackageRoot();
 	const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-	const source = fs.readFileSync(path.join(root, 'src', 'extension.ts'), 'utf8');
+	const source = readTrackerSource();
 	const registrationSource = [source, ...EXTRA_REGISTRATION_MODULES.map((file) => fs.readFileSync(path.join(root, file), 'utf8'))].join('\n');
 	const contributed: string[] = pkg.contributes.commands.map((c: { command: string }) => c.command);
 
@@ -50,7 +51,7 @@ describe('contributed commands are registered', () => {
 		return ids;
 	}
 
-	test('every contributed command has a registerCommand call in extension.ts', () => {
+	test('every contributed command has a registerCommand call', () => {
 		const registered = new Set([...literalRegistrations(), ...tableRegistrations()]);
 		const missing = contributed.filter((id) => !INTENTIONALLY_UNREGISTERED.includes(id) && !registered.has(id));
 		assert.deepEqual(missing, [], `Contributed but never registered: ${missing.join(', ')}`);

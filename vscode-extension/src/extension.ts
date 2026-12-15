@@ -132,14 +132,6 @@ import {
   analyzeMemoryFiles as _analyzeMemoryFiles,
 } from '../../src/copilotMemoryFiles';
 
-/**
- * Minimum time between memory-files filesystem scans (readdirSync/statSync across every
- * VS Code User root and workspace hash). Memory file hygiene changes slowly, so reusing a
- * recent scan avoids repeating a synchronous filesystem walk on every uncached recompute
- * (e.g. periodic Usage Analysis refreshes while the panel is open).
- */
-const MEMORY_FILES_SCAN_TTL_MS = 5 * 60 * 1000;
-
 // --- Copilot server-side repository memories ---
 import {
   fetchRepoMemories as _fetchRepoMemories,
@@ -151,47 +143,11 @@ import {
   isOpenableCitedDocument as _isOpenableCitedDocument,
   probeCheckoutPathsAsync as _probeCheckoutPathsAsync,
   collectCitedRepoPaths as _collectCitedRepoPaths,
-  sameRepoSlug as _sameRepoSlug,
   analyzeServerMemoriesForCheckoutAsync as _analyzeServerMemoriesForCheckoutAsync,
   serverMemoriesAnalysisSignature as _serverMemoriesAnalysisSignature,
   type RepoMemoriesResult as _RepoMemoriesResult,
 } from '../../src/copilotServerMemories';
 import { readGitOriginUrl as _readGitOriginUrl, isGitRepoRoot as _isGitRepoRoot } from '../../src/darkFactorySignals';
-
-/**
- * Minimum time between reads of a repository's server-side memory store.
- *
- * Far longer than {@link MEMORY_FILES_SCAN_TTL_MS} because this one costs a network round
- * trip to GitHub rather than a local filesystem walk, and a memory store only changes when
- * a coding-agent run stores something — on the order of hours, not minutes.
- */
-const SERVER_MEMORIES_FETCH_TTL_MS = 60 * 60 * 1000;
-
-/**
- * Minimum time between background re-checks of the files server memories cite. The network read
- * is cached for {@link SERVER_MEMORIES_FETCH_TTL_MS}, but the checkout changes far more often;
- * a minute keeps deletions and restores visible without probing hundreds of paths on every render.
- */
-const SERVER_MEMORIES_RECHECK_MS = 60 * 1000;
-
-/**
- * How long the silent GitHub session lookup may take before it is treated as "no session".
- *
- * A local, non-prompting call, so this is generous only to avoid flapping on a busy host —
- * its job is to make sure a stalled auth provider cannot leave the in-flight guard set and
- * silently disable the section for the rest of the session.
- */
-const SERVER_MEMORIES_AUTH_TIMEOUT_MS = 10 * 1000;
-
-/**
- * VS Code's built-in **public** GitHub authentication provider.
- *
- * Named separately from `getGitHubAuthProviderId()`, which resolves to `github-enterprise`
- * when `github-enterprise.uri` is set. The memory feature is pinned to public GitHub at both
- * ends — it only parses github.com remotes and only calls api.githubcopilot.com — so it must
- * not pick up an Enterprise token that was never issued for that host.
- */
-const PUBLIC_GITHUB_AUTH_PROVIDER_ID = 'github';
 
 // --- Insights engine ---
 import type { TaskCategory, TaskCategoryBreakdown } from '../../src/taskClassification';
@@ -233,7 +189,7 @@ import type { IEcosystemAdapter } from '../../src/ecosystemAdapter';
 import type { CopilotCliAdapter } from '../../src/adapters/copilotCliAdapter';
 import { WindsurfDataAccess } from '../../src/windsurf';
 import { getEcosystemDisplayName } from '../../src/ecosystemAdapter';
-import { statusBarCostValues, statusBarTokenValues, sumBillingGroupCosts, type StatusBarDisplaySetting } from '../../src/statusBarText';
+import { statusBarCostValues, statusBarTokenValues, type StatusBarDisplaySetting } from '../../src/statusBarText';
 import {
   buildCacheInfo,
   buildDiagnosticsViewData,
@@ -300,7 +256,7 @@ import {
   type TtftSample,
 } from '../../src/tokenEstimation';
 import { SessionDiscovery } from '../../src/sessionDiscovery';
-import { registerLocalPanels, localPanelOpener } from './localPanels';
+import { localPanelOpener } from './localPanels';
 
 // --- Cache ---
 import { CacheManager } from './cacheManager';
@@ -380,16 +336,6 @@ import { buildChartData as _buildChartData, getBillingGroup, getPricingSourceFor
 
 // --- Time-to-first-token analysis ---
 import { buildTtftBuckets as _buildTtftBuckets, buildTtftModelSeries as _buildTtftModelSeries, type TtftGranularity } from '../../src/ttftAnalysis';
-
-/** How far back the Efficiency > TTFT tab's scan-range picker looks for session files; 'all' skips the mtime filter entirely. */
-type TtftScanRange = '14d' | '30d' | '90d' | '180d' | '365d' | 'all';
-const TTFT_SCAN_RANGE_DAYS: Record<Exclude<TtftScanRange, 'all'>, number> = { '14d': 14, '30d': 30, '90d': 90, '180d': 180, '365d': 365 };
-/** Resolves a scan-range picker value to a lookback window in ms, or null for 'all' (no mtime filter). */
-function ttftScanRangeToMs(range: unknown): number | null {
-	if (range === 'all') { return null; }
-	const key = (typeof range === 'string' && Object.prototype.hasOwnProperty.call(TTFT_SCAN_RANGE_DAYS, range)) ? (range as Exclude<TtftScanRange, 'all'>) : '14d';
-	return TTFT_SCAN_RANGE_DAYS[key] * 24 * 60 * 60 * 1000;
-}
 
 // --- Task classification ---
 import { countDelegationToolCalls } from '../../src/taskClassification';
@@ -476,9 +422,6 @@ import { handleWebviewSearchSessions, tryHandleLogViewerSearchCommand, type Sess
 import { buildOptimizationBacklogPayload, handleBacklogMessage, type OptimizationBacklogHostDeps } from './backend/optimizationBacklog';
 import { deferWhileApplyingSettings } from './backend/settingsBatch';
 import { BackendFacade } from './backend/facade';
-import { BackendCommandHandler } from './backend/commands';
-import { TeamServerConfigPanel } from './backend/teamServerConfigPanel';
-import { registerTeamServerUploadTokenCommands, teamServerBearerToken } from './teamServerUploadToken';
 import { ConfirmationMessages } from './backend/ui/messages';
 
 // --- Utilities ---
@@ -496,7 +439,6 @@ import { dedupePathList } from './dedupePathList';
 import { generateLoadingSvg } from './loadingTooltipSvg';
 import { registerBadgeSetup, type BadgeSnapshot } from './badge/registerBadgeSetup';
 import { registerUsageHistoryCommands } from './usageHistoryCommands';
-import { formatWindsurfDiagnosticsContent } from './windsurfDiagnosticsReport';
 import { mergeNotifiedEditors, mergeSeenEditors } from './editorDiscovery';
 import { TtftScanResultCache } from './ttftAnalysisCache';
 import { countFilesByEditor as _countFilesByEditor, scanPricingCheckFiles as _scanPricingCheckFiles } from './pricingCheckScan';
@@ -523,6 +465,46 @@ import { checkKnownWorkspacePath, checkWebviewConfigFilePath, checkWebviewConfig
 import { spliceSessionSample } from './efficiencySessionSample';
 import { migrateSecretsIfNeeded, migrateSettingsIfNeeded } from './legacyMigration';
 import { readUserLevelSetting } from './userLevelSettings';
+import {
+	defaultSumBillingGroupCosts,
+	computeCopilotBudgetDisplay,
+	buildCopilotBudgetSubRowLabels,
+	formatTooltipStatsTable,
+	type CopilotBudgetGauge,
+	formatProviderCostTable,
+} from './statusBarFormat';
+import { isWorktreeDirectoryRemovalFailure, getLocaleStableGitEnvironment, retrySubmoduleWorktreeRemovalWithConfirmation } from './worktreeRemoval';
+import {
+	SERVER_MEMORIES_FETCH_TTL_MS,
+	SERVER_MEMORIES_RECHECK_MS,
+	SERVER_MEMORIES_AUTH_TIMEOUT_MS,
+	PUBLIC_GITHUB_AUTH_PROVIDER_ID,
+	shouldRestartServerMemoriesFetch,
+	shouldRecheckServerMemories,
+	serverMemoriesDraftContextMatches,
+	decideServerMemoriesRefresh,
+} from './serverMemoriesPolicy';
+import {
+	MEMORY_FILES_SCAN_TTL_MS,
+	efficiencySampleCutoffMs,
+	type EfficiencySessionSource,
+	type SessionFilePreload,
+	type ComputedStatsKey,
+	isComputedStatsCurrent,
+	isMemoryFilesScanFresh,
+	type RefreshPublication,
+	makeLivePanelSink,
+	chainBuild,
+	mergeDailyStatsIntoFullYear,
+	planEfficiencyRebuild,
+} from './refreshPolicy';
+import { webviewDocumentLanguage } from './webviewDocumentLanguage';
+import { type TtftScanRange, ttftScanRangeToMs } from './ttftScanRange';
+import { checkForLegacyExtensionConflict } from './commands/legacyExtensionConflict';
+import { setupBackend } from './commands/backendSetup';
+import { registerViewCommands } from './commands/viewCommands';
+import { registerDiagnosticAndAuthCommands } from './commands/diagnosticAndAuthCommands';
+import { type UsageAnalysisTab, isUsageAnalysisTab, type SessionsTabPreset } from './usageAnalysisTabs';
 
 type LocalViewRegressionProbeResult = {
   pass: boolean;
@@ -540,548 +522,6 @@ type LocalViewRegressionCase = {
   reset: () => void;
   open: () => Promise<void>;
 };
-
-/** Local midnight `weeksBack` weeks ago: files modified before it are outside the Efficiency session sample. */
-function efficiencySampleCutoffMs(now: Date, weeksBack = EFFICIENCY_BEHAVIOR_WEEKS): number {
-	return new Date(now.getFullYear(), now.getMonth(), now.getDate() - weeksBack * 7).getTime();
-}
-
-/** One parsed session file feeding the Efficiency view's session sample. */
-type EfficiencySessionSource = Pick<SessionFilePreload, 'sessionFile' | 'sessionData' | 'mtime'>;
-
-/** Pre-loaded session file data shared across both analysis passes (detailed + usage analysis). */
-type SessionFilePreload = {
-	sessionFile: string;
-	mtime: number;
-	fileSize: number;
-	sessionData: SessionFileCache;
-	wasCached: boolean;
-	/** Only populated for files with interactions > 0 (avoids fetching details for empty sessions). */
-	details?: SessionFileDetails;
-};
-
-export type { StatusBarDisplaySetting };
-
-/**
- * Determines which secondary period section to show in the hover tooltip.
- * Returns 'last30days' if either setting explicitly requests a rolling 30-day window
- * (i.e. 'last30days' or 'both'), preserving backwards-compatible behaviour.
- * Otherwise returns 'currentMonth' so users who opted into current-month views
- * see a consistent tooltip.
- */
-export function tooltipSecondaryPeriod(
-	tokensSetting: StatusBarDisplaySetting,
-	costSetting: StatusBarDisplaySetting,
-): 'last30days' | 'currentMonth' {
-	const usesLast30 = (s: StatusBarDisplaySetting) => s === 'last30days' || s === 'both';
-	return usesLast30(tokensSetting) || usesLast30(costSetting) ? 'last30days' : 'currentMonth';
-}
-
-/** Sums per-provider costs into a total-across-all-providers figure. */
-export function defaultSumBillingGroupCosts(billingGroupCosts: Record<string, number> | undefined): number {
-	return sumBillingGroupCosts(billingGroupCosts);
-}
-
-/** Whether Git refused to remove a worktree because it contains initialized submodules. */
-export function isSubmoduleWorktreeRemovalFailure(stderr: string): boolean {
-	return /working trees containing submodules cannot be moved or removed/i.test(stderr);
-}
-
-/** Whether Git reached directory deletion but the operating system rejected that step. */
-export function isWorktreeDirectoryRemovalFailure(stderr: string): boolean {
-	return /failed to (delete|remove) '.*'/i.test(stderr);
-}
-
-/** Forces Git's machine-parsed diagnostics to English regardless of the user's display locale. */
-export function getLocaleStableGitEnvironment(environment: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-	return { ...environment, LC_ALL: 'C', LANG: 'C' };
-}
-
-type WorktreeRemovalResult = { ok: boolean; stderr: string };
-
-type WorktreeForceConfirmation = (
-	message: string,
-	options: { modal: true; detail: string },
-	action: string,
-) => PromiseLike<string | undefined>;
-
-/**
- * Requests explicit confirmation before retrying a submodule-blocked removal with --force.
- * Keeping the destructive retry behind this injectable boundary makes the decline/confirm
- * behavior executable in unit tests instead of relying on source-order assertions.
- */
-export async function retrySubmoduleWorktreeRemovalWithConfirmation(
-	worktreePath: string,
-	result: WorktreeRemovalResult,
-	confirm: WorktreeForceConfirmation,
-	forceRemove: () => Promise<WorktreeRemovalResult>,
-	removeDirectoryFallback: () => Promise<WorktreeRemovalResult>,
-): Promise<WorktreeRemovalResult | undefined> {
-	if (result.ok || !isSubmoduleWorktreeRemovalFailure(result.stderr)) { return result; }
-
-	const forceDelete = l10n.t('worktree.forceDelete');
-	const forceChoice = await confirm(
-		l10n.t('worktree.submoduleForcePrompt', worktreePath),
-		{ modal: true, detail: l10n.t('worktree.submoduleForceDetail') },
-		forceDelete,
-	);
-	if (forceChoice !== forceDelete) { return undefined; }
-	const forcedResult = await forceRemove();
-	if (
-		!forcedResult.ok
-		&& (isWorktreeDirectoryRemovalFailure(forcedResult.stderr) || isSubmoduleWorktreeRemovalFailure(forcedResult.stderr))
-	) {
-		return removeDirectoryFallback();
-	}
-	return forcedResult;
-}
-
-/** The computed-stat caches that carry a generation stamp. */
-export type ComputedStatsKey = 'detailed' | 'daily' | 'fullDaily' | 'usage' | 'sessionInputs' | 'memoryFiles';
-
-/**
- * Whether a computed-stat cache stamped at `stampedGeneration` may still be read.
- *
- * The stamp is the cache generation in effect when the computation that produced the value
- * *started*, not when it finished, and that distinction is the whole point. A build already
- * running when the caches are cleared finishes afterwards and assigns its result — data
- * derived from the pre-clear session cache — so the presence of a value proves nothing about
- * whether it survived the clear. Stamping at the start makes such a result carry the old
- * generation, and this rejects it. An unstamped cache (`undefined`) is never current.
- */
-export function isComputedStatsCurrent(
-	stampedGeneration: number | undefined,
-	currentGeneration: number,
-): boolean {
-	return stampedGeneration === currentGeneration;
-}
-
-/**
- * Whether a previous memory-files filesystem scan (readdirSync/statSync across every VS
- * Code User root and workspace hash) may be reused instead of re-walking the filesystem.
- *
- * `lastScannedAt` of `undefined` means no scan has ever completed, so it is never reusable.
- * Otherwise the cached result is reusable while `now - lastScannedAt` is still within
- * `ttlMs`, throttling a synchronous filesystem walk that would otherwise repeat on every
- * uncached recompute (e.g. periodic Usage Analysis refreshes while the panel is open).
- */
-export function isMemoryFilesScanFresh(
-	lastScannedAt: number | undefined,
-	now: number,
-	ttlMs: number,
-): boolean {
-	return lastScannedAt !== undefined && (now - lastScannedAt) < ttlMs;
-}
-
-/** Inputs to {@link decideServerMemoriesRefresh}, all read from tracker state at call time. */
-export interface ServerMemoriesRefreshInputs {
-	/** The `serverMemories.enabled` setting. */
-	enabled: boolean;
-	/** `owner/name` the workspace currently resolves to, or undefined for a non-GitHub folder. */
-	currentRepo: string | undefined;
-	/** Checkout root the workspace currently resolves to. */
-	currentRepoRoot: string | undefined;
-	/** `owner/name` the cached analysis belongs to. */
-	cachedRepo: string | undefined;
-	/**
-	 * Checkout root the cached analysis was computed against. Part of the identity because
-	 * the stale-citation counts are file-existence results from *that* tree: two worktrees of
-	 * one repository share a slug but not their working files.
-	 */
-	cachedRepoRoot: string | undefined;
-	/** When the cached analysis was stored. */
-	fetchedAt: number | undefined;
-	/** Whether a fetch is already running. */
-	fetchInFlight: boolean;
-	now: number;
-	ttlMs: number;
-}
-
-/**
- * Whether a server-memory fetch that just settled should be followed by a fresh one. True when
- * the cache was invalidated while it ran (its generation is no longer current): its result was
- * discarded, and the refresh the invalidation triggered was refused because this request was
- * still in flight — so without a restart the new context would stay empty until an unrelated
- * refresh happened to come along.
- */
-export function shouldRestartServerMemoriesFetch(requestGeneration: number, currentGeneration: number): boolean {
-	return requestGeneration !== currentGeneration;
-}
-
-/**
- * Whether a view build should start a background re-check of the files server memories cite.
- * Pure, so the throttle is testable: a render never re-probes while one re-check is running, and
- * at most once per `intervalMs` otherwise — repeated view builds within that window reuse the
- * last analysis instead of re-probing hundreds of paths.
- */
-export function shouldRecheckServerMemories(input: {
-	hasResult: boolean;
-	hasRepoRoot: boolean;
-	inFlight: boolean;
-	checkedAt: number | undefined;
-	now: number;
-	intervalMs: number;
-}): boolean {
-	if (!input.hasResult || !input.hasRepoRoot || input.inFlight) { return false; }
-	return input.checkedAt === undefined || input.now - input.checkedAt >= input.intervalMs;
-}
-
-/**
- * Whether a cached server-memories analysis still belongs to the repository the workspace
- * resolves to *now*. The panel can stay open while workspace folders change, so a promote
- * button rendered for one repository must not draft a prompt — carrying that repository's
- * fact — that tells an agent to edit a repo-relative file in another. Both the slug and the
- * checkout root must match: two worktrees of one repository share a slug but not a tree.
- */
-export function serverMemoriesDraftContextMatches(
-	cached: { repo: string | undefined; repoRoot: string | undefined },
-	current: { repo: string; repoRoot: string } | undefined,
-): boolean {
-	return Boolean(current && cached.repo && cached.repoRoot
-		&& _sameRepoSlug(current.repo, cached.repo) && current.repoRoot === cached.repoRoot);
-}
-
-/**
- * Decide what a server-memories refresh pass should do, kept pure so the ordering rules can
- * be tested without a workspace, a network or a VS Code host — the same reason
- * {@link isMemoryFilesScanFresh} exists.
- *
- * The ordering is the whole point, and two orderings that look equivalent are not:
- *
- *  - **The repository is resolved before anything else is consulted.** The TTL answers "is
- *    *this repository's* store still fresh?", so checking it first lets a workspace switch
- *    keep showing the previous repository's memories until the hour elapses.
- *  - **A stale repository is cleared even while a fetch is in flight.** Returning early on
- *    the in-flight guard leaves the previous repository's analysis in place, so it keeps
- *    being rendered until that request *and* a later refresh both finish. Whether we may
- *    start a new request is a separate question from whether what we are showing is still
- *    the right repository's.
- */
-export function decideServerMemoriesRefresh(input: ServerMemoriesRefreshInputs): { clearCache: boolean; startFetch: boolean } {
-	// Switching the feature off must hide what was already fetched, not merely stop fetching.
-	if (!input.enabled) { return { clearCache: true, startFetch: false }; }
-	// A non-GitHub folder has no store to show, including any left over from a folder that did.
-	if (!input.currentRepo) { return { clearCache: true, startFetch: false }; }
-
-	const moved = input.cachedRepo !== undefined
-		&& (input.cachedRepo !== input.currentRepo || input.cachedRepoRoot !== input.currentRepoRoot);
-	// Drop the old context's result now; only the fetch itself has to wait for a free slot.
-	if (moved) { return { clearCache: true, startFetch: !input.fetchInFlight }; }
-
-	if (input.fetchInFlight) { return { clearCache: false, startFetch: false }; }
-	const fresh = input.cachedRepo === input.currentRepo
-		&& input.cachedRepoRoot === input.currentRepoRoot
-		&& input.fetchedAt !== undefined
-		&& (input.now - input.fetchedAt) < input.ttlMs;
-	return { clearCache: false, startFetch: !fresh };
-}
-
-/** The verified output of one refresh pass, as handed to publishRefreshResult(). */
-interface RefreshPublication {
-	detailedStats: DetailedStats;
-	dailyStats: DailyTokenStats[];
-	preloaded: SessionFilePreload[];
-	silent: boolean;
-	isLeader: boolean;
-	/** Files were left out (follower parse budget); the leader's snapshot still has to fill them in. */
-	partial: boolean;
-	/** Every session file this pass's discovery found, so a file missing from `preloaded` can be told apart from a deleted one. */
-	discovered: string[];
-}
-
-/** The minimum of a webview panel this module needs in order to post to it. */
-export interface PostablePanel { webview: { postMessage(msg: object): unknown } }
-
-/**
- * A loading-screen sink that reports to whichever panel is live at send time, and drops
- * everything when none is.
- *
- * `getLive` is read per message rather than captured, so a build that outlives the panel that
- * started it keeps reporting to the panel the user is actually looking at. That is only sound
- * where at most one producer can be running — see `efficiencyLoadingSink()`, whose builds are
- * serialized — and it governs the loading screen only: rendering a *result* into a panel still
- * needs its own identity check, because a result belongs to the build that asked for it.
- */
-export function makeLivePanelSink<P extends PostablePanel>(
-	getLive: () => P | undefined,
-): (msg: object) => void {
-	return (msg: object) => {
-		const live = getLive();
-		if (!live) { return; }
-		void live.webview.postMessage(msg);
-	};
-}
-
-/**
- * Queues `build` behind `previous` so only one runs at a time.
- *
- * Returns the caller's result separately from the chain the next caller should queue behind.
- * The two differ in their failure handling on purpose: the result rejects so the caller can
- * render a failure, while the chain always resolves, so one failed build does not wedge every
- * build queued after it.
- */
-export function chainBuild<T>(
-	previous: Promise<unknown>,
-	build: () => Promise<T>,
-): { result: Promise<T>; chain: Promise<void> } {
-	const result = previous.then(build, build);
-	return { result, chain: result.then(() => undefined, () => undefined) };
-}
-
-/**
- * Keeps the per-model efficiency counters when a refreshed day replaces an
- * enriched one.
- *
- * The routine refresh path builds its days through `statsHelpers`'
- * `addToDailyEntry`, which computes volume but not `modelEfficiency` /
- * `editorModelEfficiency` — those come only from the fuller
- * `calculateDailyStats()` pass. Replacing the day wholesale therefore
- * stripped the newest days of exactly the data the Models tab and its editor
- * filter read, emptying recent comparisons after the first background
- * refresh. Carrying the counters forward keeps them at their last computed
- * value instead of dropping them; the next full pass recomputes them.
- *
- * The carried counters are therefore as old as the last full pass: a day whose
- * sessions changed since (a new session, a re-run with a different model, a
- * deleted log) keeps the previous pass's per-model split until that next full
- * pass. Volume — tokens, sessions, interactions, the per-editor split — always
- * comes from the refreshed day and is never carried. Bounded staleness on a
- * secondary breakdown beats the empty Models tab that dropping the field
- * produced.
- */
-function carryForwardEnrichedFields(previous: DailyTokenStats | undefined, refreshed: DailyTokenStats): DailyTokenStats {
-	if (!previous) { return refreshed; }
-	if (!refreshed.modelEfficiency && previous.modelEfficiency) { refreshed.modelEfficiency = previous.modelEfficiency; }
-	if (!refreshed.editorModelEfficiency && previous.editorModelEfficiency) { refreshed.editorModelEfficiency = previous.editorModelEfficiency; }
-	return refreshed;
-}
-
-/**
- * Merges `incoming` day rows into the full-year `current` array, or refuses the merge.
- *
- * The destination's own stamp is not enough. `current` comes from a generation-guarded
- * accessor, so it is by construction current — but the rows being merged *into* it carry a
- * generation of their own, and a run that started before a clear can reach here after a
- * post-clear build has already repopulated the destination at the new generation. Merging
- * then splices pre-clear rows into a current-stamped array and leaves the stamp untouched,
- * so later reads accept the mixture as fully current. That is worse than no guard at all:
- * the scheme actively certifies corrupted data. Refusing the merge leaves the destination
- * holding only post-clear rows, which is what the clear asked for.
- *
- * Returns `undefined` when there is nothing to merge into or the input is superseded, so the
- * caller leaves the destination untouched rather than writing a partial result.
- */
-export function mergeDailyStatsIntoFullYear(
-	current: DailyTokenStats[] | undefined,
-	incoming: DailyTokenStats[],
-	originGeneration: number,
-	currentGeneration: number,
-): DailyTokenStats[] | undefined {
-	if (!current) { return undefined; }
-	if (!isComputedStatsCurrent(originGeneration, currentGeneration)) { return undefined; }
-	const fullMap = new Map(current.map(d => [d.date, d]));
-	for (const day of incoming) { fullMap.set(day.date, carryForwardEnrichedFields(fullMap.get(day.date), day)); }
-	return Array.from(fullMap.values()).sort((a, b) => a.date.localeCompare(b.date));
-}
-
-/**
- * Decides what one automatic Efficiency-rebuild request should do.
- *
- * `requestedFor` collapses two requests raised at the same generation. It cannot see the build
- * queue, though, and a build sitting in that queue captures the live generation at the moment
- * it starts running — so its result already answers an invalidation raised before it started.
- * Close/reopen queues an initial build, `clearCache()` bumps the generation and asks for a
- * rebuild, and without `queuedBuilds` that rebuild runs a second full-year walk immediately
- * behind a queued build that was already going to produce post-clear data.
- *
- * A build that is already *running* counts only when it captured this same generation — see
- * `runningFor`. An earlier draft assumed a running build always captured an *older* one and could
- * never satisfy the invalidation, which is false: `clearCache()` bumps the generation and only
- * then awaits `updateTokenStats()`, so a build starting inside that await captures the *bumped*
- * generation, takes `queuedBuilds` back to zero on its way in, and is still running when the
- * rebuild is finally requested. Counting queued builds alone then starts a second full-year walk
- * behind a running build that was already going to produce exactly that payload. A running build
- * at an older generation still does not count: its result will be discarded.
- */
-export function planEfficiencyRebuild(
-	requestedFor: number | undefined,
-	currentGeneration: number,
-	queuedBuilds: number,
-	completedFor?: number,
-	runningFor?: number,
-): 'start' | 'coalesce-onto-queued' | 'coalesce-onto-running' | 'already-built' | 'already-requested' {
-	if (requestedFor === currentGeneration) { return 'already-requested'; }
-	// A build that already *finished* at this generation answers the invalidation just as well as
-	// one still queued. clearCache() requests its rebuild only after awaiting updateTokenStats(),
-	// which is long enough for a queued build to start (dropping `queuedBuilds` to zero), capture
-	// the bumped generation and complete — after which counting queued builds alone would start a
-	// second full-year walk over data that is already current.
-	if (completedFor === currentGeneration) { return 'already-built'; }
-	if (queuedBuilds > 0) { return 'coalesce-onto-queued'; }
-	return runningFor === currentGeneration ? 'coalesce-onto-running' : 'start';
-}
-
-/**
- * The document language for a webview's `<html lang>`.
- *
- * Every view in this file renders localized text — a localized `<title>`, localized headings, or a
- * `localization` payload the view bundle renders from — so a hardcoded `lang="en"` tells assistive
- * technology to announce translated text with English pronunciation rules.
- *
- * Derived from the bundle that actually serves those strings, not from `vscode.env.language`:
- * `l10n.t()` falls back to the English bundle for every language without a
- * `package.nls.<locale>.json`, so on a French or Brazilian-Portuguese install the rendered text is
- * English and `lang="fr"` would be the same mismatch pointing the other way. `resolvedLocale()`
- * returns a LOCALE_BUNDLES id or `en`, a closed set of compile-time constants, so the value is
- * safe to interpolate into the quoted attribute.
- */
-export function webviewDocumentLanguage(vscodeLanguage: string | undefined): string {
-	return resolvedLocale((vscodeLanguage ?? '').trim());
-}
-
-/**
- * Computes the figures for the Copilot Budget gauge row: total spend against budget
- * (locally-tracked usage plus any usage the Copilot API reports that this device has no
- * local session data for) and how much budget remains. Folding the untracked gap into the
- * headline total keeps the "$X / $Y" figure consistent with the bar's percentage, so a
- * reader doesn't have to subtract the untracked sub-row themselves to find out how much
- * budget is actually left — that figure is rendered as its own sub-row.
- */
-export function computeCopilotBudgetDisplay(
-	copilotCost: number,
-	budget: number,
-	apiUsedUsd: number | null,
-): { totalUsed: number; remaining: number; trackedRatio: number; gapRatio: number; gapUsd: number } {
-	const gapUsd = apiUsedUsd !== null ? Math.max(0, apiUsedUsd - copilotCost) : 0;
-	const totalUsed = copilotCost + gapUsd;
-	const remaining = budget - totalUsed;
-	const trackedRatio = budget > 0 ? copilotCost / budget : 0;
-	const gapRatio = budget > 0 ? gapUsd / budget : 0;
-	return { totalUsed, remaining, trackedRatio, gapRatio, gapUsd };
-}
-
-/**
- * Labels for the indented sub-rows rendered under the "🎯 Copilot Budget" gauge row, in order.
- *
- * Each figure gets its own short line rather than being crammed into one: the tracked and
- * untracked amounts used to share a single "$X tracked here + $Y untracked (other
- * devices/cloud)" row that wrapped mid-parenthetical, and remaining budget used to be appended
- * to the gauge row itself, where "$X / $Y · $Z left" pushed that row onto a second line too.
- * Remaining budget is always listed; the tracked/untracked split only when there is a gap
- * worth a cent to split.
- */
-export function buildCopilotBudgetSubRowLabels(copilotCost: number, remaining: number, gapUsd: number): string[] {
-	const labels: string[] = [];
-	if (gapUsd > 0.005) {
-		labels.push(l10n.t('tooltip.budgetTrackedHere', `$${copilotCost.toFixed(2)}`));
-		labels.push(l10n.t('tooltip.budgetUntracked', `$${gapUsd.toFixed(2)}`));
-	}
-	labels.push(remaining >= 0
-		? l10n.t('tooltip.budgetRemaining', `$${remaining.toFixed(2)}`)
-		: l10n.t('tooltip.budgetOverBy', `$${Math.abs(remaining).toFixed(2)}`));
-	return labels;
-}
-
-/**
- * Trailing spacer appended to every non-final cell of the hover tooltip's Markdown tables.
- *
- * VS Code renders tooltip Markdown without any stylesheet this extension can reach, so table
- * cells sit flush against each other and columns of long numbers visually run together.
- * Widening each cell with non-breaking spaces is the only column gutter available.
- */
-export const TOOLTIP_COLUMN_GUTTER = '&nbsp;'.repeat(6);
-
-/**
- * Formats the main stats table in Markdown for the status bar hover tooltip.
- * Renders Today, Current Month, and Last 30 Days columns side by side.
- */
-export function formatTooltipStatsTable(
-	detailedStats: DetailedStats,
-	sumCosts: (costs: Record<string, number> | undefined) => number = defaultSumBillingGroupCosts
-): string {
-	// Gutter padding on every column but the last — the header row included, so a header and its
-	// values agree on one column width — keeps the three period columns from running together.
-	const pad = (cell: string) => `${cell}${TOOLTIP_COLUMN_GUTTER}`;
-	const row = (label: string, today: string, month: string, last30Days: string) =>
-		`| ${pad(label)} | ${pad(today)} | ${pad(month)} | ${last30Days} |\n`;
-	// Hide decimals once the rounded display value reaches 1000+ so large totals stay readable.
-	const formatUsageValue = (n: number, fractionDigits: number, unit: string) => {
-		const rounded = Math.round(n * (10 ** fractionDigits)) / (10 ** fractionDigits);
-		const format = Math.abs(rounded) >= 1000
-			? { minimumFractionDigits: 0, maximumFractionDigits: 0 }
-			: { minimumFractionDigits: fractionDigits, maximumFractionDigits: fractionDigits };
-		return `${n.toLocaleString(undefined, format)} ${unit}`;
-	};
-	const grams = (n: number) => formatUsageValue(n, 2, 'grams');
-	const liters = (n: number) => formatUsageValue(n, 3, 'liters');
-	const tokens = (period: PeriodStats) => period.tokens.toLocaleString();
-	const copilotCost = (period: PeriodStats) => `$ ${(period.estimatedCostCopilot ?? 0).toFixed(2)}`;
-	const allProvidersCost = (period: PeriodStats) => `$ ${sumCosts(period.billingGroupCosts).toFixed(2)}`;
-	const { today, month, last30Days } = detailedStats;
-
-	return (
-		row('', `📅 ${l10n.t('tooltip.todayLabel')}`, `📊 ${l10n.t('tooltip.currentMonthLabel')}`, `📈 ${l10n.t('tooltip.last30DaysLabel')}`) +
-		`|:---|:---|:---|:---|\n` +
-		row(`${l10n.t('tooltip.tokensLabel')} :`, tokens(today), tokens(month), tokens(last30Days)) +
-		row(`${l10n.t('tooltip.copilotCostLabel')} :`, copilotCost(today), copilotCost(month), copilotCost(last30Days)) +
-		row(`${l10n.t('tooltip.allProvidersCostLabel')} :`, allProvidersCost(today), allProvidersCost(month), allProvidersCost(last30Days)) +
-		row(`${l10n.t('tooltip.co2Label')} :`, grams(today.co2), grams(month.co2), grams(last30Days.co2)) +
-		row(`${l10n.t('tooltip.waterLabel')} :`, liters(today.waterUsage), liters(month.waterUsage), liters(last30Days.waterUsage))
-	);
-}
-
-/**
- * The Copilot Budget gauge row's rendered pieces. Built by the tracker rather than by
- * formatProviderCostTable() because they depend on the live API balance and on SVG rendering,
- * which would drag an extension host into what is otherwise a pure string formatter.
- */
-export interface CopilotBudgetGauge {
-	/** Total spend against budget, e.g. "$794.07 / $1250.00". */
-	usedOfBudget: string;
-	/** Markdown image cell holding the two-segment (tracked + untracked) bar. */
-	barCell: string;
-	/** Indented sub-row labels, from buildCopilotBudgetSubRowLabels(). */
-	subRowLabels: string[];
-	/** Where the budget figure came from (not currently rendered in the tooltip). */
-	source: string;
-}
-
-/**
- * Formats the "💰 Costs by Provider" table for the status bar hover tooltip: the Copilot Budget
- * gauge and its sub-rows on top (when a budget is set), then every provider's share of total
- * monthly spend.
- *
- * The section title doubles as the table's header row. A title line above an empty `|  |  |  |`
- * header left a blank band between the two, wasting vertical space in a popup narrow enough that
- * rows already wrap. Costs are right-aligned (`---:`) with the same trailing gutter as the period
- * table, so every amount ends at the same offset instead of drifting with each provider name's
- * length.
- *
- * Returns an empty string when there are no providers, so the caller appends nothing.
- */
-export function formatProviderCostTable(
-	monthCosts: Record<string, number>,
-	totalCost: number,
-	gauge: CopilotBudgetGauge | null,
-	shareBarCell: (ratio: number) => string,
-): string {
-	const providers = Object.keys(monthCosts).sort((a, b) => (monthCosts[b] ?? 0) - (monthCosts[a] ?? 0));
-	if (providers.length === 0) { return ''; }
-	const pad = (cell: string) => `${cell}${TOOLTIP_COLUMN_GUTTER}`;
-	let markdown = `\n| 💰 ${l10n.t('tooltip.costsByProvider')} |  |  |\n|:---|---:|:---|\n`;
-	if (gauge) {
-		markdown += `| 🎯 ${pad(l10n.t('tooltip.copilotBudgetLabel'))} | ${pad(gauge.usedOfBudget)} | ${gauge.barCell} |\n`;
-		for (const label of gauge.subRowLabels) {
-			markdown += `| &nbsp;&nbsp;↳ ${label} |  |  |\n`;
-		}
-		markdown += `| **${l10n.t('tooltip.shareOfTotalSpend')}** |  |  |\n`;
-	}
-	for (const provider of providers) {
-		const cost = monthCosts[provider] ?? 0;
-		markdown += `| ${pad(provider)} | ${pad(`$${cost.toFixed(2)}`)} | ${shareBarCell(totalCost > 0 ? cost / totalCost : 0)} |\n`;
-	}
-	return markdown;
-}
 
 // ── extension.ts module-level helpers ────────────────────────────────────────
 
@@ -1160,20 +600,6 @@ interface WorktreeCleanupDiagnostics {
 
 /** How long a "take me there" request waits for its panel to finish loading before it is dropped. */
 const SURFACE_REVEAL_TTL_MS = 60_000;
-
-type UsageAnalysisTab = 'activity' | 'sessions' | 'tools' | 'health' | 'repos' | 'agent' | 'billing' | 'readiness' | 'worktrees' | 'insights' | 'corrections';
-
-/** Narrows an arbitrary tab name (e.g. from the what's-new catalog) to one `showUsageAnalysisOnTab` accepts. */
-function isUsageAnalysisTab(tab: string): tab is UsageAnalysisTab {
-	return (['activity', 'sessions', 'tools', 'health', 'repos', 'agent', 'billing', 'readiness', 'worktrees', 'insights', 'corrections'] as string[]).includes(tab);
-}
-
-/**
- * Pre-set filter the Recent Sessions tab should apply when it is opened from
- * elsewhere — today only `nearContextLimit`, which narrows the table to the very
- * sessions the "nearly ran out of context window" insight counts.
- */
-type SessionsTabPreset = { filter: 'nearContextLimit'; lookback: 'last30' };
 
 class CopilotTokenTracker implements vscode.Disposable {
 	// Cache version - increment this when making changes that require cache invalidation.
@@ -15595,344 +15021,6 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
     this._disposed = true;
     this.outputChannel.dispose();
   }
-}
-
-const NEW_EXTENSION_ID = 'RobBos.ai-engineering-fluency';
-const LEGACY_EXTENSION_ID = 'RobBos.copilot-token-tracker';
-
-/**
- * When running as the new ai-engineering-fluency extension, checks whether the legacy
- * copilot-token-tracker extension is also installed and shows a one-time prompt to
- * uninstall it. The old extension already skips its own activation when the new one
- * is present, but this gives users a clear nudge to clean up.
- */
-async function checkForLegacyExtensionConflict(context: vscode.ExtensionContext): Promise<void> {
-  if (context.extension.id !== NEW_EXTENSION_ID) {
-    return;
-  }
-  const legacyExt = vscode.extensions.getExtension(LEGACY_EXTENSION_ID);
-  if (!legacyExt) {
-    return;
-  }
-  // v2: reworded to clarify which extension to keep vs. remove (v1 was ambiguous due to similar names)
-  const key = 'conflict.legacyExtensionPresent.v2.dismissed';
-  if (context.globalState.get<boolean>(key, false)) {
-    return;
-  }
-  const removeOldExtension = l10n.t('button.removeOldExtension');
-  const dismiss = l10n.t('button.dismiss');
-  const choice = await vscode.window.showWarningMessage(
-    l10n.t('cleanupWarning') + l10n.t('cleanupMessage'),
-    removeOldExtension,
-    dismiss
-  );
-  if (choice === removeOldExtension) {
-    try {
-      await vscode.commands.executeCommand('workbench.extensions.uninstallExtension', LEGACY_EXTENSION_ID);
-    } catch {
-      vscode.window.showInformationMessage(
-        l10n.t('cleanupMessage2')
-      );
-    }
-  } else if (choice === dismiss) {
-    // Only suppress on explicit Dismiss — closing with ✕ shows again next startup.
-    await context.globalState.update(key, true);
-  }
-}
-
-function createBackendFacade(context: vscode.ExtensionContext, tokenTracker: CopilotTokenTracker): BackendFacade {
-  return new BackendFacade({
-    context,
-    log: (m: string) => tokenTracker.log(m),
-    warn: (m: string) => tokenTracker.warn(m),
-    updateTokenStats: async () => { await tokenTracker.updateTokenStats(); },
-    calculateEstimatedCost: (modelUsage: ModelUsage) => tokenTracker.calculateEstimatedCost(modelUsage),
-    getCopilotSessionFiles: () =>
-      tokenTracker.sessionDiscovery.getCopilotSessionFiles(),
-    estimateTokensFromText: (text: string, model?: string) =>
-      tokenTracker.estimateTokensFromText(text, model),
-    getModelFromRequest: (req: any) =>
-      tokenTracker.getModelFromRequest(req),
-    getSessionFileDataCached: (p: string, m: number, s: number) =>
-      tokenTracker.getSessionFileDataCached(p, m, s),
-    statSessionFile: (sessionFile: string) =>
-      tokenTracker.statSessionFile(sessionFile),
-    isOpenCodeSession: (sessionFile: string) =>
-      tokenTracker.openCode.isOpenCodeSessionFile(sessionFile),
-    getOpenCodeSessionData: (sessionFile: string) =>
-      tokenTracker.openCode.getOpenCodeSessionData(sessionFile),
-    isCrushSession: (sessionFile: string) =>
-      tokenTracker.crush.isCrushSessionFile(sessionFile),
-    getCrushSessionData: (sessionFile: string) =>
-      tokenTracker.crush.getCrushSessionData(sessionFile),
-    isVSSessionFile: (sessionFile: string) =>
-      tokenTracker.visualStudio.isVSSessionFile(sessionFile),
-    getGithubToken: () => teamServerBearerToken(tokenTracker.githubSession?.accessToken),
-    getEditorLabel: (sessionFile: string) =>
-      tokenTracker.getEditorTypeFromPath(sessionFile),
-  });
-}
-
-function setupBackend(context: vscode.ExtensionContext, tokenTracker: CopilotTokenTracker): void {
-  try {
-    const backendFacade = createBackendFacade(context, tokenTracker);
-
-    const backendHandler = new BackendCommandHandler({
-      facade: backendFacade as any,
-      integration: undefined,
-      calculateEstimatedCost: (mu: any) => 0,
-      warn: (m: string) => tokenTracker.warn(m),
-      log: (m: string) => tokenTracker.log(m),
-    });
-
-    // Store backend facade in the tracker instance for dashboard access
-    tokenTracker.backend = backendFacade;
-
-    const configureBackendCommand = vscode.commands.registerCommand(
-      "aiEngineeringFluency.configureBackend",
-      async () => {
-        await backendHandler.handleConfigureBackend();
-      },
-    );
-
-    context.subscriptions.push(configureBackendCommand);
-
-    // Every backend command contributed in package.json must be registered here;
-    // test/unit/command-registration.test.ts fails if one is missing.
-    const backendCommandHandlers: Array<[string, () => Promise<void>]> = [
-      ["copyBackendConfig", () => backendHandler.handleCopyBackendConfig()],
-      ["exportCurrentView", () => backendHandler.handleExportCurrentView()],
-      ["setBackendSharedKey", () => backendHandler.handleSetBackendSharedKey()],
-      ["rotateBackendSharedKey", () => backendHandler.handleRotateBackendSharedKey()],
-      ["clearBackendSharedKey", () => backendHandler.handleClearBackendSharedKey()],
-      ["toggleBackendWorkspaceMachineNameSync", () => backendHandler.handleToggleBackendWorkspaceMachineNameSync()],
-      ["setSharingProfile", () => backendHandler.handleSetSharingProfile()],
-      ["clearAzureSettings", () => backendHandler.handleClearAzureSettings()],
-    ];
-    for (const [id, handler] of backendCommandHandlers) {
-      context.subscriptions.push(
-        vscode.commands.registerCommand(`aiEngineeringFluency.${id}`, handler),
-      );
-    }
-
-    context.subscriptions.push(vscode.commands.registerCommand(
-      "aiEngineeringFluency.configureTeamServer", () => TeamServerConfigPanel.show(context)));
-    registerTeamServerUploadTokenCommands(context);
-  } catch (err) {
-    // If backend wiring fails for any reason, don't block activation - fall back to settings behavior.
-    tokenTracker.warn(
-      "Failed to wire backend commands: " + String(err),
-    );
-  }
-}
-
-function registerSecondaryViewCommands(context: vscode.ExtensionContext, tokenTracker: CopilotTokenTracker): void {
-  const showMaturityCommand = vscode.commands.registerCommand(
-    "aiEngineeringFluency.showMaturity",
-    async () => {
-      tokenTracker.log("Show maturity command called");
-      await tokenTracker.openView('maturity');
-    },
-  );
-  const showReadinessCommand = vscode.commands.registerCommand(
-    "aiEngineeringFluency.showReadiness",
-    async () => {
-      await tokenTracker.showReadiness();
-    },
-  );
-  const showDashboardCommand = vscode.commands.registerCommand(
-    "aiEngineeringFluency.showDashboard",
-    async () => {
-      tokenTracker.log("Show dashboard command called");
-      await tokenTracker.openView('dashboard');
-    },
-  );
-  const showEnvironmentalCommand = vscode.commands.registerCommand(
-    "aiEngineeringFluency.showEnvironmental",
-    async () => {
-      tokenTracker.log("Show environmental impact command called");
-      await tokenTracker.openView('environmental');
-    },
-  );
-  const showEfficiencyCommand = vscode.commands.registerCommand(
-    "aiEngineeringFluency.showEfficiency",
-    async () => {
-      tokenTracker.log("Show efficiency trends command called");
-      await tokenTracker.openView('efficiency');
-    },
-  );
-  const showWhatsNewCommand = vscode.commands.registerCommand(
-    "aiEngineeringFluency.showWhatsNew",
-    async () => {
-      tokenTracker.log("Show what's new command called");
-      await tokenTracker.showWhatsNew();
-    },
-  );
-  const openMcpJsonCommand = vscode.commands.registerCommand(
-    "aiEngineeringFluency.openMcpJson",
-    async () => {
-      tokenTracker.log("Open mcp.json command called");
-      await tokenTracker.openMcpJson();
-    },
-  );
-  context.subscriptions.push(showMaturityCommand, showReadinessCommand, showDashboardCommand, showEnvironmentalCommand, showEfficiencyCommand, showWhatsNewCommand, openMcpJsonCommand, ...registerLocalPanels(context, tokenTracker));
-}
-
-function registerUsageNavigationCommands(context: vscode.ExtensionContext, tokenTracker: CopilotTokenTracker): void {
-  const commands: Array<[string, string, (...args: unknown[]) => Promise<void>]> = [
-    // The status-bar insights badge passes the id of the insight its tooltip names, so the panel
-    // can scroll straight to that card. It is the only caller that passes one — the command is
-    // registered but not contributed, so there is no palette or keybinding path — and the guard
-    // keeps any other invocation (or a non-string argument) on the plain open-the-tab behaviour.
-    ["aiEngineeringFluency.openInsightsTab", "Open Insights tab command called", (insightId) => tokenTracker.showUsageAnalysisOnInsightsTab(typeof insightId === 'string' ? insightId : undefined)],
-    ["aiEngineeringFluency.openToolsTab", "Open Tools tab command called", () => tokenTracker.showUsageAnalysisOnToolsTab()],
-    ["aiEngineeringFluency.openToolCuration", "Open Tool Curation section command called", () => tokenTracker.showUsageAnalysisOnTab('health', 'section-tool-curation')],
-    ["aiEngineeringFluency.openSkillSuggestions", "Open Skill Suggestions section command called", () => tokenTracker.showUsageAnalysisOnTab('insights', 'section-skill-suggestions')],
-    ["aiEngineeringFluency.openActivityTab", "Open Activity tab command called", () => tokenTracker.showUsageAnalysisOnActivityTab()],
-    ["aiEngineeringFluency.openHealthTab", "Open Workspace Health tab command called", () => tokenTracker.showUsageAnalysisOnHealthTab()],
-    ["aiEngineeringFluency.openCorrectionsTab", "Open Corrections tab command called", () => tokenTracker.showUsageAnalysisOnCorrectionsTab()],
-    ["aiEngineeringFluency.askCopilotAboutCorrections", "Ask Copilot about corrections command called", () => tokenTracker.askCopilotAboutCorrections()],
-    ["aiEngineeringFluency.openModelEfficiency", "Open Model Efficiency section command called", () => tokenTracker.showUsageAnalysisOnActivityTab('section-model-efficiency')],
-    ["aiEngineeringFluency.showContextPressureSessions", "Show near-context-limit sessions command called", () => tokenTracker.showContextPressureSessions()],
-  ];
-  context.subscriptions.push(...commands.map(([id, logMessage, handler]) =>
-    vscode.commands.registerCommand(id, async (...args: unknown[]) => {
-      tokenTracker.log(logMessage);
-      await handler(...args);
-    })
-  ));
-}
-
-function registerViewCommands(context: vscode.ExtensionContext, tokenTracker: CopilotTokenTracker): void {
-  const refreshCommand = vscode.commands.registerCommand(
-    "aiEngineeringFluency.refresh",
-    async () => {
-      tokenTracker.log("Refresh command called");
-      await tokenTracker.updateTokenStats();
-      vscode.window.showInformationMessage(l10n.t('dataRefreshed'));
-    },
-  );
-
-  const showDetailsCommand = vscode.commands.registerCommand(
-    "aiEngineeringFluency.showDetails",
-    async () => {
-      tokenTracker.log("Show details command called");
-      await tokenTracker.openView('details');
-    },
-  );
-
-  const showChartCommand = vscode.commands.registerCommand(
-    "aiEngineeringFluency.showChart",
-    async () => {
-      tokenTracker.log("Show chart command called");
-      await tokenTracker.openView('chart');
-    },
-  );
-
-  const showUsageAnalysisCommand = vscode.commands.registerCommand(
-    "aiEngineeringFluency.showUsageAnalysis",
-    async () => {
-      tokenTracker.log("Show usage analysis command called");
-      await tokenTracker.openView('usage');
-    },
-  );
-
-  context.subscriptions.push(refreshCommand, showDetailsCommand, showChartCommand, showUsageAnalysisCommand);
-  registerUsageNavigationCommands(context, tokenTracker);
-  registerSecondaryViewCommands(context, tokenTracker);
-}
-
-async function handleWindsurfDiagnosticsCommand(tokenTracker: CopilotTokenTracker): Promise<void> {
-  try {
-    const diagnostics = await tokenTracker.windsurf.runDiagnostics();
-    const doc = await vscode.workspace.openTextDocument({
-      content: formatWindsurfDiagnosticsContent(diagnostics),
-      language: 'markdown'
-    });
-    await vscode.window.showTextDocument(doc);
-  } catch (error) {
-    vscode.window.showErrorMessage(`Failed to run Windsurf diagnostics: ${error instanceof Error ? error.message : String(error)}`);
-  }
-}
-
-function registerDiagnosticAndAuthCommands(context: vscode.ExtensionContext, tokenTracker: CopilotTokenTracker): void {
-  const showFluencyLevelViewerCommand = vscode.commands.registerCommand(
-    "aiEngineeringFluency.showFluencyLevelViewer",
-    async () => {
-      tokenTracker.log("Show fluency level viewer command called");
-      await tokenTracker.openView('fluency-level-viewer');
-    },
-  );
-
-  const runLocalViewRegressionCommand = vscode.commands.registerCommand(
-    "aiEngineeringFluency.runLocalViewRegression",
-    async () => {
-      tokenTracker.log("Run local view regression command called");
-      await tokenTracker.runLocalViewRegression();
-    },
-  );
-
-  // Register the generate diagnostic report command
-  const generateDiagnosticReportCommand = vscode.commands.registerCommand(
-    "aiEngineeringFluency.generateDiagnosticReport",
-    async () => {
-      tokenTracker.log("Generate diagnostic report command called");
-      await tokenTracker.openView('diagnostics');
-    },
-  );
-
-  // Register the clear cache command
-  const clearCacheCommand = vscode.commands.registerCommand(
-    "aiEngineeringFluency.clearCache",
-    async () => {
-      tokenTracker.log("Clear cache command called");
-      await tokenTracker.clearCache();
-    },
-  );
-
-	const resetInsightsStateCommand = vscode.commands.registerCommand(
-		"aiEngineeringFluency.resetInsightsState",
-		async () => {
-			tokenTracker.log("Reset insights state command called");
-			await tokenTracker.resetInsightsState();
-		},
-	);
-
-  // Register the GitHub authentication command
-  const authenticateGitHubCommand = vscode.commands.registerCommand(
-    "aiEngineeringFluency.authenticateGitHub",
-    async () => {
-      tokenTracker.log("GitHub authentication command called");
-      await tokenTracker.authenticateWithGitHub();
-    },
-  );
-
-  const signOutGitHubCommand = vscode.commands.registerCommand(
-    "aiEngineeringFluency.signOutGitHub",
-    async () => {
-      tokenTracker.log("GitHub sign out command called");
-      await tokenTracker.signOutFromGitHub();
-    },
-  );
-
-  const windsurfDiagnosticsCommand = vscode.commands.registerCommand(
-    "copilot-token-tracker.checkWindsurfStatus",
-    async () => {
-      tokenTracker.log("Windsurf diagnostics command called");
-      await handleWindsurfDiagnosticsCommand(tokenTracker);
-    },
-  );
-
-  context.subscriptions.push(
-    showFluencyLevelViewerCommand,
-    runLocalViewRegressionCommand,
-    generateDiagnosticReportCommand,
-    clearCacheCommand,
-		resetInsightsStateCommand,
-    authenticateGitHubCommand,
-    signOutGitHubCommand,
-    windsurfDiagnosticsCommand,
-  );
 }
 
 export async function activate(context: vscode.ExtensionContext): Promise<AiFluencyExtensionApi> {
