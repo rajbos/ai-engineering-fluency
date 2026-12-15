@@ -169,10 +169,13 @@ function safeAlt(text) {
  * something to Markdown or HTML.
  */
 function safeId(text) {
+  // Report fields are untrusted JSON: an object without toString would make String() throw.
+  if (typeof text !== 'string' && typeof text !== 'number') return '';
   return String(text).replace(/[^A-Za-z0-9_.-]+/g, '_').slice(0, 80);
 }
 
 function safeText(text, limit = 120) {
+  if (typeof text !== 'string' && typeof text !== 'number') return '';
   return String(text)
     .replace(/[<>|`\\[\]()@#*_~\r\n]+/g, ' ')
     .replace(/\s+/g, ' ')
@@ -255,6 +258,7 @@ function normalizeRenderFailures(raw) {
   };
   const baseline = side(raw.baseline);
   const current = side(raw.current);
+  const stopped = typeof raw.error === 'string' ? safeReason(raw.error) : '';
   const failures = (Array.isArray(raw.failures) ? raw.failures.slice(0, MAX_FAILURES) : [])
     .filter((f) => f && typeof f === 'object')
     .map((f) => ({
@@ -266,8 +270,8 @@ function normalizeRenderFailures(raw) {
     }))
     .filter((f) => f.view);
   // The counts are the record; the list is only a bounded sample of it.
-  if (baseline.failed + current.failed === 0 && !baseline.error && !current.error && failures.length === 0) return null;
-  return { baseline, current, failures };
+  if (baseline.failed + current.failed === 0 && !baseline.error && !current.error && !stopped && failures.length === 0) return null;
+  return { baseline, current, failures, error: stopped };
 }
 
 /** "click timed out after 2000 ms" for a Playwright timeout, otherwise the reason itself. */
@@ -285,10 +289,11 @@ function topReason(failures) {
   const tally = new Map();
   for (const f of failures) {
     const reason = summarizeReason(f.reason);
-    const key = reason.replace(/\d+/g, 'N');
-    const entry = tally.get(key) || { reason, n: 0 };
+    // Counted by the summarized reason itself: a timeout summary already drops the varying slide
+    // ids, while two different missing bundles stay two different reasons.
+    const entry = tally.get(reason) || { reason, n: 0 };
     entry.n += 1;
-    tally.set(key, entry);
+    tally.set(reason, entry);
   }
   return [...tally.values()].sort((a, b) => b.n - a.n)[0] || null;
 }
@@ -296,18 +301,20 @@ function topReason(failures) {
 /** The warning block placed under the heading when webview renders failed. */
 function renderFailureWarning(rf, opts) {
   const total = rf.baseline.failed + rf.current.failed;
+  const sampled = rf.failures.length < total;
   const lines = ['> [!WARNING]'];
   if (total > 0) {
     lines.push(`> The webview screenshots could not be compared on this push: ${total} render${total === 1 ? '' : 's'} failed (${rf.baseline.failed} baseline, ${rf.current.failed} current), so they are missing from this comment. Nothing here says the views are unchanged.`);
   } else {
     lines.push('> The webview screenshots could not be compared on this push: the render did not finish, so they are missing from this comment. Nothing here says the views are unchanged.');
   }
+  if (rf.error) lines.push(`> The visual diff stopped: ${rf.error}`);
   for (const name of ['baseline', 'current']) {
     if (rf[name].error) lines.push(`> The ${name} render stopped: ${rf[name].error}`);
   }
   const top = topReason(rf.failures);
   if (top) {
-    const share = rf.failures.length < total ? `${top.n} of the ${rf.failures.length} listed` : `${top.n} of ${total}`;
+    const share = sampled ? `${top.n} of the ${rf.failures.length} listed` : `${top.n} of ${total}`;
     lines.push(`> Most common reason: ${top.reason} (${share}).`);
   }
   const perView = new Map();
@@ -316,7 +323,8 @@ function renderFailureWarning(rf, opts) {
   if (views.length > 0) {
     const shown = views.slice(0, 10).map(([view, n]) => `\`${view}\` (${n})`).join(', ');
     const more = views.length > 10 ? ` and ${views.length - 10} more` : '';
-    lines.push(`> Affected views: ${shown}${more}.`);
+    const note = sampled ? ` (counts are from the first ${rf.failures.length} of ${total} failures, so the real totals are higher)` : '';
+    lines.push(`> Affected views: ${shown}${more}${note}.`);
   }
   lines.push('> This is usually runner load: re-running the failed job often fixes it.' +
     (opts.runUrl ? ` See the [workflow run](${opts.runUrl}) for the log.` : ''), '');

@@ -222,3 +222,31 @@ test('the render-failure record is untrusted: hostile text, ids and counts are m
     assert.ok((body.match(/^> Affected views:.*$/m) || [''])[0].split('`').length <= 22, 'at most ten views are named');
   }
 });
+
+test('review fixes: object-valued ids, distinct reasons, sampled lists and stage errors', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'visual-diff-comment-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  // Ids that are objects without toString must not crash the renderer.
+  const weird = Object.create(null);
+  const rows = [
+    { side: 'baseline', view: 'bundle1', state: null, theme: 'dark', reason: 'Missing bundle view1.js' },
+    { side: 'baseline', view: 'bundle2', state: null, theme: 'dark', reason: 'Missing bundle view2.js' },
+    { side: 'baseline', view: 'bundle2', state: null, theme: 'dark', reason: 'Missing bundle view2.js' },
+    { side: 'current', view: weird, state: weird, theme: 'dark', reason: weird },
+  ];
+  const { comment } = runComment(root, {
+    comparisons: [{ view: {}, status: 'unchanged', theme: 'dark' }],
+    renderFailures: { baseline: { failed: 3, total: 9 }, current: { failed: 40, total: 9 }, failures: rows },
+  });
+  assert.match(comment, /Most common reason: Missing bundle view2\.js \(2 of the 3 listed\)/);
+  assert.match(comment, /counts are from the first 3 of 43 failures/);
+  assert.match(comment, /43 renders failed/);
+
+  const stopped = runComment(root, {
+    comparisons: [],
+    renderFailures: { baseline: { failed: 0, total: 0 }, current: { failed: 0, total: 0 }, failures: [], error: 'git worktree add failed' },
+  });
+  assert.match(stopped.comment, /the render did not finish/);
+  assert.match(stopped.comment, /The visual diff stopped: git worktree add failed/);
+  assert.doesNotMatch(stopped.comment, /0 renders failed/);
+});

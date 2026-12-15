@@ -99,10 +99,15 @@ function renderFailureLines(renderFailures) {
 	if (!renderFailures) { return []; }
 	const count = (side) => (renderFailures[side] && renderFailures[side].failed) || 0;
 	const total = count('baseline') + count('current');
-	const lines = [
-		'> [!WARNING]',
-		`> The webview screenshots could not be compared: ${total} render(s) failed (${count('baseline')} baseline, ${count('current')} current), so they are missing from this report.`,
-	];
+	const lines = ['> [!WARNING]'];
+	if (total > 0) {
+		lines.push(`> The webview screenshots could not be compared: ${total} render(s) failed (${count('baseline')} baseline, ${count('current')} current), so they are missing from this report.`);
+	} else {
+		lines.push('> The webview screenshots could not be compared: the render did not finish, so they are missing from this report.');
+	}
+	if (renderFailures.error) {
+		lines.push(`> The visual diff stopped: ${oneLine(renderFailures.error, 200).replace(/[`|<>]/g, ' ')}`);
+	}
 	for (const side of ['baseline', 'current']) {
 		if (renderFailures[side] && renderFailures[side].error) {
 			lines.push(`> The ${side} render stopped: ${oneLine(renderFailures[side].error, 200).replace(/[`|<>]/g, ' ')}`);
@@ -124,7 +129,9 @@ function renderMarkdownReport(report) {
 	lines.push(...renderFailureLines(report.renderFailures));
 
 	if (summary.changed === 0 && summary.added === 0 && summary.removed === 0 && report.renderFailures) {
-		lines.push(`The ${summary.unchanged} screenshots that could be compared are pixel-identical to the baseline; this is not a clean result for the webviews.`, '');
+		lines.push(summary.unchanged > 0
+			? `The ${summary.unchanged} screenshots that could be compared are pixel-identical to the baseline; this is not a clean result for the webviews.`
+			: 'No screenshots could be compared.', '');
 		return lines.join('\n');
 	}
 

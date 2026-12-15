@@ -218,6 +218,23 @@ function recordRenderFailures(diffDir, baselineDir, currentDir, renders) {
 }
 
 /**
+ * Records a failure from a stage before the comparison (checkout, a build, the
+ * diff itself) unless a more specific record, such as the failed renders, is
+ * already there. Same reason as recordRenderFailures: without a report the badge
+ * and desktop steps would write one that looks complete.
+ */
+function recordStageFailure(diffDir, error) {
+	if (fs.existsSync(path.join(diffDir, 'report.json'))) { return; }
+	const message = String((error && error.message) || error).replace(/\s+/g, ' ').trim().slice(0, 300);
+	const report = renderFailureReport({
+		baseline: { failed: 0, total: 0 }, current: { failed: 0, total: 0 }, failures: [], error: message,
+	});
+	fs.mkdirSync(diffDir, { recursive: true });
+	fs.writeFileSync(path.join(diffDir, 'report.json'), JSON.stringify(report, null, 2) + '\n');
+	fs.writeFileSync(path.join(diffDir, 'report.md'), renderMarkdownReport(report));
+}
+
+/**
  * Records how long each phase took, so a slow CI job says where its time went
  * instead of leaving that to be reconstructed from step timestamps.
  */
@@ -448,6 +465,10 @@ async function main() {
 				'--out', diffDir,
 			], REPO_ROOT);
 		});
+	} catch (error) {
+		// Never let recording hide the failure itself.
+		try { recordStageFailure(diffDir, error); } catch { /* best effort */ }
+		throw error;
 	} finally {
 		fs.rmSync(path.join(outRoot, '.baseline-registry.json'), { force: true });
 		// Always remove the worktree, or the next run trips over a stale one.
@@ -465,7 +486,7 @@ async function main() {
 	console.log(`\nScreenshots and report are under ${path.relative(process.cwd(), outRoot) || outRoot}/`);
 }
 
-module.exports = { buildEnv, prepareOutRoot, recordRenderFailures, requireOptionValues, resolveBaseRef };
+module.exports = { buildEnv, prepareOutRoot, recordRenderFailures, recordStageFailure, requireOptionValues, resolveBaseRef };
 
 if (require.main === module) {
 	main().catch((error) => {

@@ -12,7 +12,7 @@ const test = require('node:test');
 const {
 	collectRenderFailures, renderFailureReport, renderMarkdownReport, mergeReportSection, MAX_RECORDED_FAILURES,
 } = require('./report');
-const { recordRenderFailures } = require('../visual-diff');
+const { recordRenderFailures, recordStageFailure } = require('../visual-diff');
 
 const TIMEOUT = 'State \'skyline\' could not be reached (click .segment[data-slide="2"]: could not click: locator.click: Timeout 2000ms exceeded.).';
 
@@ -115,4 +115,22 @@ test('the markdown report never prints the all-clear next to a render failure', 
 	assert.match(markdown, /The 41 screenshots that could be compared/);
 	assert.ok(!markdown.includes('| `b`'), 'reason text cannot break out of the line');
 	assert.match(renderMarkdownReport({ ...merged, renderFailures: undefined }), /No visual changes: all 41/);
+});
+
+test('a failure before the comparison is recorded too, without overwriting render details', (t) => {
+	const root = tmp(t);
+	const diff = path.join(root, 'diff');
+	recordStageFailure(diff, new Error('git worktree add failed\nfatal'));
+	const report = JSON.parse(fs.readFileSync(path.join(diff, 'report.json'), 'utf8'));
+	assert.equal(report.renderFailures.error, 'git worktree add failed fatal');
+	assert.match(fs.readFileSync(path.join(diff, 'report.md'), 'utf8'), /the render did not finish[\s\S]*The visual diff stopped: git worktree add failed fatal/);
+	assert.match(fs.readFileSync(path.join(diff, 'report.md'), 'utf8'), /No screenshots could be compared\./);
+
+	const kept = sideDir(root, 'kept', [bad(1)]);
+	const diff2 = path.join(root, 'diff2');
+	const originalLog = console.log;
+	console.log = () => {};
+	try { recordRenderFailures(diff2, kept, kept, [{ status: 'rejected', reason: new Error('x') }, { status: 'fulfilled' }]); } finally { console.log = originalLog; }
+	recordStageFailure(diff2, new Error('later'));
+	assert.equal(JSON.parse(fs.readFileSync(path.join(diff2, 'report.json'), 'utf8')).renderFailures.error, undefined);
 });
