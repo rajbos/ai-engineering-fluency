@@ -104,7 +104,30 @@ const HELPER_DEFAULT_LABELS = {
 };
 
 /** Matches a whole `return <expression>;` statement; group 1 is the expression. */
-const RETURN_STATEMENT = /\breturn\s+((?:(?!\breturn\b)[^;{}])+);/g;
+const RETURN_STATEMENT = /\breturn\b\s*((?:(?!\breturn\b)[^;{}])+);/g;
+
+/**
+ * Trims an expression and removes parentheses that wrap all of it, so
+ * `((a))` becomes `a` while `(a) ? b : (c)` is left alone.
+ */
+function stripOuterParens(expression) {
+  const expr = expression.trim();
+  if (!expr.startsWith('(')) return expr;
+  let depth = 0;
+  let quote = null;
+  for (let i = 0; i < expr.length; i++) {
+    const ch = expr[i];
+    if (quote) {
+      if (ch === '\\') i++;
+      else if (ch === quote) quote = null;
+    } else if (ch === "'" || ch === '"' || ch === '`') quote = ch;
+    else if (ch === '(') depth++;
+    else if (ch === ')' && --depth === 0) {
+      return i === expr.length - 1 ? stripOuterParens(expr.slice(1, i)) : expr;
+    }
+  }
+  return expr;
+}
 
 /**
  * Splits an expression on its first top-level `cond ? a : b` or `a ?? b`,
@@ -135,7 +158,7 @@ function splitConditional(expr) {
     } else if (ch === ':' && question !== -1) {
       if (nested > 0) { nested--; continue; }
       return {
-        condition: expr.slice(0, question).trim(),
+        condition: stripOuterParens(expr.slice(0, question)),
         left:      expr.slice(question + 1, i),
         right:     expr.slice(i + 1),
       };
@@ -156,7 +179,7 @@ function splitConditional(expr) {
  * swaps the branches.
  */
 function evaluateReturn(expression) {
-  const expr = expression.trim();
+  const expr = stripOuterParens(expression);
   const literal = expr.match(/^(?:'([^']+)'|"([^"]+)")$/);
   if (literal) {
     const name = literal[1] ?? literal[2];
