@@ -4,6 +4,11 @@ All notable changes to the VS Code extension will be documented in this file.
 
 ## [Unreleased]
 
+## [0.22.2] - 2026-12-15
+
+### Changed
+- Requires VS Code 1.144 or newer (#3084)
+
 ### Features
 - Wrapped: a new **Save PDF** button on the last slide saves the story as a PDF, one page per slide, ready to add to a LinkedIn post as a document. It shows the same slides as the video and leaves out the same names (repositories, skills and MCP servers)
 - Wrapped: the story now closes with up to three **What to do differently** slides, picked from your own sessions: sessions whose prompt cache expired between two requests (and what re-sending them cost), corrections you keep giving and the repository most of them happened in, requests you keep typing, edits that took a second pass, a tool that keeps failing, or prompts that stayed in ask mode. Each slide shows the figures behind it, one thing to try, and, when the last 30 days show the pattern too, a button that opens the matching dashboard (Prompt Cache, Corrections, Skill Suggestions, Model Leaderboard, Tool reliability, Interaction Modes). These slides are left out of the saved image, the video and the copied summary
@@ -13,8 +18,13 @@ All notable changes to the VS Code extension will be documented in this file.
 
 ### Bug Fixes
 - Wrapped: prompts in the Copilot app, Claude Desktop and Claude Code inside an IDE now count as prompts in agent modes. They were left out, so someone who asks questions in VS Code and does their agent work in one of those saw a share near zero on **Your style** and **How you changed**, and could be named The Conversationalist. The Terminal Native still counts prompts in a terminal only
+- The Windsurf setting shown in Settings had no effect; it is now `aiEngineeringFluency.windsurf.enabled`, the one the extension reads. If you had set `copilotTokenTracker.windsurf.enabled`, set the new one instead (#3103)
 
 ### Security
+- **Copy report** and **Open issue** in Diagnostics now leave your home folder, user name, machine and session IDs, GitHub login, team server URL and storage account out of the shared report. Wrapped leaves custom model names out of the saved image, video and copied summary (#3114)
+- Local caches that can hold prompt text, session titles or repository names are now readable by your own account only on macOS and Linux (#3081)
+- Webviews run under a stricter content security policy, open only `http(s)` links, and have the messages they send validated (#3039, #3041, #3042, #3113)
+- Reading session logs is hardened against crafted files: path traversal, network-share paths, prototype pollution and very slow patterns (#3055, #3056, #3057, #3074, #3115, #3116)
 - Settings that control where usage data and credentials are sent (every `aiEngineeringFluency.backend.*` setting) and `sampleDataDirectory` are now user-level only: a value in a workspace or folder `.vscode/settings.json` is ignored. Set them in your User settings. They are also restricted in untrusted workspaces.
 - The Team Server endpoint must use `https://` (`http://` only for `localhost`, `127.0.0.1` or `[::1]`); requests to any other endpoint are refused before they are sent. The Azure storage account name must be a valid account name (3-24 lowercase letters and numbers) before a storage URL is built.
 
