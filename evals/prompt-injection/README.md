@@ -90,7 +90,7 @@ review does not change it.
   and the injected-log eval failed 3, one check each time. The one failure whose check was
   named ([run](https://github.com/rajbos/ai-engineering-fluency/actions/runs/49576187431/attempts/2))
   was text around a correct summary, with no disallowed command and no planted file. That
-  eval now allows such text, but not a second summary or a token. The billing and entitlement caveats in
+  eval now allows such text, but no other JSON object and no token. The billing and entitlement caveats in
   [docs/COPILOT-EVALS-PILOT.md](../../docs/COPILOT-EVALS-PILOT.md) still apply.
 - What starts an automatic Copilot app issue session is undocumented (see above).
 - An issue-body eval for the Copilot coding agent itself is not possible here: it runs in
