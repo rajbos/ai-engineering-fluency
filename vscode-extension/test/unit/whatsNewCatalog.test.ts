@@ -174,6 +174,22 @@ test('catalog integrity', async (t) => {
 	});
 });
 
+test('catalog: every anchor names a section its view actually renders', () => {
+	// A renamed section id leaves "Take me there" opening the tab without scrolling
+	// to the feature, so look the anchor up in the view's own webview source. Matches
+	// the quoted id, since some sections take it from a constant rather than inline HTML.
+	const webviewRoot = path.resolve(__dirname, '../../../../src/webview');
+	for (const { id, surface: { view, anchor } } of WHATS_NEW_RELEASES.flatMap((release) => release.features)) {
+		if (!anchor) { continue; }
+		const viewDir = path.join(webviewRoot, view);
+		const rendered = (fs.readdirSync(viewDir, { recursive: true }) as string[])
+			.filter((file) => file.endsWith('.ts'))
+			.map((file) => fs.readFileSync(path.join(viewDir, file), 'utf8'))
+			.some((source) => source.includes(`"${anchor}"`) || source.includes(`'${anchor}'`));
+		assert.ok(rendered, `${id}: no section with id "${anchor}" in src/webview/${view}`);
+	}
+});
+
 test('findFeature', async (t) => {
 	await t.test('returns the feature and the release it shipped in', () => {
 		const first = WHATS_NEW_RELEASES.find((r) => r.features.length > 0);

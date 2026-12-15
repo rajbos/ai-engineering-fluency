@@ -4,6 +4,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import { VIEW_INDEX, findViewIndexEntry, flattenViewIndex, type ViewIndexView } from '../../src/whatsNew/viewIndex';
+import { WHATS_NEW_RELEASES } from '../../src/whatsNew/catalog';
 import { highlightRanges, scoreWord, searchViewIndex } from '../../src/webview/diagnostics/about/viewIndexSearch';
 
 /** The extension folder holding the TypeScript sources, found by walking up from the compiled test. */
@@ -114,6 +115,20 @@ test('view index: every tab, sub-tab and anchor still exists in that view\'s web
 			assert.ok(sources.includes(className), `${entry.id}: class "${className}" not found in ${entry.view}`);
 		}
 	}
+});
+
+test('view index: every Usage Analysis section announced in What\'s New is listed', () => {
+	const listed = new Set(ENTRIES.filter((entry) => entry.view === 'usage').map((entry) => entry.nav.anchor));
+	for (const { id, surface } of WHATS_NEW_RELEASES.flatMap((release) => release.features)) {
+		if (surface.view !== 'usage' || !surface.anchor) { continue; }
+		assert.ok(listed.has(surface.anchor), `${id}: "${surface.anchor}" is announced but not in VIEW_INDEX`);
+	}
+});
+
+test('view index: Cost by Task Category opens its card and can be searched for', () => {
+	const entry = findViewIndexEntry('usage.activity.task-category-cost');
+	assert.deepEqual(entry?.nav, { tab: 'activity', anchor: 'section-task-category-cost' });
+	assert.ok(searchViewIndex(ENTRIES, 'task category').matchedIds.includes('usage.activity.task-category-cost'));
 });
 
 test('view index search: an empty query matches nothing and does not throw', () => {

@@ -494,6 +494,20 @@ test('l10n: What\'s New Wrapped and Work view features resolve in English and zh
 	}
 });
 
+test('l10n: What\'s New 0.22.2 entry resolves in English and zh-cn', () => {
+	assert.match(t('whatsNew.release.0.22.2.headline'), /^See what each kind of work costs you, save your Wrapped story as a PDF/);
+	assert.equal(t('whatsNew.feature.usage.task-category-cost.title'), 'Cost by Task Category');
+	assert.match(t('whatsNew.feature.usage.task-category-cost.description'), /^Shows what each kind of work, such as coding, debugging or delegation, cost you/);
+	mock.setLanguage('zh-cn');
+	try {
+		assert.match(t('whatsNew.release.0.22.2.headline'), /^查看每类工作的成本，将 Wrapped 故事保存为 PDF/);
+		assert.equal(t('whatsNew.feature.usage.task-category-cost.title'), '按任务类别的成本');
+		assert.match(t('whatsNew.feature.usage.task-category-cost.description'), /^显示每类工作（例如编码、调试或委派）/);
+	} finally {
+		mock.setLanguage('en');
+	}
+});
+
 test('l10n: Dark Factory Readiness overview and Copilot action strings resolve in both languages', () => {
 	assert.equal(t('readiness.summary.missingForStage', 3, 1), '3 missing for Stage 1');
 	assert.equal(t('readiness.summary.unchecked', 9), '9 unchecked');
