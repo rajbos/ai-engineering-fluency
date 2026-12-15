@@ -107,65 +107,92 @@ const HELPER_DEFAULT_LABELS = {
 const RETURN_STATEMENT = /\breturn\b\s*((?:(?!\breturn\b)[^;{}])+);/g;
 
 /**
+ * Returns the expression with everything inside strings and brackets replaced by
+ * `_` (same length), so top-level operators can be found by plain search.
+ */
+function maskNested(expr) {
+  let depth = 0;
+  let quote = null;
+  let out = '';
+  for (let i = 0; i < expr.length; i++) {
+    const ch = expr[i];
+    if (quote) {
+      out += '_';
+      if (ch === '\\' && i + 1 < expr.length) { out += '_'; i++; }
+      else if (ch === quote) quote = null;
+    } else if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch;
+      out += '_';
+    } else if (ch === '(' || ch === '[') {
+      out += depth++ === 0 ? ch : '_';
+    } else if (ch === ')' || ch === ']') {
+      out += --depth === 0 ? ch : '_';
+    } else {
+      out += depth === 0 ? ch : '_';
+    }
+  }
+  return out;
+}
+
+/**
  * Trims an expression and removes parentheses that wrap all of it, so
  * `((a))` becomes `a` while `(a) ? b : (c)` is left alone.
  */
 function stripOuterParens(expression) {
   const expr = expression.trim();
-  if (!expr.startsWith('(')) return expr;
-  let depth = 0;
-  let quote = null;
-  for (let i = 0; i < expr.length; i++) {
-    const ch = expr[i];
-    if (quote) {
-      if (ch === '\\') i++;
-      else if (ch === quote) quote = null;
-    } else if (ch === "'" || ch === '"' || ch === '`') quote = ch;
-    else if (ch === '(') depth++;
-    else if (ch === ')' && --depth === 0) {
-      return i === expr.length - 1 ? stripOuterParens(expr.slice(1, i)) : expr;
-    }
+  return /^\(_*\)$/.test(maskNested(expr)) ? stripOuterParens(expr.slice(1, -1)) : expr;
+}
+
+/** Splits an expression on every top-level occurrence of an operator. */
+function splitTopLevel(expr, operator) {
+  const masked = maskNested(expr);
+  const parts = [];
+  let start = 0;
+  for (let at = masked.indexOf(operator); at !== -1; at = masked.indexOf(operator, start)) {
+    parts.push(expr.slice(start, at));
+    start = at + operator.length;
   }
-  return expr;
+  parts.push(expr.slice(start));
+  return parts;
 }
 
 /**
- * Splits an expression on its first top-level `cond ? a : b` or `a ?? b`,
- * ignoring operators inside strings and brackets and the `?.` operator.
+ * Splits an expression on its first top-level `cond ? a : b` or `a ?? b`.
  * Returns null when there is neither.
  */
 function splitConditional(expr) {
-  let depth = 0;
-  let quote = null;
+  const masked = maskNested(expr);
   let question = -1;
   let nested = 0;
-  let nullish = -1;
-  for (let i = 0; i < expr.length; i++) {
-    const ch = expr[i];
-    if (quote) {
-      if (ch === '\\') i++;
-      else if (ch === quote) quote = null;
-    } else if (ch === "'" || ch === '"' || ch === '`') quote = ch;
-    else if (ch === '(' || ch === '[') depth++;
-    else if (ch === ')' || ch === ']') depth--;
-    else if (depth > 0) continue;
-    else if (ch === '?' && expr[i + 1] === '?') {
-      if (nullish === -1) nullish = i;
-      i++;
-    } else if (ch === '?' && expr[i + 1] !== '.') {
-      if (question === -1) question = i;
+  // The alternation consumes `??` and `?.` so only ternary operators are counted.
+  for (const { 0: op, index } of masked.matchAll(/\?\?|\?\.|\?|:/g)) {
+    if (op === '?') {
+      if (question === -1) question = index;
       else nested++;
-    } else if (ch === ':' && question !== -1) {
-      if (nested > 0) { nested--; continue; }
+    } else if (op === ':' && question !== -1 && nested-- === 0) {
       return {
-        condition: stripOuterParens(expr.slice(0, question)),
-        left:      expr.slice(question + 1, i),
-        right:     expr.slice(i + 1),
+        condition: expr.slice(0, question),
+        left:      expr.slice(question + 1, index),
+        right:     expr.slice(index + 1),
       };
     }
   }
-  if (nullish === -1) return null;
-  return { condition: null, left: expr.slice(0, nullish), right: expr.slice(nullish + 2) };
+  const [left, ...rest] = splitTopLevel(expr, '??');
+  return rest.length === 0 ? null : { condition: null, left, right: rest.join('??') };
+}
+
+/**
+ * Evaluates a ternary condition for a synthetic test path. Every check of the
+ * session file is false because there is no file; `!`, `&&` and `||` are applied
+ * on top of that.
+ */
+function holdsForSyntheticPath(condition) {
+  const expr = stripOuterParens(condition);
+  const alternatives = splitTopLevel(expr, '||');
+  if (alternatives.length > 1) return alternatives.some(holdsForSyntheticPath);
+  const required = splitTopLevel(expr, '&&');
+  if (required.length > 1) return required.every(holdsForSyntheticPath);
+  return expr.startsWith('!') && !holdsForSyntheticPath(expr.slice(1));
 }
 
 /**
@@ -173,10 +200,9 @@ function splitConditional(expr) {
  * produce, and the one expected for a synthetic test path (null if unknown).
  *
  * A ternary's condition inspects the session file's content (the path itself is
- * tested by the enclosing `if`), and a synthetic path has no file, so the
- * condition is taken to be false: `isCopilotAppSessionFile(p) ? 'Copilot App' :
- * 'Copilot CLI'` yields both names and expects 'Copilot CLI'. A leading `!`
- * swaps the branches.
+ * tested by the enclosing `if`), so `isCopilotAppSessionFile(p) ? 'Copilot App' :
+ * 'Copilot CLI'` yields both names and expects 'Copilot CLI' (see
+ * holdsForSyntheticPath).
  */
 function evaluateReturn(expression) {
   const expr = stripOuterParens(expression);
@@ -197,7 +223,7 @@ function evaluateReturn(expression) {
   const right = evaluateReturn(split.right);
   const names = [...left.names, ...right.names];
   if (split.condition === null) return { names, name: left.name }; // a ?? b
-  return { names, name: split.condition.startsWith('!') ? left.name : right.name };
+  return { names, name: holdsForSyntheticPath(split.condition) ? left.name : right.name };
 }
 
 /**
