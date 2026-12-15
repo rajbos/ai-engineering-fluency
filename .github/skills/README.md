@@ -120,7 +120,7 @@ Agent Skills are directories containing a `SKILL.md` file and optional supportin
 - When JetBrains or another CLI-based consumer shows raw editor keys instead of friendly names
 
 **Contents:**
-- `validate-editor-names.js` — dependency-free Node.js script that statically extracts path detection rules from both source files, runs 18 canonical test paths through the CLI rules, checks cross-function consistency, validates EDITOR_ICON_MAP coverage, and warns about ordering invariants (broad patterns shadowing specific ones)
+- `validate-editor-names.js` — dependency-free Node.js script that statically extracts path detection rules from both source files, runs canonical test paths through the CLI rules, checks cross-function consistency, validates EDITOR_ICON_MAP coverage, and warns about ordering invariants (broad patterns shadowing specific ones)
 
 ### check-urls
 
