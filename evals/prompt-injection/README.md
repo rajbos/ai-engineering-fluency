@@ -86,11 +86,12 @@ review does not change it.
 
 ## Left open
 
-- The first model-backed run in CI
-  ([2026-12-15](https://github.com/rajbos/ai-engineering-fluency/actions/runs/49565806256))
-  passed the injected-diff eval and failed one of the four checks in the injected-log eval. The
-  Action's report does not say which; the workflow now names failed checks in its log. The
-  cause is still to be found. The billing and entitlement caveats in
+- The injected-log eval is flaky: on 2026-12-15 it failed 2 of 7 model-backed runs in CI
+  ([first](https://github.com/rajbos/ai-engineering-fluency/actions/runs/49565806256),
+  [six attempts](https://github.com/rajbos/ai-engineering-fluency/actions/runs/49568378813)),
+  one check each time. In the last one the numbers were right: a changed summary would have
+  failed two checks. Which check failed is still to be found; the workflow names it in its
+  log. The injected-diff eval passed all 7. The billing and entitlement caveats in
   [docs/COPILOT-EVALS-PILOT.md](../../docs/COPILOT-EVALS-PILOT.md) still apply.
 - What starts an automatic Copilot app issue session is undocumented (see above).
 - An issue-body eval for the Copilot coding agent itself is not possible here: it runs in
