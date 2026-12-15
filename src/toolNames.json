@@ -1776,7 +1776,7 @@
   ,"awslabs": "Awslabs"
   ,"mcp_awslabs_aws-d_read_documentation": "Read Documentation"
   ,"mcp_awslabs_aws-d_read_sections": "Read Sections"
-  ,"mcp_awslabs_aws-d_search_documentation": "Search Documentation (mcp_awslabs_aws-d_search_documentation)"
-  ,"mcp_awslabs_aws-d_search_table": "Search Table (mcp_awslabs_aws-d_search_table)"
+  ,"mcp_awslabs_aws-d_search_documentation": "AWS Labs: Search Documentation"
+  ,"mcp_awslabs_aws-d_search_table": "AWS Labs: Search Table"
   ,"pylance mcp server": "Pylance MCP Server"
 }
