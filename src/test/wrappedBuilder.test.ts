@@ -449,6 +449,22 @@ test('buildWrappedData: a period gets the takeaways of its own sessions', () => 
 	assert.deepEqual(buildWrappedData([], OPTIONS).periods.year.takeaways, []);
 });
 
+test('buildWrappedData: a session the takeaways cannot read costs those slides, not the review', () => {
+	// A cache entry in a shape nobody expected: the list of cache breaks is not a list.
+	const cacheBreakage = { breaks: 'corrupt', counts: { 'ttl-expiry': { breaks: 9, tokensRewritten: 5_000_000 } } };
+	const broken = input(session({ '2026-03-02': 1000 }, { usageAnalysis: analysis({ cacheBreakage } as never) }), 'Claude Code', '/logs/broken.jsonl');
+	const errors: unknown[] = [];
+	const data = buildWrappedData([broken, input(session({ '2026-12-01': 2000 }), 'VS Code', '/logs/fine.json')], { ...OPTIONS, onTakeawayError: error => { errors.push(error); } });
+	assert.equal(data.periods.year.totals.tokens, 3000, 'the review itself is built');
+	assert.equal(data.periods.year.totals.sessions, 2);
+	assert.deepEqual(data.periods.year.takeaways, []);
+	assert.equal(errors.length, 1, 'reported once: only the year holds the March session');
+	assert.ok(errors[0] instanceof TypeError);
+	assert.deepEqual(data.periods.last30.takeaways, [], 'a period without that session is not affected');
+	// Without a listener the failure is still contained.
+	assert.deepEqual(buildWrappedData([broken], OPTIONS).periods.year.takeaways, []);
+});
+
 test('buildWrappedData: a run of a scheduled automation is not a request the user typed again', () => {
 	const firstUserPrompt = 'review the open dependabot pull requests and merge the green ones';
 	const runs = (automation?: string) => Array.from({ length: 6 }, (_, index): WrappedSessionInput => ({

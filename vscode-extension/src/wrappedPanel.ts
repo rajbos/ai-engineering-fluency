@@ -309,6 +309,7 @@ export class WrappedPanel {
 				now,
 				modelPricing: modelPricingData.pricing as { [key: string]: ModelPricing },
 				toolNameMap: toolNamesData as Record<string, string>,
+				onTakeawayError: error => this.host.warn(`Wrapped: could not work out what to do differently, so those slides are left out: ${String(error)}`),
 			}), inputs, now);
 			data.coverage = coverage;
 			this.data = data;

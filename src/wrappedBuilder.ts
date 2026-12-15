@@ -33,7 +33,7 @@ import { getEditorProduct, getModelFamily, groupRepositories } from './wrappedGr
 import { buildWrappedTakeaways, type TakeawaySession } from './wrappedTakeaways';
 import type {
 	WrappedArchetype, WrappedArchetypeId, WrappedChronotype, WrappedData, WrappedHabits, WrappedJourneyPoint, WrappedPeriodData,
-	WrappedModelHighlights, WrappedMonth, WrappedPeriodId, WrappedRankedItem, WrappedRhythm, WrappedStreak, WrappedTotals,
+	WrappedModelHighlights, WrappedMonth, WrappedPeriodId, WrappedRankedItem, WrappedRhythm, WrappedStreak, WrappedTakeaway, WrappedTotals,
 } from './wrappedData';
 
 export * from './wrappedData';
@@ -70,6 +70,8 @@ export interface WrappedBuildOptions {
 	toolNameMap: Record<string, string>;
 	/** Local hour (0-23) of a timestamp; injectable so tests do not depend on the host time zone. */
 	localHour?: (timestampMs: number) => number;
+	/** Told when the takeaways of a period could not be worked out; that period is built without them. */
+	onTakeawayError?: (error: unknown) => void;
 }
 
 /** A session reduced to what the per-period habit figures read. */
@@ -740,10 +742,23 @@ function buildPeriod(window: PeriodWindow, allDays: readonly DailyTokenStats[], 
 		tasks: rank(habitAcc.tasks, name => name),
 		journey: buildJourney(days, sessions),
 		months: buildMonths(days, window.startDay, window.endDay),
-		takeaways: buildWrappedTakeaways(sessions.map(session => session.takeaway), {
-			now: options.now, modelPricing: options.modelPricing, toolNameMap: options.toolNameMap, periodCostUsd: totals.costUsd,
-		}),
+		takeaways: takeawaysOf(sessions, totals.costUsd, options),
 	};
+}
+
+/**
+ * The period's takeaways, or none when working them out fails. They are an addition to the story:
+ * a session log in a shape nobody expected must cost the user those slides, not the whole review.
+ */
+function takeawaysOf(sessions: readonly HabitSession[], periodCostUsd: number, options: WrappedBuildOptions): WrappedTakeaway[] {
+	try {
+		return buildWrappedTakeaways(sessions.map(session => session.takeaway), {
+			now: options.now, modelPricing: options.modelPricing, toolNameMap: options.toolNameMap, periodCostUsd,
+		});
+	} catch (error) {
+		options.onTakeawayError?.(error);
+		return [];
+	}
 }
 
 /** Builds the whole Wrapped payload. The default period is the longest one that has any activity. */
