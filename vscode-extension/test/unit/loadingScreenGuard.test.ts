@@ -83,7 +83,7 @@ test('views that hold data check for it before they fall back to the loader', ()
 		'if (this.currentDetailedStats) {', 'void this.loadEnvironmentalIntoPanel(panel);',
 		'Environmental must render the stats it holds before it considers the loader.');
 	before(extractBracesBlock(EXTENSION_SRC, 'public async showUsageAnalysis(): Promise<void> {'),
-		'const usageForOpen = this.currentUsageAnalysisStats;', 'void this.loadAnalysisStatsInBackground(this.analysisPanel);',
+		'const usageForOpen = this.currentUsageAnalysisStats;', 'void this.loadAnalysisStatsInBackground(this.panels.analysis);',
 		'Usage Analysis must render the stats it holds before it loads in the background.');
 	// During the first scan the status bar already shows numbers; these two views are built from
 	// the same cached sessions instead of waiting for (or repeating) the scan.
@@ -103,12 +103,12 @@ test('views that hold data check for it before they fall back to the loader', ()
 
 /** Host payload builders and the view that renders them. A view listed here shows numbers that can be provisional. */
 const VIEWS_WITH_PROVISIONAL_NUMBERS: { view: string; panel: string; payloads: string[] }[] = [
-	{ view: 'details', panel: 'this.detailsPanel', payloads: ['private getDetailsHtml(', 'private updateDetailsPanelIfOpen(detailedStats: DetailedStats, silent: boolean): void {'] },
-	{ view: 'environmental', panel: 'this.environmentalPanel', payloads: ['private getEnvironmentalHtml(webview: vscode.Webview, stats: DetailedStats): string {', 'private updateEnvironmentalPanelIfOpen(detailedStats: DetailedStats, silent: boolean): void {'] },
-	{ view: 'usage', panel: 'this.analysisPanel', payloads: ['private _buildAnalysisUpdateData(', 'private _buildUsageAnalysisInitialData('] },
-	{ view: 'maturity', panel: 'this.maturityPanel', payloads: ['private getMaturityHtml('] },
+	{ view: 'details', panel: 'this.panels.details', payloads: ['private getDetailsHtml(', 'private updateDetailsPanelIfOpen(detailedStats: DetailedStats, silent: boolean): void {'] },
+	{ view: 'environmental', panel: 'this.panels.environmental', payloads: ['private getEnvironmentalHtml(webview: vscode.Webview, stats: DetailedStats): string {', 'private updateEnvironmentalPanelIfOpen(detailedStats: DetailedStats, silent: boolean): void {'] },
+	{ view: 'usage', panel: 'this.panels.analysis', payloads: ['private _buildAnalysisUpdateData(', 'private _buildUsageAnalysisInitialData('] },
+	{ view: 'maturity', panel: 'this.panels.maturity', payloads: ['private getMaturityHtml('] },
 	// Every Chart payload, first render and updates alike, goes through this one builder.
-	{ view: 'chart', panel: 'this.chartPanel', payloads: ['private buildChartData('] },
+	{ view: 'chart', panel: 'this.panels.chart', payloads: ['private buildChartData('] },
 ];
 
 test('every payload with provisional numbers says so, and its view shows and updates the banner', () => {
@@ -134,7 +134,7 @@ test('every payload with provisional numbers says so, and its view shows and upd
 // StatsLoadingState; the finished build replaces the document instead.
 test('Efficiency marks figures built from the cached sessions, until its own build replaces them', () => {
 	const registered = /new StatsLoadingState<SessionFilePreload>\(\(\) => \[([^\]]*)\]\)/.exec(EXTENSION_SRC)?.[1] ?? '';
-	assert.ok(registered && !registered.includes('this.efficiencyPanel'));
+	assert.ok(registered && !registered.includes('this.panels.efficiency'));
 	const provisional = extractBracesBlock(EXTENSION_SRC, 'private async showProvisionalEfficiency(panel: vscode.WebviewPanel): Promise<void> {');
 	const shownAt = provisional.indexOf('await this.renderEfficiencyData(panel, data, true);');
 	assert.ok(shownAt !== -1 && shownAt < provisional.indexOf('await this.statsLoading.whenSettled(MAX_SCAN_WAIT_MS);'), 'shown as loading first, then wait for the scan, but never forever');

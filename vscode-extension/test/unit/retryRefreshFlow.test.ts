@@ -54,7 +54,7 @@ test('loadDetailsIntoPanel() shows the loading screen before awaiting, and the f
 	// The loading-registry bookkeeping must be cleared once resolved one way or the other,
 	// otherwise a panel that failed (or succeeded) stays registered for resolveStuckLoadingPanelsAsFailed()
 	// to hit again on a later, unrelated failure. Searched from supersededGuardIndex: an earlier
-	// occurrence also runs defensively in the `this.detailsPanel !== panel` branch above (a stale,
+	// occurrence also runs defensively in the `this.panels.details !== panel` branch above (a stale,
 	// already-replaced panel), which is a separate code path this assertion isn't about.
 	const registryClearIndex = body.indexOf('this._refreshLoadingPanels.delete(panel);', supersededGuardIndex);
 	assert.ok(registryClearIndex !== -1 && supersededGuardIndex < registryClearIndex && registryClearIndex < failureHtmlIndex,
@@ -94,7 +94,7 @@ test('loadEnvironmentalIntoPanel() mirrors loadDetailsIntoPanel()\'s loading/fai
 });
 
 test('the Details panel message handler routes retryRefresh to loadDetailsIntoPanel(panel), not plain refreshDetailsPanel()', () => {
-	const body = extractBracesBlock(EXTENSION_SRC, "this.detailsPanel.webview.onDidReceiveMessage(async (message) => {");
+	const body = extractBracesBlock(EXTENSION_SRC, "this.panels.details.webview.onDidReceiveMessage(async (message) => {");
 	const retryCaseIndex = body.indexOf("case 'retryRefresh':");
 	assert.notEqual(retryCaseIndex, -1, "Details panel message handler must have a 'retryRefresh' case");
 	const nextBreakIndex = body.indexOf('break;', retryCaseIndex);
@@ -104,7 +104,7 @@ test('the Details panel message handler routes retryRefresh to loadDetailsIntoPa
 });
 
 test('the Environmental panel message handler routes retryRefresh to loadEnvironmentalIntoPanel(panel)', () => {
-	const body = extractBracesBlock(EXTENSION_SRC, 'this.environmentalPanel.webview.onDidReceiveMessage(async (message) => {');
+	const body = extractBracesBlock(EXTENSION_SRC, 'this.panels.environmental.webview.onDidReceiveMessage(async (message) => {');
 	const retryBranchIndex = body.indexOf("message.command === 'retryRefresh'");
 	assert.notEqual(retryBranchIndex, -1, "Environmental panel message handler must handle 'retryRefresh'");
 	const branchBody = body.slice(retryBranchIndex);
@@ -130,10 +130,10 @@ test('updateDetailsPanelIfOpen() falls back to the failure page if rendering rea
 	// The panel is removed from _refreshLoadingPanels (and _detailsPanelIsLoading cleared) before
 	// the render is attempted, so resolveStuckLoadingPanelsAsFailed() can no longer find it if that
 	// render throws — this method must handle its own failure instead of relying on that fallback.
-	const registryClearIndex = body.indexOf('this._refreshLoadingPanels.delete(this.detailsPanel);');
+	const registryClearIndex = body.indexOf('this._refreshLoadingPanels.delete(this.panels.details);');
 	const tryIndex = body.indexOf('try {');
-	const renderIndex = body.indexOf('this.detailsPanel.webview.html = this.getDetailsHtml(this.detailsPanel.webview, detailedStats);');
-	const catchFailureHtmlIndex = body.indexOf('this.detailsPanel.webview.html = this.getRefreshFailedHtml(this.detailsPanel.webview);');
+	const renderIndex = body.indexOf('this.panels.details.webview.html = this.getDetailsHtml(this.panels.details.webview, detailedStats);');
+	const catchFailureHtmlIndex = body.indexOf('this.panels.details.webview.html = this.getRefreshFailedHtml(this.panels.details.webview);');
 	assert.ok(registryClearIndex !== -1 && tryIndex !== -1 && renderIndex !== -1 && catchFailureHtmlIndex !== -1,
 		'must remove the panel from the loading registry, then attempt the real render inside a try, with a getRefreshFailedHtml() fallback in the catch');
 	assert.ok(registryClearIndex < tryIndex && tryIndex < renderIndex && renderIndex < catchFailureHtmlIndex,
@@ -143,10 +143,10 @@ test('updateDetailsPanelIfOpen() falls back to the failure page if rendering rea
 test('updateEnvironmentalPanelIfOpen() falls back to the failure page if rendering real content throws', () => {
 	const body = extractBracesBlock(EXTENSION_SRC, 'private updateEnvironmentalPanelIfOpen(detailedStats: DetailedStats, silent: boolean): void {');
 
-	const registryClearIndex = body.indexOf('this._refreshLoadingPanels.delete(this.environmentalPanel);');
+	const registryClearIndex = body.indexOf('this._refreshLoadingPanels.delete(this.panels.environmental);');
 	const tryIndex = body.indexOf('try {');
-	const renderIndex = body.indexOf('this.environmentalPanel.webview.html = this.getEnvironmentalHtml(this.environmentalPanel.webview, detailedStats);');
-	const catchFailureHtmlIndex = body.indexOf('this.environmentalPanel.webview.html = this.getRefreshFailedHtml(this.environmentalPanel.webview);');
+	const renderIndex = body.indexOf('this.panels.environmental.webview.html = this.getEnvironmentalHtml(this.panels.environmental.webview, detailedStats);');
+	const catchFailureHtmlIndex = body.indexOf('this.panels.environmental.webview.html = this.getRefreshFailedHtml(this.panels.environmental.webview);');
 	assert.ok(registryClearIndex !== -1 && tryIndex !== -1 && renderIndex !== -1 && catchFailureHtmlIndex !== -1,
 		'must remove the panel from the loading registry, then attempt the real render inside a try, with a getRefreshFailedHtml() fallback in the catch');
 	assert.ok(registryClearIndex < tryIndex && tryIndex < renderIndex && renderIndex < catchFailureHtmlIndex,

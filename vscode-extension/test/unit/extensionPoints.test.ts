@@ -117,6 +117,7 @@ test('production viewer awaits rendering and disposes its loading panel on API f
       Uri: { joinPath: () => ({}) },
     },
   });
+  viewer.panels = {};
   viewer.windsurf = { isWindsurfSessionFile: () => false };
   viewer.getLoadingHtml = () => 'loading';
   viewer.getLogViewerHtml = () => 'rendered';

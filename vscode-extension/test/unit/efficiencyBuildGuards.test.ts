@@ -437,13 +437,13 @@ test('wiring: every computed-stat cache is reachable only through a generation-g
 
 test('wiring: the Efficiency sink and build queue use the tested helpers', () => {
 	assert.ok(
-		EXTENSION_SRC.includes('return makeLivePanelSink(() => this.efficiencyPanel);'),
+		EXTENSION_SRC.includes('return makeLivePanelSink(() => this.panels.efficiency);'),
 		'efficiencyLoadingSink() must delegate to the tested live-panel helper',
 	);
 	// The sink following the live panel is only sound because renders do *not*: a build that
 	// outlived its panel must still be barred from drawing its result over the replacement.
 	assert.equal(
-		EXTENSION_SRC.split('this.efficiencyPanel !== panel').length - 1,
+		EXTENSION_SRC.split('this.panels.efficiency !== panel').length - 1,
 		7, // includes showProvisionalEfficiency() and its caller, which re-check after waiting for the scan
 		'each Efficiency render path must keep its own panel-identity check',
 	);
@@ -518,7 +518,7 @@ test('wiring: clearing the cache rebuilds an open Efficiency panel', () => {
 	const body = EXTENSION_SRC.slice(EXTENSION_SRC.indexOf('public async clearCache()'));
 	const clear = body.slice(0, body.indexOf('\n\tpublic async resetInsightsState('));
 	assert.ok(
-		/if \(this\.efficiencyPanel\) \{[\s\S]*?this\.requestEfficiencyRebuild\(\);/.test(clear),
+		/if \(this\.panels\.efficiency\) \{[\s\S]*?this\.requestEfficiencyRebuild\(\);/.test(clear),
 		'clearCache() must rebuild an open Efficiency panel',
 	);
 	assert.ok(
@@ -900,7 +900,7 @@ test('wiring: a helper that publishes after its own await checks the generation 
 		],
 		[
 			'private async computeAndUploadFluencyScore(',
-			'await this.calculateMaturityScores(false, preloaded, originGeneration)', 'this.maturityPanel.webview.html =',
+			'await this.calculateMaturityScores(false, preloaded, originGeneration)', 'this.panels.maturity.webview.html =',
 		],
 		[
 			'private async evaluateAndSurfaceInsights(',
@@ -949,7 +949,7 @@ test('wiring: a superseded walk stops narrating its progress too', () => {
 		'and must gate on it, through the same predicate every other publication uses',
 	);
 	assert.ok(
-		poster.indexOf('if (!this.analysisPanel) { return; }') < poster.indexOf('mayPublishAt'),
+		poster.indexOf('if (!this.panels.analysis) { return; }') < poster.indexOf('mayPublishAt'),
 		'the panel check stays first — a closed panel is cheaper to rule out than a generation',
 	);
 
@@ -1008,7 +1008,7 @@ test('wiring: the background Usage Analysis load gates its own post', () => {
 	}
 	// And the panel-identity check is retained alongside it, not replaced by it.
 	assert.ok(
-		fn.includes('if (this.analysisPanel && this.analysisPanel === panel) {'),
+		fn.includes('if (this.panels.analysis && this.panels.analysis === panel) {'),
 		'the generation gate must not displace the panel-identity check',
 	);
 	// Both publications are behind it: the progress card's tool counts come from the same walk.

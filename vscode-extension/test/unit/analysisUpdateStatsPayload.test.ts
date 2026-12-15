@@ -72,7 +72,7 @@ test('_buildAnalysisUpdateData still includes every field the Usage Analysis web
 });
 
 test('every analysisPanel "updateStats" postMessage reuses _buildAnalysisUpdateData (no ad-hoc payloads that can drift out of sync)', () => {
-	const postMessageCalls = findAllBalancedCalls(EXTENSION_SRC, 'this.analysisPanel.webview.postMessage(');
+	const postMessageCalls = findAllBalancedCalls(EXTENSION_SRC, 'this.panels.analysis.webview.postMessage(');
 	const updateStatsCalls = postMessageCalls.filter(call => /command:\s*['"]updateStats['"]/.test(call));
 
 	// Sanity check the extraction itself found the call sites we expect (today: silent

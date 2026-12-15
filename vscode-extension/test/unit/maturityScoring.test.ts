@@ -1744,7 +1744,7 @@ test('fluency refresh: STATS_REFRESH_INTERVAL_MS is 5 minutes and drives the sil
     assert.match(src, /setInterval\(\(\) => \{\s*this\.updateTokenStats\(true, true\);\s*\}, STATS_REFRESH_INTERVAL_MS\)/);
     // The timer is silent (updateTokenStats(silent=true)), and the panel is only re-rendered when !silent,
     // so the open Fluency panel is NOT refreshed by it. Pin that, plus the doc saying so.
-    assert.match(src, /if \(this\.maturityPanel && !silent && freshMaturityData\) \{\s*this\.maturityPanel\.webview\.html =/);
+    assert.match(src, /if \(this\.panels\.maturity && !silent && freshMaturityData\) \{\s*this\.panels\.maturity\.webview\.html =/);
     const doc = fs.readFileSync(path.join(__dirname, '../../../../../docs/FLUENCY-LEVELS.md'), 'utf8');
     assert.ok(doc.includes('every 5 minutes') && doc.includes('does **not** re-render an already-open Fluency Score panel'));
     assert.ok(doc.includes('last 30 days'), 'doc still states the 30-day window');

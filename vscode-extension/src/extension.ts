@@ -214,7 +214,6 @@ import type { CopilotCliUsageComparison } from '../../src/copilotCliUsageCompari
 import { createWorkerOtelLookup, type WorkerOtelLookup } from './otelIndexLookup';
 import { createWakeupGate, createSemaphore, yieldToEventLoop, TimeoutError as _TimeoutError, withTimeout as _withTimeout, type Semaphore } from './utils/promises';
 import { WebviewMessageReplay } from './webviewMessageReplay';
-import { disposePanels } from './panelDisposal';
 import { busy } from './busy';
 import { describeStallCause } from '../../src/utils/busyTracker';
 import { startEventLoopMonitor, type EventLoopMonitor } from '../../src/utils/eventLoopMonitor';
@@ -499,6 +498,8 @@ import {
 	planEfficiencyRebuild,
 } from './refreshPolicy';
 import { webviewDocumentLanguage } from './webviewDocumentLanguage';
+import { disposeOpenPanels, isPanelOpen, postToOpenPanels, type PanelSlots } from './panels/panelSlots';
+import type { PanelHost } from './panels/panelHost';
 import { type TtftScanRange, ttftScanRangeToMs } from './ttftScanRange';
 import { checkForLegacyExtensionConflict } from './commands/legacyExtensionConflict';
 import { setupBackend } from './commands/backendSetup';
@@ -601,7 +602,7 @@ interface WorktreeCleanupDiagnostics {
 /** How long a "take me there" request waits for its panel to finish loading before it is dropped. */
 const SURFACE_REVEAL_TTL_MS = 60_000;
 
-class CopilotTokenTracker implements vscode.Disposable {
+class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	// Cache version - increment this when making changes that require cache invalidation.
 	// v81: Copilot CLI session.shutdown modelMetrics are cumulative across resume, so the latest
 	// shutdown now replaces earlier ones instead of being summed (and dailyActualTokens gets each
@@ -679,7 +680,8 @@ class CopilotTokenTracker implements vscode.Disposable {
 	private static readonly SEEN_EDITORS_STATE_KEY = 'discovery.seenEditors';
 	private static readonly NOTIFIED_EDITORS_STATE_KEY = 'discovery.notifiedEditors';
 
-	private diagnosticsPanel?: vscode.WebviewPanel;
+	/** The open panel of each view. */
+	readonly panels: PanelSlots = {};
 	// Tracks whether the diagnostics panel has already received its session files
 	private diagnosticsHasLoadedFiles: boolean = false;
 	// Cache of the last loaded detailed session files for diagnostics view
@@ -704,7 +706,6 @@ class CopilotTokenTracker implements vscode.Disposable {
 	private static readonly WORKTREE_BG_SCAN_STARTED_KEY = 'worktrees.backgroundScan.startedAt';
 	private static readonly WORKTREE_BG_SCAN_RESULT_KEY = 'worktrees.backgroundScan.result';
 	private static readonly WORKTREE_BG_SCAN_NOTIFIED_BYTES_KEY = 'worktrees.backgroundScan.lastNotifiedBytes';
-	private logViewerPanel?: vscode.WebviewPanel;
 	private logViewerSessionFilePath: string = '';
 	private logViewerStrict = false;
 	private logViewerCurrentData?: SessionLogData;
@@ -733,7 +734,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			dispatch: (k, fn) => this.dispatch(k, fn),
 			checkSessionFile: (f, s) => this.checkWebviewSessionFile(f, s),
 			openLogViewer: (f, t) => this.showLogViewer(f, t),
-			logViewerPanel: () => this.logViewerPanel,
+			logViewerPanel: () => this.panels.logViewer,
 		};
 	}
 	public openCode!: OpenCodeDataAccess;
@@ -773,8 +774,8 @@ class CopilotTokenTracker implements vscode.Disposable {
 	private statusBarItem!: vscode.StatusBarItem;
 	/** Dedicated status bar item for insights — shown only when new insights exist. */
 	private insightsStatusBarItem!: vscode.StatusBarItem;
-	private readonly extensionUri: vscode.Uri;
-	private readonly context: vscode.ExtensionContext;
+	readonly extensionUri: vscode.Uri;
+	readonly context: vscode.ExtensionContext;
 	/** Shared once-a-day budget for unsolicited notifications; see notificationBudget.ts. */
 	private readonly notifyBudget: NotificationBudget;
 	private _devBranch: string | undefined;
@@ -817,29 +818,21 @@ class CopilotTokenTracker implements vscode.Disposable {
 	private _disposed = false;
 	private updateInterval: NodeJS.Timeout | undefined;
 	private _eventLoopMonitor: EventLoopMonitor | undefined;
-	private detailsPanel: vscode.WebviewPanel | undefined;
-	private chartPanel: vscode.WebviewPanel | undefined;
-	private analysisPanel: vscode.WebviewPanel | undefined;
 	/** Incremented per created analysis panel so logs can distinguish a stale panel from the live one. */
 	private _analysisPanelSeq = 0;
 	private analysisWebviewReady = false;
 	private readonly analysisMessageReplay = new WebviewMessageReplay(
-		(message) => this.analysisPanel?.webview.postMessage(message) ?? false,
+		(message) => this.panels.analysis?.webview.postMessage(message) ?? false,
 		2_000,
 		(error) => this.warn(`Usage Analysis message delivery failed: ${error}`),
 	);
 	private pendingAnalysisNavigation: { tab: UsageAnalysisTab; anchor?: string; sessionsPreset?: SessionsTabPreset } | undefined;
-	private maturityPanel: vscode.WebviewPanel | undefined;
-	private dashboardPanel: vscode.WebviewPanel | undefined;
-	private fluencyLevelViewerPanel: vscode.WebviewPanel | undefined;
-	private environmentalPanel: vscode.WebviewPanel | undefined;
-	private efficiencyPanel: vscode.WebviewPanel | undefined;
 	/**
 	 * Replay channel for the Efficiency panel's Value updates. Reset on every HTML replacement and
 	 * on disposal: a retained snapshot is only valid for the document it was derived for.
 	 */
 	private readonly efficiencyMessageReplay = new WebviewMessageReplay(
-		(message) => this.efficiencyPanel?.webview.postMessage(message) ?? false,
+		(message) => this.panels.efficiency?.webview.postMessage(message) ?? false,
 		2_000,
 		(error) => this.warn(`Efficiency message delivery failed: ${error}`),
 	);
@@ -1206,7 +1199,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 	 */
 	private _hasCompletedRealRefresh = false;
 	/** Whether the numbers on show are still being filled in; see statsLoadingState.ts. */
-	private readonly statsLoading = new StatsLoadingState<SessionFilePreload>(() => [this.detailsPanel, this.environmentalPanel, this.analysisPanel, this.maturityPanel, this.chartPanel]);
+	private readonly statsLoading = new StatsLoadingState<SessionFilePreload>(() => [this.panels.details, this.panels.environmental, this.panels.analysis, this.panels.maturity, this.panels.chart]);
 	/**
 	 * OpenCode DB virtual session paths discovered at startup that are missing from the
 	 * persisted cache. These paths bypass the mtime cutoff once so new DB sessions are
@@ -1427,7 +1420,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		this.outputChannel.appendLine(`[${timestamp}] WARNING: ${message}`);
 	}
 
-	private error(message: string, error?: any): void {
+	error(message: string, error?: any): void {
 		if (this._disposed) { return; }
 		const timestamp = new Date().toLocaleTimeString();
 		this.outputChannel.appendLine(`[${timestamp}] ERROR: ${message}`);
@@ -1442,7 +1435,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 	 * Use panel-prefixed keys for panel-specific commands (e.g. 'refresh:details') and plain
 	 * command names for shared navigation commands (e.g. 'showDetails').
 	 */
-	private async dispatch(commandKey: string, handler: () => unknown): Promise<void> {
+	async dispatch(commandKey: string, handler: () => unknown): Promise<void> {
 		if (this._inFlightCommands.has(commandKey)) {
 			this.log(`⏳ Command '${commandKey}' already in flight, skipping`);
 			return;
@@ -1484,22 +1477,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 	 */
 	private broadcastExtensionPointButtons(): void {
 		const data = [...this._extensionPointButtons.values()].map(e => ({ id: e.config.id, label: e.config.label }));
-		const panels = [
-			this.analysisPanel,
-			this.detailsPanel,
-			this.chartPanel,
-			this.dashboardPanel,
-			this.diagnosticsPanel,
-			this.maturityPanel,
-			this.fluencyLevelViewerPanel,
-			this.environmentalPanel,
-			this.efficiencyPanel,
-		];
-		for (const panel of panels) {
-			if (panel && this.isPanelOpen(panel)) {
-				void panel.webview.postMessage({ command: 'extensionPointButtonsUpdated', buttons: data });
-			}
-		}
+		postToOpenPanels(this.panels, { command: 'extensionPointButtonsUpdated', buttons: data }, ['logViewer']);
 	}
 
 	private async handleExtensionPointAction(buttonId: string): Promise<boolean> {
@@ -1513,7 +1491,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 	 * Dispatch a shared navigation command that is common across all webview panels.
 	 * Returns true if the command was recognised and dispatched, false if it is panel-specific.
 	 */
-	private async dispatchSharedCommand(message: { command: string; [key: string]: any }): Promise<boolean> {
+	async dispatchSharedCommand(message: { command: string; [key: string]: any }): Promise<boolean> {
 		if (message.command === 'openToolPicker') {
 			this.log(`📨 dispatchSharedCommand received: ${message.command}`);
 		}
@@ -1668,6 +1646,15 @@ class CopilotTokenTracker implements vscode.Disposable {
 
 	private getLocalViewRegressionProbeScript(viewId: string, nonce: string): string {
 		return createViewRegressionProbeScript(nonce, this.consumeLocalViewRegressionProbe(viewId));
+	}
+
+	/** The inline scripts every view's document starts with; `probeViewId` adds the view-regression probe. */
+	getSharedPanelScripts(nonce: string, probeViewId?: string): string {
+		return [
+			this.getJsonConfigScript(nonce),
+			this.extensionPointButtonsScript(nonce),
+			...(probeViewId ? [this.getLocalViewRegressionProbeScript(probeViewId, nonce)] : []),
+		].join('\n\t\t\t');
 	}
 
 	/**
@@ -1908,13 +1895,13 @@ class CopilotTokenTracker implements vscode.Disposable {
 		const totalFluencyLevels = fluencyLevelData.categories.reduce((sum: number, c: any) => sum + c.levels.length, 0);
 		const categoriesWithEvidence = maturityData.categories.filter((c: any) => c.evidence.length > 0).length;
 		return [
-			{ id: 'details', title: 'Details', timeoutMs: 25000, expectations: { minRootChildren: 1, minBodyTextLength: 120, minRootTextLength: 80 }, dataPoints: [{ label: 'today tokens', value: detailedStats.today.tokens }, { label: '30d tokens', value: detailedStats.last30Days.tokens }, { label: '30d sessions', value: detailedStats.last30Days.sessions }], reset: () => this.detailsPanel?.dispose(), open: () => this.showDetails() },
-			{ id: 'chart', title: 'Chart', timeoutMs: 25000, expectations: { minRootChildren: 1, minBodyTextLength: 20, minCanvasOrSvg: 1 }, dataPoints: [{ label: 'days', value: chartTotals.dailyCount }, { label: 'tokens', value: chartTotals.totalTokens }, { label: 'sessions', value: chartTotals.totalSessions }], reset: () => this.chartPanel?.dispose(), open: () => this.showChart() },
-			{ id: 'usage', title: 'Usage Analysis', timeoutMs: 25000, expectations: { minRootChildren: 1, minBodyTextLength: 140, minRootTextLength: 80 }, dataPoints: [{ label: '30d sessions', value: usageStats.last30Days.sessions }, { label: 'repos', value: usageStats.last30Days.repositories.length }, { label: 'tool calls', value: usageStats.last30Days.toolCalls.total }], reset: () => this.analysisPanel?.dispose(), open: () => this.showUsageAnalysis() },
-			{ id: 'maturity', title: 'Fluency Score', timeoutMs: 25000, expectations: { minRootChildren: 1, minBodyTextLength: 120, minRootTextLength: 80 }, dataPoints: [{ label: 'overall', value: maturityData.overallLabel }, { label: 'categories', value: maturityData.categories.length }, { label: 'with evidence', value: categoriesWithEvidence }], reset: () => this.maturityPanel?.dispose(), open: () => this.showMaturity() },
-			{ id: 'environmental', title: 'Environmental Impact', timeoutMs: 25000, expectations: { minRootChildren: 1, minBodyTextLength: 100, minRootTextLength: 70 }, dataPoints: [{ label: '30d tokens', value: detailedStats.last30Days.tokens }, { label: 'CO2 g', value: detailedStats.last30Days.co2.toFixed(2) }, { label: 'water L', value: detailedStats.last30Days.waterUsage.toFixed(2) }], reset: () => this.environmentalPanel?.dispose(), open: () => this.showEnvironmental() },
-			{ id: 'diagnostics', title: 'Diagnostics', timeoutMs: 30000, expectations: { minRootChildren: 1, minBodyTextLength: 140, minRootTextLength: 80, disallowTextPatterns: ['loading...'] }, dataPoints: [{ label: 'session files', value: sessionFiles.length }, { label: 'report lines', value: diagnosticReport.split(/\r?\n/).length }], reset: () => this.diagnosticsPanel?.dispose(), open: () => this.showDiagnosticReport() },
-			{ id: 'fluency-level-viewer', title: 'Fluency Level Viewer', timeoutMs: 25000, expectations: { minRootChildren: 1, minBodyTextLength: 120, minRootTextLength: 80 }, dataPoints: [{ label: 'categories', value: fluencyLevelData.categories.length }, { label: 'levels', value: totalFluencyLevels }], reset: () => this.fluencyLevelViewerPanel?.dispose(), open: () => this.showFluencyLevelViewer() },
+			{ id: 'details', title: 'Details', timeoutMs: 25000, expectations: { minRootChildren: 1, minBodyTextLength: 120, minRootTextLength: 80 }, dataPoints: [{ label: 'today tokens', value: detailedStats.today.tokens }, { label: '30d tokens', value: detailedStats.last30Days.tokens }, { label: '30d sessions', value: detailedStats.last30Days.sessions }], reset: () => this.panels.details?.dispose(), open: () => this.showDetails() },
+			{ id: 'chart', title: 'Chart', timeoutMs: 25000, expectations: { minRootChildren: 1, minBodyTextLength: 20, minCanvasOrSvg: 1 }, dataPoints: [{ label: 'days', value: chartTotals.dailyCount }, { label: 'tokens', value: chartTotals.totalTokens }, { label: 'sessions', value: chartTotals.totalSessions }], reset: () => this.panels.chart?.dispose(), open: () => this.showChart() },
+			{ id: 'usage', title: 'Usage Analysis', timeoutMs: 25000, expectations: { minRootChildren: 1, minBodyTextLength: 140, minRootTextLength: 80 }, dataPoints: [{ label: '30d sessions', value: usageStats.last30Days.sessions }, { label: 'repos', value: usageStats.last30Days.repositories.length }, { label: 'tool calls', value: usageStats.last30Days.toolCalls.total }], reset: () => this.panels.analysis?.dispose(), open: () => this.showUsageAnalysis() },
+			{ id: 'maturity', title: 'Fluency Score', timeoutMs: 25000, expectations: { minRootChildren: 1, minBodyTextLength: 120, minRootTextLength: 80 }, dataPoints: [{ label: 'overall', value: maturityData.overallLabel }, { label: 'categories', value: maturityData.categories.length }, { label: 'with evidence', value: categoriesWithEvidence }], reset: () => this.panels.maturity?.dispose(), open: () => this.showMaturity() },
+			{ id: 'environmental', title: 'Environmental Impact', timeoutMs: 25000, expectations: { minRootChildren: 1, minBodyTextLength: 100, minRootTextLength: 70 }, dataPoints: [{ label: '30d tokens', value: detailedStats.last30Days.tokens }, { label: 'CO2 g', value: detailedStats.last30Days.co2.toFixed(2) }, { label: 'water L', value: detailedStats.last30Days.waterUsage.toFixed(2) }], reset: () => this.panels.environmental?.dispose(), open: () => this.showEnvironmental() },
+			{ id: 'diagnostics', title: 'Diagnostics', timeoutMs: 30000, expectations: { minRootChildren: 1, minBodyTextLength: 140, minRootTextLength: 80, disallowTextPatterns: ['loading...'] }, dataPoints: [{ label: 'session files', value: sessionFiles.length }, { label: 'report lines', value: diagnosticReport.split(/\r?\n/).length }], reset: () => this.panels.diagnostics?.dispose(), open: () => this.showDiagnosticReport() },
+			{ id: 'fluency-level-viewer', title: 'Fluency Level Viewer', timeoutMs: 25000, expectations: { minRootChildren: 1, minBodyTextLength: 120, minRootTextLength: 80 }, dataPoints: [{ label: 'categories', value: fluencyLevelData.categories.length }, { label: 'levels', value: totalFluencyLevels }], reset: () => this.panels.fluencyLevelViewer?.dispose(), open: () => this.showFluencyLevelViewer() },
 		];
 	}
 
@@ -2117,7 +2104,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			// showing pre-clear numbers indefinitely until the user clicks Refresh. Detached
 			// deliberately: the rebuild is a full walk, and the panel puts up its own loading screen
 			// with live progress while it runs, so there is nothing for clearCache() to wait on.
-			if (this.efficiencyPanel) {
+			if (this.panels.efficiency) {
 				this.log('⚡ Rebuilding the open Efficiency view after the clear...');
 				this.requestEfficiencyRebuild();
 			}
@@ -2136,9 +2123,9 @@ class CopilotTokenTracker implements vscode.Disposable {
 			this.refreshStatusBarInsightBadge(0);
 
 			const usageForInsights = this.currentUsageAnalysisStats;
-			if (usageForInsights && this.analysisPanel && this.isPanelOpen(this.analysisPanel)) {
+			if (usageForInsights && this.panels.analysis && isPanelOpen(this.panels.analysis)) {
 				const insights = this.buildCurrentInsights(usageForInsights);
-				void this.analysisPanel.webview.postMessage({ command: 'updateInsights', insights });
+				void this.panels.analysis.webview.postMessage({ command: 'updateInsights', insights });
 			}
 
 			vscode.window.showInformationMessage('Insights dismissal state has been reset.');
@@ -2287,7 +2274,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 				this.diagnosticsCachedFiles = [];
 				this.ttftScanCache.clear();
 
-				if (this.efficiencyPanel) {
+				if (this.panels.efficiency) {
 					this.log('⚡ Rebuilding the open Efficiency view after a peer window\'s clear...');
 					this.requestEfficiencyRebuild();
 				}
@@ -2299,9 +2286,9 @@ class CopilotTokenTracker implements vscode.Disposable {
 				// flip it back. Proactively kicking off the same background load
 				// showDiagnosticReport() already triggers whenever the panel is revealed closes that
 				// gap, mirroring the Efficiency panel's own explicit rebuild above.
-				if (this.diagnosticsPanel) {
+				if (this.panels.diagnostics) {
 					this.log('🔍 Reloading the open Diagnostic Report after a peer window\'s clear...');
-					this.loadDiagnosticDataInBackground(this.diagnosticsPanel);
+					this.loadDiagnosticDataInBackground(this.panels.diagnostics);
 				}
 			},
 			machineLockDir: getMachineLockDir(),
@@ -2483,15 +2470,15 @@ class CopilotTokenTracker implements vscode.Disposable {
 	/** The open panel for a view, if any. */
 	private getPanelForView(view: FeatureViewId): vscode.WebviewPanel | undefined {
 		const panels: Partial<Record<FeatureViewId, vscode.WebviewPanel | undefined>> = {
-			details: this.detailsPanel,
-			chart: this.chartPanel,
-			usage: this.analysisPanel,
-			maturity: this.maturityPanel,
-			efficiency: this.efficiencyPanel,
-			environmental: this.environmentalPanel,
-			diagnostics: this.diagnosticsPanel,
-			'fluency-level-viewer': this.fluencyLevelViewerPanel,
-			dashboard: this.dashboardPanel,
+			details: this.panels.details,
+			chart: this.panels.chart,
+			usage: this.panels.analysis,
+			maturity: this.panels.maturity,
+			efficiency: this.panels.efficiency,
+			environmental: this.panels.environmental,
+			diagnostics: this.panels.diagnostics,
+			'fluency-level-viewer': this.panels.fluencyLevelViewer,
+			dashboard: this.panels.dashboard,
 		};
 		return panels[view];
 	}
@@ -2517,11 +2504,11 @@ class CopilotTokenTracker implements vscode.Disposable {
 				// Going to the view itself supersedes a deep link still waiting for the
 				// panel to be ready, which would otherwise redirect this open later.
 				this.pendingAnalysisNavigation = undefined;
-				const wasOpen = this.analysisPanel;
+				const wasOpen = this.panels.analysis;
 				await this.runOpenerFocused('usage', () => this.showUsageAnalysis());
 				// A deep link that already reached the webview may still be waiting for its
 				// section to render; drop that too.
-				if (wasOpen && wasOpen === this.analysisPanel) {
+				if (wasOpen && wasOpen === this.panels.analysis) {
 					void wasOpen.webview.postMessage({ command: 'cancelPendingNavigation' });
 				}
 			}
@@ -2601,7 +2588,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		return panel;
 	}
 
-	private flushPendingSurfaceReveal(view: FeatureViewId): void {
+	flushPendingSurfaceReveal(view: FeatureViewId): void {
 		const panel = this.getPanelForView(view);
 		if (!panel) { return; }
 		// Held until the webview acknowledges it with surfaceRevealHandled.
@@ -2800,13 +2787,13 @@ class CopilotTokenTracker implements vscode.Disposable {
 			void (async () => {
 				try {
 					await backend.syncToBackendStore(true);
-					if (this.diagnosticsPanel) { this.loadDiagnosticDataInBackground(this.diagnosticsPanel); }
+					if (this.panels.diagnostics) { this.loadDiagnosticDataInBackground(this.panels.diagnostics); }
 				} catch (err: unknown) {
 					this.warn('Backend sync after settings change failed: ' + err);
 				}
 			})();
 		}
-		if (this.diagnosticsPanel) { this.loadDiagnosticDataInBackground(this.diagnosticsPanel); }
+		if (this.panels.diagnostics) { this.loadDiagnosticDataInBackground(this.panels.diagnostics); }
 	}
 
 	private scheduleInitialUpdate(): void {
@@ -3358,7 +3345,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 	 * over the replacement's.
 	 */
 	private efficiencyLoadingSink(): (msg: object) => void {
-		return makeLivePanelSink(() => this.efficiencyPanel);
+		return makeLivePanelSink(() => this.panels.efficiency);
 	}
 
 	/**
@@ -3373,7 +3360,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 	 * first caller through wins, the second no-ops, and a *later* invalidation gets its own.
 	 */
 	private requestEfficiencyRebuild(): void {
-		if (!this.efficiencyPanel) { return; }
+		if (!this.panels.efficiency) { return; }
 		const plan = planEfficiencyRebuild(
 			this._efficiencyRebuildRequestedFor, this._cacheGeneration, this._efficiencyBuildsQueued,
 			this._efficiencyBuildCompletedFor, this._efficiencyBuildRunningFor,
@@ -3660,7 +3647,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		// leak the scoping exists to prevent, one layer up. Pushing an empty snapshot replaces
 		// those rows and, because it carries no `fetchedAt`, re-arms the panel's lazy loader so the
 		// new identity's tab actually asks for its own data.
-		if (!this.analysisPanel) { return; }
+		if (!this.panels.analysis) { return; }
 		const since = new Date();
 		since.setDate(since.getDate() - 30);
 		const authenticated = Boolean(this.githubSession) && !this._githubSignedOutByUser;
@@ -3780,7 +3767,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 	 * happens if the snapshot is stale *and* this window wins the repo-PRs lock.
 	 */
 	private async loadRepoPrStats(): Promise<void> {
-		if (!this.analysisPanel) { return; }
+		if (!this.panels.analysis) { return; }
 
 		const since = this.repoPrStatsSince();
 		this.log('🔎 Loading repository PR stats (last 30 days)…');
@@ -4094,7 +4081,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 	 * happens if the snapshot is stale *and* this window wins the agent-tasks lock.
 	 */
 	private async loadAgentSessions(): Promise<void> {
-		if (!this.analysisPanel) { return; }
+		if (!this.panels.analysis) { return; }
 		const since = this.agentSessionsSince();
 		this.log('🤖 Loading cloud agent sessions…');
 		try {
@@ -4516,7 +4503,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			accountBudgets: this._accountBudgets,
 			copilotApiBalance: this._buildCopilotApiBalance(),
 		});
-		void this.diagnosticsPanel?.webview.postMessage({
+		void this.panels.diagnostics?.webview.postMessage({
 			command: 'accountBudgetsUpdated',
 			accountBudgets: this._accountBudgets,
 			quotaEntitlements: this._copilotQuotaEntitlements,
@@ -5343,7 +5330,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 	 * every refresh meanwhile used to start another walk over every session file), and no open Chart building its own.
 	 */
 	private fullYearBackfillWanted(): boolean {
-		return !this.currentFullDailyStats && this._pendingFullYearBackfills.size === 0 && !this.chartPanel;
+		return !this.currentFullDailyStats && this._pendingFullYearBackfills.size === 0 && !this.panels.chart;
 	}
 
 	/**
@@ -5958,10 +5945,10 @@ class CopilotTokenTracker implements vscode.Disposable {
 	}
 
 	private updateDetailsPanelIfOpen(detailedStats: DetailedStats, silent: boolean): void {
-		if (!this.detailsPanel) { return; }
+		if (!this.panels.details) { return; }
 		// A hidden panel drops messages and reloads its last HTML when shown again, so replace that instead.
-		if (silent && this.detailsPanel.visible !== false) {
-			void this.detailsPanel.webview.postMessage({
+		if (silent && this.panels.details.visible !== false) {
+			void this.panels.details.webview.postMessage({
 				command: 'updateStats',
 				data: {
 					statsLoading: this.statsLoading.active,
@@ -5981,32 +5968,32 @@ class CopilotTokenTracker implements vscode.Disposable {
 			// finally clears it. Without this, a superseded run leaves _detailsPanelIsLoading
 			// stuck true (suppressing the normal status-bar tooltip) and the panel stuck in
 			// _refreshLoadingPanels (a future loadingStep broadcast would hit its real content).
-			this._refreshLoadingPanels.delete(this.detailsPanel);
+			this._refreshLoadingPanels.delete(this.panels.details);
 			this._detailsPanelIsLoading = false;
 			try {
-				this.detailsPanel.webview.html = this.getDetailsHtml(this.detailsPanel.webview, detailedStats);
+				this.panels.details.webview.html = this.getDetailsHtml(this.panels.details.webview, detailedStats);
 			} catch (err) {
 				this.error('❌ Failed to render Details panel after refresh', err);
 				// Already out of _refreshLoadingPanels above — without this fallback a render
 				// exception here would leave the panel frozen on the loading screen with no
 				// further messages and no way to retry (see loadDetailsIntoPanel()'s own catch).
-				this.detailsPanel.webview.html = this.getRefreshFailedHtml(this.detailsPanel.webview);
+				this.panels.details.webview.html = this.getRefreshFailedHtml(this.panels.details.webview);
 			}
 		}
 	}
 
 	private updateChartPanelIfOpen(silent: boolean): void {
-		if (!this.chartPanel || (!this.currentFullDailyStats && !this.currentDailyStats)) { return; }
+		if (!this.panels.chart || (!this.currentFullDailyStats && !this.currentDailyStats)) { return; }
 		const chartStats = this.currentFullDailyStats ?? this.currentDailyStats!;
 		if (silent) {
-			void this.chartPanel.webview.postMessage({ command: 'updateChartData', data: { ...this.buildChartData(chartStats), compactNumbers: this.getCompactNumbersSetting(), monthlyBudget: this.getEffectiveMonthlyBudget() } });
+			void this.panels.chart.webview.postMessage({ command: 'updateChartData', data: { ...this.buildChartData(chartStats), compactNumbers: this.getCompactNumbersSetting(), monthlyBudget: this.getEffectiveMonthlyBudget() } });
 		} else {
-			this.chartPanel.webview.html = this.getChartHtml(this.chartPanel.webview, chartStats);
+			this.panels.chart.webview.html = this.getChartHtml(this.panels.chart.webview, chartStats);
 		}
 	}
 
 	private async updateAnalysisPanelIfOpen(silent: boolean, preloaded?: SessionFilePreload[], originGeneration?: number): Promise<void> {
-		if (!this.analysisPanel) { return; }
+		if (!this.panels.analysis) { return; }
 		const analysisStats = await this.calculateUsageAnalysisStats(false, preloaded, originGeneration);
 		if (!this.mayPublishAt(originGeneration)) { return; }
 		if (silent) {
@@ -6015,24 +6002,24 @@ class CopilotTokenTracker implements vscode.Disposable {
 			// stays populated on periodic silent refreshes instead of being dropped and blanking
 			// tabs that were already showing data (see the Corrections tab going empty while the
 			// insight card still reports accurate counts).
-			void this.analysisPanel.webview.postMessage({
+			void this.panels.analysis.webview.postMessage({
 				command: 'updateStats',
 				data: this._buildAnalysisUpdateData(analysisStats),
 			});
 		} else {
 			this.analysisWebviewReady = false;
 			this.analysisMessageReplay.markNotReady();
-			this.analysisPanel.webview.html = this.getUsageAnalysisHtml(this.analysisPanel.webview, analysisStats);
+			this.panels.analysis.webview.html = this.getUsageAnalysisHtml(this.panels.analysis.webview, analysisStats);
 		}
 	}
 
 	private async computeAndUploadFluencyScore(silent: boolean, preloaded?: SessionFilePreload[], originGeneration?: number): Promise<void> {
-		const freshMaturityData = (!silent || this.maturityPanel)
+		const freshMaturityData = (!silent || this.panels.maturity)
 			? await busy.track('fluency scoring', () => this.calculateMaturityScores(false, preloaded, originGeneration))
 			: undefined;
 		if (!this.mayPublishAt(originGeneration)) { return; }
-		if (this.maturityPanel && !silent && freshMaturityData) {
-			this.maturityPanel.webview.html = this.getMaturityHtml(this.maturityPanel.webview, { ...freshMaturityData, shareCard: buildShareCardData(this.currentDetailedStats) });
+		if (this.panels.maturity && !silent && freshMaturityData) {
+			this.panels.maturity.webview.html = this.getMaturityHtml(this.panels.maturity.webview, { ...freshMaturityData, shareCard: buildShareCardData(this.currentDetailedStats) });
 		}
 		if (!this.backend) { return; }
 		const settings = this.backend.getSettings();
@@ -6051,9 +6038,9 @@ class CopilotTokenTracker implements vscode.Disposable {
 	}
 
 	private updateEnvironmentalPanelIfOpen(detailedStats: DetailedStats, silent: boolean): void {
-		if (!this.environmentalPanel) { return; }
+		if (!this.panels.environmental) { return; }
 		if (silent) {
-			void this.environmentalPanel.webview.postMessage({
+			void this.panels.environmental.webview.postMessage({
 				command: 'updateStats',
 				data: {
 					today: detailedStats.today, month: detailedStats.month,
@@ -6067,15 +6054,15 @@ class CopilotTokenTracker implements vscode.Disposable {
 			// See the matching comment in updateDetailsPanelIfOpen(): whichever refresh reaches
 			// here first clears this panel's loading-tracking state, since a superseded run
 			// deliberately leaves it registered for the replacement run to publish into.
-			this._refreshLoadingPanels.delete(this.environmentalPanel);
+			this._refreshLoadingPanels.delete(this.panels.environmental);
 			try {
-				this.environmentalPanel.webview.html = this.getEnvironmentalHtml(this.environmentalPanel.webview, detailedStats);
+				this.panels.environmental.webview.html = this.getEnvironmentalHtml(this.panels.environmental.webview, detailedStats);
 			} catch (err) {
 				this.error('❌ Failed to render Environmental panel after refresh', err);
 				// Same rationale as updateDetailsPanelIfOpen()'s catch: already out of
 				// _refreshLoadingPanels above, so a render exception here needs its own fallback
 				// or the panel is left frozen on the loading screen with no way to retry.
-				this.environmentalPanel.webview.html = this.getRefreshFailedHtml(this.environmentalPanel.webview);
+				this.panels.environmental.webview.html = this.getRefreshFailedHtml(this.panels.environmental.webview);
 			}
 		}
 	}
@@ -6102,8 +6089,8 @@ class CopilotTokenTracker implements vscode.Disposable {
 		if (!this.mayPublishAt(originGeneration)) { return; }
 
 		// Push updated insights to the analysis panel if it is open
-		if (this.analysisPanel) {
-			void this.analysisPanel.webview.postMessage({
+		if (this.panels.analysis) {
+			void this.panels.analysis.webview.postMessage({
 				command: 'updateInsights',
 				insights: evaluated,
 			});
@@ -6388,7 +6375,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 	 * helper methods that existed only to keep it under `max-lines-per-function`.
 	 * See docs/adr/LOCALIZATION-ARCHITECTURE.md (S2).
 	 */
-	private getWebviewLocalization(): Record<string, string> {
+	getWebviewLocalization(): Record<string, string> {
 		return {
 			...buildWebviewLocalization(l10nT),
 			// Kept for the JetBrains and Visual Studio hosts, which receive the
@@ -6410,7 +6397,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 	 * `language` is the resolved locale, not the raw display language, so English
 	 * text is never labelled `lang="fr"` on a locale we ship no bundle for.
 	 */
-	private getWebviewLocaleFields(): { localization: Record<string, string>; language: string } {
+	getWebviewLocaleFields(): { localization: Record<string, string>; language: string } {
 		return {
 			localization: this.getWebviewLocalization(),
 			language: resolvedLocale(vscode.env.language),
@@ -6564,18 +6551,18 @@ class CopilotTokenTracker implements vscode.Disposable {
 		if (this.statsLoading.active) { this.showStatusBarSpinner(); }
 		this.updateStatusBarBackgroundColor(stats);
 		this.statusBarItem.tooltip = this.buildTooltipMarkdown(stats);
-		if (this.detailsPanel) {
-			this.detailsPanel.webview.html = this.getDetailsHtml(this.detailsPanel.webview, stats);
+		if (this.panels.details) {
+			this.panels.details.webview.html = this.getDetailsHtml(this.panels.details.webview, stats);
 		}
-		if (this.environmentalPanel) {
-			this.environmentalPanel.webview.html = this.getEnvironmentalHtml(this.environmentalPanel.webview, stats);
+		if (this.panels.environmental) {
+			this.panels.environmental.webview.html = this.getEnvironmentalHtml(this.panels.environmental.webview, stats);
 		}
-		if (this.chartPanel && (this.currentFullDailyStats || this.currentDailyStats)) {
-			this.chartPanel.webview.html = this.getChartHtml(this.chartPanel.webview, this.currentFullDailyStats ?? this.currentDailyStats!);
+		if (this.panels.chart && (this.currentFullDailyStats || this.currentDailyStats)) {
+			this.panels.chart.webview.html = this.getChartHtml(this.panels.chart.webview, this.currentFullDailyStats ?? this.currentDailyStats!);
 		}
 		const usageForPanel = this.currentUsageAnalysisStats;
-		if (this.analysisPanel && usageForPanel) {
-			void this.analysisPanel.webview.postMessage({ command: 'updateStats', data: this._buildAnalysisUpdateData(usageForPanel) });
+		if (this.panels.analysis && usageForPanel) {
+			void this.panels.analysis.webview.postMessage({ command: 'updateStats', data: this._buildAnalysisUpdateData(usageForPanel) });
 		}
 	}
 
@@ -7074,7 +7061,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		this._serverMemoriesRepo = undefined;
 		this._serverMemoriesRepoRoot = undefined;
 		this._serverMemoriesFetchedAt = undefined;
-		if (this.analysisPanel) { this.refreshOpenPanelsForSettingChange(); }
+		if (this.panels.analysis) { this.refreshOpenPanelsForSettingChange(); }
 	}
 
 	private resolveWorkspaceRepoSlug(): { repoRoot: string; repo: string } | undefined {
@@ -7261,7 +7248,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 					// triggered was refused because this request was still in flight, so start the
 					// replacement now instead of leaving the section blank until an unrelated refresh.
 					this.scheduleServerMemoriesRefresh();
-				} else if (publishedChange && this.analysisPanel) {
+				} else if (publishedChange && this.panels.analysis) {
 					// Show a newly published result now rather than on the next periodic refresh.
 					this.refreshOpenPanelsForSettingChange();
 				}
@@ -7366,7 +7353,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 				const changed = _serverMemoriesAnalysisSignature(this._serverMemoriesAnalysis ?? null) !== _serverMemoriesAnalysisSignature(next);
 				this._serverMemoriesAnalysis = next;
 				this._serverMemoriesCheckedAt = Date.now();
-				if (this.analysisPanel && changed) {
+				if (this.panels.analysis && changed) {
 					this.refreshOpenPanelsForSettingChange();
 				}
 			} catch (err) {
@@ -7756,7 +7743,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 	 * keeps using the summaries bundled with updateStats.
 	 */
 	private async loadRecentSessions(period: ChartTimeWindow): Promise<void> {
-		if (!this.analysisPanel) { return; }
+		if (!this.panels.analysis) { return; }
 		if (period === 'today' || period === 'allTime') { return; }
 		// Serve from the main analysis's already-parsed sessions (like Today) instead of
 		// re-walking the whole session corpus per period switch; guarantee a post-back on
@@ -7779,7 +7766,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		} catch (error) {
 			this.error('Error loading recent sessions:', error);
 		}
-		this.analysisPanel.webview.postMessage({ command: 'recentSessionsLoaded', period, sessions });
+		this.panels.analysis.webview.postMessage({ command: 'recentSessionsLoaded', period, sessions });
 	}
 
 	/**
@@ -9508,7 +9495,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		const startedAtGeneration = this._cacheGeneration;
 		const stats = await this.updateTokenStats();
 
-		if (this.detailsPanel !== panel) {
+		if (this.panels.details !== panel) {
 			// panel was replaced (never disposed without going through onDidDispose, which already
 			// unconditionally deletes it from the registry) — but drop it defensively too, so a
 			// future refactor of that invariant can't leave a stale panel registered for broadcast.
@@ -9555,7 +9542,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		const startedAtGeneration = this._cacheGeneration;
 		const stats = await this.updateTokenStats();
 
-		if (this.environmentalPanel !== panel) {
+		if (this.panels.environmental !== panel) {
 			// See loadDetailsIntoPanel()'s identical guard: defensive-only, since onDidDispose()
 			// already unconditionally removes a disposed panel from the registry.
 			this._refreshLoadingPanels.delete(panel);
@@ -9601,7 +9588,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 				} catch (err) {
 					this.error('❌ Failed to resolve stuck loading panel with failure HTML', err);
 				}
-				if (this.detailsPanel === panel) { this._detailsPanelIsLoading = false; }
+				if (this.panels.details === panel) { this._detailsPanelIsLoading = false; }
 			}
 		} finally {
 			this._refreshLoadingPanels.clear();
@@ -9613,8 +9600,8 @@ class CopilotTokenTracker implements vscode.Disposable {
 		this.recordViewVisit('details');
 
 		// If panel already exists, just reveal it
-		if (this.detailsPanel) {
-			this.detailsPanel.reveal();
+		if (this.panels.details) {
+			this.panels.details.reveal();
 			this.log('📊 Details panel revealed (already exists)');
 			return;
 		}
@@ -9623,7 +9610,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		this.log(`📊 Creating Details panel (uiKind=${vscode.env.uiKind === vscode.UIKind.Desktop ? 'Desktop' : 'Web'}, remote=${vscode.env.remoteName || 'none'})`);
 
 		// Create a small webview panel
-		this.detailsPanel = vscode.window.createWebviewPanel(
+		this.panels.details = vscode.window.createWebviewPanel(
 			'copilotTokenDetails',
 			l10n.t('aiEngineeringFluency'),
 			{
@@ -9640,16 +9627,16 @@ class CopilotTokenTracker implements vscode.Disposable {
 		this.log('✅ Details panel created successfully');
 		// Captured once, right after creation: the loading-registry bookkeeping and the
 		// post-await continuation below must track *this* panel specifically, not whatever
-		// `this.detailsPanel` happens to hold by the time they run — a close-then-reopen while
+		// `this.panels.details` happens to hold by the time they run — a close-then-reopen while
 		// `await this.updateTokenStats()` is still pending would otherwise let this call's
 		// continuation delete/overwrite the *replacement* panel instead of a no-op on its own.
-		const panel = this.detailsPanel;
+		const panel = this.panels.details;
 
 		// Track when the panel becomes active or inactive
-		this.detailsPanel.onDidChangeViewState((e) => { this.log(`📊 Details panel view state changed: active=${e.webviewPanel.active}, visible=${e.webviewPanel.visible}`); });
+		this.panels.details.onDidChangeViewState((e) => { this.log(`📊 Details panel view state changed: active=${e.webviewPanel.active}, visible=${e.webviewPanel.visible}`); });
 
 		// Handle messages from the webview
-		this.detailsPanel.webview.onDidReceiveMessage(async (message) => {
+		this.panels.details.webview.onDidReceiveMessage(async (message) => {
 			if (this.handleLocalViewRegressionMessage(message)) { return; }
 			if (await this.dispatchSharedCommand(message)) { return; }
 			switch (message.command) {
@@ -9671,15 +9658,15 @@ class CopilotTokenTracker implements vscode.Disposable {
 		});
 
 		// Handle panel disposal
-		this.detailsPanel.onDidDispose(() => {
+		this.panels.details.onDidDispose(() => {
 			this.log('📊 Details panel closed');
 			// Always remove this specific panel from the registry, but only clear the tracked
 			// fields when they still point at it — a stale dispose callback for a panel that has
-			// already been replaced (this.detailsPanel !== panel) must not clear the replacement's
+			// already been replaced (this.panels.details !== panel) must not clear the replacement's
 			// own state out from under its own, still-in-flight showDetails() call.
 			this._refreshLoadingPanels.delete(panel);
-			if (this.detailsPanel === panel) {
-				this.detailsPanel = undefined;
+			if (this.panels.details === panel) {
+				this.panels.details = undefined;
 				this._detailsPanelIsLoading = false;
 			}
 		});
@@ -9708,13 +9695,13 @@ class CopilotTokenTracker implements vscode.Disposable {
 		this.log('🌿 Opening Environmental Impact view');
 		this.recordViewVisit('environmental');
 
-		if (this.environmentalPanel) {
-			this.environmentalPanel.reveal();
+		if (this.panels.environmental) {
+			this.panels.environmental.reveal();
 			this.log('🌿 Environmental Impact view revealed (already exists)');
 			return;
 		}
 
-		this.environmentalPanel = vscode.window.createWebviewPanel(
+		this.panels.environmental = vscode.window.createWebviewPanel(
 			'copilotEnvironmental',
 			'Environmental Impact',
 			{ viewColumn: vscode.ViewColumn.One, preserveFocus: true },
@@ -9728,14 +9715,14 @@ class CopilotTokenTracker implements vscode.Disposable {
 			}
 		);
 
-		this.environmentalPanel.webview.onDidReceiveMessage(async (message) => {
+		this.panels.environmental.webview.onDidReceiveMessage(async (message) => {
 			if (this.handleLocalViewRegressionMessage(message)) { return; }
 			if (await this.dispatchSharedCommand(message)) { return; }
 			if (message.command === 'refresh') {
 				await this.dispatch('refresh:environmental', async () => {
 					const refreshed = await this.updateTokenStats();
-					if (refreshed && this.environmentalPanel) {
-						this.environmentalPanel.webview.html = this.getEnvironmentalHtml(this.environmentalPanel.webview, refreshed);
+					if (refreshed && this.panels.environmental) {
+						this.panels.environmental.webview.html = this.getEnvironmentalHtml(this.panels.environmental.webview, refreshed);
 					}
 				});
 			} else if (message.command === 'retryRefresh') {
@@ -9749,20 +9736,20 @@ class CopilotTokenTracker implements vscode.Disposable {
 			}
 		});
 
-		this.environmentalPanel.onDidDispose(() => {
+		this.panels.environmental.onDidDispose(() => {
 			this.log('🌿 Environmental Impact view closed');
 			// Same guard as showDetails()'s dispose handler: a stale callback for an
-			// already-replaced panel (this.environmentalPanel !== panel) must not clear the
+			// already-replaced panel (this.panels.environmental !== panel) must not clear the
 			// replacement's own tracked reference.
 			this._refreshLoadingPanels.delete(panel);
-			if (this.environmentalPanel === panel) { this.environmentalPanel = undefined; }
+			if (this.panels.environmental === panel) { this.panels.environmental = undefined; }
 		});
 
-		const panel = this.environmentalPanel;
+		const panel = this.panels.environmental;
 		if (this.currentDetailedStats) {
 			void (async () => {
 				const stats = this.currentDetailedStats;
-				if (this.environmentalPanel !== panel || !stats) { return; }
+				if (this.panels.environmental !== panel || !stats) { return; }
 				try {
 					panel.webview.html = this.getEnvironmentalHtml(panel.webview, stats);
 				} catch (err) {
@@ -9804,9 +9791,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		<body>
 			<div id="root"></div>
 			<script nonce="${nonce}">window.__INITIAL_ENVIRONMENTAL__ = ${initialData};</script>
-			${this.getJsonConfigScript(nonce)}
-			${this.extensionPointButtonsScript(nonce)}
-			${this.getLocalViewRegressionProbeScript('environmental', nonce)}
+			${this.getSharedPanelScripts(nonce, 'environmental')}
 			<script nonce="${nonce}" src="${scriptUri}"></script>
 		</body>
 		</html>`;
@@ -9817,8 +9802,8 @@ class CopilotTokenTracker implements vscode.Disposable {
 		this.recordViewVisit('chart');
 
 		// If panel already exists, just reveal it
-		if (this.chartPanel) {
-			this.chartPanel.reveal();
+		if (this.panels.chart) {
+			this.panels.chart.reveal();
 			this.log('📈 Chart view revealed (already exists)');
 			return;
 		}
@@ -9834,7 +9819,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		const initialStats = this.currentFullDailyStats ?? this.currentDailyStats ?? [];
 
 		// Create webview panel now so the tab appears without waiting for I/O
-		this.chartPanel = vscode.window.createWebviewPanel(
+		this.panels.chart = vscode.window.createWebviewPanel(
 			'copilotTokenChart',
 			'Token Usage Over Time',
 			{
@@ -9851,7 +9836,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		this.log('✅ Chart view created successfully');
 
 		// Handle messages from the webview
-		this.chartPanel.webview.onDidReceiveMessage(async (message) => {
+		this.panels.chart.webview.onDidReceiveMessage(async (message) => {
 			if (this.handleLocalViewRegressionMessage(message)) { return; }
 			if (await this.dispatchSharedCommand(message)) { return; }
 			if (message.command === 'refresh') { await this.dispatch('refresh:chart', () => this.refreshChartPanel()); }
@@ -9864,12 +9849,12 @@ class CopilotTokenTracker implements vscode.Disposable {
 		});
 
 		// Render immediately; Week/Month buttons are shown as loading if full-year data isn't ready
-		this.chartPanel.webview.html = this.getChartHtml(this.chartPanel.webview, initialStats, hasFullData);
+		this.panels.chart.webview.html = this.getChartHtml(this.panels.chart.webview, initialStats, hasFullData);
 
 		// Handle panel disposal
-		this.chartPanel.onDidDispose(() => {
+		this.panels.chart.onDidDispose(() => {
 			this.log('📈 Chart view closed');
-			this.chartPanel = undefined;
+			this.panels.chart = undefined;
 		});
 
 		// If we only have 30-day data, compute the full year in the background and push an update.
@@ -9882,8 +9867,8 @@ class CopilotTokenTracker implements vscode.Disposable {
 				// Tracked (not just detached) so clearCache() can wait it out — see
 				// _pendingFullYearBackfills' own doc comment.
 				const fullStats = await this.trackFullYearBackfill(this.calculateDailyStats());
-				if (this.chartPanel) {
-					void this.chartPanel.webview.postMessage({
+				if (this.panels.chart) {
+					void this.panels.chart.webview.postMessage({
 						command: 'updateChartData',
 						data: { ...this.buildChartData(fullStats), periodsReady: true, compactNumbers: this.getCompactNumbersSetting() }
 					});
@@ -9899,7 +9884,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 	public async showChartByMonth(): Promise<void> {
 		this.lastChartPeriod = 'month';
 		this.lastChartTimeWindow = 'allTime';
-		this.chartPanel?.dispose();
+		this.panels.chart?.dispose();
 		await this.openView('chart');
 	}
 
@@ -9930,12 +9915,12 @@ class CopilotTokenTracker implements vscode.Disposable {
 	public async showUsageAnalysis(): Promise<void> {
 		this.log('📊 Opening Usage Analysis dashboard');
 		this.recordViewVisit('usage');
-		if (this.analysisPanel) {
+		if (this.panels.analysis) {
 			this.log('📊 Revealing existing Usage Analysis panel');
-			this.analysisPanel.reveal(vscode.ViewColumn.One, false);
+			this.panels.analysis.reveal(vscode.ViewColumn.One, false);
 			return;
 		}
-		this.analysisPanel = vscode.window.createWebviewPanel(
+		this.panels.analysis = vscode.window.createWebviewPanel(
 			'copilotUsageAnalysis', 'AI Usage Analysis',
 			{ viewColumn: vscode.ViewColumn.One, preserveFocus: true },
 			{ enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [vscode.Uri.joinPath(this.extensionUri, 'dist', 'webview')] }
@@ -9944,7 +9929,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		this.analysisMessageReplay.markNotReady();
 		this._analysisPanelSeq++;
 		this.log(`✅ Usage Analysis dashboard created successfully (panel #${this._analysisPanelSeq})`);
-		this.analysisPanel.webview.onDidReceiveMessage(async (message) => {
+		this.panels.analysis.webview.onDidReceiveMessage(async (message) => {
 			if (this.handleLocalViewRegressionMessage(message)) { return; }
 			if (await this.dispatchSharedCommand(message)) { return; }
 			await this.handleAnalysisMessage(message);
@@ -9954,11 +9939,11 @@ class CopilotTokenTracker implements vscode.Disposable {
 		// stamped with the generation the clear just superseded. currentUsageAnalysisStats
 		// rejects that stamp so this falls back to loading fresh data instead of rendering it.
 		const usageForOpen = this.currentUsageAnalysisStats;
-		this.analysisPanel.webview.html = this.getUsageAnalysisHtml(this.analysisPanel.webview, usageForOpen ?? null);
-		if (!usageForOpen) { void this.loadAnalysisStatsInBackground(this.analysisPanel); }
-		this.analysisPanel.onDidDispose(() => {
+		this.panels.analysis.webview.html = this.getUsageAnalysisHtml(this.panels.analysis.webview, usageForOpen ?? null);
+		if (!usageForOpen) { void this.loadAnalysisStatsInBackground(this.panels.analysis); }
+		this.panels.analysis.onDidDispose(() => {
 			this.log('📊 Usage Analysis dashboard closed');
-			this.analysisPanel = undefined;
+			this.panels.analysis = undefined;
 			this.analysisWebviewReady = false;
 			this.analysisMessageReplay.markNotReady();
 			this.pendingAnalysisNavigation = undefined;
@@ -9966,7 +9951,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 	}
 
 	private async flushPendingAnalysisNavigation(): Promise<void> {
-		const panel = this.analysisPanel;
+		const panel = this.panels.analysis;
 		const navigation = this.pendingAnalysisNavigation;
 		if (!panel || !this.analysisWebviewReady || !navigation) { return; }
 		const delivered = await panel.webview.postMessage({ command: 'switchTab', ...navigation });
@@ -10053,7 +10038,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 	}
 
 	private async _handleSuppressUnknownTool(toolName: string): Promise<void> {
-		this.analysisPanel?.webview.postMessage({ command: 'toolSuppressed', toolName });
+		this.panels.analysis?.webview.postMessage({ command: 'toolSuppressed', toolName });
 		const config = vscode.workspace.getConfiguration('aiEngineeringFluency');
 		const current = config.get<string[]>('suppressedUnknownTools', []);
 		if (!current.includes(toolName)) {
@@ -10123,7 +10108,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			refreshGitHubActivity: () => this.dispatch('refreshGitHubActivity', () => this.refreshGitHubActivity()),
 			loadRecentSessions: (message) => this.dispatch(`loadRecentSessions:${message.period}`, () => this.loadRecentSessions(message.period as ChartTimeWindow)),
 			openSessionFile: (message) => this._handleOpenSessionFile(message),
-			searchSessions: (message) => handleWebviewSearchSessions(this.searchCommandDeps, message, this.analysisPanel),
+			searchSessions: (message) => handleWebviewSearchSessions(this.searchCommandDeps, message, this.panels.analysis),
 			usageWebviewReady: async (message) => {
 				this.analysisWebviewReady = true;
 				const reason = typeof message.reason === 'string' ? message.reason : 'unknown';
@@ -10165,7 +10150,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 
 	/** Describes the analysis panel's identity/visibility so delivery logs can be told apart from "posted into the void". */
 	private _describeAnalysisPanel(): string {
-		const panel = this.analysisPanel;
+		const panel = this.panels.analysis;
 		if (!panel) { return 'panel=none'; }
 		return `panel=#${this._analysisPanelSeq} visible=${panel.visible} active=${panel.active} htmlLen=${panel.webview.html.length}`;
 	}
@@ -10219,8 +10204,8 @@ class CopilotTokenTracker implements vscode.Disposable {
 		const evaluated = this.currentUsageAnalysisStats ? this.buildCurrentInsights(this.currentUsageAnalysisStats) : undefined;
 		this.refreshInsightBadgeFromState(now, evaluated);
 		// Push refreshed state back to the webview
-		if (this.analysisPanel && evaluated) {
-			void this.analysisPanel.webview.postMessage({ command: 'updateInsights', insights: evaluated });
+		if (this.panels.analysis && evaluated) {
+			void this.panels.analysis.webview.postMessage({ command: 'updateInsights', insights: evaluated });
 		}
 	}
 
@@ -10280,7 +10265,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			getUsageStats: () => this.currentUsageAnalysisStats,
 			getServerMemoriesAnalysis: () => (this.getServerMemoriesEnabledSetting() ? this._serverMemoriesAnalysis ?? undefined : undefined),
 			includePromptContent: () => readUserLevelSetting<boolean>(vscode.workspace.getConfiguration('aiEngineeringFluency'), 'optimizationBacklog.includePromptContent', false),
-			postMessage: (message) => { void this.analysisPanel?.webview.postMessage(message); },
+			postMessage: (message) => { void this.panels.analysis?.webview.postMessage(message); },
 			log: (message) => this.log(message),
 			refreshAnalysis: () => { void this.refreshAnalysisPanel(); },
 		};
@@ -10316,7 +10301,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 	private async postProvisionalUsageStats(panel: vscode.WebviewPanel, originGeneration: number): Promise<boolean> {
 		const provisional = await this.provisionalUsageStats();
 		if (!provisional || !this.statsLoading.active || !this.mayPublishAt(originGeneration)) { return false; }
-		if (this.analysisPanel === panel) { void panel.webview.postMessage({ command: 'updateStats', data: this._buildAnalysisUpdateData(provisional) }); }
+		if (this.panels.analysis === panel) { void panel.webview.postMessage({ command: 'updateStats', data: this._buildAnalysisUpdateData(provisional) }); }
 		return true;
 	}
 
@@ -10328,7 +10313,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			this.postUsageLoadingProgress('start');
 			if (await this.postProvisionalUsageStats(panel, startedAtGeneration)) { return; }
 			const analysisStats = await this.calculateUsageAnalysisStats(true, undefined, startedAtGeneration);
-			if (!this.analysisPanel || this.analysisPanel !== panel) { return; }
+			if (!this.panels.analysis || this.panels.analysis !== panel) { return; }
 			// Same boundary as the helpers publishRefreshResult() gates: this posts straight to the
 			// panel, so the stamp that makes currentUsageAnalysisStats reject the cached result does
 			// nothing to stop the result itself reaching the view. A clear landing during the walk
@@ -10340,7 +10325,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 				availableTools: analysisStats.curationAnalysis?.availableTools.length ?? 0,
 				unusedTools: analysisStats.curationAnalysis?.unusedTools.length ?? 0,
 			});
-			void this.analysisPanel.webview.postMessage({ command: 'updateStats', data: this._buildAnalysisUpdateData(analysisStats) });
+			void this.panels.analysis.webview.postMessage({ command: 'updateStats', data: this._buildAnalysisUpdateData(analysisStats) });
 		} catch (err) {
 			// Logged unconditionally — the failure is real and worth recording whatever its
 			// generation. The two *panel-facing* messages are not: a superseded load failing is
@@ -10350,8 +10335,8 @@ class CopilotTokenTracker implements vscode.Disposable {
 			this.error(`Failed to load usage analysis stats: ${err}`);
 			if (!this.mayPublishAt(startedAtGeneration)) { return; }
 			this.postUsageLoadingProgress('error', { error: String(err) });
-			if (this.analysisPanel && this.analysisPanel === panel) {
-				void this.analysisPanel.webview.postMessage({ command: 'updateStatsError', error: String(err) });
+			if (this.panels.analysis && this.panels.analysis === panel) {
+				void this.panels.analysis.webview.postMessage({ command: 'updateStatsError', error: String(err) });
 			}
 		}
 	}
@@ -10369,9 +10354,9 @@ class CopilotTokenTracker implements vscode.Disposable {
 	 * same convention mayPublishAt() uses.
 	 */
 	private postUsageLoadingProgress(stage: string, details?: Record<string, unknown>, originGeneration?: number): void {
-		if (!this.analysisPanel) { return; }
+		if (!this.panels.analysis) { return; }
 		if (!this.mayPublishAt(originGeneration)) { return; }
-		void this.analysisPanel.webview.postMessage({
+		void this.panels.analysis.webview.postMessage({
 			command: 'usageLoadingProgress',
 			stage,
 			details: details ?? {},
@@ -10379,14 +10364,14 @@ class CopilotTokenTracker implements vscode.Disposable {
 	}
 
 	private async handleAnalyseRepository(workspacePath?: string): Promise<void> {
-		if (!this.analysisPanel) { return; }
+		if (!this.panels.analysis) { return; }
 
 		try {
 			// Runs git in the folder: only one this view listed, with a safe local-path shape (PA-02).
 			if (workspacePath !== undefined && !checkKnownWorkspacePath(workspacePath, (this._lastCustomizationMatrix?.workspaces ?? []).map(w => w.workspacePath), 'analyseRepository', m => this.log(m))) { throw new Error('Refused: not a local workspace listed in this view.'); }
 			this.log(`🏗️ Running repository hygiene analysis${workspacePath ? ` for ${workspacePath}` : ''}`);
 			const results = await this.runRepoHygieneAnalysis(workspacePath);
-			this.analysisPanel.webview.postMessage({
+			this.panels.analysis.webview.postMessage({
 				command: 'repoAnalysisResults',
 				data: results,
 				workspacePath
@@ -10394,7 +10379,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 			this.log(`✅ Repository hygiene analysis complete${workspacePath ? ` for ${workspacePath}` : ''}`);
 		} catch (error) {
 			this.error(`Repository analysis failed: ${error}`);
-			this.analysisPanel.webview.postMessage({
+			this.panels.analysis.webview.postMessage({
 				command: 'repoAnalysisError',
 				error: error instanceof Error ? error.message : String(error),
 				workspacePath
@@ -10413,25 +10398,25 @@ class CopilotTokenTracker implements vscode.Disposable {
 	 * which is why it's gated behind the user clicking a specific PR rather than run for every PR.
 	 */
 	private async handleCheckCcrActivity(owner: string, repo: string, prNumber: number): Promise<void> {
-		if (!this.analysisPanel) { return; }
+		if (!this.panels.analysis) { return; }
 		try {
 			const session = await vscode.authentication.getSession(getGitHubAuthProviderId(), ['read:user'], { silent: true });
 			if (!session) {
-				this.analysisPanel.webview.postMessage({ command: 'ccrActivityError', owner, repo, prNumber, error: l10nT('usage.repoPrs.ccrNotSignedIn') });
+				this.panels.analysis.webview.postMessage({ command: 'ccrActivityError', owner, repo, prNumber, error: l10nT('usage.repoPrs.ccrNotSignedIn') });
 				return;
 			}
 			const activity = await fetchPrCopilotReviewActivity(owner, repo, prNumber, session.accessToken);
 			if (activity.error) {
-				this.analysisPanel.webview.postMessage({ command: 'ccrActivityError', owner, repo, prNumber, error: activity.error });
+				this.panels.analysis.webview.postMessage({ command: 'ccrActivityError', owner, repo, prNumber, error: activity.error });
 				return;
 			}
-			this.analysisPanel.webview.postMessage({
+			this.panels.analysis.webview.postMessage({
 				command: 'ccrActivityResult', owner, repo, prNumber,
 				reviews: activity.reviews, requests: activity.requests,
 			});
 		} catch (error) {
 			this.error(`Failed to check Copilot Code Review activity for ${owner}/${repo}#${prNumber}`, error);
-			this.analysisPanel?.webview.postMessage({
+			this.panels.analysis?.webview.postMessage({
 				command: 'ccrActivityError', owner, repo, prNumber,
 				error: error instanceof Error ? error.message : String(error),
 			});
@@ -10439,7 +10424,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 	}
 
 	private async handleAnalyseAllRepositories(): Promise<void> {
-		if (!this.analysisPanel) {
+		if (!this.panels.analysis) {
 			return;
 		}
 
@@ -10447,7 +10432,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		const matrix = this._lastCustomizationMatrix;
 		if (!matrix || !matrix.workspaces || matrix.workspaces.length === 0) {
 			this.warn('No workspaces available for batch analysis');
-			this.analysisPanel.webview.postMessage({
+			this.panels.analysis.webview.postMessage({
 				command: 'repoAnalysisBatchComplete'
 			});
 			return;
@@ -10477,7 +10462,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 		this.log(`✅ Batch repository analysis complete for ${workspaces.length} workspace(s)`);
 		
 		// Notify the webview that all analyses are complete
-		this.analysisPanel.webview.postMessage({
+		this.panels.analysis.webview.postMessage({
 			command: 'repoAnalysisBatchComplete'
 		});
 	}
@@ -10722,11 +10707,11 @@ Return ONLY the JSON object, no markdown formatting, no explanations.`;
 			});
 			return;
 		}
-		if (this.logViewerPanel) { this.logViewerPanel.dispose(); this.logViewerPanel = undefined; }
+		if (this.panels.logViewer) { this.panels.logViewer.dispose(); this.panels.logViewer = undefined; }
 		this.logViewerCurrentData = undefined;
 		this.logViewerSessionFilePath = sessionFilePath;
 		this.logViewerStrict = strict;
-		this.logViewerPanel = vscode.window.createWebviewPanel(
+		this.panels.logViewer = vscode.window.createWebviewPanel(
 			'copilotLogViewer', `Session: ${path.basename(sessionFilePath)}`,
 			{ viewColumn: vscode.ViewColumn.One, preserveFocus: false },
 			{
@@ -10738,14 +10723,14 @@ Return ONLY the JSON object, no markdown formatting, no explanations.`;
 				],
 			}
 		);
-		this.logViewerPanel.webview.onDidReceiveMessage(async (message) => { await this.handleLogViewerMessage(message); });
-		this.logViewerPanel.onDidDispose(() => { this.logViewerPanel = undefined; });
+		this.panels.logViewer.webview.onDidReceiveMessage(async (message) => { await this.handleLogViewerMessage(message); });
+		this.panels.logViewer.onDidDispose(() => { this.panels.logViewer = undefined; });
 
-		const panel = this.logViewerPanel;
+		const panel = this.panels.logViewer;
 		panel.webview.html = this.getLoadingHtml(panel.webview);
 		const loading = (async () => {
 			const logData = await this.getSessionLogData(sessionFilePath, strict);
-			if (this.logViewerPanel !== panel) {
+			if (this.panels.logViewer !== panel) {
 				if (strict) { throw new Error('Session viewer was closed or replaced before loading completed.'); }
 				return;
 			}
@@ -10755,7 +10740,7 @@ Return ONLY the JSON object, no markdown formatting, no explanations.`;
 		})();
 		if (strict) {
 			try { await loading; }
-			catch (error) { if (this.logViewerPanel === panel) { panel.dispose(); } throw error; }
+			catch (error) { if (this.panels.logViewer === panel) { panel.dispose(); } throw error; }
 		}
 	}
 
@@ -10785,8 +10770,8 @@ Return ONLY the JSON object, no markdown formatting, no explanations.`;
 				try {
 					const newData = await this.getSessionLogData(sessionFilePath, this.logViewerStrict);
 					this.logViewerCurrentData = newData;
-					if (this.logViewerPanel) {
-						this.logViewerPanel.webview.html = this.getLogViewerHtml(this.logViewerPanel.webview, newData);
+					if (this.panels.logViewer) {
+						this.panels.logViewer.webview.html = this.getLogViewerHtml(this.panels.logViewer.webview, newData);
 					}
 				} catch (err) {
 					this.error('refreshSession: error', err);
@@ -10965,15 +10950,14 @@ Return ONLY the JSON object, no markdown formatting, no explanations.`;
 		<body>
 			<div id="root"></div>
 			<script nonce="${nonce}">window.__INITIAL_LOGDATA__ = ${initialData};</script>
-			${this.getJsonConfigScript(nonce)}
-			${this.extensionPointButtonsScript(nonce)}
+			${this.getSharedPanelScripts(nonce)}
 			<script nonce="${nonce}" src="${scriptUri}"></script>
 		</body>
 		</html>`;
 	}
 
 	private async refreshDetailsPanel(): Promise<void> {
-		if (!this.detailsPanel) {
+		if (!this.panels.details) {
 			return;
 		}
 
@@ -10981,13 +10965,13 @@ Return ONLY the JSON object, no markdown formatting, no explanations.`;
 		// Update token stats and refresh the webview content
 		const stats = await this.updateTokenStats();
 		if (stats) {
-			this.detailsPanel.webview.html = this.getDetailsHtml(this.detailsPanel.webview, stats);
+			this.panels.details.webview.html = this.getDetailsHtml(this.panels.details.webview, stats);
 			this.log('✅ Details panel refreshed');
 		}
 	}
 
 	private async refreshChartPanel(): Promise<void> {
-		if (!this.chartPanel) {
+		if (!this.panels.chart) {
 			return;
 		}
 
@@ -11002,12 +10986,12 @@ Return ONLY the JSON object, no markdown formatting, no explanations.`;
 	}
 
 	private async refreshAnalysisPanel(): Promise<void> {
-		if (!this.analysisPanel) { return; }
+		if (!this.panels.analysis) { return; }
 
 		this.log('🔄 Refreshing Usage Analysis dashboard');
 		// Tell the webview to switch to the loading UI immediately, then discard
 		// the cached stats so loadAnalysisStatsInBackground performs a full recalculation.
-		void this.analysisPanel.webview.postMessage({ command: 'usageRefreshing' });
+		void this.panels.analysis.webview.postMessage({ command: 'usageRefreshing' });
 		this.lastUsageAnalysisStats = undefined;
 		// An explicit refresh should re-scan memory files too, even if the last scan is
 		// still within its TTL: the user is asking for current data, so a stale cache here
@@ -11036,7 +11020,7 @@ Return ONLY the JSON object, no markdown formatting, no explanations.`;
 		if (detailedWasCurrent) { this._statsGeneration.detailed = this._cacheGeneration; }
 		if (dailyWasCurrent) { this._statsGeneration.daily = this._cacheGeneration; }
 		if (fullDailyWasCurrent) { this._statsGeneration.fullDaily = this._cacheGeneration; }
-		await this.loadAnalysisStatsInBackground(this.analysisPanel);
+		await this.loadAnalysisStatsInBackground(this.panels.analysis);
 		// Refresh token stats so the status bar and tooltip stay in sync
 		await this.updateTokenStats();
 		this.log('✅ Usage Analysis dashboard refreshed');
@@ -11101,7 +11085,7 @@ Return ONLY the JSON object, no markdown formatting, no explanations.`;
 	}
 
 	private loadReadinessForUsage(requestId: unknown, force: unknown): void {
-		const panel = this.analysisPanel;
+		const panel = this.panels.analysis;
 		if (!panel) { return; }
 		if (typeof requestId !== 'number' || !Number.isSafeInteger(requestId) || requestId < 1) {
 			this.warn('AI Readiness: received an invalid scan request id');
@@ -11124,12 +11108,12 @@ Return ONLY the JSON object, no markdown formatting, no explanations.`;
 			const report = this.runDarkFactoryScan(workspacePaths);
 			Promise.resolve(this.context.globalState.update(DARK_FACTORY_CACHE_KEY, { scopeKey, report }))
 				.catch(err => this.warn(`Dark Factory readiness cache could not be saved: ${err}`));
-			if (this.analysisPanel === panel) {
+			if (this.panels.analysis === panel) {
 				void panel.webview.postMessage({ command: 'readinessLoaded', requestId, report, refreshing: false });
 			}
 		} catch (err) {
 			this.warn(`Dark Factory readiness scan failed: ${err}`);
-			if (this.analysisPanel === panel) {
+			if (this.panels.analysis === panel) {
 				void panel.webview.postMessage({ command: 'readinessScanFailed', requestId });
 			}
 		}
@@ -11138,9 +11122,9 @@ Return ONLY the JSON object, no markdown formatting, no explanations.`;
 	public async showMaturity(): Promise<void> {
 		this.log('🎯 Opening Copilot Fluency Score dashboard');
 		this.recordViewVisit('maturity');
-		if (this.maturityPanel) { this.maturityPanel.dispose(); this.maturityPanel = undefined; }
+		if (this.panels.maturity) { this.panels.maturity.dispose(); this.panels.maturity = undefined; }
 		const isDebugMode = this.context.extensionMode === vscode.ExtensionMode.Development;
-		this.maturityPanel = vscode.window.createWebviewPanel(
+		this.panels.maturity = vscode.window.createWebviewPanel(
 			'copilotMaturity', l10n.t('pptxTitle'),
 			{ viewColumn: vscode.ViewColumn.One, preserveFocus: true },
 			{
@@ -11152,10 +11136,10 @@ Return ONLY the JSON object, no markdown formatting, no explanations.`;
 				],
 			}
 		);
-		this.maturityPanel.webview.onDidReceiveMessage(async (message) => { await this.handleMaturityMessage(message); });
-		this.maturityPanel.onDidDispose(() => { this.log('🎯 Copilot Fluency Score dashboard closed'); this.maturityPanel = undefined; });
+		this.panels.maturity.webview.onDidReceiveMessage(async (message) => { await this.handleMaturityMessage(message); });
+		this.panels.maturity.onDidDispose(() => { this.log('🎯 Copilot Fluency Score dashboard closed'); this.panels.maturity = undefined; });
 
-		const panel = this.maturityPanel;
+		const panel = this.panels.maturity;
 		panel.webview.html = this.getLoadingHtml(panel.webview);
 		void (async () => {
 			await this.provisionalUsageStats(); // so the scores below need no session walk of their own during the first scan
@@ -11165,7 +11149,7 @@ Return ONLY the JSON object, no markdown formatting, no explanations.`;
 				this.getDismissedFluencyTips(),
 			]);
 			const shareCard = await this.loadShareCardData();
-			if (this.maturityPanel !== panel) { return; }
+			if (this.panels.maturity !== panel) { return; }
 			const fluencyLevels = isDebugMode ? this.getFluencyLevelData(isDebugMode).categories : undefined;
 			panel.webview.html = this.getMaturityHtml(panel.webview, {
 				...maturityData,
@@ -11266,7 +11250,7 @@ private async loadShareCardData(): Promise<ShareCardPeriodData[] | undefined> {
 }
 
 private async refreshMaturityPanel(): Promise<void> {
-	if (!this.maturityPanel) {
+	if (!this.panels.maturity) {
 		return;
 	}
 
@@ -11274,10 +11258,10 @@ private async refreshMaturityPanel(): Promise<void> {
 	const maturityData = await this.calculateMaturityScores(false); // Force recalculation on refresh
 	const dismissedTips = await this.getDismissedFluencyTips();
 	const shareCard = await this.loadShareCardData();
-	if (!this.maturityPanel) { return; }
+	if (!this.panels.maturity) { return; }
 	const isDebugMode = this.context.extensionMode === vscode.ExtensionMode.Development;
 	const fluencyLevels = isDebugMode ? this.getFluencyLevelData(isDebugMode).categories : undefined;
-	this.maturityPanel.webview.html = this.getMaturityHtml(this.maturityPanel.webview, { ...maturityData, shareCard, dismissedTips, isDebugMode, fluencyLevels, installedHooks: this.hookManager.getInstalledHooks() });
+	this.panels.maturity.webview.html = this.getMaturityHtml(this.panels.maturity.webview, { ...maturityData, shareCard, dismissedTips, isDebugMode, fluencyLevels, installedHooks: this.hookManager.getInstalledHooks() });
 	this.log('✅ Copilot Fluency Score dashboard refreshed');
 }
 
@@ -11496,14 +11480,14 @@ private async resetDismissedFluencyTips(): Promise<void> {
     this.recordViewVisit('fluency-level-viewer');
 
     // If panel already exists, dispose and recreate with fresh data
-    if (this.fluencyLevelViewerPanel) {
-      this.fluencyLevelViewerPanel.dispose();
-      this.fluencyLevelViewerPanel = undefined;
+    if (this.panels.fluencyLevelViewer) {
+      this.panels.fluencyLevelViewer.dispose();
+      this.panels.fluencyLevelViewer = undefined;
     }
 
     const fluencyLevelData = this.getFluencyLevelData(isDebugMode);
 
-    this.fluencyLevelViewerPanel = vscode.window.createWebviewPanel(
+    this.panels.fluencyLevelViewer = vscode.window.createWebviewPanel(
       "copilotFluencyLevelViewer",
       "Scoring Guide",
       { viewColumn: vscode.ViewColumn.One, preserveFocus: true },
@@ -11516,7 +11500,7 @@ private async resetDismissedFluencyTips(): Promise<void> {
       },
     );
 
-    this.fluencyLevelViewerPanel.webview.onDidReceiveMessage(
+    this.panels.fluencyLevelViewer.webview.onDidReceiveMessage(
       async (message) => {
         if (this.handleLocalViewRegressionMessage(message)) { return; }
         if (await this.dispatchSharedCommand(message)) { return; }
@@ -11526,27 +11510,27 @@ private async resetDismissedFluencyTips(): Promise<void> {
       },
     );
 
-    this.fluencyLevelViewerPanel.webview.html = this.getFluencyLevelViewerHtml(
-      this.fluencyLevelViewerPanel.webview,
+    this.panels.fluencyLevelViewer.webview.html = this.getFluencyLevelViewerHtml(
+      this.panels.fluencyLevelViewer.webview,
       fluencyLevelData,
     );
 
-    this.fluencyLevelViewerPanel.onDidDispose(() => {
+    this.panels.fluencyLevelViewer.onDidDispose(() => {
       this.log("🔍 Fluency Level Viewer closed");
-      this.fluencyLevelViewerPanel = undefined;
+      this.panels.fluencyLevelViewer = undefined;
     });
   }
 
   private async refreshFluencyLevelViewerPanel(): Promise<void> {
-    if (!this.fluencyLevelViewerPanel) {
+    if (!this.panels.fluencyLevelViewer) {
       return;
     }
 
     const isDebugMode = false;
     this.log("🔄 Refreshing Scoring Guide");
     const fluencyLevelData = this.getFluencyLevelData(isDebugMode);
-    this.fluencyLevelViewerPanel.webview.html = this.getFluencyLevelViewerHtml(
-      this.fluencyLevelViewerPanel.webview,
+    this.panels.fluencyLevelViewer.webview.html = this.getFluencyLevelViewerHtml(
+      this.panels.fluencyLevelViewer.webview,
       fluencyLevelData,
     );
     this.log("✅ Scoring Guide refreshed");
@@ -11607,9 +11591,7 @@ private async resetDismissedFluencyTips(): Promise<void> {
 	<body>
 		<div id="root"></div>
 		<script nonce="${nonce}">window.__INITIAL_FLUENCY_LEVEL_DATA__ = ${initialData};</script>
-		${this.getJsonConfigScript(nonce)}
-		${this.extensionPointButtonsScript(nonce)}
-		${this.getLocalViewRegressionProbeScript('fluency-level-viewer', nonce)}
+		${this.getSharedPanelScripts(nonce, 'fluency-level-viewer')}
 		<script nonce="${nonce}" src="${scriptUri}"></script>
 	</body>
 	</html>`;
@@ -11675,9 +11657,7 @@ private async resetDismissedFluencyTips(): Promise<void> {
 		<body>
 			<div id="root"></div>
 			<script nonce="${nonce}">window.__INITIAL_MATURITY__ = ${initialData};</script>
-			${this.getJsonConfigScript(nonce)}
-			${this.extensionPointButtonsScript(nonce)}
-			${this.getLocalViewRegressionProbeScript('maturity', nonce)}
+			${this.getSharedPanelScripts(nonce, 'maturity')}
 			<script nonce="${nonce}" src="${scriptUri}"></script>
 		</body>
 		</html>`;
@@ -11695,15 +11675,15 @@ private async resetDismissedFluencyTips(): Promise<void> {
 
 		// Already open — just reveal it. Recomputing here would make re-focusing the
 		// tab as slow as a cold open; the Refresh button is the way to get new data.
-		if (this.efficiencyPanel) {
-			this.efficiencyPanel.reveal();
+		if (this.panels.efficiency) {
+			this.panels.efficiency.reveal();
 			this.log('⚡ Efficiency view revealed (already exists)');
 			return;
 		}
 
 		// Create the panel before computing anything so the tab appears immediately,
 		// then swap the loading screen for the rendered view once the data is ready.
-		this.efficiencyPanel = vscode.window.createWebviewPanel(
+		this.panels.efficiency = vscode.window.createWebviewPanel(
 			'copilotEfficiency', 'AI Efficiency Trends',
 			{ viewColumn: vscode.ViewColumn.One, preserveFocus: true },
 			// `media` is needed for the shared loading screen's icon; `dist/webview` for the view bundle.
@@ -11716,7 +11696,7 @@ private async resetDismissedFluencyTips(): Promise<void> {
 				],
 			}
 		);
-		this.efficiencyPanel.webview.onDidReceiveMessage(async (message) => {
+		this.panels.efficiency.webview.onDidReceiveMessage(async (message) => {
 			if (this.handleLocalViewRegressionMessage(message)) { return; }
 			if (await this.dispatchSharedCommand(message)) { return; }
 			if (message.command === 'refresh') { await this.dispatch('refresh:efficiency', () => this.refreshEfficiencyPanel()); }
@@ -11726,16 +11706,16 @@ private async resetDismissedFluencyTips(): Promise<void> {
 				this.log(`📨 Efficiency webview ready (${message.reason ?? 'unknown'}); replayed: ${replayed.length ? replayed.join(', ') : 'nothing buffered'}`);
 			}
 		});
-		this.efficiencyPanel.onDidDispose(() => {
+		this.panels.efficiency.onDidDispose(() => {
 			this.log('⚡ Efficiency view closed');
-			this.efficiencyPanel = undefined;
+			this.panels.efficiency = undefined;
 			// Transient per-document state: a later cold open derives Value from the latest
 			// Repository PR snapshot on its own.
 			this.efficiencyMessageReplay.reset();
 			this._lastEfficiencyViewData = undefined;
 		});
 
-		const panel = this.efficiencyPanel;
+		const panel = this.panels.efficiency;
 		this.installEfficiencyDocument(panel, this.getLoadingHtml(panel.webview));
 
 		// Build the data in the background rather than awaiting it here: showEfficiency() is
@@ -11747,7 +11727,7 @@ private async resetDismissedFluencyTips(): Promise<void> {
 			let generation = this._cacheGeneration;
 			try {
 				await this.showProvisionalEfficiency(panel);
-				if (this.efficiencyPanel !== panel) { return; }
+				if (this.panels.efficiency !== panel) { return; }
 				const data = await this.runEfficiencyBuild(startedAt => {
 					generation = startedAt;
 					return this.buildEfficiencyViewData(false, this.efficiencyLoadingSink(), generation);
@@ -11759,11 +11739,11 @@ private async resetDismissedFluencyTips(): Promise<void> {
 				// will redraw this panel though — clearCache() refreshes the token stats, not
 				// this view — so rebuild rather than leaving the loading screen up forever.
 				if (!this.recordEfficiencyPayload(data, generation)) {
-					if (this.efficiencyPanel === panel) { this.requestEfficiencyRebuild(); }
+					if (this.panels.efficiency === panel) { this.requestEfficiencyRebuild(); }
 					return;
 				}
 				// The user may have closed the panel while the data was being computed.
-				if (this.efficiencyPanel !== panel) { return; }
+				if (this.panels.efficiency !== panel) { return; }
 				await this.renderEfficiencyData(panel, data);
 				this.log('⚡ Efficiency view rendered');
 			} catch (error) {
@@ -11788,7 +11768,7 @@ private async resetDismissedFluencyTips(): Promise<void> {
 			const usage = await this.provisionalUsageStats();
 			if (!usage) { return; }
 			const data = await this.assembleEfficiencyViewData({ dailyStats, usage, sessionInputs: this.toEfficiencySessionInputs(held) });
-			if (!this.statsLoading.active || this.efficiencyPanel !== panel || !this.mayPublishAt(generation)) { return; }
+			if (!this.statsLoading.active || this.panels.efficiency !== panel || !this.mayPublishAt(generation)) { return; }
 			await this.renderEfficiencyData(panel, data, true);
 			await this.statsLoading.whenSettled(MAX_SCAN_WAIT_MS);
 			// Waited long enough: the full build must not reuse the incomplete usage stats.
@@ -11799,7 +11779,7 @@ private async resetDismissedFluencyTips(): Promise<void> {
 	}
 
 	private async refreshEfficiencyPanel(): Promise<void> {
-		const panel = this.efficiencyPanel;
+		const panel = this.panels.efficiency;
 		if (!panel) { return; }
 		this.log('🔄 Refreshing Efficiency view');
 		this.ttftScanCache.clear();
@@ -11815,7 +11795,7 @@ private async resetDismissedFluencyTips(): Promise<void> {
 				generation = startedAt;
 				// Only once this refresh actually starts; queued behind an initial build, the
 				// loading screen would otherwise blank the panel and sit there.
-				if (this.efficiencyPanel === panel) {
+				if (this.panels.efficiency === panel) {
 					if (this._lastEfficiencyViewData) { void panel.webview.postMessage({ command: 'statsLoading', loading: true }); }
 					else { this.installEfficiencyDocument(panel, this.getLoadingHtml(panel.webview)); }
 				}
@@ -11832,7 +11812,7 @@ private async resetDismissedFluencyTips(): Promise<void> {
 			// Efficiency refresh spanning one was left showing the fallback or the staleAfterClear
 			// state with nothing queued to correct it.
 			if (!this.recordEfficiencyPayload(data, generation)) {
-				if (this.efficiencyPanel !== panel) { return; }
+				if (this.panels.efficiency !== panel) { return; }
 				const afterClear = this._lastEfficiencyViewData;
 				// A fallback is still a freshly installed document, so it goes through the same
 				// door as a normal render: buffer reset, then Value re-derived for it. Rendering
@@ -11849,12 +11829,12 @@ private async resetDismissedFluencyTips(): Promise<void> {
 			this.error('Error refreshing Efficiency view:', error);
 			this.releaseEfficiencyRebuildRequest(generation);
 			const previous = this._lastEfficiencyViewData;
-			if (this.efficiencyPanel !== panel) { return; }
+			if (this.panels.efficiency !== panel) { return; }
 			if (previous) { await this.renderEfficiencyData(panel, previous); }
 			else { this.showEfficiencyError(panel, error); }
 			return;
 		}
-		if (this.efficiencyPanel !== panel) { return; }
+		if (this.panels.efficiency !== panel) { return; }
 		await this.renderEfficiencyData(panel, data);
 	}
 
@@ -11897,7 +11877,7 @@ private async resetDismissedFluencyTips(): Promise<void> {
 	 */
 	private async notifyEfficiencyValueSignals(): Promise<void> {
 		const rendered = this._lastEfficiencyViewData;
-		if (!this.efficiencyPanel || !rendered) { return; }
+		if (!this.panels.efficiency || !rendered) { return; }
 		const stats = this._lastRepoPrStats;
 		// The instant placeholder served on cold open carries no PR data at all, so it says nothing
 		// about the Value metrics. An unauthenticated snapshot *is* definitive though: it means "no
@@ -12060,7 +12040,7 @@ private async resetDismissedFluencyTips(): Promise<void> {
 
 	/** Renders the failure state on `panel`, if it is still the live Efficiency panel. */
 	private showEfficiencyError(panel: vscode.WebviewPanel, error: unknown): void {
-		if (this.efficiencyPanel !== panel) { return; }
+		if (this.panels.efficiency !== panel) { return; }
 		this._lastEfficiencyViewData = undefined; // nothing on show any more: the retry gets the loading screen
 		this.installEfficiencyDocument(panel, this.getEfficiencyErrorHtml(panel.webview, error));
 	}
@@ -12201,8 +12181,7 @@ private async resetDismissedFluencyTips(): Promise<void> {
 		<body>
 			<div id="root"></div>
 			<script nonce="${nonce}">window.__INITIAL_EFFICIENCY__ = ${initialData};</script>
-			${this.getJsonConfigScript(nonce)}
-			${this.extensionPointButtonsScript(nonce)}
+			${this.getSharedPanelScripts(nonce)}
 			<script nonce="${nonce}" src="${scriptUri}"></script>
 		</body>
 		</html>`;
@@ -12218,15 +12197,15 @@ private async resetDismissedFluencyTips(): Promise<void> {
       vscode.window.showWarningMessage("Team Dashboard requires backend sync to be configured. Please configure backend settings first.");
       return;
     }
-    if (this.dashboardPanel) { this.dashboardPanel.reveal(); this.log("📊 Team Dashboard revealed (already exists)"); return; }
+    if (this.panels.dashboard) { this.panels.dashboard.reveal(); this.log("📊 Team Dashboard revealed (already exists)"); return; }
     const backendConfig = this.getDashboardBackendConfig();
-    this.dashboardPanel = vscode.window.createWebviewPanel(
+    this.panels.dashboard = vscode.window.createWebviewPanel(
       "copilotDashboard", "Team Dashboard",
       { viewColumn: vscode.ViewColumn.One, preserveFocus: true },
       { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [vscode.Uri.joinPath(this.extensionUri, "dist", "webview")] },
     );
-    this.dashboardPanel.webview.html = this.getDashboardHtml(this.dashboardPanel.webview, undefined);
-    this.dashboardPanel.webview.onDidReceiveMessage(async (message) => {
+    this.panels.dashboard.webview.html = this.getDashboardHtml(this.panels.dashboard.webview, undefined);
+    this.panels.dashboard.webview.onDidReceiveMessage(async (message) => {
       if (await this.dispatchSharedCommand(message)) { return; }
       switch (message.command) {
         case "refresh": await this.dispatch('refresh:dashboard', () => this.refreshDashboardPanel()); break;
@@ -12237,20 +12216,20 @@ private async resetDismissedFluencyTips(): Promise<void> {
         case "openExternal": await openAllowedExternalUrl(message.url, (m) => this.warn(m)); break;
       }
     });
-    this.dashboardPanel.onDidDispose(() => { this.log("📊 Team Dashboard closed"); this.dashboardPanel = undefined; });
+    this.panels.dashboard.onDidDispose(() => { this.log("📊 Team Dashboard closed"); this.panels.dashboard = undefined; });
     if (backendConfig.azureConfigured) { await this.loadDashboardAzureData(); }
   }
 
   private async loadDashboardAzureData(): Promise<void> {
-    if (!this.dashboardPanel) { return; }
+    if (!this.panels.dashboard) { return; }
     if (this.lastDashboardData) {
       this.log("📊 Sending cached dashboard data immediately");
-      this.dashboardPanel.webview.postMessage({ command: "dashboardData", data: this.lastDashboardData });
+      this.panels.dashboard.webview.postMessage({ command: "dashboardData", data: this.lastDashboardData });
     }
     try {
       const dashboardData = await this.getDashboardData();
       this.lastDashboardData = dashboardData;
-      this.dashboardPanel?.webview.postMessage({ command: "dashboardData", data: dashboardData });
+      this.panels.dashboard?.webview.postMessage({ command: "dashboardData", data: dashboardData });
     } catch (error) {
       this.error("Failed to load dashboard data:", error);
       if (!this.lastDashboardData) {
@@ -12260,7 +12239,7 @@ private async resetDismissedFluencyTips(): Promise<void> {
   }
 
   private async refreshDashboardPanel(): Promise<void> {
-    if (!this.dashboardPanel) {
+    if (!this.panels.dashboard) {
       return;
     }
 
@@ -12271,11 +12250,11 @@ private async resetDismissedFluencyTips(): Promise<void> {
     }
 
     this.log("🔄 Refreshing Team Dashboard");
-    this.dashboardPanel.webview.postMessage({ command: "dashboardLoading" });
+    this.panels.dashboard.webview.postMessage({ command: "dashboardLoading" });
     try {
       const dashboardData = await this.getDashboardData();
       this.lastDashboardData = dashboardData;
-      this.dashboardPanel?.webview.postMessage({
+      this.panels.dashboard?.webview.postMessage({
         command: "dashboardData",
         data: dashboardData,
       });
@@ -12310,7 +12289,7 @@ private async resetDismissedFluencyTips(): Promise<void> {
     }
 
     this.log(`🗑️ Deleting data for user "${userId}" in dataset "${datasetId}"`);
-    this.dashboardPanel?.webview.postMessage({ command: "dashboardLoading" });
+    this.panels.dashboard?.webview.postMessage({ command: "dashboardLoading" });
 
     try {
       const result = await this.backend.deleteUserDataset(userId, datasetId);
@@ -12353,7 +12332,7 @@ private async resetDismissedFluencyTips(): Promise<void> {
     }
 
     this.log('🔄 Starting historical data backfill...');
-    this.dashboardPanel?.webview.postMessage({
+    this.panels.dashboard?.webview.postMessage({
       command: 'backfillProgress',
       text: 'Backfill starting — scanning local session files...',
       processed: 0,
@@ -12367,7 +12346,7 @@ private async resetDismissedFluencyTips(): Promise<void> {
         const text = processed === -1
           ? `Backfill: uploading ${total} entries for ${daysFound} days to Azure...`
           : `Backfill in progress: ${processed}${total > 0 ? `/${total}` : ''} files scanned, ${daysFound} days found...`;
-        this.dashboardPanel?.webview.postMessage({
+        this.panels.dashboard?.webview.postMessage({
           command: 'backfillProgress',
           text,
           processed,
@@ -12724,8 +12703,7 @@ private async resetDismissedFluencyTips(): Promise<void> {
 			<div id="root"></div>
 			${configScript}
 			${initialDataScript}
-			${this.getJsonConfigScript(nonce)}
-			${this.extensionPointButtonsScript(nonce)}
+			${this.getSharedPanelScripts(nonce)}
 			<script nonce="${nonce}" src="${scriptUri}"></script>
 		</body>
 		</html>`;
@@ -12767,7 +12745,7 @@ private async resetDismissedFluencyTips(): Promise<void> {
 
   private showDashboardFailure(message: string): void {
     const { teamServerConfigured, teamServerUrl } = this.getDashboardBackendConfig();
-    this.dashboardPanel?.webview.postMessage(
+    this.panels.dashboard?.webview.postMessage(
       teamServerConfigured
         ? { command: 'dashboardTeamServerFallback', message, url: teamServerUrl }
         : { command: 'dashboardError', message },
@@ -12861,9 +12839,7 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
 		<body>
 			<div id="root"><p style="padding:16px;margin:0;opacity:.7;">${l10n.t('htmlTitleLoading')}</p></div>
 			<script nonce="${nonce}">window.__INITIAL_DETAILS__ = ${initialData};</script>
-			${this.getJsonConfigScript(nonce)}
-			${this.extensionPointButtonsScript(nonce)}
-			${this.getLocalViewRegressionProbeScript('details', nonce)}
+			${this.getSharedPanelScripts(nonce, 'details')}
 			<script nonce="${nonce}" src="${scriptUri}"></script>
 		</body>
 		</html>`;
@@ -13019,25 +12995,25 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
   public async showDiagnosticReport(): Promise<void> {
     this.log("🔍 Opening Diagnostic Report");
     this.recordViewVisit('diagnostics');
-    if (this.diagnosticsPanel) {
-      this.diagnosticsPanel.reveal();
+    if (this.panels.diagnostics) {
+      this.panels.diagnostics.reveal();
       this.log("🔍 Diagnostic Report revealed (already exists)");
-      this.loadDiagnosticDataInBackground(this.diagnosticsPanel);
+      this.loadDiagnosticDataInBackground(this.panels.diagnostics);
       return;
     }
-    this.diagnosticsPanel = vscode.window.createWebviewPanel(
+    this.panels.diagnostics = vscode.window.createWebviewPanel(
       "copilotTokenDiagnostics", "Diagnostic Report",
       { viewColumn: vscode.ViewColumn.One, preserveFocus: false },
       { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [vscode.Uri.joinPath(this.extensionUri, "dist", "webview")] },
     );
     this.log("✅ Diagnostic Report panel created");
-    this.diagnosticsPanel.webview.onDidReceiveMessage(async (message) => { await this.handleDiagnosticMessage(message); });
-    this.diagnosticsPanel.webview.html = this.getDiagnosticReportHtml(this.diagnosticsPanel.webview, "Loading...", [], [], [], null);
-    this.diagnosticsPanel.onDidDispose(() => {
+    this.panels.diagnostics.webview.onDidReceiveMessage(async (message) => { await this.handleDiagnosticMessage(message); });
+    this.panels.diagnostics.webview.html = this.getDiagnosticReportHtml(this.panels.diagnostics.webview, "Loading...", [], [], [], null);
+    this.panels.diagnostics.onDidDispose(() => {
       this.log("🔍 Diagnostic Report closed");
-      this.diagnosticsPanel = undefined;
+      this.panels.diagnostics = undefined;
     });
-    this.loadDiagnosticDataInBackground(this.diagnosticsPanel);
+    this.loadDiagnosticDataInBackground(this.panels.diagnostics);
   }
 
   private async handleDiagnosticMessage(message: any): Promise<void> {
@@ -13065,7 +13041,7 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
   }
 
   private async refreshDiagnosticsPanel(): Promise<void> {
-    const panel = this.diagnosticsPanel;
+    const panel = this.panels.diagnostics;
     if (!panel) { return; }
     this.log("🔄 Refreshing Diagnostic Report");
     await this.updateTokenStats();
@@ -13163,8 +13139,8 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
   private async diagHandleClearCache(): Promise<void> {
     this.log("clearCache message received from diagnostics webview");
     await this.clearCache();
-    if (this.diagnosticsPanel) {
-      this.diagnosticsPanel.webview.postMessage({ command: "cacheCleared" });
+    if (this.panels.diagnostics) {
+      this.panels.diagnostics.webview.postMessage({ command: "cacheCleared" });
       await new Promise((resolve) => setTimeout(resolve, 500));
       await this.showDiagnosticReport();
     }
@@ -13241,8 +13217,8 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
 
   private async diagHandleGitHubAuth(signIn: boolean): Promise<void> {
     if (signIn) { await this.authenticateWithGitHub(); } else { await this.signOutFromGitHub(); }
-    if (this.diagnosticsPanel) {
-      this.diagnosticsPanel.webview.postMessage({ command: 'githubAuthUpdated', githubAuth: this.getGitHubAuthStatus() });
+    if (this.panels.diagnostics) {
+      this.panels.diagnostics.webview.postMessage({ command: 'githubAuthUpdated', githubAuth: this.getGitHubAuthStatus() });
     }
   }
 
@@ -13262,8 +13238,8 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
 
   private async diagHandlePickFolder(): Promise<void> {
     const uris = await vscode.window.showOpenDialog({ canSelectFiles: false, canSelectFolders: true, canSelectMany: false, openLabel: "Select Folder to Analyze" });
-    if (uris && uris.length > 0 && this.diagnosticsPanel && this.isPanelOpen(this.diagnosticsPanel)) {
-      this.diagnosticsPanel.webview.postMessage({ command: "folderPicked", folderPath: uris[0].fsPath });
+    if (uris && uris.length > 0 && this.panels.diagnostics && isPanelOpen(this.panels.diagnostics)) {
+      this.panels.diagnostics.webview.postMessage({ command: "folderPicked", folderPath: uris[0].fsPath });
     }
   }
 
@@ -13271,20 +13247,20 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
     const { folderPath, toolType } = message as { folderPath: string; toolType: string };
     const effectiveToolType = toolType ?? "auto";
     if (!folderPath) {
-      if (this.diagnosticsPanel && this.isPanelOpen(this.diagnosticsPanel)) {
-        this.diagnosticsPanel.webview.postMessage({ command: "folderAnalysisResult", error: "No folder path provided.", files: [], totalScanned: 0, parseErrors: 0, truncated: false, folderPath: "", toolType: effectiveToolType });
+      if (this.panels.diagnostics && isPanelOpen(this.panels.diagnostics)) {
+        this.panels.diagnostics.webview.postMessage({ command: "folderAnalysisResult", error: "No folder path provided.", files: [], totalScanned: 0, parseErrors: 0, truncated: false, folderPath: "", toolType: effectiveToolType });
       }
       return;
     }
     try {
       await fs.promises.access(folderPath);
     } catch {
-      if (this.diagnosticsPanel && this.isPanelOpen(this.diagnosticsPanel)) {
-        this.diagnosticsPanel.webview.postMessage({ command: "folderAnalysisResult", error: `Folder not found or not accessible: ${folderPath}`, files: [], totalScanned: 0, parseErrors: 0, truncated: false, folderPath, toolType: effectiveToolType });
+      if (this.panels.diagnostics && isPanelOpen(this.panels.diagnostics)) {
+        this.panels.diagnostics.webview.postMessage({ command: "folderAnalysisResult", error: `Folder not found or not accessible: ${folderPath}`, files: [], totalScanned: 0, parseErrors: 0, truncated: false, folderPath, toolType: effectiveToolType });
       }
       return;
     }
-    if (this.diagnosticsPanel) { await this.analyzeFolderPath(this.diagnosticsPanel, folderPath, effectiveToolType); }
+    if (this.panels.diagnostics) { await this.analyzeFolderPath(this.panels.diagnostics, folderPath, effectiveToolType); }
   }
 
   /** Merge one file's per-model usage entries into the running aggregate. */
@@ -13330,8 +13306,8 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
   private async diagHandleAnalyzeModelUsage(message: any): Promise<void> {
     const editor = typeof message?.editor === 'string' && message.editor ? message.editor : 'all';
     const timeRange = typeof message?.timeRange === 'string' && message.timeRange ? message.timeRange : 'all';
-    const panel = this.diagnosticsPanel;
-    if (!panel || !this.isPanelOpen(panel)) { return; }
+    const panel = this.panels.diagnostics;
+    if (!panel || !isPanelOpen(panel)) { return; }
 
     if (!this.diagnosticsHasLoadedFiles) {
       panel.webview.postMessage({
@@ -13341,7 +13317,7 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
     }
 
     const scanId = ++this.pricingCheckScanId;
-    const isCurrent = () => scanId === this.pricingCheckScanId && this.isPanelOpen(panel);
+    const isCurrent = () => scanId === this.pricingCheckScanId && isPanelOpen(panel);
     const scan = await _scanPricingCheckFiles({
       listSessionFiles: () => this.sessionDiscovery.getCopilotSessionFiles(),
       statSessionFile: (file) => this.statSessionFile(file),
@@ -13414,7 +13390,7 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
     const series = _buildTtftModelSeries(buckets);
 
     // The view drops an answer for a selection it no longer shows, so a replaced document is safe.
-    this.efficiencyPanel?.webview.postMessage({
+    this.panels.efficiency?.webview.postMessage({
       command: 'ttftResult',
       granularity,
       scanRange,
@@ -13427,8 +13403,8 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
 
   private async diagHandlePickWorktreeRoot(): Promise<void> {
     const uris = await vscode.window.showOpenDialog({ canSelectFiles: false, canSelectFolders: true, canSelectMany: false, openLabel: "Select Root Folder to Scan" });
-    if (uris && uris.length > 0 && this.analysisPanel && this.isPanelOpen(this.analysisPanel)) {
-      this.analysisPanel.webview.postMessage({ command: "worktreeRootPicked", folderPath: uris[0].fsPath });
+    if (uris && uris.length > 0 && this.panels.analysis && isPanelOpen(this.panels.analysis)) {
+      this.panels.analysis.webview.postMessage({ command: "worktreeRootPicked", folderPath: uris[0].fsPath });
     }
   }
 
@@ -13437,18 +13413,18 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
       ? message.rootPaths.filter((p: unknown): p is string => typeof p === "string" && p.trim().length > 0).map((p: string) => p.trim())
       : [];
     await this.context.globalState.update("worktrees.scanRoots", rootPaths);
-    if (!this.analysisPanel) { return; }
+    if (!this.panels.analysis) { return; }
     if (rootPaths.length === 0) {
-      this.analysisPanel.webview.postMessage({ command: "worktreeScanComplete", totalWorktrees: 0, elapsedMs: 0 });
+      this.panels.analysis.webview.postMessage({ command: "worktreeScanComplete", totalWorktrees: 0, elapsedMs: 0 });
       return;
     }
-    await this.scanWorktreesIncremental(this.analysisPanel, rootPaths);
+    await this.scanWorktreesIncremental(this.panels.analysis, rootPaths);
   }
 
   private diagHandleCancelWorktreeScan(): void {
     this.worktreeScanId++;
-    if (this.analysisPanel && this.isPanelOpen(this.analysisPanel)) {
-      this.analysisPanel.webview.postMessage({ command: "worktreeScanCancelled" });
+    if (this.panels.analysis && isPanelOpen(this.panels.analysis)) {
+      this.panels.analysis.webview.postMessage({ command: "worktreeScanCancelled" });
     }
   }
 
@@ -13462,7 +13438,7 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
     const excludeDirs = new Set(["node_modules", ".git", ".hg", ".svn", "packages", "vendor"]);
     const startTime = Date.now();
     const isActive = () => scanId === this.worktreeScanId;
-    const send = (msg: Record<string, unknown>) => { if (this.isPanelOpen(panel)) { panel.webview.postMessage(msg); } };
+    const send = (msg: Record<string, unknown>) => { if (isPanelOpen(panel)) { panel.webview.postMessage(msg); } };
 
     send({ command: "worktreeScanStarted", rootPaths });
 
@@ -13611,10 +13587,10 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
 
   /** Sends the persisted background scan result to the Usage Analysis webview, if it's open. */
   private postWorktreeBackgroundResults(): void {
-    if (!this.analysisPanel) { return; }
+    if (!this.panels.analysis) { return; }
     const result = this.context.globalState.get<WorktreeBackgroundScanResult>(CopilotTokenTracker.WORKTREE_BG_SCAN_RESULT_KEY);
     if (!result) { return; }
-    void this.analysisPanel.webview.postMessage({ command: "worktreeBackgroundResults", ...result });
+    void this.panels.analysis.webview.postMessage({ command: "worktreeBackgroundResults", ...result });
   }
 
   /**
@@ -14033,7 +14009,7 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
 
     // Progress/outcome messages let the cleanup report show a bar and the final state for the row.
     const post = (msg: Record<string, unknown>) => {
-      if (this.analysisPanel && this.isPanelOpen(this.analysisPanel)) { this.analysisPanel.webview.postMessage(msg); }
+      if (this.panels.analysis && isPanelOpen(this.panels.analysis)) { this.panels.analysis.webview.postMessage(msg); }
     };
     const finish = (status: "deleted" | "error" | "cancelled", reason?: string) =>
       post({ command: "worktreeDeleteResult", path: worktreePath, status, reason });
@@ -14087,8 +14063,8 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
   private diagHandleCancelCleanupPushedWorktrees(): void {
     this.worktreeCleanupId++;
     this.worktreeCleanupQueue = undefined;
-    if (this.analysisPanel && this.isPanelOpen(this.analysisPanel)) {
-      this.analysisPanel.webview.postMessage({ command: "cleanupCancelled" });
+    if (this.panels.analysis && isPanelOpen(this.panels.analysis)) {
+      this.panels.analysis.webview.postMessage({ command: "cleanupCancelled" });
     }
   }
 
@@ -14107,8 +14083,8 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
   private async diagHandleCleanupPushedWorktrees(message: any): Promise<void> {
     const { candidates, scopeRepoLabel } = _parseCleanupPushedWorktreesMessage(message);
 
-    if (!this.analysisPanel || !this.isPanelOpen(this.analysisPanel)) { return; }
-    const panel = this.analysisPanel;
+    if (!this.panels.analysis || !isPanelOpen(this.panels.analysis)) { return; }
+    const panel = this.panels.analysis;
 
     if (candidates.length === 0) {
       panel.webview.postMessage({ command: "cleanupDeclined" });
@@ -14128,7 +14104,7 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
       return;
     }
 
-    const send = (msg: Record<string, unknown>) => { if (this.isPanelOpen(panel)) { panel.webview.postMessage(msg); } };
+    const send = (msg: Record<string, unknown>) => { if (isPanelOpen(panel)) { panel.webview.postMessage(msg); } };
     // A run is already in flight (checked after the modal, since it may have finished meanwhile): queue behind it.
     if (this.worktreeCleanupQueue) {
       const added = _enqueueCleanupCandidates(this.worktreeCleanupQueue, candidates);
@@ -14351,7 +14327,7 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
       `Backend storage info retrieved: azure.enabled=${backendStorageInfo.azure?.enabled}, azure.configured=${backendStorageInfo.azure?.isConfigured}, teamServer.enabled=${backendStorageInfo.teamServer?.enabled}, teamServer.configured=${backendStorageInfo.teamServer?.isConfigured}`,
     );
     const githubAuthStatus = this.getGitHubAuthStatus();
-    if (this.isPanelOpen(panel)) {
+    if (isPanelOpen(panel)) {
       panel.webview.postMessage({
         command: "backendStorageInfoLoaded",
         backendStorageInfo,
@@ -14401,7 +14377,7 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
       const candidatePaths = this.sessionDiscovery.getDiagnosticCandidatePaths();
       const otelComparison = await this.tryComputeCopilotCliOtelComparison(sessionFiles);
 
-      if (!this.isPanelOpen(panel)) {
+      if (!isPanelOpen(panel)) {
         this.log("Diagnostic panel closed during data load, aborting update");
         return;
       }
@@ -14426,7 +14402,7 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
       this.loadSessionFilesInBackground(panel, sessionFiles);
     } catch (error) {
       this.error(`Failed to load diagnostic data: ${error}`);
-      if (this.isPanelOpen(panel)) {
+      if (isPanelOpen(panel)) {
         panel.webview.postMessage({
           command: "diagnosticDataError",
           error: String(error),
@@ -14452,14 +14428,6 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
     return buildSharedSessionFolderData(sessionFiles, { findEcosystem: (f) => this.findEcosystem(f), homeDir: os.homedir() });
   }
 
-  /**
-   * Check if a webview panel is still open and accessible.
-   * A panel is considered open if its viewColumn is defined.
-   */
-  private isPanelOpen(panel: vscode.WebviewPanel): boolean {
-    return panel.viewColumn !== undefined;
-  }
-
 
   /**
    * Load session file details in the background and send to webview.
@@ -14475,7 +14443,7 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
     let processed = 0;
     let lastProgressPost = Date.now();
     for (const file of filesToProcess) {
-      if (!this.isPanelOpen(panel)) { this.log("Diagnostic panel closed, stopping background load"); return; }
+      if (!isPanelOpen(panel)) { this.log("Diagnostic panel closed, stopping background load"); return; }
       try {
         const details = await this.getSessionFileDetails(file);
         const lastActivity = details.lastInteraction ? new Date(details.lastInteraction) : new Date(details.modified);
@@ -14564,7 +14532,7 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
 
   private async sendBgLoadResults(panel: vscode.WebviewPanel, detailedSessionFiles: SessionFileDetails[], initialCacheHits: number, initialCacheMisses: number): Promise<void> {
     try {
-      if (panel === this.diagnosticsPanel) { this.diagnosticsCachedFiles = detailedSessionFiles; }
+      if (panel === this.panels.diagnostics) { this.diagnosticsCachedFiles = detailedSessionFiles; }
       const withRepo = detailedSessionFiles.filter((s) => s.repository).length;
       this.log(`📊 Sending ${detailedSessionFiles.length} sessions to diagnostics (${withRepo} with repository info)`);
       await panel.webview.postMessage({ command: "sessionFilesLoaded", detailedSessionFiles });
@@ -14573,7 +14541,7 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
       const totalAccesses = cacheHits + cacheMisses;
       const hitRate = totalAccesses > 0 ? ((cacheHits / totalAccesses) * 100).toFixed(1) : "0.0";
       this.log(`Loaded ${detailedSessionFiles.length} session files in background (Cache: ${cacheHits} hits, ${cacheMisses} misses, ${hitRate}% hit rate)`);
-      if (panel === this.diagnosticsPanel) { this.diagnosticsHasLoadedFiles = true; }
+      if (panel === this.panels.diagnostics) { this.diagnosticsHasLoadedFiles = true; }
       await this.discoverAndSendWorktreeRoots(detailedSessionFiles);
     } catch { this.log("Could not send session files to panel (may be closed)"); }
   }
@@ -14591,8 +14559,8 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
       const candidatePaths = this.sessionDiscovery.getDiagnosticCandidatePaths();
       const discovered = await this.computeDiscoveredWorktreeRoots(detailedSessionFiles, candidatePaths);
       const merged = await this.mergeAndPersistWorktreeRoots(discovered);
-      if (this.analysisPanel && this.isPanelOpen(this.analysisPanel)) {
-        await this.analysisPanel.webview.postMessage({ command: "worktreeRootsDiscovered", roots: merged });
+      if (this.panels.analysis && isPanelOpen(this.panels.analysis)) {
+        await this.panels.analysis.webview.postMessage({ command: "worktreeRootsDiscovered", roots: merged });
       }
     } catch (err) {
       this.warn(`Could not derive worktree scan roots: ${err}`);
@@ -14609,7 +14577,7 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
     const { allowJson, allowJsonl } = this.resolveFolderScanOptions(toolType);
     const ctx = { results: [] as Array<{ file: string; size: number; modified: string; interactions: number; tokens: number; actualTokens: number }>, totalScanned: 0, parseErrors: 0, truncated: false };
     await this.scanFolderRecursive(folderPath, 0, allowJson, allowJsonl, ctx);
-    if (this.isPanelOpen(panel)) {
+    if (isPanelOpen(panel)) {
       panel.webview.postMessage({ command: "folderAnalysisResult", files: ctx.results, totalScanned: ctx.totalScanned, parseErrors: ctx.parseErrors, truncated: ctx.truncated, folderPath, toolType });
     }
   }
@@ -14783,9 +14751,7 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
 		<body>
 			<div id="root"></div>
 			<script nonce="${nonce}">window.__INITIAL_DIAGNOSTICS__ = ${initialData};</script>
-			${this.getJsonConfigScript(nonce)}
-			${this.extensionPointButtonsScript(nonce)}
-			${this.getLocalViewRegressionProbeScript('diagnostics', nonce)}
+			${this.getSharedPanelScripts(nonce, 'diagnostics')}
 			<script nonce="${nonce}" src="${scriptUri}"></script>
 		</body>
 		</html>`;
@@ -14882,9 +14848,7 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
 		<body>
 			<div id="root"></div>
 			<script nonce="${nonce}">window.__INITIAL_CHART__ = ${initialData};</script>
-			${this.getJsonConfigScript(nonce)}
-			${this.extensionPointButtonsScript(nonce)}
-			${this.getLocalViewRegressionProbeScript('chart', nonce)}
+			${this.getSharedPanelScripts(nonce, 'chart')}
 			<script nonce="${nonce}" src="${scriptUri}"></script>
 		</body>
 		</html>`;
@@ -14951,9 +14915,7 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
 		<body>
 			<div id="root"></div>
 			<script nonce="${nonce}">window.__INITIAL_USAGE__ = ${initialData};</script>
-			${this.getJsonConfigScript(nonce)}
-			${this.extensionPointButtonsScript(nonce)}
-			${this.getLocalViewRegressionProbeScript('usage', nonce)}
+			${this.getSharedPanelScripts(nonce, 'usage')}
 			<script nonce="${nonce}" src="${scriptUri}"></script>
 		</body>
 		</html>`;
@@ -14983,13 +14945,6 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
     // Release the refresh leader lock if this window held it, so another window can
     // take over promptly instead of waiting for the stale-lock timeout.
     void this.cacheManager.releaseRefreshLock().catch(() => { /* best-effort */ });
-    // Every vscode.WebviewPanel field must be listed here (guarded by panelDisposal.test.ts).
-    // Disposing fires each panel's onDidDispose handler, which clears the field and its per-panel state.
-    const panelsToDispose = [
-      this.detailsPanel, this.chartPanel, this.analysisPanel, this.maturityPanel,
-      this.dashboardPanel, this.fluencyLevelViewerPanel, this.environmentalPanel,
-      this.efficiencyPanel, this.logViewerPanel, this.diagnosticsPanel,
-    ];
     // Save cache to storage before disposing (fire-and-forget async operation)
     // Note: Cache loss during abnormal shutdown is acceptable as it will rebuild on next startup
     // We can't await here since dispose() is synchronous
@@ -15010,7 +14965,7 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
       })();
     }
     try {
-      disposePanels(panelsToDispose);
+      disposeOpenPanels(this.panels);
     } catch (err) {
       console.error("Error disposing webview panels:", err);
     }
