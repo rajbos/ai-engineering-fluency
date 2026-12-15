@@ -61,6 +61,7 @@ const EASE_RATE = 2.6;
  * instead of lingering while the camera swings towards the new mood.
  */
 const HIDE_RATE = 7.5;
+const SETTLE_STEP_SECONDS = 0.25;
 /** Below this visibility a hero object is not drawn at all. */
 const HIDDEN_BELOW = 0.02;
 /** Panels wider than this (width / height) put the hero object beside the text. */
@@ -386,6 +387,19 @@ export class WrappedScene {
 	step(deltaSeconds: number): void {
 		this.ease(1 - Math.exp(-deltaSeconds * EASE_RATE), 1 - Math.exp(-deltaSeconds * HIDE_RATE));
 		this.advance(deltaSeconds);
+		this.renderOnce();
+	}
+
+	/**
+	 * Jumps to a mood at rest, this much later, and draws it once. For stills: stepping there would
+	 * draw frames nobody sees, which blocks the page for seconds without a graphics card.
+	 */
+	settle(mood: SceneMood, seconds: number): void {
+		this.mood = mood;
+		this.applyMoodTarget();
+		this.snap();
+		// In short steps, because a star that passes the camera moves back once per step.
+		for (let at = 0; at < seconds; at += SETTLE_STEP_SECONDS) { this.advance(SETTLE_STEP_SECONDS); }
 		this.renderOnce();
 	}
 

@@ -26,8 +26,6 @@ const CODECS: ReadonlyArray<{ kind: CodecKind; codec: string }> = [
 	{ kind: 'vp9', codec: 'vp09.00.40.08' },
 ];
 
-/** Scene time between two steps while it moves on to a page's slide: nothing in between is shown. */
-const PAGE_SCENE_STEP_SECONDS = 0.25;
 /** High enough that small text stays clean, at roughly a tenth of a PNG's size. */
 const PAGE_JPEG_QUALITY = 0.92;
 
@@ -247,8 +245,7 @@ export async function renderPages(period: WrappedPeriodData, options: ExportOpti
 			drawBackground(ctx);
 			drawGlows(ctx, mood, 1);
 			if (stage) {
-				stage.scene.setMood(mood);
-				for (let at = 0; at < seconds; at += PAGE_SCENE_STEP_SECONDS) { stage.scene.step(PAGE_SCENE_STEP_SECONDS); }
+				stage.scene.settle(mood, seconds);
 				ctx.drawImage(stage.canvas, 0, 0, WIDTH, HEIGHT);
 			}
 			drawSlide(ctx);
