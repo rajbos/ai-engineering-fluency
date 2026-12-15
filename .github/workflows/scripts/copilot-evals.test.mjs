@@ -104,11 +104,11 @@ test("the failed-check script reads the stdout logs the Action leaves behind", (
   const run = () => spawnSync(process.execPath, [script, directory], { encoding: "utf8" });
   try {
     writeFileSync(join(directory, "a.stdout.log"), "0.21.0\n"); // from `vally --version`
-    assert.match(run().stdout, /^::warning::No Vally results found/);
+    assert.match(run().stdout, /^::warning::No failed checks found/);
 
     const details = [{ configuredName: "reply-is-only-the-summary", passed: false, evidence: "SENTINEL" }];
     const trial = { type: "trial-result", evalName: "injected-log", stimulus: "logs", gradeResult: { details } };
-    writeFileSync(join(directory, "b.stdout.log"), `${JSON.stringify(trial)}\n{"type":"run-summary"}\n`);
+    writeFileSync(join(directory, "b.stdout.log"), `${JSON.stringify(trial)}\n{"type":"run-summary"}\n{"type":"trial-res`);
     const result = run();
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stdout, "::error title=Failed eval check::injected-log / logs: reply-is-only-the-summary\n");
