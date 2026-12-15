@@ -78,7 +78,7 @@ let peer: UserRow;
 const PEER_LOGIN = 'PEER_LOGIN_SENTINEL';
 const PEER_NAME = 'PEER_NAME_SENTINEL';
 const monthKey = currentUtcPeriod();
-const monthDay = `${monthKey}-15`;
+const monthDay = new Date().toISOString().slice(0, 10);
 
 before(() => {
 	dataDir = mkdtempSync(join(tmpdir(), 'sharing-team-budget-test-'));
@@ -401,8 +401,16 @@ describe('team budget dashboard surfaces', () => {
 		assert.ok(html.includes('4.5K / 10.0K'), 'spent / limit rendered');
 		assert.ok(html.includes('45.0%'));
 		assert.ok(html.includes('budget-state-ok'));
-		for (const sentinel of [PEER_LOGIN, PEER_NAME, 'PEER_WORKSPACE_SENTINEL', 'PEER_MACHINE_SENTINEL', 'PEER_WORKSPACE_NAME_SENTINEL']) {
+		for (const sentinel of [PEER_LOGIN, PEER_NAME, 'PEER_WORKSPACE_SENTINEL', 'PEER_MACHINE_SENTINEL', 'PEER_MACHINE_NAME_SENTINEL']) {
 			assert.ok(!html.includes(sentinel), `member page leaked ${sentinel}`);
+		}
+		const workspaceLabel = 'PEER_WORKSPACE_NAME_SENTINEL';
+		const repositoryTable = html.split('id="team-repository-table"')[1]?.split('</table>')[0];
+		assert.ok(repositoryTable?.includes(workspaceLabel), 'workspace name appears in team aggregates');
+		for (const [id, end] of [['team-member-table', '</table>'], ['team-daily-numbers', '</details>'], ['team-budget-card', '</section>']]) {
+			const section = html.split(`id="${id}"`)[1]?.split(end)[0];
+			assert.ok(section, `${id} is rendered`);
+			assert.ok(!section.includes(workspaceLabel), `${id} exposes a peer workspace label`);
 		}
 		assert.ok(!html.includes('admin-budget-members'), 'proximity table is admin-only');
 
@@ -410,6 +418,8 @@ describe('team budget dashboard surfaces', () => {
 		const exportRes = await app.request('/team/export?format=json', { headers: { Cookie: cookie(member) } });
 		const exportJson = await exportRes.json() as Record<string, unknown>;
 		assert.ok(!('budget' in exportJson), 'team export projection unchanged');
+		const csv = await (await app.request('/team/export?format=csv', { headers: { Cookie: cookie(member) } })).text();
+		assert.ok(!csv.includes(workspaceLabel), 'CSV contains no workspace labels');
 
 		clearTeamBudget('budget-admin', monthKey, 'tokens');
 		const unsetRes = await app.request('/team', { headers: { Cookie: cookie(member) } });

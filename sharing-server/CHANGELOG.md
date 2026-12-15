@@ -4,7 +4,10 @@ All notable changes to the sharing server (`@rajbos/ai-engineering-fluency-shari
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-15
+
 ### Upgrade notes
+- **The library now uses Hono 5.** Downstream Hono 4 consumers must migrate; CommonJS TypeScript consumers need TypeScript 5.9 or newer with `module: Node20` and `moduleResolution: Node16`, or an appropriate bundler configuration (#3098)
 - **API bearer auth now accepts only server-issued upload tokens by default.** Clients that send a GitHub token get `401` with `{"code":"upload_token_required"}`. To upgrade without breaking uploads, set `ALLOW_GITHUB_TOKEN_UPLOADS=true`, have members create upload tokens on `/dashboard` and set them in their clients, then remove the flag. With `ALLOWED_GITHUB_ORG`, also set `GITHUB_ORG_CHECK_TOKEN` so removed members' tokens stop working within 10 minutes (see the README's "Upgrading to upload tokens")
 - **The admin API is gone; admin actions are forms on `/admin`.** `PUT`/`DELETE /api/team/budget` and every `/api/admin/*` route (`GET /api/admin/budget/members`, `POST /api/admin/digest/send`) now answer `403 {"code":"admin_dashboard_only"}` to every caller. Set or clear the team budget and send the digest under **Admin actions** on `/admin`; per-member budget proximity stays in the `/admin` table. Scripts that called these routes with a token must move to the dashboard
 
