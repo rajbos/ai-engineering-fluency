@@ -18,6 +18,7 @@ All notable changes to the VS Code extension will be documented in this file.
 
 ### Bug Fixes
 - Wrapped: prompts in the Copilot app, Claude Desktop and Claude Code inside an IDE now count as prompts in agent modes. They were left out, so someone who asks questions in VS Code and does their agent work in one of those saw a share near zero on **Your style** and **How you changed**, and could be named The Conversationalist. The Terminal Native still counts prompts in a terminal only
+- The View index (Diagnostics, About) now also lists Cost by Task Category, Scheduled automations and Optimization (#3140)
 - The Windsurf setting shown in Settings had no effect; it is now `aiEngineeringFluency.windsurf.enabled`, the one the extension reads. If you had set `copilotTokenTracker.windsurf.enabled`, set the new one instead (#3103)
 
 ### Security
