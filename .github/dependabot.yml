@@ -203,6 +203,22 @@ updates:
     labels:
       - "dependencies"
 
+  # Ollama image that names tools in check-toolnames.yml. The Dockerfile only
+  # holds the version: Dependabot does not update `services:` images in workflows.
+  # lint-toolnames.yml runs the model against the new version on each bump.
+  - package-ecosystem: "docker"
+    directory: "/.github/tooling/ollama"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "04:00"
+      timezone: "UTC"
+    # Wait 8 days after a release before proposing it (supply-chain safety).
+    cooldown:
+      default-days: 8
+    labels:
+      - "dependencies"
+
   - package-ecosystem: npm
     directory: /.github/scripts
     schedule:

@@ -9,7 +9,7 @@ access. The script performs no network calls and reads no credentials.
 Reads the string values of `ToolName` and `ContributedToolName` in the
 upstream `src/extension/tools/common/toolNames.ts`, drops the IDs already
 represented in toolNames.json (exact, case-variant, canonical-equivalent, or
-same friendly name), and injects the rest in the file's leading-comma style.
+same friendly name), injects the rest, and groups the file by server.
 Only the toolNames.json file passed via --tool-names is modified.
 """
 
@@ -20,6 +20,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from format_toolnames import write_grouped  # noqa: E402
 from toolnames_utils import canonicalize_tool_id, find_matches_for_new_tool, load_tool_names  # noqa: E402
 
 ENUM_NAMES = ("ToolName", "ContributedToolName")
@@ -145,10 +146,8 @@ def main() -> int:
 
     with open(args.tool_names, encoding="utf-8", newline="") as f:
         original = f.read()
-    updated = inject(original, missing)
-    json.loads(updated)  # must still be valid JSON
-    with open(args.tool_names, "w", encoding="utf-8", newline="") as f:
-        f.write(updated)
+    updated = json.loads(inject(original, missing))
+    write_grouped(args.tool_names, updated)
     for tool_id, friendly in missing:
         print(f"+ {tool_id} -> {friendly}")
     return 0

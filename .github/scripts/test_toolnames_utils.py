@@ -67,6 +67,10 @@ class FindInvalidFriendlyNamesTests(unittest.TestCase):
             [("MCP", "{'run_workflow': 'Playwright MCP: Run Workflow'}")],
         )
 
+    def test_flags_extra_whitespace(self) -> None:
+        tool_names = {"a": "MCP  Ccd Host  Reveal Path", "b": " Leading", "c": "Trailing ", "d": "Fine Name"}
+        self.assertEqual([k for k, _ in find_invalid_friendly_names(tool_names)], ["a", "b", "c"])
+
     def test_empty_when_all_valid(self) -> None:
         tool_names = {"read_file": "Read File", "grep": "Grep"}
         self.assertEqual(find_invalid_friendly_names(tool_names), [])

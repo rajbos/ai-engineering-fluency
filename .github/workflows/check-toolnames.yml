@@ -54,10 +54,10 @@ jobs:
           python3 - << 'PYEOF'
           import json
           import os
-          import re
           import sys
           
           sys.path.insert(0, ".github/scripts")
+          from generate_toolnames import extract_candidates
           from toolnames_utils import find_matches_for_new_tool
           
           issue_body = os.environ.get("ISSUE_BODY", "")
@@ -67,27 +67,14 @@ jobs:
           server_url = os.environ.get("SERVER_URL", "https://github.com")
           
           COMMENT_FILE = "/tmp/toolnames-comment.md"
-          MAX_BODY_LEN = 100_000  # guard against extremely large issue bodies
           
-          # Truncate untrusted input to prevent resource exhaustion
-          if len(issue_body) > MAX_BODY_LEN:
-              issue_body = issue_body[:MAX_BODY_LEN]
-              print("Warning: issue body was truncated to 100 KB", file=sys.stderr)
-          
-          # Extract backtick-wrapped strings and filter to plausible tool-name shapes
-          # (no path separators or spaces; reasonable length).  This avoids matching
-          # inline-code snippets like `src/toolNames.json` or prose code examples.
-          raw_matches = re.findall(r'`([^`\n]+)`', issue_body)
-          tools = sorted(set(
-              m for m in raw_matches
-              if "/" not in m and " " not in m and len(m) <= 128
-          ))
+          tools = extract_candidates(issue_body)
           print(f"Found {len(tools)} candidate tool name(s): {tools}", file=sys.stderr)
           
           if not tools:
               print("No candidate tool names found in issue body. Skipping.", file=sys.stderr)
               with open(COMMENT_FILE, "w") as f:
-                  f.write("## 🔍 Toolnames Checkup\n\n_No candidate tool names (backtick-wrapped identifiers without path separators) were found in the issue body._\n")
+                  f.write("## 🔍 Toolnames Checkup\n\n_No candidate tool names (backtick-wrapped identifiers) were found in the issue body._\n")
           else:
               with open("src/toolNames.json", "r") as f:
                   known_tools = json.load(f)
@@ -205,7 +192,10 @@ jobs:
 
   # Uses a local SLM (Qwen2.5-1.5B via Ollama) to generate friendly names for
   # tool IDs that are missing from toolNames.json, then opens a PR with the
-  # new entries. The model is cached between runs to avoid re-downloading.
+  # new entries. The logic and its tests are in .github/scripts/generate_toolnames.py;
+  # the Ollama version is pinned in .github/tooling/ollama/Dockerfile. The model is
+  # not cached: GitHub denies cache writes to jobs started by an issue event, and
+  # the download takes about ten seconds.
   # Trigger: label "add-toolnames"
   add-toolnames-with-slm:
     runs-on: ubuntu-latest
@@ -214,13 +204,6 @@ jobs:
       issues: write
       contents: write
       pull-requests: write
-    services:
-      ollama:
-        image: ollama/ollama:0.23.4
-        ports:
-          - 11434:11434
-        volumes:
-          - /home/runner/.ollama:/root/.ollama
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -249,368 +232,20 @@ jobs:
         id: extract
         env:
           ISSUE_BODY: ${{ github.event.issue.body }}
-        run: |
-          python3 - << 'PYEOF'
-          import json, os, re, sys
+        run: python3 .github/scripts/generate_toolnames.py extract
 
-          sys.path.insert(0, ".github/scripts")
-          from toolnames_utils import find_matches_for_new_tool
-
-          issue_body = os.environ.get("ISSUE_BODY", "")
-          MAX_BODY_LEN = 100_000
-          if len(issue_body) > MAX_BODY_LEN:
-              issue_body = issue_body[:MAX_BODY_LEN]
-              print("Warning: issue body truncated", file=sys.stderr)
-
-          # Extract backtick-wrapped strings; apply strict allowlist to prevent
-          # any user-controlled text from being forwarded raw to the model.
-          # Only accept characters valid in tool identifiers.
-          raw_matches = re.findall(r'`([^`\n]+)`', issue_body)
-          TOOL_ID_RE = re.compile(r'^[a-zA-Z0-9_.:\-]{1,128}$')
-          tools = sorted(set(
-              m for m in raw_matches
-              if TOOL_ID_RE.match(m)
-          ))
-          print(f"Candidate tools: {tools}", file=sys.stderr)
-
-          with open("src/toolNames.json") as f:
-              known_tools = json.load(f)
-
-          missing = []
-          for tool in tools:
-              matches = find_matches_for_new_tool(tool, known_tools)
-              if not (
-                  matches["exact"] or matches["case_variant"]
-                  or matches["canonical_equivalent"] or matches["family_equivalent"]
-              ):
-                  missing.append(tool)
-              elif matches["canonical_equivalent"]:
-                  existing_id, friendly = matches["canonical_equivalent"][0]
-                  print(
-                      f"Skipping {tool!r} — canonical equivalent of {existing_id!r} ({friendly})",
-                      file=sys.stderr
-                  )
-              elif matches["family_equivalent"]:
-                  _, friendly = matches["family_equivalent"][0]
-                  print(
-                      f"Skipping {tool!r} — resolves via known MCP family pattern ({friendly})",
-                      file=sys.stderr
-                  )
-
-          print(f"Missing tools: {missing}", file=sys.stderr)
-          with open("/tmp/missing-tools.json", "w") as f:
-              json.dump(missing, f)
-
-          has_missing = "true" if missing else "false"
-          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-              f.write(f"has_missing={has_missing}\n")
-              f.write(f"missing_count={len(missing)}\n")
-          PYEOF
-
-      - name: Cache Ollama models
+      - name: Start Ollama
         if: steps.extract.outputs.has_missing == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.ollama/models
-          key: ollama-${{ runner.os }}-qwen2.5-1.5b-v1
-          restore-keys: ollama-${{ runner.os }}-qwen2.5-1.5b-
+        run: bash .github/scripts/start_ollama.sh
 
-      - name: Ensure Ollama model is available
+      - name: Name the tools and update toolNames.json
         if: steps.extract.outputs.has_missing == 'true'
         run: |
-          echo "Waiting for Ollama service to be ready..."
-          for i in {1..30}; do
-            if curl -fsS http://localhost:11434/api/tags >/dev/null 2>&1; then
-              echo "Ollama is ready (attempt $i)"
-              break
-            fi
-            sleep 2
-          done
-          curl -fsS http://localhost:11434/api/tags >/dev/null
-          OLLAMA_TAGS=$(curl -fsS http://localhost:11434/api/tags)
-          if echo "$OLLAMA_TAGS" | \
-              python3 -c "import json,sys; d=json.load(sys.stdin); exit(0 if any('qwen2.5:1.5b' in m['name'] for m in d.get('models',[])) else 1)" \
-              2>/dev/null; then
-            echo "Model qwen2.5:1.5b already available in cache"
-          else
-            echo "Pulling qwen2.5:1.5b model..."
-            curl -X POST http://localhost:11434/api/pull \
-              -H "Content-Type: application/json" \
-              -d '{"name":"qwen2.5:1.5b","stream":false}' \
-              --max-time 600
-          fi
+          cp src/toolNames.json "${RUNNER_TEMP}/toolNames-base.json"
+          python3 .github/scripts/generate_toolnames.py generate
+          # Same check as lint-toolnames.yml, so a bad name fails here and not in the PR.
+          python3 .github/scripts/toolnames_utils.py --base "${RUNNER_TEMP}/toolNames-base.json"
 
-      - name: Generate friendly names with SLM
-        if: steps.extract.outputs.has_missing == 'true'
-        env:
-          TOOLNAMES_JSON: src/toolNames.json
-        run: |
-          python3 - << 'PYEOF'
-          import json, re, sys, urllib.request, urllib.error, os
-
-          sys.path.insert(0, ".github/scripts")
-          from toolnames_utils import looks_like_json_fragment
-
-          with open("/tmp/missing-tools.json") as f:
-              missing_tools = json.load(f)
-
-          with open(os.environ["TOOLNAMES_JSON"]) as f:
-              known_tools = json.load(f)
-
-          # Build a representative sample of existing mappings for context.
-          # Only use data from the known-good JSON file, never from the issue body.
-          sample_entries = {}
-          mcp_local, mcp_remote, plain = 0, 0, 0
-          for k, v in known_tools.items():
-              if k == "unknown":
-                  continue
-              if "mcp_io_github_git_" in k and mcp_local < 3:
-                  sample_entries[k] = v; mcp_local += 1
-              elif "mcp_github_github_" in k and mcp_remote < 2:
-                  sample_entries[k] = v; mcp_remote += 1
-              elif not k.startswith("mcp") and plain < 4:
-                  sample_entries[k] = v; plain += 1
-              if mcp_local >= 3 and mcp_remote >= 2 and plain >= 4:
-                  break
-
-          sample_lines = "\n".join(
-              f'{json.dumps(k)} -> {json.dumps(v)}'
-              for k, v in sample_entries.items()
-          )
-          tool_ids_json = json.dumps(missing_tools, indent=2)
-
-          prompt = "\n".join([
-              "Convert each tool ID in the INPUT array to a friendly display name.",
-              "",
-              "RULES:",
-              "- Replace _, -, . with spaces; split camelCase (readFile -> read File)",
-              "- Title Case all words",
-              "- Keep ALL CAPS: MCP, GITHUB, API, URL, JSON, HTTP, HTTPS, CLI, UI, IO, ID, VSCODE",
-              "- MCP prefix mappings (strip prefix, format action, combine):",
-              '  mcp_io_github_git_ -> "GitHub MCP (Local): <action>"',
-              '  mcp_github_github_ -> "GitHub MCP (Remote): <action>"',
-              '  mcp_microsoft_pla_ -> "Playwright MCP: <action>"',
-              '  mcp_oraios_serena_ -> "Serena: <action>"',
-              '  mcp_gitkraken_ -> "GitKraken MCP: <action>"',
-              '  mcp_io_github_ups_ -> "Context7 MCP: <action>"',
-              '  mcp_microsoftdocs_microsoft_ -> "Microsoft Docs MCP: <action>"',
-              '  mcp_github_mcp_se_ -> "GitHub MCP: <action>"',
-              '  github-mcp-server- -> "GitHub MCP: <action>"',
-              '  context7- or mcp_context7<digits>_ -> "Context7 MCP: <action>"',
-              '  atlassian- -> "Atlassian MCP: <action>"',
-              '  mcp_home-assistan_ -> "Home Assistant MCP: <action>"',
-              '  mcp__microsoft_playwright-mcp__ -> "Playwright MCP: <action>"',
-              "  other mcp_ prefix -> derive server name from identifier;",
-              "  VS Code IDs look like mcp_<server>_<tool> where <server> is the",
-              "  user-configured server name TRUNCATED TO 13 CHARS (home-assistan =",
-              "  home-assistant). Copilot CLI IDs look like <full-server-name>-<tool>.",
-              "  Claude Code IDs look like mcp__<server>__<tool>.",
-              "- Tool IDs without any MCP prefix: just Title Case the words.",
-              '- Never output placeholder text like "Tool Name Not Found" or "Unknown".',
-              "- Every value must be a plain string, never a nested JSON object or array.",
-              '  WRONG: {"MCP": {"run_workflow": "Playwright MCP: Run Workflow"}}',
-              '  RIGHT: {"MCP_run_workflow": "Playwright MCP: Run Workflow"}',
-              "  If a tool ID looks like it could describe multiple actions, pick the",
-              "  single best display name for that exact ID as given — do not invent",
-              "  sub-keys or restructure the input.",
-              "",
-              "EXISTING MAPPINGS (follow these patterns):",
-              sample_lines,
-              "",
-              "INPUT:",
-              tool_ids_json,
-              "",
-              "OUTPUT: a flat JSON object only, no explanation. Every key must be exactly",
-              "one of the INPUT tool IDs (same spelling), and every value a plain string",
-              "with no braces, brackets, or quotes of its own.",
-          ])
-
-          payload = {
-              "model": "qwen2.5:1.5b",
-              "prompt": prompt,
-              "format": "json",
-              "stream": False,
-              "options": {"temperature": 0, "seed": 42}
-          }
-
-          print("=== Calling Ollama API ===", file=sys.stderr)
-          req = urllib.request.Request(
-              "http://localhost:11434/api/generate",
-              data=json.dumps(payload).encode(),
-              headers={"Content-Type": "application/json"}
-          )
-
-          try:
-              with urllib.request.urlopen(req, timeout=180) as resp:
-                  data = json.loads(resp.read())
-              raw_response = data.get("response", "{}")
-              print(f"=== SLM response ===\n{raw_response}", file=sys.stderr)
-
-              try:
-                  generated = json.loads(raw_response)
-              except json.JSONDecodeError:
-                  m = re.search(r'\{[^{}]*\}', raw_response, re.DOTALL)
-                  generated = json.loads(m.group(0)) if m else {}
-
-              # Only keep entries for the tool IDs we asked about; sanitize values.
-              PLACEHOLDERS = {"tool name not found", "unknown", "not found", "n/a", "none", "unknown tool"}
-              validated = {}
-              for tool in missing_tools:
-                  raw = generated.get(tool, "")
-                  # The model occasionally nests a sub-object under a key
-                  # instead of a plain string (e.g. {"MCP": {"run_workflow":
-                  # "Playwright MCP: Run Workflow"}}). str()-ing that dict
-                  # produces a Python-repr string like
-                  # "{'run_workflow': 'Playwright MCP: Run Workflow'}", which
-                  # is not a valid friendly name — treat it as missing rather
-                  # than forwarding the raw structure.
-                  friendly = "" if isinstance(raw, (dict, list)) else str(raw).strip()
-                  if (
-                      not friendly
-                      or len(friendly) > 200
-                      or friendly.lower() in PLACEHOLDERS
-                      or looks_like_json_fragment(friendly)
-                  ):
-                      # Local fallback transformation
-                      s = re.sub(r'[_\-.]', ' ', tool)
-                      s = re.sub(r'([a-z])([A-Z])', r'\1 \2', s)
-                      friendly = s.title()
-                  validated[tool] = friendly
-
-              # Post-process: deterministically fix acronyms the 1.5B model often
-              # title-cases (e.g. "Mcp" -> "MCP", "Github" -> "GitHub").
-              # This is more reliable than asking the model to remember the list.
-              ACRONYMS = {
-                  "mcp": "MCP", "github": "GitHub", "api": "API",
-                  "url": "URL", "http": "HTTP", "https": "HTTPS",
-                  "cli": "CLI", "ui": "UI", "io": "IO", "id": "ID",
-                  "vscode": "VSCode", "json": "JSON", "html": "HTML",
-                  "css": "CSS", "sql": "SQL", "git": "Git",
-              }
-              def fix_acronyms(name):
-                  return re.sub(r'\b\w+\b', lambda m: ACRONYMS.get(m.group(0).lower(), m.group(0)), name)
-              validated = {k: fix_acronyms(v) for k, v in validated.items()}
-
-              print("=== Validated names ===", file=sys.stderr)
-              for k, v in validated.items():
-                  print(f"  {k!r} -> {v!r}", file=sys.stderr)
-
-              with open("/tmp/slm-names.json", "w") as f:
-                  json.dump(validated, f, indent=2)
-              print("✅ SLM generation complete", file=sys.stderr)
-
-          except Exception as e:
-              print(f"❌ SLM error: {e}", file=sys.stderr)
-              import traceback; traceback.print_exc(file=sys.stderr)
-              sys.exit(1)
-          PYEOF
-
-      - name: Update toolNames.json with new entries
-        if: steps.extract.outputs.has_missing == 'true'
-        id: update
-        run: |
-          python3 - << 'PYEOF'
-          import json, os, re, sys
-
-          sys.path.insert(0, ".github/scripts")
-          from toolnames_utils import find_friendly_duplicates, find_matches_for_new_tool, looks_like_json_fragment
-
-          TOOLNAMES_FILE = "src/toolNames.json"
-          SKIP_REASONS_FILE = "/tmp/slm-skip-reasons.json"
-
-          skip_reasons = []
-
-          def write_skip_reasons():
-              with open(SKIP_REASONS_FILE, "w") as f:
-                  json.dump(skip_reasons, f)
-
-          def skip(tool_id, reason):
-              print(f"Skipping {tool_id!r} — {reason}", file=sys.stderr)
-              skip_reasons.append({"tool_id": tool_id, "reason": reason})
-
-          with open("/tmp/slm-names.json") as f:
-              new_entries = json.load(f)
-
-          if not new_entries:
-              print("No new entries to add.", file=sys.stderr)
-              write_skip_reasons()
-              sys.exit(0)
-
-          with open(TOOLNAMES_FILE) as f:
-              known_tools = json.load(f)
-
-          to_add = {}
-          for tool_id, friendly_name in new_entries.items():
-              # Final backstop: never write a JSON-like friendly name, even
-              # if the generation step's own fallback was somehow bypassed.
-              if looks_like_json_fragment(friendly_name):
-                  skip(
-                      tool_id,
-                      f"friendly name {friendly_name!r} looks like a stray JSON/dict "
-                      "fragment, not a valid display name"
-                  )
-                  continue
-              matches = find_matches_for_new_tool(tool_id, known_tools)
-              if matches["exact"]:
-                  skip(tool_id, "already present")
-                  continue
-              if matches["case_variant"]:
-                  existing_id = matches["case_variant"][0][0]
-                  skip(tool_id, f"case variant of {existing_id!r}")
-                  continue
-              if matches["canonical_equivalent"]:
-                  existing_id = matches["canonical_equivalent"][0][0]
-                  skip(tool_id, f"canonical equivalent of {existing_id!r}")
-                  continue
-              if matches["family_equivalent"]:
-                  skip(tool_id, "resolves via known MCP family pattern")
-                  continue
-              friendly_dups = find_friendly_duplicates(friendly_name, known_tools)
-              if friendly_dups:
-                  existing_id, existing_friendly = friendly_dups[0]
-                  skip(
-                      tool_id,
-                      f"friendly name '{friendly_name}' already used by "
-                      f"{existing_id!r} ({existing_friendly})"
-                  )
-                  continue
-              to_add[tool_id] = friendly_name
-
-          write_skip_reasons()
-
-          if not to_add:
-              print("All entries already present after dedup. Nothing to write.", file=sys.stderr)
-              print(
-                  f"::warning::add-toolnames-with-slm generated {len(new_entries)} friendly "
-                  f"name(s) but all were skipped by dedup, so no PR was opened. See the "
-                  "'Update toolNames.json with new entries' step log for per-tool reasons."
-              )
-              with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-                  f.write("added_count=0\n")
-              sys.exit(0)
-
-          ordered_items = list(known_tools.items()) + list(to_add.items())
-
-          lines = ["{\n"]
-          for i, (tool_id, friendly_name) in enumerate(ordered_items):
-              prefix = "  " if i == 0 else "  ,"
-              lines.append(f'{prefix}{json.dumps(tool_id)}: {json.dumps(friendly_name)}\n')
-          lines.append("}\n")
-
-          new_content = "".join(lines)
-          try:
-              json.loads(new_content)
-          except json.JSONDecodeError as e:
-              print(f"❌ JSON validation failed after render: {e}", file=sys.stderr)
-              sys.exit(1)
-
-          with open(TOOLNAMES_FILE, "w") as f:
-              f.write(new_content)
-          print(f"✅ Wrote {len(to_add)} new entries to toolNames.json", file=sys.stderr)
-          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-              f.write(f"added_count={len(to_add)}\n")
-          PYEOF
-          
       - name: Restore gradlew files to prevent stash conflicts
         if: steps.extract.outputs.has_missing == 'true'
         run: git checkout -- jetbrains-plugin/gradlew.bat jetbrains-plugin/gradlew
@@ -633,6 +268,7 @@ jobs:
             Adds friendly names for tool ID(s) identified in issue #${{ github.event.issue.number }}.
 
             Generated using **Qwen2.5-1.5B** running locally on the GitHub Actions runner (no Copilot tokens used).
+            The file is regrouped by MCP server, so existing entries can move; their names do not change.
 
             **Review checklist before merging:**
             - [ ] Verify each generated friendly name looks correct
@@ -689,15 +325,7 @@ jobs:
                   lines.append("")
                   lines.append("> ⚠️ Also check whether any of these tools should be added to `automaticTools.json`.")
               else:
-                  skip_path = "/tmp/slm-skip-reasons.json"
-                  skip_reasons = json.load(open(skip_path)) if os.path.exists(skip_path) else []
-                  lines.append("> ⚠️ **No PR was opened** — every generated name was rejected by dedup, so `toolNames.json` was left unchanged:")
-                  lines.append(">")
-                  if skip_reasons:
-                      for item in skip_reasons:
-                          lines.append(f"> - `{esc(item['tool_id'])}`: {esc(item['reason'])}")
-                  else:
-                      lines.append("> - (no per-tool reason was recorded — check the workflow run log below)")
+                  lines.append("> ⚠️ **No PR was opened** — check the workflow run log below.")
               lines.append("")
               lines.append(f"_Workflow run: {server_url}/{repo}/actions/runs/{run_id}_")
               comment = "\n".join(lines)

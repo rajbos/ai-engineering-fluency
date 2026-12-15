@@ -131,14 +131,19 @@ def looks_like_json_fragment(value: Any) -> bool:
     return bool(_JSON_FRAGMENT_RE.search(value))
 
 
+def has_untidy_whitespace(friendly: str) -> bool:
+    """Flag double, leading or trailing spaces and any other stray whitespace."""
+    return friendly != " ".join(friendly.split())
+
+
 def find_invalid_friendly_names(
     tool_names: dict[str, str]
 ) -> list[tuple[str, str]]:
-    """Return (tool_id, friendly) pairs whose friendly name is JSON-like."""
+    """Return (tool_id, friendly) pairs whose friendly name is JSON-like or untidy."""
     return [
         (tool_id, friendly)
         for tool_id, friendly in tool_names.items()
-        if looks_like_json_fragment(friendly)
+        if looks_like_json_fragment(friendly) or has_untidy_whitespace(friendly)
     ]
 
 
@@ -364,7 +369,7 @@ def find_new_duplicate_groups(
 
 
 def _print_invalid_friendly_names(invalid: list[tuple[str, str]]) -> None:
-    print(f"\nFound {len(invalid)} entr{'y' if len(invalid) == 1 else 'ies'} with a JSON-like friendly name:")
+    print(f"\nFound {len(invalid)} entr{'y' if len(invalid) == 1 else 'ies'} with an invalid friendly name (JSON-like, or with extra spaces):")
     for tool_id, friendly in sorted(invalid):
         print(f"  {tool_id!r} -> {friendly!r}")
 
@@ -414,7 +419,7 @@ def main() -> int:
     else:
         strict_duplicates, canonical_equivalents = find_duplicate_groups(tool_names)
 
-    # Unlike duplicates, a JSON-like friendly name is never legitimate, so it
+    # Unlike duplicates, an invalid friendly name is never legitimate, so it
     # always fails the build — even if it was already present at the base
     # commit — rather than only when newly introduced.
     invalid_friendly_names = find_invalid_friendly_names(tool_names)
@@ -427,7 +432,7 @@ def main() -> int:
     if invalid_friendly_names:
         _print_invalid_friendly_names(invalid_friendly_names)
 
-    # Treat strict duplicates and JSON-like friendly names as failing
+    # Treat strict duplicates and invalid friendly names as failing
     # conditions for CI; canonical equivalents are surfaced but do not fail
     # the build on their own.
     return 1 if (strict_duplicates or invalid_friendly_names) else 0
