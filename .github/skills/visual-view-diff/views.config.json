@@ -254,6 +254,8 @@
             { "click": "#wrapped-save", "expectPosted": "saveImage" },
             { "click": "#wrapped-save-video" },
             { "click": "#wrapped-save-video" },
+            { "click": "#wrapped-save-pdf" },
+            { "click": "#wrapped-save-pdf" },
             { "click": "#wrapped-feedback", "expectPosted": "feedback" },
             { "click": "#wrapped-replay" },
             { "click": "#wrapped-refresh", "expectPosted": "refresh" }

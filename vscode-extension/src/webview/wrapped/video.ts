@@ -1,6 +1,7 @@
 // Renders the Wrapped story to an MP4: slide by slide and frame by frame, over its own copy of the
 // 3D scene, encoded with the browser's own video encoder. Nothing is recorded from the screen, so
 // the panel's size and speed do not matter and nothing outside videoSlides() can end up in it.
+// The PDF is the same story as stills: each shot as it stands once everything on it has arrived.
 import type { WrappedPeriodData } from '../../../../src/wrappedData';
 import { writeMp4, type Mp4Sample } from './mp4';
 import { WrappedScene, moodCssColors, type SceneMood } from './scene';
@@ -25,9 +26,14 @@ const CODECS: ReadonlyArray<{ kind: CodecKind; codec: string }> = [
 	{ kind: 'vp9', codec: 'vp09.00.40.08' },
 ];
 
-export class VideoCancelled extends Error {}
+/** Scene time between two steps while it moves on to a page's slide: nothing in between is shown. */
+const PAGE_SCENE_STEP_SECONDS = 0.25;
+/** High enough that small text stays clean, at roughly a tenth of a PNG's size. */
+const PAGE_JPEG_QUALITY = 0.92;
 
-export interface VideoOptions {
+export class ExportCancelled extends Error {}
+
+export interface ExportOptions {
 	/** The Wrapped stylesheet, for the slides. */
 	styles: string;
 	onProgress: (fraction: number) => void;
@@ -160,12 +166,26 @@ function createStage(period: WrappedPeriodData): Stage | undefined {
 	}
 }
 
-/** Draws one frame: backdrop, scene, slide, progress segments. */
-function drawFrame(ctx: CanvasRenderingContext2D, stage: Stage | undefined, shots: readonly Shot[], index: number, i: number, drawSlide: (ctx: CanvasRenderingContext2D) => void): void {
-	const { mood, frames } = shots[index];
+function createFrameCanvas(): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
+	const canvas = document.createElement('canvas');
+	canvas.width = WIDTH;
+	canvas.height = HEIGHT;
+	// In main memory, where the encoders read the frames.
+	const ctx = canvas.getContext('2d', { willReadFrequently: true });
+	if (!ctx) { throw new Error('No 2D canvas'); }
+	return { canvas, ctx };
+}
+
+function drawBackground(ctx: CanvasRenderingContext2D): void {
 	ctx.globalAlpha = 1;
 	ctx.fillStyle = '#07060f';
 	ctx.fillRect(0, 0, WIDTH, HEIGHT);
+}
+
+/** Draws one frame: backdrop, scene, slide, progress segments. */
+function drawFrame(ctx: CanvasRenderingContext2D, stage: Stage | undefined, shots: readonly Shot[], index: number, i: number, drawSlide: (ctx: CanvasRenderingContext2D) => void): void {
+	const { mood, frames } = shots[index];
+	drawBackground(ctx);
 	const mix = index === 0 ? 1 : Math.min(1, i / FPS / GLOW_FADE_SECONDS);
 	if (mix < 1) { drawGlows(ctx, shots[index - 1].mood, 1 - mix); }
 	drawGlows(ctx, mood, mix);
@@ -184,13 +204,8 @@ function drawFrame(ctx: CanvasRenderingContext2D, stage: Stage | undefined, shot
 }
 
 /** Draws every frame in order, handing each to `emit`. */
-async function drawStory(period: WrappedPeriodData, options: VideoOptions, emit: (canvas: HTMLCanvasElement, frame: number) => Promise<void>): Promise<void> {
-	const canvas = document.createElement('canvas');
-	canvas.width = WIDTH;
-	canvas.height = HEIGHT;
-	// In main memory, where the software encoder reads the frames.
-	const ctx = canvas.getContext('2d', { willReadFrequently: true });
-	if (!ctx) { throw new Error('No 2D canvas'); }
+async function drawStory(period: WrappedPeriodData, options: ExportOptions, emit: (canvas: HTMLCanvasElement, frame: number) => Promise<void>): Promise<void> {
+	const { canvas, ctx } = createFrameCanvas();
 	const shots = buildShots(period, options.styles);
 	const total = shots.reduce((sum, shot) => sum + shot.frames, 0);
 	const stage = createStage(videoPeriod(period));
@@ -199,7 +214,7 @@ async function drawStory(period: WrappedPeriodData, options: VideoOptions, emit:
 		for (const [index, shot] of shots.entries()) {
 			stage?.scene.setMood(shot.mood);
 			for (let i = 0; i < shot.frames; i++, frame++) {
-				if (options.isCancelled()) { throw new VideoCancelled(); }
+				if (options.isCancelled()) { throw new ExportCancelled(); }
 				// The slide loads asynchronously, so it comes first: the WebGL canvas can only be copied
 				// in the same task it was drawn in.
 				const drawSlide = await shot.prepare(i / FPS);
@@ -213,11 +228,50 @@ async function drawStory(period: WrappedPeriodData, options: VideoOptions, emit:
 	}
 }
 
+/**
+ * The story of a period as one JPEG per shot of the video, for a PDF. Each page is its shot at the
+ * end of its time on screen, so it is complete; the progress segments are left out, because a
+ * document viewer counts the pages itself. Throws {@link ExportCancelled}.
+ */
+export async function renderPages(period: WrappedPeriodData, options: ExportOptions): Promise<ArrayBuffer[]> {
+	const { canvas, ctx } = createFrameCanvas();
+	const shots = buildShots(period, options.styles);
+	const stage = createStage(videoPeriod(period));
+	const pages: ArrayBuffer[] = [];
+	try {
+		for (const [index, { mood, frames, prepare }] of shots.entries()) {
+			if (options.isCancelled()) { throw new ExportCancelled(); }
+			const seconds = frames / FPS;
+			// As in drawStory: the slide first, then the scene and its copy in one task.
+			const drawSlide = await prepare(seconds);
+			drawBackground(ctx);
+			drawGlows(ctx, mood, 1);
+			if (stage) {
+				stage.scene.setMood(mood);
+				for (let at = 0; at < seconds; at += PAGE_SCENE_STEP_SECONDS) { stage.scene.step(PAGE_SCENE_STEP_SECONDS); }
+				ctx.drawImage(stage.canvas, 0, 0, WIDTH, HEIGHT);
+			}
+			drawSlide(ctx);
+			pages.push(await toJpeg(canvas));
+			options.onProgress((index + 1) / shots.length);
+		}
+	} finally {
+		stage?.scene.dispose();
+	}
+	return pages;
+}
+
+async function toJpeg(canvas: HTMLCanvasElement): Promise<ArrayBuffer> {
+	const blob = await new Promise<Blob | null>(resolve => { canvas.toBlob(resolve, 'image/jpeg', PAGE_JPEG_QUALITY); });
+	if (!blob) { throw new Error('Could not encode a page'); }
+	return blob.arrayBuffer();
+}
+
 function toBytes(source: AllowSharedBufferSource): Uint8Array {
 	return ArrayBuffer.isView(source) ? new Uint8Array(source.buffer, source.byteOffset, source.byteLength).slice() : new Uint8Array(source).slice();
 }
 
-async function encode(kind: CodecKind, config: VideoEncoderConfig, period: WrappedPeriodData, options: VideoOptions): Promise<Uint8Array<ArrayBuffer>> {
+async function encode(kind: CodecKind, config: VideoEncoderConfig, period: WrappedPeriodData, options: ExportOptions): Promise<Uint8Array<ArrayBuffer>> {
 	const samples: Mp4Sample[] = [];
 	let description: Uint8Array | undefined;
 	const failures: Error[] = [];
@@ -248,8 +302,8 @@ async function encode(kind: CodecKind, config: VideoEncoderConfig, period: Wrapp
 	}
 }
 
-/** The story of a period as an MP4 file. Throws {@link VideoCancelled}, or an error when this machine cannot encode one. */
-export async function renderVideo(period: WrappedPeriodData, options: VideoOptions): Promise<Uint8Array<ArrayBuffer>> {
+/** The story of a period as an MP4 file. Throws {@link ExportCancelled}, or an error when this machine cannot encode one. */
+export async function renderVideo(period: WrappedPeriodData, options: ExportOptions): Promise<Uint8Array<ArrayBuffer>> {
 	let lastError = new Error('No video encoder available');
 	if (typeof VideoEncoder === 'undefined') { throw lastError; }
 	for (const { kind, codec } of CODECS) {
@@ -261,7 +315,7 @@ export async function renderVideo(period: WrappedPeriodData, options: VideoOptio
 			return await encode(kind, config, period, options);
 		} catch (error) {
 			// An encoder can accept a configuration and still fail on it: then try the next codec.
-			if (error instanceof VideoCancelled) { throw error; }
+			if (error instanceof ExportCancelled) { throw error; }
 			lastError = error instanceof Error ? error : new Error(String(error));
 		}
 	}

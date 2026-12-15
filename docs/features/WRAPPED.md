@@ -4,7 +4,7 @@
 
 A year-in-review of how you built with AI, told as a short story of animated slides over a 3D
 scene. Everything is computed on this machine from the session logs the extension already
-reads, and nothing is uploaded. You share it as an image or video (see [Sharing](#sharing)).
+reads, and nothing is uploaded. You share it as an image, video or PDF (see [Sharing](#sharing)).
 
 ## Periods
 
@@ -172,7 +172,7 @@ summary**, also because a takeaway can name a repository or a tool.
 
 ## Sharing
 
-Three ways, all from the last slide:
+Four ways, all from the last slide:
 
 - **Save image** writes the summary card (1080 × 1350 PNG) to a file you choose.
 - **Save video** renders the story to a silent 1920 × 1080 MP4 and asks where to save it. It is
@@ -180,6 +180,10 @@ Three ways, all from the last slide:
   "What to do differently" slides; the counts stay, and so does the estimated spend. Just before the closing summary card, a short shot shows the
   extension's logo and where to get your own (github.com/rajbos/ai-engineering-fluency). Keep
   the tab open while it renders, and press the button again to cancel.
+- **Save PDF** writes the same story as the video to a PDF: one widescreen page per slide, with the
+  logo page and the summary card at the end, and the same names and slides left out. LinkedIn shows
+  a PDF added to a post as a document as pages to swipe through. The pages are pictures, so their
+  text cannot be selected.
 - **Copy summary** puts a short text version on the clipboard.
 
 The summary card is the image you see on the slide, so check it shows what you want to share.

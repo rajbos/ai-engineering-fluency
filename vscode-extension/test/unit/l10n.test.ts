@@ -2955,13 +2955,20 @@ test('l10n: Wrapped strings resolve in English and zh-cn', () => {
 	assert.equal(t('wrapped.feedback.problem'), 'Something is wrong');
 	assert.equal(t('wrapped.feedback.wish'), 'I have a wish');
 	assert.match(t('wrapped.feedback.placeholder'), /Nothing from your Wrapped is included/);
-	assert.match(t('wrapped.summary.privacy'), /leaves out repository, skill and MCP server names/);
+	assert.match(t('wrapped.summary.privacy'), /The video and PDF leave out repository, skill and MCP server names/);
 	assert.equal(t('wrapped.video.progress', 42), 'Creating your video: 42%. Keep this tab open.');
 	assert.equal(t('wrapped.video.cancel'), 'Cancel video');
 	assert.equal(t('wrapped.video.failed'), 'Could not create the video on this machine.');
 	assert.equal(t('wrapped.video.dialogTitle'), 'Save Wrapped Video');
 	assert.equal(t('wrapped.video.done', '/tmp/w.mp4'), 'Saved your Wrapped video to /tmp/w.mp4');
 	assert.equal(t('wrapped.video.saveFailed'), 'Could not save the Wrapped video. Check the extension log for details.');
+	assert.equal(t('wrapped.summary.savePdf'), 'Save PDF');
+	assert.equal(t('wrapped.pdf.progress', 42), 'Creating your PDF: 42%. Keep this tab open.');
+	assert.equal(t('wrapped.pdf.cancel'), 'Cancel PDF');
+	assert.equal(t('wrapped.pdf.failed'), 'Could not create the PDF on this machine.');
+	assert.equal(t('wrapped.pdf.dialogTitle'), 'Save Wrapped PDF');
+	assert.equal(t('wrapped.pdf.done', '/tmp/w.pdf'), 'Saved your Wrapped PDF to /tmp/w.pdf');
+	assert.equal(t('wrapped.pdf.saveFailed'), 'Could not save the Wrapped PDF. Check the extension log for details.');
 	for (const id of ['delegator', 'terminalNative', 'toolsmith', 'contextCurator', 'conversationalist', 'pairProgrammer']) {
 		assert.match(t(`wrapped.archetype.${id}.name`), /^The /, `archetype ${id} has a name`);
 		assert.notEqual(t(`wrapped.archetype.${id}.body`), `wrapped.archetype.${id}.body`, `archetype ${id} has a description`);
@@ -2999,6 +3006,8 @@ test('l10n: Wrapped strings resolve in English and zh-cn', () => {
 		assert.equal(t('wrapped.fluency.growth', '智能体'), '成长最多：智能体');
 		assert.equal(t('wrapped.fluency.growth.body', '阶段 1', '阶段 3', '第 1 季度', '第 4 季度'), '从 第 1 季度 到 第 4 季度，由阶段 1升至阶段 3。');
 		assert.equal(t('wrapped.summary.saveVideo'), '保存视频');
+		assert.equal(t('wrapped.summary.savePdf'), '保存 PDF');
+		assert.equal(t('wrapped.pdf.done', '/tmp/w.pdf'), '已将年度回顾 PDF 保存到 /tmp/w.pdf');
 		assert.equal(t('wrapped.summary.feedback'), '报告问题或提出建议');
 		assert.equal(t('wrapped.months.peak', '十月'), '你最忙的月份是 十月');
 		assert.equal(t('wrapped.coverage.col.before', '2026年1月1日'), '2026年1月1日 之前');
@@ -3015,7 +3024,7 @@ test('l10n: Wrapped "What to do differently" strings resolve in English and zh-c
 	assert.equal(t('wrapped.takeaway.kicker'), 'What to do differently');
 	assert.equal(t('wrapped.takeaway.kicker.of', 2, 3), 'What to do differently · 2 of 3');
 	assert.equal(t('wrapped.takeaway.tip'), 'Try this');
-	assert.equal(t('wrapped.takeaway.private'), 'Only shown here: these slides are left out of the image, the video and the copied summary.');
+	assert.equal(t('wrapped.takeaway.private'), 'Only shown here: these slides are left out of the image, the video, the PDF and the copied summary.');
 	assert.equal(t('wrapped.takeaway.cacheExpiry.title'), 'Sessions that went cold');
 	assert.match(t('wrapped.takeaway.cacheExpiry.body.other', 312), /^In 312 sessions the prompt cache expired between two requests: after a break of yours, or a tool or sub-agent that ran longer than the cache lasts\./);
 	assert.match(t('wrapped.takeaway.cacheExpiry.body.one'), /^In one session the prompt cache kept expiring between two requests: /);
