@@ -152,8 +152,8 @@ When adding a new tool to `toolNames.json`, also determine if it belongs in `aut
 ### Style Rules
 
 - Use leading comma style: `,"new_tool": "Friendly Name"`
-- Group related tools together (same MCP server prefix, same tool category)
-- Insert new MCP entries near existing entries with the same prefix
+- Entries are grouped by MCP server. Add new MCP entries anywhere, then run `python3 .github/scripts/format_toolnames.py` to move them to their server
+- Use the same `<Server>:` label as the existing entries of that server, and single spaces only (the lint rejects extra spaces)
 - Insert new non-MCP entries alphabetically or near logically related tools
 - Never remove existing entries
 - **Case-insensitive deduplication**: Before adding a new tool ID, check whether a lowercase (or differently-cased) variant already exists. If `grep` is already mapped, do **not** add `Grep`. If `tool_search` is already mapped, do **not** add `ToolSearch`. The lookup code handles exact-match only, so capitalized variants do map differently — but if both would resolve to the *exact same friendly name*, skip the duplicate. Only add a capitalized variant when it has a meaningfully different name or the lowercase form does not exist at all.
@@ -175,7 +175,7 @@ After editing `src/toolNames.json`:
 
 ## Upstream Sync Reference
 
-The `sync-toolnames` workflow (`.github/workflows/sync-toolnames.yml`) automatically syncs tool IDs from `microsoft/vscode-copilot-chat` with the deterministic script `.github/scripts/sync_toolnames.py` (no AI agent reads the upstream repo). This covers VS Code built-in and Copilot tools. MCP tool names from user sessions are **not** covered by this sync and must be added manually via issues.
+The `sync-toolnames` workflow (`.github/workflows/sync-toolnames.yml`) automatically syncs tool IDs from `microsoft/vscode-copilot-chat` with the deterministic script `.github/scripts/sync_toolnames.py` (no AI agent reads the upstream repo). This covers VS Code built-in and Copilot tools. MCP tool names from user sessions are **not** covered by this sync. They arrive as issues: the `add-toolnames` label runs `.github/scripts/generate_toolnames.py`, which names them with a small local model (Ollama, version pinned in `.github/tooling/ollama/Dockerfile`) and opens a PR.
 
 ## Antigravity Tool Names
 

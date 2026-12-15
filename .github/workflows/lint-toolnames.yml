@@ -5,27 +5,32 @@ name: Lint Tool Names
 #   - strict duplicates: multiple keys mapping to the same friendly name
 #   - canonical equivalents: same tool under different MCP registrations
 #
-# Strict duplicates fail the build; canonical equivalents are reported as
-# warnings for human review.
+#   - invalid friendly names: JSON-like text, or extra spaces
+#
+# Strict duplicates and invalid names fail the build; canonical equivalents and
+# a file that is not grouped by server are reported for human review. Grouping
+# does not fail it, so a name can be corrected in the GitHub editor: the next
+# generated PR regroups the file.
+#
+# The smoke-test job runs the real model when the pinned Ollama version or the
+# generator changes, so a Dependabot bump of the image is tested before merge.
 
 on:
   pull_request:
     branches: [main]
     paths:
       - "src/toolNames.json"
-      - ".github/scripts/toolnames_utils.py"
-      - ".github/scripts/test_toolnames_utils.py"
-      - ".github/scripts/test_sync_toolnames.py"
-      - ".github/scripts/sync_toolnames.py"
+      - ".github/scripts/*toolnames*.py"
+      - ".github/scripts/start_ollama.sh"
+      - ".github/tooling/ollama/Dockerfile"
       - ".github/workflows/lint-toolnames.yml"
   push:
     branches: [main]
     paths:
       - "src/toolNames.json"
-      - ".github/scripts/toolnames_utils.py"
-      - ".github/scripts/test_toolnames_utils.py"
-      - ".github/scripts/test_sync_toolnames.py"
-      - ".github/scripts/sync_toolnames.py"
+      - ".github/scripts/*toolnames*.py"
+      - ".github/scripts/start_ollama.sh"
+      - ".github/tooling/ollama/Dockerfile"
       - ".github/workflows/lint-toolnames.yml"
   workflow_dispatch:
 
@@ -54,10 +59,11 @@ jobs:
           # the default shallow depth=1 checkout only fetches the head commit.
           fetch-depth: 0
 
-      - name: Run toolnames_utils unit tests
+      - name: Run unit tests
         run: |
-          python3 .github/scripts/test_toolnames_utils.py -v
-          python3 .github/scripts/test_sync_toolnames.py -v
+          for suite in toolnames_utils format_toolnames generate_toolnames sync_toolnames; do
+            python3 ".github/scripts/test_${suite}.py" -v
+          done
 
       - name: Check for duplicate-like entries
         id: check
@@ -88,3 +94,49 @@ jobs:
           # Re-run the check without the base filter so canonical equivalents
           # are visible in the log even when no new strict duplicates exist.
           python3 .github/scripts/toolnames_utils.py || true
+
+      - name: Report entries that are not grouped by server
+        if: failure() || success()
+        run: |
+          python3 .github/scripts/format_toolnames.py --check \
+            || echo "::warning file=src/toolNames.json::Not grouped by server. Run python3 .github/scripts/format_toolnames.py, or leave it to the next generated PR."
+
+  smoke-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: github.event.pull_request.draft != true
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check whether the model setup changed
+        id: changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # No base (manual run): always test.
+          if [ -n "$BASE_SHA" ] && git diff --quiet "$BASE_SHA" HEAD -- \
+              .github/tooling/ollama/Dockerfile \
+              .github/scripts/start_ollama.sh \
+              .github/scripts/generate_toolnames.py; then
+            echo "Ollama version and generator are unchanged; nothing to test."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Start Ollama
+        if: steps.changes.outputs.changed == 'true'
+        run: bash .github/scripts/start_ollama.sh
+
+      - name: Name sample tools with the real model
+        if: steps.changes.outputs.changed == 'true'
+        run: python3 .github/scripts/generate_toolnames.py smoke
