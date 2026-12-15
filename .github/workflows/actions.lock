@@ -207,6 +207,7 @@ workflows:
         - 'pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115'
         - 'step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab'
     '.github/workflows/sharing-server-image-scan.yml':
+        - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6'
         - 'docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550'
         - 'github/codeql-action@915412ff23e8b7659517e607487dbeae018f2934'

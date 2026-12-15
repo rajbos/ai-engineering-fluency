@@ -4,6 +4,7 @@ import type { IEcosystemAdapter, IDiscoverableEcosystem, IAnalyzableEcosystem, D
 import { ContinueDataAccess } from '../continue';
 import { createEmptyContextRefs } from '../tokenEstimation';
 import { createEmptySessionUsageAnalysis, applyModelTierClassification } from '../usageAnalysis';
+import { addKeyedCount } from '../utils/protoGuard';
 
 export class ContinueAdapter implements IEcosystemAdapter, IDiscoverableEcosystem, IAnalyzableEcosystem {
 	readonly id = 'continue';
@@ -119,7 +120,7 @@ export class ContinueAdapter implements IEcosystemAdapter, IDiscoverableEcosyste
 			if (turn.model) { models.push(turn.model); }
 			for (const tc of turn.toolCalls) {
 				analysis.toolCalls.total++;
-				analysis.toolCalls.byTool[tc.toolName] = (analysis.toolCalls.byTool[tc.toolName] || 0) + 1;
+				addKeyedCount(analysis.toolCalls.byTool, tc.toolName, 1);
 			}
 		}
 		if (meta?.mode === 'agent') {

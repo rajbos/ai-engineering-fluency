@@ -1,5 +1,7 @@
 /**
- * At-rest storage of the desktop's Team Server GitHub token (security check DK-05).
+ * At-rest storage of the desktop's Team Server credentials (security check DK-05): the
+ * server-issued upload token the user pastes, and the GitHub token from the device-flow
+ * sign-in (a legacy fallback, accepted only by servers that still allow GitHub tokens).
  *
  * The token is only ever written encrypted with the OS credential store (Electron
  * `safeStorage`: DPAPI on Windows, Keychain on macOS, the Secret Service/KWallet on Linux).
@@ -12,6 +14,7 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
+import { isTeamServerUploadToken } from '../../src/teamServer/uploadToken';
 
 /** The subset of Electron's `safeStorage` this module uses. */
 export interface TokenCipher {
@@ -51,6 +54,7 @@ export function createTokenStore(
     filePath: string,
     cipher: TokenCipher,
     warn: (msg: string) => void = (msg) => console.warn(msg),
+    what = 'GitHub token',
 ): TokenStore {
     let inMemory: string | undefined;
     return {
@@ -83,7 +87,7 @@ export function createTokenStore(
                 fs.renameSync(tmp, filePath);
             } catch (err) {
                 // fs errors carry the path and code, never the file's contents.
-                warn(`[team-server] could not persist the GitHub token: ${err instanceof Error ? err.message : String(err)}`);
+                warn(`[team-server] could not persist the ${what}: ${err instanceof Error ? err.message : String(err)}`);
             }
         },
         persists() { return hasOsEncryption(cipher); },
@@ -98,4 +102,33 @@ export function createTokenStore(
 export function redactSecret(text: string, secret: string | undefined): string {
     if (!secret) { return text; }
     return text.split(secret).join('[redacted]');
+}
+
+/**
+ * Check what the user pasted as an upload token. Surrounding whitespace (a copy from the
+ * dashboard) is dropped; anything else that is not exactly an `aef_` token is refused, and the
+ * error never repeats the input, so a mis-pasted secret is not echoed back onto the screen.
+ */
+export function parseUploadTokenInput(raw: unknown): { token: string } | { error: string } {
+    const value = typeof raw === 'string' ? raw.trim() : '';
+    if (!value) { return { error: 'Paste an upload token first.' }; }
+    if (!isTeamServerUploadToken(value)) {
+        return { error: 'That is not an upload token. Copy the whole token (it starts with aef_) from the Upload tokens card on your team server\'s dashboard.' };
+    }
+    return { token: value };
+}
+
+/**
+ * The status message for a failed upload, phrased for the credential that was sent. A server
+ * that no longer accepts GitHub tokens says so (see describeTeamServerFailure in the shared
+ * upload service); any other 401 means the token was refused.
+ */
+export function uploadFailureMessage(message: string, usedUploadToken: boolean): string {
+    if (message.includes('requires an upload token')) {
+        return 'The team server requires an upload token. Create one on the server\'s dashboard (Upload tokens) and paste it under Upload token.';
+    }
+    if (!message.startsWith('HTTP 401')) { return message; }
+    return usedUploadToken
+        ? 'The team server rejected the upload token (401). It may have been revoked or have expired: create a new one on the server\'s dashboard and paste it here.'
+        : 'The team server rejected the GitHub token (401). Paste an upload token from the server\'s dashboard, or sign in again.';
 }

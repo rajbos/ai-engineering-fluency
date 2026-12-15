@@ -10,6 +10,7 @@ import { isMcpTool, extractMcpServerName, detectClaudeCodeEditorVariant } from '
 import { detectCacheBreakage, type CacheTurn } from '../cacheBreakage';
 import { EditScopeAccumulator, editScopeFromToolCall, type ToolCallEditLines } from '../editScopeFromToolCall';
 import { buildClaudeChatTurns, type ClaudeAssistantTurnData } from './claudeTurns';
+import { addKeyedCount } from '../utils/protoGuard';
 
 /**
  * Claude Code slash commands that map to Prompt Engineering fluency.
@@ -146,7 +147,7 @@ function addToolOutputTokens(analysis: import('../types').SessionUsageAnalysis, 
 	const tokens = estimateTokensFromText(extractToolResultText(resultContent));
 	if (tokens <= 0) { return; }
 	analysis.toolCalls.outputTokensByTool ??= {};
-	analysis.toolCalls.outputTokensByTool[toolName] = (analysis.toolCalls.outputTokensByTool[toolName] || 0) + tokens;
+	addKeyedCount(analysis.toolCalls.outputTokensByTool, toolName, tokens);
 }
 
 /** Observed duration between two epoch timestamps, or undefined when either is missing or the order is inverted. */
@@ -409,7 +410,7 @@ export class ClaudeCodeAdapter implements IEcosystemAdapter, IDiscoverableEcosys
 		if (cmd) {
 			const key = `__slash__${cmd}`;
 			// Note: do NOT increment analysis.toolCalls.total — slash commands are not tool calls
-			analysis.toolCalls.byTool[key] = (analysis.toolCalls.byTool[key] || 0) + 1;
+			addKeyedCount(analysis.toolCalls.byTool, key, 1);
 		}
 		recordInvokedSkillCall(analysis, event.message?.content);
 	}
@@ -425,11 +426,11 @@ export class ClaudeCodeAdapter implements IEcosystemAdapter, IDiscoverableEcosys
 			if (isMcpTool(toolName)) {
 				const server = extractMcpServerName(toolName, ctx.toolNameMap);
 				analysis.mcpTools.total++;
-				analysis.mcpTools.byServer[server] = (analysis.mcpTools.byServer[server] || 0) + 1;
-				analysis.mcpTools.byTool[toolName] = (analysis.mcpTools.byTool[toolName] || 0) + 1;
+				addKeyedCount(analysis.mcpTools.byServer, server, 1);
+				addKeyedCount(analysis.mcpTools.byTool, toolName, 1);
 			} else {
 				analysis.toolCalls.total++;
-				analysis.toolCalls.byTool[toolName] = (analysis.toolCalls.byTool[toolName] || 0) + 1;
+				addKeyedCount(analysis.toolCalls.byTool, toolName, 1);
 				recordSkillCall(analysis, toolName, c.input);
 			}
 		}

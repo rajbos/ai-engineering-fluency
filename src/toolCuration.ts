@@ -813,7 +813,7 @@ function buildBloatEstimate(
 	const unusedByServer: Record<string, AvailableToolEntry[]> = {};
 	for (const t of unusedTools) {
 		const key = t.server ?? t.source;
-		if (!unusedByServer[key]) { unusedByServer[key] = []; }
+		if (!Object.hasOwn(unusedByServer, key) || !unusedByServer[key]) { unusedByServer[key] = []; }
 		unusedByServer[key].push(t);
 	}
 	const byServer: Record<string, number> = {};

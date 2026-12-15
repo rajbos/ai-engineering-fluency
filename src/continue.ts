@@ -140,7 +140,7 @@ export class ContinueDataAccess {
 				const model: string = (log.modelTitle as string) || (session.chatModelTitle as string) || 'unknown';
 				// Untrusted `model` string from parsed session JSON — see protoGuard.ts.
 				if (isUnsafeObjectKey(model)) { continue; }
-				if (!modelUsage[model]) {
+				if (!Object.hasOwn(modelUsage, model) || !modelUsage[model]) {
 					modelUsage[model] = { inputTokens: 0, outputTokens: 0, sessions: 0 };
 				}
 				modelUsage[model].inputTokens += this.estimateTokens((log.prompt as string) || '');

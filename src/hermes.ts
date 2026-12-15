@@ -347,7 +347,8 @@ export class HermesDataAccess extends SqlJsFileDbCacheBase {
 		const model = row.model || 'unknown';
 		// Untrusted `model` string from the session database — see protoGuard.ts.
 		if (isUnsafeObjectKey(model)) { return; }
-		const existing = usage[model] ?? { inputTokens: 0, outputTokens: 0, cachedReadTokens: 0, cacheCreationTokens: 0 };
+		// Own entry only: a model id such as `toString` must not resolve to the inherited function.
+		const existing = Object.hasOwn(usage, model) ? usage[model] : { inputTokens: 0, outputTokens: 0, cachedReadTokens: 0, cacheCreationTokens: 0 } as ModelUsage[string];
 		existing.inputTokens += row.input_tokens || 0;
 		existing.outputTokens += row.output_tokens || 0;
 		existing.cachedReadTokens = (existing.cachedReadTokens || 0) + (row.cache_read_tokens || 0);

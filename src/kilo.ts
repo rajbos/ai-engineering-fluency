@@ -23,7 +23,7 @@ import * as path from 'path';
 import * as os from 'os';
 import type { ModelUsage, ModelId } from './types';
 import { normalizePathForComparison } from './workspaceHelpers';
-import { isUnsafeObjectKey } from './utils/protoGuard';
+import { addKeyedCount, isUnsafeObjectKey, ownEntry } from './utils/protoGuard';
 import { getOpenCodeFamilyMessageTokens } from './openCodeFamilyTokens';
 
 import { WalSqlJsDbCacheBase } from './openCodeFamilyDb';
@@ -222,15 +222,15 @@ export class KiloDataAccess extends WalSqlJsDbCacheBase {
 			const parts = turnAssistantMsgs.map(m => getOpenCodeFamilyMessageTokens(m.tokens));
 			if (parts.every(t => t.input + t.output + t.reasoning <= 0)) { continue; }
 			const model = turnAssistantMsgs[0].modelID || turnAssistantMsgs[0].model?.modelID || 'unknown';
-			// Untrusted `model` string from parsed session JSON — see protoGuard.ts.
-			if (isUnsafeObjectKey(model)) { continue; }
-			if (!modelUsage[model]) { modelUsage[model] = { inputTokens: 0, outputTokens: 0, sessions: 0 }; }
-			modelUsage[model].inputTokens += parts.reduce((sum, t) => sum + t.input, 0);
-			modelUsage[model].outputTokens += parts.reduce((sum, t) => sum + t.output + t.reasoning, 0);
+			// Untrusted `model` string from parsed session JSON: own entry, or skip a gadget key — see protoGuard.ts.
+			const entry = ownEntry<ModelUsage[string]>(modelUsage, model, () => ({ inputTokens: 0, outputTokens: 0, sessions: 0 }));
+			if (!entry) { continue; }
+			entry.inputTokens += parts.reduce((sum, t) => sum + t.input, 0);
+			entry.outputTokens += parts.reduce((sum, t) => sum + t.output + t.reasoning, 0);
 			const turnCachedRead = parts.reduce((sum, t) => sum + t.cacheRead, 0);
 			const turnCacheCreation = parts.reduce((sum, t) => sum + t.cacheWrite, 0);
-			if (turnCachedRead > 0) { modelUsage[model].cachedReadTokens = (modelUsage[model].cachedReadTokens ?? 0) + turnCachedRead; }
-			if (turnCacheCreation > 0) { modelUsage[model].cacheCreationTokens = (modelUsage[model].cacheCreationTokens ?? 0) + turnCacheCreation; }
+			if (turnCachedRead > 0) { entry.cachedReadTokens = (entry.cachedReadTokens ?? 0) + turnCachedRead; }
+			if (turnCacheCreation > 0) { entry.cacheCreationTokens = (entry.cacheCreationTokens ?? 0) + turnCacheCreation; }
 		}
 		return modelUsage;
 	}
@@ -261,7 +261,7 @@ export class KiloDataAccess extends WalSqlJsDbCacheBase {
 			const model = turnAssistantMsgs[0].modelID || turnAssistantMsgs[0].model?.modelID || 'unknown';
 			// Untrusted `model` string from parsed session JSON — see protoGuard.ts.
 			if (isUnsafeObjectKey(model)) { continue; }
-			modelInteractions[model] = (modelInteractions[model] || 0) + 1;
+			addKeyedCount(modelInteractions, model, 1);
 		}
 		return modelInteractions;
 	}

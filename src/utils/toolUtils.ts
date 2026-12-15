@@ -370,9 +370,11 @@ export function isKnownToolDisplayName(name: string, toolNameMap: Record<string,
  * GUID/MCP-family resolution or flag the tool as unknown.
  */
 export function lookupKnownToolName(id: string, toolNameMap: Record<string, string>): string | undefined {
-	if (toolNameMap[id]) { return toolNameMap[id]; }
+	// Own entries only: an id such as "constructor" or "toString" from a session log must not
+	// resolve to an inherited function (see utils/protoGuard.ts).
+	if (Object.hasOwn(toolNameMap, id) && toolNameMap[id]) { return toolNameMap[id]; }
 	const lower = id.toLowerCase();
-	if (toolNameMap[lower]) { return toolNameMap[lower]; }
+	if (Object.hasOwn(toolNameMap, lower) && toolNameMap[lower]) { return toolNameMap[lower]; }
 	return getCanonicalIndex(toolNameMap).get(canonicalizeToolId(id));
 }
 
@@ -424,7 +426,7 @@ const MCP_SERVER_ID_ALIASES: Readonly<Record<string, string>> = {
 export function lookupMcpServerName(serverId: string, toolNameMap: Record<string, string>): string | undefined {
 	const lowerId = serverId.toLowerCase();
 	const id = Object.hasOwn(MCP_SERVER_ID_ALIASES, lowerId) ? MCP_SERVER_ID_ALIASES[lowerId] : serverId;
-	const entry = toolNameMap[id] ?? toolNameMap[id.toLowerCase()];
+	const entry = Object.hasOwn(toolNameMap, id) ? toolNameMap[id] : Object.hasOwn(toolNameMap, id.toLowerCase()) ? toolNameMap[id.toLowerCase()] : undefined;
 	if (entry) { return entry.includes(':') ? serverPartOfLabel(entry) : entry; }
 	return getMcpServerLabels(toolNameMap).get(id.toLowerCase());
 }

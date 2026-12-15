@@ -199,9 +199,12 @@ async function main() {
 		assert.equal(new URL(page.url()).pathname, '/dashboard');
 		assertPrivate(await page.content());
 		assert.deepEqual(errors, [], 'browser runtime errors');
+		// Sign-out revokes server-side (SS-01): the old cookie is dead, so mint one for the new epoch.
+		const { session_epoch: viewerEpoch } = fixture.getDb().prepare('SELECT session_epoch FROM users WHERE id = ?').get(viewer.id);
+		assert.equal(viewerEpoch, 1, 'clicking Sign out revokes the session server-side');
 		const noScript = await browser.newContext({ javaScriptEnabled: false });
 		await noScript.addCookies([{
-			name: fixture.COOKIE_NAME, value: fixture.encodeSession(fixture.makeClaims(viewer.id)),
+			name: fixture.COOKIE_NAME, value: fixture.encodeSession(fixture.makeClaims(viewer.id, viewerEpoch)),
 			url: baseUrl, httpOnly: true, sameSite: 'Lax',
 		}]);
 		const plainPage = await noScript.newPage();

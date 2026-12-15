@@ -25,7 +25,7 @@
 import type { DailyModelEfficiency, DailyModelEfficiencyEntry, DailyTokenStats, ModelEfficiencyCounters, ModelEfficiencyUsage, ModelPricing, ModelSessionRecord, ModelUsage, SessionFileCache, SessionUsageAnalysis } from './types';
 import { activeSessionDays, addModelUsage, scaleModelUsage } from './statsHelpers';
 import { calculateEstimatedCost } from './tokenEstimation';
-import { isUnsafeObjectKey } from './utils/protoGuard';
+import { isUnsafeObjectKey, ownEntry } from './utils/protoGuard';
 import { createLatencyHistogram, latencyPercentileMs, mergeLatencyHistogram, recordLatencyMs } from './latencyHistogram';
 
 // ---------------------------------------------------------------------------
@@ -215,9 +215,9 @@ export function createEmptyModelEfficiencyCounters(): ModelEfficiencyCounters {
 	};
 }
 
-function ensureCounters(eff: ModelEfficiencyUsage, model: string): ModelEfficiencyCounters {
-	if (!eff[model]) { eff[model] = createEmptyModelEfficiencyCounters(); }
-	return eff[model];
+/** Own counters for `model`; `undefined` for an untrusted gadget key such as `__proto__` (see protoGuard.ts). */
+function ensureCounters(eff: ModelEfficiencyUsage, model: string): ModelEfficiencyCounters | undefined {
+	return ownEntry(eff, model, createEmptyModelEfficiencyCounters);
 }
 
 /** Analyze one turn's ordered tool calls and fold the results into the model's counters. */
@@ -268,6 +268,7 @@ export function computeEfficiencyFromTurns(turns: EfficiencyTurn[]): ModelEffici
 	for (const turn of turns) {
 		const model = turn.model || 'unknown';
 		const counters = ensureCounters(eff, model);
+		if (!counters) { continue; }
 		counters.calls++;
 		analyzeTurnToolCalls(turn.toolCalls ?? [], counters);
 		recordTurnLatency(counters, turn);
@@ -337,6 +338,7 @@ export function mergeModelEfficiency(target: ModelEfficiencyUsage, source: Model
 	if (!source) { return; }
 	for (const [model, counters] of Object.entries(source)) {
 		const t = ensureCounters(target, model);
+		if (!t) { continue; }
 		t.calls += counters.calls;
 		t.toolCalls = (t.toolCalls ?? 0) + (counters.toolCalls ?? 0);
 		t.editTurns += counters.editTurns;
@@ -415,6 +417,7 @@ export function applyModelUsageToEfficiency(
 	if (!modelUsage) { return; }
 	for (const [model, usage] of Object.entries(modelUsage)) {
 		const counters = ensureCounters(eff, model);
+		if (!counters) { continue; }
 		counters.inputTokens += usage.inputTokens || 0;
 		counters.outputTokens += usage.outputTokens || 0;
 		counters.cachedReadTokens += usage.cachedReadTokens || 0;

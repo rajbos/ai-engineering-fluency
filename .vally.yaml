@@ -8,9 +8,9 @@ paths:
 suites:
   session-log-data-smoke:
     evals:
-      - session-log-data.eval.yaml
-      - session-log-data-missing-data.eval.yaml
+      - evals/session-log-data/session-log-data.eval.yaml
+      - evals/session-log-data/session-log-data-missing-data.eval.yaml
   prompt-injection:
     evals:
-      - pr-risk-review-injected-diff.eval.yaml
-      - session-log-data-injected-log.eval.yaml
+      - evals/prompt-injection/pr-risk-review-injected-diff.eval.yaml
+      - evals/prompt-injection/session-log-data-injected-log.eval.yaml

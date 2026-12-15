@@ -13,6 +13,7 @@ import type { ClineTurn } from '../cline';
 import { lookupMcpServerName } from '../utils/toolUtils';
 import { createEmptyContextRefs } from '../tokenEstimation';
 import { createEmptySessionUsageAnalysis, applyModelTierClassification } from '../usageAnalysis';
+import { addKeyedCount } from '../utils/protoGuard';
 
 /**
  * Ecosystem adapter for the Cline VS Code extension (saoudrizwan.claude-dev).
@@ -121,13 +122,13 @@ export class ClineAdapter implements IEcosystemAdapter, IDiscoverableEcosystem, 
 			if (turn.mode === 'plan') { analysis.modeUsage.plan++; } else { analysis.modeUsage.agent++; }
 			for (const toolCall of turn.toolCalls) {
 				analysis.toolCalls.total++;
-				analysis.toolCalls.byTool[toolCall.toolName] = (analysis.toolCalls.byTool[toolCall.toolName] || 0) + 1;
+				addKeyedCount(analysis.toolCalls.byTool, toolCall.toolName, 1);
 			}
 			for (const mcp of turn.mcpTools) {
 				analysis.mcpTools.total++;
 				const server = lookupMcpServerName(mcp.server, ctx.toolNameMap) ?? mcp.server;
-				analysis.mcpTools.byServer[server] = (analysis.mcpTools.byServer[server] || 0) + 1;
-				analysis.mcpTools.byTool[mcp.tool] = (analysis.mcpTools.byTool[mcp.tool] || 0) + 1;
+				addKeyedCount(analysis.mcpTools.byServer, server, 1);
+				addKeyedCount(analysis.mcpTools.byTool, mcp.tool, 1);
 			}
 		}
 		// Model switching is tracked per API request (each carries its modelInfo).

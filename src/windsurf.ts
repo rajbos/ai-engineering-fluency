@@ -10,6 +10,7 @@ import * as path from 'path';
 import * as os from 'os';
 import type { ModelUsage, SessionFileDetails } from './types';
 import type { UriLike } from './opencode';
+import { addKeyedCount } from './utils/protoGuard';
 
 /** Minimal view of an installed editor extension, as needed to reach the Windsurf language server. */
 export interface WindsurfExtensionLike {
@@ -755,7 +756,7 @@ export class WindsurfDataAccess {
 		for (const step of steps) {
 			const label = WindsurfDataAccess.TOOL_STEP_LABELS[step.type];
 			if (!label) { continue; }
-			byTool[label] = (byTool[label] || 0) + 1;
+			addKeyedCount(byTool, label, 1);
 			total++;
 		}
 		return { total, byTool };

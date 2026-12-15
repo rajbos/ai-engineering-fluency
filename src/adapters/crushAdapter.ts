@@ -6,6 +6,7 @@ import { CrushDataAccess } from '../crush';
 import { createEmptyContextRefs } from '../tokenEstimation';
 import { createEmptySessionUsageAnalysis, applyModelTierClassification } from '../usageAnalysis';
 import { withErrorRecoverySync } from '../utils/errors';
+import { addKeyedCount } from '../utils/protoGuard';
 
 export class CrushAdapter implements IEcosystemAdapter, IDiscoverableEcosystem, IAnalyzableEcosystem {
 	readonly id = 'crush';
@@ -220,7 +221,7 @@ export class CrushAdapter implements IEcosystemAdapter, IDiscoverableEcosystem, 
 			if (part?.type !== 'tool_call' || !part?.data?.name) { continue; }
 			analysis.toolCalls.total++;
 			const toolName = part.data.name as string;
-			analysis.toolCalls.byTool[toolName] = (analysis.toolCalls.byTool[toolName] || 0) + 1;
+			addKeyedCount(analysis.toolCalls.byTool, toolName, 1);
 		}
 	}
 

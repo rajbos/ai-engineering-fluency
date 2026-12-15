@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
@@ -45,4 +45,33 @@ test("pilot fixtures are available to Git and match the expected synthetic total
   const spec = readFileSync(new URL("../../../evals/session-log-data/session-log-data.eval.yaml", import.meta.url), "utf8");
   assert.match(spec, /src: fixtures\/synthetic-session-logs/);
   assert.match(spec, /src: fixtures\/synthetic-usage\/usage-agg-daily\.json/);
+});
+
+// Vally resolves a suite's evals from the repository root, not from paths.evals, and
+// vally lint does not check them: a bare file name matches nothing and the run fails.
+test("every suite the workflow runs lists eval files that exist", () => {
+  const config = readFileSync(`${root}.vally.yaml`, "utf8").replaceAll("\r\n", "\n");
+  const suites = new Map();
+  let suite;
+  for (const line of config.slice(config.indexOf("\nsuites:\n")).split("\n")) {
+    const name = /^ {2}([\w-]+):$/.exec(line)?.[1];
+    const path = /^ {6}- (\S+)$/.exec(line)?.[1];
+    if (name) suites.set(name, (suite = []));
+    else if (path) suite.push(path);
+  }
+  const workflow = readFileSync(new URL("../copilot-evals.yml", import.meta.url), "utf8");
+  const used = [...workflow.matchAll(/^ +- suite: (\S+)\r?$/gm)].map((match) => match[1]);
+  assert.ok(used.length > 0, "The workflow matrix names no suites");
+  for (const name of used) {
+    assert.ok(suites.get(name)?.length, `Suite ${name} lists no evals in .vally.yaml`);
+    for (const path of suites.get(name)) assert.ok(existsSync(`${root}${path}`), `${name}: ${path} does not exist`);
+  }
+});
+
+// github/evals-action accepts pull_request, push, workflow_dispatch and workflow_run only.
+test("the evaluate job runs on workflow_dispatch, never directly on schedule", () => {
+  const workflow = readFileSync(new URL("../copilot-evals.yml", import.meta.url), "utf8").replaceAll("\r\n", "\n");
+  const condition = /\n {2}evaluate:\n(?: {4}.*\n)*? {4}if: (.*)\n/.exec(workflow)?.[1];
+  assert.match(condition ?? "", /github\.event_name == 'workflow_dispatch'/);
+  assert.doesNotMatch(condition, /schedule/);
 });

@@ -9,6 +9,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import catalog from './codeNavTools.json';
+import { isLocalProbeTarget } from './localProbePath';
 
 export interface CodeNavTool {
 	id: string;
@@ -26,7 +27,9 @@ export interface DetectedCodeNavTool extends CodeNavTool {
 /** Every tool the tip can suggest, in catalog order. */
 export const CODE_NAV_TOOLS: CodeNavTool[] = catalog.tools.map(({ id, name, url }) => ({ id, name, url }));
 
+/** A workspace can hold a symlink to a network share; such a marker counts as absent, untouched (PA-02). */
 async function exists(target: string): Promise<boolean> {
+	if (!(await isLocalProbeTarget(target))) { return false; }
 	try { await fs.promises.access(target); return true; } catch { return false; }
 }
 
@@ -36,6 +39,7 @@ async function exists(target: string): Promise<boolean> {
  */
 async function configNamesServer(file: string, servers: string[]): Promise<boolean> {
 	let text: string;
+	if (!(await isLocalProbeTarget(file))) { return false; }
 	try { text = await fs.promises.readFile(file, 'utf8'); } catch { return false; }
 	const lower = text.toLowerCase();
 	return servers.some(server => {

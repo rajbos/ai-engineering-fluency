@@ -30,6 +30,8 @@
 /** Sanity bound (characters) on any bearer token; real GitHub tokens are far shorter. */
 export const MAX_BEARER_TOKEN_LENGTH = 4096;
 
+import { isUploadTokenFormat } from './uploadTokens.js';
+
 const GITHUB_PREFIXED_TOKEN = /^gh[pousr]_[A-Za-z0-9._-]{36,}$/;
 const GITHUB_FINE_GRAINED_PAT = /^github_pat_[A-Za-z0-9_]{36,}$/;
 
@@ -39,10 +41,15 @@ export function isPlausibleGitHubToken(token: string): boolean {
 	return GITHUB_PREFIXED_TOKEN.test(token) || GITHUB_FINE_GRAINED_PAT.test(token);
 }
 
-/** What kind of bearer token a request carries; `invalid` is refused without any lookup. */
-export type BearerTokenKind = 'github' | 'invalid';
+/**
+ * What kind of bearer token a request carries: `upload` is a server-issued upload token
+ * (`aef_`, resolved locally, never sent to GitHub), `github` a GitHub-shaped token, and
+ * `invalid` is refused without any lookup.
+ */
+export type BearerTokenKind = 'upload' | 'github' | 'invalid';
 
 /** Classifies a bearer token by shape only (no I/O, no budget). */
 export function classifyBearerToken(token: string): BearerTokenKind {
+	if (isUploadTokenFormat(token)) return 'upload';
 	return isPlausibleGitHubToken(token) ? 'github' : 'invalid';
 }

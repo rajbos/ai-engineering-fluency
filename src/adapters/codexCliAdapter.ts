@@ -11,6 +11,7 @@ import type {
 import type { CodexCliDataAccess, CodexRolloutSummary } from '../codexcli';
 import { createEmptyContextRefs } from '../tokenEstimation';
 import { createEmptySessionUsageAnalysis, applyModelTierClassification } from '../usageAnalysis';
+import { addKeyedCount } from '../utils/protoGuard';
 
 /**
  * Adapter for the OpenAI Codex CLI (terminal coding agent, https://github.com/openai/codex).
@@ -162,8 +163,9 @@ export class CodexCliAdapter implements IEcosystemAdapter, IDiscoverableEcosyste
 		analysis.modeUsage.cli += summary.userMessages.length;
 		analysis.toolCalls.total = summary.toolCalls.length;
 		for (const tc of summary.toolCalls) {
-			const name = ctx.toolNameMap[tc.name] || tc.name;
-			analysis.toolCalls.byTool[name] = (analysis.toolCalls.byTool[name] || 0) + 1;
+			// Own entries only: `toolNameMap['constructor']` is the inherited Object function.
+			const name = (Object.hasOwn(ctx.toolNameMap, tc.name) && ctx.toolNameMap[tc.name]) || tc.name;
+			addKeyedCount(analysis.toolCalls.byTool, name, 1);
 		}
 		// One request per assistant message, attributed to the model active at that point.
 		const models = summary.assistantMessages.map(m => m.model).filter(m => m !== 'unknown');

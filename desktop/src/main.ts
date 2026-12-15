@@ -12,6 +12,7 @@ import { checkForUpdates, getUpdateState, installUpdate, startUpdateChecks } fro
 import { DesktopTeamServerSync, isGitHubSignInConfigured, type TeamServerStatus } from './teamServer';
 import { buildTeamServerPageHtml } from './teamServerPage';
 import { DISPLAY_SETTING_KEYS, readDisplaySettings, writeDisplaySettings, type DisplaySettings } from './displaySettings';
+import { buildTrayStatus } from './trayStatus';
 import {
     discoverSessionFiles,
     calculateDetailedStats,
@@ -324,7 +325,7 @@ async function loadStats(): Promise<DetailedStats> {
                 }));
             },
             // A refresh may have stored fresher stats while this ran; prefer those.
-            (stats) => { cachedStats ??= stats; },
+            (stats) => { cachedStats ??= stats; refreshTrayStatus(); },
         );
     }
     return cachedStats;
@@ -513,6 +514,7 @@ function expireCachesOnDateChange(): void {
         heldStats = null;
         heldUsageStats = null;
         heldCustomizationMatrix = null;
+        refreshTrayStatus(); // yesterday's totals must not stay in the tray as today's
         // A calculation that started yesterday must not cache yesterday's
         // totals under today's day: make its generation check fail so it retries.
         dataGeneration++;
@@ -657,6 +659,7 @@ async function refreshStatsNow(): Promise<void> {
         cachedChartPayload = null;
         cachedViewStats = null;
         cachedEfficiencyPayload = null;
+        refreshTrayStatus();
         await saveCache();
     } finally {
         isRefreshing = false;
@@ -1057,7 +1060,6 @@ function panelMenuItems(): Electron.MenuItemConstructorOptions[] {
 
 function createTray(): Tray {
     const t = new Tray(resolveAppIcon());
-    t.setToolTip('AI Engineering Fluency');
     updateTrayMenu(t);
 
     t.on('double-click', () => showPanel(currentPanel));
@@ -1103,8 +1105,26 @@ function refreshMenus(): void {
 const RELEASES_URL = 'https://github.com/rajbos/ai-engineering-fluency/releases';
 const NEW_ISSUE_URL = 'https://github.com/rajbos/ai-engineering-fluency/issues/new';
 
+/**
+ * The tray's counterpart of the VS Code status bar item (trayStatus.ts): today's and the last
+ * 30 days' tokens, from the current stats or, while they are rebuilt, the last complete ones.
+ */
+function currentTrayStatus() {
+    return buildTrayStatus(cachedStats ?? heldStats, { compactNumbers: getDisplaySettings().compactNumbers, locale: app.getLocale() });
+}
+
+/** Repaints the tray's usage line and tooltip after the stats change. */
+function refreshTrayStatus(): void {
+    if (tray) { updateTrayMenu(tray); }
+}
+
 function updateTrayMenu(t: Tray): void {
+    const status = currentTrayStatus();
+    t.setToolTip(status.tooltip);
     const menu = Menu.buildFromTemplate([
+        // Like a click on the status bar item in VS Code, the usage line opens Details.
+        { label: status.menuLabel, click: () => showPanel('details') },
+        { type: 'separator' },
         ...panelMenuItems(),
         { type: 'separator' },
         {
@@ -1207,6 +1227,8 @@ function registerTeamServerIpc(sync: DesktopTeamServerSync): void {
         status: sync.getStatus(),
         signedIn: sync.isSignedIn(),
         signInConfigured: isGitHubSignInConfigured(),
+        // Only whether one is set: the token itself never goes back to the renderer.
+        uploadTokenSet: sync.hasUploadToken(),
     });
     ipcMain.handle('team-server:load', (event) => fromTeamServerWindow(event) ? loadPayload() : undefined);
     ipcMain.handle('team-server:save', (event, settings: unknown) => {
@@ -1227,6 +1249,11 @@ function registerTeamServerIpc(sync: DesktopTeamServerSync): void {
         return true;
     });
     ipcMain.handle('team-server:sign-out', (event) => { if (fromTeamServerWindow(event)) { sync.signOut(); } });
+    ipcMain.handle('team-server:set-upload-token', (event, token: unknown) => {
+        if (!fromTeamServerWindow(event)) { return { error: 'Not allowed.' }; }
+        return sync.setUploadToken(token);
+    });
+    ipcMain.handle('team-server:clear-upload-token', (event) => { if (fromTeamServerWindow(event)) { sync.clearUploadToken(); } });
     ipcMain.handle('team-server:sync-now', async (event) => fromTeamServerWindow(event) ? sync.syncNow() : undefined);
 }
 

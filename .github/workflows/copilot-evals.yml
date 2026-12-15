@@ -8,18 +8,44 @@ on:
         required: true
         type: boolean
         default: false
+  # github/evals-action rejects schedule events, so the weekly run only dispatches this
+  # workflow again (see weekly-dispatch) and the evals run under workflow_dispatch.
   schedule:
     - cron: '45 6 * * 3' # Weekly Wednesday at 06:45 UTC
+  # Model-free lint only: the evaluate job never runs on pull_request.
+  pull_request:
+    paths:
+      - 'evals/**'
+      - '.vally.yaml'
+      - '.github/skills/session-log-data/**'
+      - '.github/skills/pr-risk-review/**'
+      - '.github/workflows/copilot-evals.yml'
+      - '.github/workflows/scripts/copilot-evals.test.mjs'
 
 permissions:
   contents: read
 
+# PR lint runs get one group per PR, and a newer push cancels the older run.
+# Scheduled and dispatched runs share one group and are never cancelled.
 concurrency:
-  group: copilot-evals-${{ github.workflow }}
-  cancel-in-progress: false
+  group: copilot-evals-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'model' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  weekly-dispatch:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # Start this workflow through workflow_dispatch; nothing is checked out.
+    steps:
+      - name: Start the weekly model-backed run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run copilot-evals.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f confirm_model_run=true
+
   lint:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -43,6 +69,13 @@ jobs:
         env:
           VALLY_TELEMETRY_OPTOUT: '1'
 
+      # AG-01 in docs/SECURITY-TESTING.md. Lint validates every grader's config;
+      # this folder also holds a session-log-data spec, linted here too.
+      - name: Lint the prompt-injection eval specs (no model calls)
+        run: npm exec --yes --ignore-scripts --package=@microsoft/vally-cli@0.21.0 -- vally lint .github/skills/pr-risk-review --eval-spec evals/prompt-injection --strict
+        env:
+          VALLY_TELEMETRY_OPTOUT: '1'
+
   unconfirmed-manual-run:
     if: github.event_name == 'workflow_dispatch' && (!inputs.confirm_model_run || github.ref != format('refs/heads/{0}', github.event.repository.default_branch))
     runs-on: ubuntu-latest
@@ -55,26 +88,37 @@ jobs:
 
   evaluate:
     needs: lint
-    if: needs.lint.result == 'success' && (github.event_name == 'schedule' || (inputs.confirm_model_run && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)))
+    # workflow_dispatch only: github/evals-action fails on schedule events.
+    if: needs.lint.result == 'success' && github.event_name == 'workflow_dispatch' && inputs.confirm_model_run && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
       copilot-requests: write
+    # One job per .vally.yaml suite, one at a time, each with its own report.
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - suite: session-log-data-smoke
+            report-id: copilot-evals-pilot
+          - suite: prompt-injection
+            report-id: copilot-evals-prompt-injection
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Run the synthetic session-log-data suite
+      - name: Run the synthetic ${{ matrix.suite }} suite
         id: pilot
         uses: github/evals-action@cd81fcdd4c5c9155d7324ff2e4e77ad805bc8d46 # v0.2.1
         with:
           command: run
           working-directory: .
-          suite: session-log-data-smoke
-          report-id: copilot-evals-pilot
+          suite: ${{ matrix.suite }}
+          report-id: ${{ matrix.report-id }}
           vally-version: '0.21.0'
           model: claude-sonnet-5.5
           runs: 1

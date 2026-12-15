@@ -15,6 +15,8 @@
  * the process lifetime, so a transient failure doesn't strand it on the expensive fallback.
  */
 
+import { SCHEMA_HAS_VIEW_SQL } from './sqliteSchemaGuard';
+
 export type NodeSqliteModule = typeof import('node:sqlite');
 
 /** Bound query parameter types accepted by both the node:sqlite and sql.js backends. */
@@ -91,6 +93,12 @@ export class ReadOnlySqliteReader {
 		try {
 			db = new mod.DatabaseSync(dbPath, { ...READ_ONLY_OPEN_OPTIONS });
 			db.exec(READ_ONLY_CONNECTION_PRAGMAS);
+			// A view could hide an endless query behind a table name; the sql.js fallback drops
+			// views from its in-memory copy, so hand such a db over to it (PA-01).
+			if (db.prepare(SCHEMA_HAS_VIEW_SQL).get()) {
+				this.demote(dbPath);
+				return null;
+			}
 			return db.prepare(sql).all(...(params as import('node:sqlite').SQLInputValue[])) as Array<Record<string, unknown>>;
 		} catch {
 			this.demote(dbPath);

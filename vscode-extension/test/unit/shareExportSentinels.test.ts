@@ -12,7 +12,8 @@ import * as esbuild from 'esbuild';
 import { JSDOM } from 'jsdom';
 import { calculateMaturityScores } from '../../../src/maturityScoring';
 import { buildWrappedData } from '../../../src/wrappedBuilder';
-import type { DetailedStats, PeriodStats, UsageAnalysisPeriod, UsageAnalysisStats, WorkspaceCustomizationMatrix } from '../../../src/types';
+import type { DetailedStats, ModelPricing, PeriodStats, UsageAnalysisPeriod, UsageAnalysisStats, WorkspaceCustomizationMatrix } from '../../../src/types';
+import modelPricingData from '../../../src/modelPricing.json';
 import type { WrappedPeriodData, WrappedRankedItem } from '../../../src/wrappedData';
 import { buildFluencyFeedbackIssueBody, buildFluencyFeedbackIssueUrl } from '../../src/fluencyFeedbackIssue';
 import { buildShareCardData } from '../../src/shareCardData';
@@ -316,5 +317,40 @@ describe('DA-02 Wrapped share outputs', () => {
 		assertNoSentinels('Wrapped summary text', summaryText(period));
 		assertNoSentinels('Wrapped video slides', JSON.stringify(videoSlides(period)));
 		assertNoSentinels('Wrapped video data', JSON.stringify(videoPeriod(period)));
+	});
+});
+
+// ── Wrapped: custom model deployments (no pricing entry) stay out of the shareable outputs ──
+
+describe('DA-02 Wrapped custom model names', () => {
+	const now = new Date(2026, 11, 9, 12, 0, 0);
+	const custom = `customendpoint/Contoso/${SENTINELS.model}-prod`;
+	const usage = {
+		[SENTINELS.model]: { inputTokens: 40_000, outputTokens: 40_000, sessions: 1 },
+		[custom]: { inputTokens: 5_000, outputTokens: 5_000, sessions: 1 },
+		'claude-sonnet-4': { inputTokens: 500, outputTokens: 500, sessions: 1 },
+	};
+	const session = { tokens: 91_000, interactions: 4, modelUsage: usage, mtime: now.getTime(), dailyRollups: { '2026-12-01': { tokens: 91_000, actualTokens: 0, thinkingTokens: 0, interactions: 4, modelUsage: usage } } };
+	const period = (): WrappedPeriodData => buildWrappedData([{ editor: 'VS Code', session, sessionFile: '/a' }], {
+		now, modelPricing: modelPricingData.pricing as unknown as Record<string, ModelPricing>, toolNameMap: {},
+	}).periods.year;
+
+	test('the builder lists the names only unlisted models produce', () => {
+		const names = period().unlistedModelNames ?? [];
+		assert.ok(names.some((name) => /sentinel/i.test(name)), `precondition: the unlisted names include the deployment (${names.join(', ')})`);
+		assert.ok(!names.includes('claude-sonnet-4') && !names.some((name) => /sonnet/i.test(name)), 'a priced model is not unlisted');
+		assert.ok(/sentinel/i.test(JSON.stringify(period().models)), 'precondition: the panel ranking shows the deployment');
+	});
+
+	test('the card, copied text and video keep the priced model and drop the deployment names', () => {
+		const shared = videoPeriod(period());
+		assert.ok(shared.models.length > 0 && shared.models.every((model) => !/sentinel/i.test(model.name)), 'a priced model remains in the ranking');
+		assert.equal(shared.modelCount, period().modelCount, 'the model count stays');
+		const { canvas, drawn } = recordingCanvas();
+		renderShareCard(canvas, shared);
+		assertNoSentinels('Wrapped card with a custom deployment', drawn.join('\n'));
+		assertNoSentinels('Wrapped copy text with a custom deployment', summaryText(shared));
+		assertNoSentinels('Wrapped video with a custom deployment', JSON.stringify(videoSlides(period())));
+		assertNoSentinels('Wrapped video data with a custom deployment', JSON.stringify(videoPeriod(period())));
 	});
 });

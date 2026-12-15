@@ -410,7 +410,7 @@ export class ClaudeCodeDataAccess {
 		// Untrusted `model` string from parsed session JSON — refuse keys that would
 		// resolve through the prototype chain instead of an own property (see protoGuard.ts).
 		if (isUnsafeObjectKey(model)) { return; }
-		if (!modelUsage[model]) {
+		if (!Object.hasOwn(modelUsage, model) || !modelUsage[model]) {
 			modelUsage[model] = { inputTokens: 0, outputTokens: 0, sessions: 0 };
 		}
 

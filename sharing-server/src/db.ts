@@ -14,6 +14,10 @@ export interface UserRow {
 	last_seen_at: string | null;
 	is_admin: number;
 	fluency_score_json: string | null;
+	/** Last time ALLOWED_GITHUB_ORG membership was confirmed with GitHub (UTC `datetime('now')`). */
+	org_verified_at?: string | null;
+	/** Bumped to revoke every dashboard session cookie of this user (see sessionUser.ts). */
+	session_epoch: number;
 }
 
 export interface UserUsageSummary {
@@ -514,6 +518,33 @@ function initSchema(db: DatabaseSync): void {
 	if (!userCols.some(c => c.name === 'fluency_score_json')) {
 		db.exec('ALTER TABLE users ADD COLUMN fluency_score_json TEXT');
 	}
+	// When ALLOWED_GITHUB_ORG membership was last confirmed with GitHub (migration for existing
+	// DBs). Server-issued upload tokens are only honoured while this is recent enough; see
+	// uploadTokens.ts.
+	if (!userCols.some(c => c.name === 'org_verified_at')) {
+		db.exec('ALTER TABLE users ADD COLUMN org_verified_at TEXT');
+	}
+
+	// Server-issued, revocable upload tokens (bearer auth for /api). Only the SHA-256 of the
+	// token is stored; the token itself is shown to its owner once and never persisted.
+	db.exec(`
+		CREATE TABLE IF NOT EXISTS upload_tokens (
+			id            INTEGER PRIMARY KEY,
+			user_id       INTEGER NOT NULL REFERENCES users(id),
+			token_hash    TEXT NOT NULL UNIQUE,
+			token_hint    TEXT NOT NULL,
+			label         TEXT NOT NULL,
+			created_at    TEXT NOT NULL DEFAULT (datetime('now')),
+			last_used_at  TEXT,
+			expires_at    TEXT,
+			revoked_at    TEXT
+		);
+		CREATE INDEX IF NOT EXISTS idx_upload_tokens_user ON upload_tokens(user_id);
+	`);
+	// Session revocation (SS-01): a cookie is valid only while its `ver` claim equals this value.
+	if (!userCols.some(c => c.name === 'session_epoch')) {
+		db.exec('ALTER TABLE users ADD COLUMN session_epoch INTEGER NOT NULL DEFAULT 0');
+	}
 
 	// Repo AI-spend reports from the GitHub Action (docs/specs/pr-ai-cost-action.md). Additive
 	// table: repo-level aggregates keyed by uploader, one row per (user, repo, period, pr).
@@ -847,6 +878,14 @@ export function upsertUser(
 
 export function getUserById(id: number): UserRow | undefined {
 	return getDb().prepare('SELECT * FROM users WHERE id = ?').get(id) as unknown as UserRow | undefined;
+}
+
+/** Invalidates every session cookie issued to `userId` so far; returns the new epoch. */
+export function bumpSessionEpoch(userId: number): number {
+	const row = getDb()
+		.prepare('UPDATE users SET session_epoch = session_epoch + 1 WHERE id = ? RETURNING session_epoch')
+		.get(userId) as { session_epoch: number } | undefined;
+	return row?.session_epoch ?? 0;
 }
 
 export function getUserByGithubId(githubId: number): UserRow | undefined {

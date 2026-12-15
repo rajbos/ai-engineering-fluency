@@ -6,7 +6,7 @@ import * as fs from 'fs';
 import type { ModelUsage, TokenEstimator } from './types';
 import { applyDelta, isJsonlContent, isUuidPointerFile, getModelFromRequest, isCopilotAutoRequest, estimateTokensFromText, extractPerRequestUsageFromRawLines, extractSubAgentData, extractResponseItemText } from './tokenEstimation';
 import { extractCopilotCliSessionId, getCopilotCliExactUsage } from './copilotCliOtel';
-import { isUnsafeObjectKey } from './utils/protoGuard';
+import { addKeyedCount, isUnsafeObjectKey } from './utils/protoGuard';
 import { applyCliShutdownMetrics, createCliShutdownAccumulator, type CliShutdownAccumulator, type CliShutdownModelMetricsEntry } from './cliShutdownMetrics';
 import { applyCliUsageRecord, createCliUsageRecordAccumulator, inFileUsageWins, pickCliInFileUsage, readCliInFileUsage, type CliUsageRecordAccumulator } from './cliUsageRecords';
 import { DeltaSessionState, ParsedSessionJson, ResponseItemRaw, SessionRequestRaw, UsageAnalysisDeps, isParsedSessionJson } from './usageAnalysisTypes';
@@ -59,7 +59,7 @@ export function accumulateSubAgentTokenUsage(
 			const saModel = subAgent.modelName || baseModel;
 			// Untrusted `modelName` string from parsed session JSON — see protoGuard.ts.
 			if (isUnsafeObjectKey(saModel)) { continue; }
-			if (!modelUsage[saModel]) { modelUsage[saModel] = { inputTokens: 0, outputTokens: 0, sessions: 0 }; }
+			if (!Object.hasOwn(modelUsage, saModel) || !modelUsage[saModel]) { modelUsage[saModel] = { inputTokens: 0, outputTokens: 0, sessions: 0 }; }
 			if (subAgent.prompt) { modelUsage[saModel].inputTokens += estimateTokensFromText(subAgent.prompt, saModel, tokenEstimators); }
 			if (subAgent.result) { modelUsage[saModel].outputTokens += estimateTokensFromText(subAgent.result, saModel, tokenEstimators); }
 		}
@@ -88,7 +88,7 @@ export function _gmusHandleAssistantMessage(event: any, model: string, state: Gm
 	const realOutput = typeof event.data?.outputTokens === 'number' ? event.data.outputTokens : 0;
 	if (realOutput > 0) {
 		if (!state.cliRealOutputByModel) { state.cliRealOutputByModel = {}; }
-		state.cliRealOutputByModel[model] = (state.cliRealOutputByModel[model] ?? 0) + realOutput;
+		addKeyedCount(state.cliRealOutputByModel, model, realOutput);
 	} else if (event.data?.content) {
 		modelUsage[model].outputTokens += estimateTokensFromText(event.data.content, model, deps.tokenEstimators);
 	}
@@ -178,7 +178,7 @@ export function _gmusProcessJsonlLine(event: any, state: GmusJsonlState, modelUs
 	const model = event.data?.model || event.model || state.defaultModel;
 	// Untrusted `model` string from parsed session JSONL — see protoGuard.ts.
 	if (isUnsafeObjectKey(model)) { return; }
-	if (!modelUsage[model]) { modelUsage[model] = { inputTokens: 0, outputTokens: 0, sessions: 0 }; }
+	if (!Object.hasOwn(modelUsage, model) || !modelUsage[model]) { modelUsage[model] = { inputTokens: 0, outputTokens: 0, sessions: 0 }; }
 	if (!state.isDeltaBased) { _gmusProcessCliEventLine(event, model, state, modelUsage, deps); }
 }
 
@@ -219,7 +219,7 @@ export function _gmusProcessDeltaRequest(request: SessionRequestRaw, defaultMode
 	const requestModel = getModelFromRequest(request, deps.modelPricing, defaultModel);
 	// Untrusted `modelId` string from parsed session JSON — see protoGuard.ts.
 	if (isUnsafeObjectKey(requestModel)) { return; }
-	if (!modelUsage[requestModel]) { modelUsage[requestModel] = { inputTokens: 0, outputTokens: 0, sessions: 0 }; }
+	if (!Object.hasOwn(modelUsage, requestModel) || !modelUsage[requestModel]) { modelUsage[requestModel] = { inputTokens: 0, outputTokens: 0, sessions: 0 }; }
 	const before = { ...modelUsage[requestModel] };
 	if (!tryExtractExactTokenUsage(request, requestModel, modelUsage)) {
 		_gmusEstimateDeltaRequestTokens(request, requestModel, modelUsage, deps);
@@ -249,7 +249,7 @@ export function _gmusDeltaFallbackExtraction(lines: string[], state: GmusJsonlSt
 		const requestModel = getModelFromRequest(request, deps.modelPricing, state.defaultModel);
 		// Untrusted `modelId` string from parsed session JSON — see protoGuard.ts.
 		if (isUnsafeObjectKey(requestModel)) { continue; }
-		if (!modelUsage[requestModel]) { modelUsage[requestModel] = { inputTokens: 0, outputTokens: 0, sessions: 0 }; }
+		if (!Object.hasOwn(modelUsage, requestModel) || !modelUsage[requestModel]) { modelUsage[requestModel] = { inputTokens: 0, outputTokens: 0, sessions: 0 }; }
 		const before = { ...modelUsage[requestModel] };
 		modelUsage[requestModel].inputTokens += extracted.promptTokens;
 		modelUsage[requestModel].outputTokens += extracted.outputTokens;
@@ -310,7 +310,7 @@ export function _gmusProcessJsonRequest(request: SessionRequestRaw, modelUsage: 
 	const model = getModelFromRequest(request, deps.modelPricing);
 	// Untrusted `model` string from parsed session JSON — see protoGuard.ts.
 	if (isUnsafeObjectKey(model)) { return; }
-	if (!modelUsage[model]) { modelUsage[model] = { inputTokens: 0, outputTokens: 0, sessions: 0 }; }
+	if (!Object.hasOwn(modelUsage, model) || !modelUsage[model]) { modelUsage[model] = { inputTokens: 0, outputTokens: 0, sessions: 0 }; }
 	const before = { ...modelUsage[model] };
 	if (!tryExtractExactTokenUsage(request, model, modelUsage)) { _gmusProcessJsonRequestEstimate(request, model, modelUsage, deps); }
 	recordAutoRequestUsage(request, modelUsage[model], before);

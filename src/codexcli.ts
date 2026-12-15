@@ -54,6 +54,7 @@ import { SqlJsFileDbCacheBase } from './utils/sqlJsDbCache';
 import type { ModelUsage } from './types';
 import { joinedChildPrefixForComparison, normalizePath } from './utils/pathUtils';
 import { toLocalDayKey } from './utils/dayKeys';
+import { addKeyedCount, isUnsafeObjectKey, ownEntry } from './utils/protoGuard';
 
 
 /** Matches rollout session filenames: rollout-2026-03-19T12-00-00-<uuid>.jsonl */
@@ -587,9 +588,12 @@ export class CodexCliDataAccess extends SqlJsFileDbCacheBase {
 			const dOutput = prev ? Math.max(0, snap.output - prev.output) : snap.output;
 			const dReasoning = prev ? Math.max(0, snap.reasoning - prev.reasoning) : snap.reasoning;
 			if (dInput > 0 || dOutput > 0) {
-				const entry = perModel[snap.model] ?? (perModel[snap.model] = { inputTokens: 0, outputTokens: 0, sessions: 0 });
-				entry.inputTokens += dInput;
-				entry.outputTokens += dOutput;
+				// Untrusted model id from the rollout file — see protoGuard.ts.
+				const entry = ownEntry(perModel, snap.model, () => ({ inputTokens: 0, outputTokens: 0, sessions: 0 }));
+				if (entry) {
+					entry.inputTokens += dInput;
+					entry.outputTokens += dOutput;
+				}
 			}
 			thinking += dReasoning;
 			prev = snap;
@@ -650,7 +654,7 @@ export class CodexCliDataAccess extends SqlJsFileDbCacheBase {
 			const model = thread?.model || 'unknown';
 			// Only a single total is stored; agent sessions are heavily input-dominated,
 			// so the total is attributed to inputTokens (conservative for cost estimates).
-			return { [model]: { inputTokens: tokens, outputTokens: 0, sessions: 0 } };
+			return isUnsafeObjectKey(model) ? {} : { [model]: { inputTokens: tokens, outputTokens: 0, sessions: 0 } };
 		}
 		const summary = await this.getRolloutSummary(sessionFile);
 		const totals = this.computeTokenTotals(summary);
@@ -658,7 +662,7 @@ export class CodexCliDataAccess extends SqlJsFileDbCacheBase {
 		const est = this.estimateRolloutTokens(summary);
 		if (est.input + est.output + est.thinking === 0) { return {}; }
 		const model = summary.models[summary.models.length - 1] || 'unknown';
-		return { [model]: { inputTokens: est.input, outputTokens: est.output + est.thinking, sessions: 0 } };
+		return isUnsafeObjectKey(model) ? {} : { [model]: { inputTokens: est.input, outputTokens: est.output + est.thinking, sessions: 0 } };
 	}
 
 	/** Session metadata (title, first/last interaction, workspace path). */
@@ -704,7 +708,7 @@ export class CodexCliDataAccess extends SqlJsFileDbCacheBase {
 			const d = new Date(m.timestamp);
 			if (isNaN(d.getTime())) { continue; }
 			const key = toLocalDayKey(d);
-			counts[key] = (counts[key] || 0) + 1;
+			addKeyedCount(counts, key, 1);
 			total++;
 		}
 		if (total === 0) {
