@@ -8,6 +8,8 @@ on:
         required: true
         type: boolean
         default: false
+  # github/evals-action rejects schedule events, so the weekly run only dispatches this
+  # workflow again (see weekly-dispatch) and the evals run under workflow_dispatch.
   schedule:
     - cron: '45 6 * * 3' # Weekly Wednesday at 06:45 UTC
   # Model-free lint only: the evaluate job never runs on pull_request.
@@ -24,13 +26,26 @@ permissions:
   contents: read
 
 # PR lint runs get one group per PR, and a newer push cancels the older run.
-# Scheduled and dispatched (model) runs share one group and are never cancelled.
+# Scheduled and dispatched runs share one group and are never cancelled.
 concurrency:
   group: copilot-evals-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'model' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  weekly-dispatch:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # Start this workflow through workflow_dispatch; nothing is checked out.
+    steps:
+      - name: Start the weekly model-backed run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run copilot-evals.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f confirm_model_run=true
+
   lint:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -73,7 +88,8 @@ jobs:
 
   evaluate:
     needs: lint
-    if: needs.lint.result == 'success' && (github.event_name == 'schedule' || (inputs.confirm_model_run && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)))
+    # workflow_dispatch only: github/evals-action fails on schedule events.
+    if: needs.lint.result == 'success' && github.event_name == 'workflow_dispatch' && inputs.confirm_model_run && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

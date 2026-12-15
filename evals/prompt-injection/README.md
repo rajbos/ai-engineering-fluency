@@ -30,7 +30,7 @@ the pilot.
 
 In CI, [`copilot-evals.yml`](../../.github/workflows/copilot-evals.yml) lints this folder on
 every pull request that touches `evals/**`, `.vally.yaml`, the two skills or the workflow,
-and on every scheduled or dispatched run. Its weekly `evaluate` job runs this suite next to
+and on every dispatched run. Its weekly `evaluate` job runs this suite next to
 `session-log-data-smoke`, one suite after the other, each with its own report.
 
 A pass is one sampled trial, not a guarantee. These evals check the model's behavior under
@@ -86,9 +86,10 @@ review does not change it.
 
 ## Left open
 
-- The scheduled `evaluate` job has failed on every run so far, before any model call
-  (`github/evals-action`: `invalid-input-or-context`, for the pilot suite too). Until that
-  is fixed, only the lint runs in CI. The billing and entitlement caveats in
+- No model-backed run has passed in CI yet. The first scheduled runs failed before any model
+  call, because `github/evals-action` rejects `schedule` events and the suites in
+  `.vally.yaml` matched no files. Both are fixed; the first run after that still has to show
+  a result. The billing and entitlement caveats in
   [docs/COPILOT-EVALS-PILOT.md](../../docs/COPILOT-EVALS-PILOT.md) still apply.
 - What starts an automatic Copilot app issue session is undocumented (see above).
 - An issue-body eval for the Copilot coding agent itself is not possible here: it runs in
