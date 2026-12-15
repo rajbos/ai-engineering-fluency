@@ -1325,7 +1325,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 	public ecosystems!: IEcosystemAdapter[];
 	cacheManager!: CacheManager;
 	private hookManager!: HookManager;
-	private readonly copilotAppData = new CopilotAppDataAccess();
+	readonly copilotAppData = new CopilotAppDataAccess();
 
 	private get usageAnalysisDeps(): UsageAnalysisDeps {
 		return toUsageAnalysisDeps(this.analyzerDeps);
@@ -3034,7 +3034,7 @@ class CopilotTokenTracker implements vscode.Disposable {
 	}
 
 	/** Opens the view, tab and section a View index entry points at. */
-	private async openViewIndexEntry(entryId: string): Promise<void> {
+	public async openViewIndexEntry(entryId: string): Promise<void> {
 		const entry = findViewIndexEntry(entryId);
 		if (!entry) {
 			this.warn(`View index: unknown entry id "${entryId}"`);

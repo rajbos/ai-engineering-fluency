@@ -59,6 +59,8 @@ export interface WrappedSessionInput {
 	session: SessionFileCache;
 	/** The session's file or virtual path; identifies sub-agent transcripts and de-duplicates multi-day sessions. */
 	sessionFile?: string;
+	/** Name of the scheduled automation this session is a run of, when the host knows it is one: a run is not a request the user typed. */
+	automation?: string;
 }
 
 export interface WrappedBuildOptions {
@@ -141,18 +143,37 @@ export function dailyFractionsOf(input: WrappedSessionInput): Record<string, num
 	return fractions;
 }
 
+/** Where a session lands in the review. */
+export interface WrappedSessionPlacement {
+	tokens: number;
+	/** Each active day's share of the session's tokens. */
+	dailyFractions: Record<string, number>;
+	/** The day its habit figures and takeaways are attributed to. */
+	lastDay: string;
+	/** A session of its own, as opposed to a sub-agent transcript that only adds tokens. */
+	countsAsSession: boolean;
+}
+
+/** Places a session in the review, or null when it adds nothing to the totals or has no day to land on. */
+export function placeWrappedSession(input: WrappedSessionInput): WrappedSessionPlacement | null {
+	const { session } = input;
+	const tokens = preferActualTokens(session.actualTokens, session.tokens);
+	const countable = { tokens, interactions: session.interactions, file: input.sessionFile };
+	if (!sessionContributesToTotals(countable)) { return null; }
+	const dailyFractions = dailyFractionsOf(input);
+	const lastDay = Object.keys(dailyFractions).sort().at(-1);
+	return lastDay ? { tokens, dailyFractions, lastDay, countsAsSession: sessionCountsAsSession(countable) } : null;
+}
+
 /** Folds every session into the per-day map and keeps the reduced form the habit figures need. */
 function collectSessions(inputs: readonly WrappedSessionInput[]): { days: DailyTokenStats[]; habitSessions: HabitSession[] } {
 	const dailyStatsMap = new Map<string, DailyTokenStats>();
 	const habitSessions: HabitSession[] = [];
 	for (const input of inputs) {
 		const { session } = input;
-		const tokens = preferActualTokens(session.actualTokens, session.tokens);
-		const countable = { tokens, interactions: session.interactions, file: input.sessionFile };
-		if (!sessionContributesToTotals(countable)) { continue; }
-		const dailyFractions = dailyFractionsOf(input);
-		const lastDay = Object.keys(dailyFractions).sort().at(-1);
-		if (!lastDay) { continue; }
+		const placement = placeWrappedSession(input);
+		if (!placement) { continue; }
+		const { tokens, dailyFractions, lastDay, countsAsSession } = placement;
 		addSessionToDailyStats(dailyStatsMap, {
 			editorType: input.editor,
 			repository: session.repository,
@@ -168,7 +189,7 @@ function collectSessions(inputs: readonly WrappedSessionInput[]): { days: DailyT
 		habitSessions.push({
 			lastDay,
 			tokens,
-			countsAsSession: sessionCountsAsSession(countable),
+			countsAsSession,
 			firstInteractionMs: session.firstInteraction ? Date.parse(session.firstInteraction) : NaN,
 			subAgentCalls: session.subAgentCalls ?? 0,
 			truncations: session.truncationCount ?? 0,

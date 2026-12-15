@@ -11,11 +11,12 @@ import { buildSlides, slideSeconds, type WrappedSlide } from './slides';
  * one; skill and MCP server names go too, because people name those after their projects. A tool
  * the name map does not know keeps its raw id in the tools ranking, and a raw MCP tool id
  * (`mcp__<server>__<tool>`) carries its server's name, so those entries go as well, and so do model
- * names only unlisted models produce. The counts stay.
+ * names only unlisted models produce. The counts stay. The takeaways go as a whole: they are advice
+ * for the person the review is about, and they can name a repository or a tool.
  */
 export function videoPeriod(period: WrappedPeriodData): WrappedPeriodData {
 	const tools = period.habits.tools.filter(tool => !isMcpTool(tool.name));
-	return { ...period, ...withoutUnlistedModels(period), repositories: [], habits: { ...period.habits, tools, skills: [], mcpServers: [] } };
+	return { ...period, ...withoutUnlistedModels(period), repositories: [], takeaways: [], habits: { ...period.habits, tools, skills: [], mcpServers: [] } };
 }
 
 /**

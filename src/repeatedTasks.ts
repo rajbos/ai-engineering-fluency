@@ -268,18 +268,54 @@ export function detectRepeatedTasks(inputs: RepeatedTaskInput[]): RepeatedTaskCl
 	return clusterMembers(members);
 }
 
+/**
+ * The prompts in the order they are clustered: by session file, so identical data clusters
+ * identically across refreshes even when session discovery order varies by adapter/OS.
+ */
+function inClusteringOrder(members: readonly TaskMember[]): TaskMember[] {
+	return members.slice().sort((a, b) => a.input.session.file.localeCompare(b.input.session.file));
+}
+
 /** Cluster already-normalized prompts (see detectRepeatedTasks). */
 function clusterMembers(members: readonly TaskMember[]): RepeatedTaskCluster[] {
 	const set: ClusterSet = { clusters: [], byToken: new Map() };
-
-	// Sort by session file so identical data clusters identically across
-	// refreshes even when session discovery order varies by adapter/OS.
-	const sortedMembers = members.slice().sort((a, b) => a.input.session.file.localeCompare(b.input.session.file));
-
-	for (const { input, tokens } of sortedMembers) {
+	for (const { input, tokens } of inClusteringOrder(members)) {
 		assignToCluster(set, input, tokens);
 	}
+	return reportClusters(set);
+}
 
+/** How long the sliced report holds the thread before handing it back, in ms. */
+export const CLUSTER_SLICE_MS = 8;
+
+/** Called between pieces of work: resolves at once, or after a hand-over when the slice is used up. */
+type SliceClock = () => Promise<void> | undefined;
+
+/**
+ * A clock for work done in slices: the function it returns hands the thread back through `pause`
+ * once `sliceMs` have passed since the last hand-over, and has nothing to wait for before that.
+ */
+function sliceClock(pause: () => Promise<void>, sliceMs: number): SliceClock {
+	let sliceStart = Date.now();
+	return () => (Date.now() - sliceStart < sliceMs ? undefined : pause().then(() => { sliceStart = Date.now(); }));
+}
+
+/**
+ * {@link clusterMembers} for a history large enough that clustering it in one go would hold the
+ * thread: the same clusters, with the thread handed back whenever `sliceUsedUp` says so.
+ */
+async function clusterMembersInSlices(members: readonly TaskMember[], sliceUsedUp: SliceClock): Promise<RepeatedTaskCluster[]> {
+	const set: ClusterSet = { clusters: [], byToken: new Map() };
+	for (const { input, tokens } of inClusteringOrder(members)) {
+		assignToCluster(set, input, tokens);
+		const handOver = sliceUsedUp();
+		if (handOver) { await handOver; }
+	}
+	return reportClusters(set);
+}
+
+/** The clusters of a finished set that are large enough to report, largest first. */
+function reportClusters(set: ClusterSet): RepeatedTaskCluster[] {
 	return set.clusters
 		.filter(c => c.members.length >= MIN_CLUSTER_SIZE)
 		.map(c => {
@@ -513,26 +549,72 @@ function toTaskMember(source: RepeatedTaskSessionSource): TaskMember | null {
  */
 export function buildRepeatedTaskReport(
 	sources: readonly RepeatedTaskSessionSource[],
-	options: { scheduledTaskDefinitions?: readonly ScheduledTaskDefinition[]; now?: Date } = {},
+	options: RepeatedTaskReportOptions = {},
 ): RepeatedTaskReport | undefined {
-	const members: TaskMember[] = [];
-	const scheduledRuns: { name: string; platform: ScheduledTaskPlatform; source: RepeatedTaskSessionSource }[] = [];
+	const split = splitScheduledRuns(sources);
+	return assembleReport(clusterMembers(split.members), split, sources, options);
+}
+
+/**
+ * {@link buildRepeatedTaskReport} for a history large enough that clustering it in one go would
+ * hold the thread (a year of sessions takes a few hundred milliseconds): the same report, with the
+ * thread handed back through `pause` every `sliceMs`.
+ */
+export async function buildRepeatedTaskReportInSlices(
+	sources: readonly RepeatedTaskSessionSource[],
+	pause: () => Promise<void>,
+	options: RepeatedTaskReportOptions & { sliceMs?: number } = {},
+): Promise<RepeatedTaskReport | undefined> {
+	const sliceUsedUp = sliceClock(pause, options.sliceMs ?? CLUSTER_SLICE_MS);
+	// Reading the prompts is a good part of the work, so it is done in slices as well.
+	const split: SplitSources = { members: [], scheduledRuns: [] };
 	for (const source of sources) {
-		const scheduled = scheduledRunOf(source);
-		if (scheduled) {
-			scheduledRuns.push({ ...scheduled, source });
-			continue;
-		}
-		const member = toTaskMember(source);
-		if (member) { members.push(member); }
+		addSource(split, source);
+		const handOver = sliceUsedUp();
+		if (handOver) { await handOver; }
 	}
-	const clusters = clusterMembers(members);
+	const clusters = await clusterMembersInSlices(split.members, sliceUsedUp);
+	return assembleReport(clusters, split, sources, options);
+}
+
+export interface RepeatedTaskReportOptions {
+	scheduledTaskDefinitions?: readonly ScheduledTaskDefinition[];
+	now?: Date;
+}
+
+interface ScheduledRun { name: string; platform: ScheduledTaskPlatform; source: RepeatedTaskSessionSource }
+interface SplitSources { members: TaskMember[]; scheduledRuns: ScheduledRun[] }
+
+/** The hand-typed prompts to cluster, apart from the runs of a scheduled task. */
+function splitScheduledRuns(sources: readonly RepeatedTaskSessionSource[]): SplitSources {
+	const split: SplitSources = { members: [], scheduledRuns: [] };
+	for (const source of sources) { addSource(split, source); }
+	return split;
+}
+
+/** Files one session under the scheduled runs or, when it has a usable prompt, under the prompts to cluster. */
+function addSource(split: SplitSources, source: RepeatedTaskSessionSource): void {
+	const scheduled = scheduledRunOf(source);
+	if (scheduled) {
+		split.scheduledRuns.push({ ...scheduled, source });
+		return;
+	}
+	const member = toTaskMember(source);
+	if (member) { split.members.push(member); }
+}
+
+function assembleReport(
+	clusters: RepeatedTaskCluster[],
+	split: SplitSources,
+	sources: readonly RepeatedTaskSessionSource[],
+	options: RepeatedTaskReportOptions,
+): RepeatedTaskReport | undefined {
 	const scheduledTasks = mergeScheduledTasks(
-		summarizeScheduledRuns(scheduledRuns), options.scheduledTaskDefinitions ?? [], options.now ?? new Date(), runSessionLookup(sources));
+		summarizeScheduledRuns(split.scheduledRuns), options.scheduledTaskDefinitions ?? [], options.now ?? new Date(), runSessionLookup(sources));
 	if (clusters.length === 0 && scheduledTasks.length === 0) { return undefined; }
 	return {
 		minClusterSize: MIN_CLUSTER_SIZE,
-		sessionsScanned: members.length,
+		sessionsScanned: split.members.length,
 		clusters,
 		...(scheduledTasks.length > 0 ? { scheduledTasks } : {}),
 	};

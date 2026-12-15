@@ -242,6 +242,9 @@ function wireSlide(period: WrappedPeriodData): void {
 	if (card) { renderShareCard(card, videoPeriod(period)); }
 	document.querySelectorAll<HTMLElement>('[data-open-coverage]').forEach(button => button.addEventListener('click', () => { openCoverage(button); }));
 	document.getElementById('wrapped-feedback')?.addEventListener('click', () => { vscode.postMessage({ command: 'feedback' }); });
+	document.querySelectorAll<HTMLElement>('[data-open-takeaway]').forEach(button => button.addEventListener('click', () => {
+		vscode.postMessage({ command: 'openTakeaway', takeaway: button.dataset.openTakeaway });
+	}));
 	document.getElementById('wrapped-save')?.addEventListener('click', () => {
 		if (!card) { return; }
 		vscode.postMessage({ command: 'saveImage', dataUrl: card.toDataURL('image/png'), fileName: `${fileBaseName(period)}.png` });

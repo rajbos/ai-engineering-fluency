@@ -3,11 +3,12 @@
 // Animated values are rendered with their final text, so a slide reads correctly without any
 // script-driven animation (reduced motion, screenshots); `data-count` tells the shell which
 // numbers to count up and `data-bar` which bars to grow when the slide enters.
-import type { WrappedPeriodData, WrappedRankedItem } from '../../../../src/wrappedData';
+import type { WrappedPeriodData, WrappedRankedItem, WrappedTakeaway } from '../../../../src/wrappedData';
 import { escapeHtml, formatCompact, formatCost, formatDurationShort, formatFixed, formatNumber, formatPercent } from '../shared/formatUtils';
 import { getCurrentLanguage, localize, localizeFormat } from '../shared/localization';
 import type { SceneMood } from './scene';
 import { fluencySlideHtml } from './fluencyRadar';
+import { takeawayContent, type TakeawayContent } from './takeaways';
 import { editorLogoHtml, hasEditorLogo } from '../shared/editorLogos';
 import { CO2_GRAMS_PER_CAR_KM, WATER_LITERS_PER_BATHTUB, WATER_LITERS_PER_MUG, WATER_LITERS_PER_SHOWER_MINUTE } from '../shared/environmentalAnalogies';
 
@@ -25,6 +26,7 @@ export const DEFAULT_SLIDE_SECONDS = 8;
 /** Denser slides (rankings, grids of figures, the radar replay) get time to be read. */
 const SLIDE_SECONDS: Partial<Record<SceneMood, number>> = {
 	skyline: 10, models: 12, tools: 14, places: 14, spend: 14, tasks: 12, craft: 14, planet: 14, archetype: 12, moments: 18, journey: 12, fluency: 15, months: 13,
+	takeaway: 16,
 };
 
 /** How long autoplay keeps a slide on screen, in seconds. */
@@ -470,6 +472,45 @@ function monthsSlide(period: WrappedPeriodData): WrappedSlide {
 	};
 }
 
+/**
+ * One thing to do differently: what happened, the figures behind it, something to try, and (when
+ * the pattern is recent enough to show there) the dashboard where it can be looked into. The same
+ * layout for every takeaway, so the last slides read as one list.
+ */
+function takeawaySlide(takeaway: WrappedTakeaway, content: TakeawayContent, index: number, total: number): WrappedSlide {
+	const position = total > 1
+		? localizeFormat('wrapped.takeaway.kicker.of', formatNumber(index + 1), formatNumber(total))
+		: localize('wrapped.takeaway.kicker');
+	const stats = content.stats.map(item => `<div class="stat" data-reveal><div class="stat-value">${count(item.value, item.format)}</div>`
+		+ `<div class="stat-label">${escapeHtml(item.label)}</div></div>`).join('');
+	// The dashboards show recent sessions only, and some hide the tab or section when they have nothing
+	// to show: a button is offered only when the last 30 days hold the pattern too.
+	const action = takeaway.recent === false
+		? `<p class="footnote takeaway-not-recent" data-reveal>${escapeHtml(localize('wrapped.takeaway.notRecent'))}</p>`
+		: `<p class="actions" data-reveal><button type="button" class="pill-button" data-open-takeaway="${escapeHtml(takeaway.id)}">`
+			+ `<span class="codicon codicon-link-external" aria-hidden="true"></span>${escapeHtml(content.open)}</button></p>`;
+	return {
+		id: 'takeaway',
+		hero: 'none',
+		html: `<p class="kicker" data-reveal>${escapeHtml(position)}</p>`
+			+ `<h2 class="headline" data-reveal>${escapeHtml(content.title)}</h2>`
+			+ `<p class="lead" data-reveal>${escapeHtml(content.body)}</p>`
+			+ `<div class="stats">${stats}</div>`
+			+ `<p class="takeaway-tip" data-reveal><span class="highlight-tag">${escapeHtml(localize('wrapped.takeaway.tip'))}</span>${escapeHtml(content.tip)}</p>`
+			+ action
+			+ `<p class="footnote" data-reveal>${escapeHtml(localize('wrapped.takeaway.private'))}</p>`,
+	};
+}
+
+/** One slide per takeaway this build has words for, numbered among themselves. */
+function takeawaySlides(takeaways: readonly WrappedTakeaway[]): WrappedSlide[] {
+	const known = takeaways.flatMap(takeaway => {
+		const content = takeawayContent(takeaway);
+		return content ? [{ takeaway, content }] : [];
+	});
+	return known.map(({ takeaway, content }, index) => takeawaySlide(takeaway, content, index, known.length));
+}
+
 function summarySlide(): WrappedSlide {
 	return {
 		id: 'summary',
@@ -521,6 +562,8 @@ export function buildSlides(period: WrappedPeriodData): WrappedSlide[] {
 	if (period.fluency) { slides.push({ id: 'fluency', hero: 'none', html: fluencySlideHtml(period.fluency) }); }
 	// The receipts before the wrap-up: month totals to check against the Chart, with the way they were counted.
 	if (period.months.filter(month => month.tokens > 0).length >= 2) { slides.push(monthsSlide(period)); }
+	// The look ahead closes the story: after everything that happened, what to do differently.
+	slides.push(...takeawaySlides(period.takeaways ?? []));
 	slides.push(summarySlide());
 	return slides;
 }

@@ -188,6 +188,109 @@ export interface WrappedModelHighlights {
 	tried: WrappedTriedModel | null;
 }
 
+/**
+ * What a takeaway is about. The webview has the words for each one and the host the dashboard
+ * it opens, so a new id needs both (see `wrapped/takeaways.ts` and `wrappedPanel.ts`).
+ */
+export const WRAPPED_TAKEAWAY_IDS = ['cacheExpiry', 'corrections', 'repeatedPrompts', 'editRework', 'toolFailures', 'askOnly'] as const;
+export type WrappedTakeawayId = typeof WRAPPED_TAKEAWAY_IDS[number];
+
+interface WrappedTakeawayBase {
+	/** How strongly the period points at it, 0-1; the takeaways are ordered by it. */
+	score: number;
+	/**
+	 * Whether the last 30 days show the pattern too. The dashboard a takeaway links to covers recent
+	 * sessions only, so without this there is nothing there to open. Absent means not known.
+	 */
+	recent?: boolean;
+}
+
+/**
+ * Sessions whose prompt cache expired between two requests, so the whole conversation was written
+ * again. The logs record the gap, not its reason: the user stepping away, or a tool or sub-agent
+ * that ran longer than the cache lasts.
+ */
+export interface WrappedCacheExpiryTakeaway extends WrappedTakeawayBase {
+	id: 'cacheExpiry';
+	/** Times the cache lifetime had passed between two requests of a session, and in how many sessions. */
+	breaks: number;
+	sessions: number;
+	/** Tokens that were in the cache and had to be written again. */
+	tokensRewritten: number;
+	/**
+	 * What writing them cost over reading them from the cache, at API list prices; 0 for models
+	 * without a price. Where the split between the five-minute and the one-hour cache is not known,
+	 * the cheaper rate is used, so this never overstates.
+	 */
+	extraCostUsd: number;
+}
+
+/** Times the user stepped in to correct the AI. */
+export interface WrappedCorrectionsTakeaway extends WrappedTakeawayBase {
+	id: 'corrections';
+	corrections: number;
+	sessions: number;
+	/** Corrections the user had to repeat or sharpen. */
+	escalated: number;
+	/** The repository most of them happened in, when one stands out. */
+	topRepository: { name: string; share: number } | null;
+}
+
+/** Sessions that opened with a request the user had made before. */
+export interface WrappedRepeatedPromptsTakeaway extends WrappedTakeawayBase {
+	id: 'repeatedPrompts';
+	/** Sessions that opened with one of the repeated requests. */
+	sessions: number;
+	/** Distinct requests made often enough to count. */
+	requests: number;
+	/** Of those, the ones that come back on a daily, weekly or other regular rhythm. */
+	recurring: number;
+}
+
+/** A model family's share of edit turns that landed without a retry or a self-correction. */
+export interface WrappedEditModel {
+	name: string;
+	oneShotShare: number;
+}
+
+/** Edit turns that went back to a file the AI had just changed. */
+export interface WrappedEditReworkTakeaway extends WrappedTakeawayBase {
+	id: 'editRework';
+	editTurns: number;
+	/** Share (0-1) of edit turns with a retry or a self-correction. */
+	reworkedShare: number;
+	/** The model families that did best and worst, when two have enough edit turns and differ clearly. */
+	best: WrappedEditModel | null;
+	worst: WrappedEditModel | null;
+}
+
+/** The tool whose calls failed most often. */
+export interface WrappedToolFailuresTakeaway extends WrappedTakeawayBase {
+	id: 'toolFailures';
+	tool: string;
+	/** Calls whose log recorded a verdict, and how many of them failed. */
+	calls: number;
+	failed: number;
+	failureShare: number;
+}
+
+/** Nearly every prompt was a question in ask mode. */
+export interface WrappedAskOnlyTakeaway extends WrappedTakeawayBase {
+	id: 'askOnly';
+	/** Share (0-1) of prompts in ask mode, and the prompts that had a mode at all. */
+	askShare: number;
+	interactions: number;
+}
+
+/**
+ * One thing the period's sessions suggest doing differently, with the figures behind it. It can
+ * name a repository or a tool, so it is shown in the panel only and never in the shared card,
+ * video or copied text.
+ */
+export type WrappedTakeaway =
+	| WrappedCacheExpiryTakeaway | WrappedCorrectionsTakeaway | WrappedRepeatedPromptsTakeaway
+	| WrappedEditReworkTakeaway | WrappedToolFailuresTakeaway | WrappedAskOnlyTakeaway;
+
 export interface WrappedPeriodData {
 	id: WrappedPeriodId;
 	/** Calendar year the `year` period covers; absent for the rolling periods. */
@@ -238,6 +341,8 @@ export interface WrappedPeriodData {
 	months: WrappedMonth[];
 	/** Fluency score per quarter; only on the `year` period, and only once a quarter could be scored. */
 	fluency?: WrappedFluency;
+	/** What to do differently, strongest first; empty when nothing stands out. Absent on payloads built before it existed. */
+	takeaways?: WrappedTakeaway[];
 }
 
 export interface WrappedData {

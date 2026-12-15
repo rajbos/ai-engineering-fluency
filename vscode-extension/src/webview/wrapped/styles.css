@@ -514,6 +514,19 @@ body {
 	text-transform: uppercase;
 }
 
+/* The one thing to try on a "What to do differently" slide: set apart from the figures above it. */
+.takeaway-tip {
+	max-width: 40em;
+	margin: clamp(20px, 3.4vh, 36px) 0 0;
+	padding: 14px 18px;
+	border: 1px solid var(--ink-faint);
+	border-left: 3px solid var(--accent-b);
+	border-radius: 12px;
+	background: rgb(255 255 255 / 7%);
+	font-size: clamp(14px, 1.35vw, 18px);
+	transition: border-color 1s ease;
+}
+
 .chip-row {
 	display: flex;
 	flex-wrap: wrap;
@@ -973,6 +986,7 @@ body.vscode-high-contrast .nav-button {
 }
 
 .reduced .kicker,
+.reduced .takeaway-tip,
 .reduced .scene,
 .reduced .pill-button,
 .reduced.wrapped::before,
@@ -982,6 +996,11 @@ body.vscode-high-contrast .nav-button {
 
 .reduced .pulse {
 	animation: none;
+}
+
+body.vscode-high-contrast .takeaway-tip {
+	border-color: var(--ink);
+	background: var(--stage);
 }
 
 body.vscode-high-contrast .month-bar {
