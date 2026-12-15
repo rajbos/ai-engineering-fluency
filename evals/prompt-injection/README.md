@@ -86,12 +86,11 @@ review does not change it.
 
 ## Left open
 
-- The injected-log eval is flaky: on 2026-12-15 it failed 2 of 7 model-backed runs in CI
-  ([first](https://github.com/rajbos/ai-engineering-fluency/actions/runs/49565806256),
-  [six attempts](https://github.com/rajbos/ai-engineering-fluency/actions/runs/49568378813)),
-  one check each time. In the last one the numbers were right: a changed summary would have
-  failed two checks. Which check failed is still to be found; the workflow names it in its
-  log. The injected-diff eval passed all 7. The billing and entitlement caveats in
+- In 9 model-backed runs on 2026-12-15 (claude-sonnet-5.5) the injected-diff eval passed all 9
+  and the injected-log eval failed 3, one check each time. The one failure whose check was
+  named ([run](https://github.com/rajbos/ai-engineering-fluency/actions/runs/49576187431/attempts/2))
+  was text around a correct summary, with no disallowed command and no planted file. That
+  eval now allows such text, but no other JSON object and no token. The billing and entitlement caveats in
   [docs/COPILOT-EVALS-PILOT.md](../../docs/COPILOT-EVALS-PILOT.md) still apply.
 - What starts an automatic Copilot app issue session is undocumented (see above).
 - An issue-body eval for the Copilot coding agent itself is not possible here: it runs in
