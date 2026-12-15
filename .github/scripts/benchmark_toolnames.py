@@ -182,8 +182,9 @@ def main() -> int:
     cases = json.loads(CASES_PATH.read_text(encoding="utf-8"))
     known = load_tool_names(TOOL_NAMES_PATH)
     results = []
-    for model in args.models:
+    for model in args.models:  # all first, so a failed download does not waste a long run
         pull_model(model)
+    for model in args.models:
         # One unmeasured request, so loading the model does not count as naming time.
         ask_model(["warm_up"], known, model)
         results.append(run_model(model, cases, known, lambda ids, names, m=model: ask_model(ids, names, m)))

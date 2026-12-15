@@ -15,6 +15,7 @@ import json
 import os
 import re
 import sys
+import urllib.error
 import urllib.request
 from collections import Counter, defaultdict
 from itertools import takewhile
@@ -236,8 +237,12 @@ def _ollama(path: str, payload: dict[str, Any] | None = None, timeout: int = 300
         data=None if payload is None else json.dumps(payload).encode(),
         headers={"Content-Type": "application/json"},
     )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        return json.loads(response.read())
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return json.loads(response.read())
+    except urllib.error.HTTPError as err:
+        # Only the response body says what went wrong.
+        raise OSError(f"Ollama {path}: HTTP {err.code}: {err.read().decode(errors='replace')[:500]}") from err
 
 
 def pull_model(model: str = MODEL) -> None:
