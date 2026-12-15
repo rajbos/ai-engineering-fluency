@@ -100,7 +100,6 @@
 			"vscode-extension/src/webview/usage/main.ts": 1
 		},
 		"max-lines-per-function": {
-			"src/loadingHtml.ts": 1,
 			"vscode-extension/src/extension.ts": 7
 		},
 		"no-restricted-properties": {

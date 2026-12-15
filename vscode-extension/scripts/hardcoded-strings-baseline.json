@@ -1558,9 +1558,9 @@
     },
     {
       "file": "src/loadingHtml.ts",
-      "hash": "a90825c66ef1",
+      "hash": "df117f5af06a",
       "count": 1,
-      "line": 159,
+      "line": 220,
       "sample": "'; }\\n    }\\n    function setPending(id) {\\n        var el = document.getElement"
     },
     {
@@ -1572,10 +1572,10 @@
     },
     {
       "file": "src/loadingHtml.ts",
-      "hash": "ae89a9bba207",
+      "hash": "2b2d5b8d9300",
       "count": 1,
-      "line": 234,
-      "sample": "'; row.appendChild(pill); }\\n            }\\n        }\\n    });\\n}());"
+      "line": 244,
+      "sample": "'; row.appendChild(pill); }\\n        }\\n    }"
     },
     {
       "file": "vscode-extension/src/webview/chart/main.ts",
