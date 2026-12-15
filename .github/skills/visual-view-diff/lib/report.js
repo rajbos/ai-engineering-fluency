@@ -45,6 +45,21 @@ function readRenderResults(dir) {
 	}
 }
 
+/**
+ * Failure text comes from the PR's own render (selectors, registry ids), and the job
+ * summary is published Markdown. Everything Markdown or HTML would act on, link syntax
+ * and bare URLs included, is dropped; this mirrors safeText in visual-diff-comment.js.
+ */
+function safeLine(text, limit) {
+	return String(text ?? '')
+		.replace(/:\/\//g, ': ')
+		.replace(/\bwww\./gi, 'www ')
+		.replace(/[<>|`\\[\]()@#*_~!]+/g, ' ')
+		.replace(/\s+/g, ' ')
+		.trim()
+		.slice(0, limit);
+}
+
 function oneLine(text, limit) {
 	return String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, limit);
 }
@@ -106,16 +121,16 @@ function renderFailureLines(renderFailures) {
 		lines.push('> The webview screenshots could not be compared: the render did not finish, so they are missing from this report.');
 	}
 	if (renderFailures.error) {
-		lines.push(`> The visual diff stopped: ${oneLine(renderFailures.error, 200).replace(/[`|<>]/g, ' ')}`);
+		lines.push(`> The visual diff stopped: ${safeLine(renderFailures.error, 200)}`);
 	}
 	for (const side of ['baseline', 'current']) {
 		if (renderFailures[side] && renderFailures[side].error) {
-			lines.push(`> The ${side} render stopped: ${oneLine(renderFailures[side].error, 200).replace(/[`|<>]/g, ' ')}`);
+			lines.push(`> The ${side} render stopped: ${safeLine(renderFailures[side].error, 200)}`);
 		}
 	}
 	for (const f of (renderFailures.failures || []).slice(0, 10)) {
-		const target = `${f.view}${f.state ? `--${f.state}` : ''} (${f.theme}, ${f.side})`;
-		lines.push(`> - \`${target.replace(/`/g, '')}\`: ${oneLine(f.reason, 160).replace(/[`|<>]/g, ' ')}`);
+		const target = safeLine(`${f.view}${f.state ? `--${f.state}` : ''} (${f.theme}, ${f.side})`, 120);
+		lines.push(`> - \`${target}\`: ${safeLine(f.reason, 160)}`);
 	}
 	lines.push('');
 	return lines;

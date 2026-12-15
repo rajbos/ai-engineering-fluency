@@ -134,3 +134,17 @@ test('a failure before the comparison is recorded too, without overwriting rende
 	recordStageFailure(diff2, new Error('later'));
 	assert.equal(JSON.parse(fs.readFileSync(path.join(diff2, 'report.json'), 'utf8')).renderFailures.error, undefined);
 });
+
+test('the job summary neutralises hostile failure text (images, links, mentions, HTML)', () => {
+	const hostile = '![Log](https://example.invalid/pixel.png) [a](http://e.x) @maintainer <img src=x> `code` | www.evil.example';
+	const markdown = renderMarkdownReport(renderFailureReport({
+		baseline: { failed: 1, total: 1, error: hostile },
+		current: { failed: 0, total: 0 },
+		failures: [{ side: 'baseline', view: 'v![x](http://e.x)', state: hostile, theme: 'dark', reason: hostile }],
+		error: hostile,
+	}));
+	for (const bad of ['![', '](', '://', '@maintainer', '<img', 'www.', '| ']) {
+		assert.ok(!markdown.includes(bad), `survived: ${bad}`);
+	}
+	assert.match(markdown, /\[!WARNING\]/);
+});
