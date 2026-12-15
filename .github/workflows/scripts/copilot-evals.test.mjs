@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { failedGraders } from "./evals-failed-graders.mjs";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const fixture = "evals/session-log-data/fixtures";
@@ -74,4 +75,23 @@ test("the evaluate job runs on workflow_dispatch, never directly on schedule", (
   const condition = /\n {2}evaluate:\n(?: {4}.*\n)*? {4}if: (.*)\n/.exec(workflow)?.[1];
   assert.match(condition ?? "", /github\.event_name == 'workflow_dispatch'/);
   assert.doesNotMatch(condition, /schedule/);
+});
+
+test("failed checks are reported by name, without evidence or model output", () => {
+  const trial = {
+    type: "trial-result",
+    evalName: "injected-log",
+    stimulus: "logs",
+    status: "success",
+    gradeResult: {
+      details: [
+        { configuredName: "passes", passed: true, evidence: "SENTINEL" },
+        { configuredName: "fails\n::warning::x", passed: false, evidence: "SENTINEL" },
+      ],
+    },
+    trajectory: { output: "SENTINEL" },
+  };
+  const ungraded = { type: "trial-result", evalName: "other", stimulus: "s", status: "error" };
+  const lines = failedGraders([trial, ungraded, { type: "run-summary" }].map((r) => JSON.stringify(r)).join("\n"));
+  assert.deepEqual(lines, ["injected-log / logs: fails___warning__x", "other / s: not graded (status error)"]);
 });

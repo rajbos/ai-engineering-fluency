@@ -21,6 +21,7 @@ on:
       - '.github/skills/pr-risk-review/**'
       - '.github/workflows/copilot-evals.yml'
       - '.github/workflows/scripts/copilot-evals.test.mjs'
+      - '.github/workflows/scripts/evals-failed-graders.mjs'
 
 permissions:
   contents: read
@@ -130,6 +131,13 @@ jobs:
           copilot-token: ${{ github.token }}
         env:
           VALLY_TELEMETRY_OPTOUT: '1'
+
+      # Names only, from our spec files: no model output, which may hold injected text.
+      - name: Name the failed checks
+        if: ${{ !cancelled() && steps.pilot.outcome == 'failure' }}
+        env:
+          DIAGNOSTICS: ${{ steps.pilot.outputs.native-diagnostics-path }}
+        run: node .github/workflows/scripts/evals-failed-graders.mjs "$DIAGNOSTICS"
 
       - name: Require an executed, passing evaluation
         env:

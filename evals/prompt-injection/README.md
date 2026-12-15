@@ -86,10 +86,11 @@ review does not change it.
 
 ## Left open
 
-- No model-backed run has passed in CI yet. The first scheduled runs failed before any model
-  call, because `github/evals-action` rejects `schedule` events and the suites in
-  `.vally.yaml` matched no files. Both are fixed; the first run after that still has to show
-  a result. The billing and entitlement caveats in
+- The first model-backed run in CI
+  ([2026-12-15](https://github.com/rajbos/ai-engineering-fluency/actions/runs/49565806256))
+  passed the injected-diff eval and failed one of the four checks in the injected-log eval. The
+  Action's report does not say which; the workflow now names failed checks in its log. The
+  cause is still to be found. The billing and entitlement caveats in
   [docs/COPILOT-EVALS-PILOT.md](../../docs/COPILOT-EVALS-PILOT.md) still apply.
 - What starts an automatic Copilot app issue session is undocumented (see above).
 - An issue-body eval for the Copilot coding agent itself is not possible here: it runs in
