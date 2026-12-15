@@ -1,0 +1,533 @@
+/**
+ * Reads one session file into the turns the Session Log Viewer shows, for the Copilot Chat, Copilot CLI
+ * and delta-based formats. Other ecosystems build their turns in their own adapter.
+ */
+import * as fs from 'fs';
+import { isJetBrainsSessionPath } from '../../../src/adapters/adapterPredicates';
+import { getPricingSourceForEditor } from '../../../src/chartDataBuilder';
+import { getEcosystemDisplayName, type IEcosystemAdapter } from '../../../src/ecosystemAdapter';
+import {
+	analyzeHydraFusionSession,
+	type HydraFusionSummary,
+	isCopilotFusionAutoSession,
+	resolveCopilotRouterModel,
+} from '../../../src/hydrafusion';
+import { detectJetBrainsModelHintFromContent } from '../../../src/jetbrains';
+import {
+	attachEstimatedTurnCosts,
+	buildReasoningEffortTimeline as _buildReasoningEffortTimeline,
+	createEmptyContextRefs as _createEmptyContextRefs,
+	extractResponseItemText as _extractResponseItemText,
+	extractSubAgentData as _extractSubAgentData,
+	getModelFromRequest as _getModelFromRequest,
+	isCopilotAutoRequest,
+	reconstructJsonlStateAsync as _reconstructJsonlStateAsync,
+} from '../../../src/tokenEstimation';
+import type {
+	ActualUsage,
+	ChatTurn,
+	ContextReferenceUsage,
+	ModelPricing,
+	SessionFileCache,
+	SessionFileDetails,
+	SessionLogData,
+	SessionUsageAnalysis,
+} from '../../../src/types';
+import { assertViewableSessionTurns } from '../extensionPoints';
+import type { DiagnosticsPanel } from '../panels/diagnosticsPanel';
+import type { UsageStatsService } from './usageStatsService';
+
+/** What {@link SessionLogReader} needs from the extension; `CopilotTokenTracker` provides it. */
+export interface SessionLogReaderHost {
+	readonly modelPricing: { [key: string]: ModelPricing };
+	/** The Diagnostics view. */
+	readonly diagnosticsPanel: Pick<DiagnosticsPanel, 'diagnosticsCachedFiles'>;
+	/** Detect the actual mode type from inputState.mode object. */
+	getModeType(mode: unknown): 'ask' | 'agent' | 'plan' | 'customAgent';
+	/** Returns the first adapter that claims this session file, or null for Copilot Chat sessions. */
+	findEcosystem(sessionFile: string): IEcosystemAdapter | null;
+	warn(message: string): void;
+	/** Checks if the cache is valid for a file by comparing mtime and size. */
+	getCachedSessionData(filePath: string): SessionFileCache | undefined;
+	readonly usageStats: Pick<UsageStatsService, 'analyzeContextReferences' | 'analyzeRequestContext' | 'extractMcpServerName' | 'isMcpTool'>;
+	getUsageAnalysisFromSessionCached(sessionFile: string, mtime: number, fileSize: number): Promise<SessionUsageAnalysis>;
+	/** Get detailed session file information for diagnostics view. */
+	getSessionFileDetails(sessionFile: string, existingStat?: fs.Stats): Promise<SessionFileDetails>;
+	extractPerRequestUsageFromRawLines(lines: string[]): Map<number, { promptTokens: number; outputTokens: number }>;
+	getModelFromRequest(request: unknown): string;
+	isJsonlContent(content: string): boolean;
+	isUuidPointerFile(content: string): boolean;
+	estimateTokensFromText(text: string, model?: string): number;
+}
+
+export class SessionLogReader {
+	constructor(private readonly host: SessionLogReaderHost) {}
+
+	/**
+	 * Extract full session log data including chat turns for the log viewer.
+	 */
+	async getSessionLogData(sessionFile: string, strict = false): Promise<SessionLogData> {
+		// Use pre-enriched details from the diagnostics cache when available — it carries
+		// hierarchy data (parentInfo, childInfo) populated by analysis/sessionHierarchy.ts
+		// during the background load.
+		const cached = this.host.diagnosticsPanel.diagnosticsCachedFiles.find(f => f.file === sessionFile);
+		const details = cached ?? await this.host.getSessionFileDetails(sessionFile);
+		let subAgentsStarted: number | undefined;
+		let hydraFusion: HydraFusionSummary | undefined;
+		let turns: ChatTurn[] = [];
+
+		try {
+			const eco = this.host.findEcosystem(sessionFile);
+			if (eco?.buildTurns) {
+				const result = await eco.buildTurns(sessionFile, { includeSidechainInstructions: strict });
+				assertViewableSessionTurns(result.turns, strict);
+				return this.buildBaseLogData(details, result.turns, undefined, undefined, eco, sessionFile, result.actualTokens);
+			}
+
+			const fileContent = await fs.promises.readFile(sessionFile, 'utf8');
+			if (this.host.isUuidPointerFile(fileContent)) {
+				assertViewableSessionTurns([], strict);
+				return this.buildBaseLogData(details, [], undefined);
+			}
+
+			const isJsonlContent = sessionFile.endsWith('.jsonl') || this.host.isJsonlContent(fileContent);
+			if (isJsonlContent) {
+				const lines = fileContent.trim().split('\n').filter(l => l.trim());
+				const isDeltaBased = this.detectIsDeltaBased(lines);
+				if (isDeltaBased) {
+					turns = await this.buildDeltaJsonlTurns(lines);
+				} else {
+					const cliResult = await this.buildCliJsonlTurns(lines, sessionFile, fileContent);
+					turns = cliResult.turns;
+					subAgentsStarted = cliResult.subAgentsStarted;
+					hydraFusion = analyzeHydraFusionSession(fileContent);
+				}
+			} else {
+				const sessionContent = JSON.parse(fileContent);
+				turns = this.buildJsonSessionTurns(sessionContent);
+			}
+		} catch (error) {
+			if (strict) { throw error; }
+			this.host.warn(`Error extracting chat turns from ${sessionFile}: ${error}`);
+		}
+
+		assertViewableSessionTurns(turns, strict);
+		let usageAnalysis: SessionUsageAnalysis | undefined;
+		try {
+			const mtimeMs = new Date(details.modified).getTime();
+			usageAnalysis = await this.host.getUsageAnalysisFromSessionCached(sessionFile, mtimeMs, details.size);
+		} catch (usageError) {
+			if (strict) { throw usageError; }
+			this.host.warn(`Error loading usage analysis for ${sessionFile}: ${usageError}`);
+		}
+
+		const sessionCache = this.host.getCachedSessionData(sessionFile);
+		return this.buildBaseLogData(details, turns, usageAnalysis, sessionCache, undefined, undefined, undefined, { subAgentsStarted, hydraFusion });
+	}
+
+	private buildBaseLogData(
+		details: SessionFileDetails,
+		turns: ChatTurn[],
+		usageAnalysis: SessionUsageAnalysis | undefined,
+		sessionCache?: SessionFileCache | null,
+		eco?: IEcosystemAdapter | null,
+		sessionFile?: string,
+		ecoActualTokens?: number,
+		/** Extras only the CLI JSONL path can supply; every other caller leaves them out. */
+		extras: { subAgentsStarted?: number; hydraFusion?: HydraFusionSummary } = {}
+	): SessionLogData {
+		const editorName = details.editorName || (eco && sessionFile ? getEcosystemDisplayName(eco, sessionFile) : details.editorSource);
+		const actualTokens = ecoActualTokens ?? sessionCache?.actualTokens ?? 0;
+		const editorNote = editorName === 'Cursor' ? {
+			items: [
+				'Token counts reflect the context window size at the last request (contextTokensUsed), not cumulative per-turn billing.',
+				'Output tokens are not stored locally — Cursor proxies all AI calls through its backend.',
+				'Per-turn input/output token breakdown is unavailable (shown as 0).',
+				'For accurate billing data, check the Cursor dashboard at cursor.com/settings.',
+			],
+		} : undefined;
+		attachEstimatedTurnCosts(turns, this.host.modelPricing, getPricingSourceForEditor(editorName));
+		return {
+			file: details.file, title: details.title || null, editorSource: details.editorSource,
+			editorName, size: details.size, modified: details.modified, interactions: details.interactions,
+			contextReferences: details.contextReferences, firstInteraction: details.firstInteraction,
+			lastInteraction: details.lastInteraction, turns, usageAnalysis, actualTokens,
+			...(editorNote ? { editorNote } : {}),
+			...(details.parentInfo ? { parentInfo: details.parentInfo } : {}),
+			...(details.childInfo ? { childInfo: details.childInfo, totalChildCount: details.totalChildCount } : {}),
+			...(extras.hydraFusion ? { hydraFusion: extras.hydraFusion } : {}),
+			...this.buildLogDataCacheFields(sessionCache, extras.subAgentsStarted ?? ((details.totalChildCount ?? 0) > 0 ? details.totalChildCount : undefined)),
+		};
+	}
+
+	private buildLogDataCacheFields(sessionCache: SessionFileCache | null | undefined, subAgentsStarted?: number): Partial<SessionLogData> {
+		return {
+			...(sessionCache?.cacheReadTokens ? { cachedTokens: sessionCache.cacheReadTokens } : {}),
+			...(subAgentsStarted !== undefined ? { subAgentsStarted } : {}),
+			...(sessionCache?.debugLogInputTokens !== undefined ? { debugLogInputTokens: sessionCache.debugLogInputTokens } : {}),
+			...(sessionCache?.debugLogOutputTokens !== undefined ? { debugLogOutputTokens: sessionCache.debugLogOutputTokens } : {}),
+			...(sessionCache?.modelTurns !== undefined ? { modelTurns: sessionCache.modelTurns } : {}),
+			...(sessionCache?.truncationCount ? { truncationCount: sessionCache.truncationCount, messagesRemovedByTruncation: sessionCache.messagesRemovedByTruncation } : {}),
+		};
+	}
+
+	private detectIsDeltaBased(lines: string[]): boolean {
+		if (lines.length === 0) { return false; }
+		try {
+			const firstLine = JSON.parse(lines[0]);
+			return firstLine && typeof firstLine.kind === 'number';
+		} catch { return false; }
+	}
+
+	private async buildDeltaJsonlTurns(lines: string[]): Promise<ChatTurn[]> {
+		const turns: ChatTurn[] = [];
+		const { sessionState } = await _reconstructJsonlStateAsync(lines);
+		const { effortByRequestId } = _buildReasoningEffortTimeline(lines);
+		const rawUsageFallback = this.host.extractPerRequestUsageFromRawLines(lines);
+
+		let sessionMode: 'ask' | 'agent' | 'plan' | 'customAgent' = 'ask';
+		let currentModel: string | null = null;
+		if (sessionState.inputState?.mode) {
+			sessionMode = this.host.getModeType(sessionState.inputState.mode);
+			if (sessionState.inputState?.selectedModel?.metadata?.id) {
+				currentModel = sessionState.inputState.selectedModel.metadata.id;
+			}
+		}
+
+		const requests = sessionState.requests || [];
+		for (let i = 0; i < requests.length; i++) {
+			const request = requests[i];
+			if (!request || !request.requestId) { continue; }
+			const turn = this.buildDeltaTurn(i, request, sessionMode, currentModel, effortByRequestId, rawUsageFallback);
+			turns.push(turn);
+		}
+		return turns;
+	}
+
+	private buildDeltaTurn(i: number, request: any, sessionMode: 'ask' | 'agent' | 'plan' | 'customAgent', currentModel: string | null, effortByRequestId: Map<string, string>, rawUsageFallback: Map<number, { promptTokens: number; outputTokens: number }>): ChatTurn {
+		const contextRefs = this.createEmptyContextRefs();
+		const userMessage = request.message?.text || '';
+		this.host.usageStats.analyzeRequestContext(request, contextRefs);
+		const requestModel = this.resolveDeltaTurnModel(request, currentModel);
+		const { responseText, thinkingText, toolCalls, mcpTools } = this.extractResponseData(request.response || []);
+		const actualUsage = this.extractActualUsageFromRequest(request, rawUsageFallback, i);
+		return {
+			turnNumber: i + 1,
+			timestamp: request.timestamp ? new Date(request.timestamp).toISOString() : null,
+			mode: sessionMode, userMessage, assistantResponse: responseText, model: requestModel,
+			autoRouted: isCopilotAutoRequest(request),
+			toolCalls, contextReferences: contextRefs, mcpTools,
+			inputTokensEstimate: this.host.estimateTokensFromText(userMessage, requestModel),
+			outputTokensEstimate: this.host.estimateTokensFromText(responseText, requestModel),
+			thinkingTokensEstimate: this.host.estimateTokensFromText(thinkingText, requestModel),
+			actualUsage, thinkingEffort: effortByRequestId.get(request.requestId)
+		};
+	}
+
+	/**
+	 * Resolves the model actually used for one delta-format turn. `request.modelId`
+	 * is only the generic `"auto"`/`"copilot/auto"` id when Copilot's Auto routing
+	 * was used — the real per-turn model is only recoverable via `getModelFromRequest`
+	 * (which reads the response stream's `autoModeResolution` item). Preferring a raw
+	 * `"auto"` modelId here would otherwise price every Auto-routed turn as an unknown
+	 * model, silently dropping its cost from the Session Steps Overview table.
+	 *
+	 * When a turn is explicitly Auto-routed but its response has no `autoModeResolution`
+	 * item (e.g. an older session predating that field), the `"auto"` sentinel is kept
+	 * as-is rather than falling back to `currentModel` — the session's selected model can
+	 * differ from whatever Auto actually picked, and substituting it would silently
+	 * mislabel/misprice the turn.
+	 */
+	private resolveDeltaTurnModel(request: any, currentModel: string | null): string {
+		return _getModelFromRequest(request, this.host.modelPricing, currentModel || 'gpt-4');
+	}
+
+	private extractActualUsageFromRequest(request: any, rawUsageFallback: Map<number, { promptTokens: number; outputTokens: number }>, index: number): ActualUsage | undefined {
+		const resultDetails = typeof request.result?.details === 'string' ? request.result.details : undefined;
+		if (request.result?.usage) {
+			return this.extractUsageFromResultUsage(request.result.usage, resultDetails);
+		}
+		if (typeof request.result?.promptTokens === 'number' && typeof request.result?.outputTokens === 'number') {
+			return { completionTokens: request.result.outputTokens, promptTokens: request.result.promptTokens, details: resultDetails };
+		}
+		const meta = request.result?.metadata;
+		if (meta && typeof meta.promptTokens === 'number' && typeof meta.outputTokens === 'number') {
+			return { completionTokens: meta.outputTokens, promptTokens: meta.promptTokens, details: resultDetails };
+		}
+		const extracted = rawUsageFallback.get(index);
+		if (extracted) { return { completionTokens: extracted.outputTokens, promptTokens: extracted.promptTokens }; }
+		return undefined;
+	}
+
+	private extractUsageFromResultUsage(u: any, details: string | undefined): ActualUsage {
+		return {
+			completionTokens: typeof u.completionTokens === 'number' ? u.completionTokens : 0,
+			promptTokens: typeof u.promptTokens === 'number' ? u.promptTokens : 0,
+			promptTokenDetails: Array.isArray(u.promptTokenDetails) ? u.promptTokenDetails : undefined,
+			details
+		};
+	}
+
+	private async buildCliJsonlTurns(lines: string[], sessionFile: string, fileContent: string): Promise<{ turns: ChatTurn[]; subAgentsStarted: number | undefined }> {
+		const turns: ChatTurn[] = [];
+		let subAgentsStarted: number | undefined;
+		const isJetBrainsFile = isJetBrainsSessionPath(sessionFile);
+		const jetBrainsModelHint: string | null = isJetBrainsFile ? detectJetBrainsModelHintFromContent(fileContent) : null;
+		let cliSessionModel = isJetBrainsFile ? (jetBrainsModelHint || 'unknown') : 'unknown';
+		let cliSessionEffort: string | undefined;
+
+		const fusionAuto = isCopilotFusionAutoSession(lines);
+		cliSessionModel = resolveCopilotRouterModel(this.detectCliSessionModel(lines, isJetBrainsFile, jetBrainsModelHint, cliSessionModel), fusionAuto);
+		const modelRef = { value: cliSessionModel, fusionAuto };
+		const effortRef = { value: cliSessionEffort };
+
+		const subAgentOutputTokenMap = new Map<string, number>();
+		let turnNumber = 0;
+
+		for (const line of lines) {
+			try {
+				const event = JSON.parse(line);
+				const result = this.processCliEventForTurns(event, turns, modelRef, effortRef, isJetBrainsFile, jetBrainsModelHint, turnNumber, subAgentOutputTokenMap);
+				if (result.turnAdded) { turnNumber++; }
+				if (result.subAgentStarted) { subAgentsStarted = (subAgentsStarted ?? 0) + 1; }
+			} catch { /* skip malformed */ }
+		}
+
+		this.attachSubAgentTokens(turns, subAgentOutputTokenMap, modelRef.value);
+		return { turns, subAgentsStarted };
+	}
+
+	private detectCliSessionModel(lines: string[], isJetBrainsFile: boolean, jetBrainsModelHint: string | null, defaultModel: string): string {
+		if (isJetBrainsFile && jetBrainsModelHint) { return jetBrainsModelHint; }
+		for (const line of lines) {
+			try {
+				const model = this.pickModelFromCliEvent(JSON.parse(line));
+				if (model) { return model; }
+			} catch { /* skip */ }
+		}
+		return defaultModel;
+	}
+
+	private pickModelFromCliEvent(ev: any): string | null {
+		if (ev.type === 'session.start' && ev.data) {
+			return ev.data.selectedModel || ev.data.model || null;
+		}
+		if (ev.type === 'session.model_change') { return ev.data?.newModel || null; }
+		const modelEventTypes = ['assistant.message', 'tool.execution_complete', 'assistant.turn_start'];
+		if (modelEventTypes.includes(ev.type)) { return ev.data?.model || null; }
+		return null;
+	}
+
+	private processCliEventForTurns(event: any, turns: ChatTurn[], modelRef: { value: string; fusionAuto: boolean }, effortRef: { value: string | undefined }, isJetBrainsFile: boolean, jetBrainsModelHint: string | null, turnNumber: number, subAgentOutputTokenMap: Map<string, number>): { turnAdded: boolean; subAgentStarted: boolean } {
+		const subAgentStarted = event.type === 'subagent.started';
+		let turnAdded = false;
+		if (event.type === 'session.model_change') { this.updateCliSessionRefs(event, modelRef, effortRef); }
+		if (event.type === 'user.message' && event.data?.content) {
+			turns.push(this.buildCliUserTurn(event, turnNumber + 1, modelRef.value, isJetBrainsFile, jetBrainsModelHint, turnNumber + 1, effortRef.value));
+			turnAdded = true;
+		}
+		if (event.type === 'assistant.message' && event.data?.content) {
+			this.updateCliAssistantTurn(event, turns, modelRef.value, subAgentOutputTokenMap);
+		}
+		if (this.isCliToolEvent(event) && turns.length > 0) { this.addCliToolCall(event, turns[turns.length - 1], isJetBrainsFile); }
+		if (event.type === 'mcp.tool.call' || event.data?.mcpServer) { this.handleCliMcpEvent(event, turns); }
+		return { turnAdded, subAgentStarted };
+	}
+
+	private handleCliMcpEvent(event: any, turns: ChatTurn[]): void {
+		if (turns.length === 0) { return; }
+		turns[turns.length - 1].mcpTools.push({ server: event.data?.mcpServer || 'unknown', tool: event.data?.toolName || event.toolName || 'unknown' });
+	}
+
+	private updateCliSessionRefs(event: any, modelRef: { value: string; fusionAuto: boolean }, effortRef: { value: string | undefined }): void {
+		if (typeof event.data?.newModel === 'string') { modelRef.value = resolveCopilotRouterModel(event.data.newModel, modelRef.fusionAuto); }
+		if (typeof event.data?.reasoningEffort === 'string') { effortRef.value = event.data.reasoningEffort; }
+	}
+
+	private isCliToolEvent(event: any): boolean {
+		return (event.type === 'tool.call' || event.type === 'tool.result' || event.type === 'tool.execution_start') && !event.data?.parentToolCallId;
+	}
+
+	private buildCliUserTurn(event: any, turnNumber: number, cliSessionModel: string, isJetBrainsFile: boolean, jetBrainsModelHint: string | null, localTurnNumber: number, cliSessionEffort: string | undefined): ChatTurn {
+		const contextRefs = this.createEmptyContextRefs();
+		const userMessage = event.data.content;
+		this.host.usageStats.analyzeContextReferences(userMessage, contextRefs);
+		const turnModel = this.resolveCliTurnModel(event, cliSessionModel, isJetBrainsFile, jetBrainsModelHint, localTurnNumber);
+		const turnEffort = typeof event.data?.reasoningEffort === 'string' ? event.data.reasoningEffort : cliSessionEffort;
+		return {
+			turnNumber, timestamp: event.timestamp ? new Date(event.timestamp).toISOString() : null,
+			mode: isJetBrainsFile ? 'ask' : 'cli', userMessage, assistantResponse: '', model: turnModel,
+			toolCalls: [], contextReferences: contextRefs, mcpTools: [],
+			inputTokensEstimate: this.host.estimateTokensFromText(userMessage, turnModel),
+			outputTokensEstimate: 0, thinkingTokensEstimate: 0, thinkingEffort: turnEffort
+		};
+	}
+
+	private resolveCliTurnModel(event: any, cliSessionModel: string, isJetBrainsFile: boolean, jetBrainsModelHint: string | null, turnNumber: number): string {
+		if (!isJetBrainsFile) { return event.model || event.data?.model || cliSessionModel; }
+		if (turnNumber !== 1) { return '?'; }
+		return jetBrainsModelHint && jetBrainsModelHint !== 'unknown' ? `${jetBrainsModelHint}?` : '?';
+	}
+
+	private updateCliAssistantTurn(event: any, turns: ChatTurn[], cliSessionModel: string, subAgentOutputTokenMap: Map<string, number>): void {
+		if (event.data.parentToolCallId) {
+			const prev = subAgentOutputTokenMap.get(event.data.parentToolCallId) ?? 0;
+			subAgentOutputTokenMap.set(event.data.parentToolCallId, prev + this.host.estimateTokensFromText(event.data.content, cliSessionModel));
+		} else if (turns.length > 0) {
+			const lastTurn = turns[turns.length - 1];
+			if (typeof event.data.model === 'string') { lastTurn.model = event.data.model; }
+			lastTurn.assistantResponse += event.data.content;
+			lastTurn.outputTokensEstimate = this.host.estimateTokensFromText(lastTurn.assistantResponse, lastTurn.model || cliSessionModel);
+		}
+	}
+
+	private addCliToolCall(event: any, lastTurn: ChatTurn, isJetBrainsFile: boolean): void {
+		const CLI_SUB_AGENT_TOOLS = new Set(['task', 'read_agent', 'write_agent', 'list_agents']);
+		const toolName = event.data?.toolName || event.toolName || 'unknown';
+		const isSubAgent = CLI_SUB_AGENT_TOOLS.has(toolName);
+		if (isJetBrainsFile && event.type === 'tool.execution_start') { lastTurn.mode = 'agent'; }
+		if (this.host.usageStats.isMcpTool(toolName)) {
+			lastTurn.mcpTools.push({ server: this.host.usageStats.extractMcpServerName(toolName), tool: toolName });
+		} else if (isSubAgent) {
+			this.addSubAgentToolCall(event, lastTurn, toolName);
+		} else {
+			this.addRegularToolCall(event, lastTurn, toolName);
+		}
+	}
+
+	private addSubAgentToolCall(event: any, lastTurn: ChatTurn, toolName: string): void {
+		const entry: any = { toolName, arguments: event.data?.arguments ? JSON.stringify(event.data.arguments) : undefined, result: undefined, isSubAgent: true };
+		if (event.data?.toolCallId) { entry._callId = event.data.toolCallId; }
+		lastTurn.toolCalls.push(entry);
+	}
+
+	private addRegularToolCall(event: any, lastTurn: ChatTurn, toolName: string): void {
+		const callId = event.data?.toolCallId;
+		if (callId && lastTurn.toolCalls.some((tc: any) => tc._callId === callId)) { return; }
+		const tc: any = {
+			toolName,
+			arguments: event.type !== 'tool.result' ? JSON.stringify(event.data?.arguments || {}) : undefined,
+			result: event.type === 'tool.result' ? event.data?.output : undefined
+		};
+		if (callId) { tc._callId = callId; }
+		lastTurn.toolCalls.push(tc);
+	}
+
+	private attachSubAgentTokens(turns: ChatTurn[], subAgentOutputTokenMap: Map<string, number>, cliSessionModel: string): void {
+		if (subAgentOutputTokenMap.size === 0) { return; }
+		for (const turn of turns) {
+			for (const tc of turn.toolCalls as any[]) {
+				if (!tc.isSubAgent || !tc._callId) { continue; }
+				const outputTokens = subAgentOutputTokenMap.get(tc._callId) ?? 0;
+				const inputTokens = this.computeSubAgentInputTokens(tc, cliSessionModel);
+				if (outputTokens > 0 || inputTokens > 0) { tc.subAgentTokens = { input: inputTokens, output: outputTokens }; }
+			}
+		}
+	}
+
+	private computeSubAgentInputTokens(tc: any, model: string): number {
+		if (!tc.arguments) { return 0; }
+		try {
+			const args = JSON.parse(tc.arguments);
+			const prompt = typeof args?.prompt === 'string' ? args.prompt : tc.arguments;
+			return this.host.estimateTokensFromText(prompt, model);
+		} catch { return this.host.estimateTokensFromText(tc.arguments, model); }
+	}
+
+	private buildJsonSessionTurns(sessionContent: any): ChatTurn[] {
+		if (!sessionContent.requests || !Array.isArray(sessionContent.requests)) { return []; }
+		let sessionMode: 'ask' | 'agent' | 'plan' | 'customAgent' = 'ask';
+		if (sessionContent.mode) { sessionMode = this.host.getModeType(sessionContent.mode); }
+		return sessionContent.requests.map((request: any, idx: number) => this.buildJsonRequestTurn(request, idx + 1, sessionMode));
+	}
+
+	private buildJsonRequestTurn(request: any, turnNumber: number, sessionMode: 'ask' | 'agent' | 'plan' | 'customAgent'): ChatTurn {
+		let requestMode = sessionMode;
+		if (request.agent?.id) {
+			const agentId = request.agent.id.toLowerCase();
+			if (agentId.includes('agent')) { requestMode = 'agent'; }
+		}
+		let userMessage = '';
+		if (request.message?.text) { userMessage = request.message.text; }
+		else if (request.message?.parts) { userMessage = request.message.parts.filter((p: any) => p.text).map((p: any) => p.text).join('\n'); }
+		const contextRefs = this.createEmptyContextRefs();
+		this.host.usageStats.analyzeRequestContext(request, contextRefs);
+		const model = this.host.getModelFromRequest(request);
+		let assistantResponse = ''; let thinkingText = '';
+		const toolCalls: { toolName: string; arguments?: string; result?: string }[] = [];
+		const mcpTools: { server: string; tool: string }[] = [];
+		if (request.response && Array.isArray(request.response)) {
+			const extracted = this.extractResponseData(request.response);
+			assistantResponse = extracted.responseText; thinkingText = extracted.thinkingText;
+			toolCalls.push(...extracted.toolCalls); mcpTools.push(...extracted.mcpTools);
+		}
+		return {
+			turnNumber, timestamp: request.timestamp || request.ts || request.result?.timestamp || null,
+			mode: requestMode, userMessage, assistantResponse, model, toolCalls, contextReferences: contextRefs, mcpTools,
+			autoRouted: isCopilotAutoRequest(request),
+			actualUsage: this.extractActualUsageFromRequest(request, new Map(), turnNumber - 1),
+			inputTokensEstimate: this.host.estimateTokensFromText(userMessage, model),
+			outputTokensEstimate: this.host.estimateTokensFromText(assistantResponse, model),
+			thinkingTokensEstimate: this.host.estimateTokensFromText(thinkingText, model)
+		};
+	}
+
+	createEmptyContextRefs(): ContextReferenceUsage {
+		return _createEmptyContextRefs();
+	}
+
+	/**
+	 * Extract response data from a response array.
+	 */
+	private extractResponseData(response: any[]): {
+		responseText: string;
+		thinkingText: string;
+		toolCalls: { toolName: string; arguments?: string; result?: string; isSubAgent?: boolean; subAgentModel?: string }[];
+		mcpTools: { server: string; tool: string }[];
+	} {
+		const acc = { responseText: '', thinkingText: '', toolCalls: [] as any[], mcpTools: [] as any[] };
+		for (const item of response) {
+			if (!item || typeof item !== 'object') { continue; }
+			this.processResponseItem(item, acc);
+		}
+		return acc;
+	}
+
+	private processResponseItem(item: any, acc: { responseText: string; thinkingText: string; toolCalls: any[]; mcpTools: any[] }): void {
+		const { text, isThinking } = _extractResponseItemText(item);
+		if (text) { if (isThinking) { acc.thinkingText += text; } else { acc.responseText += text; } }
+		if (item.kind === 'toolInvocationSerialized' || item.kind === 'prepareToolInvocation') {
+			this.handleToolInvocationItem(item, acc.toolCalls, acc.mcpTools);
+		}
+		if (item.kind === 'mcpServersStarting' && item.didStartServerIds) {
+			for (const serverId of item.didStartServerIds) { acc.mcpTools.push({ server: serverId, tool: 'start' }); }
+		}
+	}
+
+	private handleToolInvocationItem(item: any, toolCalls: { toolName: string; arguments?: string; result?: string; isSubAgent?: boolean; subAgentModel?: string }[], mcpTools: { server: string; tool: string }[]): void {
+		const subAgentData = _extractSubAgentData(item);
+		if (subAgentData) {
+			toolCalls.push({
+				toolName: (item.toolSpecificData?.agentName as string | undefined) || 'Sub-Agent',
+				arguments: subAgentData.prompt || undefined, result: undefined,
+				isSubAgent: true, subAgentModel: subAgentData.modelName || undefined,
+			});
+			return;
+		}
+		const toolName = this.resolveToolInvocationName(item);
+		if (this.host.usageStats.isMcpTool(toolName)) {
+			mcpTools.push({ server: this.host.usageStats.extractMcpServerName(toolName), tool: toolName });
+		} else {
+			toolCalls.push({ toolName, arguments: item.input ? JSON.stringify(item.input) : undefined, result: this.formatToolResult(item.result) });
+		}
+	}
+
+	private resolveToolInvocationName(item: any): string {
+		return item.toolId || item.toolName || item.invocationMessage?.toolName || item.toolSpecificData?.kind || 'unknown';
+	}
+
+	private formatToolResult(result: any): string | undefined {
+		if (!result) { return undefined; }
+		return typeof result === 'string' ? result : JSON.stringify(result);
+	}
+}

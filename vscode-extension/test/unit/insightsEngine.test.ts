@@ -1,7 +1,5 @@
 import test from 'node:test';
 import * as assert from 'node:assert/strict';
-import * as fs from 'node:fs';
-import * as path from 'node:path';
 import { INSIGHT_CATALOG, evaluateInsights, insightToastMessage, insightTooltipTitle, pickToastInsight, reopenFailingAutomationInsight } from '../../../src/insightsEngine';
 import type { InsightContext, InsightStateBag } from '../../../src/insightsEngine';
 import { createTranslator } from '../../src/l10nCore';
@@ -434,6 +432,7 @@ test('stale-memory-files: has category=customization', () => {
 // ---------------------------------------------------------------------------
 
 import type { TodaySessionSummary } from '../../../src/types';
+import { readTrackerSource } from './sourceStructureTestHelpers';
 
 const LC_CROSSED_ID = 'long-context-pricing-crossed';
 const LC_HEADROOM_ID = 'long-context-headroom';
@@ -1135,7 +1134,7 @@ test('curation insights open Tool Curation on Workspace Health, and name the new
 
 test('insight deep-link commands land on the section their action label names', () => {
 	// Compiled tests live at <ext>/out/vscode-extension/test/unit, so four levels up is <ext>.
-	const source = fs.readFileSync(path.resolve(__dirname, '..', '..', '..', '..', 'src', 'extension.ts'), 'utf8');
+	const source = readTrackerSource();
 	const registrationOf = (command: string): string => {
 		const line = new RegExp(String.raw`"${command}",.*`).exec(source)?.[0];
 		assert.ok(line, `${command} must be registered`);

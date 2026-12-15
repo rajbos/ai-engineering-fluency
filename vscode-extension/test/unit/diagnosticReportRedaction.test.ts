@@ -3,9 +3,8 @@
 // sentinel identity and project values; the shared copy must carry none of them and still be useful.
 import { describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
-import * as fs from 'node:fs';
-import * as path from 'node:path';
 import { redactDiagnosticReport, redactSessionPath, type DiagnosticRedactionContext } from '../../src/diagnosticReportRedaction';
+import { readTrackerSource } from './sourceStructureTestHelpers';
 
 const WIN_HOME = 'C:\\Users\\SentinelUser';
 const POSIX_HOME = '/home/sentineluser';
@@ -117,7 +116,7 @@ describe('DA-02 diagnostic report redaction', () => {
 	});
 
 	test('the line labels it redacts are the ones extension.ts writes', () => {
-		const source = fs.readFileSync(path.resolve(__dirname, '..', '..', '..', '..', 'src', 'extension.ts'), 'utf8');
+		const source = readTrackerSource();
 		for (const label of ['`VS Code Machine ID: ${', '`VS Code Session ID: ${', '`  - Server URL: ${', '`  - Storage Account: ${', 'GitHub Authentication: ${githubAuthStatus.authenticated ? `Authenticated (${', '`  ${index + 1}. ${result.file}`', '`  ${dir}: ${count}`']) {
 			assert.ok(source.includes(label), `extension.ts still writes ${label}`);
 		}

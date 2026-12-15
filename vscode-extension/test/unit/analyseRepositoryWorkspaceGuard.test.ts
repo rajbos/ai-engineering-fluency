@@ -9,6 +9,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 import { checkKnownWorkspacePath } from '../../src/webviewMessageGuards';
+import { readTrackerSource } from './sourceStructureTestHelpers';
 
 function run(candidate: unknown, known: string[], platform: NodeJS.Platform): { result: string | undefined; logs: string[] } {
 	const logs: string[] = [];
@@ -55,7 +56,7 @@ test('refuses non-string and empty values', () => {
 });
 
 test('wiring: the hygiene analysis checks the folder before it runs git, for single and batch runs', () => {
-	const src = fs.readFileSync(path.join(__dirname, '../../../../src/extension.ts'), 'utf8');
+	const src = readTrackerSource();
 	const start = src.indexOf('private async handleAnalyseRepository(');
 	const body = src.slice(start, src.indexOf('\n\t}\n', start));
 	const check = body.indexOf('checkKnownWorkspacePath(workspacePath, (this._lastCustomizationMatrix?.workspaces ?? []).map(w => w.workspacePath)');

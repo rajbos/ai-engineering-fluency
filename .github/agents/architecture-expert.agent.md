@@ -47,10 +47,11 @@ model attribution — it returns `{}` for delta-format (VS Code Chat) sessions, 
 cost. Attribution must always flow through `getModelUsageFromSession()`. A new "if modelUsage
 is empty, fall back to X" branch is a smell that the wrong source is primary — flag it.
 
-### 3. `extension.ts` is already large — watch the God-class trend
-`vscode-extension/src/extension.ts` carries a lot of responsibility. Flag changes that pour
-**more** unrelated logic into it (parsing, scoring, formatting, network) instead of placing it
-in a focused module. The healthy direction is extraction, not accretion.
+### 3. `extension.ts` only wires things together — keep it that way
+`vscode-extension/src/extension.ts` is the composition root for the panel controllers in
+`src/panels/` and the services in `src/services/` (see `docs/adr/EXTENSION-TS-DECOMPOSITION.md`).
+Flag changes that add feature logic to it, that make a panel or service import it, or that widen a
+host interface with members the class does not need.
 
 ### 4. Cache versioning is a real architectural concern
 The on-disk/in-memory session cache is implemented by `CacheManager` (`cacheManager.ts`) and

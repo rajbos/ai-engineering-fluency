@@ -1,13 +1,11 @@
 import test from 'node:test';
 import * as assert from 'node:assert/strict';
-import * as fs from 'node:fs';
-import * as path from 'node:path';
 
 import { CustomizationScanCache } from '../../src/customizationScanCache';
 import type { CustomizationFileEntry } from '../../../src/types';
-import { extractBracesBlock } from './sourceStructureTestHelpers';
+import { extractBracesBlock, readTrackerSource } from './sourceStructureTestHelpers';
 
-const EXTENSION_SRC = fs.readFileSync(path.join(__dirname, '../../../../src/extension.ts'), 'utf8');
+const EXTENSION_SRC = readTrackerSource();
 const files = [{ name: 'AGENTS.md' }] as CustomizationFileEntry[];
 
 test('a scan is remembered, including one that found nothing', () => {

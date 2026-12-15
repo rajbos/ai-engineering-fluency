@@ -1403,56 +1403,49 @@
       "sample": "Team Identified"
     },
     {
-      "file": "vscode-extension/src/extension.ts",
-      "hash": "cec2de55e1eb",
-      "count": 1,
-      "line": 3095,
-      "sample": "What's New"
-    },
-    {
-      "file": "vscode-extension/src/extension.ts",
+      "file": "vscode-extension/src/panels/environmentalPanel.ts",
       "hash": "bdc505e86bf6",
       "count": 1,
       "line": 9926,
       "sample": "Environmental Impact"
     },
     {
-      "file": "vscode-extension/src/extension.ts",
+      "file": "vscode-extension/src/panels/logViewerPanel.ts",
       "hash": "d1ab591c2c4d",
       "count": 1,
       "line": 11000,
       "sample": "Session Log Viewer"
     },
     {
-      "file": "vscode-extension/src/extension.ts",
+      "file": "vscode-extension/src/panels/fluencyLevelViewerPanel.ts",
       "hash": "24c22f7d8665",
       "count": 1,
       "line": 11679,
       "sample": "Scoring Guide"
     },
     {
-      "file": "vscode-extension/src/extension.ts",
+      "file": "vscode-extension/src/panels/efficiencyPanel.ts",
       "hash": "177c6e7e5137",
       "count": 1,
       "line": 12357,
       "sample": "AI Efficiency Trends"
     },
     {
-      "file": "vscode-extension/src/extension.ts",
+      "file": "vscode-extension/src/panels/dashboardPanel.ts",
       "hash": "d841567845ee",
       "count": 1,
       "line": 12880,
       "sample": "Team Dashboard"
     },
     {
-      "file": "vscode-extension/src/extension.ts",
+      "file": "vscode-extension/src/panels/diagnosticsPanel.ts",
       "hash": "4e313f203490",
       "count": 1,
       "line": 15209,
       "sample": "Diagnostic Report"
     },
     {
-      "file": "vscode-extension/src/extension.ts",
+      "file": "vscode-extension/src/panels/usageAnalysisPanel.ts",
       "hash": "ea8cf2c7832f",
       "count": 1,
       "line": 15403,

@@ -69,7 +69,7 @@ test('registerLocalPanels: the Wrapped and Work commands record a visit under th
 	try {
 		registerLocalPanels({ extensionUri, globalStorageUri: vscode.Uri.file('/storage') } as unknown as vscode.ExtensionContext, {
 			ecosystems: [],
-			recordViewVisit: (view: FeatureViewId) => { visits.push(view); },
+			navigation: { recordViewVisit: (view: FeatureViewId) => { visits.push(view); } },
 		} as unknown as LocalPanelsTrackerSource);
 	} finally {
 		restore();

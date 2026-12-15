@@ -56,21 +56,21 @@ const ALLOWED_UNHANDLED = {
 };
 
 /**
- * Webview folder -> the extension.ts panel property whose `onDidReceiveMessage`
- * receives that folder's messages. Without this a generic command such as
+ * Webview folder -> the `PanelSlots` id (src/panels/panelSlots.ts) of the panel whose
+ * `onDidReceiveMessage` receives that folder's messages. Without this a generic command such as
  * 'refresh' passes as long as *any* panel handles it.
  */
 const PANEL_MESSAGE_HOSTS = {
-  chart: 'chartPanel',
-  dashboard: 'dashboardPanel',
-  details: 'detailsPanel',
-  diagnostics: 'diagnosticsPanel',
-  efficiency: 'efficiencyPanel',
-  environmental: 'environmentalPanel',
-  'fluency-level-viewer': 'fluencyLevelViewerPanel',
-  logviewer: 'logViewerPanel',
-  maturity: 'maturityPanel',
-  usage: 'analysisPanel',
+  chart: 'chart',
+  dashboard: 'dashboard',
+  details: 'details',
+  diagnostics: 'diagnostics',
+  efficiency: 'efficiency',
+  environmental: 'environmental',
+  'fluency-level-viewer': 'fluencyLevelViewer',
+  logviewer: 'logViewer',
+  maturity: 'maturity',
+  usage: 'analysis',
 };
 
 /** dispatchSharedCommand forwards these to the VS Code command of the same name. */
@@ -332,45 +332,63 @@ function returnsHandlerMap(node, sourceFile) {
 }
 
 /**
- * For one extension source file, returns panel property -> every message name that
+ * For the extension's host-side source files, returns panel id -> every message name that
  * panel's `onDidReceiveMessage` callback can reach, following `this.method(message)`
  * calls so split-up handlers and dispatchSharedCommand count for the panels using them.
+ * Panel controllers live in their own files and call back through `this.host`, so the
+ * files are read as one set: `this.a(message)`, `this.host.a(message)` and
+ * `this.someService.a(message)` all lead to the method `a`, in the caller's file first.
  *
  * @returns {Map<string, Set<string>>}
  */
-function collectPanelHandledCommands(file) {
-  const sourceFile = parseFile(file);
-  const methods = new Map();
+function collectPanelHandledCommands(fileOrFiles) {
+  const files = Array.isArray(fileOrFiles) ? fileOrFiles : [fileOrFiles];
+  const methodsByFile = new Map();
   const listeners = new Map();
 
-  const index = (node) => {
-    if (ts.isMethodDeclaration(node) && node.name && node.body) {
-      methods.set(node.name.getText(sourceFile), node);
-    }
-    if (ts.isCallExpression(node)) {
-      const match = /^this\.(\w+)\.webview\.onDidReceiveMessage$/.exec(node.expression.getText(sourceFile));
-      if (match && node.arguments[0]) {
-        listeners.set(match[1], node.arguments[0]);
+  for (const sourceFile of files.map(parseFile)) {
+    const methods = new Map();
+    methodsByFile.set(sourceFile, methods);
+    const index = (node) => {
+      if (ts.isMethodDeclaration(node) && node.name && node.body) {
+        methods.set(node.name.getText(sourceFile), node);
       }
+      if (ts.isCallExpression(node)) {
+        const match = /^this\.(?:host\.)?(?:panels\.)?(\w+)\.webview\.onDidReceiveMessage$/.exec(node.expression.getText(sourceFile));
+        if (match && node.arguments[0]) {
+          listeners.set(match[1], node.arguments[0]);
+        }
+      }
+      ts.forEachChild(node, index);
+    };
+    index(sourceFile);
+  }
+
+  /** The methods `this.name()` or `this.x.name()` can mean: the caller's own, else any other file's. */
+  const resolveMethods = (callee, sourceFile) => {
+    const own = methodsByFile.get(sourceFile).get(callee.name);
+    if (own && !callee.via) {
+      return [own];
     }
-    ts.forEachChild(node, index);
+    return [...methodsByFile.values()].map((methods) => methods.get(callee.name)).filter((node) => node && node !== own);
   };
-  index(sourceFile);
 
   const result = new Map();
   for (const [panel, listener] of listeners) {
     const handled = new Set();
     const seen = new Set();
     const walk = (root) => {
+      const sourceFile = root.getSourceFile();
       collectHandledCommandsInNode(root, sourceFile, handled);
       const followCalls = (node) => {
         if (ts.isCallExpression(node)) {
-          const callee = /^this\.(\w+)$/.exec(node.expression.getText(sourceFile));
+          const match = /^this\.(?:(\w+)\.)?(\w+)$/.exec(node.expression.getText(sourceFile));
           const passesMessage = node.arguments.some((arg) => arg.getText(sourceFile) === 'message');
-          const target = callee && methods.get(callee[1]);
-          if (target && (passesMessage || returnsHandlerMap(target, sourceFile)) && !seen.has(callee[1])) {
-            seen.add(callee[1]);
-            walk(methods.get(callee[1]));
+          for (const target of match ? resolveMethods({ via: match[1], name: match[2] }, sourceFile) : []) {
+            if ((passesMessage || returnsHandlerMap(target, target.getSourceFile())) && !seen.has(target)) {
+              seen.add(target);
+              walk(target);
+            }
           }
         }
         ts.forEachChild(node, followCalls);
@@ -388,18 +406,19 @@ function collectPanelHandledCommands(file) {
  *
  * @param {Record<string, string>} panelHosts webview folder -> panel property
  * @param {string} webviewDir root holding one folder per webview
- * @param {string} hostFile file holding the panel listeners
+ * @param {string | string[]} hostFiles files holding the panel listeners and the methods they call
  */
-function findPanelScopedGaps(panelHosts, webviewDir, hostFile, allowList = {}) {
-  const panelHandled = collectPanelHandledCommands(hostFile);
+function findPanelScopedGaps(panelHosts, webviewDir, hostFiles, allowList = {}) {
+  const panelHandled = collectPanelHandledCommands(hostFiles);
+  const [firstHostFile] = [].concat(hostFiles);
   const findings = [];
   for (const [folder, panel] of Object.entries(panelHosts)) {
     const handled = panelHandled.get(panel);
     if (!handled) {
       findings.push({
         command: `(${folder})`,
-        locations: [{ file: path.relative(REPO_ROOT, hostFile), line: 1 }],
-        detail: `no this.${panel}.webview.onDidReceiveMessage listener found; update PANEL_MESSAGE_HOSTS`,
+        locations: [{ file: path.relative(REPO_ROOT, firstHostFile), line: 1 }],
+        detail: `no panels.${panel}.webview.onDidReceiveMessage listener found; update PANEL_MESSAGE_HOSTS`,
       });
       continue;
     }
@@ -413,7 +432,7 @@ function findPanelScopedGaps(panelHosts, webviewDir, hostFile, allowList = {}) {
         findings.push({
           command,
           locations,
-          detail: `posted by the ${folder} webview, but this.${panel}'s message handler has no branch for it — the click does nothing`,
+          detail: `posted by the ${folder} webview, but panels.${panel}'s message handler has no branch for it — the click does nothing`,
         });
       }
     }
@@ -444,6 +463,12 @@ function widenHandledFromText(files, handled) {
     }
   }
   return handled;
+}
+
+/** `extension.ts` and the folders its panels and services are split into. */
+function panelHostFiles() {
+  const src = path.join(EXT_DIR, 'src');
+  return [path.join(src, 'extension.ts'), ...collectTsFiles(path.join(src, 'panels')), ...collectTsFiles(path.join(src, 'services'))];
 }
 
 /** Emits a GitHub Actions annotation so findings show up inline on the PR. */
@@ -501,7 +526,7 @@ function main() {
       ...findPanelScopedGaps(
         PANEL_MESSAGE_HOSTS,
         WEBVIEW_DIR,
-        path.join(EXT_DIR, 'src', 'extension.ts'),
+        panelHostFiles(),
         ALLOWED_UNHANDLED.webviewToExtension
       ).filter((finding) => !reported.has(finding.command))
     );
@@ -572,6 +597,7 @@ module.exports = {
   collectPanelHandledCommands,
   findPanelScopedGaps,
   PANEL_MESSAGE_HOSTS,
+  panelHostFiles,
   collectTsFiles,
   unwrapExpression,
   ts,

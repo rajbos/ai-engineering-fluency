@@ -41,13 +41,12 @@ import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { normalizePathForDedup, dedupeByNormalizedKeyKeepGreatest } from '../../../src/utils/pathUtils';
-import { extractBracesBlock } from './sourceStructureTestHelpers';
+import { extractBracesBlock, readTrackerSource } from './sourceStructureTestHelpers';
 
 // Compiled test output lives under out/vscode-extension/test/unit (tsconfig.tests.json's
 // rootDir is the repo root), so __dirname does not sit next to the real source tree —
 // walk back up to the vscode-extension package root, then down into src/.
-const EXTENSION_SRC_PATH = path.join(__dirname, '../../../../src/extension.ts');
-const EXTENSION_SRC = fs.readFileSync(EXTENSION_SRC_PATH, 'utf8');
+const EXTENSION_SRC = readTrackerSource();
 
 /** Slice the source between two unique markers (inclusive of both), for spans that aren't a single balanced-brace block (e.g. a few statements inside a larger function). */
 function sliceBetween(source: string, startMarker: string, endMarker: string): string {
@@ -471,7 +470,7 @@ test('the refresh starts a full-year backfill only when none has finished, none 
 	// cache version) every refresh in the meantime used to start one more walk over every session file,
 	// all of them competing with each other and with Wrapped for the analysis workers.
 	assert.ok(/this\._pendingFullYearBackfills\.size === 0/.test(body), 'not while another full-year walk is still running');
-	assert.ok(/!this\.chartPanel/.test(body), 'not while an open Chart builds its own');
+	assert.ok(/!this\.panels\.chart/.test(body), 'not while an open Chart builds its own');
 });
 
 test('renderInstantStatsFromCache() never overwrites a real refresh that already completed while it was still computing', () => {
@@ -767,7 +766,7 @@ test('provisional numbers are marked as still loading until the real refresh pub
 	const statusBar = extractBracesBlock(EXTENSION_SRC, 'private updateStatusBarAndTooltip(detailedStats: DetailedStats): void {');
 	assert.ok(statusBar.includes('if (this.statsLoading.active) { this.showStatusBarSpinner(); }'));
 	const details = extractBracesBlock(EXTENSION_SRC, 'private updateDetailsPanelIfOpen(detailedStats: DetailedStats, silent: boolean): void {');
-	assert.ok(details.includes('this.detailsPanel.visible !== false'), 'a hidden panel drops a silent update and would reload its old numbers');
+	assert.ok(details.includes('this.panels.details.visible !== false'), 'a hidden panel drops a silent update and would reload its old numbers');
 
 	// The instant paint hands its sessions on, so a view opened during the scan can be built from them.
 	const instant = extractBracesBlock(EXTENSION_SRC, 'private async renderInstantStatsFromCache(): Promise<void> {');

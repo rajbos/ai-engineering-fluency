@@ -10,10 +10,10 @@ import test from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { extractBracesBlock } from './sourceStructureTestHelpers';
+import { extractBracesBlock, readTrackerSource } from './sourceStructureTestHelpers';
 
 const SRC_ROOT = path.join(__dirname, '../../../../src');
-const EXTENSION_SRC = fs.readFileSync(path.join(SRC_ROOT, 'extension.ts'), 'utf8');
+const EXTENSION_SRC = readTrackerSource();
 const DIAGNOSTICS_WEBVIEW_SRC = fs.readFileSync(path.join(SRC_ROOT, 'webview/diagnostics/main.ts'), 'utf8');
 
 test('the session-file listing is emitted by exactly one report section', () => {

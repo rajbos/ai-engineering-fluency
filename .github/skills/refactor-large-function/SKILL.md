@@ -5,7 +5,7 @@ description: Pick one large function flagged by ESLint max-lines-per-function an
 
 # Refactor Large Function
 
-An ESLint complexity or `max-lines-per-function` rule is producing warnings for functions that are too long. Pick **one** of those functions (not from `extension.ts`, which is intentionally monolithic) and refactor it into smaller, focused private helpers.
+An ESLint complexity or `max-lines-per-function` rule is producing warnings for functions that are too long. Pick **one** of those functions and refactor it into smaller, focused private helpers.
 
 ## Step 1 - Identify the target
 
@@ -23,7 +23,7 @@ cd vscode-extension && node_modules/.bin/eslint src 2>&1 | grep "max-lines-per-f
 
 Choose **one** function to refactor, following these priorities:
 
-1. Skip `src/extension.ts` - it is intentionally large and hard to test in isolation.
+1. In `vscode-extension/src/extension.ts`, prefer moving the function to a panel or service over splitting it in place; see `docs/adr/EXTENSION-TS-DECOMPOSITION.md`.
 2. Prefer files that already have unit tests (check `test/unit/` for a matching test file).
 3. Among the remaining candidates, pick the one with the clearest logical sections (wizard steps, processing phases, format branches, etc.) - those decompose most cleanly.
 
