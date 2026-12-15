@@ -27,6 +27,11 @@ function analysis(overrides: Partial<SessionUsageAnalysis> = {}): SessionUsageAn
 	} as SessionUsageAnalysis;
 }
 
+/** A usage analysis with the given prompts per mode and none in the others. */
+function promptsIn(modeUsage: Partial<SessionUsageAnalysis['modeUsage']>): SessionUsageAnalysis {
+	return analysis({ modeUsage: { ask: 0, agent: 0, plan: 0, customAgent: 0, cli: 0, ...modeUsage } });
+}
+
 /** A session with one rollup per given day; tokens split evenly between input and output. */
 function session(days: Record<string, number>, extra: Partial<SessionFileCache> = {}, model = 'model-a'): SessionFileCache {
 	const total = Object.values(days).reduce((sum, tokens) => sum + tokens, 0);
@@ -345,6 +350,33 @@ test('buildWrappedData: habits come from analysed sessions and use friendly tool
 	assert.equal(habits.biggestSessionTokens, 5000);
 });
 
+test('buildWrappedData: prompts in the Copilot app, Claude Desktop and Claude Code in an IDE are agent-mode prompts', () => {
+	// Questions in VS Code, agent work on the three surfaces that are counted apart from `cli`.
+	const year = buildWrappedData([
+		input(session({ '2026-06-01': 1000 }, { usageAnalysis: promptsIn({ ask: 40 }) }), 'VS Code', '/ask'),
+		input(session({ '2026-06-02': 1000 }, { usageAnalysis: promptsIn({ cliApp: 40 }) }), 'Copilot CLI', '/copilot-app'),
+		input(session({ '2026-06-03': 1000 }, { usageAnalysis: promptsIn({ claudeDesktop: 100 }) }), 'Claude Desktop', '/claude-desktop'),
+		input(session({ '2026-06-04': 1000 }, { usageAnalysis: promptsIn({ claudeVsCode: 20 }) }), 'Claude Code', '/claude-ide'),
+	], OPTIONS).periods.year;
+	assert.equal(year.habits.askInteractions, 40);
+	assert.equal(year.habits.agenticInteractions, 160);
+	assert.equal(year.archetype.agenticShare, 0.8);
+	assert.equal(year.archetype.id, 'pairProgrammer', 'a fifth of the prompts in ask mode is not a Conversationalist');
+});
+
+test('buildWrappedData: only prompts in a terminal make a Terminal Native', () => {
+	const archetypeOf = (modeUsage: Partial<SessionUsageAnalysis['modeUsage']>) => buildWrappedData([
+		input(session({ '2026-06-01': 1000 }, { usageAnalysis: promptsIn(modeUsage) })),
+	], OPTIONS).periods.year.archetype;
+	assert.equal(archetypeOf({ ask: 10, cli: 90 }).id, 'terminalNative');
+	const apps = archetypeOf({ ask: 10, cliApp: 30, claudeDesktop: 30, claudeVsCode: 30 });
+	assert.equal(apps.agenticShare, 0.9);
+	assert.equal(apps.id, 'pairProgrammer', 'a desktop app or an IDE is not a terminal');
+	// Those prompts are in the denominator: half of all prompts in a terminal scores 0.75 × 0.5, under the 0.4 it takes.
+	assert.equal(archetypeOf({ cli: 50, claudeDesktop: 50 }).id, 'pairProgrammer');
+	assert.equal(archetypeOf({ cli: 60, claudeDesktop: 40 }).id, 'terminalNative');
+});
+
 test('buildWrappedData: habits belong to the period of the session\'s last active day', () => {
 	const cache = session({ '2026-10-01': 100, '2026-12-05': 100 }, { usageAnalysis: analysis({ toolCalls: { total: 9, byTool: { edit: 9 } } }) });
 	const data = buildWrappedData([input(cache)], OPTIONS);
@@ -391,6 +423,18 @@ test('buildWrappedData: journey compares the first and latest month with enough 
 	assert.ok(year.journey);
 	assert.deepEqual(year.journey.first, { month: '2026-02', tokensPerActiveDay: 100, agenticShare: 0.1, toolCallsPerSession: 1 });
 	assert.deepEqual(year.journey.last, { month: '2026-11', tokensPerActiveDay: 400, agenticShare: 0.8, toolCallsPerSession: 8 });
+});
+
+test('buildWrappedData: journey counts desktop-app and IDE agent prompts as prompts in agent modes', () => {
+	const month = (prefix: string, modeUsage: Partial<SessionUsageAnalysis['modeUsage']>, file: string) => input(
+		session({ [`${prefix}-01`]: 100, [`${prefix}-02`]: 100, [`${prefix}-03`]: 100 }, { usageAnalysis: promptsIn(modeUsage) }), 'VS Code', file);
+	const { journey } = buildWrappedData([
+		month('2026-02', { ask: 9, claudeDesktop: 1 }, '/feb'),
+		month('2026-11', { ask: 2, cliApp: 4, claudeVsCode: 4 }, '/nov'),
+	], OPTIONS).periods.year;
+	assert.ok(journey);
+	assert.equal(journey.first.agenticShare, 0.1);
+	assert.equal(journey.last.agenticShare, 0.8);
 });
 
 test('buildWrappedData: journey is null with a single qualifying month', () => {

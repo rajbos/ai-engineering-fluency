@@ -100,8 +100,14 @@ reaches 0.4. Scores are shares between 0 and 1.
 | The Delegator | 0.8 × share of prompts run with autonomy granted, plus 0.4 × sub-agent calls per session (capped at 1) |
 | The Toolsmith | 2 × MCP share of all tool calls, plus custom-agent prompts and skill calls per prompt |
 | The Context Curator | Explicit context references (`#file`, `#selection`, `@workspace`, ...) per prompt |
-| The Terminal Native | 0.75 × share of prompts in CLI agents |
+| The Terminal Native | 0.75 × share of prompts in CLI agents run in a terminal |
 | The Conversationalist | 0.75 × share of prompts in ask mode |
+
+**Prompts in agent modes**, on this slide and on How you changed, are prompts in agent, plan or
+custom-agent mode, in a CLI agent in a terminal, and in the agents that run outside one: the
+Copilot app, Claude Desktop and Claude Code inside an IDE. Shares are over those plus the
+ask-mode prompts. The last three are not terminal prompts, so they lower the score for The
+Conversationalist without adding to The Terminal Native.
 
 These describe how you use the tools. They are not a proficiency judgment; the
 [Fluency Score](../FLUENCY-LEVELS.md) is the place for that.
