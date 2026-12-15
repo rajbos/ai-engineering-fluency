@@ -162,7 +162,7 @@ workflows:
         - 'step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab'
     '.github/workflows/release.yml':
         - 'actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8'
-        - 'actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e'
+        - 'actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6'
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333'
         - 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
@@ -287,7 +287,7 @@ workflows:
         - 'step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab'
     '.github/workflows/vscode-nightly-prerelease.yml':
         - 'actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8'
-        - 'actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e'
+        - 'actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6'
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333'
         - 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
@@ -307,21 +307,14 @@ dependencies:
         repo_id: 760702757
         uses:
             - 'actions/attest@508db95dd578ae2727ebd6217d5ba78e4fbda05d'
-    'actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e':
-        ref: 'v4.1.0'
-        commit: 'sha1-c604332985a26aa8cf1bdc465b92731239ec6b9e'
+    'actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6':
+        ref: 'v4.2.2'
+        commit: 'sha1-1e69f48acb82d1966a394da916b4c1698aa569d6'
         owner_id: 44036562
-        repo_id: 760703431
-        uses:
-            - 'actions/attest@59d89421af93a897026c735860bf21b6eb4f7b26'
+        repo_id: 760701061
     'actions/attest@508db95dd578ae2727ebd6217d5ba78e4fbda05d':
         ref: 'v4.2.1'
         commit: 'sha1-508db95dd578ae2727ebd6217d5ba78e4fbda05d'
-        owner_id: 44036562
-        repo_id: 760701061
-    'actions/attest@59d89421af93a897026c735860bf21b6eb4f7b26':
-        ref: 'v4.1.0'
-        commit: 'sha1-59d89421af93a897026c735860bf21b6eb4f7b26'
         owner_id: 44036562
         repo_id: 760701061
     'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9':
