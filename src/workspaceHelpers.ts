@@ -1227,7 +1227,7 @@ function parseClaudeCodeEditorVariant(head: string): string | undefined {
 	for (const line of head.split('\n')) {
 		const trimmed = line.trim();
 		if (!trimmed) { continue; }
-		let event: any;
+		let event: { entrypoint?: unknown };
 		try { event = JSON.parse(trimmed); } catch { continue; } // partial/truncated line
 		if (event?.entrypoint === 'claude-desktop') { return 'Claude Desktop'; }
 		if (event?.entrypoint === 'cli') { return 'Claude Code CLI'; }
