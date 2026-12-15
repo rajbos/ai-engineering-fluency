@@ -4,9 +4,9 @@
 import * as vscode from 'vscode';
 import type { DetailedStats } from '../../../src/types';
 import { registerLocalPanels, type LocalPanelsTrackerSource } from '../localPanels';
-import type { SessionsTabPreset, UsageAnalysisTab } from '../usageAnalysisTabs';
 import { t as l10nT } from '../l10n';
 import type { ViewNavigator } from '../services/viewNavigator';
+import type { UsageAnalysisPanel } from '../panels/usageAnalysisPanel';
 
 const l10n = { t: l10nT };
 
@@ -16,19 +16,7 @@ export interface ViewCommandsHost extends LocalPanelsTrackerSource {
 	readonly navigation: Pick<ViewNavigator, 'openView' | 'openViewIndexEntry' | 'recordViewVisit' | 'showWhatsNew'>;
 	updateTokenStats(silent?: boolean, skipIfBusy?: boolean): Promise<DetailedStats | undefined>;
 	openMcpJson(): Promise<void>;
-	showUsageAnalysisOnTab(tab: UsageAnalysisTab, anchor?: string, sessionsPreset?: SessionsTabPreset): Promise<void>;
-	showContextPressureSessions(): Promise<void>;
-	/** Opens the Usage Analysis panel and activates the Insights tab. */
-	showUsageAnalysisOnInsightsTab(insightId?: string): Promise<void>;
-	/** Opens the Usage Analysis panel and activates the Tools & Integrations tab. */
-	showUsageAnalysisOnToolsTab(anchor?: string): Promise<void>;
-	/** Opens the Usage Analysis panel and activates the Activity tab. */
-	showUsageAnalysisOnActivityTab(anchor?: string): Promise<void>;
-	showUsageAnalysisOnHealthTab(): Promise<void>;
-	showUsageAnalysisOnCorrectionsTab(): Promise<void>;
-	askCopilotAboutCorrections(): Promise<void>;
-	/** Opens the AI Readiness tab in the existing Usage Analysis panel. */
-	showReadiness(): Promise<void>;
+	readonly usageAnalysisPanel: Pick<UsageAnalysisPanel, 'askCopilotAboutCorrections' | 'showContextPressureSessions' | 'showReadiness' | 'showUsageAnalysisOnActivityTab' | 'showUsageAnalysisOnCorrectionsTab' | 'showUsageAnalysisOnHealthTab' | 'showUsageAnalysisOnInsightsTab' | 'showUsageAnalysisOnTab' | 'showUsageAnalysisOnToolsTab'>;
 }
 
 function registerSecondaryViewCommands(context: vscode.ExtensionContext, tokenTracker: ViewCommandsHost): void {
@@ -42,7 +30,7 @@ function registerSecondaryViewCommands(context: vscode.ExtensionContext, tokenTr
   const showReadinessCommand = vscode.commands.registerCommand(
     "aiEngineeringFluency.showReadiness",
     async () => {
-      await tokenTracker.showReadiness();
+      await tokenTracker.usageAnalysisPanel.showReadiness();
     },
   );
   const showDashboardCommand = vscode.commands.registerCommand(
@@ -89,16 +77,16 @@ function registerUsageNavigationCommands(context: vscode.ExtensionContext, token
     // can scroll straight to that card. It is the only caller that passes one — the command is
     // registered but not contributed, so there is no palette or keybinding path — and the guard
     // keeps any other invocation (or a non-string argument) on the plain open-the-tab behaviour.
-    ["aiEngineeringFluency.openInsightsTab", "Open Insights tab command called", (insightId) => tokenTracker.showUsageAnalysisOnInsightsTab(typeof insightId === 'string' ? insightId : undefined)],
-    ["aiEngineeringFluency.openToolsTab", "Open Tools tab command called", () => tokenTracker.showUsageAnalysisOnToolsTab()],
-    ["aiEngineeringFluency.openToolCuration", "Open Tool Curation section command called", () => tokenTracker.showUsageAnalysisOnTab('health', 'section-tool-curation')],
-    ["aiEngineeringFluency.openSkillSuggestions", "Open Skill Suggestions section command called", () => tokenTracker.showUsageAnalysisOnTab('insights', 'section-skill-suggestions')],
-    ["aiEngineeringFluency.openActivityTab", "Open Activity tab command called", () => tokenTracker.showUsageAnalysisOnActivityTab()],
-    ["aiEngineeringFluency.openHealthTab", "Open Workspace Health tab command called", () => tokenTracker.showUsageAnalysisOnHealthTab()],
-    ["aiEngineeringFluency.openCorrectionsTab", "Open Corrections tab command called", () => tokenTracker.showUsageAnalysisOnCorrectionsTab()],
-    ["aiEngineeringFluency.askCopilotAboutCorrections", "Ask Copilot about corrections command called", () => tokenTracker.askCopilotAboutCorrections()],
-    ["aiEngineeringFluency.openModelEfficiency", "Open Model Efficiency section command called", () => tokenTracker.showUsageAnalysisOnActivityTab('section-model-efficiency')],
-    ["aiEngineeringFluency.showContextPressureSessions", "Show near-context-limit sessions command called", () => tokenTracker.showContextPressureSessions()],
+    ["aiEngineeringFluency.openInsightsTab", "Open Insights tab command called", (insightId) => tokenTracker.usageAnalysisPanel.showUsageAnalysisOnInsightsTab(typeof insightId === 'string' ? insightId : undefined)],
+    ["aiEngineeringFluency.openToolsTab", "Open Tools tab command called", () => tokenTracker.usageAnalysisPanel.showUsageAnalysisOnToolsTab()],
+    ["aiEngineeringFluency.openToolCuration", "Open Tool Curation section command called", () => tokenTracker.usageAnalysisPanel.showUsageAnalysisOnTab('health', 'section-tool-curation')],
+    ["aiEngineeringFluency.openSkillSuggestions", "Open Skill Suggestions section command called", () => tokenTracker.usageAnalysisPanel.showUsageAnalysisOnTab('insights', 'section-skill-suggestions')],
+    ["aiEngineeringFluency.openActivityTab", "Open Activity tab command called", () => tokenTracker.usageAnalysisPanel.showUsageAnalysisOnActivityTab()],
+    ["aiEngineeringFluency.openHealthTab", "Open Workspace Health tab command called", () => tokenTracker.usageAnalysisPanel.showUsageAnalysisOnHealthTab()],
+    ["aiEngineeringFluency.openCorrectionsTab", "Open Corrections tab command called", () => tokenTracker.usageAnalysisPanel.showUsageAnalysisOnCorrectionsTab()],
+    ["aiEngineeringFluency.askCopilotAboutCorrections", "Ask Copilot about corrections command called", () => tokenTracker.usageAnalysisPanel.askCopilotAboutCorrections()],
+    ["aiEngineeringFluency.openModelEfficiency", "Open Model Efficiency section command called", () => tokenTracker.usageAnalysisPanel.showUsageAnalysisOnActivityTab('section-model-efficiency')],
+    ["aiEngineeringFluency.showContextPressureSessions", "Show near-context-limit sessions command called", () => tokenTracker.usageAnalysisPanel.showContextPressureSessions()],
   ];
   context.subscriptions.push(...commands.map(([id, logMessage, handler]) =>
     vscode.commands.registerCommand(id, async (...args: unknown[]) => {

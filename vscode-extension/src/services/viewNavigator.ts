@@ -8,13 +8,22 @@ import { t as l10nT } from '../l10n';
 import { localPanelOpener } from '../localPanels';
 import { type NotificationBudget, showWithTurnOff } from '../notificationBudget';
 import type { PanelSlots } from '../panels/panelSlots';
-import { isUsageAnalysisTab, type SessionsTabPreset, type UsageAnalysisTab } from '../usageAnalysisTabs';
+import { isUsageAnalysisTab } from '../usageAnalysisTabs';
 import { buildAboutViewData } from '../whatsNew/aboutViewData';
 import { EMPTY_WHATS_NEW_STATE, planAnnouncement, reconcileVersion, sanitizeState, type WhatsNewState } from '../whatsNew/announcer';
 import { type FeatureSurface, type FeatureViewId, findFeature, WHATS_NEW_RELEASES } from '../whatsNew/catalog';
 import { SurfaceRevealQueue } from '../whatsNew/surfaceRevealQueue';
 import { findViewIndexEntry, type ViewIndexNavigation } from '../whatsNew/viewIndex';
 import { hasVisitedSince, recordVisit, sanitizeVisits, type ViewVisitMap } from '../whatsNew/visits';
+import type { EnvironmentalPanel } from '../panels/environmentalPanel';
+import type { DetailsPanel } from '../panels/detailsPanel';
+import type { ChartPanel } from '../panels/chartPanel';
+import type { MaturityPanel } from '../panels/maturityPanel';
+import type { FluencyLevelViewerPanel } from '../panels/fluencyLevelViewerPanel';
+import type { EfficiencyPanel } from '../panels/efficiencyPanel';
+import type { DashboardPanel } from '../panels/dashboardPanel';
+import type { UsageAnalysisPanel } from '../panels/usageAnalysisPanel';
+import type { DiagnosticsPanel } from '../panels/diagnosticsPanel';
 
 const l10n = { t: l10nT };
 
@@ -28,22 +37,18 @@ export interface ViewNavigatorHost {
 	readonly context: vscode.ExtensionContext;
 	/** Shared once-a-day budget for unsolicited notifications; see notificationBudget.ts. */
 	readonly notifyBudget: NotificationBudget;
-	pendingAnalysisNavigation: { tab: UsageAnalysisTab; anchor?: string; sessionsPreset?: SessionsTabPreset } | undefined;
+	readonly usageAnalysisPanel: Pick<UsageAnalysisPanel, 'pendingAnalysisNavigation' | 'showUsageAnalysis' | 'showUsageAnalysisOnTab'>;
 	log(message: string): void;
 	warn(message: string): void;
 	error(message: string, error?: unknown): void;
-	showDetails(): Promise<void>;
-	showEnvironmental(): Promise<void>;
-	showChart(): Promise<void>;
-	showUsageAnalysis(): Promise<void>;
-	showUsageAnalysisOnTab(tab: UsageAnalysisTab, anchor?: string, sessionsPreset?: SessionsTabPreset): Promise<void>;
-	showMaturity(): Promise<void>;
-	showFluencyLevelViewer(): Promise<void>;
-	/** Opens the Efficiency panel: weekly ratio trends, month-over-month deltas, cost-change attribution (volume vs. */
-	showEfficiency(): Promise<void>;
-	/** Opens the Team Dashboard panel showing personal and team usage comparison. */
-	showDashboard(): Promise<void>;
-	showDiagnosticReport(): Promise<void>;
+	readonly detailsPanel: Pick<DetailsPanel, 'showDetails'>;
+	readonly environmentalPanel: Pick<EnvironmentalPanel, 'showEnvironmental'>;
+	readonly chartPanel: Pick<ChartPanel, 'showChart'>;
+	readonly maturityPanel: Pick<MaturityPanel, 'showMaturity'>;
+	readonly fluencyLevelViewerPanel: Pick<FluencyLevelViewerPanel, 'showFluencyLevelViewer'>;
+	readonly efficiencyPanel: Pick<EfficiencyPanel, 'showEfficiency'>;
+	readonly dashboardPanel: Pick<DashboardPanel, 'showDashboard'>;
+	readonly diagnosticsPanel: Pick<DiagnosticsPanel, 'showDiagnosticReport'>;
 }
 
 export class ViewNavigator {
@@ -245,19 +250,19 @@ export class ViewNavigator {
 			// The log viewer only opens on a specific session file, so a catalog feature
 			// living there (e.g. Copilot Fusion routing) lands where sessions are opened from:
 			// Recent Sessions, with a pointer to what to do next.
-			await this.host.showUsageAnalysisOnTab('sessions');
+			await this.host.usageAnalysisPanel.showUsageAnalysisOnTab('sessions');
 			void vscode.window.showInformationMessage(l10n.t('whatsNew.logviewerHint'));
 			return;
 		}
 		if (view === 'usage') {
 			if (nav.tab && isUsageAnalysisTab(nav.tab)) {
-				await this.host.showUsageAnalysisOnTab(nav.tab, nav.anchor);
+				await this.host.usageAnalysisPanel.showUsageAnalysisOnTab(nav.tab, nav.anchor);
 			} else {
 				// Going to the view itself supersedes a deep link still waiting for the
 				// panel to be ready, which would otherwise redirect this open later.
-				this.host.pendingAnalysisNavigation = undefined;
+				this.host.usageAnalysisPanel.pendingAnalysisNavigation = undefined;
 				const wasOpen = this.host.panels.analysis;
-				await this.runOpenerFocused('usage', () => this.host.showUsageAnalysis());
+				await this.runOpenerFocused('usage', () => this.host.usageAnalysisPanel.showUsageAnalysis());
 				// A deep link that already reached the webview may still be waiting for its
 				// section to render; drop that too.
 				if (wasOpen && wasOpen === this.host.panels.analysis) {
@@ -267,16 +272,16 @@ export class ViewNavigator {
 			return;
 		}
 		const openers: Partial<Record<FeatureViewId, () => Promise<void>>> = {
-			details: () => this.host.showDetails(),
-			chart: () => this.host.showChart(),
-			maturity: () => this.host.showMaturity(),
-			efficiency: () => this.host.showEfficiency(),
-			environmental: () => this.host.showEnvironmental(),
-			diagnostics: () => this.host.showDiagnosticReport(),
+			details: () => this.host.detailsPanel.showDetails(),
+			chart: () => this.host.chartPanel.showChart(),
+			maturity: () => this.host.maturityPanel.showMaturity(),
+			efficiency: () => this.host.efficiencyPanel.showEfficiency(),
+			environmental: () => this.host.environmentalPanel.showEnvironmental(),
+			diagnostics: () => this.host.diagnosticsPanel.showDiagnosticReport(),
 			// `logviewer` is deliberately absent: it only opens against a specific
 			// session file, so it can never be the destination of a catalog entry.
-			'fluency-level-viewer': () => this.host.showFluencyLevelViewer(),
-			dashboard: () => this.host.showDashboard(),
+			'fluency-level-viewer': () => this.host.fluencyLevelViewerPanel.showFluencyLevelViewer(),
+			dashboard: () => this.host.dashboardPanel.showDashboard(),
 		};
 		const open = openers[view] ?? localPanelOpener(view);
 		if (!open) { return; }

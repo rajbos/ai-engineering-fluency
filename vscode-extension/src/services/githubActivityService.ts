@@ -63,8 +63,9 @@ import {
 	writeRepoPrSnapshot,
 } from '../repoPrCache';
 import { withTimeout as _withTimeout } from '../utils/promises';
-import type { WebviewMessageReplay } from '../webviewMessageReplay';
 import type { GitHubAccountService } from './githubAccountService';
+import type { EfficiencyPanel } from '../panels/efficiencyPanel';
+import type { UsageAnalysisPanel } from '../panels/usageAnalysisPanel';
 
 /** What {@link GitHubActivityService} needs from the extension; `CopilotTokenTracker` provides it. */
 export interface GitHubActivityServiceHost {
@@ -72,7 +73,7 @@ export interface GitHubActivityServiceHost {
 	readonly panels: Pick<PanelSlots, 'analysis'>;
 	readonly cacheManager: CacheManager;
 	readonly context: vscode.ExtensionContext;
-	readonly analysisMessageReplay: WebviewMessageReplay;
+	readonly usageAnalysisPanel: Pick<UsageAnalysisPanel, '_describeAnalysisPanel' | 'analysisMessageReplay'>;
 	readonly _lastCustomizationMatrix?: WorkspaceCustomizationMatrix;
 	/** GitHub sign-in, and the Copilot plan, quota and budgets of the signed-in accounts. */
 	readonly github: Pick<GitHubAccountService, '_githubSignedOutByUser' | '_sessionRestorePromise' | 'githubSession' | 'syncSilentGitHubSession'>;
@@ -80,10 +81,7 @@ export interface GitHubActivityServiceHost {
 	warn(message: string): void;
 	error(message: string, error?: unknown): void;
 	updateTokenStats(silent?: boolean, skipIfBusy?: boolean): Promise<DetailedStats | undefined>;
-	/** Describes the analysis panel's identity/visibility so delivery logs can be told apart from "posted into the void". */
-	_describeAnalysisPanel(): string;
-	/** Posts a Value-only update to the live Efficiency document when the Repository PR snapshot moves its metrics. */
-	notifyEfficiencyValueSignals(): Promise<void>;
+	readonly efficiencyPanel: Pick<EfficiencyPanel, 'notifyEfficiencyValueSignals'>;
 }
 
 export class GitHubActivityService {
@@ -197,7 +195,7 @@ export class GitHubActivityService {
 		this._lastAgentSessionsData = undefined;
 		this._cloudAgentCreditsByMonth = undefined;
 		this._githubActivityScopeInMemory = undefined;
-		this.host.analysisMessageReplay.forget('repoPrStats', 'agentSessions');
+		this.host.usageAnalysisPanel.analysisMessageReplay.forget('repoPrStats', 'agentSessions');
 		// Any pass already in flight belongs to the generation being discarded, so its result must
 		// not be written or published afterwards — otherwise a clear would visibly undo itself.
 		this._githubActivityGeneration++;
@@ -309,15 +307,15 @@ export class GitHubActivityService {
 		}
 		const stamped: RepoPrStatsResult = { ...result, refreshIntervalMs: REPO_PRS_REFRESH_INTERVAL_MS };
 		this._lastRepoPrStats = stamped;
-		const { delivered, wasReady } = await this.host.analysisMessageReplay.publish('repoPrStats', { command: 'repoPrStatsLoaded', data: stamped });
-		this.host.log(`🔎 Repository PR stats posted for ${stamped.repos.length} repo(s) (delivered=${delivered}, webviewReady=${wasReady}, ${this.host._describeAnalysisPanel()})`);
+		const { delivered, wasReady } = await this.host.usageAnalysisPanel.analysisMessageReplay.publish('repoPrStats', { command: 'repoPrStatsLoaded', data: stamped });
+		this.host.log(`🔎 Repository PR stats posted for ${stamped.repos.length} repo(s) (delivered=${delivered}, webviewReady=${wasReady}, ${this.host.usageAnalysisPanel._describeAnalysisPanel()})`);
 
 		// The Efficiency view's Value tab is derived from this same snapshot, and it is routinely
 		// rendered before Repository PRs are loaded from the Usage Analysis panel. Push a
 		// Value-only update so its "no data" hint doesn't persist until an explicit Refresh click
 		// (showEfficiency() deliberately doesn't recompute on reveal, and `retainContextWhenHidden`
 		// means revealing a hidden panel re-renders nothing).
-		await this.host.notifyEfficiencyValueSignals();
+		await this.host.efficiencyPanel.notifyEfficiencyValueSignals();
 	}
 
 	/**
@@ -512,7 +510,7 @@ export class GitHubActivityService {
 			}
 			return;
 		}
-		await this.host.analysisMessageReplay.publish('repoPrStats', { command: 'repoPrStatsProgress', total: repos.length, done: 0 });
+		await this.host.usageAnalysisPanel.analysisMessageReplay.publish('repoPrStats', { command: 'repoPrStatsProgress', total: repos.length, done: 0 });
 
 		const webOrigin = getConfiguredGitHubWebOrigin();
 		const results: RepoPrInfo[] = [];
@@ -526,7 +524,7 @@ export class GitHubActivityService {
 			);
 			results.push(info);
 			if (repoRecords.length > 0) { records[repoKey] = repoRecords; }
-			await this.host.analysisMessageReplay.publish('repoPrStats', { command: 'repoPrStatsProgress', total: repos.length, done: i + 1 });
+			await this.host.usageAnalysisPanel.analysisMessageReplay.publish('repoPrStats', { command: 'repoPrStatsProgress', total: repos.length, done: i + 1 });
 		}
 
 		const fetchedAt = new Date().toISOString();
@@ -600,7 +598,7 @@ export class GitHubActivityService {
 		// An empty placeholder (never fetched) says nothing about credits and must not wipe a figure
 		// already loaded from the on-disk snapshot.
 		if (stamped.fetchedAt) { this.adoptCloudAgentCredits(stamped.creditsByMonth); }
-		const { delivered, wasReady } = await this.host.analysisMessageReplay.publish('agentSessions', { command: 'agentSessionsLoaded', data: stamped });
+		const { delivered, wasReady } = await this.host.usageAnalysisPanel.analysisMessageReplay.publish('agentSessions', { command: 'agentSessionsLoaded', data: stamped });
 		this.host.log(`🤖 Cloud agent snapshot posted (${stamped.repos.length} repo(s), delivered=${delivered}, webviewReady=${wasReady})`);
 	}
 
@@ -776,7 +774,7 @@ export class GitHubActivityService {
 			workspaceRepos,
 			cachedTasks,
 			onProgress: (done, total) => {
-				void this.host.analysisMessageReplay.publish('agentSessions', { command: 'agentSessionsProgress', total, done });
+				void this.host.usageAnalysisPanel.analysisMessageReplay.publish('agentSessions', { command: 'agentSessionsProgress', total, done });
 			},
 		});
 

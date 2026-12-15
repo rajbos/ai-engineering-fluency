@@ -15,10 +15,10 @@ import {
 } from '../githubPrService';
 import type { PanelSlots } from '../panels/panelSlots';
 import { PUBLIC_GITHUB_AUTH_PROVIDER_ID } from '../serverMemoriesPolicy';
-import type { WebviewMessageReplay } from '../webviewMessageReplay';
 import type { ServerMemoriesService } from './serverMemoriesService';
 import type { GitHubActivityService } from './githubActivityService';
 import type { StatusBarPresenter } from './statusBarPresenter';
+import type { UsageAnalysisPanel } from '../panels/usageAnalysisPanel';
 
 /** What {@link GitHubAccountService} needs from the extension; `CopilotTokenTracker` provides it. */
 export interface GitHubAccountServiceHost {
@@ -26,7 +26,7 @@ export interface GitHubAccountServiceHost {
 	readonly panels: Pick<PanelSlots, 'diagnostics'>;
 	readonly statusBar: Pick<StatusBarPresenter, 'buildTooltipMarkdown' | 'statusBarItem' | 'updateStatusBarBackgroundColor'>;
 	readonly context: vscode.ExtensionContext;
-	readonly analysisMessageReplay: WebviewMessageReplay;
+	readonly usageAnalysisPanel: Pick<UsageAnalysisPanel, '_buildCopilotApiBalance' | 'analysisMessageReplay'>;
 	/** The computed-stat caches, readable only while they are still current. */
 	readonly currentDetailedStats: DetailedStats | undefined;
 	/** Copilot's server-side memories of the workspace's repository. */
@@ -35,8 +35,6 @@ export interface GitHubAccountServiceHost {
 	warn(message: string): void;
 	error(message: string, error?: unknown): void;
 	readonly githubActivity: Pick<GitHubActivityService, '_purgeGitHubActivityScope' | '_queueGitHubIdentityTransition' | '_syncGitHubActivityScope' | 'githubActivityScope'>;
-	/** Returns a snapshot of the Copilot API quota balance for the usage view. */
-	_buildCopilotApiBalance(): { budgetUsd: number; budgetAiCredits: number; remainingAiCredits: number; usedAiCredits: number; pctAvailable: number } | null;
 }
 
 export class GitHubAccountService {
@@ -425,10 +423,10 @@ export class GitHubAccountService {
 	 */
 	private pushAccountBudgetsToPanels(): void {
 		// Through the replay buffer: a lookup that finishes before the panel's listener is ready is re-sent on readiness.
-		void this.host.analysisMessageReplay.publish('accountBudgets', {
+		void this.host.usageAnalysisPanel.analysisMessageReplay.publish('accountBudgets', {
 			command: 'updateAccountBudgets',
 			accountBudgets: this._accountBudgets,
-			copilotApiBalance: this.host._buildCopilotApiBalance(),
+			copilotApiBalance: this.host.usageAnalysisPanel._buildCopilotApiBalance(),
 		});
 		void this.host.panels.diagnostics?.webview.postMessage({
 			command: 'accountBudgetsUpdated',

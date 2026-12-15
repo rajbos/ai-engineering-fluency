@@ -20,6 +20,7 @@ import { t as l10nT } from '../l10n';
 import { type NotificationBudget, showWithTurnOff } from '../notificationBudget';
 import { isPanelOpen, type PanelSlots } from '../panels/panelSlots';
 import type { StatusBarPresenter } from './statusBarPresenter';
+import type { UsageAnalysisPanel } from '../panels/usageAnalysisPanel';
 
 const l10n = { t: l10nT };
 
@@ -35,8 +36,7 @@ export interface InsightsServiceHost {
 	readonly statusBar: Pick<StatusBarPresenter, 'refreshStatusBarInsightBadge'>;
 	/** Whether a publication belonging to `originGeneration` may still reach a panel. */
 	mayPublishAt(originGeneration: number | undefined): boolean;
-	/** Opens the Usage Analysis panel and activates the Insights tab. */
-	showUsageAnalysisOnInsightsTab(insightId?: string): Promise<void>;
+	readonly usageAnalysisPanel: Pick<UsageAnalysisPanel, 'showUsageAnalysisOnInsightsTab'>;
 }
 
 export class InsightsService {
@@ -160,7 +160,7 @@ export class InsightsService {
 			dismiss,
 		);
 		if (choice === view) {
-			await this.host.showUsageAnalysisOnInsightsTab(toastCandidate.id);
+			await this.host.usageAnalysisPanel.showUsageAnalysisOnInsightsTab(toastCandidate.id);
 		} else if (choice === dismiss) {
 			this._insightStateBag[toastCandidate.id] = {
 				...(this._insightStateBag[toastCandidate.id] ?? { firstSurfacedAt: now }),

@@ -5,12 +5,10 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import type { EfficiencySessionInput, EfficiencyViewData } from '../../../src/efficiencyAnalysis';
-import type { getFluencyLevelData as _getFluencyLevelData } from '../../../src/maturityScoring';
+import type { EfficiencySessionInput } from '../../../src/efficiencyAnalysis';
 import type { SessionDiscovery } from '../../../src/sessionDiscovery';
 import type {
 	AgenticTrendPoint,
-	ChartDataPayload,
 	DailyTokenStats,
 	DetailedStats,
 	UsageAnalysisPeriod,
@@ -30,6 +28,16 @@ import {
 	type ViewRegressionProbeConfig,
 	type ViewRegressionProbeSnapshot,
 } from '../viewRegression';
+import type { EnvironmentalPanel } from '../panels/environmentalPanel';
+import type { DetailsPanel } from '../panels/detailsPanel';
+import type { ChartPanel } from '../panels/chartPanel';
+import type { MaturityPanel } from '../panels/maturityPanel';
+import type { FluencyLevelViewerPanel } from '../panels/fluencyLevelViewerPanel';
+import type { EfficiencyPanel } from '../panels/efficiencyPanel';
+import type { DashboardPanel } from '../panels/dashboardPanel';
+import type { UsageAnalysisPanel } from '../panels/usageAnalysisPanel';
+import type { DiagnosticReportBuilder } from './diagnosticReportBuilder';
+import type { DiagnosticsPanel } from '../panels/diagnosticsPanel';
 
 type LocalViewRegressionProbeResult = {
   pass: boolean;
@@ -58,8 +66,7 @@ export interface LocalViewRegressionRunnerHost {
 	readonly context: vscode.ExtensionContext;
 	/** Memoized per-session efficiency inputs; cleared wherever the daily/usage stat caches are. */
 	lastEfficiencySessionInputs: EfficiencySessionInput[] | undefined;
-	/** Last successfully rendered Efficiency payload — restored if a refresh build fails, and the base for Value-only updates. */
-	_lastEfficiencyViewData: EfficiencyViewData | undefined;
+	readonly efficiencyPanel: Pick<EfficiencyPanel, '_lastEfficiencyViewData'>;
 	/** Bumped whenever the computed stat caches are invalidated; see recordEfficiencyPayload(). */
 	_cacheGeneration: number;
 	readonly currentDailyStats: DailyTokenStats[] | undefined;
@@ -69,7 +76,7 @@ export interface LocalViewRegressionRunnerHost {
 	/** Full-year daily stats (up to 365 days) for the chart Week/Month period views. */
 	lastFullDailyStats: DailyTokenStats[] | undefined;
 	lastUsageAnalysisStats: UsageAnalysisStats | undefined;
-	lastDashboardData: any | undefined;
+	readonly dashboardPanel: Pick<DashboardPanel, 'lastDashboardData'>;
 	trackFullYearBackfill<T>(backfill: Promise<T>): Promise<T>;
 	log(message: string): void;
 	/** One-time migration: remove old per-session cache keys that were created by earlier versions of the extension (keys containing sessionId or timestamp). */
@@ -79,10 +86,10 @@ export interface LocalViewRegressionRunnerHost {
 	calculateDailyStats(daysBack?: number, knownSessionFiles?: string[], onProgress?: (completed: number, total: number, editors: ReadonlySet<string>) => void): Promise<DailyTokenStats[]>;
 	/** Runs are serialized. */
 	calculateUsageAnalysisStats(useCache?: boolean, preloaded?: SessionFilePreload[], originGeneration?: number): Promise<UsageAnalysisStats>;
-	showDetails(): Promise<void>;
-	showEnvironmental(): Promise<void>;
-	showChart(): Promise<void>;
-	showUsageAnalysis(): Promise<void>;
+	readonly detailsPanel: Pick<DetailsPanel, 'showDetails'>;
+	readonly environmentalPanel: Pick<EnvironmentalPanel, 'showEnvironmental'>;
+	readonly chartPanel: Pick<ChartPanel, 'buildChartData' | 'showChart'>;
+	readonly usageAnalysisPanel: Pick<UsageAnalysisPanel, 'showUsageAnalysis'>;
 	/** Calculate maturity scores across 6 categories using last 30 days of usage data. */
 	calculateMaturityScores(useCache?: boolean, preloaded?: SessionFilePreload[], originGeneration?: number): Promise<{
 		overallStage: number;
@@ -92,12 +99,10 @@ export interface LocalViewRegressionRunnerHost {
 		lastUpdated: string;
 		agenticTrend?: AgenticTrendPoint[];
 	}>;
-	showMaturity(): Promise<void>;
-	showFluencyLevelViewer(): Promise<void>;
-	getFluencyLevelData(isDebugMode: boolean): ReturnType<typeof _getFluencyLevelData>;
-	generateDiagnosticReport(): Promise<string>;
-	showDiagnosticReport(): Promise<void>;
-	buildChartData(fullDailyStats: DailyTokenStats[]): ChartDataPayload & { statsLoading: boolean };
+	readonly maturityPanel: Pick<MaturityPanel, 'showMaturity'>;
+	readonly fluencyLevelViewerPanel: Pick<FluencyLevelViewerPanel, 'getFluencyLevelData' | 'showFluencyLevelViewer'>;
+	readonly diagnosticReport: Pick<DiagnosticReportBuilder, 'generateDiagnosticReport'>;
+	readonly diagnosticsPanel: Pick<DiagnosticsPanel, 'showDiagnosticReport'>;
 }
 
 export class LocalViewRegressionRunner {
@@ -224,7 +229,7 @@ export class LocalViewRegressionRunner {
 		this.host.sessionDiscovery.clearCache();
 		this.host.lastDetailedStats = this.host.lastDailyStats = this.host.lastFullDailyStats = this.host.lastUsageAnalysisStats = undefined;
 		this.host.lastEfficiencySessionInputs = undefined;
-		this.host._lastEfficiencyViewData = undefined;
+		this.host.efficiencyPanel._lastEfficiencyViewData = undefined;
 		this.host._cacheGeneration++;
 		const results: LocalViewRegressionResult[] = [];
 		let dataSourceLabel = 'local session data';
@@ -270,9 +275,9 @@ export class LocalViewRegressionRunner {
 			if (usedBundledFixtures) {
 				await this.evictRegressionSessionFilesFromCache(regressionSessionFiles);
 			}
-			this.host.lastDetailedStats = this.host.lastDailyStats = this.host.lastFullDailyStats = this.host.lastUsageAnalysisStats = this.host.lastDashboardData = undefined;
+			this.host.lastDetailedStats = this.host.lastDailyStats = this.host.lastFullDailyStats = this.host.lastUsageAnalysisStats = this.host.dashboardPanel.lastDashboardData = undefined;
 			this.host.lastEfficiencySessionInputs = undefined;
-			this.host._lastEfficiencyViewData = undefined;
+			this.host.efficiencyPanel._lastEfficiencyViewData = undefined;
 			this.host._cacheGeneration++;
 		}
 		await this.reportLocalViewRegressionResults(results, dataSourceLabel);
@@ -329,9 +334,9 @@ export class LocalViewRegressionRunner {
 		const dailyStats = this.host.currentDailyStats ?? await this.host.trackFullYearBackfill(this.host.calculateDailyStats());
 		const usageStats = await this.host.calculateUsageAnalysisStats(false);
 		const maturityData = await this.host.calculateMaturityScores(false);
-		const diagnosticReport = await this.host.generateDiagnosticReport();
-		const fluencyLevelData = this.host.getFluencyLevelData(true);
-		const chartTotals = this.host.buildChartData(dailyStats);
+		const diagnosticReport = await this.host.diagnosticReport.generateDiagnosticReport();
+		const fluencyLevelData = this.host.fluencyLevelViewerPanel.getFluencyLevelData(true);
+		const chartTotals = this.host.chartPanel.buildChartData(dailyStats);
 		return { detailedStats, dailyStats, usageStats, maturityData, diagnosticReport, fluencyLevelData, chartTotals };
 	}
 
@@ -340,13 +345,13 @@ export class LocalViewRegressionRunner {
 		const totalFluencyLevels = fluencyLevelData.categories.reduce((sum: number, c: any) => sum + c.levels.length, 0);
 		const categoriesWithEvidence = maturityData.categories.filter((c: any) => c.evidence.length > 0).length;
 		return [
-			{ id: 'details', title: 'Details', timeoutMs: 25000, expectations: { minRootChildren: 1, minBodyTextLength: 120, minRootTextLength: 80 }, dataPoints: [{ label: 'today tokens', value: detailedStats.today.tokens }, { label: '30d tokens', value: detailedStats.last30Days.tokens }, { label: '30d sessions', value: detailedStats.last30Days.sessions }], reset: () => this.host.panels.details?.dispose(), open: () => this.host.showDetails() },
-			{ id: 'chart', title: 'Chart', timeoutMs: 25000, expectations: { minRootChildren: 1, minBodyTextLength: 20, minCanvasOrSvg: 1 }, dataPoints: [{ label: 'days', value: chartTotals.dailyCount }, { label: 'tokens', value: chartTotals.totalTokens }, { label: 'sessions', value: chartTotals.totalSessions }], reset: () => this.host.panels.chart?.dispose(), open: () => this.host.showChart() },
-			{ id: 'usage', title: 'Usage Analysis', timeoutMs: 25000, expectations: { minRootChildren: 1, minBodyTextLength: 140, minRootTextLength: 80 }, dataPoints: [{ label: '30d sessions', value: usageStats.last30Days.sessions }, { label: 'repos', value: usageStats.last30Days.repositories.length }, { label: 'tool calls', value: usageStats.last30Days.toolCalls.total }], reset: () => this.host.panels.analysis?.dispose(), open: () => this.host.showUsageAnalysis() },
-			{ id: 'maturity', title: 'Fluency Score', timeoutMs: 25000, expectations: { minRootChildren: 1, minBodyTextLength: 120, minRootTextLength: 80 }, dataPoints: [{ label: 'overall', value: maturityData.overallLabel }, { label: 'categories', value: maturityData.categories.length }, { label: 'with evidence', value: categoriesWithEvidence }], reset: () => this.host.panels.maturity?.dispose(), open: () => this.host.showMaturity() },
-			{ id: 'environmental', title: 'Environmental Impact', timeoutMs: 25000, expectations: { minRootChildren: 1, minBodyTextLength: 100, minRootTextLength: 70 }, dataPoints: [{ label: '30d tokens', value: detailedStats.last30Days.tokens }, { label: 'CO2 g', value: detailedStats.last30Days.co2.toFixed(2) }, { label: 'water L', value: detailedStats.last30Days.waterUsage.toFixed(2) }], reset: () => this.host.panels.environmental?.dispose(), open: () => this.host.showEnvironmental() },
-			{ id: 'diagnostics', title: 'Diagnostics', timeoutMs: 30000, expectations: { minRootChildren: 1, minBodyTextLength: 140, minRootTextLength: 80, disallowTextPatterns: ['loading...'] }, dataPoints: [{ label: 'session files', value: sessionFiles.length }, { label: 'report lines', value: diagnosticReport.split(/\r?\n/).length }], reset: () => this.host.panels.diagnostics?.dispose(), open: () => this.host.showDiagnosticReport() },
-			{ id: 'fluency-level-viewer', title: 'Fluency Level Viewer', timeoutMs: 25000, expectations: { minRootChildren: 1, minBodyTextLength: 120, minRootTextLength: 80 }, dataPoints: [{ label: 'categories', value: fluencyLevelData.categories.length }, { label: 'levels', value: totalFluencyLevels }], reset: () => this.host.panels.fluencyLevelViewer?.dispose(), open: () => this.host.showFluencyLevelViewer() },
+			{ id: 'details', title: 'Details', timeoutMs: 25000, expectations: { minRootChildren: 1, minBodyTextLength: 120, minRootTextLength: 80 }, dataPoints: [{ label: 'today tokens', value: detailedStats.today.tokens }, { label: '30d tokens', value: detailedStats.last30Days.tokens }, { label: '30d sessions', value: detailedStats.last30Days.sessions }], reset: () => this.host.panels.details?.dispose(), open: () => this.host.detailsPanel.showDetails() },
+			{ id: 'chart', title: 'Chart', timeoutMs: 25000, expectations: { minRootChildren: 1, minBodyTextLength: 20, minCanvasOrSvg: 1 }, dataPoints: [{ label: 'days', value: chartTotals.dailyCount }, { label: 'tokens', value: chartTotals.totalTokens }, { label: 'sessions', value: chartTotals.totalSessions }], reset: () => this.host.panels.chart?.dispose(), open: () => this.host.chartPanel.showChart() },
+			{ id: 'usage', title: 'Usage Analysis', timeoutMs: 25000, expectations: { minRootChildren: 1, minBodyTextLength: 140, minRootTextLength: 80 }, dataPoints: [{ label: '30d sessions', value: usageStats.last30Days.sessions }, { label: 'repos', value: usageStats.last30Days.repositories.length }, { label: 'tool calls', value: usageStats.last30Days.toolCalls.total }], reset: () => this.host.panels.analysis?.dispose(), open: () => this.host.usageAnalysisPanel.showUsageAnalysis() },
+			{ id: 'maturity', title: 'Fluency Score', timeoutMs: 25000, expectations: { minRootChildren: 1, minBodyTextLength: 120, minRootTextLength: 80 }, dataPoints: [{ label: 'overall', value: maturityData.overallLabel }, { label: 'categories', value: maturityData.categories.length }, { label: 'with evidence', value: categoriesWithEvidence }], reset: () => this.host.panels.maturity?.dispose(), open: () => this.host.maturityPanel.showMaturity() },
+			{ id: 'environmental', title: 'Environmental Impact', timeoutMs: 25000, expectations: { minRootChildren: 1, minBodyTextLength: 100, minRootTextLength: 70 }, dataPoints: [{ label: '30d tokens', value: detailedStats.last30Days.tokens }, { label: 'CO2 g', value: detailedStats.last30Days.co2.toFixed(2) }, { label: 'water L', value: detailedStats.last30Days.waterUsage.toFixed(2) }], reset: () => this.host.panels.environmental?.dispose(), open: () => this.host.environmentalPanel.showEnvironmental() },
+			{ id: 'diagnostics', title: 'Diagnostics', timeoutMs: 30000, expectations: { minRootChildren: 1, minBodyTextLength: 140, minRootTextLength: 80, disallowTextPatterns: ['loading...'] }, dataPoints: [{ label: 'session files', value: sessionFiles.length }, { label: 'report lines', value: diagnosticReport.split(/\r?\n/).length }], reset: () => this.host.panels.diagnostics?.dispose(), open: () => this.host.diagnosticsPanel.showDiagnosticReport() },
+			{ id: 'fluency-level-viewer', title: 'Fluency Level Viewer', timeoutMs: 25000, expectations: { minRootChildren: 1, minBodyTextLength: 120, minRootTextLength: 80 }, dataPoints: [{ label: 'categories', value: fluencyLevelData.categories.length }, { label: 'levels', value: totalFluencyLevels }], reset: () => this.host.panels.fluencyLevelViewer?.dispose(), open: () => this.host.fluencyLevelViewerPanel.showFluencyLevelViewer() },
 		];
 	}
 

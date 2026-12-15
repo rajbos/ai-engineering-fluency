@@ -17,11 +17,10 @@ import modelPricingData from '../../src/modelPricing.json';
 import toolNamesData from '../../src/toolNames.json';
 import builtinCommandDescriptionsData from '../../src/builtinCommandDescriptions.json';
 import automaticToolsData from '../../src/automaticTools.json';
-import { getToolFamilies, DEFAULT_TOOL_FAMILIES } from './toolFamilies';
+import { DEFAULT_TOOL_FAMILIES } from './toolFamilies';
 import { getEditorIconByName } from '../../src/editorIcons';
 import { createWindsurfHost, createSessionDiscoveryHost } from './srcHostAdapters';
 import * as loadingHtml from '../../src/loadingHtml';
-import { getSkippedSessionFiles } from '../../src/utils/safeFileRead';
 import { timedStep, timedStepSync } from './stepTimer';
 
 // --- Core types ---
@@ -29,12 +28,10 @@ import type {
   TokenUsageStats,
   ModelUsage,
   ModelEfficiencyUsage,
-  ModelId,
   ModelPricing,
   PeriodStats,
   DetailedStats,
   DailyTokenStats,
-  ChartDataPayload,
   ChartTimeWindow,
   SessionFileCache,
   CustomizationFileEntry,
@@ -47,7 +44,6 @@ import type {
   WorkspaceCustomizationMatrix,
   UsageAnalysisPeriod,
   AgenticTrendPoint,
-  DarkFactoryReport,
   SessionFileDetails,
   ActualUsage,
   ChatTurn,
@@ -62,9 +58,7 @@ import type {
   ScheduledTaskSummary,
   MemoryFilesAnalysis,
 } from '../../src/types';
-import { buildShareCardData, type ShareCardPeriodData } from './shareCardData';
-import { buildFluencyFeedbackIssueUrl } from './fluencyFeedbackIssue';
-import { redactDiagnosticReportForHost } from './diagnosticReportRedaction';
+import { buildShareCardData } from './shareCardData';
 import { buildFluencyScorePayload } from '../../src/teamServer/fluencyScorePayload';
 import {
 	ensureContextPressure,
@@ -83,7 +77,6 @@ import {
   createEmptyCorrectionCounts as _createEmptyCorrectionCounts,
   mergeCorrectionCounts as _mergeCorrectionCounts,
   summarizeCorrectionMoments as _summarizeCorrectionMoments,
-  buildCorrectionImprovementPrompt as _buildCorrectionImprovementPrompt,
 } from '../../src/correctionDetection';
 
 // --- Repeated-task detection (skill candidates from recurring prompts) ---
@@ -103,7 +96,6 @@ import {
   findSkillDescriptionInWorkspaces as _findSkillDescriptionInWorkspaces,
   mergeAvailableToolEntries as _mergeAvailableToolEntries,
 } from '../../src/toolCuration';
-import { buildUsageAnalysisViewData as _buildUsageAnalysisViewData } from '../../src/usageAnalysisViewBuilder';
 import { buildWorkspaceCustomization as _buildWorkspaceCustomization, copilotCustomizationTypes as _copilotCustomizationTypes } from '../../src/customizationMatrix';
 
 // --- Copilot memory files (hygiene analysis) ---
@@ -117,10 +109,6 @@ import {
 import type { TaskCategory, TaskCategoryBreakdown } from '../../src/taskClassification';
 import { NotificationBudget } from './notificationBudget';
 
-// --- Worktree background scan (once-daily, leader-only disk-usage scan) ---
-import {
-  type WorktreeBackgroundScanResult,
-} from './worktreeBackgroundScan';
 
 // --- Ecosystem adapter types & helpers ---
 import type { OpenCodeDataAccess } from '../../src/opencode';
@@ -136,29 +124,20 @@ import type { CopilotCliAdapter } from '../../src/adapters/copilotCliAdapter';
 import { WindsurfDataAccess } from '../../src/windsurf';
 import { getEcosystemDisplayName } from '../../src/ecosystemAdapter';
 import {
-  buildCacheInfo,
-  buildDiagnosticsViewData,
-  buildSessionFolderData as buildSharedSessionFolderData,
-  buildDiagnosticDataLoadedMessage,
   skillDescriptionsFromStats,
-  type SessionFolderEntry,
 } from '../../src/diagnosticsViewBuilder';
 import { buildAdapterRegistry, createDataAccessInstances } from '../../src/adapters';
 import { CopilotAppDataAccess, type SessionContextWindow } from './copilotAppData';
 import { automationRunName } from '../../src/copilotAutomationRuns';
 import { readClaudeScheduledTasks } from '../../src/scheduledTaskSources';
 import { HermesDataAccess } from '../../src/hermes';
-import { getVSCodeUserPaths } from '../../src/adapters/copilotChatAdapter';
 import { isJetBrainsSessionPath } from '../../src/adapters/adapterPredicates';
 import { detectJetBrainsModelHintFromContent } from '../../src/jetbrains';
 import { analyzeHydraFusionSession, isCopilotFusionAutoSession, resolveCopilotRouterModel } from '../../src/hydrafusion';
 import type { HydraFusionSummary } from '../../src/hydrafusion';
 import { getCopilotCliExactUsage, loadCopilotCliOtelIndex, setCopilotCliOtelSnapshotPath, setCopilotCliOtelLogger } from '../../src/copilotCliOtel';
-import { computeCopilotCliUsageComparison } from '../../src/copilotCliUsageComparisonBuilder';
-import type { CopilotCliUsageComparison } from '../../src/copilotCliUsageComparison';
 import { createWorkerOtelLookup, type WorkerOtelLookup } from './otelIndexLookup';
 import { createWakeupGate, createSemaphore, yieldToEventLoop, TimeoutError as _TimeoutError, withTimeout as _withTimeout, type Semaphore } from './utils/promises';
-import { WebviewMessageReplay } from './webviewMessageReplay';
 import { busy } from './busy';
 import { describeStallCause } from '../../src/utils/busyTracker';
 import { startEventLoopMonitor, type EventLoopMonitor } from '../../src/utils/eventLoopMonitor';
@@ -176,7 +155,7 @@ import { CustomizationScanCache } from './customizationScanCache';
 import { runOffHostThread as _runOffHostThread } from './analysis/runOffHostThread';
 import { computeSessionFileDetails as _computeSessionFileDetails } from './analysis/sessionDetailsAnalyzer';
 import { scanCustomizationFilesForWorkspace as _scanCustomizationFilesForWorkspace } from './analysis/workspaceCustomizationScan';
-import { createCopilotCliMultiAgentSource, enrichCopilotSessionHierarchy, enrichPiSessionHierarchy, enrichVibeSessionHierarchy } from './analysis/sessionHierarchy';
+import { createCopilotCliMultiAgentSource } from './analysis/sessionHierarchy';
 import { bucketMultiAgentParentsByDay, collectMultiAgentCandidates, countMultiAgentParents, createMultiAgentSources, type MultiAgentCandidate, type MultiAgentSource } from '../../src/multiAgentSources';
 
 // --- Session parsing & token estimation ---
@@ -195,9 +174,7 @@ import {
   reconstructJsonlStateAsync as _reconstructJsonlStateAsync,
   extractSubAgentData as _extractSubAgentData,
   buildReasoningEffortTimeline as _buildReasoningEffortTimeline,
-  extractTtftSamplesFromDebugLog as _extractTtftSamplesFromDebugLog,
   extractResponseItemText as _extractResponseItemText,
-  type TtftSample,
 } from '../../src/tokenEstimation';
 import { SessionDiscovery } from '../../src/sessionDiscovery';
 
@@ -223,30 +200,16 @@ import {
   accumulateDayAndEditorModelCounters as _accumulateDayAndEditorModelCounters,
   buildSessionEfficiencyAttribution as _buildSessionEfficiencyAttribution,
 } from '../../src/modelEfficiency';
-import { calculateEnvironmentalImpact, getEnvironmentalMethodologySourceUrl } from '../../src/environmentalImpact';
+import { calculateEnvironmentalImpact } from '../../src/environmentalImpact';
 
 // --- Efficiency analysis ---
 import {
-  computeValueSignals as _computeValueSignals,
   type EfficiencySessionInput,
-  type EfficiencyViewData,
-  valueSignalsEqual as _valueSignalsEqual,
-  type ValueSignals,
-  type ValueSignalsInput,
 } from '../../src/efficiencyAnalysis';
-import {
-  buildEfficiencyViewData as _buildEfficiencyViewData,
-  toEfficiencySessionInput as _toEfficiencySessionInput,
-  EFFICIENCY_BEHAVIOR_WEEKS,
-} from '../../src/efficiencyViewBuilder';
-import { addVendorSession as _addVendorSession, gatherVendorOverview as _gatherVendorOverview } from './vendorOverviewSessions';
 
-import { DARK_FACTORY_CACHE_KEY, isReportStale, parseCacheEntry, readinessScopeKey, scanDarkFactoryReadiness } from './darkFactoryService';
 
 // --- Maturity & fluency scoring ---
 import {
-  getFluencyLevelData as _getFluencyLevelData,
-  calculateFluencyScoreForTeamMember as _calculateFluencyScoreForTeamMember,
   calculateMaturityScores as _calculateMaturityScores,
   STATS_REFRESH_INTERVAL_MS,
 } from '../../src/maturityScoring';
@@ -267,17 +230,14 @@ import {
   extractMcpServerName as _extractMcpServerName,
   normalizePathForDedup as _normalizePathForDedup,
   dedupeByNormalizedKeyKeepGreatest as _dedupeByNormalizedKeyKeepGreatest,
-  resolveDebugLogCandidatePaths as _resolveDebugLogCandidatePaths,
 } from '../../src/workspaceHelpers';
 import { groupWorkspaces as _groupWorkspaces, mergeGroupCustomizationFiles as _mergeGroupCustomizationFiles, workspaceEntriesWithRemotes as _workspaceEntriesWithRemotes, groupFolders as _groupFolders, stripWindowsLongPathPrefix as _stripWindowsLongPathPrefix, type WorkspaceGroup } from '../../src/workspaceGrouping';
 import { prefetchWorkspaceGroupingProbes as _prefetchWorkspaceGroupingProbes } from '../../src/workspaceGroupingProbes';
 import { getRepositoryUrl as _getRepositoryUrl } from './repositoryUrl';
 
 // --- Chart building ---
-import { buildChartData as _buildChartData, getBillingGroup, getPricingSourceForBillingGroup, getPricingSourceForEditor } from '../../src/chartDataBuilder';
+import { getBillingGroup, getPricingSourceForBillingGroup, getPricingSourceForEditor } from '../../src/chartDataBuilder';
 
-// --- Time-to-first-token analysis ---
-import { buildTtftBuckets as _buildTtftBuckets, buildTtftModelSeries as _buildTtftModelSeries, type TtftGranularity } from '../../src/ttftAnalysis';
 
 // --- Task classification ---
 import { countDelegationToolCalls } from '../../src/taskClassification';
@@ -288,44 +248,28 @@ import { repositoryKey, addTaskCategoryToDailyEntry as _addTaskCategoryToDailyEn
 import { LAST_30_DAYS, sessionContributesToTotals, sessionCountsAsSession } from '../../src/sessionCounting';
 
 // --- GitHub & agent sessions ---
-import {
-	type RepoPrInfo,
-} from './githubPrService';
-import { computeApiBalance } from './githubAccountBudgets';
 import { cloudAgentCreditsForMonth, utcMonthKey, withCloudAgentCost } from './cloudAgentCredits';
-import {
-	isRealRepoPrSnapshot,
-} from './repoPrCache';
-import { getConfiguredGitHubEnterpriseUri } from './githubApiConfig';
 
 // --- View regression ---
 // --- Backend & UI ---
 import { assertViewableSessionTurns, createExtensionApi, type AiFluencyExtensionApi, type ExtensionPointButton } from './extensionPoints';
 import { SessionSearchService } from './backend/sessionSearchService';
-import { handleWebviewSearchSessions, tryHandleLogViewerSearchCommand, type SessionSearchCommandDeps } from './backend/sessionSearchCommands';
-import { buildOptimizationBacklogPayload, handleBacklogMessage, type OptimizationBacklogHostDeps } from './backend/optimizationBacklog';
+import { type SessionSearchCommandDeps } from './backend/sessionSearchCommands';
 import { deferWhileApplyingSettings } from './backend/settingsBatch';
 import { BackendFacade } from './backend/facade';
-import { ConfirmationMessages } from './backend/ui/messages';
 
 // --- Utilities ---
-import { insightCardElementId } from './insightAnchors';
-import { getNonce, buildCspMeta, getCodiconStylesheetTag, openAllowedExternalUrl } from './utils/webviewUtils';
-import { getAzureTableStorageEndpoint, isValidAzureStorageAccountName } from './utils/azureEndpoints';
+import { getNonce, buildCspMeta } from './utils/webviewUtils';
 import { toLocalDayKey } from '../../src/utils/dayKeys';
 import { buildRecentSessionBuckets as bucketRecentSessions, collectSessionModelIds } from '../../src/recentSessions';
-import { MAX_SCAN_WAIT_MS, StatsLoadingState } from './statsLoadingState';
-import { roundRobinSelect } from './roundRobinSelect';
+import { StatsLoadingState } from './statsLoadingState';
 import { registerBadgeSetup, type BadgeSnapshot } from './badge/registerBadgeSetup';
 import { registerUsageHistoryCommands } from './usageHistoryCommands';
-import { TtftScanResultCache } from './ttftAnalysisCache';
-import { countFilesByEditor as _countFilesByEditor, scanPricingCheckFiles as _scanPricingCheckFiles } from './pricingCheckScan';
 import {
 	type FeatureViewId,
 } from './whatsNew/catalog';
 import { toolCallsByEditorToRecord } from './webview/usage/toolEditors';
-import { checkWebviewSessionFilePath, parseWebviewTurnNumber } from './sessionFilePathGuard';
-import { checkWebviewConfigFilePath, checkWebviewConfigFilePaths, checkWebviewLocalPath, collectConfigFilePaths, parseViewTabVisit, isWebviewDebugCounterUpdate, isWebviewDebugFlagUpdate } from './webviewMessageGuards';
+import { checkWebviewConfigFilePath, checkWebviewConfigFilePaths, collectConfigFilePaths, parseViewTabVisit } from './webviewMessageGuards';
 import { spliceSessionSample } from './efficiencySessionSample';
 import { migrateSecretsIfNeeded, migrateSettingsIfNeeded } from './legacyMigration';
 import { readUserLevelSetting } from './userLevelSettings';
@@ -338,20 +282,15 @@ import {
 	isComputedStatsCurrent,
 	isMemoryFilesScanFresh,
 	type RefreshPublication,
-	makeLivePanelSink,
-	chainBuild,
 	mergeDailyStatsIntoFullYear,
-	planEfficiencyRebuild,
 } from './refreshPolicy';
 import { webviewDocumentLanguage } from './webviewDocumentLanguage';
-import { disposeOpenPanels, isPanelOpen, postToOpenPanels, type PanelSlots } from './panels/panelSlots';
+import { disposeOpenPanels, postToOpenPanels, type PanelSlots } from './panels/panelSlots';
 import type { PanelHost } from './panels/panelHost';
-import { type TtftScanRange, ttftScanRangeToMs } from './ttftScanRange';
 import { checkForLegacyExtensionConflict } from './commands/legacyExtensionConflict';
 import { setupBackend } from './commands/backendSetup';
 import { registerViewCommands } from './commands/viewCommands';
 import { registerDiagnosticAndAuthCommands } from './commands/diagnosticAndAuthCommands';
-import { type UsageAnalysisTab, type SessionsTabPreset } from './usageAnalysisTabs';
 import { LocalViewRegressionRunner } from './services/localViewRegressionRunner';
 import { ServerMemoriesService } from './services/serverMemoriesService';
 import { GitHubAccountService } from './services/githubAccountService';
@@ -362,13 +301,17 @@ import { InsightsService } from './services/insightsService';
 import { StatusBarPresenter } from './services/statusBarPresenter';
 import { RepoHygieneService } from './services/repoHygieneService';
 import { StartupNotices } from './services/startupNotices';
-
-// ── extension.ts module-level helpers ────────────────────────────────────────
-
-/** Type guard for the social platforms supported by `maturityHandleShareToSocial`. */
-function isSharePlatform(value: unknown): value is 'linkedin' | 'bluesky' | 'mastodon' {
-	return value === 'linkedin' || value === 'bluesky' || value === 'mastodon';
-}
+import { EnvironmentalPanel } from './panels/environmentalPanel';
+import { DetailsPanel } from './panels/detailsPanel';
+import { ChartPanel } from './panels/chartPanel';
+import { LogViewerPanel } from './panels/logViewerPanel';
+import { MaturityPanel } from './panels/maturityPanel';
+import { FluencyLevelViewerPanel } from './panels/fluencyLevelViewerPanel';
+import { EfficiencyPanel } from './panels/efficiencyPanel';
+import { DashboardPanel } from './panels/dashboardPanel';
+import { UsageAnalysisPanel } from './panels/usageAnalysisPanel';
+import { DiagnosticReportBuilder } from './services/diagnosticReportBuilder';
+import { DiagnosticsPanel } from './panels/diagnosticsPanel';
 
 /**
  * Groups per-editor model usage into billing groups (e.g. "GitHub Copilot", "Anthropic").
@@ -464,20 +407,6 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 
 	/** The open panel of each view. */
 	readonly panels: PanelSlots = {};
-	// Tracks whether the diagnostics panel has already received its session files
-	private diagnosticsHasLoadedFiles: boolean = false;
-	// Cache of the last loaded detailed session files for diagnostics view
-	diagnosticsCachedFiles: SessionFileDetails[] = [];
-
-	// Per scan-range TTFT result cache. Granularity changes reuse the cached sample set instantly.
-	private readonly ttftScanCache = new TtftScanResultCache();
-	// Incremented on each Pricing Check request; an in-flight scan stops once it is no longer the newest.
-	private pricingCheckScanId = 0;
-	// Cache of the last diagnostic report text for copy/issue operations
-	private lastDiagnosticReport: string = '';
-	private logViewerSessionFilePath: string = '';
-	private logViewerStrict = false;
-	private logViewerCurrentData?: SessionLogData;
 	/** Cross-session search index (issue #2808); built lazily on the first search. 100% local. */
 	private _sessionSearch?: SessionSearchService;
 	private get sessionSearch(): SessionSearchService {
@@ -495,14 +424,14 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		});
 	}
 	/** Host deps for the search webview commands, kept out of this file by the max-lines pin. */
-	private get searchCommandDeps(): SessionSearchCommandDeps {
+	get searchCommandDeps(): SessionSearchCommandDeps {
 		return {
 			search: (q) => this.sessionSearch.search(q),
 			error: (m, e) => this.error(m, e),
 			showError: (m) => { void vscode.window.showErrorMessage(m); },
 			dispatch: (k, fn) => this.dispatch(k, fn),
-			checkSessionFile: (f, s) => this.checkWebviewSessionFile(f, s),
-			openLogViewer: (f, t) => this.showLogViewer(f, t),
+			checkSessionFile: (f, s) => this.usageAnalysisPanel.checkWebviewSessionFile(f, s),
+			openLogViewer: (f, t) => this.logViewerPanel.showLogViewer(f, t),
 			logViewerPanel: () => this.panels.logViewer,
 		};
 	}
@@ -514,13 +443,13 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	private claudeDesktop!: ClaudeDesktopDataAccess;
 	/** Cached Claude Desktop local-transcript coverage (see computeClaudeDesktopCoverage). */
 	private _claudeDesktopCoverage?: { value: ClaudeDesktopCoverage; computedAt: number };
-	private mistralVibe!: MistralVibeDataAccess;
+	mistralVibe!: MistralVibeDataAccess;
 	private geminiCli!: GeminiCliDataAccess;
 	public windsurf!: WindsurfDataAccess;
 	private hermes!: HermesDataAccess;
 	public ecosystems!: IEcosystemAdapter[];
 	cacheManager!: CacheManager;
-	private hookManager!: HookManager;
+	hookManager!: HookManager;
 	readonly copilotAppData = new CopilotAppDataAccess();
 
 	private get usageAnalysisDeps(): UsageAnalysisDeps {
@@ -581,24 +510,6 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	private _disposed = false;
 	private updateInterval: NodeJS.Timeout | undefined;
 	private _eventLoopMonitor: EventLoopMonitor | undefined;
-	/** Incremented per created analysis panel so logs can distinguish a stale panel from the live one. */
-	private _analysisPanelSeq = 0;
-	private analysisWebviewReady = false;
-	readonly analysisMessageReplay = new WebviewMessageReplay(
-		(message) => this.panels.analysis?.webview.postMessage(message) ?? false,
-		2_000,
-		(error) => this.warn(`Usage Analysis message delivery failed: ${error}`),
-	);
-	pendingAnalysisNavigation: { tab: UsageAnalysisTab; anchor?: string; sessionsPreset?: SessionsTabPreset } | undefined;
-	/**
-	 * Replay channel for the Efficiency panel's Value updates. Reset on every HTML replacement and
-	 * on disposal: a retained snapshot is only valid for the document it was derived for.
-	 */
-	private readonly efficiencyMessageReplay = new WebviewMessageReplay(
-		(message) => this.panels.efficiency?.webview.postMessage(message) ?? false,
-		2_000,
-		(error) => this.warn(`Efficiency message delivery failed: ${error}`),
-	);
 	/** Memoized per-session efficiency inputs; cleared wherever the daily/usage stat caches are. */
 	lastEfficiencySessionInputs: EfficiencySessionInput[] | undefined;
 	/**
@@ -607,11 +518,6 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	 * `currentEfficiencySessionInputs` is defined; see spliceEfficiencySessionSources().
 	 */
 	private efficiencySessionSources: EfficiencySessionSource[] = [];
-	/**
-	 * Last successfully rendered Efficiency payload — restored if a refresh build fails, and the
-	 * base for Value-only updates.
-	 */
-	_lastEfficiencyViewData: EfficiencyViewData | undefined;
 	/** Bumped whenever the computed stat caches are invalidated; see recordEfficiencyPayload(). */
 	_cacheGeneration = 0;
 	/**
@@ -620,7 +526,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	 * `isComputedStatsCurrent()` before reusing a cache, so a build that was already running
 	 * when the caches were cleared cannot have its pre-clear result read back as current.
 	 */
-	private _statsGeneration: Partial<Record<ComputedStatsKey, number>> = {};
+	_statsGeneration: Partial<Record<ComputedStatsKey, number>> = {};
 
 	/**
 	 * The computed-stat caches, readable only while they are still current.
@@ -644,7 +550,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	get currentUsageAnalysisStats(): UsageAnalysisStats | undefined {
 		return isComputedStatsCurrent(this._statsGeneration.usage, this._cacheGeneration) ? this.lastUsageAnalysisStats : undefined;
 	}
-	private get currentEfficiencySessionInputs(): EfficiencySessionInput[] | undefined {
+	get currentEfficiencySessionInputs(): EfficiencySessionInput[] | undefined {
 		return isComputedStatsCurrent(this._statsGeneration.sessionInputs, this._cacheGeneration) ? this.lastEfficiencySessionInputs : undefined;
 	}
 	outputChannel!: vscode.OutputChannel;
@@ -652,15 +558,6 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	lastDailyStats: DailyTokenStats[] | undefined;
 	/** Full-year daily stats (up to 365 days) for the chart Week/Month period views. */
 	lastFullDailyStats: DailyTokenStats[] | undefined;
-	/** globalState key for the Chart view's collapsed "By Editor" section; survives closing and reopening the panel. */
-	private static readonly CHART_EDITOR_LIST_COLLAPSED_KEY = 'chart.editorListCollapsed';
-	/** Last period selected by the user in the chart view; restored on next open. */
-	private lastChartPeriod: 'day' | 'week' | 'month' = 'day';
-	/** Last view selected by the user in the chart view; restored on next open. */
-	private lastChartView: 'total' | 'model' | 'editor' | 'repository' | 'cost' | 'task' | 'taskCategory' = 'total';
-	private lastChartMetric: 'tokens' | 'output' | 'cost' | 'sessions' = 'tokens';
-	private lastChartSplit: 'total' | 'model' | 'editor' | 'repository' | 'language' | 'provider' | 'task' | 'taskCategory' = 'total';
-	private lastChartTimeWindow: ChartTimeWindow = 'last30';
 	lastUsageAnalysisStats: UsageAnalysisStats | undefined;
 	/** Config/skill files the Usage view links to; the only files openFile may open (WV-02). Kept across cache resets. */
 	private discoveredConfigFiles: ReadonlySet<string> = new Set();
@@ -672,13 +569,12 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	 * `clearCache()` so an explicit refresh always re-scans rather than serving a
 	 * within-TTL result the user is specifically asking to update.
 	 */
-	private _memoryFilesAnalysisScannedAt: number | undefined;
-	lastDashboardData: any | undefined;
+	_memoryFilesAnalysisScannedAt: number | undefined;
 	/** Cached last detailed stats for tooltip rebuilding. */
 	_lastDetailedStats: DetailedStats | undefined;
 	private tokenEstimators: Record<string, TokenEstimator> = tokenEstimatorsData.estimators;
-	private _cacheHits = 0; // Counter for cache hits during usage analysis
-	private _cacheMisses = 0; // Counter for cache misses during usage analysis
+	_cacheHits = 0; // Counter for cache hits during usage analysis
+	_cacheMisses = 0; // Counter for cache misses during usage analysis
 	// Short-term cache to avoid rescanning filesystem during rapid successive calls (e.g., diagnostics load)
 
 	// Cached sql.js SQL module (lazy initialized)
@@ -767,7 +663,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	/** See DEFERRED_PARSE_RESERVE_PERMITS — the bounded fallback for when the primary semaphore above is entirely stuck. */
 	private readonly _deferredParseReserve: Semaphore = createSemaphore(CopilotTokenTracker.DEFERRED_PARSE_RESERVE_PERMITS);
 	private _deferredSessionRefreshTimer: NodeJS.Timeout | undefined;
-	private _updateTokenStatsStartedAt: number | undefined;
+	_updateTokenStatsStartedAt: number | undefined;
 
 	// --- Multi-window refresh coordination ---
 	// When several VS Code/Codium windows are open, only the window that holds the
@@ -786,9 +682,6 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	private static readonly FOLLOWER_RESYNC_DELAY_MS = 15 * 1000;
 	private _followerResyncTimer: NodeJS.Timeout | undefined;
 
-	// Flag to track if details panel is currently showing the loading screen
-	_detailsPanelIsLoading = false;
-
 	/**
 	 * Panels currently showing getLoadingHtml() while waiting on this exact same
 	 * updateTokenStats()/_runRefreshCore() run — Details and Environmental, the two views
@@ -797,31 +690,10 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	 * on why the same broadcast must NOT reach a panel waiting on a different operation, like
 	 * Efficiency's own build or the Log Viewer/Maturity's independent loads).
 	 */
-	private readonly _refreshLoadingPanels = new Set<vscode.WebviewPanel>();
+	readonly _refreshLoadingPanels = new Set<vscode.WebviewPanel>();
 
 	// Editor list captured during the last (or current) log analysis, used to render the loading tooltip SVG
 	_loadingEditors: { icon: string; name: string }[] = [];
-	/** Generation the last automatic Efficiency rebuild was requested for; see requestEfficiencyRebuild(). */
-	private _efficiencyRebuildRequestedFor: number | undefined;
-	/**
-	 * Efficiency builds queued through runEfficiencyBuild() that have not started running yet.
-	 * Each will capture the live `_cacheGeneration` when it does, so while this is non-zero an
-	 * invalidation needs no rebuild of its own — see planEfficiencyRebuild().
-	 */
-	private _efficiencyBuildsQueued = 0;
-	/**
-	 * The generation of the last Efficiency payload that was recorded rather than discarded. An
-	 * invalidation it already covers needs no rebuild — see planEfficiencyRebuild().
-	 */
-	private _efficiencyBuildCompletedFor: number | undefined;
-	/**
-	 * The generation captured by the Efficiency build currently running, or undefined when none is.
-	 * A running build that captured *this* generation is already producing the payload an
-	 * invalidation wants — see planEfficiencyRebuild().
-	 */
-	private _efficiencyBuildRunningFor: number | undefined;
-	/** Tail of the serialized Efficiency build queue; see runEfficiencyBuild(). */
-	private _efficiencyBuildChain: Promise<void> = Promise.resolve();
 	// Previous progress percentage used to animate the progress bar smoothly between tooltip updates
 	_prevLoadingPercentage = 0;
 
@@ -864,7 +736,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	// Reference: Anthropic Claude Pricing (https://www.anthropic.com/pricing) - Standard rates
 	// Note: GitHub Copilot uses these models but pricing may differ from direct API usage
 	// These are reference prices for cost estimation purposes only
-	private modelPricing: { [key: string]: ModelPricing } = modelPricingData.pricing as { [key: string]: ModelPricing };
+	modelPricing: { [key: string]: ModelPricing } = modelPricingData.pricing as { [key: string]: ModelPricing };
 	// Promise that resolves when the initial cache load from disk completes, INCLUDING the
 	// OpenCode DB probe chained after it (queueMissingOpenCodeDbSessionsFromCache(), which does
 	// its own SQLite I/O). Callers that need the full startup sequence (the real refresh) await
@@ -893,7 +765,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	 */
 	private readonly _startupOpenCodeDbMisses = new Set<string>();
 	/** Scheduled tasks from the last Usage Analysis refresh, for the AI Readiness findings. */
-	private _lastScheduledTasks?: ScheduledTaskSummary[];
+	_lastScheduledTasks?: ScheduledTaskSummary[];
 
 	// Tool name mapping - loaded from toolNames.json for friendly display names
 	toolNameMap: { [key: string]: string } = toolNamesData as { [key: string]: string };
@@ -917,12 +789,34 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	readonly repoHygiene: RepoHygieneService = new RepoHygieneService(this);
 	/** Onboarding and one-time news banners. */
 	readonly startupNotices: StartupNotices = new StartupNotices(this);
+	/** The Environmental Impact view. */
+	readonly environmentalPanel: EnvironmentalPanel = new EnvironmentalPanel(this);
+	/** The Details view. */
+	readonly detailsPanel: DetailsPanel = new DetailsPanel(this);
+	/** The Chart view. */
+	readonly chartPanel: ChartPanel = new ChartPanel(this);
+	/** The Session Log Viewer. */
+	readonly logViewerPanel: LogViewerPanel = new LogViewerPanel(this);
+	/** The Fluency Score view. */
+	readonly maturityPanel: MaturityPanel = new MaturityPanel(this);
+	/** The Fluency Level Viewer. */
+	readonly fluencyLevelViewerPanel: FluencyLevelViewerPanel = new FluencyLevelViewerPanel(this);
+	/** The AI Efficiency Trends view. */
+	readonly efficiencyPanel: EfficiencyPanel = new EfficiencyPanel(this);
+	/** The Team Dashboard view. */
+	readonly dashboardPanel: DashboardPanel = new DashboardPanel(this);
+	/** The Usage Analysis view. */
+	readonly usageAnalysisPanel: UsageAnalysisPanel = new UsageAnalysisPanel(this);
+	/** The plain-text diagnostic report. */
+	readonly diagnosticReport: DiagnosticReportBuilder = new DiagnosticReportBuilder(this);
+	/** The Diagnostics view. */
+	readonly diagnosticsPanel: DiagnosticsPanel = new DiagnosticsPanel(this);
 
 	// Backend facade instance for accessing table storage data
 	public backend: BackendFacade | undefined;
 
 	// Helper method to get repository URL from package.json
-	private getRepositoryUrl(): string {
+	getRepositoryUrl(): string {
 		return _getRepositoryUrl();
 	}
 
@@ -970,7 +864,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	}
 
 	/** Returns the first adapter that claims this session file, or null for Copilot Chat sessions. */
-	private findEcosystem(sessionFile: string): IEcosystemAdapter | null {
+	findEcosystem(sessionFile: string): IEcosystemAdapter | null {
 		const known = this._ecosystemByPath.get(sessionFile);
 		if (known !== undefined) { return known; }
 		const found = this.ecosystems.find(e => e.handles(sessionFile)) ?? null;
@@ -1150,10 +1044,10 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 			showUsageAnalysis:      () => this.navigation.openView('usage'),
 			// Distinct from showUsageAnalysis: that handler deliberately ignores payload
 			// properties, so a tab can only be requested through its own command.
-			showUsageAnalysisRepoPrs: () => this.showUsageAnalysisOnReposTab(),
+			showUsageAnalysisRepoPrs: () => this.usageAnalysisPanel.showUsageAnalysisOnReposTab(),
 			showDiagnostics:        () => this.navigation.openView('diagnostics'),
 			showMaturity:           () => this.navigation.openView('maturity'),
-			showReadiness:          () => this.showReadiness(),
+			showReadiness:          () => this.usageAnalysisPanel.showReadiness(),
 			showDashboard:          () => this.navigation.openView('dashboard'),
 			showEnvironmental:      () => this.navigation.openView('environmental'),
 			showEfficiency:         () => this.navigation.openView('efficiency'),
@@ -1312,7 +1206,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	 * If the cache entry is missing size (old format), treat as invalid so it will be upgraded.
 	 */
 
-	private getCachedSessionData(filePath: string): SessionFileCache | undefined {
+	getCachedSessionData(filePath: string): SessionFileCache | undefined {
 		return this.cacheManager.getCachedSessionData(filePath);
 	}
 
@@ -1435,9 +1329,9 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 			this.lastDailyStats = undefined;
 			this.lastFullDailyStats = undefined;
 			this.lastUsageAnalysisStats = undefined;
-			this.lastDashboardData = undefined;
+			this.dashboardPanel.lastDashboardData = undefined;
 			this.lastEfficiencySessionInputs = undefined;
-			this._lastEfficiencyViewData = undefined;
+			this.efficiencyPanel._lastEfficiencyViewData = undefined;
 			this._memoryFilesAnalysisScannedAt = undefined;
 			this._cacheGeneration++;
 
@@ -1461,9 +1355,9 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 			await this.githubActivity.clearGitHubActivityCaches();
 
 			// Reset diagnostics loaded flag so the diagnostics view will reload files
-			this.diagnosticsHasLoadedFiles = false;
-			this.diagnosticsCachedFiles = [];
-			this.ttftScanCache.clear();
+			this.diagnosticsPanel.diagnosticsHasLoadedFiles = false;
+			this.diagnosticsPanel.diagnosticsCachedFiles = [];
+			this.diagnosticsPanel.ttftScanCache.clear();
 
 			if (durablyCleared) {
 				this.log(`Cache cleared successfully. Removed ${cacheSize} entries.`);
@@ -1490,7 +1384,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 			// with live progress while it runs, so there is nothing for clearCache() to wait on.
 			if (this.panels.efficiency) {
 				this.log('⚡ Rebuilding the open Efficiency view after the clear...');
-				this.requestEfficiencyRebuild();
+				this.efficiencyPanel.requestEfficiencyRebuild();
 			}
 		} catch (error) {
 			this.error('Error clearing cache:', error);
@@ -1626,19 +1520,19 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 				this.lastDailyStats = undefined;
 				this.lastFullDailyStats = undefined;
 				this.lastUsageAnalysisStats = undefined;
-				this.lastDashboardData = undefined;
+				this.dashboardPanel.lastDashboardData = undefined;
 				this.lastEfficiencySessionInputs = undefined;
-				this._lastEfficiencyViewData = undefined;
+				this.efficiencyPanel._lastEfficiencyViewData = undefined;
 				this._memoryFilesAnalysisScannedAt = undefined;
 				this._cacheGeneration++;
 
-				this.diagnosticsHasLoadedFiles = false;
-				this.diagnosticsCachedFiles = [];
-				this.ttftScanCache.clear();
+				this.diagnosticsPanel.diagnosticsHasLoadedFiles = false;
+				this.diagnosticsPanel.diagnosticsCachedFiles = [];
+				this.diagnosticsPanel.ttftScanCache.clear();
 
 				if (this.panels.efficiency) {
 					this.log('⚡ Rebuilding the open Efficiency view after a peer window\'s clear...');
-					this.requestEfficiencyRebuild();
+					this.efficiencyPanel.requestEfficiencyRebuild();
 				}
 
 				// Resetting diagnosticsHasLoadedFiles alone only affects the *next* request a webview
@@ -1650,7 +1544,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 				// gap, mirroring the Efficiency panel's own explicit rebuild above.
 				if (this.panels.diagnostics) {
 					this.log('🔍 Reloading the open Diagnostic Report after a peer window\'s clear...');
-					this.loadDiagnosticDataInBackground(this.panels.diagnostics);
+					this.diagnosticsPanel.loadDiagnosticDataInBackground(this.panels.diagnostics);
 				}
 			},
 			machineLockDir: getMachineLockDir(),
@@ -1767,13 +1661,13 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 			void (async () => {
 				try {
 					await backend.syncToBackendStore(true);
-					if (this.panels.diagnostics) { this.loadDiagnosticDataInBackground(this.panels.diagnostics); }
+					if (this.panels.diagnostics) { this.diagnosticsPanel.loadDiagnosticDataInBackground(this.panels.diagnostics); }
 				} catch (err: unknown) {
 					this.warn('Backend sync after settings change failed: ' + err);
 				}
 			})();
 		}
-		if (this.panels.diagnostics) { this.loadDiagnosticDataInBackground(this.panels.diagnostics); }
+		if (this.panels.diagnostics) { this.diagnosticsPanel.loadDiagnosticDataInBackground(this.panels.diagnostics); }
 	}
 
 	private scheduleInitialUpdate(): void {
@@ -1986,8 +1880,8 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 			this.mergeIntoFullDailyStats(dailyStats, startedAtGeneration);
 			this.statusBar.updateStatusBarAndTooltip(stats);
 			// A panel opened before this paint is on the loading screen, which ignores a silent update.
-			this.updateDetailsPanelIfOpen(stats, !this._detailsPanelIsLoading);
-			this.updateChartPanelIfOpen(true);
+			this.detailsPanel.updateDetailsPanelIfOpen(stats, !this.detailsPanel._detailsPanelIsLoading);
+			this.chartPanel.updateChartPanelIfOpen(true);
 			this.log(`⚡ Instant first paint from ${preloaded.length} cached session file(s) (provisional — full scan still running)`);
 		} catch (error) {
 			this.warn(`Instant cache-only render failed, waiting for full scan instead: ${error}`);
@@ -2052,116 +1946,6 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		for (const panel of this._refreshLoadingPanels) {
 			void panel.webview.postMessage(msg);
 		}
-	}
-
-	/**
-	 * The Efficiency loading screen's sink: reports to whichever Efficiency panel is live.
-	 *
-	 * It used to be bound to the panel that started the build, so that a build outliving a
-	 * closed panel could not paint onto the replacement a reopen created. That protected
-	 * against two Efficiency builds reporting at once — which `runEfficiencyBuild()` had
-	 * already made impossible, since both entry points queue through it. What it did instead
-	 * was leave a reopened panel with a dead loading screen for the whole of the previous
-	 * build's walk, while its own build sat queued behind it: the frozen bar this view was
-	 * changed to stop showing, arrived at from the other direction.
-	 *
-	 * With at most one build in flight, its progress is the only Efficiency work happening,
-	 * and so is by definition what the live panel is waiting on — its own build, or the one
-	 * ahead of it in the queue. Rendering is unaffected: every render path checks
-	 * `efficiencyPanel === panel` separately, so a stale build still cannot draw its result
-	 * over the replacement's.
-	 */
-	private efficiencyLoadingSink(): (msg: object) => void {
-		return makeLivePanelSink(() => this.panels.efficiency);
-	}
-
-	/**
-	 * Requests the one automatic Efficiency rebuild a cache invalidation is owed.
-	 *
-	 * Two paths independently notice an invalidation and want the panel rebuilt: `clearCache()`,
-	 * and a detached build discovering on completion that its payload predates the clear. Both
-	 * are correct to want it and neither can be dropped — `clearCache()` is not the only writer
-	 * that bumps the generation, so the build-side retry still covers the others — but together
-	 * they queued two full walks for a single clear, doubling exactly the wait this view exists
-	 * to make legible. Recording the generation a rebuild was requested for collapses them: the
-	 * first caller through wins, the second no-ops, and a *later* invalidation gets its own.
-	 */
-	private requestEfficiencyRebuild(): void {
-		if (!this.panels.efficiency) { return; }
-		const plan = planEfficiencyRebuild(
-			this._efficiencyRebuildRequestedFor, this._cacheGeneration, this._efficiencyBuildsQueued,
-			this._efficiencyBuildCompletedFor, this._efficiencyBuildRunningFor,
-		);
-		if (plan === 'already-requested') { return; }
-		this._efficiencyRebuildRequestedFor = this._cacheGeneration;
-		if (plan === 'already-built') {
-			this.log('⚡ [Efficiency] A build has already produced data for this generation; nothing to rebuild');
-			return;
-		}
-		if (plan === 'coalesce-onto-queued') {
-			this.log('⚡ [Efficiency] A queued build will capture this invalidation; not queuing a second walk');
-			return;
-		}
-		if (plan === 'coalesce-onto-running') {
-			this.log('⚡ [Efficiency] The running build already captured this invalidation; not queuing a second walk');
-			return;
-		}
-		void this.refreshEfficiencyPanel();
-	}
-
-	/**
-	 * Releases the automatic-rebuild stamp after a build fails.
-	 *
-	 * requestEfficiencyRebuild() marks a generation satisfied when it defers to a build that is
-	 * already queued — which assumes that build publishes. If it throws instead, the panel is left
-	 * on its error or fallback state and the stamp would keep every later request for that same
-	 * generation coalescing into nothing. Clearing it re-opens the retry without auto-retrying,
-	 * which could loop on a build that fails every time.
-	 *
-	 * Identity-checked on the failed build's own generation, exactly as clearInFlightRefresh() is
-	 * on its run. An unconditional clear lets a *stale* build's failure erase a stamp a newer
-	 * invalidation has already set — and once that newer replacement starts, dropping the queued
-	 * count to zero, the next automatic request queues a duplicate full-year walk.
-	 */
-	private releaseEfficiencyRebuildRequest(failedAtGeneration: number): void {
-		if (this._efficiencyRebuildRequestedFor !== failedAtGeneration) { return; }
-		this._efficiencyRebuildRequestedFor = undefined;
-	}
-
-	/**
-	 * Serializes Efficiency builds, tracking how many are queued but not yet started.
-	 *
-	 * Two builds overlapping is not only a render race: they write shared caches
-	 * (`lastUsageAnalysisStats`, `lastEfficiencySessionInputs`, `lastFullDailyStats`), so an older
-	 * build finishing second leaves stale data behind for every later view. Running them one at a
-	 * time removes that ordering problem at the source, and a queued refresh then reuses whatever
-	 * the build ahead of it just cached.
-	 *
-	 * The count is decremented immediately before `build` runs, so a non-zero count means at least
-	 * one build is still going to read the live generation. That is what lets
-	 * requestEfficiencyRebuild() coalesce onto it instead of queuing a second walk.
-	 *
-	 * Once a build starts, that count no longer describes it, so its captured generation is
-	 * recorded in `_efficiencyBuildRunningFor` for as long as it runs — a build that captured the
-	 * live generation answers an invalidation just as well while running as it did while queued.
-	 * The capture is taken here and *handed* to `build`, rather than each caller re-reading
-	 * `_cacheGeneration` as its first statement: one capture cannot drift from the other if there
-	 * is only one. It is cleared identity-checked, so a build settling after its successor started
-	 * cannot erase the successor's registration.
-	 */
-	private runEfficiencyBuild<T>(build: (generation: number) => Promise<T>): Promise<T> {
-		this._efficiencyBuildsQueued++;
-		const { result, chain } = chainBuild(this._efficiencyBuildChain, async () => {
-			this._efficiencyBuildsQueued--;
-			const generation = this._cacheGeneration;
-			this._efficiencyBuildRunningFor = generation;
-			try { return await build(generation); }
-			finally {
-				if (this._efficiencyBuildRunningFor === generation) { this._efficiencyBuildRunningFor = undefined; }
-			}
-		});
-		this._efficiencyBuildChain = chain;
-		return result;
 	}
 
 	/** Forgets the in-flight refresh registration, but only if `run` is still the registered one. */
@@ -2837,7 +2621,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	 * Narrowing this wants a clear-generation the emptying writers (clearCache(),
 	 * runLocalViewRegression()) bump and the scoped ones do not; deliberately not built here.
 	 */
-	private isRefreshSuperseded(startedAtGeneration: number): boolean {
+	isRefreshSuperseded(startedAtGeneration: number): boolean {
 		if (isComputedStatsCurrent(startedAtGeneration, this._cacheGeneration)) { return false; }
 		this.log('Refresh superseded by a cache invalidation; discarding its results');
 		return true;
@@ -2905,16 +2689,16 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		this.recordDetailedStats(detailedStats, startedAtGeneration);
 
 		this.statusBar.updateStatusBarAndTooltip(detailedStats);
-		this.updateChartPanelIfOpen(silent);
+		this.chartPanel.updateChartPanelIfOpen(silent);
 		// Everything Details and Environmental show is known by now, so they are published before the
 		// steps below: those took minutes on a machine with thousands of sessions (usage analysis and
 		// fluency scoring run on every non-silent refresh, whether or not their panels are open), and
 		// evaluateAndSurfaceInsights() can wait for the user to answer a toast. Until then both
 		// panels sat on the loading screen, or on older numbers, while the status bar was already current.
-		this.updateDetailsPanelIfOpen(detailedStats, silent);
-		this.updateEnvironmentalPanelIfOpen(detailedStats, silent);
+		this.detailsPanel.updateDetailsPanelIfOpen(detailedStats, silent);
+		this.environmentalPanel.updateEnvironmentalPanelIfOpen(detailedStats, silent);
 
-		await this.updateAnalysisPanelIfOpen(silent, preloaded, startedAtGeneration);
+		await this.usageAnalysisPanel.updateAnalysisPanelIfOpen(silent, preloaded, startedAtGeneration);
 		if (this.isRefreshSuperseded(startedAtGeneration)) { return false; }
 		await this.computeAndUploadFluencyScore(silent, preloaded, startedAtGeneration);
 		if (this.isRefreshSuperseded(startedAtGeneration)) { return false; }
@@ -3003,7 +2787,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 
 		this.sendLoadingPanelMessage({
 			command: 'loadingStep', step: 'computing',
-			percentage: CopilotTokenTracker.REFRESH_STATS_STEP_PCT, label: l10n.t('loading.refresh.calculatingStats'),
+			percentage: EfficiencyPanel.REFRESH_STATS_STEP_PCT, label: l10n.t('loading.refresh.calculatingStats'),
 		});
 		this.statusBar.showLoadingTooltipForStep('computing', silent);
 
@@ -3119,7 +2903,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		if (typeof this._followerResyncTimer.unref === 'function') { this._followerResyncTimer.unref(); }
 	}
 
-	private buildProgressCallback(
+	buildProgressCallback(
 		silent: boolean,
 		getEditors?: () => { icon: string; name: string }[],
 		send: (msg: object) => void = (msg) => this.sendLoadingPanelMessage(msg),
@@ -3159,7 +2943,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 					// VS Code to rebuild the hover and reload the data-URI <img>. The live
 					// climbing percentage stays visible in the status bar text instead.
 					// Skip entirely when the loading panel is already open — it shows progress itself.
-					if (!this._detailsPanelIsLoading) {
+					if (!this.detailsPanel._detailsPanelIsLoading) {
 						this.statusBar.showLoadingTooltipForStep('parsing', silent);
 					}
 				}
@@ -3176,7 +2960,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	}
 
 	/** Maps known editor display names to emoji icons for the loader animation. */
-	private getEditorIconForLoader(editorName: string): string {
+	getEditorIconForLoader(editorName: string): string {
 		return getEditorIconByName(editorName);
 	}
 
@@ -3241,8 +3025,8 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		this.setEfficiencySessionSample(sessionSample);
 	}
 
-	private setEfficiencySessionSample(sample: { sources: EfficiencySessionSource[]; generation: number } | undefined): EfficiencySessionInput[] {
-		const inputs = sample ? this.toEfficiencySessionInputs(sample.sources) : undefined;
+	setEfficiencySessionSample(sample: { sources: EfficiencySessionSource[]; generation: number } | undefined): EfficiencySessionInput[] {
+		const inputs = sample ? this.efficiencyPanel.toEfficiencySessionInputs(sample.sources) : undefined;
 		this.efficiencySessionSources = sample?.sources ?? [];
 		this.lastEfficiencySessionInputs = inputs;
 		if (sample) { this._statsGeneration.sessionInputs = sample.generation; }
@@ -3256,82 +3040,13 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		if (stats) { this.statusBar.updateStatusBarAndTooltip(stats); }
 	}
 
-	private updateDetailsPanelIfOpen(detailedStats: DetailedStats, silent: boolean): void {
-		if (!this.panels.details) { return; }
-		// A hidden panel drops messages and reloads its last HTML when shown again, so replace that instead.
-		if (silent && this.panels.details.visible !== false) {
-			void this.panels.details.webview.postMessage({
-				command: 'updateStats',
-				data: {
-					statsLoading: this.statsLoading.active,
-					today: detailedStats.today, month: detailedStats.month,
-					lastMonth: detailedStats.lastMonth, last30Days: detailedStats.last30Days,
-					lastUpdated: detailedStats.lastUpdated.toISOString(),
-					backendConfigured: this.isBackendConfigured(), compactNumbers: this.getCompactNumbersSetting(),
-					skippedSessionFileCount: getSkippedSessionFiles().length,
-				},
-			});
-		} else {
-			// Whichever refresh reaches here first owns clearing this panel's loading-tracking
-			// state, not only the one showDetails() itself awaited: a run that gets superseded by
-			// a cache clear deliberately leaves the panel registered as loading (see
-			// isRefreshSuperseded() call sites in showDetails()) so it keeps receiving progress
-			// from whatever run replaces it — that replacement's own publish, right here, is what
-			// finally clears it. Without this, a superseded run leaves _detailsPanelIsLoading
-			// stuck true (suppressing the normal status-bar tooltip) and the panel stuck in
-			// _refreshLoadingPanels (a future loadingStep broadcast would hit its real content).
-			this._refreshLoadingPanels.delete(this.panels.details);
-			this._detailsPanelIsLoading = false;
-			try {
-				this.panels.details.webview.html = this.getDetailsHtml(this.panels.details.webview, detailedStats);
-			} catch (err) {
-				this.error('❌ Failed to render Details panel after refresh', err);
-				// Already out of _refreshLoadingPanels above — without this fallback a render
-				// exception here would leave the panel frozen on the loading screen with no
-				// further messages and no way to retry (see loadDetailsIntoPanel()'s own catch).
-				this.panels.details.webview.html = this.getRefreshFailedHtml(this.panels.details.webview);
-			}
-		}
-	}
-
-	private updateChartPanelIfOpen(silent: boolean): void {
-		if (!this.panels.chart || (!this.currentFullDailyStats && !this.currentDailyStats)) { return; }
-		const chartStats = this.currentFullDailyStats ?? this.currentDailyStats!;
-		if (silent) {
-			void this.panels.chart.webview.postMessage({ command: 'updateChartData', data: { ...this.buildChartData(chartStats), compactNumbers: this.getCompactNumbersSetting(), monthlyBudget: this.statusBar.getEffectiveMonthlyBudget() } });
-		} else {
-			this.panels.chart.webview.html = this.getChartHtml(this.panels.chart.webview, chartStats);
-		}
-	}
-
-	private async updateAnalysisPanelIfOpen(silent: boolean, preloaded?: SessionFilePreload[], originGeneration?: number): Promise<void> {
-		if (!this.panels.analysis) { return; }
-		const analysisStats = await this.calculateUsageAnalysisStats(false, preloaded, originGeneration);
-		if (!this.mayPublishAt(originGeneration)) { return; }
-		if (silent) {
-			// Reuse the same payload builder as the full-refresh paths (_buildAnalysisUpdateData)
-			// so every field the webview renders (correctionReport, repeatedTasks, curationAnalysis, …)
-			// stays populated on periodic silent refreshes instead of being dropped and blanking
-			// tabs that were already showing data (see the Corrections tab going empty while the
-			// insight card still reports accurate counts).
-			void this.panels.analysis.webview.postMessage({
-				command: 'updateStats',
-				data: this._buildAnalysisUpdateData(analysisStats),
-			});
-		} else {
-			this.analysisWebviewReady = false;
-			this.analysisMessageReplay.markNotReady();
-			this.panels.analysis.webview.html = this.getUsageAnalysisHtml(this.panels.analysis.webview, analysisStats);
-		}
-	}
-
 	private async computeAndUploadFluencyScore(silent: boolean, preloaded?: SessionFilePreload[], originGeneration?: number): Promise<void> {
 		const freshMaturityData = (!silent || this.panels.maturity)
 			? await busy.track('fluency scoring', () => this.calculateMaturityScores(false, preloaded, originGeneration))
 			: undefined;
 		if (!this.mayPublishAt(originGeneration)) { return; }
 		if (this.panels.maturity && !silent && freshMaturityData) {
-			this.panels.maturity.webview.html = this.getMaturityHtml(this.panels.maturity.webview, { ...freshMaturityData, shareCard: buildShareCardData(this.currentDetailedStats) });
+			this.panels.maturity.webview.html = this.maturityPanel.getMaturityHtml(this.panels.maturity.webview, { ...freshMaturityData, shareCard: buildShareCardData(this.currentDetailedStats) });
 		}
 		if (!this.backend) { return; }
 		const settings = this.backend.getSettings();
@@ -3347,36 +3062,6 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 			try { await this.backend!.uploadFluencyScoreToSharingServer(settings, scorePayload); }
 			catch (err: unknown) { this.warn(`Failed to upload fluency score to sharing server: ${err}`); }
 		})();
-	}
-
-	private updateEnvironmentalPanelIfOpen(detailedStats: DetailedStats, silent: boolean): void {
-		if (!this.panels.environmental) { return; }
-		if (silent) {
-			void this.panels.environmental.webview.postMessage({
-				command: 'updateStats',
-				data: {
-					today: detailedStats.today, month: detailedStats.month,
-					lastMonth: detailedStats.lastMonth, last30Days: detailedStats.last30Days,
-					lastUpdated: detailedStats.lastUpdated.toISOString(),
-					backendConfigured: this.isBackendConfigured(), compactNumbers: this.getCompactNumbersSetting(),
-					skippedSessionFileCount: getSkippedSessionFiles().length, statsLoading: this.statsLoading.active,
-				},
-			});
-		} else {
-			// See the matching comment in updateDetailsPanelIfOpen(): whichever refresh reaches
-			// here first clears this panel's loading-tracking state, since a superseded run
-			// deliberately leaves it registered for the replacement run to publish into.
-			this._refreshLoadingPanels.delete(this.panels.environmental);
-			try {
-				this.panels.environmental.webview.html = this.getEnvironmentalHtml(this.panels.environmental.webview, detailedStats);
-			} catch (err) {
-				this.error('❌ Failed to render Environmental panel after refresh', err);
-				// Same rationale as updateDetailsPanelIfOpen()'s catch: already out of
-				// _refreshLoadingPanels above, so a render exception here needs its own fallback
-				// or the panel is left frozen on the loading screen with no way to retry.
-				this.panels.environmental.webview.html = this.getRefreshFailedHtml(this.panels.environmental.webview);
-			}
-		}
 	}
 
 	private async calculateTokenUsage(): Promise<Pick<TokenUsageStats, 'todayTokens' | 'monthTokens'>> {		const now = new Date();
@@ -3414,7 +3099,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		};
 	}
 
-	private async calculateDetailedStats(progressCallback?: (completed: number, total: number) => void, preloaded?: SessionFilePreload[], provisional = false): Promise<{ stats: DetailedStats; dailyStats: DailyTokenStats[] }> {
+	async calculateDetailedStats(progressCallback?: (completed: number, total: number) => void, preloaded?: SessionFilePreload[], provisional = false): Promise<{ stats: DetailedStats; dailyStats: DailyTokenStats[] }> {
 		await this.githubActivity.ensureCloudAgentCreditsLoaded();
 		const editorTypeOf = (file: string) => provisional ? _withoutEditorVariantReads(() => this.getEditorTypeFromPath(file)) : this.getEditorTypeFromPath(file);
 		const now = new Date();
@@ -3592,7 +3277,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		}).format(value);
 	}
 
-	private getCompactNumbersSetting(): boolean {
+	getCompactNumbersSetting(): boolean {
 		return vscode.workspace.getConfiguration('aiEngineeringFluency').get<boolean>('display.compactNumbers', true);
 	}
 
@@ -3634,11 +3319,11 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		};
 	}
 
-	private getUse24HourTimeSetting(): boolean {
+	getUse24HourTimeSetting(): boolean {
 		return vscode.workspace.getConfiguration('aiEngineeringFluency').get<boolean>('display.use24HourTime', true);
 	}
 
-	private getHideAutomaticToolCallsSetting(): boolean {
+	getHideAutomaticToolCallsSetting(): boolean {
 		return vscode.workspace.getConfiguration('aiEngineeringFluency').get<boolean>('display.hideAutomaticToolCalls', true);
 	}
 
@@ -3651,17 +3336,17 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		this.statusBar.updateStatusBarBackgroundColor(stats);
 		this.statusBar.statusBarItem.tooltip = this.statusBar.buildTooltipMarkdown(stats);
 		if (this.panels.details) {
-			this.panels.details.webview.html = this.getDetailsHtml(this.panels.details.webview, stats);
+			this.panels.details.webview.html = this.detailsPanel.getDetailsHtml(this.panels.details.webview, stats);
 		}
 		if (this.panels.environmental) {
-			this.panels.environmental.webview.html = this.getEnvironmentalHtml(this.panels.environmental.webview, stats);
+			this.panels.environmental.webview.html = this.environmentalPanel.getEnvironmentalHtml(this.panels.environmental.webview, stats);
 		}
 		if (this.panels.chart && (this.currentFullDailyStats || this.currentDailyStats)) {
-			this.panels.chart.webview.html = this.getChartHtml(this.panels.chart.webview, this.currentFullDailyStats ?? this.currentDailyStats!);
+			this.panels.chart.webview.html = this.chartPanel.getChartHtml(this.panels.chart.webview, this.currentFullDailyStats ?? this.currentDailyStats!);
 		}
 		const usageForPanel = this.currentUsageAnalysisStats;
 		if (this.panels.analysis && usageForPanel) {
-			void this.panels.analysis.webview.postMessage({ command: 'updateStats', data: this._buildAnalysisUpdateData(usageForPanel) });
+			void this.panels.analysis.webview.postMessage({ command: 'updateStats', data: this.usageAnalysisPanel._buildAnalysisUpdateData(usageForPanel) });
 		}
 	}
 
@@ -4015,17 +3700,17 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		try {
 			const windowDays = vscode.workspace.getConfiguration('aiEngineeringFluency').get<number>('curation.timeWindowDays', 30);
 			const workspaceFolderPaths = vscode.workspace.workspaceFolders?.map(f => f.uri.fsPath) ?? [];
-			this.postUsageLoadingProgress('curation:start', {
+			this.usageAnalysisPanel.postUsageLoadingProgress('curation:start', {
 				workspaces: workspaceFolderPaths.length,
 			}, originGeneration);
 
 			// Collect available tools: VS Code runtime tools + mcp.json + extension-contributed + settings + skills.
 			const runtimeEntries = _enumerateRuntimeTools(vscode.lm.tools);
-			this.postUsageLoadingProgress('curation:runtimeTools', {
+			this.usageAnalysisPanel.postUsageLoadingProgress('curation:runtimeTools', {
 				count: runtimeEntries.length,
 			}, originGeneration);
 			const mcpEntries = _buildMcpEntriesFromJson(workspaceFolderPaths);
-			this.postUsageLoadingProgress('curation:mcpJson', {
+			this.usageAnalysisPanel.postUsageLoadingProgress('curation:mcpJson', {
 				count: mcpEntries.length,
 			}, originGeneration);
 			// Build the set of MCP servers that currently have at least one tool enabled in
@@ -4039,7 +3724,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 			const extensionMcpEntries = _enumerateExtensionMcpServers(vscode.extensions.all, enabledMcpServers);
 			const settingsMcpServers = vscode.workspace.getConfiguration('mcp').get<Record<string, unknown>>('servers', {});
 			const settingsMcpEntries = _buildMcpEntriesFromSettings(settingsMcpServers);
-			this.postUsageLoadingProgress('curation:mcpSources', {
+			this.usageAnalysisPanel.postUsageLoadingProgress('curation:mcpSources', {
 				extensionEntries: extensionMcpEntries.length,
 				settingsEntries: settingsMcpEntries.length,
 			}, originGeneration);
@@ -4047,11 +3732,11 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 			const configuredSkillDirs = Array.isArray(configuredSkillDirsRaw)
 				? configuredSkillDirsRaw.filter((dir): dir is string => typeof dir === 'string')
 				: [];
-			this.postUsageLoadingProgress('curation:skillsScanStart', {
+			this.usageAnalysisPanel.postUsageLoadingProgress('curation:skillsScanStart', {
 				configuredLocations: configuredSkillDirs.length,
 			}, originGeneration);
 			const skillEntries = _discoverSkillEntries(workspaceFolderPaths, { additionalSkillDirs: configuredSkillDirs });
-			this.postUsageLoadingProgress('curation:skillsScanDone', {
+			this.usageAnalysisPanel.postUsageLoadingProgress('curation:skillsScanDone', {
 				skills: skillEntries.length,
 			}, originGeneration);
 
@@ -4061,22 +3746,22 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 				settingsMcp: settingsMcpEntries, skills: skillEntries,
 			});
 			if (availableTools.length === 0) {
-				this.postUsageLoadingProgress('curation:done', { availableTools: 0 }, originGeneration);
+				this.usageAnalysisPanel.postUsageLoadingProgress('curation:done', { availableTools: 0 }, originGeneration);
 				return null;
 			}
-			this.postUsageLoadingProgress('curation:analyzing', {
+			this.usageAnalysisPanel.postUsageLoadingProgress('curation:analyzing', {
 				availableTools: availableTools.length,
 				skills: skillEntries.length,
 			}, originGeneration);
 
 			const result = _analyzeToolCuration(availableTools, last30Days, windowDays, this.toolNameMap);
-			this.postUsageLoadingProgress('curation:done', {
+			this.usageAnalysisPanel.postUsageLoadingProgress('curation:done', {
 				availableTools: availableTools.length,
 				unusedTools: result.unusedTools.length,
 			}, originGeneration);
 			return result;
 		} catch (err) {
-			this.postUsageLoadingProgress('curation:error', {
+			this.usageAnalysisPanel.postUsageLoadingProgress('curation:error', {
 				error: String(err),
 			}, originGeneration);
 			this.log(`⚠️ Tool curation analysis failed: ${String(err)}`);
@@ -4192,7 +3877,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	/** The multi-agent sources this host knows: the host-only Copilot data.db source plus the shared src/ sources (Hermes state.db, Vibe meta.json). */
 	private _multiAgentSources(): MultiAgentSource[] {
 		return [
-			createCopilotCliMultiAgentSource(this.copilotAppData, f => this.extractCopilotCliUuid(f)),
+			createCopilotCliMultiAgentSource(this.copilotAppData, f => this.diagnosticsPanel.extractCopilotCliUuid(f)),
 			...createMultiAgentSources({ hermes: this.hermes, mistralVibe: this.mistralVibe }),
 		];
 	}
@@ -4304,7 +3989,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		const entries = new Map<string, { activityKey: string; hadTier: boolean; hasContextSignal: boolean; compacted: boolean }>();
 		for (const r of usageResults) {
 			if (!r || r.sessionData.interactions === 0) { continue; }
-			const uuid = this.extractCopilotCliUuid(r.sessionFile);
+			const uuid = this.diagnosticsPanel.extractCopilotCliUuid(r.sessionFile);
 			if (!uuid) { continue; }
 			entries.set(uuid, {
 				activityKey: this.computeLastActivityKey(r.sessionData, r.mtime),
@@ -4318,7 +4003,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 
 	/** Index session summaries by Copilot CLI uuid, using this class's path parser. */
 	private _indexSessionsByCliUuid(sessionLists: TodaySessionSummary[][]): Map<string, TodaySessionSummary[]> {
-		return indexSessionsByCliUuid(sessionLists, (filePath) => this.extractCopilotCliUuid(filePath));
+		return indexSessionsByCliUuid(sessionLists, (filePath) => this.diagnosticsPanel.extractCopilotCliUuid(filePath));
 	}
 
 	/**
@@ -4392,7 +4077,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		};
 	}
 
-	private async loadUsageSessionFiles(
+	async loadUsageSessionFiles(
 		preloaded: SessionFilePreload[] | undefined,
 		cutoffMs: number
 	): Promise<{ results: ({ sessionFile: string; sessionData: SessionFileCache; mtime: number } | null | undefined)[]; totalFiles: number }> {
@@ -4419,7 +4104,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	 * Used by the "Recent Sessions" tab lookback selector; the default "Today" view
 	 * keeps using the summaries bundled with updateStats.
 	 */
-	private async loadRecentSessions(period: ChartTimeWindow): Promise<void> {
+	async loadRecentSessions(period: ChartTimeWindow): Promise<void> {
 		if (!this.panels.analysis) { return; }
 		if (period === 'today' || period === 'allTime') { return; }
 		// Serve from the main analysis's already-parsed sessions (like Today) instead of
@@ -4499,7 +4184,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		return items;
 	}
 
-	private computeLastActivityKey(sessionData: SessionFileCache, mtime: number): string {
+	computeLastActivityKey(sessionData: SessionFileCache, mtime: number): string {
 		if (sessionData.dailyRollups && Object.keys(sessionData.dailyRollups).length > 0) {
 			return Object.keys(sessionData.dailyRollups).sort().pop()!;
 		}
@@ -4560,7 +4245,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		return { sessionsPerRepo: CopilotTokenTracker.CORRECTION_SCAN_SESSIONS_PER_REPO, repos, counts: totals, sessionsWithMoments };
 	}
 
-	private correctionMomentCount(counts: CorrectionCounts): number {
+	correctionMomentCount(counts: CorrectionCounts): number {
 		return counts.userCorrections + counts.editRetries + counts.editSelfCorrections
 			+ counts.toolErrors + counts.agentSelfCorrections;
 	}
@@ -4801,7 +4486,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	 *    baked into the binary with no SKILL.md anywhere to find. This static, hand-curated
 	 *    list (sourced from Claude Code's and Copilot CLI's official docs) is the last resort.
 	 */
-	private _buildSkillDescriptions(sessionInputs: readonly { skillCalls?: Record<string, number> }[] = []): Record<string, string> {
+	_buildSkillDescriptions(sessionInputs: readonly { skillCalls?: Record<string, number> }[] = []): Record<string, string> {
 		const descriptions = skillDescriptionsFromStats(this.currentUsageAnalysisStats);
 		const builtins = builtinCommandDescriptionsData as { [key: string]: string };
 		const skillNames = new Set([...this._skillCallsByEditorAccum.keys(), ...sessionInputs.flatMap(s => Object.keys(s.skillCalls ?? {}))]);
@@ -5188,7 +4873,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	}
 
 	/** Interaction count + token estimate for content the caller already read; parsed off the host thread. */
-	private quickAnalyzeSessionContent(sessionFile: string, content: string, mtimeMs: number, size: number) {
+	quickAnalyzeSessionContent(sessionFile: string, content: string, mtimeMs: number, size: number) {
 		return this.runOffHostThread(
 			(pool) => pool.quickAnalyze(sessionFile, content, mtimeMs, size),
 			() => _quickAnalyzeSessionContent(this.analyzerDeps, sessionFile, content),
@@ -5469,7 +5154,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	 * Analyzes session files to extract interactions, context references, and timestamps.
 	 * Uses cached data when available to avoid re-reading files.
 	 */
-	async getSessionFileDetails(sessionFile: string, existingStat?: Awaited<ReturnType<typeof this.statSessionFile>>): Promise<SessionFileDetails> {
+	async getSessionFileDetails(sessionFile: string, existingStat?: fs.Stats): Promise<SessionFileDetails> {
 		const stat = existingStat ?? await this.statSessionFile(sessionFile);
 
 		const cachedDetails = await this.getSessionFileDetailsFromCache(sessionFile, stat);
@@ -5539,7 +5224,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	 * When an adapter provides a more specific per-session name (e.g. "MS Scout (Copilot CLI)"),
 	 * that name is returned instead of the generic path-derived one.
 	 */
-	private detectEditorSource(filePath: string): string {
+	detectEditorSource(filePath: string): string {
 		return this._resolveEditorLabel(filePath) ??
 			_detectEditorSource(filePath, (p) => this.findEcosystem(p)?.id === 'opencode');
 	}
@@ -5547,11 +5232,11 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	/**
 	 * Extract full session log data including chat turns for the log viewer.
 	 */
-	private async getSessionLogData(sessionFile: string, strict = false): Promise<SessionLogData> {
+	async getSessionLogData(sessionFile: string, strict = false): Promise<SessionLogData> {
 		// Use pre-enriched details from the diagnostics cache when available — it carries
 		// hierarchy data (parentInfo, childInfo) populated by analysis/sessionHierarchy.ts
 		// during the background load.
-		const cached = this.diagnosticsCachedFiles.find(f => f.file === sessionFile);
+		const cached = this.diagnosticsPanel.diagnosticsCachedFiles.find(f => f.file === sessionFile);
 		const details = cached ?? await this.getSessionFileDetails(sessionFile);
 		let subAgentsStarted: number | undefined;
 		let hydraFusion: HydraFusionSummary | undefined;
@@ -6033,68 +5718,6 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		return _estimateTokensFromJsonlSession(fileContent, exactUsage);
 	}
 
-
-	/** Reads and extracts TTFT samples from one session's debug log, trying each candidate path. Returns null when the session has no debug log or none of its llm_request events carry attrs.ttft. */
-	private async readTtftSamplesForSessionFile(sessionFilePath: string): Promise<TtftSample[] | null> {
-		const candidatePaths = _resolveDebugLogCandidatePaths(sessionFilePath);
-		if (!candidatePaths) { return null; }
-		for (const debugLogPath of candidatePaths) {
-			try {
-				const content = await fs.promises.readFile(debugLogPath, 'utf8');
-				const samples = _extractTtftSamplesFromDebugLog(content);
-				if (samples.length > 0) { return samples; }
-			} catch { /* file doesn't exist or can't be read — try next variant */ }
-		}
-		return null;
-	}
-
-	/**
-	 * Collects TTFT samples across many sessions' debug logs, bounding concurrency so a
-	 * large session count doesn't open hundreds of file handles at once. Sessions with no
-	 * debug log (non-VS-Code-Chat editors, or Chat sessions predating this file) resolve to
-	 * null immediately with no I/O — see resolveDebugLogCandidatePaths in workspaceHelpers.ts.
-	 *
-	 * The scan result is cached per scan-range selector so granularity-only changes can reuse the
-	 * same sample set instantly. When the range changes, the first miss for that range scans the
-	 * full, unfiltered discovery list rather than `diagnosticsCachedFiles`, which only the
-	 * Diagnostics panel fills and which is capped to the last 14 days / 500 files. That cap
-	 * silently hid real `attrs.ttft` data that exists on disk but is older than 14 days; the
-	 * tab's own picker widens the search instead. Debug-log-shaped
-	 * candidates are found cheaply first (no I/O — a path check), then only those are stat'd for
-	 * the requested range on a cache miss.
-	 */
-	private async collectTtftSamples(scanRange: TtftScanRange): Promise<{ samples: TtftSample[]; fileCount: number }> {
-		return this.ttftScanCache.getOrLoad(scanRange, async () => {
-			const scanRangeMs = ttftScanRangeToMs(scanRange);
-			const candidates = (await this.sessionDiscovery.getCopilotSessionFiles()).filter(f => _resolveDebugLogCandidatePaths(f) !== undefined);
-			const CONCURRENCY = 20;
-			let inRange = candidates;
-			if (scanRangeMs !== null) {
-				const cutoff = Date.now() - scanRangeMs;
-				const withStats: (string | null)[] = [];
-				for (let i = 0; i < candidates.length; i += CONCURRENCY) {
-					const batch = candidates.slice(i, i + CONCURRENCY);
-					const results = await Promise.all(batch.map(async (file) => {
-						try {
-							const stat = await fs.promises.stat(file);
-							return stat.mtimeMs >= cutoff ? file : null;
-						} catch { return null; }
-					}));
-					withStats.push(...results);
-				}
-				inRange = withStats.filter((f): f is string => f !== null);
-			}
-
-			const all: TtftSample[] = [];
-			for (let i = 0; i < inRange.length; i += CONCURRENCY) {
-				const batch = inRange.slice(i, i + CONCURRENCY);
-				const results = await Promise.all(batch.map(f => this.readTtftSamplesForSessionFile(f)));
-				for (const r of results) { if (r) { all.push(...r); } }
-			}
-			return { samples: all, fileCount: inRange.length };
-		});
-	}
-
 	private extractPerRequestUsageFromRawLines(lines: string[]): Map<number, { promptTokens: number; outputTokens: number }> {
 		return _extractPerRequestUsageFromRawLines(lines);
 	}
@@ -6114,7 +5737,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		return _isJsonlContent(content);
 	}
 
-	private isUuidPointerFile(content: string): boolean {
+	isUuidPointerFile(content: string): boolean {
 		return _isUuidPointerFile(content);
 	}
 
@@ -6135,7 +5758,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	 * frozen "Building Activity Index" screen forever, since nothing will ever replace it.
 	 * Reuses existing l10n strings rather than adding new ones purely for this fallback.
 	 */
-	private getRefreshFailedHtml(webview: vscode.Webview): string {
+	getRefreshFailedHtml(webview: vscode.Webview): string {
 		const nonce = getNonce();
 		return `<!DOCTYPE html>
 		<html lang="${webviewDocumentLanguage(vscode.env.language)}">
@@ -6157,97 +5780,6 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	}
 
 	/**
-	 * Shows the loading screen on `panel`, awaits a fresh updateTokenStats(), and renders the
-	 * result — success, "stay on loading" for a superseded run, or the failure/retry page.
-	 * Shared by showDetails()'s initial load and the failure page's retry button, so retrying
-	 * after a genuine failure gets the same loading feedback the first load did, instead of
-	 * sitting on the stale error page with no visible progress until the fetch finishes.
-	 */
-	private async loadDetailsIntoPanel(panel: vscode.WebviewPanel): Promise<void> {
-		this._detailsPanelIsLoading = true;
-		this._refreshLoadingPanels.add(panel);
-		this.statusBar.statusBarItem.tooltip = l10n.t('statusBar.loadingInPanel');
-		panel.webview.html = this.getLoadingHtml(panel.webview, this._updateTokenStatsStartedAt ?? Date.now());
-
-		const startedAtGeneration = this._cacheGeneration;
-		const stats = await this.updateTokenStats();
-
-		if (this.panels.details !== panel) {
-			// panel was replaced (never disposed without going through onDidDispose, which already
-			// unconditionally deletes it from the registry) — but drop it defensively too, so a
-			// future refactor of that invariant can't leave a stale panel registered for broadcast.
-			this._refreshLoadingPanels.delete(panel);
-			return;
-		}
-		if (!stats && this.isRefreshSuperseded(startedAtGeneration)) { return; }
-		this._detailsPanelIsLoading = false;
-		if (!this._refreshLoadingPanels.has(panel)) {
-			// Already given its terminal state by someone else: a successful, non-superseded
-			// `stats` result means publishRefreshResult() already ran updateDetailsPanelIfOpen()'s
-			// non-silent branch as part of this same updateTokenStats() call — it deletes the panel
-			// from this registry right after rendering the real content. A genuine failure instead
-			// means resolveStuckLoadingPanelsAsFailed() already installed the failure page and
-			// cleared the whole registry. Either way, taking ownership of the render again here
-			// would overwrite already-current content — including any sort/tab/expansion state the
-			// user changed while evaluateAndSurfaceInsights() was awaiting an interactive toast —
-			// for no benefit.
-			return;
-		}
-		this._refreshLoadingPanels.delete(panel);
-		if (!stats) {
-			panel.webview.html = this.getRefreshFailedHtml(panel.webview);
-			return;
-		}
-		try {
-			panel.webview.html = this.getDetailsHtml(panel.webview, stats);
-			this.log('✅ Details panel HTML set successfully');
-		} catch (err) {
-			this.error('❌ Failed to set Details panel HTML', err);
-			// A real `stats` result means this run succeeded — only the render itself failed. The
-			// panel is already out of _refreshLoadingPanels by this point, so without a fallback here
-			// it would otherwise stay frozen on the loading screen (or blank, from showDetails()'s
-			// cached-stats path) with no further messages and no way to retry.
-			panel.webview.html = this.getRefreshFailedHtml(panel.webview);
-		}
-	}
-
-	/** Environmental's counterpart to loadDetailsIntoPanel() — see that method's doc comment. */
-	private async loadEnvironmentalIntoPanel(panel: vscode.WebviewPanel): Promise<void> {
-		this._refreshLoadingPanels.add(panel);
-		panel.webview.html = this.getLoadingHtml(panel.webview, this._updateTokenStatsStartedAt ?? Date.now());
-
-		const startedAtGeneration = this._cacheGeneration;
-		const stats = await this.updateTokenStats();
-
-		if (this.panels.environmental !== panel) {
-			// See loadDetailsIntoPanel()'s identical guard: defensive-only, since onDidDispose()
-			// already unconditionally removes a disposed panel from the registry.
-			this._refreshLoadingPanels.delete(panel);
-			return;
-		}
-		if (!stats && this.isRefreshSuperseded(startedAtGeneration)) { return; }
-		if (!this._refreshLoadingPanels.has(panel)) {
-			// See loadDetailsIntoPanel()'s identical check for why: already given its terminal
-			// state by publishRefreshResult()'s own non-silent render or, on a genuine failure, by
-			// resolveStuckLoadingPanelsAsFailed() — taking ownership of the render again here would
-			// overwrite already-current content for no benefit.
-			return;
-		}
-		this._refreshLoadingPanels.delete(panel);
-		if (!stats) {
-			panel.webview.html = this.getRefreshFailedHtml(panel.webview);
-			return;
-		}
-		try {
-			panel.webview.html = this.getEnvironmentalHtml(panel.webview, stats);
-		} catch (err) {
-			// See loadDetailsIntoPanel()'s identical catch for why this fallback matters.
-			this.error('❌ Failed to set Environmental panel HTML', err);
-			panel.webview.html = this.getRefreshFailedHtml(panel.webview);
-		}
-	}
-
-	/**
 	 * Resolves every panel still registered in _refreshLoadingPanels with the failure state,
 	 * for a refresh that genuinely threw (see this method's call site in _runUpdateTokenStats()).
 	 *
@@ -6265,1078 +5797,11 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 				} catch (err) {
 					this.error('❌ Failed to resolve stuck loading panel with failure HTML', err);
 				}
-				if (this.panels.details === panel) { this._detailsPanelIsLoading = false; }
+				if (this.panels.details === panel) { this.detailsPanel._detailsPanelIsLoading = false; }
 			}
 		} finally {
 			this._refreshLoadingPanels.clear();
 		}
-	}
-
-	public async showDetails(): Promise<void> {
-		this.log('📊 Opening Details panel');
-		this.navigation.recordViewVisit('details');
-
-		// If panel already exists, just reveal it
-		if (this.panels.details) {
-			this.panels.details.reveal();
-			this.log('📊 Details panel revealed (already exists)');
-			return;
-		}
-
-		// Log environment context to help diagnose blank-panel issues
-		this.log(`📊 Creating Details panel (uiKind=${vscode.env.uiKind === vscode.UIKind.Desktop ? 'Desktop' : 'Web'}, remote=${vscode.env.remoteName || 'none'})`);
-
-		// Create a small webview panel
-		this.panels.details = vscode.window.createWebviewPanel(
-			'copilotTokenDetails',
-			l10n.t('aiEngineeringFluency'),
-			{
-				viewColumn: vscode.ViewColumn.One,
-				preserveFocus: true
-			},
-			{
-				enableScripts: true,
-				retainContextWhenHidden: false,
-				localResourceRoots: [vscode.Uri.joinPath(this.extensionUri, 'dist'), vscode.Uri.joinPath(this.extensionUri, 'media')]
-			}
-		);
-
-		this.log('✅ Details panel created successfully');
-		// Captured once, right after creation: the loading-registry bookkeeping and the
-		// post-await continuation below must track *this* panel specifically, not whatever
-		// `this.panels.details` happens to hold by the time they run — a close-then-reopen while
-		// `await this.updateTokenStats()` is still pending would otherwise let this call's
-		// continuation delete/overwrite the *replacement* panel instead of a no-op on its own.
-		const panel = this.panels.details;
-
-		// Track when the panel becomes active or inactive
-		this.panels.details.onDidChangeViewState((e) => { this.log(`📊 Details panel view state changed: active=${e.webviewPanel.active}, visible=${e.webviewPanel.visible}`); });
-
-		// Handle messages from the webview
-		this.panels.details.webview.onDidReceiveMessage(async (message) => {
-			if (this.viewRegression.handleLocalViewRegressionMessage(message)) { return; }
-			if (await this.dispatchSharedCommand(message)) { return; }
-			switch (message.command) {
-				case 'refresh':
-					await this.dispatch('refresh:details', () => this.refreshDetailsPanel());
-					break;
-				case 'retryRefresh':
-					// From getRefreshFailedHtml()'s retry button — unlike plain 'refresh' above,
-					// this shows the loading screen (with real progress) while it retries, instead
-					// of leaving the failure page up with no feedback until it finishes.
-					await this.dispatch('retryRefresh:details', () => this.loadDetailsIntoPanel(panel));
-					break;
-				case 'saveSortSettings':
-					await this.dispatch('saveSortSettings:details', () =>
-						this.context.globalState.update('details.sortSettings', message.settings)
-					);
-					break;
-			}
-		});
-
-		// Handle panel disposal
-		this.panels.details.onDidDispose(() => {
-			this.log('📊 Details panel closed');
-			// Always remove this specific panel from the registry, but only clear the tracked
-			// fields when they still point at it — a stale dispose callback for a panel that has
-			// already been replaced (this.panels.details !== panel) must not clear the replacement's
-			// own state out from under its own, still-in-flight showDetails() call.
-			this._refreshLoadingPanels.delete(panel);
-			if (this.panels.details === panel) {
-				this.panels.details = undefined;
-				this._detailsPanelIsLoading = false;
-			}
-		});
-
-		// Use cached stats if available, otherwise show loading screen while calculating
-		const stats = this.currentDetailedStats;
-		if (!stats) {
-			this.log('No cached stats — showing loading screen while calculating...');
-			await this.loadDetailsIntoPanel(panel);
-			return;
-		}
-
-		// Set the HTML content
-		try {
-			panel.webview.html = this.getDetailsHtml(panel.webview, stats);
-			this.log('✅ Details panel HTML set successfully');
-		} catch (err) {
-			// See loadDetailsIntoPanel()'s identical catch: without this fallback the panel would be
-			// left blank forever (this branch never painted a loading screen first) with no retry.
-			this.error('❌ Failed to set Details panel HTML', err);
-			panel.webview.html = this.getRefreshFailedHtml(panel.webview);
-		}
-	}
-
-	public async showEnvironmental(): Promise<void> {
-		this.log('🌿 Opening Environmental Impact view');
-		this.navigation.recordViewVisit('environmental');
-
-		if (this.panels.environmental) {
-			this.panels.environmental.reveal();
-			this.log('🌿 Environmental Impact view revealed (already exists)');
-			return;
-		}
-
-		this.panels.environmental = vscode.window.createWebviewPanel(
-			'copilotEnvironmental',
-			'Environmental Impact',
-			{ viewColumn: vscode.ViewColumn.One, preserveFocus: true },
-			{
-				enableScripts: true,
-				retainContextWhenHidden: false,
-				localResourceRoots: [
-					vscode.Uri.joinPath(this.extensionUri, 'dist', 'webview'),
-					vscode.Uri.joinPath(this.extensionUri, 'media'),
-				]
-			}
-		);
-
-		this.panels.environmental.webview.onDidReceiveMessage(async (message) => {
-			if (this.viewRegression.handleLocalViewRegressionMessage(message)) { return; }
-			if (await this.dispatchSharedCommand(message)) { return; }
-			if (message.command === 'refresh') {
-				await this.dispatch('refresh:environmental', async () => {
-					const refreshed = await this.updateTokenStats();
-					if (refreshed && this.panels.environmental) {
-						this.panels.environmental.webview.html = this.getEnvironmentalHtml(this.panels.environmental.webview, refreshed);
-					}
-				});
-			} else if (message.command === 'retryRefresh') {
-				// From getRefreshFailedHtml()'s retry button — unlike plain 'refresh' above, this
-				// shows the loading screen (with real progress) while it retries, instead of
-				// leaving the failure page up with no feedback until it finishes.
-				await this.dispatch('retryRefresh:environmental', () => this.loadEnvironmentalIntoPanel(panel));
-			} else if (message.command === 'openMethodologySource') {
-				const url = getEnvironmentalMethodologySourceUrl(message.source);
-				if (url) { await vscode.env.openExternal(vscode.Uri.parse(url)); }
-			}
-		});
-
-		this.panels.environmental.onDidDispose(() => {
-			this.log('🌿 Environmental Impact view closed');
-			// Same guard as showDetails()'s dispose handler: a stale callback for an
-			// already-replaced panel (this.panels.environmental !== panel) must not clear the
-			// replacement's own tracked reference.
-			this._refreshLoadingPanels.delete(panel);
-			if (this.panels.environmental === panel) { this.panels.environmental = undefined; }
-		});
-
-		const panel = this.panels.environmental;
-		if (this.currentDetailedStats) {
-			void (async () => {
-				const stats = this.currentDetailedStats;
-				if (this.panels.environmental !== panel || !stats) { return; }
-				try {
-					panel.webview.html = this.getEnvironmentalHtml(panel.webview, stats);
-				} catch (err) {
-					// See loadDetailsIntoPanel()'s identical catch: without this fallback the panel
-					// would be left frozen on the loading screen forever, with no retry.
-					this.error('❌ Failed to set Environmental panel HTML', err);
-					panel.webview.html = this.getRefreshFailedHtml(panel.webview);
-				}
-			})();
-		} else {
-			void this.loadEnvironmentalIntoPanel(panel);
-		}
-	}
-
-	private getEnvironmentalHtml(webview: vscode.Webview, stats: DetailedStats): string {
-		const nonce = getNonce();
-		const scriptUri = webview.asWebviewUri(
-			vscode.Uri.joinPath(this.extensionUri, 'dist', 'webview', 'environmental.js')
-		);
-
-		const dataWithBackend = {
-			...stats,
-			backendConfigured: this.isBackendConfigured(),
-			compactNumbers: this.getCompactNumbersSetting(),
-			statsLoading: this.statsLoading.active,
-			...this.getWebviewLocaleFields(),
-		};
-		const initialData = JSON.stringify(dataWithBackend).replace(/</g, '\\u003c');
-
-		return `<!DOCTYPE html>
-		<html lang="${webviewDocumentLanguage(vscode.env.language)}">
-		<head>
-			<meta charset="UTF-8" />
-			<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-			${buildCspMeta(webview, nonce)}
-			${getCodiconStylesheetTag(webview, this.extensionUri)}
-			<title>Environmental Impact</title>
-		</head>
-		<body>
-			<div id="root"></div>
-			<script nonce="${nonce}">window.__INITIAL_ENVIRONMENTAL__ = ${initialData};</script>
-			${this.getSharedPanelScripts(nonce, 'environmental')}
-			<script nonce="${nonce}" src="${scriptUri}"></script>
-		</body>
-		</html>`;
-	}
-
-	public async showChart(): Promise<void> {
-		this.log('📈 Opening Chart view');
-		this.navigation.recordViewVisit('chart');
-
-		// If panel already exists, just reveal it
-		if (this.panels.chart) {
-			this.panels.chart.reveal();
-			this.log('📈 Chart view revealed (already exists)');
-			return;
-		}
-
-		// Open the panel IMMEDIATELY with whatever daily stats are already in memory.
-		// Full-year data (needed for Week/Month views) is computed in the background below.
-		// A truthy lastFullDailyStats is not enough: a build already running when clearCache()
-		// fires finishes afterwards and repopulates it with pre-clear data, stamped with the
-		// generation the clear just superseded. currentFullDailyStats rejects that stamp so
-		// this falls back to the 30-day cache (or triggers a fresh full-year calculation below)
-		// instead of rendering stale data.
-		const hasFullData = !!this.currentFullDailyStats;
-		const initialStats = this.currentFullDailyStats ?? this.currentDailyStats ?? [];
-
-		// Create webview panel now so the tab appears without waiting for I/O
-		this.panels.chart = vscode.window.createWebviewPanel(
-			'copilotTokenChart',
-			'Token Usage Over Time',
-			{
-				viewColumn: vscode.ViewColumn.One,
-				preserveFocus: true
-			},
-			{
-				enableScripts: true,
-				retainContextWhenHidden: false,
-				localResourceRoots: [vscode.Uri.joinPath(this.extensionUri, 'dist', 'webview')]
-			}
-		);
-
-		this.log('✅ Chart view created successfully');
-
-		// Handle messages from the webview
-		this.panels.chart.webview.onDidReceiveMessage(async (message) => {
-			if (this.viewRegression.handleLocalViewRegressionMessage(message)) { return; }
-			if (await this.dispatchSharedCommand(message)) { return; }
-			if (message.command === 'refresh') { await this.dispatch('refresh:chart', () => this.refreshChartPanel()); }
-			if (message.command === 'setPeriodPreference') { this.setChartPeriodPreference(message.period); }
-			if (message.command === 'setTimeWindowPreference') { this.setChartTimeWindowPreference(message.timeWindow); }
-			if (message.command === 'setViewPreference') { this.setChartViewPreference(message); }
-			if (message.command === 'setEditorListCollapsed' && typeof message.collapsed === 'boolean') {
-				await this.context.globalState.update(CopilotTokenTracker.CHART_EDITOR_LIST_COLLAPSED_KEY, message.collapsed);
-			}
-		});
-
-		// Render immediately; Week/Month buttons are shown as loading if full-year data isn't ready
-		this.panels.chart.webview.html = this.getChartHtml(this.panels.chart.webview, initialStats, hasFullData);
-
-		// Handle panel disposal
-		this.panels.chart.onDidDispose(() => {
-			this.log('📈 Chart view closed');
-			this.panels.chart = undefined;
-		});
-
-		// If we only have 30-day data, compute the full year in the background and push an update.
-		// This must NOT be awaited here: showChart() is wrapped in dispatch()'s in-flight guard, which
-		// only releases the 'showChart' key once this function returns. Awaiting the (potentially long)
-		// full-year calculation would keep that key locked — if the user closes the panel and reopens it
-		// before the calculation finishes, the reopen would be silently dropped as "already in flight".
-		if (!hasFullData) {
-			void (async () => {
-				// Tracked (not just detached) so clearCache() can wait it out — see
-				// _pendingFullYearBackfills' own doc comment.
-				const fullStats = await this.trackFullYearBackfill(this.calculateDailyStats());
-				if (this.panels.chart) {
-					void this.panels.chart.webview.postMessage({
-						command: 'updateChartData',
-						data: { ...this.buildChartData(fullStats), periodsReady: true, compactNumbers: this.getCompactNumbersSetting() }
-					});
-				}
-			})();
-		}
-	}
-
-	/**
-	 * Opens the Chart by month over all time (Wrapped's "Open in Chart"). An open Chart restores its
-	 * own saved toggles, so it is closed first and comes back on the new ones.
-	 */
-	public async showChartByMonth(): Promise<void> {
-		this.lastChartPeriod = 'month';
-		this.lastChartTimeWindow = 'allTime';
-		this.panels.chart?.dispose();
-		await this.navigation.openView('chart');
-	}
-
-	private setChartPeriodPreference(period: string): void {
-		if (period === 'day' || period === 'week' || period === 'month') { this.lastChartPeriod = period; }
-	}
-
-	private setChartTimeWindowPreference(timeWindow: string): void {
-		const valid: ChartTimeWindow[] = ['today', 'last7', 'last30', 'last90', 'currentMonth', 'allTime'];
-		if (valid.includes(timeWindow as ChartTimeWindow)) { this.lastChartTimeWindow = timeWindow as ChartTimeWindow; }
-	}
-
-	private normalizeLegacyChartPreference<T extends string>(value: string | undefined, validValues: readonly T[]): T | undefined {
-		if (typeof value !== 'string') { return undefined; }
-		const normalized = value === 'taskCategory' ? 'task' : value;
-		return (validValues as readonly string[]).includes(normalized) ? (normalized as T) : undefined;
-	}
-
-	private setChartViewPreference(message: any): void {
-		const v = this.normalizeLegacyChartPreference(message.view, ['total', 'model', 'editor', 'repository', 'cost', 'task']);
-		const validMetrics = new Set(['tokens', 'output', 'cost', 'sessions']);
-		const split = this.normalizeLegacyChartPreference(message.split, ['total', 'model', 'editor', 'repository', 'language', 'provider', 'task']);
-		if (v) { this.lastChartView = v as typeof this.lastChartView; }
-		if (typeof message.metric === 'string' && validMetrics.has(message.metric)) { this.lastChartMetric = message.metric as typeof this.lastChartMetric; }
-		if (split) { this.lastChartSplit = split as typeof this.lastChartSplit; }
-	}
-
-	public async showUsageAnalysis(): Promise<void> {
-		this.log('📊 Opening Usage Analysis dashboard');
-		this.navigation.recordViewVisit('usage');
-		if (this.panels.analysis) {
-			this.log('📊 Revealing existing Usage Analysis panel');
-			this.panels.analysis.reveal(vscode.ViewColumn.One, false);
-			return;
-		}
-		this.panels.analysis = vscode.window.createWebviewPanel(
-			'copilotUsageAnalysis', 'AI Usage Analysis',
-			{ viewColumn: vscode.ViewColumn.One, preserveFocus: true },
-			{ enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [vscode.Uri.joinPath(this.extensionUri, 'dist', 'webview')] }
-		);
-		this.analysisWebviewReady = false;
-		this.analysisMessageReplay.markNotReady();
-		this._analysisPanelSeq++;
-		this.log(`✅ Usage Analysis dashboard created successfully (panel #${this._analysisPanelSeq})`);
-		this.panels.analysis.webview.onDidReceiveMessage(async (message) => {
-			if (this.viewRegression.handleLocalViewRegressionMessage(message)) { return; }
-			if (await this.dispatchSharedCommand(message)) { return; }
-			await this.handleAnalysisMessage(message);
-		});
-		// A truthy lastUsageAnalysisStats is not enough: a build already running when
-		// clearCache() fires finishes afterwards and repopulates it with pre-clear data,
-		// stamped with the generation the clear just superseded. currentUsageAnalysisStats
-		// rejects that stamp so this falls back to loading fresh data instead of rendering it.
-		const usageForOpen = this.currentUsageAnalysisStats;
-		this.panels.analysis.webview.html = this.getUsageAnalysisHtml(this.panels.analysis.webview, usageForOpen ?? null);
-		if (!usageForOpen) { void this.loadAnalysisStatsInBackground(this.panels.analysis); }
-		this.panels.analysis.onDidDispose(() => {
-			this.log('📊 Usage Analysis dashboard closed');
-			this.panels.analysis = undefined;
-			this.analysisWebviewReady = false;
-			this.analysisMessageReplay.markNotReady();
-			this.pendingAnalysisNavigation = undefined;
-		});
-	}
-
-	private async flushPendingAnalysisNavigation(): Promise<void> {
-		const panel = this.panels.analysis;
-		const navigation = this.pendingAnalysisNavigation;
-		if (!panel || !this.analysisWebviewReady || !navigation) { return; }
-		const delivered = await panel.webview.postMessage({ command: 'switchTab', ...navigation });
-		if (delivered && this.pendingAnalysisNavigation === navigation) {
-			this.pendingAnalysisNavigation = undefined;
-		}
-	}
-
-	public async showUsageAnalysisOnTab(tab: UsageAnalysisTab, anchor?: string, sessionsPreset?: SessionsTabPreset): Promise<void> {
-		this.pendingAnalysisNavigation = { tab, ...(anchor ? { anchor } : {}), ...(sessionsPreset ? { sessionsPreset } : {}) };
-		await this.navigation.runOpenerFocused('usage', () => this.showUsageAnalysis());
-		await this.flushPendingAnalysisNavigation();
-	}
-
-	/**
-	 * Opens the Recent Sessions tab filtered to the sessions that nearly filled
-	 * their context window over the last 30 days — the actionable drill-down
-	 * behind the "Some sessions nearly ran out of context window" insight, whose
-	 * counters are computed over that same window.
-	 */
-	public async showContextPressureSessions(): Promise<void> {
-		await this.showUsageAnalysisOnTab('sessions', undefined, { filter: 'nearContextLimit', lookback: 'last30' });
-	}
-
-	/**
-	 * Opens the Usage Analysis panel and activates the Insights tab. When `insightId` is given —
-	 * the toast's "View" action, or the status-bar badge naming its top insight — the webview also
-	 * scrolls to and highlights that specific card, instead of dropping the user at the top of a
-	 * tab full of look-alike cards and leaving them to find the one they were notified about.
-	 */
-	public async showUsageAnalysisOnInsightsTab(insightId?: string): Promise<void> {
-		await this.showUsageAnalysisOnTab('insights', insightId ? insightCardElementId(insightId) : undefined);
-	}
-
-	/** Opens the Usage Analysis panel and activates the Tools & Integrations tab. */
-	public async showUsageAnalysisOnToolsTab(anchor?: string): Promise<void> {
-		await this.showUsageAnalysisOnTab('tools', anchor);
-	}
-
-	/** Opens the Usage Analysis panel and activates the Activity tab. */
-	public async showUsageAnalysisOnActivityTab(anchor = 'section-interaction-modes'): Promise<void> {
-		await this.showUsageAnalysisOnTab('activity', anchor);
-	}
-
-	public async showUsageAnalysisOnHealthTab(): Promise<void> {
-		await this.showUsageAnalysisOnTab('health');
-	}
-
-	/**
-	 * Opens the Usage Analysis panel and activates the Repository PRs tab. The webview's own
-	 * tab handler owns the lazy PR-statistics fetch, so this only has to get the tab selected —
-	 * whether the panel was closed, still rendering its loading state, or already on another tab.
-	 */
-	public async showUsageAnalysisOnReposTab(): Promise<void> {
-		await this.showUsageAnalysisOnTab('repos');
-	}
-
-	public async showUsageAnalysisOnCorrectionsTab(): Promise<void> {
-		await this.showUsageAnalysisOnTab('corrections');
-	}
-
-	/**
-	 * Opens the Corrections tab and, for the repository with the most correction moments in the
-	 * last cached report, sends Copilot Chat a prompt asking how to improve that workspace's setup
-	 * (instructions files, custom instructions, etc.) grounded in real correction examples. Used by
-	 * the "Ask Copilot to Fix This" insight action, which — unlike the per-repo buttons in the
-	 * Corrections tab — has no single repo to target on its own.
-	 */
-	public async askCopilotAboutCorrections(): Promise<void> {
-		await this.showUsageAnalysisOnCorrectionsTab();
-		const repos = this.currentUsageAnalysisStats?.correctionReport?.repos ?? [];
-		if (repos.length === 0) { return; }
-		const topRepo = repos.reduce((best, repo) =>
-			this.correctionMomentCount(repo.counts) > this.correctionMomentCount(best.counts) ? repo : best
-		);
-		const prompt = _buildCorrectionImprovementPrompt(topRepo);
-		await vscode.commands.executeCommand('workbench.action.chat.open', { query: prompt, isNewChat: true });
-	}
-
-	/** Opens the Usage Analysis panel, pushes the latest background worktree scan findings, and activates the Worktrees tab. */
-	public async showUsageAnalysisOnWorktreesTab(): Promise<void> {
-		await this.showUsageAnalysisOnTab('worktrees');
-		this.worktrees.postWorktreeBackgroundResults();
-	}
-
-	private async _handleSuppressUnknownTool(toolName: string): Promise<void> {
-		this.panels.analysis?.webview.postMessage({ command: 'toolSuppressed', toolName });
-		const config = vscode.workspace.getConfiguration('aiEngineeringFluency');
-		const current = config.get<string[]>('suppressedUnknownTools', []);
-		if (!current.includes(toolName)) {
-			await config.update('suppressedUnknownTools', [...current, toolName], vscode.ConfigurationTarget.Global);
-			this.log(`🔇 Suppressed unknown tool: ${toolName}`);
-		}
-	}
-
-	private _logTraceCuration(message: any): void {
-		const stage = typeof message.stage === 'string' ? message.stage : 'unknown';
-		let details = '{}';
-		if (message.details && typeof message.details === 'object') {
-			try { details = JSON.stringify(message.details); } catch { details = '[circular or non-serializable]'; }
-		}
-		this.log(`🧭 [Tool Curation Trace] ${stage} ${details}`);
-	}
-
-	/** Every webview-supplied session-file path goes through this before the extension opens it; a refusal is logged only. */
-	private checkWebviewSessionFile(file: unknown, source: string): Promise<string | undefined> { return checkWebviewSessionFilePath(file, source, { isCachedSessionFile: (p) => this.getCachedSessionData(p) !== undefined, listSessionFiles: () => this.sessionDiscovery.getCopilotSessionFiles(), log: (m) => this.log(m) }); }
-
-	private async _handleOpenSessionFile(message: any): Promise<void> {
-		const file = await this.checkWebviewSessionFile(message.file, 'openSessionFile:analysis'); if (!file) { return; }
-		const turnNumber = parseWebviewTurnNumber(message.turnNumber);
-		await this.dispatch('openSessionFile:analysis', async () => {
-			try { await this.showLogViewer(file, turnNumber); }
-			catch { vscode.window.showErrorMessage('Could not open log viewer: ' + file); }
-		});
-	}
-
-
-
-	private _getAnalysisMessageHandlers(): Record<string, (message: any) => Promise<void> | void> {
-		return {
-			refresh: () => this.dispatch('refresh:analysis', () => this.refreshAnalysisPanel()),
-			openToolFamiliesSettings: () => this.dispatch('openToolFamiliesSettings:analysis', () => vscode.commands.executeCommand('workbench.action.openSettings', 'aiEngineeringFluency.toolFamilies')),
-			analyseRepository: (message) => this.dispatch('analyseRepository', () => this.repoHygiene.handleAnalyseRepository(message.workspacePath)),
-			analyseAllRepositories: () => this.dispatch('analyseAllRepositories', () => this.repoHygiene.handleAnalyseAllRepositories()),
-			openCopilotChatWithPrompt: (message) => this.dispatch('openCopilotChatWithPrompt', () =>
-				vscode.commands.executeCommand('workbench.action.chat.open', { query: message.prompt, isNewChat: true })
-			),
-			// Pre-fills the chat input without submitting, so the user reviews the prompt first.
-			draftCopilotChatWithPrompt: (message) => this.dispatch('draftCopilotChatWithPrompt', () =>
-				typeof message.prompt === 'string'
-					? vscode.commands.executeCommand('workbench.action.chat.open', { query: message.prompt, isNewChat: true, isPartialQuery: true, mode: 'agent' })
-					: undefined
-			),
-			draftServerMemoryPromotion: (message) => (typeof message.subject === 'string' && message.subject && typeof message.fingerprint === 'string'
-				? this.dispatch('draftServerMemoryPromotion', () => this.serverMemories.draftServerMemoryPromotion(message.subject, message.fingerprint))
-				: undefined),
-			openServerMemoryCitation: (message) => (typeof message.path === 'string' && message.path
-				? this.dispatch('openServerMemoryCitation', () => this.serverMemories.openServerMemoryCitation(message.path))
-				: undefined),
-			suppressUnknownTool: (message) => {
-				const toolName = message.toolName as string;
-				return toolName ? this._handleSuppressUnknownTool(toolName) : undefined;
-			},
-			loadRepoPrStats: () => this.dispatch('loadRepoPrStats', () => this.githubActivity.loadRepoPrStats()),
-			loadReadiness: (message) => this.dispatch('loadReadiness:analysis', () => this.loadReadinessForUsage(message.requestId, message.force)),
-			checkCcrActivity: (message) => {
-				const owner = typeof message.owner === 'string' ? message.owner : '';
-				const repo = typeof message.repo === 'string' ? message.repo : '';
-				const prNumber = typeof message.prNumber === 'number' ? message.prNumber : Number(message.prNumber);
-				if (!owner || !repo || !Number.isFinite(prNumber) || prNumber <= 0) { return undefined; }
-				return this.dispatch(`checkCcrActivity:${owner}/${repo}#${prNumber}`, () => this.repoHygiene.handleCheckCcrActivity(owner, repo, prNumber));
-			},
-			loadAgentSessions: () => this.dispatch('loadAgentSessions', () => this.githubActivity.loadAgentSessions()),
-			refreshGitHubActivity: () => this.dispatch('refreshGitHubActivity', () => this.githubActivity.refreshGitHubActivity()),
-			loadRecentSessions: (message) => this.dispatch(`loadRecentSessions:${message.period}`, () => this.loadRecentSessions(message.period as ChartTimeWindow)),
-			openSessionFile: (message) => this._handleOpenSessionFile(message),
-			searchSessions: (message) => handleWebviewSearchSessions(this.searchCommandDeps, message, this.panels.analysis),
-			usageWebviewReady: async (message) => {
-				this.analysisWebviewReady = true;
-				const reason = typeof message.reason === 'string' ? message.reason : 'unknown';
-				const hasContainers = Boolean(message.hasGitHubActivityContainers);
-				const replayed = await this.analysisMessageReplay.markReady();
-				this.log(`📨 Usage Analysis webview ready (${reason}, containers=${hasContainers}); replayed: ${replayed.length ? replayed.join(', ') : 'nothing buffered'}`);
-				await this.flushPendingAnalysisNavigation();
-			},
-			usageWebviewTrace: (message) => {
-				this.log(`📨 Usage Analysis webview trace: ${message.stage} ${JSON.stringify(message.details ?? {})}`);
-			},
-			insightAction: (message) => this.dispatch(`insightAction:${message.id ?? ''}`, () => this.insights.handleInsightAction(message)),
-			traceUsageCuration: (message) => this._logTraceCuration(message),
-			saveSessionColumnSettings: (message) => this.dispatch('saveSessionColumnSettings', () =>
-				this.context.globalState.update('usage.sessionColumnSettings', message.settings)
-			),
-			revealPath: (message) => message.path ? this.dispatch('revealPath:analysis', () => this.diagHandleRevealPath(message.path)) : undefined,
-			pickWorktreeRoot: () => this.dispatch('pickWorktreeRoot:analysis', () => this.worktrees.diagHandlePickWorktreeRoot()),
-			scanWorktrees: (message) => this.dispatch('scanWorktrees:analysis', () => this.worktrees.diagHandleScanWorktrees(message)),
-			cancelWorktreeScan: () => this.dispatch('cancelWorktreeScan:analysis', () => this.worktrees.diagHandleCancelWorktreeScan()),
-			deleteWorktree: (message) => this.dispatch('deleteWorktree:analysis', () => this.worktrees.diagHandleDeleteWorktree(message)),
-			openWorktreeInEditor: (message) => this.dispatch('openWorktreeInEditor:analysis', () => this.worktrees.diagHandleOpenWorktreeInEditor(message)),
-			cleanupPushedWorktrees: (message) => this.dispatch('cleanupPushedWorktrees:analysis', () => this.worktrees.diagHandleCleanupPushedWorktrees(message)),
-			cancelCleanupPushedWorktrees: () => this.dispatch('cancelCleanupPushedWorktrees:analysis', () => this.worktrees.diagHandleCancelCleanupPushedWorktrees()),
-			// The webview posts this when navigator.clipboard rejects (no permission,
-			// no focus). Without a handler the copy button just silently stays on
-			// "Copy" and the user has no idea the path never reached the clipboard.
-			copyFailed: async (message) => {
-				const failedPath = typeof message.path === 'string' ? message.path : '';
-				this.log(`📋 Clipboard write failed from the Usage Analysis webview${failedPath ? ` for ${failedPath}` : ''}`);
-				const choice = await vscode.window.showWarningMessage(
-					l10n.t('usage.copyFailed'),
-					...(failedPath ? [l10n.t('usage.copyFailed.retry')] : [])
-				);
-				if (choice) { await vscode.env.clipboard.writeText(failedPath); }
-			},
-		};
-	}
-
-	/** Describes the analysis panel's identity/visibility so delivery logs can be told apart from "posted into the void". */
-	_describeAnalysisPanel(): string {
-		const panel = this.panels.analysis;
-		if (!panel) { return 'panel=none'; }
-		return `panel=#${this._analysisPanelSeq} visible=${panel.visible} active=${panel.active} htmlLen=${panel.webview.html.length}`;
-	}
-
-	private async handleAnalysisMessage(message: any): Promise<void> {
-		// Optimization backlog section: preview (dry run) and apply. All planning and
-		// writing stay in the shared module via backend/optimizationBacklog.ts; these two
-		// commands are handled here rather than in the handler map to keep that method
-		// under the max-lines-per-function ceiling.
-		if (message?.command === 'backlogPreview' || message?.command === 'backlogApply') {
-			await this.dispatch(`${String(message.command)}:analysis`, () => handleBacklogMessage(this.optimizationBacklogHostDeps(), message));
-			return;
-		}
-		const handler = this._getAnalysisMessageHandlers()[message.command];
-		if (!handler) {
-			// Silently dropping unknown commands hides real wiring bugs (a webview posting a
-			// command nobody registered looks exactly like a webview posting nothing at all).
-			this.log(`📨 Usage Analysis: no handler for webview command '${String(message?.command ?? '(none)')}'`);
-			return;
-		}
-		await handler(message);
-	}
-
-	private _buildAnalysisUpdateData(analysisStats: Awaited<ReturnType<typeof this.calculateUsageAnalysisStats>>): object {
-		return {
-			...this.buildUsageAnalysisViewData(analysisStats, analysisStats.locale ?? Intl.DateTimeFormat().resolvedOptions().locale),
-			// A cold-opened panel gets `window.__INITIAL_USAGE__ = null` when there are no cached
-			// stats yet (_buildUsageAnalysisInitialData returns 'null'), so the webview's
-			// initial-payload localization step is skipped entirely. Without this the whole view —
-			// tab groups, band headings, context-pressure rows — falls back to English on a
-			// non-English VS Code until the panel is reopened with stats already cached.
-			...this.getWebviewLocaleFields(),
-			...this.usageAnalysisExtensionOnlyFields(),
-			statsLoading: this.statsLoading.active,
-		};
-	}
-
-	/** The shared Usage Analysis payload (src/usageAnalysisViewBuilder.ts) with this host's settings. */
-	private buildUsageAnalysisViewData(stats: UsageAnalysisStats, locale: string): ReturnType<typeof _buildUsageAnalysisViewData> {
-		return _buildUsageAnalysisViewData(stats, {
-			locale,
-			backendConfigured: this.isBackendConfigured(),
-			readinessAvailable: true,
-			currentWorkspacePaths: vscode.workspace.workspaceFolders?.map(f => f.uri.fsPath) ?? [],
-			hideAutomaticToolCalls: this.getHideAutomaticToolCallsSetting(),
-			use24HourTime: this.getUse24HourTimeSetting(),
-			suppressedUnknownTools: vscode.workspace.getConfiguration('aiEngineeringFluency').get<string[]>('suppressedUnknownTools', []),
-			toolFamilies: getToolFamilies(),
-			insights: this.insights.insightEvaluationState(),
-		});
-	}
-
-	/** Usage Analysis fields only the extension has: its API quota, budgets and server memories. */
-	private usageAnalysisExtensionOnlyFields(): object {
-		return {
-			// The extension host can serve cross-session search; hosts without an index
-			// (desktop/JetBrains/VS sidecars) omit this and the webview hides the search box.
-			searchSupported: true,
-			serverMemoriesAnalysis: this.serverMemories.buildServerMemoriesView(),
-			optimizationBacklog: buildOptimizationBacklogPayload(this.optimizationBacklogHostDeps()),
-			copilotApiBalance: this._buildCopilotApiBalance(),
-			accountBudgets: this.github._accountBudgets,
-			monthBillingGroupCosts: this.currentDetailedStats?.month.billingGroupCosts ?? null,
-			monthCloudAgentCostUsd: this.currentDetailedStats?.month.cloudAgentCostUsd ?? null,
-		};
-	}
-
-	/**
-	 * The host dependencies of the Optimization backlog section (backend/optimizationBacklog.ts).
-	 * `promote-memory` items only enter the list when the server-memories switch is on — the
-	 * same opt-in the CLI requires `--server` for — and prompt-derived content stays redacted
-	 * in previews unless `optimizationBacklog.includePromptContent` is enabled.
-	 */
-	private optimizationBacklogHostDeps(): OptimizationBacklogHostDeps {
-		return {
-			getWorkspaceRoot: () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
-			getUsageStats: () => this.currentUsageAnalysisStats,
-			getServerMemoriesAnalysis: () => (this.serverMemories.getServerMemoriesEnabledSetting() ? this.serverMemories._serverMemoriesAnalysis ?? undefined : undefined),
-			includePromptContent: () => readUserLevelSetting<boolean>(vscode.workspace.getConfiguration('aiEngineeringFluency'), 'optimizationBacklog.includePromptContent', false),
-			postMessage: (message) => { void this.panels.analysis?.webview.postMessage(message); },
-			log: (message) => this.log(message),
-			refreshAnalysis: () => { void this.refreshAnalysisPanel(); },
-		};
-	}
-
-	/**
-	 * Returns a snapshot of the Copilot API quota balance for the usage view.
-	 * budgetUsd: monthly entitlement in USD (entitlement / 100).
-	 * budgetAiCredits: monthly entitlement in AI Credits (budgetUsd * 100).
-	 * remainingAiCredits: raw quota_remaining from the API (AI Credits).
-	 * usedAiCredits: budgetAiCredits - remainingAiCredits.
-	 * Returns null when no entitlement data is available.
-	 */
-	_buildCopilotApiBalance(): { budgetUsd: number; budgetAiCredits: number; remainingAiCredits: number; usedAiCredits: number; pctAvailable: number } | null {
-		return computeApiBalance(this.github._copilotQuotaEntitlements.premium_interactions, this.github._copilotQuotaEntitlements.premium_interactions_remaining);
-	}
-
-	/** Usage stats from the cached sessions the instant paint used, while the first scan is still running. */
-	private async provisionalUsageStats(): Promise<UsageAnalysisStats | undefined> {
-		const held = this.statsLoading.heldFor(this._cacheGeneration);
-		if (!held || this.currentUsageAnalysisStats) { return this.currentUsageAnalysisStats; }
-		const stats = await this.calculateUsageAnalysisStats(true, held, this._cacheGeneration);
-		// Good enough to show meanwhile, not to keep: a later view must not read it as the full result.
-		void this.statsLoading.whenSettled().then(() => { delete this._statsGeneration.usage; });
-		return stats;
-	}
-
-	/**
-	 * Shows the Usage Analysis panel those stats, marked as still loading. Returns false when there
-	 * are none to show, or the scan has published meanwhile: the caller then loads as before.
-	 * When it returns true, the scan that is still running publishes its own stats to the panel.
-	 */
-	private async postProvisionalUsageStats(panel: vscode.WebviewPanel, originGeneration: number): Promise<boolean> {
-		const provisional = await this.provisionalUsageStats();
-		if (!provisional || !this.statsLoading.active || !this.mayPublishAt(originGeneration)) { return false; }
-		if (this.panels.analysis === panel) { void panel.webview.postMessage({ command: 'updateStats', data: this._buildAnalysisUpdateData(provisional) }); }
-		return true;
-	}
-
-	private async loadAnalysisStatsInBackground(panel: vscode.WebviewPanel): Promise<void> {
-		// Captured before the walk and handed to it, so the generation this result is stamped with
-		// and the one gated on below are the same number by construction rather than by timing.
-		const startedAtGeneration = this._cacheGeneration;
-		try {
-			this.postUsageLoadingProgress('start');
-			if (await this.postProvisionalUsageStats(panel, startedAtGeneration)) { return; }
-			const analysisStats = await this.calculateUsageAnalysisStats(true, undefined, startedAtGeneration);
-			if (!this.panels.analysis || this.panels.analysis !== panel) { return; }
-			// Same boundary as the helpers publishRefreshResult() gates: this posts straight to the
-			// panel, so the stamp that makes currentUsageAnalysisStats reject the cached result does
-			// nothing to stop the result itself reaching the view. A clear landing during the walk
-			// would otherwise let this land *after* the clear's replacement refresh and overwrite it.
-			// Nothing is stranded by dropping it: that refresh's updateAnalysisPanelIfOpen() posts
-			// updateStats to this panel, which leaves the loading state on its own.
-			if (!this.mayPublishAt(startedAtGeneration)) { return; }
-			this.postUsageLoadingProgress('ready', {
-				availableTools: analysisStats.curationAnalysis?.availableTools.length ?? 0,
-				unusedTools: analysisStats.curationAnalysis?.unusedTools.length ?? 0,
-			});
-			void this.panels.analysis.webview.postMessage({ command: 'updateStats', data: this._buildAnalysisUpdateData(analysisStats) });
-		} catch (err) {
-			// Logged unconditionally — the failure is real and worth recording whatever its
-			// generation. The two *panel-facing* messages are not: a superseded load failing is
-			// no reason to replace the replacement refresh's loading state, or the valid content
-			// it already rendered, with an error about a walk whose result was going to be
-			// discarded anyway. Same gate as the success path, for the same reason.
-			this.error(`Failed to load usage analysis stats: ${err}`);
-			if (!this.mayPublishAt(startedAtGeneration)) { return; }
-			this.postUsageLoadingProgress('error', { error: String(err) });
-			if (this.panels.analysis && this.panels.analysis === panel) {
-				void this.panels.analysis.webview.postMessage({ command: 'updateStatsError', error: String(err) });
-			}
-		}
-	}
-
-	/**
-	 * Posts one loading-progress stage to the Usage Analysis panel.
-	 *
-	 * `originGeneration` gates the post the same way mayPublishAt() gates a result: a walk that a
-	 * clear has superseded must not keep narrating its progress to the live panel. The terminal
-	 * `ready`/`error` messages were gated first, but the curation stages come from
-	 * computeCurationAnalysis() *inside* the walk — so a superseded walk could still regress the
-	 * replacement refresh's loading UI back to its own stale stages and counts until it finished.
-	 *
-	 * `undefined` means the caller is not part of a generation-owned walk and always posts, the
-	 * same convention mayPublishAt() uses.
-	 */
-	private postUsageLoadingProgress(stage: string, details?: Record<string, unknown>, originGeneration?: number): void {
-		if (!this.panels.analysis) { return; }
-		if (!this.mayPublishAt(originGeneration)) { return; }
-		void this.panels.analysis.webview.postMessage({
-			command: 'usageLoadingProgress',
-			stage,
-			details: details ?? {},
-		});
-	}
-
-	public async showLogViewer(sessionFilePath: string, focusedTurnNumber?: number, strict = false): Promise<void> {
-		if (this.windsurf.isWindsurfSessionFile(sessionFilePath)) {
-			const trajectoryId = this.windsurf.extractTrajectoryId(sessionFilePath);
-			const pbPath = path.join(os.homedir(), '.codeium', 'windsurf', 'cascade', `${trajectoryId}.pb`);
-			const editorLabel = this.windsurf.getFamilyEditorName(sessionFilePath);
-			vscode.window.showInformationMessage(
-				`${editorLabel} sessions are stored as binary protobuf files and cannot be viewed as text. The session file is: ${pbPath}`,
-				'Reveal in Explorer'
-			).then(choice => {
-				if (choice === 'Reveal in Explorer') {
-					vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(pbPath));
-				}
-			});
-			return;
-		}
-		if (this.panels.logViewer) { this.panels.logViewer.dispose(); this.panels.logViewer = undefined; }
-		this.logViewerCurrentData = undefined;
-		this.logViewerSessionFilePath = sessionFilePath;
-		this.logViewerStrict = strict;
-		this.panels.logViewer = vscode.window.createWebviewPanel(
-			'copilotLogViewer', `Session: ${path.basename(sessionFilePath)}`,
-			{ viewColumn: vscode.ViewColumn.One, preserveFocus: false },
-			{
-				enableScripts: true,
-				retainContextWhenHidden: false,
-				localResourceRoots: [
-					vscode.Uri.joinPath(this.extensionUri, 'dist', 'webview'),
-					vscode.Uri.joinPath(this.extensionUri, 'media'),
-				],
-			}
-		);
-		this.panels.logViewer.webview.onDidReceiveMessage(async (message) => { await this.handleLogViewerMessage(message); });
-		this.panels.logViewer.onDidDispose(() => { this.panels.logViewer = undefined; });
-
-		const panel = this.panels.logViewer;
-		panel.webview.html = this.getLoadingHtml(panel.webview);
-		const loading = (async () => {
-			const logData = await this.getSessionLogData(sessionFilePath, strict);
-			if (this.panels.logViewer !== panel) {
-				if (strict) { throw new Error('Session viewer was closed or replaced before loading completed.'); }
-				return;
-			}
-			this.logViewerCurrentData = logData;
-			panel.title = `Session: ${logData.title || path.basename(sessionFilePath)}`;
-			panel.webview.html = this.getLogViewerHtml(panel.webview, logData, focusedTurnNumber);
-		})();
-		if (strict) {
-			try { await loading; }
-			catch (error) { if (this.panels.logViewer === panel) { panel.dispose(); } throw error; }
-		}
-	}
-
-	private async handleLogViewerMessage(message: any): Promise<void> {
-		if (await this.dispatchSharedCommand(message)) { return; }
-		if (await tryHandleLogViewerSearchCommand(this.searchCommandDeps, message)) { return; }
-		const logData = this.logViewerCurrentData;
-		const sessionFilePath = this.logViewerSessionFilePath;
-		switch (message.command) {
-			case 'openRawFile':
-				await this.dispatch('openRawFile:logviewer', () => this.logViewerHandleOpenRawFile(sessionFilePath)); break;
-			case 'showToolCallPretty': {
-				if (!logData) { break; }
-				const { turnNumber, toolCallIdx } = message as { turnNumber: number; toolCallIdx: number };
-				try { await this.logViewerShowToolCallPretty(turnNumber, toolCallIdx, logData); }
-				catch (err) { this.error('showToolCallPretty: error', err); vscode.window.showErrorMessage('Could not open formatted tool call.'); }
-				break;
-			}
-			case 'revealToolCallSource': {
-				if (!logData) { break; }
-				const { turnNumber, toolCallIdx } = message as { turnNumber: number; toolCallIdx: number };
-				try { await this.logViewerRevealToolCallSource(turnNumber, toolCallIdx, logData, sessionFilePath); }
-				catch (err) { this.error('revealToolCallSource: error', err); vscode.window.showErrorMessage('Could not reveal tool call in file.'); }
-				break;
-			}
-			case 'refreshSession': {
-				try {
-					const newData = await this.getSessionLogData(sessionFilePath, this.logViewerStrict);
-					this.logViewerCurrentData = newData;
-					if (this.panels.logViewer) {
-						this.panels.logViewer.webview.html = this.getLogViewerHtml(this.panels.logViewer.webview, newData);
-					}
-				} catch (err) {
-					this.error('refreshSession: error', err);
-					vscode.window.showErrorMessage('Could not refresh session data.');
-				}
-				break;
-			}
-		}
-	}
-
-	private async logViewerHandleOpenRawFile(sessionFilePath: string): Promise<void> {
-		try {
-			const rawEco = this.findEcosystem(sessionFilePath);
-			const rawContent = rawEco?.getRawFileContent?.(sessionFilePath);
-			if (rawContent !== undefined) {
-				const doc = await vscode.workspace.openTextDocument({ content: rawContent, language: 'json' });
-				await vscode.window.showTextDocument(doc);
-			} else {
-				await vscode.window.showTextDocument(vscode.Uri.file(sessionFilePath));
-			}
-		} catch { vscode.window.showErrorMessage('Could not open raw file: ' + sessionFilePath); }
-	}
-
-	private logViewerSafeParse(text?: string): any {
-		if (!text) { return text; }
-		try { return JSON.parse(text); } catch { return text; }
-	}
-
-	private logViewerMapTurnForContext(t?: ChatTurn): any {
-		if (!t) { return undefined; }
-		return { turnNumber: t.turnNumber, timestamp: t.timestamp, mode: t.mode, model: t.model, userMessage: t.userMessage, assistantResponse: t.assistantResponse, inputTokensEstimate: t.inputTokensEstimate, outputTokensEstimate: t.outputTokensEstimate, toolCalls: t.toolCalls?.map((tc, idx) => ({ index: idx, toolName: tc.toolName, arguments: tc.arguments, result: tc.result })) };
-	}
-
-	private logViewerMapToolCallForContext(tc: { toolName: string; arguments?: string; result?: string }, idx: number, parentTurn?: ChatTurn, fallbackTurnNumber?: number): any {
-		return { turn: parentTurn?.turnNumber ?? fallbackTurnNumber, toolCallIdx: idx, toolName: tc.toolName, model: parentTurn?.model, mode: parentTurn?.mode, timestamp: parentTurn?.timestamp, userMessage: parentTurn?.userMessage, assistantResponse: parentTurn?.assistantResponse, inputTokensEstimate: parentTurn?.inputTokensEstimate, outputTokensEstimate: parentTurn?.outputTokensEstimate, argumentsRaw: tc.arguments ?? null, argumentsParsed: this.logViewerSafeParse(tc.arguments), resultRaw: tc.result ?? null, resultParsed: this.logViewerSafeParse(tc.result) };
-	}
-
-	private async logViewerShowToolCallPretty(turnNumber: number, toolCallIdx: number, logData: SessionLogData): Promise<void> {
-		const turn = logData.turns.find(t => t.turnNumber === turnNumber);
-		const turnIndex = logData.turns.findIndex(t => t.turnNumber === turnNumber);
-		const toolCall = turn?.toolCalls?.[toolCallIdx];
-		if (!toolCall) { this.log('showToolCallPretty: tool call not found in session data'); vscode.window.showInformationMessage('Tool call not found in session data.'); return; }
-		const sanitize = (name: string) => name.replace(/[^a-zA-Z0-9._-]+/g, '-').slice(0, 60) || 'toolcall';
-		const prettyName = sanitize(`${toolCall.toolName || 'tool'}-turn-${turnNumber}-call-${toolCallIdx}`);
-		const prettyPayload = {
-			turnBefore: turnIndex > 0 ? this.logViewerMapTurnForContext(logData.turns[turnIndex - 1]) : undefined,
-			toolCall: this.logViewerMapToolCallForContext(toolCall, toolCallIdx, turn, turnNumber),
-			turnAfter: turnIndex >= 0 && turnIndex < logData.turns.length - 1 ? this.logViewerMapTurnForContext(logData.turns[turnIndex + 1]) : undefined
-		};
-		const prettyUri = vscode.Uri.parse(`untitled:${prettyName}.json`);
-		const openDoc = vscode.workspace.textDocuments.find(d => d.uri.toString() === prettyUri.toString());
-		if (openDoc) { await vscode.window.showTextDocument(openDoc, { preview: true }); return; }
-		const doc = await vscode.workspace.openTextDocument(prettyUri);
-		const editor = await vscode.window.showTextDocument(doc, { preview: true });
-		await editor.edit((eb) => { eb.insert(new vscode.Position(0, 0), JSON.stringify(prettyPayload, null, 2)); });
-		await vscode.languages.setTextDocumentLanguage(doc, 'json');
-	}
-
-	private async logViewerRevealToolCallSource(turnNumber: number, toolCallIdx: number, logData: SessionLogData, sessionFilePath: string): Promise<void> {
-		this.log(`revealToolCallSource: turn=${turnNumber}, toolCallIdx=${toolCallIdx}, file=${sessionFilePath}`);
-		const turn = logData.turns.find(t => t.turnNumber === turnNumber);
-		const toolCall = turn?.toolCalls?.[toolCallIdx];
-		if (!toolCall) { this.log('revealToolCallSource: tool call not found in session data'); vscode.window.showInformationMessage('Tool call not found in session data.'); return; }
-		const fileContent = await fs.promises.readFile(sessionFilePath, 'utf8');
-		const searchTerm = toolCall.toolName || '';
-		const matchIdx = searchTerm ? fileContent.indexOf(searchTerm) : -1;
-		this.log(`revealToolCallSource: searchTerm='${searchTerm}', matchIdx=${matchIdx}`);
-		const doc = await vscode.workspace.openTextDocument(sessionFilePath);
-		const editor = await vscode.window.showTextDocument(doc);
-		if (matchIdx >= 0) {
-			const pos = doc.positionAt(matchIdx);
-			editor.selection = new vscode.Selection(pos, pos);
-			editor.revealRange(new vscode.Range(pos, pos), vscode.TextEditorRevealType.InCenter);
-		} else {
-			vscode.window.showInformationMessage('Opened session file, but could not locate this tool call text.');
-		}
-	}
-
-	/**
-	 * Opens a JSONL file in a formatted view with array brackets and commas.
-	 * Does not modify the original file.
-	 */
-	public async showFormattedJsonlFile(sessionFilePath: string): Promise<void> {
-		// Windsurf/Devin sessions are binary protobuf files — open the real .pb file in the OS
-		if (this.windsurf.isWindsurfSessionFile(sessionFilePath)) {
-			const trajectoryId = this.windsurf.extractTrajectoryId(sessionFilePath);
-			const pbPath = path.join(os.homedir(), '.codeium', 'windsurf', 'cascade', `${trajectoryId}.pb`);
-			const editorLabel = this.windsurf.getFamilyEditorName(sessionFilePath);
-			vscode.window.showInformationMessage(
-				`${editorLabel} sessions are stored as binary protobuf files and cannot be viewed as text. The session file is: ${pbPath}`,
-				'Reveal in Explorer'
-			).then(choice => {
-				if (choice === 'Reveal in Explorer') {
-					vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(pbPath));
-				}
-			});
-			return;
-		}
-
-		try {
-			// Read the file content
-			const fileContent = await fs.promises.readFile(sessionFilePath, 'utf-8');
-
-			// Check if this is a UUID-only file (new Copilot CLI format)
-			if (this.isUuidPointerFile(fileContent)) {
-				vscode.window.showInformationMessage(
-					`This file contains only a session ID (${fileContent.trim()}). The actual session data is stored elsewhere in the Copilot CLI format.`
-				);
-				return;
-			}
-
-			// Parse JSONL into array of objects
-			const lines = fileContent.trim().split('\n').filter(line => line.trim().length > 0);
-			const jsonObjects: unknown[] = [];
-
-			for (let i = 0; i < lines.length; i++) {
-				try {
-					const obj = JSON.parse(lines[i]);
-					jsonObjects.push(obj);
-				} catch (e) {
-					// Skip malformed lines with detailed warning
-					this.warn(`Skipping malformed line ${i + 1} in ${sessionFilePath}: ${e}`);
-				}
-			}
-
-			// Format as JSON array
-			const formattedJson = JSON.stringify(jsonObjects, null, 2);
-
-			// Create an untitled document with the formatted content
-			const fileName = path.basename(sessionFilePath, path.extname(sessionFilePath));
-			const prettyUri = vscode.Uri.parse(`untitled:${fileName}-formatted.json`);
-
-			// Check if this document is already open and close it to refresh
-			const openDoc = vscode.workspace.textDocuments.find(d => d.uri.toString() === prettyUri.toString());
-			if (openDoc) {
-				// Close the existing document so we can create a fresh one with updated content
-				const editor = vscode.window.visibleTextEditors.find(e => e.document === openDoc);
-				if (editor) {
-					await vscode.window.showTextDocument(openDoc, editor.viewColumn);
-					await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
-				}
-			}
-
-			// Create and open the document
-			const doc = await vscode.workspace.openTextDocument(prettyUri);
-			const editor = await vscode.window.showTextDocument(doc, { preview: true });
-
-			// Insert the formatted JSON
-			await editor.edit((editBuilder) => {
-				editBuilder.insert(new vscode.Position(0, 0), formattedJson);
-			});
-
-			// Set language mode to JSON for syntax highlighting
-			await vscode.languages.setTextDocumentLanguage(doc, 'json');
-
-		} catch (error) {
-			this.error(`Error formatting JSONL file ${sessionFilePath}:`, error);
-			throw error;
-		}
-	}
-
-	private getLogViewerHtml(webview: vscode.Webview, logData: SessionLogData, focusedTurnNumber?: number): string {
-		const nonce = getNonce();
-		const scriptUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'dist', 'webview', 'logviewer.js'));
-
-		const initialData = JSON.stringify({ ...logData, focusedTurnNumber, compactNumbers: this.getCompactNumbersSetting(), searchSupported: true, ...this.getWebviewLocaleFields() }).replace(/</g, '\\u003c');
-
-		return `<!DOCTYPE html>
-		<html lang="${webviewDocumentLanguage(vscode.env.language)}">
-		<head>
-			<meta charset="UTF-8" />
-			<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-			${buildCspMeta(webview, nonce)}
-			<title>Session Log Viewer</title>
-		</head>
-		<body>
-			<div id="root"></div>
-			<script nonce="${nonce}">window.__INITIAL_LOGDATA__ = ${initialData};</script>
-			${this.getSharedPanelScripts(nonce)}
-			<script nonce="${nonce}" src="${scriptUri}"></script>
-		</body>
-		</html>`;
-	}
-
-	private async refreshDetailsPanel(): Promise<void> {
-		if (!this.panels.details) {
-			return;
-		}
-
-		this.log('🔄 Refreshing Details panel');
-		// Update token stats and refresh the webview content
-		const stats = await this.updateTokenStats();
-		if (stats) {
-			this.panels.details.webview.html = this.getDetailsHtml(this.panels.details.webview, stats);
-			this.log('✅ Details panel refreshed');
-		}
-	}
-
-	private async refreshChartPanel(): Promise<void> {
-		if (!this.panels.chart) {
-			return;
-		}
-
-		this.log('🔄 Refreshing Chart view');
-		// Refresh the full-year daily stats so week/month period views are up to date. Tracked (not
-		// just awaited locally) so a concurrent clearCache() can wait it out too — see
-		// _pendingFullYearBackfills' own doc comment.
-		await this.trackFullYearBackfill(this.calculateDailyStats());
-		// Refresh all stats so the status bar and tooltip stay in sync
-		await this.updateTokenStats();
-		this.log('✅ Chart view refreshed');
-	}
-
-	private async refreshAnalysisPanel(): Promise<void> {
-		if (!this.panels.analysis) { return; }
-
-		this.log('🔄 Refreshing Usage Analysis dashboard');
-		// Tell the webview to switch to the loading UI immediately, then discard
-		// the cached stats so loadAnalysisStatsInBackground performs a full recalculation.
-		void this.panels.analysis.webview.postMessage({ command: 'usageRefreshing' });
-		this.lastUsageAnalysisStats = undefined;
-		// An explicit refresh should re-scan memory files too, even if the last scan is
-		// still within its TTL: the user is asking for current data, so a stale cache here
-		// would silently ignore files added/removed since the last scan.
-		this._memoryFilesAnalysisScannedAt = undefined;
-		// An Efficiency build spanning this refresh was built on the stats just discarded, so
-		// bump the generation to stop its result being recorded. Deliberately *not* clearing
-		// `_lastEfficiencyViewData` as clearCache() does: this leaves the session cache
-		// intact, so an Efficiency rebuild will succeed, and dropping the last good payload
-		// would only guarantee the failure state on the way there.
-		//
-		// The generation is global, but this refresh is not: it invalidates usage-analysis
-		// state and nothing else. The detailed, daily and full-year caches are carried across the
-		// bump so they stay readable. Dropping the detailed one costs this panel's own Copilot
-		// Billing Coverage section — _buildAnalysisUpdateData() and the initial payload read
-		// monthBillingGroupCosts through currentDetailedStats — and a bare bump silently
-		// truncated an open Chart besides. With
-		// `currentFullDailyStats` reading stale, _runRefreshCore()'s backfill is still skipped
-		// (it skips whenever a chart panel is open), `mergeIntoFullDailyStats()` early-returns,
-		// and the chart then re-renders from the 30-day fallback — losing its week, month and
-		// all-history ranges after nothing more than a Usage Analysis refresh.
-		const detailedWasCurrent = isComputedStatsCurrent(this._statsGeneration.detailed, this._cacheGeneration);
-		const dailyWasCurrent = isComputedStatsCurrent(this._statsGeneration.daily, this._cacheGeneration);
-		const fullDailyWasCurrent = isComputedStatsCurrent(this._statsGeneration.fullDaily, this._cacheGeneration);
-		this._cacheGeneration++;
-		if (detailedWasCurrent) { this._statsGeneration.detailed = this._cacheGeneration; }
-		if (dailyWasCurrent) { this._statsGeneration.daily = this._cacheGeneration; }
-		if (fullDailyWasCurrent) { this._statsGeneration.fullDaily = this._cacheGeneration; }
-		await this.loadAnalysisStatsInBackground(this.panels.analysis);
-		// Refresh token stats so the status bar and tooltip stay in sync
-		await this.updateTokenStats();
-		this.log('✅ Usage Analysis dashboard refreshed');
 	}
 
 	// ── Maturity / Fluency Score ───────────────────────────────────────
@@ -7364,1717 +5829,6 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		return { maturity: await this.calculateMaturityScores(true), dailyStats: this.currentFullDailyStats ?? this.currentDailyStats ?? [] };
 	}
 
-	/**
-	 * Run the Dark Factory readiness scan over the repositories in this workspace.
-	 *
-	 * Filesystem-only plus the pull-request statistics the Usage Analysis view has
-	 * already fetched, so opening AI Readiness issues no extra GitHub calls.
-	 */
-	private runDarkFactoryScan(workspacePaths: readonly string[]): DarkFactoryReport {
-		return scanDarkFactoryReadiness({
-			workspacePaths,
-			prStats: this.githubActivity._lastRepoPrStats,
-			enterpriseUri: getConfiguredGitHubEnterpriseUri(),
-			scheduledTasks: this._lastScheduledTasks,
-		});
-	}
-
-	/** Opens the AI Readiness tab in the existing Usage Analysis panel. */
-	public async showReadiness(): Promise<void> {
-		await this.showUsageAnalysisOnTab('readiness');
-	}
-
-	/**
-	 * Serve the readiness report, cache-first.
-	 *
-	 * A cached report is posted immediately so the tab is usable at once; a fresh scan
-	 * then runs in the background only when that cache is over a day old, or when the
-	 * user asked for one (`force`). With no cache the scan runs straight away.
-	 */
-	/** Open folders first, then every workspace path the usage matrix knows about. */
-	private darkFactoryCandidatePaths(): string[] {
-		const openFolders = (vscode.workspace.workspaceFolders ?? []).map(folder => folder.uri.fsPath);
-		return [...openFolders, ...this.githubActivity._buildWorkspacePaths()];
-	}
-
-	private loadReadinessForUsage(requestId: unknown, force: unknown): void {
-		const panel = this.panels.analysis;
-		if (!panel) { return; }
-		if (typeof requestId !== 'number' || !Number.isSafeInteger(requestId) || requestId < 1) {
-			this.warn('AI Readiness: received an invalid scan request id');
-			return;
-		}
-		const workspacePaths = this.darkFactoryCandidatePaths();
-		const scopeKey = readinessScopeKey(workspacePaths);
-		const cached = parseCacheEntry(this.context.globalState.get(DARK_FACTORY_CACHE_KEY), scopeKey, this.github.githubSession !== undefined);
-		const needsScan = force === true || !cached || isReportStale(cached);
-		if (cached && force !== true) {
-			void panel.webview.postMessage({ command: 'readinessLoaded', requestId, report: cached, refreshing: needsScan });
-		}
-		if (!needsScan) { return; }
-		// Deferred so the cached report above paints before the synchronous scan blocks the host.
-		setTimeout(() => this.scanReadinessAndPost(panel, requestId, workspacePaths, scopeKey), 0);
-	}
-
-	private scanReadinessAndPost(panel: vscode.WebviewPanel, requestId: number, workspacePaths: readonly string[], scopeKey: string): void {
-		try {
-			const report = this.runDarkFactoryScan(workspacePaths);
-			Promise.resolve(this.context.globalState.update(DARK_FACTORY_CACHE_KEY, { scopeKey, report }))
-				.catch(err => this.warn(`Dark Factory readiness cache could not be saved: ${err}`));
-			if (this.panels.analysis === panel) {
-				void panel.webview.postMessage({ command: 'readinessLoaded', requestId, report, refreshing: false });
-			}
-		} catch (err) {
-			this.warn(`Dark Factory readiness scan failed: ${err}`);
-			if (this.panels.analysis === panel) {
-				void panel.webview.postMessage({ command: 'readinessScanFailed', requestId });
-			}
-		}
-	}
-
-	public async showMaturity(): Promise<void> {
-		this.log('🎯 Opening Copilot Fluency Score dashboard');
-		this.navigation.recordViewVisit('maturity');
-		if (this.panels.maturity) { this.panels.maturity.dispose(); this.panels.maturity = undefined; }
-		const isDebugMode = this.context.extensionMode === vscode.ExtensionMode.Development;
-		this.panels.maturity = vscode.window.createWebviewPanel(
-			'copilotMaturity', l10n.t('pptxTitle'),
-			{ viewColumn: vscode.ViewColumn.One, preserveFocus: true },
-			{
-				enableScripts: true,
-				retainContextWhenHidden: false,
-				localResourceRoots: [
-					vscode.Uri.joinPath(this.extensionUri, 'dist', 'webview'),
-					vscode.Uri.joinPath(this.extensionUri, 'media'),
-				],
-			}
-		);
-		this.panels.maturity.webview.onDidReceiveMessage(async (message) => { await this.handleMaturityMessage(message); });
-		this.panels.maturity.onDidDispose(() => { this.log('🎯 Copilot Fluency Score dashboard closed'); this.panels.maturity = undefined; });
-
-		const panel = this.panels.maturity;
-		panel.webview.html = this.getLoadingHtml(panel.webview);
-		void (async () => {
-			await this.provisionalUsageStats(); // so the scores below need no session walk of their own during the first scan
-			const [, maturityData, dismissedTips] = await Promise.all([
-				this.context.globalState.update('fluencyScore.everOpened', true),
-				this.calculateMaturityScores(true),
-				this.getDismissedFluencyTips(),
-			]);
-			const shareCard = await this.loadShareCardData();
-			if (this.panels.maturity !== panel) { return; }
-			const fluencyLevels = isDebugMode ? this.getFluencyLevelData(isDebugMode).categories : undefined;
-			panel.webview.html = this.getMaturityHtml(panel.webview, {
-				...maturityData,
-				shareCard,
-				dismissedTips,
-				isDebugMode,
-				fluencyLevels,
-				installedHooks: this.hookManager.getInstalledHooks(),
-			});
-		})();
-	}
-
-	private async handleMaturityMessage(message: any): Promise<void> {
-		if (this.viewRegression.handleLocalViewRegressionMessage(message)) { return; }
-		if (await this.dispatchSharedCommand(message)) { return; }
-		const simpleCommands: Record<string, () => Promise<void>> = {
-			refresh: () => this.dispatch('refresh:maturity', () => this.refreshMaturityPanel()),
-			searchMcpExtensions: () => this.dispatch('searchMcpExtensions', () => vscode.commands.executeCommand('workbench.extensions.search', '@tag:mcp')),
-			shareToIssue: () => this.dispatch('shareToIssue', () => this.maturityHandleShareToIssue()),
-			resetDismissedTips: () => this.dispatch('resetDismissedTips', async () => { await this.resetDismissedFluencyTips(); await this.refreshMaturityPanel(); }),
-			downloadChartImage: () => this.dispatch('downloadChartImage', () => this.downloadChartImage()),
-			exportImageFailed: async () => { vscode.window.showErrorMessage('Failed to export the Fluency Score image. The dashboard was not ready yet; try again once it has finished loading.'); },
-			shareToSocialFailed: async () => { vscode.window.showErrorMessage('Failed to generate share card image.'); },
-		};
-		if (simpleCommands[message.command]) { await simpleCommands[message.command](); return; }
-		await this.handleMaturityConditionalMessage(message);
-	}
-
-	private async handleMaturityConditionalMessage(message: any): Promise<void> {
-		switch (message.command) {
-			case 'dismissTips': if (message.category) { await this.dispatch('dismissTips', async () => { await this.dismissFluencyTips(message.category); await this.refreshMaturityPanel(); }); } break;
-			case 'installHook': if (message.hookId) { await this.maturityHandleInstallHook(message.hookId); } break;
-			case 'uninstallHook': if (message.hookId) { await this.maturityHandleUninstallHook(message.hookId); } break;
-			default: await this.handleMaturityExportCommand(message); break;
-		}
-	}
-
-	private async handleMaturityExportCommand(message: any): Promise<void> {
-		switch (message.command) {
-			case 'saveChartImage': if (message.data) { await this.dispatch('saveChartImage', () => this.saveChartImageData(message.data, message.kind === 'toolbox')); } break;
-			case 'exportPdf': if (message.data) { await this.dispatch('exportPdf', () => this.exportFluencyScorePdf(message.data)); } break;
-			case 'exportPptx': if (message.data) { await this.dispatch('exportPptx', () => this.exportFluencyScorePptx(message.data)); } break;
-			case 'copyText': if (typeof message.text === 'string') { await this.dispatch('copyText:maturity', () => this.maturityHandleCopyText(message.text)); } break;
-				case 'shareToSocial': if (message.dataUrl && isSharePlatform(message.platform)) { await this.dispatch('shareToSocial', () => this.maturityHandleShareToSocial(message.platform, message.dataUrl)); } break;
-		}
-	}
-
-	private async maturityHandleCopyText(text: string): Promise<void> {
-		await vscode.env.clipboard.writeText(text);
-		void vscode.window.showInformationMessage(l10n.t('share.summaryCopied'));
-	}
-
-	private async maturityHandleInstallHook(hookId: string): Promise<void> {
-		try {
-			await this.hookManager.installHook(hookId);
-			const hooksDir = this.hookManager.getHooksDirectory();
-			const choice = await vscode.window.showInformationMessage(
-				`✅ Session reminder installed. Hook scripts written to ${hooksDir} — they will activate in your next Copilot agent session.`,
-				'Open Hooks Folder'
-			);
-			if (choice === 'Open Hooks Folder') {
-				await vscode.env.openExternal(vscode.Uri.file(hooksDir));
-			}
-		} catch (err) {
-			vscode.window.showErrorMessage(`Failed to install hook: ${err instanceof Error ? err.message : String(err)}`);
-		}
-		await this.refreshMaturityPanel();
-	}
-
-	private async maturityHandleUninstallHook(hookId: string): Promise<void> {
-		try {
-			await this.hookManager.uninstallHook(hookId);
-			vscode.window.showInformationMessage(`Removed session reminder for "${hookId}".`);
-		} catch (err) {
-			vscode.window.showErrorMessage(`Failed to remove hook: ${err instanceof Error ? err.message : String(err)}`);
-		}
-		await this.refreshMaturityPanel();
-	}
-
-	private async maturityHandleShareToIssue(): Promise<void> {
-		const scores = await this.calculateMaturityScores();
-		const issueUrl = buildFluencyFeedbackIssueUrl(l10n.t('fluencyScoreFeedbackTitle'), scores.overallLabel, scores.categories);
-		await vscode.env.openExternal(vscode.Uri.parse(issueUrl));
-	}
-
-/**
- * Aggregated per-period editor/session/token totals for the Fluency Score share card. Uses the
- * cached all-session aggregate, computing it when absent, so every offered period is truthful.
- */
-private async loadShareCardData(): Promise<ShareCardPeriodData[] | undefined> {
-	try {
-		const stats = this.currentDetailedStats ?? (await this.calculateDetailedStats()).stats;
-		return buildShareCardData(stats);
-	} catch (err) {
-		this.warn(`Share card data unavailable: ${err}`);
-		return undefined;
-	}
-}
-
-private async refreshMaturityPanel(): Promise<void> {
-	if (!this.panels.maturity) {
-		return;
-	}
-
-	this.log('🔄 Refreshing Copilot Fluency Score dashboard');
-	const maturityData = await this.calculateMaturityScores(false); // Force recalculation on refresh
-	const dismissedTips = await this.getDismissedFluencyTips();
-	const shareCard = await this.loadShareCardData();
-	if (!this.panels.maturity) { return; }
-	const isDebugMode = this.context.extensionMode === vscode.ExtensionMode.Development;
-	const fluencyLevels = isDebugMode ? this.getFluencyLevelData(isDebugMode).categories : undefined;
-	this.panels.maturity.webview.html = this.getMaturityHtml(this.panels.maturity.webview, { ...maturityData, shareCard, dismissedTips, isDebugMode, fluencyLevels, installedHooks: this.hookManager.getInstalledHooks() });
-	this.log('✅ Copilot Fluency Score dashboard refreshed');
-}
-
-private async getDismissedFluencyTips(): Promise<string[]> {
-	return this.context.globalState.get<string[]>('dismissedFluencyTips', []);
-}
-
-private async dismissFluencyTips(category: string): Promise<void> {
-	const dismissed = await this.getDismissedFluencyTips();
-	if (!dismissed.includes(category)) {
-		dismissed.push(category);
-		await this.context.globalState.update('dismissedFluencyTips', dismissed);
-		this.log(`Dismissed fluency tips for category: ${category}`);
-	}
-}
-
-private async resetDismissedFluencyTips(): Promise<void> {
-	await this.context.globalState.update('dismissedFluencyTips', []);
-	this.log('Reset all dismissed fluency tips');
-}
-
-  /**
-   * Saves the generated share-card image to a temp file, copies the caption to the clipboard,
-   * and opens the chosen social platform so the user can paste and attach the image.
-   */
-  private async maturityHandleShareToSocial(platform: 'linkedin' | 'bluesky' | 'mastodon', dataUrl: string): Promise<void> {
-    const base64Match = dataUrl.match(/^data:image\/png;base64,(.+)$/);
-    if (!base64Match) {
-      void vscode.window.showErrorMessage('Failed to process share card image.');
-      return;
-    }
-
-    let platformUrl: string;
-    const marketplaceUrl = 'https://marketplace.visualstudio.com/items?itemName=RobBos.ai-engineering-fluency';
-    switch (platform) {
-      case 'linkedin':
-        platformUrl = `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(marketplaceUrl)}`;
-        break;
-      case 'bluesky':
-        platformUrl = 'https://bsky.app/intent/compose';
-        break;
-      case 'mastodon': {
-        const instance = await vscode.window.showInputBox({
-          prompt: 'Enter your Mastodon instance (e.g., mastodon.social)',
-          placeHolder: 'mastodon.social',
-          value: 'mastodon.social',
-        });
-        if (!instance) { return; }
-        platformUrl = `https://${instance}/share`;
-        break;
-      }
-      default:
-        platformUrl = marketplaceUrl;
-    }
-
-    const fileName = `ai-engineering-fluency-share-${Date.now()}.png`;
-    const tempDir = this.context.globalStorageUri
-      ? vscode.Uri.joinPath(this.context.globalStorageUri, 'share-cards')
-      : vscode.Uri.file(path.join(this.context.extensionPath, '.tmp', 'share-cards'));
-    await vscode.workspace.fs.createDirectory(tempDir);
-    const filePath = path.join(tempDir.fsPath, fileName);
-    const uri = vscode.Uri.file(filePath);
-    const buffer = Buffer.from(base64Match[1], 'base64');
-    await vscode.workspace.fs.writeFile(uri, buffer);
-
-    const shareText = l10n.t('shareText');
-    await vscode.env.clipboard.writeText(shareText);
-    await vscode.env.openExternal(vscode.Uri.parse(platformUrl));
-
-    const selection = await vscode.window.showInformationMessage(
-      'Share card image saved and caption copied to clipboard.',
-      'Open Image',
-    );
-    if (selection === 'Open Image') {
-      void vscode.env.openExternal(uri);
-    }
-    this.log(`Shared fluency score card to ${platform}`);
-  }
-
-  /**
-   * Download the fluency chart as an image
-   */
-  private async downloadChartImage(): Promise<void> {
-    await vscode.window.showInformationMessage(
-      '💡 Click the "Download Chart Image" button to save the radar chart as a PNG file.',
-      "Got it",
-    );
-    this.log("Showed chart download instructions");
-  }
-
-  private async saveChartImageData(dataUrl: string, isToolboxCard = false): Promise<void> {
-    const base64Match = dataUrl.match(/^data:image\/png;base64,(.+)$/);
-    if (!base64Match) {
-      void vscode.window.showErrorMessage(
-        "Failed to process chart image data.",
-      );
-      return;
-    }
-
-    const uri = await vscode.window.showSaveDialog({
-      defaultUri: vscode.Uri.file(isToolboxCard ? "ai-coding-toolbox.png" : "copilot-fluency-score.png"),
-      filters: { "PNG Image": ["png"] },
-      title: isToolboxCard ? l10n.t('share.toolbox.saveImageTitle') : "Save Fluency Score Chart",
-    });
-
-    if (!uri) {
-      return;
-    }
-
-    const buffer = Buffer.from(base64Match[1], "base64");
-    await vscode.workspace.fs.writeFile(uri, buffer);
-    void (async () => {
-      const selection = await vscode.window.showInformationMessage(
-        `Chart image saved to ${uri.fsPath}`,
-        "Open Image",
-      );
-      if (selection === "Open Image") {
-        void vscode.env.openExternal(uri);
-      }
-    })();
-    this.log(`Chart image saved to ${uri.fsPath}`);
-  }
-
-  /**
-   * Export Copilot Fluency Score as a landscape PDF with screenshot images
-   */
-  private async exportFluencyScorePdf(images: { label: string; dataUrl: string }[]): Promise<void> {
-    try {
-      const jsPDF = (await import("jspdf")).default;
-      const uri = await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file("copilot-fluency-score.pdf"), filters: { "PDF Document": ["pdf"] }, title: "Export Fluency Score Report" });
-      if (!uri) { return; }
-      const pdf = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
-      const pageWidth = pdf.internal.pageSize.getWidth();
-      const pageHeight = pdf.internal.pageSize.getHeight();
-      const margin = 10;
-      for (let i = 0; i < images.length; i++) {
-        if (i > 0) { pdf.addPage(); }
-        this.pdfAddPage(pdf, images[i].dataUrl, i, images.length, pageWidth, pageHeight, margin);
-      }
-      const pdfBuffer = Buffer.from(pdf.output("arraybuffer"));
-      await vscode.workspace.fs.writeFile(uri, pdfBuffer);
-      void (async () => { const sel = await vscode.window.showInformationMessage(`Fluency Score PDF saved to ${uri.fsPath}`, "Open PDF"); if (sel === "Open PDF") { void vscode.env.openExternal(uri); } })();
-      this.log(`Fluency Score PDF exported to ${uri.fsPath}`);
-    } catch (error) {
-      this.error("Failed to export PDF", error instanceof Error ? error : new Error(String(error)));
-      void vscode.window.showErrorMessage(`Failed to export PDF: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
-
-  private pdfAddPage(pdf: any, imgData: string, pageIndex: number, totalPages: number, pageWidth: number, pageHeight: number, margin: number): void {
-    pdf.setFontSize(8); pdf.setTextColor(128, 128, 128);
-    pdf.text(l10n.t('pdfReportTitle', (pageIndex + 1).toString(), totalPages.toString()), margin, 7);
-    pdf.text(new Date().toLocaleDateString(), pageWidth - margin, 7, { align: "right" });
-    const availW = pageWidth - 2 * margin;
-    const availH = pageHeight - 2 * margin - 5;
-    const imgProps = pdf.getImageProperties(imgData);
-    const scale = Math.min(availW / imgProps.width, availH / imgProps.height);
-    const drawW = imgProps.width * scale; const drawH = imgProps.height * scale;
-    const x = margin + (availW - drawW) / 2; const y = margin + 5 + (availH - drawH) / 2;
-    pdf.addImage(imgData, "PNG", x, y, drawW, drawH);
-    pdf.setFontSize(8); pdf.setTextColor(128, 128, 128);
-    pdf.text(l10n.t('pdfGeneratedBy'), pageWidth / 2, pageHeight - 5, { align: "center" });
-  }
-
-  private async exportFluencyScorePptx(images: { label: string; dataUrl: string }[]): Promise<void> {
-    try {
-      const PptxGenJSModule = await import("pptxgenjs");
-      const PptxGenJS = PptxGenJSModule.default as any;
-      const uri = await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file("copilot-fluency-score.pptx"), filters: { "PowerPoint Presentation": ["pptx"] }, title: "Export Fluency Score as PowerPoint" });
-      if (!uri) { return; }
-      const pptx = new PptxGenJS();
-      pptx.layout = "LAYOUT_WIDE"; pptx.author = l10n.t('pptxAuthor');
-      pptx.subject = l10n.t('pptxSubject'); pptx.title = l10n.t('pptxTitle');
-      const slideW = 13.33; const slideH = 7.5;
-      const maxW = slideW - 0.8; const maxH = slideH - 1.0;
-      for (const img of images) { this.pptxAddImageSlide(pptx, img.dataUrl, slideW, slideH, maxW, maxH); }
-      const pptxBuffer = (await pptx.write({ outputType: "nodebuffer" })) as Buffer;
-      await vscode.workspace.fs.writeFile(uri, pptxBuffer);
-      void (async () => { const sel = await vscode.window.showInformationMessage(`Fluency Score PPTX saved to ${uri.fsPath}`, "Open File"); if (sel === "Open File") { void vscode.env.openExternal(uri); } })();
-      this.log(`Fluency Score PPTX exported to ${uri.fsPath}`);
-    } catch (error) {
-      this.error("Failed to export PPTX", error instanceof Error ? error : new Error(String(error)));
-      void vscode.window.showErrorMessage(`Failed to export PPTX: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
-
-  private pptxGetImageSize(dataUrl: string, maxW: number, maxH: number): { w: number; h: number } {
-    try {
-      const base64 = dataUrl.split(",")[1];
-      const buf = Buffer.from(base64, "base64");
-      if (buf.length > 24 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
-        const pxW = buf.readUInt32BE(16); const pxH = buf.readUInt32BE(20);
-        if (pxW > 0 && pxH > 0) {
-          const aspect = pxW / pxH;
-          if (aspect > maxW / maxH) { return { w: maxW, h: maxW / aspect }; }
-          return { w: maxH * aspect, h: maxH };
-        }
-      }
-    } catch { /* fall back to max dimensions */ }
-    return { w: maxW, h: maxH };
-  }
-
-  private pptxAddImageSlide(pptx: any, dataUrl: string, slideW: number, slideH: number, maxW: number, maxH: number): void {
-    const slide = pptx.addSlide();
-    slide.background = { color: "1b1b1e" };
-    const { w: imgW, h: imgH } = this.pptxGetImageSize(dataUrl, maxW, maxH);
-    const x = (slideW - imgW) / 2; const y = (slideH - 1.0 - imgH) / 2 + 0.1;
-    slide.addImage({ data: dataUrl, x, y, w: imgW, h: imgH });
-    slide.addText(l10n.t('pptxGeneratedBy'), { x: 0, y: 7.0, w: 13.33, h: 0.4, fontSize: 8, color: "808080", align: "center" });
-  }
-
-  public async showFluencyLevelViewer(): Promise<void> {
-    const isDebugMode = false;
-
-    this.log("🔍 Opening Scoring Guide");
-    this.navigation.recordViewVisit('fluency-level-viewer');
-
-    // If panel already exists, dispose and recreate with fresh data
-    if (this.panels.fluencyLevelViewer) {
-      this.panels.fluencyLevelViewer.dispose();
-      this.panels.fluencyLevelViewer = undefined;
-    }
-
-    const fluencyLevelData = this.getFluencyLevelData(isDebugMode);
-
-    this.panels.fluencyLevelViewer = vscode.window.createWebviewPanel(
-      "copilotFluencyLevelViewer",
-      "Scoring Guide",
-      { viewColumn: vscode.ViewColumn.One, preserveFocus: true },
-      {
-        enableScripts: true,
-        retainContextWhenHidden: false,
-        localResourceRoots: [
-          vscode.Uri.joinPath(this.extensionUri, "dist", "webview"),
-        ],
-      },
-    );
-
-    this.panels.fluencyLevelViewer.webview.onDidReceiveMessage(
-      async (message) => {
-        if (this.viewRegression.handleLocalViewRegressionMessage(message)) { return; }
-        if (await this.dispatchSharedCommand(message)) { return; }
-        if (message.command === "refresh") {
-          await this.dispatch('refresh:fluencyLevelViewer', () => this.refreshFluencyLevelViewerPanel());
-        }
-      },
-    );
-
-    this.panels.fluencyLevelViewer.webview.html = this.getFluencyLevelViewerHtml(
-      this.panels.fluencyLevelViewer.webview,
-      fluencyLevelData,
-    );
-
-    this.panels.fluencyLevelViewer.onDidDispose(() => {
-      this.log("🔍 Fluency Level Viewer closed");
-      this.panels.fluencyLevelViewer = undefined;
-    });
-  }
-
-  private async refreshFluencyLevelViewerPanel(): Promise<void> {
-    if (!this.panels.fluencyLevelViewer) {
-      return;
-    }
-
-    const isDebugMode = false;
-    this.log("🔄 Refreshing Scoring Guide");
-    const fluencyLevelData = this.getFluencyLevelData(isDebugMode);
-    this.panels.fluencyLevelViewer.webview.html = this.getFluencyLevelViewerHtml(
-      this.panels.fluencyLevelViewer.webview,
-      fluencyLevelData,
-    );
-    this.log("✅ Scoring Guide refreshed");
-  }
-
-
-
-  getFluencyLevelData(isDebugMode: boolean): ReturnType<typeof _getFluencyLevelData> {
-		return _getFluencyLevelData(isDebugMode);
-  }
-
-  private getFluencyLevelViewerHtml(
-    webview: vscode.Webview,
-    data: {
-      categories: Array<{
-        category: string;
-        icon: string;
-        levels: Array<{
-          stage: number;
-          label: string;
-          description: string;
-          thresholds: string[];
-          tips: string[];
-        }>;
-      }>;
-      isDebugMode: boolean;
-    },
-  ): string {
-    const nonce = getNonce();
-    const scriptUri = webview.asWebviewUri(
-      vscode.Uri.joinPath(
-        this.extensionUri,
-        "dist",
-        "webview",
-        "fluency-level-viewer.js",
-      ),
-    );
-
-    const dataWithBackend = {
-      ...data,
-      backendConfigured: this.isBackendConfigured(),
-      ...this.getWebviewLocaleFields(),
-    };
-    const initialData = JSON.stringify(dataWithBackend).replace(
-      /</g,
-      "\\u003c",
-    );
-
-    return `<!DOCTYPE html>
-	<html lang="${webviewDocumentLanguage(vscode.env.language)}">
-	<head>
-		<meta charset="UTF-8" />
-		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-		${buildCspMeta(webview, nonce)}
-		${getCodiconStylesheetTag(webview, this.extensionUri)}
-		<title>Scoring Guide</title>
-	</head>
-	<body>
-		<div id="root"></div>
-		<script nonce="${nonce}">window.__INITIAL_FLUENCY_LEVEL_DATA__ = ${initialData};</script>
-		${this.getSharedPanelScripts(nonce, 'fluency-level-viewer')}
-		<script nonce="${nonce}" src="${scriptUri}"></script>
-	</body>
-	</html>`;
-  }
-
-  private getMaturityHtml(
-    webview: vscode.Webview,
-    data: {
-      overallStage: number;
-      overallLabel: string;
-      categories: {
-        category: string;
-        icon: string;
-        stage: number;
-        evidence: string[];
-        tips: string[];
-      }[];
-      period: UsageAnalysisPeriod;
-      lastUpdated: string;
-      agenticTrend?: AgenticTrendPoint[];
-      shareCard?: ShareCardPeriodData[];
-      dismissedTips?: string[];
-      isDebugMode?: boolean;
-      installedHooks?: string[];
-      fluencyLevels?: Array<{
-        category: string;
-        icon: string;
-        levels: Array<{
-          stage: number;
-          label: string;
-          description: string;
-          thresholds: string[];
-          tips: string[];
-        }>;
-      }>;
-    },
-  ): string {
-    const nonce = getNonce();
-    const scriptUri = webview.asWebviewUri(
-      vscode.Uri.joinPath(this.extensionUri, "dist", "webview", "maturity.js"),
-    );
-
-    const dataWithBackend = {
-      ...data,
-      backendConfigured: this.isBackendConfigured(),
-      statsLoading: this.statsLoading.active,
-      ...this.getWebviewLocaleFields(),
-    };
-    const initialData = JSON.stringify(dataWithBackend).replace(
-      /</g,
-      "\\u003c",
-    );
-
-    return `<!DOCTYPE html>
-		<html lang="${webviewDocumentLanguage(vscode.env.language)}">
-		<head>
-			<meta charset="UTF-8" />
-			<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-			${buildCspMeta(webview, nonce)}
-			${getCodiconStylesheetTag(webview, this.extensionUri)}
-			<title>${l10n.t('pptxTitle')}</title>
-		</head>
-		<body>
-			<div id="root"></div>
-			<script nonce="${nonce}">window.__INITIAL_MATURITY__ = ${initialData};</script>
-			${this.getSharedPanelScripts(nonce, 'maturity')}
-			<script nonce="${nonce}" src="${scriptUri}"></script>
-		</body>
-		</html>`;
-  }
-
-	// ── Efficiency view ───────────────────────────────────────────────
-
-	/**
-	 * Opens the Efficiency panel: weekly ratio trends, month-over-month deltas,
-	 * cost-change attribution (volume vs. efficiency vs. model mix), and value signals.
-	 */
-	public async showEfficiency(): Promise<void> {
-		this.log('⚡ Opening Efficiency view');
-		this.navigation.recordViewVisit('efficiency');
-
-		// Already open — just reveal it. Recomputing here would make re-focusing the
-		// tab as slow as a cold open; the Refresh button is the way to get new data.
-		if (this.panels.efficiency) {
-			this.panels.efficiency.reveal();
-			this.log('⚡ Efficiency view revealed (already exists)');
-			return;
-		}
-
-		// Create the panel before computing anything so the tab appears immediately,
-		// then swap the loading screen for the rendered view once the data is ready.
-		this.panels.efficiency = vscode.window.createWebviewPanel(
-			'copilotEfficiency', 'AI Efficiency Trends',
-			{ viewColumn: vscode.ViewColumn.One, preserveFocus: true },
-			// `media` is needed for the shared loading screen's icon; `dist/webview` for the view bundle.
-			{
-				enableScripts: true,
-				retainContextWhenHidden: true,
-				localResourceRoots: [
-					vscode.Uri.joinPath(this.extensionUri, 'dist', 'webview'),
-					vscode.Uri.joinPath(this.extensionUri, 'media'),
-				],
-			}
-		);
-		this.panels.efficiency.webview.onDidReceiveMessage(async (message) => {
-			if (this.viewRegression.handleLocalViewRegressionMessage(message)) { return; }
-			if (await this.dispatchSharedCommand(message)) { return; }
-			if (message.command === 'refresh') { await this.dispatch('refresh:efficiency', () => this.refreshEfficiencyPanel()); }
-			if (message.command === 'analyzeTtft') { await this.handleAnalyzeTtft(message); }
-			if (message.command === 'efficiencyWebviewReady') {
-				const replayed = await this.efficiencyMessageReplay.markReady();
-				this.log(`📨 Efficiency webview ready (${message.reason ?? 'unknown'}); replayed: ${replayed.length ? replayed.join(', ') : 'nothing buffered'}`);
-			}
-		});
-		this.panels.efficiency.onDidDispose(() => {
-			this.log('⚡ Efficiency view closed');
-			this.panels.efficiency = undefined;
-			// Transient per-document state: a later cold open derives Value from the latest
-			// Repository PR snapshot on its own.
-			this.efficiencyMessageReplay.reset();
-			this._lastEfficiencyViewData = undefined;
-		});
-
-		const panel = this.panels.efficiency;
-		this.installEfficiencyDocument(panel, this.getLoadingHtml(panel.webview));
-
-		// Build the data in the background rather than awaiting it here: showEfficiency() is
-		// wrapped in dispatch()'s in-flight guard, which only releases the 'showEfficiency' key
-		// once this function returns. Awaiting the (potentially long) data build would keep that
-		// key locked — if the user closes the panel and reopens it before the build finishes, the
-		// reopen would be silently dropped as "already in flight" (same fix as showChart above).
-		void (async () => {
-			let generation = this._cacheGeneration;
-			try {
-				await this.showProvisionalEfficiency(panel);
-				if (this.panels.efficiency !== panel) { return; }
-				const data = await this.runEfficiencyBuild(startedAt => {
-					generation = startedAt;
-					return this.buildEfficiencyViewData(false, this.efficiencyLoadingSink(), generation);
-				});
-				// Record the payload even if this panel is gone: it is valid data, and a later
-				// refresh falls back to it rather than stranding its panel on the loading screen.
-				// A payload the caches have outlived is not rendered: the clear that invalidated
-				// it is precisely a statement that this data is no longer current. Nothing else
-				// will redraw this panel though — clearCache() refreshes the token stats, not
-				// this view — so rebuild rather than leaving the loading screen up forever.
-				if (!this.recordEfficiencyPayload(data, generation)) {
-					if (this.panels.efficiency === panel) { this.requestEfficiencyRebuild(); }
-					return;
-				}
-				// The user may have closed the panel while the data was being computed.
-				if (this.panels.efficiency !== panel) { return; }
-				await this.renderEfficiencyData(panel, data);
-				this.log('⚡ Efficiency view rendered');
-			} catch (error) {
-				this.error('Error building Efficiency view:', error);
-				this.releaseEfficiencyRebuildRequest(generation);
-				this.showEfficiencyError(panel, error);
-			}
-		})();
-	}
-
-	/**
-	 * During the first scan: shows Efficiency built from the cached sessions the status bar already
-	 * shows, marked as still loading, then waits for that scan so the full build after it finds every
-	 * session parsed. Returns at once when there are no such sessions.
-	 */
-	private async showProvisionalEfficiency(panel: vscode.WebviewPanel): Promise<void> {
-		const generation = this._cacheGeneration;
-		const held = this.statsLoading.heldFor(generation);
-		const dailyStats = this.currentFullDailyStats ?? this.currentDailyStats;
-		if (!held || !dailyStats) { return; }
-		try {
-			const usage = await this.provisionalUsageStats();
-			if (!usage) { return; }
-			const data = await this.assembleEfficiencyViewData({ dailyStats, usage, sessionInputs: this.toEfficiencySessionInputs(held) });
-			if (!this.statsLoading.active || this.panels.efficiency !== panel || !this.mayPublishAt(generation)) { return; }
-			await this.renderEfficiencyData(panel, data, true);
-			await this.statsLoading.whenSettled(MAX_SCAN_WAIT_MS);
-			// Waited long enough: the full build must not reuse the incomplete usage stats.
-			if (this.statsLoading.active) { delete this._statsGeneration.usage; }
-		} catch (error) {
-			this.warn(`Efficiency could not be built from the cached sessions, waiting for the full build: ${error}`);
-		}
-	}
-
-	private async refreshEfficiencyPanel(): Promise<void> {
-		const panel = this.panels.efficiency;
-		if (!panel) { return; }
-		this.log('🔄 Refreshing Efficiency view');
-		this.ttftScanCache.clear();
-		// Refresh forces all three walks to recompute, so it is as slow as a cold open: the figures
-		// on show stay, marked as still loading, or the loading screen goes up when there are none.
-		let data: EfficiencyViewData;
-		// Captured inside the queued callback, not here: a refresh waiting behind another build
-		// reads the caches as they are when it finally runs, so a clear that lands during that
-		// wait leaves it building from post-clear state, not stale state.
-		let generation = this._cacheGeneration;
-		try {
-			data = await this.runEfficiencyBuild(async startedAt => {
-				generation = startedAt;
-				// Only once this refresh actually starts; queued behind an initial build, the
-				// loading screen would otherwise blank the panel and sit there.
-				if (this.panels.efficiency === panel) {
-					if (this._lastEfficiencyViewData) { void panel.webview.postMessage({ command: 'statsLoading', loading: true }); }
-					else { this.installEfficiencyDocument(panel, this.getLoadingHtml(panel.webview)); }
-				}
-				return this.buildEfficiencyViewData(true, this.efficiencyLoadingSink(), generation);
-			});
-			// Same reasoning as the initial build: show something now — the last good payload if
-			// the clear left one, else the failure state — and queue the rebuild that replaces it.
-			//
-			// This path used to queue nothing, on the grounds that "this *is* the refresh, so
-			// re-entering it would loop". That was wrong: requestEfficiencyRebuild() records the
-			// generation it requested for, so a second request at the same generation no-ops and a
-			// loop would need a fresh bump every round. clearCache() hid the gap by requesting the
-			// rebuild itself; refreshAnalysisPanel() bumps the generation and does not, so an
-			// Efficiency refresh spanning one was left showing the fallback or the staleAfterClear
-			// state with nothing queued to correct it.
-			if (!this.recordEfficiencyPayload(data, generation)) {
-				if (this.panels.efficiency !== panel) { return; }
-				const afterClear = this._lastEfficiencyViewData;
-				// A fallback is still a freshly installed document, so it goes through the same
-				// door as a normal render: buffer reset, then Value re-derived for it. Rendering
-				// it directly would leave the previous document's retained snapshot armed and the
-				// new one showing whatever PR data the fallback payload was built with.
-				if (afterClear) { await this.renderEfficiencyData(panel, afterClear); }
-				else { this.showEfficiencyError(panel, new Error(l10n.t('efficiency.error.staleAfterClear'))); }
-				this.requestEfficiencyRebuild();
-				return;
-			}
-		} catch (error) {
-			// Never strand the panel on the loading screen: fall back to the last good payload,
-			// which the initial build records even when its own render was skipped.
-			this.error('Error refreshing Efficiency view:', error);
-			this.releaseEfficiencyRebuildRequest(generation);
-			const previous = this._lastEfficiencyViewData;
-			if (this.panels.efficiency !== panel) { return; }
-			if (previous) { await this.renderEfficiencyData(panel, previous); }
-			else { this.showEfficiencyError(panel, error); }
-			return;
-		}
-		if (this.panels.efficiency !== panel) { return; }
-		await this.renderEfficiencyData(panel, data);
-	}
-
-	/**
-	 * Installs a freshly built Efficiency document and reconciles its Value tab.
-	 *
-	 * Both render paths are async, so a Repository PRs result can land *while* the data is being
-	 * built — it would then be baked into neither the replaced document (built too early) nor a
-	 * live update (the old document is gone). Re-deriving Value here from the current snapshot and
-	 * publishing it when it disagrees with what was just rendered closes that race; the replay
-	 * buffer holds the message until the new document announces readiness.
-	 */
-	private async renderEfficiencyData(panel: vscode.WebviewPanel, data: EfficiencyViewData, statsLoading = false): Promise<void> {
-		this._lastEfficiencyViewData = data;
-		this.installEfficiencyDocument(panel, this.getEfficiencyHtml(panel.webview, data, statsLoading));
-		await this.notifyEfficiencyValueSignals();
-	}
-
-	/**
-	 * The one place the Efficiency panel's HTML is replaced.
-	 *
-	 * Installing a document invalidates the Value replay buffer: a retained snapshot is only
-	 * meaningful for the document it was derived for. Routing every swap through here — the two
-	 * loading screens, the failure state, and the rendered view — is what keeps that true without
-	 * each call site remembering to, and keeps "does this path reset?" answerable by grep.
-	 */
-	private installEfficiencyDocument(panel: vscode.WebviewPanel, html: string): void {
-		this.efficiencyMessageReplay.reset();
-		panel.webview.html = html;
-	}
-
-	/**
-	 * Posts a Value-only update to the live Efficiency document when the Repository PR snapshot
-	 * moves its metrics.
-	 *
-	 * Only the Value fragment is derived and sent: no log scan, no trend recomputation and no
-	 * `webview.html` replacement, so the selected tab, the Models-tab controls and the live charts
-	 * all survive. Cloud-agent task loads deliberately never reach here — `aiPrs` counts
-	 * bot-authored pull requests, not cloud-agent tasks.
-	 */
-	async notifyEfficiencyValueSignals(): Promise<void> {
-		const rendered = this._lastEfficiencyViewData;
-		if (!this.panels.efficiency || !rendered) { return; }
-		const stats = this.githubActivity._lastRepoPrStats;
-		// The instant placeholder served on cold open carries no PR data at all, so it says nothing
-		// about the Value metrics. An unauthenticated snapshot *is* definitive though: it means "no
-		// PR data", which is what turns populated cards back into the hint.
-		if (stats && stats.authenticated && !isRealRepoPrSnapshot(stats)) { return; }
-		const value = this.deriveEfficiencyValueSignals(rendered);
-		if (_valueSignalsEqual(value, rendered.value)) { return; }
-		this._lastEfficiencyViewData = { ...rendered, value };
-		const { delivered, wasReady } = await this.efficiencyMessageReplay.publish(
-			'valueSignals', { command: 'valueSignalsUpdated', value },
-		);
-		this.log(`⚡ Efficiency Value signals posted (prs=${value.userPrs ?? 'none'}, delivered=${delivered}, webviewReady=${wasReady})`);
-	}
-
-	/**
-	 * Rebuilds the Value snapshot from the rendered view's own cost / apply / LOC totals plus the
-	 * current PR aggregate — the lightweight alternative to re-running `buildEfficiencyViewData()`.
-	 *
-	 * `now` comes from the rendered snapshot so repeated derivations over an unchanged PR
-	 * aggregate produce a byte-identical result (`prsPerWeek` divides by elapsed time), which is
-	 * what makes the "did anything change?" comparison meaningful.
-	 */
-	private deriveEfficiencyValueSignals(rendered: EfficiencyViewData): ValueSignals {
-		const v = rendered.value;
-		return _computeValueSignals({
-			...this.repoPrValueInputs(),
-			periodCost: v.periodCost,
-			applyUsage: { totalApplies: v.appliedBlocks, totalCodeBlocks: v.totalBlocks, applyRate: v.applyRate ?? 0 },
-			linesChanged: v.linesChanged,
-			locCost: v.locCost,
-			now: new Date(rendered.lastUpdated),
-		});
-	}
-
-	/**
-	 * The PR half of the Value metrics. Null counts mean "Repository PRs were never loaded", which
-	 * the Value tab renders as its actionable hint rather than as zeroes.
-	 */
-	private repoPrValueInputs(): Pick<ValueSignalsInput, 'userPrs' | 'mergedPrs' | 'aiPrs' | 'prsSince'> {
-		// Same "is there really PR data?" test the update path uses: summing the cold-open
-		// placeholder's empty repo list would render 0-PR cards instead of the never-loaded hint,
-		// while an authenticated snapshot that really was fetched renders its zeroes as zeroes.
-		const last = this.githubActivity._lastRepoPrStats;
-		const prStats = last?.authenticated && isRealRepoPrSnapshot(last) ? last : undefined;
-		const sumRepos = (pick: (r: RepoPrInfo) => number | undefined): number | null =>
-			prStats ? prStats.repos.reduce((s, r) => s + (pick(r) ?? 0), 0) : null;
-		return {
-			userPrs: sumRepos(r => r.userAuthoredPrs),
-			mergedPrs: sumRepos(r => r.userMergedPrs),
-			aiPrs: sumRepos(r => r.aiAuthoredPrs),
-			prsSince: prStats?.since ?? null,
-		};
-	}
-
-	/**
-	 * Collect per-session inputs (duration, retries, apply usage, skill calls) for the
-	 * trailing trend weeks.
-	 *
-	 * This walks every session file in the window, which is the most expensive part of
-	 * building the Efficiency view, so the result is memoized alongside the other
-	 * `last*` stat caches and invalidated by the same paths.
-	 */
-	private async collectEfficiencySessionInputs(
-		weeksBack = 12, useCache = true, originGeneration?: number,
-	): Promise<EfficiencySessionInput[]> {
-		const cachedInputs = this.currentEfficiencySessionInputs;
-		if (useCache && cachedInputs) {
-			this.log('⚡ [Efficiency] Using cached session inputs');
-			return cachedInputs;
-		}
-		const startedAtGeneration = originGeneration ?? this._cacheGeneration;
-		try {
-			const { results } = await this.loadUsageSessionFiles(undefined, efficiencySampleCutoffMs(new Date(), weeksBack));
-			const sources = results.filter((r): r is EfficiencySessionSource => !!r);
-			return this.setEfficiencySessionSample({ sources, generation: startedAtGeneration });
-		} catch (error) {
-			this.error('Error collecting efficiency session inputs:', error);
-			return [];
-		}
-	}
-
-	private toEfficiencySessionInputs(sessions: (Pick<SessionFilePreload, 'sessionFile' | 'sessionData' | 'mtime'> | null | undefined)[]): EfficiencySessionInput[] {
-		const inputs: EfficiencySessionInput[] = [];
-		for (const r of sessions) {
-			if (!r || r.sessionData.interactions === 0) { continue; }
-			// Must be the same resolver `calculateDailyStats` uses for `editorUsage`,
-			// or an editor filter would match the daily aggregates and miss the
-			// session-derived behaviour for the same editor.
-			inputs.push(_toEfficiencySessionInput(r.sessionData, this.computeLastActivityKey(r.sessionData, r.mtime), this.getEditorTypeFromPath(r.sessionFile)));
-			_addVendorSession(inputs, r.sessionData, this.computeLastActivityKey(r.sessionData, r.mtime), this.getEditorTypeFromPath(r.sessionFile));
-		}
-		return inputs;
-	}
-
-	/**
-	 * Formats one boundary of a Cost Attribution window. The ranges sit next to
-	 * localized table labels, so they follow the VS Code display language rather
-	 * than a hardcoded en-US. VS Code can report a tag Intl rejects (the
-	 * 'qps-ploc' pseudo-locale), which throws a RangeError, so an unusable tag
-	 * falls back to en-US instead of taking the whole view down.
-	 */
-	private formatAttributionDate(date: Date): string {
-		const options: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', year: 'numeric' };
-		try {
-			return date.toLocaleDateString(vscode.env.language || undefined, options);
-		} catch {
-			return date.toLocaleDateString('en-US', options);
-		}
-	}
-
-	/**
-	 * Percentages the Efficiency build reports for its compute sub-steps. The file walk
-	 * owns everything below the first of these, so the bar climbs with parsing and then
-	 * keeps moving through aggregation instead of parking at one number for the wait.
-	 */
-	private static readonly EFFICIENCY_STEP_PCT = {
-		daily: 88, usage: 92, sessions: 96, trends: 98,
-	} as const;
-
-	/**
-	 * Percentage the main updateTokenStats() refresh reports for its compute step, mirroring
-	 * EFFICIENCY_STEP_PCT above. Parsing owns everything below it (see loadingHtml.ts's
-	 * 85%/compute-phase split). There are no later sub-steps: Details and Environmental get their
-	 * real content as soon as this one finishes (see publishRefreshResult()).
-	 */
-	private static readonly REFRESH_STATS_STEP_PCT = 88;
-
-	/**
-	 * The Efficiency panel's failure state.
-	 *
-	 * Every path that swaps in the loading screen needs somewhere to land when the build
-	 * throws and there is no last-good payload to fall back to — a first open that fails, or
-	 * a refresh after the caches were cleared. Returning silently in those cases left the
-	 * panel on the loading screen for the rest of the session.
-	 */
-	private getEfficiencyErrorHtml(webview: vscode.Webview, error: unknown): string {
-		const nonce = getNonce();
-		// The detail is an error message, which can carry a file path or arbitrary text.
-		const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-		const detail = esc(String(error instanceof Error ? error.message : error));
-		return `<!DOCTYPE html>
-		<html lang="${webviewDocumentLanguage(vscode.env.language)}">
-		<head>
-			<meta charset="UTF-8" />
-			<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-			${buildCspMeta(webview, nonce)}
-			<title>${l10n.t('efficiency.error.title')}</title>
-		</head>
-		<body style="font-family:var(--vscode-font-family);padding:24px;color:var(--vscode-foreground);">
-			<h2 style="margin:0 0 8px;">${esc(l10n.t('efficiency.error.title'))}</h2>
-			<p style="color:var(--vscode-descriptionForeground);margin:0 0 16px;">${detail}</p>
-			<button id="retry" style="padding:6px 14px;cursor:pointer;border:none;border-radius:2px;background:var(--vscode-button-background);color:var(--vscode-button-foreground);">${esc(l10n.t('efficiency.error.retry'))}</button>
-			<script nonce="${nonce}">
-				const vscodeApi = acquireVsCodeApi();
-				document.getElementById('retry').addEventListener('click', () => vscodeApi.postMessage({ command: 'refresh' }));
-			</script>
-		</body>
-		</html>`;
-	}
-
-	/** Renders the failure state on `panel`, if it is still the live Efficiency panel. */
-	private showEfficiencyError(panel: vscode.WebviewPanel, error: unknown): void {
-		if (this.panels.efficiency !== panel) { return; }
-		this._lastEfficiencyViewData = undefined; // nothing on show any more: the retry gets the loading screen
-		this.installEfficiencyDocument(panel, this.getEfficiencyErrorHtml(panel.webview, error));
-	}
-
-	/**
-	 * Records a built payload as the fallback a failed refresh renders, unless the caches it
-	 * was computed from have been invalidated since the build began. Without that check a
-	 * build started before `clearCache()` could finish after it and reinstate pre-clear data
-	 * as the "last good" result.
-	 */
-	private recordEfficiencyPayload(data: EfficiencyViewData, builtAtGeneration: number): boolean {
-		if (builtAtGeneration !== this._cacheGeneration) {
-			this.log('⚡ [Efficiency] Discarding a payload built before the caches were cleared');
-			return false;
-		}
-		this._lastEfficiencyViewData = data;
-		this._efficiencyBuildCompletedFor = builtAtGeneration;
-		return true;
-	}
-
-	/**
-	 * Reports one Efficiency compute sub-step to the panel showing *its* loading screen.
-	 *
-	 * Deliberately not routed through sendLoadingPanelMessage(): that also reaches the details
-	 * panel, whose loading screen is tracking updateTokenStats() rather than this build, so
-	 * these labels would describe work it is not doing.
-	 */
-	private postEfficiencyStep(send: (msg: object) => void, percentage: number, label: string): void {
-		send({ command: 'loadingStep', step: 'computing', percentage, label });
-	}
-
-	/**
-	 * The three aggregation passes behind the Efficiency view, reporting each as a named
-	 * sub-step so the loading bar keeps moving through them.
-	 *
-	 * Only the first parses cold files. It covers the widest window (a full year), and the
-	 * other two read strict subsets of it straight out of the in-memory session cache it
-	 * fills, so per-file progress is reported from that walk rather than from a separate
-	 * warm-up pass over the same corpus.
-	 */
-	private async collectEfficiencyInputs(
-		forceRecalc: boolean, send: (msg: object) => void, originGeneration: number | undefined,
-	): Promise<{ dailyStats: DailyTokenStats[]; usage: UsageAnalysisStats; sessionInputs: EfficiencySessionInput[] }> {
-		const stepPct = CopilotTokenTracker.EFFICIENCY_STEP_PCT;
-		let dailyStats: DailyTokenStats[];
-		const cachedDaily = this.currentFullDailyStats;
-		if (!forceRecalc && cachedDaily) {
-			this.postEfficiencyStep(send, stepPct.daily, l10n.t('loading.efficiency.dailyActivity'));
-			dailyStats = cachedDaily;
-		} else {
-			// No compute sub-step before the walk. The bar is monotonic and parsing owns only
-			// its lower band, so posting one here would pin the bar above that band and freeze
-			// it for the whole parse — the exact failure this view had at 96%. The walk's own
-			// parsing ticks drive the bar instead.
-			// The walk hands over the editors it has seen, so the Efficiency loader grows the
-			// same pills the details loader does instead of an always-empty row.
-			let seen: ReadonlySet<string> = new Set<string>();
-			const report = this.buildProgressCallback(
-				true,
-				() => [...seen].map(name => ({ icon: this.getEditorIconForLoader(name), name })),
-				send,
-			);
-			// Tracked (not just awaited locally) so a concurrent clearCache() can wait it out too —
-			// see _pendingFullYearBackfills' own doc comment.
-			dailyStats = await this.trackFullYearBackfill(this.calculateDailyStats(365, undefined, (completed, total, editors) => {
-				seen = editors;
-				report(completed, total);
-			}));
-			// Announced *after* the walk, not before it. Before, it would pin the bar above
-			// parsing's band and freeze it for the whole parse; after, it is a step up from 85%
-			// and the phase the PR advertises is shown on the cold open too, not only when the
-			// year was already cached.
-			this.postEfficiencyStep(send, stepPct.daily, l10n.t('loading.efficiency.dailyActivity'));
-		}
-		this.postEfficiencyStep(send, stepPct.usage, l10n.t('loading.efficiency.usageAnalysis'));
-		// Both of these start *after* the full-year walk above, which repopulates the raw session
-		// cache. A clearCache() landing during that walk leaves pre-clear entries in it, and these
-		// two then read them as cache hits — so they are stamped with the generation this build's
-		// inputs were gathered in, not the newer one they happen to start in.
-		const usage = await this.calculateUsageAnalysisStats(!forceRecalc, undefined, originGeneration);
-		this.postEfficiencyStep(send, stepPct.sessions, l10n.t('loading.efficiency.sessionSignals'));
-		const sessionInputs = await this.collectEfficiencySessionInputs(EFFICIENCY_BEHAVIOR_WEEKS, !forceRecalc, originGeneration);
-		this.postEfficiencyStep(send, stepPct.trends, l10n.t('loading.efficiency.buildingTrends'));
-		return { dailyStats, usage, sessionInputs };
-	}
-
-	private async buildEfficiencyViewData(
-		forceRecalc = false,
-		send: (msg: object) => void = () => { /* no loading screen to report to */ },
-		originGeneration?: number,
-	): Promise<EfficiencyViewData> {
-		return this.assembleEfficiencyViewData(await this.collectEfficiencyInputs(forceRecalc, send, originGeneration));
-	}
-
-	private async assembleEfficiencyViewData(
-		{ dailyStats, usage, sessionInputs }: { dailyStats: DailyTokenStats[]; usage: UsageAnalysisStats; sessionInputs: EfficiencySessionInput[] },
-	): Promise<EfficiencyViewData> {
-		const now = new Date();
-		// Assembly is shared with the desktop app (src/efficiencyViewBuilder.ts); this host only
-		// gathers the inputs and supplies its settings (#2316).
-		return _buildEfficiencyViewData({
-			dailyStats,
-			usage,
-			sessionInputs,
-			now,
-			calculateEstimatedCost: (mu: ModelUsage, src: 'provider' | 'copilot') => this.calculateEstimatedCost(mu, src),
-			prValueInputs: this.repoPrValueInputs(),
-			formatAttributionDate: (date) => this.formatAttributionDate(date),
-			backendConfigured: this.isBackendConfigured(),
-			compactNumbers: this.getCompactNumbersSetting(),
-			isDebugMode: this.context.extensionMode === vscode.ExtensionMode.Development,
-			extraSkillDescriptions: this._buildSkillDescriptions(sessionInputs),
-			ttftAvailable: true,
-			vendorOverview: await _gatherVendorOverview(sessionInputs, (message) => this.warn(message)),
-		});
-	}
-
-	private getEfficiencyHtml(webview: vscode.Webview, data: EfficiencyViewData, statsLoading: boolean): string {
-		const nonce = getNonce();
-		const scriptUri = webview.asWebviewUri(
-			vscode.Uri.joinPath(this.extensionUri, 'dist', 'webview', 'efficiency.js'),
-		);
-		const dataWithLocalization = {
-			...data,
-			statsLoading,
-			...this.getWebviewLocaleFields(),
-		};
-		const initialData = JSON.stringify(dataWithLocalization).replace(/</g, '\\u003c');
-		return `<!DOCTYPE html>
-		<html lang="${webviewDocumentLanguage(vscode.env.language)}">
-		<head>
-			<meta charset="UTF-8" />
-			<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-			${buildCspMeta(webview, nonce)}
-			${getCodiconStylesheetTag(webview, this.extensionUri)}
-			<title>AI Efficiency Trends</title>
-		</head>
-		<body>
-			<div id="root"></div>
-			<script nonce="${nonce}">window.__INITIAL_EFFICIENCY__ = ${initialData};</script>
-			${this.getSharedPanelScripts(nonce)}
-			<script nonce="${nonce}" src="${scriptUri}"></script>
-		</body>
-		</html>`;
-	}
-
-  /**
-   * Opens the Team Dashboard panel showing personal and team usage comparison.
-   */
-  public async showDashboard(): Promise<void> {
-    this.log("📊 Opening Team Dashboard");
-    this.navigation.recordViewVisit('dashboard');
-    if (!this.isBackendConfigured()) {
-      vscode.window.showWarningMessage("Team Dashboard requires backend sync to be configured. Please configure backend settings first.");
-      return;
-    }
-    if (this.panels.dashboard) { this.panels.dashboard.reveal(); this.log("📊 Team Dashboard revealed (already exists)"); return; }
-    const backendConfig = this.getDashboardBackendConfig();
-    this.panels.dashboard = vscode.window.createWebviewPanel(
-      "copilotDashboard", "Team Dashboard",
-      { viewColumn: vscode.ViewColumn.One, preserveFocus: true },
-      { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [vscode.Uri.joinPath(this.extensionUri, "dist", "webview")] },
-    );
-    this.panels.dashboard.webview.html = this.getDashboardHtml(this.panels.dashboard.webview, undefined);
-    this.panels.dashboard.webview.onDidReceiveMessage(async (message) => {
-      if (await this.dispatchSharedCommand(message)) { return; }
-      switch (message.command) {
-        case "refresh": await this.dispatch('refresh:dashboard', () => this.refreshDashboardPanel()); break;
-        case "configureBackend": await this.dispatch('configureBackend:dashboard', () => vscode.commands.executeCommand("aiEngineeringFluency.configureBackend")); break;
-        case "configureTeamServer": await this.dispatch('configureTeamServer:dashboard', () => vscode.commands.executeCommand("aiEngineeringFluency.configureTeamServer")); break;
-        case "deleteUserDataset": await this.dispatch('deleteUserDataset', () => this.handleDeleteUserDataset(message.userId, message.datasetId)); break;
-        case "backfillHistoricalData": await this.dispatch('backfillHistoricalData', () => this.handleBackfillHistoricalData()); break;
-        case "openExternal": await openAllowedExternalUrl(message.url, (m) => this.warn(m)); break;
-      }
-    });
-    this.panels.dashboard.onDidDispose(() => { this.log("📊 Team Dashboard closed"); this.panels.dashboard = undefined; });
-    if (backendConfig.azureConfigured) { await this.loadDashboardAzureData(); }
-  }
-
-  private async loadDashboardAzureData(): Promise<void> {
-    if (!this.panels.dashboard) { return; }
-    if (this.lastDashboardData) {
-      this.log("📊 Sending cached dashboard data immediately");
-      this.panels.dashboard.webview.postMessage({ command: "dashboardData", data: this.lastDashboardData });
-    }
-    try {
-      const dashboardData = await this.getDashboardData();
-      this.lastDashboardData = dashboardData;
-      this.panels.dashboard?.webview.postMessage({ command: "dashboardData", data: dashboardData });
-    } catch (error) {
-      this.error("Failed to load dashboard data:", error);
-      if (!this.lastDashboardData) {
-        this.showDashboardFailure(this.getAzureDashboardFailureMessage("load dashboard data"));
-      }
-    }
-  }
-
-  private async refreshDashboardPanel(): Promise<void> {
-    if (!this.panels.dashboard) {
-      return;
-    }
-
-    const { azureConfigured } = this.getDashboardBackendConfig();
-    if (!azureConfigured) {
-      // Team server only -- nothing to refresh (the panel is a launch card)
-      return;
-    }
-
-    this.log("🔄 Refreshing Team Dashboard");
-    this.panels.dashboard.webview.postMessage({ command: "dashboardLoading" });
-    try {
-      const dashboardData = await this.getDashboardData();
-      this.lastDashboardData = dashboardData;
-      this.panels.dashboard?.webview.postMessage({
-        command: "dashboardData",
-        data: dashboardData,
-      });
-      this.log("✅ Team Dashboard refreshed");
-    } catch (error) {
-      this.error("Failed to refresh dashboard:", error);
-      this.showDashboardFailure(this.getAzureDashboardFailureMessage("refresh dashboard data"));
-    }
-  }
-
-  /**
-   * Handle per-row delete from the Team Dashboard.
-   * Shows a confirmation dialog, deletes table entities, then refreshes.
-   */
-  private async handleDeleteUserDataset(
-    userId: string,
-    datasetId: string,
-  ): Promise<void> {
-    if (!this.backend || !userId || !datasetId) {
-      return;
-    }
-
-    const conf = ConfirmationMessages.deleteUserDataset(userId, datasetId);
-    const choice = await vscode.window.showWarningMessage(
-      conf.message,
-      { modal: true, detail: conf.detail },
-      conf.button,
-    );
-
-    if (choice !== conf.button) {
-      return;
-    }
-
-    this.log(`🗑️ Deleting data for user "${userId}" in dataset "${datasetId}"`);
-    this.panels.dashboard?.webview.postMessage({ command: "dashboardLoading" });
-
-    try {
-      const result = await this.backend.deleteUserDataset(userId, datasetId);
-      if (result.errors.length > 0) {
-        this.warn(
-          `Partial deletion: ${result.deletedCount} deleted, ${result.errors.length} errors`,
-        );
-        vscode.window.showWarningMessage(
-          `Deleted ${result.deletedCount} entries with ${result.errors.length} errors. Dashboard will refresh.`,
-        );
-      } else {
-        this.log(
-          `✅ Deleted ${result.deletedCount} entries for user "${userId}" in dataset "${datasetId}"`,
-        );
-        vscode.window.showInformationMessage(
-          `Deleted ${result.deletedCount} data entries for "${userId}".`,
-        );
-      }
-
-      // Refresh the dashboard with fresh data
-      await this.refreshDashboardPanel();
-    } catch (error) {
-      this.error("Failed to delete user dataset:", error);
-      this.showDashboardFailure(this.getAzureDashboardFailureMessage("delete Azure Storage data"));
-    }
-  }
-
-  /**
-   * Calculates a fluency stage (1-4) for a team member based on aggregated Azure Table Storage metrics.
-   * Applies the same 6-category scoring thresholds as calculateMaturityScores().
-   */
-
-  /**
-   * Backfill historical token data to Azure Table Storage by scanning all local session files
-   * without the normal mtime-based age filter.
-   */
-  private async handleBackfillHistoricalData(): Promise<void> {
-    if (!this.backend) {
-      return;
-    }
-
-    this.log('🔄 Starting historical data backfill...');
-    this.panels.dashboard?.webview.postMessage({
-      command: 'backfillProgress',
-      text: 'Backfill starting — scanning local session files...',
-      processed: 0,
-      total: 0,
-      daysFound: 0,
-    });
-
-    try {
-      await this.backend.backfillHistoricalData(365, (processed, total, daysFound) => {
-        // processed === -1 is a sentinel signalling the upload phase (total = entity count, daysFound = days)
-        const text = processed === -1
-          ? `Backfill: uploading ${total} entries for ${daysFound} days to Azure...`
-          : `Backfill in progress: ${processed}${total > 0 ? `/${total}` : ''} files scanned, ${daysFound} days found...`;
-        this.panels.dashboard?.webview.postMessage({
-          command: 'backfillProgress',
-          text,
-          processed,
-          total,
-          daysFound,
-        });
-      });
-      this.log('✅ Historical data backfill complete');
-      vscode.window.setStatusBarMessage('$(check) Backfill complete. Refreshing dashboard...', 5000);
-      // Invalidate the cached dashboard data so the refresh reflects the new backfill
-      this.lastDashboardData = undefined;
-      await this.refreshDashboardPanel();
-    } catch (error) {
-      this.error('Backfill failed:', error);
-      this.showDashboardFailure(this.getAzureDashboardFailureMessage("backfill Azure Storage data"));
-    }
-  }
-
-  /**
-   * Fetches and aggregates data for the Team Dashboard.
-   */
-  private async getDashboardData(): Promise<any> {
-    if (!this.backend) { throw new Error("Backend not configured"); }
-    const { BackendUtility } = await import("./backend/services/utilityService.js");
-    const { computeBackendSharingPolicy, hashMachineIdForTeam } = await import("./backend/sharingProfile.js");
-    const settings = this.backend.getSettings();
-    this.log(`[Dashboard] Backend settings - userIdentityMode: ${settings.userIdentityMode}, configured userId: "${settings.userId}", datasetId: "${settings.datasetId}"`);
-    const sharingPolicy = computeBackendSharingPolicy({ enabled: settings.enabled ?? true, profile: settings.sharingProfile ?? 'off', shareWorkspaceMachineNames: settings.shareWorkspaceMachineNames ?? false });
-    const currentUserId = await this.backend.resolveEffectiveUserId(settings);
-    const currentMachineId = this.resolveCurrentMachineId(settings, sharingPolicy, hashMachineIdForTeam);
-    if (!currentUserId && !currentMachineId) {
-      this.warn("[Dashboard] No user identity available. Ensure sharing profile includes user dimension.");
-      this.warn(`[Dashboard] Settings: mode=${settings.userIdentityMode}, userId="${settings.userId}"`);
-    }
-    const now = new Date();
-    const todayKey = BackendUtility.toUtcDayKey(now);
-    const startKey = BackendUtility.addDaysUtc(todayKey, -(settings.lookbackDays - 1));
-    const allEntities = await this.backend.getAllAggEntitiesForRange(settings, startKey, todayKey);
-    this.logDashboardDebugInfo(allEntities, currentUserId, todayKey, startKey);
-    const { personalData, userMap, userFluencyMap, firstDate, lastDate } = this.aggregateDashboardEntities(allEntities, currentUserId, currentMachineId, sharingPolicy);
-    const personalCost = this.calculateEstimatedCost(personalData.modelUsage);
-    for (const userData of userMap.values()) { userData.cost = (userData.tokens / 1000000) * 0.05; }
-    const teamMembers = this.buildTeamLeaderboard(userMap, userFluencyMap);
-    this.log(`[Dashboard] Date range: ${firstDate} to ${lastDate} (${teamMembers.length} team members)`);
-    this.log(`[Dashboard] Personal stats: ${personalData.totalTokens} tokens, ${personalData.totalInteractions} interactions, ${personalData.devices.size} devices, ${personalData.workspaces.size} workspaces`);
-    for (const [userKey, data] of userMap.entries()) {
-      const [uId, dsId] = userKey.split("|");
-      this.log(`[Dashboard] User "${uId}" (dataset: ${dsId}): ${data.tokens} tokens, ${data.interactions} interactions`);
-    }
-    const currentTeamMemberKey = currentUserId ? currentUserId : currentMachineId ? `machine:${currentMachineId}` : "";
-    if (currentTeamMemberKey) { await this.overrideCurrentUserFluency(teamMembers, currentTeamMemberKey); }
-    const { localTokens, localInteractions } = await this.getLocalStatsForWindow(settings.lookbackDays ?? 30);
-    const teamTotalTokens = Array.from(userMap.values()).reduce((sum, u) => sum + u.tokens, 0);
-    const teamTotalInteractions = Array.from(userMap.values()).reduce((sum, u) => sum + u.interactions, 0);
-    return {
-      personal: { userId: currentUserId || "", totalTokens: personalData.totalTokens, totalInteractions: personalData.totalInteractions, totalCost: personalCost, devices: Array.from(personalData.devices), workspaces: Array.from(personalData.workspaces), modelUsage: personalData.modelUsage, localTokens, localInteractions },
-      team: { members: teamMembers, totalTokens: teamTotalTokens, totalInteractions: teamTotalInteractions, averageTokensPerUser: userMap.size > 0 ? teamTotalTokens / userMap.size : 0, firstDate, lastDate },
-      lookbackDays: settings.lookbackDays, lastUpdated: new Date().toISOString(),
-    };
-  }
-
-  private resolveCurrentMachineId(settings: any, sharingPolicy: any, hashFn: (opts: any) => string): string {
-    if (sharingPolicy.includeUserDimension) { return ""; }
-    const rawMachineId = vscode.env.machineId;
-    return sharingPolicy.machineIdStrategy === "hashed" ? hashFn({ datasetId: settings.datasetId ?? "", machineId: rawMachineId }) : rawMachineId;
-  }
-
-  private logDashboardDebugInfo(allEntities: any[], currentUserId: string | undefined, todayKey: string, startKey: string): void {
-    const uniqueUserIds = new Set(allEntities.map((e) => (e.userId ?? "").toString()).filter((id) => id.trim()));
-    const uniqueDatasets = new Set(allEntities.map((e) => (e.datasetId ?? "").toString()).filter((id) => id.trim()));
-    this.log(`[Dashboard] Fetched ${allEntities.length} entities for date range ${startKey} to ${todayKey}`);
-    this.log(`[Dashboard] Current user ID resolved as: ${currentUserId || "(none)"}`);
-    this.log(`[Dashboard] Datasets found: [${Array.from(uniqueDatasets).map((id) => `"${id}"`).join(", ")}]`);
-    this.log(`[Dashboard] UserIds in data: [${Array.from(uniqueUserIds).map((id) => `"${id}"`).join(", ")}]`);
-  }
-
-  private aggregateDashboardEntities(allEntities: any[], currentUserId: string | undefined, currentMachineId: string, sharingPolicy: any): { personalData: any; userMap: Map<string, any>; userFluencyMap: Map<string, any>; firstDate: string | null; lastDate: string | null } {
-    const personalData = { totalTokens: 0, totalInteractions: 0, devices: new Set<string>(), workspaces: new Set<string>(), modelUsage: {} as any };
-    const userMap = new Map<string, any>();
-    const userFluencyMap = new Map<string, any>();
-    let firstDate: string | null = null;
-    let lastDate: string | null = null;
-    for (const entity of allEntities) {
-      const ids = this.extractEntityIds(entity);
-      if (ids.dayKey) {
-        if (!firstDate || ids.dayKey < firstDate) { firstDate = ids.dayKey; }
-        if (!lastDate || ids.dayKey > lastDate) { lastDate = ids.dayKey; }
-      }
-      if (this.isCurrentUserEntity(ids, currentUserId, currentMachineId, sharingPolicy)) { this.updatePersonalData(entity, ids, personalData); }
-      const teamMemberKey = this.resolveTeamMemberKey(ids);
-      if (teamMemberKey) { this.updateTeamData(entity, ids, teamMemberKey, userMap, userFluencyMap); }
-    }
-    return { personalData, userMap, userFluencyMap, firstDate, lastDate };
-  }
-
-  private isCurrentUserEntity(ids: any, currentUserId: string | undefined, currentMachineId: string, sharingPolicy: any): boolean {
-    if (sharingPolicy.includeUserDimension) { return currentUserId !== "" && ids.userId === currentUserId; }
-    return currentMachineId !== "" && ids.machineId === currentMachineId;
-  }
-
-  private resolveTeamMemberKey(ids: any): string {
-    if (ids.userId && ids.userId.trim()) { return ids.userId; }
-    return ids.machineId ? `machine:${ids.machineId}` : "";
-  }
-
-  private extractEntityIds(entity: any): { userId: string; datasetId: string; machineId: string; workspaceId: string; model: string; inputTokens: number; outputTokens: number; interactions: number; tokens: number; dayKey: string } {
-    const userId = (entity.userId ?? "").toString().replace(/^u:/, "");
-    const datasetId = (entity.datasetId ?? "").toString().replace(/^ds:/, "");
-    const machineId = (entity.machineId ?? "").toString().replace(/^mc:/, "");
-    const workspaceId = (entity.workspaceId ?? "").toString().replace(/^w:/, "");
-    const model = (entity.model ?? "").toString().replace(/^m:/, "");
-    const inputTokens = Number.isFinite(Number(entity.inputTokens)) ? Number(entity.inputTokens) : 0;
-    const outputTokens = Number.isFinite(Number(entity.outputTokens)) ? Number(entity.outputTokens) : 0;
-    const interactions = Number.isFinite(Number(entity.interactions)) ? Number(entity.interactions) : 0;
-    const dayKey = (entity.day ?? "").toString().replace(/^d:/, "");
-    return { userId, datasetId, machineId, workspaceId, model, inputTokens, outputTokens, interactions, tokens: inputTokens + outputTokens, dayKey };
-  }
-
-  private updatePersonalData(entity: any, ids: any, personalData: any): void {
-    personalData.totalTokens += ids.tokens;
-    personalData.totalInteractions += ids.interactions;
-    personalData.devices.add(ids.machineId);
-    personalData.workspaces.add(ids.workspaceId);
-    addModelUsage(personalData.modelUsage, { [ids.model]: { inputTokens: ids.inputTokens, outputTokens: ids.outputTokens, sessions: 0 } });
-  }
-
-  private updateTeamData(entity: any, ids: any, teamMemberKey: string, userMap: Map<string, any>, userFluencyMap: Map<string, any>): void {
-    const userKey = `${teamMemberKey}|${ids.datasetId}`;
-    if (!userMap.has(userKey)) {
-      userMap.set(userKey, { tokens: 0, interactions: 0, cost: 0, datasetId: ids.datasetId, sessions: new Set<string>(), models: new Set<string>(), workspaces: new Set<string>(), days: new Set<string>() });
-    }
-    const userData = userMap.get(userKey)!;
-    userData.tokens += ids.tokens; userData.interactions += ids.interactions;
-    userData.sessions.add(`${ids.dayKey}|${ids.workspaceId}|${ids.machineId}`);
-    if (ids.model) { userData.models.add(ids.model); }
-    if (ids.workspaceId) { userData.workspaces.add(ids.workspaceId); }
-    if (ids.dayKey) { userData.days.add(ids.dayKey); }
-    if ((entity.schemaVersion ?? 0) >= 4) { this.accumulateEntityFluency(entity, userKey, userFluencyMap); }
-  }
-
-  private accumulateEntityFluency(entity: any, userKey: string, userFluencyMap: Map<string, any>): void {
-    if (!userFluencyMap.has(userKey)) { userFluencyMap.set(userKey, this.createUserFluencyAccumulator()); }
-    const fd = userFluencyMap.get(userKey)!;
-    fd.askModeCount += typeof entity.askModeCount === "number" ? entity.askModeCount : 0;
-    fd.agentModeCount += typeof entity.agentModeCount === "number" ? entity.agentModeCount : 0;
-    fd.planModeCount += typeof entity.planModeCount === "number" ? entity.planModeCount : 0;
-    fd.customAgentModeCount += typeof entity.customAgentModeCount === "number" ? entity.customAgentModeCount : 0;
-    fd.cliModeCount += typeof entity.cliModeCount === "number" ? entity.cliModeCount : 0;
-    if (typeof entity.multiTurnSessions === "number") { fd.multiTurnSessions += entity.multiTurnSessions; }
-    if (typeof entity.sessionCount === "number") { fd.sessionCount += entity.sessionCount; }
-    if (typeof entity.avgTurnsPerSession === "number" && entity.avgTurnsPerSession > 0) { fd.turnsPerSessionSum += entity.avgTurnsPerSession; fd.turnsPerSessionCount++; }
-    this.accumulateEntityJsonFields(entity, fd);
-  }
-
-  private createUserFluencyAccumulator(): any {
-			return { askModeCount: 0, agentModeCount: 0, planModeCount: 0, customAgentModeCount: 0, cliModeCount: 0, toolCallsTotal: 0, toolCallsByTool: {}, ctxFile: 0, ctxSelection: 0, ctxSymbol: 0, ctxCodebase: 0, ctxWorkspace: 0, ctxTerminal: 0, ctxVscode: 0, ctxClipboard: 0, ctxChanges: 0, ctxProblemsPanel: 0, ctxOutputPanel: 0, ctxTerminalLastCommand: 0, ctxTerminalSelection: 0, ctxByKind: {}, mcpTotal: 0, mcpByServer: {}, mixedTierSessions: 0, mixedCostSessions: 0, switchingFreqSum: 0, switchingFreqCount: 0, autoSessions: 0, foundryWindowsSessions: 0, unknownProviderSessions: 0, selectedModelExtensions: new Set(), unknownProviderModels: new Set(), standardModels: new Set(), premiumModels: new Set(), lowCostModels: new Set(), mediumCostModels: new Set(), highCostModels: new Set(), multiFileEdits: 0, filesPerEditSum: 0, filesPerEditCount: 0, workspaceAgentCount: 0, repositories: new Set(), repositoriesWithCustomization: new Set(), applyRateSum: 0, applyRateCount: 0, multiTurnSessions: 0, turnsPerSessionSum: 0, turnsPerSessionCount: 0, sessionCount: 0, durationMsSum: 0, durationMsCount: 0 };
-  }
-
-  private accumulateEntityJsonFields(entity: any, fd: any): void {
-    this.accumulateToolCallsJson(entity, fd);
-    this.accumulateContextRefsJson(entity, fd);
-    this.accumulateMcpToolsJson(entity, fd);
-    this.accumulateModelSwitchingJson(entity, fd);
-    this.accumulateEditScopeJson(entity, fd);
-    this.accumulateAgentTypesJson(entity, fd);
-    this.accumulateRepositoriesJson(entity, fd);
-    this.accumulateApplyUsageJson(entity, fd);
-    this.accumulateSessionDurationJson(entity, fd);
-  }
-
-  private accumulateToolCallsJson(entity: any, fd: any): void {
-    if (!entity.toolCallsJson) { return; }
-    try {
-      const tc = JSON.parse(entity.toolCallsJson);
-      fd.toolCallsTotal += tc.total ?? 0;
-      for (const [tool, count] of Object.entries(tc.byTool ?? {})) { fd.toolCallsByTool[tool] = (fd.toolCallsByTool[tool] ?? 0) + Number(count); }
-    } catch { /* ignore */ }
-  }
-
-  private accumulateContextRefsJson(entity: any, fd: any): void {
-    if (!entity.contextRefsJson) { return; }
-    try { this.applyContextRefs(JSON.parse(entity.contextRefsJson), fd); } catch { /* ignore */ }
-  }
-
-  private applyContextRefs(cr: any, fd: any): void {
-    const fields: [string, string][] = [
-      ['ctxFile', 'file'], ['ctxSelection', 'selection'], ['ctxSymbol', 'symbol'],
-      ['ctxCodebase', 'codebase'], ['ctxWorkspace', 'workspace'], ['ctxTerminal', 'terminal'],
-      ['ctxVscode', 'vscode'], ['ctxClipboard', 'clipboard'], ['ctxChanges', 'changes'],
-      ['ctxProblemsPanel', 'problemsPanel'], ['ctxOutputPanel', 'outputPanel'],
-      ['ctxTerminalLastCommand', 'terminalLastCommand'], ['ctxTerminalSelection', 'terminalSelection'],
-    ];
-    for (const [fdKey, crKey] of fields) { fd[fdKey] += cr[crKey] ?? 0; }
-    for (const [kind, count] of Object.entries(cr.byKind ?? {})) { fd.ctxByKind[kind] = (fd.ctxByKind[kind] ?? 0) + Number(count); }
-  }
-
-  private accumulateMcpToolsJson(entity: any, fd: any): void {
-    if (!entity.mcpToolsJson) { return; }
-    try {
-      const mcp = JSON.parse(entity.mcpToolsJson);
-      fd.mcpTotal += mcp.total ?? 0;
-      for (const [server, data] of Object.entries(mcp.byServer ?? {})) { fd.mcpByServer[server] = (fd.mcpByServer[server] ?? 0) + Number((data as any)?.total ?? data ?? 0); }
-    } catch { /* ignore */ }
-  }
-
-  // eslint-disable-next-line complexity
-  private accumulateModelSwitchingJson(entity: any, fd: any): void {
-    if (!entity.modelSwitchingJson) { return; }
-    try {
-      const ms = JSON.parse(entity.modelSwitchingJson);
-      fd.mixedTierSessions += ms.mixedTierSessions ?? 0;
-      fd.mixedCostSessions += ms.mixedCostSessions ?? 0;
-			fd.autoSessions += ms.autoSessions ?? 0;
-			fd.foundryWindowsSessions += ms.foundryWindowsSessions ?? 0;
-			fd.unknownProviderSessions += ms.unknownProviderSessions ?? 0;
-      if (typeof ms.switchingFrequency === "number") { fd.switchingFreqSum += ms.switchingFrequency; fd.switchingFreqCount++; }
-      for (const m of ms.standardModels ?? []) { fd.standardModels.add(m as string); }
-      for (const m of ms.premiumModels ?? []) { fd.premiumModels.add(m as string); }
-      for (const m of ms.lowCostModels ?? []) { fd.lowCostModels.add(m as string); }
-      for (const m of ms.mediumCostModels ?? []) { fd.mediumCostModels.add(m as string); }
-      for (const m of ms.highCostModels ?? []) { fd.highCostModels.add(m as string); }
-			for (const ext of ms.selectedModelExtensions ?? []) { fd.selectedModelExtensions.add(ext as string); }
-			for (const model of ms.unknownProviderModels ?? []) { fd.unknownProviderModels.add(model as string); }
-    } catch { /* ignore */ }
-  }
-
-  private accumulateEditScopeJson(entity: any, fd: any): void {
-    if (!entity.editScopeJson) { return; }
-    try {
-      const es = JSON.parse(entity.editScopeJson);
-      fd.multiFileEdits += es.multiFileEdits ?? 0;
-      if (typeof es.avgFilesPerSession === "number" && es.avgFilesPerSession > 0) { fd.filesPerEditSum += es.avgFilesPerSession; fd.filesPerEditCount++; }
-    } catch { /* ignore */ }
-  }
-
-  private accumulateAgentTypesJson(entity: any, fd: any): void {
-    if (!entity.agentTypesJson) { return; }
-    try {
-      const at = JSON.parse(entity.agentTypesJson);
-      fd.workspaceAgentCount += at.workspaceAgent ?? 0;
-    } catch { /* ignore */ }
-  }
-
-  private accumulateRepositoriesJson(entity: any, fd: any): void {
-    if (!entity.repositoriesJson) { return; }
-    try {
-      const rj = JSON.parse(entity.repositoriesJson);
-      for (const r of rj.repositories ?? []) { fd.repositories.add(r as string); }
-      for (const r of rj.repositoriesWithCustomization ?? []) { fd.repositoriesWithCustomization.add(r as string); }
-    } catch { /* ignore */ }
-  }
-
-  private accumulateApplyUsageJson(entity: any, fd: any): void {
-    if (!entity.applyUsageJson) { return; }
-    try {
-      const au = JSON.parse(entity.applyUsageJson);
-      if (typeof au.applyRate === "number") { fd.applyRateSum += au.applyRate; fd.applyRateCount++; }
-    } catch { /* ignore */ }
-  }
-
-  private accumulateSessionDurationJson(entity: any, fd: any): void {
-    if (!entity.sessionDurationJson) { return; }
-    try {
-      const sd = JSON.parse(entity.sessionDurationJson);
-      if (typeof sd.avgDurationMs === "number" && sd.avgDurationMs > 0) { fd.durationMsSum += sd.avgDurationMs; fd.durationMsCount++; }
-    } catch { /* ignore */ }
-  }
-
-  private buildTeamLeaderboard(userMap: Map<string, any>, userFluencyMap: Map<string, any>): any[] {
-    return Array.from(userMap.entries()).map(([userKey, data]) => {
-      const [userId, datasetId] = userKey.split("|");
-      const sessionCount = data.sessions.size;
-      const fluencyData = userFluencyMap.get(userKey);
-      const fluencyScore = fluencyData ? _calculateFluencyScoreForTeamMember(fluencyData, sessionCount) : undefined;
-      return {
-        userId, datasetId, totalTokens: data.tokens, totalInteractions: data.interactions, totalCost: data.cost, sessions: sessionCount,
-        avgTurnsPerSession: sessionCount > 0 ? Math.round(data.interactions / sessionCount) : 0,
-        uniqueModels: data.models.size, uniqueWorkspaces: data.workspaces.size, daysActive: data.days.size,
-        avgTokensPerTurn: data.interactions > 0 ? Math.round(data.tokens / data.interactions) : 0,
-        rank: 0, ...(fluencyScore ? { fluencyStage: fluencyScore.stage, fluencyLabel: fluencyScore.label, fluencyCategories: fluencyScore.categories } : {}),
-      };
-    }).sort((a, b) => b.totalTokens - a.totalTokens).map((member, index) => ({ ...member, rank: index + 1 }));
-  }
-
-  private async overrideCurrentUserFluency(teamMembers: any[], currentTeamMemberKey: string): Promise<void> {
-    try {
-      const localMaturity = await this.calculateMaturityScores(true);
-      for (const member of teamMembers) {
-        if (member.userId === currentTeamMemberKey) {
-          member.fluencyStage = localMaturity.overallStage; member.fluencyLabel = localMaturity.overallLabel;
-          member.fluencyCategories = localMaturity.categories.map((c: any) => ({ category: c.category, icon: c.icon, stage: c.stage, tips: c.tips }));
-          break;
-        }
-      }
-    } catch { /* non-critical */ }
-  }
-
-  private async getLocalStatsForWindow(lookbackDays: number): Promise<{ localTokens: number | undefined; localInteractions: number | undefined }> {
-    const startedAtGeneration = this._cacheGeneration;
-    try {
-      const { dailyStats: freshDailyStats } = await this.calculateDetailedStats(undefined);
-      this.lastDailyStats = freshDailyStats;
-      this._statsGeneration.daily = startedAtGeneration;
-      const cutoffDate = new Date();
-      cutoffDate.setDate(cutoffDate.getDate() - lookbackDays);
-      const cutoffStr = toLocalDayKey(cutoffDate);
-      const inWindow = freshDailyStats.filter(d => d.date >= cutoffStr);
-      return { localTokens: inWindow.reduce((sum, d) => sum + d.tokens, 0), localInteractions: inWindow.reduce((sum, d) => sum + d.interactions, 0) };
-    } catch { return { localTokens: undefined, localInteractions: undefined }; }
-  }
-
-  private getDashboardHtml(
-    webview: vscode.Webview,
-    data: any | undefined,
-  ): string {
-    const nonce = getNonce();
-    const scriptUri = webview.asWebviewUri(
-      vscode.Uri.joinPath(this.extensionUri, "dist", "webview", "dashboard.js"),
-    );
-
-    const backendConfig = this.getDashboardBackendConfig();
-
-    const dataWithBackend = data
-      ? { ...data, backendConfigured: this.isBackendConfigured(), compactNumbers: this.getCompactNumbersSetting(), ...this.getWebviewLocaleFields() }
-      : undefined;
-    const initialDataScript = dataWithBackend
-      ? `<script nonce="${nonce}">window.__INITIAL_DASHBOARD__ = ${JSON.stringify(dataWithBackend).replace(/</g, "\\u003c")};</script>`
-      : "";
-    const configScript = `<script nonce="${nonce}">window.__DASHBOARD_CONFIG__ = ${JSON.stringify(backendConfig).replace(/</g, "\\u003c")};</script>`;
-
-    // The second document that deliberately declares `lang="en"`, for the same reason as
-    // getLoadingHtml(): its content is English, not the viewer's language.
-    //
-    // The `localization` payload above looks like it makes this view localized, but it is behind
-    // `data ?` and the only call site (`getDashboardHtml(webview, undefined)`) passes undefined —
-    // so `window.__INITIAL_DASHBOARD__` is never emitted, `initializeWebviewLocalization()` in
-    // dashboard/main.ts never runs, and the stats arrive later by postMessage carrying no
-    // localization. That bundle renders raw English literals ("Synced Tokens", "Estimated Cost",
-    // "Loading dashboard data…"), and this <title> is hardcoded English too.
-    //
-    // Emitting the payload unconditionally would not fix it: nothing in dashboard/main.ts reads
-    // the table. Localizing that bundle is the real fix and is the same follow-up the loading
-    // fragment needs.
-    return `<!DOCTYPE html>
-		<html lang="en">
-		<head>
-			<meta charset="UTF-8" />
-			<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-			${buildCspMeta(webview, nonce)}
-			${getCodiconStylesheetTag(webview, this.extensionUri)}
-			<title>Team Dashboard</title>
-		</head>
-		<body>
-			<div id="root"></div>
-			${configScript}
-			${initialDataScript}
-			${this.getSharedPanelScripts(nonce)}
-			<script nonce="${nonce}" src="${scriptUri}"></script>
-		</body>
-		</html>`;
-  }
-
-  /**
-   * Check if either Azure Storage or Team Server backend is configured for Team Dashboard access.
-   */
-  private isBackendConfigured(): boolean {
-    const { azureConfigured, teamServerConfigured } = this.getDashboardBackendConfig();
-    return azureConfigured || teamServerConfigured;
-  }
-
-  /**
-   * Returns which backends are configured and the validated team server URL.
-   * Azure is considered configured when all required Azure Storage fields are filled.
-   * Team Server is configured when enabled with a valid http/https URL.
-   */
-  private getDashboardBackendConfig(): { azureConfigured: boolean; azureStorageUrl: string; teamServerConfigured: boolean; teamServerUrl: string } {
-    const settings = this.backend?.getSettings();
-    const azureConfigured = !!(
-      settings?.subscriptionId &&
-      settings?.resourceGroup &&
-      settings?.storageAccount &&
-      settings?.aggTable
-    );
-    const azureStorageUrl = azureConfigured && isValidAzureStorageAccountName(settings.storageAccount)
-      ? getAzureTableStorageEndpoint(settings.storageAccount)
-      : '';
-    const teamServerUrl = this.buildTeamServerUrl(settings);
-    return { azureConfigured, azureStorageUrl, teamServerConfigured: !!teamServerUrl, teamServerUrl };
-  }
-
-  private getAzureDashboardFailureMessage(action: string): string {
-    const { azureStorageUrl } = this.getDashboardBackendConfig();
-    const source = azureStorageUrl ? ` from ${azureStorageUrl}` : '';
-    return `Unable to ${action}${source}. Review the Azure Storage configuration and try again.`;
-  }
-
-  private showDashboardFailure(message: string): void {
-    const { teamServerConfigured, teamServerUrl } = this.getDashboardBackendConfig();
-    this.panels.dashboard?.webview.postMessage(
-      teamServerConfigured
-        ? { command: 'dashboardTeamServerFallback', message, url: teamServerUrl }
-        : { command: 'dashboardError', message },
-    );
-  }
-
-  private buildTeamServerUrl(settings: any): string {
-    const rawUrl = (settings?.sharingServerEnabled && settings?.sharingServerEndpointUrl) ? settings.sharingServerEndpointUrl : '';
-    if (!rawUrl) { return ''; }
-    try {
-      const parsed = new URL(rawUrl);
-      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') { return rawUrl; }
-    } catch { /* invalid URL — leave empty */ }
-    return '';
-  }
-
   /**
    * The shared loading screen — the one document that deliberately still declares `lang="en"`.
    *
@@ -9089,7 +5843,7 @@ private async resetDismissedFluencyTips(): Promise<void> {
    * is the exception until its fragment is localized, which is its own change: the fragment is
    * shared with the desktop tray app and has no localization payload to draw on.
    */
-  private getLoadingHtml(webview: vscode.Webview, startedAtMs: number = Date.now()): string {
+  getLoadingHtml(webview: vscode.Webview, startedAtMs: number = Date.now()): string {
     const nonce = getNonce();
     const iconUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'robot-icon.png'));
     return `<!DOCTYPE html>
@@ -9106,1223 +5860,6 @@ ${loadingHtml.getLoadingHtmlCssSteps()}
 </head>
 ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
 </html>`;
-  }
-
-  private getDetailsHtml(
-    webview: vscode.Webview,
-    stats: DetailedStats,
-  ): string {
-    const nonce = getNonce();
-    const scriptUri = webview.asWebviewUri(
-      vscode.Uri.joinPath(this.extensionUri, "dist", "webview", "details.js"),
-    );
-
-    const sortSettings = this.context.globalState.get('details.sortSettings', {
-      editor: { key: 'last30Days', dir: 'desc' },
-      model: { key: 'last30Days', dir: 'desc' },
-      modelOtherExpanded: false,
-      editorOtherExpanded: false,
-      editorSectionCollapsed: false,
-      excludedProviders: [],
-    });
-    const dataWithBackend = {
-      ...stats,
-      backendConfigured: this.isBackendConfigured(),
-      sortSettings,
-      compactNumbers: this.getCompactNumbersSetting(),
-      copilotPlan: this.github._copilotPlanResolved,
-      skippedSessionFileCount: getSkippedSessionFiles().length,
-      statsLoading: this.statsLoading.active,
-      ...this.getWebviewLocaleFields(),
-    };
-    const initialData = JSON.stringify(dataWithBackend).replace(
-      /</g,
-      "\\u003c",
-    );
-
-    return `<!DOCTYPE html>
-		<html lang="${webviewDocumentLanguage(vscode.env.language)}">
-		<head>
-			<meta charset="UTF-8" />
-			<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-			${buildCspMeta(webview, nonce)}
-			${getCodiconStylesheetTag(webview, this.extensionUri)}
-			<title>${l10n.t('htmlTitle')}</title>
-		</head>
-		<body>
-			<div id="root"><p style="padding:16px;margin:0;opacity:.7;">${l10n.t('htmlTitleLoading')}</p></div>
-			<script nonce="${nonce}">window.__INITIAL_DETAILS__ = ${initialData};</script>
-			${this.getSharedPanelScripts(nonce, 'details')}
-			<script nonce="${nonce}" src="${scriptUri}"></script>
-		</body>
-		</html>`;
-  }
-
-  public async generateDiagnosticReport(): Promise<string> {
-    this.log("Generating diagnostic report...");
-    const report: string[] = [];
-    this.buildDiagReportHeader(report);
-    this.buildDiagReportExtensionInfo(report);
-    this.buildDiagReportSystemInfo(report);
-    this.buildDiagReportCopilotStatus(report);
-    this.buildDiagReportBackendConfig(report);
-    await this.buildDiagReportSessionFiles(report);
-    this.buildDiagReportCacheStats(report);
-    await this.buildDiagReportTokenStats(report);
-    this.buildDiagReportFooter(report);
-    this.log("Diagnostic report generated successfully");
-    return report.join("\n");
-  }
-
-  private buildDiagReportHeader(report: string[]): void {
-    report.push("=".repeat(70)); report.push(l10n.t('diagnosticReportTitle')); report.push("=".repeat(70)); report.push("");
-  }
-
-  private buildDiagReportExtensionInfo(report: string[]): void {
-    report.push("## Extension Information");
-    report.push(`Extension Version: ${(vscode.extensions.getExtension("RobBos.ai-engineering-fluency") ?? vscode.extensions.getExtension("RobBos.copilot-token-tracker"))?.packageJSON.version || "Unknown"}`);
-    report.push(`VS Code Version: ${vscode.version}`); report.push("");
-  }
-
-  private buildDiagReportSystemInfo(report: string[]): void {
-    report.push("## System Information");
-    report.push(`OS: ${os.platform()} ${os.release()} (${os.arch()})`);
-    report.push(`Node Version: ${process.version}`);
-    report.push(`Home Directory: ${os.homedir()}`);
-    report.push(`Environment: ${process.env.CODESPACES === "true" ? "GitHub Codespaces" : vscode.env.remoteName || "Local"}`);
-    report.push(`VS Code Machine ID: ${vscode.env.machineId}`);
-    report.push(`VS Code Session ID: ${vscode.env.sessionId}`);
-    report.push(`VS Code UI Kind: ${vscode.env.uiKind === vscode.UIKind.Desktop ? "Desktop" : "Web"}`);
-    report.push(`Remote Name: ${vscode.env.remoteName || "N/A"}`); report.push("");
-  }
-
-  private buildDiagReportCopilotStatus(report: string[]): void {
-    report.push("## GitHub Copilot Extension Status");
-    this.addCopilotExtensionInfo(report, vscode.extensions.getExtension("GitHub.copilot"));
-    this.addCopilotChatExtensionInfo(report, vscode.extensions.getExtension("GitHub.copilot-chat"));
-    report.push("");
-  }
-
-  private addCopilotExtensionInfo(report: string[], copilotExtension: vscode.Extension<any> | undefined): void {
-    if (!copilotExtension) { report.push(`GitHub Copilot Extension: Not Installed`); return; }
-    report.push(`GitHub Copilot Extension:`);
-    report.push(`  - Installed: Yes`);
-    report.push(`  - Version: ${copilotExtension.packageJSON.version}`);
-    report.push(`  - Active: ${copilotExtension.isActive ? "Yes" : "No"}`);
-    try {
-      const copilotApi = copilotExtension.exports;
-      if (copilotApi?.status) {
-        const status = copilotApi.status;
-        if (typeof status === "object") { Object.keys(status).forEach((key) => { const value = status[key]; if (value !== undefined && value !== null) { report.push(`  - ${key}: ${value}`); } }); }
-        else { report.push(`  - Status: ${status}`); }
-      }
-    } catch (error) { this.log(`Could not retrieve Copilot tier information: ${error}`); }
-  }
-
-  private addCopilotChatExtensionInfo(report: string[], copilotChatExtension: vscode.Extension<any> | undefined): void {
-    if (!copilotChatExtension) { report.push(`GitHub Copilot Chat Extension: Not Installed`); return; }
-    report.push(`GitHub Copilot Chat Extension:`); report.push(`  - Installed: Yes`);
-    report.push(`  - Version: ${copilotChatExtension.packageJSON.version}`);
-    report.push(`  - Active: ${copilotChatExtension.isActive ? "Yes" : "No"}`);
-  }
-
-  private buildDiagReportBackendConfig(report: string[]): void {
-    report.push("## Backend Configuration");
-    const settings = this.backend?.getSettings();
-    const githubAuthStatus = this.github.getGitHubAuthStatus();
-    report.push(`GitHub Authentication: ${githubAuthStatus.authenticated ? `Authenticated (${githubAuthStatus.username || "unknown"})` : "Not Authenticated"}`);
-    if (settings?.sharingServerEnabled) {
-      report.push(`Team Server: Enabled`); report.push(`  - Server URL: ${settings.sharingServerEndpointUrl || "(not set)"}`);
-      if (!githubAuthStatus.authenticated) { report.push(`  - ⚠️ WARNING: GitHub authentication is required for team server sync`); }
-    } else { report.push(`Team Server: Disabled`); }
-    if (settings?.enabled) { report.push(`Azure Storage: Enabled`); report.push(`  - Storage Account: ${settings.storageAccount || "(not set)"}`); }
-    else { report.push(`Azure Storage: Disabled`); }
-    report.push("");
-  }
-
-  private async buildDiagReportSessionFiles(report: string[]): Promise<void> {
-    report.push("## Session Files Discovery");
-    try {
-      const sessionFiles = await this.sessionDiscovery.getCopilotSessionFiles();
-      report.push(`Total Session Files Found: ${sessionFiles.length}`); report.push("");
-      if (sessionFiles.length > 0) { await this.appendSessionFileListing(report, sessionFiles); }
-      else { this.appendNoSessionFilesMessage(report); }
-      report.push("");
-    } catch (error) { report.push(`Error discovering session files: ${error}`); report.push(""); }
-  }
-
-  private async appendSessionFileListing(report: string[], sessionFiles: string[]): Promise<void> {
-    report.push("Session File Locations (first 20):");
-    const filesToShow = sessionFiles.slice(0, 20);
-    const fileStats = await Promise.all(filesToShow.map(async (file) => { try { const stat = await fs.promises.stat(file); return { file, stat, error: null }; } catch (error) { return { file, stat: null, error }; } }));
-    fileStats.forEach((result, index) => {
-      if (result.stat) { report.push(`  ${index + 1}. ${result.file}`); report.push(`     - Size: ${result.stat.size} bytes`); report.push(`     - Modified: ${result.stat.mtime.toISOString()}`); }
-      else { report.push(`  ${index + 1}. ${result.file}`); report.push(`     - Error: ${result.error}`); }
-    });
-    if (sessionFiles.length > 20) { report.push(`  ... and ${sessionFiles.length - 20} more files`); }
-  }
-
-  private appendNoSessionFilesMessage(report: string[]): void {
-    report.push("No session files found. Possible reasons:");
-    report.push("  - Copilot extensions are not active");
-    report.push("  - No Copilot Chat conversations have been initiated");
-    report.push("  - Sessions stored in unsupported location");
-    report.push("  - Authentication required with GitHub Copilot");
-    if (vscode.env.remoteName === "wsl") {
-      report.push(""); report.push("WSL note: the extension host runs inside WSL and scans both the");
-      report.push("  Linux-side ~/.vscode-server paths and the Windows-side");
-      report.push("  /mnt/c/Users/<you>/AppData/Roaming/Code paths.");
-      report.push("  If /mnt/c is not mounted, Windows-side sessions cannot be read.");
-    }
-  }
-
-  private buildDiagReportCacheStats(report: string[]): void {
-    report.push("## Cache Statistics");
-    report.push(`Cached Session Files: ${this.cacheManager.cache.size}`);
-    report.push(`Cache Storage: Extension Global State`); report.push("");
-    report.push("Cache provides faster loading by storing parsed session data with file modification timestamps.");
-    report.push("Files are only re-parsed when their modification time changes."); report.push("");
-  }
-
-  private async buildDiagReportTokenStats(report: string[]): Promise<void> {
-    report.push("## Token Usage Statistics");
-    try {
-      const sessionFiles = await this.sessionDiscovery.getCopilotSessionFiles();
-      report.push(`Total Session Files Found: ${sessionFiles.length}`); report.push("");
-      const dirCounts = new Map<string, number>();
-      for (const file of sessionFiles) { const parent = require("path").dirname(file); dirCounts.set(parent, (dirCounts.get(parent) || 0) + 1); }
-      if (dirCounts.size > 0) { report.push("Session Files by Directory:"); for (const [dir, count] of dirCounts.entries()) { report.push(`  ${dir}: ${count}`); } report.push(""); }
-      // The per-file listing (and the "no files found" help) is emitted once, by buildDiagReportSessionFiles.
-      report.push("");
-    } catch (error) { report.push(l10n.t('error.calculatingTokenUsageStatistics') + `: ${error}`); report.push(""); }
-  }
-
-  private buildDiagReportFooter(report: string[]): void {
-    report.push("=".repeat(70)); report.push(`Report Generated: ${new Date().toISOString()}`); report.push("=".repeat(70)); report.push("");
-    report.push("This report can be shared with the extension maintainers to help");
-    report.push("troubleshoot issues. No sensitive data from your code is included."); report.push("");
-    report.push("Submit issues at:"); report.push(`${this.getRepositoryUrl()}/issues`);
-  }
-
-
-  public async showDiagnosticReport(): Promise<void> {
-    this.log("🔍 Opening Diagnostic Report");
-    this.navigation.recordViewVisit('diagnostics');
-    if (this.panels.diagnostics) {
-      this.panels.diagnostics.reveal();
-      this.log("🔍 Diagnostic Report revealed (already exists)");
-      this.loadDiagnosticDataInBackground(this.panels.diagnostics);
-      return;
-    }
-    this.panels.diagnostics = vscode.window.createWebviewPanel(
-      "copilotTokenDiagnostics", "Diagnostic Report",
-      { viewColumn: vscode.ViewColumn.One, preserveFocus: false },
-      { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [vscode.Uri.joinPath(this.extensionUri, "dist", "webview")] },
-    );
-    this.log("✅ Diagnostic Report panel created");
-    this.panels.diagnostics.webview.onDidReceiveMessage(async (message) => { await this.handleDiagnosticMessage(message); });
-    this.panels.diagnostics.webview.html = this.getDiagnosticReportHtml(this.panels.diagnostics.webview, "Loading...", [], [], [], null);
-    this.panels.diagnostics.onDidDispose(() => {
-      this.log("🔍 Diagnostic Report closed");
-      this.panels.diagnostics = undefined;
-    });
-    this.loadDiagnosticDataInBackground(this.panels.diagnostics);
-  }
-
-  private async handleDiagnosticMessage(message: any): Promise<void> {
-    if (this.viewRegression.handleLocalViewRegressionMessage(message)) { return; }
-    if (await this.dispatchSharedCommand(message)) { return; }
-    const simpleCommands: Record<string, () => Promise<void>> = {
-      refresh: () => this.dispatch('refresh:diagnostics', () => this.refreshDiagnosticsPanel()),
-      copyReport: () => this.dispatch('copyReport:diagnostics', () => this.diagHandleCopyReport()),
-      openIssue: () => this.dispatch('openIssue:diagnostics', () => this.diagHandleOpenIssue()),
-      clearCache: () => this.dispatch('clearCache:diagnostics', () => this.diagHandleClearCache()),
-			resetInsightsState: () => this.dispatch('resetInsightsState:diagnostics', () => this.insights.resetInsightsState()),
-      configureBackend: () => this.dispatch('configureBackend:diagnostics', () => this.diagHandleConfigureBackend()),
-      configureTeamServer: () => this.dispatch('configureTeamServer:diagnostics', () => this.diagHandleConfigureTeamServer()),
-      openDisplaySettings: () => this.dispatch('openDisplaySettings:diagnostics', () => vscode.commands.executeCommand("workbench.action.openSettings", "aiEngineeringFluency.display")),
-      resetDebugCounters: () => this.dispatch('resetDebugCounters:diagnostics', () => this.diagHandleResetDebugCounters()),
-      resetDiscoveredEditors: () => this.dispatch('resetDiscoveredEditors:diagnostics', () => this.diagHandleResetDiscoveredEditors()),
-      authenticateGitHub: () => this.dispatch('authenticateGitHub:diagnostics', () => this.diagHandleGitHubAuth(true)),
-      signOutGitHub: () => this.dispatch('signOutGitHub:diagnostics', () => this.diagHandleGitHubAuth(false)),
-      pickFolder: () => this.dispatch('pickFolder:diagnostics', () => this.diagHandlePickFolder()),
-      analyzeFolder: () => this.dispatch('analyzeFolder:diagnostics', () => this.diagHandleAnalyzeFolder(message)),
-      analyzeModelUsage: () => this.diagHandleAnalyzeModelUsage(message),
-    };
-    if (simpleCommands[message.command]) { await simpleCommands[message.command](); return; }
-    await this.handleDiagnosticConditionalCommand(message);
-  }
-
-  private async refreshDiagnosticsPanel(): Promise<void> {
-    const panel = this.panels.diagnostics;
-    if (!panel) { return; }
-    this.log("🔄 Refreshing Diagnostic Report");
-    await this.updateTokenStats();
-    await this.loadDiagnosticDataInBackground(panel);
-  }
-
-  private async handleDiagnosticConditionalCommand(message: any): Promise<void> {
-    switch (message.command) {
-      case "reportNewEditorPath":
-        if (message.path) { await this.dispatch('reportNewEditorPath:diagnostics', () => this.diagHandleReportNewEditorPath(message.path)); } break;
-      case "openSessionFile":
-        { const file = await this.checkWebviewSessionFile(message.file, 'openSessionFile:diagnostics'); if (file) { await this.dispatch('openSessionFile:diagnostics', async () => { try { await this.showLogViewer(file); } catch { vscode.window.showErrorMessage("Could not open log viewer: " + file); } }); } } break;
-      case "openFormattedJsonlFile":
-        { const file = await this.checkWebviewSessionFile(message.file, 'openFormattedJsonlFile:diagnostics'); if (file) { await this.dispatch('openFormattedJsonlFile:diagnostics', () => this.diagHandleOpenFormattedJsonlFile(file)); } } break;
-      case "revealPath":
-        if (message.path) { await this.dispatch('revealPath:diagnostics', () => this.diagHandleRevealPath(message.path)); } break;
-      default:
-        await this.handleDiagnosticTypedCommand(message); break;
-    }
-  }
-
-  private async handleDiagnosticTypedCommand(message: any): Promise<void> {
-    switch (message.command) {
-      case "updateDisplaySetting":
-        if (typeof message.key === 'string' && message.value !== undefined) { await this.dispatch('updateDisplaySetting:diagnostics', () => this.diagHandleUpdateDisplaySetting(message.key, message.value)); } break;
-      case "setDebugCounter":
-        if (isWebviewDebugCounterUpdate(message.key, message.value)) { await this.dispatch('setDebugCounter:diagnostics', () => this.diagHandleSetDebugCounter(message.key, message.value)); } break;
-      case "setDebugFlag":
-        if (isWebviewDebugFlagUpdate(message.key, message.value)) { await this.dispatch('setDebugFlag:diagnostics', () => this.diagHandleSetDebugFlag(message.key, message.value)); } break;
-    }
-  }
-
-  /** The report as it may be shared (see diagnosticReportRedaction.ts); the panel keeps the full text. */
-  private shareableDiagnosticReport(): string {
-    return redactDiagnosticReportForHost(this.lastDiagnosticReport, [vscode.env.machineId, vscode.env.sessionId, this.github.getGitHubAuthStatus().username]);
-  }
-
-  private async diagHandleCopyReport(): Promise<void> {
-    await vscode.env.clipboard.writeText(this.shareableDiagnosticReport());
-    vscode.window.showInformationMessage("Diagnostic report copied to clipboard");
-  }
-
-  private async diagHandleOpenIssue(): Promise<void> {
-    await vscode.env.clipboard.writeText(this.shareableDiagnosticReport());
-    vscode.window.showInformationMessage("Diagnostic report copied to clipboard. Please paste it into the GitHub issue.");
-    const shortBody = encodeURIComponent("The diagnostic report has been copied to the clipboard. Please paste it below.");
-    await vscode.env.openExternal(vscode.Uri.parse(`${this.getRepositoryUrl()}/issues/new?body=${shortBody}`));
-  }
-
-  private async diagHandleReportNewEditorPath(rawPath: string): Promise<void> {
-    const home = os.homedir();
-    const anonymizedPath = rawPath.startsWith(home) ? rawPath.replace(home, '~') : rawPath;
-    const title = encodeURIComponent('New editor support: unknown session path found');
-    const body = encodeURIComponent(['## Unknown editor session path found', '', 'The extension found a session file at a path it does not recognise:', '', '```', anonymizedPath, '```', '', '**Which editor or tool does this path belong to?**', '', 'Please describe the editor/tool and how you installed it so we can add support for it.'].join('\n'));
-    await vscode.env.openExternal(vscode.Uri.parse(`${this.getRepositoryUrl()}/issues/new?title=${title}&body=${body}&labels=${encodeURIComponent('new-editor-support')}`));
-  }
-
-  private async diagHandleOpenFormattedJsonlFile(file: string): Promise<void> {
-    try {
-      await this.showFormattedJsonlFile(file);
-    } catch (err) {
-      const errorMsg = err instanceof Error ? err.message : String(err);
-      vscode.window.showErrorMessage("Could not open formatted file: " + file + " (" + errorMsg + ")");
-    }
-  }
-
-  private async diagHandleRevealPath(pathToReveal: string): Promise<void> {
-    try {
-      const checked = checkWebviewLocalPath(pathToReveal, "revealPath", m => this.log(m));
-      if (!checked) { return; }
-      const normalized = path.normalize(checked);
-      let isDirectory = false;
-      try {
-        isDirectory = (await fs.promises.stat(normalized)).isDirectory();
-      } catch (err) {
-        // Only a genuinely missing path is "gone"; permission/IO errors fall through to the reveal attempt.
-        const code = (err as NodeJS.ErrnoException)?.code;
-        if (code === "ENOENT" || code === "ENOTDIR") {
-          vscode.window.showWarningMessage(l10n.t('usage.worktreeCleanup.revealMissing', normalized));
-          return;
-        }
-      }
-      // revealFileInOS works for folders and files alike (openExternal on a folder URI is silently ignored on
-      // some hosts). The openExternal fallback is folders only: on a file it would launch it with its default app.
-      try {
-        await vscode.commands.executeCommand("revealFileInOS", vscode.Uri.file(normalized));
-      } catch {
-        if (isDirectory) { await vscode.env.openExternal(vscode.Uri.file(normalized)); }
-      }
-    } catch {
-      vscode.window.showErrorMessage("Could not reveal: " + pathToReveal);
-    }
-  }
-
-  private async diagHandleClearCache(): Promise<void> {
-    this.log("clearCache message received from diagnostics webview");
-    await this.clearCache();
-    if (this.panels.diagnostics) {
-      this.panels.diagnostics.webview.postMessage({ command: "cacheCleared" });
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      await this.showDiagnosticReport();
-    }
-  }
-
-  private async diagHandleConfigureBackend(): Promise<void> {
-    try {
-      await vscode.commands.executeCommand("aiEngineeringFluency.configureBackend");
-    } catch {
-      void (async () => {
-        const openSettings = l10n.t('button.openSettings');
-        const choice = await vscode.window.showInformationMessage(l10n.t('backendConfigMessage'), openSettings);
-        if (choice === openSettings) { void vscode.commands.executeCommand("workbench.action.openSettings", "aiEngineeringFluency.backend"); }
-      })();
-    }
-  }
-
-  private async diagHandleConfigureTeamServer(): Promise<void> {
-    try {
-      await vscode.commands.executeCommand("aiEngineeringFluency.configureTeamServer");
-    } catch {
-      void (async () => {
-        const openSettings = l10n.t('button.openSettings');
-        const choice = await vscode.window.showInformationMessage(l10n.t('teamServerConfigMessage'), openSettings);
-        if (choice === openSettings) { void vscode.commands.executeCommand("workbench.action.openSettings", "aiEngineeringFluency.backend.sharingServer"); }
-      })();
-    }
-  }
-
-  private async diagHandleUpdateDisplaySetting(key: string, value: any): Promise<void> {
-    const fullKeyMap: Record<string, string> = {
-      'display.statusBar.showTokens': 'aiEngineeringFluency.display.statusBar.showTokens',
-      'display.statusBar.showCost': 'aiEngineeringFluency.display.statusBar.showCost',
-      'display.statusBar.monthlyBudget': 'aiEngineeringFluency.display.statusBar.monthlyBudget',
-    };
-    const fullKey = fullKeyMap[key];
-    if (!fullKey) { return; }
-    let sanitised: any = value;
-    if (key === 'display.statusBar.monthlyBudget') {
-      const n = typeof value === 'number' ? value : parseFloat(value);
-      sanitised = isNaN(n) ? 0 : Math.min(99999, Math.max(0, Math.round(n * 100) / 100));
-    }
-    await vscode.workspace.getConfiguration().update(fullKey, sanitised, vscode.ConfigurationTarget.Global);
-  }
-
-  private async diagHandleResetDebugCounters(): Promise<void> {
-    await this.context.globalState.update('extension.openCount', 0);
-    await this.context.globalState.update('extension.unknownMcpOpenCount', 0);
-    await this.context.globalState.update('news.fluencyScoreBanner.v1.dismissed', false);
-    await this.context.globalState.update('news.unknownMcpTools.dismissedVersion', undefined);
-    await this.context.globalState.update('news.efficiencyTab.v1.dismissed', false);
-    vscode.window.showInformationMessage('Debug counters and dismissed flags have been reset.');
-    await this.showDiagnosticReport();
-  }
-
-  private async diagHandleResetDiscoveredEditors(): Promise<void> {
-    await this.context.globalState.update(StartupNotices.SEEN_EDITORS_STATE_KEY, undefined);
-    await this.context.globalState.update(StartupNotices.NOTIFIED_EDITORS_STATE_KEY, undefined);
-    vscode.window.showInformationMessage('Discovered editor tracking has been reset.');
-    await this.showDiagnosticReport();
-  }
-
-  private async diagHandleSetDebugCounter(key: string, value: number): Promise<void> {
-    await this.context.globalState.update(key, value);
-    vscode.window.showInformationMessage(`Set ${key} = ${value}`);
-    await this.showDiagnosticReport();
-  }
-
-  private async diagHandleSetDebugFlag(key: string, value: boolean): Promise<void> {
-    await this.context.globalState.update(key, value);
-    vscode.window.showInformationMessage(`Set ${key} = ${value}`);
-    await this.showDiagnosticReport();
-  }
-
-  private async diagHandleGitHubAuth(signIn: boolean): Promise<void> {
-    if (signIn) { await this.github.authenticateWithGitHub(); } else { await this.github.signOutFromGitHub(); }
-    if (this.panels.diagnostics) {
-      this.panels.diagnostics.webview.postMessage({ command: 'githubAuthUpdated', githubAuth: this.github.getGitHubAuthStatus() });
-    }
-  }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-  private async diagHandlePickFolder(): Promise<void> {
-    const uris = await vscode.window.showOpenDialog({ canSelectFiles: false, canSelectFolders: true, canSelectMany: false, openLabel: "Select Folder to Analyze" });
-    if (uris && uris.length > 0 && this.panels.diagnostics && isPanelOpen(this.panels.diagnostics)) {
-      this.panels.diagnostics.webview.postMessage({ command: "folderPicked", folderPath: uris[0].fsPath });
-    }
-  }
-
-  private async diagHandleAnalyzeFolder(message: any): Promise<void> {
-    const { folderPath, toolType } = message as { folderPath: string; toolType: string };
-    const effectiveToolType = toolType ?? "auto";
-    if (!folderPath) {
-      if (this.panels.diagnostics && isPanelOpen(this.panels.diagnostics)) {
-        this.panels.diagnostics.webview.postMessage({ command: "folderAnalysisResult", error: "No folder path provided.", files: [], totalScanned: 0, parseErrors: 0, truncated: false, folderPath: "", toolType: effectiveToolType });
-      }
-      return;
-    }
-    try {
-      await fs.promises.access(folderPath);
-    } catch {
-      if (this.panels.diagnostics && isPanelOpen(this.panels.diagnostics)) {
-        this.panels.diagnostics.webview.postMessage({ command: "folderAnalysisResult", error: `Folder not found or not accessible: ${folderPath}`, files: [], totalScanned: 0, parseErrors: 0, truncated: false, folderPath, toolType: effectiveToolType });
-      }
-      return;
-    }
-    if (this.panels.diagnostics) { await this.analyzeFolderPath(this.panels.diagnostics, folderPath, effectiveToolType); }
-  }
-
-  /** Merge one file's per-model usage entries into the running aggregate. */
-  private static mergeModelUsageEntry(aggregated: ModelUsage, model: string, usage: ModelUsage[ModelId]): void {
-    if (!aggregated[model]) { aggregated[model] = { inputTokens: 0, outputTokens: 0, cachedReadTokens: 0, cacheCreationTokens: 0, cacheCreation1hTokens: 0, sessions: 0 }; }
-    addModelUsage(aggregated, { [model]: { ...usage, sessions: 0 } });
-  }
-
-  /** Aggregate per-model usage (and per-model session counts) across a set of session files with modelUsage data. */
-  private aggregateModelUsage(matching: SessionFileDetails[]): { aggregated: ModelUsage; filesWithUsage: number; sessionCounts: Record<string, number> } {
-    const aggregated: ModelUsage = {};
-    const sessionCounts: Record<string, number> = {};
-    let filesWithUsage = 0;
-    for (const f of matching) {
-      if (!f.modelUsage) { continue; }
-      filesWithUsage++;
-      for (const [model, usage] of Object.entries(f.modelUsage)) {
-        CopilotTokenTracker.mergeModelUsageEntry(aggregated, model, usage);
-        sessionCounts[model] = (sessionCounts[model] || 0) + 1;
-      }
-    }
-    return { aggregated, filesWithUsage, sessionCounts };
-  }
-
-  /**
-   * Aggregates per-model token usage (and estimated cost) across every session file in the
-   * chosen range, optionally filtered to a single editor. Reuses the same
-   * modelUsage data + calculateEstimatedCost() the dashboard uses, so the breakdown a
-   * user sees here matches what drove their cost figures — useful for self-diagnosing
-   * "why does my cost look wrong" reports without a separate script.
-   *
-   * Note on Copilot CLI: "0 files with model attribution" for this editor is often
-   * expected, not a bug. Copilot CLI has two storage backends — events.jsonl (project/
-   * worktree sessions, rich per-model data) and session-store.db (chat-only sessions
-   * with no workspace). The DB schema has no model/token columns at all, so
-   * CopilotCliAdapter.getModelUsage() legitimately returns {} for those files — see the
-   * comment there for the verified schema. A mixed editor total can therefore show many
-   * "matched, 0 attributed" files simply because a large fraction are DB-only sessions.
-   *
-   * Not behind dispatch(): its in-flight guard would drop a range change made during a slow scan,
-   * and the view would never get the answer it is waiting for. The newest request wins instead.
-   */
-  private async diagHandleAnalyzeModelUsage(message: any): Promise<void> {
-    const editor = typeof message?.editor === 'string' && message.editor ? message.editor : 'all';
-    const timeRange = typeof message?.timeRange === 'string' && message.timeRange ? message.timeRange : 'all';
-    const panel = this.panels.diagnostics;
-    if (!panel || !isPanelOpen(panel)) { return; }
-
-    if (!this.diagnosticsHasLoadedFiles) {
-      panel.webview.postMessage({
-        command: 'modelUsageResult', editor, timeRange, fileCount: 0, filesWithUsage: 0, rows: [], totalCost: 0, stillLoading: true,
-      });
-      return;
-    }
-
-    const scanId = ++this.pricingCheckScanId;
-    const isCurrent = () => scanId === this.pricingCheckScanId && isPanelOpen(panel);
-    const scan = await _scanPricingCheckFiles({
-      listSessionFiles: () => this.sessionDiscovery.getCopilotSessionFiles(),
-      statSessionFile: (file) => this.statSessionFile(file),
-      getSessionFileDetails: (file, stat) => this.getSessionFileDetails(file, stat),
-      isCancelled: () => !isCurrent(),
-      onProgress: (processed, total) => panel.webview.postMessage({ command: 'modelUsageScanProgress', processed, total }),
-    }, timeRange).catch((error) => {
-      this.error('Error scanning session files for the Pricing Check:', error);
-      if (isCurrent()) { panel.webview.postMessage({ command: 'modelUsageResult', editor, timeRange, scanFailed: true }); }
-      return null;
-    });
-    if (!scan) { return; }
-
-    const matching = editor === 'all' ? scan.files : scan.files.filter(f => (f.editorSource || 'Unknown') === editor);
-    const { aggregated, filesWithUsage, sessionCounts } = this.aggregateModelUsage(matching);
-
-    const rows = Object.entries(aggregated).map(([model, usage]) => ({
-      model,
-      sessionCount: sessionCounts[model] || 0,
-      inputTokens: usage.inputTokens,
-      outputTokens: usage.outputTokens,
-      cachedReadTokens: usage.cachedReadTokens || 0,
-      cacheCreationTokens: usage.cacheCreationTokens || 0,
-      cacheCreation1hTokens: usage.cacheCreation1hTokens || 0,
-      estimatedCost: this.calculateEstimatedCost({ [model]: usage }),
-    })).sort((a, b) => b.estimatedCost - a.estimatedCost);
-
-    const totalCost = this.calculateEstimatedCost(aggregated);
-    // Only Anthropic/Claude models expose a 1-hour cache-TTL pricing tier. If none of the
-    // models in this result set have that pricing field, the column would always be a
-    // wall of zeros for this provider — hide it instead of showing dead data.
-    const supportsCache1h = Object.keys(aggregated).some(model => this.modelPricing[model]?.cacheCreation1hCostPerMillion !== undefined);
-
-    panel.webview.postMessage({
-      command: 'modelUsageResult',
-      editor,
-      timeRange,
-      fileCount: matching.length,
-      filesWithUsage,
-      rows,
-      totalCost,
-      supportsCache1h,
-      unreadableCount: scan.unreadableCount,
-      editorCounts: _countFilesByEditor(scan.files),
-    });
-  }
-
-  /**
-   * Computes time-to-first-token averages (overall and per model) bucketed by day/week/month,
-   * for the Efficiency > TTFT tab. Reads every session's debug log fresh on each request rather
-   * than persisting samples in the session cache — TTFT is not something the dashboard's
-   * cost/token numbers depend on, so it doesn't warrant a session-cache schema change. The scan
-   * range comes from the tab's own picker (default 14 days, up to "all time"). See
-   * collectTtftSamples() for the scan and docs/logFilesSchema/vscode-chat-debug-log-format.md
-   * for what attrs.ttft is and isn't.
-   *
-   * Not behind dispatch(): its in-flight guard would drop a range change made during a slow scan,
-   * and the view would never get the answer it is waiting for.
-   */
-  private async handleAnalyzeTtft(message: any): Promise<void> {
-    const granularity: TtftGranularity = message?.granularity === 'week' || message?.granularity === 'month' ? message.granularity : 'day';
-    const scanRange: TtftScanRange = message?.scanRange === '30d' || message?.scanRange === '90d' || message?.scanRange === '180d' || message?.scanRange === '365d' || message?.scanRange === 'all'
-      ? message.scanRange
-      : '14d';
-    const { samples, fileCount } = await this.collectTtftSamples(scanRange).catch((error) => {
-      this.error('Error scanning debug logs for TTFT:', error);
-      return { samples: [] as TtftSample[], fileCount: 0 };
-    });
-    const buckets = _buildTtftBuckets(samples, granularity);
-    const series = _buildTtftModelSeries(buckets);
-
-    // The view drops an answer for a selection it no longer shows, so a replaced document is safe.
-    this.panels.efficiency?.webview.postMessage({
-      command: 'ttftResult',
-      granularity,
-      scanRange,
-      buckets: buckets.map(b => ({ key: b.key, label: b.label, avgSeconds: b.avgSeconds, count: b.count })),
-      series,
-      sampleCount: samples.length,
-      fileCount,
-    });
-  }
-
-  /**
-   * For every Copilot CLI session the OpenTelemetry file export covers: what each exact source
-   * (billing table, OTel export, the session's own file) counted and which one is reported.
-   * Powers the diagnostics "Usage Sources" tab; see src/copilotCliUsageComparisonBuilder.ts.
-   */
-  private computeCopilotCliOtelComparison(sessionFiles: string[]): Promise<CopilotCliUsageComparison> {
-    return computeCopilotCliUsageComparison(sessionFiles, { statMtime: async (file) => (await this.statSessionFile(file)).mtime });
-  }
-
-  /** Computes the Copilot CLI OTel comparison, swallowing errors — this is an optional diagnostics enrichment. */
-  private async tryComputeCopilotCliOtelComparison(sessionFiles: string[]): Promise<CopilotCliUsageComparison | null> {
-    try {
-      return await this.computeCopilotCliOtelComparison(sessionFiles);
-    } catch (error) {
-      this.warn(`Failed to compute Copilot CLI OTel comparison: ${error}`);
-      return null;
-    }
-  }
-
-  /**
-   * Computes Backend Storage + GitHub Auth status and posts it to the webview immediately.
-   * These are cheap relative to the stats/usage-analysis/report pipeline, so sending them early
-   * lets the Settings > Backend Storage tab populate right away instead of showing a "not
-   * available" placeholder for the several seconds the rest of diagnostics load takes.
-   * Returns backendStorageInfo/githubAuthStatus so the caller can reuse them in the final
-   * diagnosticDataLoaded message.
-   */
-  private async sendBackendStorageInfoEarly(
-    panel: vscode.WebviewPanel,
-  ): Promise<{
-    backendStorageInfo: any;
-    githubAuthStatus: { authenticated: boolean; username?: string };
-  }> {
-    const backendStorageInfo = await this.getBackendStorageInfo();
-    this.log(
-      `Backend storage info retrieved: azure.enabled=${backendStorageInfo.azure?.enabled}, azure.configured=${backendStorageInfo.azure?.isConfigured}, teamServer.enabled=${backendStorageInfo.teamServer?.enabled}, teamServer.configured=${backendStorageInfo.teamServer?.isConfigured}`,
-    );
-    const githubAuthStatus = this.github.getGitHubAuthStatus();
-    if (isPanelOpen(panel)) {
-      panel.webview.postMessage({
-        command: "backendStorageInfoLoaded",
-        backendStorageInfo,
-        githubAuth: githubAuthStatus,
-      });
-    }
-    return { backendStorageInfo, githubAuthStatus };
-  }
-
-
-
-  /**
-   * Load all diagnostic data in the background and update the webview progressively.
-   */
-  private async loadDiagnosticDataInBackground(
-    panel: vscode.WebviewPanel,
-  ): Promise<void> {
-    try {
-      this.log("🔄 Loading diagnostic data in background...");
-
-      if (this.github._sessionRestorePromise) {
-        await this.github._sessionRestorePromise;
-      }
-
-      const { backendStorageInfo, githubAuthStatus } = await this.sendBackendStorageInfoEarly(panel);
-
-      if (!this.currentDetailedStats) {
-        this.log(
-          "⚡ No cached stats found - forcing initial stats calculation to populate cache...",
-        );
-        await this.updateTokenStats(true);
-        this.log("✅ Cache populated, proceeding with diagnostics load");
-      }
-
-      if (!this.currentUsageAnalysisStats) {
-        this.log("⚡ No usage analysis stats cached - computing for tool analysis tab...");
-        await this.calculateUsageAnalysisStats(false);
-        this.log("✅ Usage analysis stats computed");
-      }
-
-      const report = await this.generateDiagnosticReport();
-      this.lastDiagnosticReport = report;
-
-      const sessionFiles = await this.sessionDiscovery.getCopilotSessionFiles();
-      const sessionFileData = await this.getSessionFilePreviewData(sessionFiles);
-      const sessionFolders = this.buildSessionFolderData(sessionFiles);
-      const candidatePaths = this.sessionDiscovery.getDiagnosticCandidatePaths();
-      const otelComparison = await this.tryComputeCopilotCliOtelComparison(sessionFiles);
-
-      if (!isPanelOpen(panel)) {
-        this.log("Diagnostic panel closed during data load, aborting update");
-        return;
-      }
-
-      this.log(
-        `Sending backend info to webview: ${backendStorageInfo ? "present" : "missing"}`,
-      );
-      panel.webview.postMessage(buildDiagnosticDataLoadedMessage({
-        report,
-        sessionFiles: sessionFileData,
-        sessionFolders,
-        candidatePaths,
-        backendStorageInfo,
-        githubAuth: githubAuthStatus,
-        accountBudgets: this.github._accountBudgets,
-        quotaEntitlements: this.github._copilotQuotaEntitlements,
-        otelComparison,
-      }));
-
-      this.log("✅ Diagnostic data loaded and sent to webview");
-
-      this.loadSessionFilesInBackground(panel, sessionFiles);
-    } catch (error) {
-      this.error(`Failed to load diagnostic data: ${error}`);
-      if (isPanelOpen(panel)) {
-        panel.webview.postMessage({
-          command: "diagnosticDataError",
-          error: String(error),
-        });
-      }
-    }
-  }
-
-  private async getSessionFilePreviewData(sessionFiles: string[]): Promise<{ file: string; size: number; modified: string }[]> {
-    const sessionFileData: { file: string; size: number; modified: string }[] = [];
-    for (const file of sessionFiles.slice(0, 20)) {
-      try {
-        const stat = await this.statSessionFile(file);
-        sessionFileData.push({ file, size: stat.size, modified: stat.mtime.toISOString() });
-      } catch {
-        // Skip inaccessible files
-      }
-    }
-    return sessionFileData;
-  }
-
-  private buildSessionFolderData(sessionFiles: string[]): SessionFolderEntry[] {
-    return buildSharedSessionFolderData(sessionFiles, { findEcosystem: (f) => this.findEcosystem(f), homeDir: os.homedir() });
-  }
-
-
-  /**
-   * Load session file details in the background and send to webview.
-   */
-  private async loadSessionFilesInBackground(panel: vscode.WebviewPanel, sessionFiles: string[]): Promise<void> {
-    const fourteenDaysAgo = new Date();
-    fourteenDaysAgo.setDate(fourteenDaysAgo.getDate() - 14);
-    const detailedSessionFiles: SessionFileDetails[] = [];
-    const initialCacheHits = this._cacheHits;
-    const initialCacheMisses = this._cacheMisses;
-    const filesToProcess = await this.selectSessionFilesRoundRobin(sessionFiles, fourteenDaysAgo.getTime());
-    const total = filesToProcess.length;
-    let processed = 0;
-    let lastProgressPost = Date.now();
-    for (const file of filesToProcess) {
-      if (!isPanelOpen(panel)) { this.log("Diagnostic panel closed, stopping background load"); return; }
-      try {
-        const details = await this.getSessionFileDetails(file);
-        const lastActivity = details.lastInteraction ? new Date(details.lastInteraction) : new Date(details.modified);
-        if (lastActivity >= fourteenDaysAgo) { detailedSessionFiles.push(details); }
-      } catch { /* Skip inaccessible files */ }
-      processed++;
-      // Throttle progress updates to ~5/sec so large scans don't flood the webview with messages.
-      const now = Date.now();
-      if (now - lastProgressPost >= 200 || processed === total) {
-        lastProgressPost = now;
-        panel.webview.postMessage({ command: "sessionFilesLoadProgress", processed, total });
-      }
-      await yieldToEventLoop();
-    }
-    await enrichCopilotSessionHierarchy(this.copilotAppData, f => this.extractCopilotCliUuid(f), detailedSessionFiles);
-    await enrichPiSessionHierarchy(detailedSessionFiles);
-    await enrichVibeSessionHierarchy(this.mistralVibe, detailedSessionFiles);
-    await this.sendBgLoadResults(panel, detailedSessionFiles, initialCacheHits, initialCacheMisses);
-  }
-
-  /**
-   * Extract the Copilot CLI events.jsonl UUID from a session file path.
-   * Handles both:
-   *   - ~/.copilot/session-state/{uuid}/events.jsonl  → returns the uuid directory name
-   *   - ~/.copilot/session-store.db#{uuid}           → returns the uuid after '#'
-   * Returns null for all other session types.
-   */
-  private extractCopilotCliUuid(sessionFile: string): string | null {
-    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    // Virtual DB path: .../session-store.db#uuid
-    if (sessionFile.includes('session-store.db#')) {
-      const uuid = sessionFile.split('session-store.db#')[1] ?? '';
-      return UUID_RE.test(uuid) ? uuid : null;
-    }
-    // events.jsonl path: .../session-state/{uuid}/events.jsonl
-    if (sessionFile.includes('session-state')) {
-      const uuid = path.basename(path.dirname(sessionFile));
-      return UUID_RE.test(uuid) ? uuid : null;
-    }
-    return null;
-  }
-
-  /**
-   * Groups stat'd session files by editor, sorted most-recent-first within each
-   * group, filtered to those newer than `cutoffMs`. Helper for
-   * selectSessionFilesRoundRobin() below.
-   */
-  private groupSessionFilesByEditor(
-    withStats: ({ file: string; mtime: number } | null)[],
-    cutoffMs: number
-  ): Map<string, { file: string; mtime: number }[]> {
-    const byEditor = new Map<string, { file: string; mtime: number }[]>();
-    for (const entry of withStats) {
-      if (!entry || entry.mtime < cutoffMs) { continue; }
-      const editor = this.detectEditorSource(entry.file) || 'Unknown';
-      if (!byEditor.has(editor)) { byEditor.set(editor, []); }
-      byEditor.get(editor)!.push(entry);
-    }
-    for (const list of byEditor.values()) { list.sort((a, b) => b.mtime - a.mtime); }
-    return byEditor;
-  }
-
-  /**
-   * Selects up to 500 session files, within the last 14 days, round-robin across
-   * editors (most-recent-first within each editor) instead of a flat global
-   * mtime sort.
-   *
-   * Why: a flat "top 500 by mtime across all editors" sort lets a single
-   * high-volume editor crowd out every other editor entirely once its file
-   * count exceeds 500 — this starved the Diagnostics screen's session cache
-   * (Session Files list + Model Usage dropdown) of any files from lower-volume
-   * editors (e.g. Claude Code) whenever a heavier editor (e.g. Copilot CLI, with
-   * thousands of sessions) dominated the global sort. Round-robining by editor
-   * guarantees every discovered editor gets fair representation up to the cap.
-   */
-  private async selectSessionFilesRoundRobin(sessionFiles: string[], cutoffMs: number): Promise<string[]> {
-    const withStats = await Promise.all(
-      sessionFiles.map(async (file) => {
-        try { const stat = await this.statSessionFile(file); return { file, mtime: stat.mtime.getTime() }; }
-        catch { return null; }
-      })
-    );
-    const byEditor = this.groupSessionFilesByEditor(withStats, cutoffMs);
-    return roundRobinSelect(byEditor, 500);
-  }
-
-  private async sendBgLoadResults(panel: vscode.WebviewPanel, detailedSessionFiles: SessionFileDetails[], initialCacheHits: number, initialCacheMisses: number): Promise<void> {
-    try {
-      if (panel === this.panels.diagnostics) { this.diagnosticsCachedFiles = detailedSessionFiles; }
-      const withRepo = detailedSessionFiles.filter((s) => s.repository).length;
-      this.log(`📊 Sending ${detailedSessionFiles.length} sessions to diagnostics (${withRepo} with repository info)`);
-      await panel.webview.postMessage({ command: "sessionFilesLoaded", detailedSessionFiles });
-      const cacheHits = this._cacheHits - initialCacheHits;
-      const cacheMisses = this._cacheMisses - initialCacheMisses;
-      const totalAccesses = cacheHits + cacheMisses;
-      const hitRate = totalAccesses > 0 ? ((cacheHits / totalAccesses) * 100).toFixed(1) : "0.0";
-      this.log(`Loaded ${detailedSessionFiles.length} session files in background (Cache: ${cacheHits} hits, ${cacheMisses} misses, ${hitRate}% hit rate)`);
-      if (panel === this.panels.diagnostics) { this.diagnosticsHasLoadedFiles = true; }
-      await this.worktrees.discoverAndSendWorktreeRoots(detailedSessionFiles);
-    } catch { this.log("Could not send session files to panel (may be closed)"); }
-  }
-
-  /**
-   * Analyze a custom folder for session files belonging to any of the supported AI tools.
-   * Scans recursively up to depth 5, max 500 files.
-   * Does NOT touch the cache — reads each file once and counts its interactions and estimates its tokens
-   * from that content (off the host thread: these are arbitrary user-selected files, any of which can be large).
-   */
-  private async analyzeFolderPath(panel: vscode.WebviewPanel, folderPath: string, toolType: string): Promise<void> {
-    const { allowJson, allowJsonl } = this.resolveFolderScanOptions(toolType);
-    const ctx = { results: [] as Array<{ file: string; size: number; modified: string; interactions: number; tokens: number; actualTokens: number }>, totalScanned: 0, parseErrors: 0, truncated: false };
-    await this.scanFolderRecursive(folderPath, 0, allowJson, allowJsonl, ctx);
-    if (isPanelOpen(panel)) {
-      panel.webview.postMessage({ command: "folderAnalysisResult", files: ctx.results, totalScanned: ctx.totalScanned, parseErrors: ctx.parseErrors, truncated: ctx.truncated, folderPath, toolType });
-    }
-  }
-
-  private resolveFolderScanOptions(toolType: string): { allowJson: boolean; allowJsonl: boolean } {
-    const jsonOnly = ["claude-code", "gemini-cli"];
-    const jsonlOnly = ["continue", "opencode", "mistral-vibe", "claude-desktop"];
-    if (jsonOnly.includes(toolType)) { return { allowJson: false, allowJsonl: true }; }
-    if (jsonlOnly.includes(toolType)) { return { allowJson: true, allowJsonl: false }; }
-    return { allowJson: true, allowJsonl: true };
-  }
-
-  private async scanFolderRecursive(dir: string, depth: number, allowJson: boolean, allowJsonl: boolean, ctx: { results: Array<{ file: string; size: number; modified: string; interactions: number; tokens: number; actualTokens: number }>; totalScanned: number; parseErrors: number; truncated: boolean }): Promise<void> {
-    const MAX_FILES = 500; const MAX_DEPTH = 5;
-    if (ctx.totalScanned >= MAX_FILES) { ctx.truncated = true; return; }
-    if (depth > MAX_DEPTH) { return; }
-    let entries: fs.Dirent[];
-    try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); } catch { return; }
-    for (const entry of entries) {
-      if (ctx.totalScanned >= MAX_FILES) { ctx.truncated = true; break; }
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) { await this.scanFolderRecursive(full, depth + 1, allowJson, allowJsonl, ctx); }
-      else if (entry.isFile()) {
-        const isJson = entry.name.endsWith(".json"); const isJsonl = entry.name.endsWith(".jsonl");
-        if ((isJson && allowJson) || (isJsonl && allowJsonl)) { await this.scanFolderFile(full, ctx); }
-      }
-    }
-  }
-
-  private async scanFolderFile(full: string, ctx: { results: Array<{ file: string; size: number; modified: string; interactions: number; tokens: number; actualTokens: number }>; totalScanned: number; parseErrors: number }): Promise<void> {
-    ctx.totalScanned++;
-    // Open once and stat/read the same file handle (not the path) so the file
-    // can't change between the size/mtime check and the read (TOCTOU race).
-    let handle: fs.promises.FileHandle;
-    try {
-      handle = await fs.promises.open(full, "r");
-    } catch {
-      ctx.parseErrors++;
-      return;
-    }
-    try {
-      const stat = await handle.stat();
-      let content: string;
-      try {
-        content = await handle.readFile("utf8");
-      } catch {
-        ctx.parseErrors++;
-        ctx.results.push({ file: full, size: stat.size, modified: stat.mtime.toISOString(), interactions: 0, tokens: 0, actualTokens: 0 });
-        return;
-      }
-      const { interactions, tokenResult } = await this.quickAnalyzeSessionContent(full, content, stat.mtimeMs, stat.size);
-      ctx.results.push({ file: full, size: stat.size, modified: stat.mtime.toISOString(), interactions, tokens: tokenResult.tokens, actualTokens: tokenResult.actualTokens });
-    } finally {
-      await handle.close();
-      await yieldToEventLoop();
-    }
-  }
-
-  /**
-   * Get backend storage information for diagnostics
-   */
-  private async getBackendStorageInfo(): Promise<any> {
-    const config = vscode.workspace.getConfiguration("aiEngineeringFluency");
-    const settings = this.backend?.getSettings();
-    const azureSettings = this.extractAzureStorageSettings(settings, config);
-    const teamSettings = this.extractTeamServerSettings(settings, azureSettings.sharingProfile);
-    // Azure Storage and the Team Server sync independently of each other, so each tracks its
-    // own "last successful sync" timestamp rather than sharing a single value.
-    const azureLastSyncAt = this.context.globalState.get<number>("backend.azureLastSyncAt");
-    const azureLastSyncTime = azureLastSyncAt ? new Date(azureLastSyncAt).toISOString() : null;
-    // Deliberately not the legacy "backend.sharingServerLastSyncAt": older versions wrote
-    // that key from both the rollup and the fluency-score upload, so a value left behind
-    // by a score upload would be displayed here as a confirmed usage sync and would keep
-    // a failing rollup upload hidden after upgrade. The rollup marker starts fresh.
-    const teamLastSyncAt = this.context.globalState.get<number>("backend.sharingServerRollupLastSyncAt");
-    const teamLastSyncTime = teamLastSyncAt ? new Date(teamLastSyncAt).toISOString() : null;
-    // The rollup upload and the fluency-score upload run on different schedules and
-    // fail independently, so each tracks its own timestamp. Sharing one let a
-    // succeeding score upload hide a failing rollup upload behind a green indicator.
-    const teamFluencyLastSyncAt = this.context.globalState.get<number>("backend.sharingServerFluencyLastSyncAt");
-    const teamFluencyLastSyncTime = teamFluencyLastSyncAt ? new Date(teamFluencyLastSyncAt).toISOString() : null;
-    const sessionFiles = await this.sessionDiscovery.getCopilotSessionFiles();
-    const workspaceIds = this.extractWorkspaceIdsFromFiles(sessionFiles);
-    return {
-      azure: { ...azureSettings, isConfigured: settings ? this.backend!.isConfigured(settings) : false, lastSyncTime: azureSettings.enabled ? azureLastSyncTime : null, deviceCount: workspaceIds.size, sessionCount: sessionFiles.length, recordCount: null },
-      teamServer: { ...teamSettings, isConfigured: teamSettings.enabled && !!teamSettings.endpointUrl, lastSyncTime: teamSettings.enabled ? teamLastSyncTime : null, fluencyLastSyncTime: teamSettings.enabled ? teamFluencyLastSyncTime : null, sessionCount: sessionFiles.length },
-    };
-  }
-
-  private extractAzureStorageSettings(settings: any, config: any): any {
-    const s = settings ?? {};
-    const subscriptionId = s.subscriptionId ?? "";
-    return {
-      enabled: s.enabled ?? false, storageAccount: s.storageAccount ?? "",
-      subscriptionId: subscriptionId ? subscriptionId.substring(0, 8) + "..." : "",
-      resourceGroup: s.resourceGroup ?? "", aggTable: s.aggTable ?? "usageAggDaily",
-      eventsTable: s.eventsTable ?? "usageEvents", authMode: s.authMode ?? "entraId",
-      // The effective (inferred) profile, not get()'s 'off' default for an unset value: a Team
-      // Server-only user with no explicit profile uploads as teamAnonymized.
-      sharingProfile: (s.sharingProfile ?? readUserLevelSetting<string>(config, "backend.sharingProfile", "off")) as string,
-    };
-  }
-
-  private extractTeamServerSettings(settings: any, sharingProfile: string): any {
-    return { enabled: settings?.sharingServerEnabled ?? false, endpointUrl: settings?.sharingServerEndpointUrl ?? "", sharingProfile };
-  }
-
-  private extractWorkspaceIdsFromFiles(sessionFiles: string[]): Set<string> {
-    const workspaceIds = new Set<string>();
-    for (const file of sessionFiles) {
-      const parts = file.split(/[\\\/]/);
-      const idx = parts.findIndex((p) => p.toLowerCase() === "workspacestorage");
-      if (idx >= 0 && idx < parts.length - 1) {
-        const workspaceId = parts[idx + 1];
-        if (workspaceId && workspaceId.length > 10) { workspaceIds.add(workspaceId); }
-      }
-    }
-    return workspaceIds;
-  }
-
-
-  private getDiagnosticReportHtml(
-    webview: vscode.Webview,
-    report: string,
-    sessionFiles: { file: string; size: number; modified: string }[],
-    detailedSessionFiles: SessionFileDetails[],
-    sessionFolders: SessionFolderEntry[] = [],
-    backendStorageInfo: any = null,
-  ): string {
-    const nonce = getNonce();
-    const scriptUri = webview.asWebviewUri(
-      vscode.Uri.joinPath(this.extensionUri, "dist", "webview", "diagnostics.js"),
-    );
-    const cacheSizeInMB = this.resolveCacheSizeInMB();
-    const persistedCacheSummary = this.resolvePersistedCacheSummary();
-    const storageFilePath = this.findGlobalStateStoragePath();
-
-    const cacheInfo = buildCacheInfo(this.cacheManager.cache.size, cacheSizeInMB, persistedCacheSummary, storageFilePath);
-
-    const inspector = require('inspector') as { url(): string | undefined };
-    const isDebugMode = inspector.url() !== undefined;
-    const globalStateCounters = {
-      openCount: this.context.globalState.get<number>('extension.openCount') ?? 0,
-      unknownMcpOpenCount: this.context.globalState.get<number>('extension.unknownMcpOpenCount') ?? 0,
-      fluencyBannerDismissed: this.context.globalState.get<boolean>('news.fluencyScoreBanner.v1.dismissed') ?? false,
-      unknownMcpDismissedVersion: this.context.globalState.get<string>('news.unknownMcpTools.dismissedVersion') ?? '',
-      efficiencyTabBannerDismissed: this.context.globalState.get<boolean>('news.efficiencyTab.v1.dismissed') ?? false,
-    };
-
-    const initialData = JSON.stringify({
-      ...buildDiagnosticsViewData({
-        report, sessionFiles, detailedSessionFiles, sessionFolders, cacheInfo, backendStorageInfo,
-        backendConfigured: this.isBackendConfigured(), isDebugMode, globalStateCounters,
-        displaySettings: { showTokens: this.statusBar.getStatusBarShowTokensSetting(), showCost: this.statusBar.getStatusBarShowCostSetting(), monthlyBudget: this.statusBar.getMonthlyBudgetSetting() },
-        quotaEntitlements: this.github._copilotQuotaEntitlements,
-        accountBudgets: this.github._accountBudgets,
-      }),
-      ...this.navigation.buildAboutGroupData(),
-      ...this.getWebviewLocaleFields(),
-    }).replace(/</g, "\\u003c");
-
-    return `<!DOCTYPE html>
-		<html lang="${webviewDocumentLanguage(vscode.env.language)}">
-		<head>
-			<meta charset="UTF-8" />
-			<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-			${buildCspMeta(webview, nonce)}
-			${getCodiconStylesheetTag(webview, this.extensionUri)}
-			<title>Diagnostic Report</title>
-		</head>
-		<body>
-			<div id="root"></div>
-			<script nonce="${nonce}">window.__INITIAL_DIAGNOSTICS__ = ${initialData};</script>
-			${this.getSharedPanelScripts(nonce, 'diagnostics')}
-			<script nonce="${nonce}" src="${scriptUri}"></script>
-		</body>
-		</html>`;
-  }
-
-  private resolveCacheSizeInMB(): number {
-    try {
-      const cacheData = Object.fromEntries(this.cacheManager.cache);
-      const jsonString = JSON.stringify(cacheData);
-      return (jsonString.length * 2) / (1024 * 1024);
-    } catch {
-      return 0;
-    }
-  }
-
-  private resolvePersistedCacheSummary(): string {
-    try {
-      const snapshotPath = this.cacheManager.getSharedSnapshotPath();
-      const entries = this.cacheManager.cache.size;
-      return `Disk snapshot: ${snapshotPath} (${entries} entr${entries === 1 ? 'y' : 'ies'} in-memory)`;
-    } catch {
-      return "Error reading cache snapshot path";
-    }
-  }
-
-  private findGlobalStateStoragePath(): string | null {
-    try {
-      const extensionIds = ["RobBos.ai-engineering-fluency", "RobBos.copilot-token-tracker"];
-      const userPaths = getVSCodeUserPaths();
-      for (const userPath of userPaths) {
-        for (const extId of extensionIds) {
-          const result = this.tryFindGlobalStateFile(userPath, extId);
-          if (result) { return result; }
-        }
-      }
-    } catch { /* ignore */ }
-    return null;
-  }
-
-  private tryFindGlobalStateFile(userPath: string, extId: string): string | null {
-    try {
-      const candidate = path.join(userPath, "globalStorage", extId);
-      if (fs.existsSync(candidate)) {
-        const match = fs.readdirSync(candidate).find((f) => f.includes("state") || f.endsWith(".vscdb") || f.endsWith(".json"));
-        if (match) { return path.join(candidate, match); }
-      }
-    } catch { /* ignore path access errors */ }
-    return null;
-  }
-
-  buildChartData(fullDailyStats: DailyTokenStats[]): ChartDataPayload & { statsLoading: boolean } {
-    return { statsLoading: this.statsLoading.active, ..._buildChartData(fullDailyStats, {
-      getRepoDisplayName: _getRepoDisplayName,
-      calculateEstimatedCost: (modelUsage, pricingSource) => _calculateEstimatedCost(modelUsage, this.modelPricing, pricingSource),
-      backendConfigured: this.isBackendConfigured(),
-      compactNumbers: this.getCompactNumbersSetting(),
-    }) };
-  }
-
-  private getChartHtml(
-    webview: vscode.Webview,
-    dailyStats: DailyTokenStats[],
-    periodsReady = true,
-  ): string {
-    const nonce = getNonce();
-    const scriptUri = webview.asWebviewUri(
-      vscode.Uri.joinPath(this.extensionUri, "dist", "webview", "chart.js"),
-    );
-
-    const chartData = { 
-      ...this.buildChartData(dailyStats), 
-      periodsReady, 
-      initialPeriod: this.lastChartPeriod, 
-      initialTimeWindow: this.lastChartTimeWindow, 
-      initialView: this.normalizeLegacyChartPreference(this.lastChartView, ['total', 'model', 'editor', 'repository', 'cost', 'task']) ?? 'total', 
-      initialMetric: this.lastChartMetric, 
-      initialSplit: this.normalizeLegacyChartPreference(this.lastChartSplit, ['total', 'model', 'editor', 'repository', 'language', 'provider', 'task']) ?? 'total', 
-      initialEditorListCollapsed: this.context.globalState.get<boolean>(CopilotTokenTracker.CHART_EDITOR_LIST_COLLAPSED_KEY, false),
-      monthlyBudget: this.statusBar.getEffectiveMonthlyBudget(),
-      ...this.getWebviewLocaleFields()
-    };
-
-    const initialData = JSON.stringify(chartData).replace(/</g, "\\u003c");
-
-    return `<!DOCTYPE html>
-		<html lang="${webviewDocumentLanguage(vscode.env.language)}">
-		<head>
-			<meta charset="UTF-8" />
-			<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-			${buildCspMeta(webview, nonce)}
-			${getCodiconStylesheetTag(webview, this.extensionUri)}
-			<title>${l10n.t('htmlTitleChart')}</title>
-		</head>
-		<body>
-			<div id="root"></div>
-			<script nonce="${nonce}">window.__INITIAL_CHART__ = ${initialData};</script>
-			${this.getSharedPanelScripts(nonce, 'chart')}
-			<script nonce="${nonce}" src="${scriptUri}"></script>
-		</body>
-		</html>`;
-  }
-
-  /** Detect the user's locale for number formatting, logging each candidate source. */
-  private _detectUsageAnalysisLocale(stats: UsageAnalysisStats | null): string {
-    const localeFromEnv =
-      process.env.LC_ALL || process.env.LC_NUMERIC || process.env.LANG;
-    const vscodeLanguage = vscode.env.language; // e.g., 'en', 'nl', 'de'
-    const intlLocale = Intl.DateTimeFormat().resolvedOptions().locale;
-
-    this.log(`[Locale Detection] VS Code language: ${vscodeLanguage}`);
-    this.log(
-      `[Locale Detection] Environment locale: ${localeFromEnv || "not set"}`,
-    );
-    this.log(`[Locale Detection] Intl default: ${intlLocale}`);
-
-    const detectedLocale = stats?.locale || localeFromEnv || intlLocale;
-    this.log(`[Usage Analysis] Extension detected locale: ${detectedLocale}`);
-    this.log(
-      `[Usage Analysis] Test format 1234567.89: ${new Intl.NumberFormat(detectedLocale).format(1234567.89)}`,
-    );
-    return detectedLocale;
-  }
-
-  /** Build the JSON-serialized initial payload injected into the usage analysis webview. */
-  private _buildUsageAnalysisInitialData(stats: UsageAnalysisStats | null, detectedLocale: string): string {
-    if (!stats) { return 'null'; }
-    const sessionColumnSettings = this.context.globalState.get('usage.sessionColumnSettings', {});
-
-    return JSON.stringify({
-      ...this.buildUsageAnalysisViewData(stats, detectedLocale),
-      ...this.usageAnalysisExtensionOnlyFields(),
-      statsLoading: this.statsLoading.active,
-      sessionColumnSettings,
-      worktreeScanRoots: this.worktrees.buildInitialWorktreeRoots(),
-      ...this.getWebviewLocaleFields(),
-      worktreeBackgroundScan: this.context.globalState.get<WorktreeBackgroundScanResult>(WorktreeService.WORKTREE_BG_SCAN_RESULT_KEY) ?? null,
-    }).replace(/</g, "\\u003c");
-  }
-
-  private getUsageAnalysisHtml(
-    webview: vscode.Webview,
-    stats: UsageAnalysisStats | null,
-  ): string {
-    const nonce = getNonce();
-    const scriptUri = webview.asWebviewUri(
-      vscode.Uri.joinPath(this.extensionUri, "dist", "webview", "usage.js"),
-    );
-
-    const detectedLocale = this._detectUsageAnalysisLocale(stats);
-    const initialData = this._buildUsageAnalysisInitialData(stats, detectedLocale);
-
-    return `<!DOCTYPE html>
-		<html lang="${webviewDocumentLanguage(vscode.env.language)}">
-		<head>
-			<meta charset="UTF-8" />
-			<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-			${buildCspMeta(webview, nonce)}
-			${getCodiconStylesheetTag(webview, this.extensionUri)}
-			<title>Usage Analysis</title>
-		</head>
-		<body>
-			<div id="root"></div>
-			<script nonce="${nonce}">window.__INITIAL_USAGE__ = ${initialData};</script>
-			${this.getSharedPanelScripts(nonce, 'usage')}
-			<script nonce="${nonce}" src="${scriptUri}"></script>
-		</body>
-		</html>`;
   }
 
   public dispose(): void {
@@ -10435,7 +5972,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<AiFlue
 
   tokenTracker.log("Extension activation complete");
 
-  return createExtensionApi(tokenTracker);
+  return createExtensionApi({
+    registerExtensionPointButton: (button, handler) => tokenTracker.registerExtensionPointButton(button, handler),
+    showLogViewer: (file, focusedTurnNumber, strict) => tokenTracker.logViewerPanel.showLogViewer(file, focusedTurnNumber, strict),
+  });
 }
 
 export function deactivate() {

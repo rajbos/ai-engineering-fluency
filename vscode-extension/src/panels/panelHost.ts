@@ -26,5 +26,5 @@ export interface PanelHost {
 	getSharedPanelScripts(nonce: string, probeViewId?: string): string;
 	getWebviewLocalization(): Record<string, string>;
 	getWebviewLocaleFields(): { localization: Record<string, string>; language: string };
-	readonly navigation: Pick<ViewNavigator, 'flushPendingSurfaceReveal'>;
+	readonly navigation: Pick<ViewNavigator, 'flushPendingSurfaceReveal' | 'recordViewVisit'>;
 }

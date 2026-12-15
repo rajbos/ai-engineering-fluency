@@ -12,6 +12,10 @@ import type { NotificationBudget } from '../notificationBudget';
 import { determineOnboardingAction } from '../onboarding';
 import type { SessionFilePreload } from '../refreshPolicy';
 import { t as l10nT } from '../l10n';
+import type { MaturityPanel } from '../panels/maturityPanel';
+import type { EfficiencyPanel } from '../panels/efficiencyPanel';
+import type { UsageAnalysisPanel } from '../panels/usageAnalysisPanel';
+import type { DiagnosticsPanel } from '../panels/diagnosticsPanel';
 
 const l10n = { t: l10nT };
 
@@ -25,12 +29,10 @@ export interface StartupNoticesHost {
 	log(message: string): void;
 	/** Runs are serialized. */
 	calculateUsageAnalysisStats(useCache?: boolean, preloaded?: SessionFilePreload[], originGeneration?: number): Promise<UsageAnalysisStats>;
-	/** Opens the Usage Analysis panel and activates the Tools & Integrations tab. */
-	showUsageAnalysisOnToolsTab(anchor?: string): Promise<void>;
-	showMaturity(): Promise<void>;
-	/** Opens the Efficiency panel: weekly ratio trends, month-over-month deltas, cost-change attribution (volume vs. */
-	showEfficiency(): Promise<void>;
-	showDiagnosticReport(): Promise<void>;
+	readonly usageAnalysisPanel: Pick<UsageAnalysisPanel, 'showUsageAnalysisOnToolsTab'>;
+	readonly maturityPanel: Pick<MaturityPanel, 'showMaturity'>;
+	readonly efficiencyPanel: Pick<EfficiencyPanel, 'showEfficiency'>;
+	readonly diagnosticsPanel: Pick<DiagnosticsPanel, 'showDiagnosticReport'>;
 }
 
 export class StartupNotices {
@@ -73,7 +75,7 @@ export class StartupNotices {
 				);
 				await this.host.context.globalState.update('hasSeenOnboarding', true);
 				if (choice === openFluencyScore) {
-					await this.host.showMaturity();
+					await this.host.maturityPanel.showMaturity();
 				} else if (choice === learnMore) {
 					await vscode.env.openExternal(vscode.Uri.parse('https://github.com/rajbos/ai-engineering-fluency#supported-editors'));
 				}
@@ -89,7 +91,7 @@ export class StartupNotices {
 					openDiagnostics,
 				);
 				if (choice === openDiagnostics) {
-					await this.host.showDiagnosticReport();
+					await this.host.diagnosticsPanel.showDiagnosticReport();
 				}
 				break;
 			}
@@ -126,7 +128,7 @@ export class StartupNotices {
 		);
 		await this.host.context.globalState.update(dismissedKey, true);
 		if (choice === open) {
-			await this.host.showMaturity();
+			await this.host.maturityPanel.showMaturity();
 		}
 	}
 
@@ -149,7 +151,7 @@ export class StartupNotices {
 			open
 		);
 		if (choice === open) {
-			await this.host.showEfficiency();
+			await this.host.efficiencyPanel.showEfficiency();
 		}
 	}
 
@@ -184,7 +186,7 @@ export class StartupNotices {
 		);
 		await this.host.context.globalState.update(dismissedKey, packageJson.version);
 		if (choice === open) {
-			await this.host.showUsageAnalysisOnToolsTab('unknown-mcp-tools-section');
+			await this.host.usageAnalysisPanel.showUsageAnalysisOnToolsTab('unknown-mcp-tools-section');
 		}
 	}
 

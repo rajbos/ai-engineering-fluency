@@ -36,6 +36,8 @@ import { buildBarSvg, buildTwoSegmentBarSvg } from '../tooltipBars';
 import type { GitHubAccountService } from './githubAccountService';
 import type { InsightsService } from './insightsService';
 import { t as l10nT } from '../l10n';
+import type { DetailsPanel } from '../panels/detailsPanel';
+import type { UsageAnalysisPanel } from '../panels/usageAnalysisPanel';
 
 const l10n = { t: l10nT };
 
@@ -51,7 +53,7 @@ export interface StatusBarPresenterHost {
 	readonly currentUsageAnalysisStats: UsageAnalysisStats | undefined;
 	/** Cached last detailed stats for tooltip rebuilding. */
 	_lastDetailedStats: DetailedStats | undefined;
-	readonly _detailsPanelIsLoading: boolean;
+	readonly detailsPanel: Pick<DetailsPanel, '_detailsPanelIsLoading'>;
 	readonly _loadingEditors: { icon: string; name: string }[];
 	_prevLoadingPercentage: number;
 	/** Whether the numbers on show are still being filled in; see statsLoadingState.ts. */
@@ -63,8 +65,7 @@ export interface StatusBarPresenterHost {
 	log(message: string): void;
 	/** Formats a token count using K/M suffixes for compact display (e.g. */
 	formatCompact(value: number): string;
-	/** Returns a snapshot of the Copilot API quota balance for the usage view. */
-	_buildCopilotApiBalance(): { budgetUsd: number; budgetAiCredits: number; remainingAiCredits: number; usedAiCredits: number; pctAvailable: number } | null;
+	readonly usageAnalysisPanel: Pick<UsageAnalysisPanel, '_buildCopilotApiBalance'>;
 }
 
 export class StatusBarPresenter {
@@ -154,7 +155,7 @@ export class StatusBarPresenter {
 	showLoadingTooltipForStep(step: 'discovering' | 'parsing' | 'computing', silent: boolean): void {
 		if (silent) { return; }
 		if (!this.host.currentDetailedStats) {
-			if (!this.host._detailsPanelIsLoading) { this.statusBarItem.tooltip = this.buildLoadingTooltipMarkdown(step); }
+			if (!this.host.detailsPanel._detailsPanelIsLoading) { this.statusBarItem.tooltip = this.buildLoadingTooltipMarkdown(step); }
 		} else {
 			this.showStatusBarSpinner();
 		}
@@ -251,7 +252,7 @@ export class StatusBarPresenter {
 	 *  attribute to a tracked session, so it gets its own hatched bar segment instead of
 	 *  silently inflating (or understating) the "tracked" portion. */
 	private buildCopilotBudgetGauge(copilotCost: number, budget: number, source: string): CopilotBudgetGauge {
-		const apiBalance = this.host._buildCopilotApiBalance();
+		const apiBalance = this.host.usageAnalysisPanel._buildCopilotApiBalance();
 		const apiUsedUsd = apiBalance ? aiuToUsd(apiBalance.usedAiCredits) : null;
 		const { totalUsed, remaining, trackedRatio, gapRatio, gapUsd } = computeCopilotBudgetDisplay(copilotCost, budget, apiUsedUsd);
 		const totalRatio = trackedRatio + gapRatio;

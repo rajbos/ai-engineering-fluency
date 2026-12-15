@@ -92,10 +92,8 @@ test('API waits for loading, serializes calls and propagates failures without bl
 // Execute the production methods without activating a VS Code host or its background services.
 async function viewerMethods(globals: Record<string, unknown> = {}): Promise<Record<string, any>> {
   const source = readTrackerSource();
-  const ast = ts.createSourceFile('extension.ts', source, ts.ScriptTarget.Latest, true);
-  const tracker = ast.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === 'CopilotTokenTracker');
-  assert.ok(tracker && ts.isClassDeclaration(tracker));
-  const methods = tracker.members.filter(member => ts.isMethodDeclaration(member) &&
+  const ast = ts.createSourceFile('tracker.ts', source, ts.ScriptTarget.Latest, true);
+  const methods = ast.statements.filter(ts.isClassDeclaration).flatMap(node => [...node.members]).filter(member => ts.isMethodDeclaration(member) &&
     ['showLogViewer', 'getSessionLogData'].includes(member.name.getText(ast)));
   assert.equal(methods.length, 2);
   const compiled = ts.transpileModule(`class Viewer { ${methods.map(member => member.getText(ast)).join('\n')} }\nnew Viewer();`,

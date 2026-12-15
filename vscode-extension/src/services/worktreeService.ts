@@ -37,6 +37,8 @@ import {
 } from '../worktreeRemoval';
 import { scanWorktreeRootsWithTimeout as _scanWorktreeRootsWithTimeout } from '../worktreeScan';
 import { t as l10nT } from '../l10n';
+import type { UsageAnalysisPanel } from '../panels/usageAnalysisPanel';
+import type { DiagnosticsPanel } from '../panels/diagnosticsPanel';
 
 const l10n = { t: l10nT };
 
@@ -96,7 +98,7 @@ interface WorktreeCleanupDiagnostics {
 export interface WorktreeServiceHost {
 	/** The open panel of each view. */
 	readonly panels: Pick<PanelSlots, 'analysis'>;
-	readonly diagnosticsCachedFiles: SessionFileDetails[];
+	readonly diagnosticsPanel: Pick<DiagnosticsPanel, 'diagnosticsCachedFiles'>;
 	readonly sessionDiscovery: SessionDiscovery;
 	readonly context: vscode.ExtensionContext;
 	/** Shared once-a-day budget for unsolicited notifications; see notificationBudget.ts. */
@@ -108,8 +110,7 @@ export interface WorktreeServiceHost {
 	warn(message: string): void;
 	/** Get detailed session file information for diagnostics view. */
 	getSessionFileDetails(sessionFile: string, existingStat?: fs.Stats): Promise<SessionFileDetails>;
-	/** Opens the Usage Analysis panel, pushes the latest background worktree scan findings, and activates the Worktrees tab. */
-	showUsageAnalysisOnWorktreesTab(): Promise<void>;
+	readonly usageAnalysisPanel: Pick<UsageAnalysisPanel, 'showUsageAnalysisOnWorktreesTab'>;
 }
 
 export class WorktreeService {
@@ -309,7 +310,7 @@ export class WorktreeService {
         'worktrees.notificationsEnabled',
         "Show Me",
       );
-      if (choice === "Show Me") { await this.host.showUsageAnalysisOnWorktreesTab(); }
+      if (choice === "Show Me") { await this.host.usageAnalysisPanel.showUsageAnalysisOnWorktreesTab(); }
     })();
   }
 
@@ -911,7 +912,7 @@ export class WorktreeService {
   }
 
   private getKnownSessionWorkspacePaths(): string[] {
-    return this.host.diagnosticsCachedFiles
+    return this.host.diagnosticsPanel.diagnosticsCachedFiles
       .map((details) => typeof details.workspacePath === "string" ? details.workspacePath.trim() : "")
       .filter((value): value is string => value.length > 0);
   }
