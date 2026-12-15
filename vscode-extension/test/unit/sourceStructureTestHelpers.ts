@@ -40,7 +40,7 @@ function buildTrackerSource(): string {
 		files.push(...fs.readdirSync(dir).filter(name => name.endsWith('.ts')).sort().map(name => path.join(dir, name)));
 	}
 	const source = files.map(file => withExplicitPrivate(fs.readFileSync(file, 'utf8'))).join('\n');
-	const parts = [...source.matchAll(/^\s*readonly (\w+) = new \w+\(this\);/gm)].map(match => match[1]);
+	const parts = [...source.matchAll(/^\s*readonly (\w+): \w+ = new \w+\(this\);/gm)].map(match => match[1]);
 	const hops = new RegExp(`\\bthis\\.(?:(?:${['host', ...parts].join('|')})\\.)+`, 'g');
 	return source.replace(hops, 'this.');
 }

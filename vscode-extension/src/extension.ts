@@ -9,18 +9,6 @@ import * as childProcess from 'child_process';
 // for why vscode.l10n.t() cannot be used directly with key-based strings)
 import { t as l10nT, resolvedLocale } from './l10n';
 import { buildWebviewLocalization } from './webviewLocalization';
-import {
-	anomalyTooltipLines,
-	budgetStatusFromStats,
-	budgetProgressText,
-	budgetTooltipLine,
-	dayAnomalyFromDailyStats,
-	sessionAnomaliesFromRecentSessions,
-	getAnomaliesEnabled,
-	hasBudgetConfigured,
-	type SessionAnomalyInfo,
-} from './budgetStatus';
-import type { DayAnomaly } from '../../src/anomalyDetection';
 const l10n = { t: l10nT };
 
 // --- JSON data files ---
@@ -29,8 +17,6 @@ import modelPricingData from '../../src/modelPricing.json';
 import toolNamesData from '../../src/toolNames.json';
 import builtinCommandDescriptionsData from '../../src/builtinCommandDescriptions.json';
 import automaticToolsData from '../../src/automaticTools.json';
-import copilotPlansData from './copilotPlans.json';
-import * as packageJson from '../package.json';
 import { getToolFamilies, DEFAULT_TOOL_FAMILIES } from './toolFamilies';
 import { getEditorIconByName } from '../../src/editorIcons';
 import { createWindsurfHost, createSessionDiscoveryHost } from './srcHostAdapters';
@@ -58,7 +44,6 @@ import type {
   UsageAnalysisStats,
   TodaySessionSummary,
   ClaudeDesktopCoverage,
-  WorkspaceCustomizationRow,
   WorkspaceCustomizationMatrix,
   UsageAnalysisPeriod,
   AgenticTrendPoint,
@@ -67,10 +52,7 @@ import type {
   ActualUsage,
   ChatTurn,
   SessionLogData,
-  AgentSessionsResult,
   TokenEstimator,
-  EvaluatedInsight,
-  InsightStateBag,
   ToolCurationAnalysis,
   CorrectionCounts,
   CorrectionReport,
@@ -79,8 +61,6 @@ import type {
   RepeatedTaskReport,
   ScheduledTaskSummary,
   MemoryFilesAnalysis,
-  ServerMemoriesAnalysis,
-  ServerMemoriesAnalysisView,
 } from '../../src/types';
 import { buildShareCardData, type ShareCardPeriodData } from './shareCardData';
 import { buildFluencyFeedbackIssueUrl } from './fluencyFeedbackIssue';
@@ -123,7 +103,7 @@ import {
   findSkillDescriptionInWorkspaces as _findSkillDescriptionInWorkspaces,
   mergeAvailableToolEntries as _mergeAvailableToolEntries,
 } from '../../src/toolCuration';
-import { buildUsageAnalysisViewData as _buildUsageAnalysisViewData, type UsageAnalysisViewInputs } from '../../src/usageAnalysisViewBuilder';
+import { buildUsageAnalysisViewData as _buildUsageAnalysisViewData } from '../../src/usageAnalysisViewBuilder';
 import { buildWorkspaceCustomization as _buildWorkspaceCustomization, copilotCustomizationTypes as _copilotCustomizationTypes } from '../../src/customizationMatrix';
 
 // --- Copilot memory files (hygiene analysis) ---
@@ -132,49 +112,15 @@ import {
   analyzeMemoryFiles as _analyzeMemoryFiles,
 } from '../../src/copilotMemoryFiles';
 
-// --- Copilot server-side repository memories ---
-import {
-  fetchRepoMemories as _fetchRepoMemories,
-  parseRepoFromRemoteUrl as _parseRepoFromRemoteUrl,
-  toServerMemoriesAnalysisView as _toServerMemoriesAnalysisView,
-  createPromotionTargetProbe as _createPromotionTargetProbe,
-  createRepoRegularFileCheck as _createRepoRegularFileCheck,
-  buildPromotionPromptForSubject as _buildPromotionPromptForSubject,
-  isOpenableCitedDocument as _isOpenableCitedDocument,
-  probeCheckoutPathsAsync as _probeCheckoutPathsAsync,
-  collectCitedRepoPaths as _collectCitedRepoPaths,
-  analyzeServerMemoriesForCheckoutAsync as _analyzeServerMemoriesForCheckoutAsync,
-  serverMemoriesAnalysisSignature as _serverMemoriesAnalysisSignature,
-  type RepoMemoriesResult as _RepoMemoriesResult,
-} from '../../src/copilotServerMemories';
-import { readGitOriginUrl as _readGitOriginUrl, isGitRepoRoot as _isGitRepoRoot } from '../../src/darkFactorySignals';
 
 // --- Insights engine ---
 import type { TaskCategory, TaskCategoryBreakdown } from '../../src/taskClassification';
-import {
-  evaluateUsageInsights as _evaluateUsageInsights,
-  mergeInsightStates as _mergeInsightStates,
-  countNewInsights as _countNewInsights,
-  pickToastInsight as _pickToastInsight, insightToastMessage as _insightToastMessage, insightTooltipTitle as _insightTooltipTitle, reopenFailingAutomationInsight as _reopenFailingAutomationInsight,
-  DEFAULT_INSIGHT_CADENCE_DAYS, SCHEDULED_AUTOMATION_FAILING_INSIGHT_ID,
-} from '../../src/insightsEngine';
-import { NotificationBudget, showWithTurnOff } from './notificationBudget';
+import { NotificationBudget } from './notificationBudget';
 
 // --- Worktree background scan (once-daily, leader-only disk-usage scan) ---
 import {
-  shouldRunDailyWorktreeScan as _shouldRunDailyWorktreeScan,
-  shouldNotifyWorktreeFindings as _shouldNotifyWorktreeFindings,
-  WORKTREE_SCAN_NOTIFY_MIN_DAYS as _WORKTREE_SCAN_NOTIFY_MIN_DAYS,
-  formatBytesForNotification as _formatBytesForNotification,
-  sumWorktreeBytes as _sumWorktreeBytes,
-  parseCleanupPushedWorktreesMessage as _parseCleanupPushedWorktreesMessage,
-  buildCleanupConfirmTitle as _buildCleanupConfirmTitle,
-  enqueueCleanupCandidates as _enqueueCleanupCandidates,
-  type CleanupWorktreeCandidate,
-  validateWorktreeRepoRootFromSessionPaths as _validateWorktreeRepoRootFromSessionPaths,
   type WorktreeBackgroundScanResult,
 } from './worktreeBackgroundScan';
-import { scanWorktreeRootsWithTimeout as _scanWorktreeRootsWithTimeout } from './worktreeScan';
 
 // --- Ecosystem adapter types & helpers ---
 import type { OpenCodeDataAccess } from '../../src/opencode';
@@ -189,7 +135,6 @@ import type { IEcosystemAdapter } from '../../src/ecosystemAdapter';
 import type { CopilotCliAdapter } from '../../src/adapters/copilotCliAdapter';
 import { WindsurfDataAccess } from '../../src/windsurf';
 import { getEcosystemDisplayName } from '../../src/ecosystemAdapter';
-import { statusBarCostValues, statusBarTokenValues, type StatusBarDisplaySetting } from '../../src/statusBarText';
 import {
   buildCacheInfo,
   buildDiagnosticsViewData,
@@ -206,7 +151,7 @@ import { HermesDataAccess } from '../../src/hermes';
 import { getVSCodeUserPaths } from '../../src/adapters/copilotChatAdapter';
 import { isJetBrainsSessionPath } from '../../src/adapters/adapterPredicates';
 import { detectJetBrainsModelHintFromContent } from '../../src/jetbrains';
-import { analyzeHydraFusionSession, aiuToUsd, isCopilotFusionAutoSession, resolveCopilotRouterModel } from '../../src/hydrafusion';
+import { analyzeHydraFusionSession, isCopilotFusionAutoSession, resolveCopilotRouterModel } from '../../src/hydrafusion';
 import type { HydraFusionSummary } from '../../src/hydrafusion';
 import { getCopilotCliExactUsage, loadCopilotCliOtelIndex, setCopilotCliOtelSnapshotPath, setCopilotCliOtelLogger } from '../../src/copilotCliOtel';
 import { computeCopilotCliUsageComparison } from '../../src/copilotCliUsageComparisonBuilder';
@@ -255,7 +200,6 @@ import {
   type TtftSample,
 } from '../../src/tokenEstimation';
 import { SessionDiscovery } from '../../src/sessionDiscovery';
-import { localPanelOpener } from './localPanels';
 
 // --- Cache ---
 import { CacheManager } from './cacheManager';
@@ -323,7 +267,6 @@ import {
   extractMcpServerName as _extractMcpServerName,
   normalizePathForDedup as _normalizePathForDedup,
   dedupeByNormalizedKeyKeepGreatest as _dedupeByNormalizedKeyKeepGreatest,
-  normalizeToRepoRoot as _normalizeToRepoRoot,
   resolveDebugLogCandidatePaths as _resolveDebugLogCandidatePaths,
 } from '../../src/workspaceHelpers';
 import { groupWorkspaces as _groupWorkspaces, mergeGroupCustomizationFiles as _mergeGroupCustomizationFiles, workspaceEntriesWithRemotes as _workspaceEntriesWithRemotes, groupFolders as _groupFolders, stripWindowsLongPathPrefix as _stripWindowsLongPathPrefix, type WorkspaceGroup } from '../../src/workspaceGrouping';
@@ -346,76 +289,18 @@ import { LAST_30_DAYS, sessionContributesToTotals, sessionCountsAsSession } from
 
 // --- GitHub & agent sessions ---
 import {
-	discoverGitHubRepos,
-	fetchRepoPrs,
-	normalizeRepoKey,
-	reconcileRepoPrRecords,
-	summarizeRepoPrRecords,
-	toCacheableRepoPrRecords,
-	fetchCopilotPlanInfo,
-	fetchCopilotTokenEndpointInfo,
-	fetchUserEnterprises,
-	fetchEnterprisePremiumBudgets,
-	fetchPrCopilotReviewActivity,
 	type RepoPrInfo,
-	type RepoPrRecord,
-	type RepoPrStatsResult,
 } from './githubPrService';
-import { computeApiBalance, fetchAllAccountBudgets, formatAccountBudgetLines, type AccountBudget } from './githubAccountBudgets';
-import { collectAgentSessions } from './agentSessionsService';
-import {
-	AGENT_TASKS_CACHE_SCHEMA_VERSION,
-	AGENT_TASKS_REFRESH_INTERVAL_MS,
-	canServeAgentTasksSnapshot,
-	getAgentTasksCachePath,
-	isAgentTasksEnvelopeUsable,
-	isAgentTasksSnapshotFresh,
-	readAgentTaskRecords,
-	readAgentTasksSnapshot,
-	reconcileAgentTaskRecords,
-	writeAgentTasksSnapshot,
-	type AgentTasksCacheEnvelope,
-} from './agentTasksCache';
+import { computeApiBalance } from './githubAccountBudgets';
 import { cloudAgentCreditsForMonth, utcMonthKey, withCloudAgentCost } from './cloudAgentCredits';
 import {
-	REPO_PRS_CACHE_SCHEMA_VERSION,
-	REPO_PRS_REFRESH_INTERVAL_MS,
-	canServeRepoPrSnapshot,
-	getRepoPrCachePath,
 	isRealRepoPrSnapshot,
-	isRepoPrEnvelopeUsable,
-	isRepoPrSnapshotFresh,
-	pruneRepoPrRecords,
-	readRepoPrRecords,
-	shouldPublishRepoPrStats,
-	readRepoPrSnapshot,
-	shouldPreserveRepoPrSnapshotForEmptyDiscovery,
-	writeRepoPrSnapshot,
-	type RepoPrCacheEnvelope,
 } from './repoPrCache';
-import {
-	GITHUB_ACTIVITY_MANUAL_REFRESH_COOLDOWN_MS,
-	buildGitHubActivityScope,
-	deleteGitHubActivityCacheFiles,
-	evictInactiveGitHubActivityScopes,
-	isManualRefreshAllowed,
-} from './githubActivityCache';
-import { getConfiguredGitHubEnterpriseUri, getConfiguredGitHubWebOrigin, getGitHubApiEndpoints, getGitHubAuthProviderId } from './githubApiConfig';
+import { getConfiguredGitHubEnterpriseUri } from './githubApiConfig';
 
 // --- View regression ---
-import {
-  createViewRegressionProbeScript,
-  evaluateViewRegressionProbe,
-  formatLocalViewRegressionReport,
-  type LocalViewRegressionMetric,
-  type LocalViewRegressionResult,
-  type ViewRegressionExpectation,
-  type ViewRegressionProbeConfig,
-  type ViewRegressionProbeSnapshot,
-} from './viewRegression';
 // --- Backend & UI ---
 import { assertViewableSessionTurns, createExtensionApi, type AiFluencyExtensionApi, type ExtensionPointButton } from './extensionPoints';
-import { REPO_HYGIENE_SKILL } from './backend/repoHygieneSkill';
 import { SessionSearchService } from './backend/sessionSearchService';
 import { handleWebviewSearchSessions, tryHandleLogViewerSearchCommand, type SessionSearchCommandDeps } from './backend/sessionSearchCommands';
 import { buildOptimizationBacklogPayload, handleBacklogMessage, type OptimizationBacklogHostDeps } from './backend/optimizationBacklog';
@@ -427,62 +312,23 @@ import { ConfirmationMessages } from './backend/ui/messages';
 import { insightCardElementId } from './insightAnchors';
 import { getNonce, buildCspMeta, getCodiconStylesheetTag, openAllowedExternalUrl } from './utils/webviewUtils';
 import { getAzureTableStorageEndpoint, isValidAzureStorageAccountName } from './utils/azureEndpoints';
-import { getUnknownToolNames } from '../../src/utils/toolUtils';
-import { toLocalDayKey, toUtcDayKey } from '../../src/utils/dayKeys';
+import { toLocalDayKey } from '../../src/utils/dayKeys';
 import { buildRecentSessionBuckets as bucketRecentSessions, collectSessionModelIds } from '../../src/recentSessions';
-import { determineOnboardingAction } from './onboarding';
-import { buildBarSvg, buildTwoSegmentBarSvg } from './tooltipBars';
 import { MAX_SCAN_WAIT_MS, StatsLoadingState } from './statsLoadingState';
 import { roundRobinSelect } from './roundRobinSelect';
-import { dedupePathList } from './dedupePathList';
-import { generateLoadingSvg } from './loadingTooltipSvg';
 import { registerBadgeSetup, type BadgeSnapshot } from './badge/registerBadgeSetup';
 import { registerUsageHistoryCommands } from './usageHistoryCommands';
-import { mergeNotifiedEditors, mergeSeenEditors } from './editorDiscovery';
 import { TtftScanResultCache } from './ttftAnalysisCache';
 import { countFilesByEditor as _countFilesByEditor, scanPricingCheckFiles as _scanPricingCheckFiles } from './pricingCheckScan';
 import {
-	WHATS_NEW_RELEASES,
-	findFeature,
-	type FeatureSurface,
 	type FeatureViewId,
 } from './whatsNew/catalog';
-import {
-	EMPTY_WHATS_NEW_STATE,
-	planAnnouncement,
-	reconcileVersion,
-	sanitizeState,
-	type WhatsNewState,
-} from './whatsNew/announcer';
-import { hasVisitedSince, recordVisit, sanitizeVisits, type ViewVisitMap } from './whatsNew/visits';
-import { buildAboutViewData } from './whatsNew/aboutViewData';
-import { findViewIndexEntry, type ViewIndexNavigation } from './whatsNew/viewIndex';
-import { SurfaceRevealQueue } from './whatsNew/surfaceRevealQueue';
 import { toolCallsByEditorToRecord } from './webview/usage/toolEditors';
 import { checkWebviewSessionFilePath, parseWebviewTurnNumber } from './sessionFilePathGuard';
-import { checkKnownWorkspacePath, checkWebviewConfigFilePath, checkWebviewConfigFilePaths, checkWebviewLocalPath, collectConfigFilePaths, parseViewTabVisit, isWebviewDebugCounterUpdate, isWebviewDebugFlagUpdate } from './webviewMessageGuards';
+import { checkWebviewConfigFilePath, checkWebviewConfigFilePaths, checkWebviewLocalPath, collectConfigFilePaths, parseViewTabVisit, isWebviewDebugCounterUpdate, isWebviewDebugFlagUpdate } from './webviewMessageGuards';
 import { spliceSessionSample } from './efficiencySessionSample';
 import { migrateSecretsIfNeeded, migrateSettingsIfNeeded } from './legacyMigration';
 import { readUserLevelSetting } from './userLevelSettings';
-import {
-	defaultSumBillingGroupCosts,
-	computeCopilotBudgetDisplay,
-	buildCopilotBudgetSubRowLabels,
-	formatTooltipStatsTable,
-	type CopilotBudgetGauge,
-	formatProviderCostTable,
-} from './statusBarFormat';
-import { isWorktreeDirectoryRemovalFailure, getLocaleStableGitEnvironment, retrySubmoduleWorktreeRemovalWithConfirmation } from './worktreeRemoval';
-import {
-	SERVER_MEMORIES_FETCH_TTL_MS,
-	SERVER_MEMORIES_RECHECK_MS,
-	SERVER_MEMORIES_AUTH_TIMEOUT_MS,
-	PUBLIC_GITHUB_AUTH_PROVIDER_ID,
-	shouldRestartServerMemoriesFetch,
-	shouldRecheckServerMemories,
-	serverMemoriesDraftContextMatches,
-	decideServerMemoriesRefresh,
-} from './serverMemoriesPolicy';
 import {
 	MEMORY_FILES_SCAN_TTL_MS,
 	efficiencySampleCutoffMs,
@@ -505,24 +351,17 @@ import { checkForLegacyExtensionConflict } from './commands/legacyExtensionConfl
 import { setupBackend } from './commands/backendSetup';
 import { registerViewCommands } from './commands/viewCommands';
 import { registerDiagnosticAndAuthCommands } from './commands/diagnosticAndAuthCommands';
-import { type UsageAnalysisTab, isUsageAnalysisTab, type SessionsTabPreset } from './usageAnalysisTabs';
-
-type LocalViewRegressionProbeResult = {
-  pass: boolean;
-  summary: string;
-  timedOut?: boolean;
-  metrics?: ViewRegressionProbeSnapshot;
-};
-
-type LocalViewRegressionCase = {
-  id: string;
-  title: string;
-  timeoutMs: number;
-  expectations: ViewRegressionExpectation;
-  dataPoints: LocalViewRegressionMetric[];
-  reset: () => void;
-  open: () => Promise<void>;
-};
+import { type UsageAnalysisTab, type SessionsTabPreset } from './usageAnalysisTabs';
+import { LocalViewRegressionRunner } from './services/localViewRegressionRunner';
+import { ServerMemoriesService } from './services/serverMemoriesService';
+import { GitHubAccountService } from './services/githubAccountService';
+import { GitHubActivityService } from './services/githubActivityService';
+import { WorktreeService } from './services/worktreeService';
+import { ViewNavigator } from './services/viewNavigator';
+import { InsightsService } from './services/insightsService';
+import { StatusBarPresenter } from './services/statusBarPresenter';
+import { RepoHygieneService } from './services/repoHygieneService';
+import { StartupNotices } from './services/startupNotices';
 
 // ── extension.ts module-level helpers ────────────────────────────────────────
 
@@ -546,61 +385,6 @@ function aggregateEditorModelUsageByBillingGroup(editorModelUsage: { [editor: st
 	}
 	return groupModelUsage;
 }
-
-/**
- * A discovered git worktree row for the diagnostics Worktrees tab. `files`/`folders`/`bytes`
- * are -1 while their (expensive) size walk is still pending; `pushed` is "?" until the
- * background push-status check completes.
- */
-interface WorktreeScanResult {
-	path: string;
-	repoLabel: string;
-	branch: string;
-	lastCommit: string;
-	lastCommitDate: string | null;
-	pushed: "yes" | "no" | "?";
-	files: number;
-	folders: number;
-	bytes: number;
-}
-
-/**
- * Extra git/filesystem context gathered for a worktree the bulk cleanup could not delete.
- * A bare "Has uncommitted or untracked changes." tells the user nothing about *what* to do,
- * so every field here exists to answer a remediation question: is this stale or still active
- * (lastModified/lastCommitDate), does the branch exist on the remote and is it in sync
- * (remoteBranch/ahead/behind), and how much local work is actually at risk (modifiedFiles/
- * untrackedFiles). Fields are optional because each probe is best-effort — a git failure
- * degrades that one field, it never fails the whole report.
- */
-interface WorktreeCleanupDiagnostics {
-	/** Newest mtime seen at the worktree root (ISO), i.e. when the folder was last touched. */
-	lastModified?: string;
-	/** ISO timestamp of the last commit on the checked-out branch. */
-	lastCommitDate?: string;
-	/** Human-readable relative age of the last commit ("3 weeks ago"). */
-	lastCommitRelative?: string;
-	/** Upstream tracking ref (e.g. "origin/feature-x"), present only when `remoteStatus` is "tracked" or "gone". */
-	remoteBranch?: string;
-	/**
-	 * Tri-state so an unreadable worktree is never reported as a fact: "tracked" (upstream exists),
-	 * "gone" (upstream configured but its remote-tracking ref is gone), "none" (branch has no
-	 * upstream). Left undefined when the probe itself failed — the UI then shows no remote chip
-	 * rather than claiming the branch was never pushed.
-	 */
-	remoteStatus?: "tracked" | "gone" | "none";
-	/** Commits on HEAD not on the upstream branch. */
-	ahead?: number;
-	/** Commits on the upstream branch not on HEAD. */
-	behind?: number;
-	/** Tracked files with uncommitted modifications. */
-	modifiedFiles?: number;
-	/** Untracked files (excluding ignored ones). */
-	untrackedFiles?: number;
-}
-
-/** How long a "take me there" request waits for its panel to finish loading before it is dropped. */
-const SURFACE_REVEAL_TTL_MS = 60_000;
 
 class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	// Cache version - increment this when making changes that require cache invalidation.
@@ -677,15 +461,13 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	 * growing without limit as more workers hit the same stuck wall across successive waves.
 	 */
 	private static readonly DEFERRED_PARSE_RESERVE_PERMITS = 10;
-	private static readonly SEEN_EDITORS_STATE_KEY = 'discovery.seenEditors';
-	private static readonly NOTIFIED_EDITORS_STATE_KEY = 'discovery.notifiedEditors';
 
 	/** The open panel of each view. */
 	readonly panels: PanelSlots = {};
 	// Tracks whether the diagnostics panel has already received its session files
 	private diagnosticsHasLoadedFiles: boolean = false;
 	// Cache of the last loaded detailed session files for diagnostics view
-	private diagnosticsCachedFiles: SessionFileDetails[] = [];
+	diagnosticsCachedFiles: SessionFileDetails[] = [];
 
 	// Per scan-range TTFT result cache. Granularity changes reuse the cached sample set instantly.
 	private readonly ttftScanCache = new TtftScanResultCache();
@@ -693,19 +475,6 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	private pricingCheckScanId = 0;
 	// Cache of the last diagnostic report text for copy/issue operations
 	private lastDiagnosticReport: string = '';
-	// Incremented on each worktree scan start/cancel; in-flight scans check this to stop early
-	private worktreeScanId: number = 0;
-	// Incremented on each cleanup start/cancel; an in-flight cleanup loop checks this to stop early
-	private worktreeCleanupId: number = 0;
-	// Candidates of the cleanup run in flight (undefined when idle); later requests append to it.
-	private worktreeCleanupQueue: CleanupWorktreeCandidate[] | undefined;
-	// Incremented on each background worktree scan start/dispose; the in-flight drip scan checks this to stop early
-	private backgroundWorktreeScanId: number = 0;
-	// True while a daily background worktree scan is in flight in this window, to avoid starting a second one concurrently
-	private backgroundWorktreeScanRunning: boolean = false;
-	private static readonly WORKTREE_BG_SCAN_STARTED_KEY = 'worktrees.backgroundScan.startedAt';
-	private static readonly WORKTREE_BG_SCAN_RESULT_KEY = 'worktrees.backgroundScan.result';
-	private static readonly WORKTREE_BG_SCAN_NOTIFIED_BYTES_KEY = 'worktrees.backgroundScan.lastNotifiedBytes';
 	private logViewerSessionFilePath: string = '';
 	private logViewerStrict = false;
 	private logViewerCurrentData?: SessionLogData;
@@ -771,19 +540,13 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	private analysisPool: AnalysisWorkerPool | undefined;
 	private otelLookup: WorkerOtelLookup | undefined;
 	public sessionDiscovery!: SessionDiscovery;
-	private statusBarItem!: vscode.StatusBarItem;
-	/** Dedicated status bar item for insights — shown only when new insights exist. */
-	private insightsStatusBarItem!: vscode.StatusBarItem;
 	readonly extensionUri: vscode.Uri;
 	readonly context: vscode.ExtensionContext;
 	/** Shared once-a-day budget for unsolicited notifications; see notificationBudget.ts. */
-	private readonly notifyBudget: NotificationBudget;
-	private _devBranch: string | undefined;
+	readonly notifyBudget: NotificationBudget;
+	_devBranch: string | undefined;
 	/** Dev-mode-only path for debugCrashLog(); undefined disables it entirely (never set outside Development mode). */
 	private _crashDebugLogPath: string | undefined;
-	private localRegressionSampleDataDir?: string;
-	private pendingLocalViewRegressionProbe?: ViewRegressionProbeConfig;
-	private readonly localViewRegressionResolvers = new Map<string, (result: LocalViewRegressionProbeResult) => void>();
 
 
 	/**
@@ -821,12 +584,12 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	/** Incremented per created analysis panel so logs can distinguish a stale panel from the live one. */
 	private _analysisPanelSeq = 0;
 	private analysisWebviewReady = false;
-	private readonly analysisMessageReplay = new WebviewMessageReplay(
+	readonly analysisMessageReplay = new WebviewMessageReplay(
 		(message) => this.panels.analysis?.webview.postMessage(message) ?? false,
 		2_000,
 		(error) => this.warn(`Usage Analysis message delivery failed: ${error}`),
 	);
-	private pendingAnalysisNavigation: { tab: UsageAnalysisTab; anchor?: string; sessionsPreset?: SessionsTabPreset } | undefined;
+	pendingAnalysisNavigation: { tab: UsageAnalysisTab; anchor?: string; sessionsPreset?: SessionsTabPreset } | undefined;
 	/**
 	 * Replay channel for the Efficiency panel's Value updates. Reset on every HTML replacement and
 	 * on disposal: a retained snapshot is only valid for the document it was derived for.
@@ -836,21 +599,8 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		2_000,
 		(error) => this.warn(`Efficiency message delivery failed: ${error}`),
 	);
-	/**
-	 * "Take me there" requests waiting for their panel to load or acknowledge
-	 * them. See whatsNew/surfaceRevealQueue.ts for the handshake.
-	 */
-	private readonly surfaceReveals = new SurfaceRevealQueue<FeatureViewId, ViewIndexNavigation, vscode.WebviewPanel>(SURFACE_REVEAL_TTL_MS);
-	/** Bumped by every navigation, so a slow opener never focuses its panel after a newer one started. */
-	private surfaceNavGeneration = 0;
-	/** What the user has already been told about; see `src/whatsNew/announcer.ts`. */
-	private _whatsNewState: WhatsNewState = { ...EMPTY_WHATS_NEW_STATE };
-	/** Last time the user opened each view / tab; see `src/whatsNew/visits.ts`. */
-	private _viewVisits: ViewVisitMap = {};
-	/** Resolves once the persisted what's-new bookkeeping has been read and reconciled. */
-	private _whatsNewReady: Promise<void> | undefined;
 	/** Memoized per-session efficiency inputs; cleared wherever the daily/usage stat caches are. */
-	private lastEfficiencySessionInputs: EfficiencySessionInput[] | undefined;
+	lastEfficiencySessionInputs: EfficiencySessionInput[] | undefined;
 	/**
 	 * The parsed session files `lastEfficiencySessionInputs` was derived from, kept so a refresh can
 	 * splice its own (shorter) window into the sample instead of discarding it. Only meaningful while
@@ -861,9 +611,9 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	 * Last successfully rendered Efficiency payload — restored if a refresh build fails, and the
 	 * base for Value-only updates.
 	 */
-	private _lastEfficiencyViewData: EfficiencyViewData | undefined;
+	_lastEfficiencyViewData: EfficiencyViewData | undefined;
 	/** Bumped whenever the computed stat caches are invalidated; see recordEfficiencyPayload(). */
-	private _cacheGeneration = 0;
+	_cacheGeneration = 0;
 	/**
 	 * Per-cache generation stamps: for each computed-stat cache, the `_cacheGeneration` that was
 	 * in effect when the computation now holding it *began*. Read through
@@ -882,28 +632,26 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	 * so `efficiencyBuildGuards.test.ts` asserts the fields appear nowhere but their writes and
 	 * these accessors.
 	 */
-	private get currentDetailedStats(): DetailedStats | undefined {
+	get currentDetailedStats(): DetailedStats | undefined {
 		return isComputedStatsCurrent(this._statsGeneration.detailed, this._cacheGeneration) ? this.lastDetailedStats : undefined;
 	}
-	private get currentDailyStats(): DailyTokenStats[] | undefined {
+	get currentDailyStats(): DailyTokenStats[] | undefined {
 		return isComputedStatsCurrent(this._statsGeneration.daily, this._cacheGeneration) ? this.lastDailyStats : undefined;
 	}
-	private get currentFullDailyStats(): DailyTokenStats[] | undefined {
+	get currentFullDailyStats(): DailyTokenStats[] | undefined {
 		return isComputedStatsCurrent(this._statsGeneration.fullDaily, this._cacheGeneration) ? this.lastFullDailyStats : undefined;
 	}
-	private get currentUsageAnalysisStats(): UsageAnalysisStats | undefined {
+	get currentUsageAnalysisStats(): UsageAnalysisStats | undefined {
 		return isComputedStatsCurrent(this._statsGeneration.usage, this._cacheGeneration) ? this.lastUsageAnalysisStats : undefined;
 	}
 	private get currentEfficiencySessionInputs(): EfficiencySessionInput[] | undefined {
 		return isComputedStatsCurrent(this._statsGeneration.sessionInputs, this._cacheGeneration) ? this.lastEfficiencySessionInputs : undefined;
 	}
-	private outputChannel!: vscode.OutputChannel;
-	private lastDetailedStats: DetailedStats | undefined;
-	/** UTC day key for which a burn-rate anomaly notification was already shown (once per day). */
-	private _lastNotifiedAnomalyDay: string | undefined;
-	private lastDailyStats: DailyTokenStats[] | undefined;
+	outputChannel!: vscode.OutputChannel;
+	lastDetailedStats: DetailedStats | undefined;
+	lastDailyStats: DailyTokenStats[] | undefined;
 	/** Full-year daily stats (up to 365 days) for the chart Week/Month period views. */
-	private lastFullDailyStats: DailyTokenStats[] | undefined;
+	lastFullDailyStats: DailyTokenStats[] | undefined;
 	/** globalState key for the Chart view's collapsed "By Editor" section; survives closing and reopening the panel. */
 	private static readonly CHART_EDITOR_LIST_COLLAPSED_KEY = 'chart.editorListCollapsed';
 	/** Last period selected by the user in the chart view; restored on next open. */
@@ -913,7 +661,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	private lastChartMetric: 'tokens' | 'output' | 'cost' | 'sessions' = 'tokens';
 	private lastChartSplit: 'total' | 'model' | 'editor' | 'repository' | 'language' | 'provider' | 'task' | 'taskCategory' = 'total';
 	private lastChartTimeWindow: ChartTimeWindow = 'last30';
-	private lastUsageAnalysisStats: UsageAnalysisStats | undefined;
+	lastUsageAnalysisStats: UsageAnalysisStats | undefined;
 	/** Config/skill files the Usage view links to; the only files openFile may open (WV-02). Kept across cache resets. */
 	private discoveredConfigFiles: ReadonlySet<string> = new Set();
 	/** Cached result of the last memory-files filesystem scan, reused across recomputes within {@link MEMORY_FILES_SCAN_TTL_MS}. */
@@ -925,66 +673,9 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	 * within-TTL result the user is specifically asking to update.
 	 */
 	private _memoryFilesAnalysisScannedAt: number | undefined;
-	/**
-	 * Last successful read of the workspace repository's server-side memory store.
-	 *
-	 * Held separately from the computed-stats caches because it is fetched out of band: the
-	 * stats build is synchronous and must not wait on a network call, so it renders whatever
-	 * this field holds and a background refresh updates it for the *next* render.
-	 */
-	private _serverMemoriesAnalysis: ServerMemoriesAnalysis | null | undefined;
-	/**
-	 * The raw memory read {@link _serverMemoriesAnalysis} was computed from. Only this network
-	 * result is worth caching: everything derived from the checkout (staleness, live evidence,
-	 * missing docs, the target) is recomputed from it on each use by
-	 * {@link currentServerMemoriesAnalysis}.
-	 */
-	private _serverMemoriesResult: _RepoMemoriesResult | undefined;
-	/** When the checkout-dependent part of {@link _serverMemoriesAnalysis} was last recomputed. */
-	private _serverMemoriesCheckedAt: number | undefined;
-	/** The background re-check of cited files, while one is running. */
-	private _serverMemoriesRecheckInFlight: Promise<void> | undefined;
-	/** Wall-clock time (ms) of the last server-memory fetch attempt, successful or not. */
-	private _serverMemoriesFetchedAt: number | undefined;
-	/**
-	 * `owner/name` that {@link _serverMemoriesAnalysis} belongs to. The TTL alone is not enough:
-	 * it answers "is this repository's store still fresh?", so without the slug a workspace
-	 * switch would keep showing the previous repository's memories until the hour elapsed.
-	 */
-	private _serverMemoriesRepo: string | undefined;
-	/**
-	 * Checkout root {@link _serverMemoriesAnalysis} was computed against. The slug alone is not
-	 * enough either: the stale-citation counts are file-existence results from a specific tree,
-	 * and two worktrees of one repository share a slug while having different files on disk —
-	 * which this repository's own workflow makes a routine case rather than a corner one.
-	 */
-	private _serverMemoriesRepoRoot: string | undefined;
-	/**
-	 * Bumped by {@link invalidateServerMemoriesCache}. A fetch captures this when it starts
-	 * and must still match to publish, which is the only thing that can stop a request begun
-	 * under one account from landing after the user has switched to another — the identity
-	 * checks cannot see that change, since the setting, repository and root are all unchanged.
-	 * Mirrors the `_cacheGeneration`/`isComputedStatsCurrent()` guard used for the other
-	 * computed-stat caches.
-	 */
-	private _serverMemoriesGeneration = 0;
-	/** In-flight fetch, so concurrent refreshes coalesce into one request rather than racing. */
-	private _serverMemoriesFetchInFlight: Promise<void> | undefined;
-	private lastDashboardData: any | undefined;
-	/** Insight engine: persisted state for all surfaced insights. */
-	private _insightStateBag: InsightStateBag = {};
-	/** ISO timestamp of the last time an insight toast was shown. */
-	private _lastInsightNudgeAt: string | null = null;
-	/** Count of insights currently in 'new' status (drives the status-bar badge). */
-	private _newInsightCount = 0;
-	/** The last non-badge status bar text (so badge can be appended/removed). */
-	private _statusBarBaseText = '';
-	/** Cached top new insight title for tooltip display. */
-	private _topInsightTitle: string | null = null;
-	/** Id of the insight behind `_topInsightTitle`, so clicking the badge scrolls to that card. */
-	private _topInsightId: string | null = null;
+	lastDashboardData: any | undefined;
 	/** Cached last detailed stats for tooltip rebuilding. */
-	private _lastDetailedStats: DetailedStats | undefined;
+	_lastDetailedStats: DetailedStats | undefined;
 	private tokenEstimators: Record<string, TokenEstimator> = tokenEstimatorsData.estimators;
 	private _cacheHits = 0; // Counter for cache hits during usage analysis
 	private _cacheMisses = 0; // Counter for cache misses during usage analysis
@@ -1027,7 +718,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	 * directly. See that field's doc comment for why every such call must be tracked, not just the
 	 * most recently started one.
 	 */
-	private trackFullYearBackfill<T>(backfill: Promise<T>): Promise<T> {
+	trackFullYearBackfill<T>(backfill: Promise<T>): Promise<T> {
 		void busy.track('full-year chart data', () => backfill).catch(() => undefined);
 		this._pendingFullYearBackfills.add(backfill);
 		backfill.finally(() => { this._pendingFullYearBackfills.delete(backfill); }).catch(() => undefined);
@@ -1096,7 +787,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	private _followerResyncTimer: NodeJS.Timeout | undefined;
 
 	// Flag to track if details panel is currently showing the loading screen
-	private _detailsPanelIsLoading = false;
+	_detailsPanelIsLoading = false;
 
 	/**
 	 * Panels currently showing getLoadingHtml() while waiting on this exact same
@@ -1109,7 +800,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	private readonly _refreshLoadingPanels = new Set<vscode.WebviewPanel>();
 
 	// Editor list captured during the last (or current) log analysis, used to render the loading tooltip SVG
-	private _loadingEditors: { icon: string; name: string }[] = [];
+	_loadingEditors: { icon: string; name: string }[] = [];
 	/** Generation the last automatic Efficiency rebuild was requested for; see requestEfficiencyRebuild(). */
 	private _efficiencyRebuildRequestedFor: number | undefined;
 	/**
@@ -1132,7 +823,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	/** Tail of the serialized Efficiency build queue; see runEfficiencyBuild(). */
 	private _efficiencyBuildChain: Promise<void> = Promise.resolve();
 	// Previous progress percentage used to animate the progress bar smoothly between tooltip updates
-	private _prevLoadingPercentage = 0;
+	_prevLoadingPercentage = 0;
 
 	// Cache mapping workspaceStorageId -> resolved workspace folder path (or undefined if not resolvable)
 	private _workspaceIdToFolderCache: Map<string, string | undefined> = new Map();
@@ -1149,7 +840,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	private readonly _usageAnalysisRuns = new ExclusiveRunner();
 
 	// Last computed customization matrix for usage analysis (typed)
-	private _lastCustomizationMatrix?: WorkspaceCustomizationMatrix;
+	_lastCustomizationMatrix?: WorkspaceCustomizationMatrix;
 	private _lastMissedPotential?: MissedPotentialWorkspace[];
 	// Per-skill, per-editor invocation counts for the last-30-days window.
 	// Accumulated per session in aggregateSessionFileIntoStats, reset at the top of each refresh.
@@ -1174,11 +865,6 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	// Note: GitHub Copilot uses these models but pricing may differ from direct API usage
 	// These are reference prices for cost estimation purposes only
 	private modelPricing: { [key: string]: ModelPricing } = modelPricingData.pricing as { [key: string]: ModelPricing };
-
-	// GitHub authentication session
-	public githubSession: vscode.AuthenticationSession | undefined;
-	// Promise that resolves when the startup session restore completes
-	private _sessionRestorePromise: Promise<void> | undefined;
 	// Promise that resolves when the initial cache load from disk completes, INCLUDING the
 	// OpenCode DB probe chained after it (queueMissingOpenCodeDbSessionsFromCache(), which does
 	// its own SQLite I/O). Callers that need the full startup sequence (the real refresh) await
@@ -1199,80 +885,38 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	 */
 	private _hasCompletedRealRefresh = false;
 	/** Whether the numbers on show are still being filled in; see statsLoadingState.ts. */
-	private readonly statsLoading = new StatsLoadingState<SessionFilePreload>(() => [this.panels.details, this.panels.environmental, this.panels.analysis, this.panels.maturity, this.panels.chart]);
+	readonly statsLoading = new StatsLoadingState<SessionFilePreload>(() => [this.panels.details, this.panels.environmental, this.panels.analysis, this.panels.maturity, this.panels.chart]);
 	/**
 	 * OpenCode DB virtual session paths discovered at startup that are missing from the
 	 * persisted cache. These paths bypass the mtime cutoff once so new DB sessions are
 	 * picked up even when opencode.db's file mtime lags behind per-session updates.
 	 */
 	private readonly _startupOpenCodeDbMisses = new Set<string>();
-	/** True when the user explicitly signed out from our extension this VS Code session. Gated by globalState so it survives reloads. */
-	private _githubSignedOutByUser: boolean = false;
-	/** Resolved Copilot plan details fetched from copilot_internal/user after sign-in. */
-	private _copilotPlanResolved: { planId: string; planName: string; monthlyAiCreditsUsd: number; monthlyPremiumRequests: number | null; isMCPEnabled?: boolean } | undefined;
-	/** Quota entitlements from copilot_internal/user response (e.g., premium_interactions entitlement). */
-	private _copilotQuotaEntitlements: {
-		premium_interactions?: number;
-		completions?: number;
-		/** Raw quota_remaining from the premium_interactions snapshot (in AI Credits). */
-		premium_interactions_remaining?: number;
-	} = {};
-	/** Copilot budget per GitHub account signed in to VS Code (not only the one this extension prefers). */
-	private _accountBudgets: AccountBudget[] = [];
-	/** Monotonic id of the latest account-budget refresh, so a slow stale lookup can't overwrite a newer one. */
-	private _accountBudgetsRefreshSeq = 0;
-	/**
-	 * Bumped whenever the preferred account's plan/quota state is cleared, and at the start of every
-	 * plan load. An in-flight loadAndLogCopilotPlanInfo() holds the value it started with and discards
-	 * its results once it no longer matches (sign-out, account removed or switched, or a newer load).
-	 */
-	private _preferredPlanGeneration = 0;
-	/** Id of the GitHub account the cached plan/quota state belongs to, so an account switch can drop it. */
-	private _preferredPlanAccountId: string | undefined;
-	/**
-	 * Monotonic id shared by every path that discovers the preferred session and assigns `githubSession`
-	 * (startup restore, the auth-session listener, explicit sign-in, sign-out). Each takes a number before
-	 * its `getSession()` await and discards its result if the number is no longer current, so an older
-	 * lookup that finishes last cannot overwrite a newer one (or an explicit sign-out) with a stale account.
-	 */
-	private _sessionLookupSeq = 0;
-	/** Counts explicit sign-outs, so an interactive sign-in that was pending across one can tell and stand down. */
-	private _signOutCount = 0;
-
-	// Cached PR stats result for the repos tab (mirrors the shared snapshot on disk)
-	private _lastRepoPrStats?: RepoPrStatsResult;
 	/** Scheduled tasks from the last Usage Analysis refresh, for the AI Readiness findings. */
 	private _lastScheduledTasks?: ScheduledTaskSummary[];
 
-	// True while this window is refreshing the shared repository-PRs snapshot from the GitHub API
-	private _repoPrRefreshInFlight = false;
-
-	// Cached cloud agent sessions result for the cloud agent tab (mirrors the shared snapshot on disk)
-	private _lastAgentSessionsData?: AgentSessionsResult;
-
-	// Cloud-agent credits by UTC month, from the shared snapshot. They feed the month's GitHub
-	// Copilot cost (GitHub's quota counts them; local session logs never do). Undefined until a
-	// snapshot has been read, so stats built before then simply omit them.
-	private _cloudAgentCreditsByMonth?: Record<string, number>;
-
-	// True while this window is refreshing the shared cloud-agent snapshot from the GitHub API
-	private _agentSessionsRefreshInFlight = false;
-
-	// When the user last asked for a manual GitHub-activity refresh, for the cooldown check
-	private _lastManualGitHubActivityRefreshAt?: number;
-
-	// The identity scope `_lastRepoPrStats`/`_lastAgentSessionsData` were collected under. The
-	// on-disk caches are scoped by filename, but the in-memory copies are not — without this they
-	// would survive an account or Enterprise-host switch and be published to the new session.
-	private _githubActivityScopeInMemory?: string;
-
-	// Bumped whenever cached GitHub activity is deliberately discarded (Clear Cache, sign-out).
-	// A refresh pass captures it at the start and re-checks before writing: the scope alone cannot
-	// catch a Clear Cache, which discards the data without changing who is signed in.
-	private _githubActivityGeneration = 0;
-
 	// Tool name mapping - loaded from toolNames.json for friendly display names
-	private toolNameMap: { [key: string]: string } = toolNamesData as { [key: string]: string };
+	toolNameMap: { [key: string]: string } = toolNamesData as { [key: string]: string };
+	/** Opens each view over sample data and checks what it renders. */
+	readonly viewRegression: LocalViewRegressionRunner = new LocalViewRegressionRunner(this);
+	/** Copilot's server-side memories of the workspace's repository. */
+	readonly serverMemories: ServerMemoriesService = new ServerMemoriesService(this);
+	/** GitHub sign-in, and the Copilot plan, quota and budgets of the signed-in accounts. */
+	readonly github: GitHubAccountService = new GitHubAccountService(this);
+	/** Repository PR statistics and cloud agent sessions, with their on-disk snapshots. */
+	readonly githubActivity: GitHubActivityService = new GitHubActivityService(this);
+	/** Finds, sizes and cleans up git worktrees for the Diagnostics view. */
+	readonly worktrees: WorktreeService = new WorktreeService(this);
+	/** Opens views, and the tab or section a deep link asks for; also tracks What's New. */
+	readonly navigation: ViewNavigator = new ViewNavigator(this);
+	/** Evaluates the usage insights and surfaces new ones. */
+	readonly insights: InsightsService = new InsightsService(this);
+	/** The status bar items and their tooltip. */
+	readonly statusBar: StatusBarPresenter = new StatusBarPresenter(this);
+	/** Copilot-assisted repository hygiene analysis. */
+	readonly repoHygiene: RepoHygieneService = new RepoHygieneService(this);
+	/** Onboarding and one-time news banners. */
+	readonly startupNotices: StartupNotices = new StartupNotices(this);
 
 	// Backend facade instance for accessing table storage data
 	public backend: BackendFacade | undefined;
@@ -1367,7 +1011,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	 * Run async tasks over session files with bounded concurrency (default: 10).
 	 * Prevents I/O saturation when processing hundreds of session files in parallel.
 	 */
-	private async runWithConcurrency<R>(
+	async runWithConcurrency<R>(
 		files: string[],
 		fn: (file: string, index: number) => Promise<R>,
 		limit = 10
@@ -1385,7 +1029,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		return results;
 	}
 
-	private sleep(ms: number): Promise<void> {
+	sleep(ms: number): Promise<void> {
 		return new Promise((resolve) => setTimeout(resolve, ms));
 	}
 
@@ -1501,28 +1145,28 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		const handlers: Record<string, () => unknown> = {
 			// Plain opens go through openView so they also cancel any deep link still
 			// pending for that view (see openViewSurface).
-			showDetails:            () => this.openView('details'),
-			showChart:              () => this.openView('chart'),
-			showUsageAnalysis:      () => this.openView('usage'),
+			showDetails:            () => this.navigation.openView('details'),
+			showChart:              () => this.navigation.openView('chart'),
+			showUsageAnalysis:      () => this.navigation.openView('usage'),
 			// Distinct from showUsageAnalysis: that handler deliberately ignores payload
 			// properties, so a tab can only be requested through its own command.
 			showUsageAnalysisRepoPrs: () => this.showUsageAnalysisOnReposTab(),
-			showDiagnostics:        () => this.openView('diagnostics'),
-			showMaturity:           () => this.openView('maturity'),
+			showDiagnostics:        () => this.navigation.openView('diagnostics'),
+			showMaturity:           () => this.navigation.openView('maturity'),
 			showReadiness:          () => this.showReadiness(),
-			showDashboard:          () => this.openView('dashboard'),
-			showEnvironmental:      () => this.openView('environmental'),
-			showEfficiency:         () => this.openView('efficiency'),
+			showDashboard:          () => this.navigation.openView('dashboard'),
+			showEnvironmental:      () => this.navigation.openView('environmental'),
+			showEfficiency:         () => this.navigation.openView('efficiency'),
 			showWrapped:            () => vscode.commands.executeCommand('aiEngineeringFluency.showWrapped'),
-			showFluencyLevelViewer: () => this.openView('fluency-level-viewer'),
-			showWhatsNew:           () => this.showWhatsNew(),
+			showFluencyLevelViewer: () => this.navigation.openView('fluency-level-viewer'),
+			showWhatsNew:           () => this.navigation.showWhatsNew(),
 			queryStatsLoading:      () => this.statsLoading.broadcast(),
 			// Panels report their own tab switches so the what's-new announcer can tell
 			// which subviews the user has already found. Fire-and-forget by design: the
 			// webview must never wait on bookkeeping to render a tab.
 			viewTabOpened:          () => {
 				const visit = parseViewTabVisit(message.view, message.tab);
-				if (visit) { this.recordViewVisit(visit.view, visit.tab); }
+				if (visit) { this.navigation.recordViewVisit(visit.view, visit.tab); }
 			},
 			// Navigation is started, not awaited: dispatch() drops a command whose key is
 			// still in flight, so awaiting a slow cold open (e.g. Details loading its data)
@@ -1530,23 +1174,23 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 			// older one by itself (surfaceNavGeneration, the reveal queue's request ids).
 			openWhatsNewFeature:    () => {
 				if (typeof message.featureId === 'string' && message.featureId) {
-					this.startNavigation(`What's New feature "${message.featureId}"`, () => this.openWhatsNewFeature(message.featureId));
+					this.navigation.startNavigation(`What's New feature "${message.featureId}"`, () => this.navigation.openWhatsNewFeature(message.featureId));
 				}
 			},
 			openViewIndexEntry:     () => {
 				if (typeof message.entryId === 'string' && message.entryId) {
-					this.startNavigation(`View index entry "${message.entryId}"`, () => this.openViewIndexEntry(message.entryId));
+					this.navigation.startNavigation(`View index entry "${message.entryId}"`, () => this.navigation.openViewIndexEntry(message.entryId));
 				}
 			},
 			// A panel's script is now listening: hand it any navigation that was
 			// requested while the panel was still being created.
 			surfaceNavReady:        () => {
-				if (typeof message.view === 'string') { this.flushPendingSurfaceReveal(message.view as FeatureViewId); }
+				if (typeof message.view === 'string') { this.navigation.flushPendingSurfaceReveal(message.view as FeatureViewId); }
 			},
 			// The webview acted on a revealSurface request: nothing is left to replay.
 			surfaceRevealHandled:   () => {
 				if (typeof message.view === 'string') {
-					this.surfaceReveals.handled(message.view as FeatureViewId, typeof message.requestId === 'number' ? message.requestId : undefined);
+					this.navigation.surfaceReveals.handled(message.view as FeatureViewId, typeof message.requestId === 'number' ? message.requestId : undefined);
 				}
 			},
 			openFile:               () => {
@@ -1635,25 +1279,12 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		}
 	}
 
-	private consumeLocalViewRegressionProbe(viewId: string): ViewRegressionProbeConfig | undefined {
-		const probe = this.pendingLocalViewRegressionProbe;
-		if (probe?.viewId !== viewId) {
-			return undefined;
-		}
-		this.pendingLocalViewRegressionProbe = undefined;
-		return probe;
-	}
-
-	private getLocalViewRegressionProbeScript(viewId: string, nonce: string): string {
-		return createViewRegressionProbeScript(nonce, this.consumeLocalViewRegressionProbe(viewId));
-	}
-
 	/** The inline scripts every view's document starts with; `probeViewId` adds the view-regression probe. */
 	getSharedPanelScripts(nonce: string, probeViewId?: string): string {
 		return [
 			this.getJsonConfigScript(nonce),
 			this.extensionPointButtonsScript(nonce),
-			...(probeViewId ? [this.getLocalViewRegressionProbeScript(probeViewId, nonce)] : []),
+			...(probeViewId ? [this.viewRegression.getLocalViewRegressionProbeScript(probeViewId, nonce)] : []),
 		].join('\n\t\t\t');
 	}
 
@@ -1673,253 +1304,6 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 			`window.__TOOL_NAMES__=${tools};` +
 			`window.__AUTOMATIC_TOOLS__=${autoTools};` +
 			`</script>`;
-	}
-
-	private handleLocalViewRegressionMessage(message: any): boolean {
-		if (message?.command !== 'localViewRegressionReport' || typeof message.runId !== 'string') {
-			return false;
-		}
-
-		const resolve = this.localViewRegressionResolvers.get(message.runId);
-		if (!resolve) {
-			return true;
-		}
-
-		this.localViewRegressionResolvers.delete(message.runId);
-		resolve({
-			pass: Boolean(message.pass),
-			summary: typeof message.summary === 'string' ? message.summary : 'Local view regression probe finished.',
-			timedOut: Boolean(message.timedOut),
-			metrics: typeof message.metrics === 'object' && message.metrics
-				? message.metrics as ViewRegressionProbeSnapshot
-				: undefined,
-		});
-		return true;
-	}
-
-	private getBundledLocalViewRegressionSampleDir(): string {
-		return path.join(this.extensionUri.fsPath, 'test', 'fixtures', 'sample-session-data', 'chatSessions');
-	}
-
-	private async ensureLocalViewRegressionSampleDir(): Promise<string> {
-		const sampleDir = this.getBundledLocalViewRegressionSampleDir();
-		await fs.promises.access(sampleDir);
-		return sampleDir;
-	}
-
-	private async runLocalViewRegressionCase(viewCase: LocalViewRegressionCase): Promise<LocalViewRegressionResult> {
-		viewCase.reset();
-		const runId = `${viewCase.id}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-
-		const probePromise = new Promise<LocalViewRegressionProbeResult>((resolve) => {
-			let settled = false;
-			const finish = (result: LocalViewRegressionProbeResult) => {
-				if (settled) {
-					return;
-				}
-				settled = true;
-				this.localViewRegressionResolvers.delete(runId);
-				resolve(result);
-			};
-
-			this.localViewRegressionResolvers.set(runId, finish);
-			setTimeout(() => {
-				finish({
-					pass: false,
-					summary: `No regression probe response received within ${Math.round(viewCase.timeoutMs / 1000)}s.`,
-					timedOut: true,
-				});
-			}, viewCase.timeoutMs + 750).unref();
-		});
-
-		try {
-			this.pendingLocalViewRegressionProbe = {
-				runId,
-				viewId: viewCase.id,
-				title: viewCase.title,
-				timeoutMs: viewCase.timeoutMs,
-				expectations: viewCase.expectations,
-			};
-			await viewCase.open();
-		} catch (error) {
-			this.pendingLocalViewRegressionProbe = undefined;
-			this.localViewRegressionResolvers.delete(runId);
-			return {
-				id: viewCase.id,
-				title: viewCase.title,
-				status: 'fail',
-				detail: error instanceof Error ? error.message : String(error),
-				dataPoints: viewCase.dataPoints,
-			};
-		}
-
-		const probeResult = await probePromise;
-		const evaluated = probeResult.metrics
-			? evaluateViewRegressionProbe(viewCase.expectations, probeResult.metrics)
-			: { pass: probeResult.pass, summary: probeResult.summary };
-
-		return {
-			id: viewCase.id,
-			title: viewCase.title,
-			status: evaluated.pass ? 'pass' : 'fail',
-			detail: probeResult.summary || evaluated.summary,
-			dataPoints: viewCase.dataPoints,
-			probe: probeResult.metrics,
-		};
-	}
-
-	public async runLocalViewRegression(): Promise<void> {
-		if (this.context.extensionMode !== vscode.ExtensionMode.Development) {
-			await vscode.window.showWarningMessage('Local view regression is only available in the Extension Development Host.');
-			return;
-		}
-		this.outputChannel.show(true);
-		const previousSampleDir = this.localRegressionSampleDataDir;
-		this.localRegressionSampleDataDir = '';
-		this.sessionDiscovery.clearCache();
-		this.lastDetailedStats = this.lastDailyStats = this.lastFullDailyStats = this.lastUsageAnalysisStats = undefined;
-		this.lastEfficiencySessionInputs = undefined;
-		this._lastEfficiencyViewData = undefined;
-		this._cacheGeneration++;
-		const results: LocalViewRegressionResult[] = [];
-		let dataSourceLabel = 'local session data';
-		// Populated once setupRegressionSessionFiles() resolves, so the finally block can evict
-		// exactly these entries from cacheManager.cache — see the finally block's comment for why.
-		let regressionSessionFiles: string[] = [];
-		let usedBundledFixtures = false;
-		try {
-			const setup = await this.setupRegressionSessionFiles(dataSourceLabel);
-			dataSourceLabel = setup.dataSourceLabel;
-			regressionSessionFiles = setup.sessionFiles;
-			usedBundledFixtures = setup.usedBundledFixtures;
-			this.log(`🧪 Starting local view regression using ${dataSourceLabel}. Found ${setup.sessionFiles.length} session file(s).`);
-			const stats = await this.computeRegressionStats(dataSourceLabel, setup.sessionFiles);
-			const cases = this.buildLocalViewRegressionCases(stats, setup.sessionFiles);
-			for (const viewCase of cases) { results.push(await this.runLocalViewRegressionCase(viewCase)); }
-			results.push({ id: 'dashboard', title: 'Team Dashboard', status: 'skip', detail: 'Skipped because this view requires a configured backend.' });
-		} catch (error) {
-			results.push({ id: 'regression-runner', title: 'Local regression runner', status: 'fail', detail: error instanceof Error ? error.message : String(error) });
-		} finally {
-			this.pendingLocalViewRegressionProbe = undefined;
-			this.localRegressionSampleDataDir = previousSampleDir;
-			this.sessionDiscovery.clearCache();
-			// setupRegressionSessionFiles() falls back to the bundled fixture directory only when
-			// this machine has zero real session files (the common case in a clean CI runner —
-			// exactly where the visual-view-diff/screenshot harness runs); computeRegressionStats()
-			// then parses those fixture files through the normal pipeline, which unconditionally
-			// populates cacheManager.cache (getSessionFileDataCached() -> setCachedSessionData()).
-			// persistRefreshResult()/maybeCheckpointCache() being skipped in sample-data mode only
-			// stops that from reaching disk — it does nothing about the in-memory cache, which
-			// getDeduplicatedCacheEntries() (the cache-only instant paint, the cache-seeded preload
-			// queue) reads directly. Without evicting here, the very next normal refresh in this
-			// same session — no restart needed — would seed/paint from these fixture entries
-			// alongside or instead of real ones.
-			//
-			// Only run this eviction when fixtures were actually used (usedBundledFixtures). When a
-			// developer runs this locally on a machine WITH real session data, regressionSessionFiles
-			// is that real, entire discovered set — tombstoning it isn't merely "one avoidable
-			// reparse" (deleteCachedSessionData() persists past this run): buildMergedSnapshotEntries()
-			// excludes tombstoned paths from every subsequent save, so a normal refresh's checkpoint
-			// or snapshot publish landing before the next full re-parse completes would wipe those
-			// real sessions from the shared on-disk snapshot too, not just this window's memory.
-			if (usedBundledFixtures) {
-				await this.evictRegressionSessionFilesFromCache(regressionSessionFiles);
-			}
-			this.lastDetailedStats = this.lastDailyStats = this.lastFullDailyStats = this.lastUsageAnalysisStats = this.lastDashboardData = undefined;
-			this.lastEfficiencySessionInputs = undefined;
-			this._lastEfficiencyViewData = undefined;
-			this._cacheGeneration++;
-		}
-		await this.reportLocalViewRegressionResults(results, dataSourceLabel);
-	}
-
-	// Called only when usedBundledFixtures is true (see runLocalViewRegression()'s finally block):
-	// evicting real discovered sessions unconditionally isn't just "one avoidable reparse" —
-	// deleteCachedSessionData() tombstones the path, and buildMergedSnapshotEntries() excludes every
-	// tombstoned path from every subsequent save, so a normal refresh's checkpoint/publish landing
-	// before the next full re-parse completes would wipe those real sessions from the shared
-	// on-disk snapshot too, not just this window's memory.
-	private async evictRegressionSessionFilesFromCache(regressionSessionFiles: string[]): Promise<void> {
-		// Swept by normalized key, not the exact raw strings setupRegressionSessionFiles() returned:
-		// a same-file spelling variant already sitting in the cache under a different raw key
-		// (case/separator) would otherwise survive this eviction and still be readable by the very
-		// next getDeduplicatedCacheEntries() call.
-		const regressionKeys = new Set(regressionSessionFiles.map(f => _normalizePathForDedup(f)));
-		if (regressionKeys.size === 0) { return; }
-		let evictedAny = false;
-		for (const rawPath of Array.from(this.cacheManager.cache.keys())) {
-			if (regressionKeys.has(_normalizePathForDedup(rawPath))) {
-				this.cacheManager.deleteCachedSessionData(rawPath);
-				evictedAny = true;
-			}
-		}
-		// The eviction above only tombstones these paths in memory. A prior run (before the
-		// sample-mode save guards existed, or a checkpoint that raced this eviction) could have
-		// already written fixture entries to the shared on-disk snapshot; those would otherwise
-		// linger untouched until some later save happens to occur, and the next process boot would
-		// instant-paint them as real usage in the meantime. Persist now, while sample mode is
-		// confirmed off again (runLocalViewRegression()'s finally block just restored the previous
-		// sample dir before calling this), so the tombstones actually reach disk.
-		if (evictedAny && !this.isSampleDataModeActive()) {
-			try { await this.trySaveCacheToStorage(); }
-			catch (err) { console.error(`Failed to persist regression cache eviction: ${err}`); }
-		}
-	}
-
-	private async setupRegressionSessionFiles(defaultLabel: string): Promise<{ sessionFiles: string[]; dataSourceLabel: string; usedBundledFixtures: boolean }> {
-		let sessionFiles = await this.sessionDiscovery.getCopilotSessionFiles();
-		if (sessionFiles.length > 0) { return { sessionFiles, dataSourceLabel: defaultLabel, usedBundledFixtures: false }; }
-		let sampleDir: string;
-		try { sampleDir = await this.ensureLocalViewRegressionSampleDir(); }
-		catch { throw new Error('Bundled sample session data was not found. Expected test fixtures under vscode-extension\\test\\fixtures\\sample-session-data\\chatSessions.'); }
-		this.localRegressionSampleDataDir = sampleDir;
-		this.sessionDiscovery.clearCache();
-		sessionFiles = await this.sessionDiscovery.getCopilotSessionFiles();
-		return { sessionFiles, dataSourceLabel: `bundled sample data (${sampleDir})`, usedBundledFixtures: true };
-	}
-
-	private async computeRegressionStats(dataSourceLabel: string, sessionFiles: string[]): Promise<{ detailedStats: any; dailyStats: any; usageStats: any; maturityData: any; diagnosticReport: string; fluencyLevelData: any; chartTotals: any }> {
-		const detailedStats = await this.updateTokenStats(true);
-		if (!detailedStats) { throw new Error(`Failed to calculate detailed stats from ${dataSourceLabel}.`); }
-		const dailyStats = this.currentDailyStats ?? await this.trackFullYearBackfill(this.calculateDailyStats());
-		const usageStats = await this.calculateUsageAnalysisStats(false);
-		const maturityData = await this.calculateMaturityScores(false);
-		const diagnosticReport = await this.generateDiagnosticReport();
-		const fluencyLevelData = this.getFluencyLevelData(true);
-		const chartTotals = this.buildChartData(dailyStats);
-		return { detailedStats, dailyStats, usageStats, maturityData, diagnosticReport, fluencyLevelData, chartTotals };
-	}
-
-	private buildLocalViewRegressionCases(stats: any, sessionFiles: string[]): LocalViewRegressionCase[] {
-		const { detailedStats, usageStats, maturityData, diagnosticReport, fluencyLevelData, chartTotals } = stats;
-		const totalFluencyLevels = fluencyLevelData.categories.reduce((sum: number, c: any) => sum + c.levels.length, 0);
-		const categoriesWithEvidence = maturityData.categories.filter((c: any) => c.evidence.length > 0).length;
-		return [
-			{ id: 'details', title: 'Details', timeoutMs: 25000, expectations: { minRootChildren: 1, minBodyTextLength: 120, minRootTextLength: 80 }, dataPoints: [{ label: 'today tokens', value: detailedStats.today.tokens }, { label: '30d tokens', value: detailedStats.last30Days.tokens }, { label: '30d sessions', value: detailedStats.last30Days.sessions }], reset: () => this.panels.details?.dispose(), open: () => this.showDetails() },
-			{ id: 'chart', title: 'Chart', timeoutMs: 25000, expectations: { minRootChildren: 1, minBodyTextLength: 20, minCanvasOrSvg: 1 }, dataPoints: [{ label: 'days', value: chartTotals.dailyCount }, { label: 'tokens', value: chartTotals.totalTokens }, { label: 'sessions', value: chartTotals.totalSessions }], reset: () => this.panels.chart?.dispose(), open: () => this.showChart() },
-			{ id: 'usage', title: 'Usage Analysis', timeoutMs: 25000, expectations: { minRootChildren: 1, minBodyTextLength: 140, minRootTextLength: 80 }, dataPoints: [{ label: '30d sessions', value: usageStats.last30Days.sessions }, { label: 'repos', value: usageStats.last30Days.repositories.length }, { label: 'tool calls', value: usageStats.last30Days.toolCalls.total }], reset: () => this.panels.analysis?.dispose(), open: () => this.showUsageAnalysis() },
-			{ id: 'maturity', title: 'Fluency Score', timeoutMs: 25000, expectations: { minRootChildren: 1, minBodyTextLength: 120, minRootTextLength: 80 }, dataPoints: [{ label: 'overall', value: maturityData.overallLabel }, { label: 'categories', value: maturityData.categories.length }, { label: 'with evidence', value: categoriesWithEvidence }], reset: () => this.panels.maturity?.dispose(), open: () => this.showMaturity() },
-			{ id: 'environmental', title: 'Environmental Impact', timeoutMs: 25000, expectations: { minRootChildren: 1, minBodyTextLength: 100, minRootTextLength: 70 }, dataPoints: [{ label: '30d tokens', value: detailedStats.last30Days.tokens }, { label: 'CO2 g', value: detailedStats.last30Days.co2.toFixed(2) }, { label: 'water L', value: detailedStats.last30Days.waterUsage.toFixed(2) }], reset: () => this.panels.environmental?.dispose(), open: () => this.showEnvironmental() },
-			{ id: 'diagnostics', title: 'Diagnostics', timeoutMs: 30000, expectations: { minRootChildren: 1, minBodyTextLength: 140, minRootTextLength: 80, disallowTextPatterns: ['loading...'] }, dataPoints: [{ label: 'session files', value: sessionFiles.length }, { label: 'report lines', value: diagnosticReport.split(/\r?\n/).length }], reset: () => this.panels.diagnostics?.dispose(), open: () => this.showDiagnosticReport() },
-			{ id: 'fluency-level-viewer', title: 'Fluency Level Viewer', timeoutMs: 25000, expectations: { minRootChildren: 1, minBodyTextLength: 120, minRootTextLength: 80 }, dataPoints: [{ label: 'categories', value: fluencyLevelData.categories.length }, { label: 'levels', value: totalFluencyLevels }], reset: () => this.panels.fluencyLevelViewer?.dispose(), open: () => this.showFluencyLevelViewer() },
-		];
-	}
-
-	private async reportLocalViewRegressionResults(results: LocalViewRegressionResult[], dataSourceLabel: string): Promise<void> {
-		const report = formatLocalViewRegressionReport(results);
-		this.outputChannel.appendLine('');
-		for (const line of report.split(/\r?\n/)) { this.outputChannel.appendLine(line); }
-		this.outputChannel.appendLine('');
-		const failures = results.filter((r) => r.status === 'fail').length;
-		const passed = results.filter((r) => r.status === 'pass').length;
-		const skipped = results.filter((r) => r.status === 'skip').length;
-		const summary = failures === 0
-			? `Local view regression passed: ${passed} view(s), ${skipped} skipped. Data source: ${dataSourceLabel}.`
-			: `Local view regression found ${failures} failing view(s). Data source: ${dataSourceLabel}. See the output channel for details.`;
-		const choice = failures === 0
-			? await vscode.window.showInformationMessage(summary, 'Show Output')
-			: await vscode.window.showWarningMessage(summary, 'Show Output');
-		if (choice === 'Show Output') { this.outputChannel.show(true); }
 	}
 
 	// Cache management methods
@@ -1973,7 +1357,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	 * Also removes the legacy unscoped keys ('sessionFileCache', 'sessionFileCacheVersion').
 	 */
 
-	private async trySaveCacheToStorage(): Promise<boolean> {
+	async trySaveCacheToStorage(): Promise<boolean> {
 		return this.cacheManager.trySaveCacheToStorage();
 	}
 
@@ -2074,7 +1458,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 			// The GitHub-activity caches (Repository PRs, Cloud Agent tasks) are separate files
 			// with their own policy, so deleting the session snapshot does not touch them. Clear
 			// Cache is expected to clear everything — but never to sign the user out.
-			await this.clearGitHubActivityCaches();
+			await this.githubActivity.clearGitHubActivityCaches();
 
 			// Reset diagnostics loaded flag so the diagnostics view will reload files
 			this.diagnosticsHasLoadedFiles = false;
@@ -2114,28 +1498,6 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		}
 	}
 
-	public async resetInsightsState(): Promise<void> {
-		try {
-			this._insightStateBag = {};
-			this._lastInsightNudgeAt = null;
-			await this.context.globalState.update('insights.state', {});
-			await this.context.globalState.update('insights.lastNudgeAt', undefined);
-			this.refreshStatusBarInsightBadge(0);
-
-			const usageForInsights = this.currentUsageAnalysisStats;
-			if (usageForInsights && this.panels.analysis && isPanelOpen(this.panels.analysis)) {
-				const insights = this.buildCurrentInsights(usageForInsights);
-				void this.panels.analysis.webview.postMessage({ command: 'updateInsights', insights });
-			}
-
-			vscode.window.showInformationMessage('Insights dismissal state has been reset.');
-		} catch (error) {
-			this.error('Error resetting insights state:', error);
-			const errorMsg = error instanceof Error ? error.message : String(error);
-			vscode.window.showErrorMessage(`Failed to reset insights state: ${errorMsg}`);
-		}
-	}
-
 	constructor(extensionUri: vscode.Uri, context: vscode.ExtensionContext) {
 		this.extensionUri = extensionUri;
 		this.context = context;
@@ -2158,18 +1520,18 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		// Best-effort housekeeping: reclaim WAL-merge temp files stranded by earlier extension
 		// versions (see #2033) or an interrupted merge. Never blocks activation.
 		void sweepStaleWalTempFiles().catch((e) => this.warn(`Stale WAL temp file sweep failed: ${e}`));
-		this._sessionRestorePromise = this.restoreGitHubSession();
+		this.github._sessionRestorePromise = this.github.restoreGitHubSession();
 		// Best-effort housekeeping: drop GitHub-activity caches belonging to accounts/hosts this
 		// install no longer uses, so an install that has seen several identities stays bounded.
 		// Runs after the session restore is kicked off — it waits on it, so the active scope it
 		// protects is the account actually signed in, not the "not signed in yet" one.
-		void this._evictInactiveGitHubActivityScopes().catch((e) => this.warn(`GitHub activity scope eviction failed: ${e}`));
-		this.setupGitHubAuthListener(context);
+		void this.githubActivity._evictInactiveGitHubActivityScopes().catch((e) => this.warn(`GitHub activity scope eviction failed: ${e}`));
+		this.github.setupGitHubAuthListener(context);
 		this.sessionDiscovery.checkCopilotExtension();
-		this.initializeStatusBar();
+		this.statusBar.initializeStatusBar();
 		this.setupConfigurationListener(context);
-		this.loadInsightState();
-		this._whatsNewReady = this.loadWhatsNewState();
+		this.insights.loadInsightState();
+		this.navigation._whatsNewReady = this.navigation.loadWhatsNewState();
 		this.scheduleInitialUpdate();
 		this.updateInterval = setInterval(() => {
 			this.updateTokenStats(true, true);
@@ -2301,318 +1663,9 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 			error: (m, e) => this.error(m, e),
 			ecosystems: this.ecosystems,
 			windsurf: this.windsurf,
-			sampleDataDirectoryOverride: () => this.localRegressionSampleDataDir,
+			sampleDataDirectoryOverride: () => this.viewRegression.localRegressionSampleDataDir,
 			...createSessionDiscoveryHost(),
 		});
-	}
-
-	private loadInsightState(): void {
-		this._insightStateBag = this.context.globalState.get<InsightStateBag>('insights.state', {});
-		this._lastInsightNudgeAt = this.context.globalState.get<string>('insights.lastNudgeAt', '') || null;
-	}
-
-	// ── What's New: view-visit tracking and one-at-a-time announcements ──────────
-	//
-	// Three pieces, all of them deliberately quiet:
-	//   1. Every panel open (and every tab switch inside one) stamps a timestamp,
-	//      so we can tell what the user found on their own.
-	//   2. On an upgrade, the catalog's features for the crossed versions are
-	//      queued — at most one per release.
-	//   3. The startup pass announces at most one queued feature per calendar day,
-	//      skipping anything the user has since opened themselves.
-	// The full rule set lives in `src/whatsNew/announcer.ts`; keep it there rather
-	// than growing conditions here.
-
-	/** Key under which the announcement bookkeeping is persisted. */
-	private static readonly WHATS_NEW_STATE_KEY = 'whatsNew.state';
-	/** Key under which the per-view/per-tab last-opened stamps are persisted. */
-	private static readonly WHATS_NEW_VISITS_KEY = 'whatsNew.viewVisits';
-
-	/**
-	 * Loads the what's-new bookkeeping and reconciles it against the running
-	 * version. Runs at construction so the queue is already correct by the time
-	 * `scheduleInitialUpdate` gets around to announcing anything.
-	 */
-	private async loadWhatsNewState(): Promise<void> {
-		try {
-			this._viewVisits = sanitizeVisits(this.context.globalState.get(CopilotTokenTracker.WHATS_NEW_VISITS_KEY));
-			const stored = sanitizeState(this.context.globalState.get(CopilotTokenTracker.WHATS_NEW_STATE_KEY));
-			const reconciled = reconcileVersion({
-				releases: WHATS_NEW_RELEASES,
-				state: stored,
-				currentVersion: packageJson.version,
-				now: new Date(),
-				// Everyone already using the extension when this bookkeeping shipped
-				// arrives here with no stored version. `hasSeenOnboarding` is the only
-				// signal that separates them from a genuinely new install, and it
-				// decides whether they hear about this release at all.
-				isFreshInstall: !this.context.globalState.get<boolean>('hasSeenOnboarding', false),
-			});
-			this._whatsNewState = reconciled;
-			if (reconciled !== stored) {
-				await this.context.globalState.update(CopilotTokenTracker.WHATS_NEW_STATE_KEY, reconciled);
-				if (reconciled.pending.length > stored.pending.length) {
-					this.log(`📣 What's New: queued ${reconciled.pending.length - stored.pending.length} feature(s) after upgrade to ${packageJson.version}`);
-				}
-			}
-		} catch (error) {
-			this.warn(`What's New state load failed: ${error}`);
-		}
-	}
-
-	/**
-	 * Records that the user is looking at a view (and, when given, a specific tab
-	 * inside it). Fire-and-forget: this is a hint for suppressing notifications,
-	 * never something a panel should wait on.
-	 */
-	public recordViewVisit(view: FeatureViewId, tab?: string): void {
-		const surface: FeatureSurface = tab ? { view, tab } : { view };
-		const updated = recordVisit(this._viewVisits, surface, new Date().toISOString());
-		if (updated === this._viewVisits) { return; }
-		this._viewVisits = updated;
-		void this.context.globalState.update(CopilotTokenTracker.WHATS_NEW_VISITS_KEY, updated)
-			.then(undefined, (error) => this.warn(`What's New visit save failed: ${error}`));
-	}
-
-	/** True when the user has not turned the new-feature notifications off. */
-	private whatsNewNotificationsEnabled(): boolean {
-		return vscode.workspace.getConfiguration('aiEngineeringFluency').get<boolean>('whatsNew.notificationsEnabled', true);
-	}
-
-	/**
-	 * Announces at most one new view/tab/section, at most once a day. The decision
-	 * — including which feature and whether to say anything at all — belongs to
-	 * `planAnnouncement`; this method only persists the outcome and shows the toast.
-	 *
-	 * State is written before the notification is shown, matching the older news
-	 * banners: an ignored notification still counts as shown, because re-offering
-	 * it on the next window open is the exact noise this feature exists to avoid.
-	 */
-	private async showWhatsNewNotification(): Promise<void> {
-		if (!this.whatsNewNotificationsEnabled()) { return; }
-		// The startup delay makes this all but certain already, but announcing
-		// against a half-loaded queue would double-announce, so make it explicit.
-		await this._whatsNewReady;
-		// Leave the queue untouched while another notification already used today's budget.
-		if (!(await this.notifyBudget.canShow('whatsNew'))) { return; }
-		const plan = planAnnouncement({
-			releases: WHATS_NEW_RELEASES,
-			state: this._whatsNewState,
-			visits: this._viewVisits,
-			now: new Date(),
-		});
-		if (plan.state !== this._whatsNewState) {
-			this._whatsNewState = plan.state;
-			await this.context.globalState.update(CopilotTokenTracker.WHATS_NEW_STATE_KEY, plan.state);
-		}
-		const announcement = plan.announcement;
-		if (!announcement) { return; }
-
-		const { feature, release } = announcement;
-		this.log(`📣 What's New: announcing "${l10nT(feature.titleKey)}" from ${release.version}`);
-		const kindLabel = feature.kind === 'view' ? 'view' : feature.kind === 'tab' ? 'tab' : 'section';
-		const takeMeThere = l10n.t('whatsNew.takeMeThere');
-		const seeAll = l10n.t('whatsNew.seeAll');
-		await this.notifyBudget.tryClaim('whatsNew');
-		const choice = await showWithTurnOff('info',
-			`✨ New ${kindLabel}: ${l10nT(feature.titleKey)} — ${l10nT(feature.descriptionKey)}`,
-			'whatsNew.notificationsEnabled',
-			takeMeThere,
-			seeAll,
-		);
-		if (choice === takeMeThere) {
-			await this.openWhatsNewFeature(feature.id);
-		} else if (choice === seeAll) {
-			await this.showWhatsNew();
-		}
-	}
-
-	/** Opens the surface a catalog feature lives on, landing on its tab and section. */
-	private async openWhatsNewFeature(featureId: string): Promise<void> {
-		const entry = findFeature(featureId);
-		if (!entry) {
-			this.warn(`What's New: unknown feature id "${featureId}"`);
-			return;
-		}
-		const { view, tab, anchor } = entry.feature.surface;
-		await this.openViewSurface(view, { ...(tab ? { tab } : {}), ...(anchor ? { anchor } : {}) });
-	}
-
-	/** Runs a navigation without blocking the command dispatcher, reporting a failure the way dispatch() would. */
-	private startNavigation(label: string, navigate: () => Promise<void>): void {
-		navigate().catch((error: unknown) => {
-			this.error(`Opening ${label} failed`, error);
-			vscode.window.showErrorMessage(l10n.t('viewIndex.navigationFailed', error instanceof Error ? error.message : String(error)));
-		});
-	}
-
-	/** Opens the view, tab and section a View index entry points at. */
-	public async openViewIndexEntry(entryId: string): Promise<void> {
-		const entry = findViewIndexEntry(entryId);
-		if (!entry) {
-			this.warn(`View index: unknown entry id "${entryId}"`);
-			return;
-		}
-		this.log(`🧭 View index: opening ${entry.path.join(' › ')}`);
-		await this.openViewSurface(entry.view, entry.nav);
-	}
-
-	/**
-	 * Opens a view as the user asked for it — a header button or a command, no
-	 * tab or section. Unlike calling the view's opener directly, this also
-	 * cancels any deep link still pending for that view, so it can no longer
-	 * switch tabs or scroll after the user went to the view itself.
-	 */
-	public async openView(view: FeatureViewId): Promise<void> {
-		await this.openViewSurface(view, {});
-	}
-
-	/** The open panel for a view, if any. */
-	private getPanelForView(view: FeatureViewId): vscode.WebviewPanel | undefined {
-		const panels: Partial<Record<FeatureViewId, vscode.WebviewPanel | undefined>> = {
-			details: this.panels.details,
-			chart: this.panels.chart,
-			usage: this.panels.analysis,
-			maturity: this.panels.maturity,
-			efficiency: this.panels.efficiency,
-			environmental: this.panels.environmental,
-			diagnostics: this.panels.diagnostics,
-			'fluency-level-viewer': this.panels.fluencyLevelViewer,
-			dashboard: this.panels.dashboard,
-		};
-		return panels[view];
-	}
-
-	/**
-	 * Opens a view and lands on a tab and section within it. The usage panel has
-	 * its own navigation protocol (`switchTab`); every other panel takes a
-	 * `revealSurface` request (see webview/shared/surfaceNavigation.ts).
-	 */
-	private async openViewSurface(view: FeatureViewId, nav: ViewIndexNavigation): Promise<void> {
-		if (view === 'logviewer') {
-			// The log viewer only opens on a specific session file, so a catalog feature
-			// living there (e.g. Copilot Fusion routing) lands where sessions are opened from:
-			// Recent Sessions, with a pointer to what to do next.
-			await this.showUsageAnalysisOnTab('sessions');
-			void vscode.window.showInformationMessage(l10n.t('whatsNew.logviewerHint'));
-			return;
-		}
-		if (view === 'usage') {
-			if (nav.tab && isUsageAnalysisTab(nav.tab)) {
-				await this.showUsageAnalysisOnTab(nav.tab, nav.anchor);
-			} else {
-				// Going to the view itself supersedes a deep link still waiting for the
-				// panel to be ready, which would otherwise redirect this open later.
-				this.pendingAnalysisNavigation = undefined;
-				const wasOpen = this.panels.analysis;
-				await this.runOpenerFocused('usage', () => this.showUsageAnalysis());
-				// A deep link that already reached the webview may still be waiting for its
-				// section to render; drop that too.
-				if (wasOpen && wasOpen === this.panels.analysis) {
-					void wasOpen.webview.postMessage({ command: 'cancelPendingNavigation' });
-				}
-			}
-			return;
-		}
-		const openers: Partial<Record<FeatureViewId, () => Promise<void>>> = {
-			details: () => this.showDetails(),
-			chart: () => this.showChart(),
-			maturity: () => this.showMaturity(),
-			efficiency: () => this.showEfficiency(),
-			environmental: () => this.showEnvironmental(),
-			diagnostics: () => this.showDiagnosticReport(),
-			// `logviewer` is deliberately absent: it only opens against a specific
-			// session file, so it can never be the destination of a catalog entry.
-			'fluency-level-viewer': () => this.showFluencyLevelViewer(),
-			dashboard: () => this.showDashboard(),
-		};
-		const open = openers[view] ?? localPanelOpener(view);
-		if (!open) { return; }
-		const hasTarget = !!(nav.tab || nav.subtab || nav.anchor || nav.selector);
-		if (!hasTarget) {
-			this.surfaceReveals.clear(view);
-			const existing = this.getPanelForView(view);
-			const panel = await this.runOpenerFocused(view, open);
-			// An already-open panel may still be waiting to carry out an earlier
-			// reveal; going to the view itself supersedes it.
-			if (panel && panel === existing) {
-				void panel.webview.postMessage({ command: 'cancelReveal' });
-			}
-			return;
-		}
-		// Held before opening: a panel the opener creates may report ready before `open` resolves.
-		const existingPanel = this.getPanelForView(view);
-		this.surfaceReveals.request(view, nav, existingPanel);
-		const panel = await this.runOpenerFocused(view, open, (created) => {
-			// A new panel exists once the opener's synchronous part ran: bind the
-			// request to it now, before the opener's data load resolves.
-			if (created !== existingPanel) { this.surfaceReveals.bind(view, created); }
-		});
-		const postNow = this.surfaceReveals.opened(view, panel);
-		if (!panel) { return; }
-		if (postNow) {
-			// The opener reused the panel. Post now; if the webview is reloading
-			// (a hidden panel without retained context) the message may be lost, so
-			// the request stays held until the webview acknowledges it or the
-			// reloaded page reports ready.
-			void panel.webview.postMessage({ command: 'revealSurface', requestId: this.surfaceReveals.currentId(view), ...postNow });
-		}
-	}
-
-	/**
-	 * Runs a view's opener and focuses its panel. Openers create their panel (with
-	 * preserveFocus) before their first await and then load data, so the panel is
-	 * focused right when it appears — not after a slow load, by which time the user
-	 * may be somewhere else. Only if no panel existed synchronously is it focused
-	 * after the opener resolves, and then only if no newer navigation started since.
-	 * `onPanel` sees the panel as soon as it exists.
-	 */
-	private async runOpenerFocused(
-		view: FeatureViewId,
-		open: () => Promise<void>,
-		onPanel?: (panel: vscode.WebviewPanel) => void,
-	): Promise<vscode.WebviewPanel | undefined> {
-		const generation = ++this.surfaceNavGeneration;
-		const opening = open();
-		const early = this.getPanelForView(view);
-		if (early) {
-			onPanel?.(early);
-			early.reveal(undefined, false);
-		}
-		await opening;
-		const panel = this.getPanelForView(view);
-		if (panel && !early && generation === this.surfaceNavGeneration) {
-			onPanel?.(panel);
-			panel.reveal(undefined, false);
-		}
-		return panel;
-	}
-
-	flushPendingSurfaceReveal(view: FeatureViewId): void {
-		const panel = this.getPanelForView(view);
-		if (!panel) { return; }
-		// Held until the webview acknowledges it with surfaceRevealHandled.
-		const nav = this.surfaceReveals.ready(view, panel);
-		if (nav) { void panel.webview.postMessage({ command: 'revealSurface', requestId: this.surfaceReveals.currentId(view), ...nav }); }
-	}
-
-	/** The About card and What's New release list shown in Diagnostics › About. */
-	private buildAboutGroupData(): ReturnType<typeof buildAboutViewData> {
-		return buildAboutViewData({
-			pkg: packageJson,
-			displayName: l10nT('displayName'),
-			description: l10nT('description'),
-			t: l10nT,
-			// "Not opened yet" is measured from when this build first ran, not from the dawn of
-			// time: a tab visited on an older version says nothing about what changed in it since.
-			isUnseen: (feature) => !hasVisitedSince(this._viewVisits, feature.surface, this._whatsNewState.versionSeenAt),
-		});
-	}
-
-	/** Opens What's New, which lives in Diagnostics › About. */
-	public async showWhatsNew(): Promise<void> {
-		this.log("📣 Opening What's New (Diagnostics › About)");
-		await this.openViewSurface('diagnostics', { tab: 'whats-new' });
 	}
 
 	private initializeOutputChannel(context: vscode.ExtensionContext): void {
@@ -2669,86 +1722,13 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		try { fs.appendFileSync(this._crashDebugLogPath, `${new Date().toISOString()} ${msg}\n`); } catch { /* best-effort */ }
 	}
 
-	private setupGitHubAuthListener(context: vscode.ExtensionContext): void {
-		context.subscriptions.push(
-			vscode.authentication.onDidChangeSessions(async (e) => {
-				// Checked against the *public* provider, and before either early return below:
-				// the repository-memory cache is keyed by repository and checkout root, not by
-				// identity, so a sign-out or account switch would otherwise keep showing data
-				// fetched under the old session for up to the full TTL. The handler below filters
-				// on getGitHubAuthProviderId(), which names the Enterprise provider on a GHES
-				// install — a provider this feature deliberately never authenticates with.
-				if (e.provider.id === PUBLIC_GITHUB_AUTH_PROVIDER_ID) { this.invalidateServerMemoriesCache(); }
-				const authProviderId = getGitHubAuthProviderId();
-				if (e.provider.id !== authProviderId) { return; }
-				if (this._githubSignedOutByUser) { return; }
-				const lookupSeq = ++this._sessionLookupSeq;
-				const session = await vscode.authentication.getSession(authProviderId, ['read:user'], { silent: true });
-				// A sign-out, or a newer session lookup, may have landed while getSession() was pending; don't undo it.
-				if (this._githubSignedOutByUser || lookupSeq !== this._sessionLookupSeq) { return; }
-				if (session) {
-					this.githubSession = session;
-					await this.context.globalState.update('github.authenticated', true);
-					await this.context.globalState.update('github.username', session.account.label);
-					// Queued, not merely awaited: two handler invocations run independently, so an
-					// earlier transition still in flight would otherwise finish last and overwrite
-					// this identity's scope and replay buffer.
-					await this._queueGitHubIdentityTransition(
-						() => this._syncGitHubActivityScope(this.githubActivityScope(session.account.label)),
-					);
-					void this.loadAndLogCopilotPlanInfo();
-				} else {
-					// Capture the scope before clearing the session — it is the only way back to the
-					// removed account's cache filenames. A session revoked outside the extension is
-					// the same event as an explicit sign-out from the user's side, so it purges that
-					// identity's files too; clearing only memory would leave them to be served again
-					// the moment anyone signs into that account.
-					const removedScope = this.githubActivityScope();
-					this.githubSession = undefined;
-					await this.context.globalState.update('github.authenticated', false);
-					await this.context.globalState.update('github.username', undefined);
-					// Queued for the same reason as the sign-in branch, and one more: a purge that
-					// resumed *after* a subsequent sign-in would delete the new account's in-memory
-					// snapshots and replay entries and invalidate its in-flight pass.
-					await this._queueGitHubIdentityTransition(
-						() => this._purgeGitHubActivityScope(removedScope, 'the GitHub session was removed'),
-					);
-					this.log('GitHub session removed externally — clearing auth state');
-					// The preferred account is gone: drop its quota/plan state so no surface keeps showing its
-					// budget, then re-list whichever accounts remain.
-					this.clearPreferredAccountBudgetState();
-					this.refreshBudgetDependentUi();
-					this.pushAccountBudgetsToPanels();
-					void this.refreshAccountBudgets();
-				}
-			})
-		);
-	}
-
-	private initializeStatusBar(): void {
-		this.statusBarItem = vscode.window.createStatusBarItem('ai-engineering-fluency', vscode.StatusBarAlignment.Right, 102);
-		this.statusBarItem.name = l10n.t("statusBar.name");
-		this.setStatusBarText(l10n.t("statusBar.loadingText"));
-		this.statusBarItem.tooltip = l10n.t("statusBar.tooltip");
-		this.statusBarItem.command = 'aiEngineeringFluency.showDetails';
-		this.statusBarItem.show();
-
-		// Separate insights badge — hidden until there are new insights
-		this.insightsStatusBarItem = vscode.window.createStatusBarItem('ai-engineering-fluency-insights', vscode.StatusBarAlignment.Right, 101);
-		this.insightsStatusBarItem.name = l10n.t("statusBar.nameInsights");
-		this.insightsStatusBarItem.command = 'aiEngineeringFluency.openInsightsTab';
-		// starts hidden; shown in refreshStatusBarInsightBadge when count > 0
-
-		this.log('Status bar item created and shown');
-	}
-
 	private setupConfigurationListener(context: vscode.ExtensionContext): void {
 		// The repository-memory cache is keyed by the workspace's repository and checkout root.
 		// Adding, removing or reordering folders (or granting trust) can change which repository
 		// that is, so drop the cached analysis rather than keep showing the previous one.
 		context.subscriptions.push(
-			vscode.workspace.onDidChangeWorkspaceFolders(() => this.invalidateServerMemoriesCache()),
-			vscode.workspace.onDidGrantWorkspaceTrust(() => this.invalidateServerMemoriesCache()),
+			vscode.workspace.onDidChangeWorkspaceFolders(() => this.serverMemories.invalidateServerMemoriesCache()),
+			vscode.workspace.onDidGrantWorkspaceTrust(() => this.serverMemories.invalidateServerMemoriesCache()),
 		);
 		context.subscriptions.push(
 			vscode.workspace.onDidChangeConfiguration(e => {
@@ -2762,13 +1742,13 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 				// showing the previous host's private repository and task rows until it is reloaded:
 				// the scope helper only redirects later *reads*.
 				if (e.affectsConfiguration('github-enterprise.uri')) {
-					void this._queueGitHubIdentityTransition(
-						() => this._discardInMemoryGitHubActivity('the GitHub Enterprise host changed'),
+					void this.githubActivity._queueGitHubIdentityTransition(
+						() => this.githubActivity._discardInMemoryGitHubActivity('the GitHub Enterprise host changed'),
 					);
 				}
 				// Without this the opt-out only takes effect on the next periodic refresh, so a
 				// user who switches it off keeps looking at the card they just disabled.
-				if (e.affectsConfiguration('aiEngineeringFluency.serverMemories')) { this.invalidateServerMemoriesCache(); }
+				if (e.affectsConfiguration('aiEngineeringFluency.serverMemories')) { this.serverMemories.invalidateServerMemoriesCache(); }
 				if (e.affectsConfiguration('aiEngineeringFluency.backend')) {
 					// A multi-key save defers this until its last write, so no sync ever runs
 					// against a half-applied configuration (see settingsBatch.ts).
@@ -2816,11 +1796,11 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 			try {
 				await this.updateTokenStats();
 				this.startBackendSyncAfterInitialAnalysis();
-				await this.checkAndShowOnboarding();
-				await this.showFluencyScoreNewsBanner();
-				await this.showEfficiencyTabNewsBanner();
-				await this.showUnknownMcpToolsBanner();
-				await this.showWhatsNewNotification();
+				await this.startupNotices.checkAndShowOnboarding();
+				await this.startupNotices.showFluencyScoreNewsBanner();
+				await this.startupNotices.showEfficiencyTabNewsBanner();
+				await this.startupNotices.showUnknownMcpToolsBanner();
+				await this.navigation.showWhatsNewNotification();
 			} catch (error) {
 				this.error('Error in initial update:', error);
 			}
@@ -2848,8 +1828,8 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	 * — callers that read the real on-disk cache directly must not mix real user sessions into
 	 * what is meant to be a clean, deterministic fixture run.
 	 */
-	private isSampleDataModeActive(): boolean {
-		const overrideValue = this.localRegressionSampleDataDir;
+	isSampleDataModeActive(): boolean {
+		const overrideValue = this.viewRegression.localRegressionSampleDataDir;
 		const sampleDir = overrideValue !== undefined ? overrideValue : readUserLevelSetting<string | undefined>(vscode.workspace.getConfiguration('aiEngineeringFluency'), 'sampleDataDirectory', undefined);
 		if (!sampleDir || sampleDir.trim().length === 0) { return false; }
 		try {
@@ -3004,7 +1984,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 			this.lastDailyStats = dailyStats;
 			this._statsGeneration.daily = startedAtGeneration;
 			this.mergeIntoFullDailyStats(dailyStats, startedAtGeneration);
-			this.updateStatusBarAndTooltip(stats);
+			this.statusBar.updateStatusBarAndTooltip(stats);
 			// A panel opened before this paint is on the loading screen, which ignores a silent update.
 			this.updateDetailsPanelIfOpen(stats, !this._detailsPanelIsLoading);
 			this.updateChartPanelIfOpen(true);
@@ -3041,65 +2021,6 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	}
 
 	/**
-	 * After the initial scan, decide whether to show onboarding guidance.
-	 * Branches on three cases:
-	 *   1. Returning user (`hasSeenOnboarding` already set) — do nothing.
-	 *   2. Genuine first use (no files, no discovery error) — show welcome notification.
-	 *   3. Discovery failure (no files + adapter error) — route to Diagnostics.
-	 * When data is found, the flag is marked so subsequent runs skip this.
-	 */
-	private async checkAndShowOnboarding(): Promise<void> {
-		const hasSeenOnboarding = this.context.globalState.get<boolean>('hasSeenOnboarding', false);
-		const sessionFilesCount = this.sessionDiscovery.lastDiscoveryFilesCount;
-		const hadDiscoveryError = this.sessionDiscovery.lastDiscoveryHadError;
-
-		// Compute action from pre-update state so the decision is stable.
-		const action = determineOnboardingAction(hasSeenOnboarding, sessionFilesCount, hadDiscoveryError);
-
-		// Mark as seen whenever data is present so future runs skip onboarding.
-		if (sessionFilesCount > 0) {
-			await this.context.globalState.update('hasSeenOnboarding', true);
-		}
-
-		switch (action) {
-			case 'welcome': {
-				const message = l10n.t('onboarding.welcome.message');
-				const openFluencyScore = l10n.t('onboarding.welcome.openFluencyScore');
-				const learnMore = l10n.t('onboarding.welcome.learnMore');
-				await this.notifyBudget.tryClaim('welcome', { urgent: true }); // first use: always shown, uses up today's budget
-				const choice = await vscode.window.showInformationMessage(
-					message,
-					openFluencyScore,
-					learnMore,
-				);
-				await this.context.globalState.update('hasSeenOnboarding', true);
-				if (choice === openFluencyScore) {
-					await this.showMaturity();
-				} else if (choice === learnMore) {
-					await vscode.env.openExternal(vscode.Uri.parse('https://github.com/rajbos/ai-engineering-fluency#supported-editors'));
-				}
-				break;
-			}
-			case 'diagnostics': {
-				// Shown on every startup while discovery keeps failing, so at most once a week.
-				if (!(await this.notifyBudget.tryClaim('onboardingDiagnostics', { minDaysBetween: 7 }))) { break; }
-				const message = l10n.t('onboarding.diagnostics.message');
-				const openDiagnostics = l10n.t('onboarding.diagnostics.openDiagnostics');
-				const choice = await vscode.window.showWarningMessage(
-					message,
-					openDiagnostics,
-				);
-				if (choice === openDiagnostics) {
-					await this.showDiagnosticReport();
-				}
-				break;
-			}
-			default:
-				break;
-		}
-	}
-
-	/**
 	 * Start backend sync timer after initial token analysis completes.
 	 * This avoids resource contention during extension startup.
 	 */
@@ -3112,200 +2033,6 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		} catch (error) {
 			this.warn('Failed to start backend sync timer: ' + error);
 		}
-	}
-
-	private async showFluencyScoreNewsBanner(): Promise<void> {
-		const dismissedKey = 'news.fluencyScoreBanner.v1.dismissed';
-		if (this.context.globalState.get<boolean>(dismissedKey)) {
-			return;
-		}
-		// If the user already opened the fluency view themselves, no need to prompt them
-		const fluencyViewedKey = 'fluencyScore.everOpened';
-		if (this.context.globalState.get<boolean>(fluencyViewedKey)) {
-			await this.context.globalState.update(dismissedKey, true);
-			return;
-		}
-		const openCountKey = 'extension.openCount';
-		const openCount = (this.context.globalState.get<number>(openCountKey) ?? 0) + 1;
-		await this.context.globalState.update(openCountKey, openCount);
-		if (openCount < 5) {
-			return;
-		}
-		if (!(await this.notifyBudget.tryClaim('fluencyScoreBanner'))) { return; }
-		const message = l10n.t('news.fluencyScoreBanner.message');
-		const open = l10n.t('news.fluencyScoreBanner.open');
-		const dismiss = l10n.t('news.fluencyScoreBanner.dismiss');
-		const choice = await vscode.window.showInformationMessage(
-			message,
-			open,
-			dismiss
-		);
-		await this.context.globalState.update(dismissedKey, true);
-		if (choice === open) {
-			await this.showMaturity();
-		}
-	}
-
-	/**
-	 * Shows a one-time popup pointing users at the new Efficiency view. Fires once per
-	 * install: the dismissed flag is set immediately so the notification never reappears,
-	 * even if the user ignores it. Can be cleared from Diagnostics > Debug for re-testing.
-	 */
-	private async showEfficiencyTabNewsBanner(): Promise<void> {
-		const dismissedKey = 'news.efficiencyTab.v1.dismissed';
-		if (this.context.globalState.get<boolean>(dismissedKey)) {
-			return;
-		}
-		if (!(await this.notifyBudget.tryClaim('efficiencyTabBanner'))) { return; }
-		await this.context.globalState.update(dismissedKey, true);
-		const message = l10n.t('news.efficiencyTabBanner.message');
-		const open = l10n.t('news.efficiencyTabBanner.open');
-		const choice = await vscode.window.showInformationMessage(
-			message,
-			open
-		);
-		if (choice === open) {
-			await this.showEfficiency();
-		}
-	}
-
-	private async showUnknownMcpToolsBanner(): Promise<void> {
-		const dismissedKey = 'news.unknownMcpTools.dismissedVersion';
-		const dismissedVersion = this.context.globalState.get<string>(dismissedKey);
-		if (dismissedVersion === packageJson.version) {
-			return;
-		}
-		const openCountKey = 'extension.unknownMcpOpenCount';
-		const openCount = (this.context.globalState.get<number>(openCountKey) ?? 0) + 1;
-		await this.context.globalState.update(openCountKey, openCount);
-		if (openCount < 8) {
-			return;
-		}
-		const stats = await this.calculateUsageAnalysisStats(true);
-		const unknownTools = getUnknownToolNames(
-			stats,
-			this.toolNameMap,
-			vscode.workspace.getConfiguration('aiEngineeringFluency').get<string[]>('suppressedUnknownTools', []),
-		);
-		if (unknownTools.length === 0 || !(await this.notifyBudget.tryClaim('unknownMcpTools'))) {
-			return;
-		}
-		const open = l10n.t('button.openUsageAnalysis');
-		const dismiss = l10n.t('button.dismiss');
-		const choice = await vscode.window.showInformationMessage(
-			`🔌 Found ${unknownTools.length} tool${unknownTools.length > 1 ? 's' : ''} without friendly names. Help improve the extension by reporting them.`,
-
-			open,
-			dismiss
-		);
-		await this.context.globalState.update(dismissedKey, packageJson.version);
-		if (choice === open) {
-			await this.showUsageAnalysisOnToolsTab('unknown-mcp-tools-section');
-		}
-	}
-
-	private async storeDiscoveredEditorsAndNotify(discoveredEditors: Iterable<string>): Promise<void> {
-		const existingSeenEditors = this.context.globalState.get<string[] | undefined>(
-			CopilotTokenTracker.SEEN_EDITORS_STATE_KEY,
-			undefined,
-		);
-		const existingNotifiedEditors = this.context.globalState.get<string[] | undefined>(
-			CopilotTokenTracker.NOTIFIED_EDITORS_STATE_KEY,
-			undefined,
-		);
-		const { seenEditors, newEditors } = mergeSeenEditors(existingSeenEditors, discoveredEditors);
-
-		const changed =
-			existingSeenEditors === undefined ||
-			existingSeenEditors.length !== seenEditors.length ||
-			existingSeenEditors.some((editor, i) => editor !== seenEditors[i]);
-		if (changed) {
-			await this.context.globalState.update(CopilotTokenTracker.SEEN_EDITORS_STATE_KEY, seenEditors);
-		}
-		const { notifiedEditors, editorsToNotify } = mergeNotifiedEditors(existingNotifiedEditors, newEditors);
-		const notifiedChanged =
-			existingNotifiedEditors === undefined ||
-			existingNotifiedEditors.length !== notifiedEditors.length ||
-			existingNotifiedEditors.some((editor, i) => editor !== notifiedEditors[i]);
-		if (notifiedChanged) {
-			await this.context.globalState.update(CopilotTokenTracker.NOTIFIED_EDITORS_STATE_KEY, notifiedEditors);
-		}
-		if (editorsToNotify.length === 0) { return; }
-
-		const names = editorsToNotify.join(', ');
-		this.log(`🆕 New editor${editorsToNotify.length > 1 ? 's' : ''} discovered: ${names}`);
-		if (!(await this.notifyBudget.tryClaim('newEditor'))) { return; } // today's notification was already used
-		void vscode.window.showInformationMessage(
-			editorsToNotify.length === 1
-				? `🆕 New editor detected: ${editorsToNotify[0]}. New session data from this editor is now included in your stats.`
-				: `🆕 New editors detected: ${names}. New session data from these editors is now included in your stats.`
-		);
-	}
-
-	private setStatusBarText(text: string): void {
-		this._statusBarBaseText = text;
-		this.statusBarItem.text = this._devBranch ? `${text} [${this._devBranch}]` : text;
-	}
-
-	/**
-	 * Repaints the insights badge. `topInsight` is set unconditionally rather than carried over:
-	 * once the previous top insight is dismissed, snoozed or marked done, keeping it would leave
-	 * the tooltip naming — and a click scrolling to — a card that is no longer at the top of the
-	 * list. Callers that only know the count use `refreshInsightBadgeFromState`.
-	 */
-	private refreshStatusBarInsightBadge(count: number, topInsight?: { title: string; id: string }): void {
-		this._newInsightCount = count;
-		this._topInsightTitle = topInsight?.title ?? null;
-		this._topInsightId = topInsight?.id ?? null;
-		// Main status bar: remove the 💡 badge — it now lives in its own item
-		this.setStatusBarText(this._statusBarBaseText);
-
-		if (count > 0) {
-			const label = count === 1 ? '1 insight' : `${count} insights`;
-			this.insightsStatusBarItem.text = `💡 ${label}`;
-			const tooltip = new vscode.MarkdownString();
-			tooltip.isTrusted = false;
-			tooltip.appendMarkdown(`**${l10n.t('aiFluencyInsights')}** — ${label} waiting for you\n\n`);
-			if (this._topInsightTitle) {
-				tooltip.appendMarkdown(`${this._topInsightTitle}\n\n`);
-			}
-			tooltip.appendMarkdown('Click to open the Insights tab');
-			this.insightsStatusBarItem.tooltip = tooltip;
-			// Pass the insight the tooltip names so the click lands on that card, not just the tab.
-			this.insightsStatusBarItem.command = this._topInsightId
-				? { command: 'aiEngineeringFluency.openInsightsTab', title: l10n.t('button.openInsightsTab'), arguments: [this._topInsightId] }
-				: 'aiEngineeringFluency.openInsightsTab';
-			this.insightsStatusBarItem.show();
-		} else {
-			this.insightsStatusBarItem.hide();
-		}
-	}
-
-	/**
-	 * Recomputes the badge so its count, tooltip and click target all describe the same, current
-	 * list. `evaluated` lets a caller that already built that list pass it in rather than
-	 * evaluating every insight twice.
-	 *
-	 * The count comes from the evaluated list rather than the persisted state bag: the bag keeps
-	 * entries for insights that no longer apply (`mergeInsightStates` adds and refreshes, never
-	 * removes), so a bag-derived count can claim insights the Insights tab does not show and name
-	 * none of them. Counting the 'new' entries of the list is exactly what the tab's own badge
-	 * does, so the two can no longer disagree. Only with no list at all — stats not loaded yet —
-	 * is the bag the only thing left to go on.
-	 */
-	private refreshInsightBadgeFromState(now: string, evaluated?: EvaluatedInsight[]): void {
-		const stats = this.currentUsageAnalysisStats;
-		const list = evaluated ?? (stats ? this.buildCurrentInsights(stats) : undefined);
-		if (!list) {
-			this.refreshStatusBarInsightBadge(_countNewInsights(this._insightStateBag, now));
-			return;
-		}
-		const newInsights = list.filter(i => i.status === 'new');
-		const topNew = newInsights[0];
-		this.refreshStatusBarInsightBadge(
-			newInsights.length,
-			topNew ? { title: _insightTooltipTitle(topNew), id: topNew.id } : undefined,
-		);
 	}
 
 	/**
@@ -3435,1286 +2162,6 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		});
 		this._efficiencyBuildChain = chain;
 		return result;
-	}
-
-	/**
-	 * Authenticate with GitHub using VS Code's authentication API.
-	 */
-	public async authenticateWithGitHub(): Promise<void> {
-		try {
-			this.log('Attempting GitHub authentication...');
-			const signOutCountAtStart = this._signOutCount;
-			const session = await vscode.authentication.getSession(
-				getGitHubAuthProviderId(),
-				['read:user'],
-				{ createIfNone: true }
-			);
-			// A sign-out that ran while the sign-in request / account picker was pending was the later user
-			// action and must stand; restoring the session here would silently undo it.
-			if (signOutCountAtStart !== this._signOutCount) {
-				this.log('Sign-in result discarded: the user signed out while it was pending');
-				return;
-			}
-			if (session) {
-				// Supersedes any silent lookup still in flight.
-				this._sessionLookupSeq++;
-				this.githubSession = session;
-				this._githubSignedOutByUser = false;
-				// Symmetric with sign-out: the flag that suppressed the memory fetch has just
-				// been lifted, so re-render rather than leaving the section blank until the
-				// next periodic refresh happens to come round.
-				this.invalidateServerMemoriesCache();
-				await this.context.globalState.update('github.signedOutByUser', false);
-				this.log(`✅ Successfully authenticated as ${session.account.label}`);
-				vscode.window.showInformationMessage(`GitHub authentication successful! Logged in as ${session.account.label}`);
-				await this.context.globalState.update('github.authenticated', true);
-				await this.context.globalState.update('github.username', session.account.label);
-				void this.loadAndLogCopilotPlanInfo();
-			}
-		} catch (error) {
-			this.error('GitHub authentication failed:', error);
-			vscode.window.showErrorMessage('Failed to authenticate with GitHub. Please try again.');
-		}
-	}
-
-	/**
-	 * Sign out from GitHub.
-	 */
-	public async signOutFromGitHub(): Promise<void> {
-		try {
-			this.log('Signing out from GitHub...');
-			const signedOutScope = this.githubActivityScope();
-			this.githubSession = undefined;
-			this._githubSignedOutByUser = true;
-			this._signOutCount++;
-			this._sessionLookupSeq++;
-			this._accountBudgets = [];
-			this._accountBudgetsRefreshSeq++;
-			this.clearPreferredAccountBudgetState();
-			this.pushAccountBudgetsToPanels();
-			this.refreshBudgetDependentUi();
-			await this.context.globalState.update('github.authenticated', false);
-			await this.context.globalState.update('github.username', undefined);
-			await this.context.globalState.update('github.signedOutByUser', true);
-			// Clear the repository-memory cache with the other GitHub-derived snapshots below.
-			// Explicit sign-out revokes nothing at the provider — the VS Code session survives —
-			// so without this an already-fetched analysis stays renderable, and the next refresh
-			// would happily reuse that still-valid session.
-			this.invalidateServerMemoriesCache();
-			// Purge the signed-out identity's cached GitHub activity: it is that account's private
-			// data, and nothing should be able to serve it back after they signed out. The scope is
-			// computed from the session captured above, before it was cleared. This also pushes the
-			// empty, unauthenticated snapshot to the analysis panel, so the Repository PRs and Cloud
-			// Agent tabs stop showing the signed-out account's rows.
-			await this._purgeGitHubActivityScope(signedOutScope, 'the user signed out of GitHub');
-			this.log('✅ Successfully signed out from GitHub');
-			vscode.window.showInformationMessage('Signed out from GitHub successfully.');
-
-		} catch (error) {
-			this.error('Failed to sign out from GitHub:', error);
-			vscode.window.showErrorMessage('Failed to sign out from GitHub.');
-		}
-	}
-
-	/**
-	 * Get the current GitHub authentication status.
-	 */
-	public getGitHubAuthStatus(): { authenticated: boolean; username?: string } {
-		// Check in-memory session first — avoids race with globalState writes on startup
-		if (this.githubSession) {
-			return { authenticated: true, username: this.githubSession.account.label };
-		}
-		const authenticated = this.context.globalState.get<boolean>('github.authenticated', false);
-		const username = this.context.globalState.get<string>('github.username');
-		return { authenticated, username };
-	}
-
-	/**
-	 * Check if the user is authenticated with GitHub.
-	 */
-	public isGitHubAuthenticated(): boolean {
-		// Primary check: in-memory session
-		if (this.githubSession !== undefined) {
-			return true;
-		}
-		// Fallback: check persisted state (session may not be restored yet)
-		// Note: This may be true even if the session is expired
-		// The restoreGitHubSession method will reconcile this on startup
-		return this.context.globalState.get<boolean>('github.authenticated', false);
-	}
-
-	/**
-	 * Get the current GitHub session (if authenticated).
-	 */
-	public getGitHubSession(): vscode.AuthenticationSession | undefined {
-		return this.githubSession;
-	}
-
-	private repoPrStatsSince(): Date {
-		const since = new Date();
-		since.setDate(since.getDate() - 30);
-		return since;
-	}
-
-	/**
-	 * The identity a GitHub-activity cache file is scoped to: VS Code mode, the normalized GitHub
-	 * host currently configured, and a non-reversible hash of the signed-in account.
-	 *
-	 * Every read and write of the PR and cloud-agent snapshots goes through this, so signing out,
-	 * switching accounts, or repointing `github-enterprise.uri` lands on a different file rather
-	 * than re-serving the previous identity's private data. The account label is hashed, never
-	 * written in the clear, and the access token is never part of the scope at all.
-	 */
-	private githubActivityScope(accountIdentity?: string): string {
-		return buildGitHubActivityScope({
-			cacheIdentifier: this.cacheManager.getCacheIdentifier(),
-			hostname: getGitHubApiEndpoints().hostname,
-			accountIdentity: accountIdentity
-				?? this.githubSession?.account.label
-				?? this.context.globalState.get<string>('github.username'),
-		});
-	}
-
-	/**
-	 * Note which identity the in-memory GitHub-activity snapshots belong to, discarding them when
-	 * that identity has changed.
-	 *
-	 * The on-disk caches are scoped by filename, but `_lastRepoPrStats`/`_lastAgentSessionsData`
-	 * and the replay buffer are not: without this, switching account or Enterprise host would keep
-	 * publishing the previous identity's repository names, PR titles and counts to the panel until
-	 * a revalidation happened to finish.
-	 */
-	/**
-	 * Run one GitHub identity transition at a time.
-	 *
-	 * `onDidChangeSessions` fires independently per event: VS Code does not serialize two handler
-	 * invocations just because each awaits its own work. Without this chain, an external sign-out
-	 * and a following sign-in interleave, and whichever finishes last wins — so a purge resuming
-	 * after the new account has signed in clears *its* snapshots, replay entries and in-flight
-	 * generation. Queueing them keeps "last event wins" true in event order, not completion order.
-	 */
-	private _githubIdentityTransition: Promise<void> = Promise.resolve();
-
-	private _queueGitHubIdentityTransition(work: () => Promise<void>): Promise<void> {
-		this._githubIdentityTransition = this._githubIdentityTransition
-			.catch(() => undefined)
-			.then(work)
-			.catch((err) => this.warn(`GitHub identity transition failed: ${err}`));
-		return this._githubIdentityTransition;
-	}
-
-	private async _syncGitHubActivityScope(scope: string): Promise<void> {
-		if (this._githubActivityScopeInMemory === scope) { return; }
-		if (this._githubActivityScopeInMemory !== undefined) {
-			await this._discardInMemoryGitHubActivity('the GitHub identity scope changed');
-		}
-		this._githubActivityScopeInMemory = scope;
-	}
-
-	/**
-	 * Whether the identity a refresh pass started under is still the current one.
-	 *
-	 * A collection pass spans many awaits and can easily outlive a sign-out, an account switch or
-	 * a Clear Cache. Writing its snapshot afterwards would recreate a file that was deliberately
-	 * deleted, under an identity that is no longer signed in — so both the write and the publish
-	 * are gated on this.
-	 */
-	private _isGitHubActivityScopeCurrent(scope: string, generation: number): boolean {
-		if (this._githubSignedOutByUser) { return false; }
-		if (this._githubActivityGeneration !== generation) { return false; }
-		// Compare against the scope actually in effect, not a freshly recomputed one. Recomputing
-		// goes through `this.githubSession`, which lags an account switch until the auth event
-		// lands — so the new account's own, perfectly valid pass would fail this check and be
-		// thrown away, leaving that account stuck on the empty state. `_syncGitHubActivityScope()`
-		// records the resolved identity at the start of every pass, which is the right answer here.
-		return (this._githubActivityScopeInMemory ?? this.githubActivityScope()) === scope;
-	}
-
-	/** Forget the in-memory GitHub-activity snapshots (and their replay copies) for this window. */
-	private async _discardInMemoryGitHubActivity(reason: string): Promise<void> {
-		this._lastRepoPrStats = undefined;
-		this._lastAgentSessionsData = undefined;
-		this._cloudAgentCreditsByMonth = undefined;
-		this._githubActivityScopeInMemory = undefined;
-		this.analysisMessageReplay.forget('repoPrStats', 'agentSessions');
-		// Any pass already in flight belongs to the generation being discarded, so its result must
-		// not be written or published afterwards — otherwise a clear would visibly undo itself.
-		this._githubActivityGeneration++;
-		this.log(`🔐 Discarded the in-memory GitHub activity snapshots — ${reason}`);
-		// Clearing the host's copies is not enough. The Usage Analysis panel is created with
-		// `retainContextWhenHidden`, so its own `repoPrStatsData`/`agentSessionsData` survive this
-		// and would keep the previous identity's repository names and counts on screen — the very
-		// leak the scoping exists to prevent, one layer up. Pushing an empty snapshot replaces
-		// those rows and, because it carries no `fetchedAt`, re-arms the panel's lazy loader so the
-		// new identity's tab actually asks for its own data.
-		if (!this.panels.analysis) { return; }
-		const since = new Date();
-		since.setDate(since.getDate() - 30);
-		const authenticated = Boolean(this.githubSession) && !this._githubSignedOutByUser;
-		await this.publishRepoPrStats(this.buildEmptyRepoPrStatsResult(since, authenticated));
-		await this.publishAgentSessions(this.buildEmptyAgentSessionsResult(since, authenticated));
-	}
-
-	/**
-	 * Forget one identity's GitHub activity completely: its cache files, this window's in-memory
-	 * snapshots, the retained replay messages and the open panel's rows.
-	 *
-	 * Shared by the explicit sign-out and the externally-revoked-session path so the two cannot
-	 * drift — leaving the files behind in either case means that account's private activity is
-	 * served straight back the next time anyone signs into it.
-	 */
-	private async _purgeGitHubActivityScope(scope: string, reason: string): Promise<void> {
-		// Invalidate *before* unlinking. A refresh that has already passed its pre-write guard can
-		// otherwise rename its snapshot back into place between the unlink and the generation bump,
-		// and then pass its post-write guard too — leaving the signed-out account's cache on disk
-		// after a purge that reported success. Bumping first means no in-flight pass can survive,
-		// so the only file left to remove is one that was already there.
-		await this._discardInMemoryGitHubActivity(reason);
-		try {
-			const removed = await deleteGitHubActivityCacheFiles(this.context.globalStorageUri.fsPath, scope);
-			this.log(`Removed ${removed} cached GitHub activity file(s) for the signed-out account`);
-		} catch (err) {
-			this.warn(`Failed to remove cached GitHub activity on sign-out: ${err}`);
-		}
-	}
-
-	/**
-	 * Delete a snapshot an in-flight write recreated after the cache was deliberately discarded.
-	 *
-	 * The scope/generation guard runs before the write, but the write itself is awaited: a sign-out,
-	 * an account switch or a Clear Cache landing inside it means the atomic rename has just put the
-	 * file back. Best-effort — a file that cannot be removed is still never published, and the next
-	 * Clear Cache or inactive-scope eviction sweeps it.
-	 */
-	private async _removeResurrectedActivitySnapshot(cachePath: string, label: string): Promise<void> {
-		this.log(`🔐 Discarding the ${label} refresh — the identity or cache generation changed while it was being written`);
-		try {
-			await fs.promises.rm(cachePath, { force: true });
-		} catch (err) {
-			this.warn(`Failed to remove the resurrected ${label} snapshot: ${err}`);
-		}
-	}
-
-	/**
-	 * Whether the snapshot read *under the lock* already satisfies this pass, so it can stand down.
-	 *
-	 * A normal pass measures against the hourly TTL; a forced one against the short manual cooldown,
-	 * which is how that cooldown reaches windows that cannot see each other's clicks. Either way the
-	 * envelope must also be **usable** — one with the wrong schema or a narrower window carries a
-	 * perfectly fresh `fetchedAt` and nothing this panel can render, so treating it as refreshed
-	 * would make Refresh now a no-op in exactly the situation a user reaches for it.
-	 */
-	private _repoPrSnapshotAlreadyRefreshed(envelope: RepoPrCacheEnvelope | undefined, since: Date, force: boolean): boolean {
-		if (!force) { return canServeRepoPrSnapshot(envelope, since, Date.now()); }
-		return isRepoPrEnvelopeUsable(envelope, since)
-			&& isRepoPrSnapshotFresh(envelope?.fetchedAt, Date.now(), GITHUB_ACTIVITY_MANUAL_REFRESH_COOLDOWN_MS);
-	}
-
-	/**
-	 * The cloud-agent equivalent of {@link _repoPrSnapshotAlreadyRefreshed}. Usability matters more
-	 * here: a **v2** envelope left by an older extension has a fresh `fetchedAt` and no task records
-	 * at all, so without that check Refresh now would decline to perform the very v3 rebuild the
-	 * migration depends on until the timestamp aged out.
-	 */
-	private _agentTasksSnapshotAlreadyRefreshed(envelope: AgentTasksCacheEnvelope | undefined, since: Date, force: boolean): boolean {
-		if (!force) { return canServeAgentTasksSnapshot(envelope, since, Date.now()); }
-		return isAgentTasksEnvelopeUsable(envelope, since)
-			&& isAgentTasksSnapshotFresh(envelope?.fetchedAt, Date.now(), GITHUB_ACTIVITY_MANUAL_REFRESH_COOLDOWN_MS);
-	}
-
-	/** Path of the cross-window Repository PRs snapshot shared by every window of this VS Code edition. */
-	private repoPrCachePath(accountIdentity?: string): string {
-		return getRepoPrCachePath(this.context.globalStorageUri.fsPath, this.githubActivityScope(accountIdentity));
-	}
-
-	/** An empty snapshot — `fetchedAt: ''` marks "never fetched", which the panel renders as pending. */
-	private buildEmptyRepoPrStatsResult(since: Date, authenticated: boolean): RepoPrStatsResult {
-		return { repos: [], authenticated, since: since.toISOString(), fetchedAt: '' };
-	}
-
-	/**
-	 * Remember and push a snapshot to the analysis panel, if one is open. The refresh interval is
-	 * stamped on here so the panel can show when the next refresh is due without duplicating the
-	 * cache policy.
-	 */
-	private async publishRepoPrStats(result: RepoPrStatsResult): Promise<void> {
-		// A refresh already in flight when the user signs out finishes with an authenticated result,
-		// and publishing it would repopulate both the Repository PRs tab and the Efficiency Value
-		// cards that the sign-out just cleared. The guard in maybeRefreshRepoPrStats() only covers
-		// refreshes that have not started yet, so drop the late result here.
-		if (!shouldPublishRepoPrStats(result, this._githubSignedOutByUser)) {
-			this.log('🔎 Dropping an authenticated repository PR result — the user signed out while it was in flight');
-			return;
-		}
-		const stamped: RepoPrStatsResult = { ...result, refreshIntervalMs: REPO_PRS_REFRESH_INTERVAL_MS };
-		this._lastRepoPrStats = stamped;
-		const { delivered, wasReady } = await this.analysisMessageReplay.publish('repoPrStats', { command: 'repoPrStatsLoaded', data: stamped });
-		this.log(`🔎 Repository PR stats posted for ${stamped.repos.length} repo(s) (delivered=${delivered}, webviewReady=${wasReady}, ${this._describeAnalysisPanel()})`);
-
-		// The Efficiency view's Value tab is derived from this same snapshot, and it is routinely
-		// rendered before Repository PRs are loaded from the Usage Analysis panel. Push a
-		// Value-only update so its "no data" hint doesn't persist until an explicit Refresh click
-		// (showEfficiency() deliberately doesn't recompute on reveal, and `retainContextWhenHidden`
-		// means revealing a hidden panel re-renders nothing).
-		await this.notifyEfficiencyValueSignals();
-	}
-
-	/**
-	 * Show Repository PR stats in the analysis panel.
-	 *
-	 * This never calls GitHub itself: it serves the shared hourly snapshot (see `repoPrCache.ts`)
-	 * so opening the tab is instant and costs no API calls, then asks for a refresh, which only
-	 * happens if the snapshot is stale *and* this window wins the repo-PRs lock.
-	 */
-	private async loadRepoPrStats(): Promise<void> {
-		if (!this.panels.analysis) { return; }
-
-		const since = this.repoPrStatsSince();
-		this.log('🔎 Loading repository PR stats (last 30 days)…');
-		try {
-			await this.collectAndPublishRepoPrStats(since);
-		} catch (err) {
-			// Guarantee a post-back on every failure path — otherwise the webview stays on
-			// "Loading…" forever and dispatch() dedup silently swallows every retry.
-			// publish() routes through analysisMessageReplay, which retains the payload and
-			// tolerates the panel being disposed mid-flight (postMessage on a disposed webview
-			// resolves false instead of throwing).
-			this.error('Failed to load repository PR stats', err);
-			const fallback = this._lastRepoPrStats ?? this.buildEmptyRepoPrStatsResult(since, !this._githubSignedOutByUser);
-			// The webview renders the error box in place of the repo table whenever `error` is
-			// set, even if `repos` is populated — so only surface it when there is no cached data
-			// to fall back to. A transient snapshot-read/timeout failure would otherwise blank out
-			// perfectly good previously-loaded PR data behind a "failed to load" message.
-			const message = err instanceof Error ? err.message : String(err);
-			await this.publishRepoPrStats(fallback.repos.length > 0 ? fallback : { ...fallback, error: message });
-		}
-	}
-
-	private async collectAndPublishRepoPrStats(since: Date): Promise<void> {
-		if (this._githubSignedOutByUser) {
-			await this.publishRepoPrStats(this.buildEmptyRepoPrStatsResult(since, false));
-			return;
-		}
-
-		const session = await this.syncSilentGitHubSession();
-		if (!session) {
-			await this.publishRepoPrStats(this.buildEmptyRepoPrStatsResult(since, false));
-			return;
-		}
-
-		// Drops `_lastRepoPrStats` when it belongs to a different account or host, so the line
-		// below can never publish the previous identity's data to this session.
-		// Scope from the session that was just resolved, not from `this.githubSession`: on an account
-		// switch the field still holds the previous account until the auth listener catches up, and
-		// reading through it would serve — and publish — the previous identity's private snapshot.
-		const scope = this.githubActivityScope(session.account.label);
-		await this._syncGitHubActivityScope(scope);
-		const generation = this._githubActivityGeneration;
-
-		await this.publishRepoPrStats(this._lastRepoPrStats ?? this.buildEmptyRepoPrStatsResult(since, true));
-		const snapshot = await _withTimeout(
-			readRepoPrSnapshot(this.repoPrCachePath(session.account.label)),
-			10_000,
-			'Reading the repository PRs snapshot',
-		);
-		// The read is awaited, so a sign-out, an account switch or a Clear Cache can land in the
-		// middle of it. Publishing afterwards would put back exactly what was just discarded.
-		if (isRepoPrEnvelopeUsable(snapshot, since) && this._isGitHubActivityScopeCurrent(scope, generation)) {
-			await this.publishRepoPrStats(snapshot!.data);
-		}
-
-		void this.maybeRefreshRepoPrStats().catch((err) => {
-			this.warn(`Repository PRs refresh scheduling failed: ${err}`);
-		});
-	}
-
-	/**
-	 * Refresh the Repository PRs snapshot from the GitHub API, if it is due.
-	 *
-	 * Collecting it costs a PR-list call (plus a commit-messages call per PR to detect
-	 * co-authored-by AI) for every discovered repo, so it is deliberately rationed: at most once
-	 * every REPO_PRS_REFRESH_INTERVAL_MS, and only in the window that wins the repo-PRs lock — the
-	 * other windows read that window's snapshot from global storage instead of repeating the calls.
-	 * Runs on extension start and on every cache refresh cycle (both leader-gated), plus whenever
-	 * the Repository PRs tab is opened.
-	 */
-	private async maybeRefreshRepoPrStats(force = false): Promise<boolean> {
-		if (this._repoPrRefreshInFlight || this._githubSignedOutByUser) { return false; }
-		const since = this.repoPrStatsSince();
-		// The cache file is scoped to the signed-in account, so the session has to be resolved
-		// before a path is picked — otherwise the very first pass after startup would read and
-		// write the "not signed in yet" scope instead of this account's.
-		const session = await vscode.authentication.getSession(getGitHubAuthProviderId(), ['read:user'], { silent: true });
-		if (!session) { return false; }
-		// Register the resolved scope *before* capturing the generation. The freshness guard compares
-		// against `_githubActivityScopeInMemory`, so a pass started for a newly switched account
-		// while that field still named the previous identity would fail its own guard and be thrown
-		// away — leaving the new account on an empty panel until some later refresh happened to run
-		// after the auth event. The serve paths already did this; the refresh paths did not.
-		await this._syncGitHubActivityScope(this.githubActivityScope(session.account.label));
-		const scope = this.githubActivityScope(session.account.label);
-		const generation = this._githubActivityGeneration;
-		const cachePath = getRepoPrCachePath(this.context.globalStorageUri.fsPath, scope);
-		// A forced (user-triggered) refresh skips the TTL check only — it still respects the
-		// cross-window lock below, so two windows can never collect the same data at once.
-		if (!force && canServeRepoPrSnapshot(await readRepoPrSnapshot(cachePath), since, Date.now())) { return false; }
-
-		let acquired = false;
-		try { acquired = await this.cacheManager.acquireRepoPrLock(scope); }
-		catch (err) { this.warn(`Failed to acquire repo-PRs lock: ${err}`); }
-		if (!acquired) {
-			this.log('⏭️ Repository PRs refresh skipped — another window is refreshing the shared snapshot');
-			return false;
-		}
-
-		// Re-check under the lock. The check before acquiring it can be beaten: another window may
-		// have been mid-refresh then and finished while this one waited, so a second full listing
-		// would run against a snapshot that is already fresh — precisely the duplicated API spend
-		// the lock exists to prevent. A forced pass measures against the manual cooldown instead of
-		// the hourly TTL, because the per-window cooldown cannot see another window's clicks.
-		const underLock = await readRepoPrSnapshot(cachePath);
-		if (this._repoPrSnapshotAlreadyRefreshed(underLock, since, force)) {
-			this.log('⏭️ Repository PRs refresh skipped — another window refreshed the shared snapshot while this one waited for the lock');
-			try { await this.cacheManager.releaseRepoPrLock(scope); }
-			catch (err) { this.warn(`Failed to release repo-PRs lock: ${err}`); }
-			// Standing down is not a reason to keep showing the old numbers. The leader's snapshot
-			// is already in hand, so publish it rather than leaving this window on the stale one
-			// until its tab is loaded again. Guarded like every other publish.
-			if (underLock && this._isGitHubActivityScopeCurrent(scope, generation)) {
-				await this.publishRepoPrStats(underLock.data);
-			}
-			return false;
-		}
-
-		this._repoPrRefreshInFlight = true;
-		// Heartbeat the lock: a slow API pass must not look stale to another window, which would
-		// let it start the same collection in parallel.
-		const heartbeat = setInterval(() => { void this.cacheManager.renewRepoPrLock(scope); }, 60 * 1000);
-		try {
-			await this.refreshRepoPrStatsSnapshot(session.accessToken, session.account.label, since, cachePath, scope, generation);
-		} catch (err) {
-			this.warn(`Repository PRs refresh failed: ${err}`);
-		} finally {
-			clearInterval(heartbeat);
-			this._repoPrRefreshInFlight = false;
-			try { await this.cacheManager.releaseRepoPrLock(scope); }
-			catch (err) { this.warn(`Failed to release repo-PRs lock: ${err}`); }
-		}
-		return true;
-	}
-
-	/**
-	 * Revalidate one repository against the authoritative `state=all` listing, reusing every cached
-	 * PR whose `updated_at` still matches exactly and recomputing only the rest.
-	 */
-	private async revalidateRepoPrs(
-		owner: string, repo: string, token: string, since: Date, userLogin: string | undefined,
-		cachedRecords: RepoPrRecord[], webOrigin: string,
-	): Promise<{ info: RepoPrInfo; records: RepoPrRecord[] }> {
-		const { prs, error, complete } = await fetchRepoPrs(owner, repo, token, since);
-		// An errored listing tells us nothing about which PRs still exist, so it is not allowed to
-		// reconcile anything away — and the row it produces is explicitly a lower bound. The pages
-		// it *did* return before failing are still real PRs, so they are counted: discarding them
-		// would understate the repo for no gain.
-		const listingComplete = complete && !error;
-		const reconciled = reconcileRepoPrRecords(cachedRecords, prs, { listingComplete, since });
-		this.log(
-			`🔎 Fetched ${prs.length} PR(s) for ${owner}/${repo}${error ? ` — ${error}` : ''}`
-			+ ` (cache: ${reconciled.reused} reused, ${reconciled.recomputed} recomputed`
-			+ `, ${reconciled.removed} removed, ${reconciled.retainedUnverified} retained unverified)`,
-		);
-		const info: RepoPrInfo = {
-			owner, repo, repoUrl: `${webOrigin}/${owner}/${repo}`,
-			// Counted from the listing alone. A retained-unverified record is kept for the cache but
-			// never added here: it might name a PR that has since been deleted, and counting it
-			// would turn the advertised lower bound into a possible overcount.
-			...summarizeRepoPrRecords(reconciled.listed, userLogin),
-			partial: !listingComplete,
-			error,
-		};
-		return { info, records: toCacheableRepoPrRecords(reconciled.records) };
-	}
-
-	/** Collect the snapshot from every discovered workspace repo, write it to disk and publish it. */
-	private async refreshRepoPrStatsSnapshot(token: string, userLogin: string | undefined, since: Date, cachePath: string, scope: string, generation: number): Promise<void> {
-		const workspacePaths = this._buildWorkspacePaths();
-		const discoveryStart = Date.now();
-		const repos = await discoverGitHubRepos(workspacePaths, getConfiguredGitHubEnterpriseUri());
-		this.log(`🔎 Refreshing repository PRs snapshot: discovered ${repos.length} GitHub repo(s) across ${workspacePaths.length} workspace path(s) in ${((Date.now() - discoveryStart) / 1000).toFixed(1)}s`);
-		const existingSnapshot = await readRepoPrSnapshot(cachePath);
-		if (shouldPreserveRepoPrSnapshotForEmptyDiscovery(existingSnapshot, since, repos.length)) {
-			// Guarded like the write below: this republishes data read before the awaits above, and
-			// must not reach the panel if the identity changed or the cache was cleared meanwhile.
-			if (this._isGitHubActivityScopeCurrent(scope, generation)) {
-				this.log('🔎 Repository PR discovery found no workspace repos; preserving the existing shared snapshot');
-				await this.publishRepoPrStats(existingSnapshot!.data);
-			}
-			return;
-		}
-		await this.analysisMessageReplay.publish('repoPrStats', { command: 'repoPrStatsProgress', total: repos.length, done: 0 });
-
-		const webOrigin = getConfiguredGitHubWebOrigin();
-		const results: RepoPrInfo[] = [];
-		const records: Record<string, RepoPrRecord[]> = {};
-		for (let i = 0; i < repos.length; i++) {
-			const { owner, repo } = repos[i];
-			this.log(`🔎 Fetching PRs for ${owner}/${repo} (${i + 1}/${repos.length})…`);
-			const repoKey = normalizeRepoKey(owner, repo);
-			const { info, records: repoRecords } = await this.revalidateRepoPrs(
-				owner, repo, token, since, userLogin, readRepoPrRecords(existingSnapshot, repoKey), webOrigin,
-			);
-			results.push(info);
-			if (repoRecords.length > 0) { records[repoKey] = repoRecords; }
-			await this.analysisMessageReplay.publish('repoPrStats', { command: 'repoPrStatsProgress', total: repos.length, done: i + 1 });
-		}
-
-		const fetchedAt = new Date().toISOString();
-		const result: RepoPrStatsResult = {
-			repos: results, authenticated: true, since: since.toISOString(), fetchedAt,
-			partial: results.some((repo) => repo.partial),
-		};
-
-		// Sign-out, an account/host switch or a Clear Cache may have happened while this pass ran.
-		// Writing now would recreate a deliberately deleted file under a stale identity.
-		if (!this._isGitHubActivityScopeCurrent(scope, generation)) {
-			this.log('🔎 Repository PRs snapshot discarded — the GitHub identity changed, or the cache was cleared, while it was being collected');
-			return;
-		}
-
-		const pruned = pruneRepoPrRecords(records);
-		if (pruned.evicted > 0) { this.log(`🔎 Repository PRs cache evicted ${pruned.evicted} record(s) to stay within its storage budget`); }
-		try {
-			await writeRepoPrSnapshot(cachePath, {
-				schemaVersion: REPO_PRS_CACHE_SCHEMA_VERSION,
-				fetchedAt,
-				since: result.since,
-				data: result,
-				prs: pruned.prs,
-			});
-		} catch (err) {
-			this.warn(`Failed to write repository PRs snapshot: ${err}`);
-		}
-
-		this.log(`🔎 Repository PRs snapshot: ${results.length} repo(s)${result.partial ? ' (partial — some listings were incomplete)' : ''}`);
-		// Re-check *after* the write, not just before it: a Clear Cache or an identity change during
-		// the atomic write means the rename has just recreated a file that was deliberately deleted,
-		// and publishing would put the discarded result back on screen too. Remove the file we
-		// resurrected and drop the result instead.
-		if (!this._isGitHubActivityScopeCurrent(scope, generation)) {
-			await this._removeResurrectedActivitySnapshot(cachePath, 'repository PRs');
-			return;
-		}
-		await this.publishRepoPrStats(result);
-	}
-
-	/** Window the cloud-agent snapshot covers: the last 30 days, matching the other GitHub panels. */
-	private agentSessionsSince(): Date {
-		const since = new Date();
-		since.setDate(since.getDate() - 30);
-		return since;
-	}
-
-	/** Path of the cross-window cloud-agent snapshot shared by every window of this VS Code edition. */
-	private agentTasksCachePath(accountIdentity?: string): string {
-		return getAgentTasksCachePath(this.context.globalStorageUri.fsPath, this.githubActivityScope(accountIdentity));
-	}
-
-	/** An empty snapshot — `fetchedAt: ''` marks "never fetched", which the panel renders as pending. */
-	private buildEmptyAgentSessionsResult(since: Date, authenticated: boolean): AgentSessionsResult {
-		return {
-			repos: [], totalTasks: 0, totalSessions: 0, totalCredits: 0, totalPremiumRequests: 0,
-			authenticated, since: since.toISOString(), fetchedAt: '',
-			accountTasksAvailable: false, partial: false,
-		};
-	}
-
-	/**
-	 * Remember and push a snapshot to the analysis panel, if one is open. The refresh interval is
-	 * stamped on here so the panel can show when the next refresh is due without duplicating the
-	 * cache policy.
-	 */
-	private async publishAgentSessions(result: AgentSessionsResult): Promise<void> {
-		const stamped: AgentSessionsResult = { ...result, refreshIntervalMs: AGENT_TASKS_REFRESH_INTERVAL_MS };
-		this._lastAgentSessionsData = stamped;
-		// An empty placeholder (never fetched) says nothing about credits and must not wipe a figure
-		// already loaded from the on-disk snapshot.
-		if (stamped.fetchedAt) { this.adoptCloudAgentCredits(stamped.creditsByMonth); }
-		const { delivered, wasReady } = await this.analysisMessageReplay.publish('agentSessions', { command: 'agentSessionsLoaded', data: stamped });
-		this.log(`🤖 Cloud agent snapshot posted (${stamped.repos.length} repo(s), delivered=${delivered}, webviewReady=${wasReady})`);
-	}
-
-	/**
-	 * Remember the snapshot's per-month cloud-agent credits. When this month's figure changes, the
-	 * already-built month stats are stale, so recompute them (silent, and skipped if a refresh is
-	 * already running) — at most once an hour, as the snapshot itself only refreshes that often.
-	 */
-	private adoptCloudAgentCredits(creditsByMonth: Record<string, number> | undefined): void {
-		const month = utcMonthKey(new Date()) ?? '';
-		const before = cloudAgentCreditsForMonth(this._cloudAgentCreditsByMonth, month);
-		this._cloudAgentCreditsByMonth = creditsByMonth ?? {};
-		if (cloudAgentCreditsForMonth(this._cloudAgentCreditsByMonth, month) === before) { return; }
-		void this.updateTokenStats(true, true).catch((err) => this.warn(`Refreshing stats after the cloud-agent snapshot changed failed: ${err}`));
-	}
-
-	/**
-	 * Read this month's cloud-agent credits from the shared on-disk snapshot when no snapshot has
-	 * been adopted yet (a window that never opened the Cloud Agent tab, or a follower window). Never
-	 * calls GitHub: it only reads the file the leader window writes.
-	 */
-	private async ensureCloudAgentCreditsLoaded(): Promise<void> {
-		if (this._cloudAgentCreditsByMonth !== undefined || this._githubSignedOutByUser) { return; }
-		const account = this.githubSession?.account.label;
-		if (!account) { return; }
-		try {
-			const snapshot = await _withTimeout(readAgentTasksSnapshot(this.agentTasksCachePath(account)), 10_000, 'Reading the cloud agent snapshot');
-			if (snapshot) { this._cloudAgentCreditsByMonth = snapshot.data.creditsByMonth ?? {}; }
-		} catch (err) {
-			this.warn(`Could not read the cloud agent snapshot for cost stats: ${err}`);
-		}
-	}
-
-	/**
-	 * Show Copilot cloud agent session stats in the analysis panel.
-	 *
-	 * This never calls GitHub itself: it serves the shared hourly snapshot (see `agentTasksCache.ts`)
-	 * so opening the tab is instant and costs no API calls, then asks for a refresh, which only
-	 * happens if the snapshot is stale *and* this window wins the agent-tasks lock.
-	 */
-	private async loadAgentSessions(): Promise<void> {
-		if (!this.panels.analysis) { return; }
-		const since = this.agentSessionsSince();
-		this.log('🤖 Loading cloud agent sessions…');
-		try {
-			await this.collectAndPublishAgentSessions(since);
-		} catch (err) {
-			// Guarantee a post-back on every failure path so the webview never hangs on "Loading…".
-			this.error('Failed to load cloud agent sessions', err);
-			await this.publishAgentSessions(this._lastAgentSessionsData ?? this.buildEmptyAgentSessionsResult(since, !this._githubSignedOutByUser));
-		}
-	}
-
-	private async collectAndPublishAgentSessions(since: Date): Promise<void> {
-		if (this._githubSignedOutByUser) {
-			await this.publishAgentSessions(this.buildEmptyAgentSessionsResult(since, false));
-			return;
-		}
-
-		const session = await this.syncSilentGitHubSession();
-		if (!session) {
-			await this.publishAgentSessions(this.buildEmptyAgentSessionsResult(since, false));
-			return;
-		}
-		// Scoped from the resolved session rather than `this.githubSession`, for the same reason as
-		// the Repository PRs path: the field lags an account switch, and reading through it would
-		// serve the previous identity's private snapshot to the new one.
-		const scope = this.githubActivityScope(session.account.label);
-		await this._syncGitHubActivityScope(scope);
-		const generation = this._githubActivityGeneration;
-
-		await this.publishAgentSessions(this._lastAgentSessionsData ?? this.buildEmptyAgentSessionsResult(since, true));
-		const snapshot = await _withTimeout(
-			readAgentTasksSnapshot(this.agentTasksCachePath(session.account.label)),
-			10_000,
-			'Reading the cloud agent snapshot',
-		);
-		if (isAgentTasksEnvelopeUsable(snapshot, since) && this._isGitHubActivityScopeCurrent(scope, generation)) {
-			await this.publishAgentSessions(snapshot!.data);
-		}
-
-		void this.maybeRefreshAgentSessions().catch((err) => {
-			this.warn(`Cloud agent refresh scheduling failed: ${err}`);
-		});
-	}
-
-	/**
-	 * Refresh the cloud-agent snapshot from the GitHub API, if it is due.
-	 *
-	 * Collecting it costs one task-list call per repo plus one detail call per task, so it is
-	 * deliberately rationed: at most once every AGENT_TASKS_REFRESH_INTERVAL_MS, and only in the
-	 * window that wins the agent-tasks lock — the other windows read that window's snapshot from
-	 * global storage instead of repeating the calls. Runs on extension start and on every cache
-	 * refresh cycle (both leader-gated), plus whenever the Cloud Agent tab is opened.
-	 */
-	private async maybeRefreshAgentSessions(force = false): Promise<boolean> {
-		if (this._agentSessionsRefreshInFlight || this._githubSignedOutByUser) { return false; }
-		const since = this.agentSessionsSince();
-		// Resolve the session before picking a cache path — see maybeRefreshRepoPrStats().
-		const session = await vscode.authentication.getSession(getGitHubAuthProviderId(), ['read:user'], { silent: true });
-		if (!session) { return false; }
-		// Register the resolved scope *before* capturing the generation. The freshness guard compares
-		// against `_githubActivityScopeInMemory`, so a pass started for a newly switched account
-		// while that field still named the previous identity would fail its own guard and be thrown
-		// away — leaving the new account on an empty panel until some later refresh happened to run
-		// after the auth event. The serve paths already did this; the refresh paths did not.
-		await this._syncGitHubActivityScope(this.githubActivityScope(session.account.label));
-		const scope = this.githubActivityScope(session.account.label);
-		const generation = this._githubActivityGeneration;
-		const cachePath = getAgentTasksCachePath(this.context.globalStorageUri.fsPath, scope);
-		// A forced (user-triggered) refresh skips the TTL check only — the cross-window lock below
-		// still applies, so a manual refresh can never duplicate another window's in-flight pass.
-		if (!force && canServeAgentTasksSnapshot(await readAgentTasksSnapshot(cachePath), since, Date.now())) { return false; }
-
-		let acquired = false;
-		try { acquired = await this.cacheManager.acquireAgentTasksLock(scope); }
-		catch (err) { this.warn(`Failed to acquire agent tasks lock: ${err}`); }
-		if (!acquired) {
-			this.log('⏭️ Cloud agent refresh skipped — another window is refreshing the shared snapshot');
-			return false;
-		}
-
-		// Re-check under the lock, as maybeRefreshRepoPrStats() does and for the same two reasons:
-		// another window may have finished its refresh while this one waited (a duplicated listing
-		// *and* detail pass here, the most expensive one to repeat), and the on-disk snapshot is
-		// how the manual-refresh cooldown reaches across windows at all.
-		const underLock = await readAgentTasksSnapshot(cachePath);
-		if (this._agentTasksSnapshotAlreadyRefreshed(underLock, since, force)) {
-			this.log('⏭️ Cloud agent refresh skipped — another window refreshed the shared snapshot while this one waited for the lock');
-			try { await this.cacheManager.releaseAgentTasksLock(scope); }
-			catch (err) { this.warn(`Failed to release agent tasks lock: ${err}`); }
-			// Publish the leader's snapshot rather than staying on this window's stale one — see the
-			// matching branch in maybeRefreshRepoPrStats().
-			if (underLock && this._isGitHubActivityScopeCurrent(scope, generation)) {
-				await this.publishAgentSessions(underLock.data);
-			}
-			return false;
-		}
-
-		this._agentSessionsRefreshInFlight = true;
-		// Heartbeat the lock: a slow API pass must not look stale to another window, which would
-		// let it start the same collection in parallel.
-		const heartbeat = setInterval(() => { void this.cacheManager.renewAgentTasksLock(scope); }, 60 * 1000);
-		try {
-			await this.refreshAgentSessionsSnapshot(session.accessToken, since, cachePath, scope, generation);
-		} catch (err) {
-			this.warn(`Cloud agent session refresh failed: ${err}`);
-		} finally {
-			clearInterval(heartbeat);
-			this._agentSessionsRefreshInFlight = false;
-			try { await this.cacheManager.releaseAgentTasksLock(scope); }
-			catch (err) { this.warn(`Failed to release agent tasks lock: ${err}`); }
-		}
-		return true;
-	}
-
-	/**
-	 * Collect the snapshot and publish it, combining the workspace repos (which also surface tasks
-	 * other people started there) with the account-wide task list (tasks started on github.com in
-	 * repos that aren't checked out here, and ad-hoc cloud chat tasks with no repository at all).
-	 */
-	private async refreshAgentSessionsSnapshot(token: string, since: Date, cachePath: string, scope: string, generation: number): Promise<void> {
-		const workspaceRepos = await discoverGitHubRepos(this._buildWorkspacePaths(), getConfiguredGitHubEnterpriseUri());
-		const existingSnapshot = await readAgentTasksSnapshot(cachePath);
-		const cachedTasks = readAgentTaskRecords(existingSnapshot);
-		this.log(`🤖 Refreshing cloud agent snapshot (${workspaceRepos.length} workspace repo(s) + account-wide tasks, ${cachedTasks.length} cached task record(s))`);
-
-		// `taskRecords`/`listingComplete` are local cache material and are split off here: only the
-		// rest of the collection — the same aggregate shape as before — is ever published to a webview.
-		const { taskRecords, seenTaskKeys, listingComplete, ...result } = await collectAgentSessions({
-			token,
-			since,
-			workspaceRepos,
-			cachedTasks,
-			onProgress: (done, total) => {
-				void this.analysisMessageReplay.publish('agentSessions', { command: 'agentSessionsProgress', total, done });
-			},
-		});
-
-		// See refreshRepoPrStatsSnapshot(): never write a snapshot for an identity that is no longer
-		// the current one — the pass may have outlived a sign-out, a switch, or a Clear Cache.
-		if (!this._isGitHubActivityScopeCurrent(scope, generation)) {
-			this.log('🤖 Cloud agent snapshot discarded — the GitHub identity changed, or the cache was cleared, while it was being collected');
-			return;
-		}
-
-		const reconciled = reconcileAgentTaskRecords(cachedTasks, taskRecords, { listingComplete, seenKeys: seenTaskKeys });
-		this.log(
-			`🤖 Cloud agent task cache: ${taskRecords.length} in listing, ${reconciled.removed} removed`
-			+ `, ${reconciled.retainedUnverified} retained unverified, ${reconciled.evicted} evicted`,
-		);
-		try {
-			await writeAgentTasksSnapshot(cachePath, {
-				schemaVersion: AGENT_TASKS_CACHE_SCHEMA_VERSION,
-				fetchedAt: result.fetchedAt,
-				since: result.since,
-				data: result,
-				tasks: reconciled.records,
-			});
-		} catch (err) {
-			this.warn(`Failed to write cloud agent snapshot: ${err}`);
-		}
-
-		this.log(`🤖 Cloud agent snapshot: ${result.repos.length} repo(s), ${result.totalTasks} task(s), ${result.totalCredits.toFixed(1)} credits${result.partial ? ' (partial — lower bound)' : ''}`);
-		// Same post-write re-check as the Repository PRs path — see the comment there.
-		if (!this._isGitHubActivityScopeCurrent(scope, generation)) {
-			await this._removeResurrectedActivitySnapshot(cachePath, 'cloud agent');
-			return;
-		}
-		await this.publishAgentSessions(result);
-	}
-
-	/**
-	 * Handle the panel's **Refresh GitHub activity** action: revalidate both GitHub-activity caches
-	 * now, bypassing the hourly TTL but not the cross-window lock (so a manual click can still only
-	 * cost one collection pass across all windows) and not the short cooldown that stops a series
-	 * of clicks from spending the whole rate limit.
-	 */
-	private async refreshGitHubActivity(): Promise<void> {
-		const now = Date.now();
-		if (!isManualRefreshAllowed(this._lastManualGitHubActivityRefreshAt, now)) {
-			this.log('⏭️ GitHub activity refresh skipped — still within the manual-refresh cooldown');
-			return;
-		}
-		this.log('🔄 Manual GitHub activity refresh requested');
-		const started = await Promise.all([
-			this.maybeRefreshRepoPrStats(true).catch((err) => { this.warn(`Manual repository PRs refresh failed: ${err}`); return false; }),
-			this.maybeRefreshAgentSessions(true).catch((err) => { this.warn(`Manual cloud agent refresh failed: ${err}`); return false; }),
-		]);
-		// Spend the cooldown only on a refresh that actually ran. Stamping it up front meant a click
-		// while signed out — where both passes return immediately — locked out the real refresh the
-		// user makes after signing in.
-		if (started.some(Boolean)) { this._lastManualGitHubActivityRefreshAt = now; }
-	}
-
-	/**
-	 * Forget the cached GitHub activity for every identity this install has seen: the shared
-	 * snapshot files, the in-memory copies, and the freshness state derived from them. Never signs
-	 * the user out — these files are caches, so the next refresh simply refetches them.
-	 */
-	private async clearGitHubActivityCaches(): Promise<void> {
-		this._lastManualGitHubActivityRefreshAt = undefined;
-		// Invalidate first, delete second — see `_purgeGitHubActivityScope()`. A refresh already
-		// past its pre-write guard could otherwise recreate a file between the unlink and the
-		// generation bump, so Clear Cache would report success over a snapshot that survived.
-		//
-		// This also forgets the replay buffer's retained messages: it re-posts the last message per
-		// feature whenever the webview announces readiness, so without it, recreating the Usage
-		// Analysis document would repopulate both tabs from snapshots that were just deleted.
-		await this._discardInMemoryGitHubActivity('Clear Cache was run');
-		const removed = await deleteGitHubActivityCacheFiles(this.context.globalStorageUri.fsPath);
-		this.log(`Cleared ${removed} GitHub activity cache file(s)`);
-	}
-
-	/** Drop GitHub-activity caches for identities this install is not currently signed in as. */
-	private async _evictInactiveGitHubActivityScopes(): Promise<void> {
-		await this._sessionRestorePromise;
-		const removed = await evictInactiveGitHubActivityScopes(this.context.globalStorageUri.fsPath, this.githubActivityScope());
-		if (removed > 0) { this.log(`Evicted ${removed} GitHub activity cache file(s) from inactive account/host scopes`); }
-	}
-
-	/** Collect workspace paths from the customization matrix and currently open VS Code workspace folders. */
-	private _buildWorkspacePaths(): string[] {
-		const workspacePaths: string[] = [];
-		const matrix = this._lastCustomizationMatrix;
-		if (matrix && matrix.workspaces.length > 0) {
-			for (const ws of matrix.workspaces) {
-				if (!ws.workspacePath.startsWith('<unresolved:')) {
-					workspacePaths.push(ws.workspacePath);
-				}
-			}
-		}
-		for (const folder of vscode.workspace.workspaceFolders ?? []) {
-			const p = folder.uri.fsPath;
-			if (!workspacePaths.includes(p)) {
-				workspacePaths.push(p);
-			}
-		}
-		return workspacePaths;
-	}
-
-	/**
-	 * Restore GitHub authentication session on extension startup.
-	 * Always attempts a silent getSession so that a pre-existing VS Code GitHub
-	 * session (e.g. from GitHub Copilot) is picked up automatically.
-	 */
-	private async restoreGitHubSession(): Promise<void> {
-		try {
-			// Respect explicit sign-out — don't auto-restore until user clicks Authenticate again
-			this._githubSignedOutByUser = this.context.globalState.get<boolean>('github.signedOutByUser', false);
-			if (this._githubSignedOutByUser) {
-				this.log('GitHub session restore skipped — user signed out explicitly');
-				return;
-			}
-
-			// Always try silently — never prompt (silent: true suppresses the Accounts-menu
-			// sign-in badge). This picks up sessions from Copilot or other extensions that
-			// already authenticated the user with GitHub, without nagging users who never
-			// intend to sign in here.
-			const lookupSeq = ++this._sessionLookupSeq;
-			const session = await vscode.authentication.getSession(getGitHubAuthProviderId(), ['read:user'], { silent: true });
-			// Same race as the session listener: a sign-out or a newer lookup during the await must stand.
-			if (this._githubSignedOutByUser || lookupSeq !== this._sessionLookupSeq) { return; }
-			if (session) {
-				this.githubSession = session;
-				this.log(`✅ GitHub session found for ${session.account.label}`);
-				await this.context.globalState.update('github.authenticated', true);
-				await this.context.globalState.update('github.username', session.account.label);
-				void this.loadAndLogCopilotPlanInfo();
-			} else {
-				// No preferred session here, but other signed-in accounts may exist — list them anyway
-				// so each shows its "sign in" prompt instead of waiting for a later auth event.
-				void this.refreshAccountBudgets();
-				const wasAuthenticated = this.context.globalState.get<boolean>('github.authenticated', false);
-				if (wasAuthenticated) {
-					// Session was present before but is gone now — clear stored state
-					this.log('GitHub session not found - clearing authenticated state');
-					await this.context.globalState.update('github.authenticated', false);
-					await this.context.globalState.update('github.username', undefined);
-				}
-			}
-		} catch (error) {
-			this.warn('Failed to restore GitHub session: ' + String(error));
-			await this.context.globalState.update('github.authenticated', false);
-			await this.context.globalState.update('github.username', undefined);
-		}
-	}
-
-	/**
-	 * Fetch and log Copilot plan information and token endpoint metadata for the authenticated user.
-	 * Both API calls run in parallel so all Copilot info is logged together as a single grouped block.
-	 * For enterprise or business plans, also discovers the enterprise/org and checks the premium request budget.
-	 * Best-effort: each call is independent — a failure in one does not suppress the other.
-	 */
-	private async loadAndLogCopilotPlanInfo(): Promise<void> {
-		const session = this.githubSession;
-		// Rechecked here as the last line of defence: a continuation that began before an explicit sign-out
-		// must not start a fresh load (and a fresh generation) that repopulates the cleared budget state.
-		if (!session || this._githubSignedOutByUser) { return; }
-		// logCopilotPlanResult() only overwrites fields the response contains, so a switch to an account whose
-		// lookup fails or omits a quota would otherwise keep the previous account's budget on screen.
-		if (this._preferredPlanAccountId !== undefined && this._preferredPlanAccountId !== session.account.id) {
-			this.clearPreferredAccountBudgetState();
-			this.refreshBudgetDependentUi();
-			this.pushAccountBudgetsToPanels();
-		}
-		this._preferredPlanAccountId = session.account.id;
-		const generation = ++this._preferredPlanGeneration;
-		const isStale = (): boolean => generation !== this._preferredPlanGeneration;
-
-		const [planResult, tokenResult] = await Promise.all([
-			fetchCopilotPlanInfo(session.accessToken).catch((err): ReturnType<typeof fetchCopilotPlanInfo> => Promise.resolve({ error: String(err) })),
-			fetchCopilotTokenEndpointInfo(session.accessToken).catch((err): ReturnType<typeof fetchCopilotTokenEndpointInfo> => Promise.resolve({ error: String(err) })),
-		]);
-		// Applying the result writes the plan/quota caches, so a lookup that outlived a sign-out, an
-		// account removal/switch, or was superseded by a newer load must not touch them.
-		if (isStale()) { this.log('Copilot plan lookup superseded (sign-out or account change) — discarding its result'); return; }
-
-		const isOrgPlan = this.logCopilotPlanResult(planResult);
-		this.logCopilotTokenResult(tokenResult);
-
-		if (isOrgPlan) {
-			await this.loadAndLogEnterpriseInfo(session);
-			if (isStale()) { return; }
-		}
-
-		// Publish the refreshed preferred-account quota now: the account enumeration below is best-effort and
-		// can fail, which must not leave open panels showing the quota from before this refresh.
-		this.pushAccountBudgetsToPanels();
-
-		await this.refreshAccountBudgets();
-		if (isStale()) { return; }
-
-		// The plan info above may have populated a new Copilot plan quota / budget
-		// (via captureQuotaEntitlement). The status bar tooltip flyout is only rebuilt
-		// during token refreshes, so refresh it now so the freshly-fetched budget shows
-		// up immediately after sign-in instead of only on the next 5-minute refresh.
-		if (this.currentDetailedStats) {
-		this.refreshBudgetDependentUi();
-	}
-	}
-
-	/**
-	 * Silent session lookup for the periodic PR / cloud-agent collectors. Adopts the session as the
-	 * extension's own when it has none yet (so a pre-existing VS Code sign-in is picked up), but never
-	 * undoes an explicit sign-out or overwrites a newer lookup: it returns undefined, adopting nothing,
-	 * when a sign-out ran or another session lookup started while `getSession()` was pending.
-	 *
-	 * It only *reads* `_sessionLookupSeq` — it must not bump it, or this hourly refresh would cancel the
-	 * auth listener's lookup right after an account switch.
-	 */
-	private async syncSilentGitHubSession(): Promise<vscode.AuthenticationSession | undefined> {
-		const seqAtStart = this._sessionLookupSeq;
-		const session = await vscode.authentication.getSession(getGitHubAuthProviderId(), ['read:user'], { silent: true });
-		if (this._githubSignedOutByUser || seqAtStart !== this._sessionLookupSeq) { return undefined; }
-		if (session && !this.githubSession) {
-			this.githubSession = session;
-			this.log(`✅ GitHub session synced from existing VS Code auth: ${session.account.label}`);
-			await this.persistGitHubAuthState();
-		}
-		return session;
-	}
-
-	/**
-	 * Writes the signed-in flag and username from the in-memory session. The flag is issued first, so a
-	 * sign-out that lands afterwards queues its own signed-out write behind it; the username is re-read
-	 * after the first await so it reflects that sign-out rather than a stale snapshot.
-	 */
-	private async persistGitHubAuthState(): Promise<void> {
-		await this.context.globalState.update('github.authenticated', this.githubSession !== undefined);
-		await this.context.globalState.update('github.username', this.githubSession?.account.label);
-	}
-
-	/**
-	 * Looks up the Copilot budget for every GitHub account signed in to VS Code, then refreshes the
-	 * tooltip and any open panels. Silent (never prompts) and best-effort: a failure leaves the
-	 * previous result in place. Skipped after an explicit sign-out from this extension.
-	 *
-	 * Scope: only the provider named by getGitHubAuthProviderId() — `github` by default, or
-	 * `github-enterprise` when `github-enterprise.uri` is set. Accounts on the other provider are not
-	 * listed because the plan lookup is bound to that one configured API host.
-	 */
-	private async refreshAccountBudgets(): Promise<void> {
-		if (this._githubSignedOutByUser) {
-			this._accountBudgets = [];
-			return;
-		}
-		const seq = ++this._accountBudgetsRefreshSeq;
-		try {
-			const plans = copilotPlansData.plans as Record<string, { name: string }>;
-			const planNames = Object.fromEntries(Object.entries(plans).map(([id, p]) => [id, p.name]));
-			const budgets = await fetchAllAccountBudgets(vscode.authentication, getGitHubAuthProviderId(), fetchCopilotPlanInfo, planNames);
-			if (seq !== this._accountBudgetsRefreshSeq) { return; }
-			this._accountBudgets = budgets;
-			this.log(`GitHub accounts in VS Code: ${budgets.length === 0 ? 'none' : budgets.map((b) => `${b.label} (${b.status})`).join(', ')}`);
-			this.refreshBudgetDependentUi();
-			this.pushAccountBudgetsToPanels();
-		} catch (error) {
-			this.warn('Failed to load per-account Copilot budgets: ' + String(error));
-		}
-	}
-
-	/** Forgets the plan and quota snapshot of the preferred account (sign-out, or the account was removed). */
-	private clearPreferredAccountBudgetState(invalidateInFlight = true): void {
-		if (invalidateInFlight) {
-			this._preferredPlanGeneration++;
-			this._preferredPlanAccountId = undefined;
-		}
-		this._copilotPlanResolved = undefined;
-		this._copilotQuotaEntitlements = {};
-	}
-
-	/**
-	 * Sends the budget state to the open panels that show it: the per-account list plus the preferred
-	 * account's balance / quota, so clearing or refreshing that state reaches every surface.
-	 */
-	private pushAccountBudgetsToPanels(): void {
-		// Through the replay buffer: a lookup that finishes before the panel's listener is ready is re-sent on readiness.
-		void this.analysisMessageReplay.publish('accountBudgets', {
-			command: 'updateAccountBudgets',
-			accountBudgets: this._accountBudgets,
-			copilotApiBalance: this._buildCopilotApiBalance(),
-		});
-		void this.panels.diagnostics?.webview.postMessage({
-			command: 'accountBudgetsUpdated',
-			accountBudgets: this._accountBudgets,
-			quotaEntitlements: this._copilotQuotaEntitlements,
-		});
-	}
-
-	/** Rebuilds the status bar tooltip flyout (and its background color) from the last
-	 *  computed stats so a budget change — e.g. picked up from the Copilot plan quota
-	 *  right after GitHub sign-in — is reflected without waiting for the next refresh.
-	 *  No-op until the first stats computation has produced a tooltip to update. */
-	private refreshBudgetDependentUi(): void {
-		const stats = this.currentDetailedStats;
-		if (!stats) { return; }
-		this.updateStatusBarBackgroundColor(stats);
-		this.statusBarItem.tooltip = this.buildTooltipMarkdown(stats);
-	}
-
-	private logCopilotPlanResult(planResult: { planInfo?: any; statusCode?: number; error?: string }): boolean {
-		const { planInfo, statusCode: planStatus, error: planError } = planResult;
-		if (planError || !planInfo) {
-			this.warn(`Copilot plan info unavailable (HTTP ${planStatus ?? 'n/a'}): ${planError ?? 'no data'}`);
-			return false;
-		}
-		const planId = planInfo.copilot_plan as string | undefined;
-		const planIdLower = (planId ?? '').toLowerCase();
-		// Business and Enterprise plans are both backed by a GitHub Enterprise — show enterprise/budget info for both
-		const isOrgPlan = planIdLower.includes('enterprise') || planIdLower.includes('business');
-		const plans = copilotPlansData.plans as Record<string, { name: string; monthlyPremiumRequests: number | null; monthlyPricePerUser: number; monthlyAiCreditsUsd: number }>;
-		const knownPlan = planId ? plans[planId] : undefined;
-		const planLabel = knownPlan ? `${knownPlan.name} (${planId})` : (planId ?? 'unknown');
-		this.log(`Copilot plan: ${planLabel}`);
-		this.logCopilotPlanDetails(planId, knownPlan, planInfo);
-		return isOrgPlan;
-	}
-
-	private logCopilotTokenResult(tokenResult: { info?: any; statusCode?: number; error?: string }): void {
-		const { info, statusCode: tokenStatus, error: tokenError } = tokenResult;
-		if (tokenError || !info) {
-			this.warn(`Copilot token endpoint info unavailable (HTTP ${tokenStatus ?? 'n/a'}): ${tokenError ?? 'no data'}`);
-			return;
-		}
-		if (info.endpoints?.api) { this.log(`  Copilot API endpoint: ${info.endpoints.api}`); }
-		if (info.expires_at !== undefined) { this.log(`  Copilot token valid until: ${new Date(info.expires_at * 1000).toISOString()}`); }
-		if (info.sku) { this.log(`  Copilot SKU: ${info.sku}`); }
-	}
-
-	/**
-	 * Discover which GitHub Enterprise(s) the user belongs to and fetch the premium request budget.
-	 * Fires for both Copilot Business and Copilot Enterprise plans (both are backed by a GitHub Enterprise).
-	 * Uses GraphQL viewer.enterprises and the enterprise billing/budgets endpoint.
-	 * Best-effort: requires enterprise admin or billing manager for budget data.
-	 */
-	private async loadAndLogEnterpriseInfo(session: vscode.AuthenticationSession): Promise<void> {
-		const { enterprises, error: entError } = await fetchUserEnterprises(session.accessToken);
-		if (entError || !enterprises?.length) {
-			this.warn(`Enterprise discovery unavailable: ${entError ?? 'no enterprises found'}`);
-			return;
-		}
-
-		const username = session.account.label;
-		this.log(`  Enterprise(s): ${enterprises.map((e) => `${e.name} (${e.slug})`).join(', ')}`);
-
-		// Fetch budget for each enterprise in parallel
-		const budgetResults = await Promise.all(
-			enterprises.map((e) =>
-				fetchEnterprisePremiumBudgets(e.slug, username, session.accessToken)
-					.then((r) => ({ enterprise: e, ...r }))
-					.catch((err) => ({ enterprise: e, error: String(err) }))
-			)
-		);
-
-		for (const result of budgetResults) {
-			this.logEnterpriseBudgetResult(result as { enterprise: { slug: string; name: string }; budgets?: any[]; statusCode?: number; error?: string });
-		}
-	}
-
-	private logEnterpriseBudgetResult(result: { enterprise: { slug: string; name: string }; budgets?: any[]; statusCode?: number; error?: string }): void {
-		const { enterprise, budgets, statusCode, error } = result;
-		if (error) {
-			// 403 means the user isn't an admin/billing manager — log quietly
-			const isForbidden = statusCode === 403 || error.includes('403');
-			if (isForbidden) {
-				this.log(`  Budget (${enterprise.slug}): not accessible (requires enterprise admin or billing manager)`);
-			} else {
-				this.warn(`  Budget fetch failed for ${enterprise.slug} (HTTP ${statusCode ?? 'n/a'}): ${error}`);
-			}
-			return;
-		}
-		if (!budgets?.length) {
-			this.log(`  Budget (${enterprise.slug}): no premium request budgets configured`);
-			return;
-		}
-		for (const budget of budgets) {
-			const amount = budget.budget_amount !== undefined ? `$${budget.budget_amount}` : 'n/a';
-			const block = budget.prevent_further_usage ? ', blocks usage' : '';
-			this.log(`  Budget (${enterprise.slug}): ${amount}/month${block} [${budget.budget_scope ?? 'unknown scope'}]`);
-		}
-	}
-
-	private logCopilotPlanDetails(planId: string | undefined, knownPlan: { name: string; monthlyPremiumRequests: number | null; monthlyPricePerUser: number; monthlyAiCreditsUsd: number } | undefined, planInfo: any): void {
-		// A successful response is authoritative: start from empty so a quota or plan it no longer reports
-		// (plan change, quota removed) is not carried over from the previous lookup of the same account.
-		this.clearPreferredAccountBudgetState(false);
-		this.logKnownPlanEntry(planId, knownPlan);
-		if (this._copilotPlanResolved) {
-			this._copilotPlanResolved.isMCPEnabled = typeof planInfo?.is_mcp_enabled === 'boolean' ? planInfo.is_mcp_enabled : undefined;
-		}
-		this.logPlanInfoUserFields(planInfo);
-		this.logQuotaSnapshots(planInfo.quota_snapshots);
-		this.logLegacyPlanFields(planInfo);
-	}
-
-	private logKnownPlanEntry(planId: string | undefined, knownPlan: { name: string; monthlyPremiumRequests: number | null; monthlyPricePerUser: number; monthlyAiCreditsUsd: number } | undefined): void {
-		if (knownPlan) {
-			const credits = knownPlan.monthlyPremiumRequests !== null ? `${knownPlan.monthlyPremiumRequests.toLocaleString()}/month` : 'unlimited';
-			this.log(`  Monthly premium requests: ${credits}`);
-			const aiCredits = knownPlan.monthlyAiCreditsUsd > 0 ? `$${knownPlan.monthlyAiCreditsUsd}/month included` : 'none';
-			this.log(`  Monthly AI credits: ${aiCredits}`);
-			this._copilotPlanResolved = {
-				planId: planId!,
-				planName: knownPlan.name,
-				monthlyAiCreditsUsd: knownPlan.monthlyAiCreditsUsd,
-				monthlyPremiumRequests: knownPlan.monthlyPremiumRequests,
-			};
-		} else if (planId) {
-			this._copilotPlanResolved = { planId, planName: planId, monthlyAiCreditsUsd: 0, monthlyPremiumRequests: null };
-		}
-	}
-
-	private logFieldIfDefined(label: string, value: any): void {
-		if (value !== null && value !== undefined) {
-			this.log(`  ${label}: ${value}`);
-		}
-	}
-
-	private pushPartIfDefined(parts: string[], text: string, value: any): void {
-		if (value !== null && value !== undefined) {
-			parts.push(text);
-		}
-	}
-
-	private logPlanInfoUserFields(planInfo: any): void {
-		// Log user info from copilot_internal/user response
-		this.logFieldIfDefined('Login', planInfo.login);
-		this.logFieldIfDefined('Chat enabled', planInfo.chat_enabled);
-		this.logFieldIfDefined('CLI enabled', planInfo.cli_enabled);
-		this.logFieldIfDefined('MCP enabled', planInfo.is_mcp_enabled);
-		this.logFieldIfDefined('Editor preview features', planInfo.editor_preview_features_enabled);
-		this.logFieldIfDefined('Copilotignore enabled', planInfo.copilotignore_enabled);
-		this.logFieldIfDefined('Restricted telemetry', planInfo.restricted_telemetry);
-		this.logFieldIfDefined('Access type SKU', planInfo.access_type_sku);
-		this.logFieldIfDefined('Assigned date', planInfo.assigned_date);
-		if (Array.isArray(planInfo.organization_list)) {
-			this.log(`  Organizations: ${planInfo.organization_list.join(', ')}`);
-		}
-		this.logFieldIfDefined('Quota reset date (UTC)', planInfo.quota_reset_date_utc);
-		this.logFieldIfDefined('Quota reset date', planInfo.quota_reset_date);
-		this.logFieldIfDefined('Token-based billing', planInfo.token_based_billing);
-		this.logFieldIfDefined('Analytics tracking ID', planInfo.analytics_tracking_id);
-	}
-
-	private captureQuotaEntitlement(key: string, qs: any): void {
-		if (qs.entitlement === null || qs.entitlement === undefined) { return; }
-		if (key === 'premium_interactions') {
-			this._copilotQuotaEntitlements.premium_interactions = qs.entitlement / 100;
-			if (qs.quota_remaining !== null && qs.quota_remaining !== undefined) {
-				this._copilotQuotaEntitlements.premium_interactions_remaining = Number(qs.quota_remaining);
-			}
-		} else if (key === 'completions') {
-			this._copilotQuotaEntitlements.completions = qs.entitlement / 100;
-		}
-	}
-
-	private pushEntitlementPart(parts: string[], entitlement: any): void {
-		if (entitlement !== null && entitlement !== undefined) {
-			parts.push(`entitlement=${entitlement} cents ($${(entitlement / 100).toFixed(2)})`);
-		}
-	}
-
-	private logQuotaSnapshotEntry(key: string, snapshot: any): void {
-		const qs = snapshot as any;
-		if (typeof qs !== 'object' || qs === null) { return; }
-
-		this.captureQuotaEntitlement(key, qs);
-
-		const parts: string[] = [];
-		this.pushPartIfDefined(parts, `id=${qs.quota_id}`, qs.quota_id);
-		this.pushEntitlementPart(parts, qs.entitlement);
-		this.pushPartIfDefined(parts, `unlimited=${qs.unlimited}`, qs.unlimited);
-		this.pushPartIfDefined(parts, `remaining=${qs.quota_remaining}`, qs.quota_remaining);
-		this.pushPartIfDefined(parts, `${qs.percent_remaining}%`, qs.percent_remaining);
-		this.pushPartIfDefined(parts, `overage=${qs.overage_count}`, qs.overage_count);
-		this.pushPartIfDefined(parts, `reset=${qs.quota_reset_at}`, qs.quota_reset_at);
-		if (parts.length > 0) {
-			this.log(`  Quota (${key}): ${parts.join(', ')}`);
-		}
-	}
-
-	private logQuotaSnapshots(quotaSnapshots: any): void {
-		if (!quotaSnapshots || typeof quotaSnapshots !== 'object') { return; }
-		for (const [key, snapshot] of Object.entries(quotaSnapshots)) {
-			this.logQuotaSnapshotEntry(key, snapshot);
-		}
-	}
-
-	private logLegacyPlanFields(planInfo: any): void {
-		// Log legacy fields if present (for backwards compatibility)
-		this.logFieldIfDefined('IDE chat', planInfo.ide_chat);
-		this.logFieldIfDefined('Agent mode', planInfo.copilot_ide_agent);
-		this.logFieldIfDefined('Public code suggestions', planInfo.public_code_suggestions);
-		this.logFieldIfDefined('Unlimited PR summaries', planInfo.unlimited_pr_summaries);
 	}
 
 	/** Forgets the in-flight refresh registration, but only if `run` is still the registered one. */
@@ -5249,9 +2696,9 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	 * parse for disk and CPU. A superseded refresh leaves it to the run that replaces it.
 	 */
 	private startLeaderBackgroundScans(): void {
-		void this.maybeStartBackgroundWorktreeScan();
-		void busy.track('cloud agent snapshot', () => this.maybeRefreshAgentSessions());
-		void busy.track('pull request snapshot', () => this.maybeRefreshRepoPrStats());
+		void this.worktrees.maybeStartBackgroundWorktreeScan();
+		void busy.track('cloud agent snapshot', () => this.githubActivity.maybeRefreshAgentSessions());
+		void busy.track('pull request snapshot', () => this.githubActivity.maybeRefreshRepoPrStats());
 	}
 
 	private async _runUpdateTokenStats(silent: boolean): Promise<DetailedStats | undefined> {
@@ -5280,8 +2727,8 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 			this.error('Error updating token stats:', error);
 			if (isLeader) { this.startLeaderBackgroundScans(); }
 			this.endProvisionalStats();
-			this.setStatusBarText(l10n.t('statusBar.tokenError'));
-			this.statusBarItem.tooltip = l10n.t('statusBar.errorTooltip');
+			this.statusBar.setStatusBarText(l10n.t('statusBar.tokenError'));
+			this.statusBar.statusBarItem.tooltip = l10n.t('statusBar.errorTooltip');
 			// A genuine throw here (unlike publishRefreshResult() returning false for a
 			// superseded run, which never reaches this catch) means no later refresh is already
 			// under way to resolve a panel left waiting on this one — see showDetails()/
@@ -5409,7 +2856,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	 * `undefined` means the caller is not part of a generation-owned refresh (showUsageAnalysis()
 	 * and friends), and is always allowed to publish.
 	 */
-	private mayPublishAt(originGeneration: number | undefined): boolean {
+	mayPublishAt(originGeneration: number | undefined): boolean {
 		return originGeneration === undefined || isComputedStatsCurrent(originGeneration, this._cacheGeneration);
 	}
 
@@ -5457,7 +2904,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		// that was holding the figure.
 		this.recordDetailedStats(detailedStats, startedAtGeneration);
 
-		this.updateStatusBarAndTooltip(detailedStats);
+		this.statusBar.updateStatusBarAndTooltip(detailedStats);
 		this.updateChartPanelIfOpen(silent);
 		// Everything Details and Environmental show is known by now, so they are published before the
 		// steps below: those took minutes on a machine with thousands of sessions (usage analysis and
@@ -5474,7 +2921,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 
 		// Before the insight pass, which can wait on a toast the user never answers.
 		if (isLeader) { this.startLeaderBackgroundScans(); }
-		await this.evaluateAndSurfaceInsights(startedAtGeneration);
+		await this.insights.evaluateAndSurfaceInsights(startedAtGeneration);
 		if (this.isRefreshSuperseded(startedAtGeneration)) { return false; }
 
 		this.log(`Updated stats - Today: ${detailedStats.today.tokens}, Last 30 Days: ${detailedStats.last30Days.tokens}`);
@@ -5535,7 +2982,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 
 		this._loadingEditors = [];
 		this.sendLoadingPanelMessage({ command: 'loadingStep', step: 'discovering' });
-		this.showLoadingTooltipForStep('discovering', silent);
+		this.statusBar.showLoadingTooltipForStep('discovering', silent);
 
 		// Streaming pipeline: discovery and parsing run concurrently.
 		// Workers start processing files as each adapter batch arrives.
@@ -5549,7 +2996,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 			this.log(`Follower with cold cache: stats below are partial (${preloaded.length}/${sessionFiles.length} files within date range parsed within the follower budget). Will resync once the leader publishes its snapshot.`);
 		}
 		try {
-			await this.storeDiscoveredEditorsAndNotify(discoveredEditorSet);
+			await this.startupNotices.storeDiscoveredEditorsAndNotify(discoveredEditorSet);
 		} catch (error) {
 			this.warn(`Failed to update seen-editor state: ${error}`);
 		}
@@ -5558,7 +3005,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 			command: 'loadingStep', step: 'computing',
 			percentage: CopilotTokenTracker.REFRESH_STATS_STEP_PCT, label: l10n.t('loading.refresh.calculatingStats'),
 		});
-		this.showLoadingTooltipForStep('computing', silent);
+		this.statusBar.showLoadingTooltipForStep('computing', silent);
 
 		// No per-file progress from here to the end of the save: keep the leader's locks alive meanwhile.
 		const endBusy = this.cacheManager.beginRefreshBusy();
@@ -5695,7 +3142,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 				// With numbers already on show they stay: a percentage in their place hid them for the whole refresh.
 				if (percentage !== lastPercentage && !this.currentDetailedStats) {
 					lastPercentage = percentage;
-					this.setStatusBarText(l10n.t('statusBar.analyzingLogs', percentage.toString()));
+					this.statusBar.setStatusBarText(l10n.t('statusBar.analyzingLogs', percentage.toString()));
 				}
 			}
 			if (!parsingStepNotified) {
@@ -5713,7 +3160,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 					// climbing percentage stays visible in the status bar text instead.
 					// Skip entirely when the loading panel is already open — it shows progress itself.
 					if (!this._detailsPanelIsLoading) {
-						this.showLoadingTooltipForStep('parsing', silent);
+						this.statusBar.showLoadingTooltipForStep('parsing', silent);
 					}
 				}
 			}
@@ -5802,146 +3249,11 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		return inputs ?? [];
 	}
 
-	private updateStatusBarAndTooltip(detailedStats: DetailedStats): void {
-		this._lastDetailedStats = detailedStats;
-		const hasNoSessions = detailedStats.today.sessions === 0 && detailedStats.last30Days.sessions === 0;
-		this.setStatusBarText(hasNoSessions ? l10n.t('statusBar.noSessionData') : this.buildStatusBarText(detailedStats));
-		if (this.statsLoading.active) { this.showStatusBarSpinner(); }
-		this.statusBarItem.tooltip = this.buildTooltipMarkdown(detailedStats);
-		this.updateStatusBarBackgroundColor(detailedStats);
-		this.notifyDayAnomalyIfNeeded();
-	}
-
-	/**
-	 * Shows the loading tooltip for `step`, unless this is a silent refresh or the Details panel is
-	 * already showing its own loading screen (which owns the tooltip while it is up).
-	 *
-	 * With numbers already on show (the instant paint at startup, a manual refresh) they and their
-	 * tooltip stay readable, with a spinner in front, until updateStatusBarAndTooltip() replaces them.
-	 */
-	private showLoadingTooltipForStep(step: 'discovering' | 'parsing' | 'computing', silent: boolean): void {
-		if (silent) { return; }
-		if (!this.currentDetailedStats) {
-			if (!this._detailsPanelIsLoading) { this.statusBarItem.tooltip = this.buildLoadingTooltipMarkdown(step); }
-		} else {
-			this.showStatusBarSpinner();
-		}
-	}
-
-	/** Puts a spinner in front of the current status bar text, once. */
-	private showStatusBarSpinner(): void {
-		if (this._statusBarBaseText.startsWith('$(loading~spin)')) { return; }
-		this.setStatusBarText(`$(loading~spin) ${this._statusBarBaseText}`);
-	}
-
 	/** Takes the loading signs down when nothing more is coming: the scan failed, or a follower gave up waiting. */
 	private endProvisionalStats(): void {
 		if (!this.statsLoading.set(false)) { return; }
 		const stats = this.currentDetailedStats;
-		if (stats) { this.updateStatusBarAndTooltip(stats); }
-	}
-
-	private buildLoadingTooltipMarkdown(step: 'discovering' | 'parsing' | 'computing', percentage?: number): vscode.MarkdownString {
-		const svg = generateLoadingSvg(step, this._loadingEditors, percentage, this._prevLoadingPercentage);
-		this._prevLoadingPercentage = percentage ?? this._prevLoadingPercentage;
-		const tooltip = new vscode.MarkdownString(`![Loading](data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)})`);
-		tooltip.isTrusted = true;
-		tooltip.supportThemeIcons = false;
-		return tooltip;
-	}
-
-	private buildTooltipMarkdown(detailedStats: DetailedStats): vscode.MarkdownString {
-		const tooltip = new vscode.MarkdownString();
-		tooltip.isTrusted = true;
-		tooltip.supportThemeIcons = false;
-		tooltip.appendMarkdown(`#### ${l10n.t('tooltip.title')}`);
-		tooltip.appendMarkdown('\n---\n');
-		tooltip.appendMarkdown(formatTooltipStatsTable(detailedStats, (costs) => this.sumBillingGroupCosts(costs)));
-		tooltip.appendMarkdown('\n---\n');
-		this.appendProviderCostSection(tooltip, detailedStats);
-		// A lone account's row is redundant only when the gauge both renders (local cost groups and a budget)
-		// and reflects that account's quota. A user-configured monthly budget overrides the quota, so the
-		// gauge then shows the setting rather than the account.
-		const gaugeShown = Object.keys(detailedStats.month.billingGroupCosts ?? {}).length > 0
-			&& this.getEffectiveMonthlyBudget() > 0
-			&& this.getMonthlyBudgetSetting() <= 0;
-		const accountLines = formatAccountBudgetLines(this._accountBudgets, {
-			usedLeft: (used, budget, pct) => l10n.t('accountBudgets.usedLeft', used, budget, pct),
-			noQuota: l10n.t('accountBudgets.noQuota'),
-			unavailable: l10n.t('accountBudgets.unavailable'),
-			noSession: l10n.t('accountBudgets.noSession'),
-			lookupFailed: (detail) => l10n.t('accountBudgets.lookupFailed', detail),
-		}, gaugeShown);
-		if (accountLines.length > 0) {
-			tooltip.appendMarkdown(`\n---\n**${l10n.t('accountBudgets.title')}**\n\n${accountLines.join('\n')}\n`);
-		}
-		this.appendBudgetAndAnomalySection(tooltip, detailedStats);
-		return tooltip;
-	}
-
-	/** Appends the monthly budget line and any active burn-rate anomalies (issue #2804). Local-only data. */
-	private appendBudgetAndAnomalySection(tooltip: vscode.MarkdownString, detailedStats: DetailedStats): void {
-		const budgetLine = budgetTooltipLine(budgetStatusFromStats(detailedStats), l10n.t);
-		const recent = this.currentUsageAnalysisStats?.recentSessions;
-		const lines = [
-			...(budgetLine ? [budgetLine] : []),
-			...anomalyTooltipLines(
-				this.currentFullDailyStats ?? this.currentDailyStats,
-				recent ? (recent.currentMonth?.length ? recent.currentMonth : (recent.last30 ?? [])) : undefined,
-				getAnomaliesEnabled(),
-				l10n.t,
-				(n) => this.formatCompact(n)
-			),
-		];
-		if (lines.length > 0) {
-			tooltip.appendMarkdown(`\n---\n${lines.join('\n')}\n`);
-		}
-	}
-
-	/** Sums per-provider costs into a total-across-all-providers figure. */
-	private sumBillingGroupCosts(billingGroupCosts: Record<string, number> | undefined): number {
-		return defaultSumBillingGroupCosts(billingGroupCosts);
-	}
-
-	/** Builds and appends the cost sections: a GitHub Copilot budget gauge on top (spend vs.
-	 *  budget, health-colored), then a spend breakdown where every provider's bar is its share
-	 *  of total monthly spend (so those bars sum to 100%). */
-	private appendProviderCostSection(tooltip: vscode.MarkdownString, detailedStats: DetailedStats): void {
-		const monthCosts = detailedStats.month.billingGroupCosts ?? {};
-		if (Object.keys(monthCosts).length === 0) { return; }
-		const { budget, source } = this.getEffectiveMonthlyBudgetWithSource();
-		tooltip.appendMarkdown(formatProviderCostTable(
-			monthCosts,
-			this.sumBillingGroupCosts(monthCosts),
-			budget > 0 ? this.buildCopilotBudgetGauge(monthCosts['GitHub Copilot'] ?? 0, budget, source) : null,
-			(ratio) => `![](data:image/svg+xml;charset=utf-8,${encodeURIComponent(buildBarSvg(ratio, '#5B9BD5'))})`,
-		));
-	}
-
-	/** Builds the "🎯 Copilot Budget" gauge row's parts (the rendered pieces that need live state,
-	 *  so formatProviderCostTable() itself stays pure and testable). The API balance (when
-	 *  available) reports usage across all channels — other
-	 *  PCs/VDIs, WSL, web chat, cloud agent, review agent — not just this device's local
-	 *  session logs. The gap between that total and our local copilotCost is usage we can't
-	 *  attribute to a tracked session, so it gets its own hatched bar segment instead of
-	 *  silently inflating (or understating) the "tracked" portion. */
-	private buildCopilotBudgetGauge(copilotCost: number, budget: number, source: string): CopilotBudgetGauge {
-		const apiBalance = this._buildCopilotApiBalance();
-		const apiUsedUsd = apiBalance ? aiuToUsd(apiBalance.usedAiCredits) : null;
-		const { totalUsed, remaining, trackedRatio, gapRatio, gapUsd } = computeCopilotBudgetDisplay(copilotCost, budget, apiUsedUsd);
-		const totalRatio = trackedRatio + gapRatio;
-		const color = totalRatio >= 0.9 ? '#EF5350' : totalRatio >= 0.75 ? '#FFA726' : '#4CAF50';
-		return {
-			// The headline figure is total spend (tracked + untracked) against budget, so it
-			// agrees with the bar's percentage. Remaining budget is deliberately not part of it:
-			// in a hover popup this narrow, "$X / $Y · $Z left" wraps onto a second line, and
-			// the figure is already implied by the "$X / $Y" pair. It is a sub-row instead —
-			// see buildCopilotBudgetSubRowLabels().
-			usedOfBudget: `$${totalUsed.toFixed(2)} / $${budget.toFixed(2)}`,
-			barCell: `![](data:image/svg+xml;charset=utf-8,${encodeURIComponent(buildTwoSegmentBarSvg(trackedRatio, gapRatio, color))})`,
-			subRowLabels: buildCopilotBudgetSubRowLabels(copilotCost, remaining, gapUsd),
-			source,
-		};
+		if (stats) { this.statusBar.updateStatusBarAndTooltip(stats); }
 	}
 
 	private updateDetailsPanelIfOpen(detailedStats: DetailedStats, silent: boolean): void {
@@ -5986,7 +3298,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		if (!this.panels.chart || (!this.currentFullDailyStats && !this.currentDailyStats)) { return; }
 		const chartStats = this.currentFullDailyStats ?? this.currentDailyStats!;
 		if (silent) {
-			void this.panels.chart.webview.postMessage({ command: 'updateChartData', data: { ...this.buildChartData(chartStats), compactNumbers: this.getCompactNumbersSetting(), monthlyBudget: this.getEffectiveMonthlyBudget() } });
+			void this.panels.chart.webview.postMessage({ command: 'updateChartData', data: { ...this.buildChartData(chartStats), compactNumbers: this.getCompactNumbersSetting(), monthlyBudget: this.statusBar.getEffectiveMonthlyBudget() } });
 		} else {
 			this.panels.chart.webview.html = this.getChartHtml(this.panels.chart.webview, chartStats);
 		}
@@ -6067,88 +3379,6 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		}
 	}
 
-	private async evaluateAndSurfaceInsights(originGeneration?: number): Promise<void> {
-		const stats = this.currentUsageAnalysisStats;
-		if (!stats) { return; }
-
-		const insightsEnabled = vscode.workspace.getConfiguration('aiEngineeringFluency').get<boolean>('insights.enabled', true);
-		if (!insightsEnabled) { return; }
-
-		const cadenceDays = vscode.workspace.getConfiguration('aiEngineeringFluency').get<number>('insights.cadenceDays', DEFAULT_INSIGHT_CADENCE_DAYS);
-		const now = new Date().toISOString();
-
-		// A scheduled task that started failing since the last refresh re-opens its insight, even if dismissed.
-		const failing = _reopenFailingAutomationInsight(stats.repeatedTasks?.scheduledTasks ?? [], this._insightStateBag, this.context.globalState.get<string[]>('insights.notifiedFailingAutomations', []));
-		// The same evaluation the Usage Analysis payload runs, so a toast never sees fewer inputs than the panel.
-		const evaluated = _evaluateUsageInsights(stats, this.insightEvaluationState());
-		_mergeInsightStates(evaluated, this._insightStateBag, now);
-
-		this.refreshInsightBadgeFromState(now, evaluated);
-
-		await Promise.all([this.context.globalState.update('insights.state', this._insightStateBag), this.context.globalState.update('insights.notifiedFailingAutomations', failing.nextNotifiedKeys)]);
-		if (!this.mayPublishAt(originGeneration)) { return; }
-
-		// Push updated insights to the analysis panel if it is open
-		if (this.panels.analysis) {
-			void this.panels.analysis.webview.postMessage({
-				command: 'updateInsights',
-				insights: evaluated,
-			});
-		}
-
-		// Surface a toast for the highest-weight 'new' allowToast insight (rate-limited)
-		const toastsEnabled = vscode.workspace.getConfiguration('aiEngineeringFluency').get<boolean>('insights.toastsEnabled', true);
-		if (!toastsEnabled) { return; }
-		// Rate-limited by the cadence, except a scheduled automation that just started failing.
-		const toastCandidate = _pickToastInsight(evaluated, cadenceDays, this._lastInsightNudgeAt, now, failing.reopened);
-		if (!toastCandidate) { return; }
-		// A newly failing automation is urgent; every other insight waits for a day with no other notification.
-		if (!(await this.notifyBudget.tryClaim('insight', { urgent: toastCandidate.id === SCHEDULED_AUTOMATION_FAILING_INSIGHT_ID }))) { return; }
-
-		this._lastInsightNudgeAt = now;
-		await this.context.globalState.update('insights.lastNudgeAt', now);
-		// Second check, for the same reason as the first: the toast is a publication too, and this
-		// await is another window for a clear to land in.
-		if (!this.mayPublishAt(originGeneration)) { return; }
-
-		const view = l10n.t('button.openInsightsTab');
-		const dismiss = l10n.t('button.dismiss');
-		const choice = await showWithTurnOff('info',
-			_insightToastMessage(toastCandidate),
-			'insights.toastsEnabled',
-			view,
-			dismiss,
-		);
-		if (choice === view) {
-			await this.showUsageAnalysisOnInsightsTab(toastCandidate.id);
-		} else if (choice === dismiss) {
-			this._insightStateBag[toastCandidate.id] = {
-				...(this._insightStateBag[toastCandidate.id] ?? { firstSurfacedAt: now }),
-				status: 'dismissed',
-				lastSurfacedAt: now,
-			};
-			await this.context.globalState.update('insights.state', this._insightStateBag);
-			this.refreshInsightBadgeFromState(now);
-		}
-	}
-
-	/** Builds the current evaluated insight list from cached state + latest stats. */
-	private buildCurrentInsights(stats: UsageAnalysisStats): EvaluatedInsight[] {
-		return _evaluateUsageInsights(stats, this.insightEvaluationState());
-	}
-
-	/** The extension's insight state for the shared evaluator: t(), the persisted bag and cadence. */
-	private insightEvaluationState(): UsageAnalysisViewInputs['insights'] {
-		return {
-			// insightsEngine.ts stays VS Code-free, so it cannot reach l10n's t()
-			// itself — the host injects it (issue #2081).
-			translate: l10nT,
-			stateBag: this._insightStateBag,
-			cadenceDays: vscode.workspace.getConfiguration('aiEngineeringFluency').get<number>('insights.cadenceDays', DEFAULT_INSIGHT_CADENCE_DAYS),
-			lastNudgeAt: this._lastInsightNudgeAt,
-		};
-	}
-
 	private async calculateTokenUsage(): Promise<Pick<TokenUsageStats, 'todayTokens' | 'monthTokens'>> {		const now = new Date();
 		const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
 		const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
@@ -6185,7 +3415,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	}
 
 	private async calculateDetailedStats(progressCallback?: (completed: number, total: number) => void, preloaded?: SessionFilePreload[], provisional = false): Promise<{ stats: DetailedStats; dailyStats: DailyTokenStats[] }> {
-		await this.ensureCloudAgentCreditsLoaded();
+		await this.githubActivity.ensureCloudAgentCreditsLoaded();
 		const editorTypeOf = (file: string) => provisional ? _withoutEditorVariantReads(() => this.getEditorTypeFromPath(file)) : this.getEditorTypeFromPath(file);
 		const now = new Date();
 		const { todayUtcKey, monthUtcStartKey, lastMonthUtcStartKey, lastMonthUtcEndKey, last30DaysUtcStartKey, last30DaysStartMs, lastMonthStartMs } = computeUtcDateRanges(now);
@@ -6336,7 +3566,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 			today: this.buildSinglePeriodStats(todayStats),
 			month: withCloudAgentCost(
 					this.buildSinglePeriodStats(monthStats),
-					cloudAgentCreditsForMonth(this._cloudAgentCreditsByMonth, utcMonthKey(now) ?? ''),
+					cloudAgentCreditsForMonth(this.githubActivity._cloudAgentCreditsByMonth, utcMonthKey(now) ?? ''),
 				),
 			lastMonth: this.buildSinglePeriodStats(lastMonthStats),
 			last30Days: this.buildSinglePeriodStats(last30DaysStats),
@@ -6352,7 +3582,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	 * Formats a token count using K/M suffixes for compact display (e.g. 1,500 → 1.5K, 1,200,000 → 1.2M).
 	 * Falls back to full locale number when the compact numbers setting is disabled.
 	 */
-	private formatCompact(value: number): string {
+	formatCompact(value: number): string {
 		if (!this.getCompactNumbersSetting()) {
 			return value.toLocaleString();
 		}
@@ -6412,145 +3642,14 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		return vscode.workspace.getConfiguration('aiEngineeringFluency').get<boolean>('display.hideAutomaticToolCalls', true);
 	}
 
-	private getStatusBarShowTokensSetting(): StatusBarDisplaySetting {
-		return vscode.workspace.getConfiguration('aiEngineeringFluency.display.statusBar').get<StatusBarDisplaySetting>('showTokens', 'both');
-	}
-
-	private getStatusBarShowCostSetting(): StatusBarDisplaySetting {
-		return vscode.workspace.getConfiguration('aiEngineeringFluency.display.statusBar').get<StatusBarDisplaySetting>('showCost', 'none');
-	}
-
-	private getMonthlyBudgetSetting(): number {
-		return vscode.workspace.getConfiguration('aiEngineeringFluency.display.statusBar').get<number>('monthlyBudget', 0);
-	}
-
-	/** Returns the effective monthly budget: the explicitly configured value if set, otherwise falls back
-	 *  to the monthly AI credits included with the user's Copilot plan, or the premium_interactions
-	 *  quota entitlement from the API if available. */
-	private getEffectiveMonthlyBudget(): number {
-		return this.getEffectiveMonthlyBudgetWithSource().budget;
-	}
-
-	/** Same as getEffectiveMonthlyBudget, but also reports where the value comes from,
-	 *  so the UI can explain a budget the user never configured themselves. */
-	private getEffectiveMonthlyBudgetWithSource(): { budget: number; source: string } {
-		const configured = this.getMonthlyBudgetSetting();
-		if (configured > 0) { return { budget: configured, source: 'monthlyBudget setting' }; }
-		// Fall back to quota entitlement (premium_interactions) if available, then to plan credits
-		if (this._copilotQuotaEntitlements.premium_interactions) {
-			return { budget: this._copilotQuotaEntitlements.premium_interactions, source: 'Copilot plan quota' };
-		}
-		const planCredits = this._copilotPlanResolved?.monthlyAiCreditsUsd ?? 0;
-		return { budget: planCredits, source: 'Copilot plan credits' };
-	}
-
-	/** Updates the status bar background color based on current-month GitHub Copilot spend vs. the configured budget.
-	 *  Uses the Copilot-only cost from billingGroupCosts so the comparison is provider-specific.
-	 *  Uses VS Code's built-in theme colors: warning (yellow) at ≥75%, error (red/orange) at ≥90%.
-	 *  Clears the background when no budget is configured or spend is below 75%. */
-	private updateStatusBarBackgroundColor(stats: DetailedStats): void {
-		// The budget.* settings (issue #2804) drive the color at their own configurable
-		// thresholds; when they are unset, fall back to the legacy monthlyBudget behavior.
-		if (hasBudgetConfigured()) {
-			const status = budgetStatusFromStats(stats);
-			if (!status) {
-				this.statusBarItem.backgroundColor = undefined;
-				return;
-			}
-			if (status.state === 'exceeded') {
-				this.statusBarItem.backgroundColor = new vscode.ThemeColor('statusBarItem.errorBackground');
-			} else if (status.state === 'warning') {
-				this.statusBarItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
-			} else {
-				this.statusBarItem.backgroundColor = undefined;
-			}
-			return;
-		}
-		const budget = this.getEffectiveMonthlyBudget();
-		if (budget <= 0) {
-			this.statusBarItem.backgroundColor = undefined;
-			return;
-		}
-		const copilotCost = stats.month.billingGroupCosts?.['GitHub Copilot'] || stats.month.estimatedCostCopilot || stats.month.estimatedCost || 0;
-		const ratio = copilotCost / budget;
-		if (ratio >= 0.90) {
-			this.statusBarItem.backgroundColor = new vscode.ThemeColor('statusBarItem.errorBackground');
-		} else if (ratio >= 0.75) {
-			this.statusBarItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
-		} else {
-			this.statusBarItem.backgroundColor = undefined;
-		}
-	}
-
-	private buildTokenParts(show: StatusBarDisplaySetting, stats: DetailedStats): string[] {
-		return statusBarTokenValues(show, stats, (v) => this.formatCompact(v));
-	}
-
-	private buildCostParts(show: StatusBarDisplaySetting, stats: DetailedStats): string[] {
-		return statusBarCostValues(show, stats);
-	}
-
-	private buildStatusBarText(stats: DetailedStats): string {
-		const showTokens = this.getStatusBarShowTokensSetting();
-		const showCost = this.getStatusBarShowCostSetting();
-		const parts: string[] = [];
-
-		if (showTokens !== 'none') {
-			parts.push(`$(symbol-numeric) ${this.buildTokenParts(showTokens, stats).join(' | ')}`);
-		}
-		if (showCost !== 'none') {
-			parts.push(`$(credit-card) ${this.buildCostParts(showCost, stats).join(' | ')}`);
-		}
-		// Monthly budget (issue #2804): "spent / limit" for the active budget, when configured.
-		const budget = budgetStatusFromStats(stats);
-		if (budget) {
-			const icon = budget.kind === 'cost' ? '$(credit-card)' : '$(symbol-numeric)';
-			parts.push(`${icon} ${budgetProgressText(budget)}`);
-		}
-		// Burn-rate anomaly warning (issue #2804): local-only signal, shown as an icon.
-		if (getAnomaliesEnabled() && this.getActiveAnomaly() !== null) {
-			parts.push('$(warning)');
-		}
-
-        return parts.length > 0 ? parts.join('  ') : `$(symbol-numeric) ${l10n.t('statusBar.defaultText')}`;
-	}
-
-	/** The strongest active burn-rate anomaly (day or session) right now, or null. Local-only. */
-	private getActiveAnomaly(): DayAnomaly | SessionAnomalyInfo | null {
-		const daily = this.currentFullDailyStats ?? this.currentDailyStats;
-		const day = daily ? dayAnomalyFromDailyStats(daily) : null;
-		if (day) { return day; }
-		const recent = this.currentUsageAnalysisStats?.recentSessions;
-		const sessions = recent ? sessionAnomaliesFromRecentSessions(recent.currentMonth?.length ? recent.currentMonth : (recent.last30 ?? []), 1) : [];
-		return sessions.length > 0 ? sessions[0] : null;
-	}
-
-	/** Shows a warning notification at most once per day when today's spend is anomalous. */
-	private notifyDayAnomalyIfNeeded(): void {
-		if (!getAnomaliesEnabled()) { return; }
-		const daily = this.currentFullDailyStats ?? this.currentDailyStats;
-		if (!daily) { return; }
-		const now = new Date();
-		const day = dayAnomalyFromDailyStats(daily, now);
-		if (!day) { return; }
-		const todayKey = toUtcDayKey(now);
-		if (this._lastNotifiedAnomalyDay === todayKey) { return; }
-		this._lastNotifiedAnomalyDay = todayKey;
-		// The in-memory day above only covers this window; the budget's per-kind day covers every
-		// window and reload. A spend spike is urgent, so it does not wait for the shared daily budget.
-		const message = l10n.t('budget.anomaly.dayNotification', this.formatCompact(day.value), String(day.ratio), String(day.windowDays), this.formatCompact(Math.round(day.baseline)));
-		void this.notifyBudget.tryClaim('anomaly', { urgent: true, minDaysBetween: 1 })
-			.then((allowed) => allowed ? showWithTurnOff('warning', message, 'alerts.anomaliesEnabled') : undefined);
-	}
-
-	private refreshOpenPanelsForSettingChange(): void {
+	refreshOpenPanelsForSettingChange(): void {
 		const stats = this.currentDetailedStats;
 		if (!stats) { return; }
 		// Refresh status bar text and background color (respects new display settings)
-		this.setStatusBarText(this.buildStatusBarText(stats));
-		if (this.statsLoading.active) { this.showStatusBarSpinner(); }
-		this.updateStatusBarBackgroundColor(stats);
-		this.statusBarItem.tooltip = this.buildTooltipMarkdown(stats);
+		this.statusBar.setStatusBarText(this.statusBar.buildStatusBarText(stats));
+		if (this.statsLoading.active) { this.statusBar.showStatusBarSpinner(); }
+		this.statusBar.updateStatusBarBackgroundColor(stats);
+		this.statusBar.statusBarItem.tooltip = this.statusBar.buildTooltipMarkdown(stats);
 		if (this.panels.details) {
 			this.panels.details.webview.html = this.getDetailsHtml(this.panels.details.webview, stats);
 		}
@@ -6570,7 +3669,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	 *  (actualTokens > estimatedTokens) and UTC date assignment as calculateDetailedStats
 	 *  so all chart period views are consistent. Stores the result in
 	 *  `lastFullDailyStats` and returns it. Zero-fill is handled per-period in buildChartData. */
-	private async calculateDailyStats(
+	async calculateDailyStats(
 		daysBack = 365,
 		knownSessionFiles?: string[],
 		onProgress?: (completed: number, total: number, editors: ReadonlySet<string>) => void,
@@ -6788,7 +3887,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	 * that gap would hand the first run an emptied cache (every workspace showing as having no customization
 	 * files). Callers already tolerate waiting: the work is a background refresh.
 	 */
-	private calculateUsageAnalysisStats(useCache = true, preloaded?: SessionFilePreload[], originGeneration?: number): Promise<UsageAnalysisStats> {
+	calculateUsageAnalysisStats(useCache = true, preloaded?: SessionFilePreload[], originGeneration?: number): Promise<UsageAnalysisStats> {
 		return this._usageAnalysisRuns.run(() => this.calculateUsageAnalysisStatsExclusive(useCache, preloaded, originGeneration));
 	}
 
@@ -7025,428 +4124,6 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 			this._statsGeneration.memoryFiles = originGeneration;
 		}
 		return result;
-	}
-
-	/**
-	 * Is the server-memories section switched on? Defaults to on, with its own opt-out because
-	 * this section reads from GitHub on a background refresh. That is not a claim the view is
-	 * otherwise offline — the same refresh path already fetches Repository PR and Cloud Agent
-	 * data — only that this section has a switch of its own.
-	 */
-	private getServerMemoriesEnabledSetting(): boolean {
-		return vscode.workspace.getConfiguration('aiEngineeringFluency').get<boolean>('serverMemories.enabled', true);
-	}
-
-	/**
-	 * Resolve the workspace's `owner/name`, reusing the shared git-config reader rather than
-	 * spawning `git remote get-url` (see `readGitOriginUrl`). Returns undefined when there is
-	 * no folder open, no origin remote, or the remote is not a GitHub repository — all of
-	 * which mean there is no memory store to ask about.
-	 */
-	/**
-	 * Drop any cached repository-memory analysis and re-render the open panel.
-	 *
-	 * Called when something the cache identity does *not* cover changes: the signed-in
-	 * account, or the feature's own setting. The identity is repository + checkout root,
-	 * which is right for "is this the same store?" but says nothing about who we asked as, so
-	 * those two need an explicit nudge rather than waiting out the TTL.
-	 */
-	private invalidateServerMemoriesCache(): void {
-		// Bump first: any request already in flight captured the previous value and is now
-		// disqualified from publishing, rather than overwriting this clear when it returns.
-		this._serverMemoriesGeneration++;
-		this._serverMemoriesAnalysis = undefined;
-		this._serverMemoriesResult = undefined;
-		this._serverMemoriesCheckedAt = undefined;
-		this._serverMemoriesRepo = undefined;
-		this._serverMemoriesRepoRoot = undefined;
-		this._serverMemoriesFetchedAt = undefined;
-		if (this.panels.analysis) { this.refreshOpenPanelsForSettingChange(); }
-	}
-
-	private resolveWorkspaceRepoSlug(): { repoRoot: string; repo: string } | undefined {
-		// Workspace trust gates this, for the same reason it gates the repository hygiene
-		// analysis in ensureWorkspaceTrustedForGitAccess(). Everything downstream is driven by
-		// a file the checkout controls: `.git/config` names the repository, which decides what
-		// this asks the Copilot API for with the user's token, and the citations that come
-		// back decide which local paths get probed. Merely *opening* a hostile repository
-		// should not be enough to start authenticated network work on its behalf.
-		//
-		// This returns undefined rather than throwing, unlike the hygiene analysis: that one
-		// is an explicit user action that deserves an explanation, while this runs on a
-		// background refresh, where the right outcome is simply no section.
-		if (!vscode.workspace.isTrusted) { return undefined; }
-		for (const folder of vscode.workspace.workspaceFolders ?? []) {
-			// A virtual workspace has no local git config or working tree to inspect, and
-			// `fsPath` on a non-file URI is not a usable filesystem path.
-			if (folder.uri.scheme !== 'file') { continue; }
-			const repoRoot = this.findGitRepoRoot(folder.uri.fsPath);
-			if (!repoRoot) { continue; }
-			const originUrl = _readGitOriginUrl(repoRoot);
-			const repo = originUrl ? _parseRepoFromRemoteUrl(originUrl) : undefined;
-			if (repo) { return { repoRoot, repo }; }
-		}
-		return undefined;
-	}
-
-	/**
-	 * Walk up from `startPath` to the nearest ancestor that is a git repository root.
-	 *
-	 * An open workspace folder is often *not* the repository root — opening a subdirectory
-	 * of a checkout is ordinary. `readGitOriginUrl()` only looks for `<dir>/.git`, so
-	 * without this the section would silently vanish for those workspaces, which reads
-	 * exactly like "this repository has no memories". The root also has to be right for its
-	 * own sake: citation staleness resolves repo-relative paths against it, so a
-	 * subdirectory base would make every citation look missing.
-	 */
-	private findGitRepoRoot(startPath: string): string | undefined {
-		const path = require('path') as typeof import('path');
-		let current = path.resolve(startPath);
-		// Stop at the filesystem root, where `dirname` becomes a fixed point.
-		for (let parent = path.dirname(current); ; current = parent, parent = path.dirname(current)) {
-			if (_isGitRepoRoot(current)) { return current; }
-			if (parent === current) { return undefined; }
-		}
-	}
-
-	/**
-	 * Refresh {@link _serverMemoriesAnalysis} in the background when it is stale.
-	 *
-	 * Fire-and-forget on purpose: the stats build that calls this is synchronous, so the
-	 * result lands in the *next* render rather than this one. That is acceptable for a panel
-	 * that refreshes periodically, and it keeps a slow or unreachable GitHub from delaying
-	 * every other number on the view.
-	 *
-	 * Authentication is silent-only. If the user has no GitHub session already, the section
-	 * stays empty rather than popping a sign-in prompt at them for a secondary insight.
-	 */
-	/**
-	 * A public-GitHub access token for the signed-in user, or undefined when there is no
-	 * session to reuse.
-	 *
-	 * The public `github` provider specifically, NOT getGitHubAuthProviderId(). That helper
-	 * follows the `github-enterprise.uri` setting, but this feature is fixed to public GitHub
-	 * at both ends: the remote parser only accepts github.com repositories, and the request
-	 * always goes to api.githubcopilot.com. With an Enterprise endpoint configured and a
-	 * public checkout open, the helper would hand us a GHES token to send to a host it was
-	 * never issued for.
-	 *
-	 * `silent: true` never prompts, so a user without a session sees nothing rather than a
-	 * sign-in dialog for a secondary insight. It also only returns a session that already
-	 * covers the requested scopes, which is why this asks for the same `read:user` scope every
-	 * other getSession() call in this file uses rather than anything wider: a broader request
-	 * would come back empty for users who have already granted the narrower one.
-	 */
-	private async getPublicGitHubTokenSilently(): Promise<string | undefined> {
-		// Signing out in this extension does not revoke the provider session, so getSession()
-		// would still hand one back. Honour the user's decision instead: they asked us to stop
-		// using their GitHub identity, and a background fetch is exactly the kind of thing they
-		// meant. The flag is cleared when they authenticate again.
-		if (this._githubSignedOutByUser) { return undefined; }
-		// Bounded, and never throws. This call is awaited inside the same in-flight promise as
-		// the memory requests, which are themselves timed out — but an auth provider that
-		// stalls would wedge the guard just as surely as a hung socket, and one that rejects
-		// would reach the outer catch, which stamps a fresh one-hour timestamp and so hides
-		// the failure while suppressing every retry. Returning undefined instead routes both
-		// cases through the no-session path, which deliberately does not mark the cache fresh.
-		try {
-			const session = await Promise.race([
-				vscode.authentication.getSession(PUBLIC_GITHUB_AUTH_PROVIDER_ID, ['read:user'], { silent: true }),
-				new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), SERVER_MEMORIES_AUTH_TIMEOUT_MS)),
-			]);
-			return session?.accessToken;
-		} catch (err) {
-			this.log(`⚠️ Server memories: GitHub session lookup failed: ${String(err)}`);
-			return undefined;
-		}
-	}
-
-	private scheduleServerMemoriesRefresh(): void {
-		// The workspace is resolved unconditionally, before any early return, so that a switch
-		// away from a repository clears what is on screen even while that repository's own
-		// fetch is still running. See decideServerMemoriesRefresh() for why the order matters.
-		const context = this.resolveWorkspaceRepoSlug();
-		const decision = decideServerMemoriesRefresh({
-			enabled: this.getServerMemoriesEnabledSetting(),
-			currentRepo: context?.repo,
-			currentRepoRoot: context?.repoRoot,
-			cachedRepo: this._serverMemoriesRepo,
-			cachedRepoRoot: this._serverMemoriesRepoRoot,
-			fetchedAt: this._serverMemoriesFetchedAt,
-			fetchInFlight: this._serverMemoriesFetchInFlight !== undefined,
-			now: Date.now(),
-			ttlMs: SERVER_MEMORIES_FETCH_TTL_MS,
-		});
-
-		if (decision.clearCache) {
-			this._serverMemoriesAnalysis = null;
-			this._serverMemoriesResult = undefined;
-			this._serverMemoriesRepo = undefined;
-			this._serverMemoriesRepoRoot = undefined;
-			this._serverMemoriesFetchedAt = undefined;
-		}
-		if (!decision.startFetch || !context) { return; }
-
-		const generation = this._serverMemoriesGeneration;
-		let publishedChange = false;
-		this._serverMemoriesFetchInFlight = (async () => {
-			try {
-				// Resolved up front rather than inside getToken() so "the user is not signed in"
-				// stays distinct from "the request failed". Both would otherwise arrive as a
-				// `result.error` and render the unavailable card, contradicting the documented
-				// behaviour that a user without a session simply sees nothing. A genuine request
-				// failure still surfaces, which is the case worth showing.
-				const token = await this.getPublicGitHubTokenSilently();
-				if (!token) {
-					// Deliberately NOT marked fresh. Signing in is something the user can do at
-					// any moment, and stamping a full TTL here would leave the section empty for
-					// an hour afterwards even though a session is now available. Leaving the
-					// timestamp unset makes the next refresh retry; the retry is a local,
-					// non-prompting getSession() call, so repeating it costs nothing.
-					if (this.isServerMemoriesContextCurrent(context, generation)) {
-						this._serverMemoriesAnalysis = null;
-						this._serverMemoriesResult = undefined;
-						this._serverMemoriesRepo = undefined;
-						this._serverMemoriesRepoRoot = undefined;
-						this._serverMemoriesFetchedAt = undefined;
-					}
-					return;
-				}
-				const result = await _fetchRepoMemories(context.repo, {
-					getToken: async () => token,
-				});
-				// Asynchronous and yielding: hundreds of citations are probed without blocking the
-				// extension host (docs/adr/ANALYSIS-WORKER.md, rule 1).
-				const analysis = await _analyzeServerMemoriesForCheckoutAsync(result, context.repoRoot);
-				// The workspace can change, or the user can switch the feature off, while this
-				// request is in flight. Publishing unconditionally would then put one repository's
-				// memories on screen for another — or restore a section the user just disabled.
-				if (this.isServerMemoriesContextCurrent(context, generation)) {
-					const changed = _serverMemoriesAnalysisSignature(this._serverMemoriesAnalysis ?? null) !== _serverMemoriesAnalysisSignature(analysis);
-					publishedChange = changed;
-					this._serverMemoriesAnalysis = analysis;
-					this._serverMemoriesResult = result;
-					this._serverMemoriesCheckedAt = Date.now();
-					this._serverMemoriesRepo = context.repo;
-					this._serverMemoriesRepoRoot = context.repoRoot;
-					this._serverMemoriesFetchedAt = Date.now();
-				}
-			} catch (err) {
-				this.log(`⚠️ Server memories fetch failed: ${String(err)}`);
-				if (this.isServerMemoriesContextCurrent(context, generation)) {
-					this._serverMemoriesAnalysis = null;
-					this._serverMemoriesResult = undefined;
-					this._serverMemoriesRepo = context.repo;
-					this._serverMemoriesRepoRoot = context.repoRoot;
-					this._serverMemoriesFetchedAt = Date.now();
-				}
-			} finally {
-				this._serverMemoriesFetchInFlight = undefined;
-				if (shouldRestartServerMemoriesFetch(generation, this._serverMemoriesGeneration)) {
-					// This request was invalidated while it ran (workspace folders, trust, sign-in or
-					// the setting changed) and its result was discarded. The refresh that invalidation
-					// triggered was refused because this request was still in flight, so start the
-					// replacement now instead of leaving the section blank until an unrelated refresh.
-					this.scheduleServerMemoriesRefresh();
-				} else if (publishedChange && this.panels.analysis) {
-					// Show a newly published result now rather than on the next periodic refresh.
-					this.refreshOpenPanelsForSettingChange();
-				}
-			}
-		})();
-	}
-
-	/**
-	 * Is a finished fetch for `repo` still the one the view wants?
-	 *
-	 * False when the feature was switched off mid-flight, or when the workspace has since
-	 * resolved to a different repository — in either case the result must be dropped rather
-	 * than published over the current context.
-	 */
-	private isServerMemoriesContextCurrent(context: { repo: string; repoRoot: string }, generation: number): boolean {
-		// A fetch begun before an explicit sign-out must not publish after it. The generation
-		// bump from invalidateServerMemoriesCache() already covers this, but the flag is
-		// checked directly so the guarantee does not depend on that one call site.
-		if (this._githubSignedOutByUser) { return false; }
-		// The generation is the part the other three cannot express: signing out or switching
-		// account leaves the setting, repository and root all identical, so without it a
-		// response fetched under the previous token would publish into the new session's view.
-		if (generation !== this._serverMemoriesGeneration) { return false; }
-		if (!this.getServerMemoriesEnabledSetting()) { return false; }
-		const current = this.resolveWorkspaceRepoSlug();
-		return current?.repo === context.repo && current?.repoRoot === context.repoRoot;
-	}
-
-	/**
-	 * The server-memories projection for a webview payload, kicking off a background refresh
-	 * when the cached read has aged out.
-	 */
-	private buildServerMemoriesView(): ServerMemoriesAnalysisView | null {
-		this.scheduleServerMemoriesRefresh();
-		const repoRoot = this._serverMemoriesRepoRoot;
-		// No citation or target probing on this path (the repository lookup in
-		// scheduleServerMemoriesRefresh() above still reads the checkout's git config, as before).
-		// The analysis shown is the cached one: eligibility, live
-		// evidence, missing docs and the target are refreshed only by the throttled background
-		// re-check (async, yielding, at most once per SERVER_MEMORIES_RECHECK_MS), so a render
-		// within that window can show a stale state. The click handlers re-check the exact paths
-		// they act on before acting: the group's sources asynchronously (they can be many), the
-		// two-path target and the single file being opened synchronously (bounded).
-		const analysis = this.currentServerMemoriesAnalysis();
-		return _toServerMemoriesAnalysisView(analysis, {
-			// The store is per GitHub repository, not per workspace, so the section names the
-			// checkout it resolved the repository from and how many folders it chose among.
-			repoRoot,
-			workspaceFolderCount: vscode.workspace.workspaceFolders?.length ?? 0,
-			// No probing here: the async analysis already recorded which cited documentation
-			// files are missing or not regular files inside the checkout, and those rows get no
-			// "Open file" button. This only decides whether to show the button;
-			// openServerMemoryCitation() re-validates synchronously on click.
-			isOpenable: repoRoot ? () => true : undefined,
-		});
-	}
-
-	/**
-	 * The server-memories analysis for a render or click, without synchronous bulk filesystem work
-	 * on the extension host. The hour-long cache covers only the network read; the
-	 * checkout-dependent part (eligibility, live evidence, missing docs) is recomputed from the raw
-	 * read by an asynchronous, yielding background re-check ({@link scheduleServerMemoriesRecheck}),
-	 * which also re-resolves the promotion target. A render does no citation or target probing
-	 * (only the existing repository lookup reads the git config); the
-	 * click handlers re-check the exact paths they act on (target, live sources, opened file).
-	 */
-	private currentServerMemoriesAnalysis(): ServerMemoriesAnalysis | null {
-		const cached = this._serverMemoriesAnalysis ?? null;
-		const repoRoot = this._serverMemoriesRepoRoot;
-		if (!cached || !repoRoot) { return cached; }
-		// The re-check of cited files and the target runs in the background (async, yielding);
-		// this render uses the last result.
-		this.scheduleServerMemoriesRecheck();
-		return cached;
-	}
-
-	/**
-	 * Recompute the checkout-dependent analysis from the cached raw read, off the host's critical
-	 * path: asynchronous, yielding probes, at most once per {@link SERVER_MEMORIES_RECHECK_MS}.
-	 * Re-renders the panel only when the projection actually changed, so a file deleted or
-	 * restored since the fetch shows up without a network read and without a render loop.
-	 */
-	private scheduleServerMemoriesRecheck(): void {
-		const result = this._serverMemoriesResult;
-		const repoRoot = this._serverMemoriesRepoRoot;
-		if (!result || !repoRoot) { return; }
-		if (!shouldRecheckServerMemories({
-			hasResult: true,
-			hasRepoRoot: true,
-			inFlight: this._serverMemoriesRecheckInFlight !== undefined,
-			checkedAt: this._serverMemoriesCheckedAt,
-			now: Date.now(),
-			intervalMs: SERVER_MEMORIES_RECHECK_MS,
-		})) { return; }
-		const generation = this._serverMemoriesGeneration;
-		this._serverMemoriesRecheckInFlight = (async () => {
-			try {
-				const next = await _analyzeServerMemoriesForCheckoutAsync(result, repoRoot);
-				// A clear, refetch or workspace change while this ran makes the result moot.
-				if (generation !== this._serverMemoriesGeneration || this._serverMemoriesResult !== result || this._serverMemoriesRepoRoot !== repoRoot) { return; }
-				// A cheap signature (counts, row fingerprints, file states), not a serialized view.
-				const changed = _serverMemoriesAnalysisSignature(this._serverMemoriesAnalysis ?? null) !== _serverMemoriesAnalysisSignature(next);
-				this._serverMemoriesAnalysis = next;
-				this._serverMemoriesCheckedAt = Date.now();
-				if (this.panels.analysis && changed) {
-					this.refreshOpenPanelsForSettingChange();
-				}
-			} catch (err) {
-				this.log(`⚠️ Server memories re-check failed: ${String(err)}`);
-				this._serverMemoriesCheckedAt = Date.now();
-			} finally {
-				this._serverMemoriesRecheckInFlight = undefined;
-			}
-		})();
-	}
-
-	/**
-	 * Whether the cached analysis still belongs to the workspace's repository and checkout. If
-	 * not, warn, drop the stale analysis and re-render so the old buttons disappear.
-	 */
-	private ensureServerMemoriesContextCurrent(repoRoot: string, action: 'draft' | 'open'): boolean {
-		if (serverMemoriesDraftContextMatches({ repo: this._serverMemoriesRepo, repoRoot }, this.resolveWorkspaceRepoSlug())) { return true; }
-		// The message names the action the user asked for; the invalidation is the same for both.
-		void vscode.window.showWarningMessage(l10n.t(action === 'open' ? 'serverMemories.openContextChanged' : 'serverMemories.draftContextChanged'));
-		this.invalidateServerMemoriesCache();
-		return false;
-	}
-
-	/**
-	 * Open a documentation file a documented memory cites. The webview sends only the
-	 * repo-relative path; containment is re-validated here, at click time, against the current
-	 * repository and checkout — the payload-time check alone would let a file replaced by an
-	 * escaping symlink while the panel stayed open be opened from outside the checkout.
-	 */
-	private async openServerMemoryCitation(repoRelativePath: string): Promise<void> {
-		const analysis = this.currentServerMemoriesAnalysis();
-		const repoRoot = this._serverMemoriesRepoRoot;
-		if (!analysis || !repoRoot || !this.ensureServerMemoriesContextCurrent(repoRoot, 'open')) { return; }
-		if (!_isOpenableCitedDocument(analysis, repoRelativePath, _createRepoRegularFileCheck(repoRoot))) {
-			void vscode.window.showWarningMessage(l10n.t('serverMemories.openRefused', repoRelativePath));
-			return;
-		}
-		const path = require('path') as typeof import('path');
-		await vscode.window.showTextDocument(vscode.Uri.file(path.join(repoRoot, repoRelativePath)));
-	}
-
-	/**
-	 * Draft (never submit) the promotion prompt for one server-memory group. The webview sends the
-	 * subject key and the row's fingerprint; the prompt is rebuilt here from the current analysis,
-	 * with the group's live sources re-checked asynchronously (they can be many) and the two-path
-	 * target synchronously, then the context re-validated after that await. Renders
-	 * do no such check — the cached analysis is only refreshed by the throttled background re-check
-	 * — so this click-time check is the authorization: with no safe target or no surviving source,
-	 * or a row that changed under the user, nothing is drafted.
-	 */
-	private async draftServerMemoryPromotion(subject: string, fingerprint: string): Promise<void> {
-		const analysis = this.currentServerMemoriesAnalysis();
-		const repoRoot = this._serverMemoriesRepoRoot;
-		// Re-resolve the workspace's repository now, not just the target file: the button may
-		// have been rendered before the workspace folders (or their trust) changed.
-		if (!analysis || !repoRoot || !this.ensureServerMemoriesContextCurrent(repoRoot, 'draft')) { return; }
-		// The group's sources can be many (it aggregates every record on the subject), so they are
-		// probed asynchronously, not with a synchronous checker on the extension host. The target is
-		// two paths and is probed synchronously inside the builder.
-		const group = analysis.promotionGroups.find(candidate => candidate.subject === subject);
-		const statuses = await _probeCheckoutPathsAsync(repoRoot, group ? _collectCitedRepoPaths([group]) : []);
-		// The probe awaited I/O: workspace folders, trust, a refetch or the background re-check may
-		// have changed things meanwhile. Re-read the current analysis and root and check the
-		// context again, then build from *that* analysis, so the fingerprint still compares the
-		// clicked row against what the host holds now.
-		const currentAnalysis = this.currentServerMemoriesAnalysis();
-		const currentRoot = this._serverMemoriesRepoRoot;
-		if (!currentAnalysis || currentRoot !== repoRoot || !this.ensureServerMemoriesContextCurrent(currentRoot, 'draft')) { return; }
-		const result = _buildPromotionPromptForSubject(currentAnalysis, subject, fingerprint, _createPromotionTargetProbe(currentRoot),
-			(filePath) => statuses.get(filePath)?.regularFile ?? false);
-		if ('prompt' in result) {
-			await vscode.commands.executeCommand('workbench.action.chat.open', { query: result.prompt, isNewChat: true, isPartialQuery: true, mode: 'agent' });
-			return;
-		}
-		if (result.reason === 'no-safe-target') {
-			void vscode.window.showWarningMessage(result.blockedPath
-				? l10n.t('serverMemories.draftBlocked', result.blockedPath)
-				: l10n.t('serverMemories.draftNoTarget'));
-		}
-		if (result.reason === 'no-live-source') {
-			// The checkout changed, not the memories: none of the group's cited files is a regular
-			// file any more. Say that, and force the background re-check so the stale button goes.
-			void vscode.window.showWarningMessage(l10n.t('serverMemories.draftNoLiveSource'));
-			this._serverMemoriesCheckedAt = undefined;
-			this.scheduleServerMemoriesRecheck();
-			return;
-		}
-		if (result.reason === 'row-changed' || result.reason === 'unknown-subject') {
-			// The analysis was refreshed under the webview: say so and re-render, so the user sees
-			// the current rows instead of drafting something they did not click on.
-			void vscode.window.showWarningMessage(l10n.t('serverMemories.draftRowChanged'));
-			this.refreshOpenPanelsForSettingChange();
-		}
 	}
 
 	async openMcpJson(): Promise<void> {
@@ -8792,7 +5469,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	 * Analyzes session files to extract interactions, context references, and timestamps.
 	 * Uses cached data when available to avoid re-reading files.
 	 */
-	private async getSessionFileDetails(sessionFile: string, existingStat?: Awaited<ReturnType<typeof this.statSessionFile>>): Promise<SessionFileDetails> {
+	async getSessionFileDetails(sessionFile: string, existingStat?: Awaited<ReturnType<typeof this.statSessionFile>>): Promise<SessionFileDetails> {
 		const stat = existingStat ?? await this.statSessionFile(sessionFile);
 
 		const cachedDetails = await this.getSessionFileDetailsFromCache(sessionFile, stat);
@@ -9489,7 +6166,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	private async loadDetailsIntoPanel(panel: vscode.WebviewPanel): Promise<void> {
 		this._detailsPanelIsLoading = true;
 		this._refreshLoadingPanels.add(panel);
-		this.statusBarItem.tooltip = l10n.t('statusBar.loadingInPanel');
+		this.statusBar.statusBarItem.tooltip = l10n.t('statusBar.loadingInPanel');
 		panel.webview.html = this.getLoadingHtml(panel.webview, this._updateTokenStatsStartedAt ?? Date.now());
 
 		const startedAtGeneration = this._cacheGeneration;
@@ -9597,7 +6274,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 
 	public async showDetails(): Promise<void> {
 		this.log('📊 Opening Details panel');
-		this.recordViewVisit('details');
+		this.navigation.recordViewVisit('details');
 
 		// If panel already exists, just reveal it
 		if (this.panels.details) {
@@ -9637,7 +6314,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 
 		// Handle messages from the webview
 		this.panels.details.webview.onDidReceiveMessage(async (message) => {
-			if (this.handleLocalViewRegressionMessage(message)) { return; }
+			if (this.viewRegression.handleLocalViewRegressionMessage(message)) { return; }
 			if (await this.dispatchSharedCommand(message)) { return; }
 			switch (message.command) {
 				case 'refresh':
@@ -9693,7 +6370,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 
 	public async showEnvironmental(): Promise<void> {
 		this.log('🌿 Opening Environmental Impact view');
-		this.recordViewVisit('environmental');
+		this.navigation.recordViewVisit('environmental');
 
 		if (this.panels.environmental) {
 			this.panels.environmental.reveal();
@@ -9716,7 +6393,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		);
 
 		this.panels.environmental.webview.onDidReceiveMessage(async (message) => {
-			if (this.handleLocalViewRegressionMessage(message)) { return; }
+			if (this.viewRegression.handleLocalViewRegressionMessage(message)) { return; }
 			if (await this.dispatchSharedCommand(message)) { return; }
 			if (message.command === 'refresh') {
 				await this.dispatch('refresh:environmental', async () => {
@@ -9799,7 +6476,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 
 	public async showChart(): Promise<void> {
 		this.log('📈 Opening Chart view');
-		this.recordViewVisit('chart');
+		this.navigation.recordViewVisit('chart');
 
 		// If panel already exists, just reveal it
 		if (this.panels.chart) {
@@ -9837,7 +6514,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 
 		// Handle messages from the webview
 		this.panels.chart.webview.onDidReceiveMessage(async (message) => {
-			if (this.handleLocalViewRegressionMessage(message)) { return; }
+			if (this.viewRegression.handleLocalViewRegressionMessage(message)) { return; }
 			if (await this.dispatchSharedCommand(message)) { return; }
 			if (message.command === 'refresh') { await this.dispatch('refresh:chart', () => this.refreshChartPanel()); }
 			if (message.command === 'setPeriodPreference') { this.setChartPeriodPreference(message.period); }
@@ -9885,7 +6562,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		this.lastChartPeriod = 'month';
 		this.lastChartTimeWindow = 'allTime';
 		this.panels.chart?.dispose();
-		await this.openView('chart');
+		await this.navigation.openView('chart');
 	}
 
 	private setChartPeriodPreference(period: string): void {
@@ -9914,7 +6591,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 
 	public async showUsageAnalysis(): Promise<void> {
 		this.log('📊 Opening Usage Analysis dashboard');
-		this.recordViewVisit('usage');
+		this.navigation.recordViewVisit('usage');
 		if (this.panels.analysis) {
 			this.log('📊 Revealing existing Usage Analysis panel');
 			this.panels.analysis.reveal(vscode.ViewColumn.One, false);
@@ -9930,7 +6607,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		this._analysisPanelSeq++;
 		this.log(`✅ Usage Analysis dashboard created successfully (panel #${this._analysisPanelSeq})`);
 		this.panels.analysis.webview.onDidReceiveMessage(async (message) => {
-			if (this.handleLocalViewRegressionMessage(message)) { return; }
+			if (this.viewRegression.handleLocalViewRegressionMessage(message)) { return; }
 			if (await this.dispatchSharedCommand(message)) { return; }
 			await this.handleAnalysisMessage(message);
 		});
@@ -9962,7 +6639,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 
 	public async showUsageAnalysisOnTab(tab: UsageAnalysisTab, anchor?: string, sessionsPreset?: SessionsTabPreset): Promise<void> {
 		this.pendingAnalysisNavigation = { tab, ...(anchor ? { anchor } : {}), ...(sessionsPreset ? { sessionsPreset } : {}) };
-		await this.runOpenerFocused('usage', () => this.showUsageAnalysis());
+		await this.navigation.runOpenerFocused('usage', () => this.showUsageAnalysis());
 		await this.flushPendingAnalysisNavigation();
 	}
 
@@ -10034,7 +6711,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	/** Opens the Usage Analysis panel, pushes the latest background worktree scan findings, and activates the Worktrees tab. */
 	public async showUsageAnalysisOnWorktreesTab(): Promise<void> {
 		await this.showUsageAnalysisOnTab('worktrees');
-		this.postWorktreeBackgroundResults();
+		this.worktrees.postWorktreeBackgroundResults();
 	}
 
 	private async _handleSuppressUnknownTool(toolName: string): Promise<void> {
@@ -10074,8 +6751,8 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		return {
 			refresh: () => this.dispatch('refresh:analysis', () => this.refreshAnalysisPanel()),
 			openToolFamiliesSettings: () => this.dispatch('openToolFamiliesSettings:analysis', () => vscode.commands.executeCommand('workbench.action.openSettings', 'aiEngineeringFluency.toolFamilies')),
-			analyseRepository: (message) => this.dispatch('analyseRepository', () => this.handleAnalyseRepository(message.workspacePath)),
-			analyseAllRepositories: () => this.dispatch('analyseAllRepositories', () => this.handleAnalyseAllRepositories()),
+			analyseRepository: (message) => this.dispatch('analyseRepository', () => this.repoHygiene.handleAnalyseRepository(message.workspacePath)),
+			analyseAllRepositories: () => this.dispatch('analyseAllRepositories', () => this.repoHygiene.handleAnalyseAllRepositories()),
 			openCopilotChatWithPrompt: (message) => this.dispatch('openCopilotChatWithPrompt', () =>
 				vscode.commands.executeCommand('workbench.action.chat.open', { query: message.prompt, isNewChat: true })
 			),
@@ -10086,26 +6763,26 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 					: undefined
 			),
 			draftServerMemoryPromotion: (message) => (typeof message.subject === 'string' && message.subject && typeof message.fingerprint === 'string'
-				? this.dispatch('draftServerMemoryPromotion', () => this.draftServerMemoryPromotion(message.subject, message.fingerprint))
+				? this.dispatch('draftServerMemoryPromotion', () => this.serverMemories.draftServerMemoryPromotion(message.subject, message.fingerprint))
 				: undefined),
 			openServerMemoryCitation: (message) => (typeof message.path === 'string' && message.path
-				? this.dispatch('openServerMemoryCitation', () => this.openServerMemoryCitation(message.path))
+				? this.dispatch('openServerMemoryCitation', () => this.serverMemories.openServerMemoryCitation(message.path))
 				: undefined),
 			suppressUnknownTool: (message) => {
 				const toolName = message.toolName as string;
 				return toolName ? this._handleSuppressUnknownTool(toolName) : undefined;
 			},
-			loadRepoPrStats: () => this.dispatch('loadRepoPrStats', () => this.loadRepoPrStats()),
+			loadRepoPrStats: () => this.dispatch('loadRepoPrStats', () => this.githubActivity.loadRepoPrStats()),
 			loadReadiness: (message) => this.dispatch('loadReadiness:analysis', () => this.loadReadinessForUsage(message.requestId, message.force)),
 			checkCcrActivity: (message) => {
 				const owner = typeof message.owner === 'string' ? message.owner : '';
 				const repo = typeof message.repo === 'string' ? message.repo : '';
 				const prNumber = typeof message.prNumber === 'number' ? message.prNumber : Number(message.prNumber);
 				if (!owner || !repo || !Number.isFinite(prNumber) || prNumber <= 0) { return undefined; }
-				return this.dispatch(`checkCcrActivity:${owner}/${repo}#${prNumber}`, () => this.handleCheckCcrActivity(owner, repo, prNumber));
+				return this.dispatch(`checkCcrActivity:${owner}/${repo}#${prNumber}`, () => this.repoHygiene.handleCheckCcrActivity(owner, repo, prNumber));
 			},
-			loadAgentSessions: () => this.dispatch('loadAgentSessions', () => this.loadAgentSessions()),
-			refreshGitHubActivity: () => this.dispatch('refreshGitHubActivity', () => this.refreshGitHubActivity()),
+			loadAgentSessions: () => this.dispatch('loadAgentSessions', () => this.githubActivity.loadAgentSessions()),
+			refreshGitHubActivity: () => this.dispatch('refreshGitHubActivity', () => this.githubActivity.refreshGitHubActivity()),
 			loadRecentSessions: (message) => this.dispatch(`loadRecentSessions:${message.period}`, () => this.loadRecentSessions(message.period as ChartTimeWindow)),
 			openSessionFile: (message) => this._handleOpenSessionFile(message),
 			searchSessions: (message) => handleWebviewSearchSessions(this.searchCommandDeps, message, this.panels.analysis),
@@ -10120,19 +6797,19 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 			usageWebviewTrace: (message) => {
 				this.log(`📨 Usage Analysis webview trace: ${message.stage} ${JSON.stringify(message.details ?? {})}`);
 			},
-			insightAction: (message) => this.dispatch(`insightAction:${message.id ?? ''}`, () => this.handleInsightAction(message)),
+			insightAction: (message) => this.dispatch(`insightAction:${message.id ?? ''}`, () => this.insights.handleInsightAction(message)),
 			traceUsageCuration: (message) => this._logTraceCuration(message),
 			saveSessionColumnSettings: (message) => this.dispatch('saveSessionColumnSettings', () =>
 				this.context.globalState.update('usage.sessionColumnSettings', message.settings)
 			),
 			revealPath: (message) => message.path ? this.dispatch('revealPath:analysis', () => this.diagHandleRevealPath(message.path)) : undefined,
-			pickWorktreeRoot: () => this.dispatch('pickWorktreeRoot:analysis', () => this.diagHandlePickWorktreeRoot()),
-			scanWorktrees: (message) => this.dispatch('scanWorktrees:analysis', () => this.diagHandleScanWorktrees(message)),
-			cancelWorktreeScan: () => this.dispatch('cancelWorktreeScan:analysis', () => this.diagHandleCancelWorktreeScan()),
-			deleteWorktree: (message) => this.dispatch('deleteWorktree:analysis', () => this.diagHandleDeleteWorktree(message)),
-			openWorktreeInEditor: (message) => this.dispatch('openWorktreeInEditor:analysis', () => this.diagHandleOpenWorktreeInEditor(message)),
-			cleanupPushedWorktrees: (message) => this.dispatch('cleanupPushedWorktrees:analysis', () => this.diagHandleCleanupPushedWorktrees(message)),
-			cancelCleanupPushedWorktrees: () => this.dispatch('cancelCleanupPushedWorktrees:analysis', () => this.diagHandleCancelCleanupPushedWorktrees()),
+			pickWorktreeRoot: () => this.dispatch('pickWorktreeRoot:analysis', () => this.worktrees.diagHandlePickWorktreeRoot()),
+			scanWorktrees: (message) => this.dispatch('scanWorktrees:analysis', () => this.worktrees.diagHandleScanWorktrees(message)),
+			cancelWorktreeScan: () => this.dispatch('cancelWorktreeScan:analysis', () => this.worktrees.diagHandleCancelWorktreeScan()),
+			deleteWorktree: (message) => this.dispatch('deleteWorktree:analysis', () => this.worktrees.diagHandleDeleteWorktree(message)),
+			openWorktreeInEditor: (message) => this.dispatch('openWorktreeInEditor:analysis', () => this.worktrees.diagHandleOpenWorktreeInEditor(message)),
+			cleanupPushedWorktrees: (message) => this.dispatch('cleanupPushedWorktrees:analysis', () => this.worktrees.diagHandleCleanupPushedWorktrees(message)),
+			cancelCleanupPushedWorktrees: () => this.dispatch('cancelCleanupPushedWorktrees:analysis', () => this.worktrees.diagHandleCancelCleanupPushedWorktrees()),
 			// The webview posts this when navigator.clipboard rejects (no permission,
 			// no focus). Without a handler the copy button just silently stays on
 			// "Copy" and the user has no idea the path never reached the clipboard.
@@ -10149,7 +6826,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	}
 
 	/** Describes the analysis panel's identity/visibility so delivery logs can be told apart from "posted into the void". */
-	private _describeAnalysisPanel(): string {
+	_describeAnalysisPanel(): string {
 		const panel = this.panels.analysis;
 		if (!panel) { return 'panel=none'; }
 		return `panel=#${this._analysisPanelSeq} visible=${panel.visible} active=${panel.active} htmlLen=${panel.webview.html.length}`;
@@ -10172,41 +6849,6 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 			return;
 		}
 		await handler(message);
-	}
-
-	private async handleInsightAction(message: any): Promise<void> {
-		const id = typeof message.id === 'string' ? message.id : '';
-		const action = typeof message.action === 'string' ? message.action : '';
-		if (!id || !action) { return; }
-		const now = new Date().toISOString();
-		const existing = this._insightStateBag[id] ?? { status: 'new', firstSurfacedAt: now, lastSurfacedAt: now };
-		switch (action) {
-			case 'seen':
-				if (existing.status === 'new') {
-					this._insightStateBag[id] = { ...existing, status: 'seen', lastSurfacedAt: now };
-				}
-				break;
-			case 'dismiss':
-				this._insightStateBag[id] = { ...existing, status: 'dismissed', lastSurfacedAt: now };
-				break;
-			case 'snooze': {
-				const snoozeUntil = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
-				this._insightStateBag[id] = { ...existing, status: 'snoozed', lastSurfacedAt: now, snoozeUntil };
-				break;
-			}
-			case 'done':
-				this._insightStateBag[id] = { ...existing, status: 'done', lastSurfacedAt: now };
-				break;
-		}
-		await this.context.globalState.update('insights.state', this._insightStateBag);
-		// Re-evaluate once and use it for both surfaces: the insight just acted on may no longer be
-		// the top 'new' one, and a badge left naming it would send a click to the wrong card.
-		const evaluated = this.currentUsageAnalysisStats ? this.buildCurrentInsights(this.currentUsageAnalysisStats) : undefined;
-		this.refreshInsightBadgeFromState(now, evaluated);
-		// Push refreshed state back to the webview
-		if (this.panels.analysis && evaluated) {
-			void this.panels.analysis.webview.postMessage({ command: 'updateInsights', insights: evaluated });
-		}
 	}
 
 	private _buildAnalysisUpdateData(analysisStats: Awaited<ReturnType<typeof this.calculateUsageAnalysisStats>>): object {
@@ -10234,7 +6876,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 			use24HourTime: this.getUse24HourTimeSetting(),
 			suppressedUnknownTools: vscode.workspace.getConfiguration('aiEngineeringFluency').get<string[]>('suppressedUnknownTools', []),
 			toolFamilies: getToolFamilies(),
-			insights: this.insightEvaluationState(),
+			insights: this.insights.insightEvaluationState(),
 		});
 	}
 
@@ -10244,10 +6886,10 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 			// The extension host can serve cross-session search; hosts without an index
 			// (desktop/JetBrains/VS sidecars) omit this and the webview hides the search box.
 			searchSupported: true,
-			serverMemoriesAnalysis: this.buildServerMemoriesView(),
+			serverMemoriesAnalysis: this.serverMemories.buildServerMemoriesView(),
 			optimizationBacklog: buildOptimizationBacklogPayload(this.optimizationBacklogHostDeps()),
 			copilotApiBalance: this._buildCopilotApiBalance(),
-			accountBudgets: this._accountBudgets,
+			accountBudgets: this.github._accountBudgets,
 			monthBillingGroupCosts: this.currentDetailedStats?.month.billingGroupCosts ?? null,
 			monthCloudAgentCostUsd: this.currentDetailedStats?.month.cloudAgentCostUsd ?? null,
 		};
@@ -10263,7 +6905,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		return {
 			getWorkspaceRoot: () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
 			getUsageStats: () => this.currentUsageAnalysisStats,
-			getServerMemoriesAnalysis: () => (this.getServerMemoriesEnabledSetting() ? this._serverMemoriesAnalysis ?? undefined : undefined),
+			getServerMemoriesAnalysis: () => (this.serverMemories.getServerMemoriesEnabledSetting() ? this.serverMemories._serverMemoriesAnalysis ?? undefined : undefined),
 			includePromptContent: () => readUserLevelSetting<boolean>(vscode.workspace.getConfiguration('aiEngineeringFluency'), 'optimizationBacklog.includePromptContent', false),
 			postMessage: (message) => { void this.panels.analysis?.webview.postMessage(message); },
 			log: (message) => this.log(message),
@@ -10279,8 +6921,8 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	 * usedAiCredits: budgetAiCredits - remainingAiCredits.
 	 * Returns null when no entitlement data is available.
 	 */
-	private _buildCopilotApiBalance(): { budgetUsd: number; budgetAiCredits: number; remainingAiCredits: number; usedAiCredits: number; pctAvailable: number } | null {
-		return computeApiBalance(this._copilotQuotaEntitlements.premium_interactions, this._copilotQuotaEntitlements.premium_interactions_remaining);
+	_buildCopilotApiBalance(): { budgetUsd: number; budgetAiCredits: number; remainingAiCredits: number; usedAiCredits: number; pctAvailable: number } | null {
+		return computeApiBalance(this.github._copilotQuotaEntitlements.premium_interactions, this.github._copilotQuotaEntitlements.premium_interactions_remaining);
 	}
 
 	/** Usage stats from the cached sessions the instant paint used, while the first scan is still running. */
@@ -10361,335 +7003,6 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 			stage,
 			details: details ?? {},
 		});
-	}
-
-	private async handleAnalyseRepository(workspacePath?: string): Promise<void> {
-		if (!this.panels.analysis) { return; }
-
-		try {
-			// Runs git in the folder: only one this view listed, with a safe local-path shape (PA-02).
-			if (workspacePath !== undefined && !checkKnownWorkspacePath(workspacePath, (this._lastCustomizationMatrix?.workspaces ?? []).map(w => w.workspacePath), 'analyseRepository', m => this.log(m))) { throw new Error('Refused: not a local workspace listed in this view.'); }
-			this.log(`🏗️ Running repository hygiene analysis${workspacePath ? ` for ${workspacePath}` : ''}`);
-			const results = await this.runRepoHygieneAnalysis(workspacePath);
-			this.panels.analysis.webview.postMessage({
-				command: 'repoAnalysisResults',
-				data: results,
-				workspacePath
-			});
-			this.log(`✅ Repository hygiene analysis complete${workspacePath ? ` for ${workspacePath}` : ''}`);
-		} catch (error) {
-			this.error(`Repository analysis failed: ${error}`);
-			this.panels.analysis.webview.postMessage({
-				command: 'repoAnalysisError',
-				error: error instanceof Error ? error.message : String(error),
-				workspacePath
-			});
-		}
-	}
-
-	/**
-	 * On-demand only (never part of the hourly `refreshRepoPrStatsSnapshot` bulk pass): fetches one
-	 * PR's actual Copilot Code Review history — every completed review plus who requested each one —
-	 * via `fetchPrCopilotReviewActivity`. This is the fix for the "open PRs only" caveat on the
-	 * Repository PRs tab (`repoPrSnapshotFootnoteHtml`): the bulk snapshot only sees a *pending*
-	 * review request, which GitHub clears once Copilot posts its review, so a merged or already-
-	 * reviewed PR shows nothing there. This call looks at the PR's reviews + issue timeline directly,
-	 * so it works regardless of the PR's current state — at the cost of two extra GitHub API requests,
-	 * which is why it's gated behind the user clicking a specific PR rather than run for every PR.
-	 */
-	private async handleCheckCcrActivity(owner: string, repo: string, prNumber: number): Promise<void> {
-		if (!this.panels.analysis) { return; }
-		try {
-			const session = await vscode.authentication.getSession(getGitHubAuthProviderId(), ['read:user'], { silent: true });
-			if (!session) {
-				this.panels.analysis.webview.postMessage({ command: 'ccrActivityError', owner, repo, prNumber, error: l10nT('usage.repoPrs.ccrNotSignedIn') });
-				return;
-			}
-			const activity = await fetchPrCopilotReviewActivity(owner, repo, prNumber, session.accessToken);
-			if (activity.error) {
-				this.panels.analysis.webview.postMessage({ command: 'ccrActivityError', owner, repo, prNumber, error: activity.error });
-				return;
-			}
-			this.panels.analysis.webview.postMessage({
-				command: 'ccrActivityResult', owner, repo, prNumber,
-				reviews: activity.reviews, requests: activity.requests,
-			});
-		} catch (error) {
-			this.error(`Failed to check Copilot Code Review activity for ${owner}/${repo}#${prNumber}`, error);
-			this.panels.analysis?.webview.postMessage({
-				command: 'ccrActivityError', owner, repo, prNumber,
-				error: error instanceof Error ? error.message : String(error),
-			});
-		}
-	}
-
-	private async handleAnalyseAllRepositories(): Promise<void> {
-		if (!this.panels.analysis) {
-			return;
-		}
-
-		// Get all workspaces from the customization matrix
-		const matrix = this._lastCustomizationMatrix;
-		if (!matrix || !matrix.workspaces || matrix.workspaces.length === 0) {
-			this.warn('No workspaces available for batch analysis');
-			this.panels.analysis.webview.postMessage({
-				command: 'repoAnalysisBatchComplete'
-			});
-			return;
-		}
-
-		// Filter out unresolved workspaces (those with paths starting with '<unresolved:')
-		const workspaces = matrix.workspaces.filter(ws => !ws.workspacePath.startsWith('<unresolved:'));
-		
-		this.log(`🏗️ Starting batch repository analysis for ${workspaces.length} workspace(s)`);
-
-		// Run analyses in parallel with a concurrency limit
-		const CONCURRENCY_LIMIT = 3; // Analyze up to 3 repos at a time
-		const analyzeWorkspace = async (workspace: WorkspaceCustomizationRow) => {
-			try {
-				await this.handleAnalyseRepository(workspace.workspacePath);
-			} catch (error) {
-				this.warn(`Failed to analyze workspace ${workspace.workspacePath}: ${error}`);
-			}
-		};
-
-		// Process workspaces in batches
-		for (let i = 0; i < workspaces.length; i += CONCURRENCY_LIMIT) {
-			const batch = workspaces.slice(i, i + CONCURRENCY_LIMIT);
-			await Promise.all(batch.map(analyzeWorkspace));
-		}
-
-		this.log(`✅ Batch repository analysis complete for ${workspaces.length} workspace(s)`);
-		
-		// Notify the webview that all analyses are complete
-		this.panels.analysis.webview.postMessage({
-			command: 'repoAnalysisBatchComplete'
-		});
-	}
-
-	private async runRepoHygieneAnalysis(workspacePath?: string): Promise<any> {
-		this.ensureWorkspaceTrustedForGitAccess();
-		const workspaceRoot = this.resolveWorkspaceRoot(workspacePath);
-		const { branchName, repoName } = this.getGitRepoInfo(workspaceRoot);
-		const fileTree = await this.getWorkspaceFileTree(workspaceRoot);
-		const prompt = this.buildRepoHygienePrompt(repoName, branchName, workspaceRoot, fileTree);
-		try {
-			const fullResponse = await this.invokeCopilotModel(prompt);
-			return this.parseCopilotHygieneResponse(fullResponse);
-		} catch (error) {
-			this.error(`Failed to get analysis from Copilot: ${error}`);
-			throw new Error(`AI analysis failed: ${error instanceof Error ? error.message : String(error)}. Please try again or check that GitHub Copilot is properly configured.`);
-		}
-	}
-
-	private buildRepoHygienePrompt(repoName: string, branchName: string, workspaceRoot: string, fileTree: string): string {
-		return `You are a repository analyzer. Analyze this repository for hygiene and best practices.
-
-Use these skill instructions:
-
-${REPO_HYGIENE_SKILL}
-
-Repository: ${repoName}
-Branch: ${branchName}
-Workspace root: ${workspaceRoot}
-
-File tree (showing configuration files):
-${fileTree}
-
-Perform the 17 hygiene checks as specified in the skill instructions. Return ONLY a valid JSON object matching this exact schema:
-
-{
-  "summary": {
-    "totalScore": <number>,
-    "maxScore": 76,
-    "percentage": <number>,
-    "passedChecks": <number>,
-    "failedChecks": <number>,
-    "warningChecks": <number>,
-    "totalChecks": 17,
-    "categories": {
-      "versionControl": { "score": <number>, "maxScore": 13, "percentage": <number> },
-      "codeQuality": { "score": <number>, "maxScore": 17, "percentage": <number> },
-      "cicd": { "score": <number>, "maxScore": 10, "percentage": <number> },
-      "environment": { "score": <number>, "maxScore": 9, "percentage": <number> },
-      "documentation": { "score": <number>, "maxScore": 5, "percentage": <number> }
-    }
-  },
-  "checks": [
-    {
-      "id": "<string>",
-      "category": "<versionControl|codeQuality|cicd|environment|documentation>",
-      "label": "<string>",
-      "status": "<pass|fail|warning>",
-      "weight": <number>,
-      "found": <boolean>,
-      "detail": "<string>",
-      "hint": "<string or null>"
-    }
-  ],
-  "recommendations": [
-    {
-      "priority": "<high|medium|low>",
-      "category": "<string>",
-      "action": "<string>",
-      "weight": <number>,
-      "impact": "<string>"
-    }
-  ],
-  "metadata": {
-    "scanVersion": "1.0.0",
-    "timestamp": "${new Date().toISOString()}",
-    "repository": "${repoName}",
-    "branch": "${branchName}",
-    "skillName": "repo-hygiene"
-  }
-}
-
-Return ONLY the JSON object, no markdown formatting, no explanations.`;
-	}
-
-	private async invokeCopilotModel(prompt: string): Promise<string> {
-		let models = await vscode.lm.selectChatModels({ vendor: 'copilot', family: 'auto' });
-		if (models.length === 0) {
-			models = await vscode.lm.selectChatModels({ vendor: 'copilot' });
-		}
-		if (models.length === 0) {
-			throw new Error('No Copilot models available. Please ensure GitHub Copilot is installed and activated.');
-		}
-		const model = models[0];
-		this.log(`🤖 Using Copilot model: ${model.id} for repository analysis`);
-		const cts = new vscode.CancellationTokenSource();
-		// Hard cap so a hung model request can't leave the webview stuck on "Analyzing…" forever.
-		const timeoutMs = 120_000;
-		const timer = setTimeout(() => cts.cancel(), timeoutMs);
-		try {
-			const response = await model.sendRequest([vscode.LanguageModelChatMessage.User(prompt)], {}, cts.token);
-			let fullResponse = '';
-			for await (const chunk of response.text) { fullResponse += chunk; }
-			// Clear the timer before the cancellation check so a request that finished
-			// streaming just as the timer fired isn't reported as a timeout.
-			clearTimeout(timer);
-			if (cts.token.isCancellationRequested) {
-				throw new Error(`Copilot model request timed out after ${timeoutMs / 1000}s`);
-			}
-			this.log(`📋 Copilot analysis response length: ${fullResponse.length} characters`);
-			return fullResponse;
-		} catch (error) {
-			if (cts.token.isCancellationRequested) {
-				throw new Error(`Copilot model request timed out after ${timeoutMs / 1000}s. Please try again.`);
-			}
-			throw error;
-		} finally {
-			clearTimeout(timer);
-			cts.dispose();
-		}
-	}
-
-	/**
-	 * Repository hygiene analysis runs `git` (via child_process.execFileSync) and scans files
-	 * inside the workspace folder, so it must not run in untrusted or virtual workspaces
-	 * (see package.json `capabilities.untrustedWorkspaces`/`virtualWorkspaces`, both "limited").
-	 * This check runs fresh on every invocation (no cached result), so it automatically
-	 * reflects the current trust state — including right after the user grants trust.
-	 */
-	private ensureWorkspaceTrustedForGitAccess(): void {
-		if (!vscode.workspace.isTrusted) {
-			throw new Error('Repository hygiene analysis requires a trusted workspace because it runs git commands and reads workspace files. Grant workspace trust to enable it.');
-		}
-		if (vscode.workspace.workspaceFolders?.some(folder => folder.uri.scheme !== 'file')) {
-			throw new Error('Repository hygiene analysis is not available for virtual workspaces because it requires local git and filesystem access.');
-		}
-	}
-
-	private resolveWorkspaceRoot(workspacePath?: string): string {
-		if (workspacePath) { return workspacePath; }
-		const firstFolder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-		if (!firstFolder) { throw new Error('No workspace folder open'); }
-		return firstFolder;
-	}
-
-	private getGitRepoInfo(workspaceRoot: string): { branchName: string; repoName: string } {
-		let branchName = 'unknown';
-		let repoName = path.basename(workspaceRoot);
-		try {
-			branchName = childProcess.execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
-				cwd: workspaceRoot, encoding: 'utf8', timeout: 5000, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']
-			}).trim();
-			try {
-				const remote = childProcess.execFileSync('git', ['remote', 'get-url', 'origin'], {
-					cwd: workspaceRoot, encoding: 'utf8', timeout: 5000, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']
-				}).trim();
-				const match = remote.match(/[:/]([^/]+\/[^/]+?)(\.git)?$/);
-				if (match) { repoName = match[1]; }
-			} catch { /* Ignore remote fetch errors */ }
-		} catch { /* Ignore git errors */ }
-		return { branchName, repoName };
-	}
-
-	private parseCopilotHygieneResponse(fullResponse: string): any {
-		let jsonText = fullResponse.trim();
-		const jsonMatch = jsonText.match(/```(?:json)?\s*\n?([\s\S]*?)\n?```/);
-		if (jsonMatch) { jsonText = jsonMatch[1].trim(); }
-		const results = JSON.parse(jsonText);
-		if (!results.summary || !results.checks || !results.metadata) {
-			throw new Error('Invalid response structure from Copilot');
-		}
-		return results;
-	}
-
-	private async getWorkspaceFileTree(workspaceRoot: string): Promise<string> {
-		// Get a filtered file tree showing only configuration files
-		const configPatterns = [
-			'.git', '.gitignore', '.env.example', '.env.sample', '.editorconfig',
-			'.eslintrc', 'eslint.config', '.prettierrc', 'prettier.config',
-			'tsconfig.json', 'jsconfig.json', 'package.json', 'Makefile',
-			'Dockerfile', 'docker-compose', '.github/workflows', '.devcontainer',
-			'LICENSE', '.nvmrc', '.node-version', 'README'
-		];
-
-		try {
-			const files: string[] = [];
-			const maxDepth = 3;
-
-			const scanDir = (dir: string, depth: number = 0) => {
-				if (depth > maxDepth) {
-					return;
-				}
-
-				try {
-					const entries = fs.readdirSync(dir, { withFileTypes: true });
-					for (const entry of entries) {
-						const fullPath = path.join(dir, entry.name);
-						const relativePath = path.relative(workspaceRoot, fullPath);
-
-						// Skip node_modules and other large directories
-						if (entry.name === 'node_modules' || entry.name === '.git' || 
-						    entry.name === 'dist' || entry.name === 'build' || entry.name === 'out') {
-							continue;
-						}
-
-						// Check if this file matches any config pattern
-						const isConfig = configPatterns.some(pattern => relativePath.includes(pattern));
-
-						if (isConfig) {
-							files.push(relativePath);
-						}
-
-						if (entry.isDirectory() && depth < maxDepth) {
-							scanDir(fullPath, depth + 1);
-						}
-					}
-				} catch (error) {
-					// Ignore permission errors
-				}
-			};
-
-			scanDir(workspaceRoot);
-
-			return files.length > 0 ? files.join('\n') : '(No configuration files detected)';
-		} catch (error) {
-			return '(Unable to scan workspace)';
-		}
 	}
 
 	public async showLogViewer(sessionFilePath: string, focusedTurnNumber?: number, strict = false): Promise<void> {
@@ -11034,7 +7347,7 @@ Return ONLY the JSON object, no markdown formatting, no explanations.`;
 	 * Overall stage = median of the 6 category scores.
 	 * @param useCache If true, use cached usage stats. If false, force recalculation.
 	 */
-	private async calculateMaturityScores(useCache = true, preloaded?: SessionFilePreload[], originGeneration?: number): Promise<{
+	async calculateMaturityScores(useCache = true, preloaded?: SessionFilePreload[], originGeneration?: number): Promise<{
 		overallStage: number;
 		overallLabel: string;
 		categories: { category: string; icon: string; stage: number; evidence: string[]; tips: string[] }[];
@@ -11042,7 +7355,7 @@ Return ONLY the JSON object, no markdown formatting, no explanations.`;
 		lastUpdated: string;
 		agenticTrend?: AgenticTrendPoint[];
 	}> {
-		return _calculateMaturityScores(this._lastCustomizationMatrix, (useCache) => this.calculateUsageAnalysisStats(useCache, preloaded, originGeneration), useCache, this._copilotPlanResolved?.isMCPEnabled);
+		return _calculateMaturityScores(this._lastCustomizationMatrix, (useCache) => this.calculateUsageAnalysisStats(useCache, preloaded, originGeneration), useCache, this.github._copilotPlanResolved?.isMCPEnabled);
 	}
 
 	/** The fluency score and per-day totals the badge payload is built from. */
@@ -11060,7 +7373,7 @@ Return ONLY the JSON object, no markdown formatting, no explanations.`;
 	private runDarkFactoryScan(workspacePaths: readonly string[]): DarkFactoryReport {
 		return scanDarkFactoryReadiness({
 			workspacePaths,
-			prStats: this._lastRepoPrStats,
+			prStats: this.githubActivity._lastRepoPrStats,
 			enterpriseUri: getConfiguredGitHubEnterpriseUri(),
 			scheduledTasks: this._lastScheduledTasks,
 		});
@@ -11081,7 +7394,7 @@ Return ONLY the JSON object, no markdown formatting, no explanations.`;
 	/** Open folders first, then every workspace path the usage matrix knows about. */
 	private darkFactoryCandidatePaths(): string[] {
 		const openFolders = (vscode.workspace.workspaceFolders ?? []).map(folder => folder.uri.fsPath);
-		return [...openFolders, ...this._buildWorkspacePaths()];
+		return [...openFolders, ...this.githubActivity._buildWorkspacePaths()];
 	}
 
 	private loadReadinessForUsage(requestId: unknown, force: unknown): void {
@@ -11093,7 +7406,7 @@ Return ONLY the JSON object, no markdown formatting, no explanations.`;
 		}
 		const workspacePaths = this.darkFactoryCandidatePaths();
 		const scopeKey = readinessScopeKey(workspacePaths);
-		const cached = parseCacheEntry(this.context.globalState.get(DARK_FACTORY_CACHE_KEY), scopeKey, this.githubSession !== undefined);
+		const cached = parseCacheEntry(this.context.globalState.get(DARK_FACTORY_CACHE_KEY), scopeKey, this.github.githubSession !== undefined);
 		const needsScan = force === true || !cached || isReportStale(cached);
 		if (cached && force !== true) {
 			void panel.webview.postMessage({ command: 'readinessLoaded', requestId, report: cached, refreshing: needsScan });
@@ -11121,7 +7434,7 @@ Return ONLY the JSON object, no markdown formatting, no explanations.`;
 
 	public async showMaturity(): Promise<void> {
 		this.log('🎯 Opening Copilot Fluency Score dashboard');
-		this.recordViewVisit('maturity');
+		this.navigation.recordViewVisit('maturity');
 		if (this.panels.maturity) { this.panels.maturity.dispose(); this.panels.maturity = undefined; }
 		const isDebugMode = this.context.extensionMode === vscode.ExtensionMode.Development;
 		this.panels.maturity = vscode.window.createWebviewPanel(
@@ -11163,7 +7476,7 @@ Return ONLY the JSON object, no markdown formatting, no explanations.`;
 	}
 
 	private async handleMaturityMessage(message: any): Promise<void> {
-		if (this.handleLocalViewRegressionMessage(message)) { return; }
+		if (this.viewRegression.handleLocalViewRegressionMessage(message)) { return; }
 		if (await this.dispatchSharedCommand(message)) { return; }
 		const simpleCommands: Record<string, () => Promise<void>> = {
 			refresh: () => this.dispatch('refresh:maturity', () => this.refreshMaturityPanel()),
@@ -11477,7 +7790,7 @@ private async resetDismissedFluencyTips(): Promise<void> {
     const isDebugMode = false;
 
     this.log("🔍 Opening Scoring Guide");
-    this.recordViewVisit('fluency-level-viewer');
+    this.navigation.recordViewVisit('fluency-level-viewer');
 
     // If panel already exists, dispose and recreate with fresh data
     if (this.panels.fluencyLevelViewer) {
@@ -11502,7 +7815,7 @@ private async resetDismissedFluencyTips(): Promise<void> {
 
     this.panels.fluencyLevelViewer.webview.onDidReceiveMessage(
       async (message) => {
-        if (this.handleLocalViewRegressionMessage(message)) { return; }
+        if (this.viewRegression.handleLocalViewRegressionMessage(message)) { return; }
         if (await this.dispatchSharedCommand(message)) { return; }
         if (message.command === "refresh") {
           await this.dispatch('refresh:fluencyLevelViewer', () => this.refreshFluencyLevelViewerPanel());
@@ -11538,7 +7851,7 @@ private async resetDismissedFluencyTips(): Promise<void> {
 
 
 
-  private getFluencyLevelData(isDebugMode: boolean): ReturnType<typeof _getFluencyLevelData> {
+  getFluencyLevelData(isDebugMode: boolean): ReturnType<typeof _getFluencyLevelData> {
 		return _getFluencyLevelData(isDebugMode);
   }
 
@@ -11671,7 +7984,7 @@ private async resetDismissedFluencyTips(): Promise<void> {
 	 */
 	public async showEfficiency(): Promise<void> {
 		this.log('⚡ Opening Efficiency view');
-		this.recordViewVisit('efficiency');
+		this.navigation.recordViewVisit('efficiency');
 
 		// Already open — just reveal it. Recomputing here would make re-focusing the
 		// tab as slow as a cold open; the Refresh button is the way to get new data.
@@ -11697,7 +8010,7 @@ private async resetDismissedFluencyTips(): Promise<void> {
 			}
 		);
 		this.panels.efficiency.webview.onDidReceiveMessage(async (message) => {
-			if (this.handleLocalViewRegressionMessage(message)) { return; }
+			if (this.viewRegression.handleLocalViewRegressionMessage(message)) { return; }
 			if (await this.dispatchSharedCommand(message)) { return; }
 			if (message.command === 'refresh') { await this.dispatch('refresh:efficiency', () => this.refreshEfficiencyPanel()); }
 			if (message.command === 'analyzeTtft') { await this.handleAnalyzeTtft(message); }
@@ -11875,10 +8188,10 @@ private async resetDismissedFluencyTips(): Promise<void> {
 	 * all survive. Cloud-agent task loads deliberately never reach here — `aiPrs` counts
 	 * bot-authored pull requests, not cloud-agent tasks.
 	 */
-	private async notifyEfficiencyValueSignals(): Promise<void> {
+	async notifyEfficiencyValueSignals(): Promise<void> {
 		const rendered = this._lastEfficiencyViewData;
 		if (!this.panels.efficiency || !rendered) { return; }
-		const stats = this._lastRepoPrStats;
+		const stats = this.githubActivity._lastRepoPrStats;
 		// The instant placeholder served on cold open carries no PR data at all, so it says nothing
 		// about the Value metrics. An unauthenticated snapshot *is* definitive though: it means "no
 		// PR data", which is what turns populated cards back into the hint.
@@ -11920,7 +8233,7 @@ private async resetDismissedFluencyTips(): Promise<void> {
 		// Same "is there really PR data?" test the update path uses: summing the cold-open
 		// placeholder's empty repo list would render 0-PR cards instead of the never-loaded hint,
 		// while an authenticated snapshot that really was fetched renders its zeroes as zeroes.
-		const last = this._lastRepoPrStats;
+		const last = this.githubActivity._lastRepoPrStats;
 		const prStats = last?.authenticated && isRealRepoPrSnapshot(last) ? last : undefined;
 		const sumRepos = (pick: (r: RepoPrInfo) => number | undefined): number | null =>
 			prStats ? prStats.repos.reduce((s, r) => s + (pick(r) ?? 0), 0) : null;
@@ -12192,7 +8505,7 @@ private async resetDismissedFluencyTips(): Promise<void> {
    */
   public async showDashboard(): Promise<void> {
     this.log("📊 Opening Team Dashboard");
-    this.recordViewVisit('dashboard');
+    this.navigation.recordViewVisit('dashboard');
     if (!this.isBackendConfigured()) {
       vscode.window.showWarningMessage("Team Dashboard requires backend sync to be configured. Please configure backend settings first.");
       return;
@@ -12817,7 +9130,7 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
       backendConfigured: this.isBackendConfigured(),
       sortSettings,
       compactNumbers: this.getCompactNumbersSetting(),
-      copilotPlan: this._copilotPlanResolved,
+      copilotPlan: this.github._copilotPlanResolved,
       skippedSessionFileCount: getSkippedSessionFiles().length,
       statsLoading: this.statsLoading.active,
       ...this.getWebviewLocaleFields(),
@@ -12916,7 +9229,7 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
   private buildDiagReportBackendConfig(report: string[]): void {
     report.push("## Backend Configuration");
     const settings = this.backend?.getSettings();
-    const githubAuthStatus = this.getGitHubAuthStatus();
+    const githubAuthStatus = this.github.getGitHubAuthStatus();
     report.push(`GitHub Authentication: ${githubAuthStatus.authenticated ? `Authenticated (${githubAuthStatus.username || "unknown"})` : "Not Authenticated"}`);
     if (settings?.sharingServerEnabled) {
       report.push(`Team Server: Enabled`); report.push(`  - Server URL: ${settings.sharingServerEndpointUrl || "(not set)"}`);
@@ -12994,7 +9307,7 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
 
   public async showDiagnosticReport(): Promise<void> {
     this.log("🔍 Opening Diagnostic Report");
-    this.recordViewVisit('diagnostics');
+    this.navigation.recordViewVisit('diagnostics');
     if (this.panels.diagnostics) {
       this.panels.diagnostics.reveal();
       this.log("🔍 Diagnostic Report revealed (already exists)");
@@ -13017,14 +9330,14 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
   }
 
   private async handleDiagnosticMessage(message: any): Promise<void> {
-    if (this.handleLocalViewRegressionMessage(message)) { return; }
+    if (this.viewRegression.handleLocalViewRegressionMessage(message)) { return; }
     if (await this.dispatchSharedCommand(message)) { return; }
     const simpleCommands: Record<string, () => Promise<void>> = {
       refresh: () => this.dispatch('refresh:diagnostics', () => this.refreshDiagnosticsPanel()),
       copyReport: () => this.dispatch('copyReport:diagnostics', () => this.diagHandleCopyReport()),
       openIssue: () => this.dispatch('openIssue:diagnostics', () => this.diagHandleOpenIssue()),
       clearCache: () => this.dispatch('clearCache:diagnostics', () => this.diagHandleClearCache()),
-			resetInsightsState: () => this.dispatch('resetInsightsState:diagnostics', () => this.resetInsightsState()),
+			resetInsightsState: () => this.dispatch('resetInsightsState:diagnostics', () => this.insights.resetInsightsState()),
       configureBackend: () => this.dispatch('configureBackend:diagnostics', () => this.diagHandleConfigureBackend()),
       configureTeamServer: () => this.dispatch('configureTeamServer:diagnostics', () => this.diagHandleConfigureTeamServer()),
       openDisplaySettings: () => this.dispatch('openDisplaySettings:diagnostics', () => vscode.commands.executeCommand("workbench.action.openSettings", "aiEngineeringFluency.display")),
@@ -13076,7 +9389,7 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
 
   /** The report as it may be shared (see diagnosticReportRedaction.ts); the panel keeps the full text. */
   private shareableDiagnosticReport(): string {
-    return redactDiagnosticReportForHost(this.lastDiagnosticReport, [vscode.env.machineId, vscode.env.sessionId, this.getGitHubAuthStatus().username]);
+    return redactDiagnosticReportForHost(this.lastDiagnosticReport, [vscode.env.machineId, vscode.env.sessionId, this.github.getGitHubAuthStatus().username]);
   }
 
   private async diagHandleCopyReport(): Promise<void> {
@@ -13197,8 +9510,8 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
   }
 
   private async diagHandleResetDiscoveredEditors(): Promise<void> {
-    await this.context.globalState.update(CopilotTokenTracker.SEEN_EDITORS_STATE_KEY, undefined);
-    await this.context.globalState.update(CopilotTokenTracker.NOTIFIED_EDITORS_STATE_KEY, undefined);
+    await this.context.globalState.update(StartupNotices.SEEN_EDITORS_STATE_KEY, undefined);
+    await this.context.globalState.update(StartupNotices.NOTIFIED_EDITORS_STATE_KEY, undefined);
     vscode.window.showInformationMessage('Discovered editor tracking has been reset.');
     await this.showDiagnosticReport();
   }
@@ -13216,9 +9529,9 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
   }
 
   private async diagHandleGitHubAuth(signIn: boolean): Promise<void> {
-    if (signIn) { await this.authenticateWithGitHub(); } else { await this.signOutFromGitHub(); }
+    if (signIn) { await this.github.authenticateWithGitHub(); } else { await this.github.signOutFromGitHub(); }
     if (this.panels.diagnostics) {
-      this.panels.diagnostics.webview.postMessage({ command: 'githubAuthUpdated', githubAuth: this.getGitHubAuthStatus() });
+      this.panels.diagnostics.webview.postMessage({ command: 'githubAuthUpdated', githubAuth: this.github.getGitHubAuthStatus() });
     }
   }
 
@@ -13401,894 +9714,6 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
     });
   }
 
-  private async diagHandlePickWorktreeRoot(): Promise<void> {
-    const uris = await vscode.window.showOpenDialog({ canSelectFiles: false, canSelectFolders: true, canSelectMany: false, openLabel: "Select Root Folder to Scan" });
-    if (uris && uris.length > 0 && this.panels.analysis && isPanelOpen(this.panels.analysis)) {
-      this.panels.analysis.webview.postMessage({ command: "worktreeRootPicked", folderPath: uris[0].fsPath });
-    }
-  }
-
-  private async diagHandleScanWorktrees(message: any): Promise<void> {
-    const rootPaths: string[] = Array.isArray(message.rootPaths)
-      ? message.rootPaths.filter((p: unknown): p is string => typeof p === "string" && p.trim().length > 0).map((p: string) => p.trim())
-      : [];
-    await this.context.globalState.update("worktrees.scanRoots", rootPaths);
-    if (!this.panels.analysis) { return; }
-    if (rootPaths.length === 0) {
-      this.panels.analysis.webview.postMessage({ command: "worktreeScanComplete", totalWorktrees: 0, elapsedMs: 0 });
-      return;
-    }
-    await this.scanWorktreesIncremental(this.panels.analysis, rootPaths);
-  }
-
-  private diagHandleCancelWorktreeScan(): void {
-    this.worktreeScanId++;
-    if (this.panels.analysis && isPanelOpen(this.panels.analysis)) {
-      this.panels.analysis.webview.postMessage({ command: "worktreeScanCancelled" });
-    }
-  }
-
-  /**
-   * Incrementally discovers uncleaned git worktree folders under the given root paths and
-   * streams progress + per-worktree results to the diagnostics webview as they're found.
-   * A worktree is identified by a ".git" FILE (not a directory) containing a "gitdir:" pointer.
-   */
-  private async scanWorktreesIncremental(panel: vscode.WebviewPanel, rootPaths: string[]): Promise<void> {
-    const scanId = ++this.worktreeScanId;
-    const excludeDirs = new Set(["node_modules", ".git", ".hg", ".svn", "packages", "vendor"]);
-    const startTime = Date.now();
-    const isActive = () => scanId === this.worktreeScanId;
-    const send = (msg: Record<string, unknown>) => { if (isPanelOpen(panel)) { panel.webview.postMessage(msg); } };
-
-    send({ command: "worktreeScanStarted", rootPaths });
-
-    // Phase 1 — fast discovery: locate worktrees and report each with cheap git metadata only
-    // (size and push status are left pending and filled in during phase 2).
-    const discovered = await _scanWorktreeRootsWithTimeout<WorktreeScanResult>({
-      roots: rootPaths,
-      isActive,
-      scanRoot: async (root, isRootActive) => {
-        let isDirectory = false;
-        try { isDirectory = (await fs.promises.stat(root)).isDirectory(); } catch { isDirectory = false; }
-        if (!isRootActive()) { return []; }
-        if (!isDirectory) {
-          send({ command: "worktreeScanRootSkipped", root, reason: "Path does not exist or is not a directory" });
-          return [];
-        }
-
-        send({ command: "worktreeScanRootStarted", root });
-        const gitMarkers: string[] = [];
-        // Report folder-walk progress (throttled) so the user sees activity on large roots
-        // long before the first worktree is found.
-        let dirsScanned = 0;
-        let lastWalkPost = 0;
-        const onDir = (): void => {
-          if (!isRootActive()) { return; }
-          dirsScanned++;
-          const now = Date.now();
-          if (now - lastWalkPost >= 200) {
-            lastWalkPost = now;
-            send({ command: "worktreeScanWalkProgress", root, dirsScanned, markersFound: gitMarkers.length, elapsedMs: now - startTime });
-          }
-        };
-        await this.findGitMarkerFiles(root, excludeDirs, gitMarkers, isRootActive, onDir);
-        if (!isRootActive()) { return []; }
-        send({ command: "worktreeScanRootMarkersFound", root, count: gitMarkers.length });
-
-        return this.discoverWorktreesFromMarkers(gitMarkers, root, isRootActive, send, startTime);
-      },
-      onRootError: (root, error) => {
-        send({ command: "worktreeScanRootSkipped", root, reason: error.message });
-      },
-    });
-    if (!isActive()) { return; }
-
-    // Phase 2 — background enrichment: compute disk size and push status concurrently and
-    // patch each row as results arrive, so discovery is not blocked by these slow operations.
-    await this.enrichWorktrees(discovered, isActive, send, startTime);
-    if (!isActive()) { return; }
-
-    send({ command: "worktreeScanComplete", totalWorktrees: discovered.length, elapsedMs: Date.now() - startTime });
-  }
-
-  /**
-   * Starts the once-daily background worktree scan if it's due and this window is the current
-   * refresh leader. A no-op most of the time (cheap timestamp check); when it does run, it runs
-   * detached from the caller so it never blocks the cache refresh that gated it.
-   */
-  private async maybeStartBackgroundWorktreeScan(): Promise<void> {
-    if (this.backgroundWorktreeScanRunning) { return; }
-    const startedAt = this.context.globalState.get<string>(CopilotTokenTracker.WORKTREE_BG_SCAN_STARTED_KEY);
-    if (!_shouldRunDailyWorktreeScan(startedAt, Date.now())) { return; }
-    const rootPaths = this.buildInitialWorktreeRoots();
-    if (rootPaths.length === 0) { return; }
-
-    this.backgroundWorktreeScanRunning = true;
-    const scanId = ++this.backgroundWorktreeScanId;
-    await this.context.globalState.update(CopilotTokenTracker.WORKTREE_BG_SCAN_STARTED_KEY, new Date().toISOString());
-    this.log(`🌳 Starting daily background worktree scan across ${rootPaths.length} root(s)`);
-    try {
-      await this.runBackgroundWorktreeScan(rootPaths, scanId);
-    } catch (err) {
-      this.warn(`Background worktree scan failed: ${err}`);
-    } finally {
-      this.backgroundWorktreeScanRunning = false;
-    }
-  }
-
-  /**
-   * Drip-scans the given roots at low concurrency with pacing delays between each worktree, so
-   * the scan can run unattended over the course of the day without contending with foreground
-   * disk activity. Reuses the same discovery/enrichment helpers as the interactive Worktrees tab
-   * scan, just with no webview to stream progress to and much gentler throttling.
-   */
-  private async runBackgroundWorktreeScan(rootPaths: string[], scanId: number): Promise<void> {
-    const excludeDirs = new Set(["node_modules", ".git", ".hg", ".svn", "packages", "vendor"]);
-    const isActive = () => scanId === this.backgroundWorktreeScanId;
-    const noop = () => { /* no webview open for this scan — findings are persisted instead */ };
-    const startTime = Date.now();
-
-    const discovered: WorktreeScanResult[] = [];
-    for (const root of rootPaths) {
-      if (!isActive()) { return; }
-      let isDirectory = false;
-      try { isDirectory = (await fs.promises.stat(root)).isDirectory(); } catch { isDirectory = false; }
-      if (!isDirectory) { continue; }
-
-      const gitMarkers: string[] = [];
-      await this.findGitMarkerFiles(root, excludeDirs, gitMarkers, isActive);
-      if (!isActive()) { return; }
-
-      discovered.push(...await this.discoverWorktreesFromMarkers(gitMarkers, root, isActive, noop, startTime, { concurrency: 1, throttleMs: 200 }));
-      if (!isActive()) { return; }
-      await this.sleep(500);
-    }
-
-    await this.enrichWorktrees(discovered, isActive, noop, startTime, { concurrency: 1, throttleMs: 400 });
-    if (!isActive()) { return; }
-
-    await this.finishBackgroundWorktreeScan(discovered);
-  }
-
-  /** Persists the completed background scan and decides whether to surface a findings notification. */
-  private async finishBackgroundWorktreeScan(discovered: WorktreeScanResult[]): Promise<void> {
-    const totalBytes = _sumWorktreeBytes(discovered);
-    const result: WorktreeBackgroundScanResult = {
-      scannedAt: new Date().toISOString(),
-      totalBytes,
-      worktreeCount: discovered.length,
-      worktrees: discovered,
-    };
-    await this.context.globalState.update(CopilotTokenTracker.WORKTREE_BG_SCAN_RESULT_KEY, result);
-    this.postWorktreeBackgroundResults();
-
-    const lastNotifiedBytes = this.context.globalState.get<number>(CopilotTokenTracker.WORKTREE_BG_SCAN_NOTIFIED_BYTES_KEY);
-    if (vscode.workspace.getConfiguration('aiEngineeringFluency').get<boolean>('worktrees.notificationsEnabled', true)
-      && _shouldNotifyWorktreeFindings(totalBytes, lastNotifiedBytes)
-      && await this.notifyBudget.tryClaim('worktreeFindings', { minDaysBetween: _WORKTREE_SCAN_NOTIFY_MIN_DAYS })) {
-      await this.context.globalState.update(CopilotTokenTracker.WORKTREE_BG_SCAN_NOTIFIED_BYTES_KEY, totalBytes);
-      this.showWorktreeFindingsNotification(totalBytes, discovered.length);
-    }
-    this.log(`🌳 Background worktree scan complete: ${discovered.length} worktree(s), ${_formatBytesForNotification(totalBytes)}`);
-  }
-
-  /** Native notification pointing the user at the Worktrees tab findings. Fire-and-forget. */
-  private showWorktreeFindingsNotification(totalBytes: number, count: number): void {
-    const sizeLabel = _formatBytesForNotification(totalBytes);
-    void (async () => {
-      const choice = await showWithTurnOff('info',
-        `We found ${sizeLabel} of data hidden in ${count} git worktree${count === 1 ? "" : "s"} that might no longer be needed.`,
-        'worktrees.notificationsEnabled',
-        "Show Me",
-      );
-      if (choice === "Show Me") { await this.showUsageAnalysisOnWorktreesTab(); }
-    })();
-  }
-
-  /** Sends the persisted background scan result to the Usage Analysis webview, if it's open. */
-  private postWorktreeBackgroundResults(): void {
-    if (!this.panels.analysis) { return; }
-    const result = this.context.globalState.get<WorktreeBackgroundScanResult>(CopilotTokenTracker.WORKTREE_BG_SCAN_RESULT_KEY);
-    if (!result) { return; }
-    void this.panels.analysis.webview.postMessage({ command: "worktreeBackgroundResults", ...result });
-  }
-
-  /**
-   * Resolve .git markers to unique worktree roots (cheap, sequential) then fetch cheap git
-   * metadata concurrently, streaming each worktree to the webview as soon as it is known.
-   */
-  private async discoverWorktreesFromMarkers(
-    gitMarkers: string[],
-    root: string,
-    isActive: () => boolean,
-    send: (msg: Record<string, unknown>) => void,
-    startTime: number,
-    options?: { concurrency?: number; throttleMs?: number },
-  ): Promise<WorktreeScanResult[]> {
-    const concurrency = options?.concurrency ?? 8;
-    const throttleMs = options?.throttleMs ?? 0;
-    const foundRoots: string[] = [];
-    const worktreeRoots: string[] = [];
-    let checked = 0;
-    for (const markerFile of gitMarkers) {
-      if (!isActive()) { return []; }
-      checked++;
-      const worktreeRoot = await this.resolveWorktreeRootFromMarker(markerFile, foundRoots);
-      if (worktreeRoot) { worktreeRoots.push(worktreeRoot); }
-      if (checked % 10 === 0 || checked === gitMarkers.length) {
-        send({ command: "worktreeScanProgress", root, checked, total: gitMarkers.length, foundCount: worktreeRoots.length, elapsedMs: Date.now() - startTime });
-      }
-    }
-
-    const discovered: WorktreeScanResult[] = [];
-    await this.runWithConcurrency(worktreeRoots, async (worktreeRoot) => {
-      if (!isActive()) { return; }
-      const result = await this.buildWorktreeDiscovery(worktreeRoot);
-      if (!isActive()) { return; }
-      discovered.push(result);
-      send({ command: "worktreeFound", worktree: result });
-      if (throttleMs) { await this.sleep(throttleMs); }
-    }, concurrency);
-    return discovered;
-  }
-
-  /**
-   * Compute disk usage and push status for every discovered worktree, with bounded concurrency,
-   * streaming a `worktreeEnriched` patch per worktree plus throttled overall progress.
-   */
-  private async enrichWorktrees(
-    worktrees: WorktreeScanResult[],
-    isActive: () => boolean,
-    send: (msg: Record<string, unknown>) => void,
-    startTime: number,
-    options?: { concurrency?: number; throttleMs?: number },
-  ): Promise<void> {
-    const concurrency = options?.concurrency ?? 4;
-    const throttleMs = options?.throttleMs ?? 0;
-    const total = worktrees.length;
-    if (total === 0) { return; }
-    send({ command: "worktreeEnrichStarted", total, elapsedMs: Date.now() - startTime });
-    let enriched = 0;
-    let lastPost = 0;
-    await this.runWithConcurrency(worktrees.map((w) => w.path), async (worktreePath) => {
-      if (!isActive()) { return; }
-      const [stats, pushed] = await Promise.all([
-        this.computeFolderStats(worktreePath),
-        this.getWorktreePushedStatus(worktreePath),
-      ]);
-      if (!isActive()) { return; }
-      // Patch the caller's own objects (not just the webview, which tracks its own copy from
-      // the message below) so callers without a webview — the background scan — still end up
-      // with fully-enriched results in `worktrees` once this resolves.
-      const target = worktrees.find((w) => w.path === worktreePath);
-      if (target) { target.files = stats.files; target.folders = stats.folders; target.bytes = stats.bytes; target.pushed = pushed; }
-      enriched++;
-      send({ command: "worktreeEnriched", path: worktreePath, files: stats.files, folders: stats.folders, bytes: stats.bytes, pushed });
-      const now = Date.now();
-      if (now - lastPost >= 200 || enriched === total) {
-        lastPost = now;
-        send({ command: "worktreeEnrichProgress", enriched, total, elapsedMs: now - startTime });
-      }
-      if (throttleMs) { await this.sleep(throttleMs); }
-    }, concurrency);
-  }
-
-
-  /**
-   * Recursively collects paths to ".git" marker FILES (worktree pointers) under `dir`,
-   * skipping excluded directory names for speed. Does not descend into any ".git" entry
-   * itself (file or directory), so nested worktrees inside a scanned repo are still found.
-   */
-  private async findGitMarkerFiles(dir: string, excludeDirs: Set<string>, results: string[], isActive: () => boolean, onDir?: () => void): Promise<void> {
-    if (!isActive()) { return; }
-    let entries: fs.Dirent[];
-    try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); } catch { return; }
-    onDir?.();
-    for (const entry of entries) {
-      if (!isActive()) { return; }
-      if (entry.name === ".git") {
-        if (entry.isFile()) { results.push(path.join(dir, entry.name)); }
-        continue;
-      }
-      if (entry.isDirectory() && !excludeDirs.has(entry.name)) {
-        await this.findGitMarkerFiles(path.join(dir, entry.name), excludeDirs, results, isActive, onDir);
-      }
-    }
-  }
-
-  /**
-   * Validates a ".git" marker file points to a worktree (starts with "gitdir:") and skips
-   * worktrees nested inside an already-discovered worktree. Returns the worktree root, or null.
-   */
-  private async resolveWorktreeRootFromMarker(markerFile: string, foundRoots: string[]): Promise<string | null> {
-    let firstLine = "";
-    try {
-      const handle = await fs.promises.open(markerFile, "r");
-      try {
-        const buf = Buffer.alloc(200);
-        const { bytesRead } = await handle.read(buf, 0, 200, 0);
-        firstLine = buf.toString("utf8", 0, bytesRead).split(/\r?\n/)[0];
-      } finally {
-        await handle.close();
-      }
-    } catch {
-      return null;
-    }
-    if (!firstLine.startsWith("gitdir:")) { return null; }
-
-    const worktreeRoot = path.dirname(markerFile);
-    const normalizedRoot = worktreeRoot.toLowerCase();
-    for (const known of foundRoots) {
-      if (normalizedRoot.startsWith(known.toLowerCase() + path.sep)) { return null; }
-    }
-    foundRoots.push(worktreeRoot);
-    return worktreeRoot;
-  }
-
-  /**
-   * Fast per-worktree discovery: cheap git metadata only (branch, last commit, remote → repo
-   * label). Size and push status are left pending (-1 / "?") and filled in by enrichWorktrees.
-   */
-  private async buildWorktreeDiscovery(worktreeRoot: string): Promise<WorktreeScanResult> {
-    const gitInfo = await this.getWorktreeGitInfoFast(worktreeRoot);
-    const repoLabel = gitInfo.remoteUrl ? this.getRepoLabelFromRemote(gitInfo.remoteUrl) : path.basename(path.dirname(worktreeRoot));
-    return {
-      path: worktreeRoot,
-      repoLabel,
-      branch: gitInfo.branch,
-      lastCommit: gitInfo.lastCommit,
-      lastCommitDate: gitInfo.lastCommitDate,
-      pushed: "?",
-      files: -1,
-      folders: -1,
-      bytes: -1,
-    };
-  }
-
-  /** Recursively computes file/folder counts and total byte size for a worktree (no exclusions — reflects true disk usage). */
-  private async computeFolderStats(dir: string): Promise<{ files: number; folders: number; bytes: number }> {
-    let files = 0, folders = 0, bytes = 0;
-    const walk = async (d: string): Promise<void> => {
-      let entries: fs.Dirent[];
-      try { entries = await fs.promises.readdir(d, { withFileTypes: true }); } catch { return; }
-      for (const entry of entries) {
-        const full = path.join(d, entry.name);
-        if (entry.isDirectory()) {
-          folders++;
-          await walk(full);
-        } else if (entry.isFile()) {
-          files++;
-          try { bytes += (await fs.promises.stat(full)).size; } catch { /* unreadable file, skip its size */ }
-        }
-      }
-    };
-    await walk(dir);
-    return { files, folders, bytes };
-  }
-
-  /** Runs a git subcommand without blocking the event loop; resolves { ok, stdout } (never rejects). */
-  private runGit(args: string[], cwd: string, timeoutMs = 8000): Promise<{ ok: boolean; stdout: string; stderr: string }> {
-    return new Promise((resolve) => {
-      childProcess.execFile(
-        "git",
-        args,
-        {
-          cwd,
-          encoding: "utf8",
-          timeout: timeoutMs,
-          windowsHide: true,
-          maxBuffer: 8 * 1024 * 1024,
-          env: getLocaleStableGitEnvironment(),
-        },
-        (err, stdout, stderr) => resolve({ ok: !err, stdout: String(stdout ?? "").trim(), stderr: String(stderr ?? "").trim() }),
-      );
-    });
-  }
-
-  /** Cheap git metadata for discovery (branch, last commit, remote). Excludes the slow push check. */
-  private async getWorktreeGitInfoFast(worktreeRoot: string): Promise<{ branch: string; lastCommit: string; lastCommitDate: string | null; remoteUrl: string }> {
-    const [branch, lastCommit, lastCommitDate, remoteUrl] = await Promise.all([
-      this.runGit(["branch", "--show-current"], worktreeRoot),
-      this.runGit(["log", "-1", "--format=%cr"], worktreeRoot),
-      this.runGit(["log", "-1", "--format=%cI"], worktreeRoot),
-      this.runGit(["remote", "get-url", "origin"], worktreeRoot),
-    ]);
-    return {
-      branch: branch.stdout || "?",
-      lastCommit: lastCommit.stdout || "?",
-      lastCommitDate: lastCommitDate.stdout || null,
-      remoteUrl: remoteUrl.ok ? remoteUrl.stdout : "",
-    };
-  }
-
-  /** Whether every local commit is present on some remote. "?" when it cannot be determined. */
-  private async getWorktreePushedStatus(worktreeRoot: string): Promise<"yes" | "no" | "?"> {
-    const r = await this.runGit(["log", "--oneline", "--not", "--remotes", "--branches"], worktreeRoot);
-    if (!r.ok) { return "?"; }
-    return r.stdout === "" ? "yes" : "no";
-  }
-
-  private getRepoLabelFromRemote(remoteUrl: string): string {
-    const match = remoteUrl.match(/[:/]([^/]+\/[^/]+?)(\.git)?$/);
-    return match ? match[1] : remoteUrl;
-  }
-
-  /** Counts `git status --porcelain` lines, split into untracked ("??") and modified/staged. */
-  private async getWorktreeDirtyCounts(worktreeRoot: string): Promise<{ modifiedFiles?: number; untrackedFiles?: number }> {
-    const status = await this.runGit(["status", "--porcelain"], worktreeRoot);
-    if (!status.ok) { return {}; }
-    const lines = status.stdout.split(/\r?\n/).filter((line) => line.trim().length > 0);
-    const untrackedFiles = lines.filter((line) => line.startsWith("??")).length;
-    return { modifiedFiles: lines.length - untrackedFiles, untrackedFiles };
-  }
-
-  /**
-   * Upstream tracking info: the upstream ref name, whether it still exists on the remote
-   * (a branch deleted after a merged PR is the single most common reason a leftover worktree
-   * is safe to remove), and the ahead/behind commit counts against it.
-   *
-   * A failing `@{upstream}` lookup is ambiguous — it means both "this branch has no upstream"
-   * and "this is not a readable git worktree" — so the worktree is probed for readability
-   * first. When that probe fails nothing is reported, because claiming "never pushed" for a
-   * worktree we could not read would put a false remediation fact in front of the user.
-   */
-  private async getWorktreeRemoteBranchInfo(worktreeRoot: string): Promise<{ remoteBranch?: string; remoteStatus?: "tracked" | "gone" | "none"; ahead?: number; behind?: number }> {
-    const readable = await this.runGit(["rev-parse", "--is-inside-work-tree"], worktreeRoot);
-    if (!readable.ok || readable.stdout !== "true") { return {}; }
-
-    const upstream = await this.runGit(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], worktreeRoot);
-    if (!upstream.ok || !upstream.stdout) { return { remoteStatus: "none" }; }
-    const remoteBranch = upstream.stdout;
-    // Resolving the remote-tracking ref locally (no network) tells us whether git still knows
-    // about that branch; a pruned/deleted remote branch leaves the upstream name but no ref.
-    const refExists = await this.runGit(["rev-parse", "--verify", "--quiet", `refs/remotes/${remoteBranch}`], worktreeRoot);
-    const counts = await this.runGit(["rev-list", "--left-right", "--count", `HEAD...${remoteBranch}`], worktreeRoot);
-    const [aheadRaw, behindRaw] = counts.ok ? counts.stdout.split(/\s+/) : [];
-    return {
-      remoteBranch,
-      remoteStatus: refExists.ok && refExists.stdout.length > 0 ? "tracked" : "gone",
-      ahead: Number.isFinite(Number(aheadRaw)) && aheadRaw !== undefined ? Number(aheadRaw) : undefined,
-      behind: Number.isFinite(Number(behindRaw)) && behindRaw !== undefined ? Number(behindRaw) : undefined,
-    };
-  }
-
-  /** Newest mtime among the worktree root's direct entries, as an ISO string ("when was this last touched"). */
-  private async getWorktreeLastModified(worktreeRoot: string): Promise<string | undefined> {
-    try {
-      const entries = await fs.promises.readdir(worktreeRoot, { withFileTypes: true });
-      let newest = (await fs.promises.stat(worktreeRoot)).mtimeMs;
-      for (const entry of entries) {
-        if (entry.name === ".git") { continue; }
-        try {
-          const stat = await fs.promises.stat(path.join(worktreeRoot, entry.name));
-          if (stat.mtimeMs > newest) { newest = stat.mtimeMs; }
-        } catch { /* unreadable entry, ignore */ }
-      }
-      return new Date(newest).toISOString();
-    } catch {
-      return undefined;
-    }
-  }
-
-  /**
-   * Best-effort remediation context for a worktree the cleanup skipped or failed on. Every
-   * probe degrades independently, so a partially broken repository still yields whatever
-   * fields could be read instead of an all-or-nothing failure.
-   */
-  private async collectWorktreeCleanupDiagnostics(worktreeRoot: string): Promise<WorktreeCleanupDiagnostics> {
-    const [lastModified, lastCommitDate, lastCommitRelative, remoteInfo, dirty] = await Promise.all([
-      this.getWorktreeLastModified(worktreeRoot),
-      this.runGit(["log", "-1", "--format=%cI"], worktreeRoot),
-      this.runGit(["log", "-1", "--format=%cr"], worktreeRoot),
-      this.getWorktreeRemoteBranchInfo(worktreeRoot),
-      this.getWorktreeDirtyCounts(worktreeRoot),
-    ]);
-    return {
-      lastModified,
-      lastCommitDate: lastCommitDate.ok && lastCommitDate.stdout ? lastCommitDate.stdout : undefined,
-      lastCommitRelative: lastCommitRelative.ok && lastCommitRelative.stdout ? lastCommitRelative.stdout : undefined,
-      ...remoteInfo,
-      ...dirty,
-    };
-  }
-
-  /**
-   * Resolve the main (non-linked) repository root that owns a given worktree, so `git worktree
-   * remove` can be run from a location git recognizes as the repository. Returns null when the
-   * shared .git directory cannot be resolved or does not sit at the root of a normal (non-bare)
-   * working tree — callers should refuse to proceed rather than guess in that case.
-   */
-  private async resolveMainRepoRoot(worktreePath: string): Promise<string | null> {
-    let commonDir = (await this.runGit(["rev-parse", "--path-format=absolute", "--git-common-dir"], worktreePath)).stdout;
-    if (!commonDir) {
-      const legacy = await this.runGit(["rev-parse", "--git-common-dir"], worktreePath);
-      if (!legacy.ok || !legacy.stdout) { return null; }
-      commonDir = path.isAbsolute(legacy.stdout) ? legacy.stdout : path.resolve(worktreePath, legacy.stdout);
-    }
-    if (path.basename(commonDir).toLowerCase() !== ".git") { return null; }
-    return path.dirname(commonDir);
-  }
-
-  /**
-   * Removes a linked worktree via `git worktree remove` (never a raw folder delete): this keeps
-   * the main repository's worktree registry consistent and — without `force` — refuses when the
-   * worktree has uncommitted or untracked changes, protecting the user from silently losing work.
-   * Committed history is never at risk either way, since it lives in the shared object database.
-   */
-  private async removeGitWorktree(mainRepoRoot: string, worktreePath: string, force: boolean): Promise<{ ok: boolean; stderr: string }> {
-    const args = ["worktree", "remove", ...(force ? ["--force"] : []), worktreePath];
-    const result = await this.runGit(args, mainRepoRoot, 120000);
-    return { ok: result.ok, stderr: result.stderr };
-  }
-
-  /**
-   * True when git's own directory-removal step failed at the OS level (git's message is
-   * "failed to delete/remove '<path>': <errno text>") as opposed to refusing for a safety
-   * reason (uncommitted/untracked changes). On Windows this is a known git-for-windows gap:
-   * its internal directory walker can choke on reparse points/junctions (e.g. a pnpm
-   * node_modules layout) or paths exceeding MAX_PATH, well after git's dirty-tree check has
-   * already passed — so falling back to a direct filesystem delete here does not relax that
-   * safety check, it only swaps out a less capable directory-removal implementation for a
-   * more capable one (Node's fs.rm).
-   */
-  /** Deletes a worktree's folder directly (Node's fs.rm handles junctions/long paths git's Windows walker sometimes cannot). */
-  private async forceRemoveWorktreeDirectory(worktreePath: string): Promise<{ ok: boolean; error?: string }> {
-    try {
-      await fs.promises.rm(worktreePath, { recursive: true, force: true, maxRetries: 3, retryDelay: 300 });
-      return { ok: true };
-    } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : String(err) };
-    }
-  }
-
-  /**
-   * Falls back to a direct filesystem delete + git registration cleanup when git's own
-   * directory-removal step failed at the OS level (see isWorktreeDirectoryRemovalFailure).
-   * Returns the final remove/prune result.
-   */
-  private async removeWorktreeDirectoryFallback(mainRepoRoot: string, worktreePath: string): Promise<{ ok: boolean; stderr: string }> {
-    const manual = await this.forceRemoveWorktreeDirectory(worktreePath);
-    if (!manual.ok) {
-      return { ok: false, stderr: `Could not delete the worktree folder: ${manual.error}. Close any editor, terminal, or process using files in "${worktreePath}" and try again.` };
-    }
-    // The folder is gone; git only needs to clean up its now-trivial administrative record.
-    let result = await this.removeGitWorktree(mainRepoRoot, worktreePath, true);
-    if (!result.ok) {
-      const prune = await this.runGit(["worktree", "prune"], mainRepoRoot, 30000);
-      result = { ok: prune.ok, stderr: prune.stderr };
-    }
-    return result;
-  }
-
-  /**
-   * Removes a worktree, escalating through a fallback chain: plain removal, then (with user
-   * confirmation) force removal for dirty or submodule-containing worktrees, then an OS-level
-   * directory-removal fallback for Git-for-Windows junction/long-path failures. Returns the
-   * final result, or `undefined` if the user declined a force-delete confirmation.
-   */
-  private async _removeWorktreeWithFallback(mainRepoRoot: string, worktreePath: string): Promise<{ ok: boolean; stderr: string } | undefined> {
-    let result = await this.removeGitWorktree(mainRepoRoot, worktreePath, false);
-    if (!result.ok && /modified or untracked/i.test(result.stderr)) {
-      const forceChoice = await vscode.window.showWarningMessage(
-        `"${worktreePath}" has uncommitted or untracked changes.`,
-        { modal: true, detail: "Force-deleting will permanently discard those changes — this cannot be undone. Committed history elsewhere in the repository is not affected." },
-        "Force Delete",
-      );
-      if (forceChoice !== "Force Delete") { return undefined; }
-      result = await this.removeGitWorktree(mainRepoRoot, worktreePath, true);
-    }
-
-    const submoduleRetry = await retrySubmoduleWorktreeRemovalWithConfirmation(
-      worktreePath,
-      result,
-      (message, options, action) => vscode.window.showWarningMessage(message, options, action),
-      () => this.removeGitWorktree(mainRepoRoot, worktreePath, true),
-      () => this.removeWorktreeDirectoryFallback(mainRepoRoot, worktreePath),
-    );
-    if (!submoduleRetry) { return undefined; }
-    result = submoduleRetry;
-
-    if (!result.ok && isWorktreeDirectoryRemovalFailure(result.stderr)) {
-      result = await this.removeWorktreeDirectoryFallback(mainRepoRoot, worktreePath);
-    }
-    return result;
-  }
-
-  /** Parse and normalize the delete-worktree webview message's fields, defaulting missing ones. */
-  private _parseDeleteWorktreeMessage(message: any): { worktreePath: string; branch: string; repoLabel: string; pushed: "yes" | "no" | "?" } {
-    const worktreePath = checkWebviewLocalPath(typeof message?.path === "string" ? message.path.trim() : undefined, "deleteWorktree", m => this.log(m)) ?? "";
-    const branch = typeof message?.branch === "string" && message.branch ? message.branch : "?";
-    const repoLabel = typeof message?.repoLabel === "string" && message.repoLabel ? message.repoLabel : path.basename(path.dirname(worktreePath));
-    const pushed = message?.pushed === "yes" || message?.pushed === "no" ? message.pushed : "?";
-    return { worktreePath, branch, repoLabel, pushed };
-  }
-
-  private async diagHandleDeleteWorktree(message: any): Promise<void> {
-    const { worktreePath, branch, repoLabel, pushed } = this._parseDeleteWorktreeMessage(message);
-    if (!worktreePath) { return; }
-
-    // Progress/outcome messages let the cleanup report show a bar and the final state for the row.
-    const post = (msg: Record<string, unknown>) => {
-      if (this.panels.analysis && isPanelOpen(this.panels.analysis)) { this.panels.analysis.webview.postMessage(msg); }
-    };
-    const finish = (status: "deleted" | "error" | "cancelled", reason?: string) =>
-      post({ command: "worktreeDeleteResult", path: worktreePath, status, reason });
-
-    if (!(await this.confirmDeleteWorktree(worktreePath, branch, repoLabel, pushed))) { finish("cancelled"); return; }
-
-    post({ command: "worktreeDeleteStarted", path: worktreePath });
-
-    const mainRepoRoot = await this.resolveMainRepoRoot(worktreePath);
-    if (!mainRepoRoot || path.resolve(mainRepoRoot).toLowerCase() === path.resolve(worktreePath).toLowerCase()) {
-      const reason = `Could not safely locate the main repository for "${worktreePath}". Remove it manually with "git worktree remove".`;
-      vscode.window.showErrorMessage(reason);
-      finish("error", reason);
-      return;
-    }
-
-    const result = await this._removeWorktreeWithFallback(mainRepoRoot, worktreePath);
-    if (!result) { finish("cancelled"); return; }
-
-    if (!result.ok) {
-      const reason = result.stderr || l10n.t('usage.worktreeCleanup.unknownError');
-      vscode.window.showErrorMessage(`Could not delete worktree: ${reason}`);
-      finish("error", reason);
-      return;
-    }
-
-    this.log(`🗑️ Deleted worktree: ${worktreePath}`);
-    vscode.window.showInformationMessage(`Deleted worktree "${branch}" (${repoLabel}).`);
-    post({ command: "worktreeDeleted", path: worktreePath });
-    finish("deleted");
-  }
-
-  /**
-   * Opens a worktree folder in a VS Code window so the user can immediately deal with whatever
-   * blocked its cleanup (commit, push, or delete files). Uses a new window rather than replacing
-   * the current one so the Usage Analysis panel — and the cleanup report it is showing — survives.
-   */
-  private async diagHandleOpenWorktreeInEditor(message: any): Promise<void> {
-    const worktreePath = checkWebviewLocalPath(typeof message?.path === "string" ? message.path.trim() : undefined, "openWorktreeInEditor", m => this.log(m)) ?? "";
-    if (!worktreePath) { return; }
-    try {
-      const stat = await fs.promises.stat(worktreePath);
-      if (!stat.isDirectory()) { throw new Error("not a directory"); }
-    } catch {
-      vscode.window.showErrorMessage(`Could not open "${worktreePath}" — the folder no longer exists.`);
-      return;
-    }
-    await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(worktreePath), { forceNewWindow: true });
-  }
-
-  private diagHandleCancelCleanupPushedWorktrees(): void {
-    this.worktreeCleanupId++;
-    this.worktreeCleanupQueue = undefined;
-    if (this.panels.analysis && isPanelOpen(this.panels.analysis)) {
-      this.panels.analysis.webview.postMessage({ command: "cleanupCancelled" });
-    }
-  }
-
-  /**
-   * Bulk-deletes worktrees the caller believes are fully pushed, one at a time. Unlike the
-   * single-worktree delete flow, this NEVER force-deletes: if a worktree turns out to have
-   * uncommitted/untracked changes or unpushed commits (re-checked live, not trusted from the
-   * webview's possibly-stale list), it is skipped and the loop moves on to the next one. The
-   * OS-level directory-removal fallback (for git-for-windows junction/long-path failures) still
-   * applies, since that is not a safety bypass — the dirty-tree check already passed by then.
-   *
-   * `message.repoLabel` is optional: when present, the webview has already filtered `worktrees`
-   * down to a single repository's row (its own "Clean up" button), and this only changes the
-   * confirmation wording to name that repository — the deletion logic is identical either way.
-   */
-  private async diagHandleCleanupPushedWorktrees(message: any): Promise<void> {
-    const { candidates, scopeRepoLabel } = _parseCleanupPushedWorktreesMessage(message);
-
-    if (!this.panels.analysis || !isPanelOpen(this.panels.analysis)) { return; }
-    const panel = this.panels.analysis;
-
-    if (candidates.length === 0) {
-      panel.webview.postMessage({ command: "cleanupDeclined" });
-      return;
-    }
-
-    const choice = await vscode.window.showWarningMessage(
-      _buildCleanupConfirmTitle(candidates.length, scopeRepoLabel),
-      {
-        modal: true,
-        detail: 'Removes worktrees whose commits are already pushed to a remote, using "git worktree remove". Any worktree found to have uncommitted, untracked, or unpushed changes is automatically skipped (never force-deleted) and the cleanup continues with the rest.',
-      },
-      "Clean Up",
-    );
-    if (choice !== "Clean Up") {
-      panel.webview.postMessage({ command: "cleanupDeclined" });
-      return;
-    }
-
-    const send = (msg: Record<string, unknown>) => { if (isPanelOpen(panel)) { panel.webview.postMessage(msg); } };
-    // A run is already in flight (checked after the modal, since it may have finished meanwhile): queue behind it.
-    if (this.worktreeCleanupQueue) {
-      const added = _enqueueCleanupCandidates(this.worktreeCleanupQueue, candidates);
-      send({ command: "cleanupQueued", added, total: this.worktreeCleanupQueue.length });
-      return;
-    }
-
-    const cleanupId = ++this.worktreeCleanupId;
-    const isActive = () => cleanupId === this.worktreeCleanupId;
-    const queue = this.worktreeCleanupQueue = [...candidates];
-
-    send({ command: "cleanupStarted", total: queue.length, worktrees: queue });
-    let deleted = 0, skipped = 0, errors = 0;
-    for (let i = 0; i < queue.length; i++) {
-      if (!isActive()) { break; }
-      const target = queue[i];
-      send({ command: "cleanupWorktreeStarted", ...target });
-      const outcome = await this.cleanupSinglePushedWorktree(target.path);
-      if (outcome.status === "deleted") { deleted++; send({ command: "worktreeDeleted", path: target.path }); }
-      else if (outcome.status === "skipped") { skipped++; }
-      else { errors++; }
-      // Only the rows the user still has to act on get the (git-invoking) diagnostics pass.
-      const diagnostics = outcome.status === "deleted" ? undefined : await this.collectWorktreeCleanupDiagnostics(target.path);
-      send({
-        command: "cleanupWorktreeResult",
-        path: target.path, branch: target.branch, repoLabel: target.repoLabel,
-        status: outcome.status, reason: outcome.reason, diagnostics,
-        processed: i + 1, total: queue.length,
-      });
-    }
-
-    if (this.worktreeCleanupQueue === queue) { this.worktreeCleanupQueue = undefined; }
-    send({ command: "cleanupComplete", deleted, skipped, errors, cancelled: !isActive() });
-    this.log(`🧹 Worktree cleanup finished: ${deleted} deleted, ${skipped} skipped, ${errors} error(s)`);
-  }
-
-  /**
-   * Attempts to delete a single worktree as part of a bulk cleanup. Re-checks push status live
-   * (never trusts the webview's cached value) and never passes --force: a dirty or unpushed
-   * worktree is reported as "skipped", not force-removed.
-   */
-  private async cleanupSinglePushedWorktree(worktreePath: string): Promise<{ status: "deleted" | "skipped" | "error"; reason?: string }> {
-    const sessionEvidence = await this.findSessionRepoEvidenceForWorktree(worktreePath);
-    const mainRepoRoot = await this.resolveMainRepoRoot(worktreePath);
-    const validatedMainRepoRoot = mainRepoRoot ?? sessionEvidence?.repoRoot;
-    if (!validatedMainRepoRoot || _normalizePathForDedup(validatedMainRepoRoot) === _normalizePathForDedup(_normalizeToRepoRoot(worktreePath))) {
-      return { status: "error", reason: `Could not safely locate the main repository for "${worktreePath}".` };
-    }
-    if (mainRepoRoot && sessionEvidence && _normalizePathForDedup(mainRepoRoot) !== _normalizePathForDedup(sessionEvidence.repoRoot)) {
-      return {
-        status: "error",
-        reason: `Repo validation failed for "${worktreePath}": git resolved "${mainRepoRoot}" but session "${sessionEvidence.sessionWorkspacePath}" points to "${sessionEvidence.repoRoot}".`,
-      };
-    }
-
-    const pushed = await this.getWorktreePushedStatus(worktreePath);
-    if (pushed !== "yes") {
-      return {
-        status: "skipped",
-        reason: pushed === "no"
-          ? `Worktree at "${worktreePath}" has commits not pushed to any remote.`
-          : `Could not confirm push status for worktree at "${worktreePath}".`,
-      };
-    }
-
-    let result = await this.removeGitWorktree(validatedMainRepoRoot, worktreePath, false);
-    if (!result.ok && /modified or untracked/i.test(result.stderr)) {
-      return { status: "skipped", reason: "Has uncommitted or untracked changes." };
-    }
-    if (!result.ok && isWorktreeDirectoryRemovalFailure(result.stderr)) {
-      result = await this.removeWorktreeDirectoryFallback(validatedMainRepoRoot, worktreePath);
-    }
-    if (!result.ok) {
-      return { status: "error", reason: `Could not delete worktree at "${worktreePath}": ${result.stderr || "unknown error"}` };
-    }
-    return { status: "deleted" };
-  }
-
-  private getKnownSessionWorkspacePaths(): string[] {
-    return this.diagnosticsCachedFiles
-      .map((details) => typeof details.workspacePath === "string" ? details.workspacePath.trim() : "")
-      .filter((value): value is string => value.length > 0);
-  }
-
-  private async findSessionRepoEvidenceForWorktree(worktreePath: string): Promise<{ sessionWorkspacePath: string; repoRoot: string } | undefined> {
-    const cachedMatch = _validateWorktreeRepoRootFromSessionPaths(worktreePath, this.getKnownSessionWorkspacePaths());
-    if (cachedMatch) { return cachedMatch; }
-
-    const sessionFiles = await this.sessionDiscovery.getCopilotSessionFiles();
-    const maxFilesToInspect = 25;
-    for (const sessionFile of sessionFiles.slice(0, maxFilesToInspect)) {
-      try {
-        const details = await this.getSessionFileDetails(sessionFile);
-        if (!details.workspacePath) { continue; }
-        const match = _validateWorktreeRepoRootFromSessionPaths(worktreePath, [details.workspacePath]);
-        if (match) { return match; }
-      } catch {
-        // Ignore individual session parse failures; this is only a best-effort validation path.
-      }
-    }
-
-    return undefined;
-  }
-
-  private async confirmDeleteWorktree(worktreePath: string, branch: string, repoLabel: string, pushed: "yes" | "no" | "?"): Promise<boolean> {
-    const unpushedWarning = pushed === "no"
-      ? " ⚠️ This worktree has commits that have not been pushed to any remote — deleting it will permanently lose that work."
-      : pushed === "?"
-        ? " Push status could not be determined — make sure any important work has been pushed first."
-        : "";
-    const choice = await vscode.window.showWarningMessage(
-      `Delete worktree "${branch}" (${repoLabel})?`,
-      {
-        modal: true,
-        detail: `This removes the working copy at:\n${worktreePath}\n\nOnly the local working copy is removed via "git worktree remove" — committed history stays safe in the repository's shared object database. Only uncommitted or unpushed local changes in this worktree can be lost.${unpushedWarning}`,
-      },
-      "Delete Worktree",
-    );
-    return choice === "Delete Worktree";
-  }
-
-  /**
-   * Derive candidate worktree scan roots from discovered sessions and known session folders.
-   * Session workspace paths are normalized up to their repo root; known candidate folders are
-   * added as-is. Results are deduplicated (case/separator-insensitive) and filtered to paths
-   * that currently exist as directories.
-   */
-  private async computeDiscoveredWorktreeRoots(
-    detailedFiles: SessionFileDetails[],
-    candidatePaths: { path: string; exists: boolean; source: string }[],
-  ): Promise<string[]> {
-    const seen = new Set<string>();
-    const ordered: string[] = [];
-    const add = (raw: string | undefined): void => {
-      const value = (raw ?? "").trim();
-      if (!value) { return; }
-      const key = _normalizePathForDedup(value);
-      if (seen.has(key)) { return; }
-      seen.add(key);
-      ordered.push(value);
-    };
-    for (const f of detailedFiles) {
-      if (f.workspacePath) { add(_normalizeToRepoRoot(f.workspacePath)); }
-    }
-    for (const cp of candidatePaths) { add(cp.path); }
-    const result: string[] = [];
-    for (const p of ordered) {
-      try { if ((await fs.promises.stat(p)).isDirectory()) { result.push(p); } } catch { /* skip missing */ }
-    }
-    return result;
-  }
-
-  /**
-   * Merge freshly discovered roots into the persisted worktrees.scanRoots set (existing entries
-   * kept first), persist the union, and return it. This is what enables reboot hydration: the
-   * next diagnostics open reads worktrees.scanRoots directly.
-   */
-  private async mergeAndPersistWorktreeRoots(newRoots: string[]): Promise<string[]> {
-    const existing = this.context.globalState.get<string[]>("worktrees.scanRoots") ?? [];
-    const merged = dedupePathList([...existing, ...newRoots]);
-    await this.context.globalState.update("worktrees.scanRoots", merged);
-    return merged;
-  }
-
-  /**
-   * Synchronous known-folder roots for first render: the existing candidate-path directories
-   * reported by the discovery adapters (e.g. ~/.claude/projects, Copilot session dirs). File
-   * candidate paths (e.g. *.db) are excluded so the scanner is not handed a non-directory root.
-   */
-  private getKnownFolderWorktreeRoots(): string[] {
-    let candidatePaths: { path: string; exists: boolean; source: string }[] = [];
-    try { candidatePaths = this.sessionDiscovery.getDiagnosticCandidatePaths(); } catch { candidatePaths = []; }
-    const dirs = candidatePaths.filter((cp) => {
-      try { return fs.statSync(cp.path).isDirectory(); } catch { return false; }
-    });
-    return dedupePathList(dirs.map((cp) => cp.path));
-  }
-
-  /** Union of persisted scan roots and known-folder roots, for the initial diagnostics render. */
-  private buildInitialWorktreeRoots(): string[] {
-    const persisted = this.context.globalState.get<string[]>("worktrees.scanRoots") ?? [];
-    return dedupePathList([...persisted, ...this.getKnownFolderWorktreeRoots()]);
-  }
-
   /**
    * For every Copilot CLI session the OpenTelemetry file export covers: what each exact source
    * (billing table, OTel export, the session's own file) counted and which one is reported.
@@ -14326,7 +9751,7 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
     this.log(
       `Backend storage info retrieved: azure.enabled=${backendStorageInfo.azure?.enabled}, azure.configured=${backendStorageInfo.azure?.isConfigured}, teamServer.enabled=${backendStorageInfo.teamServer?.enabled}, teamServer.configured=${backendStorageInfo.teamServer?.isConfigured}`,
     );
-    const githubAuthStatus = this.getGitHubAuthStatus();
+    const githubAuthStatus = this.github.getGitHubAuthStatus();
     if (isPanelOpen(panel)) {
       panel.webview.postMessage({
         command: "backendStorageInfoLoaded",
@@ -14348,8 +9773,8 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
     try {
       this.log("🔄 Loading diagnostic data in background...");
 
-      if (this._sessionRestorePromise) {
-        await this._sessionRestorePromise;
+      if (this.github._sessionRestorePromise) {
+        await this.github._sessionRestorePromise;
       }
 
       const { backendStorageInfo, githubAuthStatus } = await this.sendBackendStorageInfoEarly(panel);
@@ -14392,8 +9817,8 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
         candidatePaths,
         backendStorageInfo,
         githubAuth: githubAuthStatus,
-        accountBudgets: this._accountBudgets,
-        quotaEntitlements: this._copilotQuotaEntitlements,
+        accountBudgets: this.github._accountBudgets,
+        quotaEntitlements: this.github._copilotQuotaEntitlements,
         otelComparison,
       }));
 
@@ -14542,29 +9967,8 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
       const hitRate = totalAccesses > 0 ? ((cacheHits / totalAccesses) * 100).toFixed(1) : "0.0";
       this.log(`Loaded ${detailedSessionFiles.length} session files in background (Cache: ${cacheHits} hits, ${cacheMisses} misses, ${hitRate}% hit rate)`);
       if (panel === this.panels.diagnostics) { this.diagnosticsHasLoadedFiles = true; }
-      await this.discoverAndSendWorktreeRoots(detailedSessionFiles);
+      await this.worktrees.discoverAndSendWorktreeRoots(detailedSessionFiles);
     } catch { this.log("Could not send session files to panel (may be closed)"); }
-  }
-
-  /**
-   * Derive worktree scan roots from the loaded sessions' workspace paths (plus known session
-   * folders), persist the union to worktrees.scanRoots (for reboot hydration), and push it to
-   * the Usage Analysis webview so the Worktrees tab roots list is pre-filled. Does not start a
-   * scan. Triggered by whichever panel's background session load ran (currently only the
-   * Diagnostics panel loads detailed session files), but always targets the Usage Analysis panel
-   * since that is where the Worktrees tab now lives.
-   */
-  private async discoverAndSendWorktreeRoots(detailedSessionFiles: SessionFileDetails[]): Promise<void> {
-    try {
-      const candidatePaths = this.sessionDiscovery.getDiagnosticCandidatePaths();
-      const discovered = await this.computeDiscoveredWorktreeRoots(detailedSessionFiles, candidatePaths);
-      const merged = await this.mergeAndPersistWorktreeRoots(discovered);
-      if (this.panels.analysis && isPanelOpen(this.panels.analysis)) {
-        await this.panels.analysis.webview.postMessage({ command: "worktreeRootsDiscovered", roots: merged });
-      }
-    } catch (err) {
-      this.warn(`Could not derive worktree scan roots: ${err}`);
-    }
   }
 
   /**
@@ -14731,11 +10135,11 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
       ...buildDiagnosticsViewData({
         report, sessionFiles, detailedSessionFiles, sessionFolders, cacheInfo, backendStorageInfo,
         backendConfigured: this.isBackendConfigured(), isDebugMode, globalStateCounters,
-        displaySettings: { showTokens: this.getStatusBarShowTokensSetting(), showCost: this.getStatusBarShowCostSetting(), monthlyBudget: this.getMonthlyBudgetSetting() },
-        quotaEntitlements: this._copilotQuotaEntitlements,
-        accountBudgets: this._accountBudgets,
+        displaySettings: { showTokens: this.statusBar.getStatusBarShowTokensSetting(), showCost: this.statusBar.getStatusBarShowCostSetting(), monthlyBudget: this.statusBar.getMonthlyBudgetSetting() },
+        quotaEntitlements: this.github._copilotQuotaEntitlements,
+        accountBudgets: this.github._accountBudgets,
       }),
-      ...this.buildAboutGroupData(),
+      ...this.navigation.buildAboutGroupData(),
       ...this.getWebviewLocaleFields(),
     }).replace(/</g, "\\u003c");
 
@@ -14802,7 +10206,7 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
     return null;
   }
 
-  private buildChartData(fullDailyStats: DailyTokenStats[]): ChartDataPayload & { statsLoading: boolean } {
+  buildChartData(fullDailyStats: DailyTokenStats[]): ChartDataPayload & { statsLoading: boolean } {
     return { statsLoading: this.statsLoading.active, ..._buildChartData(fullDailyStats, {
       getRepoDisplayName: _getRepoDisplayName,
       calculateEstimatedCost: (modelUsage, pricingSource) => _calculateEstimatedCost(modelUsage, this.modelPricing, pricingSource),
@@ -14830,7 +10234,7 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
       initialMetric: this.lastChartMetric, 
       initialSplit: this.normalizeLegacyChartPreference(this.lastChartSplit, ['total', 'model', 'editor', 'repository', 'language', 'provider', 'task']) ?? 'total', 
       initialEditorListCollapsed: this.context.globalState.get<boolean>(CopilotTokenTracker.CHART_EDITOR_LIST_COLLAPSED_KEY, false),
-      monthlyBudget: this.getEffectiveMonthlyBudget(),
+      monthlyBudget: this.statusBar.getEffectiveMonthlyBudget(),
       ...this.getWebviewLocaleFields()
     };
 
@@ -14885,9 +10289,9 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
       ...this.usageAnalysisExtensionOnlyFields(),
       statsLoading: this.statsLoading.active,
       sessionColumnSettings,
-      worktreeScanRoots: this.buildInitialWorktreeRoots(),
+      worktreeScanRoots: this.worktrees.buildInitialWorktreeRoots(),
       ...this.getWebviewLocaleFields(),
-      worktreeBackgroundScan: this.context.globalState.get<WorktreeBackgroundScanResult>(CopilotTokenTracker.WORKTREE_BG_SCAN_RESULT_KEY) ?? null,
+      worktreeBackgroundScan: this.context.globalState.get<WorktreeBackgroundScanResult>(WorktreeService.WORKTREE_BG_SCAN_RESULT_KEY) ?? null,
     }).replace(/</g, "\\u003c");
   }
 
@@ -14932,7 +10336,7 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
     this.otelLookup?.dispose();
     this.otelLookup = undefined;
     // Stop any in-flight background worktree scan from doing further disk I/O once disposed.
-    this.backgroundWorktreeScanId++;
+    this.worktrees.backgroundWorktreeScanId++;
     this.stopRefreshHeartbeat();
     if (this._followerResyncTimer) {
       clearTimeout(this._followerResyncTimer);
@@ -14971,8 +10375,8 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
     }
     this.openCode.dispose();
     this.copilotAppData.dispose();
-    this.statusBarItem.dispose();
-    this.insightsStatusBarItem.dispose();
+    this.statusBar.statusBarItem.dispose();
+    this.statusBar.insightsStatusBarItem.dispose();
     this._disposed = true;
     this.outputChannel.dispose();
   }

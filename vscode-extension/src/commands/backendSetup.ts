@@ -12,6 +12,7 @@ import { BackendCommandHandler } from '../backend/commands';
 import { BackendFacade } from '../backend/facade';
 import { TeamServerConfigPanel } from '../backend/teamServerConfigPanel';
 import { registerTeamServerUploadTokenCommands, teamServerBearerToken } from '../teamServerUploadToken';
+import type { GitHubAccountService } from '../services/githubAccountService';
 
 /** What this module needs from the extension; `CopilotTokenTracker` provides it. */
 export interface BackendSetupHost {
@@ -19,7 +20,7 @@ export interface BackendSetupHost {
 	readonly crush: CrushDataAccess;
 	readonly visualStudio: VisualStudioDataAccess;
 	readonly sessionDiscovery: SessionDiscovery;
-	readonly githubSession: vscode.AuthenticationSession | undefined;
+	readonly github: Pick<GitHubAccountService, 'githubSession'>;
 	backend: BackendFacade | undefined;
 	/** Extract custom agent name from a file:// URI pointing to a .agent.md file. */
 	getEditorTypeFromPath(filePath: string): string;
@@ -61,7 +62,7 @@ function createBackendFacade(context: vscode.ExtensionContext, tokenTracker: Bac
       tokenTracker.crush.getCrushSessionData(sessionFile),
     isVSSessionFile: (sessionFile: string) =>
       tokenTracker.visualStudio.isVSSessionFile(sessionFile),
-    getGithubToken: () => teamServerBearerToken(tokenTracker.githubSession?.accessToken),
+    getGithubToken: () => teamServerBearerToken(tokenTracker.github.githubSession?.accessToken),
     getEditorLabel: (sessionFile: string) =>
       tokenTracker.getEditorTypeFromPath(sessionFile),
   });

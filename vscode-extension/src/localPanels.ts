@@ -37,11 +37,13 @@ export interface LocalPanelsTrackerSource extends RepoHeatmapTrackerSource {
 	statSessionFile(sessionFile: string): Promise<{ mtime: Date; size: number }>;
 	getSessionFileDataCached(sessionFile: string, mtime: number, size: number, priority?: AnalysisPriority): Promise<SessionFileCache>;
 	showChartByMonth(): Promise<void>;
-	/** Opens the view, tab and section a View index entry points at. */
-	openViewIndexEntry(entryId: string): Promise<void>;
+	navigation: {
+		/** Opens the view, tab and section a View index entry points at. */
+		openViewIndexEntry(entryId: string): Promise<void>;
+		/** Records that the user opened a view, so What's New does not announce what they already found. */
+		recordViewVisit(view: FeatureViewId): void;
+	};
 	copilotAppData: { getAutomationRuns(): Promise<Map<string, string>> };
-	/** Records that the user opened a view, so What's New does not announce what they already found. */
-	recordViewVisit(view: FeatureViewId): void;
 }
 
 export function registerLocalPanels(context: vscode.ExtensionContext, tracker: LocalPanelsTrackerSource): vscode.Disposable[] {
@@ -52,7 +54,7 @@ export function registerLocalPanels(context: vscode.ExtensionContext, tracker: L
 		getSessionFiles: () => tracker.sessionDiscovery.getCopilotSessionFiles(),
 		getCachedSession: file => tracker.cacheManager.getCachedSessionData(file),
 		getEditorName: file => tracker.getEditorTypeFromPath(file),
-		onShown: () => tracker.recordViewVisit('work-items'),
+		onShown: () => tracker.navigation.recordViewVisit('work-items'),
 		warn: message => tracker.warn(message),
 	});
 	const wrapped = new WrappedPanel({
@@ -67,11 +69,11 @@ export function registerLocalPanels(context: vscode.ExtensionContext, tracker: L
 		},
 		tooLargeFiles: () => new Set(getSkippedSessionFiles().map(skipped => skipped.file)),
 		openChartByMonth: () => tracker.showChartByMonth(),
-		openViewEntry: entryId => tracker.openViewIndexEntry(entryId),
+		openViewEntry: entryId => tracker.navigation.openViewIndexEntry(entryId),
 		getAutomationRuns: () => tracker.copilotAppData.getAutomationRuns(),
 		getEditorName: file => tracker.getEditorTypeFromPath(file),
 		getRetainedSessions: (liveFiles, cutoffMs) => tracker.cacheManager.usageHistory.toAggregateInputs(liveFiles, file => tracker.getEditorTypeFromPath(file), cutoffMs),
-		onShown: () => tracker.recordViewVisit('wrapped'),
+		onShown: () => tracker.navigation.recordViewVisit('wrapped'),
 		warn: message => tracker.warn(message),
 	});
 	return [

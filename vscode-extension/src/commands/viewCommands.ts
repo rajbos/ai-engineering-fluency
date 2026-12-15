@@ -5,18 +5,15 @@ import * as vscode from 'vscode';
 import type { DetailedStats } from '../../../src/types';
 import { registerLocalPanels, type LocalPanelsTrackerSource } from '../localPanels';
 import type { SessionsTabPreset, UsageAnalysisTab } from '../usageAnalysisTabs';
-import type { FeatureViewId } from '../whatsNew/catalog';
 import { t as l10nT } from '../l10n';
+import type { ViewNavigator } from '../services/viewNavigator';
 
 const l10n = { t: l10nT };
 
 /** What this module needs from the extension; `CopilotTokenTracker` provides it. */
 export interface ViewCommandsHost extends LocalPanelsTrackerSource {
 	log(message: string): void;
-	/** Opens a view as the user asked for it — a header button or a command, no tab or section. */
-	openView(view: FeatureViewId): Promise<void>;
-	/** Opens What's New, which lives in Diagnostics › About. */
-	showWhatsNew(): Promise<void>;
+	readonly navigation: Pick<ViewNavigator, 'openView' | 'openViewIndexEntry' | 'recordViewVisit' | 'showWhatsNew'>;
 	updateTokenStats(silent?: boolean, skipIfBusy?: boolean): Promise<DetailedStats | undefined>;
 	openMcpJson(): Promise<void>;
 	showUsageAnalysisOnTab(tab: UsageAnalysisTab, anchor?: string, sessionsPreset?: SessionsTabPreset): Promise<void>;
@@ -39,7 +36,7 @@ function registerSecondaryViewCommands(context: vscode.ExtensionContext, tokenTr
     "aiEngineeringFluency.showMaturity",
     async () => {
       tokenTracker.log("Show maturity command called");
-      await tokenTracker.openView('maturity');
+      await tokenTracker.navigation.openView('maturity');
     },
   );
   const showReadinessCommand = vscode.commands.registerCommand(
@@ -52,28 +49,28 @@ function registerSecondaryViewCommands(context: vscode.ExtensionContext, tokenTr
     "aiEngineeringFluency.showDashboard",
     async () => {
       tokenTracker.log("Show dashboard command called");
-      await tokenTracker.openView('dashboard');
+      await tokenTracker.navigation.openView('dashboard');
     },
   );
   const showEnvironmentalCommand = vscode.commands.registerCommand(
     "aiEngineeringFluency.showEnvironmental",
     async () => {
       tokenTracker.log("Show environmental impact command called");
-      await tokenTracker.openView('environmental');
+      await tokenTracker.navigation.openView('environmental');
     },
   );
   const showEfficiencyCommand = vscode.commands.registerCommand(
     "aiEngineeringFluency.showEfficiency",
     async () => {
       tokenTracker.log("Show efficiency trends command called");
-      await tokenTracker.openView('efficiency');
+      await tokenTracker.navigation.openView('efficiency');
     },
   );
   const showWhatsNewCommand = vscode.commands.registerCommand(
     "aiEngineeringFluency.showWhatsNew",
     async () => {
       tokenTracker.log("Show what's new command called");
-      await tokenTracker.showWhatsNew();
+      await tokenTracker.navigation.showWhatsNew();
     },
   );
   const openMcpJsonCommand = vscode.commands.registerCommand(
@@ -125,7 +122,7 @@ export function registerViewCommands(context: vscode.ExtensionContext, tokenTrac
     "aiEngineeringFluency.showDetails",
     async () => {
       tokenTracker.log("Show details command called");
-      await tokenTracker.openView('details');
+      await tokenTracker.navigation.openView('details');
     },
   );
 
@@ -133,7 +130,7 @@ export function registerViewCommands(context: vscode.ExtensionContext, tokenTrac
     "aiEngineeringFluency.showChart",
     async () => {
       tokenTracker.log("Show chart command called");
-      await tokenTracker.openView('chart');
+      await tokenTracker.navigation.openView('chart');
     },
   );
 
@@ -141,7 +138,7 @@ export function registerViewCommands(context: vscode.ExtensionContext, tokenTrac
     "aiEngineeringFluency.showUsageAnalysis",
     async () => {
       tokenTracker.log("Show usage analysis command called");
-      await tokenTracker.openView('usage');
+      await tokenTracker.navigation.openView('usage');
     },
   );
 

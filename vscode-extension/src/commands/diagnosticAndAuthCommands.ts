@@ -3,22 +3,21 @@
  */
 import * as vscode from 'vscode';
 import type { WindsurfDataAccess } from '../../../src/windsurf';
-import type { FeatureViewId } from '../whatsNew/catalog';
 import { formatWindsurfDiagnosticsContent } from '../windsurfDiagnosticsReport';
+import type { LocalViewRegressionRunner } from '../services/localViewRegressionRunner';
+import type { GitHubAccountService } from '../services/githubAccountService';
+import type { ViewNavigator } from '../services/viewNavigator';
+import type { InsightsService } from '../services/insightsService';
 
 /** What this module needs from the extension; `CopilotTokenTracker` provides it. */
 export interface DiagnosticAndAuthCommandsHost {
 	readonly windsurf: WindsurfDataAccess;
 	log(message: string): void;
-	runLocalViewRegression(): Promise<void>;
+	readonly viewRegression: Pick<LocalViewRegressionRunner, 'runLocalViewRegression'>;
 	clearCache(): Promise<void>;
-	resetInsightsState(): Promise<void>;
-	/** Opens a view as the user asked for it — a header button or a command, no tab or section. */
-	openView(view: FeatureViewId): Promise<void>;
-	/** Authenticate with GitHub using VS Code's authentication API. */
-	authenticateWithGitHub(): Promise<void>;
-	/** Sign out from GitHub. */
-	signOutFromGitHub(): Promise<void>;
+	readonly insights: Pick<InsightsService, 'resetInsightsState'>;
+	readonly navigation: Pick<ViewNavigator, 'openView'>;
+	readonly github: Pick<GitHubAccountService, 'authenticateWithGitHub' | 'signOutFromGitHub'>;
 }
 
 async function handleWindsurfDiagnosticsCommand(tokenTracker: DiagnosticAndAuthCommandsHost): Promise<void> {
@@ -39,7 +38,7 @@ export function registerDiagnosticAndAuthCommands(context: vscode.ExtensionConte
     "aiEngineeringFluency.showFluencyLevelViewer",
     async () => {
       tokenTracker.log("Show fluency level viewer command called");
-      await tokenTracker.openView('fluency-level-viewer');
+      await tokenTracker.navigation.openView('fluency-level-viewer');
     },
   );
 
@@ -47,7 +46,7 @@ export function registerDiagnosticAndAuthCommands(context: vscode.ExtensionConte
     "aiEngineeringFluency.runLocalViewRegression",
     async () => {
       tokenTracker.log("Run local view regression command called");
-      await tokenTracker.runLocalViewRegression();
+      await tokenTracker.viewRegression.runLocalViewRegression();
     },
   );
 
@@ -56,7 +55,7 @@ export function registerDiagnosticAndAuthCommands(context: vscode.ExtensionConte
     "aiEngineeringFluency.generateDiagnosticReport",
     async () => {
       tokenTracker.log("Generate diagnostic report command called");
-      await tokenTracker.openView('diagnostics');
+      await tokenTracker.navigation.openView('diagnostics');
     },
   );
 
@@ -73,7 +72,7 @@ export function registerDiagnosticAndAuthCommands(context: vscode.ExtensionConte
 		"aiEngineeringFluency.resetInsightsState",
 		async () => {
 			tokenTracker.log("Reset insights state command called");
-			await tokenTracker.resetInsightsState();
+			await tokenTracker.insights.resetInsightsState();
 		},
 	);
 
@@ -82,7 +81,7 @@ export function registerDiagnosticAndAuthCommands(context: vscode.ExtensionConte
     "aiEngineeringFluency.authenticateGitHub",
     async () => {
       tokenTracker.log("GitHub authentication command called");
-      await tokenTracker.authenticateWithGitHub();
+      await tokenTracker.github.authenticateWithGitHub();
     },
   );
 
@@ -90,7 +89,7 @@ export function registerDiagnosticAndAuthCommands(context: vscode.ExtensionConte
     "aiEngineeringFluency.signOutGitHub",
     async () => {
       tokenTracker.log("GitHub sign out command called");
-      await tokenTracker.signOutFromGitHub();
+      await tokenTracker.github.signOutFromGitHub();
     },
   );
 

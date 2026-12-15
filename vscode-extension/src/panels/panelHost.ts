@@ -1,7 +1,7 @@
 /** The part of `CopilotTokenTracker` every panel controller relies on. */
 import type * as vscode from 'vscode';
-import type { FeatureViewId } from '../whatsNew/catalog';
 import type { PanelSlots } from './panelSlots';
+import type { ViewNavigator } from '../services/viewNavigator';
 
 /** A message a webview posted to the extension. Its fields are untrusted until checked. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- handlers narrow each field they use
@@ -26,6 +26,5 @@ export interface PanelHost {
 	getSharedPanelScripts(nonce: string, probeViewId?: string): string;
 	getWebviewLocalization(): Record<string, string>;
 	getWebviewLocaleFields(): { localization: Record<string, string>; language: string };
-	/** Sends a tab or section the user asked for to a view that has just become ready. */
-	flushPendingSurfaceReveal(view: FeatureViewId): void;
+	readonly navigation: Pick<ViewNavigator, 'flushPendingSurfaceReveal'>;
 }

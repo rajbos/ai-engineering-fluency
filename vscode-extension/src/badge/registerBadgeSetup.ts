@@ -8,7 +8,7 @@ export type { BadgeSnapshot };
 /** The slice of the token tracker the Badge setup view needs, so this module does not import `extension.ts`. */
 export interface BadgeSetupHost {
 	log(message: string): void;
-	openView(view: FeatureViewId): Promise<void>;
+	navigation: { openView(view: FeatureViewId): Promise<void> };
 	getBadgeSnapshot(): Promise<BadgeSnapshot>;
 	registerExtensionPointButton(button: { id: string; label: string }, handler: () => void | Promise<void>): { dispose(): void };
 }
@@ -24,7 +24,7 @@ export function registerBadgeSetup(context: vscode.ExtensionContext, host: Badge
 	const panel: BadgeSetupPanel = new BadgeSetupPanel({
 		context,
 		getSnapshot: () => host.getBadgeSnapshot(),
-		openView: (view) => host.openView(view),
+		openView: (view) => host.navigation.openView(view),
 		log: (message) => host.log(message),
 		hideButton: () => hideButton(),
 	});
