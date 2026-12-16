@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "description": "Model pricing data - costs per million tokens. Each model has direct provider/API pricing at the top level (used as a reference); models billed through GitHub Copilot AI Credits also include a `copilotPricing` block reflecting GitHub's published per-token rates (1 AI credit = $0.01).",
   "metadata": {
-    "lastUpdated": "2026-12-12",
+    "lastUpdated": "2026-12-16",
     "sources": [
       {
         "name": "OpenAI API Pricing",
@@ -1529,6 +1529,16 @@
       ],
       "cachedInputCostPerMillion": 0.4,
       "cacheCreationCostPerMillion": 10.0
+    },
+    "kimi-k3.1-pro": {
+      "inputCostPerMillion": 2.0,
+      "outputCostPerMillion": 10.0,
+      "category": " models",
+      "tier": "standard",
+      "displayNames": [
+        "Kimi K3.1 Pro"
+      ],
+      "cachedInputCostPerMillion": 0.2
     }
   }
 }
