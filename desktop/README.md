@@ -1,8 +1,8 @@
 # AI Engineering Fluency — Windows Desktop App
 
 A lightweight Electron tray app that surfaces the same dashboards as the VS Code
-extension (Details, Environmental Impact, Token Usage Chart, Efficiency, Usage Analysis,
-Fluency Score, Scoring Guide, Diagnostics) outside of VS Code.
+extension (Details, Environmental Impact, Token Usage Chart, Efficiency, Work Items,
+Repository Heatmap, Usage Analysis, Fluency Score, Scoring Guide, Diagnostics) outside of VS Code.
 
 ## Install
 
@@ -127,6 +127,18 @@ that first launch starts from what the extension already parsed instead:
 Both are read-only towards the extension: nothing is ever written to its
 storage. Without the extension the app behaves as before. The import result is
 logged to the console (`[cache-import]`, `[otel]`).
+
+### Work Items and Repository Heatmap
+
+Both views are built by the same shared code as the extension's panels
+(`../src/workItemCollector.ts` + `../src/workItemsViewBuilder.ts`, and
+`../src/repoHeatmapCollector.ts` + `../src/repoHeatmapViewBuilder.ts`) and run in the
+job worker (`src/jobWorker.ts`) so reading every session log never blocks the main
+process. Work Items covers the last 30 days of sessions. The Repository Heatmap keeps a
+per-session scan cache, `repo-heatmap-cache.json`, in the app's `userData` folder
+(owner-only, because it holds repository paths), so only the first open reads every log;
+a missing or unreadable cache just means one full re-scan. Both are derived locally and
+never uploaded. They open from the **Go** and tray menus: no other view links to them.
 
 `src/preload.ts` exposes an `acquireVsCodeApi()` shim so the unmodified webview
 bundles run without changes — `postMessage` is routed to the main process over

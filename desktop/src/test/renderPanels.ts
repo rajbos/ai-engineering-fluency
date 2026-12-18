@@ -17,6 +17,9 @@ import {
     buildChartPayload,
     buildEfficiencyPayload,
 } from '../../../cli/src/helpers';
+import { buildWorkItemsPayload } from '../../../cli/src/commands/payloads';
+import { getEcosystems } from '../../../cli/src/sessionProcessing';
+import { runRepoHeatmapJob } from '../repoHeatmapJob';
 import { withUsageAnalysisViewStats } from '../../../cli/src/usageAnalysisView';
 import { buildPanelHtml, buildPanelUpdate, PANEL_IDS, type PanelDataSource } from '../panelPage';
 import { DEFAULT_TEAM_SERVER_SETTINGS } from '../teamServerSettings';
@@ -66,6 +69,9 @@ async function main(): Promise<void> {
             const [stats, usageStats] = await Promise.all([viewStats(), usage()]);
             return buildEfficiencyPayload({ dailyStats: stats.dailyStats, usage: usageStats, sessionInputs: stats.efficiencySessionInputs });
         },
+        getWorkItemsPayload: () => buildWorkItemsPayload(files),
+        // No cache file: the render check scans the fixture sessions afresh.
+        getRepoHeatmapPayload: () => runRepoHeatmapJob(files, undefined, { collect: { ecosystems: getEcosystems() }, homeDir: os.homedir(), warn: (m) => console.warn(m) }),
         // Populated: signed in with a configured Team Server, so Diagnostics renders its GitHub
         // and Backend tabs from desktop state. Empty: no state, the view's own defaults.
         getTeamServerSnapshot: () => scenario === 'populated'

@@ -38,7 +38,7 @@ import themeDarkCss from '../../.github/skills/visual-view-diff/lib/theme-dark.c
 import themeLightCss from '../../.github/skills/visual-view-diff/lib/theme-light.css';
 
 /** Every panel the app can show; one webview bundle each (`<id>.js`). */
-export const PANEL_IDS = ['details', 'environmental', 'chart', 'efficiency', 'usage', 'diagnostics', 'maturity', 'fluency-level-viewer'] as const;
+export const PANEL_IDS = ['details', 'environmental', 'chart', 'efficiency', 'usage', 'diagnostics', 'maturity', 'fluency-level-viewer', 'work-items', 'repo-heatmap'] as const;
 export type PanelId = typeof PANEL_IDS[number];
 
 // ---------------------------------------------------------------------------
@@ -281,6 +281,10 @@ export interface PanelDataSource {
     getStats(): Promise<DetailedStats>;
     getChartPayload(): Promise<object>;
     getEfficiencyPayload(): Promise<object>;
+    /** The Work Items view's data (`WorkItemsViewData`): recent sessions grouped into pull requests, issues and branches. */
+    getWorkItemsPayload(): Promise<object>;
+    /** The Repository Heatmap's data (`RepoHeatmapViewData`): which files agents touched, per repository. */
+    getRepoHeatmapPayload(): Promise<object>;
     getUsageStats(): Promise<UsageAnalysisStats>;
     getSessionFiles(): Promise<string[]>;
     /** Workspace customization matrix for the Customization category, as the CLI's `fluency` command builds it. */
@@ -417,6 +421,15 @@ export async function buildPanelHtml(panel: PanelId, host: PanelHost, data: Pane
     } else if (panel === 'efficiency') {
         title = 'AI Efficiency Trends';
         initialDataScript = panelPayloadScript('__INITIAL_EFFICIENCY__', { ...await data.getEfficiencyPayload(), compactNumbers: host.compactNumbers, ...statsLoadingField(data, 'efficiency') }, host);
+
+    } else if (panel === 'work-items') {
+        title = 'Work Items';
+        // The data is embedded, so the view renders at once; its `ready` handshake needs no answer.
+        initialDataScript = panelPayloadScript('__INITIAL_WORK_ITEMS__', { data: await data.getWorkItemsPayload(), loading: false }, host);
+
+    } else if (panel === 'repo-heatmap') {
+        title = 'Repository Heatmap';
+        initialDataScript = panelPayloadScript('__INITIAL_REPO_HEATMAP__', { data: await data.getRepoHeatmapPayload(), loading: false }, host);
 
     } else if (panel === 'usage') {
         title = 'Usage Analysis';
