@@ -62,6 +62,18 @@ isVSSessionFile(filePath: string): boolean {
 }
 
 /**
+ * The folder a per-solution session belongs to: the directory that holds the `.vs` folder
+ * of `<folder>\.vs\<solution>\copilot-chat\<hash>\sessions\<uuid>`. That is the solution
+ * (or open-folder) root, so its git remote is the session's repository.
+ * Undefined for the AppData roots (solution-less chats and SSMS), which name no folder.
+ */
+getWorkspacePath(filePath: string): string | undefined {
+	// Greedy prefix: the innermost `.vs` wins when a parent folder is itself called `.vs`.
+	const m = /^(.*)[\\/]\.vs[\\/][^\\/]+[\\/]copilot-chat[\\/]/i.exec(filePath);
+	return m && m[1] ? m[1] : undefined;
+}
+
+/**
  * Stat the VS session file (no virtual path — the file IS the binary blob).
  */
 async statSessionFile(filePath: string): Promise<fs.Stats> {

@@ -232,11 +232,13 @@ namespace AIEngineeringFluency.Tests
         }
 
         [TestMethod]
-        public void Build_HidesRepositoryViewToggle()
+        public void Build_DoesNotHideChartRepositorySplit()
         {
-            var html = ThemedHtmlBuilder.Build("details", "{}");
-            Assert.IsTrue(html.Contains("#view-repository { display: none !important; }"),
-                "Should hide repository view toggle");
+            // The CLI chart payload carries repositoryDatasets (per-solution sessions resolve the
+            // solution folder's git remote), so the chart's "By Repository" split stays visible.
+            var html = ThemedHtmlBuilder.Build("chart", "{}");
+            Assert.IsFalse(html.Contains("#view-repository"), "Should not hide the legacy repository toggle id");
+            Assert.IsFalse(html.Contains("#split-repository"), "Should not hide the By Repository split button");
         }
 
         [TestMethod]
