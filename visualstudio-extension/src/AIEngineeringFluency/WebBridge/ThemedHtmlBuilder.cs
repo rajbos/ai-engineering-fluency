@@ -128,11 +128,10 @@ window.{globalKey} = {safeJson};
             //
             // The CSS hides controls whose messages only the VS Code host answers: insight
             // state/action buttons (state lives in VS Code global state; actions are VS Code
-            // command ids), "open file" / "manage extension" links, and the session-title link
-            // into the VS Code log viewer (kept as plain text).
+            // command ids) and "open file" / "manage extension" links. Session titles stay
+            // clickable: the host answers openSessionFile by revealing the file in Explorer.
             return @"<style>
 .insight-action-btn, .curation-file-btn, .server-memory-open-btn { display: none !important; }
-a.session-title-link { pointer-events: none; color: inherit; text-decoration: none; cursor: default; }
 </style>
 <script nonce=""" + nonce + @""">
 (function () {

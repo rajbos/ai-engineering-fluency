@@ -100,8 +100,8 @@ namespace AIEngineeringFluency.Tests
             var result = ThemedHtmlBuilder.BuildVsHideScript("usage", "test-nonce");
             Assert.IsTrue(result.Contains(".insight-action-btn, .curation-file-btn, .server-memory-open-btn { display: none !important; }"),
                 "Insight state/action buttons and open-file links post messages this host does not handle");
-            Assert.IsTrue(result.Contains("a.session-title-link { pointer-events: none;"),
-                "Session titles link into the VS Code log viewer; keep them as plain text");
+            Assert.IsFalse(result.Contains("session-title-link"),
+                "Session titles stay clickable: openSessionFile reveals the file in Explorer");
         }
 
         [TestMethod]

@@ -616,12 +616,10 @@ namespace AIEngineeringFluency.ToolWindow
                         case "usageWebviewReady":
                         case "usageWebviewTrace":
                         case "extensionPointAction":
-                        // Usage view notices with no visible control behind them here: tab-visit
-                        // telemetry, the loading-state probe, the "insight seen" marker posted on
-                        // opening the Insights tab, the session-column preference (applies for the
-                        // life of the page; not persisted) and tool-curation tracing.
-                        case "viewTabOpened":
-                        case "queryStatsLoading":
+                        // Usage view notices with no visible control behind them here: the "insight
+                        // seen" marker posted on opening the Insights tab, the session-column
+                        // preference (applies for the life of the page; not persisted) and
+                        // tool-curation tracing.
                         case "insightAction":
                         case "saveSessionColumnSettings":
                         case "traceUsageCuration":
