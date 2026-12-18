@@ -307,6 +307,7 @@ object CliBridge {
         "chart" -> "all"    // all --json includes chart data with weekly/monthly periods
         "usage" -> "all"    // all --json includes proper usage analysis data
         "diagnostics" -> "diagnostics"
+        "work-items" -> "work-items" // its own command: the session grouping is not part of `all`
         "environmental" -> "all"
         "maturity" -> "fluency"
         else -> "all"

@@ -44,4 +44,11 @@ class CliCommandLineTest {
             CliCommandLine.build("cli", "fluency", listOf("/a")),
         )
     }
+    @Test
+    fun `work-items is run without --workspace, the command rejects it`() {
+        assertEquals(
+            listOf("cli", "work-items", "--json"),
+            CliCommandLine.build("cli", "work-items", listOf("/a")),
+        )
+    }
 }

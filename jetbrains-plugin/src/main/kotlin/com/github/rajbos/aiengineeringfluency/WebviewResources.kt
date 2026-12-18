@@ -354,8 +354,31 @@ object WebviewResources {
         "environmental" -> "__INITIAL_ENVIRONMENTAL__"
         "maturity" -> "__INITIAL_MATURITY__"
         "fluency-level-viewer" -> "__INITIAL_FLUENCY_LEVEL_DATA__"
+        "work-items" -> "__INITIAL_WORK_ITEMS__"
         else -> "__INITIAL_DETAILS__"
     }
+
+    /**
+     * The Work view reads `{ data, loading }` from its global rather than the bare payload, and
+     * `work-items --json` is a superset of its `WorkItemsViewData` (the extra `totals` is ignored),
+     * so the CLI output goes in under `data` untouched.
+     */
+    fun workItemsInitialJson(cliJson: String): String = "{\"data\":${cliJson.trim()},\"loading\":false}"
+
+    /**
+     * Shapes the CLI payload for [view] into the global its bundle reads at bootstrap. Every path
+     * that embeds a view's JSON (first load, retry, startup prefetch) goes through this, so a view
+     * whose bundle expects a wrapper (Work) never receives the bare report.
+     */
+    fun initialJsonForView(view: String, cliJson: String): String =
+        if (view == "work-items") workItemsInitialJson(cliJson) else cliJson
+
+    /**
+     * The message the Work view listens for when the host pushes a refreshed report (or a
+     * failure: `{ command: 'error' }`), as the JSON string `window.postMessage` is given.
+     */
+    fun workItemsDataMessage(cliJson: String?): String =
+        if (cliJson == null) "{\"command\":\"error\"}" else "{\"command\":\"data\",\"data\":${cliJson.trim()}}"
 
     /**
      * The webview string dictionary for the IDE's display language, as raw JSON.
@@ -513,6 +536,27 @@ object WebviewResources {
               var observer = new MutationObserver(function() { fixMcpLinks(); });
               observer.observe(document.body, { childList: true, subtree: true });
               fixMcpLinks();
+            })();
+            </script>
+        """.trimIndent()
+
+        // The Work view has no nav row of its own (VS Code reaches it from the command palette),
+        // so give the single-panel host a way back.
+        "work-items" -> """
+            <script nonce="$nonce">
+            (function () {
+              var bar = document.createElement('div');
+              // In normal flow above the content, so it never overlaps the view's own Refresh button.
+              bar.style.cssText = 'text-align:right;padding:6px 12px 0;';
+              var back = document.createElement('button');
+              back.id = 'btn-back-to-details';
+              back.textContent = '\u2190 Overview';
+              back.style.cssText = 'padding:4px 10px;background:#3a3d41;color:#ccc;border:1px solid #555;border-radius:4px;cursor:pointer;font-size:12px';
+              back.addEventListener('click', function () {
+                if (window.chrome && window.chrome.webview) { window.chrome.webview.postMessage({ command: 'showDetails' }); }
+              });
+              bar.appendChild(back);
+              document.body.insertBefore(bar, document.body.firstChild);
             })();
             </script>
         """.trimIndent()
