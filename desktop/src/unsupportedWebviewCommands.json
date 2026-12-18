@@ -10,7 +10,7 @@
     "unresolvedComputedCommands: postMessage sites ('file#function:expression') whose command name is computed at runtime and cannot be resolved from data-* markup or a literal-union parameter; each needs a reason."
   ],
   "unresolvedComputedCommands": {
-    "vscode-extension/src/webview/usage/main.ts#wireInsightCardButtons:command": "Insight 'execute' buttons post a VS Code command id taken from the insight data. The desktop sends insights: [], so no such button is rendered.",
+    "vscode-extension/src/webview/usage/main.ts#wireInsightCardButtons:command": "Insight 'execute' buttons post a command id taken from the insight data. The desktop answers the ones that only move between its own views (insightCommands.ts, the default branch of registerIpcHandlers) and hides the two that need VS Code (the extensions view, Copilot Chat) through VSCODE_ONLY_CONTEXT_SELECTORS in panelPage.ts.",
     "vscode-extension/src/webview/diagnostics/main.ts#renderLayout>mountAboutGroup:message": "The Diagnostics About group (About, What's New, View index) forwards openWhatsNewFeature and openViewIndexEntry, which navigate between VS Code panels. It is rendered only when the host sends about and whatsNew data; the desktop sends neither, so the group and its buttons never appear."
   },
   "commands": {
@@ -100,18 +100,6 @@
       ],
       "reason": "Diagnostics: debug counters live in VS Code global state."
     },
-    "shareToSocial": {
-      "status": "hidden",
-      "hiddenBy": [
-        ".share-btn-linkedin",
-        ".share-btn-bluesky",
-        ".share-btn-mastodon"
-      ],
-      "unresolvedControlSites": {
-        "vscode-extension/src/webview/maturity/main.ts#handleShareToSocial": "The share row (acting on the score or the AI coding toolbox card) gets its buttons from shared/socialShare.ts, whose ids are built per row; every one carries a .share-btn-<platform> class, which is what hides them."
-      },
-      "reason": "Fluency Score: social sharing (score and toolbox card) is not wired up in the desktop app."
-    },
     "saveChartImage": {
       "status": "hidden",
       "hiddenBy": [
@@ -178,14 +166,6 @@
     "setDebugFlag": {
       "status": "no-op",
       "reason": "Diagnostics debug tab; it is only rendered in debug mode, which the desktop never enables, so no control exists."
-    },
-    "dismissTips": {
-      "status": "gap",
-      "reason": "Fluency Score: dismissing tips is unhandled."
-    },
-    "resetDismissedTips": {
-      "status": "gap",
-      "reason": "Fluency Score: resetting dismissed tips is unhandled."
     },
     "searchMcpExtensions": {
       "status": "hidden",
@@ -259,10 +239,6 @@
       },
       "reason": "Usage Analysis: the AI Readiness tab runs its checks against an open workspace and never loads in the desktop app, so it is hidden (the tab button in panelPage.ts, the panel here)."
     },
-    "loadRecentSessions": {
-      "status": "gap",
-      "reason": "Usage Analysis: changing the sessions look-back period never loads."
-    },
     "draftCopilotChatWithPrompt": {
       "status": "hidden",
       "hiddenBy": [
@@ -315,10 +291,6 @@
       ],
       "reason": "Usage Analysis: \"Manage\" opens the VS Code Extensions view filtered to an agent plugin."
     },
-    "openFileFromList": {
-      "status": "gap",
-      "reason": "Usage Analysis: opening customization files is unhandled."
-    },
     "suppressUnknownTool": {
       "status": "hidden",
       "hiddenBy": [
@@ -328,10 +300,6 @@
         "vscode-extension/src/webview/usage/main.ts#bootstrap": "One delegated document listener reads the clicked element's data-suppress-tool attribute, which the check cannot trace to a literal selector. The only element carrying that attribute is the .suppress-tool-btn mute button, which is hidden."
       },
       "reason": "Usage Analysis: the mute button next to an unknown tool writes a VS Code setting."
-    },
-    "insightAction": {
-      "status": "gap",
-      "reason": "Usage Analysis: insight actions (seen, dismiss) are unhandled."
     },
     "scanWorktrees": {
       "status": "gap",
@@ -383,14 +351,6 @@
     "setViewPreference": {
       "status": "no-op",
       "reason": "Preference the extension persists; the desktop keeps it in the view's own setState storage."
-    },
-    "saveSortSettings": {
-      "status": "no-op",
-      "reason": "Details table sort works while the view is open, but the desktop does not persist it: it resets to name ascending when the view reloads."
-    },
-    "saveSessionColumnSettings": {
-      "status": "no-op",
-      "reason": "Preference the extension persists; the column choice is not kept across desktop restarts."
     },
     "surfaceNavReady": {
       "status": "no-op",

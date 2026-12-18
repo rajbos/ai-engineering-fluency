@@ -39,6 +39,7 @@ import { getLongContextInfo, type LongContextInfo } from './tokenEstimation';
 import { CONTEXT_NEAR_LIMIT_RATIO } from './types';
 import { resolveAutomationPlatforms } from './repeatedTasks';
 import { computeSurfaceMix, isAgentFirstMix } from './surfaceProfile';
+import { isUnsafeObjectKey } from './utils/protoGuard';
 import { daysSince, failedRunCost, STALE_AFTER_DAYS, trackFailingTasks } from './scheduledTasks';
 import type { ModelPricing, ScheduledTaskSummary } from './types';
 // The translator type lives in types.ts (re-exported by the extension's l10nCore) so this
@@ -1732,6 +1733,40 @@ export function mergeInsightStates(
 		}
 	}
 	return stateBag;
+}
+
+/** How long a snoozed insight stays hidden. */
+export const INSIGHT_SNOOZE_DAYS = 7;
+
+/**
+ * Applies a card action (`seen`, `dismiss`, `snooze`, `done`) from the Usage Analysis view to the
+ * state bag, in place, and returns whether the bag changed. An unknown action, or `seen` on an
+ * insight that is no longer `new`, leaves the bag as it was. Shared by the extension and the
+ * desktop app so both hosts keep the same state transitions.
+ */
+export function applyInsightAction(stateBag: InsightStateBag, id: string, action: string, now: string): boolean {
+	// The id comes from a webview message: never index the bag with a prototype key, and only read own entries.
+	if (isUnsafeObjectKey(id)) { return false; }
+	const existing = (Object.prototype.hasOwnProperty.call(stateBag, id) ? stateBag[id] : undefined) ?? { status: 'new' as const, firstSurfacedAt: now, lastSurfacedAt: now };
+	switch (action) {
+		case 'seen':
+			if (existing.status !== 'new') { return false; }
+			stateBag[id] = { ...existing, status: 'seen', lastSurfacedAt: now };
+			return true;
+		case 'dismiss':
+			stateBag[id] = { ...existing, status: 'dismissed', lastSurfacedAt: now };
+			return true;
+		case 'snooze': {
+			const snoozeUntil = new Date(Date.parse(now) + INSIGHT_SNOOZE_DAYS * 24 * 60 * 60 * 1000).toISOString();
+			stateBag[id] = { ...existing, status: 'snoozed', lastSurfacedAt: now, snoozeUntil };
+			return true;
+		}
+		case 'done':
+			stateBag[id] = { ...existing, status: 'done', lastSurfacedAt: now };
+			return true;
+		default:
+			return false;
+	}
 }
 
 /** Counts insights with status 'new' (not snoozed, not dismissed). */

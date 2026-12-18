@@ -36,6 +36,27 @@ A change re-renders the open view at once and is kept across restarts in
 the Diagnostics view's **Display** tab shows the same checkboxes. That tab's
 status-bar and monthly-budget inputs are VS Code-only and hidden here.
 
+### What the app remembers
+
+Choices you make in the views are kept in `view-state.json` in the same `userData`
+folder (the counterpart of the extension's global state), so they survive restarts:
+
+- **Insight cards** on Usage Analysis → Insights: dismissed, snoozed (7 days) and
+  done cards stay that way. A card's buttons that only move between views (Activity,
+  Corrections, Health, Skill Suggestions, Efficiency, ...) work; the ones that need
+  VS Code (extensions view, `mcp.json`, Copilot Chat) are hidden.
+- **Recent Sessions look-back** (Usage Analysis → Sessions): last 7 days, last 30
+  days and this month come with the page; **last 90 days** is read on request in the
+  background job process and kept until the next refresh.
+- **Fluency Score tips** you dismissed per category, and **Reset Dismissed Tips**.
+- **Details table sort and filters** and the **session columns** chosen on Usage Analysis.
+- **Share the Fluency Score** (LinkedIn, Bluesky): the card is saved under
+  `share-cards\` in `userData` (the ten newest are kept), the caption is copied, the
+  platform's share page opens and the saved card is shown in Explorer so you can
+  attach it. Mastodon and the PNG / PDF / PowerPoint export menu stay hidden: Mastodon
+  needs your own instance, and PDF / PowerPoint export needs libraries the app does
+  not bundle yet.
+
 ## Uploading to a team server
 
 **Team Server…** in the app window's **File** menu, or in the tray menu, opens

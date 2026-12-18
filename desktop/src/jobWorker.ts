@@ -9,7 +9,7 @@
  */
 import * as os from 'os';
 import { buildWorkItemsPayload } from '../../cli/src/commands/payloads';
-import { buildCustomizationMatrix, calculateUsageAnalysisStats, calculateViewStats, loadCache, saveCache } from '../../cli/src/helpers';
+import { buildCustomizationMatrix, calculateRecentSessionSummaries, calculateUsageAnalysisStats, calculateViewStats, loadCache, saveCache } from '../../cli/src/helpers';
 import { getEcosystems } from '../../cli/src/sessionProcessing';
 import { withUsageAnalysisViewStats } from '../../cli/src/usageAnalysisView';
 import { setCopilotCliOtelSnapshotPath } from '../../src/copilotCliOtel';
@@ -30,6 +30,7 @@ const handlers: JobHandlers = {
         homeDir: os.homedir(),
         warn: (message) => console.warn(`[repo-heatmap] ${message}`),
     }),
+    'recent-sessions-last90': (files) => calculateRecentSessionSummaries(files, 'last90'),
 };
 
 function reply(message: JobResponse): void {
