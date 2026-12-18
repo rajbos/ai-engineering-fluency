@@ -23,7 +23,8 @@ import {
     loadCache,
     saveCache,
 } from '../../cli/src/helpers';
-import { createJobQueue, type JobChild, type JobName, type JobResults } from './jobProtocol';
+import { createJobQueue, type JobChild, type JobName, type JobRequest, type JobResults } from './jobProtocol';
+import { REPO_HEATMAP_CACHE_FILE } from './repoHeatmapJob';
 import { startEventLoopMonitor, type EventLoopMonitor } from '../../src/utils/eventLoopMonitor';
 import { createBusyTracker } from '../../src/utils/busyTracker';
 import { CLICK_LATENCY_LOG_THRESHOLD_MS, clickLatencyMs, createResponsivenessStats, formatStall, parseInputDelayReport, parseInputObserverStatus } from './responsiveness';
@@ -120,6 +121,10 @@ let cachedChartPayload: object | null = null;
 // Session-derived inputs behind both the Chart and Efficiency payloads, from one session walk.
 let cachedViewStats: ViewStats | null = null;
 let cachedEfficiencyPayload: object | null = null;
+// Work Items and Repository Heatmap data, built in the job worker. Not held across a refresh: their
+// views have no "still loading" banner, so a panel opened after one rebuilds behind the loader.
+let cachedWorkItemsPayload: object | null = null;
+let cachedRepoHeatmapPayload: object | null = null;
 // The last complete whole-history results, kept when a refresh clears the caches above. A panel
 // opened while they are rebuilt shows these at once under the "still loading" banner, like the
 // VS Code extension, instead of the full-screen loader (panelReadiness.ts). A launch starts from
@@ -445,9 +450,9 @@ const jobQueue = createJobQueue(
     },
 );
 
-function runJobInChild<N extends JobName>(job: N, files: string[]): Promise<JobResults[N]> {
+function runJobInChild<N extends JobName>(job: N, files: string[], extra: Pick<JobRequest, 'repoHeatmapCachePath'> = {}): Promise<JobResults[N]> {
     const otel = otelSnapshotConfig();
-    return jobQueue.run({ type: 'run', job, files, otelSnapshotPath: otel.file, otelSeedPaths: otel.seedFrom }).promise;
+    return jobQueue.run({ type: 'run', job, files, otelSnapshotPath: otel.file, otelSeedPaths: otel.seedFrom, ...extra }).promise;
 }
 
 /** Stops every queued and running job: its data was replaced (a refresh) or the app is quitting. */
@@ -493,6 +498,48 @@ async function loadEfficiencyPayload(): Promise<object> {
     return cachedEfficiencyPayload;
 }
 
+/**
+ * Work Items data: the last weeks' sessions grouped into pull requests, issues and branches by the
+ * shared collector and view builder (src/workItemCollector.ts, src/workItemsViewBuilder.ts) the
+ * CLI's `work-items` command and the extension use. Built in the job worker, off this process.
+ */
+function getWorkItemsPayload(): Promise<object> {
+    return shareInFlight('workItems', () => busy.track('work items payload', loadWorkItemsPayload));
+}
+
+async function loadWorkItemsPayload(): Promise<object> {
+    expireCachesOnDateChange();
+    while (!cachedWorkItemsPayload) {
+        await computeForCurrentFiles(
+            files => runJobInChild('work-items', files),
+            (payload) => { cachedWorkItemsPayload ??= payload; },
+        );
+    }
+    return cachedWorkItemsPayload;
+}
+
+/**
+ * Repository Heatmap data from the shared scan and builder (src/repoHeatmapCollector.ts,
+ * src/repoHeatmapViewBuilder.ts) the extension's panel uses. The scan reads every session log, so it
+ * runs in the job worker with a persistent per-session cache in userData: an unchanged log is not
+ * read again, so only the first open is slow.
+ */
+function getRepoHeatmapPayload(): Promise<object> {
+    return shareInFlight('repoHeatmap', () => busy.track('repository heatmap payload', loadRepoHeatmapPayload));
+}
+
+async function loadRepoHeatmapPayload(): Promise<object> {
+    expireCachesOnDateChange();
+    const repoHeatmapCachePath = path.join(app.getPath('userData'), REPO_HEATMAP_CACHE_FILE);
+    while (!cachedRepoHeatmapPayload) {
+        await computeForCurrentFiles(
+            files => runJobInChild('repo-heatmap', files, { repoHeatmapCachePath }),
+            (payload) => { cachedRepoHeatmapPayload ??= payload; },
+        );
+    }
+    return cachedRepoHeatmapPayload;
+}
+
 /** Whether a panel can render straight away, i.e. without a long computation first. */
 /**
  * Drops the day-scoped caches when the local date has changed since they were
@@ -511,6 +558,8 @@ function expireCachesOnDateChange(): void {
         cachedChartPayload = null;
         cachedViewStats = null;
         cachedEfficiencyPayload = null;
+        cachedWorkItemsPayload = null;
+        cachedRepoHeatmapPayload = null;
         heldStats = null;
         heldUsageStats = null;
         heldCustomizationMatrix = null;
@@ -531,6 +580,8 @@ function dataSlotState(slot: DataSlot) {
         case 'customization': return slotStateOf(cachedCustomizationMatrix, heldCustomizationMatrix);
         case 'chart': return slotStateOf(cachedChartPayload, heldChartPayload);
         case 'efficiency': return slotStateOf(cachedEfficiencyPayload, heldEfficiencyPayload);
+        case 'workItems': return slotStateOf(cachedWorkItemsPayload, null);
+        case 'repoHeatmap': return slotStateOf(cachedRepoHeatmapPayload, null);
     }
 }
 
@@ -619,6 +670,12 @@ async function loadPanelData(panel: PanelId): Promise<void> {
         case 'efficiency':
             await getEfficiencyPayload();
             break;
+        case 'work-items':
+            await getWorkItemsPayload();
+            break;
+        case 'repo-heatmap':
+            await getRepoHeatmapPayload();
+            break;
         case 'usage':
             await getUsageStats();
             break;
@@ -659,6 +716,8 @@ async function refreshStatsNow(): Promise<void> {
         cachedChartPayload = null;
         cachedViewStats = null;
         cachedEfficiencyPayload = null;
+        cachedWorkItemsPayload = null;
+        cachedRepoHeatmapPayload = null;
         refreshTrayStatus();
         await saveCache();
     } finally {
@@ -730,6 +789,8 @@ function panelDataSource(): PanelDataSource {
         // The panels open on held data while a refresh rebuilds it (isPanelProvisional).
         getChartPayload: () => currentOrHeld(cachedChartPayload, heldChartPayload, getChartPayload),
         getEfficiencyPayload: () => currentOrHeld(cachedEfficiencyPayload, heldEfficiencyPayload, getEfficiencyPayload),
+        getWorkItemsPayload,
+        getRepoHeatmapPayload,
         getUsageStats: () => currentOrHeld(cachedUsageStats, heldUsageStats, getUsageStats),
         getCustomizationMatrix: async () => (await currentOrHeld(cachedCustomizationMatrix, heldCustomizationMatrix, async () => ({ value: await getCustomizationMatrix() }))).value,
         isProvisional: (panel) => isPanelProvisional(panel),
@@ -1044,6 +1105,8 @@ const PANEL_MENU: { label: string; panel: PanelId }[] = [
     { label: 'Environmental Impact', panel: 'environmental' },
     { label: 'Token Usage Chart', panel: 'chart' },
     { label: 'Efficiency', panel: 'efficiency' },
+    { label: 'Work Items', panel: 'work-items' },
+    { label: 'Repository Heatmap', panel: 'repo-heatmap' },
     { label: 'Usage Analysis', panel: 'usage' },
     { label: 'Fluency Score', panel: 'maturity' },
     { label: 'Scoring Guide', panel: 'fluency-level-viewer' },

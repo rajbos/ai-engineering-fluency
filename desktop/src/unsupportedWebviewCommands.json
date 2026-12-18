@@ -400,6 +400,10 @@
       "status": "no-op",
       "reason": "Acknowledges a What's New reveal request, which the desktop never sends."
     },
+    "ready": {
+      "status": "no-op",
+      "reason": "Work Items and Repository Heatmap: the first-render handshake. The desktop embeds each view's data in its page (loading: false), so there is nothing to answer; the VS Code panels use it to start their build."
+    },
     "efficiencyWebviewReady": {
       "status": "no-op",
       "reason": "Replay handshake for buffered Efficiency value updates (Repository PR data), which the desktop app never sends."

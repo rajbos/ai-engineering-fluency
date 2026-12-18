@@ -8,6 +8,8 @@ function handlersRecording(calls: string[]): JobHandlers {
         'view-stats': async (files) => { calls.push(`view-stats:${files.join(',')}`); return { dailyStats: [], efficiencySessionInputs: [] }; },
         'usage-analysis': async (files) => { calls.push(`usage-analysis:${files.join(',')}`); return {} as never; },
         'customization-matrix': async (files) => { calls.push(`customization-matrix:${files.join(',')}`); return { value: undefined }; },
+        'work-items': async (files) => { calls.push(`work-items:${files.join(',')}`); return {} as never; },
+        'repo-heatmap': async (files, request) => { calls.push(`repo-heatmap:${files.join(',')}@${request.repoHeatmapCachePath ?? ''}`); return {} as never; },
     };
 }
 
@@ -33,4 +35,11 @@ test('rejects an unknown job without running anything', async () => {
 test('a failing handler rejects with its own error', async () => {
     const handlers = { ...handlersRecording([]), 'view-stats': async () => { throw new Error('boom'); } } as JobHandlers;
     await assert.rejects(runJob({ type: 'run', job: 'view-stats', files: [] }, handlers), /boom/);
+});
+
+test('the heatmap job receives the request, so it can find its cache file', async () => {
+    const calls: string[] = [];
+    await runJob({ type: 'run', job: 'repo-heatmap', files: ['a'], repoHeatmapCachePath: 'C:/data/cache.json' }, handlersRecording(calls));
+    await runJob({ type: 'run', job: 'work-items', files: ['b'] }, handlersRecording(calls));
+    assert.deepEqual(calls, ['repo-heatmap:a@C:/data/cache.json', 'work-items:b']);
 });
