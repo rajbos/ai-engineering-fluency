@@ -114,6 +114,10 @@ object WebviewResources {
                        files and tool curation. */
                     .tab-button[data-tab="repos"],
                     #tab-panel-repos { display: none !important; }
+                    /* Tool Curation's Open / Change tools / View skill / Manage extension buttons post
+                       openFile, openFileFromList, openToolPicker, manageExtension, searchMcpExtensions and
+                       openAgentPlugins, which only the VS Code host answers; here they would be dead clicks. */
+                    .curation-file-btn { display: none !important; }
                     /* Usage view: the Cloud Agent tab has no data source in JetBrains either */
                     .tab-button[data-tab="agent"],
                     #tab-panel-agent { display: none !important; }

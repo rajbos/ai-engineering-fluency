@@ -58,7 +58,7 @@ class TokenTrackerToolWindowFactory : ToolWindowFactory {
         // The bundled views carry no nav button for the Work view, so offer it from the tool window title bar.
         toolWindow.setTitleActions(
             listOf(
-                DumbAwareAction.create("Work Items") { panel.showView("work-items") }
+                DumbAwareAction.create("Work Items") { panel.openView("work-items") }
                     .apply {
                         templatePresentation.icon = AllIcons.Actions.ListFiles
                         templatePresentation.description = "Show agent sessions grouped into pull requests, issues and branches"

@@ -148,6 +148,20 @@ test('toolCurationTables: MCP action buttons retain command and path metadata', 
 	assert.match(html, /data-command="openToolPicker"/);
 });
 
+test('toolCurationTables: VS Code-only action buttons carry their own marker class next to curation-file-btn', () => {
+	const servers: ToolCurationAnalysis['underusedMcpServers'] = [
+		{ server: 'extension', availableToolCount: 1, usedToolCount: 0, extensionId: 'publisher.mcp' },
+		{ server: 'settings', availableToolCount: 1, usedToolCount: 0 },
+	];
+	const html = buildUnusedMcpHtml(servers, { totalTokens: 0, byServer: {} }, 30);
+	assert.match(html, /class="curation-file-btn curation-manage-extension-btn" data-command="manageExtension"/);
+	assert.match(html, /class="curation-file-btn curation-tool-picker-btn" data-command="openToolPicker"/);
+	const skills = buildUnusedSkillsHtml([tool('plugin skill', 'skill', { pluginName: 'sample-plugin' })]);
+	assert.match(skills, /class="curation-file-btn curation-agent-plugins-btn" data-command="openAgentPlugins"/);
+	const file = buildUnusedMcpHtml([{ server: 'file', availableToolCount: 1, usedToolCount: 0, configFiles: ['.vscode/mcp.json'] }], { totalTokens: 0, byServer: {} }, 30);
+	assert.match(file, /class="curation-file-btn" data-command="openFile"/, 'the Open file button keeps only the shared class');
+});
+
 test('toolCurationTables: built-in helper and MCP link retain expected labels', () => {
 	const builtin = buildBuiltinToolsHtml([tool('builtin-tool', 'builtin')], { totalTokens: 120, byServer: { builtin: 120 } });
 	assert.match(builtin, /~120 tokens overhead, not actionable/);

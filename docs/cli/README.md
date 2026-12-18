@@ -31,7 +31,7 @@ Requires **Node.js 22.14 or later**. The first run parses every session file it 
 | [`usage`](#usage--token-usage-report) | Tokens per period, per editor, per model, cost | `-m, --models`, `-c, --cost`, `--json` |
 | [`environmental`](#environmental--environmental-impact) (alias `env`) | CO₂, water and tree estimates | — |
 | [`fluency`](#fluency--fluency-score) | Fluency score per category | `-t, --tips`, `--json` |
-| [`diagnostics`](#diagnostics--search-locations--stats) | Every search location and what was found there | `--json` |
+| [`diagnostics`](#diagnostics--search-locations--stats) | Every search location and what was found there | `--json`, `--no-usage` |
 | [`memory-files`](#memory-files--copilot-memory-files-hygiene-report) | Copilot agent memory-file hygiene | `--json`, `--stale-days`, `--large-kb`, `--server`, `--repo`, `--limit`, `--promote` |
 | [`curation`](#curation--tool-curation-report) | MCP servers and skills you load but don't use | `--json`, `--window` |
 | [`skill-suggestions`](#skill-suggestions--repeated-tasks) | Tasks you keep prompting for by hand (skill candidates) | `--json`, `--include-prompts` |
@@ -39,8 +39,8 @@ Requires **Node.js 22.14 or later**. The first run parses every session file it 
 | [`segment`](#segment--prompt-segment) | Compact, cached one-liner for shell prompts | `--ttl`, `--refresh`, `--hide-zero`, `--json` |
 | [`budget`](#budget--monthly-budget--alerts) | Monthly token/cost budget and burn-rate alerts | `--json`; subcommands `set`, `clear` |
 | [`chart`](#integration-commands-chart-usage-analysis-all) | Daily usage payload (integration) | `--json`, `-v, --verbose` |
-| [`usage-analysis`](#integration-commands-chart-usage-analysis-all) | Usage-analysis payload (integration) | `--json`, `--repeated-tasks` |
-| [`all`](#integration-commands-chart-usage-analysis-all) | Every payload in one call (integration) | `--json` (required) |
+| [`usage-analysis`](#integration-commands-chart-usage-analysis-all) | Usage-analysis payload (integration) | `--json`, `--repeated-tasks`, `--workspace` |
+| [`all`](#integration-commands-chart-usage-analysis-all) | Every payload in one call (integration) | `--json` (required), `--workspace` |
 | [`compare`](#compare--compare-harnesses) | Efficiency › Compare per editor or kind of harness: cost per turn, cost per 1K lines, one-shot rate, skills, tool failures | `--scope` (editor or kind), `--window`, `--json` |
 | [`cost-by-repo`](#cost-by-repo--cost-per-repository) | Estimated cost per repository (worktrees/clones count once), with JSON/CSV export | `--json`, `--csv`, `--pricing`, `--since`, `--groups`, `--group` |
 | [`serve`](#serve--local-http-api) | Localhost HTTP API serving every payload as JSON, for widgets, dashboards and CI | `--port`, `--host`, `--token`, `--allow-remote` |
@@ -219,6 +219,7 @@ Every location searched for session files, whether it exists on this machine, an
 ```bash
 ai-engineering-fluency diagnostics
 ai-engineering-fluency diagnostics --json    # The Diagnostics view payload, built by the shared buildDiagnosticsViewData()
+ai-engineering-fluency diagnostics --json --no-usage   # Same, without the tool and skill call stats (no session is parsed, so it is much faster)
 ```
 
 `--json` emits the same payload shape the extension and desktop app give their Diagnostics view. State only VS Code has (backend sync, quota, budgets, per-editor skill counts) and the per-session detail table are reported as empty/`null`: not available in the CLI.
@@ -575,8 +576,8 @@ These print the JSON payloads that the editor front-ends render — the Visual S
 | Command | Output |
 |---|---|
 | `chart --json` | Daily token usage (labels, per-day totals, per-editor/model series). `-v, --verbose` logs debug-log discovery details to stderr. Without `--json` it prints a per-period token and cost summary. |
-| `usage-analysis --json` | The VS Code extension's Usage Analysis view payload, built by the same shared `buildUsageAnalysisViewData()`: usage per period (interaction modes, tool calls, MCP usage, context references), the workspace customization matrix (one *Instructions* column — the CLI checks for AGENTS.md, CLAUDE.md and `.github/copilot-instructions.md` rather than running the extension's full scan, so `missedPotential` is always empty), tool curation for the current directory's `.vscode/mcp.json` and skills plus user-level skills, and the evaluated insight cards (all `new`: the CLI keeps no insight state). `--json` is required. `--repeated-tasks` adds the `repeatedTasks` report (the [`skill-suggestions`](#skill-suggestions--repeated-tasks) data, prompts included); it is left out by default because it carries prompt text. |
-| `all --json` | One object with `details`, `chart`, `usage`, `fluency` and `curation` keys — the payloads of `usage --json`, `chart --json`, `usage-analysis --json`, `fluency --json` and `curation --json`. `--json` is required; without it the command prints a hint to stderr and exits. |
+| `usage-analysis --json` | The VS Code extension's Usage Analysis view payload, built by the same shared `buildUsageAnalysisViewData()`: usage per period (interaction modes, tool calls, MCP usage, context references), the workspace customization matrix (one *Instructions* column — the CLI checks for AGENTS.md, CLAUDE.md and `.github/copilot-instructions.md` rather than running the extension's full scan, so `missedPotential` is always empty), tool curation for the current directory's `.vscode/mcp.json` and skills plus user-level skills, and the evaluated insight cards (all `new`: the CLI keeps no insight state). `--json` is required. `--repeated-tasks` adds the `repeatedTasks` report (the [`skill-suggestions`](#skill-suggestions--repeated-tasks) data, prompts included); it is left out by default because it carries prompt text. `--workspace <path>` (repeatable) names the open project: a host that must run the CLI from its own folder (the JetBrains plugin) uses it instead of the current directory for the `.vscode/mcp.json` and skills of tool curation, and the folder is added to the customization matrix as a workspace with no sessions of its own. |
+| `all --json` | One object with `details`, `chart`, `usage`, `fluency` and `curation` keys — the payloads of `usage --json`, `chart --json`, `usage-analysis --json`, `fluency --json` and `curation --json`. `--json` is required; without it the command prints a hint to stderr and exits. `--workspace <path>` (repeatable) works as for `usage-analysis`, and also decides which folders the `fluency` score's customization matrix includes. |
 
 ---
 

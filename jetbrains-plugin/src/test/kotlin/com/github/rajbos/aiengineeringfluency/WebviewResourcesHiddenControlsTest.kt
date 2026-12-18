@@ -45,6 +45,12 @@ class WebviewResourcesHiddenControlsTest {
         assertTrue(!html.contains(""".tab-button[data-tab="health"]"""), "usage: the Workspace Health tab is hidden")
         assertTrue(!html.contains("#view-repository"), "stale #view-repository rule is still present")
     }
+
+    @Test
+    fun `Tool Curation buttons that only the VS Code host answers are hidden`() {
+        val html = WebviewResources.buildHtml("usage", "bridge()", "{}", Locale.ENGLISH, loader)
+        assertTrue(html.contains(".curation-file-btn { display: none !important; }"), "usage: .curation-file-btn is not hidden")
+    }
 }
 
 /** What JetBrains must keep visible or hide after diagnostics, sharing and the Cloud Agent decision. */
