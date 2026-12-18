@@ -63,6 +63,8 @@ class TokenTrackerPanel(
     /** Bumped by every Work view load or refresh (EDT only); a completion from an older one is discarded. */
     private var workItemsGeneration = 0
     @Volatile private var currentView: String = initialView
+    /** Bumped on every navigation to another view (EDT only); background loads drop stale results and failures. */
+    private val viewGeneration = ViewGeneration()
     @Volatile private var currentChartPeriod: String = "day"
 
     /**
@@ -107,9 +109,14 @@ class TokenTrackerPanel(
         onSuccess: (() -> Unit)? = null,
         onFailure: (() -> Unit)? = null,
     ) {
+        val token = viewGeneration.token()
         ApplicationManager.getApplication().executeOnPooledThread {
             val result = runCatching {
-                if (!CliBridge.isPrefetched(workspaceFolders)) { CliBridge.prefetchAll(workspaceFolders) }
+                // Views with a CLI command of their own (Efficiency, Diagnostics) skip the shared
+                // all/fluency prefetch: it would spend its own timeout first, and fail them with it.
+                if (CliTimeouts.needsSharedPrefetch(view) && !CliBridge.isPrefetched(workspaceFolders)) {
+                    CliBridge.prefetchAll(workspaceFolders)
+                }
                 // The user may have navigated while the CLI ran: show whichever view is current now.
                 val target = currentView
                 target to fetchViewJson(target)
@@ -118,12 +125,16 @@ class TokenTrackerPanel(
                 result.fold(
                     onSuccess = { (target, viewJson) ->
                         onSuccess?.invoke()
-                        showView(target, viewJson)
+                        // A slow fetch (Efficiency) may finish after the user moved on: that
+                        // navigation loaded its own view, so drop this stale result.
+                        if (target == currentView) showView(target, viewJson)
                     },
                     onFailure = { err ->
                         onFailure?.invoke()
                         log.warn("CLI prefetch failed", err)
-                        showError(err.message ?: "Unknown error fetching stats")
+                        // A slow load that fails after the user moved on must not put its error
+                        // over the view they went to.
+                        if (viewGeneration.isCurrent(token)) showError(err.message ?: "Unknown error fetching stats")
                     },
                 )
             }
@@ -214,12 +225,19 @@ class TokenTrackerPanel(
         }
         CliBridge.invalidateCache()
         val view = currentView
+        val token = viewGeneration.token()
         ApplicationManager.getApplication().executeOnPooledThread {
             val result = runCatching {
                 CliBridge.prefetchAll(workspaceFolders)
                 fetchViewJson(view)
             }
             ApplicationManager.getApplication().invokeLater {
+                // The user moved to another view while the refresh ran: its data (or its error)
+                // belongs to the view they left, so neither may land in the current page.
+                if (!viewGeneration.isCurrent(token)) {
+                    log.info("Dropping a refresh of '$view': the user navigated away while it ran")
+                    return@invokeLater
+                }
                 result.fold(
                     onSuccess = { json -> pushStatsToWebview(json) },
                     onFailure = { err ->
@@ -342,10 +360,11 @@ class TokenTrackerPanel(
 
         // Produces a JS string fragment ending with ' +' so it can be concatenated
         // into the innerHTML assignment below; empty when not a timeout.
+        val waitLongerLabel = CliTimeouts.extendedRetryLabel(currentView)
         val retryBlock = if (isTimeout) """
             '<div style="margin-top:12px;display:flex;gap:8px;justify-content:center">' +
             '<button onclick="__retryLoad(false)" style="padding:6px 14px;background:#0e639c;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:12px">Retry</button>' +
-            '<button onclick="__retryLoad(true)" style="padding:6px 14px;background:#3a3d41;color:#ccc;border:1px solid #555;border-radius:4px;cursor:pointer;font-size:12px">Wait longer (5 min)</button>' +
+            '<button onclick="__retryLoad(true)" style="padding:6px 14px;background:#3a3d41;color:#ccc;border:1px solid #555;border-radius:4px;cursor:pointer;font-size:12px">$waitLongerLabel</button>' +
             '</div>' +
         """.trimIndent() else ""
 
@@ -385,8 +404,8 @@ class TokenTrackerPanel(
                 .find(rawMessage)?.groupValues?.get(1) ?: return
 
             when (command) {
-                // Views without a live-update listener (diagnostics) are reloaded instead of pushed to.
-                "refresh" -> if (currentView == "diagnostics") reloadCurrentViewFresh() else refreshStatsAsync()
+                // Views without a live-update listener (diagnostics, efficiency) are reloaded instead of pushed to.
+                "refresh" -> if (viewHasMessageListener(currentView)) refreshStatsAsync() else reloadCurrentViewFresh()
 
                 "retry" -> {
                     // Reload the spinner page and re-run the prefetch with the default timeout.
@@ -396,13 +415,14 @@ class TokenTrackerPanel(
                 }
 
                 "retryWithExtendedTimeout" -> {
-                    // Use a 5-minute timeout for the next fetch. If it succeeds, persist it as the new default.
-                    CliBridge.timeoutSeconds = 300L
+                    // Raise the timeout for the next fetch (5 min; Efficiency gets its own longer one,
+                    // see CliTimeouts.efficiencySeconds). If it succeeds, persist it as the new default.
+                    CliBridge.timeoutSeconds = CliTimeouts.EXTENDED_SECONDS
                     CliBridge.invalidateCache()
                     browser.loadHTML(WebviewResources.buildHtml(currentView, hostBridgeInjectFunction = hostBridge.inject("payload")))
                     prefetchAndLoadView(
                         currentView,
-                        onSuccess = { CliBridge.setPersistentTimeout(300L) },
+                        onSuccess = { CliBridge.setPersistentTimeout(CliTimeouts.EXTENDED_SECONDS) },
                         onFailure = { CliBridge.resetTimeout() }
                     )
                 }
@@ -414,6 +434,10 @@ class TokenTrackerPanel(
                 "showMaturity" -> navigateToView("maturity")
                 "showFluencyLevelViewer" -> navigateToView("fluency-level-viewer")
                 "showDiagnostics" -> navigateToView("diagnostics")
+                "showEfficiency" -> navigateToView("efficiency")
+                // Efficiency's TTFT analysis, Repository PRs link and tab telemetry have no JetBrains
+                // equivalent (the CLI payload sets ttftAvailable=false); acknowledge so they are not "unknown".
+                "efficiencyWebviewReady", "viewTabOpened", "analyzeTtft", "showUsageAnalysisRepoPrs" -> Unit
                 "showWorkItems" -> navigateToView(WORK_ITEMS_VIEW)
                 // The Work view announces itself once rendered; its data is already embedded.
                 "ready" -> Unit
@@ -542,12 +566,13 @@ class TokenTrackerPanel(
             return
         }
         currentView = view
+        viewGeneration.navigated()
         navigateWithFreshData(view)
     }
 
     private fun viewHasMessageListener(view: String): Boolean = when (view) {
         "details", "chart", "usage", "environmental", WORK_ITEMS_VIEW -> true
-        else -> false // maturity, diagnostics have no live-update listener
+        else -> false // maturity, diagnostics, efficiency have no live-update listener
     }
 
     /**

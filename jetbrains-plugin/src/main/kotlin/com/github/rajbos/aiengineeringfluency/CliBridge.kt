@@ -29,7 +29,7 @@ import java.util.concurrent.TimeUnit
 object CliBridge {
 
     private val log = Logger.getInstance(CliBridge::class.java)
-    private const val DEFAULT_TIMEOUT_SECONDS = 120L
+    private const val DEFAULT_TIMEOUT_SECONDS = CliTimeouts.DEFAULT_SECONDS
     private const val PREFERENCES_KEY_TIMEOUT = "ai-engineering-fluency.cli.timeout.seconds"
 
     /** Timeout used for CLI invocations; can be overridden (e.g. for "wait longer" retry). */
@@ -80,6 +80,13 @@ object CliBridge {
     @Volatile var cachedDiagnosticsJson: String? = null
 
     /**
+     * Cached result of `efficiency --json` (the Efficiency view; not part of `all`). One entry for
+     * every project: the command takes no `--workspace`, like `fluency`. Fetched when the view opens,
+     * off the EDT, with [CliTimeouts.efficiencySeconds].
+     */
+    @Volatile var cachedEfficiencyJson: String? = null
+
+    /**
      * The cached payload [fetchStats] would return for [view], or null when it is not cached.
      * Never starts the CLI, so it is safe on the EDT.
      */
@@ -87,6 +94,7 @@ object CliBridge {
         "all" -> allCache[workspaceFolders]
         "fluency" -> cachedFluencyJson
         "diagnostics" -> cachedDiagnosticsJson
+        "efficiency" -> cachedEfficiencyJson
         else -> null
     }
 
@@ -104,6 +112,7 @@ object CliBridge {
         allCache.clear()
         cachedFluencyJson = null
         cachedDiagnosticsJson = null
+        cachedEfficiencyJson = null
     }
 
     /**
@@ -137,6 +146,8 @@ object CliBridge {
             "all" -> allCache[workspaceFolders] ?: fetchRaw("all", workspaceFolders).also { allCache[workspaceFolders] = it }
             "fluency" -> cachedFluencyJson ?: fetchRaw("fluency").also { cachedFluencyJson = it }
             "diagnostics" -> cachedDiagnosticsJson ?: fetchRaw("diagnostics").also { cachedDiagnosticsJson = it }
+            "efficiency" -> cachedEfficiencyJson
+                ?: fetchRaw("efficiency", timeout = CliTimeouts.efficiencySeconds(timeoutSeconds)).also { cachedEfficiencyJson = it }
             else -> fetchRaw(viewToCommand(view))
         }
     }
@@ -144,9 +155,10 @@ object CliBridge {
     /**
      * Invokes the CLI sub-command directly (no cache) and returns stdout. [workspaceFolders] is
      * passed as `--workspace` to the commands that accept it.
+     * [timeout] defaults to [timeoutSeconds]; slow commands pass a longer one.
      */
     @Throws(IOException::class)
-    fun fetchRaw(command: String, workspaceFolders: List<String> = emptyList()): String {
+    fun fetchRaw(command: String, workspaceFolders: List<String> = emptyList(), timeout: Long = timeoutSeconds): String {
         // A CLI run takes seconds (up to the timeout); on the EDT it freezes the IDE. Callers fetch
         // on a pooled thread and hand the payload to the UI by value.
         check(ApplicationManager.getApplication()?.isDispatchThread != true) { "The CLI must not run on the EDT" }
@@ -176,11 +188,11 @@ object CliBridge {
             process.errorStream.bufferedReader().use { stderrBuilder.append(it.readText()) }
         }, "cli-stderr-reader").apply { isDaemon = true; start() }
 
-        val finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
+        val finished = process.waitFor(timeout, TimeUnit.SECONDS)
         val elapsedMs = System.currentTimeMillis() - startMs
         if (!finished) {
             process.destroyForcibly()
-            throw IOException("CLI timed out after ${timeoutSeconds}s")
+            throw IOException("CLI timed out after ${timeout}s")
         }
 
         // Wait for reader threads to finish (they should complete almost
@@ -307,6 +319,7 @@ object CliBridge {
         "chart" -> "all"    // all --json includes chart data with weekly/monthly periods
         "usage" -> "all"    // all --json includes proper usage analysis data
         "diagnostics" -> "diagnostics"
+        "efficiency" -> "efficiency" // own command: a long history walk, so not folded into `all`
         "work-items" -> "work-items" // its own command: the session grouping is not part of `all`
         "environmental" -> "all"
         "maturity" -> "fluency"

@@ -104,7 +104,10 @@ object WebviewResources {
                        not exactly match — ThemedHtmlBuilder.cs in the VS extension: each host
                        hides only what its own build doesn't ship, and the two feature sets
                        differ (e.g. JetBrains still hides .beta-footer that VS ships). */
-                    #btn-efficiency,
+                    /* Efficiency: the Value tab's "Connect GitHub and open Repository PRs" hint needs a
+                       GitHub sign-in and the Repository PR loader, which this plugin does not have. */
+                    #btn-open-repo-prs,
+                    .value-hint,
                     #btn-wrapped,
                     #btn-open-tool-families-settings,
                     .beta-footer,
@@ -355,6 +358,7 @@ object WebviewResources {
         "maturity" -> "__INITIAL_MATURITY__"
         "fluency-level-viewer" -> "__INITIAL_FLUENCY_LEVEL_DATA__"
         "work-items" -> "__INITIAL_WORK_ITEMS__"
+        "efficiency" -> "__INITIAL_EFFICIENCY__"
         else -> "__INITIAL_DETAILS__"
     }
 
