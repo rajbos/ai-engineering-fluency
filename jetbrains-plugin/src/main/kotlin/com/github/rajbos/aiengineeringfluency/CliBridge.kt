@@ -62,6 +62,15 @@ object CliBridge {
 
     @Volatile private var cachedExePath: Path? = null
 
+    /**
+     * Project folder(s) open in the IDE, passed to the CLI as `--workspace <path>` so its MCP
+     * servers, skills and instruction-file checks look at the project rather than at the CLI's
+     * own install folder (the process must run from there to find `sql-wasm.wasm`). Set by
+     * [TokenTrackerPanel] before it prefetches; empty leaves the CLI's default (its current directory).
+     */
+    @Volatile var workspaceFolders: List<String> = emptyList()
+
+
     /** Cached result of `all --json` (covers details, chart, usage, environmental). */
     @Volatile var cachedAllJson: String? = null
 
@@ -123,7 +132,7 @@ object CliBridge {
     @Throws(IOException::class)
     fun fetchRaw(command: String): String {
         val exe = ensureExtracted()
-        val cmd = listOf(exe.toString(), command, "--json")
+        val cmd = CliCommandLine.build(exe.toString(), command, workspaceFolders)
 
         log.info("Running CLI: ${cmd.joinToString(" ")}")
         val startMs = System.currentTimeMillis()

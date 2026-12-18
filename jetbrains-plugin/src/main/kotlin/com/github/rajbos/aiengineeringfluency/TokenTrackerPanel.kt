@@ -63,6 +63,10 @@ class TokenTrackerPanel(
     val component: JComponent get() = browser.component
 
     init {
+        // The open project's folder, so the CLI's workspace-aware sections (customization files,
+        // tool curation) describe this project. The CLI itself runs from its own folder.
+        project.basePath?.takeIf { it.isNotBlank() }?.let { CliBridge.workspaceFolders = listOf(it) }
+
         hostBridge.addHandler { rawMessage ->
             handleWebviewMessage(rawMessage)
             null

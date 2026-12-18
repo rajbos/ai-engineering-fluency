@@ -263,6 +263,7 @@ export async function buildWorkspaceCustomizationForSessions(
 	sessionFiles: string[],
 	probes?: WorkspaceGroupingProbes,
 	now: Date = new Date(),
+	extraWorkspaceFolders: readonly string[] = [],
 ): Promise<WorkspaceCustomization | undefined> {
 	const claudeBasePath = path.join(os.homedir(), '.claude', 'projects');
 	// The extension's last-30-days window (30 calendar dates including today), from the shared helper.
@@ -278,6 +279,19 @@ export async function buildWorkspaceCustomizationForSessions(
 		if (!workspace) { continue; }
 		// Normalised like the extension's trackWorkspaceForSession(), so both feed the grouping the same keys.
 		entries.push({ path: path.normalize(stripWindowsLongPathPrefix(workspace.path)), sessionCount: 1, interactionCount: interactions, repository: workspace.repository });
+	}
+	// Folders the host named explicitly (`--workspace`, e.g. the open JetBrains project, whose
+	// sessions record no workspace): listed with no sessions of their own unless a session
+	// already resolved to the same folder, where the grouping merges them.
+	for (const folder of extraWorkspaceFolders) {
+		const normalized = path.normalize(stripWindowsLongPathPrefix(folder));
+		if (entries.some(e => e.path === normalized)) { continue; }
+		const repository = await withErrorRecovery(
+			() => findRepositoryRemoteForFolder(normalized),
+			undefined,
+			`buildCustomizationMatrix repository(${normalized})`
+		);
+		entries.push({ path: normalized, sessionCount: 0, interactionCount: 0, ...(repository ? { repository } : {}) });
 	}
 	if (entries.length === 0) { return undefined; }
 

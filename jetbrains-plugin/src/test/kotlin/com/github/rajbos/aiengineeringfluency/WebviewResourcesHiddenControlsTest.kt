@@ -37,6 +37,14 @@ class WebviewResourcesHiddenControlsTest {
             assertTrue(hiddenSelectors(view).contains("#btn-efficiency"), "$view: #btn-efficiency is not hidden")
         }
     }
+
+    @Test
+    fun `the Repository PRs tab stays hidden but Workspace Health and By Repository are not`() {
+        val html = WebviewResources.buildHtml("usage", "bridge()", "{}", Locale.ENGLISH, loader)
+        assertTrue(html.contains(""".tab-button[data-tab="repos"]"""), "usage: the Repository PRs tab is not hidden")
+        assertTrue(!html.contains(""".tab-button[data-tab="health"]"""), "usage: the Workspace Health tab is hidden")
+        assertTrue(!html.contains("#view-repository"), "stale #view-repository rule is still present")
+    }
 }
 
 /** What JetBrains must keep visible or hide after diagnostics, sharing and the Cloud Agent decision. */
