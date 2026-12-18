@@ -4,6 +4,12 @@ All notable changes to the Visual Studio extension will be documented in this fi
 
 ## [Unreleased]
 
+### ✨ Features & Improvements
+- **Diagnostics** view is now available: the diagnostic report (copy to clipboard, open a GitHub issue), the session folders that were searched and cache details. Tabs and buttons that depend on VS Code settings, GitHub sign-in or per-session data are hidden
+
+### 🐛 Bug Fixes
+- Details view now shows everything the bundled CLI reports: cache-read tokens, cost per billing group, the provider filter on the editor and model lists and sub-agent sessions were being dropped on the way to the view
+
 ## [1.5.0] - 2026-12-12
 
 ### ✨ Features & Improvements
