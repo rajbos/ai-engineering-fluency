@@ -68,6 +68,9 @@ object CliBridge {
     /** Cached result of `fluency --json` (covers maturity). */
     @Volatile var cachedFluencyJson: String? = null
 
+    /** Cached result of `diagnostics --json` (the Diagnostics view; not part of `all`). */
+    @Volatile var cachedDiagnosticsJson: String? = null
+
     /** True once [prefetchAll] has completed successfully. */
     @Volatile var prefetchDone: Boolean = false
 
@@ -75,6 +78,7 @@ object CliBridge {
     fun invalidateCache() {
         cachedAllJson = null
         cachedFluencyJson = null
+        cachedDiagnosticsJson = null
         prefetchDone = false
     }
 
@@ -108,6 +112,7 @@ object CliBridge {
         return when (viewToCommand(view)) {
             "all" -> cachedAllJson ?: fetchRaw("all").also { cachedAllJson = it }
             "fluency" -> cachedFluencyJson ?: fetchRaw("fluency").also { cachedFluencyJson = it }
+            "diagnostics" -> cachedDiagnosticsJson ?: fetchRaw("diagnostics").also { cachedDiagnosticsJson = it }
             else -> fetchRaw(viewToCommand(view))
         }
     }
@@ -273,7 +278,7 @@ object CliBridge {
         "details" -> "all"
         "chart" -> "all"    // all --json includes chart data with weekly/monthly periods
         "usage" -> "all"    // all --json includes proper usage analysis data
-        "diagnostics" -> "all"
+        "diagnostics" -> "diagnostics"
         "environmental" -> "all"
         "maturity" -> "fluency"
         else -> "all"
@@ -287,7 +292,7 @@ object CliBridge {
      */
     fun viewToAllJsonKey(view: String): String? = when (viewToCommand(view)) {
         "all" -> when (view) {
-            "details", "diagnostics", "environmental" -> "details"
+            "details", "environmental" -> "details"
             "chart" -> "chart"
             "usage" -> "usage"
             else -> "details"
