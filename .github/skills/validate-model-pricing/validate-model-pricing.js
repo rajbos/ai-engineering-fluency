@@ -9,7 +9,8 @@
  *
  * Two result buckets:
  *   UNKNOWN       — model found in a log file, but NO key in modelPricing.json.
- *                   Cost estimation falls back to gpt-4o-mini pricing for these.
+ *                   Cost estimation prices these at $0 (calculateEstimatedCost
+ *                   skips unpriced models), so their sessions show no cost.
  *                   Reported as informational; does NOT cause a non-zero exit.
  *   UNUSED LOCALLY — key in modelPricing.json that matched no log file model ID.
  *                   Not an error; may be used on other machines / by teammates.
@@ -18,6 +19,11 @@
  * Debug logs (workspaceStorage/{hash}/GitHub.copilot-chat/debug-logs/{uuid}/main.jsonl)
  * are also scanned — they contain llm_request events with attrs.model, the most
  * authoritative source for VS Code chat session model attribution.
+ *
+ * Mistral Vibe (CLI and Desktop) sessions are scanned through each session's
+ * meta.json (config.active_model). Vibe's cached model catalog
+ * (~/.vibe/model_catalog_cache.json) is scanned too, so a model Vibe offers is
+ * flagged before anyone has run a session on it.
  *
  * Exit codes:  0 = completed (unknown models are informational, not errors)
  *              2 = configuration / environment error
@@ -194,6 +200,34 @@ function discoverOpenCode() {
   return files;
 }
 
+/** Vibe home: VIBE_HOME when set, else ~/.vibe — mirrors src/mistralvibe.ts. */
+function vibeHome() {
+  return process.env.VIBE_HOME || path.join(HOME, '.vibe');
+}
+
+/**
+ * Mistral Vibe CLI and Desktop: one meta.json per session, in the legacy
+ * logs/session/session_<...>/ layout and the unified logs/session/unified/<uuid>/ store.
+ */
+function discoverMistralVibe() {
+  const files = [];
+  const sessionRoot = path.join(vibeHome(), 'logs', 'session');
+  for (const root of [sessionRoot, path.join(sessionRoot, 'unified')]) {
+    for (const dir of safeReaddir(root)) {
+      if (!dir.isDirectory()) { continue; }
+      const meta = path.join(root, dir.name, 'meta.json');
+      if (statOrNull(meta)) { files.push(meta); }
+    }
+  }
+  return files;
+}
+
+/** Mistral Vibe's cached model catalog: every model the Vibe app currently offers. */
+function discoverMistralVibeCatalog() {
+  const catalog = path.join(vibeHome(), 'model_catalog_cache.json');
+  return statOrNull(catalog) ? [catalog] : [];
+}
+
 /**
  * Debug logs: workspaceStorage/<hash>/GitHub.copilot-chat/debug-logs/<uuid>/main.jsonl
  * These contain llm_request events with attrs.model — the most authoritative model source.
@@ -226,6 +260,8 @@ const PLATFORMS = [
   { id: 'gemini-cli',    discover: discoverGeminiCli    },
   { id: 'antigravity',   discover: discoverAntigravity  },
   { id: 'opencode',      discover: discoverOpenCode     },
+  { id: 'mistral-vibe',  discover: discoverMistralVibe  },
+  { id: 'vibe-catalog',  discover: discoverMistralVibeCatalog },
   { id: 'debug-logs',    discover: discoverDebugLogs    },
 ];
 
@@ -291,7 +327,8 @@ function addModel(set, raw) {
 function walkForModels(value, fieldName, set, depth) {
   if (depth < 0 || value === null || value === undefined) { return; }
   if (typeof value === 'string') {
-    if (fieldName === 'modelId' || fieldName === 'model' || fieldName === 'modelKey') {
+    // active_model: Mistral Vibe meta.json config.active_model
+    if (fieldName === 'modelId' || fieldName === 'model' || fieldName === 'modelKey' || fieldName === 'active_model') {
       addModel(set, value);
     }
     return;
@@ -302,6 +339,21 @@ function walkForModels(value, fieldName, set, depth) {
   }
   if (typeof value === 'object') {
     for (const [k, v] of Object.entries(value)) { walkForModels(v, k, set, depth - 1); }
+  }
+}
+
+/**
+ * Extract model IDs from Mistral Vibe's model_catalog_cache.json:
+ * { <cache key>: { payload: { models: [{ id, aliases: [] }] } } }.
+ * Aliases are included: a session can record either spelling.
+ */
+function extractFromVibeCatalog(obj, set) {
+  for (const entry of Object.values(obj ?? {})) {
+    const models = Array.isArray(entry?.payload?.models) ? entry.payload.models : [];
+    for (const m of models) {
+      addModel(set, m?.id);
+      for (const alias of (Array.isArray(m?.aliases) ? m.aliases : [])) { addModel(set, alias); }
+    }
   }
 }
 
@@ -371,6 +423,10 @@ function extractModelsFromContent(filePath, raw) {
   let parsed;
   try { parsed = JSON.parse(raw); } catch { parsed = undefined; }
 
+  if (parsed !== undefined && path.basename(filePath) === 'model_catalog_cache.json') {
+    extractFromVibeCatalog(parsed, set);
+    return set;
+  }
   if (parsed !== undefined) {
     extractFromJsonSession(parsed, set);
     return set;
@@ -517,7 +573,7 @@ async function main() {
   // Human-readable output
   if (unknownModels.length > 0) {
     console.log(`UNKNOWN models (found in logs, missing from modelPricing.json)`);
-    console.log(`  These fall back to gpt-4o-mini pricing — consider adding them.\n`);
+    console.log(`  These are priced at $0, so their sessions show no cost — consider adding them.\n`);
     for (const { model, platforms } of unknownModels) {
       console.log(`  ⚠  ${model}`);
       console.log(`     seen in: ${platforms.join(', ')}`);
