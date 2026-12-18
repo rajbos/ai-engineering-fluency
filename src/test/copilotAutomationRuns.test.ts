@@ -173,3 +173,37 @@ test('CopilotAutomationRunsAccess: session automations become scheduled tasks wi
 	const runs = await access.getAutomationRuns();
 	assert.equal(runs.has(AUTO_SESSION), false, 'the shared session is not a run: typing into it later must not count as one');
 });
+
+test('CopilotAutomationRunsAccess: session automations are listed without the optional run and project tables', async (t) => {
+	const { DatabaseSync } = require('node:sqlite') as typeof import('node:sqlite');
+	const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-session-automations-min-'));
+	const dbPath = path.join(tmpDir, 'data.db');
+	const db = new DatabaseSync(dbPath);
+	db.exec(`CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT);
+		CREATE TABLE session_automations (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, prompt TEXT NOT NULL, interval TEXT NOT NULL,
+			every_minutes INTEGER, schedule_hour INTEGER NOT NULL DEFAULT 9, schedule_minute INTEGER NOT NULL DEFAULT 0, cron_expression TEXT,
+			last_run_at TEXT, next_run_at TEXT, updated_at TEXT, name TEXT, owner_session_id TEXT, paused_at TEXT);
+		INSERT INTO session_automations (id, session_id, prompt, interval, name, owner_session_id) VALUES ('a1', '${AUTO_SESSION}', 'p', 'daily', 'Sweep', '${OWNER}');`);
+	db.close();
+	const access = new CopilotAutomationRunsAccess(dbPath);
+	t.after(() => { access.dispose(); fs.rmSync(tmpDir, { recursive: true, force: true }); });
+	const [only] = (await access.getAutomations()).filter(a => a.sessionId === AUTO_SESSION);
+	assert.equal(only.name, 'Sweep');
+	assert.equal(only.project, null, 'no project table: no project, but the automation is still listed');
+	assert.deepEqual(only.recentRuns, []);
+});
+
+test('CopilotAutomationRunsAccess: rows committed to the WAL are visible while the app holds data.db open', async (t) => {
+	const { DatabaseSync } = require('node:sqlite') as typeof import('node:sqlite');
+	const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-projects-wal-'));
+	const dbPath = path.join(tmpDir, 'data.db');
+	const writer = new DatabaseSync(dbPath);
+	writer.exec(`PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
+		CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT);
+		CREATE TABLE persistent_projects (session_id TEXT PRIMARY KEY);`);
+	writer.exec(`INSERT INTO sessions VALUES ('${OWNER}', 'WAL project'); INSERT INTO persistent_projects VALUES ('${OWNER}');`);
+	const access = new CopilotAutomationRunsAccess(dbPath);
+	t.after(() => { access.dispose(); writer.close(); fs.rmSync(tmpDir, { recursive: true, force: true }); });
+	assert.ok(fs.existsSync(`${dbPath}-wal`) && fs.statSync(`${dbPath}-wal`).size > 0, 'the rows are still only in the WAL');
+	assert.equal((await access.getProjectMemberships()).get(OWNER)?.projectName, 'WAL project');
+});

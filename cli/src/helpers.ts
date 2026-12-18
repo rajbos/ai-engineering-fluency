@@ -954,7 +954,7 @@ export async function calculateUsageAnalysisStats(sessionFiles: string[], option
 		}
 	}
 
-	attachProjectLatestChildren(projectStats);
+	await attachProjectLatestChildren(projectStats);
 
 	// Multi-agent parent sessions for the last-30-days period plus the daily Agentic trend,
 	// from the same shared MultiAgentSource list the extension uses (Hermes state.db, Vibe
@@ -987,7 +987,7 @@ export async function calculateUsageAnalysisStats(sessionFiles: string[], option
 		todaySessions: todaySessions.sort((a, b) => b.interactions - a.interactions),
 		recentSessions: buildRecentSessionBuckets(recentSessionItems, now),
 		...(agenticDailyTrend ? { agenticDailyTrend } : {}),
-		...withCopilotProjects(buildCliCopilotProjectInsights(projectSources, projectStats.sessionsById, modelPricing, now)),
+		...withCopilotProjects(buildCliCopilotProjectInsights(projectSources, projectStats.sessionsById, modelPricing, now, projectStats.childFiles)),
 		...(options.includeRepeatedTasks ? { repeatedTasks: buildRepeatedTaskReport(repeatedTaskSources, { scheduledTaskDefinitions }) } : {}),
 	};
 }

@@ -18,14 +18,15 @@ import type { CopilotProjectInsight, SessionPeriodSliceInfo, SessionRelationRef,
 
 // ── Recent Sessions rows ───────────────────────────────────────────────────
 
-type ProjectRef = { role: 'coordinator' | 'child'; name: string };
+type ProjectRef = { role: 'coordinator' | 'child'; name: string; id: string };
 
 /** The row's project membership, validated (rows come from the host payload). */
 export function sessionProject(s: TodaySessionSummary): ProjectRef | null {
 	const p = s.project as unknown as Record<string, unknown> | undefined;
 	if (!p || typeof p !== 'object') { return null; }
 	if ((p.role !== 'coordinator' && p.role !== 'child') || typeof p.projectName !== 'string' || !p.projectName) { return null; }
-	return { role: p.role, name: p.projectName };
+	if (typeof p.projectSessionId !== 'string' || !p.projectSessionId) { return null; }
+	return { role: p.role, name: p.projectName, id: p.projectSessionId };
 }
 
 const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
@@ -116,24 +117,27 @@ export function projectDurationCell(s: TodaySessionSummary): { html: string; tit
 
 // ── Recent Sessions filter ─────────────────────────────────────────────────
 
-/** Active Project pill filters (project names). Empty set means "no filter". */
+/** Active Project pill filters (coordinator session ids; names can repeat). Empty set means "no filter". */
 export const sessionFilterProjects: Set<string> = new Set();
 
 export function sessionMatchesProjectFilter(s: TodaySessionSummary): boolean {
 	if (sessionFilterProjects.size === 0) { return true; }
 	const project = sessionProject(s);
-	return !!project && sessionFilterProjects.has(project.name);
+	return !!project && sessionFilterProjects.has(project.id);
 }
 
 /** Project pill options (coordinator and children counted together), most sessions first. */
 export function projectFilterOptions(sessions: readonly TodaySessionSummary[]): SessionFilterOption[] {
-	const counts = new Map<string, number>();
+	const byId = new Map<string, { label: string; count: number }>();
 	for (const s of sessions) {
 		const project = sessionProject(s);
-		if (project) { counts.set(project.name, (counts.get(project.name) ?? 0) + 1); }
+		if (!project) { continue; }
+		const entry = byId.get(project.id) ?? { label: project.name, count: 0 };
+		entry.count++;
+		byId.set(project.id, entry);
 	}
-	return [...counts.entries()]
-		.map(([value, count]) => ({ value, label: value, count }))
+	return [...byId.entries()]
+		.map(([value, { label, count }]) => ({ value, label, count }))
 		.sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
 }
 

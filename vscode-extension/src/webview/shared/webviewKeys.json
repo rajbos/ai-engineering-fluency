@@ -1469,5 +1469,8 @@
   "usage.scheduledAutomations.column.runSession",
   "usage.scheduledAutomations.runSessionTooltip",
   "usage.scheduledAutomations.lastResultTooltip",
-  "usage.sessions.openViewerTooltip"
+  "usage.sessions.openViewerTooltip",
+  "logviewer.summary.parent",
+  "logviewer.summary.children",
+  "logviewer.summary.moreChildren"
 ]

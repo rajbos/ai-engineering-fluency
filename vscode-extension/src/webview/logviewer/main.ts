@@ -810,15 +810,15 @@ function childrenHierarchyLine(data: SessionLogData, childCount: number): string
 		const latest = i === 0 && when ? ` <span class="hierarchy-child-latest" style="color: var(--vscode-descriptionForeground);">(${escapeHtml(localizeFormat('logviewer.summary.latestChild', when))})</span>` : '';
 		return `<span class="hierarchy-child-name"${when ? ` title="${escapeHtml(when)}"` : ''}>${escapeHtml(c.name)}</span>${latest}`;
 	}).join(', ');
-	const moreHtml = more > 0 ? ` <span style="color: var(--vscode-descriptionForeground);">+${more} more</span>` : '';
-	return `<div class="hierarchy-line hierarchy-children-line">↓ Children (${childCount}): ${childItems}${moreHtml}</div>`;
+	const moreHtml = more > 0 ? ` <span style="color: var(--vscode-descriptionForeground);">${escapeHtml(localizeFormat('logviewer.summary.moreChildren', more))}</span>` : '';
+	return `<div class="hierarchy-line hierarchy-children-line">↓ ${escapeHtml(localizeFormat('logviewer.summary.children', childCount))}: ${childItems}${moreHtml}</div>`;
 }
 
 function buildHierarchyCard(data: SessionLogData): string {
 	const childCount = data.totalChildCount ?? data.childInfo?.length ?? 0;
 	const parts: string[] = [];
 	if (data.parentInfo) {
-		parts.push(`<div class="hierarchy-line hierarchy-parent-line">↑ Parent: <strong>${escapeHtml(data.parentInfo.name)}</strong></div>`);
+		parts.push(`<div class="hierarchy-line hierarchy-parent-line">↑ ${escapeHtml(localize('logviewer.summary.parent'))}: <strong>${escapeHtml(data.parentInfo.name)}</strong></div>`);
 	}
 	const projectLine = projectHierarchyLine(data);
 	if (projectLine) { parts.push(projectLine); }

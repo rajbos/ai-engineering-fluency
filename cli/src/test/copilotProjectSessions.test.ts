@@ -83,6 +83,12 @@ test('dailyRollupsFromCliData: one rollup per attributed day; hasCopilotCliSessi
 		modelUsage: { m: { inputTokens: 300, outputTokens: 100, sessions: 1 } },
 	});
 	assert.deepEqual(Object.keys(rollups).sort(), ['2026-12-01', '2026-12-18']);
+	const counted = dailyRollupsFromCliData({
+		dailyFractions: { '2026-12-01': 0.99, '2026-12-18': 0.01 }, tokens: 1000, actualTokens: 1000, thinkingTokens: 0, interactions: 100,
+		modelUsage: { m: { inputTokens: 900, outputTokens: 100, sessions: 1 } }, dailyInteractions: { '2026-12-01': 1, '2026-12-18': 99 },
+	});
+	assert.equal(counted['2026-12-18'].interactions, 99, 'token-share fractions (oversized logs) use the counted turns per day');
+	assert.equal(counted['2026-12-01'].interactions, 1);
 	assert.equal(rollups['2026-12-01'].interactions, 3);
 	assert.equal(rollups['2026-12-18'].tokens, 100);
 	assert.equal(hasCopilotCliSessionId(path.join('/h/.copilot/session-state', COORD, 'events.jsonl')), true);

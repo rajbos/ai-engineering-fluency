@@ -2018,5 +2018,8 @@
   "usage.scheduledAutomations.column.runSession": "会话费用",
   "usage.scheduledAutomations.runSessionTooltip": "每次运行都在同一个长期会话中进行：使用了 {0} 天，{1} 个令牌，{2} 次自动上下文压缩。点击“打开”查看。",
   "usage.scheduledAutomations.lastResultTooltip": "最近一次运行的回复：{0}",
-  "usage.sessions.openViewerTooltip": "在查看器中打开会话“{0}”"
+  "usage.sessions.openViewerTooltip": "在查看器中打开会话“{0}”",
+  "logviewer.summary.parent": "父会话",
+  "logviewer.summary.children": "子会话（{0}）",
+  "logviewer.summary.moreChildren": "还有 {0} 个"
 }

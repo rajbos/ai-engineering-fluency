@@ -89,6 +89,8 @@ test('scaleUsageAnalysisToSlice: scales additive counters, drops duration, shape
 	const scaled = scaleUsageAnalysisToSlice(analysis(), 0.1);
 	assert.equal(scaled.toolCalls.total, 10);
 	assert.deepEqual(scaled.toolCalls.byTool, { view: 6, edit: 4 });
+	const tenOnce = scaleUsageAnalysisToSlice({ ...analysis(), toolCalls: { total: 10, byTool: Object.fromEntries([...'abcdefghij'].map(k => [k, 1])) } }, 0.1);
+	assert.equal(Object.values(tenOnce.toolCalls.byTool).reduce((a, b) => a + b, 0), tenOnce.toolCalls.total, 'parts add up to the scaled total');
 	assert.equal(scaled.toolCalls.latencyByTool, undefined);
 	assert.equal(scaled.mcpTools.total, 2);
 	assert.deepEqual(scaled.mcpTools.byServer, { github: 2 });
@@ -103,7 +105,7 @@ test('scaleUsageAnalysisToSlice: scales additive counters, drops duration, shape
 test('sessionDataForSlice: replaces the whole-session totals with the slice', () => {
 	const data = coordinator();
 	const slice = sliceSessionToWindow(data, { startKey: '2026-12-18' })!;
-	const sliced = sessionDataForSlice(data, slice);
+	const sliced = sessionDataForSlice({ ...data, maxRequestInputTokens: 250_000 }, slice);
 	assert.equal(sliced.interactions, 10);
 	assert.equal(sliced.tokens, 100);
 	assert.equal(sliced.copilotExactCostDollars, 1);
@@ -111,6 +113,7 @@ test('sessionDataForSlice: replaces the whole-session totals with the slice', ()
 	assert.equal(sliced.subAgentCalls, 1);
 	assert.equal(sliced.truncationCount, 0);
 	assert.equal(sliced.firstInteraction, data.firstInteraction, 'identity fields are kept');
+	assert.equal(sliced.maxRequestInputTokens, undefined, 'the lifetime request peak is not the period\'s');
 	assert.equal(data.interactions, 100, 'the original is not mutated');
 });
 

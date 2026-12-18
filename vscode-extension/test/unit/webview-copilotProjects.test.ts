@@ -66,13 +66,16 @@ test('projectDurationCell: active days with lifetime in the tooltip, only for sl
 });
 
 test('project filter: options count coordinator and children together; filter keeps only that project', () => {
-	assert.deepEqual(projectFilterOptions([coordinatorRow, childRow, plainRow]), [{ value: 'AI Fluency <setup>', label: 'AI Fluency <setup>', count: 2 }]);
+	assert.deepEqual(projectFilterOptions([coordinatorRow, childRow, plainRow]), [{ value: 'c1', label: 'AI Fluency <setup>', count: 2 }]);
+	const sameName = row({ project: { role: 'coordinator', projectSessionId: 'c2', projectName: 'AI Fluency <setup>' } });
+	assert.equal(projectFilterOptions([coordinatorRow, sameName]).length, 2, 'two projects with one name stay two pills');
 	assert.equal(sessionMatchesProjectFilter(plainRow), true, 'no filter, everything matches');
-	sessionFilterProjects.add('AI Fluency <setup>');
+	sessionFilterProjects.add('c1');
 	try {
 		assert.equal(sessionMatchesProjectFilter(coordinatorRow), true);
 		assert.equal(sessionMatchesProjectFilter(childRow), true);
 		assert.equal(sessionMatchesProjectFilter(plainRow), false);
+		assert.equal(sessionMatchesProjectFilter(sameName), false, 'a same-named project is not selected');
 	} finally {
 		sessionFilterProjects.clear();
 	}

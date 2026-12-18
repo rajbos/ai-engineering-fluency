@@ -74,6 +74,11 @@ export interface SessionData {
 	subAgentCalls?: number;
 	/** Automatic context compactions (Copilot CLI, the larger of compactions and truncations); absent when none. */
 	compactionCount?: number;
+	/**
+	 * Turns per local day, when `dailyFractions` are token shares rather than turn shares (an
+	 * oversized Copilot CLI log is split by its usage records). Absent otherwise.
+	 */
+	dailyInteractions?: Record<string, number>;
 	viewAttributesResolved?: true;
 	/**
 	 * DB-backed sessions: the session's own last-activity time the view attributes were derived

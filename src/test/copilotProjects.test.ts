@@ -110,3 +110,16 @@ test('getProjectMemberships: the session a project\'s automation runs in is one 
 	const [main] = await access.getProjects();
 	assert.ok(main.children.some(c => c.sessionId === LONE));
 });
+
+test('getProjectMemberships: assigned children survive a data.db without workspace back-links', async (t) => {
+	const fixture = createProjectDbFixture();
+	const { DatabaseSync } = require('node:sqlite') as typeof import('node:sqlite');
+	const db = new DatabaseSync(fixture.dbPath);
+	db.exec('ALTER TABLE workspaces DROP COLUMN coordinating_creator_session_id;');
+	db.close();
+	const access = new CopilotAutomationRunsAccess(fixture.dbPath);
+	t.after(() => { access.dispose(); fixture.cleanup(); });
+	const memberships = await access.getProjectMemberships();
+	assert.equal(memberships.get(CHILD_OLD)?.role, 'child', 'assignments are read on their own');
+	assert.equal(memberships.get(CHILD_WS)?.role, 'child', 'the assignment through a child workspace still counts');
+});

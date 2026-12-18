@@ -1,6 +1,9 @@
 import test from 'node:test';
 import * as assert from 'node:assert/strict';
-import { buildCopilotProjectInsights, countSessionCompactions, latestProjectChild } from '../copilotProjectInsights';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { buildCopilotProjectInsights, copilotSessionEventsPath, countSessionCompactions, latestProjectChild, resolveLatestChildFiles } from '../copilotProjectInsights';
 import type { CopilotProjectRecord, SessionFileCache } from '../types';
 
 const COORD = 'c0000000-0000-4000-8000-000000000001';
@@ -79,4 +82,18 @@ test('countSessionCompactions: Copilot CLI truncations plus Claude auto-compacts
 test('countSessionCompactions: Copilot CLI compactions and the truncations inside them are not added up', () => {
 	assert.equal(countSessionCompactions({ compactionCount: 3, truncationCount: 2 }), 3);
 	assert.equal(countSessionCompactions({ truncationCount: 2 }), 2, 'older logs without compaction events still count truncations');
+});
+
+test('resolveLatestChildFiles: a latest child outside the analysed sessions links to its event log when it exists', async (t) => {
+	const home = fs.mkdtempSync(path.join(os.tmpdir(), 'latest-child-'));
+	t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+	const file = copilotSessionEventsPath(CHILD_B, home);
+	fs.mkdirSync(path.dirname(file), { recursive: true });
+	fs.writeFileSync(file, '');
+	const missing = record({ sessionId: 'other', children: [{ ...record().children[1], sessionId: 'gone' }] });
+	const files = await resolveLatestChildFiles([record(), missing], new Map(), home);
+	assert.deepEqual([...files.entries()], [[CHILD_B, file]]);
+	assert.equal(latestProjectChild(record(), { sessionsById: new Map(), childFiles: files })?.sessionFile, file);
+	const analysed = new Map([[CHILD_B, { file: '/analysed', sessionData: session(1, 1) }]]);
+	assert.equal((await resolveLatestChildFiles([record()], analysed, home)).size, 0, 'an analysed child needs no lookup');
 });

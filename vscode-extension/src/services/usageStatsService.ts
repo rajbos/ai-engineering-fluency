@@ -8,7 +8,7 @@ import builtinCommandDescriptionsData from '../../../src/builtinCommandDescripti
 import type { ClaudeCodeDataAccess } from '../../../src/claudecode';
 import type { ClaudeDesktopDataAccess } from '../../../src/claudedesktop';
 import { automationRunName } from '../../../src/copilotAutomationRuns';
-import { buildCopilotProjectInsights, latestProjectChild, type AnalysedProjectSession } from '../../../src/copilotProjectInsights';
+import { buildCopilotProjectInsights, latestProjectChild, resolveLatestChildFiles, type AnalysedProjectSession } from '../../../src/copilotProjectInsights';
 import { extractCopilotCliSessionId } from '../../../src/copilotCliOtel';
 import { canSliceSession, lifetimeActiveDays, sessionDataForSlice, sliceSessionToWindow, type DayKeyWindow, type SessionWindowSlice } from '../../../src/sessionWindowSlice';
 import {
@@ -607,8 +607,8 @@ export class UsageStatsService {
 	/** Collect activity key + tier presence per Copilot CLI session uuid in the loaded window. */
 	private _collectCliSessionEntries(
 		usageResults: ({ sessionFile: string; sessionData: SessionFileCache; mtime: number } | null | undefined)[],
-	): Map<string, { activityKey: string; hadTier: boolean; hasContextSignal: boolean; compacted: boolean }> {
-		const entries = new Map<string, { activityKey: string; hadTier: boolean; hasContextSignal: boolean; compacted: boolean }>();
+	): Map<string, { activityKey: string; hadTier: boolean; hasContextSignal: boolean; compacted: boolean; result: { sessionFile: string; sessionData: SessionFileCache } }> {
+		const entries = new Map<string, { activityKey: string; hadTier: boolean; hasContextSignal: boolean; compacted: boolean; result: { sessionFile: string; sessionData: SessionFileCache } }>();
 		for (const r of usageResults) {
 			if (!r || r.sessionData.interactions === 0) { continue; }
 			const uuid = this.host.diagnosticsPanel.extractCopilotCliUuid(r.sessionFile);
@@ -618,9 +618,33 @@ export class UsageStatsService {
 				hadTier: !!r.sessionData.contextTier,
 				hasContextSignal: this._hasContextSignal(r.sessionData),
 				compacted: this._sessionCompactionEvents(r.sessionData) > 0,
+				result: r,
 			});
 		}
 		return entries;
+	}
+
+	/**
+	 * The periods a session's data.db context row is folded into, each with the flags for what that
+	 * period counted of it: the whole session normally, a Project session's slice for its own days.
+	 */
+	private _contextPeriodsFor(
+		entry: { activityKey: string; hadTier: boolean; hasContextSignal: boolean; compacted: boolean; result: { sessionFile: string; sessionData: SessionFileCache } },
+		periods: { todayStats: UsageAnalysisPeriod; last30DaysStats: UsageAnalysisPeriod; monthStats: UsageAnalysisPeriod; lastMonthStats: UsageAnalysisPeriod; todayUtcKey: string; last30DaysUtcStartKey: string; monthUtcStartKey: string; lastMonthUtcStartKey: string; lastMonthUtcEndKey: string },
+	): { period: UsageAnalysisPeriod; hadTier: boolean; hasContextSignal: boolean; compacted: boolean }[] {
+		if (!this.projectMembershipFor(entry.result.sessionFile) || !canSliceSession(entry.result.sessionData)) {
+			return this._periodsForActivityKey(entry.activityKey, periods).map(period => ({ period, hadTier: entry.hadTier, hasContextSignal: entry.hasContextSignal, compacted: entry.compacted }));
+		}
+		const windows: { period: UsageAnalysisPeriod; window: DayKeyWindow }[] = [
+			{ period: periods.last30DaysStats, window: { startKey: periods.last30DaysUtcStartKey } },
+			{ period: periods.monthStats, window: { startKey: periods.monthUtcStartKey } },
+			{ period: periods.lastMonthStats, window: { startKey: periods.lastMonthUtcStartKey, endKey: periods.lastMonthUtcEndKey } },
+			{ period: periods.todayStats, window: { startKey: periods.todayUtcKey, endKey: periods.todayUtcKey } },
+		];
+		return windows.flatMap(({ period, window }) => {
+			const data = this.projectWindowData(entry.result, window);
+			return data ? [{ period, hadTier: !!data.contextTier, hasContextSignal: this._hasContextSignal(data), compacted: this._sessionCompactionEvents(data) > 0 }] : [];
+		});
 	}
 
 	/** Index session summaries by Copilot CLI uuid, using this class's path parser. */
@@ -666,9 +690,9 @@ export class UsageStatsService {
 			for (const [uuid, info] of contextInfo) {
 				const entry = entries.get(uuid);
 				if (!entry) { continue; }
-				for (const period of this._periodsForActivityKey(entry.activityKey, periods)) {
-					this._mergeDbContextIntoPeriod(period, info, entry.hadTier);
-					this._mergeDbContextPressure(period, info, entry.hasContextSignal, entry.compacted);
+				for (const { period, hadTier, hasContextSignal, compacted } of this._contextPeriodsFor(entry, periods)) {
+					this._mergeDbContextIntoPeriod(period, info, hadTier);
+					this._mergeDbContextPressure(period, info, hasContextSignal, compacted);
 				}
 				for (const session of sessionsByUuid.get(uuid) ?? []) { applyDbContextToSession(session, info); }
 			}
@@ -948,6 +972,7 @@ export class UsageStatsService {
 		this._projectRecords = records;
 		if (!results) { return; }
 		this._projectSessionsById = this.projectSessionsById(results);
+		this._latestChildFiles = await resolveLatestChildFiles(records, this._projectSessionsById);
 		this._copilotProjects = this.buildCopilotProjectInsights(now);
 	}
 
@@ -967,10 +992,12 @@ export class UsageStatsService {
 	}
 
 	private _projectSessionsById?: Map<string, AnalysedProjectSession>;
+	/** Latest children last used before the analysis window, so their Latest link still opens them. */
+	private _latestChildFiles = new Map<string, string>();
 
 	private latestChildOf(coordinatorId: string): SessionRelationRef | undefined {
 		const record = this._projectRecords.find(p => p.sessionId === coordinatorId);
-		return record ? latestProjectChild(record, { sessionsById: this._projectSessionsById ?? new Map() }) : undefined;
+		return record ? latestProjectChild(record, { sessionsById: this._projectSessionsById ?? new Map(), childFiles: this._latestChildFiles }) : undefined;
 	}
 
 	/**
@@ -1072,6 +1099,7 @@ export class UsageStatsService {
 		if (this._projectRecords.length === 0) { return []; }
 		return buildCopilotProjectInsights(this._projectRecords, {
 			sessionsById: this._projectSessionsById ?? new Map(),
+			childFiles: this._latestChildFiles,
 			sessionCost: data => data.copilotExactCostDollars ?? this.host.calculateEstimatedCost(data.modelUsage || {}),
 			compactions: data => this._sessionCompactionEvents(data),
 			now,

@@ -9,7 +9,7 @@
 import * as fs from 'fs';
 import { CopilotAutomationRunsAccess, getCopilotAppDataDbPath } from '../../src/copilotAutomationRuns';
 import { extractCopilotCliSessionId } from '../../src/copilotCliOtel';
-import { buildCopilotProjectInsights, countSessionCompactions, latestProjectChild, type AnalysedProjectSession } from '../../src/copilotProjectInsights';
+import { buildCopilotProjectInsights, countSessionCompactions, latestProjectChild, resolveLatestChildFiles, type AnalysedProjectSession } from '../../src/copilotProjectInsights';
 import type { RecentSessionBucketItem } from '../../src/recentSessions';
 import { sessionContributesToTotals, sessionCountsAsSession } from '../../src/sessionCounting';
 import { canSliceSession, sessionDataForSlice, sliceSessionToWindow, type DayKeyWindow } from '../../src/sessionWindowSlice';
@@ -59,7 +59,7 @@ export function projectMembershipFor(file: string, memberships: ReadonlyMap<stri
 }
 
 /** Per-day rollups from the CLI parse's `dailyFractions` (the attribution the extension's cache uses). */
-export function dailyRollupsFromCliData(data: Pick<SessionData, 'dailyFractions' | 'tokens' | 'actualTokens' | 'thinkingTokens' | 'interactions' | 'modelUsage'>): Record<string, DailyRollupEntry> {
+export function dailyRollupsFromCliData(data: Pick<SessionData, 'dailyFractions' | 'tokens' | 'actualTokens' | 'thinkingTokens' | 'interactions' | 'modelUsage' | 'dailyInteractions'>): Record<string, DailyRollupEntry> {
 	const interactions = Math.max(0, data.interactions);
 	const dailyRollups: Record<string, DailyRollupEntry> = {};
 	for (const [dayKey, fraction] of Object.entries(data.dailyFractions)) {
@@ -68,7 +68,10 @@ export function dailyRollupsFromCliData(data: Pick<SessionData, 'dailyFractions'
 			tokens: Math.round(data.tokens * fraction),
 			actualTokens: Math.round(data.actualTokens * fraction),
 			thinkingTokens: Math.round(data.thinkingTokens * fraction),
-			interactions: Math.max(1, Math.round(Math.max(1, interactions) * fraction)),
+			// Counted turns when the fractions are token shares (oversized logs), else the turn share.
+			interactions: data.dailyInteractions
+				? data.dailyInteractions[dayKey] ?? 0
+				: Math.max(1, Math.round(Math.max(1, interactions) * fraction)),
 			modelUsage: scaleModelUsage(data.modelUsage, fraction),
 		};
 	}
@@ -151,8 +154,35 @@ export function projectSliceRow(
 }
 
 /**
+ * Merge one period's slice of a Project session into that period. Returns whether it counted as a
+ * session there and whether it was a Delegation session (counted into `delegationSessions`, like the
+ * regular path in helpers.ts does for the last 30 days, when `countDelegation` is set).
+ */
+function mergeProjectSlice(
+	file: string, sliced: SessionFileCache, editor: string, period: UsageAnalysisPeriod,
+	modelPricing: { [key: string]: ModelPricing }, countDelegation: boolean,
+): { counted: boolean; delegation: boolean } {
+	const tokens = (sliced.actualTokens ?? 0) > 0 ? sliced.actualTokens! : sliced.tokens;
+	if (!sessionContributesToTotals({ tokens, interactions: sliced.interactions, file })) { return { counted: false, delegation: false }; }
+	const counted = sessionCountsAsSession({ tokens, interactions: sliced.interactions, file });
+	const analysis = sliced.usageAnalysis!;
+	const attribution = resolveSessionTaskAttribution(analysis);
+	mergeUsageAnalysis(period, analysis, editor);
+	mergeTaskCategoryCost(period, {
+		tokens, modelUsage: sliced.modelUsage,
+		taskCategory: attribution.taskCategory, taskCategoryShares: attribution.taskCategoryShares,
+		exactCostDollars: sliced.copilotExactCostDollars, sessionWeight: counted ? 1 : 0,
+	}, modelPricing);
+	if (counted) { period.sessions++; }
+	const delegation = countDelegation && counted && attribution.taskCategory === 'Delegation';
+	if (delegation) { period.delegationSessions = (period.delegationSessions ?? 0) + 1; }
+	return { counted, delegation };
+}
+
+/**
  * Merge a Project session into each period with only that period's slice. Returns whether it
- * counted as a session in the last-30-days window (for the multi-agent candidates).
+ * counted as a session in the last-30-days window (for the multi-agent candidates) and how many
+ * Delegation sessions it added there (for the daily Agentic trend).
  */
 export function mergeProjectSessionIntoPeriods(
 	file: string, cache: SessionFileCache, editor: string, periods: CliProjectPeriods, modelPricing: { [key: string]: ModelPricing },
@@ -162,27 +192,10 @@ export function mergeProjectSessionIntoPeriods(
 	for (const [key, { period, window }] of Object.entries(periods) as [keyof CliProjectPeriods, CliProjectPeriods[keyof CliProjectPeriods]][]) {
 		const slice = sliceSessionToWindow(cache, window);
 		if (!slice) { continue; }
-		const sliced = sessionDataForSlice(cache, slice);
-		const tokens = (sliced.actualTokens ?? 0) > 0 ? sliced.actualTokens! : sliced.tokens;
-		if (!sessionContributesToTotals({ tokens, interactions: sliced.interactions, file })) { continue; }
-		const countsAsSession = sessionCountsAsSession({ tokens, interactions: sliced.interactions, file });
-		const analysis = sliced.usageAnalysis!;
-		const attribution = resolveSessionTaskAttribution(analysis);
-		mergeUsageAnalysis(period, analysis, editor);
-		mergeTaskCategoryCost(period, {
-			tokens, modelUsage: sliced.modelUsage,
-			taskCategory: attribution.taskCategory, taskCategoryShares: attribution.taskCategoryShares,
-			exactCostDollars: sliced.copilotExactCostDollars, sessionWeight: countsAsSession ? 1 : 0,
-		}, modelPricing);
-		if (countsAsSession) { period.sessions++; }
-		if (key === 'last30Days' && countsAsSession) {
-			countedInLast30 = true;
-			// The same Delegation count the regular path in helpers.ts keeps for the last 30 days.
-			if (attribution.taskCategory === 'Delegation') {
-				period.delegationSessions = (period.delegationSessions ?? 0) + 1;
-				delegations++;
-			}
-		}
+		const last30 = key === 'last30Days';
+		const merged = mergeProjectSlice(file, sessionDataForSlice(cache, slice), editor, period, modelPricing, last30);
+		if (last30 && merged.counted) { countedInLast30 = true; }
+		if (merged.delegation) { delegations++; }
 	}
 	return { countedInLast30, delegations };
 }
@@ -198,6 +211,8 @@ export interface CliProjectStats {
 	multiAgentRows: { sessionFile: string; dayKey: string }[];
 	/** Day keys of Delegation sessions counted in the last 30 days (the daily Agentic trend). */
 	delegationDayKeys: string[];
+	/** Latest children last used before the analysis window (see `resolveLatestChildFiles`); set after reading. */
+	childFiles?: Map<string, string>;
 }
 
 /** One parsed session as `calculateUsageAnalysisStats` holds it. */
@@ -212,10 +227,10 @@ export interface CliParsedSession {
 }
 
 /** A coordinator row with its project's most recently active child; other rows unchanged. */
-function withLatestChild(row: TodaySessionSummary | null, stats: Pick<CliProjectStats, 'sources' | 'sessionsById'>): TodaySessionSummary | null {
+function withLatestChild(row: TodaySessionSummary | null, stats: Pick<CliProjectStats, 'sources' | 'sessionsById' | 'childFiles'>): TodaySessionSummary | null {
 	if (!row || row.project?.role !== 'coordinator') { return row; }
 	const record = stats.sources.records.find(r => r.sessionId === row.project!.projectSessionId);
-	const latestChild = record ? latestProjectChild(record, { sessionsById: stats.sessionsById }) : undefined;
+	const latestChild = record ? latestProjectChild(record, { sessionsById: stats.sessionsById, childFiles: stats.childFiles }) : undefined;
 	return latestChild ? { ...row, latestChild } : row;
 }
 
@@ -223,7 +238,8 @@ function withLatestChild(row: TodaySessionSummary | null, stats: Pick<CliProject
  * Today's coordinator rows were built while sessions were still being read: link their latest
  * child now that the session index is complete. Call once after every session was added.
  */
-export function attachProjectLatestChildren(stats: CliProjectStats): void {
+export async function attachProjectLatestChildren(stats: CliProjectStats): Promise<void> {
+	stats.childFiles = await resolveLatestChildFiles(stats.sources.records, stats.sessionsById);
 	for (let i = 0; i < stats.todaySessions.length; i++) {
 		stats.todaySessions[i] = withLatestChild(stats.todaySessions[i], stats)!;
 	}
@@ -260,11 +276,12 @@ export function addProjectSessionToStats(session: CliParsedSession, stats: CliPr
 /** The "Copilot projects" insight rows, from data.db records and the analysed Project sessions. */
 export function buildCliCopilotProjectInsights(
 	sources: CopilotProjectSources, sessionsById: ReadonlyMap<string, AnalysedProjectSession>,
-	modelPricing: { [key: string]: ModelPricing }, now: Date,
+	modelPricing: { [key: string]: ModelPricing }, now: Date, childFiles?: ReadonlyMap<string, string>,
 ): CopilotProjectInsight[] {
 	if (sources.records.length === 0) { return []; }
 	return buildCopilotProjectInsights(sources.records, {
 		sessionsById,
+		childFiles,
 		sessionCost: data => data.copilotExactCostDollars ?? calculateEstimatedCost(data.modelUsage, modelPricing),
 		compactions: countSessionCompactions,
 		now,

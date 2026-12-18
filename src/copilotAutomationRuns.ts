@@ -13,7 +13,10 @@
 /// <reference types="sql.js" />
 import * as os from 'os';
 import * as path from 'path';
+import * as fs from 'fs';
 import { SqlJsFileDbCacheBase, type SqlDatabase } from './utils/sqlJsDbCache';
+import { openSqlJsDatabase } from './utils/sqliteSchemaGuard';
+import { readDbBufferWithWalFingerprint } from './utils/sqliteWal';
 import { extractCopilotCliSessionId } from './copilotCliOtel';
 import { readGitOriginUrl } from './darkFactorySignals';
 import { repoDisplayName } from './repeatedTasks';
@@ -159,13 +162,30 @@ export function queryCopilotAutomations(
  * (`owner_session_id`). The app keeps only the latest run (`session_automation_runs.run_json`).
  */
 const SESSION_AUTOMATIONS_SQL = `
-	SELECT a.id, a.session_id, a.name, a.prompt, a.interval, a.every_minutes, a.schedule_hour, a.schedule_minute,
-	       a.cron_expression, a.last_run_at, a.next_run_at, a.updated_at, a.paused_at,
-	       r.run_json, o.title AS owner_title,
-	       (SELECT 1 FROM persistent_projects p WHERE p.session_id = a.owner_session_id) AS owner_is_project
-	FROM session_automations a
-	LEFT JOIN session_automation_runs r ON r.automation_id = a.id
-	LEFT JOIN sessions o ON o.id = a.owner_session_id`;
+	SELECT a.id, a.session_id, a.owner_session_id, a.name, a.prompt, a.interval, a.every_minutes, a.schedule_hour,
+	       a.schedule_minute, a.cron_expression, a.last_run_at, a.next_run_at, a.updated_at, a.paused_at
+	FROM session_automations a`;
+
+/** The latest run per automation; an optional table, read apart so the inventory never depends on it. */
+const SESSION_AUTOMATION_RUNS_SQL = `SELECT automation_id, run_json FROM session_automation_runs`;
+
+/** Titles of the project coordinators that own automations; optional too. */
+const AUTOMATION_OWNER_PROJECTS_SQL = `
+	SELECT pp.session_id, s.title
+	FROM persistent_projects pp
+	LEFT JOIN sessions s ON s.id = pp.session_id`;
+
+/** id → value from an optional two-column query; empty when the table is missing. */
+function optionalLookup(db: SqlDatabase, sql: string): Map<string, unknown> {
+	const lookup = new Map<string, unknown>();
+	try {
+		const result = db.exec(sql);
+		for (const [key, value] of result.length > 0 ? result[0].values : []) {
+			if (typeof key === 'string') { lookup.set(key, value); }
+		}
+	} catch { /* table missing on this app version */ }
+	return lookup;
+}
 
 const AUTOMATION_NAME_MAX_CHARS = 60;
 
@@ -226,7 +246,14 @@ function toSessionAutomation(r: Row, sessionId: string): ScheduledTaskDefinition
 export function querySessionAutomations(db: SqlDatabase): ScheduledTaskDefinition[] {
 	let found: Row[];
 	try { found = rows(db, SESSION_AUTOMATIONS_SQL); } catch { return []; }
-	return found.flatMap((r): ScheduledTaskDefinition[] => {
+	const runs = optionalLookup(db, SESSION_AUTOMATION_RUNS_SQL);
+	const projects = optionalLookup(db, AUTOMATION_OWNER_PROJECTS_SQL);
+	return found.map((r): Row => {
+		const id = str(r.id);
+		const owner = str(r.owner_session_id);
+		const isProject = owner !== null && projects.has(owner);
+		return { ...r, run_json: id ? runs.get(id) : undefined, owner_is_project: isProject ? 1 : 0, owner_title: isProject ? projects.get(owner) : null };
+	}).flatMap((r): ScheduledTaskDefinition[] => {
 		const sessionId = str(r.session_id);
 		return str(r.id) && sessionId ? [toSessionAutomation(r, sessionId)] : [];
 	});
@@ -244,8 +271,38 @@ export function repositoryFromFolder(folder: string): string | null {
 
 /** Reads automations and their runs from data.db for hosts without their own data.db access (the CLI). */
 export class CopilotAutomationRunsAccess extends SqlJsFileDbCacheBase {
+	/** The last WAL-merged snapshot and the db+WAL fingerprint it reflects (`null` key: not settled). */
+	private _snapshot: { db: SqlDatabase; key: string | null } | null = null;
+
 	constructor(private readonly dbPath: string = getCopilotAppDataDbPath()) {
 		super();
+	}
+
+	/**
+	 * data.db with its pending WAL frames merged in. The Copilot app keeps the file open in WAL mode,
+	 * so a plain read can miss committed rows (a new project, its children), which would put a
+	 * project's whole life back under Today. Re-read only when the db or WAL changed.
+	 */
+	protected override async getDb(dbPath: string): Promise<SqlDatabase | null> {
+		try {
+			const [db, wal] = await Promise.all([fs.promises.stat(dbPath), fs.promises.stat(`${dbPath}-wal`).catch(() => null)]);
+			const key = `${db.mtimeMs}:${db.size}:${wal?.mtimeMs ?? 0}:${wal?.size ?? 0}`;
+			if (this._snapshot && this._snapshot.key === key) { return this._snapshot.db; }
+			const read = await readDbBufferWithWalFingerprint(dbPath);
+			const fresh = openSqlJsDatabase(await this.initSqlJs(), read.buffer);
+			if (this._snapshot) { this.closeDb(this._snapshot.db); }
+			// A WAL-blind read is used once but never kept as current.
+			this._snapshot = { db: fresh, key: read.walIncluded ? `${read.dbMtimeMs}:${read.dbSize}:${read.walMtimeMs}:${read.walSize}` : null };
+			return fresh;
+		} catch {
+			return null;
+		}
+	}
+
+	override dispose(): void {
+		if (this._snapshot) { this.closeDb(this._snapshot.db); }
+		this._snapshot = null;
+		super.dispose();
 	}
 
 	async getAutomationRuns(): Promise<Map<string, string>> {

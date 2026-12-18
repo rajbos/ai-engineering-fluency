@@ -98,12 +98,19 @@ const scale = (value: number, fraction: number): number => Math.round(value * fr
  */
 function scaleCounts<T extends { [key: string]: number }>(counts: T | undefined, fraction: number): T | undefined {
 	if (!counts) { return undefined; }
-	const scaled: { [key: string]: number } = {};
-	for (const [key, value] of Object.entries(counts)) {
-		if (typeof value !== 'number') { continue; }
-		const n = scale(value, fraction);
-		if (n > 0) { scaled[key] = n; }
+	const entries = Object.entries(counts).filter((e): e is [string, number] => typeof e[1] === 'number' && Number.isFinite(e[1]));
+	// Largest-remainder rounding: the parts add up to the scaled total, as the period's own total does
+	// (ten tools used once in a 10% slice give one call to one tool, not a total of 1 over zero tools).
+	const target = scale(entries.reduce((sum, [, v]) => sum + v, 0), fraction);
+	const exact = entries.map(([key, v]) => ({ key, exact: v * fraction, n: Math.floor(v * fraction) }));
+	let remaining = target - exact.reduce((sum, e) => sum + e.n, 0);
+	for (const e of [...exact].sort((a, b) => (b.exact - b.n) - (a.exact - a.n) || a.key.localeCompare(b.key))) {
+		if (remaining <= 0) { break; }
+		e.n++;
+		remaining--;
 	}
+	const scaled: { [key: string]: number } = {};
+	for (const e of exact) { if (e.n > 0) { scaled[e.key] = e.n; } }
 	return scaled as T;
 }
 
@@ -217,6 +224,8 @@ export function sessionDataForSlice(sessionData: SessionFileCache, slice: Sessio
 		usageAnalysis: sessionData.usageAnalysis ? scaleUsageAnalysisToSlice(sessionData.usageAnalysis, slice.fraction) : undefined,
 		subAgentCalls: sessionData.subAgentCalls ? scale(sessionData.subAgentCalls, slice.fraction) : undefined,
 		truncationCount: sessionData.truncationCount ? scale(sessionData.truncationCount, slice.fraction) : undefined,
+		// The largest single request is a lifetime peak; a slice cannot say whether it fell inside it.
+		maxRequestInputTokens: undefined,
 		compactionCount: sessionData.compactionCount ? scale(sessionData.compactionCount, slice.fraction) : undefined,
 	};
 }

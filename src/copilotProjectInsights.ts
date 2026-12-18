@@ -7,6 +7,9 @@
  * Editor-neutral: hosts pass the analysed sessions and the cost / compaction functions they
  * already use for every other session, so the numbers match the rest of the views.
  */
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import { computeSessionTotalTokens } from './statsHelpers';
 import { lifetimeActiveDays } from './sessionWindowSlice';
 import type { CopilotProjectInsight, CopilotProjectRecord, SessionFileCache, SessionRelationRef } from './types';
@@ -20,6 +23,8 @@ export interface AnalysedProjectSession {
 export interface CopilotProjectInsightDeps {
 	/** Analysed sessions by lowercase-insensitive session UUID. */
 	sessionsById: ReadonlyMap<string, AnalysedProjectSession>;
+	/** Event logs of latest children outside the analysis window, by UUID (see {@link resolveLatestChildFiles}). */
+	childFiles?: ReadonlyMap<string, string>;
 	/** Session cost in USD: exact when the provider reports it, else estimated. */
 	sessionCost: (sessionData: SessionFileCache) => number;
 	/** Automatic context compactions recorded in a session. */
@@ -61,15 +66,44 @@ export function countSessionCompactions(sessionData: Pick<SessionFileCache, 'tru
 		+ (sessionData.usageAnalysis?.toolCalls.byTool['__auto_compact__'] ?? 0);
 }
 
+/** Where the Copilot CLI keeps a session's event log. */
+export function copilotSessionEventsPath(sessionId: string, home: string = os.homedir()): string {
+	return path.join(home, '.copilot', 'session-state', sessionId, 'events.jsonl');
+}
+
+/**
+ * Event-log paths of each project's latest child that is not among the analysed sessions (it was
+ * last used before the analysis window), so the Latest link still opens it. Children whose log
+ * is gone (or that live only in `session-store.db`) are left out and render as plain text.
+ */
+export async function resolveLatestChildFiles(
+	records: readonly CopilotProjectRecord[],
+	sessionsById: ReadonlyMap<string, AnalysedProjectSession>,
+	home: string = os.homedir(),
+): Promise<Map<string, string>> {
+	const files = new Map<string, string>();
+	await Promise.all(records.map(async record => {
+		const child = record.children[0];
+		if (!child || sessionsById.has(child.sessionId) || sessionsById.has(child.sessionId.toLowerCase())) { return; }
+		const file = copilotSessionEventsPath(child.sessionId, home);
+		try {
+			await fs.promises.access(file);
+			files.set(child.sessionId, file);
+		} catch { /* no local event log */ }
+	}));
+	return files;
+}
+
 /** The project's most recently active child, linked to its session file when analysed. */
-export function latestProjectChild(record: CopilotProjectRecord, deps: Pick<CopilotProjectInsightDeps, 'sessionsById'>): SessionRelationRef | undefined {
+export function latestProjectChild(record: CopilotProjectRecord, deps: Pick<CopilotProjectInsightDeps, 'sessionsById' | 'childFiles'>): SessionRelationRef | undefined {
 	const child = record.children[0];
 	if (!child) { return undefined; }
 	const analysed = deps.sessionsById.get(child.sessionId) ?? deps.sessionsById.get(child.sessionId.toLowerCase());
+	const sessionFile = analysed?.file ?? deps.childFiles?.get(child.sessionId);
 	return {
 		uuid: child.sessionId,
 		name: child.title || analysed?.sessionData.title || child.sessionId,
-		...(analysed ? { sessionFile: analysed.file } : {}),
+		...(sessionFile ? { sessionFile } : {}),
 		...(child.lastActivity ? { lastActivity: child.lastActivity } : {}),
 	};
 }

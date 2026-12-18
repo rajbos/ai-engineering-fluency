@@ -32,24 +32,28 @@ function rows(db: SqlDatabase, sql: string, params: (string | number)[] = []): R
 const str = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
 
-/** Every (coordinator, child) pair, from assignments and from children's workspace back-links. */
-const PROJECT_CHILD_PAIRS_SQL = `
-	SELECT a.coordinator_session_id AS coordinator, COALESCE(a.child_session_id, cw.session_id) AS child
+/** Columns every child query returns: the pair plus the child's session row. */
+const CHILD_COLUMNS = `s.title, s.session_type, s.created_at, s.updated_at, s.archived_at`;
+
+/** Children a coordinator assigned work to (`persistent_project_assignments`). */
+const PROJECT_ASSIGNMENT_CHILDREN_SQL = `
+	SELECT a.coordinator_session_id AS coordinator, COALESCE(a.child_session_id, cw.session_id) AS child, ${CHILD_COLUMNS},
+	       cw.name AS workspace_name
 	FROM persistent_project_assignments a
 	JOIN persistent_projects pp ON pp.session_id = a.coordinator_session_id
 	LEFT JOIN workspaces cw ON cw.id = a.child_workspace_id
-	UNION
-	SELECT w.coordinating_creator_session_id, w.session_id
+	LEFT JOIN sessions s ON s.id = COALESCE(a.child_session_id, cw.session_id)
+	WHERE COALESCE(a.child_session_id, cw.session_id) IS NOT NULL
+	  AND COALESCE(a.child_session_id, cw.session_id) != a.coordinator_session_id`;
+
+/** Children whose workspace names its coordinator (`workspaces.coordinating_creator_session_id`). */
+const PROJECT_WORKSPACE_CHILDREN_SQL = `
+	SELECT w.coordinating_creator_session_id AS coordinator, w.session_id AS child, ${CHILD_COLUMNS},
+	       w.name AS workspace_name
 	FROM workspaces w
 	JOIN persistent_projects pp ON pp.session_id = w.coordinating_creator_session_id
-	WHERE w.session_id IS NOT NULL`;
-
-const PROJECT_CHILDREN_SQL = `
-	SELECT pairs.coordinator, pairs.child, s.title, s.session_type, s.created_at, s.updated_at, s.archived_at,
-	       (SELECT w.name FROM workspaces w WHERE w.session_id = pairs.child LIMIT 1) AS workspace_name
-	FROM (${PROJECT_CHILD_PAIRS_SQL}) pairs
-	LEFT JOIN sessions s ON s.id = pairs.child
-	WHERE pairs.child IS NOT NULL AND pairs.child != pairs.coordinator`;
+	LEFT JOIN sessions s ON s.id = w.session_id
+	WHERE w.session_id IS NOT NULL AND w.session_id != w.coordinating_creator_session_id`;
 
 /** Sessions a project's scheduled automations run in: each automation reuses one session for every run. */
 const PROJECT_AUTOMATION_CHILDREN_SQL = `
@@ -88,7 +92,8 @@ export const UNTITLED_PROJECT_NAME = 'Copilot project';
 export function queryCopilotProjectChildren(db: SqlDatabase): Map<string, CopilotProjectChild[]> {
 	const byCoordinator = new Map<string, CopilotProjectChild[]>();
 	// Queried apart: an app version without session automations still lists assigned children.
-	for (const sql of [PROJECT_CHILDREN_SQL, PROJECT_AUTOMATION_CHILDREN_SQL]) {
+	// Each source is queried apart: a column or table one app version lacks must not drop the others.
+	for (const sql of [PROJECT_ASSIGNMENT_CHILDREN_SQL, PROJECT_WORKSPACE_CHILDREN_SQL, PROJECT_AUTOMATION_CHILDREN_SQL]) {
 		addProjectChildren(db, sql, byCoordinator);
 	}
 	for (const list of byCoordinator.values()) { list.sort(compareNewestFirst); }
