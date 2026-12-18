@@ -123,6 +123,9 @@ window.{globalKey} = {safeJson};
             //  - Missed Potential: the CLI never scans for non-Copilot instruction files, so the
             //    section's empty state would claim "nothing missing" without having looked.
             //  - Repository Hygiene: the analysis is run by the VS Code extension host.
+            //  - Recent Sessions' "Last 90 days": the CLI payload carries today, 7 days, 30 days
+            //    and the current month. Any other period makes the view ask the host to load
+            //    it (loadRecentSessions), which nothing here answers, leaving "Loading…" up.
             // These are REMOVED from the DOM rather than hidden: the view picks the tab to open in
             // a group by looking for its panel element, so a merely hidden Repository PRs panel
             // would still be activated (and un-hidden) when the GitHub group is clicked.
@@ -138,6 +141,7 @@ window.{globalKey} = {safeJson};
 (function () {
   var REMOVED_TABS = ['repos', 'agent'];
   var REMOVED_SECTIONS = ['section-missed-potential', 'section-repo-hygiene'];
+  var REMOVED_SESSION_PERIODS = ['last90'];
   function removeUnsupported() {
     REMOVED_TABS.forEach(function(tab) {
       var btn = document.querySelector('.tab-button[data-tab=""' + tab + '""]');
@@ -148,6 +152,10 @@ window.{globalKey} = {safeJson};
     REMOVED_SECTIONS.forEach(function(id) {
       var el = document.getElementById(id);
       if (el) { el.remove(); }
+    });
+    REMOVED_SESSION_PERIODS.forEach(function(period) {
+      var option = document.querySelector('#sessions-lookback option[value=""' + period + '""]');
+      if (option) { option.remove(); }
     });
   }
 

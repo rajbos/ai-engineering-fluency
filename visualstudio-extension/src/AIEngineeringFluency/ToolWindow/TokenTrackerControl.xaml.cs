@@ -655,6 +655,16 @@ namespace AIEngineeringFluency.ToolWindow
                         case "traceUsageCuration":
                             break;
 
+                        // Recent Sessions asks for a period the payload did not carry. The periods
+                        // the CLI cannot supply are removed from the dropdown (ThemedHtmlBuilder),
+                        // so this is unexpected: log it instead of answering.
+                        case "loadRecentSessions":
+                        {
+                            var period = root.TryGetProperty("period", out var periodProp) && periodProp.ValueKind == JsonValueKind.String ? periodProp.GetString() : "(none)";
+                            Utilities.OutputLogger.LogWarning($"Recent Sessions: period '{period}' is not in the CLI payload; not loaded");
+                            break;
+                        }
+
                         // Diagnostics view: handshakes and notices for VS Code features this host
                         // does not have (What's New reveals, the stats-loading banner).
                         case "viewTabOpened":
