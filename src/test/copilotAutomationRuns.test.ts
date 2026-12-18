@@ -43,7 +43,7 @@ test('CopilotAutomationRunsAccess: maps each run session to its automation name,
 test('CopilotAutomationRunsAccess: no data.db or no automation tables means no runs', async (t) => {
 	const fixture = createDataDbFixture(false);
 	const access = new CopilotAutomationRunsAccess(fixture.dbPath);
-	const missing = new CopilotAutomationRunsAccess(path.join(os.tmpdir(), 'does-not-exist', 'data.db'));
+	const missing = new CopilotAutomationRunsAccess(path.join(path.dirname(fixture.dbPath), 'does-not-exist', 'data.db'));
 	t.after(() => { access.dispose(); missing.dispose(); fixture.cleanup(); });
 	assert.equal((await access.getAutomationRuns()).size, 0);
 	assert.equal((await missing.getAutomationRuns()).size, 0);

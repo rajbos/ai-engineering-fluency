@@ -89,7 +89,7 @@ test('getProjects: data.db totals, exact cost from nano-AIU, children newest fir
 test('Project queries: an older data.db without Project tables yields nothing', async (t) => {
 	const fixture = createProjectDbFixture(false);
 	const access = new CopilotAutomationRunsAccess(fixture.dbPath);
-	const missing = new CopilotAutomationRunsAccess(path.join(os.tmpdir(), 'does-not-exist', 'data.db'));
+	const missing = new CopilotAutomationRunsAccess(path.join(path.dirname(fixture.dbPath), 'does-not-exist', 'data.db'));
 	t.after(() => { access.dispose(); missing.dispose(); fixture.cleanup(); });
 	assert.equal((await access.getProjectMemberships()).size, 0);
 	assert.deepEqual(await access.getProjects(), []);
@@ -122,4 +122,18 @@ test('getProjectMemberships: assigned children survive a data.db without workspa
 	const memberships = await access.getProjectMemberships();
 	assert.equal(memberships.get(CHILD_OLD)?.role, 'child', 'assignments are read on their own');
 	assert.equal(memberships.get(CHILD_WS)?.role, 'child', 'the assignment through a child workspace still counts');
+});
+
+test('getProjectMemberships: children keep their membership when optional session metadata is missing', async (t) => {
+	const fixture = createProjectDbFixture();
+	const { DatabaseSync } = require('node:sqlite') as typeof import('node:sqlite');
+	const db = new DatabaseSync(fixture.dbPath);
+	db.exec('ALTER TABLE sessions DROP COLUMN session_type;');
+	db.close();
+	const access = new CopilotAutomationRunsAccess(fixture.dbPath);
+	t.after(() => { access.dispose(); fixture.cleanup(); });
+	const memberships = await access.getProjectMemberships();
+	for (const child of [CHILD_OLD, CHILD_NEW, CHILD_WS]) {
+		assert.equal(memberships.get(child)?.role, 'child', `${child} keeps its project`);
+	}
 });

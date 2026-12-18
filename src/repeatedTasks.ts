@@ -554,7 +554,7 @@ export function buildRepeatedTaskReport(
 	sources: readonly RepeatedTaskSessionSource[],
 	options: RepeatedTaskReportOptions = {},
 ): RepeatedTaskReport | undefined {
-	const split = splitScheduledRuns(sources);
+	const split = splitScheduledRuns(sources, automationSessionIds(options.scheduledTaskDefinitions ?? []));
 	return assembleReport(clusterMembers(split.members), split, sources, options);
 }
 
@@ -588,10 +588,21 @@ export interface RepeatedTaskReportOptions {
 interface ScheduledRun { name: string; platform: ScheduledTaskPlatform; source: RepeatedTaskSessionSource }
 interface SplitSources { members: TaskMember[]; scheduledRuns: ScheduledRun[] }
 
-/** The hand-typed prompts to cluster, apart from the runs of a scheduled task. */
-function splitScheduledRuns(sources: readonly RepeatedTaskSessionSource[]): SplitSources {
+/**
+ * Sessions a session automation runs in (lowercase ids). Every run reuses that one session, so it
+ * is neither a run of its own (the app's inventory has the runs) nor a hand-typed prompt to cluster.
+ */
+function automationSessionIds(definitions: readonly ScheduledTaskDefinition[]): Set<string> {
+	return new Set(definitions.flatMap(d => (d.sessionId ? [d.sessionId.toLowerCase()] : [])));
+}
+
+/** The hand-typed prompts to cluster, apart from the runs of a scheduled task and automation sessions. */
+function splitScheduledRuns(sources: readonly RepeatedTaskSessionSource[], automationSessions: ReadonlySet<string>): SplitSources {
 	const split: SplitSources = { members: [], scheduledRuns: [] };
-	for (const source of sources) { addSource(split, source); }
+	for (const source of sources) {
+		if (automationSessions.size > 0 && automationSessions.has(sessionIdFromFile(source.file))) { continue; }
+		addSource(split, source);
+	}
 	return split;
 }
 

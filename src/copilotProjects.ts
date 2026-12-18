@@ -64,6 +64,19 @@ const PROJECT_AUTOMATION_CHILDREN_SQL = `
 	LEFT JOIN sessions s ON s.id = a.session_id
 	WHERE a.session_id IS NOT NULL AND a.session_id != a.owner_session_id`;
 
+/**
+ * (coordinator, child) id pairs, one query per source. Membership reads only these ids, so an
+ * optional metadata column (title, session type, workspace name) missing on some app version
+ * cannot drop children from the map and switch their period slicing off.
+ */
+const PROJECT_CHILD_ID_PAIRS_SQL = [
+	`SELECT a.coordinator_session_id AS coordinator, COALESCE(a.child_session_id, cw.session_id) AS child
+	 FROM persistent_project_assignments a
+	 LEFT JOIN workspaces cw ON cw.id = a.child_workspace_id`,
+	`SELECT w.coordinating_creator_session_id AS coordinator, w.session_id AS child FROM workspaces w`,
+	`SELECT a.owner_session_id AS coordinator, a.session_id AS child FROM session_automations a`,
+];
+
 /** Only what membership needs, so a renamed optional column cannot switch project slicing off. */
 const PROJECT_NAMES_SQL = `
 	SELECT pp.session_id, s.title
@@ -132,6 +145,21 @@ function compareNewestFirst(a: { lastActivity: string | null }, b: { lastActivit
  * Session UUID → its place in a Project: `coordinator` for the project session itself,
  * `child` for a session the project handed work to. Sessions outside any Project are absent.
  */
+/** Every (coordinator, child) id pair across the child sources that exist on this app version. */
+function queryChildIdPairs(db: SqlDatabase): [string, string][] {
+	const pairs: [string, string][] = [];
+	for (const sql of PROJECT_CHILD_ID_PAIRS_SQL) {
+		let found: Row[];
+		try { found = rows(db, sql); } catch { continue; /* this source is missing on this app version */ }
+		for (const r of found) {
+			const coordinator = str(r.coordinator);
+			const child = str(r.child);
+			if (coordinator && child && child !== coordinator) { pairs.push([coordinator, child]); }
+		}
+	}
+	return pairs;
+}
+
 export function queryCopilotProjectMemberships(db: SqlDatabase): Map<string, CopilotProjectMembership> {
 	const memberships = new Map<string, CopilotProjectMembership>();
 	let projects: Row[];
@@ -144,13 +172,10 @@ export function queryCopilotProjectMemberships(db: SqlDatabase): Map<string, Cop
 		names.set(id, name);
 		memberships.set(id, { role: 'coordinator', projectSessionId: id, projectName: name });
 	}
-	for (const [coordinator, children] of queryCopilotProjectChildren(db)) {
-		const projectName = names.get(coordinator) ?? UNTITLED_PROJECT_NAME;
-		for (const child of children) {
-			// A coordinator never becomes a child of another project in this map.
-			if (memberships.get(child.sessionId)?.role === 'coordinator') { continue; }
-			memberships.set(child.sessionId, { role: 'child', projectSessionId: coordinator, projectName });
-		}
+	for (const [coordinator, child] of queryChildIdPairs(db)) {
+		// Only children of a known project; the first project wins, and a coordinator stays one.
+		if (!names.has(coordinator) || memberships.has(child)) { continue; }
+		memberships.set(child, { role: 'child', projectSessionId: coordinator, projectName: names.get(coordinator)! });
 	}
 	return memberships;
 }
