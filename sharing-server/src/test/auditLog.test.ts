@@ -23,34 +23,10 @@ import {
 	type UserRow,
 } from '../db.js';
 import { COOKIE_NAME, csrfTokenForSession, encodeSession, makeClaims } from '../session.js';
+import { createGitHubUserMock } from './githubUserMock.js';
 
-const realFetch = globalThis.fetch;
-const tokenUsers = new Map<string, { id: number; login: string }>();
-let tokenSeq = 0;
-
-function tokenFor(user: UserRow): string {
-	const token = `gho_fixture00000000000000000000000000000-tok-audit-${user.github_login}-${tokenSeq++}`;
-	tokenUsers.set(token, { id: user.github_id, login: user.github_login });
-	return token;
-}
-
-function installFetchMock(): void {
-	globalThis.fetch = (async (input: unknown, init?: { headers?: Record<string, string> }) => {
-		const url = String(input);
-		if (url === 'https://api.github.com/user') {
-			const auth = init?.headers?.['Authorization'] ?? '';
-			const u = tokenUsers.get(auth.replace(/^Bearer /, ''));
-			if (!u) {
-				return { ok: false, status: 401, json: async () => ({ message: 'Bad credentials' }) } as unknown as Response;
-			}
-			return {
-				ok: true, status: 200,
-				json: async () => ({ id: u.id, login: u.login, name: `${u.login} name`, avatar_url: 'https://example.com/a.png' }),
-			} as unknown as Response;
-		}
-		return realFetch(input as string, init as RequestInit);
-	}) as typeof fetch;
-}
+const githubMock = createGitHubUserMock('audit');
+const { tokenFor } = githubMock;
 
 // A secret-looking path segment: it must never be copied into an audit row.
 const WEBHOOK_SECRET_SENTINEL = 'WEBHOOK_SECRET_SENTINEL';
@@ -80,7 +56,7 @@ before(async () => {
 	delete process.env.GITHUB_ORG_CHECK_TOKEN;
 	delete process.env.ADMIN_GITHUB_LOGINS;
 	delete process.env.DIGEST_WEBHOOK_URL;
-	installFetchMock();
+	githubMock.install();
 	fixtureServer = createServer((req, res) => {
 		req.resume();
 		req.on('end', () => {
@@ -93,7 +69,7 @@ before(async () => {
 });
 
 after(async () => {
-	globalThis.fetch = realFetch;
+	githubMock.restore();
 	delete process.env.ADMIN_GITHUB_LOGINS;
 	delete process.env.DIGEST_WEBHOOK_URL;
 	await new Promise<void>(resolve => fixtureServer.close(() => resolve()));
