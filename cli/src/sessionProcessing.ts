@@ -360,6 +360,7 @@ export async function processSessionFile(filePath: string, options: ProcessSessi
 		let actualTokens = 0;
 		let interactions = 0;
 		let copilotNanoAiu = 0;
+		let compactionCount = 0;
 		let fileModelUsage: ModelUsage = {};
 
 		if (isJsonl) {
@@ -371,6 +372,7 @@ export async function processSessionFile(filePath: string, options: ProcessSessi
 			thinkingTokens = result.thinkingTokens;
 			actualTokens = result.actualTokens;
 			copilotNanoAiu = result.copilotNanoAiu;
+			compactionCount = Math.max(result.compactionCount ?? 0, result.truncationCount ?? 0);
 
 			// Always derive model attribution via getModelUsageFromSession — the single shared
 			// entry point that handles all JSONL formats (event-format CLI sessions, delta-format
@@ -467,6 +469,7 @@ export async function processSessionFile(filePath: string, options: ProcessSessi
 			lastModified: stats.mtime,
 			editorSource: getEditorSourceFromPath(filePath),
 			dailyFractions,
+			...(compactionCount > 0 ? { compactionCount } : {}),
 		};
 		cache.set(filePath, stamp.mtimeMs, stamp.size, sessionData);
 		return sessionData;

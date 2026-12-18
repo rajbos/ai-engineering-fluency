@@ -470,6 +470,9 @@ export interface RepeatedTaskSessionSource {
 	/** Total tokens and cost (USD) of the session, so a failed scheduled run shows what it cost. */
 	tokens?: number | null;
 	costUsd?: number | null;
+	/** Days with activity in the session and its automatic context compactions (session automations). */
+	activeDays?: number | null;
+	compactions?: number | null;
 }
 
 /** The scheduled task a session is an automated run of, or null for a hand-typed session. */
@@ -481,7 +484,7 @@ export function scheduledRunOf(source: Pick<RepeatedTaskSessionSource, 'firstUse
 
 /** Session id → file, tokens and cost of every analysed session, for linking scheduled runs to them. */
 function runSessionLookup(sources: readonly RepeatedTaskSessionSource[]): Map<string, RunSessionInfo> {
-	return new Map(sources.map(s => [sessionIdFromFile(s.file), { file: s.file, tokens: s.tokens, costUsd: s.costUsd }]));
+	return new Map(sources.map(s => [sessionIdFromFile(s.file), { file: s.file, tokens: s.tokens, costUsd: s.costUsd, activeDays: s.activeDays, compactions: s.compactions }]));
 }
 
 /** Groups scheduled runs by platform and task name, most runs first. */

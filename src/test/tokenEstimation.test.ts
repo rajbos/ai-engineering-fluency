@@ -2514,3 +2514,22 @@ test('extractTtftSamplesFromDebugLog: returns an empty array for content with no
 	assert.deepEqual(extractTtftSamplesFromDebugLog(''), []);
 	assert.deepEqual(extractTtftSamplesFromDebugLog(JSON.stringify({ type: 'session_start', attrs: {} })), []);
 });
+
+// ── EventJsonlTokenStrategy: session.compaction_complete event parsing ─────
+
+test('estimateTokensFromJsonlSession: counts successful session.compaction_complete events only', () => {
+	const compaction = (success: boolean, outcome?: string) => JSON.stringify({
+		type: 'session.compaction_complete',
+		data: { success, ...(outcome ? { outcome } : {}), compactionAttemptId: 'a', preCompactionMessagesLength: 371, messagesRemoved: 361 },
+	});
+	const events = [
+		JSON.stringify({ type: 'user.message', data: { content: 'hello' } }),
+		JSON.stringify({ type: 'session.compaction_start', data: { trigger: 'threshold', currentTokens: 218075, tokenLimit: 272000 } }),
+		compaction(true, 'applied'),
+		compaction(true),
+		compaction(false),
+	].join('\n');
+	const result = estimateTokensFromJsonlSession(events);
+	assert.equal(result.compactionCount, 2, 'a failed compaction is not counted');
+	assert.equal(estimateTokensFromJsonlSession(JSON.stringify({ type: 'user.message', data: { content: 'x' } })).compactionCount, undefined);
+});

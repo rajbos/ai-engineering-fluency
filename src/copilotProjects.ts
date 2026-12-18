@@ -1,0 +1,192 @@
+/**
+ * GitHub Copilot app Projects, read from `~/.copilot/data.db`.
+ *
+ * A Project is one long-running **coordinator** session (`persistent_projects.session_id`,
+ * `sessions.session_type = 'agent'`) that hands work to **child** sessions, recorded in
+ * `persistent_project_assignments` (coordinator → child session or child workspace). The same
+ * child can be assigned many times, so children are always de-duplicated.
+ *
+ * The coordinator lives for weeks: the same `events.jsonl` keeps growing every day the user
+ * talks to it. Anything that buckets a whole session by its last-activity day therefore counts
+ * the project's entire lifetime into "today". Hosts use {@link queryCopilotProjectMemberships}
+ * to recognise these sessions and show only the slice of them inside the selected period
+ * (`sessionWindowSlice.ts`); every other session is left exactly as it was.
+ *
+ * Optional enrichment: every query returns an empty result when the tables are missing
+ * (older app versions) or the schema differs.
+ */
+/// <reference types="sql.js" />
+import type { SqlDatabase } from './utils/sqlJsDbCache';
+import { NANO_AIU_TO_DOLLARS } from './tokenEstimation';
+import type { CopilotProjectChild, CopilotProjectMembership, CopilotProjectRecord } from './types';
+
+type Row = Record<string, unknown>;
+
+function rows(db: SqlDatabase, sql: string, params: (string | number)[] = []): Row[] {
+	const result = db.exec(sql, params);
+	if (result.length === 0) { return []; }
+	const { columns, values } = result[0];
+	return values.map(v => Object.fromEntries(columns.map((c, i) => [c, v[i]])));
+}
+
+const str = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
+const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
+
+/** Every (coordinator, child) pair, from assignments and from children's workspace back-links. */
+const PROJECT_CHILD_PAIRS_SQL = `
+	SELECT a.coordinator_session_id AS coordinator, COALESCE(a.child_session_id, cw.session_id) AS child
+	FROM persistent_project_assignments a
+	JOIN persistent_projects pp ON pp.session_id = a.coordinator_session_id
+	LEFT JOIN workspaces cw ON cw.id = a.child_workspace_id
+	UNION
+	SELECT w.coordinating_creator_session_id, w.session_id
+	FROM workspaces w
+	JOIN persistent_projects pp ON pp.session_id = w.coordinating_creator_session_id
+	WHERE w.session_id IS NOT NULL`;
+
+const PROJECT_CHILDREN_SQL = `
+	SELECT pairs.coordinator, pairs.child, s.title, s.session_type, s.created_at, s.updated_at, s.archived_at,
+	       (SELECT w.name FROM workspaces w WHERE w.session_id = pairs.child LIMIT 1) AS workspace_name
+	FROM (${PROJECT_CHILD_PAIRS_SQL}) pairs
+	LEFT JOIN sessions s ON s.id = pairs.child
+	WHERE pairs.child IS NOT NULL AND pairs.child != pairs.coordinator`;
+
+/** Sessions a project's scheduled automations run in: each automation reuses one session for every run. */
+const PROJECT_AUTOMATION_CHILDREN_SQL = `
+	SELECT a.owner_session_id AS coordinator, a.session_id AS child, s.title, s.session_type, s.created_at, s.updated_at, s.archived_at,
+	       NULL AS workspace_name
+	FROM session_automations a
+	JOIN persistent_projects pp ON pp.session_id = a.owner_session_id
+	LEFT JOIN sessions s ON s.id = a.session_id
+	WHERE a.session_id IS NOT NULL AND a.session_id != a.owner_session_id`;
+
+const PROJECTS_SQL = `
+	SELECT pp.session_id, pp.onboarding_state, s.title, s.created_at, s.updated_at, s.archived_at,
+	       s.total_input_tokens, s.total_output_tokens, s.total_cached_tokens, s.total_reasoning_tokens,
+	       s.total_nano_aiu, s.context_current_tokens, s.context_input_token_limit, s.is_running
+	FROM persistent_projects pp
+	JOIN sessions s ON s.id = pp.session_id`;
+
+const PROJECT_HANDOFFS_SQL = `
+	SELECT coordinator_session_id, COUNT(*) AS handoffs
+	FROM persistent_project_results GROUP BY coordinator_session_id`;
+
+const PROJECT_SUBSCRIPTIONS_SQL = `
+	SELECT owner_session_id, COUNT(*) AS subscriptions
+	FROM persistent_project_subscriptions WHERE enabled = 1 GROUP BY owner_session_id`;
+
+/** Fallback display name for a project whose coordinator has no title yet. */
+export const UNTITLED_PROJECT_NAME = 'Copilot project';
+
+/** Children per coordinator, newest activity first. Empty on any schema mismatch. */
+export function queryCopilotProjectChildren(db: SqlDatabase): Map<string, CopilotProjectChild[]> {
+	const byCoordinator = new Map<string, CopilotProjectChild[]>();
+	// Queried apart: an app version without session automations still lists assigned children.
+	for (const sql of [PROJECT_CHILDREN_SQL, PROJECT_AUTOMATION_CHILDREN_SQL]) {
+		addProjectChildren(db, sql, byCoordinator);
+	}
+	for (const list of byCoordinator.values()) { list.sort(compareNewestFirst); }
+	return byCoordinator;
+}
+
+function addProjectChildren(db: SqlDatabase, sql: string, byCoordinator: Map<string, CopilotProjectChild[]>): void {
+	try {
+		for (const r of rows(db, sql)) {
+			const coordinator = str(r.coordinator);
+			const sessionId = str(r.child);
+			if (!coordinator || !sessionId) { continue; }
+			const list = byCoordinator.get(coordinator) ?? [];
+			if (list.some(c => c.sessionId === sessionId)) { continue; }
+			list.push({
+				sessionId,
+				title: str(r.workspace_name) ?? str(r.title),
+				sessionType: str(r.session_type),
+				createdAt: str(r.created_at),
+				lastActivity: str(r.updated_at),
+				archived: str(r.archived_at) !== null,
+			});
+			byCoordinator.set(coordinator, list);
+		}
+	} catch { /* older data.db without these tables */ }
+}
+
+function compareNewestFirst(a: { lastActivity: string | null }, b: { lastActivity: string | null }): number {
+	if (a.lastActivity === b.lastActivity) { return 0; }
+	if (!a.lastActivity) { return 1; }
+	if (!b.lastActivity) { return -1; }
+	return b.lastActivity.localeCompare(a.lastActivity);
+}
+
+/**
+ * Session UUID → its place in a Project: `coordinator` for the project session itself,
+ * `child` for a session the project handed work to. Sessions outside any Project are absent.
+ */
+export function queryCopilotProjectMemberships(db: SqlDatabase): Map<string, CopilotProjectMembership> {
+	const memberships = new Map<string, CopilotProjectMembership>();
+	let projects: Row[];
+	try { projects = rows(db, PROJECTS_SQL); } catch { return memberships; }
+	const names = new Map<string, string>();
+	for (const p of projects) {
+		const id = str(p.session_id);
+		if (!id) { continue; }
+		const name = str(p.title)?.trim() || UNTITLED_PROJECT_NAME;
+		names.set(id, name);
+		memberships.set(id, { role: 'coordinator', projectSessionId: id, projectName: name });
+	}
+	for (const [coordinator, children] of queryCopilotProjectChildren(db)) {
+		const projectName = names.get(coordinator) ?? UNTITLED_PROJECT_NAME;
+		for (const child of children) {
+			// A coordinator never becomes a child of another project in this map.
+			if (memberships.get(child.sessionId)?.role === 'coordinator') { continue; }
+			memberships.set(child.sessionId, { role: 'child', projectSessionId: coordinator, projectName });
+		}
+	}
+	return memberships;
+}
+
+function countsBySession(db: SqlDatabase, sql: string, column: string): Map<string, number> {
+	const counts = new Map<string, number>();
+	try {
+		for (const r of rows(db, sql)) {
+			const id = str(Object.values(r)[0]);
+			if (id) { counts.set(id, num(r[column])); }
+		}
+	} catch { /* table missing on this app version */ }
+	return counts;
+}
+
+/**
+ * Every Copilot app Project with the totals the app itself keeps for the coordinator session
+ * (tokens, exact cost from nano-AIU, current context fill) and its children, newest first.
+ */
+export function queryCopilotProjects(db: SqlDatabase): CopilotProjectRecord[] {
+	let projects: Row[];
+	try { projects = rows(db, PROJECTS_SQL); } catch { return []; }
+	const children = queryCopilotProjectChildren(db);
+	const handoffs = countsBySession(db, PROJECT_HANDOFFS_SQL, 'handoffs');
+	const subscriptions = countsBySession(db, PROJECT_SUBSCRIPTIONS_SQL, 'subscriptions');
+	return projects.flatMap((p): CopilotProjectRecord[] => {
+		const sessionId = str(p.session_id);
+		if (!sessionId) { return []; }
+		const nanoAiu = num(p.total_nano_aiu);
+		return [{
+			sessionId,
+			name: str(p.title)?.trim() || UNTITLED_PROJECT_NAME,
+			createdAt: str(p.created_at),
+			lastActivity: str(p.updated_at),
+			archived: str(p.archived_at) !== null,
+			running: p.is_running === 1,
+			onboardingState: str(p.onboarding_state),
+			inputTokens: num(p.total_input_tokens),
+			outputTokens: num(p.total_output_tokens),
+			cachedTokens: num(p.total_cached_tokens),
+			reasoningTokens: num(p.total_reasoning_tokens),
+			...(nanoAiu > 0 ? { exactCostUsd: nanoAiu * NANO_AIU_TO_DOLLARS } : {}),
+			...(num(p.context_current_tokens) > 0 ? { contextCurrentTokens: num(p.context_current_tokens) } : {}),
+			...(num(p.context_input_token_limit) > 0 ? { contextWindowLimit: num(p.context_input_token_limit) } : {}),
+			handoffs: handoffs.get(sessionId) ?? 0,
+			activeSubscriptions: subscriptions.get(sessionId) ?? 0,
+			children: children.get(sessionId) ?? [],
+		}];
+	}).sort(compareNewestFirst);
+}

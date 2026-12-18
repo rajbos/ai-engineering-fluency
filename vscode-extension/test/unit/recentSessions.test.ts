@@ -81,3 +81,24 @@ describe('collectSessionModelIds', () => {
 		assert.deepEqual(collectSessionModelIds(undefined, undefined), []);
 	});
 });
+
+describe('buildRecentSessionBuckets with per-window rows (Copilot app Project sessions)', () => {
+	const now = new Date(2026, 11, 18, 12);
+	test('a project session shows each lookback its own slice and is sorted by that slice', () => {
+		const project = {
+			activityKey: '2026-12-18', interactions: 96, value: 'lifetime',
+			valueForWindow: (startKey: string) => startKey <= '2026-12-01' ? { value: `month-slice:${startKey}`, interactions: 40 } : { value: `week-slice:${startKey}`, interactions: 2 },
+		};
+		const plain = { activityKey: '2026-12-17', interactions: 10, value: 'plain' };
+		const buckets = buildRecentSessionBuckets([project, plain], now);
+		assert.equal(buckets.last7[0], 'plain', 'the 2-turn weekly slice sorts below a 10-turn session');
+		assert.match(buckets.last7[1], /^week-slice:/);
+		assert.match(buckets.currentMonth[0], /^month-slice:/);
+		assert.ok(!buckets.last30.includes('lifetime'), 'the lifetime row is never shown when per-window rows exist');
+	});
+
+	test('a project session with no activity in a window is left out of it', () => {
+		const idle = { activityKey: '2026-12-18', interactions: 5, value: 'x', valueForWindow: () => null };
+		assert.deepEqual(buildRecentSessionBuckets([idle], now), { last7: [], last30: [], currentMonth: [] });
+	});
+});

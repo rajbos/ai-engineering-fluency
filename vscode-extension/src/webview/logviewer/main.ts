@@ -804,10 +804,19 @@ function buildHierarchyCard(data: SessionLogData): string {
 		const pName = escapeHtml(data.parentInfo!.name);
 		parts.push(`<div class="hierarchy-line hierarchy-parent-line">↑ Parent: <strong>${pName}</strong></div>`);
 	}
+	if (data.project && typeof data.project.projectName === 'string') {
+		const label = data.project.role === 'coordinator' ? localize('logviewer.summary.projectCoordinator') : localize('logviewer.summary.projectChild');
+		parts.push(`<div class="hierarchy-line hierarchy-project-line">📁 ${escapeHtml(label)}: <strong>${escapeHtml(data.project.projectName)}</strong></div>`);
+	}
 	if (childCount > 0) {
+		// Children arrive newest first (data.db last activity), so the first is the one worked on last.
 		const shown = data.childInfo?.slice(0, 5) ?? [];
 		const more = childCount - shown.length;
-		const childItems = shown.map(c => `<span class="hierarchy-child-name">${escapeHtml(c.name)}</span>`).join(', ');
+		const childItems = shown.map((c, i) => {
+			const when = typeof c.lastActivity === 'string' && Number.isFinite(Date.parse(c.lastActivity)) ? new Date(c.lastActivity).toLocaleString() : '';
+			const latest = i === 0 && when ? ` <span class="hierarchy-child-latest" style="color: var(--vscode-descriptionForeground);">(${escapeHtml(localizeFormat('logviewer.summary.latestChild', when))})</span>` : '';
+			return `<span class="hierarchy-child-name"${when ? ` title="${escapeHtml(when)}"` : ''}>${escapeHtml(c.name)}</span>${latest}`;
+		}).join(', ');
 		const moreHtml = more > 0 ? ` <span style="color: var(--vscode-descriptionForeground);">+${more} more</span>` : '';
 		parts.push(`<div class="hierarchy-line hierarchy-children-line">↓ Children (${childCount}): ${childItems}${moreHtml}</div>`);
 	}
@@ -834,10 +843,14 @@ function buildSubAgentsCard(data: SessionLogData, stats: SummaryStats): string {
 function buildWallTimeCard(data: SessionLogData): string {
 	const wallMs = getWallTimeMs(data.firstInteraction, data.lastInteraction);
 	if (wallMs === null) { return ''; }
+	// A Copilot app Project session lives for weeks: say how many days it was actually used,
+	// so the wall time is not read as one continuous working session.
+	const activeDays = data.project && typeof data.activeDays === 'number' && data.activeDays > 0 ? data.activeDays : 0;
+	const sub = activeDays > 0 ? escapeHtml(localizeFormat('logviewer.summary.wallTimeProjectSub', activeDays)) : localize('logviewer.summary.wallTimeSub');
 	return `<div class="summary-card" title="${escapeHtml(localize('logviewer.summary.wallTimeTitle'))}">
 <div class="summary-label">⏱️ ${localize('logviewer.summary.wallTime')}</div>
 <div class="summary-value">${formatWallTime(wallMs)}</div>
-<div class="summary-sub">${localize('logviewer.summary.wallTimeSub')}</div>
+<div class="summary-sub">${sub}</div>
 </div>`;
 }
 

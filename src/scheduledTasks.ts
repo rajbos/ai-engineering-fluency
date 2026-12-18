@@ -19,6 +19,7 @@ import type {
 	ScheduledTaskDefinition,
 	ScheduledTaskHealth,
 	ScheduledTaskRun,
+	ScheduledTaskRunSession,
 	ScheduledTaskSummary,
 } from './types';
 
@@ -129,6 +130,22 @@ export interface RunSessionInfo {
 	file: string;
 	tokens?: number | null;
 	costUsd?: number | null;
+	/** Days with activity in the session, and its automatic context compactions. */
+	activeDays?: number | null;
+	compactions?: number | null;
+}
+
+const count = (v: number | null | undefined): number | undefined => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined);
+
+/** The analysed session a session automation runs in, or undefined when it was not analysed. */
+export function runSessionOf(sessionId: string | undefined, sessions: ReadonlyMap<string, RunSessionInfo>): ScheduledTaskRunSession | undefined {
+	const session = sessionId ? sessions.get(sessionId.toLowerCase()) : undefined;
+	if (!session) { return undefined; }
+	const fields = { tokens: count(session.tokens), costUsd: count(session.costUsd), activeDays: count(session.activeDays), compactions: count(session.compactions) };
+	return {
+		sessionFile: session.file,
+		...Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined)),
+	};
 }
 
 /** Attach the analysed session (file, tokens, cost) to each run that names one. */
@@ -152,6 +169,16 @@ export function failedRunCost(task: Pick<ScheduledTaskSummary, 'recentRuns'>): {
 		runs,
 		tokens: runs.reduce((sum, r) => sum + (r.tokens ?? 0), 0),
 		costUsd: runs.reduce((sum, r) => sum + (r.costUsd ?? 0), 0),
+	};
+}
+
+/** Project, latest reply and run session of a session automation; nothing for other tasks. */
+function scheduledTaskExtras(def: ScheduledTaskDefinition, sessions: ReadonlyMap<string, RunSessionInfo>): Pick<ScheduledTaskSummary, 'project' | 'lastResult' | 'runSession'> {
+	const runSession = runSessionOf(def.sessionId, sessions);
+	return {
+		...(def.project ? { project: def.project } : {}),
+		...(def.lastResult ? { lastResult: def.lastResult } : {}),
+		...(runSession ? { runSession } : {}),
 	};
 }
 
@@ -186,6 +213,7 @@ export function mergeScheduledTasks(
 			failedRuns: def.failedRuns,
 			recentRuns: attachRunSessions(def.recentRuns.slice(0, RECENT_RUN_LIMIT), sessions),
 			health: assessScheduledTaskHealth({ ...def, lastRunAt }, now),
+			...scheduledTaskExtras(def, sessions),
 		});
 	}
 	const rank = (t: ScheduledTaskSummary) => (isAtRisk(t) ? 0 : t.health === 'disabled' ? 2 : 1);

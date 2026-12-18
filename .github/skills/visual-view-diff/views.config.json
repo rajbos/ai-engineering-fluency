@@ -640,6 +640,28 @@
             { "click": ".tab-button[data-tab=\"insights\"]" },
             { "click": "#section-skill-suggestions .skill-suggestion-create", "expectPosted": "draftCopilotChatWithPrompt" }
           ]
+        },
+        {
+          "name": "Insights: Copilot projects and session automations open their sessions",
+          "expect": "#section-copilot-projects",
+          "$comment": [
+            "The fixture's synthetic Copilot app project and session automation: the project name and its",
+            "latest child, and the automation's run session, each post openSessionFile."
+          ],
+          "steps": [
+            { "click": ".group-tab[data-group=\"coaching\"]" },
+            { "click": ".tab-button[data-tab=\"insights\"]", "expect": "#section-scheduled-automations" },
+            { "click": "#section-copilot-projects .copilot-project-open-session", "expectPosted": "openSessionFile" },
+            { "click": "#section-scheduled-automations .scheduled-automation-open-session", "expectPosted": "openSessionFile" }
+          ]
+        },
+        {
+          "name": "Recent Sessions: a project coordinator's Latest link opens its newest child",
+          "expect": "#tab-panel-sessions",
+          "steps": [
+            { "click": ".tab-button[data-tab=\"sessions\"]", "expect": ".copilot-project-latest-child" },
+            { "click": ".copilot-project-latest-child", "expectPosted": "openSessionFile" }
+          ]
         }
       ]
     },

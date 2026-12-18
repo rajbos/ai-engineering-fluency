@@ -26,7 +26,8 @@ import initSqlJs from 'sql.js';
 import { readDbBufferWithWal } from '../../src/utils/sqliteWal';
 import { openSqlJsDatabase } from '../../src/utils/sqliteSchemaGuard';
 import { queryCopilotAutomationRuns, queryCopilotAutomations, repositoryFromFolder } from '../../src/copilotAutomationRuns';
-import type { ScheduledTaskDefinition } from '../../src/types';
+import { queryCopilotProjectMemberships, queryCopilotProjects } from '../../src/copilotProjects';
+import type { CopilotProjectMembership, CopilotProjectRecord, ScheduledTaskDefinition } from '../../src/types';
 
 type SqlJsStatic = initSqlJs.SqlJsStatic;
 
@@ -43,6 +44,8 @@ export interface SessionHierarchyNode {
 	childUuids: string[];
 	/** Display names keyed by child UUID. */
 	childNames: Map<string, string>;
+	/** Last activity (data.db `sessions.updated_at`) keyed by child UUID, when known. */
+	childLastActivity: Map<string, string>;
 	/**
 	 * Total child count across ALL children in data.db, not just those in our
 	 * current session window. Useful when showing "↓ N" badges for fleet parents.
@@ -99,6 +102,11 @@ function armIdleTimer(dbPath: string, entry: SharedDbEntry): void {
 	clearTimeout(entry.idleTimer);
 	entry.idleTimer = setTimeout(() => releaseSharedDb(dbPath), DATA_DB_IDLE_TTL_MS);
 	entry.idleTimer.unref?.();
+}
+
+/** Whether a file exists, without blocking the extension host. */
+async function fileExists(filePath: string): Promise<boolean> {
+	return fs.promises.access(filePath).then(() => true, () => false);
 }
 
 export class CopilotAppDataAccess {
@@ -243,6 +251,31 @@ export class CopilotAppDataAccess {
 		}
 	}
 
+	/**
+	 * Session UUID → its place in a Copilot app Project (coordinator or child).
+	 * Empty when data.db or the Project tables are missing, or on any error.
+	 */
+	async getProjectMemberships(): Promise<Map<string, CopilotProjectMembership>> {
+		const dbPath = this.getDbPath();
+		if (!await fileExists(dbPath)) { return new Map(); }
+		try {
+			return queryCopilotProjectMemberships(await this.getSharedDb(dbPath));
+		} catch {
+			return new Map();
+		}
+	}
+
+	/** Every Copilot app Project with its data.db totals and children (newest first). */
+	async getProjects(): Promise<CopilotProjectRecord[]> {
+		const dbPath = this.getDbPath();
+		if (!await fileExists(dbPath)) { return []; }
+		try {
+			return queryCopilotProjects(await this.getSharedDb(dbPath));
+		} catch {
+			return [];
+		}
+	}
+
 	/** Map one sessions-table row to a SessionContextWindow (null when the id is malformed). */
 	private _toContextWindowNode(row: (string | number | null)[]): SessionContextWindow | null {
 		const [uuid, tier, reached, limit] = row;
@@ -273,7 +306,41 @@ export class CopilotAppDataAccess {
 		for (const [uuid, count] of this._queryProjectChildCounts(db, parentUuids)) {
 			totalCounts.set(uuid, count);
 		}
-		return this._buildResultMap(linkRows, totalCounts);
+		const result = this._buildResultMap(linkRows, totalCounts);
+		this._applyChildLastActivity(db, result);
+		return result;
+	}
+
+	/**
+	 * Stamp each child's last activity (data.db `sessions.updated_at`) and list every parent's
+	 * children newest first, so the session a user last worked on is the first one shown — a
+	 * Project coordinator can collect dozens of children over weeks.
+	 */
+	private _applyChildLastActivity(db: initSqlJs.Database, result: Map<string, SessionHierarchyNode>): void {
+		const childUuids = new Set<string>();
+		for (const node of result.values()) { for (const c of node.childUuids) { childUuids.add(c); } }
+		if (childUuids.size === 0) { return; }
+		const lastActivity = this._querySessionUpdatedAt(db, [...childUuids]);
+		const newestFirst = (a: string, b: string) => (lastActivity.get(b) ?? '').localeCompare(lastActivity.get(a) ?? '');
+		for (const node of result.values()) {
+			for (const c of node.childUuids) {
+				const at = lastActivity.get(c);
+				if (at) { node.childLastActivity.set(c, at); }
+			}
+			node.childUuids.sort(newestFirst);
+		}
+	}
+
+	/** data.db `sessions.updated_at` per session id (missing ids and errors are left out). */
+	private _querySessionUpdatedAt(db: initSqlJs.Database, ids: string[]): Map<string, string> {
+		const updatedAt = new Map<string, string>();
+		try {
+			const res = db.exec(`SELECT id, updated_at FROM sessions WHERE id IN (${ids.map(() => '?').join(', ')})`, ids);
+			for (const [id, updated] of res.length > 0 ? res[0].values : []) {
+				if (typeof id === 'string' && typeof updated === 'string' && updated) { updatedAt.set(id, updated); }
+			}
+		} catch { /* optional — keep data.db order */ }
+		return updatedAt;
 	}
 
 	/**
@@ -412,7 +479,7 @@ export class CopilotAppDataAccess {
 			if (!result.has(uuid)) {
 				result.set(uuid, {
 					uuid, parentUuid: null, parentName: null,
-					childUuids: [], childNames: new Map(), totalChildCount: 0,
+					childUuids: [], childNames: new Map(), childLastActivity: new Map(), totalChildCount: 0,
 				});
 			}
 			return result.get(uuid)!;

@@ -31,7 +31,7 @@ import { isUnsafeObjectKey } from './utils/protoGuard';
  * conversion below checks every field it reads. A test keeps this equal to the extension's version,
  * so a bump there is a reminder to check the conversion and raise this too.
  */
-export const EXTENSION_SESSION_CACHE_MIN_VERSION = 92;
+export const EXTENSION_SESSION_CACHE_MIN_VERSION = 93;
 
 /** The snapshot envelope version written by CacheManager (`SNAPSHOT_SCHEMA_VERSION`). */
 export const EXTENSION_SNAPSHOT_SCHEMA_VERSION = 1;
@@ -166,6 +166,8 @@ export interface ImportedSessionParse {
 	languageUsage?: LanguageUsage;
 	usageAnalysis?: EfficiencySessionAnalysis;
 	subAgentCalls?: number;
+	/** Successful automatic context compactions (Copilot CLI); absent when none. */
+	compactionCount?: number;
 	/**
 	 * Set when the entry's view attributes can stand as they are: the extension looked up and found
 	 * the session's repository. A session it found none for is left to the desktop's own (cheap) pass,
@@ -222,6 +224,7 @@ export function convertExtensionSessionEntry(entry: SessionFileCache, lastModifi
 		...resolveSessionTaskAttribution(usageAnalysis, entry.title),
 		...sessionLocFromUsageAnalysis(usageAnalysis),
 		...(subAgentCalls > 0 ? { subAgentCalls } : {}),
+		...(isCount(entry.compactionCount) && entry.compactionCount > 0 ? { compactionCount: entry.compactionCount } : {}),
 		usageAnalysis: toEfficiencySessionAnalysis(usageAnalysis),
 		...(entry.repositoryResolved === true && typeof entry.repository === 'string' && entry.repository ? { viewAttributesResolved: true as const } : {}),
 	};

@@ -72,6 +72,8 @@ export interface SessionData {
 	/** Set once the view attributes above were derived (see processSessionFileForViews in helpers.ts). */
 	/** Sub-agent/delegation tool calls in the session, via the shared countSessionSubAgentCalls(); absent when zero. */
 	subAgentCalls?: number;
+	/** Automatic context compactions (Copilot CLI, the larger of compactions and truncations); absent when none. */
+	compactionCount?: number;
 	viewAttributesResolved?: true;
 	/**
 	 * DB-backed sessions: the session's own last-activity time the view attributes were derived

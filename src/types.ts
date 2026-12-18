@@ -494,6 +494,8 @@ export interface SessionFileCache {
   copilotExactCostDollars?: number;
   /** Number of session.truncation events where messages were removed (breaking prompt cache). 0 or absent means no truncation. */
   truncationCount?: number;
+  /** Successful automatic context compactions (Copilot CLI `session.compaction_complete`). Absent when none. */
+  compactionCount?: number;
   /** Total messages removed across all truncation events. Absent when truncationCount is 0 or unavailable. */
   messagesRemovedByTruncation?: number;
   /** Largest single-request prompt size (input incl. cached tokens) observed in this session. Used for long-context tier detection. */
@@ -1077,6 +1079,26 @@ export interface ScheduledTaskDefinition {
   failedRuns: number;
   /** Newest first, at most RECENT_RUN_LIMIT. */
   recentRuns: ScheduledTaskRun[];
+  /**
+   * A session automation (Copilot app `session_automations`) runs every time inside this one
+   * long-lived session: its UUID, so the session's tokens, cost and active days can be attached.
+   */
+  sessionId?: string;
+  /** Name of the GitHub Copilot app project that owns the automation, when one does. */
+  project?: string | null;
+  /** What the latest run replied ("Nothing new.", "Needs attention: ..."), when the app kept it. */
+  lastResult?: string | null;
+}
+
+/** The long-lived session a session automation runs in, as the analysed logs see it. */
+export interface ScheduledTaskRunSession {
+  sessionFile: string;
+  /** Lifetime tokens and cost of the session (all runs plus anything typed into it). */
+  tokens?: number;
+  costUsd?: number;
+  /** Days the session was used: roughly one per run for a daily automation. */
+  activeDays?: number;
+  compactions?: number;
 }
 
 /** One scheduled task and its runs in the analysis window. */
@@ -1102,6 +1124,12 @@ export interface ScheduledTaskSummary {
   /** Newest first, at most RECENT_RUN_LIMIT. */
   recentRuns?: ScheduledTaskRun[];
   health?: ScheduledTaskHealth;
+  /** Owning GitHub Copilot app project, for a session automation. */
+  project?: string | null;
+  /** The latest run's reply, when the app kept it. */
+  lastResult?: string | null;
+  /** The one session every run of a session automation happens in. */
+  runSession?: ScheduledTaskRunSession;
 }
 
 export interface EditScopeUsage {
@@ -1217,6 +1245,109 @@ export interface TodaySessionSummary {
   workspace?: string;
   /** Number of sub-agent/delegation tool calls detected in this session (see `SessionFileCache.subAgentCalls`). Absent when zero. */
   subAgentCalls?: number;
+  /** The Copilot app Project this session belongs to (coordinator or child). Absent for every other session. */
+  project?: CopilotProjectMembership;
+  /**
+   * Set when the row shows only the part of a long-running Project session inside the selected
+   * period (see `sessionWindowSlice.ts`): tokens, turns, tools and cost are that period's share.
+   */
+  periodSlice?: SessionPeriodSliceInfo;
+  /** For a Project coordinator: its most recently active child session. */
+  latestChild?: SessionRelationRef;
+}
+
+/** What a period-sliced session row covers, next to the whole session's lifetime numbers. */
+export interface SessionPeriodSliceInfo {
+  /** Days with activity inside the selected period. */
+  activeDays: number;
+  /** Days with activity over the session's whole life. */
+  lifetimeActiveDays: number;
+  /** Lifetime turns, tokens and cost, for the tooltip. */
+  lifetimeInteractions: number;
+  lifetimeTotalTokens: number;
+  lifetimeCost: number;
+  /** First and last activity of the whole session (ISO). */
+  firstActivity?: string;
+  lastActivity?: string;
+}
+
+/** A session's place in a GitHub Copilot app Project (`persistent_projects` in data.db). */
+export interface CopilotProjectMembership {
+  role: 'coordinator' | 'child';
+  /** Session UUID of the project's coordinator session. */
+  projectSessionId: string;
+  /** The project's name (the coordinator session's title). */
+  projectName: string;
+}
+
+/** One child session a Copilot app Project handed work to. */
+export interface CopilotProjectChild {
+  sessionId: string;
+  title: string | null;
+  /** data.db `sessions.session_type` (`project`, `general_chat`, ...). */
+  sessionType: string | null;
+  createdAt: string | null;
+  lastActivity: string | null;
+  archived: boolean;
+}
+
+/** A Copilot app Project as data.db records it. */
+export interface CopilotProjectRecord {
+  sessionId: string;
+  name: string;
+  createdAt: string | null;
+  lastActivity: string | null;
+  archived: boolean;
+  running: boolean;
+  onboardingState: string | null;
+  inputTokens: number;
+  outputTokens: number;
+  cachedTokens: number;
+  reasoningTokens: number;
+  /** From the app's own nano-AIU counter. */
+  exactCostUsd?: number;
+  contextCurrentTokens?: number;
+  contextWindowLimit?: number;
+  /** Results child sessions handed back to the coordinator. */
+  handoffs: number;
+  /** Enabled event subscriptions (watches) the project keeps. */
+  activeSubscriptions: number;
+  /** Newest activity first. */
+  children: CopilotProjectChild[];
+}
+
+/**
+ * One Copilot app Project for the Usage Analysis "Copilot projects" section: the data.db record
+ * joined with what the analysed session logs say about the coordinator and its children.
+ */
+export interface CopilotProjectInsight {
+  name: string;
+  /** Coordinator session file, when it was analysed (opens the session viewer). */
+  sessionFile?: string;
+  createdAt: string | null;
+  lastActivity: string | null;
+  archived: boolean;
+  /** Days the coordinator was used (from its log), and the span from first to last use in ms. */
+  activeDays: number;
+  spanMs?: number;
+  /** Coordinator turns, tokens and cost over its life. */
+  interactions: number;
+  totalTokens: number;
+  costUsd: number;
+  /** Automatic context compactions in the coordinator session. */
+  compactions: number;
+  contextCurrentTokens?: number;
+  contextWindowLimit?: number;
+  /** Distinct child sessions, and how many of them were active in the last 7 days. */
+  childCount: number;
+  childrenActiveLast7Days: number;
+  /** Tokens and cost of the children whose logs were analysed. */
+  childTokens: number;
+  childCostUsd: number;
+  childCompactions: number;
+  handoffs: number;
+  activeSubscriptions: number;
+  latestChild?: SessionRelationRef;
 }
 
 /**
@@ -1278,6 +1409,8 @@ correctionReport?: CorrectionReport;
  * cluster reached the minimum size.
  */
 repeatedTasks?: RepeatedTaskReport;
+/** GitHub Copilot app Projects on this machine (coordinator + children). Absent when there are none. */
+copilotProjects?: CopilotProjectInsight[];
 /** Optional Copilot memory-files hygiene analysis (VS Code only; absent in CLI/VS/JetBrains). */
 memoryFilesAnalysis?: MemoryFilesAnalysis | null;
 /**
@@ -1662,6 +1795,8 @@ export interface SessionRelationRef {
   name: string;
   /** Resolved path to the related session file (undefined when outside the loaded set). */
   sessionFile?: string;
+  /** Last activity of the related session (ISO), when known; children are listed newest first. */
+  lastActivity?: string;
 }
 
 // Detailed session file information for diagnostics view
@@ -1689,6 +1824,8 @@ export interface SessionFileDetails {
    * children fall outside the loaded 14-day diagnostic window.
    */
   totalChildCount?: number;
+  /** The GitHub Copilot app Project this session belongs to (from data.db), when any. */
+  project?: CopilotProjectMembership;
   /** Number of sub-agent/delegation tool calls detected in this session (from cache; see `SessionFileCache.subAgentCalls`). Absent when zero/unknown. */
   subAgentCalls?: number;
   // Per-model input/output/cached token breakdown.
@@ -1772,6 +1909,10 @@ export interface SessionLogData {
   childInfo?: SessionRelationRef[];
   /** Total child count (may exceed childInfo.length when some children fall outside the loaded window). */
   totalChildCount?: number;
+  /** The GitHub Copilot app Project this session belongs to, when it is one of its sessions. */
+  project?: CopilotProjectMembership;
+  /** Days with activity in this session (from its daily rollups); set for Project sessions. */
+  activeDays?: number;
   /** Input token total from debug log (sum of all llm_request events). Present for VS Code Copilot Chat agent-mode sessions. */
   debugLogInputTokens?: number;
   /** Output token total from debug log (sum of all llm_request events). Present for VS Code Copilot Chat agent-mode sessions. */

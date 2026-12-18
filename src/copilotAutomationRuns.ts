@@ -18,7 +18,8 @@ import { extractCopilotCliSessionId } from './copilotCliOtel';
 import { readGitOriginUrl } from './darkFactorySignals';
 import { repoDisplayName } from './repeatedTasks';
 import { RECENT_RUN_LIMIT } from './scheduledTasks';
-import type { ScheduledTaskDefinition, ScheduledTaskRun } from './types';
+import { queryCopilotProjectMemberships, queryCopilotProjects } from './copilotProjects';
+import type { CopilotProjectMembership, CopilotProjectRecord, ScheduledTaskDefinition, ScheduledTaskRun } from './types';
 
 /** Absolute path to the Copilot app's ~/.copilot/data.db. */
 export function getCopilotAppDataDbPath(): string {
@@ -46,6 +47,10 @@ export function queryCopilotAutomationRuns(db: SqlDatabase): Map<string, string>
 			}
 		}
 	} catch { /* schema without automations — no runs */ }
+	// A session automation runs in one long-lived session: that session is its run.
+	for (const def of querySessionAutomations(db)) {
+		if (def.sessionId && !runs.has(def.sessionId)) { runs.set(def.sessionId, def.name); }
+	}
 	return runs;
 }
 
@@ -118,7 +123,7 @@ export function queryCopilotAutomations(
 			list.push({ at, ok: r.status === 'completed', ...(sessionId ? { sessionId } : {}) });
 			runsByTask.set(taskId, list);
 		}
-		return rows(db, AUTOMATIONS_SQL).flatMap((r): ScheduledTaskDefinition[] => {
+		return [...rows(db, AUTOMATIONS_SQL).flatMap((r): ScheduledTaskDefinition[] => {
 			const id = str(r.id);
 			if (!id) { return []; }
 			const runs = runsByTask.get(id) ?? [];
@@ -140,10 +145,92 @@ export function queryCopilotAutomations(
 				failedRuns: runs.filter(run => !run.ok).length,
 				recentRuns: runs.slice(0, RECENT_RUN_LIMIT),
 			}];
-		});
+		}), ...querySessionAutomations(db)];
 	} catch {
-		return [];
+		return querySessionAutomations(db);
 	}
+}
+
+// ---------------------------------------------------------------------------
+// Session automations (the Copilot app's current automations)
+// ---------------------------------------------------------------------------
+
+/**
+ * The Copilot app's newer automations (`session_automations`) are scheduled prompts that run,
+ * every time, inside one long-lived session (`session_id`), usually owned by a project coordinator
+ * (`owner_session_id`). The app keeps only the latest run (`session_automation_runs.run_json`).
+ */
+const SESSION_AUTOMATIONS_SQL = `
+	SELECT a.id, a.session_id, a.name, a.prompt, a.interval, a.every_minutes, a.schedule_hour, a.schedule_minute,
+	       a.cron_expression, a.last_run_at, a.next_run_at, a.updated_at, a.paused_at,
+	       r.run_json, o.title AS owner_title,
+	       (SELECT 1 FROM persistent_projects p WHERE p.session_id = a.owner_session_id) AS owner_is_project
+	FROM session_automations a
+	LEFT JOIN session_automation_runs r ON r.automation_id = a.id
+	LEFT JOIN sessions o ON o.id = a.owner_session_id`;
+
+const AUTOMATION_NAME_MAX_CHARS = 60;
+
+/** Readable schedule of a session automation. */
+export function describeSessionAutomationSchedule(row: Row): string | null {
+	if (row.interval === 'minutes' && typeof row.every_minutes === 'number') { return `every ${row.every_minutes} minutes`; }
+	if (row.interval === 'once') { return 'once'; }
+	return describeCopilotSchedule(row);
+}
+
+function parseLatestRun(raw: unknown): { run: ScheduledTaskRun | null; result: string | null } {
+	try {
+		const run = typeof raw === 'string' ? JSON.parse(raw) as Record<string, unknown> : null;
+		const at = str(run?.startedAt);
+		const finished = run?.status === 'succeeded' || run?.status === 'failed';
+		return {
+			run: at && finished ? { at, ok: run!.status === 'succeeded' } : null,
+			result: str(run?.result)?.trim() || null,
+		};
+	} catch {
+		return { run: null, result: null };
+	}
+}
+
+/** An automation's own name, else the start of its prompt. */
+function sessionAutomationName(r: Row): string {
+	const prompt = str(r.prompt)?.trim() ?? '';
+	const fromPrompt = prompt.length > AUTOMATION_NAME_MAX_CHARS ? `${prompt.slice(0, AUTOMATION_NAME_MAX_CHARS - 1)}…` : prompt;
+	return str(r.name)?.trim() || fromPrompt || 'Copilot automation';
+}
+
+/** One `session_automations` row as a scheduled task running in `sessionId`. */
+function toSessionAutomation(r: Row, sessionId: string): ScheduledTaskDefinition {
+	const { run, result } = parseLatestRun(r.run_json);
+	const recentRuns = run ? [{ ...run, sessionId }] : [];
+	return {
+		name: sessionAutomationName(r),
+		platform: 'copilot',
+		schedule: describeSessionAutomationSchedule(r),
+		enabled: str(r.paused_at) === null,
+		oneOff: r.interval === 'once',
+		folder: null,
+		repository: null,
+		createdAt: null,
+		lastRunAt: str(r.last_run_at) ?? run?.at ?? null,
+		nextRunAt: str(r.next_run_at),
+		totalRuns: recentRuns.length,
+		failedRuns: recentRuns.filter(x => !x.ok).length,
+		recentRuns,
+		sessionId,
+		project: r.owner_is_project === 1 ? (str(r.owner_title)?.trim() || null) : null,
+		lastResult: result,
+	};
+}
+
+/** Every session automation as a scheduled task; empty when the app version has none. */
+export function querySessionAutomations(db: SqlDatabase): ScheduledTaskDefinition[] {
+	let found: Row[];
+	try { found = rows(db, SESSION_AUTOMATIONS_SQL); } catch { return []; }
+	return found.flatMap((r): ScheduledTaskDefinition[] => {
+		const sessionId = str(r.session_id);
+		return str(r.id) && sessionId ? [toSessionAutomation(r, sessionId)] : [];
+	});
 }
 
 /** `owner/repo` from a folder's git origin remote, or null. */
@@ -175,6 +262,26 @@ export class CopilotAutomationRunsAccess extends SqlJsFileDbCacheBase {
 		try {
 			const db = await this.getDb(this.dbPath);
 			return db ? queryCopilotAutomations(db, repositoryFromFolder) : [];
+		} catch {
+			return [];
+		}
+	}
+
+	/** Session UUID → its place in a Copilot app Project (see `copilotProjects.ts`). */
+	async getProjectMemberships(): Promise<Map<string, CopilotProjectMembership>> {
+		try {
+			const db = await this.getDb(this.dbPath);
+			return db ? queryCopilotProjectMemberships(db) : new Map();
+		} catch {
+			return new Map();
+		}
+	}
+
+	/** Every Copilot app Project with its data.db totals and children. */
+	async getProjects(): Promise<CopilotProjectRecord[]> {
+		try {
+			const db = await this.getDb(this.dbPath);
+			return db ? queryCopilotProjects(db) : [];
 		} catch {
 			return [];
 		}

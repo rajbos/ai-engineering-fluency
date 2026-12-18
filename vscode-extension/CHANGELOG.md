@@ -4,6 +4,15 @@ All notable changes to the VS Code extension will be documented in this file.
 
 ## [Unreleased]
 
+### Features
+- Usage Analysis → Coaching → Insights: a new **Copilot projects** section lists each GitHub Copilot app project with its active days, turns, tokens, cost, automatic context compactions, context fill, number of child sessions, what the children cost, and a link to the child session you worked on last
+- Usage Analysis → Insights → **Scheduled automations** now lists the GitHub Copilot app's current automations (the scheduled prompts a project runs in one long-lived session), with their owning project, schedule, last run and its reply, and what the session they run in has cost so far, with a button to open it
+
+### Bug Fixes
+- Recent Sessions and the Usage Analysis period totals count a GitHub Copilot app project session (the long-running coordinator and its child sessions) only for the days inside the selected period, instead of its whole lifetime under the day it was last used. These rows get a **Project** badge, a **Latest:** link to the most recent child session, a **Project** filter, and show active days instead of a weeks-long duration. Other sessions are unchanged
+- Copilot CLI and Copilot app sessions now count their automatic context compactions (`session.compaction_complete`). Only the older message truncations were counted before, so the compaction figures in Usage Analysis were far too low. Sessions are re-parsed once after the update
+- The session viewer lists child sessions newest first, marks the latest one, and says how many days a project session was actually used next to its wall time
+
 ## [0.22.3] - 2026-12-18
 
 ### Changed

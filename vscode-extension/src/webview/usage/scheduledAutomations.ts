@@ -10,7 +10,7 @@ import { escapeHtml, formatAbsoluteDate, formatCompact, formatCost } from '../sh
 import { localize, localizeFormat } from '../shared/localization';
 import { renderDataTable, type DataTableColumn } from '../shared/dataTable';
 import { failedRunCost, isAtRisk, recentSuccessRate, STALE_AFTER_DAYS } from '../../../../src/scheduledTasks';
-import type { RepeatedTaskReport, ScheduledTaskHealth, ScheduledTaskRun, ScheduledTaskSummary } from '../../../../src/types';
+import type { RepeatedTaskReport, ScheduledTaskHealth, ScheduledTaskRun, ScheduledTaskRunSession, ScheduledTaskSummary } from '../../../../src/types';
 
 export const SCHEDULED_AUTOMATIONS_SECTION_ID = 'section-scheduled-automations';
 export const SCHEDULED_AUTOMATIONS_TABLE_ID = 'scheduled-automations';
@@ -73,7 +73,23 @@ function sanitizeInventoryFields(t: Record<string, unknown>): Partial<ScheduledT
 	if (runs) { fields.recentRuns = runs; }
 	const health = HEALTH_STATES.find(h => h === t.health);
 	if (health) { fields.health = health; }
+	if (typeof t.project === 'string' && t.project) { fields.project = t.project; }
+	if (typeof t.lastResult === 'string' && t.lastResult) { fields.lastResult = t.lastResult; }
+	const runSession = sanitizeRunSession(t.runSession);
+	if (runSession) { fields.runSession = runSession; }
 	return fields;
+}
+
+/** The long-lived session of a session automation, kept only with a session file. */
+function sanitizeRunSession(value: unknown): ScheduledTaskRunSession | null {
+	if (!value || typeof value !== 'object') { return null; }
+	const r = value as Record<string, unknown>;
+	if (typeof r.sessionFile !== 'string' || !r.sessionFile) { return null; }
+	const session: ScheduledTaskRunSession = { sessionFile: r.sessionFile };
+	for (const key of ['tokens', 'costUsd', 'activeDays', 'compactions'] as const) {
+		if (isNonNegative(r[key])) { session[key] = r[key] as number; }
+	}
+	return session;
 }
 
 export function sanitizeScheduledTasks(raw: unknown): ScheduledTaskSummary[] {
@@ -112,15 +128,35 @@ function healthBadge(t: ScheduledTaskSummary): string {
 	return `<span class="scheduled-automation-health" data-health="${health}" style="font-size:11px; padding:1px 8px; border-radius:8px; white-space:nowrap; ${style}">${escapeHtml(localize(`usage.scheduledAutomations.health.${health}`))}</span>`;
 }
 
-function columns(): DataTableColumn<ScheduledTaskSummary>[] {
+/** The run session's cost, with its days, tokens and compactions in the tooltip and a link to open it. */
+function runSessionCell(t: ScheduledTaskSummary): string | { html: string } {
+	const s = t.runSession;
+	if (!s) { return '—'; }
+	const title = localizeFormat('usage.scheduledAutomations.runSessionTooltip', s.activeDays ?? 0, formatCompact(s.tokens ?? 0), s.compactions ?? 0);
+	const label = s.costUsd !== undefined ? formatCost(s.costUsd) : formatCompact(s.tokens ?? 0);
+	return { html: `<span title="${escapeHtml(title)}">${escapeHtml(label)}</span> ${openSessionButton(s.sessionFile)}` };
+}
+
+/** Last run time, with the run's reply (when the app kept it) as a tooltip. */
+function lastRunCell(t: ScheduledTaskSummary): string | { html: string } {
+	const time = timeOf(t.lastRun);
+	const text = time === null ? '—' : formatAbsoluteDate(time);
+	return t.lastResult ? { html: `<span title="${escapeHtml(localizeFormat('usage.scheduledAutomations.lastResultTooltip', t.lastResult))}">${escapeHtml(text)}</span>` } : text;
+}
+
+function columns(tasks: readonly ScheduledTaskSummary[]): DataTableColumn<ScheduledTaskSummary>[] {
+	const hasProjects = tasks.some(t => t.project);
+	const hasRunSessions = tasks.some(t => t.runSession);
 	return [
 		{ id: 'name', label: localize('usage.scheduledAutomations.column.name'), className: 'data-table-wrap-anywhere', sortValue: t => t.name, render: t => t.name },
+		{ id: 'project', label: localize('usage.scheduledAutomations.column.project'), className: 'data-table-wrap-anywhere', hidden: !hasProjects, sortValue: t => t.project ?? null, render: t => t.project ?? '—' },
 		{ id: 'platform', label: localize('usage.scheduledAutomations.column.platform'), sortValue: t => t.platform, render: t => localize(`usage.scheduledAutomations.platform.${t.platform}`) },
 		{ id: 'repository', label: localize('usage.scheduledAutomations.column.repository'), className: 'data-table-wrap-anywhere', sortValue: t => whereLabel(t) || null, render: whereLabel },
 		{ id: 'schedule', label: localize('usage.scheduledAutomations.column.schedule'), sortValue: t => t.schedule ?? null, render: t => t.schedule ?? '' },
-		{ id: 'lastRun', label: localize('usage.scheduledAutomations.column.lastRun'), sortValue: t => timeOf(t.lastRun), firstSortDirection: 'desc', render: t => { const time = timeOf(t.lastRun); return time === null ? '—' : formatAbsoluteDate(time); } },
+		{ id: 'lastRun', label: localize('usage.scheduledAutomations.column.lastRun'), sortValue: t => timeOf(t.lastRun), firstSortDirection: 'desc', render: lastRunCell },
 		{ id: 'success', label: localize('usage.scheduledAutomations.column.success'), sortValue: t => recentSuccessRate(t.recentRuns), render: successLabel },
 		{ id: 'health', label: localize('usage.scheduledAutomations.column.health'), sortValue: t => HEALTH_RANK[t.health ?? 'healthy'], render: t => ({ html: healthBadge(t) }) },
+		{ id: 'runSession', label: localize('usage.scheduledAutomations.column.runSession'), align: 'right', hidden: !hasRunSessions, sortValue: t => t.runSession?.costUsd ?? t.runSession?.tokens ?? null, firstSortDirection: 'desc', render: runSessionCell },
 	];
 }
 
@@ -142,7 +178,7 @@ export function buildScheduledAutomationsSectionHtml(report: RepeatedTaskReport 
 			tableId: SCHEDULED_AUTOMATIONS_TABLE_ID,
 			ariaLabel: localize('usage.scheduledAutomations.tableLabel'),
 			rows: tasks,
-			columns: columns(),
+			columns: columns(tasks),
 			initialSort: { columnId: 'health', direction: 'asc' },
 			className: 'data-table--compact',
 		})}

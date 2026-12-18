@@ -6,6 +6,7 @@ import * as fs from 'fs';
 import { isJetBrainsSessionPath } from '../../../src/adapters/adapterPredicates';
 import { getPricingSourceForEditor } from '../../../src/chartDataBuilder';
 import { getEcosystemDisplayName, type IEcosystemAdapter } from '../../../src/ecosystemAdapter';
+import { lifetimeActiveDays } from '../../../src/sessionWindowSlice';
 import {
 	analyzeHydraFusionSession,
 	type HydraFusionSummary,
@@ -155,6 +156,7 @@ export class SessionLogReader {
 			...(editorNote ? { editorNote } : {}),
 			...(details.parentInfo ? { parentInfo: details.parentInfo } : {}),
 			...(details.childInfo ? { childInfo: details.childInfo, totalChildCount: details.totalChildCount } : {}),
+			...(details.project ? { project: details.project, activeDays: lifetimeActiveDays(sessionCache ?? {}) || undefined } : {}),
 			...(extras.hydraFusion ? { hydraFusion: extras.hydraFusion } : {}),
 			...this.buildLogDataCacheFields(sessionCache, extras.subAgentsStarted ?? ((details.totalChildCount ?? 0) > 0 ? details.totalChildCount : undefined)),
 		};
