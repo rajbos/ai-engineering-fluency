@@ -26,7 +26,8 @@ import { mkdirPrivateSync, writePrivateTempFileSync } from './privateFsSync';
 // 20 (#2815): Copilot CLI apply_patch edits count toward lines changed.
 // 21: MCP calls are keyed on one friendly name per server.
 // 22: Copilot CLI sessions launched by the Copilot desktop app are labelled 'Copilot App'.
-const CACHE_VERSION = 22;
+// 23: Visual Studio sessions report their solution folder as workspace, so they resolve a repository.
+const CACHE_VERSION = 23;
 
 /**
  * Maximum number of entries to keep in the cache file. Real histories reach several thousand

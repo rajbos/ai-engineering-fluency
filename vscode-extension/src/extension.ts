@@ -241,7 +241,9 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	// zeros-for-everything lines until re-parsed.
 	// v90 (#2815): Copilot CLI apply_patch edits count toward lines changed.
 	// v91: MCP calls are keyed on one friendly name per server; cached entries keep the split names.
-	private static readonly CACHE_VERSION = 91;
+	// v92: Visual Studio sessions report their solution folder as workspace, so they resolve a
+	// repository: cached entries would keep no repository until their file changed.
+	private static readonly CACHE_VERSION = 92;
 
 	/** The open panel of each view. */
 	readonly panels: PanelSlots = {};
