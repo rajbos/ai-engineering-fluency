@@ -109,7 +109,11 @@ class TokenTrackerPanel(
     ) {
         ApplicationManager.getApplication().executeOnPooledThread {
             val result = runCatching {
-                if (!CliBridge.isPrefetched(workspaceFolders)) { CliBridge.prefetchAll(workspaceFolders) }
+                // Views with a CLI command of their own (Efficiency, Diagnostics) skip the shared
+                // all/fluency prefetch: it would spend its own timeout first, and fail them with it.
+                if (CliTimeouts.needsSharedPrefetch(view) && !CliBridge.isPrefetched(workspaceFolders)) {
+                    CliBridge.prefetchAll(workspaceFolders)
+                }
                 // The user may have navigated while the CLI ran: show whichever view is current now.
                 val target = currentView
                 target to fetchViewJson(target)
@@ -344,10 +348,11 @@ class TokenTrackerPanel(
 
         // Produces a JS string fragment ending with ' +' so it can be concatenated
         // into the innerHTML assignment below; empty when not a timeout.
+        val waitLongerLabel = CliTimeouts.extendedRetryLabel(currentView)
         val retryBlock = if (isTimeout) """
             '<div style="margin-top:12px;display:flex;gap:8px;justify-content:center">' +
             '<button onclick="__retryLoad(false)" style="padding:6px 14px;background:#0e639c;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:12px">Retry</button>' +
-            '<button onclick="__retryLoad(true)" style="padding:6px 14px;background:#3a3d41;color:#ccc;border:1px solid #555;border-radius:4px;cursor:pointer;font-size:12px">Wait longer (5 min)</button>' +
+            '<button onclick="__retryLoad(true)" style="padding:6px 14px;background:#3a3d41;color:#ccc;border:1px solid #555;border-radius:4px;cursor:pointer;font-size:12px">$waitLongerLabel</button>' +
             '</div>' +
         """.trimIndent() else ""
 
@@ -398,13 +403,14 @@ class TokenTrackerPanel(
                 }
 
                 "retryWithExtendedTimeout" -> {
-                    // Use a 5-minute timeout for the next fetch. If it succeeds, persist it as the new default.
-                    CliBridge.timeoutSeconds = 300L
+                    // Raise the timeout for the next fetch (5 min; Efficiency gets its own longer one,
+                    // see CliTimeouts.efficiencySeconds). If it succeeds, persist it as the new default.
+                    CliBridge.timeoutSeconds = CliTimeouts.EXTENDED_SECONDS
                     CliBridge.invalidateCache()
                     browser.loadHTML(WebviewResources.buildHtml(currentView, hostBridgeInjectFunction = hostBridge.inject("payload")))
                     prefetchAndLoadView(
                         currentView,
-                        onSuccess = { CliBridge.setPersistentTimeout(300L) },
+                        onSuccess = { CliBridge.setPersistentTimeout(CliTimeouts.EXTENDED_SECONDS) },
                         onFailure = { CliBridge.resetTimeout() }
                     )
                 }

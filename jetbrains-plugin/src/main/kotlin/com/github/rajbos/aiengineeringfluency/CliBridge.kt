@@ -29,13 +29,7 @@ import java.util.concurrent.TimeUnit
 object CliBridge {
 
     private val log = Logger.getInstance(CliBridge::class.java)
-    private const val DEFAULT_TIMEOUT_SECONDS = 120L
-
-    /**
-     * `efficiency --json` is bounded to 12 weeks of behaviour analysis, but a first (uncached) run on a
-     * large history can still take many minutes, far past the default; later runs reuse the CLI's cache.
-     */
-    private const val EFFICIENCY_TIMEOUT_SECONDS = 900L
+    private const val DEFAULT_TIMEOUT_SECONDS = CliTimeouts.DEFAULT_SECONDS
     private const val PREFERENCES_KEY_TIMEOUT = "ai-engineering-fluency.cli.timeout.seconds"
 
     /** Timeout used for CLI invocations; can be overridden (e.g. for "wait longer" retry). */
@@ -88,7 +82,7 @@ object CliBridge {
     /**
      * Cached result of `efficiency --json` (the Efficiency view; not part of `all`). One entry for
      * every project: the command takes no `--workspace`, like `fluency`. Fetched when the view opens,
-     * off the EDT, with [EFFICIENCY_TIMEOUT_SECONDS].
+     * off the EDT, with [CliTimeouts.efficiencySeconds].
      */
     @Volatile var cachedEfficiencyJson: String? = null
 
@@ -153,7 +147,7 @@ object CliBridge {
             "fluency" -> cachedFluencyJson ?: fetchRaw("fluency").also { cachedFluencyJson = it }
             "diagnostics" -> cachedDiagnosticsJson ?: fetchRaw("diagnostics").also { cachedDiagnosticsJson = it }
             "efficiency" -> cachedEfficiencyJson
-                ?: fetchRaw("efficiency", timeout = maxOf(timeoutSeconds, EFFICIENCY_TIMEOUT_SECONDS)).also { cachedEfficiencyJson = it }
+                ?: fetchRaw("efficiency", timeout = CliTimeouts.efficiencySeconds(timeoutSeconds)).also { cachedEfficiencyJson = it }
             else -> fetchRaw(viewToCommand(view))
         }
     }
