@@ -29,6 +29,7 @@ import {
 	type UserRow,
 } from '../db.js';
 import { COOKIE_NAME, csrfTokenForSession, encodeSession, makeClaims } from '../session.js';
+import { createGitHubUserMock } from './githubUserMock.js';
 import { currentUtcPeriod } from '../validation/aiSpendSchema.js';
 import {
 	computeTeamBudgetStatus,
@@ -40,33 +41,8 @@ import {
 
 // ── fetch mock (GitHub /user for bearer auth; everything else passes through) ────
 
-const realFetch = globalThis.fetch;
-const tokenUsers = new Map<string, { id: number; login: string }>();
-let tokenSeq = 0;
-
-function tokenFor(user: UserRow): string {
-	const token = `gho_fixture00000000000000000000000000000-tok-budget-${user.github_login}-${tokenSeq++}`;
-	tokenUsers.set(token, { id: user.github_id, login: user.github_login });
-	return token;
-}
-
-function installFetchMock(): void {
-	globalThis.fetch = (async (input: unknown, init?: { headers?: Record<string, string> }) => {
-		const url = String(input);
-		if (url === 'https://api.github.com/user') {
-			const auth = init?.headers?.['Authorization'] ?? '';
-			const u = tokenUsers.get(auth.replace(/^Bearer /, ''));
-			if (!u) {
-				return { ok: false, status: 401, json: async () => ({ message: 'Bad credentials' }) } as unknown as Response;
-			}
-			return {
-				ok: true, status: 200,
-				json: async () => ({ id: u.id, login: u.login, name: `${u.login} name`, avatar_url: 'https://example.com/a.png' }),
-			} as unknown as Response;
-		}
-		return realFetch(input as string, init as RequestInit);
-	}) as typeof fetch;
-}
+const githubMock = createGitHubUserMock('budget');
+const { tokenFor } = githubMock;
 
 // ── suite setup ────────────────────────────────────────────────────────────────
 
@@ -85,7 +61,7 @@ before(() => {
 	process.env.LOCAL_DATA_DIR = dataDir;
 	delete process.env.ALLOWED_GITHUB_ORG;
 	delete process.env.GITHUB_ORG_CHECK_TOKEN;
-	installFetchMock();
+	githubMock.install();
 
 	admin = upsertUser(920001, 'budget-admin', 'Admin Name', null);
 	member = upsertUser(920002, 'budget-member', 'Member Name', null);
@@ -110,7 +86,7 @@ before(() => {
 });
 
 after(() => {
-	globalThis.fetch = realFetch;
+	githubMock.restore();
 	closeDb();
 	rmSync(dataDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
 });
