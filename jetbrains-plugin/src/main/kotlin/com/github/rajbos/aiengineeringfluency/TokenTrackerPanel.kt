@@ -63,6 +63,8 @@ class TokenTrackerPanel(
     /** Bumped by every Work view load or refresh (EDT only); a completion from an older one is discarded. */
     private var workItemsGeneration = 0
     @Volatile private var currentView: String = initialView
+    /** Bumped on every navigation to another view (EDT only); background loads drop stale results and failures. */
+    private val viewGeneration = ViewGeneration()
     @Volatile private var currentChartPeriod: String = "day"
 
     /**
@@ -107,6 +109,7 @@ class TokenTrackerPanel(
         onSuccess: (() -> Unit)? = null,
         onFailure: (() -> Unit)? = null,
     ) {
+        val token = viewGeneration.token()
         ApplicationManager.getApplication().executeOnPooledThread {
             val result = runCatching {
                 // Views with a CLI command of their own (Efficiency, Diagnostics) skip the shared
@@ -129,7 +132,9 @@ class TokenTrackerPanel(
                     onFailure = { err ->
                         onFailure?.invoke()
                         log.warn("CLI prefetch failed", err)
-                        showError(err.message ?: "Unknown error fetching stats")
+                        // A slow load that fails after the user moved on must not put its error
+                        // over the view they went to.
+                        if (viewGeneration.isCurrent(token)) showError(err.message ?: "Unknown error fetching stats")
                     },
                 )
             }
@@ -220,12 +225,19 @@ class TokenTrackerPanel(
         }
         CliBridge.invalidateCache()
         val view = currentView
+        val token = viewGeneration.token()
         ApplicationManager.getApplication().executeOnPooledThread {
             val result = runCatching {
                 CliBridge.prefetchAll(workspaceFolders)
                 fetchViewJson(view)
             }
             ApplicationManager.getApplication().invokeLater {
+                // The user moved to another view while the refresh ran: its data (or its error)
+                // belongs to the view they left, so neither may land in the current page.
+                if (!viewGeneration.isCurrent(token)) {
+                    log.info("Dropping a refresh of '$view': the user navigated away while it ran")
+                    return@invokeLater
+                }
                 result.fold(
                     onSuccess = { json -> pushStatsToWebview(json) },
                     onFailure = { err ->
@@ -554,6 +566,7 @@ class TokenTrackerPanel(
             return
         }
         currentView = view
+        viewGeneration.navigated()
         navigateWithFreshData(view)
     }
 
