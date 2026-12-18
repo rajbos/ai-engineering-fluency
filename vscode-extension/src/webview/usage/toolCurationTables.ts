@@ -45,17 +45,17 @@ function mcpSourceOpenButton(server: McpServerEntry, sourceTip: string): string 
 		return ` <button class="curation-file-btn" data-command="openFileFromList" data-paths="${escapeHtml(JSON.stringify(server.configFiles))}" style="${curationLinkStyle}" title="${escapeHtml(sourceTip)}">${escapeHtml(localize('usage.toolCuration.action.open'))}</button>`;
 	}
 	if (server.extensionId) {
-		return ` <button class="curation-file-btn" data-command="manageExtension" data-extension-id="${escapeHtml(server.extensionId)}" style="${curationLinkStyle}" title="${escapeHtml(localizeFormat('usage.toolCuration.action.openExtensionsFor', server.extensionId))}">${escapeHtml(localize('usage.toolCuration.action.open'))}</button>`;
+		return ` <button class="curation-file-btn curation-manage-extension-btn" data-command="manageExtension" data-extension-id="${escapeHtml(server.extensionId)}" style="${curationLinkStyle}" title="${escapeHtml(localizeFormat('usage.toolCuration.action.openExtensionsFor', server.extensionId))}">${escapeHtml(localize('usage.toolCuration.action.open'))}</button>`;
 	}
-	return ` <button class="curation-file-btn" data-command="searchMcpExtensions" style="${curationLinkStyle}" title="${escapeHtml(localize('usage.toolCuration.action.browseMcp'))}">${escapeHtml(localize('usage.toolCuration.action.open'))}</button>`;
+	return ` <button class="curation-file-btn curation-search-mcp-btn" data-command="searchMcpExtensions" style="${curationLinkStyle}" title="${escapeHtml(localize('usage.toolCuration.action.browseMcp'))}">${escapeHtml(localize('usage.toolCuration.action.open'))}</button>`;
 }
 
 function mcpActionButton(server: McpServerEntry): string {
 	if (server.extensionId) {
-		return `<button class="curation-file-btn" data-command="manageExtension" data-extension-id="${escapeHtml(server.extensionId)}" style="${curationLinkStyle}" title="${escapeHtml(localizeFormat('usage.toolCuration.action.manageExtensionTitle', server.extensionId))}">${escapeHtml(localize('usage.toolCuration.action.manageExtension'))}</button>`;
+		return `<button class="curation-file-btn curation-manage-extension-btn" data-command="manageExtension" data-extension-id="${escapeHtml(server.extensionId)}" style="${curationLinkStyle}" title="${escapeHtml(localizeFormat('usage.toolCuration.action.manageExtensionTitle', server.extensionId))}">${escapeHtml(localize('usage.toolCuration.action.manageExtension'))}</button>`;
 	}
 	if (!server.configFiles || server.configFiles.length === 0) {
-		return `<button class="curation-file-btn" data-command="openToolPicker" style="${curationLinkStyle}" title="${escapeHtml(localize('usage.toolCuration.action.openToolPickerTitle'))}">${escapeHtml(localize('usage.toolCuration.action.changeTools'))}</button>`;
+		return `<button class="curation-file-btn curation-tool-picker-btn" data-command="openToolPicker" style="${curationLinkStyle}" title="${escapeHtml(localize('usage.toolCuration.action.openToolPickerTitle'))}">${escapeHtml(localize('usage.toolCuration.action.changeTools'))}</button>`;
 	}
 	if (server.configFiles.length === 1) {
 		return `<button class="curation-file-btn" data-command="openFile" data-path="${escapeHtml(server.configFiles[0])}" style="${curationLinkStyle}" title="${escapeHtml(localizeFormat('usage.toolCuration.action.openFileTitle', server.configFiles[0]))}">${escapeHtml(localize('usage.toolCuration.action.changeTools'))}</button>`;
@@ -122,7 +122,7 @@ function renderSkillsTable(skills: AvailableToolEntry[]): string {
 			render: skill => {
 				const label = getSkillSourceLabel(skill);
 				const manage = skill.pluginName
-					? ` <button class="curation-file-btn" data-command="openAgentPlugins" data-plugin-name="${escapeHtml(skill.pluginName)}" style="${curationLinkStyle}" title="${escapeHtml(localize('usage.toolCuration.action.managePluginsTitle'))}">${escapeHtml(localize('usage.toolCuration.action.manage'))}</button>`
+					? ` <button class="curation-file-btn curation-agent-plugins-btn" data-command="openAgentPlugins" data-plugin-name="${escapeHtml(skill.pluginName)}" style="${curationLinkStyle}" title="${escapeHtml(localize('usage.toolCuration.action.managePluginsTitle'))}">${escapeHtml(localize('usage.toolCuration.action.manage'))}</button>`
 					: '';
 				return { html: `${escapeHtml(label)}${manage}` };
 			},
