@@ -23,7 +23,7 @@ import type { ModelUsage } from '../../src/types';
 import { getModelUsageFromSession } from '../../src/usageAnalysis';
 import { preserveAutoRouting, reconcileModelUsageToActualTokens } from '../../src/statsHelpers';
 import { isPathInsideSystemTempDir, MAX_SESSION_FILE_BYTES, readTextFileWithSizeGuard, recordSkippedSessionFile } from '../../src/utils/safeFileRead';
-import { resolveCliExactUsage, scanCliSessionFile } from '../../src/cliSessionFileScan';
+import { resolveCliExactUsage, scanCliSessionFile, type CliSessionFileScan } from '../../src/cliSessionFileScan';
 import { type SessionData, getEditorSourceFromPath } from './analysis';
 
 import tokenEstimatorsData from '../../src/tokenEstimators.json';
@@ -274,6 +274,7 @@ async function processOversizedCopilotCliEventLog(filePath: string, stats: fs.St
 		recordSkippedSessionFile(filePath, stats.size);
 		return null;
 	}
+	const daily = usageRecordsSplitTheTotal(scan, exact.actualTokens);
 	return {
 		file: filePath,
 		tokens: exact.actualTokens,
@@ -285,12 +286,26 @@ async function processOversizedCopilotCliEventLog(filePath: string, stats: fs.St
 		lastModified: stats.mtime,
 		editorSource: getEditorSourceFromPath(filePath),
 		// The usage records date every call; without them the session counts on its last-modified day.
-		dailyFractions: dailyFractionsFromTokens(exact.source === 'usage-records' ? scan.dailyActualTokens : {}, stats.mtime),
+		dailyFractions: dailyFractionsFromTokens(daily ? scan.dailyActualTokens : {}, stats.mtime),
 		...(Math.max(scan.compactions, scan.truncations) > 0 ? { compactionCount: Math.max(scan.compactions, scan.truncations) } : {}),
 		// Only with per-day usage-record fractions: a shutdown/looked-up fallback puts the whole session on
 		// one day, which must keep every turn rather than only that day's.
-		...(exact.source === 'usage-records' && Object.keys(scan.dailyUserMessages).length > 0 ? { dailyInteractions: scan.dailyUserMessages } : {}),
+		...(daily && Object.keys(scan.dailyUserMessages).length > 0 ? { dailyInteractions: scan.dailyUserMessages } : {}),
 	};
+}
+
+/** Share of the chosen total the dated usage records must cover before their per-day split is used. */
+const USAGE_RECORDS_COVERAGE = 0.99;
+
+/**
+ * Whether the log's dated usage records account for the session's chosen exact total, so their
+ * per-day split (and the per-day turns) can place it on its days. True when the records are the
+ * chosen source, and also when billing found outside the file won with the same total; false when
+ * the records cover only part of it (they start with Copilot CLI ~1.0.93), which would misplace usage.
+ */
+export function usageRecordsSplitTheTotal(scan: Pick<CliSessionFileScan, 'dailyActualTokens'>, actualTokens: number): boolean {
+	const recorded = Object.values(scan.dailyActualTokens).reduce((sum, n) => sum + n, 0);
+	return recorded > 0 && actualTokens > 0 && recorded >= actualTokens * USAGE_RECORDS_COVERAGE;
 }
 
 /**
