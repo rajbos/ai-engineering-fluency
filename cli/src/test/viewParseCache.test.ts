@@ -158,6 +158,20 @@ test('calculateDailyStats enriches only sessions modified since enrichSince', as
 	assert.equal(recent.reads(), 2, 'a recent session is enriched');
 });
 
+test('calculateViewStats enriches only sessions modified since enrichSince', async t => {
+	// `efficiency --json` (awaited by the IDE hosts under a timeout) bounds the enrichment to the
+	// behaviour window: an older session keeps the lean parse but still counts toward the totals.
+	const lean = mockSession(t, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', false);
+	const older = await calculateViewStats([lean.filePath], false, undefined, { enrichSince: new Date(Date.now() + 86_400_000) });
+	assert.equal(lean.reads(), 1, 'an older session must not get the analysis read');
+	assert.equal(older.dailyStats.reduce((sum, d) => sum + d.tokens, 0) > 0, true, 'its tokens still count');
+	t.mock.restoreAll();
+	const recent = mockSession(t, 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', false);
+	const within = await calculateViewStats([recent.filePath], false, undefined, { enrichSince: new Date(Date.now() - 86_400_000) });
+	assert.equal(recent.reads(), 2, 'a session inside the window is enriched');
+	assert.equal(within.efficiencySessionInputs.length, 1);
+});
+
 test('isSessionActiveSince asks the adapter when a DB-backed session\'s file mtime is older than the window', async () => {
 	// A virtual session's database mtime can lag its real activity (writes still in the WAL), so
 	// the bounded `all`/`chart` enrichment must not treat a recently active session as old.

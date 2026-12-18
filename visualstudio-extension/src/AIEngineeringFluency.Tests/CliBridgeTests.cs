@@ -105,5 +105,39 @@ namespace AIEngineeringFluency.Tests
             var result = await task;
             Assert.IsNull(result, "Stats result should be null when CLI exe is absent");
         }
+
+        [TestMethod]
+        public void GetEfficiencyJsonAsync_ReturnsNonNullTask()
+        {
+            // Must be awaitable whether or not the CLI exe is bundled (see GetUsageStatsAsync_ReturnsNonNullTask).
+            var task = CliBridge.GetEfficiencyJsonAsync();
+            Assert.IsNotNull(task, "GetEfficiencyJsonAsync() returned null — awaiting it would throw NullReferenceException");
+        }
+
+        [TestMethod]
+        public void GetEfficiencyJsonAsync_ConcurrentCallsDoNotThrow()
+        {
+            // The command walks the whole history, so concurrent callers share one process;
+            // both calls must still hand back an awaitable task.
+            var first  = CliBridge.GetEfficiencyJsonAsync();
+            var second = CliBridge.GetEfficiencyJsonAsync();
+            Assert.IsNotNull(first);
+            Assert.IsNotNull(second);
+        }
+
+        [TestMethod]
+        public void IsJsonObject_AcceptsOnlyAJsonObject()
+        {
+            // The Efficiency webview dereferences its payload, so only an object may reach it.
+            Assert.IsTrue(CliBridge.IsJsonObject("{\"weekly\":[]}"));
+            Assert.IsTrue(CliBridge.IsJsonObject("  {}\n"));
+            Assert.IsFalse(CliBridge.IsJsonObject(null));
+            Assert.IsFalse(CliBridge.IsJsonObject(""));
+            Assert.IsFalse(CliBridge.IsJsonObject("   "));
+            Assert.IsFalse(CliBridge.IsJsonObject("null"));
+            Assert.IsFalse(CliBridge.IsJsonObject("[]"));
+            Assert.IsFalse(CliBridge.IsJsonObject("{\"weekly\":["), "a truncated document is not usable");
+            Assert.IsFalse(CliBridge.IsJsonObject("error: unknown command 'efficiency'"), "an older CLI's error text is not a payload");
+        }
     }
 }

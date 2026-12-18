@@ -1097,8 +1097,12 @@ export class ViewStatsCancelledError extends Error {
  * (for example when its data was replaced): once it returns true the remaining
  * files are skipped and the walk throws {@link ViewStatsCancelledError} instead of returning a
  * partial result, so nothing incomplete is cached.
+ *
+ * `enrichSince` bounds the enrichment as {@link DailyStatsOptions.enrichSince} does for the
+ * Chart: older sessions take the lean parse. Pass {@link efficiencyEnrichCutoff} (or earlier),
+ * so every session inside the `weeksBack` behaviour window is still enriched.
  */
-export async function calculateViewStats(sessionFiles: string[], verbose = false, weeksBack = EFFICIENCY_BEHAVIOR_WEEKS, options: { isCancelled?: () => boolean } = {}): Promise<{
+export async function calculateViewStats(sessionFiles: string[], verbose = false, weeksBack = EFFICIENCY_BEHAVIOR_WEEKS, options: { isCancelled?: () => boolean; enrichSince?: Date } = {}): Promise<{
 	dailyStats: DailyTokenStats[];
 	efficiencySessionInputs: EfficiencySessionInput[];
 }> {
@@ -1109,12 +1113,23 @@ export async function calculateViewStats(sessionFiles: string[], verbose = false
 	const isCancelled = () => (cancelled ||= options.isCancelled?.() ?? false);
 	if (isCancelled()) { throw new ViewStatsCancelledError(); }
 	const walkCache = createSessionAttributesCache();
-	const sessions = await runWithConcurrency(sessionFiles, async (file) => (isCancelled() ? null : processSessionFileForViews(file, verbose, walkCache)));
+	const sessions = await runWithConcurrency(sessionFiles, async (file) => (isCancelled() ? null : processSessionFileWithinWindow(file, verbose, options.enrichSince, walkCache)));
 	if (isCancelled()) { throw new ViewStatsCancelledError(); }
 	return {
 		dailyStats: dailyStatsFromSessions(sessions),
 		efficiencySessionInputs: efficiencyInputsFromSessions(sessions, weeksBack),
 	};
+}
+
+/**
+ * Start of the Efficiency view's behaviour window: local midnight `weeksBack` weeks ago, the
+ * same day {@link calculateViewStats} keeps session inputs from. Enriching only sessions active
+ * since then leaves the view's default 12-week trends, month-vs-month and attribution complete;
+ * older days keep exact tokens, cost and sessions (for the 6-month and 1-year ranges) but carry
+ * no behaviour signals (lines, retries, apply rate, per-model efficiency).
+ */
+export function efficiencyEnrichCutoff(now: Date = new Date(), weeksBack = EFFICIENCY_BEHAVIOR_WEEKS): Date {
+	return new Date(now.getFullYear(), now.getMonth(), now.getDate() - weeksBack * 7);
 }
 
 /**

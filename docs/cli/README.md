@@ -569,7 +569,7 @@ Claude Code · rajbos/ai-engineering-fluency
 
 ---
 
-### Integration commands: `chart`, `usage-analysis`, `all`
+### Integration commands: `chart`, `usage-analysis`, `efficiency`, `all`
 
 These print the JSON payloads that the editor front-ends render — the Visual Studio extension runs `all --json` to load every view in a single call. They are useful for building your own dashboards, but their shape follows the extension's views and **may change between releases** (see [Scripting and JSON output](#scripting-and-json-output)).
 
@@ -577,6 +577,7 @@ These print the JSON payloads that the editor front-ends render — the Visual S
 |---|---|
 | `chart --json` | Daily token usage (labels, per-day totals, per-editor/model series). `-v, --verbose` logs debug-log discovery details to stderr. Without `--json` it prints a per-period token and cost summary. |
 | `usage-analysis --json` | The VS Code extension's Usage Analysis view payload, built by the same shared `buildUsageAnalysisViewData()`: usage per period (interaction modes, tool calls, MCP usage, context references), the workspace customization matrix (one *Instructions* column — the CLI checks for AGENTS.md, CLAUDE.md and `.github/copilot-instructions.md` rather than running the extension's full scan, so `missedPotential` is always empty), tool curation for the current directory's `.vscode/mcp.json` and skills plus user-level skills, and the evaluated insight cards (all `new`: the CLI keeps no insight state). `--json` is required. `--repeated-tasks` adds the `repeatedTasks` report (the [`skill-suggestions`](#skill-suggestions--repeated-tasks) data, prompts included); it is left out by default because it carries prompt text. |
+| `efficiency --json` | The Efficiency view payload, built by the same shared `buildEfficiencyViewData()` the VS Code extension and the desktop app use: weekly cost and behavior ratios, cost attribution, per-model and per-editor comparisons, skill trends. Sessions active in the last 12 weeks (the view's default range, and its month-vs-month and attribution windows) get the full behavior analysis; older sessions still count toward tokens, cost and sessions in the 6-month and 1-year ranges but carry no behavior signals (lines changed, retries, apply rate, per-model efficiency). `--full-history` analyzes everything, which can take many minutes on a long history. The CLI has no pull-request data or debug-log TTFT scan, so those parts take their "not configured" values. `--json` is required; `-v, --verbose` logs debug-log discovery details to stderr. The Visual Studio extension runs it for its Efficiency view. |
 | `all --json` | One object with `details`, `chart`, `usage`, `fluency` and `curation` keys — the payloads of `usage --json`, `chart --json`, `usage-analysis --json`, `fluency --json` and `curation --json`. `--json` is required; without it the command prints a hint to stderr and exits. |
 
 ---
@@ -743,7 +744,7 @@ Run `ai-engineering-fluency diagnostics` to see exactly which of these locations
 
 - With `--json`, progress output is suppressed and the result is written to **stdout** as a single JSON document, so `ai-engineering-fluency usage --json > usage.json` is safe. Errors and diagnostic log lines (such as a skipped oversized session file) go to **stderr**.
 - Token counts are plain numbers; the `…Formatted` fields in `segment --json` are display strings.
-- `stats --json`, `segment --json` and `memory-files --json` have small, documented shapes (above) that are intended for scripts. The integration payloads (`chart`, `usage-analysis`, `all`, and the `usage` / `fluency` payloads) mirror the extension's views and can change between releases — pin the package version if you depend on them.
+- `stats --json`, `segment --json` and `memory-files --json` have small, documented shapes (above) that are intended for scripts. The integration payloads (`chart`, `usage-analysis`, `efficiency`, `all`, and the `usage` / `fluency` payloads) mirror the extension's views and can change between releases — pin the package version if you depend on them.
 - For continuous consumption (a widget, a dashboard, a CI step that polls), run [`serve`](#serve--local-http-api) once and poll its localhost HTTP API instead — same payloads, continuously available, bearer-token auth. See [features/LOCAL-API.md](../features/LOCAL-API.md).
 - Exit code is `0` on success, including when no sessions are found (the JSON is then an empty object or empty payload), and when a `memory-files --json --server` read fails (see `serverMemories.error`). It is `1` when `memory-files --promote` cannot read the server memories, and on any unexpected error, which is printed to stderr.
 

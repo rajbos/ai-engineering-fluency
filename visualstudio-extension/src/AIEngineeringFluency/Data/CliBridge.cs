@@ -53,6 +53,17 @@ namespace AIEngineeringFluency.Data
         private static volatile string? _cachedUsageAnalysisJson;
         private static DateTime _cachedUsageAnalysisAt = DateTime.MinValue;
 
+        /// <summary>Last successfully fetched efficiency JSON, populated by <see cref="GetEfficiencyJsonAsync"/>.</summary>
+        private static volatile string? _cachedEfficiencyJson;
+        private static DateTime _cachedEfficiencyAt = DateTime.MinValue;
+
+        /// <summary>
+        /// In-flight Task for <c>efficiency --json</c>, shared by concurrent callers: the command
+        /// is the slowest one this bridge runs, so a second process would double a slow cold run.
+        /// </summary>
+        private static Task<string?>? _inflightEfficiencyTask;
+        private static readonly object _efficiencyLock = new object();
+
         /// <summary>Last successfully fetched maturity data, populated by <see cref="GetAllDataAsync"/> or <see cref="GetMaturityAsync"/>.</summary>
         private static volatile MaturityData? _cachedMaturity;
         private static DateTime _cachedMaturityAt = DateTime.MinValue;
@@ -462,6 +473,96 @@ namespace AIEngineeringFluency.Data
             _cachedDiagnosticsJson = result;
             _cachedDiagnosticsAt   = DateTime.UtcNow;
             return result;
+        }
+
+        /// <summary>
+        /// Runs the CLI <c>efficiency --json</c> command and returns the raw JSON string, the
+        /// payload of the Efficiency webview. It is not part of <c>all --json</c>: it analyzes
+        /// twelve weeks of sessions (the view's behaviour window) where <c>all</c> analyzes about
+        /// one month, which would slow down every tool-window open.
+        /// Returns the in-memory cached value when fresh, and <c>null</c> when the CLI exe is
+        /// missing or the command fails.
+        /// </summary>
+        public static Task<string?> GetEfficiencyJsonAsync()
+        {
+            lock (_efficiencyLock)
+            {
+                if (_cachedEfficiencyJson != null && (DateTime.UtcNow - _cachedEfficiencyAt) < CacheTtl)
+                {
+                    Utilities.OutputLogger.Log("CLI bridge: returning in-memory cached efficiency data");
+                    return System.Threading.Tasks.Task.FromResult<string?>(_cachedEfficiencyJson);
+                }
+
+                if (_inflightEfficiencyTask != null)
+                {
+                    Utilities.OutputLogger.Log("CLI bridge: efficiency --json already in flight, reusing existing call");
+                    return _inflightEfficiencyTask;
+                }
+
+                var task = RunGetEfficiencyJsonAsync();
+                _inflightEfficiencyTask = task;
+                _ = task.ContinueWith(_ =>
+                {
+                    lock (_efficiencyLock) { _inflightEfficiencyTask = null; }
+                });
+
+                return task;
+            }
+        }
+
+        private static async Task<string?> RunGetEfficiencyJsonAsync()
+        {
+            var exePath = FindCliExe();
+            if (exePath == null)
+            {
+                Utilities.OutputLogger.LogWarning("CLI bridge: bundled exe not found for efficiency");
+                return null;
+            }
+
+            // Always the long timeout: this command analyzes more sessions than the others (twelve
+            // weeks of them), so even a warm cache can take longer than the short one allows.
+            Utilities.OutputLogger.Log($"CLI bridge: running {exePath} efficiency --json");
+
+            var (exitCode, stdout, stderr) = await RunProcessAsync(exePath, "efficiency --json", InitialTimeoutMs);
+
+            if (exitCode != 0)
+            {
+                Utilities.OutputLogger.LogWarning($"CLI bridge (efficiency): exit code {exitCode}");
+                if (!string.IsNullOrWhiteSpace(stderr))
+                    Utilities.OutputLogger.LogWarning($"CLI bridge (efficiency) stderr: {stderr}");
+                return null;
+            }
+
+            var result = stdout.Trim();
+            if (!IsJsonObject(result))
+            {
+                Utilities.OutputLogger.LogWarning("CLI bridge (efficiency): stdout is not a JSON object");
+                return null;
+            }
+
+            Utilities.OutputLogger.Log("CLI bridge: efficiency data received");
+            _cachedEfficiencyJson = result;
+            _cachedEfficiencyAt   = DateTime.UtcNow;
+            return result;
+        }
+
+        /// <summary>
+        /// True when <paramref name="text"/> parses as a JSON object. The Efficiency webview
+        /// dereferences its payload on first render, so anything else (empty output, an older
+        /// CLI's help text, a truncated document) must be treated as "no data".
+        /// </summary>
+        internal static bool IsJsonObject(string? text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) { return false; }
+            try
+            {
+                using var doc = JsonDocument.Parse(text!);
+                return doc.RootElement.ValueKind == JsonValueKind.Object;
+            }
+            catch (JsonException)
+            {
+                return false;
+            }
         }
 
         /// <summary>

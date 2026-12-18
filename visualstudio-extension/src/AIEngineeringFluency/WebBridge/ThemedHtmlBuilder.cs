@@ -28,7 +28,37 @@ namespace AIEngineeringFluency.WebBridge
         ///
         /// <paramref name="statsJson"/> must already be a serialised JSON string.
         /// </summary>
-        public static string Build(string view, string statsJson)
+        public static string Build(string view, string statsJson) => Build(view, statsJson, inlinePayload: true);
+
+        /// <summary>
+        /// WebView2's <c>NavigateToString</c> rejects documents over 2 MB. Stay well under it:
+        /// the limit is in bytes and the page is measured here before it is handed over.
+        /// </summary>
+        internal const int MaxInlineHtmlBytes = 1_500_000;
+
+        /// <summary>True when <paramref name="html"/> is too large to load with <c>NavigateToString</c>.</summary>
+        internal static bool ExceedsInlineLimit(string html)
+            => System.Text.Encoding.UTF8.GetByteCount(html) > MaxInlineHtmlBytes;
+
+        /// <summary>
+        /// The statement that exposes a view's payload to its bundle, for a host that injects it
+        /// separately from the page (see <see cref="Build(string, string, bool)"/>). Angle
+        /// brackets are escaped exactly as for the inline form.
+        /// </summary>
+        internal static string BuildPayloadScript(string view, string statsJson)
+            => "window." + ViewToGlobalKey(view) + " = " + EscapeJsonForScript(statsJson) + ";";
+
+        /// <summary>Prevent &lt;/script&gt; injection in a JSON payload (OWASP XSS defence).</summary>
+        private static string EscapeJsonForScript(string json)
+            => json.Replace("<", "\\u003c").Replace(">", "\\u003e");
+
+        /// <summary>
+        /// As <see cref="Build(string, string)"/>, but with <paramref name="inlinePayload"/> false the
+        /// payload is left out of the page: the host must define the view's global before the page's
+        /// scripts run (<see cref="BuildPayloadScript"/>). Used when the payload would push the page
+        /// past <see cref="MaxInlineHtmlBytes"/>.
+        /// </summary>
+        internal static string Build(string view, string statsJson, bool inlinePayload)
         {
             // Every inline and bundle <script> carries this per-page nonce and the CSP
             // allows nothing else, so injected markup cannot run script (WV-03).
@@ -43,8 +73,11 @@ namespace AIEngineeringFluency.WebBridge
             var jsonGlobals = BuildJsonGlobalsScript(nonce);
             var localizationScript = BuildLocalizationScript(globalKey, nonce);
 
-            // Prevent </script> injection in the JSON payload (OWASP XSS defence)
-            var safeJson = statsJson.Replace("<", "\\u003c").Replace(">", "\\u003e");
+            var payloadScript = inlinePayload
+                ? "<script nonce=\"" + nonce + "\">" + Environment.NewLine
+                  + "window." + globalKey + " = " + EscapeJsonForScript(statsJson) + ";" + Environment.NewLine
+                  + "</script>"
+                : string.Empty;
 
             return $@"<!DOCTYPE html>
 <html lang=""{LocalizationLocale()}"">
@@ -69,14 +102,15 @@ html, body {{ margin: 0; padding: 0; height: 100%; overflow: auto; }}
    Visual Studio (handled by the C# host). Hide only the controls that need infrastructure
    we do not ship: the Export dropdown (image/PDF/PPTX) and Share-to-Issue (GitHub auth). */
 #btn-export-toggle, .export-dropdown-container, #export-dropdown, #btn-share-issue {{ display: none !important; }}
+/* Efficiency: the Value tab's ""connect GitHub and open Repository PRs"" hint needs GitHub
+   sign-in and the Repository PRs tab, neither of which this host has. */
+#btn-open-repo-prs, .value-hint {{ display: none !important; }}
 {vsHideCss}
 </style>
 <script nonce=""{nonce}"">
 {shim}
 </script>
-<script nonce=""{nonce}"">
-window.{globalKey} = {safeJson};
-</script>
+{payloadScript}
 {localizationScript}
 {jsonGlobals}
 </head>
@@ -358,6 +392,7 @@ html, body {{
                 "environmental" => "__INITIAL_ENVIRONMENTAL__",
                 "maturity"      => "__INITIAL_MATURITY__",
                 "fluency-level-viewer" => "__INITIAL_FLUENCY_LEVEL_DATA__",
+                "efficiency"    => "__INITIAL_EFFICIENCY__",
                 _               => "__INITIAL_DETAILS__",
             };
 
