@@ -31,6 +31,18 @@ namespace AIEngineeringFluency.Data
         /// <summary>Last successfully fetched stats, used to serve cached data immediately.</summary>
         private static volatile DetailedStats? _cachedStats;
         private static DateTime _cachedStatsAt = DateTime.MinValue;
+
+        /// <summary>
+        /// The CLI's details payload exactly as it was printed, kept next to the typed
+        /// <see cref="_cachedStats"/>. The details webview is fed from this, so fields the
+        /// typed model does not declare (cache tokens, billing-group costs, the budget…)
+        /// still reach it.
+        /// </summary>
+        private static volatile string? _cachedStatsJson;
+
+        /// <summary>Last successfully fetched Diagnostics view JSON, populated by <see cref="GetDiagnosticsJsonAsync"/>.</summary>
+        private static volatile string? _cachedDiagnosticsJson;
+        private static DateTime _cachedDiagnosticsAt = DateTime.MinValue;
         private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(5);
 
         /// <summary>Last successfully fetched chart JSON, populated by <see cref="GetAllDataAsync"/> or <see cref="GetChartDataJsonAsync"/>.</summary>
@@ -67,6 +79,18 @@ namespace AIEngineeringFluency.Data
         /// <c>null</c> if no successful fetch has completed yet.
         /// </summary>
         public static DetailedStats? GetCachedStats() => _cachedStats;
+
+        /// <summary>
+        /// Returns the raw CLI JSON behind <see cref="GetCachedStats"/>, or <c>null</c> if no
+        /// successful fetch has completed yet.
+        /// </summary>
+        public static string? GetCachedDetailsJson() => _cachedStatsJson;
+
+        /// <summary>
+        /// Returns the Diagnostics view JSON most recently fetched by
+        /// <see cref="GetDiagnosticsJsonAsync"/>, or <c>null</c> if there is none yet.
+        /// </summary>
+        public static string? GetCachedDiagnosticsJson() => _cachedDiagnosticsJson;
 
         /// <summary>
         /// Runs the CLI <c>usage --json</c> command and deserializes the result
@@ -144,6 +168,7 @@ namespace AIEngineeringFluency.Data
                 if (result != null)
                 {
                     _hasSucceededOnce = true;
+                    _cachedStatsJson  = stdout.Trim();
                     _cachedStats      = result;
                     _cachedStatsAt    = DateTime.UtcNow;
                     Utilities.OutputLogger.Log("CLI bridge: stats deserialized successfully");
@@ -225,6 +250,7 @@ namespace AIEngineeringFluency.Data
                     var details = JsonSerializer.Deserialize<DetailedStats>(detailsEl.GetRawText(), options);
                     if (details != null)
                     {
+                        _cachedStatsJson = detailsEl.GetRawText();
                         _cachedStats   = details;
                         _cachedStatsAt = now;
                     }
@@ -355,6 +381,58 @@ namespace AIEngineeringFluency.Data
             _cachedUsageAnalysisJson = usageResult;
             _cachedUsageAnalysisAt   = DateTime.UtcNow;
             return usageResult;
+        }
+
+        /// <summary>
+        /// Runs the CLI <c>diagnostics --json --no-usage</c> command and returns the raw JSON
+        /// string: the payload of the shared Diagnostics view. <c>--no-usage</c> leaves out the
+        /// tool and skill call stats, which the view does not read and which take a parse of
+        /// every session (minutes on a large history, far past this bridge's timeout).
+        /// It is not part of <c>all --json</c>, so the
+        /// first visit to the view runs the CLI once; later visits within
+        /// <see cref="CacheTtl"/> are served from memory.
+        /// Returns <c>null</c> when the CLI exe is missing or the command fails.
+        /// </summary>
+        public static async Task<string?> GetDiagnosticsJsonAsync()
+        {
+            const string DiagnosticsArguments = "diagnostics --json --no-usage";
+            if (_cachedDiagnosticsJson != null && (DateTime.UtcNow - _cachedDiagnosticsAt) < CacheTtl)
+            {
+                Utilities.OutputLogger.Log("CLI bridge: returning in-memory cached diagnostics data");
+                return _cachedDiagnosticsJson;
+            }
+
+            var exePath = FindCliExe();
+            if (exePath == null)
+            {
+                Utilities.OutputLogger.LogWarning("CLI bridge: bundled exe not found for diagnostics");
+                return null;
+            }
+
+            var timeoutMs = _hasSucceededOnce ? TimeoutMs : InitialTimeoutMs;
+            Utilities.OutputLogger.Log($"CLI bridge: running {exePath} {DiagnosticsArguments}");
+
+            var (exitCode, stdout, stderr) = await RunProcessAsync(exePath, DiagnosticsArguments, timeoutMs);
+
+            if (exitCode != 0)
+            {
+                Utilities.OutputLogger.LogWarning($"CLI bridge (diagnostics): exit code {exitCode}");
+                if (!string.IsNullOrWhiteSpace(stderr))
+                    Utilities.OutputLogger.LogWarning($"CLI bridge (diagnostics) stderr: {stderr}");
+                return null;
+            }
+
+            if (string.IsNullOrWhiteSpace(stdout))
+            {
+                Utilities.OutputLogger.LogWarning("CLI bridge (diagnostics): empty stdout");
+                return null;
+            }
+
+            Utilities.OutputLogger.Log("CLI bridge: diagnostics data received");
+            var result = stdout.Trim();
+            _cachedDiagnosticsJson = result;
+            _cachedDiagnosticsAt   = DateTime.UtcNow;
+            return result;
         }
 
         /// <summary>

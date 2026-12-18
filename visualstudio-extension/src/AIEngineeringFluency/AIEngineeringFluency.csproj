@@ -57,6 +57,7 @@
     <Compile Include="Options\OptionsPage.cs" />
     <Compile Include="Data\Models.cs" />
     <Compile Include="Data\CliBridge.cs" />
+    <Compile Include="Data\DiagnosticsMessages.cs" />
     <Compile Include="Data\StatsBuilder.cs" />
     <Compile Include="Properties\Settings.Designer.cs">
       <DesignTimeSharedInput>True</DesignTimeSharedInput>
