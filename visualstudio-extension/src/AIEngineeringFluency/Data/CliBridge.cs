@@ -22,6 +22,14 @@ namespace AIEngineeringFluency.Data
         private const int    InitialTimeoutMs = 180_000; // 3 min — first run scans all sessions
 
         /// <summary>
+        /// Timeout for <c>efficiency --json</c>. It analyzes about three months of sessions on
+        /// every run, which took four to seven minutes on a history of 8,000 sessions on a busy
+        /// machine even with a warm session cache. Nothing waits on it but the Efficiency view's
+        /// own loading overlay, and the user can open another view meanwhile.
+        /// </summary>
+        private const int    EfficiencyTimeoutMs = 600_000; // 10 min
+
+        /// <summary>
         /// Set to <c>true</c> after the CLI has returned valid data at least once.
         /// Subsequent calls use the shorter <see cref="TimeoutMs"/> because the CLI
         /// reads its own on-disk cache instead of re-scanning all sessions.
@@ -521,7 +529,7 @@ namespace AIEngineeringFluency.Data
         /// <summary>
         /// Runs the CLI <c>efficiency --json</c> command and returns the raw JSON string, the
         /// payload of the Efficiency webview. It is not part of <c>all --json</c>: it analyzes
-        /// twelve weeks of sessions (the view's behaviour window) where <c>all</c> analyzes about
+        /// about three months of sessions (the view's behaviour window) where <c>all</c> analyzes about
         /// one month, which would slow down every tool-window open.
         /// Returns the in-memory cached value when fresh, and <c>null</c> when the CLI exe is
         /// missing or the command fails.
@@ -562,11 +570,11 @@ namespace AIEngineeringFluency.Data
                 return null;
             }
 
-            // Always the long timeout: this command analyzes more sessions than the others (twelve
-            // weeks of them), so even a warm cache can take longer than the short one allows.
+            // Its own, longer timeout: this command analyzes more sessions than the others (about
+            // three months of them), so even a warm cache can outlast the timeouts they use.
             Utilities.OutputLogger.Log($"CLI bridge: running {exePath} efficiency --json");
 
-            var (exitCode, stdout, stderr) = await RunProcessAsync(exePath, "efficiency --json", InitialTimeoutMs);
+            var (exitCode, stdout, stderr) = await RunProcessAsync(exePath, "efficiency --json", EfficiencyTimeoutMs);
 
             if (exitCode != 0)
             {
@@ -732,6 +740,12 @@ namespace AIEngineeringFluency.Data
                     Utilities.OutputLogger.LogWarning($"CLI bridge: process killed after {timeoutMs / 1000}s timeout");
                     return (-1, string.Empty, "Process timed out");
                 }
+
+                // The timed wait returns when the process exits, which can be before the last
+                // OutputDataReceived callback has run. The parameterless overload also waits for
+                // the redirected streams to reach end-of-file, so a large single-line JSON
+                // document is never read half-delivered.
+                proc.WaitForExit();
 
                 return (proc.ExitCode, stdoutBuilder.ToString(), stderrBuilder.ToString());
             });

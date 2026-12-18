@@ -172,6 +172,20 @@ test('calculateViewStats enriches only sessions modified since enrichSince', asy
 	assert.equal(within.efficiencySessionInputs.length, 1);
 });
 
+test('calculateViewStats drops cached view attributes from a session outside enrichSince', async t => {
+	// An earlier, wider run (`chart --json`, `efficiency --full-history`) leaves enriched entries
+	// in the session cache. The bounded walk must not hand those back for an out-of-window
+	// session, or a day's ratios would depend on which of its sessions happened to be measured.
+	const session = mockSession(t, 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', false);
+	const outside = { enrichSince: new Date(Date.now() + 86_400_000) };
+	const neverEnriched = await calculateViewStats([session.filePath], false, undefined, outside);
+	const enriched = await calculateViewStats([session.filePath], false, undefined, { enrichSince: new Date(Date.now() - 86_400_000) });
+	assert.notDeepEqual(enriched, neverEnriched, 'the enrichment adds view attributes');
+	const afterEnrichment = await calculateViewStats([session.filePath], false, undefined, outside);
+	assert.equal(session.reads(), 2, 'the cached parse is reused');
+	assert.deepEqual(afterEnrichment, neverEnriched);
+});
+
 test('isSessionActiveSince asks the adapter when a DB-backed session\'s file mtime is older than the window', async () => {
 	// A virtual session's database mtime can lag its real activity (writes still in the WAL), so
 	// the bounded `all`/`chart` enrichment must not treat a recently active session as old.

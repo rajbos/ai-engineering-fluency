@@ -3,6 +3,7 @@ import * as assert from 'node:assert/strict';
 import { buildEfficiencyCommandPayload, efficiencyCommand } from '../commands/efficiency';
 import { buildEfficiencyPayload, efficiencyEnrichCutoff } from '../helpers';
 import { EFFICIENCY_BEHAVIOR_WEEKS } from '../../../src/efficiencyViewBuilder';
+import { resolveModelCompareWindow } from '../../../src/efficiencyAnalysis';
 import { createEmptyUsageAnalysisStats } from '../commands/payloads';
 import { createProgram } from '../program';
 
@@ -35,11 +36,15 @@ test('efficiency payload survives JSON serialisation unchanged in shape (hosts p
 	assert.ok(Array.isArray(roundTripped.weekly));
 });
 
-test('the enrichment cutoff is local midnight at the start of the 12-week behaviour window', () => {
+test('the enrichment cutoff is local midnight and covers the behaviour window and the 90-day comparison window', () => {
 	const now = new Date(2026, 9, 7, 15, 30);
 	const cutoff = efficiencyEnrichCutoff(now);
-	assert.deepEqual(cutoff, new Date(2026, 9, 7 - EFFICIENCY_BEHAVIOR_WEEKS * 7));
+	assert.deepEqual(cutoff, new Date(2026, 9, 7 - 90));
 	assert.equal(cutoff.getHours(), 0);
-	// A shorter window would leave sessions inside the behaviour window without their analysis.
-	assert.equal(Math.round((new Date(2026, 9, 7).getTime() - cutoff.getTime()) / 86_400_000), 84);
+	// A shorter window would leave sessions inside the behaviour window without their analysis...
+	assert.ok(cutoff <= new Date(2026, 9, 7 - EFFICIENCY_BEHAVIOR_WEEKS * 7));
+	// ...or days of the Models and Compare tabs' "Last 90 days" with cost but no turn counters.
+	assert.ok(cutoff <= new Date(`${resolveModelCompareWindow('last90', now).startKey}T00:00:00`));
+	// A longer behaviour window wins over the comparison window.
+	assert.deepEqual(efficiencyEnrichCutoff(now, 20), new Date(2026, 9, 7 - 140));
 });

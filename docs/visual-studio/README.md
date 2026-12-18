@@ -99,7 +99,7 @@ the `.vs` folder for each open solution and under the `VSGitHubCopilot` AppData 
   Guide **are** available in Visual Studio, along with the details, chart,
   efficiency and environmental impact views. The Efficiency view loads its
   data on first open, which can take a minute or more on a long history; behavior
-  signals (lines changed, retries, apply rate) cover the last 12 weeks, while
+  signals (lines changed, retries, apply rate) cover the last 90 days, while
   tokens, cost and sessions cover up to a year.
 
 ---

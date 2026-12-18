@@ -1114,7 +1114,10 @@ export class ViewStatsCancelledError extends Error {
  *
  * `enrichSince` bounds the enrichment as {@link DailyStatsOptions.enrichSince} does for the
  * Chart: older sessions take the lean parse. Pass {@link efficiencyEnrichCutoff} (or earlier),
- * so every session inside the `weeksBack` behaviour window is still enriched.
+ * so every session inside the `weeksBack` behaviour window is still enriched. Unlike the Chart
+ * walk, an older session also drops any view attributes an earlier, wider run left in the
+ * session cache: the Efficiency ratios divide a day's cost by its measured lines and turns, so
+ * a day where only some sessions happen to be measured would read as better than it was.
  */
 export async function calculateViewStats(sessionFiles: string[], verbose = false, weeksBack = EFFICIENCY_BEHAVIOR_WEEKS, options: { isCancelled?: () => boolean; enrichSince?: Date } = {}): Promise<{
 	dailyStats: DailyTokenStats[];
@@ -1127,7 +1130,7 @@ export async function calculateViewStats(sessionFiles: string[], verbose = false
 	const isCancelled = () => (cancelled ||= options.isCancelled?.() ?? false);
 	if (isCancelled()) { throw new ViewStatsCancelledError(); }
 	const walkCache = createSessionAttributesCache();
-	const sessions = await runWithConcurrency(sessionFiles, async (file) => (isCancelled() ? null : processSessionFileWithinWindow(file, verbose, options.enrichSince, walkCache)));
+	const sessions = await runWithConcurrency(sessionFiles, async (file) => (isCancelled() ? null : processSessionFileWithinWindow(file, verbose, options.enrichSince, walkCache, true)));
 	if (isCancelled()) { throw new ViewStatsCancelledError(); }
 	return {
 		dailyStats: dailyStatsFromSessions(sessions),
@@ -1136,14 +1139,22 @@ export async function calculateViewStats(sessionFiles: string[], verbose = false
 }
 
 /**
- * Start of the Efficiency view's behaviour window: local midnight `weeksBack` weeks ago, the
- * same day {@link calculateViewStats} keeps session inputs from. Enriching only sessions active
- * since then leaves the view's default 12-week trends, month-vs-month and attribution complete;
- * older days keep exact tokens, cost and sessions (for the 6-month and 1-year ranges) but carry
- * no behaviour signals (lines, retries, apply rate, per-model efficiency).
+ * Days covered by the widest window the Efficiency view's Models and Compare tabs offer
+ * ("Last 90 days", resolveModelCompareWindow's `last90`).
+ */
+export const EFFICIENCY_COMPARE_MAX_DAYS = 90;
+
+/**
+ * Start of the window the bounded Efficiency walk enriches: local midnight at the start of the
+ * `weeksBack` behaviour window ({@link calculateViewStats} keeps session inputs from that day)
+ * or of the Models/Compare tabs' 90-day window, whichever is earlier. Enriching only sessions
+ * active since then leaves the default 12-week trends, month-vs-month, attribution and every
+ * model/editor comparison window complete; older days keep exact tokens, cost and sessions
+ * (for the 6-month and 1-year ranges) but carry no behaviour signals (lines, retries, apply
+ * rate, per-model efficiency).
  */
 export function efficiencyEnrichCutoff(now: Date = new Date(), weeksBack = EFFICIENCY_BEHAVIOR_WEEKS): Date {
-	return new Date(now.getFullYear(), now.getMonth(), now.getDate() - weeksBack * 7);
+	return new Date(now.getFullYear(), now.getMonth(), now.getDate() - Math.max(weeksBack * 7, EFFICIENCY_COMPARE_MAX_DAYS));
 }
 
 /**
@@ -1182,13 +1193,19 @@ export async function calculateDailyStats(sessionFiles: string[], verbose = fals
 	return dailyStatsFromSessions(await runWithConcurrency(sessionFiles, async (file) => processSessionFileWithinWindow(file, verbose, options.enrichSince, walkCache)));
 }
 
-/** The view parse for a session modified since `enrichSince` (or always, without it), else the lean parse. */
-async function processSessionFileWithinWindow(filePath: string, verbose: boolean, enrichSince: Date | undefined, walkCache: SessionAttributesCache): Promise<SessionData | null> {
+/**
+ * The view parse for a session modified since `enrichSince` (or always, without it), else the
+ * lean parse. The lean parse can come back from the session cache still carrying view attributes
+ * from an earlier enrichment; `stripOlder` returns it without them, so what an out-of-window
+ * session contributes does not depend on which commands ran before.
+ */
+async function processSessionFileWithinWindow(filePath: string, verbose: boolean, enrichSince: Date | undefined, walkCache: SessionAttributesCache, stripOlder = false): Promise<SessionData | null> {
 	if (enrichSince) {
 		let modified: Date | undefined;
 		try { modified = (await statSessionFile(filePath)).mtime; } catch { /* processSessionFile reports it */ }
 		if (!modified || !(await isSessionActiveSince(createSessionActivityLookup(filePath), modified, enrichSince))) {
-			return processSessionFile(filePath, verbose);
+			const lean = await processSessionFile(filePath, verbose);
+			return lean && stripOlder ? withoutViewAttributes(lean) : lean;
 		}
 	}
 	return processSessionFileForViews(filePath, verbose, walkCache);

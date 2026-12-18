@@ -35,6 +35,16 @@ namespace AIEngineeringFluency.ToolWindow
         /// <summary>Id of the payload script currently registered with WebView2, if any.</summary>
         private string? _payloadScriptId;
 
+        /// <summary>Counts page loads, so one that a newer load overtook can tell and step aside.</summary>
+        private int _htmlNavigationRequest;
+
+        /// <summary>
+        /// Counts view changes. A slow load compares it before and after to learn whether the
+        /// user navigated meanwhile, which the view name alone cannot tell (they may be back on
+        /// the view they started from).
+        /// </summary>
+        private int _viewGeneration;
+
         public TokenTrackerControl()
         {
             InitializeComponent();
@@ -219,6 +229,7 @@ namespace AIEngineeringFluency.ToolWindow
             Utilities.OutputLogger.Log($"Resetting view (was: {_currentView}) → details");
             _viewHtmlCache.Clear(); // discard all cached HTML so next navigation fetches fresh data
             _viewPayloadScripts.Clear();
+            _viewGeneration++;
             _currentView = "details";
             await RefreshAsync();
 
@@ -444,6 +455,7 @@ namespace AIEngineeringFluency.ToolWindow
         /// <summary>Shows loading overlay, changes the current view, then refreshes.</summary>
         private async Task NavigateToViewAsync(string view)
         {
+            _viewGeneration++;
             _currentView = view;
 
             // A solution opened since the Usage page was rendered makes that page stale.
@@ -489,6 +501,7 @@ namespace AIEngineeringFluency.ToolWindow
         private async Task NavigateToHtmlAsync(string view, string html)
         {
             await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            var request = ++_htmlNavigationRequest;
             if (_payloadScriptId != null)
             {
                 WebView.CoreWebView2.RemoveScriptToExecuteOnDocumentCreated(_payloadScriptId);
@@ -496,24 +509,43 @@ namespace AIEngineeringFluency.ToolWindow
             }
             if (_viewPayloadScripts.TryGetValue(view, out var payloadScript))
             {
-                _payloadScriptId = await WebView.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(payloadScript);
+                // Registering is asynchronous, so another load can start (and finish) meanwhile.
+                // That newer load wins: this one withdraws its script, which the newer load could
+                // not have removed because its id was not known yet, and leaves the page alone.
+                var scriptId = await WebView.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(payloadScript);
+                if (request != _htmlNavigationRequest)
+                {
+                    WebView.CoreWebView2.RemoveScriptToExecuteOnDocumentCreated(scriptId);
+                    return;
+                }
+                _payloadScriptId = scriptId;
             }
             WebView.CoreWebView2.NavigateToString(html);
         }
 
         /// <summary>
         /// Opens the Efficiency view. Its data comes from a separate, slower CLI command than the
-        /// other views (twelve weeks of analyzed sessions), so it is fetched on first use
+        /// other views (about three months of analyzed sessions), so it is fetched on first use
         /// rather than preloaded, and when it cannot be fetched the current view stays on screen.
         /// </summary>
         private async Task ShowEfficiencyAsync()
         {
             if (!_viewHtmlCache.ContainsKey("efficiency"))
             {
-                var requestedFrom = _currentView;
+                var generation = _viewGeneration;
                 await ShowLoadingOverlayAsync();
-                var json = await CliBridge.GetEfficiencyJsonAsync();
-                if (_currentView != requestedFrom)
+                string? json = null;
+                try
+                {
+                    json = await CliBridge.GetEfficiencyJsonAsync();
+                }
+                catch (Exception ex)
+                {
+                    // Starting the bundled exe can throw (blocked or missing); treated as no data.
+                    Utilities.OutputLogger.LogError("Efficiency view: fetching data failed", ex);
+                }
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                if (_viewGeneration != generation)
                 {
                     // The fetch can take minutes; the user has since opened another view.
                     Utilities.OutputLogger.Log("Efficiency view: data arrived after the user moved on; not switching views");
