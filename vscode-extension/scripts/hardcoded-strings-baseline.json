@@ -7179,9 +7179,9 @@
     },
     {
       "file": "vscode-extension/src/webview/usage/main.ts",
-      "hash": "d8d09e185c79",
+      "hash": "9467a1017e0c",
       "count": 2,
-      "line": 4917,
+      "line": 4683,
       "sample": "Suppress this tool from the unknown list"
     },
     {
@@ -7620,9 +7620,9 @@
     },
     {
       "file": "vscode-extension/src/webview/usage/usageListTables.ts",
-      "hash": "cdde24fa545e",
+      "hash": "260c802547a7",
       "count": 2,
-      "line": 118,
+      "line": 80,
       "sample": "Open Extensions view filtered to @agentPlugins"
     },
     {
