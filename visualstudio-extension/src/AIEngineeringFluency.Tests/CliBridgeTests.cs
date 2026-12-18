@@ -185,6 +185,16 @@ namespace AIEngineeringFluency.Tests
         }
 
         [TestMethod]
+        public void IsUsableWorkItemsJson_RejectsWhatTheViewCannotRender()
+        {
+            // Only a usable report is cached, so a malformed run is retried and keeps the last good one.
+            Assert.IsTrue(CliBridge.IsUsableWorkItemsJson("{\"items\":[]}"));
+            Assert.IsFalse(CliBridge.IsUsableWorkItemsJson("{\"lastUpdated\":\"x\"}"));
+            Assert.IsFalse(CliBridge.IsUsableWorkItemsJson("not json"));
+            Assert.IsFalse(CliBridge.IsUsableWorkItemsJson(null));
+        }
+
+        [TestMethod]
         public void GetLastWorkItemsJson_NeverStartsTheCli()
         {
             // Returns whatever is cached (null on a fresh process) without launching a scan.

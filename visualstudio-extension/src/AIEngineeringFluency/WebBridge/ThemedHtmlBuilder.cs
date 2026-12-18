@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Reflection;
+using System.Text.Json;
 
 namespace AIEngineeringFluency.WebBridge
 {
@@ -321,8 +322,29 @@ window.postMessage({ command: 'sessionFilesLoaded', detailedSessionFiles: [] }, 
 
             // The view rebuilds its whole root on every render, so the button is re-added by a
             // MutationObserver rather than once.
-            return @"<script nonce=""" + nonce + @""">
+            //
+            // The style gives the row expand/collapse chevrons a text glyph: the bundle draws
+            // them with codicon classes, and this host ships neither the codicon CSS nor its font.
+            //
+            // The state block keeps the view's filters across page loads. The shim holds
+            // setState in page memory only, and every visit to the view is a new document, so
+            // each change is reported to the host (vsViewState), which puts the last one back
+            // in place of the placeholder when it next loads the page (ApplyViewState).
+            return @"<style>
+.expand-toggle .codicon { display: inline-block; width: 1em; font: inherit !important; }
+.expand-toggle .codicon-chevron-right::before { content: '\25B8' !important; }
+.expand-toggle .codicon-chevron-down::before { content: '\25BE' !important; }
+</style>
+<script nonce=""" + nonce + @""">
 (function () {" + label + @"
+  var api = acquireVsCodeApi();
+  var saved = " + ViewStatePlaceholder + @";
+  if (saved && typeof saved === 'object') { api.setState(saved); }
+  var setState = api.setState;
+  api.setState = function (state) {
+    setState(state);
+    if (window.chrome && window.chrome.webview) { window.chrome.webview.postMessage({ command: 'vsViewState', state: state }); }
+  };
   function addBackButton() {
     var header = document.querySelector('.header');
     if (!header || document.getElementById('vs-btn-details')) { return; }
@@ -351,6 +373,29 @@ window.postMessage({ command: 'sessionFilesLoaded', detailedSessionFiles: [] }, 
   });
 })();
 </script>";
+        }
+
+        /// <summary>Stands for "no saved state" in a built Work page until <see cref="ApplyViewState"/> fills it in.</summary>
+        internal const string ViewStatePlaceholder = "null/*vs-view-state*/";
+
+        private const int MaxViewStateLength = 2000;
+
+        /// <summary>
+        /// Turns the state a page reported (<c>vsViewState</c>) into JSON that is safe to place
+        /// inside an inline script: objects only, size-capped, and re-serialized so that
+        /// <c>&lt;</c>, <c>&gt;</c> and <c>&amp;</c> are escaped. Returns <c>null</c> for anything else.
+        /// </summary>
+        internal static string? SanitizeViewState(JsonElement state)
+        {
+            if (state.ValueKind != JsonValueKind.Object) { return null; }
+            var json = JsonSerializer.Serialize(state);
+            return json.Length <= MaxViewStateLength ? json : null;
+        }
+
+        /// <summary>Puts a sanitized saved state into a built page; without one the page keeps its defaults.</summary>
+        internal static string ApplyViewState(string html, string? stateJson)
+        {
+            return string.IsNullOrEmpty(stateJson) ? html : html.Replace(ViewStatePlaceholder, stateJson);
         }
 
         public static string BuildLoadingHtml(string view)

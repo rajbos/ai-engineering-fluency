@@ -137,3 +137,18 @@ test('unfiltered work-items --json payload is the Work webview payload plus tota
 	assert.deepEqual(viewFields, JSON.parse(JSON.stringify(buildWorkItemsViewData(report, NOW))));
 	assert.equal(totals.sessions, 1);
 });
+
+test('a file-based session no adapter owns keeps its activity time, so a recent item is not stale', async (t) => {
+	// Copilot CLI event logs have no ecosystem adapter: their last activity is the file's mtime.
+	const now = new Date();
+	const files = writeSessions(t, [
+		['s1', 'https://github.com/acme/widget/pull/12 work', now.getTime() - 3_600_000],
+	]);
+
+	const report = await collectWorkItemsForFiles(files, now);
+	assert.equal(report.items.length, 1);
+	const item = report.items[0];
+	assert.ok(item.lastInteraction, 'the item carries a last-activity time');
+	assert.ok(Math.abs(Date.parse(item.lastInteraction) - now.getTime()) < 60_000, 'taken from the file mtime');
+	assert.notEqual(item.status, 'stale', 'a session written just now is shown by the default "current" filter');
+});

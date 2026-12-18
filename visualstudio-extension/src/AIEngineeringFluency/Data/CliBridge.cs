@@ -760,12 +760,25 @@ namespace AIEngineeringFluency.Data
                 return null;
             }
 
-            Utilities.OutputLogger.Log("CLI bridge: work-items data received");
             var result = stdout.Trim();
-            _cachedWorkItemsJson = result;
-            _cachedWorkItemsAt   = DateTime.UtcNow;
+            if (!IsUsableWorkItemsJson(result))
+            {
+                // Not cached: the next request retries, and the last good report is kept.
+                Utilities.OutputLogger.LogWarning("CLI bridge (work-items): output is not a work-items report; ignored");
+                return null;
+            }
+
+            Utilities.OutputLogger.Log("CLI bridge: work-items data received");
+            lock (_workItemsLock)
+            {
+                _cachedWorkItemsJson = result;
+                _cachedWorkItemsAt   = DateTime.UtcNow;
+            }
             return result;
         }
+
+        /// <summary>Whether <paramref name="rawPayload"/> is a report the Work view can render.</summary>
+        internal static bool IsUsableWorkItemsJson(string? rawPayload) => TryGetWorkItemsData(rawPayload, out _);
 
         /// <summary>
         /// The last <c>work-items --json</c> payload, however old (<c>null</c> before the first

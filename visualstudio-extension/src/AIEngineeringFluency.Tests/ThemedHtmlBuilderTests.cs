@@ -91,6 +91,44 @@ namespace AIEngineeringFluency.Tests
         }
 
         [TestMethod]
+        public void BuildVsNavScript_WorkItemsView_GivesTheRowChevronsATextGlyph()
+        {
+            var result = ThemedHtmlBuilder.BuildVsNavScript("work-items", "__INITIAL_WORK_ITEMS__", "test-nonce");
+            Assert.IsTrue(result.Contains(".expand-toggle .codicon-chevron-right::before { content: '\\25B8' !important; }"), "Collapsed rows need a visible chevron without the codicon font");
+            Assert.IsTrue(result.Contains(".expand-toggle .codicon-chevron-down::before { content: '\\25BE' !important; }"), "Expanded rows need a visible chevron without the codicon font");
+            Assert.IsFalse(ThemedHtmlBuilder.BuildVsNavScript("usage", "__INITIAL_USAGE__", "test-nonce").Contains("codicon"), "The fallback is scoped to the Work view");
+        }
+
+        [TestMethod]
+        public void ApplyViewState_PutsTheSavedFiltersIntoTheWorkPage()
+        {
+            var html = ThemedHtmlBuilder.Build("work-items", "{\"data\":null,\"loading\":false}");
+            Assert.IsTrue(html.Contains("var saved = " + ThemedHtmlBuilder.ViewStatePlaceholder + ";"), "A fresh page starts without saved state");
+            Assert.AreEqual(html, ThemedHtmlBuilder.ApplyViewState(html, null), "No saved state leaves the page as built");
+
+            var applied = ThemedHtmlBuilder.ApplyViewState(html, "{\"status\":\"all\"}");
+            Assert.IsTrue(applied.Contains("var saved = {\"status\":\"all\"};"), "The saved state replaces the placeholder");
+            Assert.IsFalse(applied.Contains(ThemedHtmlBuilder.ViewStatePlaceholder));
+            Assert.IsTrue(applied.Contains("command: 'vsViewState'"), "State changes are reported to the host");
+        }
+
+        [TestMethod]
+        public void SanitizeViewState_AcceptsOnlySmallObjectsAndEscapesMarkup()
+        {
+            using var ok = System.Text.Json.JsonDocument.Parse("{\"status\":\"all\",\"editor\":\"</script><script>\"}");
+            var json = ThemedHtmlBuilder.SanitizeViewState(ok.RootElement);
+            Assert.IsNotNull(json);
+            Assert.IsFalse(json!.Contains("<") || json.Contains(">"), "Markup characters must be escaped for an inline script");
+            Assert.IsTrue(json.Contains("\"status\":\"all\""));
+
+            using var notObject = System.Text.Json.JsonDocument.Parse("\"all\"");
+            Assert.IsNull(ThemedHtmlBuilder.SanitizeViewState(notObject.RootElement));
+
+            using var tooLarge = System.Text.Json.JsonDocument.Parse("{\"editor\":\"" + new string('x', 3000) + "\"}");
+            Assert.IsNull(ThemedHtmlBuilder.SanitizeViewState(tooLarge.RootElement));
+        }
+
+        [TestMethod]
         public void Build_WorkItemsView_LoadsItsBundleAndPayload()
         {
             var html = ThemedHtmlBuilder.Build("work-items", "{\"data\":null,\"loading\":false}");

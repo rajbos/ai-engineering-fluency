@@ -32,6 +32,9 @@ namespace AIEngineeringFluency.ToolWindow
         /// </summary>
         private readonly Dictionary<string, string> _viewPayloadScripts = new Dictionary<string, string>();
 
+        // The Work view's filters as the page last reported them (sanitized JSON), put back on its next load.
+        private string? _workItemsViewState;
+
         /// <summary>Id of the payload script currently registered with WebView2, if any.</summary>
         private string? _payloadScriptId;
 
@@ -579,6 +582,7 @@ namespace AIEngineeringFluency.ToolWindow
                 }
                 _payloadScriptId = scriptId;
             }
+            if (view == "work-items") { html = ThemedHtmlBuilder.ApplyViewState(html, _workItemsViewState); }
             WebView.CoreWebView2.NavigateToString(html);
         }
 
@@ -719,7 +723,19 @@ namespace AIEngineeringFluency.ToolWindow
                     switch (cmd)
                     {
                         case "refresh":
-                            await RefreshAsync();
+                            // The Work view shows its own "scanning" state and takes new data as a
+                            // message, so it is refreshed in place: reloading the document would
+                            // collapse its expanded rows.
+                            if (_currentView == "work-items") { await PostWorkItemsDataAsync(); }
+                            else { await RefreshAsync(); }
+                            break;
+
+                        case "vsViewState":
+                            // The Work view's filters, kept for its next page load.
+                            if (_currentView == "work-items" && root.TryGetProperty("state", out var viewState))
+                            {
+                                _workItemsViewState = ThemedHtmlBuilder.SanitizeViewState(viewState) ?? _workItemsViewState;
+                            }
                             break;
 
                         case "showDetails":
