@@ -358,8 +358,8 @@ class TokenTrackerPanel(
                 .find(rawMessage)?.groupValues?.get(1) ?: return
 
             when (command) {
-                // Views without a live-update listener (diagnostics) are reloaded instead of pushed to.
-                "refresh" -> if (currentView == "diagnostics") reloadCurrentViewFresh() else refreshStatsAsync()
+                // Views without a live-update listener (diagnostics, efficiency) are reloaded instead of pushed to.
+                "refresh" -> if (viewHasMessageListener(currentView)) refreshStatsAsync() else reloadCurrentViewFresh()
 
                 "retry" -> {
                     // Reload the spinner page and re-run the prefetch with the default timeout.
@@ -387,6 +387,10 @@ class TokenTrackerPanel(
                 "showMaturity" -> navigateToView("maturity")
                 "showFluencyLevelViewer" -> navigateToView("fluency-level-viewer")
                 "showDiagnostics" -> navigateToView("diagnostics")
+                "showEfficiency" -> navigateToView("efficiency")
+                // Efficiency's TTFT analysis, Repository PRs link and tab telemetry have no JetBrains
+                // equivalent (the CLI payload sets ttftAvailable=false); acknowledge so they are not "unknown".
+                "efficiencyWebviewReady", "viewTabOpened", "analyzeTtft", "showUsageAnalysisRepoPrs" -> Unit
                 "showWorkItems" -> navigateToView(WORK_ITEMS_VIEW)
                 // The Work view announces itself once rendered; its data is already embedded.
                 "ready" -> Unit
@@ -495,7 +499,7 @@ class TokenTrackerPanel(
      * runs a CLI process. Call from a pooled thread before [loadViewFromCache].
      */
     private fun warmViewData(view: String) {
-        if (view == "diagnostics") CliBridge.fetchStats(view)
+        if (view == "diagnostics" || view == "efficiency") CliBridge.fetchStats(view)
     }
 
     /**
@@ -528,7 +532,7 @@ class TokenTrackerPanel(
 
     private fun viewHasMessageListener(view: String): Boolean = when (view) {
         "details", "chart", "usage", "environmental", WORK_ITEMS_VIEW -> true
-        else -> false // maturity, diagnostics have no live-update listener
+        else -> false // maturity, diagnostics, efficiency have no live-update listener
     }
 
     /**
@@ -541,8 +545,10 @@ class TokenTrackerPanel(
             return
         }
         if (CliBridge.prefetchDone) {
-            if (view == "diagnostics" && CliBridge.cachedDiagnosticsJson == null) {
-                // The Diagnostics payload is its own CLI call: spinner, fetch off the EDT, then load.
+            if ((view == "diagnostics" && CliBridge.cachedDiagnosticsJson == null) ||
+                (view == "efficiency" && CliBridge.cachedEfficiencyJson == null)
+            ) {
+                // The Diagnostics / Efficiency payload is its own CLI call: spinner, fetch off the EDT, then load.
                 browser.loadHTML(WebviewResources.buildHtml(view, hostBridgeInjectFunction = hostBridge.inject("payload")))
                 ApplicationManager.getApplication().executeOnPooledThread {
                     val result = runCatching { warmViewData(view) }

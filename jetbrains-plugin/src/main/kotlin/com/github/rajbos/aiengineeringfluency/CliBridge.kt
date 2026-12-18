@@ -29,6 +29,12 @@ object CliBridge {
 
     private val log = Logger.getInstance(CliBridge::class.java)
     private const val DEFAULT_TIMEOUT_SECONDS = 120L
+
+    /**
+     * `efficiency --json` is bounded to 12 weeks of behaviour analysis, but a first (uncached) run on a
+     * large history can still take many minutes, far past the default; later runs reuse the CLI's cache.
+     */
+    private const val EFFICIENCY_TIMEOUT_SECONDS = 900L
     private const val PREFERENCES_KEY_TIMEOUT = "ai-engineering-fluency.cli.timeout.seconds"
 
     /** Timeout used for CLI invocations; can be overridden (e.g. for "wait longer" retry). */
@@ -80,6 +86,12 @@ object CliBridge {
     /** Cached result of `diagnostics --json` (the Diagnostics view; not part of `all`). */
     @Volatile var cachedDiagnosticsJson: String? = null
 
+    /**
+     * Cached result of `efficiency --json` (the Efficiency view; not part of `all`). It walks the
+     * session history, so it is only fetched when the view opens, off the EDT, with [EFFICIENCY_TIMEOUT_SECONDS].
+     */
+    @Volatile var cachedEfficiencyJson: String? = null
+
     /** True once [prefetchAll] has completed successfully. */
     @Volatile var prefetchDone: Boolean = false
 
@@ -88,6 +100,7 @@ object CliBridge {
         cachedAllJson = null
         cachedFluencyJson = null
         cachedDiagnosticsJson = null
+        cachedEfficiencyJson = null
         prefetchDone = false
     }
 
@@ -122,15 +135,18 @@ object CliBridge {
             "all" -> cachedAllJson ?: fetchRaw("all").also { cachedAllJson = it }
             "fluency" -> cachedFluencyJson ?: fetchRaw("fluency").also { cachedFluencyJson = it }
             "diagnostics" -> cachedDiagnosticsJson ?: fetchRaw("diagnostics").also { cachedDiagnosticsJson = it }
+            "efficiency" -> cachedEfficiencyJson
+                ?: fetchRaw("efficiency", maxOf(timeoutSeconds, EFFICIENCY_TIMEOUT_SECONDS)).also { cachedEfficiencyJson = it }
             else -> fetchRaw(viewToCommand(view))
         }
     }
 
     /**
      * Invokes the CLI sub-command directly (no cache) and returns stdout.
+     * [timeout] defaults to [timeoutSeconds]; slow commands pass a longer one.
      */
     @Throws(IOException::class)
-    fun fetchRaw(command: String): String {
+    fun fetchRaw(command: String, timeout: Long = timeoutSeconds): String {
         val exe = ensureExtracted()
         val cmd = CliCommandLine.build(exe.toString(), command, workspaceFolders)
 
@@ -157,11 +173,11 @@ object CliBridge {
             process.errorStream.bufferedReader().use { stderrBuilder.append(it.readText()) }
         }, "cli-stderr-reader").apply { isDaemon = true; start() }
 
-        val finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
+        val finished = process.waitFor(timeout, TimeUnit.SECONDS)
         val elapsedMs = System.currentTimeMillis() - startMs
         if (!finished) {
             process.destroyForcibly()
-            throw IOException("CLI timed out after ${timeoutSeconds}s")
+            throw IOException("CLI timed out after ${timeout}s")
         }
 
         // Wait for reader threads to finish (they should complete almost
@@ -290,6 +306,7 @@ object CliBridge {
         "diagnostics" -> "diagnostics"
         "environmental" -> "all"
         "maturity" -> "fluency"
+        "efficiency" -> "efficiency" // own command: a long history walk, so not folded into `all`
         "work-items" -> "work-items" // its own command: the session grouping is not part of `all`
         else -> "all"
     }

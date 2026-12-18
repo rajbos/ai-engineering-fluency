@@ -1,14 +1,16 @@
 package com.github.rajbos.aiengineeringfluency
 
 import java.util.Locale
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /**
  * Nav buttons for views this plugin does not ship must be hidden: every shared bundle renders
  * them, and TokenTrackerPanel has no handler for their command, so a visible one is a dead
- * click. The plugin does not bundle efficiency.js (see build.gradle.kts) and does not handle
- * `showEfficiency`, so `#btn-efficiency` has to be in the hidden-controls rule.
+ * click. The plugin bundles efficiency.js and handles `showEfficiency`, so `#btn-efficiency`
+ * stays visible; only the Repository PRs hint of the Efficiency view (needs GitHub auth) is hidden.
  *
  * Pure JVM: the resource loader is injected, so no IDE is started.
  */
@@ -21,7 +23,8 @@ class WebviewResourcesHiddenControlsTest {
     /** The selector list of the rule that hides unsupported controls. */
     private fun hiddenSelectors(view: String): String {
         val html = WebviewResources.buildHtml(view, "bridge()", "{}", Locale.ENGLISH, loader)
-        val rule = Regex("""((?:[#.][\w-]+,\s*)*#btn-efficiency,[^{]*)\{\s*display:\s*none""").find(html)
+        val css = Regex("""(?s)/\*.*?\*/""").replace(html, "")
+        val rule = Regex("""([^{}]*#btn-wrapped,[^{}]*)\{\s*display:\s*none""").find(css)
         assertTrue(rule != null, "$view: no hidden-controls rule found")
         return rule!!.groupValues[1]
     }
@@ -32,10 +35,21 @@ class WebviewResourcesHiddenControlsTest {
     }
 
     @Test
-    fun `the Efficiency nav button is hidden in every shipped view`() {
-        for (view in listOf("details", "chart", "usage", "diagnostics", "environmental", "maturity", "fluency-level-viewer")) {
-            assertTrue(hiddenSelectors(view).contains("#btn-efficiency"), "$view: #btn-efficiency is not hidden")
+    fun `the Efficiency nav button is visible and its Repository PRs hint is hidden in every shipped view`() {
+        for (view in listOf("details", "chart", "usage", "diagnostics", "environmental", "maturity", "fluency-level-viewer", "efficiency")) {
+            val hidden = hiddenSelectors(view)
+            assertTrue(!hidden.contains("#btn-efficiency"), "$view: #btn-efficiency is hidden")
+            assertTrue(hidden.contains("#btn-open-repo-prs"), "$view: #btn-open-repo-prs is not hidden")
+            assertTrue(hidden.contains(".value-hint"), "$view: .value-hint is not hidden")
         }
+    }
+
+    @Test
+    fun `the Efficiency view loads its payload into the global key its bundle reads`() {
+        assertEquals("__INITIAL_EFFICIENCY__", WebviewResources.viewToGlobalKey("efficiency"))
+        val html = WebviewResources.buildHtml("efficiency", "bridge()", "{\"weekly\":[]}", Locale.ENGLISH, loader)
+        assertTrue(html.contains("window.__INITIAL_EFFICIENCY__"), "the payload is not assigned to __INITIAL_EFFICIENCY__")
+        assertFalse(html.contains("window.__INITIAL_DETAILS__ ="), "efficiency fell back to the details global")
     }
 
     @Test
