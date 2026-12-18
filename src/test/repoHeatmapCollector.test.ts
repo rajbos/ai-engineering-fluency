@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
+import type { IEcosystemAdapter } from '../ecosystemAdapter';
 import { extractSessionCwd } from '../fileActivity';
 import {
 	deserializeRepoHeatmapCache,
@@ -89,10 +90,34 @@ test('scanRepoHeatmapSessions: an unreadable file is reported and skipped, progr
 	assert.deepEqual(progress, [[1, 1]]);
 });
 
+/** An adapter that claims `handles` paths and is backed by `backing(file)`; only what the collector reads. */
+const stubAdapter = (handles: (file: string) => boolean, backing: (file: string) => string): IEcosystemAdapter =>
+	({ handles, getBackingPath: backing }) as unknown as IEcosystemAdapter;
+
+test('scanRepoHeatmapSessions: a log an adapter claims is still read; only database-backed sessions are skipped', async (t) => {
+	const dir = makeTempDir(t);
+	const repoDir = path.join(dir, 'repo');
+	fs.mkdirSync(path.join(repoDir, '.git'), { recursive: true });
+	// Like Claude Code's adapter: it claims an ordinary .jsonl log, which is its own backing file.
+	const claimedLog = path.join(dir, 'claimed.jsonl');
+	fs.writeFileSync(claimedLog, claudeLog(repoDir, path.join(repoDir, 'src', 'a.ts')));
+	// Like OpenCode's adapter: a virtual path backed by a database file; there is no log to read.
+	const virtual = path.join(dir, 'opencode.db#ses_1');
+	const adapters = [stubAdapter(() => true, file => file.includes('#') ? file.split('#')[0] : file)];
+
+	const errors: string[] = [];
+	const sessions = await scanRepoHeatmapSessions({ ecosystems: adapters }, [claimedLog, virtual], new Map(), { onError: file => errors.push(file) });
+
+	assert.equal(sessions.length, 1, 'the claimed log is read');
+	assert.deepEqual(buildRepoHeatmapViewData(sessions, new Date(2026, 9, 22)).repos[0].files.map(f => f.path), ['src/a.ts']);
+	assert.deepEqual(errors, [], 'the database-backed session is skipped without being read');
+});
+
 test('heatmap cache serialization round-trips and rejects other versions and corruption', () => {
 	const cache = new Map([['/s/a.jsonl', { mtimeMs: 5, size: 9, input: null }]]);
 	assert.deepEqual([...deserializeRepoHeatmapCache(serializeRepoHeatmapCache(cache))], [...cache]);
 	assert.equal(deserializeRepoHeatmapCache(JSON.stringify({ version: REPO_HEATMAP_CACHE_VERSION + 1, entries: [] })).size, 0);
+	assert.equal(deserializeRepoHeatmapCache(JSON.stringify({ version: 2, entries: [['/s/a.jsonl', { mtimeMs: 5, size: 9, input: null }]] })).size, 0, 'version 2 cached claimed logs as empty; they are rescanned');
 	assert.equal(deserializeRepoHeatmapCache('{not json').size, 0);
 	assert.equal(deserializeRepoHeatmapCache(undefined).size, 0);
 });

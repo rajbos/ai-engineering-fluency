@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { deserializeRepoHeatmapCache } from '../../../src/repoHeatmapCollector';
+import { getEcosystems } from '../../../cli/src/sessionProcessing';
 import { REPO_HEATMAP_CACHE_FILE, runRepoHeatmapJob, type RepoHeatmapJobDeps } from '../repoHeatmapJob';
 
 function makeTempDir(t: { after: (fn: () => void) => void }): string {
@@ -73,4 +74,25 @@ test('an unreadable log is reported and skipped; a corrupt cache file just means
     assert.equal(data.hasData, false);
     assert.equal(warnings.length, 1);
     assert.match(warnings[0], /could not read gone\.jsonl/);
+});
+
+test('with the production adapter registry, an ordinary Claude Code log is scanned, not skipped as adapter-owned', async (t) => {
+    const dir = makeTempDir(t);
+    // The Claude Code adapter claims every .jsonl under its data dir; point that at the fixture.
+    const previous = process.env.CLAUDE_CONFIG_DIR;
+    process.env.CLAUDE_CONFIG_DIR = path.join(dir, 'claude');
+    t.after(() => { if (previous === undefined) { delete process.env.CLAUDE_CONFIG_DIR; } else { process.env.CLAUDE_CONFIG_DIR = previous; } });
+    const repoDir = path.join(dir, 'repo');
+    fs.mkdirSync(path.join(repoDir, '.git'), { recursive: true });
+    const projectDir = path.join(dir, 'claude', 'projects', '-work-demo');
+    fs.mkdirSync(projectDir, { recursive: true });
+    const sessionFile = path.join(projectDir, '00000000-0000-4000-8000-000000000001.jsonl');
+    fs.writeFileSync(sessionFile, claudeLog(repoDir, path.join(repoDir, 'src', 'a.ts')));
+    const ecosystems = getEcosystems();
+    assert.ok(ecosystems.some(e => e.handles(sessionFile)), 'the fixture is a path the Claude Code adapter claims');
+
+    const data = await runRepoHeatmapJob([sessionFile], undefined, { ...jobDeps(dir), collect: { ecosystems } });
+
+    assert.equal(data.hasData, true);
+    assert.deepEqual(data.repos[0].files.map(f => f.path), ['src/a.ts']);
 });
