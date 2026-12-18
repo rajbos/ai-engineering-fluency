@@ -47,6 +47,13 @@ class TokenTrackerPanel(
 ) : Disposable {
 
     private val log = thisLogger()
+
+    /**
+     * This panel's project folder, passed to every workspace-dependent CLI call so the Usage
+     * view's Workspace Health and tool curation describe this project. Per panel, never global:
+     * several projects can be open at once, each with its own panel, over one shared [CliBridge].
+     */
+    private val workspaceFolders: List<String> = listOfNotNull(project.basePath?.takeIf { it.isNotBlank() })
     private val browser: JBCefBrowser = JBCefBrowser()
     @Volatile private var initialLoadDone = false
     @Volatile private var currentView: String = initialView
@@ -63,10 +70,6 @@ class TokenTrackerPanel(
     val component: JComponent get() = browser.component
 
     init {
-        // The open project's folder, so the CLI's workspace-aware sections (customization files,
-        // tool curation) describe this project. The CLI itself runs from its own folder.
-        project.basePath?.takeIf { it.isNotBlank() }?.let { CliBridge.workspaceFolders = listOf(it) }
-
         hostBridge.addHandler { rawMessage ->
             handleWebviewMessage(rawMessage)
             null
@@ -95,7 +98,7 @@ class TokenTrackerPanel(
         onFailure: (() -> Unit)? = null,
     ) {
         ApplicationManager.getApplication().executeOnPooledThread {
-            val result = runCatching { CliBridge.prefetchAll(); warmViewData(view) }
+            val result = runCatching { CliBridge.prefetchAll(workspaceFolders); warmViewData(view) }
             ApplicationManager.getApplication().invokeLater {
                 result.fold(
                     onSuccess = {
@@ -121,7 +124,7 @@ class TokenTrackerPanel(
             if (view == "fluency-level-viewer") {
                 return@runCatching buildFluencyLevelJson()
             }
-            val json = CliBridge.fetchStats(view)
+            val json = CliBridge.fetchStats(view, workspaceFolders)
             val jsonKey = CliBridge.viewToAllJsonKey(view)
             var initialJson = if (jsonKey != null) extractJsonKey(json, jsonKey) else json
             // For the chart view, inject the stored period preference so the chart
@@ -160,7 +163,7 @@ class TokenTrackerPanel(
         CliBridge.invalidateCache()
         val view = currentView
         ApplicationManager.getApplication().executeOnPooledThread {
-            val result = runCatching { CliBridge.prefetchAll(); warmViewData(view) }
+            val result = runCatching { CliBridge.prefetchAll(workspaceFolders); warmViewData(view) }
             ApplicationManager.getApplication().invokeLater {
                 result.fold(
                     onSuccess = {
@@ -168,7 +171,7 @@ class TokenTrackerPanel(
                             if (view == "fluency-level-viewer") {
                                 return@runCatching buildFluencyLevelJson()
                             }
-                            val json = CliBridge.fetchStats(view)
+                            val json = CliBridge.fetchStats(view, workspaceFolders)
                             val jsonKey = CliBridge.viewToAllJsonKey(view)
                             if (jsonKey != null) extractJsonKey(json, jsonKey) else json
                         }
@@ -422,7 +425,7 @@ class TokenTrackerPanel(
      * runs a CLI process. Call from a pooled thread before [loadViewFromCache].
      */
     private fun warmViewData(view: String) {
-        if (view == "diagnostics") CliBridge.fetchStats(view)
+        if (view == "diagnostics") CliBridge.fetchStats(view, workspaceFolders)
     }
 
     /**
@@ -463,7 +466,7 @@ class TokenTrackerPanel(
      * or fetches fresh data with a loading spinner if cache is cold.
      */
     private fun navigateWithFreshData(view: String) {
-        if (CliBridge.prefetchDone) {
+        if (CliBridge.isPrefetched(workspaceFolders)) {
             if (view == "diagnostics" && CliBridge.cachedDiagnosticsJson == null) {
                 // The Diagnostics payload is its own CLI call: spinner, fetch off the EDT, then load.
                 browser.loadHTML(WebviewResources.buildHtml(view, hostBridgeInjectFunction = hostBridge.inject("payload")))
@@ -508,7 +511,7 @@ class TokenTrackerPanel(
             log.warn("Scoring Guide: rubric missing or malformed")
             return "null"
         }
-        val backendConfigured = extractBackendConfigured(CliBridge.cachedFluencyJson ?: CliBridge.cachedAllJson)
+        val backendConfigured = extractBackendConfigured(CliBridge.cachedFluencyJson ?: CliBridge.cachedAllJson(workspaceFolders))
         return "{\"categories\":$categories,\"isDebugMode\":false,\"backendConfigured\":$backendConfigured}"
     }
 
