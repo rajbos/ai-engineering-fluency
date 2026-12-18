@@ -59,6 +59,9 @@ class TokenTrackerPanel(
     private val workspaceFolders: List<String> = listOfNotNull(project.basePath?.takeIf { it.isNotBlank() })
     private val browser: JBCefBrowser = JBCefBrowser()
     @Volatile private var initialLoadDone = false
+
+    /** Bumped by every Work view load or refresh (EDT only); a completion from an older one is discarded. */
+    private var workItemsGeneration = 0
     @Volatile private var currentView: String = initialView
     @Volatile private var currentChartPeriod: String = "day"
 
@@ -270,11 +273,13 @@ class TokenTrackerPanel(
      * `--workspace`, so no project folders are passed.
      */
     private fun loadWorkItemsView() {
+        val generation = ++workItemsGeneration
         browser.loadHTML(WebviewResources.buildHtml(WORK_ITEMS_VIEW, hostBridgeInjectFunction = hostBridge.inject("payload")))
         ApplicationManager.getApplication().executeOnPooledThread {
             val result = runCatching { CliBridge.fetchStats(WORK_ITEMS_VIEW, emptyList()) }
             ApplicationManager.getApplication().invokeLater {
-                if (currentView != WORK_ITEMS_VIEW) return@invokeLater // the user navigated away meanwhile
+                // Superseded (reopened or refreshed since) or navigated away: drop this result.
+                if (generation != workItemsGeneration || currentView != WORK_ITEMS_VIEW) return@invokeLater
                 result.fold(
                     onSuccess = { json ->
                         browser.loadHTML(
@@ -296,10 +301,11 @@ class TokenTrackerPanel(
 
     /** Refresh inside the Work view: re-run the CLI, then push `data` (or `error`) into the page. */
     private fun refreshWorkItemsAsync() {
+        val generation = ++workItemsGeneration
         ApplicationManager.getApplication().executeOnPooledThread {
             val result = runCatching { CliBridge.fetchStats(WORK_ITEMS_VIEW, emptyList()) }
             ApplicationManager.getApplication().invokeLater {
-                if (currentView != WORK_ITEMS_VIEW) return@invokeLater
+                if (generation != workItemsGeneration || currentView != WORK_ITEMS_VIEW) return@invokeLater
                 result.onFailure { log.warn("Work view refresh failed", it) }
                 dispatchToWebview(WebviewResources.workItemsDataMessage(result.getOrNull()))
             }
@@ -308,13 +314,16 @@ class TokenTrackerPanel(
 
     /** Delivers a JSON message to the page as a window `message` event, like the other views' live updates. */
     private fun dispatchToWebview(messageJson: String) {
+        // Restore the data root first: a failed initial load leaves the error overlay up and the root hidden.
         val escaped = messageJson
             .replace("\\", "\\\\")
             .replace("'", "\\'")
             .replace("\n", "\\n")
             .replace("\r", "\\r")
         browser.cefBrowser.executeJavaScript(
-            "window.dispatchEvent(new MessageEvent('message', { data: JSON.parse('$escaped') }));",
+            "var o = document.getElementById('loading-overlay'); if (o) o.style.display = 'none';" +
+                "var r = document.getElementById('root'); if (r) r.style.display = 'block';" +
+                "window.dispatchEvent(new MessageEvent('message', { data: JSON.parse('$escaped') }));",
             browser.cefBrowser.url,
             0,
         )

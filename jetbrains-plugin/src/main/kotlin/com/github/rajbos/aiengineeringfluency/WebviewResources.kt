@@ -538,7 +538,8 @@ object WebviewResources {
             <script nonce="$nonce">
             (function () {
               var bar = document.createElement('div');
-              bar.style.cssText = 'position:fixed;top:6px;right:12px;z-index:10;';
+              // In normal flow above the content, so it never overlaps the view's own Refresh button.
+              bar.style.cssText = 'text-align:right;padding:6px 12px 0;';
               var back = document.createElement('button');
               back.id = 'btn-back-to-details';
               back.textContent = '\u2190 Overview';
@@ -547,7 +548,7 @@ object WebviewResources {
                 if (window.chrome && window.chrome.webview) { window.chrome.webview.postMessage({ command: 'showDetails' }); }
               });
               bar.appendChild(back);
-              document.body.appendChild(bar);
+              document.body.insertBefore(bar, document.body.firstChild);
             })();
             </script>
         """.trimIndent()
