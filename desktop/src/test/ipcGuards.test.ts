@@ -137,7 +137,7 @@ test('parseInsightAction: a short id and one of the card actions', () => {
     assert.equal(parseInsightAction({ id: 'a', action: 'rm -rf' }), undefined);
     assert.equal(parseInsightAction({ id: '', action: 'seen' }), undefined);
     assert.equal(parseInsightAction({ id: 'x'.repeat(101), action: 'seen' }), undefined);
-    assert.equal(parseInsightAction({ id: '__proto__', action: 'seen' }), undefined);
+    for (const id of ['__proto__', 'constructor', 'prototype']) { assert.equal(parseInsightAction({ id, action: 'seen' }), undefined, id); }
     assert.equal(parseInsightAction({ id: 7, action: 'seen' }), undefined);
     assert.equal(parseInsightAction({}), undefined);
 });

@@ -19,6 +19,7 @@
  *   window (`fromTeamServerWindow`); `save` normalizes and validates settings in teamServer.ts;
  *   `copy-device-code` copies only the code main handed out.
  */
+import { isUnsafeObjectKey } from '../../src/utils/protoGuard';
 import { collectConfigFilePaths, findOpenFilePathProblem, findWebviewLocalPathProblem } from '../../src/webviewLocalPath';
 
 // The config-file allowlist is shared with the VS Code host (check WV-02).
@@ -98,7 +99,7 @@ export type InsightAction = typeof INSIGHT_ACTIONS[number];
 /** The insight id and action of an `insightAction` message; undefined when either is out of contract. */
 export function parseInsightAction(message: Record<string, unknown>): { id: string; action: InsightAction } | undefined {
     const { id, action } = message;
-    if (typeof id !== 'string' || id.length === 0 || id.length > 100 || id === '__proto__') { return undefined; }
+    if (typeof id !== 'string' || id.length === 0 || id.length > 100 || isUnsafeObjectKey(id)) { return undefined; }
     return (INSIGHT_ACTIONS as readonly unknown[]).includes(action) ? { id, action: action as InsightAction } : undefined;
 }
 

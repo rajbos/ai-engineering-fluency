@@ -43,3 +43,18 @@ test('an unknown action changes nothing', () => {
 	assert.deepEqual(Object.keys(bag), ['a']);
 	assert.equal(bag.a.status, 'new');
 });
+
+test('a prototype key as the id is refused and nothing is read from or written to the bag', () => {
+	for (const id of ['__proto__', 'constructor', 'prototype']) {
+		const bag: InsightStateBag = {};
+		for (const action of ['seen', 'dismiss', 'snooze', 'done']) { assert.equal(applyInsightAction(bag, id, action, NOW), false, id + ' ' + action); }
+		assert.deepEqual(Object.keys(bag), [], id);
+		assert.equal(Object.getPrototypeOf(bag), Object.prototype);
+	}
+});
+
+test('an inherited property name such as toString starts a fresh card, not a read of the inherited function', () => {
+	const bag: InsightStateBag = {};
+	assert.equal(applyInsightAction(bag, 'toString', 'seen', NOW), true);
+	assert.deepEqual(bag['toString'], { status: 'seen', firstSurfacedAt: NOW, lastSurfacedAt: NOW });
+});

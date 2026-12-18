@@ -11,6 +11,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { writePrivateTempFileSync } from '../../cli/src/privateFsSync';
+import { isUnsafeObjectKey } from '../../src/utils/protoGuard';
 import type { InsightState, InsightStateBag, InsightStatus } from '../../src/types';
 
 /** Details tables' persisted sort and filter choices (`details.sortSettings` in the extension). */
@@ -83,7 +84,7 @@ export function sanitizeInsightStateBag(raw: unknown): InsightStateBag {
     const bag: InsightStateBag = {};
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) { return bag; }
     for (const [id, value] of Object.entries(raw as Record<string, unknown>).slice(0, MAX_INSIGHT_STATES)) {
-        if (!isShortString(id) || id === '__proto__') { continue; }
+        if (!isShortString(id) || isUnsafeObjectKey(id)) { continue; }
         const state = sanitizeInsightState(value);
         if (state) { Object.defineProperty(bag, id, { value: state, enumerable: true, writable: true, configurable: true }); }
     }

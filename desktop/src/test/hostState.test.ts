@@ -80,6 +80,11 @@ test('insight states: a __proto__ id is never stored as a key that changes every
     assert.equal(({} as Record<string, unknown>).status, undefined);
 });
 
+test('insight states: constructor and prototype ids are dropped too', () => {
+    const entry = { status: 'seen', firstSurfacedAt: WHEN, lastSurfacedAt: WHEN };
+    assert.deepEqual(Object.keys(sanitizeInsightStateBag({ constructor: entry, prototype: entry, ok: entry })), ['ok']);
+});
+
 test('insight states are capped, so a page cannot grow the file without bound', () => {
     const many: Record<string, unknown> = {};
     for (let i = 0; i < 800; i++) { many[`insight-${i}`] = { status: 'seen', firstSurfacedAt: WHEN, lastSurfacedAt: WHEN }; }

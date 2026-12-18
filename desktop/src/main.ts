@@ -817,16 +817,20 @@ let cachedRecentSessionsLast90: { generation: number; day: string; sessions: Tod
 
 async function loadRecentSessions(period: RecentSessionsPeriod): Promise<TodaySessionSummary[]> {
     if (period !== 'last90') { return (await getUsageStats()).recentSessions?.[period] ?? []; }
-    const files = await getSessionFiles();
     const day = toLocalDayKey(new Date());
-    if (cachedRecentSessionsLast90?.generation !== dataGeneration || cachedRecentSessionsLast90.day !== day) {
+    for (;;) {
+        // The generation is read before the file list is awaited, and the list must still be the committed one after.
         const generation = dataGeneration;
-        const sessions = await runJobInChild('recent-sessions-last90', files);
+        const files = await getSessionFiles();
+        if (files !== cachedSessionFiles) { continue; }
+        if (cachedRecentSessionsLast90?.generation === generation && cachedRecentSessionsLast90.day === day) { return cachedRecentSessionsLast90.sessions; }
+        // Switching away and back joins the walk in progress instead of queueing a second full-history job.
+        const sessions = await shareInFlight(`recentSessionsLast90:${day}`, () => runJobInChild('recent-sessions-last90', files));
         // A refresh while the walk ran replaced the files it covered; keep the answer for this request only.
-        if (generation !== dataGeneration) { return sessions; }
+        if (generation !== dataGeneration || files !== cachedSessionFiles) { return sessions; }
         cachedRecentSessionsLast90 = { generation, day, sessions };
+        return sessions;
     }
-    return cachedRecentSessionsLast90.sessions;
 }
 
 /**
@@ -1611,9 +1615,10 @@ function registerIpcHandlers(): void {
                 const insightAction = parseInsightAction(message);
                 if (!insightAction) { break; }
                 const insightStates = { ...getHostState().insightStates };
-                applyInsightAction(insightStates, insightAction.id, insightAction.action, new Date().toISOString());
+                if (!applyInsightAction(insightStates, insightAction.id, insightAction.action, new Date().toISOString())) { break; }
                 updateHostState({ insightStates });
-                if (insightAction.action !== 'seen') { await pushInsightsToUsagePanel(); }
+                // Every change is pushed, seen included, so the cards and the Insights tab badge drop their new marker.
+                await pushInsightsToUsagePanel();
                 break;
             }
 
