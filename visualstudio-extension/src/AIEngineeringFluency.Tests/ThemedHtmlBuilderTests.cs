@@ -93,6 +93,24 @@ namespace AIEngineeringFluency.Tests
             }
         }
 
+        /// <summary>
+        /// The CLI payload has no 90-day session bucket; selecting it would leave the panel
+        /// on "Loading…" because no host here answers loadRecentSessions.
+        /// </summary>
+        [TestMethod]
+        public void BuildVsHideScript_UsageView_RemovesNinetyDaySessionsPeriod()
+        {
+            var result = ThemedHtmlBuilder.BuildVsHideScript("usage", "test-nonce");
+            Assert.IsTrue(result.Contains("var REMOVED_SESSION_PERIODS = ['last90'];"));
+            Assert.IsTrue(result.Contains("'#sessions-lookback option[value=\"' + period + '\"]'"),
+                "Should target the option inside the Recent Sessions dropdown only");
+            // Periods the payload does carry must stay selectable.
+            foreach (var period in new[] { "last7", "last30", "currentMonth" })
+            {
+                Assert.IsFalse(result.Contains("'" + period + "'"), $"{period} has data and must stay");
+            }
+        }
+
         [TestMethod]
         public void BuildVsHideScript_UsageView_KeepsCustomizationFilesSection()
         {

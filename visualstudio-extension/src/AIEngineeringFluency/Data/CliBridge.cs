@@ -84,6 +84,8 @@ namespace AIEngineeringFluency.Data
         private static readonly object _allLock = new object();
 
         private static string? _workingDirectory;
+        private static int _workingDirectoryGeneration;
+        private static readonly object _workingDirectoryLock = new object();
 
         // ── Public API ─────────────────────────────────────────────────────────
 
@@ -92,7 +94,9 @@ namespace AIEngineeringFluency.Data
         /// directory as "the workspace" for tool curation (its MCP config and skill folders),
         /// so without this it would scan wherever devenv.exe happened to be started.
         /// <c>null</c> (no solution open) leaves the process default.
-        /// Changing it drops the cached usage-analysis payload, the only one that depends on it.
+        /// Changing it drops the cached usage-analysis payload, the only one that depends on it,
+        /// and starts a new <see cref="WorkingDirectoryGeneration"/> so a CLI run that began
+        /// under the previous folder cannot put its result back.
         /// </summary>
         public static string? WorkingDirectory
         {
@@ -100,9 +104,38 @@ namespace AIEngineeringFluency.Data
             set
             {
                 var normalized = string.IsNullOrWhiteSpace(value) ? null : value;
-                if (string.Equals(_workingDirectory, normalized, StringComparison.OrdinalIgnoreCase)) { return; }
-                _workingDirectory = normalized;
-                _cachedUsageAnalysisJson = null;
+                lock (_workingDirectoryLock)
+                {
+                    if (string.Equals(_workingDirectory, normalized, StringComparison.OrdinalIgnoreCase)) { return; }
+                    _workingDirectory = normalized;
+                    _workingDirectoryGeneration++;
+                    _cachedUsageAnalysisJson = null;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Counts changes of <see cref="WorkingDirectory"/>. Callers capture it before starting
+        /// work that depends on the folder and compare afterwards to detect a solution switch.
+        /// </summary>
+        internal static int WorkingDirectoryGeneration
+        {
+            get { lock (_workingDirectoryLock) { return _workingDirectoryGeneration; } }
+        }
+
+        /// <summary>
+        /// Caches a usage-analysis payload produced under <paramref name="generation"/>.
+        /// Returns <c>false</c>, caching nothing, when the working directory has changed since:
+        /// the payload describes another solution's tool curation.
+        /// </summary>
+        internal static bool TryCacheUsageAnalysis(string json, int generation)
+        {
+            lock (_workingDirectoryLock)
+            {
+                if (generation != _workingDirectoryGeneration) { return false; }
+                _cachedUsageAnalysisJson = json;
+                _cachedUsageAnalysisAt   = DateTime.UtcNow;
+                return true;
             }
         }
 
@@ -259,6 +292,8 @@ namespace AIEngineeringFluency.Data
                 return;
             }
 
+            var generation = WorkingDirectoryGeneration;
+
             var timeoutMs = _hasSucceededOnce ? TimeoutMs : InitialTimeoutMs;
             Utilities.OutputLogger.Log($"CLI bridge: running {exePath} all --json (timeout {timeoutMs / 1000}s)");
 
@@ -304,8 +339,10 @@ namespace AIEngineeringFluency.Data
 
                 if (root.TryGetProperty("usage", out var usageEl))
                 {
-                    _cachedUsageAnalysisJson = usageEl.GetRawText();
-                    _cachedUsageAnalysisAt   = now;
+                    if (!TryCacheUsageAnalysis(usageEl.GetRawText(), generation))
+                    {
+                        Utilities.OutputLogger.Log("CLI bridge: solution changed during all --json; usage-analysis result discarded");
+                    }
                 }
 
                 if (root.TryGetProperty("fluency", out var fluencyEl))
@@ -397,6 +434,7 @@ namespace AIEngineeringFluency.Data
                 return null;
             }
 
+            var generation = WorkingDirectoryGeneration;
             var timeoutMs = _hasSucceededOnce ? TimeoutMs : InitialTimeoutMs;
             Utilities.OutputLogger.Log($"CLI bridge: running {exePath} usage-analysis --json");
 
@@ -418,8 +456,13 @@ namespace AIEngineeringFluency.Data
 
             Utilities.OutputLogger.Log("CLI bridge: usage-analysis data received");
             var usageResult = stdout.Trim();
-            _cachedUsageAnalysisJson = usageResult;
-            _cachedUsageAnalysisAt   = DateTime.UtcNow;
+            if (!TryCacheUsageAnalysis(usageResult, generation))
+            {
+                // The solution changed while the CLI ran: this result is the previous
+                // solution's. Run again in the new folder rather than hand it to the view.
+                Utilities.OutputLogger.Log("CLI bridge: solution changed during usage-analysis; running again");
+                return await GetUsageAnalysisJsonAsync();
+            }
             return usageResult;
         }
 

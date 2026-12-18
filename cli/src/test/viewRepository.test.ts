@@ -45,3 +45,40 @@ test('a session referencing a repository fills the CLI chart payload\'s By Repos
 	assert.deepEqual(datasets.map(d => d.fullRepo), [REMOTE]);
 	assert.ok(datasets[0].data.some(v => v > 0));
 });
+
+/** A one-turn JetBrains Copilot partition (`~/.copilot/jb/<id>/partition-1.jsonl`) with one tool call. */
+function jetBrainsPartition(toolArguments: Record<string, unknown> | undefined): string {
+	const ts = new Date().toISOString();
+	const events: unknown[] = [
+		{ type: 'partition.created', data: { conversationId: 'c1', partitionId: 1, source: 'panel' }, id: 'e1', timestamp: ts, parentId: null },
+		{ type: 'user.message', data: { content: 'Fix the widget', turnId: 't1' }, id: 'e2', timestamp: ts, parentId: null },
+		{ type: 'assistant.turn_start', data: { turnId: 't1' }, id: 'e3', timestamp: ts, parentId: null },
+		...(toolArguments ? [{ type: 'tool.execution_start', data: { toolCallId: 'toolu_1', toolName: 'read_file', arguments: toolArguments }, id: 'e4', timestamp: ts, parentId: null }] : []),
+		{ type: 'assistant.message', data: { content: 'Done.', messageId: 't1', iterationNumber: 1 }, id: 'e5', timestamp: ts, parentId: null },
+		{ type: 'assistant.turn_end', data: { turnId: 't1', status: 'success', turnStatus: 'success' }, id: 'e6', timestamp: ts, parentId: null },
+	];
+	return events.map(e => JSON.stringify(e)).join('\n') + '\n';
+}
+
+test('a JetBrains session whose tool calls touched a repository fills By Repository; one without file references stays Unknown', async () => {
+	const repo = path.join(fixtureRoot, 'jb-widgets');
+	fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+	fs.writeFileSync(path.join(repo, '.git', 'config'), `[remote "origin"]\n\turl = ${REMOTE}\n`);
+	fs.writeFileSync(path.join(repo, 'README.md'), '# widgets\n');
+
+	const jbDir = path.join(fixtureRoot, '.copilot', 'jb');
+	const withRefs = path.join(jbDir, '11111111-1111-4111-8111-111111111111', 'partition-1.jsonl');
+	const askOnly = path.join(jbDir, '22222222-2222-4222-8222-222222222222', 'partition-1.jsonl');
+	for (const f of [withRefs, askOnly]) { fs.mkdirSync(path.dirname(f), { recursive: true }); }
+	fs.writeFileSync(withRefs, jetBrainsPartition({ filePath: path.join(repo, 'README.md'), limit: 80 }));
+	fs.writeFileSync(askOnly, jetBrainsPartition(undefined));
+
+	const dailyStats = await calculateDailyStats([withRefs, askOnly]);
+	const repoTokens = dailyStats.reduce((sum, d) => sum + (d.repositoryUsage[REMOTE]?.tokens ?? 0), 0);
+	const unknownTokens = dailyStats.reduce((sum, d) => sum + (d.repositoryUsage.Unknown?.tokens ?? 0), 0);
+	assert.ok(repoTokens > 0, 'the agent-mode session\'s tokens are attributed to the repository its tool calls touched');
+	assert.ok(unknownTokens > 0, 'an ask-mode session records no file paths, so it has no repository to attribute');
+
+	const datasets = buildChartPayload(dailyStats).repositoryDatasets as Array<{ fullRepo: string }>;
+	assert.ok(datasets.some(d => d.fullRepo === REMOTE), 'the chart payload carries the repository dataset the By Repository split draws');
+});

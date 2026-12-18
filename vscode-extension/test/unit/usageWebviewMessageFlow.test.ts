@@ -862,6 +862,64 @@ test('clicking "Open in VS Code" asks the host to open that worktree folder', as
 	assert.equal(posted.path, worktreePath);
 });
 
+test('tool curation buttons post the same host messages after the click handler split', async () => {
+	const stats = buildStats();
+	stats.curationAnalysis = {
+		windowDays: 30,
+		availableTools: [{ name: 'old-skill', description: 'old skill', source: 'skill' }],
+		usedTools: [],
+		unusedTools: [],
+		underusedAgentPlugins: [],
+		underusedMcpServers: [
+			{ server: 'viaExtension', availableToolCount: 1, usedToolCount: 0, extensionId: 'publisher.mcp' },
+			{ server: 'viaSettings', availableToolCount: 1, usedToolCount: 0 },
+			{ server: 'viaFile', availableToolCount: 1, usedToolCount: 0, configFiles: ['.vscode/mcp.json'] },
+		],
+		estimatedPromptBloat: { totalTokens: 0, byServer: {} },
+		recommendations: [],
+	};
+	const harness = await bootWebview(stats);
+	const curation = harness.window.document.getElementById('section-tool-curation');
+	assert.ok(curation, 'expected the Tool Curation section to render');
+	assert.match(curation.textContent ?? '', /viaExtension/, `expected the MCP rows, got: ${(curation.textContent ?? '').replace(/\s+/g, ' ').slice(0, 400)}`);
+	const click = (selector: string): void => {
+		const button = harness.window.document.querySelector(selector) as HTMLElement | null;
+		assert.ok(button, `expected a button matching ${selector}`);
+		harness.posted.length = 0;
+		button.dispatchEvent(new harness.window.MouseEvent('click', { bubbles: true }));
+	};
+
+	click('.curation-manage-extension-btn');
+	assert.deepEqual(harness.posted.map(m => [m.command, m.extensionId]), [['manageExtension', 'publisher.mcp']]);
+
+	click('.curation-tool-picker-btn');
+	assert.deepEqual(harness.posted.map(m => m.command), ['openToolPicker']);
+
+	click('.curation-file-btn[data-command="openFile"]');
+	assert.deepEqual(harness.posted.map(m => [m.command, m.path]), [['openFile', '.vscode/mcp.json']]);
+});
+
+test('a group tab never opens onto a tab the host hides', async () => {
+	const harness = await bootWebview(buildStats());
+	const document = harness.window.document;
+	const activeLeaf = (): string | null | undefined => document.querySelector('.tab-button.active')?.getAttribute('data-tab');
+	const clickGroup = (id: string): void => { (document.querySelector(`.group-tab[data-group="${id}"]`) as HTMLElement).click(); };
+
+	// VS Code (nothing hidden): the GitHub group opens on its first tab.
+	clickGroup('github');
+	assert.equal(activeLeaf(), 'repos');
+	clickGroup('usage');
+
+	// A host that hides Repository PRs and Cloud Agent (the desktop app): the group opens on Billing,
+	// even though Repository PRs is the tab it remembers for the group.
+	const hostCss = document.createElement('style');
+	hostCss.textContent = '.tab-button[data-tab="repos"], .tab-button[data-tab="agent"] { display: none !important; }';
+	document.head.appendChild(hostCss);
+	(document.querySelector('.tab-button[data-tab="activity"]') as HTMLElement).click();
+	clickGroup('github');
+	assert.equal(activeLeaf(), 'billing');
+});
+
 test('"Delete anyway" shows size, then progress, then the final state on the row', async () => {
 	const harness = await bootWebview(buildStats());
 	const worktreePath = 'C:\\wt\\big';

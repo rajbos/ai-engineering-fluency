@@ -18,6 +18,14 @@ namespace AIEngineeringFluency.Utilities
         /// <summary>Upper bound for a decoded card image, so a hostile or broken message cannot exhaust memory.</summary>
         public const int MaxImageBytes = 16 * 1024 * 1024;
 
+        /// <summary>
+        /// Most pixels a card may declare. The compressed size says nothing about the decoded
+        /// bitmap (a few hundred KB of PNG can declare hundreds of megabytes of pixels), and the
+        /// bitmap is decoded on the UI thread. The real card is 2400x1260 (about 3 million
+        /// pixels); this allows four times that, about 48 MiB decoded.
+        /// </summary>
+        public const long MaxImagePixels = 12_000_000;
+
         /// <summary>Longest text <c>copyText</c> writes to the clipboard (matches the desktop app's bound).</summary>
         public const int MaxCopyTextLength = 1_000_000;
 
@@ -54,7 +62,8 @@ namespace AIEngineeringFluency.Utilities
         /// <summary>
         /// Decodes a <c>data:image/png;base64,...</c> URL to the PNG's bytes. False when it is not
         /// a PNG data URL, is not valid base64, exceeds <see cref="MaxImageBytes"/>, or the decoded
-        /// bytes do not start with the PNG signature.
+        /// bytes do not start with the PNG signature followed by an IHDR chunk whose dimensions
+        /// are non-zero and within <see cref="MaxImagePixels"/>.
         /// </summary>
         public static bool TryDecodePngDataUrl(string? dataUrl, out byte[] pngBytes)
         {
@@ -74,10 +83,35 @@ namespace AIEngineeringFluency.Utilities
             {
                 if (bytes[i] != PngSignature[i]) { return false; }
             }
+            if (!TryReadPngDimensions(bytes, out var width, out var height)) { return false; }
+            // Bound each side first: two 32-bit maxima multiply past a signed 64-bit value and
+            // would wrap to a negative product that passes the budget check.
+            if (width == 0 || height == 0 || width > MaxImagePixels || height > MaxImagePixels) { return false; }
+            if ((long)width * height > MaxImagePixels) { return false; }
 
             pngBytes = bytes;
             return true;
         }
+
+        /// <summary>
+        /// Reads the declared width and height from the IHDR chunk, which the PNG format requires
+        /// to come first: 4-byte length (13), the type "IHDR", then big-endian width and height.
+        /// </summary>
+        private static bool TryReadPngDimensions(byte[] png, out uint width, out uint height)
+        {
+            width = 0;
+            height = 0;
+            const int ihdr = 8; // right after the signature
+            if (png.Length < ihdr + 16) { return false; }
+            if (ReadUInt32BigEndian(png, ihdr) != 13) { return false; }
+            if (png[ihdr + 4] != (byte)'I' || png[ihdr + 5] != (byte)'H' || png[ihdr + 6] != (byte)'D' || png[ihdr + 7] != (byte)'R') { return false; }
+            width  = ReadUInt32BigEndian(png, ihdr + 8);
+            height = ReadUInt32BigEndian(png, ihdr + 12);
+            return true;
+        }
+
+        private static uint ReadUInt32BigEndian(byte[] bytes, int offset)
+            => ((uint)bytes[offset] << 24) | ((uint)bytes[offset + 1] << 16) | ((uint)bytes[offset + 2] << 8) | bytes[offset + 3];
 
         /// <summary>True when <paramref name="text"/> is non-empty and within <see cref="MaxCopyTextLength"/>.</summary>
         public static bool IsCopyTextAllowed(string? text)

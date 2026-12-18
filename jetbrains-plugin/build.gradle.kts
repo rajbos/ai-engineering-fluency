@@ -153,7 +153,7 @@ val prepareBundledAssets by tasks.registering(Copy::class) {
     from("$repoRoot/vscode-extension/dist/webview") {
         include(
             "details.js", "chart.js", "usage.js", "diagnostics.js", "environmental.js", "maturity.js",
-            "fluency-level-viewer.js",
+            "fluency-level-viewer.js", "work-items.js",
             // Resolved webview string dictionaries, one per shipped locale. The bundles
             // only localize themselves if the host puts one in the panel payload, and
             // this plugin is Kotlin so it cannot build one from package.nls*.json itself.

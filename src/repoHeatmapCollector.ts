@@ -45,6 +45,16 @@ export interface RepoHeatmapCollectDeps {
 }
 
 /**
+ * Whether the session lives in a database rather than in a log file: an adapter claims it and its
+ * backing path is another file (`opencode.db#<id>` is backed by `opencode.db`). Such a path is not a
+ * readable log, so it is skipped. An adapter that merely claims an ordinary log file (Claude Code's
+ * `~/.claude/projects/**\/*.jsonl`) is not database-backed: those logs are the main input.
+ */
+function isDatabaseBackedSession(ecosystems: RepoHeatmapCollectDeps['ecosystems'], sessionFile: string): boolean {
+	return ecosystems.some(e => e.handles(sessionFile) && e.getBackingPath(sessionFile) !== sessionFile);
+}
+
+/**
  * One session file as a heatmap input, or undefined when it touched no files (or is a
  * database-backed session whose log carries no tool-call paths).
  */
@@ -53,7 +63,7 @@ export async function collectRepoHeatmapSession(
 	sessionFile: string,
 	activityMs: number,
 ): Promise<RepoHeatmapSessionInput | undefined> {
-	if (deps.ecosystems.some(e => e.handles(sessionFile))) { return undefined; }
+	if (isDatabaseBackedSession(deps.ecosystems, sessionFile)) { return undefined; }
 	const content = await fs.promises.readFile(sessionFile, 'utf8');
 	const touches = extractFileActivity(content);
 	if (touches.length === 0) { return undefined; }
@@ -73,7 +83,7 @@ export async function collectRepoHeatmapSession(
 // ── Whole-history scan with a persistent cache ───────────────────────────────
 
 /** Bump when the extraction or anchoring rules change so cached results are rebuilt. */
-export const REPO_HEATMAP_CACHE_VERSION = 2;
+export const REPO_HEATMAP_CACHE_VERSION = 3;
 
 export interface RepoHeatmapCacheEntry {
 	mtimeMs: number;
@@ -93,6 +103,8 @@ export interface RepoHeatmapScanOptions {
 }
 
 async function scanOne(deps: RepoHeatmapCollectDeps, file: string, cache: RepoHeatmapScanCache, onError: RepoHeatmapScanOptions['onError']): Promise<RepoHeatmapSessionInput | null> {
+	// A virtual database path has no file to stat or read: skip it quietly instead of reporting an error per session.
+	if (isDatabaseBackedSession(deps.ecosystems, file)) { return null; }
 	try {
 		const stat = await fs.promises.stat(file);
 		const hit = cache.get(file);
