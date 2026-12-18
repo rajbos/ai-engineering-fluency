@@ -113,6 +113,20 @@ namespace AIEngineeringFluency.Tests
         }
 
         [TestMethod]
+        public void ApplyViewState_LeavesThePlaceholderTextInsideSessionDataAlone()
+        {
+            // A session title that happens to contain the placeholder text must not be replaced:
+            // the state's quotes would end the JSON string early inside an executable script.
+            var payload = "{\"data\":{\"items\":[{\"title\":\"" + ThemedHtmlBuilder.ViewStatePlaceholder + "\"}]},\"loading\":false}";
+            var html = ThemedHtmlBuilder.Build("work-items", payload);
+
+            var applied = ThemedHtmlBuilder.ApplyViewState(html, "{\"status\":\"all\"}");
+
+            Assert.IsTrue(applied.Contains("\"title\":\"" + ThemedHtmlBuilder.ViewStatePlaceholder + "\""), "The copy inside the payload is untouched");
+            Assert.IsTrue(applied.Contains("var saved = {\"status\":\"all\"};"), "The nav script still gets the saved state");
+        }
+
+        [TestMethod]
         public void SanitizeViewState_AcceptsOnlySmallObjectsAndEscapesMarkup()
         {
             using var ok = System.Text.Json.JsonDocument.Parse("{\"status\":\"all\",\"editor\":\"</script><script>\"}");

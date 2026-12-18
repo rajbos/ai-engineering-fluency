@@ -393,9 +393,18 @@ window.postMessage({ command: 'sessionFilesLoaded', detailedSessionFiles: [] }, 
         }
 
         /// <summary>Puts a sanitized saved state into a built page; without one the page keeps its defaults.</summary>
+        /// <remarks>
+        /// Only the last occurrence is replaced: that is the Work nav script, which <see cref="Build"/>
+        /// places after the payload script. The payload carries session data (titles, branch names), so
+        /// the placeholder text could also appear inside one of its JSON strings; replacing that copy
+        /// would put unescaped quotes from the state into the middle of a string literal in a script
+        /// the page's nonce allows to run.
+        /// </remarks>
         internal static string ApplyViewState(string html, string? stateJson)
         {
-            return string.IsNullOrEmpty(stateJson) ? html : html.Replace(ViewStatePlaceholder, stateJson);
+            if (string.IsNullOrEmpty(stateJson)) { return html; }
+            var at = html.LastIndexOf(ViewStatePlaceholder, StringComparison.Ordinal);
+            return at < 0 ? html : html.Substring(0, at) + stateJson + html.Substring(at + ViewStatePlaceholder.Length);
         }
 
         public static string BuildLoadingHtml(string view)
