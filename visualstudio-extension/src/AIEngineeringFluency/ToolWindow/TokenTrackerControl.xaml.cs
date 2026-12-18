@@ -2,7 +2,6 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
-using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
@@ -536,17 +535,24 @@ namespace AIEngineeringFluency.ToolWindow
                             await NavigateToViewAsync("fluency-level-viewer");
                             break;
 
-                        case "shareToLinkedIn":
-                            await ShareFluencyScoreAsync("linkedin");
+                        case "shareToSocial":
+                        {
+                            var platform = root.TryGetProperty("platform", out var platformProp) && platformProp.ValueKind == JsonValueKind.String ? platformProp.GetString() : null;
+                            var dataUrl  = root.TryGetProperty("dataUrl",  out var dataUrlProp)  && dataUrlProp.ValueKind  == JsonValueKind.String ? dataUrlProp.GetString()  : null;
+                            await ShareFluencyCardAsync(platform, dataUrl);
+                            break;
+                        }
+
+                        case "shareToSocialFailed":
+                            Utilities.OutputLogger.LogWarning("Fluency share: the webview could not render the share card image");
                             break;
 
-                        case "shareToBluesky":
-                            await ShareFluencyScoreAsync("bluesky");
+                        case "copyText":
+                        {
+                            var text = root.TryGetProperty("text", out var textProp) && textProp.ValueKind == JsonValueKind.String ? textProp.GetString() : null;
+                            await CopyTextToClipboardAsync(text);
                             break;
-
-                        case "shareToMastodon":
-                            await ShareFluencyScoreAsync("mastodon");
-                            break;
+                        }
 
                         case "showDashboard":
                             // Dashboard view not yet implemented — fall back to details
@@ -675,55 +681,60 @@ namespace AIEngineeringFluency.ToolWindow
         }
 
         /// <summary>
-        /// Replicates the VS Code "share fluency score" flow: builds a summary from the cached
-        /// maturity data, copies it to the clipboard, and opens the target platform's compose /
-        /// share page in the system browser for the user to paste into.
+        /// Handles the maturity bundle's <c>shareToSocial</c> message, as the VS Code host does:
+        /// puts the rendered share card (PNG) on the clipboard and opens the platform's compose
+        /// page for the user to paste into. The platform is checked against a fixed allow-list
+        /// and the URL comes from that list, never from the webview.
         /// </summary>
-        private async Task ShareFluencyScoreAsync(string platform)
+        private async Task ShareFluencyCardAsync(string? platform, string? dataUrl)
         {
-            const string marketplaceUrl = "https://marketplace.visualstudio.com/items?itemName=RobBos.ai-engineering-fluency";
-            const string hashtag = "#CopilotFluencyScore";
-
-            var maturity = await CliBridge.GetMaturityAsync();
-            var overall  = string.IsNullOrEmpty(maturity?.OverallLabel) ? "Stage 1: AI Skeptic" : maturity!.OverallLabel;
-            var categoryScores = maturity?.Categories != null
-                ? string.Join("\n", maturity.Categories.Select(c => $"{c.Icon} {c.Category}: Stage {c.Stage}"))
-                : string.Empty;
-
-            var shareText =
-                "🎯 My AI Engineering Fluency Score\n\n" +
-                $"Overall: {overall}\n\n" +
-                (string.IsNullOrEmpty(categoryScores) ? string.Empty : categoryScores + "\n\n") +
-                "Track your Copilot usage and level up your AI-assisted development skills!\n\n" +
-                $"Get the extension: {marketplaceUrl}\n\n" +
-                hashtag;
-
-            string shareUrl;
-            string platformName;
-            switch (platform)
+            if (!Utilities.FluencyShare.TryGetTarget(platform, out var platformName, out var shareUrl))
             {
-                case "linkedin":
-                    shareUrl     = $"https://www.linkedin.com/sharing/share-offsite/?url={Uri.EscapeDataString(marketplaceUrl)}";
-                    platformName = "LinkedIn";
-                    break;
-                case "bluesky":
-                    shareUrl     = "https://bsky.app/intent/compose";
-                    platformName = "Bluesky";
-                    break;
-                case "mastodon":
-                    shareUrl     = "https://mastodon.social/share";
-                    platformName = "Mastodon";
-                    break;
-                default:
-                    return;
+                Utilities.OutputLogger.LogWarning("Fluency share: unknown platform, ignored");
+                return;
+            }
+            if (!Utilities.FluencyShare.TryDecodePngDataUrl(dataUrl, out var pngBytes))
+            {
+                Utilities.OutputLogger.LogWarning("Fluency share: share card is not a valid PNG data URL, ignored");
+                return;
             }
 
             await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
-            try { System.Windows.Clipboard.SetText(shareText); }
-            catch (Exception ex) { Utilities.OutputLogger.LogWarning($"Clipboard copy failed: {ex.Message}"); }
+            try
+            {
+                var image = new System.Windows.Media.Imaging.BitmapImage();
+                using (var stream = new MemoryStream(pngBytes))
+                {
+                    image.BeginInit();
+                    image.CacheOption  = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                    image.StreamSource = stream;
+                    image.EndInit();
+                }
+                image.Freeze();
+                System.Windows.Clipboard.SetImage(image);
+            }
+            catch (Exception ex)
+            {
+                Utilities.OutputLogger.LogWarning($"Fluency share: could not copy the share card to the clipboard: {ex.Message}");
+                return;
+            }
 
             OpenInBrowser(shareUrl);
-            Utilities.OutputLogger.Log($"Shared fluency score to {platformName} (text copied to clipboard)");
+            Utilities.OutputLogger.Log($"Shared fluency score to {platformName} (share card image copied to clipboard)");
+        }
+
+        /// <summary>Handles the bundle's <c>copyText</c> message (the "copy summary" buttons): bounded text to the clipboard.</summary>
+        private async Task CopyTextToClipboardAsync(string? text)
+        {
+            if (!Utilities.FluencyShare.IsCopyTextAllowed(text))
+            {
+                Utilities.OutputLogger.LogWarning("copyText: empty or oversized text, ignored");
+                return;
+            }
+
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            try { System.Windows.Clipboard.SetText(text!); }
+            catch (Exception ex) { Utilities.OutputLogger.LogWarning($"Clipboard copy failed: {ex.Message}"); }
         }
     }
 }
