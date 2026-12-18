@@ -1571,7 +1571,7 @@ function registerIpcHandlers(): void {
             case 'openFile': {
                 // Only a config or skill file the app found for Usage Analysis (its tool-curation
                 // links); any other path the page names is refused.
-                const discovered = collectConfigFilePaths(cachedUsageStats);
+                const discovered = collectConfigFilePaths(cachedUsageStats ?? heldUsageStats);
                 const target = checkOpenFilePath(message.path, discovered, 'openFile', console.warn);
                 if (target) { void shell.openPath(target); }
                 break;
@@ -1628,7 +1628,7 @@ function registerIpcHandlers(): void {
             // Usage Analysis: the Open button of a tool's config files; only files the app itself
             // discovered for this view are opened.
             case 'openFileFromList':
-                openConfigFilesFromList(checkOpenFilePaths(message.paths, collectConfigFilePaths(cachedUsageStats), 'openFileFromList', console.warn));
+                openConfigFilesFromList(checkOpenFilePaths(message.paths, collectConfigFilePaths(cachedUsageStats ?? heldUsageStats), 'openFileFromList', console.warn));
                 break;
 
             // Fluency Score: the page has no live-update handler, so it is reloaded to show the change.

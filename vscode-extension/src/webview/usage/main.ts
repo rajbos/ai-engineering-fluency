@@ -1385,7 +1385,9 @@ function handleRecentSessionsLoaded(message: HostMessage): void {
 }
 
 function replaceRecentSessionsCache(raw: unknown): void {
-	for (const period of RECENT_SESSION_PERIODS) {
+	// Every cached look-back goes, including ones the payload does not carry (the desktop app loads
+	// "Last 90 days" on demand), so a selected one is requested again against the fresh stats.
+	for (const period of Object.keys(recentSessionsCache)) {
 		delete recentSessionsCache[period];
 	}
 	const buckets = sanitizeRecentSessionBuckets(raw);
