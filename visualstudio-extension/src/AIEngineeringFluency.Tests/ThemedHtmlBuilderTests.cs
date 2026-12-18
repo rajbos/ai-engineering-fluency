@@ -51,6 +51,13 @@ namespace AIEngineeringFluency.Tests
         }
 
         [TestMethod]
+        public void ViewToGlobalKey_Efficiency_ReturnsCorrectKey()
+        {
+            // The efficiency bundle reads only this global; the details fallback would leave it with no data.
+            Assert.AreEqual("__INITIAL_EFFICIENCY__", ThemedHtmlBuilder.ViewToGlobalKey("efficiency"));
+        }
+
+        [TestMethod]
         public void ViewToGlobalKey_Unknown_FallsBackToDetails()
         {
             Assert.AreEqual("__INITIAL_DETAILS__", ThemedHtmlBuilder.ViewToGlobalKey("nonexistent"));
@@ -278,6 +285,71 @@ namespace AIEngineeringFluency.Tests
             var html = ThemedHtmlBuilder.Build("details", "{}");
             Assert.IsTrue(html.Contains("#btn-wrapped { display: none !important; }"),
                 "Should hide the Wrapped button");
+        }
+
+        [TestMethod]
+        public void Build_Efficiency_InjectsPayloadAndLoadsItsBundle()
+        {
+            var html = ThemedHtmlBuilder.Build("efficiency", "{\"weekly\":[]}");
+            Assert.IsTrue(html.Contains("window.__INITIAL_EFFICIENCY__ = {\"weekly\":[]};"),
+                "Should expose the payload under the global the efficiency bundle reads");
+            Assert.IsTrue(html.Contains("src=\"https://copilot-tracker.local/efficiency.js\""),
+                "Should load the efficiency bundle");
+        }
+
+        [TestMethod]
+        public void Build_WithoutInlinePayload_OmitsTheDataButStillLoadsTheBundle()
+        {
+            // The large-payload path: the host injects the data itself, so the page must not carry it.
+            var html = ThemedHtmlBuilder.Build("efficiency", "{\"weekly\":[\"sentinel-row\"]}", inlinePayload: false);
+            Assert.IsFalse(html.Contains("sentinel-row"), "Payload must not be inlined");
+            Assert.IsFalse(html.Contains("window.__INITIAL_EFFICIENCY__ ="), "Global must not be assigned in the page");
+            Assert.IsTrue(html.Contains("src=\"https://copilot-tracker.local/efficiency.js\""), "Should still load the bundle");
+        }
+
+        [TestMethod]
+        public void BuildPayloadScript_AssignsTheViewGlobalAndEscapesAngleBrackets()
+        {
+            var script = ThemedHtmlBuilder.BuildPayloadScript("efficiency", "{\"k\":\"</script><b>\"}");
+            Assert.IsTrue(script.StartsWith("window.__INITIAL_EFFICIENCY__ = {"), script);
+            Assert.IsTrue(script.EndsWith("};"), script);
+            Assert.IsFalse(script.Contains("<") || script.Contains(">"), "Angle brackets must be escaped");
+            Assert.IsTrue(script.Contains("\\u003c/script\\u003e"), script);
+        }
+
+        [TestMethod]
+        public void ExceedsInlineLimit_MeasuresUtf8Bytes()
+        {
+            Assert.IsFalse(ThemedHtmlBuilder.ExceedsInlineLimit(new string('a', ThemedHtmlBuilder.MaxInlineHtmlBytes)));
+            Assert.IsTrue(ThemedHtmlBuilder.ExceedsInlineLimit(new string('a', ThemedHtmlBuilder.MaxInlineHtmlBytes + 1)));
+            // Three bytes per character in UTF-8: under the limit by length, over it by size.
+            Assert.IsTrue(ThemedHtmlBuilder.ExceedsInlineLimit(new string('\u20AC', ThemedHtmlBuilder.MaxInlineHtmlBytes / 2)));
+        }
+
+        [TestMethod]
+        public void Build_LargePayload_FitsInlineLimitOnceThePayloadIsLeftOut()
+        {
+            var big = "{\"modelDaily\":\"" + new string('x', ThemedHtmlBuilder.MaxInlineHtmlBytes) + "\"}";
+            Assert.IsTrue(ThemedHtmlBuilder.ExceedsInlineLimit(ThemedHtmlBuilder.Build("efficiency", big)));
+            Assert.IsFalse(ThemedHtmlBuilder.ExceedsInlineLimit(ThemedHtmlBuilder.Build("efficiency", big, inlinePayload: false)));
+        }
+
+        [TestMethod]
+        public void Build_HidesEfficiencyRepositoryPrsHint()
+        {
+            // The hint's button posts showUsageAnalysisRepoPrs, which needs GitHub sign-in and the
+            // Repository PRs tab; neither exists in Visual Studio, so it would be a dead click.
+            var html = ThemedHtmlBuilder.Build("efficiency", "{}");
+            Assert.IsTrue(html.Contains("#btn-open-repo-prs, .value-hint { display: none !important; }"),
+                "Should hide the Repository PRs hint on the Efficiency Value tab");
+        }
+
+        [TestMethod]
+        public void Build_DoesNotHideEfficiencyButton()
+        {
+            // The view ships in Visual Studio, so its toolbar button must stay visible.
+            var html = ThemedHtmlBuilder.Build("details", "{}");
+            Assert.IsFalse(html.Contains("#btn-efficiency"), "Should not hide the Efficiency button");
         }
 
         [TestMethod]

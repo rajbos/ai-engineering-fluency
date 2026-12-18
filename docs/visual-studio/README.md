@@ -69,7 +69,7 @@ the `.vs` folder for each open solution and under the `VSGitHubCopilot` AppData 
   - **Cloud backend (Azure Storage sync).** The extension has no backend or sign-in
     path of its own — `backendConfigured` is only relayed from the CLI payload, so
     anything that needs GitHub auth or synced team data is unavailable.
-  - **Views not shipped by this host**: Team Dashboard, Efficiency Trends,
+  - **Views not shipped by this host**: Team Dashboard,
     Log Viewer and What's New. (Show Team Dashboard falls back to the details
     view.)
   - **Diagnostic reporting panel.** The toolbar button is hidden and the
@@ -82,13 +82,10 @@ the `.vs` folder for each open solution and under the `VSGitHubCopilot` AppData 
     Repository PRs, Cloud Agent, Insights and Recent Sessions tabs plus the
     Copilot Customization Files, Missed Potential and Repository Hygiene sections;
     the chart hides the By Repository toggle; the Fluency Score view hides the
-    VS Code Marketplace MCP discovery button.
+    VS Code Marketplace MCP discovery button; the Efficiency view hides the TTFT
+    tab and the Value tab's Repository PRs hint (it has no pull-request data).
   - **Some controls render but do nothing.** Unlike the surfaces above these are
     not hidden, and the host has no handler for the commands they post:
-    - The **Efficiency Trends** button in the toolbar of *every* view. It posts
-      `showEfficiency`, which the host does not handle. (The Team Dashboard
-      button beside it does not have this problem — the toolbar drops it when no
-      backend is configured, which is always the case here.)
     - The **Worktrees** tab on the Usage Analysis Dashboard. `scanWorktrees`,
       `pickWorktreeRoot`, `deleteWorktree` and the cleanup commands are all
       unhandled, so scanning, picking a root and deleting are no-ops.
@@ -99,8 +96,11 @@ the `.vs` folder for each open solution and under the `VSGitHubCopilot` AppData 
       persisted.
 
   The Usage Analysis Dashboard, the AI Engineering Fluency Score and its Scoring
-  Guide **are** available in Visual Studio, along with the details, chart and
-  environmental impact views.
+  Guide **are** available in Visual Studio, along with the details, chart,
+  efficiency and environmental impact views. The Efficiency view loads its
+  data on first open, which can take a minute or more on a long history; behavior
+  signals (lines changed, retries, apply rate) cover the last 90 days, while
+  tokens, cost and sessions cover up to a year.
 
 ---
 
