@@ -1,5 +1,5 @@
 // Usage Analysis webview
-import { el, setHtml } from '../shared/domUtils';
+import { el, isHiddenByHost, setHtml } from '../shared/domUtils';
 import { createPeriodSelector, PERIOD_LABELS, type Period } from '../shared/periodSelector';
 import { navButtonsHtml } from '../shared/buttonConfig';
 import { wireNavButtons } from '../shared/navButtons';
@@ -2502,7 +2502,13 @@ function setupGroupTabs(): void {
 			if (group.tabs.includes(activeTab)) { return; }
 			const remembered = lastTabPerGroup[group.id];
 			const candidates = remembered ? [remembered, ...group.tabs] : group.tabs;
-			const nextTab = candidates.find(tab => document.getElementById(`tab-panel-${tab}`));
+			// Skip a tab the host hides (the desktop app hides Repository PRs and Cloud Agent), or the
+			// group would open onto a panel nobody can see.
+			const nextTab = candidates.find(tab => {
+				if (!document.getElementById(`tab-panel-${tab}`)) { return false; }
+				const tabButton = document.querySelector<HTMLElement>(`.tab-button[data-tab="${tab}"]`);
+				return !tabButton || !isHiddenByHost(tabButton);
+			});
 			if (nextTab) { activateUsageTab(nextTab); }
 		});
 	});

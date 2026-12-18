@@ -14,7 +14,7 @@ namespace AIEngineeringFluency.Tests
     public class ThemedHtmlBuilderCspTests
     {
         private static readonly string[] Views =
-            { "details", "chart", "usage", "environmental", "maturity", "fluency-level-viewer" };
+            { "details", "chart", "usage", "diagnostics", "environmental", "maturity", "fluency-level-viewer" };
 
         private static string Csp(string html)
         {
