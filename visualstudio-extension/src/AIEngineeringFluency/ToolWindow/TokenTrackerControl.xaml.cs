@@ -10,6 +10,7 @@ using System.Windows.Controls;
 using AIEngineeringFluency.Data;
 using AIEngineeringFluency.WebBridge;
 using Microsoft.VisualStudio.Shell;
+using Microsoft.VisualStudio.Shell.Interop;
 using Microsoft.Web.WebView2.Core;
 
 namespace AIEngineeringFluency.ToolWindow
@@ -90,6 +91,10 @@ namespace AIEngineeringFluency.ToolWindow
                 WebView.Visibility  = Visibility.Visible;
                 FallbackText.Visibility = Visibility.Collapsed;
 
+                // Run the CLI in the open solution's folder so workspace-scoped scans (tool
+                // curation's MCP config and skills) look at this solution, not devenv's cwd.
+                await SyncSolutionDirectoryAsync();
+
                 // Warm all CLI caches in one shot via `all --json` before loading any view.
                 // Individual view calls that follow will return from in-memory cache.
                 await CliBridge.GetAllDataAsync();
@@ -110,11 +115,60 @@ namespace AIEngineeringFluency.ToolWindow
             }
         }
 
+        /// <summary>
+        /// Folder of the open solution (or of the folder opened with Open Folder), or
+        /// <c>null</c> when nothing is open or the solution service is unavailable.
+        /// </summary>
+        private static async Task<string?> GetSolutionDirectoryAsync()
+        {
+            try
+            {
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                if (Package.GetGlobalService(typeof(SVsSolution)) is IVsSolution solution
+                    && solution.GetSolutionInfo(out var directory, out _, out _) == 0)
+                {
+                    return string.IsNullOrWhiteSpace(directory) ? null : directory;
+                }
+            }
+            catch (Exception ex)
+            {
+                Utilities.OutputLogger.LogWarning($"Could not resolve the solution directory: {ex.Message}");
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Points the CLI at the currently open solution. When that is a different folder than
+        /// last time, the cached Usage page is dropped with it: its tool curation describes the
+        /// previous solution.
+        /// </summary>
+        private async Task SyncSolutionDirectoryAsync()
+        {
+            var directory  = await GetSolutionDirectoryAsync();
+            var generation = CliBridge.WorkingDirectoryGeneration;
+            CliBridge.WorkingDirectory = directory;
+            if (CliBridge.WorkingDirectoryGeneration != generation) { _viewHtmlCache.Remove("usage"); }
+        }
+
+        /// <summary>
+        /// Caches a rendered page. The Usage page is skipped when the solution changed while
+        /// its data was being fetched (<paramref name="generation"/> was captured before the
+        /// fetch), so an older load or background preload cannot restore a stale page.
+        /// </summary>
+        private void CacheViewHtml(string view, string html, int generation)
+        {
+            if (view == "usage" && generation != CliBridge.WorkingDirectoryGeneration) { return; }
+            _viewHtmlCache[view] = html;
+        }
+
         // ── Public API ─────────────────────────────────────────────────────────
 
         public async Task RefreshAsync()
         {
             if (!_webViewReady) { return; }
+
+            // The user may have opened another solution since the last load.
+            await SyncSolutionDirectoryAsync();
 
             Utilities.OutputLogger.Log($"Loading view: {_currentView}");
 
@@ -127,11 +181,13 @@ namespace AIEngineeringFluency.ToolWindow
 
             try
             {
-                var statsJson = await FetchStatsJsonAsync(_currentView);
-                var html      = ThemedHtmlBuilder.Build(_currentView, statsJson);
+                var view       = _currentView;
+                var generation = CliBridge.WorkingDirectoryGeneration;
+                var statsJson  = await FetchStatsJsonAsync(view);
+                var html       = ThemedHtmlBuilder.Build(view, statsJson);
 
                 // Store in cache so subsequent navigations to this view are instant
-                _viewHtmlCache[_currentView] = html;
+                CacheViewHtml(view, html, generation);
 
                 await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
                 WebView.CoreWebView2.NavigateToString(html);
@@ -179,8 +235,9 @@ namespace AIEngineeringFluency.ToolWindow
                 try
                 {
                     Utilities.OutputLogger.Log($"Background preloading view: {view}");
-                    var statsJson = await FetchStatsJsonAsync(view);
-                    _viewHtmlCache[view] = ThemedHtmlBuilder.Build(view, statsJson);
+                    var generation = CliBridge.WorkingDirectoryGeneration;
+                    var statsJson  = await FetchStatsJsonAsync(view);
+                    CacheViewHtml(view, ThemedHtmlBuilder.Build(view, statsJson), generation);
                     Utilities.OutputLogger.Log($"Background preloaded view: {view}");
                 }
                 catch (Exception ex)
@@ -370,6 +427,9 @@ namespace AIEngineeringFluency.ToolWindow
         private async Task NavigateToViewAsync(string view)
         {
             _currentView = view;
+
+            // A solution opened since the Usage page was rendered makes that page stale.
+            if (view == "usage") { await SyncSolutionDirectoryAsync(); }
 
             // If we have cached HTML for this view, render it instantly without hitting the CLI
             if (_viewHtmlCache.TryGetValue(view, out var cachedHtml))
@@ -586,7 +646,24 @@ namespace AIEngineeringFluency.ToolWindow
                         case "usageWebviewReady":
                         case "usageWebviewTrace":
                         case "extensionPointAction":
+                        // Usage view notices with no visible control behind them here: the "insight
+                        // seen" marker posted on opening the Insights tab, the session-column
+                        // preference (applies for the life of the page; not persisted) and
+                        // tool-curation tracing.
+                        case "insightAction":
+                        case "saveSessionColumnSettings":
+                        case "traceUsageCuration":
                             break;
+
+                        // Recent Sessions asks for a period the payload did not carry. The periods
+                        // the CLI cannot supply are removed from the dropdown (ThemedHtmlBuilder),
+                        // so this is unexpected: log it instead of answering.
+                        case "loadRecentSessions":
+                        {
+                            var period = root.TryGetProperty("period", out var periodProp) && periodProp.ValueKind == JsonValueKind.String ? periodProp.GetString() : "(none)";
+                            Utilities.OutputLogger.LogWarning($"Recent Sessions: period '{period}' is not in the CLI payload; not loaded");
+                            break;
+                        }
 
                         // Diagnostics view: handshakes and notices for VS Code features this host
                         // does not have (What's New reveals, the stats-loading banner).
