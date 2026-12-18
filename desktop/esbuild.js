@@ -10,6 +10,7 @@ const watchMode = process.argv.includes('--watch');
 const WEBVIEW_BUNDLES = [
   'details.js', 'environmental.js', 'chart.js', 'usage.js',
   'diagnostics.js', 'maturity.js', 'fluency-level-viewer.js', 'efficiency.js',
+  'work-items.js', 'repo-heatmap.js',
 ];
 
 async function main() {

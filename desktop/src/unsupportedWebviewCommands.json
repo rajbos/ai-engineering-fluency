@@ -149,8 +149,14 @@
       "reason": "Fluency Score: session-reminder hooks are removed by the extension (command name read from the button's data-action)."
     },
     "analyzeModelUsage": {
-      "status": "gap",
-      "reason": "Diagnostics: model-usage analysis action is visible and unhandled."
+      "status": "hidden",
+      "hiddenBy": [
+        "#model-usage-editor-select"
+      ],
+      "unresolvedControlSites": {
+        "vscode-extension/src/webview/diagnostics/main.ts#triggerModelUsageAnalysis": "Posted from a change listener on the editor select and the time-range selector, resolved by id inside a helper the check does not trace. The editor select (#model-usage-editor-select) is hidden, so the analysis cannot be started."
+      },
+      "reason": "Diagnostics Model Usage tab: the analysis is requested by changing the editor select or the time range, which the desktop app does not answer, so the picker is hidden."
     },
     "analyzeTtft": {
       "status": "no-op",
@@ -166,12 +172,12 @@
       "reason": "Diagnostics Display tab: the status-bar token/cost selects and the monthly budget set VS Code status-bar settings, which the desktop has no equivalent for. panelPage.ts also hides the cards around them. The desktop's own display settings are in the View and tray menus, and the tab's 'Open Display Settings' button (openDisplaySettings) shows them."
     },
     "setDebugCounter": {
-      "status": "gap",
-      "reason": "Diagnostics debug tab; only rendered in debug mode, which the desktop never enables."
+      "status": "no-op",
+      "reason": "Diagnostics debug tab; it is only rendered in debug mode, which the desktop never enables, so no control exists."
     },
     "setDebugFlag": {
-      "status": "gap",
-      "reason": "Diagnostics debug tab; only rendered in debug mode, which the desktop never enables."
+      "status": "no-op",
+      "reason": "Diagnostics debug tab; it is only rendered in debug mode, which the desktop never enables, so no control exists."
     },
     "dismissTips": {
       "status": "gap",
@@ -182,8 +188,12 @@
       "reason": "Fluency Score: resetting dismissed tips is unhandled."
     },
     "searchMcpExtensions": {
-      "status": "gap",
-      "reason": "Fluency Score: MCP marketplace search is a VS Code action."
+      "status": "hidden",
+      "hiddenBy": [
+        ".mcp-discover-btn",
+        ".curation-search-mcp-btn"
+      ],
+      "reason": "Fluency Score and Usage Analysis tool curation: opens the VS Code extension marketplace search for MCP servers."
     },
     "shareToIssue": {
       "status": "gap",
@@ -198,36 +208,83 @@
       "reason": "Usage Analysis: repository analysis is unhandled."
     },
     "checkCcrActivity": {
-      "status": "gap",
-      "reason": "Usage Analysis: Copilot code review lookup needs GitHub auth."
+      "status": "hidden",
+      "hiddenBy": [
+        ".btn-check-ccr"
+      ],
+      "unresolvedControlSites": {
+        "vscode-extension/src/webview/usage/ccrActivity.ts#wireCcrActivityButtons": "One delegated listener on the container resolves the clicked .btn-check-ccr via closest(); every such button renders inside #tab-panel-repos, which is hidden."
+      },
+      "reason": "Usage Analysis: the per-PR Copilot code review lookup button sits in the Repository PRs tab, which is hidden, and needs GitHub auth."
     },
     "loadRepoPrStats": {
-      "status": "gap",
-      "reason": "Usage Analysis: the repository PR tab never loads (needs GitHub auth)."
+      "status": "hidden",
+      "hiddenBy": [
+        "#tab-panel-repos"
+      ],
+      "unresolvedControlSites": {
+        "vscode-extension/src/webview/usage/main.ts#runTabFirstVisitEffects": "Posted when the Repository PRs tab is first opened, not from a control of its own. The tab panel is hidden as a whole (hiding the panel hides every control in it); the tab button is hidden by panelPage.ts, which needs an attribute selector this list does not accept."
+      },
+      "reason": "Usage Analysis: the Repository PRs tab needs a GitHub sign-in the desktop app does not have, so the whole tab is hidden (the tab button in panelPage.ts, the panel here)."
     },
     "loadAgentSessions": {
-      "status": "gap",
-      "reason": "Usage Analysis: the cloud-agent tab never loads (needs GitHub auth)."
+      "status": "hidden",
+      "hiddenBy": [
+        "#tab-panel-agent"
+      ],
+      "unresolvedControlSites": {
+        "vscode-extension/src/webview/usage/main.ts#runTabFirstVisitEffects": "Posted when the Cloud Agent tab is first opened, not from a control of its own. The tab panel is hidden as a whole (hiding the panel hides every control in it); the tab button is hidden by panelPage.ts, which needs an attribute selector this list does not accept."
+      },
+      "reason": "Usage Analysis: the Cloud Agent tab needs a GitHub sign-in the desktop app does not have, so the whole tab is hidden (the tab button in panelPage.ts, the panel here)."
     },
     "refreshGitHubActivity": {
-      "status": "gap",
-      "reason": "Usage Analysis: the Refresh now button on the repository PR and cloud-agent freshness banners; those tabs never load in the desktop app (needs GitHub auth)."
+      "status": "hidden",
+      "hiddenBy": [
+        "#tab-panel-repos",
+        "#tab-panel-agent"
+      ],
+      "unresolvedControlSites": {
+        "vscode-extension/src/webview/usage/main.ts#wireGitHubActivityRefresh": "One delegated document listener resolves the clicked [data-action] button via closest(), which the check cannot trace to a literal selector. The button only renders inside the Repository PRs and Cloud Agent panels, both hidden here."
+      },
+      "reason": "Usage Analysis: the Refresh now button of the Repository PRs and Cloud Agent freshness banners; both tabs are hidden."
     },
     "loadReadiness": {
-      "status": "gap",
-      "reason": "Usage Analysis: the readiness tab never loads."
+      "status": "hidden",
+      "hiddenBy": [
+        "#tab-panel-readiness",
+        "#btn-refresh-readiness"
+      ],
+      "unresolvedControlSites": {
+        "vscode-extension/src/webview/usage/darkFactoryTab.ts#requestScan": "Posted on first visit to the tab and by its refresh button, both inside #tab-panel-readiness (hidden)."
+      },
+      "reason": "Usage Analysis: the AI Readiness tab runs its checks against an open workspace and never loads in the desktop app, so it is hidden (the tab button in panelPage.ts, the panel here)."
     },
     "loadRecentSessions": {
       "status": "gap",
       "reason": "Usage Analysis: changing the sessions look-back period never loads."
     },
     "draftCopilotChatWithPrompt": {
-      "status": "gap",
-      "reason": "Usage Analysis: opens Copilot Chat, which only exists in VS Code."
+      "status": "hidden",
+      "hiddenBy": [
+        ".skill-suggestion-create",
+        ".df-chat-btn"
+      ],
+      "unresolvedControlSites": {
+        "vscode-extension/src/webview/usage/skillSuggestions.ts#handleSectionClick": "One delegated listener on the section resolves the clicked button via closest('button.skill-suggestion-create'), a selector the check does not trace. That button carries the .skill-suggestion-create class, which is hidden.",
+        "vscode-extension/src/webview/usage/darkFactoryTab.ts#handleContentClick": "One delegated listener resolves the clicked button via closest('.df-chat-btn') from a helper the check does not trace. Those buttons render inside #tab-panel-readiness and carry .df-chat-btn; both are hidden."
+      },
+      "reason": "Usage Analysis: the skill-suggestion \"create\" button and the readiness chat buttons draft a Copilot Chat prompt, which only exists in VS Code."
     },
     "openCopilotChatWithPrompt": {
-      "status": "gap",
-      "reason": "Usage Analysis: opens Copilot Chat, which only exists in VS Code."
+      "status": "hidden",
+      "hiddenBy": [
+        ".correction-ask-copilot",
+        ".hygiene-ask-copilot-btn"
+      ],
+      "unresolvedControlSites": {
+        "vscode-extension/src/webview/usage/main.ts#buildCopilotSectionElement": "The listener is attached to a button created with document.createElement, so the check cannot trace it to a literal selector. That button carries the .hygiene-ask-copilot-btn class, which is hidden."
+      },
+      "reason": "Usage Analysis: \"Ask Copilot\" on a correction and \"Ask Copilot to Improve\" in repository hygiene open Copilot Chat, which only exists in VS Code."
     },
     "draftServerMemoryPromotion": {
       "status": "gap",
@@ -238,24 +295,39 @@
       "reason": "Usage Analysis server memories: opens a cited file. Not rendered in the desktop app today (its payload has no serverMemoriesAnalysis); handle or hide it before adding that data."
     },
     "openToolPicker": {
-      "status": "gap",
-      "reason": "Usage Analysis: opens VS Code's tool selection menu (command name read from the button's data-command)."
+      "status": "hidden",
+      "hiddenBy": [
+        ".curation-tool-picker-btn"
+      ],
+      "reason": "Usage Analysis tool curation: \"Change tools\" opens the VS Code tool selection menu."
     },
     "manageExtension": {
-      "status": "gap",
-      "reason": "Usage Analysis: opens the VS Code extensions view."
+      "status": "hidden",
+      "hiddenBy": [
+        ".curation-manage-extension-btn"
+      ],
+      "reason": "Usage Analysis tool curation: opens the VS Code Extensions view for an MCP server."
     },
     "openAgentPlugins": {
-      "status": "gap",
-      "reason": "Usage Analysis: opens a VS Code view."
+      "status": "hidden",
+      "hiddenBy": [
+        ".curation-agent-plugins-btn"
+      ],
+      "reason": "Usage Analysis: \"Manage\" opens the VS Code Extensions view filtered to an agent plugin."
     },
     "openFileFromList": {
       "status": "gap",
       "reason": "Usage Analysis: opening customization files is unhandled."
     },
     "suppressUnknownTool": {
-      "status": "gap",
-      "reason": "Usage Analysis: suppressing an unknown tool writes VS Code settings."
+      "status": "hidden",
+      "hiddenBy": [
+        ".suppress-tool-btn"
+      ],
+      "unresolvedControlSites": {
+        "vscode-extension/src/webview/usage/main.ts#bootstrap": "One delegated document listener reads the clicked element's data-suppress-tool attribute, which the check cannot trace to a literal selector. The only element carrying that attribute is the .suppress-tool-btn mute button, which is hidden."
+      },
+      "reason": "Usage Analysis: the mute button next to an unknown tool writes a VS Code setting."
     },
     "insightAction": {
       "status": "gap",
@@ -286,8 +358,11 @@
       "reason": "Usage Analysis: worktree cleanup is unhandled."
     },
     "openWorktreeInEditor": {
-      "status": "gap",
-      "reason": "Usage Analysis: opens a VS Code window."
+      "status": "hidden",
+      "hiddenBy": [
+        ".worktree-open-editor-btn"
+      ],
+      "reason": "Usage Analysis worktrees: the button opens a new VS Code window."
     },
     "extensionPointAction": {
       "status": "no-op",
@@ -324,6 +399,10 @@
     "surfaceRevealHandled": {
       "status": "no-op",
       "reason": "Acknowledges a What's New reveal request, which the desktop never sends."
+    },
+    "ready": {
+      "status": "no-op",
+      "reason": "Work Items and Repository Heatmap: the first-render handshake. The desktop embeds each view's data in its page (loading: false), so there is nothing to answer; the VS Code panels use it to start their build."
     },
     "efficiencyWebviewReady": {
       "status": "no-op",

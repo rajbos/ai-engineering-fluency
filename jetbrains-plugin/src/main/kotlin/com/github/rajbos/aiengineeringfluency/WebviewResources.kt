@@ -117,6 +117,10 @@ object WebviewResources {
                        files and tool curation. */
                     .tab-button[data-tab="repos"],
                     #tab-panel-repos { display: none !important; }
+                    /* Tool Curation's Open / Change tools / View skill / Manage extension buttons post
+                       openFile, openFileFromList, openToolPicker, manageExtension, searchMcpExtensions and
+                       openAgentPlugins, which only the VS Code host answers; here they would be dead clicks. */
+                    .curation-file-btn { display: none !important; }
                     /* Usage view: the Cloud Agent tab has no data source in JetBrains either */
                     .tab-button[data-tab="agent"],
                     #tab-panel-agent { display: none !important; }
@@ -366,6 +370,14 @@ object WebviewResources {
     fun workItemsInitialJson(cliJson: String): String = "{\"data\":${cliJson.trim()},\"loading\":false}"
 
     /**
+     * Shapes the CLI payload for [view] into the global its bundle reads at bootstrap. Every path
+     * that embeds a view's JSON (first load, retry, startup prefetch) goes through this, so a view
+     * whose bundle expects a wrapper (Work) never receives the bare report.
+     */
+    fun initialJsonForView(view: String, cliJson: String): String =
+        if (view == "work-items") workItemsInitialJson(cliJson) else cliJson
+
+    /**
      * The message the Work view listens for when the host pushes a refreshed report (or a
      * failure: `{ command: 'error' }`), as the JSON string `window.postMessage` is given.
      */
@@ -538,7 +550,8 @@ object WebviewResources {
             <script nonce="$nonce">
             (function () {
               var bar = document.createElement('div');
-              bar.style.cssText = 'position:fixed;top:6px;right:12px;z-index:10;';
+              // In normal flow above the content, so it never overlaps the view's own Refresh button.
+              bar.style.cssText = 'text-align:right;padding:6px 12px 0;';
               var back = document.createElement('button');
               back.id = 'btn-back-to-details';
               back.textContent = '\u2190 Overview';
@@ -547,7 +560,7 @@ object WebviewResources {
                 if (window.chrome && window.chrome.webview) { window.chrome.webview.postMessage({ command: 'showDetails' }); }
               });
               bar.appendChild(back);
-              document.body.appendChild(bar);
+              document.body.insertBefore(bar, document.body.firstChild);
             })();
             </script>
         """.trimIndent()

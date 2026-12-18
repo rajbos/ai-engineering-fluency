@@ -4,6 +4,16 @@ All notable changes to the Visual Studio extension will be documented in this fi
 
 ## [Unreleased]
 
+### ✨ Features & Improvements
+- **Diagnostics** view is now available: the diagnostic report (copy to clipboard, open a GitHub issue), the session folders that were searched and cache details. Tabs and buttons that depend on VS Code settings, GitHub sign-in or per-session data are hidden
+- **Usage Analysis** now shows the **Insights**, **Recent Sessions** (today, last 7 days, last 30 days, current month) and **Workspace Health** tabs (customization files per workspace and tool curation). Insights are read-only tips: marking one done, snoozing or dismissing it is not available. Repository PRs, Cloud Agent, Missed Potential and Repository Hygiene remain VS Code only
+- Tool curation reads the open solution's MCP configuration and skills: the bundled CLI now runs in the solution folder
+- **Chart → By Repository** now shows real repositories: chats started in a solution or folder are attributed to that folder's git repository instead of "Unknown" (chats started without a solution open stay "Unknown")
+
+### 🐛 Bug Fixes
+- Details view now shows everything the bundled CLI reports: cache-read tokens, cost per billing group, the provider filter on the editor and model lists and sub-agent sessions were being dropped on the way to the view
+- Fluency Score share buttons (LinkedIn, Bluesky, Mastodon) and the copy-summary buttons work again: the share card image is copied to the clipboard and the platform's compose page opens
+
 ## [1.5.0] - 2026-12-12
 
 ### ✨ Features & Improvements

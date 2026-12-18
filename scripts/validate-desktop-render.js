@@ -60,6 +60,15 @@ const { readDesktopViews } = require('./validate-desktop-contract.js');
 const { checkSandboxedPreloads, checkWindowIsolation } = require('./validate-desktop-preloads.js');
 
 const SCENARIOS = ['populated', 'empty'];
+
+/**
+ * An element each view must render in the populated scenario, so a view that draws only its
+ * chrome (a header and an empty-state) cannot pass for one that rendered its data. The fixture
+ * sessions (desktop/src/test/renderPanels.ts) read and edit `src/app.ts` in one repository.
+ */
+const POPULATED_EXPECTATIONS = {
+  'repo-heatmap': { selector: '.tm-file[data-path="src/app.ts"]', what: 'a heatmap cell for the fixture file src/app.ts' },
+};
 const THEMES = ['dark', 'light'];
 const RENDER_TIMEOUT_MS = 15000;
 // Same viewport and settle time as the webview visual diff (views.config.json defaults).
@@ -180,7 +189,7 @@ function buildPages(tmp, bundle, now) {
   }
 }
 
-async function renderOne(browser, name, url, { theme, screenshot, now, update } = {}) {
+async function renderOne(browser, name, url, { theme, screenshot, now, update, expectation } = {}) {
   const problems = [];
   const context = await browser.newContext({ colorScheme: theme, ...(screenshot ? { viewport: SCREENSHOT_VIEWPORT } : {}) });
   if (now !== undefined) { await context.clock.setFixedTime(now); }
@@ -207,6 +216,10 @@ async function renderOne(browser, name, url, { theme, screenshot, now, update } 
       .catch(() => problems.push('#root stayed empty: the view did not render'));
     // Let async render work and late errors surface.
     await page.waitForTimeout(500);
+    if (expectation) {
+      await page.waitForSelector(expectation.selector, { timeout: RENDER_TIMEOUT_MS })
+        .catch(() => problems.push(`the populated page did not render ${expectation.what}`));
+    }
     const fontLoaded = await page.evaluate(async () => (await document.fonts.load('16px codicon')).length > 0);
     if (!fontLoaded) { problems.push('the codicon font did not load'); }
     if (update) {
@@ -315,6 +328,7 @@ async function main() {
             name: `${view} (${scenario}, ${theme})`,
             url: panelOrigin + route,
             theme,
+            expectation: scenario === 'populated' ? POPULATED_EXPECTATIONS[view] : undefined,
             screenshot: screenshotDir ? path.join(screenshotDir, screenshotName(view, scenario, theme)) : undefined,
           });
         }
@@ -326,7 +340,7 @@ async function main() {
     try {
       console.log('🖥️  Desktop app headless render\n');
       for (const job of jobs) {
-        const result = await renderOne(browser, job.name, job.url, { theme: job.theme, screenshot: job.screenshot, now, update: job.update });
+        const result = await renderOne(browser, job.name, job.url, { theme: job.theme, screenshot: job.screenshot, now, update: job.update, expectation: job.expectation });
         console.log(`   ${result.problems.length ? '❌' : '✅'} ${result.name}`);
         for (const p of result.problems) { console.log(`        ${p}`); }
         if (result.problems.length) { failures.push(result); }

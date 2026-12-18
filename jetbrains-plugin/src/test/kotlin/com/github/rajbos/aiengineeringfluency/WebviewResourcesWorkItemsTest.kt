@@ -47,4 +47,11 @@ class WebviewResourcesWorkItemsTest {
         assertTrue(html("work-items").contains("showDetails"))
         assertFalse(html("details").contains("btn-back-to-details"))
     }
+
+    @Test
+    fun `initialJsonForView wraps only the Work payload`() {
+        val bare = "{\"items\":[]}"
+        assertEquals(WebviewResources.workItemsInitialJson(bare), WebviewResources.initialJsonForView("work-items", bare))
+        assertEquals(bare, WebviewResources.initialJsonForView("usage", bare))
+    }
 }

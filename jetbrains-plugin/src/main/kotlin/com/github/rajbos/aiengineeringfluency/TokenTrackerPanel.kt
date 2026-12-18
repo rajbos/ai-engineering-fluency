@@ -50,8 +50,18 @@ class TokenTrackerPanel(
 ) : Disposable {
 
     private val log = thisLogger()
+
+    /**
+     * This panel's project folder, passed to every workspace-dependent CLI call so the Usage
+     * view's Workspace Health and tool curation describe this project. Per panel, never global:
+     * several projects can be open at once, each with its own panel, over one shared [CliBridge].
+     */
+    private val workspaceFolders: List<String> = listOfNotNull(project.basePath?.takeIf { it.isNotBlank() })
     private val browser: JBCefBrowser = JBCefBrowser()
     @Volatile private var initialLoadDone = false
+
+    /** Bumped by every Work view load or refresh (EDT only); a completion from an older one is discarded. */
+    private var workItemsGeneration = 0
     @Volatile private var currentView: String = initialView
     @Volatile private var currentChartPeriod: String = "day"
 
@@ -66,13 +76,9 @@ class TokenTrackerPanel(
     val component: JComponent get() = browser.component
 
     /** Opens [view] (one of the bundled webview ids, e.g. `work-items`); the tool window's title actions use this. */
-    fun showView(view: String) = navigateToView(view)
+    fun openView(view: String) = navigateToView(view)
 
     init {
-        // The open project's folder, so the CLI's workspace-aware sections (customization files,
-        // tool curation) describe this project. The CLI itself runs from its own folder.
-        project.basePath?.takeIf { it.isNotBlank() }?.let { CliBridge.workspaceFolders = listOf(it) }
-
         hostBridge.addHandler { rawMessage ->
             handleWebviewMessage(rawMessage)
             null
@@ -87,9 +93,10 @@ class TokenTrackerPanel(
     }
 
     /**
-     * Prefetches all CLI data (all --json + fluency --json in parallel) on a
-     * background thread, then reloads [view] with the data pre-embedded.
-     * Subsequent navigations use the warm cache — no spinner needed.
+     * Loads [view] on a background thread (prefetching the shared CLI data first when it is not
+     * cached) and shows it with the payload that thread fetched. The payload travels to the UI
+     * callback by value, never through the cache: the cache is bounded and can evict between the
+     * pooled thread and the EDT, and the EDT must never run the CLI (see [CliBridge.fetchRaw]).
      *
      * [onSuccess] is invoked on the EDT after a successful fetch, before loading the view.
      * [onFailure] is invoked on the EDT after a failed fetch, before showing the error.
@@ -101,13 +108,19 @@ class TokenTrackerPanel(
         onFailure: (() -> Unit)? = null,
     ) {
         ApplicationManager.getApplication().executeOnPooledThread {
-            val result = runCatching { CliBridge.prefetchAll(); warmViewData(view) }
+            val result = runCatching {
+                if (!CliBridge.isPrefetched(workspaceFolders)) { CliBridge.prefetchAll(workspaceFolders) }
+                // The user may have navigated while the CLI ran: show whichever view is current now.
+                val target = currentView
+                target to fetchViewJson(target)
+            }
             ApplicationManager.getApplication().invokeLater {
                 result.fold(
-                    onSuccess = {
+                    onSuccess = { (target, viewJson) ->
                         onSuccess?.invoke()
-                        // Cache is now warm — load the current view with data embedded
-                        loadViewFromCache(currentView)
+                        // A slow fetch (Efficiency) may finish after the user moved on: that
+                        // navigation loaded its own view, so drop this stale result.
+                        if (target == currentView) showView(target, viewJson)
                     },
                     onFailure = { err ->
                         onFailure?.invoke()
@@ -120,20 +133,31 @@ class TokenTrackerPanel(
     }
 
     /**
-     * Loads [view] HTML with data from cache pre-embedded. Cache must be warm.
+     * The JSON [view] starts from, taken from the cache only (no CLI call, safe on the EDT);
+     * null when the cache does not hold it (cold, or evicted).
      */
-    private fun loadViewFromCache(view: String) {
-        if (view == WORK_ITEMS_VIEW) {
-            loadWorkItemsView() // its own CLI command, never cached: keep the scan off the EDT
-            return
-        }
+    private fun cachedViewJson(view: String): String? {
+        if (view == "fluency-level-viewer") { return buildFluencyLevelJson() }
+        val json = CliBridge.peekStats(view, workspaceFolders) ?: return null
+        val jsonKey = CliBridge.viewToAllJsonKey(view)
+        return if (jsonKey != null) extractJsonKey(json, jsonKey) else json
+    }
+
+    /**
+     * The JSON [view] starts from, running the CLI when the cache does not hold it. Background
+     * threads only: [CliBridge.fetchRaw] refuses to run on the EDT.
+     */
+    private fun fetchViewJson(view: String): String {
+        if (view == "fluency-level-viewer") { return buildFluencyLevelJson() }
+        val json = CliBridge.fetchStats(view, workspaceFolders)
+        val jsonKey = CliBridge.viewToAllJsonKey(view)
+        return if (jsonKey != null) extractJsonKey(json, jsonKey) else json
+    }
+
+    /** Renders [view] with [viewJson] pre-embedded. EDT; does no CLI work. */
+    private fun showView(view: String, viewJson: String) {
         val result = runCatching {
-            if (view == "fluency-level-viewer") {
-                return@runCatching buildFluencyLevelJson()
-            }
-            val json = CliBridge.fetchStats(view)
-            val jsonKey = CliBridge.viewToAllJsonKey(view)
-            var initialJson = if (jsonKey != null) extractJsonKey(json, jsonKey) else json
+            var initialJson = viewJson
             // For the chart view, inject the stored period preference so the chart
             // opens on the last-selected period rather than defaulting to "day"
             if (view == "chart" && currentChartPeriod != "day") {
@@ -142,7 +166,8 @@ class TokenTrackerPanel(
                     initialJson = trimmed.dropLast(1) + ",\"initialPeriod\":\"${currentChartPeriod}\"}"
                 }
             }
-            injectSettings(initialJson)
+            // The Work bundle reads { data, loading }; wrap here so every load path agrees.
+            WebviewResources.initialJsonForView(view, if (view == WORK_ITEMS_VIEW) initialJson else injectSettings(initialJson))
         }
         result.fold(
             onSuccess = { initialJson ->
@@ -155,10 +180,28 @@ class TokenTrackerPanel(
                 )
             },
             onFailure = { err ->
-                log.warn("Failed to load view $view from cache", err)
+                log.warn("Failed to show view $view", err)
                 showError(err.message ?: "Unknown error")
             },
         )
+    }
+
+    /**
+     * Shows [view] from the cache when it holds it; otherwise (cold or evicted) shows the spinner
+     * and fetches on a background thread. Never runs the CLI on the calling (EDT) thread.
+     */
+    private fun loadViewFromCache(view: String) {
+        if (view == WORK_ITEMS_VIEW) {
+            loadWorkItemsView() // its own CLI command, never cached: keep the scan off the EDT
+            return
+        }
+        when (val plan = ViewLoadPlan.of(cachedViewJson(view))) {
+            is ViewLoadPlan.UsePayload -> showView(view, plan.json)
+            ViewLoadPlan.FetchOffEdt -> {
+                browser.loadHTML(WebviewResources.buildHtml(view, hostBridgeInjectFunction = hostBridge.inject("payload")))
+                prefetchAndLoadView(view)
+            }
+        }
     }
 
     /**
@@ -174,26 +217,13 @@ class TokenTrackerPanel(
         CliBridge.invalidateCache()
         val view = currentView
         ApplicationManager.getApplication().executeOnPooledThread {
-            val result = runCatching { CliBridge.prefetchAll(); warmViewData(view) }
+            val result = runCatching {
+                CliBridge.prefetchAll(workspaceFolders)
+                fetchViewJson(view)
+            }
             ApplicationManager.getApplication().invokeLater {
                 result.fold(
-                    onSuccess = {
-                        val statsResult = runCatching {
-                            if (view == "fluency-level-viewer") {
-                                return@runCatching buildFluencyLevelJson()
-                            }
-                            val json = CliBridge.fetchStats(view)
-                            val jsonKey = CliBridge.viewToAllJsonKey(view)
-                            if (jsonKey != null) extractJsonKey(json, jsonKey) else json
-                        }
-                        statsResult.fold(
-                            onSuccess = { json -> pushStatsToWebview(json) },
-                            onFailure = { err ->
-                                log.warn("CLI stats push failed", err)
-                                showError(err.message ?: "Unknown error fetching stats")
-                            },
-                        )
-                    },
+                    onSuccess = { json -> pushStatsToWebview(json) },
                     onFailure = { err ->
                         log.warn("CLI refresh failed", err)
                         showError(err.message ?: "Unknown error fetching stats")
@@ -201,62 +231,6 @@ class TokenTrackerPanel(
                 )
             }
         }
-    }
-
-    /**
-     * Shows the Work view: a spinner page now, then the page again with the `work-items --json`
-     * report embedded once the CLI returns. The CLI scan runs on a pooled thread; only the
-     * page loads happen on the EDT.
-     */
-    private fun loadWorkItemsView() {
-        browser.loadHTML(WebviewResources.buildHtml(WORK_ITEMS_VIEW, hostBridgeInjectFunction = hostBridge.inject("payload")))
-        ApplicationManager.getApplication().executeOnPooledThread {
-            val result = runCatching { CliBridge.fetchStats(WORK_ITEMS_VIEW) }
-            ApplicationManager.getApplication().invokeLater {
-                if (currentView != WORK_ITEMS_VIEW) return@invokeLater // the user navigated away meanwhile
-                result.fold(
-                    onSuccess = { json ->
-                        browser.loadHTML(
-                            WebviewResources.buildHtml(
-                                WORK_ITEMS_VIEW,
-                                hostBridgeInjectFunction = hostBridge.inject("payload"),
-                                initialStatsJson = WebviewResources.workItemsInitialJson(json),
-                            )
-                        )
-                    },
-                    onFailure = { err ->
-                        log.warn("Failed to load the Work view", err)
-                        showError(err.message ?: "Unknown error fetching work items")
-                    },
-                )
-            }
-        }
-    }
-
-    /** Refresh inside the Work view: re-run the CLI, then push `data` (or `error`) into the page. */
-    private fun refreshWorkItemsAsync() {
-        ApplicationManager.getApplication().executeOnPooledThread {
-            val result = runCatching { CliBridge.fetchStats(WORK_ITEMS_VIEW) }
-            ApplicationManager.getApplication().invokeLater {
-                if (currentView != WORK_ITEMS_VIEW) return@invokeLater
-                result.onFailure { log.warn("Work view refresh failed", it) }
-                dispatchToWebview(WebviewResources.workItemsDataMessage(result.getOrNull()))
-            }
-        }
-    }
-
-    /** Delivers a JSON message to the page as a window `message` event, like the other views' live updates. */
-    private fun dispatchToWebview(messageJson: String) {
-        val escaped = messageJson
-            .replace("\\", "\\\\")
-            .replace("'", "\\'")
-            .replace("\n", "\\n")
-            .replace("\r", "\\r")
-        browser.cefBrowser.executeJavaScript(
-            "window.dispatchEvent(new MessageEvent('message', { data: JSON.parse('$escaped') }));",
-            browser.cefBrowser.url,
-            0,
-        )
     }
 
     private fun pushStatsToWebview(statsJson: String) {
@@ -293,6 +267,61 @@ class TokenTrackerPanel(
         """.trimIndent()
         log.info("Executing JS update for view=$view (${js.length} chars)")
         browser.cefBrowser.executeJavaScript(js, browser.cefBrowser.url, 0)
+    }
+
+    /**
+     * Shows the Work view: a spinner page now, then the page again with the `work-items --json`
+     * report embedded once the CLI returns. The scan runs on a pooled thread and the payload is
+     * handed to the UI by value; only the page loads happen on the EDT. `work-items` takes no
+     * `--workspace`, so no project folders are passed.
+     */
+    private fun loadWorkItemsView() {
+        val generation = ++workItemsGeneration
+        browser.loadHTML(WebviewResources.buildHtml(WORK_ITEMS_VIEW, hostBridgeInjectFunction = hostBridge.inject("payload")))
+        ApplicationManager.getApplication().executeOnPooledThread {
+            val result = runCatching { CliBridge.fetchStats(WORK_ITEMS_VIEW, emptyList()) }
+            ApplicationManager.getApplication().invokeLater {
+                // Superseded (reopened or refreshed since) or navigated away: drop this result.
+                if (generation != workItemsGeneration || currentView != WORK_ITEMS_VIEW) return@invokeLater
+                result.fold(
+                    onSuccess = { json -> showView(WORK_ITEMS_VIEW, json) },
+                    onFailure = { err ->
+                        log.warn("Failed to load the Work view", err)
+                        showError(err.message ?: "Unknown error fetching work items")
+                    },
+                )
+            }
+        }
+    }
+
+    /** Refresh inside the Work view: re-run the CLI, then push `data` (or `error`) into the page. */
+    private fun refreshWorkItemsAsync() {
+        val generation = ++workItemsGeneration
+        ApplicationManager.getApplication().executeOnPooledThread {
+            val result = runCatching { CliBridge.fetchStats(WORK_ITEMS_VIEW, emptyList()) }
+            ApplicationManager.getApplication().invokeLater {
+                if (generation != workItemsGeneration || currentView != WORK_ITEMS_VIEW) return@invokeLater
+                result.onFailure { log.warn("Work view refresh failed", it) }
+                dispatchToWebview(WebviewResources.workItemsDataMessage(result.getOrNull()))
+            }
+        }
+    }
+
+    /** Delivers a JSON message to the page as a window `message` event, like the other views' live updates. */
+    private fun dispatchToWebview(messageJson: String) {
+        // Restore the data root first: a failed initial load leaves the error overlay up and the root hidden.
+        val escaped = messageJson
+            .replace("\\", "\\\\")
+            .replace("'", "\\'")
+            .replace("\n", "\\n")
+            .replace("\r", "\\r")
+        browser.cefBrowser.executeJavaScript(
+            "var o = document.getElementById('loading-overlay'); if (o) o.style.display = 'none';" +
+                "var r = document.getElementById('root'); if (r) r.style.display = 'block';" +
+                "window.dispatchEvent(new MessageEvent('message', { data: JSON.parse('$escaped') }));",
+            browser.cefBrowser.url,
+            0,
+        )
     }
 
     private fun showError(message: String) {
@@ -495,14 +524,6 @@ class TokenTrackerPanel(
     }
 
     /**
-     * Fetches data that is not part of `all --json` (the Diagnostics payload) so the EDT never
-     * runs a CLI process. Call from a pooled thread before [loadViewFromCache].
-     */
-    private fun warmViewData(view: String) {
-        if (view == "diagnostics" || view == "efficiency") CliBridge.fetchStats(view)
-    }
-
-    /**
      * Maps a view name to the message command the webview bundle listens for.
      * Each bundle has its own expected command name for live updates.
      */
@@ -541,37 +562,15 @@ class TokenTrackerPanel(
      */
     private fun navigateWithFreshData(view: String) {
         if (view == WORK_ITEMS_VIEW) {
+            initialLoadDone = true
             loadWorkItemsView()
             return
         }
-        if (CliBridge.prefetchDone) {
-            if ((view == "diagnostics" && CliBridge.cachedDiagnosticsJson == null) ||
-                (view == "efficiency" && CliBridge.cachedEfficiencyJson == null)
-            ) {
-                // The Diagnostics / Efficiency payload is its own CLI call: spinner, fetch off the EDT, then load.
-                browser.loadHTML(WebviewResources.buildHtml(view, hostBridgeInjectFunction = hostBridge.inject("payload")))
-                ApplicationManager.getApplication().executeOnPooledThread {
-                    val result = runCatching { warmViewData(view) }
-                    ApplicationManager.getApplication().invokeLater {
-                        result.fold(
-                            onSuccess = { loadViewFromCache(view) },
-                            onFailure = { err ->
-                                log.warn("Failed to load view $view", err)
-                                showError(err.message ?: "Unknown error")
-                            },
-                        )
-                    }
-                }
-                return
-            }
-            // Cache is warm — load immediately, no spinner
-            loadViewFromCache(view)
-        } else {
-            // Cache is cold — show spinner while fetching
-            initialLoadDone = true
-            browser.loadHTML(WebviewResources.buildHtml(view, hostBridgeInjectFunction = hostBridge.inject("payload")))
-            prefetchAndLoadView(view)
-        }
+        initialLoadDone = true
+        // Cache holds the view: load immediately, no spinner. Otherwise (cold, evicted, or the
+        // Diagnostics payload, which is its own CLI call) loadViewFromCache shows the spinner
+        // and fetches off the EDT.
+        loadViewFromCache(view)
     }
 
     /**
@@ -591,7 +590,7 @@ class TokenTrackerPanel(
             log.warn("Scoring Guide: rubric missing or malformed")
             return "null"
         }
-        val backendConfigured = extractBackendConfigured(CliBridge.cachedFluencyJson ?: CliBridge.cachedAllJson)
+        val backendConfigured = extractBackendConfigured(CliBridge.cachedFluencyJson ?: CliBridge.cachedAllJson(workspaceFolders))
         return "{\"categories\":$categories,\"isDebugMode\":false,\"backendConfigured\":$backendConfigured}"
     }
 
@@ -666,6 +665,8 @@ class TokenTrackerPanel(
     }
 
     override fun dispose() {
+        // The shared CliBridge outlives this panel; do not keep this project's full payload around.
+        CliBridge.evictWorkspace(workspaceFolders)
         hostBridge.dispose()
         browser.dispose()
     }

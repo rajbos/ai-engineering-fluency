@@ -39,6 +39,7 @@ namespace AIEngineeringFluency.WebBridge
             catch { themeCss = BuildFallbackThemeCss(); }
             var globalKey  = ViewToGlobalKey(view);
             var vsHideJs   = BuildVsHideScript(view, nonce);
+            var vsHideCss  = BuildVsHideCss(view);
             var jsonGlobals = BuildJsonGlobalsScript(nonce);
             var localizationScript = BuildLocalizationScript(globalKey, nonce);
 
@@ -58,20 +59,17 @@ namespace AIEngineeringFluency.WebBridge
 <style>
 {themeCss}
 html, body {{ margin: 0; padding: 0; height: 100%; overflow: auto; }}
-/* Hide views not supported in Visual Studio */
-#btn-diagnostics {{ display: none !important; }}
 /* Details: the Wrapped year-in-review is a VS Code panel (three.js scene, team-server sharing) */
 #btn-wrapped {{ display: none !important; }}
 /* Usage: tool families are a VS Code setting */
 #btn-open-tool-families-settings {{ display: none !important; }}
-/* Chart: hide By Repository toggle (no repo data) */
-#view-repository {{ display: none !important; }}
 /* Maturity: hide VS Code Marketplace MCP discovery button (not available in Visual Studio) */
 .mcp-discover-btn {{ display: none !important; }}
 /* Maturity: social-share buttons and the repo create-an-issue link ARE supported in
    Visual Studio (handled by the C# host). Hide only the controls that need infrastructure
    we do not ship: the Export dropdown (image/PDF/PPTX) and Share-to-Issue (GitHub auth). */
 #btn-export-toggle, .export-dropdown-container, #export-dropdown, #btn-share-issue {{ display: none !important; }}
+{vsHideCss}
 </style>
 <script nonce=""{nonce}"">
 {shim}
@@ -113,56 +111,108 @@ window.{globalKey} = {safeJson};
         internal static string BuildVsHideScript(string view, string nonce)
         {
             if (view == "maturity") { return BuildVsHideScriptMaturity(nonce); }
+            if (view == "diagnostics") { return BuildSessionFilesLoadedScript(nonce); }
             if (view != "usage") { return string.Empty; }
 
-            // Hide the Customization Files section, the Missed Potential section, and the
-            // Repository Hygiene section — none of which have data in Visual Studio.
-            // Also hide the Workspace Health, Repository PRs, Cloud Agent, and Insights tabs
-            // as those require GitHub auth / backend data not available in Visual Studio.
-            return @"<script nonce=""" + nonce + @""">
+            // The Usage view's payload comes from the CLI (`usage-analysis --json`), which carries
+            // insights, today's/recent sessions, the customization matrix and tool curation — so
+            // the Insights, Recent Sessions and Workspace Health tabs are shown. (The CLI does
+            // not analyse Copilot memory files, so that Workspace Health section stays absent.)
+            // What stays out needs infrastructure this host does not have:
+            //  - Repository PRs and Cloud Agent tabs: GitHub sign-in and the GitHub API.
+            //  - Missed Potential: the CLI never scans for non-Copilot instruction files, so the
+            //    section's empty state would claim "nothing missing" without having looked.
+            //  - Repository Hygiene: the analysis is run by the VS Code extension host.
+            //  - Recent Sessions' "Last 90 days": the CLI payload carries today, 7 days, 30 days
+            //    and the current month. Any other period makes the view ask the host to load
+            //    it (loadRecentSessions), which nothing here answers, leaving "Loading…" up.
+            // These are REMOVED from the DOM rather than hidden: the view picks the tab to open in
+            // a group by looking for its panel element, so a merely hidden Repository PRs panel
+            // would still be activated (and un-hidden) when the GitHub group is clicked.
+            //
+            // The CSS hides controls whose messages only the VS Code host answers: insight
+            // state/action buttons (state lives in VS Code global state; actions are VS Code
+            // command ids) and "open file" / "manage extension" links. Session titles stay
+            // clickable: the host answers openSessionFile by revealing the file in Explorer.
+            return @"<style>
+.insight-action-btn, .curation-file-btn, .server-memory-open-btn { display: none !important; }
+</style>
+<script nonce=""" + nonce + @""">
 (function () {
-  function hideUnsupportedSections() {
-    // Hide the repo-hygiene-section by class (always present)
-    document.querySelectorAll('.repo-hygiene-section').forEach(function(el) { el.style.display = 'none'; });
-
-    // Hide the ""Copilot Customization Files"" section (class=""section"") and the
-    // ""Missed Potential"" / ""No other AI tool configs"" inline divs by inspecting
-    // heading text — these have no stable id or unique class.
-    document.querySelectorAll('.section').forEach(function(el) {
-      var title = el.querySelector('.section-title');
-      if (title && title.textContent.includes('Copilot Customization Files')) {
-        el.style.display = 'none';
-      }
-    });
-
-    // Inline divs rendered by renderMissedPotential() — match only the *direct* heading child
-    // so ancestor divs (whose accumulated textContent also contains the string) are NOT hidden.
-    document.querySelectorAll('div').forEach(function(el) {
-      var firstChild = el.firstElementChild;
-      if (!firstChild) { return; }
-      var headingText = firstChild.textContent || '';
-      if ((headingText.includes('No other AI tool configs missing') || headingText.includes('Missed Potential: Non-Copilot')) &&
-          el.style && el.parentElement) {
-        el.style.display = 'none';
-      }
-    });
-
-    // Hide tabs that require GitHub auth or backend data not available in Visual Studio:
-    // Workspace Health, Repository PRs, Cloud Agent, Insights, Today's Sessions.
-    ['health', 'repos', 'agent', 'insights', 'sessions'].forEach(function(tab) {
+  var REMOVED_TABS = ['repos', 'agent'];
+  var REMOVED_SECTIONS = ['section-missed-potential', 'section-repo-hygiene'];
+  var REMOVED_SESSION_PERIODS = ['last90'];
+  function removeUnsupported() {
+    REMOVED_TABS.forEach(function(tab) {
       var btn = document.querySelector('.tab-button[data-tab=""' + tab + '""]');
-      if (btn) { btn.style.display = 'none'; }
+      if (btn) { btn.remove(); }
       var panel = document.getElementById('tab-panel-' + tab);
-      if (panel) { panel.style.display = 'none'; }
+      if (panel) { panel.remove(); }
+    });
+    REMOVED_SECTIONS.forEach(function(id) {
+      var el = document.getElementById(id);
+      if (el) { el.remove(); }
+    });
+    REMOVED_SESSION_PERIODS.forEach(function(period) {
+      var option = document.querySelector('#sessions-lookback option[value=""' + period + '""]');
+      if (option) { option.remove(); }
     });
   }
 
-  // Run once the bundle has rendered (observe DOM mutations until stable)
-  var observer = new MutationObserver(function() { hideUnsupportedSections(); });
+  // The bundle re-renders its layout on every stats update, so keep removing.
+  var observer = new MutationObserver(function() { removeUnsupported(); });
   observer.observe(document.body, { childList: true, subtree: true });
-  // Also run immediately in case the DOM is already populated
-  hideUnsupportedSections();
+  removeUnsupported();
 })();
+</script>";
+        }
+
+        /// <summary>
+        /// Selectors of the Diagnostics controls Visual Studio cannot act on. Everything
+        /// else in the view (report, copy, open issue, session folders, cache) is shown.
+        /// </summary>
+        internal static readonly string[] DiagnosticsHiddenSelectors =
+        {
+            // Session Files tab: the per-session table is not in the CLI's diagnostics payload.
+            ".tab[data-tab=\"sessions\"]", "#tab-sessions",
+            // Path Analyzer tab: needs a folder picker and an analysis run (pickFolder, analyzeFolder).
+            ".tab[data-tab=\"path-analyzer\"]", "#tab-path-analyzer",
+            // Pricing check tab: aggregates the per-session data above (analyzeModelUsage).
+            ".tab[data-tab=\"model-usage\"]", "#tab-model-usage",
+            // Usage sources tab: compares against Copilot CLI OpenTelemetry data, which the
+            // CLI's diagnostics payload does not carry, so it would only show its intro.
+            ".tab[data-tab=\"otel-delta\"]", "#tab-otel-delta",
+            // Settings group: VS Code status-bar settings, backend sync and GitHub sign-in.
+            ".group-tab[data-group=\"settings\"]", ".leaf-tabs[data-group=\"settings\"]",
+            "#tab-display", "#tab-backend", "#tab-github", "#tab-debug",
+            // Cache and state resets: the CLI cache and VS Code global state are not reset from here.
+            "#btn-clear-cache", "#btn-clear-cache-tab",
+            "#btn-reset-insights-tab", "#btn-reset-discovered-editors", "#btn-reset-debug-counters",
+            // Links that open a VS Code editor tab or file a new-editor report.
+            ".view-formatted-link", ".report-editor-link",
+        };
+
+        /// <summary>
+        /// Returns view-specific CSS that hides controls Visual Studio cannot act on.
+        /// Scoped to one view so a selector cannot hide a same-named control elsewhere.
+        /// </summary>
+        internal static string BuildVsHideCss(string view)
+        {
+            if (view != "diagnostics") { return string.Empty; }
+            return "/* Diagnostics: hide controls that need VS Code, GitHub sign-in or per-session data */\n"
+                 + string.Join(",\n", DiagnosticsHiddenSelectors) + " { display: none !important; }";
+        }
+
+        /// <summary>
+        /// The Diagnostics view reads an empty initial session list as "still loading" and
+        /// waits for the host's <c>sessionFilesLoaded</c> message. This host has no
+        /// per-session list to send later, so the page posts the completion message to
+        /// itself once the bundle has registered its listener.
+        /// </summary>
+        private static string BuildSessionFilesLoadedScript(string nonce)
+        {
+            return @"<script nonce=""" + nonce + @""">
+window.postMessage({ command: 'sessionFilesLoaded', detailedSessionFiles: [] }, '*');
 </script>";
         }
 

@@ -1,6 +1,7 @@
 package com.github.rajbos.aiengineeringfluency
 
 import com.intellij.ide.util.PropertiesComponent
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.util.io.createDirectories
 import com.intellij.util.system.OS
@@ -69,16 +70,14 @@ object CliBridge {
     @Volatile private var cachedExePath: Path? = null
 
     /**
-     * Project folder(s) open in the IDE, passed to the CLI as `--workspace <path>` so its MCP
-     * servers, skills and instruction-file checks look at the project rather than at the CLI's
-     * own install folder (the process must run from there to find `sql-wasm.wasm`). Set by
-     * [TokenTrackerPanel] before it prefetches; empty leaves the CLI's default (its current directory).
+     * Cached results of `all --json`, one per set of project folders: the Usage view's Workspace
+     * Health and tool curation come from the project it was run for, and this object is shared by
+     * every open project's panel.
      */
-    @Volatile var workspaceFolders: List<String> = emptyList()
+    private val allCache = WorkspaceKeyedCache()
 
-
-    /** Cached result of `all --json` (covers details, chart, usage, environmental). */
-    @Volatile var cachedAllJson: String? = null
+    /** The cached `all --json` for [workspaceFolders], or null when it has not been fetched. */
+    fun cachedAllJson(workspaceFolders: List<String>): String? = allCache[workspaceFolders]
 
     /** Cached result of `fluency --json` (covers maturity). */
     @Volatile var cachedFluencyJson: String? = null
@@ -87,66 +86,88 @@ object CliBridge {
     @Volatile var cachedDiagnosticsJson: String? = null
 
     /**
-     * Cached result of `efficiency --json` (the Efficiency view; not part of `all`). It walks the
-     * session history, so it is only fetched when the view opens, off the EDT, with [EFFICIENCY_TIMEOUT_SECONDS].
+     * Cached result of `efficiency --json` (the Efficiency view; not part of `all`). One entry for
+     * every project: the command takes no `--workspace`, like `fluency`. Fetched when the view opens,
+     * off the EDT, with [EFFICIENCY_TIMEOUT_SECONDS].
      */
     @Volatile var cachedEfficiencyJson: String? = null
 
-    /** True once [prefetchAll] has completed successfully. */
-    @Volatile var prefetchDone: Boolean = false
+    /**
+     * The cached payload [fetchStats] would return for [view], or null when it is not cached.
+     * Never starts the CLI, so it is safe on the EDT.
+     */
+    fun peekStats(view: String, workspaceFolders: List<String>): String? = when (viewToCommand(view)) {
+        "all" -> allCache[workspaceFolders]
+        "fluency" -> cachedFluencyJson
+        "diagnostics" -> cachedDiagnosticsJson
+        "efficiency" -> cachedEfficiencyJson
+        else -> null
+    }
 
-    /** Clears both caches so the next fetch goes to the CLI again. */
+    /** Drops the cached `all --json` for [workspaceFolders]; a panel calls it when it is disposed. */
+    fun evictWorkspace(workspaceFolders: List<String>) {
+        allCache.remove(workspaceFolders)
+    }
+
+    /** True once [prefetchAll] has completed successfully for [workspaceFolders]. */
+    fun isPrefetched(workspaceFolders: List<String>): Boolean =
+        allCache[workspaceFolders] != null && cachedFluencyJson != null
+
+    /** Clears every cache (all projects) so the next fetch goes to the CLI again. */
     fun invalidateCache() {
-        cachedAllJson = null
+        allCache.clear()
         cachedFluencyJson = null
         cachedDiagnosticsJson = null
         cachedEfficiencyJson = null
-        prefetchDone = false
     }
 
     /**
      * Fetches `all --json` and `fluency --json` in parallel on the current
-     * (background) thread. Populates [cachedAllJson] and [cachedFluencyJson].
+     * (background) thread. Populates the `all` cache for [workspaceFolders] and [cachedFluencyJson].
      *
+     * @param workspaceFolders the project folder(s) the calling panel shows, passed as `--workspace`.
      * @throws IOException if either CLI invocation fails.
      */
-    fun prefetchAll() {
-        val allFuture = java.util.concurrent.FutureTask { fetchRaw("all") }
+    fun prefetchAll(workspaceFolders: List<String>) {
+        val allFuture = java.util.concurrent.FutureTask { fetchRaw("all", workspaceFolders) }
         val fluencyFuture = java.util.concurrent.FutureTask { fetchRaw("fluency") }
         val allThread = Thread(allFuture, "cli-prefetch-all").apply { isDaemon = true; start() }
         val fluencyThread = Thread(fluencyFuture, "cli-prefetch-fluency").apply { isDaemon = true; start() }
         allThread.join()
         fluencyThread.join()
-        cachedAllJson = allFuture.get()
+        allCache[workspaceFolders] = allFuture.get()
         cachedFluencyJson = fluencyFuture.get()
-        prefetchDone = true
     }
 
     /**
      * Runs the CLI for [view] and returns the parsed JSON string from stdout.
-     * Uses [cachedAllJson] / [cachedFluencyJson] when available.
+     * Uses the cached results when available; `all` is cached per [workspaceFolders].
      *
      * @throws IllegalStateException if the OS is unsupported or the CLI
      *         binary failed to extract / execute.
      */
     @Throws(IOException::class)
-    fun fetchStats(view: String): String {
+    fun fetchStats(view: String, workspaceFolders: List<String>): String {
         return when (viewToCommand(view)) {
-            "all" -> cachedAllJson ?: fetchRaw("all").also { cachedAllJson = it }
+            "all" -> allCache[workspaceFolders] ?: fetchRaw("all", workspaceFolders).also { allCache[workspaceFolders] = it }
             "fluency" -> cachedFluencyJson ?: fetchRaw("fluency").also { cachedFluencyJson = it }
             "diagnostics" -> cachedDiagnosticsJson ?: fetchRaw("diagnostics").also { cachedDiagnosticsJson = it }
             "efficiency" -> cachedEfficiencyJson
-                ?: fetchRaw("efficiency", maxOf(timeoutSeconds, EFFICIENCY_TIMEOUT_SECONDS)).also { cachedEfficiencyJson = it }
+                ?: fetchRaw("efficiency", timeout = maxOf(timeoutSeconds, EFFICIENCY_TIMEOUT_SECONDS)).also { cachedEfficiencyJson = it }
             else -> fetchRaw(viewToCommand(view))
         }
     }
 
     /**
-     * Invokes the CLI sub-command directly (no cache) and returns stdout.
+     * Invokes the CLI sub-command directly (no cache) and returns stdout. [workspaceFolders] is
+     * passed as `--workspace` to the commands that accept it.
      * [timeout] defaults to [timeoutSeconds]; slow commands pass a longer one.
      */
     @Throws(IOException::class)
-    fun fetchRaw(command: String, timeout: Long = timeoutSeconds): String {
+    fun fetchRaw(command: String, workspaceFolders: List<String> = emptyList(), timeout: Long = timeoutSeconds): String {
+        // A CLI run takes seconds (up to the timeout); on the EDT it freezes the IDE. Callers fetch
+        // on a pooled thread and hand the payload to the UI by value.
+        check(ApplicationManager.getApplication()?.isDispatchThread != true) { "The CLI must not run on the EDT" }
         val exe = ensureExtracted()
         val cmd = CliCommandLine.build(exe.toString(), command, workspaceFolders)
 
@@ -304,10 +325,10 @@ object CliBridge {
         "chart" -> "all"    // all --json includes chart data with weekly/monthly periods
         "usage" -> "all"    // all --json includes proper usage analysis data
         "diagnostics" -> "diagnostics"
-        "environmental" -> "all"
-        "maturity" -> "fluency"
         "efficiency" -> "efficiency" // own command: a long history walk, so not folded into `all`
         "work-items" -> "work-items" // its own command: the session grouping is not part of `all`
+        "environmental" -> "all"
+        "maturity" -> "fluency"
         else -> "all"
     }
 

@@ -41,6 +41,7 @@ import { EclipseDataAccess } from '../../../src/eclipse';
 import { ClaudeCodeDataAccess } from '../../../src/claudecode';
 import { ClaudeDesktopDataAccess } from '../../../src/claudedesktop';
 import { VisualStudioDataAccess } from '../../../src/visualstudio';
+import { resolveSessionAttributes } from '../../../src/sessionRepository';
 import { MistralVibeDataAccess } from '../../../src/mistralvibe';
 import { GeminiCliDataAccess } from '../../../src/geminicli';
 import { AntigravityDataAccess } from '../../../src/antigravity';
@@ -558,6 +559,37 @@ test('VisualStudioAdapter.handles: rejects unrelated paths', () => {
     assert.ok(!visualStudioAdapter.handles('C:\\some\\other\\app\\copilot-chat\\b6662ded\\sessions\\abc'));
     assert.ok(!visualStudioAdapter.handles(path.join(os.homedir(), '.claude', 'projects', 'hash', 'abc.jsonl')));
     assert.ok(!visualStudioAdapter.handles(path.join(os.homedir(), 'AppData', 'Roaming', 'Code', 'User', 'workspaceStorage', 'abc', 'chatSessions', 'session.json')));
+});
+
+test('VisualStudioAdapter.getMeta: a per-solution session reports the folder holding .vs as its workspace', async () => {
+    // No file needed: an unreadable session decodes to no objects, and the workspace comes from the path.
+    const meta = await visualStudioAdapter.getMeta('C:\\repos\\MyProject\\.vs\\MyProject\\copilot-chat\\ca1642fb\\sessions\\7bb52dc2');
+    assert.equal(meta.workspacePath, 'C:\\repos\\MyProject');
+    // Forward slashes and a parent folder that is itself named `.vs`: the innermost `.vs` wins.
+    assert.equal(visualStudioDA.getWorkspacePath('C:/src/.vs/tools/App/.vs/App.slnx/copilot-chat/abc/sessions/1'), 'C:/src/.vs/tools/App');
+    // A solution at a drive root keeps its separator: a bare `C:` would be drive-relative.
+    assert.equal(visualStudioDA.getWorkspacePath('C:/.vs/App/copilot-chat/abc/sessions/1'), 'C:/');
+    assert.equal(visualStudioDA.getWorkspacePath('D:\\.vs\\App\\copilot-chat\\abc\\sessions\\1'), 'D:\\');
+});
+
+test('VisualStudioAdapter.getMeta: AppData sessions (solution-less, SSMS) report no workspace', async () => {
+    const vs = 'C:\\Users\\user\\AppData\\Local\\Microsoft\\VisualStudio\\18.0_0a408795\\VSGitHubCopilot\\copilot-chat\\b6662ded\\sessions\\80720523';
+    const ssms = 'C:\\Users\\user\\AppData\\Local\\Microsoft\\SSMS\\22.0_82a729ff\\SSMSGitHubCopilot\\copilot-chat\\ca1642fb\\sessions\\7bb52dc2';
+    assert.ok(!('workspacePath' in await visualStudioAdapter.getMeta(vs)));
+    assert.ok(!('workspacePath' in await visualStudioAdapter.getMeta(ssms)));
+});
+
+test('resolveSessionAttributes: a Visual Studio session resolves the solution folder\'s git remote', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vs-repo-'));
+    try {
+        fs.mkdirSync(path.join(root, '.git'));
+        fs.writeFileSync(path.join(root, '.git', 'config'), '[remote "origin"]\n\turl = https://github.com/example/vs-solution.git\n');
+        const session = path.join(root, '.vs', 'App', 'copilot-chat', 'ca1642fb', 'sessions', '7bb52dc2');
+        const attributes = await resolveSessionAttributes([visualStudioAdapter], session);
+        assert.ok(attributes?.repository.includes('example/vs-solution'), `got ${JSON.stringify(attributes)}`);
+    } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+    }
 });
 
 test('VisualStudioAdapter.getDisplayName: returns "Visual Studio" for VS .vs paths', () => {

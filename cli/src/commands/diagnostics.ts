@@ -84,11 +84,14 @@ function printTable(headers: string[], rows: string[][], colWidths: number[]): v
 export const diagnosticsCommand = new Command('diagnostics')
 	.description('Show session file search locations and per-location usage stats')
 	.option('--json', 'Output the Diagnostics view payload as JSON (for machine consumption)')
+	.option('--no-usage', 'With --json: skip the usage-analysis fields (tool and skill call stats), which need a parse of every session; the Diagnostics view does not read them')
 	.action(async (options) => {
 		if (shouldOutputJson(options)) {
 			const candidates = await getDiagnosticPaths();
 			const sessionFiles = await discoverSessionFiles();
-			const usageStats = sessionFiles.length === 0 ? null : await calculateUsageAnalysisStats(sessionFiles);
+			// `--no-usage` is for hosts that only feed the Diagnostics view (Visual Studio): the usage
+			// fields are null, exactly as when there are no session files, and no session is parsed.
+			const usageStats = sessionFiles.length === 0 || options.usage === false ? null : await calculateUsageAnalysisStats(sessionFiles);
 			const report = `AI Engineering Fluency CLI - Diagnostic Report
 Session files found: ${sessionFiles.length}
 Timestamp: ${new Date().toISOString()}`;

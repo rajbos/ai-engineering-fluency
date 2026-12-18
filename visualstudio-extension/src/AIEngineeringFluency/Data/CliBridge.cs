@@ -31,6 +31,18 @@ namespace AIEngineeringFluency.Data
         /// <summary>Last successfully fetched stats, used to serve cached data immediately.</summary>
         private static volatile DetailedStats? _cachedStats;
         private static DateTime _cachedStatsAt = DateTime.MinValue;
+
+        /// <summary>
+        /// The CLI's details payload exactly as it was printed, kept next to the typed
+        /// <see cref="_cachedStats"/>. The details webview is fed from this, so fields the
+        /// typed model does not declare (cache tokens, billing-group costs, the budget…)
+        /// still reach it.
+        /// </summary>
+        private static volatile string? _cachedStatsJson;
+
+        /// <summary>Last successfully fetched Diagnostics view JSON, populated by <see cref="GetDiagnosticsJsonAsync"/>.</summary>
+        private static volatile string? _cachedDiagnosticsJson;
+        private static DateTime _cachedDiagnosticsAt = DateTime.MinValue;
         private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(5);
 
         /// <summary>Last successfully fetched chart JSON, populated by <see cref="GetAllDataAsync"/> or <see cref="GetChartDataJsonAsync"/>.</summary>
@@ -60,13 +72,87 @@ namespace AIEngineeringFluency.Data
         private static Task? _inflightAllTask;
         private static readonly object _allLock = new object();
 
+        private static string? _workingDirectory;
+        private static int _workingDirectoryGeneration;
+        private static readonly object _workingDirectoryLock = new object();
+
         // ── Public API ─────────────────────────────────────────────────────────
+
+        /// <summary>
+        /// Folder the CLI runs in — the open solution's folder. The CLI reads the current
+        /// directory as "the workspace" for tool curation (its MCP config and skill folders),
+        /// so without this it would scan wherever devenv.exe happened to be started.
+        /// <c>null</c> (no solution open) leaves the process default.
+        /// Changing it drops the cached usage-analysis payload, the only one that depends on it,
+        /// and starts a new <see cref="WorkingDirectoryGeneration"/> so a CLI run that began
+        /// under the previous folder cannot put its result back.
+        /// </summary>
+        public static string? WorkingDirectory
+        {
+            get => _workingDirectory;
+            set
+            {
+                var normalized = string.IsNullOrWhiteSpace(value) ? null : value;
+                lock (_workingDirectoryLock)
+                {
+                    if (string.Equals(_workingDirectory, normalized, StringComparison.OrdinalIgnoreCase)) { return; }
+                    _workingDirectory = normalized;
+                    _workingDirectoryGeneration++;
+                    _cachedUsageAnalysisJson = null;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Counts changes of <see cref="WorkingDirectory"/>. Callers capture it before starting
+        /// work that depends on the folder and compare afterwards to detect a solution switch.
+        /// </summary>
+        internal static int WorkingDirectoryGeneration
+        {
+            get { lock (_workingDirectoryLock) { return _workingDirectoryGeneration; } }
+        }
+
+        /// <summary>
+        /// Caches a usage-analysis payload produced under <paramref name="generation"/>.
+        /// Returns <c>false</c>, caching nothing, when the working directory has changed since:
+        /// the payload describes another solution's tool curation.
+        /// </summary>
+        internal static bool TryCacheUsageAnalysis(string json, int generation)
+        {
+            lock (_workingDirectoryLock)
+            {
+                if (generation != _workingDirectoryGeneration) { return false; }
+                _cachedUsageAnalysisJson = json;
+                _cachedUsageAnalysisAt   = DateTime.UtcNow;
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// The directory to start the CLI in: <paramref name="requested"/> when it exists,
+        /// otherwise <c>null</c> (inherit) — a stale or deleted solution folder must not make
+        /// <see cref="Process.Start()"/> throw.
+        /// </summary>
+        internal static string? ResolveWorkingDirectory(string? requested)
+            => !string.IsNullOrWhiteSpace(requested) && Directory.Exists(requested) ? requested : null;
 
         /// <summary>
         /// Returns the most recently fetched stats from the in-memory cache, or
         /// <c>null</c> if no successful fetch has completed yet.
         /// </summary>
         public static DetailedStats? GetCachedStats() => _cachedStats;
+
+        /// <summary>
+        /// Returns the raw CLI JSON behind <see cref="GetCachedStats"/>, or <c>null</c> if no
+        /// successful fetch has completed yet.
+        /// </summary>
+        public static string? GetCachedDetailsJson() => _cachedStatsJson;
+
+        /// <summary>
+        /// Returns the Diagnostics view JSON most recently fetched by
+        /// <see cref="GetDiagnosticsJsonAsync"/>, or <c>null</c> if there is none yet.
+        /// </summary>
+        public static string? GetCachedDiagnosticsJson() => _cachedDiagnosticsJson;
 
         /// <summary>
         /// Runs the CLI <c>usage --json</c> command and deserializes the result
@@ -144,6 +230,7 @@ namespace AIEngineeringFluency.Data
                 if (result != null)
                 {
                     _hasSucceededOnce = true;
+                    _cachedStatsJson  = stdout.Trim();
                     _cachedStats      = result;
                     _cachedStatsAt    = DateTime.UtcNow;
                     Utilities.OutputLogger.Log("CLI bridge: stats deserialized successfully");
@@ -194,6 +281,8 @@ namespace AIEngineeringFluency.Data
                 return;
             }
 
+            var generation = WorkingDirectoryGeneration;
+
             var timeoutMs = _hasSucceededOnce ? TimeoutMs : InitialTimeoutMs;
             Utilities.OutputLogger.Log($"CLI bridge: running {exePath} all --json (timeout {timeoutMs / 1000}s)");
 
@@ -225,6 +314,7 @@ namespace AIEngineeringFluency.Data
                     var details = JsonSerializer.Deserialize<DetailedStats>(detailsEl.GetRawText(), options);
                     if (details != null)
                     {
+                        _cachedStatsJson = detailsEl.GetRawText();
                         _cachedStats   = details;
                         _cachedStatsAt = now;
                     }
@@ -238,8 +328,10 @@ namespace AIEngineeringFluency.Data
 
                 if (root.TryGetProperty("usage", out var usageEl))
                 {
-                    _cachedUsageAnalysisJson = usageEl.GetRawText();
-                    _cachedUsageAnalysisAt   = now;
+                    if (!TryCacheUsageAnalysis(usageEl.GetRawText(), generation))
+                    {
+                        Utilities.OutputLogger.Log("CLI bridge: solution changed during all --json; usage-analysis result discarded");
+                    }
                 }
 
                 if (root.TryGetProperty("fluency", out var fluencyEl))
@@ -331,6 +423,7 @@ namespace AIEngineeringFluency.Data
                 return null;
             }
 
+            var generation = WorkingDirectoryGeneration;
             var timeoutMs = _hasSucceededOnce ? TimeoutMs : InitialTimeoutMs;
             Utilities.OutputLogger.Log($"CLI bridge: running {exePath} usage-analysis --json");
 
@@ -352,9 +445,66 @@ namespace AIEngineeringFluency.Data
 
             Utilities.OutputLogger.Log("CLI bridge: usage-analysis data received");
             var usageResult = stdout.Trim();
-            _cachedUsageAnalysisJson = usageResult;
-            _cachedUsageAnalysisAt   = DateTime.UtcNow;
+            if (!TryCacheUsageAnalysis(usageResult, generation))
+            {
+                // The solution changed while the CLI ran: this result is the previous
+                // solution's. Run again in the new folder rather than hand it to the view.
+                Utilities.OutputLogger.Log("CLI bridge: solution changed during usage-analysis; running again");
+                return await GetUsageAnalysisJsonAsync();
+            }
             return usageResult;
+        }
+
+        /// <summary>
+        /// Runs the CLI <c>diagnostics --json --no-usage</c> command and returns the raw JSON
+        /// string: the payload of the shared Diagnostics view. <c>--no-usage</c> leaves out the
+        /// tool and skill call stats, which the view does not read and which take a parse of
+        /// every session (minutes on a large history, far past this bridge's timeout).
+        /// It is not part of <c>all --json</c>, so the
+        /// first visit to the view runs the CLI once; later visits within
+        /// <see cref="CacheTtl"/> are served from memory.
+        /// Returns <c>null</c> when the CLI exe is missing or the command fails.
+        /// </summary>
+        public static async Task<string?> GetDiagnosticsJsonAsync()
+        {
+            const string DiagnosticsArguments = "diagnostics --json --no-usage";
+            if (_cachedDiagnosticsJson != null && (DateTime.UtcNow - _cachedDiagnosticsAt) < CacheTtl)
+            {
+                Utilities.OutputLogger.Log("CLI bridge: returning in-memory cached diagnostics data");
+                return _cachedDiagnosticsJson;
+            }
+
+            var exePath = FindCliExe();
+            if (exePath == null)
+            {
+                Utilities.OutputLogger.LogWarning("CLI bridge: bundled exe not found for diagnostics");
+                return null;
+            }
+
+            var timeoutMs = _hasSucceededOnce ? TimeoutMs : InitialTimeoutMs;
+            Utilities.OutputLogger.Log($"CLI bridge: running {exePath} {DiagnosticsArguments}");
+
+            var (exitCode, stdout, stderr) = await RunProcessAsync(exePath, DiagnosticsArguments, timeoutMs);
+
+            if (exitCode != 0)
+            {
+                Utilities.OutputLogger.LogWarning($"CLI bridge (diagnostics): exit code {exitCode}");
+                if (!string.IsNullOrWhiteSpace(stderr))
+                    Utilities.OutputLogger.LogWarning($"CLI bridge (diagnostics) stderr: {stderr}");
+                return null;
+            }
+
+            if (string.IsNullOrWhiteSpace(stdout))
+            {
+                Utilities.OutputLogger.LogWarning("CLI bridge (diagnostics): empty stdout");
+                return null;
+            }
+
+            Utilities.OutputLogger.Log("CLI bridge: diagnostics data received");
+            var result = stdout.Trim();
+            _cachedDiagnosticsJson = result;
+            _cachedDiagnosticsAt   = DateTime.UtcNow;
+            return result;
         }
 
         /// <summary>
@@ -464,6 +614,9 @@ namespace AIEngineeringFluency.Data
                     StandardOutputEncoding = System.Text.Encoding.UTF8,
                     StandardErrorEncoding  = System.Text.Encoding.UTF8,
                 };
+
+                var workingDirectory = ResolveWorkingDirectory(_workingDirectory);
+                if (workingDirectory != null) { proc.StartInfo.WorkingDirectory = workingDirectory; }
 
                 proc.OutputDataReceived += (_, e) => { if (e.Data != null) stdoutBuilder.AppendLine(e.Data); };
                 proc.ErrorDataReceived  += (_, e) => { if (e.Data != null) stderrBuilder.AppendLine(e.Data); };

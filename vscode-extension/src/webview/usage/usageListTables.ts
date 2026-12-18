@@ -77,7 +77,7 @@ export function renderAgentPluginsTable(plugins: readonly AgentPluginRow[], aria
 			{ id: 'used', label: 'Skills Used', align: 'right', sortValue: p => p.usedSkillCount, render: p => String(p.usedSkillCount) },
 			{
 				id: 'action', label: 'Action',
-				render: p => ({ html: `<button class="curation-file-btn" data-command="openAgentPlugins" data-plugin-name="${escapeHtml(p.pluginName)}" style="${linkStyle}" title="Open Extensions view filtered to @agentPlugins ${escapeHtml(p.pluginName)}">Manage Plugin</button>` }),
+				render: p => ({ html: `<button class="curation-file-btn curation-agent-plugins-btn" data-command="openAgentPlugins" data-plugin-name="${escapeHtml(p.pluginName)}" style="${linkStyle}" title="Open Extensions view filtered to @agentPlugins ${escapeHtml(p.pluginName)}">Manage Plugin</button>` }),
 			},
 		],
 		defaultFilters: { [HIDE_WITH_USAGE]: true },

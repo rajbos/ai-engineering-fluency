@@ -9,6 +9,8 @@
  */
 import type { DailyTokenStats, UsageAnalysisStats, WorkspaceCustomizationMatrix } from '../../src/types';
 import type { EfficiencySessionInput } from '../../src/efficiencyAnalysis';
+import type { WorkItemsViewData } from '../../src/workItemsViewBuilder';
+import type { RepoHeatmapViewData } from '../../src/repoHeatmapViewBuilder';
 
 /** What the view-stats job produces: the Chart's daily stats and the Efficiency session inputs. */
 export interface ViewStatsResult {
@@ -22,11 +24,15 @@ export interface JobResults {
     'usage-analysis': UsageAnalysisStats;
     /** Wrapped, because "no recent workspaces" is a valid (undefined) matrix. */
     'customization-matrix': { value: WorkspaceCustomizationMatrix | undefined };
+    /** The Work Items view's data: recent sessions grouped into pull requests, issues and branches. */
+    'work-items': WorkItemsViewData;
+    /** The Repository Heatmap's data: which files agents touched, per repository. */
+    'repo-heatmap': RepoHeatmapViewData;
 }
 
 export type JobName = keyof JobResults;
 
-export const JOB_NAMES: readonly JobName[] = ['view-stats', 'usage-analysis', 'customization-matrix'];
+export const JOB_NAMES: readonly JobName[] = ['view-stats', 'usage-analysis', 'customization-matrix', 'work-items', 'repo-heatmap'];
 
 export function isJobName(value: unknown): value is JobName {
     return typeof value === 'string' && (JOB_NAMES as readonly string[]).includes(value);
@@ -40,6 +46,8 @@ export interface JobRequest<N extends JobName = JobName> {
     /** The parent's Copilot CLI OTel index snapshot, restored read-only so the child does not rebuild the index. */
     otelSnapshotPath?: string;
     otelSeedPaths?: string[];
+    /** Where the `repo-heatmap` job keeps its per-session scan cache (owner-only); in memory only when absent. */
+    repoHeatmapCachePath?: string;
 }
 
 /** Child → parent. */
