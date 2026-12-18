@@ -10,6 +10,7 @@ function handlersRecording(calls: string[]): JobHandlers {
         'customization-matrix': async (files) => { calls.push(`customization-matrix:${files.join(',')}`); return { value: undefined }; },
         'work-items': async (files) => { calls.push(`work-items:${files.join(',')}`); return {} as never; },
         'repo-heatmap': async (files, request) => { calls.push(`repo-heatmap:${files.join(',')}@${request.repoHeatmapCachePath ?? ''}`); return {} as never; },
+        'recent-sessions-last90': async (files) => { calls.push(`recent-sessions-last90:${files.join(',')}`); return []; },
     };
 }
 

@@ -7,7 +7,7 @@
  * Jobs run one at a time through {@link createJobQueue}: every job loads and saves the shared
  * session cache file, and two children saving it at once would drop each other's entries.
  */
-import type { DailyTokenStats, UsageAnalysisStats, WorkspaceCustomizationMatrix } from '../../src/types';
+import type { DailyTokenStats, TodaySessionSummary, UsageAnalysisStats, WorkspaceCustomizationMatrix } from '../../src/types';
 import type { EfficiencySessionInput } from '../../src/efficiencyAnalysis';
 import type { WorkItemsViewData } from '../../src/workItemsViewBuilder';
 import type { RepoHeatmapViewData } from '../../src/repoHeatmapViewBuilder';
@@ -28,11 +28,13 @@ export interface JobResults {
     'work-items': WorkItemsViewData;
     /** The Repository Heatmap's data: which files agents touched, per repository. */
     'repo-heatmap': RepoHeatmapViewData;
+    /** Usage Analysis Recent Sessions rows for the last 90 days, a look-back the usage-analysis job does not bucket. */
+    'recent-sessions-last90': TodaySessionSummary[];
 }
 
 export type JobName = keyof JobResults;
 
-export const JOB_NAMES: readonly JobName[] = ['view-stats', 'usage-analysis', 'customization-matrix', 'work-items', 'repo-heatmap'];
+export const JOB_NAMES: readonly JobName[] = ['view-stats', 'usage-analysis', 'customization-matrix', 'work-items', 'repo-heatmap', 'recent-sessions-last90'];
 
 export function isJobName(value: unknown): value is JobName {
     return typeof value === 'string' && (JOB_NAMES as readonly string[]).includes(value);

@@ -21,7 +21,9 @@ import { buildWorkItemsPayload } from '../../../cli/src/commands/payloads';
 import { getEcosystems } from '../../../cli/src/sessionProcessing';
 import { runRepoHeatmapJob } from '../repoHeatmapJob';
 import { withUsageAnalysisViewStats } from '../../../cli/src/usageAnalysisView';
-import { buildPanelHtml, buildPanelUpdate, PANEL_IDS, type PanelDataSource } from '../panelPage';
+import { buildPanelHtml, buildPanelUpdate, evaluateHostInsights, PANEL_IDS, type PanelDataSource } from '../panelPage';
+import { applyInsightAction } from '../../../src/insightsEngine';
+import { EMPTY_HOST_STATE, type HostState } from '../hostState';
 import { DEFAULT_TEAM_SERVER_SETTINGS } from '../teamServerSettings';
 import { DEFAULT_DISPLAY_SETTINGS } from '../displaySettings';
 
@@ -47,6 +49,28 @@ function writeFixtureSessions(): void {
         const id = `00000000-0000-4000-8000-00000000000${i}`;
         fs.writeFileSync(path.join(dir, `${id}.jsonl`), claudeCodeSession(id, daysAgo));
     });
+}
+
+/** Dismisses the first insight the fixture sessions yield, in `state`; its id, or undefined when none applies. */
+async function dismissFirstInsight(source: PanelDataSource, state: HostState): Promise<string | undefined> {
+    const [first] = evaluateHostInsights(await source.getUsageStats(), { locale: 'en-US' }, EMPTY_HOST_STATE);
+    if (!first) { return undefined; }
+    applyInsightAction(state.insightStates, first.id, 'dismiss', new Date().toISOString());
+    return first.id;
+}
+
+/** What the user chose reaches the pages: fails the render check when a saved choice is ignored. */
+function verifyRememberedState(panel: string, html: string, update: { data: object } | null, dismissedInsight: string | undefined): void {
+    const expectIn = (text: string, needle: string, what: string) => {
+        if (!text.includes(needle)) { throw new Error(`${panel}: ${what} did not reach the page`); }
+    };
+    if (panel === 'maturity') { expectIn(html, '"dismissedTips":["Prompt Engineering"]', 'the dismissed Fluency Score tips'); }
+    if (panel === 'details') { expectIn(html, '"editor":{"key":"tokens","dir":"asc"}', 'the saved Details sort order'); }
+    if (panel === 'usage') {
+        expectIn(html, '"sessionColumnSettings":{"enabledColumns":["title","cost"]}', 'the saved session columns');
+        if (dismissedInsight && html.includes(`"id":"${dismissedInsight}"`)) { throw new Error(`usage: the dismissed insight '${dismissedInsight}' is still shown`); }
+        if (dismissedInsight && update && JSON.stringify(update.data).includes(`"id":"${dismissedInsight}"`)) { throw new Error(`usage: the dismissed insight '${dismissedInsight}' is still in the in-place update`); }
+    }
 }
 
 async function main(): Promise<void> {
@@ -83,6 +107,18 @@ async function main(): Promise<void> {
             : undefined,
     };
 
+    // Populated: the user has dismissed a tip and an insight card and chose a sort order and session columns.
+    const state: HostState = scenario === 'populated'
+        ? {
+            ...EMPTY_HOST_STATE,
+            dismissedFluencyTips: ['Prompt Engineering'],
+            detailsSortSettings: { editor: { key: 'tokens', dir: 'asc' }, model: { key: 'cost', dir: 'desc' }, modelOtherExpanded: false, editorOtherExpanded: false, editorSectionCollapsed: false, excludedProviders: [] },
+            sessionColumnSettings: { enabledColumns: ['title', 'cost'] },
+        }
+        : EMPTY_HOST_STATE;
+    source.getHostState = () => state;
+    const dismissedInsight = scenario === 'populated' ? await dismissFirstInsight(source, state) : undefined;
+
     fs.mkdirSync(outDir, { recursive: true });
     for (const isDark of [true, false]) {
         for (const panel of PANEL_IDS) {
@@ -94,6 +130,7 @@ async function main(): Promise<void> {
             // so the check can deliver it to the loaded page the way the preload does.
             const update = await buildPanelUpdate(panel, host, source);
             if (update) { fs.writeFileSync(path.join(outDir, `${panel}.${theme}.update.json`), JSON.stringify(update)); }
+            if (scenario === 'populated') { verifyRememberedState(panel, html, update, dismissedInsight); }
         }
     }
     console.log(JSON.stringify({ sessionFiles: files.length, panels: [...PANEL_IDS] }));

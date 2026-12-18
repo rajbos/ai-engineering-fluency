@@ -32,7 +32,7 @@ import { getModelUsageFromSession } from '../../../src/usageAnalysis';
 import tokenEstimatorsData from '../../../src/tokenEstimators.json';
 import modelPricingData from '../../../src/modelPricing.json';
 
-import { calculateDailyStats, calculateEfficiencySessionInputs, calculateUsageAnalysisStats, processSessionFile, processSessionFileForViews } from '../helpers';
+import { calculateDailyStats, calculateEfficiencySessionInputs, calculateRecentSessionSummaries, calculateUsageAnalysisStats, processSessionFile, processSessionFileForViews } from '../helpers';
 import { aggregateIntoPeriod, buildChartPayload, buildEfficiencyPayload, createEmptyChartPayload, createEmptyPeriodStats } from '../analysis';
 import { disableCache } from '../cliCache';
 
@@ -127,6 +127,40 @@ test('CLI usage analysis includes recent-session buckets for thin IDE hosts', as
 	assert.equal(stats.recentSessions?.last30.length, 1);
 	assert.equal(stats.recentSessions?.currentMonth.length, 1);
 	assert.equal(stats.recentSessions?.last7[0].filePath, recentFile);
+});
+
+test('CLI recent-session look-back for the last 90 days picks sessions by their own event days', async t => {
+	disableCache();
+	// The usage analysis only buckets the last 7 / 30 days and the current month, so the desktop
+	// app's last-90-days selector asks calculateRecentSessionSummaries. Both files are written now
+	// (fresh mtime): only the days of the events inside them decide.
+	const root = fs.mkdtempSync(path.join(__dirname, 'recent-90-'));
+	t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+	const writeSession = (id: string, daysAgo: number): string => {
+		const file = path.join(root, 'workspaceStorage', 'synthetic', 'chatSessions', `${id}.json`);
+		fs.mkdirSync(path.dirname(file), { recursive: true });
+		fs.writeFileSync(file, JSON.stringify({ requests: [{
+			requestId: `r-${id}`, timestamp: Date.now() - daysAgo * 24 * 60 * 60 * 1000, modelId: 'copilot/gpt-4o',
+			message: { text: 'Write a test', parts: [{ text: 'Write a test' }] },
+			response: [], result: { promptTokens: 100, outputTokens: 20 },
+		}] }));
+		return file;
+	};
+	const sixtyDaysAgo = writeSession('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 60);
+	const fourMonthsAgo = writeSession('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 120);
+	const today = writeSession('cccccccc-cccc-4ccc-8ccc-cccccccccccc', 0);
+
+	const last90 = await calculateRecentSessionSummaries([sixtyDaysAgo, fourMonthsAgo, today], 'last90');
+	assert.deepEqual(last90.map(s => s.filePath).sort(), [sixtyDaysAgo, today].sort());
+	assert.ok(last90.every(s => s.interactions > 0 && s.totalTokens > 0), 'a row carries the same counts the Today table shows');
+
+	const last7 = await calculateRecentSessionSummaries([sixtyDaysAgo, fourMonthsAgo, today], 'last7');
+	assert.deepEqual(last7.map(s => s.filePath), [today]);
+	assert.deepEqual(await calculateRecentSessionSummaries([today], 'allTime'), [], 'a window with no start has no rows to select');
+
+	// The same rows the usage analysis puts into its own buckets for a window it does cover.
+	const stats = await calculateUsageAnalysisStats([sixtyDaysAgo, fourMonthsAgo, today]);
+	assert.deepEqual(last7, stats.recentSessions?.last7);
 });
 
 const AUTO_MODEL = 'claude-sonnet-4.5';

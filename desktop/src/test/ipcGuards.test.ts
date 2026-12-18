@@ -6,10 +6,13 @@ import {
     MAX_COPY_TEXT_LENGTH,
     checkLocalPath,
     checkOpenFilePath,
+    checkOpenFilePaths,
     collectConfigFilePaths,
     findOpenFilePathProblem,
     isFromWindowMainFrame,
     parseCopyText,
+    parseInsightAction,
+    parseRecentSessionsPeriod,
     parseWebviewMessage,
 } from '../ipcGuards';
 
@@ -113,4 +116,35 @@ test('main.ts IPC inventory: every handler checks its sender, and page paths nev
     assert.doesNotMatch(source, /shell\.openPath\(message\./, 'openFile never opens the raw message path');
     assert.doesNotMatch(source, /shell\.openExternal\(message\./, 'no page-supplied URL is opened');
     assert.match(source, /checkOpenFilePath\(message\.path,/);
+});
+
+test('checkOpenFilePaths: only discovered files from a list, bounded, a non-list is nothing', () => {
+    const allowed = new Set(['C:\\work\\.vscode\\mcp.json', 'C:\\work\\.github\\copilot-instructions.md']);
+    const refused: string[] = [];
+    const opened = checkOpenFilePaths(['C:\\work\\.vscode\\mcp.json', 'C:\\Windows\\System32\\cmd.exe', 42, null, 'C:\\work\\.github\\copilot-instructions.md'], allowed, 'openFileFromList', m => refused.push(m), 'win32');
+    assert.deepEqual(opened, ['C:\\work\\.vscode\\mcp.json', 'C:\\work\\.github\\copilot-instructions.md']);
+    assert.equal(refused.length, 3, 'each refused entry is logged');
+    assert.deepEqual(checkOpenFilePaths('C:\\work\\.vscode\\mcp.json', allowed, 'openFileFromList', () => undefined, 'win32'), []);
+    assert.deepEqual(checkOpenFilePaths(undefined, allowed, 'openFileFromList', () => undefined, 'win32'), []);
+    const many = Array.from({ length: 200 }, () => 'C:\\work\\.vscode\\mcp.json');
+    assert.equal(checkOpenFilePaths(many, allowed, 'openFileFromList', () => undefined, 'win32').length, 20, 'one message cannot ask for an unbounded number of opens');
+});
+
+test('parseInsightAction: a short id and one of the card actions', () => {
+    assert.deepEqual(parseInsightAction({ id: 'long-context', action: 'dismiss' }), { id: 'long-context', action: 'dismiss' });
+    for (const action of ['seen', 'snooze', 'done']) { assert.equal(parseInsightAction({ id: 'a', action })?.action, action); }
+    assert.equal(parseInsightAction({ id: 'a', action: 'execute' }), undefined, 'execute is a command button, not a state change');
+    assert.equal(parseInsightAction({ id: 'a', action: 'rm -rf' }), undefined);
+    assert.equal(parseInsightAction({ id: '', action: 'seen' }), undefined);
+    assert.equal(parseInsightAction({ id: 'x'.repeat(101), action: 'seen' }), undefined);
+    assert.equal(parseInsightAction({ id: '__proto__', action: 'seen' }), undefined);
+    assert.equal(parseInsightAction({ id: 7, action: 'seen' }), undefined);
+    assert.equal(parseInsightAction({}), undefined);
+});
+
+test('parseRecentSessionsPeriod: the look-backs the app answers, nothing else', () => {
+    for (const period of ['last7', 'last30', 'currentMonth', 'last90']) { assert.equal(parseRecentSessionsPeriod(period), period); }
+    for (const other of ['today', 'allTime', 'last14', 'lastMonth', '', 'constructor', undefined, 90, {}]) {
+        assert.equal(parseRecentSessionsPeriod(other), undefined, String(other));
+    }
 });

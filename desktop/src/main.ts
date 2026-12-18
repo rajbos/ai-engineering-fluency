@@ -2,12 +2,16 @@ import { app, BrowserWindow, Tray, Menu, clipboard, ipcMain, nativeTheme, protoc
 import * as path from 'path';
 import * as fs from 'fs';
 import { randomBytes } from 'crypto';
-import { buildDiagnosticReport, buildPanelHtml as buildPanelPage, buildPanelUpdate as buildPanelUpdatePayload, computeFluencyScore, teamServerDiagnostics, sessionEditorName, VSCODE_THEME_VARS, PANEL_ASSET_PREFIX, type PanelHost, type PanelDataSource, type PanelId } from './panelPage';
+import { buildDiagnosticReport, buildPanelHtml as buildPanelPage, buildPanelUpdate as buildPanelUpdatePayload, computeFluencyScore, evaluateHostInsights, teamServerDiagnostics, sessionEditorName, VSCODE_THEME_VARS, PANEL_ASSET_PREFIX, type PanelHost, type PanelDataSource, type PanelId } from './panelPage';
 import { canPushPanelUpdate, panelPageUrl } from './panelUpdate';
 import { readPanelSnapshot, serializePanelSnapshot, writePanelSnapshot } from './panelSnapshot';
 import { panelReadiness, slotStateOf, type DataSlot, type PanelReadiness } from './panelReadiness';
 import { handlePanelWindowOpen, openExternalIfAllowed, shouldBlockPanelNavigation } from './navigationPolicy';
-import { checkLocalPath, checkOpenFilePath, collectConfigFilePaths, isFromWindowMainFrame, parseCopyText, parseWebviewMessage } from './ipcGuards';
+import { checkLocalPath, checkOpenFilePath, checkOpenFilePaths, collectConfigFilePaths, isFromWindowMainFrame, parseCopyText, parseInsightAction, parseRecentSessionsPeriod, parseWebviewMessage, type RecentSessionsPeriod } from './ipcGuards';
+import { readHostState, sanitizeDetailsSortSettings, sanitizeSessionColumnSettings, withDismissedTip, writeHostState, type HostState } from './hostState';
+import { insightCommandTarget, usageTabMessage } from './insightCommands';
+import { SHARE_TEXT, parsePngDataUrl, saveShareCard, shareUrlFor } from './shareCard';
+import { applyInsightAction } from '../../src/insightsEngine';
 import { checkForUpdates, getUpdateState, installUpdate, startUpdateChecks } from './updater';
 import { DesktopTeamServerSync, isGitHubSignInConfigured, type TeamServerStatus } from './teamServer';
 import { buildTeamServerPageHtml } from './teamServerPage';
@@ -23,7 +27,7 @@ import {
     loadCache,
     saveCache,
 } from '../../cli/src/helpers';
-import { createJobQueue, type JobChild, type JobName, type JobRequest, type JobResults } from './jobProtocol';
+import { JobCancelledError, createJobQueue, type JobChild, type JobName, type JobRequest, type JobResults } from './jobProtocol';
 import { REPO_HEATMAP_CACHE_FILE } from './repoHeatmapJob';
 import { startEventLoopMonitor, type EventLoopMonitor } from '../../src/utils/eventLoopMonitor';
 import { createBusyTracker } from '../../src/utils/busyTracker';
@@ -31,7 +35,7 @@ import { CLICK_LATENCY_LOG_THRESHOLD_MS, clickLatencyMs, createResponsivenessSta
 import { setCopilotCliOtelLogger, setCopilotCliOtelSnapshotPath } from '../../src/copilotCliOtel';
 import { getExtensionOtelIndexSnapshotPaths, type ExtensionStorageEnv } from '../../src/extensionSessionCache';
 import * as os from 'os';
-import type { DailyTokenStats, DetailedStats, UsageAnalysisStats, WorkspaceCustomizationMatrix } from '../../src/types';
+import type { DailyTokenStats, DetailedStats, TodaySessionSummary, UsageAnalysisStats, WorkspaceCustomizationMatrix } from '../../src/types';
 import type { EfficiencySessionInput } from '../../src/efficiencyAnalysis';
 import { getEnvironmentalMethodologySourceUrl } from '../../src/environmentalImpact';
 import { toLocalDayKey } from '../../src/utils/dayKeys';
@@ -773,6 +777,110 @@ function setDisplaySetting(key: keyof DisplaySettings, enabled: boolean): void {
     }
 }
 
+// ---------------------------------------------------------------------------
+// What the app remembers for its views (view-state.json in userData): insight card states,
+// dismissed Fluency Score tips, and the Details / Usage table choices.
+// ---------------------------------------------------------------------------
+
+let hostState: HostState | null = null;
+
+function hostStatePath(): string { return path.join(app.getPath('userData'), 'view-state.json'); }
+
+function getHostState(): HostState {
+    hostState ??= readHostState(hostStatePath());
+    return hostState;
+}
+
+/** Merge `change` into the remembered state and save it. A failed save keeps the choice for this run. */
+function updateHostState(change: Partial<HostState>): void {
+    const next = { ...getHostState(), ...change };
+    // The Details view posts its sort choices on every render: skip the write when nothing changed.
+    if (JSON.stringify(next) === JSON.stringify(getHostState())) { return; }
+    hostState = next;
+    try {
+        writeHostState(hostStatePath(), hostState);
+    } catch (err) {
+        console.error('[desktop] Could not save view state:', err);
+    }
+}
+
+/** Shows the Usage Analysis insight cards the saved state now yields, in the open page, without a reload. */
+async function pushInsightsToUsagePanel(): Promise<void> {
+    const win = mainWindow;
+    const stats = cachedUsageStats ?? heldUsageStats;
+    if (!win || win.isDestroyed() || !stats || currentPanel !== 'usage' || !canPushPanelUpdate('usage', win.webContents.getURL())) { return; }
+    win.webContents.send('host-message', { command: 'updateInsights', insights: evaluateHostInsights(stats, currentPanelHost(), getHostState()) });
+}
+
+/** Sessions of the last 90 days, kept for the data generation and day they were walked for. */
+let cachedRecentSessionsLast90: { generation: number; day: string; sessions: TodaySessionSummary[] } | null = null;
+
+async function loadRecentSessions(period: RecentSessionsPeriod): Promise<TodaySessionSummary[]> {
+    if (period !== 'last90') { return (await getUsageStats()).recentSessions?.[period] ?? []; }
+    const files = await getSessionFiles();
+    const day = toLocalDayKey(new Date());
+    if (cachedRecentSessionsLast90?.generation !== dataGeneration || cachedRecentSessionsLast90.day !== day) {
+        const generation = dataGeneration;
+        const sessions = await runJobInChild('recent-sessions-last90', files);
+        // A refresh while the walk ran replaced the files it covered; keep the answer for this request only.
+        if (generation !== dataGeneration) { return sessions; }
+        cachedRecentSessionsLast90 = { generation, day, sessions };
+    }
+    return cachedRecentSessionsLast90.sessions;
+}
+
+/**
+ * Answers the Recent Sessions look-back selector. Always replies (an empty list on a failure), so
+ * the table never stays on "Loading…"; only a walk a refresh cancelled gets no reply, as the page
+ * is reloaded with the new data anyway.
+ */
+async function sendRecentSessions(period: RecentSessionsPeriod): Promise<void> {
+    let sessions: TodaySessionSummary[] = [];
+    try {
+        sessions = await busy.track(`recent sessions ${period}`, () => loadRecentSessions(period));
+    } catch (err) {
+        if (err instanceof JobCancelledError) { return; }
+        console.warn(`[usage] could not load recent sessions for ${period}:`, err);
+    }
+    const win = mainWindow;
+    if (win && !win.isDestroyed() && currentPanel === 'usage') {
+        win.webContents.send('host-message', { command: 'recentSessionsLoaded', period, sessions });
+    }
+}
+
+/**
+ * Fluency Score sharing: saves the card the page rendered, puts the caption on the clipboard, opens
+ * the platform's fixed share address and shows the saved card, so the user can attach it. The page
+ * supplies only the platform (checked against a fixed list) and a size-bounded PNG.
+ */
+function shareFluencyCard(platform: unknown, dataUrl: unknown): void {
+    const url = shareUrlFor(platform);
+    const png = parsePngDataUrl(dataUrl);
+    if (!url || !png) {
+        console.warn('[ipc] shareToSocial: refused a share request with an unknown platform or an unusable image');
+        return;
+    }
+    try {
+        const file = saveShareCard(path.join(app.getPath('userData'), 'share-cards'), png);
+        clipboard.writeText(SHARE_TEXT);
+        openExternalIfAllowed(url, shell.openExternal);
+        shell.showItemInFolder(file);
+    } catch (err) {
+        console.warn('[ipc] shareToSocial: could not save the share card:', err);
+    }
+}
+
+/** Opens the customization files an `openFileFromList` message names; with several, a menu picks one. */
+function openConfigFilesFromList(files: string[]): void {
+    if (files.length === 0) { return; }
+    if (files.length === 1 || !mainWindow || mainWindow.isDestroyed()) { void shell.openPath(files[0]); return; }
+    Menu.buildFromTemplate(files.map(file => ({
+        label: `${path.basename(path.dirname(file))}/${path.basename(file)}`,
+        sublabel: file,
+        click: () => { void shell.openPath(file); },
+    }))).popup({ window: mainWindow });
+}
+
 /** The panel's page, built from this app's cached data. */
 function buildPanelHtml(panel: PanelId): Promise<string> {
     return buildPanelPage(panel, currentPanelHost(), panelDataSource(), app.getVersion());
@@ -796,6 +904,7 @@ function panelDataSource(): PanelDataSource {
         isProvisional: (panel) => isPanelProvisional(panel),
         getTeamServerSnapshot: () => teamServerSync?.getSnapshot(),
         getResponsivenessLines: () => responsiveness.describe(),
+        getHostState,
     };
 }
 
@@ -1495,8 +1604,72 @@ function registerIpcHandlers(): void {
                 break;
             }
 
-            default:
+            // Usage Analysis: a card's seen / dismiss / snooze / done. Saved, then the open page
+            // shows the cards the new state yields. `seen` is posted for every new card on render
+            // and changes nothing on screen, so it is saved without a refresh.
+            case 'insightAction': {
+                const insightAction = parseInsightAction(message);
+                if (!insightAction) { break; }
+                const insightStates = { ...getHostState().insightStates };
+                applyInsightAction(insightStates, insightAction.id, insightAction.action, new Date().toISOString());
+                updateHostState({ insightStates });
+                if (insightAction.action !== 'seen') { await pushInsightsToUsagePanel(); }
                 break;
+            }
+
+            // Usage Analysis: the Recent Sessions look-back selector (last 7 days, last 30 days,
+            // current month and last 90 days; Today is part of the page).
+            case 'loadRecentSessions': {
+                const period = parseRecentSessionsPeriod(message.period);
+                if (period) { void sendRecentSessions(period); }
+                break;
+            }
+
+            // Usage Analysis: the Open button of a tool's config files; only files the app itself
+            // discovered for this view are opened.
+            case 'openFileFromList':
+                openConfigFilesFromList(checkOpenFilePaths(message.paths, collectConfigFilePaths(cachedUsageStats), 'openFileFromList', console.warn));
+                break;
+
+            // Fluency Score: the page has no live-update handler, so it is reloaded to show the change.
+            case 'dismissTips':
+                updateHostState({ dismissedFluencyTips: withDismissedTip(getHostState().dismissedFluencyTips, message.category) });
+                if (currentPanel === 'maturity') { navigateToPanel('maturity'); }
+                break;
+
+            case 'resetDismissedTips':
+                updateHostState({ dismissedFluencyTips: [] });
+                if (currentPanel === 'maturity') { navigateToPanel('maturity'); }
+                break;
+
+            case 'shareToSocial':
+                shareFluencyCard(message.platform, message.dataUrl);
+                break;
+
+            // The Details tables' sort and filter choices and the Usage session columns: kept for
+            // the next time the view opens, so the open page is left as it is.
+            case 'saveSortSettings': {
+                const detailsSortSettings = sanitizeDetailsSortSettings(message.settings);
+                if (detailsSortSettings) { updateHostState({ detailsSortSettings }); }
+                break;
+            }
+
+            case 'saveSessionColumnSettings': {
+                const sessionColumnSettings = sanitizeSessionColumnSettings(message.settings);
+                if (sessionColumnSettings) { updateHostState({ sessionColumnSettings }); }
+                break;
+            }
+
+            // A Usage Analysis insight card button: it posts the extension's command id, which this
+            // app answers when it only moves between its own views (insightCommands.ts).
+            default: {
+                const target = insightCommandTarget(message.command);
+                if (target?.kind === 'panel') { showPanel(target.panel); }
+                else if (target?.kind === 'usageTab' && mainWindow && !mainWindow.isDestroyed() && currentPanel === 'usage') {
+                    mainWindow.webContents.send('host-message', usageTabMessage(target));
+                }
+                break;
+            }
         }
     });
 }

@@ -4,6 +4,7 @@
  */
 import * as vscode from 'vscode';
 import {
+	applyInsightAction as _applyInsightAction,
 	countNewInsights as _countNewInsights,
 	DEFAULT_INSIGHT_CADENCE_DAYS,
 	evaluateUsageInsights as _evaluateUsageInsights,
@@ -194,25 +195,7 @@ export class InsightsService {
 		const action = typeof message.action === 'string' ? message.action : '';
 		if (!id || !action) { return; }
 		const now = new Date().toISOString();
-		const existing = this._insightStateBag[id] ?? { status: 'new', firstSurfacedAt: now, lastSurfacedAt: now };
-		switch (action) {
-			case 'seen':
-				if (existing.status === 'new') {
-					this._insightStateBag[id] = { ...existing, status: 'seen', lastSurfacedAt: now };
-				}
-				break;
-			case 'dismiss':
-				this._insightStateBag[id] = { ...existing, status: 'dismissed', lastSurfacedAt: now };
-				break;
-			case 'snooze': {
-				const snoozeUntil = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
-				this._insightStateBag[id] = { ...existing, status: 'snoozed', lastSurfacedAt: now, snoozeUntil };
-				break;
-			}
-			case 'done':
-				this._insightStateBag[id] = { ...existing, status: 'done', lastSurfacedAt: now };
-				break;
-		}
+		_applyInsightAction(this._insightStateBag, id, action, now);
 		await this.host.context.globalState.update('insights.state', this._insightStateBag);
 		// Re-evaluate once and use it for both surfaces: the insight just acted on may no longer be
 		// the top 'new' one, and a badge left naming it would send a click to the wrong card.

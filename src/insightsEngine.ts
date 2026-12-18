@@ -1734,6 +1734,38 @@ export function mergeInsightStates(
 	return stateBag;
 }
 
+/** How long a snoozed insight stays hidden. */
+export const INSIGHT_SNOOZE_DAYS = 7;
+
+/**
+ * Applies a card action (`seen`, `dismiss`, `snooze`, `done`) from the Usage Analysis view to the
+ * state bag, in place, and returns whether the bag changed. An unknown action, or `seen` on an
+ * insight that is no longer `new`, leaves the bag as it was. Shared by the extension and the
+ * desktop app so both hosts keep the same state transitions.
+ */
+export function applyInsightAction(stateBag: InsightStateBag, id: string, action: string, now: string): boolean {
+	const existing = stateBag[id] ?? { status: 'new' as const, firstSurfacedAt: now, lastSurfacedAt: now };
+	switch (action) {
+		case 'seen':
+			if (existing.status !== 'new') { return false; }
+			stateBag[id] = { ...existing, status: 'seen', lastSurfacedAt: now };
+			return true;
+		case 'dismiss':
+			stateBag[id] = { ...existing, status: 'dismissed', lastSurfacedAt: now };
+			return true;
+		case 'snooze': {
+			const snoozeUntil = new Date(Date.parse(now) + INSIGHT_SNOOZE_DAYS * 24 * 60 * 60 * 1000).toISOString();
+			stateBag[id] = { ...existing, status: 'snoozed', lastSurfacedAt: now, snoozeUntil };
+			return true;
+		}
+		case 'done':
+			stateBag[id] = { ...existing, status: 'done', lastSurfacedAt: now };
+			return true;
+		default:
+			return false;
+	}
+}
+
 /** Counts insights with status 'new' (not snoozed, not dismissed). */
 export function countNewInsights(stateBag: InsightStateBag, now: string): number {
 	return Object.values(stateBag).filter(s => {

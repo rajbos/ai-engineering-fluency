@@ -89,7 +89,7 @@ test('rejects and kills the child when the request cannot be delivered', async (
 });
 
 test('isJobName accepts only the known jobs', () => {
-    assert.ok(isJobName('view-stats') && isJobName('usage-analysis') && isJobName('customization-matrix'));
+    assert.ok(isJobName('view-stats') && isJobName('usage-analysis') && isJobName('customization-matrix') && isJobName('recent-sessions-last90'));
     assert.ok(!isJobName('nope') && !isJobName(undefined) && !isJobName(42));
 });
 

@@ -13,7 +13,7 @@ import { findRepositoryRemoteForFolder, resolveExactWorkspacePath } from '../../
 import { resolveFileUri } from '../../src/workspacePathResolver';
 import { calculateEstimatedCost, NANO_AIU_TO_DOLLARS } from '../../src/tokenEstimation';
 import { toLocalDayKey } from '../../src/utils/dayKeys';
-import type { AgenticTrendPoint, CustomizationFileEntry, DailyRollupEntry, DailyTokenStats, DetailedStats, ScheduledTaskDefinition, SessionFileCache, SessionUsageAnalysis, UsageAnalysisStats, WorkspaceCustomizationMatrix, TodaySessionSummary } from '../../src/types';
+import type { AgenticTrendPoint, CustomizationFileEntry, DailyRollupEntry, DailyTokenStats, DetailedStats, ScheduledTaskDefinition, SessionFileCache, SessionUsageAnalysis, UsageAnalysisStats, WorkspaceCustomizationMatrix, TodaySessionSummary, ChartTimeWindow } from '../../src/types';
 import { analyzeSessionUsage, mergeUsageAnalysis } from '../../src/usageAnalysis';
 import { createEmptyUsageAnalysisPeriod } from '../../src/usageAnalysisMerge';
 import { activeSessionDays, addSessionToDailyStats, scaleModelUsage, sortedDailyStats, sessionLocFromUsageAnalysis } from '../../src/statsHelpers';
@@ -29,7 +29,7 @@ import { buildRecentSessionBuckets, type RecentSessionBucketItem } from '../../s
 import { groupWorkspaces, groupFolders, stripWindowsLongPathPrefix, type WorkspaceGroup, type WorkspaceGroupingProbes, type WorkspaceUsageEntry } from '../../src/workspaceGrouping';
 import { buildWorkspaceCustomization, type WorkspaceCustomization } from '../../src/customizationMatrix';
 import { prefetchWorkspaceGroupingProbes } from '../../src/workspaceGroupingProbes';
-import { getTimeWindowStartDate } from '../../src/timeWindows';
+import { getTimeWindowStartDate, getTimeWindowStartDayKey } from '../../src/timeWindows';
 import { last30DaysStartKey as sharedLast30DaysStartKey, lastActiveDayKey, sessionContributesToTotals, sessionCountsAsSession } from '../../src/sessionCounting';
 import { buildRepeatedTaskReport, scheduledRunOf, type RepeatedTaskSessionSource } from '../../src/repeatedTasks';
 import { automationRunName, CopilotAutomationRunsAccess, getCopilotAppDataDbPath } from '../../src/copilotAutomationRuns';
@@ -762,6 +762,66 @@ export async function calculateDetailedStats(
 	};
 }
 
+/** One row of the Usage Analysis session tables (Today and Recent Sessions), from a parsed and analysed session. */
+function buildSessionListSummary(file: string, data: SessionData, analysis: SessionUsageAnalysis, activeAt: Date): TodaySessionSummary {
+	let inputTokens = 0, outputTokens = 0, cachedTokens = 0;
+	for (const usage of Object.values(data.modelUsage)) {
+		inputTokens += usage.inputTokens;
+		outputTokens += usage.outputTokens;
+		cachedTokens += usage.cachedReadTokens ?? 0;
+	}
+	return {
+		title: null,
+		filePath: file,
+		interactions: data.interactions,
+		toolCalls: analysis.toolCalls.total,
+		inputTokens,
+		outputTokens,
+		thinkingTokens: data.thinkingTokens ?? 0,
+		cachedTokens,
+		totalTokens: data.tokens,
+		estimatedCost: calculateEstimatedCost(data.modelUsage, modelPricing),
+		editor: data.editorSource,
+		models: Object.keys(data.modelUsage),
+		// The same activity time the period buckets use, so a WAL-backed session
+		// counted in today's totals is also shown, and bucketed, as active today.
+		lastActivity: activeAt.toISOString(),
+		...(analysis.sessionDuration?.totalDurationMs !== undefined ? { durationMs: analysis.sessionDuration.totalDurationMs } : {}),
+		...(analysis.sessionDuration?.activeDurationMs !== undefined ? { activeDurationMs: analysis.sessionDuration.activeDurationMs } : {}),
+	};
+}
+
+/**
+ * Session rows for a Recent Sessions look-back that `calculateUsageAnalysisStats` does not bucket
+ * (it keeps last 7 days, last 30 days and the current month): every session whose events end on or
+ * after the start of `period`, most interactions first, selected by the same rule as the buckets.
+ * The extension answers its `loadRecentSessions` request with the same rows.
+ */
+export async function calculateRecentSessionSummaries(sessionFiles: string[], period: ChartTimeWindow, now: Date = new Date()): Promise<TodaySessionSummary[]> {
+	const start = getTimeWindowStartDate(period, now);
+	if (!start) { return []; }
+	const startKey = getTimeWindowStartDayKey(period, now);
+	const items: RecentSessionBucketItem<TodaySessionSummary>[] = [];
+	for (const file of sessionFiles) {
+		try {
+			const stats = await statSessionFile(file);
+			const activity = createSessionActivityLookup(file);
+			const activeAt = await sessionActivityTime(activity, stats.mtime);
+			if (activeAt < start) { continue; }
+			const version = await sessionVersion(file, stats, () => activity.lastActivity());
+			const { analysis } = await analyzeSessionUsageShared(file, version);
+			const data = await processSessionFileAtVersion(file, false, version);
+			if (!data || data.interactions <= 0) { continue; }
+			const dayKey = lastActiveDayKey(Object.keys(data.dailyFractions).filter(k => (data.dailyFractions[k] ?? 0) > 0)) ?? toLocalDayKey(activeAt);
+			if (dayKey < startKey) { continue; }
+			items.push({ activityKey: dayKey, interactions: data.interactions, value: buildSessionListSummary(file, data, analysis, activeAt) });
+		} catch {
+			// Skip files that can't be processed
+		}
+	}
+	return items.sort((a, b) => b.interactions - a.interactions).map(item => item.value);
+}
+
 /** Options for calculateUsageAnalysisStats. */
 export interface UsageAnalysisOptions {
 	/**
@@ -854,25 +914,7 @@ export async function calculateUsageAnalysisStats(sessionFiles: string[], option
 					outputTokens += usage.outputTokens;
 					cachedTokens += usage.cachedReadTokens ?? 0;
 				}
-				sessionSummary = {
-					title: null,
-					filePath: file,
-					interactions: data.interactions,
-					toolCalls: analysis.toolCalls.total,
-					inputTokens,
-					outputTokens,
-					thinkingTokens: data.thinkingTokens ?? 0,
-					cachedTokens,
-					totalTokens: data.tokens,
-					estimatedCost: calculateEstimatedCost(data.modelUsage, modelPricing),
-					editor: data.editorSource,
-					models: Object.keys(data.modelUsage),
-					// The same activity time the period buckets use, so a WAL-backed session
-					// counted in today's totals is also shown, and bucketed, as active today.
-					lastActivity: activeAt.toISOString(),
-					...(analysis.sessionDuration?.totalDurationMs !== undefined ? { durationMs: analysis.sessionDuration.totalDurationMs } : {}),
-					...(analysis.sessionDuration?.activeDurationMs !== undefined ? { activeDurationMs: analysis.sessionDuration.activeDurationMs } : {}),
-				};
+				sessionSummary = buildSessionListSummary(file, data, analysis, activeAt);
 				recentSessionItems.push({
 					activityKey: dayKey,
 					interactions: data.interactions,

@@ -9,7 +9,11 @@
  *   `openFile` opens only a config/skill file the app itself discovered for Usage Analysis
  *   ({@link checkOpenFilePath}); `revealPath`/`openSessionFile` must pass the shared local-path
  *   shape check before the file system is touched; `copyText` is bounded; `openIssue` and
- *   `openMethodologySource` open fixed URLs; the rest take no arguments.
+ *   `openMethodologySource` open fixed URLs; `openFileFromList` opens only files from the same
+ *   discovered set ({@link checkOpenFilePaths}); `insightAction` and `loadRecentSessions` take an
+ *   id/action or period from a fixed list; `shareToSocial` takes a fixed platform and a bounded
+ *   PNG (shareCard.ts), `saveSortSettings`, `saveSessionColumnSettings` and `dismissTips` are
+ *   normalized by hostState.ts before they are stored; the rest take no arguments.
  * - `input-delay` / `input-observer-status` payloads are parsed by responsiveness.ts.
  * - `team-server:*` (ipcMain.handle, teamServerPreload.ts): accepted only from the Team Server
  *   window (`fromTeamServerWindow`); `save` normalizes and validates settings in teamServer.ts;
@@ -72,6 +76,38 @@ export function checkOpenFilePath(candidate: unknown, allowed: Iterable<string>,
     if (problem === undefined) { return candidate as string; }
     log(`[ipc] ${source}: refused a webview-supplied path (${problem})`);
     return undefined;
+}
+
+/** The entries of a webview-supplied list that {@link checkOpenFilePath} accepts; a non-array yields an empty list. */
+export function checkOpenFilePaths(candidates: unknown, allowed: Iterable<string>, source: string, log: (message: string) => void, platform?: NodeJS.Platform): string[] {
+    if (!Array.isArray(candidates)) { return []; }
+    const allowedList = [...allowed];
+    return candidates
+        .slice(0, MAX_OPEN_FILE_LIST)
+        .map(candidate => checkOpenFilePath(candidate, allowedList, source, log, platform))
+        .filter((file): file is string => file !== undefined);
+}
+
+/** Most files one `openFileFromList` message may name (a tool lists a handful of config files). */
+const MAX_OPEN_FILE_LIST = 20;
+
+/** The card actions a Usage Analysis insight can post. */
+export const INSIGHT_ACTIONS = ['seen', 'dismiss', 'snooze', 'done'] as const;
+export type InsightAction = typeof INSIGHT_ACTIONS[number];
+
+/** The insight id and action of an `insightAction` message; undefined when either is out of contract. */
+export function parseInsightAction(message: Record<string, unknown>): { id: string; action: InsightAction } | undefined {
+    const { id, action } = message;
+    if (typeof id !== 'string' || id.length === 0 || id.length > 100 || id === '__proto__') { return undefined; }
+    return (INSIGHT_ACTIONS as readonly unknown[]).includes(action) ? { id, action: action as InsightAction } : undefined;
+}
+
+/** The Recent Sessions look-backs the desktop answers a `loadRecentSessions` request for. */
+export type RecentSessionsPeriod = 'last7' | 'last30' | 'currentMonth' | 'last90';
+
+/** The period of a `loadRecentSessions` message; undefined for Today (which the page already has), All time and anything unknown. */
+export function parseRecentSessionsPeriod(value: unknown): RecentSessionsPeriod | undefined {
+    return value === 'last7' || value === 'last30' || value === 'currentMonth' || value === 'last90' ? value : undefined;
 }
 
 /**
