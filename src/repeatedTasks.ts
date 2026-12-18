@@ -571,8 +571,9 @@ export async function buildRepeatedTaskReportInSlices(
 	const sliceUsedUp = sliceClock(pause, options.sliceMs ?? CLUSTER_SLICE_MS);
 	// Reading the prompts is a good part of the work, so it is done in slices as well.
 	const split: SplitSources = { members: [], scheduledRuns: [] };
+	const automationSessions = automationSessionIds(options.scheduledTaskDefinitions ?? []);
 	for (const source of sources) {
-		addSource(split, source);
+		addSourceUnlessAutomationSession(split, source, automationSessions);
 		const handOver = sliceUsedUp();
 		if (handOver) { await handOver; }
 	}
@@ -599,11 +600,14 @@ function automationSessionIds(definitions: readonly ScheduledTaskDefinition[]): 
 /** The hand-typed prompts to cluster, apart from the runs of a scheduled task and automation sessions. */
 function splitScheduledRuns(sources: readonly RepeatedTaskSessionSource[], automationSessions: ReadonlySet<string>): SplitSources {
 	const split: SplitSources = { members: [], scheduledRuns: [] };
-	for (const source of sources) {
-		if (automationSessions.size > 0 && automationSessions.has(sessionIdFromFile(source.file))) { continue; }
-		addSource(split, source);
-	}
+	for (const source of sources) { addSourceUnlessAutomationSession(split, source, automationSessions); }
 	return split;
+}
+
+/** {@link addSource}, skipping the shared session of a session automation (both report builders use it). */
+function addSourceUnlessAutomationSession(split: SplitSources, source: RepeatedTaskSessionSource, automationSessions: ReadonlySet<string>): void {
+	if (automationSessions.size > 0 && automationSessions.has(sessionIdFromFile(source.file))) { return; }
+	addSource(split, source);
 }
 
 /** Files one session under the scheduled runs or, when it has a usable prompt, under the prompts to cluster. */
