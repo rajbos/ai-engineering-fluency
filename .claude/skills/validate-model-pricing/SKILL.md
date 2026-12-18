@@ -12,8 +12,10 @@ keys in `src/modelPricing.json`.
 It answers two questions:
 
 1. **Are there models in my session logs with no pricing entry?**
-   Models that appear in log files but have no key in `modelPricing.json` are priced at
-   $0 (`calculateEstimatedCost` skips them), so their sessions show no cost at all.
+   Models that appear in log files but have no exact key in `modelPricing.json`.
+   `calculateEstimatedCost` first tries variant spellings (a `copilot/` prefix, dash/dot
+   versions such as `claude-opus-4-8` → `claude-opus-4.8`), so some are still priced;
+   only ids that no variant resolves contribute $0 to cost.
    These are reported as **UNKNOWN** (informational; not an error).
 
 2. **Are there pricing entries that were never seen locally?**
@@ -83,7 +85,8 @@ node .github/skills/validate-model-pricing/validate-model-pricing.js --verbose
 ### UNKNOWN models
 
 A model ID found in log files that has **no exact key** in `modelPricing.json`.
-This means cost estimation prices it at $0, so its sessions show no cost.
+Cost estimation still tries variant spellings (a `copilot/` prefix, dash/dot versions);
+if none of them has a key either, that model's tokens contribute $0 to cost.
 
 **Common causes**:
 - New model released after the pricing file was last updated

@@ -8,9 +8,11 @@
  * src/modelPricing.json.
  *
  * Two result buckets:
- *   UNKNOWN       — model found in a log file, but NO key in modelPricing.json.
- *                   Cost estimation prices these at $0 (calculateEstimatedCost
- *                   skips unpriced models), so their sessions show no cost.
+ *   UNKNOWN       — model found in a log file, but NO exact key in modelPricing.json.
+ *                   calculateEstimatedCost first tries variant spellings
+ *                   (copilot/ prefix, dash/dot versions such as claude-opus-4-8 →
+ *                   claude-opus-4.8), so some of these are still priced. Only ids
+ *                   that no variant resolves contribute $0 to cost.
  *                   Reported as informational; does NOT cause a non-zero exit.
  *   UNUSED LOCALLY — key in modelPricing.json that matched no log file model ID.
  *                   Not an error; may be used on other machines / by teammates.
@@ -575,7 +577,7 @@ async function main() {
   // Human-readable output
   if (unknownModels.length > 0) {
     console.log(`UNKNOWN models (found in logs, missing from modelPricing.json)`);
-    console.log(`  These are priced at $0, so their sessions show no cost — consider adding them.\n`);
+    console.log(`  No exact key. Ids that no variant spelling resolves (copilot/ prefix, dash/dot version) contribute $0 to cost — add those.\n`);
     for (const { model, platforms } of unknownModels) {
       console.log(`  ⚠  ${model}`);
       console.log(`     seen in: ${platforms.join(', ')}`);
