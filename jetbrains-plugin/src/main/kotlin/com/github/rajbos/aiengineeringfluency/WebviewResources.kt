@@ -107,14 +107,17 @@ object WebviewResources {
                     #btn-efficiency,
                     #btn-wrapped,
                     #btn-open-tool-families-settings,
-                    #view-repository,
                     .beta-footer,
                     .mcp-discover-btn { display: none !important; }
-                    /* Usage view: hide Workspace Health and Repository PRs tabs (no data source in JetBrains) */
-                    .tab-button[data-tab="health"],
+                    /* Usage view: hide the Repository PRs tab (needs GitHub auth). Workspace Health stays: the
+                       plugin passes the open project to the CLI (`--workspace`), which feeds its customization
+                       files and tool curation. */
                     .tab-button[data-tab="repos"],
-                    #tab-panel-health,
                     #tab-panel-repos { display: none !important; }
+                    /* Tool Curation's Open / Change tools / View skill / Manage extension buttons post
+                       openFile, openFileFromList, openToolPicker, manageExtension, searchMcpExtensions and
+                       openAgentPlugins, which only the VS Code host answers; here they would be dead clicks. */
+                    .curation-file-btn { display: none !important; }
                     /* Usage view: the Cloud Agent tab has no data source in JetBrains either */
                     .tab-button[data-tab="agent"],
                     #tab-panel-agent { display: none !important; }
@@ -472,11 +475,9 @@ object WebviewResources {
             <script nonce="$nonce">
             (function () {
               function hideUnsupportedSections() {
+                // Repository hygiene analysis and the missed-potential report need host-side scans the
+                // plugin does not run (the buttons would post messages nothing answers).
                 document.querySelectorAll('.repo-hygiene-section').forEach(function(el) { el.style.display = 'none'; });
-                document.querySelectorAll('.section').forEach(function(el) {
-                  var title = el.querySelector('.section-title');
-                  if (title && title.textContent.includes('Copilot Customization Files')) { el.style.display = 'none'; }
-                });
                 document.querySelectorAll('div').forEach(function(el) {
                   var firstChild = el.firstElementChild;
                   if (!firstChild) { return; }
