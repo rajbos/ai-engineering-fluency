@@ -1,6 +1,7 @@
 package com.github.rajbos.aiengineeringfluency
 
 import com.intellij.ide.util.PropertiesComponent
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.util.io.createDirectories
 import com.intellij.util.system.OS
@@ -78,6 +79,17 @@ object CliBridge {
     /** Cached result of `diagnostics --json` (the Diagnostics view; not part of `all`). */
     @Volatile var cachedDiagnosticsJson: String? = null
 
+    /**
+     * The cached payload [fetchStats] would return for [view], or null when it is not cached.
+     * Never starts the CLI, so it is safe on the EDT.
+     */
+    fun peekStats(view: String, workspaceFolders: List<String>): String? = when (viewToCommand(view)) {
+        "all" -> allCache[workspaceFolders]
+        "fluency" -> cachedFluencyJson
+        "diagnostics" -> cachedDiagnosticsJson
+        else -> null
+    }
+
     /** Drops the cached `all --json` for [workspaceFolders]; a panel calls it when it is disposed. */
     fun evictWorkspace(workspaceFolders: List<String>) {
         allCache.remove(workspaceFolders)
@@ -135,6 +147,9 @@ object CliBridge {
      */
     @Throws(IOException::class)
     fun fetchRaw(command: String, workspaceFolders: List<String> = emptyList()): String {
+        // A CLI run takes seconds (up to the timeout); on the EDT it freezes the IDE. Callers fetch
+        // on a pooled thread and hand the payload to the UI by value.
+        check(ApplicationManager.getApplication()?.isDispatchThread != true) { "The CLI must not run on the EDT" }
         val exe = ensureExtracted()
         val cmd = CliCommandLine.build(exe.toString(), command, workspaceFolders)
 
