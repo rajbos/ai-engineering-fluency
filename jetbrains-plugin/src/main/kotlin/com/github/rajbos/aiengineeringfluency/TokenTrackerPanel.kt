@@ -586,6 +586,8 @@ class TokenTrackerPanel(
     }
 
     override fun dispose() {
+        // The shared CliBridge outlives this panel; do not keep this project's full payload around.
+        CliBridge.evictWorkspace(workspaceFolders)
         hostBridge.dispose()
         browser.dispose()
     }

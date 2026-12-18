@@ -78,6 +78,11 @@ object CliBridge {
     /** Cached result of `diagnostics --json` (the Diagnostics view; not part of `all`). */
     @Volatile var cachedDiagnosticsJson: String? = null
 
+    /** Drops the cached `all --json` for [workspaceFolders]; a panel calls it when it is disposed. */
+    fun evictWorkspace(workspaceFolders: List<String>) {
+        allCache.remove(workspaceFolders)
+    }
+
     /** True once [prefetchAll] has completed successfully for [workspaceFolders]. */
     fun isPrefetched(workspaceFolders: List<String>): Boolean =
         allCache[workspaceFolders] != null && cachedFluencyJson != null

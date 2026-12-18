@@ -44,4 +44,34 @@ class WorkspaceKeyedCacheTest {
         assertNull(cache[listOf("/proj/a")])
         assertNull(cache[listOf("/proj/b")])
     }
+
+    @Test
+    fun `remove evicts only that project`() {
+        val cache = WorkspaceKeyedCache()
+        cache[listOf("/proj/a")] = "A"
+        cache[listOf("/proj/b")] = "B"
+        cache.remove(listOf("/proj/a"))
+        assertNull(cache[listOf("/proj/a")])
+        assertEquals("B", cache[listOf("/proj/b")])
+    }
+
+    @Test
+    fun `the cache is capped and drops the least recently used project`() {
+        val cache = WorkspaceKeyedCache(maxEntries = 2)
+        cache[listOf("/a")] = "A"
+        cache[listOf("/b")] = "B"
+        assertEquals("A", cache[listOf("/a")]) // /a is now more recent than /b
+        cache[listOf("/c")] = "C"
+        assertEquals(2, cache.size)
+        assertNull(cache[listOf("/b")])
+        assertEquals("A", cache[listOf("/a")])
+        assertEquals("C", cache[listOf("/c")])
+    }
+
+    @Test
+    fun `opening many projects never holds more than the default cap`() {
+        val cache = WorkspaceKeyedCache()
+        for (i in 1..20) { cache[listOf("/proj/$i")] = "payload $i" }
+        assertEquals(WorkspaceKeyedCache.DEFAULT_MAX_ENTRIES, cache.size)
+    }
 }
