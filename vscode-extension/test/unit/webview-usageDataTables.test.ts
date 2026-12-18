@@ -80,6 +80,7 @@ test('agent plugins: plugins with usage are hidden by default and the toggle rev
 	const html = renderAgentPluginsTable(plugins, 'Agent Plugins');
 	assert.deepEqual(bodyRows(html).map(cells => cells[0]), ['unused', 'used <one>']);
 	assert.match(html, /data-command="openAgentPlugins" data-plugin-name="used &lt;one&gt;"/, 'the action button keeps its data attributes');
+	assert.match(html, /class="curation-file-btn curation-agent-plugins-btn" data-command="openAgentPlugins"/, 'the button carries its marker class');
 });
 
 test('memory files: largest workspace first, localized global bucket, nullable last-updated', () => {

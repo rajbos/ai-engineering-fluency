@@ -78,6 +78,17 @@ const VSCODE_ONLY_CONTEXT_SELECTORS: string[] = [
     '#tab-display > .info-box:first-child',
     '.backend-card:has(#select-show-tokens)',
     '.backend-card:has(#input-monthly-budget)',
+    // Usage Analysis tab buttons whose panels are hidden through the contract list: Repository
+    // PRs and Cloud Agent need a GitHub sign-in (loadRepoPrStats, loadAgentSessions) and AI
+    // Readiness never loads (loadReadiness). The tab button needs an attribute selector, which the
+    // contract list does not accept, so it is hidden here.
+    '.tab-button[data-tab="repos"]',
+    '.tab-button[data-tab="agent"]',
+    '.tab-button[data-tab="readiness"]',
+    // Diagnostics Model Usage tab: its only controls are hidden (analyzeModelUsage), so the tab
+    // would open onto an explanation of a check that cannot be run.
+    '.tab[data-tab="model-usage"]',
+    '#tab-model-usage',
 ];
 
 export const BASE_BODY_STYLE = `

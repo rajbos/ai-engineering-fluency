@@ -692,6 +692,28 @@ for (const moved of ['tool-analysis', 'skill-usage', 'ttft']) {
 	});
 }
 
+test('a saved tab the host hides falls back to the report instead of leaving the view blank', async () => {
+	await preloadBundle();
+	const harness = bootWebviewUnsettled(buildInitialData(), { activeTab: 'model-usage' });
+	// The host's CSS is in the page before the bundle renders (rendering waits on a dynamic import).
+	const hostCss = harness.window.document.createElement('style');
+	hostCss.textContent = '.tab[data-tab="model-usage"] { display: none !important; }';
+	harness.window.document.head.appendChild(hostCss);
+	await harness.settle();
+
+	const doc = harness.window.document;
+	assert.ok(doc.querySelector('.tab[data-tab="report"]')?.classList.contains('active'), 'expected the report tab to be active');
+	assert.ok(doc.getElementById('tab-report')?.classList.contains('active'), 'expected the report content to be shown');
+	assert.ok(!doc.getElementById('tab-model-usage')?.classList.contains('active'), 'the hidden tab must not be activated');
+});
+
+test('without a host hiding it, a saved Model Usage tab is still restored', async () => {
+	await preloadBundle();
+	const harness = bootWebviewUnsettled(buildInitialData(), { activeTab: 'model-usage' });
+	await harness.settle();
+	assert.ok(harness.window.document.querySelector('.tab[data-tab="model-usage"]')?.classList.contains('active'));
+});
+
 /** Boots with session files loaded; the tab is only opened when a test says so. */
 async function bootWithLoadedFiles(detailedSessionFiles: unknown[] = []): Promise<Harness> {
 	await preloadBundle();

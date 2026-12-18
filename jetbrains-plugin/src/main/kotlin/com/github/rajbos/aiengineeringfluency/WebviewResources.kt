@@ -103,22 +103,41 @@ object WebviewResources {
                     /* Buttons/sections not supported in JetBrains. Loosely mirrors — but does
                        not exactly match — ThemedHtmlBuilder.cs in the VS extension: each host
                        hides only what its own build doesn't ship, and the two feature sets
-                       differ (e.g. JetBrains still hides .share-section /
-                       .beta-footer that VS ships, while VS hides Export/Share-to-Issue that
-                       JetBrains doesn't address here). */
-                    #btn-diagnostics,
+                       differ (e.g. JetBrains still hides .beta-footer that VS ships). */
                     #btn-efficiency,
                     #btn-wrapped,
                     #btn-open-tool-families-settings,
-                    #view-repository,
-                    .share-section,
                     .beta-footer,
                     .mcp-discover-btn { display: none !important; }
-                    /* Usage view: hide Workspace Health and Repository PRs tabs (no data source in JetBrains) */
-                    .tab-button[data-tab="health"],
+                    /* Usage view: hide the Repository PRs tab (needs GitHub auth). Workspace Health stays: the
+                       plugin passes the open project to the CLI (`--workspace`), which feeds its customization
+                       files and tool curation. */
                     .tab-button[data-tab="repos"],
-                    #tab-panel-health,
                     #tab-panel-repos { display: none !important; }
+                    /* Tool Curation's Open / Change tools / View skill / Manage extension buttons post
+                       openFile, openFileFromList, openToolPicker, manageExtension, searchMcpExtensions and
+                       openAgentPlugins, which only the VS Code host answers; here they would be dead clicks. */
+                    .curation-file-btn { display: none !important; }
+                    /* Usage view: the Cloud Agent tab has no data source in JetBrains either */
+                    .tab-button[data-tab="agent"],
+                    #tab-panel-agent { display: none !important; }
+                    /* Fluency Score share section: copy and the social buttons are handled by the host;
+                       image/PDF/PPTX export and Share-to-Issue (GitHub auth) are not. */
+                    #btn-export-toggle,
+                    .export-dropdown-container,
+                    #export-dropdown,
+                    #btn-share-issue { display: none !important; }
+                    /* Diagnostics view: hide what needs the VS Code host or GitHub auth. The whole
+                       Settings group (display settings, backend, GitHub sign-in) is VS Code settings;
+                       the path analyzer and pricing check run host-side analyses the plugin has no
+                       equivalent of; the two resets clear VS Code extension state. */
+                    .group-tab[data-group="settings"],
+                    .leaf-tabs[data-group="settings"],
+                    .tab[data-tab="path-analyzer"],
+                    .tab[data-tab="model-usage"],
+                    #btn-reset-insights-tab,
+                    #btn-reset-discovered-editors,
+                    #btn-reset-debug-counters { display: none !important; }
                     #loading-overlay { $overlayDisplayStyle; }
                     #root { $rootStyle; }
                     /* Loading card — mirrors VS Code's getLoadingHtml card design */
@@ -456,11 +475,9 @@ object WebviewResources {
             <script nonce="$nonce">
             (function () {
               function hideUnsupportedSections() {
+                // Repository hygiene analysis and the missed-potential report need host-side scans the
+                // plugin does not run (the buttons would post messages nothing answers).
                 document.querySelectorAll('.repo-hygiene-section').forEach(function(el) { el.style.display = 'none'; });
-                document.querySelectorAll('.section').forEach(function(el) {
-                  var title = el.querySelector('.section-title');
-                  if (title && title.textContent.includes('Copilot Customization Files')) { el.style.display = 'none'; }
-                });
                 document.querySelectorAll('div').forEach(function(el) {
                   var firstChild = el.firstElementChild;
                   if (!firstChild) { return; }

@@ -26,6 +26,11 @@ export interface UsageAnalysisViewStatsOptions {
 	 * leaving the user-level skills.
 	 */
 	workspaceFolderPaths: string[];
+	/**
+	 * Folders a host named explicitly (`--workspace`) that also join the customization matrix
+	 * even when no session resolved to them. Unused when `customization` is already computed.
+	 */
+	extraWorkspaceFolders?: readonly string[];
 	/** Already computed for these sessions (the `all` command also scores it); built when absent. */
 	customization?: WorkspaceCustomization;
 }
@@ -36,7 +41,7 @@ export async function withUsageAnalysisViewStats(
 	stats: UsageAnalysisStats,
 	options: UsageAnalysisViewStatsOptions,
 ): Promise<UsageAnalysisStats> {
-	const customization = options.customization ?? await buildWorkspaceCustomizationForSessions(sessionFiles);
+	const customization = options.customization ?? await buildWorkspaceCustomizationForSessions(sessionFiles, undefined, undefined, options.extraWorkspaceFolders);
 	const curationAnalysis = buildCurationAnalysis({
 		mcpJson: buildMcpEntriesFromJson(options.workspaceFolderPaths),
 		skills: discoverSkillEntries(options.workspaceFolderPaths),
