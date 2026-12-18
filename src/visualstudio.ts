@@ -69,8 +69,11 @@ isVSSessionFile(filePath: string): boolean {
  */
 getWorkspacePath(filePath: string): string | undefined {
 	// Greedy prefix: the innermost `.vs` wins when a parent folder is itself called `.vs`.
-	const m = /^(.*)[\\/]\.vs[\\/][^\\/]+[\\/]copilot-chat[\\/]/i.exec(filePath);
-	return m && m[1] ? m[1] : undefined;
+	const m = /^(.*)([\\/])\.vs[\\/][^\\/]+[\\/]copilot-chat[\\/]/i.exec(filePath);
+	if (!m || !m[1]) { return undefined; }
+	// A solution at a drive root: keep the separator, since a bare `C:` is drive-relative
+	// (the drive's current directory), not the root folder.
+	return /^[a-z]:$/i.test(m[1]) ? m[1] + m[2] : m[1];
 }
 
 /**
