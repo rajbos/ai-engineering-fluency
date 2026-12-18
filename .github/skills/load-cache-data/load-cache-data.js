@@ -188,7 +188,7 @@ const SAFE_CACHE_ENTRY_FIELDS = new Set([
     'usageAnalysis', 'taskCategory', 'taskCategoryShares', 'firstInteraction',
     'lastInteraction', 'repositoryResolved', 'thinkingTokens', 'actualTokens',
     'cacheReadTokens', 'modelTurns', 'debugLogInputTokens', 'debugLogOutputTokens',
-    'debugLogChecked', 'subAgentCalls', 'copilotExactCostDollars', 'truncationCount',
+    'debugLogChecked', 'subAgentCalls', 'copilotExactCostDollars', 'truncationCount', 'compactionCount',
     'messagesRemovedByTruncation', 'maxRequestInputTokens', 'contextTier',
     'dailyRollups', 'linesAdded', 'linesRemoved'
     // languageUsage is omitted: it is keyed by file extension, or by the whole basename for
