@@ -39,11 +39,11 @@ namespace AIEngineeringFluency.ToolWindow
         private int _htmlNavigationRequest;
 
         /// <summary>
-        /// Counts view changes. A slow load compares it before and after to learn whether the
-        /// user navigated meanwhile, which the view name alone cannot tell (they may be back on
-        /// the view they started from).
+        /// Counts view changes. Every load that waits on the CLI takes a token before the fetch
+        /// and shows its result only while that token is still current, so data that arrives
+        /// after the user moved on never pulls them back.
         /// </summary>
-        private int _viewGeneration;
+        private readonly Utilities.ViewGeneration _viewGeneration = new Utilities.ViewGeneration();
 
         public TokenTrackerControl()
         {
@@ -198,9 +198,13 @@ namespace AIEngineeringFluency.ToolWindow
             FallbackText.Text       = "Loading…";
             FallbackText.Visibility = Visibility.Visible;
 
+            // Taken together and before the fetch, which can take minutes: the view this load is
+            // for, and the token that tells afterwards whether the user has navigated since.
+            var view           = _currentView;
+            var viewGeneration = _viewGeneration.Current;
+
             try
             {
-                var view       = _currentView;
                 var generation = CliBridge.WorkingDirectoryGeneration;
                 var statsJson  = await FetchStatsJsonAsync(view);
                 var html       = BuildViewHtml(view, statsJson);
@@ -208,14 +212,25 @@ namespace AIEngineeringFluency.ToolWindow
                 // Store in cache so subsequent navigations to this view are instant
                 CacheViewHtml(view, html, generation);
 
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                if (!_viewGeneration.IsCurrent(viewGeneration))
+                {
+                    // The user opened another view while this one loaded. The fresh page stays
+                    // cached for their next visit; the view they are on now is left alone.
+                    Utilities.OutputLogger.Log($"View '{view}' loaded after the user moved on; cached, not shown");
+                    return;
+                }
+
                 await NavigateToHtmlAsync(view, html);
                 FallbackText.Visibility = Visibility.Collapsed;
-                Utilities.OutputLogger.Log($"View loaded: {_currentView}");
+                Utilities.OutputLogger.Log($"View loaded: {view}");
             }
             catch (Exception ex)
             {
-                Utilities.OutputLogger.LogError($"RefreshAsync: failed to load view '{_currentView}'", ex);
+                Utilities.OutputLogger.LogError($"RefreshAsync: failed to load view '{view}'", ex);
                 await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                // An error for a view the user has left must not cover the one they are on.
+                if (!_viewGeneration.IsCurrent(viewGeneration)) { return; }
                 FallbackText.Text = $"Error loading token data:\n{ex.Message}";
             }
         }
@@ -229,7 +244,7 @@ namespace AIEngineeringFluency.ToolWindow
             Utilities.OutputLogger.Log($"Resetting view (was: {_currentView}) → details");
             _viewHtmlCache.Clear(); // discard all cached HTML so next navigation fetches fresh data
             _viewPayloadScripts.Clear();
-            _viewGeneration++;
+            _viewGeneration.Advance();
             _currentView = "details";
             await RefreshAsync();
 
@@ -455,7 +470,7 @@ namespace AIEngineeringFluency.ToolWindow
         /// <summary>Shows loading overlay, changes the current view, then refreshes.</summary>
         private async Task NavigateToViewAsync(string view)
         {
-            _viewGeneration++;
+            _viewGeneration.Advance();
             _currentView = view;
 
             // A solution opened since the Usage page was rendered makes that page stale.
@@ -532,7 +547,7 @@ namespace AIEngineeringFluency.ToolWindow
         {
             if (!_viewHtmlCache.ContainsKey("efficiency"))
             {
-                var generation = _viewGeneration;
+                var generation = _viewGeneration.Current;
                 await ShowLoadingOverlayAsync();
                 string? json = null;
                 try
@@ -545,7 +560,7 @@ namespace AIEngineeringFluency.ToolWindow
                     Utilities.OutputLogger.LogError("Efficiency view: fetching data failed", ex);
                 }
                 await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
-                if (_viewGeneration != generation)
+                if (!_viewGeneration.IsCurrent(generation))
                 {
                     // The fetch can take minutes; the user has since opened another view.
                     Utilities.OutputLogger.Log("Efficiency view: data arrived after the user moved on; not switching views");
