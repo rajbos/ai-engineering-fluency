@@ -72,7 +72,36 @@ namespace AIEngineeringFluency.Data
         private static Task? _inflightAllTask;
         private static readonly object _allLock = new object();
 
+        private static string? _workingDirectory;
+
         // ── Public API ─────────────────────────────────────────────────────────
+
+        /// <summary>
+        /// Folder the CLI runs in — the open solution's folder. The CLI reads the current
+        /// directory as "the workspace" for tool curation (its MCP config and skill folders),
+        /// so without this it would scan wherever devenv.exe happened to be started.
+        /// <c>null</c> (no solution open) leaves the process default.
+        /// Changing it drops the cached usage-analysis payload, the only one that depends on it.
+        /// </summary>
+        public static string? WorkingDirectory
+        {
+            get => _workingDirectory;
+            set
+            {
+                var normalized = string.IsNullOrWhiteSpace(value) ? null : value;
+                if (string.Equals(_workingDirectory, normalized, StringComparison.OrdinalIgnoreCase)) { return; }
+                _workingDirectory = normalized;
+                _cachedUsageAnalysisJson = null;
+            }
+        }
+
+        /// <summary>
+        /// The directory to start the CLI in: <paramref name="requested"/> when it exists,
+        /// otherwise <c>null</c> (inherit) — a stale or deleted solution folder must not make
+        /// <see cref="Process.Start()"/> throw.
+        /// </summary>
+        internal static string? ResolveWorkingDirectory(string? requested)
+            => !string.IsNullOrWhiteSpace(requested) && Directory.Exists(requested) ? requested : null;
 
         /// <summary>
         /// Returns the most recently fetched stats from the in-memory cache, or
@@ -542,6 +571,9 @@ namespace AIEngineeringFluency.Data
                     StandardOutputEncoding = System.Text.Encoding.UTF8,
                     StandardErrorEncoding  = System.Text.Encoding.UTF8,
                 };
+
+                var workingDirectory = ResolveWorkingDirectory(_workingDirectory);
+                if (workingDirectory != null) { proc.StartInfo.WorkingDirectory = workingDirectory; }
 
                 proc.OutputDataReceived += (_, e) => { if (e.Data != null) stdoutBuilder.AppendLine(e.Data); };
                 proc.ErrorDataReceived  += (_, e) => { if (e.Data != null) stderrBuilder.AppendLine(e.Data); };

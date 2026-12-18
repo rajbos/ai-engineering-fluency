@@ -69,8 +69,39 @@ namespace AIEngineeringFluency.Tests
         {
             var result = ThemedHtmlBuilder.BuildVsHideScript("usage", "test-nonce");
             Assert.IsTrue(result.Contains("<script nonce=\"test-nonce\">"), "Usage view should return a script block");
-            Assert.IsTrue(result.Contains("repo-hygiene-section"), "Should hide repo hygiene section");
-            Assert.IsTrue(result.Contains("Copilot Customization Files"), "Should hide customization section");
+            Assert.IsTrue(result.Contains("'section-repo-hygiene'"), "Should remove the repo hygiene section");
+            Assert.IsTrue(result.Contains("'section-missed-potential'"), "Should remove the missed-potential section");
+        }
+
+        [TestMethod]
+        public void BuildVsHideScript_UsageView_RemovesOnlyGitHubTabs()
+        {
+            var result = ThemedHtmlBuilder.BuildVsHideScript("usage", "test-nonce");
+            Assert.IsTrue(result.Contains("var REMOVED_TABS = ['repos', 'agent'];"),
+                "Only the Repository PRs and Cloud Agent tabs (GitHub sign-in) are removed");
+            // The CLI payload carries the data for these, so they must stay visible.
+            foreach (var tab in new[] { "insights", "sessions", "health" })
+            {
+                Assert.IsFalse(result.Contains("'" + tab + "'"), $"The {tab} tab must not be removed");
+            }
+        }
+
+        [TestMethod]
+        public void BuildVsHideScript_UsageView_KeepsCustomizationFilesSection()
+        {
+            var result = ThemedHtmlBuilder.BuildVsHideScript("usage", "test-nonce");
+            Assert.IsFalse(result.Contains("section-customization-files"), "The customization matrix has CLI data and stays");
+            Assert.IsFalse(result.Contains("Copilot Customization Files"), "No heading-text matching: the title is localized");
+        }
+
+        [TestMethod]
+        public void BuildVsHideScript_UsageView_HidesControlsOnlyVsCodeAnswers()
+        {
+            var result = ThemedHtmlBuilder.BuildVsHideScript("usage", "test-nonce");
+            Assert.IsTrue(result.Contains(".insight-action-btn, .curation-file-btn, .server-memory-open-btn { display: none !important; }"),
+                "Insight state/action buttons and open-file links post messages this host does not handle");
+            Assert.IsTrue(result.Contains("a.session-title-link { pointer-events: none;"),
+                "Session titles link into the VS Code log viewer; keep them as plain text");
         }
 
         [TestMethod]
@@ -253,7 +284,7 @@ namespace AIEngineeringFluency.Tests
         public void Build_UsageView_IncludesHideScript()
         {
             var html = ThemedHtmlBuilder.Build("usage", "{}");
-            Assert.IsTrue(html.Contains("repo-hygiene-section"), "Usage view should include hide script");
+            Assert.IsTrue(html.Contains("section-repo-hygiene"), "Usage view should include hide script");
         }
 
         [TestMethod]
@@ -267,7 +298,7 @@ namespace AIEngineeringFluency.Tests
         public void Build_DetailsView_NoExtraHideScript()
         {
             var html = ThemedHtmlBuilder.Build("details", "{}");
-            Assert.IsFalse(html.Contains("repo-hygiene-section"), "Details view should have no extra hide script");
+            Assert.IsFalse(html.Contains("section-repo-hygiene"), "Details view should have no extra hide script");
             Assert.IsFalse(html.Contains("GITHUB_MCP_DOCS"), "Details view should have no MCP link rewrite");
         }
 

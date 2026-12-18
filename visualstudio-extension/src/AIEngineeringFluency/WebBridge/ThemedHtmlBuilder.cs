@@ -114,53 +114,47 @@ window.{globalKey} = {safeJson};
             if (view == "diagnostics") { return BuildSessionFilesLoadedScript(nonce); }
             if (view != "usage") { return string.Empty; }
 
-            // Hide the Customization Files section, the Missed Potential section, and the
-            // Repository Hygiene section — none of which have data in Visual Studio.
-            // Also hide the Workspace Health, Repository PRs, Cloud Agent, and Insights tabs
-            // as those require GitHub auth / backend data not available in Visual Studio.
-            return @"<script nonce=""" + nonce + @""">
+            // The Usage view's payload comes from the CLI (`usage-analysis --json`), which carries
+            // insights, today's/recent sessions, the customization matrix, memory files and tool
+            // curation — so the Insights, Recent Sessions and Workspace Health tabs are shown.
+            // What stays out needs infrastructure this host does not have:
+            //  - Repository PRs and Cloud Agent tabs: GitHub sign-in and the GitHub API.
+            //  - Missed Potential: the CLI never scans for non-Copilot instruction files, so the
+            //    section's empty state would claim "nothing missing" without having looked.
+            //  - Repository Hygiene: the analysis is run by the VS Code extension host.
+            // These are REMOVED from the DOM rather than hidden: the view picks the tab to open in
+            // a group by looking for its panel element, so a merely hidden Repository PRs panel
+            // would still be activated (and un-hidden) when the GitHub group is clicked.
+            //
+            // The CSS hides controls whose messages only the VS Code host answers: insight
+            // state/action buttons (state lives in VS Code global state; actions are VS Code
+            // command ids), "open file" / "manage extension" links, and the session-title link
+            // into the VS Code log viewer (kept as plain text).
+            return @"<style>
+.insight-action-btn, .curation-file-btn, .server-memory-open-btn { display: none !important; }
+a.session-title-link { pointer-events: none; color: inherit; text-decoration: none; cursor: default; }
+</style>
+<script nonce=""" + nonce + @""">
 (function () {
-  function hideUnsupportedSections() {
-    // Hide the repo-hygiene-section by class (always present)
-    document.querySelectorAll('.repo-hygiene-section').forEach(function(el) { el.style.display = 'none'; });
-
-    // Hide the ""Copilot Customization Files"" section (class=""section"") and the
-    // ""Missed Potential"" / ""No other AI tool configs"" inline divs by inspecting
-    // heading text — these have no stable id or unique class.
-    document.querySelectorAll('.section').forEach(function(el) {
-      var title = el.querySelector('.section-title');
-      if (title && title.textContent.includes('Copilot Customization Files')) {
-        el.style.display = 'none';
-      }
-    });
-
-    // Inline divs rendered by renderMissedPotential() — match only the *direct* heading child
-    // so ancestor divs (whose accumulated textContent also contains the string) are NOT hidden.
-    document.querySelectorAll('div').forEach(function(el) {
-      var firstChild = el.firstElementChild;
-      if (!firstChild) { return; }
-      var headingText = firstChild.textContent || '';
-      if ((headingText.includes('No other AI tool configs missing') || headingText.includes('Missed Potential: Non-Copilot')) &&
-          el.style && el.parentElement) {
-        el.style.display = 'none';
-      }
-    });
-
-    // Hide tabs that require GitHub auth or backend data not available in Visual Studio:
-    // Workspace Health, Repository PRs, Cloud Agent, Insights, Today's Sessions.
-    ['health', 'repos', 'agent', 'insights', 'sessions'].forEach(function(tab) {
+  var REMOVED_TABS = ['repos', 'agent'];
+  var REMOVED_SECTIONS = ['section-missed-potential', 'section-repo-hygiene'];
+  function removeUnsupported() {
+    REMOVED_TABS.forEach(function(tab) {
       var btn = document.querySelector('.tab-button[data-tab=""' + tab + '""]');
-      if (btn) { btn.style.display = 'none'; }
+      if (btn) { btn.remove(); }
       var panel = document.getElementById('tab-panel-' + tab);
-      if (panel) { panel.style.display = 'none'; }
+      if (panel) { panel.remove(); }
+    });
+    REMOVED_SECTIONS.forEach(function(id) {
+      var el = document.getElementById(id);
+      if (el) { el.remove(); }
     });
   }
 
-  // Run once the bundle has rendered (observe DOM mutations until stable)
-  var observer = new MutationObserver(function() { hideUnsupportedSections(); });
+  // The bundle re-renders its layout on every stats update, so keep removing.
+  var observer = new MutationObserver(function() { removeUnsupported(); });
   observer.observe(document.body, { childList: true, subtree: true });
-  // Also run immediately in case the DOM is already populated
-  hideUnsupportedSections();
+  removeUnsupported();
 })();
 </script>";
         }

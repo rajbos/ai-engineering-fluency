@@ -10,6 +10,7 @@ using System.Windows.Controls;
 using AIEngineeringFluency.Data;
 using AIEngineeringFluency.WebBridge;
 using Microsoft.VisualStudio.Shell;
+using Microsoft.VisualStudio.Shell.Interop;
 using Microsoft.Web.WebView2.Core;
 
 namespace AIEngineeringFluency.ToolWindow
@@ -90,6 +91,10 @@ namespace AIEngineeringFluency.ToolWindow
                 WebView.Visibility  = Visibility.Visible;
                 FallbackText.Visibility = Visibility.Collapsed;
 
+                // Run the CLI in the open solution's folder so workspace-scoped scans (tool
+                // curation's MCP config and skills) look at this solution, not devenv's cwd.
+                CliBridge.WorkingDirectory = await GetSolutionDirectoryAsync();
+
                 // Warm all CLI caches in one shot via `all --json` before loading any view.
                 // Individual view calls that follow will return from in-memory cache.
                 await CliBridge.GetAllDataAsync();
@@ -110,11 +115,36 @@ namespace AIEngineeringFluency.ToolWindow
             }
         }
 
+        /// <summary>
+        /// Folder of the open solution (or of the folder opened with Open Folder), or
+        /// <c>null</c> when nothing is open or the solution service is unavailable.
+        /// </summary>
+        private static async Task<string?> GetSolutionDirectoryAsync()
+        {
+            try
+            {
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                if (Package.GetGlobalService(typeof(SVsSolution)) is IVsSolution solution
+                    && solution.GetSolutionInfo(out var directory, out _, out _) == 0)
+                {
+                    return string.IsNullOrWhiteSpace(directory) ? null : directory;
+                }
+            }
+            catch (Exception ex)
+            {
+                Utilities.OutputLogger.LogWarning($"Could not resolve the solution directory: {ex.Message}");
+            }
+            return null;
+        }
+
         // ── Public API ─────────────────────────────────────────────────────────
 
         public async Task RefreshAsync()
         {
             if (!_webViewReady) { return; }
+
+            // The user may have opened another solution since the last load.
+            CliBridge.WorkingDirectory = await GetSolutionDirectoryAsync();
 
             Utilities.OutputLogger.Log($"Loading view: {_currentView}");
 
@@ -586,6 +616,15 @@ namespace AIEngineeringFluency.ToolWindow
                         case "usageWebviewReady":
                         case "usageWebviewTrace":
                         case "extensionPointAction":
+                        // Usage view notices with no visible control behind them here: tab-visit
+                        // telemetry, the loading-state probe, the "insight seen" marker posted on
+                        // opening the Insights tab, the session-column preference (applies for the
+                        // life of the page; not persisted) and tool-curation tracing.
+                        case "viewTabOpened":
+                        case "queryStatsLoading":
+                        case "insightAction":
+                        case "saveSessionColumnSettings":
+                        case "traceUsageCuration":
                             break;
 
                         // Diagnostics view: handshakes and notices for VS Code features this host
