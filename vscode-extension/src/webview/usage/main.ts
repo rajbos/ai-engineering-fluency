@@ -1,5 +1,5 @@
 // Usage Analysis webview
-import { el, setHtml } from '../shared/domUtils';
+import { el, isHiddenByHost, setHtml } from '../shared/domUtils';
 import { createPeriodSelector, PERIOD_LABELS, type Period } from '../shared/periodSelector';
 import { navButtonsHtml } from '../shared/buttonConfig';
 import { wireNavButtons } from '../shared/navButtons';
@@ -1385,7 +1385,9 @@ function handleRecentSessionsLoaded(message: HostMessage): void {
 }
 
 function replaceRecentSessionsCache(raw: unknown): void {
-	for (const period of RECENT_SESSION_PERIODS) {
+	// Every cached look-back goes, including ones the payload does not carry (the desktop app loads
+	// "Last 90 days" on demand), so a selected one is requested again against the fresh stats.
+	for (const period of Object.keys(recentSessionsCache)) {
 		delete recentSessionsCache[period];
 	}
 	const buckets = sanitizeRecentSessionBuckets(raw);
@@ -2502,7 +2504,13 @@ function setupGroupTabs(): void {
 			if (group.tabs.includes(activeTab)) { return; }
 			const remembered = lastTabPerGroup[group.id];
 			const candidates = remembered ? [remembered, ...group.tabs] : group.tabs;
-			const nextTab = candidates.find(tab => document.getElementById(`tab-panel-${tab}`));
+			// Skip a tab the host hides (the desktop app hides Repository PRs and Cloud Agent), or the
+			// group would open onto a panel nobody can see.
+			const nextTab = candidates.find(tab => {
+				if (!document.getElementById(`tab-panel-${tab}`)) { return false; }
+				const tabButton = document.querySelector<HTMLElement>(`.tab-button[data-tab="${tab}"]`);
+				return !tabButton || !isHiddenByHost(tabButton);
+			});
 			if (nextTab) { activateUsageTab(nextTab); }
 		});
 	});
@@ -3530,7 +3538,7 @@ async function copyCorrectionPrompt(button: HTMLButtonElement, prompt: string): 
 }
 
 function handleCorrectionPromptButtonClick(target: HTMLElement): boolean {
-	const askCopilotButton = target.closest<HTMLButtonElement>('button.correction-ask-copilot');
+	const askCopilotButton = target.closest<HTMLButtonElement>('.correction-ask-copilot');
 	if (askCopilotButton) {
 		const repository = askCopilotButton.getAttribute('data-correction-repo');
 		const prompt = repository ? buildCorrectionPromptForRepo(repository) : null;
@@ -3673,20 +3681,38 @@ function _handleCurationBtnClick(btn: HTMLButtonElement): void {
 		if (filePath) { vscode.postMessage({ command: 'openFile', path: filePath }); }
 	} else if (command === 'openFileFromList') {
 		_postOpenFileFromList(btn.getAttribute('data-paths'));
-	} else if (command === 'manageExtension') {
-		const extensionId = btn.getAttribute('data-extension-id');
-		if (extensionId) { vscode.postMessage({ command: 'manageExtension', extensionId }); }
-	} else if (command === 'openAgentPlugins') {
-		const pluginName = btn.getAttribute('data-plugin-name') ?? '';
-		vscode.postMessage({ command: 'openAgentPlugins', pluginName });
-	} else {
-		vscode.postMessage({ command });
 	}
+}
+
+function _postManageExtension(btn: HTMLButtonElement): void {
+	const extensionId = btn.getAttribute('data-extension-id');
+	if (extensionId) { vscode.postMessage({ command: 'manageExtension', extensionId }); }
+}
+
+function _postOpenAgentPlugins(btn: HTMLButtonElement): void {
+	const pluginName = btn.getAttribute('data-plugin-name') ?? '';
+	vscode.postMessage({ command: 'openAgentPlugins', pluginName });
+}
+
+function _postOpenToolPicker(_btn: HTMLButtonElement): void {
+	vscode.postMessage({ command: 'openToolPicker' });
+}
+
+function _postSearchMcpExtensions(_btn: HTMLButtonElement): void {
+	vscode.postMessage({ command: 'searchMcpExtensions' });
 }
 
 function handleCurationClick(event: Event, section: HTMLElement): void {
 	const target = event.target;
 	if (!(target instanceof Element)) { return; }
+	const manageExtensionBtn = target.closest<HTMLButtonElement>('.curation-manage-extension-btn');
+	if (manageExtensionBtn) { _postManageExtension(manageExtensionBtn); return; }
+	const agentPluginsBtn = target.closest<HTMLButtonElement>('.curation-agent-plugins-btn');
+	if (agentPluginsBtn) { _postOpenAgentPlugins(agentPluginsBtn); return; }
+	const toolPickerBtn = target.closest<HTMLButtonElement>('.curation-tool-picker-btn');
+	if (toolPickerBtn) { _postOpenToolPicker(toolPickerBtn); return; }
+	const searchMcpBtn = target.closest<HTMLButtonElement>('.curation-search-mcp-btn');
+	if (searchMcpBtn) { _postSearchMcpExtensions(searchMcpBtn); return; }
 	const button = target.closest<HTMLButtonElement>('.curation-file-btn');
 	if (button) { _handleCurationBtnClick(button); }
 }
@@ -4662,7 +4688,7 @@ function buildUnknownMcpToolsBannerHtml(stats: UsageAnalysisStats): string {
 		const editors = formatToolEditors(tool, stats.toolCallsByEditor);
 		if (editors) { countParts.push(editors); }
 		const countHtml = countParts.length > 0 ? `<span style="color:var(--text-muted);"> (${escapeHtml(countParts.join(' | '))})</span>` : '';
-		const suppressBtn = `<button data-suppress-tool="${escapeHtml(tool)}" title="Suppress this tool from the unknown list" style="background:none; border:none; cursor:pointer; padding:0 2px; color:var(--text-muted); font-size:11px; line-height:1;" aria-label="Suppress ${escapeHtml(tool)}">🔇</button>`;
+		const suppressBtn = `<button class="suppress-tool-btn" data-suppress-tool="${escapeHtml(tool)}" title="Suppress this tool from the unknown list" style="background:none; border:none; cursor:pointer; padding:0 2px; color:var(--text-muted); font-size:11px; line-height:1;" aria-label="Suppress ${escapeHtml(tool)}">🔇</button>`;
 		return `<span style="display:inline-flex; align-items:center; gap:4px; padding:2px 6px; background:var(--bg-primary); border:1px solid var(--border-color); border-radius:3px; font-family:monospace; font-size:11px;">${escapeHtml(tool)}${countHtml}${suppressBtn}</span>`;
 	}).join(' ');
 	return `
@@ -6061,6 +6087,7 @@ function buildCopilotSectionElement(failedChecks: RepoHygieneCheck[], workspaceP
 	copilotText.setAttribute('style', 'font-size: 11px; color: var(--text-secondary); flex: 1;');
 	copilotText.textContent = 'Let Copilot help you fix the identified issues in this repository.';
 	const copilotBtn = document.createElement('vscode-button');
+	copilotBtn.className = 'hygiene-ask-copilot-btn';
 	copilotBtn.setAttribute('style', 'min-width: 180px;');
 	copilotBtn.textContent = '🤖 Ask Copilot to Improve';
 	copilotBtn.addEventListener('click', () => {

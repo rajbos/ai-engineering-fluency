@@ -35,6 +35,16 @@ namespace AIEngineeringFluency.ToolWindow
         /// <summary>Id of the payload script currently registered with WebView2, if any.</summary>
         private string? _payloadScriptId;
 
+        /// <summary>Counts page loads, so one that a newer load overtook can tell and step aside.</summary>
+        private int _htmlNavigationRequest;
+
+        /// <summary>
+        /// Counts view changes. Every load that waits on the CLI takes a token before the fetch
+        /// and shows its result only while that token is still current, so data that arrives
+        /// after the user moved on never pulls them back.
+        /// </summary>
+        private readonly Utilities.ViewGeneration _viewGeneration = new Utilities.ViewGeneration();
+
         public TokenTrackerControl()
         {
             InitializeComponent();
@@ -102,7 +112,7 @@ namespace AIEngineeringFluency.ToolWindow
 
                 // Run the CLI in the open solution's folder so workspace-scoped scans (tool
                 // curation's MCP config and skills) look at this solution, not devenv's cwd.
-                CliBridge.WorkingDirectory = await GetSolutionDirectoryAsync();
+                await SyncSolutionDirectoryAsync();
 
                 // Warm all CLI caches in one shot via `all --json` before loading any view.
                 // Individual view calls that follow will return from in-memory cache.
@@ -146,6 +156,30 @@ namespace AIEngineeringFluency.ToolWindow
             return null;
         }
 
+        /// <summary>
+        /// Points the CLI at the currently open solution. When that is a different folder than
+        /// last time, the cached Usage page is dropped with it: its tool curation describes the
+        /// previous solution.
+        /// </summary>
+        private async Task SyncSolutionDirectoryAsync()
+        {
+            var directory  = await GetSolutionDirectoryAsync();
+            var generation = CliBridge.WorkingDirectoryGeneration;
+            CliBridge.WorkingDirectory = directory;
+            if (CliBridge.WorkingDirectoryGeneration != generation) { _viewHtmlCache.Remove("usage"); }
+        }
+
+        /// <summary>
+        /// Caches a rendered page. The Usage page is skipped when the solution changed while
+        /// its data was being fetched (<paramref name="generation"/> was captured before the
+        /// fetch), so an older load or background preload cannot restore a stale page.
+        /// </summary>
+        private void CacheViewHtml(string view, string html, int generation)
+        {
+            if (view == "usage" && generation != CliBridge.WorkingDirectoryGeneration) { return; }
+            _viewHtmlCache[view] = html;
+        }
+
         // ── Public API ─────────────────────────────────────────────────────────
 
         public async Task RefreshAsync()
@@ -153,7 +187,7 @@ namespace AIEngineeringFluency.ToolWindow
             if (!_webViewReady) { return; }
 
             // The user may have opened another solution since the last load.
-            CliBridge.WorkingDirectory = await GetSolutionDirectoryAsync();
+            await SyncSolutionDirectoryAsync();
 
             Utilities.OutputLogger.Log($"Loading view: {_currentView}");
 
@@ -164,22 +198,39 @@ namespace AIEngineeringFluency.ToolWindow
             FallbackText.Text       = "Loading…";
             FallbackText.Visibility = Visibility.Visible;
 
+            // Taken together and before the fetch, which can take minutes: the view this load is
+            // for, and the token that tells afterwards whether the user has navigated since.
+            var view           = _currentView;
+            var viewGeneration = _viewGeneration.Current;
+
             try
             {
-                var statsJson = await FetchStatsJsonAsync(_currentView);
-                var html      = BuildViewHtml(_currentView, statsJson);
+                var generation = CliBridge.WorkingDirectoryGeneration;
+                var statsJson  = await FetchStatsJsonAsync(view);
+                var html       = BuildViewHtml(view, statsJson);
 
                 // Store in cache so subsequent navigations to this view are instant
-                _viewHtmlCache[_currentView] = html;
+                CacheViewHtml(view, html, generation);
 
-                await NavigateToHtmlAsync(_currentView, html);
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                if (!_viewGeneration.IsCurrent(viewGeneration))
+                {
+                    // The user opened another view while this one loaded. The fresh page stays
+                    // cached for their next visit; the view they are on now is left alone.
+                    Utilities.OutputLogger.Log($"View '{view}' loaded after the user moved on; cached, not shown");
+                    return;
+                }
+
+                await NavigateToHtmlAsync(view, html);
                 FallbackText.Visibility = Visibility.Collapsed;
-                Utilities.OutputLogger.Log($"View loaded: {_currentView}");
+                Utilities.OutputLogger.Log($"View loaded: {view}");
             }
             catch (Exception ex)
             {
-                Utilities.OutputLogger.LogError($"RefreshAsync: failed to load view '{_currentView}'", ex);
+                Utilities.OutputLogger.LogError($"RefreshAsync: failed to load view '{view}'", ex);
                 await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                // An error for a view the user has left must not cover the one they are on.
+                if (!_viewGeneration.IsCurrent(viewGeneration)) { return; }
                 FallbackText.Text = $"Error loading token data:\n{ex.Message}";
             }
         }
@@ -193,6 +244,7 @@ namespace AIEngineeringFluency.ToolWindow
             Utilities.OutputLogger.Log($"Resetting view (was: {_currentView}) → details");
             _viewHtmlCache.Clear(); // discard all cached HTML so next navigation fetches fresh data
             _viewPayloadScripts.Clear();
+            _viewGeneration.Advance();
             _currentView = "details";
             await RefreshAsync();
 
@@ -218,8 +270,9 @@ namespace AIEngineeringFluency.ToolWindow
                 try
                 {
                     Utilities.OutputLogger.Log($"Background preloading view: {view}");
-                    var statsJson = await FetchStatsJsonAsync(view);
-                    _viewHtmlCache[view] = ThemedHtmlBuilder.Build(view, statsJson);
+                    var generation = CliBridge.WorkingDirectoryGeneration;
+                    var statsJson  = await FetchStatsJsonAsync(view);
+                    CacheViewHtml(view, ThemedHtmlBuilder.Build(view, statsJson), generation);
                     Utilities.OutputLogger.Log($"Background preloaded view: {view}");
                 }
                 catch (Exception ex)
@@ -425,24 +478,47 @@ namespace AIEngineeringFluency.ToolWindow
         /// <summary>
         /// Runs (or joins) the Work view's CLI scan and posts the result to the page, which shows
         /// its own "scanning" state meanwhile. The scan can take minutes on a long history, so the
-        /// result is dropped when the user has moved to another view; it stays in the CLI bridge's
-        /// cache for the next visit.
+        /// view-generation token is taken before it starts and a result that arrives after the
+        /// user has navigated is dropped, including when they are back on the Work view (that
+        /// page asks again with its own <c>ready</c> and joins the same scan). The result stays
+        /// in the CLI bridge's cache either way.
         /// </summary>
         private async Task PostWorkItemsDataAsync()
         {
-            var raw = await CliBridge.GetWorkItemsJsonAsync();
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            var generation = _viewGeneration.Current;
+
+            string? raw = null;
+            try
+            {
+                raw = await CliBridge.GetWorkItemsJsonAsync();
+            }
+            catch (Exception ex)
+            {
+                // Starting the bundled exe can throw (blocked or missing); the page shows its error state.
+                Utilities.OutputLogger.LogError("Work view: fetching data failed", ex);
+            }
             await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
 
             // The cached page was built before the scan finished; rebuild it on the next visit.
             _viewHtmlCache.Remove("work-items");
-            if (!_webViewReady || _currentView != "work-items") { return; }
+            _viewPayloadScripts.Remove("work-items");
+            if (!_webViewReady || !_viewGeneration.IsCurrent(generation) || _currentView != "work-items")
+            {
+                Utilities.OutputLogger.Log("Work view: data arrived after the user moved on; not posted");
+                return;
+            }
             WebView.CoreWebView2.PostWebMessageAsJson(CliBridge.BuildWorkItemsDataMessage(raw));
         }
 
         /// <summary>Shows loading overlay, changes the current view, then refreshes.</summary>
         private async Task NavigateToViewAsync(string view)
         {
+            _viewGeneration.Advance();
             _currentView = view;
+
+            // A solution opened since the Usage page was rendered makes that page stale.
+            if (view == "usage") { await SyncSolutionDirectoryAsync(); }
 
             // If we have cached HTML for this view, render it instantly without hitting the CLI
             if (_viewHtmlCache.TryGetValue(view, out var cachedHtml))
@@ -484,6 +560,7 @@ namespace AIEngineeringFluency.ToolWindow
         private async Task NavigateToHtmlAsync(string view, string html)
         {
             await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            var request = ++_htmlNavigationRequest;
             if (_payloadScriptId != null)
             {
                 WebView.CoreWebView2.RemoveScriptToExecuteOnDocumentCreated(_payloadScriptId);
@@ -491,24 +568,43 @@ namespace AIEngineeringFluency.ToolWindow
             }
             if (_viewPayloadScripts.TryGetValue(view, out var payloadScript))
             {
-                _payloadScriptId = await WebView.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(payloadScript);
+                // Registering is asynchronous, so another load can start (and finish) meanwhile.
+                // That newer load wins: this one withdraws its script, which the newer load could
+                // not have removed because its id was not known yet, and leaves the page alone.
+                var scriptId = await WebView.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(payloadScript);
+                if (request != _htmlNavigationRequest)
+                {
+                    WebView.CoreWebView2.RemoveScriptToExecuteOnDocumentCreated(scriptId);
+                    return;
+                }
+                _payloadScriptId = scriptId;
             }
             WebView.CoreWebView2.NavigateToString(html);
         }
 
         /// <summary>
         /// Opens the Efficiency view. Its data comes from a separate, slower CLI command than the
-        /// other views (twelve weeks of analyzed sessions), so it is fetched on first use
+        /// other views (about three months of analyzed sessions), so it is fetched on first use
         /// rather than preloaded, and when it cannot be fetched the current view stays on screen.
         /// </summary>
         private async Task ShowEfficiencyAsync()
         {
             if (!_viewHtmlCache.ContainsKey("efficiency"))
             {
-                var requestedFrom = _currentView;
+                var generation = _viewGeneration.Current;
                 await ShowLoadingOverlayAsync();
-                var json = await CliBridge.GetEfficiencyJsonAsync();
-                if (_currentView != requestedFrom)
+                string? json = null;
+                try
+                {
+                    json = await CliBridge.GetEfficiencyJsonAsync();
+                }
+                catch (Exception ex)
+                {
+                    // Starting the bundled exe can throw (blocked or missing); treated as no data.
+                    Utilities.OutputLogger.LogError("Efficiency view: fetching data failed", ex);
+                }
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                if (!_viewGeneration.IsCurrent(generation))
                 {
                     // The fetch can take minutes; the user has since opened another view.
                     Utilities.OutputLogger.Log("Efficiency view: data arrived after the user moved on; not switching views");
@@ -759,6 +855,16 @@ namespace AIEngineeringFluency.ToolWindow
                         case "saveSessionColumnSettings":
                         case "traceUsageCuration":
                             break;
+
+                        // Recent Sessions asks for a period the payload did not carry. The periods
+                        // the CLI cannot supply are removed from the dropdown (ThemedHtmlBuilder),
+                        // so this is unexpected: log it instead of answering.
+                        case "loadRecentSessions":
+                        {
+                            var period = root.TryGetProperty("period", out var periodProp) && periodProp.ValueKind == JsonValueKind.String ? periodProp.GetString() : "(none)";
+                            Utilities.OutputLogger.LogWarning($"Recent Sessions: period '{period}' is not in the CLI payload; not loaded");
+                            break;
+                        }
 
                         // Diagnostics view: handshakes and notices for VS Code features this host
                         // does not have (What's New reveals, the stats-loading banner).

@@ -13,7 +13,7 @@ import { findRepositoryRemoteForFolder, resolveExactWorkspacePath } from '../../
 import { resolveFileUri } from '../../src/workspacePathResolver';
 import { calculateEstimatedCost, NANO_AIU_TO_DOLLARS } from '../../src/tokenEstimation';
 import { toLocalDayKey } from '../../src/utils/dayKeys';
-import type { AgenticTrendPoint, CustomizationFileEntry, DailyRollupEntry, DailyTokenStats, DetailedStats, ScheduledTaskDefinition, SessionFileCache, SessionUsageAnalysis, UsageAnalysisStats, WorkspaceCustomizationMatrix, TodaySessionSummary } from '../../src/types';
+import type { AgenticTrendPoint, CustomizationFileEntry, DailyRollupEntry, DailyTokenStats, DetailedStats, ScheduledTaskDefinition, SessionFileCache, SessionUsageAnalysis, UsageAnalysisStats, WorkspaceCustomizationMatrix, TodaySessionSummary, ChartTimeWindow } from '../../src/types';
 import { analyzeSessionUsage, mergeUsageAnalysis } from '../../src/usageAnalysis';
 import { createEmptyUsageAnalysisPeriod } from '../../src/usageAnalysisMerge';
 import { activeSessionDays, addSessionToDailyStats, scaleModelUsage, sortedDailyStats, sessionLocFromUsageAnalysis } from '../../src/statsHelpers';
@@ -29,7 +29,7 @@ import { buildRecentSessionBuckets, type RecentSessionBucketItem } from '../../s
 import { groupWorkspaces, groupFolders, stripWindowsLongPathPrefix, type WorkspaceGroup, type WorkspaceGroupingProbes, type WorkspaceUsageEntry } from '../../src/workspaceGrouping';
 import { buildWorkspaceCustomization, type WorkspaceCustomization } from '../../src/customizationMatrix';
 import { prefetchWorkspaceGroupingProbes } from '../../src/workspaceGroupingProbes';
-import { getTimeWindowStartDate } from '../../src/timeWindows';
+import { getTimeWindowStartDate, getTimeWindowStartDayKey } from '../../src/timeWindows';
 import { last30DaysStartKey as sharedLast30DaysStartKey, lastActiveDayKey, sessionContributesToTotals, sessionCountsAsSession } from '../../src/sessionCounting';
 import { buildRepeatedTaskReport, scheduledRunOf, type RepeatedTaskSessionSource } from '../../src/repeatedTasks';
 import { automationRunName, CopilotAutomationRunsAccess, getCopilotAppDataDbPath } from '../../src/copilotAutomationRuns';
@@ -263,6 +263,7 @@ export async function buildWorkspaceCustomizationForSessions(
 	sessionFiles: string[],
 	probes?: WorkspaceGroupingProbes,
 	now: Date = new Date(),
+	extraWorkspaceFolders: readonly string[] = [],
 ): Promise<WorkspaceCustomization | undefined> {
 	const claudeBasePath = path.join(os.homedir(), '.claude', 'projects');
 	// The extension's last-30-days window (30 calendar dates including today), from the shared helper.
@@ -278,6 +279,19 @@ export async function buildWorkspaceCustomizationForSessions(
 		if (!workspace) { continue; }
 		// Normalised like the extension's trackWorkspaceForSession(), so both feed the grouping the same keys.
 		entries.push({ path: path.normalize(stripWindowsLongPathPrefix(workspace.path)), sessionCount: 1, interactionCount: interactions, repository: workspace.repository });
+	}
+	// Folders the host named explicitly (`--workspace`, e.g. the open JetBrains project, whose
+	// sessions record no workspace): listed with no sessions of their own unless a session
+	// already resolved to the same folder, where the grouping merges them.
+	for (const folder of extraWorkspaceFolders) {
+		const normalized = path.normalize(stripWindowsLongPathPrefix(folder));
+		if (entries.some(e => e.path === normalized)) { continue; }
+		const repository = await withErrorRecovery(
+			() => findRepositoryRemoteForFolder(normalized),
+			undefined,
+			`buildCustomizationMatrix repository(${normalized})`
+		);
+		entries.push({ path: normalized, sessionCount: 0, interactionCount: 0, ...(repository ? { repository } : {}) });
 	}
 	if (entries.length === 0) { return undefined; }
 
@@ -762,6 +776,66 @@ export async function calculateDetailedStats(
 	};
 }
 
+/** One row of the Usage Analysis session tables (Today and Recent Sessions), from a parsed and analysed session. */
+function buildSessionListSummary(file: string, data: SessionData, analysis: SessionUsageAnalysis, activeAt: Date): TodaySessionSummary {
+	let inputTokens = 0, outputTokens = 0, cachedTokens = 0;
+	for (const usage of Object.values(data.modelUsage)) {
+		inputTokens += usage.inputTokens;
+		outputTokens += usage.outputTokens;
+		cachedTokens += usage.cachedReadTokens ?? 0;
+	}
+	return {
+		title: null,
+		filePath: file,
+		interactions: data.interactions,
+		toolCalls: analysis.toolCalls.total,
+		inputTokens,
+		outputTokens,
+		thinkingTokens: data.thinkingTokens ?? 0,
+		cachedTokens,
+		totalTokens: data.tokens,
+		estimatedCost: calculateEstimatedCost(data.modelUsage, modelPricing),
+		editor: data.editorSource,
+		models: Object.keys(data.modelUsage),
+		// The same activity time the period buckets use, so a WAL-backed session
+		// counted in today's totals is also shown, and bucketed, as active today.
+		lastActivity: activeAt.toISOString(),
+		...(analysis.sessionDuration?.totalDurationMs !== undefined ? { durationMs: analysis.sessionDuration.totalDurationMs } : {}),
+		...(analysis.sessionDuration?.activeDurationMs !== undefined ? { activeDurationMs: analysis.sessionDuration.activeDurationMs } : {}),
+	};
+}
+
+/**
+ * Session rows for a Recent Sessions look-back that `calculateUsageAnalysisStats` does not bucket
+ * (it keeps last 7 days, last 30 days and the current month): every session whose events end on or
+ * after the start of `period`, most interactions first, selected by the same rule as the buckets.
+ * The extension answers its `loadRecentSessions` request with the same rows.
+ */
+export async function calculateRecentSessionSummaries(sessionFiles: string[], period: ChartTimeWindow, now: Date = new Date()): Promise<TodaySessionSummary[]> {
+	const start = getTimeWindowStartDate(period, now);
+	if (!start) { return []; }
+	const startKey = getTimeWindowStartDayKey(period, now);
+	const items: RecentSessionBucketItem<TodaySessionSummary>[] = [];
+	for (const file of sessionFiles) {
+		try {
+			const stats = await statSessionFile(file);
+			const activity = createSessionActivityLookup(file);
+			const activeAt = await sessionActivityTime(activity, stats.mtime);
+			if (activeAt < start) { continue; }
+			const version = await sessionVersion(file, stats, () => activity.lastActivity());
+			const { analysis } = await analyzeSessionUsageShared(file, version);
+			const data = await processSessionFileAtVersion(file, false, version);
+			if (!data || data.interactions <= 0) { continue; }
+			const dayKey = lastActiveDayKey(Object.keys(data.dailyFractions).filter(k => (data.dailyFractions[k] ?? 0) > 0)) ?? toLocalDayKey(activeAt);
+			if (dayKey < startKey) { continue; }
+			items.push({ activityKey: dayKey, interactions: data.interactions, value: buildSessionListSummary(file, data, analysis, activeAt) });
+		} catch {
+			// Skip files that can't be processed
+		}
+	}
+	return items.sort((a, b) => b.interactions - a.interactions).map(item => item.value);
+}
+
 /** Options for calculateUsageAnalysisStats. */
 export interface UsageAnalysisOptions {
 	/**
@@ -854,25 +928,7 @@ export async function calculateUsageAnalysisStats(sessionFiles: string[], option
 					outputTokens += usage.outputTokens;
 					cachedTokens += usage.cachedReadTokens ?? 0;
 				}
-				sessionSummary = {
-					title: null,
-					filePath: file,
-					interactions: data.interactions,
-					toolCalls: analysis.toolCalls.total,
-					inputTokens,
-					outputTokens,
-					thinkingTokens: data.thinkingTokens ?? 0,
-					cachedTokens,
-					totalTokens: data.tokens,
-					estimatedCost: calculateEstimatedCost(data.modelUsage, modelPricing),
-					editor: data.editorSource,
-					models: Object.keys(data.modelUsage),
-					// The same activity time the period buckets use, so a WAL-backed session
-					// counted in today's totals is also shown, and bucketed, as active today.
-					lastActivity: activeAt.toISOString(),
-					...(analysis.sessionDuration?.totalDurationMs !== undefined ? { durationMs: analysis.sessionDuration.totalDurationMs } : {}),
-					...(analysis.sessionDuration?.activeDurationMs !== undefined ? { activeDurationMs: analysis.sessionDuration.activeDurationMs } : {}),
-				};
+				sessionSummary = buildSessionListSummary(file, data, analysis, activeAt);
 				recentSessionItems.push({
 					activityKey: dayKey,
 					interactions: data.interactions,
@@ -1100,7 +1156,10 @@ export class ViewStatsCancelledError extends Error {
  *
  * `enrichSince` bounds the enrichment as {@link DailyStatsOptions.enrichSince} does for the
  * Chart: older sessions take the lean parse. Pass {@link efficiencyEnrichCutoff} (or earlier),
- * so every session inside the `weeksBack` behaviour window is still enriched.
+ * so every session inside the `weeksBack` behaviour window is still enriched. Unlike the Chart
+ * walk, an older session also drops any view attributes an earlier, wider run left in the
+ * session cache: the Efficiency ratios divide a day's cost by its measured lines and turns, so
+ * a day where only some sessions happen to be measured would read as better than it was.
  */
 export async function calculateViewStats(sessionFiles: string[], verbose = false, weeksBack = EFFICIENCY_BEHAVIOR_WEEKS, options: { isCancelled?: () => boolean; enrichSince?: Date } = {}): Promise<{
 	dailyStats: DailyTokenStats[];
@@ -1113,7 +1172,7 @@ export async function calculateViewStats(sessionFiles: string[], verbose = false
 	const isCancelled = () => (cancelled ||= options.isCancelled?.() ?? false);
 	if (isCancelled()) { throw new ViewStatsCancelledError(); }
 	const walkCache = createSessionAttributesCache();
-	const sessions = await runWithConcurrency(sessionFiles, async (file) => (isCancelled() ? null : processSessionFileWithinWindow(file, verbose, options.enrichSince, walkCache)));
+	const sessions = await runWithConcurrency(sessionFiles, async (file) => (isCancelled() ? null : processSessionFileWithinWindow(file, verbose, options.enrichSince, walkCache, true)));
 	if (isCancelled()) { throw new ViewStatsCancelledError(); }
 	return {
 		dailyStats: dailyStatsFromSessions(sessions),
@@ -1122,14 +1181,22 @@ export async function calculateViewStats(sessionFiles: string[], verbose = false
 }
 
 /**
- * Start of the Efficiency view's behaviour window: local midnight `weeksBack` weeks ago, the
- * same day {@link calculateViewStats} keeps session inputs from. Enriching only sessions active
- * since then leaves the view's default 12-week trends, month-vs-month and attribution complete;
- * older days keep exact tokens, cost and sessions (for the 6-month and 1-year ranges) but carry
- * no behaviour signals (lines, retries, apply rate, per-model efficiency).
+ * Days covered by the widest window the Efficiency view's Models and Compare tabs offer
+ * ("Last 90 days", resolveModelCompareWindow's `last90`).
+ */
+export const EFFICIENCY_COMPARE_MAX_DAYS = 90;
+
+/**
+ * Start of the window the bounded Efficiency walk enriches: local midnight at the start of the
+ * `weeksBack` behaviour window ({@link calculateViewStats} keeps session inputs from that day)
+ * or of the Models/Compare tabs' 90-day window, whichever is earlier. Enriching only sessions
+ * active since then leaves the default 12-week trends, month-vs-month, attribution and every
+ * model/editor comparison window complete; older days keep exact tokens, cost and sessions
+ * (for the 6-month and 1-year ranges) but carry no behaviour signals (lines, retries, apply
+ * rate, per-model efficiency).
  */
 export function efficiencyEnrichCutoff(now: Date = new Date(), weeksBack = EFFICIENCY_BEHAVIOR_WEEKS): Date {
-	return new Date(now.getFullYear(), now.getMonth(), now.getDate() - weeksBack * 7);
+	return new Date(now.getFullYear(), now.getMonth(), now.getDate() - Math.max(weeksBack * 7, EFFICIENCY_COMPARE_MAX_DAYS));
 }
 
 /**
@@ -1168,13 +1235,19 @@ export async function calculateDailyStats(sessionFiles: string[], verbose = fals
 	return dailyStatsFromSessions(await runWithConcurrency(sessionFiles, async (file) => processSessionFileWithinWindow(file, verbose, options.enrichSince, walkCache)));
 }
 
-/** The view parse for a session modified since `enrichSince` (or always, without it), else the lean parse. */
-async function processSessionFileWithinWindow(filePath: string, verbose: boolean, enrichSince: Date | undefined, walkCache: SessionAttributesCache): Promise<SessionData | null> {
+/**
+ * The view parse for a session modified since `enrichSince` (or always, without it), else the
+ * lean parse. The lean parse can come back from the session cache still carrying view attributes
+ * from an earlier enrichment; `stripOlder` returns it without them, so what an out-of-window
+ * session contributes does not depend on which commands ran before.
+ */
+async function processSessionFileWithinWindow(filePath: string, verbose: boolean, enrichSince: Date | undefined, walkCache: SessionAttributesCache, stripOlder = false): Promise<SessionData | null> {
 	if (enrichSince) {
 		let modified: Date | undefined;
 		try { modified = (await statSessionFile(filePath)).mtime; } catch { /* processSessionFile reports it */ }
 		if (!modified || !(await isSessionActiveSince(createSessionActivityLookup(filePath), modified, enrichSince))) {
-			return processSessionFile(filePath, verbose);
+			const lean = await processSessionFile(filePath, verbose);
+			return lean && stripOlder ? withoutViewAttributes(lean) : lean;
 		}
 	}
 	return processSessionFileForViews(filePath, verbose, walkCache);

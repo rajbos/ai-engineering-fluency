@@ -2,12 +2,16 @@ import { app, BrowserWindow, Tray, Menu, clipboard, ipcMain, nativeTheme, protoc
 import * as path from 'path';
 import * as fs from 'fs';
 import { randomBytes } from 'crypto';
-import { buildDiagnosticReport, buildPanelHtml as buildPanelPage, buildPanelUpdate as buildPanelUpdatePayload, computeFluencyScore, teamServerDiagnostics, sessionEditorName, VSCODE_THEME_VARS, PANEL_ASSET_PREFIX, type PanelHost, type PanelDataSource, type PanelId } from './panelPage';
+import { buildDiagnosticReport, buildPanelHtml as buildPanelPage, buildPanelUpdate as buildPanelUpdatePayload, computeFluencyScore, evaluateHostInsights, teamServerDiagnostics, sessionEditorName, VSCODE_THEME_VARS, PANEL_ASSET_PREFIX, type PanelHost, type PanelDataSource, type PanelId } from './panelPage';
 import { canPushPanelUpdate, panelPageUrl } from './panelUpdate';
 import { readPanelSnapshot, serializePanelSnapshot, writePanelSnapshot } from './panelSnapshot';
 import { panelReadiness, slotStateOf, type DataSlot, type PanelReadiness } from './panelReadiness';
 import { handlePanelWindowOpen, openExternalIfAllowed, shouldBlockPanelNavigation } from './navigationPolicy';
-import { checkLocalPath, checkOpenFilePath, collectConfigFilePaths, isFromWindowMainFrame, parseCopyText, parseWebviewMessage } from './ipcGuards';
+import { checkLocalPath, checkOpenFilePath, checkOpenFilePaths, collectConfigFilePaths, isFromWindowMainFrame, parseCopyText, parseInsightAction, parseRecentSessionsPeriod, parseWebviewMessage, type RecentSessionsPeriod } from './ipcGuards';
+import { readHostState, sanitizeDetailsSortSettings, sanitizeSessionColumnSettings, withDismissedTip, writeHostState, type HostState } from './hostState';
+import { insightCommandTarget, usageTabMessage } from './insightCommands';
+import { SHARE_TEXT, parsePngDataUrl, saveShareCard, shareUrlFor } from './shareCard';
+import { applyInsightAction } from '../../src/insightsEngine';
 import { checkForUpdates, getUpdateState, installUpdate, startUpdateChecks } from './updater';
 import { DesktopTeamServerSync, isGitHubSignInConfigured, type TeamServerStatus } from './teamServer';
 import { buildTeamServerPageHtml } from './teamServerPage';
@@ -23,14 +27,15 @@ import {
     loadCache,
     saveCache,
 } from '../../cli/src/helpers';
-import { createJobQueue, type JobChild, type JobName, type JobResults } from './jobProtocol';
+import { JobCancelledError, createJobQueue, type JobChild, type JobName, type JobRequest, type JobResults } from './jobProtocol';
+import { REPO_HEATMAP_CACHE_FILE } from './repoHeatmapJob';
 import { startEventLoopMonitor, type EventLoopMonitor } from '../../src/utils/eventLoopMonitor';
 import { createBusyTracker } from '../../src/utils/busyTracker';
 import { CLICK_LATENCY_LOG_THRESHOLD_MS, clickLatencyMs, createResponsivenessStats, formatStall, parseInputDelayReport, parseInputObserverStatus } from './responsiveness';
 import { setCopilotCliOtelLogger, setCopilotCliOtelSnapshotPath } from '../../src/copilotCliOtel';
 import { getExtensionOtelIndexSnapshotPaths, type ExtensionStorageEnv } from '../../src/extensionSessionCache';
 import * as os from 'os';
-import type { DailyTokenStats, DetailedStats, UsageAnalysisStats, WorkspaceCustomizationMatrix } from '../../src/types';
+import type { DailyTokenStats, DetailedStats, TodaySessionSummary, UsageAnalysisStats, WorkspaceCustomizationMatrix } from '../../src/types';
 import type { EfficiencySessionInput } from '../../src/efficiencyAnalysis';
 import { getEnvironmentalMethodologySourceUrl } from '../../src/environmentalImpact';
 import { toLocalDayKey } from '../../src/utils/dayKeys';
@@ -120,6 +125,10 @@ let cachedChartPayload: object | null = null;
 // Session-derived inputs behind both the Chart and Efficiency payloads, from one session walk.
 let cachedViewStats: ViewStats | null = null;
 let cachedEfficiencyPayload: object | null = null;
+// Work Items and Repository Heatmap data, built in the job worker. Not held across a refresh: their
+// views have no "still loading" banner, so a panel opened after one rebuilds behind the loader.
+let cachedWorkItemsPayload: object | null = null;
+let cachedRepoHeatmapPayload: object | null = null;
 // The last complete whole-history results, kept when a refresh clears the caches above. A panel
 // opened while they are rebuilt shows these at once under the "still loading" banner, like the
 // VS Code extension, instead of the full-screen loader (panelReadiness.ts). A launch starts from
@@ -445,9 +454,9 @@ const jobQueue = createJobQueue(
     },
 );
 
-function runJobInChild<N extends JobName>(job: N, files: string[]): Promise<JobResults[N]> {
+function runJobInChild<N extends JobName>(job: N, files: string[], extra: Pick<JobRequest, 'repoHeatmapCachePath'> = {}): Promise<JobResults[N]> {
     const otel = otelSnapshotConfig();
-    return jobQueue.run({ type: 'run', job, files, otelSnapshotPath: otel.file, otelSeedPaths: otel.seedFrom }).promise;
+    return jobQueue.run({ type: 'run', job, files, otelSnapshotPath: otel.file, otelSeedPaths: otel.seedFrom, ...extra }).promise;
 }
 
 /** Stops every queued and running job: its data was replaced (a refresh) or the app is quitting. */
@@ -493,6 +502,48 @@ async function loadEfficiencyPayload(): Promise<object> {
     return cachedEfficiencyPayload;
 }
 
+/**
+ * Work Items data: the last weeks' sessions grouped into pull requests, issues and branches by the
+ * shared collector and view builder (src/workItemCollector.ts, src/workItemsViewBuilder.ts) the
+ * CLI's `work-items` command and the extension use. Built in the job worker, off this process.
+ */
+function getWorkItemsPayload(): Promise<object> {
+    return shareInFlight('workItems', () => busy.track('work items payload', loadWorkItemsPayload));
+}
+
+async function loadWorkItemsPayload(): Promise<object> {
+    expireCachesOnDateChange();
+    while (!cachedWorkItemsPayload) {
+        await computeForCurrentFiles(
+            files => runJobInChild('work-items', files),
+            (payload) => { cachedWorkItemsPayload ??= payload; },
+        );
+    }
+    return cachedWorkItemsPayload;
+}
+
+/**
+ * Repository Heatmap data from the shared scan and builder (src/repoHeatmapCollector.ts,
+ * src/repoHeatmapViewBuilder.ts) the extension's panel uses. The scan reads every session log, so it
+ * runs in the job worker with a persistent per-session cache in userData: an unchanged log is not
+ * read again, so only the first open is slow.
+ */
+function getRepoHeatmapPayload(): Promise<object> {
+    return shareInFlight('repoHeatmap', () => busy.track('repository heatmap payload', loadRepoHeatmapPayload));
+}
+
+async function loadRepoHeatmapPayload(): Promise<object> {
+    expireCachesOnDateChange();
+    const repoHeatmapCachePath = path.join(app.getPath('userData'), REPO_HEATMAP_CACHE_FILE);
+    while (!cachedRepoHeatmapPayload) {
+        await computeForCurrentFiles(
+            files => runJobInChild('repo-heatmap', files, { repoHeatmapCachePath }),
+            (payload) => { cachedRepoHeatmapPayload ??= payload; },
+        );
+    }
+    return cachedRepoHeatmapPayload;
+}
+
 /** Whether a panel can render straight away, i.e. without a long computation first. */
 /**
  * Drops the day-scoped caches when the local date has changed since they were
@@ -511,6 +562,8 @@ function expireCachesOnDateChange(): void {
         cachedChartPayload = null;
         cachedViewStats = null;
         cachedEfficiencyPayload = null;
+        cachedWorkItemsPayload = null;
+        cachedRepoHeatmapPayload = null;
         heldStats = null;
         heldUsageStats = null;
         heldCustomizationMatrix = null;
@@ -531,6 +584,8 @@ function dataSlotState(slot: DataSlot) {
         case 'customization': return slotStateOf(cachedCustomizationMatrix, heldCustomizationMatrix);
         case 'chart': return slotStateOf(cachedChartPayload, heldChartPayload);
         case 'efficiency': return slotStateOf(cachedEfficiencyPayload, heldEfficiencyPayload);
+        case 'workItems': return slotStateOf(cachedWorkItemsPayload, null);
+        case 'repoHeatmap': return slotStateOf(cachedRepoHeatmapPayload, null);
     }
 }
 
@@ -619,6 +674,12 @@ async function loadPanelData(panel: PanelId): Promise<void> {
         case 'efficiency':
             await getEfficiencyPayload();
             break;
+        case 'work-items':
+            await getWorkItemsPayload();
+            break;
+        case 'repo-heatmap':
+            await getRepoHeatmapPayload();
+            break;
         case 'usage':
             await getUsageStats();
             break;
@@ -659,6 +720,8 @@ async function refreshStatsNow(): Promise<void> {
         cachedChartPayload = null;
         cachedViewStats = null;
         cachedEfficiencyPayload = null;
+        cachedWorkItemsPayload = null;
+        cachedRepoHeatmapPayload = null;
         refreshTrayStatus();
         await saveCache();
     } finally {
@@ -714,6 +777,114 @@ function setDisplaySetting(key: keyof DisplaySettings, enabled: boolean): void {
     }
 }
 
+// ---------------------------------------------------------------------------
+// What the app remembers for its views (view-state.json in userData): insight card states,
+// dismissed Fluency Score tips, and the Details / Usage table choices.
+// ---------------------------------------------------------------------------
+
+let hostState: HostState | null = null;
+
+function hostStatePath(): string { return path.join(app.getPath('userData'), 'view-state.json'); }
+
+function getHostState(): HostState {
+    hostState ??= readHostState(hostStatePath());
+    return hostState;
+}
+
+/** Merge `change` into the remembered state and save it. A failed save keeps the choice for this run. */
+function updateHostState(change: Partial<HostState>): void {
+    const next = { ...getHostState(), ...change };
+    // The Details view posts its sort choices on every render: skip the write when nothing changed.
+    if (JSON.stringify(next) === JSON.stringify(getHostState())) { return; }
+    hostState = next;
+    try {
+        writeHostState(hostStatePath(), hostState);
+    } catch (err) {
+        console.error('[desktop] Could not save view state:', err);
+    }
+}
+
+/** Shows the Usage Analysis insight cards the saved state now yields, in the open page, without a reload. */
+async function pushInsightsToUsagePanel(): Promise<void> {
+    const win = mainWindow;
+    const stats = cachedUsageStats ?? heldUsageStats;
+    if (!win || win.isDestroyed() || !stats || currentPanel !== 'usage' || !canPushPanelUpdate('usage', win.webContents.getURL())) { return; }
+    win.webContents.send('host-message', { command: 'updateInsights', insights: evaluateHostInsights(stats, currentPanelHost(), getHostState()) });
+}
+
+/** Sessions of the last 90 days, kept for the data generation and day they were walked for. */
+let cachedRecentSessionsLast90: { generation: number; day: string; sessions: TodaySessionSummary[] } | null = null;
+
+async function loadRecentSessions(period: RecentSessionsPeriod): Promise<TodaySessionSummary[]> {
+    if (period !== 'last90') { return (await getUsageStats()).recentSessions?.[period] ?? []; }
+    const day = toLocalDayKey(new Date());
+    for (;;) {
+        // The generation is read before the file list is awaited, and the list must still be the committed one after.
+        const generation = dataGeneration;
+        const files = await getSessionFiles();
+        if (files !== cachedSessionFiles) { continue; }
+        if (cachedRecentSessionsLast90?.generation === generation && cachedRecentSessionsLast90.day === day) { return cachedRecentSessionsLast90.sessions; }
+        // Switching away and back joins the walk in progress instead of queueing a second full-history job.
+        const sessions = await shareInFlight(`recentSessionsLast90:${day}`, () => runJobInChild('recent-sessions-last90', files));
+        // A refresh while the walk ran replaced the files it covered; keep the answer for this request only.
+        if (generation !== dataGeneration || files !== cachedSessionFiles) { return sessions; }
+        cachedRecentSessionsLast90 = { generation, day, sessions };
+        return sessions;
+    }
+}
+
+/**
+ * Answers the Recent Sessions look-back selector. Always replies (an empty list on a failure), so
+ * the table never stays on "Loading…"; only a walk a refresh cancelled gets no reply, as the page
+ * is reloaded with the new data anyway.
+ */
+async function sendRecentSessions(period: RecentSessionsPeriod): Promise<void> {
+    let sessions: TodaySessionSummary[] = [];
+    try {
+        sessions = await busy.track(`recent sessions ${period}`, () => loadRecentSessions(period));
+    } catch (err) {
+        if (err instanceof JobCancelledError) { return; }
+        console.warn(`[usage] could not load recent sessions for ${period}:`, err);
+    }
+    const win = mainWindow;
+    if (win && !win.isDestroyed() && currentPanel === 'usage') {
+        win.webContents.send('host-message', { command: 'recentSessionsLoaded', period, sessions });
+    }
+}
+
+/**
+ * Fluency Score sharing: saves the card the page rendered, puts the caption on the clipboard, opens
+ * the platform's fixed share address and shows the saved card, so the user can attach it. The page
+ * supplies only the platform (checked against a fixed list) and a size-bounded PNG.
+ */
+function shareFluencyCard(platform: unknown, dataUrl: unknown): void {
+    const url = shareUrlFor(platform);
+    const png = parsePngDataUrl(dataUrl);
+    if (!url || !png) {
+        console.warn('[ipc] shareToSocial: refused a share request with an unknown platform or an unusable image');
+        return;
+    }
+    try {
+        const file = saveShareCard(path.join(app.getPath('userData'), 'share-cards'), png);
+        clipboard.writeText(SHARE_TEXT);
+        openExternalIfAllowed(url, shell.openExternal);
+        shell.showItemInFolder(file);
+    } catch (err) {
+        console.warn('[ipc] shareToSocial: could not save the share card:', err);
+    }
+}
+
+/** Opens the customization files an `openFileFromList` message names; with several, a menu picks one. */
+function openConfigFilesFromList(files: string[]): void {
+    if (files.length === 0) { return; }
+    if (files.length === 1 || !mainWindow || mainWindow.isDestroyed()) { void shell.openPath(files[0]); return; }
+    Menu.buildFromTemplate(files.map(file => ({
+        label: `${path.basename(path.dirname(file))}/${path.basename(file)}`,
+        sublabel: file,
+        click: () => { void shell.openPath(file); },
+    }))).popup({ window: mainWindow });
+}
+
 /** The panel's page, built from this app's cached data. */
 function buildPanelHtml(panel: PanelId): Promise<string> {
     return buildPanelPage(panel, currentPanelHost(), panelDataSource(), app.getVersion());
@@ -730,11 +901,14 @@ function panelDataSource(): PanelDataSource {
         // The panels open on held data while a refresh rebuilds it (isPanelProvisional).
         getChartPayload: () => currentOrHeld(cachedChartPayload, heldChartPayload, getChartPayload),
         getEfficiencyPayload: () => currentOrHeld(cachedEfficiencyPayload, heldEfficiencyPayload, getEfficiencyPayload),
+        getWorkItemsPayload,
+        getRepoHeatmapPayload,
         getUsageStats: () => currentOrHeld(cachedUsageStats, heldUsageStats, getUsageStats),
         getCustomizationMatrix: async () => (await currentOrHeld(cachedCustomizationMatrix, heldCustomizationMatrix, async () => ({ value: await getCustomizationMatrix() }))).value,
         isProvisional: (panel) => isPanelProvisional(panel),
         getTeamServerSnapshot: () => teamServerSync?.getSnapshot(),
         getResponsivenessLines: () => responsiveness.describe(),
+        getHostState,
     };
 }
 
@@ -1044,6 +1218,8 @@ const PANEL_MENU: { label: string; panel: PanelId }[] = [
     { label: 'Environmental Impact', panel: 'environmental' },
     { label: 'Token Usage Chart', panel: 'chart' },
     { label: 'Efficiency', panel: 'efficiency' },
+    { label: 'Work Items', panel: 'work-items' },
+    { label: 'Repository Heatmap', panel: 'repo-heatmap' },
     { label: 'Usage Analysis', panel: 'usage' },
     { label: 'Fluency Score', panel: 'maturity' },
     { label: 'Scoring Guide', panel: 'fluency-level-viewer' },
@@ -1399,7 +1575,7 @@ function registerIpcHandlers(): void {
             case 'openFile': {
                 // Only a config or skill file the app found for Usage Analysis (its tool-curation
                 // links); any other path the page names is refused.
-                const discovered = collectConfigFilePaths(cachedUsageStats);
+                const discovered = collectConfigFilePaths(cachedUsageStats ?? heldUsageStats);
                 const target = checkOpenFilePath(message.path, discovered, 'openFile', console.warn);
                 if (target) { void shell.openPath(target); }
                 break;
@@ -1432,8 +1608,73 @@ function registerIpcHandlers(): void {
                 break;
             }
 
-            default:
+            // Usage Analysis: a card's seen / dismiss / snooze / done. Saved, then the open page
+            // shows the cards the new state yields. `seen` is posted for every new card on render
+            // and changes nothing on screen, so it is saved without a refresh.
+            case 'insightAction': {
+                const insightAction = parseInsightAction(message);
+                if (!insightAction) { break; }
+                const insightStates = { ...getHostState().insightStates };
+                if (!applyInsightAction(insightStates, insightAction.id, insightAction.action, new Date().toISOString())) { break; }
+                updateHostState({ insightStates });
+                // Every change is pushed, seen included, so the cards and the Insights tab badge drop their new marker.
+                await pushInsightsToUsagePanel();
                 break;
+            }
+
+            // Usage Analysis: the Recent Sessions look-back selector (last 7 days, last 30 days,
+            // current month and last 90 days; Today is part of the page).
+            case 'loadRecentSessions': {
+                const period = parseRecentSessionsPeriod(message.period);
+                if (period) { void sendRecentSessions(period); }
+                break;
+            }
+
+            // Usage Analysis: the Open button of a tool's config files; only files the app itself
+            // discovered for this view are opened.
+            case 'openFileFromList':
+                openConfigFilesFromList(checkOpenFilePaths(message.paths, collectConfigFilePaths(cachedUsageStats ?? heldUsageStats), 'openFileFromList', console.warn));
+                break;
+
+            // Fluency Score: the page has no live-update handler, so it is reloaded to show the change.
+            case 'dismissTips':
+                updateHostState({ dismissedFluencyTips: withDismissedTip(getHostState().dismissedFluencyTips, message.category) });
+                if (currentPanel === 'maturity') { navigateToPanel('maturity'); }
+                break;
+
+            case 'resetDismissedTips':
+                updateHostState({ dismissedFluencyTips: [] });
+                if (currentPanel === 'maturity') { navigateToPanel('maturity'); }
+                break;
+
+            case 'shareToSocial':
+                shareFluencyCard(message.platform, message.dataUrl);
+                break;
+
+            // The Details tables' sort and filter choices and the Usage session columns: kept for
+            // the next time the view opens, so the open page is left as it is.
+            case 'saveSortSettings': {
+                const detailsSortSettings = sanitizeDetailsSortSettings(message.settings);
+                if (detailsSortSettings) { updateHostState({ detailsSortSettings }); }
+                break;
+            }
+
+            case 'saveSessionColumnSettings': {
+                const sessionColumnSettings = sanitizeSessionColumnSettings(message.settings);
+                if (sessionColumnSettings) { updateHostState({ sessionColumnSettings }); }
+                break;
+            }
+
+            // A Usage Analysis insight card button: it posts the extension's command id, which this
+            // app answers when it only moves between its own views (insightCommands.ts).
+            default: {
+                const target = insightCommandTarget(message.command);
+                if (target?.kind === 'panel') { showPanel(target.panel); }
+                else if (target?.kind === 'usageTab' && mainWindow && !mainWindow.isDestroyed() && currentPanel === 'usage') {
+                    mainWindow.webContents.send('host-message', usageTabMessage(target));
+                }
+                break;
+            }
         }
     });
 }

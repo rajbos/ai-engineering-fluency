@@ -567,6 +567,9 @@ test('VisualStudioAdapter.getMeta: a per-solution session reports the folder hol
     assert.equal(meta.workspacePath, 'C:\\repos\\MyProject');
     // Forward slashes and a parent folder that is itself named `.vs`: the innermost `.vs` wins.
     assert.equal(visualStudioDA.getWorkspacePath('C:/src/.vs/tools/App/.vs/App.slnx/copilot-chat/abc/sessions/1'), 'C:/src/.vs/tools/App');
+    // A solution at a drive root keeps its separator: a bare `C:` would be drive-relative.
+    assert.equal(visualStudioDA.getWorkspacePath('C:/.vs/App/copilot-chat/abc/sessions/1'), 'C:/');
+    assert.equal(visualStudioDA.getWorkspacePath('D:\\.vs\\App\\copilot-chat\\abc\\sessions\\1'), 'D:\\');
 });
 
 test('VisualStudioAdapter.getMeta: AppData sessions (solution-less, SSMS) report no workspace', async () => {

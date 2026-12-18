@@ -15,7 +15,7 @@ import {
 } from '../helpers';
 import { withUsageAnalysisViewStats } from '../usageAnalysisView';
 import { calculateMaturityScores } from '../../../src/maturityScoring';
-import { shouldOutputJson } from '../commandUtils';
+import { shouldOutputJson, collectWorkspaceOption, explicitWorkspaceFolders } from '../commandUtils';
 import {
 	createEmptyDetailsPayload,
 	createEmptyChartPayload,
@@ -35,6 +35,7 @@ import { getBudgetConfig } from '../config';
 export const allCommand = new Command('all')
 	.description('Output all view data in a single JSON response (for Visual Studio extension)')
 	.option('--json', 'Output raw JSON (required)')
+	.option('--workspace <path>', 'Open project folder whose MCP servers, skills and instruction files count (repeatable); default: the current directory', collectWorkspaceOption)
 	.action(async (options) => {
 		if (!shouldOutputJson(options)) {
 			process.stderr.write('Use --json flag for all data output\n');
@@ -43,11 +44,14 @@ export const allCommand = new Command('all')
 
 		const now = new Date();
 		const files = await discoverSessionFiles();
+		// The host's open project(s), when it names them; else the current directory, as before.
+		const explicitFolders = explicitWorkspaceFolders(options);
+		const workspaceFolderPaths = explicitFolders.length > 0 ? explicitFolders : [process.cwd()];
 
 		if (files.length === 0) {
 			// Still enriched with the workspace's MCP servers and skills: they belong in the
 			// usage-analysis and curation payloads without any session data, as in `curation`.
-			const emptyViewStats = await withUsageAnalysisViewStats([], createEmptyUsageAnalysisStats(now), { workspaceFolderPaths: [process.cwd()] });
+			const emptyViewStats = await withUsageAnalysisViewStats([], createEmptyUsageAnalysisStats(now), { workspaceFolderPaths, extraWorkspaceFolders: explicitFolders });
 			const empty = {
 				details: createEmptyDetailsPayload(now, computeBudgetStatus(getBudgetConfig(), { monthTokens: 0, monthCostUsd: 0 })),
 				chart:   createEmptyChartPayload(now),
@@ -79,8 +83,8 @@ export const allCommand = new Command('all')
 
 		// Customization and curation (mcp.json + skills from cwd; no vscode.lm.tools in the CLI),
 		// gathered once for the usage-analysis, fluency and curation payloads.
-		const customization = await buildWorkspaceCustomizationForSessions(files);
-		const viewStats = await withUsageAnalysisViewStats(files, usageStats, { workspaceFolderPaths: [process.cwd()], customization });
+		const customization = await buildWorkspaceCustomizationForSessions(files, undefined, undefined, explicitFolders);
+		const viewStats = await withUsageAnalysisViewStats(files, usageStats, { workspaceFolderPaths, customization });
 
 		// Build usage-analysis payload (mirrors the `usage-analysis --json` output)
 		const usagePayload = createUsageAnalysisPayload(viewStats, now);

@@ -22,6 +22,14 @@ namespace AIEngineeringFluency.Data
         private const int    InitialTimeoutMs = 180_000; // 3 min — first run scans all sessions
 
         /// <summary>
+        /// Timeout for <c>efficiency --json</c>. It analyzes about three months of sessions on
+        /// every run, which took four to seven minutes on a history of 8,000 sessions on a busy
+        /// machine even with a warm session cache. Nothing waits on it but the Efficiency view's
+        /// own loading overlay, and the user can open another view meanwhile.
+        /// </summary>
+        private const int    EfficiencyTimeoutMs = 600_000; // 10 min
+
+        /// <summary>
         /// Set to <c>true</c> after the CLI has returned valid data at least once.
         /// Subsequent calls use the shorter <see cref="TimeoutMs"/> because the CLI
         /// reads its own on-disk cache instead of re-scanning all sessions.
@@ -102,6 +110,8 @@ namespace AIEngineeringFluency.Data
         private static readonly object _allLock = new object();
 
         private static string? _workingDirectory;
+        private static int _workingDirectoryGeneration;
+        private static readonly object _workingDirectoryLock = new object();
 
         // ── Public API ─────────────────────────────────────────────────────────
 
@@ -110,7 +120,9 @@ namespace AIEngineeringFluency.Data
         /// directory as "the workspace" for tool curation (its MCP config and skill folders),
         /// so without this it would scan wherever devenv.exe happened to be started.
         /// <c>null</c> (no solution open) leaves the process default.
-        /// Changing it drops the cached usage-analysis payload, the only one that depends on it.
+        /// Changing it drops the cached usage-analysis payload, the only one that depends on it,
+        /// and starts a new <see cref="WorkingDirectoryGeneration"/> so a CLI run that began
+        /// under the previous folder cannot put its result back.
         /// </summary>
         public static string? WorkingDirectory
         {
@@ -118,9 +130,38 @@ namespace AIEngineeringFluency.Data
             set
             {
                 var normalized = string.IsNullOrWhiteSpace(value) ? null : value;
-                if (string.Equals(_workingDirectory, normalized, StringComparison.OrdinalIgnoreCase)) { return; }
-                _workingDirectory = normalized;
-                _cachedUsageAnalysisJson = null;
+                lock (_workingDirectoryLock)
+                {
+                    if (string.Equals(_workingDirectory, normalized, StringComparison.OrdinalIgnoreCase)) { return; }
+                    _workingDirectory = normalized;
+                    _workingDirectoryGeneration++;
+                    _cachedUsageAnalysisJson = null;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Counts changes of <see cref="WorkingDirectory"/>. Callers capture it before starting
+        /// work that depends on the folder and compare afterwards to detect a solution switch.
+        /// </summary>
+        internal static int WorkingDirectoryGeneration
+        {
+            get { lock (_workingDirectoryLock) { return _workingDirectoryGeneration; } }
+        }
+
+        /// <summary>
+        /// Caches a usage-analysis payload produced under <paramref name="generation"/>.
+        /// Returns <c>false</c>, caching nothing, when the working directory has changed since:
+        /// the payload describes another solution's tool curation.
+        /// </summary>
+        internal static bool TryCacheUsageAnalysis(string json, int generation)
+        {
+            lock (_workingDirectoryLock)
+            {
+                if (generation != _workingDirectoryGeneration) { return false; }
+                _cachedUsageAnalysisJson = json;
+                _cachedUsageAnalysisAt   = DateTime.UtcNow;
+                return true;
             }
         }
 
@@ -277,6 +318,8 @@ namespace AIEngineeringFluency.Data
                 return;
             }
 
+            var generation = WorkingDirectoryGeneration;
+
             var timeoutMs = _hasSucceededOnce ? TimeoutMs : InitialTimeoutMs;
             Utilities.OutputLogger.Log($"CLI bridge: running {exePath} all --json (timeout {timeoutMs / 1000}s)");
 
@@ -322,8 +365,10 @@ namespace AIEngineeringFluency.Data
 
                 if (root.TryGetProperty("usage", out var usageEl))
                 {
-                    _cachedUsageAnalysisJson = usageEl.GetRawText();
-                    _cachedUsageAnalysisAt   = now;
+                    if (!TryCacheUsageAnalysis(usageEl.GetRawText(), generation))
+                    {
+                        Utilities.OutputLogger.Log("CLI bridge: solution changed during all --json; usage-analysis result discarded");
+                    }
                 }
 
                 if (root.TryGetProperty("fluency", out var fluencyEl))
@@ -415,6 +460,7 @@ namespace AIEngineeringFluency.Data
                 return null;
             }
 
+            var generation = WorkingDirectoryGeneration;
             var timeoutMs = _hasSucceededOnce ? TimeoutMs : InitialTimeoutMs;
             Utilities.OutputLogger.Log($"CLI bridge: running {exePath} usage-analysis --json");
 
@@ -436,8 +482,13 @@ namespace AIEngineeringFluency.Data
 
             Utilities.OutputLogger.Log("CLI bridge: usage-analysis data received");
             var usageResult = stdout.Trim();
-            _cachedUsageAnalysisJson = usageResult;
-            _cachedUsageAnalysisAt   = DateTime.UtcNow;
+            if (!TryCacheUsageAnalysis(usageResult, generation))
+            {
+                // The solution changed while the CLI ran: this result is the previous
+                // solution's. Run again in the new folder rather than hand it to the view.
+                Utilities.OutputLogger.Log("CLI bridge: solution changed during usage-analysis; running again");
+                return await GetUsageAnalysisJsonAsync();
+            }
             return usageResult;
         }
 
@@ -496,7 +547,7 @@ namespace AIEngineeringFluency.Data
         /// <summary>
         /// Runs the CLI <c>efficiency --json</c> command and returns the raw JSON string, the
         /// payload of the Efficiency webview. It is not part of <c>all --json</c>: it analyzes
-        /// twelve weeks of sessions (the view's behaviour window) where <c>all</c> analyzes about
+        /// about three months of sessions (the view's behaviour window) where <c>all</c> analyzes about
         /// one month, which would slow down every tool-window open.
         /// Returns the in-memory cached value when fresh, and <c>null</c> when the CLI exe is
         /// missing or the command fails.
@@ -537,11 +588,11 @@ namespace AIEngineeringFluency.Data
                 return null;
             }
 
-            // Always the long timeout: this command analyzes more sessions than the others (twelve
-            // weeks of them), so even a warm cache can take longer than the short one allows.
+            // Its own, longer timeout: this command analyzes more sessions than the others (about
+            // three months of them), so even a warm cache can outlast the timeouts they use.
             Utilities.OutputLogger.Log($"CLI bridge: running {exePath} efficiency --json");
 
-            var (exitCode, stdout, stderr) = await RunProcessAsync(exePath, "efficiency --json", InitialTimeoutMs);
+            var (exitCode, stdout, stderr) = await RunProcessAsync(exePath, "efficiency --json", EfficiencyTimeoutMs);
 
             if (exitCode != 0)
             {
@@ -846,6 +897,12 @@ namespace AIEngineeringFluency.Data
                     Utilities.OutputLogger.LogWarning($"CLI bridge: process killed after {timeoutMs / 1000}s timeout");
                     return (-1, string.Empty, "Process timed out");
                 }
+
+                // The timed wait returns when the process exits, which can be before the last
+                // OutputDataReceived callback has run. The parameterless overload also waits for
+                // the redirected streams to reach end-of-file, so a large single-line JSON
+                // document is never read half-delivered.
+                proc.WaitForExit();
 
                 return (proc.ExitCode, stdoutBuilder.ToString(), stderrBuilder.ToString());
             });

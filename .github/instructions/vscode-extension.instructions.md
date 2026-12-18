@@ -472,7 +472,7 @@ What each check catches, and the one-command release preflight, is in [docs/VALI
 
 ## Localization changes require test coverage
 
-When adding or changing runtime localization keys (entries in `vscode-extension/package.nls.json` / `package.nls.zh-cn.json` consumed via the `l10n.t()` helper in `vscode-extension/src/l10n.ts`), add unit tests in `vscode-extension/test/unit/l10n.test.ts` asserting the new keys resolve to their expected English text (and zh-CN translation where one exists). PR review flags localization changes that ship without this coverage.
+When adding or changing runtime localization keys (entries in `vscode-extension/package.nls.json` / `package.nls.zh-cn.json` consumed via the `l10n.t()` helper in `vscode-extension/src/l10n.ts`), add unit tests asserting the new keys resolve to their expected English text (and zh-CN translation where one exists). Tests for only the Efficiency view go in `vscode-extension/test/unit/l10nEfficiency.test.ts`; all others, including tests spanning several views, go in `vscode-extension/test/unit/l10n.test.ts`. PR review flags localization changes that ship without this coverage.
 
 ## File-size ceiling (`max-lines`)
 

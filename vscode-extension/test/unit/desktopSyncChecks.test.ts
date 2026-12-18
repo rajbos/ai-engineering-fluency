@@ -27,6 +27,7 @@ const REPO_ROOT = findRepoRoot();
 type Finding = { kind: string; command: string; detail: string };
 const desktopContract = requireFromHere(path.join(REPO_ROOT, 'scripts', 'validate-desktop-contract.js')) as {
 	readDesktopViews: () => string[];
+	viewSourceDir: (view: string) => string;
 	collectViewFiles: (entry: string) => string[];
 	collectIpcHandledCommands: (file: string) => Set<string>;
 	collectComputedPostedCommands: (files: string[]) => { posted: Map<string, unknown[]>; unresolved: { key: string }[] };
@@ -55,7 +56,8 @@ test('desktop contract: reads the bundled views from desktop/esbuild.js', () => 
 	assert.ok(views.includes('details'), `expected 'details' among ${views.join(', ')}`);
 	for (const view of views) {
 		assert.ok(
-			fs.existsSync(path.join(REPO_ROOT, 'vscode-extension', 'src', 'webview', view, 'main.ts')),
+			// A bundle is not always built from a folder of its own name (work-items from workItems/).
+			fs.existsSync(path.join(REPO_ROOT, 'vscode-extension', 'src', 'webview', desktopContract.viewSourceDir(view), 'main.ts')),
 			`desktop bundles ${view}.js but its webview entry point does not exist`,
 		);
 	}

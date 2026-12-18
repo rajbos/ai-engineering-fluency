@@ -17,14 +17,17 @@ import {
 import { standaloneUsageAnalysisViewInputs } from '../../cli/src/usageAnalysisView';
 import { calculateMaturityScores, getFluencyLevelData } from '../../src/maturityScoring';
 import { buildUsageAnalysisViewData } from '../../src/usageAnalysisViewBuilder';
+import { evaluateUsageInsights } from '../../src/insightsEngine';
+import { EMPTY_HOST_STATE, type HostState } from './hostState';
 import { buildTeamServerDiagnostics, type TeamServerSnapshot } from './teamServerSettings';
 import type { DisplaySettings } from './displaySettings';
 import { PANEL_UPDATE_COMMANDS } from './panelUpdate';
+import { VSCODE_ONLY_INSIGHT_COMMANDS } from './insightCommands';
 import { buildCacheInfo, buildDiagnosticsViewData, buildSessionFolderData } from '../../src/diagnosticsViewBuilder';
 import { getSkippedSessionFiles } from '../../src/utils/safeFileRead';
 import { getEcosystems } from '../../cli/src/sessionProcessing';
 import { getEditorSourceFromPath, runWithConcurrency } from '../../cli/src/analysis';
-import type { DetailedStats, UsageAnalysisStats, WorkspaceCustomizationMatrix } from '../../src/types';
+import type { DetailedStats, EvaluatedInsight, UsageAnalysisStats, WorkspaceCustomizationMatrix } from '../../src/types';
 import { createEmptyContextRefs } from '../../src/tokenEstimation';
 import { detectEditorSource } from '../../src/workspaceHelpers';
 import { buildWebviewLocalization } from '../../vscode-extension/src/webviewLocalization';
@@ -38,7 +41,7 @@ import themeDarkCss from '../../.github/skills/visual-view-diff/lib/theme-dark.c
 import themeLightCss from '../../.github/skills/visual-view-diff/lib/theme-light.css';
 
 /** Every panel the app can show; one webview bundle each (`<id>.js`). */
-export const PANEL_IDS = ['details', 'environmental', 'chart', 'efficiency', 'usage', 'diagnostics', 'maturity', 'fluency-level-viewer'] as const;
+export const PANEL_IDS = ['details', 'environmental', 'chart', 'efficiency', 'usage', 'diagnostics', 'maturity', 'fluency-level-viewer', 'work-items', 'repo-heatmap'] as const;
 export type PanelId = typeof PANEL_IDS[number];
 
 // ---------------------------------------------------------------------------
@@ -78,6 +81,22 @@ const VSCODE_ONLY_CONTEXT_SELECTORS: string[] = [
     '#tab-display > .info-box:first-child',
     '.backend-card:has(#select-show-tokens)',
     '.backend-card:has(#input-monthly-budget)',
+    // Usage Analysis tab buttons whose panels are hidden through the contract list: Repository
+    // PRs and Cloud Agent need a GitHub sign-in (loadRepoPrStats, loadAgentSessions) and AI
+    // Readiness never loads (loadReadiness). The tab button needs an attribute selector, which the
+    // contract list does not accept, so it is hidden here.
+    '.tab-button[data-tab="repos"]',
+    '.tab-button[data-tab="agent"]',
+    '.tab-button[data-tab="readiness"]',
+    // Diagnostics Model Usage tab: its only controls are hidden (analyzeModelUsage), so the tab
+    // would open onto an explanation of a check that cannot be run.
+    '.tab[data-tab="model-usage"]',
+    '#tab-model-usage',
+    // Fluency Score sharing: LinkedIn and Bluesky open a fixed address (shareCard.ts), but Mastodon
+    // needs the user's own instance, which the desktop app has no text prompt for yet.
+    '.share-btn-mastodon',
+    // Insight card buttons that open VS Code's extensions view and Copilot Chat (insightCommands.ts).
+    ...VSCODE_ONLY_INSIGHT_COMMANDS.map(command => `.insight-action-btn[data-command="${command}"]`),
 ];
 
 export const BASE_BODY_STYLE = `
@@ -270,6 +289,10 @@ export interface PanelDataSource {
     getStats(): Promise<DetailedStats>;
     getChartPayload(): Promise<object>;
     getEfficiencyPayload(): Promise<object>;
+    /** The Work Items view's data (`WorkItemsViewData`): recent sessions grouped into pull requests, issues and branches. */
+    getWorkItemsPayload(): Promise<object>;
+    /** The Repository Heatmap's data (`RepoHeatmapViewData`): which files agents touched, per repository. */
+    getRepoHeatmapPayload(): Promise<object>;
     getUsageStats(): Promise<UsageAnalysisStats>;
     getSessionFiles(): Promise<string[]>;
     /** Workspace customization matrix for the Customization category, as the CLI's `fluency` command builds it. */
@@ -280,6 +303,8 @@ export interface PanelDataSource {
     getResponsivenessLines?(): string[];
     /** Whether the panel is built from held data that is being rebuilt; its view then shows the "still loading" banner. */
     isProvisional?(panel: PanelId): boolean;
+    /** What the app remembers for its views (insight states, dismissed tips, table preferences); nothing when the host keeps none. */
+    getHostState?(): HostState;
 }
 
 /** The payload field the views read for their "still loading" banner's first paint. */
@@ -325,7 +350,8 @@ async function statsPayload(panel: 'details' | 'environmental', host: PanelHost,
         skippedSessionFileCount: getSkippedSessionFiles().length,
         ...statsLoadingField(data, panel),
         ...(panel === 'details' && !options.forUpdate ? {
-            sortSettings: {
+            // What the user last chose (saveSortSettings), else the view's own defaults.
+            sortSettings: hostStateOf(data).detailsSortSettings ?? {
                 editor: { key: 'last30Days', dir: 'desc' },
                 model: { key: 'last30Days', dir: 'desc' },
                 modelOtherExpanded: false,
@@ -350,21 +376,38 @@ async function chartPayload(host: PanelHost, data: PanelDataSource, options: { f
 async function usagePayload(host: PanelHost, data: PanelDataSource): Promise<object> {
     const usageStats = await data.getUsageStats();
     const locale = Intl.DateTimeFormat().resolvedOptions().locale;
-    // The shared builder the extension and CLI use. This host keeps no insight state:
-    // every applicable insight shows as new, and the cards' dismiss/snooze messages
-    // (`insightAction`) are not handled here yet.
+    const state = hostStateOf(data);
+    const standalone = standaloneUsageAnalysisViewInputs(locale, resolvedLocale(host.locale));
+    // The shared builder the extension and CLI use, with the insight state the user's card
+    // actions (`insightAction`) left behind, so a dismissed or snoozed card stays that way.
     return {
         ...buildUsageAnalysisViewData(
             usageStats,
             {
-                ...standaloneUsageAnalysisViewInputs(locale, resolvedLocale(host.locale)),
+                ...standalone,
                 // The desktop's own View menu settings, in place of the CLI's fixed values.
                 use24HourTime: host.use24HourTime,
                 hideAutomaticToolCalls: host.hideAutomaticToolCalls,
+                insights: { ...standalone.insights, stateBag: state.insightStates },
             },
         ),
+        // The session table's columns the user chose (saveSessionColumnSettings).
+        ...(state.sessionColumnSettings ? { sessionColumnSettings: state.sessionColumnSettings } : {}),
         ...statsLoadingField(data, 'usage'),
     };
+}
+
+function hostStateOf(data: Pick<PanelDataSource, 'getHostState'>): HostState {
+    return data.getHostState?.() ?? EMPTY_HOST_STATE;
+}
+
+/**
+ * The insight cards for `stats` against the saved state: what the open Usage Analysis view shows
+ * after a card action (`updateInsights`). The same evaluation {@link usagePayload} embeds.
+ */
+export function evaluateHostInsights(stats: UsageAnalysisStats, host: Pick<PanelHost, 'locale'>, state: HostState): EvaluatedInsight[] {
+    const { insights } = standaloneUsageAnalysisViewInputs(Intl.DateTimeFormat().resolvedOptions().locale, resolvedLocale(host.locale));
+    return evaluateUsageInsights(stats, { ...insights, stateBag: state.insightStates });
 }
 
 /**
@@ -406,6 +449,15 @@ export async function buildPanelHtml(panel: PanelId, host: PanelHost, data: Pane
     } else if (panel === 'efficiency') {
         title = 'AI Efficiency Trends';
         initialDataScript = panelPayloadScript('__INITIAL_EFFICIENCY__', { ...await data.getEfficiencyPayload(), compactNumbers: host.compactNumbers, ...statsLoadingField(data, 'efficiency') }, host);
+
+    } else if (panel === 'work-items') {
+        title = 'Work Items';
+        // The data is embedded, so the view renders at once; its `ready` handshake needs no answer.
+        initialDataScript = panelPayloadScript('__INITIAL_WORK_ITEMS__', { data: await data.getWorkItemsPayload(), loading: false }, host);
+
+    } else if (panel === 'repo-heatmap') {
+        title = 'Repository Heatmap';
+        initialDataScript = panelPayloadScript('__INITIAL_REPO_HEATMAP__', { data: await data.getRepoHeatmapPayload(), loading: false }, host);
 
     } else if (panel === 'usage') {
         title = 'Usage Analysis';
@@ -463,7 +515,8 @@ export async function buildPanelHtml(panel: PanelId, host: PanelHost, data: Pane
     } else if (panel === 'maturity') {
         title = 'AI Engineering Fluency Score';
         const maturityData = await computeFluencyScore(data);
-        const maturityWithMeta = { ...maturityData, backendConfigured: false, dismissedTips: [], isDebugMode: false, ...statsLoadingField(data, 'maturity') };
+        // Categories whose tips the user dismissed (dismissTips) stay collapsed until they reset them.
+        const maturityWithMeta = { ...maturityData, backendConfigured: false, dismissedTips: hostStateOf(data).dismissedFluencyTips, isDebugMode: false, ...statsLoadingField(data, 'maturity') };
         initialDataScript = panelPayloadScript('__INITIAL_MATURITY__', maturityWithMeta, host);
 
     } else if (panel === 'fluency-level-viewer') {

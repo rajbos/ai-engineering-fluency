@@ -92,10 +92,11 @@ the `.vs` folder for each open solution and under the `VSGitHubCopilot` AppData 
     - The **Worktrees** tab on the Usage Analysis Dashboard. `scanWorktrees`,
       `pickWorktreeRoot`, `deleteWorktree` and the cleanup commands are all
       unhandled, so scanning, picking a root and deleting are no-ops.
-    - On the **Workspace Health** tab, the Tool Curation section's `manageExtension`
-      and `openAgentPlugins` links, and on the **Tools & Integrations** tab the
-      suppress-tool control (`suppressUnknownTool`). Suppressing a tool updates the
-      view but is not persisted.
+    - On the **Workspace Health** tab, the Tool Curation section's "open" links
+      (`openFile`, `openFileFromList`, `manageExtension`, `openAgentPlugins`), and
+      on the **Tools & Integrations** tab the suppress-tool control
+      (`suppressUnknownTool`). Suppressing a tool updates the view but is not
+      persisted.
 
   The Usage Analysis Dashboard (including its Insights, Recent Sessions and
   Workspace Health tabs), the AI Engineering Fluency Score and its Scoring Guide
@@ -104,7 +105,7 @@ the `.vs` folder for each open solution and under the `VSGitHubCopilot` AppData 
 
   - The Efficiency view loads its data on first open, which can take a minute or
     more on a long history; behavior signals (lines changed, retries, apply rate)
-    cover the last 12 weeks, while tokens, cost and sessions cover up to a year.
+    cover the last 90 days, while tokens, cost and sessions cover up to a year.
   - The **Work** view (sessions grouped by pull request, issue or branch) is
     reached from the "Work" button in every view's toolbar; its header has a
     "Details" button to go back. It opens straight away and shows "scanning"

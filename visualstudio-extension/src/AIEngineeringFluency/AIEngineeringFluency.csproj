@@ -68,6 +68,7 @@
     <Compile Include="Utilities\ExternalLinkPolicy.cs" />
     <Compile Include="Utilities\FluencyShare.cs" />
     <Compile Include="Utilities\OutputLogger.cs" />
+    <Compile Include="Utilities\ViewGeneration.cs" />
     <Compile Include="WebBridge\ThemedHtmlBuilder.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>

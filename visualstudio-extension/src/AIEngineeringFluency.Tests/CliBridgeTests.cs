@@ -50,6 +50,42 @@ namespace AIEngineeringFluency.Tests
         }
 
         [TestMethod]
+        public void WorkingDirectory_Change_StartsNewGeneration_SameFolderDoesNot()
+        {
+            var original = CliBridge.WorkingDirectory;
+            try
+            {
+                CliBridge.WorkingDirectory = @"C:\solution-a";
+                var generation = CliBridge.WorkingDirectoryGeneration;
+                CliBridge.WorkingDirectory = @"c:\SOLUTION-A";
+                Assert.AreEqual(generation, CliBridge.WorkingDirectoryGeneration, "Same folder, different casing, is not a change");
+                CliBridge.WorkingDirectory = @"C:\solution-b";
+                Assert.AreNotEqual(generation, CliBridge.WorkingDirectoryGeneration);
+            }
+            finally { CliBridge.WorkingDirectory = original; }
+        }
+
+        /// <summary>
+        /// A CLI run started in solution A must not repopulate the cache after the user
+        /// switched to solution B: its tool curation describes A.
+        /// </summary>
+        [TestMethod]
+        public void TryCacheUsageAnalysis_RejectsResultFromBeforeSolutionChange()
+        {
+            var original = CliBridge.WorkingDirectory;
+            try
+            {
+                CliBridge.WorkingDirectory = @"C:\solution-a";
+                var startedUnderA = CliBridge.WorkingDirectoryGeneration;
+                CliBridge.WorkingDirectory = @"C:\solution-b";
+
+                Assert.IsFalse(CliBridge.TryCacheUsageAnalysis("{}", startedUnderA));
+                Assert.IsTrue(CliBridge.TryCacheUsageAnalysis("{}", CliBridge.WorkingDirectoryGeneration));
+            }
+            finally { CliBridge.WorkingDirectory = original; }
+        }
+
+        [TestMethod]
         public void IsAvailable_ReturnsBoolean()
         {
             // IsAvailable() depends on whether the CLI exe is bundled next to AIEngineeringFluency.dll.

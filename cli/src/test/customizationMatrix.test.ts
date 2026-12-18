@@ -10,7 +10,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { buildCustomizationMatrix } from '../helpers';
+import { buildCustomizationMatrix, buildWorkspaceCustomizationForSessions } from '../helpers';
 
 /**
  * Where fixture folders are created (each test removes its own). Not os.tmpdir(): the shared safe
@@ -370,6 +370,49 @@ test('resolveSessionWorkspace: an adapter workspace without a recorded remote st
 		const loose = path.join(root, 'loose');
 		fs.mkdirSync(loose);
 		assert.deepEqual(await resolveSessionWorkspace(lookup({ workspacePath: loose }), '/nowhere'), { path: loose });
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+
+// ── Explicit workspace folders (`--workspace`) ───────────────────────────────
+
+test('buildWorkspaceCustomizationForSessions: an explicit folder is listed with no sessions of its own, even when no session resolves a workspace', async () => {
+	const root = fs.mkdtempSync(FIXTURE_PREFIX);
+	try {
+		const project = path.join(root, 'open-project');
+		fs.mkdirSync(project);
+		// A session with no resolvable workspace (like a JetBrains conversation).
+		const orphan = path.join(root, 'orphan', 'partition-1.jsonl');
+		fs.mkdirSync(path.dirname(orphan));
+		fs.writeFileSync(orphan, ONE_REQUEST_SESSION);
+
+		assert.equal(await buildWorkspaceCustomizationForSessions([orphan]), undefined, 'without the option there is nothing to show');
+
+		const withFolder = await buildWorkspaceCustomizationForSessions([orphan], undefined, undefined, [project]);
+		const matrix = withFolder?.customizationMatrix;
+		assert.ok(matrix);
+		assert.equal(matrix.totalWorkspaces, 1);
+		assert.equal(matrix.workspaces[0].workspaceName, 'open-project');
+		assert.equal(matrix.workspaces[0].sessionCount, 0);
+		assert.equal(matrix.workspacesWithIssues, 1, 'no instructions file yet');
+
+		fs.writeFileSync(path.join(project, 'AGENTS.md'), '# instructions');
+		const covered = await buildWorkspaceCustomizationForSessions([orphan], undefined, undefined, [project]);
+		assert.equal(covered?.customizationMatrix.workspacesWithIssues, 0);
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test('buildWorkspaceCustomizationForSessions: an explicit folder a session already resolved to is not counted twice', async () => {
+	const { root, sessionFile } = makeWorkspace(['AGENTS.md']);
+	try {
+		const workspace = path.join(root, 'ws');
+		const result = await buildWorkspaceCustomizationForSessions([sessionFile], undefined, undefined, [workspace]);
+		assert.equal(result?.customizationMatrix.totalWorkspaces, 1);
+		assert.equal(result?.customizationMatrix.workspaces[0].sessionCount, 1);
 	} finally {
 		fs.rmSync(root, { recursive: true, force: true });
 	}
