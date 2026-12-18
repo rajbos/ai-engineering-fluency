@@ -93,7 +93,7 @@ namespace AIEngineeringFluency.ToolWindow
 
                 // Run the CLI in the open solution's folder so workspace-scoped scans (tool
                 // curation's MCP config and skills) look at this solution, not devenv's cwd.
-                CliBridge.WorkingDirectory = await GetSolutionDirectoryAsync();
+                await SyncSolutionDirectoryAsync();
 
                 // Warm all CLI caches in one shot via `all --json` before loading any view.
                 // Individual view calls that follow will return from in-memory cache.
@@ -137,6 +137,30 @@ namespace AIEngineeringFluency.ToolWindow
             return null;
         }
 
+        /// <summary>
+        /// Points the CLI at the currently open solution. When that is a different folder than
+        /// last time, the cached Usage page is dropped with it: its tool curation describes the
+        /// previous solution.
+        /// </summary>
+        private async Task SyncSolutionDirectoryAsync()
+        {
+            var directory  = await GetSolutionDirectoryAsync();
+            var generation = CliBridge.WorkingDirectoryGeneration;
+            CliBridge.WorkingDirectory = directory;
+            if (CliBridge.WorkingDirectoryGeneration != generation) { _viewHtmlCache.Remove("usage"); }
+        }
+
+        /// <summary>
+        /// Caches a rendered page. The Usage page is skipped when the solution changed while
+        /// its data was being fetched (<paramref name="generation"/> was captured before the
+        /// fetch), so an older load or background preload cannot restore a stale page.
+        /// </summary>
+        private void CacheViewHtml(string view, string html, int generation)
+        {
+            if (view == "usage" && generation != CliBridge.WorkingDirectoryGeneration) { return; }
+            _viewHtmlCache[view] = html;
+        }
+
         // ── Public API ─────────────────────────────────────────────────────────
 
         public async Task RefreshAsync()
@@ -144,7 +168,7 @@ namespace AIEngineeringFluency.ToolWindow
             if (!_webViewReady) { return; }
 
             // The user may have opened another solution since the last load.
-            CliBridge.WorkingDirectory = await GetSolutionDirectoryAsync();
+            await SyncSolutionDirectoryAsync();
 
             Utilities.OutputLogger.Log($"Loading view: {_currentView}");
 
@@ -157,11 +181,13 @@ namespace AIEngineeringFluency.ToolWindow
 
             try
             {
-                var statsJson = await FetchStatsJsonAsync(_currentView);
-                var html      = ThemedHtmlBuilder.Build(_currentView, statsJson);
+                var view       = _currentView;
+                var generation = CliBridge.WorkingDirectoryGeneration;
+                var statsJson  = await FetchStatsJsonAsync(view);
+                var html       = ThemedHtmlBuilder.Build(view, statsJson);
 
                 // Store in cache so subsequent navigations to this view are instant
-                _viewHtmlCache[_currentView] = html;
+                CacheViewHtml(view, html, generation);
 
                 await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
                 WebView.CoreWebView2.NavigateToString(html);
@@ -209,8 +235,9 @@ namespace AIEngineeringFluency.ToolWindow
                 try
                 {
                     Utilities.OutputLogger.Log($"Background preloading view: {view}");
-                    var statsJson = await FetchStatsJsonAsync(view);
-                    _viewHtmlCache[view] = ThemedHtmlBuilder.Build(view, statsJson);
+                    var generation = CliBridge.WorkingDirectoryGeneration;
+                    var statsJson  = await FetchStatsJsonAsync(view);
+                    CacheViewHtml(view, ThemedHtmlBuilder.Build(view, statsJson), generation);
                     Utilities.OutputLogger.Log($"Background preloaded view: {view}");
                 }
                 catch (Exception ex)
@@ -400,6 +427,9 @@ namespace AIEngineeringFluency.ToolWindow
         private async Task NavigateToViewAsync(string view)
         {
             _currentView = view;
+
+            // A solution opened since the Usage page was rendered makes that page stale.
+            if (view == "usage") { await SyncSolutionDirectoryAsync(); }
 
             // If we have cached HTML for this view, render it instantly without hitting the CLI
             if (_viewHtmlCache.TryGetValue(view, out var cachedHtml))

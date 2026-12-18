@@ -115,8 +115,9 @@ window.{globalKey} = {safeJson};
             if (view != "usage") { return string.Empty; }
 
             // The Usage view's payload comes from the CLI (`usage-analysis --json`), which carries
-            // insights, today's/recent sessions, the customization matrix, memory files and tool
-            // curation — so the Insights, Recent Sessions and Workspace Health tabs are shown.
+            // insights, today's/recent sessions, the customization matrix and tool curation — so
+            // the Insights, Recent Sessions and Workspace Health tabs are shown. (The CLI does
+            // not analyse Copilot memory files, so that Workspace Health section stays absent.)
             // What stays out needs infrastructure this host does not have:
             //  - Repository PRs and Cloud Agent tabs: GitHub sign-in and the GitHub API.
             //  - Missed Potential: the CLI never scans for non-Copilot instruction files, so the
