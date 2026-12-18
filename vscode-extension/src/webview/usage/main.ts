@@ -1226,7 +1226,7 @@ function sessionTitleCellHtml(s: TodaySessionSummary): string {
 	const hydraFusionBadge = s.models.some(isHydraFusionModel)
 		? `<span class="hydrafusion-session-badge" title="${escapeHtml(localize('usage.sessions.fusion.badgeTooltip'))}" style="display:inline-block; margin-right:4px; padding:1px 5px; border:1px solid var(--vscode-badge-background, var(--accent-color)); border-radius:999px; background:var(--vscode-badge-background, var(--accent-color)); color:var(--vscode-badge-foreground, var(--bg-primary)); font-size:10px; font-weight:600; line-height:14px; vertical-align:middle;">${escapeHtml(localize('usage.sessions.fusion.label'))}</span>`
 		: '';
-	return `<a href="#" class="session-title-link" data-file="${escapeHtml(s.filePath || '')}" title="Open viewer for session &quot;${title}&quot;" style="color:var(--link-color, #4fc1ff); text-decoration:none; cursor:pointer;">${projectBadgeHtml(s)}${hydraFusionBadge}${title}</a>${latestChildLinkHtml(s)}`;
+	return `<a href="#" class="session-title-link" data-file="${escapeHtml(s.filePath || '')}" title="${escapeHtml(localizeFormat('usage.sessions.openViewerTooltip', s.title || 'Untitled session'))}" style="color:var(--link-color, #4fc1ff); text-decoration:none; cursor:pointer;">${projectBadgeHtml(s)}${hydraFusionBadge}${title}</a>${latestChildLinkHtml(s)}`;
 }
 
 /** Re-renders the sessions table after its rows changed (filters, lookback), back on its first page. */

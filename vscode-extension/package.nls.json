@@ -2017,5 +2017,6 @@
   "usage.scheduledAutomations.column.project": "Project",
   "usage.scheduledAutomations.column.runSession": "Session cost",
   "usage.scheduledAutomations.runSessionTooltip": "Every run happens in one long-lived session: used on {0} days, {1} tokens, {2} automatic context compactions. Click Open to see it.",
-  "usage.scheduledAutomations.lastResultTooltip": "Latest run replied: {0}"
+  "usage.scheduledAutomations.lastResultTooltip": "Latest run replied: {0}",
+  "usage.sessions.openViewerTooltip": "Open viewer for session \"{0}\""
 }

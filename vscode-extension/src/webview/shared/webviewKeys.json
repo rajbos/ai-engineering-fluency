@@ -1468,5 +1468,6 @@
   "usage.scheduledAutomations.column.project",
   "usage.scheduledAutomations.column.runSession",
   "usage.scheduledAutomations.runSessionTooltip",
-  "usage.scheduledAutomations.lastResultTooltip"
+  "usage.scheduledAutomations.lastResultTooltip",
+  "usage.sessions.openViewerTooltip"
 ]
