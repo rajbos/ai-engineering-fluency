@@ -25,6 +25,19 @@ export function setHtml(el: Element | null | undefined, html: string): void {
 }
 
 /**
+ * True when the host page's own CSS hides `element` (its computed `display` is `none`). Only the
+ * element itself counts, not an ancestor, so a button inside a collapsed tab bar is still "shown".
+ *
+ * Hosts that reuse these bundles (the desktop app, the Visual Studio and JetBrains hosts) hide
+ * controls they cannot act on with injected CSS. Tab navigation uses this to skip a tab its host
+ * has hidden, so a group, a saved tab or a deep link never lands on a blank panel. In VS Code
+ * nothing hides a tab, so the answer is always false there.
+ */
+export function isHiddenByHost(element: Element): boolean {
+	return getComputedStyle(element).display === 'none';
+}
+
+/**
  * Creates an HTML element with optional className and textContent.
  */
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
