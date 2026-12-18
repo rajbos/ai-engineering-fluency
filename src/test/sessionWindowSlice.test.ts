@@ -144,3 +144,18 @@ test('scaleUsageAnalysisToSlice: autonomy, custom agents and effort are scaled; 
 	assert.equal(scaled.cacheBreakage, undefined);
 	assert.equal(scaled.hydraFusion, undefined);
 });
+
+test('scaleUsageAnalysisToSlice: a scaled failure stays on a tool with scaled completions', () => {
+	const base = analysis();
+	base.toolCalls = { total: 2, byTool: { a: 1, b: 1 }, completedByTool: { a: 1, b: 1 }, failuresByTool: { b: 1 } };
+	base.mcpTools = { total: 2, byServer: { x: 1, y: 1 }, byTool: {}, completedByServer: { x: 1, y: 1 }, failuresByServer: { y: 1 } };
+	const scaled = scaleUsageAnalysisToSlice(base, 0.5);
+	assert.deepEqual(scaled.toolCalls.completedByTool, { b: 1 }, 'the tie goes to the tool that also failed');
+	assert.deepEqual(scaled.toolCalls.failuresByTool, { b: 1 });
+	assert.deepEqual(scaled.mcpTools.completedByServer, { y: 1 });
+	assert.deepEqual(scaled.mcpTools.failuresByServer, { y: 1 });
+	const capped = scaleUsageAnalysisToSlice({ ...base, toolCalls: { total: 4, byTool: {}, completedByTool: { a: 3, b: 1 }, failuresByTool: { b: 1, c: 2 } } }, 0.5);
+	for (const [tool, failed] of Object.entries(capped.toolCalls.failuresByTool ?? {})) {
+		assert.ok(failed <= (capped.toolCalls.completedByTool?.[tool] ?? 0), `${tool}: failures never exceed completions`);
+	}
+});

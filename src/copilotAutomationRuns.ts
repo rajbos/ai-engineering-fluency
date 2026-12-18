@@ -273,6 +273,8 @@ export function repositoryFromFolder(folder: string): string | null {
 export class CopilotAutomationRunsAccess extends SqlJsFileDbCacheBase {
 	/** The last WAL-merged snapshot and the db+WAL fingerprint it reflects (`null` key: not settled). */
 	private _snapshot: { db: SqlDatabase; key: string | null } | null = null;
+	/** The load in flight, shared by concurrent callers so one cannot close the database another is about to query. */
+	private _snapshotLoad: Promise<SqlDatabase | null> | null = null;
 
 	constructor(private readonly dbPath: string = getCopilotAppDataDbPath()) {
 		super();
@@ -283,7 +285,12 @@ export class CopilotAutomationRunsAccess extends SqlJsFileDbCacheBase {
 	 * so a plain read can miss committed rows (a new project, its children), which would put a
 	 * project's whole life back under Today. Re-read only when the db or WAL changed.
 	 */
-	protected override async getDb(dbPath: string): Promise<SqlDatabase | null> {
+	protected override getDb(dbPath: string): Promise<SqlDatabase | null> {
+		this._snapshotLoad ??= this.loadSnapshot(dbPath).finally(() => { this._snapshotLoad = null; });
+		return this._snapshotLoad;
+	}
+
+	private async loadSnapshot(dbPath: string): Promise<SqlDatabase | null> {
 		try {
 			const [db, wal] = await Promise.all([fs.promises.stat(dbPath), fs.promises.stat(`${dbPath}-wal`).catch(() => null)]);
 			const key = `${db.mtimeMs}:${db.size}:${wal?.mtimeMs ?? 0}:${wal?.size ?? 0}`;

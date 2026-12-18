@@ -96,7 +96,7 @@ const scale = (value: number, fraction: number): number => Math.round(value * fr
  * A count map scaled by `fraction`. Keys whose count rounds to zero are left out: consumers count
  * distinct keys (tool and MCP diversity), so a zero entry would claim use the slice never had.
  */
-function scaleCounts<T extends { [key: string]: number }>(counts: T | undefined, fraction: number): T | undefined {
+function scaleCounts<T extends { [key: string]: number }>(counts: T | undefined, fraction: number, prefer?: { [key: string]: number }): T | undefined {
 	if (!counts) { return undefined; }
 	const entries = Object.entries(counts).filter((e): e is [string, number] => typeof e[1] === 'number' && Number.isFinite(e[1]));
 	// Largest-remainder rounding: the parts add up to the scaled total, as the period's own total does
@@ -104,7 +104,9 @@ function scaleCounts<T extends { [key: string]: number }>(counts: T | undefined,
 	const target = scale(entries.reduce((sum, [, v]) => sum + v, 0), fraction);
 	const exact = entries.map(([key, v]) => ({ key, exact: v * fraction, n: Math.floor(v * fraction) }));
 	let remaining = target - exact.reduce((sum, e) => sum + e.n, 0);
-	for (const e of [...exact].sort((a, b) => (b.exact - b.n) - (a.exact - a.n) || a.key.localeCompare(b.key))) {
+	// Equal remainders go first to keys `prefer` names (completions of tools that also failed).
+	const preferred = (key: string) => (prefer && Object.hasOwn(prefer, key) ? prefer[key] : 0);
+	for (const e of [...exact].sort((a, b) => (b.exact - b.n) - (a.exact - a.n) || preferred(b.key) - preferred(a.key) || a.key.localeCompare(b.key))) {
 		if (remaining <= 0) { break; }
 		e.n++;
 		remaining--;
@@ -112,6 +114,25 @@ function scaleCounts<T extends { [key: string]: number }>(counts: T | undefined,
 	const scaled: { [key: string]: number } = {};
 	for (const e of exact) { if (e.n > 0) { scaled[e.key] = e.n; } }
 	return scaled as T;
+}
+
+/**
+ * Completed and failed counts per tool (or MCP server) scaled together: completions are rounded
+ * first, preferring tools that also failed, and each tool's failures are then capped at its
+ * completions, so a failure is never left on a tool the slice shows no completed calls for.
+ */
+function scaleOutcomes(
+	completed: { [key: string]: number } | undefined, failures: { [key: string]: number } | undefined, fraction: number,
+): { completed?: { [key: string]: number }; failures?: { [key: string]: number } } {
+	const scaledCompleted = scaleCounts(completed, fraction, failures);
+	const scaledFailures = scaleCounts(failures, fraction);
+	if (!scaledFailures || !scaledCompleted) { return { completed: scaledCompleted, failures: scaledFailures }; }
+	const capped: { [key: string]: number } = {};
+	for (const [key, n] of Object.entries(scaledFailures)) {
+		const max = Object.hasOwn(scaledCompleted, key) ? scaledCompleted[key] : 0;
+		if (Math.min(n, max) > 0) { capped[key] = Math.min(n, max); }
+	}
+	return { completed: scaledCompleted, failures: capped };
 }
 
 /** Per-model efficiency counters scaled, with the per-turn latency histogram dropped like the tool latencies. */
@@ -151,6 +172,8 @@ function scaleNumericTree<T>(value: T, fraction: number): T {
  */
 export function scaleUsageAnalysisToSlice(analysis: SessionUsageAnalysis, fraction: number): SessionUsageAnalysis {
 	const { toolCalls, mcpTools } = analysis;
+	const toolOutcomes = scaleOutcomes(toolCalls.completedByTool, toolCalls.failuresByTool, fraction);
+	const serverOutcomes = scaleOutcomes(mcpTools.completedByServer, mcpTools.failuresByServer, fraction);
 	const scaled: SessionUsageAnalysis = {
 		...analysis,
 		toolCalls: {
@@ -158,8 +181,8 @@ export function scaleUsageAnalysisToSlice(analysis: SessionUsageAnalysis, fracti
 			total: scale(toolCalls.total, fraction),
 			byTool: scaleCounts(toolCalls.byTool, fraction)!,
 			outputTokensByTool: scaleCounts(toolCalls.outputTokensByTool, fraction),
-			completedByTool: scaleCounts(toolCalls.completedByTool, fraction),
-			failuresByTool: scaleCounts(toolCalls.failuresByTool, fraction),
+			completedByTool: toolOutcomes.completed,
+			failuresByTool: toolOutcomes.failures,
 			latencyByTool: undefined,
 		},
 		mcpTools: {
@@ -167,8 +190,8 @@ export function scaleUsageAnalysisToSlice(analysis: SessionUsageAnalysis, fracti
 			total: scale(mcpTools.total, fraction),
 			byServer: scaleCounts(mcpTools.byServer, fraction)!,
 			byTool: scaleCounts(mcpTools.byTool, fraction)!,
-			completedByServer: scaleCounts(mcpTools.completedByServer, fraction),
-			failuresByServer: scaleCounts(mcpTools.failuresByServer, fraction),
+			completedByServer: serverOutcomes.completed,
+			failuresByServer: serverOutcomes.failures,
 			latencyByServer: undefined,
 		},
 		modeUsage: scaleNumericTree(analysis.modeUsage, fraction),

@@ -137,3 +137,12 @@ test('getProjectMemberships: children keep their membership when optional sessio
 		assert.equal(memberships.get(child)?.role, 'child', `${child} keeps its project`);
 	}
 });
+
+test('CopilotAutomationRunsAccess: concurrent first reads share one load, so neither query sees a closed database', async (t) => {
+	const fixture = createProjectDbFixture();
+	const access = new CopilotAutomationRunsAccess(fixture.dbPath);
+	t.after(() => { access.dispose(); fixture.cleanup(); });
+	const [memberships, projects] = await Promise.all([access.getProjectMemberships(), access.getProjects()]);
+	assert.equal(memberships.size, 5);
+	assert.equal(projects.length, 2);
+});

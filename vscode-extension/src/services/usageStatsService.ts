@@ -641,7 +641,10 @@ export class UsageStatsService {
 			{ period: periods.lastMonthStats, window: { startKey: periods.lastMonthUtcStartKey, endKey: periods.lastMonthUtcEndKey } },
 			{ period: periods.todayStats, window: { startKey: periods.todayUtcKey, endKey: periods.todayUtcKey } },
 		];
-		return windows.flatMap(({ period, window }) => {
+		// data.db holds the session's *current* context fill: only periods that include its latest
+		// activity may show it, not older slices of the same project session.
+		const containsLatest = (w: DayKeyWindow) => entry.activityKey >= w.startKey && (w.endKey === undefined || entry.activityKey <= w.endKey);
+		return windows.filter(({ window }) => containsLatest(window)).flatMap(({ period, window }) => {
 			const data = this.projectWindowData(entry.result, window);
 			return data ? [{ period, hadTier: !!data.contextTier, hasContextSignal: this._hasContextSignal(data), compacted: this._sessionCompactionEvents(data) > 0 }] : [];
 		});
