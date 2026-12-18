@@ -43,7 +43,8 @@ function writeTwoDaySession(root: string): string {
 const membership: CopilotProjectMembership = { role: 'coordinator', projectSessionId: COORD, projectName: 'Long project' };
 const record: CopilotProjectRecord = {
 	sessionId: COORD, name: 'Long project', createdAt: null, lastActivity: new Date().toISOString(), archived: false, running: false,
-	onboardingState: null, inputTokens: 0, outputTokens: 0, cachedTokens: 0, reasoningTokens: 0, handoffs: 0, activeSubscriptions: 0, children: [],
+	onboardingState: null, inputTokens: 0, outputTokens: 0, cachedTokens: 0, reasoningTokens: 0, handoffs: 0, activeSubscriptions: 0,
+	children: [{ sessionId: 'a0000000-0000-4000-8000-0000000000bb', title: 'Newest child', sessionType: 'project', createdAt: null, lastActivity: new Date().toISOString(), archived: false }],
 };
 
 test('calculateUsageAnalysisStats: a Project coordinator shows only today\'s slice under Today', async () => {
@@ -61,6 +62,8 @@ test('calculateUsageAnalysisStats: a Project coordinator shows only today\'s sli
 		assert.ok(row, 'the coordinator is listed today');
 		assert.equal(row.interactions, 1, 'only today\'s turn');
 		assert.deepEqual(row.project, membership);
+		assert.equal(row.latestChild?.name, 'Newest child', 'the CLI also links a coordinator to its newest child');
+		assert.equal(sliced.recentSessions?.last30[0]?.latestChild?.name, 'Newest child', 'in the lookbacks too');
 		assert.equal(row.periodSlice?.activeDays, 1);
 		assert.equal(row.periodSlice?.lifetimeActiveDays, 2);
 		assert.equal(row.periodSlice?.lifetimeInteractions, 2);

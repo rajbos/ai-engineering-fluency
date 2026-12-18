@@ -42,8 +42,8 @@ export function isAtRisk(task: Pick<ScheduledTaskSummary, 'health'>): boolean {
 }
 
 /** Stable identity of a task across refreshes: platform plus name. */
-export function scheduledTaskKey(task: Pick<ScheduledTaskSummary, 'platform' | 'name'>): string {
-	return `${task.platform}:${task.name}`;
+export function scheduledTaskKey(task: Pick<ScheduledTaskSummary, 'platform' | 'name' | 'id'>): string {
+	return task.id ? `${task.platform}#${task.id}` : `${task.platform}:${task.name}`;
 }
 
 /**
@@ -108,7 +108,8 @@ function laterIso(a: string | null | undefined, b: string | null | undefined): s
 	return Date.parse(a) >= Date.parse(b) ? a : b;
 }
 
-const taskKey = (t: { platform: string; name: string }) => `${t.platform}\u0000${t.name}`;
+/** Merge key: the app's own id when it has one (two projects can name an automation alike), else platform + name. */
+const taskKey = (t: { platform: string; name: string; id?: string }) => (t.id ? `${t.platform}\u0001${t.id}` : `${t.platform}\u0000${t.name}`);
 
 /**
  * The agent session id a session file belongs to, lowercased: the part after
@@ -153,6 +154,7 @@ export function attachRunSessions(runs: readonly ScheduledTaskRun[], sessions: R
 	return runs.map(run => {
 		const session = run.sessionId ? sessions.get(run.sessionId.toLowerCase()) : undefined;
 		if (!session) { return run; }
+		if (run.sharedSession) { return { ...run, sessionFile: session.file }; }
 		return {
 			...run,
 			sessionFile: session.file,
@@ -199,6 +201,7 @@ export function mergeScheduledTasks(
 		const seen = byKey.get(taskKey(def));
 		const lastRunAt = laterIso(def.lastRunAt, seen?.lastRun);
 		byKey.set(taskKey(def), {
+			...(def.id ? { id: def.id } : {}),
 			name: def.name,
 			platform: def.platform,
 			runCount: seen?.runCount ?? 0,

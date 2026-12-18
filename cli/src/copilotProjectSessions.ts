@@ -9,7 +9,7 @@
 import * as fs from 'fs';
 import { CopilotAutomationRunsAccess, getCopilotAppDataDbPath } from '../../src/copilotAutomationRuns';
 import { extractCopilotCliSessionId } from '../../src/copilotCliOtel';
-import { buildCopilotProjectInsights, countSessionCompactions, type AnalysedProjectSession } from '../../src/copilotProjectInsights';
+import { buildCopilotProjectInsights, countSessionCompactions, latestProjectChild, type AnalysedProjectSession } from '../../src/copilotProjectInsights';
 import type { RecentSessionBucketItem } from '../../src/recentSessions';
 import { sessionContributesToTotals, sessionCountsAsSession } from '../../src/sessionCounting';
 import { canSliceSession, sessionDataForSlice, sliceSessionToWindow, type DayKeyWindow } from '../../src/sessionWindowSlice';
@@ -156,8 +156,9 @@ export function projectSliceRow(
  */
 export function mergeProjectSessionIntoPeriods(
 	file: string, cache: SessionFileCache, editor: string, periods: CliProjectPeriods, modelPricing: { [key: string]: ModelPricing },
-): boolean {
+): { countedInLast30: boolean; delegations: number } {
 	let countedInLast30 = false;
+	let delegations = 0;
 	for (const [key, { period, window }] of Object.entries(periods) as [keyof CliProjectPeriods, CliProjectPeriods[keyof CliProjectPeriods]][]) {
 		const slice = sliceSessionToWindow(cache, window);
 		if (!slice) { continue; }
@@ -174,9 +175,16 @@ export function mergeProjectSessionIntoPeriods(
 			exactCostDollars: sliced.copilotExactCostDollars, sessionWeight: countsAsSession ? 1 : 0,
 		}, modelPricing);
 		if (countsAsSession) { period.sessions++; }
-		if (key === 'last30Days' && countsAsSession) { countedInLast30 = true; }
+		if (key === 'last30Days' && countsAsSession) {
+			countedInLast30 = true;
+			// The same Delegation count the regular path in helpers.ts keeps for the last 30 days.
+			if (attribution.taskCategory === 'Delegation') {
+				period.delegationSessions = (period.delegationSessions ?? 0) + 1;
+				delegations++;
+			}
+		}
 	}
-	return countedInLast30;
+	return { countedInLast30, delegations };
 }
 
 /** The state `calculateUsageAnalysisStats` shares with the Project-session path. */
@@ -188,6 +196,8 @@ export interface CliProjectStats {
 	todaySessions: TodaySessionSummary[];
 	recentSessionItems: RecentSessionBucketItem<TodaySessionSummary>[];
 	multiAgentRows: { sessionFile: string; dayKey: string }[];
+	/** Day keys of Delegation sessions counted in the last 30 days (the daily Agentic trend). */
+	delegationDayKeys: string[];
 }
 
 /** One parsed session as `calculateUsageAnalysisStats` holds it. */
@@ -199,6 +209,24 @@ export interface CliParsedSession {
 	dayKey: string;
 	lastActivity: string;
 	editor: string;
+}
+
+/** A coordinator row with its project's most recently active child; other rows unchanged. */
+function withLatestChild(row: TodaySessionSummary | null, stats: Pick<CliProjectStats, 'sources' | 'sessionsById'>): TodaySessionSummary | null {
+	if (!row || row.project?.role !== 'coordinator') { return row; }
+	const record = stats.sources.records.find(r => r.sessionId === row.project!.projectSessionId);
+	const latestChild = record ? latestProjectChild(record, { sessionsById: stats.sessionsById }) : undefined;
+	return latestChild ? { ...row, latestChild } : row;
+}
+
+/**
+ * Today's coordinator rows were built while sessions were still being read: link their latest
+ * child now that the session index is complete. Call once after every session was added.
+ */
+export function attachProjectLatestChildren(stats: CliProjectStats): void {
+	for (let i = 0; i < stats.todaySessions.length; i++) {
+		stats.todaySessions[i] = withLatestChild(stats.todaySessions[i], stats)!;
+	}
 }
 
 /**
@@ -215,16 +243,17 @@ export function addProjectSessionToStats(session: CliParsedSession, stats: CliPr
 	if (!canSliceSession(cache)) { return false; }
 	const uuid = extractCopilotCliSessionId(file);
 	if (uuid) { stats.sessionsById.set(uuid, { file, sessionData: cache }); }
-	const rowFor = (window: DayKeyWindow) => projectSliceRow(file, cache, project, window, data.editorSource, lastActivity, modelPricing);
+	// Lookback rows are built after every session was read, so their latest child can link to it.
+	const rowFor = (window: DayKeyWindow) => withLatestChild(projectSliceRow(file, cache, project, window, data.editorSource, lastActivity, modelPricing), stats);
 	const todayRow = rowFor(stats.periods.today.window);
 	if (todayRow) { stats.todaySessions.push(todayRow); }
 	stats.recentSessionItems.push({
 		activityKey: dayKey, interactions: data.interactions, value: todayRow ?? rowFor({ startKey: dayKey }) ?? rowFor({ startKey: '' })!,
 		valueForWindow: startKey => { const row = rowFor({ startKey }); return row ? { value: row, interactions: row.interactions } : null; },
 	});
-	if (mergeProjectSessionIntoPeriods(file, cache, editor, stats.periods, modelPricing)) {
-		stats.multiAgentRows.push({ sessionFile: file, dayKey });
-	}
+	const merged = mergeProjectSessionIntoPeriods(file, cache, editor, stats.periods, modelPricing);
+	if (merged.countedInLast30) { stats.multiAgentRows.push({ sessionFile: file, dayKey }); }
+	for (let i = 0; i < merged.delegations; i++) { stats.delegationDayKeys.push(dayKey); }
 	return true;
 }
 

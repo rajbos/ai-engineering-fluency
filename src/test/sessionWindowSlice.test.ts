@@ -113,3 +113,31 @@ test('sessionDataForSlice: replaces the whole-session totals with the slice', ()
 	assert.equal(sliced.firstInteraction, data.firstInteraction, 'identity fields are kept');
 	assert.equal(data.interactions, 100, 'the original is not mutated');
 });
+
+test('scaleUsageAnalysisToSlice: counts that round to zero are left out, so a slice does not claim tools it never used', () => {
+	const base = analysis();
+	base.toolCalls.byTool = { view: 60, rare: 2 };
+	base.mcpTools.byServer = { github: 20, tiny: 1 };
+	const scaled = scaleUsageAnalysisToSlice(base, 0.1);
+	assert.deepEqual(scaled.toolCalls.byTool, { view: 6 });
+	assert.deepEqual(scaled.mcpTools.byServer, { github: 2 });
+});
+
+test('scaleUsageAnalysisToSlice: autonomy, custom agents and effort are scaled; latency, cache-breakage and Fusion reports are dropped', () => {
+	const base = analysis();
+	base.autonomyUsage = { autonomous: 80, supervised: 20, plan: 0, other: 0 };
+	base.agentUsage = { byAgent: { reviewer: { sessions: 1, requests: 50, source: 'github' }, rare: { sessions: 1, requests: 2, source: 'user' } } };
+	base.thinkingEffort = { byEffort: { medium: 100 }, switchCount: 10, defaultEffort: 'medium' };
+	base.modelEfficiency = { 'gpt-6-luna': { turns: 100, turnLatency: { count: 100, sumMs: 5000, buckets: [100] } } as never };
+	base.cacheBreakage = { events: [] } as never;
+	base.hydraFusion = { turns: 100 } as never;
+	const scaled = scaleUsageAnalysisToSlice(base, 0.1);
+	assert.deepEqual(scaled.autonomyUsage, { autonomous: 8, supervised: 2, plan: 0, other: 0 });
+	assert.deepEqual(scaled.agentUsage, { byAgent: { reviewer: { sessions: 1, requests: 5, source: 'github' } } });
+	assert.deepEqual(scaled.thinkingEffort, { byEffort: { medium: 10 }, switchCount: 1, defaultEffort: 'medium' });
+	const counters = scaled.modelEfficiency!['gpt-6-luna'] as unknown as Record<string, unknown>;
+	assert.equal(counters.turns, 10);
+	assert.equal(counters.turnLatency, undefined, 'a slice cannot keep the whole session\'s latency buckets');
+	assert.equal(scaled.cacheBreakage, undefined);
+	assert.equal(scaled.hydraFusion, undefined);
+});

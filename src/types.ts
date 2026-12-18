@@ -1050,6 +1050,11 @@ export interface ScheduledTaskRun {
   tokens?: number;
   /** Cost of the run's session in USD (exact when the provider reports it, else estimated). */
   costUsd?: number;
+  /**
+   * The session is shared by every run of the task (a Copilot app session automation), so only its
+   * file is attached to the run: the session's tokens and cost are not this one run's.
+   */
+  sharedSession?: true;
 }
 
 /**
@@ -1057,6 +1062,8 @@ export interface ScheduledTaskRun {
  * Copilot app `workflows`), with the runs the app recorded for it.
  */
 export interface ScheduledTaskDefinition {
+  /** Stable identity when the app has one (a Copilot session automation's id); names can repeat across projects. */
+  id?: string;
   name: string;
   platform: ScheduledTaskPlatform;
   /** Cron expression, `daily at 09:00`-style interval, `once`, or `manual`. */
@@ -1103,6 +1110,8 @@ export interface ScheduledTaskRunSession {
 
 /** One scheduled task and its runs in the analysis window. */
 export interface ScheduledTaskSummary {
+  /** Stable identity from the app's inventory, when it has one (see {@link ScheduledTaskDefinition.id}). */
+  id?: string;
   /** The task's name as configured by the user (Claude task name, Copilot automation name). */
   name: string;
   platform: ScheduledTaskPlatform;
@@ -1229,6 +1238,8 @@ export interface TodaySessionSummary {
   lastActivity: string;
   /** Number of truncation events where messages were removed in this session. 0 or absent means no truncation. */
   truncationCount?: number;
+  /** Successful automatic context compactions (Copilot CLI). Absent when none. */
+  compactionCount?: number;
   /** Largest single-request prompt size (input incl. cached tokens) observed in this session. */
   maxRequestInputTokens?: number;
   /** Copilot CLI context tier for this session (e.g. "default"); absent when not recorded. */

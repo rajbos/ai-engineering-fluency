@@ -34,7 +34,7 @@ import { last30DaysStartKey as sharedLast30DaysStartKey, lastActiveDayKey, sessi
 import { buildRepeatedTaskReport, scheduledRunOf, type RepeatedTaskSessionSource } from '../../src/repeatedTasks';
 import { automationRunName, CopilotAutomationRunsAccess, getCopilotAppDataDbPath } from '../../src/copilotAutomationRuns';
 import { readClaudeScheduledTasks } from '../../src/scheduledTaskSources';
-import { addProjectSessionToStats, buildCliCopilotProjectInsights, dailyRollupsFromCliData, emptyCopilotProjectSources, hasCopilotCliSessionId, loadCopilotProjectSources, type CliProjectStats, type CopilotProjectSources } from './copilotProjectSessions';
+import { addProjectSessionToStats, attachProjectLatestChildren, buildCliCopilotProjectInsights, dailyRollupsFromCliData, emptyCopilotProjectSources, hasCopilotCliSessionId, loadCopilotProjectSources, type CliProjectStats, type CopilotProjectSources } from './copilotProjectSessions';
 import { convertExtensionSessionEntry, getExtensionSessionCacheSnapshotPaths, isExtensionEntryCurrent, readExtensionSessionCacheSnapshot, type ExtensionSessionCacheSnapshot } from '../../src/extensionSessionCache';
 import { loadCache, saveCache, disableCache, getCached, setCached, getCacheStats } from './cliCache';
 import {
@@ -829,7 +829,7 @@ export async function calculateUsageAnalysisStats(sessionFiles: string[], option
 			month: { period: monthPeriod, window: { startKey: monthKey } },
 			lastMonth: { period: lastMonthPeriod, window: { startKey: lastMonthKey, endKey: toLocalDayKey(new Date(now.getFullYear(), now.getMonth(), 0)) } },
 		},
-		todaySessions, recentSessionItems, multiAgentRows,
+		todaySessions, recentSessionItems, multiAgentRows, delegationDayKeys,
 	};
 
 	for (const file of sessionFiles) {
@@ -867,7 +867,8 @@ export async function calculateUsageAnalysisStats(sessionFiles: string[], option
 				const runData = data;
 				if (runData) {
 					repeatedTaskSource.tokens = runData.tokens;
-					repeatedTaskSource.costUsd = calculateEstimatedCost(runData.modelUsage, modelPricing);
+					// Exact Copilot billing when the session has it, like every other cost of the same session.
+					repeatedTaskSource.costUsd = runData.copilotNanoAiu > 0 ? runData.copilotNanoAiu * NANO_AIU_TO_DOLLARS : calculateEstimatedCost(runData.modelUsage, modelPricing);
 					repeatedTaskSource.activeDays = Object.values(runData.dailyFractions).filter(f => f > 0).length;
 					repeatedTaskSource.compactions = runData.compactionCount ?? 0;
 				}
@@ -952,6 +953,8 @@ export async function calculateUsageAnalysisStats(sessionFiles: string[], option
 			// Skip files that can't be processed
 		}
 	}
+
+	attachProjectLatestChildren(projectStats);
 
 	// Multi-agent parent sessions for the last-30-days period plus the daily Agentic trend,
 	// from the same shared MultiAgentSource list the extension uses (Hermes state.db, Vibe

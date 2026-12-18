@@ -60,6 +60,12 @@ const PROJECT_AUTOMATION_CHILDREN_SQL = `
 	LEFT JOIN sessions s ON s.id = a.session_id
 	WHERE a.session_id IS NOT NULL AND a.session_id != a.owner_session_id`;
 
+/** Only what membership needs, so a renamed optional column cannot switch project slicing off. */
+const PROJECT_NAMES_SQL = `
+	SELECT pp.session_id, s.title
+	FROM persistent_projects pp
+	LEFT JOIN sessions s ON s.id = pp.session_id`;
+
 const PROJECTS_SQL = `
 	SELECT pp.session_id, pp.onboarding_state, s.title, s.created_at, s.updated_at, s.archived_at,
 	       s.total_input_tokens, s.total_output_tokens, s.total_cached_tokens, s.total_reasoning_tokens,
@@ -124,7 +130,7 @@ function compareNewestFirst(a: { lastActivity: string | null }, b: { lastActivit
 export function queryCopilotProjectMemberships(db: SqlDatabase): Map<string, CopilotProjectMembership> {
 	const memberships = new Map<string, CopilotProjectMembership>();
 	let projects: Row[];
-	try { projects = rows(db, PROJECTS_SQL); } catch { return memberships; }
+	try { projects = rows(db, PROJECT_NAMES_SQL); } catch { return memberships; }
 	const names = new Map<string, string>();
 	for (const p of projects) {
 		const id = str(p.session_id);

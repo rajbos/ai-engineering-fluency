@@ -92,13 +92,39 @@ export function lifetimeActiveDays(sessionData: Pick<SessionFileCache, 'dailyRol
 
 const scale = (value: number, fraction: number): number => Math.round(value * fraction);
 
+/**
+ * A count map scaled by `fraction`. Keys whose count rounds to zero are left out: consumers count
+ * distinct keys (tool and MCP diversity), so a zero entry would claim use the slice never had.
+ */
 function scaleCounts<T extends { [key: string]: number }>(counts: T | undefined, fraction: number): T | undefined {
 	if (!counts) { return undefined; }
 	const scaled: { [key: string]: number } = {};
 	for (const [key, value] of Object.entries(counts)) {
-		if (typeof value === 'number') { scaled[key] = scale(value, fraction); }
+		if (typeof value !== 'number') { continue; }
+		const n = scale(value, fraction);
+		if (n > 0) { scaled[key] = n; }
 	}
 	return scaled as T;
+}
+
+/** Per-model efficiency counters scaled, with the per-turn latency histogram dropped like the tool latencies. */
+function scaleModelEfficiency(efficiency: NonNullable<SessionUsageAnalysis['modelEfficiency']>, fraction: number): NonNullable<SessionUsageAnalysis['modelEfficiency']> {
+	const scaled: NonNullable<SessionUsageAnalysis['modelEfficiency']> = {};
+	for (const [model, counters] of Object.entries(efficiency)) {
+		const { turnLatency: _latency, ...rest } = counters;
+		scaled[model] = scaleNumericTree(rest, fraction);
+	}
+	return scaled;
+}
+
+/** Custom-agent requests scaled; each agent's source is kept, and an agent the slice never used is left out. */
+function scaleAgentUsage(usage: NonNullable<SessionUsageAnalysis['agentUsage']>, fraction: number): NonNullable<SessionUsageAnalysis['agentUsage']> {
+	const byAgent: NonNullable<SessionUsageAnalysis['agentUsage']>['byAgent'] = {};
+	for (const [name, entry] of Object.entries(usage.byAgent)) {
+		const requests = scale(entry.requests, fraction);
+		if (requests > 0) { byAgent[name] = { ...entry, requests }; }
+	}
+	return { byAgent };
 }
 
 /** Every numeric leaf scaled by `fraction`; arrays and strings are kept as they are. */
@@ -152,12 +178,20 @@ export function scaleUsageAnalysisToSlice(analysis: SessionUsageAnalysis, fracti
 		},
 		sessionDuration: undefined,
 		conversationPatterns: undefined,
+		// Per-event reports that cannot be cut to a period: left out of a slice rather than counted whole.
+		cacheBreakage: undefined,
+		hydraFusion: undefined,
 	};
+	if (analysis.autonomyUsage) { scaled.autonomyUsage = scaleNumericTree(analysis.autonomyUsage, fraction); }
+	if (analysis.agentUsage) { scaled.agentUsage = scaleAgentUsage(analysis.agentUsage, fraction); }
+	if (analysis.thinkingEffort) {
+		scaled.thinkingEffort = { ...analysis.thinkingEffort, byEffort: scaleCounts(analysis.thinkingEffort.byEffort, fraction)!, switchCount: scale(analysis.thinkingEffort.switchCount, fraction) };
+	}
 	if (analysis.skillCalls) { scaled.skillCalls = { ...analysis.skillCalls, total: scale(analysis.skillCalls.total, fraction), byName: scaleCounts(analysis.skillCalls.byName, fraction)! }; }
 	if (analysis.agentTypes) { scaled.agentTypes = scaleNumericTree(analysis.agentTypes, fraction); }
 	if (analysis.editScope) { scaled.editScope = scaleNumericTree(analysis.editScope, fraction); }
 	if (analysis.applyUsage) { scaled.applyUsage = scaleNumericTree(analysis.applyUsage, fraction); }
-	if (analysis.modelEfficiency) { scaled.modelEfficiency = scaleNumericTree(analysis.modelEfficiency, fraction); }
+	if (analysis.modelEfficiency) { scaled.modelEfficiency = scaleModelEfficiency(analysis.modelEfficiency, fraction); }
 	if (analysis.correctionCounts) { scaled.correctionCounts = scaleNumericTree(analysis.correctionCounts, fraction); }
 	return scaled;
 }

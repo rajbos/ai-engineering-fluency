@@ -116,3 +116,9 @@ test('isSessionNearContextLimit agrees with the sessionsNearLimit aggregate', ()
 	const worst = Math.max(...fills.map(f => getSessionContextFillPercent(f) ?? 0));
 	assert.equal(period.contextPressure!.worstFillPercent, worst);
 });
+
+test('isSessionNearContextLimit: a session that compacted (without a truncation event) is not near its limit', () => {
+	const full: SessionContextFill = { contextWindowLimit: 100_000, contextReachedTokens: 99_000 };
+	assert.equal(isSessionNearContextLimit(full), true);
+	assert.equal(isSessionNearContextLimit({ ...full, compactionCount: 1 }), false);
+});

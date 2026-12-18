@@ -5684,9 +5684,7 @@ function applySessionsTabPreset(input: unknown): void {
 	const preset = asRecord(input);
 	if (!preset || typeof preset !== 'object' || preset.filter !== 'nearContextLimit') { return; }
 	sessionFilterNearContextLimitOnly = true;
-	sessionFilterEditors.clear();
-	sessionFilterVendors.clear();
-	sessionFilterModels.clear();
+	for (const set of Object.values(sessionFilterSets())) { set.clear(); }
 	sessionFilterHydraFusionOnly = false;
 	setDataTableState(SESSIONS_TABLE_ID, { page: 1 });
 	enableSessionColumn('contextFill');

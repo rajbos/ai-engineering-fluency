@@ -794,32 +794,37 @@ function buildEffortCard(stats: SummaryStats): string {
 </div>`;
 }
 
-function buildHierarchyCard(data: SessionLogData): string {
-	const hasParent = !!data.parentInfo;
-	const childCount = data.totalChildCount ?? data.childInfo?.length ?? 0;
-	if (!hasParent && childCount === 0) { return ''; }
+/** "📁 Copilot project: <name>" for a session that belongs to a Copilot app project, else nothing. */
+function projectHierarchyLine(data: SessionLogData): string {
+	if (!data.project || typeof data.project.projectName !== 'string') { return ''; }
+	const label = data.project.role === 'coordinator' ? localize('logviewer.summary.projectCoordinator') : localize('logviewer.summary.projectChild');
+	return `<div class="hierarchy-line hierarchy-project-line">📁 ${escapeHtml(label)}: <strong>${escapeHtml(data.project.projectName)}</strong></div>`;
+}
 
+/** The first children, newest first (data.db last activity), the first marked as the one worked on last. */
+function childrenHierarchyLine(data: SessionLogData, childCount: number): string {
+	const shown = data.childInfo?.slice(0, 5) ?? [];
+	const more = childCount - shown.length;
+	const childItems = shown.map((c, i) => {
+		const when = typeof c.lastActivity === 'string' && Number.isFinite(Date.parse(c.lastActivity)) ? new Date(c.lastActivity).toLocaleString() : '';
+		const latest = i === 0 && when ? ` <span class="hierarchy-child-latest" style="color: var(--vscode-descriptionForeground);">(${escapeHtml(localizeFormat('logviewer.summary.latestChild', when))})</span>` : '';
+		return `<span class="hierarchy-child-name"${when ? ` title="${escapeHtml(when)}"` : ''}>${escapeHtml(c.name)}</span>${latest}`;
+	}).join(', ');
+	const moreHtml = more > 0 ? ` <span style="color: var(--vscode-descriptionForeground);">+${more} more</span>` : '';
+	return `<div class="hierarchy-line hierarchy-children-line">↓ Children (${childCount}): ${childItems}${moreHtml}</div>`;
+}
+
+function buildHierarchyCard(data: SessionLogData): string {
+	const childCount = data.totalChildCount ?? data.childInfo?.length ?? 0;
 	const parts: string[] = [];
-	if (hasParent) {
-		const pName = escapeHtml(data.parentInfo!.name);
-		parts.push(`<div class="hierarchy-line hierarchy-parent-line">↑ Parent: <strong>${pName}</strong></div>`);
+	if (data.parentInfo) {
+		parts.push(`<div class="hierarchy-line hierarchy-parent-line">↑ Parent: <strong>${escapeHtml(data.parentInfo.name)}</strong></div>`);
 	}
-	if (data.project && typeof data.project.projectName === 'string') {
-		const label = data.project.role === 'coordinator' ? localize('logviewer.summary.projectCoordinator') : localize('logviewer.summary.projectChild');
-		parts.push(`<div class="hierarchy-line hierarchy-project-line">📁 ${escapeHtml(label)}: <strong>${escapeHtml(data.project.projectName)}</strong></div>`);
-	}
-	if (childCount > 0) {
-		// Children arrive newest first (data.db last activity), so the first is the one worked on last.
-		const shown = data.childInfo?.slice(0, 5) ?? [];
-		const more = childCount - shown.length;
-		const childItems = shown.map((c, i) => {
-			const when = typeof c.lastActivity === 'string' && Number.isFinite(Date.parse(c.lastActivity)) ? new Date(c.lastActivity).toLocaleString() : '';
-			const latest = i === 0 && when ? ` <span class="hierarchy-child-latest" style="color: var(--vscode-descriptionForeground);">(${escapeHtml(localizeFormat('logviewer.summary.latestChild', when))})</span>` : '';
-			return `<span class="hierarchy-child-name"${when ? ` title="${escapeHtml(when)}"` : ''}>${escapeHtml(c.name)}</span>${latest}`;
-		}).join(', ');
-		const moreHtml = more > 0 ? ` <span style="color: var(--vscode-descriptionForeground);">+${more} more</span>` : '';
-		parts.push(`<div class="hierarchy-line hierarchy-children-line">↓ Children (${childCount}): ${childItems}${moreHtml}</div>`);
-	}
+	const projectLine = projectHierarchyLine(data);
+	if (projectLine) { parts.push(projectLine); }
+	if (childCount > 0) { parts.push(childrenHierarchyLine(data, childCount)); }
+	// A project session without a parent or children still shows the card, for its project.
+	if (parts.length === 0) { return ''; }
 
 	return `<div class="summary-card">
 <div class="summary-label">🔗 ${localize('logviewer.summary.sessionHierarchy')}</div>

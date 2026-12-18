@@ -212,3 +212,20 @@ test('runSessionOf: undefined for an unknown session; invalid numbers are left o
 	assert.equal(runSessionOf('x', new Map()), undefined);
 	assert.deepEqual(runSessionOf('x', new Map([['x', { file: '/f', tokens: -1, costUsd: null }]])), { sessionFile: '/f' });
 });
+
+test('mergeScheduledTasks: automations with the same name but different ids stay separate rows', () => {
+	const merged = mergeScheduledTasks([], [
+		def({ id: 'a1', name: 'Daily review', platform: 'copilot', project: 'Project A' }),
+		def({ id: 'a2', name: 'Daily review', platform: 'copilot', project: 'Project B' }),
+	], NOW);
+	assert.deepEqual(merged.map(t => [t.id, t.project]).sort(), [['a1', 'Project A'], ['a2', 'Project B']]);
+	assert.notEqual(scheduledTaskKey(merged[0]), scheduledTaskKey(merged[1]));
+});
+
+test('attachRunSessions: a run in a shared session gets the session link, not its lifetime tokens and cost', () => {
+	const sessions = new Map([['s1', { file: '/s/s1/events.jsonl', tokens: 9_000_000, costUsd: 12 }]]);
+	const [run] = attachRunSessions([{ at: daysAgo(1), ok: false, sessionId: 'S1', sharedSession: true }], sessions);
+	assert.equal(run.sessionFile, '/s/s1/events.jsonl');
+	assert.equal(run.tokens, undefined);
+	assert.equal(run.costUsd, undefined);
+});

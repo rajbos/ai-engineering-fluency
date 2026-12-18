@@ -47,10 +47,8 @@ export function queryCopilotAutomationRuns(db: SqlDatabase): Map<string, string>
 			}
 		}
 	} catch { /* schema without automations — no runs */ }
-	// A session automation runs in one long-lived session: that session is its run.
-	for (const def of querySessionAutomations(db)) {
-		if (def.sessionId && !runs.has(def.sessionId)) { runs.set(def.sessionId, def.name); }
-	}
+	// Session automations are left out on purpose: every run reuses one session, which the user
+	// can also type into, so its activity is not a run. Their runs come from session_automations.
 	return runs;
 }
 
@@ -202,8 +200,9 @@ function sessionAutomationName(r: Row): string {
 /** One `session_automations` row as a scheduled task running in `sessionId`. */
 function toSessionAutomation(r: Row, sessionId: string): ScheduledTaskDefinition {
 	const { run, result } = parseLatestRun(r.run_json);
-	const recentRuns = run ? [{ ...run, sessionId }] : [];
+	const recentRuns: ScheduledTaskRun[] = run ? [{ ...run, sessionId, sharedSession: true }] : [];
 	return {
+		id: str(r.id)!,
 		name: sessionAutomationName(r),
 		platform: 'copilot',
 		schedule: describeSessionAutomationSchedule(r),

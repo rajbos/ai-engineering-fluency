@@ -162,7 +162,8 @@ test('CopilotAutomationRunsAccess: session automations become scheduled tasks wi
 	assert.equal(sweep.enabled, true);
 	assert.equal(sweep.project, 'Checkout platform roadmap');
 	assert.equal(sweep.lastResult, 'Nothing new.');
-	assert.deepEqual(sweep.recentRuns, [{ at: '2026-03-14T07:00:00Z', ok: true, sessionId: AUTO_SESSION }]);
+	assert.equal(sweep.id, 'a1', 'the automation id is kept, so equally named automations are not merged');
+	assert.deepEqual(sweep.recentRuns, [{ at: '2026-03-14T07:00:00Z', ok: true, sessionId: AUTO_SESSION, sharedSession: true }]);
 	const poll = automations.find(a => a.sessionId === LONE_AUTO_SESSION)!;
 	assert.equal(poll.schedule, 'every 30 minutes');
 	assert.equal(poll.enabled, false, 'a paused automation is disabled');
@@ -170,5 +171,5 @@ test('CopilotAutomationRunsAccess: session automations become scheduled tasks wi
 	assert.equal(poll.failedRuns, 1);
 	assert.ok(poll.name.endsWith('…') && poll.name.length <= 60, 'an unnamed automation is named after its prompt');
 	const runs = await access.getAutomationRuns();
-	assert.equal(runs.get(AUTO_SESSION), 'Nightly dependency PR sweep', 'the automation session is recognised as its run');
+	assert.equal(runs.has(AUTO_SESSION), false, 'the shared session is not a run: typing into it later must not count as one');
 });

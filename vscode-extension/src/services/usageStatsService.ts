@@ -785,8 +785,10 @@ export class UsageStatsService {
 		const bySource = { copilotCli: 0, claude: 0 };
 		for (const result of results) {
 			if (!result || this.computeLastActivityKey(result.sessionData, result.mtime) < startKey) { continue; }
-			bySource.copilotCli += Math.max(result.sessionData.compactionCount ?? 0, result.sessionData.truncationCount ?? 0);
-			bySource.claude += result.sessionData.usageAnalysis?.toolCalls.byTool['__auto_compact__'] ?? 0;
+			const data = this.projectWindowData(result, { startKey });
+			if (!data) { continue; }
+			bySource.copilotCli += Math.max(data.compactionCount ?? 0, data.truncationCount ?? 0);
+			bySource.claude += data.usageAnalysis?.toolCalls.byTool['__auto_compact__'] ?? 0;
 		}
 		return { total: bySource.copilotCli + bySource.claude, bySource };
 	}
@@ -1015,6 +1017,16 @@ export class UsageStatsService {
 		}
 	}
 
+	/**
+	 * The session data a window counts: a Project session's slice of it (null when it had no
+	 * activity there), every other session whole.
+	 */
+	private projectWindowData(r: { sessionFile: string; sessionData: SessionFileCache }, window: DayKeyWindow): SessionFileCache | null {
+		if (!this.projectMembershipFor(r.sessionFile) || !canSliceSession(r.sessionData)) { return r.sessionData; }
+		const slice = sliceSessionToWindow(r.sessionData, window);
+		return slice ? sessionDataForSlice(r.sessionData, slice) : null;
+	}
+
 	/** The Recent Sessions row for a Project session's activity inside `window`, or null when it had none. */
 	private collectProjectSliceRow(
 		r: { sessionFile: string; sessionData: SessionFileCache; mtime: number },
@@ -1103,6 +1115,7 @@ export class UsageStatsService {
 			editor: this.host.detectEditorSource(sessionFile), models: collectSessionModelIds(modelUsage, analysis?.modelEfficiency),
 			lastActivity: sessionData.lastInteraction || new Date(mtime).toISOString(),
 			...(sessionData.truncationCount ? { truncationCount: sessionData.truncationCount } : {}),
+			...(sessionData.compactionCount ? { compactionCount: sessionData.compactionCount } : {}),
 			...(sessionData.maxRequestInputTokens ? { maxRequestInputTokens: sessionData.maxRequestInputTokens } : {}),
 			...(sessionData.contextTier ? { contextTier: sessionData.contextTier } : {}),
 			...(durationMs !== undefined ? { durationMs } : {}),

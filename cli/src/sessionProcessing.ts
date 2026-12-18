@@ -286,6 +286,7 @@ async function processOversizedCopilotCliEventLog(filePath: string, stats: fs.St
 		editorSource: getEditorSourceFromPath(filePath),
 		// The usage records date every call; without them the session counts on its last-modified day.
 		dailyFractions: dailyFractionsFromTokens(exact.source === 'usage-records' ? scan.dailyActualTokens : {}, stats.mtime),
+		...(Math.max(scan.compactions, scan.truncations) > 0 ? { compactionCount: Math.max(scan.compactions, scan.truncations) } : {}),
 	};
 }
 

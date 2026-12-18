@@ -210,3 +210,10 @@ test('the accepted cache version tracks the extension\'s CACHE_VERSION', () => {
 	assert.ok(match, 'CACHE_VERSION found in extension.ts');
 	assert.equal(Number(match![1]), EXTENSION_SESSION_CACHE_MIN_VERSION);
 });
+
+test('conversion: compactions are the larger of compactions and truncations, as in the CLI\'s own parse', () => {
+	assert.equal(convertExtensionSessionEntry(entry({ compactionCount: 3, truncationCount: 5 }), new Date()).data.compactionCount, 5);
+	assert.equal(convertExtensionSessionEntry(entry({ compactionCount: 4, truncationCount: 1 }), new Date()).data.compactionCount, 4);
+	assert.equal(convertExtensionSessionEntry(entry({ truncationCount: 2 }), new Date()).data.compactionCount, 2, 'truncation-only sessions still count');
+	assert.equal('compactionCount' in convertExtensionSessionEntry(entry(), new Date()).data, false);
+});
