@@ -72,18 +72,21 @@ the `.vs` folder for each open solution and under the `VSGitHubCopilot` AppData 
   - **Views not shipped by this host**: Team Dashboard,
     Log Viewer and What's New. (Show Team Dashboard falls back to the details
     view.)
-  - **Diagnostic reporting panel.** The toolbar button is hidden and the
-    diagnostics command redirects to the details view.
   - **Export dropdown (image / PDF / PPTX) and Share to Issue** on the Fluency
     Score view. Social sharing itself *is* supported — the LinkedIn, Bluesky and
     Mastodon buttons are handled by the Visual Studio host.
-  - Sections and tabs that have no data in Visual Studio are hidden on the views
-    that do ship: the Usage Analysis Dashboard hides the Workspace Health,
-    Repository PRs, Cloud Agent, Insights and Recent Sessions tabs plus the
-    Copilot Customization Files, Missed Potential and Repository Hygiene sections;
-    the chart hides the By Repository toggle; the Fluency Score view hides the
-    VS Code Marketplace MCP discovery button; the Efficiency view hides the TTFT
-    tab and the Value tab's Repository PRs hint (it has no pull-request data).
+  - Sections, tabs and controls that need VS Code settings, GitHub sign-in or data
+    the bundled CLI does not produce are hidden on the views that do ship:
+    - **Usage Analysis Dashboard**: the Repository PRs and Cloud Agent tabs and the
+      Missed Potential and Repository Hygiene sections. Insights are read-only:
+      the mark-done, snooze and dismiss buttons are hidden, as are the "open file"
+      links in the Workspace Health tab.
+    - **Diagnostics**: the tabs and buttons that depend on VS Code settings, GitHub
+      sign-in or per-session data. The diagnostic report (copy to clipboard, open
+      a GitHub issue), the searched session folders and the cache details are shown.
+    - **Fluency Score**: the VS Code Marketplace MCP discovery button.
+    - **Efficiency**: the TTFT tab and the Value tab's Repository PRs hint (it has
+      no pull-request data).
   - **Some controls render but do nothing.** Unlike the surfaces above these are
     not hidden, and the host has no handler for the commands they post:
     - The **Worktrees** tab on the Usage Analysis Dashboard. `scanWorktrees`,
@@ -95,12 +98,20 @@ the `.vs` folder for each open solution and under the `VSGitHubCopilot` AppData 
       (`suppressUnknownTool`). Suppressing a tool updates the view but is not
       persisted.
 
-  The Usage Analysis Dashboard, the AI Engineering Fluency Score and its Scoring
-  Guide **are** available in Visual Studio, along with the details, chart,
-  efficiency and environmental impact views. The Efficiency view loads its
-  data on first open, which can take a minute or more on a long history; behavior
-  signals (lines changed, retries, apply rate) cover the last 90 days, while
-  tokens, cost and sessions cover up to a year.
+  The Usage Analysis Dashboard (including its Insights, Recent Sessions and
+  Workspace Health tabs), the AI Engineering Fluency Score and its Scoring Guide
+  **are** available in Visual Studio, along with the details, chart (including By
+  Repository), efficiency, environmental impact, diagnostics and Work views.
+
+  - The Efficiency view loads its data on first open, which can take a minute or
+    more on a long history; behavior signals (lines changed, retries, apply rate)
+    cover the last 90 days, while tokens, cost and sessions cover up to a year.
+  - The **Work** view (sessions grouped by pull request, issue or branch) is
+    reached from the "Work" button in every view's toolbar; its header has a
+    "Details" button to go back. It opens straight away and shows "scanning"
+    while the bundled CLI groups the last 30 days of sessions, which can take
+    several minutes on a long multi-editor history; a result younger than five
+    minutes is reused, and an older one stays on screen during the rescan.
 
 ---
 

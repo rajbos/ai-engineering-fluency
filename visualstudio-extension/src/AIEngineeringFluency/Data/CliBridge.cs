@@ -76,6 +76,24 @@ namespace AIEngineeringFluency.Data
         private static volatile MaturityData? _cachedMaturity;
         private static DateTime _cachedMaturityAt = DateTime.MinValue;
 
+        /// <summary>Last successfully fetched work-items JSON, populated by <see cref="GetWorkItemsJsonAsync"/>.</summary>
+        private static volatile string? _cachedWorkItemsJson;
+        private static DateTime _cachedWorkItemsAt = DateTime.MinValue;
+
+        /// <summary>
+        /// Time allowed for <c>work-items --json</c>. Longer than the other commands: it parses
+        /// every session of the last 30 days for cost and correction counts, which on a machine
+        /// with a long multi-editor history takes several minutes the first time.
+        /// </summary>
+        private const int WorkItemsTimeoutMs = 600_000; // 10 min
+
+        /// <summary>
+        /// In-flight Task for <c>work-items --json</c>, shared by concurrent callers so that
+        /// re-opening the Work view during a long first scan does not start a second one.
+        /// </summary>
+        private static Task<string?>? _inflightWorkItemsTask;
+        private static readonly object _workItemsLock = new object();
+
         /// <summary>
         /// In-flight Task for <c>usage --json</c>. When a second caller arrives while
         /// this is non-null, it receives the same Task instead of spawning a second process.
@@ -678,6 +696,158 @@ namespace AIEngineeringFluency.Data
             {
                 Utilities.OutputLogger.LogError("CLI bridge (fluency): JSON parse error", ex);
                 return null;
+            }
+        }
+
+        /// <summary>
+        /// Runs the CLI <c>work-items --json</c> command and returns the raw JSON string.
+        /// Not part of <c>all --json</c>: the Work view is fetched on first visit so the
+        /// common start-up path does not pay for its per-session cost and correction analysis.
+        /// If a call is already in progress, returns the same Task (no duplicate process).
+        /// Returns <c>null</c> when the CLI exe is missing or the command fails.
+        /// </summary>
+        public static Task<string?> GetWorkItemsJsonAsync()
+        {
+            lock (_workItemsLock)
+            {
+                if (_cachedWorkItemsJson != null && (DateTime.UtcNow - _cachedWorkItemsAt) < CacheTtl)
+                {
+                    Utilities.OutputLogger.Log("CLI bridge: returning in-memory cached work-items data");
+                    return Task.FromResult<string?>(_cachedWorkItemsJson);
+                }
+
+                if (_inflightWorkItemsTask != null)
+                {
+                    Utilities.OutputLogger.Log("CLI bridge: work-items --json already in flight, reusing existing call");
+                    return _inflightWorkItemsTask;
+                }
+
+                var task = RunGetWorkItemsJsonAsync();
+                _inflightWorkItemsTask = task;
+                _ = task.ContinueWith(_ =>
+                {
+                    lock (_workItemsLock) { _inflightWorkItemsTask = null; }
+                }, System.Threading.Tasks.TaskScheduler.Default);
+
+                return task;
+            }
+        }
+
+        private static async Task<string?> RunGetWorkItemsJsonAsync()
+        {
+            var exePath = FindCliExe();
+            if (exePath == null)
+            {
+                Utilities.OutputLogger.LogWarning("CLI bridge: bundled exe not found for work-items");
+                return null;
+            }
+
+            Utilities.OutputLogger.Log($"CLI bridge: running {exePath} work-items --json (timeout {WorkItemsTimeoutMs / 1000}s)");
+
+            var (exitCode, stdout, stderr) = await RunProcessAsync(exePath, "work-items --json", WorkItemsTimeoutMs);
+
+            if (exitCode != 0)
+            {
+                Utilities.OutputLogger.LogWarning($"CLI bridge (work-items): exit code {exitCode}");
+                if (!string.IsNullOrWhiteSpace(stderr))
+                    Utilities.OutputLogger.LogWarning($"CLI bridge (work-items) stderr: {stderr}");
+                return null;
+            }
+
+            if (string.IsNullOrWhiteSpace(stdout))
+            {
+                Utilities.OutputLogger.LogWarning("CLI bridge (work-items): empty stdout");
+                return null;
+            }
+
+            var result = stdout.Trim();
+            if (!IsUsableWorkItemsJson(result))
+            {
+                // Not cached: the next request retries, and the last good report is kept.
+                Utilities.OutputLogger.LogWarning("CLI bridge (work-items): output is not a work-items report; ignored");
+                return null;
+            }
+
+            Utilities.OutputLogger.Log("CLI bridge: work-items data received");
+            lock (_workItemsLock)
+            {
+                _cachedWorkItemsJson = result;
+                _cachedWorkItemsAt   = DateTime.UtcNow;
+            }
+            return result;
+        }
+
+        /// <summary>Whether <paramref name="rawPayload"/> is a report the Work view can render.</summary>
+        internal static bool IsUsableWorkItemsJson(string? rawPayload) => TryGetWorkItemsData(rawPayload, out _);
+
+        /// <summary>
+        /// The last <c>work-items --json</c> payload, however old (<c>null</c> before the first
+        /// scan), and whether it is still within <see cref="CacheTtl"/>. Never starts the CLI, so
+        /// the Work view can open at once with what it has and scan afterwards.
+        /// </summary>
+        internal static string? GetLastWorkItemsJson(out bool fresh)
+        {
+            lock (_workItemsLock)
+            {
+                fresh = _cachedWorkItemsJson != null && (DateTime.UtcNow - _cachedWorkItemsAt) < CacheTtl;
+                return _cachedWorkItemsJson;
+            }
+        }
+
+        /// <summary>
+        /// Wraps a <c>work-items --json</c> payload in the Work view's initial-data envelope,
+        /// <c>{ data, loading }</c> (<c>InitialWorkItems</c> in
+        /// <c>vscode-extension/src/webview/workItems/main.ts</c>). With <paramref name="scanning"/>,
+        /// or without a usable payload, the view shows its "scanning" state (over the previous
+        /// items when there are any) until the message built by
+        /// <see cref="BuildWorkItemsDataMessage"/> arrives, as it does in VS Code.
+        /// </summary>
+        internal static string BuildWorkItemsInitialJson(string? rawPayload, bool scanning = false)
+        {
+            return TryGetWorkItemsData(rawPayload, out var data)
+                ? "{\"data\":" + data + ",\"loading\":" + (scanning ? "true" : "false") + "}"
+                : "{\"data\":null,\"loading\":true}";
+        }
+
+        /// <summary>
+        /// The host-to-webview message that ends the Work view's scan: <c>{ command: "data", data }</c>,
+        /// or <c>{ command: "error" }</c> when the CLI produced nothing usable.
+        /// </summary>
+        internal static string BuildWorkItemsDataMessage(string? rawPayload)
+        {
+            return TryGetWorkItemsData(rawPayload, out var data)
+                ? "{\"command\":\"data\",\"data\":" + data + "}"
+                : "{\"command\":\"error\"}";
+        }
+
+        /// <summary>
+        /// Validates a <c>work-items --json</c> payload and returns it as compact JSON. The CLI
+        /// payload is a superset of the view's <c>WorkItemsViewData</c> (it adds <c>totals</c>), so
+        /// it is passed through untouched. Anything that is not an object with an <c>items</c>
+        /// array is rejected rather than handed to a view that would throw on it.
+        /// </summary>
+        private static bool TryGetWorkItemsData(string? rawPayload, out string data)
+        {
+            data = string.Empty;
+            if (string.IsNullOrWhiteSpace(rawPayload)) { return false; }
+            try
+            {
+                using var doc = JsonDocument.Parse(rawPayload!);
+                var root = doc.RootElement;
+                if (root.ValueKind != JsonValueKind.Object ||
+                    !root.TryGetProperty("items", out var items) ||
+                    items.ValueKind != JsonValueKind.Array)
+                {
+                    Utilities.OutputLogger.LogWarning("CLI bridge (work-items): payload has no items array");
+                    return false;
+                }
+                data = root.GetRawText();
+                return true;
+            }
+            catch (JsonException ex)
+            {
+                Utilities.OutputLogger.LogWarning($"CLI bridge (work-items): JSON parse error: {ex.Message}");
+                return false;
             }
         }
 

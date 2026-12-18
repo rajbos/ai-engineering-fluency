@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Reflection;
+using System.Text.Json;
 
 namespace AIEngineeringFluency.WebBridge
 {
@@ -72,6 +73,7 @@ namespace AIEngineeringFluency.WebBridge
             var vsHideCss  = BuildVsHideCss(view);
             var jsonGlobals = BuildJsonGlobalsScript(nonce);
             var localizationScript = BuildLocalizationScript(globalKey, nonce);
+            var vsNavJs    = BuildVsNavScript(view, globalKey, nonce);
 
             var payloadScript = inlinePayload
                 ? "<script nonce=\"" + nonce + "\">" + Environment.NewLine
@@ -112,6 +114,7 @@ html, body {{ margin: 0; padding: 0; height: 100%; overflow: auto; }}
 </script>
 {payloadScript}
 {localizationScript}
+{vsNavJs}
 {jsonGlobals}
 </head>
 <body>
@@ -284,6 +287,126 @@ window.postMessage({ command: 'sessionFilesLoaded', detailedSessionFiles: [] }, 
 })();
 </script>";
         }
+        /// <summary>Button id the Work view's navigation entry posts back as <c>extensionPointAction.buttonId</c>.</summary>
+        internal const string WorkItemsButtonId = "work-items";
+
+        /// <summary>
+        /// Returns the inline script that makes the Work view reachable, and leavable.
+        /// </summary>
+        /// <remarks>
+        /// The Work view is a standalone panel in VS Code (opened by a command), so the shared
+        /// navigation row has no button for it and the view itself has no navigation row.
+        /// Every other view gets a "Work" button through the bundles' own extension-point
+        /// mechanism (<c>window.__EXTENSION_POINT_BUTTONS__</c>, see
+        /// <c>vscode-extension/src/webview/shared/extensionPoints.ts</c>), which posts
+        /// <c>extensionPointAction</c> back to the host. The Work view gets a "Details" button
+        /// added to its header, since nothing in that bundle leads back to the other views.
+        /// Labels come from the payload's localization dictionary, with an English fallback.
+        /// Must be emitted after the localization script and before the bundle runs.
+        /// </remarks>
+        internal static string BuildVsNavScript(string view, string globalKey, string nonce)
+        {
+            var label = @"
+  var d = window." + globalKey + @";
+  var loc = d && typeof d === 'object' ? d.localization : null;
+  function label(key, fallback) { return loc && typeof loc[key] === 'string' ? loc[key] : fallback; }";
+
+            if (view != "work-items")
+            {
+                return @"<script nonce=""" + nonce + @""">
+(function () {" + label + @"
+  window.__EXTENSION_POINT_BUTTONS__ = [{ id: '" + WorkItemsButtonId + @"', label: label('workItems.title', 'Work') }];
+})();
+</script>";
+            }
+
+            // The view rebuilds its whole root on every render, so the button is re-added by a
+            // MutationObserver rather than once.
+            //
+            // The style gives the row expand/collapse chevrons a text glyph: the bundle draws
+            // them with codicon classes, and this host ships neither the codicon CSS nor its font.
+            //
+            // The state block keeps the view's filters across page loads. The shim holds
+            // setState in page memory only, and every visit to the view is a new document, so
+            // each change is reported to the host (vsViewState), which puts the last one back
+            // in place of the placeholder when it next loads the page (ApplyViewState).
+            return @"<style>
+.expand-toggle .codicon { display: inline-block; width: 1em; font: inherit !important; }
+.expand-toggle .codicon-chevron-right::before { content: '\25B8' !important; }
+.expand-toggle .codicon-chevron-down::before { content: '\25BE' !important; }
+</style>
+<script nonce=""" + nonce + @""">
+(function () {" + label + @"
+  var api = acquireVsCodeApi();
+  var saved = " + ViewStatePlaceholder + @";
+  if (saved && typeof saved === 'object') { api.setState(saved); }
+  var setState = api.setState;
+  api.setState = function (state) {
+    setState(state);
+    if (window.chrome && window.chrome.webview) { window.chrome.webview.postMessage({ command: 'vsViewState', state: state }); }
+  };
+  function addBackButton() {
+    var header = document.querySelector('.header');
+    if (!header || document.getElementById('vs-btn-details')) { return; }
+    var button = document.createElement('vscode-button');
+    button.id = 'vs-btn-details';
+    button.setAttribute('appearance', 'secondary');
+    button.textContent = label('nav.btnDetails', 'Details');
+    button.addEventListener('click', function () {
+      if (window.chrome && window.chrome.webview) { window.chrome.webview.postMessage({ command: 'showDetails' }); }
+    });
+    var refresh = document.getElementById('btn-refresh');
+    if (refresh && refresh.parentElement === header) {
+      // Group the two buttons on the right; the header spreads its direct children apart.
+      var group = document.createElement('div');
+      group.style.cssText = 'display:flex;gap:8px;align-items:center;';
+      header.insertBefore(group, refresh);
+      group.appendChild(button);
+      group.appendChild(refresh);
+    } else {
+      header.appendChild(button);
+    }
+  }
+  document.addEventListener('DOMContentLoaded', function () {
+    new MutationObserver(addBackButton).observe(document.body, { childList: true, subtree: true });
+    addBackButton();
+  });
+})();
+</script>";
+        }
+
+        /// <summary>Stands for "no saved state" in a built Work page until <see cref="ApplyViewState"/> fills it in.</summary>
+        internal const string ViewStatePlaceholder = "null/*vs-view-state*/";
+
+        private const int MaxViewStateLength = 2000;
+
+        /// <summary>
+        /// Turns the state a page reported (<c>vsViewState</c>) into JSON that is safe to place
+        /// inside an inline script: objects only, size-capped, and re-serialized so that
+        /// <c>&lt;</c>, <c>&gt;</c> and <c>&amp;</c> are escaped. Returns <c>null</c> for anything else.
+        /// </summary>
+        internal static string? SanitizeViewState(JsonElement state)
+        {
+            if (state.ValueKind != JsonValueKind.Object) { return null; }
+            var json = JsonSerializer.Serialize(state);
+            return json.Length <= MaxViewStateLength ? json : null;
+        }
+
+        /// <summary>Puts a sanitized saved state into a built page; without one the page keeps its defaults.</summary>
+        /// <remarks>
+        /// Only the last occurrence is replaced: that is the Work nav script, which <see cref="Build"/>
+        /// places after the payload script. The payload carries session data (titles, branch names), so
+        /// the placeholder text could also appear inside one of its JSON strings; replacing that copy
+        /// would put unescaped quotes from the state into the middle of a string literal in a script
+        /// the page's nonce allows to run.
+        /// </remarks>
+        internal static string ApplyViewState(string html, string? stateJson)
+        {
+            if (string.IsNullOrEmpty(stateJson)) { return html; }
+            var at = html.LastIndexOf(ViewStatePlaceholder, StringComparison.Ordinal);
+            return at < 0 ? html : html.Substring(0, at) + stateJson + html.Substring(at + ViewStatePlaceholder.Length);
+        }
+
         public static string BuildLoadingHtml(string view)
         {
             string themeCss;
@@ -402,6 +525,7 @@ html, body {{
                 "maturity"      => "__INITIAL_MATURITY__",
                 "fluency-level-viewer" => "__INITIAL_FLUENCY_LEVEL_DATA__",
                 "efficiency"    => "__INITIAL_EFFICIENCY__",
+                "work-items"    => "__INITIAL_WORK_ITEMS__",
                 _               => "__INITIAL_DETAILS__",
             };
 

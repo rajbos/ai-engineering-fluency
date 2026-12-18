@@ -13,7 +13,7 @@ import * as path from 'path';
 import { disableCache } from '../cliCache';
 import { createProgram } from '../program';
 import { collectWorkItemsForFiles } from '../commands/workItems';
-import { buildWorkItemsJsonPayload, buildWorkItemsViewData } from '../../../src/workItemsViewBuilder';
+import { buildWorkItemsJsonPayload, buildWorkItemsViewData, type WorkItemsViewData } from '../../../src/workItemsViewBuilder';
 
 // node --test runs each test file in its own process, so this only affects this file.
 before(() => disableCache());
@@ -117,4 +117,38 @@ test('work-items --json is a superset of the Work view payload, so hosts embed i
 	for (const key of Object.keys(view) as Array<keyof typeof view>) {
 		assert.deepEqual(json[key], view[key], `work-items --json must carry the view field "${key}" unchanged`);
 	}
+});
+
+test('unfiltered work-items --json payload is the Work webview payload plus totals', async (t) => {
+	// The Visual Studio host feeds `work-items --json` straight to the work-items webview bundle
+	// (CliBridge.BuildWorkItemsInitialJson), so it must stay a superset of WorkItemsViewData.
+	const day = Date.parse('2026-11-28T10:00:00Z');
+	const files = writeSessions(t, [
+		['s1', 'https://github.com/acme/widget/pull/12 work', day],
+		['s2', 'unrelated exploration', day + 1000],
+	]);
+
+	const report = await collectWorkItemsForFiles(files, NOW);
+	const payload = buildWorkItemsJsonPayload(report, NOW);
+	// Compile-time half of the contract: the JSON payload is assignable to the view type.
+	const asViewData: WorkItemsViewData = payload;
+	const { totals, ...viewFields } = JSON.parse(JSON.stringify(asViewData)) as typeof payload;
+
+	assert.deepEqual(viewFields, JSON.parse(JSON.stringify(buildWorkItemsViewData(report, NOW))));
+	assert.equal(totals.sessions, 1);
+});
+
+test('a file-based session no adapter owns keeps its activity time, so a recent item is not stale', async (t) => {
+	// Copilot CLI event logs have no ecosystem adapter: their last activity is the file's mtime.
+	const now = new Date();
+	const files = writeSessions(t, [
+		['s1', 'https://github.com/acme/widget/pull/12 work', now.getTime() - 3_600_000],
+	]);
+
+	const report = await collectWorkItemsForFiles(files, now);
+	assert.equal(report.items.length, 1);
+	const item = report.items[0];
+	assert.ok(item.lastInteraction, 'the item carries a last-activity time');
+	assert.ok(Math.abs(Date.parse(item.lastInteraction) - now.getTime()) < 60_000, 'taken from the file mtime');
+	assert.notEqual(item.status, 'stale', 'a session written just now is shown by the default "current" filter');
 });

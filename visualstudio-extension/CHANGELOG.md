@@ -10,6 +10,7 @@ All notable changes to the Visual Studio extension will be documented in this fi
 - Tool curation reads the open solution's MCP configuration and skills: the bundled CLI now runs in the solution folder
 - **Chart → By Repository** now shows real repositories: chats started in a solution or folder are attributed to that folder's git repository instead of "Unknown" (chats started without a solution open stay "Unknown")
 - New **Efficiency** view: cost and behavior trends per week, model and editor, month-vs-month comparison and cost attribution. The Efficiency button in the toolbar, which did nothing before, now opens it
+- New "Work" view — recent agent sessions grouped into work items (pull request, issue or branch) across editors, with status, evidence tags, editors, sessions, tokens and last activity per item. Reached from the new "Work" button in the navigation row of every view; a "Details" button in its header leads back
 
 ### 🐛 Bug Fixes
 - Details view now shows everything the bundled CLI reports: cache-read tokens, cost per billing group, the provider filter on the editor and model lists and sub-agent sessions were being dropped on the way to the view

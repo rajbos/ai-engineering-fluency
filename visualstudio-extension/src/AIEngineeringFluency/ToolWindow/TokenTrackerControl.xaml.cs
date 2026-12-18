@@ -32,6 +32,9 @@ namespace AIEngineeringFluency.ToolWindow
         /// </summary>
         private readonly Dictionary<string, string> _viewPayloadScripts = new Dictionary<string, string>();
 
+        // The Work view's filters as the page last reported them (sanitized JSON), put back on its next load.
+        private string? _workItemsViewState;
+
         /// <summary>Id of the payload script currently registered with WebView2, if any.</summary>
         private string? _payloadScriptId;
 
@@ -359,6 +362,14 @@ namespace AIEngineeringFluency.ToolWindow
                     // previous view on screen instead of a page with no navigation.
                     throw new InvalidOperationException("Efficiency data is unavailable (the CLI returned no data).");
                 }
+                case "work-items":
+                {
+                    // Never waits for the CLI: without fresh data the view opens in its
+                    // "scanning" state (over the previous result, if any) and
+                    // PostWorkItemsDataAsync delivers the new one.
+                    var lastWorkItems = CliBridge.GetLastWorkItemsJson(out var workItemsFresh);
+                    return CliBridge.BuildWorkItemsInitialJson(lastWorkItems, scanning: !workItemsFresh);
+                }
                 default:
                 {
                     // BuildAsync runs (or reuses) the CLI call; the webview gets the CLI's
@@ -467,6 +478,42 @@ namespace AIEngineeringFluency.ToolWindow
                 "})();");
         }
 
+        /// <summary>
+        /// Runs (or joins) the Work view's CLI scan and posts the result to the page, which shows
+        /// its own "scanning" state meanwhile. The scan can take minutes on a long history, so the
+        /// view-generation token is taken before it starts and a result that arrives after the
+        /// user has navigated is dropped, including when they are back on the Work view (that
+        /// page asks again with its own <c>ready</c> and joins the same scan). The result stays
+        /// in the CLI bridge's cache either way.
+        /// </summary>
+        private async Task PostWorkItemsDataAsync()
+        {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            var generation = _viewGeneration.Current;
+
+            string? raw = null;
+            try
+            {
+                raw = await CliBridge.GetWorkItemsJsonAsync();
+            }
+            catch (Exception ex)
+            {
+                // Starting the bundled exe can throw (blocked or missing); the page shows its error state.
+                Utilities.OutputLogger.LogError("Work view: fetching data failed", ex);
+            }
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+
+            // The cached page was built before the scan finished; rebuild it on the next visit.
+            _viewHtmlCache.Remove("work-items");
+            _viewPayloadScripts.Remove("work-items");
+            if (!_webViewReady || !_viewGeneration.IsCurrent(generation) || _currentView != "work-items")
+            {
+                Utilities.OutputLogger.Log("Work view: data arrived after the user moved on; not posted");
+                return;
+            }
+            WebView.CoreWebView2.PostWebMessageAsJson(CliBridge.BuildWorkItemsDataMessage(raw));
+        }
+
         /// <summary>Shows loading overlay, changes the current view, then refreshes.</summary>
         private async Task NavigateToViewAsync(string view)
         {
@@ -535,6 +582,7 @@ namespace AIEngineeringFluency.ToolWindow
                 }
                 _payloadScriptId = scriptId;
             }
+            if (view == "work-items") { html = ThemedHtmlBuilder.ApplyViewState(html, _workItemsViewState); }
             WebView.CoreWebView2.NavigateToString(html);
         }
 
@@ -675,7 +723,19 @@ namespace AIEngineeringFluency.ToolWindow
                     switch (cmd)
                     {
                         case "refresh":
-                            await RefreshAsync();
+                            // The Work view shows its own "scanning" state and takes new data as a
+                            // message, so it is refreshed in place: reloading the document would
+                            // collapse its expanded rows.
+                            if (_currentView == "work-items") { await PostWorkItemsDataAsync(); }
+                            else { await RefreshAsync(); }
+                            break;
+
+                        case "vsViewState":
+                            // The Work view's filters, kept for its next page load.
+                            if (_currentView == "work-items" && root.TryGetProperty("state", out var viewState))
+                            {
+                                _workItemsViewState = ThemedHtmlBuilder.SanitizeViewState(viewState) ?? _workItemsViewState;
+                            }
                             break;
 
                         case "showDetails":
@@ -749,6 +809,24 @@ namespace AIEngineeringFluency.ToolWindow
                             break;
                         }
 
+                        case "showWorkItems":
+                            await NavigateToViewAsync("work-items");
+                            break;
+
+                        case "extensionPointAction":
+                        {
+                            // The only extension-point button this host registers is the Work
+                            // view's navigation entry (ThemedHtmlBuilder.BuildVsNavScript).
+                            var buttonId = root.TryGetProperty("buttonId", out var buttonIdProp) && buttonIdProp.ValueKind == JsonValueKind.String
+                                ? buttonIdProp.GetString()
+                                : null;
+                            if (buttonId == ThemedHtmlBuilder.WorkItemsButtonId)
+                            {
+                                await NavigateToViewAsync("work-items");
+                            }
+                            break;
+                        }
+
                         case "showDashboard":
                             // Dashboard view not yet implemented — fall back to details
                             await NavigateToViewAsync("details");
@@ -774,13 +852,17 @@ namespace AIEngineeringFluency.ToolWindow
                             break;
                         }
 
+                        case "ready":
+                            // The Work view asking for its data once it has rendered.
+                            if (_currentView == "work-items") { await PostWorkItemsDataAsync(); }
+                            break;
+
                         // Diagnostic/handshake-only messages posted by the shared VS Code webview bundles.
-                        // The VS Code host consumes these (readiness signalling, extension-point telemetry);
-                        // the Visual Studio host has no equivalent surface, so they are intentionally no-ops
-                        // here rather than falling through to the "unknown command" warning below.
+                        // The VS Code host consumes these (readiness signalling); the Visual Studio host
+                        // has no equivalent surface, so they are intentionally no-ops here rather than
+                        // falling through to the "unknown command" warning below.
                         case "usageWebviewReady":
                         case "usageWebviewTrace":
-                        case "extensionPointAction":
                         // Usage view notices with no visible control behind them here: the "insight
                         // seen" marker posted on opening the Insights tab, the session-column
                         // preference (applies for the life of the page; not persisted) and
