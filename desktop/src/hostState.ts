@@ -10,6 +10,7 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
+import { writePrivateTempFileSync } from '../../cli/src/privateFsSync';
 import type { InsightState, InsightStateBag, InsightStatus } from '../../src/types';
 
 /** Details tables' persisted sort and filter choices (`details.sortSettings` in the extension). */
@@ -129,9 +130,14 @@ export function normalizeHostState(raw: unknown): HostState {
 
 export function readHostState(filePath: string): HostState {
     let raw: unknown = {};
+    // Open once and size-check the handle, so there is no gap between checking the file and reading it.
+    let fd: number | undefined;
     try {
-        if (fs.statSync(filePath).size <= MAX_STATE_FILE_BYTES) { raw = JSON.parse(fs.readFileSync(filePath, 'utf-8')); }
-    } catch { /* first run or unreadable: nothing remembered */ }
+        fd = fs.openSync(filePath, 'r');
+        if (fs.fstatSync(fd).size <= MAX_STATE_FILE_BYTES) { raw = JSON.parse(fs.readFileSync(fd, 'utf-8')); }
+    } catch { /* first run or unreadable: nothing remembered */ } finally {
+        if (fd !== undefined) { try { fs.closeSync(fd); } catch { /* already closed */ } }
+    }
     return normalizeHostState(raw);
 }
 
@@ -139,7 +145,7 @@ export function readHostState(filePath: string): HostState {
 export function writeHostState(filePath: string, state: HostState): void {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
     const tmp = `${filePath}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(normalizeHostState(state), null, 2));
+    writePrivateTempFileSync(tmp, JSON.stringify(normalizeHostState(state), null, 2));
     fs.renameSync(tmp, filePath);
 }
 
