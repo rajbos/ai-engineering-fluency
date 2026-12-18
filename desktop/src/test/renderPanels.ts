@@ -27,14 +27,17 @@ import { DEFAULT_DISPLAY_SETTINGS } from '../displaySettings';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** A small Claude Code session (two models, cache tokens) that started `daysAgo` days ago. */
+/** The file the fixture sessions read and edit: gives the Repository Heatmap a cell to render. */
+const FIXTURE_FILE = '/work/demo/src/app.ts';
+
+/** A small Claude Code session (two models, cache tokens, a file read and edit) that started `daysAgo` days ago. */
 function claudeCodeSession(sessionId: string, daysAgo: number): string {
     const start = Date.now() - daysAgo * DAY_MS;
     const at = (seconds: number) => new Date(start + seconds * 1000).toISOString();
     const base = { sessionId, cwd: '/work/demo', isSidechain: false };
     return [
         { ...base, type: 'user', timestamp: at(0), message: { role: 'user', content: 'Add a README' } },
-        { ...base, type: 'assistant', timestamp: at(5), requestId: `${sessionId}-r1`, message: { id: `${sessionId}-m1`, role: 'assistant', model: 'claude-sonnet-4.5', content: [{ type: 'text', text: 'Done.' }], usage: { input_tokens: 100, cache_creation_input_tokens: 1000, cache_read_input_tokens: 5000, output_tokens: 200 } } },
+        { ...base, type: 'assistant', timestamp: at(5), requestId: `${sessionId}-r1`, message: { id: `${sessionId}-m1`, role: 'assistant', model: 'claude-sonnet-4.5', content: [{ type: 'text', text: 'Done.' }, { type: 'tool_use', id: `${sessionId}-t1`, name: 'Read', input: { file_path: FIXTURE_FILE } }, { type: 'tool_use', id: `${sessionId}-t2`, name: 'Edit', input: { file_path: FIXTURE_FILE, old_string: 'a', new_string: 'b' } }], usage: { input_tokens: 100, cache_creation_input_tokens: 1000, cache_read_input_tokens: 5000, output_tokens: 200 } } },
         { ...base, type: 'user', timestamp: at(60), message: { role: 'user', content: 'Summarize it' } },
         { ...base, type: 'assistant', timestamp: at(63), requestId: `${sessionId}-r2`, message: { id: `${sessionId}-m2`, role: 'assistant', model: 'claude-haiku-4.5', content: [{ type: 'text', text: 'Summary.' }], usage: { input_tokens: 400, output_tokens: 80 } } },
     ].map(line => JSON.stringify(line)).join('\n') + '\n';
