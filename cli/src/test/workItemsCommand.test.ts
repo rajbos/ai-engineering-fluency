@@ -13,7 +13,7 @@ import * as path from 'path';
 import { disableCache } from '../cliCache';
 import { createProgram } from '../program';
 import { collectWorkItemsForFiles } from '../commands/workItems';
-import { buildWorkItemsJsonPayload } from '../../../src/workItemsViewBuilder';
+import { buildWorkItemsJsonPayload, buildWorkItemsViewData } from '../../../src/workItemsViewBuilder';
 
 // node --test runs each test file in its own process, so this only affects this file.
 before(() => disableCache());
@@ -100,4 +100,21 @@ test('work-items --json payload filters by repository and PR and carries totals'
 	const unfiltered = buildWorkItemsJsonPayload(report, NOW, 30);
 	assert.equal(unfiltered.items.length, 2);
 	assert.ok(!('repository' in unfiltered) && !('pr' in unfiltered));
+});
+
+test('work-items --json is a superset of the Work view payload, so hosts embed it as the view data', async (t) => {
+	// The JetBrains plugin (and any host without a native Work panel) hands this output straight to
+	// the work-items webview, which reads WorkItemsViewData: lastUpdated, windowDays, items, ungroupedCount.
+	const day = Date.parse('2026-11-28T10:00:00Z');
+	const files = writeSessions(t, [
+		['s1', 'https://github.com/acme/widget/pull/12 work', day],
+		['s2', 'no reference here at all', day + 1000],
+	]);
+
+	const report = await collectWorkItemsForFiles(files, NOW);
+	const view = buildWorkItemsViewData(report, NOW);
+	const json = buildWorkItemsJsonPayload(report, NOW);
+	for (const key of Object.keys(view) as Array<keyof typeof view>) {
+		assert.deepEqual(json[key], view[key], `work-items --json must carry the view field "${key}" unchanged`);
+	}
 });

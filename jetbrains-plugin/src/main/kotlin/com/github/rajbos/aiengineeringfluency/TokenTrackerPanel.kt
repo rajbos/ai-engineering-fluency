@@ -22,6 +22,9 @@ import javax.swing.JComponent
  * `ENVIRONMENTAL_METHODOLOGY_SOURCES` in `src/environmentalImpact.ts`;
  * `environmentalImpact.test.ts` fails if the two drift apart.
  */
+/** The Work view's id: the `work-items.js` bundle and the `work-items` CLI command. */
+private const val WORK_ITEMS_VIEW = "work-items"
+
 private val ENVIRONMENTAL_METHODOLOGY_SOURCES = mapOf(
     "paper" to "https://arxiv.org/abs/2505.09598",
     "neuland" to "https://github.com/neuland/tokendashboard-backend/blob/main/docs/co2-methodology.md",
@@ -61,6 +64,9 @@ class TokenTrackerPanel(
     private val hostBridge: JBCefJSQuery = JBCefJSQuery.create(browser as JBCefBrowserBase)
 
     val component: JComponent get() = browser.component
+
+    /** Opens [view] (one of the bundled webview ids, e.g. `work-items`); the tool window's title actions use this. */
+    fun showView(view: String) = navigateToView(view)
 
     init {
         // The open project's folder, so the CLI's workspace-aware sections (customization files,
@@ -117,6 +123,10 @@ class TokenTrackerPanel(
      * Loads [view] HTML with data from cache pre-embedded. Cache must be warm.
      */
     private fun loadViewFromCache(view: String) {
+        if (view == WORK_ITEMS_VIEW) {
+            loadWorkItemsView() // its own CLI command, never cached: keep the scan off the EDT
+            return
+        }
         val result = runCatching {
             if (view == "fluency-level-viewer") {
                 return@runCatching buildFluencyLevelJson()
@@ -157,6 +167,10 @@ class TokenTrackerPanel(
      * Errors are surfaced as an inline error overlay.
      */
     private fun refreshStatsAsync() {
+        if (currentView == WORK_ITEMS_VIEW) {
+            refreshWorkItemsAsync()
+            return
+        }
         CliBridge.invalidateCache()
         val view = currentView
         ApplicationManager.getApplication().executeOnPooledThread {
@@ -187,6 +201,62 @@ class TokenTrackerPanel(
                 )
             }
         }
+    }
+
+    /**
+     * Shows the Work view: a spinner page now, then the page again with the `work-items --json`
+     * report embedded once the CLI returns. The CLI scan runs on a pooled thread; only the
+     * page loads happen on the EDT.
+     */
+    private fun loadWorkItemsView() {
+        browser.loadHTML(WebviewResources.buildHtml(WORK_ITEMS_VIEW, hostBridgeInjectFunction = hostBridge.inject("payload")))
+        ApplicationManager.getApplication().executeOnPooledThread {
+            val result = runCatching { CliBridge.fetchStats(WORK_ITEMS_VIEW) }
+            ApplicationManager.getApplication().invokeLater {
+                if (currentView != WORK_ITEMS_VIEW) return@invokeLater // the user navigated away meanwhile
+                result.fold(
+                    onSuccess = { json ->
+                        browser.loadHTML(
+                            WebviewResources.buildHtml(
+                                WORK_ITEMS_VIEW,
+                                hostBridgeInjectFunction = hostBridge.inject("payload"),
+                                initialStatsJson = WebviewResources.workItemsInitialJson(json),
+                            )
+                        )
+                    },
+                    onFailure = { err ->
+                        log.warn("Failed to load the Work view", err)
+                        showError(err.message ?: "Unknown error fetching work items")
+                    },
+                )
+            }
+        }
+    }
+
+    /** Refresh inside the Work view: re-run the CLI, then push `data` (or `error`) into the page. */
+    private fun refreshWorkItemsAsync() {
+        ApplicationManager.getApplication().executeOnPooledThread {
+            val result = runCatching { CliBridge.fetchStats(WORK_ITEMS_VIEW) }
+            ApplicationManager.getApplication().invokeLater {
+                if (currentView != WORK_ITEMS_VIEW) return@invokeLater
+                result.onFailure { log.warn("Work view refresh failed", it) }
+                dispatchToWebview(WebviewResources.workItemsDataMessage(result.getOrNull()))
+            }
+        }
+    }
+
+    /** Delivers a JSON message to the page as a window `message` event, like the other views' live updates. */
+    private fun dispatchToWebview(messageJson: String) {
+        val escaped = messageJson
+            .replace("\\", "\\\\")
+            .replace("'", "\\'")
+            .replace("\n", "\\n")
+            .replace("\r", "\\r")
+        browser.cefBrowser.executeJavaScript(
+            "window.dispatchEvent(new MessageEvent('message', { data: JSON.parse('$escaped') }));",
+            browser.cefBrowser.url,
+            0,
+        )
     }
 
     private fun pushStatsToWebview(statsJson: String) {
@@ -317,6 +387,9 @@ class TokenTrackerPanel(
                 "showMaturity" -> navigateToView("maturity")
                 "showFluencyLevelViewer" -> navigateToView("fluency-level-viewer")
                 "showDiagnostics" -> navigateToView("diagnostics")
+                "showWorkItems" -> navigateToView(WORK_ITEMS_VIEW)
+                // The Work view announces itself once rendered; its data is already embedded.
+                "ready" -> Unit
                 "showDashboard" -> navigateToView("details") // not supported yet
 
                 // Fluency Score share section (maturity view). Platform and destination are
@@ -454,7 +527,7 @@ class TokenTrackerPanel(
     }
 
     private fun viewHasMessageListener(view: String): Boolean = when (view) {
-        "details", "chart", "usage", "environmental" -> true
+        "details", "chart", "usage", "environmental", WORK_ITEMS_VIEW -> true
         else -> false // maturity, diagnostics have no live-update listener
     }
 
@@ -463,6 +536,10 @@ class TokenTrackerPanel(
      * or fetches fresh data with a loading spinner if cache is cold.
      */
     private fun navigateWithFreshData(view: String) {
+        if (view == WORK_ITEMS_VIEW) {
+            loadWorkItemsView()
+            return
+        }
         if (CliBridge.prefetchDone) {
             if (view == "diagnostics" && CliBridge.cachedDiagnosticsJson == null) {
                 // The Diagnostics payload is its own CLI call: spinner, fetch off the EDT, then load.

@@ -350,8 +350,23 @@ object WebviewResources {
         "environmental" -> "__INITIAL_ENVIRONMENTAL__"
         "maturity" -> "__INITIAL_MATURITY__"
         "fluency-level-viewer" -> "__INITIAL_FLUENCY_LEVEL_DATA__"
+        "work-items" -> "__INITIAL_WORK_ITEMS__"
         else -> "__INITIAL_DETAILS__"
     }
+
+    /**
+     * The Work view reads `{ data, loading }` from its global rather than the bare payload, and
+     * `work-items --json` is a superset of its `WorkItemsViewData` (the extra `totals` is ignored),
+     * so the CLI output goes in under `data` untouched.
+     */
+    fun workItemsInitialJson(cliJson: String): String = "{\"data\":${cliJson.trim()},\"loading\":false}"
+
+    /**
+     * The message the Work view listens for when the host pushes a refreshed report (or a
+     * failure: `{ command: 'error' }`), as the JSON string `window.postMessage` is given.
+     */
+    fun workItemsDataMessage(cliJson: String?): String =
+        if (cliJson == null) "{\"command\":\"error\"}" else "{\"command\":\"data\",\"data\":${cliJson.trim()}}"
 
     /**
      * The webview string dictionary for the IDE's display language, as raw JSON.
@@ -509,6 +524,26 @@ object WebviewResources {
               var observer = new MutationObserver(function() { fixMcpLinks(); });
               observer.observe(document.body, { childList: true, subtree: true });
               fixMcpLinks();
+            })();
+            </script>
+        """.trimIndent()
+
+        // The Work view has no nav row of its own (VS Code reaches it from the command palette),
+        // so give the single-panel host a way back.
+        "work-items" -> """
+            <script nonce="$nonce">
+            (function () {
+              var bar = document.createElement('div');
+              bar.style.cssText = 'position:fixed;top:6px;right:12px;z-index:10;';
+              var back = document.createElement('button');
+              back.id = 'btn-back-to-details';
+              back.textContent = '\u2190 Overview';
+              back.style.cssText = 'padding:4px 10px;background:#3a3d41;color:#ccc;border:1px solid #555;border-radius:4px;cursor:pointer;font-size:12px';
+              back.addEventListener('click', function () {
+                if (window.chrome && window.chrome.webview) { window.chrome.webview.postMessage({ command: 'showDetails' }); }
+              });
+              bar.appendChild(back);
+              document.body.appendChild(bar);
             })();
             </script>
         """.trimIndent()

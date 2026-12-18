@@ -1,5 +1,7 @@
 package com.github.rajbos.aiengineeringfluency
 
+import com.intellij.icons.AllIcons
+import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowFactory
@@ -53,6 +55,16 @@ class TokenTrackerToolWindowFactory : ToolWindowFactory {
         // Dispose the panel (and its JCEF browser) when the tool window content goes away.
         content.setDisposer(panel)
         toolWindow.contentManager.addContent(content)
+        // The bundled views carry no nav button for the Work view, so offer it from the tool window title bar.
+        toolWindow.setTitleActions(
+            listOf(
+                DumbAwareAction.create("Work Items") { panel.showView("work-items") }
+                    .apply {
+                        templatePresentation.icon = AllIcons.Actions.ListFiles
+                        templatePresentation.description = "Show agent sessions grouped into pull requests, issues and branches"
+                    },
+            ),
+        )
     }
 
     /**

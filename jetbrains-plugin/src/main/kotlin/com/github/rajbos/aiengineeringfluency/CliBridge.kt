@@ -290,6 +290,7 @@ object CliBridge {
         "diagnostics" -> "diagnostics"
         "environmental" -> "all"
         "maturity" -> "fluency"
+        "work-items" -> "work-items" // its own command: the session grouping is not part of `all`
         else -> "all"
     }
 
