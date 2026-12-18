@@ -366,6 +366,14 @@ object WebviewResources {
     fun workItemsInitialJson(cliJson: String): String = "{\"data\":${cliJson.trim()},\"loading\":false}"
 
     /**
+     * Shapes the CLI payload for [view] into the global its bundle reads at bootstrap. Every path
+     * that embeds a view's JSON (first load, retry, startup prefetch) goes through this, so a view
+     * whose bundle expects a wrapper (Work) never receives the bare report.
+     */
+    fun initialJsonForView(view: String, cliJson: String): String =
+        if (view == "work-items") workItemsInitialJson(cliJson) else cliJson
+
+    /**
      * The message the Work view listens for when the host pushes a refreshed report (or a
      * failure: `{ command: 'error' }`), as the JSON string `window.postMessage` is given.
      */

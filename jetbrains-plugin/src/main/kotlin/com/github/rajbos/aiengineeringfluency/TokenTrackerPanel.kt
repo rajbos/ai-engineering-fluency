@@ -164,7 +164,8 @@ class TokenTrackerPanel(
                     initialJson = trimmed.dropLast(1) + ",\"initialPeriod\":\"${currentChartPeriod}\"}"
                 }
             }
-            injectSettings(initialJson)
+            // The Work bundle reads { data, loading }; wrap here so every load path agrees.
+            WebviewResources.initialJsonForView(view, if (view == WORK_ITEMS_VIEW) initialJson else injectSettings(initialJson))
         }
         result.fold(
             onSuccess = { initialJson ->
@@ -281,15 +282,7 @@ class TokenTrackerPanel(
                 // Superseded (reopened or refreshed since) or navigated away: drop this result.
                 if (generation != workItemsGeneration || currentView != WORK_ITEMS_VIEW) return@invokeLater
                 result.fold(
-                    onSuccess = { json ->
-                        browser.loadHTML(
-                            WebviewResources.buildHtml(
-                                WORK_ITEMS_VIEW,
-                                hostBridgeInjectFunction = hostBridge.inject("payload"),
-                                initialStatsJson = WebviewResources.workItemsInitialJson(json),
-                            )
-                        )
-                    },
+                    onSuccess = { json -> showView(WORK_ITEMS_VIEW, json) },
                     onFailure = { err ->
                         log.warn("Failed to load the Work view", err)
                         showError(err.message ?: "Unknown error fetching work items")
