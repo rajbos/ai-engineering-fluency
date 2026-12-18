@@ -4,6 +4,9 @@ All notable changes to the CLI (@rajbos/ai-engineering-fluency) will be document
 
 ## [Unreleased]
 
+### Features
+- `efficiency --json` prints the Efficiency view payload (cost and behavior per model, editor and week), built by the same shared code as the VS Code extension. The Visual Studio extension uses it for its new Efficiency view
+
 ### Bug Fixes
 - `usage`, `stats` and the other commands label sessions started from the GitHub Copilot app as **Copilot App** instead of **Copilot CLI**, as the VS Code extension already did, including chat-only sessions kept in `session-store.db`
 

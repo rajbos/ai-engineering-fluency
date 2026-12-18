@@ -26,6 +26,25 @@ namespace AIEngineeringFluency.ToolWindow
         /// </summary>
         private readonly Dictionary<string, string> _viewHtmlCache = new Dictionary<string, string>();
 
+        /// <summary>
+        /// Payload scripts for views whose page was too large to carry its data inline (see
+        /// <see cref="BuildViewHtml"/>), keyed like <see cref="_viewHtmlCache"/>.
+        /// </summary>
+        private readonly Dictionary<string, string> _viewPayloadScripts = new Dictionary<string, string>();
+
+        /// <summary>Id of the payload script currently registered with WebView2, if any.</summary>
+        private string? _payloadScriptId;
+
+        /// <summary>Counts page loads, so one that a newer load overtook can tell and step aside.</summary>
+        private int _htmlNavigationRequest;
+
+        /// <summary>
+        /// Counts view changes. Every load that waits on the CLI takes a token before the fetch
+        /// and shows its result only while that token is still current, so data that arrives
+        /// after the user moved on never pulls them back.
+        /// </summary>
+        private readonly Utilities.ViewGeneration _viewGeneration = new Utilities.ViewGeneration();
+
         public TokenTrackerControl()
         {
             InitializeComponent();
@@ -179,25 +198,39 @@ namespace AIEngineeringFluency.ToolWindow
             FallbackText.Text       = "Loading…";
             FallbackText.Visibility = Visibility.Visible;
 
+            // Taken together and before the fetch, which can take minutes: the view this load is
+            // for, and the token that tells afterwards whether the user has navigated since.
+            var view           = _currentView;
+            var viewGeneration = _viewGeneration.Current;
+
             try
             {
-                var view       = _currentView;
                 var generation = CliBridge.WorkingDirectoryGeneration;
                 var statsJson  = await FetchStatsJsonAsync(view);
-                var html       = ThemedHtmlBuilder.Build(view, statsJson);
+                var html       = BuildViewHtml(view, statsJson);
 
                 // Store in cache so subsequent navigations to this view are instant
                 CacheViewHtml(view, html, generation);
 
                 await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
-                WebView.CoreWebView2.NavigateToString(html);
+                if (!_viewGeneration.IsCurrent(viewGeneration))
+                {
+                    // The user opened another view while this one loaded. The fresh page stays
+                    // cached for their next visit; the view they are on now is left alone.
+                    Utilities.OutputLogger.Log($"View '{view}' loaded after the user moved on; cached, not shown");
+                    return;
+                }
+
+                await NavigateToHtmlAsync(view, html);
                 FallbackText.Visibility = Visibility.Collapsed;
-                Utilities.OutputLogger.Log($"View loaded: {_currentView}");
+                Utilities.OutputLogger.Log($"View loaded: {view}");
             }
             catch (Exception ex)
             {
-                Utilities.OutputLogger.LogError($"RefreshAsync: failed to load view '{_currentView}'", ex);
+                Utilities.OutputLogger.LogError($"RefreshAsync: failed to load view '{view}'", ex);
                 await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                // An error for a view the user has left must not cover the one they are on.
+                if (!_viewGeneration.IsCurrent(viewGeneration)) { return; }
                 FallbackText.Text = $"Error loading token data:\n{ex.Message}";
             }
         }
@@ -210,6 +243,8 @@ namespace AIEngineeringFluency.ToolWindow
         {
             Utilities.OutputLogger.Log($"Resetting view (was: {_currentView}) → details");
             _viewHtmlCache.Clear(); // discard all cached HTML so next navigation fetches fresh data
+            _viewPayloadScripts.Clear();
+            _viewGeneration.Advance();
             _currentView = "details";
             await RefreshAsync();
 
@@ -314,6 +349,15 @@ namespace AIEngineeringFluency.ToolWindow
                     // view render its own "no data" state instead of throwing.
                     var raw = await CliBridge.GetDiagnosticsJsonAsync();
                     return string.IsNullOrWhiteSpace(raw) ? "null" : raw!;
+                }
+                case "efficiency":
+                {
+                    var raw = await CliBridge.GetEfficiencyJsonAsync();
+                    if (!string.IsNullOrWhiteSpace(raw)) { return InjectCompactNumbers(raw!); }
+                    // No empty-payload fallback here: the view dereferences nested fields that only
+                    // the shared builder (behind the CLI) knows how to zero. Failing keeps the
+                    // previous view on screen instead of a page with no navigation.
+                    throw new InvalidOperationException("Efficiency data is unavailable (the CLI returned no data).");
                 }
                 default:
                 {
@@ -426,6 +470,7 @@ namespace AIEngineeringFluency.ToolWindow
         /// <summary>Shows loading overlay, changes the current view, then refreshes.</summary>
         private async Task NavigateToViewAsync(string view)
         {
+            _viewGeneration.Advance();
             _currentView = view;
 
             // A solution opened since the Usage page was rendered makes that page stale.
@@ -435,14 +480,100 @@ namespace AIEngineeringFluency.ToolWindow
             if (_viewHtmlCache.TryGetValue(view, out var cachedHtml))
             {
                 Utilities.OutputLogger.Log($"Serving cached HTML for view: {view}");
-                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
-                WebView.CoreWebView2.NavigateToString(cachedHtml);
+                await NavigateToHtmlAsync(view, cachedHtml);
                 return;
             }
 
             // First visit — show spinner and fetch fresh data
             await ShowLoadingOverlayAsync();
             await RefreshAsync();
+        }
+
+        /// <summary>
+        /// Builds a view's page. A payload that would push the page past what
+        /// <c>NavigateToString</c> accepts (the Efficiency view on a long history) is kept out of
+        /// the HTML and remembered for <see cref="NavigateToHtmlAsync"/> to inject instead.
+        /// </summary>
+        private string BuildViewHtml(string view, string statsJson)
+        {
+            var html = ThemedHtmlBuilder.Build(view, statsJson);
+            if (!ThemedHtmlBuilder.ExceedsInlineLimit(html))
+            {
+                _viewPayloadScripts.Remove(view);
+                return html;
+            }
+
+            Utilities.OutputLogger.Log($"View '{view}': payload too large to inline; injecting it separately");
+            _viewPayloadScripts[view] = ThemedHtmlBuilder.BuildPayloadScript(view, statsJson);
+            return ThemedHtmlBuilder.Build(view, statsJson, inlinePayload: false);
+        }
+
+        /// <summary>
+        /// Loads <paramref name="html"/> for <paramref name="view"/>. When the view's payload is
+        /// not inline it is registered to run at document creation, before any script in the page,
+        /// and the previous view's registration is dropped so its data never reaches another page.
+        /// </summary>
+        private async Task NavigateToHtmlAsync(string view, string html)
+        {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            var request = ++_htmlNavigationRequest;
+            if (_payloadScriptId != null)
+            {
+                WebView.CoreWebView2.RemoveScriptToExecuteOnDocumentCreated(_payloadScriptId);
+                _payloadScriptId = null;
+            }
+            if (_viewPayloadScripts.TryGetValue(view, out var payloadScript))
+            {
+                // Registering is asynchronous, so another load can start (and finish) meanwhile.
+                // That newer load wins: this one withdraws its script, which the newer load could
+                // not have removed because its id was not known yet, and leaves the page alone.
+                var scriptId = await WebView.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(payloadScript);
+                if (request != _htmlNavigationRequest)
+                {
+                    WebView.CoreWebView2.RemoveScriptToExecuteOnDocumentCreated(scriptId);
+                    return;
+                }
+                _payloadScriptId = scriptId;
+            }
+            WebView.CoreWebView2.NavigateToString(html);
+        }
+
+        /// <summary>
+        /// Opens the Efficiency view. Its data comes from a separate, slower CLI command than the
+        /// other views (about three months of analyzed sessions), so it is fetched on first use
+        /// rather than preloaded, and when it cannot be fetched the current view stays on screen.
+        /// </summary>
+        private async Task ShowEfficiencyAsync()
+        {
+            if (!_viewHtmlCache.ContainsKey("efficiency"))
+            {
+                var generation = _viewGeneration.Current;
+                await ShowLoadingOverlayAsync();
+                string? json = null;
+                try
+                {
+                    json = await CliBridge.GetEfficiencyJsonAsync();
+                }
+                catch (Exception ex)
+                {
+                    // Starting the bundled exe can throw (blocked or missing); treated as no data.
+                    Utilities.OutputLogger.LogError("Efficiency view: fetching data failed", ex);
+                }
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                if (!_viewGeneration.IsCurrent(generation))
+                {
+                    // The fetch can take minutes; the user has since opened another view.
+                    Utilities.OutputLogger.Log("Efficiency view: data arrived after the user moved on; not switching views");
+                    return;
+                }
+                if (json == null)
+                {
+                    Utilities.OutputLogger.LogWarning("Efficiency view: no data from the CLI; staying on the current view");
+                    await NavigateToViewAsync(_currentView == "efficiency" ? "details" : _currentView);
+                    return;
+                }
+            }
+            await NavigateToViewAsync("efficiency");
         }
 
         // ── Incoming messages from JS ──────────────────────────────────────────
@@ -595,6 +726,10 @@ namespace AIEngineeringFluency.ToolWindow
                             await NavigateToViewAsync("fluency-level-viewer");
                             break;
 
+                        case "showEfficiency":
+                            await ShowEfficiencyAsync();
+                            break;
+
                         case "shareToSocial":
                         {
                             var platform = root.TryGetProperty("platform", out var platformProp) && platformProp.ValueKind == JsonValueKind.String ? platformProp.GetString() : null;
@@ -697,6 +832,14 @@ namespace AIEngineeringFluency.ToolWindow
                         case "setDebugFlag":
                         case "openWhatsNewFeature":
                         case "openViewIndexEntry":
+                        // Efficiency: replay handshake for Repository PR value updates, which this
+                        // host never sends (the What's New handshakes it also posts are listed above).
+                        case "efficiencyWebviewReady":
+                        // Efficiency: posted only by controls that are not rendered here. The
+                        // Repository PRs hint is hidden by ThemedHtmlBuilder, and the TTFT tab
+                        // needs ttftAvailable, which the CLI payload sets to false.
+                        case "showUsageAnalysisRepoPrs":
+                        case "analyzeTtft":
                             break;
 
                         default:

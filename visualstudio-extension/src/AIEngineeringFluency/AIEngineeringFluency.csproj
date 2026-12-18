@@ -68,6 +68,7 @@
     <Compile Include="Utilities\ExternalLinkPolicy.cs" />
     <Compile Include="Utilities\FluencyShare.cs" />
     <Compile Include="Utilities\OutputLogger.cs" />
+    <Compile Include="Utilities\ViewGeneration.cs" />
     <Compile Include="WebBridge\ThemedHtmlBuilder.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>
@@ -176,6 +177,7 @@
       <_WebviewBundle Include="..\..\..\vscode-extension\dist\webview\environmental.js" />
       <_WebviewBundle Include="..\..\..\vscode-extension\dist\webview\maturity.js" />
       <_WebviewBundle Include="..\..\..\vscode-extension\dist\webview\fluency-level-viewer.js" />
+      <_WebviewBundle Include="..\..\..\vscode-extension\dist\webview\efficiency.js" />
       <_WebviewBundle Include="..\..\..\vscode-extension\dist\webview\tokenEstimators.json" />
       <_WebviewBundle Include="..\..\..\vscode-extension\dist\webview\modelPricing.json" />
       <_WebviewBundle Include="..\..\..\vscode-extension\dist\webview\toolNames.json" />
@@ -350,6 +352,10 @@
       </VSIXSourceItem>
       <VSIXSourceItem Include="$(MSBuildProjectDirectory)\webview\fluency-level-viewer.js"
                       Condition="Exists('$(MSBuildProjectDirectory)\webview\fluency-level-viewer.js')">
+        <VSIXSubPath>webview\</VSIXSubPath>
+      </VSIXSourceItem>
+      <VSIXSourceItem Include="$(MSBuildProjectDirectory)\webview\efficiency.js"
+                      Condition="Exists('$(MSBuildProjectDirectory)\webview\efficiency.js')">
         <VSIXSubPath>webview\</VSIXSubPath>
       </VSIXSourceItem>
       <VSIXSourceItem Include="$(MSBuildProjectDirectory)\webview\tokenEstimators.json"
