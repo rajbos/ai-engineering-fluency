@@ -306,6 +306,14 @@ namespace AIEngineeringFluency.ToolWindow
                     // previous view on screen instead of a page with no navigation.
                     throw new InvalidOperationException("Efficiency data is unavailable (the CLI returned no data).");
                 }
+                case "work-items":
+                {
+                    // Never waits for the CLI: without fresh data the view opens in its
+                    // "scanning" state (over the previous result, if any) and
+                    // PostWorkItemsDataAsync delivers the new one.
+                    var lastWorkItems = CliBridge.GetLastWorkItemsJson(out var workItemsFresh);
+                    return CliBridge.BuildWorkItemsInitialJson(lastWorkItems, scanning: !workItemsFresh);
+                }
                 default:
                 {
                     // BuildAsync runs (or reuses) the CLI call; the webview gets the CLI's
@@ -412,6 +420,23 @@ namespace AIEngineeringFluency.ToolWindow
                 "<div style=\"margin-top:10px;font-size:13px;color:#bbb;font-family:sans-serif;\">Loading\u2026</div>';" +
                 "  document.body.appendChild(o);" +
                 "})();");
+        }
+
+        /// <summary>
+        /// Runs (or joins) the Work view's CLI scan and posts the result to the page, which shows
+        /// its own "scanning" state meanwhile. The scan can take minutes on a long history, so the
+        /// result is dropped when the user has moved to another view; it stays in the CLI bridge's
+        /// cache for the next visit.
+        /// </summary>
+        private async Task PostWorkItemsDataAsync()
+        {
+            var raw = await CliBridge.GetWorkItemsJsonAsync();
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+
+            // The cached page was built before the scan finished; rebuild it on the next visit.
+            _viewHtmlCache.Remove("work-items");
+            if (!_webViewReady || _currentView != "work-items") { return; }
+            WebView.CoreWebView2.PostWebMessageAsJson(CliBridge.BuildWorkItemsDataMessage(raw));
         }
 
         /// <summary>Shows loading overlay, changes the current view, then refreshes.</summary>
@@ -672,6 +697,24 @@ namespace AIEngineeringFluency.ToolWindow
                             break;
                         }
 
+                        case "showWorkItems":
+                            await NavigateToViewAsync("work-items");
+                            break;
+
+                        case "extensionPointAction":
+                        {
+                            // The only extension-point button this host registers is the Work
+                            // view's navigation entry (ThemedHtmlBuilder.BuildVsNavScript).
+                            var buttonId = root.TryGetProperty("buttonId", out var buttonIdProp) && buttonIdProp.ValueKind == JsonValueKind.String
+                                ? buttonIdProp.GetString()
+                                : null;
+                            if (buttonId == ThemedHtmlBuilder.WorkItemsButtonId)
+                            {
+                                await NavigateToViewAsync("work-items");
+                            }
+                            break;
+                        }
+
                         case "showDashboard":
                             // Dashboard view not yet implemented — fall back to details
                             await NavigateToViewAsync("details");
@@ -697,13 +740,17 @@ namespace AIEngineeringFluency.ToolWindow
                             break;
                         }
 
+                        case "ready":
+                            // The Work view asking for its data once it has rendered.
+                            if (_currentView == "work-items") { await PostWorkItemsDataAsync(); }
+                            break;
+
                         // Diagnostic/handshake-only messages posted by the shared VS Code webview bundles.
-                        // The VS Code host consumes these (readiness signalling, extension-point telemetry);
-                        // the Visual Studio host has no equivalent surface, so they are intentionally no-ops
-                        // here rather than falling through to the "unknown command" warning below.
+                        // The VS Code host consumes these (readiness signalling); the Visual Studio host
+                        // has no equivalent surface, so they are intentionally no-ops here rather than
+                        // falling through to the "unknown command" warning below.
                         case "usageWebviewReady":
                         case "usageWebviewTrace":
-                        case "extensionPointAction":
                         // Usage view notices with no visible control behind them here: the "insight
                         // seen" marker posted on opening the Insights tab, the session-column
                         // preference (applies for the life of the page; not persisted) and

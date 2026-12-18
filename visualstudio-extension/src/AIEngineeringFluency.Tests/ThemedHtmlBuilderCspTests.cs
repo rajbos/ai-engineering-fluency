@@ -1,4 +1,4 @@
-using System.Linq;
+﻿using System.Linq;
 using System.Text.RegularExpressions;
 using AIEngineeringFluency.WebBridge;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -14,7 +14,7 @@ namespace AIEngineeringFluency.Tests
     public class ThemedHtmlBuilderCspTests
     {
         private static readonly string[] Views =
-            { "details", "chart", "usage", "diagnostics", "environmental", "maturity", "fluency-level-viewer" };
+            { "details", "chart", "usage", "diagnostics", "environmental", "maturity", "fluency-level-viewer", "work-items" };
 
         private static string Csp(string html)
         {

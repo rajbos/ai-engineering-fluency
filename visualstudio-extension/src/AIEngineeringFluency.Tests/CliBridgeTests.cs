@@ -85,6 +85,89 @@ namespace AIEngineeringFluency.Tests
             Assert.IsNotNull(task, "GetUsageStatsAsync() returned null — awaiting it would throw NullReferenceException");
         }
 
+        // ── Work items ─────────────────────────────────────────────────────
+
+        [TestMethod]
+        public void BuildWorkItemsInitialJson_WrapsTheCliPayloadUntouched()
+        {
+            // The shape `work-items --json` prints: WorkItemsViewData plus `totals`.
+            var payload = "{\"lastUpdated\":\"2026-11-29T12:00:00.000Z\",\"windowDays\":30,"
+                        + "\"items\":[{\"id\":\"a\",\"title\":\"Fix <b>login</b>\",\"costUsd\":0.12}],"
+                        + "\"ungroupedCount\":2,\"totals\":{\"sessions\":1,\"tokens\":10,\"interactions\":3}}";
+
+            using var doc = System.Text.Json.JsonDocument.Parse(CliBridge.BuildWorkItemsInitialJson(payload));
+            var root = doc.RootElement;
+
+            Assert.IsFalse(root.GetProperty("loading").GetBoolean(), "The data is already in the page");
+            var data = root.GetProperty("data");
+            Assert.AreEqual(30, data.GetProperty("windowDays").GetInt32());
+            Assert.AreEqual(2, data.GetProperty("ungroupedCount").GetInt32());
+            Assert.AreEqual("2026-11-29T12:00:00.000Z", data.GetProperty("lastUpdated").GetString());
+            var item = data.GetProperty("items")[0];
+            Assert.AreEqual("Fix <b>login</b>", item.GetProperty("title").GetString());
+            Assert.AreEqual(0.12, item.GetProperty("costUsd").GetDouble(), "Fields the host does not model must survive");
+        }
+
+        [TestMethod]
+        public void BuildWorkItemsInitialJson_UnusablePayload_OpensInTheScanningState()
+        {
+            // No fresh data yet: the view shows "scanning" until the data message arrives.
+            const string scanning = "{\"data\":null,\"loading\":true}";
+            Assert.AreEqual(scanning, CliBridge.BuildWorkItemsInitialJson(null), "Nothing cached yet");
+            Assert.AreEqual(scanning, CliBridge.BuildWorkItemsInitialJson("  "), "Empty stdout");
+            Assert.AreEqual(scanning, CliBridge.BuildWorkItemsInitialJson("not json"), "Malformed JSON");
+            Assert.AreEqual(scanning, CliBridge.BuildWorkItemsInitialJson("[]"), "Not an object");
+            Assert.AreEqual(scanning, CliBridge.BuildWorkItemsInitialJson("{\"windowDays\":30}"), "No items array");
+            Assert.AreEqual(scanning, CliBridge.BuildWorkItemsInitialJson("{\"items\":{}}"), "items is not an array");
+        }
+
+        [TestMethod]
+        public void BuildWorkItemsDataMessage_CarriesThePayloadOrAnError()
+        {
+            var payload = "{\"lastUpdated\":\"2026-11-29T12:00:00.000Z\",\"windowDays\":30,\"items\":[],\"ungroupedCount\":0}";
+
+            using var doc = System.Text.Json.JsonDocument.Parse(CliBridge.BuildWorkItemsDataMessage(payload));
+            Assert.AreEqual("data", doc.RootElement.GetProperty("command").GetString());
+            Assert.AreEqual(30, doc.RootElement.GetProperty("data").GetProperty("windowDays").GetInt32());
+
+            // A failed or malformed scan must end the view's "scanning" state with its error message.
+            const string error = "{\"command\":\"error\"}";
+            Assert.AreEqual(error, CliBridge.BuildWorkItemsDataMessage(null));
+            Assert.AreEqual(error, CliBridge.BuildWorkItemsDataMessage("not json"));
+            Assert.AreEqual(error, CliBridge.BuildWorkItemsDataMessage("{\"windowDays\":30}"));
+        }
+
+        [TestMethod]
+        public void BuildWorkItemsInitialJson_Scanning_KeepsThePreviousItemsOnScreen()
+        {
+            // A stale result is shown while the rescan runs, instead of an empty "scanning" page.
+            var payload = "{\"lastUpdated\":\"2026-11-29T12:00:00.000Z\",\"windowDays\":30,\"items\":[],\"ungroupedCount\":4}";
+
+            using var doc = System.Text.Json.JsonDocument.Parse(CliBridge.BuildWorkItemsInitialJson(payload, scanning: true));
+            Assert.IsTrue(doc.RootElement.GetProperty("loading").GetBoolean());
+            Assert.AreEqual(4, doc.RootElement.GetProperty("data").GetProperty("ungroupedCount").GetInt32());
+        }
+
+        [TestMethod]
+        public void GetLastWorkItemsJson_NeverStartsTheCli()
+        {
+            // Returns whatever is cached (null on a fresh process) without launching a scan.
+            var last = CliBridge.GetLastWorkItemsJson(out var fresh);
+            Assert.IsTrue(last != null || !fresh, "Nothing cached can never be fresh");
+        }
+
+        [TestMethod]
+        public async Task GetWorkItemsJsonAsync_WhenCliAbsent_ReturnsNull()
+        {
+            if (CliBridge.IsAvailable())
+            {
+                // CLI is present in this environment — skip the "absent" assertion.
+                return;
+            }
+
+            Assert.IsNull(await CliBridge.GetWorkItemsJsonAsync(), "Result should be null when CLI exe is absent");
+        }
+
         /// <summary>
         /// Verifies that GetUsageStatsAsync returns null stats (not a faulted task) when
         /// the CLI exe is absent.  The caller must handle the null result gracefully.

@@ -13,7 +13,7 @@ import * as path from 'path';
 import { disableCache } from '../cliCache';
 import { createProgram } from '../program';
 import { collectWorkItemsForFiles } from '../commands/workItems';
-import { buildWorkItemsJsonPayload } from '../../../src/workItemsViewBuilder';
+import { buildWorkItemsJsonPayload, buildWorkItemsViewData, type WorkItemsViewData } from '../../../src/workItemsViewBuilder';
 
 // node --test runs each test file in its own process, so this only affects this file.
 before(() => disableCache());
@@ -100,4 +100,23 @@ test('work-items --json payload filters by repository and PR and carries totals'
 	const unfiltered = buildWorkItemsJsonPayload(report, NOW, 30);
 	assert.equal(unfiltered.items.length, 2);
 	assert.ok(!('repository' in unfiltered) && !('pr' in unfiltered));
+});
+
+test('unfiltered work-items --json payload is the Work webview payload plus totals', async (t) => {
+	// The Visual Studio host feeds `work-items --json` straight to the work-items webview bundle
+	// (CliBridge.BuildWorkItemsInitialJson), so it must stay a superset of WorkItemsViewData.
+	const day = Date.parse('2026-11-28T10:00:00Z');
+	const files = writeSessions(t, [
+		['s1', 'https://github.com/acme/widget/pull/12 work', day],
+		['s2', 'unrelated exploration', day + 1000],
+	]);
+
+	const report = await collectWorkItemsForFiles(files, NOW);
+	const payload = buildWorkItemsJsonPayload(report, NOW);
+	// Compile-time half of the contract: the JSON payload is assignable to the view type.
+	const asViewData: WorkItemsViewData = payload;
+	const { totals, ...viewFields } = JSON.parse(JSON.stringify(asViewData)) as typeof payload;
+
+	assert.deepEqual(viewFields, JSON.parse(JSON.stringify(buildWorkItemsViewData(report, NOW))));
+	assert.equal(totals.sessions, 1);
 });

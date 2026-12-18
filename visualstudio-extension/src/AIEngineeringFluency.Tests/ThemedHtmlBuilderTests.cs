@@ -58,6 +58,58 @@ namespace AIEngineeringFluency.Tests
         }
 
         [TestMethod]
+        public void ViewToGlobalKey_WorkItems_ReturnsCorrectKey()
+        {
+            Assert.AreEqual("__INITIAL_WORK_ITEMS__", ThemedHtmlBuilder.ViewToGlobalKey("work-items"));
+        }
+
+        // ── BuildVsNavScript (Work view navigation) ────────────────────────
+
+        [TestMethod]
+        public void BuildVsNavScript_OtherViews_RegisterTheWorkButton()
+        {
+            foreach (var view in new[] { "details", "chart", "usage", "environmental", "maturity", "fluency-level-viewer" })
+            {
+                var result = ThemedHtmlBuilder.BuildVsNavScript(view, ThemedHtmlBuilder.ViewToGlobalKey(view), "test-nonce");
+                Assert.IsTrue(result.Contains("<script nonce=\"test-nonce\">"), view + ": script must carry the nonce");
+                Assert.IsTrue(result.Contains("window.__EXTENSION_POINT_BUTTONS__"), view + ": should register an extension-point button");
+                Assert.IsTrue(result.Contains("id: '" + ThemedHtmlBuilder.WorkItemsButtonId + "'"), view + ": button id must be the one the host handles");
+                Assert.IsTrue(result.Contains("'workItems.title'"), view + ": label should come from the localization dictionary");
+                Assert.IsFalse(result.Contains("vs-btn-details"), view + ": only the Work view gets a back button");
+            }
+        }
+
+        [TestMethod]
+        public void BuildVsNavScript_WorkItemsView_AddsABackButtonInsteadOfLinkingToItself()
+        {
+            var result = ThemedHtmlBuilder.BuildVsNavScript("work-items", "__INITIAL_WORK_ITEMS__", "test-nonce");
+            Assert.IsTrue(result.Contains("<script nonce=\"test-nonce\">"), "Script must carry the nonce");
+            Assert.IsTrue(result.Contains("command: 'showDetails'"), "Back button should navigate to details");
+            Assert.IsTrue(result.Contains("'nav.btnDetails'"), "Back button label should come from the localization dictionary");
+            Assert.IsTrue(result.Contains("window.__INITIAL_WORK_ITEMS__"), "Should read the Work view's own payload for its labels");
+            Assert.IsFalse(result.Contains("__EXTENSION_POINT_BUTTONS__"), "The Work view should not link to itself");
+        }
+
+        [TestMethod]
+        public void Build_WorkItemsView_LoadsItsBundleAndPayload()
+        {
+            var html = ThemedHtmlBuilder.Build("work-items", "{\"data\":null,\"loading\":false}");
+            Assert.IsTrue(html.Contains("src=\"https://copilot-tracker.local/work-items.js\""), "Should load the work-items bundle");
+            Assert.IsTrue(html.Contains("window.__INITIAL_WORK_ITEMS__ = {\"data\":null,\"loading\":false};"), "Should inject the payload under the Work view's global");
+            Assert.IsTrue(html.Contains("vs-btn-details"), "Should include the back button script");
+        }
+
+        [TestMethod]
+        public void Build_NavScript_RunsBeforeTheBundle()
+        {
+            var html = ThemedHtmlBuilder.Build("details", "{}");
+            var nav = html.IndexOf("__EXTENSION_POINT_BUTTONS__", System.StringComparison.Ordinal);
+            var bundle = html.IndexOf("copilot-tracker.local/details.js", System.StringComparison.Ordinal);
+            Assert.IsTrue(nav >= 0, "Details view should register the Work button");
+            Assert.IsTrue(nav < bundle, "The button list must be set before the bundle reads it");
+        }
+
+        [TestMethod]
         public void ViewToGlobalKey_Unknown_FallsBackToDetails()
         {
             Assert.AreEqual("__INITIAL_DETAILS__", ThemedHtmlBuilder.ViewToGlobalKey("nonexistent"));

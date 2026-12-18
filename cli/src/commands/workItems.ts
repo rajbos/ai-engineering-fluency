@@ -4,7 +4,9 @@
  *
  * With `--json` it emits the stable machine-readable payload the GitHub Action consumes
  * (`buildWorkItemsJsonPayload()` in `src/workItemsViewBuilder.ts`); see
- * docs/specs/pr-ai-cost-action.md. Per-session cost comes from the shared
+ * docs/specs/pr-ai-cost-action.md. Unfiltered, that payload is a superset of the Work webview's
+ * `WorkItemsViewData`, which is how the Visual Studio extension renders the view from this
+ * command (`CliBridge.GetWorkItemsJsonAsync`); keep it that way. Per-session cost comes from the shared
  * `calculateEstimatedCost()`, exact Copilot billing from the session's nano-AIU, and the
  * correction count from the shared usage analysis — no host-side reimplementation.
  */
