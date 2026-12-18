@@ -4,6 +4,12 @@ All notable changes to the VS Code extension will be documented in this file.
 
 ## [Unreleased]
 
+## [0.22.3] - 2026-12-18
+
+### Changed
+- Cost estimates and token counts for the **Kimi K3.1 Pro** model, plus refreshed pricing for other models (#3143)
+- More tools show a friendly name instead of their raw tool ID in Usage Analysis and the session views (#3147, #3151)
+
 ## [0.22.2] - 2026-12-15
 
 ### Changed

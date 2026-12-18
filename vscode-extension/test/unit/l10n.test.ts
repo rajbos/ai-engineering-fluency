@@ -510,6 +510,16 @@ test('l10n: What\'s New 0.22.2 entry resolves in English and zh-cn', () => {
 	}
 });
 
+test('l10n: What\'s New 0.22.3 headline resolves in English and zh-cn', () => {
+	assert.match(t('whatsNew.release.0.22.3.headline'), /^A maintenance release: cost estimates for the Kimi K3\.1 Pro model/);
+	mock.setLanguage('zh-cn');
+	try {
+		assert.match(t('whatsNew.release.0.22.3.headline'), /^一个维护版本：新增 Kimi K3\.1 Pro 模型的成本估算/);
+	} finally {
+		mock.setLanguage('en');
+	}
+});
+
 test('l10n: Dark Factory Readiness overview and Copilot action strings resolve in both languages', () => {
 	assert.equal(t('readiness.summary.missingForStage', 3, 1), '3 missing for Stage 1');
 	assert.equal(t('readiness.summary.unchecked', 9), '9 unchecked');
