@@ -94,6 +94,8 @@ export function createPeriodSelector(options: PeriodSelectorOptions): PeriodSele
 	select.style.border = '1px solid var(--border-subtle, #555555)';
 	select.style.borderRadius = '4px';
 	select.style.padding = '4px 8px';
+	// Inherit the page font: the UA default (Arial) sits higher than the label's text.
+	select.style.fontFamily = 'inherit';
 	select.style.fontSize = '13px';
 	select.style.cursor = 'pointer';
 	select.style.minHeight = '24px';

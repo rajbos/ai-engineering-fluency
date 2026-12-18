@@ -271,6 +271,10 @@ body[data-logo-theme="dark"] .editor-logo-wrap > .editor-logo-light:has(+ .edito
 	color: var(--text-primary);
 	padding: 6px 12px;
 	border-radius: 6px;
+
+	/* Buttons default to the UA font (Arial), whose vertical metrics differ from the
+	   labels' body font, so their text sat higher than the "Metric:"/"Split:" labels. */
+	font-family: inherit;
 	font-size: 12px;
 	cursor: pointer;
 	transition: all 0.15s ease;
