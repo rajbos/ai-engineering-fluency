@@ -157,11 +157,69 @@ namespace AIEngineeringFluency.Tests
         }
 
         [TestMethod]
-        public void Build_HidesDiagnosticsButton()
+        public void Build_ShowsDiagnosticsButton()
         {
-            var html = ThemedHtmlBuilder.Build("details", "{}");
-            Assert.IsTrue(html.Contains("#btn-diagnostics { display: none !important; }"),
-                "Should hide diagnostics button");
+            // Diagnostics is a supported view: its nav button must not be hidden in any view.
+            foreach (var view in new[] { "details", "chart", "usage", "diagnostics", "environmental", "maturity" })
+            {
+                var html = ThemedHtmlBuilder.Build(view, "{}");
+                Assert.IsFalse(html.Contains("#btn-diagnostics"), $"{view}: should not hide the diagnostics button");
+            }
+        }
+
+        [TestMethod]
+        public void Build_DiagnosticsView_LoadsBundleAndPayload()
+        {
+            var html = ThemedHtmlBuilder.Build("diagnostics", "{\"report\":\"r\"}");
+            Assert.IsTrue(html.Contains("https://copilot-tracker.local/diagnostics.js"), "Should load the diagnostics bundle");
+            Assert.IsTrue(html.Contains("window.__INITIAL_DIAGNOSTICS__ = {\"report\":\"r\"};"), "Should inject the payload");
+        }
+
+        [TestMethod]
+        public void Build_DiagnosticsView_HidesControlsVisualStudioCannotActOn()
+        {
+            var html = ThemedHtmlBuilder.Build("diagnostics", "{}");
+            foreach (var selector in ThemedHtmlBuilder.DiagnosticsHiddenSelectors)
+            {
+                Assert.IsTrue(html.Contains(selector), $"Should hide {selector}");
+            }
+            // Spot-check the ones whose messages the host deliberately ignores.
+            foreach (var selector in new[] { "#btn-clear-cache", "#tab-github", "#tab-path-analyzer", ".view-formatted-link", ".group-tab[data-group=\"settings\"]" })
+            {
+                CollectionAssert.Contains(ThemedHtmlBuilder.DiagnosticsHiddenSelectors, selector);
+            }
+        }
+
+        [TestMethod]
+        public void Build_DiagnosticsView_KeepsSupportedControlsVisible()
+        {
+            // Copy report, open issue, the report/cache tabs and reveal links are handled by the host.
+            var css = ThemedHtmlBuilder.BuildVsHideCss("diagnostics");
+            foreach (var supported in new[] { "#btn-copy", "#btn-issue", "#tab-report", "#tab-cache", ".reveal-link", "data-tab=\"report\"" })
+            {
+                Assert.IsFalse(css.Contains(supported), $"Should not hide {supported}");
+            }
+        }
+
+        [TestMethod]
+        public void Build_DiagnosticsView_PostsSessionFilesLoaded()
+        {
+            // Without it the view treats its empty session list as "still loading".
+            var html = ThemedHtmlBuilder.Build("diagnostics", "{}");
+            Assert.IsTrue(html.Contains("command: 'sessionFilesLoaded'"), "Should end the session-files loading state");
+            Assert.IsTrue(html.IndexOf("diagnostics.js", System.StringComparison.Ordinal)
+                        < html.IndexOf("sessionFilesLoaded", System.StringComparison.Ordinal),
+                "Must run after the bundle has registered its listener");
+        }
+
+        [TestMethod]
+        public void BuildVsHideCss_OtherViews_Empty()
+        {
+            foreach (var view in new[] { "details", "chart", "usage", "environmental", "maturity", "fluency-level-viewer" })
+            {
+                Assert.AreEqual(string.Empty, ThemedHtmlBuilder.BuildVsHideCss(view), view);
+                Assert.IsFalse(ThemedHtmlBuilder.Build(view, "{}").Contains("#tab-sessions"), $"{view}: diagnostics rules must not leak");
+            }
         }
 
         [TestMethod]
@@ -174,11 +232,13 @@ namespace AIEngineeringFluency.Tests
         }
 
         [TestMethod]
-        public void Build_HidesRepositoryViewToggle()
+        public void Build_DoesNotHideChartRepositorySplit()
         {
-            var html = ThemedHtmlBuilder.Build("details", "{}");
-            Assert.IsTrue(html.Contains("#view-repository { display: none !important; }"),
-                "Should hide repository view toggle");
+            // The CLI chart payload carries repositoryDatasets (per-solution sessions resolve the
+            // solution folder's git remote), so the chart's "By Repository" split stays visible.
+            var html = ThemedHtmlBuilder.Build("chart", "{}");
+            Assert.IsFalse(html.Contains("#view-repository"), "Should not hide the legacy repository toggle id");
+            Assert.IsFalse(html.Contains("#split-repository"), "Should not hide the By Repository split button");
         }
 
         [TestMethod]

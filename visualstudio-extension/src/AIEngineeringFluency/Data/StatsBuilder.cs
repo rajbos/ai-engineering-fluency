@@ -1,4 +1,6 @@
 ﻿using System;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 
 namespace AIEngineeringFluency.Data
@@ -16,6 +18,44 @@ namespace AIEngineeringFluency.Data
 
             Utilities.OutputLogger.LogWarning("CLI bridge returned no data — is the bundled CLI exe present?");
             return null;
+        }
+
+        /// <summary>
+        /// Builds the details view payload: the CLI's own JSON with the host's
+        /// <c>compactNumbers</c> setting added.
+        /// </summary>
+        /// <remarks>
+        /// The CLI output is passed through rather than rebuilt from <see cref="DetailedStats"/>,
+        /// which declares only the fields this host reads itself. Re-serialising the typed
+        /// model dropped everything else the webview renders: cache tokens, per-billing-group
+        /// costs, the per-editor model split, sub-agent sessions and the budget.
+        /// </remarks>
+        /// <param name="rawCliJson">The <c>usage --json</c> output, or <c>null</c> when the CLI gave none.</param>
+        /// <param name="compactNumbers">The user's number-formatting preference.</param>
+        internal static string BuildDetailsJson(string? rawCliJson, bool compactNumbers)
+        {
+            if (!string.IsNullOrWhiteSpace(rawCliJson))
+            {
+                try
+                {
+                    if (JsonNode.Parse(rawCliJson!) is JsonObject obj)
+                    {
+                        obj["compactNumbers"] = compactNumbers;
+                        return obj.ToJsonString();
+                    }
+                }
+                catch (JsonException)
+                {
+                    // Not JSON after all: fall through to the empty payload below.
+                }
+            }
+
+            // No usable CLI output: an empty, well-formed payload so the view still renders.
+            return JsonSerializer.Serialize(new DetailedStats
+            {
+                LastUpdated    = DateTime.UtcNow.ToString("o"),
+                CompactNumbers = compactNumbers,
+            });
         }
 
         /// <summary>

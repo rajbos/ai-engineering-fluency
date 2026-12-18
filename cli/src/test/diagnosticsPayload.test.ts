@@ -2,6 +2,7 @@ import test from 'node:test';
 import * as assert from 'node:assert/strict';
 import { createDiagnosticsPayload } from '../diagnosticsView';
 import { DIAGNOSTICS_VIEW_KEYS } from '../../../src/diagnosticsViewBuilder';
+import { diagnosticsCommand } from '../commands/diagnostics';
 
 test('diagnostics --json payload carries every field of the shared Diagnostics view payload', async () => {
 	const payload = await createDiagnosticsPayload([], null, 'report', []) as unknown as Record<string, unknown>;
@@ -26,4 +27,14 @@ test('diagnostics --json keeps the usage fields scripts read, though the Diagnos
 		assert.ok(key in payload, `missing ${key}`);
 	}
 	assert.ok(Array.isArray(payload.toolFamilies) && payload.toolFamilies.length > 0, 'expected the default tool families');
+});
+
+test('diagnostics --no-usage is opt-out: usage fields are computed unless it is passed', () => {
+	// The Visual Studio host passes --no-usage (it only feeds the Diagnostics view, which does not
+	// read the usage fields); scripts that run plain `diagnostics --json` must keep getting them.
+	const option = diagnosticsCommand.options.find(o => o.long === '--no-usage');
+	assert.ok(option, 'expected a --no-usage option');
+	assert.equal(option.negate, true);
+	// Commander's convention for a --no-x flag: x is on until the flag is passed.
+	assert.notEqual(diagnosticsCommand.getOptionValue('usage'), false);
 });

@@ -58,8 +58,10 @@ export class VisualStudioAdapter implements IEcosystemAdapter, IDiscoverableEcos
 		if (ts.timeCreated) { timestamps.push(new Date(ts.timeCreated).getTime()); }
 		if (ts.timeUpdated) { timestamps.push(new Date(ts.timeUpdated).getTime()); }
 		timestamps.sort((a, b) => a - b);
+		const workspacePath = this.visualStudio.getWorkspacePath(sessionFile);
 		return {
 			title,
+			...(workspacePath ? { workspacePath } : {}),
 			firstInteraction: timestamps.length > 0 ? new Date(timestamps[0]).toISOString() : null,
 			lastInteraction: timestamps.length > 0 ? new Date(timestamps[timestamps.length - 1]).toISOString() : null,
 		};

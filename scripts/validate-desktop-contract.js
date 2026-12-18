@@ -1070,4 +1070,4 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { readDesktopViews, collectViewFiles, collectIpcHandledCommands, collectComputedPostedCommands, selectorOverreach, parseViewFiles, indexFunctions, collectPostSites, controlsForSite, analyse };
+module.exports = { readDesktopViews, viewSourceDir, collectViewFiles, collectIpcHandledCommands, collectComputedPostedCommands, selectorOverreach, parseViewFiles, indexFunctions, collectPostSites, controlsForSite, analyse };

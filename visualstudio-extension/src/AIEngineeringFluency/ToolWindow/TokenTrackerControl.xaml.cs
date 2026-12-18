@@ -2,7 +2,6 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
-using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
@@ -252,14 +251,21 @@ namespace AIEngineeringFluency.ToolWindow
                 {
                     return BuildFluencyLevelJson();
                 }
+                case "diagnostics":
+                {
+                    // The shared Diagnostics payload, built by the CLI. "null" makes the
+                    // view render its own "no data" state instead of throwing.
+                    var raw = await CliBridge.GetDiagnosticsJsonAsync();
+                    return string.IsNullOrWhiteSpace(raw) ? "null" : raw!;
+                }
                 default:
                 {
-                    var stats = await StatsBuilder.BuildAsync() ?? new DetailedStats
-                    {
-                        LastUpdated = DateTime.UtcNow.ToString("o"),
-                    };
-                    stats.CompactNumbers = Options.ExtensionSettings.CompactNumbers;
-                    return JsonSerializer.Serialize(stats, serOpts);
+                    // BuildAsync runs (or reuses) the CLI call; the webview gets the CLI's
+                    // own JSON, not the typed model, so no field is dropped on the way.
+                    var stats = await StatsBuilder.BuildAsync();
+                    return StatsBuilder.BuildDetailsJson(
+                        stats != null ? CliBridge.GetCachedDetailsJson() : null,
+                        Options.ExtensionSettings.CompactNumbers);
                 }
             }
         }
@@ -494,10 +500,28 @@ namespace AIEngineeringFluency.ToolWindow
                             break;
 
                         case "showDiagnostics":
-                            // Diagnostics view is not supported in Visual Studio — redirect to details
-                            Utilities.OutputLogger.LogWarning("Diagnostics view is not supported in Visual Studio; redirecting to details");
-                            await NavigateToViewAsync("details");
+                            await NavigateToViewAsync("diagnostics");
                             break;
+
+                        case "copyReport":
+                            await CopyDiagnosticReportAsync();
+                            break;
+
+                        case "openIssue":
+                            // Fixed address: the page never supplies the URL.
+                            OpenInBrowser(NewIssueUrl);
+                            break;
+
+                        case "openSessionFile":
+                        case "revealPath":
+                        {
+                            var pathKey = cmd == "openSessionFile" ? "file" : "path";
+                            var requested = root.TryGetProperty(pathKey, out var pathProp) && pathProp.ValueKind == JsonValueKind.String
+                                ? pathProp.GetString()
+                                : null;
+                            RevealInExplorer(requested);
+                            break;
+                        }
 
                         case "showEnvironmental":
                             await NavigateToViewAsync("environmental");
@@ -511,17 +535,24 @@ namespace AIEngineeringFluency.ToolWindow
                             await NavigateToViewAsync("fluency-level-viewer");
                             break;
 
-                        case "shareToLinkedIn":
-                            await ShareFluencyScoreAsync("linkedin");
+                        case "shareToSocial":
+                        {
+                            var platform = root.TryGetProperty("platform", out var platformProp) && platformProp.ValueKind == JsonValueKind.String ? platformProp.GetString() : null;
+                            var dataUrl  = root.TryGetProperty("dataUrl",  out var dataUrlProp)  && dataUrlProp.ValueKind  == JsonValueKind.String ? dataUrlProp.GetString()  : null;
+                            await ShareFluencyCardAsync(platform, dataUrl);
+                            break;
+                        }
+
+                        case "shareToSocialFailed":
+                            Utilities.OutputLogger.LogWarning("Fluency share: the webview could not render the share card image");
                             break;
 
-                        case "shareToBluesky":
-                            await ShareFluencyScoreAsync("bluesky");
+                        case "copyText":
+                        {
+                            var text = root.TryGetProperty("text", out var textProp) && textProp.ValueKind == JsonValueKind.String ? textProp.GetString() : null;
+                            await CopyTextToClipboardAsync(text);
                             break;
-
-                        case "shareToMastodon":
-                            await ShareFluencyScoreAsync("mastodon");
-                            break;
+                        }
 
                         case "showDashboard":
                             // Dashboard view not yet implemented — fall back to details
@@ -557,6 +588,40 @@ namespace AIEngineeringFluency.ToolWindow
                         case "extensionPointAction":
                             break;
 
+                        // Diagnostics view: handshakes and notices for VS Code features this host
+                        // does not have (What's New reveals, the stats-loading banner).
+                        case "viewTabOpened":
+                        case "surfaceNavReady":
+                        case "surfaceRevealHandled":
+                        case "queryStatsLoading":
+                            break;
+
+                        // Diagnostics view: posted only by controls ThemedHtmlBuilder hides in
+                        // Visual Studio (BuildVsHideCss) because they need VS Code settings, VS Code
+                        // global state, GitHub sign-in or data the CLI's diagnostics payload lacks.
+                        // Listed so a control that becomes visible again is a known no-op, not an
+                        // "unknown command" warning.
+                        case "openFormattedJsonlFile":
+                        case "reportNewEditorPath":
+                        case "clearCache":
+                        case "pickFolder":
+                        case "analyzeFolder":
+                        case "analyzeModelUsage":
+                        case "configureBackend":
+                        case "configureTeamServer":
+                        case "authenticateGitHub":
+                        case "signOutGitHub":
+                        case "openDisplaySettings":
+                        case "updateDisplaySetting":
+                        case "resetInsightsState":
+                        case "resetDiscoveredEditors":
+                        case "resetDebugCounters":
+                        case "setDebugCounter":
+                        case "setDebugFlag":
+                        case "openWhatsNewFeature":
+                        case "openViewIndexEntry":
+                            break;
+
                         default:
                             Utilities.OutputLogger.LogWarning($"Unknown WebMessage command: {cmd}");
                             break;
@@ -566,56 +631,110 @@ namespace AIEngineeringFluency.ToolWindow
             catch (Exception parseEx) { Utilities.OutputLogger.LogWarning($"OnWebMessageReceived: malformed message — {parseEx.Message}"); }
         }
 
+        /// <summary>Where the Diagnostics view's "Open GitHub Issue" button goes.</summary>
+        private const string NewIssueUrl = "https://github.com/rajbos/ai-engineering-fluency/issues/new";
+
         /// <summary>
-        /// Replicates the VS Code "share fluency score" flow: builds a summary from the cached
-        /// maturity data, copies it to the clipboard, and opens the target platform's compose /
-        /// share page in the system browser for the user to paste into.
+        /// Copies the diagnostic report shown in the Diagnostics view to the clipboard.
+        /// The text is read from the payload the view was built from, so what is copied is
+        /// what is on screen.
         /// </summary>
-        private async Task ShareFluencyScoreAsync(string platform)
+        private async Task CopyDiagnosticReportAsync()
         {
-            const string marketplaceUrl = "https://marketplace.visualstudio.com/items?itemName=RobBos.ai-engineering-fluency";
-            const string hashtag = "#CopilotFluencyScore";
-
-            var maturity = await CliBridge.GetMaturityAsync();
-            var overall  = string.IsNullOrEmpty(maturity?.OverallLabel) ? "Stage 1: AI Skeptic" : maturity!.OverallLabel;
-            var categoryScores = maturity?.Categories != null
-                ? string.Join("\n", maturity.Categories.Select(c => $"{c.Icon} {c.Category}: Stage {c.Stage}"))
-                : string.Empty;
-
-            var shareText =
-                "🎯 My AI Engineering Fluency Score\n\n" +
-                $"Overall: {overall}\n\n" +
-                (string.IsNullOrEmpty(categoryScores) ? string.Empty : categoryScores + "\n\n") +
-                "Track your Copilot usage and level up your AI-assisted development skills!\n\n" +
-                $"Get the extension: {marketplaceUrl}\n\n" +
-                hashtag;
-
-            string shareUrl;
-            string platformName;
-            switch (platform)
+            var report = DiagnosticsMessages.ReadReport(CliBridge.GetCachedDiagnosticsJson());
+            if (string.IsNullOrEmpty(report))
             {
-                case "linkedin":
-                    shareUrl     = $"https://www.linkedin.com/sharing/share-offsite/?url={Uri.EscapeDataString(marketplaceUrl)}";
-                    platformName = "LinkedIn";
-                    break;
-                case "bluesky":
-                    shareUrl     = "https://bsky.app/intent/compose";
-                    platformName = "Bluesky";
-                    break;
-                case "mastodon":
-                    shareUrl     = "https://mastodon.social/share";
-                    platformName = "Mastodon";
-                    break;
-                default:
-                    return;
+                Utilities.OutputLogger.LogWarning("Copy report: no diagnostic report is loaded");
+                return;
             }
 
             await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
-            try { System.Windows.Clipboard.SetText(shareText); }
+            try { System.Windows.Clipboard.SetText(report); }
             catch (Exception ex) { Utilities.OutputLogger.LogWarning($"Clipboard copy failed: {ex.Message}"); }
+        }
+
+        /// <summary>
+        /// Shows a path the Diagnostics view named in Explorer. Revealing never opens or runs
+        /// the target, and <see cref="DiagnosticsMessages.ResolveRevealTarget"/> refuses
+        /// anything that is not an existing local file or folder.
+        /// </summary>
+        private static void RevealInExplorer(string? requested)
+        {
+            var target = DiagnosticsMessages.ResolveRevealTarget(requested);
+            if (target == null)
+            {
+                Utilities.OutputLogger.LogWarning("Refused to reveal a path from the webview: not an existing local file or folder.");
+                return;
+            }
+            try
+            {
+                var arguments = Directory.Exists(target) ? $"\"{target}\"" : $"/select,\"{target}\"";
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", arguments)
+                {
+                    UseShellExecute = false,
+                });
+            }
+            catch (Exception ex)
+            {
+                Utilities.OutputLogger.LogWarning($"Failed to reveal a path in Explorer: {ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// Handles the maturity bundle's <c>shareToSocial</c> message, as the VS Code host does:
+        /// puts the rendered share card (PNG) on the clipboard and opens the platform's compose
+        /// page for the user to paste into. The platform is checked against a fixed allow-list
+        /// and the URL comes from that list, never from the webview.
+        /// </summary>
+        private async Task ShareFluencyCardAsync(string? platform, string? dataUrl)
+        {
+            if (!Utilities.FluencyShare.TryGetTarget(platform, out var platformName, out var shareUrl))
+            {
+                Utilities.OutputLogger.LogWarning("Fluency share: unknown platform, ignored");
+                return;
+            }
+            if (!Utilities.FluencyShare.TryDecodePngDataUrl(dataUrl, out var pngBytes))
+            {
+                Utilities.OutputLogger.LogWarning("Fluency share: share card is not a valid PNG data URL, ignored");
+                return;
+            }
+
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            try
+            {
+                var image = new System.Windows.Media.Imaging.BitmapImage();
+                using (var stream = new MemoryStream(pngBytes))
+                {
+                    image.BeginInit();
+                    image.CacheOption  = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                    image.StreamSource = stream;
+                    image.EndInit();
+                }
+                image.Freeze();
+                System.Windows.Clipboard.SetImage(image);
+            }
+            catch (Exception ex)
+            {
+                Utilities.OutputLogger.LogWarning($"Fluency share: could not copy the share card to the clipboard: {ex.Message}");
+                return;
+            }
 
             OpenInBrowser(shareUrl);
-            Utilities.OutputLogger.Log($"Shared fluency score to {platformName} (text copied to clipboard)");
+            Utilities.OutputLogger.Log($"Shared fluency score to {platformName} (share card image copied to clipboard)");
+        }
+
+        /// <summary>Handles the bundle's <c>copyText</c> message (the "copy summary" buttons): bounded text to the clipboard.</summary>
+        private async Task CopyTextToClipboardAsync(string? text)
+        {
+            if (!Utilities.FluencyShare.IsCopyTextAllowed(text))
+            {
+                Utilities.OutputLogger.LogWarning("copyText: empty or oversized text, ignored");
+                return;
+            }
+
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            try { System.Windows.Clipboard.SetText(text!); }
+            catch (Exception ex) { Utilities.OutputLogger.LogWarning($"Clipboard copy failed: {ex.Message}"); }
         }
     }
 }

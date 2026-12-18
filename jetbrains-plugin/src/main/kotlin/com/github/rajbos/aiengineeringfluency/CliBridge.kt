@@ -1,6 +1,7 @@
 package com.github.rajbos.aiengineeringfluency
 
 import com.intellij.ide.util.PropertiesComponent
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.util.io.createDirectories
 import com.intellij.util.system.OS
@@ -62,63 +63,95 @@ object CliBridge {
 
     @Volatile private var cachedExePath: Path? = null
 
-    /** Cached result of `all --json` (covers details, chart, usage, environmental). */
-    @Volatile var cachedAllJson: String? = null
+    /**
+     * Cached results of `all --json`, one per set of project folders: the Usage view's Workspace
+     * Health and tool curation come from the project it was run for, and this object is shared by
+     * every open project's panel.
+     */
+    private val allCache = WorkspaceKeyedCache()
+
+    /** The cached `all --json` for [workspaceFolders], or null when it has not been fetched. */
+    fun cachedAllJson(workspaceFolders: List<String>): String? = allCache[workspaceFolders]
 
     /** Cached result of `fluency --json` (covers maturity). */
     @Volatile var cachedFluencyJson: String? = null
 
-    /** True once [prefetchAll] has completed successfully. */
-    @Volatile var prefetchDone: Boolean = false
+    /** Cached result of `diagnostics --json` (the Diagnostics view; not part of `all`). */
+    @Volatile var cachedDiagnosticsJson: String? = null
 
-    /** Clears both caches so the next fetch goes to the CLI again. */
+    /**
+     * The cached payload [fetchStats] would return for [view], or null when it is not cached.
+     * Never starts the CLI, so it is safe on the EDT.
+     */
+    fun peekStats(view: String, workspaceFolders: List<String>): String? = when (viewToCommand(view)) {
+        "all" -> allCache[workspaceFolders]
+        "fluency" -> cachedFluencyJson
+        "diagnostics" -> cachedDiagnosticsJson
+        else -> null
+    }
+
+    /** Drops the cached `all --json` for [workspaceFolders]; a panel calls it when it is disposed. */
+    fun evictWorkspace(workspaceFolders: List<String>) {
+        allCache.remove(workspaceFolders)
+    }
+
+    /** True once [prefetchAll] has completed successfully for [workspaceFolders]. */
+    fun isPrefetched(workspaceFolders: List<String>): Boolean =
+        allCache[workspaceFolders] != null && cachedFluencyJson != null
+
+    /** Clears every cache (all projects) so the next fetch goes to the CLI again. */
     fun invalidateCache() {
-        cachedAllJson = null
+        allCache.clear()
         cachedFluencyJson = null
-        prefetchDone = false
+        cachedDiagnosticsJson = null
     }
 
     /**
      * Fetches `all --json` and `fluency --json` in parallel on the current
-     * (background) thread. Populates [cachedAllJson] and [cachedFluencyJson].
+     * (background) thread. Populates the `all` cache for [workspaceFolders] and [cachedFluencyJson].
      *
+     * @param workspaceFolders the project folder(s) the calling panel shows, passed as `--workspace`.
      * @throws IOException if either CLI invocation fails.
      */
-    fun prefetchAll() {
-        val allFuture = java.util.concurrent.FutureTask { fetchRaw("all") }
+    fun prefetchAll(workspaceFolders: List<String>) {
+        val allFuture = java.util.concurrent.FutureTask { fetchRaw("all", workspaceFolders) }
         val fluencyFuture = java.util.concurrent.FutureTask { fetchRaw("fluency") }
         val allThread = Thread(allFuture, "cli-prefetch-all").apply { isDaemon = true; start() }
         val fluencyThread = Thread(fluencyFuture, "cli-prefetch-fluency").apply { isDaemon = true; start() }
         allThread.join()
         fluencyThread.join()
-        cachedAllJson = allFuture.get()
+        allCache[workspaceFolders] = allFuture.get()
         cachedFluencyJson = fluencyFuture.get()
-        prefetchDone = true
     }
 
     /**
      * Runs the CLI for [view] and returns the parsed JSON string from stdout.
-     * Uses [cachedAllJson] / [cachedFluencyJson] when available.
+     * Uses the cached results when available; `all` is cached per [workspaceFolders].
      *
      * @throws IllegalStateException if the OS is unsupported or the CLI
      *         binary failed to extract / execute.
      */
     @Throws(IOException::class)
-    fun fetchStats(view: String): String {
+    fun fetchStats(view: String, workspaceFolders: List<String>): String {
         return when (viewToCommand(view)) {
-            "all" -> cachedAllJson ?: fetchRaw("all").also { cachedAllJson = it }
+            "all" -> allCache[workspaceFolders] ?: fetchRaw("all", workspaceFolders).also { allCache[workspaceFolders] = it }
             "fluency" -> cachedFluencyJson ?: fetchRaw("fluency").also { cachedFluencyJson = it }
+            "diagnostics" -> cachedDiagnosticsJson ?: fetchRaw("diagnostics").also { cachedDiagnosticsJson = it }
             else -> fetchRaw(viewToCommand(view))
         }
     }
 
     /**
-     * Invokes the CLI sub-command directly (no cache) and returns stdout.
+     * Invokes the CLI sub-command directly (no cache) and returns stdout. [workspaceFolders] is
+     * passed as `--workspace` to the commands that accept it.
      */
     @Throws(IOException::class)
-    fun fetchRaw(command: String): String {
+    fun fetchRaw(command: String, workspaceFolders: List<String> = emptyList()): String {
+        // A CLI run takes seconds (up to the timeout); on the EDT it freezes the IDE. Callers fetch
+        // on a pooled thread and hand the payload to the UI by value.
+        check(ApplicationManager.getApplication()?.isDispatchThread != true) { "The CLI must not run on the EDT" }
         val exe = ensureExtracted()
-        val cmd = listOf(exe.toString(), command, "--json")
+        val cmd = CliCommandLine.build(exe.toString(), command, workspaceFolders)
 
         log.info("Running CLI: ${cmd.joinToString(" ")}")
         val startMs = System.currentTimeMillis()
@@ -273,7 +306,7 @@ object CliBridge {
         "details" -> "all"
         "chart" -> "all"    // all --json includes chart data with weekly/monthly periods
         "usage" -> "all"    // all --json includes proper usage analysis data
-        "diagnostics" -> "all"
+        "diagnostics" -> "diagnostics"
         "environmental" -> "all"
         "maturity" -> "fluency"
         else -> "all"
@@ -287,7 +320,7 @@ object CliBridge {
      */
     fun viewToAllJsonKey(view: String): String? = when (viewToCommand(view)) {
         "all" -> when (view) {
-            "details", "diagnostics", "environmental" -> "details"
+            "details", "environmental" -> "details"
             "chart" -> "chart"
             "usage" -> "usage"
             else -> "details"

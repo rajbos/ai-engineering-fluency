@@ -1,7 +1,7 @@
 // Diagnostics Report webview with tabbed interface
 import { navButtonsHtml } from "../shared/buttonConfig";
 import { wireNavButtons } from "../shared/navButtons";
-import { setHtml } from "../shared/domUtils";
+import { isHiddenByHost, setHtml } from "../shared/domUtils";
 import { renderDataTable, setDataTableState, type DataTableColumn, type DataTableSortValue } from "../shared/dataTable";
 import { wireExtensionPointButtons } from "../shared/extensionPoints";
 import { escapeHtml, formatFileSize, getTimeSince, getEditorIcon } from "../shared/formatUtils";
@@ -1418,7 +1418,9 @@ function activateTab(tabId: string): boolean {
   const tabButton = document.querySelector(`.tab[data-tab="${tabId}"]`);
   const tabContent = document.getElementById(`tab-${tabId}`);
 
-  if (tabButton && tabContent) {
+  // A tab the host hides (the desktop app hides Model Usage) cannot be opened: a saved or
+  // requested tab id would otherwise deactivate every panel and leave the view blank.
+  if (tabButton && tabContent && !isHiddenByHost(tabButton)) {
     document
       .querySelectorAll(".tab")
       .forEach((t) => t.classList.remove("active"));
@@ -1481,7 +1483,10 @@ function handleSwitchTab(message: DiagMessage): void {
 
 /** The first leaf tab in a group that actually has a rendered button (handles the conditional Debug tab). */
 function firstAvailableTabInGroup(groupId: string): string | undefined {
-  return TAB_GROUPS[groupId]?.find((id) => document.querySelector(`.tab[data-tab="${id}"]`));
+  return TAB_GROUPS[groupId]?.find((id) => {
+    const tabButton = document.querySelector(`.tab[data-tab="${id}"]`);
+    return !!tabButton && !isHiddenByHost(tabButton);
+  });
 }
 
 /** Shows the leaf tab bar for the given group and hides the others; does not change which leaf tab is active. */
