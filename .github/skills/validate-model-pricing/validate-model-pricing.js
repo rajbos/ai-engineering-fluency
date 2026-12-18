@@ -200,9 +200,11 @@ function discoverOpenCode() {
   return files;
 }
 
-/** Vibe home: VIBE_HOME when set, else ~/.vibe — mirrors src/mistralvibe.ts. */
+/** Vibe home: VIBE_HOME (with ~ expanded) when set, else ~/.vibe — mirrors getVibeHomeDir() in src/mistralvibe.ts. */
 function vibeHome() {
-  return process.env.VIBE_HOME || path.join(HOME, '.vibe');
+  const override = process.env.VIBE_HOME;
+  if (override) { return path.resolve(override.replace(/^~/, HOME)); }
+  return path.join(HOME, '.vibe');
 }
 
 /**
