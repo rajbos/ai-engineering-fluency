@@ -81,6 +81,8 @@ export interface SessionData {
 	 * Copilot CLI log split by its dated usage records). Absent otherwise.
 	 */
 	dailyInteractions?: Record<string, number>;
+	/** Dated rollups imported from an extension snapshot, including per-day exact Copilot charges. */
+	dailyRollups?: Record<string, DailyRollupEntry>;
 	/**
 	 * Exact usage per local day from the session's `session.usage_record` events, set only when
 	 * they account for the session's total (then `dailyFractions` are their token shares). Per-day

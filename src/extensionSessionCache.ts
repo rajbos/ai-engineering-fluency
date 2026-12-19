@@ -159,6 +159,8 @@ export interface ImportedSessionParse {
 	modelUsage: ModelUsage;
 	copilotNanoAiu: number;
 	dailyFractions: Record<string, number>;
+	/** Dated rollups imported from the extension, including per-day models and exact Copilot charges. */
+	dailyRollups?: Record<string, DailyRollupEntry>;
 	repository?: string;
 	taskCategory?: TaskCategory;
 	taskCategoryShares?: TaskCategoryBreakdown;
@@ -220,7 +222,10 @@ function importedCompactions(entry: SessionFileCache): { compactionCount?: numbe
 export function convertExtensionSessionEntry(entry: SessionFileCache, lastModified: Date): { data: ImportedSessionParse; usageAnalysis: SessionUsageAnalysis } {
 	const usageAnalysis = entry.usageAnalysis as SessionUsageAnalysis;
 	const actualTokens = isCount(entry.actualTokens) ? entry.actualTokens : 0;
-	const nanoAiu = isCount(entry.copilotExactCostDollars) ? Math.round(entry.copilotExactCostDollars / NANO_AIU_TO_DOLLARS) : 0;
+	const exactCostDollars = isCount(entry.copilotExactCostDollars)
+		? entry.copilotExactCostDollars
+		: Object.values(entry.dailyRollups ?? {}).reduce((sum, day) => sum + (isCount(day.copilotExactCostDollars) ? day.copilotExactCostDollars : 0), 0);
+	const nanoAiu = exactCostDollars > 0 ? Math.round(exactCostDollars / NANO_AIU_TO_DOLLARS) : 0;
 	const subAgentCalls = countSessionSubAgentCalls(usageAnalysis);
 	const data: ImportedSessionParse = {
 		// The desktop's parse keeps the actual (API-reported) total as its token count when there is one.
@@ -231,6 +236,7 @@ export function convertExtensionSessionEntry(entry: SessionFileCache, lastModifi
 		modelUsage: entry.modelUsage,
 		copilotNanoAiu: nanoAiu,
 		dailyFractions: dailyFractionsFromRollups(entry.dailyRollups, lastModified),
+		...(entry.dailyRollups ? { dailyRollups: entry.dailyRollups } : {}),
 		...(typeof entry.repository === 'string' && entry.repository ? { repository: entry.repository } : {}),
 		...resolveSessionTaskAttribution(usageAnalysis, entry.title),
 		...sessionLocFromUsageAnalysis(usageAnalysis),

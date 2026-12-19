@@ -9,9 +9,10 @@ import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { importExtensionSessionCache, processSessionFile } from '../helpers';
+import { calculateDetailedStats, importExtensionSessionCache, processSessionFile } from '../helpers';
 import { getCached } from '../cliCache';
 import { EXTENSION_SESSION_CACHE_MIN_VERSION } from '../../../src/extensionSessionCache';
+import { toLocalDayKey } from '../../../src/utils/dayKeys';
 
 function useTempHome(t: TestContext): string {
 	const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ext-cache-import-'));
@@ -130,4 +131,37 @@ test('with no usable snapshot nothing is imported', async t => {
 	assert.equal(result.imported, 0);
 	assert.equal(result.candidates, 0);
 	assert.equal(getCached(session.file, session.stat.mtimeMs, session.stat.size), null);
+});
+
+test('imported daily rollups preserve exact Copilot charges through calculateDetailedStats', async t => {
+	const home = useTempHome(t);
+	const session = sessionFile(home, '55555555-5555-4555-8555-555555555555');
+	const now = new Date();
+	const earlier = new Date(now.getTime() - 10 * 86_400_000);
+	const todayKey = toLocalDayKey(now);
+	const earlierKey = toLocalDayKey(earlier);
+	const rollup = (tokens: number, exactCost: number) => ({
+		tokens, actualTokens: tokens, thinkingTokens: 0, interactions: 1,
+		modelUsage: { 'gpt-5': { inputTokens: tokens - 10, outputTokens: 10, sessions: 0 } },
+		copilotExactCostDollars: exactCost,
+	});
+	const snapshot = writeSnapshot(home, 'Code', {
+		[session.file]: extensionEntry(session.stat, 1000, {
+			copilotExactCostDollars: 0.10,
+			dailyRollups: {
+				[earlierKey]: rollup(500, 0.09),
+				[todayKey]: rollup(500, 0.01),
+			},
+		}),
+	});
+
+	await importExtensionSessionCache([session.file], { snapshotPaths: [snapshot] });
+	assert.equal(getCached(session.file, session.stat.mtimeMs, session.stat.size)?.dailyRollups?.[todayKey].copilotExactCostDollars, 0.01);
+	const stats = await calculateDetailedStats([session.file]);
+	const todayCosts = stats.today.billingGroupCosts;
+	const last30Costs = stats.last30Days.billingGroupCosts;
+	assert.ok(todayCosts);
+	assert.ok(last30Costs);
+	assert.ok(Math.abs(todayCosts['GitHub Copilot'] - 0.01) < 1e-12);
+	assert.ok(Math.abs(last30Costs['GitHub Copilot'] - 0.10) < 1e-12);
 });
