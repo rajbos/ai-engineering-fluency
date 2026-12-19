@@ -4,7 +4,7 @@
  */
 import { analyzeHydraFusionSession, toHydraFusionRollup, isCopilotFusionAutoSession, resolveCopilotRouterModel } from './hydrafusion';
 export { mergeUsageAnalysis, mergeModelEfficiencyTokens, mergeSessionSpend } from './usageAnalysisMerge';
-import { MAX_PROMPT_LENGTH } from './repeatedTasks';
+import { MAX_PROMPT_LENGTH, stripInjectedContext } from './repeatedTasks';
 import * as fs from 'fs';
 import * as path from 'path';
 import type { SessionUsageAnalysis, ToolCallUsage, ModeUsage, ContextReferenceUsage, McpToolUsage, ModelPricing, LatencyHistogram } from './types';
@@ -15,11 +15,18 @@ import { activeDurationFromTurns, wallClockDurationFromTurns, computeEfficiencyF
 import { detectCorrectionAnalysis } from './correctionDetection';
 import { applyDelta, isJsonlContent, getModelFromRequest, estimateTokensFromText, createEmptyContextRefs, buildReasoningEffortTimeline, extractResponseItemText } from './tokenEstimation';
 
-/** Store the session's first user prompt (truncated) for repeated-task detection. */
+/**
+ * Store the session's first user prompt (truncated) for repeated-task detection. Host-injected
+ * context is removed before truncating, so a long `<system-reminder>` cannot push out the text
+ * the user (or an orchestrating session's brief) actually wrote.
+ */
 function _setFirstUserPrompt(analysis: SessionUsageAnalysis, prompt: string | undefined | null): void {
-	if (analysis.firstUserPrompt || !prompt || !prompt.trim()) { return; }
-	analysis.firstUserPrompt = prompt.trim().slice(0, MAX_PROMPT_LENGTH);
+	if (analysis.firstUserPrompt || !prompt) { return; }
+	const text = stripInjectedContext(prompt);
+	if (!text) { return; }
+	analysis.firstUserPrompt = text.slice(0, MAX_PROMPT_LENGTH);
 }
+export { _setFirstUserPrompt as setFirstUserPrompt };
 import { isCopilotAppClientName } from './copilotCliStore';
 import { readTextFileWithSizeGuard } from './utils/safeFileRead';
 import { pathExists } from './utils/fsAsync';

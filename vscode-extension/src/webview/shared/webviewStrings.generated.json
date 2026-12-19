@@ -376,6 +376,7 @@
   "usage.skillSuggestions.automate.copilot": "GitHub Copilot: set up an automation that runs the skill on a schedule.",
   "usage.skillSuggestions.automate.other": "Other agents: run the agent's CLI non-interactively from a scheduled job (cron, Task Scheduler or a scheduled CI workflow).",
   "usage.skillSuggestions.scheduledExcluded": "⏰ Already on a schedule, so left out of these suggestions: {0}",
+  "usage.skillSuggestions.spawnedExcluded": "🤖 {0} session(s) started by another session (an orchestrator's brief or a subagent's task) left out: their prompts were written by an agent, not typed by you.",
   "usage.skillSuggestions.scheduledTask": "{0} ({1} runs)",
   "usage.scheduledAutomations.title": "Scheduled automations ({0})",
   "usage.scheduledAutomations.titleAtRisk": "Scheduled automations ({0}, {1} at risk)",

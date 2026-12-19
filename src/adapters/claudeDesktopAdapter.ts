@@ -6,7 +6,7 @@ import { ClaudeDesktopDataAccess } from '../claudedesktop';
 import { buildClaudeChatTurns, type ClaudeAssistantTurnData } from './claudeTurns';
 import { readClaudeCodeEventsForAnalysis, createEmptySessionUsageAnalysis, applyModelTierClassification } from '../usageAnalysis';
 import { normalizeClaudeModelId } from '../claudecode';
-import { extractClaudeSlashCommand, recordSkillCall, recordInvokedSkillCall, ClaudeToolOutcomeTracker } from './claudeCodeAdapter';
+import { extractClaudeSlashCommand, recordSkillCall, recordInvokedSkillCall, recordSpawnedSessionPrompt, ClaudeToolOutcomeTracker } from './claudeCodeAdapter';
 import { addKeyedCount } from '../utils/protoGuard';
 
 export class ClaudeDesktopAdapter implements IEcosystemAdapter, IDiscoverableEcosystem, IAnalyzableEcosystem {
@@ -179,6 +179,7 @@ export class ClaudeDesktopAdapter implements IEcosystemAdapter, IDiscoverableEco
 			if (c?.type !== 'tool_use') { continue; }
 			outcomes.noteToolUse(event, c);
 			const toolName = String(c.name || 'tool');
+			recordSpawnedSessionPrompt(analysis, toolName, c.input);
 			// Same split as ClaudeCodeAdapter.processAssistantEvent, so an `mcp__server__tool`
 			// start lands under the server its completion/latency is recorded against.
 			if (this.isMcpToolFn(toolName)) {
