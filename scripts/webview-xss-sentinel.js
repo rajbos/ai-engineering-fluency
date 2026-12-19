@@ -235,13 +235,13 @@ async function openPage(browser, pageFile, viewport, settleMs) {
 }
 
 /** Renders one target (initial render or one state) and returns what the detector saw. */
-async function renderTarget({ browser, pageFile, viewport, settleMs, state }) {
+async function renderTarget({ browser, pageFile, viewport, settleMs, state, stepTimeoutMs }) {
 	const page = await openPage(browser, pageFile, viewport, settleMs);
 	try {
 		let reached = true;
 		let stepError = null;
 		if (state) {
-			const outcome = await applySteps(page, state.steps);
+			const outcome = await applySteps(page, state.steps, { timeoutMs: stepTimeoutMs });
 			if (!outcome.ok) {
 				reached = false;
 				stepError = `${outcome.step}: ${outcome.reason}`;
@@ -309,7 +309,7 @@ async function checkView({ browser, view, defaults, tmpDir }) {
 
 	const targets = [];
 	for (const state of [null, ...states]) {
-		targets.push(await renderTarget({ browser, pageFile, viewport, settleMs, state }));
+		targets.push(await renderTarget({ browser, pageFile, viewport, settleMs, state, stepTimeoutMs: view.stepTimeoutMs }));
 	}
 	return { view: view.id, status: 'ok', poisoned: stats.count, targets };
 }

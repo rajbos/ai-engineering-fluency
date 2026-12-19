@@ -73,7 +73,7 @@ const { parseArgs, readConfig, selectViews } = require(path.join(SKILL_DIR, 'lib
 // diff's `states`, so a scenario and a screenshot state read alike. The
 // `select` picking stays inline here because this runner also has to tell a
 // legitimate no-op (nothing else to select) from a change.
-const { PICK_OPTION, applyStep, describeStep } = require(path.join(SKILL_DIR, 'lib', 'steps.js'));
+const { PICK_OPTION, applyStep, describeStep, stepTimeout } = require(path.join(SKILL_DIR, 'lib', 'steps.js'));
 const { parseConcurrency, runPool } = require(path.join(SKILL_DIR, 'lib', 'pool.js'));
 
 const { collectHandledCommandsFromAst, widenHandledFromText, collectTsFiles } = require('./validate-webview-contract.js');
@@ -387,7 +387,7 @@ async function runScenario(page, view, scenario, handledCommands) {
     });
 
     if (step.click || step.post || step.type || step.press) {
-      const reason = await applyStep(page, step);
+      const reason = await applyStep(page, step, { timeoutMs: view.stepTimeoutMs });
       if (reason) {
         fail(label, reason);
         break;
@@ -406,7 +406,7 @@ async function runScenario(page, view, scenario, handledCommands) {
         noop = true;
       } else {
         try {
-          await page.selectOption(step.select, pick.value, { timeout: 2000 });
+          await page.selectOption(step.select, pick.value, { timeout: stepTimeout(step, view.stepTimeoutMs) });
         } catch (error) {
           fail(label, `could not change: ${String(error.message).split('\n')[0]}`);
           break;
