@@ -113,3 +113,12 @@ test('hasContextWindowData: is independent of the per-session pressure counters'
 	const pressureOnly = sanitizeContextPressure({ sessionsConsidered: 4, sessionsCompacted: 2, sessionsNearLimit: 0, sessionsWithFillData: 0 });
 	assert.equal(pressureOnly!.sessionsCompacted, 2);
 });
+
+test('sanitizeAutomaticCompactions: keeps a Mistral Vibe count only when there is one', () => {
+	assert.deepEqual(sanitizeAutomaticCompactions({ total: 3, bySource: { copilotCli: 1, claude: 0, mistralVibe: 2 } }), {
+		total: 3, bySource: { copilotCli: 1, claude: 0, mistralVibe: 2 },
+	});
+	assert.deepEqual(sanitizeAutomaticCompactions({ total: 1, bySource: { copilotCli: 1, claude: 0, mistralVibe: 'x' } }), {
+		total: 1, bySource: { copilotCli: 1, claude: 0 },
+	});
+});

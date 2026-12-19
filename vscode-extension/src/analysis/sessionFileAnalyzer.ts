@@ -81,6 +81,8 @@ type SessionMeta = {
 	lastInteraction: string | null;
 	dailyInteractions: { [localDayKey: string]: number };
 	dailyFractions?: Record<string, number>;
+	/** Compactions per local day, from adapters that date them (`getDailyEventCounts`). */
+	dailyCompactions?: Record<string, number>;
 	workspacePath?: string;
 	/** Git remote the owning adapter recorded (e.g. Copilot CLI's session-store "owner/repo"). */
 	repository?: string;
@@ -288,6 +290,19 @@ function extractMetadataFromJson(fileContent: string, preloadedParsedJson?: any)
 	return { title, timestamps, requestTimestamps };
 }
 
+/** Metadata of an adapter-owned session, with its per-day split when the adapter dates it. */
+async function ecosystemSessionMeta(eco: IEcosystemAdapter, sessionFile: string): Promise<SessionMeta> {
+	const meta = await eco.getMeta(sessionFile);
+	const dailyFractions = eco.getDailyFractions ? await eco.getDailyFractions(sessionFile) : undefined;
+	// Dated turns and compactions, for adapters whose fractions follow model work (Vibe projects).
+	const events = eco.getDailyEventCounts ? await eco.getDailyEventCounts(sessionFile) : undefined;
+	return {
+		...meta, dailyInteractions: events?.interactions ?? {},
+		...(dailyFractions ? { dailyFractions } : {}),
+		...(events && Object.keys(events.compactions).length > 0 ? { dailyCompactions: events.compactions } : {}),
+	};
+}
+
 export async function extractSessionMetadata(deps: SessionAnalyzerDeps, sessionFile: string, preloadedContent?: string, preloadedParsedJson?: any): Promise<SessionMeta> {
 	let title: string | undefined;
 	let workspacePath: string | undefined;
@@ -297,9 +312,7 @@ export async function extractSessionMetadata(deps: SessionAnalyzerDeps, sessionF
 	try {
 		const eco = findEcosystem(deps, sessionFile);
 		if (eco) {
-			const meta = await eco.getMeta(sessionFile);
-			const dailyFractions = eco.getDailyFractions ? await eco.getDailyFractions(sessionFile) : undefined;
-			return { ...meta, dailyInteractions: {}, ...(dailyFractions ? { dailyFractions } : {}) };
+			return await ecosystemSessionMeta(eco, sessionFile);
 		}
 
 		// Some adapters discover files they do not handle (e.g. Copilot CLI events.jsonl).
@@ -538,6 +551,41 @@ function computeRollupsFromFractions(
 	return { dailyRollups, totalInteractions: totalFracInteractions };
 }
 
+/**
+ * Tokens split by `fractions` (model work), turns taken from the dated turn counts: one prompt
+ * answered across midnight stays one turn, and a day with only a prompt keeps its turn.
+ */
+function computeRollupsFromFractionsAndTurns(
+	fractions: Record<string, number>,
+	interactionMap: { [localDayKey: string]: number },
+	tokenResult: TokenResult,
+	modelUsage: ModelUsage,
+	totalNanoAiu: number,
+	taskCategoryShares?: TaskCategoryBreakdown,
+	primaryTaskCategory?: TaskCategory,
+): { dailyRollups: DailyRollups; totalInteractions: number } {
+	const dailyRollups: DailyRollups = {};
+	for (const dayKey of new Set([...Object.keys(fractions), ...Object.keys(interactionMap)])) {
+		const fraction = Object.hasOwn(fractions, dayKey) ? fractions[dayKey] : 0;
+		const turns = Object.hasOwn(interactionMap, dayKey) ? interactionMap[dayKey] : 0;
+		if (!(fraction > 0) && !(turns > 0)) { continue; }
+		dailyRollups[dayKey] = buildDailyRollupEntry(tokenResult, fraction, turns, modelUsage, totalNanoAiu, taskCategoryShares, primaryTaskCategory);
+	}
+	return { dailyRollups, totalInteractions: Object.values(interactionMap).reduce((a, b) => a + b, 0) };
+}
+
+/** Put each dated compaction on its day (adding an empty day when no other activity was dated there). */
+function applyDailyCompactions(dailyRollups: DailyRollups, dailyCompactions: Record<string, number> | undefined): void {
+	if (!dailyCompactions) { return; }
+	for (const [dayKey, count] of Object.entries(dailyCompactions)) {
+		if (!(count > 0)) { continue; }
+		const day = Object.hasOwn(dailyRollups, dayKey) ? dailyRollups[dayKey] : undefined;
+		dailyRollups[dayKey] = day
+			? { ...day, compactions: count }
+			: { tokens: 0, actualTokens: 0, thinkingTokens: 0, cachedReadTokens: 0, interactions: 0, modelUsage: {}, compactions: count };
+	}
+}
+
 function computeRollupsFromInteractionCounts(
 	interactionMap: { [localDayKey: string]: number },
 	tokenResult: TokenResult,
@@ -582,7 +630,20 @@ function computeFallbackDailyRollup(
 	} catch { /* ignore */ }
 }
 
+/** The session's per-day rollups, with its dated compactions (when the adapter dates them) on their days. */
 function computeDailyRollups(
+	sessionMeta: SessionMeta,
+	tokenResult: TokenResult,
+	modelUsage: ModelUsage,
+	interactions: number,
+	taskAttribution: SessionTaskAttribution,
+): { dailyRollups: DailyRollups; totalInteractions: number } {
+	const result = splitSessionByDay(sessionMeta, tokenResult, modelUsage, interactions, taskAttribution);
+	applyDailyCompactions(result.dailyRollups, sessionMeta.dailyCompactions);
+	return result;
+}
+
+function splitSessionByDay(
 	sessionMeta: SessionMeta,
 	tokenResult: TokenResult,
 	modelUsage: ModelUsage,
@@ -599,7 +660,10 @@ function computeDailyRollups(
 	// Prefer pre-computed fractions from ecosystem adapters (e.g. getDailyFractions()),
 	// which have accurate per-request timestamps. Fall back to dailyInteractions counts.
 	if (sessionMeta.dailyFractions && Object.keys(sessionMeta.dailyFractions).length > 0) {
-		return computeRollupsFromFractions(sessionMeta.dailyFractions, tokenResult, modelUsage, interactions, totalNanoAiu, taskCategoryShares, primaryTaskCategory);
+		const split = Object.keys(sessionMeta.dailyInteractions).length > 0
+			? computeRollupsFromFractionsAndTurns(sessionMeta.dailyFractions, sessionMeta.dailyInteractions, tokenResult, modelUsage, totalNanoAiu, taskCategoryShares, primaryTaskCategory)
+			: computeRollupsFromFractions(sessionMeta.dailyFractions, tokenResult, modelUsage, interactions, totalNanoAiu, taskCategoryShares, primaryTaskCategory);
+		return split;
 	}
 
 	const dailyInteractionMap = sessionMeta.dailyInteractions;

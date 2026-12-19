@@ -336,6 +336,10 @@ export async function processSessionFile(filePath: string, options: ProcessSessi
 				isCopilotCliPath(filePath) ? getCopilotCliExactUsage(filePath) : Promise.resolve(null),
 			]);
 			const mtimeDateKey = toLocalDayKey(stats.mtime);
+			// An adapter returns no fractions (or an empty record) for sessions it cannot split by day.
+			const ecoFractions = await eco.getDailyFractions?.(filePath);
+			// Dated turns and compactions, for adapters whose fractions follow model work (Vibe projects).
+			const ecoEvents = await eco.getDailyEventCounts?.(filePath);
 			const ecoResult: SessionData = {
 				file: filePath,
 				tokens: tokenResult.actualTokens > 0 ? tokenResult.actualTokens : tokenResult.tokens,
@@ -346,7 +350,10 @@ export async function processSessionFile(filePath: string, options: ProcessSessi
 				copilotNanoAiu: exactUsage?.nanoAiu ?? 0,
 				lastModified: stats.mtime,
 				editorSource: getEditorSourceFromPath(filePath),
-				dailyFractions: (await eco.getDailyFractions?.(filePath)) ?? { [mtimeDateKey]: 1.0 },
+				dailyFractions: ecoFractions && Object.keys(ecoFractions).length > 0 ? ecoFractions : { [mtimeDateKey]: 1.0 },
+				...(tokenResult.compactionCount ? { compactionCount: tokenResult.compactionCount } : {}),
+				...(ecoEvents && Object.keys(ecoEvents.interactions).length > 0 ? { dailyInteractions: ecoEvents.interactions } : {}),
+				...(ecoEvents && Object.keys(ecoEvents.compactions).length > 0 ? { dailyCompactions: ecoEvents.compactions } : {}),
 			};
 			cache.set(filePath, stamp.mtimeMs, stamp.size, ecoResult);
 			return ecoResult;

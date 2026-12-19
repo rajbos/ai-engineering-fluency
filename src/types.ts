@@ -452,6 +452,11 @@ export interface DailyRollupEntry {
   primaryTaskCategory?: TaskCategory;
   /** Per-day share of the session's exact Copilot billing (in USD). Set when session has nanoAiu data. */
   copilotExactCostDollars?: number;
+  /**
+   * Automatic context compactions dated to this day, for sessions whose logs date them (Mistral Vibe
+   * project sessions). A period slice sums these instead of scaling the session's lifetime count.
+   */
+  compactions?: number;
 }
 
 export interface SessionFileCache {
@@ -1282,13 +1287,21 @@ export interface SessionPeriodSliceInfo {
   lastActivity?: string;
 }
 
-/** A session's place in a GitHub Copilot app Project (`persistent_projects` in data.db). */
+/**
+ * Where a project comes from: absent for a GitHub Copilot app Project (data.db), `mistralvibe` for a
+ * Mistral Vibe desktop coordinator session that started other sessions (`vibeProjects.ts`).
+ */
+export type ProjectSource = 'mistralvibe';
+
+/** A session's place in a GitHub Copilot app Project (`persistent_projects` in data.db) or a Vibe coordinator. */
 export interface CopilotProjectMembership {
   role: 'coordinator' | 'child';
   /** Session UUID of the project's coordinator session. */
   projectSessionId: string;
   /** The project's name (the coordinator session's title). */
   projectName: string;
+  /** Absent for Copilot app Projects. */
+  source?: ProjectSource;
 }
 
 /** One child session a Copilot app Project handed work to. */
@@ -1300,9 +1313,11 @@ export interface CopilotProjectChild {
   createdAt: string | null;
   lastActivity: string | null;
   archived: boolean;
+  /** The child's session file, when the project source knows it (Vibe meta.json). */
+  sessionFile?: string;
 }
 
-/** A Copilot app Project as data.db records it. */
+/** A Copilot app Project as data.db records it (or a Vibe coordinator, see `source`). */
 export interface CopilotProjectRecord {
   sessionId: string;
   name: string;
@@ -1325,6 +1340,8 @@ export interface CopilotProjectRecord {
   activeSubscriptions: number;
   /** Newest activity first. */
   children: CopilotProjectChild[];
+  /** Absent for Copilot app Projects. */
+  source?: ProjectSource;
 }
 
 /**
@@ -1355,10 +1372,17 @@ export interface CopilotProjectInsight {
   /** Tokens and cost of the children whose logs were analysed. */
   childTokens: number;
   childCostUsd: number;
+  /**
+   * The part of `childCostUsd` from children that are themselves coordinators of a listed project
+   * (nested Vibe coordinators), whose cost that project's own `costUsd` already counts.
+   */
+  nestedCoordinatorCostUsd?: number;
   childCompactions: number;
   handoffs: number;
   activeSubscriptions: number;
   latestChild?: SessionRelationRef;
+  /** Absent for Copilot app Projects. */
+  source?: ProjectSource;
 }
 
 /**
@@ -1649,6 +1673,8 @@ export interface AutomaticCompactionStats {
   bySource: {
     copilotCli: number;
     claude: number;
+    /** Mistral Vibe unified-store sessions (`checkpoint` entries of kind `compaction`). */
+    mistralVibe?: number;
   };
 }
 

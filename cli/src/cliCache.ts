@@ -31,7 +31,9 @@ import { mkdirPrivateSync, writePrivateTempFileSync } from './privateFsSync';
 //     oversized Copilot CLI logs, dailyInteractions (turns per day from user.message timestamps).
 // 25: Copilot CLI sessions whose session.usage_record events date all their usage are split by
 //     those records (token-share dailyFractions, dailyInteractions, dailyExactUsage) instead of by turns.
-const CACHE_VERSION = 25;
+// 26: Mistral Vibe desktop coordinator sessions (and the sessions they start) are split by day;
+//     Vibe sessions carry compactionCount.
+const CACHE_VERSION = 26;
 
 /**
  * Maximum number of entries to keep in the cache file. Real histories reach several thousand

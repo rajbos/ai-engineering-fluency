@@ -9,6 +9,8 @@ import { getEcosystemDisplayName, type IEcosystemAdapter } from '../../../src/ec
 import { lifetimeActiveDays } from '../../../src/sessionWindowSlice';
 import { extractCopilotCliSessionId } from '../../../src/copilotCliOtel';
 import type { CopilotAppDataAccess } from '../copilotAppData';
+import type { MistralVibeDataAccess } from '../../../src/mistralvibe';
+import { extractVibeUnifiedSessionId } from '../../../src/vibeProjects';
 import {
 	analyzeHydraFusionSession,
 	type HydraFusionSummary,
@@ -30,6 +32,7 @@ import type {
 	ActualUsage,
 	ChatTurn,
 	ContextReferenceUsage,
+	CopilotProjectRecord,
 	ModelPricing,
 	SessionFileCache,
 	SessionFileDetails,
@@ -63,6 +66,8 @@ export interface SessionLogReaderHost {
 	estimateTokensFromText(text: string, model?: string): number;
 	/** Copilot app data.db access, for a session's Project membership when Diagnostics has not loaded it yet. */
 	readonly copilotAppData?: Pick<CopilotAppDataAccess, 'getProjectMemberships'>;
+	/** Mistral Vibe access, for a desktop coordinator session's project membership (src/vibeProjects.ts). */
+	readonly mistralVibe?: Pick<MistralVibeDataAccess, 'getProjectSources'>;
 }
 
 export class SessionLogReader {
@@ -172,12 +177,37 @@ export class SessionLogReader {
 	 * (a session opened from Usage Analysis before that scan, or outside its window).
 	 */
 	private async withProjectMembership(details: SessionFileDetails): Promise<SessionFileDetails> {
-		if (details.project || !this.host.copilotAppData) { return details; }
+		// Vibe first, even with membership set: its children are merged in from the project record.
+		if (this.host.mistralVibe) {
+			const vibe = await this.withVibeProjectMembership(details);
+			if (vibe) { return vibe; }
+		}
+		if (details.project) { return details; }
+		if (!this.host.copilotAppData) { return details; }
 		const uuid = extractCopilotCliSessionId(details.file);
 		if (!uuid) { return details; }
 		try {
 			const project = (await this.host.copilotAppData.getProjectMemberships()).get(uuid);
 			return project ? { ...details, project } : details;
+		} catch {
+			return details;
+		}
+	}
+
+	/**
+	 * A Vibe unified-store session with its coordinator membership and, for a coordinator, the
+	 * project record's children merged into its child list (the Diagnostics scan may not have run,
+	 * or loaded only the children inside its window); undefined for any other session file.
+	 */
+	private async withVibeProjectMembership(details: SessionFileDetails): Promise<SessionFileDetails | undefined> {
+		const sessionId = extractVibeUnifiedSessionId(details.file);
+		if (!sessionId || !this.host.mistralVibe) { return undefined; }
+		try {
+			const sources = await this.host.mistralVibe.getProjectSources();
+			const project = details.project ?? sources.memberships.get(sessionId);
+			if (!project) { return details; }
+			const record = project.role === 'coordinator' ? sources.records.find(r => r.sessionId === sessionId) : undefined;
+			return record ? { ...details, project, ...mergeProjectChildren(details, record) } : { ...details, project };
 		} catch {
 			return details;
 		}
@@ -553,4 +583,25 @@ export class SessionLogReader {
 		if (!result) { return undefined; }
 		return typeof result === 'string' ? result : JSON.stringify(result);
 	}
+}
+
+/**
+ * A coordinator's child list with its project record's children added: children the hierarchy
+ * scan already found keep their entries, the rest are appended, newest activity first.
+ */
+function mergeProjectChildren(details: SessionFileDetails, record: CopilotProjectRecord): Pick<SessionFileDetails, 'childInfo' | 'totalChildCount'> {
+	const children = [...(details.childInfo ?? [])];
+	const known = new Set(children.map(c => c.uuid));
+	for (const child of record.children) {
+		if (known.has(child.sessionId)) { continue; }
+		known.add(child.sessionId);
+		children.push({
+			uuid: child.sessionId,
+			name: child.title || child.sessionId,
+			...(child.sessionFile ? { sessionFile: child.sessionFile } : {}),
+			...(child.lastActivity ? { lastActivity: child.lastActivity } : {}),
+		});
+	}
+	children.sort((a, b) => (b.lastActivity ?? '').localeCompare(a.lastActivity ?? ''));
+	return { childInfo: children, totalChildCount: Math.max(details.totalChildCount ?? 0, children.length) };
 }

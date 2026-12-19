@@ -217,3 +217,22 @@ test('conversion: compactions are the larger of compactions and truncations, as 
 	assert.equal(convertExtensionSessionEntry(entry({ truncationCount: 2 }), new Date()).data.compactionCount, 2, 'truncation-only sessions still count');
 	assert.equal('compactionCount' in convertExtensionSessionEntry(entry(), new Date()).data, false);
 });
+
+test('conversion: dated turns and compactions survive when the rollups\' turns do not follow their tokens', () => {
+	// A Vibe project session: the prompt on the 1st, the answer and a compaction on the 2nd.
+	const vibe = entry({
+		interactions: 1,
+		dailyRollups: {
+			'2026-11-01': { tokens: 0, actualTokens: 0, thinkingTokens: 0, interactions: 1, modelUsage: {} },
+			'2026-11-02': { tokens: 900, actualTokens: 1_000, thinkingTokens: 0, interactions: 0, modelUsage: {}, compactions: 1 },
+		},
+	});
+	const { data } = convertExtensionSessionEntry(vibe, new Date(2026, 10, 2, 12));
+	assert.deepEqual(data.dailyFractions, { '2026-11-02': 1 });
+	assert.deepEqual(data.dailyInteractions, { '2026-11-01': 1 });
+	assert.deepEqual(data.dailyCompactions, { '2026-11-02': 1 });
+	// Ordinary rollups, whose turns follow their tokens, carry neither map.
+	const plain = convertExtensionSessionEntry(entry(), new Date()).data;
+	assert.equal('dailyInteractions' in plain, false);
+	assert.equal('dailyCompactions' in plain, false);
+});

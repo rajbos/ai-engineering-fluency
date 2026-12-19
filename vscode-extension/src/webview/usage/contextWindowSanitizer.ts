@@ -70,6 +70,7 @@ export function sanitizeAutomaticCompactions(raw: unknown): AutomaticCompactionS
 		bySource: {
 			copilotCli: finiteNumber(bySource.copilotCli),
 			claude: finiteNumber(bySource.claude),
+			...(finiteNumber(bySource.mistralVibe) > 0 ? { mistralVibe: finiteNumber(bySource.mistralVibe) } : {}),
 		},
 	};
 }

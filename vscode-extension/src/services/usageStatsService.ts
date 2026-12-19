@@ -9,7 +9,7 @@ import type { ClaudeCodeDataAccess } from '../../../src/claudecode';
 import type { ClaudeDesktopDataAccess } from '../../../src/claudedesktop';
 import { automationRunName } from '../../../src/copilotAutomationRuns';
 import { buildCopilotProjectInsights, latestProjectChild, resolveLatestChildFiles, type AnalysedProjectSession } from '../../../src/copilotProjectInsights';
-import { extractCopilotCliSessionId } from '../../../src/copilotCliOtel';
+import { extractVibeUnifiedSessionId, projectSessionIdFromFile } from '../../../src/vibeProjects';
 import { canSliceSession, lifetimeActiveDays, sessionDataForSlice, sliceSessionToWindow, type DayKeyWindow, type SessionWindowSlice } from '../../../src/sessionWindowSlice';
 import {
 	analyzeMemoryFiles as _analyzeMemoryFiles,
@@ -809,15 +809,19 @@ export class UsageStatsService {
 		now: Date,
 	): NonNullable<UsageAnalysisStats['autoCompactionsLast7Days']> {
 		const startKey = getTimeWindowStartDayKey('last7', now);
-		const bySource = { copilotCli: 0, claude: 0 };
+		const bySource = { copilotCli: 0, claude: 0, mistralVibe: 0 };
 		for (const result of results) {
 			if (!result || this.computeLastActivityKey(result.sessionData, result.mtime) < startKey) { continue; }
 			const data = this.projectWindowData(result, { startKey });
 			if (!data) { continue; }
-			bySource.copilotCli += Math.max(data.compactionCount ?? 0, data.truncationCount ?? 0);
+			const compactions = Math.max(data.compactionCount ?? 0, data.truncationCount ?? 0);
+			// Vibe unified-store sessions report their compactions through the same field.
+			if (extractVibeUnifiedSessionId(result.sessionFile) !== null) { bySource.mistralVibe += compactions; } else { bySource.copilotCli += compactions; }
 			bySource.claude += data.usageAnalysis?.toolCalls.byTool['__auto_compact__'] ?? 0;
 		}
-		return { total: bySource.copilotCli + bySource.claude, bySource };
+		const total = bySource.copilotCli + bySource.claude + bySource.mistralVibe;
+		const { mistralVibe, ...rest } = bySource;
+		return { total, bySource: mistralVibe > 0 ? bySource : rest };
 	}
 
 	private buildRecentSessionItems(
@@ -967,12 +971,19 @@ export class UsageStatsService {
 		results?: ({ sessionFile: string; sessionData: SessionFileCache; mtime: number } | null | undefined)[],
 		now: Date = new Date(),
 	): Promise<void> {
-		const [memberships, records] = await Promise.all([
+		const [memberships, records, vibe] = await Promise.all([
 			this.host.copilotAppData.getProjectMemberships(),
 			this.host.copilotAppData.getProjects(),
+			// Mistral Vibe desktop coordinator sessions are handled the same way (src/vibeProjects.ts).
+			// With the analysed session files, so Vibe homes inside running WSL distros are included.
+			this.host.mistralVibe.getProjectSources((results ?? []).flatMap(r => (r ? [r.sessionFile] : []))).catch(() => ({ memberships: new Map<string, CopilotProjectMembership>(), records: [] as CopilotProjectRecord[] })),
 		]);
-		this._projectMemberships = memberships;
-		this._projectRecords = records;
+		const merged = new Map(memberships);
+		for (const [id, membership] of vibe.memberships) {
+			if (!merged.has(id)) { merged.set(id, membership); }
+		}
+		this._projectMemberships = merged;
+		this._projectRecords = [...records, ...vibe.records];
 		if (!results) { return; }
 		this._projectSessionsById = this.projectSessionsById(results);
 		this._latestChildFiles = await resolveLatestChildFiles(records, this._projectSessionsById);
@@ -982,7 +993,7 @@ export class UsageStatsService {
 	/** The Copilot app Project a session file belongs to, or undefined (every non-project session). */
 	private projectMembershipFor(sessionFile: string): CopilotProjectMembership | undefined {
 		if (this._projectMemberships.size === 0) { return undefined; }
-		const uuid = extractCopilotCliSessionId(sessionFile);
+		const uuid = projectSessionIdFromFile(sessionFile);
 		return uuid ? this._projectMemberships.get(uuid) : undefined;
 	}
 
@@ -1016,6 +1027,12 @@ export class UsageStatsService {
 		todaySessionsList: TodaySessionSummary[],
 	): void {
 		const { sessionFile } = r;
+		// Eligibility is the whole session's: a slice may hold only the prompt (turns, no tokens) or
+		// only the answer (tokens, no turns), and each part still counts in its period.
+		const wholeTokens = (r.sessionData.actualTokens ?? 0) > 0 ? r.sessionData.actualTokens! : r.sessionData.tokens;
+		const whole = { tokens: wholeTokens, interactions: r.sessionData.interactions, file: sessionFile };
+		if (!sessionContributesToTotals(whole)) { return; }
+		const counts = Number(sessionCountsAsSession(whole));
 		const windows: { period: UsageAnalysisPeriod; window: DayKeyWindow; last30?: true; today?: true }[] = [
 			{ period: periods.last30DaysStats, window: { startKey: periods.last30DaysUtcStartKey }, last30: true },
 			{ period: periods.monthStats, window: { startKey: periods.monthUtcStartKey } },
@@ -1027,8 +1044,7 @@ export class UsageStatsService {
 			if (!slice) { continue; }
 			const sliced = sessionDataForSlice(r.sessionData, slice);
 			const tokens = (sliced.actualTokens ?? 0) > 0 ? sliced.actualTokens! : sliced.tokens;
-			if (!sessionContributesToTotals({ tokens, interactions: sliced.interactions, file: sessionFile })) { continue; }
-			const counts = Number(sessionCountsAsSession({ tokens, interactions: sliced.interactions, file: sessionFile }));
+			if (tokens <= 0 && sliced.interactions <= 0) { continue; }
 			const analysis = sliced.usageAnalysis || this.buildDefaultSessionAnalysis();
 			period.sessions += counts;
 			this.mergeUsageAnalysis(period, analysis, sessionFile);
@@ -1116,7 +1132,7 @@ export class UsageStatsService {
 		const byId = new Map<string, AnalysedProjectSession>();
 		for (const r of results) {
 			if (!r) { continue; }
-			const uuid = extractCopilotCliSessionId(r.sessionFile);
+			const uuid = projectSessionIdFromFile(r.sessionFile);
 			if (uuid && this._projectMemberships.has(uuid)) { byId.set(uuid, { file: r.sessionFile, sessionData: r.sessionData }); }
 		}
 		return byId;

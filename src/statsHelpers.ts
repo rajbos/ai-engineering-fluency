@@ -803,8 +803,25 @@ export function addSessionToDailyStats(dailyStatsMap: Map<string, DailyTokenStat
 			counting,
 		);
 	}
+	addTurnOnlyDays(dailyStatsMap, session, activeDays, repository, counting);
 	const lastDay = activeDays.at(-1)?.[0];
 	if (lastDay) { attributeLocToDay(dailyStatsMap.get(lastDay)!, session, session.editorType, repository); }
+}
+
+/**
+ * Days with counted turns but no token share (a prompt on one day answered on the next, in a
+ * session whose fractions follow model work): their turns are kept, with no tokens or models.
+ */
+function addTurnOnlyDays(
+	dailyStatsMap: Map<string, DailyTokenStats>, session: DailyStatsSessionContribution,
+	activeDays: Array<[string, number]>, repository: string, counting: SessionCounting,
+): void {
+	if (!session.dailyInteractions) { return; }
+	const tokenDays = new Set(activeDays.map(([day]) => day));
+	for (const [dayKey, turns] of Object.entries(session.dailyInteractions)) {
+		if (isUnsafeObjectKey(dayKey) || tokenDays.has(dayKey) || !(turns > 0)) { continue; }
+		addToDailyEntry(getOrCreateDailyEntry(dailyStatsMap, dayKey), 0, turns, session.editorType, repository, {}, session.taskCategory, session.taskCategoryShares, counting);
+	}
 }
 
 /** The values of a day-keyed stats map, oldest first — the input shape `buildChartData()` takes. */
