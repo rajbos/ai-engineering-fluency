@@ -387,8 +387,9 @@ return { sessionId, userEntries, modelEntries, allEntries, parentSessionId };
  * written before an Antigravity upgrade) contributes a text estimate, as does the
  * prompt of a turn with no reported call. `actual` is true only when every model
  * response carries counts, so a partly recorded session is never presented as actual.
- * Thinking tokens are always estimated from the thinking text (no separate count is
- * recorded); with reported counts they are a portion of the output.
+ * Thinking tokens are estimated from the thinking text of calls WITHOUT counts only.
+ * Recorded calls carry no separate thinking count, and summaries add `thinkingTokens`
+ * on top of output, so estimating them there would count thinking twice.
  */
 async estimateTokensFromAntigravitySession(
 filePath: string,
@@ -414,8 +415,6 @@ pendingPrompt = estimateTokens(getAntigravityPromptText(entry));
 continue;
 }
 if (entry.source !== 'MODEL') { continue; }
-const thinking = entry.type === 'PLANNER_RESPONSE' && entry.thinking ? estimateTokens(entry.thinking) : 0;
-thinkingTokens += thinking;
 if (hasReportedTokens(entry)) {
 const t = reportedTokens(entry);
 tokens += t.input + t.output;
@@ -423,6 +422,8 @@ anyReported = true;
 turnReported = true;
 } else if (entry.type === 'PLANNER_RESPONSE') {
 allReported = false;
+const thinking = entry.thinking ? estimateTokens(entry.thinking) : 0;
+thinkingTokens += thinking;
 tokens += (entry.content ? estimateTokens(entry.content) : 0) + thinking;
 }
 }

@@ -10,6 +10,7 @@ import { getEditorTypeFromPath } from '../workspaceHelpers';
 import type { UsageAnalysisAdapterContext } from '../ecosystemAdapter';
 import { attachEstimatedTurnCosts, calculateEstimatedCost } from '../tokenEstimation';
 import { getModelDisplayName, getModelLookupCandidates } from '../webview/shared/modelUtils';
+import { computeSessionTotalTokens } from '../statsHelpers';
 import type { ModelPricing } from '../types';
 import modelPricingData from '../modelPricing.json';
 
@@ -174,7 +175,12 @@ test('subagent session: parent messages are its prompts; role and workspace come
 
 		const tokens = await da.estimateTokensFromAntigravitySession(file, countChars);
 		assert.equal(tokens.tokens, 540 + 630 + 670);
-		assert.equal(tokens.thinkingTokens, 'reading the file'.length);
+		// Recorded output carries no separate thinking count: none is estimated on top.
+		assert.equal(tokens.thinkingTokens, 0);
+		const usage = Object.values(await da.getAntigravityModelUsage(file));
+		const input = usage.reduce((sum, u) => sum + u.inputTokens, 0);
+		const output = usage.reduce((sum, u) => sum + u.outputTokens, 0);
+		assert.equal(computeSessionTotalTokens(input, output, tokens.thinkingTokens), tokens.tokens, 'summary total equals the recorded total');
 	} finally { brain.cleanup(); }
 });
 
