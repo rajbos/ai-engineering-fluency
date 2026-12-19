@@ -34,6 +34,6 @@ searchable; older sessions drop out automatically as new activity arrives.
 - The index and every query are **100% local**. The index is never uploaded and is not part of any
   sharing-server payload — the sync contract (aggregates only) is unchanged.
 - The index file contains your session message text, so the cache folder is as sensitive as the
-  session logs themselves. Delete `~/.ai-engineering-fluency/` (and the pre-rename `~/.ai-engineering-fluency/`, if present) to remove all local caches;
+  session logs themselves. Delete both `~/.ai-engineering-fluency/` and the pre-rename `~/.copilot-token-tracker/` (if present) to remove all local caches; deleting only the new folder copies the old caches back on the next run;
   `query --reindex` rebuilds the index from scratch, and `--no-cache` runs without reading or
   writing it.
