@@ -152,7 +152,9 @@ export async function runControlRequest(
 		return { error: 'skipped: a GitHub Enterprise host is configured, and the public github.com token is never sent there' };
 	}
 	const { statusCode, error } = await fetchPlan(token);
-	return { statusCode, error };
+	// The helper passes parse and transport errors through unchanged, and those get logged:
+	// redact the token in case one echoes it.
+	return { statusCode, error: error && token ? error.split(token).join('[REDACTED]') : error };
 }
 
 /**

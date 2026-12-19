@@ -72,6 +72,16 @@ describe('copilotDreamsProbe command', { concurrency: false }, () => {
 		assert.ok(h.logs.some(l => l.includes('stopped after the control request')));
 	});
 
+	test('a control error that echoes the token is redacted before it reaches the log', async () => {
+		const echoed = await runControlRequest(TOKEN, 'api.github.com', async () => ({ error: `socket hang up (Authorization: Bearer ${TOKEN})` }));
+		assert.equal(echoed.error, 'socket hang up (Authorization: Bearer [REDACTED])');
+		const h = createHarness();
+		h.deps.control = token => runControlRequest(token, 'api.github.com', async () => ({ statusCode: 500, error: `Unexpected token ${TOKEN} in JSON` }));
+		await runCopilotDreamsProbe(h.host, h.provider, h.deps);
+		assert.ok(h.logs.some(l => l.includes('control GET copilot_internal/user (the budget call) → 500 (Unexpected token [REDACTED] in JSON)')));
+		assert.ok(!h.logs.some(l => l.includes(TOKEN)), 'the log never contains the token');
+	});
+
 	test('the control request is skipped for a GitHub Enterprise host, so the public token never goes there', async () => {
 		const sent: string[] = [];
 		const fetchPlan = async (token: string) => { sent.push(token); return { statusCode: 200 }; };
