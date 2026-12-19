@@ -14,6 +14,7 @@ import {
 	dailyFractionsFromRollups,
 	dailyInteractionsFromRollups,
 	dailyExactUsageFromRollups,
+	dailyRollupsCoverSession,
 	getExtensionOtelIndexSnapshotPaths,
 	getExtensionSessionCacheSnapshotPaths,
 	isExtensionEntryCurrent,
@@ -331,6 +332,32 @@ test('imported per-day turns never add up to more than the session\'s turns', ()
 	assert.deepEqual(data.dailyInteractions, { '2026-11-01': 2, '2026-11-02': 1 }, 'scaled down to 3, keeping the 2:1 proportion');
 	assert.deepEqual(dailyInteractionsFromRollups(rollups, 10), { '2026-11-01': 4, '2026-11-02': 2 }, 'within the total: kept as they are');
 	assert.equal(dailyInteractionsFromRollups(rollups, 0), undefined, 'a session without turns gets none per day');
+});
+
+test('retained imported rollups carry the normalized per-day turns, not the raw ones', () => {
+	const rollups = {
+		'2026-11-01': { tokens: 500, actualTokens: 500, thinkingTokens: 0, interactions: 4, modelUsage: { m: { inputTokens: 450, outputTokens: 50, sessions: 0 } } },
+		'2026-11-02': { tokens: 500, actualTokens: 500, thinkingTokens: 0, interactions: 2, modelUsage: { m: { inputTokens: 450, outputTokens: 50, sessions: 0 } } },
+	};
+	const { data } = convertExtensionSessionEntry(entry({ interactions: 3, copilotExactCostDollars: undefined, dailyRollups: rollups }), new Date(2026, 10, 20, 12));
+	assert.ok(data.dailyRollups, 'rollups that cover the session are kept');
+	assert.deepEqual(Object.fromEntries(Object.entries(data.dailyRollups).map(([day, r]) => [day, r.interactions])), { '2026-11-01': 2, '2026-11-02': 1 },
+		'the same 2 + 1 as dailyInteractions, not 4 + 2');
+	assert.equal(rollups['2026-11-01'].interactions, 4, 'the snapshot entry itself is not changed');
+});
+
+test('imported rollups are kept only when they cover the session\'s tokens and exact charges', () => {
+	const day = (actualTokens: number, cost?: number) => ({ tokens: actualTokens, actualTokens, thinkingTokens: 0, interactions: 1, ...(cost === undefined ? {} : { copilotExactCostDollars: cost }), modelUsage: { m: { inputTokens: actualTokens, outputTokens: 0, sessions: 0 } } });
+	const convert = (dailyRollups: Record<string, ReturnType<typeof day>>, overrides: Partial<SessionFileCache> = {}) =>
+		convertExtensionSessionEntry(entry({ actualTokens: 1_000, interactions: 2, copilotExactCostDollars: 0.1, modelUsage: { m: { inputTokens: 1_000, outputTokens: 0, sessions: 0 } }, dailyRollups, ...overrides }), new Date(2026, 10, 20, 12)).data;
+
+	assert.equal(convert({ '2026-11-01': day(400, 0.04) }).dailyRollups, undefined, '400 of 1,000 tokens: the rest would be lost');
+	assert.equal(convert({ '2026-11-01': day(600, 0.01), '2026-11-02': day(400, 0.03) }).dailyRollups, undefined, '$0.04 of $0.10: the rest of the charge would be lost');
+	assert.ok(convert({ '2026-11-01': day(600, 0.06), '2026-11-02': day(400, 0.04) }).dailyRollups, 'full tokens and charges: kept');
+	assert.ok(convert({ '2026-11-01': day(600), '2026-11-02': day(400) }).dailyRollups, 'no per-day charges: kept, the CLI spreads the total');
+	const estimated = convert({ '2026-11-01': { ...day(0), tokens: 300 } }, { actualTokens: 0, tokens: 900, copilotExactCostDollars: undefined });
+	assert.equal(estimated.dailyRollups, undefined, 'an estimated session checks estimated tokens: 300 of 900');
+	assert.equal(dailyRollupsCoverSession({ '2026-11-01': day(990, 0.099) }, { tokens: 1_000, actualTokens: 1_000, exactCostDollars: 0.1 }), true, '99% is enough');
 });
 
 test('imported per-day model usage keeps the 1-hour cache-write tokens', () => {

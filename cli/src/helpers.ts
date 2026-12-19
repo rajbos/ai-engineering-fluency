@@ -149,12 +149,16 @@ async function recentSessionInteractions(activity: SessionActivityLookup, cutoff
 /**
  * The days a session was active on, keyed like `dailyFractions`: those with a token share, plus
  * (when turns are counted per day) those with turns and no tokens, e.g. a cancelled turn today
- * after usage yesterday, which a token-share split alone would leave out.
+ * after usage yesterday, which a token-share split alone would leave out, plus billing-only days
+ * (an exact charge with no tokens or turns), whose charge would otherwise be dropped.
  */
-export function activityDays(data: Pick<SessionData, 'dailyFractions' | 'dailyInteractions'>): Record<string, number> {
+export function activityDays(data: Pick<SessionData, 'dailyFractions' | 'dailyInteractions' | 'dailyExactUsage' | 'dailyRollups'>): Record<string, number> {
 	const days: Record<string, number> = {};
+	const addZeroDay = (day: string): void => { if (!Object.hasOwn(days, day)) { days[day] = 0; } };
 	for (const [day, fraction] of Object.entries(data.dailyFractions)) { if (fraction > 0) { days[day] = fraction; } }
-	for (const [day, turns] of Object.entries(data.dailyInteractions ?? {})) { if (turns > 0 && !Object.hasOwn(days, day)) { days[day] = 0; } }
+	for (const [day, turns] of Object.entries(data.dailyInteractions ?? {})) { if (turns > 0) { addZeroDay(day); } }
+	for (const [day, usage] of Object.entries(data.dailyExactUsage ?? {})) { if (usage.nanoAiu > 0) { addZeroDay(day); } }
+	for (const [day, rollup] of Object.entries(data.dailyRollups ?? {})) { if ((rollup.copilotExactCostDollars ?? 0) > 0) { addZeroDay(day); } }
 	return days;
 }
 
@@ -746,7 +750,7 @@ export async function calculateDetailedStats(
 		}
 
 		// Skip sessions that have no relevant days (all older than last month)
-		const hasRelevantDay = [...Object.keys(data.dailyFractions), ...Object.keys(data.dailyInteractions ?? {})].some(k => k >= lastMonthStartKey);
+		const hasRelevantDay = Object.keys(activityDays(data)).some(k => k >= lastMonthStartKey);
 		if (!hasRelevantDay) { continue; }
 
 		const exactCostDollars = data.copilotNanoAiu > 0 ? data.copilotNanoAiu * NANO_AIU_TO_DOLLARS : undefined;

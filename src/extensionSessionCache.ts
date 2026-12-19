@@ -18,7 +18,7 @@ import type { DailyRollupEntry, LanguageUsage, ModelUsage, SessionFileCache, Ses
 import type { TaskCategory, TaskCategoryBreakdown } from './taskClassification';
 import { NANO_AIU_TO_DOLLARS } from './tokenEstimation';
 import { addModelUsage, sessionLocFromUsageAnalysis } from './statsHelpers';
-import { usageRecordsSplitTheTotal, type DailyExactUsage } from './cliUsageRecords';
+import { USAGE_RECORDS_COVERAGE, usageRecordsSplitTheTotal, type DailyExactUsage } from './cliUsageRecords';
 import { allocateTurnsByShare, exactDailyFractions } from './exactDailyRollups';
 import { resolveSessionTaskAttribution, countSessionSubAgentCalls } from './taskClassification';
 import { toEfficiencySessionAnalysis, type EfficiencySessionAnalysis } from './efficiencyViewBuilder';
@@ -360,6 +360,46 @@ function importedDailySplit(rollups: unknown, actualTokens: number, interactions
 }
 
 /**
+ * Whether dated rollups account for a session's totals, so they can stand in for its per-day
+ * models and charges: their actual tokens (estimated tokens for an estimated session) reach
+ * USAGE_RECORDS_COVERAGE of the session's, and, when any day carries an exact charge, those
+ * charges reach the same share of the session's exact cost. Rollups that miss part of the session
+ * (a partly written cache) would otherwise drop its other days' models and cost.
+ */
+export function dailyRollupsCoverSession(
+	rollups: Record<string, DailyRollupEntry>,
+	totals: { tokens: number; actualTokens: number; exactCostDollars?: number },
+): boolean {
+	const days = Object.values(rollups);
+	const exact = totals.actualTokens > 0;
+	const covered = days.reduce((sum, day) => sum + (exact ? day.actualTokens : day.tokens), 0);
+	const total = exact ? totals.actualTokens : totals.tokens;
+	if (total > 0 && covered < total * USAGE_RECORDS_COVERAGE) { return false; }
+	const charges = days.filter(day => day.copilotExactCostDollars !== undefined);
+	if (charges.length === 0 || !(totals.exactCostDollars && totals.exactCostDollars > 0)) { return true; }
+	const charged = charges.reduce((sum, day) => sum + (day.copilotExactCostDollars ?? 0), 0);
+	return charged >= totals.exactCostDollars * USAGE_RECORDS_COVERAGE;
+}
+
+/**
+ * The imported rollups the CLI may use as the session's dated split: only when they cover the
+ * session (dailyRollupsCoverSession), and with each day's turns replaced by the normalized
+ * `dailyInteractions`, so they never count more turns than the session has.
+ */
+function retainedDailyRollups(
+	rollups: Record<string, DailyRollupEntry> | undefined,
+	totals: { tokens: number; actualTokens: number; exactCostDollars?: number },
+	dailyInteractions: Record<string, number> | undefined,
+): { dailyRollups?: Record<string, DailyRollupEntry> } {
+	if (!rollups || !dailyRollupsCoverSession(rollups, totals)) { return {}; }
+	const normalized: Record<string, DailyRollupEntry> = {};
+	for (const [day, rollup] of Object.entries(rollups)) {
+		normalized[day] = { ...rollup, interactions: dailyInteractions?.[day] ?? 0 };
+	}
+	return { dailyRollups: normalized };
+}
+
+/**
  * Converts a current extension entry (see {@link isExtensionEntryCurrent}) into the CLI/desktop
  * session parse, deriving the view attributes (task category, lines of code, sub-agent calls,
  * the Efficiency slice) from the entry's usage analysis through the same shared helpers the
@@ -374,16 +414,18 @@ export function convertExtensionSessionEntry(entry: SessionFileCache, lastModifi
 		: Object.values(dailyRollups ?? {}).reduce((sum, day) => sum + (isCount(day.copilotExactCostDollars) ? day.copilotExactCostDollars : 0), 0);
 	const nanoAiu = exactCostDollars > 0 ? Math.round(exactCostDollars / NANO_AIU_TO_DOLLARS) : 0;
 	const subAgentCalls = countSessionSubAgentCalls(usageAnalysis);
+	const daySplit = importedDailySplit(entry.dailyRollups, actualTokens, entry.interactions, lastModified);
+	const tokens = actualTokens > 0 ? actualTokens : entry.tokens;
 	const data: ImportedSessionParse = {
 		// The desktop's parse keeps the actual (API-reported) total as its token count when there is one.
-		tokens: actualTokens > 0 ? actualTokens : entry.tokens,
+		tokens,
 		thinkingTokens: isCount(entry.thinkingTokens) ? entry.thinkingTokens : 0,
 		actualTokens,
 		interactions: entry.interactions,
 		modelUsage: entry.modelUsage,
 		copilotNanoAiu: nanoAiu,
-		...importedDailySplit(entry.dailyRollups, actualTokens, entry.interactions, lastModified),
-		...(dailyRollups ? { dailyRollups } : {}),
+		...daySplit,
+		...retainedDailyRollups(dailyRollups, { tokens, actualTokens, exactCostDollars }, daySplit.dailyInteractions),
 		...(typeof entry.repository === 'string' && entry.repository ? { repository: entry.repository } : {}),
 		...resolveSessionTaskAttribution(usageAnalysis, entry.title),
 		...sessionLocFromUsageAnalysis(usageAnalysis),

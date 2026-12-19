@@ -14,6 +14,7 @@ import type { RecentSessionBucketItem } from '../../src/recentSessions';
 import { projectSliceCounting } from '../../src/sessionCounting';
 import { canSliceSession, sessionDataForSlice, sliceSessionToWindow, type DayKeyWindow } from '../../src/sessionWindowSlice';
 import { buildExactDailyRollups } from '../../src/exactDailyRollups';
+import { dailyRollupsCoverSession } from '../../src/extensionSessionCache';
 import { isUnsafeObjectKey } from '../../src/utils/protoGuard';
 import { computeSessionTotalTokens, scaleModelUsage } from '../../src/statsHelpers';
 import { resolveSessionTaskAttribution } from '../../src/taskClassification';
@@ -79,7 +80,9 @@ export function dailyRollupsFromCliDataWithSource(
 	data: CliDailyRollupInput,
 	exactCostDollars?: number,
 ): CliDailyRollupResult {
-	if (data.dailyRollups && Object.keys(data.dailyRollups).length > 0) {
+	// Imported rollups stand in for the session only when they cover it (the import checks this too).
+	if (data.dailyRollups && Object.keys(data.dailyRollups).length > 0
+		&& dailyRollupsCoverSession(data.dailyRollups, { tokens: data.tokens, actualTokens: data.actualTokens, exactCostDollars })) {
 		const imported = data.dailyRollups;
 		const hasExactCharges = Object.values(imported).some(day => day.copilotExactCostDollars !== undefined);
 		if (exactCostDollars === undefined || hasExactCharges) {

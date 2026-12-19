@@ -106,6 +106,34 @@ test('dailyRollupsFromCliDataWithSource treats an empty imported map as absent',
 	assert.equal(result.rollups['2026-12-18'].copilotExactCostDollars, 0.1);
 });
 
+test('dailyRollupsFromCliDataWithSource ignores imported rollups that miss part of the session', () => {
+	const result = dailyRollupsFromCliDataWithSource({
+		dailyFractions: { '2026-12-18': 1 }, tokens: 1000, actualTokens: 1000, thinkingTokens: 0, interactions: 2,
+		modelUsage: { m: { inputTokens: 900, outputTokens: 100, sessions: 1 } },
+		dailyRollups: { '2026-12-18': { tokens: 400, actualTokens: 400, thinkingTokens: 0, interactions: 2, copilotExactCostDollars: 0.04, modelUsage: { m: { inputTokens: 360, outputTokens: 40, sessions: 0 } } } },
+	}, 0.1);
+	assert.equal(result.dated, false, '400 of 1,000 tokens: not a dated split of the session');
+	assert.equal(result.rollups['2026-12-18'].modelUsage.m.inputTokens, 900, 'the session\'s own models, not the partial rollup\'s');
+	assert.equal(result.rollups['2026-12-18'].copilotExactCostDollars, 0.1);
+});
+
+test('import to project-slice rollups: imported turns never add up to more than the session\'s', async () => {
+	const { convertExtensionSessionEntry } = await import('../../../src/extensionSessionCache');
+	const usage = { m: { inputTokens: 450, outputTokens: 50, sessions: 0 } };
+	const { data } = convertExtensionSessionEntry({
+		tokens: 1000, actualTokens: 1000, thinkingTokens: 0, interactions: 3, mtime: 1, size: 1,
+		modelUsage: { m: { inputTokens: 900, outputTokens: 100, sessions: 0 } },
+		usageAnalysis: {} as never,
+		dailyRollups: {
+			'2026-12-01': { tokens: 500, actualTokens: 500, thinkingTokens: 0, interactions: 4, modelUsage: usage },
+			'2026-12-02': { tokens: 500, actualTokens: 500, thinkingTokens: 0, interactions: 2, modelUsage: usage },
+		},
+	} as never, new Date(2026, 11, 20, 12));
+	const rollups = dailyRollupsFromCliData(data);
+	assert.equal(Object.values(rollups).reduce((sum, r) => sum + r.interactions, 0), 3, 'three turns, not the snapshot\'s six');
+	assert.equal(rollups['2026-12-01'].interactions, 2);
+});
+
 test('usageRecordsSplitTheTotal: the records\' day split is kept when they account for the chosen total, whatever source won', async () => {
 	const { usageRecordsSplitTheTotal } = await import('../../../src/cliUsageRecords');
 	const days = { '2026-12-01': { actualTokens: 9_000 }, '2026-12-18': { actualTokens: 1_000 } };

@@ -213,3 +213,15 @@ test('an imported estimated session keeps its turn-only day in the fallback proj
 	assert.deepEqual(rollups[TODAY].modelUsage, {});
 	assert.equal(rollups[EARLIER].tokens, 1_000);
 });
+
+test('calculateDetailedStats: a billing-only day keeps an otherwise old session in the period that owns its charge', async () => {
+	const old = new Date(today.getTime() - 70 * 86_400_000);
+	const file = writeSession([
+		userMessage(plus(old, 0), 1),
+		usageRecord('a', plus(old, 1), 900, 100, 1_000_000_000),
+		usageRecord('b', plus(today, 1), 0, 0, 9_000_000_000),
+	]);
+	const stats = await calculateDetailedStats([file]);
+	assert.ok(Math.abs((stats.today.estimatedCostCopilot ?? 0) - 0.09) < 1e-12, `today's $0.09 charge is counted: ${stats.today.estimatedCostCopilot}`);
+	assert.equal(stats.today.tokens, 0);
+});
