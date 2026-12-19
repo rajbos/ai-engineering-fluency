@@ -152,6 +152,25 @@ const cached = toCount(entry.cache_read_tokens);
 return { input: toCount(entry.input_tokens) + cached, cached, output: toCount(entry.output_tokens) };
 }
 
+/** Adds one reported model call to a per-model usage map (input includes cache reads). */
+function addReportedUsage(modelUsage: ModelUsage, entry: AntigravityEntry): void {
+const model = (typeof entry.model === 'string' && entry.model.trim()) || 'unknown';
+// Untrusted `model` string from parsed session JSON — see protoGuard.ts.
+if (isUnsafeObjectKey(model)) { return; }
+if (!Object.hasOwn(modelUsage, model) || !modelUsage[model]) {
+modelUsage[model] = { inputTokens: 0, outputTokens: 0, sessions: 0 };
+}
+const t = reportedTokens(entry);
+modelUsage[model].inputTokens += t.input;
+modelUsage[model].outputTokens += t.output;
+if (t.cached > 0) {
+modelUsage[model].cachedReadTokens = (modelUsage[model].cachedReadTokens ?? 0) + t.cached;
+}
+}
+
+/** Descriptor files are a few hundred bytes; anything far larger is not one. */
+const MAX_DESCRIPTOR_BYTES = 64 * 1024;
+
 // ---------------------------------------------------------------------------
 // buildAntigravityTurns helpers
 // ---------------------------------------------------------------------------
@@ -163,6 +182,12 @@ interface BatGroupAcc {
 	model: string | null;
 	inputTokens: number;
 	outputTokens: number;
+	/** True once any call in the turn carried reported counts (even all-zero ones). */
+	reported: boolean;
+	/** True when a model response in the turn has no reported counts (older format). */
+	unreported: boolean;
+	/** Reported usage per model, cache reads included, for per-call pricing. */
+	modelUsage: ModelUsage;
 }
 
 function _batHandlePlannerResponse(next: AntigravityEntry, acc: BatGroupAcc): void {
@@ -193,12 +218,16 @@ function _batProcessModelEntry(next: AntigravityEntry, acc: BatGroupAcc): void {
 		const t = reportedTokens(next);
 		acc.inputTokens += t.input;
 		acc.outputTokens += t.output;
+		acc.reported = true;
+		addReportedUsage(acc.modelUsage, next);
+	} else if (next.type === 'PLANNER_RESPONSE') {
+		acc.unreported = true;
 	}
 	if (!acc.model && typeof next.model === 'string' && next.model.trim()) { acc.model = next.model.trim(); }
 }
 
 function _batCollectGroupData(allEntries: AntigravityEntry[], startIdx: number, parentSessionId?: string): BatGroupAcc {
-	const acc: BatGroupAcc = { assistantResponse: '', thinkingContent: '', toolCalls: [], model: null, inputTokens: 0, outputTokens: 0 };
+	const acc: BatGroupAcc = { assistantResponse: '', thinkingContent: '', toolCalls: [], model: null, inputTokens: 0, outputTokens: 0, reported: false, unreported: false, modelUsage: {} };
 	for (let j = startIdx; j < allEntries.length; j++) {
 		const next = allEntries[j];
 		if (isAntigravityPromptEntry(next, parentSessionId)) { break; }
@@ -353,8 +382,11 @@ return { sessionId, userEntries, modelEntries, allEntries, parentSessionId };
 }
 
 /**
- * Token totals for a session. Uses the API-reported counts when the transcript has
- * them (`actual: true`); otherwise estimates from user and model text.
+ * Token totals for a session. Each model call with API-reported counts contributes
+ * those counts; a call without them (older transcripts, or the part of a session
+ * written before an Antigravity upgrade) contributes a text estimate, as does the
+ * prompt of a turn with no reported call. `actual` is true only when every model
+ * response carries counts, so a partly recorded session is never presented as actual.
  * Thinking tokens are always estimated from the thinking text (no separate count is
  * recorded); with reported counts they are a portion of the output.
  */
@@ -363,31 +395,40 @@ filePath: string,
 estimateTokens: (text: string, model?: string) => number
 ): Promise<{ tokens: number; thinkingTokens: number; actual: boolean }> {
 const session = await this.readAntigravitySession(filePath);
-let thinkingTokens = 0;
-for (const entry of session.modelEntries) {
-if (entry.type === 'PLANNER_RESPONSE' && entry.thinking) { thinkingTokens += estimateTokens(entry.thinking); }
-}
-
-const reported = session.modelEntries.filter(hasReportedTokens);
-if (reported.length > 0) {
 let tokens = 0;
-for (const entry of reported) {
+let thinkingTokens = 0;
+let anyReported = false;
+let allReported = true;
+let pendingPrompt = 0;
+let turnReported = false;
+const closeTurn = (): void => {
+if (!turnReported) { tokens += pendingPrompt; }
+pendingPrompt = 0;
+turnReported = false;
+};
+
+for (const entry of session.allEntries) {
+if (isAntigravityPromptEntry(entry, session.parentSessionId)) {
+closeTurn();
+pendingPrompt = estimateTokens(getAntigravityPromptText(entry));
+continue;
+}
+if (entry.source !== 'MODEL') { continue; }
+const thinking = entry.type === 'PLANNER_RESPONSE' && entry.thinking ? estimateTokens(entry.thinking) : 0;
+thinkingTokens += thinking;
+if (hasReportedTokens(entry)) {
 const t = reportedTokens(entry);
 tokens += t.input + t.output;
+anyReported = true;
+turnReported = true;
+} else if (entry.type === 'PLANNER_RESPONSE') {
+allReported = false;
+tokens += (entry.content ? estimateTokens(entry.content) : 0) + thinking;
 }
-return { tokens, thinkingTokens, actual: true };
 }
+closeTurn();
 
-let inputTokens = 0;
-let outputTokens = 0;
-for (const entry of session.userEntries) {
-inputTokens += estimateTokens(getAntigravityPromptText(entry));
-}
-for (const entry of session.modelEntries) {
-if (entry.type === 'PLANNER_RESPONSE' && entry.content) { outputTokens += estimateTokens(entry.content); }
-}
-
-return { tokens: inputTokens + outputTokens + thinkingTokens, thinkingTokens, actual: false };
+return { tokens, thinkingTokens, actual: anyReported && allReported };
 }
 
 /**
@@ -406,19 +447,7 @@ async getAntigravityModelUsage(filePath: string): Promise<ModelUsage> {
 const session = await this.readAntigravitySession(filePath);
 const modelUsage: ModelUsage = {};
 for (const entry of session.modelEntries) {
-if (!hasReportedTokens(entry)) { continue; }
-const model = (typeof entry.model === 'string' && entry.model.trim()) || 'unknown';
-// Untrusted `model` string from parsed session JSON — see protoGuard.ts.
-if (isUnsafeObjectKey(model)) { continue; }
-if (!Object.hasOwn(modelUsage, model) || !modelUsage[model]) {
-modelUsage[model] = { inputTokens: 0, outputTokens: 0, sessions: 0 };
-}
-const t = reportedTokens(entry);
-modelUsage[model].inputTokens += t.input;
-modelUsage[model].outputTokens += t.output;
-if (t.cached > 0) {
-modelUsage[model].cachedReadTokens = (modelUsage[model].cachedReadTokens ?? 0) + t.cached;
-}
+if (hasReportedTokens(entry)) { addReportedUsage(modelUsage, entry); }
 }
 return modelUsage;
 }
@@ -439,8 +468,10 @@ private async readSubagentDescriptor(filePath: string, session: AntigravityParse
 const parentId = session.parentSessionId;
 if (!parentId || !UUID.test(parentId) || !UUID.test(session.sessionId)) { return undefined; }
 const descriptorPath = path.join(this.getBrainDirForSession(filePath), parentId, '.system_generated', 'subagents', `${session.sessionId}.json`);
+const text = await readTextFileWithSizeGuard(descriptorPath, 'antigravity', MAX_DESCRIPTOR_BYTES);
+if (text === undefined) { return undefined; }
 try {
-const raw = JSON.parse(await fs.promises.readFile(descriptorPath, 'utf8')) as {
+const raw = JSON.parse(text) as {
 subagentDescriptor?: { role?: unknown };
 workspaceUris?: unknown;
 };
@@ -507,6 +538,10 @@ return meta;
 			inputTokensEstimate: acc.inputTokens,
 			outputTokensEstimate: acc.outputTokens,
 			thinkingTokensEstimate: 0,
+			...(acc.reported ? {
+				actualUsage: { promptTokens: acc.inputTokens, completionTokens: acc.outputTokens },
+				modelUsage: acc.modelUsage,
+			} : {}),
 		};
 	}
 
@@ -523,6 +558,8 @@ async buildAntigravityTurns(filePath: string): Promise<{ turns: ChatTurn[]; actu
 	const turns: ChatTurn[] = [];
 	let turnNumber = 0;
 	let actualTokens = 0;
+	let anyReported = false;
+	let allReported = true;
 
 	for (let i = 0; i < allEntries.length; i++) {
 		const entry = allEntries[i];
@@ -531,10 +568,14 @@ async buildAntigravityTurns(filePath: string): Promise<{ turns: ChatTurn[]; actu
 		turnNumber++;
 		const acc = _batCollectGroupData(allEntries, i + 1, session.parentSessionId);
 		actualTokens += acc.inputTokens + acc.outputTokens;
+		anyReported = anyReported || acc.reported;
+		allReported = allReported && !acc.unreported;
 		turns.push(this._batCreateChatTurn(turnNumber, entry, acc));
 	}
 
-	return actualTokens > 0 ? { turns, actualTokens } : { turns };
+	// A session-level actual total only when every model response was recorded,
+	// matching estimateTokensFromAntigravitySession's `actual`.
+	return anyReported && allReported ? { turns, actualTokens } : { turns };
 }
 
 /**

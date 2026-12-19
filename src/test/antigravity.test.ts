@@ -8,6 +8,12 @@ import { AntigravityDataAccess, parseAntigravitySystemMessage } from '../antigra
 import { AntigravityAdapter } from '../adapters/antigravityAdapter';
 import { getEditorTypeFromPath } from '../workspaceHelpers';
 import type { UsageAnalysisAdapterContext } from '../ecosystemAdapter';
+import { attachEstimatedTurnCosts, calculateEstimatedCost } from '../tokenEstimation';
+import { getModelDisplayName, getModelLookupCandidates } from '../webview/shared/modelUtils';
+import type { ModelPricing } from '../types';
+import modelPricingData from '../modelPricing.json';
+
+const PRICING = (modelPricingData as unknown as { pricing: Record<string, ModelPricing> }).pricing;
 
 // Synthetic fixtures only; no real session data.
 const PARENT = '11111111-1111-4111-8111-111111111111';
@@ -69,6 +75,14 @@ const childEntries = [
 	planner(6, { model: 'gemini-helium-high', input_tokens: 50, cache_read_tokens: 600, output_tokens: 20 }),
 ];
 
+// A legacy session resumed after an Antigravity upgrade: the first turn has no counts.
+const mixedEntries = [
+	userInput(0, 'hello there'),
+	planner(1, { content: 'Hi! How can I help?', thinking: 'greeting' }),
+	userInput(2, 'now do it'),
+	planner(3, { model: 'gemini-helium-high', input_tokens: 400, cache_read_tokens: 600, output_tokens: 70, content: 'Done.' }),
+];
+
 const legacyEntries = [
 	userInput(0, 'hello there'),
 	planner(1, { content: 'Hi! How can I help?', thinking: 'greeting' }),
@@ -116,6 +130,8 @@ test('parent session: only the user inputs are interactions, not subagent or tas
 		assert.equal(turns[0].outputTokensEstimate, 150);
 		assert.equal(turns[1].model, 'gemini-helium-low');
 		assert.equal(actualTokens, 3930);
+		assert.deepEqual(turns[0].actualUsage, { promptTokens: 2200, completionTokens: 150 });
+		assert.deepEqual(turns[0].modelUsage, { 'gemini-helium-high': { inputTokens: 2200, outputTokens: 150, cachedReadTokens: 1000, sessions: 0 } });
 
 		const meta = await da.getAntigravitySessionMeta(file);
 		assert.equal(meta.title, 'check the repo');
@@ -211,4 +227,63 @@ test('isAntigravitySessionFile rejects lookalike paths', () => {
 	const da = new AntigravityDataAccess();
 	assert.equal(da.isAntigravitySessionFile('/home/u/.gemini/antigravity-other/brain/x/transcript.jsonl'), false);
 	assert.equal(da.isAntigravitySessionFile('/home/u/.gemini/tmp/brain/x/transcript.jsonl'), false);
+});
+
+test('mixed transcript: unrecorded calls keep their estimate and the session is not marked actual', async () => {
+	const brain = makeBrain('antigravity', { [LEGACY]: mixedEntries });
+	try {
+		const da = new AntigravityDataAccess();
+		const file = brain.transcript(LEGACY);
+		const tokens = await da.estimateTokensFromAntigravitySession(file, countChars);
+		// Turn 1 estimated (prompt + reply + thinking); turn 2 reported (prompt is inside input_tokens).
+		assert.equal(tokens.tokens, 'hello there'.length + 'Hi! How can I help?'.length + 'greeting'.length + 1070);
+		assert.equal(tokens.actual, false);
+		assert.equal((await new AntigravityAdapter(da, countChars).getTokens(file)).actualTokens, 0);
+
+		const { turns, actualTokens } = await da.buildAntigravityTurns(file);
+		assert.equal(actualTokens, undefined);
+		assert.equal(turns[0].actualUsage, undefined);
+		assert.deepEqual(turns[1].actualUsage, { promptTokens: 1000, completionTokens: 70 });
+	} finally { brain.cleanup(); }
+});
+
+test('turn costs: priced per model with cache reads, and effort variants resolve to base pricing', async () => {
+	const brain = makeBrain('antigravity', { [PARENT]: [
+		userInput(0, 'go'),
+		planner(1, { model: 'gemini-helium-high', input_tokens: 1000, cache_read_tokens: 9000, output_tokens: 100 }),
+		planner(2, { model: 'gemini-helium-low', input_tokens: 500, cache_read_tokens: 0, output_tokens: 50 }),
+	] });
+	try {
+		const da = new AntigravityDataAccess();
+		const { turns } = await da.buildAntigravityTurns(brain.transcript(PARENT));
+		attachEstimatedTurnCosts(turns, PRICING, 'provider');
+		const sessionCost = calculateEstimatedCost(await da.getAntigravityModelUsage(brain.transcript(PARENT)), PRICING, 'provider');
+		assert.ok(sessionCost > 0, 'helium effort variants must resolve to a price');
+		assert.ok(Math.abs((turns[0].estimatedCost ?? 0) - sessionCost) < 1e-12, 'turn cost equals the cache-aware per-model cost');
+		// Pricing every input token at the uncached rate would cost more.
+		const uncached = calculateEstimatedCost({ 'gemini-helium': { inputTokens: 10500, outputTokens: 150, sessions: 0 } }, PRICING, 'provider');
+		assert.ok((turns[0].estimatedCost ?? 0) < uncached);
+	} finally { brain.cleanup(); }
+});
+
+test('effort suffix: pricing fallback is tried last and display keeps the effort', () => {
+	assert.deepEqual(getModelLookupCandidates('gemini-helium-high'), ['gemini-helium-high', 'gemini-helium']);
+	assert.deepEqual(getModelLookupCandidates('claude-opus-4-8'), ['claude-opus-4-8', 'claude-opus-4.8']);
+	const names = { 'gemini-helium': 'Gemini Helium', 'some-model-high': 'Some Model High' };
+	assert.equal(getModelDisplayName('gemini-helium-high', names), 'Gemini Helium (High)');
+	assert.equal(getModelDisplayName('gemini-helium-low', names), 'Gemini Helium (Low)');
+	assert.equal(getModelDisplayName('gemini-helium', names), 'Gemini Helium');
+	assert.equal(getModelDisplayName('some-model-high', names), 'Some Model High');
+});
+
+test('oversized subagent descriptor is ignored, not parsed', async () => {
+	const brain = makeBrain('antigravity', { [CHILD]: childEntries });
+	try {
+		const descriptorDir = path.join(brain.brainDir, PARENT, '.system_generated', 'subagents');
+		fs.mkdirSync(descriptorDir, { recursive: true });
+		const padding = 'x'.repeat(70 * 1024);
+		fs.writeFileSync(path.join(descriptorDir, `${CHILD}.json`), JSON.stringify({ subagentDescriptor: { role: 'Too Big' }, padding }));
+		const meta = await new AntigravityDataAccess().getAntigravitySessionMeta(brain.transcript(CHILD));
+		assert.equal(meta.title, 'Fix the duplicated-path typo in .gitignore.');
+	} finally { brain.cleanup(); }
 });

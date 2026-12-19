@@ -1916,6 +1916,12 @@ export interface ChatTurn {
   outputTokensEstimate: number;
   thinkingTokensEstimate: number;
   actualUsage?: ActualUsage;
+  /**
+   * Per-model API-reported usage of this turn's own model calls (cache reads included),
+   * for sources whose turn spans several calls that may use different models. When
+   * present, the turn's cost is priced from this instead of `model` + the turn totals.
+   */
+  modelUsage?: ModelUsage;
   /** Thinking effort level active when this turn was submitted (e.g. "low", "medium", "high"). */
   thinkingEffort?: string;
   /**
