@@ -181,12 +181,12 @@ test('a pre-rollups desktop cache is invalidated so current extension entries ar
 		},
 	};
 
-	// This is the shape written before dailyRollups was added: the entry is current and its
-	// view attributes are resolved, but it has no dated rollups to preserve exact charges.
+	// This is the version-27 shape written before dailyRollups was added: the entry is current and
+	// its view attributes are resolved, but it has no dated rollups to preserve exact charges.
 	const cachePath = getCachePath();
 	fs.mkdirSync(path.dirname(cachePath), { recursive: true });
 	fs.writeFileSync(cachePath, JSON.stringify({
-		version: 25,
+		version: 27,
 		entries: {
 			[session.file]: {
 				mtime: session.stat.mtimeMs,

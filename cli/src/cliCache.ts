@@ -32,9 +32,13 @@ import { mkdirPrivateSync, writePrivateTempFileSync } from './privateFsSync';
 //     oversized Copilot CLI logs, dailyInteractions (turns per day from user.message timestamps).
 // 25: Copilot CLI sessions whose session.usage_record events date all their usage are split by
 //     those records (token-share dailyFractions, dailyInteractions, dailyExactUsage) instead of by turns.
-// 26: SessionData gains imported dailyRollups; older desktop caches can have view-resolved entries
+// 26: Claude sessions record the briefs they start other sessions and subagents with
+//     (usageAnalysis.spawnedSessionPromptKeys), so skill suggestions leave those sessions out.
+// 27: Mistral Vibe desktop (unified-store) sessions read their cumulative tokenUsage instead of
+//     contextUsage, which is only the current context-window fill.
+// 28: SessionData gains imported dailyRollups; older desktop caches can have view-resolved entries
 //     without them, so invalidate those entries instead of skipping their extension re-import.
-const CACHE_VERSION = 26;
+const CACHE_VERSION = 28;
 
 /**
  * Maximum number of entries to keep in the cache file. Real histories reach several thousand
