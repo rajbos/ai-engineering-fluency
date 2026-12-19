@@ -168,3 +168,13 @@ test('buildCopilotProjectsSectionHtml: a nested coordinator\'s cost counts once 
 	// The sanitizer never lets the nested part exceed the child cost it belongs to.
 	assert.equal(sanitizeCopilotProjects([insight({ childCostUsd: 1, nestedCoordinatorCostUsd: 5 })])[0].nestedCoordinatorCostUsd, 1);
 });
+
+test('projectBadgeHtml: a Claude Code project explains side sessions, not the Copilot app', () => {
+	const claude = { projectSessionId: 'c2', projectName: 'Release coordinator', source: 'claude-code' as const };
+	const coord = projectBadgeHtml(row({ project: { role: 'coordinator', ...claude } }));
+	assert.match(coord, /Claude Code project &quot;Release coordinator&quot;: a Claude desktop session that started side sessions/);
+	assert.ok(!coord.includes('GitHub Copilot'));
+	const child = projectBadgeHtml(row({ project: { role: 'child', ...claude } }));
+	assert.match(child, /A side session the Claude Code session &quot;Release coordinator&quot; started/);
+	assert.match(projectBadgeHtml(coordinatorRow), /GitHub Copilot app project/, 'Copilot app projects keep their own wording');
+});

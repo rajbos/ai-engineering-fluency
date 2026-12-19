@@ -1324,7 +1324,7 @@ export interface SessionPeriodSliceInfo {
  * Where a project comes from: absent for a GitHub Copilot app Project (data.db), `mistralvibe` for a
  * Mistral Vibe desktop coordinator session that started other sessions (`vibeProjects.ts`).
  */
-export type ProjectSource = 'mistralvibe';
+export type ProjectSource = 'claude-code' | 'mistralvibe';
 
 /** A session's place in a GitHub Copilot app Project (`persistent_projects` in data.db) or a Vibe coordinator. */
 export interface CopilotProjectMembership {
@@ -1333,7 +1333,11 @@ export interface CopilotProjectMembership {
   projectSessionId: string;
   /** The project's name (the coordinator session's title). */
   projectName: string;
-  /** Absent for Copilot app Projects. */
+  /**
+   * Where the project comes from: absent for a GitHub Copilot app Project, `claude-code` for a
+   * Claude desktop session that started side sessions (src/claudeCodeProjects.ts), `mistralvibe`
+   * for a Mistral Vibe desktop coordinator session (src/vibeProjects.ts).
+   */
   source?: ProjectSource;
 }
 

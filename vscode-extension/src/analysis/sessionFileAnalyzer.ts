@@ -291,18 +291,6 @@ function extractMetadataFromJson(fileContent: string, preloadedParsedJson?: any)
 }
 
 /** Metadata of an adapter-owned session, with its per-day split when the adapter dates it. */
-async function ecosystemSessionMeta(eco: IEcosystemAdapter, sessionFile: string): Promise<SessionMeta> {
-	const meta = await eco.getMeta(sessionFile);
-	const dailyFractions = eco.getDailyFractions ? await eco.getDailyFractions(sessionFile) : undefined;
-	// Dated turns and compactions, for adapters whose fractions follow model work (Vibe projects).
-	const events = eco.getDailyEventCounts ? await eco.getDailyEventCounts(sessionFile) : undefined;
-	return {
-		...meta, dailyInteractions: events?.interactions ?? {},
-		...(dailyFractions ? { dailyFractions } : {}),
-		...(events && Object.keys(events.compactions).length > 0 ? { dailyCompactions: events.compactions } : {}),
-	};
-}
-
 export async function extractSessionMetadata(deps: SessionAnalyzerDeps, sessionFile: string, preloadedContent?: string, preloadedParsedJson?: any): Promise<SessionMeta> {
 	let title: string | undefined;
 	let workspacePath: string | undefined;
@@ -311,9 +299,7 @@ export async function extractSessionMetadata(deps: SessionAnalyzerDeps, sessionF
 
 	try {
 		const eco = findEcosystem(deps, sessionFile);
-		if (eco) {
-			return await ecosystemSessionMeta(eco, sessionFile);
-		}
+		if (eco) { return await ecosystemSessionMetadata(eco, sessionFile); }
 
 		// Some adapters discover files they do not handle (e.g. Copilot CLI events.jsonl).
 		// Ask them for workspace attribution before falling back to generic parsing.
@@ -353,6 +339,30 @@ export async function extractSessionMetadata(deps: SessionAnalyzerDeps, sessionF
 	}
 
 	return { title, firstInteraction, lastInteraction, dailyInteractions, workspacePath };
+}
+
+/** Metadata of an adapter-handled session, with its turns per day when the adapter dates them (Claude Code). */
+async function ecosystemSessionMetadata(eco: IEcosystemAdapter, sessionFile: string): Promise<SessionMeta> {
+	const meta = await eco.getMeta(sessionFile);
+	const dailyFractions = eco.getDailyFractions ? await eco.getDailyFractions(sessionFile) : undefined;
+	// The exact rollups (applyExactDailyAttribution) keep each day's own turns.
+	const daily = eco.getDailyUsage ? await eco.getDailyUsage(sessionFile) : null;
+	// Dated turns and compactions, for adapters whose fractions follow model work (Vibe projects).
+	const events = eco.getDailyEventCounts ? await eco.getDailyEventCounts(sessionFile) : undefined;
+	return {
+		...meta, dailyInteractions: daily?.dailyInteractions ?? events?.interactions ?? {},
+		...(dailyFractions ? { dailyFractions } : {}),
+		...(events && Object.keys(events.compactions).length > 0 ? { dailyCompactions: events.compactions } : {}),
+	};
+}
+
+/**
+ * Tokens of an adapter-handled session. Adapters that date every LLM call (Claude Code) also give
+ * the per-day usage, so the rollups are placed by it instead of the session scaled by token share.
+ */
+async function ecosystemTokens(eco: IEcosystemAdapter, sessionFile: string, withDailyUsage: boolean): Promise<{ tokens: number; thinkingTokens: number; actualTokens: number; dailyExactUsage?: Record<string, DailyExactUsage> }> {
+	const [tokens, daily] = await Promise.all([eco.getTokens(sessionFile), withDailyUsage ? eco.getDailyUsage?.(sessionFile) ?? null : null]);
+	return daily ? { ...tokens, dailyExactUsage: daily.dailyUsage } : tokens;
 }
 
 // ── Token estimation ────────────────────────────────────────────────────────
@@ -422,10 +432,11 @@ export function estimateTokensFromJsonSession(deps: SessionAnalyzerDeps, session
 	return { tokens: totalInputTokens + totalOutputTokens + totalThinkingTokens, thinkingTokens: totalThinkingTokens, actualTokens: totalActualTokens };
 }
 
-export async function estimateTokensFromSession(deps: SessionAnalyzerDeps, sessionFilePath: string, preloadedContent?: string, preloadedParsedJson?: any): Promise<{ tokens: number; thinkingTokens: number; actualTokens: number; cacheReadTokens?: number; copilotNanoAiu?: number; truncationCount?: number; messagesRemovedByTruncation?: number; compactionCount?: number; maxRequestInputTokens?: number; contextTier?: string; dailyExactUsage?: Record<string, DailyExactUsage> }> {
+export async function estimateTokensFromSession(deps: SessionAnalyzerDeps, sessionFilePath: string, preloadedContent?: string, preloadedParsedJson?: any, options: { dailyUsage?: boolean } = {}): Promise<{ tokens: number; thinkingTokens: number; actualTokens: number; cacheReadTokens?: number; copilotNanoAiu?: number; truncationCount?: number; messagesRemovedByTruncation?: number; compactionCount?: number; maxRequestInputTokens?: number; contextTier?: string; dailyExactUsage?: Record<string, DailyExactUsage> }> {
 	try {
 		const eco = findEcosystem(deps, sessionFilePath);
-		if (eco) { return eco.getTokens(sessionFilePath); }
+		// Per-day usage only for the full (cached) analysis: it costs another read of the session.
+		if (eco) { return await ecosystemTokens(eco, sessionFilePath, options.dailyUsage === true); }
 		if (deps.windsurf?.isWindsurfSessionFile(sessionFilePath)) {
 			const session = await deps.windsurf.resolveSession(sessionFilePath);
 			const tokens = session?.tokens ?? 0;
@@ -977,7 +988,7 @@ export async function analyzeSessionFile(
 	const usageDeps = toUsageAnalysisDeps(deps);
 
 	const [tokenResult, interactions, modelUsage, usageAnalysis, sessionMeta] = await Promise.all([
-		estimateTokensFromSession(deps, sessionFilePath, preloadedContent, preloadedParsedJson),
+		estimateTokensFromSession(deps, sessionFilePath, preloadedContent, preloadedParsedJson, { dailyUsage: true }),
 		countInteractionsInSession(deps, sessionFilePath, preloadedContent, preloadedParsedJson),
 		getModelUsageFromSession(usageDeps, sessionFilePath, preloadedContent, preloadedParsedJson),
 		analyzeSessionUsage(usageDeps, sessionFilePath, preloadedContent, preloadedParsedJson),

@@ -329,11 +329,12 @@ export async function processSessionFile(filePath: string, options: ProcessSessi
 			// Copilot CLI DB-only sessions (session-store.db#<id>) carry exact billing in the same
 			// assistant_usage_events rows the adapter reads tokens from; the IEcosystemAdapter
 			// getTokens() contract has no billing field, so look it up alongside (cached per DB mtime).
-			const [tokenResult, interactions, modelUsage, exactUsage] = await Promise.all([
+			const [tokenResult, interactions, modelUsage, exactUsage, dailyUsage] = await Promise.all([
 				eco.getTokens(filePath),
 				eco.countInteractions(filePath),
 				eco.getModelUsage(filePath),
 				isCopilotCliPath(filePath) ? getCopilotCliExactUsage(filePath) : Promise.resolve(null),
+				eco.getDailyUsage?.(filePath) ?? Promise.resolve(null),
 			]);
 			const mtimeDateKey = toLocalDayKey(stats.mtime);
 			// An adapter returns no fractions (or an empty record) for sessions it cannot split by day.
@@ -354,6 +355,8 @@ export async function processSessionFile(filePath: string, options: ProcessSessi
 				...(tokenResult.compactionCount ? { compactionCount: tokenResult.compactionCount } : {}),
 				...(ecoEvents && Object.keys(ecoEvents.interactions).length > 0 ? { dailyInteractions: ecoEvents.interactions } : {}),
 				...(ecoEvents && Object.keys(ecoEvents.compactions).length > 0 ? { dailyCompactions: ecoEvents.compactions } : {}),
+				// Adapters that date every LLM call (Claude Code): each day's own turns, models and tokens.
+				...exactDaySplit(dailyUsage?.dailyUsage, tokenResult.actualTokens, () => dailyUsage?.dailyInteractions ?? {}),
 			};
 			cache.set(filePath, stamp.mtimeMs, stamp.size, ecoResult);
 			return ecoResult;

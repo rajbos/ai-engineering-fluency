@@ -23,7 +23,7 @@
  * can be unit-tested with mocked data and reused by the CLI and the webview.
  */
 import type { DailyModelEfficiency, DailyModelEfficiencyEntry, DailyTokenStats, ModelEfficiencyCounters, ModelEfficiencyUsage, ModelPricing, ModelSessionRecord, ModelUsage, SessionFileCache, SessionUsageAnalysis } from './types';
-import { activeSessionDays, addModelUsage, scaleModelUsage } from './statsHelpers';
+import { activeSessionDays, addModelUsage, dayModelUsageOf } from './statsHelpers';
 import { calculateEstimatedCost } from './tokenEstimation';
 import { isUnsafeObjectKey, ownEntry } from './utils/protoGuard';
 import { createLatencyHistogram, latencyPercentileMs, mergeLatencyHistogram, recordLatencyMs } from './latencyHistogram';
@@ -1050,7 +1050,7 @@ export function accumulateDayAndEditorModelCounters(
  */
 export function addSessionEfficiencyToDailyStats(
 	dailyStatsMap: Map<string, DailyTokenStats>,
-	session: SessionEfficiencySource & { editorType: string; dailyFractions: Record<string, number> },
+	session: SessionEfficiencySource & { editorType: string; dailyFractions: Record<string, number>; dailyModelUsage?: Record<string, ModelUsage> },
 	pricing: { [model: string]: ModelPricing },
 ): void {
 	const modelEfficiency = session.usageAnalysis?.modelEfficiency;
@@ -1059,7 +1059,7 @@ export function addSessionEfficiencyToDailyStats(
 	// this session's counters (see activeSessionDays).
 	const activeDays = activeSessionDays(session.dailyFractions).filter(([k]) => dailyStatsMap.has(k));
 	for (const [dayKey, fraction] of activeDays) {
-		accumulateDayAndEditorModelTokens(dailyStatsMap.get(dayKey)!, session.editorType, scaleModelUsage(session.modelUsage, fraction), pricing, modelEfficiency, session.copilotExactCostDollars === undefined ? undefined : session.copilotExactCostDollars * fraction);
+		accumulateDayAndEditorModelTokens(dailyStatsMap.get(dayKey)!, session.editorType, dayModelUsageOf(session, dayKey, fraction), pricing, modelEfficiency, session.copilotExactCostDollars === undefined ? undefined : session.copilotExactCostDollars * fraction);
 	}
 	const lastDay = activeDays.at(-1)?.[0];
 	if (lastDay) {

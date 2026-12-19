@@ -61,6 +61,7 @@ import { WindsurfDataAccess } from '../../src/windsurf';
 import { getEcosystemDisplayName } from '../../src/ecosystemAdapter';
 import { buildAdapterRegistry, createDataAccessInstances } from '../../src/adapters';
 import { CopilotAppDataAccess } from './copilotAppData';
+import { ClaudeCodeProjectsAccess } from '../../src/claudeCodeProjects';
 import { HermesDataAccess } from '../../src/hermes';
 import { getCopilotCliExactUsage, loadCopilotCliOtelIndex, setCopilotCliOtelSnapshotPath, setCopilotCliOtelLogger } from '../../src/copilotCliOtel';
 import { createWorkerOtelLookup, type WorkerOtelLookup } from './otelIndexLookup';
@@ -253,9 +254,11 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	// cached entries have none until re-parsed.
 	// v96: Mistral Vibe desktop (unified-store) sessions count their cumulative tokenUsage instead of
 	// contextUsage (the current context-window fill); cached entries under-report until re-parsed.
-	// v99: Mistral Vibe desktop coordinator sessions (and the sessions they start) are split by day,
+	// v98: Claude Code sessions place each day's tokens, models and turns by their dated assistant
+	// calls and human turns (getDailyUsage) instead of scaling the session by each day's token share.
+	// v100: Mistral Vibe desktop coordinator sessions (and the sessions they start) are split by day,
 	// and Vibe sessions count their context compactions; cached entries would keep one day and none.
-	private static readonly CACHE_VERSION = 99;
+	private static readonly CACHE_VERSION = 100;
 
 	/** The open panel of each view. */
 	readonly panels: PanelSlots = {};
@@ -301,6 +304,8 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	cacheManager!: CacheManager;
 	hookManager!: HookManager;
 	readonly copilotAppData = new CopilotAppDataAccess();
+	/** Claude Code projects: Claude desktop sessions that started side sessions (src/claudeCodeProjects.ts). */
+	readonly claudeCodeProjects = new ClaudeCodeProjectsAccess();
 
 	private get usageAnalysisDeps(): UsageAnalysisDeps {
 		return toUsageAnalysisDeps(this.analyzerDeps);
