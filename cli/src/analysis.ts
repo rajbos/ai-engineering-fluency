@@ -9,7 +9,7 @@ import { calculateEstimatedCost } from '../../src/tokenEstimation';
 import { addModelUsage, scaleModelUsage } from '../../src/statsHelpers';
 import { sessionCountsAsSession } from '../../src/sessionCounting';
 import { normalizePathForComparison, isCopilotAppSessionFile, detectClaudeCodeEditorVariant, detectRelocatedAgentHomeFromPath, detectVibeSessionEditorVariant, getRepoDisplayName } from '../../src/workspaceHelpers';
-import { buildChartData, getBillingGroup, getPricingSourceForBillingGroup } from '../../src/chartDataBuilder';
+import { buildChartData } from '../../src/chartDataBuilder';
 import { buildEfficiencyViewData, formatAttributionDateEnUs, NO_PR_VALUE_INPUTS, type EfficiencySessionAnalysis } from '../../src/efficiencyViewBuilder';
 import type { EfficiencySessionInput, EfficiencyViewData } from '../../src/efficiencyAnalysis';
 import type { ChartDataPayload, DailyTokenStats, LanguageUsage, ModelUsage, ModelPricing, PeriodStats, UsageAnalysisStats } from '../../src/types';
@@ -261,36 +261,6 @@ export function aggregateIntoPeriod(period: PeriodStats, data: SessionData, frac
 	}
 	period.editorUsage[data.editorSource].tokens += displayTok;
 	if (countsAsSession) { period.editorUsage[data.editorSource].sessions++; }
-}
-
-/**
- * Computes estimated costs grouped by billing provider for a period.
- * Groups per-editor model usage into billing groups (e.g. "GitHub Copilot", "Anthropic")
- * and calculates the estimated cost for each group using the appropriate pricing source.
- */
-export function computeBillingGroupCosts(
-	editorModelUsage: { [editor: string]: ModelUsage } | undefined,
-	estimatedCostCopilot: number,
-	pricing: Record<string, ModelPricingEntry>
-): Record<string, number> {
-	if (!editorModelUsage) { return {}; }
-	const groupModelUsage: Record<string, ModelUsage> = {};
-	for (const [editor, modelUsage] of Object.entries(editorModelUsage)) {
-		for (const modelId of Object.keys(modelUsage)) {
-			const group = getBillingGroup(editor, modelId);
-			if (!groupModelUsage[group]) { groupModelUsage[group] = {}; }
-			addModelUsage(groupModelUsage[group], { [modelId]: modelUsage[modelId] });
-		}
-	}
-	const result: Record<string, number> = {};
-	for (const [group, modelUsage] of Object.entries(groupModelUsage)) {
-		result[group] = calculateEstimatedCost(modelUsage, pricing, getPricingSourceForBillingGroup(group));
-	}
-	// Replace GitHub Copilot with the more accurate value
-	if (estimatedCostCopilot > 0 || result['GitHub Copilot'] !== undefined) {
-		result['GitHub Copilot'] = estimatedCostCopilot;
-	}
-	return result;
 }
 
 // ── Chart payload ─────────────────────────────────────────────────────────────────────────────────────────

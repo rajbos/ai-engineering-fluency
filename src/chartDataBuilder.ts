@@ -454,9 +454,8 @@ function buildTaskCategoryCostDatasets(entries: DailyTokenStats[], deps: ChartDa
  * For every other surface the billing group is the model's vendor
  * (Anthropic, Google, Mistral AI, OpenAI, xAI, …).
  */
-function aggregateBillingGroupModelUsage(entry: DailyTokenStats): Record<string, ModelUsage> {
+export function aggregateEditorModelUsageByBillingGroup(editorModelUsage: { [editor: string]: ModelUsage } | undefined): Record<string, ModelUsage> {
 	const result: Record<string, ModelUsage> = {};
-	const editorModelUsage = entry.editorModelUsage;
 	if (!editorModelUsage) { return result; }
 	for (const [editor, modelUsage] of Object.entries(editorModelUsage)) {
 		for (const [modelId, usage] of Object.entries(modelUsage)) {
@@ -468,12 +467,37 @@ function aggregateBillingGroupModelUsage(entry: DailyTokenStats): Record<string,
 	return result;
 }
 
+function aggregateBillingGroupModelUsage(entry: DailyTokenStats): Record<string, ModelUsage> {
+	return aggregateEditorModelUsageByBillingGroup(entry.editorModelUsage);
+}
+
 /**
  * Returns the pricing source for a billing group.
  * "GitHub Copilot" bills through GitHub's AI-Credit system; all others are direct provider rates.
  */
 export function getPricingSourceForBillingGroup(group: string): 'provider' | 'copilot' {
 	return group === 'GitHub Copilot' ? 'copilot' : 'provider';
+}
+
+/**
+ * Computes estimated costs grouped by billing provider for a period.
+ * `estimatedCostCopilot` is an optional host-provided Copilot-only total, such as exact
+ * nano-AIU billing; when supplied it replaces the estimated GitHub Copilot group.
+ */
+export function computeBillingGroupCosts(
+	editorModelUsage: { [editor: string]: ModelUsage } | undefined,
+	estimatedCostCopilot: number | undefined,
+	calculateCost: ChartDataBuilderDeps['calculateEstimatedCost'],
+): Record<string, number> {
+	const groupModelUsage = aggregateEditorModelUsageByBillingGroup(editorModelUsage);
+	const result: Record<string, number> = {};
+	for (const [group, modelUsage] of Object.entries(groupModelUsage)) {
+		result[group] = calculateCost(modelUsage, getPricingSourceForBillingGroup(group));
+	}
+	if (estimatedCostCopilot !== undefined && (estimatedCostCopilot > 0 || result['GitHub Copilot'] !== undefined)) {
+		result['GitHub Copilot'] = estimatedCostCopilot;
+	}
+	return result;
 }
 
 /**

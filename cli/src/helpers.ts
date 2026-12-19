@@ -12,6 +12,7 @@ import { findWorkspacePathForDiscoveredPath, type IEcosystemAdapter } from '../.
 import { findRepositoryRemoteForFolder, resolveExactWorkspacePath } from '../../src/workspaceHelpers';
 import { resolveFileUri } from '../../src/workspacePathResolver';
 import { calculateEstimatedCost, NANO_AIU_TO_DOLLARS } from '../../src/tokenEstimation';
+import { computeBillingGroupCosts } from '../../src/chartDataBuilder';
 import { toLocalDayKey } from '../../src/utils/dayKeys';
 import type { AgenticTrendPoint, CustomizationFileEntry, DailyRollupEntry, DailyTokenStats, DetailedStats, ScheduledTaskDefinition, SessionFileCache, SessionUsageAnalysis, UsageAnalysisStats, WorkspaceCustomizationMatrix, TodaySessionSummary, ChartTimeWindow } from '../../src/types';
 import { analyzeSessionUsage, mergeUsageAnalysis } from '../../src/usageAnalysis';
@@ -63,7 +64,6 @@ import {
 	runWithConcurrency,
 	createEmptyPeriodStats,
 	aggregateIntoPeriod,
-	computeBillingGroupCosts,
 	buildChartPayload,
 	fmt,
 	formatTokens,
@@ -764,7 +764,11 @@ export async function calculateDetailedStats(
 		period.waterUsage = environmentalImpact.waterUsage;
 		period.estimatedCost = calculateEstimatedCost(period.modelUsage, modelPricing);
 		period.estimatedCostCopilot = calculateEstimatedCost(period.modelUsage, modelPricing, 'copilot');
-		period.billingGroupCosts = computeBillingGroupCosts(period.editorModelUsage, period.estimatedCostCopilot, modelPricing);
+		period.billingGroupCosts = computeBillingGroupCosts(
+			period.editorModelUsage,
+			undefined,
+			(modelUsage, pricingSource) => calculateEstimatedCost(modelUsage, modelPricing, pricingSource),
+		);
 	}
 
 	return {
