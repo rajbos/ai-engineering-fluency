@@ -4,7 +4,9 @@
  *
  * With `--json` it emits the stable machine-readable payload the GitHub Action consumes
  * (`buildWorkItemsJsonPayload()` in `src/workItemsViewBuilder.ts`); see
- * docs/specs/pr-ai-cost-action.md. Per-session cost comes from the shared
+ * docs/specs/pr-ai-cost-action.md. Unfiltered, that payload is a superset of the Work webview's
+ * `WorkItemsViewData`, which is how the Visual Studio extension renders the view from this
+ * command (`CliBridge.GetWorkItemsJsonAsync`); keep it that way. Per-session cost comes from the shared
  * `calculateEstimatedCost()`, exact Copilot billing from the session's nano-AIU, and the
  * correction count from the shared usage analysis — no host-side reimplementation.
  */
@@ -14,6 +16,8 @@ import {
 	discoverSessionFiles,
 	processSessionFileForViews,
 	mayHaveActivitySince,
+	createSessionActivityLookup,
+	sessionActivityTime,
 	getSessionMeta,
 	sessionVersion,
 	effectiveTokens,
@@ -23,7 +27,7 @@ import {
 	analyzeSessionUsageShared,
 } from '../helpers';
 import { runWithConcurrency } from '../analysis';
-import { getEcosystems, statSessionFile, getSessionLastActivity } from '../sessionProcessing';
+import { getEcosystems, statSessionFile } from '../sessionProcessing';
 import { shouldOutputJson } from '../commandUtils';
 import { ProgressTracker } from '../progress';
 import { collectWorkItemReport, type WorkItemSessionInput } from '../../../src/workItemCollector';
@@ -102,9 +106,14 @@ async function sessionIdentity(
 	if (meta) {
 		return { title: meta.title, firstInteraction: meta.firstInteraction, lastInteraction: meta.lastInteraction };
 	}
-	// File-based sessions no adapter owns: title and repository come from the content scan.
+	// File-based sessions no adapter owns (Copilot Chat, Copilot CLI, JetBrains): title and
+	// repository come from the content scan, and the file's own mtime is its last activity, by
+	// the same rule the other views use (sessionActivityTime). Without it every such item would
+	// have no activity time and be classed as stale.
 	const attributes = await resolveSessionAttributes(ecosystems, file, undefined, walkCache);
-	const lastActivity = (await getSessionLastActivity(file).catch(() => null))?.toISOString() ?? null;
+	const lastActivity = await statSessionFile(file)
+		.then(async stats => (await sessionActivityTime(createSessionActivityLookup(file), stats.mtime)).toISOString())
+		.catch(() => null);
 	return { title: attributes?.title, repository: attributes?.repository || undefined, firstInteraction: null, lastInteraction: lastActivity };
 }
 

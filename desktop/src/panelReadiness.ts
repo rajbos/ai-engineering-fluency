@@ -9,7 +9,7 @@
  */
 
 /** The cached data the panels are built from. */
-export type DataSlot = 'stats' | 'sessionFiles' | 'usage' | 'customization' | 'chart' | 'efficiency';
+export type DataSlot = 'stats' | 'sessionFiles' | 'usage' | 'customization' | 'chart' | 'efficiency' | 'workItems' | 'repoHeatmap';
 
 /** `fresh`: computed for the current data. `held`: the last complete result, from before a refresh. */
 export type SlotState = 'fresh' | 'held' | 'none';
@@ -22,6 +22,8 @@ const PANEL_SLOTS: Readonly<Record<string, readonly DataSlot[]>> = {
     environmental: ['stats'],
     chart: ['chart'],
     efficiency: ['efficiency'],
+    'work-items': ['workItems'],
+    'repo-heatmap': ['repoHeatmap'],
     usage: ['usage'],
     maturity: ['usage', 'customization'],
     diagnostics: ['sessionFiles'],

@@ -244,7 +244,7 @@ test('scanCliSessionFile: an over-long line is skipped without losing the lines 
 
 test('scanCliSessionFile: a file that is one endless line is read without buffering it, and holds nothing', async (t) => {
 	const scan = await scanCliSessionFile(writeScanFixture(t, Buffer.alloc(1_000_000)), 100_000);
-	assert.deepEqual(scan, { inFile: null, nanoAiu: 0, dailyActualTokens: {}, userMessages: 0 });
+	assert.deepEqual(scan, { inFile: null, nanoAiu: 0, dailyActualTokens: {}, dailyExactUsage: {}, userMessages: 0, dailyUserMessages: {}, compactions: 0, truncations: 0 });
 });
 
 test('scanCliSessionFile: an empty file holds nothing, a missing one rejects', async (t) => {
@@ -271,4 +271,32 @@ test('resolveCliExactUsage: the looked-up usage unless the file holds more, with
 	assert.equal(resolveCliExactUsage({ inFile: null, nanoAiu: 0 }, looked(5000))?.source, 'external');
 	assert.equal(resolveCliExactUsage({ inFile: null, nanoAiu: 0 }, looked(0)), null, 'no tokens anywhere');
 	assert.equal(resolveCliExactUsage({ inFile: null, nanoAiu: 0 }, null), null);
+});
+
+test('scanCliSessionFile: counts successful compactions and truncations that removed messages', async (t) => {
+	const lines = [
+		JSON.stringify({ type: 'user.message', data: { content: 'mentions "session.compaction_complete" in text' } }),
+		JSON.stringify({ type: 'session.compaction_complete', data: { success: true, outcome: 'applied' } }),
+		JSON.stringify({ type: 'session.compaction_complete', data: { success: false } }),
+		JSON.stringify({ type: 'session.truncation', data: { messagesRemovedDuringTruncation: 4 } }),
+		JSON.stringify({ type: 'session.truncation', data: { messagesRemovedDuringTruncation: 0 } }),
+	];
+	const scan = await scanCliSessionFile(writeScanFixture(t, lines.join('\n') + '\n'));
+	assert.equal(scan.compactions, 1);
+	assert.equal(scan.truncations, 1);
+	assert.equal(scan.userMessages, 1);
+});
+
+test('scanCliSessionFile: counts user messages per local day from their timestamps', async (t) => {
+	const day1 = new Date(2026, 11, 17, 12).toISOString();
+	const day2 = new Date(2026, 11, 18, 12).toISOString();
+	const lines = [
+		JSON.stringify({ type: 'user.message', data: { content: 'a' }, timestamp: day1 }),
+		JSON.stringify({ type: 'user.message', data: { content: 'b' }, timestamp: day2 }),
+		JSON.stringify({ type: 'user.message', data: { content: 'c' }, timestamp: day2 }),
+		JSON.stringify({ type: 'user.message', data: { content: 'no timestamp' } }),
+	];
+	const scan = await scanCliSessionFile(writeScanFixture(t, lines.join('\n') + '\n'));
+	assert.equal(scan.userMessages, 4);
+	assert.deepEqual(scan.dailyUserMessages, { '2026-12-17': 1, '2026-12-18': 2 });
 });

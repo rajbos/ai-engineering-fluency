@@ -1,5 +1,5 @@
 // Usage Analysis webview
-import { el, setHtml } from '../shared/domUtils';
+import { el, isHiddenByHost, setHtml } from '../shared/domUtils';
 import { createPeriodSelector, PERIOD_LABELS, type Period } from '../shared/periodSelector';
 import { navButtonsHtml } from '../shared/buttonConfig';
 import { wireNavButtons } from '../shared/navButtons';
@@ -13,6 +13,7 @@ import {
 	snapshotFreshnessHtml,
 } from './snapshotFreshness';
 import { buildFilterPillGroupHtml, type SessionFilterOption } from './sessionFilterBar';
+import { buildCopilotProjectsSectionHtml, latestChildLinkHtml, projectBadgeHtml, projectDurationCell, projectFilterOptions, sanitizeCopilotProjects, sessionFilterProjects, sessionMatchesProjectFilter, wireCopilotProjects } from './copilotProjects';
 import { escapeHtml, formatCompact, formatCost, formatDurationShort, formatFileSize, formatFixed, formatNumber, formatPercent, safeSectionHtml, setFormatLocale } from '../shared/formatUtils';
 import { wireExtensionPointButtons } from '../shared/extensionPoints';
 import { localize, localizeFormat } from '../shared/localization';
@@ -29,7 +30,7 @@ import {
 // Imported from the shared contract rather than re-declared locally, so a shape
 // change in src/types.ts surfaces here as a type error instead of silently
 // drifting out of sync with what the extension host actually sends.
-import type { AgentSource, AgentUsage, AutomaticCompactionStats, TodaySessionSummary, AvailableToolEntry, ContextPressureStats, ContextWindowStats, MemoryFilesAnalysisView, ServerMemoriesAnalysisView, ToolCurationAnalysis } from '../../../../src/types';
+import type { AgentSource, AgentUsage, AutomaticCompactionStats, CopilotProjectInsight, TodaySessionSummary, AvailableToolEntry, ContextPressureStats, ContextWindowStats, MemoryFilesAnalysisView, ServerMemoriesAnalysisView, ToolCurationAnalysis } from '../../../../src/types';
 import { getSessionContextFillPercent, isSessionNearContextLimit } from '../../../../src/utils/contextFill';
 
 import type { McpToolUsage, ModeUsage, ModelSwitchingAnalysis as BaseModelSwitchingAnalysis, ToolCallUsage } from '../shared/types';
@@ -58,7 +59,7 @@ import { sanitizeCustomizationMatrix } from './customizationSanitizer';
 import { statusBadgeHtml, type CustomizationTypeStatus } from './statusBadge';
 import { buildCustomizationSectionHtml } from './customizationMatrixSection';
 import { buildTabStripHtml, type UsageTabStripInput } from './tabStripHtml';
-import { formatToolEditors, sanitizeToolCallsByEditor } from './toolEditors';
+import { formatToolEditors, sanitizeToolCallsByEditor } from '../../../../src/toolCallsByEditor';
 import { buildToolExecutionSectionsHtml } from './toolExecutionHtml';
 import { buildToolFamilySectionHtml, sanitizeToolFamilies } from './toolFamilySection';
 import type { ToolFamily } from '../../../../src/toolFamilies';
@@ -218,6 +219,8 @@ type UsageAnalysisStats = {
 	correctionReport?: CorrectionReport | null;
 	/** Repeated-task candidates (skill suggestions). Null when no repeated task was found. */
 	repeatedTasks?: RepeatedTaskReport | null;
+	/** GitHub Copilot app Projects (coordinator + children); absent when there are none. */
+	copilotProjects?: CopilotProjectInsight[];
 	curationAnalysis?: ToolCurationAnalysis | null;
 	/** Compact projection of the memory-files hygiene analysis (counts/rollup scalars only — no per-file paths). Null when none found. */
 	memoryFilesAnalysis?: MemoryFilesAnalysisView | null;
@@ -468,6 +471,7 @@ let currentServerMemoriesAnalysis: ServerMemoriesAnalysisView | null = null;
 let currentOptimizationBacklog: BacklogJson | null = null;
 // Skill Suggestions read the report on click, so the buttons act on what is rendered.
 let currentRepeatedTasks: RepeatedTaskReport | null = null;
+let currentCopilotProjects: CopilotProjectInsight[] = [];
 const skillSuggestionsWiring = {
 	getReport: () => currentRepeatedTasks,
 	getWorkspacePaths: () => currentWorkspacePaths,
@@ -1016,6 +1020,8 @@ const SESSION_COLUMN_DEFS: SessionColumnDef[] = [
 	{ id: 'workspace', label: 'Workspace', sortValue: s => s.workspace || '', align: 'left', cellClass: 'session-col-workspace', render: s => ({ html: escapeHtml(s.workspace || '—'), title: s.workspace || '—' }) },
 	{ id: 'models', label: 'Models', align: 'left', cellClass: 'session-col-models', render: s => { const models = s.models.map(m => getModelDisplayName(m)).join(', ') || '—'; return { html: escapeHtml(models), title: models }; } },
 	{ id: 'durationMs', label: 'Duration', sortValue: s => getEffectiveSessionDurationMs(s), align: 'right', cellClass: 'session-col-nowrap', render: s => {
+		const projectCell = projectDurationCell(s);
+		if (projectCell) { return projectCell; }
 		const net = getEffectiveSessionDurationMs(s);
 		const wallLabel = s.durationMs !== undefined ? `Wall time: ${formatDurationShort(s.durationMs)}` : undefined;
 		return { html: formatDurationShort(net), ...(wallLabel ? { title: wallLabel } : {}) };
@@ -1081,6 +1087,7 @@ function saveSessionColumnSettings(): void {
 /** Returns true when a session passes all currently active pill filters. */
 function sessionMatchesFilters(s: TodaySessionSummary): boolean {
 	if (sessionFilterNearContextLimitOnly && !isSessionNearContextLimit(s)) { return false; }
+	if (!sessionMatchesProjectFilter(s)) { return false; }
 	if (sessionFilterHydraFusionOnly && !s.models.some(isHydraFusionModel)) { return false; }
 	if (sessionFilterEditors.size > 0 && !sessionFilterEditors.has(s.editor || 'unknown')) { return false; }
 	if (sessionFilterModels.size > 0 && !s.models.some(m => sessionFilterModels.has(m))) { return false; }
@@ -1091,7 +1098,7 @@ function sessionMatchesFilters(s: TodaySessionSummary): boolean {
 /** Whether any Recent Sessions pill filter is currently active. */
 function hasActiveSessionFilters(): boolean {
 	return sessionFilterHydraFusionOnly || sessionFilterNearContextLimitOnly
-		|| sessionFilterEditors.size > 0 || sessionFilterVendors.size > 0 || sessionFilterModels.size > 0;
+		|| sessionFilterEditors.size > 0 || sessionFilterVendors.size > 0 || sessionFilterModels.size > 0 || sessionFilterProjects.size > 0;
 }
 
 
@@ -1154,6 +1161,7 @@ function buildSessionFilterBarHtml(sessions: TodaySessionSummary[]): string {
 		const isActive = sessionFilterHydraFusionOnly;
 		groups.push(`<div class="session-filter-group"><button type="button" class="session-filter-pill session-filter-pill-hydrafusion${isActive ? ' active' : ''}" data-filter-type="hydrafusion" data-filter-value="true" aria-pressed="${isActive}" title="${escapeHtml(localize('usage.sessions.fusion.filterTooltip'))}">⚡ ${escapeHtml(localize('usage.sessions.fusion.label'))} <span class="session-filter-pill-count">${opts.hydraFusionCount}</span></button></div>`);
 	}
+	groups.push(buildFilterPillGroupHtml(localize('usage.sessions.project.filterLabel'), 'project', projectFilterOptions(sessions), sessionFilterProjects));
 	groups.push(buildFilterPillGroupHtml('Editor', 'editor', opts.editors, sessionFilterEditors));
 	groups.push(buildFilterPillGroupHtml('Vendor', 'vendor', opts.vendors, sessionFilterVendors));
 	groups.push(buildFilterPillGroupHtml('Model', 'model', opts.models, sessionFilterModels));
@@ -1163,13 +1171,16 @@ function buildSessionFilterBarHtml(sessions: TodaySessionSummary[]): string {
 	return `<div class="session-filter-bar">${groups.filter(Boolean).join('')}${clearButton}</div>`;
 }
 
+/** The multi-value pill filters, by the `data-filter-type` their pills carry. */
+function sessionFilterSets(): Record<string, Set<string>> {
+	return { editor: sessionFilterEditors, vendor: sessionFilterVendors, model: sessionFilterModels, project: sessionFilterProjects };
+}
+
 /** Handles a click on a filter pill or the "Clear filters" button; returns true if it was handled. */
 function handleSessionFilterPillClick(target: HTMLElement): boolean {
 	const clearButton = target.closest<HTMLElement>('#sessions-filter-clear');
 	if (clearButton) {
-		sessionFilterEditors.clear();
-		sessionFilterVendors.clear();
-		sessionFilterModels.clear();
+		for (const set of Object.values(sessionFilterSets())) { set.clear(); }
 		sessionFilterHydraFusionOnly = false;
 		sessionFilterNearContextLimitOnly = false;
 		return true;
@@ -1187,10 +1198,8 @@ function handleSessionFilterPillClick(target: HTMLElement): boolean {
 		return true;
 	}
 	if (!value) { return false; }
-	const targetSet = filterType === 'editor' ? sessionFilterEditors
-		: filterType === 'vendor' ? sessionFilterVendors
-		: filterType === 'model' ? sessionFilterModels
-		: undefined;
+	const sets = sessionFilterSets();
+	const targetSet = filterType && Object.hasOwn(sets, filterType) ? sets[filterType] : undefined;
 	if (!targetSet) { return false; }
 	if (targetSet.has(value)) { targetSet.delete(value); } else { targetSet.add(value); }
 	return true;
@@ -1217,7 +1226,7 @@ function sessionTitleCellHtml(s: TodaySessionSummary): string {
 	const hydraFusionBadge = s.models.some(isHydraFusionModel)
 		? `<span class="hydrafusion-session-badge" title="${escapeHtml(localize('usage.sessions.fusion.badgeTooltip'))}" style="display:inline-block; margin-right:4px; padding:1px 5px; border:1px solid var(--vscode-badge-background, var(--accent-color)); border-radius:999px; background:var(--vscode-badge-background, var(--accent-color)); color:var(--vscode-badge-foreground, var(--bg-primary)); font-size:10px; font-weight:600; line-height:14px; vertical-align:middle;">${escapeHtml(localize('usage.sessions.fusion.label'))}</span>`
 		: '';
-	return `<a href="#" class="session-title-link" data-file="${escapeHtml(s.filePath || '')}" title="Open viewer for session &quot;${title}&quot;" style="color:var(--link-color, #4fc1ff); text-decoration:none; cursor:pointer;">${hydraFusionBadge}${title}</a>`;
+	return `<a href="#" class="session-title-link" data-file="${escapeHtml(s.filePath || '')}" title="${escapeHtml(localizeFormat('usage.sessions.openViewerTooltip', s.title || 'Untitled session'))}" style="color:var(--link-color, #4fc1ff); text-decoration:none; cursor:pointer;">${projectBadgeHtml(s)}${hydraFusionBadge}${title}</a>${latestChildLinkHtml(s)}`;
 }
 
 /** Re-renders the sessions table after its rows changed (filters, lookback), back on its first page. */
@@ -1385,7 +1394,9 @@ function handleRecentSessionsLoaded(message: HostMessage): void {
 }
 
 function replaceRecentSessionsCache(raw: unknown): void {
-	for (const period of RECENT_SESSION_PERIODS) {
+	// Every cached look-back goes, including ones the payload does not carry (the desktop app loads
+	// "Last 90 days" on demand), so a selected one is requested again against the fresh stats.
+	for (const period of Object.keys(recentSessionsCache)) {
 		delete recentSessionsCache[period];
 	}
 	const buckets = sanitizeRecentSessionBuckets(raw);
@@ -1669,6 +1680,7 @@ function sanitizeOptionalReports(sanitized: UsageAnalysisStats, raw: Record<stri
 		sanitized.correctionReport = sanitizeCorrectionReport(raw.correctionReport);
 	}
 	sanitized.repeatedTasks = sanitizeRepeatedTaskReport(raw.repeatedTasks);
+	sanitized.copilotProjects = sanitizeCopilotProjects(raw.copilotProjects);
 	sanitized.autoCompactionsLast7Days = sanitizeAutomaticCompactions(raw?.autoCompactionsLast7Days);
 	sanitized.hydraFusion = sanitizeRouterPayload(raw?.hydraFusion);
 }
@@ -2502,7 +2514,13 @@ function setupGroupTabs(): void {
 			if (group.tabs.includes(activeTab)) { return; }
 			const remembered = lastTabPerGroup[group.id];
 			const candidates = remembered ? [remembered, ...group.tabs] : group.tabs;
-			const nextTab = candidates.find(tab => document.getElementById(`tab-panel-${tab}`));
+			// Skip a tab the host hides (the desktop app hides Repository PRs and Cloud Agent), or the
+			// group would open onto a panel nobody can see.
+			const nextTab = candidates.find(tab => {
+				if (!document.getElementById(`tab-panel-${tab}`)) { return false; }
+				const tabButton = document.querySelector<HTMLElement>(`.tab-button[data-tab="${tab}"]`);
+				return !tabButton || !isHiddenByHost(tabButton);
+			});
 			if (nextTab) { activateUsageTab(nextTab); }
 		});
 	});
@@ -3323,7 +3341,7 @@ function buildInsightsTabPanelHtml(insights: EvaluatedInsight[], repeatedTasks: 
 					${allSection}
 				</div>
 			</div>
-			${safeSectionHtml('Skill Suggestions', () => buildSkillSuggestionsSectionHtml(repeatedTasks))}${safeSectionHtml('Scheduled automations', () => buildScheduledAutomationsSectionHtml(repeatedTasks))}${safeSectionHtml('Optimization', () => buildOptimizationBacklogSectionHtml(currentOptimizationBacklog))}
+			${safeSectionHtml('Skill Suggestions', () => buildSkillSuggestionsSectionHtml(repeatedTasks))}${safeSectionHtml('Scheduled automations', () => buildScheduledAutomationsSectionHtml(repeatedTasks))}${safeSectionHtml('Copilot projects', () => buildCopilotProjectsSectionHtml(currentCopilotProjects))}${safeSectionHtml('Optimization', () => buildOptimizationBacklogSectionHtml(currentOptimizationBacklog))}
 		</div>`;
 }
 
@@ -3530,7 +3548,7 @@ async function copyCorrectionPrompt(button: HTMLButtonElement, prompt: string): 
 }
 
 function handleCorrectionPromptButtonClick(target: HTMLElement): boolean {
-	const askCopilotButton = target.closest<HTMLButtonElement>('button.correction-ask-copilot');
+	const askCopilotButton = target.closest<HTMLButtonElement>('.correction-ask-copilot');
 	if (askCopilotButton) {
 		const repository = askCopilotButton.getAttribute('data-correction-repo');
 		const prompt = repository ? buildCorrectionPromptForRepo(repository) : null;
@@ -3673,20 +3691,38 @@ function _handleCurationBtnClick(btn: HTMLButtonElement): void {
 		if (filePath) { vscode.postMessage({ command: 'openFile', path: filePath }); }
 	} else if (command === 'openFileFromList') {
 		_postOpenFileFromList(btn.getAttribute('data-paths'));
-	} else if (command === 'manageExtension') {
-		const extensionId = btn.getAttribute('data-extension-id');
-		if (extensionId) { vscode.postMessage({ command: 'manageExtension', extensionId }); }
-	} else if (command === 'openAgentPlugins') {
-		const pluginName = btn.getAttribute('data-plugin-name') ?? '';
-		vscode.postMessage({ command: 'openAgentPlugins', pluginName });
-	} else {
-		vscode.postMessage({ command });
 	}
+}
+
+function _postManageExtension(btn: HTMLButtonElement): void {
+	const extensionId = btn.getAttribute('data-extension-id');
+	if (extensionId) { vscode.postMessage({ command: 'manageExtension', extensionId }); }
+}
+
+function _postOpenAgentPlugins(btn: HTMLButtonElement): void {
+	const pluginName = btn.getAttribute('data-plugin-name') ?? '';
+	vscode.postMessage({ command: 'openAgentPlugins', pluginName });
+}
+
+function _postOpenToolPicker(_btn: HTMLButtonElement): void {
+	vscode.postMessage({ command: 'openToolPicker' });
+}
+
+function _postSearchMcpExtensions(_btn: HTMLButtonElement): void {
+	vscode.postMessage({ command: 'searchMcpExtensions' });
 }
 
 function handleCurationClick(event: Event, section: HTMLElement): void {
 	const target = event.target;
 	if (!(target instanceof Element)) { return; }
+	const manageExtensionBtn = target.closest<HTMLButtonElement>('.curation-manage-extension-btn');
+	if (manageExtensionBtn) { _postManageExtension(manageExtensionBtn); return; }
+	const agentPluginsBtn = target.closest<HTMLButtonElement>('.curation-agent-plugins-btn');
+	if (agentPluginsBtn) { _postOpenAgentPlugins(agentPluginsBtn); return; }
+	const toolPickerBtn = target.closest<HTMLButtonElement>('.curation-tool-picker-btn');
+	if (toolPickerBtn) { _postOpenToolPicker(toolPickerBtn); return; }
+	const searchMcpBtn = target.closest<HTMLButtonElement>('.curation-search-mcp-btn');
+	if (searchMcpBtn) { _postSearchMcpExtensions(searchMcpBtn); return; }
 	const button = target.closest<HTMLButtonElement>('.curation-file-btn');
 	if (button) { _handleCurationBtnClick(button); }
 }
@@ -4662,7 +4698,7 @@ function buildUnknownMcpToolsBannerHtml(stats: UsageAnalysisStats): string {
 		const editors = formatToolEditors(tool, stats.toolCallsByEditor);
 		if (editors) { countParts.push(editors); }
 		const countHtml = countParts.length > 0 ? `<span style="color:var(--text-muted);"> (${escapeHtml(countParts.join(' | '))})</span>` : '';
-		const suppressBtn = `<button data-suppress-tool="${escapeHtml(tool)}" title="Suppress this tool from the unknown list" style="background:none; border:none; cursor:pointer; padding:0 2px; color:var(--text-muted); font-size:11px; line-height:1;" aria-label="Suppress ${escapeHtml(tool)}">🔇</button>`;
+		const suppressBtn = `<button class="suppress-tool-btn" data-suppress-tool="${escapeHtml(tool)}" title="Suppress this tool from the unknown list" style="background:none; border:none; cursor:pointer; padding:0 2px; color:var(--text-muted); font-size:11px; line-height:1;" aria-label="Suppress ${escapeHtml(tool)}">🔇</button>`;
 		return `<span style="display:inline-flex; align-items:center; gap:4px; padding:2px 6px; background:var(--bg-primary); border:1px solid var(--border-color); border-radius:3px; font-family:monospace; font-size:11px;">${escapeHtml(tool)}${countHtml}${suppressBtn}</span>`;
 	}).join(' ');
 	return `
@@ -5158,6 +5194,7 @@ function syncRenderLayoutState(stats: UsageAnalysisStats): WorkspaceCustomizatio
 		currentWorkspacePaths = stats.currentWorkspacePaths;
 	}
 	currentRepeatedTasks = stats.repeatedTasks ?? null;
+	currentCopilotProjects = stats.copilotProjects ?? [];
 	// Persist curation analysis across refreshes — periodic updateStats may omit it
 	if (stats.curationAnalysis) {
 		currentCurationAnalysis = stats.curationAnalysis;
@@ -5251,6 +5288,7 @@ function _wireRenderedLayout(stats: UsageAnalysisStats): void {
 	wireCurationButtons();
 	wireServerMemoriesButtons(message => vscode.postMessage(message));
 	wireSkillSuggestions(skillSuggestionsWiring);
+	wireCopilotProjects(message => vscode.postMessage(message));
 	wireOptimizationBacklog(optimizationBacklogWiring);
 	renderRepositoryHygienePanels();
 	// Before setupTabs(): its first-visit replay marks new insights as seen when the render opens
@@ -5648,9 +5686,7 @@ function applySessionsTabPreset(input: unknown): void {
 	const preset = asRecord(input);
 	if (!preset || typeof preset !== 'object' || preset.filter !== 'nearContextLimit') { return; }
 	sessionFilterNearContextLimitOnly = true;
-	sessionFilterEditors.clear();
-	sessionFilterVendors.clear();
-	sessionFilterModels.clear();
+	for (const set of Object.values(sessionFilterSets())) { set.clear(); }
 	sessionFilterHydraFusionOnly = false;
 	setDataTableState(SESSIONS_TABLE_ID, { page: 1 });
 	enableSessionColumn('contextFill');
@@ -6061,6 +6097,7 @@ function buildCopilotSectionElement(failedChecks: RepoHygieneCheck[], workspaceP
 	copilotText.setAttribute('style', 'font-size: 11px; color: var(--text-secondary); flex: 1;');
 	copilotText.textContent = 'Let Copilot help you fix the identified issues in this repository.';
 	const copilotBtn = document.createElement('vscode-button');
+	copilotBtn.className = 'hygiene-ask-copilot-btn';
 	copilotBtn.setAttribute('style', 'min-width: 180px;');
 	copilotBtn.textContent = '🤖 Ask Copilot to Improve';
 	copilotBtn.addEventListener('click', () => {

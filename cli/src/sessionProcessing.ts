@@ -15,7 +15,9 @@ import { isMcpTool, extractMcpServerName, resolveDebugLogCandidatePaths } from '
 import { parseSessionFileContent } from '../../src/sessionParser';
 import { estimateTokensFromText, getModelFromRequest, isJsonlContent, estimateTokensFromJsonlSession, extractAllTokensFromDebugLog } from '../../src/tokenEstimation';
 import { extractCopilotCliSessionId, getCopilotCliExactUsage, getCopilotCliOtelDir } from '../../src/copilotCliOtel';
-import { extractDailyFractions } from '../../src/dailyAttribution';
+import { extractDailyFractions, extractDailyInteractionCounts } from '../../src/dailyAttribution';
+import { exactDailyFractions } from '../../src/exactDailyRollups';
+import { usageRecordsSplitTheTotal, type DailyExactUsage } from '../../src/cliUsageRecords';
 import { toLocalDayKey } from '../../src/utils/dayKeys';
 import { isCopilotCliSessionPath, isJetBrainsSessionPath } from '../../src/adapters/adapterPredicates';
 import { parseJetBrainsPartition } from '../../src/jetbrains';
@@ -253,11 +255,17 @@ export function isCopilotCliEventLog(filePath: string): boolean {
 	return isCopilotCliPath(filePath) && !filePath.includes('session-store.db#');
 }
 
-/** Each day's share of the session's tokens (summing to 1), or the whole session on `fallbackDate` when no day is known. */
-function dailyFractionsFromTokens(dailyTokens: Record<string, number>, fallbackDate: Date): Record<string, number> {
-	const total = Object.values(dailyTokens).reduce((sum, tokens) => sum + tokens, 0);
-	if (total <= 0) { return { [toLocalDayKey(fallbackDate)]: 1.0 }; }
-	return Object.fromEntries(Object.entries(dailyTokens).map(([day, tokens]) => [day, tokens / total]));
+/**
+ * The day split of a Copilot CLI session whose dated usage records account for its exact total
+ * (see usageRecordsSplitTheTotal): each day's share of the recorded tokens, the turns counted on
+ * each day, and the records' per-day usage for the rollups. Empty when the records cannot place
+ * the total, so the caller keeps its own split.
+ */
+function exactDaySplit(dailyExactUsage: Record<string, DailyExactUsage> | undefined, actualTokens: number, dailyTurns: () => Record<string, number>): Pick<SessionData, 'dailyExactUsage' | 'dailyInteractions'> & { dailyFractions?: Record<string, number> } {
+	if (!dailyExactUsage || !usageRecordsSplitTheTotal(dailyExactUsage, actualTokens)) { return {}; }
+	const turns = dailyTurns();
+	// Without dated turns, the turns are split like the tokens (no `dailyInteractions`).
+	return { dailyFractions: exactDailyFractions(dailyExactUsage), ...(Object.keys(turns).length > 0 ? { dailyInteractions: turns } : {}), dailyExactUsage };
 }
 
 /**
@@ -274,6 +282,7 @@ async function processOversizedCopilotCliEventLog(filePath: string, stats: fs.St
 		recordSkippedSessionFile(filePath, stats.size);
 		return null;
 	}
+	const split = exactDaySplit(scan.dailyExactUsage, exact.actualTokens, () => scan.dailyUserMessages);
 	return {
 		file: filePath,
 		tokens: exact.actualTokens,
@@ -284,10 +293,14 @@ async function processOversizedCopilotCliEventLog(filePath: string, stats: fs.St
 		copilotNanoAiu: exact.nanoAiu,
 		lastModified: stats.mtime,
 		editorSource: getEditorSourceFromPath(filePath),
-		// The usage records date every call; without them the session counts on its last-modified day.
-		dailyFractions: dailyFractionsFromTokens(exact.source === 'usage-records' ? scan.dailyActualTokens : {}, stats.mtime),
+		// The usage records date every call; without them the session counts on its last-modified day,
+		// with every turn (not only that day's).
+		dailyFractions: { [toLocalDayKey(stats.mtime)]: 1.0 },
+		...(Math.max(scan.compactions, scan.truncations) > 0 ? { compactionCount: Math.max(scan.compactions, scan.truncations) } : {}),
+		...split,
 	};
 }
+
 
 /**
  * Process a single session file and extract its data.
@@ -316,11 +329,12 @@ export async function processSessionFile(filePath: string, options: ProcessSessi
 			// Copilot CLI DB-only sessions (session-store.db#<id>) carry exact billing in the same
 			// assistant_usage_events rows the adapter reads tokens from; the IEcosystemAdapter
 			// getTokens() contract has no billing field, so look it up alongside (cached per DB mtime).
-			const [tokenResult, interactions, modelUsage, exactUsage] = await Promise.all([
+			const [tokenResult, interactions, modelUsage, exactUsage, dailyUsage] = await Promise.all([
 				eco.getTokens(filePath),
 				eco.countInteractions(filePath),
 				eco.getModelUsage(filePath),
 				isCopilotCliPath(filePath) ? getCopilotCliExactUsage(filePath) : Promise.resolve(null),
+				eco.getDailyUsage?.(filePath) ?? Promise.resolve(null),
 			]);
 			const mtimeDateKey = toLocalDayKey(stats.mtime);
 			const ecoResult: SessionData = {
@@ -334,6 +348,8 @@ export async function processSessionFile(filePath: string, options: ProcessSessi
 				lastModified: stats.mtime,
 				editorSource: getEditorSourceFromPath(filePath),
 				dailyFractions: (await eco.getDailyFractions?.(filePath)) ?? { [mtimeDateKey]: 1.0 },
+				// Adapters that date every LLM call (Claude Code): each day's own turns, models and tokens.
+				...exactDaySplit(dailyUsage?.dailyUsage, tokenResult.actualTokens, () => dailyUsage?.dailyInteractions ?? {}),
 			};
 			cache.set(filePath, stamp.mtimeMs, stamp.size, ecoResult);
 			return ecoResult;
@@ -360,7 +376,9 @@ export async function processSessionFile(filePath: string, options: ProcessSessi
 		let actualTokens = 0;
 		let interactions = 0;
 		let copilotNanoAiu = 0;
+		let compactionCount = 0;
 		let fileModelUsage: ModelUsage = {};
+		let dailyExactUsage: Record<string, DailyExactUsage> | undefined;
 
 		if (isJsonl) {
 			const exactUsage = isCopilotCliPath(filePath) ? await getCopilotCliExactUsage(filePath) : null;
@@ -371,6 +389,8 @@ export async function processSessionFile(filePath: string, options: ProcessSessi
 			thinkingTokens = result.thinkingTokens;
 			actualTokens = result.actualTokens;
 			copilotNanoAiu = result.copilotNanoAiu;
+			compactionCount = Math.max(result.compactionCount ?? 0, result.truncationCount ?? 0);
+			dailyExactUsage = result.dailyExactUsage;
 
 			// Always derive model attribution via getModelUsageFromSession — the single shared
 			// entry point that handles all JSONL formats (event-format CLI sessions, delta-format
@@ -467,6 +487,9 @@ export async function processSessionFile(filePath: string, options: ProcessSessi
 			lastModified: stats.mtime,
 			editorSource: getEditorSourceFromPath(filePath),
 			dailyFractions,
+			...(compactionCount > 0 ? { compactionCount } : {}),
+			// Placed by when the tokens were used, when the usage records date them all.
+			...exactDaySplit(dailyExactUsage, actualTokens, () => extractDailyInteractionCounts(content, isJsonl)),
 		};
 		cache.set(filePath, stamp.mtimeMs, stamp.size, sessionData);
 		return sessionData;

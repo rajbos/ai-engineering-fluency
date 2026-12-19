@@ -1,7 +1,7 @@
 import type { DailyTokenStats, ChartDataPayload, ModelUsage } from './types';
 import { addModelUsage, COPILOT_EDITOR_NAMES } from './statsHelpers';
 import { mergeDailyModelEfficiency } from './modelEfficiency';
-import { getModelDisplayName, getCustomProviderGroup, getModelLookupCandidates } from './webview/shared/modelUtils';
+import { getModelDisplayName, getModelFamilyName, getCustomProviderGroup, getModelLookupCandidates } from './webview/shared/modelUtils';
 import { TASK_CATEGORIES, type TaskCategory } from './taskClassification';
 import { isUnsafeObjectKey } from './utils/protoGuard';
 import { countDistinctSessions, LAST_30_DAYS } from './sessionCounting';
@@ -103,6 +103,12 @@ export interface ChartDataBuilderDeps {
 	compactNumbers: boolean;
 	/** Current date/time. Defaults to `new Date()` when omitted; injectable for testing. */
 	now?: Date;
+	/**
+	 * Friendly display name for a model id. Hosts pass `getBundledModelDisplayName`
+	 * (src/modelDisplayNames.ts): outside a webview the default lookup has no pricing
+	 * data and returns the raw id.
+	 */
+	getModelDisplayName?: (model: string) => string;
 }
 
 type BucketEntry = { label: string; key: string; stats: DailyTokenStats };
@@ -112,7 +118,7 @@ function fmtKey(d: Date): string {
 }
 
 function emptyEntry(date: string): DailyTokenStats {
-	return { date, tokens: 0, sessions: 0, interactions: 0, modelUsage: {}, editorUsage: {}, repositoryUsage: {}, taskCategoryUsage: {} };
+	return { date, tokens: 0, sessions: 0, interactions: 0, modelUsage: {}, editorUsage: {}, repositoryUsage: {}, taskCategoryUsage: {}, modelUntrackedSessions: {} };
 }
 
 function mergeUsageGroup(
@@ -180,10 +186,42 @@ function mergeTaskCategoryUsage(target: DailyTokenStats, src: DailyTokenStats): 
 	}
 }
 
+/**
+ * A model's sessions on `entry` that carry no id. A chart bucket keeps the sum over its
+ * merged days; a raw day has its counter minus the ids it recorded (all of it on older
+ * stats without ids).
+ */
+function untrackedModelSessions(entry: DailyTokenStats, model: string): number {
+	const untracked = entry.modelUntrackedSessions;
+	if (untracked) { return Object.hasOwn(untracked, model) ? untracked[model] : 0; }
+	const ids = entry.modelSessionIds && Object.hasOwn(entry.modelSessionIds, model) ? entry.modelSessionIds[model] : [];
+	return Math.max(0, (entry.modelUsage[model]?.sessions ?? 0) - ids.length);
+}
+
+/**
+ * Unions the per-model session ids, so a week or month counts a multi-day session once per
+ * model, and adds up the sessions without ids, which can't be matched and so count per day.
+ */
+function mergeModelSessionIds(target: DailyTokenStats, src: DailyTokenStats): void {
+	const untracked = target.modelUntrackedSessions ?? (target.modelUntrackedSessions = {});
+	for (const model of Object.keys(src.modelUsage)) {
+		if (isUnsafeObjectKey(model)) { continue; }
+		const n = untrackedModelSessions(src, model);
+		if (n > 0) { untracked[model] = (Object.hasOwn(untracked, model) ? untracked[model] : 0) + n; }
+	}
+	if (!src.modelSessionIds) { return; }
+	const byModel = target.modelSessionIds ?? (target.modelSessionIds = {});
+	for (const [model, ids] of Object.entries(src.modelSessionIds)) {
+		if (isUnsafeObjectKey(model)) { continue; }
+		byModel[model] = [...new Set([...(Object.hasOwn(byModel, model) ? byModel[model] : []), ...ids])];
+	}
+}
+
 function mergeInto(target: DailyTokenStats, src: DailyTokenStats): void {
 	target.tokens += src.tokens;
 	target.sessions += src.sessions;
 	if (src.sessionIds) { target.sessionIds = [...new Set([...(target.sessionIds ?? []), ...src.sessionIds])]; }
+	mergeModelSessionIds(target, src);
 	target.interactions += src.interactions;
 	addModelUsage(target.modelUsage, src.modelUsage);
 	mergeUsageGroup(target.editorUsage, src.editorUsage);
@@ -291,47 +329,90 @@ function buildMonthlyBuckets(fullDailyStats: DailyTokenStats[], now: Date): Buck
 	return Array.from(bucketMap.values()).sort((a, b) => a.key.localeCompare(b.key));
 }
 
-function buildModelDatasets(entries: DailyTokenStats[], deps: ChartDataBuilderDeps) {
-	const allModels = new Set<string>();
-	entries.forEach(e => Object.keys(e.modelUsage).forEach(m => allModels.add(m)));
-	const modelTotals = new Map<string, number>();
-	for (const model of allModels) {
-		const total = entries.reduce((sum, e) => { const u = e.modelUsage[model]; return sum + (u ? u.inputTokens + u.outputTokens : 0); }, 0);
-		modelTotals.set(model, total);
+/** How the "By Model" split groups models: one series per model, or one per model family. */
+type ModelGrouping = 'model' | 'family';
+
+const TOP_MODEL_SERIES = 5;
+const OTHER_SERIES_COLOR = { backgroundColor: 'rgba(150, 150, 150, 0.5)', borderColor: 'rgba(150, 150, 150, 0.8)', borderWidth: 1 };
+
+/** Series label for a model id under the given grouping. */
+function modelSeriesLabel(model: string, grouping: ModelGrouping, deps: ChartDataBuilderDeps): string {
+	const displayName = (deps.getModelDisplayName ?? getModelDisplayName)(model);
+	return grouping === 'family' ? getModelFamilyName(displayName) : displayName;
+}
+
+/**
+ * Builds stacked datasets split by model or model family: model ids that share a
+ * label (e.g. `claude-sonnet-4.6` and `claude-sonnet-4-6`, or every Claude Opus
+ * release for the family grouping) become one series, valued by `valueOf` over
+ * the whole group. The top five series by total are kept and the rest are
+ * combined into one "Other" series, valued the same way.
+ */
+function buildGroupedModelDatasets(
+	entries: DailyTokenStats[],
+	grouping: ModelGrouping,
+	deps: ChartDataBuilderDeps,
+	valueOf: (entry: DailyTokenStats, models: string[]) => number,
+) {
+	const modelsByLabel = new Map<string, string[]>();
+	for (const entry of entries) {
+		for (const model of Object.keys(entry.modelUsage)) {
+			const label = modelSeriesLabel(model, grouping, deps);
+			const models = modelsByLabel.get(label) ?? [];
+			if (!models.includes(model)) { models.push(model); }
+			modelsByLabel.set(label, models);
+		}
 	}
-	const sortedModels = Array.from(allModels).sort((a, b) => (modelTotals.get(b) || 0) - (modelTotals.get(a) || 0));
-	const topModels = sortedModels.slice(0, 5);
-	const otherModels = sortedModels.slice(5);
-	const datasets = topModels.map((model, idx) => {
+	const series = Array.from(modelsByLabel, ([label, models]) => {
+		const data = entries.map(e => valueOf(e, models));
+		return { label, models, data, total: data.reduce((a, b) => a + b, 0) };
+	}).sort((a, b) => b.total - a.total);
+	const datasets = series.slice(0, TOP_MODEL_SERIES).map(({ label, data }, idx) => {
 		const color = getModelColor(idx);
-		return { label: getModelDisplayName(model), data: entries.map(e => { const u = e.modelUsage[model]; return u ? u.inputTokens + u.outputTokens : 0; }), backgroundColor: color.bg, borderColor: color.border, borderWidth: 1 };
+		return { label, data, backgroundColor: color.bg, borderColor: color.border, borderWidth: 1 };
 	});
-	if (otherModels.length > 0) {
-		datasets.push({ label: 'Other models', data: entries.map(e => otherModels.reduce((sum, m) => { const u = e.modelUsage[m]; return sum + (u ? u.inputTokens + u.outputTokens : 0); }, 0)), backgroundColor: 'rgba(150, 150, 150, 0.5)', borderColor: 'rgba(150, 150, 150, 0.8)', borderWidth: 1 });
+	const rest = series.slice(TOP_MODEL_SERIES);
+	if (rest.length > 0) {
+		const label = grouping === 'family' ? 'Other model families' : 'Other models';
+		const restModels = rest.flatMap(s => s.models);
+		datasets.push({ label, data: entries.map(e => valueOf(e, restModels)), ...OTHER_SERIES_COLOR });
 	}
 	return datasets;
 }
 
-/** Builds session-count datasets split by model. */
-function buildModelSessionsDatasets(entries: DailyTokenStats[]) {
-	const allModels = new Set<string>();
-	entries.forEach(e => Object.keys(e.modelUsage).forEach(m => allModels.add(m)));
-	const modelSessionTotals = new Map<string, number>();
-	for (const model of allModels) {
-		const total = entries.reduce((sum, e) => sum + (e.modelUsage[model]?.sessions ?? 0), 0);
-		modelSessionTotals.set(model, total);
+function modelTokens(entry: DailyTokenStats, models: string[]): number {
+	return models.reduce((sum, model) => {
+		const u = entry.modelUsage[model];
+		return sum + (u ? u.inputTokens + u.outputTokens : 0);
+	}, 0);
+}
+
+/**
+ * Sessions that used any of `models`, each counted once: a session that used two
+ * models in one group (Claude Opus 4.6 and 4.7 under "Claude Opus") is one session,
+ * and so is a session active on several days of one week or month. Sessions without
+ * an id (older stats) can't be matched up and are added on top, once per day, as
+ * `countDistinctSessions` does for days.
+ */
+function modelSessions(entry: DailyTokenStats, models: string[]): number {
+	const byModel = entry.modelSessionIds;
+	const ids = new Set<string>();
+	let untracked = 0;
+	for (const model of models) {
+		if (byModel && Object.hasOwn(byModel, model)) { byModel[model].forEach(id => ids.add(id)); }
+		untracked += untrackedModelSessions(entry, model);
 	}
-	const sortedModels = Array.from(allModels).sort((a, b) => (modelSessionTotals.get(b) || 0) - (modelSessionTotals.get(a) || 0));
-	const topModels = sortedModels.slice(0, 5);
-	const otherModels = sortedModels.slice(5);
-	const datasets = topModels.map((model, idx) => {
-		const color = getModelColor(idx);
-		return { label: getModelDisplayName(model), data: entries.map(e => e.modelUsage[model]?.sessions ?? 0), backgroundColor: color.bg, borderColor: color.border, borderWidth: 1 };
-	});
-	if (otherModels.length > 0) {
-		datasets.push({ label: 'Other models', data: entries.map(e => otherModels.reduce((sum, m) => sum + (e.modelUsage[m]?.sessions ?? 0), 0)), backgroundColor: 'rgba(150, 150, 150, 0.5)', borderColor: 'rgba(150, 150, 150, 0.8)', borderWidth: 1 });
-	}
-	return datasets;
+	return ids.size + untracked;
+}
+
+/** Builds token datasets split by model (or model family). */
+function buildModelDatasets(entries: DailyTokenStats[], deps: ChartDataBuilderDeps, grouping: ModelGrouping = 'model') {
+	return buildGroupedModelDatasets(entries, grouping, deps, modelTokens);
+}
+
+/** Builds session-count datasets split by model (or model family). */
+function buildModelSessionsDatasets(entries: DailyTokenStats[], deps: ChartDataBuilderDeps, grouping: ModelGrouping = 'model') {
+	return buildGroupedModelDatasets(entries, grouping, deps, modelSessions);
 }
 
 /** Builds session-count datasets split by editor. */
@@ -454,9 +535,8 @@ function buildTaskCategoryCostDatasets(entries: DailyTokenStats[], deps: ChartDa
  * For every other surface the billing group is the model's vendor
  * (Anthropic, Google, Mistral AI, OpenAI, xAI, …).
  */
-function aggregateBillingGroupModelUsage(entry: DailyTokenStats): Record<string, ModelUsage> {
+export function aggregateEditorModelUsageByBillingGroup(editorModelUsage: { [editor: string]: ModelUsage } | undefined): Record<string, ModelUsage> {
 	const result: Record<string, ModelUsage> = {};
-	const editorModelUsage = entry.editorModelUsage;
 	if (!editorModelUsage) { return result; }
 	for (const [editor, modelUsage] of Object.entries(editorModelUsage)) {
 		for (const [modelId, usage] of Object.entries(modelUsage)) {
@@ -468,12 +548,37 @@ function aggregateBillingGroupModelUsage(entry: DailyTokenStats): Record<string,
 	return result;
 }
 
+function aggregateBillingGroupModelUsage(entry: DailyTokenStats): Record<string, ModelUsage> {
+	return aggregateEditorModelUsageByBillingGroup(entry.editorModelUsage);
+}
+
 /**
  * Returns the pricing source for a billing group.
  * "GitHub Copilot" bills through GitHub's AI-Credit system; all others are direct provider rates.
  */
 export function getPricingSourceForBillingGroup(group: string): 'provider' | 'copilot' {
 	return group === 'GitHub Copilot' ? 'copilot' : 'provider';
+}
+
+/**
+ * Computes estimated costs grouped by billing provider for a period.
+ * `estimatedCostCopilot` is an optional host-provided Copilot-only total, such as exact
+ * nano-AIU billing; when supplied it replaces the estimated GitHub Copilot group.
+ */
+export function computeBillingGroupCosts(
+	editorModelUsage: { [editor: string]: ModelUsage } | undefined,
+	estimatedCostCopilot: number | undefined,
+	calculateCost: ChartDataBuilderDeps['calculateEstimatedCost'],
+): Record<string, number> {
+	const groupModelUsage = aggregateEditorModelUsageByBillingGroup(editorModelUsage);
+	const result: Record<string, number> = {};
+	for (const [group, modelUsage] of Object.entries(groupModelUsage)) {
+		result[group] = calculateCost(modelUsage, getPricingSourceForBillingGroup(group));
+	}
+	if (estimatedCostCopilot !== undefined && (estimatedCostCopilot > 0 || result['GitHub Copilot'] !== undefined)) {
+		result['GitHub Copilot'] = estimatedCostCopilot;
+	}
+	return result;
 }
 
 /**
@@ -496,30 +601,13 @@ function computeModelCostForEntry(entry: DailyTokenStats, model: string, deps: C
 }
 
 /**
- * Builds cost datasets split by model — one dataset per top model (by total cost),
- * with a combined "Other models" dataset for the remainder.
+ * Builds cost datasets split by model (or model family) — one dataset per top series
+ * (by total cost), with a combined "Other" dataset for the remainder.
  * Each model's usage is priced using the correct pricing source per editor it was used from
  * (e.g. the same Claude model costs differently via GitHub Copilot vs. a direct API surface).
  */
-function buildModelCostDatasets(entries: DailyTokenStats[], deps: ChartDataBuilderDeps) {
-	const allModels = new Set<string>();
-	entries.forEach(e => Object.keys(e.modelUsage).forEach(m => allModels.add(m)));
-	const modelCostTotals = new Map<string, number>();
-	for (const model of allModels) {
-		const total = entries.reduce((sum, e) => sum + computeModelCostForEntry(e, model, deps), 0);
-		modelCostTotals.set(model, total);
-	}
-	const sortedModels = Array.from(allModels).sort((a, b) => (modelCostTotals.get(b) || 0) - (modelCostTotals.get(a) || 0));
-	const topModels = sortedModels.slice(0, 5);
-	const otherModels = sortedModels.slice(5);
-	const datasets = topModels.map((model, idx) => {
-		const color = getModelColor(idx);
-		return { label: getModelDisplayName(model), data: entries.map(e => computeModelCostForEntry(e, model, deps)), backgroundColor: color.bg, borderColor: color.border, borderWidth: 1 };
-	});
-	if (otherModels.length > 0) {
-		datasets.push({ label: 'Other models', data: entries.map(e => otherModels.reduce((sum, m) => sum + computeModelCostForEntry(e, m, deps), 0)), backgroundColor: 'rgba(150, 150, 150, 0.5)', borderColor: 'rgba(150, 150, 150, 0.8)', borderWidth: 1 });
-	}
-	return datasets;
+function buildModelCostDatasets(entries: DailyTokenStats[], deps: ChartDataBuilderDeps, grouping: ModelGrouping = 'model') {
+	return buildGroupedModelDatasets(entries, grouping, deps, (e, models) => models.reduce((sum, m) => sum + computeModelCostForEntry(e, m, deps), 0));
 }
 
 /** Aggregates per-editor-model token counts up to billing provider groups. */
@@ -701,7 +789,10 @@ function buildPeriodData(buckets: BucketEntry[], deps: ChartDataBuilderDeps) {
 	const editorCostDatasets = buildEditorCostDatasets(entries, deps);
 	const billingGroupCostDatasets = buildBillingGroupCostDatasets(entries, deps);
 	const modelCostDatasets = buildModelCostDatasets(entries, deps);
-	const modelSessionsDatasets = buildModelSessionsDatasets(entries);
+	const modelSessionsDatasets = buildModelSessionsDatasets(entries, deps);
+	const modelFamilyDatasets = buildModelDatasets(entries, deps, 'family');
+	const modelFamilyCostDatasets = buildModelCostDatasets(entries, deps, 'family');
+	const modelFamilySessionsDatasets = buildModelSessionsDatasets(entries, deps, 'family');
 	const editorSessionsDatasets = buildEditorSessionsDatasets(entries);
 	const providerSessionsDatasets = buildProviderSessionsDatasets(entries);
 	const providerTokensDatasets = buildProviderTokensDatasets(entries);
@@ -738,6 +829,9 @@ function buildPeriodData(buckets: BucketEntry[], deps: ChartDataBuilderDeps) {
 		billingGroupCostDatasets,
 		modelCostDatasets,
 		modelSessionsDatasets,
+		modelFamilyDatasets,
+		modelFamilyCostDatasets,
+		modelFamilySessionsDatasets,
 		editorSessionsDatasets,
 		providerSessionsDatasets,
 		providerTokensDatasets,
@@ -791,6 +885,7 @@ export function buildChartData(fullDailyStats: DailyTokenStats[], deps: ChartDat
 		tokensData: dailyPeriod.tokensData,
 		sessionsData: dailyPeriod.sessionsData,
 		modelDatasets: dailyPeriod.modelDatasets,
+		modelFamilyDatasets: dailyPeriod.modelFamilyDatasets,
 		editorDatasets: dailyPeriod.editorDatasets,
 		repositoryDatasets: dailyPeriod.repositoryDatasets,
 		taskCategoryDatasets: dailyPeriod.taskCategoryDatasets,

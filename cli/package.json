@@ -39,7 +39,9 @@
   },
   "files": [
     "dist/**/*",
-    "!dist/**/*.map"
+    "!dist/**/*.map",
+    "!dist/copilot-token-tracker*",
+    "!dist/sea-prep.blob"
   ],
   "scripts": {
     "build": "node esbuild.js",

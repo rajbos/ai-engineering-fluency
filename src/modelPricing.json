@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "description": "Model pricing data - costs per million tokens. Each model has direct provider/API pricing at the top level (used as a reference); models billed through GitHub Copilot AI Credits also include a `copilotPricing` block reflecting GitHub's published per-token rates (1 AI credit = $0.01).",
   "metadata": {
-    "lastUpdated": "2026-12-12",
+    "lastUpdated": "2026-12-19",
     "sources": [
       {
         "name": "OpenAI API Pricing",
@@ -26,6 +26,12 @@
         "url": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
         "retrievedDate": "2026-11-30",
         "note": "mistral/mistral-large-4 and mistral/mistral-large-4-0 entries (input $0.70/M, cached read $0.07/M, output $2.10/M); each entry's source field points at https://docs.mistral.ai/models/mistral-large-4-0"
+      },
+      {
+        "name": "Mistral AI API pricing (official)",
+        "url": "https://docs.mistral.ai/inference/pricing",
+        "retrievedDate": "2026-12-18",
+        "note": "Source of the Mistral 5 Nano and Mistral 5 Flash rates. The page uses ids mistral-5-nano / mistral-5-flash; Mistral Vibe records them as mistral-5-0-nano / mistral-5-0-flash in meta.json config.active_model, so both spellings are keyed."
       },
       {
         "name": "Anthropic Claude Pricing",
@@ -828,6 +834,46 @@
       ],
       "cachedInputCostPerMillion": 0.5
     },
+    "mistral-5-0-nano": {
+      "inputCostPerMillion": 0.105,
+      "cachedInputCostPerMillion": 0.0125,
+      "outputCostPerMillion": 0.3,
+      "category": "Mistral models",
+      "tier": "unknown",
+      "displayNames": [
+        "Mistral 5 Nano"
+      ]
+    },
+    "mistral-5-nano": {
+      "inputCostPerMillion": 0.105,
+      "cachedInputCostPerMillion": 0.0125,
+      "outputCostPerMillion": 0.3,
+      "category": "Mistral models",
+      "tier": "unknown",
+      "displayNames": [
+        "Mistral 5 Nano"
+      ]
+    },
+    "mistral-5-0-flash": {
+      "inputCostPerMillion": 0.21,
+      "cachedInputCostPerMillion": 0.025,
+      "outputCostPerMillion": 0.6,
+      "category": "Mistral models",
+      "tier": "unknown",
+      "displayNames": [
+        "Mistral 5 Flash"
+      ]
+    },
+    "mistral-5-flash": {
+      "inputCostPerMillion": 0.21,
+      "cachedInputCostPerMillion": 0.025,
+      "outputCostPerMillion": 0.6,
+      "category": "Mistral models",
+      "tier": "unknown",
+      "displayNames": [
+        "Mistral 5 Flash"
+      ]
+    },
     "mistral-large-4-0-3": {
       "inputCostPerMillion": 0.7,
       "cachedInputCostPerMillion": 0.07,
@@ -1529,6 +1575,26 @@
       ],
       "cachedInputCostPerMillion": 0.4,
       "cacheCreationCostPerMillion": 10.0
+    },
+    "kimi-k3.1-pro": {
+      "inputCostPerMillion": 2.0,
+      "outputCostPerMillion": 10.0,
+      "category": " models",
+      "tier": "standard",
+      "displayNames": [
+        "Kimi K3.1 Pro"
+      ],
+      "cachedInputCostPerMillion": 0.2
+    },
+    "gemini-helium": {
+      "inputCostPerMillion": 1.5,
+      "outputCostPerMillion": 7.5,
+      "category": "Google Gemini models",
+      "tier": "standard",
+      "displayNames": [
+        "Gemini Helium"
+      ],
+      "cachedInputCostPerMillion": 0.075
     }
   }
 }

@@ -1,7 +1,6 @@
 import test from 'node:test';
 import * as assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readTrackerSource } from './sourceStructureTestHelpers';
 import * as ts from 'typescript';
 
 /**
@@ -24,12 +23,9 @@ import * as ts from 'typescript';
  * is decidable from the syntax alone.
  */
 
-const EXTENSION_SRC = join(__dirname, '../../../../src/extension.ts');
-
 /** `ClassName.methodName` for every method that spreads a call to itself. */
-function findSelfRecursiveSpreads(filePath: string): string[] {
-	const source = readFileSync(filePath, 'utf8');
-	const sourceFile = ts.createSourceFile(filePath, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+function findSelfRecursiveSpreads(source: string): string[] {
+	const sourceFile = ts.createSourceFile('tracker.ts', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
 	const offenders: string[] = [];
 
 	const visit = (node: ts.Node): void => {
@@ -61,9 +57,9 @@ function findSelfRecursiveSpreads(filePath: string): string[] {
 	return offenders;
 }
 
-test('extension.ts: no method spreads a call to itself', () => {
+test('tracker source: no method spreads a call to itself', () => {
 	assert.deepEqual(
-		findSelfRecursiveSpreads(EXTENSION_SRC),
+		findSelfRecursiveSpreads(readTrackerSource()),
 		[],
 		'a method spreading its own return value recurses until RangeError',
 	);

@@ -155,6 +155,7 @@ export const VIEW_INDEX: readonly ViewIndexView[] = [
 							{ id: 'usage.activity.interaction-modes', title: 'Interaction Modes', description: 'How often you use Ask, Agent, Plan and CLI modes, today and over the last 30 days.', keywords: ['ask', 'agent', 'plan'], nav: { anchor: 'section-interaction-modes' } },
 							{ id: 'usage.activity.custom-agents', title: 'Custom Agents', description: 'Which custom agents you used, today and over the last 30 days.', keywords: ['agent', 'mode'], nav: { anchor: 'section-custom-agents' }, condition: 'When a custom agent was used today or in the last 30 days' },
 							{ id: 'usage.activity.model-cost', title: 'Model Cost Usage', description: 'Share of requests on low, medium and high cost models, and mixed-cost sessions, for three periods.', keywords: ['tier', 'expensive', 'mixed cost'], nav: { anchor: 'section-model-cost' } },
+							{ id: 'usage.activity.task-category-cost', title: 'Cost by Task Category', description: 'What each kind of work, such as coding, debugging or delegation, cost you, next to its share of the tokens.', keywords: ['spend', 'task type'], nav: { anchor: 'section-task-category-cost' }, condition: 'When a period has sessions with a recognized task category' },
 							{ id: 'usage.activity.multi-model', title: 'Multi-Model Usage', description: 'How many models you use and how often you switch between them within a conversation.', keywords: ['switching'], nav: { anchor: 'section-multi-model' } },
 							{ id: 'usage.activity.model-leaderboard', title: 'Local Model Leaderboard', description: 'Efficiency frontier and a per-model table: one-shot edit rate, cost, tokens and tool steps.', keywords: ['model efficiency', 'compare models'], nav: { anchor: 'section-model-efficiency' } },
 							{ id: 'usage.activity.thinking-effort', title: 'Thinking Effort (Reasoning)', description: 'Requests per reasoning-effort level for three periods.', keywords: ['reasoning'], nav: { anchor: 'section-thinking-effort' }, condition: 'When effort data exists' },
@@ -253,6 +254,8 @@ export const VIEW_INDEX: readonly ViewIndexView[] = [
 						nav: { tab: 'insights' },
 						children: [
 							{ id: 'usage.tools.skill-suggestions', title: 'Skill Suggestions', description: 'Prompts you keep repeating that would make good reusable skills.', keywords: ['repeated prompts'], nav: { anchor: 'section-skill-suggestions' }, condition: 'When repeated prompts are found' },
+							{ id: 'usage.insights.scheduled-automations', title: 'Scheduled automations', description: 'Claude Code scheduled tasks and Copilot automations on this machine: schedule, last run, success rate and what failed runs cost.', keywords: ['cron', 'recurring'], nav: { anchor: 'section-scheduled-automations' }, condition: 'When scheduled automations are found' },
+							{ id: 'usage.insights.optimization', title: 'Optimization', description: 'Suggested clean-ups you can preview and apply: skills for repeated tasks, unused MCP servers and skills, and Copilot memories worth keeping.', keywords: ['backlog', 'clean up'], nav: { anchor: 'section-optimization-backlog' } },
 						],
 					},
 					{ id: 'usage.corrections', title: 'Corrections', description: 'Moments where you corrected the AI, per repository and session, with filters.', keywords: ['mistakes', 'retries'], nav: { tab: 'corrections' } },

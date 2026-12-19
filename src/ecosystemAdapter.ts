@@ -17,6 +17,13 @@
 import type * as fsModule from 'fs';
 import type { ModelUsage, ChatTurn, SessionUsageAnalysis, ModelPricing } from './types';
 import type { WorkRef } from './workItems';
+import type { DailyExactUsage } from './cliUsageRecords';
+
+/** Per-day exact usage and human turns of one session (see `IEcosystemAdapter.getDailyUsage`). */
+export interface AdapterDailyUsage {
+	dailyUsage: Record<string, DailyExactUsage>;
+	dailyInteractions: Record<string, number>;
+}
 
 export interface IEcosystemAdapter {
 	/** Stable lowercase identifier, e.g. 'opencode', 'crush', 'continue'. */
@@ -141,6 +148,14 @@ export interface IEcosystemAdapter {
 	 * Adapters that do not implement this method fall back to the mtime date.
 	 */
 	getDailyFractions?(sessionFile: string): Promise<Record<string, number>>;
+
+	/**
+	 * Exact usage per local day (models, input + output tokens, cache reads) and human turns per
+	 * local day, for adapters whose logs date every LLM call (Claude Code). Hosts place the
+	 * session's rollups by these (src/exactDailyRollups.ts) instead of scaling the whole session
+	 * by each day's token share, which would also split turns and models by tokens.
+	 */
+	getDailyUsage?(sessionFile: string): Promise<AdapterDailyUsage | null>;
 
 	/**
 	 * Cheap last-activity time for one session, for adapters whose `stat()` cannot

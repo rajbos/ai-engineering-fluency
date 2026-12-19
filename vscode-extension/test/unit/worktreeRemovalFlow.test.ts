@@ -1,16 +1,14 @@
 import test from 'node:test';
 import * as assert from 'node:assert/strict';
-import * as fs from 'node:fs';
-import * as path from 'node:path';
 import {
 	getLocaleStableGitEnvironment,
 	isSubmoduleWorktreeRemovalFailure,
 	isWorktreeDirectoryRemovalFailure,
 	retrySubmoduleWorktreeRemovalWithConfirmation,
-} from '../../src/extension';
-import { extractBracesBlock } from './sourceStructureTestHelpers';
+} from '../../src/worktreeRemoval';
+import { extractBracesBlock, readTrackerSource } from './sourceStructureTestHelpers';
 
-const extensionSource = fs.readFileSync(path.join(__dirname, '../../../../src/extension.ts'), 'utf8');
+const extensionSource = readTrackerSource();
 
 function extractMethodBody(marker: string): string {
 	const markerIndex = extensionSource.indexOf(marker);

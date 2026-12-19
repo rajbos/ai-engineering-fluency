@@ -65,6 +65,18 @@ function readDesktopViews(desktopDir = DESKTOP_DIR) {
   return views;
 }
 
+/**
+ * The folder under vscode-extension/src/webview/ a bundle is built from. Usually the bundle's own
+ * name, but not always (`work-items` is built from `workItems/`), so it is read from the
+ * extension's esbuild `entryPoints`; a bundle esbuild does not list falls back to its name.
+ */
+function viewSourceDir(view) {
+  const src = fs.readFileSync(path.join(REPO_ROOT, 'vscode-extension', 'esbuild.js'), 'utf8');
+  const escaped = view.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = src.match(new RegExp(`['"]?${escaped}['"]?\\s*:\\s*['"]src/webview/([\\w-]+)/main\\.ts['"]`));
+  return match ? match[1] : view;
+}
+
 /** Resolves a relative import specifier to a .ts file, or undefined for non-TS targets. */
 function resolveImport(fromFile, specifier) {
   const base = path.resolve(path.dirname(fromFile), specifier);
@@ -818,13 +830,14 @@ function analyse() {
   /** every site posting a 'hidden' command, with the control(s) its click handler is attached to */
   const controlSites = [];
   for (const view of views) {
-    const entry = path.join(EXT_WEBVIEW_DIR, view, 'main.ts');
+    const sourceDir = viewSourceDir(view);
+    const entry = path.join(EXT_WEBVIEW_DIR, sourceDir, 'main.ts');
     if (!fs.existsSync(entry)) {
       throw new ConfigError(`Desktop bundles '${view}.js' but ${path.relative(REPO_ROOT, entry)} does not exist.`);
     }
     const files = collectViewFiles(entry);
     viewTexts.set(view, files.map((f) => fs.readFileSync(f, 'utf8')).join('\n'));
-    const viewDir = path.join(EXT_WEBVIEW_DIR, view) + path.sep;
+    const viewDir = path.join(EXT_WEBVIEW_DIR, sourceDir) + path.sep;
     viewOwnTexts.set(view, files.filter((f) => f.startsWith(viewDir)).map((f) => fs.readFileSync(f, 'utf8')).join('\n'));
     const computed = collectComputedPostedCommands(files);
     const parsedFiles = parseViewFiles(files);
@@ -1057,4 +1070,4 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { readDesktopViews, collectViewFiles, collectIpcHandledCommands, collectComputedPostedCommands, selectorOverreach, parseViewFiles, indexFunctions, collectPostSites, controlsForSite, analyse };
+module.exports = { readDesktopViews, viewSourceDir, collectViewFiles, collectIpcHandledCommands, collectComputedPostedCommands, selectorOverreach, parseViewFiles, indexFunctions, collectPostSites, controlsForSite, analyse };

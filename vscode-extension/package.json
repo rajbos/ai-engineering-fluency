@@ -2,7 +2,7 @@
   "name": "ai-engineering-fluency",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "0.22.1",
+  "version": "0.22.3",
   "publisher": "RobBos",
   "icon": "assets/logo.png",
   "engines": {
@@ -247,7 +247,7 @@
         "category": "AI Engineering Fluency"
       },
       {
-        "command": "copilot-token-tracker.checkWindsurfStatus",
+        "command": "aiEngineeringFluency.checkWindsurfStatus",
         "title": "%command.checkWindsurfStatus.title%",
         "category": "AI Engineering Fluency"
       },

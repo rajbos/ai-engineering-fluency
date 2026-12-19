@@ -16,6 +16,7 @@ import * as path from 'path';
 import { calculateDailyStats, calculateEfficiencySessionInputs, calculateUsageAnalysisStats, calculateViewStats, processSessionFileForViews, recentAnalysisCutoff, isSessionActiveSince, createSessionActivityLookup, sessionActivityTime, ViewStatsCancelledError, sessionVersion, processSessionFileAtVersion } from '../helpers';
 import { getCached } from '../cliCache';
 import { buildClassificationInputFromUsageAnalysis, classifySessionTask } from '../../../src/taskClassification';
+import { getUnknownToolNames } from '../../../src/utils/toolUtils';
 
 type MockOptions = { changeDuringAnalysis?: boolean; failAnalysisRead?: boolean; content?: string };
 
@@ -158,6 +159,34 @@ test('calculateDailyStats enriches only sessions modified since enrichSince', as
 	assert.equal(recent.reads(), 2, 'a recent session is enriched');
 });
 
+test('calculateViewStats enriches only sessions modified since enrichSince', async t => {
+	// `efficiency --json` (awaited by the IDE hosts under a timeout) bounds the enrichment to the
+	// behaviour window: an older session keeps the lean parse but still counts toward the totals.
+	const lean = mockSession(t, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', false);
+	const older = await calculateViewStats([lean.filePath], false, undefined, { enrichSince: new Date(Date.now() + 86_400_000) });
+	assert.equal(lean.reads(), 1, 'an older session must not get the analysis read');
+	assert.equal(older.dailyStats.reduce((sum, d) => sum + d.tokens, 0) > 0, true, 'its tokens still count');
+	t.mock.restoreAll();
+	const recent = mockSession(t, 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', false);
+	const within = await calculateViewStats([recent.filePath], false, undefined, { enrichSince: new Date(Date.now() - 86_400_000) });
+	assert.equal(recent.reads(), 2, 'a session inside the window is enriched');
+	assert.equal(within.efficiencySessionInputs.length, 1);
+});
+
+test('calculateViewStats drops cached view attributes from a session outside enrichSince', async t => {
+	// An earlier, wider run (`chart --json`, `efficiency --full-history`) leaves enriched entries
+	// in the session cache. The bounded walk must not hand those back for an out-of-window
+	// session, or a day's ratios would depend on which of its sessions happened to be measured.
+	const session = mockSession(t, 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', false);
+	const outside = { enrichSince: new Date(Date.now() + 86_400_000) };
+	const neverEnriched = await calculateViewStats([session.filePath], false, undefined, outside);
+	const enriched = await calculateViewStats([session.filePath], false, undefined, { enrichSince: new Date(Date.now() - 86_400_000) });
+	assert.notDeepEqual(enriched, neverEnriched, 'the enrichment adds view attributes');
+	const afterEnrichment = await calculateViewStats([session.filePath], false, undefined, outside);
+	assert.equal(session.reads(), 2, 'the cached parse is reused');
+	assert.deepEqual(afterEnrichment, neverEnriched);
+});
+
 test('isSessionActiveSince asks the adapter when a DB-backed session\'s file mtime is older than the window', async () => {
 	// A virtual session's database mtime can lag its real activity (writes still in the WAL), so
 	// the bounded `all`/`chart` enrichment must not treat a recently active session as old.
@@ -257,4 +286,21 @@ test('processSessionFileAtVersion parses once per session activity, never twice 
 	const later = await processSessionFileAtVersion(filePath, false, at(6_000));
 	assert.equal(later?.baseActivityMs, 6_000);
 	assert.equal(reads(), 2, 'a newer activity (a WAL-only write) re-parses it once');
+});
+
+test('Usage Analysis carries unknown MCP tool editor attribution for desktop reports', async t => {
+	const { filePath } = mockSession(t, 'ffffffff-ffff-4fff-8fff-ffffffffffff', {
+		content: JSON.stringify({ requests: [{
+			requestId: 'r1', timestamp: Date.now(), modelId: 'copilot/gpt-4o',
+			message: { text: 'Use a tool', parts: [{ text: 'Use a tool' }] },
+			response: [{ kind: 'toolInvocationSerialized', toolId: 'mcp__unknown__tool' }],
+			result: { promptTokens: 100, outputTokens: 20 },
+		}] }),
+	});
+	const stats = await calculateUsageAnalysisStats([filePath]);
+	assert.equal(stats.last30Days.mcpTools.byTool['mcp__unknown__tool'], 1);
+	const attributed = stats.toolCallsByEditor?.['mcp__unknown__tool'];
+	assert.ok(attributed, 'the unknown MCP tool has an editor attribution');
+	assert.deepEqual(Object.values(attributed), [1]);
+	assert.ok(getUnknownToolNames(stats, {}, []).includes('mcp__unknown__tool'));
 });

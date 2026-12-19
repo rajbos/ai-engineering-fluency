@@ -304,8 +304,11 @@ export async function buildFluencyPayload(files: string[], usageStats: UsageAnal
  * `withUsageAnalysisViewStats()` enrichment (workspace customization + tool curation from the
  * current directory) over the session stats, then the shared view builder.
  */
-export async function buildUsageAnalysisPayload(files: string[], sessionStats: UsageAnalysisStats, now = new Date()) {
-	const stats = await withUsageAnalysisViewStats(files, sessionStats, { workspaceFolderPaths: [process.cwd()] });
+export async function buildUsageAnalysisPayload(files: string[], sessionStats: UsageAnalysisStats, now = new Date(), explicitWorkspaceFolders: readonly string[] = []) {
+	const stats = await withUsageAnalysisViewStats(files, sessionStats, {
+		workspaceFolderPaths: explicitWorkspaceFolders.length > 0 ? [...explicitWorkspaceFolders] : [process.cwd()],
+		extraWorkspaceFolders: explicitWorkspaceFolders,
+	});
 	return createUsageAnalysisPayload(stats, now);
 }
 

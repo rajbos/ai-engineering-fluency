@@ -2053,3 +2053,37 @@ test('normalizeEditorLabel: maps a renamed label to its current name and keeps t
 	assert.equal(normalizeEditorLabel('Copilot CLI'), 'Copilot CLI');
 	assert.equal(normalizeEditorLabel('constructor'), 'constructor');
 });
+
+test('addSessionToDailyStats: records the session id under every model it used, once', () => {
+	const map = new Map<string, DailyTokenStats>();
+	const modelUsage: ModelUsage = {
+		'claude-opus-4.6': { inputTokens: 600, outputTokens: 100, sessions: 0 },
+		'claude-opus-4.7': { inputTokens: 300, outputTokens: 100, sessions: 0 },
+	};
+	const session = { editorType: 'VS Code', tokens: 1100, interactions: 2, modelUsage, dailyFractions: { '2026-03-02': 1 }, file: '/tmp/s1.jsonl' };
+	addSessionToDailyStats(map, session);
+	addSessionToDailyStats(map, { ...session, file: '/tmp/s2.jsonl', modelUsage: { 'claude-opus-4.7': { inputTokens: 10, outputTokens: 0, sessions: 0 } } });
+	const day = map.get('2026-03-02')!;
+	const ids = day.modelSessionIds!;
+	assert.equal(ids['claude-opus-4.6'].length, 1);
+	assert.equal(ids['claude-opus-4.7'].length, 2);
+	assert.ok(ids['claude-opus-4.7'].includes(ids['claude-opus-4.6'][0]), 'the same opaque id for the session under both models');
+});
+
+test('addSessionToDailyStats: a session without a file records no model session ids', () => {
+	const map = new Map<string, DailyTokenStats>();
+	addSessionToDailyStats(map, { editorType: 'VS Code', tokens: 100, interactions: 1, modelUsage: { 'gpt-4o': { inputTokens: 100, outputTokens: 0, sessions: 0 } }, dailyFractions: { '2026-03-02': 1 } });
+	assert.equal(map.get('2026-03-02')!.modelSessionIds, undefined);
+});
+
+test('addSessionToDailyStats keeps a turn-only day (a prompt answered after midnight) without moving tokens onto it', () => {
+	const map = new Map<string, DailyTokenStats>();
+	addSessionToDailyStats(map, {
+		editorType: 'Claude Code', tokens: 100, interactions: 1, modelUsage: {},
+		dailyFractions: { '2026-12-01': 1 }, dailyInteractions: { '2026-11-30': 1 },
+		dailyModelUsage: { '2026-12-01': { 'claude-x': { inputTokens: 90, outputTokens: 10, sessions: 1 } } },
+	});
+	const days = sortedDailyStats(map);
+	assert.deepEqual(days.map(d => [d.date, d.tokens, d.interactions]), [['2026-11-30', 0, 1], ['2026-12-01', 100, 0]]);
+	assert.deepEqual(days[0].modelUsage, {});
+});

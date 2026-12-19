@@ -15,9 +15,9 @@
  *   - vscode-extension/src/webview/**\/*.ts (all webview UI code)
  *   - vscode-extension/src/backend/configPanel.ts, src/backend/teamServerConfigPanel.ts, and
  *     src/loadingHtml.ts (repo root) — whole files dedicated to building webview HTML outside src/webview/
- *   - vscode-extension/src/extension.ts, but only inside the `getXxxHtml`-style
+ *   - vscode-extension/src/extension.ts, src/panels/ and src/services/, but only inside the `getXxxHtml`-style
  *     methods that build webview HTML (`^get[A-Za-z0-9_]*Html$`) — the rest of
- *     that 13k-line file is extension-host code with its own l10n conventions
+ *     those files is extension-host code with its own l10n conventions
  *     already covered by the other two scripts.
  *   - vscode-extension/src/insightsEngine.ts, but only inside `INSIGHT_CATALOG`,
  *     and under a rule of its own (see scanInsightCatalog) rather than the
@@ -135,9 +135,14 @@ const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const extRoot = path.resolve(scriptDir, '..');
 const repoRoot = path.resolve(extRoot, '..');
 const webviewDir = path.join(extRoot, 'src', 'webview');
-const extensionTsPath = path.join(extRoot, 'src', 'extension.ts');
-// Whole files outside src/webview/ and extension.ts that are entirely dedicated to building
-// webview HTML (unlike extension.ts's mix of concerns, these don't need a method-name filter).
+/** Host-side code that builds webview HTML next to other concerns: only its `getXxxHtml` bodies are scanned. */
+function htmlMethodFiles() {
+	const src = path.join(extRoot, 'src');
+	const splitOut = ['panels', 'services'].map((dir) => path.join(src, dir)).filter((dir) => fs.existsSync(dir));
+	return [path.join(src, 'extension.ts'), ...splitOut.flatMap((dir) => collectFiles(dir, ['.ts']))];
+}
+// Whole files outside src/webview/ and htmlMethodFiles() that are entirely dedicated to building
+// webview HTML (unlike the mix of concerns there, these don't need a method-name filter).
 const EXTRA_FULL_SCAN_FILES = [
 	path.join(extRoot, 'src', 'backend', 'configPanel.ts'),
 	path.join(extRoot, 'src', 'backend', 'teamServerConfigPanel.ts'),
@@ -704,7 +709,7 @@ function walk(node, ctx) {
 	ts.forEachChild(node, (child) => walk(child, ctx));
 }
 
-/** Finds every `getXxxHtml`-style method/function body in `sourceFile` (used to scope extension.ts scanning). */
+/** Finds every `getXxxHtml`-style method/function body in `sourceFile` (used to scope htmlMethodFiles() scanning). */
 function findHtmlMethodBodies(sourceFile) {
 	const bodies = [];
 	function visit(node) {
@@ -830,7 +835,7 @@ function collectAllViolations() {
 	for (const file of EXTRA_FULL_SCAN_FILES) {
 		if (fs.existsSync(file)) { scanFile(file, allowlist, violations); }
 	}
-	scanFile(extensionTsPath, allowlist, violations, findHtmlMethodBodies);
+	for (const file of htmlMethodFiles()) { scanFile(file, allowlist, violations, findHtmlMethodBodies); }
 	scanInsightCatalog(insightsEnginePath, allowlist, violations);
 
 	// De-duplicate exact (file, offset, text) hits — the assignment-based and HTML-template-based
@@ -963,7 +968,7 @@ function annotate(level, { file, line, message }) {
 /** Webview bundle code (src/webview/**) must use the webview's own `localize()` helper (a different
  * runtime contract — string data passed in at panel-creation time, see the "Webview Localization"
  * section of vscode-extension.instructions.md) rather than the extension-host's `t()`; every other
- * scanned file (configPanel.ts, teamServerConfigPanel.ts, loadingHtml.ts, extension.ts) runs in the
+ * scanned file (configPanel.ts, teamServerConfigPanel.ts, loadingHtml.ts, extension.ts, panels/, services/) runs in the
  * extension host, where `t()` is correct. */
 export function localizationHintForFile(file) {
 	return file.startsWith('src/webview/')

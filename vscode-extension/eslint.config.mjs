@@ -22,11 +22,12 @@ const toPattern = (repoRel) => repoRel.startsWith("vscode-extension/")
     : "**/" + repoRel;
 const legacyAnyFiles = Object.keys(baselineRules["@typescript-eslint/no-explicit-any"] ?? {}).map(toPattern);
 
-// Files currently over the max-lines ceiling, pinned at their present size so no second
-// file can cross 6000. The numbers are exactly what `max-lines` reports (it skips blank lines
-// and comments, so they are lower than `wc -l`); there is deliberately no slack. Shrink these numbers as the files are decomposed; never raise them.
+// File-size ceiling, as `max-lines` counts (it skips blank lines and comments, so lower than `wc -l`).
+// extension.ts has its own, much lower one: it only wires panels (src/panels/) and services
+// (src/services/) together, and it was 10,868 lines before they were split out. The limit leaves
+// some room for wiring. When it is hit, move code to a panel or service instead of raising it.
 const MAX_LINES = 6000;
-const oversizedFiles = { "vscode-extension/src/extension.ts": 10868 };
+const fileCeilings = { "vscode-extension/src/extension.ts": 1600 };
 
 // Calls that stop the thread until the disk or another process answers. On the extension host that is
 // the thread handling every click in VS Code, for every extension.
@@ -123,14 +124,9 @@ export default [
         "max-depth": ["warn", 5],
         "max-lines-per-function": ["warn", 80],
 
-        // File-size ceiling. The per-function rules above are satisfied almost everywhere
-        // (extension.ts's methods pass max-lines-per-function apart from an explicit
-        // eslint-disable exemption), yet the file itself
-        // became enormous — proof that "every function is small" doesn't stop a file from
-        // becoming unmanageable. extension.ts is by far the largest file; the threshold isn't a
-        // target size. Run `pnpm run lint` for the current offenders. As extension.ts is decomposed
-        // (docs/adr/EXTENSION-TS-DECOMPOSITION.md) and other files are split, ratchet this
-        // number down rather than raising it to accommodate growth.
+        // The per-function rules above do not stop a file from growing: extension.ts reached 16,000
+        // lines while nearly every method passed them. Ratchet MAX_LINES down as files are split;
+        // run `pnpm run lint` for the current offenders.
         "max-lines": ["error", { max: MAX_LINES, skipBlankLines: true, skipComments: true }],
     },
 },
@@ -145,7 +141,7 @@ export default [
     files: ["**/cli/**/*.ts"],
     rules: { "@typescript-eslint/no-explicit-any": "warn" },
 },
-...Object.entries(oversizedFiles).map(([file, max]) => ({
+...Object.entries(fileCeilings).map(([file, max]) => ({
     files: [toPattern(file)],
     rules: { "max-lines": ["error", { max, skipBlankLines: true, skipComments: true }] },
 })),

@@ -4,6 +4,9 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { MistralVibeDataAccess } from '../mistralvibe';
+import { calculateEstimatedCost } from '../tokenEstimation';
+import type { ModelPricing } from '../types';
+import modelPricingData from '../modelPricing.json';
 
 /** Writes a synthetic meta.json (no real session data) and returns its path plus cleanup. */
 function writeMeta(meta: unknown): { metaPath: string; cleanup: () => void } {
@@ -88,7 +91,14 @@ function writeUnifiedSession(opts: {
 	journalLines?: unknown[];
 	chunkFiles?: Record<string, unknown>;
 	indexContextUsage?: unknown;
+	indexTokenUsage?: unknown;
 	indexModel?: string;
+	/** Written to generations/0000000000000001/projection-state.json as snapshot.session.tokenUsage. */
+	snapshotTokenUsage?: unknown;
+	/** Overrides the CURRENT pointer's generation name. */
+	currentGeneration?: string;
+	/** Written to listing-summary.json as entry.session.tokenUsage. */
+	listingTokenUsage?: unknown;
 }): { metaPath: string; cleanup: () => void } {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vibe-unified-'));
 	const sessionDir = path.join(root, 'logs', 'session', 'unified', opts.id);
@@ -99,7 +109,20 @@ function writeUnifiedSession(opts: {
 		end_time: '2026-11-04T16:46:59.862000+00:00',
 		config: { active_model: 'mistral-large-4-0-3' },
 	}));
-	fs.writeFileSync(path.join(sessionDir, 'CURRENT'), '{"generation":"0000000000000001"}');
+	fs.writeFileSync(path.join(sessionDir, 'CURRENT'), JSON.stringify({ generation: opts.currentGeneration ?? '0000000000000001' }));
+	if (opts.snapshotTokenUsage !== undefined) {
+		const genDir = path.join(sessionDir, 'generations', '0000000000000001');
+		fs.mkdirSync(genDir, { recursive: true });
+		fs.writeFileSync(path.join(genDir, 'projection-state.json'), JSON.stringify({
+			snapshot: { session: { tokenUsage: opts.snapshotTokenUsage, contextUsage: { inputTokens: 1, outputTokens: 1 } } },
+		}));
+	}
+	if (opts.listingTokenUsage !== undefined) {
+		fs.writeFileSync(path.join(sessionDir, 'listing-summary.json'), JSON.stringify({
+			summary_version: 1,
+			entry: { session_id: opts.id, session: { tokenUsage: opts.listingTokenUsage, contextUsage: { inputTokens: 2, outputTokens: 2 } } },
+		}));
+	}
 	if (opts.chunkFiles) {
 		const chunksDir = path.join(sessionDir, 'chunks');
 		fs.mkdirSync(chunksDir, { recursive: true });
@@ -113,13 +136,13 @@ function writeUnifiedSession(opts: {
 			opts.journalLines.map(l => JSON.stringify(l)).join('\n') + '\n',
 		);
 	}
-	if (opts.indexContextUsage !== undefined || opts.indexModel !== undefined) {
+	if (opts.indexContextUsage !== undefined || opts.indexTokenUsage !== undefined || opts.indexModel !== undefined) {
 		fs.writeFileSync(
 			path.join(root, 'logs', 'session', 'unified', '.session-index.json'),
 			JSON.stringify({ catalog_version: 1, entries: [{
 				identity: { session_id: opts.id },
 				metadata: { active_model: opts.indexModel },
-				session: { contextUsage: opts.indexContextUsage },
+				session: { contextUsage: opts.indexContextUsage, tokenUsage: opts.indexTokenUsage },
 			}] }),
 		);
 	}
@@ -132,10 +155,12 @@ function writeUnifiedSession(opts: {
 	} };
 }
 
-/** A projection_delta record whose set_envelope op carries a cumulative contextUsage. */
-function envelopeDelta(contextUsage: unknown): unknown {
+/** A projection_delta record whose set_envelope op carries a contextUsage (and optionally a cumulative tokenUsage). */
+function envelopeDelta(contextUsage: unknown, tokenUsage?: unknown): unknown {
+	const session: Record<string, unknown> = { id: 's', contextUsage };
+	if (tokenUsage !== undefined) { session.tokenUsage = tokenUsage; }
 	return { type: 'projection_delta', payload: { delta: [
-		{ op: 'set_envelope', state: { session: { id: 's', contextUsage } } },
+		{ op: 'set_envelope', state: { session } },
 	], watermark: 1 } };
 }
 
@@ -160,7 +185,7 @@ test('discoverSessions: finds legacy session_* dirs and unified/<uuid> dirs unde
 	}
 });
 
-test('unified session: tokens and model usage come from the journal set_envelope contextUsage', async () => {
+test('unified session (older layout, no tokenUsage): tokens and model usage come from the journal set_envelope contextUsage', async () => {
 	const { metaPath, cleanup } = writeUnifiedSession({
 		id: 'aaaa1111-0000-0000-0000-000000000000',
 		journalLines: [
@@ -177,7 +202,7 @@ test('unified session: tokens and model usage come from the journal set_envelope
 	} finally { cleanup(); }
 });
 
-test('unified session: falls back to .session-index.json when the journal carries no usage', async () => {
+test('unified session (older layout, no tokenUsage): falls back to .session-index.json contextUsage', async () => {
 	const { metaPath, cleanup } = writeUnifiedSession({
 		id: 'bbbb2222-0000-0000-0000-000000000000',
 		journalLines: [envelopeDelta(null)],
@@ -190,6 +215,78 @@ test('unified session: falls back to .session-index.json when the journal carrie
 		assert.equal(usage['mistral-large-4-0-3'].inputTokens, 19733);
 		assert.equal(usage['mistral-large-4-0-3'].cachedReadTokens, 512);
 	} finally { cleanup(); }
+});
+
+const CUMULATIVE = { cachedInputTokens: 900_000, inputTokens: 1_000_000, outputTokens: 5_000, totalTokens: 1_005_000 };
+const CONTEXT_FILL = { cachedInputTokens: 40_000, inputTokens: 50_000, outputTokens: 100, totalTokens: 50_100 };
+
+test('unified session: cumulative journal tokenUsage wins over the context-window contextUsage', async () => {
+	const { metaPath, cleanup } = writeUnifiedSession({
+		id: 'dddd4444-0000-0000-0000-000000000000',
+		journalLines: [
+			envelopeDelta(null, null),
+			envelopeDelta({ inputTokens: 10, outputTokens: 1 }, { cachedInputTokens: 0, inputTokens: 10, outputTokens: 1, totalTokens: 11 }),
+			envelopeDelta(CONTEXT_FILL, CUMULATIVE),
+			// A later envelope with only a context fill (e.g. right after compaction) must not hide the cumulative total.
+			envelopeDelta({ inputTokens: 3, outputTokens: 0 }),
+		],
+		indexTokenUsage: { inputTokens: 7, outputTokens: 7 },
+	});
+	try {
+		assert.deepEqual(await da.getTokensFromSession(metaPath), { tokens: 1_005_000, thinkingTokens: 0 });
+		assert.deepEqual((await da.getModelUsage(metaPath))['mistral-large-4-0-3'], {
+			inputTokens: 1_000_000, outputTokens: 5_000, cachedReadTokens: 900_000, sessions: 0,
+		});
+	} finally { cleanup(); }
+});
+
+test('unified session: journal without tokenUsage reads the current generation projection-state snapshot', async () => {
+	const { metaPath, cleanup } = writeUnifiedSession({
+		id: 'eeee5555-0000-0000-0000-000000000000',
+		journalLines: [envelopeDelta(CONTEXT_FILL)],
+		snapshotTokenUsage: CUMULATIVE,
+		listingTokenUsage: { inputTokens: 8, outputTokens: 8 },
+		indexTokenUsage: { inputTokens: 9, outputTokens: 9 },
+	});
+	try {
+		assert.deepEqual(await da.getTokensFromSession(metaPath), { tokens: 1_005_000, thinkingTokens: 0 });
+		assert.equal((await da.getModelUsage(metaPath))['mistral-large-4-0-3'].cachedReadTokens, 900_000);
+	} finally { cleanup(); }
+});
+
+test('unified session: a CURRENT generation that is not a sequence number is never followed', async () => {
+	const { metaPath, cleanup } = writeUnifiedSession({
+		id: 'ffff6666-0000-0000-0000-000000000000',
+		snapshotTokenUsage: { inputTokens: 1, outputTokens: 1 },
+		// Resolves to the fixture's real snapshot ({1,1}), so following it would fail the assertion.
+		currentGeneration: '../generations/0000000000000001',
+		listingTokenUsage: CUMULATIVE,
+	});
+	try {
+		assert.deepEqual(await da.getTokensFromSession(metaPath), { tokens: 1_005_000, thinkingTokens: 0 });
+	} finally { cleanup(); }
+});
+
+test('unified session: falls back to listing-summary.json tokenUsage, then the index tokenUsage', async () => {
+	const listing = writeUnifiedSession({
+		id: 'abab7777-0000-0000-0000-000000000000',
+		listingTokenUsage: CUMULATIVE,
+		indexTokenUsage: { inputTokens: 9, outputTokens: 9 },
+		indexContextUsage: CONTEXT_FILL,
+	});
+	try {
+		assert.deepEqual(await da.getTokensFromSession(listing.metaPath), { tokens: 1_005_000, thinkingTokens: 0 });
+	} finally { listing.cleanup(); }
+	const index = writeUnifiedSession({
+		id: 'cdcd8888-0000-0000-0000-000000000000',
+		journalLines: [envelopeDelta(CONTEXT_FILL)],
+		indexTokenUsage: CUMULATIVE,
+		indexContextUsage: CONTEXT_FILL,
+	});
+	try {
+		assert.deepEqual(await da.getTokensFromSession(index.metaPath), { tokens: 1_005_000, thinkingTokens: 0 });
+		assert.equal((await da.getModelUsage(index.metaPath))['mistral-large-4-0-3'].inputTokens, 1_000_000);
+	} finally { index.cleanup(); }
 });
 
 test('unified session: no usage anywhere yields zero tokens and empty model usage', async () => {
@@ -501,4 +598,21 @@ test('getChildCounts: counts subsessions per parent from parent_session_id acros
 		assert.equal(counts.size, 1);
 		assert.deepEqual(await da.getChildCounts([]), new Map());
 	});
+});
+
+// Vibe Desktop records Mistral 5 models as mistral-5-0-*; Mistral's pricing page calls them
+// mistral-5-*. Without an entry under the id Vibe writes, these sessions cost $0.
+test('modelPricing: Mistral 5 Nano and Flash are priced under both the Vibe and the API ids', () => {
+	const pricing = (modelPricingData as unknown as { pricing: Record<string, ModelPricing> }).pricing;
+	const usage = { inputTokens: 3_000_000, outputTokens: 100_000, cachedReadTokens: 2_000_000, sessions: 1 };
+	const expected: Record<string, number> = {
+		// 1M uncached × input + 2M cached × cached rate + 0.1M × output
+		'mistral-5-0-nano': 0.105 + 2 * 0.0125 + 0.1 * 0.3,
+		'mistral-5-nano': 0.105 + 2 * 0.0125 + 0.1 * 0.3,
+		'mistral-5-0-flash': 0.21 + 2 * 0.025 + 0.1 * 0.6,
+		'mistral-5-flash': 0.21 + 2 * 0.025 + 0.1 * 0.6,
+	};
+	for (const [model, cost] of Object.entries(expected)) {
+		assert.ok(Math.abs(calculateEstimatedCost({ [model]: usage }, pricing) - cost) < 1e-9, model);
+	}
 });

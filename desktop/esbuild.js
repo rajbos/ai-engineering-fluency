@@ -10,6 +10,7 @@ const watchMode = process.argv.includes('--watch');
 const WEBVIEW_BUNDLES = [
   'details.js', 'environmental.js', 'chart.js', 'usage.js',
   'diagnostics.js', 'maturity.js', 'fluency-level-viewer.js', 'efficiency.js',
+  'work-items.js', 'repo-heatmap.js',
 ];
 
 async function main() {
@@ -54,6 +55,7 @@ async function main() {
       // Runs in an Electron utilityProcess (see jobProtocol.ts); sql-wasm.wasm sits next to it.
       esbuild.build({ ...sharedNodeOptions, entryPoints: ['src/jobWorker.ts'], outfile: 'dist/jobWorker.js' }),
       esbuild.build({ ...sandboxedPreloadOptions, entryPoints: ['src/teamServerPreload.ts'], outfile: 'dist/teamServerPreload.js' }),
+      esbuild.build({ ...sandboxedPreloadOptions, entryPoints: ['src/aboutPreload.ts'], outfile: 'dist/aboutPreload.js' }),
     ]);
     console.log(`Desktop built (${production ? 'production' : 'development'})`);
     return;
@@ -102,14 +104,15 @@ async function main() {
     },
   };
 
-  const [mainCtx, preloadCtx, teamServerPreloadCtx] = await Promise.all([
+  const [mainCtx, preloadCtx, jobWorkerCtx, teamServerPreloadCtx, aboutPreloadCtx] = await Promise.all([
     esbuild.context({ ...sharedNodeOptions, entryPoints: ['src/main.ts'], outfile: 'dist/main.js', plugins: [rebuildPlugin] }),
     esbuild.context({ ...sandboxedPreloadOptions, entryPoints: ['src/preload.ts'], outfile: 'dist/preload.js', plugins: [rebuildPlugin] }),
     esbuild.context({ ...sharedNodeOptions, entryPoints: ['src/jobWorker.ts'], outfile: 'dist/jobWorker.js', plugins: [rebuildPlugin] }),
     esbuild.context({ ...sandboxedPreloadOptions, entryPoints: ['src/teamServerPreload.ts'], outfile: 'dist/teamServerPreload.js', plugins: [rebuildPlugin] }),
+    esbuild.context({ ...sandboxedPreloadOptions, entryPoints: ['src/aboutPreload.ts'], outfile: 'dist/aboutPreload.js', plugins: [rebuildPlugin] }),
   ]);
 
-  await Promise.all([mainCtx.watch(), preloadCtx.watch(), teamServerPreloadCtx.watch()]);
+  await Promise.all([mainCtx.watch(), preloadCtx.watch(), jobWorkerCtx.watch(), teamServerPreloadCtx.watch(), aboutPreloadCtx.watch()]);
   console.log('[watch] watching src/ for changes — Ctrl+C to stop');
 }
 
@@ -180,6 +183,12 @@ function copyStaticAssets(distDir, webviewDir) {
     fs.copyFileSync(iconSrc, path.join(distDir, 'tray-icon.png'));
     console.log('Copied tray-icon.png');
   }
+
+  // About uses the higher-resolution installer logo. Like the tray icon, it
+  // must live under dist/ because packaged apps only ship dist/**.
+  const aboutIconSrc = path.join(__dirname, 'assets', 'icon.png');
+  fs.copyFileSync(aboutIconSrc, path.join(distDir, 'about-logo.png'));
+  console.log('Copied about-logo.png');
 }
 
 main().catch((err) => {

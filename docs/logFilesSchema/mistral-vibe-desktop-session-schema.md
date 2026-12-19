@@ -77,7 +77,7 @@ One JSON record per line, hash-chained (`previous_record_sha256` / `record_sha25
 |---|---|
 | `append_entry` | appends a projection `entry` (see below) |
 | `replace_entry` | replaces the projection entry with the same `entry.id` (e.g. an `effect` going from `running` to its settled `state.outputText` / `outcome`) |
-| `set_envelope` | sets `state.session.contextUsage` — **cumulative** token usage for the whole session: `{inputTokens, outputTokens, cachedInputTokens, totalTokens}`. The latest non-null value in the journal (scanned newest-first) is the session total, including for a running session |
+| `set_envelope` | sets `state.session.tokenUsage` — **cumulative** token usage of every model call in the session — and `state.session.contextUsage` — only the **current context-window fill** (the last call's prompt; equals meta.json `context_tokens` and drops after compaction). Both are `{inputTokens, outputTokens, cachedInputTokens, totalTokens}`. The latest non-null `tokenUsage` in the journal (scanned newest-first) is the session total, including for a running session. Older store versions wrote only `contextUsage` |
 
 ### Projection entries
 
@@ -103,19 +103,30 @@ skips. Entries are deduplicated by `id` across chunks and journal.
 - `identity`: `{session_id, root_session_id, parent_session_id, kind, depth}`
 - `key`: `{current_sha256, journal_path, journal_mtime_ns, journal_size}`
 - `metadata`: `{active_model, agent_name, approval_policy, cwd, origin_cwd, reasoning_effort, hook_bindings, …}`
-- `session`: `{id, contextUsage {cachedInputTokens, inputTokens, outputTokens, totalTokens}, createdAt, updatedAt, preview, status, title, titleSource, tokenUsage}`
+- `session`: `{id, tokenUsage, contextUsage, createdAt, updatedAt, preview, status, title, titleSource}` (both usage objects `{cachedInputTokens, inputTokens, outputTokens, totalTokens}`)
 
-Used as the **fallback** for token totals when the journal carries no `set_envelope` usage
-(matched by `identity.session_id`).
+Used as a **fallback** for token totals (matched by `identity.session_id`). Not every session
+has an entry.
+
+## Per-session token snapshots
+
+- `generations/<CURRENT.generation>/projection-state.json` → `snapshot.session.{tokenUsage, contextUsage}` as of that checkpoint
+- `listing-summary.json` → `entry.session.{tokenUsage, contextUsage}`
+
+A journal segment written after a checkpoint can hold no `set_envelope` at all, so these carry
+the totals for idle sessions.
 
 ## What the parser reads (summary)
 
 - `meta.json` → timestamps, title, model, workspace directory, `runtime_path` (desktop label)
-- journal `set_envelope` (newest first) → cumulative `contextUsage` → `inputTokens` /
-  `outputTokens` / `cachedReadTokens` (cached is already included in input; clamped)
+- cumulative `tokenUsage` → `inputTokens` / `outputTokens` / `cachedReadTokens` (cached is
+  already included in input; clamped), from the first source that has it: journal
+  `set_envelope` (newest first), the current generation's `projection-state.json`,
+  `listing-summary.json`, `.session-index.json`. Older layouts without `tokenUsage` fall back to
+  `contextUsage` from the journal, then the index
 - journal + chunks projection entries → messages/turns/tool calls; `core_input`
   `user_message` records → live user turns and the interaction count (non-injected only)
-- `.session-index.json` → token-usage fallback
+- `.session-index.json` → token-usage fallback (`tokenUsage`, then `contextUsage`)
 
 ## Drift detection
 

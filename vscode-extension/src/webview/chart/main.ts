@@ -8,6 +8,7 @@ import { createPeriodSelector, PERIOD_LABELS as TIME_WINDOW_LABELS } from '../sh
 import { getCurrentPeriodFraction, computeProjectionExtra } from './projectionUtils';
 import { createViewStateManager } from '../shared/viewState';
 import { applyWebviewLocale } from '../shared/webviewLocale';
+import { localize } from '../shared/localization';
 import type { ChartDataPayload, ChartDataset, ChartPeriodData, ChartTimeWindow } from '../../../../src/types';
 import { filterPeriodByTimeWindow } from './timeWindowFilter';
 import { computeEditorTotals, OTHER_EDITOR_CARD_ID, splitEditorCards } from './editorCards';
@@ -93,12 +94,20 @@ let pendingPeriod: ChartPeriod | null = null;
 type DisplayMode = 'actual' | 'rolling';
 let currentDisplayMode: DisplayMode = 'actual';
 
+/** How the By Model split groups its series: one per model, or one per model family (e.g. "Claude Opus"). */
+type ModelGrouping = 'model' | 'family';
+let currentModelGrouping: ModelGrouping = 'model';
+/** Whether the payload has model-family series; an older CLI (Visual Studio, JetBrains) may not send them. */
+let modelFamiliesAvailable = false;
+
 type ChartWebviewState = {
 	period: ChartPeriod;
 	timeWindow: ChartTimeWindow;
 	metric: ChartMetric;
 	split: ChartSplit;
 	displayMode: DisplayMode;
+	/** By Model split: per model or per model family. */
+	modelGrouping?: ModelGrouping;
 	/** Whether the per-editor breakdown cards under the Summary section are collapsed. */
 	editorListCollapsed: boolean;
 	/** Editor the chart is filtered to, or null for all editors. */
@@ -113,6 +122,7 @@ const chartState = createViewStateManager<ChartWebviewState>(vscode, {
 	metric: 'tokens',
 	split: 'total',
 	displayMode: 'actual',
+	modelGrouping: 'model',
 	editorListCollapsed: false,
 	editorFilter: null,
 });
@@ -120,7 +130,7 @@ const chartState = createViewStateManager<ChartWebviewState>(vscode, {
 let editorListCollapsed = false;
 
 function saveWebviewState(): void {
-	chartState.save({ period: currentPeriod, timeWindow: currentTimeWindow, metric: currentMetric, split: currentSplit, displayMode: currentDisplayMode, editorListCollapsed, editorFilter: currentEditorFilter });
+	chartState.save({ period: currentPeriod, timeWindow: currentTimeWindow, metric: currentMetric, split: currentSplit, displayMode: currentDisplayMode, modelGrouping: currentModelGrouping, editorListCollapsed, editorFilter: currentEditorFilter });
 }
 
 const ROLLING_WINDOW: Record<ChartPeriod, number> = { day: 7, week: 4, month: 3 };
@@ -141,7 +151,7 @@ function getRollingLabel(): string {
 
 function getSessionsChartTitle(): string {
 	switch (currentSplit) {
-		case 'model': return 'Sessions by Model';
+		case 'model': return currentModelGrouping === 'family' ? 'Sessions by Model Family' : 'Sessions by Model';
 		case 'editor': return 'Sessions by Editor';
 		case 'provider': return 'Sessions by Provider';
 		default: {
@@ -157,22 +167,23 @@ function getChartTitle(): string {
 	return currentEditorFilter ? `${title} – ${currentEditorFilter}` : title;
 }
 
+/** "Est. Cost", or "Est. Cost by …" for the splits that have a cost breakdown. */
+function getCostSplitTitle(): string {
+	switch (currentSplit) {
+		case 'model': return currentModelGrouping === 'family' ? 'Est. Cost by Model Family' : 'Est. Cost by Model';
+		case 'editor': return 'Est. Cost by Editor';
+		case 'provider': return 'Est. Cost by Provider';
+		default: return 'Est. Cost';
+	}
+}
+
 function getBaseChartTitle(): string {
 	const periodMeta = PERIOD_LABELS[currentPeriod];
 	if (currentMetric === 'sessions') {
 		return getSessionsChartTitle();
 	}
 	if (currentMetric === 'cost') {
-		let titleText: string;
-		if (currentSplit === 'model') {
-			titleText = periodMeta.costTitle.replace('Est. Cost', 'Est. Cost by Model');
-		} else if (currentSplit === 'editor') {
-			titleText = periodMeta.costTitle.replace('Est. Cost', 'Est. Cost by Editor');
-		} else if (currentSplit === 'provider') {
-			titleText = periodMeta.costTitle.replace('Est. Cost', 'Est. Cost by Provider');
-		} else {
-			titleText = periodMeta.costTitle;
-		}
+		let titleText = periodMeta.costTitle.replace('Est. Cost', getCostSplitTitle());
 		if (currentDisplayMode === 'rolling' && currentSplit === 'total') {
 			titleText += ` (${getRollingLabel()})`;
 		}
@@ -200,6 +211,7 @@ function getWindowPeriodData(data: InitialChartData): ChartPeriodData {
 			tokensData: data.tokensData,
 			sessionsData: data.sessionsData,
 			modelDatasets: data.modelDatasets,
+			modelFamilyDatasets: data.modelFamilyDatasets,
 			editorDatasets: data.editorDatasets,
 			repositoryDatasets: data.repositoryDatasets,
 			periodCount: data.dailyCount,
@@ -368,6 +380,56 @@ function buildSplitControl(): HTMLElement {
 	return group;
 }
 
+/** Model / Family sub-toggle for the By Model split; hidden for every other split. */
+function buildModelGroupingControl(data: InitialChartData): HTMLElement {
+	modelFamiliesAvailable = getWindowPeriodData(data).modelFamilyDatasets !== undefined;
+	// A Family choice restored from saved state can't apply without family series (an older CLI):
+	// fall back to Model so the titles and the hidden toggle agree with the series shown.
+	if (!modelFamiliesAvailable) { currentModelGrouping = 'model'; }
+	const group = el('div', `control-group${isModelGroupingShown() ? '' : ' hidden'}`);
+	group.id = 'model-grouping';
+	group.append(el('span', 'control-label', localize('chart.modelGrouping.label')));
+	const mk = (grouping: ModelGrouping, label: string, tooltip: string) => {
+		const btn = el('button', `toggle${currentModelGrouping === grouping ? ' active' : ''}`, label);
+		btn.id = `model-grouping-${grouping}`;
+		btn.setAttribute('aria-pressed', String(currentModelGrouping === grouping));
+		btn.title = tooltip;
+		return btn;
+	};
+	group.append(
+		mk('model', localize('chart.modelGrouping.model'), localize('chart.modelGrouping.model.tooltip')),
+		mk('family', localize('chart.modelGrouping.family'), localize('chart.modelGrouping.family.tooltip')),
+	);
+	return group;
+}
+
+function isModelGroupingShown(): boolean {
+	return currentSplit === 'model' && modelFamiliesAvailable;
+}
+
+function syncModelGroupingControl(): void {
+	document.getElementById('model-grouping')?.classList.toggle('hidden', !isModelGroupingShown());
+	(['model', 'family'] as const).forEach(grouping => {
+		const btn = document.getElementById(`model-grouping-${grouping}`);
+		btn?.classList.toggle('active', currentModelGrouping === grouping);
+		btn?.setAttribute('aria-pressed', String(currentModelGrouping === grouping));
+	});
+}
+
+async function switchModelGrouping(grouping: ModelGrouping, data: InitialChartData): Promise<void> {
+	if (currentModelGrouping === grouping) { return; }
+	currentModelGrouping = grouping;
+	saveWebviewState();
+	syncModelGroupingControl();
+	updateSummaryCards(data);
+	await reinitChart(data);
+}
+
+/** True when the By Model split shows families and the payload carries family series (older hosts don't). */
+function useModelFamilies(familyDatasets: ChartDataset[] | undefined): familyDatasets is ChartDataset[] {
+	return currentModelGrouping === 'family' && familyDatasets !== undefined;
+}
+
 function buildRollingControl(): HTMLElement {
 	const group = el('div', 'control-group');
 	const rollingApplicable = currentSplit === 'total' && currentMetric !== 'output';
@@ -387,7 +449,7 @@ function buildChartControls(data: InitialChartData): HTMLElement {
 	metricRow.append(buildMetricControl(data));
 
 	const splitRow = el('div', 'chart-controls-row split-row');
-	splitRow.append(buildSplitControl());
+	splitRow.append(buildSplitControl(), buildModelGroupingControl(data));
 
 	controls.append(scopeRow, metricRow, splitRow);
 	return controls;
@@ -690,6 +752,10 @@ function wireInteractions(data: InitialChartData): void {
 
 	const rollingToggle = document.getElementById('view-rolling');
 	rollingToggle?.addEventListener('click', () => { void switchDisplayMode(data); });
+
+	(['model', 'family'] as const).forEach(grouping => {
+		document.getElementById(`model-grouping-${grouping}`)?.addEventListener('click', () => { void switchModelGrouping(grouping, data); });
+	});
 }
 
 async function setupChart(canvas: HTMLCanvasElement, data: InitialChartData): Promise<void> {
@@ -857,6 +923,7 @@ function setActiveSplit(split: ChartSplit): void {
 		if (!btn) { return; }
 		btn.classList.toggle('active', id === `split-${normalized}`);
 	});
+	syncModelGroupingControl();
 }
 
 function updateSplitButtonStates(): void {
@@ -934,7 +1001,10 @@ function buildBaseOptions(c: ChartColors, periodsReady: boolean) {
 }
 
 function resolveSessionsDatasets(view: string, period: ChartPeriodData): ModelDataset[] | undefined {
-	if (view === 'sessions-model') { return period.modelSessionsDatasets ?? period.modelDatasets; }
+	if (view === 'sessions-model') {
+		if (useModelFamilies(period.modelFamilySessionsDatasets)) { return period.modelFamilySessionsDatasets; }
+		return period.modelSessionsDatasets ?? period.modelDatasets;
+	}
 	if (view === 'sessions-editor') { return period.editorSessionsDatasets ?? period.editorDatasets; }
 	if (view === 'sessions-provider') { return period.providerSessionsDatasets ?? period.billingGroupCostDatasets ?? []; }
 	return undefined;
@@ -1059,7 +1129,8 @@ function buildCostEditorViewConfig(period: ChartPeriodData, baseOptions: ReturnT
 }
 
 function buildCostModelViewConfig(period: ChartPeriodData, baseOptions: ReturnType<typeof buildBaseOptions>, c: ChartColors): ChartConfig {
-	return buildStackedCostViewConfig((period.modelCostDatasets ?? []) as ModelDataset[], period.labels, baseOptions, c) as ChartConfig;
+	const datasets = useModelFamilies(period.modelFamilyCostDatasets) ? period.modelFamilyCostDatasets : (period.modelCostDatasets ?? []);
+	return buildStackedCostViewConfig(datasets as ModelDataset[], period.labels, baseOptions, c) as ChartConfig;
 }
 
 function buildCostViewConfig(period: ChartPeriodData, baseOptions: ReturnType<typeof buildBaseOptions>, c: ChartColors, monthlyBudget = 0): ChartConfig {
@@ -1243,7 +1314,7 @@ function refreshHeatmapView(data: InitialChartData): void {
 
 function buildStackedViewConfig(view: string, period: ChartPeriodData, baseOptions: ReturnType<typeof buildBaseOptions>, c: ChartColors): ChartConfig {
 	const datasets = view === 'model'
-		? period.modelDatasets
+		? (useModelFamilies(period.modelFamilyDatasets) ? period.modelFamilyDatasets : period.modelDatasets)
 		: view === 'repository'
 			? period.repositoryDatasets
 			: view === 'task' || view === 'taskCategory'
@@ -1357,6 +1428,7 @@ function applyHostInitialState(initialData: InitialChartData): void {
 /** Restores an existing panel's toggles from its saved webview state, migrating the legacy `view` key. */
 function applySavedChartState(saved: ReturnType<typeof chartState.restore>): void {
 	currentDisplayMode = saved.displayMode ?? 'actual';
+	currentModelGrouping = saved.modelGrouping === 'family' ? 'family' : 'model';
 	applySelection(resolveSavedSelection(saved));
 }
 

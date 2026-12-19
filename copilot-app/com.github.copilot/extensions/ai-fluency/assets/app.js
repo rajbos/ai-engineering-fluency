@@ -68,12 +68,18 @@ const SPLITS = [
     ["repository", "By Repository"],
 ];
 
+// The By Model split's grouping: one series per model, or one per model family (e.g. "Claude Opus").
+const MODEL_GROUPINGS = [
+    ["model", "Model", "One series per model, e.g. Claude Opus 4.6 and Claude Opus 4.7 separately"],
+    ["family", "Family", "One series per model family, e.g. every Claude Opus version together"],
+];
+
 const stored = (key, allowed, fallback) => {
     const value = localStorage.getItem(`ai-fluency.${key}`);
     return allowed.includes(value) ? value : fallback;
 };
 const storedFlag = (key) => localStorage.getItem(`ai-fluency.${key}`) === "true";
-const PERSISTED = ["tab", "period", "range", "sort", "chartPeriod", "chartMetric", "chartSplit", "chartRolling", "editorCardsCollapsed"];
+const PERSISTED = ["tab", "period", "range", "sort", "chartPeriod", "chartMetric", "chartSplit", "chartModelGrouping", "chartRolling", "editorCardsCollapsed"];
 const ui = {
     tab: stored("tab", TABS, "overview"),
     period: stored("period", COLUMN_PICKER.map((p) => p[0]), "today"),
@@ -85,6 +91,7 @@ const ui = {
     chartPeriod: stored("chartPeriod", CHART_PERIODS.map((p) => p[0]), "day"),
     chartMetric: stored("chartMetric", METRICS.map((m) => m[0]), "tokens"),
     chartSplit: stored("chartSplit", SPLITS.map((s) => s[0]), "total"),
+    chartModelGrouping: stored("chartModelGrouping", MODEL_GROUPINGS.map((g) => g[0]), "model"),
     chartRolling: storedFlag("chartRolling"),
     editorCardsCollapsed: storedFlag("editorCardsCollapsed"),
     hiddenSeries: new Set(),
@@ -463,7 +470,13 @@ function projectionExtra(values, period, fetchedAt) {
     return actual / fraction - actual;
 }
 
-const splitSeries = (period, metric, split) => (split === "total" ? null : (period.splits?.[metric]?.[split] ?? null));
+/** True when the By Model split shows families and this snapshot has family series (older CLIs don't send them). */
+const showsModelFamilies = (period, metric, split) => split === "model" && ui.chartModelGrouping === "family" && Boolean(period.splits?.[metric]?.modelFamily);
+const splitSeries = (period, metric, split) => {
+    if (split === "total") return null;
+    const key = showsModelFamilies(period, metric, split) ? "modelFamily" : split;
+    return period.splits?.[metric]?.[key] ?? null;
+};
 
 /** The stored choices, falling back to what this snapshot can actually show. */
 function chartSelection(charts) {
@@ -474,9 +487,9 @@ function chartSelection(charts) {
     return { periodKey, period, metric, split, rolling: ui.chartRolling && split === "total", meta: PERIOD_META[periodKey] };
 }
 
-function chartTitle({ meta, metric, split, rolling }) {
+function chartTitle({ period, meta, metric, split, rolling }) {
     const name = { tokens: "Token Usage", cost: "Est. Cost", sessions: "Sessions" }[metric];
-    const by = split === "total" ? "" : ` by ${cap(split)}`;
+    const by = split === "total" ? "" : showsModelFamilies(period, metric, split) ? " by Model Family" : ` by ${cap(split)}`;
     return `${name}${by} – ${meta.window}${rolling ? ` (${meta.rolling}-${meta.unit} rolling avg)` : ""}`;
 }
 
@@ -803,6 +816,14 @@ function chartControls(charts, { period, periodKey, metric, split, meta }) {
                     toggle(`split:${s}`, label, s === split, () => pick({ chartSplit: s }), hasSplit(s) ? { title: s === "total" ? null : "Click a name in the legend to hide its data" } : { disabled: true, title: `No per-${s} ${metric} data from the CLI` }),
                 ),
             ),
+            split === "model" &&
+                Boolean(period.splits?.[metric]?.modelFamily) && [
+                    h("div", { class: "control-group-separator", "aria-hidden": "true" }),
+                    group(
+                        "Group:",
+                        MODEL_GROUPINGS.map(([g, label, title]) => toggle(`model-grouping:${g}`, label, g === ui.chartModelGrouping, () => pick({ chartModelGrouping: g }), { title })),
+                    ),
+                ],
         ),
     );
 }

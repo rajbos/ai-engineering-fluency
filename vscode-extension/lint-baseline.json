@@ -12,7 +12,7 @@
 			"src/adapters/openCodeAdapter.ts": 2,
 			"src/adapters/piAdapter.ts": 13,
 			"src/adapters/visualStudioAdapter.ts": 8,
-			"src/claudecode.ts": 11,
+			"src/claudecode.ts": 10,
 			"src/claudedesktop.ts": 7,
 			"src/cline.ts": 2,
 			"src/continue.ts": 10,
@@ -52,8 +52,24 @@
 			"vscode-extension/src/backend/services/syncService.ts": 4,
 			"vscode-extension/src/backend/settings.ts": 1,
 			"vscode-extension/src/backend/teamServerConfigPanel.ts": 1,
-			"vscode-extension/src/extension.ts": 171,
+			"vscode-extension/src/commands/backendSetup.ts": 3,
+			"vscode-extension/src/extension.ts": 8,
 			"vscode-extension/src/githubPrService.ts": 7,
+			"vscode-extension/src/panels/chartPanel.ts": 1,
+			"vscode-extension/src/panels/dashboardPanel.ts": 58,
+			"vscode-extension/src/panels/diagnosticsPanel.ts": 16,
+			"vscode-extension/src/panels/logViewerPanel.ts": 4,
+			"vscode-extension/src/panels/maturityPanel.ts": 6,
+			"vscode-extension/src/panels/usageAnalysisPanel.ts": 4,
+			"vscode-extension/src/services/diagnosticReportBuilder.ts": 2,
+			"vscode-extension/src/services/githubAccountService.ts": 14,
+			"vscode-extension/src/services/insightsService.ts": 1,
+			"vscode-extension/src/services/localViewRegressionRunner.ts": 10,
+			"vscode-extension/src/services/periodStatsService.ts": 2,
+			"vscode-extension/src/services/repoHygieneService.ts": 2,
+			"vscode-extension/src/services/sessionLogReader.ts": 34,
+			"vscode-extension/src/services/usageStatsService.ts": 1,
+			"vscode-extension/src/services/worktreeService.ts": 5,
 			"vscode-extension/src/types/jsdom.d.ts": 2,
 			"vscode-extension/src/types/json.d.ts": 2,
 			"vscode-extension/src/utils/clipboard.ts": 1,
@@ -70,7 +86,10 @@
 			"src/utils/readOnlySqlite.ts": 1,
 			"src/utils/sqliteWal.ts": 2,
 			"vscode-extension/src/backend/integration.ts": 2,
-			"vscode-extension/src/extension.ts": 10
+			"vscode-extension/src/extension.ts": 6,
+			"vscode-extension/src/panels/diagnosticsPanel.ts": 1,
+			"vscode-extension/src/services/diagnosticReportBuilder.ts": 1,
+			"vscode-extension/src/services/serverMemoriesService.ts": 2
 		},
 		"@typescript-eslint/no-unsafe-function-type": {
 			"vscode-extension/src/utils/processHandlerGuard.ts": 5
@@ -83,7 +102,11 @@
 			"src/windsurf.ts": 3,
 			"src/workspaceHelpers.ts": 1,
 			"vscode-extension/src/backend/commands.ts": 1,
-			"vscode-extension/src/extension.ts": 7,
+			"vscode-extension/src/commands/backendSetup.ts": 1,
+			"vscode-extension/src/extension.ts": 1,
+			"vscode-extension/src/services/localViewRegressionRunner.ts": 1,
+			"vscode-extension/src/services/repoHygieneService.ts": 2,
+			"vscode-extension/src/services/usageStatsService.ts": 2,
 			"vscode-extension/src/webview/maturity/main.ts": 1,
 			"vscode-extension/src/webview/usage/main.ts": 1
 		},
@@ -95,12 +118,20 @@
 			"vscode-extension/src/copilotAppData.ts": 1
 		},
 		"complexity": {
-			"src/kilo.ts": 1,
-			"vscode-extension/src/extension.ts": 7,
+			"vscode-extension/src/extension.ts": 2,
+			"vscode-extension/src/panels/diagnosticsPanel.ts": 1,
+			"vscode-extension/src/services/sessionLogReader.ts": 1,
+			"vscode-extension/src/services/usageStatsService.ts": 1,
+			"vscode-extension/src/services/viewNavigator.ts": 1,
+			"vscode-extension/src/services/worktreeService.ts": 1,
 			"vscode-extension/src/webview/usage/main.ts": 1
 		},
 		"max-lines-per-function": {
-			"vscode-extension/src/extension.ts": 7
+			"vscode-extension/src/extension.ts": 3,
+			"vscode-extension/src/panels/detailsPanel.ts": 1,
+			"vscode-extension/src/panels/efficiencyPanel.ts": 1,
+			"vscode-extension/src/services/serverMemoriesService.ts": 1,
+			"vscode-extension/src/services/statsRefresher.ts": 1
 		},
 		"no-restricted-properties": {
 			"src/adapters/copilotChatAdapter.ts": 1,
@@ -126,10 +157,14 @@
 			"vscode-extension/src/badge/badgeSetupPanel.ts": 2,
 			"vscode-extension/src/cacheManager.ts": 1,
 			"vscode-extension/src/copilotAppData.ts": 6,
-			"vscode-extension/src/extension.ts": 17
+			"vscode-extension/src/extension.ts": 11,
+			"vscode-extension/src/panels/diagnosticsPanel.ts": 2,
+			"vscode-extension/src/services/repoHygieneService.ts": 3,
+			"vscode-extension/src/services/worktreeService.ts": 1
 		},
 		"sonarjs/cognitive-complexity": {
-			"vscode-extension/src/extension.ts": 2
+			"vscode-extension/src/services/statsRefresher.ts": 1,
+			"vscode-extension/src/services/viewNavigator.ts": 1
 		}
 	}
 }

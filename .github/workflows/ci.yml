@@ -486,10 +486,12 @@ jobs:
     # fetch-copilot-memories.test.js covers that script's pure helpers.
     # desktop-visual-diff.test.js covers the desktop screenshot helpers.
     # webview-xss-sentinel.test.js covers the WV-01 check's poisoning helpers.
+    # pre-release.test.js checks that the CONTRIBUTING.md checklist update keeps
+    # the other sections.
     # (loc-stats.test.js runs in its own loc-stats.yml workflow.)
     - name: Run repository script tests
       shell: bash
-      run: node --test scripts/release-changelog.test.js scripts/sync-changelog.test.js scripts/fetch-copilot-memories.test.js scripts/bump-vscode-types.test.js scripts/desktop-visual-diff.test.js scripts/webview-xss-sentinel.test.js
+      run: node --test scripts/release-changelog.test.js scripts/sync-changelog.test.js scripts/fetch-copilot-memories.test.js scripts/bump-vscode-types.test.js scripts/desktop-visual-diff.test.js scripts/webview-xss-sentinel.test.js scripts/pre-release.test.js
 
     - name: Verify build outputs exist
       shell: bash
@@ -731,7 +733,7 @@ jobs:
           desktop/pnpm-lock.yaml
 
     - name: Test screenshot comment rendering
-      run: node --test .github/workflows/scripts/visual-diff-comment.test.js .github/skills/visual-view-diff/lib/report.test.js
+      run: node --test .github/workflows/scripts/visual-diff-comment.test.js .github/skills/visual-view-diff/lib/report.test.js .github/skills/visual-view-diff/lib/steps.test.js
 
     - name: Install dependencies
       if: needs.check-changes.outputs.ci-relevant == 'true' || needs.check-changes.outputs.desktop-relevant == 'true'

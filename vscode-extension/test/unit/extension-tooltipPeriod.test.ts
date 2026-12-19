@@ -9,7 +9,7 @@ import {
 	formatProviderCostTable,
 	TOOLTIP_COLUMN_GUTTER,
 	type StatusBarDisplaySetting
-} from '../../src/extension';
+} from '../../src/statusBarFormat';
 import type { DetailedStats, PeriodStats } from '../../../src/types';
 
 function createPeriodStats(overrides: Partial<PeriodStats> = {}): PeriodStats {

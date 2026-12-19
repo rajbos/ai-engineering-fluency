@@ -115,7 +115,7 @@ export function getGitHubAuthProviderId(): string {
 }
 
 /** User-Agent header value sent with all GitHub API requests. */
-export const GITHUB_API_USER_AGENT = 'copilot-token-tracker';
+export const GITHUB_API_USER_AGENT = 'ai-engineering-fluency';
 
 /** Accept header for standard GitHub REST API v3 JSON responses. */
 export const GITHUB_API_ACCEPT_V3 = 'application/vnd.github.v3+json';

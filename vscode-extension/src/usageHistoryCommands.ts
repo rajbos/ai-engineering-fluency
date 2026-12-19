@@ -5,7 +5,7 @@ import type { UsageHistoryStore } from './usageHistoryStore';
 /** The slice of the token tracker the usage-history command needs, so this module does not import `extension.ts`. */
 export interface UsageHistoryHost {
 	log(message: string): void;
-	updateTokenStats(): Promise<unknown>;
+	refresher: { updateTokenStats(): Promise<unknown> };
 	readonly cacheManager: { readonly usageHistory: UsageHistoryStore };
 }
 
@@ -26,7 +26,7 @@ export function registerUsageHistoryCommands(context: vscode.ExtensionContext, h
 		if (choice !== confirm) { return; }
 		await history.clear();
 		host.log('Usage history cleared');
-		await host.updateTokenStats();
+		await host.refresher.updateTokenStats();
 		vscode.window.showInformationMessage(t('usageHistory.clear.done'));
 	}));
 }

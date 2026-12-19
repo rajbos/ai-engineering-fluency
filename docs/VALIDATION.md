@@ -617,5 +617,5 @@ All automated verification is non-interactive; never launch a GUI editor/IDE.
 
 - `@typescript-eslint` recommended (non type-aware) is enabled. Rules with legacy violations (`no-unused-vars`, `no-require-imports`, ...) stay `warn`; the rest are `error`.
 - `no-explicit-any` is `error` everywhere except files listed in `lint-baseline.json` (legacy, `warn`), `cli/` and tests (off). New files cannot introduce `any`.
-- `max-lines` (6000) is `error`; `extension.ts` is pinned at its current size in `eslint.config.mjs` (`oversizedFiles`). Lower that number as it shrinks; never raise it.
+- `max-lines` (6000) is `error`; `extension.ts` has its own, much lower limit in `eslint.config.mjs` (`fileCeilings`). When it is hit, move code to `src/panels/` or `src/services/`; never raise it.
 - Warnings are counted per rule and per file against `lint-baseline.json`. A count may shrink, never grow, and a new rule/file pair fails. After paying warnings down run `pnpm run lint:baseline:update` and commit the baseline so the ratchet tightens.

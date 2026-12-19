@@ -109,10 +109,10 @@ intellijPlatform {
 //
 //   vscode-extension/dist/webview/*.js                      -> resources/webview/
 //   visualstudio-extension/.../vscode-shim.js               -> resources/webview/
-//   cli/dist/copilot-token-tracker.exe (+ sql-wasm.wasm)    -> resources/cli-bundle/win-x64/
-//   cli/dist/copilot-token-tracker-macos-arm64              -> resources/cli-bundle/darwin-arm64/
-//   cli/dist/copilot-token-tracker-macos-x64                -> resources/cli-bundle/darwin-x64/
-//   cli/dist/copilot-token-tracker-linux                    -> resources/cli-bundle/linux-x64/
+//   cli/dist/ai-engineering-fluency.exe (+ sql-wasm.wasm)    -> resources/cli-bundle/win-x64/
+//   cli/dist/ai-engineering-fluency-macos-arm64              -> resources/cli-bundle/darwin-arm64/
+//   cli/dist/ai-engineering-fluency-macos-x64                -> resources/cli-bundle/darwin-x64/
+//   cli/dist/ai-engineering-fluency-linux                    -> resources/cli-bundle/linux-x64/
 //
 // The macOS/Linux binaries are produced by the CI pipeline (see jetbrains-publish.yml).
 // Missing files are tolerated so the plugin can still build with only the OS bundles
@@ -143,8 +143,8 @@ val generatePluginVersionFile by tasks.registering(GenerateVersionFileTask::clas
     outputDir.set(layout.buildDirectory.dir("generated/plugin-version"))
 }
 
-val prepareBundledAssets by tasks.registering(Copy::class) {
-    description = "Copy webview bundles, vscode-shim, and CLI binaries into plugin resources."
+val prepareBundledAssets by tasks.registering(Sync::class) {
+    description = "Sync webview bundles, vscode-shim, and CLI binaries into plugin resources (Sync, so binaries from an earlier build, e.g. pre-rename names, are removed)."
     group = "build"
 
     val repoRoot = rootProject.projectDir.parentFile
@@ -153,7 +153,7 @@ val prepareBundledAssets by tasks.registering(Copy::class) {
     from("$repoRoot/vscode-extension/dist/webview") {
         include(
             "details.js", "chart.js", "usage.js", "diagnostics.js", "environmental.js", "maturity.js",
-            "fluency-level-viewer.js",
+            "fluency-level-viewer.js", "work-items.js", "efficiency.js",
             // Resolved webview string dictionaries, one per shipped locale. The bundles
             // only localize themselves if the host puts one in the panel payload, and
             // this plugin is Kotlin so it cannot build one from package.nls*.json itself.
@@ -182,24 +182,24 @@ val prepareBundledAssets by tasks.registering(Copy::class) {
     // 3. CLI binaries per OS. Each block silently skips if the file is missing,
     //    so partial builds (e.g. Windows-only on a dev machine) still succeed.
     from("$repoRoot/cli/dist") {
-        include("copilot-token-tracker.exe", "sql-wasm.wasm")
+        include("ai-engineering-fluency.exe", "sql-wasm.wasm")
         into("cli-bundle/win-x64")
     }
     // ARM64 macOS binary — built on an ARM64 runner (macos-15) by CI.
     from("$repoRoot/cli/dist") {
-        include("copilot-token-tracker-macos-arm64", "sql-wasm.wasm")
-        rename("copilot-token-tracker-macos-arm64", "copilot-token-tracker")
+        include("ai-engineering-fluency-macos-arm64", "sql-wasm.wasm")
+        rename("ai-engineering-fluency-macos-arm64", "ai-engineering-fluency")
         into("cli-bundle/darwin-arm64")
     }
     // Intel x64 macOS binary — built on an x64 runner (macos-13) by CI.
     from("$repoRoot/cli/dist") {
-        include("copilot-token-tracker-macos-x64", "sql-wasm.wasm")
-        rename("copilot-token-tracker-macos-x64", "copilot-token-tracker")
+        include("ai-engineering-fluency-macos-x64", "sql-wasm.wasm")
+        rename("ai-engineering-fluency-macos-x64", "ai-engineering-fluency")
         into("cli-bundle/darwin-x64")
     }
     from("$repoRoot/cli/dist") {
-        include("copilot-token-tracker-linux", "sql-wasm.wasm")
-        rename("copilot-token-tracker-linux", "copilot-token-tracker")
+        include("ai-engineering-fluency-linux", "sql-wasm.wasm")
+        rename("ai-engineering-fluency-linux", "ai-engineering-fluency")
         into("cli-bundle/linux-x64")
     }
 

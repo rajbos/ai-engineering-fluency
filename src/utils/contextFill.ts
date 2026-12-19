@@ -20,6 +20,8 @@ export interface SessionContextFill {
 	contextReachedTokens?: number;
 	/** Automatic compaction/truncation events recorded for the session. */
 	truncationCount?: number;
+	/** Successful automatic compactions (Copilot CLI `session.compaction_complete`). */
+	compactionCount?: number;
 }
 
 /**
@@ -51,7 +53,7 @@ export function getSessionContextFillPercent(session: SessionContextFill): numbe
  * `sessionCompactionEvents` here.
  */
 export function isSessionNearContextLimit(session: SessionContextFill): boolean {
-	if (session.truncationCount) { return false; }
+	if (session.truncationCount || session.compactionCount) { return false; }
 	const limit = session.contextWindowLimit;
 	const reached = session.contextReachedTokens;
 	if (!limit || !reached || reached <= 0) { return false; }

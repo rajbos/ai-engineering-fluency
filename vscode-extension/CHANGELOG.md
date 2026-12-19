@@ -5,6 +5,32 @@ All notable changes to the VS Code extension will be documented in this file.
 ## [Unreleased]
 
 ### Features
+- Usage Analysis → Coaching → Insights: a new **Copilot projects** section lists each GitHub Copilot app project with its active days, turns, tokens, cost, automatic context compactions, context fill, number of child sessions, what the children cost, and a link to the child session you worked on last
+- Usage Analysis → Insights → **Scheduled automations** now lists the GitHub Copilot app's current automations (the scheduled prompts a project runs in one long-lived session), with their owning project, schedule, last run and its reply, and what the session they run in has cost so far, with a button to open it
+- Chart → **By Model** has a new **Model / Family** toggle. **Family** puts every release of a model line in one series (for example Claude Opus 4.6 and 4.7 together as **Claude Opus**, Gemini 2.5 Pro and 3.1 Pro as **Gemini Pro**) for tokens, cost and sessions. The toggle is also in the Copilot app canvas and every host that shows the chart
+
+### Bug Fixes
+- Chart → **By Model** shows each model's friendly name (for example **Claude Opus 4.6**) instead of its raw ID (`claude-opus-4.6`), and model IDs that are spelled two ways (`claude-sonnet-4.6` and `claude-sonnet-4-6`) are one series instead of two
+- Recent Sessions and the Usage Analysis period totals count a GitHub Copilot app project session (the long-running coordinator and its child sessions) only for the days inside the selected period, instead of its whole lifetime under the day it was last used. These rows get a **Project** badge, a **Latest:** link to the most recent child session, a **Project** filter, and show active days instead of a weeks-long duration. Other sessions are unchanged
+- Copilot CLI and Copilot app sessions now count their automatic context compactions (`session.compaction_complete`). Only the older message truncations were counted before, so the compaction figures in Usage Analysis were far too low. Sessions are re-parsed once after the update
+- The session viewer lists child sessions newest first, marks the latest one, and says how many days a project session was actually used next to its wall time
+- Claude Code sessions started from the Claude desktop app get the same project handling: a session that starts linked side sessions is a **Claude Code project** coordinator and the side sessions are its children. Recent Sessions and the period totals count them only for the days inside the selected period, coordinator rows link to the latest side session, and the session viewer shows the parent and the side sessions newest first. Links are read from the desktop app's session metadata; other Claude Code sessions are unchanged
+- Claude Code sessions that span several days put each day's own tokens, models and turns on that day, read from the time of every assistant call and every message you typed. Before, the session's total was spread by each day's share of tokens, which also split the turns and mixed both days' models into each day. Sessions are re-parsed once after the update
+- Copilot CLI and Copilot app sessions that span several days put their tokens, models and exact cost on the day they were used, read from the session's per-call usage records. Before, a session's total was spread over its days by number of turns, so one 9M-token turn yesterday and one 1M-token turn today showed as 5M on each day. This affects the daily chart, the period totals and the Copilot project figures. Sessions without usage records (older Copilot CLI versions) are split by turns as before. Sessions are re-parsed once after the update
+- Mistral Vibe desktop sessions report their full token usage and cost. Tokens were read from the session's `contextUsage`, which is only how full the context window is right now, so long sessions showed a few hundred thousand tokens instead of tens of millions. They now use the cumulative `tokenUsage`; older Vibe versions that do not write it keep the previous reading. Sessions are re-parsed once after the update
+
+## [0.22.3] - 2026-12-18
+
+### Changed
+- Cost estimates and token counts for the **Kimi K3.1 Pro** model, plus refreshed pricing for other models (#3143)
+- More tools show a friendly name instead of their raw tool ID in Usage Analysis and the session views (#3147, #3151)
+
+## [0.22.2] - 2026-12-15
+
+### Changed
+- Requires VS Code 1.144 or newer (#3084)
+
+### Features
 - Wrapped: a new **Save PDF** button on the last slide saves the story as a PDF, one page per slide, ready to add to a LinkedIn post as a document. It shows the same slides as the video and leaves out the same names (repositories, skills and MCP servers)
 - Wrapped: the story now closes with up to three **What to do differently** slides, picked from your own sessions: sessions whose prompt cache expired between two requests (and what re-sending them cost), corrections you keep giving and the repository most of them happened in, requests you keep typing, edits that took a second pass, a tool that keeps failing, or prompts that stayed in ask mode. Each slide shows the figures behind it, one thing to try, and, when the last 30 days show the pattern too, a button that opens the matching dashboard (Prompt Cache, Corrections, Skill Suggestions, Model Leaderboard, Tool reliability, Interaction Modes). These slides are left out of the saved image, the video and the copied summary
 - Team Server: new **Set Team Server Upload Token** and **Clear Team Server Upload Token** commands. Paste the upload token you created on your team server's dashboard; it is kept in VS Code's secret storage and used for uploads instead of your GitHub sign-in. Team servers no longer accept GitHub sign-in tokens by default, and the output channel now says so when an upload is refused for that reason
@@ -13,8 +39,14 @@ All notable changes to the VS Code extension will be documented in this file.
 
 ### Bug Fixes
 - Wrapped: prompts in the Copilot app, Claude Desktop and Claude Code inside an IDE now count as prompts in agent modes. They were left out, so someone who asks questions in VS Code and does their agent work in one of those saw a share near zero on **Your style** and **How you changed**, and could be named The Conversationalist. The Terminal Native still counts prompts in a terminal only
+- The View index (Diagnostics, About) now also lists Cost by Task Category, Scheduled automations and Optimization (#3140)
+- The Windsurf setting shown in Settings had no effect; it is now `aiEngineeringFluency.windsurf.enabled`, the one the extension reads. If you had set `copilotTokenTracker.windsurf.enabled`, set the new one instead (#3103)
 
 ### Security
+- **Copy report** and **Open issue** in Diagnostics now leave your home folder, user name, machine and session IDs, GitHub login, team server URL and storage account out of the shared report. Wrapped leaves custom model names out of the saved image, video and copied summary (#3114)
+- Local caches that can hold prompt text, session titles or repository names are now readable by your own account only on macOS and Linux (#3081)
+- Webviews run under a stricter content security policy, open only `http(s)` links, and have the messages they send validated (#3039, #3041, #3042, #3113)
+- Reading session logs is hardened against crafted files: path traversal, network-share paths, prototype pollution and very slow patterns (#3055, #3056, #3057, #3074, #3115, #3116)
 - Settings that control where usage data and credentials are sent (every `aiEngineeringFluency.backend.*` setting) and `sampleDataDirectory` are now user-level only: a value in a workspace or folder `.vscode/settings.json` is ignored. Set them in your User settings. They are also restricted in untrusted workspaces.
 - The Team Server endpoint must use `https://` (`http://` only for `localhost`, `127.0.0.1` or `[::1]`); requests to any other endpoint are refused before they are sent. The Azure storage account name must be a valid account name (3-24 lowercase letters and numbers) before a storage URL is built.
 

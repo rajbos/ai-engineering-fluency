@@ -101,6 +101,7 @@ export function sanitizeRepeatedTaskReport(raw: any): RepeatedTaskReport | null 
 		sessionsScanned: typeof raw.sessionsScanned === 'number' ? raw.sessionsScanned : 0,
 		clusters,
 		...(scheduledTasks.length > 0 ? { scheduledTasks } : {}),
+		...(isPositiveNumber(raw.spawnedSessionsExcluded) ? { spawnedSessionsExcluded: Math.floor(raw.spawnedSessionsExcluded) } : {}),
 	};
 }
 
@@ -269,12 +270,22 @@ export function buildScheduledExcludedHtml(report: RepeatedTaskReport): string {
 	return `<div class="skill-suggestions-scheduled" style="margin:4px 0 8px; font-size:11px; color:var(--text-secondary);">${escapeHtml(localizeFormat('usage.skillSuggestions.scheduledExcluded', list))}</div>`;
 }
 
+/**
+ * Note counting the sessions another session started (an orchestrator's brief, a subagent's
+ * task): their look-alike prompts were written by an agent, so they are not suggestions.
+ */
+export function buildSpawnedExcludedHtml(report: RepeatedTaskReport): string {
+	if (!report.spawnedSessionsExcluded) { return ''; }
+	return `<div class="skill-suggestions-spawned" style="margin:4px 0 8px; font-size:11px; color:var(--text-secondary);">${escapeHtml(localizeFormat('usage.skillSuggestions.spawnedExcluded', report.spawnedSessionsExcluded))}</div>`;
+}
+
 /** Inner HTML of the section: title, subtitle and the paged card list. */
 export function buildSkillSuggestionsBodyHtml(report: RepeatedTaskReport): string {
 	return `
 		<div class="section-title"><span>🧩</span><span>${escapeHtml(localizeFormat('usage.skillSuggestions.title', report.clusters.length))}</span></div>
 		<div class="section-subtitle">${escapeHtml(localizeFormat('usage.skillSuggestions.subtitle', report.sessionsScanned))}</div>
 		${buildScheduledExcludedHtml(report)}
+		${buildSpawnedExcludedHtml(report)}
 		${renderSuggestionList(report)}`;
 }
 

@@ -8,7 +8,7 @@ import { appendAll, isBoundedDeltaArrayIndex } from './utils/deltaBounds';
 import type { CopilotCliOtelSessionUsage } from './copilotCliOtel';
 import { getModelLookupCandidates } from './webview/shared/modelUtils';
 import { applyCliShutdownMetrics, createCliShutdownAccumulator, type CliShutdownAccumulator, type CliShutdownModelMetricsEntry } from './cliShutdownMetrics';
-import { applyCliUsageRecord, createCliUsageRecordAccumulator, inFileUsageWins, pickCliInFileUsage, type CliUsageRecordAccumulator } from './cliUsageRecords';
+import { applyCliUsageRecord, createCliUsageRecordAccumulator, inFileUsageWins, pickCliInFileUsage, type CliUsageRecordAccumulator, type DailyExactUsage } from './cliUsageRecords';
 import { addKeyedCount } from './utils/protoGuard';
 
 /** Minimum request shape needed by getModelFromRequest. */
@@ -278,6 +278,11 @@ export type TokenEstimationResult = {
 	truncationCount?: number;
 	/** Total messages removed across all truncation events in this session. */
 	messagesRemovedByTruncation?: number;
+	/**
+	 * Successful automatic context compactions (Copilot CLI `session.compaction_complete` with
+	 * `success: true`): the conversation was summarised to free context. Absent when none.
+	 */
+	compactionCount?: number;
 	/** Largest single-request prompt size (input incl. cached tokens) observed in this session. */
 	maxRequestInputTokens?: number;
 	/** Copilot CLI context tier from session.start/resume/model_change events (e.g. "default"). */
@@ -288,6 +293,12 @@ export type TokenEstimationResult = {
 	 * Copilot CLI's billing table or OpenTelemetry export). Absent when `actualTokens` is an estimate.
 	 */
 	actualTokensSource?: 'shutdown' | 'usage-records' | 'external';
+	/**
+	 * Exact usage per local day from the session's `session.usage_record` events (Copilot CLI);
+	 * absent when it has none. They may cover only part of `actualTokens` (an older CLI wrote the
+	 * first turns): buildExactDailyRollups() checks that before placing the total by them.
+	 */
+	dailyExactUsage?: Record<string, DailyExactUsage>;
 };
 
 /**
@@ -502,6 +513,8 @@ interface EjtsState {
 	truncationCount: number;
 	/** Total messages removed across all session.truncation events. */
 	messagesRemovedByTruncation: number;
+	/** Successful `session.compaction_complete` events. */
+	compactionCount: number;
 	/** Context tier from session.start/resume/model_change events (last non-empty value wins). */
 	contextTier: string | null;
 }
@@ -568,6 +581,12 @@ function _ejtsHandleContextTier(event: Record<string, unknown>, state: EjtsState
 	const data = event.data as Record<string, unknown> | undefined;
 	const tier = data?.contextTier;
 	if (typeof tier === 'string' && tier) { state.contextTier = tier; }
+}
+
+/** Handle a session.compaction_complete event — count the compactions that succeeded. */
+function _ejtsHandleCompaction(event: Record<string, unknown>, state: EjtsState): void {
+	const data = event.data as Record<string, unknown> | undefined;
+	if (data?.success === true) { state.compactionCount++; }
 }
 
 /** Handle a session.truncation event — count events where messages were removed (prompt cache break). */
@@ -651,6 +670,7 @@ function _ejtsHandleSessionEvent(event: Record<string, unknown>, state: EjtsStat
 		case 'session.usage_checkpoint': _ejtsHandleNanoAiu(event, state); break;
 		case 'session.usage_record': _ejtsHandleUsageRecord(event, state); break;
 		case 'session.truncation': _ejtsHandleTruncation(event, state); break;
+		case 'session.compaction_complete': _ejtsHandleCompaction(event, state); break;
 		case 'session.start':
 		case 'session.resume':
 		case 'session.model_change': _ejtsHandleContextTier(event, state); break;
@@ -686,6 +706,7 @@ export class EventJsonlTokenStrategy implements TokenEstimationStrategy {
 			cliTotalNanoAiu: 0,
 			truncationCount: 0,
 			messagesRemovedByTruncation: 0,
+			compactionCount: 0,
 			contextTier: null,
 		};
 
@@ -713,7 +734,9 @@ export class EventJsonlTokenStrategy implements TokenEstimationStrategy {
 			// Both are exact and can only fall short (a checkpoint lags; records start with CLI ~1.0.93).
 			copilotNanoAiu: Math.max(state.cliTotalNanoAiu, state.cliUsageRecords?.nanoAiu ?? 0),
 			...(state.cliExactSource && state.cliActualTokens > 0 ? { actualTokensSource: state.cliExactSource } : {}),
+			...(state.cliUsageRecords && Object.keys(state.cliUsageRecords.dailyUsage).length > 0 ? { dailyExactUsage: state.cliUsageRecords.dailyUsage } : {}),
 			...(state.truncationCount > 0 ? { truncationCount: state.truncationCount, messagesRemovedByTruncation: state.messagesRemovedByTruncation } : {}),
+			...(state.compactionCount > 0 ? { compactionCount: state.compactionCount } : {}),
 			...(state.contextTier ? { contextTier: state.contextTier } : {}),
 		};
 	}

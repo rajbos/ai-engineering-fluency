@@ -25,6 +25,9 @@ This skill:
 | `sessions` | `id`, `title`, `created_at`, `updated_at` |
 | `persistent_projects` | `session_id` (a Copilot app Project's coordinator session) |
 | `persistent_project_assignments` | `coordinator_session_id`, `child_session_id`, `child_workspace_id` |
+| `persistent_project_results`, `persistent_project_subscriptions` | `coordinator_session_id`; `owner_session_id`, `enabled` (project hand-offs and watches, optional) |
+| `session_automations` | `session_id`, `owner_session_id`, `name`, `prompt`, `interval`, `every_minutes`, `schedule_hour`, `schedule_minute`, `cron_expression`, `last_run_at`, `next_run_at`, `paused_at` (optional) |
+| `session_automation_runs` | `automation_id`, `run_json` (latest run's `status`, `startedAt`, `result`; optional) |
 
 The join that the extension uses (simplified):
 ```sql

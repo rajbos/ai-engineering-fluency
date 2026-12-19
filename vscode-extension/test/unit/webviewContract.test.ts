@@ -34,11 +34,11 @@ const contract = requireFromHere(
 	collectPostedCommands: (files: string[]) => Map<string, { file: string; line: number }[]>;
 	collectHandledCommandsFromAst: (files: string[]) => Set<string>;
 	widenHandledFromText: (files: string[], handled: Set<string>) => Set<string>;
-	collectPanelHandledCommands: (file: string) => Map<string, Set<string>>;
+	collectPanelHandledCommands: (files: string | string[]) => Map<string, Set<string>>;
 	findPanelScopedGaps: (
 		panelHosts: Record<string, string>,
 		webviewDir: string,
-		hostFile: string,
+		hostFiles: string | string[],
 	) => { command: string; detail: string }[];
 };
 
@@ -87,6 +87,28 @@ test('collectPanelHandledCommands: scopes handlers to the panel whose listener r
 	assert.deepEqual([...handled.get('gapPanel')!], ['showDetails'], "another panel's refresh must not count");
 });
 
+test('collectPanelHandledCommands: follows a split-out panel class back through its host', () => {
+	const controller = fixture(`
+		class ChartPanel {
+			show() {
+				this.host.panels.chart.webview.onDidReceiveMessage(async (message) => {
+					if (await this.host.shared(message)) { return; }
+					await this.handle(message);
+				});
+			}
+			handle(message: any) { if (message.command === 'refresh') { return; } }
+		}
+	`);
+	const host = fixture(`
+		class Tracker {
+			shared(message: any) { const handlers: Record<string, () => void> = { showDetails: () => undefined }; return handlers[message.command]; }
+			handle(message: any) { if (message.command === 'otherPanelOnly') { return; } }
+		}
+	`);
+	const handled = contract.collectPanelHandledCommands([host, controller]);
+	assert.deepEqual([...handled.get('chart')!].sort(), ['refresh', 'showDetails']);
+});
+
 test('findPanelScopedGaps: flags a command only another panel handles', () => {
 	const dir = makeTmpFixtureDir('contract-panels-');
 	const write = (folder: string, source: string): void => {
@@ -117,14 +139,15 @@ test('findPanelScopedGaps: a registered panel with no listener is reported, not 
 test('every panel the extension hosts has its messages handled by its own listener', () => {
 	const scripts = requireFromHere(path.join(REPO_ROOT, 'scripts', 'validate-webview-contract.js')) as {
 		PANEL_MESSAGE_HOSTS: Record<string, string>;
+		panelHostFiles(): string[];
 	};
 	const findings = contract.findPanelScopedGaps(
 		scripts.PANEL_MESSAGE_HOSTS,
 		path.join(REPO_ROOT, 'vscode-extension', 'src', 'webview'),
-		path.join(REPO_ROOT, 'vscode-extension', 'src', 'extension.ts'),
+		scripts.panelHostFiles(),
 	);
 	assert.deepEqual(findings.map(finding => `${finding.command}: ${finding.detail}`), []);
-	assert.ok(contract.collectPanelHandledCommands(path.join(REPO_ROOT, 'vscode-extension', 'src', 'extension.ts')).get('diagnosticsPanel')?.has('refresh'));
+	assert.ok(contract.collectPanelHandledCommands(scripts.panelHostFiles()).get('diagnostics')?.has('refresh'));
 });
 
 test('collectPostedCommands: finds commands posted from a webview', () => {

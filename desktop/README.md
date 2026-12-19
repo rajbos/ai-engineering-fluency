@@ -1,8 +1,8 @@
 # AI Engineering Fluency — Windows Desktop App
 
 A lightweight Electron tray app that surfaces the same dashboards as the VS Code
-extension (Details, Environmental Impact, Token Usage Chart, Efficiency, Usage Analysis,
-Fluency Score, Scoring Guide, Diagnostics) outside of VS Code.
+extension (Details, Environmental Impact, Token Usage Chart, Efficiency, Work Items,
+Repository Heatmap, Usage Analysis, Fluency Score, Scoring Guide, Diagnostics) outside of VS Code.
 
 ## Install
 
@@ -18,6 +18,11 @@ The app lives in the system tray. It checks for a new version shortly after
 launch and every six hours, downloads it in the background, and offers
 **Restart to install** in the tray menu (it also installs on the next quit).
 **Check for updates** in the same menu checks on demand.
+
+**Help → About AI Engineering Fluency…** opens the About window with the app logo,
+project link and current version. It starts a check as soon as it opens and shows
+checking, download progress, a ready-to-install action, or a retryable error using
+the same updater state as the tray.
 
 ### Display settings
 
@@ -35,6 +40,27 @@ A change re-renders the open view at once and is kept across restarts in
 (`%APPDATA%\ai-engineering-fluency-desktop\`). **Open Display Settings** on
 the Diagnostics view's **Display** tab shows the same checkboxes. That tab's
 status-bar and monthly-budget inputs are VS Code-only and hidden here.
+
+### What the app remembers
+
+Choices you make in the views are kept in `view-state.json` in the same `userData`
+folder (the counterpart of the extension's global state), so they survive restarts:
+
+- **Insight cards** on Usage Analysis → Insights: dismissed, snoozed (7 days) and
+  done cards stay that way. A card's buttons that only move between views (Activity,
+  Corrections, Health, Skill Suggestions, Efficiency, ...) work; the ones that need
+  VS Code (extensions view, `mcp.json`, Copilot Chat) are hidden.
+- **Recent Sessions look-back** (Usage Analysis → Sessions): last 7 days, last 30
+  days and this month come with the page; **last 90 days** is read on request in the
+  background job process and kept until the next refresh.
+- **Fluency Score tips** you dismissed per category, and **Reset Dismissed Tips**.
+- **Details table sort and filters** and the **session columns** chosen on Usage Analysis.
+- **Share the Fluency Score** (LinkedIn, Bluesky): the card is saved under
+  `share-cards\` in `userData` (the ten newest are kept), the caption is copied, the
+  platform's share page opens and the saved card is shown in Explorer so you can
+  attach it. Mastodon and the PNG / PDF / PowerPoint export menu stay hidden: Mastodon
+  needs your own instance, and PDF / PowerPoint export needs libraries the app does
+  not bundle yet.
 
 ## Uploading to a team server
 
@@ -106,7 +132,7 @@ artifacts from the other packages in this repo:
 
 ### First launch reuses the VS Code extension's cache
 
-Parsed sessions are cached in `~/.copilot-token-tracker/cli-cache.json` (shared
+Parsed sessions are cached in `~/.ai-engineering-fluency/cli-cache.json` (shared
 with the CLI), so only the first launch parses every session file. When the
 AI Engineering Fluency extension is installed in VS Code or VS Code Insiders,
 that first launch starts from what the extension already parsed instead:
@@ -127,6 +153,18 @@ that first launch starts from what the extension already parsed instead:
 Both are read-only towards the extension: nothing is ever written to its
 storage. Without the extension the app behaves as before. The import result is
 logged to the console (`[cache-import]`, `[otel]`).
+
+### Work Items and Repository Heatmap
+
+Both views are built by the same shared code as the extension's panels
+(`../src/workItemCollector.ts` + `../src/workItemsViewBuilder.ts`, and
+`../src/repoHeatmapCollector.ts` + `../src/repoHeatmapViewBuilder.ts`) and run in the
+job worker (`src/jobWorker.ts`) so reading every session log never blocks the main
+process. Work Items covers the last 30 days of sessions. The Repository Heatmap keeps a
+per-session scan cache, `repo-heatmap-cache.json`, in the app's `userData` folder
+(owner-only, because it holds repository paths), so only the first open reads every log;
+a missing or unreadable cache just means one full re-scan. Both are derived locally and
+never uploaded. They open from the **Go** and tray menus: no other view links to them.
 
 `src/preload.ts` exposes an `acquireVsCodeApi()` shim so the unmodified webview
 bundles run without changes — `postMessage` is routed to the main process over
@@ -227,9 +265,10 @@ tag — installed apps stop finding updates without it.
 ## Icons
 
 `assets/icon.png` (512×512) is the installer/window icon — electron-builder
-derives the multi-resolution `.ico` from it. `assets/tray-icon.png` (256×256) is
-the system tray icon, copied into `dist/` at build time so it ships with the
-packaged app. Both are cropped from the shared 645×645 brand logo
+derives the multi-resolution `.ico` from it. It is also copied into `dist/` as
+`about-logo.png` for the About window. `assets/tray-icon.png` (256×256) is
+the system tray icon, copied into `dist/` at build time so both icons ship with
+the packaged app. They are cropped from the shared 645×645 brand logo
 (`../visualstudio-extension/src/AIEngineeringFluency/assets/logo.png`) and can be
 regenerated with:
 

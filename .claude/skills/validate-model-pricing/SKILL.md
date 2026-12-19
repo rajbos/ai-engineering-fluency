@@ -12,8 +12,10 @@ keys in `src/modelPricing.json`.
 It answers two questions:
 
 1. **Are there models in my session logs with no pricing entry?**
-   Models that appear in log files but have no key in `modelPricing.json` fall back to
-   `gpt-4o-mini` pricing — which may over- or under-estimate cost significantly.
+   Models that appear in log files but have no exact key in `modelPricing.json`.
+   `calculateEstimatedCost` first tries variant spellings (a `copilot/` prefix, dash/dot
+   versions such as `claude-opus-4-8` → `claude-opus-4.8`), so some are still priced;
+   only ids that no variant resolves contribute $0 to cost.
    These are reported as **UNKNOWN** (informational; not an error).
 
 2. **Are there pricing entries that were never seen locally?**
@@ -35,6 +37,8 @@ covers the same set of file-based platforms:
 | Gemini CLI | `~/.gemini/tmp/**/session-*.jsonl` |
 | Antigravity | `~/.gemini/antigravity/brain/**/.system_generated/logs/transcript.jsonl` |
 | OpenCode | `<XDG_DATA_HOME>/opencode/storage/session/**/ses_*.json` |
+| Mistral Vibe (CLI + Desktop) | `~/.vibe/logs/session/session_*/meta.json`, `~/.vibe/logs/session/unified/*/meta.json` (`config.active_model`; `VIBE_HOME` honoured) |
+| Mistral Vibe model catalog | `~/.vibe/model_catalog_cache.json` (every model Vibe offers, with aliases, so new models are flagged before first use) |
 | **Debug logs** | `workspaceStorage/*/GitHub.copilot-chat/debug-logs/*/main.jsonl` |
 
 Debug logs use `llm_request` JSONL events that contain an `attrs.model` field — this
@@ -81,7 +85,8 @@ node .github/skills/validate-model-pricing/validate-model-pricing.js --verbose
 ### UNKNOWN models
 
 A model ID found in log files that has **no exact key** in `modelPricing.json`.
-This means cost estimation falls back to `gpt-4o-mini` pricing.
+Cost estimation still tries variant spellings (a `copilot/` prefix, dash/dot versions);
+if none of them has a key either, that model's tokens contribute $0 to cost.
 
 **Common causes**:
 - New model released after the pricing file was last updated

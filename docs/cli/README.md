@@ -31,7 +31,7 @@ Requires **Node.js 22.14 or later**. The first run parses every session file it 
 | [`usage`](#usage--token-usage-report) | Tokens per period, per editor, per model, cost | `-m, --models`, `-c, --cost`, `--json` |
 | [`environmental`](#environmental--environmental-impact) (alias `env`) | CO₂, water and tree estimates | — |
 | [`fluency`](#fluency--fluency-score) | Fluency score per category | `-t, --tips`, `--json` |
-| [`diagnostics`](#diagnostics--search-locations--stats) | Every search location and what was found there | `--json` |
+| [`diagnostics`](#diagnostics--search-locations--stats) | Every search location and what was found there | `--json`, `--no-usage` |
 | [`memory-files`](#memory-files--copilot-memory-files-hygiene-report) | Copilot agent memory-file hygiene | `--json`, `--stale-days`, `--large-kb`, `--server`, `--repo`, `--limit`, `--promote` |
 | [`curation`](#curation--tool-curation-report) | MCP servers and skills you load but don't use | `--json`, `--window` |
 | [`skill-suggestions`](#skill-suggestions--repeated-tasks) | Tasks you keep prompting for by hand (skill candidates) | `--json`, `--include-prompts` |
@@ -39,8 +39,8 @@ Requires **Node.js 22.14 or later**. The first run parses every session file it 
 | [`segment`](#segment--prompt-segment) | Compact, cached one-liner for shell prompts | `--ttl`, `--refresh`, `--hide-zero`, `--json` |
 | [`budget`](#budget--monthly-budget--alerts) | Monthly token/cost budget and burn-rate alerts | `--json`; subcommands `set`, `clear` |
 | [`chart`](#integration-commands-chart-usage-analysis-all) | Daily usage payload (integration) | `--json`, `-v, --verbose` |
-| [`usage-analysis`](#integration-commands-chart-usage-analysis-all) | Usage-analysis payload (integration) | `--json`, `--repeated-tasks` |
-| [`all`](#integration-commands-chart-usage-analysis-all) | Every payload in one call (integration) | `--json` (required) |
+| [`usage-analysis`](#integration-commands-chart-usage-analysis-all) | Usage-analysis payload (integration) | `--json`, `--repeated-tasks`, `--workspace` |
+| [`all`](#integration-commands-chart-usage-analysis-all) | Every payload in one call (integration) | `--json` (required), `--workspace` |
 | [`compare`](#compare--compare-harnesses) | Efficiency › Compare per editor or kind of harness: cost per turn, cost per 1K lines, one-shot rate, skills, tool failures | `--scope` (editor or kind), `--window`, `--json` |
 | [`cost-by-repo`](#cost-by-repo--cost-per-repository) | Estimated cost per repository (worktrees/clones count once), with JSON/CSV export | `--json`, `--csv`, `--pricing`, `--since`, `--groups`, `--group` |
 | [`serve`](#serve--local-http-api) | Localhost HTTP API serving every payload as JSON, for widgets, dashboards and CI | `--port`, `--host`, `--token`, `--allow-remote` |
@@ -219,6 +219,7 @@ Every location searched for session files, whether it exists on this machine, an
 ```bash
 ai-engineering-fluency diagnostics
 ai-engineering-fluency diagnostics --json    # The Diagnostics view payload, built by the shared buildDiagnosticsViewData()
+ai-engineering-fluency diagnostics --json --no-usage   # Same, without the tool and skill call stats (no session is parsed, so it is much faster)
 ```
 
 `--json` emits the same payload shape the extension and desktop app give their Diagnostics view. State only VS Code has (backend sync, quota, budgets, per-editor skill counts) and the per-session detail table are reported as empty/`null`: not available in the CLI.
@@ -568,15 +569,16 @@ Claude Code · rajbos/ai-engineering-fluency
 
 ---
 
-### Integration commands: `chart`, `usage-analysis`, `all`
+### Integration commands: `chart`, `usage-analysis`, `efficiency`, `all`
 
 These print the JSON payloads that the editor front-ends render — the Visual Studio extension runs `all --json` to load every view in a single call. They are useful for building your own dashboards, but their shape follows the extension's views and **may change between releases** (see [Scripting and JSON output](#scripting-and-json-output)).
 
 | Command | Output |
 |---|---|
 | `chart --json` | Daily token usage (labels, per-day totals, per-editor/model series). `-v, --verbose` logs debug-log discovery details to stderr. Without `--json` it prints a per-period token and cost summary. |
-| `usage-analysis --json` | The VS Code extension's Usage Analysis view payload, built by the same shared `buildUsageAnalysisViewData()`: usage per period (interaction modes, tool calls, MCP usage, context references), the workspace customization matrix (one *Instructions* column — the CLI checks for AGENTS.md, CLAUDE.md and `.github/copilot-instructions.md` rather than running the extension's full scan, so `missedPotential` is always empty), tool curation for the current directory's `.vscode/mcp.json` and skills plus user-level skills, and the evaluated insight cards (all `new`: the CLI keeps no insight state). `--json` is required. `--repeated-tasks` adds the `repeatedTasks` report (the [`skill-suggestions`](#skill-suggestions--repeated-tasks) data, prompts included); it is left out by default because it carries prompt text. |
-| `all --json` | One object with `details`, `chart`, `usage`, `fluency` and `curation` keys — the payloads of `usage --json`, `chart --json`, `usage-analysis --json`, `fluency --json` and `curation --json`. `--json` is required; without it the command prints a hint to stderr and exits. |
+| `usage-analysis --json` | The VS Code extension's Usage Analysis view payload, built by the same shared `buildUsageAnalysisViewData()`: usage per period (interaction modes, tool calls, MCP usage, context references), the workspace customization matrix (one *Instructions* column — the CLI checks for AGENTS.md, CLAUDE.md and `.github/copilot-instructions.md` rather than running the extension's full scan, so `missedPotential` is always empty), tool curation for the current directory's `.vscode/mcp.json` and skills plus user-level skills, and the evaluated insight cards (all `new`: the CLI keeps no insight state). `--json` is required. `--repeated-tasks` adds the `repeatedTasks` report (the [`skill-suggestions`](#skill-suggestions--repeated-tasks) data, prompts included); it is left out by default because it carries prompt text. `--workspace <path>` (repeatable) names the open project: a host that must run the CLI from its own folder (the JetBrains plugin) uses it instead of the current directory for the `.vscode/mcp.json` and skills of tool curation, and the folder is added to the customization matrix as a workspace with no sessions of its own. |
+| `efficiency --json` | The Efficiency view payload, built by the same shared `buildEfficiencyViewData()` the VS Code extension and the desktop app use: weekly cost and behavior ratios, cost attribution, per-model and per-editor comparisons, skill trends. Sessions active in the last 90 days (covering the view's default 12-week range, its month-vs-month and attribution windows, and the widest window of the Models and Compare tabs) get the full behavior analysis; older sessions still count toward tokens, cost and sessions in the 6-month and 1-year ranges but carry no behavior signals (lines changed, retries, apply rate, per-model efficiency). `--full-history` analyzes every session, as the VS Code extension and the desktop app do, which can take many minutes on a long history; per-session samples (durations, retries, apply decisions, skills) still cover the last 12 weeks, the shared builder's behavior window. The CLI has no pull-request data or debug-log TTFT scan, so those parts take their "not configured" values. `--json` is required; `-v, --verbose` logs debug-log discovery details to stderr. The Visual Studio extension runs it for its Efficiency view. |
+| `all --json` | One object with `details`, `chart`, `usage`, `fluency` and `curation` keys — the payloads of `usage --json`, `chart --json`, `usage-analysis --json`, `fluency --json` and `curation --json`. `--json` is required; without it the command prints a hint to stderr and exits. `--workspace <path>` (repeatable) works as for `usage-analysis`, and also decides which folders the `fluency` score's customization matrix includes. |
 
 ---
 
@@ -631,7 +633,7 @@ With no session files on the machine the endpoints return their usual empty payl
 
 What the CLI finds, and where, is controlled by the command-line options above, a handful of environment variables, and opt-ins in the tools it reads. In addition, the CLI keeps **one config file** for settings that have no flag of their own — today the monthly budget (see [`budget`](#budget--monthly-budget--alerts)):
 
-- **`~/.copilot-token-tracker/cli-config.json`** — plain JSON, managed with `ai-engineering-fluency budget set|clear` (hand-editing works; unknown keys are preserved). Shape:
+- **`~/.ai-engineering-fluency/cli-config.json`** — plain JSON, managed with `ai-engineering-fluency budget set|clear` (hand-editing works; unknown keys are preserved). Shape:
 
 ```json
 {
@@ -689,7 +691,7 @@ Several sources only store estimates unless you enable extra logging in the tool
 
 ### Cache files
 
-The CLI writes these files under `~/.copilot-token-tracker/` (the folder name predates the product rename):
+The CLI writes these files under `~/.ai-engineering-fluency/`. Versions before the rename used `~/.copilot-token-tracker/`; on first run the CLI copies that folder's files over (your budget settings included) and leaves the old folder in place for older hosts. The copy happens once: settings an older CLI saves to the old folder afterwards are not carried over, so set budgets with the current CLI. The cross-host parse lock stays in `~/.copilot-token-tracker/locks/` so hosts on older versions still see it (see [CROSS-HOST-PARSE-COORDINATION](../adr/CROSS-HOST-PARSE-COORDINATION.md)):
 
 | File | Contents | Lifetime |
 |---|---|---|
@@ -699,7 +701,7 @@ The CLI writes these files under `~/.copilot-token-tracker/` (the folder name pr
 | `omp-segment-cache.json` | Last `segment` output, including the `budget` state. Once older than `--ttl`, it is still printed while one background process refreshes it. | `--ttl` minutes (default 5). |
 | `omp-segment-refresh.lock` | ID of the process refreshing the `segment` output, so other terminals don't start a second scan. | Removed when that refresh ends; taken over if its process has exited. |
 
-To bypass the parse cache for one run, use `--no-cache`. To reset everything, delete the folder — it is rebuilt on the next run. The [library entry point](#programmatic-use) keeps its cache in memory and never touches these files.
+To bypass the parse cache for one run, use `--no-cache`. To reset everything, delete both folders — they are rebuilt on the next run (deleting only the new one copies the old files back). The [library entry point](#programmatic-use) keeps its cache in memory and never touches these files.
 
 ---
 
@@ -742,7 +744,7 @@ Run `ai-engineering-fluency diagnostics` to see exactly which of these locations
 
 - With `--json`, progress output is suppressed and the result is written to **stdout** as a single JSON document, so `ai-engineering-fluency usage --json > usage.json` is safe. Errors and diagnostic log lines (such as a skipped oversized session file) go to **stderr**.
 - Token counts are plain numbers; the `…Formatted` fields in `segment --json` are display strings.
-- `stats --json`, `segment --json` and `memory-files --json` have small, documented shapes (above) that are intended for scripts. The integration payloads (`chart`, `usage-analysis`, `all`, and the `usage` / `fluency` payloads) mirror the extension's views and can change between releases — pin the package version if you depend on them.
+- `stats --json`, `segment --json` and `memory-files --json` have small, documented shapes (above) that are intended for scripts. The integration payloads (`chart`, `usage-analysis`, `efficiency`, `all`, and the `usage` / `fluency` payloads) mirror the extension's views and can change between releases — pin the package version if you depend on them.
 - For continuous consumption (a widget, a dashboard, a CI step that polls), run [`serve`](#serve--local-http-api) once and poll its localhost HTTP API instead — same payloads, continuously available, bearer-token auth. See [features/LOCAL-API.md](../features/LOCAL-API.md).
 - Exit code is `0` on success, including when no sessions are found (the JSON is then an empty object or empty payload), and when a `memory-files --json --server` read fails (see `serverMemories.error`). It is `1` when `memory-files --promote` cannot read the server memories, and on any unexpected error, which is printed to stderr.
 

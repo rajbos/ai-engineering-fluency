@@ -364,7 +364,7 @@ const TOP_LEVEL_PRINTED = [
     'usageAnalysis', 'taskCategory', 'taskCategoryShares', 'firstInteraction',
     'lastInteraction', 'repositoryResolved', 'thinkingTokens', 'actualTokens',
     'cacheReadTokens', 'modelTurns', 'debugLogInputTokens', 'debugLogOutputTokens',
-    'debugLogChecked', 'subAgentCalls', 'copilotExactCostDollars', 'truncationCount',
+    'debugLogChecked', 'subAgentCalls', 'copilotExactCostDollars', 'truncationCount', 'compactionCount',
     'messagesRemovedByTruncation', 'maxRequestInputTokens', 'contextTier',
     'dailyRollups', 'linesAdded', 'linesRemoved'
 ];
@@ -384,7 +384,7 @@ const USAGE_ANALYSIS_FILTERED = [
     'modelSwitching', 'agentUsage'
 ];
 // usageAnalysis fields omitted entirely.
-const USAGE_ANALYSIS_OMITTED = ['firstUserPrompt'];
+const USAGE_ANALYSIS_OMITTED = ['firstUserPrompt', 'spawnedSessionPromptKeys'];
 
 test('every SessionFileCache field is classified as printed or omitted', () => {
     const classified = new Set([...TOP_LEVEL_PRINTED, ...TOP_LEVEL_OMITTED]);

@@ -60,6 +60,10 @@ function Write-Err([string]$msg)  { Write-Host "    ERROR: $msg" -ForegroundColo
 # node_modules) for the same project multiple times.
 $script:npmInstalled = @{}
 
+# Projects an all-projects build skipped because their toolchain is missing,
+# reported at the end so a skip is not mistaken for a build.
+$script:skippedProjects = @()
+
 function Ensure-PnpmDeps([string]$dir) {
     if ($SkipInstall) { return }
     $key = (Resolve-Path $dir).Path
@@ -134,11 +138,48 @@ function Build-CliExe {
 # ---------------------------------------------------------------------------
 # Visual Studio Extension
 # ---------------------------------------------------------------------------
+
+# VSIX projects require Visual Studio's MSBuild (not dotnet build) because the
+# VSSDK build targets depend on VS-specific assemblies. Returns the path to
+# MSBuild.exe, or $null when no usable Visual Studio install is found.
+function Find-MSBuild {
+    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+    if (Test-Path $vswhere) {
+        $found = & $vswhere -latest -requires Microsoft.Component.MSBuild `
+            -find 'MSBuild\**\Bin\MSBuild.exe' 2>$null | Select-Object -First 1
+        if ($found -and (Test-Path $found)) { return $found }
+    }
+    # Fallback: the well-known VS 18 path
+    $fallback = "${env:ProgramFiles}\Microsoft Visual Studio\18\Enterprise\MSBuild\Current\Bin\MSBuild.exe"
+    if (Test-Path $fallback) { return $fallback }
+    return $null
+}
+
 function Build-VisualStudio {
     Write-Step "visualstudio-extension: $Target"
     $slnFiles = Get-ChildItem -Path "$PSScriptRoot/visualstudio-extension" -Filter '*.sln' -Recurse -ErrorAction SilentlyContinue
     if (-not $slnFiles) {
         Write-Host "    (visualstudio-extension not yet scaffolded – skipping)" -ForegroundColor Yellow
+        return
+    }
+
+    # Look for MSBuild first, before the slow webview + CLI exe builds, so a
+    # machine without Visual Studio fails (or skips) immediately.
+    $msbuild = Find-MSBuild
+    if (-not $msbuild) {
+        $msg = "MSBuild not found: vswhere found no Visual Studio with the MSBuild component " +
+               "(or the install is incomplete, e.g. mid-update). Install or repair Visual Studio " +
+               "with the 'Visual Studio extension development' workload."
+        if ($Project -eq 'visualstudio') {
+            # Explicitly requested: a skipped build must not look like a pass.
+            Write-Err $msg
+            throw "visualstudio-extension: $Target not run, MSBuild not found"
+        }
+        # Part of -Project all: machines without Visual Studio (macOS, Linux,
+        # VS-less Windows) still build everything else.
+        Write-Host "    WARNING: $msg" -ForegroundColor Yellow
+        Write-Host "    Skipping visualstudio-extension (run ./build.ps1 -Project visualstudio to make this an error)." -ForegroundColor Yellow
+        $script:skippedProjects += 'visualstudio'
         return
     }
 
@@ -171,10 +212,10 @@ function Build-VisualStudio {
     Build-CliExe
 
     # Copy the CLI exe and its runtime assets into the VS extension project
-    $cliExe = Join-Path $PSScriptRoot 'cli' 'dist' 'copilot-token-tracker.exe'
+    $cliExe = Join-Path $PSScriptRoot 'cli' 'dist' 'ai-engineering-fluency.exe'
     $vsCliDir = Join-Path $PSScriptRoot 'visualstudio-extension' 'src' 'AIEngineeringFluency' 'cli-bundle'
     if (-not (Test-Path $vsCliDir)) { New-Item -ItemType Directory -Path $vsCliDir -Force | Out-Null }
-    Copy-Item $cliExe (Join-Path $vsCliDir 'copilot-token-tracker.exe') -Force
+    Copy-Item $cliExe (Join-Path $vsCliDir 'ai-engineering-fluency.exe') -Force
     # sql.js WASM binary is loaded at runtime from the same directory as the exe
     $wasmSrc = Join-Path $PSScriptRoot 'cli' 'dist' 'sql-wasm.wasm'
     if (Test-Path $wasmSrc) {
@@ -183,22 +224,6 @@ function Build-VisualStudio {
     Write-Ok "Copied CLI exe + sql-wasm.wasm to cli-bundle/"
 
     $sln = $slnFiles[0].FullName
-
-    # VSIX projects require Visual Studio's MSBuild (not dotnet build) because
-    # the VSSDK build targets depend on VS-specific assemblies.
-    $msbuild = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" `
-        -latest -requires Microsoft.Component.MSBuild `
-        -find 'MSBuild\**\Bin\MSBuild.exe' 2>$null | Select-Object -First 1
-
-    if (-not $msbuild) {
-        # Fallback: try the well-known VS 18 (2024+) path
-        $msbuild = "${env:ProgramFiles}\Microsoft Visual Studio\18\Enterprise\MSBuild\Current\Bin\MSBuild.exe"
-    }
-
-    if (-not (Test-Path $msbuild)) {
-        Write-Err "MSBuild not found — install the Visual Studio 'VSIX development' workload"
-        return
-    }
 
     switch ($Target) {
         'build'   {
@@ -233,7 +258,9 @@ function Build-VisualStudio {
                     --logger "console;verbosity=normal"
                 if ($LASTEXITCODE -ne 0) { throw "Unit tests failed" }
             }
-            finally { Pop-Location }
+            finally {
+                Pop-Location
+            }
         }
         'clean'   { & $msbuild $sln /p:Configuration=Release /t:Clean /v:minimal }
     }
@@ -379,4 +406,8 @@ switch ($Project) {
     'desktop'     { Build-Desktop }
 }
 
-Write-Host "`nBuild complete." -ForegroundColor Green
+if ($script:skippedProjects.Count -gt 0) {
+    Write-Host "`nBuild complete, but SKIPPED: $($script:skippedProjects -join ', ') (toolchain not found, see warnings above)." -ForegroundColor Yellow
+} else {
+    Write-Host "`nBuild complete." -ForegroundColor Green
+}
