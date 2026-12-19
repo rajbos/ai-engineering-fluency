@@ -189,6 +189,12 @@ export interface DailyTokenStats {
    * session once (see `countDistinctSessions` in sessionCounting.ts). Absent on older stats.
    */
   sessionIds?: string[];
+  /**
+   * Opaque ids of the sessions behind each model's `modelUsage[model].sessions`, so a chart
+   * series that merges model ids (a model family, or two spellings of one model) counts a
+   * session that used several of them once. Absent on older stats.
+   */
+  modelSessionIds?: Record<string, string[]>;
   interactions: number;
   modelUsage: ModelUsage;
   editorUsage: EditorUsage;

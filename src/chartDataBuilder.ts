@@ -186,10 +186,21 @@ function mergeTaskCategoryUsage(target: DailyTokenStats, src: DailyTokenStats): 
 	}
 }
 
+/** Unions the per-model session ids, so a week or month counts a multi-day session once per model. */
+function mergeModelSessionIds(target: DailyTokenStats, src: DailyTokenStats): void {
+	if (!src.modelSessionIds) { return; }
+	const byModel = target.modelSessionIds ?? (target.modelSessionIds = {});
+	for (const [model, ids] of Object.entries(src.modelSessionIds)) {
+		if (isUnsafeObjectKey(model)) { continue; }
+		byModel[model] = [...new Set([...(Object.hasOwn(byModel, model) ? byModel[model] : []), ...ids])];
+	}
+}
+
 function mergeInto(target: DailyTokenStats, src: DailyTokenStats): void {
 	target.tokens += src.tokens;
 	target.sessions += src.sessions;
 	if (src.sessionIds) { target.sessionIds = [...new Set([...(target.sessionIds ?? []), ...src.sessionIds])]; }
+	mergeModelSessionIds(target, src);
 	target.interactions += src.interactions;
 	addModelUsage(target.modelUsage, src.modelUsage);
 	mergeUsageGroup(target.editorUsage, src.editorUsage);
@@ -312,14 +323,15 @@ function modelSeriesLabel(model: string, grouping: ModelGrouping, deps: ChartDat
 /**
  * Builds stacked datasets split by model or model family: model ids that share a
  * label (e.g. `claude-sonnet-4.6` and `claude-sonnet-4-6`, or every Claude Opus
- * release for the family grouping) are summed into one series. The top five
- * series by total are kept and the rest are combined into one "Other" series.
+ * release for the family grouping) become one series, valued by `valueOf` over
+ * the whole group. The top five series by total are kept and the rest are
+ * combined into one "Other" series, valued the same way.
  */
 function buildGroupedModelDatasets(
 	entries: DailyTokenStats[],
 	grouping: ModelGrouping,
 	deps: ChartDataBuilderDeps,
-	valueOf: (entry: DailyTokenStats, model: string) => number,
+	valueOf: (entry: DailyTokenStats, models: string[]) => number,
 ) {
 	const modelsByLabel = new Map<string, string[]>();
 	for (const entry of entries) {
@@ -331,8 +343,8 @@ function buildGroupedModelDatasets(
 		}
 	}
 	const series = Array.from(modelsByLabel, ([label, models]) => {
-		const data = entries.map(e => models.reduce((sum, m) => sum + valueOf(e, m), 0));
-		return { label, data, total: data.reduce((a, b) => a + b, 0) };
+		const data = entries.map(e => valueOf(e, models));
+		return { label, models, data, total: data.reduce((a, b) => a + b, 0) };
 	}).sort((a, b) => b.total - a.total);
 	const datasets = series.slice(0, TOP_MODEL_SERIES).map(({ label, data }, idx) => {
 		const color = getModelColor(idx);
@@ -341,18 +353,36 @@ function buildGroupedModelDatasets(
 	const rest = series.slice(TOP_MODEL_SERIES);
 	if (rest.length > 0) {
 		const label = grouping === 'family' ? 'Other model families' : 'Other models';
-		datasets.push({ label, data: entries.map((_, i) => rest.reduce((sum, s) => sum + s.data[i], 0)), ...OTHER_SERIES_COLOR });
+		const restModels = rest.flatMap(s => s.models);
+		datasets.push({ label, data: entries.map(e => valueOf(e, restModels)), ...OTHER_SERIES_COLOR });
 	}
 	return datasets;
 }
 
-function modelTokens(entry: DailyTokenStats, model: string): number {
-	const u = entry.modelUsage[model];
-	return u ? u.inputTokens + u.outputTokens : 0;
+function modelTokens(entry: DailyTokenStats, models: string[]): number {
+	return models.reduce((sum, model) => {
+		const u = entry.modelUsage[model];
+		return sum + (u ? u.inputTokens + u.outputTokens : 0);
+	}, 0);
 }
 
-function modelSessions(entry: DailyTokenStats, model: string): number {
-	return entry.modelUsage[model]?.sessions ?? 0;
+/**
+ * Sessions that used any of `models`, each counted once: a session that used two
+ * models in one group (Claude Opus 4.6 and 4.7 under "Claude Opus") is one session,
+ * and so is a session active on several days of one week or month. A model with no
+ * recorded ids (older stats) falls back to its `sessions` counter, as
+ * `countDistinctSessions` does for days.
+ */
+function modelSessions(entry: DailyTokenStats, models: string[]): number {
+	const byModel = entry.modelSessionIds;
+	const ids = new Set<string>();
+	let untracked = 0;
+	for (const model of models) {
+		const known = byModel && Object.hasOwn(byModel, model) ? byModel[model] : undefined;
+		if (known?.length) { known.forEach(id => ids.add(id)); }
+		else { untracked += entry.modelUsage[model]?.sessions ?? 0; }
+	}
+	return ids.size + untracked;
 }
 
 /** Builds token datasets split by model (or model family). */
@@ -533,7 +563,7 @@ function computeModelCostForEntry(entry: DailyTokenStats, model: string, deps: C
  * (e.g. the same Claude model costs differently via GitHub Copilot vs. a direct API surface).
  */
 function buildModelCostDatasets(entries: DailyTokenStats[], deps: ChartDataBuilderDeps, grouping: ModelGrouping = 'model') {
-	return buildGroupedModelDatasets(entries, grouping, deps, (e, m) => computeModelCostForEntry(e, m, deps));
+	return buildGroupedModelDatasets(entries, grouping, deps, (e, models) => models.reduce((sum, m) => sum + computeModelCostForEntry(e, m, deps), 0));
 }
 
 /** Aggregates per-editor-model token counts up to billing provider groups. */

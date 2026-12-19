@@ -496,3 +496,46 @@ test('buildChartData: family series beyond the top five fold into "Other model f
 	assert.equal(Object.keys(totals).length, 6);
 	assert.equal(totals['Other model families'], 200 + 100);
 });
+
+test('buildChartData: one session that used two models of a family counts once in the family series', () => {
+	// Session s1 used Opus 4.6 and Opus 4.7; s2 used only Opus 4.7. The model series
+	// count each model's sessions (2 bars, 1 + 2), the family series counts 2 sessions, not 3.
+	const day: DailyTokenStats = {
+		...familyDailyStats[0],
+		modelUsage: {
+			'claude-opus-4.6': { inputTokens: 100, outputTokens: 0, sessions: 1 },
+			'claude-opus-4.7': { inputTokens: 100, outputTokens: 0, sessions: 2 },
+		},
+		modelSessionIds: { 'claude-opus-4.6': ['s1'], 'claude-opus-4.7': ['s1', 's2'] },
+	};
+	const data = buildChartData([day], familyDeps);
+	assert.deepEqual(seriesTotals(data.periods.day.modelSessionsDatasets), { 'Claude Opus 4.6': 1, 'Claude Opus 4.7': 2 });
+	assert.deepEqual(seriesTotals(data.periods.day.modelFamilySessionsDatasets), { 'Claude Opus': 2 });
+});
+
+test('buildChartData: id spellings of one model merged into one series count a session once', () => {
+	const day: DailyTokenStats = {
+		...familyDailyStats[0],
+		modelUsage: {
+			'claude-sonnet-4.6': { inputTokens: 100, outputTokens: 0, sessions: 1 },
+			'claude-sonnet-4-6': { inputTokens: 100, outputTokens: 0, sessions: 1 },
+		},
+		modelSessionIds: { 'claude-sonnet-4.6': ['s1'], 'claude-sonnet-4-6': ['s1'] },
+	};
+	const data = buildChartData([day], familyDeps);
+	assert.deepEqual(seriesTotals(data.periods.day.modelSessionsDatasets), { 'Claude Sonnet 4.6': 1 });
+});
+
+test('buildChartData: a model session active on several days of one week counts once in the weekly series', () => {
+	const mk = (date: string): DailyTokenStats => ({
+		...familyDailyStats[0],
+		date,
+		modelUsage: { 'claude-opus-4.6': { inputTokens: 100, outputTokens: 0, sessions: 1 } },
+		modelSessionIds: { 'claude-opus-4.6': ['s1'] },
+	});
+	// 2025-01-07 and 2025-01-08 fall in the same Monday-based week.
+	const data = buildChartData([mk('2025-01-07'), mk('2025-01-08')], familyDeps);
+	assert.equal(seriesTotals(data.periods.week.modelSessionsDatasets)['Claude Opus 4.6'], 1);
+	assert.equal(seriesTotals(data.periods.week.modelFamilySessionsDatasets)['Claude Opus'], 1);
+	assert.equal(seriesTotals(data.periods.day.modelSessionsDatasets)['Claude Opus 4.6'], 2, 'one per day in the daily view');
+});

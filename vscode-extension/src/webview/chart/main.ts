@@ -8,6 +8,7 @@ import { createPeriodSelector, PERIOD_LABELS as TIME_WINDOW_LABELS } from '../sh
 import { getCurrentPeriodFraction, computeProjectionExtra } from './projectionUtils';
 import { createViewStateManager } from '../shared/viewState';
 import { applyWebviewLocale } from '../shared/webviewLocale';
+import { localize } from '../shared/localization';
 import type { ChartDataPayload, ChartDataset, ChartPeriodData, ChartTimeWindow } from '../../../../src/types';
 import { filterPeriodByTimeWindow } from './timeWindowFilter';
 import { computeEditorTotals, OTHER_EDITOR_CARD_ID, splitEditorCards } from './editorCards';
@@ -384,7 +385,7 @@ function buildModelGroupingControl(data: InitialChartData): HTMLElement {
 	modelFamiliesAvailable = getWindowPeriodData(data).modelFamilyDatasets !== undefined;
 	const group = el('div', `control-group${isModelGroupingShown() ? '' : ' hidden'}`);
 	group.id = 'model-grouping';
-	group.append(el('span', 'control-label', 'Group:')); // i18n-exempt: matches the chart view's other unlocalized control labels (Split:, Metric:)
+	group.append(el('span', 'control-label', localize('chart.modelGrouping.label')));
 	const mk = (grouping: ModelGrouping, label: string, tooltip: string) => {
 		const btn = el('button', `toggle${currentModelGrouping === grouping ? ' active' : ''}`, label);
 		btn.id = `model-grouping-${grouping}`;
@@ -392,8 +393,8 @@ function buildModelGroupingControl(data: InitialChartData): HTMLElement {
 		return btn;
 	};
 	group.append(
-		mk('model', 'Model', 'One series per model, e.g. Claude Opus 4.6 and Claude Opus 4.7 separately.'),
-		mk('family', 'Family', 'One series per model family, e.g. every Claude Opus version together.'),
+		mk('model', localize('chart.modelGrouping.model'), localize('chart.modelGrouping.model.tooltip')),
+		mk('family', localize('chart.modelGrouping.family'), localize('chart.modelGrouping.family.tooltip')),
 	);
 	return group;
 }
