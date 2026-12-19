@@ -223,7 +223,7 @@ export function createEmptyPeriodStats(): PeriodStats {
  * the period, for a session whose fractions are token shares (see `SessionData.dailyInteractions`);
  * otherwise turns are split by `fraction` like everything else.
  */
-export function aggregateIntoPeriod(period: PeriodStats, data: SessionData, fraction: number, periodInteractions?: number): void {
+export function aggregateIntoPeriod(period: PeriodStats, data: SessionData, fraction: number, periodInteractions?: number, periodModelUsage?: ModelUsage): void {
 	const displayTok = Math.round(effectiveTokens(data) * fraction);
 	const thinkingTok = Math.round(data.thinkingTokens * fraction);
 	const actualTok = Math.round(data.actualTokens * fraction);
@@ -238,8 +238,8 @@ export function aggregateIntoPeriod(period: PeriodStats, data: SessionData, frac
 	if (actualTok > 0) { period.estimatedTokensWithActual = (period.estimatedTokensWithActual ?? 0) + Math.round(data.tokens * fraction); }
 	if ((data.subAgentCalls ?? 0) > 0) { period.subAgentSessions = (period.subAgentSessions ?? 0) + 1; }
 
-	// Merge model usage proportionally
-	addModelUsage(period.modelUsage, scaleModelUsage(data.modelUsage, fraction));
+	// The period's own model usage when the session dates every call, else the lifetime usage scaled.
+	addModelUsage(period.modelUsage, periodModelUsage ?? scaleModelUsage(data.modelUsage, fraction));
 
 	// Track interactions proportionally for the running average
 	if (countsAsSession) {

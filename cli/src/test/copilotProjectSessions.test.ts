@@ -7,7 +7,8 @@ import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as path from 'path';
 
-import { calculateRecentSessionSummaries, calculateUsageAnalysisStats } from '../helpers';
+import { calculateDailyStats, calculateDetailedStats, calculateRecentSessionSummaries, calculateUsageAnalysisStats } from '../helpers';
+import { toLocalDayKey } from '../../../src/utils/dayKeys';
 import { disableCache } from '../cliCache';
 import { dailyRollupsFromCliData, emptyCopilotProjectSources, hasClaudeCodeSessionId, hasCopilotCliSessionId, loadProjectSourcesFor } from '../copilotProjectSessions';
 import type { CopilotProjectMembership, CopilotProjectRecord } from '../../../src/types';
@@ -151,6 +152,24 @@ test('calculateUsageAnalysisStats: a Claude Code project day keeps its own turns
 	assert.equal(row.inputTokens, 1000);
 	assert.equal(row.outputTokens, 500);
 	assert.equal(row.periodSlice?.lifetimeInteractions, 2);
+});
+
+const CLAUDE_TWO_MODELS = 'c2000000-0000-4000-8000-0000000000ee';
+
+test('calculateDetailedStats / calculateDailyStats: a day that dates every call reports only its own models', async () => {
+	disableCache();
+	// Opus 10 days ago, Sonnet today: neither the period totals nor the chart days may mix them.
+	const file = writeTwoDayClaudeSession(fakeHome, CLAUDE_TWO_MODELS, { input: 200_000, model: 'claude-opus-4.5' });
+	const detailed = await calculateDetailedStats([file]);
+	assert.deepEqual(Object.keys(detailed.today.modelUsage), ['claude-sonnet-4.5'], 'today\'s period has only today\'s model');
+	assert.equal(detailed.today.modelUsage['claude-sonnet-4.5'].inputTokens, 1000);
+	assert.deepEqual(Object.keys(detailed.last30Days.modelUsage).sort(), ['claude-opus-4.5', 'claude-sonnet-4.5']);
+	const days = await calculateDailyStats([file]);
+	const today = days.find(d => d.date === toLocalDayKey(new Date()));
+	assert.ok(today, 'today has a chart day');
+	assert.deepEqual(Object.keys(today.modelUsage), ['claude-sonnet-4.5'], 'the chart day has only that day\'s model');
+	const earlier = days.find(d => d.date !== today.date);
+	assert.deepEqual(Object.keys(earlier!.modelUsage), ['claude-opus-4.5']);
 });
 
 const CLAUDE_WOKEN = 'c2000000-0000-4000-8000-0000000000dd';

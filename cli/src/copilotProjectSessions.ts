@@ -16,11 +16,12 @@ import { buildCopilotProjectInsights, countSessionCompactions, latestProjectChil
 import type { RecentSessionBucketItem } from '../../src/recentSessions';
 import { canSliceSession, sessionDataForSlice, sliceCountsInPeriod, sliceSessionToWindow, type DayKeyWindow } from '../../src/sessionWindowSlice';
 import { buildExactDailyRollups } from '../../src/exactDailyRollups';
+import { usageRecordsSplitTheTotal } from '../../src/cliUsageRecords';
 import { computeSessionTotalTokens, scaleModelUsage } from '../../src/statsHelpers';
 import { resolveSessionTaskAttribution } from '../../src/taskClassification';
 import { mergeTaskCategoryCost } from '../../src/taskCategoryCost';
 import { calculateEstimatedCost, NANO_AIU_TO_DOLLARS } from '../../src/tokenEstimation';
-import type { CopilotProjectInsight, CopilotProjectMembership, CopilotProjectRecord, DailyRollupEntry, ModelPricing, SessionFileCache, SessionUsageAnalysis, TodaySessionSummary, UsageAnalysisPeriod } from '../../src/types';
+import type { CopilotProjectInsight, CopilotProjectMembership, CopilotProjectRecord, DailyRollupEntry, ModelPricing, ModelUsage, SessionFileCache, SessionUsageAnalysis, TodaySessionSummary, UsageAnalysisPeriod } from '../../src/types';
 import { mergeUsageAnalysis } from '../../src/usageAnalysis';
 import type { SessionData } from './analysis';
 
@@ -117,6 +118,15 @@ export function dailyRollupsFromCliData(
 		},
 	});
 	return exact || dailyRollupsFromFractions(data, exactCostDollars);
+}
+
+/**
+ * Each day's own model usage, for a session whose exact daily usage places its total (Copilot CLI
+ * usage records, Claude Code assistant events); undefined otherwise, so callers scale by day share.
+ */
+export function exactDailyModelUsage(data: Parameters<typeof dailyRollupsFromCliData>[0]): Record<string, ModelUsage> | undefined {
+	if (!data.dailyExactUsage || !usageRecordsSplitTheTotal(data.dailyExactUsage, data.actualTokens)) { return undefined; }
+	return Object.fromEntries(Object.entries(dailyRollupsFromCliData(data)).map(([day, r]) => [day, r.modelUsage]));
 }
 
 function dailyRollupsFromFractions(

@@ -13,10 +13,10 @@ import { findRepositoryRemoteForFolder, resolveExactWorkspacePath } from '../../
 import { resolveFileUri } from '../../src/workspacePathResolver';
 import { calculateEstimatedCost, NANO_AIU_TO_DOLLARS } from '../../src/tokenEstimation';
 import { toLocalDayKey } from '../../src/utils/dayKeys';
-import type { AgenticTrendPoint, CustomizationFileEntry, DailyRollupEntry, DailyTokenStats, DetailedStats, ScheduledTaskDefinition, SessionFileCache, SessionUsageAnalysis, UsageAnalysisStats, WorkspaceCustomizationMatrix, TodaySessionSummary, ChartTimeWindow } from '../../src/types';
+import type { AgenticTrendPoint, CustomizationFileEntry, DailyRollupEntry, DailyTokenStats, DetailedStats, ModelUsage, ScheduledTaskDefinition, SessionFileCache, SessionUsageAnalysis, UsageAnalysisStats, WorkspaceCustomizationMatrix, TodaySessionSummary, ChartTimeWindow } from '../../src/types';
 import { analyzeSessionUsage, mergeUsageAnalysis } from '../../src/usageAnalysis';
 import { createEmptyUsageAnalysisPeriod } from '../../src/usageAnalysisMerge';
-import { activeSessionDays, addSessionToDailyStats, scaleModelUsage, sortedDailyStats, sessionLocFromUsageAnalysis } from '../../src/statsHelpers';
+import { activeSessionDays, addModelUsage, addSessionToDailyStats, scaleModelUsage, sortedDailyStats, sessionLocFromUsageAnalysis } from '../../src/statsHelpers';
 import { resolveSessionTaskAttribution, countSessionSubAgentCalls } from '../../src/taskClassification';
 import { mergeTaskCategoryCost } from '../../src/taskCategoryCost';
 import { createSessionAttributesCache, resolveSessionAttributes, type SessionAttributesCache } from '../../src/sessionRepository';
@@ -34,7 +34,7 @@ import { last30DaysStartKey as sharedLast30DaysStartKey, lastActiveDayKey, sessi
 import { buildRepeatedTaskReport, scheduledRunOf, type RepeatedTaskSessionSource } from '../../src/repeatedTasks';
 import { automationRunName, CopilotAutomationRunsAccess, getCopilotAppDataDbPath } from '../../src/copilotAutomationRuns';
 import { readClaudeScheduledTasks } from '../../src/scheduledTaskSources';
-import { addProjectSessionToStats, attachProjectLatestChildren, buildCliCopilotProjectInsights, dailyRollupsFromCliData, linkProjectLatestChildren, loadProjectSourcesFor, projectLookbackRow, type CliProjectStats, type CopilotProjectSources } from './copilotProjectSessions';
+import { addProjectSessionToStats, attachProjectLatestChildren, buildCliCopilotProjectInsights, dailyRollupsFromCliData, exactDailyModelUsage, linkProjectLatestChildren, loadProjectSourcesFor, projectLookbackRow, type CliProjectStats, type CopilotProjectSources } from './copilotProjectSessions';
 import type { AnalysedProjectSession } from '../../src/copilotProjectInsights';
 import { convertExtensionSessionEntry, getExtensionSessionCacheSnapshotPaths, isExtensionEntryCurrent, readExtensionSessionCacheSnapshot, type ExtensionSessionCacheSnapshot } from '../../src/extensionSessionCache';
 import { loadCache, saveCache, disableCache, getCached, setCached, getCacheStats } from './cliCache';
@@ -747,10 +747,18 @@ export async function calculateDetailedStats(
 		const turnsWhere = (inPeriod: (dateKey: string) => boolean): number | undefined => data.dailyInteractions
 			? Object.entries(data.dailyInteractions).reduce((sum, [dateKey, n]) => sum + (inPeriod(dateKey) ? n : 0), 0)
 			: undefined;
-		if (todayFrac > 0) { aggregateIntoPeriod(periods.today, data, todayFrac, turnsWhere(k => k === todayKey)); }
-		if (monthFrac > 0) { aggregateIntoPeriod(periods.month, data, monthFrac, turnsWhere(k => k >= monthStartKey)); }
-		if (lastMonthFrac > 0) { aggregateIntoPeriod(periods.lastMonth, data, lastMonthFrac, turnsWhere(k => k >= lastMonthStartKey && k < monthStartKey)); }
-		if (last30DaysFrac > 0) { aggregateIntoPeriod(periods.last30Days, data, last30DaysFrac, turnsWhere(k => k >= last30DaysStartKey)); }
+		// Sessions that date every call (exact daily rollups) give each period its own models.
+		const dailyModels = exactDailyModelUsage(data);
+		const modelsWhere = (inPeriod: (dateKey: string) => boolean): ModelUsage | undefined => {
+			if (!dailyModels) { return undefined; }
+			const usage: ModelUsage = {};
+			for (const [dateKey, dayUsage] of Object.entries(dailyModels)) { if (inPeriod(dateKey)) { addModelUsage(usage, dayUsage); } }
+			return usage;
+		};
+		if (todayFrac > 0) { aggregateIntoPeriod(periods.today, data, todayFrac, turnsWhere(k => k === todayKey), modelsWhere(k => k === todayKey)); }
+		if (monthFrac > 0) { aggregateIntoPeriod(periods.month, data, monthFrac, turnsWhere(k => k >= monthStartKey), modelsWhere(k => k >= monthStartKey)); }
+		if (lastMonthFrac > 0) { aggregateIntoPeriod(periods.lastMonth, data, lastMonthFrac, turnsWhere(k => k >= lastMonthStartKey && k < monthStartKey), modelsWhere(k => k >= lastMonthStartKey && k < monthStartKey)); }
+		if (last30DaysFrac > 0) { aggregateIntoPeriod(periods.last30Days, data, last30DaysFrac, turnsWhere(k => k >= last30DaysStartKey), modelsWhere(k => k >= last30DaysStartKey)); }
 	}
 
 	// Compute derived stats
@@ -1338,6 +1346,7 @@ function dailyStatsFromSessions(sessions: Array<SessionData | null | undefined>)
 	const dailyStatsMap = new Map<string, DailyTokenStats>();
 	for (const data of sessions) {
 		if (!data || !sessionContributesToTotals({ tokens: data.tokens, interactions: data.interactions, file: data.file })) { continue; }
+		const dailyModelUsage = exactDailyModelUsage(data);
 		addSessionToDailyStats(dailyStatsMap, {
 			editorType: data.editorSource,
 			repository: data.repository,
@@ -1346,6 +1355,7 @@ function dailyStatsFromSessions(sessions: Array<SessionData | null | undefined>)
 			modelUsage: data.modelUsage,
 			dailyFractions: data.dailyFractions,
 			...(data.dailyInteractions ? { dailyInteractions: data.dailyInteractions } : {}),
+			...(dailyModelUsage ? { dailyModelUsage } : {}),
 			file: data.file,
 			taskCategory: data.taskCategory,
 			taskCategoryShares: data.taskCategoryShares,
@@ -1357,6 +1367,7 @@ function dailyStatsFromSessions(sessions: Array<SessionData | null | undefined>)
 			editorType: data.editorSource,
 			modelUsage: data.modelUsage,
 			dailyFractions: data.dailyFractions,
+			...(dailyModelUsage ? { dailyModelUsage } : {}),
 			linesAdded: data.linesAdded,
 			linesRemoved: data.linesRemoved,
 			usageAnalysis: data.usageAnalysis,
