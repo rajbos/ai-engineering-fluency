@@ -412,8 +412,42 @@ export function reconcileDailyRollups(
 
 	const scaled: Record<string, DailyRollupEntry> = {};
 	for (const [day, r] of days) { scaled[day] = scaleRollup(r, tokenScale, costScale); }
-	if (tokenScale !== 1) { placeRoundingRemainder(scaled, target, exact); }
+	if (tokenScale !== 1) {
+		placeRoundingRemainder(scaled, target, exact);
+		for (const [day, r] of days) { matchModelsToDay(scaled[day], r, exact ? 'actualTokens' : 'tokens'); }
+	}
 	return scaled;
+}
+
+const modelSum = (modelUsage: ModelUsage, pick: (u: ModelUsage[string]) => number): number =>
+	Object.values(modelUsage).reduce((sum, u) => sum + pick(u), 0);
+
+/**
+ * Keeps a scaled day's models adding up to the day as they did before scaling: each field was rounded
+ * per model, so the models can be a few tokens off the day's (remainder-corrected) total. The
+ * difference goes on the largest input or output entry; cache tokens stay within that model's input,
+ * and the day's cache reads are taken from its models again.
+ */
+function matchModelsToDay(day: DailyRollupEntry, original: DailyRollupEntry, field: 'actualTokens' | 'tokens'): void {
+	const models = Object.values(day.modelUsage);
+	if (models.length === 0 || modelSum(original.modelUsage, u => u.inputTokens + u.outputTokens) !== original[field]) { return; }
+	const diff = day[field] - modelSum(day.modelUsage, u => u.inputTokens + u.outputTokens);
+	if (diff !== 0) {
+		const largest = models.reduce((best, u) => Math.max(u.inputTokens, u.outputTokens) > Math.max(best.inputTokens, best.outputTokens) ? u : best);
+		if (largest.inputTokens >= largest.outputTokens) { largest.inputTokens = Math.max(0, largest.inputTokens + diff); }
+		else { largest.outputTokens = Math.max(0, largest.outputTokens + diff); }
+		capCacheAtInput(largest);
+	}
+	if (original.cachedReadTokens !== undefined && modelSum(original.modelUsage, u => u.cachedReadTokens ?? 0) === original.cachedReadTokens) {
+		day.cachedReadTokens = modelSum(day.modelUsage, u => u.cachedReadTokens ?? 0);
+	}
+}
+
+/** Cache reads and writes are part of a model's input, so they never exceed it. */
+function capCacheAtInput(u: ModelUsage[string]): void {
+	if (u.cachedReadTokens !== undefined) { u.cachedReadTokens = Math.min(u.cachedReadTokens, u.inputTokens); }
+	if (u.cacheCreationTokens !== undefined) { u.cacheCreationTokens = Math.min(u.cacheCreationTokens, Math.max(0, u.inputTokens - (u.cachedReadTokens ?? 0))); }
+	if (u.cacheCreation1hTokens !== undefined) { u.cacheCreation1hTokens = Math.min(u.cacheCreation1hTokens, u.cacheCreationTokens ?? 0); }
 }
 
 /** One rollup with its token counts and models scaled by `tokenScale` and its charge by `costScale`. */
@@ -440,6 +474,11 @@ function placeRoundingRemainder(rollups: Record<string, DailyRollupEntry>, targe
 	largest[field] = Math.max(0, largest[field] + remainder);
 }
 
+/**
+ * Whether the rollups' per-day exact charges can place the session's exact cost: true when they
+ * carry none (the cost is then spread by token share) or reach USAGE_RECORDS_COVERAGE of it; false
+ * when they cover only part of it, so their partial charges must not be scaled up to the total.
+ */
 export function dailyChargesCoverSession(rollups: Record<string, Partial<DailyRollupEntry>> | undefined, exactCostDollars: number | undefined): boolean {
 	if (!isRecord(rollups) || !(exactCostDollars && exactCostDollars > 0)) { return true; }
 	const charges = Object.values(rollups).filter(day => isRecord(day) && day.copilotExactCostDollars !== undefined);

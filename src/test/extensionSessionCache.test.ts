@@ -16,6 +16,7 @@ import {
 	dailyExactUsageFromRollups,
 	dailyChargesCoverSession,
 	dailyRollupsCoverSession,
+	reconcileDailyRollups,
 	getExtensionOtelIndexSnapshotPaths,
 	getExtensionSessionCacheSnapshotPaths,
 	isExtensionEntryCurrent,
@@ -366,6 +367,20 @@ test('imported rollups are kept only when they cover the session\'s tokens; part
 	assert.equal(dailyChargesCoverSession({ '2026-11-01': day(990, 0.099) }, 0.1), true, '99% of the charge is enough');
 	assert.equal(dailyChargesCoverSession({ '2026-11-01': day(990, 0.04) }, 0.1), false);
 	assert.equal(dailyChargesCoverSession({ '2026-11-01': day(990) }, 0.1), true, 'no per-day charges: the total is spread by share');
+});
+
+test('reconcileDailyRollups: scaled model fields add up to each day and to the session, cache within input', () => {
+	const day = () => ({ tokens: 330, actualTokens: 330, thinkingTokens: 0, interactions: 1, cachedReadTokens: 100, modelUsage: { m: { inputTokens: 165, outputTokens: 165, cachedReadTokens: 100, cacheCreationTokens: 65, sessions: 0 } } });
+	const rollups = reconcileDailyRollups({ '2026-11-01': day(), '2026-11-02': day(), '2026-11-03': day() }, { tokens: 1_000, actualTokens: 1_000 });
+	const days = Object.values(rollups);
+	assert.equal(days.reduce((s, d) => s + d.actualTokens, 0), 1_000);
+	for (const d of days) {
+		const m = d.modelUsage.m;
+		assert.equal(m.inputTokens + m.outputTokens, d.actualTokens, `models match their day: ${JSON.stringify(d)}`);
+		assert.ok((m.cachedReadTokens ?? 0) + (m.cacheCreationTokens ?? 0) <= m.inputTokens, 'cache within input');
+		assert.equal(d.cachedReadTokens, m.cachedReadTokens, 'the day\'s cache reads agree with its models');
+	}
+	assert.equal(days.reduce((s, d) => s + d.modelUsage.m.inputTokens + d.modelUsage.m.outputTokens, 0), 1_000, 'not 1,002');
 });
 
 test('an estimated import with only some turns dated still places every turn', () => {
