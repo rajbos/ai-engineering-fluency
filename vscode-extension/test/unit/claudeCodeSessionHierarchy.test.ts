@@ -48,6 +48,11 @@ test('enrichClaudeCodeSessionHierarchy: project membership, parent link and chil
 	assert.equal(lone.project, undefined);
 	assert.equal(lone.parentInfo, undefined);
 
+	// A side session opened on its own (the viewer) links to the coordinator's transcript.
+	const alone = [details(NEW_CHILD, 'New side session')];
+	await enrichClaudeCodeSessionHierarchy({ get: async () => projects }, alone);
+	assert.deepEqual(alone[0].parentInfo, { uuid: ROOT, name: 'Coordinator', sessionFile: path.join('/h/.claude', 'projects', '-work-demo', `${ROOT}.jsonl`) });
+
 	const untouched = [details(ROOT, 'Coordinator')];
 	await enrichClaudeCodeSessionHierarchy(undefined, untouched);
 	await enrichClaudeCodeSessionHierarchy({ get: async () => { throw new Error('unreadable'); } }, untouched);

@@ -144,8 +144,8 @@ function applyClaudeProjectRelations(
 ): void {
 	if (role === 'child') {
 		if (details.parentInfo) { return; }
-		const parent = uuidToDetails.get(record.sessionId);
-		details.parentInfo = { uuid: record.sessionId, name: record.name, ...(parent ? { sessionFile: parent.file } : {}) };
+		const parentFile = uuidToDetails.get(record.sessionId)?.file ?? childFiles.get(record.sessionId);
+		details.parentInfo = { uuid: record.sessionId, name: record.name, ...(parentFile ? { sessionFile: parentFile } : {}) };
 		return;
 	}
 	if (record.children.length === 0 || details.childInfo) { return; }

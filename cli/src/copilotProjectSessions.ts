@@ -301,7 +301,7 @@ function withLatestChild(row: TodaySessionSummary | null, stats: Pick<CliProject
  * Today's coordinator rows were built while sessions were still being read: link their latest
  * child now that the session index is complete. Call once after every session was added.
  */
-export async function attachProjectLatestChildren(stats: CliProjectStats): Promise<void> {
+export async function attachProjectLatestChildren(stats: Pick<CliProjectStats, 'sources' | 'sessionsById' | 'todaySessions' | 'childFiles'>): Promise<void> {
 	const [copilotChildFiles, claudeChildFiles] = await Promise.all([
 		resolveLatestChildFiles(stats.sources.records, stats.sessionsById),
 		resolveClaudeLatestChildFiles({ records: stats.sources.claudeRecords ?? [], childFiles: stats.sources.claudeChildFiles ?? new Map() }, stats.sessionsById),
@@ -338,6 +338,34 @@ export function addProjectSessionToStats(session: CliParsedSession, stats: CliPr
 	if (merged.countedInLast30) { stats.multiAgentRows.push({ sessionFile: file, dayKey }); }
 	for (let i = 0; i < merged.delegations; i++) { stats.delegationDayKeys.push(dayKey); }
 	return true;
+}
+
+/**
+ * The Recent Sessions row of a project session for a look-back starting at `startKey`: only that
+ * window's slice, registered in `sessionsById` for the latest-child links. Undefined for a session
+ * that is not a project session (or keeps no per-day attribution), null when the project session
+ * had no activity in the window. Used by `calculateRecentSessionSummaries` (the desktop app's
+ * longer look-backs), so those rows match the buckets `addProjectSessionToStats` builds.
+ */
+export function projectLookbackRow(
+	session: Pick<CliParsedSession, 'file' | 'data' | 'analysis' | 'lastActivity'>, startKey: string,
+	sources: CopilotProjectSources, sessionsById: Map<string, AnalysedProjectSession>, modelPricing: { [key: string]: ModelPricing },
+): TodaySessionSummary | null | undefined {
+	const project = projectMembershipFor(session.file, sources.memberships);
+	if (!project) { return undefined; }
+	const cache = projectSessionCache(session.data, session.analysis);
+	if (!canSliceSession(cache)) { return undefined; }
+	const uuid = projectSessionUuid(session.file);
+	if (uuid) { sessionsById.set(uuid, { file: session.file, sessionData: cache }); }
+	return projectSliceRow(session.file, cache, project, { startKey }, session.data.editorSource, session.lastActivity, modelPricing);
+}
+
+/** Coordinator rows linked to their newest child, once every session of the look-back was read. */
+export async function linkProjectLatestChildren(rows: TodaySessionSummary[], sources: CopilotProjectSources, sessionsById: Map<string, AnalysedProjectSession>): Promise<TodaySessionSummary[]> {
+	if (!rows.some(r => r.project?.role === 'coordinator')) { return rows; }
+	const stats: Pick<CliProjectStats, 'sources' | 'sessionsById' | 'todaySessions' | 'childFiles'> = { sources, sessionsById, todaySessions: rows };
+	await attachProjectLatestChildren(stats);
+	return stats.todaySessions;
 }
 
 /** The "Copilot projects" insight rows, from data.db records and the analysed Project sessions. */

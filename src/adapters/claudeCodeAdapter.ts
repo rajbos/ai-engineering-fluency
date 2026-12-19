@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import type { ModelUsage, ChatTurn } from '../types';
-import type { IEcosystemAdapter, IDiscoverableEcosystem, IAnalyzableEcosystem, DiscoveryResult, CandidatePath, UsageAnalysisAdapterContext } from '../ecosystemAdapter';
+import type { AdapterDailyUsage, IEcosystemAdapter, IDiscoverableEcosystem, IAnalyzableEcosystem, DiscoveryResult, CandidatePath, UsageAnalysisAdapterContext } from '../ecosystemAdapter';
 import { ClaudeCodeDataAccess, normalizeClaudeModelId } from '../claudecode';
 import { recordAutonomy } from '../autonomy';
 import { isHumanUserTurn } from '../utils/claudeUserTurns';
@@ -222,6 +222,10 @@ export class ClaudeCodeAdapter implements IEcosystemAdapter, IDiscoverableEcosys
 
 	async getDailyFractions(sessionFile: string): Promise<Record<string, number>> {
 		return await this.claudeCode.getClaudeCodeDailyFractions(sessionFile);
+	}
+
+	async getDailyUsage(sessionFile: string): Promise<AdapterDailyUsage> {
+		return await this.claudeCode.getClaudeCodeDailyUsage(sessionFile);
 	}
 
 	getEditorRoot(_sessionFile: string): string {

@@ -28,6 +28,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { CLAUDE_DESKTOP_SESSION_DIR_NAMES, claudeDesktopConfigDirs } from './claudedesktop';
 import { extractCopilotCliSessionId } from './copilotCliOtel';
+import { resolveClaudeConfigDir } from './workspaceHelpers';
 import type { AnalysedProjectSession } from './copilotProjectInsights';
 import type { CopilotProjectChild, CopilotProjectMembership, CopilotProjectRecord } from './types';
 import { mapLimited } from './utils/mapLimited';
@@ -56,8 +57,13 @@ export interface ClaudeCodeProjects {
 	memberships: Map<string, CopilotProjectMembership>;
 	/** Coordinators with their children newest first; the token fields are 0 (the app keeps none). */
 	records: CopilotProjectRecord[];
-	/** Transcript path of each child by UUID, where the record names its working folder. */
+	/** Transcript path of each project session (coordinator and children) by UUID, where the record names its working folder. */
 	childFiles: Map<string, string>;
+}
+
+/** Where Claude Code keeps its transcripts: `$CLAUDE_CONFIG_DIR` when set, else `~/.claude`. */
+function defaultClaudeHome(): string {
+	return resolveClaudeConfigDir(process.env) ?? path.join(os.homedir(), '.claude');
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -115,7 +121,7 @@ function compareNewestFirst(a: { lastActivity: string | null }, b: { lastActivit
  * Where Claude Code keeps a session's transcript: `<claude home>/projects/<cwd>/<uuid>.jsonl`, the
  * folder name being the working folder with every character outside `[A-Za-z0-9]` replaced by `-`.
  */
-export function claudeCodeTranscriptPath(cwd: string, cliSessionId: string, claudeHome: string = path.join(os.homedir(), '.claude')): string {
+export function claudeCodeTranscriptPath(cwd: string, cliSessionId: string, claudeHome: string = defaultClaudeHome()): string {
 	return path.join(claudeHome, 'projects', cwd.replace(/[^A-Za-z0-9]/g, '-'), `${cliSessionId}.jsonl`);
 }
 
@@ -138,6 +144,7 @@ function addProject(result: ClaudeCodeProjects, root: ClaudeDesktopSessionRecord
 	const name = root.title || UNTITLED_CLAUDE_PROJECT_NAME;
 	const member = (role: CopilotProjectMembership['role']): CopilotProjectMembership => ({ role, projectSessionId: coordinatorUuid, projectName: name, source: 'claude-code' });
 	for (const uuid of root.cliSessionIds) { result.memberships.set(uuid, member('coordinator')); }
+	if (root.cwd) { result.childFiles.set(coordinatorUuid, claudeCodeTranscriptPath(root.cwd, coordinatorUuid, claudeHome)); }
 	const projectChildren: CopilotProjectChild[] = [];
 	for (const child of [...children].sort(compareNewestFirst)) {
 		const childUuid = child.cliSessionIds[0];
@@ -167,7 +174,7 @@ function addProject(result: ClaudeCodeProjects, root: ClaudeDesktopSessionRecord
  */
 export function buildClaudeCodeProjects(
 	records: readonly ClaudeDesktopSessionRecord[],
-	claudeHome: string = path.join(os.homedir(), '.claude'),
+	claudeHome: string = defaultClaudeHome(),
 ): ClaudeCodeProjects {
 	const byId = new Map(records.map(r => [r.sessionId, r] as const));
 	const result: ClaudeCodeProjects = { memberships: new Map(), records: [], childFiles: new Map() };
@@ -218,7 +225,8 @@ const readTextOrNull = async (file: string): Promise<string | null> => {
 export async function readClaudeDesktopSessionRecords(configDirs: readonly string[] = claudeDesktopConfigDirs()): Promise<ClaudeDesktopSessionRecord[]> {
 	const files = new Map<string, string>();
 	for (const folder of await sessionMetadataFolders(configDirs)) {
-		for (const [id, file] of await sessionMetadataFiles(folder)) { files.set(id, file); }
+		// Folders come newest location first: the first copy of a session wins over a legacy one.
+		for (const [id, file] of await sessionMetadataFiles(folder)) { if (!files.has(id)) { files.set(id, file); } }
 	}
 	const texts = await mapLimited([...files.values()], 16, readTextOrNull);
 	// Only side sessions carry "spawnedFrom": everything else is skipped before parsing.
@@ -241,7 +249,7 @@ export async function readClaudeDesktopSessionRecords(configDirs: readonly strin
 /** Claude Code projects on this machine; empty when the desktop app is not installed. */
 export async function loadClaudeCodeProjects(
 	configDirs: readonly string[] = claudeDesktopConfigDirs(),
-	claudeHome: string = path.join(os.homedir(), '.claude'),
+	claudeHome: string = defaultClaudeHome(),
 ): Promise<ClaudeCodeProjects> {
 	try {
 		return buildClaudeCodeProjects(await readClaudeDesktopSessionRecords(configDirs), claudeHome);
@@ -302,7 +310,7 @@ export class ClaudeCodeProjectsAccess {
 	constructor(
 		private readonly getConfigDirs: () => readonly string[] = claudeDesktopConfigDirs,
 		private readonly ttlMs = 60_000,
-		private readonly claudeHome: string = path.join(os.homedir(), '.claude'),
+		private readonly claudeHome: string = defaultClaudeHome(),
 	) {}
 
 	get(now: number = Date.now()): Promise<ClaudeCodeProjects> {

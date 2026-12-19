@@ -34,7 +34,8 @@ import { last30DaysStartKey as sharedLast30DaysStartKey, lastActiveDayKey, sessi
 import { buildRepeatedTaskReport, scheduledRunOf, type RepeatedTaskSessionSource } from '../../src/repeatedTasks';
 import { automationRunName, CopilotAutomationRunsAccess, getCopilotAppDataDbPath } from '../../src/copilotAutomationRuns';
 import { readClaudeScheduledTasks } from '../../src/scheduledTaskSources';
-import { addProjectSessionToStats, attachProjectLatestChildren, buildCliCopilotProjectInsights, dailyRollupsFromCliData, loadProjectSourcesFor, type CliProjectStats, type CopilotProjectSources } from './copilotProjectSessions';
+import { addProjectSessionToStats, attachProjectLatestChildren, buildCliCopilotProjectInsights, dailyRollupsFromCliData, linkProjectLatestChildren, loadProjectSourcesFor, projectLookbackRow, type CliProjectStats, type CopilotProjectSources } from './copilotProjectSessions';
+import type { AnalysedProjectSession } from '../../src/copilotProjectInsights';
 import { convertExtensionSessionEntry, getExtensionSessionCacheSnapshotPaths, isExtensionEntryCurrent, readExtensionSessionCacheSnapshot, type ExtensionSessionCacheSnapshot } from '../../src/extensionSessionCache';
 import { loadCache, saveCache, disableCache, getCached, setCached, getCacheStats } from './cliCache';
 import {
@@ -806,11 +807,17 @@ function buildSessionListSummary(file: string, data: SessionData, analysis: Sess
  * after the start of `period`, most interactions first, selected by the same rule as the buckets.
  * The extension answers its `loadRecentSessions` request with the same rows.
  */
-export async function calculateRecentSessionSummaries(sessionFiles: string[], period: ChartTimeWindow, now: Date = new Date()): Promise<TodaySessionSummary[]> {
+export async function calculateRecentSessionSummaries(
+	sessionFiles: string[], period: ChartTimeWindow, now: Date = new Date(),
+	options: Pick<UsageAnalysisOptions, 'loadCopilotProjectSources'> = {},
+): Promise<TodaySessionSummary[]> {
 	const start = getTimeWindowStartDate(period, now);
 	if (!start) { return []; }
 	const startKey = getTimeWindowStartDayKey(period, now);
 	const items: RecentSessionBucketItem<TodaySessionSummary>[] = [];
+	// Project sessions (Copilot app, Claude Code) show only the look-back's slice, as in the other buckets.
+	const projectSources = await (options.loadCopilotProjectSources ?? (() => loadProjectSourcesFor(sessionFiles)))();
+	const projectSessionsById = new Map<string, AnalysedProjectSession>();
 	for (const file of sessionFiles) {
 		try {
 			const stats = await statSessionFile(file);
@@ -823,12 +830,15 @@ export async function calculateRecentSessionSummaries(sessionFiles: string[], pe
 			if (!data || data.interactions <= 0) { continue; }
 			const dayKey = lastActiveDayKey(Object.keys(data.dailyFractions).filter(k => (data.dailyFractions[k] ?? 0) > 0)) ?? toLocalDayKey(activeAt);
 			if (dayKey < startKey) { continue; }
-			items.push({ activityKey: dayKey, interactions: data.interactions, value: buildSessionListSummary(file, data, analysis, activeAt) });
+			const projectRow = projectLookbackRow({ file, data, analysis, lastActivity: activeAt.toISOString() }, startKey, projectSources, projectSessionsById, modelPricing);
+			if (projectRow === null) { continue; }
+			const value = projectRow ?? buildSessionListSummary(file, data, analysis, activeAt);
+			items.push({ activityKey: dayKey, interactions: value.interactions, value });
 		} catch {
 			// Skip files that can't be processed
 		}
 	}
-	return items.sort((a, b) => b.interactions - a.interactions).map(item => item.value);
+	return linkProjectLatestChildren(items.sort((a, b) => b.interactions - a.interactions).map(item => item.value), projectSources, projectSessionsById);
 }
 
 /** Options for calculateUsageAnalysisStats. */

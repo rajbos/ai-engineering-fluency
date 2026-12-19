@@ -9,6 +9,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import type { ModelUsage } from './types';
+import type { DailyExactUsage } from './cliUsageRecords';
 import { withErrorRecovery } from './utils/errors';
 import { isClaudeCodeSetAsideTranscript, normalizePathForComparison, resolveClaudeConfigDir } from './workspaceHelpers';
 import { toLocalDayKey } from './utils/dayKeys';
@@ -368,6 +369,46 @@ export class ClaudeCodeDataAccess {
 			fractions[dayKey] = tokens / totalTokens;
 		}
 		return fractions;
+	}
+
+	/**
+	 * Exact usage per local day (each assistant call's model, tokens and cache reads, by its own
+	 * timestamp) and human turns per local day. The days' `actualTokens` add up to the session's
+	 * `getTokensFromClaudeCodeSession` total and their model usage to `getClaudeCodeModelUsage`,
+	 * so the rollups built from them place the session's own totals.
+	 */
+	async getClaudeCodeDailyUsage(sessionFilePath: string): Promise<{ dailyUsage: Record<string, DailyExactUsage>; dailyInteractions: Record<string, number> }> {
+		const events = await this.readSessionEvents(sessionFilePath);
+		const priorIds = await this.getPriorFamilyMessageIds(sessionFilePath);
+		const dailyUsage: Record<string, DailyExactUsage> = {};
+		for (const event of this.deduplicateAssistantEvents(events)) {
+			const msgId: string | undefined = event.message?.id;
+			if (msgId && priorIds.has(msgId)) { continue; }
+			const dayKey = this.localDayKeyOf(event.timestamp);
+			if (!dayKey) { continue; }
+			const usage = event.message.usage;
+			const day = dailyUsage[dayKey] ?? (dailyUsage[dayKey] = { modelUsage: {}, actualTokens: 0, cacheReadTokens: 0, nanoAiu: 0 });
+			this.addModelUsageEntry(day.modelUsage, normalizeClaudeModelId(event.message?.model || 'unknown'), usage);
+			day.actualTokens += this.getEventTotalTokens(usage);
+			day.cacheReadTokens += this.extractCacheTokenBreakdown(usage).cachedRead;
+		}
+		return { dailyUsage, dailyInteractions: this.dailyHumanTurns(events) };
+	}
+
+	/** Human turns per local day, counted as `countClaudeCodeInteractions` counts them. */
+	private dailyHumanTurns(events: readonly { type?: string; isSidechain?: boolean; message?: { role?: string }; timestamp?: unknown }[]): Record<string, number> {
+		const dailyInteractions: Record<string, number> = {};
+		for (const event of events) {
+			if (event.type !== 'user' || event.isSidechain || event.message?.role !== 'user' || !isHumanUserTurn(event)) { continue; }
+			const dayKey = this.localDayKeyOf(event.timestamp);
+			if (dayKey) { dailyInteractions[dayKey] = (dailyInteractions[dayKey] ?? 0) + 1; }
+		}
+		return dailyInteractions;
+	}
+
+	private localDayKeyOf(timestamp: unknown): string | null {
+		const ms = typeof timestamp === 'string' || typeof timestamp === 'number' ? new Date(timestamp).getTime() : NaN;
+		return Number.isNaN(ms) ? null : toLocalDayKey(new Date(ms));
 	}
 
 	/**

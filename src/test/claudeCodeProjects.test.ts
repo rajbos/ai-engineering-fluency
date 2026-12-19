@@ -140,3 +140,41 @@ test('loadClaudeCodeProjects: reads the app metadata folders read-only; parents 
 	assert.equal((await access.get(70_000)).memberships.size, 3);
 	assert.equal(calls, 2);
 });
+
+test('loadClaudeCodeProjects: the newest config location wins over a legacy copy of the same session', async () => {
+	const current = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-projects-current-'));
+	const legacy = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-projects-legacy-'));
+	tmpDirs.push(current, legacy);
+	const write = (configDir: string, dirName: string, id: string, body: Record<string, unknown>) => {
+		const machine = path.join(configDir, dirName, 'account-1', 'machine-1');
+		fs.mkdirSync(machine, { recursive: true });
+		fs.writeFileSync(path.join(machine, `local_${id}.json`), JSON.stringify(body));
+	};
+	write(current, 'claude-code-sessions', 'root', meta('root', ROOT_CLI, { title: 'Current title' }));
+	write(current, 'claude-code-sessions', 'a', meta('a', CHILD_A_CLI, { title: 'Current child', spawnedFrom: { sessionId: 'local_root' } }));
+	write(legacy, 'local-agent-mode-sessions', 'root', meta('root', ROOT_CLI, { title: 'Stale title' }));
+	write(legacy, 'local-agent-mode-sessions', 'a', meta('a', CHILD_A_CLI, { title: 'Stale child', spawnedFrom: { sessionId: 'local_root' } }));
+	const projects = await loadClaudeCodeProjects([current, legacy], '/h/.claude');
+	assert.equal(projects.records[0].name, 'Current title');
+	assert.equal(projects.records[0].children[0].title, 'Current child');
+});
+
+test('loadClaudeCodeProjects: transcript paths follow CLAUDE_CONFIG_DIR unless a home is passed', async () => {
+	const configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-projects-env-'));
+	tmpDirs.push(configDir);
+	const machine = path.join(configDir, 'claude-code-sessions', 'account-1', 'machine-1');
+	fs.mkdirSync(machine, { recursive: true });
+	fs.writeFileSync(path.join(machine, 'local_root.json'), JSON.stringify(meta('root', ROOT_CLI)));
+	fs.writeFileSync(path.join(machine, 'local_a.json'), JSON.stringify(meta('a', CHILD_A_CLI, { spawnedFrom: { sessionId: 'local_root' } })));
+	const relocated = path.join(configDir, 'claude-home');
+	const saved = process.env.CLAUDE_CONFIG_DIR;
+	process.env.CLAUDE_CONFIG_DIR = relocated;
+	try {
+		const projects = await loadClaudeCodeProjects([configDir]);
+		assert.equal(projects.childFiles.get(CHILD_A_CLI), claudeCodeTranscriptPath('/work/demo', CHILD_A_CLI, relocated));
+		assert.equal(projects.childFiles.get(ROOT_CLI), claudeCodeTranscriptPath('/work/demo', ROOT_CLI, relocated), 'the coordinator\'s transcript too, for the parent link');
+		assert.equal((await loadClaudeCodeProjects([configDir], '/explicit')).childFiles.get(CHILD_A_CLI), claudeCodeTranscriptPath('/work/demo', CHILD_A_CLI, '/explicit'));
+	} finally {
+		if (saved === undefined) { delete process.env.CLAUDE_CONFIG_DIR; } else { process.env.CLAUDE_CONFIG_DIR = saved; }
+	}
+});
