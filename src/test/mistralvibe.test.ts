@@ -258,7 +258,8 @@ test('unified session: a CURRENT generation that is not a sequence number is nev
 	const { metaPath, cleanup } = writeUnifiedSession({
 		id: 'ffff6666-0000-0000-0000-000000000000',
 		snapshotTokenUsage: { inputTokens: 1, outputTokens: 1 },
-		currentGeneration: '../../0000000000000001',
+		// Resolves to the fixture's real snapshot ({1,1}), so following it would fail the assertion.
+		currentGeneration: '../generations/0000000000000001',
 		listingTokenUsage: CUMULATIVE,
 	});
 	try {
