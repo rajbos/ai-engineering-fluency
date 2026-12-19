@@ -258,7 +258,10 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	// calls and human turns (getDailyUsage) instead of scaling the session by each day's token share.
 	// v99: Antigravity transcripts that record model and token counts use them instead of text
 	// estimates, and subagent sessions count their parent's messages as interactions.
-	private static readonly CACHE_VERSION = 99;
+	// v100: usage-record rollups keep the session's exact cost when no turn has a timestamp, spread
+	// undated turns by token share, split per-model cache tokens by their own days, and fall back to
+	// the day's share when the winning total's model mix differs from the records'.
+	private static readonly CACHE_VERSION = 100;
 
 	/** The open panel of each view. */
 	readonly panels: PanelSlots = {};

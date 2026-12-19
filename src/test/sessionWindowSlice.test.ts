@@ -178,6 +178,10 @@ test('sliceCountsInPeriod: a turn-only or token-only day of a session that has b
 	assert.deepEqual(sliceCountsInPeriod({ tokens: 0, actualTokens: 0, interactions: 1 }, lifetime, file), { contributes: true, counts: true }, 'a prompt whose reply landed after midnight');
 	assert.deepEqual(sliceCountsInPeriod({ tokens: 800, actualTokens: 800, interactions: 0 }, lifetime, file), { contributes: true, counts: true }, 'agent work with no typed turn');
 	assert.deepEqual(sliceCountsInPeriod({ tokens: 0, actualTokens: 0, interactions: 0 }, lifetime, file), { contributes: false, counts: false });
+	assert.deepEqual(sliceCountsInPeriod({ tokens: 0, actualTokens: 0, interactions: 0, copilotExactCostDollars: 0.09 }, lifetime, file), { contributes: true, counts: false },
+		'a billing-only day adds its charge, not a session');
+	assert.deepEqual(sliceCountsInPeriod({ tokens: 0, actualTokens: 0, interactions: 0, copilotExactCostDollars: 0.09 }, { tokens: 0, actualTokens: 0, interactions: 0 }, file), { contributes: false, counts: false },
+		'not when the session itself contributes nothing');
 });
 
 test('sliceSessionToWindow: a window weighs its days the same way alone or inside a longer window', () => {

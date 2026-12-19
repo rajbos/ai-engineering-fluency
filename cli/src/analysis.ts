@@ -287,7 +287,8 @@ function accumulatePeriodCopilotCost(
 /**
  * Adds `fraction` of a session to a period. `periodInteractions` is the session's counted turns in
  * the period, for a session whose fractions are token shares (see `SessionData.dailyInteractions`);
- * otherwise turns are split by `fraction` like everything else.
+ * otherwise turns are split by `fraction` like everything else. `periodModelUsage` is the
+ * session's own model usage on the period's days, when it keeps per-day model usage.
  */
 export function aggregateIntoPeriod(period: PeriodStats, data: SessionData, fraction: number, periodInteractions?: number, options?: PeriodAggregationOptions): void {
 	const dailyRollups = options?.dailyRollups;

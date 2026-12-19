@@ -110,15 +110,21 @@ const effectiveTokens = (d: Pick<SessionFileCache, 'tokens' | 'actualTokens'>): 
  * Whether a period's slice of a project session adds to the period's totals, and counts as a session
  * there. A slice is judged by the whole session it belongs to: a day with tokens but no typed turn
  * (an agent still working, a coordinator woken by its side sessions), or with a typed turn whose
- * reply landed after midnight, is part of a session that has both, so neither is dropped.
+ * reply landed after midnight, is part of a session that has both, so neither is dropped. A slice
+ * with only an exact charge (billing on a day whose calls carried no tokens) contributes that charge
+ * when the session contributes, without counting as a session there.
  */
 export function sliceCountsInPeriod(
-	sliced: Pick<SessionFileCache, 'tokens' | 'actualTokens' | 'interactions'>,
+	sliced: Pick<SessionFileCache, 'tokens' | 'actualTokens' | 'interactions' | 'copilotExactCostDollars'>,
 	lifetime: Pick<SessionFileCache, 'tokens' | 'actualTokens' | 'interactions'>,
 	file: string,
 ): { contributes: boolean; counts: boolean } {
 	const sliceTokens = effectiveTokens(sliced);
-	if (sliceTokens <= 0 && sliced.interactions <= 0) { return { contributes: false, counts: false }; }
+	if (sliceTokens <= 0 && sliced.interactions <= 0) {
+		const billedOnly = (sliced.copilotExactCostDollars ?? 0) > 0
+			&& sessionContributesToTotals({ tokens: effectiveTokens(lifetime), interactions: lifetime.interactions, file });
+		return { contributes: billedOnly, counts: false };
+	}
 	const tokens = sliceTokens > 0 ? sliceTokens : effectiveTokens(lifetime);
 	const interactions = sliced.interactions > 0 ? sliced.interactions : (lifetime.interactions > 0 ? 1 : 0);
 	return {

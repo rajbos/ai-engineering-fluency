@@ -16,7 +16,7 @@ import { parseSessionFileContent } from '../../src/sessionParser';
 import { estimateTokensFromText, getModelFromRequest, isJsonlContent, estimateTokensFromJsonlSession, extractAllTokensFromDebugLog } from '../../src/tokenEstimation';
 import { extractCopilotCliSessionId, getCopilotCliExactUsage, getCopilotCliOtelDir } from '../../src/copilotCliOtel';
 import { extractDailyFractions, extractDailyInteractionCounts } from '../../src/dailyAttribution';
-import { exactDailyFractions } from '../../src/exactDailyRollups';
+import { completeDailyTurns, exactDailyFractions } from '../../src/exactDailyRollups';
 import { usageRecordsSplitTheTotal, type DailyExactUsage } from '../../src/cliUsageRecords';
 import { toLocalDayKey } from '../../src/utils/dayKeys';
 import { isCopilotCliSessionPath, isJetBrainsSessionPath } from '../../src/adapters/adapterPredicates';
@@ -261,11 +261,13 @@ export function isCopilotCliEventLog(filePath: string): boolean {
  * each day, and the records' per-day usage for the rollups. Empty when the records cannot place
  * the total, so the caller keeps its own split.
  */
-function exactDaySplit(dailyExactUsage: Record<string, DailyExactUsage> | undefined, actualTokens: number, dailyTurns: () => Record<string, number>): Pick<SessionData, 'dailyExactUsage' | 'dailyInteractions'> & { dailyFractions?: Record<string, number> } {
+function exactDaySplit(dailyExactUsage: Record<string, DailyExactUsage> | undefined, actualTokens: number, interactions: number, dailyTurns: () => Record<string, number>): Pick<SessionData, 'dailyExactUsage' | 'dailyInteractions'> & { dailyFractions?: Record<string, number> } {
 	if (!dailyExactUsage || !usageRecordsSplitTheTotal(dailyExactUsage, actualTokens)) { return {}; }
-	const turns = dailyTurns();
-	// Without dated turns, the turns are split like the tokens (no `dailyInteractions`).
-	return { dailyFractions: exactDailyFractions(dailyExactUsage), ...(Object.keys(turns).length > 0 ? { dailyInteractions: turns } : {}), dailyExactUsage };
+	const dailyFractions = exactDailyFractions(dailyExactUsage);
+	// Dated turns on their days, and those without a timestamp split like the tokens, in whole turns
+	// that add up to the session's total: the same split buildExactDailyRollups gives its rollups.
+	const turns = completeDailyTurns(dailyTurns(), interactions, dailyFractions);
+	return { dailyFractions, ...(Object.keys(turns).length > 0 ? { dailyInteractions: turns } : {}), dailyExactUsage };
 }
 
 /**
@@ -282,7 +284,7 @@ async function processOversizedCopilotCliEventLog(filePath: string, stats: fs.St
 		recordSkippedSessionFile(filePath, stats.size);
 		return null;
 	}
-	const split = exactDaySplit(scan.dailyExactUsage, exact.actualTokens, () => scan.dailyUserMessages);
+	const split = exactDaySplit(scan.dailyExactUsage, exact.actualTokens, scan.userMessages, () => scan.dailyUserMessages);
 	return {
 		file: filePath,
 		tokens: exact.actualTokens,
@@ -349,7 +351,7 @@ export async function processSessionFile(filePath: string, options: ProcessSessi
 				editorSource: getEditorSourceFromPath(filePath),
 				dailyFractions: (await eco.getDailyFractions?.(filePath)) ?? { [mtimeDateKey]: 1.0 },
 				// Adapters that date every LLM call (Claude Code): each day's own turns, models and tokens.
-				...exactDaySplit(dailyUsage?.dailyUsage, tokenResult.actualTokens, () => dailyUsage?.dailyInteractions ?? {}),
+				...exactDaySplit(dailyUsage?.dailyUsage, tokenResult.actualTokens, interactions, () => dailyUsage?.dailyInteractions ?? {}),
 			};
 			cache.set(filePath, stamp.mtimeMs, stamp.size, ecoResult);
 			return ecoResult;
@@ -489,7 +491,7 @@ export async function processSessionFile(filePath: string, options: ProcessSessi
 			dailyFractions,
 			...(compactionCount > 0 ? { compactionCount } : {}),
 			// Placed by when the tokens were used, when the usage records date them all.
-			...exactDaySplit(dailyExactUsage, actualTokens, () => extractDailyInteractionCounts(content, isJsonl)),
+			...exactDaySplit(dailyExactUsage, actualTokens, interactions, () => extractDailyInteractionCounts(content, isJsonl)),
 		};
 		cache.set(filePath, stamp.mtimeMs, stamp.size, sessionData);
 		return sessionData;

@@ -1080,15 +1080,10 @@ export class UsageStatsService {
 			this.mergeUsageAnalysis(period, analysis, sessionFile);
 			this._mergeContextWindowStats(period, sliced);
 			_mergeSessionSpend(period, sliced, analysis.modelEfficiency, { tokens, sessionWeight: counts }, this.host.modelPricing);
-			this._incrementDelegationSessions(period, sliced);
-			if (last30) {
-				this.trackWorkspaceForSession(sessionFile, sliced.interactions,
-					wsMaps.workspaceSessionCounts, wsMaps.workspaceInteractionCounts,
-					wsMaps.unresolvedWorkspaceIds, wsMaps.unresolvedWorkspaceInteractionCounts,
-					sliced.workspaceFolderPath, sliced.repository);
-				this._accumulateSkillCallsByEditor(sessionFile, analysis, sliced.workspaceFolderPath);
-				this._accumulateToolCallsByEditor(sessionFile, analysis);
-			}
+			// Session-level counters only when the slice is a session here: a token-only slice (calls that
+			// ran past midnight) adds its usage and cost above but no session.
+			if (eligibility.counts) { this._incrementDelegationSessions(period, sliced); }
+			if (last30) { this._accumulateLast30ProjectSlice(sessionFile, sliced, analysis, eligibility.counts, wsMaps); }
 			if (today) { todaySessionsList.push(this.sliceRow(r, project, slice, sliced)); }
 		}
 	}
@@ -1365,6 +1360,21 @@ export class UsageStatsService {
 			else if (builtins[skillName]) { descriptions[skillName] = builtins[skillName]; }
 		}
 		return descriptions;
+	}
+
+	/** The last-30-days extras of a project slice: workspace session counts (only when it is a session there), skill and tool calls. */
+	private _accumulateLast30ProjectSlice(
+		sessionFile: string, sliced: SessionFileCache, analysis: SessionUsageAnalysis, countsAsSession: boolean,
+		wsMaps: { workspaceSessionCounts: Map<string, number>; workspaceInteractionCounts: Map<string, number>; unresolvedWorkspaceIds: Set<string>; unresolvedWorkspaceInteractionCounts: Map<string, number> },
+	): void {
+		if (countsAsSession) {
+			this.trackWorkspaceForSession(sessionFile, sliced.interactions,
+				wsMaps.workspaceSessionCounts, wsMaps.workspaceInteractionCounts,
+				wsMaps.unresolvedWorkspaceIds, wsMaps.unresolvedWorkspaceInteractionCounts,
+				sliced.workspaceFolderPath, sliced.repository);
+		}
+		this._accumulateSkillCallsByEditor(sessionFile, analysis, sliced.workspaceFolderPath);
+		this._accumulateToolCallsByEditor(sessionFile, analysis);
 	}
 
 	private aggregateSessionFileIntoStats(
