@@ -691,7 +691,7 @@ Several sources only store estimates unless you enable extra logging in the tool
 
 ### Cache files
 
-The CLI writes these files under `~/.ai-engineering-fluency/`. Versions before the rename used `~/.ai-engineering-fluency/`; on first run the CLI copies that folder's files over (your budget settings included) and leaves the old folder in place for older hosts. The copy happens once: settings an older CLI saves to the old folder afterwards are not carried over, so set budgets with the current CLI. The cross-host parse lock stays in `~/.ai-engineering-fluency/locks/` so hosts on older versions still see it (see [CROSS-HOST-PARSE-COORDINATION](../adr/CROSS-HOST-PARSE-COORDINATION.md)):
+The CLI writes these files under `~/.ai-engineering-fluency/`. Versions before the rename used `~/.copilot-token-tracker/`; on first run the CLI copies that folder's files over (your budget settings included) and leaves the old folder in place for older hosts. The copy happens once: settings an older CLI saves to the old folder afterwards are not carried over, so set budgets with the current CLI. The cross-host parse lock stays in `~/.copilot-token-tracker/locks/` so hosts on older versions still see it (see [CROSS-HOST-PARSE-COORDINATION](../adr/CROSS-HOST-PARSE-COORDINATION.md)):
 
 | File | Contents | Lifetime |
 |---|---|---|
