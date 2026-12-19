@@ -28,10 +28,10 @@ const EARLIER = toLocalDayKey(earlier);
 const plus = (d: Date, minutes: number) => new Date(d.getTime() + minutes * 60_000).toISOString();
 
 const userMessage = (at: string, n: number) => ({ type: 'user.message', id: `u${n}`, timestamp: at, data: { content: `turn ${n}` } });
-const usageRecord = (usageId: string, at: string, inputTokens: number, outputTokens: number, totalNanoAiu: number) => ({
+const usageRecord = (usageId: string, at: string, inputTokens: number, outputTokens: number, totalNanoAiu: number, model = 'claude-opus-5.5') => ({
 	type: 'session.usage_record',
 	timestamp: at,
-	data: { usage: { model: 'claude-opus-5.5', inputTokens, outputTokens, cacheReadTokens: 0, cacheWriteTokens: 0, accounting: { usageId }, copilotUsage: { totalNanoAiu } } },
+	data: { usage: { model, inputTokens, outputTokens, cacheReadTokens: 0, cacheWriteTokens: 0, accounting: { usageId }, copilotUsage: { totalNanoAiu } } },
 });
 
 let counter = 0;
@@ -50,6 +50,13 @@ const unequalSession = () => writeSession([
 	userMessage(plus(today, 0), 2),
 	usageRecord('b', plus(today, 1), 950_000, 50_000, 1_000_000_000),
 	userMessage(plus(today, 5), 3),
+]);
+
+const modelSwitchSession = () => writeSession([
+	userMessage(plus(earlier, 0), 1),
+	usageRecord('a', plus(earlier, 1), 8_800_000, 200_000, 9_000_000_000, 'claude-sonnet-4.5'),
+	userMessage(plus(today, 0), 2),
+	usageRecord('b', plus(today, 1), 950_000, 50_000, 1_000_000_000, 'gpt-4o'),
 ]);
 
 test('processSessionFile: dated usage records split the session by tokens, with turns counted per day', async () => {
@@ -95,6 +102,27 @@ test('calculateDetailedStats: a period with turns and no recorded tokens counts 
 	assert.equal(stats.today.tokens, 0);
 	assert.deepEqual(stats.today.modelUsage, {}, 'no zero-token model rows');
 	assert.equal(stats.last30Days.actualTokens, 1_000);
+});
+
+test('calculateDetailedStats uses exact Copilot charges for each period', async () => {
+	const stats = await calculateDetailedStats([unequalSession()]);
+	const todayCosts = stats.today.billingGroupCosts;
+	const last30Costs = stats.last30Days.billingGroupCosts;
+	assert.ok(todayCosts);
+	assert.ok(last30Costs);
+	assert.ok(Math.abs(todayCosts['GitHub Copilot'] - 0.01) < 1e-12);
+	assert.ok(Math.abs(last30Costs['GitHub Copilot'] - 0.10) < 1e-12);
+	assert.ok(Math.abs((stats.today.estimatedCostCopilot ?? 0) - 0.01) < 1e-12);
+	assert.ok(Math.abs((stats.last30Days.estimatedCostCopilot ?? 0) - 0.10) < 1e-12);
+});
+
+test('calculateDetailedStats uses dated models for multi-day sessions', async () => {
+	const stats = await calculateDetailedStats([modelSwitchSession()]);
+	assert.deepEqual(Object.keys(stats.today.modelUsage), ['gpt-4o']);
+	assert.deepEqual(Object.keys(stats.today.editorModelUsage?.['Copilot CLI'] ?? {}), ['gpt-4o']);
+	assert.equal(stats.today.modelUsage['claude-sonnet-4.5'], undefined);
+	assert.ok(stats.last30Days.modelUsage['claude-sonnet-4.5']);
+	assert.ok(stats.last30Days.modelUsage['gpt-4o']);
 });
 
 test('processSessionFile: without usage records the session keeps the turn-weighted split', async () => {

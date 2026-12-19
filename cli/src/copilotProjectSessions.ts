@@ -66,11 +66,43 @@ export function projectMembershipFor(file: string, memberships: ReadonlyMap<stri
  * made that day, its turns from its `user.message` events), else by its `dailyFractions`.
  * `exactCostDollars` (the session's exact billing) is placed on the days when given.
  */
+type CliDailyRollupInput = Pick<SessionData, 'dailyFractions' | 'tokens' | 'actualTokens' | 'thinkingTokens' | 'interactions' | 'modelUsage' | 'dailyInteractions' | 'dailyExactUsage' | 'dailyRollups'>;
+
+export interface CliDailyRollupResult {
+	rollups: Record<string, DailyRollupEntry>;
+	/** True when dated usage records supplied the rollups rather than proportional fallback. */
+	dated: boolean;
+}
+
+export function dailyRollupsFromCliDataWithSource(
+	data: CliDailyRollupInput,
+	exactCostDollars?: number,
+): CliDailyRollupResult {
+	if (data.dailyRollups && Object.keys(data.dailyRollups).length > 0) {
+		const imported = data.dailyRollups;
+		const hasExactCharges = Object.values(imported).some(day => day.copilotExactCostDollars !== undefined);
+		if (exactCostDollars === undefined || hasExactCharges) {
+			return { rollups: imported, dated: true };
+		}
+		// Older snapshots may have a session total but no per-day charges. Keep their dated
+		// model maps and distribute only the missing exact-cost fields.
+		const fallback = dailyRollupsFromFractions(data, exactCostDollars);
+		const rollups: Record<string, DailyRollupEntry> = {};
+		for (const [day, rollup] of Object.entries(imported)) {
+			const exactCost = fallback[day]?.copilotExactCostDollars;
+			rollups[day] = exactCost !== undefined ? { ...rollup, copilotExactCostDollars: exactCost } : rollup;
+		}
+		return { rollups, dated: true };
+	}
+	const exact = exactDailyRollupsFromCliData(data, exactCostDollars);
+	return { rollups: exact ?? dailyRollupsFromFractions(data, exactCostDollars), dated: exact !== undefined };
+}
+
 export function dailyRollupsFromCliData(
-	data: Pick<SessionData, 'dailyFractions' | 'tokens' | 'actualTokens' | 'thinkingTokens' | 'interactions' | 'modelUsage' | 'dailyInteractions' | 'dailyExactUsage'>,
+	data: CliDailyRollupInput,
 	exactCostDollars?: number,
 ): Record<string, DailyRollupEntry> {
-	return exactDailyRollupsFromCliData(data, exactCostDollars) ?? dailyRollupsFromFractions(data, exactCostDollars);
+	return dailyRollupsFromCliDataWithSource(data, exactCostDollars).rollups;
 }
 
 /** The session's per-day rollups from its usage records, or undefined when it has none that place its total. */
@@ -95,11 +127,12 @@ export function exactDailyRollupsFromCliData(
 
 /**
  * Each day's own model usage and exact cost for the shared daily aggregators, when the session was
- * placed by its usage records; empty otherwise (they then split the session by `dailyFractions`).
+ * placed by its usage records or imported with the extension's dated rollups; empty otherwise (they
+ * then split the session by `dailyFractions`).
  */
 export function exactDailyBreakdown(data: SessionData): { dailyModelUsage?: Record<string, ModelUsage>; dailyExactCostDollars?: Record<string, number> } {
-	const rollups = exactDailyRollupsFromCliData(data, data.copilotNanoAiu > 0 ? data.copilotNanoAiu * NANO_AIU_TO_DOLLARS : undefined);
-	if (!rollups) { return {}; }
+	const { rollups, dated } = dailyRollupsFromCliDataWithSource(data, data.copilotNanoAiu > 0 ? data.copilotNanoAiu * NANO_AIU_TO_DOLLARS : undefined);
+	if (!dated) { return {}; }
 	const days = Object.entries(rollups);
 	return {
 		dailyModelUsage: Object.fromEntries(days.map(([day, r]) => [day, r.modelUsage])),

@@ -36,10 +36,12 @@ import { mkdirPrivateSync, writePrivateTempFileSync } from './privateFsSync';
 //     (usageAnalysis.spawnedSessionPromptKeys), so skill suggestions leave those sessions out.
 // 27: Mistral Vibe desktop (unified-store) sessions read their cumulative tokenUsage instead of
 //     contextUsage, which is only the current context-window fill.
-// 28: sessions imported from the VS Code extension's cache carry its per-day turns (dailyInteractions)
+// 28: SessionData gains imported dailyRollups; older desktop caches can have view-resolved entries
+//     without them, so invalidate those entries instead of skipping their extension re-import.
+// 29: sessions imported from the VS Code extension's cache carry its per-day turns (dailyInteractions)
 //     and per-day usage (dailyExactUsage); earlier imports lack both until re-imported. Usage-record
 //     rollups also spread undated turns by token share and split per-model cache tokens by their own days.
-const CACHE_VERSION = 28;
+const CACHE_VERSION = 29;
 
 /**
  * Maximum number of entries to keep in the cache file. Real histories reach several thousand
