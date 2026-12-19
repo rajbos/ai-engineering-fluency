@@ -17,7 +17,7 @@ import * as path from 'path';
 import type { DailyRollupEntry, LanguageUsage, ModelUsage, SessionFileCache, SessionUsageAnalysis } from './types';
 import type { TaskCategory, TaskCategoryBreakdown } from './taskClassification';
 import { NANO_AIU_TO_DOLLARS } from './tokenEstimation';
-import { addModelUsage, sessionLocFromUsageAnalysis } from './statsHelpers';
+import { addModelUsage, scaleModelUsage, sessionLocFromUsageAnalysis } from './statsHelpers';
 import { USAGE_RECORDS_COVERAGE, usageRecordsSplitTheTotal, type DailyExactUsage } from './cliUsageRecords';
 import { allocateTurnsByShare, completeDailyTurns, exactDailyFractions } from './exactDailyRollups';
 import { resolveSessionTaskAttribution, countSessionSubAgentCalls } from './taskClassification';
@@ -388,6 +388,58 @@ export function dailyRollupsCoverSession(
  * carry none (the cost is then spread by token share) or reach USAGE_RECORDS_COVERAGE of it; false
  * when they cover only part of it, so their partial charges must not be scaled up to the total.
  */
+/**
+ * Accepted rollups scaled to the session's totals. Coverage only needs USAGE_RECORDS_COVERAGE of the
+ * session, so the rollups can miss up to 1% of it: their tokens, models and cache reads are scaled to
+ * the session's token total (actual tokens when it has them), and their per-day charges, when given
+ * with `exactCostDollars`, to the session's exact cost. Daily and period totals then agree with the
+ * session's own. Whole-token remainders from rounding land on the largest day.
+ */
+export function reconcileDailyRollups(
+	rollups: Record<string, DailyRollupEntry>,
+	totals: { tokens: number; actualTokens: number; exactCostDollars?: number },
+): Record<string, DailyRollupEntry> {
+	const days = Object.entries(rollups);
+	const exact = totals.actualTokens > 0;
+	const target = exact ? totals.actualTokens : totals.tokens;
+	const tokensOf = (r: DailyRollupEntry) => exact ? r.actualTokens : r.tokens;
+	const covered = days.reduce((sum, [, r]) => sum + tokensOf(r), 0);
+	const tokenScale = covered > 0 && target > 0 ? target / covered : 1;
+	const charged = days.reduce((sum, [, r]) => sum + (r.copilotExactCostDollars ?? 0), 0);
+	const cost = totals.exactCostDollars ?? 0;
+	const costScale = cost > 0 && charged > 0 ? cost / charged : 1;
+	if (tokenScale === 1 && costScale === 1) { return rollups; }
+
+	const scaled: Record<string, DailyRollupEntry> = {};
+	for (const [day, r] of days) { scaled[day] = scaleRollup(r, tokenScale, costScale); }
+	if (tokenScale !== 1) { placeRoundingRemainder(scaled, target, exact); }
+	return scaled;
+}
+
+/** One rollup with its token counts and models scaled by `tokenScale` and its charge by `costScale`. */
+function scaleRollup(r: DailyRollupEntry, tokenScale: number, costScale: number): DailyRollupEntry {
+	const scale = (n: number) => Math.round(n * tokenScale);
+	return {
+		...r,
+		tokens: scale(r.tokens),
+		actualTokens: scale(r.actualTokens),
+		thinkingTokens: scale(r.thinkingTokens),
+		modelUsage: tokenScale === 1 ? r.modelUsage : scaleModelUsage(r.modelUsage, tokenScale),
+		...(r.cachedReadTokens !== undefined ? { cachedReadTokens: scale(r.cachedReadTokens) } : {}),
+		...(r.copilotExactCostDollars !== undefined ? { copilotExactCostDollars: r.copilotExactCostDollars * costScale } : {}),
+	};
+}
+
+/** Puts what rounding left over (or took too much) on the largest day, so the days add up to `target`. */
+function placeRoundingRemainder(rollups: Record<string, DailyRollupEntry>, target: number, exact: boolean): void {
+	const field = exact ? 'actualTokens' : 'tokens';
+	const entries = Object.values(rollups);
+	if (entries.length === 0) { return; }
+	const largest = entries.reduce((best, r) => r[field] > best[field] ? r : best);
+	const remainder = target - entries.reduce((sum, r) => sum + r[field], 0);
+	largest[field] = Math.max(0, largest[field] + remainder);
+}
+
 export function dailyChargesCoverSession(rollups: Record<string, Partial<DailyRollupEntry>> | undefined, exactCostDollars: number | undefined): boolean {
 	if (!isRecord(rollups) || !(exactCostDollars && exactCostDollars > 0)) { return true; }
 	const charges = Object.values(rollups).filter(day => isRecord(day) && day.copilotExactCostDollars !== undefined);

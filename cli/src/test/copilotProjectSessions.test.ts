@@ -10,7 +10,7 @@ import * as path from 'path';
 import { calculateDailyStats, calculateDetailedStats, calculateRecentSessionSummaries, calculateUsageAnalysisStats } from '../helpers';
 import { toLocalDayKey } from '../../../src/utils/dayKeys';
 import { disableCache } from '../cliCache';
-import { dailyRollupsFromCliData, dailyRollupsFromCliDataWithSource, emptyCopilotProjectSources, exactDailyModelUsage, hasClaudeCodeSessionId, hasCopilotCliSessionId, loadProjectSourcesFor } from '../copilotProjectSessions';
+import { dailyRollupsFromCliData, dailyRollupsFromCliDataWithSource, exactDailyBreakdown, emptyCopilotProjectSources, exactDailyModelUsage, hasClaudeCodeSessionId, hasCopilotCliSessionId, loadProjectSourcesFor } from '../copilotProjectSessions';
 import type { CopilotProjectMembership, CopilotProjectRecord } from '../../../src/types';
 
 // HOME/USERPROFILE point at a scratch dir, so nothing reads the developer's real ~/.copilot stores.
@@ -290,6 +290,37 @@ test('import to CLI rollups: partial per-day charges are not scaled up; the cost
 	assert.equal(dated, true, 'the dated models are kept');
 	assert.ok(Math.abs(rollups['2026-12-01'].copilotExactCostDollars! - 0.06) < 1e-12, `not 0.025: ${rollups['2026-12-01'].copilotExactCostDollars}`);
 	assert.ok(Math.abs(rollups['2026-12-02'].copilotExactCostDollars! - 0.04) < 1e-12, `not 0.075: ${rollups['2026-12-02'].copilotExactCostDollars}`);
+});
+
+test('imported rollups at the 99% boundary are scaled to the session, through daily and period aggregation', async () => {
+	const { addSessionToDailyStats } = await import('../../../src/statsHelpers');
+	const { aggregateIntoPeriod, createEmptyPeriodStats } = await import('../analysis');
+	const day = (tokens: number, cost: number) => ({ tokens, actualTokens: tokens, thinkingTokens: 0, interactions: 1, copilotExactCostDollars: cost, modelUsage: { m: { inputTokens: tokens, outputTokens: 0, sessions: 0 } } });
+	const data = {
+		file: 'x.jsonl', editorSource: 'Copilot CLI', lastModified: new Date(), copilotNanoAiu: 10_000_000_000,
+		dailyFractions: { '2026-12-17': 0.6, '2026-12-18': 0.4 }, tokens: 1000, actualTokens: 1000, thinkingTokens: 0, interactions: 2,
+		modelUsage: { m: { inputTokens: 1000, outputTokens: 0, sessions: 1 } },
+		dailyInteractions: { '2026-12-17': 1, '2026-12-18': 1 },
+		dailyRollups: { '2026-12-17': day(594, 0.0594), '2026-12-18': day(396, 0.0396) },
+	};
+	const { rollups, dated } = dailyRollupsFromCliDataWithSource(data, 0.1);
+	assert.equal(dated, true, '990 of 1,000 tokens: accepted');
+	const sum = (pick: (r: (typeof rollups)[string]) => number) => Object.values(rollups).reduce((s, r) => s + pick(r), 0);
+	assert.equal(sum(r => r.actualTokens), 1000);
+	assert.equal(sum(r => r.modelUsage.m.inputTokens), 1000);
+	assert.ok(Math.abs(sum(r => r.copilotExactCostDollars ?? 0) - 0.1) < 1e-12);
+
+	const period = createEmptyPeriodStats();
+	aggregateIntoPeriod(period, data as never, 1, 2, { dailyRollups: rollups, useDailyModelUsage: true });
+	assert.equal(period.tokens, 1000, 'the period gets the session\'s tokens, not 990');
+	assert.equal(period.modelUsage.m.inputTokens, 1000);
+
+	const daily = exactDailyBreakdown(data as never);
+	const map = new Map();
+	addSessionToDailyStats(map, { editorType: 'Copilot CLI', tokens: 1000, interactions: 2, modelUsage: data.modelUsage, dailyFractions: data.dailyFractions, dailyInteractions: data.dailyInteractions, ...daily, file: 'x.jsonl' });
+	const days = [...map.values()] as Array<{ tokens: number; modelUsage: Record<string, { inputTokens: number }> }>;
+	assert.equal(days.reduce((s, d) => s + d.modelUsage.m.inputTokens, 0), 1000, 'daily model maps add up to the session');
+	assert.ok(Math.abs(Object.values(daily.dailyExactCostDollars ?? {}).reduce((s, c) => s + c, 0) - 0.1) < 1e-12, 'daily charges add up to $0.10');
 });
 
 test('import to project-slice rollups: imported turns never add up to more than the session\'s', async () => {

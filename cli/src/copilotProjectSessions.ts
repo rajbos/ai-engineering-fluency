@@ -16,7 +16,7 @@ import { buildCopilotProjectInsights, countSessionCompactions, latestProjectChil
 import type { RecentSessionBucketItem } from '../../src/recentSessions';
 import { canSliceSession, sessionDataForSlice, sliceCountsInPeriod, sliceSessionToWindow, type DayKeyWindow } from '../../src/sessionWindowSlice';
 import { buildExactDailyRollups } from '../../src/exactDailyRollups';
-import { dailyChargesCoverSession, dailyRollupsCoverSession } from '../../src/extensionSessionCache';
+import { dailyChargesCoverSession, dailyRollupsCoverSession, reconcileDailyRollups } from '../../src/extensionSessionCache';
 import { isUnsafeObjectKey } from '../../src/utils/protoGuard';
 import { computeSessionTotalTokens, scaleModelUsage } from '../../src/statsHelpers';
 import { resolveSessionTaskAttribution } from '../../src/taskClassification';
@@ -118,9 +118,15 @@ export function dailyRollupsFromCliDataWithSource(
 	// Imported rollups stand in for the session only when they cover it (the import checks this too).
 	if (data.dailyRollups && Object.keys(data.dailyRollups).length > 0
 		&& dailyRollupsCoverSession(data.dailyRollups, { tokens: data.tokens, actualTokens: data.actualTokens })) {
-		const imported = data.dailyRollups;
-		const hasExactCharges = Object.values(imported).some(day => day.copilotExactCostDollars !== undefined);
-		if (exactCostDollars === undefined || (hasExactCharges && dailyChargesCoverSession(imported, exactCostDollars))) {
+		const hasExactCharges = Object.values(data.dailyRollups).some(day => day.copilotExactCostDollars !== undefined);
+		const chargesTrusted = exactCostDollars === undefined || (hasExactCharges && dailyChargesCoverSession(data.dailyRollups, exactCostDollars));
+		// Coverage allows up to 1% missing: scale the rollups to the session's totals, so daily and
+		// period figures add up to the session's tokens and exact cost.
+		const imported = reconcileDailyRollups(data.dailyRollups, {
+			tokens: data.tokens, actualTokens: data.actualTokens,
+			...(chargesTrusted && exactCostDollars !== undefined ? { exactCostDollars } : {}),
+		});
+		if (chargesTrusted) {
 			return { rollups: imported, dated: true };
 		}
 		// Older snapshots may have a session total but no per-day charges, and charges that miss part of
