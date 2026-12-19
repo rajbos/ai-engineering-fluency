@@ -15,6 +15,7 @@
  */
 import { sessionContributesToTotals, sessionCountsAsSession } from './sessionCounting';
 import { addModelUsage } from './statsHelpers';
+import { attributeRoutedModelUsage } from './modelEfficiency';
 import type { DailyRollupEntry, ModelUsage, SessionFileCache, SessionUsageAnalysis } from './types';
 
 /** An inclusive range of day keys (YYYY-MM-DD); `endKey` undefined means "up to now". */
@@ -276,10 +277,29 @@ export function scaleUsageAnalysisToSlice(analysis: SessionUsageAnalysis, fracti
 function sliceUsageAnalysis(analysis: SessionUsageAnalysis, slice: SessionWindowSlice, lifetimeInteractions: number, lifetimeModelUsage: ModelUsage): SessionUsageAnalysis {
 	const scaled = scaleUsageAnalysisToSlice(analysis, slice.fraction);
 	const turnShare = lifetimeInteractions > 0 ? Math.min(1, slice.interactions / lifetimeInteractions) : 0;
-	const sliced: SessionUsageAnalysis = { ...scaled, modeUsage: scaleNumericTree(analysis.modeUsage, turnShare) };
-	if (analysis.autonomyUsage) { sliced.autonomyUsage = scaleNumericTree(analysis.autonomyUsage, turnShare); }
+	const sliced: SessionUsageAnalysis = { ...scaled, modeUsage: scaleTurnBuckets(analysis.modeUsage, turnShare, MODE_SUBSETS_OF_CLI) };
+	if (analysis.autonomyUsage) { sliced.autonomyUsage = scaleTurnBuckets(analysis.autonomyUsage, turnShare); }
 	if (analysis.modelEfficiency) { sliced.modelEfficiency = sliceModelEfficiency(analysis.modelEfficiency, slice, lifetimeModelUsage); }
 	return sliced;
+}
+
+/** Mode buckets that break part of `cli` out, rather than adding to it. */
+const MODE_SUBSETS_OF_CLI: ReadonlySet<string> = new Set(['cliApp', 'claudeDesktop', 'claudeVsCode']);
+
+/**
+ * Per-turn buckets scaled so the parts add up to the scaled total (largest remainder, as for tool
+ * counts), keeping every field, zeros included. `subsetsOfCli` are breakdowns of `cli`, scaled among
+ * themselves and capped at the scaled `cli`.
+ */
+function scaleTurnBuckets<T extends object>(counts: T, fraction: number, subsetsOfCli: ReadonlySet<string> = new Set()): T {
+	const numeric = Object.entries(counts).filter((e): e is [string, number] => typeof e[1] === 'number');
+	const main = scaleCounts(Object.fromEntries(numeric.filter(([k]) => !subsetsOfCli.has(k))), fraction) ?? {};
+	const subsets = scaleCounts(Object.fromEntries(numeric.filter(([k]) => subsetsOfCli.has(k))), fraction) ?? {};
+	const result: { [key: string]: number } = Object.fromEntries(numeric.map(([k]) => [k, 0]));
+	Object.assign(result, main);
+	let room = main.cli ?? 0;
+	for (const [k, n] of Object.entries(subsets)) { result[k] = Math.min(n, room); room -= result[k]; }
+	return { ...counts, ...result } as T;
 }
 
 /**
@@ -289,11 +309,15 @@ function sliceUsageAnalysis(analysis: SessionUsageAnalysis, slice: SessionWindow
  */
 function sliceModelEfficiency(efficiency: NonNullable<SessionUsageAnalysis['modelEfficiency']>, slice: SessionWindowSlice, lifetimeModelUsage: ModelUsage): NonNullable<SessionUsageAnalysis['modelEfficiency']> {
 	const tokensOf = (usage: ModelUsage[string] | undefined): number => (usage?.inputTokens ?? 0) + (usage?.outputTokens ?? 0);
+	// A routed session (auto, hydrafusion) keeps its counters under the router but its tokens under
+	// the serving models: re-key both token bases onto the router first, as the Efficiency view does.
+	const sliceUsage = attributeRoutedModelUsage(slice.modelUsage, efficiency) ?? {};
+	const lifetimeUsage = attributeRoutedModelUsage(lifetimeModelUsage, efficiency) ?? {};
 	const sliced: NonNullable<SessionUsageAnalysis['modelEfficiency']> = {};
 	for (const [model, counters] of Object.entries(efficiency)) {
-		const sliceTokens = tokensOf(slice.modelUsage[model]);
+		const sliceTokens = tokensOf(sliceUsage[model]);
 		if (sliceTokens <= 0) { continue; }
-		const lifetimeTokens = tokensOf(lifetimeModelUsage[model]);
+		const lifetimeTokens = tokensOf(lifetimeUsage[model]);
 		const share = lifetimeTokens > 0 ? Math.min(1, sliceTokens / lifetimeTokens) : slice.fraction;
 		const { turnLatency: _latency, ...rest } = counters;
 		sliced[model] = scaleNumericTree(rest, share);

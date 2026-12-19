@@ -217,3 +217,34 @@ test('sessionDataForSlice: autonomy follows the slice\'s turns; per-model counte
 	assert.deepEqual(Object.keys(sliced.usageAnalysis!.modelEfficiency!), ['sonnet-x'], 'no Opus calls on a day Opus never ran');
 	assert.equal((sliced.usageAnalysis!.modelEfficiency!['sonnet-x'] as unknown as { turns: number }).turns, 1, 'all of Sonnet\'s tokens are in the slice');
 });
+
+test('sessionDataForSlice: turn buckets keep the slice\'s turn total and their zero fields', () => {
+	const day = (tokens: number) => ({ tokens, actualTokens: tokens, thinkingTokens: 0, cachedReadTokens: 0, interactions: 1, modelUsage: {} });
+	const base = analysis();
+	base.autonomyUsage = { autonomous: 1, supervised: 1, plan: 0, other: 0 };
+	base.modeUsage = { ask: 0, agent: 0, plan: 0, customAgent: 0, cli: 2, claudeDesktop: 2 };
+	const session = { interactions: 2, tokens: 20, actualTokens: 20, modelUsage: {}, usageAnalysis: base, dailyRollups: { '2026-12-18': day(10), '2026-12-19': day(10) } } as unknown as SessionFileCache;
+	const sliced = sessionDataForSlice(session, sliceSessionToWindow(session, { startKey: '2026-12-19', endKey: '2026-12-19' })!).usageAnalysis!;
+	const autonomy = sliced.autonomyUsage!;
+	assert.equal(autonomy.autonomous + autonomy.supervised + autonomy.plan + autonomy.other, 1, 'one turn, not two rounded halves');
+	assert.deepEqual(Object.keys(autonomy).sort(), ['autonomous', 'other', 'plan', 'supervised']);
+	assert.equal(sliced.modeUsage.cli, 1);
+	assert.equal(sliced.modeUsage.claudeDesktop, 1, 'the desktop breakdown of cli, capped at cli');
+	assert.equal(sliced.modeUsage.ask, 0);
+});
+
+test('sessionDataForSlice: a routed session keeps the router\'s counters, sized by its serving models\' tokens', () => {
+	const usage = (model: string, tokens: number) => ({ [model]: { inputTokens: tokens - 10, outputTokens: 10, sessions: 1 } });
+	const day = (tokens: number, model: string) => ({ tokens, actualTokens: tokens, thinkingTokens: 0, cachedReadTokens: 0, interactions: 1, modelUsage: usage(model, tokens) });
+	const base = analysis();
+	base.modelEfficiency = { auto: { turns: 4 } as never };
+	const session = {
+		interactions: 2, tokens: 400, actualTokens: 400, usageAnalysis: base,
+		modelUsage: { ...usage('gpt-6-luna', 300), ...usage('claude-x', 100) },
+		dailyRollups: { '2026-12-18': day(300, 'gpt-6-luna'), '2026-12-19': day(100, 'claude-x') },
+	} as unknown as SessionFileCache;
+	const whole = sessionDataForSlice(session, sliceSessionToWindow(session, { startKey: '2026-12-01', endKey: '2026-12-31' })!).usageAnalysis!;
+	assert.equal((whole.modelEfficiency!.auto as unknown as { turns: number }).turns, 4, 'the full session keeps every router turn');
+	const today = sessionDataForSlice(session, sliceSessionToWindow(session, { startKey: '2026-12-19', endKey: '2026-12-19' })!).usageAnalysis!;
+	assert.equal((today.modelEfficiency!.auto as unknown as { turns: number }).turns, 1, 'a quarter of the routed tokens');
+});
