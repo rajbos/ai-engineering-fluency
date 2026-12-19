@@ -28,7 +28,9 @@ class ProbeReportProvider implements vscode.TextDocumentContentProvider {
 	private sequence = 0;
 
 	add(content: string): vscode.Uri {
-		const uri = vscode.Uri.from({ scheme: DREAMS_PROBE_SCHEME, path: `/copilot-dreaming-probe-${++this.sequence}.md` });
+		// The timestamp keeps the URI unique across extension-host restarts: a reused URI would
+		// make openTextDocument() return an already-open report with its old content.
+		const uri = vscode.Uri.from({ scheme: DREAMS_PROBE_SCHEME, path: `/copilot-dreaming-probe-${Date.now()}-${++this.sequence}.md` });
 		this.reports.set(uri.toString(), content);
 		while (this.reports.size > 5) { this.reports.delete(this.reports.keys().next().value as string); }
 		return uri;
