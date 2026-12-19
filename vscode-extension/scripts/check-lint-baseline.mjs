@@ -31,7 +31,12 @@ const extRoot = path.resolve(scriptDir, '..');
 const repoRoot = path.resolve(extRoot, '..');
 const require = createRequire(import.meta.url);
 
-function parseArgs(argv) {
+/**
+ * Parses the lint scope options. `--cwd` is resolved against the process working directory,
+ * so `--cwd .` in a host's package.json selects that host's folder.
+ * @returns {{ cwd: string, targets: string[], updating: boolean }}
+ */
+export function parseArgs(argv) {
 	let cwd = extRoot;
 	const targets = [];
 	let updating = false;
@@ -48,6 +53,11 @@ function parseArgs(argv) {
 		}
 	}
 	return { cwd, targets: targets.length ? targets : ['src', '../src'], updating };
+}
+
+/** The baseline file each host keeps next to its package.json (the `--cwd` folder). */
+export function baselinePathFor(cwd) {
+	return path.join(cwd, 'lint-baseline.json');
 }
 
 function runEslint({ cwd, targets, updating }) {
@@ -107,7 +117,7 @@ export function findRegressions(counts, baseline) {
 
 function main() {
 	const opts = parseArgs(process.argv.slice(2));
-	const baselinePath = path.join(opts.cwd, 'lint-baseline.json');
+	const baselinePath = baselinePathFor(opts.cwd);
 	const { errors, counts } = summarise(runEslint(opts));
 	const total = Object.values(counts).reduce((a, f) => a + Object.values(f).reduce((x, y) => x + y, 0), 0);
 
