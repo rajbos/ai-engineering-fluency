@@ -290,6 +290,27 @@ describe('createRequestFetch (the probe\'s transport inside VS Code)', () => {
 		}
 	});
 
+	test('no redirect is followed once the probe is cancelled', async () => {
+		const urls: (string | undefined)[] = [];
+		let cancelled = false;
+		const server = http.createServer((req, res) => {
+			urls.push(req.url);
+			cancelled = true; // e.g. the user signs out while the first request is pending
+			res.writeHead(301, { Location: '/repositories/42' });
+			res.end();
+		});
+		await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+		try {
+			const fetchFn = createRequestFetch(http.request as unknown as Parameters<typeof createRequestFetch>[0], () => cancelled);
+			const response = await fetchFn(`http://127.0.0.1:${(server.address() as AddressInfo).port}/repos/old/name`, { headers: { Authorization: 'Bearer x' } });
+			assert.equal(response.status, 301, 'the redirect is returned, not followed');
+			assert.deepEqual(urls, ['/repos/old/name'], 'no authenticated request after the cancel');
+		} finally {
+			server.closeAllConnections();
+			await new Promise(resolve => server.close(resolve));
+		}
+	});
+
 	test('a malformed redirect Location is returned unfollowed, not thrown', async () => {
 		const server = http.createServer((_req, res) => { res.writeHead(301, { Location: 'http://[' }); res.end(); });
 		await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));

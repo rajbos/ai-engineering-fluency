@@ -75,7 +75,7 @@ export function registerCopilotDreamsProbeCommand(context: vscode.ExtensionConte
 			if (e.provider.id === PUBLIC_GITHUB_AUTH_PROVIDER_ID) { onChanged(); }
 		}),
 		control: token => runControlRequest(token),
-		probe: options => probeCopilotDreams({ fetchFn: httpsGetFetch, ...options }),
+		probe: options => probeCopilotDreams({ fetchFn: createRequestFetch(https.request, options.isCancelled), ...options }),
 		showReport: async uri => {
 			// The `.md` path makes VS Code open it as Markdown.
 			const doc = await vscode.workspace.openTextDocument(uri);
@@ -94,9 +94,9 @@ export function registerCopilotDreamsProbeCommand(context: vscode.ExtensionConte
  * streams the body, so a body that drops or stalls rejects `response.text()` and the probe still
  * reports the status it got.
  */
-export const createRequestFetch = (requestFn: typeof https.request) => ((input: string | URL | Request, init?: RequestInit) => {
+export const createRequestFetch = (requestFn: typeof https.request, isCancelled: () => boolean = () => false) => ((input: string | URL | Request, init?: RequestInit) => {
 	const url = typeof input === 'string' || input instanceof URL ? new URL(input.toString()) : new URL(input.url);
-	return requestFollowingRedirects(requestFn, url, init, MAX_REDIRECTS);
+	return requestFollowingRedirects({ requestFn, isCancelled }, url, init, MAX_REDIRECTS);
 }) as typeof fetch;
 
 const MAX_REDIRECTS = 3;
@@ -106,14 +106,20 @@ const MAX_REDIRECTS = 3;
  * a redirect only to the same origin, so the Authorization header never goes to another host;
  * any other redirect is returned as it is.
  */
-function requestFollowingRedirects(requestFn: typeof https.request, url: URL, init: RequestInit | undefined, hopsLeft: number): Promise<Response> {
+function requestFollowingRedirects(
+	transport: { requestFn: typeof https.request; isCancelled: () => boolean },
+	url: URL,
+	init: RequestInit | undefined,
+	hopsLeft: number,
+): Promise<Response> {
 	return new Promise<Response>((resolve, reject) => {
-		const req = requestFn(url, { method: 'GET', headers: init?.headers as Record<string, string> | undefined, signal: init?.signal ?? undefined }, res => {
+		const req = transport.requestFn(url, { method: 'GET', headers: init?.headers as Record<string, string> | undefined, signal: init?.signal ?? undefined }, res => {
 			const status = res.statusCode ?? 0;
 			const next = redirectTarget(url, status, res.headers.location);
-			if (next && hopsLeft > 0) {
+			// Each hop is a fresh authenticated request: none once the probe has been cancelled.
+			if (next && hopsLeft > 0 && !transport.isCancelled()) {
 				res.resume();
-				requestFollowingRedirects(requestFn, next, init, hopsLeft - 1).then(resolve, reject);
+				requestFollowingRedirects(transport, next, init, hopsLeft - 1).then(resolve, reject);
 				return;
 			}
 			resolve(new Response(responseBody(res, status), { status: status < 200 || status > 599 ? 502 : status, statusText: res.statusMessage }));
@@ -152,7 +158,6 @@ function responseBody(res: http.IncomingMessage, status: number): ReadableStream
 	});
 }
 
-const httpsGetFetch = createRequestFetch(https.request);
 
 /**
  * The public `github` provider, as the server-memories feature uses, since every route here
