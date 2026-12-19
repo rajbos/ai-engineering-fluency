@@ -24,6 +24,7 @@ import * as path from 'path';
 import { calculateEstimatedCost, estimateTokensFromJsonlSession } from '../../../src/tokenEstimation';
 import type { ChartDataPayload, DailyTokenStats, ModelUsage } from '../../../src/types';
 import { buildChartData } from '../../../src/chartDataBuilder';
+import { getBundledModelDisplayName } from '../../../src/modelDisplayNames';
 import { compareHarnesses } from '../../../src/efficiencyAnalysis';
 import { buildModelDailyPayload } from '../../../src/efficiencyViewBuilder';
 import { addSessionToDailyStats, sortedDailyStats } from '../../../src/statsHelpers';
@@ -343,8 +344,13 @@ test('CLI chart payload is exactly the shared buildChartData() payload for the s
 		backendConfigured: false,
 		compactNumbers: false,
 		now,
+		// Same as vscode-extension/src/panels/chartPanel.ts: host code resolves model names from the bundled pricing JSON.
+		getModelDisplayName: getBundledModelDisplayName,
 	});
 	assert.deepEqual(buildChartPayload(days, { now }), extensionPayload);
+	// Friendly names, not raw ids, and the family grouping rides along.
+	assert.ok(extensionPayload.periods.day.modelDatasets.some(ds => ds.label === 'Claude Sonnet 4.5'));
+	assert.ok(extensionPayload.periods.day.modelFamilyDatasets?.some(ds => ds.label === 'Claude Sonnet'));
 });
 
 /** Top-level and per-period fields the chart webview reads (vscode-extension/src/webview/chart/main.ts). */
@@ -358,7 +364,8 @@ const CHART_PERIOD_KEYS = [
 	'repositoryDatasets', 'periodCount', 'totalTokens', 'totalSessions', 'avgPerPeriod', 'costData',
 	'totalCost', 'avgCostPerPeriod', 'locData', 'linesAddedData', 'linesRemovedData', 'languageDatasets',
 	'locEditorDatasets', 'locRepositoryDatasets', 'editorCostDatasets', 'billingGroupCostDatasets',
-	'modelCostDatasets', 'modelSessionsDatasets', 'editorSessionsDatasets', 'providerSessionsDatasets',
+	'modelCostDatasets', 'modelSessionsDatasets', 'modelFamilyDatasets', 'modelFamilyCostDatasets',
+	'modelFamilySessionsDatasets', 'editorSessionsDatasets', 'providerSessionsDatasets',
 	'providerTokensDatasets', 'taskCategoryDatasets', 'taskCategoryTokenDatasets',
 	'taskCategorySessionDatasets', 'taskCategoryCostDatasets',
 ];

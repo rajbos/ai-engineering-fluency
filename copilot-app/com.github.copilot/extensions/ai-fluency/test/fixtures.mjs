@@ -47,6 +47,7 @@ export function samplePayload() {
                 { label: "model-large", data: [8, 15] },
                 { label: "model-unused", data: [0, 0] },
             ],
+            modelFamilyDatasets: [{ label: "Family A", data: [10, 20] }],
             periods: {
                 day: { costData: [0.1, 0.23456], editorCostDatasets: [{ label: "Editor A", data: [0.1, 0.23456] }] },
                 week: { labels: ["Dec 29–Jan 4"], tokensData: [30], sessionsData: [3], costData: [0.3], repositoryDatasets: [] },

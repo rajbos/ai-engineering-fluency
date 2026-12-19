@@ -49,7 +49,7 @@
   ],
   "modelDatasets": [
     {
-      "label": "claude-sonnet-4.5",
+      "label": "Claude Sonnet 4.5",
       "backgroundColor": "#b180d7",
       "borderColor": "#b180d7",
       "data": [
@@ -70,7 +70,7 @@
       ]
     },
     {
-      "label": "gpt-4o",
+      "label": "GPT-4o",
       "backgroundColor": "#4daafc",
       "borderColor": "#4daafc",
       "data": [
@@ -91,7 +91,72 @@
       ]
     },
     {
-      "label": "gemini-2.5-pro",
+      "label": "Gemini 2.5 Pro",
+      "backgroundColor": "#89d185",
+      "borderColor": "#89d185",
+      "data": [
+        60000,
+        45000,
+        30000,
+        56250,
+        41250,
+        67500,
+        52500,
+        37500,
+        63750,
+        48750,
+        33750,
+        60000,
+        45000,
+        30000
+      ]
+    }
+  ],
+  "modelFamilyDatasets": [
+    {
+      "label": "Claude Sonnet",
+      "backgroundColor": "#b180d7",
+      "borderColor": "#b180d7",
+      "data": [
+        100800,
+        75600,
+        50400,
+        94500,
+        69300,
+        113400,
+        88200,
+        63000,
+        107100,
+        81900,
+        56700,
+        100800,
+        75600,
+        50400
+      ]
+    },
+    {
+      "label": "GPT",
+      "backgroundColor": "#4daafc",
+      "borderColor": "#4daafc",
+      "data": [
+        79200,
+        59400,
+        39600,
+        74250,
+        54450,
+        89100,
+        69300,
+        49500,
+        84150,
+        64350,
+        44550,
+        79200,
+        59400,
+        39600
+      ]
+    },
+    {
+      "label": "Gemini Pro",
       "backgroundColor": "#89d185",
       "borderColor": "#89d185",
       "data": [
