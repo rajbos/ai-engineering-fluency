@@ -84,6 +84,11 @@ const DISPATCH_HOST_MESSAGE = (message) => {
 /** How long a click, type or select waits for its control unless the step or view says otherwise. */
 const DEFAULT_STEP_TIMEOUT_MS = 2000;
 
+/** A step's wait for its control: its own `timeoutMs`, else the view's, else the default. */
+function stepTimeout(step, viewTimeoutMs) {
+	return step.timeoutMs ?? viewTimeoutMs ?? DEFAULT_STEP_TIMEOUT_MS;
+}
+
 /**
  * Applies one step. Resolves to `null` on success or a short reason string on
  * failure; never throws for an ordinary "control not there" case.
@@ -91,7 +96,7 @@ const DEFAULT_STEP_TIMEOUT_MS = 2000;
  * a step's own `timeoutMs` wins over it.
  */
 async function applyStep(page, step, { timeoutMs } = {}) {
-	const timeout = step.timeoutMs ?? timeoutMs ?? DEFAULT_STEP_TIMEOUT_MS;
+	const timeout = stepTimeout(step, timeoutMs);
 	if (step.click) {
 		try {
 			await page.locator(step.click).first().click({ timeout, noWaitAfter: true });
@@ -161,4 +166,4 @@ function isShowing(page, selector) {
 	return page.evaluate(IS_SHOWING, selector);
 }
 
-module.exports = { DEFAULT_STEP_TIMEOUT_MS, PICK_OPTION, IS_SHOWING, applyStep, applySteps, isShowing, describeStep };
+module.exports = { DEFAULT_STEP_TIMEOUT_MS, stepTimeout, PICK_OPTION, IS_SHOWING, applyStep, applySteps, isShowing, describeStep };

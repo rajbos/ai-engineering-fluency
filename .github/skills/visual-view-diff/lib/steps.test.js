@@ -7,7 +7,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { DEFAULT_STEP_TIMEOUT_MS, applyStep, applySteps } = require('./steps');
+const { DEFAULT_STEP_TIMEOUT_MS, applyStep, applySteps, stepTimeout } = require('./steps');
 
 /** A page stub that records the timeout each Playwright call was given. */
 function fakePage() {
@@ -55,4 +55,11 @@ test('an unset view timeout falls back to the default rather than to undefined',
 	const page = fakePage();
 	await applySteps(page, [{ click: '#a' }], { pauseMs: 0, timeoutMs: undefined });
 	assert.deepEqual(page.calls.map((c) => c.timeout), [2000]);
+});
+
+// interaction-smoke.js runs select steps itself and resolves their wait with this helper.
+test('stepTimeout resolves step, then view, then default', () => {
+	assert.equal(stepTimeout({ timeoutMs: 30000 }, 15000), 30000);
+	assert.equal(stepTimeout({}, 15000), 15000);
+	assert.equal(stepTimeout({}, undefined), DEFAULT_STEP_TIMEOUT_MS);
 });
