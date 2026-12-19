@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Tray, Menu, clipboard, ipcMain, nativeTheme, protocol, shell, utilityProcess } from 'electron';
+import { app, BrowserWindow, Tray, Menu, clipboard, ipcMain, nativeTheme, protocol, shell, utilityProcess, Notification } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
 import { randomBytes } from 'crypto';
@@ -11,7 +11,7 @@ import { checkLocalPath, checkOpenFilePath, checkOpenFilePaths, collectConfigFil
 import { readHostState, sanitizeDetailsSortSettings, sanitizeSessionColumnSettings, withDismissedTip, writeHostState, type HostState } from './hostState';
 import { canDeliverUsageTabImmediately, insightCommandTarget, usageTabMessage } from './insightCommands';
 import { countUnknownToolNotificationLaunch, shouldShowUnknownToolNotification, UNKNOWN_TOOL_NOTIFICATION_MIN_OPEN_COUNT, UNKNOWN_TOOLS_SECTION_ANCHOR } from './unknownToolNotifications';
-import { showUnknownToolNotification } from './unknownToolNotifier';
+import { createUnknownToolNotifier } from './unknownToolNotifier';
 import { getUnknownToolNames } from '../../src/utils/toolUtils';
 import toolNamesData from '../../src/toolNames.json';
 import { SHARE_TEXT, parsePngDataUrl, saveShareCard, shareUrlFor } from './shareCard';
@@ -54,6 +54,11 @@ import { getEditorIconByName } from '../../src/editorIcons';
 import { resolvedLocale } from '../../cli/src/l10n';
 import { beginMachineParse } from '../../src/machineParseLock';
 import type { LockOwner } from '../../src/fileLock';
+
+const showUnknownToolNotification = createUnknownToolNotifier({
+    isSupported: () => Notification.isSupported(),
+    create: options => new Notification(options),
+});
 
 // In dev mode use a local userData directory so cache files never conflict
 // between hot-reload restarts (the default %APPDATA%\Electron is shared with
