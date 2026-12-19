@@ -122,7 +122,7 @@ Results are surfaced through:
 ## CLI Usage
 
 ```bash
-copilot-token-tracker curation
-copilot-token-tracker curation --json          # machine-readable output
-copilot-token-tracker curation --days 7        # use 7-day window
+ai-engineering-fluency curation
+ai-engineering-fluency curation --json          # machine-readable output
+ai-engineering-fluency curation --days 7        # use 7-day window
 ```

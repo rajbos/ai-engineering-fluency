@@ -94,7 +94,7 @@ export function registerDiagnosticAndAuthCommands(context: vscode.ExtensionConte
   );
 
   const windsurfDiagnosticsCommand = vscode.commands.registerCommand(
-    "copilot-token-tracker.checkWindsurfStatus",
+    "aiEngineeringFluency.checkWindsurfStatus",
     async () => {
       tokenTracker.log("Windsurf diagnostics command called");
       await handleWindsurfDiagnosticsCommand(tokenTracker);
