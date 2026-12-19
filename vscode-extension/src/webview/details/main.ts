@@ -709,7 +709,7 @@ type EditorTotals = { today: number; last30Days: number; month: number; lastMont
 /** Editors whose token counts come with a caveat, shown as the row tooltip. */
 const EDITOR_TOOLTIPS: ReadonlyMap<string, string> = new Map([
 ['JetBrains', 'JetBrains: only user messages + assistant text are persisted, so token counts here are estimates of those alone. Actual API counts and thinking tokens are not available.'],
-['Antigravity', 'Antigravity: token counts are estimated from transcript content. Actual API counts are not stored locally.'],
+['Antigravity', 'editor.antigravity.tokenNote'],
 ['Cursor', 'Cursor: token counts reflect the context window size at the last request (contextTokensUsed). Output tokens are not stored locally.'],
 ]);
 
@@ -774,7 +774,7 @@ function editorRowOptions(row: EditorRow): DataTableRowOptions | undefined {
 if (row.kind === 'other') {
 return { className: 'other-group-row', attributes: { 'data-other-toggle': 'editor', title: editorOtherExpanded ? 'Collapse other editors' : 'Expand other editors' } };
 }
-const tooltip = EDITOR_TOOLTIPS.get(row.editor);
+const tooltip = localize(EDITOR_TOOLTIPS.get(row.editor) ?? '') || undefined; // Antigravity's entry is a localization key; others fall through unchanged
 return { className: row.kind === 'otherChild' ? 'other-child-row' : undefined, attributes: tooltip ? { title: tooltip } : undefined };
 }
 

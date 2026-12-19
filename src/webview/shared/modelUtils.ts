@@ -87,6 +87,9 @@ export function parseCustomProviderModel(model: string): CustomProviderModel | u
 /** Matches a leading `<uuid>/` prefix, e.g. org-scoped Copilot model catalog ids. */
 const UUID_PREFIX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\//i;
 
+/** Trailing reasoning-effort suffix of a model id, e.g. `-high` in `gemini-helium-high`. */
+const EFFORT_SUFFIX = /-(?:minimal|low|medium|high|xhigh)$/;
+
 /**
  * Returns candidate model ids to try when looking up a raw model id in the
  * pricing JSON, most specific first. Handles the id variants seen in session
@@ -97,6 +100,7 @@ const UUID_PREFIX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
  * - org-scoped Copilot catalog ids (`<uuid>/<model>`) → the model part
  * - dash-separated version numbers (`claude-opus-4-8` → `claude-opus-4.8`),
  *   applied to each of the above
+ * - a trailing reasoning-effort suffix (`gemini-helium-high` → `gemini-helium`), last
  */
 export function getModelLookupCandidates(model: string): string[] {
 	const candidates: string[] = [];
@@ -114,6 +118,9 @@ export function getModelLookupCandidates(model: string): string[] {
 	const custom = parseCustomProviderModel(base);
 	if (custom) { addWithVersionVariant(custom.modelId); }
 	if (UUID_PREFIX.test(base)) { addWithVersionVariant(base.replace(UUID_PREFIX, '')); }
+	// Reasoning-effort variants (Antigravity's `gemini-helium-high`) fall back to the base
+	// model's pricing. Tried last, so an exact entry for the variant always wins.
+	for (const id of [...candidates]) { add(id.replace(EFFORT_SUFFIX, '')); }
 	return candidates;
 }
 
@@ -154,9 +161,14 @@ export function isCustomProviderGroup(group: string): boolean {
  */
 export function getModelDisplayName(model: string, names: Record<string, string> = _modelNames): string {
     if (ROUTER_DISPLAY_NAMES[model]) { return ROUTER_DISPLAY_NAMES[model]; }
+    const effort = EFFORT_SUFFIX.exec(model)?.[0];
     for (const candidate of getModelLookupCandidates(model)) {
     	const name = names[candidate];
-    	if (typeof name === 'string' && name) { return name; }
+    	if (typeof name !== 'string' || !name) { continue; }
+    	// Matched the base model through the effort fallback: keep the effort in the name
+    	// ("Gemini Helium (High)") so effort variants stay separate series.
+    	if (effort && !candidate.endsWith(effort)) { return `${name} (${effort.charAt(1).toUpperCase()}${effort.slice(2)})`; }
+    	return name;
     }
     const custom = parseCustomProviderModel(model);
     if (custom) { return custom.modelId; }

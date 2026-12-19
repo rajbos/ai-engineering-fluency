@@ -131,6 +131,8 @@ const DEFAULT_PRICING = (modelPricingData as { pricing: PricingTable }).pricing;
  */
 export function getModelEnvironmentalScale(model: string, pricing: PricingTable = DEFAULT_PRICING): number {
 	for (const candidate of getModelLookupCandidates(model)) {
+		// Own keys only: an id such as `constructor-high` must not resolve to an inherited property.
+		if (!Object.prototype.hasOwnProperty.call(pricing, candidate)) { continue; }
 		const entry = pricing[candidate];
 		if (entry) {
 			return entry.outputCostPerMillion > 0

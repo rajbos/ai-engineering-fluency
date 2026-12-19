@@ -1344,6 +1344,8 @@ function _lookupModelPricing(
 	modelPricing: { [key: string]: ModelPricing }
 ): ModelPricing | undefined {
 	for (const candidate of getModelLookupCandidates(model)) {
+		// Own keys only: an id such as `constructor-high` must not resolve to an inherited property.
+		if (!Object.prototype.hasOwnProperty.call(modelPricing, candidate)) { continue; }
 		const entry = modelPricing[candidate];
 		if (entry) { return entry; }
 	}
@@ -1442,14 +1444,24 @@ function attachSubAgentCosts(turn: ChatTurn, modelPricing: Record<string, ModelP
 }
 
 /** Attach estimates only; recorded exact billing is handled separately by the caller. */
+/**
+ * The usage a turn's own cost is priced from: its per-model breakdown when the source
+ * records one (cache reads and each call's own model kept), else `model` + turn totals.
+ */
+function _turnUsageForPricing(turn: ChatTurn): ModelUsage | undefined {
+	if (turn.modelUsage && Object.keys(turn.modelUsage).length > 0) { return turn.modelUsage; }
+	const inputTokens = turn.actualUsage?.promptTokens ?? turn.inputTokensEstimate;
+	const outputTokens = turn.actualUsage?.completionTokens ?? turn.outputTokensEstimate;
+	if (!turn.model || (inputTokens <= 0 && outputTokens <= 0)) { return undefined; }
+	return { [turn.model]: { inputTokens, outputTokens, sessions: 1,
+		...(turn.autoRouted ? { autoRouting: { inputTokens, outputTokens } } : {}) } };
+}
+
 export function attachEstimatedTurnCosts(turns: ChatTurn[], modelPricing: Record<string, ModelPricing>, pricingSource: 'provider' | 'copilot'): void {
 	for (const turn of turns) {
-		const inputTokens = turn.actualUsage?.promptTokens ?? turn.inputTokensEstimate;
-		const outputTokens = turn.actualUsage?.completionTokens ?? turn.outputTokensEstimate;
-		if (turn.model && (inputTokens > 0 || outputTokens > 0)) {
-			const usage = { inputTokens, outputTokens, sessions: 1,
-				...(turn.autoRouted ? { autoRouting: { inputTokens, outputTokens } } : {}) };
-			const cost = calculateEstimatedCost({ [turn.model]: usage }, modelPricing, pricingSource);
+		const usage = _turnUsageForPricing(turn);
+		if (usage) {
+			const cost = calculateEstimatedCost(usage, modelPricing, pricingSource);
 			if (cost > 0) { turn.estimatedCost = cost; }
 		}
 		attachSubAgentCosts(turn, modelPricing, pricingSource);

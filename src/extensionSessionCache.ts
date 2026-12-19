@@ -37,8 +37,9 @@ import { isUnsafeObjectKey } from './utils/protoGuard';
 // v95: Claude sessions record the briefs they start other sessions with (spawnedSessionPromptKeys).
 // v96: Mistral Vibe desktop sessions count cumulative tokenUsage, not the context-window fill.
 // v98: Claude Code rollups are placed by their dated assistant calls and human turns.
-// v99: Copilot CLI usage-record rollups keep exact cost and turns when turns are undated, and per-model cache splits.
-export const EXTENSION_SESSION_CACHE_MIN_VERSION = 99;
+// v99: Antigravity uses recorded model/token counts and counts subagent prompts.
+// v100: Copilot CLI usage-record rollups keep exact cost and turns when turns are undated, and per-model cache splits.
+export const EXTENSION_SESSION_CACHE_MIN_VERSION = 100;
 
 /** The snapshot envelope version written by CacheManager (`SNAPSHOT_SCHEMA_VERSION`). */
 export const EXTENSION_SNAPSHOT_SCHEMA_VERSION = 1;
