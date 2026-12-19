@@ -46,7 +46,7 @@ src/sessionSearch.ts searchIndex() ──▶ ranked hits with snippets ──▶
 
 ### Index (`src/sessionSearchIndex.ts`)
 
-- One JSON file (`~/.copilot-token-tracker/search-index.json` for the CLI), written atomically
+- One JSON file (`~/.ai-engineering-fluency/search-index.json` for the CLI), written atomically
   (temp + rename) after `compactIndex()`. Versioned (`SEARCH_INDEX_VERSION`); a missing, corrupt
   or version-mismatched file yields an empty index and is rebuilt — a bad index never breaks search.
 - Per session: `file`, `editor`/`editorId`, `workspacePath`, `repository`, `title`,

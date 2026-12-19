@@ -20,6 +20,7 @@ import {
 	computeUtcDateRanges,
 	makePeriodAccumulator,
 	recordDaySession,
+	recordModelSessionIds,
 	repositoryKey,
 	type SessionAggregateInput,
 	type SessionCounting,
@@ -477,6 +478,7 @@ export class PeriodStatsService {
 		for (const model of Object.keys(modelUsage)) {
 			entry.modelUsage[model]!.sessions += n;
 		}
+		recordModelSessionIds(entry, Object.keys(modelUsage), counting);
 		_accumulateDayAndEditorModelTokens(entry, editorType, modelUsage, this.host.modelPricing, modelEfficiency, exactCostDollars);
 		if (!entry.editorModelUsage) { entry.editorModelUsage = {}; }
 		if (!entry.editorModelUsage[editorType]) { entry.editorModelUsage[editorType] = {}; }

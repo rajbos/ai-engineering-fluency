@@ -249,9 +249,12 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	// v94: Copilot CLI sessions with session.usage_record events place each day's tokens, model usage
 	// and exact cost by the calls made that day instead of spreading the session total by turn count;
 	// cached entries keep the turn-weighted dailyRollups until re-parsed.
-	// v95: Claude Code sessions place each day's tokens, models and turns by their dated assistant
+	// v95: Claude sessions record the briefs they start other sessions and subagents with
+	// (spawnedSessionPromptKeys), so Skill Suggestions leaves those started sessions out;
+	// cached entries have none until re-parsed.
+	// v96: Claude Code sessions place each day's tokens, models and turns by their dated assistant
 	// calls and human turns (getDailyUsage) instead of scaling the session by each day's token share.
-	private static readonly CACHE_VERSION = 95;
+	private static readonly CACHE_VERSION = 96;
 
 	/** The open panel of each view. */
 	readonly panels: PanelSlots = {};

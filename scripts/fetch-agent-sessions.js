@@ -51,7 +51,7 @@ function githubGet(apiPath) {
 				path: apiPath,
 				headers: {
 					Authorization: `Bearer ${GITHUB_TOKEN}`,
-					'User-Agent': 'copilot-token-tracker/fetch-agent-sessions',
+					'User-Agent': 'ai-engineering-fluency/fetch-agent-sessions',
 					Accept: 'application/vnd.github.v3+json',
 					'X-GitHub-Api-Version': '2022-11-28',
 				},

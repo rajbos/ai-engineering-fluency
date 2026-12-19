@@ -1280,6 +1280,7 @@
   "usage.skillSuggestions.automate.copilot": "GitHub Copilot: set up an automation that runs the skill on a schedule.",
   "usage.skillSuggestions.automate.other": "Other agents: run the agent's CLI non-interactively from a scheduled job (cron, Task Scheduler or a scheduled CI workflow).",
   "usage.skillSuggestions.scheduledExcluded": "⏰ Already on a schedule, so left out of these suggestions: {0}",
+  "usage.skillSuggestions.spawnedExcluded": "🤖 {0} session(s) started by another session (an orchestrator's brief or a subagent's task) left out: their prompts were written by an agent, not typed by you.",
   "usage.skillSuggestions.scheduledTask": "{0} ({1} runs)",
   "usage.scheduledAutomations.title": "Scheduled automations ({0})",
   "usage.scheduledAutomations.titleAtRisk": "Scheduled automations ({0}, {1} at risk)",
@@ -2024,5 +2025,10 @@
   "usage.sessions.openViewerTooltip": "Open viewer for session \"{0}\"",
   "logviewer.summary.parent": "Parent",
   "logviewer.summary.children": "Children ({0})",
-  "logviewer.summary.moreChildren": "+{0} more"
+  "logviewer.summary.moreChildren": "+{0} more",
+  "chart.modelGrouping.label": "Group:",
+  "chart.modelGrouping.model": "Model",
+  "chart.modelGrouping.family": "Family",
+  "chart.modelGrouping.model.tooltip": "One series per model, e.g. Claude Opus 4.6 and Claude Opus 4.7 separately.",
+  "chart.modelGrouping.family.tooltip": "One series per model family, e.g. every Claude Opus version together."
 }

@@ -697,6 +697,18 @@ export function recordDaySession(entry: DailyTokenStats, counting: SessionCounti
 	return 1;
 }
 
+/** Records the day's session id under every model it used; see `DailyTokenStats.modelSessionIds`. */
+export function recordModelSessionIds(entry: DailyTokenStats, models: string[], counting: SessionCounting): void {
+	if (!counting.countSession || !counting.sessionId) { return; }
+	const byModel = entry.modelSessionIds ?? (entry.modelSessionIds = {});
+	for (const model of models) {
+		// Model ids come from session data; see protoGuard.ts.
+		if (isUnsafeObjectKey(model)) { continue; }
+		const ids = Object.hasOwn(byModel, model) ? byModel[model] : (byModel[model] = []);
+		if (!ids.includes(counting.sessionId)) { ids.push(counting.sessionId); }
+	}
+}
+
 function addToDailyEntry(entry: DailyTokenStats, tokens: number, interactions: number, editorType: string, repository: string, modelUsage: ModelUsage, taskCategory: TaskCategory | undefined, taskCategoryShares: TaskCategoryBreakdown | undefined, counting: SessionCounting): void {
 	const n = recordDaySession(entry, counting);
 	entry.tokens += tokens; entry.sessions += n; entry.interactions += interactions;
@@ -715,6 +727,7 @@ function addToDailyEntry(entry: DailyTokenStats, tokens: number, interactions: n
 		if (!entry.modelUsage[model].sessions) { entry.modelUsage[model].sessions = 0; }
 		entry.modelUsage[model].sessions += n;
 	}
+	recordModelSessionIds(entry, Object.keys(modelUsage), counting);
 	if (!entry.editorModelUsage) { entry.editorModelUsage = {}; }
 	if (!Object.hasOwn(entry.editorModelUsage, editorType) || !entry.editorModelUsage[editorType]) { entry.editorModelUsage[editorType] = {}; }
 	addModelUsage(entry.editorModelUsage[editorType], modelUsage);

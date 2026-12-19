@@ -1280,6 +1280,7 @@
   "usage.skillSuggestions.automate.copilot": "GitHub Copilot：设置一个按计划运行该技能的自动化（automation）。",
   "usage.skillSuggestions.automate.other": "其他智能体：通过计划作业（cron、任务计划程序或定时 CI 工作流）以非交互方式运行该智能体的 CLI。",
   "usage.skillSuggestions.scheduledExcluded": "⏰ 已按计划运行，因此未列入这些建议：{0}",
+  "usage.skillSuggestions.spawnedExcluded": "🤖 已排除 {0} 个由其他会话启动的会话（编排器的任务说明或子代理的任务）：这些提示由代理编写，而不是你输入的。",
   "usage.skillSuggestions.scheduledTask": "{0}（{1} 次运行）",
   "usage.scheduledAutomations.title": "计划自动化（{0}）",
   "usage.scheduledAutomations.titleAtRisk": "计划自动化（{0}，{1} 个有风险）",
@@ -2024,5 +2025,10 @@
   "usage.sessions.openViewerTooltip": "在查看器中打开会话“{0}”",
   "logviewer.summary.parent": "父会话",
   "logviewer.summary.children": "子会话（{0}）",
-  "logviewer.summary.moreChildren": "还有 {0} 个"
+  "logviewer.summary.moreChildren": "还有 {0} 个",
+  "chart.modelGrouping.label": "分组：",
+  "chart.modelGrouping.model": "模型",
+  "chart.modelGrouping.family": "系列",
+  "chart.modelGrouping.model.tooltip": "每个模型一个系列，例如 Claude Opus 4.6 和 Claude Opus 4.7 分开显示。",
+  "chart.modelGrouping.family.tooltip": "每个模型系列一个系列，例如所有 Claude Opus 版本合并显示。"
 }

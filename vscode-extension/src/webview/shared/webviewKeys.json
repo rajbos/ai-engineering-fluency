@@ -376,6 +376,7 @@
   "usage.skillSuggestions.automate.copilot",
   "usage.skillSuggestions.automate.other",
   "usage.skillSuggestions.scheduledExcluded",
+  "usage.skillSuggestions.spawnedExcluded",
   "usage.skillSuggestions.scheduledTask",
   "usage.scheduledAutomations.title",
   "usage.scheduledAutomations.titleAtRisk",
@@ -1475,5 +1476,10 @@
   "usage.sessions.openViewerTooltip",
   "logviewer.summary.parent",
   "logviewer.summary.children",
-  "logviewer.summary.moreChildren"
+  "logviewer.summary.moreChildren",
+  "chart.modelGrouping.label",
+  "chart.modelGrouping.model",
+  "chart.modelGrouping.family",
+  "chart.modelGrouping.model.tooltip",
+  "chart.modelGrouping.family.tooltip"
 ]

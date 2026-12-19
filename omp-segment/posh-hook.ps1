@@ -40,7 +40,9 @@
 # 4. Reload your profile: . $PROFILE
 
 function Set-PoshContext {
-    $cacheDir      = Join-Path $PSScriptRoot '.copilot-token-tracker'
+    # The hook's own cache, in a hidden folder next to $PROFILE (where this function and
+    # Update-PoshContextCache.ps1 live) - not the CLI's ~/.ai-engineering-fluency data folder.
+    $cacheDir      = Join-Path $PSScriptRoot '.ai-engineering-fluency'
     $cacheFile     = Join-Path $cacheDir 'posh-hook-cache.json'
     $lockFile      = Join-Path $cacheDir 'posh-hook-cache.lock'
     $refreshScript = Join-Path $PSScriptRoot 'Update-PoshContextCache.ps1'

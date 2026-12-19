@@ -45,7 +45,8 @@ Nothing on disk. Stdout is one JSON line.
   `session-2`, ... instead of session file paths. Each entry keeps only allowlisted fields
   (`SAFE_CACHE_ENTRY_FIELDS`, line 186): token and interaction counts, per-model usage,
   timestamps, task categories, daily rollups and `usageAnalysis`. Inside `usageAnalysis`,
-  `firstUserPrompt`, `contextReferences.byPath` and `editScope.languageUsage` are removed
+  `firstUserPrompt`, `spawnedSessionPromptKeys` (fingerprints of prompt prefixes),
+  `contextReferences.byPath` and `editScope.languageUsage` are removed
   (`sanitizeCacheEntry`, line 226). `contextReferences.byKind`, whose keys are copied verbatim
   from the session's reference and variable `kind`, keeps only kinds in a fixed list of VS
   Code Chat kinds (`KNOWN_REFERENCE_KINDS`, line 207). Counts for every other kind are summed
@@ -69,7 +70,7 @@ Nothing on disk. Stdout is one JSON line.
 - **`--include-sensitive`:** the cache file path (`cacheFile`), session file paths as entry
   keys, and full entries including `title`, `workspaceFolderPath` and `repository`. URL
   userinfo (`user:token@`) is stripped from `repository` even in this mode
-  (`stripUrlUserinfo`, line 295).
+  (`stripUrlUserinfo`, line 308).
 
 ## External programs run
 

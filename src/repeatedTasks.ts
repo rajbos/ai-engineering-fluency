@@ -88,6 +88,41 @@ export function stripInjectedContext(prompt: string): string {
 	return prompt.replace(INJECTED_CONTEXT_PATTERN, ' ').trim();
 }
 
+// ---------------------------------------------------------------------------
+// Sessions started by another session
+// ---------------------------------------------------------------------------
+
+/**
+ * Characters of a brief, after injected context is removed and whitespace collapsed, that its
+ * fingerprint covers. Short enough that the child's stored first prompt (MAX_PROMPT_LENGTH, of
+ * which host-injected `<system-reminder>` blocks take a part) still holds the whole prefix.
+ */
+export const SPAWNED_PROMPT_KEY_LENGTH = 120;
+/** Shorter briefs ("continue", "fix it") would match unrelated hand-typed prompts. */
+const MIN_SPAWNED_PROMPT_LENGTH = 40;
+
+/** 32-bit FNV-1a, hex: a compact, stable fingerprint, so the brief itself is not stored again. */
+function fnv1a(text: string): string {
+	let hash = 0x811c9dc5;
+	for (let i = 0; i < text.length; i++) {
+		hash ^= text.charCodeAt(i);
+		hash = Math.imul(hash, 0x01000193);
+	}
+	return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+/**
+ * Fingerprint of a session's opening prompt, shared by both ends of a spawn: the brief an
+ * orchestrating session passes to the tool that starts another session (Claude desktop's
+ * `start_session`, a subagent's `Agent` call), and the first user prompt of the started session.
+ * Null when the prompt is too short to identify a brief.
+ */
+export function spawnedPromptKey(prompt: string): string | null {
+	const text = stripInjectedContext(prompt).replace(/\s+/g, ' ').trim();
+	if (text.length < MIN_SPAWNED_PROMPT_LENGTH) { return null; }
+	return fnv1a(text.slice(0, SPAWNED_PROMPT_KEY_LENGTH));
+}
+
 /** Claude Code scheduled runs start their prompt with `<scheduled-task name="..." ...>`. */
 const CLAUDE_SCHEDULED_TASK_PATTERN = /^<scheduled-task\b[^>]*?\bname="([^"]*)"/;
 
@@ -473,6 +508,12 @@ export interface RepeatedTaskSessionSource {
 	/** Days with activity in the session and its automatic context compactions (session automations). */
 	activeDays?: number | null;
 	compactions?: number | null;
+	/**
+	 * `SessionUsageAnalysis.spawnedSessionPromptKeys`: fingerprints of the briefs this session
+	 * handed to sessions it started. A session whose first prompt matches one was started by an
+	 * orchestrating session, not typed by the user, so it is left out of the clusters.
+	 */
+	spawnedPromptKeys?: readonly string[] | null;
 }
 
 /** The scheduled task a session is an automated run of, or null for a hand-typed session. */
@@ -554,7 +595,7 @@ export function buildRepeatedTaskReport(
 	sources: readonly RepeatedTaskSessionSource[],
 	options: RepeatedTaskReportOptions = {},
 ): RepeatedTaskReport | undefined {
-	const split = splitScheduledRuns(sources, automationSessionIds(options.scheduledTaskDefinitions ?? []));
+	const split = splitScheduledRuns(sources, automationSessionIds(options.scheduledTaskDefinitions ?? []), spawnedPromptKeys(sources));
 	return assembleReport(clusterMembers(split.members), split, sources, options);
 }
 
@@ -570,10 +611,11 @@ export async function buildRepeatedTaskReportInSlices(
 ): Promise<RepeatedTaskReport | undefined> {
 	const sliceUsedUp = sliceClock(pause, options.sliceMs ?? CLUSTER_SLICE_MS);
 	// Reading the prompts is a good part of the work, so it is done in slices as well.
-	const split: SplitSources = { members: [], scheduledRuns: [] };
+	const split: SplitSources = { members: [], scheduledRuns: [], spawnedSessions: 0 };
 	const automationSessions = automationSessionIds(options.scheduledTaskDefinitions ?? []);
+	const spawnedKeys = spawnedPromptKeys(sources);
 	for (const source of sources) {
-		addSourceUnlessAutomationSession(split, source, automationSessions);
+		addSourceUnlessAutomationSession(split, source, automationSessions, spawnedKeys);
 		const handOver = sliceUsedUp();
 		if (handOver) { await handOver; }
 	}
@@ -587,7 +629,19 @@ export interface RepeatedTaskReportOptions {
 }
 
 interface ScheduledRun { name: string; platform: ScheduledTaskPlatform; source: RepeatedTaskSessionSource }
-interface SplitSources { members: TaskMember[]; scheduledRuns: ScheduledRun[] }
+interface SplitSources { members: TaskMember[]; scheduledRuns: ScheduledRun[]; spawnedSessions: number }
+
+/** Every brief fingerprint the analysed sessions handed to sessions they started. */
+function spawnedPromptKeys(sources: readonly RepeatedTaskSessionSource[]): Set<string> {
+	return new Set(sources.flatMap(s => s.spawnedPromptKeys ?? []));
+}
+
+/** Whether the session's first prompt is a brief another analysed session started it with. */
+function isSpawnedSession(source: RepeatedTaskSessionSource, spawnedKeys: ReadonlySet<string>): boolean {
+	if (spawnedKeys.size === 0 || !source.firstUserPrompt) { return false; }
+	const key = spawnedPromptKey(source.firstUserPrompt);
+	return key !== null && spawnedKeys.has(key);
+}
 
 /**
  * Sessions a session automation runs in (lowercase ids). Every run reuses that one session, so it
@@ -598,15 +652,20 @@ function automationSessionIds(definitions: readonly ScheduledTaskDefinition[]): 
 }
 
 /** The hand-typed prompts to cluster, apart from the runs of a scheduled task and automation sessions. */
-function splitScheduledRuns(sources: readonly RepeatedTaskSessionSource[], automationSessions: ReadonlySet<string>): SplitSources {
-	const split: SplitSources = { members: [], scheduledRuns: [] };
-	for (const source of sources) { addSourceUnlessAutomationSession(split, source, automationSessions); }
+function splitScheduledRuns(sources: readonly RepeatedTaskSessionSource[], automationSessions: ReadonlySet<string>, spawnedKeys: ReadonlySet<string>): SplitSources {
+	const split: SplitSources = { members: [], scheduledRuns: [], spawnedSessions: 0 };
+	for (const source of sources) { addSourceUnlessAutomationSession(split, source, automationSessions, spawnedKeys); }
 	return split;
 }
 
-/** {@link addSource}, skipping the shared session of a session automation (both report builders use it). */
-function addSourceUnlessAutomationSession(split: SplitSources, source: RepeatedTaskSessionSource, automationSessions: ReadonlySet<string>): void {
+/**
+ * {@link addSource}, skipping the shared session of a session automation and sessions another
+ * session started (both report builders use it). A started session's prompt was written by the
+ * orchestrating agent, so its look-alike briefs are not a task the user keeps typing.
+ */
+function addSourceUnlessAutomationSession(split: SplitSources, source: RepeatedTaskSessionSource, automationSessions: ReadonlySet<string>, spawnedKeys: ReadonlySet<string>): void {
 	if (automationSessions.size > 0 && automationSessions.has(sessionIdFromFile(source.file))) { return; }
+	if (isSpawnedSession(source, spawnedKeys)) { split.spawnedSessions++; return; }
 	addSource(split, source);
 }
 
@@ -633,6 +692,7 @@ function assembleReport(
 	return {
 		minClusterSize: MIN_CLUSTER_SIZE,
 		sessionsScanned: split.members.length,
+		...(split.spawnedSessions > 0 ? { spawnedSessionsExcluded: split.spawnedSessions } : {}),
 		clusters,
 		...(scheduledTasks.length > 0 ? { scheduledTasks } : {}),
 	};

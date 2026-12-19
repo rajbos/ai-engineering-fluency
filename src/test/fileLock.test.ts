@@ -467,7 +467,7 @@ test('beginMachineParse: gives up without the lock, and end() then leaves the ho
 	} finally { cleanup(dir); }
 });
 
-test('getMachineLockDir: lives under ~/.copilot-token-tracker/locks', () => {
+test('getMachineLockDir: stays under the pre-rename ~/.copilot-token-tracker/locks so older hosts see it', () => {
 	assert.equal(getMachineLockDir(path.join('h', 'user')), path.join('h', 'user', '.copilot-token-tracker', 'locks'));
 });
 

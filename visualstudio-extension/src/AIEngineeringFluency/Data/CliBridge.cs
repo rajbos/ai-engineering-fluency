@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 namespace AIEngineeringFluency.Data
 {
     /// <summary>
-    /// Bridges to the bundled CLI executable (<c>copilot-token-tracker.exe</c>) to
+    /// Bridges to the bundled CLI executable (<c>ai-engineering-fluency.exe</c>) to
     /// retrieve token usage stats.  This avoids duplicating session discovery, parsing,
     /// and aggregation logic that already lives in the shared TypeScript codebase.
     ///
@@ -17,7 +17,7 @@ namespace AIEngineeringFluency.Data
     /// </summary>
     internal static class CliBridge
     {
-        private const string ExeName          = "copilot-token-tracker.exe";
+        private const string ExeName          = "ai-engineering-fluency.exe";
         private const int    TimeoutMs        = 60_000;  // 60 s after the cache is warm
         private const int    InitialTimeoutMs = 180_000; // 3 min — first run scans all sessions
 
