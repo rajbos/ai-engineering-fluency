@@ -72,6 +72,17 @@ describe('copilotDreamsProbe command', { concurrency: false }, () => {
 		assert.ok(h.logs.some(l => l.includes('stopped after the control request')));
 	});
 
+	test('a control request that never settles times out, and the Dreams probe still runs', async () => {
+		const stalled = await runControlRequest(TOKEN, 'api.github.com', () => new Promise(() => { /* truncated response: never settles */ }), 20);
+		assert.equal(stalled.statusCode, undefined);
+		assert.match(stalled.error ?? '', /^No response within \d+ s\.$/);
+		const h = createHarness();
+		h.deps.control = token => runControlRequest(token, 'api.github.com', () => new Promise(() => { /* never settles */ }), 20);
+		await runCopilotDreamsProbe(h.host, h.provider, h.deps);
+		assert.equal(h.calls.probe, 1, 'the probe is not blocked by the control request');
+		assert.equal(h.calls.shown.length, 1);
+	});
+
 	test('a control error that echoes the token is redacted before it reaches the log', async () => {
 		const echoed = await runControlRequest(TOKEN, 'api.github.com', async () => ({ error: `socket hang up (Authorization: Bearer ${TOKEN})` }));
 		assert.equal(echoed.error, 'socket hang up (Authorization: Bearer [REDACTED])');

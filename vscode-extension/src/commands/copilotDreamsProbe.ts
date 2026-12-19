@@ -138,6 +138,8 @@ function stopIfSignedOut(host: CopilotDreamsProbeHost, context: string): boolean
 	return true;
 }
 
+const CONTROL_TIMEOUT_MS = 20_000;
+
 /**
  * The control request: the budget call (`copilot_internal/user`) through its own helper. That
  * helper calls the configured API host, so with `github-enterprise.uri` set it would send this
@@ -147,11 +149,19 @@ export async function runControlRequest(
 	token: string,
 	hostname: string = getGitHubApiEndpoints().hostname,
 	fetchPlan: (token: string) => Promise<{ statusCode?: number; error?: string }> = fetchCopilotPlanInfoPage,
+	timeoutMs = CONTROL_TIMEOUT_MS,
 ): Promise<{ statusCode?: number; error?: string }> {
 	if (hostname !== GITHUB_API_HOSTNAME) {
 		return { error: 'skipped: a GitHub Enterprise host is configured, and the public github.com token is never sent there' };
 	}
-	const { statusCode, error } = await fetchPlan(token);
+	// The helper settles only on the response's `end` (or a socket error), so a truncated
+	// response, or a request the proxy layer never puts on a socket, would wait forever and
+	// stall the whole command. Give up after a hard deadline, as the Dreams requests do.
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const deadline = new Promise<{ error: string }>(resolve => {
+		timer = setTimeout(() => resolve({ error: `No response within ${Math.round(timeoutMs / 1000)} s.` }), timeoutMs);
+	});
+	const { statusCode, error } = await Promise.race([fetchPlan(token), deadline]).finally(() => clearTimeout(timer)) as { statusCode?: number; error?: string };
 	// The helper passes parse and transport errors through unchanged, and those get logged:
 	// redact the token in case one echoes it.
 	return { statusCode, error: error && token ? error.split(token).join('[REDACTED]') : error };
