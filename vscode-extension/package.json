@@ -255,6 +255,11 @@
         "command": "aiEngineeringFluency.runLocalViewRegression",
         "title": "%command.runLocalViewRegression.title%",
         "category": "AI Engineering Fluency"
+      },
+      {
+        "command": "aiEngineeringFluency.probeCopilotDreams",
+        "title": "%command.probeCopilotDreams.title%",
+        "category": "AI Engineering Fluency"
       }
     ],
     "menus": {

@@ -1,0 +1,105 @@
+import test from 'node:test';
+import * as assert from 'node:assert/strict';
+
+import { buildDreamSummariesUrl, formatDreamsProbeReport, probeCopilotDreams } from '../copilotDreams';
+
+const TOKEN = 'gho_testtoken_never_shown';
+
+const USER_RUN = {
+	run_id: '5098bfec-9ede-4ca3-ba3a-386be7de7de4',
+	dream_type: 'user_memory_curation',
+	scope: { type: 'user', user: { id: 1, login: 'octocat' } },
+	created_at: '2026-12-17T03:13:26Z',
+	execution_status: 'completed',
+	result_status: 'no_change',
+	summary: 'No user memories changed.',
+	memory_counts: { added: 0, updated: 0, deleted: 0 },
+	task_outcome: { status: 'succeeded', failure_reason: null },
+};
+
+function jsonResponse(status: number, body: unknown): Response {
+	return new Response(typeof body === 'string' ? body : JSON.stringify(body), { status });
+}
+
+/** A fetch stub that answers by URL prefix and records every request. */
+function stubFetch(routes: Array<[RegExp, () => Response]>) {
+	const calls: Array<{ url: string; headers: Record<string, string> }> = [];
+	const fn = (async (input: string | URL | Request, init?: RequestInit) => {
+		const url = String(input);
+		calls.push({ url, headers: init?.headers as Record<string, string> });
+		const route = routes.find(([pattern]) => pattern.test(url));
+		return route ? route[1]() : jsonResponse(404, { message: 'Not Found' });
+	}) as typeof fetch;
+	return { fn, calls };
+}
+
+test('buildDreamSummariesUrl: user, repositories and page token', () => {
+	assert.equal(buildDreamSummariesUrl({ includeUser: true }), 'https://api.github.com/user/copilot/dreams/summaries?is_user_included=true');
+	assert.equal(
+		buildDreamSummariesUrl({ includeUser: false, repositoryIds: [1, 2], pageToken: 'abc' }),
+		'https://api.github.com/user/copilot/dreams/summaries?repository_ids=1%2C2&page_token=abc',
+	);
+	assert.equal(buildDreamSummariesUrl({ includeUser: false }), 'https://api.github.com/user/copilot/dreams/summaries');
+});
+
+test('probeCopilotDreams: parses user runs, memory flags and repository runs', async () => {
+	const { fn, calls } = stubFetch([
+		[/memory\/v0\/enabled$/, () => jsonResponse(200, { enabled: true, user_enabled: false })],
+		[/is_user_included=true/, () => jsonResponse(200, { summaries: [USER_RUN, { no_run_id: true }], next_page_token: null, unavailable_repository_ids: [], is_user_unavailable: false })],
+		[/\/repos\/octo\/repo$/, () => jsonResponse(200, { id: 42, full_name: 'octo/repo', private: true })],
+		[/repository_ids=42/, () => jsonResponse(422, { message: 'repository_ids includes repositories that do not exist or that you cannot access.' })],
+	]);
+	const result = await probeCopilotDreams({ token: TOKEN, repoSlug: 'octo/repo', fetchFn: fn });
+
+	assert.deepEqual(result.memoryEnabled.data, { enabled: true, user_enabled: false });
+	assert.equal(result.userDreams.status, 200);
+	assert.equal(result.userDreams.data?.summaries.length, 1, 'records without a run_id are dropped');
+	assert.deepEqual(result.repository?.lookup.data, { id: 42 }, 'only the numeric id is kept from the repository lookup');
+	assert.equal(result.repositoryDreams?.status, 422);
+	assert.match(result.repositoryDreams?.error ?? '', /cannot access/);
+
+	// Every request is a GET with a bearer token; the memory route carries an integration id.
+	for (const call of calls) { assert.equal(call.headers.Authorization, `Bearer ${TOKEN}`); }
+	assert.equal(calls.find(c => c.url.includes('memory/v0'))?.headers['Copilot-Integration-Id'], 'copilot-developer-cli');
+});
+
+test('probeCopilotDreams: a 404 route and a failed repository lookup skip the repository call', async () => {
+	const { fn, calls } = stubFetch([[/\/repos\//, () => jsonResponse(404, { message: 'Not Found' })]]);
+	const result = await probeCopilotDreams({ token: TOKEN, repoSlug: 'octo/repo', fetchFn: fn });
+	assert.equal(result.userDreams.status, 404);
+	assert.equal(result.userDreams.data, undefined);
+	assert.equal(result.repositoryDreams, undefined);
+	assert.ok(!calls.some(c => c.url.includes('repository_ids')));
+});
+
+test('probeCopilotDreams: an invalid slug is never requested', async () => {
+	const { fn, calls } = stubFetch([]);
+	const result = await probeCopilotDreams({ token: TOKEN, repoSlug: '../etc', fetchFn: fn });
+	assert.equal(result.repository, undefined);
+	assert.ok(!calls.some(c => c.url.includes('/repos/')));
+});
+
+test('probeCopilotDreams: network errors and echoed tokens are redacted, never thrown', async () => {
+	const fn = (async (input: string | URL | Request) => {
+		if (String(input).includes('memory')) { throw new Error(`socket hang up for ${TOKEN}`); }
+		return jsonResponse(500, `upstream echoed Authorization: Bearer ${TOKEN}`);
+	}) as typeof fetch;
+	const result = await probeCopilotDreams({ token: TOKEN, fetchFn: fn });
+	assert.equal(result.memoryEnabled.status, undefined);
+	assert.match(result.memoryEnabled.error ?? '', /\[REDACTED\]/);
+	assert.equal(result.userDreams.status, 500);
+	const report = formatDreamsProbeReport(result, { tokenSource: 'test', generatedAt: new Date(0) });
+	assert.ok(!report.includes(TOKEN), 'the report never contains the token');
+});
+
+test('formatDreamsProbeReport: renders a run table and escapes table cells', async () => {
+	const run = { ...USER_RUN, summary: 'line one\nwith | pipe', task_outcome: { status: 'failed', failure_reason: 'model unavailable' } };
+	const { fn } = stubFetch([
+		[/is_user_included=true/, () => jsonResponse(200, { summaries: [run], next_page_token: 'n1', unavailable_repository_ids: [7], is_user_unavailable: false })],
+	]);
+	const result = await probeCopilotDreams({ token: TOKEN, fetchFn: fn });
+	const report = formatDreamsProbeReport(result, { tokenSource: 'VS Code', generatedAt: new Date(0) });
+	assert.match(report, /\| 2026-12-17T03:13:26Z \| user_memory_curation \| octocat \| completed \| no_change \| line one with \\\| pipe \| 0\/0\/0 \| failed: model unavailable \|/);
+	assert.match(report, /next_page_token: `n1`; unavailable_repository_ids: `\[7\]`/);
+	assert.match(report, /No github\.com repository is open/);
+});

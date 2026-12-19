@@ -238,6 +238,39 @@ There is also a standalone discovery probe,
 `scripts/fetch-copilot-memories.js`, which prints the raw payload including any
 fields the typed shape does not know about. Use it when the API changes.
 
+## Copilot Dreaming probe (discovery)
+
+Copilot Dreaming is GitHub's scheduled background curation of memories and repository
+guidance ([docs](https://docs.github.com/en/copilot/concepts/prompting-and-context/copilot-dreaming)).
+Its runs are shown in the GitHub Copilot desktop app under Automations → Dreaming. The app
+reads them from an undocumented route:
+
+```
+GET https://api.github.com/user/copilot/dreams/summaries
+    ?is_user_included=true            personal "memory curation" runs
+    &repository_ids=<id>,<id>         repository runs (numeric repository ids)
+    &page_token=<token>
+-> 200 { summaries[], next_page_token, unavailable_repository_ids, is_user_unavailable }
+-> 422 no parameter given, or a repository id the token cannot access for Dreaming
+-> 404 the route is not enabled for this OAuth client
+```
+
+Each summary has `run_id`, `dream_type` (for example `user_memory_curation`), `scope`
+(user or repository), timestamps, `execution_status`, `result_status` (`no_change`,
+`changes`, `partial`), `summary`, `memory_counts` (added/updated/deleted), `pull_request`
+and `task_outcome` (`status`, `failure_reason`, `next_step`, `warning`).
+
+Which tokens work differs by OAuth client: the Copilot CLI's token gets `200` and the GitHub
+CLI's (`gh`) gets `404`. The account-level memory switch is a sibling of the repository one:
+`GET https://api.githubcopilot.com/agents/swe/internal/memory/v0/enabled` returns
+`{ enabled, user_enabled }`.
+
+The command **Probe Copilot Dreaming API (Diagnostics)** (`aiEngineeringFluency.probeCopilotDreams`)
+runs these read-only calls with VS Code's GitHub session and opens a Markdown report, to find
+out whether VS Code's token is accepted before any view is built on it. It uses the open
+repository only in a trusted workspace. Code: `src/copilotDreams.ts`,
+`vscode-extension/src/commands/copilotDreamsProbe.ts`.
+
 ## What's implemented
 
 | Piece | Location |
