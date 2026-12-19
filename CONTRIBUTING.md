@@ -381,6 +381,15 @@ All builds must pass these checks before merging.
 
 Run `pnpm run pre-release` to validate the version and compile.
 
+On Windows it also runs `scripts/capture-screenshots.ps1`, which refreshes `docs/images/`.
+The script starts its own Extension Development Host with a temporary user profile
+(`--user-data-dir`) whose User settings set `aiEngineeringFluency.sampleDataDirectory` to
+`vscode-extension/test/fixtures/sample-session-data/chatSessions`, so the screenshots show the
+bundled sample sessions rather than your own data. That setting is user-level only, so a
+workspace `.vscode/settings.json` cannot provide it. Close any open Extension Development Host
+first and make sure the `code` command is on your `PATH`. When you press Enter at the end, the
+script closes the host and deletes the temporary profile. Pass `--skip-screenshots` to skip it.
+
 - [ ] Version bumped in `package.json`
 - [ ] `pnpm run compile` completed successfully
 - [ ] Commit and push to main branch
