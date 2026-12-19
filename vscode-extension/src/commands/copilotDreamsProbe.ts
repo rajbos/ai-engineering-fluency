@@ -23,7 +23,11 @@ export interface CopilotDreamsProbeHost {
 	log(message: string): void;
 	readonly serverMemories: { resolveWorkspaceRepoSlug(): { repo: string } | undefined };
 	/** Set when the user disconnected GitHub in this extension; the provider session survives that. */
-	readonly github: { readonly _githubSignedOutByUser: boolean };
+	readonly github: {
+		readonly _githubSignedOutByUser: boolean;
+		/** Explicit sign-outs so far: a disconnect followed by a new sign-in clears the flag but not this. */
+		readonly signOutCount: number;
+	};
 }
 
 /** The command's outside effects, injectable so tests drive it without VS Code or the network. */
@@ -131,8 +135,14 @@ const SIGNED_OUT_MESSAGE = 'Copilot Dreaming probe: you disconnected GitHub in A
  * Disconnecting GitHub here does not revoke the provider session, so getSession() would still
  * hand one back. Honour the user's decision, as serverMemoriesService does: warn and stop.
  */
-function stopIfSignedOut(host: CopilotDreamsProbeHost, context: string): boolean {
-	if (!host.github._githubSignedOutByUser) { return false; }
+function isDisconnected(host: CopilotDreamsProbeHost, signOutsAtStart: number): boolean {
+	// The count catches a disconnect then a new sign-in while a request was pending: the flag is
+	// clear again, but the token this probe holds belongs to the session the user disconnected.
+	return host.github._githubSignedOutByUser || host.github.signOutCount !== signOutsAtStart;
+}
+
+function stopIfSignedOut(host: CopilotDreamsProbeHost, context: string, signOutsAtStart: number): boolean {
+	if (!isDisconnected(host, signOutsAtStart)) { return false; }
 	host.log(`Copilot Dreaming probe: stopped ${context}, GitHub is disconnected`);
 	vscode.window.showWarningMessage(SIGNED_OUT_MESSAGE);
 	return true;
@@ -192,7 +202,8 @@ function describeStatuses(result: DreamsProbeResult): string {
 
 export async function runCopilotDreamsProbe(host: CopilotDreamsProbeHost, provider: ProbeReportProvider, deps: CopilotDreamsProbeDeps): Promise<void> {
 	host.log('Copilot Dreaming probe command called');
-	if (stopIfSignedOut(host, 'before starting')) { return; }
+	const signOutsAtStart = host.github.signOutCount;
+	if (stopIfSignedOut(host, 'before starting', signOutsAtStart)) { return; }
 	try {
 		const session = await deps.getSession();
 		if (!session) {
@@ -200,7 +211,7 @@ export async function runCopilotDreamsProbe(host: CopilotDreamsProbeHost, provid
 			return;
 		}
 		// The session lookup can wait on a sign-in prompt; the user may disconnect meanwhile.
-		if (stopIfSignedOut(host, 'before any request')) { return; }
+		if (stopIfSignedOut(host, 'before any request', signOutsAtStart)) { return; }
 		// resolveWorkspaceRepoSlug() already returns nothing for an untrusted or virtual workspace.
 		const repoSlug = host.serverMemories.resolveWorkspaceRepoSlug()?.repo;
 		const result = await vscode.window.withProgress(
@@ -208,19 +219,19 @@ export async function runCopilotDreamsProbe(host: CopilotDreamsProbeHost, provid
 			async () => {
 				await logNetworkContext(host, deps, session.accessToken);
 				// The user may disconnect GitHub while the control request runs: send nothing more.
-				if (stopIfSignedOut(host, 'after the control request')) { return undefined; }
+				if (stopIfSignedOut(host, 'after the control request', signOutsAtStart)) { return undefined; }
 				return deps.probe({
 					token: session.accessToken,
 					repoSlug,
 					log: line => host.log(`Copilot Dreaming probe: ${line}`),
 					// A disconnect mid-probe stops the remaining requests, not just the report.
-					isCancelled: () => host.github._githubSignedOutByUser,
+					isCancelled: () => isDisconnected(host, signOutsAtStart),
 				});
 			},
 		);
 		if (!result) { return; }
 		// The user may disconnect GitHub while the requests are in flight: drop the result.
-		if (stopIfSignedOut(host, 'and discarded the result')) { return; }
+		if (stopIfSignedOut(host, 'and discarded the result', signOutsAtStart)) { return; }
 		host.log(`Copilot Dreaming probe: ${describeStatuses(result)}`);
 		const uri = provider.add(formatDreamsProbeReport(result, {
 			tokenSource: `VS Code's GitHub session (account: ${session.account.label})`,

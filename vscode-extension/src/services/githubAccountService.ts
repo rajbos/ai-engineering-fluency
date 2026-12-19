@@ -75,6 +75,9 @@ export class GitHubAccountService {
 	/** Counts explicit sign-outs, so an interactive sign-in that was pending across one can tell and stand down. */
 	private _signOutCount = 0;
 
+	/** How many explicit sign-outs have happened; a change tells a pending operation to stand down. */
+	get signOutCount(): number { return this._signOutCount; }
+
 	constructor(private readonly host: GitHubAccountServiceHost) {}
 
 	setupGitHubAuthListener(context: vscode.ExtensionContext): void {

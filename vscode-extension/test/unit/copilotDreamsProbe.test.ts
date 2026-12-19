@@ -33,13 +33,14 @@ const RESULT: DreamsProbeResult = {
 	},
 };
 
-function createHarness(options: { signedOut?: boolean; disconnectDuring?: 'session' | 'probe' } = {}) {
+function createHarness(options: { signedOut?: boolean; disconnectDuring?: 'session' | 'probe' | 'probe-then-sign-in' } = {}) {
 	const logs: string[] = [];
 	const host = {
 		log: (message: string) => { logs.push(message); },
 		serverMemories: { resolveWorkspaceRepoSlug: () => ({ repo: 'octo/repo' }) },
-		github: { _githubSignedOutByUser: options.signedOut ?? false },
+		github: { _githubSignedOutByUser: options.signedOut ?? false, signOutCount: 0 },
 	} satisfies CopilotDreamsProbeHost;
+	let cancelledAfterSignIn: boolean | undefined;
 	const calls = { session: 0, probe: 0, probeOptions: [] as DreamsProbeOptions[], shown: [] as vscode.Uri[] };
 	const deps: CopilotDreamsProbeDeps = {
 		getSession: async () => {
@@ -51,11 +52,16 @@ function createHarness(options: { signedOut?: boolean; disconnectDuring?: 'sessi
 			calls.probe++;
 			calls.probeOptions.push(probeOptions);
 			if (options.disconnectDuring === 'probe') { host.github._githubSignedOutByUser = true; }
+			if (options.disconnectDuring === 'probe-then-sign-in') {
+				// Disconnect, then sign in again, both while the request is pending: the flag ends clear.
+				host.github.signOutCount++;
+				cancelledAfterSignIn = probeOptions.isCancelled?.();
+			}
 			return RESULT;
 		},
 		showReport: async uri => { calls.shown.push(uri); },
 	};
-	return { host, deps, calls, logs, provider: new ProbeReportProvider() };
+	return { host, deps, calls, logs, provider: new ProbeReportProvider(), cancelledAfterSignIn: () => cancelledAfterSignIn };
 }
 
 function warnings(): string[] {
@@ -63,6 +69,15 @@ function warnings(): string[] {
 }
 
 describe('copilotDreamsProbe command', { concurrency: false }, () => {
+	test('a disconnect then a new sign-in during a pending request cancels the probe and publishes nothing', async () => {
+		const h = createHarness({ disconnectDuring: 'probe-then-sign-in' });
+		await runCopilotDreamsProbe(h.host, h.provider, h.deps);
+		assert.equal(h.host.github._githubSignedOutByUser, false, 'signed in again, so the flag alone would miss it');
+		assert.equal(h.cancelledAfterSignIn(), true, 'no further request is sent with the old token');
+		assert.equal(h.calls.shown.length, 0, 'the previous account\'s report is not published');
+		assert.ok(h.logs.some(l => l.includes('stopped and discarded the result')));
+	});
+
 	test('disconnecting GitHub during the control request stops before any Dreams request', async () => {
 		const h = createHarness();
 		h.deps.control = async () => { h.host.github._githubSignedOutByUser = true; return { statusCode: 200 }; };
