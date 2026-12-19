@@ -164,3 +164,24 @@ test('daily stats keep exact cost billed on a day with no tokens', async () => {
 	assert.ok(Math.abs(exactOn(TODAY) - 0.09) < 1e-12, `today's $0.09 is kept, not dropped: ${exactOn(TODAY)}`);
 	assert.equal(days.find(d => d.date === TODAY)?.tokens, 0);
 });
+
+test('an imported estimated session keeps its turn-only day in the fallback project rollups', async () => {
+	const { convertExtensionSessionEntry } = await import('../../../src/extensionSessionCache');
+	const entry = {
+		tokens: 1_000, actualTokens: 0, thinkingTokens: 0, interactions: 3, mtime: 0, size: 0,
+		modelUsage: { m: { inputTokens: 900, outputTokens: 100, sessions: 0 } },
+		usageAnalysis: { toolCalls: { total: 0, byTool: {} }, mcpTools: { total: 0, byServer: {}, byTool: {} } },
+		dailyRollups: {
+			[EARLIER]: { tokens: 1_000, actualTokens: 0, thinkingTokens: 0, interactions: 1, modelUsage: { m: { inputTokens: 900, outputTokens: 100, sessions: 0 } } },
+			[TODAY]: { tokens: 0, actualTokens: 0, thinkingTokens: 0, interactions: 2, modelUsage: {} },
+		},
+	} as unknown as import('../../../src/types').SessionFileCache;
+	const { data } = convertExtensionSessionEntry(entry, today);
+	assert.equal(data.dailyExactUsage, undefined, 'an estimated session takes the fraction fallback');
+	const rollups = dailyRollupsFromCliData({ ...data, dailyInteractions: data.dailyInteractions });
+	assert.deepEqual(Object.keys(rollups).sort(), [EARLIER, TODAY].sort());
+	assert.equal(rollups[TODAY].interactions, 2, 'the turn-only day keeps its turns');
+	assert.equal(rollups[TODAY].tokens, 0);
+	assert.deepEqual(rollups[TODAY].modelUsage, {});
+	assert.equal(rollups[EARLIER].tokens, 1_000);
+});

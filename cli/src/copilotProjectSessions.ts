@@ -14,6 +14,7 @@ import type { RecentSessionBucketItem } from '../../src/recentSessions';
 import { projectSliceCounting } from '../../src/sessionCounting';
 import { canSliceSession, sessionDataForSlice, sliceSessionToWindow, type DayKeyWindow } from '../../src/sessionWindowSlice';
 import { buildExactDailyRollups } from '../../src/exactDailyRollups';
+import { isUnsafeObjectKey } from '../../src/utils/protoGuard';
 import { computeSessionTotalTokens, scaleModelUsage } from '../../src/statsHelpers';
 import { resolveSessionTaskAttribution } from '../../src/taskClassification';
 import { mergeTaskCategoryCost } from '../../src/taskCategoryCost';
@@ -111,22 +112,35 @@ function dailyRollupsFromFractions(
 	exactCostDollars: number | undefined,
 ): Record<string, DailyRollupEntry> {
 	const interactions = Math.max(0, data.interactions);
+	const turns = data.dailyInteractions;
 	const dailyRollups: Record<string, DailyRollupEntry> = {};
-	for (const [dayKey, fraction] of Object.entries(data.dailyFractions)) {
-		if (!(fraction > 0)) { continue; }
+	for (const [dayKey, fraction] of fallbackRollupDays(data.dailyFractions, turns)) {
 		dailyRollups[dayKey] = {
 			tokens: Math.round(data.tokens * fraction),
 			actualTokens: Math.round(data.actualTokens * fraction),
 			thinkingTokens: Math.round(data.thinkingTokens * fraction),
-			// Counted turns when the fractions are token shares (oversized logs), else the turn share.
-			interactions: data.dailyInteractions
-				? data.dailyInteractions[dayKey] ?? 0
+			// Counted turns when the fractions are token shares, else the turn share.
+			interactions: turns
+				? (Object.hasOwn(turns, dayKey) ? turns[dayKey] : 0)
 				: Math.max(1, Math.round(Math.max(1, interactions) * fraction)),
-			modelUsage: scaleModelUsage(data.modelUsage, fraction),
+			modelUsage: fraction > 0 ? scaleModelUsage(data.modelUsage, fraction) : {},
 			...(exactCostDollars !== undefined ? { copilotExactCostDollars: exactCostDollars * fraction } : {}),
 		};
 	}
 	return dailyRollups;
+}
+
+/**
+ * The days a fraction-based rollup covers: those with a token share, plus — when turns are counted
+ * per day — those with turns and no tokens, at a share of 0, so a project slice still counts their
+ * turns and activity (as the shared daily stats do).
+ */
+function fallbackRollupDays(dailyFractions: Record<string, number>, dailyInteractions: Record<string, number> | undefined): Array<[string, number]> {
+	const days = new Map(Object.entries(dailyFractions).filter(([day, fraction]) => fraction > 0 && !isUnsafeObjectKey(day)));
+	for (const [day, n] of Object.entries(dailyInteractions ?? {})) {
+		if (n > 0 && !isUnsafeObjectKey(day) && !days.has(day)) { days.set(day, 0); }
+	}
+	return [...days].sort(([a], [b]) => a.localeCompare(b));
 }
 
 /** The CLI parse in the cache shape the shared slicing reads; exact cost placed on the days with the tokens. */
