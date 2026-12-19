@@ -19,7 +19,7 @@ import type { TaskCategory, TaskCategoryBreakdown } from './taskClassification';
 import { NANO_AIU_TO_DOLLARS } from './tokenEstimation';
 import { addModelUsage, sessionLocFromUsageAnalysis } from './statsHelpers';
 import { USAGE_RECORDS_COVERAGE, usageRecordsSplitTheTotal, type DailyExactUsage } from './cliUsageRecords';
-import { allocateTurnsByShare, exactDailyFractions } from './exactDailyRollups';
+import { allocateTurnsByShare, completeDailyTurns, exactDailyFractions } from './exactDailyRollups';
 import { resolveSessionTaskAttribution, countSessionSubAgentCalls } from './taskClassification';
 import { toEfficiencySessionAnalysis, type EfficiencySessionAnalysis } from './efficiencyViewBuilder';
 import { toLocalDayKey } from './utils/dayKeys';
@@ -36,8 +36,9 @@ import { isUnsafeObjectKey } from './utils/protoGuard';
 // v94: Copilot CLI rollups are placed by their dated usage records, not spread by turn count.
 // v95: Claude sessions record the briefs they start other sessions with (spawnedSessionPromptKeys).
 // v96: Mistral Vibe desktop sessions count cumulative tokenUsage, not the context-window fill.
-// v97: Copilot CLI usage-record rollups keep exact cost and turns when turns are undated, and per-model cache splits.
-export const EXTENSION_SESSION_CACHE_MIN_VERSION = 97;
+// v98: Claude Code rollups are placed by their dated assistant calls and human turns.
+// v99: Copilot CLI usage-record rollups keep exact cost and turns when turns are undated, and per-model cache splits.
+export const EXTENSION_SESSION_CACHE_MIN_VERSION = 99;
 
 /** The snapshot envelope version written by CacheManager (`SNAPSHOT_SCHEMA_VERSION`). */
 export const EXTENSION_SNAPSHOT_SCHEMA_VERSION = 1;
@@ -299,11 +300,6 @@ function importedCompactions(entry: SessionFileCache): { compactionCount?: numbe
 	return count > 0 ? { compactionCount: count } : {};
 }
 
-function importedDailyInteractions(rollups: unknown, interactions: number): { dailyInteractions?: Record<string, number> } {
-	const dailyInteractions = dailyInteractionsFromRollups(rollups, interactions);
-	return dailyInteractions ? { dailyInteractions } : {};
-}
-
 /** A rollup's model usage, keeping only models with numeric input and output tokens. */
 function checkedModelUsage(value: unknown): ModelUsage {
 	const usage: ModelUsage = {};
@@ -350,13 +346,24 @@ export function dailyExactUsageFromRollups(rollups: unknown, actualTokens: numbe
  * total. The day fractions then come from that usage's actual tokens, so daily and period token
  * totals agree with its per-day models and cost; otherwise from the rollups (dailyFractionsFromRollups).
  */
-function importedDailySplit(rollups: unknown, actualTokens: number, interactions: number, lastModified: Date): Pick<ImportedSessionParse, 'dailyFractions' | 'dailyInteractions' | 'dailyExactUsage'> {
-	const dailyExactUsage = dailyExactUsageFromRollups(rollups, actualTokens);
+function importedDailySplit(rollups: unknown, actualTokens: number, interactions: number, lastModified: Date, exactCostDollars: number): Pick<ImportedSessionParse, 'dailyFractions' | 'dailyInteractions' | 'dailyExactUsage'> {
+	const covered = dailyExactUsageFromRollups(rollups, actualTokens);
+	// Charges that miss part of the session's exact cost are dropped, so the cost is spread by token share.
+	const dailyExactUsage = covered && !dailyChargesCoverSession(rollups as Record<string, DailyRollupEntry>, exactCostDollars) ? withoutCharges(covered) : covered;
+	const dailyFractions = dailyExactUsage ? exactDailyFractions(dailyExactUsage) : dailyFractionsFromRollups(rollups, lastModified);
+	// Turns the rollups date stay on their days; those they do not (a turn without a timestamp) are
+	// spread by the day fractions, so the days add up to the session's turns.
+	const dated = dailyInteractionsFromRollups(rollups, interactions);
+	const dailyInteractions = dated ? completeDailyTurns(dated, interactions, dailyFractions) : undefined;
 	return {
-		dailyFractions: dailyExactUsage ? exactDailyFractions(dailyExactUsage) : dailyFractionsFromRollups(rollups, lastModified),
-		...importedDailyInteractions(rollups, interactions),
+		dailyFractions,
+		...(dailyInteractions && Object.keys(dailyInteractions).length > 0 ? { dailyInteractions } : {}),
 		...(dailyExactUsage ? { dailyExactUsage } : {}),
 	};
+}
+
+function withoutCharges(days: Record<string, DailyExactUsage>): Record<string, DailyExactUsage> {
+	return Object.fromEntries(Object.entries(days).map(([day, usage]) => [day, { ...usage, nanoAiu: 0 }]));
 }
 
 /**
@@ -368,23 +375,32 @@ function importedDailySplit(rollups: unknown, actualTokens: number, interactions
  */
 export function dailyRollupsCoverSession(
 	rollups: Record<string, DailyRollupEntry>,
-	totals: { tokens: number; actualTokens: number; exactCostDollars?: number },
+	totals: { tokens: number; actualTokens: number },
 ): boolean {
-	const days = Object.values(rollups);
 	const exact = totals.actualTokens > 0;
-	const covered = days.reduce((sum, day) => sum + (exact ? day.actualTokens : day.tokens), 0);
+	const covered = Object.values(rollups).reduce((sum, day) => sum + (exact ? day.actualTokens : day.tokens), 0);
 	const total = exact ? totals.actualTokens : totals.tokens;
-	if (total > 0 && covered < total * USAGE_RECORDS_COVERAGE) { return false; }
-	const charges = days.filter(day => day.copilotExactCostDollars !== undefined);
-	if (charges.length === 0 || !(totals.exactCostDollars && totals.exactCostDollars > 0)) { return true; }
-	const charged = charges.reduce((sum, day) => sum + (day.copilotExactCostDollars ?? 0), 0);
-	return charged >= totals.exactCostDollars * USAGE_RECORDS_COVERAGE;
+	return !(total > 0 && covered < total * USAGE_RECORDS_COVERAGE);
 }
 
 /**
- * The imported rollups the CLI may use as the session's dated split: only when they cover the
- * session (dailyRollupsCoverSession), and with each day's turns replaced by the normalized
- * `dailyInteractions`, so they never count more turns than the session has.
+ * Whether the rollups' per-day exact charges can place the session's exact cost: true when they
+ * carry none (the cost is then spread by token share) or reach USAGE_RECORDS_COVERAGE of it; false
+ * when they cover only part of it, so their partial charges must not be scaled up to the total.
+ */
+export function dailyChargesCoverSession(rollups: Record<string, Partial<DailyRollupEntry>> | undefined, exactCostDollars: number | undefined): boolean {
+	if (!isRecord(rollups) || !(exactCostDollars && exactCostDollars > 0)) { return true; }
+	const charges = Object.values(rollups).filter(day => isRecord(day) && day.copilotExactCostDollars !== undefined);
+	if (charges.length === 0) { return true; }
+	const charged = charges.reduce((sum, day) => sum + (isCount(day.copilotExactCostDollars) ? day.copilotExactCostDollars : 0), 0);
+	return charged >= exactCostDollars * USAGE_RECORDS_COVERAGE;
+}
+
+/**
+ * The imported rollups the CLI may use as the session's dated split: only when their tokens cover
+ * the session (dailyRollupsCoverSession), with each day's turns replaced by the normalized
+ * `dailyInteractions` (never more turns than the session has, undated ones included), and without
+ * their per-day charges when those miss part of the exact cost (the CLI then spreads it by share).
  */
 function retainedDailyRollups(
 	rollups: Record<string, DailyRollupEntry> | undefined,
@@ -392,9 +408,12 @@ function retainedDailyRollups(
 	dailyInteractions: Record<string, number> | undefined,
 ): { dailyRollups?: Record<string, DailyRollupEntry> } {
 	if (!rollups || !dailyRollupsCoverSession(rollups, totals)) { return {}; }
+	const keepCharges = dailyChargesCoverSession(rollups, totals.exactCostDollars);
 	const normalized: Record<string, DailyRollupEntry> = {};
 	for (const [day, rollup] of Object.entries(rollups)) {
-		normalized[day] = { ...rollup, interactions: dailyInteractions?.[day] ?? 0 };
+		const normalizedDay: DailyRollupEntry = { ...rollup, interactions: dailyInteractions?.[day] ?? 0 };
+		if (!keepCharges) { delete normalizedDay.copilotExactCostDollars; }
+		normalized[day] = normalizedDay;
 	}
 	return { dailyRollups: normalized };
 }
@@ -414,7 +433,7 @@ export function convertExtensionSessionEntry(entry: SessionFileCache, lastModifi
 		: Object.values(dailyRollups ?? {}).reduce((sum, day) => sum + (isCount(day.copilotExactCostDollars) ? day.copilotExactCostDollars : 0), 0);
 	const nanoAiu = exactCostDollars > 0 ? Math.round(exactCostDollars / NANO_AIU_TO_DOLLARS) : 0;
 	const subAgentCalls = countSessionSubAgentCalls(usageAnalysis);
-	const daySplit = importedDailySplit(entry.dailyRollups, actualTokens, entry.interactions, lastModified);
+	const daySplit = importedDailySplit(entry.dailyRollups, actualTokens, entry.interactions, lastModified, exactCostDollars);
 	const tokens = actualTokens > 0 ? actualTokens : entry.tokens;
 	const data: ImportedSessionParse = {
 		// The desktop's parse keeps the actual (API-reported) total as its token count when there is one.

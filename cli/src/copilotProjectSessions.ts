@@ -4,17 +4,19 @@
  * A Project coordinator session lives for weeks, so the CLI counts a Project session (the
  * coordinator or one of its children) per period from its per-day attribution instead of whole,
  * exactly like the extension (src/sessionWindowSlice.ts). Every other session keeps the existing
- * path in helpers.ts. Project data comes from ~/.copilot/data.db (src/copilotProjects.ts).
+ * path in helpers.ts. Project data comes from ~/.copilot/data.db (src/copilotProjects.ts) and, for
+ * Claude Code, from the Claude desktop app's session metadata: a session that started side sessions
+ * is a project coordinator (src/claudeCodeProjects.ts).
  */
 import * as fs from 'fs';
 import { CopilotAutomationRunsAccess, getCopilotAppDataDbPath } from '../../src/copilotAutomationRuns';
+import { extractClaudeCodeSessionId, loadClaudeCodeProjects, projectSessionUuid, resolveClaudeLatestChildFiles } from '../../src/claudeCodeProjects';
 import { extractCopilotCliSessionId } from '../../src/copilotCliOtel';
 import { buildCopilotProjectInsights, countSessionCompactions, latestProjectChild, resolveLatestChildFiles, type AnalysedProjectSession } from '../../src/copilotProjectInsights';
 import type { RecentSessionBucketItem } from '../../src/recentSessions';
-import { projectSliceCounting } from '../../src/sessionCounting';
-import { canSliceSession, sessionDataForSlice, sliceSessionToWindow, type DayKeyWindow } from '../../src/sessionWindowSlice';
+import { canSliceSession, sessionDataForSlice, sliceCountsInPeriod, sliceSessionToWindow, type DayKeyWindow } from '../../src/sessionWindowSlice';
 import { buildExactDailyRollups } from '../../src/exactDailyRollups';
-import { dailyRollupsCoverSession } from '../../src/extensionSessionCache';
+import { dailyChargesCoverSession, dailyRollupsCoverSession } from '../../src/extensionSessionCache';
 import { isUnsafeObjectKey } from '../../src/utils/protoGuard';
 import { computeSessionTotalTokens, scaleModelUsage } from '../../src/statsHelpers';
 import { resolveSessionTaskAttribution } from '../../src/taskClassification';
@@ -27,8 +29,14 @@ import type { SessionData } from './analysis';
 
 /** Copilot app Projects from data.db; empty when the app is not installed. */
 export interface CopilotProjectSources {
+	/** Copilot app and Claude Code memberships, by session UUID. */
 	memberships: Map<string, CopilotProjectMembership>;
+	/** Copilot app Projects (the "Copilot projects" insight). */
 	records: CopilotProjectRecord[];
+	/** Claude Code projects, only for the coordinator rows' Latest-child link. */
+	claudeRecords?: CopilotProjectRecord[];
+	/** Claude Code child transcripts by UUID (see `ClaudeCodeProjects.childFiles`). */
+	claudeChildFiles?: Map<string, string>;
 }
 
 /** No Projects: for session sets without a Copilot CLI session, so data.db is not read at all. */
@@ -36,9 +44,36 @@ export async function emptyCopilotProjectSources(): Promise<CopilotProjectSource
 	return { memberships: new Map(), records: [] };
 }
 
-/** Whether a session file is a Copilot CLI session (the only kind a Project can hold). */
+/** Whether a session file is a Copilot CLI session (the only kind a Copilot app Project can hold). */
 export function hasCopilotCliSessionId(file: string): boolean {
 	return extractCopilotCliSessionId(file) !== null;
+}
+
+/** Whether a session file is a top-level Claude Code transcript (the only kind a Claude Code project can hold). */
+export function hasClaudeCodeSessionId(file: string): boolean {
+	return extractClaudeCodeSessionId(file) !== null;
+}
+
+/**
+ * Project sources for a set of session files: data.db only when a Copilot CLI session is in the
+ * set, the Claude desktop app's session metadata only when a Claude Code transcript is.
+ */
+export async function loadProjectSourcesFor(
+	files: readonly string[],
+	loaders: { copilot?: () => Promise<CopilotProjectSources>; claude?: typeof loadClaudeCodeProjects } = {},
+): Promise<CopilotProjectSources> {
+	const [copilot, claude] = await Promise.all([
+		files.some(hasCopilotCliSessionId) ? (loaders.copilot ?? loadCopilotProjectSources)() : emptyCopilotProjectSources(),
+		files.some(hasClaudeCodeSessionId) ? (loaders.claude ?? loadClaudeCodeProjects)() : Promise.resolve(null),
+	]);
+	if (!claude || claude.memberships.size === 0) { return copilot; }
+	return {
+		// UUIDs of the two tools never collide; a Copilot membership wins if they did.
+		memberships: new Map([...claude.memberships, ...copilot.memberships]),
+		records: copilot.records,
+		claudeRecords: claude.records,
+		claudeChildFiles: claude.childFiles,
+	};
 }
 
 export async function loadCopilotProjectSources(): Promise<CopilotProjectSources> {
@@ -58,7 +93,7 @@ export async function loadCopilotProjectSources(): Promise<CopilotProjectSources
 /** The Project a session file belongs to, or undefined (every non-project session). */
 export function projectMembershipFor(file: string, memberships: ReadonlyMap<string, CopilotProjectMembership>): CopilotProjectMembership | undefined {
 	if (memberships.size === 0) { return undefined; }
-	const uuid = extractCopilotCliSessionId(file);
+	const uuid = projectSessionUuid(file);
 	return uuid ? memberships.get(uuid) : undefined;
 }
 
@@ -82,19 +117,21 @@ export function dailyRollupsFromCliDataWithSource(
 ): CliDailyRollupResult {
 	// Imported rollups stand in for the session only when they cover it (the import checks this too).
 	if (data.dailyRollups && Object.keys(data.dailyRollups).length > 0
-		&& dailyRollupsCoverSession(data.dailyRollups, { tokens: data.tokens, actualTokens: data.actualTokens, exactCostDollars })) {
+		&& dailyRollupsCoverSession(data.dailyRollups, { tokens: data.tokens, actualTokens: data.actualTokens })) {
 		const imported = data.dailyRollups;
 		const hasExactCharges = Object.values(imported).some(day => day.copilotExactCostDollars !== undefined);
-		if (exactCostDollars === undefined || hasExactCharges) {
+		if (exactCostDollars === undefined || (hasExactCharges && dailyChargesCoverSession(imported, exactCostDollars))) {
 			return { rollups: imported, dated: true };
 		}
-		// Older snapshots may have a session total but no per-day charges. Keep their dated
-		// model maps and distribute only the missing exact-cost fields.
+		// Older snapshots may have a session total but no per-day charges, and charges that miss part of
+		// it are not trusted. Keep their dated model maps and spread the exact cost by token share.
 		const fallback = dailyRollupsFromFractions(data, exactCostDollars);
 		const rollups: Record<string, DailyRollupEntry> = {};
 		for (const [day, rollup] of Object.entries(imported)) {
+			const withoutCharge: DailyRollupEntry = { ...rollup };
+			delete withoutCharge.copilotExactCostDollars;
 			const exactCost = fallback[day]?.copilotExactCostDollars;
-			rollups[day] = exactCost !== undefined ? { ...rollup, copilotExactCostDollars: exactCost } : rollup;
+			rollups[day] = exactCost !== undefined ? { ...withoutCharge, copilotExactCostDollars: exactCost } : withoutCharge;
 		}
 		return { rollups, dated: true };
 	}
@@ -142,6 +179,16 @@ export function exactDailyBreakdown(data: SessionData): { dailyModelUsage?: Reco
 		dailyModelUsage: Object.fromEntries(days.map(([day, r]) => [day, r.modelUsage])),
 		...(data.copilotNanoAiu > 0 ? { dailyExactCostDollars: Object.fromEntries(days.map(([day, r]) => [day, r.copilotExactCostDollars ?? 0])) } : {}),
 	};
+}
+
+/**
+ * Each day's own model usage, for a session with a dated split: imported extension rollups that
+ * cover it, or exact daily usage that places its total (Copilot CLI usage records, Claude Code
+ * assistant events); undefined otherwise, so callers scale by day share.
+ */
+export function exactDailyModelUsage(data: CliDailyRollupInput): Record<string, ModelUsage> | undefined {
+	const { rollups, dated } = dailyRollupsFromCliDataWithSource(data);
+	return dated ? Object.fromEntries(Object.entries(rollups).map(([day, r]) => [day, r.modelUsage])) : undefined;
 }
 
 function dailyRollupsFromFractions(
@@ -258,15 +305,14 @@ export function projectSliceRow(
  * regular path in helpers.ts does for the last 30 days, when `countDelegation` is set).
  */
 function mergeProjectSlice(
-	file: string, lifetime: SessionFileCache, sliced: SessionFileCache, editor: string, period: UsageAnalysisPeriod,
-	modelPricing: { [key: string]: ModelPricing }, countDelegation: boolean,
+	file: string, sliced: SessionFileCache, editor: string, period: UsageAnalysisPeriod,
+	modelPricing: { [key: string]: ModelPricing }, countDelegation: boolean, lifetime: SessionFileCache,
 	toolCallsByEditor?: Map<string, Map<string, number>>,
 ): { counted: boolean; delegation: boolean } {
 	const tokens = (sliced.actualTokens ?? 0) > 0 ? sliced.actualTokens! : sliced.tokens;
-	const lifetimeTokens = (lifetime.actualTokens ?? 0) > 0 ? lifetime.actualTokens! : lifetime.tokens;
-	const counting = projectSliceCounting({ tokens: lifetimeTokens, interactions: lifetime.interactions, file }, { tokens, interactions: sliced.interactions, exactCostDollars: sliced.copilotExactCostDollars });
-	if (!counting.contributes) { return { counted: false, delegation: false }; }
-	const counted = counting.countsAsSession;
+	const eligibility = sliceCountsInPeriod(sliced, lifetime, file);
+	if (!eligibility.contributes) { return { counted: false, delegation: false }; }
+	const counted = eligibility.counts;
 	const analysis = sliced.usageAnalysis!;
 	const attribution = resolveSessionTaskAttribution(analysis);
 	mergeUsageAnalysis(period, analysis, editor);
@@ -299,7 +345,7 @@ export function mergeProjectSessionIntoPeriods(
 		const slice = sliceSessionToWindow(cache, window);
 		if (!slice) { continue; }
 		const last30 = key === 'last30Days';
-		const merged = mergeProjectSlice(file, cache, sessionDataForSlice(cache, slice), editor, period, modelPricing, last30, toolCallsByEditor);
+		const merged = mergeProjectSlice(file, sessionDataForSlice(cache, slice), editor, period, modelPricing, last30, cache, toolCallsByEditor);
 		if (last30 && merged.counted) { countedInLast30 = true; }
 		if (merged.delegation) { delegations++; }
 	}
@@ -337,7 +383,8 @@ export interface CliParsedSession {
 /** A coordinator row with its project's most recently active child; other rows unchanged. */
 function withLatestChild(row: TodaySessionSummary | null, stats: Pick<CliProjectStats, 'sources' | 'sessionsById' | 'childFiles'>): TodaySessionSummary | null {
 	if (!row || row.project?.role !== 'coordinator') { return row; }
-	const record = stats.sources.records.find(r => r.sessionId === row.project!.projectSessionId);
+	const id = row.project.projectSessionId;
+	const record = stats.sources.records.find(r => r.sessionId === id) ?? stats.sources.claudeRecords?.find(r => r.sessionId === id);
 	const latestChild = record ? latestProjectChild(record, { sessionsById: stats.sessionsById, childFiles: stats.childFiles }) : undefined;
 	return latestChild ? { ...row, latestChild } : row;
 }
@@ -346,8 +393,12 @@ function withLatestChild(row: TodaySessionSummary | null, stats: Pick<CliProject
  * Today's coordinator rows were built while sessions were still being read: link their latest
  * child now that the session index is complete. Call once after every session was added.
  */
-export async function attachProjectLatestChildren(stats: CliProjectStats): Promise<void> {
-	stats.childFiles = await resolveLatestChildFiles(stats.sources.records, stats.sessionsById);
+export async function attachProjectLatestChildren(stats: Pick<CliProjectStats, 'sources' | 'sessionsById' | 'todaySessions' | 'childFiles'>): Promise<void> {
+	const [copilotChildFiles, claudeChildFiles] = await Promise.all([
+		resolveLatestChildFiles(stats.sources.records, stats.sessionsById),
+		resolveClaudeLatestChildFiles({ records: stats.sources.claudeRecords ?? [], childFiles: stats.sources.claudeChildFiles ?? new Map() }, stats.sessionsById),
+	]);
+	stats.childFiles = new Map([...claudeChildFiles, ...copilotChildFiles]);
 	for (let i = 0; i < stats.todaySessions.length; i++) {
 		stats.todaySessions[i] = withLatestChild(stats.todaySessions[i], stats)!;
 	}
@@ -365,7 +416,7 @@ export function addProjectSessionToStats(session: CliParsedSession, stats: CliPr
 	if (!project) { return false; }
 	const cache = projectSessionCache(data, analysis);
 	if (!canSliceSession(cache)) { return false; }
-	const uuid = extractCopilotCliSessionId(file);
+	const uuid = projectSessionUuid(file);
 	if (uuid) { stats.sessionsById.set(uuid, { file, sessionData: cache }); }
 	// Lookback rows are built after every session was read, so their latest child can link to it.
 	const rowFor = (window: DayKeyWindow) => withLatestChild(projectSliceRow(file, cache, project, window, data.editorSource, lastActivity, modelPricing), stats);
@@ -379,6 +430,34 @@ export function addProjectSessionToStats(session: CliParsedSession, stats: CliPr
 	if (merged.countedInLast30) { stats.multiAgentRows.push({ sessionFile: file, dayKey }); }
 	for (let i = 0; i < merged.delegations; i++) { stats.delegationDayKeys.push(dayKey); }
 	return true;
+}
+
+/**
+ * The Recent Sessions row of a project session for a look-back starting at `startKey`: only that
+ * window's slice, registered in `sessionsById` for the latest-child links. Undefined for a session
+ * that is not a project session (or keeps no per-day attribution), null when the project session
+ * had no activity in the window. Used by `calculateRecentSessionSummaries` (the desktop app's
+ * longer look-backs), so those rows match the buckets `addProjectSessionToStats` builds.
+ */
+export function projectLookbackRow(
+	session: Pick<CliParsedSession, 'file' | 'data' | 'analysis' | 'lastActivity'>, startKey: string,
+	sources: CopilotProjectSources, sessionsById: Map<string, AnalysedProjectSession>, modelPricing: { [key: string]: ModelPricing },
+): TodaySessionSummary | null | undefined {
+	const project = projectMembershipFor(session.file, sources.memberships);
+	if (!project) { return undefined; }
+	const cache = projectSessionCache(session.data, session.analysis);
+	if (!canSliceSession(cache)) { return undefined; }
+	const uuid = projectSessionUuid(session.file);
+	if (uuid) { sessionsById.set(uuid, { file: session.file, sessionData: cache }); }
+	return projectSliceRow(session.file, cache, project, { startKey }, session.data.editorSource, session.lastActivity, modelPricing);
+}
+
+/** Coordinator rows linked to their newest child, once every session of the look-back was read. */
+export async function linkProjectLatestChildren(rows: TodaySessionSummary[], sources: CopilotProjectSources, sessionsById: Map<string, AnalysedProjectSession>): Promise<TodaySessionSummary[]> {
+	if (!rows.some(r => r.project?.role === 'coordinator')) { return rows; }
+	const stats: Pick<CliProjectStats, 'sources' | 'sessionsById' | 'todaySessions' | 'childFiles'> = { sources, sessionsById, todaySessions: rows };
+	await attachProjectLatestChildren(stats);
+	return stats.todaySessions;
 }
 
 /** The "Copilot projects" insight rows, from data.db records and the analysed Project sessions. */

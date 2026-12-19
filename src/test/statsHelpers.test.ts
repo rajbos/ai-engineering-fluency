@@ -2091,3 +2091,15 @@ test('addSessionToDailyStats: a session without a file records no model session 
 	addSessionToDailyStats(map, { editorType: 'VS Code', tokens: 100, interactions: 1, modelUsage: { 'gpt-4o': { inputTokens: 100, outputTokens: 0, sessions: 0 } }, dailyFractions: { '2026-03-02': 1 } });
 	assert.equal(map.get('2026-03-02')!.modelSessionIds, undefined);
 });
+
+test('addSessionToDailyStats keeps a turn-only day (a prompt answered after midnight) without moving tokens onto it', () => {
+	const map = new Map<string, DailyTokenStats>();
+	addSessionToDailyStats(map, {
+		editorType: 'Claude Code', tokens: 100, interactions: 1, modelUsage: {},
+		dailyFractions: { '2026-12-01': 1 }, dailyInteractions: { '2026-11-30': 1 },
+		dailyModelUsage: { '2026-12-01': { 'claude-x': { inputTokens: 90, outputTokens: 10, sessions: 1 } } },
+	});
+	const days = sortedDailyStats(map);
+	assert.deepEqual(days.map(d => [d.date, d.tokens, d.interactions]), [['2026-11-30', 0, 1], ['2026-12-01', 100, 0]]);
+	assert.deepEqual(days[0].modelUsage, {});
+});

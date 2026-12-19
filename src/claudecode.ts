@@ -9,6 +9,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import type { ModelUsage } from './types';
+import type { DailyExactUsage } from './cliUsageRecords';
 import { withErrorRecovery } from './utils/errors';
 import { isClaudeCodeSetAsideTranscript, normalizePathForComparison, resolveClaudeConfigDir } from './workspaceHelpers';
 import { toLocalDayKey } from './utils/dayKeys';
@@ -34,6 +35,10 @@ import { readTextFileWithSizeGuard } from './utils/safeFileRead';
  * legacy IDs like `claude-3-5-sonnet-20241022` whose version is embedded
  * differently.
  */
+/** How many sessions' per-day usage `getClaudeCodeDailyUsage` keeps, for the analyzer's repeated asks. */
+const DAILY_USAGE_CACHE_SIZE = 64;
+const DAILY_USAGE_CACHE_TTL_MS = 30_000;
+
 export function normalizeClaudeModelId(model: string): string {
 	if (!model) { return model; }
 	// Already in dot notation — nothing to do
@@ -322,24 +327,6 @@ export class ClaudeCodeDataAccess {
 	}
 
 	/**
-	 * Bucket a single assistant event's tokens into its local calendar day, unless its
-	 * message.id was already claimed by an earlier family file (see getPriorFamilyMessageIds)
-	 * or it has no usable tokens/timestamp. Returns the token count actually bucketed, so the
-	 * caller can accumulate a running total without duplicating the skip conditions.
-	 */
-	private bucketEventIntoDay(event: any, priorIds: Set<string>, tokensPerDay: Map<string, number>): number {
-		const msgId: string | undefined = event.message?.id;
-		if (msgId && priorIds.has(msgId)) { return 0; }
-		const tokens = this.getEventTotalTokens(event.message.usage);
-		if (tokens <= 0) { return 0; }
-		const ts = event.timestamp ? new Date(event.timestamp).getTime() : NaN;
-		if (isNaN(ts)) { return 0; }
-		const dayKey = toLocalDayKey(new Date(ts));
-		tokensPerDay.set(dayKey, (tokensPerDay.get(dayKey) ?? 0) + tokens);
-		return tokens;
-	}
-
-	/**
 	 * Return the fraction of this session's tokens that occurred on each calendar day,
 	 * bucketed by each assistant event's own timestamp rather than the session's
 	 * firstInteraction. Claude Code logs exact per-event usage and an ISO timestamp per
@@ -347,14 +334,10 @@ export class ClaudeCodeDataAccess {
 	 * actually spent on instead of collapsing everything onto the start day (issue #1608).
 	 */
 	async getClaudeCodeDailyFractions(sessionFilePath: string): Promise<Record<string, number>> {
-		const events = await this.readSessionEvents(sessionFilePath);
-		const priorIds = await this.getPriorFamilyMessageIds(sessionFilePath);
-		const tokensPerDay = new Map<string, number>();
-		let totalTokens = 0;
-
-		for (const event of this.deduplicateAssistantEvents(events)) {
-			totalTokens += this.bucketEventIntoDay(event, priorIds, tokensPerDay);
-		}
+		// The same (remembered) per-day scan the exact rollups use, so a session is read once.
+		const { dailyUsage } = await this.getClaudeCodeDailyUsage(sessionFilePath);
+		const tokensPerDay = new Map(Object.entries(dailyUsage).map(([day, usage]) => [day, usage.actualTokens] as const));
+		const totalTokens = [...tokensPerDay.values()].reduce((sum, t) => sum + t, 0);
 
 		if (totalTokens === 0) {
 			const meta = await this.getClaudeCodeSessionMeta(sessionFilePath);
@@ -368,6 +351,78 @@ export class ClaudeCodeDataAccess {
 			fractions[dayKey] = tokens / totalTokens;
 		}
 		return fractions;
+	}
+
+	/**
+	 * Exact usage per local day (each assistant call's model, tokens and cache reads, by its own
+	 * timestamp) and human turns per local day. The days' `actualTokens` add up to the session's
+	 * `getTokensFromClaudeCodeSession` total and their model usage to `getClaudeCodeModelUsage`,
+	 * so the rollups built from them place the session's own totals.
+	 */
+	async getClaudeCodeDailyUsage(sessionFilePath: string): Promise<{ dailyUsage: Record<string, DailyExactUsage>; dailyInteractions: Record<string, number> }> {
+		// The analyzer asks twice per session (tokens and metadata): scan each version of a file once.
+		let version = '';
+		try {
+			const stat = await fs.promises.stat(sessionFilePath);
+			version = `${stat.mtimeMs}:${stat.size}`;
+		} catch { /* unreadable: computeDailyUsage returns empty days */ }
+		const cached = this.dailyUsageCache.get(sessionFilePath);
+		// Also time-limited: a sub-agent transcript's usage depends on its parent's (shared message ids).
+		if (cached && version && cached.version === version && Date.now() - cached.at < DAILY_USAGE_CACHE_TTL_MS) { return cached.result; }
+		const result = this.computeDailyUsage(sessionFilePath);
+		this.dailyUsageCache.delete(sessionFilePath);
+		this.dailyUsageCache.set(sessionFilePath, { version, at: Date.now(), result });
+		// Bounded: only the sessions analysed together need it; evict the oldest entry.
+		if (this.dailyUsageCache.size > DAILY_USAGE_CACHE_SIZE) { this.dailyUsageCache.delete(this.dailyUsageCache.keys().next().value!); }
+		return result;
+	}
+
+	private readonly dailyUsageCache = new Map<string, { version: string; at: number; result: Promise<{ dailyUsage: Record<string, DailyExactUsage>; dailyInteractions: Record<string, number> }> }>();
+
+	private async computeDailyUsage(sessionFilePath: string): Promise<{ dailyUsage: Record<string, DailyExactUsage>; dailyInteractions: Record<string, number> }> {
+		const events = await this.readSessionEvents(sessionFilePath);
+		const priorIds = await this.getPriorFamilyMessageIds(sessionFilePath);
+		const dailyUsage: Record<string, DailyExactUsage> = {};
+		for (const event of this.deduplicateAssistantEvents(events)) {
+			const msgId: string | undefined = event.message?.id;
+			if (msgId && priorIds.has(msgId)) { continue; }
+			const dayKey = this.localDayKeyOf(event.timestamp);
+			const usage = event.message.usage;
+			// No usage, no day: a zero-usage event must not add an empty day to the rollups.
+			if (!dayKey || this.getEventTotalTokens(usage) <= 0) { continue; }
+			const day = dailyUsage[dayKey] ?? (dailyUsage[dayKey] = { modelUsage: {}, actualTokens: 0, cacheReadTokens: 0, nanoAiu: 0 });
+			this.addModelUsageEntry(day.modelUsage, normalizeClaudeModelId(event.message?.model || 'unknown'), usage);
+			day.actualTokens += this.getEventTotalTokens(usage);
+			day.cacheReadTokens += this.extractCacheTokenBreakdown(usage).cachedRead;
+		}
+		return { dailyUsage, dailyInteractions: this.dailyHumanTurns(events, Object.keys(dailyUsage).sort().at(-1)) };
+	}
+
+	/**
+	 * Human turns per local day, counted as `countClaudeCodeInteractions` counts them. A turn without
+	 * a valid timestamp is kept on the day of the nearest dated event before it (else after it, else
+	 * the last usage day), so the days still add up to the session's turn count.
+	 */
+	private dailyHumanTurns(events: readonly { type?: string; isSidechain?: boolean; message?: { role?: string }; timestamp?: unknown }[], fallbackDay: string | undefined): Record<string, number> {
+		const dailyInteractions: Record<string, number> = {};
+		const add = (dayKey: string, n: number): void => { dailyInteractions[dayKey] = (dailyInteractions[dayKey] ?? 0) + n; };
+		let lastDay: string | null = null;
+		let undatedBeforeFirstDay = 0;
+		for (const event of events) {
+			const dayKey = this.localDayKeyOf(event.timestamp);
+			if (dayKey && lastDay === null && undatedBeforeFirstDay > 0) { add(dayKey, undatedBeforeFirstDay); undatedBeforeFirstDay = 0; }
+			if (dayKey) { lastDay = dayKey; }
+			if (event.type !== 'user' || event.isSidechain || event.message?.role !== 'user' || !isHumanUserTurn(event)) { continue; }
+			const turnDay = dayKey ?? lastDay;
+			if (turnDay) { add(turnDay, 1); } else { undatedBeforeFirstDay++; }
+		}
+		if (undatedBeforeFirstDay > 0 && fallbackDay) { add(fallbackDay, undatedBeforeFirstDay); }
+		return dailyInteractions;
+	}
+
+	private localDayKeyOf(timestamp: unknown): string | null {
+		const ms = typeof timestamp === 'string' || typeof timestamp === 'number' ? new Date(timestamp).getTime() : NaN;
+		return Number.isNaN(ms) ? null : toLocalDayKey(new Date(ms));
 	}
 
 	/**
