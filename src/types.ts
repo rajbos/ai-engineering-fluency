@@ -195,6 +195,12 @@ export interface DailyTokenStats {
    * session that used several of them once. Absent on older stats.
    */
   modelSessionIds?: Record<string, string[]>;
+  /**
+   * Per model, the sessions counted without an id (older stats, or no session file), summed
+   * over the days merged into a chart bucket. Set only on chart buckets by `buildChartData()`,
+   * so a bucket that mixes days with and without ids keeps both.
+   */
+  modelUntrackedSessions?: Record<string, number>;
   interactions: number;
   modelUsage: ModelUsage;
   editorUsage: EditorUsage;

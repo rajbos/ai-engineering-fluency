@@ -118,7 +118,7 @@ function fmtKey(d: Date): string {
 }
 
 function emptyEntry(date: string): DailyTokenStats {
-	return { date, tokens: 0, sessions: 0, interactions: 0, modelUsage: {}, editorUsage: {}, repositoryUsage: {}, taskCategoryUsage: {} };
+	return { date, tokens: 0, sessions: 0, interactions: 0, modelUsage: {}, editorUsage: {}, repositoryUsage: {}, taskCategoryUsage: {}, modelUntrackedSessions: {} };
 }
 
 function mergeUsageGroup(
@@ -186,8 +186,29 @@ function mergeTaskCategoryUsage(target: DailyTokenStats, src: DailyTokenStats): 
 	}
 }
 
-/** Unions the per-model session ids, so a week or month counts a multi-day session once per model. */
+/**
+ * A model's sessions on `entry` that carry no id. A chart bucket keeps the sum over its
+ * merged days; a raw day has its counter minus the ids it recorded (all of it on older
+ * stats without ids).
+ */
+function untrackedModelSessions(entry: DailyTokenStats, model: string): number {
+	const untracked = entry.modelUntrackedSessions;
+	if (untracked) { return Object.hasOwn(untracked, model) ? untracked[model] : 0; }
+	const ids = entry.modelSessionIds && Object.hasOwn(entry.modelSessionIds, model) ? entry.modelSessionIds[model] : [];
+	return Math.max(0, (entry.modelUsage[model]?.sessions ?? 0) - ids.length);
+}
+
+/**
+ * Unions the per-model session ids, so a week or month counts a multi-day session once per
+ * model, and adds up the sessions without ids, which can't be matched and so count per day.
+ */
 function mergeModelSessionIds(target: DailyTokenStats, src: DailyTokenStats): void {
+	const untracked = target.modelUntrackedSessions ?? (target.modelUntrackedSessions = {});
+	for (const model of Object.keys(src.modelUsage)) {
+		if (isUnsafeObjectKey(model)) { continue; }
+		const n = untrackedModelSessions(src, model);
+		if (n > 0) { untracked[model] = (Object.hasOwn(untracked, model) ? untracked[model] : 0) + n; }
+	}
 	if (!src.modelSessionIds) { return; }
 	const byModel = target.modelSessionIds ?? (target.modelSessionIds = {});
 	for (const [model, ids] of Object.entries(src.modelSessionIds)) {
@@ -369,8 +390,8 @@ function modelTokens(entry: DailyTokenStats, models: string[]): number {
 /**
  * Sessions that used any of `models`, each counted once: a session that used two
  * models in one group (Claude Opus 4.6 and 4.7 under "Claude Opus") is one session,
- * and so is a session active on several days of one week or month. A model with no
- * recorded ids (older stats) falls back to its `sessions` counter, as
+ * and so is a session active on several days of one week or month. Sessions without
+ * an id (older stats) can't be matched up and are added on top, once per day, as
  * `countDistinctSessions` does for days.
  */
 function modelSessions(entry: DailyTokenStats, models: string[]): number {
@@ -378,9 +399,8 @@ function modelSessions(entry: DailyTokenStats, models: string[]): number {
 	const ids = new Set<string>();
 	let untracked = 0;
 	for (const model of models) {
-		const known = byModel && Object.hasOwn(byModel, model) ? byModel[model] : undefined;
-		if (known?.length) { known.forEach(id => ids.add(id)); }
-		else { untracked += entry.modelUsage[model]?.sessions ?? 0; }
+		if (byModel && Object.hasOwn(byModel, model)) { byModel[model].forEach(id => ids.add(id)); }
+		untracked += untrackedModelSessions(entry, model);
 	}
 	return ids.size + untracked;
 }

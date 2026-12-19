@@ -539,3 +539,35 @@ test('buildChartData: a model session active on several days of one week counts 
 	assert.equal(seriesTotals(data.periods.week.modelFamilySessionsDatasets)['Claude Opus'], 1);
 	assert.equal(seriesTotals(data.periods.day.modelSessionsDatasets)['Claude Opus 4.6'], 2, 'one per day in the daily view');
 });
+
+test('buildChartData: weekly and monthly buckets keep untracked sessions next to tracked ones', () => {
+	// 2025-01-07 has one session from older stats (no id); 2025-01-08 has one tracked session.
+	// Same week and month: 2 sessions, not 1.
+	const legacy: DailyTokenStats = {
+		...familyDailyStats[0],
+		date: '2025-01-07',
+		modelUsage: { 'claude-opus-4.6': { inputTokens: 100, outputTokens: 0, sessions: 1 } },
+	};
+	const tracked: DailyTokenStats = {
+		...familyDailyStats[0],
+		date: '2025-01-08',
+		modelUsage: { 'claude-opus-4.6': { inputTokens: 100, outputTokens: 0, sessions: 1 } },
+		modelSessionIds: { 'claude-opus-4.6': ['s1'] },
+	};
+	const data = buildChartData([legacy, tracked], familyDeps);
+	for (const period of ['week', 'month'] as const) {
+		assert.equal(seriesTotals(data.periods[period].modelSessionsDatasets)['Claude Opus 4.6'], 2, `${period} model series`);
+		assert.equal(seriesTotals(data.periods[period].modelFamilySessionsDatasets)['Claude Opus'], 2, `${period} family series`);
+	}
+});
+
+test('buildChartData: a day mixing a tracked and an untracked session of one model counts both', () => {
+	const day: DailyTokenStats = {
+		...familyDailyStats[0],
+		modelUsage: { 'claude-opus-4.6': { inputTokens: 100, outputTokens: 0, sessions: 2 } },
+		modelSessionIds: { 'claude-opus-4.6': ['s1'] },
+	};
+	const data = buildChartData([day], familyDeps);
+	assert.equal(seriesTotals(data.periods.day.modelSessionsDatasets)['Claude Opus 4.6'], 2);
+	assert.equal(seriesTotals(data.periods.week.modelFamilySessionsDatasets)['Claude Opus'], 2);
+});
