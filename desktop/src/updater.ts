@@ -128,11 +128,16 @@ export async function checkForUpdates(manual = false): Promise<void> {
     // checkForUpdates() on top of either duplicates events and flaps the state.
     if (checkInFlight || state.status === 'checking' || state.status === 'downloading') { return; }
     checkInFlight = true;
-
-    registerListeners();
     if (manual) { manualCheckInFlight = true; }
 
     try {
+        // electron-updater's event is asynchronous. Enter the visible checking
+        // state now so About and the tray do not briefly show a stale idle/error
+        // state while the first event is on its way.
+        setState({ status: 'checking' });
+        // Keep listener registration inside the try: a setup failure must reach
+        // reportFailure too, rather than leaving the new checking state behind.
+        registerListeners();
         const result = await autoUpdater.checkForUpdates();
         // The automatic download is a separate promise. Await it so a failed
         // download reaches this catch instead of being an unhandled rejection,
