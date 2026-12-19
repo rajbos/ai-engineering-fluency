@@ -65,10 +65,34 @@ export function projectMembershipFor(file: string, memberships: ReadonlyMap<stri
  * made that day, its turns from its `user.message` events), else by its `dailyFractions`.
  * `exactCostDollars` (the session's exact billing) is placed on the days when given.
  */
-export function dailyRollupsFromCliData(
-	data: Pick<SessionData, 'dailyFractions' | 'tokens' | 'actualTokens' | 'thinkingTokens' | 'interactions' | 'modelUsage' | 'dailyInteractions' | 'dailyExactUsage'>,
+type CliDailyRollupInput = Pick<SessionData, 'dailyFractions' | 'tokens' | 'actualTokens' | 'thinkingTokens' | 'interactions' | 'modelUsage' | 'dailyInteractions' | 'dailyExactUsage' | 'dailyRollups'>;
+
+export interface CliDailyRollupResult {
+	rollups: Record<string, DailyRollupEntry>;
+	/** True when dated usage records supplied the rollups rather than proportional fallback. */
+	dated: boolean;
+}
+
+export function dailyRollupsFromCliDataWithSource(
+	data: CliDailyRollupInput,
 	exactCostDollars?: number,
-): Record<string, DailyRollupEntry> {
+): CliDailyRollupResult {
+	if (data.dailyRollups && Object.keys(data.dailyRollups).length > 0) {
+		const imported = data.dailyRollups;
+		const hasExactCharges = Object.values(imported).some(day => day.copilotExactCostDollars !== undefined);
+		if (exactCostDollars === undefined || hasExactCharges) {
+			return { rollups: imported, dated: true };
+		}
+		// Older snapshots may have a session total but no per-day charges. Keep their dated
+		// model maps and distribute only the missing exact-cost fields.
+		const fallback = dailyRollupsFromFractions(data, exactCostDollars);
+		const rollups: Record<string, DailyRollupEntry> = {};
+		for (const [day, rollup] of Object.entries(imported)) {
+			const exactCost = fallback[day]?.copilotExactCostDollars;
+			rollups[day] = exactCost !== undefined ? { ...rollup, copilotExactCostDollars: exactCost } : rollup;
+		}
+		return { rollups, dated: true };
+	}
 	const exact = data.dailyExactUsage && buildExactDailyRollups({
 		dailyUsage: data.dailyExactUsage,
 		dailyInteractions: data.dailyInteractions ?? {},
@@ -81,7 +105,14 @@ export function dailyRollupsFromCliData(
 			exactCostDollars,
 		},
 	});
-	return exact || dailyRollupsFromFractions(data, exactCostDollars);
+	return { rollups: exact || dailyRollupsFromFractions(data, exactCostDollars), dated: exact !== undefined };
+}
+
+export function dailyRollupsFromCliData(
+	data: CliDailyRollupInput,
+	exactCostDollars?: number,
+): Record<string, DailyRollupEntry> {
+	return dailyRollupsFromCliDataWithSource(data, exactCostDollars).rollups;
 }
 
 function dailyRollupsFromFractions(

@@ -36,9 +36,11 @@ import { mkdirPrivateSync, writePrivateTempFileSync } from './privateFsSync';
 //     (usageAnalysis.spawnedSessionPromptKeys), so skill suggestions leave those sessions out.
 // 27: Mistral Vibe desktop (unified-store) sessions read their cumulative tokenUsage instead of
 //     contextUsage, which is only the current context-window fill.
-// 28: Antigravity transcripts that record model and token counts use them instead of text
+// 28: SessionData gains imported dailyRollups; older desktop caches can have view-resolved entries
+//     without them, so invalidate those entries instead of skipping their extension re-import.
+// 29: Antigravity transcripts that record model and token counts use them instead of text
 //     estimates; subagent sessions count their parent's messages as interactions.
-const CACHE_VERSION = 28;
+const CACHE_VERSION = 29;
 
 /**
  * Maximum number of entries to keep in the cache file. Real histories reach several thousand
