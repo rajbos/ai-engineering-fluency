@@ -17,7 +17,7 @@
 			"cli/src/commands/fluency.ts": 1,
 			"cli/src/commands/segment.ts": 1,
 			"cli/src/commands/stats.ts": 1,
-			"cli/src/helpers.ts": 2,
+			"cli/src/helpers.ts": 1,
 			"cli/src/sessionProcessing.ts": 1
 		},
 		"eqeqeq": {

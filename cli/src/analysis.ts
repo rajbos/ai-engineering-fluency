@@ -284,60 +284,104 @@ function accumulatePeriodCopilotCost(
 	);
 }
 
+interface PeriodTokenCounts {
+	display: number;
+	thinking: number;
+	actual: number;
+	estimated: number;
+	/** Estimated tokens of the part that also has actual counts; undefined when there is none. */
+	estimatedWithActual: number | undefined;
+}
+
+/** The session's token counters for this period: from matching rollups, else the proportional split. */
+function periodTokenCounts(data: SessionData, fraction: number, rollupTotals: DailyRollupTotals | undefined): PeriodTokenCounts {
+	if (rollupTotals) {
+		return {
+			display: rollupTotals.tokens,
+			thinking: rollupTotals.thinkingTokens,
+			actual: rollupTotals.actualTokens,
+			estimated: rollupTotals.estimatedTokens,
+			estimatedWithActual: rollupTotals.estimatedTokensWithActual > 0 ? rollupTotals.estimatedTokensWithActual : undefined,
+		};
+	}
+	const actual = Math.round(data.actualTokens * fraction);
+	const estimated = Math.round(data.tokens * fraction);
+	return {
+		display: Math.round(effectiveTokens(data) * fraction),
+		thinking: Math.round(data.thinkingTokens * fraction),
+		actual,
+		estimated,
+		estimatedWithActual: actual > 0 ? estimated : undefined,
+	};
+}
+
+function addPeriodTokenCounts(period: PeriodStats, tokens: PeriodTokenCounts): void {
+	period.tokens += tokens.display;
+	period.thinkingTokens += tokens.thinking;
+	period.estimatedTokens += tokens.estimated;
+	period.actualTokens += tokens.actual;
+	if (tokens.estimatedWithActual !== undefined) {
+		period.estimatedTokensWithActual = (period.estimatedTokensWithActual ?? 0) + tokens.estimatedWithActual;
+	}
+}
+
+/** Per-editor model usage, for the billing-group cost breakdown. */
+function addEditorModelUsage(period: PeriodStats, editor: string, modelUsage: ModelUsage): void {
+	period.editorModelUsage ??= {};
+	period.editorModelUsage[editor] ??= {};
+	addModelUsage(period.editorModelUsage[editor], modelUsage);
+}
+
+function addEditorUsage(period: PeriodStats, editor: string, tokens: number, countsAsSession: boolean): void {
+	period.editorUsage[editor] ??= { tokens: 0, sessions: 0 };
+	period.editorUsage[editor].tokens += tokens;
+	if (countsAsSession) { period.editorUsage[editor].sessions++; }
+}
+
+/** Folds one counted session's turns into the running average (call after `period.sessions++`). */
+function addSessionInteractions(period: PeriodStats, interactions: number): void {
+	const totalInteractions = period.avgInteractionsPerSession * (period.sessions - 1) + interactions;
+	period.avgInteractionsPerSession = period.sessions > 0 ? totalInteractions / period.sessions : 0;
+}
+
+/** Totals of the matching daily rollups, when the caller asked to use them and has any. */
+function periodRollupTotals(options: PeriodAggregationOptions | undefined): DailyRollupTotals | undefined {
+	const dailyRollups = options?.dailyRollups;
+	return options?.useDailyModelUsage && hasDailyRollups(dailyRollups) ? sumDailyRollupTotals(dailyRollups) : undefined;
+}
+
 /**
  * Adds `fraction` of a session to a period. `periodInteractions` is the session's counted turns in
  * the period, for a session whose fractions are token shares (see `SessionData.dailyInteractions`);
  * otherwise turns are split by `fraction` like everything else.
  */
 export function aggregateIntoPeriod(period: PeriodStats, data: SessionData, fraction: number, periodInteractions?: number, options?: PeriodAggregationOptions): void {
-	const dailyRollups = options?.dailyRollups;
-	const rollupTotals = options?.useDailyModelUsage && hasDailyRollups(dailyRollups)
-		? sumDailyRollupTotals(dailyRollups)
-		: undefined;
-	const displayTok = rollupTotals?.tokens ?? Math.round(effectiveTokens(data) * fraction);
-	const thinkingTok = rollupTotals?.thinkingTokens ?? Math.round(data.thinkingTokens * fraction);
-	const actualTok = rollupTotals?.actualTokens ?? Math.round(data.actualTokens * fraction);
-	const estimatedTok = rollupTotals?.estimatedTokens ?? Math.round(data.tokens * fraction);
+	const rollupTotals = periodRollupTotals(options);
+	const tokens = periodTokenCounts(data, fraction, rollupTotals);
+	addPeriodTokenCounts(period, tokens);
 
-	period.tokens += displayTok;
-	period.thinkingTokens += thinkingTok;
-	period.estimatedTokens += estimatedTok;
-	period.actualTokens += actualTok;
 	// A sub-agent transcript adds its tokens but is folded into its parent session, not counted as one.
 	const countsAsSession = sessionCountsAsSession({ tokens: effectiveTokens(data), interactions: data.interactions, file: data.file });
 	if (countsAsSession) { period.sessions++; }
-	if (rollupTotals ? rollupTotals.estimatedTokensWithActual > 0 : actualTok > 0) {
-		period.estimatedTokensWithActual = (period.estimatedTokensWithActual ?? 0) + (rollupTotals?.estimatedTokensWithActual ?? estimatedTok);
-	}
 	if ((data.subAgentCalls ?? 0) > 0) { period.subAgentSessions = (period.subAgentSessions ?? 0) + 1; }
 
 	const modelUsage = rollupTotals?.modelUsage ?? scaleModelUsage(data.modelUsage, fraction);
 	addModelUsage(period.modelUsage, modelUsage);
 
-	// Track per-editor model usage for billing-group cost breakdown
 	const editor = data.editorSource;
-	if (!period.editorModelUsage) { period.editorModelUsage = {}; }
-	if (!period.editorModelUsage[editor]) { period.editorModelUsage[editor] = {}; }
-	addModelUsage(period.editorModelUsage[editor], modelUsage);
+	addEditorModelUsage(period, editor, modelUsage);
 
 	const copilotAccumulator = options?.copilotCostAccumulator;
 	if (copilotAccumulator) {
-		accumulatePeriodCopilotCost(copilotAccumulator, editor, data, fraction, dailyRollups);
+		accumulatePeriodCopilotCost(copilotAccumulator, editor, data, fraction, options?.dailyRollups);
 	}
 
 	// Use counted turns when supplied, otherwise the matching rollups, then the proportional split.
 	if (countsAsSession) {
-		const interactions = periodInteractions ?? rollupTotals?.interactions ?? Math.round(data.interactions * fraction);
-		const totalInteractions = period.avgInteractionsPerSession * (period.sessions - 1) + interactions;
-		period.avgInteractionsPerSession = period.sessions > 0 ? totalInteractions / period.sessions : 0;
+		addSessionInteractions(period, periodInteractions ?? rollupTotals?.interactions ?? Math.round(data.interactions * fraction));
 	}
 
-	// Editor usage
-	if (!period.editorUsage[data.editorSource]) {
-		period.editorUsage[data.editorSource] = { tokens: 0, sessions: 0 };
-	}
-	period.editorUsage[data.editorSource].tokens += displayTok;
-	if (countsAsSession) { period.editorUsage[data.editorSource].sessions++; }
+	addEditorUsage(period, editor, tokens.display, countsAsSession);
 }
 
 // ── Chart payload ─────────────────────────────────────────────────────────────────────────────────────────
