@@ -146,6 +146,24 @@ export function getTokensPerTurn(totalTokens: number, turnCount: number): number
 	return Math.round(totalTokens / turnCount);
 }
 
+/**
+ * Session total from the turns: each turn's actual usage where it has one, else its
+ * estimate. `allActual` is false as soon as a turn without actual usage adds tokens.
+ */
+export function getTurnTokenTotal(turns: SummaryStatsTurn[]): { total: number; allActual: boolean } {
+	let total = 0;
+	let allActual = true;
+	for (const t of turns) {
+		if (t.actualUsage) {
+			total += t.actualUsage.promptTokens + t.actualUsage.completionTokens;
+			continue;
+		}
+		const estimate = t.inputTokensEstimate + t.outputTokensEstimate + t.thinkingTokensEstimate;
+		if (estimate > 0) { total += estimate; allActual = false; }
+	}
+	return { total, allActual };
+}
+
 export type TokenStats = {
 	totalTokens: number;
 	totalThinkingTokens: number;

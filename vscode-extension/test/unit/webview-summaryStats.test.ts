@@ -12,6 +12,7 @@ import {
 	formatWallTime,
 	getCacheHitRate,
 	getTokensPerTurn,
+	getTurnTokenTotal,
 	getTopEntries,
 	type SummaryStatsSource,
 	type SummaryStatsTurn,
@@ -295,5 +296,23 @@ describe('getTokensPerTurn', () => {
 	test('is null with no tokens or no turns', () => {
 		assert.equal(getTokensPerTurn(0, 3), null);
 		assert.equal(getTokensPerTurn(100, 0), null);
+	});
+});
+
+describe('getTurnTokenTotal', () => {
+	test('a partly recorded session adds the estimates of turns without actual usage', () => {
+		const turns = [
+			turn({ inputTokensEstimate: 1, outputTokensEstimate: 1, actualUsage: { promptTokens: 500, completionTokens: 50 } }),
+			turn({ inputTokensEstimate: 30, outputTokensEstimate: 20, thinkingTokensEstimate: 4 }),
+		];
+		assert.deepEqual(getTurnTokenTotal(turns), { total: 604, allActual: false });
+	});
+
+	test('fully recorded turns stay actual; a turn with no tokens at all does not count as an estimate', () => {
+		const turns = [
+			turn({ actualUsage: { promptTokens: 500, completionTokens: 50 } }),
+			turn(),
+		];
+		assert.deepEqual(getTurnTokenTotal(turns), { total: 550, allActual: true });
 	});
 });

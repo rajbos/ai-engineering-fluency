@@ -5,7 +5,7 @@ import { escapeHtml, formatCompact, formatCost, formatFileSize, setCompactNumber
 import { buildEditorLogo, editorLogoHtml, syncLogoTheme } from '../shared/editorLogos';
 import { getModelDisplayName } from '../../../../src/webview/shared/modelUtils';
 import type { McpToolUsage, ModeUsage, ToolCallUsage } from '../shared/types';
-import { aggregateTokenStats, aggregateActualUsageStats, aggregateModeStats, buildSummaryStats, getEffortDisplayName, getModeIcon, getModeTextColor, getWallTimeMs, formatWallTime, getCacheHitRate, getTokensPerTurn, MODE_LABELS, type ActualUsageStats, type BreakdownEntry, type SummaryStats, type ThinkingEffortUsage } from './summaryStats';
+import { aggregateTokenStats, aggregateActualUsageStats, aggregateModeStats, buildSummaryStats, getEffortDisplayName, getModeIcon, getModeTextColor, getWallTimeMs, formatWallTime, getCacheHitRate, getTokensPerTurn, getTurnTokenTotal, MODE_LABELS, type ActualUsageStats, type BreakdownEntry, type SummaryStats, type ThinkingEffortUsage } from './summaryStats';
 import { buildTurnOverviewRows, hashModelToHue, type TurnOverviewRow } from './turnsOverview';
 import { renderHydraFusionSection, renderLegsTable, formatFusionCost } from './hydraFusionSection';
 import { buildMcpAndContextRefsCard, formatTopListWithOther, sumSessionCost } from './summaryCards';
@@ -878,10 +878,14 @@ function buildCacheHitCard(data: SessionLogData, stats: SummaryStats): string {
 </div>`;
 }
 
-/** Best available session token total: actual when recorded, otherwise the text-based estimate. */
+/** Best available session token total: actual where recorded, estimates for the rest; labelled actual only when nothing is estimated. */
 function getSessionTokenTotal(data: SessionLogData, stats: SummaryStats): { total: number; actual: boolean } {
 	if (data.debugLogInputTokens !== undefined) { return { total: data.debugLogInputTokens + (data.debugLogOutputTokens ?? 0), actual: true }; }
-	if (stats.hasAnyActualUsage && stats.actualTotal > 0) { return { total: stats.actualTotal, actual: true }; }
+	// Turns without actual usage add their estimates, so a partly recorded session is not undercounted.
+	if (stats.hasAnyActualUsage && stats.actualTotal > 0) {
+		const { total, allActual } = getTurnTokenTotal(data.turns);
+		return { total, actual: allActual };
+	}
 	if (stats.hasSessionActualOnly && stats.sessionActualTokens > 0) { return { total: stats.sessionActualTokens, actual: true }; }
 	return { total: stats.totalTokens, actual: false };
 }
