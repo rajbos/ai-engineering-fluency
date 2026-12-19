@@ -13,6 +13,7 @@
     "start": "pnpm run build && electron .",
     "pack": "pnpm run build:production && electron-builder --dir && pnpm run check:fuses:packaged && pnpm run check:package-contents",
     "dist": "pnpm run build:production && electron-builder --win nsis --publish never && pnpm run check:fuses:packaged && pnpm run check:package-contents",
+    "lint": "node ../vscode-extension/node_modules/eslint/bin/eslint.js src",
     "check-types": "tsc --noEmit",
     "check:contract": "node ../scripts/validate-desktop-contract.js",
     "check:shell": "node ../scripts/validate-webview-shell.js",
