@@ -181,6 +181,8 @@ interface VibeLoadedLinks {
 	childSessionIdsBySessionId: Map<string, string[]>;
 	parentIdByChildId: Map<string, string>;
 	childIdsByParentId: Map<string, string[]>;
+	/** A coordinator's own `started_session_ids` list (forward start links). */
+	startedIdsBySessionId: Map<string, string[]>;
 }
 
 /** Read every loaded Vibe session's identity and build the parent/child link maps. */
@@ -190,6 +192,7 @@ async function collectVibeLinks(mistralVibe: MistralVibeDataAccess, vibeFiles: S
 		childSessionIdsBySessionId: new Map(),
 		parentIdByChildId: new Map(),
 		childIdsByParentId: new Map(),
+		startedIdsBySessionId: new Map(),
 	};
 	await Promise.all(vibeFiles.map(async (details) => {
 		try {
@@ -197,6 +200,7 @@ async function collectVibeLinks(mistralVibe: MistralVibeDataAccess, vibeFiles: S
 			if (!identity.sessionId) { return; }
 			links.detailsBySessionId.set(identity.sessionId, details);
 			links.childSessionIdsBySessionId.set(identity.sessionId, [...new Set([...identity.childSessionIds, ...(identity.startedSessionIds ?? [])])]);
+			if (identity.startedSessionIds?.length) { links.startedIdsBySessionId.set(identity.sessionId, identity.startedSessionIds); }
 			// A desktop coordinator's started sessions are its children too (started_by_session_id).
 			const parentId = identity.parentSessionId ?? identity.startedBySessionId;
 			if (parentId) {
@@ -207,7 +211,26 @@ async function collectVibeLinks(mistralVibe: MistralVibeDataAccess, vibeFiles: S
 			}
 		} catch { /* skip unreadable sessions */ }
 	}));
+	reconcileVibeStartLinks(links);
 	return links;
+}
+
+/**
+ * Add the coordinators' forward start links to the edge maps: a listed child that does not link
+ * back still gets its parent, and a coordinator whose children are all outside the loaded window
+ * still gets an entry (and so its child count). A sub-session's own `parent_session_id` (or a
+ * back-link) already in the map wins; children already listed are not added twice.
+ */
+function reconcileVibeStartLinks(links: VibeLoadedLinks): void {
+	for (const [coordinatorId, startedIds] of links.startedIdsBySessionId) {
+		const children = links.childIdsByParentId.get(coordinatorId) ?? [];
+		for (const childId of startedIds) {
+			if (childId === coordinatorId || !links.detailsBySessionId.has(childId)) { continue; }
+			if (!links.parentIdByChildId.has(childId)) { links.parentIdByChildId.set(childId, coordinatorId); }
+			if (links.parentIdByChildId.get(childId) === coordinatorId && !children.includes(childId)) { children.push(childId); }
+		}
+		links.childIdsByParentId.set(coordinatorId, children);
+	}
 }
 
 /** Meta path + title for a parent session that falls outside the loaded window. */

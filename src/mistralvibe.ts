@@ -219,7 +219,24 @@ interface VibeUnifiedMessage {
 	tool_calls?: { id?: string; function: { name: string; arguments?: string } }[];
 }
 
+/** How long a project membership snapshot is reused by the per-session gate (ms). */
+const PROJECT_SNAPSHOT_TTL_MS = 60_000;
+
+/** Per-local-day split of a project session: token shares, turns and compactions. */
+export interface VibeProjectDaySplit {
+	fractions: Record<string, number>;
+	interactions: Record<string, number>;
+	compactions: Record<string, number>;
+}
+
+const EMPTY_DAY_SPLIT: VibeProjectDaySplit = { fractions: {}, interactions: {}, compactions: {} };
+
 export class MistralVibeDataAccess {
+
+/** Unified-store meta.json files the host discovered outside this Vibe home (running WSL distros). */
+private readonly extraSessionFiles = new Set<string>();
+/** The last project sources built, reused by the per-session gate for a short while. */
+private projectSnapshot: { at: number; sources: Promise<VibeProjectSources> } | undefined;
 
 /**
  * Get the Mistral Vibe home directory.
@@ -329,30 +346,83 @@ return undefined;
 /**
  * Coordinator projects of the Vibe desktop app: sessions that started other sessions, with their
  * children (see vibeProjects.ts). Reads every unified-store meta.json in the Vibe home and AoE
- * sandbox stores; empty when there are none.
+ * sandbox stores, plus `hostSessionFiles` the host discovered elsewhere (Vibe homes inside running
+ * WSL distros, found with the host's own stopped-distro safeguards); empty when there are none.
+ * Those extra files are remembered for later calls, including the per-session day-split gate.
  */
-async getProjectSources(): Promise<VibeProjectSources> {
-let files: string[];
-try { files = (await this.discoverSessions()).filter(f => extractVibeUnifiedSessionId(f) !== null); } catch { files = []; }
-const metas = await Promise.all(files.map(async file => ({ file, meta: await this.readSessionMeta(file) })));
+async getProjectSources(hostSessionFiles: readonly string[] = []): Promise<VibeProjectSources> {
+for (const file of hostSessionFiles) {
+	if (extractVibeUnifiedSessionId(file) !== null) { this.extraSessionFiles.add(file); }
+}
+const sources = this.buildProjectSources();
+this.projectSnapshot = { at: Date.now(), sources };
+return sources;
+}
+
+private async buildProjectSources(): Promise<VibeProjectSources> {
+let local: string[];
+try { local = await this.discoverSessions(); } catch { local = []; }
+// Deduplicated by session id: the same session can be reached through two spellings of its path.
+const byId = new Map<string, string>();
+for (const file of [...local, ...this.extraSessionFiles]) {
+	const id = extractVibeUnifiedSessionId(file);
+	if (id !== null && !byId.has(id)) { byId.set(id, file); }
+}
+const metas = await Promise.all([...byId.values()].map(async file => ({ file, meta: await this.readSessionMeta(file) })));
 return buildVibeProjectSources(metas.filter(m => m.meta !== null));
 }
 
 /**
- * Per-local-day activity shares of a coordinator session or a session it started, for period
- * slicing: model work (assistant messages, reasoning, tool effects) by its `createdAt`, else user
- * turns. Vibe records no per-call token usage, so tokens follow the model work. Empty — the host
- * keeps its usual single-day attribution — for every other session and for legacy sessions.
+ * Whether a unified-store session belongs to a coordinator project, by the same bidirectional
+ * resolution the project sources use: a coordinator known only from its children's back-links,
+ * and a child known only from its coordinator's list, both count. The membership snapshot is
+ * reused for a minute, so parsing many sessions reads the Vibe home's metas once.
  */
-async getProjectDailyFractions(metaJsonPath: string): Promise<Record<string, number>> {
-if (extractVibeUnifiedSessionId(metaJsonPath) === null) { return {}; }
+private async isProjectMember(metaJsonPath: string, meta: unknown): Promise<boolean> {
+if (isVibeProjectSession(meta)) { return true; }
+const id = extractVibeUnifiedSessionId(metaJsonPath);
+if (id === null) { return false; }
+if (!this.projectSnapshot || Date.now() - this.projectSnapshot.at > PROJECT_SNAPSHOT_TTL_MS) {
+	this.projectSnapshot = { at: Date.now(), sources: this.buildProjectSources() };
+}
+try {
+	return (await this.projectSnapshot.sources).memberships.has(id);
+} catch {
+	return false;
+}
+}
+
+/**
+ * Per-local-day split of a coordinator session or a session it started, for period slicing:
+ * - `fractions`: token shares by model work (assistant messages, reasoning, tool effects) by
+ *   `createdAt`, else by user turns. Vibe records no per-call token usage, so tokens follow the
+ *   model work.
+ * - `interactions`: genuine (non-injected) user turns per day, so one prompt answered across
+ *   midnight stays one turn and a day with only a prompt keeps it.
+ * - `compactions`: compaction checkpoints per day.
+ * All empty (the host keeps its usual single-day attribution) for every other session and for
+ * legacy sessions.
+ */
+async getProjectDaySplit(metaJsonPath: string): Promise<VibeProjectDaySplit> {
+if (extractVibeUnifiedSessionId(metaJsonPath) === null) { return EMPTY_DAY_SPLIT; }
 const meta = await this.readSessionMeta(metaJsonPath);
-if (!isVibeProjectSession(meta)) { return {}; }
+if (!meta || !await this.isProjectMember(metaJsonPath, meta)) { return EMPTY_DAY_SPLIT; }
 const entries = await this.readUnifiedEntries(this.getSessionDir(metaJsonPath));
 const isModelWork = (e: VibeUnifiedEntry) => e.type === 'reasoning' || e.type === 'effect' || (e.type === 'message' && e.role === 'assistant');
-const isUserTurn = (e: VibeUnifiedEntry) => e.type === 'message' && e.role === 'user';
-const counts = dayCounts(entries.filter(isModelWork));
-return shares(Object.keys(counts).length > 0 ? counts : dayCounts(entries.filter(isUserTurn)));
+// The same rule countInteractions uses: steered/queued inputs are injected, not turns.
+const isUserTurn = (e: VibeUnifiedEntry) => e.type === 'message' && e.role === 'user' && (!e.source || e.source === 'turn_start');
+const work = dayCounts(entries.filter(isModelWork));
+const interactions = dayCounts(entries.filter(isUserTurn));
+return {
+	fractions: shares(Object.keys(work).length > 0 ? work : interactions),
+	interactions,
+	compactions: dayCounts(entries.filter(e => e.type === 'checkpoint' && e.kind === 'compaction')),
+};
+}
+
+/** The token shares of {@link getProjectDaySplit}. */
+async getProjectDailyFractions(metaJsonPath: string): Promise<Record<string, number>> {
+return (await this.getProjectDaySplit(metaJsonPath)).fractions;
 }
 
 /**

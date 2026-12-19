@@ -147,6 +147,15 @@ export interface IEcosystemAdapter {
 	getDailyFractions?(sessionFile: string): Promise<Record<string, number>>;
 
 	/**
+	 * Optional per-local-day event counts to go with `getDailyFractions()`, for adapters whose
+	 * fractions weight model work rather than turns: `interactions` (turns started that day) and
+	 * `compactions` (automatic context compactions that day). Hosts then take each day's turns and
+	 * compactions from these counts instead of scaling the session totals by the token fractions,
+	 * and keep days that had turns but no model work. Empty records mean "not available".
+	 */
+	getDailyEventCounts?(sessionFile: string): Promise<{ interactions: Record<string, number>; compactions: Record<string, number> }>;
+
+	/**
 	 * Cheap last-activity time for one session, for adapters whose `stat()` cannot
 	 * provide it — DB-backed editors stat the shared database, whose mtime moves
 	 * for every session in it (and may not move at all while writes sit in the

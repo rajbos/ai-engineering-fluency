@@ -132,3 +132,38 @@ test('enrichVibeSessionHierarchy: resolves a parent outside the loaded window by
 });
 
 
+
+test('enrichVibeSessionHierarchy: a coordinator\'s listed children get their parent even without a back-link', async () => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vibe-hierarchy-start-'));
+	const coord = 'eeee5555-0000-4000-8000-000000000001';
+	const listed = 'eeee5555-0000-4000-8000-000000000002';
+	const subParent = 'eeee5555-0000-4000-8000-000000000003';
+	const subChild = 'eeee5555-0000-4000-8000-000000000004';
+	const unloaded = 'eeee5555-0000-4000-8000-000000000005';
+	const lonelyCoord = 'eeee5555-0000-4000-8000-000000000006';
+	const write = (id: string, meta: Record<string, unknown>) => {
+		const dir = path.join(root, 'logs', 'session', 'unified', id);
+		fs.mkdirSync(dir, { recursive: true });
+		fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({ session_id: id, ...meta }));
+		return path.join(dir, 'meta.json');
+	};
+	try {
+		const coordMeta = write(coord, { title: 'Coordinator', started_session_ids: [listed, subChild, unloaded] });
+		const listedMeta = write(listed, { title: 'Listed child' });
+		const subParentMeta = write(subParent, { title: 'Sub-session parent' });
+		// Listed by the coordinator but a sub-session of another session: its own parent link wins.
+		const subChildMeta = write(subChild, { title: 'Sub-session', parent_session_id: subParent });
+		const lonelyMeta = write(lonelyCoord, { title: 'Lonely coordinator', started_session_ids: [unloaded] });
+		await withVibeHome(root, async () => {
+			const files = [detailsFor(coordMeta, 'Coordinator'), detailsFor(listedMeta, 'Listed child'), detailsFor(subParentMeta), detailsFor(subChildMeta), detailsFor(lonelyMeta)];
+			await enrichVibeSessionHierarchy(new MistralVibeDataAccess(), files);
+			const [coordinator, child, , sub, lonely] = files;
+			assert.deepEqual(child.parentInfo, { uuid: coord, name: 'Coordinator', sessionFile: coordMeta });
+			assert.deepEqual(coordinator.childInfo?.map(c => c.uuid), [listed]);
+			assert.equal(coordinator.totalChildCount, 3, 'the listed count, including children outside the window');
+			assert.equal(sub.parentInfo?.uuid, subParent, 'the sub-session parent keeps precedence');
+			assert.deepEqual(lonely.childInfo, [], 'a coordinator with only unloaded children still gets an entry');
+			assert.equal(lonely.totalChildCount, 1);
+		});
+	} finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

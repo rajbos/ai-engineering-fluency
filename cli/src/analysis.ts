@@ -77,9 +77,12 @@ export interface SessionData {
 	compactionCount?: number;
 	/**
 	 * Turns per local day, when `dailyFractions` are token shares rather than turn shares (a
-	 * Copilot CLI log split by its dated usage records). Absent otherwise.
+	 * Copilot CLI log split by its dated usage records, or a Mistral Vibe project session split by
+	 * model work). Absent otherwise.
 	 */
 	dailyInteractions?: Record<string, number>;
+	/** Automatic context compactions per local day, from adapters that date them (Vibe projects). */
+	dailyCompactions?: Record<string, number>;
 	/**
 	 * Exact usage per local day from the session's `session.usage_record` events, set only when
 	 * they account for the session's total (then `dailyFractions` are their token shares). Per-day

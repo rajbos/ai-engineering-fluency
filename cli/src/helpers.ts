@@ -34,7 +34,10 @@ import { last30DaysStartKey as sharedLast30DaysStartKey, lastActiveDayKey, sessi
 import { buildRepeatedTaskReport, scheduledRunOf, type RepeatedTaskSessionSource } from '../../src/repeatedTasks';
 import { automationRunName, CopilotAutomationRunsAccess, getCopilotAppDataDbPath } from '../../src/copilotAutomationRuns';
 import { readClaudeScheduledTasks } from '../../src/scheduledTaskSources';
-import { addProjectSessionToStats, attachProjectLatestChildren, buildCliCopilotProjectInsights, dailyRollupsFromCliData, loadProjectSources, type CliProjectStats, type CopilotProjectSources } from './copilotProjectSessions';
+import { addProjectSessionToStats, attachProjectLatestChildren, buildCliCopilotProjectInsights, dailyRollupsFromCliData, loadProjectSources, projectMembershipFor, projectSessionCache, projectSliceRow, type CliProjectStats, type CopilotProjectSources } from './copilotProjectSessions';
+import { latestProjectChild, resolveLatestChildFiles, type AnalysedProjectSession } from '../../src/copilotProjectInsights';
+import { canSliceSession } from '../../src/sessionWindowSlice';
+import { projectSessionIdFromFile } from '../../src/vibeProjects';
 import { convertExtensionSessionEntry, getExtensionSessionCacheSnapshotPaths, isExtensionEntryCurrent, readExtensionSessionCacheSnapshot, type ExtensionSessionCacheSnapshot } from '../../src/extensionSessionCache';
 import { loadCache, saveCache, disableCache, getCached, setCached, getCacheStats } from './cliCache';
 import {
@@ -806,11 +809,19 @@ function buildSessionListSummary(file: string, data: SessionData, analysis: Sess
  * after the start of `period`, most interactions first, selected by the same rule as the buckets.
  * The extension answers its `loadRecentSessions` request with the same rows.
  */
-export async function calculateRecentSessionSummaries(sessionFiles: string[], period: ChartTimeWindow, now: Date = new Date()): Promise<TodaySessionSummary[]> {
+export async function calculateRecentSessionSummaries(
+	sessionFiles: string[], period: ChartTimeWindow, now: Date = new Date(),
+	options: Pick<UsageAnalysisOptions, 'loadCopilotProjectSources'> = {},
+): Promise<TodaySessionSummary[]> {
 	const start = getTimeWindowStartDate(period, now);
 	if (!start) { return []; }
 	const startKey = getTimeWindowStartDayKey(period, now);
 	const items: RecentSessionBucketItem<TodaySessionSummary>[] = [];
+	// Project sessions (Copilot app Projects, Vibe coordinators) count only their days in the look-back,
+	// as in calculateUsageAnalysisStats, with the same badge and latest-child link.
+	const projects = await (options.loadCopilotProjectSources ?? (() => loadProjectSources(sessionFiles)))();
+	const projectRows: { row: TodaySessionSummary; interactions: number }[] = [];
+	const sessionsById = new Map<string, AnalysedProjectSession>();
 	for (const file of sessionFiles) {
 		try {
 			const stats = await statSessionFile(file);
@@ -823,9 +834,26 @@ export async function calculateRecentSessionSummaries(sessionFiles: string[], pe
 			if (!data || data.interactions <= 0) { continue; }
 			const dayKey = lastActiveDayKey(Object.keys(data.dailyFractions).filter(k => (data.dailyFractions[k] ?? 0) > 0)) ?? toLocalDayKey(activeAt);
 			if (dayKey < startKey) { continue; }
+			const project = projectMembershipFor(file, projects.memberships);
+			const cache = project ? projectSessionCache(data, analysis) : undefined;
+			if (project && cache && canSliceSession(cache)) {
+				const uuid = projectSessionIdFromFile(file);
+				if (uuid) { sessionsById.set(uuid, { file, sessionData: cache }); }
+				const row = projectSliceRow(file, cache, project, { startKey }, data.editorSource, activeAt.toISOString(), modelPricing);
+				if (row) { projectRows.push({ row, interactions: row.interactions }); }
+				continue;
+			}
 			items.push({ activityKey: dayKey, interactions: data.interactions, value: buildSessionListSummary(file, data, analysis, activeAt) });
 		} catch {
 			// Skip files that can't be processed
+		}
+	}
+	if (projectRows.length > 0) {
+		const childFiles = await resolveLatestChildFiles(projects.records, sessionsById);
+		for (const { row, interactions } of projectRows) {
+			const record = row.project?.role === 'coordinator' ? projects.records.find(r => r.sessionId === row.project!.projectSessionId) : undefined;
+			const latestChild = record ? latestProjectChild(record, { sessionsById, childFiles }) : undefined;
+			items.push({ activityKey: startKey, interactions, value: latestChild ? { ...row, latestChild } : row });
 		}
 	}
 	return items.sort((a, b) => b.interactions - a.interactions).map(item => item.value);

@@ -9,7 +9,7 @@ import type { ClaudeCodeDataAccess } from '../../../src/claudecode';
 import type { ClaudeDesktopDataAccess } from '../../../src/claudedesktop';
 import { automationRunName } from '../../../src/copilotAutomationRuns';
 import { buildCopilotProjectInsights, latestProjectChild, resolveLatestChildFiles, type AnalysedProjectSession } from '../../../src/copilotProjectInsights';
-import { projectSessionIdFromFile } from '../../../src/vibeProjects';
+import { extractVibeUnifiedSessionId, projectSessionIdFromFile } from '../../../src/vibeProjects';
 import { canSliceSession, lifetimeActiveDays, sessionDataForSlice, sliceSessionToWindow, type DayKeyWindow, type SessionWindowSlice } from '../../../src/sessionWindowSlice';
 import {
 	analyzeMemoryFiles as _analyzeMemoryFiles,
@@ -809,15 +809,19 @@ export class UsageStatsService {
 		now: Date,
 	): NonNullable<UsageAnalysisStats['autoCompactionsLast7Days']> {
 		const startKey = getTimeWindowStartDayKey('last7', now);
-		const bySource = { copilotCli: 0, claude: 0 };
+		const bySource = { copilotCli: 0, claude: 0, mistralVibe: 0 };
 		for (const result of results) {
 			if (!result || this.computeLastActivityKey(result.sessionData, result.mtime) < startKey) { continue; }
 			const data = this.projectWindowData(result, { startKey });
 			if (!data) { continue; }
-			bySource.copilotCli += Math.max(data.compactionCount ?? 0, data.truncationCount ?? 0);
+			const compactions = Math.max(data.compactionCount ?? 0, data.truncationCount ?? 0);
+			// Vibe unified-store sessions report their compactions through the same field.
+			if (extractVibeUnifiedSessionId(result.sessionFile) !== null) { bySource.mistralVibe += compactions; } else { bySource.copilotCli += compactions; }
 			bySource.claude += data.usageAnalysis?.toolCalls.byTool['__auto_compact__'] ?? 0;
 		}
-		return { total: bySource.copilotCli + bySource.claude, bySource };
+		const total = bySource.copilotCli + bySource.claude + bySource.mistralVibe;
+		const { mistralVibe, ...rest } = bySource;
+		return { total, bySource: mistralVibe > 0 ? bySource : rest };
 	}
 
 	private buildRecentSessionItems(
@@ -971,7 +975,8 @@ export class UsageStatsService {
 			this.host.copilotAppData.getProjectMemberships(),
 			this.host.copilotAppData.getProjects(),
 			// Mistral Vibe desktop coordinator sessions are handled the same way (src/vibeProjects.ts).
-			this.host.mistralVibe.getProjectSources().catch(() => ({ memberships: new Map<string, CopilotProjectMembership>(), records: [] as CopilotProjectRecord[] })),
+			// With the analysed session files, so Vibe homes inside running WSL distros are included.
+			this.host.mistralVibe.getProjectSources((results ?? []).flatMap(r => (r ? [r.sessionFile] : []))).catch(() => ({ memberships: new Map<string, CopilotProjectMembership>(), records: [] as CopilotProjectRecord[] })),
 		]);
 		const merged = new Map(memberships);
 		for (const [id, membership] of vibe.memberships) {

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as path from 'path';
 
-import { calculateUsageAnalysisStats } from '../helpers';
+import { calculateRecentSessionSummaries, calculateUsageAnalysisStats } from '../helpers';
 import { disableCache } from '../cliCache';
 import { dailyRollupsFromCliData, emptyCopilotProjectSources, hasCopilotCliSessionId, hasProjectSessionId } from '../copilotProjectSessions';
 import type { CopilotProjectMembership, CopilotProjectRecord } from '../../../src/types';
@@ -154,4 +154,46 @@ test('calculateUsageAnalysisStats: a Vibe desktop coordinator shows only today\'
 	} finally {
 		if (previous === undefined) { delete process.env.VIBE_HOME; } else { process.env.VIBE_HOME = previous; }
 	}
+});
+
+test('calculateRecentSessionSummaries: a Vibe coordinator row holds only its days inside the look-back, with badge and latest child', async () => {
+	disableCache();
+	const vibeHome = path.join(fakeHome, '.vibe-recent');
+	const previous = process.env.VIBE_HOME;
+	process.env.VIBE_HOME = vibeHome;
+	try {
+		const today = new Date(); today.setHours(12, 0, 0, 0);
+		const earlier = new Date(today.getTime() - 10 * 86_400_000);
+		const old = new Date(today.getTime() - 120 * 86_400_000);
+		const coord = writeVibeSession(vibeHome, VIBE_COORD, { title: 'Vibe plan', started_session_ids: [VIBE_CHILD] }, [old, earlier, today], 9_000);
+		const child = writeVibeSession(vibeHome, VIBE_CHILD, { title: 'Vibe child', started_by_session_id: VIBE_COORD }, [today], 2_000);
+		const rows = await calculateRecentSessionSummaries([coord, child], 'last90');
+		const row = rows.find(r => r.filePath === coord);
+		assert.ok(row, 'the coordinator is listed');
+		assert.equal(row.interactions, 2, 'the turn 120 days ago is outside the look-back');
+		assert.equal(row.totalTokens, 6_000, 'two of its three active days');
+		assert.equal(row.project?.role, 'coordinator');
+		assert.equal(row.periodSlice?.activeDays, 2);
+		assert.equal(row.periodSlice?.lifetimeActiveDays, 3);
+		assert.equal(row.latestChild?.sessionFile, child);
+		assert.equal(rows.find(r => r.filePath === child)?.project?.role, 'child');
+	} finally {
+		if (previous === undefined) { delete process.env.VIBE_HOME; } else { process.env.VIBE_HOME = previous; }
+	}
+});
+
+test('dailyRollupsFromCliData: counted turns keep a day without tokens; dated compactions go on their day', () => {
+	const rollups = dailyRollupsFromCliData({
+		dailyFractions: { '2026-11-02': 1 }, tokens: 1000, actualTokens: 1000, thinkingTokens: 0, interactions: 1, modelUsage: {},
+		// One prompt on the 1st answered on the 2nd: one turn, not two.
+		dailyInteractions: { '2026-11-01': 1 },
+		dailyCompactions: { '2026-11-02': 1, '2026-11-05': 2 },
+	});
+	assert.equal(rollups['2026-11-01'].interactions, 1);
+	assert.equal(rollups['2026-11-01'].tokens, 0);
+	assert.equal(rollups['2026-11-02'].interactions, 0);
+	assert.equal(rollups['2026-11-02'].tokens, 1000);
+	assert.equal(rollups['2026-11-02'].compactions, 1);
+	assert.equal(rollups['2026-11-05'].compactions, 2);
+	assert.equal(Object.values(rollups).reduce((s, r) => s + r.interactions, 0), 1);
 });

@@ -172,6 +172,8 @@ export function sanitizeCopilotProject(value: unknown): CopilotProjectInsight | 
 		childrenActiveLast7Days: num(p.childrenActiveLast7Days),
 		childTokens: num(p.childTokens),
 		childCostUsd: num(p.childCostUsd),
+		// Never more than the child cost it is part of.
+		...(num(p.nestedCoordinatorCostUsd) > 0 ? { nestedCoordinatorCostUsd: Math.min(num(p.nestedCoordinatorCostUsd), num(p.childCostUsd)) } : {}),
 		childCompactions: num(p.childCompactions),
 		handoffs: num(p.handoffs),
 		activeSubscriptions: num(p.activeSubscriptions),
@@ -231,7 +233,8 @@ function columns(projects: readonly CopilotProjectInsight[]): DataTableColumn<Co
 /** The Insights section; empty string when this machine has no Copilot app Project. */
 export function buildCopilotProjectsSectionHtml(projects: readonly CopilotProjectInsight[]): string {
 	if (projects.length === 0) { return ''; }
-	const totalCost = projects.reduce((sum, p) => sum + p.costUsd + p.childCostUsd, 0);
+	// Each session once: a nested coordinator's cost is in its own row and in its parent's child cost.
+	const totalCost = projects.reduce((sum, p) => sum + p.costUsd + p.childCostUsd - (p.nestedCoordinatorCostUsd ?? 0), 0);
 	return `<div class="section" id="${COPILOT_PROJECTS_SECTION_ID}">
 		<div class="section-title"><span>📁</span><span>${escapeHtml(localizeFormat('usage.copilotProjects.title', projects.length))}</span></div>
 		<div class="section-subtitle">${escapeHtml(localizeFormat('usage.copilotProjects.subtitle', formatCost(totalCost)))}</div>

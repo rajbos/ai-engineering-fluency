@@ -53,7 +53,7 @@ export function hasProjectSessionId(file: string): boolean {
 export async function loadProjectSources(sessionFiles: readonly string[]): Promise<CopilotProjectSources> {
 	const [copilot, vibe] = await Promise.all([
 		sessionFiles.some(hasCopilotCliSessionId) ? loadCopilotProjectSources() : emptyCopilotProjectSources(),
-		sessionFiles.some(f => extractVibeUnifiedSessionId(f) !== null) ? loadVibeProjectSources() : emptyCopilotProjectSources(),
+		sessionFiles.some(f => extractVibeUnifiedSessionId(f) !== null) ? loadVibeProjectSources(sessionFiles) : emptyCopilotProjectSources(),
 	]);
 	const memberships = new Map(copilot.memberships);
 	for (const [id, membership] of vibe.memberships) {
@@ -62,10 +62,13 @@ export async function loadProjectSources(sessionFiles: readonly string[]): Promi
 	return { memberships, records: [...copilot.records, ...vibe.records] };
 }
 
-/** Mistral Vibe desktop coordinator sessions and the sessions they started (src/vibeProjects.ts). */
-export async function loadVibeProjectSources(): Promise<CopilotProjectSources> {
+/**
+ * Mistral Vibe desktop coordinator sessions and the sessions they started (src/vibeProjects.ts).
+ * `sessionFiles` are the discovered sessions, so Vibe homes inside running WSL distros count too.
+ */
+export async function loadVibeProjectSources(sessionFiles: readonly string[] = []): Promise<CopilotProjectSources> {
 	try {
-		return await new MistralVibeDataAccess().getProjectSources();
+		return await new MistralVibeDataAccess().getProjectSources(sessionFiles);
 	} catch {
 		return { memberships: new Map(), records: [] };
 	}
@@ -99,8 +102,24 @@ export function projectMembershipFor(file: string, memberships: ReadonlyMap<stri
  * `exactCostDollars` (the session's exact billing) is placed on the days when given.
  */
 export function dailyRollupsFromCliData(
-	data: Pick<SessionData, 'dailyFractions' | 'tokens' | 'actualTokens' | 'thinkingTokens' | 'interactions' | 'modelUsage' | 'dailyInteractions' | 'dailyExactUsage'>,
+	data: Pick<SessionData, 'dailyFractions' | 'tokens' | 'actualTokens' | 'thinkingTokens' | 'interactions' | 'modelUsage' | 'dailyInteractions' | 'dailyExactUsage' | 'dailyCompactions'>,
 	exactCostDollars?: number,
+): Record<string, DailyRollupEntry> {
+	const rollups = dailyRollupsByAttribution(data, exactCostDollars);
+	// Dated compactions go on their own day, so a period sums the ones inside it.
+	for (const [dayKey, count] of Object.entries(data.dailyCompactions ?? {})) {
+		if (!(count > 0)) { continue; }
+		const day = Object.hasOwn(rollups, dayKey) ? rollups[dayKey] : undefined;
+		rollups[dayKey] = day
+			? { ...day, compactions: count }
+			: { tokens: 0, actualTokens: 0, thinkingTokens: 0, interactions: 0, modelUsage: {}, compactions: count };
+	}
+	return rollups;
+}
+
+function dailyRollupsByAttribution(
+	data: Pick<SessionData, 'dailyFractions' | 'tokens' | 'actualTokens' | 'thinkingTokens' | 'interactions' | 'modelUsage' | 'dailyInteractions' | 'dailyExactUsage'>,
+	exactCostDollars: number | undefined,
 ): Record<string, DailyRollupEntry> {
 	const exact = data.dailyExactUsage && buildExactDailyRollups({
 		dailyUsage: data.dailyExactUsage,
@@ -123,15 +142,19 @@ function dailyRollupsFromFractions(
 ): Record<string, DailyRollupEntry> {
 	const interactions = Math.max(0, data.interactions);
 	const dailyRollups: Record<string, DailyRollupEntry> = {};
-	for (const [dayKey, fraction] of Object.entries(data.dailyFractions)) {
-		if (!(fraction > 0)) { continue; }
+	// With counted turns, a day that had turns but no tokens (a prompt answered after midnight) is kept.
+	const days = new Set([...Object.keys(data.dailyFractions), ...Object.keys(data.dailyInteractions ?? {})]);
+	for (const dayKey of days) {
+		const fraction = Object.hasOwn(data.dailyFractions, dayKey) ? data.dailyFractions[dayKey] : 0;
+		const turns = data.dailyInteractions && Object.hasOwn(data.dailyInteractions, dayKey) ? data.dailyInteractions[dayKey] : 0;
+		if (!(fraction > 0) && !(turns > 0)) { continue; }
 		dailyRollups[dayKey] = {
 			tokens: Math.round(data.tokens * fraction),
 			actualTokens: Math.round(data.actualTokens * fraction),
 			thinkingTokens: Math.round(data.thinkingTokens * fraction),
 			// Counted turns when the fractions are token shares (oversized logs), else the turn share.
 			interactions: data.dailyInteractions
-				? data.dailyInteractions[dayKey] ?? 0
+				? turns
 				: Math.max(1, Math.round(Math.max(1, interactions) * fraction)),
 			modelUsage: scaleModelUsage(data.modelUsage, fraction),
 			...(exactCostDollars !== undefined ? { copilotExactCostDollars: exactCostDollars * fraction } : {}),

@@ -32,6 +32,7 @@ import type {
 	ActualUsage,
 	ChatTurn,
 	ContextReferenceUsage,
+	CopilotProjectRecord,
 	ModelPricing,
 	SessionFileCache,
 	SessionFileDetails,
@@ -176,11 +177,12 @@ export class SessionLogReader {
 	 * (a session opened from Usage Analysis before that scan, or outside its window).
 	 */
 	private async withProjectMembership(details: SessionFileDetails): Promise<SessionFileDetails> {
-		if (details.project) { return details; }
+		// Vibe first, even with membership set: its children are merged in from the project record.
 		if (this.host.mistralVibe) {
 			const vibe = await this.withVibeProjectMembership(details);
 			if (vibe) { return vibe; }
 		}
+		if (details.project) { return details; }
 		if (!this.host.copilotAppData) { return details; }
 		const uuid = extractCopilotCliSessionId(details.file);
 		if (!uuid) { return details; }
@@ -192,13 +194,20 @@ export class SessionLogReader {
 		}
 	}
 
-	/** A Vibe unified-store session with its coordinator membership, or undefined for any other session file. */
+	/**
+	 * A Vibe unified-store session with its coordinator membership and, for a coordinator, the
+	 * project record's children merged into its child list (the Diagnostics scan may not have run,
+	 * or loaded only the children inside its window); undefined for any other session file.
+	 */
 	private async withVibeProjectMembership(details: SessionFileDetails): Promise<SessionFileDetails | undefined> {
 		const sessionId = extractVibeUnifiedSessionId(details.file);
 		if (!sessionId || !this.host.mistralVibe) { return undefined; }
 		try {
-			const project = (await this.host.mistralVibe.getProjectSources()).memberships.get(sessionId);
-			return project ? { ...details, project } : details;
+			const sources = await this.host.mistralVibe.getProjectSources();
+			const project = details.project ?? sources.memberships.get(sessionId);
+			if (!project) { return details; }
+			const record = project.role === 'coordinator' ? sources.records.find(r => r.sessionId === sessionId) : undefined;
+			return record ? { ...details, project, ...mergeProjectChildren(details, record) } : { ...details, project };
 		} catch {
 			return details;
 		}
@@ -574,4 +583,25 @@ export class SessionLogReader {
 		if (!result) { return undefined; }
 		return typeof result === 'string' ? result : JSON.stringify(result);
 	}
+}
+
+/**
+ * A coordinator's child list with its project record's children added: children the hierarchy
+ * scan already found keep their entries, the rest are appended, newest activity first.
+ */
+function mergeProjectChildren(details: SessionFileDetails, record: CopilotProjectRecord): Pick<SessionFileDetails, 'childInfo' | 'totalChildCount'> {
+	const children = [...(details.childInfo ?? [])];
+	const known = new Set(children.map(c => c.uuid));
+	for (const child of record.children) {
+		if (known.has(child.sessionId)) { continue; }
+		known.add(child.sessionId);
+		children.push({
+			uuid: child.sessionId,
+			name: child.title || child.sessionId,
+			...(child.sessionFile ? { sessionFile: child.sessionFile } : {}),
+			...(child.lastActivity ? { lastActivity: child.lastActivity } : {}),
+		});
+	}
+	children.sort((a, b) => (b.lastActivity ?? '').localeCompare(a.lastActivity ?? ''));
+	return { childInfo: children, totalChildCount: Math.max(details.totalChildCount ?? 0, children.length) };
 }

@@ -154,3 +154,17 @@ test('Mistral Vibe coordinators: Vibe tooltips on the badges and a source tag in
 	assert.equal(tags.length, 1, 'only the Vibe row is tagged');
 	assert.equal(tags[0].textContent, 'Mistral Vibe');
 });
+
+test('buildCopilotProjectsSectionHtml: a nested coordinator\'s cost counts once in the subtotal', () => {
+	// Top ($1) started Middle ($2), which started a child of its own ($4): Middle's cost is in both rows.
+	const projects = sanitizeCopilotProjects([
+		insight({ name: 'Top', costUsd: 1, childCostUsd: 2, nestedCoordinatorCostUsd: 2 }),
+		insight({ name: 'Middle', costUsd: 2, childCostUsd: 4 }),
+	]);
+	assert.equal(projects[0].nestedCoordinatorCostUsd, 2);
+	const dom = new JSDOM(`<body>${buildCopilotProjectsSectionHtml(projects)}</body>`);
+	const subtitle = dom.window.document.querySelector(`#${COPILOT_PROJECTS_SECTION_ID} .section-subtitle`)?.textContent ?? '';
+	assert.match(subtitle, /\$7\.00/);
+	// The sanitizer never lets the nested part exceed the child cost it belongs to.
+	assert.equal(sanitizeCopilotProjects([insight({ childCostUsd: 1, nestedCoordinatorCostUsd: 5 })])[0].nestedCoordinatorCostUsd, 1);
+});

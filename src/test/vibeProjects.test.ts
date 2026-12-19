@@ -5,8 +5,9 @@ import * as os from 'os';
 import * as path from 'path';
 import { MistralVibeDataAccess } from '../mistralvibe';
 import { MistralVibeAdapter } from '../adapters/mistralVibeAdapter';
-import { latestProjectChild } from '../copilotProjectInsights';
-import { sliceSessionToWindow } from '../sessionWindowSlice';
+import { buildCopilotProjectInsights, latestProjectChild } from '../copilotProjectInsights';
+import { sessionDataForSlice, sliceSessionToWindow } from '../sessionWindowSlice';
+import type { SessionFileCache } from '../types';
 import { toLocalDayKey } from '../utils/dayKeys';
 import { buildVibeProjectSources, extractVibeUnifiedSessionId, isVibeProjectSession, projectSessionIdFromFile, UNTITLED_VIBE_PROJECT_NAME, vibeStartLinks } from '../vibeProjects';
 
@@ -186,4 +187,108 @@ test('a sliced Vibe coordinator counts only the days inside a period', async () 
 		assert.equal(slice.activeDays, 1);
 		assert.equal(slice.lifetimeActiveDays, 2);
 	});
+});
+
+test('getProjectDaySplit: turns and compactions per day; model work only splits the tokens', async () => {
+	await withVibeHome([
+		{ id: COORD, meta: { title: 'P', started_session_ids: [CHILD_A] }, entries: [
+			// One prompt answered after midnight: one turn, on the day it was asked.
+			entry('message', '2026-11-01', { role: 'user', source: 'turn_start' }),
+			entry('reasoning', '2026-11-02'),
+			entry('message', '2026-11-02', { role: 'assistant' }),
+			// A steered input is not a turn.
+			entry('message', '2026-11-02', { role: 'user', source: 'steer' }),
+			entry('checkpoint', '2026-11-02', { kind: 'compaction' }),
+			entry('checkpoint', '2026-11-05', { kind: 'compaction' }),
+			entry('checkpoint', '2026-11-05', { kind: 'compaction' }),
+		] },
+	], async home => {
+		const day = (d: string) => toLocalDayKey(new Date(noon(d)));
+		const da = new MistralVibeDataAccess();
+		const split = await da.getProjectDaySplit(path.join(home, 'logs', 'session', 'unified', COORD, 'meta.json'));
+		assert.deepEqual(split.fractions, { [day('2026-11-02')]: 1 });
+		assert.deepEqual(split.interactions, { [day('2026-11-01')]: 1 }, 'the prompt day keeps its one turn');
+		assert.deepEqual(split.compactions, { [day('2026-11-02')]: 1, [day('2026-11-05')]: 2 });
+		const counts = await new MistralVibeAdapter(da).getDailyEventCounts(path.join(home, 'logs', 'session', 'unified', COORD, 'meta.json'));
+		assert.deepEqual(counts, { interactions: split.interactions, compactions: split.compactions });
+	});
+});
+
+test('getProjectDaySplit: membership is resolved both ways, not from the session\'s own meta alone', async () => {
+	await withVibeHome([
+		// Lists CHILD_A only; CHILD_B names it as its starter. CHILD_A does not link back.
+		{ id: COORD, meta: { title: 'P', started_session_ids: [CHILD_A] }, entries: [entry('effect', '2026-11-01')] },
+		{ id: CHILD_A, meta: { title: 'A' }, entries: [entry('effect', '2026-11-03')] },
+		// A coordinator known only from its child's back-link.
+		{ id: LONE, meta: { title: 'Known by back-link' }, entries: [entry('effect', '2026-11-04')] },
+		{ id: CHILD_B, meta: { title: 'B', started_by_session_id: LONE }, entries: [entry('effect', '2026-11-04')] },
+		{ id: GONE, meta: { title: 'Ordinary' }, entries: [entry('effect', '2026-11-04')] },
+	], async home => {
+		const file = (id: string) => path.join(home, 'logs', 'session', 'unified', id, 'meta.json');
+		const da = new MistralVibeDataAccess();
+		assert.deepEqual(await da.getProjectDailyFractions(file(CHILD_A)), { [toLocalDayKey(new Date(noon('2026-11-03')))]: 1 }, 'listed child without a back-link');
+		assert.deepEqual(await da.getProjectDailyFractions(file(LONE)), { [toLocalDayKey(new Date(noon('2026-11-04')))]: 1 }, 'coordinator known from a back-link');
+		assert.deepEqual(await da.getProjectDailyFractions(file(GONE)), {}, 'an ordinary session is still left alone');
+	});
+});
+
+test('getProjectSources: sessions the host found outside the Vibe home (WSL) are included and remembered', async () => {
+	const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'vibe-projects-wsl-'));
+	try {
+		const childDir = path.join(elsewhere, '.vibe', 'logs', 'session', 'unified', CHILD_B);
+		fs.mkdirSync(path.join(childDir, 'journal'), { recursive: true });
+		fs.mkdirSync(path.join(childDir, 'chunks'));
+		fs.writeFileSync(path.join(childDir, 'meta.json'), JSON.stringify({ session_id: CHILD_B, title: 'Remote', started_by_session_id: COORD }));
+		fs.writeFileSync(path.join(childDir, 'chunks', 'c1.json'), JSON.stringify([entry('effect', '2026-11-07')]));
+		await withVibeHome([{ id: COORD, meta: { title: 'P' }, entries: [entry('effect', '2026-11-01')] }], async () => {
+			const da = new MistralVibeDataAccess();
+			assert.equal((await da.getProjectSources()).records.length, 0, 'without the host files the back-link is unseen');
+			const { memberships, records } = await da.getProjectSources([path.join(childDir, 'meta.json'), '/not/a/vibe/file.jsonl']);
+			assert.equal(memberships.get(CHILD_B)?.projectSessionId, COORD);
+			assert.deepEqual(records[0].children.map(c => c.sessionId), [CHILD_B]);
+			assert.equal((await da.getProjectSources()).records.length, 1, 'remembered for later calls');
+			assert.deepEqual(await da.getProjectDailyFractions(path.join(childDir, 'meta.json')), { [toLocalDayKey(new Date(noon('2026-11-07')))]: 1 });
+		});
+	} finally {
+		fs.rmSync(elsewhere, { recursive: true, force: true });
+	}
+});
+
+test('a period slice sums the dated compactions inside it instead of scaling the lifetime count', () => {
+	const rollup = (interactions: number, compactions?: number) => ({
+		tokens: 100, actualTokens: 100, thinkingTokens: 0, cachedReadTokens: 0, interactions, modelUsage: {}, ...(compactions !== undefined ? { compactions } : {}),
+	});
+	const session = {
+		tokens: 300, interactions: 3, modelUsage: {}, mtime: 0, compactionCount: 3,
+		dailyRollups: { '2026-11-01': rollup(1, 3), '2026-11-08': rollup(1), '2026-11-09': rollup(1) },
+	} as SessionFileCache;
+	const recent = sliceSessionToWindow(session, { startKey: '2026-11-08' })!;
+	assert.equal(recent.compactions, 0);
+	assert.equal(sessionDataForSlice(session, recent).compactionCount, undefined, 'all compactions were outside the window');
+	const all = sliceSessionToWindow(session, { startKey: '2026-11-01' })!;
+	assert.equal(sessionDataForSlice(session, all).compactionCount, 3);
+	// Rollups without dated compactions keep the scaled lifetime count.
+	const undated = { ...session, dailyRollups: { '2026-11-01': rollup(1), '2026-11-09': rollup(1) } } as SessionFileCache;
+	assert.equal(sessionDataForSlice(undated, sliceSessionToWindow(undated, { startKey: '2026-11-09' })!).compactionCount, 2);
+});
+
+test('nested coordinators: the cost of a child that coordinates its own project is marked, so a subtotal counts it once', () => {
+	const { records } = buildVibeProjectSources([
+		{ file: unifiedFile('/h', COORD), meta: { session_id: COORD, title: 'Top', started_session_ids: [CHILD_A] } },
+		{ file: unifiedFile('/h', CHILD_A), meta: { session_id: CHILD_A, title: 'Middle', started_by_session_id: COORD, started_session_ids: [CHILD_B] } },
+		{ file: unifiedFile('/h', CHILD_B), meta: { session_id: CHILD_B, started_by_session_id: CHILD_A } },
+	]);
+	const cost: Record<string, number> = { [COORD]: 1, [CHILD_A]: 2, [CHILD_B]: 4 };
+	const sessionsById = new Map(Object.keys(cost).map(id => [id, { file: unifiedFile('/h', id), sessionData: { tokens: 0, interactions: 1, modelUsage: {}, mtime: 0, title: id } as SessionFileCache }]));
+	const insights = buildCopilotProjectInsights(records, {
+		sessionsById, sessionCost: data => cost[(data as SessionFileCache & { title: string }).title], compactions: () => 0, now: new Date('2026-11-20T00:00:00Z'),
+	});
+	const top = insights.find(i => i.name === 'Top')!;
+	const middle = insights.find(i => i.name === 'Middle')!;
+	assert.equal(top.childCostUsd, 2);
+	assert.equal(top.nestedCoordinatorCostUsd, 2, 'Middle is a coordinator of its own');
+	assert.equal(middle.costUsd, 2);
+	assert.equal(middle.nestedCoordinatorCostUsd, undefined);
+	const subtotal = insights.reduce((sum, p) => sum + p.costUsd + p.childCostUsd - (p.nestedCoordinatorCostUsd ?? 0), 0);
+	assert.equal(subtotal, 7, 'each of the three sessions once');
 });

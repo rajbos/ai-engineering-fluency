@@ -79,6 +79,12 @@ export class MistralVibeAdapter implements IEcosystemAdapter, IDiscoverableEcosy
 		return this.mistralVibe.getProjectDailyFractions(sessionFile);
 	}
 
+	/** Turns and compactions per day of the same sessions (empty for every other session). */
+	async getDailyEventCounts(sessionFile: string): Promise<{ interactions: Record<string, number>; compactions: Record<string, number> }> {
+		const { interactions, compactions } = await this.mistralVibe.getProjectDaySplit(sessionFile);
+		return { interactions, compactions };
+	}
+
 	async countInteractions(sessionFile: string): Promise<number> {
 		return this.mistralVibe.countInteractions(sessionFile);
 	}

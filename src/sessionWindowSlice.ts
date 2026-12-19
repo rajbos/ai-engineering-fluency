@@ -32,6 +32,8 @@ export interface SessionWindowSlice {
 	modelUsage: ModelUsage;
 	/** Sum of the in-window days' exact Copilot cost, when the session has one. */
 	exactCostDollars?: number;
+	/** Sum of the in-window days' dated compactions, when the rollups carry them. */
+	compactions?: number;
 	/** Share of the session's turns inside the window (0..1). */
 	fraction: number;
 	/** Days with activity inside the window, and over the whole session. */
@@ -82,7 +84,15 @@ export function sliceSessionToWindow(
 	if (slice.activeDays === 0) { return null; }
 	slice.fraction = totalInteractions > 0 ? slice.interactions / totalInteractions : slice.activeDays / days.length;
 	if (hasExactCost) { slice.exactCostDollars = exactCost; }
+	const compactions = datedCompactionsInWindow(days, window);
+	if (compactions !== undefined) { slice.compactions = compactions; }
 	return slice;
+}
+
+/** Compactions dated inside `window`, or undefined when the rollups date none (no day has the field). */
+function datedCompactionsInWindow(days: readonly [string, DailyRollupEntry][], window: DayKeyWindow): number | undefined {
+	if (!days.some(([, d]) => typeof d.compactions === 'number')) { return undefined; }
+	return days.reduce((sum, [dayKey, d]) => sum + (inWindow(dayKey, window) ? d.compactions || 0 : 0), 0);
 }
 
 /** Days with activity over the session's whole life (0 when it keeps no rollups). */
@@ -231,7 +241,7 @@ export function scaleUsageAnalysisToSlice(analysis: SessionUsageAnalysis, fracti
  * consumes, so callers can pass it where they would pass the whole session.
  */
 export function sessionDataForSlice(sessionData: SessionFileCache, slice: SessionWindowSlice): SessionFileCache {
-	const { exactCostDollars, ...rest } = slice;
+	const { exactCostDollars, compactions, ...rest } = slice;
 	return {
 		...sessionData,
 		interactions: rest.interactions,
@@ -249,6 +259,9 @@ export function sessionDataForSlice(sessionData: SessionFileCache, slice: Sessio
 		truncationCount: sessionData.truncationCount ? scale(sessionData.truncationCount, slice.fraction) : undefined,
 		// The largest single request is a lifetime peak; a slice cannot say whether it fell inside it.
 		maxRequestInputTokens: undefined,
-		compactionCount: sessionData.compactionCount ? scale(sessionData.compactionCount, slice.fraction) : undefined,
+		// Dated compactions are summed for the window; otherwise the lifetime count is scaled.
+		compactionCount: compactions !== undefined
+			? (compactions > 0 ? compactions : undefined)
+			: (sessionData.compactionCount ? scale(sessionData.compactionCount, slice.fraction) : undefined),
 	};
 }

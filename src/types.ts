@@ -452,6 +452,11 @@ export interface DailyRollupEntry {
   primaryTaskCategory?: TaskCategory;
   /** Per-day share of the session's exact Copilot billing (in USD). Set when session has nanoAiu data. */
   copilotExactCostDollars?: number;
+  /**
+   * Automatic context compactions dated to this day, for sessions whose logs date them (Mistral Vibe
+   * project sessions). A period slice sums these instead of scaling the session's lifetime count.
+   */
+  compactions?: number;
 }
 
 export interface SessionFileCache {
@@ -1367,6 +1372,11 @@ export interface CopilotProjectInsight {
   /** Tokens and cost of the children whose logs were analysed. */
   childTokens: number;
   childCostUsd: number;
+  /**
+   * The part of `childCostUsd` from children that are themselves coordinators of a listed project
+   * (nested Vibe coordinators), whose cost that project's own `costUsd` already counts.
+   */
+  nestedCoordinatorCostUsd?: number;
   childCompactions: number;
   handoffs: number;
   activeSubscriptions: number;
@@ -1663,6 +1673,8 @@ export interface AutomaticCompactionStats {
   bySource: {
     copilotCli: number;
     claude: number;
+    /** Mistral Vibe unified-store sessions (`checkpoint` entries of kind `compaction`). */
+    mistralVibe?: number;
   };
 }
 
