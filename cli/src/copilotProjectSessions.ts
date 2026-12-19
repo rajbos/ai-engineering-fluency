@@ -16,6 +16,7 @@ import { buildCopilotProjectInsights, countSessionCompactions, latestProjectChil
 import type { RecentSessionBucketItem } from '../../src/recentSessions';
 import { sessionContributesToTotals, sessionCountsAsSession } from '../../src/sessionCounting';
 import { canSliceSession, sessionDataForSlice, sliceSessionToWindow, type DayKeyWindow } from '../../src/sessionWindowSlice';
+import { buildExactDailyRollups } from '../../src/exactDailyRollups';
 import { computeSessionTotalTokens, scaleModelUsage } from '../../src/statsHelpers';
 import { resolveSessionTaskAttribution } from '../../src/taskClassification';
 import { mergeTaskCategoryCost } from '../../src/taskCategoryCost';
@@ -94,8 +95,35 @@ export function projectMembershipFor(file: string, memberships: ReadonlyMap<stri
 	return uuid ? memberships.get(uuid) : undefined;
 }
 
-/** Per-day rollups from the CLI parse's `dailyFractions` (the attribution the extension's cache uses). */
-export function dailyRollupsFromCliData(data: Pick<SessionData, 'dailyFractions' | 'tokens' | 'actualTokens' | 'thinkingTokens' | 'interactions' | 'modelUsage' | 'dailyInteractions'>): Record<string, DailyRollupEntry> {
+/**
+ * Per-day rollups from the CLI parse, the attribution the extension's cache uses: by the session's
+ * dated usage records when it has them (each day's tokens, models and exact cost from the calls
+ * made that day, its turns from its `user.message` events), else by its `dailyFractions`.
+ * `exactCostDollars` (the session's exact billing) is placed on the days when given.
+ */
+export function dailyRollupsFromCliData(
+	data: Pick<SessionData, 'dailyFractions' | 'tokens' | 'actualTokens' | 'thinkingTokens' | 'interactions' | 'modelUsage' | 'dailyInteractions' | 'dailyExactUsage'>,
+	exactCostDollars?: number,
+): Record<string, DailyRollupEntry> {
+	const exact = data.dailyExactUsage && buildExactDailyRollups({
+		dailyUsage: data.dailyExactUsage,
+		dailyInteractions: data.dailyInteractions ?? {},
+		totals: {
+			tokens: data.tokens,
+			actualTokens: data.actualTokens,
+			thinkingTokens: data.thinkingTokens,
+			cacheReadTokens: Object.values(data.modelUsage).reduce((s, u) => s + (u.cachedReadTokens ?? 0), 0),
+			modelUsage: data.modelUsage,
+			exactCostDollars,
+		},
+	});
+	return exact || dailyRollupsFromFractions(data, exactCostDollars);
+}
+
+function dailyRollupsFromFractions(
+	data: Pick<SessionData, 'dailyFractions' | 'tokens' | 'actualTokens' | 'thinkingTokens' | 'interactions' | 'modelUsage' | 'dailyInteractions'>,
+	exactCostDollars: number | undefined,
+): Record<string, DailyRollupEntry> {
 	const interactions = Math.max(0, data.interactions);
 	const dailyRollups: Record<string, DailyRollupEntry> = {};
 	for (const [dayKey, fraction] of Object.entries(data.dailyFractions)) {
@@ -109,18 +137,16 @@ export function dailyRollupsFromCliData(data: Pick<SessionData, 'dailyFractions'
 				? data.dailyInteractions[dayKey] ?? 0
 				: Math.max(1, Math.round(Math.max(1, interactions) * fraction)),
 			modelUsage: scaleModelUsage(data.modelUsage, fraction),
+			...(exactCostDollars !== undefined ? { copilotExactCostDollars: exactCostDollars * fraction } : {}),
 		};
 	}
 	return dailyRollups;
 }
 
-/** The CLI parse in the cache shape the shared slicing reads; exact cost spread by day share. */
+/** The CLI parse in the cache shape the shared slicing reads; exact cost placed on the days with the tokens. */
 export function projectSessionCache(data: SessionData, analysis: SessionUsageAnalysis): SessionFileCache {
 	const exact = data.copilotNanoAiu > 0 ? data.copilotNanoAiu * NANO_AIU_TO_DOLLARS : undefined;
-	const dailyRollups = dailyRollupsFromCliData(data);
-	if (exact !== undefined) {
-		for (const [day, entry] of Object.entries(dailyRollups)) { entry.copilotExactCostDollars = exact * (data.dailyFractions[day] ?? 0); }
-	}
+	const dailyRollups = dailyRollupsFromCliData(data, exact);
 	return {
 		tokens: data.tokens,
 		actualTokens: data.actualTokens,

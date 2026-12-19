@@ -166,10 +166,10 @@ test('dailyRollupsFromCliData: one rollup per attributed day; hasCopilotCliSessi
 });
 
 test('usageRecordsSplitTheTotal: the records\' day split is kept when they account for the chosen total, whatever source won', async () => {
-	const { usageRecordsSplitTheTotal } = await import('../sessionProcessing');
-	const scan = { dailyActualTokens: { '2026-12-01': 9_000, '2026-12-18': 1_000 } };
-	assert.equal(usageRecordsSplitTheTotal(scan, 10_000), true, 'outside billing with the same total keeps the split');
-	assert.equal(usageRecordsSplitTheTotal(scan, 10_050), true, 'within rounding');
-	assert.equal(usageRecordsSplitTheTotal(scan, 40_000), false, 'records covering a quarter would misplace the rest');
-	assert.equal(usageRecordsSplitTheTotal({ dailyActualTokens: {} }, 10_000), false);
+	const { usageRecordsSplitTheTotal } = await import('../../../src/cliUsageRecords');
+	const days = { '2026-12-01': { actualTokens: 9_000 }, '2026-12-18': { actualTokens: 1_000 } };
+	assert.equal(usageRecordsSplitTheTotal(days, 10_000), true, 'outside billing with the same total keeps the split');
+	assert.equal(usageRecordsSplitTheTotal(days, 10_050), true, 'within rounding');
+	assert.equal(usageRecordsSplitTheTotal(days, 40_000), false, 'records covering a quarter would misplace the rest');
+	assert.equal(usageRecordsSplitTheTotal({}, 10_000), false);
 });

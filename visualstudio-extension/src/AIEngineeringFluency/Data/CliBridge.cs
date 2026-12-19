@@ -857,11 +857,25 @@ namespace AIEngineeringFluency.Data
         // ── Internals ──────────────────────────────────────────────────────────
 
         /// <summary>
+        /// Test seam: when set, <see cref="FindCliExe"/> uses this path instead of the bundled
+        /// <c>cli-bundle/</c> exe (and reports the CLI absent when the file does not exist).
+        /// Unit tests point it at a missing file so they never launch the real CLI, which
+        /// would scan the developer's session data and outlive the test host.
+        /// </summary>
+        internal static volatile string? CliExePathOverride;
+
+        /// <summary>
         /// Looks for the CLI exe next to this assembly (inside the VSIX install folder)
         /// under the <c>cli-bundle/</c> subfolder.
         /// </summary>
         private static string? FindCliExe()
         {
+            var overridePath = CliExePathOverride;
+            if (overridePath != null)
+            {
+                return File.Exists(overridePath) ? overridePath : null;
+            }
+
             var asmDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
             if (asmDir == null) { return null; }
 
