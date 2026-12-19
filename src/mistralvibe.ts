@@ -23,12 +23,15 @@
  *        stats block and NO messages.jsonl
  *      - CURRENT: pointer to the active generation
  *      - journal/<sequence>.jsonl: append-only event journal; token usage lives in the
- *        `set_envelope` ops of projection_delta records (state.session.contextUsage, cumulative),
+ *        `set_envelope` ops of projection_delta records (state.session.tokenUsage is cumulative;
+ *        state.session.contextUsage is only the current context-window fill),
  *        and the conversation lives in `append_entry` ops of projection_delta records
  *      - chunks/*.json: checkpointed projection entries (arrays of the same entry objects)
- *      - generations/<n>/: manifests/checkpoints referencing the chunks
+ *      - generations/<n>/: manifests/checkpoints referencing the chunks; projection-state.json
+ *        holds snapshot.session.{tokenUsage,contextUsage} as of that generation
+ *      - listing-summary.json: entry.session.{tokenUsage,contextUsage}
  *    A logs/session/unified/.session-index.json catalog also carries per-session
- *    session.contextUsage and metadata.active_model.
+ *    session.{tokenUsage,contextUsage} and metadata.active_model.
  *
  * Session path format: <log dir>/<session dir>/meta.json — the meta.json path is used as the
  * session file path throughout the pipeline for both layouts.
@@ -118,12 +121,25 @@ export interface VibeSessionStats {
 	toolCallsHookDenied?: number;
 }
 
+/** The value at `keys` inside parsed JSON, or undefined when any step is not an object. */
+function jsonPath(value: unknown, ...keys: string[]): unknown {
+	let current = value;
+	for (const key of keys) {
+		if (!current || typeof current !== 'object') { return undefined; }
+		current = (current as Record<string, unknown>)[key];
+	}
+	return current;
+}
+
 /** A finite, non-negative number, otherwise undefined. */
 function nonNegativeNumber(value: unknown): number | undefined {
 	return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
-/** Cumulative token usage as recorded in a unified store's `contextUsage`. */
+/**
+ * Token usage as recorded in a unified store's `tokenUsage` (cumulative) or `contextUsage`
+ * (current context-window fill); both share this shape.
+ */
 interface VibeUnifiedContextUsage {
 	inputTokens?: number;
 	outputTokens?: number;
@@ -147,7 +163,7 @@ interface VibeUnifiedEntry {
 interface VibeUnifiedDeltaOp {
 	op?: string;
 	entry?: VibeUnifiedEntry;
-	state?: { session?: { contextUsage?: unknown } };
+	state?: { session?: { tokenUsage?: unknown; contextUsage?: unknown } };
 }
 
 /** A `core_input` record's command (user_message carries the turn text in content[] parts). */
@@ -259,7 +275,7 @@ return false;
 }
 }
 
-/** Normalized cumulative token usage from a unified store contextUsage object. */
+/** Normalized token usage from a unified store tokenUsage / contextUsage object. */
 private normalizeContextUsage(c: unknown): VibeUnifiedContextUsage | undefined {
 if (!c || typeof c !== 'object') { return undefined; }
 const rec = c as Record<string, unknown>;
@@ -272,20 +288,25 @@ totalTokens: nonNegativeNumber(rec.totalTokens),
 return Object.values(out).some(v => v !== undefined) ? out : undefined;
 }
 
-/** Latest non-null set_envelope contextUsage in one parsed journal record, if any. */
-private contextUsageFromRecord(line: string): VibeUnifiedContextUsage | undefined {
+/**
+ * Latest non-null set_envelope `tokenUsage` and `contextUsage` in one journal record, if any.
+ * Pre-filtered as text so records without either key are not parsed.
+ */
+private envelopeUsageFromRecord(line: string): { tokenUsage?: VibeUnifiedContextUsage; contextUsage?: VibeUnifiedContextUsage } {
+const out: { tokenUsage?: VibeUnifiedContextUsage; contextUsage?: VibeUnifiedContextUsage } = {};
+if (!line.includes('Usage"')) { return out; }
 let rec: VibeUnifiedJournalRecord;
-try { rec = JSON.parse(line); } catch { return undefined; }
-if (rec?.type !== 'projection_delta' || !Array.isArray(rec.payload?.delta)) { return undefined; }
+try { rec = JSON.parse(line); } catch { return out; }
+if (rec?.type !== 'projection_delta' || !Array.isArray(rec.payload?.delta)) { return out; }
 const ops = rec.payload.delta;
-for (let j = ops.length - 1; j >= 0; j--) {
+for (let j = ops.length - 1; j >= 0 && !(out.tokenUsage && out.contextUsage); j--) {
 const op = ops[j];
-if (op?.op === 'set_envelope') {
-const usage = this.normalizeContextUsage(op?.state?.session?.contextUsage);
-if (usage) { return usage; }
+if (op?.op !== 'set_envelope') { continue; }
+const session = op?.state?.session;
+out.tokenUsage ??= this.normalizeContextUsage(session?.tokenUsage);
+out.contextUsage ??= this.normalizeContextUsage(session?.contextUsage);
 }
-}
-return undefined;
+return out;
 }
 
 /** Sorted journal segment file names of a unified-store session (empty when absent). */
@@ -298,40 +319,71 @@ return [];
 }
 
 /**
- * Read the cumulative session token usage of a unified-store session. Scans the journal
- * segments newest-first for the latest non-null `set_envelope` contextUsage (so a running
- * session reports its live totals), falling back to the unified .session-index.json catalog.
+ * Read the cumulative session token usage of a unified-store session.
+ *
+ * The store keeps two usage objects side by side in `state.session`: `tokenUsage` is the
+ * cumulative billed usage of every model call in the session, while `contextUsage` is only the
+ * current context-window fill (the last call's prompt, equal to meta.json `context_tokens`), so
+ * it shrinks after compaction and under-reports long sessions by orders of magnitude.
+ * `tokenUsage` is read from, newest first: the journal's latest `set_envelope` (a running
+ * session's live totals), the current generation's projection-state.json snapshot,
+ * listing-summary.json, and the .session-index.json catalog. Older store layouts that write no
+ * `tokenUsage` fall back to `contextUsage` from the journal, then the catalog.
  */
 private async readUnifiedContextUsage(sessionDir: string): Promise<VibeUnifiedContextUsage | undefined> {
+const journal = await this.readJournalEnvelopeUsage(sessionDir);
+if (journal.tokenUsage) { return journal.tokenUsage; }
+const indexSession = await this.readIndexSession(sessionDir);
+return (await this.readSnapshotTokenUsage(sessionDir))
+?? this.normalizeContextUsage(jsonPath(await this.readJsonFile(path.join(sessionDir, 'listing-summary.json')), 'entry', 'session', 'tokenUsage'))
+?? this.normalizeContextUsage(indexSession?.tokenUsage)
+?? journal.contextUsage
+?? this.normalizeContextUsage(indexSession?.contextUsage);
+}
+
+/** Latest set_envelope `tokenUsage` and `contextUsage` across the journal, scanned newest-first. */
+private async readJournalEnvelopeUsage(sessionDir: string): Promise<{ tokenUsage?: VibeUnifiedContextUsage; contextUsage?: VibeUnifiedContextUsage }> {
+const found: { tokenUsage?: VibeUnifiedContextUsage; contextUsage?: VibeUnifiedContextUsage } = {};
 const files = (await this.journalFiles(path.join(sessionDir, 'journal'))).reverse();
 for (const file of files) {
 let content: string;
 try { content = await fs.promises.readFile(path.join(sessionDir, 'journal', file), 'utf8'); } catch { continue; }
 const lines = content.split('\n');
 for (let i = lines.length - 1; i >= 0; i--) {
-const usage = this.contextUsageFromRecord(lines[i].trim());
-if (usage) { return usage; }
+const usage = this.envelopeUsageFromRecord(lines[i].trim());
+found.contextUsage ??= usage.contextUsage;
+// tokenUsage is cumulative, so the newest one wins and ends the scan.
+if (usage.tokenUsage) { found.tokenUsage = usage.tokenUsage; return found; }
 }
 }
-return this.readIndexContextUsage(sessionDir);
+return found;
 }
 
-/** contextUsage from the unified .session-index.json catalog entry for this session. */
-private async readIndexContextUsage(sessionDir: string): Promise<VibeUnifiedContextUsage | undefined> {
-try {
-const indexPath = path.join(this.getUnifiedSessionLogDir(), '.session-index.json');
-const index = JSON.parse(await fs.promises.readFile(indexPath, 'utf8'));
+/** `snapshot.session.tokenUsage` of the generation the session's CURRENT pointer names. */
+private async readSnapshotTokenUsage(sessionDir: string): Promise<VibeUnifiedContextUsage | undefined> {
+const generation = jsonPath(await this.readJsonFile(path.join(sessionDir, 'CURRENT')), 'generation');
+// Only a plain sequence number names a generation directory; anything else could escape the session dir.
+if (typeof generation !== 'string' || !/^\d+$/.test(generation)) { return undefined; }
+const state = await this.readJsonFile(path.join(sessionDir, 'generations', generation, 'projection-state.json'));
+return this.normalizeContextUsage(jsonPath(state, 'snapshot', 'session', 'tokenUsage'));
+}
+
+/** The `session` object of this session's entry in the unified .session-index.json catalog. */
+private async readIndexSession(sessionDir: string): Promise<{ tokenUsage?: unknown; contextUsage?: unknown } | undefined> {
+const entries = jsonPath(await this.readJsonFile(path.join(this.getUnifiedSessionLogDir(), '.session-index.json')), 'entries');
 const sessionId = path.basename(sessionDir);
-for (const entry of Array.isArray(index?.entries) ? index.entries : []) {
-if (entry?.identity?.session_id === sessionId) {
-const usage = this.normalizeContextUsage(entry?.session?.contextUsage);
-if (usage) { return usage; }
+for (const entry of Array.isArray(entries) ? entries : []) {
+const session = jsonPath(entry, 'session');
+if (jsonPath(entry, 'identity', 'session_id') === sessionId && session && typeof session === 'object') {
+return session as { tokenUsage?: unknown; contextUsage?: unknown };
 }
-}
-} catch {
-// no readable index — no usage
 }
 return undefined;
+}
+
+/** A parsed JSON file, or undefined when it is missing or unreadable. */
+private async readJsonFile(filePath: string): Promise<unknown> {
+try { return JSON.parse(await fs.promises.readFile(filePath, 'utf8')); } catch { return undefined; }
 }
 
 /**
@@ -597,8 +649,8 @@ return [];
 
 /**
  * Get actual token counts from a session's meta.json stats field (legacy layout) or, for
- * unified-store sessions whose meta.json has no stats, from the cumulative contextUsage in
- * the journal / session index.
+ * unified-store sessions whose meta.json has no stats, from the cumulative tokenUsage in
+ * the journal / generation snapshot / listing summary / session index.
  * Mistral Vibe stores session_prompt_tokens and session_completion_tokens in stats.
  */
 async getTokensFromSession(metaJsonPath: string): Promise<{ tokens: number; thinkingTokens: number }> {
