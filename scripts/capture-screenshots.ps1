@@ -1,7 +1,16 @@
-# capture-screenshots.ps1
+﻿# capture-screenshots.ps1
 # Win32 screenshot capture helper — called by scripts/pre-release.js on Windows.
-# Launches VS Code Extension Development Host with the screenshots workspace,
-# captures all required panel screenshots, then prompts to close the host.
+# Launches a VS Code Extension Development Host with a throwaway user profile
+# (--user-data-dir) whose User settings point aiEngineeringFluency.sampleDataDirectory
+# at the bundled sample sessions, captures all required panel screenshots, then
+# closes the host and deletes the temporary profile.
+#
+# The sample-data setting is user-level only ("scope": "application"; workspace and
+# folder values are ignored), so it has to live in User/settings.json, not in a
+# workspace .vscode/settings.json.
+#
+# Human-only: this script opens a real VS Code window and drives it with the mouse
+# and keyboard. Agents must not run it.
 #
 # Parameters are supplied by the Node.js pre-release script; you can also invoke
 # this script standalone for testing:
@@ -21,14 +30,16 @@ $ErrorActionPreference = "Stop"
 
 # Resolve to absolute paths
 $ExtensionPath    = (Resolve-Path $ExtensionPath).Path
-$ImagesOutputPath = (Resolve-Path $ImagesOutputPath -ErrorAction SilentlyContinue)?.Path
+$resolvedImages   = Resolve-Path $ImagesOutputPath -ErrorAction SilentlyContinue
+$ImagesOutputPath = if ($resolvedImages) { $resolvedImages.Path } else { $null }
 if (-not $ImagesOutputPath) {
     $ImagesOutputPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath(
         (Join-Path $ExtensionPath "docs\images"))
     New-Item -ItemType Directory -Path $ImagesOutputPath -Force | Out-Null
 }
 
-$ScreenshotsWorkspace = Join-Path $ExtensionPath "screenshots"
+$ExtensionDevelopmentPath = Join-Path $ExtensionPath "vscode-extension"
+$SampleDataDirectory      = Join-Path $ExtensionDevelopmentPath "test\fixtures\sample-session-data\chatSessions"
 
 # ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -139,17 +150,96 @@ function Invoke-CaptureWindow([IntPtr]$hWnd, [string]$FilePath) {
 }
 
 
-# ─── Wait for Extension Development Host ────────────────────────────────────
+# ─── Launch Extension Development Host with a temporary user profile ────────
 
-Write-Host ""
-Write-Host "   👉 Press F5 in your current VS Code window to launch the Extension Development Host." -ForegroundColor Cyan
-Write-Host "      Then switch back here and press Enter to continue." -ForegroundColor Cyan
-Read-Host "   Press Enter when the Extension Development Host is ready"
+if (-not (Test-Path (Join-Path $SampleDataDirectory "*.json"))) {
+    Write-Warn "Sample session data not found: $SampleDataDirectory"
+    exit 1
+}
+if (-not (Test-Path (Join-Path $ExtensionDevelopmentPath "dist\extension.js"))) {
+    Write-Warn "Extension bundle not found under $ExtensionDevelopmentPath\dist. Build it first (pnpm run compile)."
+    exit 1
+}
+
+$codeCli = Get-Command "code.cmd", "code" -CommandType Application -ErrorAction SilentlyContinue |
+    Select-Object -First 1
+if (-not $codeCli) {
+    Write-Warn "The 'code' command was not found on PATH. Install it from VS Code (Shell Command: Install 'code' command in PATH)."
+    exit 1
+}
+
+# Another Extension Development Host (for example one started with F5) would be
+# picked up by the window search below and show real data instead of sample data.
+if ((Find-WindowsWithTitle "Extension Development Host").Count -gt 0) {
+    Write-Warn "An Extension Development Host window is already open. Close it first, then run this script again."
+    exit 1
+}
+
+$UserDataDir = Join-Path ([System.IO.Path]::GetTempPath()) ("aief-screenshots-" + [guid]::NewGuid().ToString("N"))
+$userSettingsDir = Join-Path $UserDataDir "User"
+New-Item -ItemType Directory -Path $userSettingsDir -Force | Out-Null
+
+# sampleDataDirectory is user-level only, so it goes into this profile's User settings.
+# The other entries keep the fresh profile quiet so nothing covers the panels.
+$userSettings = [ordered]@{
+    "aiEngineeringFluency.sampleDataDirectory" = $SampleDataDirectory
+    "security.workspace.trust.enabled"         = $false
+    "workbench.startupEditor"                  = "none"
+    "workbench.tips.enabled"                   = $false
+    "update.mode"                              = "none"
+    "extensions.autoUpdate"                    = $false
+    "extensions.ignoreRecommendations"         = $true
+    "telemetry.telemetryLevel"                 = "off"
+}
+[System.IO.File]::WriteAllText(
+    (Join-Path $userSettingsDir "settings.json"),
+    ($userSettings | ConvertTo-Json),
+    (New-Object System.Text.UTF8Encoding($false)))
+
+function Stop-ScreenshotHost {
+    # Every VS Code process of this host carries the temporary --user-data-dir on its command line.
+    $procs = @(Get-CimInstance Win32_Process -Filter "Name LIKE 'Code%'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -and $_.CommandLine.Contains($UserDataDir) })
+    foreach ($p in $procs) {
+        Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
+    }
+    if ($procs.Count -gt 0) {
+        Write-Ok "Extension Development Host closed"
+        Start-Sleep -Seconds 2   # let file handles in the profile directory close
+    }
+}
+
+function Remove-ScreenshotProfile {
+    if (-not (Test-Path $UserDataDir)) { return }
+    try {
+        Remove-Item -LiteralPath $UserDataDir -Recurse -Force -ErrorAction Stop
+        Write-Ok "Temporary VS Code profile removed"
+    } catch {
+        Write-Warn "Could not remove the temporary VS Code profile: $_"
+        Write-Warn "Delete it manually: $UserDataDir"
+    }
+}
+
+# Everything from here on runs inside try/finally so the host is closed and the
+# temporary profile removed even when a step fails or the script exits early.
+try {
+
+Write-Note "Temporary VS Code profile: $UserDataDir"
+Write-Note "Sample data directory:     $SampleDataDirectory"
+Write-Note "Launching Extension Development Host..."
+Start-Process -FilePath $codeCli.Source -ArgumentList @(
+    "--new-window",
+    "--user-data-dir", "`"$UserDataDir`"",
+    "--extensionDevelopmentPath=`"$ExtensionDevelopmentPath`"",
+    # Keep any installed Marketplace copy from running next to the development build.
+    "--disable-extension", "RobBos.ai-engineering-fluency",
+    "--disable-extension", "RobBos.copilot-token-tracker"
+)
 
 Write-Note "Looking for Extension Development Host window..."
 
-# Poll for up to $VsCodeStartupWait seconds in case it's still loading
-$deadline = (Get-Date).AddSeconds($VsCodeStartupWait)
+# A fresh profile starts slower than a warm one, so poll for up to a minute.
+$deadline = (Get-Date).AddSeconds([Math]::Max(60, $VsCodeStartupWait))
 $hwnd = [IntPtr]::Zero
 do {
     $found = Find-WindowsWithTitle "Extension Development Host"
@@ -159,7 +249,7 @@ do {
 
 if ($hwnd -eq [IntPtr]::Zero) {
     Write-Warn "Could not find an Extension Development Host window."
-    Write-Warn "Make sure you pressed F5 in VS Code and the host finished loading."
+    Write-Warn "Check that 'code' starts VS Code and that the extension bundle loads."
     Write-Note "Visible top-level windows (EnumWindows):"
     Find-WindowsWithTitle "" | ForEach-Object {
         $sb = [System.Text.StringBuilder]::new(256)
@@ -170,8 +260,8 @@ if ($hwnd -eq [IntPtr]::Zero) {
 }
 Write-Ok "Found Extension Development Host window (handle: $hwnd)"
 
-Write-Note "Waiting $PanelRenderWait more seconds for the extension to fully initialize..."
-Start-Sleep -Seconds $PanelRenderWait
+Write-Note "Waiting $VsCodeStartupWait more seconds for the extension to fully initialize..."
+Start-Sleep -Seconds $VsCodeStartupWait
 
 # ─── Window helpers ─────────────────────────────────────────────────────────
 
@@ -361,7 +451,7 @@ try {
 
 # ── 03: Details panel ────────────────────────────────────────────────────────
 Invoke-PanelScreenshot -Window $hwnd `
-    -CommandName "Copilot Token Tracker: Show Token Usage Details" `
+    -CommandName "AI Engineering Fluency: Show Token Usage Details" `
     -OutputFile  (Join-Path $ImagesOutputPath "03 Detail panel.png") `
     -Label       "Details Panel"
 
@@ -369,7 +459,7 @@ $hwnd = Get-DevHostWindow
 
 # ── 04: Chart view (by model — default) ──────────────────────────────────────
 Invoke-PanelScreenshot -Window $hwnd `
-    -CommandName "Copilot Token Tracker: Show Token Usage Chart" `
+    -CommandName "AI Engineering Fluency: Show Token Usage Chart" `
     -OutputFile  (Join-Path $ImagesOutputPath "04 Chart.png") `
     -Label       "Chart View (by model)"
 
@@ -389,7 +479,7 @@ try {
         Start-Sleep -Milliseconds 200
         [System.Windows.Forms.SendKeys]::SendWait("^+p")
         Start-Sleep -Milliseconds 800
-        [System.Windows.Forms.SendKeys]::SendWait("Copilot Token Tracker: Show Token Usage Chart")
+        [System.Windows.Forms.SendKeys]::SendWait("AI Engineering Fluency: Show Token Usage Chart")
         Start-Sleep -Milliseconds 1200
         [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
         Start-Sleep -Seconds $PanelRenderWait
@@ -442,7 +532,7 @@ Start-Sleep -Milliseconds 300
 Start-Sleep -Milliseconds 300
 [System.Windows.Forms.SendKeys]::SendWait("^+p")
 Start-Sleep -Milliseconds 800
-[System.Windows.Forms.SendKeys]::SendWait("Copilot Token Tracker: Show Copilot Fluency Score")
+[System.Windows.Forms.SendKeys]::SendWait("AI Engineering Fluency: Show AI Engineering Fluency Score")
 Start-Sleep -Milliseconds 1200
 [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
 Start-Sleep -Seconds $PanelRenderWait
@@ -477,12 +567,10 @@ Write-Host ""
 
 # ─── Close dev host ──────────────────────────────────────────────────────────
 
-$closeConfirm = Read-Host "   Close the VS Code Extension Development Host? [y/N]"
-if ($closeConfirm -in @('y', 'Y', 'yes', 'Yes')) {
-    $procs = Get-Process -Name "Code" -ErrorAction SilentlyContinue |
-        Where-Object { $_.MainWindowTitle -like "*Extension Development Host*" }
-    if ($procs) {
-        $procs | Stop-Process -Force
-        Write-Ok "Extension Development Host closed"
-    }
+Write-Host "   The Extension Development Host stays open so you can take any missing screenshots by hand." -ForegroundColor Cyan
+Read-Host "   Press Enter to close it and remove its temporary profile"
+
+} finally {
+    Stop-ScreenshotHost
+    Remove-ScreenshotProfile
 }
