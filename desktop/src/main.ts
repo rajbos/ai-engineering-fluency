@@ -17,6 +17,8 @@ import toolNamesData from '../../src/toolNames.json';
 import { SHARE_TEXT, parsePngDataUrl, saveShareCard, shareUrlFor } from './shareCard';
 import { applyInsightAction } from '../../src/insightsEngine';
 import { checkForUpdates, getUpdateState, installUpdate, startUpdateChecks } from './updater';
+import { buildAboutPageHtml } from './aboutPage';
+import { getAboutSnapshot, pushAboutUpdateState, registerAboutIpc } from './aboutIpc';
 import { DesktopTeamServerSync, isGitHubSignInConfigured, type TeamServerStatus } from './teamServer';
 import { buildTeamServerPageHtml } from './teamServerPage';
 import { DISPLAY_SETTING_KEYS, readDisplaySettings, writeDisplaySettings, type DisplaySettings } from './displaySettings';
@@ -118,6 +120,7 @@ function startResponsivenessMonitor(): void {
 }
 
 let mainWindow: BrowserWindow | null = null;
+let aboutWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let currentPanel: PanelId = 'details';
 let pendingUsageNavigation: { tab: string; anchor?: string } | undefined;
@@ -177,6 +180,16 @@ function resolveAppIcon(): string {
         path.join(__dirname, '..', '..', 'vscode-extension', 'media', 'robot-icon.png'),
     ];
     return candidates.find(fs.existsSync) ?? candidates[candidates.length - 1];
+}
+
+/** The higher-resolution logo used by the About window, bundled beside the tray icon. */
+function resolveAboutIcon(): string {
+    const candidates = [
+        path.join(__dirname, 'about-logo.png'),
+        path.join(__dirname, '..', 'assets', 'icon.png'),
+        resolveAppIcon(),
+    ];
+    return candidates.find(fs.existsSync) ?? resolveAppIcon();
 }
 
 // ---------------------------------------------------------------------------
@@ -936,14 +949,22 @@ async function pushPanelUpdate(win: BrowserWindow, panel: PanelId): Promise<bool
     }
 }
 
-/** App icon as a data URI so the loading page (served from a data: URL) can embed it. */
-function getLoadingIconDataUri(): string | undefined {
+/** App icon as a data URI so data: pages can embed it without another origin. */
+function getIconDataUri(iconPath: string): string | undefined {
     try {
-        const png = fs.readFileSync(resolveAppIcon());
+        const png = fs.readFileSync(iconPath);
         return `data:image/png;base64,${png.toString('base64')}`;
     } catch {
-        return undefined; // shared body falls back to the 🤖 emoji
+        return undefined;
     }
+}
+
+function getLoadingIconDataUri(): string | undefined {
+    return getIconDataUri(resolveAppIcon());
+}
+
+function getAboutIconDataUri(): string | undefined {
+    return getIconDataUri(resolveAboutIcon());
 }
 
 /**
@@ -1120,6 +1141,59 @@ function createWindow(): BrowserWindow {
     });
 
     return win;
+}
+
+/**
+ * Open the About window once and reuse it afterwards. Opening (or refocusing)
+ * it always asks the existing updater for a manual check; the page receives the
+ * same state snapshots that drive the tray menu.
+ */
+function showAboutWindow(): void {
+    if (aboutWindow && !aboutWindow.isDestroyed()) {
+        aboutWindow.show();
+        aboutWindow.focus();
+        void checkForUpdates(true);
+        pushAboutUpdateState(aboutWindow);
+        return;
+    }
+
+    const win = new BrowserWindow({
+        width: 500,
+        height: 650,
+        minWidth: 390,
+        minHeight: 540,
+        show: false,
+        title: 'About AI Engineering Fluency',
+        icon: resolveAboutIcon(),
+        autoHideMenuBar: true,
+        webPreferences: {
+            preload: path.join(__dirname, 'aboutPreload.js'),
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+        },
+    });
+    aboutWindow = win;
+
+    // The repository link is fixed by the page, but still pass every navigation
+    // through the shared http/https allowlist. Never open another Electron window.
+    win.webContents.setWindowOpenHandler(({ url }) => handlePanelWindowOpen(url, shell.openExternal));
+    win.webContents.on('will-navigate', (event, navUrl) => {
+        event.preventDefault();
+        openExternalIfAllowed(navUrl, shell.openExternal);
+    });
+    win.once('ready-to-show', () => { if (!win.isDestroyed()) { win.show(); } });
+    win.on('closed', () => {
+        // A previous window's close event must not clear a newer About window.
+        if (aboutWindow === win) { aboutWindow = null; }
+    });
+
+    // Start the check before building the initial snapshot so the first paint
+    // already says "Checking…" whenever a real check can start.
+    void checkForUpdates(true);
+    const html = buildAboutPageHtml(getAboutSnapshot(), getAboutIconDataUri());
+    void win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html))
+        .catch((err) => { console.warn('[about] could not load page:', err); });
 }
 
 function showPanel(panel: PanelId): void {
@@ -1791,6 +1865,8 @@ function buildAppMenu(): Menu {
             // Same version and update items as the tray, so they are findable from the window too.
             label: 'Help',
             submenu: [
+                { label: 'About AI Engineering Fluency…', click: () => showAboutWindow() },
+                { type: 'separator' },
                 { label: `Version ${app.getVersion()}`, enabled: false },
                 updateMenuItem(),
                 { type: 'separator' },
@@ -1831,6 +1907,7 @@ app.whenReady().then(async () => {
     registerProtocol();
     startResponsivenessMonitor();
     registerIpcHandlers();
+    registerAboutIpc(() => aboutWindow);
     teamServerSync = new DesktopTeamServerSync({
         onStatusChange: onTeamServerStatus,
         trackBusy: (label, fn) => busy.track(label, fn),
@@ -1898,7 +1975,10 @@ app.whenReady().then(async () => {
     void teamServerSync.start();
 
     startUpdateChecks({
-        onStateChange: () => refreshMenus(),
+        onStateChange: () => {
+            refreshMenus();
+            pushAboutUpdateState(aboutWindow);
+        },
         // The window's 'close' handler hides to tray; flag a real quit so the
         // updater can actually close the app and run the installer.
         beforeInstall: () => { isQuitting = true; },
