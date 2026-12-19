@@ -57,6 +57,8 @@ It resolves to `null` for files it cannot parse, never writes to the console, an
 
 There is no config file. The CLI finds sessions in each tool's default location and honours the same environment variables the tools do — `CODEX_HOME`, `HERMES_HOME`, `VIBE_HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `APPDATA` / `LOCALAPPDATA` — and, inside WSL, also searches the Windows-side VS Code folders. Parsed results are cached in `~/.ai-engineering-fluency/` (copied over from the pre-rename `~/.copilot-token-tracker/` on first run).
 
+Runtime-backed JetBrains Copilot conversations use the existing `~/.copilot/session-state/` logs. A sibling `workspace.yaml` with exactly `client_name: copilot-intellij` (Regular Chat) or `client_name: air-plugin:idea` (IntelliJ ACP) labels the session **JetBrains**. Accounting still uses the Copilot runtime, with no extra session or interaction-mode bucket. Missing or unrecognized markers keep existing attribution; cached CLI labels can upgrade when verified metadata appears. No IDE database or Java runtime is required.
+
 Details: [Configuration](https://github.com/rajbos/ai-engineering-fluency/blob/main/docs/cli/README.md#configuration) · [Supported data sources](https://github.com/rajbos/ai-engineering-fluency/blob/main/docs/cli/README.md#data-sources) (with which ones record actual token counts and which are estimated) · [Troubleshooting](https://github.com/rajbos/ai-engineering-fluency/blob/main/docs/cli/README.md#troubleshooting)
 
 ## Privacy

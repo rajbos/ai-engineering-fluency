@@ -11,7 +11,7 @@ import * as path from 'path';
 import * as os from 'os';
 import { buildAdapterRegistry, createDataAccessInstances, type DataAccessInstances } from '../../src/adapters';
 import type { IEcosystemAdapter } from '../../src/ecosystemAdapter';
-import { isMcpTool, extractMcpServerName, resolveDebugLogCandidatePaths } from '../../src/workspaceHelpers';
+import { isMcpTool, extractMcpServerName, resolveDebugLogCandidatePaths, isJetBrainsCopilotSessionFile } from '../../src/workspaceHelpers';
 import { parseSessionFileContent } from '../../src/sessionParser';
 import { estimateTokensFromText, getModelFromRequest, isJsonlContent, estimateTokensFromJsonlSession, extractAllTokensFromDebugLog } from '../../src/tokenEstimation';
 import { extractCopilotCliSessionId, getCopilotCliExactUsage, getCopilotCliOtelDir } from '../../src/copilotCliOtel';
@@ -57,7 +57,16 @@ export interface SessionDataCache {
 
 const noCache: SessionDataCache = { get: () => null, set: () => { /* no-op */ } };
 
+/** Refresh attribution without reparsing tokens; missing metadata never erases a verified label. */
+export function refreshCopilotSessionEditorSource<T extends { readonly editorSource: string }>(filePath: string, data: T, warn?: (message: string) => void): T {
+	return data.editorSource !== 'JetBrains' && isJetBrainsCopilotSessionFile(filePath, warn)
+		? { ...data, editorSource: 'JetBrains' }
+		: data;
+}
+
 export interface ProcessSessionFileOptions {
+	/** Host diagnostic sink for optional runtime-origin metadata (the library stays silent). */
+	metadataWarning?: (message: string) => void;
 	/** Print debug-log lookups to stderr (CLI --verbose only). */
 	verbose?: boolean;
 	/** Parsed-result cache; defaults to none. */
@@ -274,7 +283,7 @@ function exactDaySplit(dailyExactUsage: Record<string, DailyExactUsage> | undefi
  * (scanCliSessionFile) and weighed against the billing table and the OTel export like any other
  * session. Nothing is estimated; a log with no exact usage anywhere is skipped, as before.
  */
-async function processOversizedCopilotCliEventLog(filePath: string, stats: fs.Stats): Promise<SessionData | null> {
+async function processOversizedCopilotCliEventLog(filePath: string, stats: fs.Stats, metadataWarning?: (message: string) => void): Promise<SessionData | null> {
 	if (isPathInsideSystemTempDir(filePath)) { return null; }
 	const [scan, lookedUp] = await Promise.all([scanCliSessionFile(filePath), getCopilotCliExactUsage(filePath)]);
 	const exact = resolveCliExactUsage(scan, lookedUp);
@@ -292,7 +301,7 @@ async function processOversizedCopilotCliEventLog(filePath: string, stats: fs.St
 		modelUsage: exact.modelUsage,
 		copilotNanoAiu: exact.nanoAiu,
 		lastModified: stats.mtime,
-		editorSource: getEditorSourceFromPath(filePath),
+		editorSource: getEditorSourceFromPath(filePath, metadataWarning),
 		// The usage records date every call; without them the session counts on its last-modified day,
 		// with every turn (not only that day's).
 		dailyFractions: { [toLocalDayKey(stats.mtime)]: 1.0 },
@@ -310,7 +319,7 @@ async function processOversizedCopilotCliEventLog(filePath: string, stats: fs.St
  * point keeps its own in-memory cache and passes none here.
  */
 export async function processSessionFile(filePath: string, options: ProcessSessionFileOptions = {}): Promise<SessionData | null> {
-	const { verbose = false, cache = noCache } = options;
+	const { verbose = false, cache = noCache, metadataWarning } = options;
 	try {
 		const stats = await statSessionFile(filePath);
 		// Taken before parsing, so a session written to mid-parse is re-parsed next time rather
@@ -320,7 +329,9 @@ export async function processSessionFile(filePath: string, options: ProcessSessi
 		// Check the cache before doing any parsing
 		const cached = cache.get(filePath, stamp.mtimeMs, stamp.size);
 		if (cached) {
-			return cached;
+			const refreshed = refreshCopilotSessionEditorSource(filePath, cached, metadataWarning);
+			if (refreshed !== cached) { cache.set(filePath, stamp.mtimeMs, stamp.size, refreshed); }
+			return refreshed;
 		}
 
 		// Dispatch to ecosystem adapters (OpenCode, Crush, VS, Continue, ClaudeDesktop, ClaudeCode, MistralVibe)
@@ -345,7 +356,7 @@ export async function processSessionFile(filePath: string, options: ProcessSessi
 				modelUsage,
 				copilotNanoAiu: exactUsage?.nanoAiu ?? 0,
 				lastModified: stats.mtime,
-				editorSource: getEditorSourceFromPath(filePath),
+				editorSource: getEditorSourceFromPath(filePath, metadataWarning),
 				dailyFractions: (await eco.getDailyFractions?.(filePath)) ?? { [mtimeDateKey]: 1.0 },
 			};
 			cache.set(filePath, stamp.mtimeMs, stamp.size, ecoResult);
@@ -353,7 +364,7 @@ export async function processSessionFile(filePath: string, options: ProcessSessi
 		}
 
 		if (stats.size > MAX_SESSION_FILE_BYTES && isCopilotCliEventLog(filePath)) {
-			const oversized = await processOversizedCopilotCliEventLog(filePath, stats);
+			const oversized = await processOversizedCopilotCliEventLog(filePath, stats, metadataWarning);
 			if (oversized) { cache.set(filePath, stamp.mtimeMs, stamp.size, oversized); }
 			return oversized;
 		}
@@ -482,7 +493,7 @@ export async function processSessionFile(filePath: string, options: ProcessSessi
 			modelUsage: fileModelUsage,
 			copilotNanoAiu,
 			lastModified: stats.mtime,
-			editorSource: getEditorSourceFromPath(filePath),
+			editorSource: getEditorSourceFromPath(filePath, metadataWarning),
 			dailyFractions,
 			...(compactionCount > 0 ? { compactionCount } : {}),
 			// Placed by when the tokens were used, when the usage records date them all.

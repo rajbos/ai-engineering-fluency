@@ -25,7 +25,8 @@ import {
 } from './utils/pathUtils';
 import { withErrorRecoverySync } from './utils/errors';
 import { isGuidMcpTool, lookupMcpServerName, lookupMcpServerNameFromTool } from './utils/toolUtils';
-import { isCopilotAppClientName } from './copilotCliStore';
+import { isCopilotAppClientName, isJetBrainsCopilotWorkspaceYaml } from './copilotCliStore';
+import { readSmallMetadataFileSync } from './utils/safeFileRead';
 import { isCustomAgentFile } from './agentUsage';
 import { isLocalProbePath, isLocalProbeTarget, resolveLocalGitdirPointer } from './localProbePath';
 
@@ -1463,9 +1464,10 @@ export function getEditorTypeFromPath(filePath: string, isOpenCodeSessionFile?: 
 	// Eclipse Copilot conversations live in the workspace metadata; check before
 	// the generic VS Code match (the path can pass through a 'code' folder).
 	if (lowerPath.includes('com.microsoft.copilot.eclipse')) { return 'Eclipse'; }
-	return detectToolEditorFromPath(filePath, lowerPath, isOpenCodeSessionFile) ??
+	const label = detectToolEditorFromPath(filePath, lowerPath, isOpenCodeSessionFile) ??
 		detectVSCodeVariantFromPath(lowerPath) ??
 		'Unknown';
+	return label === 'Copilot CLI' && isJetBrainsCopilotSessionFile(filePath) ? 'JetBrains' : label;
 }
 
 /**
@@ -1497,12 +1499,26 @@ export const SYNCED_INTERACTION_MODE_LABELS: Readonly<Record<string, string>> = 
  *  - 'Claude (VS Code)' — a Claude Code session embedded in VS Code, i.e. the generic
  *    'Claude Code' bucket `detectClaudeCodeEditorVariant` returns for any entrypoint other
  *    than the standalone desktop app or the terminal CLI.
+ * JetBrains runtime clients retain their runtime interaction-mode accounting.
  * Leaves every other editor label untouched.
  */
-export function refineEditorLabelForInteractionModeSplit(filePath: string, baseLabel: string): string {
+export function refineEditorLabelForInteractionModeSplit(filePath: string, baseLabel: string, warn?: (message: string) => void): string {
 	if (baseLabel === 'Claude Code' || baseLabel === CLAUDE_CODE_VSCODE_LABEL) { return SYNCED_INTERACTION_MODE_LABELS.claudeVsCode; }
+	if (baseLabel === 'Copilot CLI' && isJetBrainsCopilotSessionFile(filePath, warn)) { return 'JetBrains'; }
 	if (baseLabel === 'Copilot CLI' && isCopilotAppSessionFile(filePath)) { return SYNCED_INTERACTION_MODE_LABELS.cliApp; }
 	return baseLabel;
+}
+
+/**
+ * Attribute a runtime session from its own metadata, not a separate IDE conversation ID.
+ * No negative cache: metadata may appear after an unchanged event log has already been parsed.
+ */
+export function isJetBrainsCopilotSessionFile(filePath: string, warn: (message: string) => void = console.warn): boolean {
+	if (editorVariantReadsBlocked || detectCopilotFamilyFromPath(normalizePathForComparison(filePath)) !== 'Copilot CLI') { return false; }
+	const virtualId = filePath.split('session-store.db#')[1];
+	if (virtualId !== undefined && (!virtualId || virtualId === '.' || virtualId === '..' || /[/\\]/.test(virtualId))) { return false; }
+	const content = readSmallMetadataFileSync(copilotSessionWorkspaceYamlPath(filePath), 'workspaceHelpers', warn);
+	return content !== undefined && isJetBrainsCopilotWorkspaceYaml(content);
 }
 
 /**
@@ -1568,7 +1584,8 @@ export function detectEditorSource(filePath: string, isOpenCodeSessionFile?: (p:
 	if (lowerPath.includes('com.microsoft.copilot.eclipse')) { return 'Eclipse'; }
 	// Delegate to the shared tool-editor detector (handles JetBrains, Copilot CLI, OpenCode,
 	// Crush, Pi, Continue, Claude, Vibe, Antigravity, Gemini CLI).
-	return detectToolEditorFromPath(filePath, lowerPath, isOpenCodeSessionFile) ??
-		detectIDEEditorSource(lowerPath) ?? 'Unknown';
+	const toolEditor = detectToolEditorFromPath(filePath, lowerPath, isOpenCodeSessionFile);
+	if (toolEditor === 'Copilot CLI' && isJetBrainsCopilotSessionFile(filePath)) { return 'JetBrains'; }
+	return toolEditor ?? detectIDEEditorSource(lowerPath) ?? 'Unknown';
 }
 

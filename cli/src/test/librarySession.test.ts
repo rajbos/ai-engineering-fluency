@@ -14,6 +14,9 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { analyzeSessionFile, analyzeSessionFiles } from '../lib/session';
+import { processSessionFile, sessionCacheStamp, type SessionDataCache } from '../sessionProcessing';
+import { processSessionFileAtVersion } from '../helpers';
+import { setCached, getCached } from '../cliCache';
 import modelPricingData from '../../../src/modelPricing.json';
 import { clearSkippedSessionFiles, getSkippedSessionFiles, MAX_SESSION_FILE_BYTES } from '../../../src/utils/safeFileRead';
 
@@ -120,6 +123,60 @@ test('cache: an unchanged file is not re-parsed; appending to it is', async () =
 	assert.equal(third.interactions, 3);
 	assert.equal(third.copilotNanoAiu, 5_000_000_000);
 	assert.equal(await analyzeSessionFile(file), third);
+});
+
+test('cache: both JetBrains clients refine an unchanged runtime without changing accounting', async () => {
+	const files: string[] = [];
+	for (const marker of ['copilot-intellij', 'air-plugin:idea']) {
+		const file = copilotCliSession();
+		files.push(file);
+		const first = await analyzeSessionFile(file);
+		assert.ok(first);
+		assert.equal(first.editorSource, 'Copilot CLI');
+		assert.equal(await analyzeSessionFile(file), first);
+		const before = fs.statSync(file);
+		const yaml = path.join(path.dirname(file), 'workspace.yaml');
+		fs.writeFileSync(yaml, `client_name: ${marker}\n`);
+		const refined = await analyzeSessionFile(file);
+		assert.ok(refined);
+		assert.deepEqual(refined, { ...first, editorSource: 'JetBrains' });
+		assert.equal(fs.statSync(file).mtimeMs, before.mtimeMs);
+		assert.ok(Object.isFrozen(refined));
+		assert.equal(await analyzeSessionFile(file), refined);
+		const uncached = await analyzeSessionFile(file, { cache: false });
+		assert.deepEqual(uncached, refined, 'fresh and cached attribution agree');
+		fs.rmSync(yaml);
+		assert.equal(await analyzeSessionFile(file), refined, 'missing metadata preserves verified cached attribution');
+	}
+	const results = await analyzeSessionFiles([...files, files[0]]);
+	assert.equal(results.size, 2, 'each existing runtime is counted once');
+	assert.equal([...results.values()].reduce((total, usage) => total + usage.interactions, 0), 4);
+});
+
+test('CLI cache paths persist late JetBrains attribution without reparsing the runtime', async () => {
+	const file = copilotCliSession();
+	let cached: Awaited<ReturnType<typeof processSessionFile>> = null;
+	const cache: SessionDataCache = { get: () => cached, set: (_file, _mtime, _size, data) => { cached = data; } };
+	const first = await processSessionFile(file, { cache });
+	assert.ok(first);
+	assert.equal(first.editorSource, 'Copilot CLI');
+	const yaml = path.join(path.dirname(file), 'workspace.yaml');
+	fs.writeFileSync(yaml, 'client_name: copilot-intellij\n');
+	const refined = await processSessionFile(file, { cache });
+	assert.deepEqual(refined, { ...first, editorSource: 'JetBrains' });
+	assert.equal(cached, refined, 'disk-cache adapter receives the upgraded label');
+	fs.rmSync(yaml);
+	assert.equal(await processSessionFile(file, { cache }), refined);
+
+	const stat = fs.statSync(file);
+	const version = { mtimeMs: stat.mtimeMs, size: stat.size, activityMs: Date.now() };
+	const stamp = sessionCacheStamp(version);
+	const activityCached = { ...first, baseActivityMs: version.activityMs };
+	setCached(file, stamp.mtimeMs, stamp.size, activityCached);
+	fs.writeFileSync(yaml, 'client_name: air-plugin:idea\n');
+	const activityRefined = await processSessionFileAtVersion(file, false, version);
+	assert.deepEqual(activityRefined, { ...activityCached, editorSource: 'JetBrains' });
+	assert.deepEqual(getCached(file, stamp.mtimeMs, stamp.size), activityRefined);
 });
 
 test('cache: a Copilot Chat debug log changing is picked up without the session file changing', async () => {

@@ -47,6 +47,7 @@ import {
 	getSessionLastActivity,
 	sessionCacheStamp,
 	processSessionFile as processSessionFileWith,
+	refreshCopilotSessionEditorSource,
 	type SessionDataCache,
 } from './sessionProcessing';
 import { bucketMultiAgentParentsByDay, collectMultiAgentCandidates, countMultiAgentParents, createMultiAgentSources, type AgenticDayBucket } from '../../src/multiAgentSources';
@@ -559,7 +560,11 @@ export async function processSessionFileAtVersion(filePath: string, verbose: boo
 	if (version?.activityMs === undefined) { return processSessionFile(filePath, verbose); }
 	const stamp = sessionCacheStamp(version);
 	const cached = getCached(filePath, stamp.mtimeMs, stamp.size);
-	if (cached && cached.baseActivityMs === version.activityMs) { return cached; }
+	if (cached && cached.baseActivityMs === version.activityMs) {
+		const refreshed = refreshCopilotSessionEditorSource(filePath, cached);
+		if (refreshed !== cached) { setCached(filePath, stamp.mtimeMs, stamp.size, refreshed); }
+		return refreshed;
+	}
 	const fresh = await processSessionFileWith(filePath, { verbose, cache: { get: () => null, set: setCached } });
 	if (!fresh) { return fresh; }
 	const stamped: SessionData = { ...fresh, baseActivityMs: version.activityMs };

@@ -12,6 +12,11 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
+/** Bounded companion metadata for synchronous editor-label lookups; missing files are normal. */
+export function readSmallMetadataFileSync(filePath: string, context: string, warn: (message: string) => void = console.warn): string | undefined {
+	return readTextFileWithSizeGuardSync(filePath, context, 64 * 1024, warn);
+}
+
 /** Maximum number of bytes read from a single untrusted session-log file. */
 export const MAX_SESSION_FILE_BYTES = 100 * 1024 * 1024; // 100 MB
 
@@ -140,12 +145,19 @@ export async function readTextFileWithSizeGuard(
 export function readTextFileWithSizeGuardSync(
 	filePath: string,
 	context: string,
-	maxBytes: number = MAX_SESSION_FILE_BYTES
+	maxBytes: number = MAX_SESSION_FILE_BYTES,
+	metadataWarning?: (message: string) => void
 ): string | undefined {
 	if (isPathInsideSystemTempDir(filePath)) {
-		console.error(`[${context}] Refusing to read file from OS temp directory: ${filePath}`);
+		if (metadataWarning) { metadataWarning(`[${context}] Refusing to read metadata from OS temp directory.`); }
+		else { console.error(`[${context}] Refusing to read file from OS temp directory: ${filePath}`); }
 		return undefined;
 	}
+	const reportError = (err: unknown, phase: string) => {
+		if (!metadataWarning) { console.error(`[${context}] Failed to ${phase} ${filePath}:`, err); return; }
+		const code = (err as NodeJS.ErrnoException).code;
+		if (code !== 'ENOENT' && code !== 'ENOTDIR') { metadataWarning(`[${context}] Unable to read Copilot client metadata (${code ?? 'unknown'}).`); }
+	};
 	// Open once and fstat/read the same file descriptor (not the path) so the
 	// file can't be swapped out for something larger between the size check
 	// and the read (TOCTOU race).
@@ -153,19 +165,30 @@ export function readTextFileWithSizeGuardSync(
 	try {
 		fd = fs.openSync(filePath, 'r');
 	} catch (err) {
-		console.error(`[${context}] Failed to open ${filePath}:`, err);
+		reportError(err, 'open');
 		return undefined;
 	}
 	try {
 		const stat = fs.fstatSync(fd);
 		if (stat.size > maxBytes) {
-			console.debug(`[${context}] Skipping oversized file (${stat.size} bytes > ${maxBytes} byte cap): ${filePath}`);
-			recordSkippedSessionFile(filePath, stat.size, maxBytes);
+			if (metadataWarning) { metadataWarning(`[${context}] Skipped oversized Copilot client metadata.`); }
+			else {
+				console.debug(`[${context}] Skipping oversized file (${stat.size} bytes > ${maxBytes} byte cap): ${filePath}`);
+				recordSkippedSessionFile(filePath, stat.size, maxBytes);
+			}
 			return undefined;
 		}
-		return fs.readFileSync(fd, 'utf8');
+		// Bound the read even if the writer appends after fstat.
+		const buffer = Buffer.alloc(stat.size);
+		let offset = 0;
+		while (offset < buffer.length) {
+			const bytes = fs.readSync(fd, buffer, offset, buffer.length - offset, offset);
+			if (bytes === 0) { break; }
+			offset += bytes;
+		}
+		return buffer.toString('utf8', 0, offset);
 	} catch (err) {
-		console.error(`[${context}] Failed to read ${filePath}:`, err);
+		reportError(err, 'read');
 		return undefined;
 	} finally {
 		fs.closeSync(fd);

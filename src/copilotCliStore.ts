@@ -57,6 +57,19 @@ export function isCopilotAppClientName(clientName: string | null | undefined): b
 	return clientName === 'github/autopilot';
 }
 
+/** Verified runtime client names for JetBrains Regular Chat and IntelliJ ACP respectively. */
+export function isJetBrainsCopilotClientName(clientName: string | null | undefined): boolean {
+	return clientName === 'copilot-intellij' || clientName === 'air-plugin:idea';
+}
+
+/** Read only the top-level client marker; empty or conflicting fields are not attribution evidence. */
+export function isJetBrainsCopilotWorkspaceYaml(content: string): boolean {
+	const matches = [...content.matchAll(/^client_name:[ \t]*([^\r\n]*)/gm)];
+	if (matches.length !== 1) { return false; }
+	const value = matches[0][1].trim().replace(/^(['"])(.*)\1$/, '$2');
+	return isJetBrainsCopilotClientName(value);
+}
+
 export interface CliStoreTurn {
 	session_id: string;
 	turn_index: number;

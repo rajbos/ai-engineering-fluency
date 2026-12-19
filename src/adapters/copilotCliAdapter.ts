@@ -30,6 +30,7 @@ import { createEmptyContextRefs } from '../tokenEstimation';
 import { createEmptySessionUsageAnalysis } from '../usageAnalysis';
 import { pathExists } from '../utils/fsAsync';
 import { readTextFileWithSizeGuard } from '../utils/safeFileRead';
+import { isJetBrainsCopilotSessionFile } from '../workspaceHelpers';
 
 /** Returns the canonical Copilot CLI session-state directory (~/.copilot/session-state). */
 export function getCopilotCliSessionStateDir(): string {
@@ -89,8 +90,10 @@ export class CopilotCliAdapter implements IEcosystemAdapter, IDiscoverableEcosys
 	 * Sessions whose cwd is under Documents\Microsoft Scout are shown as
 	 * "MS Scout (Copilot CLI)" to distinguish them from regular CLI sessions.
 	 * Sessions started via the Copilot desktop app are shown as "Copilot App".
+	 * Verified JetBrains runtime clients are shown as "JetBrains".
 	 */
 	getDisplayName(sessionFile: string): string {
+		if (isJetBrainsCopilotSessionFile(sessionFile)) { return 'JetBrains'; }
 		// DB virtual path: session-store.db#<uuid>
 		const sessionId = this.store.getSessionId(sessionFile);
 		// events.jsonl path: ~/.copilot/session-state/<uuid>/events.jsonl
@@ -107,10 +110,11 @@ export class CopilotCliAdapter implements IEcosystemAdapter, IDiscoverableEcosys
 	/**
 	 * Called for files that were *discovered* by this adapter but not *handled*
 	 * (i.e. events.jsonl files, which are parsed by the JSONL fallback parser).
-	 * Returns 'MS Scout (Copilot CLI)' or 'Copilot App' when the session UUID
-	 * was marked as such during discover(), undefined otherwise.
+	 * Returns 'JetBrains' from runtime metadata, or 'MS Scout (Copilot CLI)' / 'Copilot App'
+	 * when the session UUID was marked as such during discover(), undefined otherwise.
 	 */
 	getDisplayNameForDiscoveredPath(sessionFile: string): string | undefined {
+		if (isJetBrainsCopilotSessionFile(sessionFile)) { return 'JetBrains'; }
 		const eventsUuid = path.basename(path.dirname(sessionFile));
 		if (eventsUuid && this._scoutSessionIds.has(eventsUuid)) {
 			return 'MS Scout (Copilot CLI)';

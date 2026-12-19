@@ -14,6 +14,7 @@
  */
 import {
 	processSessionFile,
+	refreshCopilotSessionEditorSource,
 	statSessionFile,
 	getSessionBackingPath,
 	getAuxiliarySourcesFingerprint,
@@ -159,7 +160,7 @@ function hasSessionActivity(data: SessionData): boolean {
 }
 
 async function parse(filePath: string): Promise<SessionUsage | null> {
-	const data = await processSessionFile(filePath);
+	const data = await processSessionFile(filePath, { metadataWarning: () => { /* Library calls never write to the console. */ } });
 	return data && hasSessionActivity(data) ? toSessionUsage(filePath, data) : null;
 }
 
@@ -216,7 +217,12 @@ export async function analyzeSessionFile(filePath: string, options: AnalyzeSessi
 		const cached = cache.get(filePath);
 		// The session file alone is not enough: Copilot CLI billing (session-store.db, OTel)
 		// and Copilot Chat debug logs change without touching it.
-		if (cached && isReusable(cached, mtime, size, auxiliary)) { return cached.usage; }
+		if (cached && isReusable(cached, mtime, size, auxiliary)) {
+			if (cached.usage) {
+				cached.usage = deepFreeze(refreshCopilotSessionEditorSource(filePath, cached.usage, () => { /* Library stays silent. */ }));
+			}
+			return cached.usage;
+		}
 
 		const key = `${filePath}\0${mtime}\0${size}\0${auxiliary.fingerprint}`;
 		let pending = inFlight.get(key);

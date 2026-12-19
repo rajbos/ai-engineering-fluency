@@ -8,7 +8,7 @@
 import { calculateEstimatedCost } from '../../src/tokenEstimation';
 import { addModelUsage, scaleModelUsage } from '../../src/statsHelpers';
 import { sessionCountsAsSession } from '../../src/sessionCounting';
-import { normalizePathForComparison, isCopilotAppSessionFile, detectClaudeCodeEditorVariant, detectRelocatedAgentHomeFromPath, detectVibeSessionEditorVariant, getRepoDisplayName } from '../../src/workspaceHelpers';
+import { normalizePathForComparison, refineEditorLabelForInteractionModeSplit, detectClaudeCodeEditorVariant, detectRelocatedAgentHomeFromPath, detectVibeSessionEditorVariant, getRepoDisplayName } from '../../src/workspaceHelpers';
 import { buildChartData } from '../../src/chartDataBuilder';
 import { getBundledModelDisplayName } from '../../src/modelDisplayNames';
 import { buildEfficiencyViewData, formatAttributionDateEnUs, NO_PR_VALUE_INPUTS, type EfficiencySessionAnalysis } from '../../src/efficiencyViewBuilder';
@@ -119,7 +119,7 @@ export function effectiveTokens(data: SessionData): number {
 }
 
 /** Determine editor source from file path, returning the same friendly display names used by the VS Code extension. */
-export function getEditorSourceFromPath(filePath: string): string {
+export function getEditorSourceFromPath(filePath: string, warn?: (message: string) => void): string {
 	const normalized = normalizePathForComparison(filePath);
 	// Eclipse Copilot conversations live in the workspace metadata; check before the
 	// generic VS Code fallthrough (the path can pass through a 'code' folder).
@@ -130,7 +130,7 @@ export function getEditorSourceFromPath(filePath: string): string {
 	// Sessions the Copilot desktop app launched carry `client_name: github/autopilot` in their
 	// workspace.yaml; label them 'Copilot App' like the extension's Copilot CLI adapter does.
 	if (normalized.includes('/.copilot/session-store.db#') || normalized.includes('/.copilot/session-state/')) {
-		return isCopilotAppSessionFile(filePath) ? 'Copilot App' : 'Copilot CLI';
+		return refineEditorLabelForInteractionModeSplit(filePath, 'Copilot CLI', warn);
 	}
 	if (normalized.includes('/.crush/crush.db#')) { return 'Crush'; }
 	// Hermes (<HERMES_HOME>/state.db#<id>) and Devin CLI (<...>/devin/cli/sessions.db#<id>)
