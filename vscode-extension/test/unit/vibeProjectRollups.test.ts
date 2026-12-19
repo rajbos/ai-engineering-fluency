@@ -158,3 +158,12 @@ test('usage analysis: a project session\'s compaction-only day still counts as c
 	assert.deepEqual(merged, [], 'no usage analysis merged for a compaction-only slice');
 	assert.equal((periods.last30DaysStats as typeof today).contextPressure?.sessionsCompacted, 1);
 });
+
+test('usage analysis: a billing-only project slice (an exact charge, no tokens or turns) is not skipped as empty', async () => {
+	const { UsageStatsService } = await import('../../src/services/usageStatsService.js');
+	const proto = UsageStatsService.prototype as unknown as Record<string, (...args: unknown[]) => unknown>;
+	const fake = { _mergeContextPressure: () => { throw new Error('not an empty slice'); } };
+	const skip = (sliced: Record<string, unknown>) => proto.skipEmptyProjectSlice.call(fake, {}, { tokens: 0, interactions: 0, ...sliced }, 0);
+	assert.equal(skip({ copilotExactCostDollars: 0.25 }), false, 'its spend reaches sliceCountsInPeriod');
+	assert.equal(skip({}), true);
+});

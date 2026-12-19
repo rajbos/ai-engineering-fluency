@@ -46,7 +46,7 @@ import { mkdirPrivateSync, writePrivateTempFileSync } from './privateFsSync';
 //     rollups also spread undated turns by token share and split per-model cache tokens by their own days.
 // 33: Mistral Vibe desktop coordinator sessions (and the sessions they start) are split by day;
 //     Vibe sessions carry compactionCount.
-const CACHE_VERSION = 32;
+const CACHE_VERSION = 33;
 
 /**
  * Maximum number of entries to keep in the cache file. Real histories reach several thousand

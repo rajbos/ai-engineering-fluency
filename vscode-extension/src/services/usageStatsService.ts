@@ -1098,12 +1098,13 @@ export class UsageStatsService {
 	}
 
 	/**
-	 * True for a project slice with neither tokens nor turns. A compaction-only day
+	 * True for a project slice with no tokens, turns or exact charge. A compaction-only day
 	 * (applyDailyCompactions) still counts toward that period's context pressure, without adding a
-	 * session, turns or spend.
+	 * session, turns or spend. A billing-only slice (an exact charge on a day without tokens or
+	 * turns) is not empty: sliceCountsInPeriod keeps its spend.
 	 */
 	private skipEmptyProjectSlice(period: UsageAnalysisPeriod, sliced: SessionFileCache, tokens: number): boolean {
-		if (tokens > 0 || sliced.interactions > 0) { return false; }
+		if (tokens > 0 || sliced.interactions > 0 || (sliced.copilotExactCostDollars ?? 0) > 0) { return false; }
 		if ((sliced.compactionCount ?? 0) > 0) { this._mergeContextPressure(period, sliced); }
 		return true;
 	}

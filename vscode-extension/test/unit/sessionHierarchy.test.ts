@@ -255,3 +255,36 @@ test('session log viewer: a started Vibe session opened before Diagnostics gets 
 		});
 	} finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
+
+test('session log viewer: a nested coordinator gets its starter as parent; an explicit sub-session parent wins and is not a coordinator child', async () => {
+	const home = fs.mkdtempSync(path.join(os.tmpdir(), 'vibe-logreader-nested-'));
+	const write = (id: string, meta: Record<string, unknown>) => {
+		const dir = path.join(home, 'logs', 'session', 'unified', id);
+		fs.mkdirSync(dir, { recursive: true });
+		fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({ session_id: id, ...meta }));
+		return path.join(dir, 'meta.json');
+	};
+	try {
+		const a = 'eeee9999-0000-4000-8000-00000000000a';
+		const b = 'eeee9999-0000-4000-8000-00000000000b';
+		const c = 'eeee9999-0000-4000-8000-00000000000c';
+		const other = 'eeee9999-0000-4000-8000-0000000000d0';
+		const sub = 'eeee9999-0000-4000-8000-0000000000d1';
+		const aMeta = write(a, { title: 'Top', started_session_ids: [b] });
+		// B is a coordinator itself, and lists a session that is a sub-session of another one.
+		const bMeta = write(b, { title: 'Middle', started_session_ids: [c, sub] });
+		write(c, { title: 'Leaf' });
+		const otherMeta = write(other, { title: 'Other parent' });
+		const subMeta = write(sub, { title: 'Sub-session', parent_session_id: other });
+		await withVibeHome(home, async () => {
+			const host = { mistralVibe: new MistralVibeDataAccess() } as unknown as SessionLogReaderHost;
+			const reader = new SessionLogReader(host) as unknown as { withProjectMembership(d: SessionFileDetails): Promise<SessionFileDetails> };
+			const middle = await reader.withProjectMembership(detailsFor(bMeta, 'Middle'));
+			assert.equal(middle.project?.role, 'coordinator');
+			assert.deepEqual(middle.parentInfo, { uuid: a, name: 'Top', sessionFile: aMeta }, 'B shows the coordinator that started it');
+			assert.deepEqual(middle.childInfo?.map(ch => ch.uuid), [c], 'the sub-session of another session is not listed under B');
+			const opened = await reader.withProjectMembership(detailsFor(subMeta, 'Sub-session'));
+			assert.deepEqual(opened.parentInfo, { uuid: other, name: 'Other parent', sessionFile: otherMeta }, 'the explicit parent wins over the start link');
+		});
+	} finally { fs.rmSync(home, { recursive: true, force: true }); }
+});

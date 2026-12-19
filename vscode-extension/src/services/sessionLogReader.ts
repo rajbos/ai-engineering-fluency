@@ -34,7 +34,6 @@ import type {
 	ActualUsage,
 	ChatTurn,
 	ContextReferenceUsage,
-	CopilotProjectMembership,
 	CopilotProjectRecord,
 	ModelPricing,
 	SessionFileCache,
@@ -70,7 +69,7 @@ export interface SessionLogReaderHost {
 	/** Copilot app data.db access, for a session's Project membership when Diagnostics has not loaded it yet. */
 	readonly copilotAppData?: Pick<CopilotAppDataAccess, 'getProjectMemberships'>;
 	/** Mistral Vibe access, for a desktop coordinator session's project membership (src/vibeProjects.ts). */
-	readonly mistralVibe?: Pick<MistralVibeDataAccess, 'getProjectSources' | 'findSessionMetaById'>;
+	readonly mistralVibe?: Pick<MistralVibeDataAccess, 'getProjectSources' | 'findSessionMetaById' | 'getSessionIdentity' | 'getSessionMeta'>;
 	/** Claude Code projects, for a Claude Code session's project membership. */
 	readonly claudeCodeProjects?: Pick<ClaudeCodeProjectsAccess, 'get'>;
 }
@@ -215,23 +214,44 @@ export class SessionLogReader {
 			const sources = await this.host.mistralVibe.getProjectSources([details.file]);
 			const project = details.project ?? sources.memberships.get(sessionId);
 			if (!project) { return details; }
-			if (project.role === 'child') { return { ...details, project, ...await this.vibeCoordinatorParent(details, project) }; }
-			const record = sources.records.find(r => r.sessionId === sessionId);
-			return record ? { ...details, project, ...mergeProjectChildren(details, record) } : { ...details, project };
+			const parent = await this.vibeParent(details, sessionId, sources.records);
+			const record = project.role === 'coordinator' ? sources.records.find(r => r.sessionId === sessionId) : undefined;
+			const children = record ? mergeProjectChildren(details, { ...record, children: await this.ownVibeChildren(record) }) : {};
+			return { ...details, project, ...parent, ...children };
 		} catch {
 			return details;
 		}
 	}
 
 	/**
-	 * A started Vibe session's coordinator as its parent, when no parent is set yet: a sub-session's
-	 * own parent (from Diagnostics) wins. The coordinator is looked up beside the session first, so
-	 * one in the same WSL home links too.
+	 * A Vibe session's parent when none is set yet (Diagnostics has not run), whatever its project
+	 * role, so a nested coordinator (A started B, B started C) still shows A. An explicit sub-session
+	 * `parent_session_id` wins over start links, then the session's own `started_by_session_id`, then
+	 * a coordinator that lists it without a back-link. The parent is looked up beside the session
+	 * first, so one in the same (WSL) home links too.
 	 */
-	private async vibeCoordinatorParent(details: SessionFileDetails, project: CopilotProjectMembership): Promise<Pick<SessionFileDetails, 'parentInfo'>> {
-		if (details.parentInfo || project.projectSessionId === extractVibeUnifiedSessionId(details.file)) { return {}; }
-		const sessionFile = await this.host.mistralVibe?.findSessionMetaById(project.projectSessionId, details.file);
-		return { parentInfo: { uuid: project.projectSessionId, name: project.projectName, ...(sessionFile ? { sessionFile } : {}) } };
+	private async vibeParent(details: SessionFileDetails, sessionId: string, records: readonly CopilotProjectRecord[]): Promise<Pick<SessionFileDetails, 'parentInfo'>> {
+		const vibe = this.host.mistralVibe;
+		if (details.parentInfo || !vibe) { return {}; }
+		const identity = await vibe.getSessionIdentity(details.file);
+		const parentId = identity.parentSessionId ?? identity.startedBySessionId
+			?? records.find(r => r.sessionId !== sessionId && r.children.some(c => c.sessionId === sessionId))?.sessionId;
+		if (!parentId || parentId === sessionId) { return {}; }
+		const sessionFile = await vibe.findSessionMetaById(parentId, details.file);
+		const name = records.find(r => r.sessionId === parentId)?.name ?? (sessionFile ? (await vibe.getSessionMeta(sessionFile)).title : undefined) ?? parentId;
+		return { parentInfo: { uuid: parentId, name, ...(sessionFile ? { sessionFile } : {}) } };
+	}
+
+	/** A coordinator's started sessions, without those whose explicit sub-session parent is another session. */
+	private async ownVibeChildren(record: CopilotProjectRecord): Promise<CopilotProjectRecord['children']> {
+		const vibe = this.host.mistralVibe;
+		if (!vibe) { return record.children; }
+		const keep = await Promise.all(record.children.map(async child => {
+			if (!child.sessionFile) { return true; }
+			const parent = (await vibe.getSessionIdentity(child.sessionFile)).parentSessionId;
+			return !parent || parent === record.sessionId;
+		}));
+		return record.children.filter((_, i) => keep[i]);
 	}
 
 	/**

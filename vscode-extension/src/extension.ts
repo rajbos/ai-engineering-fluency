@@ -263,7 +263,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	// the day's share when the winning total's model mix differs from the records'.
 	// v101: Mistral Vibe desktop coordinator sessions (and the sessions they start) are split by day,
 	// and Vibe sessions count their context compactions; cached entries would keep one day and none.
-	private static readonly CACHE_VERSION = 100;
+	private static readonly CACHE_VERSION = 101;
 
 	/** The open panel of each view. */
 	readonly panels: PanelSlots = {};
