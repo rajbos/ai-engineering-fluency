@@ -288,17 +288,20 @@ totalTokens: nonNegativeNumber(rec.totalTokens),
 return Object.values(out).some(v => v !== undefined) ? out : undefined;
 }
 
+/** The delta ops of one journal line when it is a projection_delta record, else none. */
+private projectionDeltaOps(line: string): VibeUnifiedDeltaOp[] {
+let rec: VibeUnifiedJournalRecord;
+try { rec = JSON.parse(line); } catch { return []; }
+return rec?.type === 'projection_delta' && Array.isArray(rec.payload?.delta) ? rec.payload.delta : [];
+}
+
 /**
  * Latest non-null set_envelope `tokenUsage` and `contextUsage` in one journal record, if any.
  * Pre-filtered as text so records without either key are not parsed.
  */
 private envelopeUsageFromRecord(line: string): { tokenUsage?: VibeUnifiedContextUsage; contextUsage?: VibeUnifiedContextUsage } {
 const out: { tokenUsage?: VibeUnifiedContextUsage; contextUsage?: VibeUnifiedContextUsage } = {};
-if (!line.includes('Usage"')) { return out; }
-let rec: VibeUnifiedJournalRecord;
-try { rec = JSON.parse(line); } catch { return out; }
-if (rec?.type !== 'projection_delta' || !Array.isArray(rec.payload?.delta)) { return out; }
-const ops = rec.payload.delta;
+const ops = line.includes('Usage"') ? this.projectionDeltaOps(line) : [];
 for (let j = ops.length - 1; j >= 0 && !(out.tokenUsage && out.contextUsage); j--) {
 const op = ops[j];
 if (op?.op !== 'set_envelope') { continue; }
