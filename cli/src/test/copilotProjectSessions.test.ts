@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as path from 'path';
 
-import { calculateRecentSessionSummaries, calculateUsageAnalysisStats } from '../helpers';
+import { calculateDetailedStats, calculateRecentSessionSummaries, calculateUsageAnalysisStats } from '../helpers';
 import { disableCache } from '../cliCache';
 import { dailyRollupsFromCliData, emptyCopilotProjectSources, hasCopilotCliSessionId, hasProjectSessionId } from '../copilotProjectSessions';
 import type { CopilotProjectMembership, CopilotProjectRecord } from '../../../src/types';
@@ -196,4 +196,37 @@ test('dailyRollupsFromCliData: counted turns keep a day without tokens; dated co
 	assert.equal(rollups['2026-11-02'].compactions, 1);
 	assert.equal(rollups['2026-11-05'].compactions, 2);
 	assert.equal(Object.values(rollups).reduce((s, r) => s + r.interactions, 0), 1);
+});
+
+test('a Vibe coordinator with a prompt today and model work long ago: today keeps the turn in every view', async () => {
+	disableCache();
+	const vibeHome = path.join(fakeHome, '.vibe-prompt-only');
+	const previous = process.env.VIBE_HOME;
+	process.env.VIBE_HOME = vibeHome;
+	try {
+		const today = new Date(); today.setHours(12, 0, 0, 0);
+		const old = new Date(today.getTime() - 100 * 86_400_000);
+		// Both turns have their answer on the old day; today only has a new prompt (no answer yet).
+		const coord = writeVibeSession(vibeHome, VIBE_COORD, { title: 'Vibe plan', started_session_ids: [VIBE_CHILD] }, [old], 4_000);
+		const chunk = path.join(path.dirname(coord), 'chunks', 'c1.json');
+		const entries = JSON.parse(fs.readFileSync(chunk, 'utf8')) as unknown[];
+		entries.push({ id: 'late-prompt', type: 'message', role: 'user', source: 'turn_start', createdAt: today.getTime(), content: [{ type: 'text', text: 'and now?' }] });
+		fs.writeFileSync(chunk, JSON.stringify(entries));
+		const child = writeVibeSession(vibeHome, VIBE_CHILD, { title: 'Vibe child', started_by_session_id: VIBE_COORD }, [old], 1_000);
+
+		const rows = await calculateRecentSessionSummaries([coord, child], 'last90');
+		const row = rows.find(r => r.filePath === coord);
+		assert.ok(row, 'listed although its token day is outside the look-back');
+		assert.equal(row.interactions, 1);
+		assert.equal(row.totalTokens, 0);
+
+		const usage = await calculateUsageAnalysisStats([coord, child]);
+		assert.equal(usage.today.sessions, 1, 'the turn-only slice counts in Today');
+
+		const detailed = await calculateDetailedStats([coord, child]);
+		assert.equal(detailed.today.sessions, 1, 'Detailed Stats keep the prompt-only day');
+		assert.equal(detailed.today.tokens, 0);
+	} finally {
+		if (previous === undefined) { delete process.env.VIBE_HOME; } else { process.env.VIBE_HOME = previous; }
+	}
 });

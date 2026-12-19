@@ -242,11 +242,12 @@ export function projectSliceRow(
  */
 function mergeProjectSlice(
 	file: string, sliced: SessionFileCache, editor: string, period: UsageAnalysisPeriod,
-	modelPricing: { [key: string]: ModelPricing }, countDelegation: boolean,
+	modelPricing: { [key: string]: ModelPricing }, countDelegation: boolean, countsAsSession: boolean,
 ): { counted: boolean; delegation: boolean } {
 	const tokens = (sliced.actualTokens ?? 0) > 0 ? sliced.actualTokens! : sliced.tokens;
-	if (!sessionContributesToTotals({ tokens, interactions: sliced.interactions, file })) { return { counted: false, delegation: false }; }
-	const counted = sessionCountsAsSession({ tokens, interactions: sliced.interactions, file });
+	// A slice may hold only the prompt (turns, no tokens) or only the answer (tokens, no turns).
+	if (tokens <= 0 && sliced.interactions <= 0) { return { counted: false, delegation: false }; }
+	const counted = countsAsSession;
 	const analysis = sliced.usageAnalysis!;
 	const attribution = resolveSessionTaskAttribution(analysis);
 	mergeUsageAnalysis(period, analysis, editor);
@@ -271,11 +272,16 @@ export function mergeProjectSessionIntoPeriods(
 ): { countedInLast30: boolean; delegations: number } {
 	let countedInLast30 = false;
 	let delegations = 0;
+	// Eligibility is the whole session's (src/sessionCounting.ts), not each slice's.
+	const wholeTokens = (cache.actualTokens ?? 0) > 0 ? cache.actualTokens! : cache.tokens;
+	const whole = { tokens: wholeTokens, interactions: cache.interactions, file };
+	if (!sessionContributesToTotals(whole)) { return { countedInLast30, delegations }; }
+	const countsAsSession = sessionCountsAsSession(whole);
 	for (const [key, { period, window }] of Object.entries(periods) as [keyof CliProjectPeriods, CliProjectPeriods[keyof CliProjectPeriods]][]) {
 		const slice = sliceSessionToWindow(cache, window);
 		if (!slice) { continue; }
 		const last30 = key === 'last30Days';
-		const merged = mergeProjectSlice(file, sessionDataForSlice(cache, slice), editor, period, modelPricing, last30);
+		const merged = mergeProjectSlice(file, sessionDataForSlice(cache, slice), editor, period, modelPricing, last30, countsAsSession);
 		if (last30 && merged.counted) { countedInLast30 = true; }
 		if (merged.delegation) { delegations++; }
 	}

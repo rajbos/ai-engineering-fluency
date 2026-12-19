@@ -728,8 +728,9 @@ export async function calculateDetailedStats(
 			continue;
 		}
 
-		// Skip sessions that have no relevant days (all older than last month)
-		const hasRelevantDay = Object.keys(data.dailyFractions).some(k => k >= lastMonthStartKey);
+		// Skip sessions that have no relevant days (all older than last month); a day with counted
+		// turns but no token share (a prompt answered the next day) is a relevant day too.
+		const hasRelevantDay = [...Object.keys(data.dailyFractions), ...Object.keys(data.dailyInteractions ?? {})].some(k => k >= lastMonthStartKey);
 		if (!hasRelevantDay) { continue; }
 
 		// Accumulate per-period fractions from the session's daily breakdown
@@ -749,10 +750,15 @@ export async function calculateDetailedStats(
 		const turnsWhere = (inPeriod: (dateKey: string) => boolean): number | undefined => data.dailyInteractions
 			? Object.entries(data.dailyInteractions).reduce((sum, [dateKey, n]) => sum + (inPeriod(dateKey) ? n : 0), 0)
 			: undefined;
-		if (todayFrac > 0) { aggregateIntoPeriod(periods.today, data, todayFrac, turnsWhere(k => k === todayKey)); }
-		if (monthFrac > 0) { aggregateIntoPeriod(periods.month, data, monthFrac, turnsWhere(k => k >= monthStartKey)); }
-		if (lastMonthFrac > 0) { aggregateIntoPeriod(periods.lastMonth, data, lastMonthFrac, turnsWhere(k => k >= lastMonthStartKey && k < monthStartKey)); }
-		if (last30DaysFrac > 0) { aggregateIntoPeriod(periods.last30Days, data, last30DaysFrac, turnsWhere(k => k >= last30DaysStartKey)); }
+		// A period with turns but no token share still gets the session, with its turns and no tokens.
+		const addPeriod = (period: PeriodStats, fraction: number, inPeriod: (dateKey: string) => boolean): void => {
+			const turns = turnsWhere(inPeriod);
+			if (fraction > 0 || (turns ?? 0) > 0) { aggregateIntoPeriod(period, data, fraction, turns); }
+		};
+		addPeriod(periods.today, todayFrac, k => k === todayKey);
+		addPeriod(periods.month, monthFrac, k => k >= monthStartKey);
+		addPeriod(periods.lastMonth, lastMonthFrac, k => k >= lastMonthStartKey && k < monthStartKey);
+		addPeriod(periods.last30Days, last30DaysFrac, k => k >= last30DaysStartKey);
 	}
 
 	// Compute derived stats
@@ -832,8 +838,8 @@ export async function calculateRecentSessionSummaries(
 			const { analysis } = await analyzeSessionUsageShared(file, version);
 			const data = await processSessionFileAtVersion(file, false, version);
 			if (!data || data.interactions <= 0) { continue; }
-			const dayKey = lastActiveDayKey(Object.keys(data.dailyFractions).filter(k => (data.dailyFractions[k] ?? 0) > 0)) ?? toLocalDayKey(activeAt);
-			if (dayKey < startKey) { continue; }
+			// Project sessions first: their slice keeps turn-only days (a prompt whose answer came
+			// later), which the token-fraction day key below does not see.
 			const project = projectMembershipFor(file, projects.memberships);
 			const cache = project ? projectSessionCache(data, analysis) : undefined;
 			if (project && cache && canSliceSession(cache)) {
@@ -843,6 +849,8 @@ export async function calculateRecentSessionSummaries(
 				if (row) { projectRows.push({ row, interactions: row.interactions }); }
 				continue;
 			}
+			const dayKey = lastActiveDayKey(Object.keys(data.dailyFractions).filter(k => (data.dailyFractions[k] ?? 0) > 0)) ?? toLocalDayKey(activeAt);
+			if (dayKey < startKey) { continue; }
 			items.push({ activityKey: dayKey, interactions: data.interactions, value: buildSessionListSummary(file, data, analysis, activeAt) });
 		} catch {
 			// Skip files that can't be processed

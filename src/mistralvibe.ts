@@ -235,6 +235,8 @@ export class MistralVibeDataAccess {
 
 /** Unified-store meta.json files the host discovered outside this Vibe home (running WSL distros). */
 private readonly extraSessionFiles = new Set<string>();
+/** Vibe homes other than this one whose sessions were added to `extraSessionFiles`. */
+private readonly scannedForeignRoots = new Set<string>();
 /** The last project sources built, reused by the per-session gate for a short while. */
 private projectSnapshot: { at: number; sources: Promise<VibeProjectSources> } | undefined;
 
@@ -382,6 +384,7 @@ private async isProjectMember(metaJsonPath: string, meta: unknown): Promise<bool
 if (isVibeProjectSession(meta)) { return true; }
 const id = extractVibeUnifiedSessionId(metaJsonPath);
 if (id === null) { return false; }
+await this.includeSessionHome(metaJsonPath);
 if (!this.projectSnapshot || Date.now() - this.projectSnapshot.at > PROJECT_SNAPSHOT_TTL_MS) {
 	this.projectSnapshot = { at: Date.now(), sources: this.buildProjectSources() };
 }
@@ -390,6 +393,27 @@ try {
 } catch {
 	return false;
 }
+}
+
+/**
+ * When a session lives in another Vibe home than this one (a WSL distro's, as the host discovered
+ * it), add that home's unified-store sessions to the project sources once, so its links resolve in
+ * whichever instance parses it (the CLI's adapters, the extension's analysis workers) without the
+ * host having to seed each instance first. The home is the session's own path, already vetted by
+ * the host's discovery; nothing else is scanned.
+ */
+private async includeSessionHome(metaJsonPath: string): Promise<void> {
+let root = metaJsonPath;
+for (let i = 0; i < 5; i++) { root = path.dirname(root); } // meta.json → <id> → unified → session → logs → home
+const key = normalizePathForComparison(root);
+if (key === normalizePathForComparison(this.getVibeHomeDir()) || this.scannedForeignRoots.has(key)) { return; }
+this.scannedForeignRoots.add(key);
+try {
+	for (const file of await discoverVibeSessionsInRoot(root)) {
+		if (extractVibeUnifiedSessionId(file) !== null) { this.extraSessionFiles.add(file); }
+	}
+} catch { /* unreadable home: only the host-provided files count */ }
+this.projectSnapshot = undefined;
 }
 
 /**

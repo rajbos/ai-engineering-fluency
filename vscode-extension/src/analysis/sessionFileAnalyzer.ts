@@ -630,7 +630,20 @@ function computeFallbackDailyRollup(
 	} catch { /* ignore */ }
 }
 
+/** The session's per-day rollups, with its dated compactions (when the adapter dates them) on their days. */
 function computeDailyRollups(
+	sessionMeta: SessionMeta,
+	tokenResult: TokenResult,
+	modelUsage: ModelUsage,
+	interactions: number,
+	taskAttribution: SessionTaskAttribution,
+): { dailyRollups: DailyRollups; totalInteractions: number } {
+	const result = splitSessionByDay(sessionMeta, tokenResult, modelUsage, interactions, taskAttribution);
+	applyDailyCompactions(result.dailyRollups, sessionMeta.dailyCompactions);
+	return result;
+}
+
+function splitSessionByDay(
 	sessionMeta: SessionMeta,
 	tokenResult: TokenResult,
 	modelUsage: ModelUsage,
@@ -647,12 +660,10 @@ function computeDailyRollups(
 	// Prefer pre-computed fractions from ecosystem adapters (e.g. getDailyFractions()),
 	// which have accurate per-request timestamps. Fall back to dailyInteractions counts.
 	if (sessionMeta.dailyFractions && Object.keys(sessionMeta.dailyFractions).length > 0) {
-		if (Object.keys(sessionMeta.dailyInteractions).length > 0) {
-			const split = computeRollupsFromFractionsAndTurns(sessionMeta.dailyFractions, sessionMeta.dailyInteractions, tokenResult, modelUsage, totalNanoAiu, taskCategoryShares, primaryTaskCategory);
-			applyDailyCompactions(split.dailyRollups, sessionMeta.dailyCompactions);
-			return split;
-		}
-		return computeRollupsFromFractions(sessionMeta.dailyFractions, tokenResult, modelUsage, interactions, totalNanoAiu, taskCategoryShares, primaryTaskCategory);
+		const split = Object.keys(sessionMeta.dailyInteractions).length > 0
+			? computeRollupsFromFractionsAndTurns(sessionMeta.dailyFractions, sessionMeta.dailyInteractions, tokenResult, modelUsage, totalNanoAiu, taskCategoryShares, primaryTaskCategory)
+			: computeRollupsFromFractions(sessionMeta.dailyFractions, tokenResult, modelUsage, interactions, totalNanoAiu, taskCategoryShares, primaryTaskCategory);
+		return split;
 	}
 
 	const dailyInteractionMap = sessionMeta.dailyInteractions;

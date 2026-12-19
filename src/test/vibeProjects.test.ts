@@ -248,6 +248,15 @@ test('getProjectSources: sessions the host found outside the Vibe home (WSL) are
 			assert.deepEqual(records[0].children.map(c => c.sessionId), [CHILD_B]);
 			assert.equal((await da.getProjectSources()).records.length, 1, 'remembered for later calls');
 			assert.deepEqual(await da.getProjectDailyFractions(path.join(childDir, 'meta.json')), { [toLocalDayKey(new Date(noon('2026-11-07')))]: 1 });
+			// A fresh instance (the CLI's adapters, an extension worker) that was never given the
+			// host's files still resolves a session in another Vibe home from that home itself.
+			const coordDir = path.join(elsewhere, '.vibe', 'logs', 'session', 'unified', LONE);
+			fs.mkdirSync(path.join(coordDir, 'chunks'), { recursive: true });
+			fs.writeFileSync(path.join(coordDir, 'meta.json'), JSON.stringify({ session_id: LONE, title: 'Remote coordinator' }));
+			fs.writeFileSync(path.join(coordDir, 'chunks', 'c1.json'), JSON.stringify([entry('effect', '2026-11-06')]));
+			fs.writeFileSync(path.join(childDir, 'meta.json'), JSON.stringify({ session_id: CHILD_B, title: 'Remote', started_by_session_id: LONE }));
+			const fresh = new MistralVibeDataAccess();
+			assert.deepEqual(await fresh.getProjectDailyFractions(path.join(coordDir, 'meta.json')), { [toLocalDayKey(new Date(noon('2026-11-06')))]: 1 }, 'coordinator known only from a back-link in its own home');
 		});
 	} finally {
 		fs.rmSync(elsewhere, { recursive: true, force: true });

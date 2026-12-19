@@ -171,6 +171,13 @@ export interface ImportedSessionParse {
 	/** Successful automatic context compactions (Copilot CLI); absent when none. */
 	compactionCount?: number;
 	/**
+	 * Turns per day, when the rollups' turns do not follow their tokens (a Vibe project session: a
+	 * prompt on one day answered on the next); `dailyFractions` are then token shares.
+	 */
+	dailyInteractions?: Record<string, number>;
+	/** Compactions per day, when the rollups date them. */
+	dailyCompactions?: Record<string, number>;
+	/**
 	 * Set when the entry's view attributes can stand as they are: the extension looked up and found
 	 * the session's repository. A session it found none for is left to the desktop's own (cheap) pass,
 	 * which may resolve one the extension did not.
@@ -200,6 +207,26 @@ export function dailyFractionsFromRollups(rollups: unknown, fallbackDate: Date):
 		}
 	}
 	return { [toLocalDayKey(fallbackDate)]: 1 };
+}
+
+/**
+ * The rollups' dated turns and compactions, kept only where the token fractions cannot carry them:
+ * turns when some day's turns and tokens disagree (one has a count, the other none), compactions
+ * when the rollups date any. Empty for every other session, which splits its turns by fraction.
+ */
+export function dailyEventsFromRollups(rollups: unknown): Pick<ImportedSessionParse, 'dailyInteractions' | 'dailyCompactions'> {
+	if (!isRecord(rollups)) { return {}; }
+	const days = Object.entries(rollups).filter((entry): entry is [string, DailyRollupEntry] => /^\d{4}-\d{2}-\d{2}$/.test(entry[0]) && isRecord(entry[1]));
+	const turns = (r: DailyRollupEntry) => (isCount(r.interactions) ? r.interactions : 0);
+	const tokens = (r: DailyRollupEntry) => (isCount(r.tokens) ? r.tokens : 0);
+	const out: Pick<ImportedSessionParse, 'dailyInteractions' | 'dailyCompactions'> = {};
+	if (days.some(([, r]) => (turns(r) > 0) !== (tokens(r) > 0))) {
+		out.dailyInteractions = Object.fromEntries(days.filter(([, r]) => turns(r) > 0).map(([day, r]) => [day, turns(r)]));
+	}
+	if (days.some(([, r]) => isCount(r.compactions))) {
+		out.dailyCompactions = Object.fromEntries(days.filter(([, r]) => isCount(r.compactions) && r.compactions! > 0).map(([day, r]) => [day, r.compactions!]));
+	}
+	return out;
 }
 
 /**
@@ -237,6 +264,7 @@ export function convertExtensionSessionEntry(entry: SessionFileCache, lastModifi
 		...sessionLocFromUsageAnalysis(usageAnalysis),
 		...(subAgentCalls > 0 ? { subAgentCalls } : {}),
 		...importedCompactions(entry),
+		...dailyEventsFromRollups(entry.dailyRollups),
 		usageAnalysis: toEfficiencySessionAnalysis(usageAnalysis),
 		...(entry.repositoryResolved === true && typeof entry.repository === 'string' && entry.repository ? { viewAttributesResolved: true as const } : {}),
 	};

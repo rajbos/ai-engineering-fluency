@@ -1027,6 +1027,12 @@ export class UsageStatsService {
 		todaySessionsList: TodaySessionSummary[],
 	): void {
 		const { sessionFile } = r;
+		// Eligibility is the whole session's: a slice may hold only the prompt (turns, no tokens) or
+		// only the answer (tokens, no turns), and each part still counts in its period.
+		const wholeTokens = (r.sessionData.actualTokens ?? 0) > 0 ? r.sessionData.actualTokens! : r.sessionData.tokens;
+		const whole = { tokens: wholeTokens, interactions: r.sessionData.interactions, file: sessionFile };
+		if (!sessionContributesToTotals(whole)) { return; }
+		const counts = Number(sessionCountsAsSession(whole));
 		const windows: { period: UsageAnalysisPeriod; window: DayKeyWindow; last30?: true; today?: true }[] = [
 			{ period: periods.last30DaysStats, window: { startKey: periods.last30DaysUtcStartKey }, last30: true },
 			{ period: periods.monthStats, window: { startKey: periods.monthUtcStartKey } },
@@ -1038,8 +1044,7 @@ export class UsageStatsService {
 			if (!slice) { continue; }
 			const sliced = sessionDataForSlice(r.sessionData, slice);
 			const tokens = (sliced.actualTokens ?? 0) > 0 ? sliced.actualTokens! : sliced.tokens;
-			if (!sessionContributesToTotals({ tokens, interactions: sliced.interactions, file: sessionFile })) { continue; }
-			const counts = Number(sessionCountsAsSession({ tokens, interactions: sliced.interactions, file: sessionFile }));
+			if (tokens <= 0 && sliced.interactions <= 0) { continue; }
 			const analysis = sliced.usageAnalysis || this.buildDefaultSessionAnalysis();
 			period.sessions += counts;
 			this.mergeUsageAnalysis(period, analysis, sessionFile);

@@ -68,3 +68,40 @@ test('analyzeSessionFile: a Vibe project session takes its turns and compactions
 		fs.rmSync(home, { recursive: true, force: true });
 	}
 });
+
+test('analyzeSessionFile: dated compactions are kept when a project session has no dated turns', async () => {
+	const home = fs.mkdtempSync(path.join(os.tmpdir(), 'vibe-rollups-'));
+	const previous = process.env.VIBE_HOME;
+	process.env.VIBE_HOME = home;
+	try {
+		const dir = path.join(home, 'logs', 'session', 'unified', COORD);
+		fs.mkdirSync(path.join(dir, 'journal'), { recursive: true });
+		fs.mkdirSync(path.join(dir, 'chunks'));
+		fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({ session_id: COORD, config: { active_model: 'mistral-medium-3-5' }, title: 'Plan', started_session_ids: [CHILD] }));
+		// Model work and compactions, but the user turn carries no date.
+		fs.writeFileSync(path.join(dir, 'chunks', 'c1.json'), JSON.stringify([
+			{ id: 'u1', type: 'message', role: 'user', source: 'turn_start', content: [{ type: 'text', text: 'go' }] },
+			{ id: 'a1', type: 'message', role: 'assistant', createdAt: noon('2026-11-02'), content: [{ type: 'text', text: 'x' }] },
+			{ id: 'k1', type: 'checkpoint', kind: 'compaction', createdAt: noon('2026-11-02') },
+			{ id: 'a2', type: 'message', role: 'assistant', createdAt: noon('2026-11-05'), content: [{ type: 'text', text: 'y' }] },
+		]));
+		const usage = { inputTokens: 900, outputTokens: 100, cachedInputTokens: 0, totalTokens: 1000 };
+		fs.writeFileSync(path.join(dir, 'journal', '0000000000000001.jsonl'), JSON.stringify({ type: 'projection_delta', payload: { delta: [{ op: 'set_envelope', state: { session: { contextUsage: usage } } }] } }) + '\n');
+		const deps: SessionAnalyzerDeps = {
+			warn: () => undefined,
+			ecosystems: [new MistralVibeAdapter(new MistralVibeDataAccess())],
+			tokenEstimators: tokenEstimatorsData.estimators as Record<string, TokenEstimator>,
+			modelPricing: modelPricingData.pricing as { [key: string]: ModelPricing },
+			toolNameMap: toolNamesData as { [key: string]: string },
+		};
+		const file = path.join(dir, 'meta.json');
+		const stat = fs.statSync(file);
+		const cache = await analyzeSessionFile(deps, file, stat.mtimeMs, stat.size);
+		assert.equal(cache.dailyRollups![day('2026-11-02')].compactions, 1);
+		const recent = sliceSessionToWindow(cache, { startKey: day('2026-11-05') })!;
+		assert.equal(sessionDataForSlice(cache, recent).compactionCount, undefined, 'the compaction was before the window');
+	} finally {
+		if (previous === undefined) { delete process.env.VIBE_HOME; } else { process.env.VIBE_HOME = previous; }
+		fs.rmSync(home, { recursive: true, force: true });
+	}
+});
