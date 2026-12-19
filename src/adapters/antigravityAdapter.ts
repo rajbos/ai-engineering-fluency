@@ -46,7 +46,7 @@ return this.antigravity.countAntigravityInteractions(sessionFile);
 }
 
 async getModelUsage(sessionFile: string): Promise<ModelUsage> {
-return this.antigravity.getAntigravityModelUsage(sessionFile);
+return this.antigravity.getAntigravityModelUsage(sessionFile, this.estimateTokens);
 }
 
 async getMeta(sessionFile: string): Promise<{

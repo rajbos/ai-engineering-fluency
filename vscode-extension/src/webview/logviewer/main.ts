@@ -1491,7 +1491,7 @@ ${logviewerSearchBarHtml(data)}
 
 <div class="turns-list">
 ${data.turns.length > 0 
-? data.turns.map(turn => renderTurnCard(turn, data.editorName === 'JetBrains', data.editorName === 'Antigravity' && !data.actualTokens, data.editorName === 'Cursor', data.editorName === 'Eclipse')).join('')
+? data.turns.map(turn => renderTurnCard(turn, data.editorName === 'JetBrains', data.editorName === 'Antigravity' && !turn.actualUsage, data.editorName === 'Cursor', data.editorName === 'Eclipse')).join('')
 : '<div class="empty-state">No chat turns found in this session.</div>'
 }
 </div>

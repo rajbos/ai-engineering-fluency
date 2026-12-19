@@ -385,27 +385,38 @@ return { sessionId, userEntries, modelEntries, allEntries, parentSessionId };
  * Token totals for a session. Each model call with API-reported counts contributes
  * those counts; a call without them (older transcripts, or the part of a session
  * written before an Antigravity upgrade) contributes a text estimate, as does the
- * prompt of a turn with no reported call. `actual` is true only when every model
- * response carries counts, so a partly recorded session is never presented as actual.
+ * prompt of a turn whose model responses have no counts. `actual` is true only when
+ * nothing in the total is an estimate.
+ *
+ * A prompt with no model call after it (still running, or cancelled) used no API
+ * tokens: it adds nothing when the session records counts. Older sessions without any
+ * counts keep estimating it, as before.
+ *
  * Thinking tokens are estimated from the thinking text of calls WITHOUT counts only.
  * Recorded calls carry no separate thinking count, and summaries add `thinkingTokens`
  * on top of output, so estimating them there would count thinking twice.
+ *
+ * `estimatedInput` / `estimatedOutput` (thinking included) split the estimated part.
  */
 async estimateTokensFromAntigravitySession(
 filePath: string,
 estimateTokens: (text: string, model?: string) => number
-): Promise<{ tokens: number; thinkingTokens: number; actual: boolean }> {
+): Promise<{ tokens: number; thinkingTokens: number; actual: boolean; estimatedInput: number; estimatedOutput: number }> {
 const session = await this.readAntigravitySession(filePath);
-let tokens = 0;
+const sessionRecorded = session.modelEntries.some(hasReportedTokens);
+let reportedTotal = 0;
+let estimatedInput = 0;
+let estimatedOutput = 0;
 let thinkingTokens = 0;
-let anyReported = false;
-let allReported = true;
 let pendingPrompt = 0;
 let turnReported = false;
+let turnUnreported = false;
 const closeTurn = (): void => {
-if (!turnReported) { tokens += pendingPrompt; }
+// A turn with any recorded call has its prompt inside input_tokens already.
+if (!turnReported && (turnUnreported || !sessionRecorded)) { estimatedInput += pendingPrompt; }
 pendingPrompt = 0;
 turnReported = false;
+turnUnreported = false;
 };
 
 for (const entry of session.allEntries) {
@@ -417,19 +428,25 @@ continue;
 if (entry.source !== 'MODEL') { continue; }
 if (hasReportedTokens(entry)) {
 const t = reportedTokens(entry);
-tokens += t.input + t.output;
-anyReported = true;
+reportedTotal += t.input + t.output;
 turnReported = true;
 } else if (entry.type === 'PLANNER_RESPONSE') {
-allReported = false;
+turnUnreported = true;
 const thinking = entry.thinking ? estimateTokens(entry.thinking) : 0;
 thinkingTokens += thinking;
-tokens += (entry.content ? estimateTokens(entry.content) : 0) + thinking;
+estimatedOutput += (entry.content ? estimateTokens(entry.content) : 0) + thinking;
 }
 }
 closeTurn();
 
-return { tokens, thinkingTokens, actual: anyReported && allReported };
+const estimated = estimatedInput + estimatedOutput;
+return {
+tokens: reportedTotal + estimated,
+thinkingTokens,
+actual: sessionRecorded && estimated === 0,
+estimatedInput,
+estimatedOutput,
+};
 }
 
 /**
@@ -441,14 +458,29 @@ return session.userEntries.length;
 }
 
 /**
- * Per-model token usage from the API-reported counts.
+ * Per-model token usage from the API-reported counts. With `estimateTokens`, a partly
+ * recorded session also gets its estimated part under `unknown`.
  * Older transcripts have no model name or token data — returns empty.
  */
-async getAntigravityModelUsage(filePath: string): Promise<ModelUsage> {
+async getAntigravityModelUsage(
+filePath: string,
+estimateTokens?: (text: string, model?: string) => number
+): Promise<ModelUsage> {
 const session = await this.readAntigravitySession(filePath);
 const modelUsage: ModelUsage = {};
 for (const entry of session.modelEntries) {
 if (hasReportedTokens(entry)) { addReportedUsage(modelUsage, entry); }
+}
+// A partly recorded session: the estimated part goes under `unknown`, so the per-model
+// sum equals the session total and reconciliation never scales the recorded counts.
+if (estimateTokens && Object.keys(modelUsage).length > 0) {
+const { estimatedInput, estimatedOutput } = await this.estimateTokensFromAntigravitySession(filePath, estimateTokens);
+if (estimatedInput + estimatedOutput > 0) {
+const unknown = modelUsage['unknown'] ?? { inputTokens: 0, outputTokens: 0, sessions: 0 };
+unknown.inputTokens += estimatedInput;
+unknown.outputTokens += estimatedOutput;
+modelUsage['unknown'] = unknown;
+}
 }
 return modelUsage;
 }

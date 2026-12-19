@@ -10,7 +10,7 @@ import { getEditorTypeFromPath } from '../workspaceHelpers';
 import type { UsageAnalysisAdapterContext } from '../ecosystemAdapter';
 import { attachEstimatedTurnCosts, calculateEstimatedCost } from '../tokenEstimation';
 import { getModelDisplayName, getModelLookupCandidates } from '../webview/shared/modelUtils';
-import { computeSessionTotalTokens } from '../statsHelpers';
+import { computeSessionTotalTokens, reconcileModelUsageToActualTokens } from '../statsHelpers';
 import type { ModelPricing } from '../types';
 import modelPricingData from '../modelPricing.json';
 
@@ -250,6 +250,38 @@ test('mixed transcript: unrecorded calls keep their estimate and the session is 
 		assert.equal(actualTokens, undefined);
 		assert.equal(turns[0].actualUsage, undefined);
 		assert.deepEqual(turns[1].actualUsage, { promptTokens: 1000, completionTokens: 70 });
+
+		// The estimated part sits under `unknown`, so the per-model sum is the session total and
+		// the analyzer's reconciliation leaves the recorded model's counts untouched.
+		const usage = await new AntigravityAdapter(da, countChars).getModelUsage(file);
+		assert.deepEqual(usage['gemini-helium-high'], { inputTokens: 1000, outputTokens: 70, cachedReadTokens: 600, sessions: 0 });
+		assert.deepEqual(usage['unknown'], { inputTokens: 'hello there'.length, outputTokens: 'Hi! How can I help?'.length + 'greeting'.length, sessions: 0 });
+		assert.deepEqual(reconcileModelUsageToActualTokens(usage, tokens.tokens), usage);
+	} finally { brain.cleanup(); }
+});
+
+test('unanswered final prompt in a recorded session: adds nothing and the session stays actual', async () => {
+	const brain = makeBrain('antigravity', { [PARENT]: [...parentEntries, userInput(7, 'one more thing')] });
+	try {
+		const da = new AntigravityDataAccess();
+		const file = brain.transcript(PARENT);
+		const tokens = await da.estimateTokensFromAntigravitySession(file, countChars);
+		assert.equal(tokens.tokens, 3930);
+		assert.equal(tokens.actual, true);
+		const { turns, actualTokens } = await da.buildAntigravityTurns(file);
+		assert.equal(turns.length, 3);
+		assert.equal(turns[2].actualUsage, undefined);
+		assert.equal(actualTokens, 3930);
+		assert.equal(Object.hasOwn(await new AntigravityAdapter(da, countChars).getModelUsage(file), 'unknown'), false);
+	} finally { brain.cleanup(); }
+});
+
+test('legacy session: an unanswered prompt is still estimated, as before', async () => {
+	const brain = makeBrain('antigravity', { [LEGACY]: [...legacyEntries, userInput(2, 'are you there')] });
+	try {
+		const tokens = await new AntigravityDataAccess().estimateTokensFromAntigravitySession(brain.transcript(LEGACY), countChars);
+		assert.equal(tokens.tokens, 'hello there'.length + 'Hi! How can I help?'.length + 'greeting'.length + 'are you there'.length);
+		assert.equal(tokens.actual, false);
 	} finally { brain.cleanup(); }
 });
 
