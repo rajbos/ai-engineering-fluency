@@ -86,8 +86,10 @@ function recordsMatchModels(sessionUsage: ModelUsage, recorded: Record<string, M
 	for (const model of models) {
 		const session = modelTokens(sessionUsage, model);
 		const rec = Object.hasOwn(recorded, model) ? recorded[model] : NO_TOKENS;
-		// Input and output separately: a different input/output mix would also move tokens between days.
+		// Each part separately: a different input/output or cache mix would also move tokens between
+		// days, since the matched split places each part by its own recorded days.
 		if (!closeEnough(session.input, rec.input) || !closeEnough(session.output, rec.output)) { return false; }
+		if (!closeEnough(session.cacheRead, rec.cacheRead) || !closeEnough(session.cacheWrite, rec.cacheWrite)) { return false; }
 	}
 	return true;
 }

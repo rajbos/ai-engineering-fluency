@@ -224,3 +224,20 @@ test('allocateTurnsByShare: whole turns that add up to the total', () => {
 	assert.deepEqual(allocateTurnsByShare(0, { [TODAY]: 1 }), {});
 	assert.deepEqual(allocateTurnsByShare(5, {}), {});
 });
+
+test('buildExactDailyRollups: a winning total with another cache mix keeps the records\' daily totals', () => {
+	const rollups = buildExactDailyRollups({
+		dailyUsage: {
+			[YESTERDAY]: day({ m: { inputTokens: 900, outputTokens: 0, sessions: 0, cachedReadTokens: 0 } }),
+			[TODAY]: day({ m: { inputTokens: 100, outputTokens: 0, sessions: 0, cachedReadTokens: 100 } }),
+		},
+		dailyInteractions: { [YESTERDAY]: 1, [TODAY]: 1 },
+		totals: { tokens: 1000, actualTokens: 1000, thinkingTokens: 0, cacheReadTokens: 900, modelUsage: { m: { inputTokens: 1000, outputTokens: 0, sessions: 0, cachedReadTokens: 900 } } },
+	})!;
+	assert.equal(rollups[YESTERDAY].actualTokens, 900, 'not 100 / 900 from placing 900 cached tokens on today');
+	assert.equal(rollups[TODAY].actualTokens, 100);
+	for (const d of [YESTERDAY, TODAY]) {
+		const u = rollups[d].modelUsage.m;
+		assert.ok((u.cachedReadTokens ?? 0) <= u.inputTokens, `cache within input on ${d}`);
+	}
+});

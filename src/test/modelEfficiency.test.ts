@@ -1056,3 +1056,43 @@ test('accumulateDailyModelCounters: lines are only attributed for sessions that 
 test('isEditToolName recognises Mistral search_replace', () => {
     assert.equal(isEditToolName('search_replace'), true);
 });
+
+test('addSessionEfficiencyToDailyStats: a billed-only day of a routed session counts it once and keeps its cost', () => {
+    const map = new Map<string, DailyTokenStats>([
+        ['2026-07-01', { date: '2026-07-01' } as DailyTokenStats],
+        ['2026-07-02', { date: '2026-07-02' } as DailyTokenStats],
+    ]);
+    addSessionEfficiencyToDailyStats(map, {
+        editorType: 'Copilot CLI',
+        modelUsage: ROUTED_USAGE,
+        usageAnalysis: { modelEfficiency: { hydrafusion: counters({ calls: 3 }) } },
+        dailyFractions: { '2026-07-01': 1 },
+        dailyModelUsage: { '2026-07-01': ROUTED_USAGE, '2026-07-02': {} },
+        copilotExactCostDollars: 10,
+        dailyExactCostDollars: { '2026-07-01': 1, '2026-07-02': 9 },
+    }, ROUTED_PRICING);
+    const billed = map.get('2026-07-02')!;
+    for (const efficiency of [billed.modelEfficiency!, billed.editorModelEfficiency!['Copilot CLI']]) {
+        const row = efficiency.hydrafusion;
+        assert.equal(row.sessions, 1, 'one session, not one per backing model');
+        assert.equal(row.exactCostSessions, 1);
+        assert.ok(Math.abs(row.exactCost! - 9) < 1e-9, `cost ${row.exactCost}`);
+        assert.equal(row.inputTokens + row.outputTokens, 0);
+    }
+});
+
+test('addSessionEfficiencyToDailyStats: a billed-only day splits its cost by the session\'s token shares', () => {
+    const map = new Map<string, DailyTokenStats>([['2026-07-01', { date: '2026-07-01' } as DailyTokenStats], ['2026-07-02', { date: '2026-07-02' } as DailyTokenStats]]);
+    addSessionEfficiencyToDailyStats(map, {
+        editorType: 'Copilot CLI',
+        modelUsage: ROUTED_USAGE,
+        dailyFractions: { '2026-07-01': 1 },
+        dailyModelUsage: { '2026-07-01': ROUTED_USAGE, '2026-07-02': {} },
+        copilotExactCostDollars: 12,
+        dailyExactCostDollars: { '2026-07-01': 0, '2026-07-02': 12 },
+    }, ROUTED_PRICING);
+    const day = map.get('2026-07-02')!.modelEfficiency!;
+    assert.ok(Math.abs(day['gpt-5.6-sol'].exactCost! - 9) < 1e-9, '900 of 1,200 tokens');
+    assert.ok(Math.abs(day['claude-opus-5'].exactCost! - 3) < 1e-9);
+    assert.equal(day['gpt-5.6-sol'].sessions, 1);
+});

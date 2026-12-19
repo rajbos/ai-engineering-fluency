@@ -598,18 +598,34 @@ export function attributeRoutedModelUsage(
  * of the real models that served it lands on the router's entry instead — priced
  * at each real model's own rate, since the router has no price of its own.
  */
+const tokensOf = (u: ModelUsage[string] | undefined): number => (u?.inputTokens || 0) + (u?.outputTokens || 0);
+
+/**
+ * Each model's share of a session's exact cost on one day: its share of that day's tokens; on a day
+ * with exact cost and no tokens, its share of `costShareUsage` (the session's own usage); else even.
+ */
+function exactCostShares(modelUsage: ModelUsage, costShareUsage: ModelUsage | undefined): (model: string) => number {
+	const models = Object.keys(modelUsage);
+	const dayTotal = models.reduce((sum, m) => sum + tokensOf(modelUsage[m]), 0);
+	if (dayTotal > 0) { return (model) => tokensOf(modelUsage[model]) / dayTotal; }
+	const sessionTokens = (m: string) => tokensOf(costShareUsage && Object.hasOwn(costShareUsage, m) ? costShareUsage[m] : undefined);
+	const sessionTotal = models.reduce((sum, m) => sum + sessionTokens(m), 0);
+	if (sessionTotal > 0) { return (model) => sessionTokens(model) / sessionTotal; }
+	return () => 1 / models.length;
+}
+
 export function accumulateDailyModelTokens(
 	target: DailyModelEfficiency,
 	modelUsage: ModelUsage | undefined,
 	modelPricing: { [key: string]: ModelPricing } = {},
 	modelEfficiency?: ModelEfficiencyUsage,
 	exactCostDollars?: number,
+	costShareUsage?: ModelUsage,
 ): void {
 	if (!modelUsage) { return; }
 	const router = findRoutedSessionModel(modelUsage, modelEfficiency);
 	const counted = new Set<string>();
-	const totalTokens = Object.values(modelUsage).reduce((sum, u) => sum + (u.inputTokens || 0) + (u.outputTokens || 0), 0);
-	const modelCount = Object.keys(modelUsage).length;
+	const costShare = exactCostShares(modelUsage, costShareUsage);
 	for (const [model, usage] of Object.entries(modelUsage)) {
 		const key = efficiencyModelKey(model, router, modelEfficiency);
 		const entry = ensureDailyEntry(target, key);
@@ -622,8 +638,7 @@ export function accumulateDailyModelTokens(
 		if (exactCostDollars !== undefined) {
 			// Exact billing is per session, not per model: split it by token share, which is
 			// also how the router row collects the shares of the real models behind it.
-			const share = totalTokens > 0 ? ((usage.inputTokens || 0) + (usage.outputTokens || 0)) / totalTokens : 1 / modelCount;
-			addExactCost(entry, exactCostDollars * share, 0);
+			addExactCost(entry, exactCostDollars * costShare(model), 0);
 		}
 		// One session, however many real models the router spread it over.
 		if (!counted.has(key)) {
@@ -1019,10 +1034,11 @@ export function accumulateDayAndEditorModelTokens(
 	pricing: { [model: string]: ModelPricing },
 	modelEfficiency?: ModelEfficiencyUsage,
 	exactCostDollars?: number,
+	costShareUsage?: ModelUsage,
 ): void {
 	const slice = getOrCreateEditorSlice(entry, editor);
-	accumulateDailyModelTokens(entry.modelEfficiency!, modelUsage, pricing, modelEfficiency, exactCostDollars);
-	accumulateDailyModelTokens(slice, modelUsage, pricing, modelEfficiency, exactCostDollars);
+	accumulateDailyModelTokens(entry.modelEfficiency!, modelUsage, pricing, modelEfficiency, exactCostDollars, costShareUsage);
+	accumulateDailyModelTokens(slice, modelUsage, pricing, modelEfficiency, exactCostDollars, costShareUsage);
 }
 
 /**
@@ -1051,15 +1067,16 @@ function addBilledOnlyDays(
 	pricing: { [model: string]: ModelPricing },
 	modelEfficiency: ModelEfficiencyUsage | undefined,
 ): void {
-	const models = Object.entries(session.modelUsage).filter(([m]) => !isUnsafeObjectKey(m));
-	const total = models.reduce((s, [, u]) => s + u.inputTokens + u.outputTokens, 0);
+	// One call with every model at zero tokens: the session is counted once per row (models routed
+	// onto one router row included), and the cost is split by the session's own token shares.
+	const none: ModelUsage = {};
+	for (const model of Object.keys(session.modelUsage)) {
+		if (!isUnsafeObjectKey(model)) { none[model] = { inputTokens: 0, outputTokens: 0, sessions: 0 }; }
+	}
+	if (Object.keys(none).length === 0) { return; }
 	for (const [dayKey, cost] of Object.entries(session.dailyExactCostDollars ?? {})) {
 		if (!(cost > 0) || tokenDays.has(dayKey) || !dailyStatsMap.has(dayKey)) { continue; }
-		for (const [model, usage] of models) {
-			const share = total > 0 ? (usage.inputTokens + usage.outputTokens) / total : 1 / models.length;
-			const none = { [model]: { inputTokens: 0, outputTokens: 0, sessions: 0 } };
-			accumulateDayAndEditorModelTokens(dailyStatsMap.get(dayKey)!, session.editorType, none, pricing, modelEfficiency, cost * share);
-		}
+		accumulateDayAndEditorModelTokens(dailyStatsMap.get(dayKey)!, session.editorType, none, pricing, modelEfficiency, cost, session.modelUsage);
 	}
 }
 
