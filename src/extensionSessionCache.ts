@@ -17,7 +17,8 @@ import * as path from 'path';
 import type { DailyRollupEntry, LanguageUsage, ModelUsage, SessionFileCache, SessionUsageAnalysis } from './types';
 import type { TaskCategory, TaskCategoryBreakdown } from './taskClassification';
 import { NANO_AIU_TO_DOLLARS } from './tokenEstimation';
-import { sessionLocFromUsageAnalysis } from './statsHelpers';
+import { addModelUsage, sessionLocFromUsageAnalysis } from './statsHelpers';
+import { usageRecordsSplitTheTotal, type DailyExactUsage } from './cliUsageRecords';
 import { resolveSessionTaskAttribution, countSessionSubAgentCalls } from './taskClassification';
 import { toEfficiencySessionAnalysis, type EfficiencySessionAnalysis } from './efficiencyViewBuilder';
 import { toLocalDayKey } from './utils/dayKeys';
@@ -164,6 +165,13 @@ export interface ImportedSessionParse {
 	 * token shares, which for a session placed by its usage records are not the days' turn shares.
 	 */
 	dailyInteractions?: Record<string, number>;
+	/**
+	 * Each day's usage (models, tokens, cache reads, exact cost) as the extension placed it in its
+	 * rollups, when those account for the session's exact total: per-day rollups built from the
+	 * import (Copilot project slices) then match the extension's, instead of scaling the session's
+	 * models and cost by each day's token share.
+	 */
+	dailyExactUsage?: Record<string, DailyExactUsage>;
 	repository?: string;
 	taskCategory?: TaskCategory;
 	taskCategoryShares?: TaskCategoryBreakdown;
@@ -236,6 +244,50 @@ function importedDailyInteractions(rollups: unknown): { dailyInteractions?: Reco
 	return dailyInteractions ? { dailyInteractions } : {};
 }
 
+/** A rollup's model usage, keeping only models with numeric input and output tokens. */
+function checkedModelUsage(value: unknown): ModelUsage {
+	const usage: ModelUsage = {};
+	if (!isRecord(value)) { return usage; }
+	for (const [model, u] of Object.entries(value)) {
+		if (!isRecord(u) || !isCount(u.inputTokens) || !isCount(u.outputTokens)) { continue; }
+		addModelUsage(usage, { [model]: {
+			inputTokens: u.inputTokens,
+			outputTokens: u.outputTokens,
+			sessions: 0,
+			...(isCount(u.cachedReadTokens) ? { cachedReadTokens: u.cachedReadTokens } : {}),
+			...(isCount(u.cacheCreationTokens) ? { cacheCreationTokens: u.cacheCreationTokens } : {}),
+		} });
+	}
+	return usage;
+}
+
+/**
+ * Each day's usage from the extension's per-day rollups, or undefined when they do not account
+ * for the session's exact `actualTokens` (an estimated session, or rollups that miss part of it;
+ * see usageRecordsSplitTheTotal). Exact cost goes back to nano-AIU, as the CLI's parse keeps it.
+ */
+export function dailyExactUsageFromRollups(rollups: unknown, actualTokens: number): Record<string, DailyExactUsage> | undefined {
+	if (!isRecord(rollups)) { return undefined; }
+	const days: Record<string, DailyExactUsage> = {};
+	for (const [day, rollup] of Object.entries(rollups)) {
+		if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !isRecord(rollup) || !isCount(rollup.actualTokens)) { continue; }
+		const cost = isCount(rollup.copilotExactCostDollars) ? rollup.copilotExactCostDollars : 0;
+		if (rollup.actualTokens <= 0 && cost <= 0) { continue; }
+		days[day] = {
+			modelUsage: checkedModelUsage(rollup.modelUsage),
+			actualTokens: rollup.actualTokens,
+			cacheReadTokens: isCount(rollup.cachedReadTokens) ? rollup.cachedReadTokens : 0,
+			nanoAiu: Math.round(cost / NANO_AIU_TO_DOLLARS),
+		};
+	}
+	return usageRecordsSplitTheTotal(days, actualTokens) ? days : undefined;
+}
+
+function importedDailyExactUsage(rollups: unknown, actualTokens: number): { dailyExactUsage?: Record<string, DailyExactUsage> } {
+	const dailyExactUsage = dailyExactUsageFromRollups(rollups, actualTokens);
+	return dailyExactUsage ? { dailyExactUsage } : {};
+}
+
 /**
  * Converts a current extension entry (see {@link isExtensionEntryCurrent}) into the CLI/desktop
  * session parse, deriving the view attributes (task category, lines of code, sub-agent calls,
@@ -257,6 +309,7 @@ export function convertExtensionSessionEntry(entry: SessionFileCache, lastModifi
 		copilotNanoAiu: nanoAiu,
 		dailyFractions: dailyFractionsFromRollups(entry.dailyRollups, lastModified),
 		...importedDailyInteractions(entry.dailyRollups),
+		...importedDailyExactUsage(entry.dailyRollups, actualTokens),
 		...(typeof entry.repository === 'string' && entry.repository ? { repository: entry.repository } : {}),
 		...resolveSessionTaskAttribution(usageAnalysis, entry.title),
 		...sessionLocFromUsageAnalysis(usageAnalysis),

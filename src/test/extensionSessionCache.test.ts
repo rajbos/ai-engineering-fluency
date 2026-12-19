@@ -13,6 +13,7 @@ import {
 	convertExtensionSessionEntry,
 	dailyFractionsFromRollups,
 	dailyInteractionsFromRollups,
+	dailyExactUsageFromRollups,
 	getExtensionOtelIndexSnapshotPaths,
 	getExtensionSessionCacheSnapshotPaths,
 	isExtensionEntryCurrent,
@@ -20,6 +21,7 @@ import {
 } from '../extensionSessionCache';
 import { createEmptyTaskClassificationResult } from '../taskClassification';
 import type { SessionFileCache, SessionUsageAnalysis } from '../types';
+import { buildExactDailyRollups } from '../exactDailyRollups';
 
 function tempDir(t: import('node:test').TestContext): string {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ext-cache-'));
@@ -169,6 +171,42 @@ test('per-day turns come from the rollups, so token-share fractions keep each da
 	assert.equal(dailyInteractionsFromRollups(undefined), undefined);
 	assert.equal(dailyInteractionsFromRollups({ '2026-11-01': { interactions: 0 } }), undefined, 'no turns counted, none carried');
 	assert.deepEqual(dailyInteractionsFromRollups({ 'not-a-day': { interactions: 2 }, '2026-11-05': { interactions: -1 }, '2026-11-06': { interactions: 4 } }), { '2026-11-06': 4 });
+});
+
+test('per-day usage comes from the rollups, so rollups rebuilt from the import match the extension\'s', () => {
+	// A Copilot CLI session placed by its usage records: Opus on the first day, Luna on the second.
+	const rollups = {
+		'2026-11-01': { tokens: 9_000, actualTokens: 9_000, thinkingTokens: 0, cachedReadTokens: 6_000, interactions: 1, copilotExactCostDollars: 0.09, modelUsage: { 'claude-opus-5.5': { inputTokens: 8_800, outputTokens: 200, cachedReadTokens: 6_000, sessions: 0 } } },
+		'2026-11-02': { tokens: 1_000, actualTokens: 1_000, thinkingTokens: 0, cachedReadTokens: 0, interactions: 2, copilotExactCostDollars: 0.01, modelUsage: { 'gpt-6-luna': { inputTokens: 950, outputTokens: 50, sessions: 0 } } },
+	};
+	const modelUsage = { 'claude-opus-5.5': { inputTokens: 8_800, outputTokens: 200, cachedReadTokens: 6_000, sessions: 0 }, 'gpt-6-luna': { inputTokens: 950, outputTokens: 50, sessions: 0 } };
+	const { data } = convertExtensionSessionEntry(entry({ actualTokens: 10_000, interactions: 3, modelUsage, copilotExactCostDollars: 0.1, dailyRollups: rollups }), new Date(2026, 10, 20, 12));
+	assert.equal(data.dailyExactUsage?.['2026-11-01'].nanoAiu, 9_000_000_000);
+	assert.equal(data.dailyExactUsage?.['2026-11-02'].cacheReadTokens, 0);
+
+	const rebuilt = buildExactDailyRollups({
+		dailyUsage: data.dailyExactUsage!,
+		dailyInteractions: data.dailyInteractions!,
+		totals: { tokens: data.tokens, actualTokens: data.actualTokens, thinkingTokens: 0, cacheReadTokens: 6_000, modelUsage: data.modelUsage, exactCostDollars: data.copilotNanoAiu * 1e-11 },
+	})!;
+	assert.deepEqual(rebuilt['2026-11-01'].modelUsage, rollups['2026-11-01'].modelUsage, 'each day keeps its own models, not a token share of both');
+	assert.deepEqual(rebuilt['2026-11-02'].modelUsage, rollups['2026-11-02'].modelUsage);
+	assert.equal(rebuilt['2026-11-02'].interactions, 2);
+	assert.ok(Math.abs(rebuilt['2026-11-01'].copilotExactCostDollars! - 0.09) < 1e-12);
+	assert.equal(rebuilt['2026-11-01'].cachedReadTokens, 6_000);
+});
+
+test('per-day usage is carried only when the rollups account for the session\'s exact total', () => {
+	assert.equal('dailyExactUsage' in convertExtensionSessionEntry(entry(), new Date()).data, false, 'rollups with no actual tokens: none carried');
+	const partial = { '2026-11-01': { tokens: 0, actualTokens: 400, interactions: 1, modelUsage: {} } };
+	assert.equal(dailyExactUsageFromRollups(partial, 1_000), undefined, 'rollups covering 40% would misplace the rest');
+	assert.equal(dailyExactUsageFromRollups(partial, 0), undefined, 'an estimated session has no exact total to place');
+	const junk = dailyExactUsageFromRollups({
+		'not-a-day': { actualTokens: 5 },
+		'2026-11-02': { actualTokens: 1_000, modelUsage: { good: { inputTokens: 900, outputTokens: 100 }, bad: { inputTokens: 'x', outputTokens: 1 }, ['__proto__']: { inputTokens: 1, outputTokens: 1 } } },
+	}, 1_000)!;
+	assert.deepEqual(Object.keys(junk), ['2026-11-02']);
+	assert.deepEqual(Object.keys(junk['2026-11-02'].modelUsage), ['good'], 'malformed and unsafe model keys are dropped');
 });
 
 test('conversion: totals, exact billing, view attributes and the Efficiency slice', () => {
