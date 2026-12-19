@@ -62,6 +62,19 @@ function warnings(): string[] {
 }
 
 describe('copilotDreamsProbe command', { concurrency: false }, () => {
+	test('the budget call runs first as a control request and both are logged, without the token', async () => {
+		const h = createHarness();
+		const order: string[] = [];
+		h.deps.control = async token => { order.push(`control:${token === TOKEN}`); return { statusCode: 200 }; };
+		const probe = h.deps.probe;
+		h.deps.probe = async o => { order.push('probe'); return probe(o); };
+		await runCopilotDreamsProbe(h.host, h.provider, h.deps);
+		assert.deepEqual(order, ['control:true', 'probe']);
+		assert.ok(h.logs.some(l => /^Copilot Dreaming probe: control GET copilot_internal\/user \(the budget call\) → 200 in \d+ ms$/.test(l)));
+		assert.ok(h.logs.some(l => /^Copilot Dreaming probe: http\.proxy set=(yes|no), http\.proxySupport=\S+, proxy env var set=(yes|no)$/.test(l)));
+		assert.ok(!h.logs.some(l => l.includes(TOKEN)));
+	});
+
 	test('an already-disconnected user gets a warning, no session lookup, no request and no report', async () => {
 		(vscode as any).__mock.reset();
 		const h = createHarness({ signedOut: true });

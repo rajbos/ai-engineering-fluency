@@ -13,6 +13,7 @@ import * as https from 'https';
 import * as vscode from 'vscode';
 import { formatDreamsProbeReport, probeCopilotDreams, type DreamsProbeOptions, type DreamsProbeResult } from '../../../src/copilotDreams';
 import { PUBLIC_GITHUB_AUTH_PROVIDER_ID } from '../serverMemoriesPolicy';
+import { fetchCopilotPlanInfoPage } from '../githubPrService';
 
 export const DREAMS_PROBE_SCHEME = 'ai-fluency-dreams-probe';
 
@@ -26,6 +27,11 @@ export interface CopilotDreamsProbeHost {
 /** The command's outside effects, injectable so tests drive it without VS Code or the network. */
 export interface CopilotDreamsProbeDeps {
 	getSession(): Promise<{ accessToken: string; account: { label: string } } | undefined>;
+	/**
+	 * A control request through the budget call's own helper (`copilot_internal/user`). When it
+	 * also gets no answer, this window cannot reach GitHub at all and the probe is not to blame.
+	 */
+	control?(token: string): Promise<{ statusCode?: number; error?: string }>;
 	probe(options: DreamsProbeOptions): Promise<DreamsProbeResult>;
 	showReport(uri: vscode.Uri): Promise<void>;
 }
@@ -54,6 +60,7 @@ export function registerCopilotDreamsProbeCommand(context: vscode.ExtensionConte
 	const provider = new ProbeReportProvider();
 	const deps: CopilotDreamsProbeDeps = {
 		getSession: getPublicGitHubSession,
+		control: async token => { const { statusCode, error } = await fetchCopilotPlanInfoPage(token); return { statusCode, error }; },
 		probe: options => probeCopilotDreams({ fetchFn: httpsGetFetch, ...options }),
 		showReport: async uri => {
 			// The `.md` path makes VS Code open it as Markdown.
@@ -115,6 +122,21 @@ function stopIfSignedOut(host: CopilotDreamsProbeHost, context: string): boolean
 	return true;
 }
 
+/**
+ * Log what shapes this window's outbound requests (VS Code routes extension `https` and fetch
+ * through its proxy layer), and run the control request. Only whether a proxy is set is
+ * logged, never its address, which can carry credentials.
+ */
+async function logNetworkContext(host: CopilotDreamsProbeHost, deps: CopilotDreamsProbeDeps, token: string): Promise<void> {
+	const http = vscode.workspace.getConfiguration('http');
+	const envProxy = ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy'].some(name => !!process.env[name]);
+	host.log(`Copilot Dreaming probe: http.proxy set=${http.get<string>('proxy') ? 'yes' : 'no'}, http.proxySupport=${http.get<string>('proxySupport') ?? 'default'}, proxy env var set=${envProxy ? 'yes' : 'no'}`);
+	if (!deps.control) { return; }
+	const started = Date.now();
+	const control = await deps.control(token);
+	host.log(`Copilot Dreaming probe: control GET copilot_internal/user (the budget call) → ${control.statusCode ?? 'no response'}${control.error ? ` (${control.error})` : ''} in ${Date.now() - started} ms`);
+}
+
 function describeStatuses(result: DreamsProbeResult): string {
 	return [
 		`memory=${result.memoryEnabled.status ?? 'none'}`,
@@ -138,7 +160,10 @@ export async function runCopilotDreamsProbe(host: CopilotDreamsProbeHost, provid
 		const repoSlug = host.serverMemories.resolveWorkspaceRepoSlug()?.repo;
 		const result = await vscode.window.withProgress(
 			{ location: vscode.ProgressLocation.Notification, title: 'Probing the Copilot Dreaming API…' },
-			() => deps.probe({ token: session.accessToken, repoSlug, log: line => host.log(`Copilot Dreaming probe: ${line}`) }),
+			async () => {
+				await logNetworkContext(host, deps, session.accessToken);
+				return deps.probe({ token: session.accessToken, repoSlug, log: line => host.log(`Copilot Dreaming probe: ${line}`) });
+			},
 		);
 		// The user may disconnect GitHub while the requests are in flight: drop the result.
 		if (stopIfSignedOut(host, 'and discarded the result')) { return; }
