@@ -34,8 +34,8 @@ import { mkdirPrivateSync, writePrivateTempFileSync } from './privateFsSync';
 //     those records (token-share dailyFractions, dailyInteractions, dailyExactUsage) instead of by turns.
 // 26: Claude sessions record the briefs they start other sessions and subagents with
 //     (usageAnalysis.spawnedSessionPromptKeys), so skill suggestions leave those sessions out.
-// 27: Claude Code sessions get the same per-day split from their dated assistant usage and human turns.
-const CACHE_VERSION = 27;
+// 29: Claude Code sessions get the same per-day split from their dated assistant usage and human turns.
+const CACHE_VERSION = 29;
 
 /**
  * Maximum number of entries to keep in the cache file. Real histories reach several thousand

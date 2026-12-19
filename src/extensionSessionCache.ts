@@ -33,8 +33,8 @@ import { isUnsafeObjectKey } from './utils/protoGuard';
  */
 // v94: Copilot CLI rollups are placed by their dated usage records, not spread by turn count.
 // v95: Claude sessions record the briefs they start other sessions with (spawnedSessionPromptKeys).
-// v96: Claude Code rollups are placed by their dated assistant calls and human turns.
-export const EXTENSION_SESSION_CACHE_MIN_VERSION = 96;
+// v98: Claude Code rollups are placed by their dated assistant calls and human turns.
+export const EXTENSION_SESSION_CACHE_MIN_VERSION = 98;
 
 /** The snapshot envelope version written by CacheManager (`SNAPSHOT_SCHEMA_VERSION`). */
 export const EXTENSION_SNAPSHOT_SCHEMA_VERSION = 1;
