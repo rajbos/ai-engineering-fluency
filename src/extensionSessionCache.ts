@@ -239,6 +239,13 @@ export function dailyFractionsFromRollups(rollups: unknown, fallbackDate: Date):
 	return { [toLocalDayKey(fallbackDate)]: 1 };
 }
 
+/** Return only a valid, non-empty dated split; invalid or empty input uses the session fallback. */
+function importedDailyRollups(entry: SessionFileCache): Record<string, DailyRollupEntry> | undefined {
+	const rollups: unknown = entry.dailyRollups;
+	if (!isValidDailyRollups(rollups)) { return undefined; }
+	return rollups && Object.keys(rollups).length > 0 ? rollups : undefined;
+}
+
 /**
  * Compactions as the CLI's own parse stores them: the larger of successful compactions and message
  * truncations (most truncations happen inside a compaction), so the figure does not depend on
@@ -258,7 +265,7 @@ function importedCompactions(entry: SessionFileCache): { compactionCount?: numbe
 export function convertExtensionSessionEntry(entry: SessionFileCache, lastModified: Date): { data: ImportedSessionParse; usageAnalysis: SessionUsageAnalysis } {
 	const usageAnalysis = entry.usageAnalysis as SessionUsageAnalysis;
 	const actualTokens = isCount(entry.actualTokens) ? entry.actualTokens : 0;
-	const dailyRollups = isValidDailyRollups(entry.dailyRollups) ? entry.dailyRollups : undefined;
+	const dailyRollups = importedDailyRollups(entry);
 	const exactCostDollars = isCount(entry.copilotExactCostDollars)
 		? entry.copilotExactCostDollars
 		: Object.values(dailyRollups ?? {}).reduce((sum, day) => sum + (isCount(day.copilotExactCostDollars) ? day.copilotExactCostDollars : 0), 0);
@@ -273,7 +280,7 @@ export function convertExtensionSessionEntry(entry: SessionFileCache, lastModifi
 		modelUsage: entry.modelUsage,
 		copilotNanoAiu: nanoAiu,
 		dailyFractions: dailyFractionsFromRollups(dailyRollups, lastModified),
-		...(dailyRollups && Object.keys(dailyRollups).length > 0 ? { dailyRollups } : {}),
+		...(dailyRollups ? { dailyRollups } : {}),
 		...(typeof entry.repository === 'string' && entry.repository ? { repository: entry.repository } : {}),
 		...resolveSessionTaskAttribution(usageAnalysis, entry.title),
 		...sessionLocFromUsageAnalysis(usageAnalysis),

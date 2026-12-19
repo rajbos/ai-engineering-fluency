@@ -264,6 +264,26 @@ function sumDailyRollupTotals(rollups: Record<string, DailyRollupEntry>): DailyR
 	return totals;
 }
 
+function accumulatePeriodCopilotCost(
+	acc: CopilotCostAccumulator,
+	editor: string,
+	data: SessionData,
+	fraction: number,
+	dailyRollups: Record<string, DailyRollupEntry> | undefined,
+): void {
+	if (hasDailyRollups(dailyRollups)) {
+		for (const day of Object.values(dailyRollups)) {
+			accumulateCopilotCost(acc, editor, day.modelUsage, day.copilotExactCostDollars);
+		}
+		return;
+	}
+	const exactCostDollars = data.copilotNanoAiu > 0 ? data.copilotNanoAiu * NANO_AIU_TO_DOLLARS : undefined;
+	accumulateCopilotCost(
+		acc, editor, scaleModelUsage(data.modelUsage, fraction),
+		exactCostDollars === undefined ? undefined : exactCostDollars * fraction,
+	);
+}
+
 /**
  * Adds `fraction` of a session to a period. `periodInteractions` is the session's counted turns in
  * the period, for a session whose fractions are token shares (see `SessionData.dailyInteractions`);
@@ -302,17 +322,7 @@ export function aggregateIntoPeriod(period: PeriodStats, data: SessionData, frac
 
 	const copilotAccumulator = options?.copilotCostAccumulator;
 	if (copilotAccumulator) {
-		if (hasDailyRollups(dailyRollups)) {
-			for (const day of Object.values(dailyRollups)) {
-				accumulateCopilotCost(copilotAccumulator, editor, day.modelUsage, day.copilotExactCostDollars);
-			}
-		} else {
-			const exactCostDollars = data.copilotNanoAiu > 0 ? data.copilotNanoAiu * NANO_AIU_TO_DOLLARS : undefined;
-			accumulateCopilotCost(
-				copilotAccumulator, editor, scaleModelUsage(data.modelUsage, fraction),
-				exactCostDollars === undefined ? undefined : exactCostDollars * fraction,
-			);
-		}
+		accumulatePeriodCopilotCost(copilotAccumulator, editor, data, fraction, dailyRollups);
 	}
 
 	// Use counted turns when supplied, otherwise the matching rollups, then the proportional split.
