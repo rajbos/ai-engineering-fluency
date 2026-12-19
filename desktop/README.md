@@ -19,6 +19,11 @@ launch and every six hours, downloads it in the background, and offers
 **Restart to install** in the tray menu (it also installs on the next quit).
 **Check for updates** in the same menu checks on demand.
 
+**Help → About AI Engineering Fluency…** opens the About window with the app logo,
+project link and current version. It starts a check as soon as it opens and shows
+checking, download progress, a ready-to-install action, or a retryable error using
+the same updater state as the tray.
+
 ### Display settings
 
 The window's **View** menu and the tray menu have three checkboxes, each the
@@ -127,7 +132,7 @@ artifacts from the other packages in this repo:
 
 ### First launch reuses the VS Code extension's cache
 
-Parsed sessions are cached in `~/.copilot-token-tracker/cli-cache.json` (shared
+Parsed sessions are cached in `~/.ai-engineering-fluency/cli-cache.json` (shared
 with the CLI), so only the first launch parses every session file. When the
 AI Engineering Fluency extension is installed in VS Code or VS Code Insiders,
 that first launch starts from what the extension already parsed instead:
@@ -260,9 +265,10 @@ tag — installed apps stop finding updates without it.
 ## Icons
 
 `assets/icon.png` (512×512) is the installer/window icon — electron-builder
-derives the multi-resolution `.ico` from it. `assets/tray-icon.png` (256×256) is
-the system tray icon, copied into `dist/` at build time so it ships with the
-packaged app. Both are cropped from the shared 645×645 brand logo
+derives the multi-resolution `.ico` from it. It is also copied into `dist/` as
+`about-logo.png` for the About window. `assets/tray-icon.png` (256×256) is
+the system tray icon, copied into `dist/` at build time so both icons ship with
+the packaged app. They are cropped from the shared 645×645 brand logo
 (`../visualstudio-extension/src/AIEngineeringFluency/assets/logo.png`) and can be
 regenerated with:
 

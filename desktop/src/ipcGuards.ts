@@ -2,7 +2,7 @@
  * Sender and argument checks for the desktop app's IPC handlers (check DK-02 in
  * docs/SECURITY-TESTING.md). No `electron` import, so every check is unit-testable.
  *
- * IPC inventory (main.ts):
+ * IPC inventory (main.ts, aboutIpc.ts, teamServer.ts):
  * - `webview-message`, `input-delay`, `input-observer-status` (ipcMain.on, preload.ts): accepted
  *   only from the main panel window's top frame ({@link isFromWindowMainFrame}); the message must
  *   be an object with a short string `command` ({@link parseWebviewMessage}). Per command:
@@ -15,6 +15,9 @@
  *   PNG (shareCard.ts), `saveSortSettings`, `saveSessionColumnSettings` and `dismissTips` are
  *   normalized by hostState.ts before they are stored; the rest take no arguments.
  * - `input-delay` / `input-observer-status` payloads are parsed by responsiveness.ts.
+ * - `about:load`, `about:check`, `about:install` (ipcMain.handle, aboutPreload.ts): accepted
+ *   only from the About window's top frame (`fromAboutWindow` → `isFromWindowMainFrame`);
+ *   checks and installs reuse the existing updater flow in updater.ts.
  * - `team-server:*` (ipcMain.handle, teamServerPreload.ts): accepted only from the Team Server
  *   window (`fromTeamServerWindow`); `save` normalizes and validates settings in teamServer.ts;
  *   `copy-device-code` copies only the code main handed out.

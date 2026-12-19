@@ -89,8 +89,20 @@ test('buildQueryFromOptions maps valid options and rejects invalid ones', () => 
 });
 
 test('getSearchIndexPath points at search-index.json next to cli-cache.json', () => {
-	assert.ok(getSearchIndexPath().endsWith(`search-index.json`), getSearchIndexPath());
-	assert.ok(getSearchIndexPath().includes('.copilot-token-tracker'), getSearchIndexPath());
+	// A temporary home: resolving the path migrates the pre-rename cache folder, which must never
+	// touch the real ~/.copilot-token-tracker.
+	const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cli-query-home-'));
+	const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+	process.env.HOME = home;
+	process.env.USERPROFILE = home;
+	try {
+		const indexPath = getSearchIndexPath();
+		assert.equal(indexPath, path.join(home, '.ai-engineering-fluency', 'search-index.json'));
+	} finally {
+		process.env.HOME = saved.HOME;
+		process.env.USERPROFILE = saved.USERPROFILE;
+		fs.rmSync(home, { recursive: true, force: true });
+	}
 });
 
 // ---------------------------------------------------------------------------

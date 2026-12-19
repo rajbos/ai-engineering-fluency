@@ -10,6 +10,7 @@ import { addModelUsage, scaleModelUsage } from '../../src/statsHelpers';
 import { sessionCountsAsSession } from '../../src/sessionCounting';
 import { normalizePathForComparison, isCopilotAppSessionFile, detectClaudeCodeEditorVariant, detectRelocatedAgentHomeFromPath, detectVibeSessionEditorVariant, getRepoDisplayName } from '../../src/workspaceHelpers';
 import { buildChartData } from '../../src/chartDataBuilder';
+import { getBundledModelDisplayName } from '../../src/modelDisplayNames';
 import { buildEfficiencyViewData, formatAttributionDateEnUs, NO_PR_VALUE_INPUTS, type EfficiencySessionAnalysis } from '../../src/efficiencyViewBuilder';
 import type { EfficiencySessionInput, EfficiencyViewData } from '../../src/efficiencyAnalysis';
 import type { ChartDataPayload, DailyTokenStats, LanguageUsage, ModelUsage, ModelPricing, PeriodStats, UsageAnalysisStats } from '../../src/types';
@@ -286,6 +287,7 @@ export function buildChartPayload(dailyStats: DailyTokenStats[], options: CliCha
 		backendConfigured: options.backendConfigured ?? false,
 		compactNumbers: options.compactNumbers ?? false,
 		now: options.now,
+		getModelDisplayName: getBundledModelDisplayName,
 	});
 }
 
