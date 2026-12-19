@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as path from 'path';
 
-import { calculateDetailedStats, processSessionFile } from '../helpers';
+import { calculateDailyStats, calculateDetailedStats, processSessionFile } from '../helpers';
 import { disableCache } from '../cliCache';
 import { dailyRollupsFromCliData } from '../copilotProjectSessions';
 import { toLocalDayKey } from '../../../src/utils/dayKeys';
@@ -108,4 +108,29 @@ test('processSessionFile: without usage records the session keeps the turn-weigh
 	assert.ok(Math.abs(data.dailyFractions[EARLIER] - 1 / 3) < 1e-12);
 	assert.equal(data.dailyInteractions, undefined);
 	assert.equal(data.dailyExactUsage, undefined);
+});
+
+test('daily stats and period totals give each day its own models when the records place them', async () => {
+	const file = writeSession([
+		userMessage(plus(earlier, 0), 1),
+		{ type: 'session.usage_record', timestamp: plus(earlier, 1), data: { usage: { model: 'claude-opus-5.5', inputTokens: 900, outputTokens: 100, cacheReadTokens: 0, cacheWriteTokens: 0, accounting: { usageId: 'x' }, copilotUsage: { totalNanoAiu: 9_000_000_000 } } } },
+		userMessage(plus(today, 0), 2),
+		{ type: 'session.usage_record', timestamp: plus(today, 1), data: { usage: { model: 'gpt-6-luna', inputTokens: 900, outputTokens: 100, cacheReadTokens: 0, cacheWriteTokens: 0, accounting: { usageId: 'y' }, copilotUsage: { totalNanoAiu: 1_000_000_000 } } } },
+	]);
+	const days = await calculateDailyStats([file]);
+	const todayStats = days.find(d => d.date === TODAY)!;
+	const earlierStats = days.find(d => d.date === EARLIER)!;
+	assert.deepEqual(Object.keys(todayStats.modelUsage), ['gpt-6-luna'], 'equal-token days do not each get both models');
+	assert.deepEqual(Object.keys(earlierStats.modelUsage), ['claude-opus-5.5']);
+	const stats = await calculateDetailedStats([file]);
+	assert.deepEqual(Object.keys(stats.today.modelUsage), ['gpt-6-luna']);
+	assert.equal(stats.today.modelUsage['gpt-6-luna'].inputTokens, 900);
+});
+
+test('activityDays: a day with turns and no tokens is still an active day', async () => {
+	const { activityDays, sessionLastActivityDay } = await import('../helpers');
+	const data = { dailyFractions: { [EARLIER]: 1 }, dailyInteractions: { [EARLIER]: 1, [TODAY]: 1 } };
+	assert.deepEqual(activityDays(data), { [EARLIER]: 1, [TODAY]: 0 });
+	assert.equal(sessionLastActivityDay(activityDays(data), new Date(0)), TODAY);
+	assert.deepEqual(activityDays({ dailyFractions: { [EARLIER]: 1 } }), { [EARLIER]: 1 });
 });

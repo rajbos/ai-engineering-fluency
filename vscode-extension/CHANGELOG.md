@@ -13,6 +13,7 @@ All notable changes to the VS Code extension will be documented in this file.
 - Copilot CLI and Copilot app sessions now count their automatic context compactions (`session.compaction_complete`). Only the older message truncations were counted before, so the compaction figures in Usage Analysis were far too low. Sessions are re-parsed once after the update
 - The session viewer lists child sessions newest first, marks the latest one, and says how many days a project session was actually used next to its wall time
 - Copilot CLI and Copilot app sessions that span several days put their tokens, models and exact cost on the day they were used, read from the session's per-call usage records. Before, a session's total was spread over its days by number of turns, so one 9M-token turn yesterday and one 1M-token turn today showed as 5M on each day. This affects the daily chart, the period totals and the Copilot project figures. Sessions without usage records (older Copilot CLI versions) are split by turns as before. Sessions are re-parsed once after the update
+- Copilot project sessions keep a day's tokens and cost in the period totals even when that day had no turn of its own (a prompt sent before midnight whose calls ran past it). Sessions placed by their usage records also keep their exact cost and turns when no message has a timestamp, and split each model's cache tokens by the days they were used
 
 ## [0.22.3] - 2026-12-18
 

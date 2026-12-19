@@ -23,7 +23,7 @@
  * can be unit-tested with mocked data and reused by the CLI and the webview.
  */
 import type { DailyModelEfficiency, DailyModelEfficiencyEntry, DailyTokenStats, ModelEfficiencyCounters, ModelEfficiencyUsage, ModelPricing, ModelSessionRecord, ModelUsage, SessionFileCache, SessionUsageAnalysis } from './types';
-import { activeSessionDays, addModelUsage, scaleModelUsage } from './statsHelpers';
+import { activeSessionDays, addModelUsage, dayModelUsageOf } from './statsHelpers';
 import { calculateEstimatedCost } from './tokenEstimation';
 import { isUnsafeObjectKey, ownEntry } from './utils/protoGuard';
 import { createLatencyHistogram, latencyPercentileMs, mergeLatencyHistogram, recordLatencyMs } from './latencyHistogram';
@@ -1040,17 +1040,31 @@ export function accumulateDayAndEditorModelCounters(
 	accumulateDailyModelCounters(slice, input, pricing);
 }
 
+/** A day's exact cost: its own when the session keeps per-day cost, else the session's times the day's share. */
+function dayExactCost(session: { copilotExactCostDollars?: number; dailyExactCostDollars?: Record<string, number> }, dayKey: string, fraction: number): number | undefined {
+	if (session.copilotExactCostDollars === undefined) { return undefined; }
+	if (session.dailyExactCostDollars) { return Object.hasOwn(session.dailyExactCostDollars, dayKey) ? session.dailyExactCostDollars[dayKey] : 0; }
+	return session.copilotExactCostDollars * fraction;
+}
+
 /**
  * Folds one session's model-efficiency data into day-keyed stats, for hosts without a
  * `SessionFileCache` (the CLI, and the desktop app through it). Mirrors the extension's
- * daily walk: token/cost usage is split across the session's days by `dailyFractions`,
+ * daily walk: token/cost usage is split across the session's days by `dailyFractions` (or taken
+ * from `dailyModelUsage` / `dailyExactCostDollars` when the session keeps them),
  * and the session-level counters (turns, duration, LOC, applies) land on its last active
  * day. Call it after `addSessionToDailyStats()` for the same session, which creates the
  * day entries.
  */
 export function addSessionEfficiencyToDailyStats(
 	dailyStatsMap: Map<string, DailyTokenStats>,
-	session: SessionEfficiencySource & { editorType: string; dailyFractions: Record<string, number> },
+	session: SessionEfficiencySource & {
+		editorType: string;
+		dailyFractions: Record<string, number>;
+		/** Each day's own model usage and exact cost (sessions placed by their usage records); else both are split by `dailyFractions`. */
+		dailyModelUsage?: Record<string, ModelUsage>;
+		dailyExactCostDollars?: Record<string, number>;
+	},
 	pricing: { [model: string]: ModelPricing },
 ): void {
 	const modelEfficiency = session.usageAnalysis?.modelEfficiency;
@@ -1059,7 +1073,7 @@ export function addSessionEfficiencyToDailyStats(
 	// this session's counters (see activeSessionDays).
 	const activeDays = activeSessionDays(session.dailyFractions).filter(([k]) => dailyStatsMap.has(k));
 	for (const [dayKey, fraction] of activeDays) {
-		accumulateDayAndEditorModelTokens(dailyStatsMap.get(dayKey)!, session.editorType, scaleModelUsage(session.modelUsage, fraction), pricing, modelEfficiency, session.copilotExactCostDollars === undefined ? undefined : session.copilotExactCostDollars * fraction);
+		accumulateDayAndEditorModelTokens(dailyStatsMap.get(dayKey)!, session.editorType, dayModelUsageOf(session.modelUsage, session.dailyModelUsage, dayKey, fraction), pricing, modelEfficiency, dayExactCost(session, dayKey, fraction));
 	}
 	const lastDay = activeDays.at(-1)?.[0];
 	if (lastDay) {

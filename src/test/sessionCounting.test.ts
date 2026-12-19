@@ -8,7 +8,7 @@ import * as assert from 'node:assert/strict';
 
 import {
 	countDistinctSessions, isSubAgentTranscriptPath, sessionContributesToTotals, lastActiveDayKey, last30DaysStartKey, opaqueSessionId,
-	sessionCountsAsSession, sessionCountsInWindow,
+	projectSliceCounting, sessionCountsAsSession, sessionCountsInWindow,
 } from '../sessionCounting';
 import { aggregatePeriodStats, addSessionToDailyStats, computeUtcDateRanges, sortedDailyStats, type SessionAggregateInput } from '../statsHelpers';
 import { buildChartData } from '../chartDataBuilder';
@@ -120,4 +120,14 @@ test('addSessionToDailyStats counts a multi-day session once in the window and s
 test('countDistinctSessions falls back to per-day counts for stats without session ids', () => {
 	assert.equal(countDistinctSessions([{ sessions: 2 }, { sessions: 3 }]), 5);
 	assert.equal(countDistinctSessions([{ sessions: 2, sessionIds: ['a', 'b'] }, { sessions: 1, sessionIds: ['b'] }]), 2);
+});
+
+test('projectSliceCounting: a slice is judged by the whole session, so a token-only or turn-only day still counts', () => {
+	const lifetime = { tokens: 10_000, interactions: 3 };
+	assert.deepEqual(projectSliceCounting(lifetime, { tokens: 400, interactions: 0 }), { contributes: true, countsAsSession: false }, 'calls that ran past midnight: usage counts, no session');
+	assert.deepEqual(projectSliceCounting(lifetime, { tokens: 0, interactions: 2 }), { contributes: true, countsAsSession: true }, 'turns with no recorded tokens');
+	assert.deepEqual(projectSliceCounting(lifetime, { tokens: 400, interactions: 1 }), { contributes: true, countsAsSession: true });
+	assert.deepEqual(projectSliceCounting(lifetime, { tokens: 0, interactions: 0 }), { contributes: false, countsAsSession: false });
+	assert.deepEqual(projectSliceCounting({ tokens: 0, interactions: 3 }, { tokens: 0, interactions: 3 }), { contributes: false, countsAsSession: false }, 'a session without tokens is not one');
+	assert.deepEqual(projectSliceCounting({ tokens: 500, interactions: 1, file: '/h/.claude/projects/p/s/subagents/agent-1.jsonl' }, { tokens: 500, interactions: 1 }).countsAsSession, false, 'a sub-agent transcript never counts as a session');
 });

@@ -13,10 +13,10 @@ import { findRepositoryRemoteForFolder, resolveExactWorkspacePath } from '../../
 import { resolveFileUri } from '../../src/workspacePathResolver';
 import { calculateEstimatedCost, NANO_AIU_TO_DOLLARS } from '../../src/tokenEstimation';
 import { toLocalDayKey } from '../../src/utils/dayKeys';
-import type { AgenticTrendPoint, CustomizationFileEntry, DailyRollupEntry, DailyTokenStats, DetailedStats, ScheduledTaskDefinition, SessionFileCache, SessionUsageAnalysis, UsageAnalysisStats, WorkspaceCustomizationMatrix, TodaySessionSummary, ChartTimeWindow } from '../../src/types';
+import type { AgenticTrendPoint, CustomizationFileEntry, DailyRollupEntry, DailyTokenStats, DetailedStats, ModelUsage, ScheduledTaskDefinition, SessionFileCache, SessionUsageAnalysis, UsageAnalysisStats, WorkspaceCustomizationMatrix, TodaySessionSummary, ChartTimeWindow } from '../../src/types';
 import { analyzeSessionUsage, mergeUsageAnalysis } from '../../src/usageAnalysis';
 import { createEmptyUsageAnalysisPeriod } from '../../src/usageAnalysisMerge';
-import { activeSessionDays, addSessionToDailyStats, scaleModelUsage, sortedDailyStats, sessionLocFromUsageAnalysis } from '../../src/statsHelpers';
+import { activeSessionDays, addModelUsage, addSessionToDailyStats, scaleModelUsage, sortedDailyStats, sessionLocFromUsageAnalysis } from '../../src/statsHelpers';
 import { resolveSessionTaskAttribution, countSessionSubAgentCalls } from '../../src/taskClassification';
 import { mergeTaskCategoryCost } from '../../src/taskCategoryCost';
 import { createSessionAttributesCache, resolveSessionAttributes, type SessionAttributesCache } from '../../src/sessionRepository';
@@ -34,7 +34,7 @@ import { last30DaysStartKey as sharedLast30DaysStartKey, lastActiveDayKey, sessi
 import { buildRepeatedTaskReport, scheduledRunOf, type RepeatedTaskSessionSource } from '../../src/repeatedTasks';
 import { automationRunName, CopilotAutomationRunsAccess, getCopilotAppDataDbPath } from '../../src/copilotAutomationRuns';
 import { readClaudeScheduledTasks } from '../../src/scheduledTaskSources';
-import { addProjectSessionToStats, attachProjectLatestChildren, buildCliCopilotProjectInsights, dailyRollupsFromCliData, emptyCopilotProjectSources, hasCopilotCliSessionId, loadCopilotProjectSources, type CliProjectStats, type CopilotProjectSources } from './copilotProjectSessions';
+import { addProjectSessionToStats, attachProjectLatestChildren, buildCliCopilotProjectInsights, dailyRollupsFromCliData, emptyCopilotProjectSources, exactDailyBreakdown, hasCopilotCliSessionId, loadCopilotProjectSources, type CliProjectStats, type CopilotProjectSources } from './copilotProjectSessions';
 import { convertExtensionSessionEntry, getExtensionSessionCacheSnapshotPaths, isExtensionEntryCurrent, readExtensionSessionCacheSnapshot, type ExtensionSessionCacheSnapshot } from '../../src/extensionSessionCache';
 import { loadCache, saveCache, disableCache, getCached, setCached, getCacheStats } from './cliCache';
 import {
@@ -138,10 +138,22 @@ async function recentSessionInteractions(activity: SessionActivityLookup, cutoff
 		// adapter's recorded last interaction (e.g. Pi, whose daily split is otherwise synthesised
 		// from the mtime), else its daily activity. A recently copied or touched old log does not count.
 		const adapterLastInteraction = (await activity.meta())?.lastInteraction;
-		return sessionLastActivityDay(data.dailyFractions, data.lastModified, adapterLastInteraction) >= toLocalDayKey(cutoff) ? data.interactions : 0;
+		return sessionLastActivityDay(activityDays(data), data.lastModified, adapterLastInteraction) >= toLocalDayKey(cutoff) ? data.interactions : 0;
 	} catch {
 		return 0;
 	}
+}
+
+/**
+ * The days a session was active on, keyed like `dailyFractions`: those with a token share, plus
+ * (when turns are counted per day) those with turns and no tokens, e.g. a cancelled turn today
+ * after usage yesterday, which a token-share split alone would leave out.
+ */
+export function activityDays(data: Pick<SessionData, 'dailyFractions' | 'dailyInteractions'>): Record<string, number> {
+	const days: Record<string, number> = {};
+	for (const [day, fraction] of Object.entries(data.dailyFractions)) { if (fraction > 0) { days[day] = fraction; } }
+	for (const [day, turns] of Object.entries(data.dailyInteractions ?? {})) { if (turns > 0 && !Object.hasOwn(days, day)) { days[day] = 0; } }
+	return days;
 }
 
 /**
@@ -679,8 +691,8 @@ export async function importExtensionSessionCache(
  * Adds a session to a period it was active in: one with a token share, or — when turns are counted
  * per day — one with turns and no tokens, which then counts its turns and the session, not tokens.
  */
-function addToPeriodIfActive(period: PeriodStats, data: SessionData, fraction: number, periodTurns: number | undefined): void {
-	if (fraction > 0 || (periodTurns ?? 0) > 0) { aggregateIntoPeriod(period, data, fraction, periodTurns); }
+function addToPeriodIfActive(period: PeriodStats, data: SessionData, fraction: number, periodTurns: number | undefined, periodModelUsage: ModelUsage | undefined): void {
+	if (fraction > 0 || (periodTurns ?? 0) > 0) { aggregateIntoPeriod(period, data, fraction, periodTurns, periodModelUsage); }
 }
 
 export async function calculateDetailedStats(
@@ -754,10 +766,19 @@ export async function calculateDetailedStats(
 		const turnsWhere = (inPeriod: (dateKey: string) => boolean): number | undefined => data.dailyInteractions
 			? Object.entries(data.dailyInteractions).reduce((sum, [dateKey, n]) => sum + (inPeriod(dateKey) ? n : 0), 0)
 			: undefined;
-		addToPeriodIfActive(periods.today, data, todayFrac, turnsWhere(k => k === todayKey));
-		addToPeriodIfActive(periods.month, data, monthFrac, turnsWhere(k => k >= monthStartKey));
-		addToPeriodIfActive(periods.lastMonth, data, lastMonthFrac, turnsWhere(k => k >= lastMonthStartKey && k < monthStartKey));
-		addToPeriodIfActive(periods.last30Days, data, last30DaysFrac, turnsWhere(k => k >= last30DaysStartKey));
+		// Sessions placed by their usage records bring each day's own models.
+		const { dailyModelUsage } = exactDailyBreakdown(data);
+		const modelsWhere = (inPeriod: (dateKey: string) => boolean): ModelUsage | undefined => dailyModelUsage
+			? Object.entries(dailyModelUsage).reduce((sum, [dateKey, usage]) => { if (inPeriod(dateKey)) { addModelUsage(sum, usage); } return sum; }, {} as ModelUsage)
+			: undefined;
+		const inToday = (k: string) => k === todayKey;
+		const inMonth = (k: string) => k >= monthStartKey;
+		const inLastMonth = (k: string) => k >= lastMonthStartKey && k < monthStartKey;
+		const inLast30 = (k: string) => k >= last30DaysStartKey;
+		addToPeriodIfActive(periods.today, data, todayFrac, turnsWhere(inToday), modelsWhere(inToday));
+		addToPeriodIfActive(periods.month, data, monthFrac, turnsWhere(inMonth), modelsWhere(inMonth));
+		addToPeriodIfActive(periods.lastMonth, data, lastMonthFrac, turnsWhere(inLastMonth), modelsWhere(inLastMonth));
+		addToPeriodIfActive(periods.last30Days, data, last30DaysFrac, turnsWhere(inLast30), modelsWhere(inLast30));
 	}
 
 	// Compute derived stats
@@ -829,7 +850,7 @@ export async function calculateRecentSessionSummaries(sessionFiles: string[], pe
 			const { analysis } = await analyzeSessionUsageShared(file, version);
 			const data = await processSessionFileAtVersion(file, false, version);
 			if (!data || data.interactions <= 0) { continue; }
-			const dayKey = lastActiveDayKey(Object.keys(data.dailyFractions).filter(k => (data.dailyFractions[k] ?? 0) > 0)) ?? toLocalDayKey(activeAt);
+			const dayKey = lastActiveDayKey(Object.keys(activityDays(data))) ?? toLocalDayKey(activeAt);
 			if (dayKey < startKey) { continue; }
 			items.push({ activityKey: dayKey, interactions: data.interactions, value: buildSessionListSummary(file, data, analysis, activeAt) });
 		} catch {
@@ -932,7 +953,7 @@ export async function calculateUsageAnalysisStats(sessionFiles: string[], option
 			// activity must not be summarised from a base parse the WAL has left stale.
 			const data = await processSessionFileAtVersion(file, false, version);
 			// The day the session's events end on; a session with no dated events falls back to its activity time.
-			const dayKey = lastActiveDayKey(data ? Object.keys(data.dailyFractions).filter(k => (data.dailyFractions[k] ?? 0) > 0) : []) ?? toLocalDayKey(activeAt);
+			const dayKey = lastActiveDayKey(data ? Object.keys(activityDays(data)) : []) ?? toLocalDayKey(activeAt);
 			if (repeatedTaskSource) {
 				// So a failed scheduled run can show what its session cost. Scheduled runs are parsed
 				// even when older than the 30-day stats window: there are few of them.
@@ -1334,6 +1355,7 @@ function dailyStatsFromSessions(sessions: Array<SessionData | null | undefined>)
 	const dailyStatsMap = new Map<string, DailyTokenStats>();
 	for (const data of sessions) {
 		if (!data || !sessionContributesToTotals({ tokens: data.tokens, interactions: data.interactions, file: data.file })) { continue; }
+		const dailyBreakdown = exactDailyBreakdown(data);
 		addSessionToDailyStats(dailyStatsMap, {
 			editorType: data.editorSource,
 			repository: data.repository,
@@ -1342,6 +1364,7 @@ function dailyStatsFromSessions(sessions: Array<SessionData | null | undefined>)
 			modelUsage: data.modelUsage,
 			dailyFractions: data.dailyFractions,
 			...(data.dailyInteractions ? { dailyInteractions: data.dailyInteractions } : {}),
+			...dailyBreakdown,
 			file: data.file,
 			taskCategory: data.taskCategory,
 			taskCategoryShares: data.taskCategoryShares,
@@ -1357,6 +1380,7 @@ function dailyStatsFromSessions(sessions: Array<SessionData | null | undefined>)
 			linesRemoved: data.linesRemoved,
 			usageAnalysis: data.usageAnalysis,
 			copilotExactCostDollars: data.copilotNanoAiu > 0 ? data.copilotNanoAiu * NANO_AIU_TO_DOLLARS : undefined,
+			...dailyBreakdown,
 		}, modelPricing);
 	}
 	return sortedDailyStats(dailyStatsMap);

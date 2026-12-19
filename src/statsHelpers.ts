@@ -748,6 +748,11 @@ export interface DailyStatsSessionContribution {
 	 * Copilot CLI session placed by its dated usage records); each day then keeps its own turns.
 	 */
 	dailyInteractions?: Record<string, number>;
+	/**
+	 * Each day's own model usage, when the session was placed by its usage records (see
+	 * buildExactDailyRollups); a day then gets its own models instead of a token share of all.
+	 */
+	dailyModelUsage?: Record<string, ModelUsage>;
 	taskCategory?: TaskCategory;
 	taskCategoryShares?: TaskCategoryBreakdown;
 	linesAdded?: number;
@@ -755,6 +760,12 @@ export interface DailyStatsSessionContribution {
 	languageUsage?: LanguageUsage;
 	/** The session's file path; see {@link SessionAggregateInput.sessionFile}. */
 	file?: string;
+}
+
+/** A day's model usage: its own when the session keeps per-day model usage, else the session's scaled by the day's share. */
+export function dayModelUsageOf(modelUsage: ModelUsage, dailyModelUsage: Record<string, ModelUsage> | undefined, dayKey: string, fraction: number): ModelUsage {
+	if (dailyModelUsage) { return Object.hasOwn(dailyModelUsage, dayKey) ? dailyModelUsage[dayKey] : {}; }
+	return fraction > 0 ? scaleModelUsage(modelUsage, fraction) : {};
 }
 
 /**
@@ -811,7 +822,7 @@ export function addSessionToDailyStats(dailyStatsMap: Map<string, DailyTokenStat
 				: Math.max(1, Math.round(totalInteractions * fraction)),
 			session.editorType,
 			repository,
-			fraction > 0 ? scaleModelUsage(session.modelUsage, fraction) : {},
+			dayModelUsageOf(session.modelUsage, session.dailyModelUsage, dayKey, fraction),
 			session.taskCategory,
 			session.taskCategoryShares,
 			counting,

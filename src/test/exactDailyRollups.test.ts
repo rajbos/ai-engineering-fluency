@@ -123,3 +123,49 @@ test('exactDailyFractions: each day\'s share of the recorded tokens', () => {
 	assert.ok(Math.abs(fractions[TODAY] - 0.1) < 1e-12);
 	assert.deepEqual(exactDailyFractions({}), {});
 });
+
+const day = (modelUsage: Record<string, { inputTokens: number; outputTokens: number; sessions: number; cachedReadTokens?: number; cacheCreationTokens?: number }>, nanoAiu = 0) => {
+	const actualTokens = Object.values(modelUsage).reduce((s, u) => s + u.inputTokens + u.outputTokens, 0);
+	const cacheReadTokens = Object.values(modelUsage).reduce((s, u) => s + (u.cachedReadTokens ?? 0), 0);
+	return { modelUsage, actualTokens, cacheReadTokens, nanoAiu };
+};
+
+test('buildExactDailyRollups: per-model cache reads and writes follow their own recorded days, not the input share', () => {
+	const rollups = buildExactDailyRollups({
+		dailyUsage: {
+			[YESTERDAY]: day({ m: { inputTokens: 900, outputTokens: 0, sessions: 0, cachedReadTokens: 0, cacheCreationTokens: 50 } }),
+			[TODAY]: day({ m: { inputTokens: 100, outputTokens: 0, sessions: 0, cachedReadTokens: 100, cacheCreationTokens: 0 } }),
+		},
+		dailyInteractions: { [YESTERDAY]: 1, [TODAY]: 1 },
+		totals: { tokens: 1000, actualTokens: 1000, thinkingTokens: 0, cacheReadTokens: 100, modelUsage: { m: { inputTokens: 1000, outputTokens: 0, sessions: 0, cachedReadTokens: 100, cacheCreationTokens: 50 } } },
+	})!;
+	assert.equal(rollups[YESTERDAY].modelUsage.m.cachedReadTokens, 0);
+	assert.equal(rollups[TODAY].modelUsage.m.cachedReadTokens, 100);
+	assert.equal(rollups[YESTERDAY].modelUsage.m.cacheCreationTokens, 50);
+	assert.equal(rollups[TODAY].modelUsage.m.cacheCreationTokens, 0);
+	assert.equal(rollups[TODAY].cachedReadTokens, 100, 'agrees with the day-level cache count');
+});
+
+test('buildExactDailyRollups: a winning total with another model mix keeps the records\' daily totals', () => {
+	const rollups = buildExactDailyRollups({
+		dailyUsage: { [YESTERDAY]: day({ a: { inputTokens: 900, outputTokens: 0, sessions: 0 } }), [TODAY]: day({ b: { inputTokens: 100, outputTokens: 0, sessions: 0 } }) },
+		dailyInteractions: { [YESTERDAY]: 1, [TODAY]: 1 },
+		totals: { tokens: 1000, actualTokens: 1000, thinkingTokens: 0, modelUsage: { a: { inputTokens: 100, outputTokens: 0, sessions: 0 }, b: { inputTokens: 900, outputTokens: 0, sessions: 0 } } },
+	})!;
+	assert.equal(rollups[YESTERDAY].actualTokens, 900, 'not reversed to 100 / 900 by the per-model split');
+	assert.equal(rollups[TODAY].actualTokens, 100);
+	assert.equal(rollups[YESTERDAY].modelUsage.a.inputTokens + rollups[YESTERDAY].modelUsage.b.inputTokens, 900);
+});
+
+test('buildExactDailyRollups: with no dated turns the session\'s turns are spread by token share; a turn-free session stays at zero', () => {
+	const dailyUsage = { [YESTERDAY]: day({ m: { inputTokens: 900, outputTokens: 0, sessions: 0 } }), [TODAY]: day({ m: { inputTokens: 100, outputTokens: 0, sessions: 0 } }) };
+	const totals = { tokens: 1000, actualTokens: 1000, thinkingTokens: 0, modelUsage: { m: { inputTokens: 1000, outputTokens: 0, sessions: 0 } } };
+	const spread = buildExactDailyRollups({ dailyUsage, dailyInteractions: {}, interactions: 10, totals })!;
+	assert.equal(spread[YESTERDAY].interactions, 9);
+	assert.equal(spread[TODAY].interactions, 1);
+	const none = buildExactDailyRollups({ dailyUsage, dailyInteractions: {}, interactions: 0, totals })!;
+	assert.equal(none[YESTERDAY].interactions + none[TODAY].interactions, 0);
+	const dated = buildExactDailyRollups({ dailyUsage, dailyInteractions: { [TODAY]: 3 }, interactions: 10, totals })!;
+	assert.equal(dated[YESTERDAY].interactions, 0, 'dated turns win over the spread');
+	assert.equal(dated[TODAY].interactions, 3);
+});

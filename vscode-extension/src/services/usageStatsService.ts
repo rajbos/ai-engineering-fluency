@@ -38,7 +38,7 @@ import {
 import { buildRecentSessionBucket as bucketRecentSessionWindow, buildRecentSessionBuckets as bucketRecentSessions, collectSessionModelIds, type RecentSessionBucketItem } from '../../../src/recentSessions';
 import { buildRepeatedTaskReport as _buildRepeatedTaskReport, repoDisplayName as _repoDisplayName } from '../../../src/repeatedTasks';
 import { readClaudeScheduledTasks } from '../../../src/scheduledTaskSources';
-import { sessionContributesToTotals, sessionCountsAsSession } from '../../../src/sessionCounting';
+import { projectSliceCounting, sessionContributesToTotals, sessionCountsAsSession } from '../../../src/sessionCounting';
 import type { SessionDiscovery } from '../../../src/sessionDiscovery';
 import { computeSessionDurationMs, computeSessionTotalTokens, computeUtcDateRanges } from '../../../src/statsHelpers';
 import { createEmptyTaskClassificationResult } from '../../../src/taskClassification';
@@ -1027,8 +1027,10 @@ export class UsageStatsService {
 			if (!slice) { continue; }
 			const sliced = sessionDataForSlice(r.sessionData, slice);
 			const tokens = (sliced.actualTokens ?? 0) > 0 ? sliced.actualTokens! : sliced.tokens;
-			if (!sessionContributesToTotals({ tokens, interactions: sliced.interactions, file: sessionFile })) { continue; }
-			const counts = Number(sessionCountsAsSession({ tokens, interactions: sliced.interactions, file: sessionFile }));
+			const lifetimeTokens = (r.sessionData.actualTokens ?? 0) > 0 ? r.sessionData.actualTokens! : r.sessionData.tokens;
+			const counting = projectSliceCounting({ tokens: lifetimeTokens, interactions: r.sessionData.interactions, file: sessionFile }, { tokens, interactions: sliced.interactions });
+			if (!counting.contributes) { continue; }
+			const counts = Number(counting.countsAsSession);
 			const analysis = sliced.usageAnalysis || this.buildDefaultSessionAnalysis();
 			period.sessions += counts;
 			this.mergeUsageAnalysis(period, analysis, sessionFile);
