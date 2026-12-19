@@ -10,7 +10,7 @@
  * the report or the log.
  */
 import * as vscode from 'vscode';
-import { formatDreamsProbeReport, probeCopilotDreams } from '../../../src/copilotDreams';
+import { formatDreamsProbeReport, probeCopilotDreams, type DreamsProbeResult } from '../../../src/copilotDreams';
 import { PUBLIC_GITHUB_AUTH_PROVIDER_ID } from '../serverMemoriesPolicy';
 
 export const DREAMS_PROBE_SCHEME = 'ai-fluency-dreams-probe';
@@ -63,20 +63,36 @@ async function getPublicGitHubSession(): Promise<vscode.AuthenticationSession | 
 
 const SIGNED_OUT_MESSAGE = 'Copilot Dreaming probe: you disconnected GitHub in AI Engineering Fluency. Run "Authenticate with GitHub" first.';
 
+/**
+ * Disconnecting GitHub here does not revoke the provider session, so getSession() would still
+ * hand one back. Honour the user's decision, as serverMemoriesService does: warn and stop.
+ */
+function stopIfSignedOut(host: CopilotDreamsProbeHost, context: string): boolean {
+	if (!host.github._githubSignedOutByUser) { return false; }
+	host.log(`Copilot Dreaming probe: stopped ${context}, GitHub is disconnected`);
+	vscode.window.showWarningMessage(SIGNED_OUT_MESSAGE);
+	return true;
+}
+
+function describeStatuses(result: DreamsProbeResult): string {
+	return [
+		`memory=${result.memoryEnabled.status ?? 'none'}`,
+		`userDreams=${result.userDreams.status ?? 'none'} (${result.userDreams.data?.summaries.length ?? 0} runs)`,
+		result.repository ? `repo=${result.repository.slug} lookup=${result.repository.lookup.status ?? 'none'} repoDreams=${result.repositoryDreams?.status ?? 'skipped'}` : 'repo=none',
+	].join(', ');
+}
+
 async function runCopilotDreamsProbe(host: CopilotDreamsProbeHost, provider: ProbeReportProvider): Promise<void> {
 	host.log('Copilot Dreaming probe command called');
-	// Disconnecting GitHub here does not revoke the provider session, so getSession() would
-	// still hand one back. Honour the user's decision, as serverMemoriesService does.
-	if (host.github._githubSignedOutByUser) {
-		vscode.window.showWarningMessage(SIGNED_OUT_MESSAGE);
-		return;
-	}
+	if (stopIfSignedOut(host, 'before starting')) { return; }
 	try {
 		const session = await getPublicGitHubSession();
 		if (!session) {
 			vscode.window.showWarningMessage('Copilot Dreaming probe: no GitHub session is available.');
 			return;
 		}
+		// The session lookup can wait on a sign-in prompt; the user may disconnect meanwhile.
+		if (stopIfSignedOut(host, 'before any request')) { return; }
 		// resolveWorkspaceRepoSlug() already returns nothing for an untrusted or virtual workspace.
 		const repoSlug = host.serverMemories.resolveWorkspaceRepoSlug()?.repo;
 		const result = await vscode.window.withProgress(
@@ -84,17 +100,8 @@ async function runCopilotDreamsProbe(host: CopilotDreamsProbeHost, provider: Pro
 			() => probeCopilotDreams({ token: session.accessToken, repoSlug }),
 		);
 		// The user may disconnect GitHub while the requests are in flight: drop the result.
-		if (host.github._githubSignedOutByUser) {
-			host.log('Copilot Dreaming probe: discarded, GitHub was disconnected during the probe');
-			vscode.window.showWarningMessage(SIGNED_OUT_MESSAGE);
-			return;
-		}
-		const statuses = [
-			`memory=${result.memoryEnabled.status ?? 'none'}`,
-			`userDreams=${result.userDreams.status ?? 'none'} (${result.userDreams.data?.summaries.length ?? 0} runs)`,
-			result.repository ? `repo=${result.repository.slug} lookup=${result.repository.lookup.status ?? 'none'} repoDreams=${result.repositoryDreams?.status ?? 'skipped'}` : 'repo=none',
-		].join(', ');
-		host.log(`Copilot Dreaming probe: ${statuses}`);
+		if (stopIfSignedOut(host, 'and discarded the result')) { return; }
+		host.log(`Copilot Dreaming probe: ${describeStatuses(result)}`);
 		const uri = provider.add(formatDreamsProbeReport(result, {
 			tokenSource: `VS Code's GitHub session (account: ${session.account.label})`,
 			generatedAt: new Date(),
