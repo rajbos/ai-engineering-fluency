@@ -32,6 +32,12 @@
     "lazily loads Chart.js and animates in needs more than the default), and",
     "optional `noiseFloorPixels` gives a canvas-drawing state its own tolerance.",
     "",
+    "stepTimeoutMs: optional per-view wait (default 2000 ms) for each click, type",
+    "or select step of its states and scenarios to find a clickable control. Raise",
+    "it for a view whose controls stay busy on a loaded CI runner without a GPU",
+    "(Wrapped's first slide change builds a three.js scene in software WebGL); a",
+    "step's own `timeoutMs` still wins.",
+    "",
     "noiseFloorPixels: how many differing pixels count as run-to-run noise",
     "rather than a real change. Only views that draw to a <canvas> need it —",
     "anti-aliasing there is not perfectly reproducible. Omit it (default 0) so",
@@ -112,6 +118,7 @@
       "bundle": "wrapped",
       "global": "__INITIAL_WRAPPED__",
       "fixture": "wrapped.json",
+      "stepTimeoutMs": 15000,
       "states": [
         {
           "id": "scale",
@@ -284,6 +291,12 @@
           "title": "Filtered to one editor (By Editor card clicked)",
           "steps": [{ "click": "#editor-Claude\\ Code" }],
           "expect": "#editor-Claude\\ Code.selected"
+        },
+        {
+          "id": "model-family",
+          "title": "By Model split grouped by model family",
+          "steps": [{ "click": "#split-model" }, { "click": "#model-grouping-family" }],
+          "expect": "#model-grouping-family.active"
         }
       ],
       "scenarios": [
@@ -293,6 +306,16 @@
           "steps": [
             { "click": "#editor-Claude\\ Code", "expect": "#editor-Claude\\ Code.selected" },
             { "click": "#editor-Claude\\ Code", "expect": "#split-model:not(.disabled)" }
+          ]
+        },
+        {
+          "name": "By Model shows a Model / Family toggle that switches the grouping and hides on other splits",
+          "expect": "#split-model",
+          "steps": [
+            { "click": "#split-model", "expect": "#model-grouping:not(.hidden)" },
+            { "click": "#model-grouping-family", "expect": "#model-grouping-family.active[aria-pressed=\"true\"]" },
+            { "click": "#model-grouping-model", "expect": "#model-grouping-model.active[aria-pressed=\"true\"]" },
+            { "click": "#split-editor", "expect": "#split-editor.active", "expectHidden": "#model-grouping" }
           ]
         }
       ]

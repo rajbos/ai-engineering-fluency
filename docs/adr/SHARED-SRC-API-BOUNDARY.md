@@ -29,7 +29,7 @@ visualstudio-extension jetbrains-plugin -name '*.ts'` returns nothing). Both
 shell out to the same bundled CLI executable and parse its stdout as JSON:
 
 - `visualstudio-extension/src/AIEngineeringFluency/Data/CliBridge.cs` runs
-  `copilot-token-tracker.exe <command> --json` (`usage`, `all`, `chart`,
+  `ai-engineering-fluency.exe <command> --json` (`usage`, `all`, `chart`,
   `usage-analysis`, `fluency`) via `Process.Start`, reads stdout, and
   deserializes it with `System.Text.Json`.
 - `jetbrains-plugin/src/main/kotlin/.../CliBridge.kt` is, per its own doc

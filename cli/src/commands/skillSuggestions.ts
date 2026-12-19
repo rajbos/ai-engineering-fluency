@@ -43,6 +43,7 @@ export interface RedactedCluster {
 export interface RedactedRepeatedTaskReport {
 	minClusterSize: number;
 	sessionsScanned: number;
+	spawnedSessionsExcluded?: number;
 	clusters: RedactedCluster[];
 	/** Scheduled tasks without their user-chosen names. */
 	scheduledTasks?: Omit<ScheduledTaskSummary, 'name'>[];
@@ -64,6 +65,7 @@ export function createSkillSuggestionsPayload(report: RepeatedTaskReport | undef
 		repeatedTasks: {
 			minClusterSize: report.minClusterSize,
 			sessionsScanned: report.sessionsScanned,
+			...(report.spawnedSessionsExcluded ? { spawnedSessionsExcluded: report.spawnedSessionsExcluded } : {}),
 			clusters: report.clusters.map((cluster): RedactedCluster => ({
 				sessionCount: cluster.sessionCount,
 				repositories: cluster.repositories,
@@ -114,6 +116,9 @@ export function formatSkillSuggestionsReport(report: RepeatedTaskReport | undefi
 	lines.push(
 		`${report.clusters.length} repeated task(s) in ${report.sessionsScanned} session(s) with a usable first prompt`
 		+ ` (a task needs at least ${report.minClusterSize} similar sessions).`,
+		...(report.spawnedSessionsExcluded
+			? [`${report.spawnedSessionsExcluded} session(s) started by another session (an orchestrator's brief or a subagent's task) left out.`]
+			: []),
 		'',
 	);
 	report.clusters.forEach((cluster, i) => {
