@@ -2,13 +2,14 @@
  * File-based session cache for the CLI.
  * Stores parsed SessionData on disk so subsequent runs skip unchanged files.
  *
- * Cache file: ~/.copilot-token-tracker/cli-cache.json
+ * Cache file: ~/.ai-engineering-fluency/cli-cache.json (migrated from ~/.copilot-token-tracker/,
+ * see cli/src/dataDir.ts)
  */
 import * as fs from 'fs';
 import * as path from 'path';
-import * as os from 'os';
 import type { SessionData } from './helpers';
 import { CliCachePolicy } from '../../src/cachePolicy';
+import { getCacheDir } from './dataDir';
 import { mkdirPrivateSync, writePrivateTempFileSync } from './privateFsSync';
 
 /** Bump this when the SessionData shape changes to force a full re-parse. */
@@ -31,10 +32,12 @@ import { mkdirPrivateSync, writePrivateTempFileSync } from './privateFsSync';
 //     oversized Copilot CLI logs, dailyInteractions (turns per day from user.message timestamps).
 // 25: Copilot CLI sessions whose session.usage_record events date all their usage are split by
 //     those records (token-share dailyFractions, dailyInteractions, dailyExactUsage) instead of by turns.
-// 26: sessions imported from the VS Code extension's cache carry its per-day turns (dailyInteractions)
+// 26: Claude sessions record the briefs they start other sessions and subagents with
+//     (usageAnalysis.spawnedSessionPromptKeys), so skill suggestions leave those sessions out.
+// 28: sessions imported from the VS Code extension's cache carry its per-day turns (dailyInteractions)
 //     and per-day usage (dailyExactUsage); earlier imports lack both until re-imported. Usage-record
 //     rollups also spread undated turns by token share and split per-model cache tokens by their own days.
-const CACHE_VERSION = 26;
+const CACHE_VERSION = 28;
 
 /**
  * Maximum number of entries to keep in the cache file. Real histories reach several thousand
@@ -65,7 +68,7 @@ interface CacheFile {
 }
 
 /** Resolved on use (not at load) so tests can point the home directory at a temp folder. */
-function cacheDir(): string { return path.join(os.homedir(), '.copilot-token-tracker'); }
+function cacheDir(): string { return getCacheDir(); }
 export function getCachePath(): string { return path.join(cacheDir(), 'cli-cache.json'); }
 
 let cache: Map<string, CacheEntry> = new Map();

@@ -34,8 +34,9 @@ import { isUnsafeObjectKey } from './utils/protoGuard';
  * so a bump there is a reminder to check the conversion and raise this too.
  */
 // v94: Copilot CLI rollups are placed by their dated usage records, not spread by turn count.
-// v95: those rollups keep exact cost and turns when turns are undated, and per-model cache splits.
-export const EXTENSION_SESSION_CACHE_MIN_VERSION = 95;
+// v95: Claude sessions record the briefs they start other sessions with (spawnedSessionPromptKeys).
+// v97: those rollups keep exact cost and turns when turns are undated, and per-model cache splits.
+export const EXTENSION_SESSION_CACHE_MIN_VERSION = 97;
 
 /** The snapshot envelope version written by CacheManager (`SNAPSHOT_SCHEMA_VERSION`). */
 export const EXTENSION_SNAPSHOT_SCHEMA_VERSION = 1;

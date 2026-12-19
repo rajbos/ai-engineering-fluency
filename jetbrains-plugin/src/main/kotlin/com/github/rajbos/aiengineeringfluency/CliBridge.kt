@@ -12,7 +12,7 @@ import java.nio.file.StandardCopyOption
 import java.util.concurrent.TimeUnit
 
 /**
- * Spawns the bundled `copilot-token-tracker` CLI for a given view and returns
+ * Spawns the bundled `ai-engineering-fluency` CLI for a given view and returns
  * its JSON stdout as a string ready to splice into the webview.
  *
  * Direct port of `visualstudio-extension/.../Data/CliBridge.cs`; the JSON
@@ -20,7 +20,7 @@ import java.util.concurrent.TimeUnit
  * outputs unchanged.
  *
  * The CLI is shipped inside the plugin jar as
- *   /cli-bundle/<os-id>/copilot-token-tracker[.exe]
+ *   /cli-bundle/<os-id>/ai-engineering-fluency[.exe]
  *   /cli-bundle/<os-id>/sql-wasm.wasm
  *
  * On first use we extract the OS-appropriate copy to the IDE's temp dir,
@@ -233,7 +233,7 @@ object CliBridge {
             cachedExePath?.let { return it }
 
             val osDir = osBundleDir()
-            val exeName = if (OS.CURRENT == OS.Windows) "copilot-token-tracker.exe" else "copilot-token-tracker"
+            val exeName = if (OS.CURRENT == OS.Windows) "ai-engineering-fluency.exe" else "ai-engineering-fluency"
             val resourcePrefix = "/cli-bundle/$osDir"
 
             // Include plugin version in the path so each upgrade extracts a fresh copy

@@ -57,6 +57,11 @@ describe('contributed commands are registered', () => {
 		assert.deepEqual(missing, [], `Contributed but never registered: ${missing.join(', ')}`);
 	});
 
+	test('every contributed command uses the aiEngineeringFluency namespace', () => {
+		const outside = contributed.filter((id) => !id.startsWith('aiEngineeringFluency.'));
+		assert.deepEqual(outside, [], `Commands outside the aiEngineeringFluency.* namespace: ${outside.join(', ')}`);
+	});
+
 	test('the exclusion list contains only contributed commands', () => {
 		for (const id of INTENTIONALLY_UNREGISTERED) {
 			assert.ok(contributed.includes(id), `${id} is excluded but not contributed`);

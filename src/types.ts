@@ -620,6 +620,13 @@ export interface SessionUsageAnalysis {
    * carries no user-message text.
    */
   firstUserPrompt?: string;
+  /**
+   * Fingerprints (`spawnedPromptKey()` in src/repeatedTasks.ts) of the briefs this session passed
+   * to sessions it started: Claude desktop `start_session`/`spawn_task` calls and `Agent`/`Task`
+   * subagents. Lets repeated-task detection recognise those sessions' first prompts as written by
+   * an orchestrating agent rather than typed by the user. Absent when the session started none.
+   */
+  spawnedSessionPromptKeys?: string[];
   /** Vendor-reported session-level stats (Mistral Vibe meta.json). Absent for other formats. */
   vendorStats?: VendorSessionStats;
 }
@@ -1043,6 +1050,12 @@ export interface RepeatedTaskReport {
    * `clusters` and `sessionsScanned`. Absent when there are none.
    */
   scheduledTasks?: ScheduledTaskSummary[];
+  /**
+   * Sessions left out because another analysed session started them with that prompt
+   * (an orchestrator's `start_session` brief or a subagent's task): automated, so not a
+   * task the user keeps typing. Absent when there are none.
+   */
+  spawnedSessionsExcluded?: number;
 }
 
 /** Where a scheduled task runs: Claude Code scheduled tasks or GitHub Copilot automations. */
