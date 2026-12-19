@@ -36,7 +36,9 @@ import { mkdirPrivateSync, writePrivateTempFileSync } from './privateFsSync';
 //     (usageAnalysis.spawnedSessionPromptKeys), so skill suggestions leave those sessions out.
 // 27: Mistral Vibe desktop (unified-store) sessions read their cumulative tokenUsage instead of
 //     contextUsage, which is only the current context-window fill.
-const CACHE_VERSION = 27;
+// 28: SessionData gains imported dailyRollups; older desktop caches can have view-resolved entries
+//     without them, so invalidate those entries instead of skipping their extension re-import.
+const CACHE_VERSION = 28;
 
 /**
  * Maximum number of entries to keep in the cache file. Real histories reach several thousand
