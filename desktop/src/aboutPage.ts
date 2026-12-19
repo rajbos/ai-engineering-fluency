@@ -182,6 +182,9 @@ export function buildAboutPageHtml(snapshot: AboutSnapshot, logoDataUri?: string
   button:disabled { cursor: default; opacity: .6; }
   .footer { margin: 18px 0 0; color: var(--muted); font-size: 12px; text-align: center; }
   @keyframes pulse { 50% { opacity: .35; transform: scale(.75); } }
+  @media (prefers-reduced-motion: reduce) {
+    .status[data-tone="busy"] .status-dot { animation: none; }
+  }
 </style></head>
 <body><main>
   <header class="header">

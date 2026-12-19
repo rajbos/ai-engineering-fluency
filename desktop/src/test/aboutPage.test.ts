@@ -90,6 +90,11 @@ test('the inline About script is syntactically valid without launching a browser
     assert.doesNotThrow(() => new Script(script[1]));
 });
 
+test('About busy indicator respects reduced motion', () => {
+    const html = buildAboutPageHtml(createAboutSnapshot({ status: 'checking' }, VERSION, true));
+    assert.match(html, /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.status\[data-tone="busy"\] \.status-dot \{ animation: none; \}\s*\}/);
+});
+
 test('About live region excludes progress and avoids redundant title/detail writes', () => {
     const initial = createAboutSnapshot({ status: 'downloading', version: '0.4.0', percent: 10 }, VERSION, true);
     const html = buildAboutPageHtml(initial);
