@@ -76,9 +76,10 @@ export const CHART_PERIODS = ["day", "week", "month"];
 export const TOP_SERIES = 8;
 // Chart view "split" datasets per metric, keyed by the CLI's `chart.periods.<period>` field names.
 const SPLIT_SOURCES = {
-    tokens: { model: "modelDatasets", editor: "editorDatasets", provider: "providerTokensDatasets", repository: "repositoryDatasets" },
-    cost: { model: "modelCostDatasets", editor: "editorCostDatasets", provider: "billingGroupCostDatasets" },
-    sessions: { model: "modelSessionsDatasets", editor: "editorSessionsDatasets", provider: "providerSessionsDatasets" },
+    // `modelFamily` is not a split of its own: it backs the By Model split's Model / Family grouping toggle.
+    tokens: { model: "modelDatasets", modelFamily: "modelFamilyDatasets", editor: "editorDatasets", provider: "providerTokensDatasets", repository: "repositoryDatasets" },
+    cost: { model: "modelCostDatasets", modelFamily: "modelFamilyCostDatasets", editor: "editorCostDatasets", provider: "billingGroupCostDatasets" },
+    sessions: { model: "modelSessionsDatasets", modelFamily: "modelFamilySessionsDatasets", editor: "editorSessionsDatasets", provider: "providerSessionsDatasets" },
 };
 
 /**

@@ -55,7 +55,7 @@ It resolves to `null` for files it cannot parse, never writes to the console, an
 
 ## Configuration
 
-There is no config file. The CLI finds sessions in each tool's default location and honours the same environment variables the tools do — `CODEX_HOME`, `HERMES_HOME`, `VIBE_HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `APPDATA` / `LOCALAPPDATA` — and, inside WSL, also searches the Windows-side VS Code folders. Parsed results are cached in `~/.copilot-token-tracker/`.
+There is no config file. The CLI finds sessions in each tool's default location and honours the same environment variables the tools do — `CODEX_HOME`, `HERMES_HOME`, `VIBE_HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `APPDATA` / `LOCALAPPDATA` — and, inside WSL, also searches the Windows-side VS Code folders. Parsed results are cached in `~/.ai-engineering-fluency/` (copied over from the pre-rename `~/.copilot-token-tracker/` on first run).
 
 Details: [Configuration](https://github.com/rajbos/ai-engineering-fluency/blob/main/docs/cli/README.md#configuration) · [Supported data sources](https://github.com/rajbos/ai-engineering-fluency/blob/main/docs/cli/README.md#data-sources) (with which ones record actual token counts and which are estimated) · [Troubleshooting](https://github.com/rajbos/ai-engineering-fluency/blob/main/docs/cli/README.md#troubleshooting)
 

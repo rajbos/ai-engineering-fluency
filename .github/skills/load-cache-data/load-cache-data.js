@@ -235,6 +235,8 @@ function sanitizeCacheEntry(cacheEntry) {
     if (usageAnalysis && typeof usageAnalysis === 'object' && !Array.isArray(usageAnalysis)) {
         const safeUsageAnalysis = { ...usageAnalysis };
         delete safeUsageAnalysis.firstUserPrompt;
+        // Fingerprints of prompt prefixes: derived from what the user's sessions were told
+        delete safeUsageAnalysis.spawnedSessionPromptKeys;
         const contextReferences = safeUsageAnalysis.contextReferences;
         if (contextReferences && typeof contextReferences === 'object' && !Array.isArray(contextReferences)) {
             // byPath is keyed by the referenced files' local paths

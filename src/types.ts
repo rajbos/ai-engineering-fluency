@@ -189,6 +189,18 @@ export interface DailyTokenStats {
    * session once (see `countDistinctSessions` in sessionCounting.ts). Absent on older stats.
    */
   sessionIds?: string[];
+  /**
+   * Opaque ids of the sessions behind each model's `modelUsage[model].sessions`, so a chart
+   * series that merges model ids (a model family, or two spellings of one model) counts a
+   * session that used several of them once. Absent on older stats.
+   */
+  modelSessionIds?: Record<string, string[]>;
+  /**
+   * Per model, the sessions counted without an id (older stats, or no session file), summed
+   * over the days merged into a chart bucket. Set only on chart buckets by `buildChartData()`,
+   * so a bucket that mixes days with and without ids keeps both.
+   */
+  modelUntrackedSessions?: Record<string, number>;
   interactions: number;
   modelUsage: ModelUsage;
   editorUsage: EditorUsage;
@@ -395,6 +407,12 @@ export interface ChartPeriodData {
   modelCostDatasets?: ChartDataset[];
   /** Session-count datasets split by model — one stacked-bar dataset per model. */
   modelSessionsDatasets?: ChartDataset[];
+  /** Token datasets split by model family (e.g. "Claude Opus", "Gemini Pro") — the By Model split's Family grouping. */
+  modelFamilyDatasets?: ChartDataset[];
+  /** Cost datasets split by model family, priced like `modelCostDatasets`. */
+  modelFamilyCostDatasets?: ChartDataset[];
+  /** Session-count datasets split by model family. */
+  modelFamilySessionsDatasets?: ChartDataset[];
   /** Session-count datasets split by editor — one stacked-bar dataset per editor. */
   editorSessionsDatasets?: ChartDataset[];
   /** Session-count datasets split by billing provider — one stacked-bar dataset per provider group. */
@@ -409,6 +427,8 @@ export interface ChartDataPayload {
   tokensData: number[];
   sessionsData: number[];
   modelDatasets: ChartDataset[];
+  /** Daily token datasets split by model family; the flat (pre-`periods`) twin of `ChartPeriodData.modelFamilyDatasets`. */
+  modelFamilyDatasets?: ChartDataset[];
   editorDatasets: ChartDataset[];
   editorTotalsMap: Record<string, number>;
   repositoryDatasets: ChartDataset[];
@@ -600,6 +620,13 @@ export interface SessionUsageAnalysis {
    * carries no user-message text.
    */
   firstUserPrompt?: string;
+  /**
+   * Fingerprints (`spawnedPromptKey()` in src/repeatedTasks.ts) of the briefs this session passed
+   * to sessions it started: Claude desktop `start_session`/`spawn_task` calls and `Agent`/`Task`
+   * subagents. Lets repeated-task detection recognise those sessions' first prompts as written by
+   * an orchestrating agent rather than typed by the user. Absent when the session started none.
+   */
+  spawnedSessionPromptKeys?: string[];
   /** Vendor-reported session-level stats (Mistral Vibe meta.json). Absent for other formats. */
   vendorStats?: VendorSessionStats;
 }
@@ -1023,6 +1050,12 @@ export interface RepeatedTaskReport {
    * `clusters` and `sessionsScanned`. Absent when there are none.
    */
   scheduledTasks?: ScheduledTaskSummary[];
+  /**
+   * Sessions left out because another analysed session started them with that prompt
+   * (an orchestrator's `start_session` brief or a subagent's task): automated, so not a
+   * task the user keeps typing. Absent when there are none.
+   */
+  spawnedSessionsExcluded?: number;
 }
 
 /** Where a scheduled task runs: Claude Code scheduled tasks or GitHub Copilot automations. */

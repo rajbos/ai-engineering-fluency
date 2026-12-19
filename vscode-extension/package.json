@@ -247,7 +247,7 @@
         "category": "AI Engineering Fluency"
       },
       {
-        "command": "copilot-token-tracker.checkWindsurfStatus",
+        "command": "aiEngineeringFluency.checkWindsurfStatus",
         "title": "%command.checkWindsurfStatus.title%",
         "category": "AI Engineering Fluency"
       },

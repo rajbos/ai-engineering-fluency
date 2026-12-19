@@ -105,7 +105,7 @@ jobs:
         working-directory: cli
         shell: pwsh
         run: |
-          $exe = "dist\copilot-token-tracker.exe"
+          $exe = "dist\ai-engineering-fluency.exe"
           if (-not (Test-Path $exe)) { throw "CLI exe not found at $exe" }
           $sizeMB = [math]::Round((Get-Item $exe).Length / 1MB, 1)
           Write-Host "✅ CLI exe: $exe ($sizeMB MB)"
@@ -117,7 +117,7 @@ jobs:
         run: |
           $vsCliDir = "visualstudio-extension\src\AIEngineeringFluency\cli-bundle"
           New-Item -ItemType Directory -Path $vsCliDir -Force | Out-Null
-          Copy-Item "cli\dist\copilot-token-tracker.exe" "$vsCliDir\copilot-token-tracker.exe" -Force
+          Copy-Item "cli\dist\ai-engineering-fluency.exe" "$vsCliDir\ai-engineering-fluency.exe" -Force
           Copy-Item "cli\dist\sql-wasm.wasm"             "$vsCliDir\sql-wasm.wasm"             -Force
           Write-Host "✅ Copied cli-bundle assets"
 
@@ -337,7 +337,7 @@ jobs:
         if: steps.vsix.outputs.vsix_path != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: copilot-token-tracker-vs-${{ github.sha }}
+          name: ai-engineering-fluency-vs-${{ github.sha }}
           path: ${{ steps.vsix.outputs.vsix_path }}
           retention-days: 30
 

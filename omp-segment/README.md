@@ -20,7 +20,7 @@ Two caches work together:
 | Cache | Location | TTL | Purpose |
 |---|---|---|---|
 | **Oh-my-posh segment cache** | in-memory, per shell session | 5 min (configurable) | Prevents calling the CLI on every keystroke |
-| **CLI segment cache** | `~/.copilot-token-tracker/omp-segment-cache.json` | 5 min (configurable) | Prevents re-parsing session files when OMP cache expires |
+| **CLI segment cache** | `~/.ai-engineering-fluency/omp-segment-cache.json` | 5 min (configurable) | Prevents re-parsing session files when OMP cache expires |
 
 > **Method 2 (env vars) warning:** Do **not** add a `"cache"` block to the env var segment in your OMP theme. OMP's segment cache stores the rendered string for the full duration — so if `Set-PoshContext` updates `$env:COPILOT_TOKENS_TODAY`, the prompt still shows the stale cached value until the OMP cache expires. Since `Set-PoshContext` already controls the refresh rate, the OMP cache only adds extra staleness here without any benefit.
 
@@ -305,7 +305,7 @@ ai-engineering-fluency segment
 ai-engineering-fluency segment --refresh
 
 # Inspect the cache file
-Get-Content "$env:USERPROFILE\.copilot-token-tracker\omp-segment-cache.json" | ConvertFrom-Json
+Get-Content "$env:USERPROFILE\.ai-engineering-fluency\omp-segment-cache.json" | ConvertFrom-Json
 ```
 
 ### Preview the segment in your theme
@@ -489,9 +489,9 @@ To use Nerd Font glyphs instead of plain ASCII separators, replace the diamond a
 
 In the standard shell prompt setup, oh-my-posh's segment-level `cache` block prevents calling the CLI on every keystroke. That OMP cache **does not apply** in the Copilot CLI statusline context — each Copilot status refresh calls the script fresh.
 
-What does help is the CLI's own segment cache (`~/.copilot-token-tracker/omp-segment-cache.json`, default 5-minute TTL). After the first call, subsequent statusline renders return the cached value in ~150 ms instead of the full ~7 s cold parse.
+What does help is the CLI's own segment cache (`~/.ai-engineering-fluency/omp-segment-cache.json`, default 5-minute TTL). After the first call, subsequent statusline renders return the cached value in ~150 ms instead of the full ~7 s cold parse.
 
-Once the cached value is older than the TTL, `segment` still prints it immediately and starts **one** low-priority background process to recompute it. A lock file (`~/.copilot-token-tracker/omp-segment-refresh.lock`, holding the refreshing process ID) stops the other terminals and statuslines from starting their own scan while that refresh runs; it is taken over only once its process has exited. The parsed-session cache is saved every 30 seconds during a scan, so a refresh that gets killed doesn't make the next one start from zero.
+Once the cached value is older than the TTL, `segment` still prints it immediately and starts **one** low-priority background process to recompute it. A lock file (`~/.ai-engineering-fluency/omp-segment-refresh.lock`, holding the refreshing process ID) stops the other terminals and statuslines from starting their own scan while that refresh runs; it is taken over only once its process has exited. The parsed-session cache is saved every 30 seconds during a scan, so a refresh that gets killed doesn't make the next one start from zero.
 
 Tune the TTL with the `--ttl` flag inside `statusline.ps1` if you want more or less freshness:
 

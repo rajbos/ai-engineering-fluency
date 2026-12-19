@@ -1,5 +1,6 @@
 /**
- * The CLI's own config file: ~/.copilot-token-tracker/cli-config.json (issue #2804).
+ * The CLI's own config file: ~/.ai-engineering-fluency/cli-config.json (issue #2804). An existing
+ * ~/.copilot-token-tracker/cli-config.json is copied over on first use (cli/src/dataDir.ts).
  *
  * Holds the settings that have no command-line flag of their own — today the per-user
  * budget (monthly token and/or cost limit plus alert thresholds), consumed by `usage`,
@@ -12,8 +13,8 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
-import * as os from 'os';
 import type { BudgetConfig } from '../../src/budgets';
+import { getSettingsDir } from './dataDir';
 import { writeFileAtomic } from './cliCache';
 import { mkdirPrivateSync } from './privateFsSync';
 
@@ -45,7 +46,7 @@ export interface CliConfig {
 export const CLI_CONFIG_VERSION = 1;
 
 /** Resolved on use (not at load) so tests can point the home directory at a temp folder. */
-function configDir(): string { return path.join(os.homedir(), '.copilot-token-tracker'); }
+function configDir(): string { return getSettingsDir(); }
 export function getConfigPath(): string { return path.join(configDir(), 'cli-config.json'); }
 
 /** Reads the config file. Missing or corrupt files yield an empty config — never throws. */

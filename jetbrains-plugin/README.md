@@ -13,7 +13,7 @@ shell over the same shared assets:
 | ---------------------------------------- | ----------------------------------- |
 | `vscode-extension/dist/webview/*.js`     | the actual UI (charts, usage, …)    |
 | `visualstudio-extension/.../vscode-shim.js` | `acquireVsCodeApi()` shim          |
-| `cli/dist/copilot-token-tracker[.exe]`   | stats engine (per-OS native binary) |
+| `cli/dist/ai-engineering-fluency[.exe]`   | stats engine (per-OS native binary) |
 
 The plugin itself is ~5 small Kotlin files: a `ToolWindowFactory`, a JCEF
 panel, a CLI bridge, an HTML builder, and the `plugin.xml` descriptor.
@@ -42,7 +42,7 @@ panel, a CLI bridge, an HTML builder, and the `plugin.xml` descriptor.
 │ │             │                                                      │
 │ └─────────────┼──────────────────────────────────────────────────────┘
 │               ▼
-│  copilot-token-tracker[.exe]   ◀── extracted from /cli-bundle/<os>/  │
+│  ai-engineering-fluency[.exe]   ◀── extracted from /cli-bundle/<os>/  │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -65,7 +65,7 @@ the sibling projects. So a complete build is two steps:
 ```powershell
 # 1. From the repo root: rebuild the webview bundles + CLI binaries.
 ./build.ps1 -Project vscode    # produces vscode-extension/dist/webview/*.js
-./build.ps1 -Project cli       # produces cli/dist/copilot-token-tracker.exe (+ sql-wasm.wasm)
+./build.ps1 -Project cli       # produces cli/dist/ai-engineering-fluency.exe (+ sql-wasm.wasm)
 
 # 2. Build the plugin zip.
 cd jetbrains-plugin
@@ -85,9 +85,9 @@ platform binaries automatically:
 
 | OS | Runner | Output file |
 |----|--------|-------------|
-| macOS ARM64 (Apple Silicon) | `macos-15` | `copilot-token-tracker-macos-arm64` |
-| macOS x64 (Intel) | `macos-13` | `copilot-token-tracker-macos-x64` |
-| Linux x64 | `ubuntu-latest` | `copilot-token-tracker-linux` |
+| macOS ARM64 (Apple Silicon) | `macos-15` | `ai-engineering-fluency-macos-arm64` |
+| macOS x64 (Intel) | `macos-13` | `ai-engineering-fluency-macos-x64` |
+| Linux x64 | `ubuntu-latest` | `ai-engineering-fluency-linux` |
 
 `CliBridge.kt` detects the JVM runtime architecture at startup and selects
 `darwin-arm64` for ARM64 JVMs (Apple Silicon running IntelliJ natively) or

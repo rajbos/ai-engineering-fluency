@@ -291,6 +291,7 @@ test('l10n: skill suggestion UI strings resolve in English and zh-cn', () => {
 		["insight.scheduledAutomationFailing.task", "\"{0}\" failed {1} of its last {2} runs", "“{0}”最近 {2} 次运行中失败了 {1} 次"],
 		["insight.scheduledAutomationFailing.taskCost", "\"{0}\" failed {1} of its last {2} runs, using {3} tokens (about ${4})", "“{0}”最近 {2} 次运行中失败了 {1} 次，消耗 {3} 个令牌（约 ${4}）"],
 		["usage.skillSuggestions.scheduledExcluded", "⏰ Already on a schedule, so left out of these suggestions: {0}", "⏰ 已按计划运行，因此未列入这些建议：{0}"],
+		["usage.skillSuggestions.spawnedExcluded", "🤖 {0} session(s) started by another session (an orchestrator's brief or a subagent's task) left out: their prompts were written by an agent, not typed by you.", "🤖 已排除 {0} 个由其他会话启动的会话（编排器的任务说明或子代理的任务）：这些提示由代理编写，而不是你输入的。"],
 		["usage.skillSuggestions.scheduledTask", "{0} ({1} runs)", "{0}（{1} 次运行）"],
 		["insight.scheduledTasksRunning.title", "⏰ You already run tasks on a schedule", "⏰ 你已经在按计划运行任务了"],
 		["insight.scheduledTasksRunning.body.one", "{0} scheduled task ran {1} times in this period: {2}. Its runs are left out of Skill Suggestions, since they are already automated.", "在此期间，{0} 个计划任务共运行了 {1} 次：{2}。这些运行已经自动化，因此不会出现在技能建议中。"],
@@ -2879,6 +2880,25 @@ test('l10n: team skill candidate prompt resolves in English and zh-cn', () => {
 			'您经常以\u201cfix the tests\u201d开始会话，另有 3 位队友重复执行相同的任务。要将其转换为大家都能复用的技能吗？');
 		assert.equal(t('teamSkillCandidate.draftSkill'), '起草技能');
 		assert.equal(t('teamSkillCandidate.notThisOne'), '不是这个任务');
+	} finally {
+		mock.setLanguage('en');
+	}
+});
+
+test('l10n: chart By Model grouping toggle strings resolve in English and zh-cn', () => {
+	mock.setLanguage('en');
+	assert.equal(t('chart.modelGrouping.label'), 'Group:');
+	assert.equal(t('chart.modelGrouping.model'), 'Model');
+	assert.equal(t('chart.modelGrouping.family'), 'Family');
+	assert.match(t('chart.modelGrouping.model.tooltip'), /^One series per model,/);
+	assert.match(t('chart.modelGrouping.family.tooltip'), /^One series per model family,/);
+
+	mock.setLanguage('zh-cn');
+	try {
+		assert.equal(t('chart.modelGrouping.label'), '分组：');
+		assert.equal(t('chart.modelGrouping.model'), '模型');
+		assert.equal(t('chart.modelGrouping.family'), '系列');
+		assert.match(t('chart.modelGrouping.family.tooltip'), /Claude Opus/);
 	} finally {
 		mock.setLanguage('en');
 	}

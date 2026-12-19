@@ -155,22 +155,6 @@ function Find-MSBuild {
     return $null
 }
 
-# Some CliBridge unit tests start the bundled CLI from the test project's bin
-# folder without waiting for it; those processes outlive the test host, keep
-# scanning session data and lock bin\...\cli-bundle\copilot-token-tracker.exe,
-# so the next MSBuild fails with MSB3027. Stop only CLI processes running from
-# this checkout's visualstudio-extension build output.
-function Stop-VsTestCliProcesses {
-    $binRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'visualstudio-extension' 'src'))
-    $stale = @(Get-Process -Name 'copilot-token-tracker' -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -and $_.Path.StartsWith($binRoot, [System.StringComparison]::OrdinalIgnoreCase) -and $_.Path -match '\\bin\\' })
-    if ($stale.Count -gt 0) {
-        Write-Host "    Stopping $($stale.Count) leftover CLI process(es) started by the unit tests" -ForegroundColor Yellow
-        $stale | Stop-Process -Force -ErrorAction SilentlyContinue
-        $stale | ForEach-Object { $_.WaitForExit(5000) | Out-Null }
-    }
-}
-
 function Build-VisualStudio {
     Write-Step "visualstudio-extension: $Target"
     $slnFiles = Get-ChildItem -Path "$PSScriptRoot/visualstudio-extension" -Filter '*.sln' -Recurse -ErrorAction SilentlyContinue
@@ -228,10 +212,10 @@ function Build-VisualStudio {
     Build-CliExe
 
     # Copy the CLI exe and its runtime assets into the VS extension project
-    $cliExe = Join-Path $PSScriptRoot 'cli' 'dist' 'copilot-token-tracker.exe'
+    $cliExe = Join-Path $PSScriptRoot 'cli' 'dist' 'ai-engineering-fluency.exe'
     $vsCliDir = Join-Path $PSScriptRoot 'visualstudio-extension' 'src' 'AIEngineeringFluency' 'cli-bundle'
     if (-not (Test-Path $vsCliDir)) { New-Item -ItemType Directory -Path $vsCliDir -Force | Out-Null }
-    Copy-Item $cliExe (Join-Path $vsCliDir 'copilot-token-tracker.exe') -Force
+    Copy-Item $cliExe (Join-Path $vsCliDir 'ai-engineering-fluency.exe') -Force
     # sql.js WASM binary is loaded at runtime from the same directory as the exe
     $wasmSrc = Join-Path $PSScriptRoot 'cli' 'dist' 'sql-wasm.wasm'
     if (Test-Path $wasmSrc) {
@@ -240,9 +224,6 @@ function Build-VisualStudio {
     Write-Ok "Copied CLI exe + sql-wasm.wasm to cli-bundle/"
 
     $sln = $slnFiles[0].FullName
-
-    # A previous test run may have left CLI processes locking the build output.
-    Stop-VsTestCliProcesses
 
     switch ($Target) {
         'build'   {
@@ -279,7 +260,6 @@ function Build-VisualStudio {
             }
             finally {
                 Pop-Location
-                Stop-VsTestCliProcesses
             }
         }
         'clean'   { & $msbuild $sln /p:Configuration=Release /t:Clean /v:minimal }
