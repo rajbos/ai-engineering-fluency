@@ -245,7 +245,10 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	// repository: cached entries would keep no repository until their file changed.
 	// v93: Copilot CLI sessions count their automatic context compactions (session.compaction_complete);
 	// cached entries would show none until re-parsed.
-	private static readonly CACHE_VERSION = 93;
+	// v94: Copilot CLI sessions with session.usage_record events place each day's tokens, model usage
+	// and exact cost by the calls made that day instead of spreading the session total by turn count;
+	// cached entries keep the turn-weighted dailyRollups until re-parsed.
+	private static readonly CACHE_VERSION = 94;
 
 	/** The open panel of each view. */
 	readonly panels: PanelSlots = {};

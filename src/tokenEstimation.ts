@@ -8,7 +8,7 @@ import { appendAll, isBoundedDeltaArrayIndex } from './utils/deltaBounds';
 import type { CopilotCliOtelSessionUsage } from './copilotCliOtel';
 import { getModelLookupCandidates } from './webview/shared/modelUtils';
 import { applyCliShutdownMetrics, createCliShutdownAccumulator, type CliShutdownAccumulator, type CliShutdownModelMetricsEntry } from './cliShutdownMetrics';
-import { applyCliUsageRecord, createCliUsageRecordAccumulator, inFileUsageWins, pickCliInFileUsage, type CliUsageRecordAccumulator } from './cliUsageRecords';
+import { applyCliUsageRecord, createCliUsageRecordAccumulator, inFileUsageWins, pickCliInFileUsage, type CliUsageRecordAccumulator, type DailyExactUsage } from './cliUsageRecords';
 import { addKeyedCount } from './utils/protoGuard';
 
 /** Minimum request shape needed by getModelFromRequest. */
@@ -293,6 +293,12 @@ export type TokenEstimationResult = {
 	 * Copilot CLI's billing table or OpenTelemetry export). Absent when `actualTokens` is an estimate.
 	 */
 	actualTokensSource?: 'shutdown' | 'usage-records' | 'external';
+	/**
+	 * Exact usage per local day from the session's `session.usage_record` events (Copilot CLI);
+	 * absent when it has none. They may cover only part of `actualTokens` (an older CLI wrote the
+	 * first turns): buildExactDailyRollups() checks that before placing the total by them.
+	 */
+	dailyExactUsage?: Record<string, DailyExactUsage>;
 };
 
 /**
@@ -728,6 +734,7 @@ export class EventJsonlTokenStrategy implements TokenEstimationStrategy {
 			// Both are exact and can only fall short (a checkpoint lags; records start with CLI ~1.0.93).
 			copilotNanoAiu: Math.max(state.cliTotalNanoAiu, state.cliUsageRecords?.nanoAiu ?? 0),
 			...(state.cliExactSource && state.cliActualTokens > 0 ? { actualTokensSource: state.cliExactSource } : {}),
+			...(state.cliUsageRecords && Object.keys(state.cliUsageRecords.dailyUsage).length > 0 ? { dailyExactUsage: state.cliUsageRecords.dailyUsage } : {}),
 			...(state.truncationCount > 0 ? { truncationCount: state.truncationCount, messagesRemovedByTruncation: state.messagesRemovedByTruncation } : {}),
 			...(state.compactionCount > 0 ? { compactionCount: state.compactionCount } : {}),
 			...(state.contextTier ? { contextTier: state.contextTier } : {}),

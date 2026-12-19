@@ -17,6 +17,7 @@ import {
 	type CliInFileUsage,
 	type CliInFileUsageSource,
 	type CliUsageRecordAccumulator,
+	type DailyExactUsage,
 } from './cliUsageRecords';
 import { toLocalDayKey } from './utils/dayKeys';
 
@@ -28,6 +29,8 @@ export interface CliSessionFileScan {
 	nanoAiu: number;
 	/** Tokens per local day from the usage records; empty when the file has none. */
 	dailyActualTokens: Record<string, number>;
+	/** Exact usage per local day from the usage records (models, tokens, cache reads, nano-AIU); empty when the file has none. */
+	dailyExactUsage: Record<string, DailyExactUsage>;
 	/** Number of `user.message` events. */
 	userMessages: number;
 	/** `user.message` events per local day, from their timestamps (messages without one are left out). */
@@ -182,6 +185,7 @@ export async function scanCliSessionFile(file: string, maxLineBytes: number = CL
 		inFile: pickCliInFileUsage(state.shutdown, state.records),
 		nanoAiu: Math.max(state.shutdownNanoAiu, state.records?.nanoAiu ?? 0),
 		dailyActualTokens: state.records?.dailyActualTokens ?? {},
+		dailyExactUsage: state.records?.dailyUsage ?? {},
 		userMessages: state.userMessages,
 		dailyUserMessages: state.dailyUserMessages,
 		compactions: state.compactions,
