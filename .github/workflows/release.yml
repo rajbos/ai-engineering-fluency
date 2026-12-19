@@ -755,7 +755,7 @@ jobs:
       run: |
         $vsCliDir = "visualstudio-extension\src\AIEngineeringFluency\cli-bundle"
         New-Item -ItemType Directory -Path $vsCliDir -Force | Out-Null
-        Copy-Item "cli\dist\copilot-token-tracker.exe" "$vsCliDir\copilot-token-tracker.exe" -Force
+        Copy-Item "cli\dist\ai-engineering-fluency.exe" "$vsCliDir\ai-engineering-fluency.exe" -Force
         Copy-Item "cli\dist\sql-wasm.wasm"             "$vsCliDir\sql-wasm.wasm"             -Force
         Write-Host "✅ Copied cli-bundle assets"
 

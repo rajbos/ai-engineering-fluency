@@ -127,7 +127,7 @@ artifacts from the other packages in this repo:
 
 ### First launch reuses the VS Code extension's cache
 
-Parsed sessions are cached in `~/.copilot-token-tracker/cli-cache.json` (shared
+Parsed sessions are cached in `~/.ai-engineering-fluency/cli-cache.json` (shared
 with the CLI), so only the first launch parses every session file. When the
 AI Engineering Fluency extension is installed in VS Code or VS Code Insiders,
 that first launch starts from what the extension already parsed instead:
