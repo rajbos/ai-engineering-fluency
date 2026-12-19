@@ -22,7 +22,7 @@ test("buildSnapshot trims the payload to what the canvas renders", () => {
         sessions: [1, 2],
         cost: [0.1, 0.2346],
         splits: {
-            tokens: { model: [{ label: "model-large", data: [8, 15] }, { label: "model-small", data: [2, 5] }] },
+            tokens: { model: [{ label: "model-large", data: [8, 15] }, { label: "model-small", data: [2, 5] }], modelFamily: [{ label: "Family A", data: [10, 20] }] },
             cost: { editor: [{ label: "Editor A", data: [0.1, 0.2346] }] },
             sessions: {},
         },
