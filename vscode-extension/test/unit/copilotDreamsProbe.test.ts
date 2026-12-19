@@ -236,6 +236,38 @@ describe('createRequestFetch (the probe\'s transport inside VS Code)', () => {
 		}
 	});
 
+	test('follows a same-origin redirect (a renamed repository), never one to another host', async () => {
+		const seen: { url?: string; auth?: string }[] = [];
+		const server = http.createServer((req, res) => {
+			seen.push({ url: req.url, auth: req.headers.authorization });
+			if (req.url === '/repos/old/name') { res.writeHead(301, { Location: '/repositories/42' }); res.end(); return; }
+			if (req.url === '/away') { res.writeHead(302, { Location: 'http://example.invalid/steal' }); res.end(); return; }
+			if (req.url === '/loop') { res.writeHead(301, { Location: '/loop' }); res.end(); return; }
+			res.writeHead(200, { 'Content-Type': 'application/json' });
+			res.end(JSON.stringify({ id: 42 }));
+		});
+		await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+		try {
+			const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+			const fetchFn = createRequestFetch(http.request as unknown as Parameters<typeof createRequestFetch>[0]);
+			const headers = { Authorization: 'Bearer x' };
+			const moved = await fetchFn(`${base}/repos/old/name`, { headers });
+			assert.equal(moved.status, 200);
+			assert.deepEqual(await moved.json(), { id: 42 });
+			assert.deepEqual(seen.map(s => s.url), ['/repos/old/name', '/repositories/42']);
+			assert.equal(seen[1].auth, 'Bearer x');
+			const away = await fetchFn(`${base}/away`, { headers });
+			assert.equal(away.status, 302, 'a cross-origin redirect is returned, not followed');
+			seen.length = 0;
+			const loop = await fetchFn(`${base}/loop`, { headers });
+			assert.equal(loop.status, 301, 'redirects stop after a few hops');
+			assert.equal(seen.length, 4);
+		} finally {
+			server.closeAllConnections();
+			await new Promise(resolve => server.close(resolve));
+		}
+	});
+
 	test('a 200 whose body drops or stalls keeps its status in the probe result', async () => {
 		// The Response must resolve on headers: waiting for the body would report "no response".
 		const server = http.createServer((req, res) => {

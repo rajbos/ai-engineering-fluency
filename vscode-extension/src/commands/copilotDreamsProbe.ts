@@ -86,15 +86,40 @@ export function registerCopilotDreamsProbeCommand(context: vscode.ExtensionConte
  * streams the body, so a body that drops or stalls rejects `response.text()` and the probe still
  * reports the status it got.
  */
-export const createRequestFetch = (requestFn: typeof https.request) => ((input: string | URL | Request, init?: RequestInit) => new Promise<Response>((resolve, reject) => {
+export const createRequestFetch = (requestFn: typeof https.request) => ((input: string | URL | Request, init?: RequestInit) => {
 	const url = typeof input === 'string' || input instanceof URL ? new URL(input.toString()) : new URL(input.url);
-	const req = requestFn(url, { method: 'GET', headers: init?.headers as Record<string, string> | undefined, signal: init?.signal ?? undefined }, res => {
-		const status = res.statusCode ?? 0;
-		resolve(new Response(responseBody(res, status), { status: status < 200 || status > 599 ? 502 : status, statusText: res.statusMessage }));
+	return requestFollowingRedirects(requestFn, url, init, MAX_REDIRECTS);
+}) as typeof fetch;
+
+const MAX_REDIRECTS = 3;
+
+/**
+ * GitHub redirects a renamed repository's routes (301), which fetch followed on its own. Follow
+ * a redirect only to the same origin, so the Authorization header never goes to another host;
+ * any other redirect is returned as it is.
+ */
+function requestFollowingRedirects(requestFn: typeof https.request, url: URL, init: RequestInit | undefined, hopsLeft: number): Promise<Response> {
+	return new Promise<Response>((resolve, reject) => {
+		const req = requestFn(url, { method: 'GET', headers: init?.headers as Record<string, string> | undefined, signal: init?.signal ?? undefined }, res => {
+			const status = res.statusCode ?? 0;
+			const next = redirectTarget(url, status, res.headers.location);
+			if (next && hopsLeft > 0) {
+				res.resume();
+				requestFollowingRedirects(requestFn, next, init, hopsLeft - 1).then(resolve, reject);
+				return;
+			}
+			resolve(new Response(responseBody(res, status), { status: status < 200 || status > 599 ? 502 : status, statusText: res.statusMessage }));
+		});
+		req.on('error', reject);
+		req.end();
 	});
-	req.on('error', reject);
-	req.end();
-})) as typeof fetch;
+}
+
+function redirectTarget(from: URL, status: number, location: string | undefined): URL | undefined {
+	if (![301, 302, 307, 308].includes(status) || !location) { return undefined; }
+	const target = new URL(location, from);
+	return target.origin === from.origin ? target : undefined;
+}
 
 /** The body as a stream that errors when the connection fails before the body ends. */
 function responseBody(res: http.IncomingMessage, status: number): ReadableStream<Uint8Array> | null {
