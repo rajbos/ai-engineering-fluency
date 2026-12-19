@@ -776,8 +776,8 @@ export class UsageStatsService {
 					throw new Error(`Cannot load recent sessions for time window "${period}"`);
 				}
 				const { results } = await this.loadUsageSessionFiles(undefined, start.getTime());
-				// Before the main analysis has run, index these sessions too, so coordinator rows link their latest child.
-				if (this._projectMemberships.size === 0) { await this.loadCopilotProjects(results); }
+				// Index these sessions too (older than the main analysis may reach), so coordinator rows link their latest child.
+				if (this._projectMemberships.size === 0) { await this.loadCopilotProjects(results); } else { await this.indexLookbackProjectSessions(results); }
 				sessions = this.buildRecentSessionBucket(results, getTimeWindowStartDayKey(period, now));
 				await this.applyDbContextToSessions(sessions);
 			} else {
@@ -986,15 +986,32 @@ export class UsageStatsService {
 		// Copilot and Claude Code session UUIDs never collide; a Copilot membership wins if they did.
 		this._projectMemberships = new Map([...claude.memberships, ...memberships]);
 		this._projectRecords = records;
+		this._claudeProjects = claude;
 		this._claudeProjectRecords = claude.records;
 		if (!results) { return; }
 		this._projectSessionsById = this.projectSessionsById(results);
+		await this.resolveProjectLatestChildFiles();
+		this._copilotProjects = this.buildCopilotProjectInsights(now);
+	}
+
+	/**
+	 * Adds a look-back's sessions to the project session index (the main analysis's own entries win)
+	 * and re-resolves the latest-child links, without rebuilding the project insights.
+	 */
+	private async indexLookbackProjectSessions(
+		results: ({ sessionFile: string; sessionData: SessionFileCache; mtime: number } | null | undefined)[],
+	): Promise<void> {
+		this._projectSessionsById = new Map([...this.projectSessionsById(results), ...(this._projectSessionsById ?? new Map())]);
+		await this.resolveProjectLatestChildFiles();
+	}
+
+	private async resolveProjectLatestChildFiles(): Promise<void> {
+		const sessionsById = this._projectSessionsById ?? new Map<string, AnalysedProjectSession>();
 		const [copilotChildFiles, claudeChildFiles] = await Promise.all([
-			resolveLatestChildFiles(records, this._projectSessionsById),
-			resolveClaudeLatestChildFiles(claude, this._projectSessionsById),
+			resolveLatestChildFiles(this._projectRecords, sessionsById),
+			this._claudeProjects ? resolveClaudeLatestChildFiles(this._claudeProjects, sessionsById) : new Map<string, string>(),
 		]);
 		this._latestChildFiles = new Map([...claudeChildFiles, ...copilotChildFiles]);
-		this._copilotProjects = this.buildCopilotProjectInsights(now);
 	}
 
 	/** Claude Code projects from the Claude desktop app's session metadata (empty without the app). */
@@ -1024,6 +1041,7 @@ export class UsageStatsService {
 	private _projectSessionsById?: Map<string, AnalysedProjectSession>;
 	/** Latest children last used before the analysis window, so their Latest link still opens them. */
 	private _latestChildFiles = new Map<string, string>();
+	private _claudeProjects?: ClaudeCodeProjects;
 
 	private latestChildOf(coordinatorId: string): SessionRelationRef | undefined {
 		const record = this._projectRecords.find(p => p.sessionId === coordinatorId) ?? this._claudeProjectRecords.find(p => p.sessionId === coordinatorId);
