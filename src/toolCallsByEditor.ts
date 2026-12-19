@@ -1,7 +1,12 @@
 /**
- * Per-tool editor attribution for the unknown-tools banner and the pre-filled
- * "Report Unknown Tools" issue: which editor(s) each tool was seen in.
+ * Per-tool editor attribution for unknown-tool reports and Usage Analysis.
+ *
+ * The VS Code extension and the CLI/desktop both build this data from the same
+ * session analysis, so an issue report can say which editors a tool was seen in
+ * without either host reimplementing the aggregation.
  */
+import type { SessionUsageAnalysis } from './types';
+
 export type ToolCallsByEditor = { [tool: string]: { [editor: string]: number } };
 
 /**
@@ -35,4 +40,27 @@ export function formatToolEditors(tool: string, toolCallsByEditor?: ToolCallsByE
  */
 export function toolCallsByEditorToRecord(accum: ReadonlyMap<string, ReadonlyMap<string, number>>): ToolCallsByEditor {
 	return Object.fromEntries([...accum].map(([tool, byEditor]) => [tool, Object.fromEntries(byEditor)]));
+}
+
+/**
+ * Add one session's general tool, MCP tool and MCP server counts to the editor
+ * accumulator. Unknown editor labels are omitted, matching the VS Code host.
+ */
+export function accumulateToolCallsByEditor(
+	accum: Map<string, Map<string, number>>,
+	analysis: Pick<SessionUsageAnalysis, 'toolCalls' | 'mcpTools'>,
+	editorSource: string,
+): void {
+	if (!editorSource || editorSource === 'Unknown') { return; }
+	const sources = [analysis.toolCalls.byTool, analysis.mcpTools.byTool, analysis.mcpTools.byServer];
+	for (const source of sources) {
+		for (const [name, count] of Object.entries(source)) {
+			let byEditor = accum.get(name);
+			if (!byEditor) {
+				byEditor = new Map<string, number>();
+				accum.set(name, byEditor);
+			}
+			byEditor.set(editorSource, (byEditor.get(editorSource) ?? 0) + count);
+		}
+	}
 }

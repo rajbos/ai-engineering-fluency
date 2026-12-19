@@ -16,6 +16,7 @@ import { computeBillingGroupCosts } from '../../src/chartDataBuilder';
 import { toLocalDayKey } from '../../src/utils/dayKeys';
 import type { AgenticTrendPoint, CustomizationFileEntry, DailyRollupEntry, DailyTokenStats, DetailedStats, ModelUsage, ScheduledTaskDefinition, SessionFileCache, SessionUsageAnalysis, UsageAnalysisStats, WorkspaceCustomizationMatrix, TodaySessionSummary, ChartTimeWindow } from '../../src/types';
 import { analyzeSessionUsage, mergeUsageAnalysis } from '../../src/usageAnalysis';
+import { accumulateToolCallsByEditor, toolCallsByEditorToRecord } from '../../src/toolCallsByEditor';
 import { createEmptyUsageAnalysisPeriod } from '../../src/usageAnalysisMerge';
 import { activeSessionDays, addSessionToDailyStats, scaleModelUsage, sortedDailyStats, sessionLocFromUsageAnalysis, type CopilotCostAccumulator } from '../../src/statsHelpers';
 import { resolveSessionTaskAttribution, countSessionSubAgentCalls } from '../../src/taskClassification';
@@ -915,6 +916,7 @@ export async function calculateUsageAnalysisStats(sessionFiles: string[], option
 	const last30DaysPeriod = createEmptyUsageAnalysisPeriod();
 	const monthPeriod = createEmptyUsageAnalysisPeriod();
 	const lastMonthPeriod = createEmptyUsageAnalysisPeriod();
+	const toolCallsByEditor = new Map<string, Map<string, number>>();
 	const todaySessions: TodaySessionSummary[] = [];
 	const recentSessionItems: RecentSessionBucketItem<TodaySessionSummary>[] = [];
 	const repeatedTaskSources: RepeatedTaskSessionSource[] = [];
@@ -938,7 +940,7 @@ export async function calculateUsageAnalysisStats(sessionFiles: string[], option
 			month: { period: monthPeriod, window: { startKey: monthKey } },
 			lastMonth: { period: lastMonthPeriod, window: { startKey: lastMonthKey, endKey: toLocalDayKey(new Date(now.getFullYear(), now.getMonth(), 0)) } },
 		},
-		todaySessions, recentSessionItems, multiAgentRows, delegationDayKeys,
+		todaySessions, recentSessionItems, multiAgentRows, delegationDayKeys, toolCallsByEditor,
 	};
 
 	for (const file of sessionFiles) {
@@ -1015,6 +1017,7 @@ export async function calculateUsageAnalysisStats(sessionFiles: string[], option
 				sessionWeight: countsAsSession ? 1 : 0,
 			};
 			if (dayKey >= last30DaysKey) {
+				accumulateToolCallsByEditor(toolCallsByEditor, analysis, editor);
 				mergeUsageAnalysis(last30DaysPeriod, analysis, editor);
 				mergeTaskCategoryCost(last30DaysPeriod, taskCostInput, modelPricing);
 				if (countsAsSession) { last30DaysPeriod.sessions++; }
@@ -1074,6 +1077,7 @@ export async function calculateUsageAnalysisStats(sessionFiles: string[], option
 		last30Days: last30DaysPeriod,
 		month: monthPeriod,
 		lastMonth: lastMonthPeriod,
+		toolCallsByEditor: toolCallsByEditorToRecord(toolCallsByEditor),
 		lastUpdated: now,
 		todaySessions: todaySessions.sort((a, b) => b.interactions - a.interactions),
 		recentSessions: buildRecentSessionBuckets(recentSessionItems, now),

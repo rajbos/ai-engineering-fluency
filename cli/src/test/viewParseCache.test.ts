@@ -16,6 +16,7 @@ import * as path from 'path';
 import { calculateDailyStats, calculateEfficiencySessionInputs, calculateUsageAnalysisStats, calculateViewStats, processSessionFileForViews, recentAnalysisCutoff, isSessionActiveSince, createSessionActivityLookup, sessionActivityTime, ViewStatsCancelledError, sessionVersion, processSessionFileAtVersion } from '../helpers';
 import { getCached } from '../cliCache';
 import { buildClassificationInputFromUsageAnalysis, classifySessionTask } from '../../../src/taskClassification';
+import { getUnknownToolNames } from '../../../src/utils/toolUtils';
 
 type MockOptions = { changeDuringAnalysis?: boolean; failAnalysisRead?: boolean; content?: string };
 
@@ -285,4 +286,21 @@ test('processSessionFileAtVersion parses once per session activity, never twice 
 	const later = await processSessionFileAtVersion(filePath, false, at(6_000));
 	assert.equal(later?.baseActivityMs, 6_000);
 	assert.equal(reads(), 2, 'a newer activity (a WAL-only write) re-parses it once');
+});
+
+test('Usage Analysis carries unknown MCP tool editor attribution for desktop reports', async t => {
+	const { filePath } = mockSession(t, 'ffffffff-ffff-4fff-8fff-ffffffffffff', {
+		content: JSON.stringify({ requests: [{
+			requestId: 'r1', timestamp: Date.now(), modelId: 'copilot/gpt-4o',
+			message: { text: 'Use a tool', parts: [{ text: 'Use a tool' }] },
+			response: [{ kind: 'toolInvocationSerialized', toolId: 'mcp__unknown__tool' }],
+			result: { promptTokens: 100, outputTokens: 20 },
+		}] }),
+	});
+	const stats = await calculateUsageAnalysisStats([filePath]);
+	assert.equal(stats.last30Days.mcpTools.byTool['mcp__unknown__tool'], 1);
+	const attributed = stats.toolCallsByEditor?.['mcp__unknown__tool'];
+	assert.ok(attributed, 'the unknown MCP tool has an editor attribution');
+	assert.deepEqual(Object.values(attributed), [1]);
+	assert.ok(getUnknownToolNames(stats, {}, []).includes('mcp__unknown__tool'));
 });
