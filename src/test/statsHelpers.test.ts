@@ -2069,3 +2069,25 @@ test('addSessionToDailyStats: lines of code land on a later day with turns and n
 	assert.equal(map.get('2026-07-02')!.linesAdded, 10);
 	assert.equal(map.get('2026-07-01')!.linesAdded ?? 0, 0);
 });
+
+test('addSessionToDailyStats: records the session id under every model it used, once', () => {
+	const map = new Map<string, DailyTokenStats>();
+	const modelUsage: ModelUsage = {
+		'claude-opus-4.6': { inputTokens: 600, outputTokens: 100, sessions: 0 },
+		'claude-opus-4.7': { inputTokens: 300, outputTokens: 100, sessions: 0 },
+	};
+	const session = { editorType: 'VS Code', tokens: 1100, interactions: 2, modelUsage, dailyFractions: { '2026-03-02': 1 }, file: '/tmp/s1.jsonl' };
+	addSessionToDailyStats(map, session);
+	addSessionToDailyStats(map, { ...session, file: '/tmp/s2.jsonl', modelUsage: { 'claude-opus-4.7': { inputTokens: 10, outputTokens: 0, sessions: 0 } } });
+	const day = map.get('2026-03-02')!;
+	const ids = day.modelSessionIds!;
+	assert.equal(ids['claude-opus-4.6'].length, 1);
+	assert.equal(ids['claude-opus-4.7'].length, 2);
+	assert.ok(ids['claude-opus-4.7'].includes(ids['claude-opus-4.6'][0]), 'the same opaque id for the session under both models');
+});
+
+test('addSessionToDailyStats: a session without a file records no model session ids', () => {
+	const map = new Map<string, DailyTokenStats>();
+	addSessionToDailyStats(map, { editorType: 'VS Code', tokens: 100, interactions: 1, modelUsage: { 'gpt-4o': { inputTokens: 100, outputTokens: 0, sessions: 0 } }, dailyFractions: { '2026-03-02': 1 } });
+	assert.equal(map.get('2026-03-02')!.modelSessionIds, undefined);
+});

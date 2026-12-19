@@ -2883,3 +2883,22 @@ test('l10n: team skill candidate prompt resolves in English and zh-cn', () => {
 		mock.setLanguage('en');
 	}
 });
+
+test('l10n: chart By Model grouping toggle strings resolve in English and zh-cn', () => {
+	mock.setLanguage('en');
+	assert.equal(t('chart.modelGrouping.label'), 'Group:');
+	assert.equal(t('chart.modelGrouping.model'), 'Model');
+	assert.equal(t('chart.modelGrouping.family'), 'Family');
+	assert.match(t('chart.modelGrouping.model.tooltip'), /^One series per model,/);
+	assert.match(t('chart.modelGrouping.family.tooltip'), /^One series per model family,/);
+
+	mock.setLanguage('zh-cn');
+	try {
+		assert.equal(t('chart.modelGrouping.label'), '分组：');
+		assert.equal(t('chart.modelGrouping.model'), '模型');
+		assert.equal(t('chart.modelGrouping.family'), '系列');
+		assert.match(t('chart.modelGrouping.family.tooltip'), /Claude Opus/);
+	} finally {
+		mock.setLanguage('en');
+	}
+});

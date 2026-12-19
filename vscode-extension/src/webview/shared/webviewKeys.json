@@ -1472,5 +1472,10 @@
   "usage.sessions.openViewerTooltip",
   "logviewer.summary.parent",
   "logviewer.summary.children",
-  "logviewer.summary.moreChildren"
+  "logviewer.summary.moreChildren",
+  "chart.modelGrouping.label",
+  "chart.modelGrouping.model",
+  "chart.modelGrouping.family",
+  "chart.modelGrouping.model.tooltip",
+  "chart.modelGrouping.family.tooltip"
 ]
