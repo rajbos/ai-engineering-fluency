@@ -916,7 +916,7 @@ export async function calculateUsageAnalysisStats(sessionFiles: string[], option
 			const version = await sessionVersion(file, stats, () => activity.lastActivity());
 			const { analysis } = await analyzeSessionUsageShared(file, version);
 			const repeatedTaskSource = options.includeRepeatedTasks
-				? await addRepeatedTaskSource(repeatedTaskSources, activity, analysis.firstUserPrompt, stats.mtimeMs, cutoffStart, automationRuns)
+				? await addRepeatedTaskSource(repeatedTaskSources, activity, analysis, stats.mtimeMs, cutoffStart, automationRuns)
 				: undefined;
 			// Period stats bucket by the same activity time.
 			let sessionSummary: TodaySessionSummary | undefined;
@@ -1096,13 +1096,15 @@ export function createSessionActivityLookup(file: string, sources: SessionActivi
  * last interaction (or last activity) is what places a session in the window.
  */
 async function toRepeatedTaskSource(
-	activity: SessionActivityLookup, firstUserPrompt: string, mtimeMs: number, automationRuns: ReadonlyMap<string, string>,
+	activity: SessionActivityLookup, firstUserPrompt: string, spawnedPromptKeys: readonly string[] | undefined,
+	mtimeMs: number, automationRuns: ReadonlyMap<string, string>,
 ): Promise<RepeatedTaskSessionSource> {
 	const meta = await activity.meta();
 	const lastInteraction = meta?.lastInteraction ?? (await activity.lastActivity())?.toISOString() ?? null;
 	return {
 		file: activity.file,
 		firstUserPrompt,
+		spawnedPromptKeys,
 		title: meta?.title ?? null,
 		lastInteraction,
 		mtime: mtimeMs,
@@ -1136,10 +1138,10 @@ async function loadScheduledTaskSources(): Promise<ScheduledTaskSources> {
 /** Add a session with a first prompt to the repeated-task sources (and return it) when its own activity is in the window. */
 async function addRepeatedTaskSource(
 	sources: RepeatedTaskSessionSource[], activity: SessionActivityLookup,
-	firstUserPrompt: string | undefined, mtimeMs: number, cutoff: Date, automationRuns: ReadonlyMap<string, string>,
+	analysis: Pick<SessionUsageAnalysis, 'firstUserPrompt' | 'spawnedSessionPromptKeys'>, mtimeMs: number, cutoff: Date, automationRuns: ReadonlyMap<string, string>,
 ): Promise<RepeatedTaskSessionSource | undefined> {
-	if (!firstUserPrompt) { return undefined; }
-	const source = await toRepeatedTaskSource(activity, firstUserPrompt, mtimeMs, automationRuns);
+	if (!analysis.firstUserPrompt) { return undefined; }
+	const source = await toRepeatedTaskSource(activity, analysis.firstUserPrompt, analysis.spawnedSessionPromptKeys, mtimeMs, automationRuns);
 	if (repeatedTaskActivityMs(source) < cutoff.getTime()) { return undefined; }
 	sources.push(source);
 	return source;

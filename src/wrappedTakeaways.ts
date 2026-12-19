@@ -244,7 +244,8 @@ function correctionsTakeaway(own: readonly TakeawaySession[]): WrappedCorrection
 
 /**
  * Requests the user typed again and again. Runs of a scheduled automation are left out by the
- * repeated-task report: those are already automated, not typed.
+ * repeated-task report: those are already automated, not typed. So are sessions another session
+ * started (an orchestrator's brief, a subagent's task).
  *
  * A request is dated by when its session started, which is when it was typed. The session's
  * last activity would call a request "recurring" when its sessions merely started together and
@@ -255,6 +256,7 @@ async function repeatedPromptsTakeaway(own: readonly TakeawaySession[], pause: (
 		// The file orders the clustering, so the same sessions always cluster the same way.
 		file: sessionFile ?? `session-${index}`,
 		firstUserPrompt: session.usageAnalysis?.firstUserPrompt,
+		spawnedPromptKeys: session.usageAnalysis?.spawnedSessionPromptKeys,
 		lastInteraction: session.firstInteraction ?? session.lastInteraction,
 		mtime: session.mtime,
 		repository: session.repository,
