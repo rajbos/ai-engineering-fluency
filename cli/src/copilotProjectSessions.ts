@@ -231,10 +231,10 @@ export function projectSliceRow(
  */
 function mergeProjectSlice(
 	file: string, sliced: SessionFileCache, editor: string, period: UsageAnalysisPeriod,
-	modelPricing: { [key: string]: ModelPricing }, countDelegation: boolean, lifetimeInteractions: number,
+	modelPricing: { [key: string]: ModelPricing }, countDelegation: boolean, lifetime: SessionFileCache,
 ): { counted: boolean; delegation: boolean } {
 	const tokens = (sliced.actualTokens ?? 0) > 0 ? sliced.actualTokens! : sliced.tokens;
-	const eligibility = sliceCountsInPeriod(sliced, lifetimeInteractions, file);
+	const eligibility = sliceCountsInPeriod(sliced, lifetime, file);
 	if (!eligibility.contributes) { return { counted: false, delegation: false }; }
 	const counted = eligibility.counts;
 	const analysis = sliced.usageAnalysis!;
@@ -265,7 +265,7 @@ export function mergeProjectSessionIntoPeriods(
 		const slice = sliceSessionToWindow(cache, window);
 		if (!slice) { continue; }
 		const last30 = key === 'last30Days';
-		const merged = mergeProjectSlice(file, sessionDataForSlice(cache, slice), editor, period, modelPricing, last30, cache.interactions);
+		const merged = mergeProjectSlice(file, sessionDataForSlice(cache, slice), editor, period, modelPricing, last30, cache);
 		if (last30 && merged.counted) { countedInLast30 = true; }
 		if (merged.delegation) { delegations++; }
 	}

@@ -1051,7 +1051,7 @@ export class UsageStatsService {
 			if (!slice) { continue; }
 			const sliced = sessionDataForSlice(r.sessionData, slice);
 			const tokens = (sliced.actualTokens ?? 0) > 0 ? sliced.actualTokens! : sliced.tokens;
-			const eligibility = sliceCountsInPeriod(sliced, r.sessionData.interactions, sessionFile);
+			const eligibility = sliceCountsInPeriod(sliced, r.sessionData, sessionFile);
 			if (!eligibility.contributes) { continue; }
 			const counts = Number(eligibility.counts);
 			const analysis = sliced.usageAnalysis || this.buildDefaultSessionAnalysis();
@@ -1105,6 +1105,8 @@ export class UsageStatsService {
 	): TodaySessionSummary {
 		const analysis = sliced.usageAnalysis || this.buildDefaultSessionAnalysis();
 		const row = this.collectTodaySessionInfo(sliced, r.sessionFile, analysis, sliced.interactions, r.mtime);
+		// Only the models used in the period: the efficiency map keeps every model of the session's life.
+		row.models = collectSessionModelIds(sliced.modelUsage, undefined);
 		delete row.durationMs;
 		delete row.activeDurationMs;
 		const lifetime = r.sessionData;

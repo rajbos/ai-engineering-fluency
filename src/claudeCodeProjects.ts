@@ -269,7 +269,8 @@ export async function loadClaudeCodeProjects(
  */
 export function extractClaudeCodeSessionId(sessionFile: string): string | null {
 	const parts = sessionFile.split(/[\\/]/);
-	if (parts.length < 3 || parts.includes('subagents')) { return null; }
+	// The `projects/<folder>/<uuid>.jsonl` shape alone excludes nested `<uuid>/subagents/` transcripts.
+	if (parts.length < 3) { return null; }
 	if (parts[parts.length - 3] !== 'projects') { return null; }
 	const base = parts[parts.length - 1];
 	if (!base.toLowerCase().endsWith('.jsonl')) { return null; }

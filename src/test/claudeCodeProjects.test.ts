@@ -96,6 +96,7 @@ test('extractClaudeCodeSessionId / projectSessionUuid: top-level Claude Code tra
 	assert.equal(extractClaudeCodeSessionId(`C:\\Users\\dev\\.claude\\projects\\C--work\\${ROOT_CLI.toUpperCase()}.jsonl`), ROOT_CLI);
 	assert.equal(extractClaudeCodeSessionId(path.join('/h', '.claude', 'projects', '-work-demo', ROOT_CLI, 'subagents', `${CHILD_A_CLI}.jsonl`)), null, 'sub-agent transcripts are part of their session');
 	assert.equal(extractClaudeCodeSessionId(path.join('/h', '.claude', 'projects', '-work-demo', 'notes.jsonl')), null);
+	assert.equal(extractClaudeCodeSessionId(path.join('/home', 'me', 'subagents', 'claude', 'projects', '-w', `${ROOT_CLI}.jsonl`)), ROOT_CLI, 'a store under a folder named subagents is still a store');
 	assert.equal(extractClaudeCodeSessionId(path.join('/h', '.copilot', 'session-state', ROOT_CLI, 'events.jsonl')), null);
 	assert.equal(projectSessionUuid(path.join('/h', '.copilot', 'session-state', ROOT_CLI, 'events.jsonl')), ROOT_CLI);
 	assert.equal(projectSessionUuid(path.join('/h', '.claude', 'projects', '-w', `${CHILD_A_CLI}.jsonl`)), CHILD_A_CLI);

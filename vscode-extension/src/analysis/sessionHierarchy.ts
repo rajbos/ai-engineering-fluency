@@ -17,6 +17,7 @@
  * one MultiAgentSource list; this module adds the host-only Copilot data.db source to it.
  * All errors are suppressed — hierarchy is an optional enrichment.
  */
+import * as fs from 'fs';
 import * as path from 'path';
 
 import type { CopilotProjectRecord, SessionFileDetails, SessionRelationRef } from '../../../src/types';
@@ -124,14 +125,36 @@ export async function enrichClaudeCodeSessionHierarchy(
 		const projects = await access.get();
 		if (projects.memberships.size === 0) { return; }
 		const records = new Map(projects.records.map(r => [r.sessionId, r] as const));
+		const filesByProject = new Map<string, Promise<Map<string, string>>>();
+		const filesOf = (record: CopilotProjectRecord) => {
+			if (!filesByProject.has(record.sessionId)) { filesByProject.set(record.sessionId, existingFiles(record, projects.childFiles)); }
+			return filesByProject.get(record.sessionId)!;
+		};
 		for (const [uuid, details] of uuidToDetails) {
 			const project = projects.memberships.get(uuid);
 			if (!project) { continue; }
 			details.project = project;
 			const record = records.get(project.projectSessionId);
-			if (record) { applyClaudeProjectRelations(details, project.role, record, uuidToDetails, projects.childFiles); }
+			if (record) { applyClaudeProjectRelations(details, project.role, record, uuidToDetails, await filesOf(record)); }
 		}
 	} catch { /* hierarchy is optional — never surface errors */ }
+}
+
+/**
+ * The derived transcript paths of a project's sessions that exist on disk: the app's metadata can
+ * outlive a transcript, and a link to a missing file cannot open.
+ */
+async function existingFiles(record: CopilotProjectRecord, transcripts: ReadonlyMap<string, string>): Promise<Map<string, string>> {
+	const found = new Map<string, string>();
+	await Promise.all([record.sessionId, ...record.children.map(c => c.sessionId)].map(async id => {
+		const file = transcripts.get(id);
+		if (!file) { return; }
+		try {
+			await fs.promises.access(file);
+			found.set(id, file);
+		} catch { /* transcript gone: leave the link off */ }
+	}));
+	return found;
 }
 
 /** A child's parent badge (the coordinator), or a coordinator's children newest first. */

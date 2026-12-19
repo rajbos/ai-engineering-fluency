@@ -6,10 +6,10 @@
  * lives a few hours, but a GitHub Copilot app Project coordinator lives for weeks: talking to
  * it once today would put weeks of turns, tokens and cost under "Today".
  *
- * Hosts call these helpers **only for Project sessions** (`copilotProjects.ts`). Tokens, turns
- * and exact cost come from the session's per-day `dailyRollups`; counters that are not kept per
- * day (tool calls, MCP calls, modes, ...) are scaled by the period's share of the session's
- * turns, the same interaction weighting the rollups themselves use for tokens. Duration-like and
+ * Hosts call these helpers **only for project sessions** (`copilotProjects.ts`, `claudeCodeProjects.ts`).
+ * Tokens, turns and exact cost come from the session's per-day `dailyRollups`; counters that are
+ * not kept per day (tool calls, MCP calls, modes, ...) are scaled by the period's share of the
+ * session's tokens (see sliceFraction), one basis for every window. Duration-like and
  * per-session shape metrics (wall time, turns per session, latency samples) are dropped from the
  * slice: a slice is not a session, and its lifetime values would distort period averages.
  */
@@ -33,7 +33,7 @@ export interface SessionWindowSlice {
 	modelUsage: ModelUsage;
 	/** Sum of the in-window days' exact Copilot cost, when the session has one. */
 	exactCostDollars?: number;
-	/** Share of the session's turns inside the window (0..1). */
+	/** Share of the session inside the window (0..1), by tokens (see sliceFraction). */
 	fraction: number;
 	/** Days with activity inside the window, and over the whole session. */
 	activeDays: number;
@@ -87,27 +87,36 @@ export function sliceSessionToWindow(
 }
 
 /**
- * The slice's share of the session, for scaling counters kept only per session: its share of turns,
- * or — for days with tokens but no typed turn (an agent still working, a coordinator woken by its
- * side sessions) — its share of tokens, so those days' tool calls are not scaled to nothing.
+ * The slice's share of the session, for scaling counters kept only per session (tool calls, modes,
+ * compactions). One basis for the whole session, whatever the window, so nested windows grow with
+ * the window and disjoint windows add up to at most the session: its share of tokens (the work the
+ * agent did, which also covers days with no typed turn), else of turns, else of active days.
  */
 function sliceFraction(slice: SessionWindowSlice, days: [string, DailyRollupEntry][], totalInteractions: number): number {
-	if (totalInteractions > 0 && slice.interactions > 0) { return slice.interactions / totalInteractions; }
 	const dayTokens = (d: Pick<DailyRollupEntry, 'actualTokens' | 'tokens'>) => (d.actualTokens || 0) > 0 ? d.actualTokens : d.tokens || 0;
 	const totalTokens = days.reduce((sum, [, d]) => sum + dayTokens(d), 0);
-	const sliceTokens = dayTokens(slice);
-	if (totalInteractions > 0 || totalTokens > 0) { return totalTokens > 0 ? sliceTokens / totalTokens : 0; }
+	if (totalTokens > 0) { return dayTokens(slice) / totalTokens; }
+	if (totalInteractions > 0) { return slice.interactions / totalInteractions; }
 	return slice.activeDays / days.length;
 }
 
+const effectiveTokens = (d: Pick<SessionFileCache, 'tokens' | 'actualTokens'>): number => ((d.actualTokens ?? 0) > 0 ? d.actualTokens! : d.tokens);
+
 /**
  * Whether a period's slice of a project session adds to the period's totals, and counts as a session
- * there. A day with tokens but no typed turn still belongs to a session that has turns, so it is
- * judged as if it had one: its usage is not dropped and the session is counted in that period.
+ * there. A slice is judged by the whole session it belongs to: a day with tokens but no typed turn
+ * (an agent still working, a coordinator woken by its side sessions), or with a typed turn whose
+ * reply landed after midnight, is part of a session that has both, so neither is dropped.
  */
-export function sliceCountsInPeriod(sliced: Pick<SessionFileCache, 'tokens' | 'actualTokens' | 'interactions'>, lifetimeInteractions: number, file: string): { contributes: boolean; counts: boolean } {
-	const tokens = (sliced.actualTokens ?? 0) > 0 ? sliced.actualTokens! : sliced.tokens;
-	const interactions = sliced.interactions > 0 ? sliced.interactions : (lifetimeInteractions > 0 ? 1 : 0);
+export function sliceCountsInPeriod(
+	sliced: Pick<SessionFileCache, 'tokens' | 'actualTokens' | 'interactions'>,
+	lifetime: Pick<SessionFileCache, 'tokens' | 'actualTokens' | 'interactions'>,
+	file: string,
+): { contributes: boolean; counts: boolean } {
+	const sliceTokens = effectiveTokens(sliced);
+	if (sliceTokens <= 0 && sliced.interactions <= 0) { return { contributes: false, counts: false }; }
+	const tokens = sliceTokens > 0 ? sliceTokens : effectiveTokens(lifetime);
+	const interactions = sliced.interactions > 0 ? sliced.interactions : (lifetime.interactions > 0 ? 1 : 0);
 	return {
 		contributes: sessionContributesToTotals({ tokens, interactions, file }),
 		counts: sessionCountsAsSession({ tokens, interactions, file }),

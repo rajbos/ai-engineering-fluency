@@ -327,24 +327,6 @@ export class ClaudeCodeDataAccess {
 	}
 
 	/**
-	 * Bucket a single assistant event's tokens into its local calendar day, unless its
-	 * message.id was already claimed by an earlier family file (see getPriorFamilyMessageIds)
-	 * or it has no usable tokens/timestamp. Returns the token count actually bucketed, so the
-	 * caller can accumulate a running total without duplicating the skip conditions.
-	 */
-	private bucketEventIntoDay(event: any, priorIds: Set<string>, tokensPerDay: Map<string, number>): number {
-		const msgId: string | undefined = event.message?.id;
-		if (msgId && priorIds.has(msgId)) { return 0; }
-		const tokens = this.getEventTotalTokens(event.message.usage);
-		if (tokens <= 0) { return 0; }
-		const ts = event.timestamp ? new Date(event.timestamp).getTime() : NaN;
-		if (isNaN(ts)) { return 0; }
-		const dayKey = toLocalDayKey(new Date(ts));
-		tokensPerDay.set(dayKey, (tokensPerDay.get(dayKey) ?? 0) + tokens);
-		return tokens;
-	}
-
-	/**
 	 * Return the fraction of this session's tokens that occurred on each calendar day,
 	 * bucketed by each assistant event's own timestamp rather than the session's
 	 * firstInteraction. Claude Code logs exact per-event usage and an ISO timestamp per
@@ -352,14 +334,10 @@ export class ClaudeCodeDataAccess {
 	 * actually spent on instead of collapsing everything onto the start day (issue #1608).
 	 */
 	async getClaudeCodeDailyFractions(sessionFilePath: string): Promise<Record<string, number>> {
-		const events = await this.readSessionEvents(sessionFilePath);
-		const priorIds = await this.getPriorFamilyMessageIds(sessionFilePath);
-		const tokensPerDay = new Map<string, number>();
-		let totalTokens = 0;
-
-		for (const event of this.deduplicateAssistantEvents(events)) {
-			totalTokens += this.bucketEventIntoDay(event, priorIds, tokensPerDay);
-		}
+		// The same (remembered) per-day scan the exact rollups use, so a session is read once.
+		const { dailyUsage } = await this.getClaudeCodeDailyUsage(sessionFilePath);
+		const tokensPerDay = new Map(Object.entries(dailyUsage).map(([day, usage]) => [day, usage.actualTokens] as const));
+		const totalTokens = [...tokensPerDay.values()].reduce((sum, t) => sum + t, 0);
 
 		if (totalTokens === 0) {
 			const meta = await this.getClaudeCodeSessionMeta(sessionFilePath);
@@ -409,8 +387,9 @@ export class ClaudeCodeDataAccess {
 			const msgId: string | undefined = event.message?.id;
 			if (msgId && priorIds.has(msgId)) { continue; }
 			const dayKey = this.localDayKeyOf(event.timestamp);
-			if (!dayKey) { continue; }
 			const usage = event.message.usage;
+			// No usage, no day: a zero-usage event must not add an empty day to the rollups.
+			if (!dayKey || this.getEventTotalTokens(usage) <= 0) { continue; }
 			const day = dailyUsage[dayKey] ?? (dailyUsage[dayKey] = { modelUsage: {}, actualTokens: 0, cacheReadTokens: 0, nanoAiu: 0 });
 			this.addModelUsageEntry(day.modelUsage, normalizeClaudeModelId(event.message?.model || 'unknown'), usage);
 			day.actualTokens += this.getEventTotalTokens(usage);

@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { buildClaudeCodeProjects, type ClaudeDesktopSessionRecord } from '../../../src/claudeCodeProjects';
 import type { SessionFileDetails } from '../../../src/types';
@@ -48,10 +50,25 @@ test('enrichClaudeCodeSessionHierarchy: project membership, parent link and chil
 	assert.equal(lone.project, undefined);
 	assert.equal(lone.parentInfo, undefined);
 
-	// A side session opened on its own (the viewer) links to the coordinator's transcript.
-	const alone = [details(NEW_CHILD, 'New side session')];
-	await enrichClaudeCodeSessionHierarchy({ get: async () => projects }, alone);
-	assert.deepEqual(alone[0].parentInfo, { uuid: ROOT, name: 'Coordinator', sessionFile: path.join('/h/.claude', 'projects', '-work-demo', `${ROOT}.jsonl`) });
+	// A side session opened on its own (the viewer) links to the coordinator's transcript, only when it exists.
+	const home = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-hierarchy-'));
+	try {
+		const onDisk = buildClaudeCodeProjects([
+			rec('local_root', ROOT, null, '2026-12-01T00:00:00Z', 'Coordinator'),
+			rec('local_new', NEW_CHILD, 'local_root', '2026-12-05T00:00:00Z', 'New side session'),
+		], home);
+		const missing = [details(NEW_CHILD, 'New side session')];
+		await enrichClaudeCodeSessionHierarchy({ get: async () => onDisk }, missing);
+		assert.deepEqual(missing[0].parentInfo, { uuid: ROOT, name: 'Coordinator' }, 'a removed transcript is not linked');
+		const rootFile = onDisk.childFiles.get(ROOT)!;
+		fs.mkdirSync(path.dirname(rootFile), { recursive: true });
+		fs.writeFileSync(rootFile, '');
+		const alone = [details(NEW_CHILD, 'New side session')];
+		await enrichClaudeCodeSessionHierarchy({ get: async () => onDisk }, alone);
+		assert.deepEqual(alone[0].parentInfo, { uuid: ROOT, name: 'Coordinator', sessionFile: rootFile });
+	} finally {
+		fs.rmSync(home, { recursive: true, force: true });
+	}
 
 	const untouched = [details(ROOT, 'Coordinator')];
 	await enrichClaudeCodeSessionHierarchy(undefined, untouched);
