@@ -11,14 +11,15 @@ import { CopilotAutomationRunsAccess, getCopilotAppDataDbPath } from '../../src/
 import { extractCopilotCliSessionId } from '../../src/copilotCliOtel';
 import { buildCopilotProjectInsights, countSessionCompactions, latestProjectChild, resolveLatestChildFiles, type AnalysedProjectSession } from '../../src/copilotProjectInsights';
 import type { RecentSessionBucketItem } from '../../src/recentSessions';
-import { sessionContributesToTotals, sessionCountsAsSession } from '../../src/sessionCounting';
+import { projectSliceCounting } from '../../src/sessionCounting';
 import { canSliceSession, sessionDataForSlice, sliceSessionToWindow, type DayKeyWindow } from '../../src/sessionWindowSlice';
 import { buildExactDailyRollups } from '../../src/exactDailyRollups';
+import { isUnsafeObjectKey } from '../../src/utils/protoGuard';
 import { computeSessionTotalTokens, scaleModelUsage } from '../../src/statsHelpers';
 import { resolveSessionTaskAttribution } from '../../src/taskClassification';
 import { mergeTaskCategoryCost } from '../../src/taskCategoryCost';
 import { calculateEstimatedCost, NANO_AIU_TO_DOLLARS } from '../../src/tokenEstimation';
-import type { CopilotProjectInsight, CopilotProjectMembership, CopilotProjectRecord, DailyRollupEntry, ModelPricing, SessionFileCache, SessionUsageAnalysis, TodaySessionSummary, UsageAnalysisPeriod } from '../../src/types';
+import type { CopilotProjectInsight, CopilotProjectMembership, CopilotProjectRecord, DailyRollupEntry, ModelPricing, ModelUsage, SessionFileCache, SessionUsageAnalysis, TodaySessionSummary, UsageAnalysisPeriod } from '../../src/types';
 import { mergeUsageAnalysis } from '../../src/usageAnalysis';
 import type { SessionData } from './analysis';
 
@@ -69,9 +70,18 @@ export function dailyRollupsFromCliData(
 	data: Pick<SessionData, 'dailyFractions' | 'tokens' | 'actualTokens' | 'thinkingTokens' | 'interactions' | 'modelUsage' | 'dailyInteractions' | 'dailyExactUsage'>,
 	exactCostDollars?: number,
 ): Record<string, DailyRollupEntry> {
-	const exact = data.dailyExactUsage && buildExactDailyRollups({
+	return exactDailyRollupsFromCliData(data, exactCostDollars) ?? dailyRollupsFromFractions(data, exactCostDollars);
+}
+
+/** The session's per-day rollups from its usage records, or undefined when it has none that place its total. */
+export function exactDailyRollupsFromCliData(
+	data: Pick<SessionData, 'tokens' | 'actualTokens' | 'thinkingTokens' | 'interactions' | 'modelUsage' | 'dailyInteractions' | 'dailyExactUsage'>,
+	exactCostDollars?: number,
+): Record<string, DailyRollupEntry> | undefined {
+	return data.dailyExactUsage && buildExactDailyRollups({
 		dailyUsage: data.dailyExactUsage,
 		dailyInteractions: data.dailyInteractions ?? {},
+		interactions: data.interactions,
 		totals: {
 			tokens: data.tokens,
 			actualTokens: data.actualTokens,
@@ -81,7 +91,20 @@ export function dailyRollupsFromCliData(
 			exactCostDollars,
 		},
 	});
-	return exact || dailyRollupsFromFractions(data, exactCostDollars);
+}
+
+/**
+ * Each day's own model usage and exact cost for the shared daily aggregators, when the session was
+ * placed by its usage records; empty otherwise (they then split the session by `dailyFractions`).
+ */
+export function exactDailyBreakdown(data: SessionData): { dailyModelUsage?: Record<string, ModelUsage>; dailyExactCostDollars?: Record<string, number> } {
+	const rollups = exactDailyRollupsFromCliData(data, data.copilotNanoAiu > 0 ? data.copilotNanoAiu * NANO_AIU_TO_DOLLARS : undefined);
+	if (!rollups) { return {}; }
+	const days = Object.entries(rollups);
+	return {
+		dailyModelUsage: Object.fromEntries(days.map(([day, r]) => [day, r.modelUsage])),
+		...(data.copilotNanoAiu > 0 ? { dailyExactCostDollars: Object.fromEntries(days.map(([day, r]) => [day, r.copilotExactCostDollars ?? 0])) } : {}),
+	};
 }
 
 function dailyRollupsFromFractions(
@@ -89,22 +112,35 @@ function dailyRollupsFromFractions(
 	exactCostDollars: number | undefined,
 ): Record<string, DailyRollupEntry> {
 	const interactions = Math.max(0, data.interactions);
+	const turns = data.dailyInteractions;
 	const dailyRollups: Record<string, DailyRollupEntry> = {};
-	for (const [dayKey, fraction] of Object.entries(data.dailyFractions)) {
-		if (!(fraction > 0)) { continue; }
+	for (const [dayKey, fraction] of fallbackRollupDays(data.dailyFractions, turns)) {
 		dailyRollups[dayKey] = {
 			tokens: Math.round(data.tokens * fraction),
 			actualTokens: Math.round(data.actualTokens * fraction),
 			thinkingTokens: Math.round(data.thinkingTokens * fraction),
-			// Counted turns when the fractions are token shares (oversized logs), else the turn share.
-			interactions: data.dailyInteractions
-				? data.dailyInteractions[dayKey] ?? 0
+			// Counted turns when the fractions are token shares, else the turn share.
+			interactions: turns
+				? (Object.hasOwn(turns, dayKey) ? turns[dayKey] : 0)
 				: Math.max(1, Math.round(Math.max(1, interactions) * fraction)),
-			modelUsage: scaleModelUsage(data.modelUsage, fraction),
+			modelUsage: fraction > 0 ? scaleModelUsage(data.modelUsage, fraction) : {},
 			...(exactCostDollars !== undefined ? { copilotExactCostDollars: exactCostDollars * fraction } : {}),
 		};
 	}
 	return dailyRollups;
+}
+
+/**
+ * The days a fraction-based rollup covers: those with a token share, plus — when turns are counted
+ * per day — those with turns and no tokens, at a share of 0, so a project slice still counts their
+ * turns and activity (as the shared daily stats do).
+ */
+function fallbackRollupDays(dailyFractions: Record<string, number>, dailyInteractions: Record<string, number> | undefined): Array<[string, number]> {
+	const days = new Map(Object.entries(dailyFractions).filter(([day, fraction]) => fraction > 0 && !isUnsafeObjectKey(day)));
+	for (const [day, n] of Object.entries(dailyInteractions ?? {})) {
+		if (n > 0 && !isUnsafeObjectKey(day) && !days.has(day)) { days.set(day, 0); }
+	}
+	return [...days].sort(([a], [b]) => a.localeCompare(b));
 }
 
 /** The CLI parse in the cache shape the shared slicing reads; exact cost placed on the days with the tokens. */
@@ -185,12 +221,14 @@ export function projectSliceRow(
  * regular path in helpers.ts does for the last 30 days, when `countDelegation` is set).
  */
 function mergeProjectSlice(
-	file: string, sliced: SessionFileCache, editor: string, period: UsageAnalysisPeriod,
+	file: string, lifetime: SessionFileCache, sliced: SessionFileCache, editor: string, period: UsageAnalysisPeriod,
 	modelPricing: { [key: string]: ModelPricing }, countDelegation: boolean,
 ): { counted: boolean; delegation: boolean } {
 	const tokens = (sliced.actualTokens ?? 0) > 0 ? sliced.actualTokens! : sliced.tokens;
-	if (!sessionContributesToTotals({ tokens, interactions: sliced.interactions, file })) { return { counted: false, delegation: false }; }
-	const counted = sessionCountsAsSession({ tokens, interactions: sliced.interactions, file });
+	const lifetimeTokens = (lifetime.actualTokens ?? 0) > 0 ? lifetime.actualTokens! : lifetime.tokens;
+	const counting = projectSliceCounting({ tokens: lifetimeTokens, interactions: lifetime.interactions, file }, { tokens, interactions: sliced.interactions });
+	if (!counting.contributes) { return { counted: false, delegation: false }; }
+	const counted = counting.countsAsSession;
 	const analysis = sliced.usageAnalysis!;
 	const attribution = resolveSessionTaskAttribution(analysis);
 	mergeUsageAnalysis(period, analysis, editor);
@@ -219,7 +257,7 @@ export function mergeProjectSessionIntoPeriods(
 		const slice = sliceSessionToWindow(cache, window);
 		if (!slice) { continue; }
 		const last30 = key === 'last30Days';
-		const merged = mergeProjectSlice(file, sessionDataForSlice(cache, slice), editor, period, modelPricing, last30);
+		const merged = mergeProjectSlice(file, cache, sessionDataForSlice(cache, slice), editor, period, modelPricing, last30);
 		if (last30 && merged.counted) { countedInLast30 = true; }
 		if (merged.delegation) { delegations++; }
 	}

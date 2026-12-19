@@ -59,6 +59,19 @@ export function sessionCountsAsSession(session: CountableSession): boolean {
 }
 
 /**
+ * How one period's slice of a long-running (Copilot project) session counts there. Whether it is a
+ * session at all is the whole session's question: a slice can have tokens and exact cost but no
+ * turn (a prompt sent before midnight whose calls ran past it), or turns but no recorded tokens,
+ * and judging the slice alone would drop that usage from the period. The slice contributes when
+ * the session does and the slice has tokens or turns; it counts as a session in the period only
+ * when the session is one and has turns there.
+ */
+export function projectSliceCounting(lifetime: CountableSession, slice: { tokens: number; interactions: number }): { contributes: boolean; countsAsSession: boolean } {
+	const contributes = sessionContributesToTotals(lifetime) && (slice.tokens > 0 || slice.interactions > 0);
+	return { contributes, countsAsSession: contributes && sessionCountsAsSession(lifetime) && slice.interactions > 0 };
+}
+
+/**
  * Whether a session counts in the window that starts on `startKey` (inclusive) and, when
  * given, ends on `endKey` (inclusive). `activeDayKeys` are the days carrying the session's
  * events (the keys of its daily rollups / fractions).

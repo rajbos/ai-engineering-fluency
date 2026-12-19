@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as path from 'path';
 
-import { calculateDetailedStats, processSessionFile } from '../helpers';
+import { calculateDailyStats, calculateDetailedStats, processSessionFile } from '../helpers';
 import { disableCache } from '../cliCache';
 import { dailyRollupsFromCliData } from '../copilotProjectSessions';
 import { toLocalDayKey } from '../../../src/utils/dayKeys';
@@ -82,6 +82,21 @@ test('calculateDetailedStats: today carries only the tokens used today', async (
 	assert.equal(stats.last30Days.actualTokens, 10_000_000);
 });
 
+test('calculateDetailedStats: a period with turns and no recorded tokens counts its turns and the session, not tokens', async () => {
+	const file = writeSession([
+		userMessage(plus(earlier, 0), 1),
+		usageRecord('a', plus(earlier, 1), 900, 100, 1_000_000),
+		userMessage(plus(today, 0), 2),
+		userMessage(plus(today, 5), 3),
+	]);
+	const stats = await calculateDetailedStats([file]);
+	assert.equal(stats.today.sessions, 1);
+	assert.equal(stats.today.avgInteractionsPerSession, 2);
+	assert.equal(stats.today.tokens, 0);
+	assert.deepEqual(stats.today.modelUsage, {}, 'no zero-token model rows');
+	assert.equal(stats.last30Days.actualTokens, 1_000);
+});
+
 test('processSessionFile: without usage records the session keeps the turn-weighted split', async () => {
 	const data = await processSessionFile(writeSession([
 		userMessage(plus(earlier, 0), 1),
@@ -93,4 +108,80 @@ test('processSessionFile: without usage records the session keeps the turn-weigh
 	assert.ok(Math.abs(data.dailyFractions[EARLIER] - 1 / 3) < 1e-12);
 	assert.equal(data.dailyInteractions, undefined);
 	assert.equal(data.dailyExactUsage, undefined);
+});
+
+test('daily stats and period totals give each day its own models when the records place them', async () => {
+	const file = writeSession([
+		userMessage(plus(earlier, 0), 1),
+		{ type: 'session.usage_record', timestamp: plus(earlier, 1), data: { usage: { model: 'claude-opus-5.5', inputTokens: 900, outputTokens: 100, cacheReadTokens: 0, cacheWriteTokens: 0, accounting: { usageId: 'x' }, copilotUsage: { totalNanoAiu: 9_000_000_000 } } } },
+		userMessage(plus(today, 0), 2),
+		{ type: 'session.usage_record', timestamp: plus(today, 1), data: { usage: { model: 'gpt-6-luna', inputTokens: 900, outputTokens: 100, cacheReadTokens: 0, cacheWriteTokens: 0, accounting: { usageId: 'y' }, copilotUsage: { totalNanoAiu: 1_000_000_000 } } } },
+	]);
+	const days = await calculateDailyStats([file]);
+	const todayStats = days.find(d => d.date === TODAY)!;
+	const earlierStats = days.find(d => d.date === EARLIER)!;
+	assert.deepEqual(Object.keys(todayStats.modelUsage), ['gpt-6-luna'], 'equal-token days do not each get both models');
+	assert.deepEqual(Object.keys(earlierStats.modelUsage), ['claude-opus-5.5']);
+	const stats = await calculateDetailedStats([file]);
+	assert.deepEqual(Object.keys(stats.today.modelUsage), ['gpt-6-luna']);
+	assert.equal(stats.today.modelUsage['gpt-6-luna'].inputTokens, 900);
+});
+
+test('activityDays: a day with turns and no tokens is still an active day', async () => {
+	const { activityDays, sessionLastActivityDay } = await import('../helpers');
+	const data = { dailyFractions: { [EARLIER]: 1 }, dailyInteractions: { [EARLIER]: 1, [TODAY]: 1 } };
+	assert.deepEqual(activityDays(data), { [EARLIER]: 1, [TODAY]: 0 });
+	assert.equal(sessionLastActivityDay(activityDays(data), new Date(0)), TODAY);
+	assert.deepEqual(activityDays({ dailyFractions: { [EARLIER]: 1 } }), { [EARLIER]: 1 });
+});
+
+test('processSessionFile: undated turns are split like the tokens, in whole turns that add up to the session\'s', async () => {
+	const undated = (n: number) => ({ type: 'user.message', id: `u${n}`, data: { content: `turn ${n}` } });
+	const data = await processSessionFile(writeSession([
+		undated(1),
+		usageRecord('a', plus(earlier, 1), 8_800_000, 200_000, 9_000_000_000),
+		undated(2),
+		usageRecord('b', plus(today, 1), 950_000, 50_000, 1_000_000_000),
+		undated(3),
+	]));
+	assert.ok(data);
+	assert.equal(data.interactions, 3);
+	assert.deepEqual(data.dailyInteractions, { [EARLIER]: 3 }, 'not 3 + 1');
+	const rollups = dailyRollupsFromCliData(data);
+	assert.equal(Object.values(rollups).reduce((s, r) => s + r.interactions, 0), 3, 'the rollups agree');
+});
+
+test('daily stats keep exact cost billed on a day with no tokens', async () => {
+	const file = writeSession([
+		userMessage(plus(earlier, 0), 1),
+		usageRecord('a', plus(earlier, 1), 900, 100, 1_000_000_000),
+		userMessage(plus(today, 0), 2),
+		usageRecord('b', plus(today, 1), 0, 0, 9_000_000_000),
+	]);
+	const days = await calculateDailyStats([file]);
+	const exactOn = (date: string) => Object.values(days.find(d => d.date === date)?.modelEfficiency ?? {}).reduce((s, e) => s + (e.exactCost ?? 0), 0);
+	assert.ok(Math.abs(exactOn(EARLIER) - 0.01) < 1e-12, `earlier: ${exactOn(EARLIER)}`);
+	assert.ok(Math.abs(exactOn(TODAY) - 0.09) < 1e-12, `today's $0.09 is kept, not dropped: ${exactOn(TODAY)}`);
+	assert.equal(days.find(d => d.date === TODAY)?.tokens, 0);
+});
+
+test('an imported estimated session keeps its turn-only day in the fallback project rollups', async () => {
+	const { convertExtensionSessionEntry } = await import('../../../src/extensionSessionCache');
+	const entry = {
+		tokens: 1_000, actualTokens: 0, thinkingTokens: 0, interactions: 3, mtime: 0, size: 0,
+		modelUsage: { m: { inputTokens: 900, outputTokens: 100, sessions: 0 } },
+		usageAnalysis: { toolCalls: { total: 0, byTool: {} }, mcpTools: { total: 0, byServer: {}, byTool: {} } },
+		dailyRollups: {
+			[EARLIER]: { tokens: 1_000, actualTokens: 0, thinkingTokens: 0, interactions: 1, modelUsage: { m: { inputTokens: 900, outputTokens: 100, sessions: 0 } } },
+			[TODAY]: { tokens: 0, actualTokens: 0, thinkingTokens: 0, interactions: 2, modelUsage: {} },
+		},
+	} as unknown as import('../../../src/types').SessionFileCache;
+	const { data } = convertExtensionSessionEntry(entry, today);
+	assert.equal(data.dailyExactUsage, undefined, 'an estimated session takes the fraction fallback');
+	const rollups = dailyRollupsFromCliData({ ...data, dailyInteractions: data.dailyInteractions });
+	assert.deepEqual(Object.keys(rollups).sort(), [EARLIER, TODAY].sort());
+	assert.equal(rollups[TODAY].interactions, 2, 'the turn-only day keeps its turns');
+	assert.equal(rollups[TODAY].tokens, 0);
+	assert.deepEqual(rollups[TODAY].modelUsage, {});
+	assert.equal(rollups[EARLIER].tokens, 1_000);
 });

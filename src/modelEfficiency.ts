@@ -23,7 +23,7 @@
  * can be unit-tested with mocked data and reused by the CLI and the webview.
  */
 import type { DailyModelEfficiency, DailyModelEfficiencyEntry, DailyTokenStats, ModelEfficiencyCounters, ModelEfficiencyUsage, ModelPricing, ModelSessionRecord, ModelUsage, SessionFileCache, SessionUsageAnalysis } from './types';
-import { activeSessionDays, addModelUsage, scaleModelUsage } from './statsHelpers';
+import { activeSessionDays, addModelUsage, dayModelUsageOf } from './statsHelpers';
 import { calculateEstimatedCost } from './tokenEstimation';
 import { isUnsafeObjectKey, ownEntry } from './utils/protoGuard';
 import { createLatencyHistogram, latencyPercentileMs, mergeLatencyHistogram, recordLatencyMs } from './latencyHistogram';
@@ -598,18 +598,34 @@ export function attributeRoutedModelUsage(
  * of the real models that served it lands on the router's entry instead — priced
  * at each real model's own rate, since the router has no price of its own.
  */
+const tokensOf = (u: ModelUsage[string] | undefined): number => (u?.inputTokens || 0) + (u?.outputTokens || 0);
+
+/**
+ * Each model's share of a session's exact cost on one day: its share of that day's tokens; on a day
+ * with exact cost and no tokens, its share of `costShareUsage` (the session's own usage); else even.
+ */
+function exactCostShares(modelUsage: ModelUsage, costShareUsage: ModelUsage | undefined): (model: string) => number {
+	const models = Object.keys(modelUsage);
+	const dayTotal = models.reduce((sum, m) => sum + tokensOf(modelUsage[m]), 0);
+	if (dayTotal > 0) { return (model) => tokensOf(modelUsage[model]) / dayTotal; }
+	const sessionTokens = (m: string) => tokensOf(costShareUsage && Object.hasOwn(costShareUsage, m) ? costShareUsage[m] : undefined);
+	const sessionTotal = models.reduce((sum, m) => sum + sessionTokens(m), 0);
+	if (sessionTotal > 0) { return (model) => sessionTokens(model) / sessionTotal; }
+	return () => 1 / models.length;
+}
+
 export function accumulateDailyModelTokens(
 	target: DailyModelEfficiency,
 	modelUsage: ModelUsage | undefined,
 	modelPricing: { [key: string]: ModelPricing } = {},
 	modelEfficiency?: ModelEfficiencyUsage,
 	exactCostDollars?: number,
+	costShareUsage?: ModelUsage,
 ): void {
 	if (!modelUsage) { return; }
 	const router = findRoutedSessionModel(modelUsage, modelEfficiency);
 	const counted = new Set<string>();
-	const totalTokens = Object.values(modelUsage).reduce((sum, u) => sum + (u.inputTokens || 0) + (u.outputTokens || 0), 0);
-	const modelCount = Object.keys(modelUsage).length;
+	const costShare = exactCostShares(modelUsage, costShareUsage);
 	for (const [model, usage] of Object.entries(modelUsage)) {
 		const key = efficiencyModelKey(model, router, modelEfficiency);
 		const entry = ensureDailyEntry(target, key);
@@ -622,8 +638,7 @@ export function accumulateDailyModelTokens(
 		if (exactCostDollars !== undefined) {
 			// Exact billing is per session, not per model: split it by token share, which is
 			// also how the router row collects the shares of the real models behind it.
-			const share = totalTokens > 0 ? ((usage.inputTokens || 0) + (usage.outputTokens || 0)) / totalTokens : 1 / modelCount;
-			addExactCost(entry, exactCostDollars * share, 0);
+			addExactCost(entry, exactCostDollars * costShare(model), 0);
 		}
 		// One session, however many real models the router spread it over.
 		if (!counted.has(key)) {
@@ -1019,10 +1034,11 @@ export function accumulateDayAndEditorModelTokens(
 	pricing: { [model: string]: ModelPricing },
 	modelEfficiency?: ModelEfficiencyUsage,
 	exactCostDollars?: number,
+	costShareUsage?: ModelUsage,
 ): void {
 	const slice = getOrCreateEditorSlice(entry, editor);
-	accumulateDailyModelTokens(entry.modelEfficiency!, modelUsage, pricing, modelEfficiency, exactCostDollars);
-	accumulateDailyModelTokens(slice, modelUsage, pricing, modelEfficiency, exactCostDollars);
+	accumulateDailyModelTokens(entry.modelEfficiency!, modelUsage, pricing, modelEfficiency, exactCostDollars, costShareUsage);
+	accumulateDailyModelTokens(slice, modelUsage, pricing, modelEfficiency, exactCostDollars, costShareUsage);
 }
 
 /**
@@ -1041,16 +1057,54 @@ export function accumulateDayAndEditorModelCounters(
 }
 
 /**
+ * Days with exact cost and no tokens (billing recorded on a day whose calls carried none): their
+ * cost still lands on that day, on the session's models by their token share, with no tokens.
+ */
+function addBilledOnlyDays(
+	dailyStatsMap: Map<string, DailyTokenStats>,
+	session: SessionEfficiencySource & { editorType: string; dailyExactCostDollars?: Record<string, number> },
+	tokenDays: Set<string>,
+	pricing: { [model: string]: ModelPricing },
+	modelEfficiency: ModelEfficiencyUsage | undefined,
+): void {
+	// One call with every model at zero tokens: the session is counted once per row (models routed
+	// onto one router row included), and the cost is split by the session's own token shares.
+	const none: ModelUsage = {};
+	for (const model of Object.keys(session.modelUsage)) {
+		if (!isUnsafeObjectKey(model)) { none[model] = { inputTokens: 0, outputTokens: 0, sessions: 0 }; }
+	}
+	if (Object.keys(none).length === 0) { return; }
+	for (const [dayKey, cost] of Object.entries(session.dailyExactCostDollars ?? {})) {
+		if (!(cost > 0) || tokenDays.has(dayKey) || !dailyStatsMap.has(dayKey)) { continue; }
+		accumulateDayAndEditorModelTokens(dailyStatsMap.get(dayKey)!, session.editorType, none, pricing, modelEfficiency, cost, session.modelUsage);
+	}
+}
+
+/** A day's exact cost: its own when the session keeps per-day cost, else the session's times the day's share. */
+function dayExactCost(session: { copilotExactCostDollars?: number; dailyExactCostDollars?: Record<string, number> }, dayKey: string, fraction: number): number | undefined {
+	if (session.copilotExactCostDollars === undefined) { return undefined; }
+	if (session.dailyExactCostDollars) { return Object.hasOwn(session.dailyExactCostDollars, dayKey) ? session.dailyExactCostDollars[dayKey] : 0; }
+	return session.copilotExactCostDollars * fraction;
+}
+
+/**
  * Folds one session's model-efficiency data into day-keyed stats, for hosts without a
  * `SessionFileCache` (the CLI, and the desktop app through it). Mirrors the extension's
- * daily walk: token/cost usage is split across the session's days by `dailyFractions`,
+ * daily walk: token/cost usage is split across the session's days by `dailyFractions` (or taken
+ * from `dailyModelUsage` / `dailyExactCostDollars` when the session keeps them),
  * and the session-level counters (turns, duration, LOC, applies) land on its last active
  * day. Call it after `addSessionToDailyStats()` for the same session, which creates the
  * day entries.
  */
 export function addSessionEfficiencyToDailyStats(
 	dailyStatsMap: Map<string, DailyTokenStats>,
-	session: SessionEfficiencySource & { editorType: string; dailyFractions: Record<string, number> },
+	session: SessionEfficiencySource & {
+		editorType: string;
+		dailyFractions: Record<string, number>;
+		/** Each day's own model usage and exact cost (sessions placed by their usage records); else both are split by `dailyFractions`. */
+		dailyModelUsage?: Record<string, ModelUsage>;
+		dailyExactCostDollars?: Record<string, number>;
+	},
 	pricing: { [model: string]: ModelPricing },
 ): void {
 	const modelEfficiency = session.usageAnalysis?.modelEfficiency;
@@ -1059,8 +1113,9 @@ export function addSessionEfficiencyToDailyStats(
 	// this session's counters (see activeSessionDays).
 	const activeDays = activeSessionDays(session.dailyFractions).filter(([k]) => dailyStatsMap.has(k));
 	for (const [dayKey, fraction] of activeDays) {
-		accumulateDayAndEditorModelTokens(dailyStatsMap.get(dayKey)!, session.editorType, scaleModelUsage(session.modelUsage, fraction), pricing, modelEfficiency, session.copilotExactCostDollars === undefined ? undefined : session.copilotExactCostDollars * fraction);
+		accumulateDayAndEditorModelTokens(dailyStatsMap.get(dayKey)!, session.editorType, dayModelUsageOf(session.modelUsage, session.dailyModelUsage, dayKey, fraction), pricing, modelEfficiency, dayExactCost(session, dayKey, fraction));
 	}
+	addBilledOnlyDays(dailyStatsMap, session, new Set(activeDays.map(([k]) => k)), pricing, modelEfficiency);
 	const lastDay = activeDays.at(-1)?.[0];
 	if (lastDay) {
 		accumulateDayAndEditorModelCounters(dailyStatsMap.get(lastDay)!, session.editorType, buildSessionEfficiencyAttribution(session), pricing);

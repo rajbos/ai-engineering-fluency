@@ -31,7 +31,10 @@ import { mkdirPrivateSync, writePrivateTempFileSync } from './privateFsSync';
 //     oversized Copilot CLI logs, dailyInteractions (turns per day from user.message timestamps).
 // 25: Copilot CLI sessions whose session.usage_record events date all their usage are split by
 //     those records (token-share dailyFractions, dailyInteractions, dailyExactUsage) instead of by turns.
-const CACHE_VERSION = 25;
+// 26: sessions imported from the VS Code extension's cache carry its per-day turns (dailyInteractions)
+//     and per-day usage (dailyExactUsage); earlier imports lack both until re-imported. Usage-record
+//     rollups also spread undated turns by token share and split per-model cache tokens by their own days.
+const CACHE_VERSION = 26;
 
 /**
  * Maximum number of entries to keep in the cache file. Real histories reach several thousand
