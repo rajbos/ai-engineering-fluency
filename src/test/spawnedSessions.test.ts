@@ -13,7 +13,7 @@ import { ClaudeCodeDataAccess } from '../claudecode';
 import { ClaudeDesktopDataAccess } from '../claudedesktop';
 import { ClaudeCodeAdapter, recordSpawnedSessionPrompt } from '../adapters/claudeCodeAdapter';
 import { ClaudeDesktopAdapter } from '../adapters/claudeDesktopAdapter';
-import { createEmptySessionUsageAnalysis } from '../usageAnalysis';
+import { createEmptySessionUsageAnalysis, setFirstUserPrompt } from '../usageAnalysis';
 
 const BRIEF_A = 'Repo: sample-project (extension in ext/, shared code in src/). Read AGENTS.md first. Branch from latest origin/main. '
 	+ '1. Cost tiers shown twice in one band: keep the data in the cost panel and remove the repeated block.';
@@ -46,6 +46,16 @@ test('spawnedPromptKey: different briefs get different keys; short prompts get n
 test('spawnedPromptKey: sibling briefs sharing a long preamble share a key (both were started by an agent)', () => {
 	const sibling = BRIEF_A.replace('Cost tiers shown twice', 'Account budgets have two renderers');
 	assert.equal(spawnedPromptKey(sibling), spawnedPromptKey(BRIEF_A));
+});
+
+test('stored first prompt: a long injected reminder does not push the brief out of the 500-character limit', () => {
+	const longReminder = `<system-reminder>\n${'Linked sessions now: worker-session (running). '.repeat(10)}\n</system-reminder>\n\n`;
+	assert.ok(longReminder.length > 440, 'fixture reminder is long enough to crowd out the brief');
+	const analysis = createEmptySessionUsageAnalysis();
+	setFirstUserPrompt(analysis, longReminder + BRIEF_A);
+	assert.ok(analysis.firstUserPrompt);
+	assert.equal(analysis.firstUserPrompt.includes('system-reminder'), false);
+	assert.equal(spawnedPromptKey(analysis.firstUserPrompt), spawnedPromptKey(BRIEF_A));
 });
 
 // ---------------------------------------------------------------------------
