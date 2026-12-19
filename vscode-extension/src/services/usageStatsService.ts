@@ -133,7 +133,7 @@ import {
 } from '../refreshPolicy';
 import { timedStep, timedStepSync } from '../stepTimer';
 import { yieldToEventLoop } from '../utils/promises';
-import { toolCallsByEditorToRecord } from '../webview/usage/toolEditors';
+import { accumulateToolCallsByEditor, toolCallsByEditorToRecord } from '../../../src/toolCallsByEditor';
 import { collectConfigFilePaths } from '../webviewMessageGuards';
 
 /** What {@link UsageStatsService} needs from the extension; `CopilotTokenTracker` provides it. */
@@ -1285,17 +1285,9 @@ export class UsageStatsService {
 	 */
 	private _accumulateToolCallsByEditor(sessionFile: string, analysis: SessionUsageAnalysis): void {
 		const sources = [analysis.toolCalls.byTool, analysis.mcpTools.byTool, analysis.mcpTools.byServer];
-		if (sources.every(s => Object.keys(s).length === 0)) { return; }
+		if (sources.every(source => Object.keys(source).length === 0)) { return; }
 		const editorSource = this.host.detectEditorSource(sessionFile);
-		// 'Unknown' means no editor could be identified; leave it out so reports fall back to the no-editor format.
-		if (editorSource === 'Unknown') { return; }
-		for (const source of sources) {
-			for (const [name, count] of Object.entries(source)) {
-				let byEditor = this._toolCallsByEditorAccum.get(name);
-				if (!byEditor) { byEditor = new Map(); this._toolCallsByEditorAccum.set(name, byEditor); }
-				byEditor.set(editorSource, (byEditor.get(editorSource) || 0) + count);
-			}
-		}
+		accumulateToolCallsByEditor(this._toolCallsByEditorAccum, analysis, editorSource);
 	}
 
 	/**

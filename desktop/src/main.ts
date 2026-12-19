@@ -10,6 +10,10 @@ import { handlePanelWindowOpen, openExternalIfAllowed, shouldBlockPanelNavigatio
 import { checkLocalPath, checkOpenFilePath, checkOpenFilePaths, collectConfigFilePaths, isFromWindowMainFrame, parseCopyText, parseInsightAction, parseRecentSessionsPeriod, parseWebviewMessage, type RecentSessionsPeriod } from './ipcGuards';
 import { readHostState, sanitizeDetailsSortSettings, sanitizeSessionColumnSettings, withDismissedTip, writeHostState, type HostState } from './hostState';
 import { insightCommandTarget, usageTabMessage } from './insightCommands';
+import { advanceUnknownToolNotification, UNKNOWN_TOOL_NOTIFICATION_MIN_OPEN_COUNT, UNKNOWN_TOOLS_SECTION_ANCHOR } from './unknownToolNotifications';
+import { showUnknownToolNotification } from './unknownToolNotifier';
+import { getUnknownToolNames } from '../../src/utils/toolUtils';
+import toolNamesData from '../../src/toolNames.json';
 import { SHARE_TEXT, parsePngDataUrl, saveShareCard, shareUrlFor } from './shareCard';
 import { applyInsightAction } from '../../src/insightsEngine';
 import { checkForUpdates, getUpdateState, installUpdate, startUpdateChecks } from './updater';
@@ -116,6 +120,7 @@ function startResponsivenessMonitor(): void {
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let currentPanel: PanelId = 'details';
+let pendingUsageNavigation: { tab: string; anchor?: string } | undefined;
 let cachedStats: DetailedStats | null = null;
 let cachedSessionFiles: string[] | null = null;
 let cachedUsageStats: UsageAnalysisStats | null = null;
@@ -1085,6 +1090,7 @@ function createWindow(): BrowserWindow {
     win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(buildLoadingHtml()));
 
     win.once('ready-to-show', () => win.show());
+    win.webContents.on('did-finish-load', flushPendingUsageNavigation);
 
     // Prevent navigating away from the app (e.g. if a link is clicked). Only http/https
     // links reach the OS browser (DK-03, navigationPolicy.ts); other schemes are dropped.
@@ -1117,11 +1123,34 @@ function createWindow(): BrowserWindow {
 }
 
 function showPanel(panel: PanelId): void {
+    if (panel !== 'usage') { pendingUsageNavigation = undefined; }
     currentPanel = panel;
     if (!mainWindow) { return; }
     mainWindow.show();
     mainWindow.focus();
     navigateToPanel(panel);
+}
+
+/** Open Usage Analysis on the Tools tab, preserving a deep link while its page loads. */
+function showUsageAnalysisOnToolsTab(anchor: string): void {
+    const win = mainWindow;
+    if (win && !win.isDestroyed() && currentPanel === 'usage' && win.webContents.getURL() === panelPageUrl('usage')) {
+        win.show();
+        win.focus();
+        win.webContents.send('host-message', usageTabMessage({ kind: 'usageTab', tab: 'tools', anchor }));
+        return;
+    }
+    pendingUsageNavigation = { tab: 'tools', anchor };
+    showPanel('usage');
+}
+
+/** Deliver a pending tab switch after the Usage Analysis page and its message listener exist. */
+function flushPendingUsageNavigation(): void {
+    const pending = pendingUsageNavigation;
+    const win = mainWindow;
+    if (!pending || !win || win.isDestroyed() || currentPanel !== 'usage' || win.webContents.getURL() !== panelPageUrl('usage')) { return; }
+    win.webContents.send('host-message', usageTabMessage({ kind: 'usageTab', tab: pending.tab, anchor: pending.anchor }));
+    pendingUsageNavigation = undefined;
 }
 
 /**
@@ -1292,6 +1321,33 @@ function currentTrayStatus() {
 /** Repaints the tray's usage line and tooltip after the stats change. */
 function refreshTrayStatus(): void {
     if (tray) { updateTrayMenu(tray); }
+}
+
+/** After the startup usage walk, offer to report tool/MCP ids missing friendly names. */
+function maybeShowUnknownToolsNotification(stats: UsageAnalysisStats): void {
+    const state = getHostState();
+    const version = app.getVersion();
+    if (state.unknownMcpDismissedVersion === version) { return; }
+    const nextOpenCount = state.unknownMcpOpenCount + 1;
+    if (nextOpenCount < UNKNOWN_TOOL_NOTIFICATION_MIN_OPEN_COUNT) {
+        updateHostState({ unknownMcpOpenCount: nextOpenCount });
+        return;
+    }
+    const unknownTools = getUnknownToolNames(stats, toolNamesData as Record<string, string>, []);
+    const step = advanceUnknownToolNotification(
+        { openCount: state.unknownMcpOpenCount, dismissedVersion: state.unknownMcpDismissedVersion },
+        version,
+        unknownTools.length,
+    );
+    if (step.openCount !== state.unknownMcpOpenCount) {
+        updateHostState({ unknownMcpOpenCount: step.openCount });
+    }
+    if (!step.shouldShow) { return; }
+    const shown = showUnknownToolNotification(unknownTools.length, {
+        iconPath: resolveAppIcon,
+        onOpen: () => { showUsageAnalysisOnToolsTab(UNKNOWN_TOOLS_SECTION_ANCHOR); },
+    });
+    if (shown) { updateHostState({ unknownMcpDismissedVersion: version }); }
 }
 
 function updateTrayMenu(t: Tray): void {
@@ -1816,7 +1872,10 @@ app.whenReady().then(async () => {
         // A panel opened on held data swaps the fresh data in itself (reloadVisiblePanelQuietly).
         if (!openedOnHeld) { navigateToPanel(currentPanel); }
         return getUsageStats();
-    }).then(() => savePanelSnapshot())
+    }).then(async (usageStats) => {
+        await savePanelSnapshot();
+        maybeShowUnknownToolsNotification(usageStats);
+    })
         .catch(() => { /* surfaced per-panel via the error page */ })
         // Deferred so the first minute after launch stays fully responsive.
         .finally(() => { setTimeout(() => { void warmChartData(); }, CHART_WARM_DELAY_MS).unref(); });

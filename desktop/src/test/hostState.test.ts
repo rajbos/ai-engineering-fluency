@@ -39,11 +39,15 @@ test('write then read round-trips through a temporary file and leaves no temp fi
             dismissedFluencyTips: ['Prompt Engineering'],
             detailsSortSettings: { editor: { key: 'tokens', dir: 'asc' }, model: { key: 'cost', dir: 'desc' }, modelOtherExpanded: true, excludedProviders: ['OpenAI'] },
             sessionColumnSettings: { enabledColumns: ['title', 'cost'] },
+            unknownMcpOpenCount: 8,
+            unknownMcpDismissedVersion: '1.2.3',
         });
         writeHostState(file, state);
         assert.equal(fs.existsSync(`${file}.tmp`), false);
         assert.deepEqual(readHostState(file), state);
         assert.equal(readHostState(file).detailsSortSettings?.editor.dir, 'asc');
+        assert.equal(readHostState(file).unknownMcpOpenCount, 8);
+        assert.equal(readHostState(file).unknownMcpDismissedVersion, '1.2.3');
     } finally {
         fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -134,4 +138,13 @@ test('the input list is never modified by withDismissedTip', () => {
     const tips = ['a'];
     withDismissedTip(tips, 'b');
     assert.deepEqual(tips, ['a']);
+});
+
+test('unknown-tool notification state is normalized on read', () => {
+    const invalid = normalizeHostState({ unknownMcpOpenCount: -4, unknownMcpDismissedVersion: 42 });
+    assert.equal(invalid.unknownMcpOpenCount, 0);
+    assert.equal(invalid.unknownMcpDismissedVersion, undefined);
+    const valid = normalizeHostState({ unknownMcpOpenCount: 8.9, unknownMcpDismissedVersion: '1.2.3' });
+    assert.equal(valid.unknownMcpOpenCount, 8);
+    assert.equal(valid.unknownMcpDismissedVersion, '1.2.3');
 });
