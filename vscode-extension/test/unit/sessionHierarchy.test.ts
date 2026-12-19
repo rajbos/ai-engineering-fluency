@@ -256,7 +256,7 @@ test('session log viewer: a started Vibe session opened before Diagnostics gets 
 	} finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
 
-test('session log viewer: a nested coordinator gets its starter as parent; an explicit sub-session parent wins and is not a coordinator child', async () => {
+test('session log viewer: a nested coordinator gets its starter as parent; a sub-session of another session is no project member', async () => {
 	const home = fs.mkdtempSync(path.join(os.tmpdir(), 'vibe-logreader-nested-'));
 	const write = (id: string, meta: Record<string, unknown>) => {
 		const dir = path.join(home, 'logs', 'session', 'unified', id);
@@ -283,8 +283,14 @@ test('session log viewer: a nested coordinator gets its starter as parent; an ex
 			assert.equal(middle.project?.role, 'coordinator');
 			assert.deepEqual(middle.parentInfo, { uuid: a, name: 'Top', sessionFile: aMeta }, 'B shows the coordinator that started it');
 			assert.deepEqual(middle.childInfo?.map(ch => ch.uuid), [c], 'the sub-session of another session is not listed under B');
+			// Its explicit parent wins over B's start list: not a project member, so the project path leaves it
+			// to the sub-session hierarchy (Diagnostics), which links it to that parent.
 			const opened = await reader.withProjectMembership(detailsFor(subMeta, 'Sub-session'));
-			assert.deepEqual(opened.parentInfo, { uuid: other, name: 'Other parent', sessionFile: otherMeta }, 'the explicit parent wins over the start link');
+			assert.equal(opened.project, undefined);
+			const loaded = [detailsFor(subMeta, 'Sub-session'), detailsFor(otherMeta, 'Other parent')];
+			await enrichVibeSessionHierarchy(new MistralVibeDataAccess(), loaded);
+			assert.deepEqual(loaded[0].parentInfo, { uuid: other, name: 'Other parent', sessionFile: otherMeta });
+			assert.equal(loaded[0].project, undefined);
 		});
 	} finally { fs.rmSync(home, { recursive: true, force: true }); }
 });

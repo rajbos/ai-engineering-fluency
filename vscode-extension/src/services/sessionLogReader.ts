@@ -216,7 +216,7 @@ export class SessionLogReader {
 			if (!project) { return details; }
 			const parent = await this.vibeParent(details, sessionId, sources.records);
 			const record = project.role === 'coordinator' ? sources.records.find(r => r.sessionId === sessionId) : undefined;
-			const children = record ? mergeProjectChildren(details, { ...record, children: await this.ownVibeChildren(record) }) : {};
+			const children = record ? mergeProjectChildren(details, record) : {};
 			return { ...details, project, ...parent, ...children };
 		} catch {
 			return details;
@@ -240,18 +240,6 @@ export class SessionLogReader {
 		const sessionFile = await vibe.findSessionMetaById(parentId, details.file);
 		const name = records.find(r => r.sessionId === parentId)?.name ?? (sessionFile ? (await vibe.getSessionMeta(sessionFile)).title : undefined) ?? parentId;
 		return { parentInfo: { uuid: parentId, name, ...(sessionFile ? { sessionFile } : {}) } };
-	}
-
-	/** A coordinator's started sessions, without those whose explicit sub-session parent is another session. */
-	private async ownVibeChildren(record: CopilotProjectRecord): Promise<CopilotProjectRecord['children']> {
-		const vibe = this.host.mistralVibe;
-		if (!vibe) { return record.children; }
-		const keep = await Promise.all(record.children.map(async child => {
-			if (!child.sessionFile) { return true; }
-			const parent = (await vibe.getSessionIdentity(child.sessionFile)).parentSessionId;
-			return !parent || parent === record.sessionId;
-		}));
-		return record.children.filter((_, i) => keep[i]);
 	}
 
 	/**

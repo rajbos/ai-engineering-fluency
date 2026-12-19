@@ -426,10 +426,10 @@ return buildVibeProjectSources(metas.filter(m => m.meta !== null));
  * and a child known only from its coordinator's list, both count. The membership snapshot is
  * reused for a minute, so parsing many sessions reads the Vibe home's metas once.
  */
-private async isProjectMember(metaJsonPath: string, meta: unknown): Promise<boolean> {
-// A coordinator (its own started list) is a member; a session started by one is only when that
-// coordinator is known, so an orphan child of a deleted coordinator stays an ordinary session.
-if (vibeStartLinks(meta)?.started.length) { return true; }
+private async isProjectMember(metaJsonPath: string): Promise<boolean> {
+// Resolved from the project sources, as their memberships are: a session started by a coordinator
+// is a member only when that coordinator is known (an orphan child of a deleted coordinator stays
+// an ordinary session), and a session another sub-session parent owns is not this project's.
 const id = extractVibeUnifiedSessionId(metaJsonPath);
 if (id === null) { return false; }
 await this.includeSessionHome(metaJsonPath);
@@ -494,7 +494,7 @@ this.projectSnapshot = undefined;
 async getProjectDaySplit(metaJsonPath: string): Promise<VibeProjectDaySplit> {
 if (extractVibeUnifiedSessionId(metaJsonPath) === null) { return EMPTY_DAY_SPLIT; }
 const meta = await this.readSessionMeta(metaJsonPath);
-if (!meta || !await this.isProjectMember(metaJsonPath, meta)) { return EMPTY_DAY_SPLIT; }
+if (!meta || !await this.isProjectMember(metaJsonPath)) { return EMPTY_DAY_SPLIT; }
 const sessionDir = this.getSessionDir(metaJsonPath);
 const version = await this.unifiedFilesVersion(sessionDir);
 const cached = this.daySplitCache.get(sessionDir);

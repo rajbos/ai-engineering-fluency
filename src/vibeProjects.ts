@@ -43,8 +43,14 @@ export interface VibeSessionMetaFile {
 /** The start links of one session, as its meta.json records them. */
 export interface VibeSessionStartLinks {
 	sessionId: string;
-	/** The session that started this one (`started_by_session_id`, else `spawned_by_session_id`). */
+	/**
+	 * The session that started this one (`started_by_session_id`, else `spawned_by_session_id`).
+	 * Absent when the session's explicit sub-session parent (`parent_session_id`) is another session:
+	 * that parent wins over a start link.
+	 */
 	startedBy?: string;
+	/** The explicit sub-session parent (`parent_session_id`), when set. */
+	parent?: string;
 	/** Sessions this one started (`started_session_ids`). */
 	started: string[];
 }
@@ -52,16 +58,24 @@ export interface VibeSessionStartLinks {
 const safeId = (v: unknown): string | undefined => (typeof v === 'string' && v && !isUnsafeObjectKey(v) ? v : undefined);
 const optStr = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
 
+/** The session's starter, unless its explicit sub-session parent is another session (that parent wins). */
+function startLinkOf(m: Record<string, unknown>, sessionId: string, parent: string | undefined): string | undefined {
+	const startLink = safeId(m.started_by_session_id) ?? safeId(m.spawned_by_session_id);
+	if (!startLink || startLink === sessionId) { return undefined; }
+	return !parent || parent === startLink ? startLink : undefined;
+}
+
 /** A meta.json's start links; the id falls back to the session directory name. Null when it has no id. */
 export function vibeStartLinks(meta: unknown, file?: string): VibeSessionStartLinks | null {
 	const m = (meta && typeof meta === 'object' ? meta : {}) as Record<string, unknown>;
 	const sessionId = safeId(m.session_id) ?? (file ? extractVibeUnifiedSessionId(file) ?? undefined : undefined);
 	if (!sessionId) { return null; }
-	const startedBy = safeId(m.started_by_session_id) ?? safeId(m.spawned_by_session_id);
+	const parent = safeId(m.parent_session_id);
+	const startedBy = startLinkOf(m, sessionId, parent);
 	const started = Array.isArray(m.started_session_ids)
 		? [...new Set(m.started_session_ids.map(safeId).filter((id): id is string => !!id && id !== sessionId))]
 		: [];
-	return { sessionId, ...(startedBy && startedBy !== sessionId ? { startedBy } : {}), started };
+	return { sessionId, ...(startedBy ? { startedBy } : {}), ...(parent && parent !== sessionId ? { parent } : {}), started };
 }
 
 /** Whether a meta.json marks its session as a coordinator or a started child (cheap per-file test). */
@@ -121,7 +135,11 @@ function childIdsByCoordinator(sessions: Map<string, ParsedVibeSession>): Map<st
 		byCoordinator.set(coordinator, set);
 	};
 	for (const s of sessions.values()) {
-		for (const child of s.links.started) { add(s.links.sessionId, child); }
+		for (const child of s.links.started) {
+			// A listed session that is explicitly another session's sub-session belongs to that parent.
+			const parent = sessions.get(child)?.links.parent;
+			if (!parent || parent === s.links.sessionId) { add(s.links.sessionId, child); }
+		}
 		if (s.links.startedBy) { add(s.links.startedBy, s.links.sessionId); }
 	}
 	return byCoordinator;

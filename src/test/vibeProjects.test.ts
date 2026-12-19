@@ -73,6 +73,45 @@ test('buildVibeProjectSources: coordinator, listed and back-linked children newe
 	assert.equal(record.children[2].sessionFile, undefined);
 });
 
+test('buildVibeProjectSources: a session that is explicitly another session\'s sub-session is not the coordinator\'s child', () => {
+	const SUB_PARENT = 'aaaaaaaa-0000-4000-8000-0000000000c0';
+	const metas = [
+		{ file: unifiedFile('/h', COORD), meta: { session_id: COORD, title: 'Plan', started_session_ids: [CHILD_A, CHILD_B] } },
+		{ file: unifiedFile('/h', SUB_PARENT), meta: { session_id: SUB_PARENT, title: 'Sub-session parent' } },
+		// Listed by the coordinator, but its own parent_session_id names another session.
+		{ file: unifiedFile('/h', CHILD_A), meta: { session_id: CHILD_A, parent_session_id: SUB_PARENT } },
+		// A sub-session of the coordinator itself stays its child.
+		{ file: unifiedFile('/h', CHILD_B), meta: { session_id: CHILD_B, parent_session_id: COORD } },
+		// Back-linked to the coordinator, but explicitly a sub-session of another session.
+		{ file: unifiedFile('/h', LONE), meta: { session_id: LONE, started_by_session_id: COORD, parent_session_id: SUB_PARENT } },
+	];
+	const { memberships, records } = buildVibeProjectSources(metas);
+	assert.equal(memberships.has(CHILD_A), false, 'the explicit parent wins over the start list');
+	assert.equal(memberships.has(LONE), false, 'and over its own start back-link');
+	assert.equal(memberships.get(CHILD_B)?.role, 'child');
+	assert.deepEqual(records.map(r => r.children.map(c => c.sessionId)), [[CHILD_B]]);
+	assert.equal(isVibeProjectSession({ session_id: LONE, started_by_session_id: COORD, parent_session_id: SUB_PARENT }), false);
+	assert.equal(isVibeProjectSession({ session_id: CHILD_B, started_by_session_id: COORD, parent_session_id: COORD }), true);
+	// A coordinator whose only listed session belongs to another parent is no project.
+	const alone = buildVibeProjectSources([metas[0], metas[1], metas[2]].map(m => m.meta.session_id === COORD ? { ...m, meta: { ...m.meta, started_session_ids: [CHILD_A] } } : m));
+	assert.equal(alone.memberships.size, 0);
+	assert.deepEqual(alone.records, []);
+});
+
+test('getProjectDaySplit: a session another sub-session parent owns gets no project split', async () => {
+	const SUB_PARENT = 'aaaaaaaa-0000-4000-8000-0000000000c0';
+	await withVibeHome([
+		{ id: COORD, meta: { title: 'P', started_session_ids: [CHILD_A] }, entries: [entry('message', '2026-11-01', { role: 'user', source: 'turn_start' })] },
+		{ id: SUB_PARENT, meta: { title: 'Sub-session parent' } },
+		{ id: CHILD_A, meta: { parent_session_id: SUB_PARENT }, entries: [entry('message', '2026-11-01', { role: 'user', source: 'turn_start' })] },
+	], async home => {
+		const da = new MistralVibeDataAccess();
+		const file = (id: string) => path.join(home, 'logs', 'session', 'unified', id, 'meta.json');
+		assert.deepEqual((await da.getProjectDaySplit(file(CHILD_A))).fractions, {});
+		assert.deepEqual((await da.getProjectDaySplit(file(COORD))).fractions, {}, 'a coordinator with no child of its own is an ordinary session');
+	});
+});
+
 test('buildVibeProjectSources: no coordinator meta means no project; untitled coordinators get a fallback name', () => {
 	const orphan = buildVibeProjectSources([{ file: unifiedFile('/h', CHILD_A), meta: { session_id: CHILD_A, started_by_session_id: COORD } }]);
 	assert.equal(orphan.records.length, 0);
