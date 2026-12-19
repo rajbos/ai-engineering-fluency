@@ -236,3 +236,12 @@ test('conversion: dated turns and compactions survive when the rollups\' turns d
 	assert.equal('dailyInteractions' in plain, false);
 	assert.equal('dailyCompactions' in plain, false);
 });
+
+test('conversion: dated turns survive when both days have tokens and turns but the turns are spread unlike the tokens', () => {
+	const day = (interactions: number) => ({ tokens: 500, actualTokens: 0, thinkingTokens: 0, interactions, modelUsage: {} });
+	const skewed = entry({ interactions: 10, dailyRollups: { '2026-11-01': day(9), '2026-11-02': day(1) } });
+	assert.deepEqual(convertExtensionSessionEntry(skewed, new Date(2026, 10, 2, 12)).data.dailyInteractions, { '2026-11-01': 9, '2026-11-02': 1 });
+	// Turns that the token shares give back exactly need no map.
+	const even = entry({ interactions: 10, dailyRollups: { '2026-11-01': day(5), '2026-11-02': day(5) } });
+	assert.equal('dailyInteractions' in convertExtensionSessionEntry(even, new Date(2026, 10, 2, 12)).data, false);
+});

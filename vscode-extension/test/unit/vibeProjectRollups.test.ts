@@ -105,3 +105,51 @@ test('analyzeSessionFile: dated compactions are kept when a project session has 
 		fs.rmSync(home, { recursive: true, force: true });
 	}
 });
+
+test('usage analysis: a project session\'s compaction-only day still counts as compacted in that period', async () => {
+	const { UsageStatsService } = await import('../../src/services/usageStatsService.js');
+	const todayKey = toLocalDayKey(new Date());
+	const yesterdayKey = toLocalDayKey(new Date(Date.now() - 86_400_000));
+	const sessionData = {
+		tokens: 1_000, actualTokens: 0, interactions: 2, modelUsage: {}, compactionCount: 1,
+		dailyRollups: {
+			[yesterdayKey]: { tokens: 1_000, actualTokens: 0, thinkingTokens: 0, interactions: 2, modelUsage: {}, compactions: 0 },
+			[todayKey]: { tokens: 0, actualTokens: 0, thinkingTokens: 0, interactions: 0, modelUsage: {}, compactions: 1 },
+		},
+	};
+	const period = () => ({ sessions: 0 } as Record<string, unknown>);
+	const periods = {
+		todayStats: period(), last30DaysStats: period(), monthStats: period(), lastMonthStats: period(),
+		// Every window starts today or later, so only compaction-only slices are met.
+		todayUtcKey: todayKey, last30DaysUtcStartKey: todayKey, monthUtcStartKey: '2999-01-01',
+		lastMonthUtcStartKey: '2999-01-01', lastMonthUtcEndKey: '2999-01-02',
+	};
+	const proto = UsageStatsService.prototype as unknown as Record<string, (...args: unknown[]) => unknown>;
+	const merged: string[] = [];
+	const fake = {
+		_mergeContextPressure: proto._mergeContextPressure,
+		skipEmptyProjectSlice: proto.skipEmptyProjectSlice,
+		_mergeContextWindowStats: proto._mergeContextWindowStats,
+		_ensureContextWindow: proto._ensureContextWindow,
+		mergeUsageAnalysis: (p: unknown) => { merged.push(p === periods.todayStats ? 'today' : 'other'); },
+		buildDefaultSessionAnalysis: () => ({}),
+		_incrementDelegationSessions: () => undefined,
+		trackWorkspaceForSession: () => undefined,
+		_accumulateSkillCallsByEditor: () => undefined,
+		_accumulateToolCallsByEditor: () => undefined,
+		sliceRow: () => ({}),
+		host: { modelPricing: {} },
+	};
+	proto.aggregateProjectSessionIntoStats.call(fake,
+		{ sessionFile: '/synthetic/vibe/meta.json', sessionData, mtime: Date.now() },
+		{ projectSessionId: COORD, role: 'coordinator' },
+		periods,
+		{ workspaceSessionCounts: new Map(), workspaceInteractionCounts: new Map(), unresolvedWorkspaceIds: new Set(), unresolvedWorkspaceInteractionCounts: new Map() },
+		[],
+	);
+	const today = periods.todayStats as { sessions: number; contextPressure?: { sessionsCompacted: number } };
+	assert.equal(today.contextPressure?.sessionsCompacted, 1, 'Today counts the compaction');
+	assert.equal(today.sessions, 0, 'without adding a session, turns or spend');
+	assert.deepEqual(merged, [], 'no usage analysis merged for a compaction-only slice');
+	assert.equal((periods.last30DaysStats as typeof today).contextPressure?.sessionsCompacted, 1);
+});

@@ -235,8 +235,8 @@ export class MistralVibeDataAccess {
 
 /** Unified-store meta.json files the host discovered outside this Vibe home (running WSL distros). */
 private readonly extraSessionFiles = new Set<string>();
-/** Vibe homes other than this one whose sessions were added to `extraSessionFiles`. */
-private readonly scannedForeignRoots = new Set<string>();
+/** Foreign Vibe homes by normalized path: the scan, shared by concurrent parses until it ends. */
+private readonly foreignRootScans = new Map<string, Promise<void>>();
 /** The last project sources built, reused by the per-session gate for a short while. */
 private projectSnapshot: { at: number; sources: Promise<VibeProjectSources> } | undefined;
 
@@ -406,8 +406,17 @@ private async includeSessionHome(metaJsonPath: string): Promise<void> {
 let root = metaJsonPath;
 for (let i = 0; i < 5; i++) { root = path.dirname(root); } // meta.json → <id> → unified → session → logs → home
 const key = normalizePathForComparison(root);
-if (key === normalizePathForComparison(this.getVibeHomeDir()) || this.scannedForeignRoots.has(key)) { return; }
-this.scannedForeignRoots.add(key);
+if (key === normalizePathForComparison(this.getVibeHomeDir())) { return; }
+// Concurrent parses (the CLI's) await the same scan, so none resolves membership before it ends.
+let scan = this.foreignRootScans.get(key);
+if (!scan) {
+	scan = this.scanForeignRoot(root);
+	this.foreignRootScans.set(key, scan);
+}
+await scan;
+}
+
+private async scanForeignRoot(root: string): Promise<void> {
 try {
 	for (const file of await discoverVibeSessionsInRoot(root)) {
 		if (extractVibeUnifiedSessionId(file) !== null) { this.extraSessionFiles.add(file); }

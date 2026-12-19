@@ -211,22 +211,41 @@ export function dailyFractionsFromRollups(rollups: unknown, fallbackDate: Date):
 
 /**
  * The rollups' dated turns and compactions, kept only where the token fractions cannot carry them:
- * turns when some day's turns and tokens disagree (one has a count, the other none), compactions
- * when the rollups date any. Empty for every other session, which splits its turns by fraction.
+ * turns when splitting the session's turns by its day fractions (as `addSessionToDailyStats` does
+ * without dated turns) would not give back each day's stored turns, compactions when the rollups
+ * date any. Empty for every other session, which splits its turns by fraction.
  */
 export function dailyEventsFromRollups(rollups: unknown): Pick<ImportedSessionParse, 'dailyInteractions' | 'dailyCompactions'> {
 	if (!isRecord(rollups)) { return {}; }
 	const days = Object.entries(rollups).filter((entry): entry is [string, DailyRollupEntry] => /^\d{4}-\d{2}-\d{2}$/.test(entry[0]) && isRecord(entry[1]));
 	const turns = (r: DailyRollupEntry) => (isCount(r.interactions) ? r.interactions : 0);
-	const tokens = (r: DailyRollupEntry) => (isCount(r.tokens) ? r.tokens : 0);
 	const out: Pick<ImportedSessionParse, 'dailyInteractions' | 'dailyCompactions'> = {};
-	if (days.some(([, r]) => (turns(r) > 0) !== (tokens(r) > 0))) {
+	if (turnsDifferFromFractionSplit(rollups, days.map(([day, r]) => [day, turns(r)]))) {
 		out.dailyInteractions = Object.fromEntries(days.filter(([, r]) => turns(r) > 0).map(([day, r]) => [day, turns(r)]));
 	}
 	if (days.some(([, r]) => isCount(r.compactions))) {
 		out.dailyCompactions = Object.fromEntries(days.filter(([, r]) => isCount(r.compactions) && r.compactions! > 0).map(([day, r]) => [day, r.compactions!]));
 	}
 	return out;
+}
+
+/**
+ * Whether the stored per-day turns differ from what an importer rebuilds from the day fractions
+ * alone (`max(1, round(turns × fraction))` on each fraction day, none elsewhere): a prompt-only or
+ * answer-only day, or turns spread unlike the tokens (9 turns and 1 turn on two equal-token days).
+ */
+function turnsDifferFromFractionSplit(rollups: unknown, dayTurns: Array<readonly [string, number]>): boolean {
+	const totalTurns = dayTurns.reduce((sum, [, n]) => sum + n, 0);
+	if (totalTurns <= 0) { return false; }
+	const fractions = dailyFractionsFromRollups(rollups, new Date(0));
+	const stored = new Map(dayTurns);
+	const days = new Set([...stored.keys(), ...Object.keys(fractions)]);
+	for (const day of days) {
+		const fraction = Object.hasOwn(fractions, day) ? fractions[day] : 0;
+		const rebuilt = fraction > 0 ? Math.max(1, Math.round(totalTurns * fraction)) : 0;
+		if (rebuilt !== (stored.get(day) ?? 0)) { return true; }
+	}
+	return false;
 }
 
 /**

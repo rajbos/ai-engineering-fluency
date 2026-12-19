@@ -1044,7 +1044,7 @@ export class UsageStatsService {
 			if (!slice) { continue; }
 			const sliced = sessionDataForSlice(r.sessionData, slice);
 			const tokens = (sliced.actualTokens ?? 0) > 0 ? sliced.actualTokens! : sliced.tokens;
-			if (tokens <= 0 && sliced.interactions <= 0) { continue; }
+			if (this.skipEmptyProjectSlice(period, sliced, tokens)) { continue; }
 			const analysis = sliced.usageAnalysis || this.buildDefaultSessionAnalysis();
 			period.sessions += counts;
 			this.mergeUsageAnalysis(period, analysis, sessionFile);
@@ -1061,6 +1061,17 @@ export class UsageStatsService {
 			}
 			if (today) { todaySessionsList.push(this.sliceRow(r, project, slice, sliced)); }
 		}
+	}
+
+	/**
+	 * True for a project slice with neither tokens nor turns. A compaction-only day
+	 * (applyDailyCompactions) still counts toward that period's context pressure, without adding a
+	 * session, turns or spend.
+	 */
+	private skipEmptyProjectSlice(period: UsageAnalysisPeriod, sliced: SessionFileCache, tokens: number): boolean {
+		if (tokens > 0 || sliced.interactions > 0) { return false; }
+		if ((sliced.compactionCount ?? 0) > 0) { this._mergeContextPressure(period, sliced); }
+		return true;
 	}
 
 	/**

@@ -257,6 +257,13 @@ test('getProjectSources: sessions the host found outside the Vibe home (WSL) are
 			fs.writeFileSync(path.join(childDir, 'meta.json'), JSON.stringify({ session_id: CHILD_B, title: 'Remote', started_by_session_id: LONE }));
 			const fresh = new MistralVibeDataAccess();
 			assert.deepEqual(await fresh.getProjectDailyFractions(path.join(coordDir, 'meta.json')), { [toLocalDayKey(new Date(noon('2026-11-06')))]: 1 }, 'coordinator known only from a back-link in its own home');
+			// Concurrent parses (the CLI's) wait for the same scan of that home instead of
+			// resolving membership before it ends.
+			const concurrent = new MistralVibeDataAccess();
+			const coordMeta = path.join(coordDir, 'meta.json');
+			const both = await Promise.all([concurrent.getProjectDailyFractions(coordMeta), concurrent.getProjectDailyFractions(coordMeta)]);
+			assert.deepEqual(both[1], both[0], 'the second parse sees the scanned home too');
+			assert.deepEqual(both[1], { [toLocalDayKey(new Date(noon('2026-11-06')))]: 1 });
 		});
 	} finally {
 		fs.rmSync(elsewhere, { recursive: true, force: true });
