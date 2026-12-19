@@ -170,7 +170,7 @@ async function renderOne(browser, { view, state }, { defaults, payloadDir, shots
 		await page.goto(pathToFileURL(pageFile).href, { waitUntil: 'networkidle', timeout: 60_000 });
 		await page.waitForTimeout(view.settleMs ?? defaults.settleMs);
 		if (state) {
-			const applied = await applySteps(page, state.steps);
+			const applied = await applySteps(page, state.steps, { timeoutMs: view.stepTimeoutMs });
 			if (!applied.ok) { return { id, status: 'unreachable', error: `${applied.step}: ${applied.reason}` }; }
 			await page.waitForTimeout(state.settleMs ?? view.settleMs ?? defaults.settleMs);
 			if (!(await isShowing(page, state.expect))) { return { id, status: 'unreachable', error: `'${state.expect}' is not showing` }; }

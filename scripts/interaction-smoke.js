@@ -387,7 +387,7 @@ async function runScenario(page, view, scenario, handledCommands) {
     });
 
     if (step.click || step.post || step.type || step.press) {
-      const reason = await applyStep(page, step);
+      const reason = await applyStep(page, step, { timeoutMs: view.stepTimeoutMs });
       if (reason) {
         fail(label, reason);
         break;

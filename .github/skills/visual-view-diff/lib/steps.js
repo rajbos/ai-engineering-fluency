@@ -17,8 +17,10 @@
  * answer has to be declared with the state, and it has to be deterministic
  * (fixed dates, no `fetchedAt` that renders as "n minutes ago").
  *
- * A click waits up to 2 seconds for its control; `"timeoutMs"` raises that for a page that is
- * busy on purpose (cancelling a render on a machine without a graphics card).
+ * A click, type or select waits up to 2 seconds for its control; a step's `"timeoutMs"` raises
+ * that for one step on a page that is busy on purpose (cancelling a render on a machine without
+ * a graphics card), and a view's `stepTimeoutMs` (passed in as `timeoutMs`) raises it for every
+ * step of a view whose controls answer slowly on a loaded runner without a GPU.
  *
  * This module only drives the page. What to conclude from a step — a smoke
  * finding, a screenshot, an error — is the caller's business.
@@ -79,14 +81,20 @@ const DISPATCH_HOST_MESSAGE = (message) => {
 	window.dispatchEvent(new MessageEvent('message', { data: message }));
 };
 
+/** How long a click, type or select waits for its control unless the step or view says otherwise. */
+const DEFAULT_STEP_TIMEOUT_MS = 2000;
+
 /**
  * Applies one step. Resolves to `null` on success or a short reason string on
  * failure; never throws for an ordinary "control not there" case.
+ * `timeoutMs` is the view's default wait for a control (its `stepTimeoutMs`);
+ * a step's own `timeoutMs` wins over it.
  */
-async function applyStep(page, step) {
+async function applyStep(page, step, { timeoutMs } = {}) {
+	const timeout = step.timeoutMs ?? timeoutMs ?? DEFAULT_STEP_TIMEOUT_MS;
 	if (step.click) {
 		try {
-			await page.locator(step.click).first().click({ timeout: step.timeoutMs ?? 2000, noWaitAfter: true });
+			await page.locator(step.click).first().click({ timeout, noWaitAfter: true });
 			return null;
 		} catch (error) {
 			return `could not click: ${String(error && error.message || error).split('\n')[0]}`;
@@ -94,7 +102,7 @@ async function applyStep(page, step) {
 	}
 	if (step.type) {
 		try {
-			await page.locator(step.type).first().fill(String(step.text ?? ''), { timeout: 2000 });
+			await page.locator(step.type).first().fill(String(step.text ?? ''), { timeout });
 			return null;
 		} catch (error) {
 			return `could not type: ${String(error && error.message || error).split('\n')[0]}`;
@@ -123,7 +131,7 @@ async function applyStep(page, step) {
 		if (pick.unavailable) { return `option '${step.value}' is not offered`; }
 		if (pick.noop) { return null; }
 		try {
-			await page.selectOption(step.select, pick.value, { timeout: 2000 });
+			await page.selectOption(step.select, pick.value, { timeout });
 			return null;
 		} catch (error) {
 			return `could not change: ${String(error && error.message || error).split('\n')[0]}`;
@@ -137,9 +145,9 @@ async function applyStep(page, step) {
  *
  * @returns {{ ok: true } | { ok: false, step: string, reason: string }}
  */
-async function applySteps(page, steps, { pauseMs = 120 } = {}) {
+async function applySteps(page, steps, { pauseMs = 120, timeoutMs } = {}) {
 	for (const step of steps || []) {
-		const reason = await applyStep(page, step);
+		const reason = await applyStep(page, step, { timeoutMs });
 		if (reason) {
 			return { ok: false, step: describeStep(step), reason };
 		}
@@ -153,4 +161,4 @@ function isShowing(page, selector) {
 	return page.evaluate(IS_SHOWING, selector);
 }
 
-module.exports = { PICK_OPTION, IS_SHOWING, applyStep, applySteps, isShowing, describeStep };
+module.exports = { DEFAULT_STEP_TIMEOUT_MS, PICK_OPTION, IS_SHOWING, applyStep, applySteps, isShowing, describeStep };
