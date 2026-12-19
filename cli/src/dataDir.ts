@@ -78,17 +78,42 @@ function tempPathFor(target: string): string {
 	return `${target}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
 }
 
-/** Copy one legacy file into the new folder. Throws on anything but "already there". */
+/** Attempts to copy a legacy file that keeps changing under us before giving up for this run. */
+const MAX_COPY_ATTEMPTS = 3;
+
+function sameVersion(a: fs.Stats, b: fs.Stats): boolean {
+	return a.mtimeMs === b.mtimeMs && a.size === b.size;
+}
+
+/**
+ * Copy one legacy file into the new folder. Throws on anything but "already there".
+ *
+ * An older host may still be writing the legacy folder while this runs. Its writes are atomic
+ * (temp file + rename), so a copy is always some complete version; the source is re-checked
+ * after copying and before publishing, and copied again if it changed meanwhile, so the version
+ * published is the latest one at cutover. If it keeps changing, this throws and the group stays
+ * incomplete for the next run. Writes an older host makes after the cutover stay in the legacy
+ * folder by design (see docs/cli/README.md).
+ */
 function copyWithoutOverwrite(source: string, target: string): void {
-	const tempPath = tempPathFor(target);
-	try {
-		fs.copyFileSync(source, tempPath);
-		try { fs.chmodSync(tempPath, 0o600); } catch { /* not supported on every filesystem */ }
-	} catch (error) {
-		try { fs.unlinkSync(tempPath); } catch { /* never created */ }
-		throw error;
+	for (let attempt = 1; attempt <= MAX_COPY_ATTEMPTS; attempt++) {
+		const tempPath = tempPathFor(target);
+		try {
+			const before = fs.statSync(source);
+			fs.copyFileSync(source, tempPath);
+			try { fs.chmodSync(tempPath, 0o600); } catch { /* not supported on every filesystem */ }
+			if (!sameVersion(before, fs.statSync(source))) {
+				fs.unlinkSync(tempPath);
+				continue; // an older host wrote it while we copied: copy the newer version
+			}
+		} catch (error) {
+			try { fs.unlinkSync(tempPath); } catch { /* never created */ }
+			throw error;
+		}
+		publishWithoutOverwrite(tempPath, target);
+		return;
 	}
-	publishWithoutOverwrite(tempPath, target);
+	throw new Error(`${source} kept changing while it was copied; retried on the next run`);
 }
 
 /**

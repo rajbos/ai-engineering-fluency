@@ -180,6 +180,50 @@ test('migration: without hard links, publishing still never replaces a newer fil
 	});
 });
 
+test('migration: a legacy file an older host rewrites during the copy is copied again', () => {
+	withHome(home => {
+		const legacy = seedLegacy(home, { 'cli-config.json': CONFIG });
+		const source = path.join(legacy, 'cli-config.json');
+		const newer = '{"version":1,"budget":{"monthlyUsd":75}}';
+		const realCopy = fsModule.copyFileSync;
+		let calls = 0;
+		const racing = mock.method(fsModule, 'copyFileSync', (src: fs.PathLike, dest: fs.PathLike, mode?: number) => {
+			realCopy(src, dest, mode);
+			if (++calls === 1) { // an older CLI saves a new budget right after our first copy
+				fs.writeFileSync(source, newer);
+				fs.utimesSync(source, new Date(), new Date(Date.now() + 5_000));
+			}
+		});
+		try {
+			assert.equal(migrateLegacyDataDir(home, 'settings'), 'migrated');
+		} finally {
+			racing.mock.restore();
+		}
+		assert.equal(fs.readFileSync(path.join(home, DATA_DIR_NAME, 'cli-config.json'), 'utf-8'), newer);
+	});
+});
+
+test('migration: a legacy file that never stops changing leaves the group incomplete', () => {
+	withHome(home => {
+		const legacy = seedLegacy(home, { 'cli-config.json': CONFIG });
+		const source = path.join(legacy, 'cli-config.json');
+		const realCopy = fsModule.copyFileSync;
+		let n = 0;
+		const racing = mock.method(fsModule, 'copyFileSync', (src: fs.PathLike, dest: fs.PathLike, mode?: number) => {
+			realCopy(src, dest, mode);
+			fs.writeFileSync(source, CONFIG + ' '.repeat(++n)); // size changes every time
+		});
+		try {
+			assert.equal(migrateLegacyDataDir(home, 'settings'), 'incomplete');
+		} finally {
+			racing.mock.restore();
+		}
+		const dir = path.join(home, DATA_DIR_NAME);
+		assert.equal(fs.existsSync(path.join(dir, dataDirMigrationMarker('settings'))), false);
+		assert.deepEqual(fs.readdirSync(dir).filter(name => name.endsWith('.tmp')), [], 'no temp files left');
+	});
+});
+
 test('migration: a racing run that already published a file keeps its copy', () => {
 	withHome(home => {
 		seedLegacy(home, { 'cli-config.json': CONFIG });
