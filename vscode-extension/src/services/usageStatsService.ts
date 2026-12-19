@@ -932,6 +932,8 @@ export class UsageStatsService {
 			.map(r => ({
 				file: r.sessionFile,
 				firstUserPrompt: r.sessionData.usageAnalysis?.firstUserPrompt,
+				// Briefs this session started other sessions with, so those are not read as typed.
+				spawnedPromptKeys: r.sessionData.usageAnalysis?.spawnedSessionPromptKeys,
 				title: r.sessionData.title,
 				lastInteraction: r.sessionData.lastInteraction,
 				mtime: r.mtime,

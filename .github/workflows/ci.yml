@@ -731,7 +731,7 @@ jobs:
           desktop/pnpm-lock.yaml
 
     - name: Test screenshot comment rendering
-      run: node --test .github/workflows/scripts/visual-diff-comment.test.js .github/skills/visual-view-diff/lib/report.test.js
+      run: node --test .github/workflows/scripts/visual-diff-comment.test.js .github/skills/visual-view-diff/lib/report.test.js .github/skills/visual-view-diff/lib/steps.test.js
 
     - name: Install dependencies
       if: needs.check-changes.outputs.ci-relevant == 'true' || needs.check-changes.outputs.desktop-relevant == 'true'

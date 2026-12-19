@@ -216,8 +216,8 @@
       Condition="'@(_MissingWebviewBundle)' != ''"
       Text="vscode-extension/dist/webview bundle(s) not found: @(_MissingWebviewBundle->'%(Filename)%(Extension)', ', ') — nothing to package into webview\ (no committed fallback exists). Run 'npm run package' in vscode-extension/ or build via ./build.ps1 -Project visualstudio." />
     <Warning
-      Condition="!Exists('$(MSBuildProjectDirectory)\cli-bundle\copilot-token-tracker.exe')"
-      Text="cli-bundle/copilot-token-tracker.exe not found — the VSIX will have NO bundled CLI and will show empty/zero usage data. Run ./build.ps1 -Project visualstudio to build and copy the CLI exe." />
+      Condition="!Exists('$(MSBuildProjectDirectory)\cli-bundle\ai-engineering-fluency.exe')"
+      Text="cli-bundle/ai-engineering-fluency.exe not found — the VSIX will have NO bundled CLI and will show empty/zero usage data. Run ./build.ps1 -Project visualstudio to build and copy the CLI exe." />
     <MakeDir Directories="$(MSBuildProjectDirectory)\webview" />
     <!--
       ContinueOnError is safe here specifically because the Error above already stopped the
@@ -249,10 +249,10 @@
     VSIX packaging is handled separately by the AddCliBundleToVsix target below.
   -->
   <ItemGroup>
-    <Content Include="$(MSBuildProjectDirectory)\cli-bundle\copilot-token-tracker.exe"
-             Condition="Exists('$(MSBuildProjectDirectory)\cli-bundle\copilot-token-tracker.exe')">
+    <Content Include="$(MSBuildProjectDirectory)\cli-bundle\ai-engineering-fluency.exe"
+             Condition="Exists('$(MSBuildProjectDirectory)\cli-bundle\ai-engineering-fluency.exe')">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <Link>cli-bundle\copilot-token-tracker.exe</Link>
+      <Link>cli-bundle\ai-engineering-fluency.exe</Link>
     </Content>
     <Content Include="$(MSBuildProjectDirectory)\cli-bundle\sql-wasm.wasm"
              Condition="Exists('$(MSBuildProjectDirectory)\cli-bundle\sql-wasm.wasm')">
@@ -279,10 +279,10 @@
   <Target Name="AddCliBundleToVsix" BeforeTargets="GetVsixSourceItems">
     <!-- Force files.json to regenerate so cli-bundle entries are included. -->
     <Delete Files="$(FileManifest)"
-            Condition="Exists('$(MSBuildProjectDirectory)\cli-bundle\copilot-token-tracker.exe') AND Exists('$(FileManifest)')" />
+            Condition="Exists('$(MSBuildProjectDirectory)\cli-bundle\ai-engineering-fluency.exe') AND Exists('$(FileManifest)')" />
     <ItemGroup>
-      <VSIXSourceItem Include="$(MSBuildProjectDirectory)\cli-bundle\copilot-token-tracker.exe"
-                      Condition="Exists('$(MSBuildProjectDirectory)\cli-bundle\copilot-token-tracker.exe')">
+      <VSIXSourceItem Include="$(MSBuildProjectDirectory)\cli-bundle\ai-engineering-fluency.exe"
+                      Condition="Exists('$(MSBuildProjectDirectory)\cli-bundle\ai-engineering-fluency.exe')">
         <VSIXSubPath>cli-bundle\</VSIXSubPath>
       </VSIXSourceItem>
       <VSIXSourceItem Include="$(MSBuildProjectDirectory)\cli-bundle\sql-wasm.wasm"

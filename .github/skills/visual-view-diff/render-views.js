@@ -181,7 +181,7 @@ async function renderView({ browser, view, state, theme, outDir, tmpDir, default
 			// Reach the declared state from the initial render, then let the view
 			// re-render before measuring — a tab switch is a full re-render in
 			// most of these panels.
-			const applied = await applySteps(page, state.steps);
+			const applied = await applySteps(page, state.steps, { timeoutMs: view.stepTimeoutMs });
 			if (!applied.ok) {
 				return {
 					view: view.id, state: state.id, theme, status: 'error', missing: true,
