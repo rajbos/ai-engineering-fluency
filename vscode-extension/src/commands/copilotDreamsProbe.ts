@@ -32,7 +32,12 @@ export interface CopilotDreamsProbeHost {
 
 /** The command's outside effects, injectable so tests drive it without VS Code or the network. */
 export interface CopilotDreamsProbeDeps {
-	getSession(): Promise<{ accessToken: string; account: { label: string } } | undefined>;
+	getSession(): Promise<{ id: string; accessToken: string; account: { label: string } } | undefined>;
+	/**
+	 * Call `onChanged` when the public GitHub sign-ins change (for example a sign-out from VS Code's
+	 * Accounts menu, which leaves this extension's disconnect state untouched).
+	 */
+	watchSessions?(onChanged: () => void): { dispose(): void };
 	/**
 	 * A control request through the budget call's own helper (`copilot_internal/user`). When it
 	 * also gets no answer, this window cannot reach GitHub at all and the probe is not to blame.
@@ -66,6 +71,9 @@ export function registerCopilotDreamsProbeCommand(context: vscode.ExtensionConte
 	const provider = new ProbeReportProvider();
 	const deps: CopilotDreamsProbeDeps = {
 		getSession: getPublicGitHubSession,
+		watchSessions: onChanged => vscode.authentication.onDidChangeSessions(e => {
+			if (e.provider.id === PUBLIC_GITHUB_AUTH_PROVIDER_ID) { onChanged(); }
+		}),
 		control: token => runControlRequest(token),
 		probe: options => probeCopilotDreams({ fetchFn: httpsGetFetch, ...options }),
 		showReport: async uri => {
@@ -117,7 +125,10 @@ function requestFollowingRedirects(requestFn: typeof https.request, url: URL, in
 
 function redirectTarget(from: URL, status: number, location: string | undefined): URL | undefined {
 	if (![301, 302, 307, 308].includes(status) || !location) { return undefined; }
-	const target = new URL(location, from);
+	let target: URL;
+	// A malformed Location (`http://[`) would throw inside the response callback, where nothing
+	// catches it; return the redirect response unfollowed instead.
+	try { target = new URL(location, from); } catch { return undefined; }
 	return target.origin === from.origin ? target : undefined;
 }
 
@@ -154,21 +165,31 @@ async function getPublicGitHubSession(): Promise<vscode.AuthenticationSession | 
 	return vscode.authentication.getSession(PUBLIC_GITHUB_AUTH_PROVIDER_ID, ['read:user'], { createIfNone: true });
 }
 
-const SIGNED_OUT_MESSAGE = 'Copilot Dreaming probe: you disconnected GitHub in AI Engineering Fluency. Run "Authenticate with GitHub" first.';
+const SIGNED_OUT_MESSAGE = 'Copilot Dreaming probe stopped: you disconnected GitHub, or signed out of it in VS Code. Run "Authenticate with GitHub" first.';
+
+/** What the probe holds on to while it runs, to tell when its token is no longer the user's choice. */
+interface SignOutGuard {
+	readonly signOutsAtStart: number;
+	/**
+	 * Set on any change to the public GitHub sign-ins once the session is in hand. Deliberately
+	 * strict: a change that left this session in place only costs a rerun of a diagnostic.
+	 */
+	sessionsChanged: boolean;
+}
 
 /**
  * Disconnecting GitHub here does not revoke the provider session, so getSession() would still
  * hand one back. Honour the user's decision, as serverMemoriesService does: warn and stop.
  */
-function isDisconnected(host: CopilotDreamsProbeHost, signOutsAtStart: number): boolean {
+function isDisconnected(host: CopilotDreamsProbeHost, guard: SignOutGuard): boolean {
 	// The count catches a disconnect then a new sign-in while a request was pending: the flag is
 	// clear again, but the token this probe holds belongs to the session the user disconnected.
-	return host.github._githubSignedOutByUser || host.github.signOutCount !== signOutsAtStart;
+	return host.github._githubSignedOutByUser || host.github.signOutCount !== guard.signOutsAtStart || guard.sessionsChanged;
 }
 
-function stopIfSignedOut(host: CopilotDreamsProbeHost, context: string, signOutsAtStart: number): boolean {
-	if (!isDisconnected(host, signOutsAtStart)) { return false; }
-	host.log(`Copilot Dreaming probe: stopped ${context}, GitHub is disconnected`);
+function stopIfSignedOut(host: CopilotDreamsProbeHost, context: string, guard: SignOutGuard): boolean {
+	if (!isDisconnected(host, guard)) { return false; }
+	host.log(`Copilot Dreaming probe: stopped ${context}, GitHub is disconnected or its sign-in changed`);
 	vscode.window.showWarningMessage(SIGNED_OUT_MESSAGE);
 	return true;
 }
@@ -227,16 +248,19 @@ function describeStatuses(result: DreamsProbeResult): string {
 
 export async function runCopilotDreamsProbe(host: CopilotDreamsProbeHost, provider: ProbeReportProvider, deps: CopilotDreamsProbeDeps): Promise<void> {
 	host.log('Copilot Dreaming probe command called');
-	const signOutsAtStart = host.github.signOutCount;
-	if (stopIfSignedOut(host, 'before starting', signOutsAtStart)) { return; }
+	const guard: SignOutGuard = { signOutsAtStart: host.github.signOutCount, sessionsChanged: false };
+	if (stopIfSignedOut(host, 'before starting', guard)) { return; }
+	let watcher: { dispose(): void } | undefined;
 	try {
 		const session = await deps.getSession();
 		if (!session) {
 			vscode.window.showWarningMessage('Copilot Dreaming probe: no GitHub session is available.');
 			return;
 		}
+		// Watch only from here: the sign-in prompt above itself changes the sessions.
+		watcher = deps.watchSessions?.(() => { guard.sessionsChanged = true; });
 		// The session lookup can wait on a sign-in prompt; the user may disconnect meanwhile.
-		if (stopIfSignedOut(host, 'before any request', signOutsAtStart)) { return; }
+		if (stopIfSignedOut(host, 'before any request', guard)) { return; }
 		// resolveWorkspaceRepoSlug() already returns nothing for an untrusted or virtual workspace.
 		const repoSlug = host.serverMemories.resolveWorkspaceRepoSlug()?.repo;
 		const result = await vscode.window.withProgress(
@@ -244,19 +268,19 @@ export async function runCopilotDreamsProbe(host: CopilotDreamsProbeHost, provid
 			async () => {
 				await logNetworkContext(host, deps, session.accessToken);
 				// The user may disconnect GitHub while the control request runs: send nothing more.
-				if (stopIfSignedOut(host, 'after the control request', signOutsAtStart)) { return undefined; }
+				if (stopIfSignedOut(host, 'after the control request', guard)) { return undefined; }
 				return deps.probe({
 					token: session.accessToken,
 					repoSlug,
 					log: line => host.log(`Copilot Dreaming probe: ${line}`),
 					// A disconnect mid-probe stops the remaining requests, not just the report.
-					isCancelled: () => isDisconnected(host, signOutsAtStart),
+					isCancelled: () => isDisconnected(host, guard),
 				});
 			},
 		);
 		if (!result) { return; }
 		// The user may disconnect GitHub while the requests are in flight: drop the result.
-		if (stopIfSignedOut(host, 'and discarded the result', signOutsAtStart)) { return; }
+		if (stopIfSignedOut(host, 'and discarded the result', guard)) { return; }
 		host.log(`Copilot Dreaming probe: ${describeStatuses(result)}`);
 		const uri = provider.add(formatDreamsProbeReport(result, {
 			tokenSource: `VS Code's GitHub session (account: ${session.account.label})`,
@@ -267,5 +291,7 @@ export async function runCopilotDreamsProbe(host: CopilotDreamsProbeHost, provid
 		const message = error instanceof Error ? error.message : String(error);
 		host.log(`Copilot Dreaming probe failed: ${message}`);
 		vscode.window.showErrorMessage(`Copilot Dreaming probe failed: ${message}`);
+	} finally {
+		watcher?.dispose();
 	}
 }

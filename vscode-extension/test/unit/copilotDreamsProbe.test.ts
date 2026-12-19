@@ -33,7 +33,7 @@ const RESULT: DreamsProbeResult = {
 	},
 };
 
-function createHarness(options: { signedOut?: boolean; disconnectDuring?: 'session' | 'probe' | 'probe-then-sign-in' } = {}) {
+function createHarness(options: { signedOut?: boolean; disconnectDuring?: 'session' | 'probe' | 'probe-then-sign-in' | 'accounts-menu' } = {}) {
 	const logs: string[] = [];
 	const host = {
 		log: (message: string) => { logs.push(message); },
@@ -41,17 +41,24 @@ function createHarness(options: { signedOut?: boolean; disconnectDuring?: 'sessi
 		github: { _githubSignedOutByUser: options.signedOut ?? false, signOutCount: 0 },
 	} satisfies CopilotDreamsProbeHost;
 	let cancelledAfterSignIn: boolean | undefined;
+	let onSessionsChanged: (() => void) | undefined;
+	const watch = { started: 0, disposed: 0 };
 	const calls = { session: 0, probe: 0, probeOptions: [] as DreamsProbeOptions[], shown: [] as vscode.Uri[] };
 	const deps: CopilotDreamsProbeDeps = {
 		getSession: async () => {
 			calls.session++;
 			if (options.disconnectDuring === 'session') { host.github._githubSignedOutByUser = true; }
-			return { accessToken: TOKEN, account: { label: 'octocat' } };
+			return { id: 'session-1', accessToken: TOKEN, account: { label: 'octocat' } };
 		},
 		probe: async probeOptions => {
 			calls.probe++;
 			calls.probeOptions.push(probeOptions);
 			if (options.disconnectDuring === 'probe') { host.github._githubSignedOutByUser = true; }
+			if (options.disconnectDuring === 'accounts-menu') {
+				// Signed out from VS Code's Accounts menu: this extension's own state is untouched.
+				onSessionsChanged?.();
+				cancelledAfterSignIn = probeOptions.isCancelled?.();
+			}
 			if (options.disconnectDuring === 'probe-then-sign-in') {
 				// Disconnect, then sign in again, both while the request is pending: the flag ends clear.
 				host.github.signOutCount++;
@@ -60,8 +67,13 @@ function createHarness(options: { signedOut?: boolean; disconnectDuring?: 'sessi
 			return RESULT;
 		},
 		showReport: async uri => { calls.shown.push(uri); },
+		watchSessions: onChanged => {
+			watch.started++;
+			onSessionsChanged = onChanged;
+			return { dispose: () => { watch.disposed++; } };
+		},
 	};
-	return { host, deps, calls, logs, provider: new ProbeReportProvider(), cancelledAfterSignIn: () => cancelledAfterSignIn };
+	return { host, deps, calls, logs, provider: new ProbeReportProvider(), cancelledAfterSignIn: () => cancelledAfterSignIn, watch };
 }
 
 function warnings(): string[] {
@@ -69,6 +81,16 @@ function warnings(): string[] {
 }
 
 describe('copilotDreamsProbe command', { concurrency: false }, () => {
+	test('a sign-out from VS Code\'s Accounts menu during a pending request cancels the probe and publishes nothing', async () => {
+		const h = createHarness({ disconnectDuring: 'accounts-menu' });
+		await runCopilotDreamsProbe(h.host, h.provider, h.deps);
+		assert.equal(h.host.github._githubSignedOutByUser, false, 'the extension\'s own state never changed');
+		assert.equal(h.host.github.signOutCount, 0);
+		assert.equal(h.cancelledAfterSignIn(), true, 'no further request is sent with the removed session\'s token');
+		assert.equal(h.calls.shown.length, 0, 'the removed account\'s report is not published');
+		assert.deepEqual(h.watch, { started: 1, disposed: 1 }, 'the watch starts after the session lookup and is always disposed');
+	});
+
 	test('a disconnect then a new sign-in during a pending request cancels the probe and publishes nothing', async () => {
 		const h = createHarness({ disconnectDuring: 'probe-then-sign-in' });
 		await runCopilotDreamsProbe(h.host, h.provider, h.deps);
@@ -262,6 +284,19 @@ describe('createRequestFetch (the probe\'s transport inside VS Code)', () => {
 			const loop = await fetchFn(`${base}/loop`, { headers });
 			assert.equal(loop.status, 301, 'redirects stop after a few hops');
 			assert.equal(seen.length, 4);
+		} finally {
+			server.closeAllConnections();
+			await new Promise(resolve => server.close(resolve));
+		}
+	});
+
+	test('a malformed redirect Location is returned unfollowed, not thrown', async () => {
+		const server = http.createServer((_req, res) => { res.writeHead(301, { Location: 'http://[' }); res.end(); });
+		await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+		try {
+			const fetchFn = createRequestFetch(http.request as unknown as Parameters<typeof createRequestFetch>[0]);
+			const response = await fetchFn(`http://127.0.0.1:${(server.address() as AddressInfo).port}/repos/a/b`);
+			assert.equal(response.status, 301);
 		} finally {
 			server.closeAllConnections();
 			await new Promise(resolve => server.close(resolve));
