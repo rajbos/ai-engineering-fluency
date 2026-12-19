@@ -395,17 +395,28 @@ export class ClaudeCodeDataAccess {
 			day.actualTokens += this.getEventTotalTokens(usage);
 			day.cacheReadTokens += this.extractCacheTokenBreakdown(usage).cachedRead;
 		}
-		return { dailyUsage, dailyInteractions: this.dailyHumanTurns(events) };
+		return { dailyUsage, dailyInteractions: this.dailyHumanTurns(events, Object.keys(dailyUsage).sort().at(-1)) };
 	}
 
-	/** Human turns per local day, counted as `countClaudeCodeInteractions` counts them. */
-	private dailyHumanTurns(events: readonly { type?: string; isSidechain?: boolean; message?: { role?: string }; timestamp?: unknown }[]): Record<string, number> {
+	/**
+	 * Human turns per local day, counted as `countClaudeCodeInteractions` counts them. A turn without
+	 * a valid timestamp is kept on the day of the nearest dated event before it (else after it, else
+	 * the last usage day), so the days still add up to the session's turn count.
+	 */
+	private dailyHumanTurns(events: readonly { type?: string; isSidechain?: boolean; message?: { role?: string }; timestamp?: unknown }[], fallbackDay: string | undefined): Record<string, number> {
 		const dailyInteractions: Record<string, number> = {};
+		const add = (dayKey: string, n: number): void => { dailyInteractions[dayKey] = (dailyInteractions[dayKey] ?? 0) + n; };
+		let lastDay: string | null = null;
+		let undatedBeforeFirstDay = 0;
 		for (const event of events) {
-			if (event.type !== 'user' || event.isSidechain || event.message?.role !== 'user' || !isHumanUserTurn(event)) { continue; }
 			const dayKey = this.localDayKeyOf(event.timestamp);
-			if (dayKey) { dailyInteractions[dayKey] = (dailyInteractions[dayKey] ?? 0) + 1; }
+			if (dayKey && lastDay === null && undatedBeforeFirstDay > 0) { add(dayKey, undatedBeforeFirstDay); undatedBeforeFirstDay = 0; }
+			if (dayKey) { lastDay = dayKey; }
+			if (event.type !== 'user' || event.isSidechain || event.message?.role !== 'user' || !isHumanUserTurn(event)) { continue; }
+			const turnDay = dayKey ?? lastDay;
+			if (turnDay) { add(turnDay, 1); } else { undatedBeforeFirstDay++; }
 		}
+		if (undatedBeforeFirstDay > 0 && fallbackDay) { add(fallbackDay, undatedBeforeFirstDay); }
 		return dailyInteractions;
 	}
 

@@ -799,9 +799,23 @@ export function activeSessionDays(dailyFractions: Record<string, number>): Array
 		.sort(([a], [b]) => a.localeCompare(b));
 }
 
+/**
+ * {@link activeSessionDays} plus the days that have counted turns but no token share (a prompt
+ * answered after midnight), with fraction 0, so their turns are not dropped. Oldest first.
+ */
+export function sessionDaysWithTurns(dailyFractions: Record<string, number>, dailyInteractions?: Record<string, number>): Array<[string, number]> {
+	const days = activeSessionDays(dailyFractions);
+	if (!dailyInteractions) { return days; }
+	const seen = new Set(days.map(([k]) => k));
+	for (const k of Object.keys(dailyInteractions)) {
+		if (!isUnsafeObjectKey(k) && !seen.has(k) && (Number(dailyInteractions[k]) || 0) > 0) { days.push([k, 0]); }
+	}
+	return days.sort(([a], [b]) => a.localeCompare(b));
+}
+
 export function addSessionToDailyStats(dailyStatsMap: Map<string, DailyTokenStats>, session: DailyStatsSessionContribution): void {
 	const repository = repositoryKey(session.repository);
-	const activeDays = activeSessionDays(session.dailyFractions);
+	const activeDays = sessionDaysWithTurns(session.dailyFractions, session.dailyInteractions);
 	// Same per-day interaction split as the extension's fraction-based rollups
 	// (computeRollupsFromFractions in vscode-extension/src/analysis/sessionFileAnalyzer.ts).
 	const totalInteractions = Math.max(1, session.interactions);
@@ -822,7 +836,7 @@ export function addSessionToDailyStats(dailyStatsMap: Map<string, DailyTokenStat
 			counting,
 		);
 	}
-	const lastDay = activeDays.at(-1)?.[0];
+	const lastDay = activeSessionDays(session.dailyFractions).at(-1)?.[0];
 	if (lastDay) { attributeLocToDay(dailyStatsMap.get(lastDay)!, session, session.editorType, repository); }
 }
 

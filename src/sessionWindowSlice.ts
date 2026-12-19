@@ -268,14 +268,37 @@ export function scaleUsageAnalysisToSlice(analysis: SessionUsageAnalysis, fracti
 }
 
 /**
- * The usage analysis of a slice: tool and other work counters by the slice's token share, and the
- * mode counts — one per typed turn, feeding the per-editor interaction counts — by its share of turns,
- * so a slice's mode turns match its own turns (zero when the session has none).
+ * The usage analysis of a slice: tool and other work counters by the slice's token share; the
+ * per-turn counters (mode counts, which feed the per-editor interaction counts, and autonomy) by its
+ * share of turns, so they match the slice's own turns (zero when the session has none); and the
+ * per-model counters only for the models the slice used, each by that model's own token share.
  */
-function sliceUsageAnalysis(analysis: SessionUsageAnalysis, slice: SessionWindowSlice, lifetimeInteractions: number): SessionUsageAnalysis {
+function sliceUsageAnalysis(analysis: SessionUsageAnalysis, slice: SessionWindowSlice, lifetimeInteractions: number, lifetimeModelUsage: ModelUsage): SessionUsageAnalysis {
 	const scaled = scaleUsageAnalysisToSlice(analysis, slice.fraction);
 	const turnShare = lifetimeInteractions > 0 ? Math.min(1, slice.interactions / lifetimeInteractions) : 0;
-	return { ...scaled, modeUsage: scaleNumericTree(analysis.modeUsage, turnShare) };
+	const sliced: SessionUsageAnalysis = { ...scaled, modeUsage: scaleNumericTree(analysis.modeUsage, turnShare) };
+	if (analysis.autonomyUsage) { sliced.autonomyUsage = scaleNumericTree(analysis.autonomyUsage, turnShare); }
+	if (analysis.modelEfficiency) { sliced.modelEfficiency = sliceModelEfficiency(analysis.modelEfficiency, slice, lifetimeModelUsage); }
+	return sliced;
+}
+
+/**
+ * Per-model counters of a slice. They are kept per session, not per day, so a model the slice did not
+ * use is left out (it must not get calls on a day it never ran), and a model it used is scaled by its
+ * own share of that model's tokens (else by the slice's share).
+ */
+function sliceModelEfficiency(efficiency: NonNullable<SessionUsageAnalysis['modelEfficiency']>, slice: SessionWindowSlice, lifetimeModelUsage: ModelUsage): NonNullable<SessionUsageAnalysis['modelEfficiency']> {
+	const tokensOf = (usage: ModelUsage[string] | undefined): number => (usage?.inputTokens ?? 0) + (usage?.outputTokens ?? 0);
+	const sliced: NonNullable<SessionUsageAnalysis['modelEfficiency']> = {};
+	for (const [model, counters] of Object.entries(efficiency)) {
+		const sliceTokens = tokensOf(slice.modelUsage[model]);
+		if (sliceTokens <= 0) { continue; }
+		const lifetimeTokens = tokensOf(lifetimeModelUsage[model]);
+		const share = lifetimeTokens > 0 ? Math.min(1, sliceTokens / lifetimeTokens) : slice.fraction;
+		const { turnLatency: _latency, ...rest } = counters;
+		sliced[model] = scaleNumericTree(rest, share);
+	}
+	return sliced;
 }
 
 /**
@@ -296,7 +319,7 @@ export function sessionDataForSlice(sessionData: SessionFileCache, slice: Sessio
 		// Exact per-request debug-log totals cover the whole session; the slice relies on modelUsage.
 		debugLogInputTokens: undefined,
 		debugLogOutputTokens: undefined,
-		usageAnalysis: sessionData.usageAnalysis ? sliceUsageAnalysis(sessionData.usageAnalysis, slice, sessionData.interactions) : undefined,
+		usageAnalysis: sessionData.usageAnalysis ? sliceUsageAnalysis(sessionData.usageAnalysis, slice, sessionData.interactions, sessionData.modelUsage ?? {}) : undefined,
 		subAgentCalls: sessionData.subAgentCalls ? scale(sessionData.subAgentCalls, slice.fraction) : undefined,
 		truncationCount: sessionData.truncationCount ? scale(sessionData.truncationCount, slice.fraction) : undefined,
 		// The largest single request is a lifetime peak; a slice cannot say whether it fell inside it.

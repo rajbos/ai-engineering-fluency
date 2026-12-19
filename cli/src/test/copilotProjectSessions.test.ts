@@ -263,3 +263,34 @@ test('usageRecordsSplitTheTotal: the records\' day split is kept when they accou
 	assert.equal(usageRecordsSplitTheTotal(days, 40_000), false, 'records covering a quarter would misplace the rest');
 	assert.equal(usageRecordsSplitTheTotal({}, 10_000), false);
 });
+
+const CLAUDE_TURN_ONLY = 'c2000000-0000-4000-8000-0000000000cc';
+
+test('a prompt today on an old session counts its turn in periods, chart days and the look-back; an undated turn is kept', async () => {
+	disableCache();
+	// Usage only 10 days ago; today a prompt with no reply yet, then a turn whose timestamp is missing.
+	const file = path.join(fakeHome, '.claude', 'projects', '-work-demo', `${CLAUDE_TURN_ONLY}.jsonl`);
+	const today = new Date(); today.setHours(12, 0, 0, 0);
+	const earlier = new Date(today.getTime() - 10 * 86_400_000);
+	const base = { sessionId: CLAUDE_TURN_ONLY, cwd: '/work/demo', isSidechain: false };
+	const lines = [
+		{ ...base, type: 'user', uuid: 'u1', timestamp: earlier.toISOString(), message: { role: 'user', content: 'start' } },
+		{ ...base, type: 'assistant', uuid: 'a1', requestId: 'req_1', timestamp: new Date(earlier.getTime() + 1000).toISOString(), message: { id: 'msg_1', role: 'assistant', model: 'claude-sonnet-4.5', content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 1000, output_tokens: 500 } } },
+		{ ...base, type: 'user', uuid: 'u2', timestamp: today.toISOString(), message: { role: 'user', content: 'one more thing' } },
+		{ ...base, type: 'user', uuid: 'u3', message: { role: 'user', content: 'and this' } },
+	];
+	fs.writeFileSync(file, lines.map(l => JSON.stringify(l)).join('\n') + '\n');
+	const detailed = await calculateDetailedStats([file]);
+	assert.equal(detailed.today.sessions, 1, 'today\'s turns count the session in today\'s period');
+	assert.equal(detailed.today.tokens, 0, 'no tokens are moved onto today');
+	assert.equal(detailed.today.avgInteractionsPerSession, 2, 'today\'s dated turn and the undated one after it');
+	const days = await calculateDailyStats([file]);
+	const todayEntry = days.find(d => d.date === toLocalDayKey(today));
+	assert.equal(todayEntry?.interactions, 2);
+	assert.equal(days.reduce((sum, d) => sum + d.interactions, 0), 3, 'every turn is on a day');
+	const membership: CopilotProjectMembership = { role: 'coordinator', projectSessionId: CLAUDE_TURN_ONLY, projectName: 'Old', source: 'claude-code' };
+	const rows = await calculateRecentSessionSummaries([file], 'last7', new Date(), { loadCopilotProjectSources: async () => ({ memberships: new Map([[CLAUDE_TURN_ONLY, membership]]), records: [] }) });
+	assert.equal(rows.length, 1, 'the project stays in the look-back');
+	assert.equal(rows[0].interactions, 2);
+	assert.equal(rows[0].outputTokens, 0);
+});

@@ -199,3 +199,21 @@ test('sessionDataForSlice: mode counts follow the slice\'s turns, work counters 
 	assert.equal(sliced.usageAnalysis!.modeUsage.cli, 50, 'one of two turns');
 	assert.equal(sliced.usageAnalysis!.toolCalls.total, Math.round(analysis().toolCalls.total * 0.01), 'tool calls by token share');
 });
+
+test('sessionDataForSlice: autonomy follows the slice\'s turns; per-model counters keep only the slice\'s models', () => {
+	const usage = (model: string, tokens: number) => ({ [model]: { inputTokens: tokens - 10, outputTokens: 10, sessions: 1 } });
+	const day = (interactions: number, tokens: number, model: string) => ({ tokens, actualTokens: tokens, thinkingTokens: 0, cachedReadTokens: 0, interactions, modelUsage: usage(model, tokens) });
+	const base = analysis();
+	base.autonomyUsage = { autonomous: 2, supervised: 0, plan: 0, other: 0 };
+	base.modelEfficiency = { 'opus-x': { turns: 1 } as never, 'sonnet-x': { turns: 1 } as never };
+	// Opus yesterday, Sonnet today; one autonomous turn each, 99% of the tokens yesterday.
+	const session = {
+		interactions: 2, tokens: 1000, actualTokens: 1000, usageAnalysis: base,
+		modelUsage: { ...usage('opus-x', 990), ...usage('sonnet-x', 10) },
+		dailyRollups: { '2026-12-18': day(1, 990, 'opus-x'), '2026-12-19': day(1, 10, 'sonnet-x') },
+	} as unknown as SessionFileCache;
+	const sliced = sessionDataForSlice(session, sliceSessionToWindow(session, { startKey: '2026-12-19', endKey: '2026-12-19' })!);
+	assert.equal(sliced.usageAnalysis!.autonomyUsage!.autonomous, 1, 'one of two turns, not the 1% token share');
+	assert.deepEqual(Object.keys(sliced.usageAnalysis!.modelEfficiency!), ['sonnet-x'], 'no Opus calls on a day Opus never ran');
+	assert.equal((sliced.usageAnalysis!.modelEfficiency!['sonnet-x'] as unknown as { turns: number }).turns, 1, 'all of Sonnet\'s tokens are in the slice');
+});

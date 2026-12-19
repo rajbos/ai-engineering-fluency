@@ -776,7 +776,8 @@ export class UsageStatsService {
 					throw new Error(`Cannot load recent sessions for time window "${period}"`);
 				}
 				const { results } = await this.loadUsageSessionFiles(undefined, start.getTime());
-				if (this._projectMemberships.size === 0) { await this.loadCopilotProjects(); }
+				// Before the main analysis has run, index these sessions too, so coordinator rows link their latest child.
+				if (this._projectMemberships.size === 0) { await this.loadCopilotProjects(results); }
 				sessions = this.buildRecentSessionBucket(results, getTimeWindowStartDayKey(period, now));
 				await this.applyDbContextToSessions(sessions);
 			} else {
