@@ -5,7 +5,7 @@ import { escapeHtml, formatCompact, formatCost, formatFileSize, setCompactNumber
 import { buildEditorLogo, editorLogoHtml, syncLogoTheme } from '../shared/editorLogos';
 import { getModelDisplayName } from '../../../../src/webview/shared/modelUtils';
 import type { McpToolUsage, ModeUsage, ToolCallUsage } from '../shared/types';
-import { aggregateTokenStats, aggregateActualUsageStats, aggregateModeStats, buildSummaryStats, getEffortDisplayName, getModeIcon, getModeTextColor, getWallTimeMs, formatWallTime, getCacheHitRate, getTokensPerTurn, MODE_LABELS, type ActualUsageStats, type BreakdownEntry, type SummaryStats, type ThinkingEffortUsage } from './summaryStats';
+import { aggregateTokenStats, aggregateActualUsageStats, aggregateModeStats, buildSummaryStats, getEffortDisplayName, getModeIcon, getModeTextColor, getWallTimeMs, formatWallTime, getCacheHitRate, getSessionTokenTotal, getTokensPerTurn, MODE_LABELS, type ActualUsageStats, type BreakdownEntry, type SummaryStats, type ThinkingEffortUsage } from './summaryStats';
 import { buildTurnOverviewRows, hashModelToHue, type TurnOverviewRow } from './turnsOverview';
 import { renderHydraFusionSection, renderLegsTable, formatFusionCost } from './hydraFusionSection';
 import { buildMcpAndContextRefsCard, formatTopListWithOther, sumSessionCost } from './summaryCards';
@@ -666,7 +666,8 @@ const ESTIMATED_TOKENS_NOTES: Record<string, { title: string; sub: string }> = {
 		sub: 'User + assistant text only (no API counts, no thinking)',
 	},
 	Antigravity: {
-		title: 'Antigravity: token counts are estimated from transcript content. Actual API counts are not stored locally.',
+		// Getter: resolved on use, after the webview's localization has loaded.
+		get title() { return localize('editor.antigravity.tokenNote'); },
 		sub: 'Estimated from transcript content',
 	},
 	Cursor: {
@@ -723,7 +724,7 @@ function buildActualTokensCard(data: SessionLogData, stats: SummaryStats): strin
 		return `<div class="summary-card">
 <div class="summary-label">✅ ${localize('logviewer.summary.actualTokens')}</div>
 <div class="summary-value">${formatCompact(sessionActualTokens)}</div>
-<div class="summary-sub">${data.editorName === 'Mistral Vibe' || data.editorName === 'Mistral Vibe Desktop' ? 'From session data' : 'Actual API tokens from Copilot CLI usage data'}</div>
+<div class="summary-sub">${data.editorName === 'Mistral Vibe' || data.editorName === 'Mistral Vibe Desktop' || data.editorName === 'Antigravity' ? 'From session data' : 'Actual API tokens from Copilot CLI usage data'}</div>
 </div>`;
 	}
 	return '';
@@ -876,14 +877,6 @@ function buildCacheHitCard(data: SessionLogData, stats: SummaryStats): string {
 <div class="summary-value">${rate.toFixed(rate >= 99.95 || rate < 10 ? 1 : 0)}%</div>
 <div class="summary-sub">${localizeFormat('logviewer.summary.cacheHitSub', formatCompact(data.cachedTokens ?? 0))}</div>
 </div>`;
-}
-
-/** Best available session token total: actual when recorded, otherwise the text-based estimate. */
-function getSessionTokenTotal(data: SessionLogData, stats: SummaryStats): { total: number; actual: boolean } {
-	if (data.debugLogInputTokens !== undefined) { return { total: data.debugLogInputTokens + (data.debugLogOutputTokens ?? 0), actual: true }; }
-	if (stats.hasAnyActualUsage && stats.actualTotal > 0) { return { total: stats.actualTotal, actual: true }; }
-	if (stats.hasSessionActualOnly && stats.sessionActualTokens > 0) { return { total: stats.sessionActualTokens, actual: true }; }
-	return { total: stats.totalTokens, actual: false };
 }
 
 function buildTokensPerTurnCard(data: SessionLogData, stats: SummaryStats): string {
@@ -1492,7 +1485,7 @@ ${logviewerSearchBarHtml(data)}
 
 <div class="turns-list">
 ${data.turns.length > 0 
-? data.turns.map(turn => renderTurnCard(turn, data.editorName === 'JetBrains', data.editorName === 'Antigravity', data.editorName === 'Cursor', data.editorName === 'Eclipse')).join('')
+? data.turns.map(turn => renderTurnCard(turn, data.editorName === 'JetBrains', data.editorName === 'Antigravity' && !turn.actualUsage, data.editorName === 'Cursor', data.editorName === 'Eclipse')).join('')
 : '<div class="empty-state">No chat turns found in this session.</div>'
 }
 </div>

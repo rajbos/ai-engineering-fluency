@@ -529,7 +529,8 @@ function buildDailyRollupEntry(
 	taskCategoryShares?: TaskCategoryBreakdown,
 	primaryTaskCategory?: TaskCategory,
 ): DailyRollupEntry {
-	const dayModelUsage = scaleModelUsage(modelUsage, fraction);
+	// A day with turns but no token share (a prompt answered the next day) ran no model.
+	const dayModelUsage = fraction > 0 ? scaleModelUsage(modelUsage, fraction) : {};
 	const dayExactCost = totalNanoAiu > 0 ? totalNanoAiu * NANO_AIU_TO_DOLLARS * fraction : undefined;
 	return {
 		tokens: Math.round(tokenResult.tokens * fraction),
@@ -715,14 +716,17 @@ function applyExactDailyAttribution(
 	dailyRollups: DailyRollups,
 	tokenResult: { tokens: number; thinkingTokens: number; dailyExactUsage?: Record<string, DailyExactUsage> },
 	sessionMeta: SessionMeta,
-	totals: { actualTokens: number | undefined; cacheReadTokens: number | undefined; modelUsage: ModelUsage },
+	totals: { actualTokens: number | undefined; cacheReadTokens: number | undefined; modelUsage: ModelUsage; interactions: number; copilotNanoAiu: number },
 	taskAttribution: SessionTaskAttribution,
 ): void {
 	if (!tokenResult.dailyExactUsage) { return; }
-	const exactCostDollars = Object.values(dailyRollups).reduce((s, r) => s + (r.copilotExactCostDollars ?? 0), 0);
+	// The session-level billing (the same precedence buildSessionDataObject uses), not a sum over the
+	// turn-split rollups: those can be empty when no turn carries a timestamp.
+	const exactCostDollars = totals.copilotNanoAiu * NANO_AIU_TO_DOLLARS;
 	const exact = buildExactDailyRollups({
 		dailyUsage: tokenResult.dailyExactUsage,
 		dailyInteractions: sessionMeta.dailyInteractions,
+		interactions: totals.interactions,
 		totals: {
 			tokens: tokenResult.tokens,
 			actualTokens: totals.actualTokens ?? 0,
@@ -737,6 +741,11 @@ function applyExactDailyAttribution(
 	if (!exact) { return; }
 	for (const dayKey of Object.keys(dailyRollups)) { delete dailyRollups[dayKey]; }
 	Object.assign(dailyRollups, exact);
+}
+
+/** The session's exact billing in nano-AIU: the debug log's when there is one, else the session file's. */
+function sessionNanoAiu(tokenResult: { copilotNanoAiu?: number }, debugLogTokens: DebugLogTokens | null | undefined): number {
+	return debugLogTokens?.copilotNanoAiu ?? tokenResult.copilotNanoAiu ?? 0;
 }
 
 // ── Debug-log reconciliation ────────────────────────────────────────────────
@@ -922,7 +931,7 @@ function buildSessionDataObject(
 	taskAttribution: SessionTaskAttribution,
 	existingCache?: Pick<SessionFileCache, 'repository' | 'repositoryResolved'>,
 ): SessionFileCache {
-	const copilotNanoAiu = debugLogTokens?.copilotNanoAiu ?? tokenResult.copilotNanoAiu ?? 0;
+	const copilotNanoAiu = sessionNanoAiu(tokenResult, debugLogTokens);
 	const copilotExactCostDollars = copilotNanoAiu > 0 ? copilotNanoAiu * NANO_AIU_TO_DOLLARS : undefined;
 	const optionals = buildOptionalSessionFields(tokenResult, debugLogTokens, finalCacheReadTokens, copilotExactCostDollars, dailyRollups, usageAnalysis);
 	const { taskCategory, taskCategoryShares } = taskAttribution;
@@ -1010,7 +1019,13 @@ export async function analyzeSessionFile(
 	const { dailyRollups } = computeDailyRollups(sessionMeta, tokenResult, reconciledModelUsage, interactions, taskAttribution);
 	const debugLogTokens = await readTokensFromDebugLog(sessionFilePath);
 	const { resolvedActualTokens, finalCacheReadTokens, resolvedModelUsage } = resolveAndApplyDebugLog(tokenResult, debugLogTokens, reconciledModelUsage, dailyRollups, cacheWeightFor(sessionMeta));
-	applyExactDailyAttribution(dailyRollups, tokenResult, sessionMeta, { actualTokens: resolvedActualTokens, cacheReadTokens: finalCacheReadTokens, modelUsage: resolvedModelUsage }, taskAttribution);
+	applyExactDailyAttribution(dailyRollups, tokenResult, sessionMeta, {
+		actualTokens: resolvedActualTokens,
+		cacheReadTokens: finalCacheReadTokens,
+		modelUsage: resolvedModelUsage,
+		interactions,
+		copilotNanoAiu: sessionNanoAiu(tokenResult, debugLogTokens),
+	}, taskAttribution);
 
 	await applyWindsurfBreakdown(deps.windsurf, sessionFilePath, resolvedModelUsage, dailyRollups, usageAnalysis);
 

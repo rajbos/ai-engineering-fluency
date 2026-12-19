@@ -2090,6 +2090,22 @@ test('addSessionToDailyStats: a day with counted turns but no token share keeps 
 	assert.equal(map.get('2026-05-02')!.tokens, 1000);
 });
 
+test('addSessionToDailyStats: lines of code land on a later day with turns and no tokens (the session\'s last active day)', () => {
+	const map = new Map<string, DailyTokenStats>();
+	addSessionToDailyStats(map, {
+		editorType: 'Copilot CLI',
+		tokens: 1000,
+		interactions: 3,
+		modelUsage: { m: { inputTokens: 900, outputTokens: 100, sessions: 0 } },
+		dailyFractions: { '2026-07-01': 1 },
+		dailyInteractions: { '2026-07-01': 1, '2026-07-02': 2 },
+		linesAdded: 10,
+		linesRemoved: 2,
+	});
+	assert.equal(map.get('2026-07-02')!.linesAdded, 10);
+	assert.equal(map.get('2026-07-01')!.linesAdded ?? 0, 0);
+});
+
 test('addSessionToDailyStats: records the session id under every model it used, once', () => {
 	const map = new Map<string, DailyTokenStats>();
 	const modelUsage: ModelUsage = {

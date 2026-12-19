@@ -34,6 +34,7 @@ import type {
 	ActualUsage,
 	ChatTurn,
 	ContextReferenceUsage,
+	CopilotProjectMembership,
 	CopilotProjectRecord,
 	ModelPricing,
 	SessionFileCache,
@@ -69,7 +70,7 @@ export interface SessionLogReaderHost {
 	/** Copilot app data.db access, for a session's Project membership when Diagnostics has not loaded it yet. */
 	readonly copilotAppData?: Pick<CopilotAppDataAccess, 'getProjectMemberships'>;
 	/** Mistral Vibe access, for a desktop coordinator session's project membership (src/vibeProjects.ts). */
-	readonly mistralVibe?: Pick<MistralVibeDataAccess, 'getProjectSources'>;
+	readonly mistralVibe?: Pick<MistralVibeDataAccess, 'getProjectSources' | 'findSessionMetaById'>;
 	/** Claude Code projects, for a Claude Code session's project membership. */
 	readonly claudeCodeProjects?: Pick<ClaudeCodeProjectsAccess, 'get'>;
 }
@@ -214,11 +215,23 @@ export class SessionLogReader {
 			const sources = await this.host.mistralVibe.getProjectSources([details.file]);
 			const project = details.project ?? sources.memberships.get(sessionId);
 			if (!project) { return details; }
-			const record = project.role === 'coordinator' ? sources.records.find(r => r.sessionId === sessionId) : undefined;
+			if (project.role === 'child') { return { ...details, project, ...await this.vibeCoordinatorParent(details, project) }; }
+			const record = sources.records.find(r => r.sessionId === sessionId);
 			return record ? { ...details, project, ...mergeProjectChildren(details, record) } : { ...details, project };
 		} catch {
 			return details;
 		}
+	}
+
+	/**
+	 * A started Vibe session's coordinator as its parent, when no parent is set yet: a sub-session's
+	 * own parent (from Diagnostics) wins. The coordinator is looked up beside the session first, so
+	 * one in the same WSL home links too.
+	 */
+	private async vibeCoordinatorParent(details: SessionFileDetails, project: CopilotProjectMembership): Promise<Pick<SessionFileDetails, 'parentInfo'>> {
+		if (details.parentInfo || project.projectSessionId === extractVibeUnifiedSessionId(details.file)) { return {}; }
+		const sessionFile = await this.host.mistralVibe?.findSessionMetaById(project.projectSessionId, details.file);
+		return { parentInfo: { uuid: project.projectSessionId, name: project.projectName, ...(sessionFile ? { sessionFile } : {}) } };
 	}
 
 	/**

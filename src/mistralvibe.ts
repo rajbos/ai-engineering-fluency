@@ -48,6 +48,7 @@ import type { ModelUsage } from './types';
 import { toLocalDayKey } from './utils/dayKeys';
 import { buildVibeProjectSources, extractVibeUnifiedSessionId, vibeStartLinks, type VibeProjectSources } from './vibeProjects';
 import { isUnsafeObjectKey } from './utils/protoGuard';
+import { completeDailyTurns } from './exactDailyRollups';
 import { normalizePathForComparison } from './utils/pathUtils';
 
 /** The few fs.promises calls Vibe session discovery needs; injectable so tests can observe every path touched. */
@@ -246,6 +247,8 @@ export interface VibeProjectDaySplit {
 }
 
 const EMPTY_DAY_SPLIT: VibeProjectDaySplit = { fractions: {}, interactions: {}, compactions: {} };
+/** Sessions whose day split is kept (oldest dropped first). */
+const DAY_SPLIT_CACHE_LIMIT = 500;
 
 /** One scan of a foreign (WSL) Vibe home; see `MistralVibeDataAccess.includeSessionHome`. */
 interface ForeignRootScan {
@@ -266,6 +269,12 @@ private readonly extraSessionFiles = new Set<string>();
 private readonly foreignRootScans = new Map<string, ForeignRootScan>();
 /** The last project sources built, reused by the per-session gate for a short while. */
 private projectSnapshot: { at: number; sources: Promise<VibeProjectSources> } | undefined;
+/**
+ * Day splits by session directory, with the chunk and journal file stamps they were read at:
+ * getDailyFractions and getDailyEventCounts ask for the same split, so a long coordinator log is
+ * read and sorted once per change, not once per hook.
+ */
+private readonly daySplitCache = new Map<string, { version: string; split: VibeProjectDaySplit }>();
 
 /**
  * Get the Mistral Vibe home directory.
@@ -486,17 +495,49 @@ async getProjectDaySplit(metaJsonPath: string): Promise<VibeProjectDaySplit> {
 if (extractVibeUnifiedSessionId(metaJsonPath) === null) { return EMPTY_DAY_SPLIT; }
 const meta = await this.readSessionMeta(metaJsonPath);
 if (!meta || !await this.isProjectMember(metaJsonPath, meta)) { return EMPTY_DAY_SPLIT; }
-const entries = await this.readUnifiedEntries(this.getSessionDir(metaJsonPath));
+const sessionDir = this.getSessionDir(metaJsonPath);
+const version = await this.unifiedFilesVersion(sessionDir);
+const cached = this.daySplitCache.get(sessionDir);
+if (cached && cached.version === version) { return cached.split; }
+const split = this.daySplitFromEntries(await this.readUnifiedEntries(sessionDir));
+if (this.daySplitCache.size >= DAY_SPLIT_CACHE_LIMIT) { this.daySplitCache.delete(this.daySplitCache.keys().next().value!); }
+this.daySplitCache.set(sessionDir, { version, split });
+return split;
+}
+
+private daySplitFromEntries(entries: VibeUnifiedEntry[]): VibeProjectDaySplit {
 const isModelWork = (e: VibeUnifiedEntry) => e.type === 'reasoning' || e.type === 'effect' || (e.type === 'message' && e.role === 'assistant');
 // The same rule countInteractions uses: steered/queued inputs are injected, not turns.
 const isUserTurn = (e: VibeUnifiedEntry) => e.type === 'message' && e.role === 'user' && (!e.source || e.source === 'turn_start');
 const work = dayCounts(entries.filter(isModelWork));
-const interactions = dayCounts(entries.filter(isUserTurn));
+const userTurns = entries.filter(isUserTurn);
+const dated = dayCounts(userTurns);
+const fractions = shares(Object.keys(work).length > 0 ? work : dated);
 return {
-	fractions: shares(Object.keys(work).length > 0 ? work : interactions),
-	interactions,
+	fractions,
+	// Turns without a timestamp are spread by the day shares, so the days add up to every turn.
+	interactions: completeDailyTurns(dated, userTurns.length, fractions),
 	compactions: dayCounts(entries.filter(e => e.type === 'checkpoint' && e.kind === 'compaction')),
 };
+}
+
+/**
+ * A stamp of the session's chunk and journal files (name, size, mtime): it changes whenever an
+ * entry is added, so a cached day split is read again only then.
+ */
+private async unifiedFilesVersion(sessionDir: string): Promise<string> {
+const parts: string[] = [];
+for (const sub of ['chunks', 'journal']) {
+	let names: string[] = [];
+	try { names = (await fs.promises.readdir(path.join(sessionDir, sub))).sort(); } catch { /* none */ }
+	for (const name of names) {
+		try {
+			const st = await fs.promises.stat(path.join(sessionDir, sub, name));
+			parts.push(`${sub}/${name}:${st.size}:${st.mtimeMs}`);
+		} catch { /* removed meanwhile */ }
+	}
+}
+return parts.join('|');
 }
 
 /** The token shares of {@link getProjectDaySplit}. */
@@ -1017,10 +1058,15 @@ return out;
  * AoE sandbox stores: the unified store names the directory `<uuid>` directly, the legacy
  * layout names it `session_<YYYYMMDD>_<HHMMSS>_<session_id[:8]>`. Returns undefined when no
  * session with that id exists. The id is allow-listed to path-safe characters first, since
- * it comes from parsed (untrusted) meta.json.
+ * it comes from parsed (untrusted) meta.json. With `besideFile` (a unified-store session the host
+ * discovered, such as one in a WSL distro's Vibe home), that session's own store is looked in first.
  */
-async findSessionMetaById(sessionId: string): Promise<string | undefined> {
+async findSessionMetaById(sessionId: string, besideFile?: string): Promise<string | undefined> {
 if (!sessionId || isUnsafeObjectKey(sessionId) || !/^[0-9a-z-]+$/i.test(sessionId)) { return undefined; }
+if (besideFile && extractVibeUnifiedSessionId(besideFile) !== null) {
+	const sibling = path.join(path.dirname(path.dirname(besideFile)), sessionId, 'meta.json');
+	try { await fs.promises.access(sibling); return sibling; } catch { /* not in that store */ }
+}
 const home = this.getVibeHomeDir();
 const roots = [home, ...await findVibeSandboxRoots(home)];
 const id8 = sessionId.slice(0, 8).toLowerCase();

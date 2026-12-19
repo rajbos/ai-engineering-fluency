@@ -18,7 +18,11 @@ const smallFile = path.join(workDir, 'small.jsonl');
 fs.writeFileSync(bigFile, 'x'.repeat(2048));
 fs.writeFileSync(smallFile, '{}');
 
-test.after(() => { fs.rmSync(workDir, { recursive: true, force: true }); clearSkippedSessionFiles(); });
+const removeWorkDir = () => fs.rmSync(workDir, { recursive: true, force: true });
+// Also on process exit: a run that ends before test.after (a runner timeout) would otherwise leave
+// the folder in the checkout, where it is easy to commit by accident.
+process.once('exit', removeWorkDir);
+test.after(() => { removeWorkDir(); clearSkippedSessionFiles(); });
 test.beforeEach(() => clearSkippedSessionFiles());
 
 test('oversized files are recorded (async and sync) with an injected cap, small ones are not', async () => {

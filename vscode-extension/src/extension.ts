@@ -256,7 +256,12 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	// contextUsage (the current context-window fill); cached entries under-report until re-parsed.
 	// v98: Claude Code sessions place each day's tokens, models and turns by their dated assistant
 	// calls and human turns (getDailyUsage) instead of scaling the session by each day's token share.
-	// v100: Mistral Vibe desktop coordinator sessions (and the sessions they start) are split by day,
+	// v99: Antigravity transcripts that record model and token counts use them instead of text
+	// estimates, and subagent sessions count their parent's messages as interactions.
+	// v100: usage-record rollups keep the session's exact cost when no turn has a timestamp, spread
+	// undated turns by token share, split per-model cache tokens by their own days, and fall back to
+	// the day's share when the winning total's model mix differs from the records'.
+	// v101: Mistral Vibe desktop coordinator sessions (and the sessions they start) are split by day,
 	// and Vibe sessions count their context compactions; cached entries would keep one day and none.
 	private static readonly CACHE_VERSION = 100;
 

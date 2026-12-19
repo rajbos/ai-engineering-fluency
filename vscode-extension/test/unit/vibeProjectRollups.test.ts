@@ -56,6 +56,7 @@ test('analyzeSessionFile: a Vibe project session takes its turns and compactions
 		assert.deepEqual(Object.keys(rollups).sort(), [day('2026-11-01'), day('2026-11-02'), day('2026-11-05')].sort());
 		assert.equal(rollups[day('2026-11-01')].interactions, 1, 'the prompt day keeps its turn');
 		assert.equal(rollups[day('2026-11-01')].tokens, 0);
+		assert.deepEqual(rollups[day('2026-11-01')].modelUsage, {}, 'no model ran on the prompt-only day');
 		assert.equal(rollups[day('2026-11-02')].interactions, 0, 'the answer is not a second turn');
 		assert.equal(rollups[day('2026-11-02')].tokens, 500);
 		assert.equal(rollups[day('2026-11-02')].compactions, 1);

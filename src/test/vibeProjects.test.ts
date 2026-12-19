@@ -222,6 +222,43 @@ test('getProjectDaySplit: turns and compactions per day; model work only splits 
 	});
 });
 
+test('getProjectDaySplit: undated turns are spread by the day shares, so every turn is on a day', async () => {
+	await withVibeHome([
+		{ id: COORD, meta: { title: 'P', started_session_ids: [CHILD_A] }, entries: [
+			entry('message', '2026-11-01', { role: 'user', source: 'turn_start' }),
+			// A second prompt with no timestamp.
+			{ id: 'undated-prompt', type: 'message', role: 'user', source: 'turn_start' },
+			entry('message', '2026-11-03', { role: 'assistant' }),
+		] },
+	], async home => {
+		const day = (d: string) => toLocalDayKey(new Date(noon(d)));
+		const split = await new MistralVibeDataAccess().getProjectDaySplit(path.join(home, 'logs', 'session', 'unified', COORD, 'meta.json'));
+		assert.deepEqual(split.interactions, { [day('2026-11-01')]: 1, [day('2026-11-03')]: 1 }, 'the dated turn on its day, the undated one by model work');
+	});
+});
+
+test('getProjectDaySplit: the split is read once per change of the session files', async () => {
+	await withVibeHome([
+		{ id: COORD, meta: { title: 'P', started_session_ids: [CHILD_A] }, entries: [entry('message', '2026-11-01', { role: 'user', source: 'turn_start' })] },
+	], async home => {
+		const day = (d: string) => toLocalDayKey(new Date(noon(d)));
+		const meta = path.join(home, 'logs', 'session', 'unified', COORD, 'meta.json');
+		const da = new MistralVibeDataAccess();
+		let reads = 0;
+		const internals = da as unknown as { readUnifiedEntries: (dir: string) => Promise<unknown[]> };
+		const read = internals.readUnifiedEntries.bind(da);
+		internals.readUnifiedEntries = dir => { reads++; return read(dir); };
+		await da.getProjectDailyFractions(meta);
+		await new MistralVibeAdapter(da).getDailyEventCounts(meta);
+		assert.equal(reads, 1, 'both hooks share one read');
+		// A new chunk changes the files, so the next call reads them again.
+		fs.writeFileSync(path.join(path.dirname(meta), 'chunks', 'c2.json'), JSON.stringify([entry('message', '2026-11-02', { role: 'user', source: 'turn_start' })]));
+		const split = await da.getProjectDaySplit(meta);
+		assert.equal(reads, 2);
+		assert.deepEqual(split.interactions, { [day('2026-11-01')]: 1, [day('2026-11-02')]: 1 });
+	});
+});
+
 test('getProjectDaySplit: membership is resolved both ways, not from the session\'s own meta alone', async () => {
 	await withVibeHome([
 		// Lists CHILD_A only; CHILD_B names it as its starter. CHILD_A does not link back.

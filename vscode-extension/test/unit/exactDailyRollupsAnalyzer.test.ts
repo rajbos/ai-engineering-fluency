@@ -131,3 +131,20 @@ test('without usage records the rollups keep the turn-weighted split', async () 
 	assert.equal(rollups[TODAY].interactions, 2);
 	assert.equal(rollups[TODAY].tokens, Math.round(session.tokens * 2 / 3));
 });
+
+test('user messages without timestamps: the records still place the exact cost, and the turns are spread by token share', async () => {
+	const undated = (content: string) => ({ type: 'user.message', data: { content } });
+	const session = await analyze([
+		undated('refactor everything'),
+		usageRecord('a', at(17, 13), 8_800_000, 200_000, 9_000_000_000),
+		undated('fix a typo'),
+		usageRecord('b', at(18, 13), 950_000, 50_000, 1_000_000_000),
+		undated('thanks'),
+	]);
+	const rollups = session.dailyRollups!;
+	assert.deepEqual(Object.keys(rollups).sort(), [YESTERDAY, TODAY]);
+	assert.ok(Math.abs(rollups[YESTERDAY].copilotExactCostDollars! - 0.09) < 1e-12, 'the session-level billing, not a sum over empty turn rollups');
+	assert.ok(Math.abs(rollups[TODAY].copilotExactCostDollars! - 0.01) < 1e-12);
+	assert.equal(rollups[YESTERDAY].interactions + rollups[TODAY].interactions, 3, 'whole turns that add up to the session\'s three');
+	assert.equal(rollups[YESTERDAY].interactions, 3, '3 x 0.9 = 2.7 rounds up; 3 x 0.1 = 0.3 gets none');
+});

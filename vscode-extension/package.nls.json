@@ -2034,5 +2034,6 @@
   "chart.modelGrouping.model": "Model",
   "chart.modelGrouping.family": "Family",
   "chart.modelGrouping.model.tooltip": "One series per model, e.g. Claude Opus 4.6 and Claude Opus 4.7 separately.",
-  "chart.modelGrouping.family.tooltip": "One series per model family, e.g. every Claude Opus version together."
+  "chart.modelGrouping.family.tooltip": "One series per model family, e.g. every Claude Opus version together.",
+  "editor.antigravity.tokenNote": "Antigravity: older transcripts have no token counts, so these are estimated from transcript content. Newer transcripts record actual API counts."
 }

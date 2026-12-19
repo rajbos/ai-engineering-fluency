@@ -1485,5 +1485,6 @@
   "chart.modelGrouping.model",
   "chart.modelGrouping.family",
   "chart.modelGrouping.model.tooltip",
-  "chart.modelGrouping.family.tooltip"
+  "chart.modelGrouping.family.tooltip",
+  "editor.antigravity.tokenNote"
 ]

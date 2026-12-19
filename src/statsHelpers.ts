@@ -763,9 +763,8 @@ export interface DailyStatsSessionContribution {
 	 */
 	dailyInteractions?: Record<string, number>;
 	/**
-	 * Each day's own model usage, when the session dates every call (exact daily rollups: Copilot CLI
-	 * usage records, Claude Code assistant events). Used instead of scaling the lifetime usage by the
-	 * day's token share, which would put every model the session used on every day.
+	 * Each day's own model usage, when the session was placed by its usage records (see
+	 * buildExactDailyRollups); a day then gets its own models instead of a token share of all.
 	 */
 	dailyModelUsage?: Record<string, ModelUsage>;
 	taskCategory?: TaskCategory;
@@ -775,6 +774,12 @@ export interface DailyStatsSessionContribution {
 	languageUsage?: LanguageUsage;
 	/** The session's file path; see {@link SessionAggregateInput.sessionFile}. */
 	file?: string;
+}
+
+/** A day's model usage: its own when the session keeps per-day model usage, else the session's scaled by the day's share. */
+export function dayModelUsageOf(modelUsage: ModelUsage, dailyModelUsage: Record<string, ModelUsage> | undefined, dayKey: string, fraction: number): ModelUsage {
+	if (dailyModelUsage) { return Object.hasOwn(dailyModelUsage, dayKey) ? dailyModelUsage[dayKey] : {}; }
+	return fraction > 0 ? scaleModelUsage(modelUsage, fraction) : {};
 }
 
 /**
@@ -801,27 +806,30 @@ export function activeSessionDays(dailyFractions: Record<string, number>): Array
 }
 
 /**
- * {@link activeSessionDays} plus the days that have counted turns but no token share (a prompt
- * answered after midnight), with fraction 0, so their turns are not dropped. Oldest first.
+ * The days with a token share, plus — when turns are counted per day — the days with turns and no
+ * tokens (a turn whose calls were not recorded, or that used none), and the days of a session's
+ * per-day usage (`dailyModelUsage`) that have none, such as a day only billed: each with a share
+ * of 0, so they keep their turns (and get the day entry their cost lands on) without tokens.
+ * Oldest first.
  */
-export function sessionDaysWithTurns(dailyFractions: Record<string, number>, dailyInteractions?: Record<string, number>): Array<[string, number]> {
-	const days = activeSessionDays(dailyFractions);
-	if (!dailyInteractions) { return days; }
-	const seen = new Set(days.map(([k]) => k));
-	for (const k of Object.keys(dailyInteractions)) {
-		if (!isUnsafeObjectKey(k) && !seen.has(k) && (Number(dailyInteractions[k]) || 0) > 0) { days.push([k, 0]); }
-	}
-	return days.sort(([a], [b]) => a.localeCompare(b));
+export function daysWithTokensOrTurns(activeDays: Array<[string, number]>, dailyInteractions: Record<string, number> | undefined, dailyModelUsage: Record<string, ModelUsage> | undefined): Array<[string, number]> {
+	if (!dailyInteractions && !dailyModelUsage) { return activeDays; }
+	const days = new Map(activeDays);
+	const add = (dayKey: string) => { if (!isUnsafeObjectKey(dayKey) && !days.has(dayKey)) { days.set(dayKey, 0); } };
+	for (const [dayKey, turns] of Object.entries(dailyInteractions ?? {})) { if (Number(turns) > 0) { add(dayKey); } }
+	for (const dayKey of Object.keys(dailyModelUsage ?? {})) { add(dayKey); }
+	return [...days].sort(([a], [b]) => a.localeCompare(b));
 }
 
 export function addSessionToDailyStats(dailyStatsMap: Map<string, DailyTokenStats>, session: DailyStatsSessionContribution): void {
 	const repository = repositoryKey(session.repository);
-	const activeDays = sessionDaysWithTurns(session.dailyFractions, session.dailyInteractions);
+	const activeDays = activeSessionDays(session.dailyFractions);
 	// Same per-day interaction split as the extension's fraction-based rollups
 	// (computeRollupsFromFractions in vscode-extension/src/analysis/sessionFileAnalyzer.ts).
 	const totalInteractions = Math.max(1, session.interactions);
 	const counting = sessionCountingFor(session.tokens, session.interactions, session.file);
-	for (const [dayKey, fraction] of activeDays) {
+	const days = daysWithTokensOrTurns(activeDays, session.dailyInteractions, session.dailyModelUsage);
+	for (const [dayKey, fraction] of days) {
 		const entry = getOrCreateDailyEntry(dailyStatsMap, dayKey);
 		addToDailyEntry(
 			entry,
@@ -831,21 +839,16 @@ export function addSessionToDailyStats(dailyStatsMap: Map<string, DailyTokenStat
 				: Math.max(1, Math.round(totalInteractions * fraction)),
 			session.editorType,
 			repository,
-			dayModelUsageOf(session, dayKey, fraction),
+			dayModelUsageOf(session.modelUsage, session.dailyModelUsage, dayKey, fraction),
 			session.taskCategory,
 			session.taskCategoryShares,
 			counting,
 		);
 	}
-	const lastDay = activeDays.at(-1)?.[0];
+	// The session's last active day, a later day with turns and no tokens included, as the extension's
+	// rollup walk does (periodStatsService.accumulateDailyRollups).
+	const lastDay = days.at(-1)?.[0];
 	if (lastDay) { attributeLocToDay(dailyStatsMap.get(lastDay)!, session, session.editorType, repository); }
-}
-
-/** A day's model usage: its own when the session dates every call, else the lifetime usage times the day's share. */
-export function dayModelUsageOf(session: { modelUsage: ModelUsage; dailyModelUsage?: Record<string, ModelUsage> }, dayKey: string, fraction: number): ModelUsage {
-	if (session.dailyModelUsage) { return Object.hasOwn(session.dailyModelUsage, dayKey) ? session.dailyModelUsage[dayKey] : {}; }
-	// A day with turns but no token share (a prompt answered the next day) ran no model.
-	return fraction > 0 ? scaleModelUsage(session.modelUsage, fraction) : {};
 }
 
 /** The values of a day-keyed stats map, oldest first — the input shape `buildChartData()` takes. */

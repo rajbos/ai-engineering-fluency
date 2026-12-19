@@ -21,7 +21,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
-import type { CopilotProjectRecord, SessionFileDetails, SessionRelationRef } from '../../../src/types';
+import type { CopilotProjectMembership, CopilotProjectRecord, SessionFileDetails, SessionRelationRef } from '../../../src/types';
 import { normalizePath } from '../../../src/workspaceHelpers';
 import { MistralVibeDataAccess } from '../../../src/mistralvibe';
 import { compareTimestampsNewestFirst } from '../../../src/vibeProjects';
@@ -319,10 +319,13 @@ function reconcileVibeStartLinks(links: VibeLoadedLinks): void {
 	}
 }
 
-/** Meta path + title for a parent session that falls outside the loaded window. */
-async function resolveExternalVibeParent(mistralVibe: MistralVibeDataAccess, parentId: string): Promise<{ metaPath: string; title?: string } | undefined> {
+/**
+ * Meta path + title for a parent session that falls outside the loaded window, looked up beside
+ * one of its loaded children first (a coordinator in the same WSL home).
+ */
+async function resolveExternalVibeParent(mistralVibe: MistralVibeDataAccess, parentId: string, childFile?: string): Promise<{ metaPath: string; title?: string } | undefined> {
 	try {
-		const metaPath = await mistralVibe.findSessionMetaById(parentId);
+		const metaPath = await mistralVibe.findSessionMetaById(parentId, childFile);
 		if (!metaPath) { return undefined; }
 		const meta = await mistralVibe.getSessionMeta(metaPath);
 		return { metaPath, title: meta.title };
@@ -335,31 +338,55 @@ export async function enrichVibeSessionHierarchy(mistralVibe: MistralVibeDataAcc
 
 	const links = await collectVibeLinks(mistralVibe, vibeFiles);
 	if (links.detailsBySessionId.size === 0) { return; }
+	const memberships = await vibeProjectMemberships(mistralVibe, vibeFiles.map(f => f.file));
+	addProjectParentLinks(links, memberships);
 
 	// Resolve parents outside the loaded window, so a subsession's parent badge can
 	// still name and link them.
+	const childFileByParentId = new Map<string, string | undefined>();
+	for (const [childId, parentId] of links.parentIdByChildId) {
+		if (!childFileByParentId.has(parentId)) { childFileByParentId.set(parentId, links.detailsBySessionId.get(childId)?.file); }
+	}
 	const externalParentById = new Map<string, { metaPath: string; title?: string }>();
-	await Promise.all([...new Set(links.parentIdByChildId.values())].map(async (parentId) => {
+	await Promise.all([...childFileByParentId].map(async ([parentId, childFile]) => {
 		if (links.detailsBySessionId.has(parentId)) { return; }
-		const external = await resolveExternalVibeParent(mistralVibe, parentId);
+		const external = await resolveExternalVibeParent(mistralVibe, parentId, childFile);
 		if (external) { externalParentById.set(parentId, external); }
 	}));
 
 	applyVibeParentInfo(links, externalParentById);
 	applyVibeChildInfo(links);
-	await applyVibeProjectMemberships(mistralVibe, links, vibeFiles.map(f => f.file));
+	for (const [id, details] of links.detailsBySessionId) {
+		const project = memberships.get(id);
+		if (project && !details.project) { details.project = project; }
+	}
 }
 
-/** Mark desktop coordinator sessions and the sessions they started as project members (src/vibeProjects.ts). */
-async function applyVibeProjectMemberships(mistralVibe: MistralVibeDataAccess, links: VibeLoadedLinks, loadedFiles: string[]): Promise<void> {
+/** Desktop coordinator memberships of the loaded sessions (src/vibeProjects.ts); empty when unreadable. */
+async function vibeProjectMemberships(mistralVibe: MistralVibeDataAccess, loadedFiles: string[]): Promise<ReadonlyMap<string, CopilotProjectMembership>> {
 	try {
 		// The loaded files include sessions in running WSL homes, so their links resolve here too.
-		const { memberships } = await mistralVibe.getProjectSources(loadedFiles);
-		for (const [id, details] of links.detailsBySessionId) {
-			const project = memberships.get(id);
-			if (project && !details.project) { details.project = project; }
-		}
-	} catch { /* optional enrichment */ }
+		return (await mistralVibe.getProjectSources(loadedFiles)).memberships;
+	} catch {
+		return new Map();
+	}
+}
+
+/**
+ * A loaded started session whose coordinator only lists it (no back-link), or whose coordinator is
+ * outside the loaded window, still gets the coordinator as its parent. A sub-session's own
+ * `parent_session_id` already in the map wins.
+ */
+function addProjectParentLinks(links: VibeLoadedLinks, memberships: ReadonlyMap<string, CopilotProjectMembership>): void {
+	for (const id of links.detailsBySessionId.keys()) {
+		const project = memberships.get(id);
+		if (project?.role !== 'child' || project.projectSessionId === id || links.parentIdByChildId.has(id)) { continue; }
+		links.parentIdByChildId.set(id, project.projectSessionId);
+		if (!links.detailsBySessionId.has(project.projectSessionId)) { continue; }
+		const siblings = links.childIdsByParentId.get(project.projectSessionId) ?? [];
+		if (!siblings.includes(id)) { siblings.push(id); }
+		links.childIdsByParentId.set(project.projectSessionId, siblings);
+	}
 }
 
 /** Set parentInfo on every loaded child (sub-)session. */

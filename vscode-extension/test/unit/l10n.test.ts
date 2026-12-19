@@ -2903,3 +2903,16 @@ test('l10n: chart By Model grouping toggle strings resolve in English and zh-cn'
 		mock.setLanguage('en');
 	}
 });
+
+// Chart, details and log viewer — the Antigravity token-count note is rendered webview-side
+// through localize(), so a missing key would show the raw key or English to zh-CN users.
+test('l10n: Antigravity token-count note resolves in English and zh-cn', () => {
+	try {
+		mock.setLanguage('en');
+		assert.equal(t('editor.antigravity.tokenNote'), 'Antigravity: older transcripts have no token counts, so these are estimated from transcript content. Newer transcripts record actual API counts.');
+		mock.setLanguage('zh-cn');
+		assert.equal(t('editor.antigravity.tokenNote'), 'Antigravity：旧版对话记录不含令牌计数，因此根据记录内容估算。新版对话记录会保存实际的 API 令牌计数。');
+	} finally {
+		mock.setLanguage('en');
+	}
+});

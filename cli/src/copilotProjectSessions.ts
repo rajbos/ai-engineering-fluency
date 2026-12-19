@@ -18,7 +18,8 @@ import { buildCopilotProjectInsights, countSessionCompactions, latestProjectChil
 import type { RecentSessionBucketItem } from '../../src/recentSessions';
 import { canSliceSession, sessionDataForSlice, sliceCountsInPeriod, sliceSessionToWindow, type DayKeyWindow } from '../../src/sessionWindowSlice';
 import { buildExactDailyRollups } from '../../src/exactDailyRollups';
-import { usageRecordsSplitTheTotal } from '../../src/cliUsageRecords';
+import { dailyChargesCoverSession, dailyRollupsCoverSession, reconcileDailyRollups } from '../../src/extensionSessionCache';
+import { isUnsafeObjectKey } from '../../src/utils/protoGuard';
 import { computeSessionTotalTokens, scaleModelUsage } from '../../src/statsHelpers';
 import { resolveSessionTaskAttribution } from '../../src/taskClassification';
 import { mergeTaskCategoryCost } from '../../src/taskCategoryCost';
@@ -168,35 +169,34 @@ function withDatedCompactions(
 }
 
 function dailyRollupsBySource(data: CliDailyRollupInput, exactCostDollars: number | undefined): CliDailyRollupResult {
-	if (data.dailyRollups && Object.keys(data.dailyRollups).length > 0) {
-		const imported = data.dailyRollups;
-		const hasExactCharges = Object.values(imported).some(day => day.copilotExactCostDollars !== undefined);
-		if (exactCostDollars === undefined || hasExactCharges) {
+	// Imported rollups stand in for the session only when they cover it (the import checks this too).
+	if (data.dailyRollups && Object.keys(data.dailyRollups).length > 0
+		&& dailyRollupsCoverSession(data.dailyRollups, { tokens: data.tokens, actualTokens: data.actualTokens })) {
+		const hasExactCharges = Object.values(data.dailyRollups).some(day => day.copilotExactCostDollars !== undefined);
+		const chargesTrusted = exactCostDollars === undefined || (hasExactCharges && dailyChargesCoverSession(data.dailyRollups, exactCostDollars));
+		// Coverage allows up to 1% missing: scale the rollups to the session's totals, so daily and
+		// period figures add up to the session's tokens and exact cost.
+		const imported = reconcileDailyRollups(data.dailyRollups, {
+			tokens: data.tokens, actualTokens: data.actualTokens,
+			...(chargesTrusted && exactCostDollars !== undefined ? { exactCostDollars } : {}),
+		});
+		if (chargesTrusted) {
 			return { rollups: imported, dated: true };
 		}
-		// Older snapshots may have a session total but no per-day charges. Keep their dated
-		// model maps and distribute only the missing exact-cost fields.
+		// Older snapshots may have a session total but no per-day charges, and charges that miss part of
+		// it are not trusted. Keep their dated model maps and spread the exact cost by token share.
 		const fallback = dailyRollupsFromFractions(data, exactCostDollars);
 		const rollups: Record<string, DailyRollupEntry> = {};
 		for (const [day, rollup] of Object.entries(imported)) {
+			const withoutCharge: DailyRollupEntry = { ...rollup };
+			delete withoutCharge.copilotExactCostDollars;
 			const exactCost = fallback[day]?.copilotExactCostDollars;
-			rollups[day] = exactCost !== undefined ? { ...rollup, copilotExactCostDollars: exactCost } : rollup;
+			rollups[day] = exactCost !== undefined ? { ...withoutCharge, copilotExactCostDollars: exactCost } : withoutCharge;
 		}
 		return { rollups, dated: true };
 	}
-	const exact = data.dailyExactUsage && buildExactDailyRollups({
-		dailyUsage: data.dailyExactUsage,
-		dailyInteractions: data.dailyInteractions ?? {},
-		totals: {
-			tokens: data.tokens,
-			actualTokens: data.actualTokens,
-			thinkingTokens: data.thinkingTokens,
-			cacheReadTokens: Object.values(data.modelUsage).reduce((s, u) => s + (u.cachedReadTokens ?? 0), 0),
-			modelUsage: data.modelUsage,
-			exactCostDollars,
-		},
-	});
-	return { rollups: exact || dailyRollupsFromFractions(data, exactCostDollars), dated: exact !== undefined };
+	const exact = exactDailyRollupsFromCliData(data, exactCostDollars);
+	return { rollups: exact ?? dailyRollupsFromFractions(data, exactCostDollars), dated: exact !== undefined };
 }
 
 export function dailyRollupsFromCliData(
@@ -206,17 +206,49 @@ export function dailyRollupsFromCliData(
 	return dailyRollupsFromCliDataWithSource(data, exactCostDollars).rollups;
 }
 
+/** The session's per-day rollups from its usage records, or undefined when it has none that place its total. */
+export function exactDailyRollupsFromCliData(
+	data: Pick<SessionData, 'tokens' | 'actualTokens' | 'thinkingTokens' | 'interactions' | 'modelUsage' | 'dailyInteractions' | 'dailyExactUsage'>,
+	exactCostDollars?: number,
+): Record<string, DailyRollupEntry> | undefined {
+	return data.dailyExactUsage && buildExactDailyRollups({
+		dailyUsage: data.dailyExactUsage,
+		dailyInteractions: data.dailyInteractions ?? {},
+		interactions: data.interactions,
+		totals: {
+			tokens: data.tokens,
+			actualTokens: data.actualTokens,
+			thinkingTokens: data.thinkingTokens,
+			cacheReadTokens: Object.values(data.modelUsage).reduce((s, u) => s + (u.cachedReadTokens ?? 0), 0),
+			modelUsage: data.modelUsage,
+			exactCostDollars,
+		},
+	});
+}
+
 /**
- * Each day's own model usage, for a session with dated rollups imported from the extension cache, or
- * whose exact daily usage places its total (Copilot CLI usage records, Claude Code assistant events);
- * undefined otherwise, so callers scale by day share.
+ * Each day's own model usage and exact cost for the shared daily aggregators, when the session was
+ * placed by its usage records or imported with the extension's dated rollups; empty otherwise (they
+ * then split the session by `dailyFractions`).
  */
-export function exactDailyModelUsage(data: Parameters<typeof dailyRollupsFromCliData>[0]): Record<string, ModelUsage> | undefined {
-	if (data.dailyRollups && Object.keys(data.dailyRollups).length > 0) {
-		return Object.fromEntries(Object.entries(data.dailyRollups).map(([day, r]) => [day, r.modelUsage]));
-	}
-	if (!data.dailyExactUsage || !usageRecordsSplitTheTotal(data.dailyExactUsage, data.actualTokens)) { return undefined; }
-	return Object.fromEntries(Object.entries(dailyRollupsFromCliData(data)).map(([day, r]) => [day, r.modelUsage]));
+export function exactDailyBreakdown(data: SessionData): { dailyModelUsage?: Record<string, ModelUsage>; dailyExactCostDollars?: Record<string, number> } {
+	const { rollups, dated } = dailyRollupsFromCliDataWithSource(data, data.copilotNanoAiu > 0 ? data.copilotNanoAiu * NANO_AIU_TO_DOLLARS : undefined);
+	if (!dated) { return {}; }
+	const days = Object.entries(rollups);
+	return {
+		dailyModelUsage: Object.fromEntries(days.map(([day, r]) => [day, r.modelUsage])),
+		...(data.copilotNanoAiu > 0 ? { dailyExactCostDollars: Object.fromEntries(days.map(([day, r]) => [day, r.copilotExactCostDollars ?? 0])) } : {}),
+	};
+}
+
+/**
+ * Each day's own model usage, for a session with a dated split: imported extension rollups that
+ * cover it, or exact daily usage that places its total (Copilot CLI usage records, Claude Code
+ * assistant events); undefined otherwise, so callers scale by day share.
+ */
+export function exactDailyModelUsage(data: CliDailyRollupInput): Record<string, ModelUsage> | undefined {
+	const { rollups, dated } = dailyRollupsFromCliDataWithSource(data);
+	return dated ? Object.fromEntries(Object.entries(rollups).map(([day, r]) => [day, r.modelUsage])) : undefined;
 }
 
 function dailyRollupsFromFractions(
@@ -224,26 +256,35 @@ function dailyRollupsFromFractions(
 	exactCostDollars: number | undefined,
 ): Record<string, DailyRollupEntry> {
 	const interactions = Math.max(0, data.interactions);
+	const turns = data.dailyInteractions;
 	const dailyRollups: Record<string, DailyRollupEntry> = {};
-	// With counted turns, a day that had turns but no tokens (a prompt answered after midnight) is kept.
-	const days = new Set([...Object.keys(data.dailyFractions), ...Object.keys(data.dailyInteractions ?? {})]);
-	for (const dayKey of days) {
-		const fraction = Object.hasOwn(data.dailyFractions, dayKey) ? data.dailyFractions[dayKey] : 0;
-		const turns = data.dailyInteractions && Object.hasOwn(data.dailyInteractions, dayKey) ? data.dailyInteractions[dayKey] : 0;
-		if (!(fraction > 0) && !(turns > 0)) { continue; }
+	for (const [dayKey, fraction] of fallbackRollupDays(data.dailyFractions, turns)) {
 		dailyRollups[dayKey] = {
 			tokens: Math.round(data.tokens * fraction),
 			actualTokens: Math.round(data.actualTokens * fraction),
 			thinkingTokens: Math.round(data.thinkingTokens * fraction),
-			// Counted turns when the fractions are token shares (oversized logs), else the turn share.
-			interactions: data.dailyInteractions
-				? turns
+			// Counted turns when the fractions are token shares, else the turn share.
+			interactions: turns
+				? (Object.hasOwn(turns, dayKey) ? turns[dayKey] : 0)
 				: Math.max(1, Math.round(Math.max(1, interactions) * fraction)),
-			modelUsage: scaleModelUsage(data.modelUsage, fraction),
+			modelUsage: fraction > 0 ? scaleModelUsage(data.modelUsage, fraction) : {},
 			...(exactCostDollars !== undefined ? { copilotExactCostDollars: exactCostDollars * fraction } : {}),
 		};
 	}
 	return dailyRollups;
+}
+
+/**
+ * The days a fraction-based rollup covers: those with a token share, plus — when turns are counted
+ * per day — those with turns and no tokens, at a share of 0, so a project slice still counts their
+ * turns and activity (as the shared daily stats do).
+ */
+function fallbackRollupDays(dailyFractions: Record<string, number>, dailyInteractions: Record<string, number> | undefined): Array<[string, number]> {
+	const days = new Map(Object.entries(dailyFractions).filter(([day, fraction]) => fraction > 0 && !isUnsafeObjectKey(day)));
+	for (const [day, n] of Object.entries(dailyInteractions ?? {})) {
+		if (n > 0 && !isUnsafeObjectKey(day) && !days.has(day)) { days.set(day, 0); }
+	}
+	return [...days].sort(([a], [b]) => a.localeCompare(b));
 }
 
 /** The CLI parse in the cache shape the shared slicing reads; exact cost placed on the days with the tokens. */
