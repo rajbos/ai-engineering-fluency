@@ -115,6 +115,7 @@
     "mai-code-2-flash": 0.25,
     "gemini-4-neon": 0.25,
     "gpt-6.3-astra": 0.25,
-    "kimi-k3.1-pro": 0.25
+    "kimi-k3.1-pro": 0.25,
+    "gemini-helium": 0.25
   }
 }
