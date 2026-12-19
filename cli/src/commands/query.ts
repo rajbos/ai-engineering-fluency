@@ -314,9 +314,10 @@ export const queryCommand = new Command('query')
 	.action(async (text: string, options: QueryCommandOptions) => {
 		const searchQuery = buildQueryFromOptions(text, options);
 		const files = await discoverSessionFiles();
-		const indexPath = getSearchIndexPath();
-		// --no-cache disables cli-cache.json; the search index file follows the same switch.
+		// --no-cache disables cli-cache.json; the search index file follows the same switch. The path
+		// is resolved only when used: resolving it migrates the pre-rename cache folder.
 		const useDiskIndex = getCacheStats().enabled;
+		const indexPath = useDiskIndex ? getSearchIndexPath() : '';
 		const index = useDiskIndex ? await loadSearchIndexFromDisk(indexPath) : createEmptyIndex();
 		const collected = await collectSearchSources(files, { index, force: options.reindex === true });
 		const update = updateSearchIndex(index, collected.sources, { pruneFiles: collected.liveFiles });

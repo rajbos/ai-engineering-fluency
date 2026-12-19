@@ -9,7 +9,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import type { SessionData } from './helpers';
 import { CliCachePolicy } from '../../src/cachePolicy';
-import { getDataDir } from './dataDir';
+import { getCacheDir } from './dataDir';
 import { mkdirPrivateSync, writePrivateTempFileSync } from './privateFsSync';
 
 /** Bump this when the SessionData shape changes to force a full re-parse. */
@@ -61,7 +61,7 @@ interface CacheFile {
 }
 
 /** Resolved on use (not at load) so tests can point the home directory at a temp folder. */
-function cacheDir(): string { return getDataDir(); }
+function cacheDir(): string { return getCacheDir(); }
 export function getCachePath(): string { return path.join(cacheDir(), 'cli-cache.json'); }
 
 let cache: Map<string, CacheEntry> = new Map();

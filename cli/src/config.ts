@@ -14,7 +14,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type { BudgetConfig } from '../../src/budgets';
-import { getDataDir } from './dataDir';
+import { getSettingsDir } from './dataDir';
 import { writeFileAtomic } from './cliCache';
 import { mkdirPrivateSync } from './privateFsSync';
 
@@ -46,7 +46,7 @@ export interface CliConfig {
 export const CLI_CONFIG_VERSION = 1;
 
 /** Resolved on use (not at load) so tests can point the home directory at a temp folder. */
-function configDir(): string { return getDataDir(); }
+function configDir(): string { return getSettingsDir(); }
 export function getConfigPath(): string { return path.join(configDir(), 'cli-config.json'); }
 
 /** Reads the config file. Missing or corrupt files yield an empty config — never throws. */

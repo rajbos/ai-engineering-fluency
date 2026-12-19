@@ -143,8 +143,8 @@ val generatePluginVersionFile by tasks.registering(GenerateVersionFileTask::clas
     outputDir.set(layout.buildDirectory.dir("generated/plugin-version"))
 }
 
-val prepareBundledAssets by tasks.registering(Copy::class) {
-    description = "Copy webview bundles, vscode-shim, and CLI binaries into plugin resources."
+val prepareBundledAssets by tasks.registering(Sync::class) {
+    description = "Sync webview bundles, vscode-shim, and CLI binaries into plugin resources (Sync, so binaries from an earlier build, e.g. pre-rename names, are removed)."
     group = "build"
 
     val repoRoot = rootProject.projectDir.parentFile

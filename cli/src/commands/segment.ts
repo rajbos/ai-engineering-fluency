@@ -23,12 +23,14 @@ import { discoverSessionFiles, calculateDetailedStats, formatTokens } from '../h
 import { writeFileAtomic } from '../cliCache';
 import { mkdirPrivateSync } from '../privateFsSync';
 import { getBudgetConfig } from '../config';
-import { getDataDir } from '../dataDir';
+import { getCacheDir } from '../dataDir';
 import { computeBudgetStatus, formatBudgetProgress, type BudgetStatus } from '../../../src/budgets';
 
-const SEGMENT_CACHE_DIR = getDataDir();
-const SEGMENT_CACHE_PATH = path.join(SEGMENT_CACHE_DIR, 'omp-segment-cache.json');
-const SEGMENT_LOCK_PATH = path.join(SEGMENT_CACHE_DIR, 'omp-segment-refresh.lock');
+// Resolved on use, not at import: resolving runs the legacy-folder migration, and program.ts
+// imports this module before options and test home-directory overrides apply.
+const segmentCacheDir = (): string => getCacheDir();
+const segmentCachePath = (): string => path.join(segmentCacheDir(), 'omp-segment-cache.json');
+const segmentLockPath = (): string => path.join(segmentCacheDir(), 'omp-segment-refresh.lock');
 const DEFAULT_TTL_MINUTES = 5;
 /**
  * A refresh lock is abandoned once its owner process has exited. This upper bound only guards
@@ -52,7 +54,7 @@ export interface SegmentCacheRead {
 }
 
 /** Read the segment output cache. Returns null on miss or corrupt data; expired entries are returned with fresh=false. */
-export function readSegmentCache(ttlMinutes: number, cachePath: string = SEGMENT_CACHE_PATH, now: number = Date.now()): SegmentCacheRead | null {
+export function readSegmentCache(ttlMinutes: number, cachePath: string = segmentCachePath(), now: number = Date.now()): SegmentCacheRead | null {
 	try {
 		if (!fs.existsSync(cachePath)) { return null; }
 		const data: SegmentCacheFile = JSON.parse(fs.readFileSync(cachePath, 'utf-8'));
@@ -85,8 +87,8 @@ export function readSegmentCache(ttlMinutes: number, cachePath: string = SEGMENT
 /** Persist the segment output to the cache file. Best-effort — never throws. */
 function writeSegmentCache(entry: SegmentCacheFile): void {
 	try {
-		mkdirPrivateSync(SEGMENT_CACHE_DIR);
-		writeFileAtomic(SEGMENT_CACHE_PATH, JSON.stringify(entry));
+		mkdirPrivateSync(segmentCacheDir());
+		writeFileAtomic(segmentCachePath(), JSON.stringify(entry));
 	} catch {
 		// Best-effort: cache write failures must not crash the prompt
 	}
@@ -168,7 +170,7 @@ export interface LockOptions {
  * Atomically create the refresh lock, recording ownerPid in it. Returns false when another
  * live refresh holds it. Abandoned locks (owner process gone, or older than maxAgeMs) are taken over.
  */
-export function tryAcquireRefreshLock(lockPath: string = SEGMENT_LOCK_PATH, options: LockOptions = {}): boolean {
+export function tryAcquireRefreshLock(lockPath: string = segmentLockPath(), options: LockOptions = {}): boolean {
 	const maxAgeMs = options.maxAgeMs ?? REFRESH_LOCK_MAX_AGE_MS;
 	const isAlive = options.isAlive ?? isProcessAlive;
 	const ownerPid = options.ownerPid ?? process.pid;
@@ -192,7 +194,7 @@ export function tryAcquireRefreshLock(lockPath: string = SEGMENT_LOCK_PATH, opti
 }
 
 /** Hand a held lock over to another process (e.g. the detached refresh worker). */
-function transferRefreshLock(newOwnerPid: number, lockPath: string = SEGMENT_LOCK_PATH): void {
+function transferRefreshLock(newOwnerPid: number, lockPath: string = segmentLockPath()): void {
 	try {
 		fs.writeFileSync(lockPath, String(newOwnerPid));
 	} catch {
@@ -201,7 +203,7 @@ function transferRefreshLock(newOwnerPid: number, lockPath: string = SEGMENT_LOC
 }
 
 /** Remove the refresh lock if it is still owned by ownerPid. Best-effort — never throws. */
-export function releaseRefreshLock(lockPath: string = SEGMENT_LOCK_PATH, ownerPid: number = process.pid): void {
+export function releaseRefreshLock(lockPath: string = segmentLockPath(), ownerPid: number = process.pid): void {
 	try {
 		if (fs.readFileSync(lockPath, 'utf-8').trim() !== String(ownerPid)) { return; }
 		fs.rmSync(lockPath, { force: true });

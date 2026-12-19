@@ -3,12 +3,12 @@ import * as assert from 'node:assert/strict';
 import * as path from 'path';
 
 import {
-	DATA_DIR_MIGRATION_MARKER,
 	DATA_DIR_NAME,
 	LEGACY_DATA_DIR_NAME,
+	dataDirEntryGroup,
+	dataDirMigrationMarker,
 	getDataDirPath,
 	getLegacyDataDir,
-	isMigratedDataDirEntry,
 } from '../dataDir';
 import { getMachineLockDir } from '../machineParseLock';
 
@@ -23,11 +23,12 @@ test('folder names: new name for data, legacy name kept for the parse lock', () 
 	assert.equal(getMachineLockDir(home), path.join(home, LEGACY_DATA_DIR_NAME, 'locks'));
 });
 
-test('isMigratedDataDirEntry: data files move, locks, temp files and the marker do not', () => {
-	for (const name of ['cli-config.json', 'cli-cache.json', 'search-index.json', 'omp-segment-cache.json']) {
-		assert.equal(isMigratedDataDirEntry(name), true, name);
+test('dataDirEntryGroup: settings and caches migrate separately; locks, temp files and markers never', () => {
+	assert.equal(dataDirEntryGroup('cli-config.json'), 'settings');
+	for (const name of ['cli-cache.json', 'search-index.json', 'omp-segment-cache.json']) {
+		assert.equal(dataDirEntryGroup(name), 'caches', name);
 	}
-	for (const name of ['locks', 'omp-segment-refresh.lock', 'cli-cache.json.123.tmp', DATA_DIR_MIGRATION_MARKER]) {
-		assert.equal(isMigratedDataDirEntry(name), false, name);
+	for (const name of ['locks', 'omp-segment-refresh.lock', 'cli-cache.json.123.tmp', dataDirMigrationMarker('settings'), dataDirMigrationMarker('caches')]) {
+		assert.equal(dataDirEntryGroup(name), undefined, name);
 	}
 });

@@ -1,80 +1,151 @@
 /**
  * Resolves the CLI's data folder, `~/.ai-engineering-fluency/` (names in src/dataDir.ts), and
  * carries data over from the pre-rename `~/.copilot-token-tracker/` the first time it is used.
+ *
+ * Two groups migrate separately: `settings` (`cli-config.json`, which cannot be rebuilt) when the
+ * config path is resolved, and `caches` only when a cache path is resolved, so `--no-cache` runs
+ * never copy cache files. Importing this module has no side effects.
  */
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
-	DATA_DIR_MIGRATION_MARKER,
+	type DataDirGroup,
+	dataDirEntryGroup,
+	dataDirMigrationMarker,
 	getDataDirPath,
 	getLegacyDataDir,
-	isMigratedDataDirEntry,
 } from '../../src/dataDir';
 
 export type DataDirMigrationResult =
 	| 'no-legacy'      // no legacy folder: nothing to do
-	| 'already-done'   // the marker is present
-	| 'migrated';      // files were copied (possibly zero, when every one already existed)
+	| 'already-done'   // this group's marker is present
+	| 'incomplete'     // a file could not be copied; the next run tries again
+	| 'migrated';      // every file of the group is now in the new folder
 
-const migratedHomes = new Set<string>();
+const migrated = new Set<string>();
 
-/**
- * `~/.ai-engineering-fluency`. The first call per home directory in a process copies the legacy
- * folder's files over (best effort; it never throws). The folder itself is not created here:
- * writers create it as before.
- */
-export function getDataDir(homeDir: string = os.homedir()): string {
-	if (!migratedHomes.has(homeDir)) {
-		migratedHomes.add(homeDir);
-		try { migrateLegacyDataDir(homeDir); } catch { /* best effort: caches are rebuilt */ }
+function getMigratedDir(group: DataDirGroup, homeDir: string): string {
+	const key = `${group}\0${homeDir}`;
+	if (!migrated.has(key)) {
+		migrated.add(key);
+		try { migrateLegacyDataDir(homeDir, group); } catch { /* best effort: retried by the next run */ }
 	}
 	return getDataDirPath(homeDir);
 }
 
+/** The data folder, for the user's settings (`cli-config.json`). Migrates settings first. */
+export function getSettingsDir(homeDir: string = os.homedir()): string {
+	return getMigratedDir('settings', homeDir);
+}
+
+/** The data folder, for caches and the search index. Migrates caches first. */
+export function getCacheDir(homeDir: string = os.homedir()): string {
+	return getMigratedDir('caches', homeDir);
+}
+
+function isAlreadyExists(error: unknown): boolean {
+	return (error as NodeJS.ErrnoException | undefined)?.code === 'EEXIST';
+}
+
 /**
- * Copy the legacy data folder's top-level files into the new one, once.
+ * Publish a fully written temp file at `target`, without overwriting an existing file: a hard
+ * link is atomic and fails with EEXIST when `target` exists, so no reader (another process
+ * included) ever sees a partly copied file. Filesystems without hard links fall back to a rename
+ * guarded by an existence check. Returns false when `target` already existed.
+ */
+function publishWithoutOverwrite(tempPath: string, target: string): boolean {
+	try {
+		fs.linkSync(tempPath, target);
+		return true;
+	} catch (error) {
+		if (isAlreadyExists(error)) { return false; }
+		if (fs.existsSync(target)) { return false; }
+		fs.renameSync(tempPath, target);
+		return true;
+	} finally {
+		try { fs.unlinkSync(tempPath); } catch { /* renamed away, or already gone */ }
+	}
+}
+
+function tempPathFor(target: string): string {
+	return `${target}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+}
+
+/** Copy one legacy file into the new folder. Throws on anything but "already there". */
+function copyWithoutOverwrite(source: string, target: string): void {
+	const tempPath = tempPathFor(target);
+	try {
+		fs.copyFileSync(source, tempPath);
+		try { fs.chmodSync(tempPath, 0o600); } catch { /* not supported on every filesystem */ }
+	} catch (error) {
+		try { fs.unlinkSync(tempPath); } catch { /* never created */ }
+		throw error;
+	}
+	publishWithoutOverwrite(tempPath, target);
+}
+
+function isRegularFile(filePath: string): boolean {
+	try {
+		return fs.statSync(filePath).isFile(); // follows symlinks, as config reads do
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Copy one group of the legacy data folder's top-level files into the new one.
  *
- * - Neither folder: nothing happens (`no-legacy`).
- * - Legacy only: the new folder is created (owner-only) and every file is copied.
+ * - Neither folder: nothing happens (`no-legacy`), and nothing is created.
+ * - Legacy only: the new folder is created (owner-only) and the group's files are copied.
  * - Both: only files missing from the new folder are copied; a file already there wins, because
  *   a host on the new version wrote it more recently than the legacy copy.
  *
  * Files are copied, not moved: a host on an older version keeps reading and writing the legacy
- * folder and must not find its data gone. The marker file then stops later runs from copying
- * again. The `locks/` directory and lock/temp files are never copied.
+ * folder and must not find its data gone. Each file is written to a private temp file and then
+ * published atomically without overwriting, so concurrent runs (two terminals starting the CLI)
+ * are safe: the loser of a race simply keeps the winner's copy. Only when every file of the group
+ * is in place is the group's marker written; a failed copy (an unreadable `cli-config.json`, say)
+ * leaves the group incomplete so the next run retries. `locks/`, lock and temp files are never
+ * copied. Symlinked files are followed and their contents copied.
  */
-export function migrateLegacyDataDir(homeDir: string = os.homedir()): DataDirMigrationResult {
+export function migrateLegacyDataDir(homeDir: string, group: DataDirGroup): DataDirMigrationResult {
 	const legacyDir = getLegacyDataDir(homeDir);
 	const newDir = getDataDirPath(homeDir);
-	const marker = path.join(newDir, DATA_DIR_MIGRATION_MARKER);
-	if (fs.existsSync(marker)) { return 'already-done'; }
+	const marker = path.join(newDir, dataDirMigrationMarker(group));
 
-	let entries: fs.Dirent[];
+	let names: string[];
 	try {
-		entries = fs.readdirSync(legacyDir, { withFileTypes: true });
+		names = fs.readdirSync(legacyDir);
 	} catch {
 		return 'no-legacy';
 	}
+	try {
+		fs.statSync(marker);
+		return 'already-done';
+	} catch { /* not migrated yet */ }
 
 	fs.mkdirSync(newDir, { recursive: true, mode: 0o700 });
-	for (const entry of entries) {
-		if (!entry.isFile() || !isMigratedDataDirEntry(entry.name)) { continue; }
-		const target = path.join(newDir, entry.name);
+	let complete = true;
+	for (const name of names) {
+		if (dataDirEntryGroup(name) !== group) { continue; }
+		const source = path.join(legacyDir, name);
+		if (!isRegularFile(source)) { continue; }
 		try {
-			// COPYFILE_EXCL: never overwrite a file the new version already wrote, even one that
-			// appears between a check and the copy.
-			fs.copyFileSync(path.join(legacyDir, entry.name), target, fs.constants.COPYFILE_EXCL);
-			try { fs.chmodSync(target, 0o600); } catch { /* not supported on every filesystem */ }
+			copyWithoutOverwrite(source, path.join(newDir, name));
 		} catch {
-			// Already present, or unreadable: keep going; caches are rebuilt on demand.
+			complete = false; // retried by the next run; the marker is not written
 		}
 	}
-	fs.writeFileSync(marker, `Copied from ${legacyDir} on ${new Date().toISOString()}\n`, { mode: 0o600 });
+	if (!complete) { return 'incomplete'; }
+
+	const markerTemp = tempPathFor(marker);
+	fs.writeFileSync(markerTemp, `Copied ${group} from ${legacyDir} on ${new Date().toISOString()}\n`, { mode: 0o600 });
+	publishWithoutOverwrite(markerTemp, marker);
 	return 'migrated';
 }
 
 /** Test hook: forget which home directories were migrated in this process. */
 export function resetDataDirMigrationForTests(): void {
-	migratedHomes.clear();
+	migrated.clear();
 }
