@@ -136,3 +136,21 @@ test('wireCopilotProjects: an open-session click posts the session file once', (
 		g.Element = previous.Element;
 	}
 });
+
+test('Mistral Vibe coordinators: Vibe tooltips on the badges and a source tag in the projects table', () => {
+	const vibeProject = { role: 'coordinator', projectSessionId: 'v1', projectName: 'Vibe plan', source: 'mistralvibe' } as const;
+	const coord = projectBadgeHtml(row({ project: vibeProject }));
+	assert.match(coord, /Mistral Vibe coordinator session/);
+	assert.doesNotMatch(coord, /GitHub Copilot app/);
+	const child = projectBadgeHtml(row({ project: { ...vibeProject, role: 'child' } }));
+	assert.match(child, /Mistral Vibe coordinator session &quot;Vibe plan&quot; started/);
+	assert.match(projectBadgeHtml(coordinatorRow), /GitHub Copilot app project/, 'Copilot app rows keep their wording');
+
+	const [sanitized] = sanitizeCopilotProjects([insight({ source: 'mistralvibe' })]);
+	assert.equal(sanitized.source, 'mistralvibe');
+	assert.equal(sanitizeCopilotProjects([insight({ source: 'other' as never })])[0].source, undefined, 'unknown sources are dropped');
+	const dom = new JSDOM(`<body>${buildCopilotProjectsSectionHtml([insight({ source: 'mistralvibe' }), insight({ name: 'Copilot one' })])}</body>`);
+	const tags = dom.window.document.querySelectorAll('.copilot-project-source');
+	assert.equal(tags.length, 1, 'only the Vibe row is tagged');
+	assert.equal(tags[0].textContent, 'Mistral Vibe');
+});

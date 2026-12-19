@@ -34,7 +34,7 @@ import { last30DaysStartKey as sharedLast30DaysStartKey, lastActiveDayKey, sessi
 import { buildRepeatedTaskReport, scheduledRunOf, type RepeatedTaskSessionSource } from '../../src/repeatedTasks';
 import { automationRunName, CopilotAutomationRunsAccess, getCopilotAppDataDbPath } from '../../src/copilotAutomationRuns';
 import { readClaudeScheduledTasks } from '../../src/scheduledTaskSources';
-import { addProjectSessionToStats, attachProjectLatestChildren, buildCliCopilotProjectInsights, dailyRollupsFromCliData, emptyCopilotProjectSources, hasCopilotCliSessionId, loadCopilotProjectSources, type CliProjectStats, type CopilotProjectSources } from './copilotProjectSessions';
+import { addProjectSessionToStats, attachProjectLatestChildren, buildCliCopilotProjectInsights, dailyRollupsFromCliData, loadProjectSources, type CliProjectStats, type CopilotProjectSources } from './copilotProjectSessions';
 import { convertExtensionSessionEntry, getExtensionSessionCacheSnapshotPaths, isExtensionEntryCurrent, readExtensionSessionCacheSnapshot, type ExtensionSessionCacheSnapshot } from '../../src/extensionSessionCache';
 import { loadCache, saveCache, disableCache, getCached, setCached, getCacheStats } from './cliCache';
 import {
@@ -879,7 +879,7 @@ export async function calculateUsageAnalysisStats(sessionFiles: string[], option
 		? await (options.loadScheduledTaskSources ?? loadScheduledTaskSources)()
 		: { automationRuns: new Map<string, string>(), definitions: [] };
 	// data.db is only read when a Copilot CLI session is in the set: only those can be Project sessions.
-	const projectSources = await (options.loadCopilotProjectSources ?? (sessionFiles.some(hasCopilotCliSessionId) ? loadCopilotProjectSources : emptyCopilotProjectSources))();
+	const projectSources = await (options.loadCopilotProjectSources ?? (() => loadProjectSources(sessionFiles)))();
 	const projectStats: CliProjectStats = {
 		sources: projectSources,
 		sessionsById: new Map(),

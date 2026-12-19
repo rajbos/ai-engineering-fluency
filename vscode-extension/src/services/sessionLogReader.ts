@@ -9,6 +9,8 @@ import { getEcosystemDisplayName, type IEcosystemAdapter } from '../../../src/ec
 import { lifetimeActiveDays } from '../../../src/sessionWindowSlice';
 import { extractCopilotCliSessionId } from '../../../src/copilotCliOtel';
 import type { CopilotAppDataAccess } from '../copilotAppData';
+import type { MistralVibeDataAccess } from '../../../src/mistralvibe';
+import { extractVibeUnifiedSessionId } from '../../../src/vibeProjects';
 import {
 	analyzeHydraFusionSession,
 	type HydraFusionSummary,
@@ -63,6 +65,8 @@ export interface SessionLogReaderHost {
 	estimateTokensFromText(text: string, model?: string): number;
 	/** Copilot app data.db access, for a session's Project membership when Diagnostics has not loaded it yet. */
 	readonly copilotAppData?: Pick<CopilotAppDataAccess, 'getProjectMemberships'>;
+	/** Mistral Vibe access, for a desktop coordinator session's project membership (src/vibeProjects.ts). */
+	readonly mistralVibe?: Pick<MistralVibeDataAccess, 'getProjectSources'>;
 }
 
 export class SessionLogReader {
@@ -172,11 +176,28 @@ export class SessionLogReader {
 	 * (a session opened from Usage Analysis before that scan, or outside its window).
 	 */
 	private async withProjectMembership(details: SessionFileDetails): Promise<SessionFileDetails> {
-		if (details.project || !this.host.copilotAppData) { return details; }
+		if (details.project) { return details; }
+		if (this.host.mistralVibe) {
+			const vibe = await this.withVibeProjectMembership(details);
+			if (vibe) { return vibe; }
+		}
+		if (!this.host.copilotAppData) { return details; }
 		const uuid = extractCopilotCliSessionId(details.file);
 		if (!uuid) { return details; }
 		try {
 			const project = (await this.host.copilotAppData.getProjectMemberships()).get(uuid);
+			return project ? { ...details, project } : details;
+		} catch {
+			return details;
+		}
+	}
+
+	/** A Vibe unified-store session with its coordinator membership, or undefined for any other session file. */
+	private async withVibeProjectMembership(details: SessionFileDetails): Promise<SessionFileDetails | undefined> {
+		const sessionId = extractVibeUnifiedSessionId(details.file);
+		if (!sessionId || !this.host.mistralVibe) { return undefined; }
+		try {
+			const project = (await this.host.mistralVibe.getProjectSources()).memberships.get(sessionId);
 			return project ? { ...details, project } : details;
 		} catch {
 			return details;

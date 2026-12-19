@@ -342,6 +342,8 @@ export async function processSessionFile(filePath: string, options: ProcessSessi
 				isCopilotCliPath(filePath) ? getCopilotCliExactUsage(filePath) : Promise.resolve(null),
 			]);
 			const mtimeDateKey = toLocalDayKey(stats.mtime);
+			// An adapter returns no fractions (or an empty record) for sessions it cannot split by day.
+			const ecoFractions = await eco.getDailyFractions?.(filePath);
 			const ecoResult: SessionData = {
 				file: filePath,
 				tokens: tokenResult.actualTokens > 0 ? tokenResult.actualTokens : tokenResult.tokens,
@@ -352,7 +354,8 @@ export async function processSessionFile(filePath: string, options: ProcessSessi
 				copilotNanoAiu: exactUsage?.nanoAiu ?? 0,
 				lastModified: stats.mtime,
 				editorSource: getEditorSourceFromPath(filePath),
-				dailyFractions: (await eco.getDailyFractions?.(filePath)) ?? { [mtimeDateKey]: 1.0 },
+				dailyFractions: ecoFractions && Object.keys(ecoFractions).length > 0 ? ecoFractions : { [mtimeDateKey]: 1.0 },
+				...(tokenResult.compactionCount ? { compactionCount: tokenResult.compactionCount } : {}),
 			};
 			cache.set(filePath, stamp.mtimeMs, stamp.size, ecoResult);
 			return ecoResult;

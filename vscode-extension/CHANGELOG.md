@@ -12,6 +12,7 @@ All notable changes to the VS Code extension will be documented in this file.
 - Recent Sessions and the Usage Analysis period totals count a GitHub Copilot app project session (the long-running coordinator and its child sessions) only for the days inside the selected period, instead of its whole lifetime under the day it was last used. These rows get a **Project** badge, a **Latest:** link to the most recent child session, a **Project** filter, and show active days instead of a weeks-long duration. Other sessions are unchanged
 - Copilot CLI and Copilot app sessions now count their automatic context compactions (`session.compaction_complete`). Only the older message truncations were counted before, so the compaction figures in Usage Analysis were far too low. Sessions are re-parsed once after the update
 - The session viewer lists child sessions newest first, marks the latest one, and says how many days a project session was actually used next to its wall time
+- Mistral Vibe desktop sessions that start other sessions (coordinators) get the same treatment as Copilot app projects: the coordinator and the sessions it started are counted only for the days inside each period, carry the **Project** badge and **Latest:** link, are listed in the projects section with a **Mistral Vibe** tag, and show their started sessions newest first in the session viewer. Other Vibe sessions are unchanged. Vibe sessions also count their automatic context compactions. Sessions are re-parsed once after the update
 
 ## [0.22.3] - 2026-12-18
 

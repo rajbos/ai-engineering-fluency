@@ -6,7 +6,8 @@
  *                  Copilot app Projects: coordinator → child sessions in `persistent_project_assignments`
  *   - pi:          the `parentSession` header field / nested child paths in each session JSONL
  *   - Mistral Vibe: `parent_session_id` / `child_sessions` in each session's meta.json
- *                  (both the legacy session_* layout and the unified store; see mistralvibe.ts)
+ *                  (both the legacy session_* layout and the unified store; see mistralvibe.ts), plus
+ *                  desktop coordinators: `started_session_ids` / `started_by_session_id` (vibeProjects.ts)
  *
  * The enrich functions below populate `parentInfo` / `childInfo` / `totalChildCount` on
  * SessionFileDetails — the webview renders those as the ↑ Parent / ↓ Children badges.
@@ -195,12 +196,14 @@ async function collectVibeLinks(mistralVibe: MistralVibeDataAccess, vibeFiles: S
 			const identity = await mistralVibe.getSessionIdentity(details.file);
 			if (!identity.sessionId) { return; }
 			links.detailsBySessionId.set(identity.sessionId, details);
-			links.childSessionIdsBySessionId.set(identity.sessionId, identity.childSessionIds);
-			if (identity.parentSessionId) {
-				links.parentIdByChildId.set(identity.sessionId, identity.parentSessionId);
-				const siblings = links.childIdsByParentId.get(identity.parentSessionId) ?? [];
+			links.childSessionIdsBySessionId.set(identity.sessionId, [...new Set([...identity.childSessionIds, ...(identity.startedSessionIds ?? [])])]);
+			// A desktop coordinator's started sessions are its children too (started_by_session_id).
+			const parentId = identity.parentSessionId ?? identity.startedBySessionId;
+			if (parentId) {
+				links.parentIdByChildId.set(identity.sessionId, parentId);
+				const siblings = links.childIdsByParentId.get(parentId) ?? [];
 				siblings.push(identity.sessionId);
-				links.childIdsByParentId.set(identity.parentSessionId, siblings);
+				links.childIdsByParentId.set(parentId, siblings);
 			}
 		} catch { /* skip unreadable sessions */ }
 	}));
@@ -235,6 +238,18 @@ export async function enrichVibeSessionHierarchy(mistralVibe: MistralVibeDataAcc
 
 	applyVibeParentInfo(links, externalParentById);
 	applyVibeChildInfo(links);
+	await applyVibeProjectMemberships(mistralVibe, links);
+}
+
+/** Mark desktop coordinator sessions and the sessions they started as project members (src/vibeProjects.ts). */
+async function applyVibeProjectMemberships(mistralVibe: MistralVibeDataAccess, links: VibeLoadedLinks): Promise<void> {
+	try {
+		const { memberships } = await mistralVibe.getProjectSources();
+		for (const [id, details] of links.detailsBySessionId) {
+			const project = memberships.get(id);
+			if (project && !details.project) { details.project = project; }
+		}
+	} catch { /* optional enrichment */ }
 }
 
 /** Set parentInfo on every loaded child (sub-)session. */
@@ -257,14 +272,16 @@ function applyVibeChildInfo(links: VibeLoadedLinks): void {
 	for (const [parentId, childIds] of links.childIdsByParentId) {
 		const parentDetails = links.detailsBySessionId.get(parentId);
 		if (!parentDetails) { continue; }
+		// Newest activity first: a coordinator can start many sessions over weeks.
 		parentDetails.childInfo = childIds.map(cId => {
 			const c = links.detailsBySessionId.get(cId);
 			return {
 				uuid: cId,
 				name: c?.title ?? cId,
 				sessionFile: c?.file,
+				...(c?.lastInteraction ? { lastActivity: c.lastInteraction } : {}),
 			} satisfies SessionRelationRef;
-		});
+		}).sort((a, b) => (b.lastActivity ?? '').localeCompare(a.lastActivity ?? ''));
 		// The parent's own `child_sessions` list may name children outside the loaded
 		// window, so take the max of both counts.
 		const listed = links.childSessionIdsBySessionId.get(parentId)?.length ?? 0;

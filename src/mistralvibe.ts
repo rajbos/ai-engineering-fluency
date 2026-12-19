@@ -42,6 +42,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import type { ModelUsage } from './types';
+import { toLocalDayKey } from './utils/dayKeys';
+import { buildVibeProjectSources, extractVibeUnifiedSessionId, isVibeProjectSession, vibeStartLinks, type VibeProjectSources } from './vibeProjects';
 import { isUnsafeObjectKey } from './utils/protoGuard';
 import { normalizePathForComparison } from './utils/pathUtils';
 
@@ -138,6 +140,8 @@ interface VibeUnifiedEntry {
 	role?: string;
 	source?: string;
 	createdAt?: unknown;
+	/** Checkpoint entries: `compaction`, `resumed`, `model_change`, `agent_change`, ... */
+	kind?: unknown;
 	content?: unknown;
 	detail?: { kind?: unknown; toolName?: unknown; input?: unknown; display?: { settledMessage?: unknown } };
 	state?: { outputText?: unknown; output?: unknown; error?: unknown };
@@ -171,6 +175,40 @@ interface VibeUnifiedJournalRecord {
 			determinism?: { time_unix_ms?: unknown };
 		};
 	};
+}
+
+/**
+ * A session's identity and links. `startedBySessionId` / `startedSessionIds` are the desktop app's
+ * coordinator links (`started_by_session_id`, `started_session_ids`; see vibeProjects.ts), kept
+ * apart from the sub-session `parent_session_id` / `child_sessions` links.
+ */
+export interface VibeSessionIdentity {
+	sessionId?: string;
+	parentSessionId?: string;
+	childSessionIds: string[];
+	startedBySessionId?: string;
+	startedSessionIds?: string[];
+}
+
+/** Entries per local day, by their `createdAt` (ms); entries without one are left out. */
+function dayCounts(entries: readonly { createdAt?: unknown }[]): Record<string, number> {
+	const counts: Record<string, number> = {};
+	for (const e of entries) {
+		const at = nonNegativeNumber(e.createdAt);
+		if (at === undefined || at === 0) { continue; }
+		const day = toLocalDayKey(new Date(at));
+		counts[day] = (counts[day] ?? 0) + 1;
+	}
+	return counts;
+}
+
+/** Counts as shares of their total (empty when there are none). */
+function shares(counts: Record<string, number>): Record<string, number> {
+	const total = Object.values(counts).reduce((sum, n) => sum + n, 0);
+	const out: Record<string, number> = {};
+	if (total <= 0) { return out; }
+	for (const [day, n] of Object.entries(counts)) { out[day] = n / total; }
+	return out;
 }
 
 /** A synthesized message in the legacy messages.jsonl shape the adapter consumes. */
@@ -286,6 +324,60 @@ if (usage) { return usage; }
 }
 }
 return undefined;
+}
+
+/**
+ * Coordinator projects of the Vibe desktop app: sessions that started other sessions, with their
+ * children (see vibeProjects.ts). Reads every unified-store meta.json in the Vibe home and AoE
+ * sandbox stores; empty when there are none.
+ */
+async getProjectSources(): Promise<VibeProjectSources> {
+let files: string[];
+try { files = (await this.discoverSessions()).filter(f => extractVibeUnifiedSessionId(f) !== null); } catch { files = []; }
+const metas = await Promise.all(files.map(async file => ({ file, meta: await this.readSessionMeta(file) })));
+return buildVibeProjectSources(metas.filter(m => m.meta !== null));
+}
+
+/**
+ * Per-local-day activity shares of a coordinator session or a session it started, for period
+ * slicing: model work (assistant messages, reasoning, tool effects) by its `createdAt`, else user
+ * turns. Vibe records no per-call token usage, so tokens follow the model work. Empty — the host
+ * keeps its usual single-day attribution — for every other session and for legacy sessions.
+ */
+async getProjectDailyFractions(metaJsonPath: string): Promise<Record<string, number>> {
+if (extractVibeUnifiedSessionId(metaJsonPath) === null) { return {}; }
+const meta = await this.readSessionMeta(metaJsonPath);
+if (!isVibeProjectSession(meta)) { return {}; }
+const entries = await this.readUnifiedEntries(this.getSessionDir(metaJsonPath));
+const isModelWork = (e: VibeUnifiedEntry) => e.type === 'reasoning' || e.type === 'effect' || (e.type === 'message' && e.role === 'assistant');
+const isUserTurn = (e: VibeUnifiedEntry) => e.type === 'message' && e.role === 'user';
+const counts = dayCounts(entries.filter(isModelWork));
+return shares(Object.keys(counts).length > 0 ? counts : dayCounts(entries.filter(isUserTurn)));
+}
+
+/**
+ * Automatic context compactions in a unified-store session: its `checkpoint` entries of kind
+ * `compaction`. Files are pre-scanned as text, so sessions without one are not parsed again.
+ */
+async countCompactions(metaJsonPath: string): Promise<number> {
+if (extractVibeUnifiedSessionId(metaJsonPath) === null) { return 0; }
+const sessionDir = this.getSessionDir(metaJsonPath);
+if (!await this.mentionsCompaction(sessionDir)) { return 0; }
+return (await this.readUnifiedEntries(sessionDir)).filter(e => e.type === 'checkpoint' && e.kind === 'compaction').length;
+}
+
+/** Whether any chunk or journal file of the session contains a compaction checkpoint kind. */
+private async mentionsCompaction(sessionDir: string): Promise<boolean> {
+const pattern = /"kind"\s*:\s*"compaction"/;
+const files: string[] = [];
+try {
+	files.push(...(await fs.promises.readdir(path.join(sessionDir, 'chunks'))).filter(f => f.endsWith('.json')).map(f => path.join(sessionDir, 'chunks', f)));
+} catch { /* no chunks */ }
+files.push(...(await this.journalFiles(path.join(sessionDir, 'journal'))).map(f => path.join(sessionDir, 'journal', f)));
+for (const file of files) {
+	try { if (pattern.test(await fs.promises.readFile(file, 'utf8'))) { return true; } } catch { /* unreadable */ }
+}
+return false;
 }
 
 /** Sorted journal segment file names of a unified-store session (empty when absent). */
@@ -721,9 +813,9 @@ return (await this.getRuntimePath(metaJsonPath)) === 'session_api';
  * only the unified store writes it; the legacy layout relies on the children's
  * `parent_session_id` instead). Untrusted strings are treated as absent (protoGuard).
  */
-async getSessionIdentity(metaJsonPath: string): Promise<{ sessionId?: string; parentSessionId?: string; childSessionIds: string[] }> {
+async getSessionIdentity(metaJsonPath: string): Promise<VibeSessionIdentity> {
 const meta = await this.readSessionMeta(metaJsonPath);
-const out: { sessionId?: string; parentSessionId?: string; childSessionIds: string[] } = { childSessionIds: [] };
+const out: VibeSessionIdentity = { childSessionIds: [] };
 if (!meta) { return out; }
 const sessionId = meta.session_id;
 if (typeof sessionId === 'string' && sessionId && !isUnsafeObjectKey(sessionId)) { out.sessionId = sessionId; }
@@ -732,6 +824,9 @@ if (typeof parent === 'string' && parent && !isUnsafeObjectKey(parent)) { out.pa
 if (Array.isArray(meta.child_sessions)) {
 out.childSessionIds = meta.child_sessions.filter((c: unknown): c is string => typeof c === 'string' && !!c && !isUnsafeObjectKey(c));
 }
+const links = vibeStartLinks(meta, metaJsonPath);
+if (links?.startedBy) { out.startedBySessionId = links.startedBy; }
+if (links && links.started.length > 0) { out.startedSessionIds = links.started; }
 return out;
 }
 

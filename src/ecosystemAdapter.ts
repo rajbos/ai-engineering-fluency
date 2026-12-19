@@ -73,8 +73,11 @@ export interface IEcosystemAdapter {
 	/** Stat the backing file for this session (handles virtual DB paths). */
 	stat(sessionFile: string): Promise<fsModule.Stats>;
 
-	/** Get token counts for the session. actualTokens equals tokens (no separate real-API tracking). */
-	getTokens(sessionFile: string): Promise<{ tokens: number; thinkingTokens: number; actualTokens: number }>;
+	/**
+	 * Get token counts for the session. actualTokens equals tokens (no separate real-API tracking).
+	 * `compactionCount`: automatic context compactions, when the adapter's logs record them.
+	 */
+	getTokens(sessionFile: string): Promise<{ tokens: number; thinkingTokens: number; actualTokens: number; compactionCount?: number }>;
 
 	/** Count user interactions in the session. */
 	countInteractions(sessionFile: string): Promise<number>;
@@ -138,7 +141,8 @@ export interface IEcosystemAdapter {
 	 *
 	 * Implement this when the adapter's data source contains per-request timestamps
 	 * (e.g. a database with a `created_at` column, or a JSON file with `requests[].timestamp`).
-	 * Adapters that do not implement this method fall back to the mtime date.
+	 * Adapters that do not implement this method fall back to the mtime date; so does an
+	 * empty record, for sessions the adapter has no per-day attribution for.
 	 */
 	getDailyFractions?(sessionFile: string): Promise<Record<string, number>>;
 

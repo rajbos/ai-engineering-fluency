@@ -84,7 +84,8 @@ export async function resolveLatestChildFiles(
 	const files = new Map<string, string>();
 	await Promise.all(records.map(async record => {
 		const child = record.children[0];
-		if (!child || sessionsById.has(child.sessionId) || sessionsById.has(child.sessionId.toLowerCase())) { return; }
+		// A child whose record names its file (Vibe) needs no lookup; latestProjectChild uses it.
+		if (!child || child.sessionFile || sessionsById.has(child.sessionId) || sessionsById.has(child.sessionId.toLowerCase())) { return; }
 		const file = copilotSessionEventsPath(child.sessionId, home);
 		try {
 			await fs.promises.access(file);
@@ -99,7 +100,7 @@ export function latestProjectChild(record: CopilotProjectRecord, deps: Pick<Copi
 	const child = record.children[0];
 	if (!child) { return undefined; }
 	const analysed = deps.sessionsById.get(child.sessionId) ?? deps.sessionsById.get(child.sessionId.toLowerCase());
-	const sessionFile = analysed?.file ?? deps.childFiles?.get(child.sessionId);
+	const sessionFile = analysed?.file ?? deps.childFiles?.get(child.sessionId) ?? child.sessionFile;
 	return {
 		uuid: child.sessionId,
 		name: child.title || analysed?.sessionData.title || child.sessionId,
@@ -160,6 +161,7 @@ export function buildCopilotProjectInsight(record: CopilotProjectRecord, deps: C
 		handoffs: record.handoffs,
 		activeSubscriptions: record.activeSubscriptions,
 		...(latestChild ? { latestChild } : {}),
+		...(record.source ? { source: record.source } : {}),
 	};
 }
 

@@ -18,7 +18,7 @@ import type { CopilotProjectInsight, SessionPeriodSliceInfo, SessionRelationRef,
 
 // ── Recent Sessions rows ───────────────────────────────────────────────────
 
-type ProjectRef = { role: 'coordinator' | 'child'; name: string; id: string };
+type ProjectRef = { role: 'coordinator' | 'child'; name: string; id: string; vibe: boolean };
 
 /** The row's project membership, validated (rows come from the host payload). */
 export function sessionProject(s: TodaySessionSummary): ProjectRef | null {
@@ -26,7 +26,7 @@ export function sessionProject(s: TodaySessionSummary): ProjectRef | null {
 	if (!p || typeof p !== 'object') { return null; }
 	if ((p.role !== 'coordinator' && p.role !== 'child') || typeof p.projectName !== 'string' || !p.projectName) { return null; }
 	if (typeof p.projectSessionId !== 'string' || !p.projectSessionId) { return null; }
-	return { role: p.role, name: p.projectName, id: p.projectSessionId };
+	return { role: p.role, name: p.projectName, id: p.projectSessionId, vibe: p.source === 'mistralvibe' };
 }
 
 const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
@@ -72,8 +72,8 @@ export function projectBadgeHtml(s: TodaySessionSummary): string {
 	if (!project) { return ''; }
 	const slice = sessionPeriodSlice(s);
 	const base = project.role === 'coordinator'
-		? localizeFormat('usage.sessions.project.coordinatorTooltip', project.name)
-		: localizeFormat('usage.sessions.project.childTooltip', project.name);
+		? localizeFormat(project.vibe ? 'usage.sessions.project.vibeCoordinatorTooltip' : 'usage.sessions.project.coordinatorTooltip', project.name)
+		: localizeFormat(project.vibe ? 'usage.sessions.project.vibeChildTooltip' : 'usage.sessions.project.childTooltip', project.name);
 	const title = slice ? `${base} ${sliceTooltip(slice)}` : base;
 	const label = project.role === 'coordinator'
 		? `📁 ${localize('usage.sessions.project.label')}`
@@ -176,6 +176,7 @@ export function sanitizeCopilotProject(value: unknown): CopilotProjectInsight | 
 		handoffs: num(p.handoffs),
 		activeSubscriptions: num(p.activeSubscriptions),
 		...(latestChild ? { latestChild } : {}),
+		...(p.source === 'mistralvibe' ? { source: 'mistralvibe' as const } : {}),
 	};
 }
 
@@ -188,6 +189,11 @@ const OPEN_BUTTON_STYLE = 'font-size:11px; padding:0; border:none; background:no
 function openLink(file: string | undefined, label: string, title?: string): string {
 	if (!file) { return escapeHtml(label); }
 	return `<button type="button" class="copilot-project-open-session" data-file="${escapeHtml(file)}" title="${escapeHtml(title ?? localize('usage.skillSuggestions.openSessionTooltip'))}" style="${OPEN_BUTTON_STYLE}">${escapeHtml(label)}</button>`;
+}
+
+/** A small "Mistral Vibe" tag after a Vibe coordinator's name; empty for Copilot app Projects. */
+function sourceTagHtml(p: CopilotProjectInsight): string {
+	return p.source === 'mistralvibe' ? ` <span class="copilot-project-source" style="${BADGE_STYLE}">${escapeHtml(localize('usage.copilotProjects.vibeTag'))}</span>` : '';
 }
 
 function timeOf(iso: string | null | undefined): number | null {
@@ -204,7 +210,7 @@ function columns(projects: readonly CopilotProjectInsight[]): DataTableColumn<Co
 	// Hidden while no project recorded one, rather than a column of zeros.
 	const noCompactions = projects.every(p => p.compactions === 0 && p.childCompactions === 0);
 	return [
-		{ id: 'name', label: localize('usage.copilotProjects.column.name'), className: 'data-table-wrap-anywhere', sortValue: p => p.name, render: p => ({ html: openLink(p.sessionFile, p.archived ? `${p.name} (${localize('usage.copilotProjects.archived')})` : p.name) }) },
+		{ id: 'name', label: localize('usage.copilotProjects.column.name'), className: 'data-table-wrap-anywhere', sortValue: p => p.name, render: p => ({ html: `${openLink(p.sessionFile, p.archived ? `${p.name} (${localize('usage.copilotProjects.archived')})` : p.name)}${sourceTagHtml(p)}` }) },
 		{ id: 'lastActivity', label: localize('usage.copilotProjects.column.lastActivity'), sortValue: p => timeOf(p.lastActivity), firstSortDirection: 'desc', render: p => { const t = timeOf(p.lastActivity); return t === null ? '—' : formatAbsoluteDate(t); } },
 		{ id: 'activeDays', label: localize('usage.copilotProjects.column.activeDays'), align: 'right', sortValue: p => p.activeDays, firstSortDirection: 'desc', render: p => ({ html: p.spanMs ? `<span title="${escapeHtml(localizeFormat('usage.copilotProjects.spanTooltip', formatDurationShort(p.spanMs)))}">${p.activeDays}</span>` : String(p.activeDays) }) },
 		{ id: 'interactions', label: localize('usage.copilotProjects.column.turns'), align: 'right', sortValue: p => p.interactions, firstSortDirection: 'desc', render: p => formatNumber(p.interactions) },

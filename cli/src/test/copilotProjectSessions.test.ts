@@ -9,7 +9,7 @@ import * as path from 'path';
 
 import { calculateUsageAnalysisStats } from '../helpers';
 import { disableCache } from '../cliCache';
-import { dailyRollupsFromCliData, emptyCopilotProjectSources, hasCopilotCliSessionId } from '../copilotProjectSessions';
+import { dailyRollupsFromCliData, emptyCopilotProjectSources, hasCopilotCliSessionId, hasProjectSessionId } from '../copilotProjectSessions';
 import type { CopilotProjectMembership, CopilotProjectRecord } from '../../../src/types';
 
 // HOME/USERPROFILE point at a scratch dir, so nothing reads the developer's real ~/.copilot stores.
@@ -102,4 +102,56 @@ test('usageRecordsSplitTheTotal: the records\' day split is kept when they accou
 	assert.equal(usageRecordsSplitTheTotal(scan, 10_050), true, 'within rounding');
 	assert.equal(usageRecordsSplitTheTotal(scan, 40_000), false, 'records covering a quarter would misplace the rest');
 	assert.equal(usageRecordsSplitTheTotal({ dailyActualTokens: {} }, 10_000), false);
+});
+
+// ── Mistral Vibe desktop coordinators (src/vibeProjects.ts) ──────────────────
+
+const VIBE_COORD = 'b0000000-0000-4000-8000-0000000000c1';
+const VIBE_CHILD = 'b0000000-0000-4000-8000-0000000000c2';
+
+/** A synthetic Vibe unified-store session with entries on the given local-noon dates. */
+function writeVibeSession(vibeHome: string, id: string, meta: Record<string, unknown>, days: Date[], tokens: number): string {
+	const dir = path.join(vibeHome, 'logs', 'session', 'unified', id);
+	fs.mkdirSync(path.join(dir, 'journal'), { recursive: true });
+	fs.mkdirSync(path.join(dir, 'chunks'));
+	fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({ session_id: id, config: { active_model: 'mistral-medium-3-5' }, start_time: days[0].toISOString(), end_time: days[days.length - 1].toISOString(), ...meta }));
+	const entries = days.flatMap((at, n) => [
+		{ id: `${id}-u${n}`, type: 'message', role: 'user', source: 'turn_start', createdAt: at.getTime(), content: [{ type: 'text', text: `turn ${n}` }] },
+		{ id: `${id}-a${n}`, type: 'message', role: 'assistant', source: 'harness', createdAt: at.getTime() + 1000, content: [{ type: 'text', text: 'done' }] },
+	]);
+	fs.writeFileSync(path.join(dir, 'chunks', 'c1.json'), JSON.stringify(entries));
+	const usage = { inputTokens: tokens - 100, outputTokens: 100, cachedInputTokens: 0, totalTokens: tokens };
+	fs.writeFileSync(path.join(dir, 'journal', '0000000000000001.jsonl'), JSON.stringify({ type: 'projection_delta', payload: { delta: [{ op: 'set_envelope', state: { session: { contextUsage: usage } } }] } }) + '\n');
+	return path.join(dir, 'meta.json');
+}
+
+test('calculateUsageAnalysisStats: a Vibe desktop coordinator shows only today\'s slice and links its child', async () => {
+	disableCache();
+	const vibeHome = path.join(fakeHome, '.vibe');
+	const previous = process.env.VIBE_HOME;
+	process.env.VIBE_HOME = vibeHome;
+	try {
+		const today = new Date(); today.setHours(12, 0, 0, 0);
+		const earlier = new Date(today.getTime() - 10 * 86_400_000);
+		const coord = writeVibeSession(vibeHome, VIBE_COORD, { title: 'Vibe plan', started_session_ids: [VIBE_CHILD] }, [earlier, today], 10_000);
+		const child = writeVibeSession(vibeHome, VIBE_CHILD, { title: 'Vibe child', started_by_session_id: VIBE_COORD }, [today], 2_000);
+		assert.equal(hasProjectSessionId(coord), true);
+
+		const stats = await calculateUsageAnalysisStats([coord, child]);
+		const row = stats.todaySessions?.find(r => r.filePath === coord);
+		assert.ok(row, 'the coordinator is listed today');
+		assert.equal(row.interactions, 1, 'only today\'s turn');
+		assert.equal(row.totalTokens, 5_000, 'half the coordinator\'s tokens: one of its two active days');
+		assert.deepEqual(row.project, { role: 'coordinator', projectSessionId: VIBE_COORD, projectName: 'Vibe plan', source: 'mistralvibe' });
+		assert.equal(row.latestChild?.sessionFile, child);
+		assert.equal(row.periodSlice?.lifetimeActiveDays, 2);
+		const childRow = stats.todaySessions?.find(r => r.filePath === child);
+		assert.equal(childRow?.project?.role, 'child');
+		const project = stats.copilotProjects?.find(p => p.source === 'mistralvibe');
+		assert.equal(project?.name, 'Vibe plan');
+		assert.equal(project?.childCount, 1);
+		assert.equal(project?.activeDays, 2);
+	} finally {
+		if (previous === undefined) { delete process.env.VIBE_HOME; } else { process.env.VIBE_HOME = previous; }
+	}
 });
