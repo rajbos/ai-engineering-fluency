@@ -255,8 +255,18 @@ test('mixed transcript: unrecorded calls keep their estimate and the session is 
 		// the analyzer's reconciliation leaves the recorded model's counts untouched.
 		const usage = await new AntigravityAdapter(da, countChars).getModelUsage(file);
 		assert.deepEqual(usage['gemini-helium-high'], { inputTokens: 1000, outputTokens: 70, cachedReadTokens: 600, sessions: 0 });
-		assert.deepEqual(usage['unknown'], { inputTokens: 'hello there'.length, outputTokens: 'Hi! How can I help?'.length + 'greeting'.length, sessions: 0 });
+		assert.deepEqual(usage['unknown'], {
+			inputTokens: 'hello there'.length, outputTokens: 'Hi! How can I help?'.length + 'greeting'.length,
+			thinkingTokens: 'greeting'.length, sessions: 0,
+		});
 		assert.deepEqual(reconcileModelUsageToActualTokens(usage, tokens.tokens), usage);
+
+		// Usage Analysis summary = input + output + session thinkingTokens: thinking is already
+		// inside the unknown output, so it must not be added again.
+		assert.equal(tokens.thinkingTokens, 0);
+		const input = Object.values(usage).reduce((sum, u) => sum + u.inputTokens, 0);
+		const output = Object.values(usage).reduce((sum, u) => sum + u.outputTokens, 0);
+		assert.equal(computeSessionTotalTokens(input, output, tokens.thinkingTokens), tokens.tokens);
 	} finally { brain.cleanup(); }
 });
 

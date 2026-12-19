@@ -168,6 +168,15 @@ modelUsage[model].cachedReadTokens = (modelUsage[model].cachedReadTokens ?? 0) +
 }
 }
 
+/** Text estimate of a model response without counts: output includes the thinking. */
+function estimateUnrecordedResponse(
+entry: AntigravityEntry,
+estimateTokens: (text: string, model?: string) => number
+): { output: number; thinking: number } {
+const thinking = entry.thinking ? estimateTokens(entry.thinking) : 0;
+return { output: (entry.content ? estimateTokens(entry.content) : 0) + thinking, thinking };
+}
+
 /** Descriptor files are a few hundred bytes; anything far larger is not one. */
 const MAX_DESCRIPTOR_BYTES = 64 * 1024;
 
@@ -394,14 +403,17 @@ return { sessionId, userEntries, modelEntries, allEntries, parentSessionId };
  *
  * Thinking tokens are estimated from the thinking text of calls WITHOUT counts only.
  * Recorded calls carry no separate thinking count, and summaries add `thinkingTokens`
- * on top of output, so estimating them there would count thinking twice.
+ * on top of the per-model output, so estimating them there would count thinking twice.
+ * For the same reason a session that records counts reports `thinkingTokens: 0`: its
+ * estimated thinking is already inside `estimatedOutput` (and so inside the `unknown`
+ * model output), where `estimatedThinking` keeps it as a breakdown.
  *
  * `estimatedInput` / `estimatedOutput` (thinking included) split the estimated part.
  */
 async estimateTokensFromAntigravitySession(
 filePath: string,
 estimateTokens: (text: string, model?: string) => number
-): Promise<{ tokens: number; thinkingTokens: number; actual: boolean; estimatedInput: number; estimatedOutput: number }> {
+): Promise<{ tokens: number; thinkingTokens: number; actual: boolean; estimatedInput: number; estimatedOutput: number; estimatedThinking: number }> {
 const session = await this.readAntigravitySession(filePath);
 const sessionRecorded = session.modelEntries.some(hasReportedTokens);
 let reportedTotal = 0;
@@ -432,9 +444,9 @@ reportedTotal += t.input + t.output;
 turnReported = true;
 } else if (entry.type === 'PLANNER_RESPONSE') {
 turnUnreported = true;
-const thinking = entry.thinking ? estimateTokens(entry.thinking) : 0;
-thinkingTokens += thinking;
-estimatedOutput += (entry.content ? estimateTokens(entry.content) : 0) + thinking;
+const est = estimateUnrecordedResponse(entry, estimateTokens);
+thinkingTokens += est.thinking;
+estimatedOutput += est.output;
 }
 }
 closeTurn();
@@ -442,10 +454,12 @@ closeTurn();
 const estimated = estimatedInput + estimatedOutput;
 return {
 tokens: reportedTotal + estimated,
-thinkingTokens,
+// Older sessions keep reporting thinking separately, unchanged.
+thinkingTokens: sessionRecorded ? 0 : thinkingTokens,
 actual: sessionRecorded && estimated === 0,
 estimatedInput,
 estimatedOutput,
+estimatedThinking: thinkingTokens,
 };
 }
 
@@ -474,11 +488,13 @@ if (hasReportedTokens(entry)) { addReportedUsage(modelUsage, entry); }
 // A partly recorded session: the estimated part goes under `unknown`, so the per-model
 // sum equals the session total and reconciliation never scales the recorded counts.
 if (estimateTokens && Object.keys(modelUsage).length > 0) {
-const { estimatedInput, estimatedOutput } = await this.estimateTokensFromAntigravitySession(filePath, estimateTokens);
+const { estimatedInput, estimatedOutput, estimatedThinking } = await this.estimateTokensFromAntigravitySession(filePath, estimateTokens);
 if (estimatedInput + estimatedOutput > 0) {
 const unknown = modelUsage['unknown'] ?? { inputTokens: 0, outputTokens: 0, sessions: 0 };
 unknown.inputTokens += estimatedInput;
 unknown.outputTokens += estimatedOutput;
+// Breakdown only: a portion of outputTokens, like Gemini CLI's per-model thinkingTokens.
+if (estimatedThinking > 0) { unknown.thinkingTokens = (unknown.thinkingTokens ?? 0) + estimatedThinking; }
 modelUsage['unknown'] = unknown;
 }
 }
