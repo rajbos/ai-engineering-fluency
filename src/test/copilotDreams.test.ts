@@ -92,14 +92,42 @@ test('probeCopilotDreams: network errors and echoed tokens are redacted, never t
 	assert.ok(!report.includes(TOKEN), 'the report never contains the token');
 });
 
+test('probeCopilotDreams: a token hidden behind JSON escapes is redacted after parsing, in values and keys', async () => {
+	const escaped = `\\u0067${TOKEN.slice(1)}`;
+	const body = `{"summaries":[{"run_id":"r1","summary":"leak ${escaped}","${escaped}":"key"}],"next_page_token":null}`;
+	const { fn } = stubFetch([[/is_user_included=true/, () => jsonResponse(200, body)]]);
+	const result = await probeCopilotDreams({ token: TOKEN, fetchFn: fn });
+	assert.equal(result.userDreams.status, 200);
+	const run = result.userDreams.data?.summaries[0];
+	assert.equal(run?.summary, 'leak [REDACTED]');
+	assert.ok(!JSON.stringify(result).includes(TOKEN), 'no decoded token anywhere in the result');
+	const report = formatDreamsProbeReport(result, { tokenSource: 'test', generatedAt: new Date(0) });
+	assert.ok(!report.includes(TOKEN), 'the report never contains the decoded token');
+});
+
+test('probeCopilotDreams: a body that cannot be read keeps the status and reports the error', async () => {
+	const failing = () => {
+		const response = new Response('{}', { status: 200 });
+		Object.defineProperty(response, 'text', { value: () => Promise.reject(new Error(`stream reset ${TOKEN}`)) });
+		return response;
+	};
+	const { fn } = stubFetch([[/memory\/v0\/enabled$/, failing], [/is_user_included=true/, failing]]);
+	const result = await probeCopilotDreams({ token: TOKEN, fetchFn: fn });
+	for (const call of [result.memoryEnabled, result.userDreams]) {
+		assert.equal(call.status, 200);
+		assert.equal(call.data, undefined);
+		assert.match(call.error ?? '', /^Response body could not be read: stream reset \[REDACTED\]$/);
+	}
+});
+
 test('formatDreamsProbeReport: renders a run table and escapes table cells', async () => {
-	const run = { ...USER_RUN, summary: 'line one\nwith | pipe', task_outcome: { status: 'failed', failure_reason: 'model unavailable' } };
+	const run = { ...USER_RUN, summary: 'line one\nwith | pipe and \\ slash', task_outcome: { status: 'failed', failure_reason: 'model unavailable' } };
 	const { fn } = stubFetch([
 		[/is_user_included=true/, () => jsonResponse(200, { summaries: [run], next_page_token: 'n1', unavailable_repository_ids: [7], is_user_unavailable: false })],
 	]);
 	const result = await probeCopilotDreams({ token: TOKEN, fetchFn: fn });
 	const report = formatDreamsProbeReport(result, { tokenSource: 'VS Code', generatedAt: new Date(0) });
-	assert.match(report, /\| 2026-12-17T03:13:26Z \| user_memory_curation \| octocat \| completed \| no_change \| line one with \\\| pipe \| 0\/0\/0 \| failed: model unavailable \|/);
+	assert.match(report, /\| 2026-12-17T03:13:26Z \| user_memory_curation \| octocat \| completed \| no_change \| line one with \\\| pipe and \\\\ slash \| 0\/0\/0 \| failed: model unavailable \|/);
 	assert.match(report, /next_page_token: `n1`; unavailable_repository_ids: `\[7\]`/);
 	assert.match(report, /No github\.com repository is open/);
 });

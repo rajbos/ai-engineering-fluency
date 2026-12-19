@@ -169,7 +169,7 @@ function callLine(call: ProbeCall<unknown>): string {
 }
 
 function cell(value: unknown): string {
-	return value === undefined || value === null ? '' : String(value).replace(/[\r\n]+/g, ' ').replace(/\|/g, '\\|');
+	return value === undefined || value === null ? '' : String(value).replace(/[\r\n]+/g, ' ').replace(/\\/g, '\\\\').replace(/\|/g, '\\|');
 }
 
 function isRepoSlug(slug: string): boolean {
@@ -197,13 +197,39 @@ async function getJson<T>(url: string, headers: Record<string, string>, token: s
 	try {
 		const signal = typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(timeoutMs) : undefined;
 		const response = await fetchFn(url, { method: 'GET', headers, signal });
-		const text = redact(await response.text().catch(() => ''), token);
+		let raw: string;
+		try {
+			raw = await response.text();
+		} catch (readError) {
+			// Headers arrived but the body did not (timeout, dropped connection): keep the
+			// status, and say so, rather than reporting an empty successful read.
+			return { url, status: response.status, error: `Response body could not be read: ${redact(errorText(readError), token)}` };
+		}
+		const text = redact(raw, token);
 		if (!response.ok) { return { url, status: response.status, error: text.slice(0, 500) || undefined }; }
 		if (!text) { return { url, status: response.status }; }
-		try { return { url, status: response.status, data: JSON.parse(text) as T }; } catch { return { url, status: response.status, error: 'Response was not JSON.' }; }
+		let parsed: unknown;
+		try { parsed = JSON.parse(text); } catch { return { url, status: response.status, error: 'Response was not JSON.' }; }
+		// Redacting the raw text misses a token spelled with JSON escapes (`\u0067ho_…`), which
+		// JSON.parse turns back into the token itself; redact the decoded keys and values too.
+		return { url, status: response.status, data: redactDeep(parsed, token) as T };
 	} catch (error) {
-		return { url, error: redact(error instanceof Error ? error.message : String(error), token) };
+		return { url, error: redact(errorText(error), token) };
 	}
+}
+
+function errorText(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
+/** Redact the token from every decoded string value and object key. */
+function redactDeep(value: unknown, token: string): unknown {
+	if (typeof value === 'string') { return redact(value, token); }
+	if (Array.isArray(value)) { return value.map(item => redactDeep(item, token)); }
+	if (value && typeof value === 'object') {
+		return Object.fromEntries(Object.entries(value).map(([key, item]) => [redact(key, token), redactDeep(item, token)]));
+	}
+	return value;
 }
 
 function redact(text: string, token: string): string {
