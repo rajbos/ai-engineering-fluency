@@ -1,4 +1,4 @@
-# capture-screenshots.ps1
+﻿# capture-screenshots.ps1
 # Win32 screenshot capture helper — called by scripts/pre-release.js on Windows.
 # Launches a VS Code Extension Development Host with a throwaway user profile
 # (--user-data-dir) whose User settings point aiEngineeringFluency.sampleDataDirectory
@@ -30,7 +30,8 @@ $ErrorActionPreference = "Stop"
 
 # Resolve to absolute paths
 $ExtensionPath    = (Resolve-Path $ExtensionPath).Path
-$ImagesOutputPath = (Resolve-Path $ImagesOutputPath -ErrorAction SilentlyContinue)?.Path
+$resolvedImages   = Resolve-Path $ImagesOutputPath -ErrorAction SilentlyContinue
+$ImagesOutputPath = if ($resolvedImages) { $resolvedImages.Path } else { $null }
 if (-not $ImagesOutputPath) {
     $ImagesOutputPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath(
         (Join-Path $ExtensionPath "docs\images"))
