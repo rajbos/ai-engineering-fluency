@@ -72,7 +72,7 @@ The plugin shipped without a CLI binary for your OS. Two paths:
   is in `cli/dist/` and copies it into the plugin resources.
 * **Verify the resource is there**: unzip
   `build/distributions/ai-engineering-fluency-*.zip` and look for
-  `lib/<jar>!/cli-bundle/<os>/copilot-token-tracker[.exe]`.
+  `lib/<jar>!/cli-bundle/<os>/ai-engineering-fluency[.exe]`.
 
 ### "Webview shows a blank screen"
 

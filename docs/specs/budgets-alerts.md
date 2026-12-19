@@ -27,7 +27,7 @@ Out of scope for v1 (unchanged from the issue): hard enforcement/blocking of age
 
 - **Config sources**: VS Code settings `aiEngineeringFluency.budget.monthlyTokens` /
   `monthlyCostUsd` / `warningThresholdPct` (default 80) / `exceededThresholdPct`
-  (default 100); CLI config file `~/.copilot-token-tracker/cli-config.json`
+  (default 100); CLI config file `~/.ai-engineering-fluency/cli-config.json`
   (`budget` block, managed by `ai-engineering-fluency budget set|clear`).
 - **Computation**: `computeBudgetStatus(config, usage, deps?)` in `src/budgets.ts`.
   Pure; cost is priced with `src/modelPricing.json` at Copilot AI-Credit rates

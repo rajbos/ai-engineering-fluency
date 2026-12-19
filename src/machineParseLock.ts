@@ -6,8 +6,8 @@
  * `refresh_<cacheId>.lock` in `globalStorageUri`), but those locks live in per-host storage, so the
  * hosts never see each other and all parse everything at the same time.
  *
- * This module adds a lock every host can see, in `~/.copilot-token-tracker/locks/` (the directory
- * the CLI and desktop app already use for their cache), plus a small registry through which hosts
+ * This module adds a lock every host can see, in `~/.copilot-token-tracker/locks/` (the pre-rename
+ * data folder; it stays there so hosts on older versions still see the lock), plus a small registry through which hosts
  * advertise their published snapshot:
  *
  * - `session-parse.lock` — held by whichever host is doing a heavy parse right now. Another host's
@@ -29,6 +29,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { LEGACY_DATA_DIR_NAME } from './dataDir';
 import {
 	type FileLockOptions,
 	type LockOwner,
@@ -45,9 +46,15 @@ export const PARSE_LOCK_STALL_MS = 3 * 60 * 1000;
 /** Hard cap recorded by parse-lock holders, a backstop behind the progress check. */
 export const PARSE_LOCK_MAX_HOLD_MS = 45 * 60 * 1000;
 
-/** `~/.copilot-token-tracker/locks`, shared by every host on this machine for this OS user. */
+/**
+ * `~/.copilot-token-tracker/locks`, shared by every host on this machine for this OS user.
+ *
+ * Deliberately NOT under the renamed data folder (`~/.ai-engineering-fluency`, see dataDir.ts):
+ * hosts on older versions look only here, and a lock they cannot see would let two hosts parse at
+ * once. See docs/adr/CROSS-HOST-PARSE-COORDINATION.md, "Lock location after the rename".
+ */
 export function getMachineLockDir(homeDir: string = os.homedir()): string {
-	return path.join(homeDir, '.copilot-token-tracker', 'locks');
+	return path.join(homeDir, LEGACY_DATA_DIR_NAME, 'locks');
 }
 
 export function getMachineParseLockPath(lockDir: string = getMachineLockDir()): string {

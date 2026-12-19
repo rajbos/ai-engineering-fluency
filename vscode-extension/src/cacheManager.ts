@@ -38,7 +38,7 @@ export interface CacheManagerDeps {
 	onPeerClearDetected?: () => void;
 	// Machine-wide lock directory shared with the other VS Code edition and the desktop app (see
 	// src/machineParseLock.ts). Undefined disables cross-host coordination, which is what tests
-	// get by default so they never touch the real ~/.copilot-token-tracker.
+	// get by default so they never touch the real machine lock directory.
 	machineLockDir?: string;
 	// Lock identity and clock, injectable so tests can race two windows of one edition in one
 	// process and step time past the stall limits. Default: vscode.env.sessionId and Date.now.

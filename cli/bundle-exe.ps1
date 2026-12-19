@@ -9,7 +9,7 @@
       1. Build cli.js via esbuild (production mode)
       2. Generate a SEA preparation blob from the bundle
       3. Copy the current node.exe and inject the blob via postject
-    Output: cli/dist/copilot-token-tracker.exe
+    Output: cli/dist/ai-engineering-fluency.exe
 #>
 param(
     [switch] $SkipBuild   # skip the esbuild step (use existing dist/cli.js)
@@ -21,7 +21,7 @@ $ErrorActionPreference = 'Stop'
 $cliRoot  = $PSScriptRoot
 $distDir  = Join-Path $cliRoot 'dist'
 $seaBlob  = Join-Path $distDir 'sea-prep.blob'
-$exeName  = 'copilot-token-tracker.exe'
+$exeName  = 'ai-engineering-fluency.exe'
 $exePath  = Join-Path $distDir $exeName
 
 Write-Host "==> Bundling CLI as single executable" -ForegroundColor Cyan
