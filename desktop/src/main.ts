@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Tray, Menu, clipboard, ipcMain, nativeTheme, protocol, shell, utilityProcess } from 'electron';
+import { app, BrowserWindow, Tray, Menu, clipboard, ipcMain, nativeTheme, protocol, shell, utilityProcess, Notification } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
 import { randomBytes } from 'crypto';
@@ -9,7 +9,11 @@ import { panelReadiness, slotStateOf, type DataSlot, type PanelReadiness } from 
 import { handlePanelWindowOpen, openExternalIfAllowed, shouldBlockPanelNavigation } from './navigationPolicy';
 import { checkLocalPath, checkOpenFilePath, checkOpenFilePaths, collectConfigFilePaths, isFromWindowMainFrame, parseCopyText, parseInsightAction, parseRecentSessionsPeriod, parseWebviewMessage, type RecentSessionsPeriod } from './ipcGuards';
 import { readHostState, sanitizeDetailsSortSettings, sanitizeSessionColumnSettings, withDismissedTip, writeHostState, type HostState } from './hostState';
-import { insightCommandTarget, usageTabMessage } from './insightCommands';
+import { canDeliverUsageTabImmediately, insightCommandTarget, usageTabMessage } from './insightCommands';
+import { countUnknownToolNotificationLaunch, shouldShowUnknownToolNotification, UNKNOWN_TOOL_NOTIFICATION_MIN_OPEN_COUNT, UNKNOWN_TOOLS_SECTION_ANCHOR } from './unknownToolNotifications';
+import { createUnknownToolNotifier } from './unknownToolNotifier';
+import { getUnknownToolNames } from '../../src/utils/toolUtils';
+import toolNamesData from '../../src/toolNames.json';
 import { SHARE_TEXT, parsePngDataUrl, saveShareCard, shareUrlFor } from './shareCard';
 import { applyInsightAction } from '../../src/insightsEngine';
 import { checkForUpdates, getUpdateState, installUpdate, startUpdateChecks } from './updater';
@@ -50,6 +54,11 @@ import { getEditorIconByName } from '../../src/editorIcons';
 import { resolvedLocale } from '../../cli/src/l10n';
 import { beginMachineParse } from '../../src/machineParseLock';
 import type { LockOwner } from '../../src/fileLock';
+
+const showUnknownToolNotification = createUnknownToolNotifier({
+    isSupported: () => Notification.isSupported(),
+    create: options => new Notification(options),
+});
 
 // In dev mode use a local userData directory so cache files never conflict
 // between hot-reload restarts (the default %APPDATA%\Electron is shared with
@@ -119,6 +128,8 @@ let mainWindow: BrowserWindow | null = null;
 let aboutWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let currentPanel: PanelId = 'details';
+let pendingUsageNavigation: { tab: string; anchor?: string } | undefined;
+let usagePageReady = false;
 let cachedStats: DetailedStats | null = null;
 let cachedSessionFiles: string[] | null = null;
 let cachedUsageStats: UsageAnalysisStats | null = null;
@@ -354,7 +365,12 @@ async function loadStats(): Promise<DetailedStats> {
 }
 
 function getUsageStats(): Promise<UsageAnalysisStats> {
-    return shareInFlight('usage', loadUsageStats);
+    return shareInFlight('usage', loadUsageStats).then(stats => {
+        countUnknownToolLaunch();
+        // A later successful load retries after a failed or cancelled startup walk.
+        void maybeShowUnknownToolsNotification(stats);
+        return stats;
+    });
 }
 
 async function loadUsageStats(): Promise<UsageAnalysisStats> {
@@ -796,6 +812,8 @@ function setDisplaySetting(key: keyof DisplaySettings, enabled: boolean): void {
 // ---------------------------------------------------------------------------
 
 let hostState: HostState | null = null;
+let unknownToolLaunchCounted = false;
+let unknownToolNotificationInFlight = false;
 
 function hostStatePath(): string { return path.join(app.getPath('userData'), 'view-state.json'); }
 
@@ -1106,6 +1124,11 @@ function createWindow(): BrowserWindow {
     win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(buildLoadingHtml()));
 
     win.once('ready-to-show', () => win.show());
+    win.webContents.on('did-start-loading', () => { usagePageReady = false; });
+    win.webContents.on('did-finish-load', () => {
+        usagePageReady = !win.webContents.isLoading() && win.webContents.getURL() === panelPageUrl('usage');
+        flushPendingUsageNavigation();
+    });
 
     // Prevent navigating away from the app (e.g. if a link is clicked). Only http/https
     // links reach the OS browser (DK-03, navigationPolicy.ts); other schemes are dropped.
@@ -1191,11 +1214,44 @@ function showAboutWindow(): void {
 }
 
 function showPanel(panel: PanelId): void {
+    if (panel !== 'usage') { pendingUsageNavigation = undefined; }
     currentPanel = panel;
     if (!mainWindow) { return; }
     mainWindow.show();
     mainWindow.focus();
     navigateToPanel(panel);
+}
+
+/** Open Usage Analysis on the Tools tab, preserving a deep link while its page loads. */
+function showUsageAnalysisOnToolsTab(anchor: string): void {
+    // Queue before showing: showing a hidden Usage page can start a reload.
+    pendingUsageNavigation = { tab: 'tools', anchor };
+    const win = mainWindow;
+    if (win && !win.isDestroyed() && canDeliverUsageTabImmediately({
+        currentPanel,
+        url: win.webContents.getURL(),
+        expectedUrl: panelPageUrl('usage'),
+        visible: win.isVisible(),
+        ready: usagePageReady,
+        loading: win.webContents.isLoading(),
+    })) {
+        win.show();
+        win.focus();
+        flushPendingUsageNavigation();
+        return;
+    }
+    showPanel('usage');
+}
+
+/** Deliver a pending tab switch after the Usage Analysis page and its message listener exist. */
+function flushPendingUsageNavigation(): void {
+    const pending = pendingUsageNavigation;
+    const win = mainWindow;
+    if (!pending || !win || win.isDestroyed() || currentPanel !== 'usage'
+        || !usagePageReady || win.webContents.isLoading()
+        || win.webContents.getURL() !== panelPageUrl('usage')) { return; }
+    win.webContents.send('host-message', usageTabMessage({ kind: 'usageTab', tab: pending.tab, anchor: pending.anchor }));
+    pendingUsageNavigation = undefined;
 }
 
 /**
@@ -1211,6 +1267,8 @@ let navigationGeneration = 0;
 
 function navigateToPanel(panel: PanelId): void {
     if (!mainWindow || mainWindow.isDestroyed()) { return; }
+    if (panel !== 'usage') { pendingUsageNavigation = undefined; }
+    usagePageReady = false;
     const win = mainWindow;
     const generation = ++navigationGeneration;
     const isCurrent = () => generation === navigationGeneration && currentPanel === panel && !win.isDestroyed();
@@ -1366,6 +1424,48 @@ function currentTrayStatus() {
 /** Repaints the tray's usage line and tooltip after the stats change. */
 function refreshTrayStatus(): void {
     if (tray) { updateTrayMenu(tray); }
+}
+
+/** Count this launch once, before any startup walk can fail or be cancelled. */
+function countUnknownToolLaunch(): void {
+    if (unknownToolLaunchCounted) { return; }
+    unknownToolLaunchCounted = true;
+    const state = getHostState();
+    const next = countUnknownToolNotificationLaunch({
+        openCount: state.unknownMcpOpenCount,
+        dismissedVersion: state.unknownMcpDismissedVersion,
+    }, app.getVersion());
+    if (next.openCount !== state.unknownMcpOpenCount) {
+        updateHostState({ unknownMcpOpenCount: next.openCount });
+    }
+}
+
+/** Offer to report tool/MCP ids missing friendly names after a successful usage load. */
+async function maybeShowUnknownToolsNotification(stats: UsageAnalysisStats): Promise<void> {
+    countUnknownToolLaunch();
+    if (unknownToolNotificationInFlight) { return; }
+    try {
+        const state = getHostState();
+        const version = app.getVersion();
+        if (state.unknownMcpDismissedVersion === version || state.unknownMcpOpenCount < UNKNOWN_TOOL_NOTIFICATION_MIN_OPEN_COUNT) { return; }
+        const unknownTools = getUnknownToolNames(stats, toolNamesData as Record<string, string>, []);
+        if (!shouldShowUnknownToolNotification({
+            openCount: state.unknownMcpOpenCount,
+            dismissedVersion: state.unknownMcpDismissedVersion,
+        }, version, unknownTools.length)) { return; }
+        unknownToolNotificationInFlight = true;
+        try {
+            const shown = await showUnknownToolNotification(unknownTools.length, {
+                iconPath: resolveAppIcon,
+                onOpen: () => { showUsageAnalysisOnToolsTab(UNKNOWN_TOOLS_SECTION_ANCHOR); },
+            });
+            if (shown) { updateHostState({ unknownMcpDismissedVersion: version }); }
+        } finally {
+            unknownToolNotificationInFlight = false;
+        }
+    } catch {
+        // A failed delivery is retryable on the next successful usage load.
+    }
 }
 
 function updateTrayMenu(t: Tray): void {
@@ -1842,6 +1942,7 @@ app.on('second-instance', () => {
 
 app.whenReady().then(async () => {
     if (!hasInstanceLock) { return; }
+    countUnknownToolLaunch();
 
     // Set the AppUserModelID early so Windows shows our taskbar icon/identity.
     if (process.platform === 'win32') {
@@ -1893,7 +1994,9 @@ app.whenReady().then(async () => {
         // A panel opened on held data swaps the fresh data in itself (reloadVisiblePanelQuietly).
         if (!openedOnHeld) { navigateToPanel(currentPanel); }
         return getUsageStats();
-    }).then(() => savePanelSnapshot())
+    }).then(async () => {
+        await savePanelSnapshot();
+    })
         .catch(() => { /* surfaced per-panel via the error page */ })
         // Deferred so the first minute after launch stays fully responsive.
         .finally(() => { setTimeout(() => { void warmChartData(); }, CHART_WARM_DELAY_MS).unref(); });

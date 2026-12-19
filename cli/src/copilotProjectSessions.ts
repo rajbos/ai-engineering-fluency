@@ -23,6 +23,7 @@ import { mergeTaskCategoryCost } from '../../src/taskCategoryCost';
 import { calculateEstimatedCost, NANO_AIU_TO_DOLLARS } from '../../src/tokenEstimation';
 import type { CopilotProjectInsight, CopilotProjectMembership, CopilotProjectRecord, DailyRollupEntry, ModelPricing, ModelUsage, SessionFileCache, SessionUsageAnalysis, TodaySessionSummary, UsageAnalysisPeriod } from '../../src/types';
 import { mergeUsageAnalysis } from '../../src/usageAnalysis';
+import { accumulateToolCallsByEditor } from '../../src/toolCallsByEditor';
 import type { SessionData } from './analysis';
 
 /** Copilot app Projects from data.db; empty when the app is not installed. */
@@ -263,6 +264,7 @@ export function projectSliceRow(
 function mergeProjectSlice(
 	file: string, sliced: SessionFileCache, editor: string, period: UsageAnalysisPeriod,
 	modelPricing: { [key: string]: ModelPricing }, countDelegation: boolean, lifetime: SessionFileCache,
+	toolCallsByEditor?: Map<string, Map<string, number>>,
 ): { counted: boolean; delegation: boolean } {
 	const tokens = (sliced.actualTokens ?? 0) > 0 ? sliced.actualTokens! : sliced.tokens;
 	const eligibility = sliceCountsInPeriod(sliced, lifetime, file);
@@ -271,6 +273,9 @@ function mergeProjectSlice(
 	const analysis = sliced.usageAnalysis!;
 	const attribution = resolveSessionTaskAttribution(analysis);
 	mergeUsageAnalysis(period, analysis, editor);
+	if (countDelegation && toolCallsByEditor) {
+		accumulateToolCallsByEditor(toolCallsByEditor, analysis, editor);
+	}
 	mergeTaskCategoryCost(period, {
 		tokens, modelUsage: sliced.modelUsage,
 		taskCategory: attribution.taskCategory, taskCategoryShares: attribution.taskCategoryShares,
@@ -289,6 +294,7 @@ function mergeProjectSlice(
  */
 export function mergeProjectSessionIntoPeriods(
 	file: string, cache: SessionFileCache, editor: string, periods: CliProjectPeriods, modelPricing: { [key: string]: ModelPricing },
+	toolCallsByEditor?: Map<string, Map<string, number>>,
 ): { countedInLast30: boolean; delegations: number } {
 	let countedInLast30 = false;
 	let delegations = 0;
@@ -296,7 +302,7 @@ export function mergeProjectSessionIntoPeriods(
 		const slice = sliceSessionToWindow(cache, window);
 		if (!slice) { continue; }
 		const last30 = key === 'last30Days';
-		const merged = mergeProjectSlice(file, sessionDataForSlice(cache, slice), editor, period, modelPricing, last30, cache);
+		const merged = mergeProjectSlice(file, sessionDataForSlice(cache, slice), editor, period, modelPricing, last30, cache, toolCallsByEditor);
 		if (last30 && merged.counted) { countedInLast30 = true; }
 		if (merged.delegation) { delegations++; }
 	}
@@ -314,6 +320,8 @@ export interface CliProjectStats {
 	multiAgentRows: { sessionFile: string; dayKey: string }[];
 	/** Day keys of Delegation sessions counted in the last 30 days (the daily Agentic trend). */
 	delegationDayKeys: string[];
+	/** Optional per-tool/editor accumulator filled from the same last-30-days Project slices. */
+	toolCallsByEditor?: Map<string, Map<string, number>>;
 	/** Latest children last used before the analysis window (see `resolveLatestChildFiles`); set after reading. */
 	childFiles?: Map<string, string>;
 }
@@ -375,7 +383,7 @@ export function addProjectSessionToStats(session: CliParsedSession, stats: CliPr
 		activityKey: dayKey, interactions: data.interactions, value: todayRow ?? rowFor({ startKey: dayKey }) ?? rowFor({ startKey: '' })!,
 		valueForWindow: startKey => { const row = rowFor({ startKey }); return row ? { value: row, interactions: row.interactions } : null; },
 	});
-	const merged = mergeProjectSessionIntoPeriods(file, cache, editor, stats.periods, modelPricing);
+	const merged = mergeProjectSessionIntoPeriods(file, cache, editor, stats.periods, modelPricing, stats.toolCallsByEditor);
 	if (merged.countedInLast30) { stats.multiAgentRows.push({ sessionFile: file, dayKey }); }
 	for (let i = 0; i < merged.delegations; i++) { stats.delegationDayKeys.push(dayKey); }
 	return true;
