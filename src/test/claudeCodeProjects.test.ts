@@ -38,7 +38,10 @@ test('parseClaudeDesktopSessionRecord: reads the link and both transcript ids, i
 		isArchived: true, spawnedFrom: { sessionId: 'local_root', taskId: 't1', sideSession: true },
 	})));
 	assert.ok(r);
-	assert.deepEqual(r.cliSessionIds, [CHILD_A_CLI, CHILD_B_CLI], 'lowercased, both transcripts');
+	assert.deepEqual(r.cliSessionIds, [CHILD_B_CLI, CHILD_A_CLI], 'lowercased, both transcripts, the one the latest reply went to first');
+	const outOfRange = parseClaudeDesktopSessionRecord(JSON.stringify(meta('far', ROOT_CLI, { createdAt: 9e15, lastActivityAt: 'not a date' })));
+	assert.equal(outOfRange?.createdAt, null, 'a number outside the Date range is skipped, not thrown');
+	assert.equal(outOfRange?.lastActivity, null);
 	assert.equal(r.parentSessionId, 'local_root');
 	assert.equal(r.lastActivity, '2026-12-02T10:00:00.000Z');
 	assert.equal(r.archived, true);

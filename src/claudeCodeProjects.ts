@@ -40,7 +40,10 @@ export const UNTITLED_CLAUDE_PROJECT_NAME = 'Claude Code project';
 export interface ClaudeDesktopSessionRecord {
 	/** The app's own id (`local_<uuid>`), which `spawnedFrom.sessionId` refers to. */
 	sessionId: string;
-	/** Transcript UUIDs of the session: `cliSessionId`, plus `lastAssistantCliSessionId` when it differs. */
+	/**
+	 * Transcript UUIDs of the session, primary first: `lastAssistantCliSessionId` (the transcript the
+	 * latest reply went to), then `cliSessionId` when it differs. Every id maps to the membership.
+	 */
 	cliSessionIds: string[];
 	title: string | null;
 	/** ISO timestamps. */
@@ -71,9 +74,10 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const str = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
 
 function isoFrom(value: unknown): string | null {
-	if (typeof value === 'number' && Number.isFinite(value) && value > 0) { return new Date(value).toISOString(); }
-	if (typeof value === 'string' && !Number.isNaN(Date.parse(value))) { return new Date(value).toISOString(); }
-	return null;
+	if ((typeof value !== 'number' || !(value > 0)) && typeof value !== 'string') { return null; }
+	// A finite number can still lie outside the Date range, where toISOString() throws.
+	const date = new Date(value);
+	return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
 /** One session-metadata file's text as a record, or null when it is not one. */
@@ -83,7 +87,7 @@ export function parseClaudeDesktopSessionRecord(text: string): ClaudeDesktopSess
 	if (!raw || typeof raw !== 'object') { return null; }
 	const sessionId = str(raw.sessionId);
 	if (!sessionId) { return null; }
-	const cliSessionIds = [...new Set([str(raw.cliSessionId), str(raw.lastAssistantCliSessionId)]
+	const cliSessionIds = [...new Set([str(raw.lastAssistantCliSessionId), str(raw.cliSessionId)]
 		.filter((id): id is string => !!id && UUID_RE.test(id))
 		.map(id => id.toLowerCase()))];
 	const spawnedFrom = raw.spawnedFrom as Record<string, unknown> | null | undefined;
