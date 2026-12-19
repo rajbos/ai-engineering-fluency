@@ -323,6 +323,24 @@ test('imported rollups at the 99% boundary are scaled to the session, through da
 	assert.ok(Math.abs(Object.values(daily.dailyExactCostDollars ?? {}).reduce((s, c) => s + c, 0) - 0.1) < 1e-12, 'daily charges add up to $0.10');
 });
 
+test('import to CLI rollups and periods: rollups that date no turns still carry the session\'s turns', async () => {
+	const { convertExtensionSessionEntry } = await import('../../../src/extensionSessionCache');
+	const { aggregateIntoPeriod, createEmptyPeriodStats } = await import('../analysis');
+	const day = (tokens: number) => ({ tokens, actualTokens: tokens, thinkingTokens: 0, interactions: 0, modelUsage: { m: { inputTokens: tokens, outputTokens: 0, sessions: 0 } } });
+	const { data } = convertExtensionSessionEntry({
+		tokens: 1000, actualTokens: 1000, thinkingTokens: 0, interactions: 3, mtime: 1, size: 1,
+		modelUsage: { m: { inputTokens: 1000, outputTokens: 0, sessions: 0 } },
+		usageAnalysis: {} as never,
+		dailyRollups: { '2026-12-01': day(900), '2026-12-02': day(100) },
+	} as never, new Date(2026, 11, 20, 12));
+	const rollups = dailyRollupsFromCliData(data);
+	assert.equal(Object.values(rollups).reduce((sum, r) => sum + r.interactions, 0), 3, 'three turns, not 0');
+	const period = createEmptyPeriodStats();
+	aggregateIntoPeriod(period, { ...data, file: 'x.jsonl', editorSource: 'Copilot CLI', lastModified: new Date() } as never, 1, undefined, { dailyRollups: rollups, useDailyModelUsage: true });
+	assert.equal(period.sessions, 1);
+	assert.equal(period.avgInteractionsPerSession, 3);
+});
+
 test('import to project-slice rollups: imported turns never add up to more than the session\'s', async () => {
 	const { convertExtensionSessionEntry } = await import('../../../src/extensionSessionCache');
 	const usage = { m: { inputTokens: 450, outputTokens: 50, sessions: 0 } };

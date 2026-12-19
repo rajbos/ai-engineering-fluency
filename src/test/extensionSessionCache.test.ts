@@ -383,6 +383,18 @@ test('reconcileDailyRollups: scaled model fields add up to each day and to the s
 	assert.equal(days.reduce((s, d) => s + d.modelUsage.m.inputTokens + d.modelUsage.m.outputTokens, 0), 1_000, 'not 1,002');
 });
 
+test('an import whose rollups date no turns still places every turn, in the retained rollups too', () => {
+	const rollups = {
+		'2026-11-01': { tokens: 900, actualTokens: 900, thinkingTokens: 0, interactions: 0, modelUsage: { m: { inputTokens: 900, outputTokens: 0, sessions: 0 } } },
+		'2026-11-02': { tokens: 100, actualTokens: 100, thinkingTokens: 0, interactions: 0, modelUsage: { m: { inputTokens: 100, outputTokens: 0, sessions: 0 } } },
+	};
+	const { data } = convertExtensionSessionEntry(entry({ actualTokens: 1_000, interactions: 3, copilotExactCostDollars: undefined, modelUsage: { m: { inputTokens: 1_000, outputTokens: 0, sessions: 0 } }, dailyRollups: rollups }), new Date(2026, 10, 20, 12));
+	assert.deepEqual(data.dailyInteractions, { '2026-11-01': 3 }, 'all three turns by the 90%/10% token share, in whole turns');
+	const retained = Object.values(data.dailyRollups ?? {}).reduce((sum, r) => sum + r.interactions, 0);
+	assert.equal(retained, 3, 'not 0');
+	assert.equal('dailyInteractions' in convertExtensionSessionEntry(entry({ interactions: 0 }), new Date()).data, false, 'a session without turns gets none per day');
+});
+
 test('an estimated import with only some turns dated still places every turn', () => {
 	const rollups = {
 		'2026-11-01': { tokens: 600, actualTokens: 0, thinkingTokens: 0, interactions: 1, modelUsage: { m: { inputTokens: 600, outputTokens: 0, sessions: 0 } } },

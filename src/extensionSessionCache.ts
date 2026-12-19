@@ -352,13 +352,14 @@ function importedDailySplit(rollups: unknown, actualTokens: number, interactions
 	// Charges that miss part of the session's exact cost are dropped, so the cost is spread by token share.
 	const dailyExactUsage = covered && !dailyChargesCoverSession(rollups as Record<string, DailyRollupEntry>, exactCostDollars) ? withoutCharges(covered) : covered;
 	const dailyFractions = dailyExactUsage ? exactDailyFractions(dailyExactUsage) : dailyFractionsFromRollups(rollups, lastModified);
-	// Turns the rollups date stay on their days; those they do not (a turn without a timestamp) are
-	// spread by the day fractions, so the days add up to the session's turns.
-	const dated = dailyInteractionsFromRollups(rollups, interactions);
-	const dailyInteractions = dated ? completeDailyTurns(dated, interactions, dailyFractions) : undefined;
+	// Turns the rollups date stay on their days; those they do not (a turn without a timestamp, or
+	// every turn when the rollups date none) are spread by the day fractions, so the days add up to
+	// the session's turns and the retained rollups never carry zero turns for a session that has some.
+	const dated = dailyInteractionsFromRollups(rollups, interactions) ?? {};
+	const dailyInteractions = completeDailyTurns(dated, interactions, dailyFractions);
 	return {
 		dailyFractions,
-		...(dailyInteractions && Object.keys(dailyInteractions).length > 0 ? { dailyInteractions } : {}),
+		...(Object.keys(dailyInteractions).length > 0 ? { dailyInteractions } : {}),
 		...(dailyExactUsage ? { dailyExactUsage } : {}),
 	};
 }
