@@ -9,6 +9,7 @@
  * it up to disk the way it does a dirty untitled file), and the token never appears in
  * the report or the log.
  */
+import type * as http from 'http';
 import * as https from 'https';
 import * as vscode from 'vscode';
 import { formatDreamsProbeReport, probeCopilotDreams, type DreamsProbeOptions, type DreamsProbeResult } from '../../../src/copilotDreams';
@@ -76,25 +77,39 @@ export function registerCopilotDreamsProbeCommand(context: vscode.ExtensionConte
 
 /**
  * A GET-only fetch over Node's `https.request`, the transport every other GitHub call in this
- * extension uses. The extension host's global fetch never answered these requests (both
- * routes timed out with no response), while `https.request` to the same hosts works.
+ * extension uses, including the budget call. The Response resolves when the headers arrive and
+ * streams the body, so a body that drops or stalls rejects `response.text()` and the probe still
+ * reports the status it got.
  */
 export const createRequestFetch = (requestFn: typeof https.request) => ((input: string | URL | Request, init?: RequestInit) => new Promise<Response>((resolve, reject) => {
 	const url = typeof input === 'string' || input instanceof URL ? new URL(input.toString()) : new URL(input.url);
 	const req = requestFn(url, { method: 'GET', headers: init?.headers as Record<string, string> | undefined, signal: init?.signal ?? undefined }, res => {
-		const chunks: Buffer[] = [];
-		res.on('data', (chunk: Buffer) => chunks.push(chunk));
-		res.on('error', reject);
-		res.on('end', () => {
-			const status = res.statusCode ?? 0;
-			// Response rejects a body for 1xx/204/205/304 statuses.
-			const body = [204, 205, 304].includes(status) || status < 200 ? null : Buffer.concat(chunks);
-			resolve(new Response(body, { status: status < 200 || status > 599 ? 502 : status, statusText: res.statusMessage }));
-		});
+		const status = res.statusCode ?? 0;
+		resolve(new Response(responseBody(res, status), { status: status < 200 || status > 599 ? 502 : status, statusText: res.statusMessage }));
 	});
 	req.on('error', reject);
 	req.end();
 })) as typeof fetch;
+
+/** The body as a stream that errors when the connection fails before the body ends. */
+function responseBody(res: http.IncomingMessage, status: number): ReadableStream<Uint8Array> | null {
+	// Response rejects a body for 1xx/204/205/304 statuses.
+	if ([204, 205, 304].includes(status) || status < 200) {
+		res.resume();
+		return null;
+	}
+	return new ReadableStream<Uint8Array>({
+		start(controller) {
+			let settled = false;
+			const fail = (error: Error) => { if (!settled) { settled = true; controller.error(error); } };
+			res.on('data', (chunk: Buffer) => { if (!settled) { controller.enqueue(new Uint8Array(chunk)); } });
+			res.on('end', () => { if (!settled) { settled = true; controller.close(); } });
+			res.on('error', fail);
+			res.on('close', () => fail(new Error('Connection closed before the response body ended.')));
+		},
+		cancel() { res.destroy(); },
+	});
+}
 
 const httpsGetFetch = createRequestFetch(https.request);
 

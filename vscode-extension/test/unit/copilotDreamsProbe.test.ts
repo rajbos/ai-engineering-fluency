@@ -172,6 +172,32 @@ describe('createRequestFetch (the probe\'s transport inside VS Code)', () => {
 		}
 	});
 
+	test('a 200 whose body drops or stalls keeps its status in the probe result', async () => {
+		// The Response must resolve on headers: waiting for the body would report "no response".
+		const server = http.createServer((req, res) => {
+			res.writeHead(200, { 'Content-Type': 'application/json' });
+			res.flushHeaders();
+			res.write('{"summaries": [');
+			if (req.url?.includes('memory')) { setTimeout(() => res.socket?.destroy(), 50); } // dropped mid-body
+			// otherwise: the body stalls and never ends
+		});
+		await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+		try {
+			const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+			const transport = createRequestFetch(http.request as unknown as Parameters<typeof createRequestFetch>[0]);
+			// Send the probe's two fixed URLs to the local server instead.
+			const fetchFn = ((url: string, init?: RequestInit) => transport(url.includes('memory') ? `${base}/memory` : `${base}/dreams`, init)) as typeof fetch;
+			const result = await probeCopilotDreams({ token: TOKEN, fetchFn, timeoutMs: 500 });
+			assert.equal(result.memoryEnabled.status, 200);
+			assert.match(result.memoryEnabled.error ?? '', /^Response body could not be read: /);
+			assert.equal(result.userDreams.status, 200);
+			assert.match(result.userDreams.error ?? '', /^Response body could not be read: No response within \d+ s\.$/);
+		} finally {
+			server.closeAllConnections();
+			await new Promise(resolve => server.close(resolve));
+		}
+	});
+
 	test('probe requests carry a User-Agent, which GitHub requires', async () => {
 		const agents: (string | null)[] = [];
 		const fetchFn = (async (_url: string, init?: RequestInit) => {
