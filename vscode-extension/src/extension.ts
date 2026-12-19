@@ -252,6 +252,8 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	// v95: Claude sessions record the briefs they start other sessions and subagents with
 	// (spawnedSessionPromptKeys), so Skill Suggestions leaves those started sessions out;
 	// cached entries have none until re-parsed.
+	// v96: Mistral Vibe desktop (unified-store) sessions count their cumulative tokenUsage instead of
+	// contextUsage (the current context-window fill); cached entries under-report until re-parsed.
 	// v98: Claude Code sessions place each day's tokens, models and turns by their dated assistant
 	// calls and human turns (getDailyUsage) instead of scaling the session by each day's token share.
 	private static readonly CACHE_VERSION = 98;
