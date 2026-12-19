@@ -149,6 +149,7 @@ test('daily rollups are validated before an entry is accepted or converted', () 
 	const validRollup = entry().dailyRollups!['2026-11-01'];
 	const invalidRollups: unknown[] = [
 		{ 'not-a-day': validRollup },
+		{ '2026-02-31': validRollup },
 		{ '2026-11-01': null },
 		{ '2026-11-01': { ...validRollup, tokens: 'many' } },
 		{ '2026-11-01': { ...validRollup, modelUsage: { 'gpt-5': null } } },

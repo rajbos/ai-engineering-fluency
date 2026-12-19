@@ -74,6 +74,13 @@ export function getExtensionOtelIndexSnapshotPaths(env: ExtensionStorageEnv): st
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/;
+
+function isValidDayKey(dayKey: string): boolean {
+	if (!DAY_KEY.test(dayKey)) { return false; }
+	const date = new Date(`${dayKey}T00:00:00.000Z`);
+	return !isNaN(date.getTime()) && date.toISOString().slice(0, 10) === dayKey;
+}
+
 const OPTIONAL_MODEL_COUNTS = ['cachedReadTokens', 'cacheCreationTokens', 'cacheCreation1hTokens', 'thinkingTokens', 'sessions'] as const;
 
 function isModelUsageEntry(value: unknown, allowAutoRouting = true): boolean {
@@ -104,7 +111,7 @@ function isDailyRollupEntry(value: unknown): value is DailyRollupEntry {
 /** Validate the dated data before it is cached or consumed; an empty map is valid but means no dated split. */
 function isValidDailyRollups(value: unknown): value is Record<string, DailyRollupEntry> | undefined {
 	return value === undefined || (isRecord(value) && Object.entries(value).every(([day, rollup]) =>
-		DAY_KEY.test(day) && isDailyRollupEntry(rollup)));
+		isValidDayKey(day) && isDailyRollupEntry(rollup)));
 }
 
 /** A snapshot that passed the envelope checks. */
