@@ -197,7 +197,12 @@ interface BatGroupAcc {
 	unreported: boolean;
 	/** Reported usage per model, cache reads included, for per-call pricing. */
 	modelUsage: ModelUsage;
+	/** Text estimates for the turn's parts without counts (sessions that record counts only). */
+	estimatedInput: number;
+	estimatedOutput: number;
 }
+
+type EstimateFn = (text: string, model?: string) => number;
 
 function _batHandlePlannerResponse(next: AntigravityEntry, acc: BatGroupAcc): void {
 	if (next.content && next.content.trim()) {
@@ -217,7 +222,7 @@ function _batHandleSearchWeb(next: AntigravityEntry, acc: BatGroupAcc): void {
 	}
 }
 
-function _batProcessModelEntry(next: AntigravityEntry, acc: BatGroupAcc): void {
+function _batProcessModelEntry(next: AntigravityEntry, acc: BatGroupAcc, estimate?: EstimateFn): void {
 	if (next.type === 'PLANNER_RESPONSE') {
 		_batHandlePlannerResponse(next, acc);
 	} else if (next.type === 'SEARCH_WEB' && next.content) {
@@ -231,18 +236,33 @@ function _batProcessModelEntry(next: AntigravityEntry, acc: BatGroupAcc): void {
 		addReportedUsage(acc.modelUsage, next);
 	} else if (next.type === 'PLANNER_RESPONSE') {
 		acc.unreported = true;
+		if (estimate) { acc.estimatedOutput += estimateUnrecordedResponse(next, estimate).output; }
 	}
 	if (!acc.model && typeof next.model === 'string' && next.model.trim()) { acc.model = next.model.trim(); }
 }
 
-function _batCollectGroupData(allEntries: AntigravityEntry[], startIdx: number, parentSessionId?: string): BatGroupAcc {
-	const acc: BatGroupAcc = { assistantResponse: '', thinkingContent: '', toolCalls: [], model: null, inputTokens: 0, outputTokens: 0, reported: false, unreported: false, modelUsage: {} };
+function _batCollectGroupData(allEntries: AntigravityEntry[], startIdx: number, parentSessionId?: string, estimate?: EstimateFn): BatGroupAcc {
+	const acc: BatGroupAcc = { assistantResponse: '', thinkingContent: '', toolCalls: [], model: null, inputTokens: 0, outputTokens: 0, reported: false, unreported: false, modelUsage: {}, estimatedInput: 0, estimatedOutput: 0 };
 	for (let j = startIdx; j < allEntries.length; j++) {
 		const next = allEntries[j];
 		if (isAntigravityPromptEntry(next, parentSessionId)) { break; }
-		if (next.source === 'MODEL') { _batProcessModelEntry(next, acc); }
+		if (next.source === 'MODEL') { _batProcessModelEntry(next, acc, estimate); }
 	}
 	return acc;
+}
+
+/**
+ * Adds a turn's estimated part to its token figures and, under `unknown`, to its
+ * per-model usage, as getAntigravityModelUsage does for the session.
+ */
+function _batApplyEstimates(acc: BatGroupAcc): void {
+	if (acc.estimatedInput + acc.estimatedOutput === 0) { return; }
+	acc.inputTokens += acc.estimatedInput;
+	acc.outputTokens += acc.estimatedOutput;
+	const unknown = acc.modelUsage['unknown'] ?? { inputTokens: 0, outputTokens: 0, sessions: 0 };
+	unknown.inputTokens += acc.estimatedInput;
+	unknown.outputTokens += acc.estimatedOutput;
+	acc.modelUsage['unknown'] = unknown;
 }
 
 // ---------------------------------------------------------------------------
@@ -423,6 +443,7 @@ let thinkingTokens = 0;
 let pendingPrompt = 0;
 let turnReported = false;
 let turnUnreported = false;
+let anyUnreported = false;
 const closeTurn = (): void => {
 // A turn with any recorded call has its prompt inside input_tokens already.
 if (!turnReported && (turnUnreported || !sessionRecorded)) { estimatedInput += pendingPrompt; }
@@ -444,6 +465,7 @@ reportedTotal += t.input + t.output;
 turnReported = true;
 } else if (entry.type === 'PLANNER_RESPONSE') {
 turnUnreported = true;
+anyUnreported = true;
 const est = estimateUnrecordedResponse(entry, estimateTokens);
 thinkingTokens += est.thinking;
 estimatedOutput += est.output;
@@ -456,7 +478,9 @@ return {
 tokens: reportedTotal + estimated,
 // Older sessions keep reporting thinking separately, unchanged.
 thinkingTokens: sessionRecorded ? 0 : thinkingTokens,
-actual: sessionRecorded && estimated === 0,
+// Every model response must have counts: a tool-only response without them has no
+// text to estimate, yet its call still used tokens.
+actual: sessionRecorded && !anyUnreported,
 estimatedInput,
 estimatedOutput,
 estimatedThinking: thinkingTokens,
@@ -571,7 +595,8 @@ return meta;
 
 	/**
 	 * Create a ChatTurn object for Antigravity sessions.
-	 * Token figures are the API-reported counts where the transcript has them, else 0.
+	 * Token figures are the API-reported counts where the transcript has them, plus the
+	 * estimates collected for sessions that record counts; else 0.
 	 */
 	private _batCreateChatTurn(turnNumber: number, entry: AntigravityEntry, acc: BatGroupAcc): ChatTurn {
 		return {
@@ -589,7 +614,7 @@ return meta;
 			thinkingTokensEstimate: 0,
 			// Recorded calls are always priced per model; the turn is labelled actual only when
 			// every model response in it has counts, never with a partial total.
-			...(acc.reported ? { modelUsage: acc.modelUsage } : {}),
+			...(Object.keys(acc.modelUsage).length > 0 ? { modelUsage: acc.modelUsage } : {}),
 			...(acc.reported && !acc.unreported ? {
 				actualUsage: { promptTokens: acc.inputTokens, completionTokens: acc.outputTokens },
 			} : {}),
@@ -602,10 +627,15 @@ return meta;
  * Each prompt (USER_INPUT, or a parent message for a subagent) becomes a turn. The
  * subsequent MODEL entries (PLANNER_RESPONSE with content, SEARCH_WEB tool results) are
  * collected as the assistant response for that turn, with their reported token counts.
+ * With `estimateTokens`, a session that records counts also gets text estimates for the
+ * responses (and prompts) without them; such turns are never labelled actual.
  */
-async buildAntigravityTurns(filePath: string): Promise<{ turns: ChatTurn[]; actualTokens?: number }> {
+async buildAntigravityTurns(filePath: string, estimateTokens?: EstimateFn): Promise<{ turns: ChatTurn[]; actualTokens?: number }> {
 	const session = await this.readAntigravitySession(filePath);
 	const allEntries = session.allEntries;
+	// In a session that records counts, turns carry the same estimates as the session
+	// total, so the turns add up to it. Older sessions keep turns at 0, as before.
+	const estimate = estimateTokens && session.modelEntries.some(hasReportedTokens) ? estimateTokens : undefined;
 	const turns: ChatTurn[] = [];
 	let turnNumber = 0;
 	let actualTokens = 0;
@@ -617,10 +647,13 @@ async buildAntigravityTurns(filePath: string): Promise<{ turns: ChatTurn[]; actu
 		if (!isAntigravityPromptEntry(entry, session.parentSessionId)) { continue; }
 
 		turnNumber++;
-		const acc = _batCollectGroupData(allEntries, i + 1, session.parentSessionId);
-		actualTokens += acc.inputTokens + acc.outputTokens;
+		const acc = _batCollectGroupData(allEntries, i + 1, session.parentSessionId, estimate);
+		// A turn without any recorded call has its prompt outside every input_tokens.
+		if (estimate && !acc.reported && acc.unreported) { acc.estimatedInput = estimate(getAntigravityPromptText(entry)); }
 		anyReported = anyReported || acc.reported;
 		allReported = allReported && !acc.unreported;
+		_batApplyEstimates(acc);
+		actualTokens += acc.inputTokens + acc.outputTokens;
 		turns.push(this._batCreateChatTurn(turnNumber, entry, acc));
 	}
 

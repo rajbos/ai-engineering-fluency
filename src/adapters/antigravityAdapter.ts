@@ -63,7 +63,7 @@ return this.antigravity.getBrainDirForSession(sessionFile);
 }
 
 async buildTurns(sessionFile: string): Promise<{ turns: ChatTurn[]; actualTokens?: number }> {
-return this.antigravity.buildAntigravityTurns(sessionFile);
+return this.antigravity.buildAntigravityTurns(sessionFile, this.estimateTokens);
 }
 
 async discover(log: (msg: string) => void): Promise<DiscoveryResult> {

@@ -352,5 +352,59 @@ test('a turn mixing recorded and unrecorded responses is not labelled actual', a
 		const tokens = await da.estimateTokensFromAntigravitySession(file, countChars);
 		assert.equal(tokens.actual, false);
 		assert.equal(tokens.tokens, 110 + 'later reply without counts'.length);
+		// With the estimator, the turn includes the unrecorded reply's estimate, as the session does.
+		const estimated = await da.buildAntigravityTurns(file, countChars);
+		const t = estimated.turns[0];
+		assert.equal(t.inputTokensEstimate + t.outputTokensEstimate, tokens.tokens);
+		assert.equal(t.actualUsage, undefined);
+		assert.equal(estimated.actualTokens, undefined);
+		assert.equal(t.modelUsage?.['unknown']?.outputTokens, 'later reply without counts'.length);
+		assert.equal(t.modelUsage?.['gemini-helium-high']?.inputTokens, 100, 'recorded usage is not rescaled');
+	} finally { brain.cleanup(); }
+});
+
+test('turns of a recorded session add up to the session total, unrecorded turns included', async () => {
+	const brain = makeBrain('antigravity', { [LEGACY]: [
+		userInput(0, 'first'),
+		planner(1, { content: 'old reply' }),
+		userInput(2, 'second'),
+		planner(3, { model: 'gemini-helium-high', input_tokens: 100, cache_read_tokens: 0, output_tokens: 10 }),
+	] });
+	try {
+		const da = new AntigravityDataAccess();
+		const file = brain.transcript(LEGACY);
+		const { turns } = await da.buildAntigravityTurns(file, countChars);
+		const session = await da.estimateTokensFromAntigravitySession(file, countChars);
+		const sum = turns.reduce((n, t) => n + t.inputTokensEstimate + t.outputTokensEstimate, 0);
+		assert.equal(sum, session.tokens);
+		assert.equal(turns[0].inputTokensEstimate, 'first'.length, 'an unrecorded turn estimates its prompt');
+		assert.ok(turns[0].modelUsage?.['unknown'], 'an unrecorded turn is priced as unknown');
+		assert.ok(turns[1].actualUsage, 'a fully recorded turn stays actual');
+	} finally { brain.cleanup(); }
+});
+
+test('legacy turns stay at 0 even when an estimator is passed', async () => {
+	const brain = makeBrain('antigravity', { [LEGACY]: [userInput(0, 'go'), planner(1, { content: 'reply' })] });
+	try {
+		const { turns } = await new AntigravityDataAccess().buildAntigravityTurns(brain.transcript(LEGACY), countChars);
+		assert.equal(turns[0].inputTokensEstimate + turns[0].outputTokensEstimate, 0);
+		assert.equal(turns[0].modelUsage, undefined);
+	} finally { brain.cleanup(); }
+});
+
+test('a tool-only response without counts keeps the session from being actual', async () => {
+	const brain = makeBrain('antigravity', { [LEGACY]: [
+		userInput(0, 'go'),
+		planner(1, { model: 'gemini-helium-high', input_tokens: 100, cache_read_tokens: 0, output_tokens: 10 }),
+		planner(2, { tool_calls: [{ name: 'run_command', args: { CommandLine: 'ls' } }] }),
+	] });
+	try {
+		const da = new AntigravityDataAccess();
+		const file = brain.transcript(LEGACY);
+		const tokens = await da.estimateTokensFromAntigravitySession(file, countChars);
+		assert.equal(tokens.tokens, 110);
+		assert.equal(tokens.actual, false);
+		const { actualTokens } = await da.buildAntigravityTurns(file, countChars);
+		assert.equal(actualTokens, undefined);
 	} finally { brain.cleanup(); }
 });
