@@ -222,15 +222,17 @@ test('sessionDataForSlice: turn buckets keep the slice\'s turn total and their z
 	const day = (tokens: number) => ({ tokens, actualTokens: tokens, thinkingTokens: 0, cachedReadTokens: 0, interactions: 1, modelUsage: {} });
 	const base = analysis();
 	base.autonomyUsage = { autonomous: 1, supervised: 1, plan: 0, other: 0 };
-	base.modeUsage = { ask: 0, agent: 0, plan: 0, customAgent: 0, cli: 2, claudeDesktop: 2 };
+	base.modeUsage = { ask: 0, agent: 0, plan: 0, customAgent: 0, cli: 0, claudeDesktop: 2 };
 	const session = { interactions: 2, tokens: 20, actualTokens: 20, modelUsage: {}, usageAnalysis: base, dailyRollups: { '2026-12-18': day(10), '2026-12-19': day(10) } } as unknown as SessionFileCache;
 	const sliced = sessionDataForSlice(session, sliceSessionToWindow(session, { startKey: '2026-12-19', endKey: '2026-12-19' })!).usageAnalysis!;
 	const autonomy = sliced.autonomyUsage!;
 	assert.equal(autonomy.autonomous + autonomy.supervised + autonomy.plan + autonomy.other, 1, 'one turn, not two rounded halves');
 	assert.deepEqual(Object.keys(autonomy).sort(), ['autonomous', 'other', 'plan', 'supervised']);
-	assert.equal(sliced.modeUsage.cli, 1);
-	assert.equal(sliced.modeUsage.claudeDesktop, 1, 'the desktop breakdown of cli, capped at cli');
+	assert.equal(sliced.modeUsage.cli, 0);
+	assert.equal(sliced.modeUsage.claudeDesktop, 1, 'desktop turns are their own bucket, not capped by cli');
 	assert.equal(sliced.modeUsage.ask, 0);
+	const whole = sessionDataForSlice(session, sliceSessionToWindow(session, { startKey: '2026-12-01', endKey: '2026-12-31' })!).usageAnalysis!;
+	assert.equal(whole.modeUsage.claudeDesktop, 2, 'the full session keeps every desktop turn');
 });
 
 test('sessionDataForSlice: a routed session keeps the router\'s counters, sized by its serving models\' tokens', () => {

@@ -277,28 +277,21 @@ export function scaleUsageAnalysisToSlice(analysis: SessionUsageAnalysis, fracti
 function sliceUsageAnalysis(analysis: SessionUsageAnalysis, slice: SessionWindowSlice, lifetimeInteractions: number, lifetimeModelUsage: ModelUsage): SessionUsageAnalysis {
 	const scaled = scaleUsageAnalysisToSlice(analysis, slice.fraction);
 	const turnShare = lifetimeInteractions > 0 ? Math.min(1, slice.interactions / lifetimeInteractions) : 0;
-	const sliced: SessionUsageAnalysis = { ...scaled, modeUsage: scaleTurnBuckets(analysis.modeUsage, turnShare, MODE_SUBSETS_OF_CLI) };
+	const sliced: SessionUsageAnalysis = { ...scaled, modeUsage: scaleTurnBuckets(analysis.modeUsage, turnShare) };
 	if (analysis.autonomyUsage) { sliced.autonomyUsage = scaleTurnBuckets(analysis.autonomyUsage, turnShare); }
 	if (analysis.modelEfficiency) { sliced.modelEfficiency = sliceModelEfficiency(analysis.modelEfficiency, slice, lifetimeModelUsage); }
 	return sliced;
 }
 
-/** Mode buckets that break part of `cli` out, rather than adding to it. */
-const MODE_SUBSETS_OF_CLI: ReadonlySet<string> = new Set(['cliApp', 'claudeDesktop', 'claudeVsCode']);
-
 /**
  * Per-turn buckets scaled so the parts add up to the scaled total (largest remainder, as for tool
- * counts), keeping every field, zeros included. `subsetsOfCli` are breakdowns of `cli`, scaled among
- * themselves and capped at the scaled `cli`.
+ * counts), keeping every field, zeros included. Each turn is in exactly one bucket (the Claude
+ * desktop/IDE and Copilot-app buckets are separate from `cli`, not part of it), so all are scaled together.
  */
-function scaleTurnBuckets<T extends object>(counts: T, fraction: number, subsetsOfCli: ReadonlySet<string> = new Set()): T {
+function scaleTurnBuckets<T extends object>(counts: T, fraction: number): T {
 	const numeric = Object.entries(counts).filter((e): e is [string, number] => typeof e[1] === 'number');
-	const main = scaleCounts(Object.fromEntries(numeric.filter(([k]) => !subsetsOfCli.has(k))), fraction) ?? {};
-	const subsets = scaleCounts(Object.fromEntries(numeric.filter(([k]) => subsetsOfCli.has(k))), fraction) ?? {};
 	const result: { [key: string]: number } = Object.fromEntries(numeric.map(([k]) => [k, 0]));
-	Object.assign(result, main);
-	let room = main.cli ?? 0;
-	for (const [k, n] of Object.entries(subsets)) { result[k] = Math.min(n, room); room -= result[k]; }
+	Object.assign(result, scaleCounts(Object.fromEntries(numeric), fraction));
 	return { ...counts, ...result } as T;
 }
 
