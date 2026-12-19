@@ -284,6 +284,12 @@
           "title": "Filtered to one editor (By Editor card clicked)",
           "steps": [{ "click": "#editor-Claude\\ Code" }],
           "expect": "#editor-Claude\\ Code.selected"
+        },
+        {
+          "id": "model-family",
+          "title": "By Model split grouped by model family",
+          "steps": [{ "click": "#split-model" }, { "click": "#model-grouping-family" }],
+          "expect": "#model-grouping-family.active"
         }
       ],
       "scenarios": [
@@ -293,6 +299,16 @@
           "steps": [
             { "click": "#editor-Claude\\ Code", "expect": "#editor-Claude\\ Code.selected" },
             { "click": "#editor-Claude\\ Code", "expect": "#split-model:not(.disabled)" }
+          ]
+        },
+        {
+          "name": "By Model shows a Model / Family toggle that switches the grouping and hides on other splits",
+          "expect": "#split-model",
+          "steps": [
+            { "click": "#split-model", "expect": "#model-grouping:not(.hidden)" },
+            { "click": "#model-grouping-family", "expect": "#model-grouping-family.active" },
+            { "click": "#model-grouping-model", "expect": "#model-grouping-model.active" },
+            { "click": "#split-editor", "expect": "#split-editor.active", "expectHidden": "#model-grouping" }
           ]
         }
       ]

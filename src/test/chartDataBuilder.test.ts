@@ -3,6 +3,7 @@ import * as assert from 'node:assert/strict';
 
 import { buildChartData, getModelBillingProvider, getBillingGroup, COPILOT_EDITOR_NAMES } from '../chartDataBuilder';
 import type { DailyTokenStats, ModelUsage } from '../types';
+import { getBundledModelDisplayName } from '../modelDisplayNames';
 
 // ── getModelBillingProvider ───────────────────────────────────────────────────
 
@@ -431,4 +432,67 @@ test('buildChartData: per-period datasets cover LOC, languages, editors and repo
 		assert.equal(ds.borderWidth, 1);
 		assert.ok(ds.backgroundColor && ds.borderColor);
 	}
+});
+
+// ── By Model split: friendly names and model families ─────────────────────────
+
+const familyDailyStats: DailyTokenStats[] = [{
+	date: '2025-01-10',
+	tokens: 3600,
+	sessions: 4,
+	interactions: 8,
+	modelUsage: {
+		'claude-opus-4.6': { inputTokens: 800, outputTokens: 200, sessions: 1 },
+		'claude-opus-4-7': { inputTokens: 400, outputTokens: 100, sessions: 1 },
+		'claude-sonnet-4.6': { inputTokens: 600, outputTokens: 100, sessions: 1 },
+		'claude-sonnet-4-6': { inputTokens: 300, outputTokens: 100, sessions: 1 },
+		'gemini-2.5-pro': { inputTokens: 500, outputTokens: 0, sessions: 1 },
+		'gemini-3.1-pro': { inputTokens: 500, outputTokens: 0, sessions: 1 },
+	},
+	editorUsage: { 'VS Code': { tokens: 3600, sessions: 4 } },
+	repositoryUsage: {},
+}];
+
+const familyDeps = { ...testDeps, getModelDisplayName: getBundledModelDisplayName };
+
+function seriesTotals(datasets: Array<{ label: string; data: number[] }> | undefined): Record<string, number> {
+	return Object.fromEntries((datasets ?? []).map(ds => [ds.label, ds.data.reduce((a, b) => a + b, 0)]));
+}
+
+test('buildChartData: model series use friendly names from the bundled pricing data', () => {
+	const data = buildChartData(familyDailyStats, familyDeps);
+	const totals = seriesTotals(data.periods.day.modelDatasets);
+	assert.equal(totals['Claude Opus 4.6'], 1000);
+	assert.equal(totals['Gemini 2.5 Pro'], 500);
+	assert.ok(!('claude-opus-4.6' in totals), 'raw model ids must not be used as labels');
+});
+
+test('buildChartData: model ids with the same friendly name are one series, not two', () => {
+	// claude-sonnet-4.6 and claude-sonnet-4-6 are the same model in two id spellings.
+	const data = buildChartData(familyDailyStats, familyDeps);
+	const labels = data.periods.day.modelDatasets.map(ds => ds.label);
+	assert.equal(labels.filter(l => l === 'Claude Sonnet 4.6').length, 1);
+	assert.equal(seriesTotals(data.periods.day.modelDatasets)['Claude Sonnet 4.6'], 1100);
+});
+
+test('buildChartData: family datasets group every release of a model line', () => {
+	const data = buildChartData(familyDailyStats, familyDeps);
+	const day = data.periods.day;
+	assert.deepEqual(seriesTotals(day.modelFamilyDatasets), { 'Claude Opus': 1500, 'Claude Sonnet': 1100, 'Gemini Pro': 1000 });
+	assert.deepEqual(seriesTotals(day.modelFamilySessionsDatasets), { 'Claude Opus': 2, 'Claude Sonnet': 2, 'Gemini Pro': 2 });
+	assert.deepEqual(Object.keys(seriesTotals(day.modelFamilyCostDatasets)).sort(), ['Claude Opus', 'Claude Sonnet', 'Gemini Pro']);
+	// Weekly and monthly periods carry the same family series.
+	assert.equal(seriesTotals(data.periods.week.modelFamilyDatasets)['Claude Opus'], 1500);
+	assert.equal(seriesTotals(data.periods.month.modelFamilyDatasets)['Claude Opus'], 1500);
+});
+
+test('buildChartData: family series beyond the top five fold into "Other model families"', () => {
+	const modelUsage: ModelUsage = {};
+	['claude-opus-4.6', 'claude-sonnet-4.6', 'claude-haiku-4.5', 'gemini-2.5-pro', 'gemini-2.5-flash', 'grok-4.5', 'gpt-5.1-codex'].forEach((model, i) => {
+		modelUsage[model] = { inputTokens: (7 - i) * 100, outputTokens: 0, sessions: 1 };
+	});
+	const data = buildChartData([{ ...familyDailyStats[0], modelUsage }], familyDeps);
+	const totals = seriesTotals(data.periods.day.modelFamilyDatasets);
+	assert.equal(Object.keys(totals).length, 6);
+	assert.equal(totals['Other model families'], 200 + 100);
 });

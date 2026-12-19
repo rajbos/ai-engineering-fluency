@@ -395,6 +395,12 @@ export interface ChartPeriodData {
   modelCostDatasets?: ChartDataset[];
   /** Session-count datasets split by model — one stacked-bar dataset per model. */
   modelSessionsDatasets?: ChartDataset[];
+  /** Token datasets split by model family (e.g. "Claude Opus", "Gemini Pro") — the By Model split's Family grouping. */
+  modelFamilyDatasets?: ChartDataset[];
+  /** Cost datasets split by model family, priced like `modelCostDatasets`. */
+  modelFamilyCostDatasets?: ChartDataset[];
+  /** Session-count datasets split by model family. */
+  modelFamilySessionsDatasets?: ChartDataset[];
   /** Session-count datasets split by editor — one stacked-bar dataset per editor. */
   editorSessionsDatasets?: ChartDataset[];
   /** Session-count datasets split by billing provider — one stacked-bar dataset per provider group. */
@@ -409,6 +415,8 @@ export interface ChartDataPayload {
   tokensData: number[];
   sessionsData: number[];
   modelDatasets: ChartDataset[];
+  /** Daily token datasets split by model family; the flat (pre-`periods`) twin of `ChartPeriodData.modelFamilyDatasets`. */
+  modelFamilyDatasets?: ChartDataset[];
   editorDatasets: ChartDataset[];
   editorTotalsMap: Record<string, number>;
   repositoryDatasets: ChartDataset[];
