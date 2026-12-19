@@ -81,7 +81,7 @@ export function sliceSessionToWindow(
 		}
 	}
 	if (slice.activeDays === 0) { return null; }
-	slice.fraction = sliceFraction(slice, days, totalInteractions);
+	slice.fraction = sliceFraction(slice, days.filter(([dayKey]) => inWindow(dayKey, window)), days, totalInteractions);
 	if (hasExactCost) { slice.exactCostDollars = exactCost; }
 	return slice;
 }
@@ -92,10 +92,13 @@ export function sliceSessionToWindow(
  * the window and disjoint windows add up to at most the session: its share of tokens (the work the
  * agent did, which also covers days with no typed turn), else of turns, else of active days.
  */
-function sliceFraction(slice: SessionWindowSlice, days: [string, DailyRollupEntry][], totalInteractions: number): number {
+function sliceFraction(slice: SessionWindowSlice, windowDays: [string, DailyRollupEntry][], days: [string, DailyRollupEntry][], totalInteractions: number): number {
+	// Each day's effective tokens (actual, else estimated), summed the same way for the window and the
+	// session, so a day with only estimates cannot weigh differently alone than inside a longer window.
 	const dayTokens = (d: Pick<DailyRollupEntry, 'actualTokens' | 'tokens'>) => (d.actualTokens || 0) > 0 ? d.actualTokens : d.tokens || 0;
-	const totalTokens = days.reduce((sum, [, d]) => sum + dayTokens(d), 0);
-	if (totalTokens > 0) { return dayTokens(slice) / totalTokens; }
+	const sum = (list: [string, DailyRollupEntry][]) => list.reduce((total, [, d]) => total + dayTokens(d), 0);
+	const totalTokens = sum(days);
+	if (totalTokens > 0) { return sum(windowDays) / totalTokens; }
 	if (totalInteractions > 0) { return slice.interactions / totalInteractions; }
 	return slice.activeDays / days.length;
 }
@@ -265,6 +268,17 @@ export function scaleUsageAnalysisToSlice(analysis: SessionUsageAnalysis, fracti
 }
 
 /**
+ * The usage analysis of a slice: tool and other work counters by the slice's token share, and the
+ * mode counts — one per typed turn, feeding the per-editor interaction counts — by its share of turns,
+ * so a slice's mode turns match its own turns (zero when the session has none).
+ */
+function sliceUsageAnalysis(analysis: SessionUsageAnalysis, slice: SessionWindowSlice, lifetimeInteractions: number): SessionUsageAnalysis {
+	const scaled = scaleUsageAnalysisToSlice(analysis, slice.fraction);
+	const turnShare = lifetimeInteractions > 0 ? Math.min(1, slice.interactions / lifetimeInteractions) : 0;
+	return { ...scaled, modeUsage: scaleNumericTree(analysis.modeUsage, turnShare) };
+}
+
+/**
  * A copy of `sessionData` holding only the slice: the shape every period merge already
  * consumes, so callers can pass it where they would pass the whole session.
  */
@@ -282,7 +296,7 @@ export function sessionDataForSlice(sessionData: SessionFileCache, slice: Sessio
 		// Exact per-request debug-log totals cover the whole session; the slice relies on modelUsage.
 		debugLogInputTokens: undefined,
 		debugLogOutputTokens: undefined,
-		usageAnalysis: sessionData.usageAnalysis ? scaleUsageAnalysisToSlice(sessionData.usageAnalysis, slice.fraction) : undefined,
+		usageAnalysis: sessionData.usageAnalysis ? sliceUsageAnalysis(sessionData.usageAnalysis, slice, sessionData.interactions) : undefined,
 		subAgentCalls: sessionData.subAgentCalls ? scale(sessionData.subAgentCalls, slice.fraction) : undefined,
 		truncationCount: sessionData.truncationCount ? scale(sessionData.truncationCount, slice.fraction) : undefined,
 		// The largest single request is a lifetime peak; a slice cannot say whether it fell inside it.

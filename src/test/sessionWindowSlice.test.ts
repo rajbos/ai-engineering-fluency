@@ -179,3 +179,23 @@ test('sliceCountsInPeriod: a turn-only or token-only day of a session that has b
 	assert.deepEqual(sliceCountsInPeriod({ tokens: 800, actualTokens: 800, interactions: 0 }, lifetime, file), { contributes: true, counts: true }, 'agent work with no typed turn');
 	assert.deepEqual(sliceCountsInPeriod({ tokens: 0, actualTokens: 0, interactions: 0 }, lifetime, file), { contributes: false, counts: false });
 });
+
+test('sliceSessionToWindow: a window weighs its days the same way alone or inside a longer window', () => {
+	const day = (tokens: number, actualTokens: number) => ({ tokens, actualTokens, thinkingTokens: 0, cachedReadTokens: 0, interactions: 1, modelUsage: {} });
+	// 100 estimated-only tokens on one day, 1 actual token on the next.
+	const session = { dailyRollups: { '2026-12-18': day(100, 0), '2026-12-19': day(5, 1) } };
+	const first = sliceSessionToWindow(session, { startKey: '2026-12-18', endKey: '2026-12-18' })!;
+	const both = sliceSessionToWindow(session, { startKey: '2026-12-18' })!;
+	assert.equal(first.fraction, 100 / 101);
+	assert.equal(both.fraction, 1, 'the whole session, never less than one of its days');
+});
+
+test('sessionDataForSlice: mode counts follow the slice\'s turns, work counters its tokens', () => {
+	const day = (interactions: number, tokens: number) => ({ tokens, actualTokens: tokens, thinkingTokens: 0, cachedReadTokens: 0, interactions, modelUsage: {} });
+	// One turn on each day, 99% of the tokens on the first.
+	const session = { interactions: 2, tokens: 100, actualTokens: 100, modelUsage: {}, dailyRollups: { '2026-12-18': day(1, 99), '2026-12-19': day(1, 1) }, usageAnalysis: analysis() } as unknown as SessionFileCache;
+	const slice = sliceSessionToWindow(session, { startKey: '2026-12-19', endKey: '2026-12-19' })!;
+	const sliced = sessionDataForSlice(session, slice);
+	assert.equal(sliced.usageAnalysis!.modeUsage.cli, 50, 'one of two turns');
+	assert.equal(sliced.usageAnalysis!.toolCalls.total, Math.round(analysis().toolCalls.total * 0.01), 'tool calls by token share');
+});
