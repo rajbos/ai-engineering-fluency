@@ -29,9 +29,11 @@ import { mkdirPrivateSync, writePrivateTempFileSync } from './privateFsSync';
 // 23: Visual Studio sessions report their solution folder as workspace, so they resolve a repository.
 // 24: SessionData gains compactionCount (Copilot CLI automatic context compactions) and, for
 //     oversized Copilot CLI logs, dailyInteractions (turns per day from user.message timestamps).
-// 25: Mistral Vibe desktop coordinator sessions (and the sessions they start) are split by day;
+// 25: Copilot CLI sessions whose session.usage_record events date all their usage are split by
+//     those records (token-share dailyFractions, dailyInteractions, dailyExactUsage) instead of by turns.
+// 26: Mistral Vibe desktop coordinator sessions (and the sessions they start) are split by day;
 //     Vibe sessions carry compactionCount.
-const CACHE_VERSION = 25;
+const CACHE_VERSION = 26;
 
 /**
  * Maximum number of entries to keep in the cache file. Real histories reach several thousand

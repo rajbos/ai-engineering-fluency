@@ -86,22 +86,37 @@ namespace AIEngineeringFluency.Tests
         }
 
         [TestMethod]
-        public void IsAvailable_ReturnsBoolean()
+        public void IsAvailable_FalseWhileTestsPointAtAMissingExe()
         {
-            // IsAvailable() depends on whether the CLI exe is bundled next to AIEngineeringFluency.dll.
-            // In a local development build the exe IS copied there, so we can only assert
-            // the method is callable and returns a bool without throwing.
-            var result = CliBridge.IsAvailable();
-            Assert.IsTrue(result == true || result == false);
+            // TestAssemblySetup points the bridge at a missing exe so no test launches the
+            // real CLI bundled next to the test assembly after a local build.
+            Assert.IsFalse(CliBridge.IsAvailable(), "Tests must never see the real CLI exe");
         }
 
         [TestMethod]
-        public void GetAllDataAsync_ReturnsTask()
+        public void FindCliExe_UsesTheOverrideWhenItExists()
+        {
+            var original = CliBridge.CliExePathOverride;
+            var existing = System.IO.Path.GetTempFileName();
+            try
+            {
+                CliBridge.CliExePathOverride = existing;
+                Assert.IsTrue(CliBridge.IsAvailable());
+            }
+            finally
+            {
+                CliBridge.CliExePathOverride = original;
+                System.IO.File.Delete(existing);
+            }
+        }
+
+        [TestMethod]
+        public async Task GetAllDataAsync_ReturnsTask()
         {
             // GetAllDataAsync() returns a Task regardless of whether the CLI exe is present.
-            // Verify the method is callable and returns a non-null Task without throwing.
             var task = CliBridge.GetAllDataAsync();
             Assert.IsNotNull(task);
+            await task;
         }
 
         /// <summary>
@@ -112,13 +127,14 @@ namespace AIEngineeringFluency.Tests
         /// environmental views.
         /// </summary>
         [TestMethod]
-        public void GetUsageStatsAsync_ReturnsNonNullTask()
+        public async Task GetUsageStatsAsync_ReturnsNonNullTask()
         {
             // GetUsageStatsAsync() must always return a non-null Task, even when the CLI exe
             // is not present.  Awaiting a null task throws NullReferenceException (the bug
             // this test guards against).
             var task = CliBridge.GetUsageStatsAsync();
             Assert.IsNotNull(task, "GetUsageStatsAsync() returned null — awaiting it would throw NullReferenceException");
+            await task;
         }
 
         // ── Work items ─────────────────────────────────────────────────────
@@ -205,12 +221,7 @@ namespace AIEngineeringFluency.Tests
         [TestMethod]
         public async Task GetWorkItemsJsonAsync_WhenCliAbsent_ReturnsNull()
         {
-            if (CliBridge.IsAvailable())
-            {
-                // CLI is present in this environment — skip the "absent" assertion.
-                return;
-            }
-
+            // TestAssemblySetup guarantees the CLI is absent for every test.
             Assert.IsNull(await CliBridge.GetWorkItemsJsonAsync(), "Result should be null when CLI exe is absent");
         }
 
@@ -222,12 +233,6 @@ namespace AIEngineeringFluency.Tests
         public async Task GetUsageStatsAsync_WhenCliAbsent_ReturnsNullResult()
         {
             // When the CLI exe is not bundled the task must complete (not fault) with null.
-            if (CliBridge.IsAvailable())
-            {
-                // CLI is present in this environment — skip the "absent" assertion.
-                return;
-            }
-
             var task = CliBridge.GetUsageStatsAsync();
             Assert.IsNotNull(task, "Task itself must not be null");
 
@@ -236,15 +241,16 @@ namespace AIEngineeringFluency.Tests
         }
 
         [TestMethod]
-        public void GetEfficiencyJsonAsync_ReturnsNonNullTask()
+        public async Task GetEfficiencyJsonAsync_ReturnsNonNullTask()
         {
             // Must be awaitable whether or not the CLI exe is bundled (see GetUsageStatsAsync_ReturnsNonNullTask).
             var task = CliBridge.GetEfficiencyJsonAsync();
             Assert.IsNotNull(task, "GetEfficiencyJsonAsync() returned null — awaiting it would throw NullReferenceException");
+            Assert.IsNull(await task, "No efficiency data when the CLI exe is absent");
         }
 
         [TestMethod]
-        public void GetEfficiencyJsonAsync_ConcurrentCallsDoNotThrow()
+        public async Task GetEfficiencyJsonAsync_ConcurrentCallsDoNotThrow()
         {
             // The command walks the whole history, so concurrent callers share one process;
             // both calls must still hand back an awaitable task.
@@ -252,6 +258,7 @@ namespace AIEngineeringFluency.Tests
             var second = CliBridge.GetEfficiencyJsonAsync();
             Assert.IsNotNull(first);
             Assert.IsNotNull(second);
+            await Task.WhenAll(first, second);
         }
 
         [TestMethod]

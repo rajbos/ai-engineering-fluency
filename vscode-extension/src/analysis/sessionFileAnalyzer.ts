@@ -56,6 +56,8 @@ import {
 import { extractCopilotCliSessionId, getCopilotCliExactUsage } from '../../../src/copilotCliOtel';
 import { findRepositoryRemoteForFolder, resolveDebugLogCandidatePaths, resolveWorkspaceFolderWithFallback } from '../../../src/workspaceHelpers';
 import { toLocalDayKey } from '../../../src/utils/dayKeys';
+import { buildExactDailyRollups } from '../../../src/exactDailyRollups';
+import type { DailyExactUsage } from '../../../src/cliUsageRecords';
 
 /** The slice of Windsurf the pipeline needs; Windsurf itself imports `vscode`, so it is host-only. */
 export type WindsurfSessionSource = Pick<WindsurfDataAccess, 'isWindsurfSessionFile' | 'resolveSession'>;
@@ -407,7 +409,7 @@ export function estimateTokensFromJsonSession(deps: SessionAnalyzerDeps, session
 	return { tokens: totalInputTokens + totalOutputTokens + totalThinkingTokens, thinkingTokens: totalThinkingTokens, actualTokens: totalActualTokens };
 }
 
-export async function estimateTokensFromSession(deps: SessionAnalyzerDeps, sessionFilePath: string, preloadedContent?: string, preloadedParsedJson?: any): Promise<{ tokens: number; thinkingTokens: number; actualTokens: number; cacheReadTokens?: number; copilotNanoAiu?: number; truncationCount?: number; messagesRemovedByTruncation?: number; compactionCount?: number; maxRequestInputTokens?: number; contextTier?: string }> {
+export async function estimateTokensFromSession(deps: SessionAnalyzerDeps, sessionFilePath: string, preloadedContent?: string, preloadedParsedJson?: any): Promise<{ tokens: number; thinkingTokens: number; actualTokens: number; cacheReadTokens?: number; copilotNanoAiu?: number; truncationCount?: number; messagesRemovedByTruncation?: number; compactionCount?: number; maxRequestInputTokens?: number; contextTier?: string; dailyExactUsage?: Record<string, DailyExactUsage> }> {
 	try {
 		const eco = findEcosystem(deps, sessionFilePath);
 		if (eco) { return eco.getTokens(sessionFilePath); }
@@ -625,6 +627,41 @@ function computeDailyRollups(
 		primaryTaskCategory,
 	);
 	return { dailyRollups, totalInteractions };
+}
+
+/**
+ * Re-places the rollups by the session's dated usage records (Copilot CLI `session.usage_record`),
+ * when they cover its exact total: each day's tokens, model usage, cache reads and exact cost then
+ * come from the calls made that day instead of the day's share of turns, while each day keeps its
+ * turn count as `interactions`. Runs after the debug-log reconciliation so it splits the final
+ * totals; without records (or with records covering only part of the total) the turn split stays.
+ */
+function applyExactDailyAttribution(
+	dailyRollups: DailyRollups,
+	tokenResult: { tokens: number; thinkingTokens: number; dailyExactUsage?: Record<string, DailyExactUsage> },
+	sessionMeta: SessionMeta,
+	totals: { actualTokens: number | undefined; cacheReadTokens: number | undefined; modelUsage: ModelUsage },
+	taskAttribution: SessionTaskAttribution,
+): void {
+	if (!tokenResult.dailyExactUsage) { return; }
+	const exactCostDollars = Object.values(dailyRollups).reduce((s, r) => s + (r.copilotExactCostDollars ?? 0), 0);
+	const exact = buildExactDailyRollups({
+		dailyUsage: tokenResult.dailyExactUsage,
+		dailyInteractions: sessionMeta.dailyInteractions,
+		totals: {
+			tokens: tokenResult.tokens,
+			actualTokens: totals.actualTokens ?? 0,
+			thinkingTokens: tokenResult.thinkingTokens,
+			cacheReadTokens: totals.cacheReadTokens,
+			modelUsage: totals.modelUsage,
+			exactCostDollars,
+		},
+		taskCategoryShares: taskAttribution.taskCategoryShares,
+		primaryTaskCategory: taskAttribution.taskCategory,
+	});
+	if (!exact) { return; }
+	for (const dayKey of Object.keys(dailyRollups)) { delete dailyRollups[dayKey]; }
+	Object.assign(dailyRollups, exact);
 }
 
 // ── Debug-log reconciliation ────────────────────────────────────────────────
@@ -880,6 +917,7 @@ export async function analyzeSessionFile(
 	const { dailyRollups } = computeDailyRollups(sessionMeta, tokenResult, reconciledModelUsage, interactions, taskAttribution);
 	const debugLogTokens = await readTokensFromDebugLog(sessionFilePath);
 	const { resolvedActualTokens, finalCacheReadTokens, resolvedModelUsage } = resolveAndApplyDebugLog(tokenResult, debugLogTokens, reconciledModelUsage, dailyRollups);
+	applyExactDailyAttribution(dailyRollups, tokenResult, sessionMeta, { actualTokens: resolvedActualTokens, cacheReadTokens: finalCacheReadTokens, modelUsage: resolvedModelUsage }, taskAttribution);
 
 	await applyWindsurfBreakdown(deps.windsurf, sessionFilePath, resolvedModelUsage, dailyRollups, usageAnalysis);
 

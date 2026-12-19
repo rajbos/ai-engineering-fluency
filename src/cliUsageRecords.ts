@@ -20,6 +20,15 @@ import { isUnsafeObjectKey } from './utils/protoGuard';
 import { toLocalDayKey } from './utils/dayKeys';
 import { applyCliShutdownMetrics, createCliShutdownAccumulator, getCliShutdownTotals, type CliShutdownAccumulator, type CliShutdownModelMetricsEntry } from './cliShutdownMetrics';
 
+/** One local day's exact usage, summed from the `session.usage_record` events dated that day. */
+export interface DailyExactUsage {
+	modelUsage: ModelUsage;
+	/** Input + output tokens. */
+	actualTokens: number;
+	cacheReadTokens: number;
+	nanoAiu: number;
+}
+
 /** Running totals over a session's `session.usage_record` events. */
 export interface CliUsageRecordAccumulator {
 	modelUsage: ModelUsage;
@@ -29,12 +38,14 @@ export interface CliUsageRecordAccumulator {
 	nanoAiu: number;
 	/** Input + output tokens per local day, from each record's own timestamp. */
 	dailyActualTokens: Record<string, number>;
+	/** Exact usage per local day (models, tokens, cache reads, nano-AIU), from each record's own timestamp. */
+	dailyUsage: Record<string, DailyExactUsage>;
 	/** `accounting.usageId`s already counted, so a replayed record is not counted twice. */
 	seen: Set<string>;
 }
 
 export function createCliUsageRecordAccumulator(): CliUsageRecordAccumulator {
-	return { modelUsage: {}, actualTokens: 0, cacheReadTokens: 0, nanoAiu: 0, dailyActualTokens: {}, seen: new Set() };
+	return { modelUsage: {}, actualTokens: 0, cacheReadTokens: 0, nanoAiu: 0, dailyActualTokens: {}, dailyUsage: {}, seen: new Set() };
 }
 
 function num(v: unknown): number {
@@ -75,13 +86,29 @@ function addToModel(modelUsage: ModelUsage, model: string, input: number, output
 	if (cacheWrite > 0) { entry.cacheCreationTokens = (entry.cacheCreationTokens ?? 0) + cacheWrite; }
 }
 
-/** Adds one call's tokens to the local day of its timestamp; a call without a usable timestamp is in the total only. */
-function addToDay(daily: Record<string, number>, timestamp: unknown, tokens: number): void {
-	if (tokens <= 0 || !timestamp) { return; }
+/** The local day of a record's timestamp, or null when it has no usable one. */
+function recordDayKey(timestamp: unknown): string | null {
+	if (!timestamp) { return null; }
 	const date = new Date(String(timestamp));
-	if (isNaN(date.getTime())) { return; }
-	const dayKey = toLocalDayKey(date);
-	daily[dayKey] = (daily[dayKey] || 0) + tokens;
+	return isNaN(date.getTime()) ? null : toLocalDayKey(date);
+}
+
+/** One call's tokens, as applyCliUsageRecord read them. */
+interface RecordTokens { input: number; output: number; cacheRead: number; cacheWrite: number; nanoAiu: number }
+
+/** Adds one call's usage to the local day of its timestamp; a call without a usable timestamp is in the total only. */
+function addToDay(acc: CliUsageRecordAccumulator, timestamp: unknown, model: string, t: RecordTokens): void {
+	const tokens = t.input + t.output;
+	if (tokens <= 0 && t.nanoAiu <= 0) { return; }
+	const dayKey = recordDayKey(timestamp);
+	if (!dayKey) { return; }
+	if (tokens > 0) { acc.dailyActualTokens[dayKey] = (acc.dailyActualTokens[dayKey] || 0) + tokens; }
+	if (!Object.hasOwn(acc.dailyUsage, dayKey)) { acc.dailyUsage[dayKey] = { modelUsage: {}, actualTokens: 0, cacheReadTokens: 0, nanoAiu: 0 }; }
+	const day = acc.dailyUsage[dayKey];
+	addToModel(day.modelUsage, model, t.input, t.output, t.cacheRead, t.cacheWrite);
+	day.actualTokens += tokens;
+	day.cacheReadTokens += t.cacheRead;
+	day.nanoAiu += t.nanoAiu;
 }
 
 /** Fold one parsed `session.usage_record` event into the accumulator; anything else is ignored. */
@@ -92,12 +119,28 @@ export function applyCliUsageRecord(acc: CliUsageRecordAccumulator, event: Recor
 	const input = num(usage.inputTokens);
 	const output = num(usage.outputTokens);
 	const cacheRead = num(usage.cacheReadTokens);
+	const cacheWrite = num(usage.cacheWriteTokens);
+	const nanoAiu = num(asRecord(usage.copilotUsage)?.totalNanoAiu);
 
-	addToModel(acc.modelUsage, model, input, output, cacheRead, num(usage.cacheWriteTokens));
+	addToModel(acc.modelUsage, model, input, output, cacheRead, cacheWrite);
 	acc.actualTokens += input + output;
 	acc.cacheReadTokens += cacheRead;
-	acc.nanoAiu += num(asRecord(usage.copilotUsage)?.totalNanoAiu);
-	addToDay(acc.dailyActualTokens, event.timestamp, input + output);
+	acc.nanoAiu += nanoAiu;
+	addToDay(acc, event.timestamp, model, { input, output, cacheRead, cacheWrite, nanoAiu });
+}
+
+/** Share of a session's chosen exact total its dated usage records must cover before their per-day split is used. */
+export const USAGE_RECORDS_COVERAGE = 0.99;
+
+/**
+ * Whether a session's dated usage records account for its chosen exact total, so their per-day
+ * split can place that total on its days. True when the records are the chosen source, and also
+ * when billing found outside the file won with the same total; false when the records cover only
+ * part of it (they start with Copilot CLI ~1.0.93), which would misplace the earlier usage.
+ */
+export function usageRecordsSplitTheTotal(dailyUsage: Record<string, { actualTokens: number }> | undefined, actualTokens: number): boolean {
+	const recorded = Object.values(dailyUsage ?? {}).reduce((sum, d) => sum + d.actualTokens, 0);
+	return recorded > 0 && actualTokens > 0 && recorded >= actualTokens * USAGE_RECORDS_COVERAGE;
 }
 
 /** Which in-file event type a session's exact usage was read from. */

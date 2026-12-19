@@ -31,7 +31,9 @@ import { isUnsafeObjectKey } from './utils/protoGuard';
  * conversion below checks every field it reads. A test keeps this equal to the extension's version,
  * so a bump there is a reminder to check the conversion and raise this too.
  */
-export const EXTENSION_SESSION_CACHE_MIN_VERSION = 94;
+// v94: Copilot CLI rollups are placed by their dated usage records, not spread by turn count.
+// v95: Mistral Vibe coordinator sessions are split by day and count compactions.
+export const EXTENSION_SESSION_CACHE_MIN_VERSION = 95;
 
 /** The snapshot envelope version written by CacheManager (`SNAPSHOT_SCHEMA_VERSION`). */
 export const EXTENSION_SNAPSHOT_SCHEMA_VERSION = 1;

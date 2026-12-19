@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "description": "Model pricing data - costs per million tokens. Each model has direct provider/API pricing at the top level (used as a reference); models billed through GitHub Copilot AI Credits also include a `copilotPricing` block reflecting GitHub's published per-token rates (1 AI credit = $0.01).",
   "metadata": {
-    "lastUpdated": "2026-12-18",
+    "lastUpdated": "2026-12-19",
     "sources": [
       {
         "name": "OpenAI API Pricing",
@@ -1585,6 +1585,16 @@
         "Kimi K3.1 Pro"
       ],
       "cachedInputCostPerMillion": 0.2
+    },
+    "gemini-helium": {
+      "inputCostPerMillion": 1.5,
+      "outputCostPerMillion": 7.5,
+      "category": "Google Gemini models",
+      "tier": "standard",
+      "displayNames": [
+        "Gemini Helium"
+      ],
+      "cachedInputCostPerMillion": 0.075
     }
   }
 }
