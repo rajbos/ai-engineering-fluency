@@ -150,3 +150,17 @@ test('processSessionFile: undated turns are split like the tokens, in whole turn
 	const rollups = dailyRollupsFromCliData(data);
 	assert.equal(Object.values(rollups).reduce((s, r) => s + r.interactions, 0), 3, 'the rollups agree');
 });
+
+test('daily stats keep exact cost billed on a day with no tokens', async () => {
+	const file = writeSession([
+		userMessage(plus(earlier, 0), 1),
+		usageRecord('a', plus(earlier, 1), 900, 100, 1_000_000_000),
+		userMessage(plus(today, 0), 2),
+		usageRecord('b', plus(today, 1), 0, 0, 9_000_000_000),
+	]);
+	const days = await calculateDailyStats([file]);
+	const exactOn = (date: string) => Object.values(days.find(d => d.date === date)?.modelEfficiency ?? {}).reduce((s, e) => s + (e.exactCost ?? 0), 0);
+	assert.ok(Math.abs(exactOn(EARLIER) - 0.01) < 1e-12, `earlier: ${exactOn(EARLIER)}`);
+	assert.ok(Math.abs(exactOn(TODAY) - 0.09) < 1e-12, `today's $0.09 is kept, not dropped: ${exactOn(TODAY)}`);
+	assert.equal(days.find(d => d.date === TODAY)?.tokens, 0);
+});

@@ -66,12 +66,7 @@ function recordedModelTotals(dailyUsage: Record<string, DailyExactUsage>): Recor
 	for (const day of Object.values(dailyUsage)) {
 		for (const model of Object.keys(day.modelUsage)) {
 			if (isUnsafeObjectKey(model)) { continue; }
-			const t = modelTokens(day.modelUsage, model);
-			const total = totals[model] ?? (totals[model] = { ...NO_TOKENS });
-			total.input += t.input;
-			total.output += t.output;
-			total.cacheRead += t.cacheRead;
-			total.cacheWrite += t.cacheWrite;
+			totals[model] = addTokens(totals[model] ?? { ...NO_TOKENS }, modelTokens(day.modelUsage, model));
 		}
 	}
 	return totals;
@@ -106,55 +101,89 @@ function splitBy(total: number, part: number, whole: number, fallbackShare: numb
 	return total * (whole > 0 ? part / whole : fallbackShare);
 }
 
-/** One model's usage on one day: input, output, cache reads and cache writes each by their own recorded daily share. */
-function dayModelEntry(model: string, usage: ModelUsage[string], onDay: ModelTokens, rec: ModelTokens): ModelUsage {
-	const recTokens = rec.input + rec.output;
-	const tokenShare = (onDay.input + onDay.output) / recTokens;
-	const inputShare = splitBy(1, onDay.input, rec.input, tokenShare);
-	const outputShare = splitBy(1, onDay.output, rec.output, tokenShare);
-	if (inputShare <= 0 && outputShare <= 0) { return {}; }
-	const scaled = scaleModelUsageInOut({ [model]: usage }, inputShare, outputShare);
-	const entry = scaled[model];
-	if (usage.cachedReadTokens !== undefined) { entry.cachedReadTokens = Math.round(usage.cachedReadTokens * splitBy(1, onDay.cacheRead, rec.cacheRead, inputShare)); }
-	if (usage.cacheCreationTokens !== undefined) { entry.cacheCreationTokens = Math.round(usage.cacheCreationTokens * splitBy(1, onDay.cacheWrite, rec.cacheWrite, inputShare)); }
-	return scaled;
-}
+/** A day's share of each part of a model's tokens: uncached input, cache reads, cache writes and output. */
+interface PartShares { uncached: number; cacheRead: number; cacheWrite: number; output: number }
 
-/** A day's shares of all recorded tokens, cache reads and cache writes, for models not placed by their own records. */
-interface DayShares { tokens: number; cacheRead: number; cacheWrite: number }
+const uncachedInput = (t: ModelTokens): number => Math.max(0, t.input - t.cacheRead - t.cacheWrite);
 
-/** One model's usage scaled by the day's shares: tokens by the token share, each cache field by its own day share. */
-function dayShareEntry(model: string, usage: ModelUsage[string], shares: DayShares): ModelUsage {
-	const scaled = scaleModelUsageInOut({ [model]: usage }, shares.tokens, shares.tokens);
-	const entry = scaled[model];
-	if (usage.cachedReadTokens !== undefined) { entry.cachedReadTokens = Math.round(usage.cachedReadTokens * shares.cacheRead); }
-	if (usage.cacheCreationTokens !== undefined) { entry.cacheCreationTokens = Math.round(usage.cacheCreationTokens * shares.cacheWrite); }
-	const any = entry.inputTokens + entry.outputTokens + (entry.cachedReadTokens ?? 0) + (entry.cacheCreationTokens ?? 0) > 0;
-	return shares.tokens > 0 || any ? scaled : {};
+/** Each part's share of `rec` that falls on `onDay`, or `fallback` for a part the records carry none of. */
+function partShares(onDay: ModelTokens, rec: ModelTokens, fallback: number): PartShares {
+	return {
+		uncached: splitBy(1, uncachedInput(onDay), uncachedInput(rec), fallback),
+		cacheRead: splitBy(1, onDay.cacheRead, rec.cacheRead, fallback),
+		cacheWrite: splitBy(1, onDay.cacheWrite, rec.cacheWrite, fallback),
+		output: splitBy(1, onDay.output, rec.output, fallback),
+	};
 }
 
 /**
- * One day's share of the session's model usage: each model by its own recorded daily shares when
- * the records match the session's models (`recordedByModel`), else every model by the day's
- * shares of all recorded tokens and cache (`shares`), so the models' cache fields add up to the
- * day's cache counts. A model the records never saw is also placed by the day's shares.
+ * One model's usage on one day, part by part: its uncached input, cache reads and cache writes
+ * each by their own share, and the day's input as their sum. Cache reads and writes therefore
+ * always fit within the day's input, and every part still adds up to the session's over the days.
  */
-function dayModelUsage(sessionUsage: ModelUsage, day: DailyExactUsage | undefined, recordedByModel: Record<string, ModelTokens> | null, shares: DayShares): ModelUsage {
+function scaleByParts(model: string, usage: ModelUsage[string], shares: PartShares): ModelUsage {
+	const read = usage.cachedReadTokens ?? 0;
+	const write = usage.cacheCreationTokens ?? 0;
+	const dayRead = Math.round(read * shares.cacheRead);
+	const dayWrite = Math.round(write * shares.cacheWrite);
+	const input = Math.round(Math.max(0, usage.inputTokens - read - write) * shares.uncached) + dayRead + dayWrite;
+	const output = Math.round(usage.outputTokens * shares.output);
+	if (input + output <= 0) { return {}; }
+	const scaled = scaleModelUsageInOut({ [model]: usage }, usage.inputTokens > 0 ? input / usage.inputTokens : 0, shares.output);
+	const entry = scaled[model];
+	entry.inputTokens = input;
+	entry.outputTokens = output;
+	if (usage.cachedReadTokens !== undefined) { entry.cachedReadTokens = dayRead; }
+	if (usage.cacheCreationTokens !== undefined) { entry.cacheCreationTokens = dayWrite; }
+	if (usage.cacheCreation1hTokens !== undefined) { entry.cacheCreation1hTokens = Math.min(dayWrite, Math.round(usage.cacheCreation1hTokens * shares.cacheWrite)); }
+	return scaled;
+}
+
+function addTokens(sum: ModelTokens, t: ModelTokens): ModelTokens {
+	sum.input += t.input; sum.output += t.output; sum.cacheRead += t.cacheRead; sum.cacheWrite += t.cacheWrite;
+	return sum;
+}
+
+/**
+ * One model's usage on one day when the records do not match the session's models: input and
+ * output by the day's token share, so the day keeps the records' daily total, and the cache reads
+ * and writes by their own day shares but never more than that input. In this (rare) case a cache
+ * figure recorded on a day the token share gives little input is capped there, so the session's
+ * cache total can come out lower; the day's input total and the cache-within-input rule hold.
+ */
+function scaleWithinDayShare(model: string, usage: ModelUsage[string], tokenShare: number, shares: PartShares): ModelUsage {
+	if (tokenShare <= 0) { return {}; }
+	const scaled = scaleModelUsageInOut({ [model]: usage }, tokenShare, tokenShare);
+	const entry = scaled[model];
+	const dayRead = Math.min(entry.inputTokens, Math.round((usage.cachedReadTokens ?? 0) * shares.cacheRead));
+	const dayWrite = Math.min(entry.inputTokens - dayRead, Math.round((usage.cacheCreationTokens ?? 0) * shares.cacheWrite));
+	if (usage.cachedReadTokens !== undefined) { entry.cachedReadTokens = dayRead; }
+	if (usage.cacheCreationTokens !== undefined) { entry.cacheCreationTokens = dayWrite; }
+	if (usage.cacheCreation1hTokens !== undefined) { entry.cacheCreation1hTokens = Math.min(dayWrite, entry.cacheCreation1hTokens ?? 0); }
+	return scaled;
+}
+
+/** All models' recorded tokens of one day, summed. */
+function allModels(modelUsage: ModelUsage): ModelTokens {
+	return Object.keys(modelUsage).filter(m => !isUnsafeObjectKey(m)).reduce((sum, m) => addTokens(sum, modelTokens(modelUsage, m)), { ...NO_TOKENS });
+}
+
+/**
+ * One day's share of the session's model usage: each model part by part by its own recorded daily
+ * shares when the records match the session's models (`recordedByModel`), else every model by the
+ * day's token share with its cache fitted inside (see scaleWithinDayShare). A model the records
+ * never saw is placed the second way too.
+ */
+function dayModelUsage(sessionUsage: ModelUsage, day: DailyExactUsage | undefined, recordedByModel: Record<string, ModelTokens> | null, dayShare: number, dayShares: PartShares): ModelUsage {
 	const result: ModelUsage = {};
 	for (const [model, usage] of Object.entries(sessionUsage)) {
 		if (isUnsafeObjectKey(model)) { continue; }
 		const rec = recordedByModel && Object.hasOwn(recordedByModel, model) ? recordedByModel[model] : NO_TOKENS;
-		const entry = rec.input + rec.output > 0
-			? dayModelEntry(model, usage, day ? modelTokens(day.modelUsage, model) : NO_TOKENS, rec)
-			: dayShareEntry(model, usage, shares);
-		addModelUsage(result, entry);
+		if (rec.input + rec.output <= 0) { addModelUsage(result, scaleWithinDayShare(model, usage, dayShare, dayShares)); continue; }
+		const onDay = day ? modelTokens(day.modelUsage, model) : NO_TOKENS;
+		addModelUsage(result, scaleByParts(model, usage, partShares(onDay, rec, (onDay.input + onDay.output) / (rec.input + rec.output))));
 	}
 	return result;
-}
-
-/** Cache-write tokens of a day's records, over all models. */
-function dayCacheWrite(day: DailyExactUsage | undefined): number {
-	return day ? Object.values(day.modelUsage).reduce((s, u) => s + (u.cacheCreationTokens ?? 0), 0) : 0;
 }
 
 /**
@@ -174,7 +203,7 @@ export function buildExactDailyRollups(input: ExactDailyRollupInput): Record<str
 		tokens: sumOver(dailyUsage, d => d.actualTokens),
 		cache: sumOver(dailyUsage, d => d.cacheReadTokens),
 		nanoAiu: sumOver(dailyUsage, d => d.nanoAiu),
-		cacheWrite: sumOver(dailyUsage, d => dayCacheWrite(d)),
+		all: Object.values(byModel).reduce((sum, t) => addTokens(sum, t), { ...NO_TOKENS }),
 		byModel: recordsMatchModels(totals.modelUsage, byModel) ? byModel : null,
 	};
 	const turnsOn = dayTurns(dailyInteractions, input.interactions ?? 0, dailyUsage, recorded.tokens);
@@ -228,7 +257,8 @@ interface RecordedTotals {
 	tokens: number;
 	cache: number;
 	nanoAiu: number;
-	cacheWrite: number;
+	/** All models' recorded parts over all days. */
+	all: ModelTokens;
 	/** Per model, when the records match the session's per-model totals; else null (see recordsMatchModels). */
 	byModel: Record<string, ModelTokens> | null;
 }
@@ -236,25 +266,31 @@ interface RecordedTotals {
 /** One day's rollup: the session totals times that day's share of the records (see buildExactDailyRollups). */
 function exactDayRollup(input: ExactDailyRollupInput, recorded: RecordedTotals, day: DailyExactUsage | undefined, share: number, interactions: number): DailyRollupEntry {
 	const { totals } = input;
-	const shares: DayShares = {
-		tokens: share,
-		cacheRead: splitBy(1, day?.cacheReadTokens ?? 0, recorded.cache, share),
-		cacheWrite: splitBy(1, dayCacheWrite(day), recorded.cacheWrite, share),
-	};
-	const modelUsage = dayModelUsage(totals.modelUsage, day, recorded.byModel, shares);
+	const dayShares = partShares(day ? allModels(day.modelUsage) : NO_TOKENS, recorded.all, share);
+	const modelUsage = dayModelUsage(totals.modelUsage, day, recorded.byModel, share, dayShares);
+	const hasModels = Object.keys(totals.modelUsage).length > 0;
 	const exactCost = totals.exactCostDollars ?? 0;
 	return {
 		tokens: Math.round(totals.tokens * share),
 		// From the day's model usage when there is one, so Input + Output always equals Total.
-		actualTokens: Object.keys(totals.modelUsage).length > 0 ? sumModelUsageTokens(modelUsage) : Math.round(totals.actualTokens * share),
+		actualTokens: hasModels ? sumModelUsageTokens(modelUsage) : Math.round(totals.actualTokens * share),
 		thinkingTokens: Math.round(totals.thinkingTokens * share),
-		cachedReadTokens: Math.round(splitBy(totals.cacheReadTokens ?? 0, day?.cacheReadTokens ?? 0, recorded.cache, share)),
+		// From the day's model usage too when it carries cache reads, so both always agree.
+		cachedReadTokens: modelsCarryCache(totals.modelUsage) ? modelCacheReads(modelUsage) : Math.round(splitBy(totals.cacheReadTokens ?? 0, day?.cacheReadTokens ?? 0, recorded.cache, share)),
 		interactions,
 		modelUsage,
 		...(input.taskCategoryShares ? { taskCategoryShares: input.taskCategoryShares } : {}),
 		...(input.primaryTaskCategory ? { primaryTaskCategory: input.primaryTaskCategory } : {}),
 		...(exactCost > 0 ? { copilotExactCostDollars: splitBy(exactCost, day?.nanoAiu ?? 0, recorded.nanoAiu, share) } : {}),
 	};
+}
+
+function modelsCarryCache(modelUsage: ModelUsage): boolean {
+	return Object.values(modelUsage).some(u => u.cachedReadTokens !== undefined);
+}
+
+function modelCacheReads(modelUsage: ModelUsage): number {
+	return Object.values(modelUsage).reduce((s, u) => s + (u.cachedReadTokens ?? 0), 0);
 }
 
 /** Each day's share of the recorded tokens (summing to 1), for hosts that split by `dailyFractions`. */

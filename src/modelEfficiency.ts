@@ -1040,6 +1040,29 @@ export function accumulateDayAndEditorModelCounters(
 	accumulateDailyModelCounters(slice, input, pricing);
 }
 
+/**
+ * Days with exact cost and no tokens (billing recorded on a day whose calls carried none): their
+ * cost still lands on that day, on the session's models by their token share, with no tokens.
+ */
+function addBilledOnlyDays(
+	dailyStatsMap: Map<string, DailyTokenStats>,
+	session: SessionEfficiencySource & { editorType: string; dailyExactCostDollars?: Record<string, number> },
+	tokenDays: Set<string>,
+	pricing: { [model: string]: ModelPricing },
+	modelEfficiency: ModelEfficiencyUsage | undefined,
+): void {
+	const models = Object.entries(session.modelUsage).filter(([m]) => !isUnsafeObjectKey(m));
+	const total = models.reduce((s, [, u]) => s + u.inputTokens + u.outputTokens, 0);
+	for (const [dayKey, cost] of Object.entries(session.dailyExactCostDollars ?? {})) {
+		if (!(cost > 0) || tokenDays.has(dayKey) || !dailyStatsMap.has(dayKey)) { continue; }
+		for (const [model, usage] of models) {
+			const share = total > 0 ? (usage.inputTokens + usage.outputTokens) / total : 1 / models.length;
+			const none = { [model]: { inputTokens: 0, outputTokens: 0, sessions: 0 } };
+			accumulateDayAndEditorModelTokens(dailyStatsMap.get(dayKey)!, session.editorType, none, pricing, modelEfficiency, cost * share);
+		}
+	}
+}
+
 /** A day's exact cost: its own when the session keeps per-day cost, else the session's times the day's share. */
 function dayExactCost(session: { copilotExactCostDollars?: number; dailyExactCostDollars?: Record<string, number> }, dayKey: string, fraction: number): number | undefined {
 	if (session.copilotExactCostDollars === undefined) { return undefined; }
@@ -1075,6 +1098,7 @@ export function addSessionEfficiencyToDailyStats(
 	for (const [dayKey, fraction] of activeDays) {
 		accumulateDayAndEditorModelTokens(dailyStatsMap.get(dayKey)!, session.editorType, dayModelUsageOf(session.modelUsage, session.dailyModelUsage, dayKey, fraction), pricing, modelEfficiency, dayExactCost(session, dayKey, fraction));
 	}
+	addBilledOnlyDays(dailyStatsMap, session, new Set(activeDays.map(([k]) => k)), pricing, modelEfficiency);
 	const lastDay = activeDays.at(-1)?.[0];
 	if (lastDay) {
 		accumulateDayAndEditorModelCounters(dailyStatsMap.get(lastDay)!, session.editorType, buildSessionEfficiencyAttribution(session), pricing);

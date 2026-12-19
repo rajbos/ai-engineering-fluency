@@ -793,15 +793,17 @@ export function activeSessionDays(dailyFractions: Record<string, number>): Array
 
 /**
  * The days with a token share, plus — when turns are counted per day — the days with turns and no
- * tokens (a turn whose calls were not recorded, or that used none), with a share of 0: those days
- * keep their turns without being given tokens. Oldest first.
+ * tokens (a turn whose calls were not recorded, or that used none), and the days of a session's
+ * per-day usage (`dailyModelUsage`) that have none, such as a day only billed: each with a share
+ * of 0, so they keep their turns (and get the day entry their cost lands on) without tokens.
+ * Oldest first.
  */
-function daysWithTokensOrTurns(activeDays: Array<[string, number]>, dailyInteractions: Record<string, number> | undefined): Array<[string, number]> {
-	if (!dailyInteractions) { return activeDays; }
+function daysWithTokensOrTurns(activeDays: Array<[string, number]>, dailyInteractions: Record<string, number> | undefined, dailyModelUsage: Record<string, ModelUsage> | undefined): Array<[string, number]> {
+	if (!dailyInteractions && !dailyModelUsage) { return activeDays; }
 	const days = new Map(activeDays);
-	for (const [dayKey, turns] of Object.entries(dailyInteractions)) {
-		if (!isUnsafeObjectKey(dayKey) && Number(turns) > 0 && !days.has(dayKey)) { days.set(dayKey, 0); }
-	}
+	const add = (dayKey: string) => { if (!isUnsafeObjectKey(dayKey) && !days.has(dayKey)) { days.set(dayKey, 0); } };
+	for (const [dayKey, turns] of Object.entries(dailyInteractions ?? {})) { if (Number(turns) > 0) { add(dayKey); } }
+	for (const dayKey of Object.keys(dailyModelUsage ?? {})) { add(dayKey); }
 	return [...days].sort(([a], [b]) => a.localeCompare(b));
 }
 
@@ -812,7 +814,7 @@ export function addSessionToDailyStats(dailyStatsMap: Map<string, DailyTokenStat
 	// (computeRollupsFromFractions in vscode-extension/src/analysis/sessionFileAnalyzer.ts).
 	const totalInteractions = Math.max(1, session.interactions);
 	const counting = sessionCountingFor(session.tokens, session.interactions, session.file);
-	for (const [dayKey, fraction] of daysWithTokensOrTurns(activeDays, session.dailyInteractions)) {
+	for (const [dayKey, fraction] of daysWithTokensOrTurns(activeDays, session.dailyInteractions, session.dailyModelUsage)) {
 		const entry = getOrCreateDailyEntry(dailyStatsMap, dayKey);
 		addToDailyEntry(
 			entry,

@@ -190,10 +190,31 @@ test('buildExactDailyRollups: with a different model mix, the models\' cache rea
 		totals: { tokens: 1000, actualTokens: 1000, thinkingTokens: 0, cacheReadTokens: 100, modelUsage: { a: { inputTokens: 450, outputTokens: 0, sessions: 0 }, b: { inputTokens: 550, outputTokens: 0, sessions: 0, cachedReadTokens: 100 } } },
 	})!;
 	const modelCache = (d: string) => Object.values(rollups[d].modelUsage).reduce((s, u) => s + (u.cachedReadTokens ?? 0), 0);
-	assert.equal(rollups[YESTERDAY].cachedReadTokens, 0);
-	assert.equal(rollups[TODAY].cachedReadTokens, 100);
-	assert.equal(modelCache(YESTERDAY), 0, 'not 90 by token share');
-	assert.equal(modelCache(TODAY), 100);
+	assert.equal(modelCache(YESTERDAY), 0, 'not 90 by token share: no cache was recorded yesterday');
+	assert.equal(rollups[YESTERDAY].actualTokens, 900, 'the records\' daily totals hold');
+	assert.equal(rollups[TODAY].actualTokens, 100);
+	for (const d of [YESTERDAY, TODAY]) {
+		assert.equal(rollups[d].cachedReadTokens, modelCache(d), 'the day\'s cache count agrees with its models');
+		for (const u of Object.values(rollups[d].modelUsage)) {
+			assert.ok((u.cachedReadTokens ?? 0) + (u.cacheCreationTokens ?? 0) <= u.inputTokens, `cache within input on ${d}: ${JSON.stringify(u)}`);
+		}
+	}
+	assert.equal(rollups[TODAY].modelUsage.b.cachedReadTokens, 55, 'capped at b\'s 55 input tokens today');
+});
+
+test('buildExactDailyRollups: with matching models, cache reads and writes fit within each model\'s daily input and keep their totals', () => {
+	const rollups = buildExactDailyRollups({
+		dailyUsage: {
+			[YESTERDAY]: day({ m: { inputTokens: 900, outputTokens: 50, sessions: 0, cachedReadTokens: 0, cacheCreationTokens: 40 } }),
+			[TODAY]: day({ m: { inputTokens: 100, outputTokens: 50, sessions: 0, cachedReadTokens: 90, cacheCreationTokens: 0 } }),
+		},
+		dailyInteractions: { [YESTERDAY]: 1, [TODAY]: 1 },
+		totals: { tokens: 1100, actualTokens: 1100, thinkingTokens: 0, cacheReadTokens: 90, modelUsage: { m: { inputTokens: 1000, outputTokens: 100, sessions: 0, cachedReadTokens: 90, cacheCreationTokens: 40 } } },
+	})!;
+	const m = (d: string) => rollups[d].modelUsage.m;
+	assert.deepEqual([m(YESTERDAY).inputTokens, m(YESTERDAY).cachedReadTokens, m(YESTERDAY).cacheCreationTokens], [900, 0, 40]);
+	assert.deepEqual([m(TODAY).inputTokens, m(TODAY).cachedReadTokens, m(TODAY).cacheCreationTokens], [100, 90, 0]);
+	assert.equal(m(YESTERDAY).outputTokens + m(TODAY).outputTokens, 100);
 });
 
 test('allocateTurnsByShare: whole turns that add up to the total', () => {
