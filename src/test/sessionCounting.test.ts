@@ -131,3 +131,9 @@ test('projectSliceCounting: a slice is judged by the whole session, so a token-o
 	assert.deepEqual(projectSliceCounting({ tokens: 0, interactions: 3 }, { tokens: 0, interactions: 3 }), { contributes: false, countsAsSession: false }, 'a session without tokens is not one');
 	assert.deepEqual(projectSliceCounting({ tokens: 500, interactions: 1, file: '/h/.claude/projects/p/s/subagents/agent-1.jsonl' }, { tokens: 500, interactions: 1 }).countsAsSession, false, 'a sub-agent transcript never counts as a session');
 });
+
+test('projectSliceCounting: a slice with only a charge contributes it, without counting a session', () => {
+	const lifetime = { tokens: 10_000, interactions: 3 };
+	assert.deepEqual(projectSliceCounting(lifetime, { tokens: 0, interactions: 0, exactCostDollars: 0.09 }), { contributes: true, countsAsSession: false });
+	assert.deepEqual(projectSliceCounting(lifetime, { tokens: 0, interactions: 0, exactCostDollars: 0 }), { contributes: false, countsAsSession: false });
+});

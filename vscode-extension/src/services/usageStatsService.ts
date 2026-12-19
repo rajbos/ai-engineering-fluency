@@ -1030,7 +1030,7 @@ export class UsageStatsService {
 			const sliced = sessionDataForSlice(r.sessionData, slice);
 			const tokens = (sliced.actualTokens ?? 0) > 0 ? sliced.actualTokens! : sliced.tokens;
 			const lifetimeTokens = (r.sessionData.actualTokens ?? 0) > 0 ? r.sessionData.actualTokens! : r.sessionData.tokens;
-			const counting = projectSliceCounting({ tokens: lifetimeTokens, interactions: r.sessionData.interactions, file: sessionFile }, { tokens, interactions: sliced.interactions });
+			const counting = projectSliceCounting({ tokens: lifetimeTokens, interactions: r.sessionData.interactions, file: sessionFile }, { tokens, interactions: sliced.interactions, exactCostDollars: sliced.copilotExactCostDollars });
 			if (!counting.contributes) { continue; }
 			const counts = Number(counting.countsAsSession);
 			const analysis = sliced.usageAnalysis || this.buildDefaultSessionAnalysis();

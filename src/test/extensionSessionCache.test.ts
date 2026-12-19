@@ -318,3 +318,22 @@ test('imported per-day model usage keeps the 1-hour cache-write tokens', () => {
 	assert.equal(days['2026-11-01'].modelUsage.m.cacheCreationTokens, 300);
 	assert.equal(days['2026-11-01'].modelUsage.m.cacheCreation1hTokens, 120);
 });
+
+test('import to rebuilt rollups: 1-hour cache writes stay on the day they were made', () => {
+	const dayA = { m: { inputTokens: 1_500_000, outputTokens: 0, cacheCreationTokens: 1_000_000, cacheCreation1hTokens: 1_000_000, sessions: 0 } };
+	const dayB = { m: { inputTokens: 1_500_000, outputTokens: 0, cacheCreationTokens: 1_000_000, cacheCreation1hTokens: 0, sessions: 0 } };
+	const rollups = {
+		'2026-11-01': { tokens: 0, actualTokens: 1_500_000, thinkingTokens: 0, interactions: 1, modelUsage: dayA },
+		'2026-11-02': { tokens: 0, actualTokens: 1_500_000, thinkingTokens: 0, interactions: 1, modelUsage: dayB },
+	};
+	const modelUsage = { m: { inputTokens: 3_000_000, outputTokens: 0, cacheCreationTokens: 2_000_000, cacheCreation1hTokens: 1_000_000, sessions: 0 } };
+	const { data } = convertExtensionSessionEntry(entry({ actualTokens: 3_000_000, interactions: 2, modelUsage, dailyRollups: rollups }), new Date(2026, 10, 20, 12));
+	const rebuilt = buildExactDailyRollups({
+		dailyUsage: data.dailyExactUsage!,
+		dailyInteractions: data.dailyInteractions!,
+		totals: { tokens: data.tokens, actualTokens: data.actualTokens, thinkingTokens: 0, modelUsage: data.modelUsage },
+	})!;
+	assert.equal(rebuilt['2026-11-01'].modelUsage.m.cacheCreation1hTokens, 1_000_000, 'not 500k on each day');
+	assert.equal(rebuilt['2026-11-02'].modelUsage.m.cacheCreation1hTokens, 0);
+	assert.equal(rebuilt['2026-11-02'].modelUsage.m.cacheCreationTokens, 1_000_000);
+});

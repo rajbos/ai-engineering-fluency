@@ -226,7 +226,7 @@ function mergeProjectSlice(
 ): { counted: boolean; delegation: boolean } {
 	const tokens = (sliced.actualTokens ?? 0) > 0 ? sliced.actualTokens! : sliced.tokens;
 	const lifetimeTokens = (lifetime.actualTokens ?? 0) > 0 ? lifetime.actualTokens! : lifetime.tokens;
-	const counting = projectSliceCounting({ tokens: lifetimeTokens, interactions: lifetime.interactions, file }, { tokens, interactions: sliced.interactions });
+	const counting = projectSliceCounting({ tokens: lifetimeTokens, interactions: lifetime.interactions, file }, { tokens, interactions: sliced.interactions, exactCostDollars: sliced.copilotExactCostDollars });
 	if (!counting.contributes) { return { counted: false, delegation: false }; }
 	const counted = counting.countsAsSession;
 	const analysis = sliced.usageAnalysis!;

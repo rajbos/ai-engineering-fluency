@@ -50,14 +50,15 @@ function sumOver(dailyUsage: Record<string, DailyExactUsage>, pick: (d: DailyExa
 }
 
 /** A model's recorded tokens: input, output, cache reads and cache writes. */
-interface ModelTokens { input: number; output: number; cacheRead: number; cacheWrite: number }
+/** `cacheWrite1h` is the 1-hour part of `cacheWrite` (priced apart from 5-minute writes). */
+interface ModelTokens { input: number; output: number; cacheRead: number; cacheWrite: number; cacheWrite1h: number }
 
-const NO_TOKENS: ModelTokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+const NO_TOKENS: ModelTokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0 };
 
 function modelTokens(modelUsage: ModelUsage, model: string): ModelTokens {
 	const u = Object.hasOwn(modelUsage, model) ? modelUsage[model] : undefined;
 	if (!u) { return NO_TOKENS; }
-	return { input: u.inputTokens, output: u.outputTokens, cacheRead: u.cachedReadTokens ?? 0, cacheWrite: u.cacheCreationTokens ?? 0 };
+	return { input: u.inputTokens, output: u.outputTokens, cacheRead: u.cachedReadTokens ?? 0, cacheWrite: u.cacheCreationTokens ?? 0, cacheWrite1h: u.cacheCreation1hTokens ?? 0 };
 }
 
 /** Per model, its recorded tokens over all days. */
@@ -90,6 +91,7 @@ function recordsMatchModels(sessionUsage: ModelUsage, recorded: Record<string, M
 		// days, since the matched split places each part by its own recorded days.
 		if (!closeEnough(session.input, rec.input) || !closeEnough(session.output, rec.output)) { return false; }
 		if (!closeEnough(session.cacheRead, rec.cacheRead) || !closeEnough(session.cacheWrite, rec.cacheWrite)) { return false; }
+		if (!closeEnough(session.cacheWrite1h, rec.cacheWrite1h)) { return false; }
 	}
 	return true;
 }
@@ -104,7 +106,7 @@ function splitBy(total: number, part: number, whole: number, fallbackShare: numb
 }
 
 /** A day's share of each part of a model's tokens: uncached input, cache reads, cache writes and output. */
-interface PartShares { uncached: number; cacheRead: number; cacheWrite: number; output: number }
+interface PartShares { uncached: number; cacheRead: number; cacheWrite: number; cacheWrite1h: number; output: number }
 
 const uncachedInput = (t: ModelTokens): number => Math.max(0, t.input - t.cacheRead - t.cacheWrite);
 
@@ -114,6 +116,8 @@ function partShares(onDay: ModelTokens, rec: ModelTokens, fallback: number): Par
 		uncached: splitBy(1, uncachedInput(onDay), uncachedInput(rec), fallback),
 		cacheRead: splitBy(1, onDay.cacheRead, rec.cacheRead, fallback),
 		cacheWrite: splitBy(1, onDay.cacheWrite, rec.cacheWrite, fallback),
+		// The 1-hour writes by their own days: they can fall on other days than the 5-minute ones.
+		cacheWrite1h: splitBy(1, onDay.cacheWrite1h, rec.cacheWrite1h, splitBy(1, onDay.cacheWrite, rec.cacheWrite, fallback)),
 		output: splitBy(1, onDay.output, rec.output, fallback),
 	};
 }
@@ -137,12 +141,12 @@ function scaleByParts(model: string, usage: ModelUsage[string], shares: PartShar
 	entry.outputTokens = output;
 	if (usage.cachedReadTokens !== undefined) { entry.cachedReadTokens = dayRead; }
 	if (usage.cacheCreationTokens !== undefined) { entry.cacheCreationTokens = dayWrite; }
-	if (usage.cacheCreation1hTokens !== undefined) { entry.cacheCreation1hTokens = Math.min(dayWrite, Math.round(usage.cacheCreation1hTokens * shares.cacheWrite)); }
+	if (usage.cacheCreation1hTokens !== undefined) { entry.cacheCreation1hTokens = Math.min(dayWrite, Math.round(usage.cacheCreation1hTokens * shares.cacheWrite1h)); }
 	return scaled;
 }
 
 function addTokens(sum: ModelTokens, t: ModelTokens): ModelTokens {
-	sum.input += t.input; sum.output += t.output; sum.cacheRead += t.cacheRead; sum.cacheWrite += t.cacheWrite;
+	sum.input += t.input; sum.output += t.output; sum.cacheRead += t.cacheRead; sum.cacheWrite += t.cacheWrite; sum.cacheWrite1h += t.cacheWrite1h;
 	return sum;
 }
 
@@ -161,7 +165,7 @@ function scaleWithinDayShare(model: string, usage: ModelUsage[string], tokenShar
 	const dayWrite = Math.min(entry.inputTokens - dayRead, Math.round((usage.cacheCreationTokens ?? 0) * shares.cacheWrite));
 	if (usage.cachedReadTokens !== undefined) { entry.cachedReadTokens = dayRead; }
 	if (usage.cacheCreationTokens !== undefined) { entry.cacheCreationTokens = dayWrite; }
-	if (usage.cacheCreation1hTokens !== undefined) { entry.cacheCreation1hTokens = Math.min(dayWrite, entry.cacheCreation1hTokens ?? 0); }
+	if (usage.cacheCreation1hTokens !== undefined) { entry.cacheCreation1hTokens = Math.min(dayWrite, Math.round(usage.cacheCreation1hTokens * shares.cacheWrite1h)); }
 	return scaled;
 }
 
