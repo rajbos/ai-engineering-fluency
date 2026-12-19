@@ -43,7 +43,7 @@ import * as path from 'path';
 import * as os from 'os';
 import type { ModelUsage } from './types';
 import { toLocalDayKey } from './utils/dayKeys';
-import { buildVibeProjectSources, extractVibeUnifiedSessionId, isVibeProjectSession, vibeStartLinks, type VibeProjectSources } from './vibeProjects';
+import { buildVibeProjectSources, extractVibeUnifiedSessionId, vibeStartLinks, type VibeProjectSources } from './vibeProjects';
 import { isUnsafeObjectKey } from './utils/protoGuard';
 import { normalizePathForComparison } from './utils/pathUtils';
 
@@ -381,7 +381,9 @@ return buildVibeProjectSources(metas.filter(m => m.meta !== null));
  * reused for a minute, so parsing many sessions reads the Vibe home's metas once.
  */
 private async isProjectMember(metaJsonPath: string, meta: unknown): Promise<boolean> {
-if (isVibeProjectSession(meta)) { return true; }
+// A coordinator (its own started list) is a member; a session started by one is only when that
+// coordinator is known, so an orphan child of a deleted coordinator stays an ordinary session.
+if (vibeStartLinks(meta)?.started.length) { return true; }
 const id = extractVibeUnifiedSessionId(metaJsonPath);
 if (id === null) { return false; }
 await this.includeSessionHome(metaJsonPath);

@@ -167,3 +167,30 @@ test('enrichVibeSessionHierarchy: a coordinator\'s listed children get their par
 		});
 	} finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('enrichVibeSessionHierarchy: project membership covers loaded sessions from another Vibe home (WSL)', async () => {
+	const home = fs.mkdtempSync(path.join(os.tmpdir(), 'vibe-hierarchy-home-'));
+	const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'vibe-hierarchy-wsl-'));
+	const coord = 'eeee6666-0000-4000-8000-000000000001';
+	const child = 'eeee6666-0000-4000-8000-000000000002';
+	const write = (id: string, meta: Record<string, unknown>) => {
+		const dir = path.join(elsewhere, '.vibe', 'logs', 'session', 'unified', id);
+		fs.mkdirSync(dir, { recursive: true });
+		fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({ session_id: id, ...meta }));
+		return path.join(dir, 'meta.json');
+	};
+	try {
+		const coordMeta = write(coord, { title: 'Remote coordinator' });
+		const childMeta = write(child, { title: 'Remote child', started_by_session_id: coord });
+		await withVibeHome(home, async () => {
+			const files = [detailsFor(coordMeta, 'Remote coordinator'), detailsFor(childMeta, 'Remote child')];
+			await enrichVibeSessionHierarchy(new MistralVibeDataAccess(), files);
+			assert.equal(files[0].project?.role, 'coordinator');
+			assert.equal(files[0].project?.projectSessionId, coord);
+			assert.equal(files[1].project?.role, 'child');
+		});
+	} finally {
+		fs.rmSync(home, { recursive: true, force: true });
+		fs.rmSync(elsewhere, { recursive: true, force: true });
+	}
+});

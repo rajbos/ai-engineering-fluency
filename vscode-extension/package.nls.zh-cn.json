@@ -1996,7 +1996,7 @@
   "usage.sessions.project.latestChildTooltip": "最近活跃的子会话：“{0}”（{1}）。点击打开。",
   "usage.copilotProjects.title": "Copilot 项目（{0}）",
   "usage.copilotProjects.subtitle": "长期运行的 GitHub Copilot 应用项目会话和 Mistral Vibe 协调会话，及其分派工作的子会话。协调会话加已分析的子会话：{0}。",
-  "usage.copilotProjects.tableLabel": "GitHub Copilot 应用项目",
+  "usage.copilotProjects.tableLabel": "GitHub Copilot 应用和 Mistral Vibe 项目",
   "usage.copilotProjects.archived": "已归档",
   "usage.copilotProjects.vibeTag": "Mistral Vibe",
   "usage.copilotProjects.column.name": "项目",

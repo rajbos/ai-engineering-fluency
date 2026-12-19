@@ -1996,7 +1996,7 @@
   "usage.sessions.project.latestChildTooltip": "Most recently active child session: \"{0}\" ({1}). Click to open it.",
   "usage.copilotProjects.title": "Copilot projects ({0})",
   "usage.copilotProjects.subtitle": "Long-running GitHub Copilot app project sessions and Mistral Vibe coordinator sessions, with the child sessions they handed work to. Coordinators plus analysed children: {0}.",
-  "usage.copilotProjects.tableLabel": "GitHub Copilot app projects",
+  "usage.copilotProjects.tableLabel": "GitHub Copilot app and Mistral Vibe projects",
   "usage.copilotProjects.archived": "archived",
   "usage.copilotProjects.vibeTag": "Mistral Vibe",
   "usage.copilotProjects.column.name": "Project",

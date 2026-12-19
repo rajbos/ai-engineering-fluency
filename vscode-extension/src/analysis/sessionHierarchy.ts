@@ -261,13 +261,14 @@ export async function enrichVibeSessionHierarchy(mistralVibe: MistralVibeDataAcc
 
 	applyVibeParentInfo(links, externalParentById);
 	applyVibeChildInfo(links);
-	await applyVibeProjectMemberships(mistralVibe, links);
+	await applyVibeProjectMemberships(mistralVibe, links, vibeFiles.map(f => f.file));
 }
 
 /** Mark desktop coordinator sessions and the sessions they started as project members (src/vibeProjects.ts). */
-async function applyVibeProjectMemberships(mistralVibe: MistralVibeDataAccess, links: VibeLoadedLinks): Promise<void> {
+async function applyVibeProjectMemberships(mistralVibe: MistralVibeDataAccess, links: VibeLoadedLinks, loadedFiles: string[]): Promise<void> {
 	try {
-		const { memberships } = await mistralVibe.getProjectSources();
+		// The loaded files include sessions in running WSL homes, so their links resolve here too.
+		const { memberships } = await mistralVibe.getProjectSources(loadedFiles);
 		for (const [id, details] of links.detailsBySessionId) {
 			const project = memberships.get(id);
 			if (project && !details.project) { details.project = project; }

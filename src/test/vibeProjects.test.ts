@@ -17,6 +17,7 @@ const CHILD_A = 'aaaaaaaa-0000-4000-8000-00000000000a';
 const CHILD_B = 'aaaaaaaa-0000-4000-8000-00000000000b';
 const LONE = 'aaaaaaaa-0000-4000-8000-0000000000ff';
 const GONE = 'aaaaaaaa-0000-4000-8000-0000000000dd';
+const ORPHAN = 'aaaaaaaa-0000-4000-8000-0000000000ee';
 
 const unifiedFile = (root: string, id: string) => path.join(root, '.vibe', 'logs', 'session', 'unified', id, 'meta.json');
 
@@ -223,12 +224,15 @@ test('getProjectDaySplit: membership is resolved both ways, not from the session
 		{ id: LONE, meta: { title: 'Known by back-link' }, entries: [entry('effect', '2026-11-04')] },
 		{ id: CHILD_B, meta: { title: 'B', started_by_session_id: LONE }, entries: [entry('effect', '2026-11-04')] },
 		{ id: GONE, meta: { title: 'Ordinary' }, entries: [entry('effect', '2026-11-04')] },
+		// Started by a coordinator whose session is gone: no project, so an ordinary session.
+		{ id: ORPHAN, meta: { title: 'Orphan', started_by_session_id: 'aaaaaaaa-0000-4000-8000-0000000000cc' }, entries: [entry('effect', '2026-11-04')] },
 	], async home => {
 		const file = (id: string) => path.join(home, 'logs', 'session', 'unified', id, 'meta.json');
 		const da = new MistralVibeDataAccess();
 		assert.deepEqual(await da.getProjectDailyFractions(file(CHILD_A)), { [toLocalDayKey(new Date(noon('2026-11-03')))]: 1 }, 'listed child without a back-link');
 		assert.deepEqual(await da.getProjectDailyFractions(file(LONE)), { [toLocalDayKey(new Date(noon('2026-11-04')))]: 1 }, 'coordinator known from a back-link');
 		assert.deepEqual(await da.getProjectDailyFractions(file(GONE)), {}, 'an ordinary session is still left alone');
+		assert.deepEqual(await da.getProjectDailyFractions(file(ORPHAN)), {}, 'a child of a missing coordinator is not a project member');
 	});
 });
 
