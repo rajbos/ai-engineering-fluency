@@ -38,7 +38,8 @@ import { mkdirPrivateSync, writePrivateTempFileSync } from './privateFsSync';
 //     contextUsage, which is only the current context-window fill.
 // 28: SessionData gains imported dailyRollups; older desktop caches can have view-resolved entries
 //     without them, so invalidate those entries instead of skipping their extension re-import.
-const CACHE_VERSION = 28;
+// 30: Claude Code sessions get the same per-day split from their dated assistant usage and human turns.
+const CACHE_VERSION = 30;
 
 /**
  * Maximum number of entries to keep in the cache file. Real histories reach several thousand

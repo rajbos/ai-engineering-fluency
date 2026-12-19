@@ -14,11 +14,11 @@ import { resolveFileUri } from '../../src/workspacePathResolver';
 import { calculateEstimatedCost, NANO_AIU_TO_DOLLARS } from '../../src/tokenEstimation';
 import { computeBillingGroupCosts } from '../../src/chartDataBuilder';
 import { toLocalDayKey } from '../../src/utils/dayKeys';
-import type { AgenticTrendPoint, CustomizationFileEntry, DailyRollupEntry, DailyTokenStats, DetailedStats, ScheduledTaskDefinition, SessionFileCache, SessionUsageAnalysis, UsageAnalysisStats, WorkspaceCustomizationMatrix, TodaySessionSummary, ChartTimeWindow } from '../../src/types';
+import type { AgenticTrendPoint, CustomizationFileEntry, DailyRollupEntry, DailyTokenStats, DetailedStats, ModelUsage, ScheduledTaskDefinition, SessionFileCache, SessionUsageAnalysis, UsageAnalysisStats, WorkspaceCustomizationMatrix, TodaySessionSummary, ChartTimeWindow } from '../../src/types';
 import { analyzeSessionUsage, mergeUsageAnalysis } from '../../src/usageAnalysis';
 import { accumulateToolCallsByEditor, toolCallsByEditorToRecord } from '../../src/toolCallsByEditor';
 import { createEmptyUsageAnalysisPeriod } from '../../src/usageAnalysisMerge';
-import { activeSessionDays, addSessionToDailyStats, scaleModelUsage, sortedDailyStats, sessionLocFromUsageAnalysis, type CopilotCostAccumulator } from '../../src/statsHelpers';
+import { activeSessionDays, sessionDaysWithTurns, addSessionToDailyStats, scaleModelUsage, sortedDailyStats, sessionLocFromUsageAnalysis, type CopilotCostAccumulator } from '../../src/statsHelpers';
 import { resolveSessionTaskAttribution, countSessionSubAgentCalls } from '../../src/taskClassification';
 import { mergeTaskCategoryCost } from '../../src/taskCategoryCost';
 import { createSessionAttributesCache, resolveSessionAttributes, type SessionAttributesCache } from '../../src/sessionRepository';
@@ -36,7 +36,8 @@ import { last30DaysStartKey as sharedLast30DaysStartKey, lastActiveDayKey, sessi
 import { buildRepeatedTaskReport, scheduledRunOf, type RepeatedTaskSessionSource } from '../../src/repeatedTasks';
 import { automationRunName, CopilotAutomationRunsAccess, getCopilotAppDataDbPath } from '../../src/copilotAutomationRuns';
 import { readClaudeScheduledTasks } from '../../src/scheduledTaskSources';
-import { addProjectSessionToStats, attachProjectLatestChildren, buildCliCopilotProjectInsights, dailyRollupsFromCliData, dailyRollupsFromCliDataWithSource, emptyCopilotProjectSources, hasCopilotCliSessionId, loadCopilotProjectSources, type CliProjectStats, type CopilotProjectSources } from './copilotProjectSessions';
+import { addProjectSessionToStats, attachProjectLatestChildren, buildCliCopilotProjectInsights, dailyRollupsFromCliData, dailyRollupsFromCliDataWithSource, exactDailyModelUsage, linkProjectLatestChildren, loadProjectSourcesFor, projectLookbackRow, type CliProjectStats, type CopilotProjectSources } from './copilotProjectSessions';
+import type { AnalysedProjectSession } from '../../src/copilotProjectInsights';
 import { convertExtensionSessionEntry, getExtensionSessionCacheSnapshotPaths, isExtensionEntryCurrent, readExtensionSessionCacheSnapshot, type ExtensionSessionCacheSnapshot } from '../../src/extensionSessionCache';
 import { loadCache, saveCache, disableCache, getCached, setCached, getCacheStats } from './cliCache';
 import {
@@ -734,7 +735,7 @@ export async function calculateDetailedStats(
 		}
 
 		// Skip sessions that have no relevant days (all older than last month)
-		const hasRelevantDay = Object.keys(data.dailyFractions).some(k => k >= lastMonthStartKey);
+		const hasRelevantDay = [...Object.keys(data.dailyFractions), ...Object.keys(data.dailyInteractions ?? {})].some(k => k >= lastMonthStartKey);
 		if (!hasRelevantDay) { continue; }
 
 		const exactCostDollars = data.copilotNanoAiu > 0 ? data.copilotNanoAiu * NANO_AIU_TO_DOLLARS : undefined;
@@ -762,8 +763,10 @@ export async function calculateDetailedStats(
 		const aggregatePeriod = (period: PeriodStats, periodKey: keyof typeof periods, fraction: number, inPeriod: (dateKey: string) => boolean): void => {
 			const periodRollups = rollupsWhere(inPeriod);
 			const hasDatedRollups = dated && Object.keys(periodRollups).length > 0;
-			if (fraction <= 0 && !hasDatedRollups) { return; }
-			aggregateIntoPeriod(period, data, fraction, turnsWhere(inPeriod), {
+			const turns = turnsWhere(inPeriod);
+			// A period with turns but no token share (a prompt answered after midnight) still counts its turns.
+			if (fraction <= 0 && !hasDatedRollups && !((turns ?? 0) > 0)) { return; }
+			aggregateIntoPeriod(period, data, fraction, turns, {
 				dailyRollups: periodRollups,
 				useDailyModelUsage: dated,
 				copilotCostAccumulator: copilotPeriods[periodKey],
@@ -838,11 +841,17 @@ function buildSessionListSummary(file: string, data: SessionData, analysis: Sess
  * after the start of `period`, most interactions first, selected by the same rule as the buckets.
  * The extension answers its `loadRecentSessions` request with the same rows.
  */
-export async function calculateRecentSessionSummaries(sessionFiles: string[], period: ChartTimeWindow, now: Date = new Date()): Promise<TodaySessionSummary[]> {
+export async function calculateRecentSessionSummaries(
+	sessionFiles: string[], period: ChartTimeWindow, now: Date = new Date(),
+	options: Pick<UsageAnalysisOptions, 'loadCopilotProjectSources'> = {},
+): Promise<TodaySessionSummary[]> {
 	const start = getTimeWindowStartDate(period, now);
 	if (!start) { return []; }
 	const startKey = getTimeWindowStartDayKey(period, now);
 	const items: RecentSessionBucketItem<TodaySessionSummary>[] = [];
+	// Project sessions (Copilot app, Claude Code) show only the look-back's slice, as in the other buckets.
+	const projectSources = await (options.loadCopilotProjectSources ?? (() => loadProjectSourcesFor(sessionFiles)))();
+	const projectSessionsById = new Map<string, AnalysedProjectSession>();
 	for (const file of sessionFiles) {
 		try {
 			const stats = await statSessionFile(file);
@@ -853,14 +862,19 @@ export async function calculateRecentSessionSummaries(sessionFiles: string[], pe
 			const { analysis } = await analyzeSessionUsageShared(file, version);
 			const data = await processSessionFileAtVersion(file, false, version);
 			if (!data || data.interactions <= 0) { continue; }
-			const dayKey = lastActiveDayKey(Object.keys(data.dailyFractions).filter(k => (data.dailyFractions[k] ?? 0) > 0)) ?? toLocalDayKey(activeAt);
+			// Days with tokens or with counted turns: a new prompt on an old session keeps it in the look-back.
+			const activeDayKeys = sessionDaysWithTurns(data.dailyFractions, data.dailyInteractions).map(([k]) => k);
+			const dayKey = lastActiveDayKey(activeDayKeys) ?? toLocalDayKey(activeAt);
 			if (dayKey < startKey) { continue; }
-			items.push({ activityKey: dayKey, interactions: data.interactions, value: buildSessionListSummary(file, data, analysis, activeAt) });
+			const projectRow = projectLookbackRow({ file, data, analysis, lastActivity: activeAt.toISOString() }, startKey, projectSources, projectSessionsById, modelPricing);
+			if (projectRow === null) { continue; }
+			const value = projectRow ?? buildSessionListSummary(file, data, analysis, activeAt);
+			items.push({ activityKey: dayKey, interactions: value.interactions, value });
 		} catch {
 			// Skip files that can't be processed
 		}
 	}
-	return items.sort((a, b) => b.interactions - a.interactions).map(item => item.value);
+	return linkProjectLatestChildren(items.sort((a, b) => b.interactions - a.interactions).map(item => item.value), projectSources, projectSessionsById);
 }
 
 /** Options for calculateUsageAnalysisStats. */
@@ -877,7 +891,8 @@ export interface UsageAnalysisOptions {
 	 */
 	loadScheduledTaskSources?: () => Promise<ScheduledTaskSources>;
 	/**
-	 * GitHub Copilot app Projects (session memberships and records) from ~/.copilot/data.db.
+	 * GitHub Copilot app Projects (session memberships and records) from ~/.copilot/data.db, plus
+	 * Claude Code projects from the Claude desktop app's session metadata.
 	 * Project sessions are counted per period from their daily attribution; tests pass a stub.
 	 */
 	loadCopilotProjectSources?: () => Promise<CopilotProjectSources>;
@@ -915,8 +930,9 @@ export async function calculateUsageAnalysisStats(sessionFiles: string[], option
 	const { automationRuns, definitions: scheduledTaskDefinitions } = options.includeRepeatedTasks
 		? await (options.loadScheduledTaskSources ?? loadScheduledTaskSources)()
 		: { automationRuns: new Map<string, string>(), definitions: [] };
-	// data.db is only read when a Copilot CLI session is in the set: only those can be Project sessions.
-	const projectSources = await (options.loadCopilotProjectSources ?? (sessionFiles.some(hasCopilotCliSessionId) ? loadCopilotProjectSources : emptyCopilotProjectSources))();
+	// data.db is only read when a Copilot CLI session is in the set, the Claude desktop app's session
+	// metadata only when a Claude Code transcript is: only those can be project sessions.
+	const projectSources = await (options.loadCopilotProjectSources ?? (() => loadProjectSourcesFor(sessionFiles)))();
 	const projectStats: CliProjectStats = {
 		sources: projectSources,
 		sessionsById: new Map(),
@@ -1363,6 +1379,7 @@ function dailyStatsFromSessions(sessions: Array<SessionData | null | undefined>)
 	const dailyStatsMap = new Map<string, DailyTokenStats>();
 	for (const data of sessions) {
 		if (!data || !sessionContributesToTotals({ tokens: data.tokens, interactions: data.interactions, file: data.file })) { continue; }
+		const dailyModelUsage = exactDailyModelUsage(data);
 		addSessionToDailyStats(dailyStatsMap, {
 			editorType: data.editorSource,
 			repository: data.repository,
@@ -1371,6 +1388,7 @@ function dailyStatsFromSessions(sessions: Array<SessionData | null | undefined>)
 			modelUsage: data.modelUsage,
 			dailyFractions: data.dailyFractions,
 			...(data.dailyInteractions ? { dailyInteractions: data.dailyInteractions } : {}),
+			...(dailyModelUsage ? { dailyModelUsage } : {}),
 			file: data.file,
 			taskCategory: data.taskCategory,
 			taskCategoryShares: data.taskCategoryShares,
@@ -1382,6 +1400,7 @@ function dailyStatsFromSessions(sessions: Array<SessionData | null | undefined>)
 			editorType: data.editorSource,
 			modelUsage: data.modelUsage,
 			dailyFractions: data.dailyFractions,
+			...(dailyModelUsage ? { dailyModelUsage } : {}),
 			linesAdded: data.linesAdded,
 			linesRemoved: data.linesRemoved,
 			usageAnalysis: data.usageAnalysis,

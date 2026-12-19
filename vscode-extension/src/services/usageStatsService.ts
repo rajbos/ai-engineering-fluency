@@ -9,8 +9,8 @@ import type { ClaudeCodeDataAccess } from '../../../src/claudecode';
 import type { ClaudeDesktopDataAccess } from '../../../src/claudedesktop';
 import { automationRunName } from '../../../src/copilotAutomationRuns';
 import { buildCopilotProjectInsights, latestProjectChild, resolveLatestChildFiles, type AnalysedProjectSession } from '../../../src/copilotProjectInsights';
-import { extractCopilotCliSessionId } from '../../../src/copilotCliOtel';
-import { canSliceSession, lifetimeActiveDays, sessionDataForSlice, sliceSessionToWindow, type DayKeyWindow, type SessionWindowSlice } from '../../../src/sessionWindowSlice';
+import { projectSessionUuid, resolveClaudeLatestChildFiles, type ClaudeCodeProjects, type ClaudeCodeProjectsAccess } from '../../../src/claudeCodeProjects';
+import { canSliceSession, lifetimeActiveDays, sessionDataForSlice, sliceCountsInPeriod, sliceSessionToWindow, type DayKeyWindow, type SessionWindowSlice } from '../../../src/sessionWindowSlice';
 import {
 	analyzeMemoryFiles as _analyzeMemoryFiles,
 	discoverAllMemoryFiles as _discoverAllMemoryFiles,
@@ -145,6 +145,8 @@ export interface UsageStatsServiceHost {
 	readonly mistralVibe: MistralVibeDataAccess;
 	readonly hermes: HermesDataAccess;
 	readonly copilotAppData: CopilotAppDataAccess;
+	/** Claude Code projects (Claude desktop sessions that started side sessions); absent in tests. */
+	readonly claudeCodeProjects?: Pick<ClaudeCodeProjectsAccess, 'get'>;
 	readonly sessionDiscovery: SessionDiscovery;
 	/** Bumped whenever the computed stat caches are invalidated; see recordEfficiencyPayload(). */
 	readonly _cacheGeneration: number;
@@ -230,6 +232,12 @@ export class UsageStatsService {
 	 */
 	private _projectMemberships = new Map<string, CopilotProjectMembership>();
 	private _projectRecords: CopilotProjectRecord[] = [];
+	/**
+	 * Claude Code projects (a Claude desktop session that started side sessions, from the app's
+	 * session metadata): their memberships are in `_projectMemberships` too, their records only
+	 * serve the Latest-child link (the "Copilot projects" insight stays Copilot-only).
+	 */
+	private _claudeProjectRecords: CopilotProjectRecord[] = [];
 	/** The "Copilot projects" insight rows of the last refresh. */
 	private _copilotProjects: CopilotProjectInsight[] = [];
 
@@ -768,7 +776,8 @@ export class UsageStatsService {
 					throw new Error(`Cannot load recent sessions for time window "${period}"`);
 				}
 				const { results } = await this.loadUsageSessionFiles(undefined, start.getTime());
-				if (this._projectMemberships.size === 0) { await this.loadCopilotProjects(); }
+				// Index these sessions too (older than the main analysis may reach), so coordinator rows link their latest child.
+				if (this._projectMemberships.size === 0) { await this.loadCopilotProjects(results); } else { await this.indexLookbackProjectSessions(results); }
 				sessions = this.buildRecentSessionBucket(results, getTimeWindowStartDayKey(period, now));
 				await this.applyDbContextToSessions(sessions);
 			} else {
@@ -969,22 +978,55 @@ export class UsageStatsService {
 		results?: ({ sessionFile: string; sessionData: SessionFileCache; mtime: number } | null | undefined)[],
 		now: Date = new Date(),
 	): Promise<void> {
-		const [memberships, records] = await Promise.all([
+		const [memberships, records, claude] = await Promise.all([
 			this.host.copilotAppData.getProjectMemberships(),
 			this.host.copilotAppData.getProjects(),
+			this.getClaudeCodeProjects(),
 		]);
-		this._projectMemberships = memberships;
+		// Copilot and Claude Code session UUIDs never collide; a Copilot membership wins if they did.
+		this._projectMemberships = new Map([...claude.memberships, ...memberships]);
 		this._projectRecords = records;
+		this._claudeProjects = claude;
+		this._claudeProjectRecords = claude.records;
 		if (!results) { return; }
 		this._projectSessionsById = this.projectSessionsById(results);
-		this._latestChildFiles = await resolveLatestChildFiles(records, this._projectSessionsById);
+		await this.resolveProjectLatestChildFiles();
 		this._copilotProjects = this.buildCopilotProjectInsights(now);
 	}
 
-	/** The Copilot app Project a session file belongs to, or undefined (every non-project session). */
+	/**
+	 * Adds a look-back's sessions to the project session index (the main analysis's own entries win)
+	 * and re-resolves the latest-child links, without rebuilding the project insights.
+	 */
+	private async indexLookbackProjectSessions(
+		results: ({ sessionFile: string; sessionData: SessionFileCache; mtime: number } | null | undefined)[],
+	): Promise<void> {
+		this._projectSessionsById = new Map([...this.projectSessionsById(results), ...(this._projectSessionsById ?? new Map())]);
+		await this.resolveProjectLatestChildFiles();
+	}
+
+	private async resolveProjectLatestChildFiles(): Promise<void> {
+		const sessionsById = this._projectSessionsById ?? new Map<string, AnalysedProjectSession>();
+		const [copilotChildFiles, claudeChildFiles] = await Promise.all([
+			resolveLatestChildFiles(this._projectRecords, sessionsById),
+			this._claudeProjects ? resolveClaudeLatestChildFiles(this._claudeProjects, sessionsById) : new Map<string, string>(),
+		]);
+		this._latestChildFiles = new Map([...claudeChildFiles, ...copilotChildFiles]);
+	}
+
+	/** Claude Code projects from the Claude desktop app's session metadata (empty without the app). */
+	private async getClaudeCodeProjects(): Promise<ClaudeCodeProjects> {
+		try {
+			return await this.host.claudeCodeProjects?.get() ?? { memberships: new Map(), records: [], childFiles: new Map() };
+		} catch {
+			return { memberships: new Map(), records: [], childFiles: new Map() };
+		}
+	}
+
+	/** The Copilot app or Claude Code project a session file belongs to, or undefined (every non-project session). */
 	private projectMembershipFor(sessionFile: string): CopilotProjectMembership | undefined {
 		if (this._projectMemberships.size === 0) { return undefined; }
-		const uuid = extractCopilotCliSessionId(sessionFile);
+		const uuid = projectSessionUuid(sessionFile);
 		return uuid ? this._projectMemberships.get(uuid) : undefined;
 	}
 
@@ -999,9 +1041,10 @@ export class UsageStatsService {
 	private _projectSessionsById?: Map<string, AnalysedProjectSession>;
 	/** Latest children last used before the analysis window, so their Latest link still opens them. */
 	private _latestChildFiles = new Map<string, string>();
+	private _claudeProjects?: ClaudeCodeProjects;
 
 	private latestChildOf(coordinatorId: string): SessionRelationRef | undefined {
-		const record = this._projectRecords.find(p => p.sessionId === coordinatorId);
+		const record = this._projectRecords.find(p => p.sessionId === coordinatorId) ?? this._claudeProjectRecords.find(p => p.sessionId === coordinatorId);
 		return record ? latestProjectChild(record, { sessionsById: this._projectSessionsById ?? new Map(), childFiles: this._latestChildFiles }) : undefined;
 	}
 
@@ -1029,8 +1072,9 @@ export class UsageStatsService {
 			if (!slice) { continue; }
 			const sliced = sessionDataForSlice(r.sessionData, slice);
 			const tokens = (sliced.actualTokens ?? 0) > 0 ? sliced.actualTokens! : sliced.tokens;
-			if (!sessionContributesToTotals({ tokens, interactions: sliced.interactions, file: sessionFile })) { continue; }
-			const counts = Number(sessionCountsAsSession({ tokens, interactions: sliced.interactions, file: sessionFile }));
+			const eligibility = sliceCountsInPeriod(sliced, r.sessionData, sessionFile);
+			if (!eligibility.contributes) { continue; }
+			const counts = Number(eligibility.counts);
 			const analysis = sliced.usageAnalysis || this.buildDefaultSessionAnalysis();
 			period.sessions += counts;
 			this.mergeUsageAnalysis(period, analysis, sessionFile);
@@ -1082,6 +1126,8 @@ export class UsageStatsService {
 	): TodaySessionSummary {
 		const analysis = sliced.usageAnalysis || this.buildDefaultSessionAnalysis();
 		const row = this.collectTodaySessionInfo(sliced, r.sessionFile, analysis, sliced.interactions, r.mtime);
+		// Only the models used in the period: the efficiency map keeps every model of the session's life.
+		row.models = collectSessionModelIds(sliced.modelUsage, undefined);
 		delete row.durationMs;
 		delete row.activeDurationMs;
 		const lifetime = r.sessionData;
@@ -1118,7 +1164,7 @@ export class UsageStatsService {
 		const byId = new Map<string, AnalysedProjectSession>();
 		for (const r of results) {
 			if (!r) { continue; }
-			const uuid = extractCopilotCliSessionId(r.sessionFile);
+			const uuid = projectSessionUuid(r.sessionFile);
 			if (uuid && this._projectMemberships.has(uuid)) { byId.set(uuid, { file: r.sessionFile, sessionData: r.sessionData }); }
 		}
 		return byId;

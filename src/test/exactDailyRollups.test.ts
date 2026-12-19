@@ -123,3 +123,26 @@ test('exactDailyFractions: each day\'s share of the recorded tokens', () => {
 	assert.ok(Math.abs(fractions[TODAY] - 0.1) < 1e-12);
 	assert.deepEqual(exactDailyFractions({}), {});
 });
+
+test('buildExactDailyRollups: each cache field follows its own recorded days, not the model\'s input share', () => {
+	// Same model: 1M cache writes yesterday, 1M cache reads today (as Claude Code records them).
+	const model = 'claude-opus-4.5';
+	const day = (input: number, cacheCreation: number, cachedRead: number) => ({
+		modelUsage: { [model]: { inputTokens: input, outputTokens: 1_000, sessions: 0, ...(cacheCreation ? { cacheCreationTokens: cacheCreation, cacheCreation1hTokens: cacheCreation } : {}), ...(cachedRead ? { cachedReadTokens: cachedRead } : {}) } },
+		actualTokens: input + 1_000, cacheReadTokens: cachedRead, nanoAiu: 0,
+	});
+	const rollups = buildExactDailyRollups({
+		dailyUsage: { [YESTERDAY]: day(1_010_000, 1_000_000, 0), [TODAY]: day(1_010_000, 0, 1_000_000) },
+		dailyInteractions: { [YESTERDAY]: 1, [TODAY]: 1 },
+		totals: {
+			tokens: 2_022_000, actualTokens: 2_022_000, thinkingTokens: 0, cacheReadTokens: 1_000_000,
+			modelUsage: { [model]: { inputTokens: 2_020_000, outputTokens: 2_000, sessions: 1, cacheCreationTokens: 1_000_000, cacheCreation1hTokens: 1_000_000, cachedReadTokens: 1_000_000 } },
+		},
+	})!;
+	assert.equal(rollups[YESTERDAY].modelUsage[model].cacheCreationTokens, 1_000_000);
+	assert.equal(rollups[YESTERDAY].modelUsage[model].cacheCreation1hTokens, 1_000_000);
+	assert.equal(rollups[YESTERDAY].modelUsage[model].cachedReadTokens, 0);
+	assert.equal(rollups[TODAY].modelUsage[model].cacheCreationTokens, 0);
+	assert.equal(rollups[TODAY].modelUsage[model].cachedReadTokens, 1_000_000);
+	assert.equal(rollups[TODAY].modelUsage[model].inputTokens, 1_010_000, 'input still follows the input share');
+});
