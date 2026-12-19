@@ -212,6 +212,17 @@ test('import to daily stats: a day with turns and no tokens keeps its turns and 
 	assert.deepEqual(days[1].modelUsage, {}, 'no zero-token model rows on the turn-only day');
 });
 
+test('accepted per-day usage also sets the day fractions, from actual tokens rather than estimated ones', () => {
+	const rollups = {
+		'2026-11-01': { tokens: 100, actualTokens: 9_990, thinkingTokens: 0, interactions: 1, copilotExactCostDollars: 0.09, modelUsage: { m: { inputTokens: 9_990, outputTokens: 0, sessions: 0 } } },
+		'2026-11-02': { tokens: 0, actualTokens: 10, thinkingTokens: 0, interactions: 1, copilotExactCostDollars: 0.01, modelUsage: { m: { inputTokens: 10, outputTokens: 0, sessions: 0 } } },
+	};
+	const { data } = convertExtensionSessionEntry(entry({ actualTokens: 10_000, modelUsage: { m: { inputTokens: 10_000, outputTokens: 0, sessions: 0 } }, dailyRollups: rollups }), new Date(2026, 10, 20, 12));
+	assert.ok(data.dailyExactUsage);
+	assert.ok(Math.abs(data.dailyFractions['2026-11-01'] - 0.999) < 1e-12, JSON.stringify(data.dailyFractions));
+	assert.ok(Math.abs(data.dailyFractions['2026-11-02'] - 0.001) < 1e-12, 'the second day keeps its share, not 0 from its estimated tokens');
+});
+
 test('per-day usage is carried only when the rollups account for the session\'s exact total', () => {
 	assert.equal('dailyExactUsage' in convertExtensionSessionEntry(entry(), new Date()).data, false, 'rollups with no actual tokens: none carried');
 	const partial = { '2026-11-01': { tokens: 0, actualTokens: 400, interactions: 1, modelUsage: {} } };

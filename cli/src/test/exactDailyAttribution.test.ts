@@ -134,3 +134,19 @@ test('activityDays: a day with turns and no tokens is still an active day', asyn
 	assert.equal(sessionLastActivityDay(activityDays(data), new Date(0)), TODAY);
 	assert.deepEqual(activityDays({ dailyFractions: { [EARLIER]: 1 } }), { [EARLIER]: 1 });
 });
+
+test('processSessionFile: undated turns are split like the tokens, in whole turns that add up to the session\'s', async () => {
+	const undated = (n: number) => ({ type: 'user.message', id: `u${n}`, data: { content: `turn ${n}` } });
+	const data = await processSessionFile(writeSession([
+		undated(1),
+		usageRecord('a', plus(earlier, 1), 8_800_000, 200_000, 9_000_000_000),
+		undated(2),
+		usageRecord('b', plus(today, 1), 950_000, 50_000, 1_000_000_000),
+		undated(3),
+	]));
+	assert.ok(data);
+	assert.equal(data.interactions, 3);
+	assert.deepEqual(data.dailyInteractions, { [EARLIER]: 3 }, 'not 3 + 1');
+	const rollups = dailyRollupsFromCliData(data);
+	assert.equal(Object.values(rollups).reduce((s, r) => s + r.interactions, 0), 3, 'the rollups agree');
+});

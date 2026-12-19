@@ -1,7 +1,7 @@
 import test from 'node:test';
 import * as assert from 'node:assert/strict';
 
-import { buildExactDailyRollups, exactDailyFractions } from '../exactDailyRollups';
+import { allocateTurnsByShare, buildExactDailyRollups, exactDailyFractions } from '../exactDailyRollups';
 import { estimateTokensFromJsonlSession } from '../tokenEstimation';
 import { usageRecordsSplitTheTotal } from '../cliUsageRecords';
 
@@ -168,4 +168,38 @@ test('buildExactDailyRollups: with no dated turns the session\'s turns are sprea
 	const dated = buildExactDailyRollups({ dailyUsage, dailyInteractions: { [TODAY]: 3 }, interactions: 10, totals })!;
 	assert.equal(dated[YESTERDAY].interactions, 0, 'dated turns win over the spread');
 	assert.equal(dated[TODAY].interactions, 3);
+});
+
+test('buildExactDailyRollups: a winning total with another input/output mix also keeps the records\' daily totals', () => {
+	const rollups = buildExactDailyRollups({
+		dailyUsage: { [YESTERDAY]: day({ m: { inputTokens: 900, outputTokens: 0, sessions: 0 } }), [TODAY]: day({ m: { inputTokens: 0, outputTokens: 100, sessions: 0 } }) },
+		dailyInteractions: { [YESTERDAY]: 1, [TODAY]: 1 },
+		totals: { tokens: 1000, actualTokens: 1000, thinkingTokens: 0, modelUsage: { m: { inputTokens: 100, outputTokens: 900, sessions: 0 } } },
+	})!;
+	assert.equal(rollups[YESTERDAY].actualTokens, 900, 'same model and total, but input/output swapped: the day share is used');
+	assert.equal(rollups[TODAY].actualTokens, 100);
+});
+
+test('buildExactDailyRollups: with a different model mix, the models\' cache reads still add up to each day\'s cache count', () => {
+	const rollups = buildExactDailyRollups({
+		dailyUsage: {
+			[YESTERDAY]: day({ a: { inputTokens: 900, outputTokens: 0, sessions: 0 } }),
+			[TODAY]: day({ b: { inputTokens: 100, outputTokens: 0, sessions: 0, cachedReadTokens: 100 } }),
+		},
+		dailyInteractions: { [YESTERDAY]: 1, [TODAY]: 1 },
+		totals: { tokens: 1000, actualTokens: 1000, thinkingTokens: 0, cacheReadTokens: 100, modelUsage: { a: { inputTokens: 450, outputTokens: 0, sessions: 0 }, b: { inputTokens: 550, outputTokens: 0, sessions: 0, cachedReadTokens: 100 } } },
+	})!;
+	const modelCache = (d: string) => Object.values(rollups[d].modelUsage).reduce((s, u) => s + (u.cachedReadTokens ?? 0), 0);
+	assert.equal(rollups[YESTERDAY].cachedReadTokens, 0);
+	assert.equal(rollups[TODAY].cachedReadTokens, 100);
+	assert.equal(modelCache(YESTERDAY), 0, 'not 90 by token share');
+	assert.equal(modelCache(TODAY), 100);
+});
+
+test('allocateTurnsByShare: whole turns that add up to the total', () => {
+	assert.deepEqual(allocateTurnsByShare(3, { [YESTERDAY]: 0.9, [TODAY]: 0.1 }), { [YESTERDAY]: 3 }, 'not 3 + 1');
+	assert.deepEqual(allocateTurnsByShare(10, { [YESTERDAY]: 0.9, [TODAY]: 0.1 }), { [YESTERDAY]: 9, [TODAY]: 1 });
+	assert.deepEqual(allocateTurnsByShare(1, { [YESTERDAY]: 0.5, [TODAY]: 0.5 }), { [YESTERDAY]: 1 }, 'a tie goes to the earlier day');
+	assert.deepEqual(allocateTurnsByShare(0, { [TODAY]: 1 }), {});
+	assert.deepEqual(allocateTurnsByShare(5, {}), {});
 });

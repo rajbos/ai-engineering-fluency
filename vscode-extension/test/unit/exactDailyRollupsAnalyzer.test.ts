@@ -145,6 +145,6 @@ test('user messages without timestamps: the records still place the exact cost, 
 	assert.deepEqual(Object.keys(rollups).sort(), [YESTERDAY, TODAY]);
 	assert.ok(Math.abs(rollups[YESTERDAY].copilotExactCostDollars! - 0.09) < 1e-12, 'the session-level billing, not a sum over empty turn rollups');
 	assert.ok(Math.abs(rollups[TODAY].copilotExactCostDollars! - 0.01) < 1e-12);
-	assert.equal(rollups[YESTERDAY].interactions, 3, '3 turns x 0.9');
-	assert.equal(rollups[TODAY].interactions, 1, 'a day with tokens keeps at least one turn');
+	assert.equal(rollups[YESTERDAY].interactions + rollups[TODAY].interactions, 3, 'whole turns that add up to the session\'s three');
+	assert.equal(rollups[YESTERDAY].interactions, 3, '3 x 0.9 = 2.7 rounds up; 3 x 0.1 = 0.3 gets none');
 });

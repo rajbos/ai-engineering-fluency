@@ -19,6 +19,7 @@ import type { TaskCategory, TaskCategoryBreakdown } from './taskClassification';
 import { NANO_AIU_TO_DOLLARS } from './tokenEstimation';
 import { addModelUsage, sessionLocFromUsageAnalysis } from './statsHelpers';
 import { usageRecordsSplitTheTotal, type DailyExactUsage } from './cliUsageRecords';
+import { exactDailyFractions } from './exactDailyRollups';
 import { resolveSessionTaskAttribution, countSessionSubAgentCalls } from './taskClassification';
 import { toEfficiencySessionAnalysis, type EfficiencySessionAnalysis } from './efficiencyViewBuilder';
 import { toLocalDayKey } from './utils/dayKeys';
@@ -284,9 +285,18 @@ export function dailyExactUsageFromRollups(rollups: unknown, actualTokens: numbe
 	return usageRecordsSplitTheTotal(days, actualTokens) ? days : undefined;
 }
 
-function importedDailyExactUsage(rollups: unknown, actualTokens: number): { dailyExactUsage?: Record<string, DailyExactUsage> } {
+/**
+ * The imported day split: the per-day turns, and the per-day usage when it accounts for the exact
+ * total. The day fractions then come from that usage's actual tokens, so daily and period token
+ * totals agree with its per-day models and cost; otherwise from the rollups (dailyFractionsFromRollups).
+ */
+function importedDailySplit(rollups: unknown, actualTokens: number, lastModified: Date): Pick<ImportedSessionParse, 'dailyFractions' | 'dailyInteractions' | 'dailyExactUsage'> {
 	const dailyExactUsage = dailyExactUsageFromRollups(rollups, actualTokens);
-	return dailyExactUsage ? { dailyExactUsage } : {};
+	return {
+		dailyFractions: dailyExactUsage ? exactDailyFractions(dailyExactUsage) : dailyFractionsFromRollups(rollups, lastModified),
+		...importedDailyInteractions(rollups),
+		...(dailyExactUsage ? { dailyExactUsage } : {}),
+	};
 }
 
 /**
@@ -308,9 +318,7 @@ export function convertExtensionSessionEntry(entry: SessionFileCache, lastModifi
 		interactions: entry.interactions,
 		modelUsage: entry.modelUsage,
 		copilotNanoAiu: nanoAiu,
-		dailyFractions: dailyFractionsFromRollups(entry.dailyRollups, lastModified),
-		...importedDailyInteractions(entry.dailyRollups),
-		...importedDailyExactUsage(entry.dailyRollups, actualTokens),
+		...importedDailySplit(entry.dailyRollups, actualTokens, lastModified),
 		...(typeof entry.repository === 'string' && entry.repository ? { repository: entry.repository } : {}),
 		...resolveSessionTaskAttribution(usageAnalysis, entry.title),
 		...sessionLocFromUsageAnalysis(usageAnalysis),
