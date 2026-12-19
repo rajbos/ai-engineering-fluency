@@ -383,12 +383,16 @@ function buildSplitControl(): HTMLElement {
 /** Model / Family sub-toggle for the By Model split; hidden for every other split. */
 function buildModelGroupingControl(data: InitialChartData): HTMLElement {
 	modelFamiliesAvailable = getWindowPeriodData(data).modelFamilyDatasets !== undefined;
+	// A Family choice restored from saved state can't apply without family series (an older CLI):
+	// fall back to Model so the titles and the hidden toggle agree with the series shown.
+	if (!modelFamiliesAvailable) { currentModelGrouping = 'model'; }
 	const group = el('div', `control-group${isModelGroupingShown() ? '' : ' hidden'}`);
 	group.id = 'model-grouping';
 	group.append(el('span', 'control-label', localize('chart.modelGrouping.label')));
 	const mk = (grouping: ModelGrouping, label: string, tooltip: string) => {
 		const btn = el('button', `toggle${currentModelGrouping === grouping ? ' active' : ''}`, label);
 		btn.id = `model-grouping-${grouping}`;
+		btn.setAttribute('aria-pressed', String(currentModelGrouping === grouping));
 		btn.title = tooltip;
 		return btn;
 	};
@@ -406,7 +410,9 @@ function isModelGroupingShown(): boolean {
 function syncModelGroupingControl(): void {
 	document.getElementById('model-grouping')?.classList.toggle('hidden', !isModelGroupingShown());
 	(['model', 'family'] as const).forEach(grouping => {
-		document.getElementById(`model-grouping-${grouping}`)?.classList.toggle('active', currentModelGrouping === grouping);
+		const btn = document.getElementById(`model-grouping-${grouping}`);
+		btn?.classList.toggle('active', currentModelGrouping === grouping);
+		btn?.setAttribute('aria-pressed', String(currentModelGrouping === grouping));
 	});
 }
 

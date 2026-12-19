@@ -306,8 +306,8 @@
           "expect": "#split-model",
           "steps": [
             { "click": "#split-model", "expect": "#model-grouping:not(.hidden)" },
-            { "click": "#model-grouping-family", "expect": "#model-grouping-family.active" },
-            { "click": "#model-grouping-model", "expect": "#model-grouping-model.active" },
+            { "click": "#model-grouping-family", "expect": "#model-grouping-family.active[aria-pressed=\"true\"]" },
+            { "click": "#model-grouping-model", "expect": "#model-grouping-model.active[aria-pressed=\"true\"]" },
             { "click": "#split-editor", "expect": "#split-editor.active", "expectHidden": "#model-grouping" }
           ]
         }
