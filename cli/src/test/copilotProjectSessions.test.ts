@@ -10,7 +10,7 @@ import * as path from 'path';
 import { calculateDailyStats, calculateDetailedStats, calculateRecentSessionSummaries, calculateUsageAnalysisStats } from '../helpers';
 import { toLocalDayKey } from '../../../src/utils/dayKeys';
 import { disableCache } from '../cliCache';
-import { dailyRollupsFromCliData, dailyRollupsFromCliDataWithSource, emptyCopilotProjectSources, hasClaudeCodeSessionId, hasCopilotCliSessionId, loadProjectSourcesFor } from '../copilotProjectSessions';
+import { dailyRollupsFromCliData, dailyRollupsFromCliDataWithSource, emptyCopilotProjectSources, exactDailyModelUsage, hasClaudeCodeSessionId, hasCopilotCliSessionId, loadProjectSourcesFor } from '../copilotProjectSessions';
 import type { CopilotProjectMembership, CopilotProjectRecord } from '../../../src/types';
 
 // HOME/USERPROFILE point at a scratch dir, so nothing reads the developer's real ~/.copilot stores.
@@ -264,6 +264,32 @@ test('dailyRollupsFromCliDataWithSource treats an empty imported map as absent',
 	assert.equal(result.dated, false);
 	assert.equal(result.rollups['2026-12-18'].modelUsage.m.inputTokens, 900);
 	assert.equal(result.rollups['2026-12-18'].copilotExactCostDollars, 0.1);
+});
+
+test('exactDailyModelUsage keeps imported rollups without usage records, so a chart day shows only its own models', async () => {
+	const { addSessionToDailyStats } = await import('../../../src/statsHelpers');
+	const modelUsage = {
+		'opus-x': { inputTokens: 800, outputTokens: 100, sessions: 1 },
+		'sonnet-x': { inputTokens: 90, outputTokens: 10, sessions: 1 },
+	};
+	const data = {
+		dailyFractions: { '2026-12-17': 0.9, '2026-12-18': 0.1 }, tokens: 1000, actualTokens: 1000, thinkingTokens: 0, interactions: 2,
+		modelUsage, dailyInteractions: { '2026-12-17': 1, '2026-12-18': 1 },
+		dailyRollups: {
+			'2026-12-17': { tokens: 900, actualTokens: 900, thinkingTokens: 0, interactions: 1, modelUsage: { 'opus-x': modelUsage['opus-x'] } },
+			'2026-12-18': { tokens: 100, actualTokens: 100, thinkingTokens: 0, interactions: 1, modelUsage: { 'sonnet-x': modelUsage['sonnet-x'] } },
+		},
+	};
+	const daily = exactDailyModelUsage(data);
+	assert.deepEqual(Object.keys(daily?.['2026-12-18'] ?? {}), ['sonnet-x']);
+
+	const map = new Map();
+	addSessionToDailyStats(map, {
+		editorType: 'Claude Code', tokens: 1000, interactions: 2, modelUsage,
+		dailyFractions: data.dailyFractions, dailyInteractions: data.dailyInteractions, dailyModelUsage: daily, file: 'x.jsonl',
+	});
+	assert.deepEqual(Object.keys(map.get('2026-12-18').modelUsage), ['sonnet-x']);
+	assert.deepEqual(Object.keys(map.get('2026-12-17').modelUsage), ['opus-x']);
 });
 
 test('usageRecordsSplitTheTotal: the records\' day split is kept when they account for the chosen total, whatever source won', async () => {

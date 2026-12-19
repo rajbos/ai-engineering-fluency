@@ -153,10 +153,14 @@ export function dailyRollupsFromCliData(
 }
 
 /**
- * Each day's own model usage, for a session whose exact daily usage places its total (Copilot CLI
- * usage records, Claude Code assistant events); undefined otherwise, so callers scale by day share.
+ * Each day's own model usage, for a session with dated rollups imported from the extension cache, or
+ * whose exact daily usage places its total (Copilot CLI usage records, Claude Code assistant events);
+ * undefined otherwise, so callers scale by day share.
  */
 export function exactDailyModelUsage(data: Parameters<typeof dailyRollupsFromCliData>[0]): Record<string, ModelUsage> | undefined {
+	if (data.dailyRollups && Object.keys(data.dailyRollups).length > 0) {
+		return Object.fromEntries(Object.entries(data.dailyRollups).map(([day, r]) => [day, r.modelUsage]));
+	}
 	if (!data.dailyExactUsage || !usageRecordsSplitTheTotal(data.dailyExactUsage, data.actualTokens)) { return undefined; }
 	return Object.fromEntries(Object.entries(dailyRollupsFromCliData(data)).map(([day, r]) => [day, r.modelUsage]));
 }
