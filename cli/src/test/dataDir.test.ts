@@ -137,8 +137,8 @@ test('migration: a symlinked legacy config is followed and its contents copied',
 		}
 		assert.equal(migrateLegacyDataDir(home, 'settings'), 'migrated');
 		const copied = path.join(home, DATA_DIR_NAME, 'cli-config.json');
-		assert.equal(fs.lstatSync(copied).isSymbolicLink(), false, 'a regular file, not a copied link');
 		assert.equal(fs.readFileSync(copied, 'utf-8'), CONFIG);
+		assert.equal(fs.lstatSync(copied).isSymbolicLink(), false, 'a regular file, not a copied link');
 	});
 });
 
