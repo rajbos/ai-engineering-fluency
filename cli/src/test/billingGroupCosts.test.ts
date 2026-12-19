@@ -19,6 +19,15 @@ function recentSessionRoot(t: TestContext): string {
 	return root;
 }
 
+function useClaudeConfig(t: TestContext, root: string): void {
+	const previousClaudeConfigDir = process.env.CLAUDE_CONFIG_DIR;
+	process.env.CLAUDE_CONFIG_DIR = path.join(root, '.claude');
+	t.after(() => {
+		if (previousClaudeConfigDir === undefined) { delete process.env.CLAUDE_CONFIG_DIR; }
+		else { process.env.CLAUDE_CONFIG_DIR = previousClaudeConfigDir; }
+	});
+}
+
 function writeVsCodeSession(root: string, id: string): string {
 	const file = path.join(root, 'workspaceStorage', 'synthetic', 'chatSessions', `${id}.json`);
 	const now = new Date();
@@ -67,12 +76,7 @@ test('aggregateIntoPeriod tracks scaled per-editor model usage without mutating 
 test('calculateDetailedStats populates billing-group costs for Copilot and provider sessions', async t => {
 	disableCache();
 	const root = recentSessionRoot(t);
-	const previousClaudeConfigDir = process.env.CLAUDE_CONFIG_DIR;
-	process.env.CLAUDE_CONFIG_DIR = path.join(root, '.claude');
-	t.after(() => {
-		if (previousClaudeConfigDir === undefined) { delete process.env.CLAUDE_CONFIG_DIR; }
-		else { process.env.CLAUDE_CONFIG_DIR = previousClaudeConfigDir; }
-	});
+	useClaudeConfig(t, root);
 	const files = [
 		writeVsCodeSession(root, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'),
 		writeClaudeCodeSession(root, 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'),
@@ -92,4 +96,17 @@ test('calculateDetailedStats populates billing-group costs for Copilot and provi
 	const expectedAnthropic = calculateEstimatedCost(editorModelUsage[claudeEditor], modelPricing, 'provider');
 	assert.ok(Math.abs(billingGroupCosts['GitHub Copilot'] - expectedCopilot) < 1e-12);
 	assert.ok(Math.abs(billingGroupCosts.Anthropic - expectedAnthropic) < 1e-12);
+});
+
+test('calculateDetailedStats does not invent Copilot charges for direct-provider sessions', async t => {
+	disableCache();
+	const root = recentSessionRoot(t);
+	useClaudeConfig(t, root);
+	const stats = await calculateDetailedStats([
+		writeClaudeCodeSession(root, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'),
+	]);
+
+	assert.equal(stats.month.estimatedCostCopilot, 0);
+	assert.equal(stats.month.billingGroupCosts?.['GitHub Copilot'], undefined);
+	assert.ok((stats.month.billingGroupCosts?.Anthropic ?? 0) > 0);
 });

@@ -6,14 +6,14 @@
  * bootstrap-dependent logic lives in helpers.ts.
  */
 import { calculateEstimatedCost } from '../../src/tokenEstimation';
-import { addModelUsage, scaleModelUsage } from '../../src/statsHelpers';
+import { addModelUsage, accumulateCopilotCost, scaleModelUsage, type CopilotCostAccumulator } from '../../src/statsHelpers';
 import { sessionCountsAsSession } from '../../src/sessionCounting';
 import { normalizePathForComparison, isCopilotAppSessionFile, detectClaudeCodeEditorVariant, detectRelocatedAgentHomeFromPath, detectVibeSessionEditorVariant, getRepoDisplayName } from '../../src/workspaceHelpers';
 import { buildChartData } from '../../src/chartDataBuilder';
 import { getBundledModelDisplayName } from '../../src/modelDisplayNames';
 import { buildEfficiencyViewData, formatAttributionDateEnUs, NO_PR_VALUE_INPUTS, type EfficiencySessionAnalysis } from '../../src/efficiencyViewBuilder';
 import type { EfficiencySessionInput, EfficiencyViewData } from '../../src/efficiencyAnalysis';
-import type { ChartDataPayload, DailyTokenStats, LanguageUsage, ModelUsage, ModelPricing, PeriodStats, UsageAnalysisStats } from '../../src/types';
+import type { ChartDataPayload, DailyTokenStats, DailyRollupEntry, LanguageUsage, ModelUsage, ModelPricing, PeriodStats, UsageAnalysisStats } from '../../src/types';
 import type { TaskCategory, TaskCategoryBreakdown } from '../../src/taskClassification';
 import type { DailyExactUsage } from '../../src/cliUsageRecords';
 export type { PeriodStats, UsageAnalysisPeriod } from '../../src/types';
@@ -220,12 +220,27 @@ export function createEmptyPeriodStats(): PeriodStats {
 	};
 }
 
+export interface PeriodAggregationOptions {
+	/** Matching daily rollups for dated model attribution and Copilot charges. */
+	dailyRollups?: Record<string, DailyRollupEntry>;
+	/** Use the dated rollups for model maps instead of proportional scaling. */
+	useDailyModelUsage?: boolean;
+	/** Accumulate exact and estimated Copilot-only charges for this period. */
+	copilotCostAccumulator?: CopilotCostAccumulator;
+}
+
+function sumDailyRollupModelUsage(rollups: Record<string, DailyRollupEntry>): ModelUsage {
+	const result: ModelUsage = {};
+	for (const day of Object.values(rollups)) { addModelUsage(result, day.modelUsage); }
+	return result;
+}
+
 /**
  * Adds `fraction` of a session to a period. `periodInteractions` is the session's counted turns in
  * the period, for a session whose fractions are token shares (see `SessionData.dailyInteractions`);
  * otherwise turns are split by `fraction` like everything else.
  */
-export function aggregateIntoPeriod(period: PeriodStats, data: SessionData, fraction: number, periodInteractions?: number): void {
+export function aggregateIntoPeriod(period: PeriodStats, data: SessionData, fraction: number, periodInteractions?: number, options?: PeriodAggregationOptions): void {
 	const displayTok = Math.round(effectiveTokens(data) * fraction);
 	const thinkingTok = Math.round(data.thinkingTokens * fraction);
 	const actualTok = Math.round(data.actualTokens * fraction);
@@ -240,14 +255,22 @@ export function aggregateIntoPeriod(period: PeriodStats, data: SessionData, frac
 	if (actualTok > 0) { period.estimatedTokensWithActual = (period.estimatedTokensWithActual ?? 0) + Math.round(data.tokens * fraction); }
 	if ((data.subAgentCalls ?? 0) > 0) { period.subAgentSessions = (period.subAgentSessions ?? 0) + 1; }
 
-	// Merge model usage proportionally
-	addModelUsage(period.modelUsage, scaleModelUsage(data.modelUsage, fraction));
+	const modelUsage = options?.useDailyModelUsage && options.dailyRollups
+		? sumDailyRollupModelUsage(options.dailyRollups)
+		: scaleModelUsage(data.modelUsage, fraction);
+	addModelUsage(period.modelUsage, modelUsage);
 
 	// Track per-editor model usage for billing-group cost breakdown
 	const editor = data.editorSource;
 	if (!period.editorModelUsage) { period.editorModelUsage = {}; }
 	if (!period.editorModelUsage[editor]) { period.editorModelUsage[editor] = {}; }
-	addModelUsage(period.editorModelUsage[editor], scaleModelUsage(data.modelUsage, fraction));
+	addModelUsage(period.editorModelUsage[editor], modelUsage);
+
+	if (options?.copilotCostAccumulator && options.dailyRollups) {
+		for (const day of Object.values(options.dailyRollups)) {
+			accumulateCopilotCost(options.copilotCostAccumulator, data.editorSource, day.modelUsage, day.copilotExactCostDollars);
+		}
+	}
 
 	// Track interactions proportionally for the running average
 	if (countsAsSession) {

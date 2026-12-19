@@ -1,7 +1,8 @@
 import test from 'node:test';
 import * as assert from 'node:assert/strict';
 
-import { computeBillingGroupCosts } from '../chartDataBuilder';
+import { computeBillingGroupCosts, getBillingGroup } from '../chartDataBuilder';
+import { accumulateCopilotCost, type CopilotCostAccumulator } from '../statsHelpers';
 import type { ModelUsage } from '../types';
 
 const copilotUsage: ModelUsage = {
@@ -45,4 +46,24 @@ test('computeBillingGroupCosts returns no costs when editor model usage is unava
 		}),
 		{},
 	);
+});
+
+test('Copilot billing groups include Eclipse and SSMS editor labels', () => {
+	assert.equal(getBillingGroup('Eclipse', 'claude-sonnet-4.5'), 'GitHub Copilot');
+	assert.equal(getBillingGroup('SSMS', 'claude-sonnet-4.5'), 'GitHub Copilot');
+});
+
+test('accumulateCopilotCost separates exact charges from direct-provider and custom-endpoint usage', () => {
+	const acc: CopilotCostAccumulator = { exactCopilotCostDollars: 0, modelUsageNoExact: {} };
+	accumulateCopilotCost(acc, 'Claude Code', anthropicUsage);
+	assert.deepEqual(acc.modelUsageNoExact, {});
+	accumulateCopilotCost(acc, 'VS Code', copilotUsage);
+	assert.equal(acc.modelUsageNoExact['gpt-4o'].inputTokens, 100);
+	accumulateCopilotCost(acc, 'VS Code', copilotUsage, 1.25);
+	assert.equal(acc.exactCopilotCostDollars, 1.25);
+	assert.equal(acc.modelUsageNoExact['gpt-4o'].inputTokens, 100);
+	accumulateCopilotCost(acc, 'VS Code', {
+		'customendpoint/Mistral/mistral-medium-latest': { inputTokens: 50, outputTokens: 10, sessions: 0 },
+	});
+	assert.equal(acc.modelUsageNoExact['customendpoint/Mistral/mistral-medium-latest'], undefined);
 });
