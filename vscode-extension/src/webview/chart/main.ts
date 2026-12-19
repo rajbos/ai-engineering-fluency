@@ -384,7 +384,7 @@ function buildModelGroupingControl(data: InitialChartData): HTMLElement {
 	modelFamiliesAvailable = getWindowPeriodData(data).modelFamilyDatasets !== undefined;
 	const group = el('div', `control-group${isModelGroupingShown() ? '' : ' hidden'}`);
 	group.id = 'model-grouping';
-	group.append(el('span', 'control-label', 'Group:'));
+	group.append(el('span', 'control-label', 'Group:')); // i18n-exempt: matches the chart view's other unlocalized control labels (Split:, Metric:)
 	const mk = (grouping: ModelGrouping, label: string, tooltip: string) => {
 		const btn = el('button', `toggle${currentModelGrouping === grouping ? ' active' : ''}`, label);
 		btn.id = `model-grouping-${grouping}`;
