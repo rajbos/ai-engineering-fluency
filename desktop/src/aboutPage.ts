@@ -191,9 +191,11 @@ export function buildAboutPageHtml(snapshot: AboutSnapshot, logoDataUri?: string
     <div class="version" id="version">Version ${escapeHtml(snapshot.version)}</div>
     <div><a class="repository" href="${escapeHtml(ABOUT_REPOSITORY_URL)}" target="_blank" rel="noopener noreferrer">View project on GitHub ↗</a></div>
   </header>
-  <section class="card status" id="status" data-tone="neutral" role="status" aria-live="polite" aria-atomic="true">
-    <div class="status-heading"><span class="status-dot" aria-hidden="true"></span><h2 id="statusTitle"></h2></div>
-    <p id="statusDetail"></p>
+  <section class="card status" id="status" data-tone="neutral">
+    <div id="statusLive" role="status" aria-live="polite" aria-atomic="true">
+      <div class="status-heading"><span class="status-dot" aria-hidden="true"></span><h2 id="statusTitle"></h2></div>
+      <p id="statusDetail"></p>
+    </div>
     <progress id="updateProgress" max="100" value="0" aria-label="Update download progress" hidden></progress>
     <div class="progress-text" id="progressText" hidden></div>
     <button type="button" id="action" hidden></button>
@@ -207,14 +209,21 @@ const $ = (id) => document.getElementById(id);
 let snapshot = ${initial};
 let pending = false;
 
+function setTextIfChanged(id, value) {
+  const element = $(id);
+  if (element.textContent !== value) {
+    element.textContent = value;
+  }
+}
+
 function render(next) {
   if (!next || !next.view) { return; }
   snapshot = next;
   const view = next.view;
   $('version').textContent = 'Version ' + next.version;
   $('status').dataset.tone = view.tone;
-  $('statusTitle').textContent = view.title;
-  $('statusDetail').textContent = view.detail;
+  setTextIfChanged('statusTitle', view.title);
+  setTextIfChanged('statusDetail', view.detail);
   const hasProgress = typeof view.progress === 'number';
   $('updateProgress').hidden = !hasProgress;
   $('progressText').hidden = !hasProgress;

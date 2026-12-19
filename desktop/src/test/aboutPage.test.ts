@@ -90,6 +90,56 @@ test('the inline About script is syntactically valid without launching a browser
     assert.doesNotThrow(() => new Script(script[1]));
 });
 
+test('About live region excludes progress and avoids redundant title/detail writes', () => {
+    const initial = createAboutSnapshot({ status: 'downloading', version: '0.4.0', percent: 10 }, VERSION, true);
+    const html = buildAboutPageHtml(initial);
+    const liveStart = html.indexOf('<div id="statusLive"');
+    const progressStart = html.indexOf('<progress id="updateProgress"', liveStart);
+    assert.ok(liveStart >= 0 && progressStart > liveStart);
+    const liveRegion = html.slice(liveStart, progressStart);
+    assert.match(liveRegion, /id="statusTitle"/);
+    assert.match(liveRegion, /id="statusDetail"/);
+    assert.doesNotMatch(liveRegion, /id="updateProgress"|id="progressText"|id="action"/);
+    const sectionStart = html.indexOf('<section class="card status"');
+    assert.doesNotMatch(html.slice(sectionStart, liveStart), /role="status"|aria-live/);
+
+    const script = /<script nonce="[^"]+">([\s\S]*?)<\/script>/.exec(html);
+    assert.ok(script);
+    class FakeElement {
+        hidden = false;
+        value = 0;
+        disabled = false;
+        dataset: Record<string, string> = {};
+        writes = 0;
+        private text = '';
+        get textContent(): string { return this.text; }
+        set textContent(value: string) { this.text = value; this.writes++; }
+        addEventListener(): void { return; }
+    }
+    const elements = new Map<string, FakeElement>();
+    for (const id of ['version', 'status', 'statusTitle', 'statusDetail', 'updateProgress', 'progressText', 'action']) {
+        elements.set(id, new FakeElement());
+    }
+    const sandbox = {
+        window: {
+            about: {
+                load: async () => undefined,
+                check: async () => undefined,
+                install: () => undefined,
+                onStateChange: () => undefined,
+            },
+        },
+        document: { getElementById: (id: string) => elements.get(id) },
+    };
+    new Script(`${script[1]}\nglobalThis.__aboutRender = render;`).runInNewContext(sandbox);
+    const render = (sandbox as unknown as { __aboutRender: (next: typeof initial) => void }).__aboutRender;
+    const next = createAboutSnapshot({ status: 'downloading', version: '0.4.0', percent: 20 }, VERSION, true);
+    render(next);
+    assert.equal(elements.get('statusTitle')?.writes, 1, 'unchanged title is not rewritten');
+    assert.equal(elements.get('statusDetail')?.writes, 1, 'unchanged detail is not rewritten');
+    assert.equal(elements.get('updateProgress')?.value, 20);
+});
+
 // The remaining assertions cover the Electron seam without opening a window.
 const desktopDir = path.resolve(__dirname, '..');
 
