@@ -60,6 +60,10 @@ function Write-Err([string]$msg)  { Write-Host "    ERROR: $msg" -ForegroundColo
 # node_modules) for the same project multiple times.
 $script:npmInstalled = @{}
 
+# Projects an all-projects build skipped because their toolchain is missing,
+# reported at the end so a skip is not mistaken for a build.
+$script:skippedProjects = @()
+
 function Ensure-PnpmDeps([string]$dir) {
     if ($SkipInstall) { return }
     $key = (Resolve-Path $dir).Path
@@ -134,11 +138,64 @@ function Build-CliExe {
 # ---------------------------------------------------------------------------
 # Visual Studio Extension
 # ---------------------------------------------------------------------------
+
+# VSIX projects require Visual Studio's MSBuild (not dotnet build) because the
+# VSSDK build targets depend on VS-specific assemblies. Returns the path to
+# MSBuild.exe, or $null when no usable Visual Studio install is found.
+function Find-MSBuild {
+    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+    if (Test-Path $vswhere) {
+        $found = & $vswhere -latest -requires Microsoft.Component.MSBuild `
+            -find 'MSBuild\**\Bin\MSBuild.exe' 2>$null | Select-Object -First 1
+        if ($found -and (Test-Path $found)) { return $found }
+    }
+    # Fallback: the well-known VS 18 path
+    $fallback = "${env:ProgramFiles}\Microsoft Visual Studio\18\Enterprise\MSBuild\Current\Bin\MSBuild.exe"
+    if (Test-Path $fallback) { return $fallback }
+    return $null
+}
+
+# Some CliBridge unit tests start the bundled CLI from the test project's bin
+# folder without waiting for it; those processes outlive the test host, keep
+# scanning session data and lock bin\...\cli-bundle\copilot-token-tracker.exe,
+# so the next MSBuild fails with MSB3027. Stop only CLI processes running from
+# this checkout's visualstudio-extension build output.
+function Stop-VsTestCliProcesses {
+    $binRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'visualstudio-extension' 'src'))
+    $stale = @(Get-Process -Name 'copilot-token-tracker' -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -and $_.Path.StartsWith($binRoot, [System.StringComparison]::OrdinalIgnoreCase) -and $_.Path -match '\\bin\\' })
+    if ($stale.Count -gt 0) {
+        Write-Host "    Stopping $($stale.Count) leftover CLI process(es) started by the unit tests" -ForegroundColor Yellow
+        $stale | Stop-Process -Force -ErrorAction SilentlyContinue
+        $stale | ForEach-Object { $_.WaitForExit(5000) | Out-Null }
+    }
+}
+
 function Build-VisualStudio {
     Write-Step "visualstudio-extension: $Target"
     $slnFiles = Get-ChildItem -Path "$PSScriptRoot/visualstudio-extension" -Filter '*.sln' -Recurse -ErrorAction SilentlyContinue
     if (-not $slnFiles) {
         Write-Host "    (visualstudio-extension not yet scaffolded – skipping)" -ForegroundColor Yellow
+        return
+    }
+
+    # Look for MSBuild first, before the slow webview + CLI exe builds, so a
+    # machine without Visual Studio fails (or skips) immediately.
+    $msbuild = Find-MSBuild
+    if (-not $msbuild) {
+        $msg = "MSBuild not found: vswhere found no Visual Studio with the MSBuild component " +
+               "(or the install is incomplete, e.g. mid-update). Install or repair Visual Studio " +
+               "with the 'Visual Studio extension development' workload."
+        if ($Project -eq 'visualstudio') {
+            # Explicitly requested: a skipped build must not look like a pass.
+            Write-Err $msg
+            throw "visualstudio-extension: $Target not run, MSBuild not found"
+        }
+        # Part of -Project all: machines without Visual Studio (macOS, Linux,
+        # VS-less Windows) still build everything else.
+        Write-Host "    WARNING: $msg" -ForegroundColor Yellow
+        Write-Host "    Skipping visualstudio-extension (run ./build.ps1 -Project visualstudio to make this an error)." -ForegroundColor Yellow
+        $script:skippedProjects += 'visualstudio'
         return
     }
 
@@ -184,21 +241,8 @@ function Build-VisualStudio {
 
     $sln = $slnFiles[0].FullName
 
-    # VSIX projects require Visual Studio's MSBuild (not dotnet build) because
-    # the VSSDK build targets depend on VS-specific assemblies.
-    $msbuild = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" `
-        -latest -requires Microsoft.Component.MSBuild `
-        -find 'MSBuild\**\Bin\MSBuild.exe' 2>$null | Select-Object -First 1
-
-    if (-not $msbuild) {
-        # Fallback: try the well-known VS 18 (2024+) path
-        $msbuild = "${env:ProgramFiles}\Microsoft Visual Studio\18\Enterprise\MSBuild\Current\Bin\MSBuild.exe"
-    }
-
-    if (-not (Test-Path $msbuild)) {
-        Write-Err "MSBuild not found — install the Visual Studio 'VSIX development' workload"
-        return
-    }
+    # A previous test run may have left CLI processes locking the build output.
+    Stop-VsTestCliProcesses
 
     switch ($Target) {
         'build'   {
@@ -233,7 +277,10 @@ function Build-VisualStudio {
                     --logger "console;verbosity=normal"
                 if ($LASTEXITCODE -ne 0) { throw "Unit tests failed" }
             }
-            finally { Pop-Location }
+            finally {
+                Pop-Location
+                Stop-VsTestCliProcesses
+            }
         }
         'clean'   { & $msbuild $sln /p:Configuration=Release /t:Clean /v:minimal }
     }
@@ -379,4 +426,8 @@ switch ($Project) {
     'desktop'     { Build-Desktop }
 }
 
-Write-Host "`nBuild complete." -ForegroundColor Green
+if ($script:skippedProjects.Count -gt 0) {
+    Write-Host "`nBuild complete, but SKIPPED: $($script:skippedProjects -join ', ') (toolchain not found, see warnings above)." -ForegroundColor Yellow
+} else {
+    Write-Host "`nBuild complete." -ForegroundColor Green
+}
