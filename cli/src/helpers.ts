@@ -63,6 +63,7 @@ import {
 	runWithConcurrency,
 	createEmptyPeriodStats,
 	aggregateIntoPeriod,
+	computeBillingGroupCosts,
 	buildChartPayload,
 	fmt,
 	formatTokens,
@@ -763,6 +764,7 @@ export async function calculateDetailedStats(
 		period.waterUsage = environmentalImpact.waterUsage;
 		period.estimatedCost = calculateEstimatedCost(period.modelUsage, modelPricing);
 		period.estimatedCostCopilot = calculateEstimatedCost(period.modelUsage, modelPricing, 'copilot');
+		period.billingGroupCosts = computeBillingGroupCosts(period.editorModelUsage, period.estimatedCostCopilot, modelPricing);
 	}
 
 	return {
