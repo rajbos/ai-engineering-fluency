@@ -11,29 +11,29 @@ export interface UnknownToolNotificationProgress {
     dismissedVersion?: string;
 }
 
-export interface UnknownToolNotificationStep {
-    openCount: number;
-    shouldShow: boolean;
+/** Count one app launch, independently of whether its usage walk succeeds. */
+export function countUnknownToolNotificationLaunch(
+    progress: UnknownToolNotificationProgress,
+    version: string,
+): UnknownToolNotificationProgress {
+    if (progress.dismissedVersion === version) { return progress; }
+    return { ...progress, openCount: progress.openCount + 1 };
 }
 
-/**
- * Advance the launch counter and decide whether this launch may show the
- * notification. Dismissal is recorded by the host only after Electron accepts
- * the notification, so an unsupported/failed notification can be retried.
- */
-export function advanceUnknownToolNotification(
+/** Check the already-counted launch without incrementing it again on a retry. */
+export function shouldShowUnknownToolNotification(
     progress: UnknownToolNotificationProgress,
     version: string,
     unknownToolCount: number,
-): UnknownToolNotificationStep {
-    if (progress.dismissedVersion === version) {
-        return { openCount: progress.openCount, shouldShow: false };
-    }
-    const openCount = progress.openCount + 1;
-    return {
-        openCount,
-        shouldShow: openCount >= UNKNOWN_TOOL_NOTIFICATION_MIN_OPEN_COUNT && unknownToolCount > 0,
-    };
+): boolean {
+    return progress.dismissedVersion !== version
+        && progress.openCount >= UNKNOWN_TOOL_NOTIFICATION_MIN_OPEN_COUNT
+        && unknownToolCount > 0;
+}
+
+/** Windows can emit close for a timeout while the toast remains in Action Center. */
+export function shouldRetainNotificationOnClose(reason: unknown): boolean {
+    return reason === 'timedOut';
 }
 
 /** Singular/plural report wording for the desktop notification. */

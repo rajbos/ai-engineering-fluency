@@ -3,33 +3,53 @@ import * as assert from 'node:assert/strict';
 import {
     UNKNOWN_TOOL_NOTIFICATION_MIN_OPEN_COUNT,
     UNKNOWN_TOOLS_SECTION_ANCHOR,
-    advanceUnknownToolNotification,
+    countUnknownToolNotificationLaunch,
+    shouldRetainNotificationOnClose,
+    shouldShowUnknownToolNotification,
     unknownToolNotificationMessage,
+    type UnknownToolNotificationProgress,
 } from '../unknownToolNotifications';
 import { usageTabMessage } from '../insightCommands';
 
 test('unknown-tool notification waits for the same launch warm-up as VS Code', () => {
-    let openCount = 0;
+    let progress: UnknownToolNotificationProgress = { openCount: 0 };
     for (let launch = 1; launch < UNKNOWN_TOOL_NOTIFICATION_MIN_OPEN_COUNT; launch++) {
-        const step = advanceUnknownToolNotification({ openCount }, '1.0.0', 2);
-        assert.equal(step.shouldShow, false);
-        openCount = step.openCount;
+        progress = countUnknownToolNotificationLaunch(progress, '1.0.0');
+        assert.equal(shouldShowUnknownToolNotification(progress, '1.0.0', 2), false);
     }
-    const step = advanceUnknownToolNotification({ openCount }, '1.0.0', 2);
-    assert.equal(step.openCount, UNKNOWN_TOOL_NOTIFICATION_MIN_OPEN_COUNT);
-    assert.equal(step.shouldShow, true);
+    progress = countUnknownToolNotificationLaunch(progress, '1.0.0');
+    assert.equal(progress.openCount, UNKNOWN_TOOL_NOTIFICATION_MIN_OPEN_COUNT);
+    assert.equal(shouldShowUnknownToolNotification(progress, '1.0.0', 2), true);
 });
 
-test('no unknown tools does not show a notification but still advances the counter', () => {
-    const step = advanceUnknownToolNotification({ openCount: 7 }, '1.0.0', 0);
-    assert.deepEqual(step, { openCount: 8, shouldShow: false });
+test('retrying a notification check does not increment the launch counter', () => {
+    const progress = countUnknownToolNotificationLaunch({ openCount: 7 }, '1.0.0');
+    assert.equal(progress.openCount, 8);
+    assert.equal(shouldShowUnknownToolNotification(progress, '1.0.0', 2), true);
+    assert.equal(shouldShowUnknownToolNotification(progress, '1.0.0', 2), true);
+    assert.equal(progress.openCount, 8);
+});
+
+test('no unknown tools does not show a notification but still counts the launch', () => {
+    const progress = countUnknownToolNotificationLaunch({ openCount: 7 }, '1.0.0');
+    assert.equal(progress.openCount, 8);
+    assert.equal(shouldShowUnknownToolNotification(progress, '1.0.0', 0), false);
 });
 
 test('a dismissed version stays quiet without incrementing the counter', () => {
-    const step = advanceUnknownToolNotification({ openCount: 8, dismissedVersion: '1.0.0' }, '1.0.0', 4);
-    assert.deepEqual(step, { openCount: 8, shouldShow: false });
-    const nextVersion = advanceUnknownToolNotification({ openCount: 8, dismissedVersion: '1.0.0' }, '1.1.0', 4);
-    assert.deepEqual(nextVersion, { openCount: 9, shouldShow: true });
+    const dismissed = { openCount: 8, dismissedVersion: '1.0.0' };
+    assert.deepEqual(countUnknownToolNotificationLaunch(dismissed, '1.0.0'), dismissed);
+    assert.equal(shouldShowUnknownToolNotification(dismissed, '1.0.0', 4), false);
+    const nextVersion = countUnknownToolNotificationLaunch(dismissed, '1.1.0');
+    assert.deepEqual(nextVersion, { openCount: 9, dismissedVersion: '1.0.0' });
+    assert.equal(shouldShowUnknownToolNotification(nextVersion, '1.1.0', 4), true);
+});
+
+test('Windows timeout close retains the notification for Action Center activation', () => {
+    assert.equal(shouldRetainNotificationOnClose('timedOut'), true);
+    assert.equal(shouldRetainNotificationOnClose('userCanceled'), false);
+    assert.equal(shouldRetainNotificationOnClose('applicationHidden'), false);
+    assert.equal(shouldRetainNotificationOnClose(undefined), false);
 });
 
 test('notification message uses singular and plural tool wording', () => {
