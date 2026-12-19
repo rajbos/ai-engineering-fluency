@@ -7,9 +7,10 @@ import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as path from 'path';
 
-import { calculateUsageAnalysisStats } from '../helpers';
+import { calculateDailyStats, calculateDetailedStats, calculateRecentSessionSummaries, calculateUsageAnalysisStats } from '../helpers';
+import { toLocalDayKey } from '../../../src/utils/dayKeys';
 import { disableCache } from '../cliCache';
-import { dailyRollupsFromCliData, emptyCopilotProjectSources, hasCopilotCliSessionId } from '../copilotProjectSessions';
+import { dailyRollupsFromCliData, emptyCopilotProjectSources, hasClaudeCodeSessionId, hasCopilotCliSessionId, loadProjectSourcesFor } from '../copilotProjectSessions';
 import type { CopilotProjectMembership, CopilotProjectRecord } from '../../../src/types';
 
 // HOME/USERPROFILE point at a scratch dir, so nothing reads the developer's real ~/.copilot stores.
@@ -75,6 +76,165 @@ test('calculateUsageAnalysisStats: a Project coordinator shows only today\'s sli
 		assert.equal(sliced.copilotProjects?.[0]?.sessionFile, file);
 		assert.equal(sliced.copilotProjects?.[0]?.compactions, 1, 'Copilot CLI compactions are counted');
 	}
+});
+
+const CLAUDE_COORD = 'c2000000-0000-4000-8000-0000000000aa';
+const CLAUDE_CHILD = 'a2000000-0000-4000-8000-0000000000bb';
+
+/**
+ * A Claude Code transcript with one turn 10 days ago and one turn today (both at local noon). The
+ * earlier turn can use far more tokens and another model, as a long-running coordinator's days do.
+ */
+function writeTwoDayClaudeSession(root: string, id: string, earlierUsage = { input: 1000, model: 'claude-sonnet-4.5' }): string {
+	const file = path.join(root, '.claude', 'projects', '-work-demo', `${id}.jsonl`);
+	fs.mkdirSync(path.dirname(file), { recursive: true });
+	const today = new Date(); today.setHours(12, 0, 0, 0);
+	const earlier = new Date(today.getTime() - 10 * 86_400_000);
+	const base = { sessionId: id, cwd: '/work/demo', isSidechain: false };
+	const turn = (at: Date, n: number, input: number, model: string) => [
+		{ ...base, type: 'user', uuid: `u${n}`, timestamp: at.toISOString(), message: { role: 'user', content: `turn ${n}` } },
+		{
+			...base, type: 'assistant', uuid: `a${n}`, requestId: `req_${n}`, timestamp: new Date(at.getTime() + 1000).toISOString(),
+			message: { id: `msg_${n}`, role: 'assistant', model, content: [{ type: 'text', text: 'done' }], usage: { input_tokens: input, output_tokens: 500 } },
+		},
+	];
+	const lines = [
+		...turn(earlier, 1, earlierUsage.input, earlierUsage.model),
+		{ ...base, type: 'system', subtype: 'compact_boundary', uuid: 'c1', timestamp: new Date(earlier.getTime() + 2000).toISOString(), compactMetadata: { trigger: 'auto' } },
+		...turn(today, 2, 1000, 'claude-sonnet-4.5'),
+	];
+	fs.writeFileSync(file, lines.map(l => JSON.stringify(l)).join('\n') + '\n');
+	return file;
+}
+
+test('calculateUsageAnalysisStats: a Claude Code coordinator (a session that started side sessions) shows only today\'s slice', async () => {
+	disableCache();
+	const file = writeTwoDayClaudeSession(fakeHome, CLAUDE_COORD);
+	const childFile = path.join(fakeHome, '.claude', 'projects', '-work-demo', `${CLAUDE_CHILD}.jsonl`);
+	fs.writeFileSync(childFile, '');
+	const whole = await calculateUsageAnalysisStats([file], { loadCopilotProjectSources: emptyCopilotProjectSources });
+	assert.equal(whole.todaySessions?.[0]?.interactions, 2, 'without project data the whole session is counted today, as before');
+
+	const claudeMembership: CopilotProjectMembership = { role: 'coordinator', projectSessionId: CLAUDE_COORD, projectName: 'Release coordinator', source: 'claude-code' };
+	const claudeRecord: CopilotProjectRecord = {
+		...record, sessionId: CLAUDE_COORD, name: 'Release coordinator',
+		children: [{ sessionId: CLAUDE_CHILD, title: 'Side session', sessionType: null, createdAt: null, lastActivity: new Date().toISOString(), archived: false }],
+	};
+	const sources = await loadProjectSourcesFor([file], {
+		copilot: async () => { throw new Error('data.db must not be read without a Copilot CLI session'); },
+		claude: async () => ({ memberships: new Map([[CLAUDE_COORD, claudeMembership]]), records: [claudeRecord], childFiles: new Map([[CLAUDE_CHILD, childFile]]) }),
+	});
+	const sliced = await calculateUsageAnalysisStats([file], { loadCopilotProjectSources: async () => sources });
+	const row = sliced.todaySessions?.[0];
+	assert.ok(row);
+	assert.equal(row.interactions, 1, 'only today\'s turn');
+	assert.deepEqual(row.project, claudeMembership);
+	assert.equal(row.latestChild?.name, 'Side session');
+	assert.equal(row.latestChild?.sessionFile, childFile, 'an unanalysed child links to its transcript');
+	assert.equal(row.periodSlice?.lifetimeActiveDays, 2);
+	assert.equal(sliced.last30Days.sessions, 1);
+	assert.equal(sliced.copilotProjects, undefined, 'the "Copilot projects" insight stays Copilot-only');
+});
+
+const CLAUDE_SKEWED = 'c2000000-0000-4000-8000-0000000000cc';
+
+test('calculateUsageAnalysisStats: a Claude Code project day keeps its own turns and models, not its token share', async () => {
+	disableCache();
+	// 99% of the tokens and another model on the earlier day: a token-share split would give today
+	// a fraction of two turns and a mix of both models.
+	const file = writeTwoDayClaudeSession(fakeHome, CLAUDE_SKEWED, { input: 200_000, model: 'claude-opus-4.5' });
+	const membership: CopilotProjectMembership = { role: 'coordinator', projectSessionId: CLAUDE_SKEWED, projectName: 'Skewed', source: 'claude-code' };
+	const stats = await calculateUsageAnalysisStats([file], { loadCopilotProjectSources: async () => ({ memberships: new Map([[CLAUDE_SKEWED, membership]]), records: [] }) });
+	const row = stats.todaySessions?.[0];
+	assert.ok(row);
+	assert.equal(row.interactions, 1, 'today\'s own turn');
+	assert.deepEqual(row.models, ['claude-sonnet-4.5'], 'only the model used today');
+	assert.equal(row.inputTokens, 1000);
+	assert.equal(row.outputTokens, 500);
+	assert.equal(row.periodSlice?.lifetimeInteractions, 2);
+});
+
+const CLAUDE_TWO_MODELS = 'c2000000-0000-4000-8000-0000000000ee';
+
+test('calculateDetailedStats / calculateDailyStats: a day that dates every call reports only its own models', async () => {
+	disableCache();
+	// Opus 10 days ago, Sonnet today: neither the period totals nor the chart days may mix them.
+	const file = writeTwoDayClaudeSession(fakeHome, CLAUDE_TWO_MODELS, { input: 200_000, model: 'claude-opus-4.5' });
+	const detailed = await calculateDetailedStats([file]);
+	assert.deepEqual(Object.keys(detailed.today.modelUsage), ['claude-sonnet-4.5'], 'today\'s period has only today\'s model');
+	assert.equal(detailed.today.modelUsage['claude-sonnet-4.5'].inputTokens, 1000);
+	assert.deepEqual(Object.keys(detailed.last30Days.modelUsage).sort(), ['claude-opus-4.5', 'claude-sonnet-4.5']);
+	const days = await calculateDailyStats([file]);
+	const today = days.find(d => d.date === toLocalDayKey(new Date()));
+	assert.ok(today, 'today has a chart day');
+	assert.deepEqual(Object.keys(today.modelUsage), ['claude-sonnet-4.5'], 'the chart day has only that day\'s model');
+	const earlier = days.find(d => d.date !== today.date);
+	assert.deepEqual(Object.keys(earlier!.modelUsage), ['claude-opus-4.5']);
+});
+
+const CLAUDE_WOKEN = 'c2000000-0000-4000-8000-0000000000dd';
+
+test('calculateUsageAnalysisStats: a project day with usage but no typed turn keeps its usage and counts as a session', async () => {
+	disableCache();
+	// A coordinator woken today by its side sessions: assistant usage today, no human turn today.
+	const file = path.join(fakeHome, '.claude', 'projects', '-work-demo', `${CLAUDE_WOKEN}.jsonl`);
+	const today = new Date(); today.setHours(12, 0, 0, 0);
+	const earlier = new Date(today.getTime() - 10 * 86_400_000);
+	const base = { sessionId: CLAUDE_WOKEN, cwd: '/work/demo', isSidechain: false };
+	const assistant = (n: number, at: Date) => ({
+		...base, type: 'assistant', uuid: `a${n}`, requestId: `req_${n}`, timestamp: at.toISOString(),
+		message: { id: `msg_${n}`, role: 'assistant', model: 'claude-sonnet-4.5', content: [{ type: 'text', text: 'done' }], usage: { input_tokens: 1000, output_tokens: 500 } },
+	});
+	const lines = [
+		{ ...base, type: 'user', uuid: 'u1', timestamp: earlier.toISOString(), message: { role: 'user', content: 'start the side sessions' } },
+		assistant(1, new Date(earlier.getTime() + 1000)),
+		assistant(2, today),
+	];
+	fs.writeFileSync(file, lines.map(l => JSON.stringify(l)).join('\n') + '\n');
+	const membership: CopilotProjectMembership = { role: 'coordinator', projectSessionId: CLAUDE_WOKEN, projectName: 'Woken', source: 'claude-code' };
+	const stats = await calculateUsageAnalysisStats([file], { loadCopilotProjectSources: async () => ({ memberships: new Map([[CLAUDE_WOKEN, membership]]), records: [] }) });
+	assert.equal(stats.today.sessions, 1, 'the coordinator was active today');
+	const row = stats.todaySessions?.[0];
+	assert.equal(row?.outputTokens, 500, 'today\'s usage is kept');
+	assert.equal(row?.interactions, 0, 'no turn is invented');
+});
+
+test('calculateRecentSessionSummaries: the desktop app\'s longer look-backs slice project sessions and link the latest child', async () => {
+	disableCache();
+	const file = writeTwoDayClaudeSession(fakeHome, CLAUDE_COORD);
+	const childFile = path.join(fakeHome, '.claude', 'projects', '-work-demo', `${CLAUDE_CHILD}.jsonl`);
+	fs.writeFileSync(childFile, '');
+	const membership: CopilotProjectMembership = { role: 'coordinator', projectSessionId: CLAUDE_COORD, projectName: 'Release coordinator', source: 'claude-code' };
+	const claudeRecord: CopilotProjectRecord = {
+		...record, sessionId: CLAUDE_COORD, name: 'Release coordinator',
+		children: [{ sessionId: CLAUDE_CHILD, title: 'Side session', sessionType: null, createdAt: null, lastActivity: new Date().toISOString(), archived: false }],
+	};
+	const sources = { memberships: new Map([[CLAUDE_COORD, membership]]), records: [], claudeRecords: [claudeRecord], claudeChildFiles: new Map([[CLAUDE_CHILD, childFile]]) };
+	const last7 = await calculateRecentSessionSummaries([file], 'last7', new Date(), { loadCopilotProjectSources: async () => sources });
+	assert.equal(last7[0]?.interactions, 1, 'the 10-day-old turn is outside the last 7 days');
+	assert.equal(last7[0]?.project?.source, 'claude-code');
+	assert.equal(last7[0]?.latestChild?.sessionFile, childFile);
+	const last90 = await calculateRecentSessionSummaries([file], 'last90', new Date(), { loadCopilotProjectSources: async () => sources });
+	assert.equal(last90[0]?.interactions, 2);
+	assert.equal(last90[0]?.periodSlice?.activeDays, 2);
+	const plain = await calculateRecentSessionSummaries([file], 'last7', new Date(), { loadCopilotProjectSources: emptyCopilotProjectSources });
+	assert.equal(plain[0]?.interactions, 2, 'without project data the whole session is listed, as before');
+	assert.equal(plain[0]?.project, undefined);
+});
+
+test('loadProjectSourcesFor: reads each tool\'s project data only when a session of that tool is in the set', async () => {
+	let copilotReads = 0, claudeReads = 0;
+	const loaders = {
+		copilot: async () => { copilotReads++; return { memberships: new Map(), records: [] }; },
+		claude: async () => { claudeReads++; return { memberships: new Map(), records: [], childFiles: new Map() }; },
+	};
+	await loadProjectSourcesFor([path.join('/h', '.vscode', 'x.json')], loaders);
+	assert.deepEqual([copilotReads, claudeReads], [0, 0]);
+	await loadProjectSourcesFor([path.join('/h', '.claude', 'projects', 'p', `${CLAUDE_COORD}.jsonl`)], loaders);
+	assert.deepEqual([copilotReads, claudeReads], [0, 1]);
+	await loadProjectSourcesFor([path.join('/h', '.copilot', 'session-state', COORD, 'events.jsonl')], loaders);
+	assert.deepEqual([copilotReads, claudeReads], [1, 1]);
+	assert.equal(hasClaudeCodeSessionId(path.join('/h', '.claude', 'projects', 'p', CLAUDE_COORD, 'subagents', `${CLAUDE_CHILD}.jsonl`)), false);
 });
 
 test('dailyRollupsFromCliData: one rollup per attributed day; hasCopilotCliSessionId matches only Copilot CLI paths', () => {

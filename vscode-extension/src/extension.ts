@@ -61,6 +61,7 @@ import { WindsurfDataAccess } from '../../src/windsurf';
 import { getEcosystemDisplayName } from '../../src/ecosystemAdapter';
 import { buildAdapterRegistry, createDataAccessInstances } from '../../src/adapters';
 import { CopilotAppDataAccess } from './copilotAppData';
+import { ClaudeCodeProjectsAccess } from '../../src/claudeCodeProjects';
 import { HermesDataAccess } from '../../src/hermes';
 import { getCopilotCliExactUsage, loadCopilotCliOtelIndex, setCopilotCliOtelSnapshotPath, setCopilotCliOtelLogger } from '../../src/copilotCliOtel';
 import { createWorkerOtelLookup, type WorkerOtelLookup } from './otelIndexLookup';
@@ -248,7 +249,9 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	// v94: Copilot CLI sessions with session.usage_record events place each day's tokens, model usage
 	// and exact cost by the calls made that day instead of spreading the session total by turn count;
 	// cached entries keep the turn-weighted dailyRollups until re-parsed.
-	private static readonly CACHE_VERSION = 94;
+	// v95: Claude Code sessions place each day's tokens, models and turns by their dated assistant
+	// calls and human turns (getDailyUsage) instead of scaling the session by each day's token share.
+	private static readonly CACHE_VERSION = 95;
 
 	/** The open panel of each view. */
 	readonly panels: PanelSlots = {};
@@ -294,6 +297,8 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	cacheManager!: CacheManager;
 	hookManager!: HookManager;
 	readonly copilotAppData = new CopilotAppDataAccess();
+	/** Claude Code projects: Claude desktop sessions that started side sessions (src/claudeCodeProjects.ts). */
+	readonly claudeCodeProjects = new ClaudeCodeProjectsAccess();
 
 	private get usageAnalysisDeps(): UsageAnalysisDeps {
 		return toUsageAnalysisDeps(this.analyzerDeps);

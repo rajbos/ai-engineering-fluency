@@ -748,6 +748,12 @@ export interface DailyStatsSessionContribution {
 	 * Copilot CLI session placed by its dated usage records); each day then keeps its own turns.
 	 */
 	dailyInteractions?: Record<string, number>;
+	/**
+	 * Each day's own model usage, when the session dates every call (exact daily rollups: Copilot CLI
+	 * usage records, Claude Code assistant events). Used instead of scaling the lifetime usage by the
+	 * day's token share, which would put every model the session used on every day.
+	 */
+	dailyModelUsage?: Record<string, ModelUsage>;
 	taskCategory?: TaskCategory;
 	taskCategoryShares?: TaskCategoryBreakdown;
 	linesAdded?: number;
@@ -797,7 +803,7 @@ export function addSessionToDailyStats(dailyStatsMap: Map<string, DailyTokenStat
 				: Math.max(1, Math.round(totalInteractions * fraction)),
 			session.editorType,
 			repository,
-			scaleModelUsage(session.modelUsage, fraction),
+			dayModelUsageOf(session, dayKey, fraction),
 			session.taskCategory,
 			session.taskCategoryShares,
 			counting,
@@ -805,6 +811,12 @@ export function addSessionToDailyStats(dailyStatsMap: Map<string, DailyTokenStat
 	}
 	const lastDay = activeDays.at(-1)?.[0];
 	if (lastDay) { attributeLocToDay(dailyStatsMap.get(lastDay)!, session, session.editorType, repository); }
+}
+
+/** A day's model usage: its own when the session dates every call, else the lifetime usage times the day's share. */
+export function dayModelUsageOf(session: { modelUsage: ModelUsage; dailyModelUsage?: Record<string, ModelUsage> }, dayKey: string, fraction: number): ModelUsage {
+	if (session.dailyModelUsage) { return Object.hasOwn(session.dailyModelUsage, dayKey) ? session.dailyModelUsage[dayKey] : {}; }
+	return scaleModelUsage(session.modelUsage, fraction);
 }
 
 /** The values of a day-keyed stats map, oldest first — the input shape `buildChartData()` takes. */

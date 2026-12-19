@@ -1,6 +1,6 @@
 import test from 'node:test';
 import * as assert from 'node:assert/strict';
-import { canSliceSession, lifetimeActiveDays, scaleUsageAnalysisToSlice, sessionDataForSlice, sliceSessionToWindow } from '../sessionWindowSlice';
+import { canSliceSession, lifetimeActiveDays, scaleUsageAnalysisToSlice, sessionDataForSlice, sliceCountsInPeriod, sliceSessionToWindow } from '../sessionWindowSlice';
 import { createEmptyTaskClassificationResult } from '../taskClassification';
 import type { DailyRollupEntry, SessionFileCache, SessionUsageAnalysis } from '../types';
 
@@ -158,4 +158,44 @@ test('scaleUsageAnalysisToSlice: a scaled failure stays on a tool with scaled co
 	for (const [tool, failed] of Object.entries(capped.toolCalls.failuresByTool ?? {})) {
 		assert.ok(failed <= (capped.toolCalls.completedByTool?.[tool] ?? 0), `${tool}: failures never exceed completions`);
 	}
+});
+
+test('sliceSessionToWindow: one token basis for every window, so nested windows grow and disjoint ones add up', () => {
+	const day = (interactions: number, tokens: number) => ({ tokens, actualTokens: tokens, thinkingTokens: 0, cachedReadTokens: 0, interactions, modelUsage: {} });
+	// One turn last month, one turn earlier this month, and a day of agent work today with no typed turn.
+	const session = { dailyRollups: { '2026-11-20': day(1, 100), '2026-12-02': day(1, 100), '2026-12-19': day(0, 800) } };
+	const today = sliceSessionToWindow(session, { startKey: '2026-12-19', endKey: '2026-12-19' })!;
+	const month = sliceSessionToWindow(session, { startKey: '2026-12-01' })!;
+	const lastMonth = sliceSessionToWindow(session, { startKey: '2026-11-01', endKey: '2026-11-30' })!;
+	assert.equal(today.fraction, 0.8);
+	assert.equal(month.fraction, 0.9, 'the month contains today, so it never weighs less');
+	assert.ok(Math.abs(month.fraction + lastMonth.fraction - 1) < 1e-12, 'disjoint windows add up to the session');
+});
+
+test('sliceCountsInPeriod: a turn-only or token-only day of a session that has both is kept', () => {
+	const lifetime = { tokens: 1000, actualTokens: 1000, interactions: 2 };
+	const file = '/h/.claude/projects/p/a.jsonl';
+	assert.deepEqual(sliceCountsInPeriod({ tokens: 0, actualTokens: 0, interactions: 1 }, lifetime, file), { contributes: true, counts: true }, 'a prompt whose reply landed after midnight');
+	assert.deepEqual(sliceCountsInPeriod({ tokens: 800, actualTokens: 800, interactions: 0 }, lifetime, file), { contributes: true, counts: true }, 'agent work with no typed turn');
+	assert.deepEqual(sliceCountsInPeriod({ tokens: 0, actualTokens: 0, interactions: 0 }, lifetime, file), { contributes: false, counts: false });
+});
+
+test('sliceSessionToWindow: a window weighs its days the same way alone or inside a longer window', () => {
+	const day = (tokens: number, actualTokens: number) => ({ tokens, actualTokens, thinkingTokens: 0, cachedReadTokens: 0, interactions: 1, modelUsage: {} });
+	// 100 estimated-only tokens on one day, 1 actual token on the next.
+	const session = { dailyRollups: { '2026-12-18': day(100, 0), '2026-12-19': day(5, 1) } };
+	const first = sliceSessionToWindow(session, { startKey: '2026-12-18', endKey: '2026-12-18' })!;
+	const both = sliceSessionToWindow(session, { startKey: '2026-12-18' })!;
+	assert.equal(first.fraction, 100 / 101);
+	assert.equal(both.fraction, 1, 'the whole session, never less than one of its days');
+});
+
+test('sessionDataForSlice: mode counts follow the slice\'s turns, work counters its tokens', () => {
+	const day = (interactions: number, tokens: number) => ({ tokens, actualTokens: tokens, thinkingTokens: 0, cachedReadTokens: 0, interactions, modelUsage: {} });
+	// One turn on each day, 99% of the tokens on the first.
+	const session = { interactions: 2, tokens: 100, actualTokens: 100, modelUsage: {}, dailyRollups: { '2026-12-18': day(1, 99), '2026-12-19': day(1, 1) }, usageAnalysis: analysis() } as unknown as SessionFileCache;
+	const slice = sliceSessionToWindow(session, { startKey: '2026-12-19', endKey: '2026-12-19' })!;
+	const sliced = sessionDataForSlice(session, slice);
+	assert.equal(sliced.usageAnalysis!.modeUsage.cli, 50, 'one of two turns');
+	assert.equal(sliced.usageAnalysis!.toolCalls.total, Math.round(analysis().toolCalls.total * 0.01), 'tool calls by token share');
 });

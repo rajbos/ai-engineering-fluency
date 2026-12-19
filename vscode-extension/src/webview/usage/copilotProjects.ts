@@ -18,7 +18,7 @@ import type { CopilotProjectInsight, SessionPeriodSliceInfo, SessionRelationRef,
 
 // ── Recent Sessions rows ───────────────────────────────────────────────────
 
-type ProjectRef = { role: 'coordinator' | 'child'; name: string; id: string };
+type ProjectRef = { role: 'coordinator' | 'child'; name: string; id: string; claude: boolean };
 
 /** The row's project membership, validated (rows come from the host payload). */
 export function sessionProject(s: TodaySessionSummary): ProjectRef | null {
@@ -26,7 +26,7 @@ export function sessionProject(s: TodaySessionSummary): ProjectRef | null {
 	if (!p || typeof p !== 'object') { return null; }
 	if ((p.role !== 'coordinator' && p.role !== 'child') || typeof p.projectName !== 'string' || !p.projectName) { return null; }
 	if (typeof p.projectSessionId !== 'string' || !p.projectSessionId) { return null; }
-	return { role: p.role, name: p.projectName, id: p.projectSessionId };
+	return { role: p.role, name: p.projectName, id: p.projectSessionId, claude: p.source === 'claude-code' };
 }
 
 const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
@@ -71,9 +71,10 @@ export function projectBadgeHtml(s: TodaySessionSummary): string {
 	const project = sessionProject(s);
 	if (!project) { return ''; }
 	const slice = sessionPeriodSlice(s);
+	// A Claude Code project is a Claude desktop session that started side sessions.
 	const base = project.role === 'coordinator'
-		? localizeFormat('usage.sessions.project.coordinatorTooltip', project.name)
-		: localizeFormat('usage.sessions.project.childTooltip', project.name);
+		? localizeFormat(project.claude ? 'usage.sessions.project.claudeCoordinatorTooltip' : 'usage.sessions.project.coordinatorTooltip', project.name)
+		: localizeFormat(project.claude ? 'usage.sessions.project.claudeChildTooltip' : 'usage.sessions.project.childTooltip', project.name);
 	const title = slice ? `${base} ${sliceTooltip(slice)}` : base;
 	const label = project.role === 'coordinator'
 		? `📁 ${localize('usage.sessions.project.label')}`
