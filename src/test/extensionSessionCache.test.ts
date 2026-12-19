@@ -12,6 +12,7 @@ import {
 	EXTENSION_SESSION_CACHE_MIN_VERSION,
 	convertExtensionSessionEntry,
 	dailyFractionsFromRollups,
+	dailyInteractionsFromRollups,
 	getExtensionOtelIndexSnapshotPaths,
 	getExtensionSessionCacheSnapshotPaths,
 	isExtensionEntryCurrent,
@@ -155,6 +156,21 @@ test('day fractions come from the per-day token split, else interactions, else t
 	assert.deepEqual(dailyFractionsFromRollups({ 'not-a-day': { tokens: 5 }, '2026-11-05': 'junk' }, fallback), { '2026-11-20': 1 });
 });
 
+test('per-day turns come from the rollups, so token-share fractions keep each day\'s own turns', () => {
+	// A Copilot CLI session placed by its usage records: 90% of tokens on the day with one turn.
+	const rollups = {
+		'2026-11-01': { tokens: 9_000, actualTokens: 9_000, thinkingTokens: 0, interactions: 1, modelUsage: {} },
+		'2026-11-02': { tokens: 1_000, actualTokens: 1_000, thinkingTokens: 0, interactions: 2, modelUsage: {} },
+		'2026-11-03': { tokens: 0, actualTokens: 0, thinkingTokens: 0, interactions: 0, modelUsage: {} },
+	};
+	const { data } = convertExtensionSessionEntry(entry({ interactions: 3, dailyRollups: rollups }), new Date(2026, 10, 20, 12));
+	assert.deepEqual(data.dailyFractions, { '2026-11-01': 0.9, '2026-11-02': 0.1 });
+	assert.deepEqual(data.dailyInteractions, { '2026-11-01': 1, '2026-11-02': 2 });
+	assert.equal(dailyInteractionsFromRollups(undefined), undefined);
+	assert.equal(dailyInteractionsFromRollups({ '2026-11-01': { interactions: 0 } }), undefined, 'no turns counted, none carried');
+	assert.deepEqual(dailyInteractionsFromRollups({ 'not-a-day': { interactions: 2 }, '2026-11-05': { interactions: -1 }, '2026-11-06': { interactions: 4 } }), { '2026-11-06': 4 });
+});
+
 test('conversion: totals, exact billing, view attributes and the Efficiency slice', () => {
 	const lastModified = new Date(2026, 10, 20, 12);
 	const { data, usageAnalysis } = convertExtensionSessionEntry(entry(), lastModified);
@@ -165,6 +181,7 @@ test('conversion: totals, exact billing, view attributes and the Efficiency slic
 	assert.deepEqual(data.modelUsage, { 'gpt-5': { inputTokens: 800, outputTokens: 200 } });
 	assert.equal(data.copilotNanoAiu, 4_000_000_000, '$0.04 at 1e-11 $/nanoAIU');
 	assert.deepEqual(data.dailyFractions, { '2026-11-01': 1 / 3, '2026-11-02': 2 / 3 });
+	assert.deepEqual(data.dailyInteractions, { '2026-11-01': 1, '2026-11-02': 3 });
 	assert.equal(data.repository, 'https://github.com/example/repo');
 	assert.equal(data.taskCategory, 'Debugging');
 	assert.equal(data.linesAdded, 12);

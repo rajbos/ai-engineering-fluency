@@ -159,6 +159,11 @@ export interface ImportedSessionParse {
 	modelUsage: ModelUsage;
 	copilotNanoAiu: number;
 	dailyFractions: Record<string, number>;
+	/**
+	 * Turns per local day, as the extension counted them in its rollups. `dailyFractions` here are
+	 * token shares, which for a session placed by its usage records are not the days' turn shares.
+	 */
+	dailyInteractions?: Record<string, number>;
 	repository?: string;
 	taskCategory?: TaskCategory;
 	taskCategoryShares?: TaskCategoryBreakdown;
@@ -202,6 +207,21 @@ export function dailyFractionsFromRollups(rollups: unknown, fallbackDate: Date):
 }
 
 /**
+ * Turns per local day from the extension's per-day rollups (days with none left out), or undefined
+ * when the rollups count no turns. The extension keeps each day's own count there, including for a
+ * session whose tokens it placed by usage records, where the token shares say nothing about turns.
+ */
+export function dailyInteractionsFromRollups(rollups: unknown): Record<string, number> | undefined {
+	if (!isRecord(rollups)) { return undefined; }
+	const counts: Record<string, number> = {};
+	for (const [day, rollup] of Object.entries(rollups)) {
+		if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !isRecord(rollup) || !isCount(rollup.interactions) || rollup.interactions <= 0) { continue; }
+		counts[day] = rollup.interactions;
+	}
+	return Object.keys(counts).length > 0 ? counts : undefined;
+}
+
+/**
  * Compactions as the CLI's own parse stores them: the larger of successful compactions and message
  * truncations (most truncations happen inside a compaction), so the figure does not depend on
  * whether the session came from this snapshot or a fresh parse.
@@ -209,6 +229,11 @@ export function dailyFractionsFromRollups(rollups: unknown, fallbackDate: Date):
 function importedCompactions(entry: SessionFileCache): { compactionCount?: number } {
 	const count = Math.max(isCount(entry.compactionCount) ? entry.compactionCount : 0, isCount(entry.truncationCount) ? entry.truncationCount : 0);
 	return count > 0 ? { compactionCount: count } : {};
+}
+
+function importedDailyInteractions(rollups: unknown): { dailyInteractions?: Record<string, number> } {
+	const dailyInteractions = dailyInteractionsFromRollups(rollups);
+	return dailyInteractions ? { dailyInteractions } : {};
 }
 
 /**
@@ -231,6 +256,7 @@ export function convertExtensionSessionEntry(entry: SessionFileCache, lastModifi
 		modelUsage: entry.modelUsage,
 		copilotNanoAiu: nanoAiu,
 		dailyFractions: dailyFractionsFromRollups(entry.dailyRollups, lastModified),
+		...importedDailyInteractions(entry.dailyRollups),
 		...(typeof entry.repository === 'string' && entry.repository ? { repository: entry.repository } : {}),
 		...resolveSessionTaskAttribution(usageAnalysis, entry.title),
 		...sessionLocFromUsageAnalysis(usageAnalysis),
