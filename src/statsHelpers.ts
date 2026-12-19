@@ -22,6 +22,7 @@ export const COPILOT_EDITOR_NAMES = new Set([
 	'VS Code', 'VS Code Insiders', 'VS Code Exploration',
 	'VS Code Server', 'VS Code Server (Insiders)', 'VSCodium',
 	'Visual Studio', 'JetBrains', 'Copilot CLI', 'Copilot App', 'MS Scout (Copilot CLI)',
+	'Eclipse', 'SSMS',
 	// Pre-rename label of 'Copilot App', still found in data synced or cached before the rename.
 	'Copilot CLI (App)',
 ]);
@@ -867,6 +868,26 @@ function withoutCustomEndpointModels(modelUsage: ModelUsage): ModelUsage {
 	return filtered;
 }
 
+export interface CopilotCostAccumulator {
+	exactCopilotCostDollars: number;
+	modelUsageNoExact: ModelUsage;
+}
+
+/** Accumulates exact Copilot charges, or estimated usage only for Copilot surfaces without exact billing. */
+export function accumulateCopilotCost(
+	acc: CopilotCostAccumulator,
+	editorType: string,
+	modelUsage: ModelUsage,
+	copilotExactCostDollars?: number,
+): void {
+	if (copilotExactCostDollars !== undefined) {
+		acc.exactCopilotCostDollars += copilotExactCostDollars;
+	} else if (COPILOT_EDITOR_NAMES.has(editorType)) {
+		// Direct-provider sessions bill their own vendor, and custom endpoints are excluded.
+		addModelUsage(acc.modelUsageNoExact, withoutCustomEndpointModels(modelUsage));
+	}
+}
+
 function accumulatePeriod(acc: PeriodAccumulator, tokens: number, estimated: number, actual: number, thinking: number, cached: number, interactions: number, countSession: boolean, editorType: string, modelUsage: ModelUsage, copilotExactCostDollars?: number): void {
 	acc.tokens += tokens; acc.estimatedTokens += estimated; acc.actualTokens += actual;
 	if (actual > 0) { acc.estimatedTokensWithActual += estimated; }
@@ -876,14 +897,7 @@ function accumulatePeriod(acc: PeriodAccumulator, tokens: number, estimated: num
 	addModelUsage(acc.modelUsage, modelUsage);
 	if (!Object.hasOwn(acc.editorModelUsage, editorType) || !acc.editorModelUsage[editorType]) { acc.editorModelUsage[editorType] = {}; }
 	addModelUsage(acc.editorModelUsage[editorType], modelUsage);
-	if (copilotExactCostDollars !== undefined) {
-		acc.exactCopilotCostDollars += copilotExactCostDollars;
-	} else if (COPILOT_EDITOR_NAMES.has(editorType)) {
-		// Only Copilot surfaces feed the Copilot cost-estimate fallback; sessions from
-		// other tools (Claude Code, Gemini CLI, …) bill their own provider and would
-		// otherwise inflate the estimated GitHub Copilot spend.
-		addModelUsage(acc.modelUsageNoExact, withoutCustomEndpointModels(modelUsage));
-	}
+	accumulateCopilotCost(acc, editorType, modelUsage, copilotExactCostDollars);
 }
 
 function processOneRollupDay(dayKey: string, dayRollup: any, flags: { addedToLast30Days: boolean; addedToMonth: boolean; addedToLastMonth: boolean; addedToToday: boolean; counting: SessionCounting }, acc: PeriodAccumulators, dates: UtcDateRanges, editorType: string, dailyStatsMap: Map<string, DailyTokenStats>, repository: string, sessionTaskCategoryFallback?: TaskCategory): void {

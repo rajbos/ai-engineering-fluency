@@ -12,11 +12,12 @@ import { findWorkspacePathForDiscoveredPath, type IEcosystemAdapter } from '../.
 import { findRepositoryRemoteForFolder, resolveExactWorkspacePath } from '../../src/workspaceHelpers';
 import { resolveFileUri } from '../../src/workspacePathResolver';
 import { calculateEstimatedCost, NANO_AIU_TO_DOLLARS } from '../../src/tokenEstimation';
+import { computeBillingGroupCosts } from '../../src/chartDataBuilder';
 import { toLocalDayKey } from '../../src/utils/dayKeys';
 import type { AgenticTrendPoint, CustomizationFileEntry, DailyRollupEntry, DailyTokenStats, DetailedStats, ModelUsage, ScheduledTaskDefinition, SessionFileCache, SessionUsageAnalysis, UsageAnalysisStats, WorkspaceCustomizationMatrix, TodaySessionSummary, ChartTimeWindow } from '../../src/types';
 import { analyzeSessionUsage, mergeUsageAnalysis } from '../../src/usageAnalysis';
 import { createEmptyUsageAnalysisPeriod } from '../../src/usageAnalysisMerge';
-import { activeSessionDays, sessionDaysWithTurns, addModelUsage, addSessionToDailyStats, scaleModelUsage, sortedDailyStats, sessionLocFromUsageAnalysis } from '../../src/statsHelpers';
+import { activeSessionDays, sessionDaysWithTurns, addSessionToDailyStats, scaleModelUsage, sortedDailyStats, sessionLocFromUsageAnalysis, type CopilotCostAccumulator } from '../../src/statsHelpers';
 import { resolveSessionTaskAttribution, countSessionSubAgentCalls } from '../../src/taskClassification';
 import { mergeTaskCategoryCost } from '../../src/taskCategoryCost';
 import { createSessionAttributesCache, resolveSessionAttributes, type SessionAttributesCache } from '../../src/sessionRepository';
@@ -34,7 +35,7 @@ import { last30DaysStartKey as sharedLast30DaysStartKey, lastActiveDayKey, sessi
 import { buildRepeatedTaskReport, scheduledRunOf, type RepeatedTaskSessionSource } from '../../src/repeatedTasks';
 import { automationRunName, CopilotAutomationRunsAccess, getCopilotAppDataDbPath } from '../../src/copilotAutomationRuns';
 import { readClaudeScheduledTasks } from '../../src/scheduledTaskSources';
-import { addProjectSessionToStats, attachProjectLatestChildren, buildCliCopilotProjectInsights, dailyRollupsFromCliData, exactDailyModelUsage, linkProjectLatestChildren, loadProjectSourcesFor, projectLookbackRow, type CliProjectStats, type CopilotProjectSources } from './copilotProjectSessions';
+import { addProjectSessionToStats, attachProjectLatestChildren, buildCliCopilotProjectInsights, dailyRollupsFromCliData, dailyRollupsFromCliDataWithSource, exactDailyModelUsage, linkProjectLatestChildren, loadProjectSourcesFor, projectLookbackRow, type CliProjectStats, type CopilotProjectSources } from './copilotProjectSessions';
 import type { AnalysedProjectSession } from '../../src/copilotProjectInsights';
 import { convertExtensionSessionEntry, getExtensionSessionCacheSnapshotPaths, isExtensionEntryCurrent, readExtensionSessionCacheSnapshot, type ExtensionSessionCacheSnapshot } from '../../src/extensionSessionCache';
 import { loadCache, saveCache, disableCache, getCached, setCached, getCacheStats } from './cliCache';
@@ -709,6 +710,12 @@ export async function calculateDetailedStats(
 		lastMonth: createEmptyPeriodStats(),
 		last30Days: createEmptyPeriodStats(),
 	};
+	const copilotPeriods: Record<keyof typeof periods, CopilotCostAccumulator> = {
+		today: { exactCopilotCostDollars: 0, modelUsageNoExact: {} },
+		month: { exactCopilotCostDollars: 0, modelUsageNoExact: {} },
+		lastMonth: { exactCopilotCostDollars: 0, modelUsageNoExact: {} },
+		last30Days: { exactCopilotCostDollars: 0, modelUsageNoExact: {} },
+	};
 
 	// Only sessions with a day on or after the start of last month count (below), so sessions
 	// whose own last activity is before the earliest window are not parsed at all.
@@ -730,6 +737,11 @@ export async function calculateDetailedStats(
 		const hasRelevantDay = [...Object.keys(data.dailyFractions), ...Object.keys(data.dailyInteractions ?? {})].some(k => k >= lastMonthStartKey);
 		if (!hasRelevantDay) { continue; }
 
+		const exactCostDollars = data.copilotNanoAiu > 0 ? data.copilotNanoAiu * NANO_AIU_TO_DOLLARS : undefined;
+		const { rollups: dailyRollups, dated } = dailyRollupsFromCliDataWithSource(data, exactCostDollars);
+		const rollupsWhere = (inPeriod: (dateKey: string) => boolean): Record<string, DailyRollupEntry> =>
+			Object.fromEntries(Object.entries(dailyRollups).filter(([dateKey]) => inPeriod(dateKey)));
+
 		// Accumulate per-period fractions from the session's daily breakdown
 		let todayFrac = 0;
 		let monthFrac = 0;
@@ -747,27 +759,27 @@ export async function calculateDetailedStats(
 		const turnsWhere = (inPeriod: (dateKey: string) => boolean): number | undefined => data.dailyInteractions
 			? Object.entries(data.dailyInteractions).reduce((sum, [dateKey, n]) => sum + (inPeriod(dateKey) ? n : 0), 0)
 			: undefined;
-		// Sessions that date every call (exact daily rollups) give each period its own models.
-		const dailyModels = exactDailyModelUsage(data);
-		const modelsWhere = (inPeriod: (dateKey: string) => boolean): ModelUsage | undefined => {
-			if (!dailyModels) { return undefined; }
-			const usage: ModelUsage = {};
-			for (const [dateKey, dayUsage] of Object.entries(dailyModels)) { if (inPeriod(dateKey)) { addModelUsage(usage, dayUsage); } }
-			return usage;
-		};
-		// A period with turns but no token share (a prompt answered after midnight) still counts its turns.
-		const addPeriod = (period: PeriodStats, fraction: number, inPeriod: (dateKey: string) => boolean): void => {
+		const aggregatePeriod = (period: PeriodStats, periodKey: keyof typeof periods, fraction: number, inPeriod: (dateKey: string) => boolean): void => {
+			const periodRollups = rollupsWhere(inPeriod);
+			const hasDatedRollups = dated && Object.keys(periodRollups).length > 0;
 			const turns = turnsWhere(inPeriod);
-			if (fraction > 0 || (turns ?? 0) > 0) { aggregateIntoPeriod(period, data, fraction, turns, modelsWhere(inPeriod)); }
+			// A period with turns but no token share (a prompt answered after midnight) still counts its turns.
+			if (fraction <= 0 && !hasDatedRollups && !((turns ?? 0) > 0)) { return; }
+			aggregateIntoPeriod(period, data, fraction, turns, {
+				dailyRollups: periodRollups,
+				useDailyModelUsage: dated,
+				copilotCostAccumulator: copilotPeriods[periodKey],
+			});
 		};
-		addPeriod(periods.today, todayFrac, k => k === todayKey);
-		addPeriod(periods.month, monthFrac, k => k >= monthStartKey);
-		addPeriod(periods.lastMonth, lastMonthFrac, k => k >= lastMonthStartKey && k < monthStartKey);
-		addPeriod(periods.last30Days, last30DaysFrac, k => k >= last30DaysStartKey);
+		aggregatePeriod(periods.today, 'today', todayFrac, k => k === todayKey);
+		aggregatePeriod(periods.month, 'month', monthFrac, k => k >= monthStartKey);
+		aggregatePeriod(periods.lastMonth, 'lastMonth', lastMonthFrac, k => k >= lastMonthStartKey && k < monthStartKey);
+		aggregatePeriod(periods.last30Days, 'last30Days', last30DaysFrac, k => k >= last30DaysStartKey);
 	}
 
 	// Compute derived stats
-	for (const period of Object.values(periods)) {
+	for (const periodKey of Object.keys(periods) as Array<keyof typeof periods>) {
+		const period = periods[periodKey];
 		if (period.sessions > 0) {
 			period.avgTokensPerSession = Math.round(period.tokens / period.sessions);
 		}
@@ -776,7 +788,15 @@ export async function calculateDetailedStats(
 		period.treesEquivalent = environmentalImpact.treesEquivalent;
 		period.waterUsage = environmentalImpact.waterUsage;
 		period.estimatedCost = calculateEstimatedCost(period.modelUsage, modelPricing);
-		period.estimatedCostCopilot = calculateEstimatedCost(period.modelUsage, modelPricing, 'copilot');
+		const copilotAccumulator = copilotPeriods[periodKey];
+		const copilotCost = copilotAccumulator.exactCopilotCostDollars
+			+ calculateEstimatedCost(copilotAccumulator.modelUsageNoExact, modelPricing, 'copilot');
+		period.estimatedCostCopilot = copilotCost;
+		period.billingGroupCosts = computeBillingGroupCosts(
+			period.editorModelUsage,
+			copilotCost,
+			(modelUsage, pricingSource) => calculateEstimatedCost(modelUsage, modelPricing, pricingSource),
+		);
 	}
 
 	return {
