@@ -105,6 +105,16 @@ test('probeCopilotDreams: a token hidden behind JSON escapes is redacted after p
 	assert.ok(!report.includes(TOKEN), 'the report never contains the decoded token');
 });
 
+test('probeCopilotDreams: an escaped token in a non-2xx JSON body is redacted in the error and report', async () => {
+	const escaped = `\\u0067${TOKEN.slice(1)}`;
+	const { fn } = stubFetch([[/is_user_included=true/, () => jsonResponse(500, `{"message":"bad token ${escaped}"}`)]]);
+	const result = await probeCopilotDreams({ token: TOKEN, fetchFn: fn });
+	assert.equal(result.userDreams.status, 500);
+	assert.equal(result.userDreams.error, '{"message":"bad token [REDACTED]"}');
+	const report = formatDreamsProbeReport(result, { tokenSource: 'test', generatedAt: new Date(0) });
+	assert.ok(!report.includes(TOKEN.slice(1)), 'not even the escaped spelling of the token reaches the report');
+});
+
 test('probeCopilotDreams: a body that cannot be read keeps the status and reports the error', async () => {
 	const failing = () => {
 		const response = new Response('{}', { status: 200 });

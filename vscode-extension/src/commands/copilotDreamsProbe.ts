@@ -1,19 +1,51 @@
 /**
  * "Probe Copilot Dreaming API" command: an explicit, read-only discovery probe that checks
  * whether VS Code's GitHub session can read Copilot Dreaming runs and the account-level
- * Copilot Memory switch, and opens the result as a Markdown document. See
+ * Copilot Memory switch, and shows the result as a read-only Markdown document. See
  * `src/copilotDreams.ts` for the routes and what each status means.
  *
- * Runs only when the user invokes it. Nothing is written anywhere and the token never
- * appears in the report or the log.
+ * Runs only when the user invokes it. Nothing is written anywhere: the report is served
+ * from memory by a content provider (a read-only virtual document, so VS Code never backs
+ * it up to disk the way it does a dirty untitled file), and the token never appears in
+ * the report or the log.
  */
 import * as vscode from 'vscode';
 import { formatDreamsProbeReport, probeCopilotDreams } from '../../../src/copilotDreams';
 import { PUBLIC_GITHUB_AUTH_PROVIDER_ID } from '../serverMemoriesPolicy';
 
+export const DREAMS_PROBE_SCHEME = 'ai-fluency-dreams-probe';
+
 export interface CopilotDreamsProbeHost {
 	log(message: string): void;
 	readonly serverMemories: { resolveWorkspaceRepoSlug(): { repo: string } | undefined };
+	/** Set when the user disconnected GitHub in this extension; the provider session survives that. */
+	readonly github: { readonly _githubSignedOutByUser: boolean };
+}
+
+/** In-memory reports, served read-only; the latest few only. */
+class ProbeReportProvider implements vscode.TextDocumentContentProvider {
+	private readonly reports = new Map<string, string>();
+	private sequence = 0;
+
+	add(content: string): vscode.Uri {
+		const uri = vscode.Uri.from({ scheme: DREAMS_PROBE_SCHEME, path: `/copilot-dreaming-probe-${++this.sequence}.md` });
+		this.reports.set(uri.toString(), content);
+		while (this.reports.size > 5) { this.reports.delete(this.reports.keys().next().value as string); }
+		return uri;
+	}
+
+	provideTextDocumentContent(uri: vscode.Uri): string {
+		return this.reports.get(uri.toString()) ?? 'This probe report is no longer available. Run the command again.';
+	}
+}
+
+/** Register `aiEngineeringFluency.probeCopilotDreams` and its read-only report provider. */
+export function registerCopilotDreamsProbeCommand(context: vscode.ExtensionContext, host: CopilotDreamsProbeHost): void {
+	const provider = new ProbeReportProvider();
+	context.subscriptions.push(
+		vscode.workspace.registerTextDocumentContentProvider(DREAMS_PROBE_SCHEME, provider),
+		vscode.commands.registerCommand('aiEngineeringFluency.probeCopilotDreams', () => runCopilotDreamsProbe(host, provider)),
+	);
 }
 
 /**
@@ -27,13 +59,16 @@ async function getPublicGitHubSession(): Promise<vscode.AuthenticationSession | 
 	return vscode.authentication.getSession(PUBLIC_GITHUB_AUTH_PROVIDER_ID, ['read:user'], { createIfNone: true });
 }
 
-/** Register `aiEngineeringFluency.probeCopilotDreams`. */
-export function registerCopilotDreamsProbeCommand(context: vscode.ExtensionContext, host: CopilotDreamsProbeHost): void {
-	context.subscriptions.push(vscode.commands.registerCommand('aiEngineeringFluency.probeCopilotDreams', () => runCopilotDreamsProbe(host)));
-}
+const SIGNED_OUT_MESSAGE = 'Copilot Dreaming probe: you disconnected GitHub in AI Engineering Fluency. Run "Authenticate with GitHub" first.';
 
-export async function runCopilotDreamsProbe(host: CopilotDreamsProbeHost): Promise<void> {
+async function runCopilotDreamsProbe(host: CopilotDreamsProbeHost, provider: ProbeReportProvider): Promise<void> {
 	host.log('Copilot Dreaming probe command called');
+	// Disconnecting GitHub here does not revoke the provider session, so getSession() would
+	// still hand one back. Honour the user's decision, as serverMemoriesService does.
+	if (host.github._githubSignedOutByUser) {
+		vscode.window.showWarningMessage(SIGNED_OUT_MESSAGE);
+		return;
+	}
 	try {
 		const session = await getPublicGitHubSession();
 		if (!session) {
@@ -46,18 +81,25 @@ export async function runCopilotDreamsProbe(host: CopilotDreamsProbeHost): Promi
 			{ location: vscode.ProgressLocation.Notification, title: 'Probing the Copilot Dreaming API…' },
 			() => probeCopilotDreams({ token: session.accessToken, repoSlug }),
 		);
+		// The user may disconnect GitHub while the requests are in flight: drop the result.
+		if (host.github._githubSignedOutByUser) {
+			host.log('Copilot Dreaming probe: discarded, GitHub was disconnected during the probe');
+			vscode.window.showWarningMessage(SIGNED_OUT_MESSAGE);
+			return;
+		}
 		const statuses = [
 			`memory=${result.memoryEnabled.status ?? 'none'}`,
 			`userDreams=${result.userDreams.status ?? 'none'} (${result.userDreams.data?.summaries.length ?? 0} runs)`,
 			result.repository ? `repo=${result.repository.slug} lookup=${result.repository.lookup.status ?? 'none'} repoDreams=${result.repositoryDreams?.status ?? 'skipped'}` : 'repo=none',
 		].join(', ');
 		host.log(`Copilot Dreaming probe: ${statuses}`);
-		const content = formatDreamsProbeReport(result, {
+		const uri = provider.add(formatDreamsProbeReport(result, {
 			tokenSource: `VS Code's GitHub session (account: ${session.account.label})`,
 			generatedAt: new Date(),
-		});
-		const doc = await vscode.workspace.openTextDocument({ content, language: 'markdown' });
-		await vscode.window.showTextDocument(doc);
+		}));
+		// The `.md` path makes VS Code open it as Markdown.
+		const doc = await vscode.workspace.openTextDocument(uri);
+		await vscode.window.showTextDocument(doc, { preview: false });
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
 		host.log(`Copilot Dreaming probe failed: ${message}`);

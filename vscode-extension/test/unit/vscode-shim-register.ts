@@ -226,6 +226,8 @@ function attachMock(target: any): void {
 			state.isTrusted = trusted;
 		}
 	});
+	target.workspace.registerTextDocumentContentProvider = target.workspace.registerTextDocumentContentProvider
+		?? ((_scheme: string, _provider: unknown) => ({ dispose: () => {} }));
 
 	target.window = target.window ?? {};
 	target.window.showInformationMessage = (message: string, optionsOrItem?: any, ...items: any[]) => showMessage('info', message, optionsOrItem, ...items);

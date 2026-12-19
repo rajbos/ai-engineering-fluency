@@ -206,16 +206,27 @@ async function getJson<T>(url: string, headers: Record<string, string>, token: s
 			return { url, status: response.status, error: `Response body could not be read: ${redact(errorText(readError), token)}` };
 		}
 		const text = redact(raw, token);
-		if (!response.ok) { return { url, status: response.status, error: text.slice(0, 500) || undefined }; }
-		if (!text) { return { url, status: response.status }; }
-		let parsed: unknown;
-		try { parsed = JSON.parse(text); } catch { return { url, status: response.status, error: 'Response was not JSON.' }; }
 		// Redacting the raw text misses a token spelled with JSON escapes (`\u0067ho_…`), which
 		// JSON.parse turns back into the token itself; redact the decoded keys and values too.
-		return { url, status: response.status, data: redactDeep(parsed, token) as T };
+		const parsed = parseJson(text);
+		const data = parsed.ok ? redactDeep(parsed.value, token) : undefined;
+		if (!response.ok) {
+			// An error body is shown to the user, so a JSON one is re-serialized from its
+			// redacted decoded form: no escaped copy of the token survives into the report.
+			const body = parsed.ok ? JSON.stringify(data) : text;
+			return { url, status: response.status, error: body.slice(0, 500) || undefined };
+		}
+		if (!text) { return { url, status: response.status }; }
+		if (!parsed.ok) { return { url, status: response.status, error: 'Response was not JSON.' }; }
+		return { url, status: response.status, data: data as T };
 	} catch (error) {
 		return { url, error: redact(errorText(error), token) };
 	}
+}
+
+function parseJson(text: string): { ok: true; value: unknown } | { ok: false } {
+	if (!text) { return { ok: false }; }
+	try { return { ok: true, value: JSON.parse(text) }; } catch { return { ok: false }; }
 }
 
 function errorText(error: unknown): string {
