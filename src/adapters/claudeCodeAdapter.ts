@@ -11,6 +11,7 @@ import { detectCacheBreakage, type CacheTurn } from '../cacheBreakage';
 import { EditScopeAccumulator, editScopeFromToolCall, type ToolCallEditLines } from '../editScopeFromToolCall';
 import { buildClaudeChatTurns, type ClaudeAssistantTurnData } from './claudeTurns';
 import { addKeyedCount } from '../utils/protoGuard';
+import { spawnedPromptKey } from '../repeatedTasks';
 
 /**
  * Claude Code slash commands that map to Prompt Engineering fluency.
@@ -82,6 +83,34 @@ export function extractInvokedSkillName(content: unknown): string | null {
 	}
 	const m = text.match(/<command-name>\/([a-zA-Z0-9_-]+)<\/command-name>/);
 	return m ? m[1] : null;
+}
+
+/**
+ * Tools that start another session or subagent, by exact name or `__<name>` MCP suffix (the
+ * Claude desktop session server's prefix differs per host), with the input field holding the brief.
+ */
+const SESSION_SPAWN_TOOLS: readonly { name: string; field: string }[] = [
+	{ name: 'start_session', field: 'prompt' },
+	{ name: 'spawn_task', field: 'prompt' },
+	{ name: 'Agent', field: 'prompt' },
+	{ name: 'Task', field: 'prompt' },
+];
+/** Enough for any orchestrator; bounds the cached analysis of a runaway fan-out. */
+const MAX_SPAWNED_PROMPT_KEYS = 200;
+
+/**
+ * When a tool call starts another session or subagent, record its brief's fingerprint
+ * (`SessionUsageAnalysis.spawnedSessionPromptKeys`), so the started session's identical
+ * first prompt is not mistaken for a task the user keeps typing.
+ */
+export function recordSpawnedSessionPrompt(analysis: import('../types').SessionUsageAnalysis, toolName: string, input: unknown): void {
+	const spawn = SESSION_SPAWN_TOOLS.find(t => toolName === t.name || toolName.endsWith(`__${t.name}`));
+	const brief = spawn && input && typeof input === 'object' ? (input as Record<string, unknown>)[spawn.field] : undefined;
+	if (typeof brief !== 'string') { return; }
+	const key = spawnedPromptKey(brief);
+	if (!key) { return; }
+	const keys = analysis.spawnedSessionPromptKeys ??= [];
+	if (keys.length < MAX_SPAWNED_PROMPT_KEYS && !keys.includes(key)) { keys.push(key); }
 }
 
 /**
@@ -423,6 +452,7 @@ export class ClaudeCodeAdapter implements IEcosystemAdapter, IDiscoverableEcosys
 			if (c?.type !== 'tool_use') { continue; }
 			outcomes.noteToolUse(event, c);
 			const toolName = String(c.name || 'tool');
+			recordSpawnedSessionPrompt(analysis, toolName, c.input);
 			if (isMcpTool(toolName)) {
 				const server = extractMcpServerName(toolName, ctx.toolNameMap);
 				analysis.mcpTools.total++;
