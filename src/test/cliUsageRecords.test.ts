@@ -244,7 +244,7 @@ test('scanCliSessionFile: an over-long line is skipped without losing the lines 
 
 test('scanCliSessionFile: a file that is one endless line is read without buffering it, and holds nothing', async (t) => {
 	const scan = await scanCliSessionFile(writeScanFixture(t, Buffer.alloc(1_000_000)), 100_000);
-	assert.deepEqual(scan, { inFile: null, nanoAiu: 0, dailyActualTokens: {}, userMessages: 0, dailyUserMessages: {}, compactions: 0, truncations: 0 });
+	assert.deepEqual(scan, { inFile: null, nanoAiu: 0, dailyActualTokens: {}, dailyExactUsage: {}, userMessages: 0, dailyUserMessages: {}, compactions: 0, truncations: 0 });
 });
 
 test('scanCliSessionFile: an empty file holds nothing, a missing one rejects', async (t) => {

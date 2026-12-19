@@ -248,15 +248,20 @@ export function sumModelUsageTokens(modelUsage: ModelUsage): number {
 
 /** Scale every token field of a usage map by `fraction` (used for per-day distribution). */
 export function scaleModelUsage(modelUsage: ModelUsage, fraction: number): ModelUsage {
+	return scaleModelUsageInOut(modelUsage, fraction, fraction);
+}
+
+/** Scale a usage map's input-side fields (input and cache tokens) by `inputScale` and its output tokens by `outputScale`. */
+export function scaleModelUsageInOut(modelUsage: ModelUsage, inputScale: number, outputScale: number): ModelUsage {
 	const scaled: ModelUsage = {};
 	for (const [model, usage] of Object.entries(modelUsage)) {
 		scaled[model] = {
-			inputTokens: Math.round(usage.inputTokens * fraction),
-			outputTokens: Math.round(usage.outputTokens * fraction),
-			...(usage.cachedReadTokens !== undefined ? { cachedReadTokens: Math.round(usage.cachedReadTokens * fraction) } : {}),
-			...(usage.cacheCreationTokens !== undefined ? { cacheCreationTokens: Math.round(usage.cacheCreationTokens * fraction) } : {}),
-			...(usage.cacheCreation1hTokens !== undefined ? { cacheCreation1hTokens: Math.round(usage.cacheCreation1hTokens * fraction) } : {}),
-			...scaleAutoRouting(usage, fraction, fraction),
+			inputTokens: Math.round(usage.inputTokens * inputScale),
+			outputTokens: Math.round(usage.outputTokens * outputScale),
+			...(usage.cachedReadTokens !== undefined ? { cachedReadTokens: Math.round(usage.cachedReadTokens * inputScale) } : {}),
+			...(usage.cacheCreationTokens !== undefined ? { cacheCreationTokens: Math.round(usage.cacheCreationTokens * inputScale) } : {}),
+			...(usage.cacheCreation1hTokens !== undefined ? { cacheCreation1hTokens: Math.round(usage.cacheCreation1hTokens * inputScale) } : {}),
+			...scaleAutoRouting(usage, inputScale, outputScale),
 			sessions: 0,
 		};
 	}
@@ -738,6 +743,11 @@ export interface DailyStatsSessionContribution {
 	interactions: number;
 	modelUsage: ModelUsage;
 	dailyFractions: Record<string, number>;
+	/**
+	 * Counted turns per day, when `dailyFractions` are token shares rather than turn shares (a
+	 * Copilot CLI session placed by its dated usage records); each day then keeps its own turns.
+	 */
+	dailyInteractions?: Record<string, number>;
 	taskCategory?: TaskCategory;
 	taskCategoryShares?: TaskCategoryBreakdown;
 	linesAdded?: number;
@@ -782,7 +792,9 @@ export function addSessionToDailyStats(dailyStatsMap: Map<string, DailyTokenStat
 		addToDailyEntry(
 			entry,
 			Math.round(session.tokens * fraction),
-			Math.max(1, Math.round(totalInteractions * fraction)),
+			session.dailyInteractions
+				? (Object.hasOwn(session.dailyInteractions, dayKey) ? session.dailyInteractions[dayKey] : 0)
+				: Math.max(1, Math.round(totalInteractions * fraction)),
 			session.editorType,
 			repository,
 			scaleModelUsage(session.modelUsage, fraction),

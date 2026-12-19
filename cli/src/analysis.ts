@@ -14,6 +14,7 @@ import { buildEfficiencyViewData, formatAttributionDateEnUs, NO_PR_VALUE_INPUTS,
 import type { EfficiencySessionInput, EfficiencyViewData } from '../../src/efficiencyAnalysis';
 import type { ChartDataPayload, DailyTokenStats, LanguageUsage, ModelUsage, ModelPricing, PeriodStats, UsageAnalysisStats } from '../../src/types';
 import type { TaskCategory, TaskCategoryBreakdown } from '../../src/taskClassification';
+import type { DailyExactUsage } from '../../src/cliUsageRecords';
 export type { PeriodStats, UsageAnalysisPeriod } from '../../src/types';
 
 /** Type alias for a single model pricing entry from modelPricing.json. */
@@ -75,10 +76,16 @@ export interface SessionData {
 	/** Automatic context compactions (Copilot CLI, the larger of compactions and truncations); absent when none. */
 	compactionCount?: number;
 	/**
-	 * Turns per local day, when `dailyFractions` are token shares rather than turn shares (an
-	 * oversized Copilot CLI log is split by its usage records). Absent otherwise.
+	 * Turns per local day, when `dailyFractions` are token shares rather than turn shares (a
+	 * Copilot CLI log split by its dated usage records). Absent otherwise.
 	 */
 	dailyInteractions?: Record<string, number>;
+	/**
+	 * Exact usage per local day from the session's `session.usage_record` events, set only when
+	 * they account for the session's total (then `dailyFractions` are their token shares). Per-day
+	 * rollups build each day's models and exact cost from it (buildExactDailyRollups).
+	 */
+	dailyExactUsage?: Record<string, DailyExactUsage>;
 	viewAttributesResolved?: true;
 	/**
 	 * DB-backed sessions: the session's own last-activity time the view attributes were derived
@@ -211,7 +218,12 @@ export function createEmptyPeriodStats(): PeriodStats {
 	};
 }
 
-export function aggregateIntoPeriod(period: PeriodStats, data: SessionData, fraction: number): void {
+/**
+ * Adds `fraction` of a session to a period. `periodInteractions` is the session's counted turns in
+ * the period, for a session whose fractions are token shares (see `SessionData.dailyInteractions`);
+ * otherwise turns are split by `fraction` like everything else.
+ */
+export function aggregateIntoPeriod(period: PeriodStats, data: SessionData, fraction: number, periodInteractions?: number): void {
 	const displayTok = Math.round(effectiveTokens(data) * fraction);
 	const thinkingTok = Math.round(data.thinkingTokens * fraction);
 	const actualTok = Math.round(data.actualTokens * fraction);
@@ -231,7 +243,7 @@ export function aggregateIntoPeriod(period: PeriodStats, data: SessionData, frac
 
 	// Track interactions proportionally for the running average
 	if (countsAsSession) {
-		const interactions = Math.round(data.interactions * fraction);
+		const interactions = periodInteractions ?? Math.round(data.interactions * fraction);
 		const totalInteractions = period.avgInteractionsPerSession * (period.sessions - 1) + interactions;
 		period.avgInteractionsPerSession = period.sessions > 0 ? totalInteractions / period.sessions : 0;
 	}

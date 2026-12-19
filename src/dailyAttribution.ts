@@ -117,6 +117,14 @@ function recordTimestamp(ts: unknown, dayCounts: Record<string, number>): void {
 }
 
 /**
+ * Interactions (turns) per local day from session file content, from the same timestamps
+ * {@link extractDailyFractions} weighs by; empty when none carry a usable timestamp.
+ */
+export function extractDailyInteractionCounts(content: string, isJsonl: boolean): Record<string, number> {
+	return (isJsonl ? new JsonlDailyFractionStrategy() : new JsonDailyFractionStrategy()).extractCounts(content);
+}
+
+/**
  * Derive per-UTC-day fractions from session file content.
  *
  * @param content     Raw text content of the session file.

@@ -742,10 +742,14 @@ export async function calculateDetailedStats(
 			if (dateKey >= last30DaysStartKey) { last30DaysFrac += fraction; }
 		}
 
-		if (todayFrac > 0) { aggregateIntoPeriod(periods.today, data, todayFrac); }
-		if (monthFrac > 0) { aggregateIntoPeriod(periods.month, data, monthFrac); }
-		if (lastMonthFrac > 0) { aggregateIntoPeriod(periods.lastMonth, data, lastMonthFrac); }
-		if (last30DaysFrac > 0) { aggregateIntoPeriod(periods.last30Days, data, last30DaysFrac); }
+		// Token-share fractions (usage-record sessions) come with each day's counted turns.
+		const turnsWhere = (inPeriod: (dateKey: string) => boolean): number | undefined => data.dailyInteractions
+			? Object.entries(data.dailyInteractions).reduce((sum, [dateKey, n]) => sum + (inPeriod(dateKey) ? n : 0), 0)
+			: undefined;
+		if (todayFrac > 0) { aggregateIntoPeriod(periods.today, data, todayFrac, turnsWhere(k => k === todayKey)); }
+		if (monthFrac > 0) { aggregateIntoPeriod(periods.month, data, monthFrac, turnsWhere(k => k >= monthStartKey)); }
+		if (lastMonthFrac > 0) { aggregateIntoPeriod(periods.lastMonth, data, lastMonthFrac, turnsWhere(k => k >= lastMonthStartKey && k < monthStartKey)); }
+		if (last30DaysFrac > 0) { aggregateIntoPeriod(periods.last30Days, data, last30DaysFrac, turnsWhere(k => k >= last30DaysStartKey)); }
 	}
 
 	// Compute derived stats
@@ -1329,6 +1333,7 @@ function dailyStatsFromSessions(sessions: Array<SessionData | null | undefined>)
 			interactions: data.interactions,
 			modelUsage: data.modelUsage,
 			dailyFractions: data.dailyFractions,
+			...(data.dailyInteractions ? { dailyInteractions: data.dailyInteractions } : {}),
 			file: data.file,
 			taskCategory: data.taskCategory,
 			taskCategoryShares: data.taskCategoryShares,
