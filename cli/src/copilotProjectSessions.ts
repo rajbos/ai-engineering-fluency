@@ -101,26 +101,56 @@ export function projectMembershipFor(file: string, memberships: ReadonlyMap<stri
  * made that day, its turns from its `user.message` events), else by its `dailyFractions`.
  * `exactCostDollars` (the session's exact billing) is placed on the days when given.
  */
-export function dailyRollupsFromCliData(
-	data: Pick<SessionData, 'dailyFractions' | 'tokens' | 'actualTokens' | 'thinkingTokens' | 'interactions' | 'modelUsage' | 'dailyInteractions' | 'dailyExactUsage' | 'dailyCompactions'>,
+type CliDailyRollupInput = Pick<SessionData, 'dailyFractions' | 'tokens' | 'actualTokens' | 'thinkingTokens' | 'interactions' | 'modelUsage' | 'dailyInteractions' | 'dailyExactUsage' | 'dailyRollups' | 'dailyCompactions'>;
+
+export interface CliDailyRollupResult {
+	rollups: Record<string, DailyRollupEntry>;
+	/** True when dated usage records supplied the rollups rather than proportional fallback. */
+	dated: boolean;
+}
+
+export function dailyRollupsFromCliDataWithSource(
+	data: CliDailyRollupInput,
 	exactCostDollars?: number,
+): CliDailyRollupResult {
+	const result = dailyRollupsBySource(data, exactCostDollars);
+	return { ...result, rollups: withDatedCompactions(result.rollups, data.dailyCompactions) };
+}
+
+/** Dated compactions go on their own day (a copy), so a period sums the ones inside it. */
+function withDatedCompactions(
+	rollups: Record<string, DailyRollupEntry>,
+	dailyCompactions: Record<string, number> | undefined,
 ): Record<string, DailyRollupEntry> {
-	const rollups = dailyRollupsByAttribution(data, exactCostDollars);
-	// Dated compactions go on their own day, so a period sums the ones inside it.
-	for (const [dayKey, count] of Object.entries(data.dailyCompactions ?? {})) {
-		if (!(count > 0)) { continue; }
-		const day = Object.hasOwn(rollups, dayKey) ? rollups[dayKey] : undefined;
-		rollups[dayKey] = day
+	const counted = Object.entries(dailyCompactions ?? {}).filter(([, count]) => count > 0);
+	if (counted.length === 0) { return rollups; }
+	const out = { ...rollups };
+	for (const [dayKey, count] of counted) {
+		const day = Object.hasOwn(out, dayKey) ? out[dayKey] : undefined;
+		out[dayKey] = day
 			? { ...day, compactions: count }
 			: { tokens: 0, actualTokens: 0, thinkingTokens: 0, interactions: 0, modelUsage: {}, compactions: count };
 	}
-	return rollups;
+	return out;
 }
 
-function dailyRollupsByAttribution(
-	data: Pick<SessionData, 'dailyFractions' | 'tokens' | 'actualTokens' | 'thinkingTokens' | 'interactions' | 'modelUsage' | 'dailyInteractions' | 'dailyExactUsage'>,
-	exactCostDollars: number | undefined,
-): Record<string, DailyRollupEntry> {
+function dailyRollupsBySource(data: CliDailyRollupInput, exactCostDollars: number | undefined): CliDailyRollupResult {
+	if (data.dailyRollups && Object.keys(data.dailyRollups).length > 0) {
+		const imported = data.dailyRollups;
+		const hasExactCharges = Object.values(imported).some(day => day.copilotExactCostDollars !== undefined);
+		if (exactCostDollars === undefined || hasExactCharges) {
+			return { rollups: imported, dated: true };
+		}
+		// Older snapshots may have a session total but no per-day charges. Keep their dated
+		// model maps and distribute only the missing exact-cost fields.
+		const fallback = dailyRollupsFromFractions(data, exactCostDollars);
+		const rollups: Record<string, DailyRollupEntry> = {};
+		for (const [day, rollup] of Object.entries(imported)) {
+			const exactCost = fallback[day]?.copilotExactCostDollars;
+			rollups[day] = exactCost !== undefined ? { ...rollup, copilotExactCostDollars: exactCost } : rollup;
+		}
+		return { rollups, dated: true };
+	}
 	const exact = data.dailyExactUsage && buildExactDailyRollups({
 		dailyUsage: data.dailyExactUsage,
 		dailyInteractions: data.dailyInteractions ?? {},
@@ -133,7 +163,14 @@ function dailyRollupsByAttribution(
 			exactCostDollars,
 		},
 	});
-	return exact || dailyRollupsFromFractions(data, exactCostDollars);
+	return { rollups: exact || dailyRollupsFromFractions(data, exactCostDollars), dated: exact !== undefined };
+}
+
+export function dailyRollupsFromCliData(
+	data: CliDailyRollupInput,
+	exactCostDollars?: number,
+): Record<string, DailyRollupEntry> {
+	return dailyRollupsFromCliDataWithSource(data, exactCostDollars).rollups;
 }
 
 function dailyRollupsFromFractions(
@@ -206,7 +243,8 @@ export function projectSliceRow(
 	editor: string, lastActivity: string, modelPricing: { [key: string]: ModelPricing },
 ): TodaySessionSummary | null {
 	const slice = sliceSessionToWindow(cache, window);
-	if (!slice) { return null; }
+	// A window with only compaction-only days is no session row.
+	if (!slice || slice.activeDays === 0) { return null; }
 	const sliced = sessionDataForSlice(cache, slice);
 	const { input, output, cached } = sessionTotals(sliced);
 	const lifetime = sessionTotals(cache);

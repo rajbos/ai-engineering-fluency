@@ -13,7 +13,7 @@
  * per-session shape metrics (wall time, turns per session, latency samples) are dropped from the
  * slice: a slice is not a session, and its lifetime values would distort period averages.
  */
-import { addModelUsage } from './statsHelpers';
+import { addModelUsage, isEventOnlyRollup } from './statsHelpers';
 import type { DailyRollupEntry, ModelUsage, SessionFileCache, SessionUsageAnalysis } from './types';
 
 /** An inclusive range of day keys (YYYY-MM-DD); `endKey` undefined means "up to now". */
@@ -36,7 +36,11 @@ export interface SessionWindowSlice {
 	compactions?: number;
 	/** Share of the session's turns inside the window (0..1). */
 	fraction: number;
-	/** Days with activity inside the window, and over the whole session. */
+	/**
+	 * Days with activity inside the window, and over the whole session. A day with only a dated
+	 * compaction (no tokens, no turns) is not an active day; `activeDays` 0 marks a slice that holds
+	 * only such days, which counts toward context pressure but is no session row.
+	 */
 	activeDays: number;
 	lifetimeActiveDays: number;
 }
@@ -52,7 +56,8 @@ export function canSliceSession(sessionData: Pick<SessionFileCache, 'dailyRollup
 
 /**
  * The session's activity inside `window`, or null when it has no per-day rollups or no
- * activity in the window. Day keys are compared as the rollups store them.
+ * rollup day in the window. A window holding only compaction-only days gives a slice with
+ * `activeDays` 0 and its compactions. Day keys are compared as the rollups store them.
  */
 export function sliceSessionToWindow(
 	sessionData: Pick<SessionFileCache, 'dailyRollups'>,
@@ -63,13 +68,15 @@ export function sliceSessionToWindow(
 	const totalInteractions = days.reduce((sum, [, d]) => sum + (d.interactions || 0), 0);
 	const slice: SessionWindowSlice = {
 		interactions: 0, tokens: 0, actualTokens: 0, thinkingTokens: 0, cachedReadTokens: 0,
-		modelUsage: {}, fraction: 0, activeDays: 0, lifetimeActiveDays: days.length,
+		modelUsage: {}, fraction: 0, activeDays: 0, lifetimeActiveDays: countActiveDays(days),
 	};
+	let daysInWindow = 0;
 	let exactCost = 0;
 	let hasExactCost = false;
 	for (const [dayKey, day] of days) {
 		if (!inWindow(dayKey, window)) { continue; }
-		slice.activeDays++;
+		daysInWindow++;
+		if (!isEventOnlyRollup(day)) { slice.activeDays++; }
 		slice.interactions += day.interactions || 0;
 		slice.tokens += day.tokens || 0;
 		slice.actualTokens += day.actualTokens || 0;
@@ -81,12 +88,18 @@ export function sliceSessionToWindow(
 			hasExactCost = true;
 		}
 	}
-	if (slice.activeDays === 0) { return null; }
-	slice.fraction = totalInteractions > 0 ? slice.interactions / totalInteractions : slice.activeDays / days.length;
+	if (daysInWindow === 0) { return null; }
+	slice.fraction = sliceFraction(slice, totalInteractions);
 	if (hasExactCost) { slice.exactCostDollars = exactCost; }
 	const compactions = datedCompactionsInWindow(days, window);
 	if (compactions !== undefined) { slice.compactions = compactions; }
 	return slice;
+}
+
+/** The window's share of the session's turns, or of its active days when it counts no turns. */
+function sliceFraction(slice: SessionWindowSlice, totalInteractions: number): number {
+	if (totalInteractions > 0) { return slice.interactions / totalInteractions; }
+	return slice.lifetimeActiveDays > 0 ? slice.activeDays / slice.lifetimeActiveDays : 0;
 }
 
 /** Compactions dated inside `window`, or undefined when the rollups date none (no day has the field). */
@@ -95,9 +108,14 @@ function datedCompactionsInWindow(days: readonly [string, DailyRollupEntry][], w
 	return days.reduce((sum, [dayKey, d]) => sum + (inWindow(dayKey, window) ? d.compactions || 0 : 0), 0);
 }
 
+/** Rollup days with tokens or turns: a compaction-only day is not an active day. */
+function countActiveDays(days: readonly [string, DailyRollupEntry][]): number {
+	return days.filter(([, day]) => !isEventOnlyRollup(day)).length;
+}
+
 /** Days with activity over the session's whole life (0 when it keeps no rollups). */
 export function lifetimeActiveDays(sessionData: Pick<SessionFileCache, 'dailyRollups'>): number {
-	return sessionData.dailyRollups ? Object.keys(sessionData.dailyRollups).length : 0;
+	return sessionData.dailyRollups ? countActiveDays(Object.entries(sessionData.dailyRollups)) : 0;
 }
 
 const scale = (value: number, fraction: number): number => Math.round(value * fraction);

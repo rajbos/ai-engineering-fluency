@@ -159,3 +159,24 @@ test('scaleUsageAnalysisToSlice: a scaled failure stays on a tool with scaled co
 		assert.ok(failed <= (capped.toolCalls.completedByTool?.[tool] ?? 0), `${tool}: failures never exceed completions`);
 	}
 });
+
+test('a compaction-only day is no active day, but its window keeps a slice for context pressure', () => {
+	const compactionOnly: DailyRollupEntry = { tokens: 0, actualTokens: 0, thinkingTokens: 0, interactions: 0, modelUsage: {}, compactions: 2 };
+	const data = { dailyRollups: { '2026-06-01': { ...day(4, 400), compactions: 1 }, '2026-06-02': compactionOnly } };
+
+	assert.equal(lifetimeActiveDays(data), 1);
+	const whole = sliceSessionToWindow(data, { startKey: '2026-06-01' })!;
+	assert.equal(whole.activeDays, 1, 'one usage day plus a compaction-only day is one active day');
+	assert.equal(whole.lifetimeActiveDays, 1);
+	assert.equal(whole.compactions, 3);
+
+	const onlyCompaction = sliceSessionToWindow(data, { startKey: '2026-06-02' });
+	assert.ok(onlyCompaction, 'the window still yields a slice for its compactions');
+	assert.equal(onlyCompaction.activeDays, 0);
+	assert.equal(onlyCompaction.interactions, 0);
+	assert.equal(onlyCompaction.tokens, 0);
+	assert.equal(onlyCompaction.fraction, 0);
+	assert.equal(onlyCompaction.compactions, 2);
+
+	assert.equal(sliceSessionToWindow(data, { startKey: '2026-06-03' }), null, 'no rollup day in the window');
+});

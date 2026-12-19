@@ -9,7 +9,7 @@ import * as path from 'path';
 
 import { calculateDetailedStats, calculateRecentSessionSummaries, calculateUsageAnalysisStats } from '../helpers';
 import { disableCache } from '../cliCache';
-import { dailyRollupsFromCliData, emptyCopilotProjectSources, hasCopilotCliSessionId, hasProjectSessionId } from '../copilotProjectSessions';
+import { dailyRollupsFromCliData, dailyRollupsFromCliDataWithSource, emptyCopilotProjectSources, hasCopilotCliSessionId, hasProjectSessionId, projectSliceRow } from '../copilotProjectSessions';
 import type { CopilotProjectMembership, CopilotProjectRecord } from '../../../src/types';
 
 // HOME/USERPROFILE point at a scratch dir, so nothing reads the developer's real ~/.copilot stores.
@@ -93,6 +93,17 @@ test('dailyRollupsFromCliData: one rollup per attributed day; hasCopilotCliSessi
 	assert.equal(rollups['2026-12-18'].tokens, 100);
 	assert.equal(hasCopilotCliSessionId(path.join('/h/.copilot/session-state', COORD, 'events.jsonl')), true);
 	assert.equal(hasCopilotCliSessionId('/h/.claude/projects/p/x.jsonl'), false);
+});
+
+test('dailyRollupsFromCliDataWithSource treats an empty imported map as absent', () => {
+	const result = dailyRollupsFromCliDataWithSource({
+		dailyFractions: { '2026-12-18': 1 }, tokens: 1000, actualTokens: 1000, thinkingTokens: 0, interactions: 2,
+		modelUsage: { m: { inputTokens: 900, outputTokens: 100, sessions: 1 } }, dailyRollups: {},
+	}, 0.1);
+
+	assert.equal(result.dated, false);
+	assert.equal(result.rollups['2026-12-18'].modelUsage.m.inputTokens, 900);
+	assert.equal(result.rollups['2026-12-18'].copilotExactCostDollars, 0.1);
 });
 
 test('usageRecordsSplitTheTotal: the records\' day split is kept when they account for the chosen total, whatever source won', async () => {
@@ -229,4 +240,18 @@ test('a Vibe coordinator with a prompt today and model work long ago: today keep
 	} finally {
 		if (previous === undefined) { delete process.env.VIBE_HOME; } else { process.env.VIBE_HOME = previous; }
 	}
+});
+
+test('projectSliceRow: a window with only a compaction-only day gives no Recent Sessions row', () => {
+	const cache = {
+		tokens: 400, actualTokens: 400, thinkingTokens: 0, interactions: 4, modelUsage: {},
+		dailyRollups: {
+			'2026-11-01': { tokens: 400, actualTokens: 400, thinkingTokens: 0, interactions: 4, modelUsage: {} },
+			'2026-11-02': { tokens: 0, actualTokens: 0, thinkingTokens: 0, interactions: 0, modelUsage: {}, compactions: 1 },
+		},
+	} as unknown as Parameters<typeof projectSliceRow>[1];
+	const project = { projectId: 'p1', role: 'coordinator' } as unknown as Parameters<typeof projectSliceRow>[2];
+	const row = (startKey: string) => projectSliceRow('/x/session.json', cache, project, { startKey }, 'Mistral Vibe', '2026-11-02T10:00:00Z', {});
+	assert.equal(row('2026-11-02'), null);
+	assert.equal(row('2026-11-01')?.periodSlice?.activeDays, 1, 'the compaction-only day adds no active day');
 });

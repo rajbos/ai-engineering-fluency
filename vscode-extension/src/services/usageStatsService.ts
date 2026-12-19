@@ -1086,14 +1086,17 @@ export class UsageStatsService {
 		return slice ? sessionDataForSlice(r.sessionData, slice) : null;
 	}
 
-	/** The Recent Sessions row for a Project session's activity inside `window`, or null when it had none. */
+	/**
+	 * The Recent Sessions row for a Project session's activity inside `window`, or null when it had
+	 * none (a window with only compaction-only days included).
+	 */
 	private collectProjectSliceRow(
 		r: { sessionFile: string; sessionData: SessionFileCache; mtime: number },
 		project: CopilotProjectMembership,
 		window: DayKeyWindow,
 	): TodaySessionSummary | null {
 		const slice = sliceSessionToWindow(r.sessionData, window);
-		return slice ? this.sliceRow(r, project, slice, sessionDataForSlice(r.sessionData, slice)) : null;
+		return slice && slice.activeDays > 0 ? this.sliceRow(r, project, slice, sessionDataForSlice(r.sessionData, slice)) : null;
 	}
 
 	/**
