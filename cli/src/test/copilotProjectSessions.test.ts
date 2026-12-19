@@ -153,6 +153,33 @@ test('calculateUsageAnalysisStats: a Claude Code project day keeps its own turns
 	assert.equal(row.periodSlice?.lifetimeInteractions, 2);
 });
 
+const CLAUDE_WOKEN = 'c2000000-0000-4000-8000-0000000000dd';
+
+test('calculateUsageAnalysisStats: a project day with usage but no typed turn keeps its usage and counts as a session', async () => {
+	disableCache();
+	// A coordinator woken today by its side sessions: assistant usage today, no human turn today.
+	const file = path.join(fakeHome, '.claude', 'projects', '-work-demo', `${CLAUDE_WOKEN}.jsonl`);
+	const today = new Date(); today.setHours(12, 0, 0, 0);
+	const earlier = new Date(today.getTime() - 10 * 86_400_000);
+	const base = { sessionId: CLAUDE_WOKEN, cwd: '/work/demo', isSidechain: false };
+	const assistant = (n: number, at: Date) => ({
+		...base, type: 'assistant', uuid: `a${n}`, requestId: `req_${n}`, timestamp: at.toISOString(),
+		message: { id: `msg_${n}`, role: 'assistant', model: 'claude-sonnet-4.5', content: [{ type: 'text', text: 'done' }], usage: { input_tokens: 1000, output_tokens: 500 } },
+	});
+	const lines = [
+		{ ...base, type: 'user', uuid: 'u1', timestamp: earlier.toISOString(), message: { role: 'user', content: 'start the side sessions' } },
+		assistant(1, new Date(earlier.getTime() + 1000)),
+		assistant(2, today),
+	];
+	fs.writeFileSync(file, lines.map(l => JSON.stringify(l)).join('\n') + '\n');
+	const membership: CopilotProjectMembership = { role: 'coordinator', projectSessionId: CLAUDE_WOKEN, projectName: 'Woken', source: 'claude-code' };
+	const stats = await calculateUsageAnalysisStats([file], { loadCopilotProjectSources: async () => ({ memberships: new Map([[CLAUDE_WOKEN, membership]]), records: [] }) });
+	assert.equal(stats.today.sessions, 1, 'the coordinator was active today');
+	const row = stats.todaySessions?.[0];
+	assert.equal(row?.outputTokens, 500, 'today\'s usage is kept');
+	assert.equal(row?.interactions, 0, 'no turn is invented');
+});
+
 test('calculateRecentSessionSummaries: the desktop app\'s longer look-backs slice project sessions and link the latest child', async () => {
 	disableCache();
 	const file = writeTwoDayClaudeSession(fakeHome, CLAUDE_COORD);

@@ -35,6 +35,10 @@ import { readTextFileWithSizeGuard } from './utils/safeFileRead';
  * legacy IDs like `claude-3-5-sonnet-20241022` whose version is embedded
  * differently.
  */
+/** How many sessions' per-day usage `getClaudeCodeDailyUsage` keeps, for the analyzer's repeated asks. */
+const DAILY_USAGE_CACHE_SIZE = 64;
+const DAILY_USAGE_CACHE_TTL_MS = 30_000;
+
 export function normalizeClaudeModelId(model: string): string {
 	if (!model) { return model; }
 	// Already in dot notation — nothing to do
@@ -378,6 +382,26 @@ export class ClaudeCodeDataAccess {
 	 * so the rollups built from them place the session's own totals.
 	 */
 	async getClaudeCodeDailyUsage(sessionFilePath: string): Promise<{ dailyUsage: Record<string, DailyExactUsage>; dailyInteractions: Record<string, number> }> {
+		// The analyzer asks twice per session (tokens and metadata): scan each version of a file once.
+		let version = '';
+		try {
+			const stat = await fs.promises.stat(sessionFilePath);
+			version = `${stat.mtimeMs}:${stat.size}`;
+		} catch { /* unreadable: computeDailyUsage returns empty days */ }
+		const cached = this.dailyUsageCache.get(sessionFilePath);
+		// Also time-limited: a sub-agent transcript's usage depends on its parent's (shared message ids).
+		if (cached && version && cached.version === version && Date.now() - cached.at < DAILY_USAGE_CACHE_TTL_MS) { return cached.result; }
+		const result = this.computeDailyUsage(sessionFilePath);
+		this.dailyUsageCache.delete(sessionFilePath);
+		this.dailyUsageCache.set(sessionFilePath, { version, at: Date.now(), result });
+		// Bounded: only the sessions analysed together need it; evict the oldest entry.
+		if (this.dailyUsageCache.size > DAILY_USAGE_CACHE_SIZE) { this.dailyUsageCache.delete(this.dailyUsageCache.keys().next().value!); }
+		return result;
+	}
+
+	private readonly dailyUsageCache = new Map<string, { version: string; at: number; result: Promise<{ dailyUsage: Record<string, DailyExactUsage>; dailyInteractions: Record<string, number> }> }>();
+
+	private async computeDailyUsage(sessionFilePath: string): Promise<{ dailyUsage: Record<string, DailyExactUsage>; dailyInteractions: Record<string, number> }> {
 		const events = await this.readSessionEvents(sessionFilePath);
 		const priorIds = await this.getPriorFamilyMessageIds(sessionFilePath);
 		const dailyUsage: Record<string, DailyExactUsage> = {};

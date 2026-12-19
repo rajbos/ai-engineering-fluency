@@ -13,6 +13,7 @@
  * per-session shape metrics (wall time, turns per session, latency samples) are dropped from the
  * slice: a slice is not a session, and its lifetime values would distort period averages.
  */
+import { sessionContributesToTotals, sessionCountsAsSession } from './sessionCounting';
 import { addModelUsage } from './statsHelpers';
 import type { DailyRollupEntry, ModelUsage, SessionFileCache, SessionUsageAnalysis } from './types';
 
@@ -80,9 +81,37 @@ export function sliceSessionToWindow(
 		}
 	}
 	if (slice.activeDays === 0) { return null; }
-	slice.fraction = totalInteractions > 0 ? slice.interactions / totalInteractions : slice.activeDays / days.length;
+	slice.fraction = sliceFraction(slice, days, totalInteractions);
 	if (hasExactCost) { slice.exactCostDollars = exactCost; }
 	return slice;
+}
+
+/**
+ * The slice's share of the session, for scaling counters kept only per session: its share of turns,
+ * or — for days with tokens but no typed turn (an agent still working, a coordinator woken by its
+ * side sessions) — its share of tokens, so those days' tool calls are not scaled to nothing.
+ */
+function sliceFraction(slice: SessionWindowSlice, days: [string, DailyRollupEntry][], totalInteractions: number): number {
+	if (totalInteractions > 0 && slice.interactions > 0) { return slice.interactions / totalInteractions; }
+	const dayTokens = (d: Pick<DailyRollupEntry, 'actualTokens' | 'tokens'>) => (d.actualTokens || 0) > 0 ? d.actualTokens : d.tokens || 0;
+	const totalTokens = days.reduce((sum, [, d]) => sum + dayTokens(d), 0);
+	const sliceTokens = dayTokens(slice);
+	if (totalInteractions > 0 || totalTokens > 0) { return totalTokens > 0 ? sliceTokens / totalTokens : 0; }
+	return slice.activeDays / days.length;
+}
+
+/**
+ * Whether a period's slice of a project session adds to the period's totals, and counts as a session
+ * there. A day with tokens but no typed turn still belongs to a session that has turns, so it is
+ * judged as if it had one: its usage is not dropped and the session is counted in that period.
+ */
+export function sliceCountsInPeriod(sliced: Pick<SessionFileCache, 'tokens' | 'actualTokens' | 'interactions'>, lifetimeInteractions: number, file: string): { contributes: boolean; counts: boolean } {
+	const tokens = (sliced.actualTokens ?? 0) > 0 ? sliced.actualTokens! : sliced.tokens;
+	const interactions = sliced.interactions > 0 ? sliced.interactions : (lifetimeInteractions > 0 ? 1 : 0);
+	return {
+		contributes: sessionContributesToTotals({ tokens, interactions, file }),
+		counts: sessionCountsAsSession({ tokens, interactions, file }),
+	};
 }
 
 /** Days with activity over the session's whole life (0 when it keeps no rollups). */

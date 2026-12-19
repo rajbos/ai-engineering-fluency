@@ -14,8 +14,7 @@ import { extractClaudeCodeSessionId, loadClaudeCodeProjects, projectSessionUuid,
 import { extractCopilotCliSessionId } from '../../src/copilotCliOtel';
 import { buildCopilotProjectInsights, countSessionCompactions, latestProjectChild, resolveLatestChildFiles, type AnalysedProjectSession } from '../../src/copilotProjectInsights';
 import type { RecentSessionBucketItem } from '../../src/recentSessions';
-import { sessionContributesToTotals, sessionCountsAsSession } from '../../src/sessionCounting';
-import { canSliceSession, sessionDataForSlice, sliceSessionToWindow, type DayKeyWindow } from '../../src/sessionWindowSlice';
+import { canSliceSession, sessionDataForSlice, sliceCountsInPeriod, sliceSessionToWindow, type DayKeyWindow } from '../../src/sessionWindowSlice';
 import { buildExactDailyRollups } from '../../src/exactDailyRollups';
 import { computeSessionTotalTokens, scaleModelUsage } from '../../src/statsHelpers';
 import { resolveSessionTaskAttribution } from '../../src/taskClassification';
@@ -222,11 +221,12 @@ export function projectSliceRow(
  */
 function mergeProjectSlice(
 	file: string, sliced: SessionFileCache, editor: string, period: UsageAnalysisPeriod,
-	modelPricing: { [key: string]: ModelPricing }, countDelegation: boolean,
+	modelPricing: { [key: string]: ModelPricing }, countDelegation: boolean, lifetimeInteractions: number,
 ): { counted: boolean; delegation: boolean } {
 	const tokens = (sliced.actualTokens ?? 0) > 0 ? sliced.actualTokens! : sliced.tokens;
-	if (!sessionContributesToTotals({ tokens, interactions: sliced.interactions, file })) { return { counted: false, delegation: false }; }
-	const counted = sessionCountsAsSession({ tokens, interactions: sliced.interactions, file });
+	const eligibility = sliceCountsInPeriod(sliced, lifetimeInteractions, file);
+	if (!eligibility.contributes) { return { counted: false, delegation: false }; }
+	const counted = eligibility.counts;
 	const analysis = sliced.usageAnalysis!;
 	const attribution = resolveSessionTaskAttribution(analysis);
 	mergeUsageAnalysis(period, analysis, editor);
@@ -255,7 +255,7 @@ export function mergeProjectSessionIntoPeriods(
 		const slice = sliceSessionToWindow(cache, window);
 		if (!slice) { continue; }
 		const last30 = key === 'last30Days';
-		const merged = mergeProjectSlice(file, sessionDataForSlice(cache, slice), editor, period, modelPricing, last30);
+		const merged = mergeProjectSlice(file, sessionDataForSlice(cache, slice), editor, period, modelPricing, last30, cache.interactions);
 		if (last30 && merged.counted) { countedInLast30 = true; }
 		if (merged.delegation) { delegations++; }
 	}

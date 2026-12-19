@@ -10,7 +10,7 @@ import type { ClaudeDesktopDataAccess } from '../../../src/claudedesktop';
 import { automationRunName } from '../../../src/copilotAutomationRuns';
 import { buildCopilotProjectInsights, latestProjectChild, resolveLatestChildFiles, type AnalysedProjectSession } from '../../../src/copilotProjectInsights';
 import { projectSessionUuid, resolveClaudeLatestChildFiles, type ClaudeCodeProjects, type ClaudeCodeProjectsAccess } from '../../../src/claudeCodeProjects';
-import { canSliceSession, lifetimeActiveDays, sessionDataForSlice, sliceSessionToWindow, type DayKeyWindow, type SessionWindowSlice } from '../../../src/sessionWindowSlice';
+import { canSliceSession, lifetimeActiveDays, sessionDataForSlice, sliceCountsInPeriod, sliceSessionToWindow, type DayKeyWindow, type SessionWindowSlice } from '../../../src/sessionWindowSlice';
 import {
 	analyzeMemoryFiles as _analyzeMemoryFiles,
 	discoverAllMemoryFiles as _discoverAllMemoryFiles,
@@ -1051,8 +1051,9 @@ export class UsageStatsService {
 			if (!slice) { continue; }
 			const sliced = sessionDataForSlice(r.sessionData, slice);
 			const tokens = (sliced.actualTokens ?? 0) > 0 ? sliced.actualTokens! : sliced.tokens;
-			if (!sessionContributesToTotals({ tokens, interactions: sliced.interactions, file: sessionFile })) { continue; }
-			const counts = Number(sessionCountsAsSession({ tokens, interactions: sliced.interactions, file: sessionFile }));
+			const eligibility = sliceCountsInPeriod(sliced, r.sessionData.interactions, sessionFile);
+			if (!eligibility.contributes) { continue; }
+			const counts = Number(eligibility.counts);
 			const analysis = sliced.usageAnalysis || this.buildDefaultSessionAnalysis();
 			period.sessions += counts;
 			this.mergeUsageAnalysis(period, analysis, sessionFile);
