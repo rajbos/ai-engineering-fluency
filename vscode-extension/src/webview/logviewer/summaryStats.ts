@@ -164,6 +164,30 @@ export function getTurnTokenTotal(turns: SummaryStatsTurn[]): { total: number; a
 	return { total, allActual };
 }
 
+/** Editors whose turns tell an unrecorded response (estimated) from an unanswered prompt (no tokens). */
+const EDITORS_WITH_MIXED_TURN_TOTALS = new Set(['Antigravity']);
+
+/**
+ * Best available session token total: debug-log counts, else the turns' actual usage,
+ * else the session-level actual total, else the estimate. For an editor in
+ * EDITORS_WITH_MIXED_TURN_TOTALS, turns without actual usage add their estimates and the
+ * total is labelled actual only when nothing is estimated. Other editors also estimate
+ * unanswered prompts, so their total stays the sum of the recorded turns.
+ */
+export function getSessionTokenTotal(
+	data: { editorName?: string; turns: SummaryStatsTurn[]; debugLogInputTokens?: number; debugLogOutputTokens?: number },
+	stats: Pick<SummaryStats, 'hasAnyActualUsage' | 'actualTotal' | 'hasSessionActualOnly' | 'sessionActualTokens' | 'totalTokens'>
+): { total: number; actual: boolean } {
+	if (data.debugLogInputTokens !== undefined) { return { total: data.debugLogInputTokens + (data.debugLogOutputTokens ?? 0), actual: true }; }
+	if (stats.hasAnyActualUsage && stats.actualTotal > 0) {
+		if (!EDITORS_WITH_MIXED_TURN_TOTALS.has(data.editorName ?? '')) { return { total: stats.actualTotal, actual: true }; }
+		const { total, allActual } = getTurnTokenTotal(data.turns);
+		return { total, actual: allActual };
+	}
+	if (stats.hasSessionActualOnly && stats.sessionActualTokens > 0) { return { total: stats.sessionActualTokens, actual: true }; }
+	return { total: stats.totalTokens, actual: false };
+}
+
 export type TokenStats = {
 	totalTokens: number;
 	totalThinkingTokens: number;

@@ -1344,6 +1344,8 @@ function _lookupModelPricing(
 	modelPricing: { [key: string]: ModelPricing }
 ): ModelPricing | undefined {
 	for (const candidate of getModelLookupCandidates(model)) {
+		// Own keys only: an id such as `constructor-high` must not resolve to an inherited property.
+		if (!Object.prototype.hasOwnProperty.call(modelPricing, candidate)) { continue; }
 		const entry = modelPricing[candidate];
 		if (entry) { return entry; }
 	}

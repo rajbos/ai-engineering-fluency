@@ -11,6 +11,7 @@ import type { UsageAnalysisAdapterContext } from '../ecosystemAdapter';
 import { attachEstimatedTurnCosts, calculateEstimatedCost } from '../tokenEstimation';
 import { getModelDisplayName, getModelLookupCandidates } from '../webview/shared/modelUtils';
 import { computeSessionTotalTokens, reconcileModelUsageToActualTokens } from '../statsHelpers';
+import { getModelEnvironmentalScale } from '../environmentalImpact';
 import type { ModelPricing } from '../types';
 import modelPricingData from '../modelPricing.json';
 
@@ -322,6 +323,21 @@ test('effort suffix: pricing fallback is tried last and display keeps the effort
 	assert.equal(getModelDisplayName('gemini-helium-low', names), 'Gemini Helium (Low)');
 	assert.equal(getModelDisplayName('gemini-helium', names), 'Gemini Helium');
 	assert.equal(getModelDisplayName('some-model-high', names), 'Some Model High');
+});
+
+test('effort-suffixed ids naming inherited object keys get no price', () => {
+	const usage = {
+		'gemini-helium-high': { inputTokens: 1000, outputTokens: 100, sessions: 1 },
+		'__proto__-high': { inputTokens: 1000, outputTokens: 100, sessions: 1 },
+		'constructor-high': { inputTokens: 1000, outputTokens: 100, sessions: 1 },
+		'toString-low': { inputTokens: 1000, outputTokens: 100, sessions: 1 },
+	};
+	const all = calculateEstimatedCost(usage, PRICING, 'provider');
+	const known = calculateEstimatedCost({ 'gemini-helium-high': usage['gemini-helium-high'] }, PRICING, 'provider');
+	assert.ok(Number.isFinite(all), 'aggregate cost stays a number');
+	assert.ok(all >= known);
+	assert.equal(getModelEnvironmentalScale('constructor-high', PRICING), getModelEnvironmentalScale('no-such-model', PRICING));
+	assert.equal(typeof getModelDisplayName('constructor-high', {}), 'string');
 });
 
 test('oversized subagent descriptor is ignored, not parsed', async () => {

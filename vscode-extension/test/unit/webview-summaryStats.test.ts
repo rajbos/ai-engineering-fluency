@@ -11,6 +11,7 @@ import {
 	getWallTimeMs,
 	formatWallTime,
 	getCacheHitRate,
+	getSessionTokenTotal,
 	getTokensPerTurn,
 	getTurnTokenTotal,
 	getTopEntries,
@@ -314,5 +315,25 @@ describe('getTurnTokenTotal', () => {
 			turn(),
 		];
 		assert.deepEqual(getTurnTokenTotal(turns), { total: 550, allActual: true });
+	});
+});
+
+describe('getSessionTokenTotal', () => {
+	const recordedThenUnanswered = [
+		turn({ actualUsage: { promptTokens: 500, completionTokens: 50 } }),
+		turn({ inputTokensEstimate: 30 }),
+	];
+	const stats = { hasAnyActualUsage: true, actualTotal: 550, hasSessionActualOnly: false, sessionActualTokens: 0, totalTokens: 30 };
+
+	test('Claude: an unanswered prompt\'s estimate is not added, and the total stays actual', () => {
+		assert.deepEqual(getSessionTokenTotal({ editorName: 'Claude Code', turns: recordedThenUnanswered }, stats), { total: 550, actual: true });
+	});
+
+	test('Antigravity: turns without actual usage add their estimates and the total is estimated', () => {
+		assert.deepEqual(getSessionTokenTotal({ editorName: 'Antigravity', turns: recordedThenUnanswered }, stats), { total: 580, actual: false });
+	});
+
+	test('debug-log counts win over turn usage', () => {
+		assert.deepEqual(getSessionTokenTotal({ editorName: 'Antigravity', turns: recordedThenUnanswered, debugLogInputTokens: 900, debugLogOutputTokens: 100 }, stats), { total: 1000, actual: true });
 	});
 });
