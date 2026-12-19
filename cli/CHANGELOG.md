@@ -12,6 +12,7 @@ All notable changes to the CLI (@rajbos/ai-engineering-fluency) will be document
 - `usage-analysis --repeated-tasks` lists the GitHub Copilot app's current automations (`session_automations`) under scheduled tasks, with their project, last reply and the cost of the session they run in
 - Copilot CLI sessions count their automatic context compactions (`session.compaction_complete`); sessions are re-parsed once after the update
 - Copilot CLI sessions that span several days put their tokens, models and exact cost on the day they were used, read from their `session.usage_record` events, instead of spreading the session total by each day's number of turns. Each day keeps its own turn count. This affects `usage`, the chart data, the period totals and Copilot project slices. Sessions without usage records are split by turns as before; sessions are re-parsed once after the update
+- Mistral Vibe desktop sessions count their cumulative `tokenUsage` instead of `contextUsage` (only the current context-window fill), so long sessions are no longer under-reported by up to two orders of magnitude in tokens and cost. Older Vibe versions without `tokenUsage` keep the previous reading; sessions are re-parsed once after the update
 - `usage`, `stats` and the other commands label sessions started from the GitHub Copilot app as **Copilot App** instead of **Copilot CLI**, as the VS Code extension already did, including chat-only sessions kept in `session-store.db`
 
 ## [0.9.0] - 2026-12-12

@@ -248,7 +248,9 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	// v94: Copilot CLI sessions with session.usage_record events place each day's tokens, model usage
 	// and exact cost by the calls made that day instead of spreading the session total by turn count;
 	// cached entries keep the turn-weighted dailyRollups until re-parsed.
-	private static readonly CACHE_VERSION = 94;
+	// v95: Mistral Vibe desktop (unified-store) sessions count their cumulative tokenUsage instead of
+	// contextUsage (the current context-window fill); cached entries under-report until re-parsed.
+	private static readonly CACHE_VERSION = 95;
 
 	/** The open panel of each view. */
 	readonly panels: PanelSlots = {};
