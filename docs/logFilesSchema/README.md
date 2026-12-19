@@ -93,7 +93,8 @@ Routing" section of the Session Log Viewer.
 - Every journal record type (`command_reserved`, `core_input`, `projection_delta` with its
   `append_entry` / `replace_entry` / `set_envelope` ops, `action_intent`, `action_result`,
   callbacks) and the projection entry shapes
-- Where token usage lives (`set_envelope` → `state.session.contextUsage`, cumulative) and where
+- Where token usage lives (`set_envelope` → `state.session.tokenUsage`, cumulative; `contextUsage`
+  is only the current context-window fill) and where
   live user turns live (`core_input` `user_message` records, since user entries only reach the
   projection at checkpoint time)
 
