@@ -80,6 +80,8 @@ export interface DreamsProbeOptions {
 	timeoutMs?: number;
 	/** Told about each request as it starts and ends (URL and status only, never the token). */
 	log?: (line: string) => void;
+	/** Checked before each request; once it returns true, no further request is sent. */
+	isCancelled?: () => boolean;
 }
 
 export function buildDreamSummariesUrl(params: { includeUser: boolean; repositoryIds?: readonly number[]; pageToken?: string }, apiBase = DREAMS_API_BASE): string {
@@ -98,6 +100,10 @@ export async function probeCopilotDreams(options: DreamsProbeOptions): Promise<D
 	const github = { Authorization: `Bearer ${options.token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': USER_AGENT };
 	const log = options.log ?? (() => { /* no logging */ });
 	const get = async <T>(url: string, headers: Record<string, string>) => {
+		if (options.isCancelled?.()) {
+			log(`GET ${url} not sent: cancelled`);
+			return { url, error: 'Not sent: the probe was cancelled.' } as ProbeCall<T>;
+		}
 		const started = Date.now();
 		log(`GET ${url} …`);
 		const call = await getJson<T>(url, headers, options.token, fetchFn, timeoutMs);

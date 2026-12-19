@@ -156,6 +156,23 @@ test('probeCopilotDreams: a body that never arrives times out and keeps the stat
 	assert.match(result.userDreams.error ?? '', /^Response body could not be read: No response within \d+ s\.$/);
 });
 
+test('probeCopilotDreams: once cancelled, no further request is sent', async () => {
+	let cancelled = false;
+	const urls: string[] = [];
+	const fetchFn = (async (url: string) => {
+		urls.push(url);
+		cancelled = true; // e.g. the user disconnects GitHub during the first request
+		return jsonResponse(200, { enabled: true, user_enabled: true });
+	}) as typeof fetch;
+	const result = await probeCopilotDreams({ token: TOKEN, repoSlug: 'octo/repo', fetchFn, isCancelled: () => cancelled });
+	assert.equal(urls.length, 1, 'only the request already in flight was sent');
+	assert.equal(result.memoryEnabled.status, 200);
+	assert.equal(result.userDreams.status, undefined);
+	assert.equal(result.userDreams.error, 'Not sent: the probe was cancelled.');
+	assert.equal(result.repository?.lookup.error, 'Not sent: the probe was cancelled.');
+	assert.equal(result.repositoryDreams, undefined);
+});
+
 test('formatDreamsProbeReport: renders a run table and escapes table cells', async () => {
 	const run = { ...USER_RUN, summary: 'line one\nwith | pipe and \\ slash', task_outcome: { status: 'failed', failure_reason: 'model unavailable' } };
 	const { fn } = stubFetch([

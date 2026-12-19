@@ -209,7 +209,13 @@ export async function runCopilotDreamsProbe(host: CopilotDreamsProbeHost, provid
 				await logNetworkContext(host, deps, session.accessToken);
 				// The user may disconnect GitHub while the control request runs: send nothing more.
 				if (stopIfSignedOut(host, 'after the control request')) { return undefined; }
-				return deps.probe({ token: session.accessToken, repoSlug, log: line => host.log(`Copilot Dreaming probe: ${line}`) });
+				return deps.probe({
+					token: session.accessToken,
+					repoSlug,
+					log: line => host.log(`Copilot Dreaming probe: ${line}`),
+					// A disconnect mid-probe stops the remaining requests, not just the report.
+					isCancelled: () => host.github._githubSignedOutByUser,
+				});
 			},
 		);
 		if (!result) { return; }

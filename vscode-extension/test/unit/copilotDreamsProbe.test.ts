@@ -153,7 +153,13 @@ describe('copilotDreamsProbe command', { concurrency: false }, () => {
 		await runCopilotDreamsProbe(h.host, h.provider, h.deps);
 
 		const [{ log, ...options }] = h.calls.probeOptions;
-		assert.deepEqual(options, { token: TOKEN, repoSlug: 'octo/repo' });
+		const { isCancelled, ...rest } = options;
+		assert.deepEqual(rest, { token: TOKEN, repoSlug: 'octo/repo' });
+		// The probe stops sending requests as soon as GitHub is disconnected.
+		assert.equal(isCancelled?.(), false);
+		h.host.github._githubSignedOutByUser = true;
+		assert.equal(isCancelled?.(), true);
+		h.host.github._githubSignedOutByUser = false;
 		// Each request's progress goes to the output channel, under the probe's prefix.
 		log?.('GET https://example.test → 200 in 5 ms');
 		assert.ok(h.logs.includes('Copilot Dreaming probe: GET https://example.test → 200 in 5 ms'));
