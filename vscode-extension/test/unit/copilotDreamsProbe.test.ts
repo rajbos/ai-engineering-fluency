@@ -1,17 +1,20 @@
 import './vscode-shim-register';
 import { test, describe } from 'node:test';
 import * as assert from 'node:assert/strict';
+import * as http from 'node:http';
+import type { AddressInfo } from 'node:net';
 
 import * as vscode from 'vscode';
 
 import {
 	DREAMS_PROBE_SCHEME,
+	createRequestFetch,
 	ProbeReportProvider,
 	runCopilotDreamsProbe,
 	type CopilotDreamsProbeDeps,
 	type CopilotDreamsProbeHost,
 } from '../../src/commands/copilotDreamsProbe';
-import type { DreamsProbeOptions, DreamsProbeResult } from '../../../src/copilotDreams';
+import { probeCopilotDreams, type DreamsProbeOptions, type DreamsProbeResult } from '../../../src/copilotDreams';
 
 const TOKEN = 'gho_probe_command_test_token';
 
@@ -127,5 +130,43 @@ describe('copilotDreamsProbe command', { concurrency: false }, () => {
 		assert.equal(new Set(uris.map(u => u.toString())).size, 6);
 		assert.match(provider.provideTextDocumentContent(uris[0]), /no longer available/);
 		assert.equal(provider.provideTextDocumentContent(uris[5]), 'report 5');
+	});
+});
+
+describe('createRequestFetch (the probe\'s transport inside VS Code)', () => {
+	test('sends the headers, returns status and body, and handles a 204', async () => {
+		const seen: http.IncomingHttpHeaders[] = [];
+		const server = http.createServer((req, res) => {
+			seen.push(req.headers);
+			if (req.url === '/empty') { res.writeHead(204); res.end(); return; }
+			res.writeHead(404, { 'Content-Type': 'application/json' });
+			res.end(JSON.stringify({ message: 'Not Found' }));
+		});
+		await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+		try {
+			const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+			const fetchFn = createRequestFetch(http.request as unknown as Parameters<typeof createRequestFetch>[0]);
+			const notFound = await fetchFn(`${base}/missing`, { headers: { 'User-Agent': 'probe-test', Authorization: 'Bearer x' } });
+			assert.equal(notFound.status, 404);
+			assert.deepEqual(await notFound.json(), { message: 'Not Found' });
+			assert.equal(seen[0]['user-agent'], 'probe-test');
+			assert.equal(seen[0].authorization, 'Bearer x');
+			const empty = await fetchFn(`${base}/empty`);
+			assert.equal(empty.status, 204);
+			assert.equal(await empty.text(), '');
+		} finally {
+			await new Promise(resolve => server.close(resolve));
+		}
+	});
+
+	test('probe requests carry a User-Agent, which GitHub requires', async () => {
+		const agents: (string | null)[] = [];
+		const fetchFn = (async (_url: string, init?: RequestInit) => {
+			agents.push(new Headers(init?.headers).get('user-agent'));
+			return new Response('{}', { status: 404 });
+		}) as typeof fetch;
+		await probeCopilotDreams({ token: TOKEN, fetchFn });
+		assert.equal(agents.length, 2);
+		assert.ok(agents.every(agent => agent === 'ai-engineering-fluency'));
 	});
 });

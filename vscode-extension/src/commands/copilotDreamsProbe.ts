@@ -9,6 +9,7 @@
  * it up to disk the way it does a dirty untitled file), and the token never appears in
  * the report or the log.
  */
+import * as https from 'https';
 import * as vscode from 'vscode';
 import { formatDreamsProbeReport, probeCopilotDreams, type DreamsProbeOptions, type DreamsProbeResult } from '../../../src/copilotDreams';
 import { PUBLIC_GITHUB_AUTH_PROVIDER_ID } from '../serverMemoriesPolicy';
@@ -53,7 +54,7 @@ export function registerCopilotDreamsProbeCommand(context: vscode.ExtensionConte
 	const provider = new ProbeReportProvider();
 	const deps: CopilotDreamsProbeDeps = {
 		getSession: getPublicGitHubSession,
-		probe: probeCopilotDreams,
+		probe: options => probeCopilotDreams({ fetchFn: httpsGetFetch, ...options }),
 		showReport: async uri => {
 			// The `.md` path makes VS Code open it as Markdown.
 			const doc = await vscode.workspace.openTextDocument(uri);
@@ -65,6 +66,30 @@ export function registerCopilotDreamsProbeCommand(context: vscode.ExtensionConte
 		vscode.commands.registerCommand('aiEngineeringFluency.probeCopilotDreams', () => runCopilotDreamsProbe(host, provider, deps)),
 	);
 }
+
+/**
+ * A GET-only fetch over Node's `https.request`, the transport every other GitHub call in this
+ * extension uses. The extension host's global fetch never answered these requests (both
+ * routes timed out with no response), while `https.request` to the same hosts works.
+ */
+export const createRequestFetch = (requestFn: typeof https.request) => ((input: string | URL | Request, init?: RequestInit) => new Promise<Response>((resolve, reject) => {
+	const url = typeof input === 'string' || input instanceof URL ? new URL(input.toString()) : new URL(input.url);
+	const req = requestFn(url, { method: 'GET', headers: init?.headers as Record<string, string> | undefined, signal: init?.signal ?? undefined }, res => {
+		const chunks: Buffer[] = [];
+		res.on('data', (chunk: Buffer) => chunks.push(chunk));
+		res.on('error', reject);
+		res.on('end', () => {
+			const status = res.statusCode ?? 0;
+			// Response rejects a body for 1xx/204/205/304 statuses.
+			const body = [204, 205, 304].includes(status) || status < 200 ? null : Buffer.concat(chunks);
+			resolve(new Response(body, { status: status < 200 || status > 599 ? 502 : status, statusText: res.statusMessage }));
+		});
+	});
+	req.on('error', reject);
+	req.end();
+})) as typeof fetch;
+
+const httpsGetFetch = createRequestFetch(https.request);
 
 /**
  * The public `github` provider, as the server-memories feature uses, since every route here

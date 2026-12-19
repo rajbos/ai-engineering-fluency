@@ -28,6 +28,8 @@
 export const DREAMS_API_BASE = 'https://api.github.com';
 export const COPILOT_API_BASE = 'https://api.githubcopilot.com';
 const MEMORY_INTEGRATION_ID = 'copilot-developer-cli';
+/** GitHub's REST API rejects requests without one; fetch adds its own, `https.request` does not. */
+const USER_AGENT = 'ai-engineering-fluency';
 const DEFAULT_TIMEOUT_MS = 15_000;
 
 /** One Dreaming run, as the summaries route returns it. Unknown fields ride along. */
@@ -93,7 +95,7 @@ export function buildDreamSummariesUrl(params: { includeUser: boolean; repositor
 export async function probeCopilotDreams(options: DreamsProbeOptions): Promise<DreamsProbeResult> {
 	const fetchFn = options.fetchFn ?? fetch;
 	const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-	const github = { Authorization: `Bearer ${options.token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
+	const github = { Authorization: `Bearer ${options.token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': USER_AGENT };
 	const log = options.log ?? (() => { /* no logging */ });
 	const get = async <T>(url: string, headers: Record<string, string>) => {
 		const started = Date.now();
@@ -105,7 +107,7 @@ export async function probeCopilotDreams(options: DreamsProbeOptions): Promise<D
 
 	const memoryEnabled = await get<{ enabled?: boolean; user_enabled?: boolean }>(
 		`${COPILOT_API_BASE}/agents/swe/internal/memory/v0/enabled`,
-		{ Authorization: `Bearer ${options.token}`, 'Copilot-Integration-Id': MEMORY_INTEGRATION_ID, Accept: 'application/json' },
+		{ Authorization: `Bearer ${options.token}`, 'Copilot-Integration-Id': MEMORY_INTEGRATION_ID, Accept: 'application/json', 'User-Agent': USER_AGENT },
 	);
 	const userDreams = toPage(await get<unknown>(buildDreamSummariesUrl({ includeUser: true }), github));
 
