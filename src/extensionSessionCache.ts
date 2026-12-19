@@ -19,7 +19,7 @@ import type { TaskCategory, TaskCategoryBreakdown } from './taskClassification';
 import { NANO_AIU_TO_DOLLARS } from './tokenEstimation';
 import { addModelUsage, sessionLocFromUsageAnalysis } from './statsHelpers';
 import { usageRecordsSplitTheTotal, type DailyExactUsage } from './cliUsageRecords';
-import { exactDailyFractions } from './exactDailyRollups';
+import { allocateTurnsByShare, exactDailyFractions } from './exactDailyRollups';
 import { resolveSessionTaskAttribution, countSessionSubAgentCalls } from './taskClassification';
 import { toEfficiencySessionAnalysis, type EfficiencySessionAnalysis } from './efficiencyViewBuilder';
 import { toLocalDayKey } from './utils/dayKeys';
@@ -220,15 +220,21 @@ export function dailyFractionsFromRollups(rollups: unknown, fallbackDate: Date):
  * Turns per local day from the extension's per-day rollups (days with none left out), or undefined
  * when the rollups count no turns. The extension keeps each day's own count there, including for a
  * session whose tokens it placed by usage records, where the token shares say nothing about turns.
+ *
+ * When `interactions` (the session's total) is given, the days never add up to more: a rollup set
+ * that does (a partly written cache, or the turn split's "at least one a day" rounding) is scaled
+ * down to the total in whole turns, keeping its proportions (allocateTurnsByShare).
  */
-export function dailyInteractionsFromRollups(rollups: unknown): Record<string, number> | undefined {
+export function dailyInteractionsFromRollups(rollups: unknown, interactions?: number): Record<string, number> | undefined {
 	if (!isRecord(rollups)) { return undefined; }
 	const counts: Record<string, number> = {};
 	for (const [day, rollup] of Object.entries(rollups)) {
 		if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !isRecord(rollup) || !isCount(rollup.interactions) || rollup.interactions <= 0) { continue; }
 		counts[day] = rollup.interactions;
 	}
-	return Object.keys(counts).length > 0 ? counts : undefined;
+	const sum = Object.values(counts).reduce((s, n) => s + n, 0);
+	const capped = interactions !== undefined && sum > interactions ? allocateTurnsByShare(interactions, counts) : counts;
+	return Object.keys(capped).length > 0 ? capped : undefined;
 }
 
 /**
@@ -241,8 +247,8 @@ function importedCompactions(entry: SessionFileCache): { compactionCount?: numbe
 	return count > 0 ? { compactionCount: count } : {};
 }
 
-function importedDailyInteractions(rollups: unknown): { dailyInteractions?: Record<string, number> } {
-	const dailyInteractions = dailyInteractionsFromRollups(rollups);
+function importedDailyInteractions(rollups: unknown, interactions: number): { dailyInteractions?: Record<string, number> } {
+	const dailyInteractions = dailyInteractionsFromRollups(rollups, interactions);
 	return dailyInteractions ? { dailyInteractions } : {};
 }
 
@@ -258,6 +264,8 @@ function checkedModelUsage(value: unknown): ModelUsage {
 			sessions: 0,
 			...(isCount(u.cachedReadTokens) ? { cachedReadTokens: u.cachedReadTokens } : {}),
 			...(isCount(u.cacheCreationTokens) ? { cacheCreationTokens: u.cacheCreationTokens } : {}),
+			// The 1-hour part of the cache writes: priced differently from 5-minute writes.
+			...(isCount(u.cacheCreation1hTokens) ? { cacheCreation1hTokens: u.cacheCreation1hTokens } : {}),
 		} });
 	}
 	return usage;
@@ -290,11 +298,11 @@ export function dailyExactUsageFromRollups(rollups: unknown, actualTokens: numbe
  * total. The day fractions then come from that usage's actual tokens, so daily and period token
  * totals agree with its per-day models and cost; otherwise from the rollups (dailyFractionsFromRollups).
  */
-function importedDailySplit(rollups: unknown, actualTokens: number, lastModified: Date): Pick<ImportedSessionParse, 'dailyFractions' | 'dailyInteractions' | 'dailyExactUsage'> {
+function importedDailySplit(rollups: unknown, actualTokens: number, interactions: number, lastModified: Date): Pick<ImportedSessionParse, 'dailyFractions' | 'dailyInteractions' | 'dailyExactUsage'> {
 	const dailyExactUsage = dailyExactUsageFromRollups(rollups, actualTokens);
 	return {
 		dailyFractions: dailyExactUsage ? exactDailyFractions(dailyExactUsage) : dailyFractionsFromRollups(rollups, lastModified),
-		...importedDailyInteractions(rollups),
+		...importedDailyInteractions(rollups, interactions),
 		...(dailyExactUsage ? { dailyExactUsage } : {}),
 	};
 }
@@ -318,7 +326,7 @@ export function convertExtensionSessionEntry(entry: SessionFileCache, lastModifi
 		interactions: entry.interactions,
 		modelUsage: entry.modelUsage,
 		copilotNanoAiu: nanoAiu,
-		...importedDailySplit(entry.dailyRollups, actualTokens, lastModified),
+		...importedDailySplit(entry.dailyRollups, actualTokens, entry.interactions, lastModified),
 		...(typeof entry.repository === 'string' && entry.repository ? { repository: entry.repository } : {}),
 		...resolveSessionTaskAttribution(usageAnalysis, entry.title),
 		...sessionLocFromUsageAnalysis(usageAnalysis),

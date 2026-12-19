@@ -299,3 +299,22 @@ test('conversion: compactions are the larger of compactions and truncations, as 
 	assert.equal(convertExtensionSessionEntry(entry({ truncationCount: 2 }), new Date()).data.compactionCount, 2, 'truncation-only sessions still count');
 	assert.equal('compactionCount' in convertExtensionSessionEntry(entry(), new Date()).data, false);
 });
+
+test('imported per-day turns never add up to more than the session\'s turns', () => {
+	const rollups = {
+		'2026-11-01': { tokens: 500, actualTokens: 0, thinkingTokens: 0, interactions: 4, modelUsage: {} },
+		'2026-11-02': { tokens: 500, actualTokens: 0, thinkingTokens: 0, interactions: 2, modelUsage: {} },
+	};
+	const { data } = convertExtensionSessionEntry(entry({ interactions: 3, dailyRollups: rollups }), new Date(2026, 10, 20, 12));
+	assert.deepEqual(data.dailyInteractions, { '2026-11-01': 2, '2026-11-02': 1 }, 'scaled down to 3, keeping the 2:1 proportion');
+	assert.deepEqual(dailyInteractionsFromRollups(rollups, 10), { '2026-11-01': 4, '2026-11-02': 2 }, 'within the total: kept as they are');
+	assert.equal(dailyInteractionsFromRollups(rollups, 0), undefined, 'a session without turns gets none per day');
+});
+
+test('imported per-day model usage keeps the 1-hour cache-write tokens', () => {
+	const days = dailyExactUsageFromRollups({
+		'2026-11-01': { actualTokens: 1_000, modelUsage: { m: { inputTokens: 900, outputTokens: 100, cacheCreationTokens: 300, cacheCreation1hTokens: 120 } } },
+	}, 1_000)!;
+	assert.equal(days['2026-11-01'].modelUsage.m.cacheCreationTokens, 300);
+	assert.equal(days['2026-11-01'].modelUsage.m.cacheCreation1hTokens, 120);
+});
