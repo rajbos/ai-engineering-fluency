@@ -59,7 +59,7 @@ import { sanitizeCustomizationMatrix } from './customizationSanitizer';
 import { statusBadgeHtml, type CustomizationTypeStatus } from './statusBadge';
 import { buildCustomizationSectionHtml } from './customizationMatrixSection';
 import { buildTabStripHtml, type UsageTabStripInput } from './tabStripHtml';
-import { formatToolEditors, sanitizeToolCallsByEditor } from './toolEditors';
+import { formatToolEditors, sanitizeToolCallsByEditor } from '../../../../src/toolCallsByEditor';
 import { buildToolExecutionSectionsHtml } from './toolExecutionHtml';
 import { buildToolFamilySectionHtml, sanitizeToolFamilies } from './toolFamilySection';
 import type { ToolFamily } from '../../../../src/toolFamilies';
