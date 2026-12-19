@@ -113,7 +113,7 @@ export async function runCopilotDreamsProbe(host: CopilotDreamsProbeHost, provid
 		const repoSlug = host.serverMemories.resolveWorkspaceRepoSlug()?.repo;
 		const result = await vscode.window.withProgress(
 			{ location: vscode.ProgressLocation.Notification, title: 'Probing the Copilot Dreaming API…' },
-			() => deps.probe({ token: session.accessToken, repoSlug }),
+			() => deps.probe({ token: session.accessToken, repoSlug, log: line => host.log(`Copilot Dreaming probe: ${line}`) }),
 		);
 		// The user may disconnect GitHub while the requests are in flight: drop the result.
 		if (stopIfSignedOut(host, 'and discarded the result')) { return; }

@@ -11,7 +11,7 @@ import {
 	type CopilotDreamsProbeDeps,
 	type CopilotDreamsProbeHost,
 } from '../../src/commands/copilotDreamsProbe';
-import type { DreamsProbeResult } from '../../../src/copilotDreams';
+import type { DreamsProbeOptions, DreamsProbeResult } from '../../../src/copilotDreams';
 
 const TOKEN = 'gho_probe_command_test_token';
 
@@ -36,7 +36,7 @@ function createHarness(options: { signedOut?: boolean; disconnectDuring?: 'sessi
 		serverMemories: { resolveWorkspaceRepoSlug: () => ({ repo: 'octo/repo' }) },
 		github: { _githubSignedOutByUser: options.signedOut ?? false },
 	} satisfies CopilotDreamsProbeHost;
-	const calls = { session: 0, probe: 0, probeOptions: [] as unknown[], shown: [] as vscode.Uri[] };
+	const calls = { session: 0, probe: 0, probeOptions: [] as DreamsProbeOptions[], shown: [] as vscode.Uri[] };
 	const deps: CopilotDreamsProbeDeps = {
 		getSession: async () => {
 			calls.session++;
@@ -93,7 +93,11 @@ describe('copilotDreamsProbe command', { concurrency: false }, () => {
 		const h = createHarness();
 		await runCopilotDreamsProbe(h.host, h.provider, h.deps);
 
-		assert.deepEqual(h.calls.probeOptions, [{ token: TOKEN, repoSlug: 'octo/repo' }]);
+		const [{ log, ...options }] = h.calls.probeOptions;
+		assert.deepEqual(options, { token: TOKEN, repoSlug: 'octo/repo' });
+		// Each request's progress goes to the output channel, under the probe's prefix.
+		log?.('GET https://example.test → 200 in 5 ms');
+		assert.ok(h.logs.includes('Copilot Dreaming probe: GET https://example.test → 200 in 5 ms'));
 		assert.equal(h.calls.shown.length, 1);
 		const uri = h.calls.shown[0];
 		assert.ok(uri.toString().startsWith(`${DREAMS_PROBE_SCHEME}:/copilot-dreaming-probe-`), 'served from the in-memory scheme, not a file');

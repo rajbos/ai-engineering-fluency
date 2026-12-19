@@ -130,6 +130,32 @@ test('probeCopilotDreams: a body that cannot be read keeps the status and report
 	}
 });
 
+test('probeCopilotDreams: a fetch that ignores its abort signal still times out, and every request is logged', async () => {
+	// VS Code's proxy-aware fetch can ignore the signal; the probe must not wait forever.
+	const hangs = (() => new Promise<Response>(() => { /* never settles */ })) as typeof fetch;
+	const lines: string[] = [];
+	const result = await probeCopilotDreams({ token: TOKEN, fetchFn: hangs, timeoutMs: 20, log: line => lines.push(line) });
+	for (const call of [result.memoryEnabled, result.userDreams]) {
+		assert.equal(call.status, undefined);
+		assert.match(call.error ?? '', /^No response within \d+ s\.$/);
+	}
+	assert.equal(lines.length, 4);
+	assert.match(lines[1], /memory\/v0\/enabled → no response \(No response within \d+ s\.\) in \d+ ms$/);
+	assert.ok(lines.every(line => !line.includes(TOKEN)));
+});
+
+test('probeCopilotDreams: a body that never arrives times out and keeps the status', async () => {
+	const stalls = () => {
+		const response = new Response('{}', { status: 200 });
+		Object.defineProperty(response, 'text', { value: () => new Promise<string>(() => { /* never settles */ }) });
+		return response;
+	};
+	const { fn } = stubFetch([[/memory\/v0\/enabled$/, stalls], [/is_user_included=true/, stalls]]);
+	const result = await probeCopilotDreams({ token: TOKEN, fetchFn: fn, timeoutMs: 20 });
+	assert.equal(result.userDreams.status, 200);
+	assert.match(result.userDreams.error ?? '', /^Response body could not be read: No response within \d+ s\.$/);
+});
+
 test('formatDreamsProbeReport: renders a run table and escapes table cells', async () => {
 	const run = { ...USER_RUN, summary: 'line one\nwith | pipe and \\ slash', task_outcome: { status: 'failed', failure_reason: 'model unavailable' } };
 	const { fn } = stubFetch([

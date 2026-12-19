@@ -76,6 +76,8 @@ export interface DreamsProbeOptions {
 	repoSlug?: string;
 	fetchFn?: typeof fetch;
 	timeoutMs?: number;
+	/** Told about each request as it starts and ends (URL and status only, never the token). */
+	log?: (line: string) => void;
 }
 
 export function buildDreamSummariesUrl(params: { includeUser: boolean; repositoryIds?: readonly number[]; pageToken?: string }, apiBase = DREAMS_API_BASE): string {
@@ -92,7 +94,14 @@ export async function probeCopilotDreams(options: DreamsProbeOptions): Promise<D
 	const fetchFn = options.fetchFn ?? fetch;
 	const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 	const github = { Authorization: `Bearer ${options.token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
-	const get = <T>(url: string, headers: Record<string, string>) => getJson<T>(url, headers, options.token, fetchFn, timeoutMs);
+	const log = options.log ?? (() => { /* no logging */ });
+	const get = async <T>(url: string, headers: Record<string, string>) => {
+		const started = Date.now();
+		log(`GET ${url} …`);
+		const call = await getJson<T>(url, headers, options.token, fetchFn, timeoutMs);
+		log(`GET ${url} → ${call.status ?? 'no response'}${call.status === undefined && call.error ? ` (${call.error})` : ''} in ${Date.now() - started} ms`);
+		return call;
+	};
 
 	const memoryEnabled = await get<{ enabled?: boolean; user_enabled?: boolean }>(
 		`${COPILOT_API_BASE}/agents/swe/internal/memory/v0/enabled`,
@@ -193,13 +202,31 @@ function toPage(call: ProbeCall<unknown>): ProbeCall<DreamSummariesPage> {
 	};
 }
 
+/**
+ * A deadline that rejects on its own timer and aborts the request. The abort signal alone is
+ * not enough: VS Code's extension host swaps the global fetch for a proxy-aware one that can
+ * ignore it, which left the probe waiting forever.
+ */
+function startDeadline(timeoutMs: number): { signal: AbortSignal; expired: Promise<never>; clear(): void } {
+	const controller = new AbortController();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const expired = new Promise<never>((_, reject) => {
+		timer = setTimeout(() => {
+			controller.abort();
+			reject(new Error(`No response within ${Math.round(timeoutMs / 1000)} s.`));
+		}, timeoutMs);
+	});
+	expired.catch(() => { /* raced below; never unhandled */ });
+	return { signal: controller.signal, expired, clear: () => clearTimeout(timer) };
+}
+
 async function getJson<T>(url: string, headers: Record<string, string>, token: string, fetchFn: typeof fetch, timeoutMs: number): Promise<ProbeCall<T>> {
+	const deadline = startDeadline(timeoutMs);
 	try {
-		const signal = typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(timeoutMs) : undefined;
-		const response = await fetchFn(url, { method: 'GET', headers, signal });
+		const response = await Promise.race([fetchFn(url, { method: 'GET', headers, signal: deadline.signal }), deadline.expired]);
 		let raw: string;
 		try {
-			raw = await response.text();
+			raw = await Promise.race([response.text(), deadline.expired]);
 		} catch (readError) {
 			// Headers arrived but the body did not (timeout, dropped connection): keep the
 			// status, and say so, rather than reporting an empty successful read.
@@ -221,6 +248,8 @@ async function getJson<T>(url: string, headers: Record<string, string>, token: s
 		return { url, status: response.status, data: data as T };
 	} catch (error) {
 		return { url, error: redact(errorText(error), token) };
+	} finally {
+		deadline.clear();
 	}
 }
 
