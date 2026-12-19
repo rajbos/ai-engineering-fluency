@@ -82,13 +82,21 @@ interface ParsedVibeSession {
 	meta: Record<string, unknown>;
 }
 
-function compareNewestFirst(a: { lastActivity: string | null }, b: { lastActivity: string | null }): number {
-	const ta = a.lastActivity ? Date.parse(a.lastActivity) : NaN;
-	const tb = b.lastActivity ? Date.parse(b.lastActivity) : NaN;
+/**
+ * Sort comparator for ISO timestamps, newest first, by parsed time (string order is wrong across
+ * UTC offsets); absent or invalid dates go last.
+ */
+export function compareTimestampsNewestFirst(a: string | null | undefined, b: string | null | undefined): number {
+	const ta = a ? Date.parse(a) : NaN;
+	const tb = b ? Date.parse(b) : NaN;
 	if (Number.isNaN(ta) && Number.isNaN(tb)) { return 0; }
 	if (Number.isNaN(ta)) { return 1; }
 	if (Number.isNaN(tb)) { return -1; }
 	return tb - ta;
+}
+
+function compareNewestFirst(a: { lastActivity: string | null }, b: { lastActivity: string | null }): number {
+	return compareTimestampsNewestFirst(a.lastActivity, b.lastActivity);
 }
 
 function childOf(session: ParsedVibeSession): CopilotProjectChild {

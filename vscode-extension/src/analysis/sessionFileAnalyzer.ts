@@ -730,21 +730,38 @@ function applyExactDailyAttribution(
 
 // ── Debug-log reconciliation ────────────────────────────────────────────────
 
-function backfillDailyRollupCacheTokens(dailyRollups: DailyRollups, finalCacheReadTokens: number | undefined): void {
+/**
+ * Which rollup field cached reads follow: the tokens when the days were split by model work with
+ * their own dated turns (a prompt one day, its answer the next), else the turns.
+ */
+type CacheWeight = 'tokens' | 'interactions';
+
+function cacheWeightFor(sessionMeta: SessionMeta): CacheWeight {
+	const byModelWork = !!sessionMeta.dailyFractions && Object.keys(sessionMeta.dailyFractions).length > 0
+		&& Object.keys(sessionMeta.dailyInteractions).length > 0;
+	return byModelWork ? 'tokens' : 'interactions';
+}
+
+function backfillDailyRollupCacheTokens(dailyRollups: DailyRollups, finalCacheReadTokens: number | undefined, weightBy: CacheWeight = 'interactions'): void {
 	if (!finalCacheReadTokens || Object.keys(dailyRollups).length === 0) { return; }
 	const dayKeys = Object.keys(dailyRollups);
 	if (dayKeys.length === 1) {
 		dailyRollups[dayKeys[0]].cachedReadTokens = finalCacheReadTokens;
 		return;
 	}
-	const totalForCache = dayKeys.reduce((s, k) => s + dailyRollups[k].interactions, 0);
+	const weight = (k: string) => dailyRollups[k][weightBy] || 0;
+	const totalForCache = dayKeys.reduce((s, k) => s + weight(k), 0);
+	// The rounding remainder lands on the last day that carries weight, not on a day with none
+	// (a compaction-only or prompt-only day).
+	const lastWeighted = [...dayKeys].reverse().find(k => weight(k) > 0) ?? dayKeys[dayKeys.length - 1];
 	let remaining = finalCacheReadTokens;
-	dayKeys.slice(0, -1).forEach(k => {
-		const allocated = totalForCache > 0 ? Math.round(finalCacheReadTokens * dailyRollups[k].interactions / totalForCache) : 0;
+	for (const k of dayKeys) {
+		if (k === lastWeighted) { continue; }
+		const allocated = totalForCache > 0 ? Math.round(finalCacheReadTokens * weight(k) / totalForCache) : 0;
 		dailyRollups[k].cachedReadTokens = allocated;
 		remaining -= allocated;
-	});
-	dailyRollups[dayKeys[dayKeys.length - 1]].cachedReadTokens = Math.max(0, remaining);
+	}
+	dailyRollups[lastWeighted].cachedReadTokens = Math.max(0, remaining);
 }
 
 function applyDebugLogModelBreakdown(modelUsage: ModelUsage, debugLogTokens: DebugLogTokens | null | undefined, dailyRollups: DailyRollups): ModelUsage {
@@ -776,6 +793,7 @@ function resolveAndApplyDebugLog(
 	debugLogTokens: DebugLogTokens | null | undefined,
 	modelUsage: ModelUsage,
 	dailyRollups: DailyRollups,
+	cacheWeight: CacheWeight,
 ): { resolvedActualTokens: number | undefined; finalCacheReadTokens: number | undefined; resolvedModelUsage: ModelUsage } {
 	const resolvedActualTokens = (debugLogTokens && (debugLogTokens.inputTokens + debugLogTokens.outputTokens) > 0)
 		? debugLogTokens.inputTokens + debugLogTokens.outputTokens
@@ -786,7 +804,7 @@ function resolveAndApplyDebugLog(
 	const modelCachedTotal = !resolvedCacheReadTokens ? Object.values(modelUsage).reduce((sum, u) => sum + (u.cachedReadTokens ?? 0), 0) : 0;
 	const finalCacheReadTokens = resolvedCacheReadTokens || (modelCachedTotal > 0 ? modelCachedTotal : undefined);
 
-	backfillDailyRollupCacheTokens(dailyRollups, finalCacheReadTokens);
+	backfillDailyRollupCacheTokens(dailyRollups, finalCacheReadTokens, cacheWeight);
 
 	const resolvedModelUsage = applyDebugLogModelBreakdown(modelUsage, debugLogTokens, dailyRollups);
 	// Rollups were built from the session file's nano-AIU only; the debug log's exact cost
@@ -980,7 +998,7 @@ export async function analyzeSessionFile(
 	const taskAttribution = resolveSessionTaskAttribution(usageAnalysis, sessionMeta.title);
 	const { dailyRollups } = computeDailyRollups(sessionMeta, tokenResult, reconciledModelUsage, interactions, taskAttribution);
 	const debugLogTokens = await readTokensFromDebugLog(sessionFilePath);
-	const { resolvedActualTokens, finalCacheReadTokens, resolvedModelUsage } = resolveAndApplyDebugLog(tokenResult, debugLogTokens, reconciledModelUsage, dailyRollups);
+	const { resolvedActualTokens, finalCacheReadTokens, resolvedModelUsage } = resolveAndApplyDebugLog(tokenResult, debugLogTokens, reconciledModelUsage, dailyRollups, cacheWeightFor(sessionMeta));
 	applyExactDailyAttribution(dailyRollups, tokenResult, sessionMeta, { actualTokens: resolvedActualTokens, cacheReadTokens: finalCacheReadTokens, modelUsage: resolvedModelUsage }, taskAttribution);
 
 	await applyWindsurfBreakdown(deps.windsurf, sessionFilePath, resolvedModelUsage, dailyRollups, usageAnalysis);

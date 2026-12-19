@@ -31,7 +31,7 @@ test('analyzeSessionFile: a Vibe project session takes its turns and compactions
 			fs.mkdirSync(path.join(dir, 'chunks'));
 			fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({ session_id: id, config: { active_model: 'mistral-medium-3-5' }, ...meta }));
 			fs.writeFileSync(path.join(dir, 'chunks', 'c1.json'), JSON.stringify(entries));
-			const usage = { inputTokens: 900, outputTokens: 100, cachedInputTokens: 0, totalTokens: 1000 };
+			const usage = { inputTokens: 900, outputTokens: 100, cachedInputTokens: 400, totalTokens: 1000 };
 			fs.writeFileSync(path.join(dir, 'journal', '0000000000000001.jsonl'), JSON.stringify({ type: 'projection_delta', payload: { delta: [{ op: 'set_envelope', state: { session: { contextUsage: usage } } }] } }) + '\n');
 			return path.join(dir, 'meta.json');
 		};
@@ -60,6 +60,10 @@ test('analyzeSessionFile: a Vibe project session takes its turns and compactions
 		assert.equal(rollups[day('2026-11-02')].tokens, 500);
 		assert.equal(rollups[day('2026-11-02')].compactions, 1);
 		assert.equal(rollups[day('2026-11-05')].compactions, 1);
+		// Cached reads follow the model work too, not the prompt day's turn.
+		assert.equal(rollups[day('2026-11-01')].cachedReadTokens, 0);
+		assert.equal(rollups[day('2026-11-02')].cachedReadTokens, 200);
+		assert.equal(rollups[day('2026-11-05')].cachedReadTokens, 200);
 		// A window holding only the 5th reports that day's compaction, not a share of both.
 		const slice = sliceSessionToWindow(cache, { startKey: day('2026-11-05') })!;
 		assert.equal(sessionDataForSlice(cache, slice).compactionCount, 1);

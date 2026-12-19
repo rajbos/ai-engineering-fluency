@@ -21,6 +21,7 @@ import * as path from 'path';
 import type { SessionFileDetails, SessionRelationRef } from '../../../src/types';
 import { normalizePath } from '../../../src/workspaceHelpers';
 import { MistralVibeDataAccess } from '../../../src/mistralvibe';
+import { compareTimestampsNewestFirst } from '../../../src/vibeProjects';
 import { PiDataAccess } from '../../../src/pi';
 import type { MultiAgentSource } from '../../../src/multiAgentSources';
 import type { CopilotAppDataAccess } from '../copilotAppData';
@@ -305,7 +306,7 @@ function applyVibeChildInfo(links: VibeLoadedLinks): void {
 				sessionFile: c?.file,
 				...(c?.lastInteraction ? { lastActivity: c.lastInteraction } : {}),
 			} satisfies SessionRelationRef;
-		}).sort((a, b) => (b.lastActivity ?? '').localeCompare(a.lastActivity ?? ''));
+		}).sort((a, b) => compareTimestampsNewestFirst(a.lastActivity, b.lastActivity));
 		// The parent's own `child_sessions` list may name children outside the loaded
 		// window, so take the max of both counts.
 		const listed = links.childSessionIdsBySessionId.get(parentId)?.length ?? 0;

@@ -564,6 +564,27 @@ assert.equal(result.todayStats.editorUsage['vscode'].sessions, 1);
 assert.equal(result.todayStats.editorUsage['vscode'].interactions, 2, 'today only sees its own day');
 });
 
+test('aggregatePeriodStats: rollup path – a compaction-only day does not count the session on that day', () => {
+const ranges = makeRanges('2025-03-15');
+const input: SessionAggregateInput = {
+editorType: 'Mistral Vibe',
+mtime: new Date('2025-03-15T10:00:00.000Z').getTime(),
+sessionData: makeSession({
+linesAdded: 4,
+dailyRollups: {
+'2025-03-14': { tokens: 100, actualTokens: 0, thinkingTokens: 0, interactions: 2, modelUsage: {} },
+'2025-03-15': { tokens: 0, actualTokens: 0, thinkingTokens: 0, interactions: 0, modelUsage: {}, compactions: 1 },
+},
+}),
+};
+const result = aggregatePeriodStats([input], ranges);
+assert.equal(result.todayStats.sessions, 0, 'only a checkpoint today');
+assert.equal(result.dailyStatsMap.has('2025-03-15'), false);
+assert.equal(result.last30DaysStats.sessions, 1);
+assert.equal(result.dailyStatsMap.get('2025-03-14')!.sessions, 1);
+assert.equal(result.dailyStatsMap.get('2025-03-14')!.linesAdded, 4, 'lines of code land on the last day with usage');
+});
+
 test('aggregatePeriodStats: rollup path – today attribution', () => {
 const ranges = makeRanges('2025-03-15');
 const input: SessionAggregateInput = {

@@ -10,7 +10,7 @@ import { lifetimeActiveDays } from '../../../src/sessionWindowSlice';
 import { extractCopilotCliSessionId } from '../../../src/copilotCliOtel';
 import type { CopilotAppDataAccess } from '../copilotAppData';
 import type { MistralVibeDataAccess } from '../../../src/mistralvibe';
-import { extractVibeUnifiedSessionId } from '../../../src/vibeProjects';
+import { compareTimestampsNewestFirst, extractVibeUnifiedSessionId } from '../../../src/vibeProjects';
 import {
 	analyzeHydraFusionSession,
 	type HydraFusionSummary,
@@ -203,7 +203,9 @@ export class SessionLogReader {
 		const sessionId = extractVibeUnifiedSessionId(details.file);
 		if (!sessionId || !this.host.mistralVibe) { return undefined; }
 		try {
-			const sources = await this.host.mistralVibe.getProjectSources();
+			// The opened session's own (possibly WSL) home is read too, so its coordinator, started
+			// children and back-linked siblings resolve before Diagnostics or Usage Analysis ran.
+			const sources = await this.host.mistralVibe.getProjectSources([details.file]);
 			const project = details.project ?? sources.memberships.get(sessionId);
 			if (!project) { return details; }
 			const record = project.role === 'coordinator' ? sources.records.find(r => r.sessionId === sessionId) : undefined;
@@ -602,6 +604,6 @@ function mergeProjectChildren(details: SessionFileDetails, record: CopilotProjec
 			...(child.lastActivity ? { lastActivity: child.lastActivity } : {}),
 		});
 	}
-	children.sort((a, b) => (b.lastActivity ?? '').localeCompare(a.lastActivity ?? ''));
+	children.sort((a, b) => compareTimestampsNewestFirst(a.lastActivity, b.lastActivity));
 	return { childInfo: children, totalChildCount: Math.max(details.totalChildCount ?? 0, children.length) };
 }

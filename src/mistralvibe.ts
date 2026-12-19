@@ -247,12 +247,23 @@ export interface VibeProjectDaySplit {
 
 const EMPTY_DAY_SPLIT: VibeProjectDaySplit = { fractions: {}, interactions: {}, compactions: {} };
 
+/** One scan of a foreign (WSL) Vibe home; see `MistralVibeDataAccess.includeSessionHome`. */
+interface ForeignRootScan {
+	scan: Promise<void>;
+	at: number;
+	done: boolean;
+	ids: Set<string>;
+}
+
 export class MistralVibeDataAccess {
 
 /** Unified-store meta.json files the host discovered outside this Vibe home (running WSL distros). */
 private readonly extraSessionFiles = new Set<string>();
-/** Foreign Vibe homes by normalized path: the scan, shared by concurrent parses until it ends. */
-private readonly foreignRootScans = new Map<string, Promise<void>>();
+/**
+ * Foreign Vibe homes by normalized path: the latest scan (shared by concurrent parses until it
+ * ends), when it started, and the session ids it found.
+ */
+private readonly foreignRootScans = new Map<string, ForeignRootScan>();
 /** The last project sources built, reused by the per-session gate for a short while. */
 private projectSnapshot: { at: number; sources: Promise<VibeProjectSources> } | undefined;
 
@@ -377,9 +388,11 @@ return out;
  * Those extra files are remembered for later calls, including the per-session day-split gate.
  */
 async getProjectSources(hostSessionFiles: readonly string[] = []): Promise<VibeProjectSources> {
-for (const file of hostSessionFiles) {
-	if (extractVibeUnifiedSessionId(file) !== null) { this.extraSessionFiles.add(file); }
-}
+const vibeFiles = hostSessionFiles.filter(file => extractVibeUnifiedSessionId(file) !== null);
+for (const file of vibeFiles) { this.extraSessionFiles.add(file); }
+// Each supplied session's own home is read too, so a coordinator outside the host's analysis
+// window (or a sibling meta a back-link needs) still resolves.
+await Promise.all(vibeFiles.map(file => this.includeSessionHome(file, false)));
 const sources = this.buildProjectSources();
 this.projectSnapshot = { at: Date.now(), sources };
 return sources;
@@ -428,24 +441,31 @@ try {
  * host having to seed each instance first. The home is the session's own path, already vetted by
  * the host's discovery; nothing else is scanned.
  */
-private async includeSessionHome(metaJsonPath: string): Promise<void> {
+private async includeSessionHome(metaJsonPath: string, refreshForUnseen = true): Promise<void> {
 let root = metaJsonPath;
 for (let i = 0; i < 5; i++) { root = path.dirname(root); } // meta.json → <id> → unified → session → logs → home
 const key = normalizePathForComparison(root);
 if (key === normalizePathForComparison(this.getVibeHomeDir())) { return; }
+const id = extractVibeUnifiedSessionId(metaJsonPath);
+const previous = this.foreignRootScans.get(key);
 // Concurrent parses (the CLI's) await the same scan, so none resolves membership before it ends.
-let scan = this.foreignRootScans.get(key);
-if (!scan) {
-	scan = this.scanForeignRoot(root);
-	this.foreignRootScans.set(key, scan);
-}
-await scan;
+// A finished scan is reused while it is fresh and knows this session; a session created since,
+// or an expired scan, reads the home again.
+const reuse = previous && (!previous.done || (
+	Date.now() - previous.at <= PROJECT_SNAPSHOT_TTL_MS && (!refreshForUnseen || id === null || previous.ids.has(id))
+));
+if (reuse) { await previous.scan; return; }
+const entry: ForeignRootScan = { at: Date.now(), done: false, ids: new Set(), scan: Promise.resolve() };
+entry.scan = this.scanForeignRoot(root, entry.ids).finally(() => { entry.done = true; });
+this.foreignRootScans.set(key, entry);
+await entry.scan;
 }
 
-private async scanForeignRoot(root: string): Promise<void> {
+private async scanForeignRoot(root: string, ids: Set<string>): Promise<void> {
 try {
 	for (const file of await discoverVibeSessionsInRoot(root)) {
-		if (extractVibeUnifiedSessionId(file) !== null) { this.extraSessionFiles.add(file); }
+		const id = extractVibeUnifiedSessionId(file);
+		if (id !== null) { this.extraSessionFiles.add(file); ids.add(id); }
 	}
 } catch { /* unreadable home: only the host-provided files count */ }
 this.projectSnapshot = undefined;

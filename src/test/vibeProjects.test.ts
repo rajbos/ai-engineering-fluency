@@ -9,7 +9,7 @@ import { buildCopilotProjectInsights, latestProjectChild } from '../copilotProje
 import { sessionDataForSlice, sliceSessionToWindow } from '../sessionWindowSlice';
 import type { SessionFileCache } from '../types';
 import { toLocalDayKey } from '../utils/dayKeys';
-import { buildVibeProjectSources, extractVibeUnifiedSessionId, isVibeProjectSession, projectSessionIdFromFile, UNTITLED_VIBE_PROJECT_NAME, vibeStartLinks } from '../vibeProjects';
+import { buildVibeProjectSources, compareTimestampsNewestFirst, extractVibeUnifiedSessionId, isVibeProjectSession, projectSessionIdFromFile, UNTITLED_VIBE_PROJECT_NAME, vibeStartLinks } from '../vibeProjects';
 
 // Synthetic ids and titles only: no real Vibe session data.
 const COORD = 'aaaaaaaa-0000-4000-8000-000000000001';
@@ -40,6 +40,13 @@ test('vibeStartLinks: started_by wins over spawned_by; self links, duplicates an
 	assert.equal(isVibeProjectSession({ session_id: LONE, parent_session_id: COORD }), false, 'a sub-session link is not a project link');
 	assert.equal(isVibeProjectSession({ session_id: CHILD_A, started_by_session_id: COORD }), true);
 	assert.equal(isVibeProjectSession({ session_id: COORD, started_session_ids: [CHILD_A] }), true);
+});
+
+test('compareTimestampsNewestFirst: compares parsed times across UTC offsets; missing or invalid dates last', () => {
+	const sorted = ['2026-11-01T01:30:00+02:00', undefined, '2026-11-01T01:15:00+01:00', 'not a date', '2026-10-31T23:00:00Z']
+		.sort(compareTimestampsNewestFirst);
+	assert.deepEqual(sorted.slice(0, 3), ['2026-11-01T01:15:00+01:00', '2026-11-01T01:30:00+02:00', '2026-10-31T23:00:00Z']);
+	assert.deepEqual(new Set(sorted.slice(3)), new Set([undefined, 'not a date']));
 });
 
 test('buildVibeProjectSources: coordinator, listed and back-linked children newest first; other sessions untouched', () => {
@@ -268,6 +275,17 @@ test('getProjectSources: sessions the host found outside the Vibe home (WSL) are
 			const both = await Promise.all([concurrent.getProjectDailyFractions(coordMeta), concurrent.getProjectDailyFractions(coordMeta)]);
 			assert.deepEqual(both[1], both[0], 'the second parse sees the scanned home too');
 			assert.deepEqual(both[1], { [toLocalDayKey(new Date(noon('2026-11-06')))]: 1 });
+			// A child created in that home after the scan is read again when it is parsed.
+			const lateDir = path.join(elsewhere, '.vibe', 'logs', 'session', 'unified', ORPHAN);
+			fs.mkdirSync(path.join(lateDir, 'chunks'), { recursive: true });
+			fs.writeFileSync(path.join(lateDir, 'meta.json'), JSON.stringify({ session_id: ORPHAN, title: 'Late child', started_by_session_id: LONE }));
+			fs.writeFileSync(path.join(lateDir, 'chunks', 'c1.json'), JSON.stringify([entry('effect', '2026-11-08')]));
+			assert.deepEqual(await concurrent.getProjectDailyFractions(path.join(lateDir, 'meta.json')), { [toLocalDayKey(new Date(noon('2026-11-08')))]: 1 }, 'a session unseen by the last scan refreshes it');
+			// Supplying only a child reads its home, so a coordinator outside the host's window resolves.
+			const supplied = new MistralVibeDataAccess();
+			const { memberships: suppliedMemberships } = await supplied.getProjectSources([path.join(lateDir, 'meta.json')]);
+			assert.equal(suppliedMemberships.get(LONE)?.role, 'coordinator');
+			assert.equal(suppliedMemberships.get(ORPHAN)?.projectSessionId, LONE);
 		});
 	} finally {
 		fs.rmSync(elsewhere, { recursive: true, force: true });
