@@ -9,6 +9,7 @@ import * as vscode from 'vscode';
 import {
 	DREAMS_PROBE_SCHEME,
 	createRequestFetch,
+	runControlRequest,
 	ProbeReportProvider,
 	runCopilotDreamsProbe,
 	type CopilotDreamsProbeDeps,
@@ -62,6 +63,27 @@ function warnings(): string[] {
 }
 
 describe('copilotDreamsProbe command', { concurrency: false }, () => {
+	test('disconnecting GitHub during the control request stops before any Dreams request', async () => {
+		const h = createHarness();
+		h.deps.control = async () => { h.host.github._githubSignedOutByUser = true; return { statusCode: 200 }; };
+		await runCopilotDreamsProbe(h.host, h.provider, h.deps);
+		assert.equal(h.calls.probe, 0, 'no Dreams request starts');
+		assert.equal(h.calls.shown.length, 0);
+		assert.ok(h.logs.some(l => l.includes('stopped after the control request')));
+	});
+
+	test('the control request is skipped for a GitHub Enterprise host, so the public token never goes there', async () => {
+		const sent: string[] = [];
+		const fetchPlan = async (token: string) => { sent.push(token); return { statusCode: 200 }; };
+		const enterprise = await runControlRequest(TOKEN, 'api.octo.ghe.com', fetchPlan);
+		assert.deepEqual(sent, []);
+		assert.equal(enterprise.statusCode, undefined);
+		assert.match(enterprise.error ?? '', /^skipped: a GitHub Enterprise host is configured/);
+		const publicHost = await runControlRequest(TOKEN, 'api.github.com', fetchPlan);
+		assert.deepEqual(sent, [TOKEN]);
+		assert.equal(publicHost.statusCode, 200);
+	});
+
 	test('the budget call runs first as a control request and both are logged, without the token', async () => {
 		const h = createHarness();
 		const order: string[] = [];

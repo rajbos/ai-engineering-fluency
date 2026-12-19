@@ -15,6 +15,7 @@ import * as vscode from 'vscode';
 import { formatDreamsProbeReport, probeCopilotDreams, type DreamsProbeOptions, type DreamsProbeResult } from '../../../src/copilotDreams';
 import { PUBLIC_GITHUB_AUTH_PROVIDER_ID } from '../serverMemoriesPolicy';
 import { fetchCopilotPlanInfoPage } from '../githubPrService';
+import { GITHUB_API_HOSTNAME, getGitHubApiEndpoints } from '../githubApiConfig';
 
 export const DREAMS_PROBE_SCHEME = 'ai-fluency-dreams-probe';
 
@@ -61,7 +62,7 @@ export function registerCopilotDreamsProbeCommand(context: vscode.ExtensionConte
 	const provider = new ProbeReportProvider();
 	const deps: CopilotDreamsProbeDeps = {
 		getSession: getPublicGitHubSession,
-		control: async token => { const { statusCode, error } = await fetchCopilotPlanInfoPage(token); return { statusCode, error }; },
+		control: token => runControlRequest(token),
 		probe: options => probeCopilotDreams({ fetchFn: httpsGetFetch, ...options }),
 		showReport: async uri => {
 			// The `.md` path makes VS Code open it as Markdown.
@@ -138,6 +139,23 @@ function stopIfSignedOut(host: CopilotDreamsProbeHost, context: string): boolean
 }
 
 /**
+ * The control request: the budget call (`copilot_internal/user`) through its own helper. That
+ * helper calls the configured API host, so with `github-enterprise.uri` set it would send this
+ * public github.com token to the Enterprise server; it is skipped there instead.
+ */
+export async function runControlRequest(
+	token: string,
+	hostname: string = getGitHubApiEndpoints().hostname,
+	fetchPlan: (token: string) => Promise<{ statusCode?: number; error?: string }> = fetchCopilotPlanInfoPage,
+): Promise<{ statusCode?: number; error?: string }> {
+	if (hostname !== GITHUB_API_HOSTNAME) {
+		return { error: 'skipped: a GitHub Enterprise host is configured, and the public github.com token is never sent there' };
+	}
+	const { statusCode, error } = await fetchPlan(token);
+	return { statusCode, error };
+}
+
+/**
  * Log what shapes this window's outbound requests (VS Code routes extension `https` and fetch
  * through its proxy layer), and run the control request. Only whether a proxy is set is
  * logged, never its address, which can carry credentials.
@@ -177,9 +195,12 @@ export async function runCopilotDreamsProbe(host: CopilotDreamsProbeHost, provid
 			{ location: vscode.ProgressLocation.Notification, title: 'Probing the Copilot Dreaming API…' },
 			async () => {
 				await logNetworkContext(host, deps, session.accessToken);
+				// The user may disconnect GitHub while the control request runs: send nothing more.
+				if (stopIfSignedOut(host, 'after the control request')) { return undefined; }
 				return deps.probe({ token: session.accessToken, repoSlug, log: line => host.log(`Copilot Dreaming probe: ${line}`) });
 			},
 		);
+		if (!result) { return; }
 		// The user may disconnect GitHub while the requests are in flight: drop the result.
 		if (stopIfSignedOut(host, 'and discarded the result')) { return; }
 		host.log(`Copilot Dreaming probe: ${describeStatuses(result)}`);
