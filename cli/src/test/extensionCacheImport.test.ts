@@ -10,7 +10,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { calculateDetailedStats, importExtensionSessionCache, processSessionFile } from '../helpers';
-import { getCached } from '../cliCache';
+import { getCachePath, getCached, loadCache } from '../cliCache';
 import { EXTENSION_SESSION_CACHE_MIN_VERSION } from '../../../src/extensionSessionCache';
 import { toLocalDayKey } from '../../../src/utils/dayKeys';
 
@@ -164,4 +164,63 @@ test('imported daily rollups preserve exact Copilot charges through calculateDet
 	assert.ok(last30Costs);
 	assert.ok(Math.abs(todayCosts['GitHub Copilot'] - 0.01) < 1e-12);
 	assert.ok(Math.abs(last30Costs['GitHub Copilot'] - 0.10) < 1e-12);
+});
+
+test('a pre-rollups desktop cache is invalidated so current extension entries are imported', async t => {
+	const home = useTempHome(t);
+	const session = sessionFile(home, '66666666-6666-4666-8666-666666666666');
+	const dayKey = toLocalDayKey(new Date(session.stat.mtimeMs));
+	const importedRollups = {
+		[dayKey]: {
+			tokens: 1000,
+			actualTokens: 1000,
+			thinkingTokens: 0,
+			interactions: 2,
+			modelUsage: { 'gpt-5': { inputTokens: 900, outputTokens: 100, sessions: 0 } },
+			copilotExactCostDollars: 0.1,
+		},
+	};
+
+	// This is the shape written before dailyRollups was added: the entry is current and its
+	// view attributes are resolved, but it has no dated rollups to preserve exact charges.
+	const cachePath = getCachePath();
+	fs.mkdirSync(path.dirname(cachePath), { recursive: true });
+	fs.writeFileSync(cachePath, JSON.stringify({
+		version: 25,
+		entries: {
+			[session.file]: {
+				mtime: session.stat.mtimeMs,
+				size: session.stat.size,
+				data: {
+					file: session.file,
+					lastModified: new Date(session.stat.mtimeMs).toISOString(),
+					tokens: 1000,
+					actualTokens: 1000,
+					thinkingTokens: 0,
+					interactions: 2,
+					modelUsage: { 'gpt-5': { inputTokens: 900, outputTokens: 100 } },
+					copilotNanoAiu: 0,
+					dailyFractions: { [dayKey]: 1 },
+					editorSource: 'VS Code',
+					repository: 'https://github.com/example/repo.git',
+					viewAttributesResolved: true,
+				},
+			},
+		},
+	}));
+	const snapshot = writeSnapshot(home, 'Code', {
+		[session.file]: extensionEntry(session.stat, 1000, {
+			copilotExactCostDollars: 0.1,
+			dailyRollups: importedRollups,
+		}),
+	});
+
+	loadCache();
+	const result = await importExtensionSessionCache([session.file], { snapshotPaths: [snapshot] });
+
+	assert.equal(result.imported, 1, 'the old cache does not suppress the extension re-import');
+	assert.equal(result.alreadyCached, 0);
+	const cached = getCached(session.file, session.stat.mtimeMs, session.stat.size);
+	assert.deepEqual(cached?.dailyRollups, importedRollups);
+	assert.equal(cached?.copilotNanoAiu, 10_000_000_000, '$0.10 at 1e-11 dollars per nano-AIU');
 });
