@@ -16,7 +16,7 @@ Design spec and the planned in-editor search UI: [docs/specs/session-search.md](
 ## How it works
 
 1. **Index**: on the first `query` run, the CLI builds a local inverted index
-   (`~/.copilot-token-tracker/search-index.json`) over each session's messages — session file,
+   (`~/.ai-engineering-fluency/search-index.json`) over each session's messages — session file,
    editor, workspace/repo, timestamp, role, text, model. Only new or changed session files are
    re-indexed on later runs (fingerprinted on modification time and size, or on the session's own
    last-activity time for database-backed editors like OpenCode), so the build is incremental and
@@ -34,6 +34,6 @@ searchable; older sessions drop out automatically as new activity arrives.
 - The index and every query are **100% local**. The index is never uploaded and is not part of any
   sharing-server payload — the sync contract (aggregates only) is unchanged.
 - The index file contains your session message text, so the cache folder is as sensitive as the
-  session logs themselves. Delete `~/.copilot-token-tracker/` to remove all local caches;
+  session logs themselves. Delete `~/.ai-engineering-fluency/` (and the pre-rename `~/.ai-engineering-fluency/`, if present) to remove all local caches;
   `query --reindex` rebuilds the index from scratch, and `--no-cache` runs without reading or
   writing it.

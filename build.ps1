@@ -171,10 +171,10 @@ function Build-VisualStudio {
     Build-CliExe
 
     # Copy the CLI exe and its runtime assets into the VS extension project
-    $cliExe = Join-Path $PSScriptRoot 'cli' 'dist' 'copilot-token-tracker.exe'
+    $cliExe = Join-Path $PSScriptRoot 'cli' 'dist' 'ai-engineering-fluency.exe'
     $vsCliDir = Join-Path $PSScriptRoot 'visualstudio-extension' 'src' 'AIEngineeringFluency' 'cli-bundle'
     if (-not (Test-Path $vsCliDir)) { New-Item -ItemType Directory -Path $vsCliDir -Force | Out-Null }
-    Copy-Item $cliExe (Join-Path $vsCliDir 'copilot-token-tracker.exe') -Force
+    Copy-Item $cliExe (Join-Path $vsCliDir 'ai-engineering-fluency.exe') -Force
     # sql.js WASM binary is loaded at runtime from the same directory as the exe
     $wasmSrc = Join-Path $PSScriptRoot 'cli' 'dist' 'sql-wasm.wasm'
     if (Test-Path $wasmSrc) {

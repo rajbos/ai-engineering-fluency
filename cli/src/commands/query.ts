@@ -59,7 +59,7 @@ export interface QueryCommandOptions {
 	[key: string]: unknown;
 }
 
-/** The on-disk search index lives next to cli-cache.json in ~/.copilot-token-tracker/. */
+/** The on-disk search index lives next to cli-cache.json in ~/.ai-engineering-fluency/. */
 export function getSearchIndexPath(): string {
 	return path.join(path.dirname(getCachePath()), 'search-index.json');
 }

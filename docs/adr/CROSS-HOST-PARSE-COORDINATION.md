@@ -1,6 +1,6 @@
 # Cross-host parse coordination (VS Code stable, Insiders, desktop app)
 
-> **Status:** Implemented · **Decided/added:** 2026-11-17 · **Updated:** 2026-11-29 · **Code:** `src/fileLock.ts`, `src/machineParseLock.ts`, `src/extensionSessionCache.ts`, `vscode-extension/src/cacheManager.ts`, `desktop/src/main.ts`
+> **Status:** Implemented · **Decided/added:** 2026-11-17 · **Updated:** 2026-12-19 · **Code:** `src/fileLock.ts`, `src/machineParseLock.ts`, `src/dataDir.ts`, `src/extensionSessionCache.ts`, `vscode-extension/src/cacheManager.ts`, `desktop/src/main.ts`
 
 ## Context
 
@@ -10,7 +10,7 @@ All three scan and parse the same local AI-session files.
 The extension already elects one **refresh leader** per VS Code edition
 (`refresh_<cacheId>.lock`) and shares that leader's parse with its other windows through a
 snapshot (`cache_<cacheId>.snapshot.json`). Both files live in `globalStorageUri`, which is per
-edition. The desktop app uses the CLI cache (`~/.copilot-token-tracker/cli-cache.json`). So the
+edition. The desktop app uses the CLI cache (`~/.ai-engineering-fluency/cli-cache.json`; `~/.copilot-token-tracker/` before the rename). So the
 hosts never see each other: on a cold start three full parses ran concurrently.
 
 The lock had a second gap. Its 30-second heartbeat proved the leader's *process* was alive, not
@@ -53,6 +53,8 @@ before its heavy parse:
   cached snapshot meanwhile. `releaseRefreshLock()` ends the turn.
 - Desktop: every full-stats parse runs in `inMachineParseTurn()` and waits up to **60 seconds**.
 
+The lock directory keeps its pre-rename location; see [Lock location after the rename](#lock-location-after-the-rename).
+
 A wait that runs out never blocks the parse — the host parses anyway. Coordination is an
 optimization, never a correctness requirement. Parse-lock holders declare
 `stallMs` = 3 minutes and `maxHoldMs` = 45 minutes, so a hung holder is taken over in minutes
@@ -87,6 +89,36 @@ Cache is skipped, so a clear is not undone by pre-clear data.
 
 The result for stable + Insiders on the same build: whichever parses second finds the first's
 entries as cache hits and parses only what changed since.
+
+### 4. Lock location after the rename
+
+**Update (2026-12-19).** The product rename moved the per-user data folder from
+`~/.copilot-token-tracker/` to `~/.ai-engineering-fluency/` (`src/dataDir.ts`). The CLI and
+desktop copy the old folder's files across once (config, caches, search index), never
+overwriting a newer file, and leave the old folder in place for hosts on older versions.
+
+The lock directory is the exception: it **stays at `~/.copilot-token-tracker/locks/`**
+(`getMachineLockDir()` uses `LEGACY_DATA_DIR_NAME`), and the migration never copies `locks/`.
+
+Hosts update independently (VS Code stable, Insiders, the desktop app and the CLI each ship on
+their own schedule), so a machine can run an old extension next to a new desktop app for weeks.
+An old host only ever looks in the old directory. If new hosts locked in the new one, the two
+groups would never see each other's `session-parse.lock` or `peer-*.json`, and would parse
+concurrently again — the exact problem this ADR exists to fix.
+
+Options considered:
+
+- **Move the lock to the new folder.** Breaks coordination with every older host until all of
+  them update; nothing tells a host when that has happened.
+- **Take the lock in both folders.** New hosts would take the old lock (so old hosts see it) and
+  the new one, and read peers from both. Every new host still needs the old directory, so it
+  adds a second lock, an acquisition order to get right and a merged peer listing without
+  removing the dependency.
+- **Keep the old location (chosen).** One lock, seen by every version. The cost is that the old
+  folder name stays on disk as a `locks/` subfolder.
+
+Revisit once no supported host version predates the rename: then the lock can move with a
+release that takes both for one cycle.
 
 ## Trade-off: why not one shared cache
 
@@ -133,4 +165,6 @@ does not read the desktop's cache.
   lock dir: peer reuse, version mismatch, Clear Cache, waiting, and progress-aware renewal.
 
 `CacheManager` coordinates across hosts only when `deps.machineLockDir` is set. The extension
-sets it; tests do not, so they never touch the real `~/.copilot-token-tracker`.
+sets it; tests do not, so they never touch the real `~/.copilot-token-tracker/locks`.
+- `src/test/dataDir.test.ts` covers the data-folder migration (legacy only, both, neither) and
+  that `locks/` is never copied.

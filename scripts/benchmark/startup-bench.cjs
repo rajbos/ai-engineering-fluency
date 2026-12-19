@@ -259,7 +259,8 @@ function main() {
 			for (const build of run % 2 === 0 ? builds : [...builds].reverse()) {
 				// The machine-wide snapshot registry lives in the home folder; without this the second
 				// build's cold start would find the first build's results.
-				fs.rmSync(path.join(home, '.copilot-token-tracker'), { recursive: true, force: true });
+				fs.rmSync(path.join(home, '.ai-engineering-fluency'), { recursive: true, force: true });
+				fs.rmSync(path.join(home, '.copilot-token-tracker'), { recursive: true, force: true }); // pre-rename folder: migrated on first run
 				const storage = path.join(tmp, `storage-${build}`);
 				if (scenario === 'cold') { fs.rmSync(storage, { recursive: true, force: true }); }
 				const result = startOnce(args[build], home, storage);

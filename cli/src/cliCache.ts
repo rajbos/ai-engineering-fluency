@@ -2,13 +2,14 @@
  * File-based session cache for the CLI.
  * Stores parsed SessionData on disk so subsequent runs skip unchanged files.
  *
- * Cache file: ~/.copilot-token-tracker/cli-cache.json
+ * Cache file: ~/.ai-engineering-fluency/cli-cache.json (migrated from ~/.copilot-token-tracker/,
+ * see src/dataDir.ts)
  */
 import * as fs from 'fs';
 import * as path from 'path';
-import * as os from 'os';
 import type { SessionData } from './helpers';
 import { CliCachePolicy } from '../../src/cachePolicy';
+import { getDataDir } from '../../src/dataDir';
 import { mkdirPrivateSync, writePrivateTempFileSync } from './privateFsSync';
 
 /** Bump this when the SessionData shape changes to force a full re-parse. */
@@ -60,7 +61,7 @@ interface CacheFile {
 }
 
 /** Resolved on use (not at load) so tests can point the home directory at a temp folder. */
-function cacheDir(): string { return path.join(os.homedir(), '.copilot-token-tracker'); }
+function cacheDir(): string { return getDataDir(); }
 export function getCachePath(): string { return path.join(cacheDir(), 'cli-cache.json'); }
 
 let cache: Map<string, CacheEntry> = new Map();

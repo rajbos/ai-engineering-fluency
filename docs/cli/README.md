@@ -633,7 +633,7 @@ With no session files on the machine the endpoints return their usual empty payl
 
 What the CLI finds, and where, is controlled by the command-line options above, a handful of environment variables, and opt-ins in the tools it reads. In addition, the CLI keeps **one config file** for settings that have no flag of their own — today the monthly budget (see [`budget`](#budget--monthly-budget--alerts)):
 
-- **`~/.copilot-token-tracker/cli-config.json`** — plain JSON, managed with `ai-engineering-fluency budget set|clear` (hand-editing works; unknown keys are preserved). Shape:
+- **`~/.ai-engineering-fluency/cli-config.json`** — plain JSON, managed with `ai-engineering-fluency budget set|clear` (hand-editing works; unknown keys are preserved). Shape:
 
 ```json
 {
@@ -691,7 +691,7 @@ Several sources only store estimates unless you enable extra logging in the tool
 
 ### Cache files
 
-The CLI writes these files under `~/.copilot-token-tracker/` (the folder name predates the product rename):
+The CLI writes these files under `~/.ai-engineering-fluency/`. Versions before the rename used `~/.ai-engineering-fluency/`; on first run the CLI copies that folder's files over (your budget settings included) and leaves the old folder in place for older hosts. The cross-host parse lock stays in `~/.ai-engineering-fluency/locks/` so hosts on older versions still see it (see [CROSS-HOST-PARSE-COORDINATION](../adr/CROSS-HOST-PARSE-COORDINATION.md)):
 
 | File | Contents | Lifetime |
 |---|---|---|
@@ -701,7 +701,7 @@ The CLI writes these files under `~/.copilot-token-tracker/` (the folder name pr
 | `omp-segment-cache.json` | Last `segment` output, including the `budget` state. Once older than `--ttl`, it is still printed while one background process refreshes it. | `--ttl` minutes (default 5). |
 | `omp-segment-refresh.lock` | ID of the process refreshing the `segment` output, so other terminals don't start a second scan. | Removed when that refresh ends; taken over if its process has exited. |
 
-To bypass the parse cache for one run, use `--no-cache`. To reset everything, delete the folder — it is rebuilt on the next run. The [library entry point](#programmatic-use) keeps its cache in memory and never touches these files.
+To bypass the parse cache for one run, use `--no-cache`. To reset everything, delete both folders — they are rebuilt on the next run (deleting only the new one copies the old files back). The [library entry point](#programmatic-use) keeps its cache in memory and never touches these files.
 
 ---
 

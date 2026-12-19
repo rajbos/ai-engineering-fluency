@@ -93,3 +93,27 @@ test('segment --json payload carries the budget key (null when unset, status whe
 	const withoutBudget = JSON.parse(buildJsonPayload({ ...entry, budget: undefined }, true));
 	assert.equal(withoutBudget.budget, null);
 });
+
+test('a pre-rename ~/.copilot-token-tracker/cli-config.json is picked up from ~/.ai-engineering-fluency', async () => {
+	const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cli-config-home-'));
+	const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+	process.env.HOME = home;
+	process.env.USERPROFILE = home;
+	try {
+		const { resetDataDirMigrationForTests } = await import('../../../src/dataDir');
+		resetDataDirMigrationForTests();
+		const legacy = path.join(home, '.copilot-token-tracker');
+		fs.mkdirSync(legacy, { recursive: true });
+		fs.writeFileSync(path.join(legacy, 'cli-config.json'), JSON.stringify({ version: 1, budget: { monthlyTokens: 42 } }), 'utf-8');
+
+		const { getConfigPath } = await import('../config');
+		const configPath = getConfigPath();
+		assert.equal(configPath, path.join(home, '.ai-engineering-fluency', 'cli-config.json'));
+		assert.deepEqual(loadCliConfig(configPath).budget, { monthlyTokens: 42 });
+		resetDataDirMigrationForTests();
+	} finally {
+		process.env.HOME = saved.HOME;
+		process.env.USERPROFILE = saved.USERPROFILE;
+		fs.rmSync(home, { recursive: true, force: true });
+	}
+});

@@ -90,7 +90,7 @@ test('buildQueryFromOptions maps valid options and rejects invalid ones', () => 
 
 test('getSearchIndexPath points at search-index.json next to cli-cache.json', () => {
 	assert.ok(getSearchIndexPath().endsWith(`search-index.json`), getSearchIndexPath());
-	assert.ok(getSearchIndexPath().includes('.copilot-token-tracker'), getSearchIndexPath());
+	assert.ok(getSearchIndexPath().includes('.ai-engineering-fluency'), getSearchIndexPath());
 });
 
 // ---------------------------------------------------------------------------

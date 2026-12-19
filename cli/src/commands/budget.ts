@@ -1,7 +1,7 @@
 /**
  * `budget` command - show and set the per-user monthly budget and burn-rate alerts (issue #2804).
  *
- * Budget config lives in the CLI config file (~/.copilot-token-tracker/cli-config.json, see
+ * Budget config lives in the CLI config file (~/.ai-engineering-fluency/cli-config.json, see
  * ../config.ts); all computation goes through the shared src/budgets.ts and
  * src/anomalyDetection.ts — nothing is reimplemented here.
  *

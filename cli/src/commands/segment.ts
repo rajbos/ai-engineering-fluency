@@ -1,7 +1,7 @@
 /**
  * `segment` command - Output a compact token usage string for oh-my-posh.
  *
- * Maintains its own short-lived file cache (~/.copilot-token-tracker/omp-segment-cache.json)
+ * Maintains its own short-lived file cache (~/.ai-engineering-fluency/omp-segment-cache.json)
  * so that repeated prompt renders return immediately without re-parsing session files.
  * The session file cache (cli-cache.json) is loaded automatically via the preAction hook
  * in cli.ts, so a cache miss here still benefits from the parsed-session cache.
@@ -23,9 +23,10 @@ import { discoverSessionFiles, calculateDetailedStats, formatTokens } from '../h
 import { writeFileAtomic } from '../cliCache';
 import { mkdirPrivateSync } from '../privateFsSync';
 import { getBudgetConfig } from '../config';
+import { getDataDir } from '../../../src/dataDir';
 import { computeBudgetStatus, formatBudgetProgress, type BudgetStatus } from '../../../src/budgets';
 
-const SEGMENT_CACHE_DIR = path.join(os.homedir(), '.copilot-token-tracker');
+const SEGMENT_CACHE_DIR = getDataDir();
 const SEGMENT_CACHE_PATH = path.join(SEGMENT_CACHE_DIR, 'omp-segment-cache.json');
 const SEGMENT_LOCK_PATH = path.join(SEGMENT_CACHE_DIR, 'omp-segment-refresh.lock');
 const DEFAULT_TTL_MINUTES = 5;
