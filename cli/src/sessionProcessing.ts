@@ -16,7 +16,7 @@ import { parseSessionFileContent } from '../../src/sessionParser';
 import { estimateTokensFromText, getModelFromRequest, isJsonlContent, estimateTokensFromJsonlSession, extractAllTokensFromDebugLog } from '../../src/tokenEstimation';
 import { extractCopilotCliSessionId, getCopilotCliExactUsage, getCopilotCliOtelDir } from '../../src/copilotCliOtel';
 import { extractDailyFractions, extractDailyInteractionCounts } from '../../src/dailyAttribution';
-import { allocateTurnsByShare, exactDailyFractions } from '../../src/exactDailyRollups';
+import { completeDailyTurns, exactDailyFractions } from '../../src/exactDailyRollups';
 import { usageRecordsSplitTheTotal, type DailyExactUsage } from '../../src/cliUsageRecords';
 import { toLocalDayKey } from '../../src/utils/dayKeys';
 import { isCopilotCliSessionPath, isJetBrainsSessionPath } from '../../src/adapters/adapterPredicates';
@@ -264,10 +264,9 @@ export function isCopilotCliEventLog(filePath: string): boolean {
 function exactDaySplit(dailyExactUsage: Record<string, DailyExactUsage> | undefined, actualTokens: number, interactions: number, dailyTurns: () => Record<string, number>): Pick<SessionData, 'dailyExactUsage' | 'dailyInteractions'> & { dailyFractions?: Record<string, number> } {
 	if (!dailyExactUsage || !usageRecordsSplitTheTotal(dailyExactUsage, actualTokens)) { return {}; }
 	const dailyFractions = exactDailyFractions(dailyExactUsage);
-	const dated = dailyTurns();
-	// Without dated turns, the session's turns are split like the tokens, in whole turns that add up
-	// to its total: the same split buildExactDailyRollups gives its rollups.
-	const turns = Object.keys(dated).length > 0 ? dated : allocateTurnsByShare(interactions, dailyFractions);
+	// Dated turns on their days, and those without a timestamp split like the tokens, in whole turns
+	// that add up to the session's total: the same split buildExactDailyRollups gives its rollups.
+	const turns = completeDailyTurns(dailyTurns(), interactions, dailyFractions);
 	return { dailyFractions, ...(Object.keys(turns).length > 0 ? { dailyInteractions: turns } : {}), dailyExactUsage };
 }
 

@@ -798,7 +798,7 @@ export function activeSessionDays(dailyFractions: Record<string, number>): Array
  * of 0, so they keep their turns (and get the day entry their cost lands on) without tokens.
  * Oldest first.
  */
-function daysWithTokensOrTurns(activeDays: Array<[string, number]>, dailyInteractions: Record<string, number> | undefined, dailyModelUsage: Record<string, ModelUsage> | undefined): Array<[string, number]> {
+export function daysWithTokensOrTurns(activeDays: Array<[string, number]>, dailyInteractions: Record<string, number> | undefined, dailyModelUsage: Record<string, ModelUsage> | undefined): Array<[string, number]> {
 	if (!dailyInteractions && !dailyModelUsage) { return activeDays; }
 	const days = new Map(activeDays);
 	const add = (dayKey: string) => { if (!isUnsafeObjectKey(dayKey) && !days.has(dayKey)) { days.set(dayKey, 0); } };
@@ -814,7 +814,8 @@ export function addSessionToDailyStats(dailyStatsMap: Map<string, DailyTokenStat
 	// (computeRollupsFromFractions in vscode-extension/src/analysis/sessionFileAnalyzer.ts).
 	const totalInteractions = Math.max(1, session.interactions);
 	const counting = sessionCountingFor(session.tokens, session.interactions, session.file);
-	for (const [dayKey, fraction] of daysWithTokensOrTurns(activeDays, session.dailyInteractions, session.dailyModelUsage)) {
+	const days = daysWithTokensOrTurns(activeDays, session.dailyInteractions, session.dailyModelUsage);
+	for (const [dayKey, fraction] of days) {
 		const entry = getOrCreateDailyEntry(dailyStatsMap, dayKey);
 		addToDailyEntry(
 			entry,
@@ -830,7 +831,9 @@ export function addSessionToDailyStats(dailyStatsMap: Map<string, DailyTokenStat
 			counting,
 		);
 	}
-	const lastDay = activeDays.at(-1)?.[0];
+	// The session's last active day, a later day with turns and no tokens included, as the extension's
+	// rollup walk does (periodStatsService.accumulateDailyRollups).
+	const lastDay = days.at(-1)?.[0];
 	if (lastDay) { attributeLocToDay(dailyStatsMap.get(lastDay)!, session, session.editorType, repository); }
 }
 

@@ -221,16 +221,29 @@ export function buildExactDailyRollups(input: ExactDailyRollupInput): Record<str
 	return rollups;
 }
 
-/**
- * A day's turns: its dated count when any turn carries a date, else the session's turns spread by
- * each day's token share with {@link allocateTurnsByShare}, so they still add up to the session's.
- */
+/** A day's turns, from {@link completeDailyTurns} over the records' token shares. */
 function dayTurns(dailyInteractions: Record<string, number>, interactions: number, dailyUsage: Record<string, DailyExactUsage>, recordedTokens: number): (dayKey: string) => number {
-	const dated = Object.values(dailyInteractions).some(n => n > 0);
-	const turns = dated
-		? dailyInteractions
-		: allocateTurnsByShare(interactions, Object.fromEntries(Object.entries(dailyUsage).map(([day, d]) => [day, d.actualTokens / recordedTokens])));
+	const turns = completeDailyTurns(dailyInteractions, interactions, Object.fromEntries(Object.entries(dailyUsage).map(([day, d]) => [day, d.actualTokens / recordedTokens])));
 	return (dayKey) => (Object.hasOwn(turns, dayKey) ? turns[dayKey] : 0);
+}
+
+/**
+ * Whole turns per day that add up to the session's `interactions`: each dated turn on its own day,
+ * and the turns without a usable timestamp (all of them when none has one) spread over the days by
+ * `shares` with {@link allocateTurnsByShare}. Dated counts are kept as they are.
+ */
+export function completeDailyTurns(dated: Record<string, number>, interactions: number, shares: Record<string, number>): Record<string, number> {
+	const turns: Record<string, number> = {};
+	let datedTotal = 0;
+	for (const [day, n] of Object.entries(dated)) {
+		if (isUnsafeObjectKey(day) || !(n > 0)) { continue; }
+		turns[day] = n;
+		datedTotal += n;
+	}
+	for (const [day, n] of Object.entries(allocateTurnsByShare(Math.max(0, interactions - datedTotal), shares))) {
+		turns[day] = (turns[day] ?? 0) + n;
+	}
+	return turns;
 }
 
 /**

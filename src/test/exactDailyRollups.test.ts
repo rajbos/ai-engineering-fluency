@@ -166,8 +166,8 @@ test('buildExactDailyRollups: with no dated turns the session\'s turns are sprea
 	const none = buildExactDailyRollups({ dailyUsage, dailyInteractions: {}, interactions: 0, totals })!;
 	assert.equal(none[YESTERDAY].interactions + none[TODAY].interactions, 0);
 	const dated = buildExactDailyRollups({ dailyUsage, dailyInteractions: { [TODAY]: 3 }, interactions: 10, totals })!;
-	assert.equal(dated[YESTERDAY].interactions, 0, 'dated turns win over the spread');
-	assert.equal(dated[TODAY].interactions, 3);
+	assert.equal(dated[TODAY].interactions, 4, 'the 3 dated turns stay on their day, plus 1 of the 7 undated ones');
+	assert.equal(dated[YESTERDAY].interactions, 6, '6 of the 7 undated turns by token share');
 });
 
 test('buildExactDailyRollups: a winning total with another input/output mix also keeps the records\' daily totals', () => {
@@ -240,4 +240,15 @@ test('buildExactDailyRollups: a winning total with another cache mix keeps the r
 		const u = rollups[d].modelUsage.m;
 		assert.ok((u.cachedReadTokens ?? 0) <= u.inputTokens, `cache within input on ${d}`);
 	}
+});
+
+test('buildExactDailyRollups: with only some turns dated, the undated ones are still placed and the total holds', () => {
+	const rollups = buildExactDailyRollups({
+		dailyUsage: { [YESTERDAY]: day({ m: { inputTokens: 900, outputTokens: 0, sessions: 0 } }), [TODAY]: day({ m: { inputTokens: 100, outputTokens: 0, sessions: 0 } }) },
+		dailyInteractions: { [TODAY]: 1 },
+		interactions: 3,
+		totals: { tokens: 1000, actualTokens: 1000, thinkingTokens: 0, modelUsage: { m: { inputTokens: 1000, outputTokens: 0, sessions: 0 } } },
+	})!;
+	assert.equal(rollups[YESTERDAY].interactions + rollups[TODAY].interactions, 3, 'one dated turn plus two undated ones');
+	assert.ok(rollups[TODAY].interactions >= 1, 'the dated turn stays on its day');
 });

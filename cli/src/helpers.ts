@@ -1380,6 +1380,7 @@ function dailyStatsFromSessions(sessions: Array<SessionData | null | undefined>)
 			linesRemoved: data.linesRemoved,
 			usageAnalysis: data.usageAnalysis,
 			copilotExactCostDollars: data.copilotNanoAiu > 0 ? data.copilotNanoAiu * NANO_AIU_TO_DOLLARS : undefined,
+			...(data.dailyInteractions ? { dailyInteractions: data.dailyInteractions } : {}),
 			...dailyBreakdown,
 		}, modelPricing);
 	}

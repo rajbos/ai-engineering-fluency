@@ -23,7 +23,7 @@
  * can be unit-tested with mocked data and reused by the CLI and the webview.
  */
 import type { DailyModelEfficiency, DailyModelEfficiencyEntry, DailyTokenStats, ModelEfficiencyCounters, ModelEfficiencyUsage, ModelPricing, ModelSessionRecord, ModelUsage, SessionFileCache, SessionUsageAnalysis } from './types';
-import { activeSessionDays, addModelUsage, dayModelUsageOf } from './statsHelpers';
+import { activeSessionDays, addModelUsage, dayModelUsageOf, daysWithTokensOrTurns } from './statsHelpers';
 import { calculateEstimatedCost } from './tokenEstimation';
 import { isUnsafeObjectKey, ownEntry } from './utils/protoGuard';
 import { createLatencyHistogram, latencyPercentileMs, mergeLatencyHistogram, recordLatencyMs } from './latencyHistogram';
@@ -1104,6 +1104,8 @@ export function addSessionEfficiencyToDailyStats(
 		/** Each day's own model usage and exact cost (sessions placed by their usage records); else both are split by `dailyFractions`. */
 		dailyModelUsage?: Record<string, ModelUsage>;
 		dailyExactCostDollars?: Record<string, number>;
+		/** Counted turns per day; a later day with turns and no tokens is still the session's last active day. */
+		dailyInteractions?: Record<string, number>;
 	},
 	pricing: { [model: string]: ModelPricing },
 ): void {
@@ -1116,7 +1118,9 @@ export function addSessionEfficiencyToDailyStats(
 		accumulateDayAndEditorModelTokens(dailyStatsMap.get(dayKey)!, session.editorType, dayModelUsageOf(session.modelUsage, session.dailyModelUsage, dayKey, fraction), pricing, modelEfficiency, dayExactCost(session, dayKey, fraction));
 	}
 	addBilledOnlyDays(dailyStatsMap, session, new Set(activeDays.map(([k]) => k)), pricing, modelEfficiency);
-	const lastDay = activeDays.at(-1)?.[0];
+	// Session-level counters land on the session's last active day (the same day addSessionToDailyStats
+	// gives its lines of code), only among the days it has an entry on.
+	const lastDay = daysWithTokensOrTurns(activeDays, session.dailyInteractions, session.dailyModelUsage).filter(([k]) => dailyStatsMap.has(k)).at(-1)?.[0];
 	if (lastDay) {
 		accumulateDayAndEditorModelCounters(dailyStatsMap.get(lastDay)!, session.editorType, buildSessionEfficiencyAttribution(session), pricing);
 	}

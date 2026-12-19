@@ -1096,3 +1096,16 @@ test('addSessionEfficiencyToDailyStats: a billed-only day splits its cost by the
     assert.ok(Math.abs(day['claude-opus-5'].exactCost! - 3) < 1e-9);
     assert.equal(day['gpt-5.6-sol'].sessions, 1);
 });
+
+test('addSessionEfficiencyToDailyStats: session-level counters land on a later day with turns and no tokens', () => {
+    const map = new Map<string, DailyTokenStats>([['2026-07-01', { date: '2026-07-01' } as DailyTokenStats], ['2026-07-02', { date: '2026-07-02' } as DailyTokenStats]]);
+    addSessionEfficiencyToDailyStats(map, {
+        editorType: 'Copilot CLI',
+        modelUsage: { 'gpt-5.6-sol': { inputTokens: 100, outputTokens: 0, sessions: 1 } },
+        usageAnalysis: { modelEfficiency: { 'gpt-5.6-sol': counters({ calls: 3, editTurns: 2 }) } },
+        dailyFractions: { '2026-07-01': 1 },
+        dailyInteractions: { '2026-07-01': 1, '2026-07-02': 2 },
+    }, ROUTED_PRICING);
+    assert.equal(map.get('2026-07-02')!.modelEfficiency?.['gpt-5.6-sol']?.calls, 3, 'the session\'s last active day is the turn-only one');
+    assert.equal(map.get('2026-07-01')!.modelEfficiency?.['gpt-5.6-sol']?.calls ?? 0, 0);
+});
