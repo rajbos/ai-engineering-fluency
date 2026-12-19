@@ -451,7 +451,7 @@ try {
 
 # ── 03: Details panel ────────────────────────────────────────────────────────
 Invoke-PanelScreenshot -Window $hwnd `
-    -CommandName "Copilot Token Tracker: Show Token Usage Details" `
+    -CommandName "AI Engineering Fluency: Show Token Usage Details" `
     -OutputFile  (Join-Path $ImagesOutputPath "03 Detail panel.png") `
     -Label       "Details Panel"
 
@@ -459,7 +459,7 @@ $hwnd = Get-DevHostWindow
 
 # ── 04: Chart view (by model — default) ──────────────────────────────────────
 Invoke-PanelScreenshot -Window $hwnd `
-    -CommandName "Copilot Token Tracker: Show Token Usage Chart" `
+    -CommandName "AI Engineering Fluency: Show Token Usage Chart" `
     -OutputFile  (Join-Path $ImagesOutputPath "04 Chart.png") `
     -Label       "Chart View (by model)"
 
@@ -479,7 +479,7 @@ try {
         Start-Sleep -Milliseconds 200
         [System.Windows.Forms.SendKeys]::SendWait("^+p")
         Start-Sleep -Milliseconds 800
-        [System.Windows.Forms.SendKeys]::SendWait("Copilot Token Tracker: Show Token Usage Chart")
+        [System.Windows.Forms.SendKeys]::SendWait("AI Engineering Fluency: Show Token Usage Chart")
         Start-Sleep -Milliseconds 1200
         [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
         Start-Sleep -Seconds $PanelRenderWait
@@ -532,7 +532,7 @@ Start-Sleep -Milliseconds 300
 Start-Sleep -Milliseconds 300
 [System.Windows.Forms.SendKeys]::SendWait("^+p")
 Start-Sleep -Milliseconds 800
-[System.Windows.Forms.SendKeys]::SendWait("Copilot Token Tracker: Show Copilot Fluency Score")
+[System.Windows.Forms.SendKeys]::SendWait("AI Engineering Fluency: Show AI Engineering Fluency Score")
 Start-Sleep -Milliseconds 1200
 [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
 Start-Sleep -Seconds $PanelRenderWait
