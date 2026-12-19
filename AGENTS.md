@@ -33,8 +33,6 @@ Run `ls -a` for the live top level.
 ├── scripts/                     ← Build/release/CI helper scripts
 ├── omp-segment/                 ← Oh My Posh prompt segment showing token usage
 ├── assets/ , docs/              ← Brand assets / shared documentation (docs/README.md is the index)
-├── screenshots/                 ← Sample-data settings for scripts/capture-screenshots.ps1
-│                                   (manual, Windows-only; agents must not run it)
 ├── .vscode/                     ← Settings, tasks, launch configs for human developers
 ├── .devcontainer/               ← Dev container (see .devcontainer/README.md)
 ├── .claude/                     ← Claude Code agents and skills, mirrored from .github/
