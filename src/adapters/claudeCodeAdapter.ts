@@ -86,10 +86,6 @@ export function extractInvokedSkillName(content: unknown): string | null {
 }
 
 /**
- * Record a skill invocation into `analysis.skillCalls`, if `toolName`/`input` resolve to one.
- * No-op for any other tool call. Shared by every Claude-family adapter (Code, Desktop).
- */
-/**
  * Tools that start another session or subagent, by exact name or `__<name>` MCP suffix (the
  * Claude desktop session server's prefix differs per host), with the input field holding the brief.
  */
@@ -117,6 +113,10 @@ export function recordSpawnedSessionPrompt(analysis: import('../types').SessionU
 	if (keys.length < MAX_SPAWNED_PROMPT_KEYS && !keys.includes(key)) { keys.push(key); }
 }
 
+/**
+ * Record a skill invocation into `analysis.skillCalls`, if `toolName`/`input` resolve to one.
+ * No-op for any other tool call. Shared by every Claude-family adapter (Code, Desktop).
+ */
 export function recordSkillCall(analysis: import('../types').SessionUsageAnalysis, toolName: string, input: unknown): void {
 	const skillName = extractSkillName(toolName, input);
 	if (skillName) { addSkillCall(analysis, skillName); }
