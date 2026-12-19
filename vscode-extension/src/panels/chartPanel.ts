@@ -3,6 +3,7 @@
  */
 import * as vscode from 'vscode';
 import { buildChartData as _buildChartData } from '../../../src/chartDataBuilder';
+import { getBundledModelDisplayName } from '../../../src/modelDisplayNames';
 import { calculateEstimatedCost as _calculateEstimatedCost } from '../../../src/tokenEstimation';
 import type { ChartDataPayload, ChartTimeWindow, DailyTokenStats, ModelPricing } from '../../../src/types';
 import { getRepoDisplayName as _getRepoDisplayName } from '../../../src/workspaceHelpers';
@@ -242,6 +243,7 @@ export class ChartPanel {
       calculateEstimatedCost: (modelUsage, pricingSource) => _calculateEstimatedCost(modelUsage, this.host.modelPricing, pricingSource),
       backendConfigured: this.host.dashboardPanel.isBackendConfigured(),
       compactNumbers: this.host.getCompactNumbersSetting(),
+      getModelDisplayName: getBundledModelDisplayName,
     }) };
   }
 

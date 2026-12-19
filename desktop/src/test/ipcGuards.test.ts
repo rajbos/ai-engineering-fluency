@@ -118,6 +118,27 @@ test('main.ts IPC inventory: every handler checks its sender, and page paths nev
     assert.match(source, /checkOpenFilePath\(message\.path,/);
 });
 
+test('aboutIpc.ts IPC inventory: every handler checks the About window and main frame before acting', () => {
+    const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'aboutIpc.ts'), 'utf8');
+    assert.match(source, /function fromAboutWindow[\s\S]*?isFromWindowMainFrame\(event, getWindow\(\)\)/);
+    const actions: Record<string, string> = {
+        'about:load': 'getAboutSnapshot()',
+        'about:check': 'checkForUpdates(true)',
+        'about:install': 'installUpdate()',
+    };
+    const handlers = [...source.matchAll(/ipcMain\.handle\('([^']+)'/g)];
+    assert.deepEqual(handlers.map(m => m[1]).sort(), ['about:check', 'about:install', 'about:load']);
+    for (const [, channel] of handlers) {
+        const start = source.indexOf(`ipcMain.handle('${channel}'`);
+        const next = source.indexOf('ipcMain.handle(', start + 1);
+        const body = source.slice(start, next < 0 ? source.length : next);
+        const guard = body.indexOf('fromAboutWindow(event, getWindow)');
+        const action = body.indexOf(actions[channel]);
+        assert.ok(guard >= 0, `${channel} checks the About window and main frame`);
+        assert.ok(action > guard, `${channel} checks its sender before acting`);
+    }
+});
+
 test('checkOpenFilePaths: only discovered files from a list, bounded, a non-list is nothing', () => {
     const allowed = new Set(['C:\\work\\.vscode\\mcp.json', 'C:\\work\\.github\\copilot-instructions.md']);
     const refused: string[] = [];

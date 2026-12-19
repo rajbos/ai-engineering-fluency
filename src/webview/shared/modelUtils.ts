@@ -9,11 +9,20 @@ const _pricingData = getWindowData<{ pricing: Record<string, PricingEntry> }>('_
 // `constructor`, `toString` or `valueOf` would otherwise hit Object.prototype and
 // resolve to a *function* instead of a display name — which then throws inside
 // escapeHtml() and takes the whole view's render down with it.
-const _modelNames: Record<string, string> = Object.create(null);
-for (const [modelId, pricing] of Object.entries((_pricingData?.pricing ?? {}) as Record<string, PricingEntry>)) {
-    if (pricing.displayNames && pricing.displayNames.length > 0) {
-        _modelNames[modelId] = pricing.displayNames[0];
+const _modelNames: Record<string, string> = buildModelDisplayNameMap(_pricingData?.pricing);
+
+/**
+ * Builds a model id → display name map from a pricing table (first `displayNames` entry).
+ * Null-prototype for the same reason as `_modelNames` above.
+ */
+export function buildModelDisplayNameMap(pricing: Record<string, PricingEntry> | undefined): Record<string, string> {
+    const names: Record<string, string> = Object.create(null);
+    for (const [modelId, entry] of Object.entries(pricing ?? {})) {
+        if (entry.displayNames && entry.displayNames.length > 0 && entry.displayNames[0]) {
+            names[modelId] = entry.displayNames[0];
+        }
     }
+    return names;
 }
 
 /**
@@ -128,6 +137,11 @@ export function isCustomProviderGroup(group: string): boolean {
 /**
  * Returns a human-friendly display name for a given model identifier.
  *
+ * `names` defaults to the map built from the pricing data the extension injects
+ * into a webview. Code that runs outside a webview (extension host, CLI) has no
+ * such window data and must pass a map built from the bundled pricing JSON — see
+ * `getBundledModelDisplayName` in `src/modelDisplayNames.ts`.
+ *
  * Custom-endpoint ids are reduced to their model part (the user-chosen provider
  * name is surfaced separately as a provider group), so
  * `customendpoint/Mistral/mistral-medium-latest` displays as the friendly name of
@@ -138,14 +152,45 @@ export function isCustomProviderGroup(group: string): boolean {
  * the raw ID (e.g. unify-chat-provider names contain %20-encoded segments),
  * with known prefix forms (custom endpoint, org UUID) stripped.
  */
-export function getModelDisplayName(model: string): string {
+export function getModelDisplayName(model: string, names: Record<string, string> = _modelNames): string {
     if (ROUTER_DISPLAY_NAMES[model]) { return ROUTER_DISPLAY_NAMES[model]; }
     for (const candidate of getModelLookupCandidates(model)) {
-    	const name = _modelNames[candidate];
+    	const name = names[candidate];
     	if (typeof name === 'string' && name) { return name; }
     }
     const custom = parseCustomProviderModel(model);
     if (custom) { return custom.modelId; }
     if (UUID_PREFIX.test(model)) { return model.replace(UUID_PREFIX, ''); }
     return decodeSegment(model);
+}
+
+/** A whole token that is only a version or size, e.g. `5`, `4.6`, `4o`, `o3`, `K3`, `V4`, `3B`. */
+const VERSION_TOKEN = /^[a-z]?\d+(?:\.\d+)*[a-z]?$/i;
+/** A name with a version glued on, e.g. `Qwen2.5`. */
+const GLUED_VERSION = /^([a-z]{2,})\d+(?:\.\d+)*$/i;
+
+/**
+ * Groups a model display name into its family by dropping version numbers,
+ * release dates and qualifiers in parentheses, so every release of one model
+ * line lands in one group: `Claude Opus 4.6` and `Claude Opus 4.7 (Fast)` →
+ * `Claude Opus`; `Gemini 2.5 Pro` and `Gemini 3.1 Pro (Preview)` → `Gemini Pro`;
+ * `GPT-5.1 Codex` → `GPT Codex`; `GPT-4o mini` → `GPT Mini`.
+ *
+ * Takes the display name (not the raw id) so it works the same in a webview and
+ * in host code; pass the result of `getModelDisplayName`.
+ */
+export function getModelFamilyName(displayName: string): string {
+    const cleaned = displayName
+        .replace(/\[\^[^\]]*\]/g, '')     // footnote markers, e.g. [^mai-code-1-flash]
+        .replace(/\([^)]*\)/g, ' ')         // (Preview), (Fast), (2025-10-01)
+        .trim();
+    // OpenAI's o-series (o1-preview, o3-mini, o4-mini) has no name besides the version.
+    if (/^o\d/i.test(cleaned)) { return 'OpenAI o-series'; }
+    const words = cleaned
+        .split(/[\s\-_/]+/)
+        .filter(word => word !== '' && !VERSION_TOKEN.test(word))
+        .map(word => word.replace(GLUED_VERSION, '$1'))
+        // `mini` and `Mini` are the same family.
+        .map(word => word.charAt(0).toUpperCase() + word.slice(1));
+    return words.length > 0 ? words.join(' ') : displayName;
 }

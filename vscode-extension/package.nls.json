@@ -2025,5 +2025,10 @@
   "usage.sessions.openViewerTooltip": "Open viewer for session \"{0}\"",
   "logviewer.summary.parent": "Parent",
   "logviewer.summary.children": "Children ({0})",
-  "logviewer.summary.moreChildren": "+{0} more"
+  "logviewer.summary.moreChildren": "+{0} more",
+  "chart.modelGrouping.label": "Group:",
+  "chart.modelGrouping.model": "Model",
+  "chart.modelGrouping.family": "Family",
+  "chart.modelGrouping.model.tooltip": "One series per model, e.g. Claude Opus 4.6 and Claude Opus 4.7 separately.",
+  "chart.modelGrouping.family.tooltip": "One series per model family, e.g. every Claude Opus version together."
 }

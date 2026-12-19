@@ -2025,5 +2025,10 @@
   "usage.sessions.openViewerTooltip": "在查看器中打开会话“{0}”",
   "logviewer.summary.parent": "父会话",
   "logviewer.summary.children": "子会话（{0}）",
-  "logviewer.summary.moreChildren": "还有 {0} 个"
+  "logviewer.summary.moreChildren": "还有 {0} 个",
+  "chart.modelGrouping.label": "分组：",
+  "chart.modelGrouping.model": "模型",
+  "chart.modelGrouping.family": "系列",
+  "chart.modelGrouping.model.tooltip": "每个模型一个系列，例如 Claude Opus 4.6 和 Claude Opus 4.7 分开显示。",
+  "chart.modelGrouping.family.tooltip": "每个模型系列一个系列，例如所有 Claude Opus 版本合并显示。"
 }
