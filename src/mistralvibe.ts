@@ -336,10 +336,12 @@ return [];
 private async readUnifiedContextUsage(sessionDir: string): Promise<VibeUnifiedContextUsage | undefined> {
 const journal = await this.readJournalEnvelopeUsage(sessionDir);
 if (journal.tokenUsage) { return journal.tokenUsage; }
+const perSession = (await this.readSnapshotTokenUsage(sessionDir))
+?? this.normalizeContextUsage(jsonPath(await this.readJsonFile(path.join(sessionDir, 'listing-summary.json')), 'entry', 'session', 'tokenUsage'));
+if (perSession) { return perSession; }
+// The shared catalog covers every session, so it is only read when the session's own files have no totals.
 const indexSession = await this.readIndexSession(sessionDir);
-return (await this.readSnapshotTokenUsage(sessionDir))
-?? this.normalizeContextUsage(jsonPath(await this.readJsonFile(path.join(sessionDir, 'listing-summary.json')), 'entry', 'session', 'tokenUsage'))
-?? this.normalizeContextUsage(indexSession?.tokenUsage)
+return this.normalizeContextUsage(indexSession?.tokenUsage)
 ?? journal.contextUsage
 ?? this.normalizeContextUsage(indexSession?.contextUsage);
 }
