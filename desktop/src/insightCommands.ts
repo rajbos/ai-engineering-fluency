@@ -38,6 +38,24 @@ export function usageTabMessage(target: Extract<InsightCommandTarget, { kind: 'u
     };
 }
 
+export interface UsageTabDeliveryState {
+    currentPanel: string;
+    url: string;
+    expectedUrl: string;
+    visible: boolean;
+    ready: boolean;
+    loading: boolean;
+}
+
+/** Only a visible, fully loaded Usage page can accept a tab switch without a reload race. */
+export function canDeliverUsageTabImmediately(state: UsageTabDeliveryState): boolean {
+    return state.currentPanel === 'usage'
+        && state.url === state.expectedUrl
+        && state.visible
+        && state.ready
+        && !state.loading;
+}
+
 /** Insight card buttons that cannot work here: they open VS Code's extensions view, mcp.json editor and Copilot Chat. */
 export const VSCODE_ONLY_INSIGHT_COMMANDS: readonly string[] = [
     'workbench.extensions.action.showExtensions',

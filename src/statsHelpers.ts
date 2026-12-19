@@ -762,6 +762,12 @@ export interface DailyStatsSessionContribution {
 	 * Copilot CLI session placed by its dated usage records); each day then keeps its own turns.
 	 */
 	dailyInteractions?: Record<string, number>;
+	/**
+	 * Each day's own model usage, when the session dates every call (exact daily rollups: Copilot CLI
+	 * usage records, Claude Code assistant events). Used instead of scaling the lifetime usage by the
+	 * day's token share, which would put every model the session used on every day.
+	 */
+	dailyModelUsage?: Record<string, ModelUsage>;
 	taskCategory?: TaskCategory;
 	taskCategoryShares?: TaskCategoryBreakdown;
 	linesAdded?: number;
@@ -794,9 +800,23 @@ export function activeSessionDays(dailyFractions: Record<string, number>): Array
 		.sort(([a], [b]) => a.localeCompare(b));
 }
 
+/**
+ * {@link activeSessionDays} plus the days that have counted turns but no token share (a prompt
+ * answered after midnight), with fraction 0, so their turns are not dropped. Oldest first.
+ */
+export function sessionDaysWithTurns(dailyFractions: Record<string, number>, dailyInteractions?: Record<string, number>): Array<[string, number]> {
+	const days = activeSessionDays(dailyFractions);
+	if (!dailyInteractions) { return days; }
+	const seen = new Set(days.map(([k]) => k));
+	for (const k of Object.keys(dailyInteractions)) {
+		if (!isUnsafeObjectKey(k) && !seen.has(k) && (Number(dailyInteractions[k]) || 0) > 0) { days.push([k, 0]); }
+	}
+	return days.sort(([a], [b]) => a.localeCompare(b));
+}
+
 export function addSessionToDailyStats(dailyStatsMap: Map<string, DailyTokenStats>, session: DailyStatsSessionContribution): void {
 	const repository = repositoryKey(session.repository);
-	const activeDays = activeSessionDays(session.dailyFractions);
+	const activeDays = sessionDaysWithTurns(session.dailyFractions, session.dailyInteractions);
 	// Same per-day interaction split as the extension's fraction-based rollups
 	// (computeRollupsFromFractions in vscode-extension/src/analysis/sessionFileAnalyzer.ts).
 	const totalInteractions = Math.max(1, session.interactions);
@@ -811,14 +831,20 @@ export function addSessionToDailyStats(dailyStatsMap: Map<string, DailyTokenStat
 				: Math.max(1, Math.round(totalInteractions * fraction)),
 			session.editorType,
 			repository,
-			scaleModelUsage(session.modelUsage, fraction),
+			dayModelUsageOf(session, dayKey, fraction),
 			session.taskCategory,
 			session.taskCategoryShares,
 			counting,
 		);
 	}
-	const lastDay = activeDays.at(-1)?.[0];
+	const lastDay = activeSessionDays(session.dailyFractions).at(-1)?.[0];
 	if (lastDay) { attributeLocToDay(dailyStatsMap.get(lastDay)!, session, session.editorType, repository); }
+}
+
+/** A day's model usage: its own when the session dates every call, else the lifetime usage times the day's share. */
+export function dayModelUsageOf(session: { modelUsage: ModelUsage; dailyModelUsage?: Record<string, ModelUsage> }, dayKey: string, fraction: number): ModelUsage {
+	if (session.dailyModelUsage) { return Object.hasOwn(session.dailyModelUsage, dayKey) ? session.dailyModelUsage[dayKey] : {}; }
+	return scaleModelUsage(session.modelUsage, fraction);
 }
 
 /** The values of a day-keyed stats map, oldest first — the input shape `buildChartData()` takes. */

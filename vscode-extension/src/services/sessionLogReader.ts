@@ -9,6 +9,8 @@ import { getEcosystemDisplayName, type IEcosystemAdapter } from '../../../src/ec
 import { lifetimeActiveDays } from '../../../src/sessionWindowSlice';
 import { extractCopilotCliSessionId } from '../../../src/copilotCliOtel';
 import type { CopilotAppDataAccess } from '../copilotAppData';
+import { extractClaudeCodeSessionId, type ClaudeCodeProjectsAccess } from '../../../src/claudeCodeProjects';
+import { enrichClaudeCodeSessionHierarchy } from '../analysis/sessionHierarchy';
 import {
 	analyzeHydraFusionSession,
 	type HydraFusionSummary,
@@ -63,6 +65,8 @@ export interface SessionLogReaderHost {
 	estimateTokensFromText(text: string, model?: string): number;
 	/** Copilot app data.db access, for a session's Project membership when Diagnostics has not loaded it yet. */
 	readonly copilotAppData?: Pick<CopilotAppDataAccess, 'getProjectMemberships'>;
+	/** Claude Code projects, for a Claude Code session's project membership. */
+	readonly claudeCodeProjects?: Pick<ClaudeCodeProjectsAccess, 'get'>;
 }
 
 export class SessionLogReader {
@@ -163,7 +167,8 @@ export class SessionLogReader {
 			// Adapter-built sessions (session-store.db#...) pass no cache here, so read it for the day count.
 			...(details.project ? { project: details.project, activeDays: lifetimeActiveDays(sessionCache ?? this.host.getCachedSessionData(details.file) ?? {}) || undefined } : {}),
 			...(extras.hydraFusion ? { hydraFusion: extras.hydraFusion } : {}),
-			...this.buildLogDataCacheFields(sessionCache, extras.subAgentsStarted ?? ((details.totalChildCount ?? 0) > 0 ? details.totalChildCount : undefined)),
+			// A Claude Code project's children are side sessions, not sub-agents: never count them as such.
+			...this.buildLogDataCacheFields(sessionCache, extras.subAgentsStarted ?? ((details.totalChildCount ?? 0) > 0 && details.project?.source !== 'claude-code' ? details.totalChildCount : undefined)),
 		};
 	}
 
@@ -172,6 +177,8 @@ export class SessionLogReader {
 	 * (a session opened from Usage Analysis before that scan, or outside its window).
 	 */
 	private async withProjectMembership(details: SessionFileDetails): Promise<SessionFileDetails> {
+		if (!this.host.copilotAppData && !this.host.claudeCodeProjects) { return details; }
+		if (extractClaudeCodeSessionId(details.file)) { return this.withClaudeProjectHierarchy(details); }
 		if (details.project || !this.host.copilotAppData) { return details; }
 		const uuid = extractCopilotCliSessionId(details.file);
 		if (!uuid) { return details; }
@@ -181,6 +188,17 @@ export class SessionLogReader {
 		} catch {
 			return details;
 		}
+	}
+
+	/**
+	 * A Claude Code project session's membership, parent and side sessions, read from the desktop
+	 * app's metadata when the Diagnostics scan has not added them (enrichment never throws).
+	 */
+	private async withClaudeProjectHierarchy(details: SessionFileDetails): Promise<SessionFileDetails> {
+		if (!this.host.claudeCodeProjects || (details.project && (details.parentInfo || details.childInfo))) { return details; }
+		const enriched = { ...details };
+		await enrichClaudeCodeSessionHierarchy(this.host.claudeCodeProjects, [enriched]);
+		return enriched;
 	}
 
 	private buildLogDataCacheFields(sessionCache: SessionFileCache | null | undefined, subAgentsStarted?: number): Partial<SessionLogData> {

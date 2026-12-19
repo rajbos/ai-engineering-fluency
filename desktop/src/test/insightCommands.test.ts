@@ -2,7 +2,7 @@ import test from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { VSCODE_ONLY_INSIGHT_COMMANDS, insightCommandTarget, usageTabMessage } from '../insightCommands';
+import { VSCODE_ONLY_INSIGHT_COMMANDS, canDeliverUsageTabImmediately, insightCommandTarget, usageTabMessage } from '../insightCommands';
 
 test('insight card commands that move between the app\'s own views have a target', () => {
     assert.deepEqual(insightCommandTarget('aiEngineeringFluency.showEfficiency'), { kind: 'panel', panel: 'efficiency' });
@@ -24,6 +24,23 @@ test('other command names, including inherited object keys, have no target', () 
     for (const other of ['workbench.action.chat.open', 'constructor', '__proto__', 'toString', '', undefined, 7, null]) {
         assert.equal(insightCommandTarget(other), undefined, String(other));
     }
+});
+
+test('Usage tab deep links wait for a visible, fully loaded page', () => {
+    const ready = {
+        currentPanel: 'usage',
+        url: 'app://panel/usage',
+        expectedUrl: 'app://panel/usage',
+        visible: true,
+        ready: true,
+        loading: false,
+    };
+    assert.equal(canDeliverUsageTabImmediately(ready), true);
+    assert.equal(canDeliverUsageTabImmediately({ ...ready, visible: false }), false);
+    assert.equal(canDeliverUsageTabImmediately({ ...ready, loading: true }), false);
+    assert.equal(canDeliverUsageTabImmediately({ ...ready, ready: false }), false);
+    assert.equal(canDeliverUsageTabImmediately({ ...ready, url: 'data:text/html,loading' }), false);
+    assert.equal(canDeliverUsageTabImmediately({ ...ready, currentPanel: 'details' }), false);
 });
 
 test('every command an insight card can carry is answered or hidden: no dead button is left', () => {
