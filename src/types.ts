@@ -1289,6 +1289,11 @@ export interface CopilotProjectMembership {
   projectSessionId: string;
   /** The project's name (the coordinator session's title). */
   projectName: string;
+  /**
+   * Where the project comes from: absent for a GitHub Copilot app Project, `claude-code` for a
+   * Claude desktop session that started side sessions (src/claudeCodeProjects.ts).
+   */
+  source?: 'claude-code';
 }
 
 /** One child session a Copilot app Project handed work to. */

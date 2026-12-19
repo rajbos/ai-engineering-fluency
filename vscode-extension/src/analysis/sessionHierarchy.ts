@@ -7,6 +7,8 @@
  *   - pi:          the `parentSession` header field / nested child paths in each session JSONL
  *   - Mistral Vibe: `parent_session_id` / `child_sessions` in each session's meta.json
  *                  (both the legacy session_* layout and the unified store; see mistralvibe.ts)
+ *   - Claude Code:  side sessions a Claude desktop session started (`spawnedFrom` in the app's
+ *                  session metadata; see src/claudeCodeProjects.ts)
  *
  * The enrich functions below populate `parentInfo` / `childInfo` / `totalChildCount` on
  * SessionFileDetails — the webview renders those as the ↑ Parent / ↓ Children badges.
@@ -17,11 +19,12 @@
  */
 import * as path from 'path';
 
-import type { SessionFileDetails, SessionRelationRef } from '../../../src/types';
+import type { CopilotProjectRecord, SessionFileDetails, SessionRelationRef } from '../../../src/types';
 import { normalizePath } from '../../../src/workspaceHelpers';
 import { MistralVibeDataAccess } from '../../../src/mistralvibe';
 import { PiDataAccess } from '../../../src/pi';
 import type { MultiAgentSource } from '../../../src/multiAgentSources';
+import { extractClaudeCodeSessionId, type ClaudeCodeProjectsAccess } from '../../../src/claudeCodeProjects';
 import type { CopilotAppDataAccess } from '../copilotAppData';
 
 /**
@@ -98,6 +101,65 @@ export async function enrichCopilotSessionHierarchy(
 			}
 		}
 	} catch { /* hierarchy is optional — never surface errors */ }
+}
+
+/**
+ * Enrich Claude Code sessions in `files` that belong to a Claude Code project (a Claude desktop
+ * session that started side sessions): the project membership, the coordinator as a child's
+ * parent, and a coordinator's children newest first. Other sessions are left untouched.
+ * Errors are suppressed — hierarchy is an optional enrichment.
+ */
+export async function enrichClaudeCodeSessionHierarchy(
+	access: Pick<ClaudeCodeProjectsAccess, 'get'> | undefined,
+	files: SessionFileDetails[],
+): Promise<void> {
+	if (!access) { return; }
+	const uuidToDetails = new Map<string, SessionFileDetails>();
+	for (const details of files) {
+		const uuid = extractClaudeCodeSessionId(details.file);
+		if (uuid) { uuidToDetails.set(uuid, details); }
+	}
+	if (uuidToDetails.size === 0) { return; }
+	try {
+		const projects = await access.get();
+		if (projects.memberships.size === 0) { return; }
+		const records = new Map(projects.records.map(r => [r.sessionId, r] as const));
+		for (const [uuid, details] of uuidToDetails) {
+			const project = projects.memberships.get(uuid);
+			if (!project) { continue; }
+			details.project = project;
+			const record = records.get(project.projectSessionId);
+			if (record) { applyClaudeProjectRelations(details, project.role, record, uuidToDetails, projects.childFiles); }
+		}
+	} catch { /* hierarchy is optional — never surface errors */ }
+}
+
+/** A child's parent badge (the coordinator), or a coordinator's children newest first. */
+function applyClaudeProjectRelations(
+	details: SessionFileDetails,
+	role: 'coordinator' | 'child',
+	record: CopilotProjectRecord,
+	uuidToDetails: ReadonlyMap<string, SessionFileDetails>,
+	childFiles: ReadonlyMap<string, string>,
+): void {
+	if (role === 'child') {
+		if (details.parentInfo) { return; }
+		const parent = uuidToDetails.get(record.sessionId);
+		details.parentInfo = { uuid: record.sessionId, name: record.name, ...(parent ? { sessionFile: parent.file } : {}) };
+		return;
+	}
+	if (record.children.length === 0 || details.childInfo) { return; }
+	// record.children is already newest first (the app's last activity).
+	details.childInfo = record.children.map(child => {
+		const file = uuidToDetails.get(child.sessionId)?.file ?? childFiles.get(child.sessionId);
+		return {
+			uuid: child.sessionId,
+			name: child.title ?? child.sessionId,
+			...(file ? { sessionFile: file } : {}),
+			...(child.lastActivity ? { lastActivity: child.lastActivity } : {}),
+		} satisfies SessionRelationRef;
+	});
+	details.totalChildCount = record.children.length;
 }
 
 /**

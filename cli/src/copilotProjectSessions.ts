@@ -4,10 +4,13 @@
  * A Project coordinator session lives for weeks, so the CLI counts a Project session (the
  * coordinator or one of its children) per period from its per-day attribution instead of whole,
  * exactly like the extension (src/sessionWindowSlice.ts). Every other session keeps the existing
- * path in helpers.ts. Project data comes from ~/.copilot/data.db (src/copilotProjects.ts).
+ * path in helpers.ts. Project data comes from ~/.copilot/data.db (src/copilotProjects.ts) and, for
+ * Claude Code, from the Claude desktop app's session metadata: a session that started side sessions
+ * is a project coordinator (src/claudeCodeProjects.ts).
  */
 import * as fs from 'fs';
 import { CopilotAutomationRunsAccess, getCopilotAppDataDbPath } from '../../src/copilotAutomationRuns';
+import { extractClaudeCodeSessionId, loadClaudeCodeProjects, projectSessionUuid, resolveClaudeLatestChildFiles } from '../../src/claudeCodeProjects';
 import { extractCopilotCliSessionId } from '../../src/copilotCliOtel';
 import { buildCopilotProjectInsights, countSessionCompactions, latestProjectChild, resolveLatestChildFiles, type AnalysedProjectSession } from '../../src/copilotProjectInsights';
 import type { RecentSessionBucketItem } from '../../src/recentSessions';
@@ -23,8 +26,14 @@ import type { SessionData } from './analysis';
 
 /** Copilot app Projects from data.db; empty when the app is not installed. */
 export interface CopilotProjectSources {
+	/** Copilot app and Claude Code memberships, by session UUID. */
 	memberships: Map<string, CopilotProjectMembership>;
+	/** Copilot app Projects (the "Copilot projects" insight). */
 	records: CopilotProjectRecord[];
+	/** Claude Code projects, only for the coordinator rows' Latest-child link. */
+	claudeRecords?: CopilotProjectRecord[];
+	/** Claude Code child transcripts by UUID (see `ClaudeCodeProjects.childFiles`). */
+	claudeChildFiles?: Map<string, string>;
 }
 
 /** No Projects: for session sets without a Copilot CLI session, so data.db is not read at all. */
@@ -32,9 +41,36 @@ export async function emptyCopilotProjectSources(): Promise<CopilotProjectSource
 	return { memberships: new Map(), records: [] };
 }
 
-/** Whether a session file is a Copilot CLI session (the only kind a Project can hold). */
+/** Whether a session file is a Copilot CLI session (the only kind a Copilot app Project can hold). */
 export function hasCopilotCliSessionId(file: string): boolean {
 	return extractCopilotCliSessionId(file) !== null;
+}
+
+/** Whether a session file is a top-level Claude Code transcript (the only kind a Claude Code project can hold). */
+export function hasClaudeCodeSessionId(file: string): boolean {
+	return extractClaudeCodeSessionId(file) !== null;
+}
+
+/**
+ * Project sources for a set of session files: data.db only when a Copilot CLI session is in the
+ * set, the Claude desktop app's session metadata only when a Claude Code transcript is.
+ */
+export async function loadProjectSourcesFor(
+	files: readonly string[],
+	loaders: { copilot?: () => Promise<CopilotProjectSources>; claude?: typeof loadClaudeCodeProjects } = {},
+): Promise<CopilotProjectSources> {
+	const [copilot, claude] = await Promise.all([
+		files.some(hasCopilotCliSessionId) ? (loaders.copilot ?? loadCopilotProjectSources)() : emptyCopilotProjectSources(),
+		files.some(hasClaudeCodeSessionId) ? (loaders.claude ?? loadClaudeCodeProjects)() : Promise.resolve(null),
+	]);
+	if (!claude || claude.memberships.size === 0) { return copilot; }
+	return {
+		// UUIDs of the two tools never collide; a Copilot membership wins if they did.
+		memberships: new Map([...claude.memberships, ...copilot.memberships]),
+		records: copilot.records,
+		claudeRecords: claude.records,
+		claudeChildFiles: claude.childFiles,
+	};
 }
 
 export async function loadCopilotProjectSources(): Promise<CopilotProjectSources> {
@@ -54,7 +90,7 @@ export async function loadCopilotProjectSources(): Promise<CopilotProjectSources
 /** The Project a session file belongs to, or undefined (every non-project session). */
 export function projectMembershipFor(file: string, memberships: ReadonlyMap<string, CopilotProjectMembership>): CopilotProjectMembership | undefined {
 	if (memberships.size === 0) { return undefined; }
-	const uuid = extractCopilotCliSessionId(file);
+	const uuid = projectSessionUuid(file);
 	return uuid ? memberships.get(uuid) : undefined;
 }
 
@@ -229,7 +265,8 @@ export interface CliParsedSession {
 /** A coordinator row with its project's most recently active child; other rows unchanged. */
 function withLatestChild(row: TodaySessionSummary | null, stats: Pick<CliProjectStats, 'sources' | 'sessionsById' | 'childFiles'>): TodaySessionSummary | null {
 	if (!row || row.project?.role !== 'coordinator') { return row; }
-	const record = stats.sources.records.find(r => r.sessionId === row.project!.projectSessionId);
+	const id = row.project.projectSessionId;
+	const record = stats.sources.records.find(r => r.sessionId === id) ?? stats.sources.claudeRecords?.find(r => r.sessionId === id);
 	const latestChild = record ? latestProjectChild(record, { sessionsById: stats.sessionsById, childFiles: stats.childFiles }) : undefined;
 	return latestChild ? { ...row, latestChild } : row;
 }
@@ -239,7 +276,11 @@ function withLatestChild(row: TodaySessionSummary | null, stats: Pick<CliProject
  * child now that the session index is complete. Call once after every session was added.
  */
 export async function attachProjectLatestChildren(stats: CliProjectStats): Promise<void> {
-	stats.childFiles = await resolveLatestChildFiles(stats.sources.records, stats.sessionsById);
+	const [copilotChildFiles, claudeChildFiles] = await Promise.all([
+		resolveLatestChildFiles(stats.sources.records, stats.sessionsById),
+		resolveClaudeLatestChildFiles({ records: stats.sources.claudeRecords ?? [], childFiles: stats.sources.claudeChildFiles ?? new Map() }, stats.sessionsById),
+	]);
+	stats.childFiles = new Map([...claudeChildFiles, ...copilotChildFiles]);
 	for (let i = 0; i < stats.todaySessions.length; i++) {
 		stats.todaySessions[i] = withLatestChild(stats.todaySessions[i], stats)!;
 	}
@@ -257,7 +298,7 @@ export function addProjectSessionToStats(session: CliParsedSession, stats: CliPr
 	if (!project) { return false; }
 	const cache = projectSessionCache(data, analysis);
 	if (!canSliceSession(cache)) { return false; }
-	const uuid = extractCopilotCliSessionId(file);
+	const uuid = projectSessionUuid(file);
 	if (uuid) { stats.sessionsById.set(uuid, { file, sessionData: cache }); }
 	// Lookback rows are built after every session was read, so their latest child can link to it.
 	const rowFor = (window: DayKeyWindow) => withLatestChild(projectSliceRow(file, cache, project, window, data.editorSource, lastActivity, modelPricing), stats);

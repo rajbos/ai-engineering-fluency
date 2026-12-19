@@ -11,6 +11,7 @@ All notable changes to the CLI (@rajbos/ai-engineering-fluency) will be document
 - `usage-analysis` counts a GitHub Copilot app project session (coordinator or child) only for the days inside each period, instead of its whole lifetime under the day it was last used, and adds a `copilotProjects` list (active days, tokens, cost, compactions, children, latest child)
 - `usage-analysis --repeated-tasks` lists the GitHub Copilot app's current automations (`session_automations`) under scheduled tasks, with their project, last reply and the cost of the session they run in
 - Copilot CLI sessions count their automatic context compactions (`session.compaction_complete`); sessions are re-parsed once after the update
+- `usage-analysis` also counts a Claude Code session that started side sessions in the Claude desktop app (and those side sessions) only for the days inside each period, with a link from the coordinator to its latest side session; the links come from the desktop app's session metadata
 - `usage`, `stats` and the other commands label sessions started from the GitHub Copilot app as **Copilot App** instead of **Copilot CLI**, as the VS Code extension already did, including chat-only sessions kept in `session-store.db`
 
 ## [0.9.0] - 2026-12-12

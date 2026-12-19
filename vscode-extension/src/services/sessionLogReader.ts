@@ -9,6 +9,7 @@ import { getEcosystemDisplayName, type IEcosystemAdapter } from '../../../src/ec
 import { lifetimeActiveDays } from '../../../src/sessionWindowSlice';
 import { extractCopilotCliSessionId } from '../../../src/copilotCliOtel';
 import type { CopilotAppDataAccess } from '../copilotAppData';
+import { extractClaudeCodeSessionId, type ClaudeCodeProjectsAccess } from '../../../src/claudeCodeProjects';
 import {
 	analyzeHydraFusionSession,
 	type HydraFusionSummary,
@@ -63,6 +64,8 @@ export interface SessionLogReaderHost {
 	estimateTokensFromText(text: string, model?: string): number;
 	/** Copilot app data.db access, for a session's Project membership when Diagnostics has not loaded it yet. */
 	readonly copilotAppData?: Pick<CopilotAppDataAccess, 'getProjectMemberships'>;
+	/** Claude Code projects, for a Claude Code session's project membership. */
+	readonly claudeCodeProjects?: Pick<ClaudeCodeProjectsAccess, 'get'>;
 }
 
 export class SessionLogReader {
@@ -172,11 +175,15 @@ export class SessionLogReader {
 	 * (a session opened from Usage Analysis before that scan, or outside its window).
 	 */
 	private async withProjectMembership(details: SessionFileDetails): Promise<SessionFileDetails> {
-		if (details.project || !this.host.copilotAppData) { return details; }
-		const uuid = extractCopilotCliSessionId(details.file);
-		if (!uuid) { return details; }
+		if (details.project || (!this.host.copilotAppData && !this.host.claudeCodeProjects)) { return details; }
+		const copilotUuid = extractCopilotCliSessionId(details.file);
+		const claudeUuid = copilotUuid ? null : extractClaudeCodeSessionId(details.file);
 		try {
-			const project = (await this.host.copilotAppData.getProjectMemberships()).get(uuid);
+			const project = copilotUuid && this.host.copilotAppData
+				? (await this.host.copilotAppData.getProjectMemberships()).get(copilotUuid)
+				: claudeUuid && this.host.claudeCodeProjects
+					? (await this.host.claudeCodeProjects.get()).memberships.get(claudeUuid)
+					: undefined;
 			return project ? { ...details, project } : details;
 		} catch {
 			return details;

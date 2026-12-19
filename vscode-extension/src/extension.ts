@@ -61,6 +61,7 @@ import { WindsurfDataAccess } from '../../src/windsurf';
 import { getEcosystemDisplayName } from '../../src/ecosystemAdapter';
 import { buildAdapterRegistry, createDataAccessInstances } from '../../src/adapters';
 import { CopilotAppDataAccess } from './copilotAppData';
+import { ClaudeCodeProjectsAccess } from '../../src/claudeCodeProjects';
 import { HermesDataAccess } from '../../src/hermes';
 import { getCopilotCliExactUsage, loadCopilotCliOtelIndex, setCopilotCliOtelSnapshotPath, setCopilotCliOtelLogger } from '../../src/copilotCliOtel';
 import { createWorkerOtelLookup, type WorkerOtelLookup } from './otelIndexLookup';
@@ -291,6 +292,8 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	cacheManager!: CacheManager;
 	hookManager!: HookManager;
 	readonly copilotAppData = new CopilotAppDataAccess();
+	/** Claude Code projects: Claude desktop sessions that started side sessions (src/claudeCodeProjects.ts). */
+	readonly claudeCodeProjects = new ClaudeCodeProjectsAccess();
 
 	private get usageAnalysisDeps(): UsageAnalysisDeps {
 		return toUsageAnalysisDeps(this.analyzerDeps);

@@ -136,3 +136,13 @@ test('wireCopilotProjects: an open-session click posts the session file once', (
 		g.Element = previous.Element;
 	}
 });
+
+test('projectBadgeHtml: a Claude Code project explains side sessions, not the Copilot app', () => {
+	const claude = { projectSessionId: 'c2', projectName: 'Release coordinator', source: 'claude-code' as const };
+	const coord = projectBadgeHtml(row({ project: { role: 'coordinator', ...claude } }));
+	assert.match(coord, /Claude Code project &quot;Release coordinator&quot;: a Claude desktop session that started side sessions/);
+	assert.ok(!coord.includes('GitHub Copilot'));
+	const child = projectBadgeHtml(row({ project: { role: 'child', ...claude } }));
+	assert.match(child, /A side session the Claude Code session &quot;Release coordinator&quot; started/);
+	assert.match(projectBadgeHtml(coordinatorRow), /GitHub Copilot app project/, 'Copilot app projects keep their own wording');
+});

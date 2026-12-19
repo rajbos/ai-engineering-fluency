@@ -34,7 +34,7 @@ import { last30DaysStartKey as sharedLast30DaysStartKey, lastActiveDayKey, sessi
 import { buildRepeatedTaskReport, scheduledRunOf, type RepeatedTaskSessionSource } from '../../src/repeatedTasks';
 import { automationRunName, CopilotAutomationRunsAccess, getCopilotAppDataDbPath } from '../../src/copilotAutomationRuns';
 import { readClaudeScheduledTasks } from '../../src/scheduledTaskSources';
-import { addProjectSessionToStats, attachProjectLatestChildren, buildCliCopilotProjectInsights, dailyRollupsFromCliData, emptyCopilotProjectSources, hasCopilotCliSessionId, loadCopilotProjectSources, type CliProjectStats, type CopilotProjectSources } from './copilotProjectSessions';
+import { addProjectSessionToStats, attachProjectLatestChildren, buildCliCopilotProjectInsights, dailyRollupsFromCliData, loadProjectSourcesFor, type CliProjectStats, type CopilotProjectSources } from './copilotProjectSessions';
 import { convertExtensionSessionEntry, getExtensionSessionCacheSnapshotPaths, isExtensionEntryCurrent, readExtensionSessionCacheSnapshot, type ExtensionSessionCacheSnapshot } from '../../src/extensionSessionCache';
 import { loadCache, saveCache, disableCache, getCached, setCached, getCacheStats } from './cliCache';
 import {
@@ -841,7 +841,8 @@ export interface UsageAnalysisOptions {
 	 */
 	loadScheduledTaskSources?: () => Promise<ScheduledTaskSources>;
 	/**
-	 * GitHub Copilot app Projects (session memberships and records) from ~/.copilot/data.db.
+	 * GitHub Copilot app Projects (session memberships and records) from ~/.copilot/data.db, plus
+	 * Claude Code projects from the Claude desktop app's session metadata.
 	 * Project sessions are counted per period from their daily attribution; tests pass a stub.
 	 */
 	loadCopilotProjectSources?: () => Promise<CopilotProjectSources>;
@@ -878,8 +879,9 @@ export async function calculateUsageAnalysisStats(sessionFiles: string[], option
 	const { automationRuns, definitions: scheduledTaskDefinitions } = options.includeRepeatedTasks
 		? await (options.loadScheduledTaskSources ?? loadScheduledTaskSources)()
 		: { automationRuns: new Map<string, string>(), definitions: [] };
-	// data.db is only read when a Copilot CLI session is in the set: only those can be Project sessions.
-	const projectSources = await (options.loadCopilotProjectSources ?? (sessionFiles.some(hasCopilotCliSessionId) ? loadCopilotProjectSources : emptyCopilotProjectSources))();
+	// data.db is only read when a Copilot CLI session is in the set, the Claude desktop app's session
+	// metadata only when a Claude Code transcript is: only those can be project sessions.
+	const projectSources = await (options.loadCopilotProjectSources ?? (() => loadProjectSourcesFor(sessionFiles)))();
 	const projectStats: CliProjectStats = {
 		sources: projectSources,
 		sessionsById: new Map(),

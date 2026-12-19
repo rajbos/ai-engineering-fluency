@@ -12,6 +12,7 @@ All notable changes to the VS Code extension will be documented in this file.
 - Recent Sessions and the Usage Analysis period totals count a GitHub Copilot app project session (the long-running coordinator and its child sessions) only for the days inside the selected period, instead of its whole lifetime under the day it was last used. These rows get a **Project** badge, a **Latest:** link to the most recent child session, a **Project** filter, and show active days instead of a weeks-long duration. Other sessions are unchanged
 - Copilot CLI and Copilot app sessions now count their automatic context compactions (`session.compaction_complete`). Only the older message truncations were counted before, so the compaction figures in Usage Analysis were far too low. Sessions are re-parsed once after the update
 - The session viewer lists child sessions newest first, marks the latest one, and says how many days a project session was actually used next to its wall time
+- Claude Code sessions started from the Claude desktop app get the same project handling: a session that starts linked side sessions is a **Claude Code project** coordinator and the side sessions are its children. Recent Sessions and the period totals count them only for the days inside the selected period, coordinator rows link to the latest side session, and the session viewer shows the parent and the side sessions newest first. Links are read from the desktop app's session metadata; other Claude Code sessions are unchanged
 
 ## [0.22.3] - 2026-12-18
 
