@@ -548,7 +548,7 @@ function fillEditorCards(wrap: HTMLElement, windowTotals: Record<string, number>
 			if (labelEl) { labelEl.textContent = `${editor} ⓘ`; }
 		}
 		if (editor === 'Antigravity') {
-			card.title = 'Antigravity: older transcripts have no token counts, so these are estimated from transcript content. Newer transcripts record actual API counts.';
+			card.title = localize('editor.antigravity.tokenNote');
 			const labelEl = card.querySelector('.card-label');
 			if (labelEl) { labelEl.textContent = `${editor} ⓘ`; }
 		}

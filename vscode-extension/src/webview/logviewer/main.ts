@@ -666,7 +666,8 @@ const ESTIMATED_TOKENS_NOTES: Record<string, { title: string; sub: string }> = {
 		sub: 'User + assistant text only (no API counts, no thinking)',
 	},
 	Antigravity: {
-		title: 'Antigravity: older transcripts have no token counts, so these are estimated from transcript content. Newer transcripts record actual API counts.',
+		// Getter: resolved on use, after the webview's localization has loaded.
+		get title() { return localize('editor.antigravity.tokenNote'); },
 		sub: 'Estimated from transcript content',
 	},
 	Cursor: {
