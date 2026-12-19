@@ -22,6 +22,8 @@ import {
 import { createEmptyTaskClassificationResult } from '../taskClassification';
 import type { SessionFileCache, SessionUsageAnalysis } from '../types';
 import { buildExactDailyRollups } from '../exactDailyRollups';
+import { addSessionToDailyStats, sortedDailyStats } from '../statsHelpers';
+import type { DailyTokenStats } from '../types';
 
 function tempDir(t: import('node:test').TestContext): string {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ext-cache-'));
@@ -194,6 +196,20 @@ test('per-day usage comes from the rollups, so rollups rebuilt from the import m
 	assert.equal(rebuilt['2026-11-02'].interactions, 2);
 	assert.ok(Math.abs(rebuilt['2026-11-01'].copilotExactCostDollars! - 0.09) < 1e-12);
 	assert.equal(rebuilt['2026-11-01'].cachedReadTokens, 6_000);
+});
+
+test('import to daily stats: a day with turns and no tokens keeps its turns and gets no tokens', () => {
+	const rollups = {
+		'2026-11-01': { tokens: 1_000, actualTokens: 1_000, thinkingTokens: 0, interactions: 1, modelUsage: { m: { inputTokens: 900, outputTokens: 100, sessions: 0 } } },
+		'2026-11-02': { tokens: 0, actualTokens: 0, thinkingTokens: 0, interactions: 2, modelUsage: {} },
+	};
+	const { data } = convertExtensionSessionEntry(entry({ actualTokens: 1_000, interactions: 3, modelUsage: { m: { inputTokens: 900, outputTokens: 100, sessions: 0 } }, dailyRollups: rollups }), new Date(2026, 10, 20, 12));
+	assert.deepEqual(data.dailyFractions, { '2026-11-01': 1 }, 'the turn-only day has no token share');
+	const map = new Map<string, DailyTokenStats>();
+	addSessionToDailyStats(map, { editorType: 'Copilot CLI', tokens: data.tokens, interactions: data.interactions, modelUsage: data.modelUsage, dailyFractions: data.dailyFractions, dailyInteractions: data.dailyInteractions });
+	const days = sortedDailyStats(map);
+	assert.deepEqual(days.map(d => [d.date, d.tokens, d.interactions]), [['2026-11-01', 1_000, 1], ['2026-11-02', 0, 2]], 'all 3 turns counted');
+	assert.deepEqual(days[1].modelUsage, {}, 'no zero-token model rows on the turn-only day');
 });
 
 test('per-day usage is carried only when the rollups account for the session\'s exact total', () => {

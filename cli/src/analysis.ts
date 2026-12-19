@@ -239,7 +239,7 @@ export function aggregateIntoPeriod(period: PeriodStats, data: SessionData, frac
 	if ((data.subAgentCalls ?? 0) > 0) { period.subAgentSessions = (period.subAgentSessions ?? 0) + 1; }
 
 	// Merge model usage proportionally
-	addModelUsage(period.modelUsage, scaleModelUsage(data.modelUsage, fraction));
+	if (fraction > 0) { addModelUsage(period.modelUsage, scaleModelUsage(data.modelUsage, fraction)); }
 
 	// Track interactions proportionally for the running average
 	if (countsAsSession) {

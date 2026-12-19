@@ -780,6 +780,20 @@ export function activeSessionDays(dailyFractions: Record<string, number>): Array
 		.sort(([a], [b]) => a.localeCompare(b));
 }
 
+/**
+ * The days with a token share, plus — when turns are counted per day — the days with turns and no
+ * tokens (a turn whose calls were not recorded, or that used none), with a share of 0: those days
+ * keep their turns without being given tokens. Oldest first.
+ */
+function daysWithTokensOrTurns(activeDays: Array<[string, number]>, dailyInteractions: Record<string, number> | undefined): Array<[string, number]> {
+	if (!dailyInteractions) { return activeDays; }
+	const days = new Map(activeDays);
+	for (const [dayKey, turns] of Object.entries(dailyInteractions)) {
+		if (!isUnsafeObjectKey(dayKey) && Number(turns) > 0 && !days.has(dayKey)) { days.set(dayKey, 0); }
+	}
+	return [...days].sort(([a], [b]) => a.localeCompare(b));
+}
+
 export function addSessionToDailyStats(dailyStatsMap: Map<string, DailyTokenStats>, session: DailyStatsSessionContribution): void {
 	const repository = repositoryKey(session.repository);
 	const activeDays = activeSessionDays(session.dailyFractions);
@@ -787,7 +801,7 @@ export function addSessionToDailyStats(dailyStatsMap: Map<string, DailyTokenStat
 	// (computeRollupsFromFractions in vscode-extension/src/analysis/sessionFileAnalyzer.ts).
 	const totalInteractions = Math.max(1, session.interactions);
 	const counting = sessionCountingFor(session.tokens, session.interactions, session.file);
-	for (const [dayKey, fraction] of activeDays) {
+	for (const [dayKey, fraction] of daysWithTokensOrTurns(activeDays, session.dailyInteractions)) {
 		const entry = getOrCreateDailyEntry(dailyStatsMap, dayKey);
 		addToDailyEntry(
 			entry,
@@ -797,7 +811,7 @@ export function addSessionToDailyStats(dailyStatsMap: Map<string, DailyTokenStat
 				: Math.max(1, Math.round(totalInteractions * fraction)),
 			session.editorType,
 			repository,
-			scaleModelUsage(session.modelUsage, fraction),
+			fraction > 0 ? scaleModelUsage(session.modelUsage, fraction) : {},
 			session.taskCategory,
 			session.taskCategoryShares,
 			counting,

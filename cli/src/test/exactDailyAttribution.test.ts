@@ -82,6 +82,21 @@ test('calculateDetailedStats: today carries only the tokens used today', async (
 	assert.equal(stats.last30Days.actualTokens, 10_000_000);
 });
 
+test('calculateDetailedStats: a period with turns and no recorded tokens counts its turns and the session, not tokens', async () => {
+	const file = writeSession([
+		userMessage(plus(earlier, 0), 1),
+		usageRecord('a', plus(earlier, 1), 900, 100, 1_000_000),
+		userMessage(plus(today, 0), 2),
+		userMessage(plus(today, 5), 3),
+	]);
+	const stats = await calculateDetailedStats([file]);
+	assert.equal(stats.today.sessions, 1);
+	assert.equal(stats.today.avgInteractionsPerSession, 2);
+	assert.equal(stats.today.tokens, 0);
+	assert.deepEqual(stats.today.modelUsage, {}, 'no zero-token model rows');
+	assert.equal(stats.last30Days.actualTokens, 1_000);
+});
+
 test('processSessionFile: without usage records the session keeps the turn-weighted split', async () => {
 	const data = await processSessionFile(writeSession([
 		userMessage(plus(earlier, 0), 1),

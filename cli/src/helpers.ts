@@ -675,6 +675,14 @@ export async function importExtensionSessionCache(
 /**
  * Calculate detailed statistics across all time periods.
  */
+/**
+ * Adds a session to a period it was active in: one with a token share, or — when turns are counted
+ * per day — one with turns and no tokens, which then counts its turns and the session, not tokens.
+ */
+function addToPeriodIfActive(period: PeriodStats, data: SessionData, fraction: number, periodTurns: number | undefined): void {
+	if (fraction > 0 || (periodTurns ?? 0) > 0) { aggregateIntoPeriod(period, data, fraction, periodTurns); }
+}
+
 export async function calculateDetailedStats(
 	sessionFiles: string[],
 	progressCallback?: (completed: number, total: number) => void
@@ -726,7 +734,7 @@ export async function calculateDetailedStats(
 		}
 
 		// Skip sessions that have no relevant days (all older than last month)
-		const hasRelevantDay = Object.keys(data.dailyFractions).some(k => k >= lastMonthStartKey);
+		const hasRelevantDay = [...Object.keys(data.dailyFractions), ...Object.keys(data.dailyInteractions ?? {})].some(k => k >= lastMonthStartKey);
 		if (!hasRelevantDay) { continue; }
 
 		// Accumulate per-period fractions from the session's daily breakdown
@@ -746,10 +754,10 @@ export async function calculateDetailedStats(
 		const turnsWhere = (inPeriod: (dateKey: string) => boolean): number | undefined => data.dailyInteractions
 			? Object.entries(data.dailyInteractions).reduce((sum, [dateKey, n]) => sum + (inPeriod(dateKey) ? n : 0), 0)
 			: undefined;
-		if (todayFrac > 0) { aggregateIntoPeriod(periods.today, data, todayFrac, turnsWhere(k => k === todayKey)); }
-		if (monthFrac > 0) { aggregateIntoPeriod(periods.month, data, monthFrac, turnsWhere(k => k >= monthStartKey)); }
-		if (lastMonthFrac > 0) { aggregateIntoPeriod(periods.lastMonth, data, lastMonthFrac, turnsWhere(k => k >= lastMonthStartKey && k < monthStartKey)); }
-		if (last30DaysFrac > 0) { aggregateIntoPeriod(periods.last30Days, data, last30DaysFrac, turnsWhere(k => k >= last30DaysStartKey)); }
+		addToPeriodIfActive(periods.today, data, todayFrac, turnsWhere(k => k === todayKey));
+		addToPeriodIfActive(periods.month, data, monthFrac, turnsWhere(k => k >= monthStartKey));
+		addToPeriodIfActive(periods.lastMonth, data, lastMonthFrac, turnsWhere(k => k >= lastMonthStartKey && k < monthStartKey));
+		addToPeriodIfActive(periods.last30Days, data, last30DaysFrac, turnsWhere(k => k >= last30DaysStartKey));
 	}
 
 	// Compute derived stats
