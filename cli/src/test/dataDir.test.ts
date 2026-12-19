@@ -142,6 +142,44 @@ test('migration: a symlinked legacy config is followed and its contents copied',
 	});
 });
 
+test('migration: a symlink whose target is unavailable is retried, not skipped for good', (t) => {
+	withHome(home => {
+		const legacy = seedLegacy(home, {});
+		const real = path.join(home, 'dotfiles-config.json');
+		try {
+			fs.symlinkSync(real, path.join(legacy, 'cli-config.json'), 'file'); // target missing for now
+		} catch {
+			t.skip('symlinks need extra privileges on this machine');
+			return;
+		}
+		assert.equal(migrateLegacyDataDir(home, 'settings'), 'incomplete');
+		assert.equal(fs.existsSync(path.join(home, DATA_DIR_NAME, dataDirMigrationMarker('settings'))), false);
+
+		fs.writeFileSync(real, CONFIG); // the target comes back
+		assert.equal(migrateLegacyDataDir(home, 'settings'), 'migrated');
+		assert.equal(fs.readFileSync(path.join(home, DATA_DIR_NAME, 'cli-config.json'), 'utf-8'), CONFIG);
+	});
+});
+
+test('migration: without hard links, publishing still never replaces a newer file', () => {
+	withHome(home => {
+		seedLegacy(home, { 'cli-config.json': CONFIG, 'cli-cache.json': 'old cache' });
+		const dir = path.join(home, DATA_DIR_NAME);
+		fs.mkdirSync(dir, { recursive: true });
+		fs.writeFileSync(path.join(dir, 'cli-config.json'), '{"newer":true}');
+		const noLinks = mock.method(fsModule, 'linkSync', () => { throw Object.assign(new Error('EPERM'), { code: 'EPERM' }); });
+		try {
+			assert.equal(migrateLegacyDataDir(home, 'settings'), 'migrated');
+			assert.equal(migrateLegacyDataDir(home, 'caches'), 'migrated');
+		} finally {
+			noLinks.mock.restore();
+		}
+		assert.equal(fs.readFileSync(path.join(dir, 'cli-config.json'), 'utf-8'), '{"newer":true}');
+		assert.equal(fs.readFileSync(path.join(dir, 'cli-cache.json'), 'utf-8'), 'old cache');
+		assert.deepEqual(fs.readdirSync(dir).filter(n => n.endsWith('.tmp')), [], 'no temp files left');
+	});
+});
+
 test('migration: a racing run that already published a file keeps its copy', () => {
 	withHome(home => {
 		seedLegacy(home, { 'cli-config.json': CONFIG });

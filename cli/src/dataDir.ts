@@ -51,8 +51,10 @@ function isAlreadyExists(error: unknown): boolean {
 /**
  * Publish a fully written temp file at `target`, without overwriting an existing file: a hard
  * link is atomic and fails with EEXIST when `target` exists, so no reader (another process
- * included) ever sees a partly copied file. Filesystems without hard links fall back to a rename
- * guarded by an existence check. Returns false when `target` already existed.
+ * included) ever sees a partly copied file. Filesystems without hard links fall back to an
+ * exclusive-create copy (`COPYFILE_EXCL`): it still never replaces a file another process wrote,
+ * at the cost of a short window in which a reader could see the copy unfinished (config and cache
+ * readers treat an unparsable file as empty). Returns false when `target` already existed.
  */
 function publishWithoutOverwrite(tempPath: string, target: string): boolean {
 	try {
@@ -60,11 +62,15 @@ function publishWithoutOverwrite(tempPath: string, target: string): boolean {
 		return true;
 	} catch (error) {
 		if (isAlreadyExists(error)) { return false; }
-		if (fs.existsSync(target)) { return false; }
-		fs.renameSync(tempPath, target);
-		return true;
+		try {
+			fs.copyFileSync(tempPath, target, fs.constants.COPYFILE_EXCL);
+			return true;
+		} catch (copyError) {
+			if (isAlreadyExists(copyError)) { return false; }
+			throw copyError;
+		}
 	} finally {
-		try { fs.unlinkSync(tempPath); } catch { /* renamed away, or already gone */ }
+		try { fs.unlinkSync(tempPath); } catch { /* already gone */ }
 	}
 }
 
@@ -85,10 +91,16 @@ function copyWithoutOverwrite(source: string, target: string): void {
 	publishWithoutOverwrite(tempPath, target);
 }
 
+/**
+ * Whether a legacy entry is a file to copy, following symlinks as config reads do. Throws when it
+ * is a symlink whose target cannot be read right now (an unmounted dotfiles drive, say), so the
+ * group stays incomplete and the next run retries instead of skipping it for good.
+ */
 function isRegularFile(filePath: string): boolean {
 	try {
-		return fs.statSync(filePath).isFile(); // follows symlinks, as config reads do
-	} catch {
+		return fs.statSync(filePath).isFile();
+	} catch (error) {
+		if (fs.lstatSync(filePath).isSymbolicLink()) { throw error; }
 		return false;
 	}
 }
@@ -130,8 +142,8 @@ export function migrateLegacyDataDir(homeDir: string, group: DataDirGroup): Data
 	for (const name of names) {
 		if (dataDirEntryGroup(name) !== group) { continue; }
 		const source = path.join(legacyDir, name);
-		if (!isRegularFile(source)) { continue; }
 		try {
+			if (!isRegularFile(source)) { continue; }
 			copyWithoutOverwrite(source, path.join(newDir, name));
 		} catch {
 			complete = false; // retried by the next run; the marker is not written
