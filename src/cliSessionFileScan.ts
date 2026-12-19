@@ -18,6 +18,7 @@ import {
 	type CliInFileUsageSource,
 	type CliUsageRecordAccumulator,
 } from './cliUsageRecords';
+import { toLocalDayKey } from './utils/dayKeys';
 
 /** What a streamed pass over a session file found. */
 export interface CliSessionFileScan {
@@ -29,6 +30,11 @@ export interface CliSessionFileScan {
 	dailyActualTokens: Record<string, number>;
 	/** Number of `user.message` events. */
 	userMessages: number;
+	/** `user.message` events per local day, from their timestamps (messages without one are left out). */
+	dailyUserMessages: Record<string, number>;
+	/** Successful `session.compaction_complete` events, and `session.truncation` events that removed messages. */
+	compactions: number;
+	truncations: number;
 }
 
 /**
@@ -42,6 +48,8 @@ const LINE_HEAD_BYTES = 64;
 const USER_MESSAGE_HEAD = Buffer.from('"type":"user.message"');
 const USAGE_RECORD_HINT = Buffer.from('"session.usage_record"');
 const SHUTDOWN_HINT = Buffer.from('"session.shutdown"');
+const COMPACTION_HINT = Buffer.from('"session.compaction_complete"');
+const TRUNCATION_HINT = Buffer.from('"session.truncation"');
 const NEWLINE = 0x0a;
 
 /** Running totals of a scan. */
@@ -50,6 +58,20 @@ interface CliScanState {
 	records: CliUsageRecordAccumulator | null;
 	shutdownNanoAiu: number;
 	userMessages: number;
+	dailyUserMessages: Record<string, number>;
+	compactions: number;
+	truncations: number;
+}
+
+/** Counts a user message, under its local day when its timestamp can be read. */
+function countUserMessage(line: Buffer, state: CliScanState): void {
+	state.userMessages++;
+	let timestamp: unknown;
+	try { timestamp = (JSON.parse(line.toString('utf8')) as Record<string, unknown>).timestamp; } catch { return; }
+	const at = typeof timestamp === 'string' ? new Date(timestamp) : null;
+	if (!at || Number.isNaN(at.getTime())) { return; }
+	const day = toLocalDayKey(at);
+	state.dailyUserMessages[day] = (state.dailyUserMessages[day] ?? 0) + 1;
 }
 
 function isUserMessageLine(line: Buffer): boolean {
@@ -66,9 +88,20 @@ function scanShutdown(event: Record<string, unknown>, state: CliScanState): void
 	applyCliShutdownMetrics(state.shutdown, data.modelMetrics as Record<string, CliShutdownModelMetricsEntry>);
 }
 
+/** Counts a successful compaction or a truncation that removed messages (the same rules as the full parser). */
+function scanContextEvent(line: Buffer, state: CliScanState): void {
+	let event: Record<string, unknown>;
+	try { event = JSON.parse(line.toString('utf8')) as Record<string, unknown>; } catch { return; }
+	const data = typeof event.data === 'object' && event.data !== null ? event.data as Record<string, unknown> : undefined;
+	if (event.type === 'session.compaction_complete' && data?.success === true) { state.compactions++; }
+	if (event.type === 'session.truncation' && typeof data?.messagesRemovedDuringTruncation === 'number' && data.messagesRemovedDuringTruncation > 0) { state.truncations++; }
+}
+
 /** Counts a user message from the line's head; parses the line only when it can be a shutdown or a usage record. */
 function scanLine(line: Buffer, state: CliScanState): void {
-	if (isUserMessageLine(line)) { state.userMessages++; return; }
+	if (isUserMessageLine(line)) { countUserMessage(line, state); return; }
+	const head = line.subarray(0, LINE_HEAD_BYTES);
+	if (head.includes(COMPACTION_HINT) || head.includes(TRUNCATION_HINT)) { scanContextEvent(line, state); return; }
 	if (!line.includes(USAGE_RECORD_HINT) && !line.includes(SHUTDOWN_HINT)) { return; }
 	let event: Record<string, unknown>;
 	try { event = JSON.parse(line.toString('utf8')) as Record<string, unknown>; } catch { return; }
@@ -137,7 +170,7 @@ class BoundedLineSplitter {
  * apart from telling a user message from its first bytes. Rejects when the file cannot be read.
  */
 export async function scanCliSessionFile(file: string, maxLineBytes: number = CLI_SCAN_MAX_LINE_BYTES): Promise<CliSessionFileScan> {
-	const state: CliScanState = { shutdown: null, records: null, shutdownNanoAiu: 0, userMessages: 0 };
+	const state: CliScanState = { shutdown: null, records: null, shutdownNanoAiu: 0, userMessages: 0, dailyUserMessages: {}, compactions: 0, truncations: 0 };
 	const splitter = new BoundedLineSplitter(
 		maxLineBytes,
 		(line) => scanLine(line, state),
@@ -150,6 +183,9 @@ export async function scanCliSessionFile(file: string, maxLineBytes: number = CL
 		nanoAiu: Math.max(state.shutdownNanoAiu, state.records?.nanoAiu ?? 0),
 		dailyActualTokens: state.records?.dailyActualTokens ?? {},
 		userMessages: state.userMessages,
+		dailyUserMessages: state.dailyUserMessages,
+		compactions: state.compactions,
+		truncations: state.truncations,
 	};
 }
 

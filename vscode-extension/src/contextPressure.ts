@@ -16,6 +16,7 @@
  * to keep `sessionsConsidered` a true session count. Without it,
  * `sessionsNearLimit` could exceed `sessionsConsidered`.
  */
+import { countSessionCompactions } from '../../src/copilotProjectInsights';
 import { getSessionContextFillPercent, isSessionNearContextLimit } from '../../src/utils/contextFill';
 import type { UsageAnalysisPeriod } from '../../src/types';
 import type { SessionFileCache } from '../../src/types';
@@ -34,8 +35,7 @@ export function ensureContextPressure(period: UsageAnalysisPeriod): ContextPress
 
 /** Automatic compaction/truncation events recorded for one session, across all formats. */
 export function sessionCompactionEvents(sessionData: SessionFileCache): number {
-	return (sessionData.truncationCount ?? 0)
-		+ (sessionData.usageAnalysis?.toolCalls.byTool['__auto_compact__'] ?? 0);
+	return countSessionCompactions(sessionData);
 }
 
 /**

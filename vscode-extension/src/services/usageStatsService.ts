@@ -8,6 +8,9 @@ import builtinCommandDescriptionsData from '../../../src/builtinCommandDescripti
 import type { ClaudeCodeDataAccess } from '../../../src/claudecode';
 import type { ClaudeDesktopDataAccess } from '../../../src/claudedesktop';
 import { automationRunName } from '../../../src/copilotAutomationRuns';
+import { buildCopilotProjectInsights, latestProjectChild, resolveLatestChildFiles, type AnalysedProjectSession } from '../../../src/copilotProjectInsights';
+import { extractCopilotCliSessionId } from '../../../src/copilotCliOtel';
+import { canSliceSession, lifetimeActiveDays, sessionDataForSlice, sliceSessionToWindow, type DayKeyWindow, type SessionWindowSlice } from '../../../src/sessionWindowSlice';
 import {
 	analyzeMemoryFiles as _analyzeMemoryFiles,
 	discoverAllMemoryFiles as _discoverAllMemoryFiles,
@@ -32,7 +35,7 @@ import {
 	type MultiAgentCandidate,
 	type MultiAgentSource,
 } from '../../../src/multiAgentSources';
-import { buildRecentSessionBuckets as bucketRecentSessions, collectSessionModelIds } from '../../../src/recentSessions';
+import { buildRecentSessionBucket as bucketRecentSessionWindow, buildRecentSessionBuckets as bucketRecentSessions, collectSessionModelIds, type RecentSessionBucketItem } from '../../../src/recentSessions';
 import { buildRepeatedTaskReport as _buildRepeatedTaskReport, repoDisplayName as _repoDisplayName } from '../../../src/repeatedTasks';
 import { readClaudeScheduledTasks } from '../../../src/scheduledTaskSources';
 import { sessionContributesToTotals, sessionCountsAsSession } from '../../../src/sessionCounting';
@@ -59,6 +62,9 @@ import type {
 	CorrectionRepoGroup,
 	CorrectionReport,
 	CorrectionSessionEntry,
+	CopilotProjectInsight,
+	CopilotProjectMembership,
+	CopilotProjectRecord,
 	CustomizationFileEntry,
 	MemoryFilesAnalysis,
 	MissedPotentialWorkspace,
@@ -67,6 +73,7 @@ import type {
 	RepeatedTaskReport,
 	ScheduledTaskSummary,
 	SessionFileCache,
+	SessionRelationRef,
 	SessionUsageAnalysis,
 	TodaySessionSummary,
 	ToolCurationAnalysis,
@@ -216,6 +223,15 @@ export class UsageStatsService {
 	private _workspaceGroups: Map<string, WorkspaceGroup> = new Map();
 	/** Scheduled tasks from the last Usage Analysis refresh, for the AI Readiness findings. */
 	_lastScheduledTasks?: ScheduledTaskSummary[];
+	/**
+	 * Copilot app Projects from data.db, loaded at the start of each refresh. A session listed in
+	 * `_projectMemberships` (a project coordinator or one of its children) is counted per period
+	 * from its daily rollups instead of whole (src/sessionWindowSlice.ts); no other session is.
+	 */
+	private _projectMemberships = new Map<string, CopilotProjectMembership>();
+	private _projectRecords: CopilotProjectRecord[] = [];
+	/** The "Copilot projects" insight rows of the last refresh. */
+	private _copilotProjects: CopilotProjectInsight[] = [];
 
 	constructor(private readonly host: UsageStatsServiceHost) {}
 
@@ -290,6 +306,7 @@ export class UsageStatsService {
 			const periods = { todayStats, last30DaysStats, monthStats, lastMonthStats, todayUtcKey, last30DaysUtcStartKey, monthUtcStartKey, lastMonthUtcStartKey, lastMonthUtcEndKey };
 			const wsMaps = { workspaceSessionCounts, workspaceInteractionCounts, unresolvedWorkspaceIds, unresolvedWorkspaceInteractionCounts };
 			const lg = (m: string) => this.host.log(m);
+			await timedStep(lg, 'copilot projects (data.db)', () => this.loadCopilotProjects(usageResults, now));
 			timedStepSync(lg, 'aggregate files', () => this.aggregateUsageFileResults(usageResults, periods, wsMaps, todaySessionsList, totalFiles));
 			recentSessions = timedStepSync(lg, 'recent session buckets', () => this.buildRecentSessionBuckets(usageResults, now));
 			autoCompactionsLast7Days = timedStepSync(lg, 'auto-compaction stats', () => this.buildAutoCompactionStats(usageResults, now));
@@ -319,7 +336,7 @@ export class UsageStatsService {
 			todaySessions: todaySessionsList.sort((a, b) => b.interactions - a.interactions),
 			recentSessions,
 			correctionReport,
-			repeatedTasks,
+			repeatedTasks, ...(this._copilotProjects.length > 0 ? { copilotProjects: this._copilotProjects } : {}),
 			curationAnalysis: this.computeCurationAnalysis(last30DaysStats, startedAtGeneration),
 			agenticDailyTrend,
 			autoCompactionsLast7Days,
@@ -590,8 +607,8 @@ export class UsageStatsService {
 	/** Collect activity key + tier presence per Copilot CLI session uuid in the loaded window. */
 	private _collectCliSessionEntries(
 		usageResults: ({ sessionFile: string; sessionData: SessionFileCache; mtime: number } | null | undefined)[],
-	): Map<string, { activityKey: string; hadTier: boolean; hasContextSignal: boolean; compacted: boolean }> {
-		const entries = new Map<string, { activityKey: string; hadTier: boolean; hasContextSignal: boolean; compacted: boolean }>();
+	): Map<string, { activityKey: string; hadTier: boolean; hasContextSignal: boolean; compacted: boolean; result: { sessionFile: string; sessionData: SessionFileCache } }> {
+		const entries = new Map<string, { activityKey: string; hadTier: boolean; hasContextSignal: boolean; compacted: boolean; result: { sessionFile: string; sessionData: SessionFileCache } }>();
 		for (const r of usageResults) {
 			if (!r || r.sessionData.interactions === 0) { continue; }
 			const uuid = this.host.diagnosticsPanel.extractCopilotCliUuid(r.sessionFile);
@@ -601,9 +618,36 @@ export class UsageStatsService {
 				hadTier: !!r.sessionData.contextTier,
 				hasContextSignal: this._hasContextSignal(r.sessionData),
 				compacted: this._sessionCompactionEvents(r.sessionData) > 0,
+				result: r,
 			});
 		}
 		return entries;
+	}
+
+	/**
+	 * The periods a session's data.db context row is folded into, each with the flags for what that
+	 * period counted of it: the whole session normally, a Project session's slice for its own days.
+	 */
+	private _contextPeriodsFor(
+		entry: { activityKey: string; hadTier: boolean; hasContextSignal: boolean; compacted: boolean; result: { sessionFile: string; sessionData: SessionFileCache } },
+		periods: { todayStats: UsageAnalysisPeriod; last30DaysStats: UsageAnalysisPeriod; monthStats: UsageAnalysisPeriod; lastMonthStats: UsageAnalysisPeriod; todayUtcKey: string; last30DaysUtcStartKey: string; monthUtcStartKey: string; lastMonthUtcStartKey: string; lastMonthUtcEndKey: string },
+	): { period: UsageAnalysisPeriod; hadTier: boolean; hasContextSignal: boolean; compacted: boolean }[] {
+		if (!this.projectMembershipFor(entry.result.sessionFile) || !canSliceSession(entry.result.sessionData)) {
+			return this._periodsForActivityKey(entry.activityKey, periods).map(period => ({ period, hadTier: entry.hadTier, hasContextSignal: entry.hasContextSignal, compacted: entry.compacted }));
+		}
+		const windows: { period: UsageAnalysisPeriod; window: DayKeyWindow }[] = [
+			{ period: periods.last30DaysStats, window: { startKey: periods.last30DaysUtcStartKey } },
+			{ period: periods.monthStats, window: { startKey: periods.monthUtcStartKey } },
+			{ period: periods.lastMonthStats, window: { startKey: periods.lastMonthUtcStartKey, endKey: periods.lastMonthUtcEndKey } },
+			{ period: periods.todayStats, window: { startKey: periods.todayUtcKey, endKey: periods.todayUtcKey } },
+		];
+		// data.db holds the session's *current* context fill: only periods that include its latest
+		// activity may show it, not older slices of the same project session.
+		const containsLatest = (w: DayKeyWindow) => entry.activityKey >= w.startKey && (w.endKey === undefined || entry.activityKey <= w.endKey);
+		return windows.filter(({ window }) => containsLatest(window)).flatMap(({ period, window }) => {
+			const data = this.projectWindowData(entry.result, window);
+			return data ? [{ period, hadTier: !!data.contextTier, hasContextSignal: this._hasContextSignal(data), compacted: this._sessionCompactionEvents(data) > 0 }] : [];
+		});
 	}
 
 	/** Index session summaries by Copilot CLI uuid, using this class's path parser. */
@@ -649,9 +693,9 @@ export class UsageStatsService {
 			for (const [uuid, info] of contextInfo) {
 				const entry = entries.get(uuid);
 				if (!entry) { continue; }
-				for (const period of this._periodsForActivityKey(entry.activityKey, periods)) {
-					this._mergeDbContextIntoPeriod(period, info, entry.hadTier);
-					this._mergeDbContextPressure(period, info, entry.hasContextSignal, entry.compacted);
+				for (const { period, hadTier, hasContextSignal, compacted } of this._contextPeriodsFor(entry, periods)) {
+					this._mergeDbContextIntoPeriod(period, info, hadTier);
+					this._mergeDbContextPressure(period, info, hasContextSignal, compacted);
 				}
 				for (const session of sessionsByUuid.get(uuid) ?? []) { applyDbContextToSession(session, info); }
 			}
@@ -724,6 +768,7 @@ export class UsageStatsService {
 					throw new Error(`Cannot load recent sessions for time window "${period}"`);
 				}
 				const { results } = await this.loadUsageSessionFiles(undefined, start.getTime());
+				if (this._projectMemberships.size === 0) { await this.loadCopilotProjects(); }
 				sessions = this.buildRecentSessionBucket(results, getTimeWindowStartDayKey(period, now));
 				await this.applyDbContextToSessions(sessions);
 			} else {
@@ -752,9 +797,7 @@ export class UsageStatsService {
 		results: ({ sessionFile: string; sessionData: SessionFileCache; mtime: number } | null | undefined)[],
 		startKey: string
 	): TodaySessionSummary[] {
-		return this.buildRecentSessionItems(results)
-			.filter(it => it.activityKey >= startKey)
-			.map(it => it.value);
+		return bucketRecentSessionWindow(this.buildRecentSessionItems(results), startKey);
 	}
 
 	/**
@@ -769,21 +812,30 @@ export class UsageStatsService {
 		const bySource = { copilotCli: 0, claude: 0 };
 		for (const result of results) {
 			if (!result || this.computeLastActivityKey(result.sessionData, result.mtime) < startKey) { continue; }
-			bySource.copilotCli += result.sessionData.truncationCount ?? 0;
-			bySource.claude += result.sessionData.usageAnalysis?.toolCalls.byTool['__auto_compact__'] ?? 0;
+			const data = this.projectWindowData(result, { startKey });
+			if (!data) { continue; }
+			bySource.copilotCli += Math.max(data.compactionCount ?? 0, data.truncationCount ?? 0);
+			bySource.claude += data.usageAnalysis?.toolCalls.byTool['__auto_compact__'] ?? 0;
 		}
 		return { total: bySource.copilotCli + bySource.claude, bySource };
 	}
 
 	private buildRecentSessionItems(
 		results: ({ sessionFile: string; sessionData: SessionFileCache; mtime: number } | null | undefined)[]
-	): { activityKey: string; interactions: number; value: TodaySessionSummary }[] {
-		const items: { activityKey: string; interactions: number; value: TodaySessionSummary }[] = [];
+	): RecentSessionBucketItem<TodaySessionSummary>[] {
+		const items: RecentSessionBucketItem<TodaySessionSummary>[] = [];
 		for (const r of results) {
 			if (!r || r.sessionData.interactions === 0) { continue; }
 			const analysis = r.sessionData.usageAnalysis || this.buildDefaultSessionAnalysis();
 			const value = this.collectTodaySessionInfo(r.sessionData, r.sessionFile, analysis, r.sessionData.interactions, r.mtime);
-			items.push({ activityKey: this.computeLastActivityKey(r.sessionData, r.mtime), interactions: r.sessionData.interactions, value });
+			const project = this.projectMembershipFor(r.sessionFile);
+			const valueForWindow = project && canSliceSession(r.sessionData)
+				? (startKey: string) => {
+					const row = this.collectProjectSliceRow(r, project, { startKey });
+					return row ? { value: row, interactions: row.interactions } : null;
+				}
+				: undefined;
+			items.push({ activityKey: this.computeLastActivityKey(r.sessionData, r.mtime), interactions: r.sessionData.interactions, value, ...(valueForWindow ? { valueForWindow } : {}) });
 		}
 		items.sort((a, b) => b.interactions - a.interactions);
 		return items;
@@ -885,6 +937,9 @@ export class UsageStatsService {
 				// So a failed scheduled run can show what its session cost.
 				tokens: r.sessionData.tokens,
 				costUsd: r.sessionData.copilotExactCostDollars ?? this.host.calculateEstimatedCost(r.sessionData.modelUsage || {}),
+				// A session automation runs in one long-lived session: its days and compactions.
+				activeDays: lifetimeActiveDays(r.sessionData),
+				compactions: this._sessionCompactionEvents(r.sessionData),
 			})), { scheduledTaskDefinitions: [...claudeTasks, ...copilotAutomations] });
 		this._lastScheduledTasks = report?.scheduledTasks;
 		return report;
@@ -901,6 +956,170 @@ export class UsageStatsService {
 		if (sessionData.debugLogOutputTokens !== undefined) { outputTok = sessionData.debugLogOutputTokens; }
 		if (sessionData.cacheReadTokens !== undefined) { cachedTok = sessionData.cacheReadTokens; }
 		return { inputTok, outputTok, cachedTok };
+	}
+
+	/**
+	 * Load Copilot app Projects from data.db for this refresh (empty when the app is not installed),
+	 * index the analysed project sessions, and build the "Copilot projects" insight rows. Runs before
+	 * aggregation, which needs the memberships to slice project sessions per period.
+	 */
+	private async loadCopilotProjects(
+		results?: ({ sessionFile: string; sessionData: SessionFileCache; mtime: number } | null | undefined)[],
+		now: Date = new Date(),
+	): Promise<void> {
+		const [memberships, records] = await Promise.all([
+			this.host.copilotAppData.getProjectMemberships(),
+			this.host.copilotAppData.getProjects(),
+		]);
+		this._projectMemberships = memberships;
+		this._projectRecords = records;
+		if (!results) { return; }
+		this._projectSessionsById = this.projectSessionsById(results);
+		this._latestChildFiles = await resolveLatestChildFiles(records, this._projectSessionsById);
+		this._copilotProjects = this.buildCopilotProjectInsights(now);
+	}
+
+	/** The Copilot app Project a session file belongs to, or undefined (every non-project session). */
+	private projectMembershipFor(sessionFile: string): CopilotProjectMembership | undefined {
+		if (this._projectMemberships.size === 0) { return undefined; }
+		const uuid = extractCopilotCliSessionId(sessionFile);
+		return uuid ? this._projectMemberships.get(uuid) : undefined;
+	}
+
+	/** Project badge fields for a Recent Sessions row: the membership, and a coordinator's latest child. */
+	private projectRowFields(sessionFile: string): Pick<TodaySessionSummary, 'project' | 'latestChild'> {
+		const project = this.projectMembershipFor(sessionFile);
+		if (!project) { return {}; }
+		const latestChild = project.role === 'coordinator' ? this.latestChildOf(project.projectSessionId) : undefined;
+		return { project, ...(latestChild ? { latestChild } : {}) };
+	}
+
+	private _projectSessionsById?: Map<string, AnalysedProjectSession>;
+	/** Latest children last used before the analysis window, so their Latest link still opens them. */
+	private _latestChildFiles = new Map<string, string>();
+
+	private latestChildOf(coordinatorId: string): SessionRelationRef | undefined {
+		const record = this._projectRecords.find(p => p.sessionId === coordinatorId);
+		return record ? latestProjectChild(record, { sessionsById: this._projectSessionsById ?? new Map(), childFiles: this._latestChildFiles }) : undefined;
+	}
+
+	/**
+	 * A Project session counted per period: each period gets only the turns, tokens, tools and cost
+	 * from its own days (src/sessionWindowSlice.ts), so a coordinator used for weeks does not put its
+	 * whole life under "Today". Mirrors the per-period merges of aggregateSessionFileIntoStats.
+	 */
+	private aggregateProjectSessionIntoStats(
+		r: { sessionFile: string; sessionData: SessionFileCache; mtime: number },
+		project: CopilotProjectMembership,
+		periods: { todayStats: UsageAnalysisPeriod; last30DaysStats: UsageAnalysisPeriod; monthStats: UsageAnalysisPeriod; lastMonthStats: UsageAnalysisPeriod; todayUtcKey: string; last30DaysUtcStartKey: string; monthUtcStartKey: string; lastMonthUtcStartKey: string; lastMonthUtcEndKey: string },
+		wsMaps: { workspaceSessionCounts: Map<string, number>; workspaceInteractionCounts: Map<string, number>; unresolvedWorkspaceIds: Set<string>; unresolvedWorkspaceInteractionCounts: Map<string, number> },
+		todaySessionsList: TodaySessionSummary[],
+	): void {
+		const { sessionFile } = r;
+		const windows: { period: UsageAnalysisPeriod; window: DayKeyWindow; last30?: true; today?: true }[] = [
+			{ period: periods.last30DaysStats, window: { startKey: periods.last30DaysUtcStartKey }, last30: true },
+			{ period: periods.monthStats, window: { startKey: periods.monthUtcStartKey } },
+			{ period: periods.lastMonthStats, window: { startKey: periods.lastMonthUtcStartKey, endKey: periods.lastMonthUtcEndKey } },
+			{ period: periods.todayStats, window: { startKey: periods.todayUtcKey, endKey: periods.todayUtcKey }, today: true },
+		];
+		for (const { period, window, last30, today } of windows) {
+			const slice = sliceSessionToWindow(r.sessionData, window);
+			if (!slice) { continue; }
+			const sliced = sessionDataForSlice(r.sessionData, slice);
+			const tokens = (sliced.actualTokens ?? 0) > 0 ? sliced.actualTokens! : sliced.tokens;
+			if (!sessionContributesToTotals({ tokens, interactions: sliced.interactions, file: sessionFile })) { continue; }
+			const counts = Number(sessionCountsAsSession({ tokens, interactions: sliced.interactions, file: sessionFile }));
+			const analysis = sliced.usageAnalysis || this.buildDefaultSessionAnalysis();
+			period.sessions += counts;
+			this.mergeUsageAnalysis(period, analysis, sessionFile);
+			this._mergeContextWindowStats(period, sliced);
+			_mergeSessionSpend(period, sliced, analysis.modelEfficiency, { tokens, sessionWeight: counts }, this.host.modelPricing);
+			this._incrementDelegationSessions(period, sliced);
+			if (last30) {
+				this.trackWorkspaceForSession(sessionFile, sliced.interactions,
+					wsMaps.workspaceSessionCounts, wsMaps.workspaceInteractionCounts,
+					wsMaps.unresolvedWorkspaceIds, wsMaps.unresolvedWorkspaceInteractionCounts,
+					sliced.workspaceFolderPath, sliced.repository);
+				this._accumulateSkillCallsByEditor(sessionFile, analysis, sliced.workspaceFolderPath);
+				this._accumulateToolCallsByEditor(sessionFile, analysis);
+			}
+			if (today) { todaySessionsList.push(this.sliceRow(r, project, slice, sliced)); }
+		}
+	}
+
+	/**
+	 * The session data a window counts: a Project session's slice of it (null when it had no
+	 * activity there), every other session whole.
+	 */
+	private projectWindowData(r: { sessionFile: string; sessionData: SessionFileCache }, window: DayKeyWindow): SessionFileCache | null {
+		if (!this.projectMembershipFor(r.sessionFile) || !canSliceSession(r.sessionData)) { return r.sessionData; }
+		const slice = sliceSessionToWindow(r.sessionData, window);
+		return slice ? sessionDataForSlice(r.sessionData, slice) : null;
+	}
+
+	/** The Recent Sessions row for a Project session's activity inside `window`, or null when it had none. */
+	private collectProjectSliceRow(
+		r: { sessionFile: string; sessionData: SessionFileCache; mtime: number },
+		project: CopilotProjectMembership,
+		window: DayKeyWindow,
+	): TodaySessionSummary | null {
+		const slice = sliceSessionToWindow(r.sessionData, window);
+		return slice ? this.sliceRow(r, project, slice, sessionDataForSlice(r.sessionData, slice)) : null;
+	}
+
+	/**
+	 * A row showing a Project session's period slice. Its duration is left out: the session's wall
+	 * time spans the whole project (weeks), which is not this period's duration; the row shows the
+	 * active days instead, with the lifetime numbers in `periodSlice` for the tooltip.
+	 */
+	private sliceRow(
+		r: { sessionFile: string; sessionData: SessionFileCache; mtime: number },
+		project: CopilotProjectMembership,
+		slice: SessionWindowSlice,
+		sliced: SessionFileCache,
+	): TodaySessionSummary {
+		const analysis = sliced.usageAnalysis || this.buildDefaultSessionAnalysis();
+		const row = this.collectTodaySessionInfo(sliced, r.sessionFile, analysis, sliced.interactions, r.mtime);
+		delete row.durationMs;
+		delete row.activeDurationMs;
+		const lifetime = r.sessionData;
+		const { inputTok, outputTok } = this._resolveSessionModelTokens(lifetime, lifetime.modelUsage || {});
+		row.project = project;
+		row.periodSlice = {
+			activeDays: slice.activeDays,
+			lifetimeActiveDays: slice.lifetimeActiveDays,
+			lifetimeInteractions: lifetime.interactions,
+			lifetimeTotalTokens: computeSessionTotalTokens(inputTok, outputTok, lifetime.thinkingTokens || 0),
+			lifetimeCost: lifetime.copilotExactCostDollars ?? this.host.calculateEstimatedCost(lifetime.modelUsage || {}),
+			...(lifetime.firstInteraction ? { firstActivity: lifetime.firstInteraction } : {}),
+			...(lifetime.lastInteraction ? { lastActivity: lifetime.lastInteraction } : {}),
+		};
+		return row;
+	}
+
+	/** One "Copilot projects" insight row per Project, from data.db plus the analysed session logs. */
+	private buildCopilotProjectInsights(now: Date): CopilotProjectInsight[] {
+		if (this._projectRecords.length === 0) { return []; }
+		return buildCopilotProjectInsights(this._projectRecords, {
+			sessionsById: this._projectSessionsById ?? new Map(),
+			childFiles: this._latestChildFiles,
+			sessionCost: data => data.copilotExactCostDollars ?? this.host.calculateEstimatedCost(data.modelUsage || {}),
+			compactions: data => this._sessionCompactionEvents(data),
+			now,
+		});
+	}
+
+	/** Analysed Project sessions by UUID (only sessions that belong to a Project). */
+	private projectSessionsById(
+		results: ({ sessionFile: string; sessionData: SessionFileCache; mtime: number } | null | undefined)[],
+	): Map<string, AnalysedProjectSession> {
+		const byId = new Map<string, AnalysedProjectSession>();
+		for (const r of results) {
+			if (!r) { continue; }
+			const uuid = extractCopilotCliSessionId(r.sessionFile);
+			if (uuid && this._projectMemberships.has(uuid)) { byId.set(uuid, { file: r.sessionFile, sessionData: r.sessionData }); }
+		}
+		return byId;
 	}
 
 	private collectTodaySessionInfo(
@@ -927,12 +1146,14 @@ export class UsageStatsService {
 			editor: this.host.detectEditorSource(sessionFile), models: collectSessionModelIds(modelUsage, analysis?.modelEfficiency),
 			lastActivity: sessionData.lastInteraction || new Date(mtime).toISOString(),
 			...(sessionData.truncationCount ? { truncationCount: sessionData.truncationCount } : {}),
+			...(sessionData.compactionCount ? { compactionCount: sessionData.compactionCount } : {}),
 			...(sessionData.maxRequestInputTokens ? { maxRequestInputTokens: sessionData.maxRequestInputTokens } : {}),
 			...(sessionData.contextTier ? { contextTier: sessionData.contextTier } : {}),
 			...(durationMs !== undefined ? { durationMs } : {}),
 			...(activeDurationMs !== undefined ? { activeDurationMs } : {}),
 			...(workspace ? { workspace } : {}),
 			...(sessionData.subAgentCalls ? { subAgentCalls: sessionData.subAgentCalls } : {}),
+			...this.projectRowFields(sessionFile),
 		};
 	}
 
@@ -1112,6 +1333,11 @@ export class UsageStatsService {
 		wsMaps: { workspaceSessionCounts: Map<string, number>; workspaceInteractionCounts: Map<string, number>; unresolvedWorkspaceIds: Set<string>; unresolvedWorkspaceInteractionCounts: Map<string, number> },
 		todaySessionsList: TodaySessionSummary[]
 	): void {
+		const project = this.projectMembershipFor(r.sessionFile);
+		if (project && canSliceSession(r.sessionData)) {
+			this.aggregateProjectSessionIntoStats(r, project, periods, wsMaps, todaySessionsList);
+			return;
+		}
 		const { sessionFile, sessionData, mtime } = r;
 		const interactions = sessionData.interactions;
 		const sessionTokens = (sessionData.actualTokens ?? 0) > 0 ? sessionData.actualTokens! : sessionData.tokens;

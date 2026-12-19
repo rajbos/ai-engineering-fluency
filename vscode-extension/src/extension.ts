@@ -243,7 +243,9 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	// v91: MCP calls are keyed on one friendly name per server; cached entries keep the split names.
 	// v92: Visual Studio sessions report their solution folder as workspace, so they resolve a
 	// repository: cached entries would keep no repository until their file changed.
-	private static readonly CACHE_VERSION = 92;
+	// v93: Copilot CLI sessions count their automatic context compactions (session.compaction_complete);
+	// cached entries would show none until re-parsed.
+	private static readonly CACHE_VERSION = 93;
 
 	/** The open panel of each view. */
 	readonly panels: PanelSlots = {};
@@ -2087,7 +2089,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 
 
 
-	private estimateTokensFromJsonlSession(fileContent: string, exactUsage?: Awaited<ReturnType<typeof getCopilotCliExactUsage>>): { tokens: number; thinkingTokens: number; actualTokens: number; cacheReadTokens: number; copilotNanoAiu: number; truncationCount?: number; messagesRemovedByTruncation?: number; maxRequestInputTokens?: number; contextTier?: string } {
+	private estimateTokensFromJsonlSession(fileContent: string, exactUsage?: Awaited<ReturnType<typeof getCopilotCliExactUsage>>): { tokens: number; thinkingTokens: number; actualTokens: number; cacheReadTokens: number; copilotNanoAiu: number; truncationCount?: number; messagesRemovedByTruncation?: number; compactionCount?: number; maxRequestInputTokens?: number; contextTier?: string } {
 		return _estimateTokensFromJsonlSession(fileContent, exactUsage);
 	}
 

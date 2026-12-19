@@ -94,8 +94,8 @@ async function viewerMethods(globals: Record<string, unknown> = {}): Promise<Rec
   const source = readTrackerSource();
   const ast = ts.createSourceFile('tracker.ts', source, ts.ScriptTarget.Latest, true);
   const methods = ast.statements.filter(ts.isClassDeclaration).flatMap(node => [...node.members]).filter(member => ts.isMethodDeclaration(member) &&
-    ['showLogViewer', 'getSessionLogData'].includes(member.name.getText(ast)));
-  assert.equal(methods.length, 2);
+    ['showLogViewer', 'getSessionLogData', 'withProjectMembership'].includes(member.name.getText(ast)));
+  assert.equal(methods.length, 3);
   const compiled = ts.transpileModule(`class Viewer { ${methods.map(member => member.getText(ast)).join('\n')} }\nnew Viewer();`,
     { compilerOptions: { target: ts.ScriptTarget.ES2022 } });
   return vm.runInNewContext(compiled.outputText, { path, fs: { promises: fs }, assertViewableSessionTurns, ...globals });

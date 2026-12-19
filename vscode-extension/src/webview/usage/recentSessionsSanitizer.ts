@@ -18,6 +18,7 @@ const REQUIRED_NUMBER_FIELDS = [
 
 const OPTIONAL_NUMBER_FIELDS = [
 	'truncationCount',
+	'compactionCount',
 	'maxRequestInputTokens',
 	'contextWindowLimit',
 	'contextReachedTokens',

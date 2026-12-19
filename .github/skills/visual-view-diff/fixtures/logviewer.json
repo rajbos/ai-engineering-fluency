@@ -4,6 +4,8 @@
   "editorSource": "copilot-cli",
   "editorName": "Copilot CLI",
   "parentInfo": {"uuid": "project-5d1e", "name": "Sync service hardening", "sessionFile": "/home/dev/.copilot/session-state/project-5d1e/events.jsonl"},
+  "project": {"role": "child", "projectSessionId": "project-5d1e", "projectName": "Sync service hardening"},
+  "activeDays": 1,
   "size": 184320,
   "modified": "2026-03-14T09:30:00.000Z",
   "interactions": 3,

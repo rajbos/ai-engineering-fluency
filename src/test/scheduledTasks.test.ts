@@ -7,6 +7,7 @@ import {
 	sessionIdFromFile,
 	isAtRisk,
 	mergeScheduledTasks,
+	runSessionOf,
 	recentSuccessRate,
 	scheduledTaskFindings,
 	scheduledTasksForRepo,
@@ -192,4 +193,39 @@ test('trackFailingTasks: an empty or partial inventory keeps the notified keys, 
 	const partial = trackFailingTasks([task('a', 'healthy')], back.nextNotifiedKeys);
 	assert.deepEqual(partial.nextNotifiedKeys, ['copilot:b']);
 	assert.deepEqual(trackFailingTasks([task('a', 'failing'), task('b', 'failing')], partial.nextNotifiedKeys).newlyFailing.map(t => t.name), ['a']);
+});
+
+test('mergeScheduledTasks: a session automation carries its project, latest reply and analysed run session', () => {
+	const sessionId = 'C0FFEE00-0000-4000-8000-000000000021';
+	const sessions = new Map([[sessionId.toLowerCase(), { file: '/s/auto/events.jsonl', tokens: 3_900_000, costUsd: 0.27, activeDays: 9, compactions: 1 }]]);
+	const [merged] = mergeScheduledTasks([], [def({ name: 'Nightly dependency PR sweep', platform: 'copilot', sessionId, project: 'Checkout platform roadmap', lastResult: 'Nothing new.' })], NOW, sessions);
+	assert.equal(merged.project, 'Checkout platform roadmap');
+	assert.equal(merged.lastResult, 'Nothing new.');
+	assert.deepEqual(merged.runSession, { sessionFile: '/s/auto/events.jsonl', tokens: 3_900_000, costUsd: 0.27, activeDays: 9, compactions: 1 });
+	const [plain] = mergeScheduledTasks([], [def()], NOW, sessions);
+	assert.equal(plain.runSession, undefined, 'other tasks get no run session');
+	assert.equal(plain.project, undefined);
+});
+
+test('runSessionOf: undefined for an unknown session; invalid numbers are left out', () => {
+	assert.equal(runSessionOf(undefined, new Map()), undefined);
+	assert.equal(runSessionOf('x', new Map()), undefined);
+	assert.deepEqual(runSessionOf('x', new Map([['x', { file: '/f', tokens: -1, costUsd: null }]])), { sessionFile: '/f' });
+});
+
+test('mergeScheduledTasks: automations with the same name but different ids stay separate rows', () => {
+	const merged = mergeScheduledTasks([], [
+		def({ id: 'a1', name: 'Daily review', platform: 'copilot', project: 'Project A' }),
+		def({ id: 'a2', name: 'Daily review', platform: 'copilot', project: 'Project B' }),
+	], NOW);
+	assert.deepEqual(merged.map(t => [t.id, t.project]).sort(), [['a1', 'Project A'], ['a2', 'Project B']]);
+	assert.notEqual(scheduledTaskKey(merged[0]), scheduledTaskKey(merged[1]));
+});
+
+test('attachRunSessions: a run in a shared session gets the session link, not its lifetime tokens and cost', () => {
+	const sessions = new Map([['s1', { file: '/s/s1/events.jsonl', tokens: 9_000_000, costUsd: 12 }]]);
+	const [run] = attachRunSessions([{ at: daysAgo(1), ok: false, sessionId: 'S1', sharedSession: true }], sessions);
+	assert.equal(run.sessionFile, '/s/s1/events.jsonl');
+	assert.equal(run.tokens, undefined);
+	assert.equal(run.costUsd, undefined);
 });

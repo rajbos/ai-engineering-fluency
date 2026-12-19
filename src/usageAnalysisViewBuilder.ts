@@ -21,6 +21,7 @@ import type { ToolFamily } from './toolFamilies';
 import type {
 	AutomaticCompactionStats,
 	ClaudeDesktopCoverage,
+	CopilotProjectInsight,
 	CorrectionReport,
 	MemoryFilesAnalysisView,
 	MissedPotentialWorkspace,
@@ -84,6 +85,8 @@ export interface UsageAnalysisViewData {
 	insights: EvaluatedInsight[];
 	correctionReport: CorrectionReport | null;
 	repeatedTasks: RepeatedTaskReport | null;
+	/** GitHub Copilot app Projects (coordinator + children), for the Insights tab. Empty when none. */
+	copilotProjects: CopilotProjectInsight[];
 	curationAnalysis: ToolCurationAnalysis | null;
 	memoryFilesAnalysis: MemoryFilesAnalysisView | null;
 	/**
@@ -99,7 +102,7 @@ export const USAGE_ANALYSIS_VIEW_KEYS: ReadonlyArray<keyof UsageAnalysisViewData
 	'customizationMatrix', 'missedPotential', 'lastUpdated', 'backendConfigured',
 	'readinessAvailable', 'currentWorkspacePaths', 'suppressedUnknownTools', 'toolFamilies', 'toolCallsByEditor',
 	'todaySessions', 'recentSessions', 'claudeDesktopCoverage', 'use24HourTime', 'hideAutomaticToolCalls',
-	'insights', 'correctionReport', 'repeatedTasks', 'curationAnalysis', 'memoryFilesAnalysis', 'hydraFusion',
+	'insights', 'correctionReport', 'repeatedTasks', 'copilotProjects', 'curationAnalysis', 'memoryFilesAnalysis', 'hydraFusion',
 ];
 
 export function buildUsageAnalysisViewData(stats: UsageAnalysisStats, inputs: UsageAnalysisViewInputs): UsageAnalysisViewData {
@@ -127,6 +130,7 @@ export function buildUsageAnalysisViewData(stats: UsageAnalysisStats, inputs: Us
 		insights: evaluateUsageInsights(stats, inputs.insights),
 		correctionReport: stats.correctionReport ?? null,
 		repeatedTasks: stats.repeatedTasks ?? null,
+		copilotProjects: stats.copilotProjects ?? [],
 		curationAnalysis: stats.curationAnalysis ?? null,
 		memoryFilesAnalysis: toMemoryFilesAnalysisView(stats.memoryFilesAnalysis ?? null),
 		hydraFusion: {

@@ -10,24 +10,38 @@ export type RecentSessionBucketItem<T> = {
 	activityKey: string;
 	interactions: number;
 	value: T;
+	/**
+	 * For a long-running session counted per period (a Copilot app Project session): the row
+	 * for the window starting at `startKey`, or null when it had no activity there. When set,
+	 * it replaces `value` and `activityKey` for every bucket.
+	 */
+	valueForWindow?: (startKey: string) => { value: T; interactions: number } | null;
 };
+
+/** The item's row and sort weight for a window starting at `startKey`, or null when it falls outside. */
+export function recentSessionForWindow<T>(item: RecentSessionBucketItem<T>, startKey: string): { value: T; interactions: number } | null {
+	if (item.valueForWindow) { return item.valueForWindow(startKey); }
+	return item.activityKey >= startKey ? { value: item.value, interactions: item.interactions } : null;
+}
+
+/** Rows for one window, most interactions first. */
+export function buildRecentSessionBucket<T>(items: RecentSessionBucketItem<T>[], startKey: string): T[] {
+	return items
+		.map(item => recentSessionForWindow(item, startKey))
+		.filter((entry): entry is { value: T; interactions: number } => entry !== null)
+		.sort((a, b) => b.interactions - a.interactions)
+		.map(entry => entry.value);
+}
 
 export function buildRecentSessionBuckets<T>(
 	items: RecentSessionBucketItem<T>[],
 	now: Date,
 ): RecentSessionBuckets<T> {
-	const last7Key = getTimeWindowStartDayKey('last7', now);
-	const last30Key = getTimeWindowStartDayKey('last30', now);
-	const monthKey = getTimeWindowStartDayKey('currentMonth', now);
-	const buckets: RecentSessionBuckets<T> = { last7: [], last30: [], currentMonth: [] };
-
-	for (const item of [...items].sort((a, b) => b.interactions - a.interactions)) {
-		if (item.activityKey >= last7Key) { buckets.last7.push(item.value); }
-		if (item.activityKey >= last30Key) { buckets.last30.push(item.value); }
-		if (item.activityKey >= monthKey) { buckets.currentMonth.push(item.value); }
-	}
-
-	return buckets;
+	return {
+		last7: buildRecentSessionBucket(items, getTimeWindowStartDayKey('last7', now)),
+		last30: buildRecentSessionBucket(items, getTimeWindowStartDayKey('last30', now)),
+		currentMonth: buildRecentSessionBucket(items, getTimeWindowStartDayKey('currentMonth', now)),
+	};
 }
 
 /** Placeholder key the per-turn efficiency counters use when a turn carries no model id. */

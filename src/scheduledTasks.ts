@@ -19,6 +19,7 @@ import type {
 	ScheduledTaskDefinition,
 	ScheduledTaskHealth,
 	ScheduledTaskRun,
+	ScheduledTaskRunSession,
 	ScheduledTaskSummary,
 } from './types';
 
@@ -41,8 +42,8 @@ export function isAtRisk(task: Pick<ScheduledTaskSummary, 'health'>): boolean {
 }
 
 /** Stable identity of a task across refreshes: platform plus name. */
-export function scheduledTaskKey(task: Pick<ScheduledTaskSummary, 'platform' | 'name'>): string {
-	return `${task.platform}:${task.name}`;
+export function scheduledTaskKey(task: Pick<ScheduledTaskSummary, 'platform' | 'name' | 'id'>): string {
+	return task.id ? `${task.platform}#${task.id}` : `${task.platform}:${task.name}`;
 }
 
 /**
@@ -107,7 +108,8 @@ function laterIso(a: string | null | undefined, b: string | null | undefined): s
 	return Date.parse(a) >= Date.parse(b) ? a : b;
 }
 
-const taskKey = (t: { platform: string; name: string }) => `${t.platform}\u0000${t.name}`;
+/** Merge key: the app's own id when it has one (two projects can name an automation alike), else platform + name. */
+const taskKey = (t: { platform: string; name: string; id?: string }) => (t.id ? `${t.platform}\u0001${t.id}` : `${t.platform}\u0000${t.name}`);
 
 /**
  * The agent session id a session file belongs to, lowercased: the part after
@@ -129,6 +131,22 @@ export interface RunSessionInfo {
 	file: string;
 	tokens?: number | null;
 	costUsd?: number | null;
+	/** Days with activity in the session, and its automatic context compactions. */
+	activeDays?: number | null;
+	compactions?: number | null;
+}
+
+const count = (v: number | null | undefined): number | undefined => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined);
+
+/** The analysed session a session automation runs in, or undefined when it was not analysed. */
+export function runSessionOf(sessionId: string | undefined, sessions: ReadonlyMap<string, RunSessionInfo>): ScheduledTaskRunSession | undefined {
+	const session = sessionId ? sessions.get(sessionId.toLowerCase()) : undefined;
+	if (!session) { return undefined; }
+	const fields = { tokens: count(session.tokens), costUsd: count(session.costUsd), activeDays: count(session.activeDays), compactions: count(session.compactions) };
+	return {
+		sessionFile: session.file,
+		...Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined)),
+	};
 }
 
 /** Attach the analysed session (file, tokens, cost) to each run that names one. */
@@ -136,6 +154,7 @@ export function attachRunSessions(runs: readonly ScheduledTaskRun[], sessions: R
 	return runs.map(run => {
 		const session = run.sessionId ? sessions.get(run.sessionId.toLowerCase()) : undefined;
 		if (!session) { return run; }
+		if (run.sharedSession) { return { ...run, sessionFile: session.file }; }
 		return {
 			...run,
 			sessionFile: session.file,
@@ -152,6 +171,16 @@ export function failedRunCost(task: Pick<ScheduledTaskSummary, 'recentRuns'>): {
 		runs,
 		tokens: runs.reduce((sum, r) => sum + (r.tokens ?? 0), 0),
 		costUsd: runs.reduce((sum, r) => sum + (r.costUsd ?? 0), 0),
+	};
+}
+
+/** Project, latest reply and run session of a session automation; nothing for other tasks. */
+function scheduledTaskExtras(def: ScheduledTaskDefinition, sessions: ReadonlyMap<string, RunSessionInfo>): Pick<ScheduledTaskSummary, 'project' | 'lastResult' | 'runSession'> {
+	const runSession = runSessionOf(def.sessionId, sessions);
+	return {
+		...(def.project ? { project: def.project } : {}),
+		...(def.lastResult ? { lastResult: def.lastResult } : {}),
+		...(runSession ? { runSession } : {}),
 	};
 }
 
@@ -172,6 +201,7 @@ export function mergeScheduledTasks(
 		const seen = byKey.get(taskKey(def));
 		const lastRunAt = laterIso(def.lastRunAt, seen?.lastRun);
 		byKey.set(taskKey(def), {
+			...(def.id ? { id: def.id } : {}),
 			name: def.name,
 			platform: def.platform,
 			runCount: seen?.runCount ?? 0,
@@ -186,6 +216,7 @@ export function mergeScheduledTasks(
 			failedRuns: def.failedRuns,
 			recentRuns: attachRunSessions(def.recentRuns.slice(0, RECENT_RUN_LIMIT), sessions),
 			health: assessScheduledTaskHealth({ ...def, lastRunAt }, now),
+			...scheduledTaskExtras(def, sessions),
 		});
 	}
 	const rank = (t: ScheduledTaskSummary) => (isAtRisk(t) ? 0 : t.health === 'disabled' ? 2 : 1);

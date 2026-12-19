@@ -1,0 +1,254 @@
+/**
+ * The part of one long-running session that falls inside a period.
+ *
+ * Usage Analysis and the Recent Sessions list bucket a session by its last-activity day and
+ * then count the whole session into that bucket. That is right for an ordinary session, which
+ * lives a few hours, but a GitHub Copilot app Project coordinator lives for weeks: talking to
+ * it once today would put weeks of turns, tokens and cost under "Today".
+ *
+ * Hosts call these helpers **only for Project sessions** (`copilotProjects.ts`). Tokens, turns
+ * and exact cost come from the session's per-day `dailyRollups`; counters that are not kept per
+ * day (tool calls, MCP calls, modes, ...) are scaled by the period's share of the session's
+ * turns, the same interaction weighting the rollups themselves use for tokens. Duration-like and
+ * per-session shape metrics (wall time, turns per session, latency samples) are dropped from the
+ * slice: a slice is not a session, and its lifetime values would distort period averages.
+ */
+import { addModelUsage } from './statsHelpers';
+import type { DailyRollupEntry, ModelUsage, SessionFileCache, SessionUsageAnalysis } from './types';
+
+/** An inclusive range of day keys (YYYY-MM-DD); `endKey` undefined means "up to now". */
+export interface DayKeyWindow {
+	startKey: string;
+	endKey?: string;
+}
+
+/** A session restricted to a {@link DayKeyWindow}. */
+export interface SessionWindowSlice {
+	interactions: number;
+	tokens: number;
+	actualTokens: number;
+	thinkingTokens: number;
+	cachedReadTokens: number;
+	modelUsage: ModelUsage;
+	/** Sum of the in-window days' exact Copilot cost, when the session has one. */
+	exactCostDollars?: number;
+	/** Share of the session's turns inside the window (0..1). */
+	fraction: number;
+	/** Days with activity inside the window, and over the whole session. */
+	activeDays: number;
+	lifetimeActiveDays: number;
+}
+
+function inWindow(dayKey: string, window: DayKeyWindow): boolean {
+	return dayKey >= window.startKey && (window.endKey === undefined || dayKey <= window.endKey);
+}
+
+/** Whether the session keeps the per-day rollups a slice needs. */
+export function canSliceSession(sessionData: Pick<SessionFileCache, 'dailyRollups'>): boolean {
+	return !!sessionData.dailyRollups && Object.keys(sessionData.dailyRollups).length > 0;
+}
+
+/**
+ * The session's activity inside `window`, or null when it has no per-day rollups or no
+ * activity in the window. Day keys are compared as the rollups store them.
+ */
+export function sliceSessionToWindow(
+	sessionData: Pick<SessionFileCache, 'dailyRollups'>,
+	window: DayKeyWindow,
+): SessionWindowSlice | null {
+	if (!canSliceSession(sessionData)) { return null; }
+	const days = Object.entries(sessionData.dailyRollups!) as [string, DailyRollupEntry][];
+	const totalInteractions = days.reduce((sum, [, d]) => sum + (d.interactions || 0), 0);
+	const slice: SessionWindowSlice = {
+		interactions: 0, tokens: 0, actualTokens: 0, thinkingTokens: 0, cachedReadTokens: 0,
+		modelUsage: {}, fraction: 0, activeDays: 0, lifetimeActiveDays: days.length,
+	};
+	let exactCost = 0;
+	let hasExactCost = false;
+	for (const [dayKey, day] of days) {
+		if (!inWindow(dayKey, window)) { continue; }
+		slice.activeDays++;
+		slice.interactions += day.interactions || 0;
+		slice.tokens += day.tokens || 0;
+		slice.actualTokens += day.actualTokens || 0;
+		slice.thinkingTokens += day.thinkingTokens || 0;
+		slice.cachedReadTokens += day.cachedReadTokens || 0;
+		addModelUsage(slice.modelUsage, day.modelUsage || {});
+		if (typeof day.copilotExactCostDollars === 'number') {
+			exactCost += day.copilotExactCostDollars;
+			hasExactCost = true;
+		}
+	}
+	if (slice.activeDays === 0) { return null; }
+	slice.fraction = totalInteractions > 0 ? slice.interactions / totalInteractions : slice.activeDays / days.length;
+	if (hasExactCost) { slice.exactCostDollars = exactCost; }
+	return slice;
+}
+
+/** Days with activity over the session's whole life (0 when it keeps no rollups). */
+export function lifetimeActiveDays(sessionData: Pick<SessionFileCache, 'dailyRollups'>): number {
+	return sessionData.dailyRollups ? Object.keys(sessionData.dailyRollups).length : 0;
+}
+
+const scale = (value: number, fraction: number): number => Math.round(value * fraction);
+
+/**
+ * A count map scaled by `fraction`. Keys whose count rounds to zero are left out: consumers count
+ * distinct keys (tool and MCP diversity), so a zero entry would claim use the slice never had.
+ */
+function scaleCounts<T extends { [key: string]: number }>(counts: T | undefined, fraction: number, prefer?: { [key: string]: number }): T | undefined {
+	if (!counts) { return undefined; }
+	const entries = Object.entries(counts).filter((e): e is [string, number] => typeof e[1] === 'number' && Number.isFinite(e[1]));
+	// Largest-remainder rounding: the parts add up to the scaled total, as the period's own total does
+	// (ten tools used once in a 10% slice give one call to one tool, not a total of 1 over zero tools).
+	const target = scale(entries.reduce((sum, [, v]) => sum + v, 0), fraction);
+	const exact = entries.map(([key, v]) => ({ key, exact: v * fraction, n: Math.floor(v * fraction) }));
+	let remaining = target - exact.reduce((sum, e) => sum + e.n, 0);
+	// Equal remainders go first to keys `prefer` names (completions of tools that also failed).
+	const preferred = (key: string) => (prefer && Object.hasOwn(prefer, key) ? prefer[key] : 0);
+	for (const e of [...exact].sort((a, b) => (b.exact - b.n) - (a.exact - a.n) || preferred(b.key) - preferred(a.key) || a.key.localeCompare(b.key))) {
+		if (remaining <= 0) { break; }
+		e.n++;
+		remaining--;
+	}
+	const scaled: { [key: string]: number } = {};
+	for (const e of exact) { if (e.n > 0) { scaled[e.key] = e.n; } }
+	return scaled as T;
+}
+
+/**
+ * Completed and failed counts per tool (or MCP server) scaled together: completions are rounded
+ * first, preferring tools that also failed, and each tool's failures are then capped at its
+ * completions, so a failure is never left on a tool the slice shows no completed calls for.
+ */
+function scaleOutcomes(
+	completed: { [key: string]: number } | undefined, failures: { [key: string]: number } | undefined, fraction: number,
+): { completed?: { [key: string]: number }; failures?: { [key: string]: number } } {
+	const scaledCompleted = scaleCounts(completed, fraction, failures);
+	const scaledFailures = scaleCounts(failures, fraction);
+	if (!scaledFailures || !scaledCompleted) { return { completed: scaledCompleted, failures: scaledFailures }; }
+	const capped: { [key: string]: number } = {};
+	for (const [key, n] of Object.entries(scaledFailures)) {
+		const max = Object.hasOwn(scaledCompleted, key) ? scaledCompleted[key] : 0;
+		if (Math.min(n, max) > 0) { capped[key] = Math.min(n, max); }
+	}
+	return { completed: scaledCompleted, failures: capped };
+}
+
+/** Per-model efficiency counters scaled, with the per-turn latency histogram dropped like the tool latencies. */
+function scaleModelEfficiency(efficiency: NonNullable<SessionUsageAnalysis['modelEfficiency']>, fraction: number): NonNullable<SessionUsageAnalysis['modelEfficiency']> {
+	const scaled: NonNullable<SessionUsageAnalysis['modelEfficiency']> = {};
+	for (const [model, counters] of Object.entries(efficiency)) {
+		const { turnLatency: _latency, ...rest } = counters;
+		scaled[model] = scaleNumericTree(rest, fraction);
+	}
+	return scaled;
+}
+
+/** Custom-agent requests scaled; each agent's source is kept, and an agent the slice never used is left out. */
+function scaleAgentUsage(usage: NonNullable<SessionUsageAnalysis['agentUsage']>, fraction: number): NonNullable<SessionUsageAnalysis['agentUsage']> {
+	const byAgent: NonNullable<SessionUsageAnalysis['agentUsage']>['byAgent'] = {};
+	for (const [name, entry] of Object.entries(usage.byAgent)) {
+		const requests = scale(entry.requests, fraction);
+		if (requests > 0) { byAgent[name] = { ...entry, requests }; }
+	}
+	return { byAgent };
+}
+
+/** Every numeric leaf scaled by `fraction`; arrays and strings are kept as they are. */
+function scaleNumericTree<T>(value: T, fraction: number): T {
+	if (typeof value === 'number') { return scale(value, fraction) as T; }
+	if (!value || typeof value !== 'object' || Array.isArray(value)) { return value; }
+	const out: Record<string, unknown> = {};
+	for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+		out[key] = scaleNumericTree(child, fraction);
+	}
+	return out as T;
+}
+
+/**
+ * The session's usage analysis scaled to a slice holding `fraction` of its turns.
+ * Additive counters are scaled; duration, conversation-shape and latency data are dropped.
+ */
+export function scaleUsageAnalysisToSlice(analysis: SessionUsageAnalysis, fraction: number): SessionUsageAnalysis {
+	const { toolCalls, mcpTools } = analysis;
+	const toolOutcomes = scaleOutcomes(toolCalls.completedByTool, toolCalls.failuresByTool, fraction);
+	const serverOutcomes = scaleOutcomes(mcpTools.completedByServer, mcpTools.failuresByServer, fraction);
+	const scaled: SessionUsageAnalysis = {
+		...analysis,
+		toolCalls: {
+			...toolCalls,
+			total: scale(toolCalls.total, fraction),
+			byTool: scaleCounts(toolCalls.byTool, fraction)!,
+			outputTokensByTool: scaleCounts(toolCalls.outputTokensByTool, fraction),
+			completedByTool: toolOutcomes.completed,
+			failuresByTool: toolOutcomes.failures,
+			latencyByTool: undefined,
+		},
+		mcpTools: {
+			...mcpTools,
+			total: scale(mcpTools.total, fraction),
+			byServer: scaleCounts(mcpTools.byServer, fraction)!,
+			byTool: scaleCounts(mcpTools.byTool, fraction)!,
+			completedByServer: serverOutcomes.completed,
+			failuresByServer: serverOutcomes.failures,
+			latencyByServer: undefined,
+		},
+		modeUsage: scaleNumericTree(analysis.modeUsage, fraction),
+		contextReferences: scaleNumericTree(analysis.contextReferences, fraction),
+		modelSwitching: {
+			...analysis.modelSwitching,
+			standardRequests: scale(analysis.modelSwitching.standardRequests, fraction),
+			premiumRequests: scale(analysis.modelSwitching.premiumRequests, fraction),
+			unknownRequests: scale(analysis.modelSwitching.unknownRequests, fraction),
+			totalRequests: scale(analysis.modelSwitching.totalRequests, fraction),
+			lowCostRequests: scale(analysis.modelSwitching.lowCostRequests, fraction),
+			mediumCostRequests: scale(analysis.modelSwitching.mediumCostRequests, fraction),
+			highCostRequests: scale(analysis.modelSwitching.highCostRequests, fraction),
+		},
+		sessionDuration: undefined,
+		conversationPatterns: undefined,
+		// Per-event reports that cannot be cut to a period: left out of a slice rather than counted whole.
+		cacheBreakage: undefined,
+		hydraFusion: undefined,
+	};
+	if (analysis.autonomyUsage) { scaled.autonomyUsage = scaleNumericTree(analysis.autonomyUsage, fraction); }
+	if (analysis.agentUsage) { scaled.agentUsage = scaleAgentUsage(analysis.agentUsage, fraction); }
+	if (analysis.thinkingEffort) {
+		scaled.thinkingEffort = { ...analysis.thinkingEffort, byEffort: scaleCounts(analysis.thinkingEffort.byEffort, fraction)!, switchCount: scale(analysis.thinkingEffort.switchCount, fraction) };
+	}
+	if (analysis.skillCalls) { scaled.skillCalls = { ...analysis.skillCalls, total: scale(analysis.skillCalls.total, fraction), byName: scaleCounts(analysis.skillCalls.byName, fraction)! }; }
+	if (analysis.agentTypes) { scaled.agentTypes = scaleNumericTree(analysis.agentTypes, fraction); }
+	if (analysis.editScope) { scaled.editScope = scaleNumericTree(analysis.editScope, fraction); }
+	if (analysis.applyUsage) { scaled.applyUsage = scaleNumericTree(analysis.applyUsage, fraction); }
+	if (analysis.modelEfficiency) { scaled.modelEfficiency = scaleModelEfficiency(analysis.modelEfficiency, fraction); }
+	if (analysis.correctionCounts) { scaled.correctionCounts = scaleNumericTree(analysis.correctionCounts, fraction); }
+	return scaled;
+}
+
+/**
+ * A copy of `sessionData` holding only the slice: the shape every period merge already
+ * consumes, so callers can pass it where they would pass the whole session.
+ */
+export function sessionDataForSlice(sessionData: SessionFileCache, slice: SessionWindowSlice): SessionFileCache {
+	const { exactCostDollars, ...rest } = slice;
+	return {
+		...sessionData,
+		interactions: rest.interactions,
+		tokens: rest.tokens,
+		actualTokens: rest.actualTokens,
+		thinkingTokens: rest.thinkingTokens,
+		cacheReadTokens: rest.cachedReadTokens,
+		modelUsage: rest.modelUsage,
+		copilotExactCostDollars: exactCostDollars,
+		// Exact per-request debug-log totals cover the whole session; the slice relies on modelUsage.
+		debugLogInputTokens: undefined,
+		debugLogOutputTokens: undefined,
+		usageAnalysis: sessionData.usageAnalysis ? scaleUsageAnalysisToSlice(sessionData.usageAnalysis, slice.fraction) : undefined,
+		subAgentCalls: sessionData.subAgentCalls ? scale(sessionData.subAgentCalls, slice.fraction) : undefined,
+		truncationCount: sessionData.truncationCount ? scale(sessionData.truncationCount, slice.fraction) : undefined,
+		// The largest single request is a lifetime peak; a slice cannot say whether it fell inside it.
+		maxRequestInputTokens: undefined,
+		compactionCount: sessionData.compactionCount ? scale(sessionData.compactionCount, slice.fraction) : undefined,
+	};
+}

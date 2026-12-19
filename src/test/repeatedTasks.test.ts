@@ -615,6 +615,37 @@ test('buildRepeatedTaskReport: links an inventory run to its analysed session by
     assert.equal(run.costUsd, 0.12);
 });
 
+test('buildRepeatedTaskReport: the session a session automation runs in is neither clustered nor counted as a run', () => {
+    const prompt = 'scan the open dependabot pull requests and merge the green ones';
+    const sources = [
+        { file: '/home/u/.copilot/session-state/auto-1/events.jsonl', firstUserPrompt: prompt, mtime: 0, tokens: 3000, costUsd: 0.1 },
+        { file: '/home/u/.copilot/session-state/hand-1/events.jsonl', firstUserPrompt: prompt, mtime: 0 },
+    ];
+    const definitions = [{ id: 'a1', name: 'Merge green PRs', platform: 'copilot' as const, schedule: 'daily at 09:00', enabled: true, folder: null, repository: null, lastRunAt: null, totalRuns: 0, failedRuns: 0, recentRuns: [], sessionId: 'AUTO-1' }];
+    const withAutomation = buildRepeatedTaskReport(sources, { scheduledTaskDefinitions: definitions })!;
+    assert.deepEqual(withAutomation.clusters, [], 'one hand-typed session left: no repeated task');
+    assert.equal(withAutomation.sessionsScanned, 1);
+    const task = withAutomation.scheduledTasks!.find(t => t.id === 'a1')!;
+    assert.equal(task.runCount, 0, 'activity in the shared session is not a run');
+    assert.equal(task.runSession?.sessionFile, sources[0].file, 'it is still linked for cost');
+    assert.equal(buildRepeatedTaskReport(sources)!.clusters.length, 1, 'without the inventory the two prompts would cluster');
+});
+
+test('buildRepeatedTaskReportInSlices: skips automation sessions exactly like the one-go report', async () => {
+    const prompt = 'scan the open dependabot pull requests and merge the green ones';
+    const sources = [
+        { file: '/home/u/.copilot/session-state/auto-1/events.jsonl', firstUserPrompt: prompt, mtime: 0 },
+        { file: '/home/u/.copilot/session-state/hand-1/events.jsonl', firstUserPrompt: prompt, mtime: 0 },
+    ];
+    const options = {
+        now: new Date('2026-12-18T00:00:00.000Z'),
+        scheduledTaskDefinitions: [{ id: 'a1', name: 'Merge green PRs', platform: 'copilot' as const, schedule: 'daily at 09:00', enabled: true, folder: null, repository: null, lastRunAt: null, totalRuns: 0, failedRuns: 0, recentRuns: [], sessionId: 'auto-1' }],
+    };
+    const inSlices = await buildRepeatedTaskReportInSlices(sources, async () => undefined, { ...options, sliceMs: 0 });
+    assert.deepEqual(inSlices, buildRepeatedTaskReport(sources, options));
+    assert.deepEqual(inSlices!.clusters, []);
+});
+
 // ── Indexed clustering (performance) ─────────────────────────────────────────
 // Clustering looks candidate clusters up through a token index instead of scanning every cluster.
 // These pin that it produces exactly what the original full scan produced.

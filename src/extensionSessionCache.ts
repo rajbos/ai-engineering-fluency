@@ -31,7 +31,7 @@ import { isUnsafeObjectKey } from './utils/protoGuard';
  * conversion below checks every field it reads. A test keeps this equal to the extension's version,
  * so a bump there is a reminder to check the conversion and raise this too.
  */
-export const EXTENSION_SESSION_CACHE_MIN_VERSION = 92;
+export const EXTENSION_SESSION_CACHE_MIN_VERSION = 93;
 
 /** The snapshot envelope version written by CacheManager (`SNAPSHOT_SCHEMA_VERSION`). */
 export const EXTENSION_SNAPSHOT_SCHEMA_VERSION = 1;
@@ -166,6 +166,8 @@ export interface ImportedSessionParse {
 	languageUsage?: LanguageUsage;
 	usageAnalysis?: EfficiencySessionAnalysis;
 	subAgentCalls?: number;
+	/** Successful automatic context compactions (Copilot CLI); absent when none. */
+	compactionCount?: number;
 	/**
 	 * Set when the entry's view attributes can stand as they are: the extension looked up and found
 	 * the session's repository. A session it found none for is left to the desktop's own (cheap) pass,
@@ -199,6 +201,16 @@ export function dailyFractionsFromRollups(rollups: unknown, fallbackDate: Date):
 }
 
 /**
+ * Compactions as the CLI's own parse stores them: the larger of successful compactions and message
+ * truncations (most truncations happen inside a compaction), so the figure does not depend on
+ * whether the session came from this snapshot or a fresh parse.
+ */
+function importedCompactions(entry: SessionFileCache): { compactionCount?: number } {
+	const count = Math.max(isCount(entry.compactionCount) ? entry.compactionCount : 0, isCount(entry.truncationCount) ? entry.truncationCount : 0);
+	return count > 0 ? { compactionCount: count } : {};
+}
+
+/**
  * Converts a current extension entry (see {@link isExtensionEntryCurrent}) into the CLI/desktop
  * session parse, deriving the view attributes (task category, lines of code, sub-agent calls,
  * the Efficiency slice) from the entry's usage analysis through the same shared helpers the
@@ -222,6 +234,7 @@ export function convertExtensionSessionEntry(entry: SessionFileCache, lastModifi
 		...resolveSessionTaskAttribution(usageAnalysis, entry.title),
 		...sessionLocFromUsageAnalysis(usageAnalysis),
 		...(subAgentCalls > 0 ? { subAgentCalls } : {}),
+		...importedCompactions(entry),
 		usageAnalysis: toEfficiencySessionAnalysis(usageAnalysis),
 		...(entry.repositoryResolved === true && typeof entry.repository === 'string' && entry.repository ? { viewAttributesResolved: true as const } : {}),
 	};

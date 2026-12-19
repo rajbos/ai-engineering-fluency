@@ -27,7 +27,9 @@ import { mkdirPrivateSync, writePrivateTempFileSync } from './privateFsSync';
 // 21: MCP calls are keyed on one friendly name per server.
 // 22: Copilot CLI sessions launched by the Copilot desktop app are labelled 'Copilot App'.
 // 23: Visual Studio sessions report their solution folder as workspace, so they resolve a repository.
-const CACHE_VERSION = 23;
+// 24: SessionData gains compactionCount (Copilot CLI automatic context compactions) and, for
+//     oversized Copilot CLI logs, dailyInteractions (turns per day from user.message timestamps).
+const CACHE_VERSION = 24;
 
 /**
  * Maximum number of entries to keep in the cache file. Real histories reach several thousand

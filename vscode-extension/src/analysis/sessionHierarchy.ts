@@ -64,7 +64,14 @@ export async function enrichCopilotSessionHierarchy(
 	if (uuidToDetails.size === 0) { return; }
 
 	try {
-		const hierarchy = await copilotAppData.getSessionHierarchy([...uuidToDetails.keys()]);
+		const [hierarchy, projects] = await Promise.all([
+			copilotAppData.getSessionHierarchy([...uuidToDetails.keys()]),
+			copilotAppData.getProjectMemberships(),
+		]);
+		for (const [uuid, project] of projects) {
+			const details = uuidToDetails.get(uuid);
+			if (details) { details.project = project; }
+		}
 		for (const [uuid, node] of hierarchy) {
 			const details = uuidToDetails.get(uuid);
 			if (!details) { continue; }
@@ -77,11 +84,16 @@ export async function enrichCopilotSessionHierarchy(
 				details.parentInfo = ref;
 			}
 			if (node.childUuids.length > 0) {
-				details.childInfo = node.childUuids.map(cUuid => ({
-					uuid: cUuid,
-					name: node.childNames.get(cUuid) ?? cUuid,
-					sessionFile: uuidToDetails.get(cUuid)?.file,
-				} satisfies SessionRelationRef));
+				// node.childUuids is already newest first (data.db last activity).
+				details.childInfo = node.childUuids.map(cUuid => {
+					const lastActivity = node.childLastActivity?.get(cUuid) ?? uuidToDetails.get(cUuid)?.lastInteraction ?? undefined;
+					return {
+						uuid: cUuid,
+						name: node.childNames.get(cUuid) ?? cUuid,
+						sessionFile: uuidToDetails.get(cUuid)?.file,
+						...(lastActivity ? { lastActivity } : {}),
+					} satisfies SessionRelationRef;
+				});
 				details.totalChildCount = node.totalChildCount;
 			}
 		}

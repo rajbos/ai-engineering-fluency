@@ -34,6 +34,7 @@ import { last30DaysStartKey as sharedLast30DaysStartKey, lastActiveDayKey, sessi
 import { buildRepeatedTaskReport, scheduledRunOf, type RepeatedTaskSessionSource } from '../../src/repeatedTasks';
 import { automationRunName, CopilotAutomationRunsAccess, getCopilotAppDataDbPath } from '../../src/copilotAutomationRuns';
 import { readClaudeScheduledTasks } from '../../src/scheduledTaskSources';
+import { addProjectSessionToStats, attachProjectLatestChildren, buildCliCopilotProjectInsights, dailyRollupsFromCliData, emptyCopilotProjectSources, hasCopilotCliSessionId, loadCopilotProjectSources, type CliProjectStats, type CopilotProjectSources } from './copilotProjectSessions';
 import { convertExtensionSessionEntry, getExtensionSessionCacheSnapshotPaths, isExtensionEntryCurrent, readExtensionSessionCacheSnapshot, type ExtensionSessionCacheSnapshot } from '../../src/extensionSessionCache';
 import { loadCache, saveCache, disableCache, getCached, setCached, getCacheStats } from './cliCache';
 import {
@@ -590,17 +591,7 @@ export async function getSessionFileCacheForRollups(filePath: string, mtime: num
 	if (!data) { throw new Error(`could not parse session ${filePath}`); }
 	const { analysis, failed } = await analyzeSessionUsageShared(filePath, { mtimeMs: mtime, size });
 	const interactions = Math.max(0, data.interactions);
-	const dailyRollups: Record<string, DailyRollupEntry> = {};
-	for (const [dayKey, fraction] of Object.entries(data.dailyFractions)) {
-		if (!(fraction > 0)) { continue; }
-		dailyRollups[dayKey] = {
-			tokens: Math.round(data.tokens * fraction),
-			actualTokens: Math.round(data.actualTokens * fraction),
-			thinkingTokens: Math.round(data.thinkingTokens * fraction),
-			interactions: Math.max(1, Math.round(Math.max(1, interactions) * fraction)),
-			modelUsage: scaleModelUsage(data.modelUsage, fraction),
-		};
-	}
+	const dailyRollups = dailyRollupsFromCliData(data);
 	return {
 		tokens: data.tokens,
 		interactions,
@@ -849,6 +840,11 @@ export interface UsageAnalysisOptions {
 	 * Defaults to reading ~/.copilot/data.db and the Claude desktop app's data; tests pass a stub.
 	 */
 	loadScheduledTaskSources?: () => Promise<ScheduledTaskSources>;
+	/**
+	 * GitHub Copilot app Projects (session memberships and records) from ~/.copilot/data.db.
+	 * Project sessions are counted per period from their daily attribution; tests pass a stub.
+	 */
+	loadCopilotProjectSources?: () => Promise<CopilotProjectSources>;
 }
 
 /**
@@ -882,6 +878,19 @@ export async function calculateUsageAnalysisStats(sessionFiles: string[], option
 	const { automationRuns, definitions: scheduledTaskDefinitions } = options.includeRepeatedTasks
 		? await (options.loadScheduledTaskSources ?? loadScheduledTaskSources)()
 		: { automationRuns: new Map<string, string>(), definitions: [] };
+	// data.db is only read when a Copilot CLI session is in the set: only those can be Project sessions.
+	const projectSources = await (options.loadCopilotProjectSources ?? (sessionFiles.some(hasCopilotCliSessionId) ? loadCopilotProjectSources : emptyCopilotProjectSources))();
+	const projectStats: CliProjectStats = {
+		sources: projectSources,
+		sessionsById: new Map(),
+		periods: {
+			today: { period: todayPeriod, window: { startKey: todayKey, endKey: todayKey } },
+			last30Days: { period: last30DaysPeriod, window: { startKey: last30DaysKey } },
+			month: { period: monthPeriod, window: { startKey: monthKey } },
+			lastMonth: { period: lastMonthPeriod, window: { startKey: lastMonthKey, endKey: toLocalDayKey(new Date(now.getFullYear(), now.getMonth(), 0)) } },
+		},
+		todaySessions, recentSessionItems, multiAgentRows, delegationDayKeys,
+	};
 
 	for (const file of sessionFiles) {
 		try {
@@ -918,8 +927,16 @@ export async function calculateUsageAnalysisStats(sessionFiles: string[], option
 				const runData = data;
 				if (runData) {
 					repeatedTaskSource.tokens = runData.tokens;
-					repeatedTaskSource.costUsd = calculateEstimatedCost(runData.modelUsage, modelPricing);
+					// Exact Copilot billing when the session has it, like every other cost of the same session.
+					repeatedTaskSource.costUsd = runData.copilotNanoAiu > 0 ? runData.copilotNanoAiu * NANO_AIU_TO_DOLLARS : calculateEstimatedCost(runData.modelUsage, modelPricing);
+					repeatedTaskSource.activeDays = Object.values(runData.dailyFractions).filter(f => f > 0).length;
+					repeatedTaskSource.compactions = runData.compactionCount ?? 0;
 				}
+			}
+			// A Copilot app Project session (coordinator or child) lives for weeks: count each period
+			// only its own days, so one project does not put its whole life under "Today".
+			if (data && addProjectSessionToStats({ file, data, analysis, dayKey, lastActivity: activeAt.toISOString(), editor: getEditorSourceFromPath(file) }, projectStats, modelPricing)) {
+				continue;
 			}
 			if (data && data.interactions > 0) {
 				let inputTokens = 0, outputTokens = 0, cachedTokens = 0;
@@ -979,6 +996,8 @@ export async function calculateUsageAnalysisStats(sessionFiles: string[], option
 		}
 	}
 
+	await attachProjectLatestChildren(projectStats);
+
 	// Multi-agent parent sessions for the last-30-days period plus the daily Agentic trend,
 	// from the same shared MultiAgentSource list the extension uses (Hermes state.db, Vibe
 	// meta.json). Optional enrichment — errors are suppressed.
@@ -1010,8 +1029,13 @@ export async function calculateUsageAnalysisStats(sessionFiles: string[], option
 		todaySessions: todaySessions.sort((a, b) => b.interactions - a.interactions),
 		recentSessions: buildRecentSessionBuckets(recentSessionItems, now),
 		...(agenticDailyTrend ? { agenticDailyTrend } : {}),
+		...withCopilotProjects(buildCliCopilotProjectInsights(projectSources, projectStats.sessionsById, modelPricing, now, projectStats.childFiles)),
 		...(options.includeRepeatedTasks ? { repeatedTasks: buildRepeatedTaskReport(repeatedTaskSources, { scheduledTaskDefinitions }) } : {}),
 	};
+}
+
+function withCopilotProjects(copilotProjects: UsageAnalysisStats['copilotProjects']): Pick<UsageAnalysisStats, 'copilotProjects'> {
+	return copilotProjects && copilotProjects.length > 0 ? { copilotProjects } : {};
 }
 
 /** Adapter lookups a SessionActivityLookup uses; injectable for tests. */

@@ -136,3 +136,34 @@ test('sanitizeScheduledTask: keeps a run\'s session link, tokens and cost; drops
 	] })!;
 	assert.deepEqual(t.recentRuns, [{ at: 'x', ok: false, sessionId: 's', sessionFile: 'f', tokens: 12, costUsd: 0.5 }, { at: 'y', ok: false }]);
 });
+
+test('scheduledAutomations: a session automation shows its project, latest reply and run session cost with an open button', () => {
+	const sweep = task({
+		name: 'Nightly dependency PR sweep', platform: 'copilot', project: 'Checkout <platform>', lastResult: 'Nothing new.',
+		runSession: { sessionFile: '/s/auto/events.jsonl', tokens: 3_900_000, costUsd: 0.27, activeDays: 9, compactions: 1 },
+	});
+	const section = render([sweep, task()]).getElementById(SCHEDULED_AUTOMATIONS_SECTION_ID)!;
+	const headers = Array.from(section.querySelectorAll('thead th')).map(th => th.textContent!.trim());
+	assert.ok(headers.some(h => h.startsWith('Project')));
+	assert.ok(headers.some(h => h.startsWith('Session cost')));
+	const text = section.textContent ?? '';
+	assert.match(text, /Checkout <platform>/, 'project name shown (escaped in markup)');
+	assert.ok(!section.innerHTML.includes('Checkout <platform>'));
+	assert.match(text, /\$0\.27/);
+	assert.match(section.innerHTML, /used on 9 days/);
+	assert.match(section.innerHTML, /Latest run replied: Nothing new\./);
+	assert.ok(section.querySelector('button.scheduled-automation-open-session[data-file="/s/auto/events.jsonl"]'));
+});
+
+test('scheduledAutomations: the Project and Session cost columns stay hidden without session automations', () => {
+	const headers = Array.from(render([task()]).querySelectorAll('thead th')).map(th => th.textContent!.trim());
+	assert.ok(!headers.some(h => h.startsWith('Project') || h.startsWith('Session cost')));
+});
+
+test('sanitizeScheduledTask: keeps project, latest reply and a well-formed run session only', () => {
+	const t = sanitizeScheduledTask({ ...task(), project: 'P', lastResult: 'ok', runSession: { sessionFile: '/f', tokens: 5, costUsd: -1 } })!;
+	assert.equal(t.project, 'P');
+	assert.equal(t.lastResult, 'ok');
+	assert.deepEqual(t.runSession, { sessionFile: '/f', tokens: 5 });
+	assert.equal(sanitizeScheduledTask({ ...task(), runSession: { tokens: 5 } })!.runSession, undefined);
+});

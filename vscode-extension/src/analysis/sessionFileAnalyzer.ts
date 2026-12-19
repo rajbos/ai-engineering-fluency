@@ -85,7 +85,7 @@ type SessionMeta = {
 };
 type TokenResult = {
 	tokens: number; thinkingTokens?: number; actualTokens?: number; cacheReadTokens?: number; copilotNanoAiu?: number;
-	truncationCount?: number; messagesRemovedByTruncation?: number; maxRequestInputTokens?: number; contextTier?: string;
+	truncationCount?: number; messagesRemovedByTruncation?: number; compactionCount?: number; maxRequestInputTokens?: number; contextTier?: string;
 };
 
 export function toUsageAnalysisDeps(deps: SessionAnalyzerDeps): UsageAnalysisDeps {
@@ -407,7 +407,7 @@ export function estimateTokensFromJsonSession(deps: SessionAnalyzerDeps, session
 	return { tokens: totalInputTokens + totalOutputTokens + totalThinkingTokens, thinkingTokens: totalThinkingTokens, actualTokens: totalActualTokens };
 }
 
-export async function estimateTokensFromSession(deps: SessionAnalyzerDeps, sessionFilePath: string, preloadedContent?: string, preloadedParsedJson?: any): Promise<{ tokens: number; thinkingTokens: number; actualTokens: number; cacheReadTokens?: number; copilotNanoAiu?: number; truncationCount?: number; messagesRemovedByTruncation?: number; maxRequestInputTokens?: number; contextTier?: string }> {
+export async function estimateTokensFromSession(deps: SessionAnalyzerDeps, sessionFilePath: string, preloadedContent?: string, preloadedParsedJson?: any): Promise<{ tokens: number; thinkingTokens: number; actualTokens: number; cacheReadTokens?: number; copilotNanoAiu?: number; truncationCount?: number; messagesRemovedByTruncation?: number; compactionCount?: number; maxRequestInputTokens?: number; contextTier?: string }> {
 	try {
 		const eco = findEcosystem(deps, sessionFilePath);
 		if (eco) { return eco.getTokens(sessionFilePath); }
@@ -759,6 +759,7 @@ function buildOptionalSessionFields(
 		dailyRollups: Object.keys(dailyRollups).length > 0 ? dailyRollups : undefined,
 		...(copilotExactCostDollars !== undefined ? { copilotExactCostDollars } : {}),
 		...(tokenResult.truncationCount ? { truncationCount: tokenResult.truncationCount, messagesRemovedByTruncation: tokenResult.messagesRemovedByTruncation } : {}),
+		...(tokenResult.compactionCount ? { compactionCount: tokenResult.compactionCount } : {}),
 		...buildContextTierFields(tokenResult, debugLogTokens),
 		...sessionLocFromUsageAnalysis(usageAnalysis),
 	};

@@ -364,7 +364,7 @@ const TOP_LEVEL_PRINTED = [
     'usageAnalysis', 'taskCategory', 'taskCategoryShares', 'firstInteraction',
     'lastInteraction', 'repositoryResolved', 'thinkingTokens', 'actualTokens',
     'cacheReadTokens', 'modelTurns', 'debugLogInputTokens', 'debugLogOutputTokens',
-    'debugLogChecked', 'subAgentCalls', 'copilotExactCostDollars', 'truncationCount',
+    'debugLogChecked', 'subAgentCalls', 'copilotExactCostDollars', 'truncationCount', 'compactionCount',
     'messagesRemovedByTruncation', 'maxRequestInputTokens', 'contextTier',
     'dailyRollups', 'linesAdded', 'linesRemoved'
 ];

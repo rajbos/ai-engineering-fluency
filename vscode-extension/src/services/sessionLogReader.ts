@@ -6,6 +6,9 @@ import * as fs from 'fs';
 import { isJetBrainsSessionPath } from '../../../src/adapters/adapterPredicates';
 import { getPricingSourceForEditor } from '../../../src/chartDataBuilder';
 import { getEcosystemDisplayName, type IEcosystemAdapter } from '../../../src/ecosystemAdapter';
+import { lifetimeActiveDays } from '../../../src/sessionWindowSlice';
+import { extractCopilotCliSessionId } from '../../../src/copilotCliOtel';
+import type { CopilotAppDataAccess } from '../copilotAppData';
 import {
 	analyzeHydraFusionSession,
 	type HydraFusionSummary,
@@ -58,6 +61,8 @@ export interface SessionLogReaderHost {
 	isJsonlContent(content: string): boolean;
 	isUuidPointerFile(content: string): boolean;
 	estimateTokensFromText(text: string, model?: string): number;
+	/** Copilot app data.db access, for a session's Project membership when Diagnostics has not loaded it yet. */
+	readonly copilotAppData?: Pick<CopilotAppDataAccess, 'getProjectMemberships'>;
 }
 
 export class SessionLogReader {
@@ -71,7 +76,7 @@ export class SessionLogReader {
 		// hierarchy data (parentInfo, childInfo) populated by analysis/sessionHierarchy.ts
 		// during the background load.
 		const cached = this.host.diagnosticsPanel.diagnosticsCachedFiles.find(f => f.file === sessionFile);
-		const details = cached ?? await this.host.getSessionFileDetails(sessionFile);
+		const details = await this.withProjectMembership(cached ?? await this.host.getSessionFileDetails(sessionFile));
 		let subAgentsStarted: number | undefined;
 		let hydraFusion: HydraFusionSummary | undefined;
 		let turns: ChatTurn[] = [];
@@ -155,9 +160,27 @@ export class SessionLogReader {
 			...(editorNote ? { editorNote } : {}),
 			...(details.parentInfo ? { parentInfo: details.parentInfo } : {}),
 			...(details.childInfo ? { childInfo: details.childInfo, totalChildCount: details.totalChildCount } : {}),
+			// Adapter-built sessions (session-store.db#...) pass no cache here, so read it for the day count.
+			...(details.project ? { project: details.project, activeDays: lifetimeActiveDays(sessionCache ?? this.host.getCachedSessionData(details.file) ?? {}) || undefined } : {}),
 			...(extras.hydraFusion ? { hydraFusion: extras.hydraFusion } : {}),
 			...this.buildLogDataCacheFields(sessionCache, extras.subAgentsStarted ?? ((details.totalChildCount ?? 0) > 0 ? details.totalChildCount : undefined)),
 		};
+	}
+
+	/**
+	 * The session's Project membership, looked up in data.db when the Diagnostics scan has not set it
+	 * (a session opened from Usage Analysis before that scan, or outside its window).
+	 */
+	private async withProjectMembership(details: SessionFileDetails): Promise<SessionFileDetails> {
+		if (details.project || !this.host.copilotAppData) { return details; }
+		const uuid = extractCopilotCliSessionId(details.file);
+		if (!uuid) { return details; }
+		try {
+			const project = (await this.host.copilotAppData.getProjectMemberships()).get(uuid);
+			return project ? { ...details, project } : details;
+		} catch {
+			return details;
+		}
 	}
 
 	private buildLogDataCacheFields(sessionCache: SessionFileCache | null | undefined, subAgentsStarted?: number): Partial<SessionLogData> {

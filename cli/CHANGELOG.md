@@ -8,6 +8,9 @@ All notable changes to the CLI (@rajbos/ai-engineering-fluency) will be document
 - `efficiency --json` prints the Efficiency view payload (cost and behavior per model, editor and week), built by the same shared code as the VS Code extension. The Visual Studio extension uses it for its new Efficiency view
 
 ### Bug Fixes
+- `usage-analysis` counts a GitHub Copilot app project session (coordinator or child) only for the days inside each period, instead of its whole lifetime under the day it was last used, and adds a `copilotProjects` list (active days, tokens, cost, compactions, children, latest child)
+- `usage-analysis --repeated-tasks` lists the GitHub Copilot app's current automations (`session_automations`) under scheduled tasks, with their project, last reply and the cost of the session they run in
+- Copilot CLI sessions count their automatic context compactions (`session.compaction_complete`); sessions are re-parsed once after the update
 - `usage`, `stats` and the other commands label sessions started from the GitHub Copilot app as **Copilot App** instead of **Copilot CLI**, as the VS Code extension already did, including chat-only sessions kept in `session-store.db`
 
 ## [0.9.0] - 2026-12-12
