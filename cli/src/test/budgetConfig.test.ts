@@ -100,7 +100,7 @@ test('a pre-rename ~/.copilot-token-tracker/cli-config.json is picked up from ~/
 	process.env.HOME = home;
 	process.env.USERPROFILE = home;
 	try {
-		const { resetDataDirMigrationForTests } = await import('../../../src/dataDir');
+		const { resetDataDirMigrationForTests } = await import('../dataDir');
 		resetDataDirMigrationForTests();
 		const legacy = path.join(home, '.copilot-token-tracker');
 		fs.mkdirSync(legacy, { recursive: true });

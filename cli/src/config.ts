@@ -1,6 +1,6 @@
 /**
  * The CLI's own config file: ~/.ai-engineering-fluency/cli-config.json (issue #2804). An existing
- * ~/.copilot-token-tracker/cli-config.json is copied over on first use (src/dataDir.ts).
+ * ~/.copilot-token-tracker/cli-config.json is copied over on first use (cli/src/dataDir.ts).
  *
  * Holds the settings that have no command-line flag of their own — today the per-user
  * budget (monthly token and/or cost limit plus alert thresholds), consumed by `usage`,
@@ -14,7 +14,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type { BudgetConfig } from '../../src/budgets';
-import { getDataDir } from '../../src/dataDir';
+import { getDataDir } from './dataDir';
 import { writeFileAtomic } from './cliCache';
 import { mkdirPrivateSync } from './privateFsSync';
 

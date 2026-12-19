@@ -3,13 +3,13 @@
  * Stores parsed SessionData on disk so subsequent runs skip unchanged files.
  *
  * Cache file: ~/.ai-engineering-fluency/cli-cache.json (migrated from ~/.copilot-token-tracker/,
- * see src/dataDir.ts)
+ * see cli/src/dataDir.ts)
  */
 import * as fs from 'fs';
 import * as path from 'path';
 import type { SessionData } from './helpers';
 import { CliCachePolicy } from '../../src/cachePolicy';
-import { getDataDir } from '../../src/dataDir';
+import { getDataDir } from './dataDir';
 import { mkdirPrivateSync, writePrivateTempFileSync } from './privateFsSync';
 
 /** Bump this when the SessionData shape changes to force a full re-parse. */

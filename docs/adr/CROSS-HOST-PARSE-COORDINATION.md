@@ -93,8 +93,8 @@ entries as cache hits and parses only what changed since.
 ### 4. Lock location after the rename
 
 **Update (2026-12-19).** The product rename moved the per-user data folder from
-`~/.copilot-token-tracker/` to `~/.ai-engineering-fluency/` (`src/dataDir.ts`). The CLI and
-desktop copy the old folder's files across once (config, caches, search index), never
+`~/.copilot-token-tracker/` to `~/.ai-engineering-fluency/` (names in `src/dataDir.ts`). The CLI and
+desktop (`cli/src/dataDir.ts`) copy the old folder's files across once (config, caches, search index), never
 overwriting a newer file, and leave the old folder in place for hosts on older versions.
 
 The lock directory is the exception: it **stays at `~/.copilot-token-tracker/locks/`**
@@ -166,5 +166,5 @@ does not read the desktop's cache.
 
 `CacheManager` coordinates across hosts only when `deps.machineLockDir` is set. The extension
 sets it; tests do not, so they never touch the real `~/.copilot-token-tracker/locks`.
-- `src/test/dataDir.test.ts` covers the data-folder migration (legacy only, both, neither) and
-  that `locks/` is never copied.
+- `cli/src/test/dataDir.test.ts` covers the data-folder migration (legacy only, both, neither)
+  and that `locks/` is never copied; `src/test/dataDir.test.ts` pins the lock path.

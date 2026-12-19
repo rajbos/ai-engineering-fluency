@@ -23,7 +23,7 @@ import { discoverSessionFiles, calculateDetailedStats, formatTokens } from '../h
 import { writeFileAtomic } from '../cliCache';
 import { mkdirPrivateSync } from '../privateFsSync';
 import { getBudgetConfig } from '../config';
-import { getDataDir } from '../../../src/dataDir';
+import { getDataDir } from '../dataDir';
 import { computeBudgetStatus, formatBudgetProgress, type BudgetStatus } from '../../../src/budgets';
 
 const SEGMENT_CACHE_DIR = getDataDir();
