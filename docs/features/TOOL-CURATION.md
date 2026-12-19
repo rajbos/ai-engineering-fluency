@@ -124,5 +124,5 @@ Results are surfaced through:
 ```bash
 ai-engineering-fluency curation
 ai-engineering-fluency curation --json          # machine-readable output
-ai-engineering-fluency curation --days 7        # use 7-day window
+ai-engineering-fluency curation --window 7      # use 7-day window
 ```
