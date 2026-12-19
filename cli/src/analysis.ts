@@ -5,7 +5,7 @@
  * touching the filesystem, ecosystem registry, or cache.  All I/O-heavy and
  * bootstrap-dependent logic lives in helpers.ts.
  */
-import { calculateEstimatedCost } from '../../src/tokenEstimation';
+import { calculateEstimatedCost, NANO_AIU_TO_DOLLARS } from '../../src/tokenEstimation';
 import { addModelUsage, accumulateCopilotCost, scaleModelUsage, type CopilotCostAccumulator } from '../../src/statsHelpers';
 import { sessionCountsAsSession } from '../../src/sessionCounting';
 import { normalizePathForComparison, isCopilotAppSessionFile, detectClaudeCodeEditorVariant, detectRelocatedAgentHomeFromPath, detectVibeSessionEditorVariant, getRepoDisplayName } from '../../src/workspaceHelpers';
@@ -225,16 +225,43 @@ export function createEmptyPeriodStats(): PeriodStats {
 export interface PeriodAggregationOptions {
 	/** Matching daily rollups for dated model attribution and Copilot charges. */
 	dailyRollups?: Record<string, DailyRollupEntry>;
-	/** Use the dated rollups for model maps instead of proportional scaling. */
+	/** Use dated rollups for token counters and model maps instead of proportional scaling. */
 	useDailyModelUsage?: boolean;
 	/** Accumulate exact and estimated Copilot-only charges for this period. */
 	copilotCostAccumulator?: CopilotCostAccumulator;
 }
 
-function sumDailyRollupModelUsage(rollups: Record<string, DailyRollupEntry>): ModelUsage {
-	const result: ModelUsage = {};
-	for (const day of Object.values(rollups)) { addModelUsage(result, day.modelUsage); }
-	return result;
+interface DailyRollupTotals {
+	tokens: number;
+	estimatedTokens: number;
+	actualTokens: number;
+	thinkingTokens: number;
+	interactions: number;
+	estimatedTokensWithActual: number;
+	modelUsage: ModelUsage;
+}
+
+function hasDailyRollups(rollups: Record<string, DailyRollupEntry> | undefined): rollups is Record<string, DailyRollupEntry> {
+	return !!rollups && Object.keys(rollups).length > 0;
+}
+
+function sumDailyRollupTotals(rollups: Record<string, DailyRollupEntry>): DailyRollupTotals {
+	const totals: DailyRollupTotals = {
+		tokens: 0, estimatedTokens: 0, actualTokens: 0, thinkingTokens: 0,
+		interactions: 0, estimatedTokensWithActual: 0, modelUsage: {},
+	};
+	for (const day of Object.values(rollups)) {
+		const estimated = day.tokens;
+		const actual = day.actualTokens;
+		totals.tokens += actual > 0 ? actual : estimated;
+		totals.estimatedTokens += estimated;
+		totals.actualTokens += actual;
+		totals.thinkingTokens += day.thinkingTokens;
+		totals.interactions += day.interactions;
+		if (actual > 0) { totals.estimatedTokensWithActual += estimated; }
+		addModelUsage(totals.modelUsage, day.modelUsage);
+	}
+	return totals;
 }
 
 /**
@@ -243,23 +270,28 @@ function sumDailyRollupModelUsage(rollups: Record<string, DailyRollupEntry>): Mo
  * otherwise turns are split by `fraction` like everything else.
  */
 export function aggregateIntoPeriod(period: PeriodStats, data: SessionData, fraction: number, periodInteractions?: number, options?: PeriodAggregationOptions): void {
-	const displayTok = Math.round(effectiveTokens(data) * fraction);
-	const thinkingTok = Math.round(data.thinkingTokens * fraction);
-	const actualTok = Math.round(data.actualTokens * fraction);
+	const dailyRollups = options?.dailyRollups;
+	const rollupTotals = options?.useDailyModelUsage && hasDailyRollups(dailyRollups)
+		? sumDailyRollupTotals(dailyRollups)
+		: undefined;
+	const displayTok = rollupTotals?.tokens ?? Math.round(effectiveTokens(data) * fraction);
+	const thinkingTok = rollupTotals?.thinkingTokens ?? Math.round(data.thinkingTokens * fraction);
+	const actualTok = rollupTotals?.actualTokens ?? Math.round(data.actualTokens * fraction);
+	const estimatedTok = rollupTotals?.estimatedTokens ?? Math.round(data.tokens * fraction);
 
 	period.tokens += displayTok;
 	period.thinkingTokens += thinkingTok;
-	period.estimatedTokens += Math.round(data.tokens * fraction);
+	period.estimatedTokens += estimatedTok;
 	period.actualTokens += actualTok;
 	// A sub-agent transcript adds its tokens but is folded into its parent session, not counted as one.
 	const countsAsSession = sessionCountsAsSession({ tokens: effectiveTokens(data), interactions: data.interactions, file: data.file });
 	if (countsAsSession) { period.sessions++; }
-	if (actualTok > 0) { period.estimatedTokensWithActual = (period.estimatedTokensWithActual ?? 0) + Math.round(data.tokens * fraction); }
+	if (rollupTotals ? rollupTotals.estimatedTokensWithActual > 0 : actualTok > 0) {
+		period.estimatedTokensWithActual = (period.estimatedTokensWithActual ?? 0) + (rollupTotals?.estimatedTokensWithActual ?? estimatedTok);
+	}
 	if ((data.subAgentCalls ?? 0) > 0) { period.subAgentSessions = (period.subAgentSessions ?? 0) + 1; }
 
-	const modelUsage = options?.useDailyModelUsage && options.dailyRollups
-		? sumDailyRollupModelUsage(options.dailyRollups)
-		: scaleModelUsage(data.modelUsage, fraction);
+	const modelUsage = rollupTotals?.modelUsage ?? scaleModelUsage(data.modelUsage, fraction);
 	addModelUsage(period.modelUsage, modelUsage);
 
 	// Track per-editor model usage for billing-group cost breakdown
@@ -268,15 +300,24 @@ export function aggregateIntoPeriod(period: PeriodStats, data: SessionData, frac
 	if (!period.editorModelUsage[editor]) { period.editorModelUsage[editor] = {}; }
 	addModelUsage(period.editorModelUsage[editor], modelUsage);
 
-	if (options?.copilotCostAccumulator && options.dailyRollups) {
-		for (const day of Object.values(options.dailyRollups)) {
-			accumulateCopilotCost(options.copilotCostAccumulator, data.editorSource, day.modelUsage, day.copilotExactCostDollars);
+	const copilotAccumulator = options?.copilotCostAccumulator;
+	if (copilotAccumulator) {
+		if (hasDailyRollups(dailyRollups)) {
+			for (const day of Object.values(dailyRollups)) {
+				accumulateCopilotCost(copilotAccumulator, editor, day.modelUsage, day.copilotExactCostDollars);
+			}
+		} else {
+			const exactCostDollars = data.copilotNanoAiu > 0 ? data.copilotNanoAiu * NANO_AIU_TO_DOLLARS : undefined;
+			accumulateCopilotCost(
+				copilotAccumulator, editor, scaleModelUsage(data.modelUsage, fraction),
+				exactCostDollars === undefined ? undefined : exactCostDollars * fraction,
+			);
 		}
 	}
 
-	// Track interactions proportionally for the running average
+	// Use counted turns when supplied, otherwise the matching rollups, then the proportional split.
 	if (countsAsSession) {
-		const interactions = periodInteractions ?? Math.round(data.interactions * fraction);
+		const interactions = periodInteractions ?? rollupTotals?.interactions ?? Math.round(data.interactions * fraction);
 		const totalInteractions = period.avgInteractionsPerSession * (period.sessions - 1) + interactions;
 		period.avgInteractionsPerSession = period.sessions > 0 ? totalInteractions / period.sessions : 0;
 	}

@@ -759,9 +759,11 @@ export async function calculateDetailedStats(
 			? Object.entries(data.dailyInteractions).reduce((sum, [dateKey, n]) => sum + (inPeriod(dateKey) ? n : 0), 0)
 			: undefined;
 		const aggregatePeriod = (period: PeriodStats, periodKey: keyof typeof periods, fraction: number, inPeriod: (dateKey: string) => boolean): void => {
-			if (fraction <= 0) { return; }
+			const periodRollups = rollupsWhere(inPeriod);
+			const hasDatedRollups = dated && Object.keys(periodRollups).length > 0;
+			if (fraction <= 0 && !hasDatedRollups) { return; }
 			aggregateIntoPeriod(period, data, fraction, turnsWhere(inPeriod), {
-				dailyRollups: rollupsWhere(inPeriod),
+				dailyRollups: periodRollups,
 				useDailyModelUsage: dated,
 				copilotCostAccumulator: copilotPeriods[periodKey],
 			});

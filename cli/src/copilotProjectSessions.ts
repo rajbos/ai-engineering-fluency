@@ -77,7 +77,7 @@ export function dailyRollupsFromCliDataWithSource(
 	data: CliDailyRollupInput,
 	exactCostDollars?: number,
 ): CliDailyRollupResult {
-	if (data.dailyRollups) {
+	if (data.dailyRollups && Object.keys(data.dailyRollups).length > 0) {
 		const imported = data.dailyRollups;
 		const hasExactCharges = Object.values(imported).some(day => day.copilotExactCostDollars !== undefined);
 		if (exactCostDollars === undefined || hasExactCharges) {

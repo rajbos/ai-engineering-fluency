@@ -144,6 +144,27 @@ test('an entry is current only for the same size and mtime (to the millisecond),
 	assert.equal(isExtensionEntryCurrent([], stat), false);
 });
 
+test('daily rollups are validated before an entry is accepted or converted', () => {
+	const stat = { mtimeMs: 1_790_000_000_123.4567, size: 2048 };
+	const validRollup = entry().dailyRollups!['2026-11-01'];
+	const invalidRollups: unknown[] = [
+		{ 'not-a-day': validRollup },
+		{ '2026-11-01': null },
+		{ '2026-11-01': { ...validRollup, tokens: 'many' } },
+		{ '2026-11-01': { ...validRollup, modelUsage: { 'gpt-5': null } } },
+	];
+	for (const dailyRollups of invalidRollups) {
+		assert.equal(isExtensionEntryCurrent({ ...entry(), dailyRollups }, stat), false, JSON.stringify(dailyRollups));
+	}
+
+	const malformed = { ...entry(), dailyRollups: { '2026-11-01': null } } as unknown as SessionFileCache;
+	const malformedData = convertExtensionSessionEntry(malformed, new Date(2026, 10, 20, 12)).data;
+	assert.equal(malformedData.dailyRollups, undefined);
+	const emptyData = convertExtensionSessionEntry(entry({ dailyRollups: {} }), new Date(2026, 10, 20, 12)).data;
+	assert.equal(emptyData.dailyRollups, undefined);
+	assert.deepEqual(emptyData.dailyFractions, { '2026-11-20': 1 });
+});
+
 test('day fractions come from the per-day token split, else interactions, else the file\'s day', () => {
 	const fallback = new Date(2026, 10, 20, 12);
 	assert.deepEqual(dailyFractionsFromRollups(entry().dailyRollups, fallback), { '2026-11-01': 1 / 3, '2026-11-02': 2 / 3 });

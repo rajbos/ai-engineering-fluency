@@ -73,6 +73,39 @@ export function getExtensionOtelIndexSnapshotPaths(env: ExtensionStorageEnv): st
 
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/;
+const OPTIONAL_MODEL_COUNTS = ['cachedReadTokens', 'cacheCreationTokens', 'cacheCreation1hTokens', 'thinkingTokens', 'sessions'] as const;
+
+function isModelUsageEntry(value: unknown, allowAutoRouting = true): boolean {
+	if (!isRecord(value) || !isCount(value.inputTokens) || !isCount(value.outputTokens)) { return false; }
+	for (const field of OPTIONAL_MODEL_COUNTS) {
+		if (value[field] !== undefined && !isCount(value[field])) { return false; }
+	}
+	if (value.autoRouting !== undefined) {
+		return allowAutoRouting && isModelUsageEntry(value.autoRouting, false);
+	}
+	return true;
+}
+
+function isModelUsage(value: unknown): value is ModelUsage {
+	return isRecord(value) && Object.entries(value).every(([model, usage]) =>
+		!isUnsafeObjectKey(model) && isModelUsageEntry(usage));
+}
+
+function isDailyRollupEntry(value: unknown): value is DailyRollupEntry {
+	if (!isRecord(value) || !isCount(value.tokens) || !isCount(value.actualTokens)
+		|| !isCount(value.thinkingTokens) || !isCount(value.interactions) || !isModelUsage(value.modelUsage)) {
+		return false;
+	}
+	return (value.cachedReadTokens === undefined || isCount(value.cachedReadTokens))
+		&& (value.copilotExactCostDollars === undefined || isCount(value.copilotExactCostDollars));
+}
+
+/** Validate the dated data before it is cached or consumed; an empty map is valid but means no dated split. */
+function isValidDailyRollups(value: unknown): value is Record<string, DailyRollupEntry> | undefined {
+	return value === undefined || (isRecord(value) && Object.entries(value).every(([day, rollup]) =>
+		DAY_KEY.test(day) && isDailyRollupEntry(rollup)));
+}
 
 /** A snapshot that passed the envelope checks. */
 export interface ExtensionSessionCacheSnapshot {
@@ -146,7 +179,8 @@ export function isExtensionEntryCurrent(entry: unknown, stat: { mtimeMs: number;
 	if (!isRecord(entry) || entry.detailsOnly) { return false; }
 	if (typeof entry.mtime !== 'number' || typeof entry.size !== 'number') { return false; }
 	if (entry.size !== stat.size || Math.abs(entry.mtime - stat.mtimeMs) >= 1) { return false; }
-	return isCount(entry.tokens) && isCount(entry.interactions) && isRecord(entry.modelUsage) && isRecord(entry.usageAnalysis);
+	return isCount(entry.tokens) && isCount(entry.interactions) && isRecord(entry.modelUsage)
+		&& isRecord(entry.usageAnalysis) && isValidDailyRollups(entry.dailyRollups);
 }
 
 /**
@@ -224,9 +258,10 @@ function importedCompactions(entry: SessionFileCache): { compactionCount?: numbe
 export function convertExtensionSessionEntry(entry: SessionFileCache, lastModified: Date): { data: ImportedSessionParse; usageAnalysis: SessionUsageAnalysis } {
 	const usageAnalysis = entry.usageAnalysis as SessionUsageAnalysis;
 	const actualTokens = isCount(entry.actualTokens) ? entry.actualTokens : 0;
+	const dailyRollups = isValidDailyRollups(entry.dailyRollups) ? entry.dailyRollups : undefined;
 	const exactCostDollars = isCount(entry.copilotExactCostDollars)
 		? entry.copilotExactCostDollars
-		: Object.values(entry.dailyRollups ?? {}).reduce((sum, day) => sum + (isCount(day.copilotExactCostDollars) ? day.copilotExactCostDollars : 0), 0);
+		: Object.values(dailyRollups ?? {}).reduce((sum, day) => sum + (isCount(day.copilotExactCostDollars) ? day.copilotExactCostDollars : 0), 0);
 	const nanoAiu = exactCostDollars > 0 ? Math.round(exactCostDollars / NANO_AIU_TO_DOLLARS) : 0;
 	const subAgentCalls = countSessionSubAgentCalls(usageAnalysis);
 	const data: ImportedSessionParse = {
@@ -237,8 +272,8 @@ export function convertExtensionSessionEntry(entry: SessionFileCache, lastModifi
 		interactions: entry.interactions,
 		modelUsage: entry.modelUsage,
 		copilotNanoAiu: nanoAiu,
-		dailyFractions: dailyFractionsFromRollups(entry.dailyRollups, lastModified),
-		...(entry.dailyRollups ? { dailyRollups: entry.dailyRollups } : {}),
+		dailyFractions: dailyFractionsFromRollups(dailyRollups, lastModified),
+		...(dailyRollups && Object.keys(dailyRollups).length > 0 ? { dailyRollups } : {}),
 		...(typeof entry.repository === 'string' && entry.repository ? { repository: entry.repository } : {}),
 		...resolveSessionTaskAttribution(usageAnalysis, entry.title),
 		...sessionLocFromUsageAnalysis(usageAnalysis),

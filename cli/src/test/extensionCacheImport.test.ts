@@ -224,3 +224,67 @@ test('a pre-rollups desktop cache is invalidated so current extension entries ar
 	assert.deepEqual(cached?.dailyRollups, importedRollups);
 	assert.equal(cached?.copilotNanoAiu, 10_000_000_000, '$0.10 at 1e-11 dollars per nano-AIU');
 });
+
+test('imported rollups keep token counters on the same dated shares as model usage', async t => {
+	const home = useTempHome(t);
+	const session = sessionFile(home, '77777777-7777-4777-8777-777777777777');
+	const now = new Date();
+	const earlier = new Date(now.getTime() - 10 * 86_400_000);
+	const todayKey = toLocalDayKey(now);
+	const earlierKey = toLocalDayKey(earlier);
+	const modelUsage = (inputTokens: number, outputTokens: number) => ({
+		'gpt-5': { inputTokens, outputTokens, sessions: 0 },
+	});
+	const snapshot = writeSnapshot(home, 'Code', {
+		[session.file]: extensionEntry(session.stat, 10_000, {
+			tokens: 10_000,
+			actualTokens: 10_000,
+			interactions: 3,
+			modelUsage: modelUsage(9000, 1000),
+			copilotExactCostDollars: 0.1,
+			dailyRollups: {
+				[earlierKey]: {
+					tokens: 9000, actualTokens: 7500, thinkingTokens: 0, interactions: 1,
+					modelUsage: modelUsage(7000, 500), copilotExactCostDollars: 0.075,
+				},
+				[todayKey]: {
+					tokens: 1000, actualTokens: 2500, thinkingTokens: 0, interactions: 2,
+					modelUsage: modelUsage(2000, 500), copilotExactCostDollars: 0.025,
+				},
+			},
+		}),
+	});
+
+	await importExtensionSessionCache([session.file], { snapshotPaths: [snapshot] });
+	const stats = await calculateDetailedStats([session.file]);
+
+	assert.equal(stats.today.tokens, 2500);
+	assert.equal(stats.today.actualTokens, 2500);
+	assert.equal(stats.today.estimatedTokens, 1000);
+	assert.equal(stats.today.modelUsage['gpt-5'].inputTokens, 2000);
+	assert.equal(stats.today.modelUsage['gpt-5'].outputTokens, 500);
+	assert.equal(stats.today.avgInteractionsPerSession, 2);
+	assert.equal(stats.last30Days.tokens, 10_000);
+	assert.equal(stats.last30Days.actualTokens, 10_000);
+	assert.ok(Math.abs((stats.today.billingGroupCosts?.['GitHub Copilot'] ?? 0) - 0.025) < 1e-12);
+	assert.ok(Math.abs((stats.last30Days.billingGroupCosts?.['GitHub Copilot'] ?? 0) - 0.1) < 1e-12);
+});
+
+test('empty imported rollups use proportional fallback with session usage and exact charges', async t => {
+	const home = useTempHome(t);
+	const session = sessionFile(home, '88888888-8888-4888-8888-888888888888');
+	const snapshot = writeSnapshot(home, 'Code', {
+		[session.file]: extensionEntry(session.stat, 1000, {
+			copilotExactCostDollars: 0.1,
+			dailyRollups: {},
+		}),
+	});
+
+	await importExtensionSessionCache([session.file], { snapshotPaths: [snapshot] });
+	assert.equal(getCached(session.file, session.stat.mtimeMs, session.stat.size)?.dailyRollups, undefined);
+	const stats = await calculateDetailedStats([session.file]);
+
+	assert.equal(stats.today.tokens, 1000);
+	assert.ok((stats.today.modelUsage['gpt-5']?.inputTokens ?? 0) > 0);
+	assert.ok(Math.abs((stats.today.billingGroupCosts?.['GitHub Copilot'] ?? 0) - 0.1) < 1e-12);
+});
