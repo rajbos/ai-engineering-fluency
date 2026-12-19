@@ -12,6 +12,7 @@ UsageAnalysisAdapterContext,
 import { AntigravityDataAccess } from '../antigravity';
 import { createEmptySessionUsageAnalysis } from '../usageAnalysis';
 import { addKeyedCount } from '../utils/protoGuard';
+import { applyModelSwitchingStats } from './modelSwitching';
 
 export class AntigravityAdapter implements IEcosystemAdapter, IDiscoverableEcosystem, IAnalyzableEcosystem {
 readonly id = 'antigravity';
@@ -35,16 +36,17 @@ return fs.promises.stat(sessionFile);
 }
 
 async getTokens(sessionFile: string): Promise<{ tokens: number; thinkingTokens: number; actualTokens: number }> {
-const result = await this.antigravity.estimateTokensFromAntigravitySession(sessionFile, this.estimateTokens);
-return { ...result, actualTokens: 0 }; // actualTokens stays 0 — these are estimates, not API counts
+const { tokens, thinkingTokens, actual } = await this.antigravity.estimateTokensFromAntigravitySession(sessionFile, this.estimateTokens);
+// actualTokens only when the transcript records API counts; older transcripts are estimates.
+return { tokens, thinkingTokens, actualTokens: actual ? tokens : 0 };
 }
 
 async countInteractions(sessionFile: string): Promise<number> {
 return this.antigravity.countAntigravityInteractions(sessionFile);
 }
 
-async getModelUsage(_sessionFile: string): Promise<ModelUsage> {
-return {};
+async getModelUsage(sessionFile: string): Promise<ModelUsage> {
+return this.antigravity.getAntigravityModelUsage(sessionFile);
 }
 
 async getMeta(sessionFile: string): Promise<{
@@ -56,8 +58,8 @@ workspacePath?: string;
 return this.antigravity.getAntigravitySessionMeta(sessionFile);
 }
 
-getEditorRoot(_sessionFile: string): string {
-return this.antigravity.getAntigravityBrainDir();
+getEditorRoot(sessionFile: string): string {
+return this.antigravity.getBrainDirForSession(sessionFile);
 }
 
 async buildTurns(sessionFile: string): Promise<{ turns: ChatTurn[]; actualTokens?: number }> {
@@ -67,10 +69,9 @@ return this.antigravity.buildAntigravityTurns(sessionFile);
 async discover(log: (msg: string) => void): Promise<DiscoveryResult> {
 const candidatePaths = this.getCandidatePaths();
 const sessionFiles: string[] = [];
-const brainDir = this.antigravity.getAntigravityBrainDir();
 
 if (inspector.url()) {
-log(`🔍 [Antigravity] Checking brain dir: ${brainDir}`);
+log(`🔍 [Antigravity] Checking brain dirs: ${this.antigravity.getAntigravityBrainDirs().join(', ')}`);
 }
 try {
 const files = await this.antigravity.getAntigravitySessionFiles();
@@ -78,7 +79,7 @@ if (inspector.url()) {
 log(`🔍 [Antigravity] Found ${files.length} transcript(s)`);
 }
 if (files.length > 0) {
-log(`📄 Found ${files.length} session file(s) in Antigravity (~/.gemini/antigravity/brain/*/)`);
+log(`📄 Found ${files.length} session file(s) in Antigravity (~/.gemini/antigravity[-cli]/brain/*/)`);
 sessionFiles.push(...files);
 }
 } catch (error) {
@@ -89,19 +90,18 @@ return { sessionFiles, candidatePaths };
 }
 
 getCandidatePaths(): CandidatePath[] {
+const [ideBrain, cliBrain] = this.antigravity.getAntigravityBrainDirs();
 return [
-{
-path: this.antigravity.getAntigravityBrainDir(),
-source: 'Antigravity (brain/)',
-},
+{ path: ideBrain, source: 'Antigravity (brain/)' },
+{ path: cliBrain, source: 'Antigravity CLI (brain/)' },
 ];
 }
 
-async analyzeUsage(sessionFile: string, _ctx: UsageAnalysisAdapterContext): Promise<import('../types').SessionUsageAnalysis> {
+async analyzeUsage(sessionFile: string, ctx: UsageAnalysisAdapterContext): Promise<import('../types').SessionUsageAnalysis> {
 const analysis = createEmptySessionUsageAnalysis();
 const session = await this.antigravity.readAntigravitySession(sessionFile);
 
-// Count each USER_INPUT as one CLI interaction.
+// Count each prompt (user input, or parent message for a subagent) as one CLI interaction.
 analysis.modeUsage.cli += session.userEntries.length;
 
 // Count tool calls from PLANNER_RESPONSE entries.
@@ -114,11 +114,8 @@ addKeyedCount(analysis.toolCalls.byTool, tc.name, 1);
 }
 }
 
-// No model info available — model switching stats stay empty.
-analysis.modelSwitching.uniqueModels = [];
-analysis.modelSwitching.modelCount = 0;
-analysis.modelSwitching.totalRequests = 0;
-analysis.modelSwitching.switchCount = 0;
+// Model ids are recorded only by newer transcripts; older ones leave the stats empty.
+applyModelSwitchingStats(analysis, this.antigravity.getModelSequence(session), ctx.modelPricing);
 
 return analysis;
 }

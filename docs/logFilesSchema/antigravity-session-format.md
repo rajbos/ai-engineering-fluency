@@ -25,6 +25,33 @@ The transcripts contain **no token counts** and **no model name**. Token trackin
 estimation from text length. Model attribution is unavailable without reverse-engineering
 the API calls.
 
+## Update: December 2026 format
+
+Transcripts written since December 2026 changed in three ways the tracker now reads:
+
+- **Token counts and model.** Every model call (`source: "MODEL"`, usually `PLANNER_RESPONSE`)
+  carries `model` (for example `gemini-helium-high`), `input_tokens`, `cache_read_tokens` and
+  `output_tokens`. These are per call, not cumulative. `input_tokens` excludes the cache reads,
+  so the tracker reports input as `input_tokens + cache_read_tokens` with the cache reads as
+  `cachedReadTokens`. There is no separate thinking-token count. Older transcripts without these
+  fields are still estimated from text.
+- **Subagents.** A session can start child sessions. Each child is an ordinary
+  `brain/{child-uuid}/` folder whose transcript has **no** `USER_INPUT`; its prompts arrive as
+  `SYSTEM_MESSAGE` entries of the form
+  `[Message] timestamp=… sender={parent-uuid} priority=… content=…`. Messages whose sender is
+  `{uuid}/task-N` (a finished background command) or `system` are notifications, not prompts.
+  The parent records each child in
+  `brain/{parent-uuid}/.system_generated/subagents/{child-uuid}.json`
+  (`subagentDescriptor.role`, `state`, `spawnStepIndex`, `workspaceUris`). The tracker counts the
+  parent's messages as the child's interactions and uses the role as its title.
+- **Antigravity CLI.** The terminal variant writes the same layout under
+  `%USERPROFILE%\.gemini\antigravity-cli\brain\`, which the tracker also scans (shown as
+  Antigravity).
+
+New files the tracker does not need: `transcript_full.jsonl` and `logs/chunks/` (the same
+entries with untruncated fields), `steps/*/output.txt`, `tasks/*.log`, `messages/*.json`, and
+`conversations/{uuid}.db` (SQLite; replaces the older `.pb`).
+
 ## Why this document exists
 
 Antigravity replaced the open-source Gemini CLI in June 2026. Its transcript format is

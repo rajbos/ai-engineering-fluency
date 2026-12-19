@@ -666,7 +666,7 @@ const ESTIMATED_TOKENS_NOTES: Record<string, { title: string; sub: string }> = {
 		sub: 'User + assistant text only (no API counts, no thinking)',
 	},
 	Antigravity: {
-		title: 'Antigravity: token counts are estimated from transcript content. Actual API counts are not stored locally.',
+		title: 'Antigravity: older transcripts have no token counts, so these are estimated from transcript content. Newer transcripts record actual API counts.',
 		sub: 'Estimated from transcript content',
 	},
 	Cursor: {
@@ -723,7 +723,7 @@ function buildActualTokensCard(data: SessionLogData, stats: SummaryStats): strin
 		return `<div class="summary-card">
 <div class="summary-label">✅ ${localize('logviewer.summary.actualTokens')}</div>
 <div class="summary-value">${formatCompact(sessionActualTokens)}</div>
-<div class="summary-sub">${data.editorName === 'Mistral Vibe' || data.editorName === 'Mistral Vibe Desktop' ? 'From session data' : 'Actual API tokens from Copilot CLI usage data'}</div>
+<div class="summary-sub">${data.editorName === 'Mistral Vibe' || data.editorName === 'Mistral Vibe Desktop' || data.editorName === 'Antigravity' ? 'From session data' : 'Actual API tokens from Copilot CLI usage data'}</div>
 </div>`;
 	}
 	return '';
@@ -1490,7 +1490,7 @@ ${logviewerSearchBarHtml(data)}
 
 <div class="turns-list">
 ${data.turns.length > 0 
-? data.turns.map(turn => renderTurnCard(turn, data.editorName === 'JetBrains', data.editorName === 'Antigravity', data.editorName === 'Cursor', data.editorName === 'Eclipse')).join('')
+? data.turns.map(turn => renderTurnCard(turn, data.editorName === 'JetBrains', data.editorName === 'Antigravity' && !data.actualTokens, data.editorName === 'Cursor', data.editorName === 'Eclipse')).join('')
 : '<div class="empty-state">No chat turns found in this session.</div>'
 }
 </div>

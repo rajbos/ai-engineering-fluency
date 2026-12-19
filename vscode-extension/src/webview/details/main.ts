@@ -709,7 +709,7 @@ type EditorTotals = { today: number; last30Days: number; month: number; lastMont
 /** Editors whose token counts come with a caveat, shown as the row tooltip. */
 const EDITOR_TOOLTIPS: ReadonlyMap<string, string> = new Map([
 ['JetBrains', 'JetBrains: only user messages + assistant text are persisted, so token counts here are estimates of those alone. Actual API counts and thinking tokens are not available.'],
-['Antigravity', 'Antigravity: token counts are estimated from transcript content. Actual API counts are not stored locally.'],
+['Antigravity', 'Antigravity: older transcripts have no token counts, so these are estimated from transcript content. Newer transcripts record actual API counts.'],
 ['Cursor', 'Cursor: token counts reflect the context window size at the last request (contextTokensUsed). Output tokens are not stored locally.'],
 ]);
 

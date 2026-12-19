@@ -253,7 +253,9 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	// cached entries have none until re-parsed.
 	// v96: Mistral Vibe desktop (unified-store) sessions count their cumulative tokenUsage instead of
 	// contextUsage (the current context-window fill); cached entries under-report until re-parsed.
-	private static readonly CACHE_VERSION = 96;
+	// v97: Antigravity transcripts that record model and token counts use them instead of text
+	// estimates, and subagent sessions count their parent's messages as interactions.
+	private static readonly CACHE_VERSION = 97;
 
 	/** The open panel of each view. */
 	readonly panels: PanelSlots = {};
