@@ -43,12 +43,37 @@ function sumOver(dailyUsage: Record<string, DailyExactUsage>, pick: (d: DailyExa
 	return Object.values(dailyUsage).reduce((s, d) => s + pick(d), 0);
 }
 
-/** A model's recorded input and output tokens. */
-interface InOut { input: number; output: number }
+/** A model's recorded input and output tokens, and its cache fields. */
+interface InOut { input: number; output: number; cachedRead: number; cacheCreation: number; cacheCreation1h: number }
+
+/** The cache fields of a model's usage, each split by its own recorded daily share. */
+const CACHE_FIELDS = [
+	['cachedReadTokens', 'cachedRead'],
+	['cacheCreationTokens', 'cacheCreation'],
+	['cacheCreation1hTokens', 'cacheCreation1h'],
+] as const;
 
 function modelInOut(modelUsage: ModelUsage, model: string): InOut {
 	const u = Object.hasOwn(modelUsage, model) ? modelUsage[model] : undefined;
-	return { input: u?.inputTokens ?? 0, output: u?.outputTokens ?? 0 };
+	return {
+		input: u?.inputTokens ?? 0, output: u?.outputTokens ?? 0,
+		cachedRead: u?.cachedReadTokens ?? 0, cacheCreation: u?.cacheCreationTokens ?? 0, cacheCreation1h: u?.cacheCreation1hTokens ?? 0,
+	};
+}
+
+const emptyInOut = (): InOut => ({ input: 0, output: 0, cachedRead: 0, cacheCreation: 0, cacheCreation1h: 0 });
+
+/**
+ * A cache field recorded per day (Claude Code dates every call's cache reads and writes) follows
+ * its own daily share, not the model's input share: a model that wrote its cache yesterday and
+ * read it today must not get half the writes and half the reads on each day.
+ */
+function applyRecordedCacheShares(scaled: ModelUsage, model: string, usage: ModelUsage[string], onDay: InOut, recorded: InOut): void {
+	for (const [field, key] of CACHE_FIELDS) {
+		const total = usage[field];
+		if (total === undefined || recorded[key] <= 0) { continue; }
+		scaled[model][field] = Math.round(total * onDay[key] / recorded[key]);
+	}
 }
 
 /** Per model, its recorded input and output tokens over all days. */
@@ -58,9 +83,12 @@ function recordedModelTotals(dailyUsage: Record<string, DailyExactUsage>): Recor
 		for (const model of Object.keys(day.modelUsage)) {
 			if (isUnsafeObjectKey(model)) { continue; }
 			const t = modelInOut(day.modelUsage, model);
-			const total = totals[model] ?? (totals[model] = { input: 0, output: 0 });
+			const total = totals[model] ?? (totals[model] = emptyInOut());
 			total.input += t.input;
 			total.output += t.output;
+			total.cachedRead += t.cachedRead;
+			total.cacheCreation += t.cacheCreation;
+			total.cacheCreation1h += t.cacheCreation1h;
 		}
 	}
 	return totals;
@@ -75,13 +103,15 @@ function dayModelUsage(sessionUsage: ModelUsage, day: DailyExactUsage | undefine
 	const result: ModelUsage = {};
 	for (const [model, usage] of Object.entries(sessionUsage)) {
 		if (isUnsafeObjectKey(model)) { continue; }
-		const recorded = Object.hasOwn(recordedByModel, model) ? recordedByModel[model] : { input: 0, output: 0 };
-		const onDay = day ? modelInOut(day.modelUsage, model) : { input: 0, output: 0 };
+		const recorded = Object.hasOwn(recordedByModel, model) ? recordedByModel[model] : emptyInOut();
+		const onDay = day ? modelInOut(day.modelUsage, model) : emptyInOut();
 		const seen = recorded.input + recorded.output > 0;
 		const inputShare = seen ? splitBy(1, onDay.input, recorded.input, (onDay.input + onDay.output) / (recorded.input + recorded.output)) : dayShare;
 		const outputShare = seen ? splitBy(1, onDay.output, recorded.output, (onDay.input + onDay.output) / (recorded.input + recorded.output)) : dayShare;
 		if (inputShare <= 0 && outputShare <= 0) { continue; }
-		addModelUsage(result, scaleModelUsageInOut({ [model]: usage }, inputShare, outputShare));
+		const scaled = scaleModelUsageInOut({ [model]: usage }, inputShare, outputShare);
+		applyRecordedCacheShares(scaled, model, usage, onDay, recorded);
+		addModelUsage(result, scaled);
 	}
 	return result;
 }

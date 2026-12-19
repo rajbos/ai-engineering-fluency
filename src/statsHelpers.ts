@@ -22,6 +22,7 @@ export const COPILOT_EDITOR_NAMES = new Set([
 	'VS Code', 'VS Code Insiders', 'VS Code Exploration',
 	'VS Code Server', 'VS Code Server (Insiders)', 'VSCodium',
 	'Visual Studio', 'JetBrains', 'Copilot CLI', 'Copilot App', 'MS Scout (Copilot CLI)',
+	'Eclipse', 'SSMS',
 	// Pre-rename label of 'Copilot App', still found in data synced or cached before the rename.
 	'Copilot CLI (App)',
 ]);
@@ -761,6 +762,12 @@ export interface DailyStatsSessionContribution {
 	 * Copilot CLI session placed by its dated usage records); each day then keeps its own turns.
 	 */
 	dailyInteractions?: Record<string, number>;
+	/**
+	 * Each day's own model usage, when the session dates every call (exact daily rollups: Copilot CLI
+	 * usage records, Claude Code assistant events). Used instead of scaling the lifetime usage by the
+	 * day's token share, which would put every model the session used on every day.
+	 */
+	dailyModelUsage?: Record<string, ModelUsage>;
 	taskCategory?: TaskCategory;
 	taskCategoryShares?: TaskCategoryBreakdown;
 	linesAdded?: number;
@@ -793,9 +800,23 @@ export function activeSessionDays(dailyFractions: Record<string, number>): Array
 		.sort(([a], [b]) => a.localeCompare(b));
 }
 
+/**
+ * {@link activeSessionDays} plus the days that have counted turns but no token share (a prompt
+ * answered after midnight), with fraction 0, so their turns are not dropped. Oldest first.
+ */
+export function sessionDaysWithTurns(dailyFractions: Record<string, number>, dailyInteractions?: Record<string, number>): Array<[string, number]> {
+	const days = activeSessionDays(dailyFractions);
+	if (!dailyInteractions) { return days; }
+	const seen = new Set(days.map(([k]) => k));
+	for (const k of Object.keys(dailyInteractions)) {
+		if (!isUnsafeObjectKey(k) && !seen.has(k) && (Number(dailyInteractions[k]) || 0) > 0) { days.push([k, 0]); }
+	}
+	return days.sort(([a], [b]) => a.localeCompare(b));
+}
+
 export function addSessionToDailyStats(dailyStatsMap: Map<string, DailyTokenStats>, session: DailyStatsSessionContribution): void {
 	const repository = repositoryKey(session.repository);
-	const activeDays = activeSessionDays(session.dailyFractions);
+	const activeDays = sessionDaysWithTurns(session.dailyFractions, session.dailyInteractions);
 	// Same per-day interaction split as the extension's fraction-based rollups
 	// (computeRollupsFromFractions in vscode-extension/src/analysis/sessionFileAnalyzer.ts).
 	const totalInteractions = Math.max(1, session.interactions);
@@ -810,14 +831,20 @@ export function addSessionToDailyStats(dailyStatsMap: Map<string, DailyTokenStat
 				: Math.max(1, Math.round(totalInteractions * fraction)),
 			session.editorType,
 			repository,
-			scaleModelUsage(session.modelUsage, fraction),
+			dayModelUsageOf(session, dayKey, fraction),
 			session.taskCategory,
 			session.taskCategoryShares,
 			counting,
 		);
 	}
-	const lastDay = activeDays.at(-1)?.[0];
+	const lastDay = activeSessionDays(session.dailyFractions).at(-1)?.[0];
 	if (lastDay) { attributeLocToDay(dailyStatsMap.get(lastDay)!, session, session.editorType, repository); }
+}
+
+/** A day's model usage: its own when the session dates every call, else the lifetime usage times the day's share. */
+export function dayModelUsageOf(session: { modelUsage: ModelUsage; dailyModelUsage?: Record<string, ModelUsage> }, dayKey: string, fraction: number): ModelUsage {
+	if (session.dailyModelUsage) { return Object.hasOwn(session.dailyModelUsage, dayKey) ? session.dailyModelUsage[dayKey] : {}; }
+	return scaleModelUsage(session.modelUsage, fraction);
 }
 
 /** The values of a day-keyed stats map, oldest first — the input shape `buildChartData()` takes. */
@@ -841,6 +868,26 @@ function withoutCustomEndpointModels(modelUsage: ModelUsage): ModelUsage {
 	return filtered;
 }
 
+export interface CopilotCostAccumulator {
+	exactCopilotCostDollars: number;
+	modelUsageNoExact: ModelUsage;
+}
+
+/** Accumulates exact Copilot charges, or estimated usage only for Copilot surfaces without exact billing. */
+export function accumulateCopilotCost(
+	acc: CopilotCostAccumulator,
+	editorType: string,
+	modelUsage: ModelUsage,
+	copilotExactCostDollars?: number,
+): void {
+	if (copilotExactCostDollars !== undefined) {
+		acc.exactCopilotCostDollars += copilotExactCostDollars;
+	} else if (COPILOT_EDITOR_NAMES.has(editorType)) {
+		// Direct-provider sessions bill their own vendor, and custom endpoints are excluded.
+		addModelUsage(acc.modelUsageNoExact, withoutCustomEndpointModels(modelUsage));
+	}
+}
+
 function accumulatePeriod(acc: PeriodAccumulator, tokens: number, estimated: number, actual: number, thinking: number, cached: number, interactions: number, countSession: boolean, editorType: string, modelUsage: ModelUsage, copilotExactCostDollars?: number): void {
 	acc.tokens += tokens; acc.estimatedTokens += estimated; acc.actualTokens += actual;
 	if (actual > 0) { acc.estimatedTokensWithActual += estimated; }
@@ -850,14 +897,7 @@ function accumulatePeriod(acc: PeriodAccumulator, tokens: number, estimated: num
 	addModelUsage(acc.modelUsage, modelUsage);
 	if (!Object.hasOwn(acc.editorModelUsage, editorType) || !acc.editorModelUsage[editorType]) { acc.editorModelUsage[editorType] = {}; }
 	addModelUsage(acc.editorModelUsage[editorType], modelUsage);
-	if (copilotExactCostDollars !== undefined) {
-		acc.exactCopilotCostDollars += copilotExactCostDollars;
-	} else if (COPILOT_EDITOR_NAMES.has(editorType)) {
-		// Only Copilot surfaces feed the Copilot cost-estimate fallback; sessions from
-		// other tools (Claude Code, Gemini CLI, …) bill their own provider and would
-		// otherwise inflate the estimated GitHub Copilot spend.
-		addModelUsage(acc.modelUsageNoExact, withoutCustomEndpointModels(modelUsage));
-	}
+	accumulateCopilotCost(acc, editorType, modelUsage, copilotExactCostDollars);
 }
 
 function processOneRollupDay(dayKey: string, dayRollup: any, flags: { addedToLast30Days: boolean; addedToMonth: boolean; addedToLastMonth: boolean; addedToToday: boolean; counting: SessionCounting }, acc: PeriodAccumulators, dates: UtcDateRanges, editorType: string, dailyStatsMap: Map<string, DailyTokenStats>, repository: string, sessionTaskCategoryFallback?: TaskCategory): void {

@@ -33,7 +33,9 @@ import { isUnsafeObjectKey } from './utils/protoGuard';
  */
 // v94: Copilot CLI rollups are placed by their dated usage records, not spread by turn count.
 // v95: Claude sessions record the briefs they start other sessions with (spawnedSessionPromptKeys).
-export const EXTENSION_SESSION_CACHE_MIN_VERSION = 95;
+// v96: Mistral Vibe desktop sessions count cumulative tokenUsage, not the context-window fill.
+// v98: Claude Code rollups are placed by their dated assistant calls and human turns.
+export const EXTENSION_SESSION_CACHE_MIN_VERSION = 98;
 
 /** The snapshot envelope version written by CacheManager (`SNAPSHOT_SCHEMA_VERSION`). */
 export const EXTENSION_SNAPSHOT_SCHEMA_VERSION = 1;
@@ -72,6 +74,46 @@ export function getExtensionOtelIndexSnapshotPaths(env: ExtensionStorageEnv): st
 
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/;
+
+function isValidDayKey(dayKey: string): boolean {
+	if (!DAY_KEY.test(dayKey)) { return false; }
+	const date = new Date(`${dayKey}T00:00:00.000Z`);
+	return !isNaN(date.getTime()) && date.toISOString().slice(0, 10) === dayKey;
+}
+
+const OPTIONAL_MODEL_COUNTS = ['cachedReadTokens', 'cacheCreationTokens', 'cacheCreation1hTokens', 'thinkingTokens', 'sessions'] as const;
+
+function isModelUsageEntry(value: unknown, allowAutoRouting = true): boolean {
+	if (!isRecord(value) || !isCount(value.inputTokens) || !isCount(value.outputTokens)) { return false; }
+	for (const field of OPTIONAL_MODEL_COUNTS) {
+		if (value[field] !== undefined && !isCount(value[field])) { return false; }
+	}
+	if (value.autoRouting !== undefined) {
+		return allowAutoRouting && isModelUsageEntry(value.autoRouting, false);
+	}
+	return true;
+}
+
+function isModelUsage(value: unknown): value is ModelUsage {
+	return isRecord(value) && Object.entries(value).every(([model, usage]) =>
+		!isUnsafeObjectKey(model) && isModelUsageEntry(usage));
+}
+
+function isDailyRollupEntry(value: unknown): value is DailyRollupEntry {
+	if (!isRecord(value) || !isCount(value.tokens) || !isCount(value.actualTokens)
+		|| !isCount(value.thinkingTokens) || !isCount(value.interactions) || !isModelUsage(value.modelUsage)) {
+		return false;
+	}
+	return (value.cachedReadTokens === undefined || isCount(value.cachedReadTokens))
+		&& (value.copilotExactCostDollars === undefined || isCount(value.copilotExactCostDollars));
+}
+
+/** Validate the dated data before it is cached or consumed; an empty map is valid but means no dated split. */
+function isValidDailyRollups(value: unknown): value is Record<string, DailyRollupEntry> | undefined {
+	return value === undefined || (isRecord(value) && Object.entries(value).every(([day, rollup]) =>
+		isValidDayKey(day) && isDailyRollupEntry(rollup)));
+}
 
 /** A snapshot that passed the envelope checks. */
 export interface ExtensionSessionCacheSnapshot {
@@ -145,7 +187,8 @@ export function isExtensionEntryCurrent(entry: unknown, stat: { mtimeMs: number;
 	if (!isRecord(entry) || entry.detailsOnly) { return false; }
 	if (typeof entry.mtime !== 'number' || typeof entry.size !== 'number') { return false; }
 	if (entry.size !== stat.size || Math.abs(entry.mtime - stat.mtimeMs) >= 1) { return false; }
-	return isCount(entry.tokens) && isCount(entry.interactions) && isRecord(entry.modelUsage) && isRecord(entry.usageAnalysis);
+	return isCount(entry.tokens) && isCount(entry.interactions) && isRecord(entry.modelUsage)
+		&& isRecord(entry.usageAnalysis) && isValidDailyRollups(entry.dailyRollups);
 }
 
 /**
@@ -160,6 +203,8 @@ export interface ImportedSessionParse {
 	modelUsage: ModelUsage;
 	copilotNanoAiu: number;
 	dailyFractions: Record<string, number>;
+	/** Dated rollups imported from the extension, including per-day models and exact Copilot charges. */
+	dailyRollups?: Record<string, DailyRollupEntry>;
 	repository?: string;
 	taskCategory?: TaskCategory;
 	taskCategoryShares?: TaskCategoryBreakdown;
@@ -202,6 +247,13 @@ export function dailyFractionsFromRollups(rollups: unknown, fallbackDate: Date):
 	return { [toLocalDayKey(fallbackDate)]: 1 };
 }
 
+/** Return only a valid, non-empty dated split; invalid or empty input uses the session fallback. */
+function importedDailyRollups(entry: SessionFileCache): Record<string, DailyRollupEntry> | undefined {
+	const rollups: unknown = entry.dailyRollups;
+	if (!isValidDailyRollups(rollups)) { return undefined; }
+	return rollups && Object.keys(rollups).length > 0 ? rollups : undefined;
+}
+
 /**
  * Compactions as the CLI's own parse stores them: the larger of successful compactions and message
  * truncations (most truncations happen inside a compaction), so the figure does not depend on
@@ -221,7 +273,11 @@ function importedCompactions(entry: SessionFileCache): { compactionCount?: numbe
 export function convertExtensionSessionEntry(entry: SessionFileCache, lastModified: Date): { data: ImportedSessionParse; usageAnalysis: SessionUsageAnalysis } {
 	const usageAnalysis = entry.usageAnalysis as SessionUsageAnalysis;
 	const actualTokens = isCount(entry.actualTokens) ? entry.actualTokens : 0;
-	const nanoAiu = isCount(entry.copilotExactCostDollars) ? Math.round(entry.copilotExactCostDollars / NANO_AIU_TO_DOLLARS) : 0;
+	const dailyRollups = importedDailyRollups(entry);
+	const exactCostDollars = isCount(entry.copilotExactCostDollars)
+		? entry.copilotExactCostDollars
+		: Object.values(dailyRollups ?? {}).reduce((sum, day) => sum + (isCount(day.copilotExactCostDollars) ? day.copilotExactCostDollars : 0), 0);
+	const nanoAiu = exactCostDollars > 0 ? Math.round(exactCostDollars / NANO_AIU_TO_DOLLARS) : 0;
 	const subAgentCalls = countSessionSubAgentCalls(usageAnalysis);
 	const data: ImportedSessionParse = {
 		// The desktop's parse keeps the actual (API-reported) total as its token count when there is one.
@@ -231,7 +287,8 @@ export function convertExtensionSessionEntry(entry: SessionFileCache, lastModifi
 		interactions: entry.interactions,
 		modelUsage: entry.modelUsage,
 		copilotNanoAiu: nanoAiu,
-		dailyFractions: dailyFractionsFromRollups(entry.dailyRollups, lastModified),
+		dailyFractions: dailyFractionsFromRollups(dailyRollups, lastModified),
+		...(dailyRollups ? { dailyRollups } : {}),
 		...(typeof entry.repository === 'string' && entry.repository ? { repository: entry.repository } : {}),
 		...resolveSessionTaskAttribution(usageAnalysis, entry.title),
 		...sessionLocFromUsageAnalysis(usageAnalysis),

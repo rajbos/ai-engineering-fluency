@@ -12,7 +12,7 @@
 			"src/adapters/openCodeAdapter.ts": 2,
 			"src/adapters/piAdapter.ts": 13,
 			"src/adapters/visualStudioAdapter.ts": 8,
-			"src/claudecode.ts": 11,
+			"src/claudecode.ts": 10,
 			"src/claudedesktop.ts": 7,
 			"src/cline.ts": 2,
 			"src/continue.ts": 10,

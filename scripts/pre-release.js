@@ -85,7 +85,7 @@ async function main() {
     // ── Step 2: Sample data timestamps ───────────────────────────────────────
     step('Setting sample session file timestamps (historical spread over 30 days)');
 
-    const sampleDir = path.join(ROOT, 'test', 'sample-session-data', 'chatSessions');
+    const sampleDir = path.join(ROOT, 'vscode-extension', 'test', 'fixtures', 'sample-session-data', 'chatSessions');
     const now = new Date();
     const fileOffsets = {
         'session-01-today.json':                  0,

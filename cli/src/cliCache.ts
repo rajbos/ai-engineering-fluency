@@ -34,7 +34,12 @@ import { mkdirPrivateSync, writePrivateTempFileSync } from './privateFsSync';
 //     those records (token-share dailyFractions, dailyInteractions, dailyExactUsage) instead of by turns.
 // 26: Claude sessions record the briefs they start other sessions and subagents with
 //     (usageAnalysis.spawnedSessionPromptKeys), so skill suggestions leave those sessions out.
-const CACHE_VERSION = 26;
+// 27: Mistral Vibe desktop (unified-store) sessions read their cumulative tokenUsage instead of
+//     contextUsage, which is only the current context-window fill.
+// 28: SessionData gains imported dailyRollups; older desktop caches can have view-resolved entries
+//     without them, so invalidate those entries instead of skipping their extension re-import.
+// 30: Claude Code sessions get the same per-day split from their dated assistant usage and human turns.
+const CACHE_VERSION = 30;
 
 /**
  * Maximum number of entries to keep in the cache file. Real histories reach several thousand
