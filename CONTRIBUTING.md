@@ -14,6 +14,7 @@ Thank you for your interest in contributing to the AI Engineering Fluency extens
 - [Testing](#testing)
 - [CI/CD](#cicd)
 - [Pre-Release Checklist](#pre-release-checklist)
+- [Release Screenshots](#release-screenshots)
 - [Release Process](#release-process)
 - [Submitting Changes](#submitting-changes)
 
@@ -387,6 +388,17 @@ Run `pnpm run pre-release` to validate the version and compile.
 - [ ] Trigger Release workflow (GitHub UI → Actions → Release → Run workflow)
 
 The workflow handles everything else: tagging, building, testing, creating the GitHub release, publishing to the marketplace, and updating the changelog.
+
+## Release Screenshots
+
+On Windows, `pnpm run pre-release` also runs `scripts/capture-screenshots.ps1`, which refreshes `docs/images/`.
+The script starts its own Extension Development Host with a temporary user profile
+(`--user-data-dir`) whose User settings set `aiEngineeringFluency.sampleDataDirectory` to
+`vscode-extension/test/fixtures/sample-session-data/chatSessions`, so the screenshots show the
+bundled sample sessions rather than your own data. That setting is user-level only, so a
+workspace `.vscode/settings.json` cannot provide it. Close any open Extension Development Host
+first and make sure the `code` command is on your `PATH`. When you press Enter at the end, the
+script closes the host and deletes the temporary profile. Pass `--skip-screenshots` to skip it.
 
 ## Release Process
 
