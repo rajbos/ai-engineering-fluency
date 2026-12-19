@@ -256,7 +256,9 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	// contextUsage (the current context-window fill); cached entries under-report until re-parsed.
 	// v98: Claude Code sessions place each day's tokens, models and turns by their dated assistant
 	// calls and human turns (getDailyUsage) instead of scaling the session by each day's token share.
-	private static readonly CACHE_VERSION = 98;
+	// v99: Antigravity transcripts that record model and token counts use them instead of text
+	// estimates, and subagent sessions count their parent's messages as interactions.
+	private static readonly CACHE_VERSION = 99;
 
 	/** The open panel of each view. */
 	readonly panels: PanelSlots = {};

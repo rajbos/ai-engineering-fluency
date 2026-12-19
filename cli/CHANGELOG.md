@@ -8,6 +8,7 @@ All notable changes to the CLI (@rajbos/ai-engineering-fluency) will be document
 - `efficiency --json` prints the Efficiency view payload (cost and behavior per model, editor and week), built by the same shared code as the VS Code extension. The Visual Studio extension uses it for its new Efficiency view
 
 ### Bug Fixes
+- Antigravity sessions use the token counts and model that newer transcripts record instead of text estimates, count the subagent sessions an Antigravity session starts (their parent's messages are their interactions), and include Antigravity CLI sessions from `~/.gemini/antigravity-cli`; sessions are re-parsed once after the update
 - `usage-analysis` counts a GitHub Copilot app project session (coordinator or child) only for the days inside each period, instead of its whole lifetime under the day it was last used, and adds a `copilotProjects` list (active days, tokens, cost, compactions, children, latest child)
 - `usage-analysis --repeated-tasks` lists the GitHub Copilot app's current automations (`session_automations`) under scheduled tasks, with their project, last reply and the cost of the session they run in
 - Copilot CLI sessions count their automatic context compactions (`session.compaction_complete`); sessions are re-parsed once after the update

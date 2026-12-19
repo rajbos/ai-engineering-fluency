@@ -39,7 +39,9 @@ import { mkdirPrivateSync, writePrivateTempFileSync } from './privateFsSync';
 // 28: SessionData gains imported dailyRollups; older desktop caches can have view-resolved entries
 //     without them, so invalidate those entries instead of skipping their extension re-import.
 // 30: Claude Code sessions get the same per-day split from their dated assistant usage and human turns.
-const CACHE_VERSION = 30;
+// 31: Antigravity transcripts that record model and token counts use them instead of text
+//     estimates; subagent sessions count their parent's messages as interactions.
+const CACHE_VERSION = 31;
 
 /**
  * Maximum number of entries to keep in the cache file. Real histories reach several thousand

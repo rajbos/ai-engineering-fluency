@@ -35,7 +35,8 @@ import { isUnsafeObjectKey } from './utils/protoGuard';
 // v95: Claude sessions record the briefs they start other sessions with (spawnedSessionPromptKeys).
 // v96: Mistral Vibe desktop sessions count cumulative tokenUsage, not the context-window fill.
 // v98: Claude Code rollups are placed by their dated assistant calls and human turns.
-export const EXTENSION_SESSION_CACHE_MIN_VERSION = 98;
+// v99: Antigravity uses recorded model/token counts and counts subagent prompts.
+export const EXTENSION_SESSION_CACHE_MIN_VERSION = 99;
 
 /** The snapshot envelope version written by CacheManager (`SNAPSHOT_SCHEMA_VERSION`). */
 export const EXTENSION_SNAPSHOT_SCHEMA_VERSION = 1;
