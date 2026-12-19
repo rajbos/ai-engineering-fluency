@@ -587,9 +587,11 @@ return meta;
 			inputTokensEstimate: acc.inputTokens,
 			outputTokensEstimate: acc.outputTokens,
 			thinkingTokensEstimate: 0,
-			...(acc.reported ? {
+			// Recorded calls are always priced per model; the turn is labelled actual only when
+			// every model response in it has counts, never with a partial total.
+			...(acc.reported ? { modelUsage: acc.modelUsage } : {}),
+			...(acc.reported && !acc.unreported ? {
 				actualUsage: { promptTokens: acc.inputTokens, completionTokens: acc.outputTokens },
-				modelUsage: acc.modelUsage,
 			} : {}),
 		};
 	}

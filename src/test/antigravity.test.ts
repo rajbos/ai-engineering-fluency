@@ -335,3 +335,22 @@ test('oversized subagent descriptor is ignored, not parsed', async () => {
 		assert.equal(meta.title, 'Fix the duplicated-path typo in .gitignore.');
 	} finally { brain.cleanup(); }
 });
+
+test('a turn mixing recorded and unrecorded responses is not labelled actual', async () => {
+	const brain = makeBrain('antigravity', { [LEGACY]: [
+		userInput(0, 'go'),
+		planner(1, { model: 'gemini-helium-high', input_tokens: 100, cache_read_tokens: 0, output_tokens: 10 }),
+		planner(2, { content: 'later reply without counts' }),
+	] });
+	try {
+		const da = new AntigravityDataAccess();
+		const file = brain.transcript(LEGACY);
+		const { turns, actualTokens } = await da.buildAntigravityTurns(file);
+		assert.equal(turns[0].actualUsage, undefined);
+		assert.ok(turns[0].modelUsage?.['gemini-helium-high'], 'recorded call is still priced');
+		assert.equal(actualTokens, undefined);
+		const tokens = await da.estimateTokensFromAntigravitySession(file, countChars);
+		assert.equal(tokens.actual, false);
+		assert.equal(tokens.tokens, 110 + 'later reply without counts'.length);
+	} finally { brain.cleanup(); }
+});
