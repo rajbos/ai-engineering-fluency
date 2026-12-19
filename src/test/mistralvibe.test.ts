@@ -4,6 +4,9 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { MistralVibeDataAccess } from '../mistralvibe';
+import { calculateEstimatedCost } from '../tokenEstimation';
+import type { ModelPricing } from '../types';
+import modelPricingData from '../modelPricing.json';
 
 /** Writes a synthetic meta.json (no real session data) and returns its path plus cleanup. */
 function writeMeta(meta: unknown): { metaPath: string; cleanup: () => void } {
@@ -501,4 +504,21 @@ test('getChildCounts: counts subsessions per parent from parent_session_id acros
 		assert.equal(counts.size, 1);
 		assert.deepEqual(await da.getChildCounts([]), new Map());
 	});
+});
+
+// Vibe Desktop records Mistral 5 models as mistral-5-0-*; Mistral's pricing page calls them
+// mistral-5-*. Without an entry under the id Vibe writes, these sessions cost $0.
+test('modelPricing: Mistral 5 Nano and Flash are priced under both the Vibe and the API ids', () => {
+	const pricing = (modelPricingData as unknown as { pricing: Record<string, ModelPricing> }).pricing;
+	const usage = { inputTokens: 3_000_000, outputTokens: 100_000, cachedReadTokens: 2_000_000, sessions: 1 };
+	const expected: Record<string, number> = {
+		// 1M uncached × input + 2M cached × cached rate + 0.1M × output
+		'mistral-5-0-nano': 0.105 + 2 * 0.0125 + 0.1 * 0.3,
+		'mistral-5-nano': 0.105 + 2 * 0.0125 + 0.1 * 0.3,
+		'mistral-5-0-flash': 0.21 + 2 * 0.025 + 0.1 * 0.6,
+		'mistral-5-flash': 0.21 + 2 * 0.025 + 0.1 * 0.6,
+	};
+	for (const [model, cost] of Object.entries(expected)) {
+		assert.ok(Math.abs(calculateEstimatedCost({ [model]: usage }, pricing) - cost) < 1e-9, model);
+	}
 });

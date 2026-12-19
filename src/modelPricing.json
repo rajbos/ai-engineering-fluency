@@ -28,6 +28,12 @@
         "note": "mistral/mistral-large-4 and mistral/mistral-large-4-0 entries (input $0.70/M, cached read $0.07/M, output $2.10/M); each entry's source field points at https://docs.mistral.ai/models/mistral-large-4-0"
       },
       {
+        "name": "Mistral AI API pricing (official)",
+        "url": "https://docs.mistral.ai/inference/pricing",
+        "retrievedDate": "2026-12-18",
+        "note": "Source of the Mistral 5 Nano and Mistral 5 Flash rates. The page uses ids mistral-5-nano / mistral-5-flash; Mistral Vibe records them as mistral-5-0-nano / mistral-5-0-flash in meta.json config.active_model, so both spellings are keyed."
+      },
+      {
         "name": "Anthropic Claude Pricing",
         "url": "https://www.anthropic.com/pricing",
         "note": "Standard rates; also see https://platform.claude.com/docs/en/about-claude/pricing",
@@ -827,6 +833,46 @@
         "GPT-5.5"
       ],
       "cachedInputCostPerMillion": 0.5
+    },
+    "mistral-5-0-nano": {
+      "inputCostPerMillion": 0.105,
+      "cachedInputCostPerMillion": 0.0125,
+      "outputCostPerMillion": 0.3,
+      "category": "Mistral models",
+      "tier": "unknown",
+      "displayNames": [
+        "Mistral 5 Nano"
+      ]
+    },
+    "mistral-5-nano": {
+      "inputCostPerMillion": 0.105,
+      "cachedInputCostPerMillion": 0.0125,
+      "outputCostPerMillion": 0.3,
+      "category": "Mistral models",
+      "tier": "unknown",
+      "displayNames": [
+        "Mistral 5 Nano"
+      ]
+    },
+    "mistral-5-0-flash": {
+      "inputCostPerMillion": 0.21,
+      "cachedInputCostPerMillion": 0.025,
+      "outputCostPerMillion": 0.6,
+      "category": "Mistral models",
+      "tier": "unknown",
+      "displayNames": [
+        "Mistral 5 Flash"
+      ]
+    },
+    "mistral-5-flash": {
+      "inputCostPerMillion": 0.21,
+      "cachedInputCostPerMillion": 0.025,
+      "outputCostPerMillion": 0.6,
+      "category": "Mistral models",
+      "tier": "unknown",
+      "displayNames": [
+        "Mistral 5 Flash"
+      ]
     },
     "mistral-large-4-0-3": {
       "inputCostPerMillion": 0.7,
