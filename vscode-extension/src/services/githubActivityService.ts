@@ -205,6 +205,8 @@ export class GitHubActivityService {
 		this._lastAgentSessionsData = undefined;
 		this._cloudAgentCreditsByMonth = undefined;
 		this._githubActivityScopeInMemory = undefined;
+		// The retry back-off belonged to the discarded activity: signing back in must refresh at once.
+		this._repoLookupRetry = undefined;
 		this.host.usageAnalysisPanel.analysisMessageReplay.forget('repoPrStats', 'agentSessions');
 		// Any pass already in flight belongs to the generation being discarded, so its result must
 		// not be written or published afterwards — otherwise a clear would visibly undo itself.

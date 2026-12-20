@@ -447,12 +447,15 @@ export class GitHubAccountService {
 		}
 		this._preferredPlanAccountId = session.account.id;
 		const generation = ++this._preferredPlanGeneration;
+		const binding = this.currentAuthBinding();
 		// Also stale as soon as the live session is another account or signed out: the auth listener
 		// installs a new session before its next load bumps the generation, and an old lookup finishing
 		// in between must not publish its quota or failure as the new account's.
 		const isStale = (): boolean => generation !== this._preferredPlanGeneration
 			|| this._githubSignedOutByUser
-			|| this.githubSession?.account.id !== session.account.id;
+			|| this.githubSession?.account.id !== session.account.id
+			// The configured host changed: neither its results nor any follow-up request may use this token.
+			|| this.currentAuthBinding() !== binding;
 
 		const [planResult, tokenResult] = await Promise.all([
 			fetchCopilotPlanInfo(session.accessToken).catch((err): ReturnType<typeof fetchCopilotPlanInfo> => Promise.resolve({ error: String(err) })),
@@ -468,7 +471,7 @@ export class GitHubAccountService {
 		this.logCopilotTokenResult(tokenResult);
 
 		if (isOrgPlan) {
-			await this.loadAndLogEnterpriseInfo(session);
+			await this.loadAndLogEnterpriseInfo(session, isStale);
 			if (isStale()) { return; }
 		}
 
@@ -541,8 +544,14 @@ export class GitHubAccountService {
 		try {
 			const plans = copilotPlansData.plans as Record<string, { name: string }>;
 			const planNames = Object.fromEntries(Object.entries(plans).map(([id, p]) => [id, p.name]));
-			const budgets = await fetchAllAccountBudgets(withKnownSession(vscode.authentication, this.githubSession, this._githubSessionBinding, currentBinding), getGitHubAuthProviderId(), fetchCopilotPlanInfo, planNames);
-			if (seq !== this._accountBudgetsRefreshSeq) { return; }
+			const hostChanged = (): boolean => this.currentAuthBinding() !== currentBinding;
+			// Rechecked right before every plan request: a token obtained while the enumeration ran
+			// must never go to a host configured after it started.
+			const fetchPlanOnSameHost = (token: string): ReturnType<typeof fetchCopilotPlanInfo> => (hostChanged()
+				? Promise.resolve({ error: 'GitHub host changed during the lookup' })
+				: fetchCopilotPlanInfo(token));
+			const budgets = await fetchAllAccountBudgets(withKnownSession(vscode.authentication, this.githubSession, this._githubSessionBinding, currentBinding), getGitHubAuthProviderId(), fetchPlanOnSameHost, planNames);
+			if (seq !== this._accountBudgetsRefreshSeq || hostChanged()) { return; }
 			this._accountBudgets = budgets;
 			this.host.log(`GitHub accounts in VS Code: ${budgets.length === 0 ? 'none' : budgets.map((b) => `${b.label} (${b.status})`).join(', ')}`);
 			this.refreshBudgetDependentUi();
@@ -626,8 +635,12 @@ export class GitHubAccountService {
 	 * Uses GraphQL viewer.enterprises and the enterprise billing/budgets endpoint.
 	 * Best-effort: requires enterprise admin or billing manager for budget data.
 	 */
-	private async loadAndLogEnterpriseInfo(session: vscode.AuthenticationSession): Promise<void> {
+	private async loadAndLogEnterpriseInfo(session: vscode.AuthenticationSession, isStale: () => boolean): Promise<void> {
+		// Checked before each follow-up request: a host change, sign-out or account switch while an
+		// earlier request was pending must not send this token anywhere else.
+		if (isStale()) { return; }
 		const { enterprises, error: entError } = await fetchUserEnterprises(session.accessToken);
+		if (isStale()) { return; }
 		if (entError || !enterprises?.length) {
 			this.host.warn(`Enterprise discovery unavailable: ${entError ?? 'no enterprises found'}`);
 			return;

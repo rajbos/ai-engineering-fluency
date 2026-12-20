@@ -81,7 +81,9 @@ export class GitHubLookupHealth {
 	/** Returns true when the reported state changed. */
 	recordFailure(source: GitHubLookupSource, result: { statusCode?: number; error?: string }): boolean {
 		const kind = classifyGitHubLookupFailure(result);
-		if (!kind) { return false; }
+		// Not a connection problem. With an HTTP status (e.g. a 404) GitHub did answer, which proves the
+		// connection works again: clear this source's earlier failure. Without one, say nothing.
+		if (!kind) { return result.statusCode ? this.recordSuccess(source) : false; }
 		const before = this.failure?.kind;
 		this.failures.set(source, { kind, detail: result.error ?? (result.statusCode ? `HTTP ${result.statusCode}` : kind) });
 		return before !== this.failure?.kind;
@@ -136,7 +138,10 @@ export function summarizeRepoLookupOutcome(
 	if (lookups.length === 0) { return undefined; }
 	if (lookups.some((r) => !r.error)) { return { ok: true }; }
 	const classified = lookups.find((r) => classifyGitHubLookupFailure(r));
-	return classified ? { ok: false, failure: { statusCode: classified.statusCode, error: classified.error } } : undefined;
+	if (classified) { return { ok: false, failure: { statusCode: classified.statusCode, error: classified.error } }; }
+	// Only non-connection failures (e.g. every repository 404): GitHub answered, so the connection is
+	// fine. Reported as ok so the warning, the retry schedule and the saved snapshot agree.
+	return lookups.some((r) => r.statusCode) ? { ok: true } : undefined;
 }
 
 /** Per-scope back-off after a repository-PR pass in which every repository failed with a connection problem. */

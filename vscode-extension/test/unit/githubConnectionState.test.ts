@@ -84,13 +84,23 @@ describe('GitHubLookupHealth', () => {
 		assert.equal(kindOf(health), undefined);
 	});
 
-	test('an unclassified failure leaves the state alone', () => {
+	test('an unclassified failure without an HTTP status leaves the state alone', () => {
 		const health = new GitHubLookupHealth();
-		assert.equal(health.recordFailure('repos', { statusCode: 404, error: 'Repo not found' }), false);
+		assert.equal(health.recordFailure('repos', { error: 'Unexpected response format' }), false);
 		assert.equal(kindOf(health), undefined);
 		health.recordFailure('repos', { statusCode: 403 });
-		assert.equal(health.recordFailure('repos', { statusCode: 404 }), false);
+		assert.equal(health.recordFailure('repos', { error: 'Unexpected response format' }), false);
 		assert.equal(kindOf(health), 'forbidden');
+	});
+
+	test('a later non-connection HTTP answer (e.g. 404) clears that source\'s failure: GitHub is responding', () => {
+		const health = new GitHubLookupHealth();
+		assert.equal(health.recordFailure('plan', { statusCode: 404, error: 'HTTP 404' }), false, 'nothing to clear yet');
+		health.recordFailure('plan', { error: 'No response for 20.0s' });
+		health.recordFailure('repos', { statusCode: 401 });
+		assert.equal(health.recordFailure('plan', { statusCode: 404, error: 'HTTP 404' }), true);
+		assert.equal(health.hasFailure('plan'), false);
+		assert.equal(kindOf(health), 'unauthorized', 'only its own source is cleared');
 	});
 
 	test('hasFailure reports per source', () => {
@@ -170,8 +180,12 @@ describe('summarizeRepoLookupOutcome', () => {
 		assert.equal(kindOf(health), 'forbidden');
 	});
 
-	test('only 404s (e.g. one SSO-protected org) never raise the warning', () => {
-		assert.equal(summarizeRepoLookupOutcome([{ statusCode: 404, error: 'Repo not found or not accessible with current token' }]), undefined);
+	test('only 404s never raise the warning: GitHub answered, so the pass counts as healthy', () => {
+		assert.deepEqual(summarizeRepoLookupOutcome([{ statusCode: 404, error: 'Repo not found or not accessible with current token' }]), { ok: true });
+	});
+
+	test('unclassified failures with no HTTP status say nothing', () => {
+		assert.equal(summarizeRepoLookupOutcome([{ error: 'Unexpected response format' }]), undefined);
 	});
 });
 
