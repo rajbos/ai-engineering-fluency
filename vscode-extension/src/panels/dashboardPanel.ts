@@ -7,6 +7,9 @@ import { addModelUsage } from '../../../src/statsHelpers';
 import type { AgenticTrendPoint, DailyTokenStats, ModelUsage, UsageAnalysisPeriod } from '../../../src/types';
 import { toLocalDayKey } from '../../../src/utils/dayKeys';
 import type { BackendFacade } from '../backend/facade';
+import type { BackendSettings } from '../backend/settings';
+import type { BackendSharingPolicy } from '../backend/sharingProfile';
+import type { BackendAggDailyEntityLike } from '../backend/storageTables';
 import { ConfirmationMessages } from '../backend/ui/messages';
 import type { ComputedStatsKey, SessionFilePreload } from '../refreshPolicy';
 import { getAzureTableStorageEndpoint, isValidAzureStorageAccountName } from '../utils/azureEndpoints';
@@ -36,8 +39,101 @@ export interface DashboardPanelHost extends PanelHost {
 	}>;
 }
 
+/** Per-member fluency counters, in the shape the shared team-member scorer reads. */
+type FluencyAccumulator = Parameters<typeof _calculateFluencyScoreForTeamMember>[0];
+
+/** The context-reference counters on {@link FluencyAccumulator} that `applyContextRefs` fills. */
+type ContextRefCounterKey =
+	| 'ctxFile' | 'ctxSelection' | 'ctxSymbol' | 'ctxCodebase' | 'ctxWorkspace' | 'ctxTerminal'
+	| 'ctxVscode' | 'ctxClipboard' | 'ctxChanges' | 'ctxProblemsPanel' | 'ctxOutputPanel'
+	| 'ctxTerminalLastCommand' | 'ctxTerminalSelection';
+
+/** A parsed `contextRefsJson` value: per-reference-type counts plus a `byKind` map. */
+type ContextRefsJson = Partial<Record<string, number>> & { byKind?: Record<string, number> };
+
+/** The normalized identifiers and counts read from one daily aggregate entity. */
+interface DashboardEntityIds {
+	userId: string;
+	datasetId: string;
+	machineId: string;
+	workspaceId: string;
+	model: string;
+	inputTokens: number;
+	outputTokens: number;
+	interactions: number;
+	tokens: number;
+	dayKey: string;
+}
+
+/** Running totals for the current user's own entities. */
+interface PersonalAccumulator {
+	totalTokens: number;
+	totalInteractions: number;
+	devices: Set<string>;
+	workspaces: Set<string>;
+	modelUsage: ModelUsage;
+}
+
+/** Running totals for one team member (keyed by member and dataset). */
+interface TeamMemberAccumulator {
+	tokens: number;
+	interactions: number;
+	cost: number;
+	datasetId: string;
+	sessions: Set<string>;
+	models: Set<string>;
+	workspaces: Set<string>;
+	days: Set<string>;
+}
+
+type FluencyCategorySummary = { category: string; icon: string; stage: number; tips: string[] };
+
+/** One row of the Team Dashboard leaderboard. */
+interface DashboardTeamMember {
+	userId: string;
+	datasetId: string;
+	totalTokens: number;
+	totalInteractions: number;
+	totalCost: number;
+	sessions: number;
+	avgTurnsPerSession: number;
+	uniqueModels: number;
+	uniqueWorkspaces: number;
+	daysActive: number;
+	avgTokensPerTurn: number;
+	rank: number;
+	fluencyStage?: number;
+	fluencyLabel?: string;
+	fluencyCategories?: FluencyCategorySummary[];
+}
+
+/** The payload posted to the Team Dashboard webview as `dashboardData`. */
+interface DashboardData {
+	personal: {
+		userId: string;
+		totalTokens: number;
+		totalInteractions: number;
+		totalCost: number;
+		devices: string[];
+		workspaces: string[];
+		modelUsage: ModelUsage;
+		localTokens: number | undefined;
+		localInteractions: number | undefined;
+	};
+	team: {
+		members: DashboardTeamMember[];
+		totalTokens: number;
+		totalInteractions: number;
+		averageTokensPerUser: number;
+		firstDate: string | null;
+		lastDate: string | null;
+	};
+	lookbackDays: number;
+	lastUpdated: string;
+}
+
 export class DashboardPanel {
-	lastDashboardData: any | undefined;
+	lastDashboardData: DashboardData | undefined;
 
 	constructor(private readonly host: DashboardPanelHost) {}
 
@@ -222,7 +318,7 @@ export class DashboardPanel {
   /**
    * Fetches and aggregates data for the Team Dashboard.
    */
-  private async getDashboardData(): Promise<any> {
+  private async getDashboardData(): Promise<DashboardData> {
     if (!this.host.backend) { throw new Error("Backend not configured"); }
     const { BackendUtility } = await import("../backend/services/utilityService.js");
     const { computeBackendSharingPolicy, hashMachineIdForTeam } = await import("../backend/sharingProfile.js");
@@ -262,13 +358,13 @@ export class DashboardPanel {
     };
   }
 
-  private resolveCurrentMachineId(settings: any, sharingPolicy: any, hashFn: (opts: any) => string): string {
+  private resolveCurrentMachineId(settings: BackendSettings, sharingPolicy: BackendSharingPolicy, hashFn: (opts: { datasetId: string; machineId: string }) => string): string {
     if (sharingPolicy.includeUserDimension) { return ""; }
     const rawMachineId = vscode.env.machineId;
     return sharingPolicy.machineIdStrategy === "hashed" ? hashFn({ datasetId: settings.datasetId ?? "", machineId: rawMachineId }) : rawMachineId;
   }
 
-  private logDashboardDebugInfo(allEntities: any[], currentUserId: string | undefined, todayKey: string, startKey: string): void {
+  private logDashboardDebugInfo(allEntities: BackendAggDailyEntityLike[], currentUserId: string | undefined, todayKey: string, startKey: string): void {
     const uniqueUserIds = new Set(allEntities.map((e) => (e.userId ?? "").toString()).filter((id) => id.trim()));
     const uniqueDatasets = new Set(allEntities.map((e) => (e.datasetId ?? "").toString()).filter((id) => id.trim()));
     this.host.log(`[Dashboard] Fetched ${allEntities.length} entities for date range ${startKey} to ${todayKey}`);
@@ -277,10 +373,10 @@ export class DashboardPanel {
     this.host.log(`[Dashboard] UserIds in data: [${Array.from(uniqueUserIds).map((id) => `"${id}"`).join(", ")}]`);
   }
 
-  private aggregateDashboardEntities(allEntities: any[], currentUserId: string | undefined, currentMachineId: string, sharingPolicy: any): { personalData: any; userMap: Map<string, any>; userFluencyMap: Map<string, any>; firstDate: string | null; lastDate: string | null } {
-    const personalData = { totalTokens: 0, totalInteractions: 0, devices: new Set<string>(), workspaces: new Set<string>(), modelUsage: {} as any };
-    const userMap = new Map<string, any>();
-    const userFluencyMap = new Map<string, any>();
+  private aggregateDashboardEntities(allEntities: BackendAggDailyEntityLike[], currentUserId: string | undefined, currentMachineId: string, sharingPolicy: BackendSharingPolicy): { personalData: PersonalAccumulator; userMap: Map<string, TeamMemberAccumulator>; userFluencyMap: Map<string, FluencyAccumulator>; firstDate: string | null; lastDate: string | null } {
+    const personalData: PersonalAccumulator = { totalTokens: 0, totalInteractions: 0, devices: new Set<string>(), workspaces: new Set<string>(), modelUsage: {} };
+    const userMap = new Map<string, TeamMemberAccumulator>();
+    const userFluencyMap = new Map<string, FluencyAccumulator>();
     let firstDate: string | null = null;
     let lastDate: string | null = null;
     for (const entity of allEntities) {
@@ -296,17 +392,17 @@ export class DashboardPanel {
     return { personalData, userMap, userFluencyMap, firstDate, lastDate };
   }
 
-  private isCurrentUserEntity(ids: any, currentUserId: string | undefined, currentMachineId: string, sharingPolicy: any): boolean {
+  private isCurrentUserEntity(ids: DashboardEntityIds, currentUserId: string | undefined, currentMachineId: string, sharingPolicy: BackendSharingPolicy): boolean {
     if (sharingPolicy.includeUserDimension) { return currentUserId !== "" && ids.userId === currentUserId; }
     return currentMachineId !== "" && ids.machineId === currentMachineId;
   }
 
-  private resolveTeamMemberKey(ids: any): string {
+  private resolveTeamMemberKey(ids: DashboardEntityIds): string {
     if (ids.userId && ids.userId.trim()) { return ids.userId; }
     return ids.machineId ? `machine:${ids.machineId}` : "";
   }
 
-  private extractEntityIds(entity: any): { userId: string; datasetId: string; machineId: string; workspaceId: string; model: string; inputTokens: number; outputTokens: number; interactions: number; tokens: number; dayKey: string } {
+  private extractEntityIds(entity: BackendAggDailyEntityLike): DashboardEntityIds {
     const userId = (entity.userId ?? "").toString().replace(/^u:/, "");
     const datasetId = (entity.datasetId ?? "").toString().replace(/^ds:/, "");
     const machineId = (entity.machineId ?? "").toString().replace(/^mc:/, "");
@@ -319,7 +415,7 @@ export class DashboardPanel {
     return { userId, datasetId, machineId, workspaceId, model, inputTokens, outputTokens, interactions, tokens: inputTokens + outputTokens, dayKey };
   }
 
-  private updatePersonalData(entity: any, ids: any, personalData: any): void {
+  private updatePersonalData(entity: BackendAggDailyEntityLike, ids: DashboardEntityIds, personalData: PersonalAccumulator): void {
     personalData.totalTokens += ids.tokens;
     personalData.totalInteractions += ids.interactions;
     personalData.devices.add(ids.machineId);
@@ -327,7 +423,7 @@ export class DashboardPanel {
     addModelUsage(personalData.modelUsage, { [ids.model]: { inputTokens: ids.inputTokens, outputTokens: ids.outputTokens, sessions: 0 } });
   }
 
-  private updateTeamData(entity: any, ids: any, teamMemberKey: string, userMap: Map<string, any>, userFluencyMap: Map<string, any>): void {
+  private updateTeamData(entity: BackendAggDailyEntityLike, ids: DashboardEntityIds, teamMemberKey: string, userMap: Map<string, TeamMemberAccumulator>, userFluencyMap: Map<string, FluencyAccumulator>): void {
     const userKey = `${teamMemberKey}|${ids.datasetId}`;
     if (!userMap.has(userKey)) {
       userMap.set(userKey, { tokens: 0, interactions: 0, cost: 0, datasetId: ids.datasetId, sessions: new Set<string>(), models: new Set<string>(), workspaces: new Set<string>(), days: new Set<string>() });
@@ -341,7 +437,7 @@ export class DashboardPanel {
     if ((entity.schemaVersion ?? 0) >= 4) { this.accumulateEntityFluency(entity, userKey, userFluencyMap); }
   }
 
-  private accumulateEntityFluency(entity: any, userKey: string, userFluencyMap: Map<string, any>): void {
+  private accumulateEntityFluency(entity: BackendAggDailyEntityLike, userKey: string, userFluencyMap: Map<string, FluencyAccumulator>): void {
     if (!userFluencyMap.has(userKey)) { userFluencyMap.set(userKey, this.createUserFluencyAccumulator()); }
     const fd = userFluencyMap.get(userKey)!;
     fd.askModeCount += typeof entity.askModeCount === "number" ? entity.askModeCount : 0;
@@ -355,11 +451,11 @@ export class DashboardPanel {
     this.accumulateEntityJsonFields(entity, fd);
   }
 
-  private createUserFluencyAccumulator(): any {
-			return { askModeCount: 0, agentModeCount: 0, planModeCount: 0, customAgentModeCount: 0, cliModeCount: 0, toolCallsTotal: 0, toolCallsByTool: {}, ctxFile: 0, ctxSelection: 0, ctxSymbol: 0, ctxCodebase: 0, ctxWorkspace: 0, ctxTerminal: 0, ctxVscode: 0, ctxClipboard: 0, ctxChanges: 0, ctxProblemsPanel: 0, ctxOutputPanel: 0, ctxTerminalLastCommand: 0, ctxTerminalSelection: 0, ctxByKind: {}, mcpTotal: 0, mcpByServer: {}, mixedTierSessions: 0, mixedCostSessions: 0, switchingFreqSum: 0, switchingFreqCount: 0, autoSessions: 0, foundryWindowsSessions: 0, unknownProviderSessions: 0, selectedModelExtensions: new Set(), unknownProviderModels: new Set(), standardModels: new Set(), premiumModels: new Set(), lowCostModels: new Set(), mediumCostModels: new Set(), highCostModels: new Set(), multiFileEdits: 0, filesPerEditSum: 0, filesPerEditCount: 0, workspaceAgentCount: 0, repositories: new Set(), repositoriesWithCustomization: new Set(), applyRateSum: 0, applyRateCount: 0, multiTurnSessions: 0, turnsPerSessionSum: 0, turnsPerSessionCount: 0, sessionCount: 0, durationMsSum: 0, durationMsCount: 0 };
+  private createUserFluencyAccumulator(): FluencyAccumulator {
+			return { askModeCount: 0, agentModeCount: 0, planModeCount: 0, customAgentModeCount: 0, cliModeCount: 0, toolCallsTotal: 0, toolCallsByTool: {}, ctxFile: 0, ctxSelection: 0, ctxSymbol: 0, ctxCodebase: 0, ctxWorkspace: 0, ctxTerminal: 0, ctxVscode: 0, ctxClipboard: 0, ctxChanges: 0, ctxProblemsPanel: 0, ctxOutputPanel: 0, ctxTerminalLastCommand: 0, ctxTerminalSelection: 0, ctxByKind: {}, mcpTotal: 0, mcpByServer: {}, mixedTierSessions: 0, mixedCostSessions: 0, switchingFreqSum: 0, switchingFreqCount: 0, autoSessions: 0, foundryWindowsSessions: 0, unknownProviderSessions: 0, selectedModelExtensions: new Set<string>(), unknownProviderModels: new Set<string>(), standardModels: new Set<string>(), premiumModels: new Set<string>(), lowCostModels: new Set<string>(), mediumCostModels: new Set<string>(), highCostModels: new Set<string>(), multiFileEdits: 0, filesPerEditSum: 0, filesPerEditCount: 0, workspaceAgentCount: 0, repositories: new Set<string>(), repositoriesWithCustomization: new Set<string>(), applyRateSum: 0, applyRateCount: 0, multiTurnSessions: 0, turnsPerSessionSum: 0, turnsPerSessionCount: 0, sessionCount: 0, durationMsSum: 0, durationMsCount: 0 };
   }
 
-  private accumulateEntityJsonFields(entity: any, fd: any): void {
+  private accumulateEntityJsonFields(entity: BackendAggDailyEntityLike, fd: FluencyAccumulator): void {
     this.accumulateToolCallsJson(entity, fd);
     this.accumulateContextRefsJson(entity, fd);
     this.accumulateMcpToolsJson(entity, fd);
@@ -371,7 +467,7 @@ export class DashboardPanel {
     this.accumulateSessionDurationJson(entity, fd);
   }
 
-  private accumulateToolCallsJson(entity: any, fd: any): void {
+  private accumulateToolCallsJson(entity: BackendAggDailyEntityLike, fd: FluencyAccumulator): void {
     if (!entity.toolCallsJson) { return; }
     try {
       const tc = JSON.parse(entity.toolCallsJson);
@@ -380,13 +476,13 @@ export class DashboardPanel {
     } catch { /* ignore */ }
   }
 
-  private accumulateContextRefsJson(entity: any, fd: any): void {
+  private accumulateContextRefsJson(entity: BackendAggDailyEntityLike, fd: FluencyAccumulator): void {
     if (!entity.contextRefsJson) { return; }
     try { this.applyContextRefs(JSON.parse(entity.contextRefsJson), fd); } catch { /* ignore */ }
   }
 
-  private applyContextRefs(cr: any, fd: any): void {
-    const fields: [string, string][] = [
+  private applyContextRefs(cr: ContextRefsJson, fd: FluencyAccumulator): void {
+    const fields: [ContextRefCounterKey, string][] = [
       ['ctxFile', 'file'], ['ctxSelection', 'selection'], ['ctxSymbol', 'symbol'],
       ['ctxCodebase', 'codebase'], ['ctxWorkspace', 'workspace'], ['ctxTerminal', 'terminal'],
       ['ctxVscode', 'vscode'], ['ctxClipboard', 'clipboard'], ['ctxChanges', 'changes'],
@@ -397,17 +493,17 @@ export class DashboardPanel {
     for (const [kind, count] of Object.entries(cr.byKind ?? {})) { fd.ctxByKind[kind] = (fd.ctxByKind[kind] ?? 0) + Number(count); }
   }
 
-  private accumulateMcpToolsJson(entity: any, fd: any): void {
+  private accumulateMcpToolsJson(entity: BackendAggDailyEntityLike, fd: FluencyAccumulator): void {
     if (!entity.mcpToolsJson) { return; }
     try {
       const mcp = JSON.parse(entity.mcpToolsJson);
       fd.mcpTotal += mcp.total ?? 0;
-      for (const [server, data] of Object.entries(mcp.byServer ?? {})) { fd.mcpByServer[server] = (fd.mcpByServer[server] ?? 0) + Number((data as any)?.total ?? data ?? 0); }
+      for (const [server, data] of Object.entries(mcp.byServer ?? {})) { fd.mcpByServer[server] = (fd.mcpByServer[server] ?? 0) + Number((data as { total?: unknown } | null | undefined)?.total ?? data ?? 0); }
     } catch { /* ignore */ }
   }
 
   // eslint-disable-next-line complexity
-  private accumulateModelSwitchingJson(entity: any, fd: any): void {
+  private accumulateModelSwitchingJson(entity: BackendAggDailyEntityLike, fd: FluencyAccumulator): void {
     if (!entity.modelSwitchingJson) { return; }
     try {
       const ms = JSON.parse(entity.modelSwitchingJson);
@@ -427,7 +523,7 @@ export class DashboardPanel {
     } catch { /* ignore */ }
   }
 
-  private accumulateEditScopeJson(entity: any, fd: any): void {
+  private accumulateEditScopeJson(entity: BackendAggDailyEntityLike, fd: FluencyAccumulator): void {
     if (!entity.editScopeJson) { return; }
     try {
       const es = JSON.parse(entity.editScopeJson);
@@ -436,7 +532,7 @@ export class DashboardPanel {
     } catch { /* ignore */ }
   }
 
-  private accumulateAgentTypesJson(entity: any, fd: any): void {
+  private accumulateAgentTypesJson(entity: BackendAggDailyEntityLike, fd: FluencyAccumulator): void {
     if (!entity.agentTypesJson) { return; }
     try {
       const at = JSON.parse(entity.agentTypesJson);
@@ -444,7 +540,7 @@ export class DashboardPanel {
     } catch { /* ignore */ }
   }
 
-  private accumulateRepositoriesJson(entity: any, fd: any): void {
+  private accumulateRepositoriesJson(entity: BackendAggDailyEntityLike, fd: FluencyAccumulator): void {
     if (!entity.repositoriesJson) { return; }
     try {
       const rj = JSON.parse(entity.repositoriesJson);
@@ -453,7 +549,7 @@ export class DashboardPanel {
     } catch { /* ignore */ }
   }
 
-  private accumulateApplyUsageJson(entity: any, fd: any): void {
+  private accumulateApplyUsageJson(entity: BackendAggDailyEntityLike, fd: FluencyAccumulator): void {
     if (!entity.applyUsageJson) { return; }
     try {
       const au = JSON.parse(entity.applyUsageJson);
@@ -461,7 +557,7 @@ export class DashboardPanel {
     } catch { /* ignore */ }
   }
 
-  private accumulateSessionDurationJson(entity: any, fd: any): void {
+  private accumulateSessionDurationJson(entity: BackendAggDailyEntityLike, fd: FluencyAccumulator): void {
     if (!entity.sessionDurationJson) { return; }
     try {
       const sd = JSON.parse(entity.sessionDurationJson);
@@ -469,8 +565,8 @@ export class DashboardPanel {
     } catch { /* ignore */ }
   }
 
-  private buildTeamLeaderboard(userMap: Map<string, any>, userFluencyMap: Map<string, any>): any[] {
-    return Array.from(userMap.entries()).map(([userKey, data]) => {
+  private buildTeamLeaderboard(userMap: Map<string, TeamMemberAccumulator>, userFluencyMap: Map<string, FluencyAccumulator>): DashboardTeamMember[] {
+    return Array.from(userMap.entries()).map(([userKey, data]): DashboardTeamMember => {
       const [userId, datasetId] = userKey.split("|");
       const sessionCount = data.sessions.size;
       const fluencyData = userFluencyMap.get(userKey);
@@ -485,13 +581,13 @@ export class DashboardPanel {
     }).sort((a, b) => b.totalTokens - a.totalTokens).map((member, index) => ({ ...member, rank: index + 1 }));
   }
 
-  private async overrideCurrentUserFluency(teamMembers: any[], currentTeamMemberKey: string): Promise<void> {
+  private async overrideCurrentUserFluency(teamMembers: DashboardTeamMember[], currentTeamMemberKey: string): Promise<void> {
     try {
       const localMaturity = await this.host.calculateMaturityScores(true);
       for (const member of teamMembers) {
         if (member.userId === currentTeamMemberKey) {
           member.fluencyStage = localMaturity.overallStage; member.fluencyLabel = localMaturity.overallLabel;
-          member.fluencyCategories = localMaturity.categories.map((c: any) => ({ category: c.category, icon: c.icon, stage: c.stage, tips: c.tips }));
+          member.fluencyCategories = localMaturity.categories.map((c) => ({ category: c.category, icon: c.icon, stage: c.stage, tips: c.tips }));
           break;
         }
       }
@@ -514,7 +610,7 @@ export class DashboardPanel {
 
   private getDashboardHtml(
     webview: vscode.Webview,
-    data: any | undefined,
+    data: DashboardData | undefined,
   ): string {
     const nonce = getNonce();
     const scriptUri = webview.asWebviewUri(
@@ -606,7 +702,7 @@ export class DashboardPanel {
     );
   }
 
-  private buildTeamServerUrl(settings: any): string {
+  private buildTeamServerUrl(settings: BackendSettings | undefined): string {
     const rawUrl = (settings?.sharingServerEnabled && settings?.sharingServerEndpointUrl) ? settings.sharingServerEndpointUrl : '';
     if (!rawUrl) { return ''; }
     try {
