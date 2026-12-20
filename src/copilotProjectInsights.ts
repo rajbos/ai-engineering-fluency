@@ -84,7 +84,8 @@ export async function resolveLatestChildFiles(
 	const files = new Map<string, string>();
 	await Promise.all(records.map(async record => {
 		const child = record.children[0];
-		if (!child || sessionsById.has(child.sessionId) || sessionsById.has(child.sessionId.toLowerCase())) { return; }
+		// A child whose record names its file (Vibe) needs no lookup; latestProjectChild uses it.
+		if (!child || child.sessionFile || sessionsById.has(child.sessionId) || sessionsById.has(child.sessionId.toLowerCase())) { return; }
 		const file = copilotSessionEventsPath(child.sessionId, home);
 		try {
 			await fs.promises.access(file);
@@ -99,7 +100,7 @@ export function latestProjectChild(record: CopilotProjectRecord, deps: Pick<Copi
 	const child = record.children[0];
 	if (!child) { return undefined; }
 	const analysed = deps.sessionsById.get(child.sessionId) ?? deps.sessionsById.get(child.sessionId.toLowerCase());
-	const sessionFile = analysed?.file ?? deps.childFiles?.get(child.sessionId);
+	const sessionFile = analysed?.file ?? deps.childFiles?.get(child.sessionId) ?? child.sessionFile;
 	return {
 		uuid: child.sessionId,
 		name: child.title || analysed?.sessionData.title || child.sessionId,
@@ -108,19 +109,26 @@ export function latestProjectChild(record: CopilotProjectRecord, deps: Pick<Copi
 	};
 }
 
-function childTotals(record: CopilotProjectRecord, deps: CopilotProjectInsightDeps): Pick<CopilotProjectInsight, 'childTokens' | 'childCostUsd' | 'childCompactions' | 'childrenActiveLast7Days'> {
+function childTotals(
+	record: CopilotProjectRecord, deps: CopilotProjectInsightDeps, coordinatorIds: ReadonlySet<string>,
+): Pick<CopilotProjectInsight, 'childTokens' | 'childCostUsd' | 'childCompactions' | 'childrenActiveLast7Days' | 'nestedCoordinatorCostUsd'> {
 	const recentCutoff = deps.now.getTime() - RECENT_CHILD_DAYS * DAY_MS;
 	const totals = { childTokens: 0, childCostUsd: 0, childCompactions: 0, childrenActiveLast7Days: 0 };
+	let nestedCoordinatorCostUsd = 0;
 	for (const child of record.children) {
 		const at = child.lastActivity ? Date.parse(child.lastActivity) : NaN;
 		if (Number.isFinite(at) && at >= recentCutoff) { totals.childrenActiveLast7Days++; }
 		const analysed = lookup(deps, child.sessionId);
 		if (!analysed) { continue; }
 		totals.childTokens += sessionTokens(analysed.sessionData);
-		totals.childCostUsd += deps.sessionCost(analysed.sessionData);
+		const cost = deps.sessionCost(analysed.sessionData);
+		totals.childCostUsd += cost;
 		totals.childCompactions += deps.compactions(analysed.sessionData);
+		// A child that coordinates a listed project of its own (a nested Vibe coordinator) has its
+		// cost in that project's row too: noted, so a sum over all rows can leave it out once.
+		if (coordinatorIds.has(child.sessionId.toLowerCase())) { nestedCoordinatorCostUsd += cost; }
 	}
-	return totals;
+	return nestedCoordinatorCostUsd > 0 ? { ...totals, nestedCoordinatorCostUsd } : totals;
 }
 
 /** What the coordinator's own log (or, without one, data.db) says about its use and cost. */
@@ -143,7 +151,9 @@ function coordinatorTotals(record: CopilotProjectRecord, data: SessionFileCache 
 }
 
 /** One insight row for a Project; the coordinator's own log wins over data.db where both exist. */
-export function buildCopilotProjectInsight(record: CopilotProjectRecord, deps: CopilotProjectInsightDeps): CopilotProjectInsight {
+export function buildCopilotProjectInsight(
+	record: CopilotProjectRecord, deps: CopilotProjectInsightDeps, coordinatorIds: ReadonlySet<string> = new Set(),
+): CopilotProjectInsight {
 	const coordinator = lookup(deps, record.sessionId);
 	const latestChild = latestProjectChild(record, deps);
 	return {
@@ -156,16 +166,18 @@ export function buildCopilotProjectInsight(record: CopilotProjectRecord, deps: C
 		...(record.contextCurrentTokens ? { contextCurrentTokens: record.contextCurrentTokens } : {}),
 		...(record.contextWindowLimit ? { contextWindowLimit: record.contextWindowLimit } : {}),
 		childCount: record.children.length,
-		...childTotals(record, deps),
+		...childTotals(record, deps, coordinatorIds),
 		handoffs: record.handoffs,
 		activeSubscriptions: record.activeSubscriptions,
 		...(latestChild ? { latestChild } : {}),
+		...(record.source ? { source: record.source } : {}),
 	};
 }
 
 /** Insight rows for every Project, most recently active first. Empty when there are none. */
 export function buildCopilotProjectInsights(records: readonly CopilotProjectRecord[], deps: CopilotProjectInsightDeps): CopilotProjectInsight[] {
+	const coordinatorIds = new Set(records.map(r => r.sessionId.toLowerCase()));
 	return records
-		.map(record => buildCopilotProjectInsight(record, deps))
+		.map(record => buildCopilotProjectInsight(record, deps, coordinatorIds))
 		.sort((a, b) => (b.lastActivity ?? '').localeCompare(a.lastActivity ?? ''));
 }

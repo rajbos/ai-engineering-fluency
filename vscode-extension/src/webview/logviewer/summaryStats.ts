@@ -146,6 +146,48 @@ export function getTokensPerTurn(totalTokens: number, turnCount: number): number
 	return Math.round(totalTokens / turnCount);
 }
 
+/**
+ * Session total from the turns: each turn's actual usage where it has one, else its
+ * estimate. `allActual` is false as soon as a turn without actual usage adds tokens.
+ */
+export function getTurnTokenTotal(turns: SummaryStatsTurn[]): { total: number; allActual: boolean } {
+	let total = 0;
+	let allActual = true;
+	for (const t of turns) {
+		if (t.actualUsage) {
+			total += t.actualUsage.promptTokens + t.actualUsage.completionTokens;
+			continue;
+		}
+		const estimate = t.inputTokensEstimate + t.outputTokensEstimate + t.thinkingTokensEstimate;
+		if (estimate > 0) { total += estimate; allActual = false; }
+	}
+	return { total, allActual };
+}
+
+/** Editors whose turns tell an unrecorded response (estimated) from an unanswered prompt (no tokens). */
+const EDITORS_WITH_MIXED_TURN_TOTALS = new Set(['Antigravity']);
+
+/**
+ * Best available session token total: debug-log counts, else the turns' actual usage,
+ * else the session-level actual total, else the estimate. For an editor in
+ * EDITORS_WITH_MIXED_TURN_TOTALS, turns without actual usage add their estimates and the
+ * total is labelled actual only when nothing is estimated. Other editors also estimate
+ * unanswered prompts, so their total stays the sum of the recorded turns.
+ */
+export function getSessionTokenTotal(
+	data: { editorName?: string; turns: SummaryStatsTurn[]; debugLogInputTokens?: number; debugLogOutputTokens?: number },
+	stats: Pick<SummaryStats, 'hasAnyActualUsage' | 'actualTotal' | 'hasSessionActualOnly' | 'sessionActualTokens' | 'totalTokens'>
+): { total: number; actual: boolean } {
+	if (data.debugLogInputTokens !== undefined) { return { total: data.debugLogInputTokens + (data.debugLogOutputTokens ?? 0), actual: true }; }
+	if (stats.hasAnyActualUsage && stats.actualTotal > 0) {
+		if (!EDITORS_WITH_MIXED_TURN_TOTALS.has(data.editorName ?? '')) { return { total: stats.actualTotal, actual: true }; }
+		const { total, allActual } = getTurnTokenTotal(data.turns);
+		return { total, actual: allActual };
+	}
+	if (stats.hasSessionActualOnly && stats.sessionActualTokens > 0) { return { total: stats.sessionActualTokens, actual: true }; }
+	return { total: stats.totalTokens, actual: false };
+}
+
 export type TokenStats = {
 	totalTokens: number;
 	totalThinkingTokens: number;

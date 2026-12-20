@@ -14,7 +14,7 @@
  * slice: a slice is not a session, and its lifetime values would distort period averages.
  */
 import { sessionContributesToTotals, sessionCountsAsSession } from './sessionCounting';
-import { addModelUsage } from './statsHelpers';
+import { addModelUsage, isEventOnlyRollup } from './statsHelpers';
 import { attributeRoutedModelUsage } from './modelEfficiency';
 import type { DailyRollupEntry, ModelUsage, SessionFileCache, SessionUsageAnalysis } from './types';
 
@@ -34,9 +34,15 @@ export interface SessionWindowSlice {
 	modelUsage: ModelUsage;
 	/** Sum of the in-window days' exact Copilot cost, when the session has one. */
 	exactCostDollars?: number;
+	/** Sum of the in-window days' dated compactions, when the rollups carry them. */
+	compactions?: number;
 	/** Share of the session inside the window (0..1), by tokens (see sliceFraction). */
 	fraction: number;
-	/** Days with activity inside the window, and over the whole session. */
+	/**
+	 * Days with activity inside the window, and over the whole session. A day with only a dated
+	 * compaction (no tokens, no turns) is not an active day; `activeDays` 0 marks a slice that holds
+	 * only such days, which counts toward context pressure but is no session row.
+	 */
 	activeDays: number;
 	lifetimeActiveDays: number;
 }
@@ -52,7 +58,8 @@ export function canSliceSession(sessionData: Pick<SessionFileCache, 'dailyRollup
 
 /**
  * The session's activity inside `window`, or null when it has no per-day rollups or no
- * activity in the window. Day keys are compared as the rollups store them.
+ * rollup day in the window. A window holding only compaction-only days gives a slice with
+ * `activeDays` 0 and its compactions. Day keys are compared as the rollups store them.
  */
 export function sliceSessionToWindow(
 	sessionData: Pick<SessionFileCache, 'dailyRollups'>,
@@ -63,13 +70,15 @@ export function sliceSessionToWindow(
 	const totalInteractions = days.reduce((sum, [, d]) => sum + (d.interactions || 0), 0);
 	const slice: SessionWindowSlice = {
 		interactions: 0, tokens: 0, actualTokens: 0, thinkingTokens: 0, cachedReadTokens: 0,
-		modelUsage: {}, fraction: 0, activeDays: 0, lifetimeActiveDays: days.length,
+		modelUsage: {}, fraction: 0, activeDays: 0, lifetimeActiveDays: countActiveDays(days),
 	};
+	let daysInWindow = 0;
 	let exactCost = 0;
 	let hasExactCost = false;
 	for (const [dayKey, day] of days) {
 		if (!inWindow(dayKey, window)) { continue; }
-		slice.activeDays++;
+		daysInWindow++;
+		if (!isEventOnlyRollup(day)) { slice.activeDays++; }
 		slice.interactions += day.interactions || 0;
 		slice.tokens += day.tokens || 0;
 		slice.actualTokens += day.actualTokens || 0;
@@ -81,9 +90,11 @@ export function sliceSessionToWindow(
 			hasExactCost = true;
 		}
 	}
-	if (slice.activeDays === 0) { return null; }
+	if (daysInWindow === 0) { return null; }
 	slice.fraction = sliceFraction(slice, days.filter(([dayKey]) => inWindow(dayKey, window)), days, totalInteractions);
 	if (hasExactCost) { slice.exactCostDollars = exactCost; }
+	const compactions = datedCompactionsInWindow(days, window);
+	if (compactions !== undefined) { slice.compactions = compactions; }
 	return slice;
 }
 
@@ -101,7 +112,7 @@ function sliceFraction(slice: SessionWindowSlice, windowDays: [string, DailyRoll
 	const totalTokens = sum(days);
 	if (totalTokens > 0) { return sum(windowDays) / totalTokens; }
 	if (totalInteractions > 0) { return slice.interactions / totalInteractions; }
-	return slice.activeDays / days.length;
+	return slice.lifetimeActiveDays > 0 ? slice.activeDays / slice.lifetimeActiveDays : 0;
 }
 
 const effectiveTokens = (d: Pick<SessionFileCache, 'tokens' | 'actualTokens'>): number => ((d.actualTokens ?? 0) > 0 ? d.actualTokens! : d.tokens);
@@ -110,15 +121,21 @@ const effectiveTokens = (d: Pick<SessionFileCache, 'tokens' | 'actualTokens'>): 
  * Whether a period's slice of a project session adds to the period's totals, and counts as a session
  * there. A slice is judged by the whole session it belongs to: a day with tokens but no typed turn
  * (an agent still working, a coordinator woken by its side sessions), or with a typed turn whose
- * reply landed after midnight, is part of a session that has both, so neither is dropped.
+ * reply landed after midnight, is part of a session that has both, so neither is dropped. A slice
+ * with only an exact charge (billing on a day whose calls carried no tokens) contributes that charge
+ * when the session contributes, without counting as a session there.
  */
 export function sliceCountsInPeriod(
-	sliced: Pick<SessionFileCache, 'tokens' | 'actualTokens' | 'interactions'>,
+	sliced: Pick<SessionFileCache, 'tokens' | 'actualTokens' | 'interactions' | 'copilotExactCostDollars'>,
 	lifetime: Pick<SessionFileCache, 'tokens' | 'actualTokens' | 'interactions'>,
 	file: string,
 ): { contributes: boolean; counts: boolean } {
 	const sliceTokens = effectiveTokens(sliced);
-	if (sliceTokens <= 0 && sliced.interactions <= 0) { return { contributes: false, counts: false }; }
+	if (sliceTokens <= 0 && sliced.interactions <= 0) {
+		const billedOnly = (sliced.copilotExactCostDollars ?? 0) > 0
+			&& sessionContributesToTotals({ tokens: effectiveTokens(lifetime), interactions: lifetime.interactions, file });
+		return { contributes: billedOnly, counts: false };
+	}
 	const tokens = sliceTokens > 0 ? sliceTokens : effectiveTokens(lifetime);
 	const interactions = sliced.interactions > 0 ? sliced.interactions : (lifetime.interactions > 0 ? 1 : 0);
 	return {
@@ -127,9 +144,20 @@ export function sliceCountsInPeriod(
 	};
 }
 
+/** Compactions dated inside `window`, or undefined when the rollups date none (no day has the field). */
+function datedCompactionsInWindow(days: readonly [string, DailyRollupEntry][], window: DayKeyWindow): number | undefined {
+	if (!days.some(([, d]) => typeof d.compactions === 'number')) { return undefined; }
+	return days.reduce((sum, [dayKey, d]) => sum + (inWindow(dayKey, window) ? d.compactions || 0 : 0), 0);
+}
+
+/** Rollup days with tokens or turns: a compaction-only day is not an active day. */
+function countActiveDays(days: readonly [string, DailyRollupEntry][]): number {
+	return days.filter(([, day]) => !isEventOnlyRollup(day)).length;
+}
+
 /** Days with activity over the session's whole life (0 when it keeps no rollups). */
 export function lifetimeActiveDays(sessionData: Pick<SessionFileCache, 'dailyRollups'>): number {
-	return sessionData.dailyRollups ? Object.keys(sessionData.dailyRollups).length : 0;
+	return sessionData.dailyRollups ? countActiveDays(Object.entries(sessionData.dailyRollups)) : 0;
 }
 
 const scale = (value: number, fraction: number): number => Math.round(value * fraction);
@@ -323,7 +351,7 @@ function sliceModelEfficiency(efficiency: NonNullable<SessionUsageAnalysis['mode
  * consumes, so callers can pass it where they would pass the whole session.
  */
 export function sessionDataForSlice(sessionData: SessionFileCache, slice: SessionWindowSlice): SessionFileCache {
-	const { exactCostDollars, ...rest } = slice;
+	const { exactCostDollars, compactions, ...rest } = slice;
 	return {
 		...sessionData,
 		interactions: rest.interactions,
@@ -341,6 +369,9 @@ export function sessionDataForSlice(sessionData: SessionFileCache, slice: Sessio
 		truncationCount: sessionData.truncationCount ? scale(sessionData.truncationCount, slice.fraction) : undefined,
 		// The largest single request is a lifetime peak; a slice cannot say whether it fell inside it.
 		maxRequestInputTokens: undefined,
-		compactionCount: sessionData.compactionCount ? scale(sessionData.compactionCount, slice.fraction) : undefined,
+		// Dated compactions are summed for the window; otherwise the lifetime count is scaled.
+		compactionCount: compactions !== undefined
+			? (compactions > 0 ? compactions : undefined)
+			: (sessionData.compactionCount ? scale(sessionData.compactionCount, slice.fraction) : undefined),
 	};
 }

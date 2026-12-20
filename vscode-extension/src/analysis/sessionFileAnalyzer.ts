@@ -81,6 +81,8 @@ type SessionMeta = {
 	lastInteraction: string | null;
 	dailyInteractions: { [localDayKey: string]: number };
 	dailyFractions?: Record<string, number>;
+	/** Compactions per local day, from adapters that date them (`getDailyEventCounts`). */
+	dailyCompactions?: Record<string, number>;
 	workspacePath?: string;
 	/** Git remote the owning adapter recorded (e.g. Copilot CLI's session-store "owner/repo"). */
 	repository?: string;
@@ -288,6 +290,7 @@ function extractMetadataFromJson(fileContent: string, preloadedParsedJson?: any)
 	return { title, timestamps, requestTimestamps };
 }
 
+/** Metadata of an adapter-owned session, with its per-day split when the adapter dates it. */
 export async function extractSessionMetadata(deps: SessionAnalyzerDeps, sessionFile: string, preloadedContent?: string, preloadedParsedJson?: any): Promise<SessionMeta> {
 	let title: string | undefined;
 	let workspacePath: string | undefined;
@@ -344,7 +347,13 @@ async function ecosystemSessionMetadata(eco: IEcosystemAdapter, sessionFile: str
 	const dailyFractions = eco.getDailyFractions ? await eco.getDailyFractions(sessionFile) : undefined;
 	// The exact rollups (applyExactDailyAttribution) keep each day's own turns.
 	const daily = eco.getDailyUsage ? await eco.getDailyUsage(sessionFile) : null;
-	return { ...meta, dailyInteractions: daily?.dailyInteractions ?? {}, ...(dailyFractions ? { dailyFractions } : {}) };
+	// Dated turns and compactions, for adapters whose fractions follow model work (Vibe projects).
+	const events = eco.getDailyEventCounts ? await eco.getDailyEventCounts(sessionFile) : undefined;
+	return {
+		...meta, dailyInteractions: daily?.dailyInteractions ?? events?.interactions ?? {},
+		...(dailyFractions ? { dailyFractions } : {}),
+		...(events && Object.keys(events.compactions).length > 0 ? { dailyCompactions: events.compactions } : {}),
+	};
 }
 
 /**
@@ -520,7 +529,8 @@ function buildDailyRollupEntry(
 	taskCategoryShares?: TaskCategoryBreakdown,
 	primaryTaskCategory?: TaskCategory,
 ): DailyRollupEntry {
-	const dayModelUsage = scaleModelUsage(modelUsage, fraction);
+	// A day with turns but no token share (a prompt answered the next day) ran no model.
+	const dayModelUsage = fraction > 0 ? scaleModelUsage(modelUsage, fraction) : {};
 	const dayExactCost = totalNanoAiu > 0 ? totalNanoAiu * NANO_AIU_TO_DOLLARS * fraction : undefined;
 	return {
 		tokens: Math.round(tokenResult.tokens * fraction),
@@ -551,6 +561,41 @@ function computeRollupsFromFractions(
 		dailyRollups[dayKey] = buildDailyRollupEntry(tokenResult, fraction, dayInteractions, modelUsage, totalNanoAiu, taskCategoryShares, primaryTaskCategory);
 	}
 	return { dailyRollups, totalInteractions: totalFracInteractions };
+}
+
+/**
+ * Tokens split by `fractions` (model work), turns taken from the dated turn counts: one prompt
+ * answered across midnight stays one turn, and a day with only a prompt keeps its turn.
+ */
+function computeRollupsFromFractionsAndTurns(
+	fractions: Record<string, number>,
+	interactionMap: { [localDayKey: string]: number },
+	tokenResult: TokenResult,
+	modelUsage: ModelUsage,
+	totalNanoAiu: number,
+	taskCategoryShares?: TaskCategoryBreakdown,
+	primaryTaskCategory?: TaskCategory,
+): { dailyRollups: DailyRollups; totalInteractions: number } {
+	const dailyRollups: DailyRollups = {};
+	for (const dayKey of new Set([...Object.keys(fractions), ...Object.keys(interactionMap)])) {
+		const fraction = Object.hasOwn(fractions, dayKey) ? fractions[dayKey] : 0;
+		const turns = Object.hasOwn(interactionMap, dayKey) ? interactionMap[dayKey] : 0;
+		if (!(fraction > 0) && !(turns > 0)) { continue; }
+		dailyRollups[dayKey] = buildDailyRollupEntry(tokenResult, fraction, turns, modelUsage, totalNanoAiu, taskCategoryShares, primaryTaskCategory);
+	}
+	return { dailyRollups, totalInteractions: Object.values(interactionMap).reduce((a, b) => a + b, 0) };
+}
+
+/** Put each dated compaction on its day (adding an empty day when no other activity was dated there). */
+function applyDailyCompactions(dailyRollups: DailyRollups, dailyCompactions: Record<string, number> | undefined): void {
+	if (!dailyCompactions) { return; }
+	for (const [dayKey, count] of Object.entries(dailyCompactions)) {
+		if (!(count > 0)) { continue; }
+		const day = Object.hasOwn(dailyRollups, dayKey) ? dailyRollups[dayKey] : undefined;
+		dailyRollups[dayKey] = day
+			? { ...day, compactions: count }
+			: { tokens: 0, actualTokens: 0, thinkingTokens: 0, cachedReadTokens: 0, interactions: 0, modelUsage: {}, compactions: count };
+	}
 }
 
 function computeRollupsFromInteractionCounts(
@@ -597,7 +642,20 @@ function computeFallbackDailyRollup(
 	} catch { /* ignore */ }
 }
 
+/** The session's per-day rollups, with its dated compactions (when the adapter dates them) on their days. */
 function computeDailyRollups(
+	sessionMeta: SessionMeta,
+	tokenResult: TokenResult,
+	modelUsage: ModelUsage,
+	interactions: number,
+	taskAttribution: SessionTaskAttribution,
+): { dailyRollups: DailyRollups; totalInteractions: number } {
+	const result = splitSessionByDay(sessionMeta, tokenResult, modelUsage, interactions, taskAttribution);
+	applyDailyCompactions(result.dailyRollups, sessionMeta.dailyCompactions);
+	return result;
+}
+
+function splitSessionByDay(
 	sessionMeta: SessionMeta,
 	tokenResult: TokenResult,
 	modelUsage: ModelUsage,
@@ -614,7 +672,10 @@ function computeDailyRollups(
 	// Prefer pre-computed fractions from ecosystem adapters (e.g. getDailyFractions()),
 	// which have accurate per-request timestamps. Fall back to dailyInteractions counts.
 	if (sessionMeta.dailyFractions && Object.keys(sessionMeta.dailyFractions).length > 0) {
-		return computeRollupsFromFractions(sessionMeta.dailyFractions, tokenResult, modelUsage, interactions, totalNanoAiu, taskCategoryShares, primaryTaskCategory);
+		const split = Object.keys(sessionMeta.dailyInteractions).length > 0
+			? computeRollupsFromFractionsAndTurns(sessionMeta.dailyFractions, sessionMeta.dailyInteractions, tokenResult, modelUsage, totalNanoAiu, taskCategoryShares, primaryTaskCategory)
+			: computeRollupsFromFractions(sessionMeta.dailyFractions, tokenResult, modelUsage, interactions, totalNanoAiu, taskCategoryShares, primaryTaskCategory);
+		return split;
 	}
 
 	const dailyInteractionMap = sessionMeta.dailyInteractions;
@@ -655,14 +716,17 @@ function applyExactDailyAttribution(
 	dailyRollups: DailyRollups,
 	tokenResult: { tokens: number; thinkingTokens: number; dailyExactUsage?: Record<string, DailyExactUsage> },
 	sessionMeta: SessionMeta,
-	totals: { actualTokens: number | undefined; cacheReadTokens: number | undefined; modelUsage: ModelUsage },
+	totals: { actualTokens: number | undefined; cacheReadTokens: number | undefined; modelUsage: ModelUsage; interactions: number; copilotNanoAiu: number },
 	taskAttribution: SessionTaskAttribution,
 ): void {
 	if (!tokenResult.dailyExactUsage) { return; }
-	const exactCostDollars = Object.values(dailyRollups).reduce((s, r) => s + (r.copilotExactCostDollars ?? 0), 0);
+	// The session-level billing (the same precedence buildSessionDataObject uses), not a sum over the
+	// turn-split rollups: those can be empty when no turn carries a timestamp.
+	const exactCostDollars = totals.copilotNanoAiu * NANO_AIU_TO_DOLLARS;
 	const exact = buildExactDailyRollups({
 		dailyUsage: tokenResult.dailyExactUsage,
 		dailyInteractions: sessionMeta.dailyInteractions,
+		interactions: totals.interactions,
 		totals: {
 			tokens: tokenResult.tokens,
 			actualTokens: totals.actualTokens ?? 0,
@@ -679,23 +743,45 @@ function applyExactDailyAttribution(
 	Object.assign(dailyRollups, exact);
 }
 
+/** The session's exact billing in nano-AIU: the debug log's when there is one, else the session file's. */
+function sessionNanoAiu(tokenResult: { copilotNanoAiu?: number }, debugLogTokens: DebugLogTokens | null | undefined): number {
+	return debugLogTokens?.copilotNanoAiu ?? tokenResult.copilotNanoAiu ?? 0;
+}
+
 // ── Debug-log reconciliation ────────────────────────────────────────────────
 
-function backfillDailyRollupCacheTokens(dailyRollups: DailyRollups, finalCacheReadTokens: number | undefined): void {
+/**
+ * Which rollup field cached reads follow: the tokens when the days were split by model work with
+ * their own dated turns (a prompt one day, its answer the next), else the turns.
+ */
+type CacheWeight = 'tokens' | 'interactions';
+
+function cacheWeightFor(sessionMeta: SessionMeta): CacheWeight {
+	const byModelWork = !!sessionMeta.dailyFractions && Object.keys(sessionMeta.dailyFractions).length > 0
+		&& Object.keys(sessionMeta.dailyInteractions).length > 0;
+	return byModelWork ? 'tokens' : 'interactions';
+}
+
+function backfillDailyRollupCacheTokens(dailyRollups: DailyRollups, finalCacheReadTokens: number | undefined, weightBy: CacheWeight = 'interactions'): void {
 	if (!finalCacheReadTokens || Object.keys(dailyRollups).length === 0) { return; }
 	const dayKeys = Object.keys(dailyRollups);
 	if (dayKeys.length === 1) {
 		dailyRollups[dayKeys[0]].cachedReadTokens = finalCacheReadTokens;
 		return;
 	}
-	const totalForCache = dayKeys.reduce((s, k) => s + dailyRollups[k].interactions, 0);
+	const weight = (k: string) => dailyRollups[k][weightBy] || 0;
+	const totalForCache = dayKeys.reduce((s, k) => s + weight(k), 0);
+	// The rounding remainder lands on the last day that carries weight, not on a day with none
+	// (a compaction-only or prompt-only day).
+	const lastWeighted = [...dayKeys].reverse().find(k => weight(k) > 0) ?? dayKeys[dayKeys.length - 1];
 	let remaining = finalCacheReadTokens;
-	dayKeys.slice(0, -1).forEach(k => {
-		const allocated = totalForCache > 0 ? Math.round(finalCacheReadTokens * dailyRollups[k].interactions / totalForCache) : 0;
+	for (const k of dayKeys) {
+		if (k === lastWeighted) { continue; }
+		const allocated = totalForCache > 0 ? Math.round(finalCacheReadTokens * weight(k) / totalForCache) : 0;
 		dailyRollups[k].cachedReadTokens = allocated;
 		remaining -= allocated;
-	});
-	dailyRollups[dayKeys[dayKeys.length - 1]].cachedReadTokens = Math.max(0, remaining);
+	}
+	dailyRollups[lastWeighted].cachedReadTokens = Math.max(0, remaining);
 }
 
 function applyDebugLogModelBreakdown(modelUsage: ModelUsage, debugLogTokens: DebugLogTokens | null | undefined, dailyRollups: DailyRollups): ModelUsage {
@@ -727,6 +813,7 @@ function resolveAndApplyDebugLog(
 	debugLogTokens: DebugLogTokens | null | undefined,
 	modelUsage: ModelUsage,
 	dailyRollups: DailyRollups,
+	cacheWeight: CacheWeight,
 ): { resolvedActualTokens: number | undefined; finalCacheReadTokens: number | undefined; resolvedModelUsage: ModelUsage } {
 	const resolvedActualTokens = (debugLogTokens && (debugLogTokens.inputTokens + debugLogTokens.outputTokens) > 0)
 		? debugLogTokens.inputTokens + debugLogTokens.outputTokens
@@ -737,7 +824,7 @@ function resolveAndApplyDebugLog(
 	const modelCachedTotal = !resolvedCacheReadTokens ? Object.values(modelUsage).reduce((sum, u) => sum + (u.cachedReadTokens ?? 0), 0) : 0;
 	const finalCacheReadTokens = resolvedCacheReadTokens || (modelCachedTotal > 0 ? modelCachedTotal : undefined);
 
-	backfillDailyRollupCacheTokens(dailyRollups, finalCacheReadTokens);
+	backfillDailyRollupCacheTokens(dailyRollups, finalCacheReadTokens, cacheWeight);
 
 	const resolvedModelUsage = applyDebugLogModelBreakdown(modelUsage, debugLogTokens, dailyRollups);
 	// Rollups were built from the session file's nano-AIU only; the debug log's exact cost
@@ -844,7 +931,7 @@ function buildSessionDataObject(
 	taskAttribution: SessionTaskAttribution,
 	existingCache?: Pick<SessionFileCache, 'repository' | 'repositoryResolved'>,
 ): SessionFileCache {
-	const copilotNanoAiu = debugLogTokens?.copilotNanoAiu ?? tokenResult.copilotNanoAiu ?? 0;
+	const copilotNanoAiu = sessionNanoAiu(tokenResult, debugLogTokens);
 	const copilotExactCostDollars = copilotNanoAiu > 0 ? copilotNanoAiu * NANO_AIU_TO_DOLLARS : undefined;
 	const optionals = buildOptionalSessionFields(tokenResult, debugLogTokens, finalCacheReadTokens, copilotExactCostDollars, dailyRollups, usageAnalysis);
 	const { taskCategory, taskCategoryShares } = taskAttribution;
@@ -931,8 +1018,14 @@ export async function analyzeSessionFile(
 	const taskAttribution = resolveSessionTaskAttribution(usageAnalysis, sessionMeta.title);
 	const { dailyRollups } = computeDailyRollups(sessionMeta, tokenResult, reconciledModelUsage, interactions, taskAttribution);
 	const debugLogTokens = await readTokensFromDebugLog(sessionFilePath);
-	const { resolvedActualTokens, finalCacheReadTokens, resolvedModelUsage } = resolveAndApplyDebugLog(tokenResult, debugLogTokens, reconciledModelUsage, dailyRollups);
-	applyExactDailyAttribution(dailyRollups, tokenResult, sessionMeta, { actualTokens: resolvedActualTokens, cacheReadTokens: finalCacheReadTokens, modelUsage: resolvedModelUsage }, taskAttribution);
+	const { resolvedActualTokens, finalCacheReadTokens, resolvedModelUsage } = resolveAndApplyDebugLog(tokenResult, debugLogTokens, reconciledModelUsage, dailyRollups, cacheWeightFor(sessionMeta));
+	applyExactDailyAttribution(dailyRollups, tokenResult, sessionMeta, {
+		actualTokens: resolvedActualTokens,
+		cacheReadTokens: finalCacheReadTokens,
+		modelUsage: resolvedModelUsage,
+		interactions,
+		copilotNanoAiu: sessionNanoAiu(tokenResult, debugLogTokens),
+	}, taskAttribution);
 
 	await applyWindsurfBreakdown(deps.windsurf, sessionFilePath, resolvedModelUsage, dailyRollups, usageAnalysis);
 

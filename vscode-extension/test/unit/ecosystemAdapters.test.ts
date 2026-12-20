@@ -721,11 +721,13 @@ test('AntigravityAdapter.getEditorRoot: returns antigravity brain directory', ()
     assert.ok(root.includes('brain'), 'Should include brain in path');
 });
 
-test('AntigravityAdapter.getCandidatePaths: returns brain directory path', () => {
+test('AntigravityAdapter.getCandidatePaths: returns the IDE and CLI brain directory paths', () => {
     const paths = antigravityAdapter.getCandidatePaths();
-    assert.equal(paths.length, 1);
+    assert.equal(paths.length, 2);
     assert.ok(paths[0].path.includes('antigravity'), 'Path should include antigravity');
     assert.equal(paths[0].source, 'Antigravity (brain/)');
+    assert.ok(paths[1].path.includes('antigravity-cli'), 'Second path should be the Antigravity CLI folder');
+    assert.equal(paths[1].source, 'Antigravity CLI (brain/)');
 });
 
 // ---------------------------------------------------------------------------

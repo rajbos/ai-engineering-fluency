@@ -138,6 +138,7 @@ function renderAutomaticCompactions(stats: AutomaticCompactionStats | undefined)
 	const sources: Array<[string, number]> = [
 		['GitHub Copilot CLI', stats.bySource.copilotCli],
 		['Claude', stats.bySource.claude],
+		['Mistral Vibe', stats.bySource.mistralVibe ?? 0],
 	];
 	const entries = sources.filter(([, count]) => count > 0)
 		.map(([source, count]) => `${escapeHtml(source)} ×${formatNumber(count)}`);
