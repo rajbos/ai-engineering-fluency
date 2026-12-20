@@ -1190,3 +1190,38 @@ test('collectAgentSessions: premium-request sessions add no credits to any month
 	assert.equal(result.totalPremiumRequests, 3);
 	assert.deepEqual(result.creditsByMonth, {});
 });
+
+test('collectAgentSessions: a pass cancelled before it starts makes no API calls at all', async () => {
+	const calls: string[] = [];
+	await collectAgentSessions({
+		token: 'token',
+		since: SINCE,
+		workspaceRepos: [{ owner: 'octo', repo: 'one' }, { owner: 'octo', repo: 'two' }],
+		isCancelled: () => true,
+		fetchTaskPage: async ({ repo }) => { calls.push(`list:${repo}`); return { tasks: [] }; },
+		fetchAccountTaskPage: async () => { calls.push('account'); return { tasks: [] }; },
+		fetchTaskDetail: async () => { calls.push('detail'); return { sessions: [] }; },
+		fetchAccountTaskDetail: async () => { calls.push('detail'); return { sessions: [] }; },
+	});
+	assert.deepEqual(calls, [], 'no repository listing, account listing or detail call');
+});
+
+test('collectAgentSessions: a sign-out during the detail phase stops the remaining detail batches', async () => {
+	// Twelve tasks are three detail batches of five. Cancelling after the first batch must not run the
+	// other two against a revoked token.
+	const tasks = Array.from({ length: 12 }, (_, i) => makeAccountTask(`t${i}`, 'octo/remote-repo', `2026-08-${String(i + 1).padStart(2, '0')}T00:00:00Z`));
+	let detailCalls = 0;
+	let cancelled = false;
+	const accountPage = firstPageOnly(tasks);
+	await collectAgentSessions({
+		token: 'token',
+		since: SINCE,
+		workspaceRepos: [],
+		isCancelled: () => cancelled,
+		fetchTaskPage: NO_TASKS,
+		fetchAccountTaskPage: async ({ page, archived }) => (archived ? { tasks: [] } : accountPage(page)),
+		fetchTaskDetail: async () => { detailCalls++; cancelled = true; return { sessions: [] }; },
+		fetchAccountTaskDetail: async () => { detailCalls++; cancelled = true; return { sessions: [] }; },
+	});
+	assert.equal(detailCalls, 5, 'only the batch already started ran');
+});

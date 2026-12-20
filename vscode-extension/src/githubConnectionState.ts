@@ -46,34 +46,48 @@ export function classifyGitHubLookupFailure(result: { statusCode?: number; error
 	return undefined;
 }
 
+/** Which lookup reported an outcome. Each keeps its own failure, so one recovering never hides the other's. */
+export type GitHubLookupSource = 'plan' | 'repos';
+
+const SOURCE_PRIORITY: readonly GitHubLookupSource[] = ['plan', 'repos'];
+
 /**
- * The outcome of the most recent GitHub lookups. A success clears a failure; a failure that is not
- * a connection problem (see {@link classifyGitHubLookupFailure}) leaves the state unchanged.
+ * The outcome of the most recent GitHub lookups, per source. A success clears that source's
+ * failure only; a failure that is not a connection problem (see {@link classifyGitHubLookupFailure})
+ * leaves the state unchanged. The reported failure is the first unresolved one, budget call first.
  */
 export class GitHubLookupHealth {
-	private _failure: GitHubLookupFailure | undefined;
+	private readonly failures = new Map<GitHubLookupSource, GitHubLookupFailure>();
 
-	get failure(): GitHubLookupFailure | undefined { return this._failure; }
-
-	/** Returns true when the reported state changed. */
-	recordSuccess(): boolean {
-		if (!this._failure) { return false; }
-		this._failure = undefined;
-		return true;
+	get failure(): GitHubLookupFailure | undefined {
+		for (const source of SOURCE_PRIORITY) {
+			const failure = this.failures.get(source);
+			if (failure) { return failure; }
+		}
+		return undefined;
 	}
 
 	/** Returns true when the reported state changed. */
-	recordFailure(result: { statusCode?: number; error?: string }): boolean {
+	recordSuccess(source: GitHubLookupSource): boolean {
+		const before = this.failure?.kind;
+		this.failures.delete(source);
+		return before !== this.failure?.kind;
+	}
+
+	/** Returns true when the reported state changed. */
+	recordFailure(source: GitHubLookupSource, result: { statusCode?: number; error?: string }): boolean {
 		const kind = classifyGitHubLookupFailure(result);
 		if (!kind) { return false; }
-		const changed = this._failure?.kind !== kind;
-		this._failure = { kind, detail: result.error ?? (result.statusCode ? `HTTP ${result.statusCode}` : kind) };
-		return changed;
+		const before = this.failure?.kind;
+		this.failures.set(source, { kind, detail: result.error ?? (result.statusCode ? `HTTP ${result.statusCode}` : kind) });
+		return before !== this.failure?.kind;
 	}
 
-	/** Forget the last outcome (sign-out, account switch): it belonged to another session. */
+	/** Forget every outcome (sign-out, account switch): they belonged to another session. */
 	reset(): boolean {
-		return this.recordSuccess();
+		const had = this.failure !== undefined;
+		this.failures.clear();
+		return had;
 	}
 }
 
@@ -92,6 +106,15 @@ export function gitHubConnectionStateKey(state: Pick<GitHubConnectionState, 'sta
 	return state.status === 'lookups-failing' ? `lookups-failing:${state.failureKind ?? 'unknown'}` : state.status;
 }
 
+/**
+ * The dismissal to keep once the state is `currentKey`: it holds only while the state it hid lasts.
+ * Once the state moves on (recovered, signed in, a different failure), a later return to the same
+ * state must show the bar again, so the dismissal is dropped.
+ */
+export function retainedDismissalKey(dismissedKey: string | undefined, currentKey: string): string | undefined {
+	return dismissedKey === currentKey ? dismissedKey : undefined;
+}
+
 export function buildGitHubConnectionState(authenticated: boolean, failure: GitHubLookupFailure | undefined, dismissedKey: string | undefined): GitHubConnectionState {
 	const base = deriveGitHubConnectionStatus(authenticated, failure);
 	return { ...base, dismissed: base.status !== 'ok' && dismissedKey === gitHubConnectionStateKey(base) };
@@ -100,12 +123,16 @@ export function buildGitHubConnectionState(authenticated: boolean, failure: GitH
 /**
  * The repository-PR pass's verdict on the connection: success when any repository listed cleanly,
  * a failure only when every repository failed (one SSO-protected org must not raise the warning).
+ * Takes the HTTP status as well as the message: GitHub's 403 bodies ("Forbidden", a SAML
+ * enforcement notice) do not say "403" themselves.
  */
-export function summarizeRepoLookupOutcome(repos: ReadonlyArray<{ error?: string }>): { ok: true } | { ok: false; error: string } | undefined {
-	if (repos.length === 0) { return undefined; }
-	if (repos.some((r) => !r.error)) { return { ok: true }; }
-	const classified = repos.find((r) => classifyGitHubLookupFailure({ error: r.error }));
-	return classified ? { ok: false, error: classified.error! } : undefined;
+export function summarizeRepoLookupOutcome(
+	lookups: ReadonlyArray<{ statusCode?: number; error?: string }>,
+): { ok: true } | { ok: false; failure: { statusCode?: number; error?: string } } | undefined {
+	if (lookups.length === 0) { return undefined; }
+	if (lookups.some((r) => !r.error)) { return { ok: true }; }
+	const classified = lookups.find((r) => classifyGitHubLookupFailure(r));
+	return classified ? { ok: false, failure: { statusCode: classified.statusCode, error: classified.error } } : undefined;
 }
 
 /** Narrows an untrusted webview payload. */

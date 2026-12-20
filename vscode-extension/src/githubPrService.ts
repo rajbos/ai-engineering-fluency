@@ -821,14 +821,14 @@ export async function fetchRepoPrs(
 	since: Date,
 	fetchPage: (owner: string, repo: string, token: string, page: number) => Promise<RepoPrPageResult> = fetchRepoPrsPage,
 	pageTimeoutMs = 20_000,
-): Promise<{ prs: any[]; error?: string; complete: boolean }> {
+): Promise<{ prs: any[]; statusCode?: number; error?: string; complete: boolean }> {
 	const allPrs: any[] = [];
 	let complete = false;
 	for (let page = 1; page <= MAX_REPO_PR_PAGES; page++) {
 		const { prs, statusCode, error } = await fetchRepoPrsPageWithinTimeout(
 			fetchPage, owner, repo, token, page, pageTimeoutMs,
 		);
-		if (error) { return { prs: allPrs, error: buildFetchRepoPrsError(statusCode, error), complete: false }; }
+		if (error) { return { prs: allPrs, statusCode, error: buildFetchRepoPrsError(statusCode, error), complete: false }; }
 		if (prs.length === 0) { complete = true; break; }
 		for (const pr of prs) {
 			if (new Date(pr.created_at) >= since) { allPrs.push(pr); }

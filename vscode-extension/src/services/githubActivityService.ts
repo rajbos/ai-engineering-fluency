@@ -92,6 +92,9 @@ export class GitHubActivityService {
 	_lastRepoPrStats?: RepoPrStatsResult;
 	// True while this window is refreshing the shared repository-PRs snapshot from the GitHub API
 	private _repoPrRefreshInFlight = false;
+	// A repository-PR refresh asked for while one was in flight (e.g. for a newly signed-in account
+	// while the previous account's pass winds down); run once that pass has released its lock.
+	private _repoPrRefreshQueued = false;
 	// Cached cloud agent sessions result for the cloud agent tab (mirrors the shared snapshot on disk)
 	private _lastAgentSessionsData?: AgentSessionsResult;
 	// Cloud-agent credits by UTC month, from the shared snapshot. They feed the month's GitHub
@@ -100,6 +103,8 @@ export class GitHubActivityService {
 	_cloudAgentCreditsByMonth?: Record<string, number>;
 	// True while this window is refreshing the shared cloud-agent snapshot from the GitHub API
 	private _agentSessionsRefreshInFlight = false;
+	// Same as `_repoPrRefreshQueued`, for the cloud-agent snapshot.
+	private _agentSessionsRefreshQueued = false;
 	// When the user last asked for a manual GitHub-activity refresh, for the cooldown check
 	private _lastManualGitHubActivityRefreshAt?: number;
 	// The identity scope `_lastRepoPrStats`/`_lastAgentSessionsData` were collected under. The
@@ -357,13 +362,16 @@ export class GitHubActivityService {
 	 * returns undefined not only when there is no session but also when another session lookup was
 	 * running at the same time (it then adopts nothing). Treating that as "signed out" published an
 	 * "authentication required" snapshot over a refresh that was fetching with a perfectly good
-	 * session, so the tab flipped between the two. Fall back to the session the extension already
-	 * holds; only no session at all (or an explicit sign-out) is reported as signed out.
+	 * session, so the tab flipped between the two. In that case re-read VS Code's current session
+	 * silently, without adopting it: never the extension's cached `githubSession`, which during an
+	 * account switch can still be the previous account and would serve that account's private
+	 * snapshot. Only no session at all (or an explicit sign-out) is reported as signed out.
 	 */
 	private async resolveActivitySession(): Promise<vscode.AuthenticationSession | undefined> {
 		const session = await this.host.github.syncSilentGitHubSession();
 		if (session || this.host.github._githubSignedOutByUser) { return session; }
-		return this.host.github.githubSession;
+		const current = await vscode.authentication.getSession(getGitHubAuthProviderId(), ['read:user'], { silent: true });
+		return this.host.github._githubSignedOutByUser ? undefined : current;
 	}
 
 	private async collectAndPublishRepoPrStats(since: Date): Promise<void> {
@@ -415,7 +423,10 @@ export class GitHubActivityService {
 	 * the Repository PRs tab is opened.
 	 */
 	async maybeRefreshRepoPrStats(force = false): Promise<boolean> {
-		if (this._repoPrRefreshInFlight || this.host.github._githubSignedOutByUser) { return false; }
+		if (this.host.github._githubSignedOutByUser) { return false; }
+		// Not dropped: the pass in flight may belong to an account that was just signed out of and
+		// will be discarded, which would leave the new account's tab empty until some later refresh.
+		if (this._repoPrRefreshInFlight) { this._repoPrRefreshQueued = true; return false; }
 		const since = this.repoPrStatsSince();
 		// The cache file is scoped to the signed-in account, so the session has to be resolved
 		// before a path is picked — otherwise the very first pass after startup would read and
@@ -476,6 +487,7 @@ export class GitHubActivityService {
 			try { await this.host.cacheManager.releaseRepoPrLock(scope); }
 			catch (err) { this.host.warn(`Failed to release repo-PRs lock: ${err}`); }
 		}
+		this.runQueuedRepoPrRefresh();
 		return true;
 	}
 
@@ -486,8 +498,8 @@ export class GitHubActivityService {
 	private async revalidateRepoPrs(
 		owner: string, repo: string, token: string, since: Date, userLogin: string | undefined,
 		cachedRecords: RepoPrRecord[], webOrigin: string,
-	): Promise<{ info: RepoPrInfo; records: RepoPrRecord[] }> {
-		const { prs, error, complete } = await fetchRepoPrs(owner, repo, token, since);
+	): Promise<{ info: RepoPrInfo; records: RepoPrRecord[]; lookup: { statusCode?: number; error?: string } }> {
+		const { prs, statusCode, error, complete } = await fetchRepoPrs(owner, repo, token, since);
 		// An errored listing tells us nothing about which PRs still exist, so it is not allowed to
 		// reconcile anything away — and the row it produces is explicitly a lower bound. The pages
 		// it *did* return before failing are still real PRs, so they are counted: discarding them
@@ -508,7 +520,8 @@ export class GitHubActivityService {
 			partial: !listingComplete,
 			error,
 		};
-		return { info, records: toCacheableRepoPrRecords(reconciled.records) };
+		// The HTTP status rides along for the connection-health check only; it is never published.
+		return { info, records: toCacheableRepoPrRecords(reconciled.records), lookup: { statusCode, error } };
 	}
 
 	/**
@@ -521,8 +534,9 @@ export class GitHubActivityService {
 		repos: ReadonlyArray<{ owner: string; repo: string }>,
 		ctx: { token: string; since: Date; userLogin: string | undefined; webOrigin: string; existingSnapshot: RepoPrCacheEnvelope | undefined },
 		isCurrent: () => boolean,
-	): Promise<{ results: RepoPrInfo[]; records: Record<string, RepoPrRecord[]> } | undefined> {
+	): Promise<{ results: RepoPrInfo[]; records: Record<string, RepoPrRecord[]>; lookups: Array<{ statusCode?: number; error?: string }> } | undefined> {
 		const results: RepoPrInfo[] = [];
+		const lookups: Array<{ statusCode?: number; error?: string }> = [];
 		const records: Record<string, RepoPrRecord[]> = {};
 		for (let i = 0; i < repos.length; i++) {
 			if (!isCurrent()) {
@@ -532,21 +546,22 @@ export class GitHubActivityService {
 			const { owner, repo } = repos[i];
 			this.host.log(`🔎 Fetching PRs for ${owner}/${repo} (${i + 1}/${repos.length})…`);
 			const repoKey = normalizeRepoKey(owner, repo);
-			const { info, records: repoRecords } = await this.revalidateRepoPrs(
+			const { info, records: repoRecords, lookup } = await this.revalidateRepoPrs(
 				owner, repo, ctx.token, ctx.since, ctx.userLogin, readRepoPrRecords(ctx.existingSnapshot, repoKey), ctx.webOrigin,
 			);
 			results.push(info);
+			lookups.push(lookup);
 			if (repoRecords.length > 0) { records[repoKey] = repoRecords; }
 			await this.host.usageAnalysisPanel.analysisMessageReplay.publish('repoPrStats', { command: 'repoPrStatsProgress', total: repos.length, done: i + 1 });
 		}
-		return { results, records };
+		return { results, records, lookups };
 	}
 
 	/** Feeds the pass's verdict on the GitHub connection into the warning bar's state. */
-	private recordRepoLookupOutcome(results: ReadonlyArray<{ error?: string }>, isCurrent: () => boolean): void {
-		const outcome = summarizeRepoLookupOutcome(results);
+	private recordRepoLookupOutcome(lookups: ReadonlyArray<{ statusCode?: number; error?: string }>, isCurrent: () => boolean): void {
+		const outcome = summarizeRepoLookupOutcome(lookups);
 		if (!outcome || !isCurrent()) { return; }
-		this.host.github.recordGitHubLookup(outcome.ok ? { ok: true } : { error: outcome.error });
+		this.host.github.recordGitHubLookup('repos', outcome.ok ? { ok: true } : outcome.failure);
 	}
 
 	/** Collect the snapshot from every discovered workspace repo, write it to disk and publish it. */
@@ -572,7 +587,7 @@ export class GitHubActivityService {
 		const collected = await this.listWorkspaceRepoPrs(repos, { token, since, userLogin, webOrigin, existingSnapshot }, isCurrent);
 		if (!collected) { return; }
 		const { results, records } = collected;
-		this.recordRepoLookupOutcome(results, isCurrent);
+		this.recordRepoLookupOutcome(collected.lookups, isCurrent);
 
 		const fetchedAt = new Date().toISOString();
 		const result: RepoPrStatsResult = {
@@ -753,8 +768,26 @@ export class GitHubActivityService {
 	 * global storage instead of repeating the calls. Runs on extension start and on every cache
 	 * refresh cycle (both leader-gated), plus whenever the Cloud Agent tab is opened.
 	 */
+	/**
+	 * Runs a refresh that was asked for during the pass that just finished. Not forced: if that pass
+	 * already refreshed the current account's snapshot, the TTL check makes this a cheap no-op.
+	 */
+	private runQueuedRepoPrRefresh(): void {
+		if (!this._repoPrRefreshQueued) { return; }
+		this._repoPrRefreshQueued = false;
+		void this.maybeRefreshRepoPrStats().catch((err) => { this.host.warn(`Queued repository PRs refresh failed: ${err}`); });
+	}
+
+	private runQueuedAgentSessionsRefresh(): void {
+		if (!this._agentSessionsRefreshQueued) { return; }
+		this._agentSessionsRefreshQueued = false;
+		void this.maybeRefreshAgentSessions().catch((err) => { this.host.warn(`Queued cloud agent refresh failed: ${err}`); });
+	}
+
 	async maybeRefreshAgentSessions(force = false): Promise<boolean> {
-		if (this._agentSessionsRefreshInFlight || this.host.github._githubSignedOutByUser) { return false; }
+		if (this.host.github._githubSignedOutByUser) { return false; }
+		// Queued rather than dropped — see maybeRefreshRepoPrStats().
+		if (this._agentSessionsRefreshInFlight) { this._agentSessionsRefreshQueued = true; return false; }
 		const since = this.agentSessionsSince();
 		// Resolve the session before picking a cache path — see maybeRefreshRepoPrStats().
 		const session = await vscode.authentication.getSession(getGitHubAuthProviderId(), ['read:user'], { silent: true });
@@ -811,6 +844,7 @@ export class GitHubActivityService {
 			try { await this.host.cacheManager.releaseAgentTasksLock(scope); }
 			catch (err) { this.host.warn(`Failed to release agent tasks lock: ${err}`); }
 		}
+		this.runQueuedAgentSessionsRefresh();
 		return true;
 	}
 

@@ -6,6 +6,7 @@ import {
 	deriveGitHubConnectionStatus,
 	gitHubConnectionStateKey,
 	GitHubLookupHealth,
+	retainedDismissalKey,
 	sanitizeGitHubConnectionState,
 	summarizeRepoLookupOutcome,
 } from '../../src/githubConnectionState';
@@ -53,32 +54,58 @@ describe('classifyGitHubLookupFailure', () => {
 });
 
 describe('GitHubLookupHealth', () => {
-	test('a classified failure is recorded and a success clears it', () => {
+	test('a classified failure is recorded and a success from the same source clears it', () => {
 		const health = new GitHubLookupHealth();
-		assert.equal(health.recordFailure({ error: 'No response for 15.0s' }), true);
+		assert.equal(health.recordFailure('plan', { error: 'No response for 15.0s' }), true);
 		assert.equal(kindOf(health), 'timeout');
-		assert.equal(health.recordFailure({ error: 'No response for 15.0s' }), false, 'same kind again is no change');
-		assert.equal(health.recordFailure({ statusCode: 401 }), true, 'a different kind is a change');
+		assert.equal(health.recordFailure('plan', { error: 'No response for 15.0s' }), false, 'same kind again is no change');
+		assert.equal(health.recordFailure('plan', { statusCode: 401 }), true, 'a different kind is a change');
 		assert.equal(kindOf(health), 'unauthorized');
-		assert.equal(health.recordSuccess(), true);
-		assert.equal(health.failure, undefined);
-		assert.equal(health.recordSuccess(), false);
+		assert.equal(health.recordSuccess('plan'), true);
+		assert.equal(kindOf(health), undefined);
+		assert.equal(health.recordSuccess('plan'), false);
+	});
+
+	test('one source recovering does not clear the other source\'s failure', () => {
+		// A successful PR pass must not turn Billing's "could not load" into "no data yet" while
+		// the budget call is still failing.
+		const health = new GitHubLookupHealth();
+		health.recordFailure('plan', { error: 'No response for 20.0s' });
+		assert.equal(health.recordSuccess('repos'), false);
+		assert.equal(kindOf(health), 'timeout');
+		health.recordFailure('repos', { statusCode: 403 });
+		assert.equal(kindOf(health), 'timeout', 'the budget call\'s failure is reported first');
+		assert.equal(health.recordSuccess('plan'), true);
+		assert.equal(kindOf(health), 'forbidden', 'the repository failure is still unresolved');
+		assert.equal(health.recordSuccess('repos'), true);
+		assert.equal(kindOf(health), undefined);
 	});
 
 	test('an unclassified failure leaves the state alone', () => {
 		const health = new GitHubLookupHealth();
-		assert.equal(health.recordFailure({ statusCode: 404, error: 'Repo not found' }), false);
-		assert.equal(health.failure, undefined);
-		health.recordFailure({ statusCode: 403 });
-		assert.equal(health.recordFailure({ statusCode: 404 }), false);
+		assert.equal(health.recordFailure('repos', { statusCode: 404, error: 'Repo not found' }), false);
+		assert.equal(kindOf(health), undefined);
+		health.recordFailure('repos', { statusCode: 403 });
+		assert.equal(health.recordFailure('repos', { statusCode: 404 }), false);
 		assert.equal(kindOf(health), 'forbidden');
 	});
 
-	test('reset forgets a failure', () => {
+	test('reset forgets every source\'s failure', () => {
 		const health = new GitHubLookupHealth();
-		health.recordFailure({ statusCode: 401 });
+		health.recordFailure('plan', { statusCode: 401 });
+		health.recordFailure('repos', { error: 'No response for 15.0s' });
 		assert.equal(health.reset(), true);
-		assert.equal(health.failure, undefined);
+		assert.equal(kindOf(health), undefined);
+		assert.equal(health.reset(), false);
+	});
+});
+
+describe('retainedDismissalKey', () => {
+	test('a dismissal holds while its state lasts and is dropped once the state moves on', () => {
+		assert.equal(retainedDismissalKey('lookups-failing:timeout', 'lookups-failing:timeout'), 'lookups-failing:timeout');
+		assert.equal(retainedDismissalKey('lookups-failing:timeout', 'ok'), undefined, 'recovering drops it, so a later timeout shows again');
+		assert.equal(retainedDismissalKey('signed-out', 'ok'), undefined, 'signing in drops it, so a later sign-out shows again');
+		assert.equal(retainedDismissalKey(undefined, 'signed-out'), undefined);
 	});
 });
 
@@ -117,13 +144,24 @@ describe('summarizeRepoLookupOutcome', () => {
 
 	test('every repository failing with a connection error is a failure', () => {
 		assert.deepEqual(
-			summarizeRepoLookupOutcome([{ error: 'Repo not found or not accessible with current token' }, { error: 'No response for 15.0s' }]),
-			{ ok: false, error: 'No response for 15.0s' },
+			summarizeRepoLookupOutcome([{ statusCode: 404, error: 'Repo not found or not accessible with current token' }, { error: 'No response for 15.0s' }]),
+			{ ok: false, failure: { statusCode: undefined, error: 'No response for 15.0s' } },
 		);
 	});
 
+	test('a 403 whose message does not say "403" (GitHub\'s "Forbidden", SAML enforcement) still counts, by its status', () => {
+		const outcome = summarizeRepoLookupOutcome([
+			{ statusCode: 403, error: 'Resource protected by organization SAML enforcement. You must grant your OAuth token access to this organization.' },
+			{ statusCode: 403, error: 'Forbidden' },
+		]);
+		assert.ok(outcome && !outcome.ok);
+		const health = new GitHubLookupHealth();
+		health.recordFailure('repos', outcome.failure);
+		assert.equal(kindOf(health), 'forbidden');
+	});
+
 	test('only 404s (e.g. one SSO-protected org) never raise the warning', () => {
-		assert.equal(summarizeRepoLookupOutcome([{ error: 'Repo not found or not accessible with current token' }]), undefined);
+		assert.equal(summarizeRepoLookupOutcome([{ statusCode: 404, error: 'Repo not found or not accessible with current token' }]), undefined);
 	});
 });
 
