@@ -1710,7 +1710,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	 * What this window's discovery learned about a Copilot CLI session (Scout / desktop app). The workers never run
 	 * discovery, so it travels with the request; see CopilotCliSessionKind.
 	 */
-	private copilotCliKindsFor(sessionFile: string): Array<'scout' | 'app'> {
+	private copilotCliKindsFor(sessionFile: string): Array<'scout' | 'app' | 'jetbrains'> {
 		const adapter = this.ecosystems.find((eco) => eco.id === 'copilotcli') as CopilotCliAdapter | undefined;
 		return adapter?.getSessionKinds?.(sessionFile) ?? [];
 	}

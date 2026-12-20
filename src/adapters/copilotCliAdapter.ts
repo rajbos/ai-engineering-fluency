@@ -30,7 +30,7 @@ import { createEmptyContextRefs } from '../tokenEstimation';
 import { createEmptySessionUsageAnalysis } from '../usageAnalysis';
 import { pathExists } from '../utils/fsAsync';
 import { readTextFileWithSizeGuard } from '../utils/safeFileRead';
-import { isJetBrainsCopilotSessionFile } from '../workspaceHelpers';
+import { isJetBrainsCopilotSessionFile, noteJetBrainsCopilotSession, primeJetBrainsCopilotSession } from '../workspaceHelpers';
 
 /** Returns the canonical Copilot CLI session-state directory (~/.copilot/session-state). */
 export function getCopilotCliSessionStateDir(): string {
@@ -69,20 +69,23 @@ export class CopilotCliAdapter implements IEcosystemAdapter, IDiscoverableEcosys
 	 * Discovery runs only where the adapter was asked to discover (the extension host), so a second instance — the
 	 * analysis worker's — has to be told; see {@link noteSessionKinds}.
 	 */
-	getSessionKinds(sessionFile: string): Array<'scout' | 'app'> {
+	getSessionKinds(sessionFile: string): Array<'scout' | 'app' | 'jetbrains'> {
 		const id = this.classificationId(sessionFile);
-		const kinds: Array<'scout' | 'app'> = [];
+		const kinds: Array<'scout' | 'app' | 'jetbrains'> = [];
 		if (!id) { return kinds; }
 		if (this._scoutSessionIds.has(id)) { kinds.push('scout'); }
 		if (this._appSessionIds.has(id)) { kinds.push('app'); }
+		if (isJetBrainsCopilotSessionFile(sessionFile)) { kinds.push('jetbrains'); }
 		return kinds;
 	}
 
 	/** Records classifications made elsewhere (by discovery in another instance) for this session. */
-	noteSessionKinds(sessionFile: string, kinds: ReadonlyArray<'scout' | 'app'>): void {
+	noteSessionKinds(sessionFile: string, kinds: ReadonlyArray<'scout' | 'app' | 'jetbrains'>): void {
 		const id = this.classificationId(sessionFile);
 		if (!id) { return; }
-		for (const kind of kinds) { (kind === 'scout' ? this._scoutSessionIds : this._appSessionIds).add(id); }
+		noteJetBrainsCopilotSession(sessionFile, kinds.includes('jetbrains'));
+		if (kinds.includes('scout')) { this._scoutSessionIds.add(id); }
+		if (kinds.includes('app')) { this._appSessionIds.add(id); }
 	}
 
 	/**
@@ -299,6 +302,7 @@ export class CopilotCliAdapter implements IEcosystemAdapter, IDiscoverableEcosys
 	private async _tryMarkScoutFromWorkspaceYaml(uuidDir: string, uuid: string): Promise<void> {
 		const yamlPath = path.join(uuidDir, 'workspace.yaml');
 		if (!await pathExists(yamlPath)) { return; }
+		await primeJetBrainsCopilotSession(path.join(uuidDir, 'events.jsonl'));
 		const content = await readTextFileWithSizeGuard(yamlPath, 'copilotCliAdapter');
 		if (content === undefined) { return; }
 		const cwdMatch = content.match(/^cwd:\s*(.+)$/m);

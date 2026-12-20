@@ -952,8 +952,8 @@ export class StatsRefresher {
 			if (missBudget.remaining <= 0) { missBudget.remaining = -1; return; }
 			missBudget.remaining--;
 		}
-		const sessionData = await this.host.getSessionFileDataCached(sessionFile, mtime, fileSize);
 		await _primeSessionEditorVariant(sessionFile, mtime); // so the label lookups from here on need no synchronous read
+		const sessionData = await this.host.getSessionFileDataCached(sessionFile, mtime, fileSize);
 		// Avoid the expensive full getSessionFileDetails parse (which calls _reconstructJsonlStateAsync
 		// for delta-based .jsonl files) during the hot preloading loop. Use the detail cache when
 		// already populated (e.g. warm run), or fall back to a lightweight stub built from sessionData.

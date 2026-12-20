@@ -12,11 +12,11 @@ import type { SessionDetailsResult } from './sessionDetailsAnalyzer';
 import type { QuickSessionAnalysis } from './sessionFileAnalyzer';
 
 /**
- * How the host's discovery classified a Copilot CLI session (Microsoft Scout, the Copilot desktop app, or both). The worker
+ * How the host classified a Copilot CLI session (Microsoft Scout, the Copilot desktop app, or JetBrains). The worker
  * never runs discovery, so without this its adapter reports every database-only CLI session as plain terminal CLI:
  * the usage mode (`cli` vs `cliApp`) and the editor label would silently differ from the in-process result.
  */
-export type CopilotCliSessionKind = 'scout' | 'app';
+export type CopilotCliSessionKind = 'scout' | 'app' | 'jetbrains';
 
 export type AnalysisRequest =
 	| { id: number; op: 'analyze'; path: string; mtime: number; size: number; existingRepository?: string; copilotCliKinds?: CopilotCliSessionKind[] }

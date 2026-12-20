@@ -8,7 +8,7 @@
 import { calculateEstimatedCost, NANO_AIU_TO_DOLLARS } from '../../src/tokenEstimation';
 import { addModelUsage, accumulateCopilotCost, scaleModelUsage, type CopilotCostAccumulator } from '../../src/statsHelpers';
 import { sessionCountsAsSession } from '../../src/sessionCounting';
-import { normalizePathForComparison, refineEditorLabelForInteractionModeSplit, detectClaudeCodeEditorVariant, detectRelocatedAgentHomeFromPath, detectVibeSessionEditorVariant, getRepoDisplayName } from '../../src/workspaceHelpers';
+import { normalizePathForComparison, refineEditorLabelForInteractionModeSplit, isJetBrainsCopilotSessionFileSync, detectClaudeCodeEditorVariant, detectRelocatedAgentHomeFromPath, detectVibeSessionEditorVariant, getRepoDisplayName } from '../../src/workspaceHelpers';
 import { buildChartData } from '../../src/chartDataBuilder';
 import { getBundledModelDisplayName } from '../../src/modelDisplayNames';
 import { buildEfficiencyViewData, formatAttributionDateEnUs, NO_PR_VALUE_INPUTS, type EfficiencySessionAnalysis } from '../../src/efficiencyViewBuilder';
@@ -135,7 +135,8 @@ export function getEditorSourceFromPath(filePath: string, warn?: (message: strin
 	// Sessions the Copilot desktop app launched carry `client_name: github/autopilot` in their
 	// workspace.yaml; label them 'Copilot App' like the extension's Copilot CLI adapter does.
 	if (normalized.includes('/.copilot/session-store.db#') || normalized.includes('/.copilot/session-state/')) {
-		return refineEditorLabelForInteractionModeSplit(filePath, 'Copilot CLI', warn);
+		if (isJetBrainsCopilotSessionFileSync(filePath, warn)) { return 'JetBrains'; }
+		return refineEditorLabelForInteractionModeSplit(filePath, 'Copilot CLI');
 	}
 	if (normalized.includes('/.crush/crush.db#')) { return 'Crush'; }
 	// Hermes (<HERMES_HOME>/state.db#<id>) and Devin CLI (<...>/devin/cli/sessions.db#<id>)

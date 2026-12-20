@@ -50,11 +50,7 @@ export function clearSkippedSessionFiles(file?: string): void {
 /** Memoized result of {@link getSystemTempRoots}; computed lazily on first use. */
 let cachedSystemTempRoots: string[] | undefined;
 
-function getSystemTempRoots(): string[] {
-	if (cachedSystemTempRoots) {
-		return cachedSystemTempRoots;
-	}
-
+function systemTempRootPaths(): string[] {
 	const envRoots = [
 		process.env.TMPDIR,
 		process.env.TMP,
@@ -68,9 +64,13 @@ function getSystemTempRoots(): string[] {
 	const fallbackRoots = process.platform === 'win32'
 		? ['C:\\Windows\\Temp', 'C:\\Temp']
 		: ['/tmp', '/var/tmp'];
+	return [...envRoots, ...fallbackRoots];
+}
 
+function getSystemTempRoots(): string[] {
+	if (cachedSystemTempRoots) { return cachedSystemTempRoots; }
 	const roots = new Set<string>();
-	for (const root of [...envRoots, ...fallbackRoots]) {
+	for (const root of systemTempRootPaths()) {
 		try {
 			roots.add(fs.realpathSync(root));
 		} catch {
@@ -79,6 +79,52 @@ function getSystemTempRoots(): string[] {
 	}
 	cachedSystemTempRoots = [...roots];
 	return cachedSystemTempRoots;
+}
+
+let asyncSystemTempRoots: Promise<string[]> | undefined;
+
+async function realpathOrResolve(filePath: string): Promise<string> {
+	try { return await fs.promises.realpath(filePath); } catch { return path.resolve(filePath); }
+}
+
+async function isPathInsideSystemTempDirAsync(filePath: string): Promise<boolean> {
+	asyncSystemTempRoots ??= Promise.all(systemTempRootPaths().map(realpathOrResolve));
+	const [resolvedPath, roots] = await Promise.all([realpathOrResolve(filePath), asyncSystemTempRoots]);
+	return roots.some(root => {
+		const relative = path.relative(root, resolvedPath);
+		return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+	});
+}
+
+/** Asynchronous bounded metadata read with the same temp and symlink protection as the sync reader. */
+export async function readSmallMetadataFile(filePath: string, context: string, warn: (message: string) => void = console.warn): Promise<string | undefined> {
+	if (await isPathInsideSystemTempDirAsync(filePath)) {
+		warn(`[${context}] Refusing to read metadata from OS temp directory.`);
+		return undefined;
+	}
+	let handle: fs.promises.FileHandle | undefined;
+	try {
+		handle = await fs.promises.open(filePath, 'r');
+		const stat = await handle.stat();
+		if (stat.size > 64 * 1024) {
+			warn(`[${context}] Skipped oversized Copilot client metadata.`);
+			return undefined;
+		}
+		const buffer = Buffer.alloc(stat.size);
+		let offset = 0;
+		while (offset < buffer.length) {
+			const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, offset);
+			if (bytesRead === 0) { break; }
+			offset += bytesRead;
+		}
+		return buffer.toString('utf8', 0, offset);
+	} catch (err) {
+		const code = (err as NodeJS.ErrnoException).code;
+		if (code !== 'ENOENT' && code !== 'ENOTDIR') { warn(`[${context}] Unable to read Copilot client metadata (${code ?? 'unknown'}).`); }
+		return undefined;
+	} finally {
+		if (handle) { await handle.close(); }
+	}
 }
 
 /** Whether a path resolves inside an OS temp directory (session data is never read from there). */
