@@ -49,6 +49,7 @@
     "update": "pnpm install --frozen-lockfile && node esbuild.js",
     "lint": "node ../vscode-extension/scripts/check-lint-baseline.mjs --cwd . --targets src",
     "lint:baseline:update": "node ../vscode-extension/scripts/check-lint-baseline.mjs --cwd . --targets src --update-baseline",
+    "lint:setup": "pnpm --dir ../vscode-extension install --frozen-lockfile --ignore-scripts",
     "check-types": "tsc --noEmit",
     "check:interaction": "node scripts/check-team-interaction.cjs",
     "test": "node esbuild.tests.js && node --require ./scripts/test-env.cjs --test \"out/test/*.test.js\" && pnpm run check:package"

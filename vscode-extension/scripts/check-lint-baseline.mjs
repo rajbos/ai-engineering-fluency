@@ -18,6 +18,9 @@
  * Usage:
  *   node scripts/check-lint-baseline.mjs                  # lint + check (CI)
  *   node scripts/check-lint-baseline.mjs --update-baseline
+ *
+ * ESLint and the shared config's plugins are installed only in vscode-extension/. Hosts that
+ * reuse this script (cli/, sharing-server/) run `pnpm run lint:setup` once to install them.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -60,9 +63,32 @@ export function baselinePathFor(cwd) {
 	return path.join(cwd, 'lint-baseline.json');
 }
 
+/** Packages the shared eslint.config.mjs imports, all resolved from vscode-extension/. */
+export const LINT_PACKAGES = ['eslint', '@typescript-eslint/eslint-plugin', '@typescript-eslint/parser', 'eslint-plugin-sonarjs'];
+
+/**
+ * The ESLint CLI from `root`'s node_modules, or the lint packages that are not installed there
+ * (a host checkout where only its own `pnpm install` ran, e.g. sharing-server/ on its own).
+ * @returns {{ bin: string, missing: [] } | { bin: undefined, missing: string[] }}
+ */
+export function resolveEslint(root = extRoot) {
+	const missing = LINT_PACKAGES.filter(name => {
+		try { require.resolve(`${name}/package.json`, { paths: [root] }); return false; } catch { return true; }
+	});
+	if (missing.length) { return { bin: undefined, missing }; }
+	const eslintDir = path.dirname(require.resolve('eslint/package.json', { paths: [root] }));
+	return { bin: path.join(eslintDir, 'bin', 'eslint.js'), missing: [] };
+}
+
 function runEslint({ cwd, targets, updating }) {
 	const out = path.join(os.tmpdir(), `eslint-${process.pid}.json`);
-	const bin = path.join(path.dirname(require.resolve('eslint', { paths: [extRoot] })), '..', 'bin', 'eslint.js');
+	const { bin, missing } = resolveEslint();
+	if (!bin) {
+		console.error(`❌ ESLint is not installed in vscode-extension/ (missing: ${missing.join(', ')}).`);
+		console.error('   The lint config and plugins come from there. Install them once with `pnpm run lint:setup`');
+		console.error(`   (or \`pnpm --dir ${path.relative(cwd, extRoot).split(path.sep).join('/') || '.'} install --frozen-lockfile --ignore-scripts\`).`);
+		process.exit(2);
+	}
 	const res = spawnSync(process.execPath, [bin, ...targets, '--format', 'json', '--output-file', out,
 		// When regenerating, treat `any` as a warning everywhere so the baseline records the files
 		// that still contain it (the config makes it an error for files outside that list).

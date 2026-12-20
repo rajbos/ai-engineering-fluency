@@ -4,7 +4,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { summarise, findRegressions, parseArgs, baselinePathFor } from './check-lint-baseline.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import { summarise, findRegressions, parseArgs, baselinePathFor, resolveEslint, LINT_PACKAGES } from './check-lint-baseline.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const extRoot = path.join(repoRoot, 'vscode-extension');
@@ -64,4 +66,18 @@ test('baselinePathFor: each host reads and writes its own lint-baseline.json', (
 	const cliOpts = parseArgs(['--cwd', path.join(repoRoot, 'cli'), '--targets', 'src', '--update-baseline']);
 	assert.equal(baselinePathFor(cliOpts.cwd), path.join(repoRoot, 'cli', 'lint-baseline.json'));
 	assert.equal(baselinePathFor(parseArgs([]).cwd), path.join(extRoot, 'lint-baseline.json'));
+});
+
+test('resolveEslint: finds the extension install, reports every missing package elsewhere', () => {
+	const found = resolveEslint(extRoot);
+	assert.deepEqual(found.missing, []);
+	assert.ok(fs.existsSync(found.bin), `expected the ESLint CLI at ${found.bin}`);
+
+	// A folder with no node_modules above it stands in for a host where only its own install ran.
+	const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'lint-no-eslint-'));
+	try {
+		assert.deepEqual(resolveEslint(empty), { bin: undefined, missing: LINT_PACKAGES });
+	} finally {
+		fs.rmSync(empty, { recursive: true, force: true });
+	}
 });
