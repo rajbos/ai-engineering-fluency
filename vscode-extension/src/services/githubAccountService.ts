@@ -123,6 +123,8 @@ export class GitHubAccountService {
 	 */
 	retryFailedPlanLookup(now = Date.now()): void {
 		if (!this.lookupHealth.hasFailure('plan') || !this.isLiveSessionAuthenticated()) { return; }
+		// The session must belong to the host lookups now target: never send another host's token.
+		if (this._githubSessionBinding !== this.currentAuthBinding()) { return; }
 		if (now - this._lastPlanRetryAt < 5 * 60 * 1000) { return; }
 		this._lastPlanRetryAt = now;
 		this.host.log('🔄 Retrying the Copilot plan lookup that failed earlier');
@@ -431,6 +433,11 @@ export class GitHubAccountService {
 		// Rechecked here as the last line of defence: a continuation that began before an explicit sign-out
 		// must not start a fresh load (and a fresh generation) that repopulates the cleared budget state.
 		if (!session || this._githubSignedOutByUser) { return; }
+		// A session obtained for another provider or Enterprise host is never sent to the current one.
+		if (this._githubSessionBinding !== this.currentAuthBinding()) {
+			this.host.log('Copilot plan lookup skipped — the GitHub host changed since this session was obtained');
+			return;
+		}
 		// logCopilotPlanResult() only overwrites fields the response contains, so a switch to an account whose
 		// lookup fails or omits a quota would otherwise keep the previous account's budget on screen.
 		if (this._preferredPlanAccountId !== undefined && this._preferredPlanAccountId !== session.account.id) {
@@ -440,7 +447,12 @@ export class GitHubAccountService {
 		}
 		this._preferredPlanAccountId = session.account.id;
 		const generation = ++this._preferredPlanGeneration;
-		const isStale = (): boolean => generation !== this._preferredPlanGeneration;
+		// Also stale as soon as the live session is another account or signed out: the auth listener
+		// installs a new session before its next load bumps the generation, and an old lookup finishing
+		// in between must not publish its quota or failure as the new account's.
+		const isStale = (): boolean => generation !== this._preferredPlanGeneration
+			|| this._githubSignedOutByUser
+			|| this.githubSession?.account.id !== session.account.id;
 
 		const [planResult, tokenResult] = await Promise.all([
 			fetchCopilotPlanInfo(session.accessToken).catch((err): ReturnType<typeof fetchCopilotPlanInfo> => Promise.resolve({ error: String(err) })),

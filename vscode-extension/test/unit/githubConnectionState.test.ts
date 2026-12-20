@@ -6,6 +6,9 @@ import {
 	deriveGitHubConnectionStatus,
 	gitHubConnectionStateKey,
 	GitHubLookupHealth,
+	nextRepoLookupRetry,
+	repoRetryDecision,
+	repoRetryDelayMs,
 	retainedDismissalKey,
 	sanitizeGitHubConnectionState,
 	summarizeRepoLookupOutcome,
@@ -238,5 +241,29 @@ describe('Billing empty state', () => {
 			assert.match(html, /No billing data from GitHub yet/);
 			assert.doesNotMatch(html, /GitHub authentication required/);
 		}
+	});
+});
+
+describe('repository lookup retry schedule', () => {
+	const MIN = 60 * 1000;
+
+	test('backs off 5, 10, 20, 40 minutes, then hourly', () => {
+		assert.deepEqual([1, 2, 3, 4, 5, 9].map((n) => repoRetryDelayMs(n) / MIN), [5, 10, 20, 40, 60, 60]);
+	});
+
+	test('a failed pass waits for its retry, which then overrides the snapshot\'s freshness', () => {
+		const retry = nextRepoLookupRetry(undefined, 'octocat', true, 0);
+		assert.equal(repoRetryDecision(retry, 'octocat', 4 * MIN), 'wait', 'no back-to-back failing passes');
+		assert.equal(repoRetryDecision(retry, 'octocat', 5 * MIN), 'due');
+		const second = nextRepoLookupRetry(retry, 'octocat', true, 5 * MIN);
+		assert.equal(second?.attempts, 2);
+		assert.equal(second?.nextAt, 15 * MIN);
+	});
+
+	test('a healthy pass clears the schedule, and it never applies to another scope', () => {
+		const retry = nextRepoLookupRetry(undefined, 'octocat', true, 0);
+		assert.equal(nextRepoLookupRetry(retry, 'octocat', false, MIN), undefined);
+		assert.equal(repoRetryDecision(retry, 'other-account', MIN), 'none');
+		assert.equal(nextRepoLookupRetry(retry, 'other-account', true, 0)?.attempts, 1, 'attempts restart for a new scope');
 	});
 });

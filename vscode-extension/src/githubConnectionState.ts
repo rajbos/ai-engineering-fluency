@@ -139,6 +139,35 @@ export function summarizeRepoLookupOutcome(
 	return classified ? { ok: false, failure: { statusCode: classified.statusCode, error: classified.error } } : undefined;
 }
 
+/** Per-scope back-off after a repository-PR pass in which every repository failed with a connection problem. */
+export interface RepoLookupRetry { scope: string; attempts: number; nextAt: number }
+
+const REPO_RETRY_BASE_MS = 5 * 60 * 1000;
+const REPO_RETRY_MAX_MS = 60 * 60 * 1000;
+
+/** 5, 10, 20, 40 minutes, then hourly. */
+export function repoRetryDelayMs(attempts: number): number {
+	return Math.min(REPO_RETRY_MAX_MS, REPO_RETRY_BASE_MS * 2 ** Math.max(0, attempts - 1));
+}
+
+/** Records the outcome of a pass for `scope`: a connection failure schedules the next try, anything else clears it. */
+export function nextRepoLookupRetry(previous: RepoLookupRetry | undefined, scope: string, connectionFailed: boolean, now: number): RepoLookupRetry | undefined {
+	if (!connectionFailed) { return undefined; }
+	const attempts = previous?.scope === scope ? previous.attempts + 1 : 1;
+	return { scope, attempts, nextAt: now + repoRetryDelayMs(attempts) };
+}
+
+/**
+ * Whether the repository-PR refresh for `scope` may run now. `none`: no unhealthy pass on record,
+ * the usual freshness rules apply. `wait`: the last pass failed and its retry is not due yet, so a
+ * stale or missing snapshot does not set off back-to-back failing passes. `due`: retry now, even
+ * over a fresh (older, good) snapshot, so recovery is noticed before that snapshot expires.
+ */
+export function repoRetryDecision(retry: RepoLookupRetry | undefined, scope: string, now: number): 'none' | 'wait' | 'due' {
+	if (!retry || retry.scope !== scope) { return 'none'; }
+	return now >= retry.nextAt ? 'due' : 'wait';
+}
+
 /** Narrows an untrusted webview payload. */
 export function sanitizeGitHubConnectionState(raw: unknown): GitHubConnectionState | undefined {
 	if (!raw || typeof raw !== 'object') { return undefined; }

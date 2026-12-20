@@ -6,6 +6,8 @@ import { GitHubAccountService, type GitHubAccountServiceHost } from '../../src/s
 function makeService(): { service: GitHubAccountService; loads: number[] } {
 	const host = { log: () => undefined } as unknown as GitHubAccountServiceHost;
 	const service = new GitHubAccountService(host);
+	// The binding a session obtained against github.com with no Enterprise host configured gets.
+	(service as unknown as { _githubSessionBinding: string })._githubSessionBinding = 'github|';
 	const loads: number[] = [];
 	(service as unknown as { loadAndLogCopilotPlanInfo: () => Promise<void> }).loadAndLogCopilotPlanInfo = async () => { loads.push(Date.now()); };
 	return { service, loads };
@@ -35,4 +37,13 @@ test('retryFailedPlanLookup: nothing to retry without a plan failure or a sessio
 	service.githubSession = undefined;
 	service.retryFailedPlanLookup(2_000_000);
 	assert.equal(loads.length, 0, 'signed out: nothing to retry');
+});
+
+test('retryFailedPlanLookup: never retries with a session obtained for another GitHub host', () => {
+	const { service, loads } = makeService();
+	service.githubSession = SESSION;
+	(service as unknown as { _githubSessionBinding: string })._githubSessionBinding = 'github-enterprise|https://old.example';
+	service.lookupHealth.recordFailure('plan', { error: 'No response for 20.0s' });
+	service.retryFailedPlanLookup(1_000_000);
+	assert.equal(loads.length, 0, 'the old host\'s token is not sent to the newly configured host');
 });

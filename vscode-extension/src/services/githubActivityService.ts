@@ -63,7 +63,7 @@ import {
 	writeRepoPrSnapshot,
 } from '../repoPrCache';
 import { withTimeout as _withTimeout } from '../utils/promises';
-import { summarizeRepoLookupOutcome } from '../githubConnectionState';
+import { nextRepoLookupRetry, type RepoLookupRetry, repoRetryDecision, summarizeRepoLookupOutcome } from '../githubConnectionState';
 import type { GitHubAccountService } from './githubAccountService';
 import type { EfficiencyPanel } from '../panels/efficiencyPanel';
 import type { UsageAnalysisPanel } from '../panels/usageAnalysisPanel';
@@ -95,6 +95,8 @@ export class GitHubActivityService {
 	// A repository-PR refresh asked for while one was in flight (e.g. for a newly signed-in account
 	// while the previous account's pass winds down); run once that pass has released its lock.
 	private _repoPrRefreshQueued = false;
+	// Back-off after a pass in which every repository failed with a connection problem (see repoRetryDecision).
+	private _repoLookupRetry?: RepoLookupRetry;
 	// Cached cloud agent sessions result for the cloud agent tab (mirrors the shared snapshot on disk)
 	private _lastAgentSessionsData?: AgentSessionsResult;
 	// Cloud-agent credits by UTC month, from the shared snapshot. They feed the month's GitHub
@@ -414,6 +416,20 @@ export class GitHubActivityService {
 	}
 
 	/**
+	 * Whether a repository-PR refresh should run, and if so whether it skips the snapshot's
+	 * freshness: undefined to stand down, true to skip, false to run under the usual TTL rules.
+	 * After an all-failed pass, retries follow a bounded schedule instead of the snapshot's TTL.
+	 * A forced (user-triggered) or due-retry refresh skips the TTL check only — it still respects
+	 * the cross-window lock, so two windows can never collect the same data at once.
+	 */
+	private async repoRefreshFreshnessGate(scope: string, cachePath: string, since: Date, force: boolean): Promise<boolean | undefined> {
+		const retry = repoRetryDecision(this._repoLookupRetry, scope, Date.now());
+		if (force || retry === 'due') { return true; }
+		if (retry === 'wait') { return undefined; }
+		return canServeRepoPrSnapshot(await readRepoPrSnapshot(cachePath), since, Date.now()) ? undefined : false;
+	}
+
+	/**
 	 * Refresh the Repository PRs snapshot from the GitHub API, if it is due.
 	 *
 	 * Collecting it costs a PR-list call (plus a commit-messages call per PR to detect
@@ -445,9 +461,8 @@ export class GitHubActivityService {
 		const scope = this.githubActivityScope(session.account.label);
 		const generation = this._githubActivityGeneration;
 		const cachePath = getRepoPrCachePath(this.host.context.globalStorageUri.fsPath, scope);
-		// A forced (user-triggered) refresh skips the TTL check only — it still respects the
-		// cross-window lock below, so two windows can never collect the same data at once.
-		if (!force && canServeRepoPrSnapshot(await readRepoPrSnapshot(cachePath), since, Date.now())) { return false; }
+		const skipFreshness = await this.repoRefreshFreshnessGate(scope, cachePath, since, force);
+		if (skipFreshness === undefined) { return false; }
 
 		let acquired = false;
 		try { acquired = await this.host.cacheManager.acquireRepoPrLock(scope); }
@@ -463,7 +478,7 @@ export class GitHubActivityService {
 		// the lock exists to prevent. A forced pass measures against the manual cooldown instead of
 		// the hourly TTL, because the per-window cooldown cannot see another window's clicks.
 		const underLock = await readRepoPrSnapshot(cachePath);
-		if (this._repoPrSnapshotAlreadyRefreshed(underLock, since, force)) {
+		if (this._repoPrSnapshotAlreadyRefreshed(underLock, since, skipFreshness)) {
 			this.host.log('⏭️ Repository PRs refresh skipped — another window refreshed the shared snapshot while this one waited for the lock');
 			try { await this.host.cacheManager.releaseRepoPrLock(scope); }
 			catch (err) { this.host.warn(`Failed to release repo-PRs lock: ${err}`); }
@@ -592,6 +607,7 @@ export class GitHubActivityService {
 		if (!collected) { return; }
 		const { results, records } = collected;
 		const connectionFailed = this.recordRepoLookupOutcome(collected.lookups, isCurrent);
+		if (isCurrent()) { this._repoLookupRetry = nextRepoLookupRetry(this._repoLookupRetry, scope, connectionFailed, Date.now()); }
 
 		const fetchedAt = new Date().toISOString();
 		const result: RepoPrStatsResult = {
