@@ -135,7 +135,9 @@ function requestFollowingRedirects(
 			const next = redirectTarget(url, status, res.headers.location);
 			// Each hop is a fresh authenticated request: none once the probe has been cancelled.
 			if (next && hopsLeft > 0 && !transport.isCancelled()) {
-				res.resume();
+				// Nothing in a redirect's body is needed, and one that never ends would keep its
+				// socket open after the next hop: close it rather than drain it.
+				res.destroy();
 				requestFollowingRedirects(transport, next, init, hopsLeft - 1).then(resolve, reject);
 				return;
 			}

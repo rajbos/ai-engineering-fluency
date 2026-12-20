@@ -327,6 +327,31 @@ describe('createRequestFetch (the probe\'s transport inside VS Code)', () => {
 		}
 	});
 
+	test('a redirect whose body never ends does not keep its connection open', async () => {
+		let redirectSocketClosed = false;
+		const server = http.createServer((req, res) => {
+			if (req.url === '/repos/old/name') {
+				req.socket.on('close', () => { redirectSocketClosed = true; });
+				res.writeHead(301, { Location: '/repositories/42' });
+				res.write('partial body that never ends');
+				return;
+			}
+			res.writeHead(200, { 'Content-Type': 'application/json' });
+			res.end('{"id":42}');
+		});
+		await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+		try {
+			const fetchFn = createRequestFetch(http.request as unknown as Parameters<typeof createRequestFetch>[0]);
+			const response = await fetchFn(`http://127.0.0.1:${(server.address() as AddressInfo).port}/repos/old/name`);
+			assert.equal(response.status, 200);
+			await new Promise(resolve => setTimeout(resolve, 50));
+			assert.equal(redirectSocketClosed, true, 'the unfinished redirect response was closed');
+		} finally {
+			server.closeAllConnections();
+			await new Promise(resolve => server.close(resolve));
+		}
+	});
+
 	test('no redirect is followed once the probe is cancelled', async () => {
 		const urls: (string | undefined)[] = [];
 		let cancelled = false;
