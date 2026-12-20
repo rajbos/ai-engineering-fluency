@@ -1,0 +1,197 @@
+import { describe, test } from 'node:test';
+import * as assert from 'node:assert/strict';
+import {
+	buildGitHubConnectionState,
+	classifyGitHubLookupFailure,
+	deriveGitHubConnectionStatus,
+	gitHubConnectionStateKey,
+	GitHubLookupHealth,
+	sanitizeGitHubConnectionState,
+	summarizeRepoLookupOutcome,
+} from '../../src/githubConnectionState';
+import {
+	GITHUB_AUTH_VIEW_INDEX_ENTRY,
+	githubConnectionBarHtml,
+	githubConnectionBarInnerHtml,
+	githubConnectionBarMessage,
+} from '../../src/webview/shared/githubConnectionBar';
+import { billingEmptyStateKeys, billingTabBodyHtml } from '../../src/webview/usage/billingCoverage';
+import { initializeWebviewLocalization } from '../../src/webview/shared/localization';
+
+initializeWebviewLocalization({});
+
+/** Read through a call so assertions on `failure` don't narrow it for the lines after them. */
+const kindOf = (health: GitHubLookupHealth): string | undefined => health.failure?.kind;
+
+describe('classifyGitHubLookupFailure', () => {
+	test('401 and its messages are unauthorized', () => {
+		assert.equal(classifyGitHubLookupFailure({ statusCode: 401 }), 'unauthorized');
+		assert.equal(classifyGitHubLookupFailure({ error: 'HTTP 401' }), 'unauthorized');
+		assert.equal(classifyGitHubLookupFailure({ error: 'Bad credentials' }), 'unauthorized');
+	});
+
+	test('403 is forbidden', () => {
+		assert.equal(classifyGitHubLookupFailure({ statusCode: 403, error: 'Resource protected by organization SAML enforcement' }), 'forbidden');
+		assert.equal(classifyGitHubLookupFailure({ error: 'HTTP 403' }), 'forbidden');
+	});
+
+	test('the request helpers\' timeout messages are timeouts', () => {
+		assert.equal(classifyGitHubLookupFailure({ error: 'No response for 15.0s (socket inactivity limit 15s)' }), 'timeout');
+		assert.equal(classifyGitHubLookupFailure({ error: 'Fetching PRs for a/b page 1 timed out after 20000ms' }), 'timeout');
+	});
+
+	test('connection errors are network failures', () => {
+		assert.equal(classifyGitHubLookupFailure({ error: 'Connection failed after 0.1s (ENOTFOUND): getaddrinfo ENOTFOUND api.github.com' }), 'network');
+		assert.equal(classifyGitHubLookupFailure({ error: 'Connection failed after 2.0s (ECONNREFUSED): connect' }), 'network');
+	});
+
+	test('a 404, a parse error or nothing at all is not a connection problem', () => {
+		assert.equal(classifyGitHubLookupFailure({ statusCode: 404, error: 'Repo not found or not accessible with current token' }), undefined);
+		assert.equal(classifyGitHubLookupFailure({ error: 'Unexpected response format' }), undefined);
+		assert.equal(classifyGitHubLookupFailure({}), undefined);
+	});
+});
+
+describe('GitHubLookupHealth', () => {
+	test('a classified failure is recorded and a success clears it', () => {
+		const health = new GitHubLookupHealth();
+		assert.equal(health.recordFailure({ error: 'No response for 15.0s' }), true);
+		assert.equal(kindOf(health), 'timeout');
+		assert.equal(health.recordFailure({ error: 'No response for 15.0s' }), false, 'same kind again is no change');
+		assert.equal(health.recordFailure({ statusCode: 401 }), true, 'a different kind is a change');
+		assert.equal(kindOf(health), 'unauthorized');
+		assert.equal(health.recordSuccess(), true);
+		assert.equal(health.failure, undefined);
+		assert.equal(health.recordSuccess(), false);
+	});
+
+	test('an unclassified failure leaves the state alone', () => {
+		const health = new GitHubLookupHealth();
+		assert.equal(health.recordFailure({ statusCode: 404, error: 'Repo not found' }), false);
+		assert.equal(health.failure, undefined);
+		health.recordFailure({ statusCode: 403 });
+		assert.equal(health.recordFailure({ statusCode: 404 }), false);
+		assert.equal(kindOf(health), 'forbidden');
+	});
+
+	test('reset forgets a failure', () => {
+		const health = new GitHubLookupHealth();
+		health.recordFailure({ statusCode: 401 });
+		assert.equal(health.reset(), true);
+		assert.equal(health.failure, undefined);
+	});
+});
+
+describe('deriveGitHubConnectionStatus and buildGitHubConnectionState', () => {
+	test('signed out wins over any failure', () => {
+		assert.deepEqual(deriveGitHubConnectionStatus(false, { kind: 'timeout', detail: 'x' }), { status: 'signed-out' });
+	});
+
+	test('signed in with a failure is lookups-failing, not a sign-in problem', () => {
+		assert.deepEqual(deriveGitHubConnectionStatus(true, { kind: 'timeout', detail: 'x' }), { status: 'lookups-failing', failureKind: 'timeout' });
+	});
+
+	test('signed in without failures is ok', () => {
+		assert.deepEqual(deriveGitHubConnectionStatus(true, undefined), { status: 'ok' });
+	});
+
+	test('a dismissal holds only for the state it was made in', () => {
+		const timeout = { kind: 'timeout' as const, detail: 'x' };
+		const dismissedKey = gitHubConnectionStateKey({ status: 'lookups-failing', failureKind: 'timeout' });
+		assert.equal(buildGitHubConnectionState(true, timeout, dismissedKey).dismissed, true);
+		assert.equal(buildGitHubConnectionState(true, { kind: 'unauthorized', detail: 'x' }, dismissedKey).dismissed, false, 'a new kind of failure shows again');
+		assert.equal(buildGitHubConnectionState(false, undefined, dismissedKey).dismissed, false, 'signing out shows again');
+		assert.equal(buildGitHubConnectionState(false, undefined, 'signed-out').dismissed, true);
+		assert.equal(buildGitHubConnectionState(true, undefined, 'signed-out').dismissed, false, 'ok is never "dismissed"');
+	});
+});
+
+describe('summarizeRepoLookupOutcome', () => {
+	test('no repositories says nothing', () => {
+		assert.equal(summarizeRepoLookupOutcome([]), undefined);
+	});
+
+	test('one repository listing cleanly means the connection works', () => {
+		assert.deepEqual(summarizeRepoLookupOutcome([{ error: 'No response for 15.0s' }, {}]), { ok: true });
+	});
+
+	test('every repository failing with a connection error is a failure', () => {
+		assert.deepEqual(
+			summarizeRepoLookupOutcome([{ error: 'Repo not found or not accessible with current token' }, { error: 'No response for 15.0s' }]),
+			{ ok: false, error: 'No response for 15.0s' },
+		);
+	});
+
+	test('only 404s (e.g. one SSO-protected org) never raise the warning', () => {
+		assert.equal(summarizeRepoLookupOutcome([{ error: 'Repo not found or not accessible with current token' }]), undefined);
+	});
+});
+
+describe('sanitizeGitHubConnectionState', () => {
+	test('accepts a host payload and drops anything else', () => {
+		assert.deepEqual(sanitizeGitHubConnectionState({ status: 'lookups-failing', failureKind: 'forbidden', dismissed: true, extra: 1 }), { status: 'lookups-failing', failureKind: 'forbidden', dismissed: true });
+		assert.deepEqual(sanitizeGitHubConnectionState({ status: 'signed-out', failureKind: '<script>' }), { status: 'signed-out', dismissed: false });
+		assert.equal(sanitizeGitHubConnectionState({ status: 'nope' }), undefined);
+		assert.equal(sanitizeGitHubConnectionState(null), undefined);
+	});
+});
+
+describe('GitHub connection warning bar', () => {
+	test('shows nothing when connected, dismissed or unknown', () => {
+		assert.equal(githubConnectionBarMessage(undefined), undefined);
+		assert.equal(githubConnectionBarMessage({ status: 'ok', dismissed: false }), undefined);
+		assert.equal(githubConnectionBarMessage({ status: 'signed-out', dismissed: true }), undefined);
+		assert.equal(githubConnectionBarInnerHtml({ status: 'ok', dismissed: false }), '');
+		assert.match(githubConnectionBarHtml({ status: 'ok', dismissed: false }), /class="github-connection-bar-slot"><\/div>/, 'the empty slot stays as a mount point');
+	});
+
+	test('signed out: a sign-in message with the auth and dismiss buttons', () => {
+		const html = githubConnectionBarInnerHtml({ status: 'signed-out', dismissed: false });
+		assert.match(html, /Not signed in to GitHub/);
+		assert.match(html, /data-github-bar-action="open-auth"/);
+		assert.match(html, /data-github-bar-action="dismiss"/);
+		assert.match(html, /data-status="signed-out"/);
+	});
+
+	test('failing lookups: says lookups are failing and why, never asks to sign in', () => {
+		const cases: Array<[Parameters<typeof githubConnectionBarMessage>[0], RegExp]> = [
+			[{ status: 'lookups-failing', failureKind: 'timeout', dismissed: false }, /timing out/],
+			[{ status: 'lookups-failing', failureKind: 'network', dismissed: false }, /cannot connect/],
+			[{ status: 'lookups-failing', failureKind: 'unauthorized', dismissed: false }, /HTTP 401/],
+			[{ status: 'lookups-failing', failureKind: 'forbidden', dismissed: false }, /HTTP 403/],
+		];
+		for (const [state, reason] of cases) {
+			const message = githubConnectionBarMessage(state)!;
+			assert.equal(message.title, 'GitHub lookups are failing');
+			assert.match(message.detail, reason);
+			assert.match(message.detail, /You are signed in/);
+		}
+	});
+
+	test('the auth button targets the Diagnostics › Settings › GitHub Auth View index entry', () => {
+		assert.equal(GITHUB_AUTH_VIEW_INDEX_ENTRY, 'diagnostics.github');
+	});
+});
+
+describe('Billing empty state', () => {
+	test('the sign-in hint only when signed out', () => {
+		assert.equal(billingEmptyStateKeys('signed-out').titleKey, 'usage.billing.signInRequired');
+		const html = billingTabBodyHtml('', 'signed-out');
+		assert.match(html, /GitHub authentication required/);
+		assert.match(html, /data-empty-state="signed-out"/);
+	});
+
+	test('signed in with failing lookups: "could not load", no sign-in hint', () => {
+		const html = billingTabBodyHtml('', 'lookups-failing');
+		assert.match(html, /Could not load billing data from GitHub/);
+		assert.doesNotMatch(html, /GitHub authentication required/);
+	});
+
+	test('signed in and working, or state not known yet: "no data yet", no sign-in hint', () => {
+		for (const status of ['ok', undefined] as const) {
+			const html = billingTabBodyHtml('', status);
+			assert.match(html, /No billing data from GitHub yet/);
+			assert.doesNotMatch(html, /GitHub authentication required/);
+		}
+	});
+});

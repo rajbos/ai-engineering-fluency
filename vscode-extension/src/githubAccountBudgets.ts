@@ -21,6 +21,26 @@ export interface AccountAuthApi {
 	): PromiseLike<{ accessToken: string } | undefined>;
 }
 
+/**
+ * Wraps the authentication API so the account the extension is already signed in with always
+ * resolves to that session. A per-account silent `getSession({ account })` can come back empty for
+ * it (e.g. before VS Code records the extension's access to that account), and the Billing tab then
+ * told a signed-in user to "sign in with this account from the Accounts menu".
+ */
+export function withKnownSession(
+	auth: AccountAuthApi,
+	known: { accessToken: string; account: { id: string } } | undefined,
+): AccountAuthApi {
+	if (!known) { return auth; }
+	return {
+		getAccounts: (providerId) => auth.getAccounts(providerId),
+		getSession: async (providerId, scopes, options) => {
+			const session = await auth.getSession(providerId, scopes, options);
+			return session ?? (options.account.id === known.account.id ? known : undefined);
+		},
+	};
+}
+
 /** The slice of the `copilot_internal/user` response we read. */
 export interface AccountPlanInfo {
 	copilot_plan?: string;

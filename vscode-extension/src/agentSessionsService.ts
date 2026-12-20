@@ -597,6 +597,12 @@ export interface CollectAgentSessionsOptions {
 	cachedTasks?: readonly AgentTaskRecord[];
 	/** Reports coarse progress (list calls + detail calls) so the panel can show a bar. */
 	onProgress?: (done: number, total: number) => void;
+	/**
+	 * Polled between API calls. Once it returns true the pass stops making calls (the caller will
+	 * discard the result anyway), so a sign-out or account switch does not leave a pass running out
+	 * every remaining request against a revoked token.
+	 */
+	isCancelled?: () => boolean;
 }
 
 /**
@@ -760,6 +766,7 @@ async function collectWorkspaceTasks(
 	const sinceStr = options.since.toISOString();
 	let allComplete = true;
 	for (const { owner, repo } of options.workspaceRepos) {
+		if (options.isCancelled?.()) { return false; }
 		const key = repoKey(owner, repo);
 		const row = upsertRow(rows, key, owner, repo, 'workspace');
 		const { tasks, conflicting, statusCode, error, complete } = await listAllTasks(
@@ -976,6 +983,12 @@ function sortRepoRows(rows: AgentRepoSummary[]): AgentRepoSummary[] {
 	});
 }
 
+/** The newest tasks owing a detail call, within the budget; none once the pass is cancelled. */
+function selectTasksToDetail(needsDetail: AgentTaskCandidate[], maxDetails: number, isCancelled: (() => boolean) | undefined): AgentTaskCandidate[] {
+	if (isCancelled?.()) { return []; }
+	return needsDetail.sort((a, b) => b.sortAt - a.sortAt).slice(0, maxDetails);
+}
+
 /**
  * Collect cloud-agent session stats for the authenticated user across both sources:
  * the workspace's git remotes (which also surface tasks other people started in those repos) and
@@ -1017,7 +1030,7 @@ export async function collectAgentSessions(options: CollectAgentSessionsOptions)
 	// the latter spends the budget, so a mostly-unchanged account now costs a handful of calls
 	// instead of the full 200 — and the newest invalidated work is detailed first.
 	const { reusable, needsDetail } = partitionByCacheHit(candidates, cachedByKey);
-	const selected = needsDetail.sort((a, b) => b.sortAt - a.sortAt).slice(0, maxDetails);
+	const selected = selectTasksToDetail(needsDetail, maxDetails, options.isCancelled);
 	total += selected.length;
 	for (const candidate of [...reusable, ...selected]) {
 		const row = rows.get(candidate.key);

@@ -1005,6 +1005,9 @@ export class DiagnosticsPanel {
         quotaEntitlements: this.host.github._copilotQuotaEntitlements,
         accountBudgets: this.host.github._accountBudgets,
       }),
+      // The GitHub Auth tab's first paint. Without it the tab said "Not Authenticated" until the
+      // whole diagnostics load finished, even with a session already restored.
+      githubAuth: this.host.github.getGitHubAuthStatus(),
       ...this.host.navigation.buildAboutGroupData(),
       ...this.host.getWebviewLocaleFields(),
     }).replace(/</g, "\\u003c");

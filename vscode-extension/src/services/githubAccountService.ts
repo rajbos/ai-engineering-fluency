@@ -5,7 +5,7 @@
 import * as vscode from 'vscode';
 import type { DetailedStats } from '../../../src/types';
 import copilotPlansData from '../copilotPlans.json';
-import { type AccountBudget, fetchAllAccountBudgets } from '../githubAccountBudgets';
+import { type AccountBudget, fetchAllAccountBudgets, withKnownSession } from '../githubAccountBudgets';
 import { getGitHubAuthProviderId } from '../githubApiConfig';
 import {
 	fetchCopilotPlanInfo,
@@ -15,6 +15,7 @@ import {
 } from '../githubPrService';
 import type { PanelSlots } from '../panels/panelSlots';
 import { PUBLIC_GITHUB_AUTH_PROVIDER_ID } from '../serverMemoriesPolicy';
+import { buildGitHubConnectionState, type GitHubConnectionState, gitHubConnectionStateKey, GitHubLookupHealth } from '../githubConnectionState';
 import type { ServerMemoriesService } from './serverMemoriesService';
 import type { GitHubActivityService } from './githubActivityService';
 import type { StatusBarPresenter } from './statusBarPresenter';
@@ -34,7 +35,7 @@ export interface GitHubAccountServiceHost {
 	log(message: string): void;
 	warn(message: string): void;
 	error(message: string, error?: unknown): void;
-	readonly githubActivity: Pick<GitHubActivityService, '_purgeGitHubActivityScope' | '_queueGitHubIdentityTransition' | '_syncGitHubActivityScope' | 'githubActivityScope'>;
+	readonly githubActivity: Pick<GitHubActivityService, '_purgeGitHubActivityScope' | '_queueGitHubIdentityTransition' | '_syncGitHubActivityScope' | 'githubActivityScope' | 'refreshAfterSignIn'>;
 }
 
 export class GitHubAccountService {
@@ -74,8 +75,55 @@ export class GitHubAccountService {
 	private _sessionLookupSeq = 0;
 	/** Counts explicit sign-outs, so an interactive sign-in that was pending across one can tell and stand down. */
 	private _signOutCount = 0;
+	/** Outcome of the latest GitHub API lookups, for the "GitHub lookups are failing" warning. */
+	readonly lookupHealth = new GitHubLookupHealth();
+	/** The warning state the user dismissed in this VS Code session; a different state shows again. */
+	private _dismissedConnectionKey: string | undefined;
 
 	constructor(private readonly host: GitHubAccountServiceHost) {}
+
+	/**
+	 * Whether GitHub-backed views have a working connection. Unlike {@link getGitHubAuthStatus} this
+	 * reads only the live session, never the persisted flag, which can outlive the session.
+	 */
+	getGitHubConnectionState(): GitHubConnectionState {
+		const authenticated = this.githubSession !== undefined && !this._githubSignedOutByUser;
+		return buildGitHubConnectionState(authenticated, this.lookupHealth.failure, this._dismissedConnectionKey);
+	}
+
+	/**
+	 * Records the outcome of a GitHub API lookup. Only timeouts, connection failures and 401/403
+	 * count as failures; a success clears them. Republishes when the warning state changes.
+	 */
+	recordGitHubLookup(result: { ok: true } | { statusCode?: number; error?: string }): void {
+		const changed = 'ok' in result ? this.lookupHealth.recordSuccess() : this.lookupHealth.recordFailure(result);
+		if (!changed) { return; }
+		const failure = this.lookupHealth.failure;
+		this.host.log(failure ? `⚠️ GitHub lookups are failing (${failure.kind}): ${failure.detail}` : '✅ GitHub lookups are working again');
+		this.publishGitHubConnectionState();
+	}
+
+	/** Hides the warning bar until the connection state changes. */
+	dismissGitHubConnectionWarning(): void {
+		const state = this.getGitHubConnectionState();
+		if (state.status === 'ok') { return; }
+		this._dismissedConnectionKey = gitHubConnectionStateKey(state);
+		this.publishGitHubConnectionState();
+	}
+
+	/**
+	 * Pushes the sign-in and connection state to every open surface that shows it: the warning bar
+	 * on Usage Analysis › GitHub (through the replay buffer, so a panel opened later still gets it),
+	 * and Diagnostics › Settings › GitHub Auth, which otherwise kept showing the state from when it
+	 * was opened — e.g. "Authenticated" long after the session was removed in VS Code.
+	 */
+	publishGitHubConnectionState(): void {
+		void this.host.usageAnalysisPanel.analysisMessageReplay.publish('githubConnection', {
+			command: 'githubConnectionState',
+			state: this.getGitHubConnectionState(),
+		});
+		void this.host.panels.diagnostics?.webview.postMessage({ command: 'githubAuthUpdated', githubAuth: this.getGitHubAuthStatus() });
+	}
 
 	setupGitHubAuthListener(context: vscode.ExtensionContext): void {
 		context.subscriptions.push(
@@ -95,7 +143,10 @@ export class GitHubAccountService {
 				// A sign-out, or a newer session lookup, may have landed while getSession() was pending; don't undo it.
 				if (this._githubSignedOutByUser || lookupSeq !== this._sessionLookupSeq) { return; }
 				if (session) {
+					const previousAccountId = this.githubSession?.account.id;
 					this.githubSession = session;
+					if (previousAccountId !== session.account.id) { this.lookupHealth.reset(); }
+					this.publishGitHubConnectionState();
 					await this.host.context.globalState.update('github.authenticated', true);
 					await this.host.context.globalState.update('github.username', session.account.label);
 					// Queued, not merely awaited: two handler invocations run independently, so an
@@ -105,6 +156,7 @@ export class GitHubAccountService {
 						() => this.host.githubActivity._syncGitHubActivityScope(this.host.githubActivity.githubActivityScope(session.account.label)),
 					);
 					void this.loadAndLogCopilotPlanInfo();
+					if (previousAccountId !== session.account.id) { void this.host.githubActivity.refreshAfterSignIn(); }
 				} else {
 					// Capture the scope before clearing the session — it is the only way back to the
 					// removed account's cache filenames. A session revoked outside the extension is
@@ -113,6 +165,9 @@ export class GitHubAccountService {
 					// the moment anyone signs into that account.
 					const removedScope = this.host.githubActivity.githubActivityScope();
 					this.githubSession = undefined;
+					this.lookupHealth.reset();
+					// Published before the awaits below so every open view says "not signed in" at once.
+					this.publishGitHubConnectionState();
 					await this.host.context.globalState.update('github.authenticated', false);
 					await this.host.context.globalState.update('github.username', undefined);
 					// Queued for the same reason as the sign-in branch, and one more: a purge that
@@ -165,7 +220,11 @@ export class GitHubAccountService {
 				vscode.window.showInformationMessage(`GitHub authentication successful! Logged in as ${session.account.label}`);
 				await this.host.context.globalState.update('github.authenticated', true);
 				await this.host.context.globalState.update('github.username', session.account.label);
+				// A fresh sign-in starts with a clean slate: earlier failures were another token's.
+				this.lookupHealth.reset();
+				this.publishGitHubConnectionState();
 				void this.loadAndLogCopilotPlanInfo();
+				void this.host.githubActivity.refreshAfterSignIn();
 			}
 		} catch (error) {
 			this.host.error('GitHub authentication failed:', error);
@@ -186,9 +245,11 @@ export class GitHubAccountService {
 			this._sessionLookupSeq++;
 			this._accountBudgets = [];
 			this._accountBudgetsRefreshSeq++;
+			this.lookupHealth.reset();
 			this.clearPreferredAccountBudgetState();
 			this.pushAccountBudgetsToPanels();
 			this.refreshBudgetDependentUi();
+			this.publishGitHubConnectionState();
 			await this.host.context.globalState.update('github.authenticated', false);
 			await this.host.context.globalState.update('github.username', undefined);
 			await this.host.context.globalState.update('github.signedOutByUser', true);
@@ -252,6 +313,15 @@ export class GitHubAccountService {
 	 * session (e.g. from GitHub Copilot) is picked up automatically.
 	 */
 	async restoreGitHubSession(): Promise<void> {
+		try {
+			await this.restoreGitHubSessionCore();
+		} finally {
+			// The first state the views get: before this the session is merely "not restored yet".
+			this.publishGitHubConnectionState();
+		}
+	}
+
+	private async restoreGitHubSessionCore(): Promise<void> {
 		try {
 			// Respect explicit sign-out — don't auto-restore until user clicks Authenticate again
 			this._githubSignedOutByUser = this.host.context.globalState.get<boolean>('github.signedOutByUser', false);
@@ -322,6 +392,8 @@ export class GitHubAccountService {
 		// Applying the result writes the plan/quota caches, so a lookup that outlived a sign-out, an
 		// account removal/switch, or was superseded by a newer load must not touch them.
 		if (isStale()) { this.host.log('Copilot plan lookup superseded (sign-out or account change) — discarding its result'); return; }
+		// copilot_internal/user is the budget call; its outcome says whether GitHub lookups work at all.
+		this.recordGitHubLookup(planResult.planInfo && !planResult.error ? { ok: true } : planResult);
 
 		const isOrgPlan = this.logCopilotPlanResult(planResult);
 		this.logCopilotTokenResult(tokenResult);
@@ -363,6 +435,7 @@ export class GitHubAccountService {
 		if (session && !this.githubSession) {
 			this.githubSession = session;
 			this.host.log(`✅ GitHub session synced from existing VS Code auth: ${session.account.label}`);
+			this.publishGitHubConnectionState();
 			await this.persistGitHubAuthState();
 		}
 		return session;
@@ -396,7 +469,7 @@ export class GitHubAccountService {
 		try {
 			const plans = copilotPlansData.plans as Record<string, { name: string }>;
 			const planNames = Object.fromEntries(Object.entries(plans).map(([id, p]) => [id, p.name]));
-			const budgets = await fetchAllAccountBudgets(vscode.authentication, getGitHubAuthProviderId(), fetchCopilotPlanInfo, planNames);
+			const budgets = await fetchAllAccountBudgets(withKnownSession(vscode.authentication, this.githubSession), getGitHubAuthProviderId(), fetchCopilotPlanInfo, planNames);
 			if (seq !== this._accountBudgetsRefreshSeq) { return; }
 			this._accountBudgets = budgets;
 			this.host.log(`GitHub accounts in VS Code: ${budgets.length === 0 ? 'none' : budgets.map((b) => `${b.label} (${b.status})`).join(', ')}`);

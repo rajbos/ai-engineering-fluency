@@ -63,6 +63,7 @@ import {
 	writeRepoPrSnapshot,
 } from '../repoPrCache';
 import { withTimeout as _withTimeout } from '../utils/promises';
+import { summarizeRepoLookupOutcome } from '../githubConnectionState';
 import type { GitHubAccountService } from './githubAccountService';
 import type { EfficiencyPanel } from '../panels/efficiencyPanel';
 import type { UsageAnalysisPanel } from '../panels/usageAnalysisPanel';
@@ -78,7 +79,7 @@ export interface GitHubActivityServiceHost {
 	readonly usageAnalysisPanel: Pick<UsageAnalysisPanel, '_describeAnalysisPanel' | 'analysisMessageReplay'>;
 	readonly usageStats: Pick<UsageStatsService, '_lastCustomizationMatrix'>;
 	/** GitHub sign-in, and the Copilot plan, quota and budgets of the signed-in accounts. */
-	readonly github: Pick<GitHubAccountService, '_githubSignedOutByUser' | '_sessionRestorePromise' | 'githubSession' | 'syncSilentGitHubSession'>;
+	readonly github: Pick<GitHubAccountService, '_githubSignedOutByUser' | '_sessionRestorePromise' | 'githubSession' | 'recordGitHubLookup' | 'syncSilentGitHubSession'>;
 	log(message: string): void;
 	warn(message: string): void;
 	error(message: string, error?: unknown): void;
@@ -351,13 +352,27 @@ export class GitHubActivityService {
 		}
 	}
 
+	/**
+	 * The session the Repository PRs and Cloud Agent loaders publish for. `syncSilentGitHubSession()`
+	 * returns undefined not only when there is no session but also when another session lookup was
+	 * running at the same time (it then adopts nothing). Treating that as "signed out" published an
+	 * "authentication required" snapshot over a refresh that was fetching with a perfectly good
+	 * session, so the tab flipped between the two. Fall back to the session the extension already
+	 * holds; only no session at all (or an explicit sign-out) is reported as signed out.
+	 */
+	private async resolveActivitySession(): Promise<vscode.AuthenticationSession | undefined> {
+		const session = await this.host.github.syncSilentGitHubSession();
+		if (session || this.host.github._githubSignedOutByUser) { return session; }
+		return this.host.github.githubSession;
+	}
+
 	private async collectAndPublishRepoPrStats(since: Date): Promise<void> {
 		if (this.host.github._githubSignedOutByUser) {
 			await this.publishRepoPrStats(this.buildEmptyRepoPrStatsResult(since, false));
 			return;
 		}
 
-		const session = await this.host.github.syncSilentGitHubSession();
+		const session = await this.resolveActivitySession();
 		if (!session) {
 			await this.publishRepoPrStats(this.buildEmptyRepoPrStatsResult(since, false));
 			return;
@@ -496,6 +511,44 @@ export class GitHubActivityService {
 		return { info, records: toCacheableRepoPrRecords(reconciled.records) };
 	}
 
+	/**
+	 * Lists every workspace repository's PRs, reporting progress. Returns undefined when the pass
+	 * became stale (sign-out, here or in VS Code's Accounts menu, an account switch or a Clear
+	 * Cache): it stops right there instead of running every remaining repository's requests
+	 * against a revoked token, each waiting out its timeout.
+	 */
+	private async listWorkspaceRepoPrs(
+		repos: ReadonlyArray<{ owner: string; repo: string }>,
+		ctx: { token: string; since: Date; userLogin: string | undefined; webOrigin: string; existingSnapshot: RepoPrCacheEnvelope | undefined },
+		isCurrent: () => boolean,
+	): Promise<{ results: RepoPrInfo[]; records: Record<string, RepoPrRecord[]> } | undefined> {
+		const results: RepoPrInfo[] = [];
+		const records: Record<string, RepoPrRecord[]> = {};
+		for (let i = 0; i < repos.length; i++) {
+			if (!isCurrent()) {
+				this.host.log('🔎 Repository PRs refresh stopped — the GitHub identity changed, or the cache was cleared, while it ran');
+				return undefined;
+			}
+			const { owner, repo } = repos[i];
+			this.host.log(`🔎 Fetching PRs for ${owner}/${repo} (${i + 1}/${repos.length})…`);
+			const repoKey = normalizeRepoKey(owner, repo);
+			const { info, records: repoRecords } = await this.revalidateRepoPrs(
+				owner, repo, ctx.token, ctx.since, ctx.userLogin, readRepoPrRecords(ctx.existingSnapshot, repoKey), ctx.webOrigin,
+			);
+			results.push(info);
+			if (repoRecords.length > 0) { records[repoKey] = repoRecords; }
+			await this.host.usageAnalysisPanel.analysisMessageReplay.publish('repoPrStats', { command: 'repoPrStatsProgress', total: repos.length, done: i + 1 });
+		}
+		return { results, records };
+	}
+
+	/** Feeds the pass's verdict on the GitHub connection into the warning bar's state. */
+	private recordRepoLookupOutcome(results: ReadonlyArray<{ error?: string }>, isCurrent: () => boolean): void {
+		const outcome = summarizeRepoLookupOutcome(results);
+		if (!outcome || !isCurrent()) { return; }
+		this.host.github.recordGitHubLookup(outcome.ok ? { ok: true } : { error: outcome.error });
+	}
+
 	/** Collect the snapshot from every discovered workspace repo, write it to disk and publish it. */
 	private async refreshRepoPrStatsSnapshot(token: string, userLogin: string | undefined, since: Date, cachePath: string, scope: string, generation: number): Promise<void> {
 		const workspacePaths = this._buildWorkspacePaths();
@@ -515,19 +568,11 @@ export class GitHubActivityService {
 		await this.host.usageAnalysisPanel.analysisMessageReplay.publish('repoPrStats', { command: 'repoPrStatsProgress', total: repos.length, done: 0 });
 
 		const webOrigin = getConfiguredGitHubWebOrigin();
-		const results: RepoPrInfo[] = [];
-		const records: Record<string, RepoPrRecord[]> = {};
-		for (let i = 0; i < repos.length; i++) {
-			const { owner, repo } = repos[i];
-			this.host.log(`🔎 Fetching PRs for ${owner}/${repo} (${i + 1}/${repos.length})…`);
-			const repoKey = normalizeRepoKey(owner, repo);
-			const { info, records: repoRecords } = await this.revalidateRepoPrs(
-				owner, repo, token, since, userLogin, readRepoPrRecords(existingSnapshot, repoKey), webOrigin,
-			);
-			results.push(info);
-			if (repoRecords.length > 0) { records[repoKey] = repoRecords; }
-			await this.host.usageAnalysisPanel.analysisMessageReplay.publish('repoPrStats', { command: 'repoPrStatsProgress', total: repos.length, done: i + 1 });
-		}
+		const isCurrent = (): boolean => this._isGitHubActivityScopeCurrent(scope, generation);
+		const collected = await this.listWorkspaceRepoPrs(repos, { token, since, userLogin, webOrigin, existingSnapshot }, isCurrent);
+		if (!collected) { return; }
+		const { results, records } = collected;
+		this.recordRepoLookupOutcome(results, isCurrent);
 
 		const fetchedAt = new Date().toISOString();
 		const result: RepoPrStatsResult = {
@@ -641,6 +686,18 @@ export class GitHubActivityService {
 	 * so opening the tab is instant and costs no API calls, then asks for a refresh, which only
 	 * happens if the snapshot is stale *and* this window wins the agent-tasks lock.
 	 */
+	/**
+	 * After a sign-in, reload the Repository PRs and Cloud Agent tabs of an open Usage Analysis
+	 * panel for the new session: before it they hold the signed-out "authentication required"
+	 * snapshot, which nothing else replaces until the tab is reopened. Serves the account's
+	 * snapshot and schedules a refresh when it is stale, like opening the tab does.
+	 */
+	async refreshAfterSignIn(): Promise<void> {
+		if (!this.host.panels.analysis) { return; }
+		this.host.log('🔄 Reloading GitHub activity after sign-in');
+		await Promise.all([this.loadRepoPrStats(), this.loadAgentSessions()]);
+	}
+
 	async loadAgentSessions(): Promise<void> {
 		if (!this.host.panels.analysis) { return; }
 		const since = this.agentSessionsSince();
@@ -660,7 +717,7 @@ export class GitHubActivityService {
 			return;
 		}
 
-		const session = await this.host.github.syncSilentGitHubSession();
+		const session = await this.resolveActivitySession();
 		if (!session) {
 			await this.publishAgentSessions(this.buildEmptyAgentSessionsResult(since, false));
 			return;
@@ -775,6 +832,7 @@ export class GitHubActivityService {
 			since,
 			workspaceRepos,
 			cachedTasks,
+			isCancelled: () => !this._isGitHubActivityScopeCurrent(scope, generation),
 			onProgress: (done, total) => {
 				void this.host.usageAnalysisPanel.analysisMessageReplay.publish('agentSessions', { command: 'agentSessionsProgress', total, done });
 			},
