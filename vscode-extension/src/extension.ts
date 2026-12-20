@@ -261,7 +261,9 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	// v100: usage-record rollups keep the session's exact cost when no turn has a timestamp, spread
 	// undated turns by token share, split per-model cache tokens by their own days, and fall back to
 	// the day's share when the winning total's model mix differs from the records'.
-	private static readonly CACHE_VERSION = 100;
+	// v101: Mistral Vibe desktop coordinator sessions (and the sessions they start) are split by day,
+	// and Vibe sessions count their context compactions; cached entries would keep one day and none.
+	private static readonly CACHE_VERSION = 101;
 
 	/** The open panel of each view. */
 	readonly panels: PanelSlots = {};

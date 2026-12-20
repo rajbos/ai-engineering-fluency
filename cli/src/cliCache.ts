@@ -44,7 +44,9 @@ import { mkdirPrivateSync, writePrivateTempFileSync } from './privateFsSync';
 // 32: sessions imported from the VS Code extension's cache carry its per-day turns (dailyInteractions)
 //     and per-day usage (dailyExactUsage); earlier imports lack both until re-imported. Usage-record
 //     rollups also spread undated turns by token share and split per-model cache tokens by their own days.
-const CACHE_VERSION = 32;
+// 33: Mistral Vibe desktop coordinator sessions (and the sessions they start) are split by day;
+//     Vibe sessions carry compactionCount.
+const CACHE_VERSION = 33;
 
 /**
  * Maximum number of entries to keep in the cache file. Real histories reach several thousand

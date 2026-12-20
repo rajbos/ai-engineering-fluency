@@ -39,7 +39,8 @@ import { isUnsafeObjectKey } from './utils/protoGuard';
 // v98: Claude Code rollups are placed by their dated assistant calls and human turns.
 // v99: Antigravity uses recorded model/token counts and counts subagent prompts.
 // v100: Copilot CLI usage-record rollups keep exact cost and turns when turns are undated, and per-model cache splits.
-export const EXTENSION_SESSION_CACHE_MIN_VERSION = 100;
+// v101: Mistral Vibe coordinator sessions are split by day and count compactions.
+export const EXTENSION_SESSION_CACHE_MIN_VERSION = 101;
 
 /** The snapshot envelope version written by CacheManager (`SNAPSHOT_SCHEMA_VERSION`). */
 export const EXTENSION_SNAPSHOT_SCHEMA_VERSION = 1;
@@ -231,6 +232,8 @@ export interface ImportedSessionParse {
 	subAgentCalls?: number;
 	/** Successful automatic context compactions (Copilot CLI); absent when none. */
 	compactionCount?: number;
+	/** Compactions per day, when the rollups date them. */
+	dailyCompactions?: Record<string, number>;
 	/**
 	 * Set when the entry's view attributes can stand as they are: the extension looked up and found
 	 * the session's repository. A session it found none for is left to the desktop's own (cheap) pass,
@@ -268,6 +271,17 @@ function importedDailyRollups(entry: SessionFileCache): Record<string, DailyRoll
 	const rollups: unknown = entry.dailyRollups;
 	if (!isValidDailyRollups(rollups)) { return undefined; }
 	return rollups && Object.keys(rollups).length > 0 ? rollups : undefined;
+}
+
+/**
+ * The rollups' dated compactions (Vibe project sessions), or none when the rollups date none.
+ * Dated turns come with the day split (dailyInteractionsFromRollups).
+ */
+export function dailyCompactionsFromRollups(rollups: unknown): Pick<ImportedSessionParse, 'dailyCompactions'> {
+	if (!isRecord(rollups)) { return {}; }
+	const days = Object.entries(rollups).filter((entry): entry is [string, DailyRollupEntry] => /^\d{4}-\d{2}-\d{2}$/.test(entry[0]) && isRecord(entry[1]));
+	if (!days.some(([, r]) => isCount(r.compactions))) { return {}; }
+	return { dailyCompactions: Object.fromEntries(days.filter(([, r]) => isCount(r.compactions) && r.compactions! > 0).map(([day, r]) => [day, r.compactions!])) };
 }
 
 /**
@@ -543,6 +557,7 @@ export function convertExtensionSessionEntry(entry: SessionFileCache, lastModifi
 		...sessionLocFromUsageAnalysis(usageAnalysis),
 		...(subAgentCalls > 0 ? { subAgentCalls } : {}),
 		...importedCompactions(entry),
+		...dailyCompactionsFromRollups(entry.dailyRollups),
 		usageAnalysis: toEfficiencySessionAnalysis(usageAnalysis),
 		...(entry.repositoryResolved === true && typeof entry.repository === 'string' && entry.repository ? { viewAttributesResolved: true as const } : {}),
 	};

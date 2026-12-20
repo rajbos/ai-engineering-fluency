@@ -12,6 +12,8 @@ import * as fs from 'fs';
 import { CopilotAutomationRunsAccess, getCopilotAppDataDbPath } from '../../src/copilotAutomationRuns';
 import { extractClaudeCodeSessionId, loadClaudeCodeProjects, projectSessionUuid, resolveClaudeLatestChildFiles } from '../../src/claudeCodeProjects';
 import { extractCopilotCliSessionId } from '../../src/copilotCliOtel';
+import { MistralVibeDataAccess } from '../../src/mistralvibe';
+import { extractVibeUnifiedSessionId } from '../../src/vibeProjects';
 import { buildCopilotProjectInsights, countSessionCompactions, latestProjectChild, resolveLatestChildFiles, type AnalysedProjectSession } from '../../src/copilotProjectInsights';
 import type { RecentSessionBucketItem } from '../../src/recentSessions';
 import { canSliceSession, sessionDataForSlice, sliceCountsInPeriod, sliceSessionToWindow, type DayKeyWindow } from '../../src/sessionWindowSlice';
@@ -27,7 +29,7 @@ import { mergeUsageAnalysis } from '../../src/usageAnalysis';
 import { accumulateToolCallsByEditor } from '../../src/toolCallsByEditor';
 import type { SessionData } from './analysis';
 
-/** Copilot app Projects from data.db; empty when the app is not installed. */
+/** Copilot app Projects from data.db plus Mistral Vibe desktop coordinators; empty when neither exists. */
 export interface CopilotProjectSources {
 	/** Copilot app and Claude Code memberships, by session UUID. */
 	memberships: Map<string, CopilotProjectMembership>;
@@ -49,6 +51,16 @@ export function hasCopilotCliSessionId(file: string): boolean {
 	return extractCopilotCliSessionId(file) !== null;
 }
 
+/** The project session id of a file: a Copilot CLI, Claude Code or Vibe unified-store session UUID. */
+function projectSessionId(file: string): string | null {
+	return projectSessionUuid(file) ?? extractVibeUnifiedSessionId(file);
+}
+
+/** Whether a session file can belong to a project: a Copilot CLI, Claude Code or Vibe unified-store session. */
+export function hasProjectSessionId(file: string): boolean {
+	return projectSessionId(file) !== null;
+}
+
 /** Whether a session file is a top-level Claude Code transcript (the only kind a Claude Code project can hold). */
 export function hasClaudeCodeSessionId(file: string): boolean {
 	return extractClaudeCodeSessionId(file) !== null;
@@ -56,16 +68,24 @@ export function hasClaudeCodeSessionId(file: string): boolean {
 
 /**
  * Project sources for a set of session files: data.db only when a Copilot CLI session is in the
- * set, the Claude desktop app's session metadata only when a Claude Code transcript is.
+ * set, the Claude desktop app's session metadata only when a Claude Code transcript is, and the
+ * Mistral Vibe desktop coordinators only when a Vibe unified-store session is.
  */
 export async function loadProjectSourcesFor(
 	files: readonly string[],
-	loaders: { copilot?: () => Promise<CopilotProjectSources>; claude?: typeof loadClaudeCodeProjects } = {},
+	loaders: { copilot?: () => Promise<CopilotProjectSources>; claude?: typeof loadClaudeCodeProjects; vibe?: typeof loadVibeProjectSources } = {},
 ): Promise<CopilotProjectSources> {
-	const [copilot, claude] = await Promise.all([
+	const [copilotOnly, claude, vibe] = await Promise.all([
 		files.some(hasCopilotCliSessionId) ? (loaders.copilot ?? loadCopilotProjectSources)() : emptyCopilotProjectSources(),
 		files.some(hasClaudeCodeSessionId) ? (loaders.claude ?? loadClaudeCodeProjects)() : Promise.resolve(null),
+		files.some(f => extractVibeUnifiedSessionId(f) !== null) ? (loaders.vibe ?? loadVibeProjectSources)(files) : emptyCopilotProjectSources(),
 	]);
+	// Vibe records sit with the Copilot ones (same shape, `source: 'mistralvibe'`); a Copilot app
+	// membership wins over a Vibe one with the same id.
+	const copilot: CopilotProjectSources = {
+		memberships: new Map([...vibe.memberships, ...copilotOnly.memberships]),
+		records: [...copilotOnly.records, ...vibe.records],
+	};
 	if (!claude || claude.memberships.size === 0) { return copilot; }
 	return {
 		// UUIDs of the two tools never collide; a Copilot membership wins if they did.
@@ -74,6 +94,18 @@ export async function loadProjectSourcesFor(
 		claudeRecords: claude.records,
 		claudeChildFiles: claude.childFiles,
 	};
+}
+
+/**
+ * Mistral Vibe desktop coordinator sessions and the sessions they started (src/vibeProjects.ts).
+ * `sessionFiles` are the discovered sessions, so Vibe homes inside running WSL distros count too.
+ */
+export async function loadVibeProjectSources(sessionFiles: readonly string[] = []): Promise<CopilotProjectSources> {
+	try {
+		return await new MistralVibeDataAccess().getProjectSources(sessionFiles);
+	} catch {
+		return { memberships: new Map(), records: [] };
+	}
 }
 
 export async function loadCopilotProjectSources(): Promise<CopilotProjectSources> {
@@ -93,7 +125,7 @@ export async function loadCopilotProjectSources(): Promise<CopilotProjectSources
 /** The Project a session file belongs to, or undefined (every non-project session). */
 export function projectMembershipFor(file: string, memberships: ReadonlyMap<string, CopilotProjectMembership>): CopilotProjectMembership | undefined {
 	if (memberships.size === 0) { return undefined; }
-	const uuid = projectSessionUuid(file);
+	const uuid = projectSessionId(file);
 	return uuid ? memberships.get(uuid) : undefined;
 }
 
@@ -103,7 +135,7 @@ export function projectMembershipFor(file: string, memberships: ReadonlyMap<stri
  * made that day, its turns from its `user.message` events), else by its `dailyFractions`.
  * `exactCostDollars` (the session's exact billing) is placed on the days when given.
  */
-type CliDailyRollupInput = Pick<SessionData, 'dailyFractions' | 'tokens' | 'actualTokens' | 'thinkingTokens' | 'interactions' | 'modelUsage' | 'dailyInteractions' | 'dailyExactUsage' | 'dailyRollups'>;
+type CliDailyRollupInput = Pick<SessionData, 'dailyFractions' | 'tokens' | 'actualTokens' | 'thinkingTokens' | 'interactions' | 'modelUsage' | 'dailyInteractions' | 'dailyExactUsage' | 'dailyRollups' | 'dailyCompactions'>;
 
 export interface CliDailyRollupResult {
 	rollups: Record<string, DailyRollupEntry>;
@@ -115,6 +147,28 @@ export function dailyRollupsFromCliDataWithSource(
 	data: CliDailyRollupInput,
 	exactCostDollars?: number,
 ): CliDailyRollupResult {
+	const result = dailyRollupsBySource(data, exactCostDollars);
+	return { ...result, rollups: withDatedCompactions(result.rollups, data.dailyCompactions) };
+}
+
+/** Dated compactions go on their own day (a copy), so a period sums the ones inside it. */
+function withDatedCompactions(
+	rollups: Record<string, DailyRollupEntry>,
+	dailyCompactions: Record<string, number> | undefined,
+): Record<string, DailyRollupEntry> {
+	const counted = Object.entries(dailyCompactions ?? {}).filter(([, count]) => count > 0);
+	if (counted.length === 0) { return rollups; }
+	const out = { ...rollups };
+	for (const [dayKey, count] of counted) {
+		const day = Object.hasOwn(out, dayKey) ? out[dayKey] : undefined;
+		out[dayKey] = day
+			? { ...day, compactions: count }
+			: { tokens: 0, actualTokens: 0, thinkingTokens: 0, interactions: 0, modelUsage: {}, compactions: count };
+	}
+	return out;
+}
+
+function dailyRollupsBySource(data: CliDailyRollupInput, exactCostDollars: number | undefined): CliDailyRollupResult {
 	// Imported rollups stand in for the session only when they cover it (the import checks this too).
 	if (data.dailyRollups && Object.keys(data.dailyRollups).length > 0
 		&& dailyRollupsCoverSession(data.dailyRollups, { tokens: data.tokens, actualTokens: data.actualTokens })) {
@@ -276,7 +330,8 @@ export function projectSliceRow(
 	editor: string, lastActivity: string, modelPricing: { [key: string]: ModelPricing },
 ): TodaySessionSummary | null {
 	const slice = sliceSessionToWindow(cache, window);
-	if (!slice) { return null; }
+	// A window with only compaction-only days is no session row.
+	if (!slice || slice.activeDays === 0) { return null; }
 	const sliced = sessionDataForSlice(cache, slice);
 	const { input, output, cached } = sessionTotals(sliced);
 	const lifetime = sessionTotals(cache);
@@ -411,7 +466,7 @@ export async function attachProjectLatestChildren(stats: Pick<CliProjectStats, '
 }
 
 /**
- * Count a Copilot app Project session per period (today's row, the Recent Sessions lookbacks and
+ * Count a project session (Copilot app Project or Vibe coordinator) per period (today's row, the Recent Sessions lookbacks and
  * the period stats each get only their own days). Returns false — and does nothing — for every
  * session that is not part of a Project, or that has no per-day attribution to slice.
  */
@@ -422,7 +477,7 @@ export function addProjectSessionToStats(session: CliParsedSession, stats: CliPr
 	if (!project) { return false; }
 	const cache = projectSessionCache(data, analysis);
 	if (!canSliceSession(cache)) { return false; }
-	const uuid = projectSessionUuid(file);
+	const uuid = projectSessionId(file);
 	if (uuid) { stats.sessionsById.set(uuid, { file, sessionData: cache }); }
 	// Lookback rows are built after every session was read, so their latest child can link to it.
 	const rowFor = (window: DayKeyWindow) => withLatestChild(projectSliceRow(file, cache, project, window, data.editorSource, lastActivity, modelPricing), stats);
@@ -453,7 +508,7 @@ export function projectLookbackRow(
 	if (!project) { return undefined; }
 	const cache = projectSessionCache(session.data, session.analysis);
 	if (!canSliceSession(cache)) { return undefined; }
-	const uuid = projectSessionUuid(session.file);
+	const uuid = projectSessionId(session.file);
 	if (uuid) { sessionsById.set(uuid, { file: session.file, sessionData: cache }); }
 	return projectSliceRow(session.file, cache, project, { startKey }, session.data.editorSource, session.lastActivity, modelPricing);
 }

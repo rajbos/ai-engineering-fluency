@@ -948,15 +948,25 @@ function bumpSubAgentSessions(sessionData: SessionFileCache, acc: PeriodAccumula
 	if (flags.last30Days) { acc.last30DaysStats.subAgentSessions += 1; }
 }
 
+/**
+ * A rollup day that holds only dated events (a compaction checkpoint) and no usage: no tokens and
+ * no turns. It keeps the event's date for period slicing, but is no day the session was used on,
+ * so day and period views do not count the session there.
+ */
+export function isEventOnlyRollup(day: Pick<DailyRollupEntry, 'tokens' | 'actualTokens' | 'interactions' | 'compactions'>): boolean {
+	return (day.compactions ?? 0) > 0 && !(day.tokens > 0) && !(day.actualTokens > 0) && !(day.interactions > 0);
+}
+
 function processRollupPath(input: SessionAggregateInput, acc: PeriodAccumulators, dates: UtcDateRanges, dailyStatsMap: Map<string, DailyTokenStats>): boolean {
 	const { editorType, sessionData } = input;
 	const repository = repositoryKey(sessionData.repository);
 	const flags = { addedToLast30Days: false, addedToMonth: false, addedToLastMonth: false, addedToToday: false, counting: sessionCountingForCache(sessionData, input.sessionFile) };
 	for (const [dayKey, dayRollup] of Object.entries(sessionData.dailyRollups!)) {
+		if (isEventOnlyRollup(dayRollup)) { continue; }
 		processOneRollupDay(dayKey, dayRollup, flags, acc, dates, editorType, dailyStatsMap, repository, sessionData.taskCategory);
 	}
 	if (flags.addedToLast30Days && sessionData.linesAdded !== undefined) {
-		const dayKeys = Object.keys(sessionData.dailyRollups!).sort();
+		const dayKeys = Object.entries(sessionData.dailyRollups!).filter(([, day]) => !isEventOnlyRollup(day)).map(([k]) => k).sort();
 		const locDay = dayKeys.filter(k => k >= dates.last30DaysUtcStartKey).pop();
 		if (locDay) { const locEntry = dailyStatsMap.get(locDay); if (locEntry) { attributeLocToDay(locEntry, sessionData, editorType, repository); } }
 	}

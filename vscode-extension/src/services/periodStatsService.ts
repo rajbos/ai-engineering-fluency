@@ -17,6 +17,7 @@ import {
 	addModelUsage,
 	addTaskCategoryToDailyEntry as _addTaskCategoryToDailyEntry,
 	aggregatePeriodStats,
+	isEventOnlyRollup,
 	computeUtcDateRanges,
 	makePeriodAccumulator,
 	recordDaySession,
@@ -365,7 +366,7 @@ export class PeriodStatsService {
 		const dailyRollups = sessionData.dailyRollups!;
 		let lastDayKey: string | undefined;
 		for (const [dayKey, dayRollup] of Object.entries(dailyRollups)) {
-			if (dayKey < cutoffUtcStartKey) { continue; }
+			if (dayKey < cutoffUtcStartKey || isEventOnlyRollup(dayRollup)) { continue; }
 			const dayTokens = (dayRollup.actualTokens > 0 ? dayRollup.actualTokens : dayRollup.tokens);
 			const dailyEntry = this.getOrCreateDailyEntry(dailyStatsMap, dayKey);
 			// Falls back to the session's overall category (rather than silently dropping to

@@ -564,6 +564,27 @@ assert.equal(result.todayStats.editorUsage['vscode'].sessions, 1);
 assert.equal(result.todayStats.editorUsage['vscode'].interactions, 2, 'today only sees its own day');
 });
 
+test('aggregatePeriodStats: rollup path – a compaction-only day does not count the session on that day', () => {
+const ranges = makeRanges('2025-03-15');
+const input: SessionAggregateInput = {
+editorType: 'Mistral Vibe',
+mtime: new Date('2025-03-15T10:00:00.000Z').getTime(),
+sessionData: makeSession({
+linesAdded: 4,
+dailyRollups: {
+'2025-03-14': { tokens: 100, actualTokens: 0, thinkingTokens: 0, interactions: 2, modelUsage: {} },
+'2025-03-15': { tokens: 0, actualTokens: 0, thinkingTokens: 0, interactions: 0, modelUsage: {}, compactions: 1 },
+},
+}),
+};
+const result = aggregatePeriodStats([input], ranges);
+assert.equal(result.todayStats.sessions, 0, 'only a checkpoint today');
+assert.equal(result.dailyStatsMap.has('2025-03-15'), false);
+assert.equal(result.last30DaysStats.sessions, 1);
+assert.equal(result.dailyStatsMap.get('2025-03-14')!.sessions, 1);
+assert.equal(result.dailyStatsMap.get('2025-03-14')!.linesAdded, 4, 'lines of code land on the last day with usage');
+});
+
 test('aggregatePeriodStats: rollup path – today attribution', () => {
 const ranges = makeRanges('2025-03-15');
 const input: SessionAggregateInput = {
@@ -2052,6 +2073,21 @@ test('normalizeEditorLabel: maps a renamed label to its current name and keeps t
 	assert.equal(normalizeEditorLabel('Copilot App'), 'Copilot App');
 	assert.equal(normalizeEditorLabel('Copilot CLI'), 'Copilot CLI');
 	assert.equal(normalizeEditorLabel('constructor'), 'constructor');
+});
+
+test('addSessionToDailyStats: a day with counted turns but no token share keeps its turns', () => {
+	const map = new Map<string, DailyTokenStats>();
+	// Asked on the 1st, answered on the 2nd (a Vibe project session split by model work).
+	addSessionToDailyStats(map, {
+		editorType: 'Mistral Vibe', tokens: 1000, interactions: 1, modelUsage: { m: { inputTokens: 900, outputTokens: 100, sessions: 0 } },
+		dailyFractions: { '2026-05-02': 1 }, dailyInteractions: { '2026-05-01': 1 },
+	});
+	assert.deepEqual([...map.keys()].sort(), ['2026-05-01', '2026-05-02']);
+	assert.equal(map.get('2026-05-01')!.interactions, 1);
+	assert.equal(map.get('2026-05-01')!.tokens, 0);
+	assert.deepEqual(map.get('2026-05-01')!.modelUsage, {});
+	assert.equal(map.get('2026-05-02')!.interactions, 0);
+	assert.equal(map.get('2026-05-02')!.tokens, 1000);
 });
 
 test('addSessionToDailyStats: lines of code land on a later day with turns and no tokens (the session\'s last active day)', () => {

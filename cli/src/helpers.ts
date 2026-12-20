@@ -18,7 +18,7 @@ import type { AgenticTrendPoint, CustomizationFileEntry, DailyRollupEntry, Daily
 import { analyzeSessionUsage, mergeUsageAnalysis } from '../../src/usageAnalysis';
 import { accumulateToolCallsByEditor, toolCallsByEditorToRecord } from '../../src/toolCallsByEditor';
 import { createEmptyUsageAnalysisPeriod } from '../../src/usageAnalysisMerge';
-import { activeSessionDays, addSessionToDailyStats, scaleModelUsage, sortedDailyStats, sessionLocFromUsageAnalysis, type CopilotCostAccumulator } from '../../src/statsHelpers';
+import { activeSessionDays, addSessionToDailyStats, scaleModelUsage, sortedDailyStats, sessionLocFromUsageAnalysis, isEventOnlyRollup, type CopilotCostAccumulator } from '../../src/statsHelpers';
 import { resolveSessionTaskAttribution, countSessionSubAgentCalls } from '../../src/taskClassification';
 import { mergeTaskCategoryCost } from '../../src/taskCategoryCost';
 import { createSessionAttributesCache, resolveSessionAttributes, type SessionAttributesCache } from '../../src/sessionRepository';
@@ -778,7 +778,8 @@ export async function calculateDetailedStats(
 			: undefined;
 		const aggregatePeriod = (period: PeriodStats, periodKey: keyof typeof periods, fraction: number, inPeriod: (dateKey: string) => boolean): void => {
 			const periodRollups = rollupsWhere(inPeriod);
-			const hasDatedRollups = dated && Object.keys(periodRollups).length > 0;
+			// A compaction-only day is not a day the session was used.
+			const hasDatedRollups = dated && Object.values(periodRollups).some(day => !isEventOnlyRollup(day));
 			const periodTurns = turnsWhere(inPeriod);
 			// A period with turns and no tokens still counts its turns and the session, not tokens.
 			if (fraction <= 0 && !hasDatedRollups && !((periodTurns ?? 0) > 0)) { return; }
@@ -865,7 +866,7 @@ export async function calculateRecentSessionSummaries(
 	if (!start) { return []; }
 	const startKey = getTimeWindowStartDayKey(period, now);
 	const items: RecentSessionBucketItem<TodaySessionSummary>[] = [];
-	// Project sessions (Copilot app, Claude Code) show only the look-back's slice, as in the other buckets.
+	// Project sessions (Copilot app, Claude Code, Vibe coordinators) show only the look-back's slice, as in the other buckets.
 	const projectSources = await (options.loadCopilotProjectSources ?? (() => loadProjectSourcesFor(sessionFiles)))();
 	const projectSessionsById = new Map<string, AnalysedProjectSession>();
 	for (const file of sessionFiles) {
@@ -945,7 +946,8 @@ export async function calculateUsageAnalysisStats(sessionFiles: string[], option
 		? await (options.loadScheduledTaskSources ?? loadScheduledTaskSources)()
 		: { automationRuns: new Map<string, string>(), definitions: [] };
 	// data.db is only read when a Copilot CLI session is in the set, the Claude desktop app's session
-	// metadata only when a Claude Code transcript is: only those can be project sessions.
+	// metadata only when a Claude Code transcript is, Vibe coordinators only when a Vibe
+	// unified-store session is: only those can be project sessions.
 	const projectSources = await (options.loadCopilotProjectSources ?? (() => loadProjectSourcesFor(sessionFiles)))();
 	const projectStats: CliProjectStats = {
 		sources: projectSources,

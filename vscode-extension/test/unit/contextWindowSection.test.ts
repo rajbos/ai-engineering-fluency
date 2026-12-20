@@ -40,3 +40,12 @@ test('buildContextWindowSectionHtml renders automatic compactions by source', ()
 	assert.ok(html.includes('GitHub Copilot CLI'));
 	assert.ok(html.includes('Claude'));
 });
+
+test('buildContextWindowSectionHtml lists Mistral Vibe compactions under their own name, not Copilot CLI', () => {
+	const html = buildContextWindowSectionHtml({
+		...emptyStats,
+		autoCompactionsLast7Days: { total: 2, bySource: { copilotCli: 0, claude: 0, mistralVibe: 2 } },
+	});
+	assert.ok(html.includes('Mistral Vibe ×2'));
+	assert.ok(!html.includes('GitHub Copilot CLI'));
+});

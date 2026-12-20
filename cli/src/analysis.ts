@@ -78,9 +78,12 @@ export interface SessionData {
 	compactionCount?: number;
 	/**
 	 * Turns per local day, when `dailyFractions` are token shares rather than turn shares (a
-	 * Copilot CLI log split by its dated usage records). Absent otherwise.
+	 * Copilot CLI log split by its dated usage records, or a Mistral Vibe project session split by
+	 * model work). Absent otherwise.
 	 */
 	dailyInteractions?: Record<string, number>;
+	/** Automatic context compactions per local day, from adapters that date them (Vibe projects). */
+	dailyCompactions?: Record<string, number>;
 	/** Dated rollups imported from an extension snapshot, including per-day exact Copilot charges. */
 	dailyRollups?: Record<string, DailyRollupEntry>;
 	/**

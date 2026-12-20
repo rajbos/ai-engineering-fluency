@@ -795,10 +795,11 @@ function buildEffortCard(stats: SummaryStats): string {
 </div>`;
 }
 
-/** "📁 Copilot project: <name>" for a session that belongs to a Copilot app project, else nothing. */
+/** "📁 Copilot project: <name>" for a session that belongs to a Copilot app project (or a Vibe coordinator), else nothing. */
 function projectHierarchyLine(data: SessionLogData): string {
 	if (!data.project || typeof data.project.projectName !== 'string') { return ''; }
-	const coordinatorKey = data.project.source === 'claude-code' ? 'logviewer.summary.projectCoordinatorClaude' : 'logviewer.summary.projectCoordinator';
+	const coordinatorKey = data.project.source === 'claude-code' ? 'logviewer.summary.projectCoordinatorClaude'
+		: data.project.source === 'mistralvibe' ? 'logviewer.summary.vibeProjectCoordinator' : 'logviewer.summary.projectCoordinator';
 	const label = data.project.role === 'coordinator' ? localize(coordinatorKey) : localize('logviewer.summary.projectChild');
 	return `<div class="hierarchy-line hierarchy-project-line">📁 ${escapeHtml(label)}: <strong>${escapeHtml(data.project.projectName)}</strong></div>`;
 }

@@ -10,7 +10,7 @@ import * as path from 'path';
 import { calculateDailyStats, calculateDetailedStats, calculateRecentSessionSummaries, calculateUsageAnalysisStats } from '../helpers';
 import { toLocalDayKey } from '../../../src/utils/dayKeys';
 import { disableCache } from '../cliCache';
-import { dailyRollupsFromCliData, dailyRollupsFromCliDataWithSource, exactDailyBreakdown, emptyCopilotProjectSources, exactDailyModelUsage, hasClaudeCodeSessionId, hasCopilotCliSessionId, loadProjectSourcesFor } from '../copilotProjectSessions';
+import { dailyRollupsFromCliData, dailyRollupsFromCliDataWithSource, exactDailyBreakdown, emptyCopilotProjectSources, exactDailyModelUsage, hasClaudeCodeSessionId, hasCopilotCliSessionId, hasProjectSessionId, loadProjectSourcesFor, projectSliceRow } from '../copilotProjectSessions';
 import type { CopilotProjectMembership, CopilotProjectRecord } from '../../../src/types';
 
 // HOME/USERPROFILE point at a scratch dir, so nothing reads the developer's real ~/.copilot stores.
@@ -391,6 +391,147 @@ test('usageRecordsSplitTheTotal: the records\' day split is kept when they accou
 	assert.equal(usageRecordsSplitTheTotal(days, 10_050), true, 'within rounding');
 	assert.equal(usageRecordsSplitTheTotal(days, 40_000), false, 'records covering a quarter would misplace the rest');
 	assert.equal(usageRecordsSplitTheTotal({}, 10_000), false);
+});
+
+// ── Mistral Vibe desktop coordinators (src/vibeProjects.ts) ──────────────────
+
+const VIBE_COORD = 'b0000000-0000-4000-8000-0000000000c1';
+const VIBE_CHILD = 'b0000000-0000-4000-8000-0000000000c2';
+
+/** A synthetic Vibe unified-store session with entries on the given local-noon dates. */
+function writeVibeSession(vibeHome: string, id: string, meta: Record<string, unknown>, days: Date[], tokens: number): string {
+	const dir = path.join(vibeHome, 'logs', 'session', 'unified', id);
+	fs.mkdirSync(path.join(dir, 'journal'), { recursive: true });
+	fs.mkdirSync(path.join(dir, 'chunks'));
+	fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({ session_id: id, config: { active_model: 'mistral-medium-3-5' }, start_time: days[0].toISOString(), end_time: days[days.length - 1].toISOString(), ...meta }));
+	const entries = days.flatMap((at, n) => [
+		{ id: `${id}-u${n}`, type: 'message', role: 'user', source: 'turn_start', createdAt: at.getTime(), content: [{ type: 'text', text: `turn ${n}` }] },
+		{ id: `${id}-a${n}`, type: 'message', role: 'assistant', source: 'harness', createdAt: at.getTime() + 1000, content: [{ type: 'text', text: 'done' }] },
+	]);
+	fs.writeFileSync(path.join(dir, 'chunks', 'c1.json'), JSON.stringify(entries));
+	const usage = { inputTokens: tokens - 100, outputTokens: 100, cachedInputTokens: 0, totalTokens: tokens };
+	fs.writeFileSync(path.join(dir, 'journal', '0000000000000001.jsonl'), JSON.stringify({ type: 'projection_delta', payload: { delta: [{ op: 'set_envelope', state: { session: { contextUsage: usage } } }] } }) + '\n');
+	return path.join(dir, 'meta.json');
+}
+
+test('calculateUsageAnalysisStats: a Vibe desktop coordinator shows only today\'s slice and links its child', async () => {
+	disableCache();
+	const vibeHome = path.join(fakeHome, '.vibe');
+	const previous = process.env.VIBE_HOME;
+	process.env.VIBE_HOME = vibeHome;
+	try {
+		const today = new Date(); today.setHours(12, 0, 0, 0);
+		const earlier = new Date(today.getTime() - 10 * 86_400_000);
+		const coord = writeVibeSession(vibeHome, VIBE_COORD, { title: 'Vibe plan', started_session_ids: [VIBE_CHILD] }, [earlier, today], 10_000);
+		const child = writeVibeSession(vibeHome, VIBE_CHILD, { title: 'Vibe child', started_by_session_id: VIBE_COORD }, [today], 2_000);
+		assert.equal(hasProjectSessionId(coord), true);
+
+		const stats = await calculateUsageAnalysisStats([coord, child]);
+		const row = stats.todaySessions?.find(r => r.filePath === coord);
+		assert.ok(row, 'the coordinator is listed today');
+		assert.equal(row.interactions, 1, 'only today\'s turn');
+		assert.equal(row.totalTokens, 5_000, 'half the coordinator\'s tokens: one of its two active days');
+		assert.deepEqual(row.project, { role: 'coordinator', projectSessionId: VIBE_COORD, projectName: 'Vibe plan', source: 'mistralvibe' });
+		assert.equal(row.latestChild?.sessionFile, child);
+		assert.equal(row.periodSlice?.lifetimeActiveDays, 2);
+		const childRow = stats.todaySessions?.find(r => r.filePath === child);
+		assert.equal(childRow?.project?.role, 'child');
+		const project = stats.copilotProjects?.find(p => p.source === 'mistralvibe');
+		assert.equal(project?.name, 'Vibe plan');
+		assert.equal(project?.childCount, 1);
+		assert.equal(project?.activeDays, 2);
+	} finally {
+		if (previous === undefined) { delete process.env.VIBE_HOME; } else { process.env.VIBE_HOME = previous; }
+	}
+});
+
+test('calculateRecentSessionSummaries: a Vibe coordinator row holds only its days inside the look-back, with badge and latest child', async () => {
+	disableCache();
+	const vibeHome = path.join(fakeHome, '.vibe-recent');
+	const previous = process.env.VIBE_HOME;
+	process.env.VIBE_HOME = vibeHome;
+	try {
+		const today = new Date(); today.setHours(12, 0, 0, 0);
+		const earlier = new Date(today.getTime() - 10 * 86_400_000);
+		const old = new Date(today.getTime() - 120 * 86_400_000);
+		const coord = writeVibeSession(vibeHome, VIBE_COORD, { title: 'Vibe plan', started_session_ids: [VIBE_CHILD] }, [old, earlier, today], 9_000);
+		const child = writeVibeSession(vibeHome, VIBE_CHILD, { title: 'Vibe child', started_by_session_id: VIBE_COORD }, [today], 2_000);
+		const rows = await calculateRecentSessionSummaries([coord, child], 'last90');
+		const row = rows.find(r => r.filePath === coord);
+		assert.ok(row, 'the coordinator is listed');
+		assert.equal(row.interactions, 2, 'the turn 120 days ago is outside the look-back');
+		assert.equal(row.totalTokens, 6_000, 'two of its three active days');
+		assert.equal(row.project?.role, 'coordinator');
+		assert.equal(row.periodSlice?.activeDays, 2);
+		assert.equal(row.periodSlice?.lifetimeActiveDays, 3);
+		assert.equal(row.latestChild?.sessionFile, child);
+		assert.equal(rows.find(r => r.filePath === child)?.project?.role, 'child');
+	} finally {
+		if (previous === undefined) { delete process.env.VIBE_HOME; } else { process.env.VIBE_HOME = previous; }
+	}
+});
+
+test('dailyRollupsFromCliData: counted turns keep a day without tokens; dated compactions go on their day', () => {
+	const rollups = dailyRollupsFromCliData({
+		dailyFractions: { '2026-11-02': 1 }, tokens: 1000, actualTokens: 1000, thinkingTokens: 0, interactions: 1, modelUsage: {},
+		// One prompt on the 1st answered on the 2nd: one turn, not two.
+		dailyInteractions: { '2026-11-01': 1 },
+		dailyCompactions: { '2026-11-02': 1, '2026-11-05': 2 },
+	});
+	assert.equal(rollups['2026-11-01'].interactions, 1);
+	assert.equal(rollups['2026-11-01'].tokens, 0);
+	assert.equal(rollups['2026-11-02'].interactions, 0);
+	assert.equal(rollups['2026-11-02'].tokens, 1000);
+	assert.equal(rollups['2026-11-02'].compactions, 1);
+	assert.equal(rollups['2026-11-05'].compactions, 2);
+	assert.equal(Object.values(rollups).reduce((s, r) => s + r.interactions, 0), 1);
+});
+
+test('a Vibe coordinator with a prompt today and model work long ago: today keeps the turn in every view', async () => {
+	disableCache();
+	const vibeHome = path.join(fakeHome, '.vibe-prompt-only');
+	const previous = process.env.VIBE_HOME;
+	process.env.VIBE_HOME = vibeHome;
+	try {
+		const today = new Date(); today.setHours(12, 0, 0, 0);
+		const old = new Date(today.getTime() - 100 * 86_400_000);
+		// Both turns have their answer on the old day; today only has a new prompt (no answer yet).
+		const coord = writeVibeSession(vibeHome, VIBE_COORD, { title: 'Vibe plan', started_session_ids: [VIBE_CHILD] }, [old], 4_000);
+		const chunk = path.join(path.dirname(coord), 'chunks', 'c1.json');
+		const entries = JSON.parse(fs.readFileSync(chunk, 'utf8')) as unknown[];
+		entries.push({ id: 'late-prompt', type: 'message', role: 'user', source: 'turn_start', createdAt: today.getTime(), content: [{ type: 'text', text: 'and now?' }] });
+		fs.writeFileSync(chunk, JSON.stringify(entries));
+		const child = writeVibeSession(vibeHome, VIBE_CHILD, { title: 'Vibe child', started_by_session_id: VIBE_COORD }, [old], 1_000);
+
+		const rows = await calculateRecentSessionSummaries([coord, child], 'last90');
+		const row = rows.find(r => r.filePath === coord);
+		assert.ok(row, 'listed although its token day is outside the look-back');
+		assert.equal(row.interactions, 1);
+		assert.equal(row.totalTokens, 0);
+
+		const usage = await calculateUsageAnalysisStats([coord, child]);
+		assert.equal(usage.today.sessions, 1, 'the turn-only slice counts in Today');
+
+		const detailed = await calculateDetailedStats([coord, child]);
+		assert.equal(detailed.today.sessions, 1, 'Detailed Stats keep the prompt-only day');
+		assert.equal(detailed.today.tokens, 0);
+	} finally {
+		if (previous === undefined) { delete process.env.VIBE_HOME; } else { process.env.VIBE_HOME = previous; }
+	}
+});
+
+test('projectSliceRow: a window with only a compaction-only day gives no Recent Sessions row', () => {
+	const cache = {
+		tokens: 400, actualTokens: 400, thinkingTokens: 0, interactions: 4, modelUsage: {},
+		dailyRollups: {
+			'2026-11-01': { tokens: 400, actualTokens: 400, thinkingTokens: 0, interactions: 4, modelUsage: {} },
+			'2026-11-02': { tokens: 0, actualTokens: 0, thinkingTokens: 0, interactions: 0, modelUsage: {}, compactions: 1 },
+		},
+	} as unknown as Parameters<typeof projectSliceRow>[1];
+	const project = { projectId: 'p1', role: 'coordinator' } as unknown as Parameters<typeof projectSliceRow>[2];
+	const row = (startKey: string) => projectSliceRow('/x/session.json', cache, project, { startKey }, 'Mistral Vibe', '2026-11-02T10:00:00Z', {});
+	assert.equal(row('2026-11-02'), null);
+	assert.equal(row('2026-11-01')?.periodSlice?.activeDays, 1, 'the compaction-only day adds no active day');
 });
 
 const CLAUDE_TURN_ONLY = 'c2000000-0000-4000-8000-0000000000cc';
