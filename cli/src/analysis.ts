@@ -78,9 +78,12 @@ export interface SessionData {
 	compactionCount?: number;
 	/**
 	 * Turns per local day, when `dailyFractions` are token shares rather than turn shares (a
-	 * Copilot CLI log split by its dated usage records). Absent otherwise.
+	 * Copilot CLI log split by its dated usage records, or a Mistral Vibe project session split by
+	 * model work). Absent otherwise.
 	 */
 	dailyInteractions?: Record<string, number>;
+	/** Automatic context compactions per local day, from adapters that date them (Vibe projects). */
+	dailyCompactions?: Record<string, number>;
 	/** Dated rollups imported from an extension snapshot, including per-day exact Copilot charges. */
 	dailyRollups?: Record<string, DailyRollupEntry>;
 	/**
@@ -161,7 +164,7 @@ export function getEditorSourceFromPath(filePath: string): string {
 	if (normalized.includes('/.claude/projects/')) { return detectClaudeCodeEditorVariant(filePath); }
 	if (normalized.includes('/.vibe/logs/session/')) { return detectVibeSessionEditorVariant(filePath); }
 	// Antigravity must be checked before Gemini CLI: both live under ~/.gemini/.
-	if (normalized.includes('/.gemini/antigravity/brain/')) { return 'Antigravity'; }
+	if (/\/\.gemini\/antigravity(?:-cli)?\/brain\//.test(normalized)) { return 'Antigravity'; }
 	if (normalized.includes('/.gemini/tmp/') && normalized.includes('/chats/session-') && normalized.endsWith('.jsonl')) { return 'Gemini CLI'; }
 	if (normalized.includes('/cursor/')) { return 'Cursor'; }
 	if (normalized.includes('/code - insiders/')) { return 'VS Code Insiders'; }
@@ -353,7 +356,8 @@ function periodRollupTotals(options: PeriodAggregationOptions | undefined): Dail
 /**
  * Adds `fraction` of a session to a period. `periodInteractions` is the session's counted turns in
  * the period, for a session whose fractions are token shares (see `SessionData.dailyInteractions`);
- * otherwise turns are split by `fraction` like everything else.
+ * otherwise turns are split by `fraction` like everything else. `periodModelUsage` is the
+ * session's own model usage on the period's days, when it keeps per-day model usage.
  */
 export function aggregateIntoPeriod(period: PeriodStats, data: SessionData, fraction: number, periodInteractions?: number, options?: PeriodAggregationOptions): void {
 	const rollupTotals = periodRollupTotals(options);

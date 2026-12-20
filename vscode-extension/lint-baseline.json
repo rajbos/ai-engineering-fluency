@@ -96,7 +96,6 @@
 		},
 		"@typescript-eslint/no-unused-vars": {
 			"src/adapters/kiloAdapter.ts": 1,
-			"src/chartDataBuilder.ts": 1,
 			"src/maturityScoring.ts": 1,
 			"src/usageAnalysis.ts": 1,
 			"src/windsurf.ts": 3,

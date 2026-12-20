@@ -62,9 +62,27 @@ export class MistralVibeAdapter implements IEcosystemAdapter, IDiscoverableEcosy
 		return fs.promises.stat(sessionFile);
 	}
 
-	async getTokens(sessionFile: string): Promise<{ tokens: number; thinkingTokens: number; actualTokens: number }> {
-		const result = await this.mistralVibe.getTokensFromSession(sessionFile);
-		return { ...result, actualTokens: result.tokens };
+	async getTokens(sessionFile: string): Promise<{ tokens: number; thinkingTokens: number; actualTokens: number; compactionCount?: number }> {
+		const [result, compactions] = await Promise.all([
+			this.mistralVibe.getTokensFromSession(sessionFile),
+			this.mistralVibe.countCompactions(sessionFile),
+		]);
+		return { ...result, actualTokens: result.tokens, ...(compactions > 0 ? { compactionCount: compactions } : {}) };
+	}
+
+	/**
+	 * Per-day shares for a desktop coordinator session and the sessions it started, so they can be
+	 * counted per period (see vibeProjects.ts). Empty for every other session: the host keeps its
+	 * single-day attribution for them, as before.
+	 */
+	async getDailyFractions(sessionFile: string): Promise<Record<string, number>> {
+		return this.mistralVibe.getProjectDailyFractions(sessionFile);
+	}
+
+	/** Turns and compactions per day of the same sessions (empty for every other session). */
+	async getDailyEventCounts(sessionFile: string): Promise<{ interactions: Record<string, number>; compactions: Record<string, number> }> {
+		const { interactions, compactions } = await this.mistralVibe.getProjectDaySplit(sessionFile);
+		return { interactions, compactions };
 	}
 
 	async countInteractions(sessionFile: string): Promise<number> {

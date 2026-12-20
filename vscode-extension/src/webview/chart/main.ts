@@ -548,7 +548,7 @@ function fillEditorCards(wrap: HTMLElement, windowTotals: Record<string, number>
 			if (labelEl) { labelEl.textContent = `${editor} ⓘ`; }
 		}
 		if (editor === 'Antigravity') {
-			card.title = 'Antigravity: token counts are estimated from transcript content. Actual API counts are not stored locally.';
+			card.title = localize('editor.antigravity.tokenNote');
 			const labelEl = card.querySelector('.card-label');
 			if (labelEl) { labelEl.textContent = `${editor} ⓘ`; }
 		}
@@ -1332,7 +1332,7 @@ function buildStackedViewConfig(view: string, period: ChartPeriodData, baseOptio
 			tooltip: { ...baseOptions.plugins.tooltip, callbacks: { footer: (items: any[]) => {
 				if (currentSplit !== 'editor') { return ''; }
 				if (items.some(i => i?.dataset?.label === 'JetBrains')) { return 'JetBrains: estimates from user messages + assistant text only.\nActual API counts and thinking tokens are not available.'; }
-				if (items.some(i => i?.dataset?.label === 'Antigravity')) { return 'Antigravity: estimates from transcript content.\nActual API counts are not stored locally.'; }
+				if (items.some(i => i?.dataset?.label === 'Antigravity')) { return localize('editor.antigravity.tokenNote'); }
 				return '';
 			} } } },
 			scales: { ...baseOptions.scales, y: { stacked: true, grid: { color: c.gridColor }, ticks: { color: c.textColor, font: { size: 11 }, callback: (value: any) => Number(value).toLocaleString() }, title: { display: true, text: 'Tokens', color: c.textColor, font: { size: 12, weight: 'bold' as const } } }, x: { stacked: true, grid: { color: c.gridColor }, ticks: { color: c.textColor, font: { size: 11 } } }, y1: { type: 'linear' as const, display: true, position: 'right' as const, grid: { drawOnChartArea: false }, ticks: { color: c.textColor, font: { size: 11 } }, title: { display: true, text: 'Sessions', color: c.textColor, font: { size: 12, weight: 'bold' as const } } } }

@@ -6,6 +6,7 @@ import * as path from 'path';
 import { MistralVibeDataAccess } from '../../../src/mistralvibe';
 import type { SessionFileDetails } from '../../../src/types';
 import { enrichVibeSessionHierarchy } from '../../../vscode-extension/src/analysis/sessionHierarchy';
+import { SessionLogReader, type SessionLogReaderHost } from '../../../vscode-extension/src/services/sessionLogReader';
 
 /**
  * Builds a temp VIBE_HOME with a legacy-layout parent session and two subsessions
@@ -132,3 +133,164 @@ test('enrichVibeSessionHierarchy: resolves a parent outside the loaded window by
 });
 
 
+
+test('enrichVibeSessionHierarchy: a coordinator\'s listed children get their parent even without a back-link', async () => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vibe-hierarchy-start-'));
+	const coord = 'eeee5555-0000-4000-8000-000000000001';
+	const listed = 'eeee5555-0000-4000-8000-000000000002';
+	const subParent = 'eeee5555-0000-4000-8000-000000000003';
+	const subChild = 'eeee5555-0000-4000-8000-000000000004';
+	const unloaded = 'eeee5555-0000-4000-8000-000000000005';
+	const lonelyCoord = 'eeee5555-0000-4000-8000-000000000006';
+	const write = (id: string, meta: Record<string, unknown>) => {
+		const dir = path.join(root, 'logs', 'session', 'unified', id);
+		fs.mkdirSync(dir, { recursive: true });
+		fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({ session_id: id, ...meta }));
+		return path.join(dir, 'meta.json');
+	};
+	try {
+		const coordMeta = write(coord, { title: 'Coordinator', started_session_ids: [listed, subChild, unloaded] });
+		const listedMeta = write(listed, { title: 'Listed child' });
+		const subParentMeta = write(subParent, { title: 'Sub-session parent' });
+		// Listed by the coordinator but a sub-session of another session: its own parent link wins.
+		const subChildMeta = write(subChild, { title: 'Sub-session', parent_session_id: subParent });
+		const lonelyMeta = write(lonelyCoord, { title: 'Lonely coordinator', started_session_ids: [unloaded] });
+		await withVibeHome(root, async () => {
+			const files = [detailsFor(coordMeta, 'Coordinator'), detailsFor(listedMeta, 'Listed child'), detailsFor(subParentMeta), detailsFor(subChildMeta), detailsFor(lonelyMeta)];
+			await enrichVibeSessionHierarchy(new MistralVibeDataAccess(), files);
+			const [coordinator, child, , sub, lonely] = files;
+			assert.deepEqual(child.parentInfo, { uuid: coord, name: 'Coordinator', sessionFile: coordMeta });
+			assert.deepEqual(coordinator.childInfo?.map(c => c.uuid), [listed]);
+			assert.equal(coordinator.totalChildCount, 3, 'the listed count, including children outside the window');
+			assert.equal(sub.parentInfo?.uuid, subParent, 'the sub-session parent keeps precedence');
+			assert.deepEqual(lonely.childInfo, [], 'a coordinator with only unloaded children still gets an entry');
+			assert.equal(lonely.totalChildCount, 1);
+		});
+	} finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('enrichVibeSessionHierarchy: project membership covers loaded sessions from another Vibe home (WSL)', async () => {
+	const home = fs.mkdtempSync(path.join(os.tmpdir(), 'vibe-hierarchy-home-'));
+	const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'vibe-hierarchy-wsl-'));
+	const coord = 'eeee6666-0000-4000-8000-000000000001';
+	const child = 'eeee6666-0000-4000-8000-000000000002';
+	const write = (id: string, meta: Record<string, unknown>) => {
+		const dir = path.join(elsewhere, '.vibe', 'logs', 'session', 'unified', id);
+		fs.mkdirSync(dir, { recursive: true });
+		fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({ session_id: id, ...meta }));
+		return path.join(dir, 'meta.json');
+	};
+	try {
+		const coordMeta = write(coord, { title: 'Remote coordinator' });
+		const childMeta = write(child, { title: 'Remote child', started_by_session_id: coord });
+		await withVibeHome(home, async () => {
+			const files = [detailsFor(coordMeta, 'Remote coordinator'), detailsFor(childMeta, 'Remote child')];
+			await enrichVibeSessionHierarchy(new MistralVibeDataAccess(), files);
+			assert.equal(files[0].project?.role, 'coordinator');
+			assert.equal(files[0].project?.projectSessionId, coord);
+			assert.equal(files[1].project?.role, 'child');
+		});
+	} finally {
+		fs.rmSync(home, { recursive: true, force: true });
+		fs.rmSync(elsewhere, { recursive: true, force: true });
+	}
+});
+
+test('enrichVibeSessionHierarchy: a child loaded alone gets its coordinator as parent, forward-only and in another home (WSL)', async () => {
+	const home = fs.mkdtempSync(path.join(os.tmpdir(), 'vibe-hierarchy-alone-'));
+	const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'vibe-hierarchy-alone-wsl-'));
+	const write = (root: string, id: string, meta: Record<string, unknown>) => {
+		const dir = path.join(root, 'logs', 'session', 'unified', id);
+		fs.mkdirSync(dir, { recursive: true });
+		fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({ session_id: id, ...meta }));
+		return path.join(dir, 'meta.json');
+	};
+	try {
+		// Local: the coordinator lists the child; the child does not link back.
+		const localCoord = 'eeee7777-0000-4000-8000-000000000001';
+		const localChild = 'eeee7777-0000-4000-8000-000000000002';
+		const localCoordMeta = write(home, localCoord, { title: 'Local coordinator', started_session_ids: [localChild] });
+		const localChildMeta = write(home, localChild, { title: 'Local child' });
+		// Another Vibe home: the same, with neither session in this machine's home.
+		const remoteCoord = 'eeee7777-0000-4000-8000-000000000003';
+		const remoteChild = 'eeee7777-0000-4000-8000-000000000004';
+		const remoteRoot = path.join(elsewhere, '.vibe');
+		const remoteCoordMeta = write(remoteRoot, remoteCoord, { title: 'Remote coordinator', started_session_ids: [remoteChild] });
+		const remoteChildMeta = write(remoteRoot, remoteChild, { title: 'Remote child' });
+		await withVibeHome(home, async () => {
+			const files = [detailsFor(localChildMeta, 'Local child'), detailsFor(remoteChildMeta, 'Remote child')];
+			await enrichVibeSessionHierarchy(new MistralVibeDataAccess(), files);
+			assert.deepEqual(files[0].parentInfo, { uuid: localCoord, name: 'Local coordinator', sessionFile: localCoordMeta });
+			assert.deepEqual(files[1].parentInfo, { uuid: remoteCoord, name: 'Remote coordinator', sessionFile: remoteCoordMeta });
+			assert.equal(files[1].project?.role, 'child');
+		});
+	} finally {
+		fs.rmSync(home, { recursive: true, force: true });
+		fs.rmSync(elsewhere, { recursive: true, force: true });
+	}
+});
+
+test('session log viewer: a started Vibe session opened before Diagnostics gets its coordinator as parent; a sub-session parent wins', async () => {
+	const home = fs.mkdtempSync(path.join(os.tmpdir(), 'vibe-logreader-'));
+	const write = (id: string, meta: Record<string, unknown>) => {
+		const dir = path.join(home, 'logs', 'session', 'unified', id);
+		fs.mkdirSync(dir, { recursive: true });
+		fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({ session_id: id, ...meta }));
+		return path.join(dir, 'meta.json');
+	};
+	try {
+		const coord = 'eeee8888-0000-4000-8000-000000000001';
+		const child = 'eeee8888-0000-4000-8000-000000000002';
+		const coordMeta = write(coord, { title: 'Coordinator', started_session_ids: [child] });
+		const childMeta = write(child, { title: 'Child' });
+		await withVibeHome(home, async () => {
+			const host = { mistralVibe: new MistralVibeDataAccess() } as unknown as SessionLogReaderHost;
+			const reader = new SessionLogReader(host) as unknown as { withProjectMembership(d: SessionFileDetails): Promise<SessionFileDetails> };
+			const opened = await reader.withProjectMembership(detailsFor(childMeta, 'Child'));
+			assert.equal(opened.project?.role, 'child');
+			assert.deepEqual(opened.parentInfo, { uuid: coord, name: 'Coordinator', sessionFile: coordMeta });
+			const explicit = { uuid: 'other', name: 'Sub-session parent' };
+			const sub = await reader.withProjectMembership({ ...detailsFor(childMeta, 'Child'), parentInfo: explicit });
+			assert.deepEqual(sub.parentInfo, explicit);
+		});
+	} finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+test('session log viewer: a nested coordinator gets its starter as parent; a sub-session of another session is no project member', async () => {
+	const home = fs.mkdtempSync(path.join(os.tmpdir(), 'vibe-logreader-nested-'));
+	const write = (id: string, meta: Record<string, unknown>) => {
+		const dir = path.join(home, 'logs', 'session', 'unified', id);
+		fs.mkdirSync(dir, { recursive: true });
+		fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({ session_id: id, ...meta }));
+		return path.join(dir, 'meta.json');
+	};
+	try {
+		const a = 'eeee9999-0000-4000-8000-00000000000a';
+		const b = 'eeee9999-0000-4000-8000-00000000000b';
+		const c = 'eeee9999-0000-4000-8000-00000000000c';
+		const other = 'eeee9999-0000-4000-8000-0000000000d0';
+		const sub = 'eeee9999-0000-4000-8000-0000000000d1';
+		const aMeta = write(a, { title: 'Top', started_session_ids: [b] });
+		// B is a coordinator itself, and lists a session that is a sub-session of another one.
+		const bMeta = write(b, { title: 'Middle', started_session_ids: [c, sub] });
+		write(c, { title: 'Leaf' });
+		const otherMeta = write(other, { title: 'Other parent' });
+		const subMeta = write(sub, { title: 'Sub-session', parent_session_id: other });
+		await withVibeHome(home, async () => {
+			const host = { mistralVibe: new MistralVibeDataAccess() } as unknown as SessionLogReaderHost;
+			const reader = new SessionLogReader(host) as unknown as { withProjectMembership(d: SessionFileDetails): Promise<SessionFileDetails> };
+			const middle = await reader.withProjectMembership(detailsFor(bMeta, 'Middle'));
+			assert.equal(middle.project?.role, 'coordinator');
+			assert.deepEqual(middle.parentInfo, { uuid: a, name: 'Top', sessionFile: aMeta }, 'B shows the coordinator that started it');
+			assert.deepEqual(middle.childInfo?.map(ch => ch.uuid), [c], 'the sub-session of another session is not listed under B');
+			// Its explicit parent wins over B's start list: not a project member, so the project path leaves it
+			// to the sub-session hierarchy (Diagnostics), which links it to that parent.
+			const opened = await reader.withProjectMembership(detailsFor(subMeta, 'Sub-session'));
+			assert.equal(opened.project, undefined);
+			const loaded = [detailsFor(subMeta, 'Sub-session'), detailsFor(otherMeta, 'Other parent')];
+			await enrichVibeSessionHierarchy(new MistralVibeDataAccess(), loaded);
+			assert.deepEqual(loaded[0].parentInfo, { uuid: other, name: 'Other parent', sessionFile: otherMeta });
+			assert.equal(loaded[0].project, undefined);
+		});
+	} finally { fs.rmSync(home, { recursive: true, force: true }); }
+});

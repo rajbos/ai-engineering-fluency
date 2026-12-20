@@ -412,6 +412,7 @@ function autoCompactBreakdown(ctx: InsightContext, stats: AutomaticCompactionSta
 	const sources: Array<[string, number]> = [
 		['GitHub Copilot CLI', stats.bySource.copilotCli],
 		['Claude', stats.bySource.claude],
+		['Mistral Vibe', stats.bySource.mistralVibe ?? 0],
 	];
 	return sources.filter(([, count]) => count > 0)
 		.map(([source, count]) => ctx.translate('insight.shared.sourceCount', source, count))

@@ -1440,6 +1440,8 @@
   "usage.sessions.project.childTooltip",
   "usage.sessions.project.claudeCoordinatorTooltip",
   "usage.sessions.project.claudeChildTooltip",
+  "usage.sessions.project.vibeCoordinatorTooltip",
+  "usage.sessions.project.vibeChildTooltip",
   "usage.sessions.project.sliceTooltip",
   "usage.sessions.project.activeDays",
   "usage.sessions.project.wallSpan",
@@ -1449,6 +1451,7 @@
   "usage.copilotProjects.subtitle",
   "usage.copilotProjects.tableLabel",
   "usage.copilotProjects.archived",
+  "usage.copilotProjects.vibeTag",
   "usage.copilotProjects.column.name",
   "usage.copilotProjects.column.lastActivity",
   "usage.copilotProjects.column.activeDays",
@@ -1467,6 +1470,7 @@
   "logviewer.summary.projectCoordinator",
   "logviewer.summary.projectCoordinatorClaude",
   "logviewer.summary.projectChild",
+  "logviewer.summary.vibeProjectCoordinator",
   "logviewer.summary.latestChild",
   "logviewer.summary.wallTimeProjectSub",
   "usage.scheduledAutomations.column.project",
@@ -1481,5 +1485,6 @@
   "chart.modelGrouping.model",
   "chart.modelGrouping.family",
   "chart.modelGrouping.model.tooltip",
-  "chart.modelGrouping.family.tooltip"
+  "chart.modelGrouping.family.tooltip",
+  "editor.antigravity.tokenNote"
 ]
