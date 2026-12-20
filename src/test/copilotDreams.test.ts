@@ -173,6 +173,18 @@ test('probeCopilotDreams: once cancelled, no further request is sent', async () 
 	assert.equal(result.repositoryDreams, undefined);
 });
 
+test('probeCopilotDreams: a token inside the repository slug is redacted from logs and the result', async () => {
+	const urls: string[] = [];
+	const fetchFn = (async (url: string) => { urls.push(url); return jsonResponse(404, { message: 'Not Found' }); }) as typeof fetch;
+	const lines: string[] = [];
+	const result = await probeCopilotDreams({ token: TOKEN, repoSlug: `octo/${TOKEN}`, fetchFn, log: line => lines.push(line) });
+	assert.ok(urls.some(url => url.endsWith(`/repos/octo/${TOKEN}`)), 'the request itself uses the real slug');
+	assert.ok(lines.length > 0 && lines.every(line => !line.includes(TOKEN)));
+	assert.ok(!JSON.stringify(result).includes(TOKEN));
+	assert.equal(result.repository?.slug, 'octo/[REDACTED]');
+	assert.ok(!formatDreamsProbeReport(result, { tokenSource: 'test', generatedAt: new Date(0) }).includes(TOKEN));
+});
+
 test('formatDreamsProbeReport: renders a run table and escapes table cells', async () => {
 	const run = { ...USER_RUN, summary: 'line one\nwith | pipe and \\ slash', task_outcome: { status: 'failed', failure_reason: 'model unavailable' } };
 	const { fn } = stubFetch([

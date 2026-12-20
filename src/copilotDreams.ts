@@ -98,7 +98,9 @@ export async function probeCopilotDreams(options: DreamsProbeOptions): Promise<D
 	const fetchFn = options.fetchFn ?? fetch;
 	const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 	const github = { Authorization: `Bearer ${options.token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': USER_AGENT };
-	const log = options.log ?? (() => { /* no logging */ });
+	// URLs carry the repository slug, which a token could match: redact every line and the result,
+	// and keep the raw URL only for the request itself.
+	const log = (line: string) => options.log?.(redact(line, options.token));
 	const get = async <T>(url: string, headers: Record<string, string>) => {
 		if (options.isCancelled?.()) {
 			log(`GET ${url} not sent: cancelled`);
@@ -126,7 +128,7 @@ export async function probeCopilotDreams(options: DreamsProbeOptions): Promise<D
 			result.repositoryDreams = toPage(await get<unknown>(buildDreamSummariesUrl({ includeUser: false, repositoryIds: [id] }), github));
 		}
 	}
-	return result;
+	return redactDeep(result, options.token) as DreamsProbeResult;
 }
 
 /** A Markdown report of the probe, safe to show: it never contains the token. */

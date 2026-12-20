@@ -38,13 +38,16 @@ export interface CopilotDreamsProbeDeps {
 	 * Accounts menu, which leaves this extension's disconnect state untouched).
 	 */
 	watchSessions?(onChanged: () => void): { dispose(): void };
+	/** Whether the session with this id is still the current public GitHub session. */
+	isCurrentSession?(sessionId: string): Promise<boolean>;
 	/**
 	 * A control request through the budget call's own helper (`copilot_internal/user`). When it
 	 * also gets no answer, this window cannot reach GitHub at all and the probe is not to blame.
 	 */
 	control?(token: string): Promise<{ statusCode?: number; error?: string }>;
 	probe(options: DreamsProbeOptions): Promise<DreamsProbeResult>;
-	showReport(uri: vscode.Uri): Promise<void>;
+	/** Open the report; `isCancelled` is checked again once the document is open. */
+	showReport(uri: vscode.Uri, isCancelled: () => boolean): Promise<unknown>;
 }
 
 /** In-memory reports, served read-only; the latest few only. */
@@ -74,18 +77,32 @@ export function registerCopilotDreamsProbeCommand(context: vscode.ExtensionConte
 		watchSessions: onChanged => vscode.authentication.onDidChangeSessions(e => {
 			if (e.provider.id === PUBLIC_GITHUB_AUTH_PROVIDER_ID) { onChanged(); }
 		}),
+		isCurrentSession: async sessionId => (await vscode.authentication.getSession(PUBLIC_GITHUB_AUTH_PROVIDER_ID, ['read:user'], { silent: true }))?.id === sessionId,
 		control: token => runControlRequest(token),
 		probe: options => probeCopilotDreams({ fetchFn: createRequestFetch(https.request, options.isCancelled), ...options }),
-		showReport: async uri => {
-			// The `.md` path makes VS Code open it as Markdown.
-			const doc = await vscode.workspace.openTextDocument(uri);
-			await vscode.window.showTextDocument(doc, { preview: false });
-		},
+		showReport: (uri, isCancelled) => openProbeReport(uri, isCancelled),
 	};
 	context.subscriptions.push(
 		vscode.workspace.registerTextDocumentContentProvider(DREAMS_PROBE_SCHEME, provider),
 		vscode.commands.registerCommand('aiEngineeringFluency.probeCopilotDreams', () => runCopilotDreamsProbe(host, provider, deps)),
 	);
+}
+
+/**
+ * Open a probe report, unless the probe was cancelled while the document was opening: the user
+ * may disconnect GitHub or sign out in that moment, and the report belongs to the old account.
+ */
+export async function openProbeReport(
+	uri: vscode.Uri,
+	isCancelled: () => boolean,
+	open: (uri: vscode.Uri) => Thenable<vscode.TextDocument> = u => vscode.workspace.openTextDocument(u),
+	show: (doc: vscode.TextDocument) => Thenable<unknown> = doc => vscode.window.showTextDocument(doc, { preview: false }),
+): Promise<boolean> {
+	// The `.md` path makes VS Code open it as Markdown.
+	const doc = await open(uri);
+	if (isCancelled()) { return false; }
+	await show(doc);
+	return true;
 }
 
 /**
@@ -243,6 +260,15 @@ async function logNetworkContext(host: CopilotDreamsProbeHost, deps: CopilotDrea
 	host.log(`Copilot Dreaming probe: control GET copilot_internal/user (the budget call) → ${control.statusCode ?? 'no response'}${control.error ? ` (${control.error})` : ''} in ${Date.now() - started} ms`);
 }
 
+/**
+ * Sessions changing during the lookup is expected for an interactive sign-in, but it can also be
+ * the removal of the very session the lookup returned. Then confirm that session is still current.
+ */
+async function revalidateAfterLookup(deps: CopilotDreamsProbeDeps, guard: SignOutGuard, sessionId: string, changedDuringLookup: boolean): Promise<void> {
+	if (!changedDuringLookup || !deps.isCurrentSession) { return; }
+	if (!(await deps.isCurrentSession(sessionId))) { guard.sessionsChanged = true; }
+}
+
 function describeStatuses(result: DreamsProbeResult): string {
 	return [
 		`memory=${result.memoryEnabled.status ?? 'none'}`,
@@ -257,13 +283,15 @@ export async function runCopilotDreamsProbe(host: CopilotDreamsProbeHost, provid
 	if (stopIfSignedOut(host, 'before starting', guard)) { return; }
 	let watcher: { dispose(): void } | undefined;
 	try {
+		const lookup = { pending: true, changed: false };
+		watcher = deps.watchSessions?.(() => { if (lookup.pending) { lookup.changed = true; } else { guard.sessionsChanged = true; } });
 		const session = await deps.getSession();
+		lookup.pending = false;
 		if (!session) {
 			vscode.window.showWarningMessage('Copilot Dreaming probe: no GitHub session is available.');
 			return;
 		}
-		// Watch only from here: the sign-in prompt above itself changes the sessions.
-		watcher = deps.watchSessions?.(() => { guard.sessionsChanged = true; });
+		await revalidateAfterLookup(deps, guard, session.id, lookup.changed);
 		// The session lookup can wait on a sign-in prompt; the user may disconnect meanwhile.
 		if (stopIfSignedOut(host, 'before any request', guard)) { return; }
 		// resolveWorkspaceRepoSlug() already returns nothing for an untrusted or virtual workspace.
@@ -291,7 +319,7 @@ export async function runCopilotDreamsProbe(host: CopilotDreamsProbeHost, provid
 			tokenSource: `VS Code's GitHub session (account: ${session.account.label})`,
 			generatedAt: new Date(),
 		}));
-		await deps.showReport(uri);
+		await deps.showReport(uri, () => isDisconnected(host, guard));
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
 		host.log(`Copilot Dreaming probe failed: ${message}`);

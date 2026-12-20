@@ -9,6 +9,7 @@ import * as vscode from 'vscode';
 import {
 	DREAMS_PROBE_SCHEME,
 	createRequestFetch,
+	openProbeReport,
 	runControlRequest,
 	ProbeReportProvider,
 	runCopilotDreamsProbe,
@@ -33,7 +34,12 @@ const RESULT: DreamsProbeResult = {
 	},
 };
 
-function createHarness(options: { signedOut?: boolean; disconnectDuring?: 'session' | 'probe' | 'probe-then-sign-in' | 'accounts-menu' } = {}) {
+function createHarness(options: {
+	signedOut?: boolean;
+	disconnectDuring?: 'session' | 'probe' | 'probe-then-sign-in' | 'accounts-menu';
+	/** A sessions change while getSession() is pending: an interactive sign-in, or a removal. */
+	changeDuringLookup?: 'signed-in' | 'removed';
+} = {}) {
 	const logs: string[] = [];
 	const host = {
 		log: (message: string) => { logs.push(message); },
@@ -48,6 +54,7 @@ function createHarness(options: { signedOut?: boolean; disconnectDuring?: 'sessi
 		getSession: async () => {
 			calls.session++;
 			if (options.disconnectDuring === 'session') { host.github._githubSignedOutByUser = true; }
+			if (options.changeDuringLookup) { onSessionsChanged?.(); }
 			return { id: 'session-1', accessToken: TOKEN, account: { label: 'octocat' } };
 		},
 		probe: async probeOptions => {
@@ -66,7 +73,8 @@ function createHarness(options: { signedOut?: boolean; disconnectDuring?: 'sessi
 			}
 			return RESULT;
 		},
-		showReport: async uri => { calls.shown.push(uri); },
+		showReport: async (uri, isCancelled) => { if (!isCancelled()) { calls.shown.push(uri); } },
+		isCurrentSession: async () => options.changeDuringLookup !== 'removed',
 		watchSessions: onChanged => {
 			watch.started++;
 			onSessionsChanged = onChanged;
@@ -81,6 +89,35 @@ function warnings(): string[] {
 }
 
 describe('copilotDreamsProbe command', { concurrency: false }, () => {
+	test('a session removed while the lookup is pending stops the probe before any request', async () => {
+		const h = createHarness({ changeDuringLookup: 'removed' });
+		await runCopilotDreamsProbe(h.host, h.provider, h.deps);
+		assert.equal(h.calls.probe, 0);
+		assert.equal(h.calls.shown.length, 0);
+		assert.ok(h.logs.some(l => l.includes('stopped before any request')));
+	});
+
+	test('an interactive sign-in during the lookup is expected: the probe still runs', async () => {
+		const h = createHarness({ changeDuringLookup: 'signed-in' });
+		await runCopilotDreamsProbe(h.host, h.provider, h.deps);
+		assert.equal(h.calls.probe, 1);
+		assert.equal(h.calls.shown.length, 1);
+	});
+
+	test('the report is not shown when the probe is cancelled while the document opens', async () => {
+		let cancelled = false;
+		const shown: vscode.TextDocument[] = [];
+		const doc = {} as vscode.TextDocument;
+		const uri = vscode.Uri.parse(`${DREAMS_PROBE_SCHEME}:/r.md`);
+		const open = async () => { cancelled = true; return doc; }; // signed out while opening
+		const result = await openProbeReport(uri, () => cancelled, open, async (d: vscode.TextDocument) => { shown.push(d); });
+		assert.equal(result, false);
+		assert.equal(shown.length, 0);
+		cancelled = false;
+		assert.equal(await openProbeReport(uri, () => cancelled, async () => doc, async (d: vscode.TextDocument) => { shown.push(d); }), true);
+		assert.deepEqual(shown, [doc]);
+	});
+
 	test('a sign-out from VS Code\'s Accounts menu during a pending request cancels the probe and publishes nothing', async () => {
 		const h = createHarness({ disconnectDuring: 'accounts-menu' });
 		await runCopilotDreamsProbe(h.host, h.provider, h.deps);
