@@ -73,8 +73,12 @@ export function installGitHubConnectionBarHandlers(root: Document, api: { postMe
 		if (action === 'open-auth') {
 			api.postMessage({ command: 'openViewIndexEntry', entryId: GITHUB_AUTH_VIEW_INDEX_ENTRY });
 		} else if (action === 'dismiss') {
-			// Every bar hides at once; the host's reply makes it stick until the state changes.
-			root.querySelectorAll(`.${GITHUB_CONNECTION_BAR_CLASS}`).forEach((el) => el.setAttribute('hidden', ''));
+			// Every bar hides at once; the host's reply makes it stick until the state changes. The
+			// bar's inline `display:flex` beats the `hidden` attribute's UA style, so set display too.
+			root.querySelectorAll<HTMLElement>(`.${GITHUB_CONNECTION_BAR_CLASS}`).forEach((el) => {
+				el.setAttribute('hidden', '');
+				el.style.display = 'none';
+			});
 			api.postMessage({ command: 'dismissGitHubConnectionWarning' });
 		}
 	});

@@ -444,7 +444,11 @@ test('GitHub tabs show the connection warning bar, whose buttons open GitHub Aut
 	assert.ok(harness.posted.some((m) => m.command === 'openViewIndexEntry' && m.entryId === 'diagnostics.github'));
 	doc.querySelector('#tab-panel-agent [data-github-bar-action="dismiss"]').click();
 	assert.ok(harness.posted.some((m) => m.command === 'dismissGitHubConnectionWarning'));
-	for (const bar of doc.querySelectorAll('.github-connection-bar')) { assert.ok(bar.hasAttribute('hidden'), 'every bar hides at once'); }
+	for (const bar of doc.querySelectorAll('.github-connection-bar')) {
+		assert.ok(bar.hasAttribute('hidden'), 'every bar hides at once');
+		// The inline display:flex would otherwise keep it on screen until the host replies.
+		assert.equal(harness.window.getComputedStyle(bar).display, 'none', 'and is actually not displayed');
+	}
 	harness.post({ command: 'githubConnectionState', state: { status: 'lookups-failing', failureKind: 'unauthorized', dismissed: true } });
 	await harness.settle();
 	assert.equal(doc.querySelectorAll('.github-connection-bar').length, 0, 'the host-confirmed dismissal removes the bars');
