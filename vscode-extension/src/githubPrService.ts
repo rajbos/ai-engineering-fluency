@@ -821,10 +821,14 @@ export async function fetchRepoPrs(
 	since: Date,
 	fetchPage: (owner: string, repo: string, token: string, page: number) => Promise<RepoPrPageResult> = fetchRepoPrsPage,
 	pageTimeoutMs = 20_000,
+	isCancelled?: () => boolean,
 ): Promise<{ prs: any[]; statusCode?: number; error?: string; complete: boolean }> {
 	const allPrs: any[] = [];
 	let complete = false;
 	for (let page = 1; page <= MAX_REPO_PR_PAGES; page++) {
+		// Checked before every page: after a sign-out, account switch or API host change the token
+		// must not be sent again (each page resolves the API host anew).
+		if (isCancelled?.()) { return { prs: allPrs, error: 'Cancelled: the GitHub session or host changed', complete: false }; }
 		const { prs, statusCode, error } = await fetchRepoPrsPageWithinTimeout(
 			fetchPage, owner, repo, token, page, pageTimeoutMs,
 		);

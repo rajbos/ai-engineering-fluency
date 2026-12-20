@@ -35,7 +35,7 @@ export interface GitHubAccountServiceHost {
 	log(message: string): void;
 	warn(message: string): void;
 	error(message: string, error?: unknown): void;
-	readonly githubActivity: Pick<GitHubActivityService, '_purgeGitHubActivityScope' | '_queueGitHubIdentityTransition' | '_syncGitHubActivityScope' | 'githubActivityScope' | 'refreshAfterSignIn'>;
+	readonly githubActivity: Pick<GitHubActivityService, '_purgeGitHubActivityScope' | '_queueGitHubIdentityTransition' | '_syncGitHubActivityScope' | 'githubActivityScope' | 'invalidateInFlightGitHubActivity' | 'refreshAfterSignIn'>;
 }
 
 export class GitHubAccountService {
@@ -109,9 +109,11 @@ export class GitHubAccountService {
 	async readCurrentSessionSilently(): Promise<vscode.AuthenticationSession | undefined> {
 		for (let attempt = 0; attempt < 3; attempt++) {
 			const seq = this._sessionLookupSeq;
+			// A host change during the await is a supersession too: the answer may be the old host's session.
+			const binding = this.currentAuthBinding();
 			const session = await vscode.authentication.getSession(getGitHubAuthProviderId(), ['read:user'], { silent: true });
 			if (this._githubSignedOutByUser) { return undefined; }
-			if (seq === this._sessionLookupSeq) { return session; }
+			if (seq === this._sessionLookupSeq && binding === this.currentAuthBinding()) { return session; }
 		}
 		return undefined;
 	}
@@ -195,6 +197,8 @@ export class GitHubAccountService {
 					const previousAccountId = this.githubSession?.account.id;
 					this.githubSession = session;
 					this._githubSessionBinding = binding;
+					// Before any await: passes of the previous account must not start another request.
+					if (previousAccountId !== session.account.id) { this.host.githubActivity.invalidateInFlightGitHubActivity(); }
 					if (previousAccountId !== session.account.id) { this.lookupHealth.reset(); }
 					this.publishGitHubConnectionState();
 					await this.host.context.globalState.update('github.authenticated', true);
@@ -215,6 +219,8 @@ export class GitHubAccountService {
 					// the moment anyone signs into that account.
 					const removedScope = this.host.githubActivity.githubActivityScope();
 					this.githubSession = undefined;
+					// Before any await: passes of the removed account must not start another request.
+					this.host.githubActivity.invalidateInFlightGitHubActivity();
 					this.lookupHealth.reset();
 					// Published before the awaits below so every open view says "not signed in" at once.
 					this.publishGitHubConnectionState();
@@ -544,14 +550,19 @@ export class GitHubAccountService {
 		try {
 			const plans = copilotPlansData.plans as Record<string, { name: string }>;
 			const planNames = Object.fromEntries(Object.entries(plans).map(([id, p]) => [id, p.name]));
-			const hostChanged = (): boolean => this.currentAuthBinding() !== currentBinding;
-			// Rechecked right before every plan request: a token obtained while the enumeration ran
-			// must never go to a host configured after it started.
-			const fetchPlanOnSameHost = (token: string): ReturnType<typeof fetchCopilotPlanInfo> => (hostChanged()
-				? Promise.resolve({ error: 'GitHub host changed during the lookup' })
+			const sessionAtStart = this.githubSession;
+			// Rechecked right before every plan request and before publishing: a host change, a newer
+			// enumeration, a sign-out or the extension's session changing (removed or switched) all end
+			// this one, so no token it holds is sent after that.
+			const enumerationStale = (): boolean => this.currentAuthBinding() !== currentBinding
+				|| seq !== this._accountBudgetsRefreshSeq
+				|| this._githubSignedOutByUser
+				|| this.githubSession !== sessionAtStart;
+			const fetchPlanOnSameHost = (token: string): ReturnType<typeof fetchCopilotPlanInfo> => (enumerationStale()
+				? Promise.resolve({ error: 'Cancelled: the GitHub session or host changed during the lookup' })
 				: fetchCopilotPlanInfo(token));
 			const budgets = await fetchAllAccountBudgets(withKnownSession(vscode.authentication, this.githubSession, this._githubSessionBinding, currentBinding), getGitHubAuthProviderId(), fetchPlanOnSameHost, planNames);
-			if (seq !== this._accountBudgetsRefreshSeq || hostChanged()) { return; }
+			if (seq !== this._accountBudgetsRefreshSeq || enumerationStale()) { return; }
 			this._accountBudgets = budgets;
 			this.host.log(`GitHub accounts in VS Code: ${budgets.length === 0 ? 'none' : budgets.map((b) => `${b.label} (${b.status})`).join(', ')}`);
 			this.refreshBudgetDependentUi();

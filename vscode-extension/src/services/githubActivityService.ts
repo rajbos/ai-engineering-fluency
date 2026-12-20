@@ -113,6 +113,9 @@ export class GitHubActivityService {
 	// on-disk caches are scoped by filename, but the in-memory copies are not — without this they
 	// would survive an account or Enterprise-host switch and be published to the new session.
 	private _githubActivityScopeInMemory?: string;
+	// The API host `_githubActivityScopeInMemory` was registered under. A pass is no longer current once
+	// the configured host differs, so its token is never sent to a newly configured host.
+	private _githubActivityHostInMemory?: string;
 	// Bumped whenever cached GitHub activity is deliberately discarded (Clear Cache, sign-out).
 	// A refresh pass captures it at the start and re-checks before writing: the scope alone cannot
 	// catch a Clear Cache, which discards the data without changing who is signed in.
@@ -178,6 +181,16 @@ export class GitHubActivityService {
 			await this._discardInMemoryGitHubActivity('the GitHub identity scope changed');
 		}
 		this._githubActivityScopeInMemory = scope;
+		this._githubActivityHostInMemory = getGitHubApiEndpoints().hostname;
+	}
+
+	/**
+	 * Makes every refresh pass in flight stale at once, synchronously. Called the moment an auth
+	 * change is accepted (session removed or switched in VS Code's Accounts menu), before the awaited
+	 * state writes and the queued purge, so no pass starts another page or batch with the old token.
+	 */
+	invalidateInFlightGitHubActivity(): void {
+		this._githubActivityGeneration++;
 	}
 
 	/**
@@ -191,6 +204,7 @@ export class GitHubActivityService {
 	private _isGitHubActivityScopeCurrent(scope: string, generation: number): boolean {
 		if (this.host.github._githubSignedOutByUser) { return false; }
 		if (this._githubActivityGeneration !== generation) { return false; }
+		if (this._githubActivityHostInMemory !== undefined && this._githubActivityHostInMemory !== getGitHubApiEndpoints().hostname) { return false; }
 		// Compare against the scope actually in effect, not a freshly recomputed one. Recomputing
 		// goes through `this.githubSession`, which lags an account switch until the auth event
 		// lands — so the new account's own, perfectly valid pass would fail this check and be
@@ -517,9 +531,9 @@ export class GitHubActivityService {
 	 */
 	private async revalidateRepoPrs(
 		owner: string, repo: string, token: string, since: Date, userLogin: string | undefined,
-		cachedRecords: RepoPrRecord[], webOrigin: string,
+		cachedRecords: RepoPrRecord[], webOrigin: string, isCurrent: () => boolean,
 	): Promise<{ info: RepoPrInfo; records: RepoPrRecord[]; lookup: { statusCode?: number; error?: string } }> {
-		const { prs, statusCode, error, complete } = await fetchRepoPrs(owner, repo, token, since);
+		const { prs, statusCode, error, complete } = await fetchRepoPrs(owner, repo, token, since, undefined, undefined, () => !isCurrent());
 		// An errored listing tells us nothing about which PRs still exist, so it is not allowed to
 		// reconcile anything away — and the row it produces is explicitly a lower bound. The pages
 		// it *did* return before failing are still real PRs, so they are counted: discarding them
@@ -567,7 +581,7 @@ export class GitHubActivityService {
 			this.host.log(`🔎 Fetching PRs for ${owner}/${repo} (${i + 1}/${repos.length})…`);
 			const repoKey = normalizeRepoKey(owner, repo);
 			const { info, records: repoRecords, lookup } = await this.revalidateRepoPrs(
-				owner, repo, ctx.token, ctx.since, ctx.userLogin, readRepoPrRecords(ctx.existingSnapshot, repoKey), ctx.webOrigin,
+				owner, repo, ctx.token, ctx.since, ctx.userLogin, readRepoPrRecords(ctx.existingSnapshot, repoKey), ctx.webOrigin, isCurrent,
 			);
 			results.push(info);
 			lookups.push(lookup);
