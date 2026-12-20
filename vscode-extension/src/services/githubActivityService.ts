@@ -79,7 +79,7 @@ export interface GitHubActivityServiceHost {
 	readonly usageAnalysisPanel: Pick<UsageAnalysisPanel, '_describeAnalysisPanel' | 'analysisMessageReplay'>;
 	readonly usageStats: Pick<UsageStatsService, '_lastCustomizationMatrix'>;
 	/** GitHub sign-in, and the Copilot plan, quota and budgets of the signed-in accounts. */
-	readonly github: Pick<GitHubAccountService, '_githubSignedOutByUser' | '_sessionRestorePromise' | 'githubSession' | 'recordGitHubLookup' | 'syncSilentGitHubSession'>;
+	readonly github: Pick<GitHubAccountService, '_githubSignedOutByUser' | '_sessionRestorePromise' | 'githubSession' | 'readCurrentSessionSilently' | 'recordGitHubLookup' | 'retryFailedPlanLookup' | 'syncSilentGitHubSession'>;
 	log(message: string): void;
 	warn(message: string): void;
 	error(message: string, error?: unknown): void;
@@ -370,8 +370,9 @@ export class GitHubActivityService {
 	private async resolveActivitySession(): Promise<vscode.AuthenticationSession | undefined> {
 		const session = await this.host.github.syncSilentGitHubSession();
 		if (session || this.host.github._githubSignedOutByUser) { return session; }
-		const current = await vscode.authentication.getSession(getGitHubAuthProviderId(), ['read:user'], { silent: true });
-		return this.host.github._githubSignedOutByUser ? undefined : current;
+		// Guarded by the account service's lookup sequence: an answer superseded by yet another account
+		// change is discarded, so a stale account's scope is never registered here.
+		return this.host.github.readCurrentSessionSilently();
 	}
 
 	private async collectAndPublishRepoPrStats(since: Date): Promise<void> {
@@ -423,6 +424,8 @@ export class GitHubActivityService {
 	 * the Repository PRs tab is opened.
 	 */
 	async maybeRefreshRepoPrStats(force = false): Promise<boolean> {
+		// The periodic GitHub refresh is also when a failed budget lookup gets another chance (bounded).
+		this.host.github.retryFailedPlanLookup();
 		if (this.host.github._githubSignedOutByUser) { return false; }
 		// Not dropped: the pass in flight may belong to an account that was just signed out of and
 		// will be discarded, which would leave the new account's tab empty until some later refresh.
@@ -558,10 +561,11 @@ export class GitHubActivityService {
 	}
 
 	/** Feeds the pass's verdict on the GitHub connection into the warning bar's state. */
-	private recordRepoLookupOutcome(lookups: ReadonlyArray<{ statusCode?: number; error?: string }>, isCurrent: () => boolean): void {
+	private recordRepoLookupOutcome(lookups: ReadonlyArray<{ statusCode?: number; error?: string }>, isCurrent: () => boolean): boolean {
 		const outcome = summarizeRepoLookupOutcome(lookups);
-		if (!outcome || !isCurrent()) { return; }
+		if (!outcome || !isCurrent()) { return false; }
 		this.host.github.recordGitHubLookup('repos', outcome.ok ? { ok: true } : outcome.failure);
+		return !outcome.ok;
 	}
 
 	/** Collect the snapshot from every discovered workspace repo, write it to disk and publish it. */
@@ -587,7 +591,7 @@ export class GitHubActivityService {
 		const collected = await this.listWorkspaceRepoPrs(repos, { token, since, userLogin, webOrigin, existingSnapshot }, isCurrent);
 		if (!collected) { return; }
 		const { results, records } = collected;
-		this.recordRepoLookupOutcome(collected.lookups, isCurrent);
+		const connectionFailed = this.recordRepoLookupOutcome(collected.lookups, isCurrent);
 
 		const fetchedAt = new Date().toISOString();
 		const result: RepoPrStatsResult = {
@@ -599,6 +603,16 @@ export class GitHubActivityService {
 		// Writing now would recreate a deliberately deleted file under a stale identity.
 		if (!this._isGitHubActivityScopeCurrent(scope, generation)) {
 			this.host.log('🔎 Repository PRs snapshot discarded — the GitHub identity changed, or the cache was cleared, while it was being collected');
+			return;
+		}
+
+		// A pass in which every repository failed with a connection problem is published here but not
+		// saved as the shared snapshot: saved, it would count as fresh for an hour and other windows
+		// (or this one after a restart) would serve it without knowing the connection failed, and it
+		// would replace good data. Left unsaved, the next refresh simply tries again.
+		if (connectionFailed) {
+			this.host.log('🔎 Repository PRs snapshot not saved — every repository failed with a connection problem');
+			await this.publishRepoPrStats(result);
 			return;
 		}
 

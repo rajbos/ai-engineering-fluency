@@ -1,0 +1,38 @@
+import { test } from 'node:test';
+import * as assert from 'node:assert/strict';
+import { GitHubAccountService, type GitHubAccountServiceHost } from '../../src/services/githubAccountService';
+
+/** Only what retryFailedPlanLookup() touches; everything else would throw if reached. */
+function makeService(): { service: GitHubAccountService; loads: number[] } {
+	const host = { log: () => undefined } as unknown as GitHubAccountServiceHost;
+	const service = new GitHubAccountService(host);
+	const loads: number[] = [];
+	(service as unknown as { loadAndLogCopilotPlanInfo: () => Promise<void> }).loadAndLogCopilotPlanInfo = async () => { loads.push(Date.now()); };
+	return { service, loads };
+}
+
+const SESSION = { accessToken: 't', account: { id: 'a1', label: 'octocat' }, id: 's', scopes: [] };
+
+test('retryFailedPlanLookup: retries a failed plan lookup, at most every five minutes', () => {
+	const { service, loads } = makeService();
+	service.githubSession = SESSION;
+	service.lookupHealth.recordFailure('plan', { error: 'No response for 20.0s' });
+	service.retryFailedPlanLookup(1_000_000);
+	assert.equal(loads.length, 1, 'a failure after the network recovers gets another try');
+	service.retryFailedPlanLookup(1_000_000 + 60_000);
+	assert.equal(loads.length, 1, 'not again within five minutes');
+	service.retryFailedPlanLookup(1_000_000 + 5 * 60_000);
+	assert.equal(loads.length, 2);
+});
+
+test('retryFailedPlanLookup: nothing to retry without a plan failure or a session', () => {
+	const { service, loads } = makeService();
+	service.githubSession = SESSION;
+	service.lookupHealth.recordFailure('repos', { statusCode: 403 });
+	service.retryFailedPlanLookup(1_000_000);
+	assert.equal(loads.length, 0, 'a repository failure is not the plan lookup');
+	service.lookupHealth.recordFailure('plan', { statusCode: 401 });
+	service.githubSession = undefined;
+	service.retryFailedPlanLookup(2_000_000);
+	assert.equal(loads.length, 0, 'signed out: nothing to retry');
+});

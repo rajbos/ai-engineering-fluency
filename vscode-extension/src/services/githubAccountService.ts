@@ -6,7 +6,7 @@ import * as vscode from 'vscode';
 import type { DetailedStats } from '../../../src/types';
 import copilotPlansData from '../copilotPlans.json';
 import { type AccountBudget, fetchAllAccountBudgets, withKnownSession } from '../githubAccountBudgets';
-import { getGitHubAuthProviderId } from '../githubApiConfig';
+import { getConfiguredGitHubEnterpriseUri, getGitHubAuthProviderId } from '../githubApiConfig';
 import {
 	fetchCopilotPlanInfo,
 	fetchCopilotTokenEndpointInfo,
@@ -79,6 +79,10 @@ export class GitHubAccountService {
 	readonly lookupHealth = new GitHubLookupHealth();
 	/** The warning state the user dismissed in this VS Code session; a different state shows again. */
 	private _dismissedConnectionKey: string | undefined;
+	/** The provider and host `githubSession` was obtained for (see {@link currentAuthBinding}). */
+	private _githubSessionBinding: string | undefined;
+	/** When the failed plan lookup was last retried, to bound retries (see {@link retryFailedPlanLookup}). */
+	private _lastPlanRetryAt = 0;
 	/** Set once the startup session restore has finished; from then on only the live session counts. */
 	private _sessionRestoreSettled = false;
 
@@ -90,6 +94,39 @@ export class GitHubAccountService {
 	 */
 	getGitHubConnectionState(): GitHubConnectionState {
 		return buildGitHubConnectionState(this.isLiveSessionAuthenticated(), this.lookupHealth.failure, this._dismissedConnectionKey);
+	}
+
+	/** The auth provider and GitHub host lookups currently target. Captured before every session lookup. */
+	private currentAuthBinding(): string {
+		return `${getGitHubAuthProviderId()}|${getConfiguredGitHubEnterpriseUri() ?? ''}`;
+	}
+
+	/**
+	 * Re-reads VS Code's current session silently, without adopting it, for a caller whose own sync
+	 * was superseded. Discards an answer that was itself superseded (another account change, or a
+	 * sign-out, landed during the await) and tries again, up to three times; undefined if it never settles.
+	 */
+	async readCurrentSessionSilently(): Promise<vscode.AuthenticationSession | undefined> {
+		for (let attempt = 0; attempt < 3; attempt++) {
+			const seq = this._sessionLookupSeq;
+			const session = await vscode.authentication.getSession(getGitHubAuthProviderId(), ['read:user'], { silent: true });
+			if (this._githubSignedOutByUser) { return undefined; }
+			if (seq === this._sessionLookupSeq) { return session; }
+		}
+		return undefined;
+	}
+
+	/**
+	 * Retries the Copilot plan lookup when its last attempt failed with a connection problem, at most
+	 * every five minutes. Without this a startup failure stayed on screen after the network recovered,
+	 * because nothing but an auth change re-ran the lookup. Called from the periodic GitHub refresh.
+	 */
+	retryFailedPlanLookup(now = Date.now()): void {
+		if (!this.lookupHealth.hasFailure('plan') || !this.isLiveSessionAuthenticated()) { return; }
+		if (now - this._lastPlanRetryAt < 5 * 60 * 1000) { return; }
+		this._lastPlanRetryAt = now;
+		this.host.log('🔄 Retrying the Copilot plan lookup that failed earlier');
+		void this.loadAndLogCopilotPlanInfo();
 	}
 
 	private isLiveSessionAuthenticated(): boolean {
@@ -148,12 +185,14 @@ export class GitHubAccountService {
 				if (e.provider.id !== authProviderId) { return; }
 				if (this._githubSignedOutByUser) { return; }
 				const lookupSeq = ++this._sessionLookupSeq;
+				const binding = this.currentAuthBinding();
 				const session = await vscode.authentication.getSession(authProviderId, ['read:user'], { silent: true });
 				// A sign-out, or a newer session lookup, may have landed while getSession() was pending; don't undo it.
 				if (this._githubSignedOutByUser || lookupSeq !== this._sessionLookupSeq) { return; }
 				if (session) {
 					const previousAccountId = this.githubSession?.account.id;
 					this.githubSession = session;
+					this._githubSessionBinding = binding;
 					if (previousAccountId !== session.account.id) { this.lookupHealth.reset(); }
 					this.publishGitHubConnectionState();
 					await this.host.context.globalState.update('github.authenticated', true);
@@ -204,6 +243,7 @@ export class GitHubAccountService {
 		try {
 			this.host.log('Attempting GitHub authentication...');
 			const signOutCountAtStart = this._signOutCount;
+			const binding = this.currentAuthBinding();
 			const session = await vscode.authentication.getSession(
 				getGitHubAuthProviderId(),
 				['read:user'],
@@ -219,6 +259,7 @@ export class GitHubAccountService {
 				// Supersedes any silent lookup still in flight.
 				this._sessionLookupSeq++;
 				this.githubSession = session;
+				this._githubSessionBinding = binding;
 				this._githubSignedOutByUser = false;
 				// Symmetric with sign-out: the flag that suppressed the memory fetch has just
 				// been lifted, so re-render rather than leaving the section blank until the
@@ -349,11 +390,13 @@ export class GitHubAccountService {
 			// already authenticated the user with GitHub, without nagging users who never
 			// intend to sign in here.
 			const lookupSeq = ++this._sessionLookupSeq;
+			const binding = this.currentAuthBinding();
 			const session = await vscode.authentication.getSession(getGitHubAuthProviderId(), ['read:user'], { silent: true });
 			// Same race as the session listener: a sign-out or a newer lookup during the await must stand.
 			if (this._githubSignedOutByUser || lookupSeq !== this._sessionLookupSeq) { return; }
 			if (session) {
 				this.githubSession = session;
+				this._githubSessionBinding = binding;
 				this.host.log(`✅ GitHub session found for ${session.account.label}`);
 				await this.host.context.globalState.update('github.authenticated', true);
 				await this.host.context.globalState.update('github.username', session.account.label);
@@ -444,10 +487,12 @@ export class GitHubAccountService {
 	 */
 	async syncSilentGitHubSession(): Promise<vscode.AuthenticationSession | undefined> {
 		const seqAtStart = this._sessionLookupSeq;
+		const binding = this.currentAuthBinding();
 		const session = await vscode.authentication.getSession(getGitHubAuthProviderId(), ['read:user'], { silent: true });
 		if (this._githubSignedOutByUser || seqAtStart !== this._sessionLookupSeq) { return undefined; }
 		if (session && !this.githubSession) {
 			this.githubSession = session;
+			this._githubSessionBinding = binding;
 			this.host.log(`✅ GitHub session synced from existing VS Code auth: ${session.account.label}`);
 			this.publishGitHubConnectionState();
 			await this.persistGitHubAuthState();
@@ -480,10 +525,11 @@ export class GitHubAccountService {
 			return;
 		}
 		const seq = ++this._accountBudgetsRefreshSeq;
+		const currentBinding = this.currentAuthBinding();
 		try {
 			const plans = copilotPlansData.plans as Record<string, { name: string }>;
 			const planNames = Object.fromEntries(Object.entries(plans).map(([id, p]) => [id, p.name]));
-			const budgets = await fetchAllAccountBudgets(withKnownSession(vscode.authentication, this.githubSession), getGitHubAuthProviderId(), fetchCopilotPlanInfo, planNames);
+			const budgets = await fetchAllAccountBudgets(withKnownSession(vscode.authentication, this.githubSession, this._githubSessionBinding, currentBinding), getGitHubAuthProviderId(), fetchCopilotPlanInfo, planNames);
 			if (seq !== this._accountBudgetsRefreshSeq) { return; }
 			this._accountBudgets = budgets;
 			this.host.log(`GitHub accounts in VS Code: ${budgets.length === 0 ? 'none' : budgets.map((b) => `${b.label} (${b.status})`).join(', ')}`);

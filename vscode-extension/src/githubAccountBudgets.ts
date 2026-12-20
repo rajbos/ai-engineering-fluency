@@ -26,12 +26,19 @@ export interface AccountAuthApi {
  * resolves to that session. A per-account silent `getSession({ account })` can come back empty for
  * it (e.g. before VS Code records the extension's access to that account), and the Billing tab then
  * told a signed-in user to "sign in with this account from the Accounts menu".
+ *
+ * `knownBinding`/`currentBinding` identify the provider and host the known session was obtained
+ * for and the ones the lookup now targets; the known session is reused only when they match.
  */
 export function withKnownSession(
 	auth: AccountAuthApi,
 	known: { accessToken: string; account: { id: string } } | undefined,
+	knownBinding?: string,
+	currentBinding?: string,
 ): AccountAuthApi {
-	if (!known) { return auth; }
+	// An account id is unique only within one provider and host. A session obtained for another
+	// provider or GitHub Enterprise host (the setting changed since) must never be sent here.
+	if (!known || knownBinding !== currentBinding) { return auth; }
 	return {
 		getAccounts: (providerId) => auth.getAccounts(providerId),
 		getSession: async (providerId, scopes, options) => {

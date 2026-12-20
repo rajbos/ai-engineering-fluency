@@ -67,6 +67,10 @@ export class GitHubLookupHealth {
 		return undefined;
 	}
 
+	hasFailure(source: GitHubLookupSource): boolean {
+		return this.failures.has(source);
+	}
+
 	/** Returns true when the reported state changed. */
 	recordSuccess(source: GitHubLookupSource): boolean {
 		const before = this.failure?.kind;

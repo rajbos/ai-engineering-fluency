@@ -90,6 +90,13 @@ describe('GitHubLookupHealth', () => {
 		assert.equal(kindOf(health), 'forbidden');
 	});
 
+	test('hasFailure reports per source', () => {
+		const health = new GitHubLookupHealth();
+		health.recordFailure('plan', { statusCode: 401 });
+		assert.equal(health.hasFailure('plan'), true);
+		assert.equal(health.hasFailure('repos'), false);
+	});
+
 	test('reset forgets every source\'s failure', () => {
 		const health = new GitHubLookupHealth();
 		health.recordFailure('plan', { statusCode: 401 });
