@@ -98,6 +98,26 @@ test('buildVibeProjectSources: a session that is explicitly another session\'s s
 	assert.deepEqual(alone.records, []);
 });
 
+test('getProjectDaySplit: a session that starts its first child after a scan becomes a project within the snapshot\'s lifetime', async () => {
+	await withVibeHome([
+		{ id: COORD, meta: { title: 'Soon a coordinator' }, entries: [entry('message', '2026-11-01', { role: 'user', source: 'turn_start' })] },
+	], async home => {
+		const file = (id: string) => path.join(home, 'logs', 'session', 'unified', id, 'meta.json');
+		const da = new MistralVibeDataAccess();
+		assert.deepEqual((await da.getProjectDaySplit(file(COORD))).fractions, {}, 'an ordinary session at first');
+		// The session starts its first child: both metas are written after the snapshot.
+		await new Promise(resolve => setTimeout(resolve, 20));
+		fs.writeFileSync(file(COORD), JSON.stringify({ session_id: COORD, title: 'Soon a coordinator', started_session_ids: [CHILD_A] }));
+		const childDir = path.dirname(file(CHILD_A));
+		fs.mkdirSync(path.join(childDir, 'chunks'), { recursive: true });
+		fs.writeFileSync(file(CHILD_A), JSON.stringify({ session_id: CHILD_A, started_by_session_id: COORD }));
+		fs.writeFileSync(path.join(childDir, 'chunks', 'c1.json'), JSON.stringify([entry('message', '2026-11-02', { role: 'user', source: 'turn_start' })]));
+		const day = (d: string) => toLocalDayKey(new Date(noon(d)));
+		assert.deepEqual((await da.getProjectDaySplit(file(CHILD_A))).interactions, { [day('2026-11-02')]: 1 }, 'the new child is a member');
+		assert.deepEqual((await da.getProjectDaySplit(file(COORD))).interactions, { [day('2026-11-01')]: 1 }, 'and so is the coordinator');
+	});
+});
+
 test('getProjectDaySplit: a session another sub-session parent owns gets no project split', async () => {
 	const SUB_PARENT = 'aaaaaaaa-0000-4000-8000-0000000000c0';
 	await withVibeHome([

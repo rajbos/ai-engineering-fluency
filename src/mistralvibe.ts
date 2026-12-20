@@ -250,6 +250,12 @@ const EMPTY_DAY_SPLIT: VibeProjectDaySplit = { fractions: {}, interactions: {}, 
 /** Sessions whose day split is kept (oldest dropped first). */
 const DAY_SPLIT_CACHE_LIMIT = 500;
 
+/** Project sources and the session ids they were built from, with the time the build started. */
+interface ProjectSnapshot {
+	at: number;
+	build: Promise<{ sources: VibeProjectSources; ids: ReadonlySet<string> }>;
+}
+
 /** One scan of a foreign (WSL) Vibe home; see `MistralVibeDataAccess.includeSessionHome`. */
 interface ForeignRootScan {
 	scan: Promise<void>;
@@ -268,7 +274,7 @@ private readonly extraSessionFiles = new Set<string>();
  */
 private readonly foreignRootScans = new Map<string, ForeignRootScan>();
 /** The last project sources built, reused by the per-session gate for a short while. */
-private projectSnapshot: { at: number; sources: Promise<VibeProjectSources> } | undefined;
+private projectSnapshot: ProjectSnapshot | undefined;
 /**
  * Day splits by session directory, with the chunk and journal file stamps they were read at:
  * getDailyFractions and getDailyEventCounts ask for the same split, so a long coordinator log is
@@ -402,12 +408,15 @@ for (const file of vibeFiles) { this.extraSessionFiles.add(file); }
 // Each supplied session's own home is read too, so a coordinator outside the host's analysis
 // window (or a sibling meta a back-link needs) still resolves.
 await Promise.all(vibeFiles.map(file => this.includeSessionHome(file, false)));
-const sources = this.buildProjectSources();
-this.projectSnapshot = { at: Date.now(), sources };
-return sources;
+return (await this.refreshProjectSnapshot().build).sources;
 }
 
-private async buildProjectSources(): Promise<VibeProjectSources> {
+private refreshProjectSnapshot(): ProjectSnapshot {
+this.projectSnapshot = { at: Date.now(), build: this.buildProjectSources() };
+return this.projectSnapshot;
+}
+
+private async buildProjectSources(): Promise<{ sources: VibeProjectSources; ids: ReadonlySet<string> }> {
 let local: string[];
 try { local = await this.discoverSessions(); } catch { local = []; }
 // Deduplicated by session id: the same session can be reached through two spellings of its path.
@@ -417,14 +426,17 @@ for (const file of [...local, ...this.extraSessionFiles]) {
 	if (id !== null && !byId.has(id)) { byId.set(id, file); }
 }
 const metas = await Promise.all([...byId.values()].map(async file => ({ file, meta: await this.readSessionMeta(file) })));
-return buildVibeProjectSources(metas.filter(m => m.meta !== null));
+return { sources: buildVibeProjectSources(metas.filter(m => m.meta !== null)), ids: new Set(byId.keys()) };
 }
 
 /**
  * Whether a unified-store session belongs to a coordinator project, by the same bidirectional
  * resolution the project sources use: a coordinator known only from its children's back-links,
  * and a child known only from its coordinator's list, both count. The membership snapshot is
- * reused for a minute, so parsing many sessions reads the Vibe home's metas once.
+ * reused for a minute, so parsing many sessions reads the Vibe home's metas once. It is rebuilt
+ * sooner for a session it does not know (created since) or whose meta.json changed since it was
+ * taken (a coordinator that just started its first session): a parse that missed the membership
+ * would otherwise cache single-day attribution under the session's new file stamp.
  */
 private async isProjectMember(metaJsonPath: string): Promise<boolean> {
 // Resolved from the project sources, as their memberships are: a session started by a coordinator
@@ -433,13 +445,29 @@ private async isProjectMember(metaJsonPath: string): Promise<boolean> {
 const id = extractVibeUnifiedSessionId(metaJsonPath);
 if (id === null) { return false; }
 await this.includeSessionHome(metaJsonPath);
-if (!this.projectSnapshot || Date.now() - this.projectSnapshot.at > PROJECT_SNAPSHOT_TTL_MS) {
-	this.projectSnapshot = { at: Date.now(), sources: this.buildProjectSources() };
-}
 try {
-	return (await this.projectSnapshot.sources).memberships.has(id);
+	const snapshot = this.projectSnapshot && Date.now() - this.projectSnapshot.at <= PROJECT_SNAPSHOT_TTL_MS
+		? this.projectSnapshot
+		: this.refreshProjectSnapshot();
+	const { sources, ids } = await snapshot.build;
+	if (sources.memberships.has(id)) { return true; }
+	const writtenAt = await this.metaWrittenAt(metaJsonPath);
+	if (ids.has(id) && writtenAt < snapshot.at) { return false; }
+	// A rebuild a parse alongside started after this meta was written serves this one too.
+	const current = this.projectSnapshot;
+	const rebuilt = current && current !== snapshot && current.at > writtenAt ? current : this.refreshProjectSnapshot();
+	return (await rebuilt.build).sources.memberships.has(id);
 } catch {
 	return false;
+}
+}
+
+/** When the session's meta.json was last written (0 when unreadable). */
+private async metaWrittenAt(metaJsonPath: string): Promise<number> {
+try {
+	return (await fs.promises.stat(metaJsonPath)).mtimeMs;
+} catch {
+	return 0;
 }
 }
 
