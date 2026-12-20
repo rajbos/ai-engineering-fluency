@@ -33,7 +33,6 @@ import {
 	getConfiguredGitHubEnterpriseUri,
 	getConfiguredGitHubWebOrigin,
 	getGitHubApiEndpoints,
-	getGitHubAuthProviderId,
 } from '../githubApiConfig';
 import {
 	discoverGitHubRepos,
@@ -176,12 +175,14 @@ export class GitHubActivityService {
 	}
 
 	async _syncGitHubActivityScope(scope: string): Promise<void> {
+		// Captured now, with the scope (which embeds the host), not after the await below.
+		const hostname = getGitHubApiEndpoints().hostname;
 		if (this._githubActivityScopeInMemory === scope) { return; }
 		if (this._githubActivityScopeInMemory !== undefined) {
 			await this._discardInMemoryGitHubActivity('the GitHub identity scope changed');
 		}
 		this._githubActivityScopeInMemory = scope;
-		this._githubActivityHostInMemory = getGitHubApiEndpoints().hostname;
+		this._githubActivityHostInMemory = hostname;
 	}
 
 	/**
@@ -466,7 +467,9 @@ export class GitHubActivityService {
 		// The cache file is scoped to the signed-in account, so the session has to be resolved
 		// before a path is picked — otherwise the very first pass after startup would read and
 		// write the "not signed in yet" scope instead of this account's.
-		const session = await vscode.authentication.getSession(getGitHubAuthProviderId(), ['read:user'], { silent: true });
+		// Through the account service's guarded read: an answer that a host change, sign-out or newer
+		// lookup overtook is discarded, so the old host's token is never registered under the new host.
+		const session = await this.host.github.readCurrentSessionSilently();
 		if (!session) { return false; }
 		// Register the resolved scope *before* capturing the generation. The freshness guard compares
 		// against `_githubActivityScopeInMemory`, so a pass started for a newly switched account
@@ -836,7 +839,9 @@ export class GitHubActivityService {
 		if (this._agentSessionsRefreshInFlight) { this._agentSessionsRefreshQueued = true; return false; }
 		const since = this.agentSessionsSince();
 		// Resolve the session before picking a cache path — see maybeRefreshRepoPrStats().
-		const session = await vscode.authentication.getSession(getGitHubAuthProviderId(), ['read:user'], { silent: true });
+		// Through the account service's guarded read: an answer that a host change, sign-out or newer
+		// lookup overtook is discarded, so the old host's token is never registered under the new host.
+		const session = await this.host.github.readCurrentSessionSilently();
 		if (!session) { return false; }
 		// Register the resolved scope *before* capturing the generation. The freshness guard compares
 		// against `_githubActivityScopeInMemory`, so a pass started for a newly switched account

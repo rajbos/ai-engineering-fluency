@@ -510,13 +510,18 @@ export class GitHubAccountService {
 		const seqAtStart = this._sessionLookupSeq;
 		const binding = this.currentAuthBinding();
 		const session = await vscode.authentication.getSession(getGitHubAuthProviderId(), ['read:user'], { silent: true });
-		if (this._githubSignedOutByUser || seqAtStart !== this._sessionLookupSeq) { return undefined; }
+		// A host change during the await means the answer may be the previous host's session: adopt
+		// and return nothing (callers fall back to the guarded readCurrentSessionSilently()).
+		const isCurrent = (): boolean => !this._githubSignedOutByUser && seqAtStart === this._sessionLookupSeq && binding === this.currentAuthBinding();
+		if (!isCurrent()) { return undefined; }
 		if (session && !this.githubSession) {
 			this.githubSession = session;
 			this._githubSessionBinding = binding;
 			this.host.log(`✅ GitHub session synced from existing VS Code auth: ${session.account.label}`);
 			this.publishGitHubConnectionState();
 			await this.persistGitHubAuthState();
+			// Rechecked after the awaited writes: a sign-out, newer lookup or host change during them wins.
+			if (!isCurrent() || this.githubSession !== session) { return undefined; }
 		}
 		return session;
 	}

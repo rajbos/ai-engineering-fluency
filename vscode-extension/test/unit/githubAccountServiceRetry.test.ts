@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
+import { authStub } from './githubAuthShimSetup';
+import * as vscode from 'vscode';
 import { GitHubAccountService, type GitHubAccountServiceHost } from '../../src/services/githubAccountService';
 
 /** Only what retryFailedPlanLookup() touches; everything else would throw if reached. */
@@ -46,4 +48,25 @@ test('retryFailedPlanLookup: never retries with a session obtained for another G
 	service.lookupHealth.recordFailure('plan', { error: 'No response for 20.0s' });
 	service.retryFailedPlanLookup(1_000_000);
 	assert.equal(loads.length, 0, 'the old host\'s token is not sent to the newly configured host');
+});
+
+test('syncSilentGitHubSession: a session answered across a GitHub host change is neither adopted nor returned', async () => {
+	const api = vscode as unknown as { __mock: { setConfig(v: Record<string, unknown>): void } };
+	const auth = authStub;
+	const previousGetSession = auth.getSession;
+	api.__mock.setConfig({});
+	let resolveLookup!: (s: unknown) => void;
+	auth.getSession = () => new Promise<unknown>((resolve) => { resolveLookup = resolve; });
+	try {
+		const { service } = makeService();
+		const pending = service.syncSilentGitHubSession();
+		// The Enterprise host is configured while the lookup for github.com is still pending.
+		api.__mock.setConfig({ 'github-enterprise.uri': 'https://ghe.example.com' });
+		resolveLookup(SESSION);
+		assert.equal(await pending, undefined, 'the previous host\'s session is not returned');
+		assert.equal(service.githubSession, undefined, 'and not adopted');
+	} finally {
+		auth.getSession = previousGetSession;
+		api.__mock.setConfig({});
+	}
 });
