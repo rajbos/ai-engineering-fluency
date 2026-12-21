@@ -389,8 +389,9 @@ test('fetchRepoAgentCredits reads each updated PR\'s sessions and their task usa
 	assert.ok(!requests.some(r => r.url.endsWith('/pull/103') || r.url.endsWith('/pull/104')), 'stops at the first PR not updated in the window');
 	assert.ok(!requests.some(r => r.url.endsWith('/tasks/t0')), 'sessions before the window are not priced');
 	assert.equal(requests.filter(r => r.url.endsWith('/tasks/t1')).length, 1, 'one task read once for both of its sessions');
-	assert.ok(requests.filter(r => r.url.startsWith('https://api.githubcopilot.com')).every(r => r.version === null), 'no REST version header to the Copilot API');
-	assert.ok(requests.filter(r => r.url.startsWith('https://api.github.com')).every(r => r.version === '2022-11-28'));
+	const toOrigin = (origin: string) => requests.filter(r => new URL(r.url).origin === origin);
+	assert.ok(toOrigin('https://api.githubcopilot.com').length > 0 && toOrigin('https://api.githubcopilot.com').every(r => r.version === null), 'no REST version header to the Copilot API');
+	assert.ok(toOrigin('https://api.github.com').length > 0 && toOrigin('https://api.github.com').every(r => r.version === '2022-11-28'));
 
 	const days = buildRepoDays('o/a', [], [], '2026-12-01', [...credits, { kind: 'codeReview', day: '2026-12-03', credits: 0.04 }, { kind: 'codeReview', day: '2026-11-30', credits: 9 }]);
 	assert.deepEqual(days, { '2026-12-02': { prs: 0, runs: {}, credits: { codeReview: 250.5 } }, '2026-12-03': { prs: 0, runs: {}, credits: { codeReview: 300 } } });

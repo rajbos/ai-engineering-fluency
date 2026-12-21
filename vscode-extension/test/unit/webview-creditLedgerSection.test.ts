@@ -63,7 +63,7 @@ test('sanitizeCreditLedgerView drops malformed entries and anything that is not 
 	assert.deepEqual(clean.repos.map(r => r.repo), ['octo/app']);
 	assert.equal(sanitizeCreditLedgerView(null), null);
 	assert.equal(sanitizeCreditLedgerView({ rows: [] }), null);
-	assert.doesNotMatch(creditLedgerSectionHtml(clean), /<script>|<img/);
+	assert.doesNotMatch(creditLedgerSectionHtml(clean), /<script|<img/i);
 });
 
 test('applyBillingFields carries the ledger across refreshes, and clears it when the host sends null', () => {
