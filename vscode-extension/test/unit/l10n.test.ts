@@ -52,6 +52,25 @@ test('l10n: Copilot Fusion view labels resolve in English and zh-cn', () => {
 	}
 });
 
+test('l10n: Billing tab gap ledger strings resolve in English and zh-cn', () => {
+	try {
+		mock.setLanguage('en');
+		assert.equal(t('usage.billing.ledger.title'), 'Daily gap ledger');
+		assert.equal(t('usage.billing.ledger.col.unexplained'), 'Unexplained');
+		assert.equal(t('usage.billing.ledger.readings', 3, 'Dec 21, 2026'), '3 quota readings, the last on Dec 21, 2026.');
+		assert.equal(t('usage.billing.ledger.summary', 14, '1,000', '750', '75', '250'),
+			'Last 14 days: a gap of 1,000 credits, of which GitHub reported 750 (75%) for code review, agent sessions and AI scans; 250 credits unexplained.');
+		assert.match(t('usage.billing.ledger.empty'), /credit-ledger command once a day/);
+		mock.setLanguage('zh-cn');
+		assert.equal(t('usage.billing.ledger.title'), '每日差额账本');
+		assert.equal(t('usage.billing.ledger.col.unexplained'), '无法解释');
+		assert.equal(t('usage.billing.ledger.spanDays', 2), '2 天');
+		assert.equal(t('usage.billing.ledger.summary', 14, '1,000', '750', '75', '250'), '最近 14 天：差额 1,000 积分，其中 GitHub 为代码审查、代理会话和 AI 扫描报告了 750（75%）；250 积分无法解释。');
+	} finally {
+		mock.setLanguage('en');
+	}
+});
+
 // The shim's default l10n.t returns the raw key — exactly what real VS Code
 // does for key-based calls on the default (English) display language.
 

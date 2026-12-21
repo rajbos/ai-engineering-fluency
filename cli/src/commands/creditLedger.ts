@@ -2,7 +2,8 @@
  * `credit-ledger` command - record, day by day, the gap between what the Copilot quota API says
  * was spent and what this machine's session logs account for, beside the GitHub activity that
  * spends AI Credits off this machine (Copilot code review, code-scanning AI agents, AI security
- * scans, the cloud agent, and workflows that run the Copilot CLI with the user's token).
+ * scans, the cloud agent, and workflows that run the Copilot CLI with the user's token). Agent
+ * sessions on pull requests and AI scans report what they cost; the rest is counted in runs.
  *
  *   credit-ledger            take a reading, collect the last --days days, save, print the table
  *   credit-ledger --show     print what is stored, without reading anything new
@@ -33,6 +34,7 @@ import {
 	buildLedgerRows,
 	creditLedgerToCsv,
 	emptyCreditLedger,
+	keepStoredCredits,
 	mergeCollectedActivity,
 	parseCreditLedger,
 	sessionDailyCopilotCredits,
@@ -49,8 +51,10 @@ import {
 	fetchAiScanUsage,
 	fetchAuthoredPrs,
 	fetchQuotaSnapshot,
+	fetchRepoAgentCredits,
 	fetchRepoAiRuns,
 	fetchViewerLogin,
+	type AgentCredit,
 	type AiRun,
 	type GithubDeps,
 } from '../../../src/creditLedgerGithub';
@@ -154,7 +158,7 @@ interface GithubCollection {
 	warnings: string[];
 }
 
-async function collectGithub(deps: GithubDeps, sinceDay: string, extraRepos: string[], extraWorkflows: string[], knownScans: CreditLedger['aiScans'], progress: ProgressTracker): Promise<GithubCollection> {
+async function collectGithub(deps: GithubDeps, sinceDay: string, extraRepos: string[], extraWorkflows: string[], ledger: CreditLedger, progress: ProgressTracker): Promise<GithubCollection> {
 	const warnings: string[] = [];
 	const login = await fetchViewerLogin(deps);
 	progress.show('Reading your pull requests...');
@@ -168,8 +172,10 @@ async function collectGithub(deps: GithubDeps, sinceDay: string, extraRepos: str
 		progress.show(`Reading AI runs: ${repo} (${index + 1}/${repoNames.length})`);
 		try {
 			const runs = await fetchRepoAiRuns(deps, repo, sinceDay, extraWorkflows);
-			repos[repo] = buildRepoDays(repo, prs, runs, sinceDay);
-			const newScans = runs.filter(run => run.kind === 'aiScan' && run.day >= sinceDay && run.conclusion !== null && !Object.hasOwn(knownScans, `${repo}#${run.runId}`));
+			const agentCredits = await readAgentCredits(deps, repo, sinceDay, warnings);
+			repos[repo] = buildRepoDays(repo, prs, runs, sinceDay, agentCredits ?? []);
+			if (!agentCredits) { keepStoredCredits(ledger, repo, sinceDay, repos[repo]); }
+			const newScans = runs.filter(run => run.kind === 'aiScan' && run.day >= sinceDay && run.conclusion !== null && !Object.hasOwn(ledger.aiScans, `${repo}#${run.runId}`));
 			aiScans.push(...await readScanUsage(deps, repo, newScans, warnings));
 		} catch (error) {
 			warnings.push(`${repo}: ${(error as Error).message} (kept what was stored)`);
@@ -177,6 +183,16 @@ async function collectGithub(deps: GithubDeps, sinceDay: string, extraRepos: str
 	}
 	progress.done();
 	return { repos, aiScans, warnings };
+}
+
+/** Exact credits of the repository's agent sessions (code review above all); null, with a warning, when they cannot be read. */
+async function readAgentCredits(deps: GithubDeps, repo: string, sinceDay: string, warnings: string[]): Promise<AgentCredit[] | null> {
+	try {
+		return await fetchRepoAgentCredits(deps, repo, sinceDay);
+	} catch (error) {
+		warnings.push(`${repo}: agent session credits: ${(error as Error).message} (kept the stored credits)`);
+		return null;
+	}
 }
 
 /** The usage block of each finished AI scan run not read before; a run without one becomes a warning. */
@@ -207,7 +223,7 @@ async function updateLedger(ledger: CreditLedger, deps: GithubDeps, now: Date, s
 
 	const collected: CollectedActivity = { since: sinceDay, repos: {}, aiScans: [] };
 	try {
-		const github = await collectGithub(deps, sinceDay, options.repo ?? [], options.workflow ?? [], ledger.aiScans, progress);
+		const github = await collectGithub(deps, sinceDay, options.repo ?? [], options.workflow ?? [], ledger, progress);
 		collected.repos = github.repos;
 		collected.aiScans = github.aiScans;
 		warnings.push(...github.warnings);
@@ -236,8 +252,12 @@ function printRepoLine(repo: LedgerRepoRow): void {
 	const summary = runsSummary(repo.runs);
 	if (repo.prs === 0 && !summary) { return; }
 	const workflows = repo.workflows ? chalk.dim(` [${Object.entries(repo.workflows).map(([w, n]) => `${w} ${n}`).join(', ')}]`) : '';
-	const scan = repo.aiScanCredits > 0 ? chalk.dim(` (ai-scan ${fmtCredits(repo.aiScanCredits)} credits)`) : '';
-	console.log(chalk.dim(`  ${''.padEnd(41)}${String(repo.prs).padStart(6)}  `) + `${repo.repo}: ${summary || '-'}${workflows}${scan}`);
+	const reported = [
+		...AI_RUN_KINDS.filter(kind => (repo.credits?.[kind] ?? 0) > 0).map(kind => `${RUN_LABELS[kind]} ${fmtCredits(repo.credits?.[kind])}`),
+		...(repo.aiScanCredits > 0 ? [`ai-scan ${fmtCredits(repo.aiScanCredits)}`] : []),
+	];
+	const credits = reported.length > 0 ? chalk.dim(` (${reported.join(', ')} credits)`) : '';
+	console.log(chalk.dim(`  ${''.padEnd(61)}${String(repo.prs).padStart(6)}  `) + `${repo.repo}: ${summary || '-'}${workflows}${credits}`);
 }
 
 function printScanTotals(ledger: CreditLedger): void {
@@ -253,14 +273,16 @@ function printRows(rows: LedgerRow[], ledger: CreditLedger): void {
 	if (latest) {
 		console.log(`  Quota: ${chalk.bold(fmtCredits(latest.usedCredits))} of ${fmtCredits(latest.entitlementCredits)} AI Credits used ${chalk.dim(`(read ${new Date(latest.takenAt).toLocaleString()})`)}`);
 	}
-	console.log(chalk.dim('  API Δ = increase in the quota total since the previous reading; gap = API Δ minus local credits over the same days.\n'));
-	const header = `  ${'Day'.padEnd(11)}${'API Δ'.padStart(10)}${'Local'.padStart(10)}${'Gap'.padStart(10)}${'PRs'.padStart(6)}  AI runs`;
+	console.log(chalk.dim('  API Δ = increase in the quota total since the previous reading; gap = API Δ minus local credits over the same days;'));
+	console.log(chalk.dim('  reported = credits GitHub reported for agent sessions (code review) and AI scans that day; unexplained = gap minus reported.\n'));
+	const header = `  ${'Day'.padEnd(11)}${'API Δ'.padStart(10)}${'Local'.padStart(10)}${'Gap'.padStart(10)}${'Reported'.padStart(10)}${'Unexpl.'.padStart(10)}${'PRs'.padStart(6)}  AI runs`;
 	console.log(chalk.bold(header));
 	console.log(chalk.dim('  ' + '─'.repeat(header.length + 20)));
 	for (const row of rows) {
 		const span = row.spanDays && row.spanDays > 1 ? chalk.dim(` (${row.spanDays}d)`) : '';
 		const gap = row.gapCredits === undefined ? '' : fmtCredits(row.gapCredits);
-		console.log(`  ${row.day.padEnd(11)}${fmtCredits(row.apiDeltaCredits).padStart(10)}${fmtCredits(row.localCredits).padStart(10)}${chalk.yellow(gap.padStart(10))}${String(row.prs).padStart(6)}  ${runsSummary(row.runs)}${span}`);
+		const reported = fmtCredits(row.agentCredits + row.aiScanCredits);
+		console.log(`  ${row.day.padEnd(11)}${fmtCredits(row.apiDeltaCredits).padStart(10)}${fmtCredits(row.localCredits).padStart(10)}${chalk.yellow(gap.padStart(10))}${reported.padStart(10)}${chalk.yellow(fmtCredits(row.unexplainedCredits).padStart(10))}${String(row.prs).padStart(6)}  ${runsSummary(row.runs)}${span}`);
 		for (const repo of row.repos) { printRepoLine(repo); }
 	}
 	printScanTotals(ledger);

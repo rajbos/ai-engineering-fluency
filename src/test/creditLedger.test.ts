@@ -4,10 +4,12 @@ import * as assert from 'node:assert/strict';
 import {
 	addSnapshot,
 	aiScanCreditsByRepoMonth,
+	buildCreditLedgerView,
 	buildLedgerRows,
 	classifyAiWorkflow,
 	creditLedgerToCsv,
 	emptyCreditLedger,
+	keepStoredCredits,
 	mergeCollectedActivity,
 	parseAiScanUsage,
 	parseCreditLedger,
@@ -15,10 +17,14 @@ import {
 	type CreditSnapshot,
 } from '../creditLedger';
 import {
+	agentSessionKind,
 	buildRepoDays,
 	fetchAiScanUsage,
+	fetchRepoAgentCredits,
 	fetchRepoAiRuns,
 	parseQuotaSnapshot,
+	parseTaskSessionCredits,
+	retryDelayMs,
 	workflowSpendsCopilotCredits,
 	type AiRun,
 } from '../creditLedgerGithub';
@@ -211,8 +217,8 @@ test('creditLedgerToCsv writes a total row per day, then one row per repository,
 	mergeCollectedActivity(ledger, { since: '2026-12-01', localCredits: { '2026-12-02': 50 }, repos: { '=cmd/x': { '2026-12-02': { prs: 1, runs: { codeReview: 2 } } } }, aiScans: [] });
 	const lines = creditLedgerToCsv(buildLedgerRows(ledger)).split('\r\n');
 	assert.match(lines[0], /^day,repo,api_used_credits,api_delta_credits,span_days,local_credits,gap_credits,prs,runs_codeReview,/);
-	assert.equal(lines[2], '2026-12-02,*,400,300,1,50,250,1,2,0,0,0,0,0,0,0');
-	assert.equal(lines[3], `2026-12-02,'=cmd/x,,,,,,1,2,0,0,0,0,0,0,0`);
+	assert.equal(lines[2], '2026-12-02,*,400,300,1,50,250,1,2,0,0,0,0,0,0,0,0,250');
+	assert.equal(lines[3], `2026-12-02,'=cmd/x,,,,,,1,2,0,0,0,0,0,0,0,0,`);
 });
 
 test('buildRepoDays counts PRs and runs per day, own workflows by file name, and drops days before the window', () => {
@@ -284,4 +290,149 @@ test('a failed request never carries the token in its error', async () => {
 		fetchRepoAiRuns({ token, fetchFn, apiBase: 'https://api.test' }, 'o/a', '2026-12-01'),
 		(error: Error) => !error.message.includes(token) && error.message.includes('[REDACTED]'),
 	);
+});
+
+/** A ledger with readings on the 1st, 2nd and 4th, local credits, and agent-session and AI scan credits. */
+function ledgerWithReportedCredits(): ReturnType<typeof emptyCreditLedger> {
+	const ledger = emptyCreditLedger();
+	addSnapshot(ledger, snap('2026-12-01', 100));
+	addSnapshot(ledger, snap('2026-12-02', 600));
+	addSnapshot(ledger, snap('2026-12-04', 1600));
+	mergeCollectedActivity(ledger, {
+		since: '2026-12-01',
+		localCredits: { '2026-12-02': 100, '2026-12-04': 50 },
+		repos: {
+			'o/a': { '2026-12-02': { prs: 1, runs: { codeReview: 2 }, credits: { codeReview: 300 } }, '2026-12-03': { prs: 0, runs: { codeReview: 1 }, credits: { codeReview: 400.25 } } },
+			'o/b': { '2026-12-04': { prs: 2, runs: { securityAgent: 3 } } },
+		},
+		aiScans: [{ repo: 'o/b', runId: 9, day: '2026-12-04', credits: 100, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, stages: {} }],
+	});
+	return ledger;
+}
+
+test('buildLedgerRows takes reported agent and AI scan credits off the gap over the days it covers', () => {
+	const [, second, third, fourth] = buildLedgerRows(ledgerWithReportedCredits());
+	assert.equal(second.gapCredits, 400);
+	assert.equal(second.agentCredits, 300);
+	assert.deepEqual(second.credits, { codeReview: 300 });
+	assert.equal(second.unexplainedCredits, 100, '500 increase - 100 local - 300 review');
+	assert.equal(third.unexplainedCredits, undefined, 'no reading on the 3rd');
+	assert.equal(third.repos[0].agentCredits, 400.3);
+	assert.equal(fourth.gapCredits, 950);
+	assert.equal(fourth.unexplainedCredits, 449.8, '950 gap - 400.25 review on the 3rd - 100 AI scan on the 4th');
+	const csv = creditLedgerToCsv([fourth]).split('\r\n');
+	assert.match(csv[0], /,ai_scan_credits,agent_credits,unexplained_credits$/);
+	assert.match(csv[1], /,100,0,449\.8$/);
+});
+
+test('buildCreditLedgerView sums the window per repository, newest day first', () => {
+	const view = buildCreditLedgerView(ledgerWithReportedCredits(), '2026-12-04', 3);
+	assert.equal(view.sinceDay, '2026-12-02');
+	assert.equal(view.readings, 3);
+	assert.equal(view.lastReadingAt, '2026-12-04T12:00:00.000Z');
+	assert.deepEqual(view.rows.map(r => r.day), ['2026-12-04', '2026-12-03', '2026-12-02']);
+	assert.equal(view.rows[2].codeReviewRuns, 2);
+	assert.deepEqual(view.repos, [
+		{ repo: 'o/a', prs: 1, codeReviewRuns: 3, otherAiRuns: 0, agentCredits: 700.3, aiScanCredits: 0 },
+		{ repo: 'o/b', prs: 2, codeReviewRuns: 0, otherAiRuns: 3, agentCredits: 0, aiScanCredits: 100 },
+	]);
+	assert.deepEqual(view.totals, { apiDeltaCredits: 1500, localCredits: 150, gapCredits: 1350, agentCredits: 700.3, aiScanCredits: 100, unexplainedCredits: 549.8 });
+	assert.deepEqual(buildCreditLedgerView(emptyCreditLedger(), '2026-12-04', 14), { readings: 0, sinceDay: '2026-11-21', rows: [], repos: [], totals: { apiDeltaCredits: 0, localCredits: 0, gapCredits: 0, agentCredits: 0, aiScanCredits: 0, unexplainedCredits: 0 } });
+});
+
+test('agentSessionKind and parseTaskSessionCredits read the agent API fields', () => {
+	assert.equal(agentSessionKind({ agent_slug: 'copilot-pr-reviews', event_type: 'review-request' }), 'codeReview');
+	assert.equal(agentSessionKind({ agent_slug: 'copilot-developer', event_type: 'code_scanning_ai_findings' }), 'securityAgent');
+	assert.equal(agentSessionKind({ agent_slug: 'copilot-swe-agent' }), 'cloudAgent');
+	assert.equal(agentSessionKind({ agent_slug: 'copilot-developer-cli' }), 'otherAgent');
+	const credits = parseTaskSessionCredits({ sessions: [
+		{ id: 'a', usage: { amount: 510014541400, type: 'ai_credits' } },
+		{ id: 'b', usage: { credits: 2e9, type: 'ai_credits' } },
+		{ id: 'c', usage: { amount: 3, type: 'premium_requests' } },
+		{ id: 'd' },
+		{ id: 'e', usage: { amount: 0, type: 'ai_credits' } },
+	] });
+	assert.deepEqual([...credits], [['a', 510.0145414], ['b', 2]]);
+	assert.equal(parseTaskSessionCredits(null).size, 0);
+});
+
+test('fetchRepoAgentCredits reads each updated PR\'s sessions and their task usage from the Copilot API', async () => {
+	const requests: Array<{ url: string; version: string | null }> = [];
+	const routes: Record<string, unknown> = {
+		'https://api.github.com/repos/o/a/pulls?state=all&sort=updated&direction=desc&per_page=100&page=1': [
+			{ id: 101, updated_at: '2026-12-03T10:00:00Z' },
+			{ id: 102, updated_at: '2026-12-02T10:00:00Z' },
+			{ id: 103, updated_at: '2026-11-20T10:00:00Z' },
+			{ id: 104, updated_at: '2026-11-19T10:00:00Z' },
+		],
+		'https://api.githubcopilot.com/agents/sessions/resource/pull/101': { sessions: [
+			{ id: 's1', task_id: 't1', created_at: '2026-12-03T09:00:00Z', agent_slug: 'copilot-pr-reviews', event_type: 'review-request' },
+			{ id: 's2', task_id: 't2', created_at: '2026-12-03T09:30:00Z', agent_slug: 'copilot-developer', event_type: 'code_scanning_ai_findings' },
+			{ id: 's0', task_id: 't0', created_at: '2026-11-25T09:00:00Z', agent_slug: 'copilot-pr-reviews' },
+		] },
+		'https://api.githubcopilot.com/agents/sessions/resource/pull/102': { sessions: [
+			{ id: 's3', task_id: 't1', created_at: '2026-12-02T12:00:00Z', agent_slug: 'copilot-pr-reviews' },
+		] },
+		'https://api.githubcopilot.com/agents/tasks/t1': { sessions: [
+			{ id: 's1', usage: { amount: 300e9, type: 'ai_credits' } },
+			{ id: 's3', usage: { amount: 250.5e9, type: 'ai_credits' } },
+		] },
+		'https://api.githubcopilot.com/agents/tasks/t2': { sessions: [{ id: 's2' }] },
+	};
+	const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
+		const url = String(input);
+		requests.push({ url, version: new Headers(init?.headers).get('X-GitHub-Api-Version') });
+		return Object.hasOwn(routes, url) ? new Response(JSON.stringify(routes[url]), { status: 200 }) : new Response('nf', { status: 404 });
+	}) as typeof fetch;
+	const credits = await fetchRepoAgentCredits({ token: 't', fetchFn }, 'o/a', '2026-12-01');
+	assert.deepEqual(credits.map(c => [c.kind, c.day, c.credits]).sort(), [['codeReview', '2026-12-02', 250.5], ['codeReview', '2026-12-03', 300]]);
+	assert.ok(!requests.some(r => r.url.endsWith('/pull/103') || r.url.endsWith('/pull/104')), 'stops at the first PR not updated in the window');
+	assert.ok(!requests.some(r => r.url.endsWith('/tasks/t0')), 'sessions before the window are not priced');
+	assert.equal(requests.filter(r => r.url.endsWith('/tasks/t1')).length, 1, 'one task read once for both of its sessions');
+	assert.ok(requests.filter(r => r.url.startsWith('https://api.githubcopilot.com')).every(r => r.version === null), 'no REST version header to the Copilot API');
+	assert.ok(requests.filter(r => r.url.startsWith('https://api.github.com')).every(r => r.version === '2022-11-28'));
+
+	const days = buildRepoDays('o/a', [], [], '2026-12-01', [...credits, { kind: 'codeReview', day: '2026-12-03', credits: 0.04 }, { kind: 'codeReview', day: '2026-11-30', credits: 9 }]);
+	assert.deepEqual(days, { '2026-12-02': { prs: 0, runs: {}, credits: { codeReview: 250.5 } }, '2026-12-03': { prs: 0, runs: {}, credits: { codeReview: 300 } } });
+});
+
+test('a rate-limited request is retried after Retry-After or a doubling wait, then gives up', async () => {
+	const waits: number[] = [];
+	let calls = 0;
+	const statuses = [429, 503, 200];
+	const fetchFn = (async () => {
+		const status = statuses[calls++];
+		return status === 200
+			? new Response(JSON.stringify({ sessions: [] }), { status })
+			: new Response('slow down', { status, headers: calls === 1 ? { 'retry-after': '3' } : {} });
+	}) as typeof fetch;
+	const credits = await fetchRepoAgentCredits({ token: 't', fetchFn: (async (input: string | URL | Request, init?: RequestInit) => {
+		const url = String(input);
+		if (url.includes('/pulls?')) { return new Response(JSON.stringify([{ id: 1, updated_at: new Date().toISOString() }]), { status: 200 }); }
+		return fetchFn(input, init);
+	}) as typeof fetch, sleepFn: async (ms) => { waits.push(ms); } }, 'o/a', '2026-01-01');
+	assert.deepEqual(credits, []);
+	assert.deepEqual(waits, [3000, 4000], 'Retry-After first, then 2 s doubled for the second attempt');
+
+	let attempts = 0;
+	const alwaysLimited = (async () => { attempts++; return new Response('no', { status: 429 }); }) as typeof fetch;
+	await assert.rejects(fetchRepoAgentCredits({ token: 't', fetchFn: alwaysLimited, sleepFn: async () => {} }, 'o/a', '2026-01-01'), /HTTP 429/);
+	assert.equal(attempts, 5, 'the first try and four retries');
+	assert.equal(retryDelayMs(new Response('', { headers: { 'retry-after': '600' } }), 0), 60000, 'a long Retry-After is capped');
+	let notFound = 0;
+	await assert.rejects(fetchRepoAgentCredits({ token: 't', fetchFn: (async () => { notFound++; return new Response('', { status: 404 }); }) as typeof fetch, sleepFn: async () => {} }, 'o/a', '2026-01-01'), /HTTP 404/);
+	assert.equal(notFound, 1, 'other errors are not retried');
+});
+
+test('keepStoredCredits carries stored agent credits into a re-collection that could not read them', () => {
+	const ledger = ledgerWithReportedCredits();
+	const days: Record<string, import('../creditLedger').RepoDayActivity> = { '2026-12-02': { prs: 3, runs: { codeReview: 4 } } };
+	keepStoredCredits(ledger, 'o/a', '2026-12-02', days);
+	assert.deepEqual(days, {
+		'2026-12-02': { prs: 3, runs: { codeReview: 4 }, credits: { codeReview: 300 } },
+		'2026-12-03': { prs: 0, runs: {}, credits: { codeReview: 400.25 } },
+	});
+	const none: Record<string, import('../creditLedger').RepoDayActivity> = {};
+	keepStoredCredits(ledger, 'o/b', '2026-12-01', none);
+	assert.deepEqual(none, {}, 'a repository with no stored credits gets none');
 });

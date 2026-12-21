@@ -457,10 +457,11 @@ The Copilot quota API reports one number: the AI Credits used so far this billin
 
 1. Reads the quota total and stores it with a timestamp.
 2. Counts, per repository and per day, the pull requests you opened and the runs of AI workflows. Repositories you opened a PR in are included automatically. A repository's own workflow counts when its file sets `COPILOT_GITHUB_TOKEN` or runs the `@github/copilot` CLI package; add others with `--workflow`.
-3. Reads the usage block each AI security scan prints in its log, so those runs have an exact credit figure.
-4. Sums the AI Credits this machine's session logs record per day. Only exact billing data counts, never an estimate.
+3. Reads what each agent session on those repositories' pull requests cost: Copilot code review above all, also the code-scanning AI agents and the cloud agent. Every pull request updated in the window is looked up on the Copilot API (`api.githubcopilot.com`, the API GitHub's own clients use for agent sessions), and each session's AI Credits come from its agent task. Sessions the API reports no credits for (the code-scanning AI agents, so far) count as runs only.
+4. Reads the usage block each AI security scan prints in its log, so those runs have an exact credit figure.
+5. Sums the AI Credits this machine's session logs record per day. Only exact billing data counts, never an estimate.
 
-Run it once a day, for example from a scheduled task. The increase between two readings, minus the local credits for the same days, is the gap. Set that beside the day's runs, and after a week or two you can see which kind of run moves it.
+Run it once a day, for example from a scheduled task. The increase between two readings, minus the local credits for the same days, is the gap. What GitHub reported for agent sessions and AI scans on those days is the **reported** part of it; the rest is **unexplained**: usage nothing reported a cost for, such as workflows that run the Copilot CLI with your token, or github.com chat. Set that beside the day's runs, and after a week or two you can see which kind of run moves it. The VS Code extension shows the last 14 days of the ledger on Usage Analysis → GitHub → Billing.
 
 ```bash
 ai-engineering-fluency credit-ledger                       # Take a reading, collect the last 14 days, save, print
@@ -475,10 +476,12 @@ ai-engineering-fluency credit-ledger --show --csv out.csv  # Print and export wh
 - `--workflow <file>` — count runs of this workflow file as AI runs, in every repository (repeatable).
 - `--show` — print the stored ledger without reading the quota, GitHub or local logs.
 - `--no-local` — skip reading local session logs and keep the stored local credits.
-- `--csv <file>` — also write the rows as CSV (`-` for stdout): one `*` row per day with the quota increase, local credits and gap, then one row per repository.
+- `--csv <file>` — also write the rows as CSV (`-` for stdout): one `*` row per day with the quota increase, local credits, gap, reported agent and AI scan credits and the unexplained rest, then one row per repository.
 - `--json` — `{ rows, aiScansByRepoMonth, snapshots, warnings }`.
 
-A day's increase is measured from the previous reading, so it is only as fine as your readings. With one run a day it means "since yesterday's run", not midnight to midnight. GitHub can also bill a run some time after it finishes. A row that covers several days because readings were missed shows how many (`(3d)`). A lower total than the previous reading means the quota reset, and everything used since counts.
+A day's increase is measured from the previous reading, so it is only as fine as your readings. With one run a day it means "since yesterday's run", not midnight to midnight. GitHub can also bill a run some time after it finishes. A row that covers several days because readings were missed shows how many (`(3d)`). A lower total than the previous reading means the quota reset, and everything used since counts. Agent-session and AI scan credits count on the day the session or scan started, so a day whose work ran past the reading can show a negative unexplained figure that the next day makes up.
+
+Agent sessions take one request per updated pull request and one per agent task. When GitHub rate-limits them, the command waits and retries (honouring `Retry-After`); if a repository still cannot be read, it keeps the credits stored for it and prints a warning.
 
 The command needs a github.com token: `GH_TOKEN` / `GITHUB_TOKEN`, else the GitHub CLI's (`gh auth token`). It only reads from GitHub. The ledger is saved in `~/.ai-engineering-fluency/credit-ledger.json`.
 
@@ -734,7 +737,7 @@ The CLI writes these files under `~/.ai-engineering-fluency/`. Versions before t
 | `cli-cache.json` | Parsed per-file results, keyed on file path and modification time, so unchanged files are not re-parsed. Holds at most 20,000 entries. Saved every 30 seconds during a long run and when the CLI is stopped with Ctrl+C or `SIGTERM`, so an interrupted run keeps its progress. | Until the file changes. Discarded automatically when a new CLI version changes the cache format. |
 | `search-index.json` | The `query` command's inverted index over session message text (session file, editor, repo, timestamp, role, text, model per message). Re-indexed incrementally: only new or changed session files are re-parsed. Keeps at most the 5,000 most recently active sessions (recency cap), so the file stays bounded on machines with years of history. | Until the file changes. Rebuilt automatically when the index format version changes; `--reindex` forces a rebuild. |
 | `cli-config.json` | The CLI's own settings (see [Configuration](#configuration)) — today the `budget` block. Written only by `budget set` / `budget clear`. | Until you change it. |
-| `credit-ledger.json` | The [`credit-ledger`](#credit-ledger--ai-credit-gap-ledger) history: Copilot quota readings, per-day local AI Credits, per-repository PR and AI-run counts, and AI security scan usage. Cannot be rebuilt: older quota readings and run history are not available again. | Until you delete it. |
+| `credit-ledger.json` | The [`credit-ledger`](#credit-ledger--ai-credit-gap-ledger) history: Copilot quota readings, per-day local AI Credits, per-repository PR and AI-run counts with the credits GitHub reported for agent sessions, and AI security scan usage. Cannot be rebuilt: older quota readings and run history are not available again. | Until you delete it. |
 | `omp-segment-cache.json` | Last `segment` output, including the `budget` state. Once older than `--ttl`, it is still printed while one background process refreshes it. | `--ttl` minutes (default 5). |
 | `omp-segment-refresh.lock` | ID of the process refreshing the `segment` output, so other terminals don't start a second scan. | Removed when that refresh ends; taken over if its process has exited. |
 
@@ -854,7 +857,7 @@ Every session file is parsed once; later runs only re-parse files that changed.
 - Everything runs locally. The CLI reads session files from your disk and writes only its [cache files](#cache-files).
 - `query` searches a 100% local index (`search-index.json`): queries never leave your machine and the index is never added to any upload or sharing payload.
 - Nothing is uploaded. The only network call is `memory-files --server` (and `--repo` / `--promote`), which takes your github.com token from the GitHub CLI (`gh auth token`) and reads the repository's Copilot memories from `api.githubcopilot.com`. It is read-only.
-- `credit-ledger` also calls GitHub, read-only, with your github.com token (`GH_TOKEN` / `GITHUB_TOKEN`, else `gh auth token`). It reads your Copilot quota, the pull requests you opened, workflow runs and workflow files, and AI security scan logs from `api.github.com`, and saves the counts locally.
+- `credit-ledger` also calls GitHub, read-only, with your github.com token (`GH_TOKEN` / `GITHUB_TOKEN`, else `gh auth token`). It reads your Copilot quota, the pull requests you opened, workflow runs and workflow files, and AI security scan logs from `api.github.com`, and your agent sessions on those repositories' pull requests and their tasks' usage from `api.githubcopilot.com`, and saves the counts and credit totals locally.
 - [`serve`](#serve--local-http-api) exposes the same local data over a localhost HTTP API: loopback-only by default, a bearer token required on every request, no CORS headers, and read-only — its only mutating endpoint (`POST /refresh`) re-parses local files. It never uploads anything either.
 - `memory-files` reads local memory files' metadata only, never their content.
 - `skill-suggestions` prints the first prompt of your sessions in its text report. Its `--json` output leaves prompt text, the keywords taken from it and session titles out unless you pass `--include-prompts`, and `usage-analysis --json` only includes them with `--repeated-tasks`.

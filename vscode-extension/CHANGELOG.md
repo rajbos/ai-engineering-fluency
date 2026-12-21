@@ -5,6 +5,7 @@ All notable changes to the VS Code extension will be documented in this file.
 ## [Unreleased]
 
 ### Features
+- Usage Analysis → GitHub → Billing has a **Daily gap ledger**: the last 14 days of the CLI's `credit-ledger` history. Per day it shows the quota increase, what this machine's sessions used, the gap, how much of it GitHub reported for Copilot code review, other agent sessions and AI security scans, and what is left unexplained; per repository the PRs, reviews, other AI runs and reported credits. Without a ledger it shows the command that starts one. The extension only reads the ledger
 - Usage Analysis → Coaching → Insights: a new **Copilot projects** section lists each GitHub Copilot app project with its active days, turns, tokens, cost, automatic context compactions, context fill, number of child sessions, what the children cost, and a link to the child session you worked on last
 - Usage Analysis → Insights → **Scheduled automations** now lists the GitHub Copilot app's current automations (the scheduled prompts a project runs in one long-lived session), with their owning project, schedule, last run and its reply, and what the session they run in has cost so far, with a button to open it
 - Chart → **By Model** has a new **Model / Family** toggle. **Family** puts every release of a model line in one series (for example Claude Opus 4.6 and 4.7 together as **Claude Opus**, Gemini 2.5 Pro and 3.1 Pro as **Gemini Pro**) for tokens, cost and sessions. The toggle is also in the Copilot app canvas and every host that shows the chart

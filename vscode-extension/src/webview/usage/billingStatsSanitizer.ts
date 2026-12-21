@@ -9,6 +9,8 @@
  * and never copied them, so the whole billing-coverage section silently disappeared.
  */
 
+import { sanitizeCreditLedgerView, type CreditLedgerView } from './creditLedgerSection';
+
 /** Copilot API quota balance snapshot shown in the usage panel's billing coverage section. */
 export type CopilotApiBalance = {
 	/** Monthly budget in USD (entitlement / 100). */
@@ -42,6 +44,8 @@ export interface BillingStatsFields {
 	monthBillingGroupCosts?: Record<string, number> | null;
 	/** The part of this month's GitHub Copilot cost that came from cloud-agent tasks (0/absent when none). */
 	monthCloudAgentCostUsd?: number | null;
+	/** The CLI's daily AI Credit gap ledger (creditLedgerSection.ts). */
+	creditLedger?: CreditLedgerView | null;
 }
 
 function finiteNumber(value: unknown): number {
@@ -124,4 +128,7 @@ export function applyBillingFields(target: BillingStatsFields, raw: unknown): vo
 	if (typeof r.monthCloudAgentCostUsd === 'number' && Number.isFinite(r.monthCloudAgentCostUsd) && r.monthCloudAgentCostUsd > 0) {
 		target.monthCloudAgentCostUsd = r.monthCloudAgentCostUsd;
 	}
+	// Only a host that reads the ledger sends the field (null when there is none, which must
+	// clear the card on refresh); without it the card stays hidden rather than offering a hint.
+	if (Object.hasOwn(r, 'creditLedger')) { target.creditLedger = sanitizeCreditLedgerView(r.creditLedger); }
 }

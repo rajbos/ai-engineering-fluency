@@ -70,6 +70,7 @@ import { shouldListAccountBudgets } from '../../githubAccountBudgets';
 import { applyBillingFields, sanitizeAccountBudgets, sanitizeCopilotApiBalance, type AccountBudgetView, type CopilotApiBalance } from './billingStatsSanitizer';
 import { accountBudgetsHtml } from '../shared/accountBudgets';
 import { BILLING_DETAILS_BUTTON_ID, billingDetailsLinkHtml, billingOtherSessionsCostUsd, billingTabBodyHtml } from './billingCoverage';
+import { creditLedgerSectionHtml, type CreditLedgerView } from './creditLedgerSection';
 import { githubConnectionBarHtml, installGitHubConnectionBarHandlers, updateGitHubConnectionBars } from '../shared/githubConnectionBar';
 import { type GitHubConnectionState, sanitizeGitHubConnectionState } from '../../githubConnectionState';
 import { type ContextRefRow } from './contextRefRows';
@@ -251,6 +252,8 @@ type UsageAnalysisStats = {
 	monthBillingGroupCosts?: Record<string, number> | null;
 	/** Part of this month's GitHub Copilot cost (in `monthBillingGroupCosts`) that came from cloud-agent tasks. */
 	monthCloudAgentCostUsd?: number | null;
+	/** The CLI's daily AI Credit gap ledger, when one is stored (extension host only). */
+	creditLedger?: CreditLedgerView | null;
 	/**
 	 * How many Claude Desktop sessions have a transcript this machine can actually read. Drives the
 	 * note explaining why Claude Desktop's own session list is longer than this table. Null/absent
@@ -393,7 +396,7 @@ type InitialUsageData = UsageAnalysisStats & { customizationMatrix?: WorkspaceCu
  *  - every shared field's value, as the builder types it, is accepted by this view's type.
  */
 /** Fields this view reads that hosts add on top of the shared payload (extension-only today). */
-type UsageHostExtraField = 'serverMemoriesAnalysis' | 'sessionColumnSettings' | 'copilotApiBalance' | 'accountBudgets' | 'monthBillingGroupCosts' | 'monthCloudAgentCostUsd' | 'optimizationBacklog' | 'statsLoading';
+type UsageHostExtraField = 'serverMemoriesAnalysis' | 'sessionColumnSettings' | 'copilotApiBalance' | 'accountBudgets' | 'monthBillingGroupCosts' | 'monthCloudAgentCostUsd' | 'creditLedger' | 'optimizationBacklog' | 'statsLoading';
 type UsageFieldsMissingFromView = Exclude<keyof UsageAnalysisViewData, keyof UsageAnalysisStats>;
 type UsageFieldsNotFromBuilder = Exclude<keyof UsageAnalysisStats, keyof UsageAnalysisViewData | UsageHostExtraField>;
 type UsageFieldsWithIncompatibleTypes = {
@@ -4518,6 +4521,7 @@ function buildBillingComparisonSectionHtml(stats: UsageAnalysisStats): string {
 			${apiHtml}
 			<div id="account-budgets">${accountsHtml}</div>
 			${deltaHtml}
+			${creditLedgerSectionHtml(stats.creditLedger)}
 			${billingDetailsLinkHtml()}
 		</div>`;
 }
