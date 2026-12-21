@@ -6,7 +6,7 @@
   "publisher": "RobBos",
   "icon": "assets/logo.png",
   "engines": {
-    "vscode": "^1.144.0"
+    "vscode": "^1.145.0"
   },
   "repository": {
     "type": "git",
@@ -761,7 +761,7 @@
     "@types/node": "26.6.12",
     "@types/sql.js": "1.16.1",
     "@types/three": "^0.187.0",
-    "@types/vscode": "1.144.0",
+    "@types/vscode": "1.145.0",
     "@typescript-eslint/eslint-plugin": "^8.75.0",
     "@typescript-eslint/parser": "^8.75.0",
     "@vscode/codicons": "0.0.45",
