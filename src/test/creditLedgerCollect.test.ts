@@ -86,6 +86,25 @@ test('withCreditLedgerLock: one holder at a time, released after, a stale lock i
 	}
 });
 
+test('withCreditLedgerLock keeps the lock fresh while a long run holds it, so it never looks stale', async () => {
+	const dir = tempDir();
+	try {
+		const file = path.join(dir, 'credit-ledger.json');
+		let clock = Date.now();
+		const result = await withCreditLedgerLock(file, async () => {
+			const before = fs.statSync(`${file}.lock`).mtimeMs;
+			clock += CREDIT_LEDGER_LOCK_STALE_MS * 2; // the run outlasts the stale timeout
+			await new Promise(resolve => setTimeout(resolve, 60));
+			assert.ok(fs.statSync(`${file}.lock`).mtimeMs > before + CREDIT_LEDGER_LOCK_STALE_MS, 'refreshed');
+			assert.deepEqual(await withCreditLedgerLock(file, async () => 'second', () => clock), { locked: false }, 'a second writer still waits');
+			return 'first';
+		}, () => clock, 10);
+		assert.deepEqual(result, { locked: true, value: 'first' });
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
 test('collectCreditLedger without an activity token takes the reading and local credits, and keeps stored activity', async () => {
 	const ledger = ledgerWithReadings('2026-12-20');
 	ledger.days['2026-12-20'] = { localCredits: 5, repos: { 'o/a': { prs: 1, runs: { codeReview: 2 } } } };

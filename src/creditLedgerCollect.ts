@@ -213,14 +213,18 @@ export async function saveCreditLedgerFile(filePath: string, ledger: CreditLedge
 	}
 }
 
-/** A lock older than this belongs to a run that died: a full collection takes minutes, not this long. */
+/**
+ * A lock untouched for this long belongs to a run that died: the holder refreshes it every
+ * {@link CREDIT_LEDGER_LOCK_HEARTBEAT_MS}, however long its run takes.
+ */
 export const CREDIT_LEDGER_LOCK_STALE_MS = 30 * 60 * 1000;
+export const CREDIT_LEDGER_LOCK_HEARTBEAT_MS = 60 * 1000;
 
 /**
  * Runs `fn` while holding `<ledger>.lock`, created exclusively. Resolves `{ locked: false }`
  * without running it when another run holds a lock that is not stale. A stale lock is removed.
  */
-export async function withCreditLedgerLock<T>(filePath: string, fn: () => Promise<T>, now: () => number = Date.now): Promise<{ locked: true; value: T } | { locked: false }> {
+export async function withCreditLedgerLock<T>(filePath: string, fn: () => Promise<T>, now: () => number = Date.now, heartbeatMs: number = CREDIT_LEDGER_LOCK_HEARTBEAT_MS): Promise<{ locked: true; value: T } | { locked: false }> {
 	const lockPath = `${filePath}.lock`;
 	await fs.promises.mkdir(path.dirname(lockPath), { recursive: true, mode: 0o700 });
 	let handle: fs.promises.FileHandle;
@@ -237,11 +241,22 @@ export async function withCreditLedgerLock<T>(filePath: string, fn: () => Promis
 			return { locked: false }; // another run took it in between
 		}
 	}
+	// While the run lasts, keep the lock fresh, so a long run (rate-limit waits) never looks stale
+	// to a second writer: only a holder that died stops touching it.
+	const heartbeat = setInterval(() => {
+		const at = new Date(now());
+		void fs.promises.utimes(lockPath, at, at).catch(() => undefined);
+	}, heartbeatMs);
+	heartbeat.unref?.();
 	try {
-		await handle.writeFile(String(process.pid));
-		await handle.close();
+		try {
+			await handle.writeFile(String(process.pid));
+		} finally {
+			await handle.close();
+		}
 		return { locked: true, value: await fn() };
 	} finally {
+		clearInterval(heartbeat);
 		await fs.promises.rm(lockPath, { force: true });
 	}
 }
