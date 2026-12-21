@@ -19,7 +19,7 @@ import {
  * block (.github/workflows/scripts/copilot-usage-block.mjs). To add one, make its job run that
  * script after the model step, then add its file name here.
  */
-export const DEFAULT_WORKFLOWS: readonly string[] = ['pr-risk-review.yml'];
+export const DEFAULT_WORKFLOWS: readonly string[] = ['pr-risk-review.yml', 'mutation-benchmark.yml', 'skills-eval.yml'];
 
 /** Runs read at the same time; GitHub's secondary rate limits push back on bursts. */
 const CONCURRENCY = 3;

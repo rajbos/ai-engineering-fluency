@@ -29,6 +29,7 @@ on:
       - .github/workflows/scripts/skills-eval-issue.mjs
       - .github/workflows/scripts/skills-eval-issue.test.mjs
       - .github/workflows/scripts/skills-eval.test.mjs
+      - .github/workflows/scripts/copilot-usage-block.mjs
 
 permissions:
   contents: read
@@ -90,7 +91,22 @@ jobs:
           COPILOT_MODEL: ${{ inputs.model || '' }}
           SKILLS_ROOT: .github/skills
           EVAL_WORKSPACE: ./agent-skills-workspace
-        run: node .github/workflows/scripts/skills-eval.mjs
+          COPILOT_USAGE_DIR: ${{ runner.temp }}/copilot-usage
+        # The sed stops anything the eval prints (the SDK or model text) from
+        # forging the "Copilot usage:" block the next step prints; pipefail
+        # keeps the eval's own exit status.
+        run: |
+          set -euo pipefail
+          node .github/workflows/scripts/skills-eval.mjs 2>&1 | sed 's/Copilot usage/Copilot_usage/g'
+
+      # Exact AI Credits of every Copilot CLI call the eval made, in the block
+      # the ai-workflow-credits skill reads back from this job's log.
+      - name: Report the Copilot AI Credit usage
+        if: always()
+        continue-on-error: true
+        env:
+          USAGE_DIR: ${{ runner.temp }}/copilot-usage
+        run: node .github/workflows/scripts/copilot-usage-block.mjs --copilot-home "$USAGE_DIR" --summary "$GITHUB_STEP_SUMMARY"
 
       - name: Upload eval workspace (raw prompts, outputs and gradings)
         id: upload-workspace

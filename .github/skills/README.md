@@ -16,7 +16,7 @@ Agent Skills are directories containing a `SKILL.md` file and optional supportin
 
 ### ai-workflow-credits
 
-**Purpose**: Report the exact AI Credits this repository's own AI workflows (pr-risk-review first) spent in a month, from the usage block each run prints.
+**Purpose**: Report the exact AI Credits this repository's own AI workflows (pr-risk-review, mutation-benchmark, skills-eval) spent in a month, from the usage block each run prints.
 
 **Use this skill when:**
 - Asking what the repo's AI workflows cost, per run or per month

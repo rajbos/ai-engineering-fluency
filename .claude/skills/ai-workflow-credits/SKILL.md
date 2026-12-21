@@ -1,6 +1,6 @@
 ---
 name: ai-workflow-credits
-description: Report how many GitHub Copilot AI Credits (AIC) this repository's own AI workflows spent in a month — pr-risk-review first, with mutation-benchmark and skills-eval easy to add — from the exact usage block each run prints. Lists the runs, reads each run's reported usage, and prints per-run and total AI Credits, the average per run and the most expensive runs. Use when asked what the repo's AI workflows cost, why "unexplained" AI Credits show up in the credit ledger, or how much the PR risk review spends per PR.
+description: Report how many GitHub Copilot AI Credits (AIC) this repository's own AI workflows spent in a month (pr-risk-review, mutation-benchmark and skills-eval) from the exact usage block each run prints. Lists the runs, reads each run's reported usage, and prints per-run and total AI Credits, the average per run and the most expensive runs. Use when asked what the repo's AI workflows cost, why "unexplained" AI Credits show up in the credit ledger, or how much the PR risk review, the daily mutation run or the weekly skills eval spends per run.
 ---
 
 # AI Workflow Credits
@@ -14,7 +14,9 @@ in the job log, so this skill can total it on demand from your machine.
 After the model step, `.github/workflows/scripts/copilot-usage-block.mjs` reads the
 Copilot CLI's own session log (`~/.copilot/session-state/*/events.jsonl`: one
 `session.usage_record` event per model call, with `copilotUsage.totalNanoAiu`) and prints
-the block GitHub's AI security scan prints:
+the block GitHub's AI security scan prints. Skills-eval gives every Copilot call its own
+temporary home, so `skills-eval.mjs` copies each call's session log to
+`$COPILOT_USAGE_DIR` first and the block covers every call of the run:
 
 ```
 Copilot usage:
@@ -55,8 +57,9 @@ minutes; progress goes to stderr.
 
 - **N run(s), M with a usage block**: only runs that printed a block are counted.
 - **No usage block**: the run predates usage reporting, the gate skipped the review (for
-  example a draft PR or an unknown contributor), the GH_PAT check failed, or the model
-  step ended before the CLI wrote a session log. These are not errors and are not
+  example a draft PR or an unknown contributor), the mutation run had no changes to test
+  or ran off the default branch (its Copilot step runs only on main), the GH_PAT check
+  failed, or the model step ended before the CLI wrote a session log. These are not errors and are not
   counted.
 - **Could not be read (HTTP 404/410)**: the log was deleted or has expired (GitHub keeps
   logs 90 days by default).
