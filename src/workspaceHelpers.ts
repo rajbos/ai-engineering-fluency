@@ -25,7 +25,8 @@ import {
 } from './utils/pathUtils';
 import { withErrorRecoverySync } from './utils/errors';
 import { isGuidMcpTool, lookupMcpServerName, lookupMcpServerNameFromTool } from './utils/toolUtils';
-import { isCopilotAppClientName } from './copilotCliStore';
+import { getCopilotWorkspaceClientName, isCopilotAppClientName, isJetBrainsCopilotClientName } from './copilotCliStore';
+import { readSmallMetadataFile, readSmallMetadataFileSync } from './utils/safeFileRead';
 import { isCustomAgentFile } from './agentUsage';
 import { isLocalProbePath, isLocalProbeTarget, resolveLocalGitdirPointer } from './localProbePath';
 
@@ -1177,6 +1178,7 @@ function editorVariantKind(filePath: string): 'claude' | 'vibe' | undefined {
  * `mtimeMs` changes, so it is picked up when it gains one.
  */
 export async function primeSessionEditorVariant(filePath: string, mtimeMs: number): Promise<void> {
+	await primeJetBrainsCopilotSession(filePath);
 	if (claudeCodeVariantCache.has(filePath) || vibeSessionVariantCache.has(filePath)) { return; }
 	if (editorVariantUnmarkedAt.get(filePath) === mtimeMs) { return; }
 	const kind = editorVariantKind(filePath);
@@ -1463,9 +1465,10 @@ export function getEditorTypeFromPath(filePath: string, isOpenCodeSessionFile?: 
 	// Eclipse Copilot conversations live in the workspace metadata; check before
 	// the generic VS Code match (the path can pass through a 'code' folder).
 	if (lowerPath.includes('com.microsoft.copilot.eclipse')) { return 'Eclipse'; }
-	return detectToolEditorFromPath(filePath, lowerPath, isOpenCodeSessionFile) ??
+	const label = detectToolEditorFromPath(filePath, lowerPath, isOpenCodeSessionFile) ??
 		detectVSCodeVariantFromPath(lowerPath) ??
 		'Unknown';
+	return label === 'Copilot CLI' && isJetBrainsCopilotSessionFile(filePath) ? 'JetBrains' : label;
 }
 
 /**
@@ -1497,12 +1500,86 @@ export const SYNCED_INTERACTION_MODE_LABELS: Readonly<Record<string, string>> = 
  *  - 'Claude (VS Code)' — a Claude Code session embedded in VS Code, i.e. the generic
  *    'Claude Code' bucket `detectClaudeCodeEditorVariant` returns for any entrypoint other
  *    than the standalone desktop app or the terminal CLI.
+ * JetBrains runtime clients retain their runtime interaction-mode accounting.
  * Leaves every other editor label untouched.
  */
-export function refineEditorLabelForInteractionModeSplit(filePath: string, baseLabel: string): string {
+export function refineEditorLabelForInteractionModeSplit(filePath: string, baseLabel: string, warn?: (message: string) => void): string {
 	if (baseLabel === 'Claude Code' || baseLabel === CLAUDE_CODE_VSCODE_LABEL) { return SYNCED_INTERACTION_MODE_LABELS.claudeVsCode; }
-	if (baseLabel === 'Copilot CLI' && isCopilotAppSessionFile(filePath)) { return SYNCED_INTERACTION_MODE_LABELS.cliApp; }
+	if (baseLabel === 'Copilot CLI' && isJetBrainsCopilotSessionFile(filePath)) { return 'JetBrains'; }
+	if (baseLabel === 'Copilot CLI' && isCopilotAppSessionFile(filePath, warn)) { return SYNCED_INTERACTION_MODE_LABELS.cliApp; }
 	return baseLabel;
+}
+
+/** Async variant for hosts that must not perform metadata I/O on their main thread. */
+export async function refineEditorLabelForInteractionModeSplitAsync(filePath: string, baseLabel: string): Promise<string> {
+	if (baseLabel !== 'Copilot CLI') { return refineEditorLabelForInteractionModeSplit(filePath, baseLabel); }
+	const metadataPath = copilotSessionWorkspaceYamlPath(filePath);
+	if (!metadataPath) { return baseLabel; }
+	const content = await readSmallMetadataFile(metadataPath, 'workspaceHelpers');
+	if (jetBrainsCopilotMetadataPath(filePath)) { rememberJetBrainsCopilotMetadata(metadataPath, content); }
+	if (isJetBrainsCopilotSessionFile(filePath)) { return 'JetBrains'; }
+	return content !== undefined && isCopilotAppWorkspaceYaml(content) ? SYNCED_INTERACTION_MODE_LABELS.cliApp : baseLabel;
+}
+
+/**
+ * Attribute a runtime session from its own metadata, not a separate IDE conversation ID.
+ * Metadata is refreshed independently of the event log's mtime.
+ */
+const jetBrainsCopilotMetadata = new Set<string>();
+
+function jetBrainsCopilotMetadataPath(filePath: string): string | undefined {
+	if (detectCopilotFamilyFromPath(normalizePathForComparison(filePath)) !== 'Copilot CLI') { return undefined; }
+	return copilotSessionWorkspaceYamlPath(filePath);
+}
+
+function isValidCopilotVirtualId(filePath: string): boolean {
+	const marker = 'session-store.db#';
+	const markerIndex = filePath.indexOf(marker);
+	const virtualId = markerIndex === -1 ? undefined : filePath.substring(markerIndex + marker.length);
+	return virtualId === undefined || (!!virtualId && virtualId !== '.' && virtualId !== '..' && !/[/\\]/.test(virtualId));
+}
+
+function rememberJetBrainsCopilotMetadata(metadataPath: string, content: string | undefined): boolean | undefined {
+	if (content === undefined) { return undefined; }
+	const clientName = getCopilotWorkspaceClientName(content);
+	if (!clientName) { return undefined; }
+	const isJetBrains = isJetBrainsCopilotClientName(clientName);
+	setJetBrainsCopilotMetadata(metadataPath, isJetBrains);
+	return isJetBrains;
+}
+
+function setJetBrainsCopilotMetadata(metadataPath: string, isJetBrains: boolean): void {
+	if (!isJetBrains) { jetBrainsCopilotMetadata.delete(metadataPath); return; }
+	if (jetBrainsCopilotMetadata.size >= CLAUDE_CODE_VARIANT_CACHE_MAX) { jetBrainsCopilotMetadata.clear(); }
+	jetBrainsCopilotMetadata.add(metadataPath);
+}
+
+export async function primeJetBrainsCopilotSession(filePath: string, warn?: (message: string) => void): Promise<boolean | undefined> {
+	const metadataPath = jetBrainsCopilotMetadataPath(filePath);
+	if (!metadataPath) { return undefined; }
+	const content = await readSmallMetadataFile(metadataPath, 'workspaceHelpers', warn);
+	return rememberJetBrainsCopilotMetadata(metadataPath, content);
+}
+
+/** Propagates an already verified origin to a separate analysis worker. */
+export function noteJetBrainsCopilotSession(filePath: string, isJetBrains: boolean): void {
+	const metadataPath = jetBrainsCopilotMetadataPath(filePath);
+	if (!metadataPath) { return; }
+	setJetBrainsCopilotMetadata(metadataPath, isJetBrains);
+}
+
+/** Memory-only lookup for callers on the extension host. */
+export function isJetBrainsCopilotSessionFile(filePath: string): boolean {
+	const metadataPath = jetBrainsCopilotMetadataPath(filePath);
+	return metadataPath !== undefined && jetBrainsCopilotMetadata.has(metadataPath);
+}
+
+/** Synchronous compatibility for CLI consumers that request a label for a path directly. */
+export function isJetBrainsCopilotSessionFileSync(filePath: string, warn?: (message: string) => void): boolean {
+	const metadataPath = jetBrainsCopilotMetadataPath(filePath);
+	if (!metadataPath) { return false; }
+	rememberJetBrainsCopilotMetadata(metadataPath, readSmallMetadataFileSync(metadataPath, 'workspaceHelpers', warn));
+	return jetBrainsCopilotMetadata.has(metadataPath);
 }
 
 /**
@@ -1517,18 +1594,20 @@ export function refineEditorLabelForInteractionModeSplit(filePath: string, baseL
  *    `<copilot home>/session-state/<uuid>/workspace.yaml`, the same file the Copilot CLI
  *    adapter's discovery reads for these sessions.
  */
-export function isCopilotAppSessionFile(filePath: string): boolean {
-	try {
-		const content = fs.readFileSync(copilotSessionWorkspaceYamlPath(filePath), 'utf8');
-		const clientMatch = content.match(/^client_name:\s*(.+)$/m);
-		return !!clientMatch && isCopilotAppClientName(clientMatch[1].trim());
-	} catch {
-		return false;
-	}
+export function isCopilotAppSessionFile(filePath: string, warn?: (message: string) => void): boolean {
+	const metadataPath = copilotSessionWorkspaceYamlPath(filePath);
+	if (!metadataPath) { return false; }
+	const content = readSmallMetadataFileSync(metadataPath, 'workspaceHelpers', warn);
+	return content !== undefined && isCopilotAppWorkspaceYaml(content);
+}
+
+function isCopilotAppWorkspaceYaml(content: string): boolean {
+	return isCopilotAppClientName(getCopilotWorkspaceClientName(content));
 }
 
 /** The `workspace.yaml` holding a Copilot CLI session's metadata, for either session path shape. */
-function copilotSessionWorkspaceYamlPath(filePath: string): string {
+function copilotSessionWorkspaceYamlPath(filePath: string): string | undefined {
+	if (!isValidCopilotVirtualId(filePath)) { return undefined; }
 	const marker = 'session-store.db#';
 	const idx = filePath.indexOf(marker);
 	if (idx === -1) { return path.join(path.dirname(filePath), 'workspace.yaml'); }
@@ -1568,7 +1647,8 @@ export function detectEditorSource(filePath: string, isOpenCodeSessionFile?: (p:
 	if (lowerPath.includes('com.microsoft.copilot.eclipse')) { return 'Eclipse'; }
 	// Delegate to the shared tool-editor detector (handles JetBrains, Copilot CLI, OpenCode,
 	// Crush, Pi, Continue, Claude, Vibe, Antigravity, Gemini CLI).
-	return detectToolEditorFromPath(filePath, lowerPath, isOpenCodeSessionFile) ??
-		detectIDEEditorSource(lowerPath) ?? 'Unknown';
+	const toolEditor = detectToolEditorFromPath(filePath, lowerPath, isOpenCodeSessionFile);
+	if (toolEditor === 'Copilot CLI' && isJetBrainsCopilotSessionFile(filePath)) { return 'JetBrains'; }
+	return toolEditor ?? detectIDEEditorSource(lowerPath) ?? 'Unknown';
 }
 

@@ -14,6 +14,7 @@
 		"paths": {
 			"vscode": ["./node_modules/@types/vscode/index.d.ts"],
 			"@msgpack/msgpack": ["./node_modules/@msgpack/msgpack/dist.esm/index.d.ts"],
+			"yaml": ["./node_modules/yaml/dist/index.d.ts"],
 			"tslib": ["./node_modules/tslib/tslib.d.ts"]
 		},
 		"resolveJsonModule": true,  /* Enable importing .json files */

@@ -79,6 +79,16 @@ test('CopilotCliAdapter.getSessionKinds: a session discovery put in both the Sco
     assert.ok((worker as unknown as { _appSessionIds: Set<string> })._appSessionIds.has(id));
 });
 
+test('CopilotCliAdapter forwards verified JetBrains origin to worker lookups', () => {
+    const worker = new CopilotCliAdapter();
+    const file = path.join(os.homedir(), '.copilot', 'session-state', 'worker-jetbrains-test', 'events.jsonl');
+    worker.noteSessionKinds(file, ['jetbrains']);
+    assert.equal(worker.getDisplayNameForDiscoveredPath(file), 'JetBrains');
+    assert.deepEqual(worker.getSessionKinds(file), ['jetbrains']);
+    worker.noteSessionKinds(file, []);
+    assert.equal(worker.getDisplayNameForDiscoveredPath(file), undefined);
+});
+
 test('CopilotCliAdapter.getDisplayNameForDiscoveredPath: returns Scout label for tracked UUID, undefined otherwise', () => {
     const scoutUuid = '33333333-3333-3333-3333-333333333333';
     const eventsPath = path.join(os.homedir(), '.copilot', 'session-state', scoutUuid, 'events.jsonl');

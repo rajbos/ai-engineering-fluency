@@ -516,7 +516,8 @@ test('detectClaudeCodeEditorVariant: scans past null / entrypoint-less lines and
 });
 
 test('refineEditorLabelForInteractionModeSplit: client_name must start its line and match exactly after trimming', () => {
-	withTmp(dir => {
+	const dir = fs.mkdtempSync(path.join(process.cwd(), 'wh-copilot-app-'));
+	try {
 		const events = path.join(dir, 'session-state', 'abc', 'events.jsonl');
 		const yaml = path.join(dir, 'session-state', 'abc', 'workspace.yaml');
 		write(events);
@@ -532,5 +533,5 @@ test('refineEditorLabelForInteractionModeSplit: client_name must start its line 
 		assert.equal(refineEditorLabelForInteractionModeSplit(events, 'Copilot CLI'), 'Copilot CLI');
 		assert.equal(refineEditorLabelForInteractionModeSplit(events, 'Claude Code'), 'Claude (VS Code)');
 		assert.equal(refineEditorLabelForInteractionModeSplit(events, 'Cursor'), 'Cursor');
-	});
+	} finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

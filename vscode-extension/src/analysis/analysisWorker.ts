@@ -109,7 +109,7 @@ async function handleRequest(request: AnalysisRequest): Promise<AnalysisResponse
 
 /** This registry never ran discovery, so tell it what the host's discovery learned about this session. */
 function noteCopilotCliKinds(request: AnalysisRequest): void {
-	if ((request.op === 'analyze' || request.op === 'details') && request.copilotCliKinds?.length) {
+	if ((request.op === 'analyze' || request.op === 'details') && request.copilotCliKinds) {
 		copilotCliAdapter?.noteSessionKinds(request.path, request.copilotCliKinds);
 	}
 }

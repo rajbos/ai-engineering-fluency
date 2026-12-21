@@ -2953,6 +2953,22 @@ test('l10n: Antigravity token-count note resolves in English and zh-cn', () => {
 	}
 });
 
+test('l10n: JetBrains token notes resolve in English and zh-cn', () => {
+	try {
+		mock.setLanguage('en');
+		assert.equal(t('editor.jetbrains.tokenNote'), 'JetBrains partition logs provide text-based estimates, including thinking text when available. Actual API token counts are not stored.');
+		assert.equal(t('editor.jetbrains.tokenNoteSub'), 'Estimated from session text (no API counts)');
+		assert.equal(t('logviewer.turn.jetbrainsTokenNote'), 'JetBrains partition log: estimated from session text; actual API counts are not stored.');
+
+		mock.setLanguage('zh-cn');
+		assert.equal(t('editor.jetbrains.tokenNote'), 'JetBrains 分区日志提供基于文本的估算，并在可用时包含思考文本。日志不会保存实际的 API 令牌计数。');
+		assert.equal(t('editor.jetbrains.tokenNoteSub'), '根据会话文本估算（无 API 计数）');
+		assert.equal(t('logviewer.turn.jetbrainsTokenNote'), 'JetBrains 分区日志：根据会话文本估算；未保存实际的 API 计数。');
+	} finally {
+		mock.setLanguage('en');
+	}
+});
+
 // The GitHub connection warning bar (Usage Analysis › GitHub) and the Billing empty-state
 // variants. The bar must say "lookups are failing" for a signed-in user, never "sign in".
 const GITHUB_CONNECTION_STRINGS: Record<string, [english: string, chinese: string]> = {

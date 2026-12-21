@@ -19,7 +19,7 @@ import type { PracticeInsightSessionSource } from '../teamInsights';
 import { BackendUtility } from './utility';
 import { isCopilotFusionAutoSession, resolveCopilotRouterModel } from '../hydrafusion';
 import { isJsonlContent } from '../tokenEstimation';
-import { getEditorTypeFromPath, refineEditorLabelForInteractionModeSplit } from '../workspaceHelpers';
+import { getEditorTypeFromPath, refineEditorLabelForInteractionModeSplitAsync } from '../workspaceHelpers';
 
 /** Ecosystem session per-model usage entry (input, output, optional interactions). */
 export type ModelUsageEntry = { inputTokens: number; outputTokens: number; interactions?: number };
@@ -1280,7 +1280,7 @@ upsertDailyRollup(ctx.rollups, key, { inputTokens, outputTokens, interactions: 1
 		// classify when the blob upload needs the map, to avoid blocking
 		// I/O on every table-only sync.
 		const needsClassification = ctx.includeEditorDimension || ctx.collectEditorType;
-		const editorForFile = needsClassification ? this.getEditorForFile(sessionFile, true) : undefined;
+		const editorForFile = needsClassification ? await this.getEditorForFile(sessionFile, true) : undefined;
 		if (editorForFile) { ctx.editorTypeByFile.set(sessionFile, editorForFile); }
 
 		const fileMtimeMs = await this.statSessionFileForRollup(sessionFile, ctx);
@@ -1365,13 +1365,13 @@ upsertDailyRollup(ctx.rollups, key, { inputTokens, outputTokens, interactions: 1
 		}
 	}
 
-	protected getEditorForFile(sessionFile: string, includeEditorDimension: boolean): string | undefined {
+	protected async getEditorForFile(sessionFile: string, includeEditorDimension: boolean): Promise<string | undefined> {
 		if (!includeEditorDimension) { return undefined; }
 		const label = this.deps.getEditorLabel?.(sessionFile) ??
 			getEditorTypeFromPath(sessionFile, this.deps.editorHandlers?.isOpenCodeSession);
 		// Break out "Copilot App" and "Claude (VS Code)" from the coarser path-based label so
 		// the sharing-server "Editors Used" breakdown matches the local Interaction Modes view.
-		return refineEditorLabelForInteractionModeSplit(sessionFile, label);
+		return refineEditorLabelForInteractionModeSplitAsync(sessionFile, label);
 	}
 
 	protected isVSSessionFileType(sessionFile: string): boolean {

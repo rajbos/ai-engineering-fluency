@@ -101,6 +101,7 @@ function extractFunctionBody(source, functionName) {
 const HELPER_DEFAULT_LABELS = {
   detectClaudeCodeEditorVariant:  'Claude Code',
   detectVibeSessionEditorVariant: 'Mistral Vibe',
+  refineEditorLabelForInteractionModeSplit: 'Copilot CLI',
 };
 
 /** Matches a whole `return <expression>;` statement; group 1 is the expression. */
@@ -285,6 +286,7 @@ function extractIncludesRules(body) {
     // patterns and keep walking. This makes nested guards like
     // `if (A) { if (B) { return 'X'; } }` simulate correctly.
     const patterns = [];
+    let impossibleForSyntheticPath = false;
     let searchFrom = m.index;
     while (true) {
       const before = body.slice(0, searchFrom);
@@ -319,9 +321,13 @@ function extractIncludesRules(body) {
           if (braceDepth === 0) { blockEnd = i; break; }
         }
       }
-      if (blockStart === -1 || blockEnd < m.index) break;
+      if (blockStart === -1) break;
+      if (blockEnd < m.index) { searchFrom = ifIdx; continue; }
 
       const condition = body.slice(condStart, condEnd);
+      if (/\bisJetBrainsCopilotSessionFileSync\s*\(/.test(condition)) {
+        impossibleForSyntheticPath = true;
+      }
 
       // Condition normal form: AND of ORs. Split on '&&' for the required
       // parts, then on '||' inside each part for alternatives. Patterns within
@@ -341,10 +347,13 @@ function extractIncludesRules(body) {
           return group;
         })
         .filter(group => group.length > 0);
+      if (condition.includes('/\\.gemini\\/antigravity(?:-cli)?\\/brain\\//.test(')) {
+        conditionGroups.push(['/.gemini/antigravity/brain/', '/.gemini/antigravity-cli/brain/']);
+      }
       patterns.push(...conditionGroups);
       searchFrom = ifIdx;
     }
-    if (patterns.length > 0) {
+    if (!impossibleForSyntheticPath && patterns.length > 0) {
       rules.push({ patterns, name });
     }
   }

@@ -19,6 +19,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import initSqlJs from 'sql.js';
+import { isMap, isScalar, parseDocument } from 'yaml';
 import { SqlJsFileDbCacheBase } from './utils/sqlJsDbCache';
 import type { ModelUsage } from './types';
 import { toLocalDayKey } from './utils/dayKeys';
@@ -55,6 +56,24 @@ export function isMicrosoftScoutCwd(cwd: string | null | undefined): boolean {
  */
 export function isCopilotAppClientName(clientName: string | null | undefined): boolean {
 	return clientName === 'github/autopilot';
+}
+
+/** Verified runtime client names for JetBrains Regular Chat and IntelliJ ACP respectively. */
+export function isJetBrainsCopilotClientName(clientName: string | null | undefined): boolean {
+	return clientName === 'copilot-intellij' || clientName === 'air-plugin:idea';
+}
+
+/** Read only a unique, valid top-level scalar client marker. */
+export function getCopilotWorkspaceClientName(content: string): string | undefined {
+	const doc = parseDocument(content, { uniqueKeys: true });
+	if (doc.errors.length || !isMap(doc.contents)) { return undefined; }
+	const value = doc.contents.get('client_name', true);
+	return isScalar(value) && typeof value.value === 'string' ? value.value : undefined;
+}
+
+/** Empty or conflicting fields are not attribution evidence. */
+export function isJetBrainsCopilotWorkspaceYaml(content: string): boolean {
+	return isJetBrainsCopilotClientName(getCopilotWorkspaceClientName(content));
 }
 
 export interface CliStoreTurn {

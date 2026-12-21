@@ -349,6 +349,12 @@ export function sessionNeedsReindex(index: SearchIndex, file: string, fingerprin
 	return index.sessions[ordinal].fingerprint !== fingerprint;
 }
 
+/** An unavailable metadata file is not evidence that a known origin changed. */
+export function jetBrainsOriginChanged(index: SearchIndex, file: string, origin: boolean | undefined): boolean {
+	const ordinal = index.byFile[file];
+	return origin !== undefined && ordinal !== undefined && (index.sessions[ordinal].editor === 'JetBrains') !== origin;
+}
+
 /** Rebuild the path → ordinal map after the sessions array changed. */
 function rebuildByFile(index: SearchIndex): void {
 	const byFile = createKeyMap<number>();
@@ -436,8 +442,8 @@ export interface SearchIndexUpdateStats {
 }
 
 /**
- * Apply a batch of session sources to the index. Sources whose fingerprint matches
- * the stored one are skipped (incremental indexing); the rest are (re-)indexed.
+ * Apply a batch of session sources to the index. Sources whose fingerprint and
+ * editor match the stored values are skipped; the rest are (re-)indexed.
  * With `pruneFiles`, sessions not in that list are dropped (deleted session files).
  * Afterwards the recency cap keeps at most `maxSessions` sessions (default
  * DEFAULT_MAX_INDEXED_SESSIONS; 0 disables), so the on-disk index stays bounded.
@@ -453,7 +459,9 @@ export function updateSearchIndex(
 	let messagesIndexed = 0;
 	for (const source of sources) {
 		const fingerprint = typeof source.fingerprint === 'string' ? source.fingerprint : fingerprintKey(source.fingerprint);
-		if (!sessionNeedsReindex(index, source.file, fingerprint)) { unchanged++; continue; }
+		const ordinal = index.byFile[source.file];
+		if (!sessionNeedsReindex(index, source.file, fingerprint)
+			&& ordinal !== undefined && index.sessions[ordinal].editor === source.editor) { unchanged++; continue; }
 		indexSession(index, { ...source, fingerprint }, now);
 		indexed++;
 		messagesIndexed += source.messages.length;

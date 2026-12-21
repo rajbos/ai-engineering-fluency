@@ -662,8 +662,8 @@ function buildSessionTiles(data: SessionLogData, stats: SummaryStats): string {
  */
 const ESTIMATED_TOKENS_NOTES: Record<string, { title: string; sub: string }> = {
 	JetBrains: {
-		title: 'JetBrains: only user messages + assistant text are persisted in the session log, so this is an estimate of those alone. Actual API token counts and thinking tokens are not available.',
-		sub: 'User + assistant text only (no API counts, no thinking)',
+		get title() { return localize('editor.jetbrains.tokenNote'); },
+		get sub() { return localize('editor.jetbrains.tokenNoteSub'); },
 	},
 	Antigravity: {
 		// Getter: resolved on use, after the webview's localization has loaded.
@@ -693,7 +693,8 @@ const ESTIMATED_TOKENS_NOTES: Record<string, { title: string; sub: string }> = {
 };
 
 function buildEstimatedTokensCard(data: SessionLogData, stats: SummaryStats): string {
-	const note = ESTIMATED_TOKENS_NOTES[data.editorName];
+	const note = data.editorName === 'JetBrains' && !isLegacyJetBrainsSession(data)
+		? undefined : ESTIMATED_TOKENS_NOTES[data.editorName];
 	const titleAttr = note ? ` title="${note.title}"` : '';
 	const suffix = note ? ' ⓘ' : '';
 	const sub = note ? note.sub : 'Input + Output estimated from text';
@@ -702,6 +703,10 @@ function buildEstimatedTokensCard(data: SessionLogData, stats: SummaryStats): st
 <div class="summary-value">${formatCompact(stats.totalTokens)}</div>
 <div class="summary-sub">${sub}</div>
 </div>`;
+}
+
+function isLegacyJetBrainsSession(data: SessionLogData): boolean {
+	return data.editorName === 'JetBrains' && data.file.replace(/\\/g, '/').toLowerCase().includes('/.copilot/jb/');
 }
 
 function buildActualTokensCard(data: SessionLogData, stats: SummaryStats): string {
@@ -1360,7 +1365,7 @@ if (initialData) {
 // ── Entry-point renderers (signatures preserved) ─────────────────────────────
 
 function getTurnTokenAttrs(isJetBrains: boolean, isAntigravity: boolean, isCursor: boolean, isEclipse: boolean): { tooltip: string; suffix: string } {
-if (isJetBrains) { return { tooltip: ` title="JetBrains: estimated from user message + assistant text only. Actual API counts and thinking tokens are not available."`, suffix: ' ⓘ' }; }
+if (isJetBrains) { return { tooltip: ` title="${localize('logviewer.turn.jetbrainsTokenNote')}"`, suffix: ' ⓘ' }; }
 if (isAntigravity) { return { tooltip: ` title="Antigravity: estimated from transcript content. Actual API counts are not stored locally."`, suffix: ' ⓘ' }; }
 if (isCursor) { return { tooltip: ` title="Cursor: per-turn token counts are not stored locally. Output tokens are unavailable and input tokens require the full context window."`, suffix: ' ⓘ' }; }
 if (isEclipse) { return { tooltip: ` title="Eclipse: estimated from message + thinking text only. Actual API counts are not stored locally."`, suffix: ' ⓘ' }; }
@@ -1485,7 +1490,7 @@ ${logviewerSearchBarHtml(data)}
 
 <div class="turns-list">
 ${data.turns.length > 0 
-? data.turns.map(turn => renderTurnCard(turn, data.editorName === 'JetBrains', data.editorName === 'Antigravity' && !turn.actualUsage, data.editorName === 'Cursor', data.editorName === 'Eclipse')).join('')
+? data.turns.map(turn => renderTurnCard(turn, isLegacyJetBrainsSession(data), data.editorName === 'Antigravity' && !turn.actualUsage, data.editorName === 'Cursor', data.editorName === 'Eclipse')).join('')
 : '<div class="empty-state">No chat turns found in this session.</div>'
 }
 </div>

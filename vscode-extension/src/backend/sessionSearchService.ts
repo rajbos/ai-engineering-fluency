@@ -16,10 +16,12 @@ import * as path from 'path';
 import { findWorkspacePathForDiscoveredPath, getEcosystemDisplayName, type IEcosystemAdapter } from '../../../src/ecosystemAdapter';
 import { createSessionAttributesCache, resolveSessionAttributes, type SessionAttributesCache } from '../../../src/sessionRepository';
 import { MAX_SESSION_FILE_BYTES } from '../../../src/utils/safeFileRead';
+import { noteJetBrainsCopilotSession, primeJetBrainsCopilotSession } from '../../../src/workspaceHelpers';
 import {
 	createEmptyIndex,
 	extractMessagesFromSessionContent,
 	fingerprintKey,
+	jetBrainsOriginChanged,
 	loadSearchIndexFromDisk,
 	messagesFromTurns,
 	saveSearchIndexToDisk,
@@ -69,6 +71,12 @@ function firstText(...values: (string | null | undefined)[]): string | undefined
 		if (value) { return value; }
 	}
 	return undefined;
+}
+
+function restoreIndexedOrigin(index: SearchIndex, file: string, origin: boolean | undefined): void {
+	if (origin === undefined && index.sessions[index.byFile[file]]?.editor === 'JetBrains') {
+		noteJetBrainsCopilotSession(file, true);
+	}
 }
 
 export class SessionSearchService {
@@ -124,7 +132,11 @@ export class SessionSearchService {
 		const attrsCache = createSessionAttributesCache();
 		const files = await this.deps.getSessionFiles();
 
-		const stamps = await mapLimit(files, 8, async (file) => ({ file, fingerprint: await this.fingerprintFor(file, ecosystems) }));
+		const stamps = await mapLimit(files, 8, async (file) => ({
+			file,
+			fingerprint: await this.fingerprintFor(file, ecosystems),
+			jetBrainsOrigin: await primeJetBrainsCopilotSession(file),
+		}));
 		const liveFiles: string[] = [];
 		const changed: { file: string; fingerprint: SessionFingerprint }[] = [];
 		let skippedUnchanged = 0;
@@ -132,7 +144,9 @@ export class SessionSearchService {
 			if (!entry || !entry.fingerprint) { continue; }
 			liveFiles.push(entry.file);
 			const key = fingerprintKey(entry.fingerprint);
-			if (!force && !sessionNeedsReindex(index, entry.file, key)) { skippedUnchanged++; continue; }
+			const originChanged = jetBrainsOriginChanged(index, entry.file, entry.jetBrainsOrigin);
+			if (!force && !originChanged && !sessionNeedsReindex(index, entry.file, key)) { skippedUnchanged++; continue; }
+			restoreIndexedOrigin(index, entry.file, entry.jetBrainsOrigin);
 			changed.push({ file: entry.file, fingerprint: entry.fingerprint });
 		}
 

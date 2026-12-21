@@ -1,9 +1,15 @@
 {
   "title": "JetBrains IDE GitHub Copilot Session File Schema Documentation",
-  "description": "Structure of session log files written by GitHub Copilot in JetBrains IDEs (IntelliJ IDEA, Rider, WebStorm, PyCharm, GoLand, etc.). Each conversation lives in its own UUID-named subdirectory; one or more partition-{n}.jsonl files store the events. The AI Engineering Fluency uses these files to attribute tokens, interactions, models, modes, and tools to the JetBrains editor surface.",
-  "version": "1.0",
-  "lastUpdated": "2026-04-30",
+  "description": "Legacy partition log schema for GitHub Copilot in JetBrains IDEs, plus origin attribution for newer Copilot-runtime-backed conversations. The event and extraction rules below describe legacy partition files only; runtime-backed conversations retain the Copilot CLI parser and accounting.",
+  "version": "1.1",
+  "lastUpdated": "2026-12-21",
   "schemaChanges": {
+    "1.1": {
+      "date": "2026-12-21",
+      "changes": [
+        "Document runtime-backed IntelliJ Regular Chat and ACP client markers observed in workspace metadata."
+      ]
+    },
     "1.0": {
       "date": "2026-04-30",
       "changes": [
@@ -14,7 +20,7 @@
   "officialSourceReferences": {
     "description": "GitHub Copilot for JetBrains is a closed-source plugin distributed via the JetBrains Marketplace. The on-disk JSONL format is internal to the plugin and is not formally documented by GitHub. Fields below were observed empirically and may evolve across plugin releases.",
     "marketplace": "https://plugins.jetbrains.com/plugin/17718-github-copilot",
-    "note": "All fields documented here were observed in the GitHub Copilot plugin as bundled with Rider 2026.1 (April 2026)."
+    "note": "Legacy partition fields were observed in Rider 2026.1 (April 2026). Runtime client markers were observed for Regular Chat and ACP in IntelliJ IDEA 2026.2; see runtimeBackedSessions."
   },
   "keyDifferencesFromCopilot": {
     "description": "Notable differences between JetBrains Copilot session files and the VS Code Copilot Chat session formats",
@@ -29,7 +35,7 @@
     "description": "Directories written by the GitHub Copilot JetBrains plugin",
     "sessionFiles": {
       "path": "~/.copilot/jb/",
-      "description": "Root directory for all JetBrains Copilot Chat conversations. Sibling of '~/.copilot/session-state/' which holds Copilot CLI sessions — they must NOT be conflated.",
+      "description": "Root directory for legacy JetBrains Copilot Chat partition files. Newer runtime-backed conversations can instead live under '~/.copilot/session-state/'; see runtimeBackedSessions.",
       "example_windows": "C:\\Users\\{username}\\.copilot\\jb\\",
       "example_macos": "/Users/{username}/.copilot/jb/",
       "example_linux": "/home/{username}/.copilot/jb/",
@@ -44,6 +50,19 @@
         }
       }
     },
+    "runtimeBackedSessions": {
+      "path": "~/.copilot/session-state/{runtimeSessionId}/events.jsonl",
+      "metadata": "Sibling workspace.yaml; also used for virtual ~/.copilot/session-store.db#{runtimeSessionId} paths.",
+      "verifiedClientNames": {
+        "copilot-intellij": "JetBrains Regular Chat",
+        "air-plugin:idea": "IntelliJ ACP"
+      },
+      "evidenceScope": "Observed runtime workspace metadata for both IntelliJ surfaces. The language-server SDK session-create path supplies editorPluginInfo.name as clientName. These are exact allowlisted markers, not a guarantee for all IDE or plugin versions.",
+      "attribution": "Exactly one top-level client_name field with a verified value labels the existing runtime session JetBrains. Paired single or double quotes are supported. Missing, duplicate, oversized or unrecognized metadata leaves existing attribution unchanged; cached CLI attribution upgrades when verified metadata becomes available.",
+      "accounting": "CopilotCliAdapter remains the parser and discovery owner. Tokens, models, exact billing and interaction totals retain runtime behavior, including the existing cli interaction-mode bucket. No second session or token stream is added.",
+      "nonEvidence": "producer: copilot-agent, hostType: github, and IDE conversation IDs do not establish JetBrains origin. No Nitrite reader or JVM dependency is used.",
+      "implementation": "src/workspaceHelpers.ts isJetBrainsCopilotSessionFile() and src/copilotCliStore.ts isJetBrainsCopilotWorkspaceYaml()."
+    },
     "ideLog": {
       "path": "{IDE config root}/log/idea.log",
       "description": "Bundled IDE log. Contains Copilot tool registration, fetchChat requests, and (uniquely) the selected model name and conversationId. Useful as an out-of-band source for model attribution but is NOT part of the session schema."
@@ -54,7 +73,7 @@
     }
   },
   "filePathPredicate": {
-    "description": "How the extension recognizes a JetBrains session file path.",
+    "description": "How the extension recognizes a legacy JetBrains partition file path.",
     "pattern": "Path contains '/.copilot/jb/' (or Windows '\\.copilot\\jb\\') AND ends with '/partition-{digits}.jsonl'.",
     "implementation": "isJetBrainsSessionPath() in src/adapters/jetbrainsAdapter.ts"
   },

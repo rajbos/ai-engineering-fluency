@@ -539,14 +539,6 @@ function fillEditorCards(wrap: HTMLElement, windowTotals: Record<string, number>
 		card.setAttribute('aria-pressed', String(editor === currentEditorFilter));
 		card.classList.toggle('selected', editor === currentEditorFilter);
 		card.title = `Filter the charts to ${editor}`;
-		// JetBrains only persists user messages + assistant text in its JSONL
-		// — no API counts, no thinking tokens. Flag the caveat with an
-		// info marker on the card so users don't compare apples-to-oranges.
-		if (editor === 'JetBrains') {
-			card.title = 'JetBrains: only user messages + assistant text are persisted, so token counts here are estimates of those alone. Actual API counts and thinking tokens are not available.';
-			const labelEl = card.querySelector('.card-label');
-			if (labelEl) { labelEl.textContent = `${editor} ⓘ`; }
-		}
 		if (editor === 'Antigravity') {
 			card.title = localize('editor.antigravity.tokenNote');
 			const labelEl = card.querySelector('.card-label');
@@ -1331,7 +1323,6 @@ function buildStackedViewConfig(view: string, period: ChartPeriodData, baseOptio
 		options: { ...baseOptions, plugins: { ...baseOptions.plugins, legend: { position: 'top' as const, labels: { color: c.textColor, font: { size: 11 } } },
 			tooltip: { ...baseOptions.plugins.tooltip, callbacks: { footer: (items: any[]) => {
 				if (currentSplit !== 'editor') { return ''; }
-				if (items.some(i => i?.dataset?.label === 'JetBrains')) { return 'JetBrains: estimates from user messages + assistant text only.\nActual API counts and thinking tokens are not available.'; }
 				if (items.some(i => i?.dataset?.label === 'Antigravity')) { return localize('editor.antigravity.tokenNote'); }
 				return '';
 			} } } },

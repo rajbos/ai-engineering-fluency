@@ -30,6 +30,7 @@ import { createEmptyContextRefs } from '../tokenEstimation';
 import { createEmptySessionUsageAnalysis } from '../usageAnalysis';
 import { pathExists } from '../utils/fsAsync';
 import { readTextFileWithSizeGuard } from '../utils/safeFileRead';
+import { isJetBrainsCopilotSessionFile, noteJetBrainsCopilotSession, primeJetBrainsCopilotSession } from '../workspaceHelpers';
 
 /** Returns the canonical Copilot CLI session-state directory (~/.copilot/session-state). */
 export function getCopilotCliSessionStateDir(): string {
@@ -68,20 +69,23 @@ export class CopilotCliAdapter implements IEcosystemAdapter, IDiscoverableEcosys
 	 * Discovery runs only where the adapter was asked to discover (the extension host), so a second instance — the
 	 * analysis worker's — has to be told; see {@link noteSessionKinds}.
 	 */
-	getSessionKinds(sessionFile: string): Array<'scout' | 'app'> {
+	getSessionKinds(sessionFile: string): Array<'scout' | 'app' | 'jetbrains'> {
 		const id = this.classificationId(sessionFile);
-		const kinds: Array<'scout' | 'app'> = [];
+		const kinds: Array<'scout' | 'app' | 'jetbrains'> = [];
 		if (!id) { return kinds; }
 		if (this._scoutSessionIds.has(id)) { kinds.push('scout'); }
 		if (this._appSessionIds.has(id)) { kinds.push('app'); }
+		if (isJetBrainsCopilotSessionFile(sessionFile)) { kinds.push('jetbrains'); }
 		return kinds;
 	}
 
 	/** Records classifications made elsewhere (by discovery in another instance) for this session. */
-	noteSessionKinds(sessionFile: string, kinds: ReadonlyArray<'scout' | 'app'>): void {
+	noteSessionKinds(sessionFile: string, kinds: ReadonlyArray<'scout' | 'app' | 'jetbrains'>): void {
 		const id = this.classificationId(sessionFile);
 		if (!id) { return; }
-		for (const kind of kinds) { (kind === 'scout' ? this._scoutSessionIds : this._appSessionIds).add(id); }
+		noteJetBrainsCopilotSession(sessionFile, kinds.includes('jetbrains'));
+		if (kinds.includes('scout')) { this._scoutSessionIds.add(id); }
+		if (kinds.includes('app')) { this._appSessionIds.add(id); }
 	}
 
 	/**
@@ -89,8 +93,10 @@ export class CopilotCliAdapter implements IEcosystemAdapter, IDiscoverableEcosys
 	 * Sessions whose cwd is under Documents\Microsoft Scout are shown as
 	 * "MS Scout (Copilot CLI)" to distinguish them from regular CLI sessions.
 	 * Sessions started via the Copilot desktop app are shown as "Copilot App".
+	 * Verified JetBrains runtime clients are shown as "JetBrains".
 	 */
 	getDisplayName(sessionFile: string): string {
+		if (isJetBrainsCopilotSessionFile(sessionFile)) { return 'JetBrains'; }
 		// DB virtual path: session-store.db#<uuid>
 		const sessionId = this.store.getSessionId(sessionFile);
 		// events.jsonl path: ~/.copilot/session-state/<uuid>/events.jsonl
@@ -107,10 +113,11 @@ export class CopilotCliAdapter implements IEcosystemAdapter, IDiscoverableEcosys
 	/**
 	 * Called for files that were *discovered* by this adapter but not *handled*
 	 * (i.e. events.jsonl files, which are parsed by the JSONL fallback parser).
-	 * Returns 'MS Scout (Copilot CLI)' or 'Copilot App' when the session UUID
-	 * was marked as such during discover(), undefined otherwise.
+	 * Returns 'JetBrains' from runtime metadata, or 'MS Scout (Copilot CLI)' / 'Copilot App'
+	 * when the session UUID was marked as such during discover(), undefined otherwise.
 	 */
 	getDisplayNameForDiscoveredPath(sessionFile: string): string | undefined {
+		if (isJetBrainsCopilotSessionFile(sessionFile)) { return 'JetBrains'; }
 		const eventsUuid = path.basename(path.dirname(sessionFile));
 		if (eventsUuid && this._scoutSessionIds.has(eventsUuid)) {
 			return 'MS Scout (Copilot CLI)';
@@ -295,6 +302,7 @@ export class CopilotCliAdapter implements IEcosystemAdapter, IDiscoverableEcosys
 	private async _tryMarkScoutFromWorkspaceYaml(uuidDir: string, uuid: string): Promise<void> {
 		const yamlPath = path.join(uuidDir, 'workspace.yaml');
 		if (!await pathExists(yamlPath)) { return; }
+		await primeJetBrainsCopilotSession(path.join(uuidDir, 'events.jsonl'));
 		const content = await readTextFileWithSizeGuard(yamlPath, 'copilotCliAdapter');
 		if (content === undefined) { return; }
 		const cwdMatch = content.match(/^cwd:\s*(.+)$/m);

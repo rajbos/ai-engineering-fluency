@@ -503,7 +503,8 @@ test('refineEditorLabelForInteractionModeSplit: labels and workspace.yaml marker
 	assert.equal(refineEditorLabelForInteractionModeSplit('/x/a.jsonl', 'Claude Code'), 'Claude (VS Code)');
 	assert.equal(refineEditorLabelForInteractionModeSplit('/x/a.jsonl', 'Cursor'), 'Cursor');
 	assert.equal(refineEditorLabelForInteractionModeSplit('/nonexistent/a.jsonl', 'Copilot CLI'), 'Copilot CLI');
-	withTmp(dir => {
+	const dir = fs.mkdtempSync(path.join(process.cwd(), 'wh-copilot-app-'));
+	try {
 		const file = path.join(dir, 'events.jsonl');
 		write(file);
 		write(path.join(dir, 'workspace.yaml'), 'id: 1\nclient_name: github/autopilot\n');
@@ -513,7 +514,7 @@ test('refineEditorLabelForInteractionModeSplit: labels and workspace.yaml marker
 		assert.equal(refineEditorLabelForInteractionModeSplit(file, 'Copilot CLI'), 'Copilot CLI');
 		write(path.join(dir, 'workspace.yaml'), 'id: 1\n');
 		assert.equal(refineEditorLabelForInteractionModeSplit(file, 'Copilot CLI'), 'Copilot CLI');
-	});
+	} finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 // ── repo URL helpers ─────────────────────────────────────────────────────────

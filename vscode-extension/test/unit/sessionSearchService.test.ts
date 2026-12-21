@@ -9,6 +9,8 @@ import * as assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as path from 'path';
 import { SessionSearchService, type SessionSearchServiceDeps } from '../../src/backend/sessionSearchService';
+import { getEditorTypeFromPath, noteJetBrainsCopilotSession } from '../../../src/workspaceHelpers';
+import { CopilotCliAdapter } from '../../../src/adapters/copilotCliAdapter';
 
 /** A minimal VS Code Chat delta-format session whose only request is `prompt`. */
 function deltaSession(id: string, prompt: string, answer: string, timestamp: number): string {
@@ -96,6 +98,71 @@ test('service re-indexes only the file whose fingerprint changed', async (t) => 
 	const narwhal = await service.search({ text: 'narwhal' });
 	assert.equal(narwhal.totalMatchingMessages, 1);
 	assert.equal(narwhal.hits[0].sessionFile, a);
+});
+
+test('persisted search labels follow late runtime metadata without event file changes', async t => {
+	const root = fs.mkdtempSync(path.join(__dirname, 'search-origin-'));
+	t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+	const dir = path.join(root, '.copilot', 'session-state', 'synthetic');
+	fs.mkdirSync(dir, { recursive: true });
+	const file = path.join(dir, 'events.jsonl');
+	const metadata = path.join(dir, 'workspace.yaml');
+	const storageDir = path.join(root, 'storage');
+	fs.writeFileSync(file, '{"type":"user.message","data":{"content":"searchable zebra"}}\n');
+	const deps: SessionSearchServiceDeps = {
+		storageDir, getSessionFiles: async () => [file], ecosystems: () => [],
+		statFile: f => fs.promises.stat(f), getLastActivity: async () => null,
+		detectEditor: getEditorTypeFromPath,
+	};
+	const service = new SessionSearchService(deps);
+	await service.updateIndex();
+	assert.equal((await service.search({ text: 'zebra', editor: 'JetBrains' })).sessionsMatched, 0);
+	fs.writeFileSync(metadata, 'client_name: air-plugin:idea\n');
+	const reloaded = new SessionSearchService(deps);
+	assert.equal((await reloaded.updateIndex()).indexed, 1);
+	assert.equal((await reloaded.search({ text: 'zebra', editor: 'JetBrains' })).sessionsMatched, 1);
+	fs.rmSync(metadata);
+	assert.equal((await reloaded.updateIndex()).indexed, 0);
+	fs.writeFileSync(metadata, 'client_name: [broken\n');
+	assert.equal((await reloaded.updateIndex()).indexed, 0);
+	fs.appendFileSync(file, '\n');
+	noteJetBrainsCopilotSession(file, false);
+	const restarted = new SessionSearchService(deps);
+	assert.equal((await restarted.updateIndex()).indexed, 1);
+	assert.equal((await restarted.search({ text: 'zebra', editor: 'JetBrains' })).sessionsMatched, 1);
+	fs.writeFileSync(metadata, 'client_name: github/cli\n');
+	assert.equal((await reloaded.updateIndex()).indexed, 1);
+	assert.equal((await reloaded.search({ text: 'zebra', editor: 'Copilot CLI' })).sessionsMatched, 1);
+});
+
+test('virtual Copilot sessions refresh their persisted editor label when metadata appears', async t => {
+	const root = fs.mkdtempSync(path.join(__dirname, 'search-origin-db-'));
+	t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+	const copilot = path.join(root, '.copilot');
+	const metadataDir = path.join(copilot, 'session-state', 'synthetic');
+	fs.mkdirSync(metadataDir, { recursive: true });
+	const db = path.join(copilot, 'session-store.db');
+	fs.writeFileSync(db, '');
+	const file = `${db}#synthetic`;
+	const metadata = path.join(metadataDir, 'workspace.yaml');
+	const storageDir = path.join(root, 'storage');
+	const adapter = new CopilotCliAdapter();
+	adapter.buildTurns = async () => ({ turns: [] });
+	adapter.getMeta = async () => ({ title: undefined, firstInteraction: null, lastInteraction: null });
+	const deps: SessionSearchServiceDeps = {
+		storageDir, getSessionFiles: async () => [file], ecosystems: () => [adapter],
+		statFile: () => fs.promises.stat(db), getLastActivity: async () => null,
+		detectEditor: getEditorTypeFromPath,
+	};
+	const indexedEditor = () => JSON.parse(fs.readFileSync(path.join(storageDir, 'search-index.json'), 'utf8')).sessions[0].editor;
+	assert.equal((await new SessionSearchService(deps).updateIndex()).indexed, 1);
+	assert.equal(indexedEditor(), 'Copilot CLI');
+	fs.writeFileSync(metadata, 'client_name: copilot-intellij\n');
+	assert.equal((await new SessionSearchService(deps).updateIndex()).indexed, 1);
+	assert.equal(indexedEditor(), 'JetBrains');
+	fs.writeFileSync(metadata, 'client_name: github/cli\n');
+	assert.equal((await new SessionSearchService(deps).updateIndex()).indexed, 1);
+	assert.equal(indexedEditor(), 'Copilot CLI');
 });
 
 test('unparseable sessions are indexed empty and never break search', async (t) => {

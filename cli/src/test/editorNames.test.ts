@@ -66,6 +66,43 @@ function assertBothDetectors(filePath: string, expected: string): void {
 	assert.equal(getEditorTypeFromPath(filePath), expected, `extension: ${filePath}`);
 }
 
+test('CLI and shared labels agree on verified JetBrains runtime clients and unmatched fallback', () => {
+	const root = fs.mkdtempSync(path.join(__dirname, 'editor-origin-'));
+	try {
+		const file = path.join(root, '.copilot', 'session-state', '11111111-1111-4111-8111-111111111111', 'events.jsonl');
+		fs.mkdirSync(path.dirname(file), { recursive: true });
+		const yaml = path.join(path.dirname(file), 'workspace.yaml');
+		assertBothDetectors(file, 'Copilot CLI');
+		for (const marker of ['copilot-intellij', 'air-plugin:idea']) {
+			fs.writeFileSync(yaml, `client_name: ${marker}\n`);
+			assertBothDetectors(file, 'JetBrains');
+		}
+		fs.writeFileSync(yaml, 'producer: copilot-agent\nclient_name: unrelated\n');
+		assertBothDetectors(file, 'Copilot CLI');
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test('CLI sends oversized runtime metadata warnings only to the caller sink', () => {
+	const root = fs.mkdtempSync(path.join(__dirname, 'editor-origin-'));
+	const originalWarn = console.warn;
+	const consoleWarnings: unknown[][] = [];
+	console.warn = (...args: unknown[]) => { consoleWarnings.push(args); };
+	try {
+		const file = path.join(root, '.copilot', 'session-state', '22222222-2222-4222-8222-222222222222', 'events.jsonl');
+		fs.mkdirSync(path.dirname(file), { recursive: true });
+		fs.writeFileSync(path.join(path.dirname(file), 'workspace.yaml'), `client_name: github/autopilot\n${'#'.repeat(70 * 1024)}\n`);
+		const warnings: string[] = [];
+		assert.equal(getEditorSourceFromPath(file, message => warnings.push(message)), 'Copilot CLI');
+		assert.deepEqual(consoleWarnings, [], 'no warning escapes to the console');
+		assert.ok(warnings.length > 0, 'the oversized metadata is reported to the caller sink');
+	} finally {
+		console.warn = originalWarn;
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
 test('CLI labels Eclipse Copilot conversations as Eclipse, not VS Code', () => {
 	// The workspace path can pass through a folder named 'code'.
 	assertBothDetectors('C:/code/eclipse-ws/.metadata/.plugins/com.microsoft.copilot.eclipse/conversations/abc.json', 'Eclipse');
@@ -205,7 +242,7 @@ test('relocated HERMES_HOME sessions are labelled and handled as Hermes', () => 
 // Copilot CLI sessions the Copilot desktop app launched (`client_name: github/autopilot` in
 // workspace.yaml) are labelled 'Copilot App', matching the extension's Copilot CLI adapter.
 function withCopilotHome(clientName: string, run: (home: string, sessionId: string) => void): void {
-	const home = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-home-'));
+	const home = fs.mkdtempSync(path.join(process.cwd(), 'copilot-home-'));
 	const sessionId = '3ee22c56-1111-2222-3333-444455556666';
 	const sessionDir = path.join(home, '.copilot', 'session-state', sessionId);
 	fs.mkdirSync(sessionDir, { recursive: true });

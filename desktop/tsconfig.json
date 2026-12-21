@@ -17,6 +17,7 @@
     ],
     "paths": {
       "@msgpack/msgpack": ["./node_modules/@msgpack/msgpack/dist.esm/index.d.ts"],
+      "yaml": ["./node_modules/yaml/dist/index.d.ts"],
       "sql.js": ["../vscode-extension/node_modules/@types/sql.js/index.d.ts"]
     },
     "sourceMap": true,
