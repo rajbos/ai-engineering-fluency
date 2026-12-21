@@ -14,6 +14,20 @@ Agent Skills are directories containing a `SKILL.md` file and optional supportin
 
 ## Available Skills
 
+### ai-workflow-credits
+
+**Purpose**: Report the exact AI Credits this repository's own AI workflows (pr-risk-review first) spent in a month, from the usage block each run prints.
+
+**Use this skill when:**
+- Asking what the repo's AI workflows cost, per run or per month
+- Explaining "unexplained" AI Credits in the credit ledger
+- Adding usage reporting to another AI workflow
+
+**Contents:**
+- `ai-workflow-credits.js` — lists a month's runs with the `gh` token, reads each run's usage block, prints totals, the average and the most expensive runs
+- `report.ts` — bundled with esbuild so it runs the shared reader in `src/creditLedgerGithub.ts`
+- `SECURITY.md` — network, credential and untrusted-log model
+
 ### azure-storage-loader
 
 **Purpose**: Load token usage data from Azure Table Storage for faster iteration and analysis.
