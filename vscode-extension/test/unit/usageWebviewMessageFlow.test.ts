@@ -367,16 +367,21 @@ test('Billing holds GitHub API data and the coverage analysis, and links to Deta
 	const section = doc.querySelector('#tab-panel-billing #section-billing-coverage');
 
 	assert.ok(section.textContent.includes('AI Billing Coverage'));
-	assert.equal(section.querySelector('table'), null, 'the per-provider table lives in Details only');
+	assert.equal(section.querySelectorAll('table').length, 1, 'only the coverage table: the per-provider one lives in Details');
 	assert.ok(!section.textContent.includes('Claude Code'));
-	assert.ok(section.textContent.includes('$10.00 (1,000 credits)'), 'API total');
-	assert.ok(section.textContent.includes('$6.00 (600 credits)'), 'extension tracked');
-	assert.ok(section.textContent.includes('$4.00 (400 credits)'), 'gap');
-	assert.ok(section.textContent.includes('$3.00'), 'other providers total');
+	assert.ok(coverageRows(section).includes('API total Copilot usage|$10.00|1,000.0'), 'API total');
+	assert.ok(coverageRows(section).includes('Extension tracked (Copilot IDE sessions)|$6.00|600.0'), 'extension tracked');
+	assert.ok(coverageRows(section).includes('Gap (untracked Copilot usage)|$4.00|400.0'), 'gap');
+	assert.ok(coverageRows(section).includes('Other providers (not in Copilot API)|$3.00|—'), 'other providers total');
 
 	doc.getElementById('btn-billing-details').click();
 	assert.ok(harness.posted.some((m) => m.command === 'showDetails'), 'the link opens Details');
 });
+
+/** Each coverage table row as "label|cost|credits". */
+function coverageRows(section: Element): string[] {
+	return Array.from(section.querySelectorAll('tbody tr'), row => Array.from(row.children, cell => cell.textContent?.trim()).join('|'));
+}
 
 test('Billing splits cloud-agent cost out of the tracked Copilot figure and shrinks the gap by it', async () => {
 	const harness = await bootWebview({
@@ -388,9 +393,9 @@ test('Billing splits cloud-agent cost out of the tracked Copilot figure and shri
 	});
 	const section = harness.window.document.getElementById('section-billing-coverage');
 	assert.ok(section.textContent.includes('Cloud agent (GitHub agent tasks)'));
-	assert.ok(section.textContent.includes('$2.50 (250 credits)'), 'cloud agent row');
-	assert.ok(section.textContent.includes('$3.50 (350 credits)'), 'local tracked = total Copilot cost minus cloud agent');
-	assert.ok(section.textContent.includes('$4.00 (400 credits)'), 'gap is API total minus the combined tracked figure');
+	assert.ok(coverageRows(section).includes('Cloud agent (GitHub agent tasks)|$2.50|250.0'), 'cloud agent row');
+	assert.ok(coverageRows(section).includes('Extension tracked (Copilot IDE sessions)|$3.50|350.0'), 'local tracked = total Copilot cost minus cloud agent');
+	assert.ok(coverageRows(section).includes('Gap (untracked Copilot usage)|$4.00|400.0'), 'gap is API total minus the combined tracked figure');
 });
 
 test('Billing shows no cloud-agent row when the host reports none', async () => {
@@ -403,7 +408,7 @@ test('Billing still reports the gap when there is no local Copilot cost', async 
 	const harness = await bootWebview({ ...buildStats(), copilotApiBalance: BILLING_API_BALANCE, monthBillingGroupCosts: { 'Claude Code': 3 } });
 	const section = harness.window.document.getElementById('section-billing-coverage');
 	assert.ok(section.textContent.includes('Gap (untracked Copilot usage)'));
-	assert.ok(section.textContent.includes('$10.00 (1,000 credits)'));
+	assert.ok(coverageRows(section).includes('API total Copilot usage|$10.00|1,000.0'));
 });
 
 test('Billing with only local provider costs shows the sign-in hint when signed out and keeps the working Details link', async () => {

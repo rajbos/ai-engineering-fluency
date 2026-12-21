@@ -9,7 +9,8 @@
  * and the Copilot figures needed to compare against it.
  */
 
-import { escapeHtml } from '../shared/formatUtils';
+import { renderDataTable, type DataTableColumn } from '../shared/dataTable';
+import { escapeHtml, formatFixed } from '../shared/formatUtils';
 import { localize } from '../shared/localization';
 import type { CopilotApiBalance } from './billingStatsSanitizer';
 import type { GitHubConnectionStatus } from '../../githubConnectionState';
@@ -20,6 +21,46 @@ export function billingOtherSessionsCostUsd(groupCosts: Record<string, number>, 
 	if (!api) { return 0; }
 	const copilotCostUsd = groupCosts['GitHub Copilot'] ?? 0;
 	return Math.max(0, (api.usedAiCredits * 0.01) - copilotCostUsd);
+}
+
+export interface BillingCoverageAmounts {
+	apiTotal: { usd: number; credits: number };
+	localUsd: number;
+	cloudUsd: number;
+	gapUsd: number;
+	/** Spend at other providers: not Copilot, so it has no AI Credit figure. */
+	otherProvidersUsd: number;
+}
+
+interface CoverageRow {
+	kind: 'total' | 'part' | 'other';
+	labelKey: string;
+	usd: number;
+	credits: number | null;
+}
+
+/** The "Coverage analysis" figures, one column per unit so the amounts can be compared by eye. */
+export function billingCoverageTableHtml(amounts: BillingCoverageAmounts): string {
+	const part = (labelKey: string, usd: number): CoverageRow => ({ kind: 'part', labelKey, usd, credits: usd * 100 });
+	const rows: CoverageRow[] = [
+		{ kind: 'total', labelKey: 'usage.billing.coverage.apiTotal', ...amounts.apiTotal },
+		part('usage.billing.extensionTracked', amounts.localUsd),
+	];
+	if (amounts.cloudUsd > 0.001) { rows.push(part('usage.billing.cloudAgent', amounts.cloudUsd)); }
+	if (amounts.gapUsd > 0) { rows.push(part('usage.billing.coverage.gap', amounts.gapUsd)); }
+	if (amounts.otherProvidersUsd > 0.001) {
+		rows.push({ kind: 'other', labelKey: 'usage.billing.coverage.otherProviders', usd: amounts.otherProvidersUsd, credits: null });
+	}
+	const columns: DataTableColumn<CoverageRow>[] = [
+		{ id: 'source', label: localize('usage.billing.coverage.source'), sortable: false, rowHeader: true, render: row => escapeHtml(localize(row.labelKey)) },
+		{ id: 'cost', label: localize('usage.billing.coverage.cost'), sortable: false, align: 'right', render: row => `$${formatFixed(row.usd, 2)}` },
+		// One fixed decimal on every row keeps the digits lined up.
+		{ id: 'credits', label: localize('usage.billing.coverage.credits'), sortable: false, align: 'right', render: row => row.credits === null ? '—' : formatFixed(row.credits, 1) },
+	];
+	return renderDataTable({
+		tableId: 'billing-coverage', rootClassName: 'billing-coverage', ariaLabel: localize('usage.billing.coverage.title'), rows, columns, pageSize: false,
+		rowOptions: row => ({ className: `billing-coverage-${row.kind}` }),
+	});
 }
 
 export const BILLING_DETAILS_BUTTON_ID = 'btn-billing-details';

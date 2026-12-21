@@ -1121,6 +1121,14 @@
     "GitHub Copilot": 18.4,
     "Anthropic": 6.2
   },
+  "monthCloudAgentCostUsd": 2.5,
+  "copilotApiBalance": {
+    "budgetUsd": 39,
+    "budgetAiCredits": 3900,
+    "remainingAiCredits": 1500,
+    "usedAiCredits": 2400,
+    "pctAvailable": 38.5
+  },
   "accountBudgets": [
     {
       "accountId": "fixture-account-1",

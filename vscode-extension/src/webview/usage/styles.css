@@ -2386,3 +2386,23 @@ background: var(--bg-tertiary);
 	text-align: right;
 	font-variant-numeric: tabular-nums;
 }
+
+/* GitHub > Billing: coverage analysis. Narrow enough that each label stays near its figures. */
+.billing-coverage.data-table-root {
+	max-width: 680px;
+}
+
+.billing-coverage .data-table tbody tr.billing-coverage-part > th[scope="row"],
+.billing-coverage .data-table tbody tr.billing-coverage-other > th[scope="row"] {
+	font-weight: 400;
+}
+
+.billing-coverage .data-table tbody tr.billing-coverage-total > td {
+	font-weight: 600;
+}
+
+.billing-coverage .data-table tbody tr.billing-coverage-other > th,
+.billing-coverage .data-table tbody tr.billing-coverage-other > td {
+	border-top: 1px solid var(--border-color);
+	color: var(--text-secondary);
+}
