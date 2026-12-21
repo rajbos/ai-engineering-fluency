@@ -2,7 +2,7 @@
 
 # ── Build stage ──────────────────────────────────────────────────────────────
 # Uses node:sqlite (built-in, no native compilation needed)
-FROM node:24-slim@sha256:03eae3ef7e88a9de535496fb488d67e02b9d96a063a8967bae657744ecd513f2 AS builder
+FROM node:24-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS builder
 
 WORKDIR /app
 
@@ -15,11 +15,20 @@ COPY . .
 RUN pnpm run build:production
 
 # ── Runtime stage ─────────────────────────────────────────────────────────────
-FROM node:24-slim@sha256:03eae3ef7e88a9de535496fb488d67e02b9d96a063a8967bae657744ecd513f2 AS runtime
+FROM node:24-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS runtime
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    tini \
-    && rm -rf /var/lib/apt/lists/*
+# Apply Debian security updates at build time, so OS-package fixes ship with the next
+# deploy instead of waiting for a new base-image digest. Then drop the package managers
+# bundled with the Node image (npm, npx, corepack, yarn): the server runs only
+# `node dist/server.js`, and their vendored dependencies were the bulk of the image's
+# CVE findings (sharing-server-image-scan.yml).
+RUN apt-get update \
+    && apt-get upgrade -y \
+    && apt-get install -y --no-install-recommends tini \
+    && rm -rf /var/lib/apt/lists/* \
+    && rm -rf /usr/local/lib/node_modules /opt/yarn-* \
+    && rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+             /usr/local/bin/yarn /usr/local/bin/yarnpkg
 
 WORKDIR /app
 
