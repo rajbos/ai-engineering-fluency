@@ -253,16 +253,27 @@ jobs:
         # as an expandable variable to the model's shell.
         printf '%s' "$GH_TOKEN" | env -u GH_TOKEN -u GITHUB_TOKEN gh auth login --with-token --hostname github.com
 
+        # The output goes through sed so the model's text cannot forge the
+        # "Copilot usage:" block the next step prints; pipefail keeps the
+        # CLI's exit status.
+        #
         # The prompt is piped via stdin rather than passed to -p/--prompt:
         # the prompt file's content starts with YAML frontmatter ("---"),
         # and the Copilot CLI's arg parser misreads a -p value starting
         # with "-" as another flag, failing with "Invalid command format."
         # even though the shell quoting is correct. Stdin has no such issue.
-        cat /tmp/copilot-prompt.md | npx --yes "@github/copilot@${COPILOT_CLI_VERSION}"           --silent           --no-color           --no-ask-user           --available-tools view grep glob bash           --allow-tool 'shell(gh issue:*)'           --allow-tool 'shell(gh label:*)'           --add-dir "${GITHUB_WORKSPACE}"           --disallow-temp-dir           --disable-builtin-mcps           --secret-env-vars=GH_TOKEN,COPILOT_GITHUB_TOKEN,GITHUB_TOKEN           --deny-tool 'url'           2>&1 || {
+        cat /tmp/copilot-prompt.md | npx --yes "@github/copilot@${COPILOT_CLI_VERSION}"           --silent           --no-color           --no-ask-user           --available-tools view grep glob bash           --allow-tool 'shell(gh issue:*)'           --allow-tool 'shell(gh label:*)'           --add-dir "${GITHUB_WORKSPACE}"           --disallow-temp-dir           --disable-builtin-mcps           --secret-env-vars=GH_TOKEN,COPILOT_GITHUB_TOKEN,GITHUB_TOKEN           --deny-tool 'url'           2>&1 | sed 's/Copilot usage/Copilot_usage/g' || {
             EXIT_CODE=$?
             echo "Warning: gh copilot exited with code $EXIT_CODE"
             exit $EXIT_CODE
           }
+
+    # Exact AI Credits of the Copilot CLI session above, in the block the
+    # ai-workflow-credits skill reads back from this job's log.
+    - name: Report the Copilot AI Credit usage
+      if: always() && steps.auth.outputs.auth_ok == 'true'
+      continue-on-error: true
+      run: node .github/workflows/scripts/copilot-usage-block.mjs --summary "$GITHUB_STEP_SUMMARY"
 
     - name: Skipped notice
       if: steps.gate.outputs.should_run != 'true'

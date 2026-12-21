@@ -8,6 +8,7 @@ import test from "node:test";
 import {
   assessResults, copilotCliProvider, createEvaluationState, recordEvent, runEvaluation,
 } from "./skills-eval.mjs";
+import { combineSessions, findSessionLogs } from "./copilot-usage-block.mjs";
 import * as sdk from "../dependencies/agent-skills-eval/node_modules/agent-skills-eval/dist/index.js";
 
 function fixture(t) {
@@ -51,6 +52,52 @@ test("baseline leading-dash prompts are safe argv data, and CLI runs are isolate
   }).complete(prompt);
   assert.equal(result.output, "Synthetic answer");
   for (const key of ["inputTokens", "outputTokens", "costUsd"]) assert.ok(!(key in result));
+  assert.deepEqual(readdirSync(scratch), []);
+});
+
+test("each call's session log is kept in COPILOT_USAGE_DIR for the usage report", async (t) => {
+  const scratch = fixture(t);
+  const usageDir = path.join(fixture(t), "usage");
+  const state = createEvaluationState();
+  recordEvent(state, { type: "eval-start", skill: "synthetic", evalIndex: 0, mode: "with_skill" });
+  const record = (id, nano) => JSON.stringify({ type: "session.usage_record", data: { usage: {
+    model: "synthetic-model", reasoningEffort: "high", inputTokens: 10, outputTokens: 2,
+    cacheReadTokens: 0, cacheWriteTokens: 0, copilotUsage: { totalNanoAiu: nano },
+    aiCreditsStatus: "complete", accounting: { usageId: id } } } });
+  let call = 0;
+  const provider = copilotCliProvider({
+    role: "target", state, scratch, env: { COPILOT_USAGE_DIR: usageDir },
+    execute(command, args, options) {
+      call++;
+      // Every call's own home holds a session with the same id: the copies must not collide.
+      const session = path.join(options.env.COPILOT_HOME, "session-state", "same-id");
+      mkdirSync(session, { recursive: true });
+      writeFileSync(path.join(session, "events.jsonl"), `${record(`u${call}`, call * 1e9)}\n`);
+      return { status: 0, stdout: "Synthetic answer" };
+    },
+  });
+  await provider.complete("First");
+  await provider.complete("Second");
+  assert.deepEqual(readdirSync(scratch), []);
+  const logs = findSessionLogs(usageDir);
+  assert.equal(logs.length, 2);
+  const report = combineSessions(logs.map((f) => readFileSync(f, "utf8")));
+  assert.equal(report.total.nanoAiu, 3e9);
+  assert.equal(report.sessions, 2);
+});
+
+test("without COPILOT_USAGE_DIR no session log is kept", async (t) => {
+  const scratch = fixture(t);
+  const state = createEvaluationState();
+  recordEvent(state, { type: "eval-start", skill: "synthetic", evalIndex: 0, mode: "with_skill" });
+  await copilotCliProvider({
+    role: "target", state, scratch, env: {},
+    execute(command, args, options) {
+      mkdirSync(path.join(options.env.COPILOT_HOME, "session-state", "s"), { recursive: true });
+      writeFileSync(path.join(options.env.COPILOT_HOME, "session-state", "s", "events.jsonl"), "{}\n");
+      return { status: 0, stdout: "Synthetic answer" };
+    },
+  }).complete("Prompt");
   assert.deepEqual(readdirSync(scratch), []);
 });
 
