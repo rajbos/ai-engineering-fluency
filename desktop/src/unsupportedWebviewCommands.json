@@ -286,6 +286,21 @@
       "status": "gap",
       "reason": "Usage Analysis server memories: drafts a Copilot Chat prompt. Not rendered in the desktop app today (its payload has no serverMemoriesAnalysis); handle or hide it before adding that data."
     },
+    "checkCopilotDreaming": {
+      "status": "hidden",
+      "hiddenBy": [
+        "#section-copilot-dreaming",
+        ".dreaming-check-btn"
+      ],
+      "reason": "Usage Analysis Workspace Health: the Copilot Dreaming section. Its checks need VS Code's GitHub sign-in and the repo-permission consent, which the desktop app does not have, so the whole section is hidden.",
+      "unresolvedControlSites": {
+        "vscode-extension/src/webview/usage/dreaming.ts#wireCopilotDreaming": "One delegated listener on the section resolves the clicked button via closest('.dreaming-check-btn'), which the check cannot trace to a literal selector. The whole section is hidden by #section-copilot-dreaming, so no control is visible."
+      }
+    },
+    "loadCopilotDreaming": {
+      "status": "no-op",
+      "reason": "Usage Analysis Copilot Dreaming: asks for the last stored check when the section renders. No control; the section is hidden in the desktop app (see checkCopilotDreaming)."
+    },
     "openServerMemoryCitation": {
       "status": "gap",
       "reason": "Usage Analysis server memories: opens a cited file. Not rendered in the desktop app today (its payload has no serverMemoriesAnalysis); handle or hide it before adding that data."

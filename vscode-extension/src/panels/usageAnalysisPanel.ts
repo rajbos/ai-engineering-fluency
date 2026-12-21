@@ -25,6 +25,7 @@ import type { InsightsService } from '../services/insightsService';
 import type { LocalViewRegressionRunner } from '../services/localViewRegressionRunner';
 import type { RepoHygieneService } from '../services/repoHygieneService';
 import type { ServerMemoriesService } from '../services/serverMemoriesService';
+import { isDreamingCheckScope, type CopilotDreamingService } from '../services/copilotDreamingService';
 import { WorktreeService } from '../services/worktreeService';
 import { checkWebviewSessionFilePath, parseWebviewTurnNumber } from '../sessionFilePathGuard';
 import type { StatsLoadingState } from '../statsLoadingState';
@@ -67,6 +68,8 @@ export interface UsageAnalysisPanelHost extends PanelHost {
 	readonly viewRegression: Pick<LocalViewRegressionRunner, 'handleLocalViewRegressionMessage'>;
 	/** Copilot's server-side memories of the workspace's repository. */
 	readonly serverMemories: Pick<ServerMemoriesService, '_serverMemoriesAnalysis' | 'buildServerMemoriesView' | 'draftServerMemoryPromotion' | 'getServerMemoriesEnabledSetting' | 'openServerMemoryCitation'>;
+	/** The Copilot Dreaming section: runs only when the user clicks one of its buttons. */
+	readonly copilotDreaming: Pick<CopilotDreamingService, 'check' | 'loadLast'>;
 	/** GitHub sign-in, and the Copilot plan, quota and budgets of the signed-in accounts. */
 	readonly github: Pick<GitHubAccountService, '_accountBudgets' | '_copilotQuotaEntitlements' | 'dismissGitHubConnectionWarning' | 'githubSession'>;
 	/** Repository PR statistics and cloud agent sessions, with their on-disk snapshots. */
@@ -300,6 +303,7 @@ export class UsageAnalysisPanel {
 			openServerMemoryCitation: (message) => (typeof message.path === 'string' && message.path
 				? this.host.dispatch('openServerMemoryCitation', () => this.host.serverMemories.openServerMemoryCitation(message.path))
 				: undefined),
+			...this._copilotDreamingHandlers(),
 			suppressUnknownTool: (message) => {
 				const toolName = message.toolName as string;
 				return toolName ? this._handleSuppressUnknownTool(toolName) : undefined;
@@ -355,6 +359,16 @@ export class UsageAnalysisPanel {
 				);
 				if (choice) { await vscode.env.clipboard.writeText(failedPath); }
 			},
+		};
+	}
+
+	/** The Copilot Dreaming section's buttons: a check runs only on a click. */
+	private _copilotDreamingHandlers(): Record<string, (message: { scope?: unknown }) => Promise<void> | void> {
+		return {
+			checkCopilotDreaming: ({ scope }) => (isDreamingCheckScope(scope)
+				? this.host.dispatch(`checkCopilotDreaming:${scope}`, () => this.host.copilotDreaming.check(scope))
+				: undefined),
+			loadCopilotDreaming: () => this.host.dispatch('loadCopilotDreaming', () => this.host.copilotDreaming.loadLast()),
 		};
 	}
 
