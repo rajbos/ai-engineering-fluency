@@ -54,14 +54,30 @@ const MAX_RETRIES = 4;
 /** Longest wait honoured from a `Retry-After` header. */
 const MAX_RETRY_WAIT_MS = 60_000;
 
-function isRetryable(status: number): boolean {
+/**
+ * Whether a failed response is worth retrying: a rate limit (429, or a 403 that GitHub marks as
+ * a secondary or exhausted rate limit with `Retry-After` or `X-RateLimit-Remaining: 0`) or a
+ * server error. A plain 403 is a permission problem and is not retried.
+ */
+export function isRetryableResponse(response: Pick<Response, 'status' | 'headers'>): boolean {
+	const { status, headers } = response;
+	if (status === 403) { return headers.get('retry-after') !== null || headers.get('x-ratelimit-remaining') === '0'; }
 	return status === 429 || status === 502 || status === 503 || status === 504;
 }
 
-/** How long to wait before retry `attempt` (0-based): `Retry-After` when given, else 2, 4, 8, 16 seconds. */
-export function retryDelayMs(response: Pick<Response, 'headers'>, attempt: number): number {
+/**
+ * How long to wait before retry `attempt` (0-based): `Retry-After` when given, else until
+ * `X-RateLimit-Reset` when the limit is used up, else 2, 4, 8, 16 seconds. At most a minute.
+ */
+export function retryDelayMs(response: Pick<Response, 'headers'>, attempt: number, now: number = Date.now()): number {
 	const header = Number(response.headers.get('retry-after'));
-	const ms = Number.isFinite(header) && header > 0 ? header * 1000 : 2000 * 2 ** attempt;
+	let ms = 2000 * 2 ** attempt;
+	if (Number.isFinite(header) && header > 0) {
+		ms = header * 1000;
+	} else if (response.headers.get('x-ratelimit-remaining') === '0') {
+		const reset = Number(response.headers.get('x-ratelimit-reset'));
+		if (Number.isFinite(reset) && reset * 1000 > now) { ms = reset * 1000 - now; }
+	}
 	return Math.min(ms, MAX_RETRY_WAIT_MS);
 }
 
@@ -100,7 +116,7 @@ async function request(deps: GithubDeps, path: string, accept = 'application/vnd
 	for (let attempt = 0; ; attempt++) {
 		const response = await fetchOnce(deps, url, path, headers);
 		if (response.ok) { return response; }
-		if (!isRetryable(response.status) || attempt >= MAX_RETRIES) {
+		if (!isRetryableResponse(response) || attempt >= MAX_RETRIES) {
 			throw new GithubRequestError(`GET ${path}: HTTP ${response.status}`, response.status);
 		}
 		await (deps.sleepFn ?? defaultSleep)(retryDelayMs(response, attempt));
@@ -236,6 +252,43 @@ async function fetchRunsSince(deps: GithubDeps, repo: string, workflowId: number
 	});
 }
 
+/** One run of a workflow, as `fetchWorkflowRunsBetween` lists it. */
+export interface WorkflowRunInfo {
+	runId: number;
+	/** UTC day the run was created. */
+	day: string;
+	createdAt: string;
+	conclusion: string | null;
+	event: string;
+	title: string;
+	/** The pull request the run belongs to, when GitHub links one (not for fork PRs). */
+	pullRequest: number | null;
+	url: string;
+}
+
+/**
+ * Every run of one workflow (by file name, e.g. `pr-risk-review.yml`) created between two UTC
+ * days, inclusive, newest first.
+ */
+export async function fetchWorkflowRunsBetween(deps: GithubDeps, repo: string, workflowFile: string, fromDay: string, toDay: string): Promise<WorkflowRunInfo[]> {
+	const created = encodeURIComponent(`${fromDay}..${toDay}`);
+	return readPages(deps, `/repos/${repo}/actions/workflows/${encodeURIComponent(workflowFile)}/runs?created=${created}`, 'workflow_runs', (r) => {
+		const createdAt = apiDate(r.created_at);
+		if (typeof r.id !== 'number' || !createdAt) { return null; }
+		const pulls = Array.isArray(r.pull_requests) ? r.pull_requests.filter(isRecord) : [];
+		return {
+			runId: r.id,
+			day: createdAt.toISOString().slice(0, 10),
+			createdAt: createdAt.toISOString(),
+			conclusion: typeof r.conclusion === 'string' ? r.conclusion : null,
+			event: typeof r.event === 'string' ? r.event : '',
+			title: typeof r.display_title === 'string' ? r.display_title : '',
+			pullRequest: pulls.length > 0 && typeof pulls[0].number === 'number' ? pulls[0].number : null,
+			url: typeof r.html_url === 'string' ? r.html_url : '',
+		};
+	});
+}
+
 /** File names of the repository's active workflows that spend Copilot credits, plus `extraWorkflows`. */
 async function detectOwnSpenders(deps: GithubDeps, repo: string, workflows: readonly WorkflowInfo[], extraWorkflows: readonly string[]): Promise<Set<string>> {
 	const spenders = new Set(extraWorkflows);
@@ -309,15 +362,19 @@ function addRun(activity: RepoDayActivity, run: AiRun): void {
 }
 
 /**
- * Reads the usage block from an AI security scan run's job logs. Null when the run has no such
- * block (still running, failed before the scan, or a log format this does not recognize).
+ * Reads the `Copilot usage:` block from a run's job logs: the one an AI security scan prints, and
+ * the same block this repository's own AI workflows print (pr-risk-review, through
+ * `.github/workflows/scripts/copilot-usage-block.mjs`). Null when the run has no such block (still
+ * running, failed before the model ran, made before the workflow reported usage, or a log format
+ * this does not recognize).
  */
 export async function fetchAiScanUsage(deps: GithubDeps, repo: string, run: Pick<AiRun, 'runId' | 'day'>): Promise<AiScanRecord | null> {
 	const body = await getJson(deps, `/repos/${repo}/actions/runs/${run.runId}/jobs?per_page=100`);
 	const jobs = isRecord(body) && Array.isArray(body.jobs) ? body.jobs : [];
 	let log = '';
 	for (const job of jobs) {
-		if (!isRecord(job) || typeof job.id !== 'number') { continue; }
+		// A skipped job ran nothing and has no log to read.
+		if (!isRecord(job) || typeof job.id !== 'number' || job.conclusion === 'skipped') { continue; }
 		// Redirects to a short-lived storage URL; fetch drops the Authorization header on the way.
 		log += await (await request(deps, `/repos/${repo}/actions/jobs/${job.id}/logs`, 'application/vnd.github+json')).text();
 		log += '\n';
@@ -325,6 +382,9 @@ export async function fetchAiScanUsage(deps: GithubDeps, repo: string, run: Pick
 	const usage = parseAiScanUsage(log);
 	return usage ? { repo, runId: run.runId, day: run.day, ...usage } : null;
 }
+
+/** `fetchAiScanUsage` under a name that fits any workflow run that prints the usage block. */
+export const fetchRunCopilotUsage = fetchAiScanUsage;
 
 /** Pull requests updated since `since`, newest update first, as their database ids. */
 async function fetchUpdatedPullIds(deps: GithubDeps, repo: string, since: Date): Promise<number[]> {
@@ -382,7 +442,7 @@ export function parseTaskSessionCredits(body: unknown): Map<string, number> {
 }
 
 /** Runs `fn` over `items`, `limit` at a time; the Copilot API pushes back on bursts. */
-async function forEachLimited<T>(items: readonly T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
+export async function forEachLimited<T>(items: readonly T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
 	let next = 0;
 	const worker = async (): Promise<void> => {
 		while (next < items.length) { await fn(items[next++]); }

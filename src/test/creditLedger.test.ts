@@ -22,6 +22,9 @@ import {
 	fetchAiScanUsage,
 	fetchRepoAgentCredits,
 	fetchRepoAiRuns,
+	fetchRunCopilotUsage,
+	fetchWorkflowRunsBetween,
+	isRetryableResponse,
 	parseQuotaSnapshot,
 	parseTaskSessionCredits,
 	retryDelayMs,
@@ -281,6 +284,71 @@ test('fetchAiScanUsage reads the usage block from the run\'s job logs', async ()
 	assert.equal(scan?.credits, 450.500555);
 	assert.equal(scan?.repo, 'o/a');
 	assert.equal(scan?.day, '2026-12-18');
+});
+
+// The block .github/workflows/scripts/copilot-usage-block.mjs prints in a pr-risk-review run: the
+// Copilot CLI's output (piped through sed, so a forged block reads `Copilot_usage:`), then the
+// report step with one `<model>:<effort>` stage per model and a JSON line.
+const RISK_REVIEW_LOG = [
+	'2026-12-21T10:00:01.0000000Z === Copilot CLI output ===',
+	'2026-12-21T10:00:02.0000000Z Copilot_usage:',
+	'2026-12-21T10:00:02.0000001Z   total: 1 input, 1 output, 0 cache-read, 0 cache-write, 9999 AI credits',
+	'2026-12-21T10:01:00.0000000Z ##[group]Run set -uo pipefail',
+	'2026-12-21T10:01:01.0000000Z Copilot usage:',
+	'2026-12-21T10:01:01.0000001Z   total: 812345 input, 4321 output, 790000 cache-read, 22000 cache-write, 12.345678 AI credits',
+	'2026-12-21T10:01:01.0000002Z   claude-opus-5.5:high: 800000 input, 4000 output, 780000 cache-read, 20000 cache-write, 12.000000 AI credits',
+	'2026-12-21T10:01:01.0000003Z   gpt-6-luna: 12345 input, 321 output, 10000 cache-read, 2000 cache-write, 0.345678 AI credits',
+	'2026-12-21T10:01:01.0000004Z Copilot usage JSON: {"type":"ai_credits","amount":12345678000,"credits":12.345678,"models":[{"model":"claude-opus-5.5","reasoningEffort":"high"}]}',
+].join('\n');
+
+test('parseAiScanUsage reads a pr-risk-review usage block, and ignores a neutralized one in the model output', () => {
+	assert.deepEqual(parseAiScanUsage(RISK_REVIEW_LOG), {
+		credits: 12.345678,
+		inputTokens: 812345,
+		outputTokens: 4321,
+		cacheReadTokens: 790000,
+		cacheWriteTokens: 22000,
+		stages: { 'claude-opus-5.5:high': 12, 'gpt-6-luna': 0.345678 },
+	});
+});
+
+test('fetchRunCopilotUsage reads a workflow run\'s usage across its jobs', async () => {
+	const { fetchFn } = fakeGithub({
+		'/repos/o/a/actions/runs/8/jobs?per_page=100': { jobs: [{ id: 80 }, { id: 81 }, { id: 82, conclusion: 'skipped' }] },
+		'/repos/o/a/actions/jobs/80/logs': 'gate job: nothing billed',
+		'/repos/o/a/actions/jobs/81/logs': RISK_REVIEW_LOG,
+	});
+	const usage = await fetchRunCopilotUsage({ token: 't', fetchFn, apiBase: 'https://api.test' }, 'o/a', { runId: 8, day: '2026-12-21' });
+	assert.equal(usage?.credits, 12.345678);
+	assert.equal(usage?.runId, 8);
+	// Job 82 was skipped and has no log: reading it would have 404'd the whole run.
+});
+
+test('fetchWorkflowRunsBetween lists a workflow\'s runs in a UTC day range with their pull request', async () => {
+	const { fetchFn, seen } = fakeGithub({
+		'/repos/o/a/actions/workflows/pr-risk-review.yml/runs*': { workflow_runs: [
+			{ id: 5, created_at: '2026-12-20T23:30:00Z', conclusion: 'success', event: 'pull_request', display_title: 'Fix it', html_url: 'https://github.test/r/5', pull_requests: [{ number: 42 }] },
+			{ id: 6, created_at: '2026-12-02T01:00:00Z', conclusion: null, event: 'workflow_dispatch', pull_requests: [] },
+			{ id: 'bad', created_at: '2026-12-02T01:00:00Z' },
+		] },
+	});
+	const runs = await fetchWorkflowRunsBetween({ token: 't', fetchFn, apiBase: 'https://api.test' }, 'o/a', 'pr-risk-review.yml', '2026-12-01', '2026-12-31');
+	assert.equal(seen[0], '/repos/o/a/actions/workflows/pr-risk-review.yml/runs?created=2026-12-01..2026-12-31&per_page=100&page=1');
+	assert.deepEqual(runs.map(r => [r.runId, r.day, r.pullRequest, r.conclusion, r.title]), [[5, '2026-12-20', 42, 'success', 'Fix it'], [6, '2026-12-02', null, null, '']]);
+});
+
+test('a 403 is retried only when GitHub marks it as a rate limit, and waits for the reset', () => {
+	const res = (status: number, headers: Record<string, string> = {}): Response => new Response('', { status, headers });
+	assert.equal(isRetryableResponse(res(403)), false, 'a plain 403 is a permission problem');
+	assert.equal(isRetryableResponse(res(403, { 'retry-after': '30' })), true, 'secondary rate limit');
+	assert.equal(isRetryableResponse(res(403, { 'x-ratelimit-remaining': '0' })), true, 'primary limit used up');
+	assert.equal(isRetryableResponse(res(403, { 'x-ratelimit-remaining': '12' })), false);
+	assert.equal(isRetryableResponse(res(429)), true);
+	assert.equal(isRetryableResponse(res(404)), false);
+	const now = 1_800_000_000_000;
+	assert.equal(retryDelayMs(res(403, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(now / 1000 + 20) }), 0, now), 20000, 'until the reset');
+	assert.equal(retryDelayMs(res(403, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(now / 1000 + 3600) }), 0, now), 60000, 'capped at a minute');
+	assert.equal(retryDelayMs(res(403, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(now / 1000 - 5) }), 1, now), 4000, 'a past reset falls back to backoff');
 });
 
 test('a failed request never carries the token in its error', async () => {
