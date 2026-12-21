@@ -238,6 +238,109 @@ There is also a standalone discovery probe,
 `scripts/fetch-copilot-memories.js`, which prints the raw payload including any
 fields the typed shape does not know about. Use it when the API changes.
 
+## Copilot Dreaming probe (discovery)
+
+Copilot Dreaming is GitHub's scheduled background curation of memories and repository
+guidance ([docs](https://docs.github.com/en/copilot/concepts/prompting-and-context/copilot-dreaming)).
+Its runs are shown in the GitHub Copilot desktop app under Automations → Dreaming. The app
+reads them from an undocumented route:
+
+```
+GET https://api.github.com/user/copilot/dreams/summaries
+    ?is_user_included=true            personal "memory curation" runs
+    &repository_ids=<id>,<id>         repository runs (numeric repository ids)
+    &page_token=<token>
+-> 200 { summaries[], next_page_token, unavailable_repository_ids, is_user_unavailable }
+-> 422 no parameter given, or a repository id the token cannot access for Dreaming
+-> 404 the route is not enabled for this OAuth client
+```
+
+Each summary has `run_id`, `dream_type` (for example `user_memory_curation`), `scope`
+(user or repository), timestamps, `execution_status`, `result_status` (`no_change`,
+`changes`, `partial`), `summary`, `memory_counts` (added/updated/deleted), `pull_request`
+and `task_outcome` (`status`, `failure_reason`, `next_step`, `warning`).
+
+Which tokens work differs by OAuth client: the Copilot CLI's token gets `200` and the GitHub
+CLI's (`gh`) gets `404`. The account-level memory switch is a sibling of the repository one:
+`GET https://api.githubcopilot.com/agents/swe/internal/memory/v0/enabled` returns
+`{ enabled, user_enabled }`.
+
+The command **Probe Copilot Dreaming API (Diagnostics)** (`aiEngineeringFluency.probeCopilotDreams`)
+runs these read-only calls with VS Code's GitHub session and opens a Markdown report, to find
+out whether VS Code's token is accepted before any view is built on it. It uses the open
+repository only in a trusted workspace. Code: `src/copilotDreams.ts`,
+`vscode-extension/src/commands/copilotDreamsProbe.ts`.
+
+With VS Code's `read:user` sign-in, the memory switch and the personal runs return `200`,
+but the repository runs returned `422` even for a public repository the user owns, whose
+id lookup succeeded. A retry with a `read:user repo` sign-in returned `200`, so the `repo`
+permission is what repository runs need; no Copilot permission is involved (the Copilot
+CLI's token reads repository runs with `read:user, repo` and no Copilot scope). A private
+repository is not visible to `read:user` at all: its lookup returns `404`.
+
+After a `422` on the runs, or a `404` on the repository lookup, the command offers one
+retry with a separate `read:user repo` sign-in for the same account (VS Code asks the user
+to approve it; the extension's own `read:user` session is left as it is). After a `404` the
+retry repeats the lookup first. The report shows the result under "Retried with the `repo`
+permission". A `403` mentioning SAML there means the sign-in is not authorized for the
+organization's SSO, which is set per sign-in, not per OAuth app.
+
+## Copilot Dreaming section (Workspace Health tab)
+
+Usage Analysis → Workspace → Workspace Health has a **Copilot Dreaming** section after the two
+memory sections. It shows Dreaming runs and turns them into insights. Nothing is fetched until
+the user clicks one of its buttons: the repository part needs an extra GitHub permission, so it
+never runs in the background.
+
+| Button | What it reads | Sign-in |
+|---|---|---|
+| **Check my Dreaming** | The account's memory switch and personal runs | The extension's `read:user` session, found silently; no prompt |
+| **Check this repository** | The above, plus the open workspace repository (`resolveWorkspaceRepoSlug()`, so only in a trusted, non-virtual workspace) | Also a separate `read:user repo` session |
+| **Check all my repositories** | The above, plus every github.com repository `discoverGitHubRepos()` finds in the workspace paths (the Repository PRs list), grouped by organization with an organization filter | Also the `read:user repo` session |
+
+The `repo` session is requested from the public `github` provider with `createIfNone` on the first
+click, so VS Code asks the user to approve it; later clicks find it silently. The extension's own
+`read:user` session is left as it is. When the user declines, or the `repo` sign-in is for another
+account, the personal part is still shown and the repository part says why it is empty.
+
+Per repository, worst first:
+
+- a one-line status, for example "All 8 runs since Nov 28, 2026 failed: <failure_reason>";
+- the run types, the last run, the cadence (median days between runs), memory counts and the
+  pull requests Dreaming opened, linked only when they point at a github.com pull request;
+- access problems as actions: a SAML `403` links to `https://github.com/orgs/<org>/sso`
+  (never the `authorization_request` URL GitHub returns, which is dropped with the rest of the
+  error body); a `404` says the repository is not visible to this sign-in; a `422` says GitHub
+  refused the runs; a `200` with no runs says Dreaming is not set up or has not run yet and links
+  to the docs.
+
+Failure reasons are grouped across repositories (case and spacing ignored), so one model-policy
+problem shows once with where it happened.
+
+The last result is kept in `globalState` under `copilotDreaming.lastResults`, keyed by the
+lower-cased account login (at most five accounts), and shown with "Last checked … / Check now".
+Only the summarized insights are stored, never a token or raw run. A disconnect, a sign-out from
+the Accounts menu, or a changed sign-in during a check stops the remaining requests and drops the
+result (the probe command's guards). Nothing here is sent to the sharing server. The section is
+hidden until the extension host answers, so the other hosts that share the Usage Analysis bundle
+(desktop app, Visual Studio, JetBrains) do not show buttons that do nothing.
+
+### Requests
+
+- Repository ids: `GET /repos/{owner}/{repo}`, four at a time.
+- Runs: `GET /user/copilot/dreams/summaries?repository_ids=…` in batches of 25 ids, following
+  `next_page_token` for up to 10 pages per batch (the result says when more were left).
+- One id the token cannot access fails the whole batch with `422` ("repository_ids includes
+  repositories that do not exist or that you cannot access."), including `is_user_included`
+  when it is sent in the same request (checked live with the Copilot CLI's token, December 2026).
+  So personal runs are always fetched in a request of their own, and a batch that fails with
+  `403`, `404` or `422` is split in halves until the failing ids stand alone. A public
+  repository you can read but do not own returns `200` with no runs. Ids in
+  `unavailable_repository_ids` with no runs are still shown as unavailable, should the route
+  start listing them.
+- Every request has the probe's hard deadline, checks for cancellation first, and has the token
+  redacted from what it returns.
+
 ## What's implemented
 
 | Piece | Location |
@@ -248,6 +351,9 @@ fields the typed shape does not know about. Use it when the API changes.
 | CLI | `cli/src/commands/memoryFiles.ts` — `--server`, `--repo`, `--limit`, `--promote` |
 | Runtime wiring | `vscode-extension/src/extension.ts` — `scheduleServerMemoriesRefresh()`, `decideServerMemoriesRefresh()` (pure, exported), `buildServerMemoriesView()`, `resolveWorkspaceRepoSlug()`, `invalidateServerMemoriesCache()`, TTL `SERVER_MEMORIES_FETCH_TTL_MS` |
 | Workspace Health tab UI | `vscode-extension/src/webview/usage/serverMemories.ts` — `buildServerMemoriesSectionHtml()`, `sanitizeServerMemoriesAnalysis()`, `wireServerMemoriesButtons()`, `#section-server-memories`. The buttons post `draftServerMemoryPromotion` (subject key and row fingerprint; the host rebuilds and drafts) and `openServerMemoryCitation` (a repo-relative path; the host opens it only if the current analysis cites it and it is a regular file inside the current checkout, `isOpenableCitedDocument()`). The webview never receives absolute paths. Both tables use the shared data-table component. Kept out of `main.ts`, which is over the 6000-line `max-lines` ceiling; `main.ts` imports both and holds the cross-refresh cache. |
+| Copilot Dreaming data layer (shared) | `src/copilotDreams.ts` — `lookUpRepositories()`, `fetchDreamRuns()`, `fetchMemorySwitch()`, `summarizeRuns()`, `summarizeDreaming()`, `parseDreamPullRequest()`; tests in `src/test/copilotDreams.test.ts` |
+| Copilot Dreaming host | `vscode-extension/src/services/copilotDreamingService.ts` — `check()`, `loadLast()`; tests in `vscode-extension/test/unit/copilotDreamingService.test.ts` |
+| Copilot Dreaming section | `vscode-extension/src/webview/usage/dreaming.ts` — `#section-copilot-dreaming`; posts `checkCopilotDreaming` (scope) and `loadCopilotDreaming`; receives `copilotDreaming`. Tests in `vscode-extension/test/unit/webview-dreamingSection.test.ts`; visual state `usage--health-copilot-dreaming` |
 | Raw probe | `scripts/fetch-copilot-memories.js` |
 | Setting | `aiEngineeringFluency.serverMemories.enabled` (default `true`) |
 

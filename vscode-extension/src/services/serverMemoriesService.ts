@@ -131,7 +131,7 @@ export class ServerMemoriesService {
 		if (this.host.panels.analysis) { this.host.refreshOpenPanelsForSettingChange(); }
 	}
 
-	private resolveWorkspaceRepoSlug(): { repoRoot: string; repo: string } | undefined {
+	resolveWorkspaceRepoSlug(): { repoRoot: string; repo: string } | undefined {
 		// Workspace trust gates this, for the same reason it gates the repository hygiene
 		// analysis in ensureWorkspaceTrustedForGitAccess(). Everything downstream is driven by
 		// a file the checkout controls: `.git/config` names the repository, which decides what

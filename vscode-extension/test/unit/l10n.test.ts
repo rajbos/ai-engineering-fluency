@@ -521,6 +521,19 @@ test('l10n: What\'s New 0.22.3 headline resolves in English and zh-cn', () => {
 	}
 });
 
+test('l10n: What\'s New 0.22.4 Copilot Dreaming entry resolves in English and zh-cn', () => {
+	assert.match(t('whatsNew.release.0.22.4.headline'), /^Check whether Copilot Dreaming is running/);
+	assert.equal(t('whatsNew.feature.usage.copilot-dreaming.title'), 'Copilot Dreaming');
+	assert.match(t('whatsNew.feature.usage.copilot-dreaming.description'), /which need SSO approval/);
+	mock.setLanguage('zh-cn');
+	try {
+		assert.match(t('whatsNew.release.0.22.4.headline'), /^检查 Copilot Dreaming 是否在为你和你的仓库运行/);
+		assert.match(t('whatsNew.feature.usage.copilot-dreaming.description'), /SSO 授权/);
+	} finally {
+		mock.setLanguage('en');
+	}
+});
+
 test('l10n: Dark Factory Readiness overview and Copilot action strings resolve in both languages', () => {
 	assert.equal(t('readiness.summary.missingForStage', 3, 1), '3 missing for Stage 1');
 	assert.equal(t('readiness.summary.unchecked', 9), '9 unchecked');
@@ -2973,5 +2986,26 @@ test('l10n: GitHub connection warning keys are shipped to the webviews', () => {
 	const webviewKeys = JSON.parse(readFileSync(join(__dirname, '../../../../src/webview/shared/webviewKeys.json'), 'utf8')) as string[];
 	for (const key of Object.keys(GITHUB_CONNECTION_STRINGS)) {
 		assert.ok(webviewKeys.includes(key), `${key} is in webviewKeys.json`);
+	}
+});
+
+test('l10n: Copilot Dreaming section strings resolve in English and zh-cn', () => {
+	mock.setLanguage('en');
+	assert.equal(t('dreaming.sectionTitle'), 'Copilot Dreaming');
+	assert.equal(t('dreaming.button.personal'), 'Check my Dreaming');
+	assert.equal(t('dreaming.button.workspace'), 'Check this repository');
+	assert.equal(t('dreaming.button.all'), 'Check all my repositories');
+	assert.equal(t('dreaming.status.allFailed', '8', 'Nov 28, 2026'), 'All 8 runs since Nov 28, 2026 failed');
+	assert.equal(t('dreaming.action.sso', 'octo'), 'Authorize SSO for octo');
+	assert.equal(t('dreaming.withReason', 'a', 'b'), 'a: b');
+
+	mock.setLanguage('zh-cn');
+	try {
+		assert.equal(t('dreaming.button.personal'), '\u68c0\u67e5\u6211\u7684 Dreaming');
+		assert.equal(t('dreaming.status.allFailed', '8', '11\u670828\u65e5'), '\u81ea 11\u670828\u65e5 \u4ee5\u6765\u7684\u5168\u90e8 8 \u6b21\u8fd0\u884c\u5747\u5931\u8d25');
+		assert.equal(t('dreaming.action.sso', 'octo'), '\u4e3a octo \u6388\u6743 SSO');
+		assert.equal(t('dreaming.withReason', 'a', 'b'), 'a\uff1ab');
+	} finally {
+		mock.setLanguage('en');
 	}
 });

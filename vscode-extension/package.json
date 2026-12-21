@@ -2,11 +2,11 @@
   "name": "ai-engineering-fluency",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "0.22.3",
+  "version": "0.22.4",
   "publisher": "RobBos",
   "icon": "assets/logo.png",
   "engines": {
-    "vscode": "^1.144.0"
+    "vscode": "^1.145.0"
   },
   "repository": {
     "type": "git",
@@ -254,6 +254,11 @@
       {
         "command": "aiEngineeringFluency.runLocalViewRegression",
         "title": "%command.runLocalViewRegression.title%",
+        "category": "AI Engineering Fluency"
+      },
+      {
+        "command": "aiEngineeringFluency.probeCopilotDreams",
+        "title": "%command.probeCopilotDreams.title%",
         "category": "AI Engineering Fluency"
       }
     ],
@@ -756,7 +761,7 @@
     "@types/node": "26.6.12",
     "@types/sql.js": "1.16.1",
     "@types/three": "^0.187.0",
-    "@types/vscode": "1.144.0",
+    "@types/vscode": "1.145.0",
     "@typescript-eslint/eslint-plugin": "^8.75.0",
     "@typescript-eslint/parser": "^8.75.0",
     "@vscode/codicons": "0.0.45",

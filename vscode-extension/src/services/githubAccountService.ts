@@ -86,6 +86,9 @@ export class GitHubAccountService {
 	/** Set once the startup session restore has finished; from then on only the live session counts. */
 	private _sessionRestoreSettled = false;
 
+	/** How many explicit sign-outs have happened; a change tells a pending operation to stand down. */
+	get signOutCount(): number { return this._signOutCount; }
+
 	constructor(private readonly host: GitHubAccountServiceHost) {}
 
 	/**
