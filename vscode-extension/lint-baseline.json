@@ -56,7 +56,6 @@
 			"vscode-extension/src/extension.ts": 8,
 			"vscode-extension/src/githubPrService.ts": 7,
 			"vscode-extension/src/panels/chartPanel.ts": 1,
-			"vscode-extension/src/panels/dashboardPanel.ts": 58,
 			"vscode-extension/src/panels/diagnosticsPanel.ts": 16,
 			"vscode-extension/src/panels/logViewerPanel.ts": 4,
 			"vscode-extension/src/panels/maturityPanel.ts": 6,
