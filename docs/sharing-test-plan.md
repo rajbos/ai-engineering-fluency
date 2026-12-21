@@ -43,14 +43,16 @@ planning. A passing plan is still
 
 ## Provider versions
 
-The planning job runs Terraform from a private copy of `sharing-server/infra`
-with `.github/workflows/scripts/sharing-test-plan.terraform.lock.hcl` and
-`-lockfile=readonly`. The lockfile lives outside `sharing-server/` so changing it
-does not trigger a deployment; the deploy workflow does not use it. If a deploy
-writes state with a newer provider, planning can fail until the lockfile is
-updated. To update it, copy `providers.tf` to an empty directory, run
-`terraform providers lock -platform=linux_amd64 -platform=windows_amd64` there,
-and review the resulting `.terraform.lock.hcl` before copying it back.
+`sharing-server/infra/.terraform.lock.hcl` pins the providers for every Terraform
+run against that configuration, including deploy and cleanup. The planning job
+also passes `-lockfile=readonly`, so it fails instead of selecting other
+versions. To update the pins, run this in `sharing-server/infra` and review the
+diff. Merging a change to the file triggers a deployment.
+
+```sh
+terraform init -backend=false -upgrade
+terraform providers lock -platform=linux_amd64 -platform=windows_amd64
+```
 
 Validate locally without Azure or secrets:
 

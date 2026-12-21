@@ -8,7 +8,6 @@ on:
       - '.github/workflows/sharing-server-test-plan.yml'
       - '.github/workflows/scripts/review-sharing-test-plan.py'
       - '.github/workflows/scripts/test_review_sharing_test_plan.py'
-      - '.github/workflows/scripts/sharing-test-plan.terraform.lock.hcl'
   workflow_dispatch:
     inputs:
       image_digest:
@@ -129,9 +128,7 @@ jobs:
           export TF_IN_AUTOMATION=true TF_INPUT=false TF_DATA_DIR="$scratch/terraform"
           # Run from a private copy so crash.log and other working files are removed on exit.
           mkdir "$scratch/config"
-          cp sharing-server/infra/*.tf "$scratch/config/"
-          cp .github/workflows/scripts/sharing-test-plan.terraform.lock.hcl \
-            "$scratch/config/.terraform.lock.hcl"
+          cp sharing-server/infra/*.tf sharing-server/infra/.terraform.lock.hcl "$scratch/config/"
           cd "$scratch/config"
           terraform init -reconfigure -input=false -lockfile=readonly \
             -backend-config="resource_group_name=rg-copilot-token-usage-test" \
