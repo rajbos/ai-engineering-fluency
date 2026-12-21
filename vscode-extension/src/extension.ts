@@ -168,6 +168,7 @@ import { checkForLegacyExtensionConflict } from './commands/legacyExtensionConfl
 import { setupBackend } from './commands/backendSetup';
 import { registerViewCommands } from './commands/viewCommands';
 import { registerDiagnosticAndAuthCommands } from './commands/diagnosticAndAuthCommands';
+import { registerCopilotDreamsProbeCommand } from './commands/copilotDreamsProbe';
 import { LocalViewRegressionRunner } from './services/localViewRegressionRunner';
 import { ServerMemoriesService } from './services/serverMemoriesService';
 import { GitHubAccountService } from './services/githubAccountService';
@@ -2360,6 +2361,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<AiFlue
   setupBackend(context, tokenTracker);
   registerViewCommands(context, tokenTracker);
   registerDiagnosticAndAuthCommands(context, tokenTracker);
+  registerCopilotDreamsProbeCommand(context, tokenTracker);
   registerBadgeSetup(context, tokenTracker);
   registerUsageHistoryCommands(context, tokenTracker);
 

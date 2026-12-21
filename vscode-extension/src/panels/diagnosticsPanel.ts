@@ -644,7 +644,7 @@ export class DiagnosticsPanel {
         await this.host.github._sessionRestorePromise;
       }
 
-      const { backendStorageInfo, githubAuthStatus } = await this.sendBackendStorageInfoEarly(panel);
+      const { backendStorageInfo } = await this.sendBackendStorageInfoEarly(panel);
 
       if (!this.host.currentDetailedStats) {
         this.host.log(
@@ -683,7 +683,9 @@ export class DiagnosticsPanel {
         sessionFolders,
         candidatePaths,
         backendStorageInfo,
-        githubAuth: githubAuthStatus,
+        // Read now, not reused from before the stats scan: a sign-in or sign-out during that scan
+        // has already been pushed (githubAuthUpdated), and a stale copy here would undo it.
+        githubAuth: this.host.github.getGitHubAuthStatus(),
         accountBudgets: this.host.github._accountBudgets,
         quotaEntitlements: this.host.github._copilotQuotaEntitlements,
         otelComparison,
@@ -1005,6 +1007,9 @@ export class DiagnosticsPanel {
         quotaEntitlements: this.host.github._copilotQuotaEntitlements,
         accountBudgets: this.host.github._accountBudgets,
       }),
+      // The GitHub Auth tab's first paint. Without it the tab said "Not Authenticated" until the
+      // whole diagnostics load finished, even with a session already restored.
+      githubAuth: this.host.github.getGitHubAuthStatus(),
       ...this.host.navigation.buildAboutGroupData(),
       ...this.host.getWebviewLocaleFields(),
     }).replace(/</g, "\\u003c");

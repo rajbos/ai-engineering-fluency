@@ -238,6 +238,53 @@ There is also a standalone discovery probe,
 `scripts/fetch-copilot-memories.js`, which prints the raw payload including any
 fields the typed shape does not know about. Use it when the API changes.
 
+## Copilot Dreaming probe (discovery)
+
+Copilot Dreaming is GitHub's scheduled background curation of memories and repository
+guidance ([docs](https://docs.github.com/en/copilot/concepts/prompting-and-context/copilot-dreaming)).
+Its runs are shown in the GitHub Copilot desktop app under Automations → Dreaming. The app
+reads them from an undocumented route:
+
+```
+GET https://api.github.com/user/copilot/dreams/summaries
+    ?is_user_included=true            personal "memory curation" runs
+    &repository_ids=<id>,<id>         repository runs (numeric repository ids)
+    &page_token=<token>
+-> 200 { summaries[], next_page_token, unavailable_repository_ids, is_user_unavailable }
+-> 422 no parameter given, or a repository id the token cannot access for Dreaming
+-> 404 the route is not enabled for this OAuth client
+```
+
+Each summary has `run_id`, `dream_type` (for example `user_memory_curation`), `scope`
+(user or repository), timestamps, `execution_status`, `result_status` (`no_change`,
+`changes`, `partial`), `summary`, `memory_counts` (added/updated/deleted), `pull_request`
+and `task_outcome` (`status`, `failure_reason`, `next_step`, `warning`).
+
+Which tokens work differs by OAuth client: the Copilot CLI's token gets `200` and the GitHub
+CLI's (`gh`) gets `404`. The account-level memory switch is a sibling of the repository one:
+`GET https://api.githubcopilot.com/agents/swe/internal/memory/v0/enabled` returns
+`{ enabled, user_enabled }`.
+
+The command **Probe Copilot Dreaming API (Diagnostics)** (`aiEngineeringFluency.probeCopilotDreams`)
+runs these read-only calls with VS Code's GitHub session and opens a Markdown report, to find
+out whether VS Code's token is accepted before any view is built on it. It uses the open
+repository only in a trusted workspace. Code: `src/copilotDreams.ts`,
+`vscode-extension/src/commands/copilotDreamsProbe.ts`.
+
+With VS Code's `read:user` sign-in, the memory switch and the personal runs return `200`,
+but the repository runs returned `422` even for a public repository the user owns, whose
+id lookup succeeded. A retry with a `read:user repo` sign-in returned `200`, so the `repo`
+permission is what repository runs need; no Copilot permission is involved (the Copilot
+CLI's token reads repository runs with `read:user, repo` and no Copilot scope). A private
+repository is not visible to `read:user` at all: its lookup returns `404`.
+
+After a `422` on the runs, or a `404` on the repository lookup, the command offers one
+retry with a separate `read:user repo` sign-in for the same account (VS Code asks the user
+to approve it; the extension's own `read:user` session is left as it is). After a `404` the
+retry repeats the lookup first. The report shows the result under "Retried with the `repo`
+permission". A `403` mentioning SAML there means the sign-in is not authorized for the
+organization's SSO, which is set per sign-in, not per OAuth app.
+
 ## What's implemented
 
 | Piece | Location |

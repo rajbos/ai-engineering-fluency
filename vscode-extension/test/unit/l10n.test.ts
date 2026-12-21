@@ -2916,3 +2916,46 @@ test('l10n: Antigravity token-count note resolves in English and zh-cn', () => {
 		mock.setLanguage('en');
 	}
 });
+
+// The GitHub connection warning bar (Usage Analysis › GitHub) and the Billing empty-state
+// variants. The bar must say "lookups are failing" for a signed-in user, never "sign in".
+const GITHUB_CONNECTION_STRINGS: Record<string, [english: string, chinese: string]> = {
+	'githubConnection.signedOut.title': ['Not signed in to GitHub', '未登录 GitHub'],
+	'githubConnection.signedOut.detail': ['Repository PRs, Cloud Agent and Billing need a GitHub sign-in to load their data.', '仓库 PR、云端代理和计费需要登录 GitHub 才能加载数据。'],
+	'githubConnection.failing.title': ['GitHub lookups are failing', 'GitHub 查询失败'],
+	'githubConnection.failing.detail': ['You are signed in, but the data here may be missing or out of date. Check your network or proxy, or sign in again.', '你已登录，但此处的数据可能缺失或已过时。请检查网络或代理，或重新登录。'],
+	'githubConnection.reason.timeout': ['Requests to GitHub are timing out.', '对 GitHub 的请求超时。'],
+	'githubConnection.reason.network': ['The extension cannot connect to GitHub.', '扩展无法连接到 GitHub。'],
+	'githubConnection.reason.unauthorized': ['GitHub rejected the sign-in (HTTP 401).', 'GitHub 拒绝了登录凭据 (HTTP 401)。'],
+	'githubConnection.reason.forbidden': ['GitHub denied access (HTTP 403), for example because of organization SSO.', 'GitHub 拒绝访问 (HTTP 403)，例如由于组织 SSO。'],
+	'githubConnection.openAuth': ['Open GitHub Auth', '打开 GitHub 身份验证'],
+	'githubConnection.dismiss': ['Dismiss', '关闭'],
+	'usage.billing.couldNotLoad': ['Could not load billing data from GitHub', '无法从 GitHub 加载计费数据'],
+	'usage.billing.couldNotLoadHint': ['You are signed in, but the Copilot credit balance lookup returned no data. Try again later, or check the GitHub Auth settings.', '你已登录，但 Copilot 额度余额查询未返回数据。请稍后重试，或检查 GitHub 身份验证设置。'],
+	'usage.billing.noDataYet': ['No billing data from GitHub yet', '尚无来自 GitHub 的计费数据'],
+	'usage.billing.noDataYetHint': ['The Copilot plan lookup is still running, or your plan reports no AI credit balance.', 'Copilot 计划查询仍在进行中，或你的计划未报告 AI 额度余额。'],
+};
+
+test('l10n: GitHub connection warning and Billing empty-state keys resolve in English', () => {
+	for (const [key, [english]] of Object.entries(GITHUB_CONNECTION_STRINGS)) {
+		assert.equal(t(key), english, `English value for ${key}`);
+	}
+});
+
+test('l10n: GitHub connection warning and Billing empty-state keys resolve in zh-cn', () => {
+	mock.setLanguage('zh-cn');
+	try {
+		for (const [key, [, chinese]] of Object.entries(GITHUB_CONNECTION_STRINGS)) {
+			assert.equal(t(key), chinese, `zh-cn value for ${key}`);
+		}
+	} finally {
+		mock.setLanguage('en');
+	}
+});
+
+test('l10n: GitHub connection warning keys are shipped to the webviews', () => {
+	const webviewKeys = JSON.parse(readFileSync(join(__dirname, '../../../../src/webview/shared/webviewKeys.json'), 'utf8')) as string[];
+	for (const key of Object.keys(GITHUB_CONNECTION_STRINGS)) {
+		assert.ok(webviewKeys.includes(key), `${key} is in webviewKeys.json`);
+	}
+});
