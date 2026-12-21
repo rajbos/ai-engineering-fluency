@@ -271,6 +271,14 @@ out whether VS Code's token is accepted before any view is built on it. It uses 
 repository only in a trusted workspace. Code: `src/copilotDreams.ts`,
 `vscode-extension/src/commands/copilotDreamsProbe.ts`.
 
+With VS Code's `read:user` sign-in, the memory switch and the personal runs return `200`,
+but the repository runs returned `422` even for a public repository the user owns, whose
+id lookup succeeded. That points at the missing `repo` permission rather than SSO or an
+organization policy. After a `422` the command offers one retry of only the repository
+request with a separate `read:user repo` sign-in for the same account (VS Code asks the
+user to approve it; the extension's own `read:user` session is left as it is), and the
+report shows that result under "Retried with the `repo` permission".
+
 ## What's implemented
 
 | Piece | Location |

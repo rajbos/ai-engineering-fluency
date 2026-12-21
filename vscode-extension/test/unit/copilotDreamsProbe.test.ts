@@ -423,3 +423,92 @@ describe('createRequestFetch (the probe\'s transport inside VS Code)', () => {
 		assert.ok(agents.every(agent => agent === 'ai-engineering-fluency'));
 	});
 });
+
+const REPO_TOKEN = 'gho_repo_scope_test_token';
+const RESULT_422: DreamsProbeResult = {
+	...RESULT,
+	repository: { slug: 'octo/repo', lookup: { url: 'https://example.test/repos/octo/repo', status: 200, data: { id: 42 } } },
+	repositoryDreams: { url: 'https://example.test/dreams?repository_ids=42', status: 422, error: '{"message":"repository_ids includes repositories that do not exist or that you cannot access."}' },
+};
+const REPO_RUNS = {
+	url: 'https://example.test/dreams?repository_ids=42',
+	status: 200,
+	data: { summaries: [{ run_id: 'run-repo', dream_type: 'repository_memory_curation', summary: 'Two memories added.' }], nextPageToken: null, unavailableRepositoryIds: [], isUserUnavailable: false },
+};
+
+function retryHarness(options: { confirm?: boolean; account?: string; sessionRemoved?: boolean; disconnectDuringRetry?: boolean; result?: DreamsProbeResult } = {}) {
+	(vscode as any).__mock.reset();
+	const h = createHarness();
+	const retry = { confirmed: 0, sessions: 0, requests: [] as Array<{ token: string; repositoryId: number }> };
+	let onChanged: (() => void) | undefined;
+	h.deps.probe = async () => options.result ?? RESULT_422;
+	h.deps.watchSessions = cb => { onChanged = cb; return { dispose: () => { /* nothing */ } }; };
+	h.deps.isCurrentSession = async () => !options.sessionRemoved;
+	h.deps.confirmRepoScopeRetry = async () => { retry.confirmed++; return options.confirm ?? true; };
+	h.deps.getRepoScopedSession = async () => {
+		retry.sessions++;
+		// Adding the repo sign-in is itself a change to the sign-ins.
+		onChanged?.();
+		return { id: 'session-repo', accessToken: REPO_TOKEN, account: { label: options.account ?? 'octocat' } };
+	};
+	h.deps.probeRepository = async opts => {
+		retry.requests.push({ token: opts.token, repositoryId: opts.repositoryId });
+		if (options.disconnectDuringRetry) { h.host.github._githubSignedOutByUser = true; }
+		return REPO_RUNS;
+	};
+	const report = () => h.calls.shown.length ? h.provider.provideTextDocumentContent(h.calls.shown[0]) : undefined;
+	return { h, retry, report };
+}
+
+describe('copilotDreamsProbe command: retry with the repo permission after a 422', { concurrency: false }, () => {
+	test('a confirmed retry sends only the repository request with the repo sign-in and reports it', async () => {
+		const { h, retry, report } = retryHarness();
+		await runCopilotDreamsProbe(h.host, h.provider, h.deps);
+		assert.equal(retry.confirmed, 1);
+		assert.deepEqual(retry.requests, [{ token: REPO_TOKEN, repositoryId: 42 }]);
+		const content = report();
+		assert.ok(content, 'the report is shown: adding the repo sign-in is not read as a sign-out');
+		assert.match(content, /### Retried with the `repo` permission/);
+		assert.match(content, /Two memories added\./);
+		assert.ok(h.logs.some(l => l.endsWith('repoDreamsWithRepoPermission=200')));
+		assert.ok(![...h.logs, content].some(text => text.includes(TOKEN) || text.includes(REPO_TOKEN)));
+	});
+
+	test('declining the retry asks for no sign-in and sends nothing more', async () => {
+		const { h, retry, report } = retryHarness({ confirm: false });
+		await runCopilotDreamsProbe(h.host, h.provider, h.deps);
+		assert.equal(retry.sessions, 0);
+		assert.equal(retry.requests.length, 0);
+		assert.match(report() ?? '', /Not retried: you did not choose to retry/);
+	});
+
+	test('no 422 means no retry is offered', async () => {
+		const { h, retry, report } = retryHarness({ result: { ...RESULT_422, repositoryDreams: { ...REPO_RUNS } } });
+		await runCopilotDreamsProbe(h.host, h.provider, h.deps);
+		assert.equal(retry.confirmed, 0);
+		assert.doesNotMatch(report() ?? '', /Retried with the `repo` permission/);
+	});
+
+	test('a repo sign-in for another account is not used', async () => {
+		const { h, retry, report } = retryHarness({ account: 'someone-else' });
+		await runCopilotDreamsProbe(h.host, h.provider, h.deps);
+		assert.equal(retry.requests.length, 0);
+		assert.match(report() ?? '', /different GitHub account/);
+	});
+
+	test('the probe\'s own session removed during the repo sign-in stops the probe and shows nothing', async () => {
+		const { h, retry } = retryHarness({ sessionRemoved: true });
+		await runCopilotDreamsProbe(h.host, h.provider, h.deps);
+		assert.equal(retry.requests.length, 0);
+		assert.equal(h.calls.shown.length, 0);
+		assert.ok(h.logs.some(l => l.includes('stopped after the repo-permission sign-in')));
+	});
+
+	test('a disconnect during the retried request discards the result and shows nothing', async () => {
+		const { h, retry } = retryHarness({ disconnectDuringRetry: true });
+		await runCopilotDreamsProbe(h.host, h.provider, h.deps);
+		assert.equal(retry.requests.length, 1);
+		assert.equal(h.calls.shown.length, 0);
+		assert.ok(h.logs.some(l => l.includes('discarded the repo-permission result')));
+	});
+});

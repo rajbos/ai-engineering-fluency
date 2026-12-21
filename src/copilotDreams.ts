@@ -70,6 +70,8 @@ export interface DreamsProbeResult {
 	repository?: { slug: string; lookup: ProbeCall<{ id: number }> };
 	userDreams: ProbeCall<DreamSummariesPage>;
 	repositoryDreams?: ProbeCall<DreamSummariesPage>;
+	/** The repository request again with a `repo`-permission sign-in, when the user chose to retry. */
+	repositoryDreamsRetry?: { call?: ProbeCall<DreamSummariesPage>; note?: string };
 }
 
 export interface DreamsProbeOptions {
@@ -93,18 +95,17 @@ export function buildDreamSummariesUrl(params: { includeUser: boolean; repositor
 	return `${apiBase}/user/copilot/dreams/summaries${qs ? `?${qs}` : ''}`;
 }
 
-/** Run every probe request. Never throws; each call reports its own status. */
-export async function probeCopilotDreams(options: DreamsProbeOptions): Promise<DreamsProbeResult> {
+/** A GET that honours cancellation, logs URL and status only, and never throws. */
+function createGetter(options: Omit<DreamsProbeOptions, 'repoSlug'>) {
 	const fetchFn = options.fetchFn ?? fetch;
 	const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-	const github = { Authorization: `Bearer ${options.token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': USER_AGENT };
 	// URLs carry the repository slug, which a token could match: redact every line and the result,
 	// and keep the raw URL only for the request itself.
 	const log = (line: string) => options.log?.(redact(line, options.token));
-	const get = async <T>(url: string, headers: Record<string, string>) => {
+	return async <T>(url: string, headers: Record<string, string>): Promise<ProbeCall<T>> => {
 		if (options.isCancelled?.()) {
 			log(`GET ${url} not sent: cancelled`);
-			return { url, error: 'Not sent: the probe was cancelled.' } as ProbeCall<T>;
+			return { url, error: 'Not sent: the probe was cancelled.' };
 		}
 		const started = Date.now();
 		log(`GET ${url} …`);
@@ -112,6 +113,16 @@ export async function probeCopilotDreams(options: DreamsProbeOptions): Promise<D
 		log(`GET ${url} → ${call.status ?? 'no response'}${call.status === undefined && call.error ? ` (${call.error})` : ''} in ${Date.now() - started} ms`);
 		return call;
 	};
+}
+
+function githubHeaders(token: string): Record<string, string> {
+	return { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': USER_AGENT };
+}
+
+/** Run every probe request. Never throws; each call reports its own status. */
+export async function probeCopilotDreams(options: DreamsProbeOptions): Promise<DreamsProbeResult> {
+	const get = createGetter(options);
+	const github = githubHeaders(options.token);
 
 	const memoryEnabled = await get<{ enabled?: boolean; user_enabled?: boolean }>(
 		`${COPILOT_API_BASE}/agents/swe/internal/memory/v0/enabled`,
@@ -129,6 +140,16 @@ export async function probeCopilotDreams(options: DreamsProbeOptions): Promise<D
 		}
 	}
 	return redactDeep(result, options.token) as DreamsProbeResult;
+}
+
+/**
+ * Only the repository Dreaming request, for a retry with another token (one with the `repo`
+ * permission, when the first token got 422). Never throws; the token is redacted from the result.
+ */
+export async function probeRepositoryDreams(options: Omit<DreamsProbeOptions, 'repoSlug'> & { repositoryId: number }): Promise<ProbeCall<DreamSummariesPage>> {
+	const get = createGetter(options);
+	const call = toPage(await get<unknown>(buildDreamSummariesUrl({ includeUser: false, repositoryIds: [options.repositoryId] }), githubHeaders(options.token)));
+	return redactDeep(call, options.token) as ProbeCall<DreamSummariesPage>;
 }
 
 /** A Markdown report of the probe, safe to show: it never contains the token. */
@@ -149,17 +170,24 @@ export function formatDreamsProbeReport(result: DreamsProbeResult, context: { to
 	if (result.repository) {
 		lines.push('', `## Repository Dreaming runs: ${result.repository.slug}`, '', `Repository id lookup: ${callLine(result.repository.lookup)}`);
 		if (result.repositoryDreams) { lines.push('', ...pageSection(result.repositoryDreams)); }
+		if (result.repositoryDreamsRetry) { lines.push('', '### Retried with the `repo` permission', '', ...retrySection(result.repositoryDreamsRetry)); }
 	} else {
 		lines.push('', '## Repository Dreaming runs', '', 'No github.com repository is open in this (trusted) workspace, so no repository was probed.');
 	}
 	lines.push('', '## Reading this', '',
 		'- `200` on the summaries route means this token can read Dreaming runs.',
 		'- `404` there means the route is not enabled for this sign-in (the GitHub CLI token gets 404; the Copilot CLI token gets 200).',
-		'- `422` means the repository is not accessible to this token for Dreaming (for example an organization OAuth app policy or SSO).',
+		'- `422` means the repository is not accessible to this token for Dreaming: the `read:user` sign-in may lack the `repo` permission, or an organization OAuth app policy or SSO blocks it. A retry with the `repo` permission tells these apart.',
 		'',
 		'Documentation: https://docs.github.com/en/copilot/concepts/prompting-and-context/copilot-dreaming',
 		'');
 	return lines.join('\n');
+}
+
+function retrySection(retry: NonNullable<DreamsProbeResult['repositoryDreamsRetry']>): string[] {
+	const out = retry.note ? [cell(retry.note)] : [];
+	if (retry.call) { out.push(...(out.length ? [''] : []), ...pageSection(retry.call)); }
+	return out;
 }
 
 function pageSection(call: ProbeCall<DreamSummariesPage>): string[] {

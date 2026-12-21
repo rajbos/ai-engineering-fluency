@@ -12,7 +12,7 @@
 import type * as http from 'http';
 import * as https from 'https';
 import * as vscode from 'vscode';
-import { formatDreamsProbeReport, probeCopilotDreams, type DreamsProbeOptions, type DreamsProbeResult } from '../../../src/copilotDreams';
+import { formatDreamsProbeReport, probeCopilotDreams, probeRepositoryDreams, type DreamSummariesPage, type DreamsProbeOptions, type DreamsProbeResult, type ProbeCall } from '../../../src/copilotDreams';
 import { PUBLIC_GITHUB_AUTH_PROVIDER_ID } from '../serverMemoriesPolicy';
 import { fetchCopilotPlanInfoPage } from '../githubPrService';
 import { GITHUB_API_HOSTNAME, getGitHubApiEndpoints } from '../githubApiConfig';
@@ -30,9 +30,11 @@ export interface CopilotDreamsProbeHost {
 	};
 }
 
+type ProbeSession = { id: string; accessToken: string; account: { label: string } };
+
 /** The command's outside effects, injectable so tests drive it without VS Code or the network. */
 export interface CopilotDreamsProbeDeps {
-	getSession(): Promise<{ id: string; accessToken: string; account: { label: string } } | undefined>;
+	getSession(): Promise<ProbeSession | undefined>;
 	/**
 	 * Call `onChanged` when the public GitHub sign-ins change (for example a sign-out from VS Code's
 	 * Accounts menu, which leaves this extension's disconnect state untouched).
@@ -46,6 +48,11 @@ export interface CopilotDreamsProbeDeps {
 	 */
 	control?(token: string): Promise<{ statusCode?: number; error?: string }>;
 	probe(options: DreamsProbeOptions): Promise<DreamsProbeResult>;
+	/** Ask whether to retry the repository request with the `repo` permission (after a 422). */
+	confirmRepoScopeRetry?(repoSlug: string): Promise<boolean>;
+	/** A sign-in with the `repo` permission; VS Code asks the user to approve it. */
+	getRepoScopedSession?(): Promise<ProbeSession | undefined>;
+	probeRepository?(options: Omit<DreamsProbeOptions, 'repoSlug'> & { repositoryId: number }): Promise<ProbeCall<DreamSummariesPage>>;
 	/** Open the report; `isCancelled` is checked again once the document is open. */
 	showReport(uri: vscode.Uri, isCancelled: () => boolean): Promise<unknown>;
 }
@@ -81,6 +88,15 @@ export function registerCopilotDreamsProbeCommand(context: vscode.ExtensionConte
 		control: token => runControlRequest(token),
 		probe: options => probeCopilotDreams({ fetchFn: createRequestFetch(https.request, options.isCancelled), ...options }),
 		showReport: (uri, isCancelled) => openProbeReport(uri, isCancelled),
+		confirmRepoScopeRetry: async repoSlug => (await vscode.window.showInformationMessage(
+			`Copilot Dreaming probe: repository runs for ${repoSlug} returned 422 with the read:user sign-in. Retry once with GitHub's repo permission? VS Code asks you to approve it.`,
+			RETRY_WITH_REPO,
+		)) === RETRY_WITH_REPO,
+		getRepoScopedSession: async () => {
+			// createIfNone rejects when the user declines the consent dialog: treat that as no session.
+			try { return await vscode.authentication.getSession(PUBLIC_GITHUB_AUTH_PROVIDER_ID, REPO_SCOPES, { createIfNone: true }); } catch { return undefined; }
+		},
+		probeRepository: options => probeRepositoryDreams({ fetchFn: createRequestFetch(https.request, options.isCancelled), ...options }),
 	};
 	context.subscriptions.push(
 		vscode.workspace.registerTextDocumentContentProvider(DREAMS_PROBE_SCHEME, provider),
@@ -189,6 +205,10 @@ async function getPublicGitHubSession(): Promise<vscode.AuthenticationSession | 
 	return vscode.authentication.getSession(PUBLIC_GITHUB_AUTH_PROVIDER_ID, ['read:user'], { createIfNone: true });
 }
 
+const RETRY_WITH_REPO = 'Retry with repo permission';
+/** A separate sign-in: VS Code keeps the extension's `read:user` session as it is. */
+const REPO_SCOPES = ['read:user', 'repo'];
+
 const SIGNED_OUT_MESSAGE = 'Copilot Dreaming probe stopped: you disconnected GitHub, or signed out of it in VS Code. Run "Authenticate with GitHub" first.';
 
 /** What the probe holds on to while it runs, to tell when its token is no longer the user's choice. */
@@ -271,11 +291,77 @@ async function revalidateAfterLookup(deps: CopilotDreamsProbeDeps, guard: SignOu
 	if (!(await deps.isCurrentSession(sessionId))) { guard.sessionsChanged = true; }
 }
 
+/** Tracks a session lookup in progress, so the change it causes is not read as a sign-out. */
+interface LookupState { pending: boolean; changed: boolean }
+
+/**
+ * After a 422 on the repository request, the `read:user` sign-in may simply lack the `repo`
+ * permission. Offer one retry with a `repo` sign-in for the same account. Returns 'stopped'
+ * when the user disconnected or signed out meanwhile, so nothing more is shown.
+ */
+async function retryWithRepoScope(
+	host: CopilotDreamsProbeHost, deps: CopilotDreamsProbeDeps, guard: SignOutGuard, lookup: LookupState,
+	session: ProbeSession, result: DreamsProbeResult,
+): Promise<DreamsProbeResult['repositoryDreamsRetry'] | 'stopped'> {
+	const target = retryTarget(deps, result);
+	if (!target) { return undefined; }
+	const { repositoryId, probeRepository } = target;
+	if (!(await target.confirm(target.slug))) { return { note: 'Not retried: you did not choose to retry with the repo permission.' }; }
+	if (stopIfSignedOut(host, 'before the repo-permission retry', guard)) { return 'stopped'; }
+	const repoSession = await lookUpRepoSession(deps, guard, lookup, session.id);
+	if (stopIfSignedOut(host, 'after the repo-permission sign-in', guard)) { return 'stopped'; }
+	if (!repoSession) { return { note: 'Not retried: no sign-in with the repo permission was given.' }; }
+	if (repoSession.account.label !== session.account.label) {
+		return { note: 'Not retried: the repo-permission sign-in is for a different GitHub account than the probe used.' };
+	}
+	const call = await vscode.window.withProgress(
+		{ location: vscode.ProgressLocation.Notification, title: 'Retrying repository Dreaming runs with the repo permission…' },
+		() => probeRepository({
+			token: repoSession.accessToken,
+			repositoryId,
+			log: line => host.log(`Copilot Dreaming probe (repo permission): ${line}`),
+			isCancelled: () => isDisconnected(host, guard),
+		}),
+	);
+	if (stopIfSignedOut(host, 'and discarded the repo-permission result', guard)) { return 'stopped'; }
+	return { call };
+}
+
+/** What a retry needs: a 422 on a repository whose id is known, and the deps to retry with. */
+function retryTarget(deps: CopilotDreamsProbeDeps, result: DreamsProbeResult) {
+	const repositoryId = result.repository?.lookup.data?.id;
+	const { confirmRepoScopeRetry: confirm, probeRepository } = deps;
+	if (result.repositoryDreams?.status !== 422 || repositoryId === undefined || !result.repository || !confirm || !probeRepository || !deps.getRepoScopedSession) { return undefined; }
+	return { repositoryId, slug: result.repository.slug, confirm, probeRepository };
+}
+
+/**
+ * Get the repo sign-in. Adding it changes the sign-ins by design, so confirm the `read:user`
+ * session the probe started with is still current before the change is cleared. Asking also
+ * flushes a change event that trails the sign-in, so it is not read as a sign-out afterwards.
+ */
+async function lookUpRepoSession(deps: CopilotDreamsProbeDeps, guard: SignOutGuard, lookup: LookupState, sessionId: string): Promise<ProbeSession | undefined> {
+	lookup.pending = true;
+	lookup.changed = false;
+	try {
+		const repoSession = await deps.getRepoScopedSession?.();
+		if (deps.isCurrentSession) {
+			if (!(await deps.isCurrentSession(sessionId))) { guard.sessionsChanged = true; }
+		} else if (lookup.changed) {
+			guard.sessionsChanged = true;
+		}
+		return repoSession;
+	} finally {
+		lookup.pending = false;
+	}
+}
+
 function describeStatuses(result: DreamsProbeResult): string {
 	return [
 		`memory=${result.memoryEnabled.status ?? 'none'}`,
 		`userDreams=${result.userDreams.status ?? 'none'} (${result.userDreams.data?.summaries.length ?? 0} runs)`,
 		result.repository ? `repo=${result.repository.slug} lookup=${result.repository.lookup.status ?? 'none'} repoDreams=${result.repositoryDreams?.status ?? 'skipped'}` : 'repo=none',
+		...(result.repositoryDreamsRetry ? [`repoDreamsWithRepoPermission=${result.repositoryDreamsRetry.call?.status ?? 'not sent'}`] : []),
 	].join(', ');
 }
 
@@ -285,7 +371,7 @@ export async function runCopilotDreamsProbe(host: CopilotDreamsProbeHost, provid
 	if (stopIfSignedOut(host, 'before starting', guard)) { return; }
 	let watcher: { dispose(): void } | undefined;
 	try {
-		const lookup = { pending: true, changed: false };
+		const lookup: LookupState = { pending: true, changed: false };
 		watcher = deps.watchSessions?.(() => { if (lookup.pending) { lookup.changed = true; } else { guard.sessionsChanged = true; } });
 		const session = await deps.getSession();
 		lookup.pending = false;
@@ -298,7 +384,7 @@ export async function runCopilotDreamsProbe(host: CopilotDreamsProbeHost, provid
 		if (stopIfSignedOut(host, 'before any request', guard)) { return; }
 		// resolveWorkspaceRepoSlug() already returns nothing for an untrusted or virtual workspace.
 		const repoSlug = host.serverMemories.resolveWorkspaceRepoSlug()?.repo;
-		const result = await vscode.window.withProgress(
+		const probed = await vscode.window.withProgress(
 			{ location: vscode.ProgressLocation.Notification, title: 'Probing the Copilot Dreaming API…' },
 			async () => {
 				await logNetworkContext(host, deps, session.accessToken);
@@ -313,9 +399,12 @@ export async function runCopilotDreamsProbe(host: CopilotDreamsProbeHost, provid
 				});
 			},
 		);
-		if (!result) { return; }
+		if (!probed) { return; }
 		// The user may disconnect GitHub while the requests are in flight: drop the result.
 		if (stopIfSignedOut(host, 'and discarded the result', guard)) { return; }
+		const retry = await retryWithRepoScope(host, deps, guard, lookup, session, probed);
+		if (retry === 'stopped') { return; }
+		const result: DreamsProbeResult = retry ? { ...probed, repositoryDreamsRetry: retry } : probed;
 		host.log(`Copilot Dreaming probe: ${describeStatuses(result)}`);
 		const uri = provider.add(formatDreamsProbeReport(result, {
 			tokenSource: `VS Code's GitHub session (account: ${session.account.label})`,
