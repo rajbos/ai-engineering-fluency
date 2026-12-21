@@ -564,6 +564,27 @@ assert.equal(result.todayStats.editorUsage['vscode'].sessions, 1);
 assert.equal(result.todayStats.editorUsage['vscode'].interactions, 2, 'today only sees its own day');
 });
 
+test('aggregatePeriodStats: rollup path – a compaction-only day does not count the session on that day', () => {
+const ranges = makeRanges('2025-03-15');
+const input: SessionAggregateInput = {
+editorType: 'Mistral Vibe',
+mtime: new Date('2025-03-15T10:00:00.000Z').getTime(),
+sessionData: makeSession({
+linesAdded: 4,
+dailyRollups: {
+'2025-03-14': { tokens: 100, actualTokens: 0, thinkingTokens: 0, interactions: 2, modelUsage: {} },
+'2025-03-15': { tokens: 0, actualTokens: 0, thinkingTokens: 0, interactions: 0, modelUsage: {}, compactions: 1 },
+},
+}),
+};
+const result = aggregatePeriodStats([input], ranges);
+assert.equal(result.todayStats.sessions, 0, 'only a checkpoint today');
+assert.equal(result.dailyStatsMap.has('2025-03-15'), false);
+assert.equal(result.last30DaysStats.sessions, 1);
+assert.equal(result.dailyStatsMap.get('2025-03-14')!.sessions, 1);
+assert.equal(result.dailyStatsMap.get('2025-03-14')!.linesAdded, 4, 'lines of code land on the last day with usage');
+});
+
 test('aggregatePeriodStats: rollup path – today attribution', () => {
 const ranges = makeRanges('2025-03-15');
 const input: SessionAggregateInput = {
@@ -2054,6 +2075,37 @@ test('normalizeEditorLabel: maps a renamed label to its current name and keeps t
 	assert.equal(normalizeEditorLabel('constructor'), 'constructor');
 });
 
+test('addSessionToDailyStats: a day with counted turns but no token share keeps its turns', () => {
+	const map = new Map<string, DailyTokenStats>();
+	// Asked on the 1st, answered on the 2nd (a Vibe project session split by model work).
+	addSessionToDailyStats(map, {
+		editorType: 'Mistral Vibe', tokens: 1000, interactions: 1, modelUsage: { m: { inputTokens: 900, outputTokens: 100, sessions: 0 } },
+		dailyFractions: { '2026-05-02': 1 }, dailyInteractions: { '2026-05-01': 1 },
+	});
+	assert.deepEqual([...map.keys()].sort(), ['2026-05-01', '2026-05-02']);
+	assert.equal(map.get('2026-05-01')!.interactions, 1);
+	assert.equal(map.get('2026-05-01')!.tokens, 0);
+	assert.deepEqual(map.get('2026-05-01')!.modelUsage, {});
+	assert.equal(map.get('2026-05-02')!.interactions, 0);
+	assert.equal(map.get('2026-05-02')!.tokens, 1000);
+});
+
+test('addSessionToDailyStats: lines of code land on a later day with turns and no tokens (the session\'s last active day)', () => {
+	const map = new Map<string, DailyTokenStats>();
+	addSessionToDailyStats(map, {
+		editorType: 'Copilot CLI',
+		tokens: 1000,
+		interactions: 3,
+		modelUsage: { m: { inputTokens: 900, outputTokens: 100, sessions: 0 } },
+		dailyFractions: { '2026-07-01': 1 },
+		dailyInteractions: { '2026-07-01': 1, '2026-07-02': 2 },
+		linesAdded: 10,
+		linesRemoved: 2,
+	});
+	assert.equal(map.get('2026-07-02')!.linesAdded, 10);
+	assert.equal(map.get('2026-07-01')!.linesAdded ?? 0, 0);
+});
+
 test('addSessionToDailyStats: records the session id under every model it used, once', () => {
 	const map = new Map<string, DailyTokenStats>();
 	const modelUsage: ModelUsage = {
@@ -2074,4 +2126,16 @@ test('addSessionToDailyStats: a session without a file records no model session 
 	const map = new Map<string, DailyTokenStats>();
 	addSessionToDailyStats(map, { editorType: 'VS Code', tokens: 100, interactions: 1, modelUsage: { 'gpt-4o': { inputTokens: 100, outputTokens: 0, sessions: 0 } }, dailyFractions: { '2026-03-02': 1 } });
 	assert.equal(map.get('2026-03-02')!.modelSessionIds, undefined);
+});
+
+test('addSessionToDailyStats keeps a turn-only day (a prompt answered after midnight) without moving tokens onto it', () => {
+	const map = new Map<string, DailyTokenStats>();
+	addSessionToDailyStats(map, {
+		editorType: 'Claude Code', tokens: 100, interactions: 1, modelUsage: {},
+		dailyFractions: { '2026-12-01': 1 }, dailyInteractions: { '2026-11-30': 1 },
+		dailyModelUsage: { '2026-12-01': { 'claude-x': { inputTokens: 90, outputTokens: 10, sessions: 1 } } },
+	});
+	const days = sortedDailyStats(map);
+	assert.deepEqual(days.map(d => [d.date, d.tokens, d.interactions]), [['2026-11-30', 0, 1], ['2026-12-01', 100, 0]]);
+	assert.deepEqual(days[0].modelUsage, {});
 });

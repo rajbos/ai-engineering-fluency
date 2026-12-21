@@ -36,6 +36,9 @@ export interface HostState {
     dismissedFluencyTips: string[];
     detailsSortSettings: DetailsSortSettings | undefined;
     sessionColumnSettings: SessionColumnSettings | undefined;
+    /** Unknown-tool notification launch counter and the version it was last shown for. */
+    unknownMcpOpenCount: number;
+    unknownMcpDismissedVersion: string | undefined;
 }
 
 export const EMPTY_HOST_STATE: HostState = {
@@ -43,6 +46,8 @@ export const EMPTY_HOST_STATE: HostState = {
     dismissedFluencyTips: [],
     detailsSortSettings: undefined,
     sessionColumnSettings: undefined,
+    unknownMcpOpenCount: 0,
+    unknownMcpDismissedVersion: undefined,
 };
 
 /** Bounds on what a page can make the app store. */
@@ -55,6 +60,12 @@ const INSIGHT_STATUSES: readonly InsightStatus[] = ['new', 'seen', 'dismissed', 
 
 function isShortString(value: unknown): value is string {
     return typeof value === 'string' && value.length > 0 && value.length <= MAX_ID_LENGTH;
+}
+
+function nonNegativeInteger(value: unknown): number {
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0
+        ? Math.min(Math.floor(value), 1_000_000)
+        : 0;
 }
 
 function shortStringList(value: unknown): string[] {
@@ -126,6 +137,8 @@ export function normalizeHostState(raw: unknown): HostState {
         dismissedFluencyTips: shortStringList(input.dismissedFluencyTips),
         detailsSortSettings: sanitizeDetailsSortSettings(input.detailsSortSettings),
         sessionColumnSettings: sanitizeSessionColumnSettings(input.sessionColumnSettings),
+        unknownMcpOpenCount: nonNegativeInteger(input.unknownMcpOpenCount),
+        unknownMcpDismissedVersion: isShortString(input.unknownMcpDismissedVersion) ? input.unknownMcpDismissedVersion : undefined,
     };
 }
 

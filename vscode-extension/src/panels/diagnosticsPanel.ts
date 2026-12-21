@@ -27,7 +27,8 @@ import {
 } from '../../../src/ttftAnalysis';
 import type { DetailedStats, ModelId, ModelPricing, ModelUsage, SessionFileDetails, UsageAnalysisStats } from '../../../src/types';
 import { resolveDebugLogCandidatePaths as _resolveDebugLogCandidatePaths } from '../../../src/workspaceHelpers';
-import { enrichCopilotSessionHierarchy, enrichPiSessionHierarchy, enrichVibeSessionHierarchy } from '../analysis/sessionHierarchy';
+import { enrichClaudeCodeSessionHierarchy, enrichCopilotSessionHierarchy, enrichPiSessionHierarchy, enrichVibeSessionHierarchy } from '../analysis/sessionHierarchy';
+import type { ClaudeCodeProjectsAccess } from '../../../src/claudeCodeProjects';
 import type { BackendFacade } from '../backend/facade';
 import type { CacheManager } from '../cacheManager';
 import type { CopilotAppDataAccess } from '../copilotAppData';
@@ -67,6 +68,8 @@ export interface DiagnosticsPanelHost extends PanelHost {
 	readonly mistralVibe: MistralVibeDataAccess;
 	readonly cacheManager: CacheManager;
 	readonly copilotAppData: CopilotAppDataAccess;
+	/** Claude Code projects (Claude desktop sessions that started side sessions), for the hierarchy badges. */
+	readonly claudeCodeProjects?: Pick<ClaudeCodeProjectsAccess, 'get'>;
 	readonly sessionDiscovery: SessionDiscovery;
 	/** The computed-stat caches, readable only while they are still current. */
 	readonly currentDetailedStats: DetailedStats | undefined;
@@ -641,7 +644,7 @@ export class DiagnosticsPanel {
         await this.host.github._sessionRestorePromise;
       }
 
-      const { backendStorageInfo, githubAuthStatus } = await this.sendBackendStorageInfoEarly(panel);
+      const { backendStorageInfo } = await this.sendBackendStorageInfoEarly(panel);
 
       if (!this.host.currentDetailedStats) {
         this.host.log(
@@ -680,7 +683,9 @@ export class DiagnosticsPanel {
         sessionFolders,
         candidatePaths,
         backendStorageInfo,
-        githubAuth: githubAuthStatus,
+        // Read now, not reused from before the stats scan: a sign-in or sign-out during that scan
+        // has already been pushed (githubAuthUpdated), and a stale copy here would undo it.
+        githubAuth: this.host.github.getGitHubAuthStatus(),
         accountBudgets: this.host.github._accountBudgets,
         quotaEntitlements: this.host.github._copilotQuotaEntitlements,
         otelComparison,
@@ -749,6 +754,7 @@ export class DiagnosticsPanel {
     await enrichCopilotSessionHierarchy(this.host.copilotAppData, f => this.extractCopilotCliUuid(f), detailedSessionFiles);
     await enrichPiSessionHierarchy(detailedSessionFiles);
     await enrichVibeSessionHierarchy(this.host.mistralVibe, detailedSessionFiles);
+    await enrichClaudeCodeSessionHierarchy(this.host.claudeCodeProjects, detailedSessionFiles);
     await this.sendBgLoadResults(panel, detailedSessionFiles, initialCacheHits, initialCacheMisses);
   }
 
@@ -1001,6 +1007,9 @@ export class DiagnosticsPanel {
         quotaEntitlements: this.host.github._copilotQuotaEntitlements,
         accountBudgets: this.host.github._accountBudgets,
       }),
+      // The GitHub Auth tab's first paint. Without it the tab said "Not Authenticated" until the
+      // whole diagnostics load finished, even with a session already restored.
+      githubAuth: this.host.github.getGitHubAuthStatus(),
       ...this.host.navigation.buildAboutGroupData(),
       ...this.host.getWebviewLocaleFields(),
     }).replace(/</g, "\\u003c");

@@ -50,7 +50,7 @@ const blockingImport = {
 // direct HTML-sink writes are banned everywhere except through the sanctioned
 // `setHtml()` wrapper in src/webview/shared/domUtils.ts, which carries an inline
 // eslint-disable documenting the trust contract callers must uphold.
-const htmlSinkSelectors = [
+export const htmlSinkSelectors = [
     {
         selector: "AssignmentExpression[left.property.name='innerHTML']",
         message: "Direct innerHTML assignment is banned. Untrusted session-log data flows into these webviews — build the HTML with escapeHtml()/escapeAttr() and write it via setHtml(el, html) from src/webview/shared/domUtils.ts instead.",

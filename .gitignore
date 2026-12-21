@@ -36,7 +36,6 @@ visualstudio-extension/src/AIEngineeringFluency/webview/*.json
 visualstudio-extension/src/AIEngineeringFluencyRunner/bin/
 visualstudio-extension/src/AIEngineeringFluencyRunner/obj/
 visualstudio-extension/src/AIEngineeringFluencyRunner/cli-bundle/
-visualstudio-extension/visualstudio-extension/src/AIEngineeringFluencyRunner/obj/
 visualstudio-extension/src/AIEngineeringFluency/obj/project.nuget.cache
 visualstudio-extension/src/AIEngineeringFluency.Tests/bin/
 visualstudio-extension/src/AIEngineeringFluency.Tests/obj/
@@ -131,3 +130,4 @@ vscode-extension/ctt-snapshot-test-*/
 vscode-extension/pi-test-*/
 vscode-extension/pi-discover-*/
 vscode-extension/ctt-otel-test-*/
+vscode-extension/skipped-files-test-*/

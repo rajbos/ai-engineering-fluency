@@ -14,6 +14,26 @@
     "vscode-extension/src/webview/diagnostics/main.ts#renderLayout>mountAboutGroup:message": "The Diagnostics About group (About, What's New, View index) forwards openWhatsNewFeature and openViewIndexEntry, which navigate between VS Code panels. It is rendered only when the host sends about and whatsNew data; the desktop sends neither, so the group and its buttons never appear."
   },
   "commands": {
+    "dismissGitHubConnectionWarning": {
+      "status": "hidden",
+      "hiddenBy": [
+        ".github-connection-bar"
+      ],
+      "reason": "Usage Analysis › GitHub: the GitHub connection warning bar. The desktop app has no GitHub sign-in and never sends a githubConnectionState, so the bar is never rendered; hidden as well in case it is.",
+      "unresolvedControlSites": {
+        "vscode-extension/src/webview/shared/githubConnectionBar.ts#installGitHubConnectionBarHandlers": "One delegated click listener on the document; it acts only on buttons inside .github-connection-bar, which hiddenBy hides."
+      }
+    },
+    "openViewIndexEntry": {
+      "status": "hidden",
+      "hiddenBy": [
+        ".github-connection-bar"
+      ],
+      "reason": "Usage Analysis › GitHub: the warning bar's 'Open GitHub Auth' button, which opens Diagnostics › Settings › GitHub Auth in VS Code. Never rendered in the desktop app (see dismissGitHubConnectionWarning). The Diagnostics View index also posts it, from the About group the desktop never renders.",
+      "unresolvedControlSites": {
+        "vscode-extension/src/webview/shared/githubConnectionBar.ts#installGitHubConnectionBarHandlers": "One delegated click listener on the document; it acts only on buttons inside .github-connection-bar, which hiddenBy hides."
+      }
+    },
     "showWrapped": {
       "status": "hidden",
       "hiddenBy": [

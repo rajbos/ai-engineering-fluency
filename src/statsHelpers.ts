@@ -22,6 +22,7 @@ export const COPILOT_EDITOR_NAMES = new Set([
 	'VS Code', 'VS Code Insiders', 'VS Code Exploration',
 	'VS Code Server', 'VS Code Server (Insiders)', 'VSCodium',
 	'Visual Studio', 'JetBrains', 'Copilot CLI', 'Copilot App', 'MS Scout (Copilot CLI)',
+	'Eclipse', 'SSMS',
 	// Pre-rename label of 'Copilot App', still found in data synced or cached before the rename.
 	'Copilot CLI (App)',
 ]);
@@ -761,6 +762,11 @@ export interface DailyStatsSessionContribution {
 	 * Copilot CLI session placed by its dated usage records); each day then keeps its own turns.
 	 */
 	dailyInteractions?: Record<string, number>;
+	/**
+	 * Each day's own model usage, when the session was placed by its usage records (see
+	 * buildExactDailyRollups); a day then gets its own models instead of a token share of all.
+	 */
+	dailyModelUsage?: Record<string, ModelUsage>;
 	taskCategory?: TaskCategory;
 	taskCategoryShares?: TaskCategoryBreakdown;
 	linesAdded?: number;
@@ -768,6 +774,12 @@ export interface DailyStatsSessionContribution {
 	languageUsage?: LanguageUsage;
 	/** The session's file path; see {@link SessionAggregateInput.sessionFile}. */
 	file?: string;
+}
+
+/** A day's model usage: its own when the session keeps per-day model usage, else the session's scaled by the day's share. */
+export function dayModelUsageOf(modelUsage: ModelUsage, dailyModelUsage: Record<string, ModelUsage> | undefined, dayKey: string, fraction: number): ModelUsage {
+	if (dailyModelUsage) { return Object.hasOwn(dailyModelUsage, dayKey) ? dailyModelUsage[dayKey] : {}; }
+	return fraction > 0 ? scaleModelUsage(modelUsage, fraction) : {};
 }
 
 /**
@@ -793,6 +805,22 @@ export function activeSessionDays(dailyFractions: Record<string, number>): Array
 		.sort(([a], [b]) => a.localeCompare(b));
 }
 
+/**
+ * The days with a token share, plus — when turns are counted per day — the days with turns and no
+ * tokens (a turn whose calls were not recorded, or that used none), and the days of a session's
+ * per-day usage (`dailyModelUsage`) that have none, such as a day only billed: each with a share
+ * of 0, so they keep their turns (and get the day entry their cost lands on) without tokens.
+ * Oldest first.
+ */
+export function daysWithTokensOrTurns(activeDays: Array<[string, number]>, dailyInteractions: Record<string, number> | undefined, dailyModelUsage: Record<string, ModelUsage> | undefined): Array<[string, number]> {
+	if (!dailyInteractions && !dailyModelUsage) { return activeDays; }
+	const days = new Map(activeDays);
+	const add = (dayKey: string) => { if (!isUnsafeObjectKey(dayKey) && !days.has(dayKey)) { days.set(dayKey, 0); } };
+	for (const [dayKey, turns] of Object.entries(dailyInteractions ?? {})) { if (Number(turns) > 0) { add(dayKey); } }
+	for (const dayKey of Object.keys(dailyModelUsage ?? {})) { add(dayKey); }
+	return [...days].sort(([a], [b]) => a.localeCompare(b));
+}
+
 export function addSessionToDailyStats(dailyStatsMap: Map<string, DailyTokenStats>, session: DailyStatsSessionContribution): void {
 	const repository = repositoryKey(session.repository);
 	const activeDays = activeSessionDays(session.dailyFractions);
@@ -800,7 +828,8 @@ export function addSessionToDailyStats(dailyStatsMap: Map<string, DailyTokenStat
 	// (computeRollupsFromFractions in vscode-extension/src/analysis/sessionFileAnalyzer.ts).
 	const totalInteractions = Math.max(1, session.interactions);
 	const counting = sessionCountingFor(session.tokens, session.interactions, session.file);
-	for (const [dayKey, fraction] of activeDays) {
+	const days = daysWithTokensOrTurns(activeDays, session.dailyInteractions, session.dailyModelUsage);
+	for (const [dayKey, fraction] of days) {
 		const entry = getOrCreateDailyEntry(dailyStatsMap, dayKey);
 		addToDailyEntry(
 			entry,
@@ -810,13 +839,15 @@ export function addSessionToDailyStats(dailyStatsMap: Map<string, DailyTokenStat
 				: Math.max(1, Math.round(totalInteractions * fraction)),
 			session.editorType,
 			repository,
-			scaleModelUsage(session.modelUsage, fraction),
+			dayModelUsageOf(session.modelUsage, session.dailyModelUsage, dayKey, fraction),
 			session.taskCategory,
 			session.taskCategoryShares,
 			counting,
 		);
 	}
-	const lastDay = activeDays.at(-1)?.[0];
+	// The session's last active day, a later day with turns and no tokens included, as the extension's
+	// rollup walk does (periodStatsService.accumulateDailyRollups).
+	const lastDay = days.at(-1)?.[0];
 	if (lastDay) { attributeLocToDay(dailyStatsMap.get(lastDay)!, session, session.editorType, repository); }
 }
 
@@ -841,6 +872,26 @@ function withoutCustomEndpointModels(modelUsage: ModelUsage): ModelUsage {
 	return filtered;
 }
 
+export interface CopilotCostAccumulator {
+	exactCopilotCostDollars: number;
+	modelUsageNoExact: ModelUsage;
+}
+
+/** Accumulates exact Copilot charges, or estimated usage only for Copilot surfaces without exact billing. */
+export function accumulateCopilotCost(
+	acc: CopilotCostAccumulator,
+	editorType: string,
+	modelUsage: ModelUsage,
+	copilotExactCostDollars?: number,
+): void {
+	if (copilotExactCostDollars !== undefined) {
+		acc.exactCopilotCostDollars += copilotExactCostDollars;
+	} else if (COPILOT_EDITOR_NAMES.has(editorType)) {
+		// Direct-provider sessions bill their own vendor, and custom endpoints are excluded.
+		addModelUsage(acc.modelUsageNoExact, withoutCustomEndpointModels(modelUsage));
+	}
+}
+
 function accumulatePeriod(acc: PeriodAccumulator, tokens: number, estimated: number, actual: number, thinking: number, cached: number, interactions: number, countSession: boolean, editorType: string, modelUsage: ModelUsage, copilotExactCostDollars?: number): void {
 	acc.tokens += tokens; acc.estimatedTokens += estimated; acc.actualTokens += actual;
 	if (actual > 0) { acc.estimatedTokensWithActual += estimated; }
@@ -850,14 +901,7 @@ function accumulatePeriod(acc: PeriodAccumulator, tokens: number, estimated: num
 	addModelUsage(acc.modelUsage, modelUsage);
 	if (!Object.hasOwn(acc.editorModelUsage, editorType) || !acc.editorModelUsage[editorType]) { acc.editorModelUsage[editorType] = {}; }
 	addModelUsage(acc.editorModelUsage[editorType], modelUsage);
-	if (copilotExactCostDollars !== undefined) {
-		acc.exactCopilotCostDollars += copilotExactCostDollars;
-	} else if (COPILOT_EDITOR_NAMES.has(editorType)) {
-		// Only Copilot surfaces feed the Copilot cost-estimate fallback; sessions from
-		// other tools (Claude Code, Gemini CLI, …) bill their own provider and would
-		// otherwise inflate the estimated GitHub Copilot spend.
-		addModelUsage(acc.modelUsageNoExact, withoutCustomEndpointModels(modelUsage));
-	}
+	accumulateCopilotCost(acc, editorType, modelUsage, copilotExactCostDollars);
 }
 
 function processOneRollupDay(dayKey: string, dayRollup: any, flags: { addedToLast30Days: boolean; addedToMonth: boolean; addedToLastMonth: boolean; addedToToday: boolean; counting: SessionCounting }, acc: PeriodAccumulators, dates: UtcDateRanges, editorType: string, dailyStatsMap: Map<string, DailyTokenStats>, repository: string, sessionTaskCategoryFallback?: TaskCategory): void {
@@ -904,15 +948,25 @@ function bumpSubAgentSessions(sessionData: SessionFileCache, acc: PeriodAccumula
 	if (flags.last30Days) { acc.last30DaysStats.subAgentSessions += 1; }
 }
 
+/**
+ * A rollup day that holds only dated events (a compaction checkpoint) and no usage: no tokens and
+ * no turns. It keeps the event's date for period slicing, but is no day the session was used on,
+ * so day and period views do not count the session there.
+ */
+export function isEventOnlyRollup(day: Pick<DailyRollupEntry, 'tokens' | 'actualTokens' | 'interactions' | 'compactions'>): boolean {
+	return (day.compactions ?? 0) > 0 && !(day.tokens > 0) && !(day.actualTokens > 0) && !(day.interactions > 0);
+}
+
 function processRollupPath(input: SessionAggregateInput, acc: PeriodAccumulators, dates: UtcDateRanges, dailyStatsMap: Map<string, DailyTokenStats>): boolean {
 	const { editorType, sessionData } = input;
 	const repository = repositoryKey(sessionData.repository);
 	const flags = { addedToLast30Days: false, addedToMonth: false, addedToLastMonth: false, addedToToday: false, counting: sessionCountingForCache(sessionData, input.sessionFile) };
 	for (const [dayKey, dayRollup] of Object.entries(sessionData.dailyRollups!)) {
+		if (isEventOnlyRollup(dayRollup)) { continue; }
 		processOneRollupDay(dayKey, dayRollup, flags, acc, dates, editorType, dailyStatsMap, repository, sessionData.taskCategory);
 	}
 	if (flags.addedToLast30Days && sessionData.linesAdded !== undefined) {
-		const dayKeys = Object.keys(sessionData.dailyRollups!).sort();
+		const dayKeys = Object.entries(sessionData.dailyRollups!).filter(([, day]) => !isEventOnlyRollup(day)).map(([k]) => k).sort();
 		const locDay = dayKeys.filter(k => k >= dates.last30DaysUtcStartKey).pop();
 		if (locDay) { const locEntry = dailyStatsMap.get(locDay); if (locEntry) { attributeLocToDay(locEntry, sessionData, editorType, repository); } }
 	}

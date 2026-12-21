@@ -3,7 +3,7 @@
  * Efficiency views read.
  */
 import type * as fs from 'fs';
-import { getBillingGroup, getPricingSourceForBillingGroup } from '../../../src/chartDataBuilder';
+import { computeBillingGroupCosts as computeSharedBillingGroupCosts } from '../../../src/chartDataBuilder';
 import { calculateEnvironmentalImpact } from '../../../src/environmentalImpact';
 import {
 	accumulateDayAndEditorModelCounters as _accumulateDayAndEditorModelCounters,
@@ -17,6 +17,7 @@ import {
 	addModelUsage,
 	addTaskCategoryToDailyEntry as _addTaskCategoryToDailyEntry,
 	aggregatePeriodStats,
+	isEventOnlyRollup,
 	computeUtcDateRanges,
 	makePeriodAccumulator,
 	recordDaySession,
@@ -54,22 +55,6 @@ import { t as l10nT } from '../l10n';
 import type { StatsRefresher } from './statsRefresher';
 
 const l10n = { t: l10nT };
-
-/**
- * Groups per-editor model usage into billing groups (e.g. "GitHub Copilot", "Anthropic").
- * Extracted as a module-level function to keep `computeBillingGroupCosts` complexity low.
- */
-function aggregateEditorModelUsageByBillingGroup(editorModelUsage: { [editor: string]: ModelUsage }): Record<string, ModelUsage> {
-	const groupModelUsage: Record<string, ModelUsage> = {};
-	for (const [editor, modelUsage] of Object.entries(editorModelUsage)) {
-		for (const modelId of Object.keys(modelUsage)) {
-			const group = getBillingGroup(editor, modelId);
-			if (!groupModelUsage[group]) { groupModelUsage[group] = {}; }
-			addModelUsage(groupModelUsage[group], { [modelId]: modelUsage[modelId] });
-		}
-	}
-	return groupModelUsage;
-}
 
 /** What {@link PeriodStatsService} needs from the extension; `CopilotTokenTracker` provides it. */
 export interface PeriodStatsServiceHost {
@@ -248,16 +233,11 @@ export class PeriodStatsService {
 		editorModelUsage: { [editor: string]: ModelUsage },
 		estimatedCostCopilot: number
 	): Record<string, number> {
-		const groupModelUsage = aggregateEditorModelUsageByBillingGroup(editorModelUsage);
-		const result: Record<string, number> = {};
-		for (const [group, modelUsage] of Object.entries(groupModelUsage)) {
-			result[group] = this.host.calculateEstimatedCost(modelUsage, getPricingSourceForBillingGroup(group));
-		}
-		// Replace GitHub Copilot with the more accurate value that accounts for exact nanoAiu billing
-		if (estimatedCostCopilot > 0 || result['GitHub Copilot'] !== undefined) {
-			result['GitHub Copilot'] = estimatedCostCopilot;
-		}
-		return result;
+		return computeSharedBillingGroupCosts(
+			editorModelUsage,
+			estimatedCostCopilot,
+			(modelUsage, pricingSource) => this.host.calculateEstimatedCost(modelUsage, pricingSource),
+		);
 	}
 
 	private buildSinglePeriodStats(acc: ReturnType<typeof makePeriodAccumulator>): PeriodStats {
@@ -386,7 +366,7 @@ export class PeriodStatsService {
 		const dailyRollups = sessionData.dailyRollups!;
 		let lastDayKey: string | undefined;
 		for (const [dayKey, dayRollup] of Object.entries(dailyRollups)) {
-			if (dayKey < cutoffUtcStartKey) { continue; }
+			if (dayKey < cutoffUtcStartKey || isEventOnlyRollup(dayRollup)) { continue; }
 			const dayTokens = (dayRollup.actualTokens > 0 ? dayRollup.actualTokens : dayRollup.tokens);
 			const dailyEntry = this.getOrCreateDailyEntry(dailyStatsMap, dayKey);
 			// Falls back to the session's overall category (rather than silently dropping to

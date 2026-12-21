@@ -1,6 +1,6 @@
 import test from 'node:test';
 import * as assert from 'node:assert/strict';
-import { formatToolEditors, sanitizeToolCallsByEditor, toolCallsByEditorToRecord } from '../../src/webview/usage/toolEditors';
+import { accumulateToolCallsByEditor, formatToolEditors, sanitizeToolCallsByEditor, toolCallsByEditorToRecord } from '../toolCallsByEditor';
 
 test('sanitizeToolCallsByEditor: keeps positive finite counts and drops malformed entries', () => {
     const out = sanitizeToolCallsByEditor({
@@ -49,4 +49,20 @@ test('toolCallsByEditorToRecord: __proto__ tool survives a JSON round trip', () 
     assert.deepEqual(Object.keys(roundTripped).sort(), ['__proto__', 't']);
     assert.equal(sanitizeToolCallsByEditor(roundTripped) !== undefined, true);
     assert.equal(Object.getOwnPropertyDescriptor(sanitizeToolCallsByEditor(roundTripped), '__proto__')?.value['VS Code'], 3);
+});
+
+test('accumulateToolCallsByEditor: combines general, MCP tool and server counts by editor', () => {
+    const accum = new Map<string, Map<string, number>>();
+    const analysis = {
+        toolCalls: { byTool: { read_file: 2 } },
+        mcpTools: { byTool: { 'mcp__unknown__tool': 3 }, byServer: { unknown_server: 4 } },
+    } as unknown as Parameters<typeof accumulateToolCallsByEditor>[1];
+    accumulateToolCallsByEditor(accum, analysis, 'VS Code');
+    accumulateToolCallsByEditor(accum, analysis, 'Claude Code (CLI)');
+    accumulateToolCallsByEditor(accum, analysis, 'Unknown');
+    assert.deepEqual(toolCallsByEditorToRecord(accum), {
+        read_file: { 'VS Code': 2, 'Claude Code (CLI)': 2 },
+        'mcp__unknown__tool': { 'VS Code': 3, 'Claude Code (CLI)': 3 },
+        unknown_server: { 'VS Code': 4, 'Claude Code (CLI)': 4 },
+    });
 });

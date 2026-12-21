@@ -59,7 +59,7 @@ import { sanitizeCustomizationMatrix } from './customizationSanitizer';
 import { statusBadgeHtml, type CustomizationTypeStatus } from './statusBadge';
 import { buildCustomizationSectionHtml } from './customizationMatrixSection';
 import { buildTabStripHtml, type UsageTabStripInput } from './tabStripHtml';
-import { formatToolEditors, sanitizeToolCallsByEditor } from './toolEditors';
+import { formatToolEditors, sanitizeToolCallsByEditor } from '../../../../src/toolCallsByEditor';
 import { buildToolExecutionSectionsHtml } from './toolExecutionHtml';
 import { buildToolFamilySectionHtml, sanitizeToolFamilies } from './toolFamilySection';
 import type { ToolFamily } from '../../../../src/toolFamilies';
@@ -70,6 +70,8 @@ import { shouldListAccountBudgets } from '../../githubAccountBudgets';
 import { applyBillingFields, sanitizeAccountBudgets, sanitizeCopilotApiBalance, type AccountBudgetView, type CopilotApiBalance } from './billingStatsSanitizer';
 import { accountBudgetsHtml } from '../shared/accountBudgets';
 import { BILLING_DETAILS_BUTTON_ID, billingDetailsLinkHtml, billingOtherSessionsCostUsd, billingTabBodyHtml } from './billingCoverage';
+import { githubConnectionBarHtml, installGitHubConnectionBarHandlers, updateGitHubConnectionBars } from '../shared/githubConnectionBar';
+import { type GitHubConnectionState, sanitizeGitHubConnectionState } from '../../githubConnectionState';
 import { type ContextRefRow } from './contextRefRows';
 import { sanitizeAgentSessionsData, toSafeNumber, toSafeHttpUrl, type AgentRepoSummary, type AgentSessionsResult } from './agentSessionsSanitizer';
 import { isSwitchableTab } from './switchableTabs';
@@ -622,6 +624,8 @@ let repoPrStatsLoaded = false;
 /** True once the layout currently on screen has kicked off its active tab's lazy fetch. */
 let layoutLazyTabLoadStarted = false;
 let repoPrStatsData: RepoPrStatsResult | null = null;
+/** The host's view of the GitHub connection, for the warning bar on the GitHub tabs (`githubConnectionState`). */
+let githubConnection: GitHubConnectionState | undefined;
 
 // State for the Cloud Agent tab
 let agentSessionsLoaded = false;
@@ -3204,6 +3208,7 @@ function buildReposAndAgentTabPanelsHtml(): string {
 		: 'Loading… (sign in with GitHub to see data)';
 	return `
 		<div id="tab-panel-repos" class="tab-panel"${activeTab !== 'repos' ? ' style="display:none"' : ''}>
+			${githubConnectionBarHtml(githubConnection)}
 			<div class="section" id="repos-pr-content">
 				<div class="section-title"><span>🤖</span><span>AI Activity in Repository PRs</span></div>
 				<div class="section-subtitle">PRs from the last 30 days across your known repositories — authored or reviewed by AI agents.</div>
@@ -3211,6 +3216,7 @@ function buildReposAndAgentTabPanelsHtml(): string {
 			</div>
 		</div>
 		<div id="tab-panel-agent" class="tab-panel"${activeTab !== 'agent' ? ' style="display:none"' : ''}>
+			${githubConnectionBarHtml(githubConnection)}
 			<div class="section" id="agent-sessions-content">
 				<div class="section-title"><span>🤖</span><span>Copilot Cloud Agent Sessions</span></div>
 				<div class="section-subtitle">Cloud agent tasks and sessions from the last 30 days, fetched from the GitHub API.</div>
@@ -4490,7 +4496,7 @@ function billingSectionHasContent(stats: UsageAnalysisStats): boolean {
  */
 function buildBillingTabPanelHtml(stats: UsageAnalysisStats): string {
 	const sectionHtml = safeSectionHtml(localize('usage.billing.title'), () => buildBillingComparisonSectionHtml(stats));
-	const body = billingTabBodyHtml(sectionHtml);
+	const body = githubConnectionBarHtml(githubConnection) + billingTabBodyHtml(sectionHtml, githubConnection?.status);
 	return `<div id="tab-panel-billing" class="tab-panel"${activeTab !== 'billing' ? ' style="display:none"' : ''}>${body}</div>`;
 }
 
@@ -5545,6 +5551,23 @@ function handleUpdateAccountBudgets(message: { accountBudgets?: unknown; copilot
 	}
 }
 
+/**
+ * Refills the warning bars on the GitHub tabs, and the Billing empty state, whose wording depends
+ * on whether the extension is signed out or signed in with failing lookups.
+ */
+function handleGitHubConnectionState(raw: unknown): void {
+	const state = sanitizeGitHubConnectionState(raw);
+	if (!state) { return; }
+	const statusChanged = state.status !== githubConnection?.status;
+	githubConnection = state;
+	updateGitHubConnectionBars(document, state, setHtml);
+	if (statusChanged && document.getElementById('billing-empty-state')) {
+		const panel = document.getElementById('tab-panel-billing');
+		setHtml(panel, githubConnectionBarHtml(state) + billingTabBodyHtml('', state.status));
+		document.getElementById(BILLING_DETAILS_BUTTON_ID)?.addEventListener('click', () => vscode.postMessage({ command: 'showDetails' }));
+	}
+}
+
 function handleToolSuppressed(toolName: string): void {
 	if (!toolName) { return; }
 	const section = document.getElementById('unknown-mcp-tools-section');
@@ -5637,6 +5660,7 @@ function handleTabMessage(message: HostMessage): boolean {
 	// Section-level replies (the Optimization backlog's preview/apply results) live on the
 	// insights tab; dispatching here keeps handleExtensionMessage under the complexity cap.
 	if (handleOptimizationBacklogMessage(message)) { return true; }
+	if (message.command === 'githubConnectionState') { handleGitHubConnectionState(message.state); return true; }
 	return handleCopilotDreamingMessage(message);
 }
 
@@ -5901,6 +5925,7 @@ window.addEventListener('error', (event) => {
 window.addEventListener('unhandledrejection', (event: PromiseRejectionEvent) => {
 	traceToHost('unhandledRejection', { reason: String(event?.reason).slice(0, 200) });
 });
+installGitHubConnectionBarHandlers(document, vscode);
 notifyUsageWebviewReady('listener-registered');
 
 function getWorkspaceName(workspacePath: string): string {

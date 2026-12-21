@@ -801,3 +801,34 @@ test('Pricing Check warns about unreadable files, and shows no total when the sc
 	assert.match(harness.text('#model-usage-results') ?? '', /Could not scan session files/);
 	assert.doesNotMatch(harness.text('#model-usage-results') ?? '', /\$/);
 });
+
+test('GitHub Auth tab: a session the host already restored shows as Authenticated on first paint', async () => {
+	// The bootstrap payload carried no githubAuth, so the tab said "Not Authenticated" until the
+	// full diagnostics load finished — while the log already said the session was found.
+	await preloadBundle();
+	const harness = bootWebviewUnsettled(buildInitialData({ githubAuth: { authenticated: true, username: 'octocat' } }));
+	await harness.settle();
+	const rendered = harness.text('#tab-github');
+	assert.ok(rendered?.includes('Authenticated') && !rendered.includes('Not Authenticated'), `got: ${rendered}`);
+	assert.ok(rendered?.includes('octocat'));
+});
+
+test('GitHub Auth tab: the early backendStorageInfoLoaded message updates it without waiting for diagnosticDataLoaded', async () => {
+	await preloadBundle();
+	const harness = bootWebviewUnsettled(buildInitialData());
+	await harness.settle();
+	assert.ok(harness.text('#tab-github')?.includes('Not Authenticated'), 'starts signed out');
+	harness.post({ command: 'backendStorageInfoLoaded', backendStorageInfo: configuredBackendStorageInfo(), githubAuth: { authenticated: true, username: 'octocat' } });
+	await harness.settle();
+	const rendered = harness.text('#tab-github');
+	assert.ok(rendered?.includes('octocat') && !rendered.includes('Not Authenticated'), `got: ${rendered}`);
+});
+
+test('GitHub Auth tab: a githubAuthUpdated push (e.g. sign-out in VS Code\'s Accounts menu) flips it to Not Authenticated', async () => {
+	await preloadBundle();
+	const harness = bootWebviewUnsettled(buildInitialData({ githubAuth: { authenticated: true, username: 'octocat' } }));
+	await harness.settle();
+	harness.post({ command: 'githubAuthUpdated', githubAuth: { authenticated: false } });
+	await harness.settle();
+	assert.ok(harness.text('#tab-github')?.includes('Not Authenticated'));
+});
