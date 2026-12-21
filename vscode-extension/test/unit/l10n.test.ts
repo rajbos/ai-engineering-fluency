@@ -521,6 +521,19 @@ test('l10n: What\'s New 0.22.3 headline resolves in English and zh-cn', () => {
 	}
 });
 
+test('l10n: What\'s New 0.22.4 Copilot Dreaming entry resolves in English and zh-cn', () => {
+	assert.match(t('whatsNew.release.0.22.4.headline'), /^Check whether Copilot Dreaming is running/);
+	assert.equal(t('whatsNew.feature.usage.copilot-dreaming.title'), 'Copilot Dreaming');
+	assert.match(t('whatsNew.feature.usage.copilot-dreaming.description'), /which need SSO approval/);
+	mock.setLanguage('zh-cn');
+	try {
+		assert.match(t('whatsNew.release.0.22.4.headline'), /^检查 Copilot Dreaming 是否在为你和你的仓库运行/);
+		assert.match(t('whatsNew.feature.usage.copilot-dreaming.description'), /SSO 授权/);
+	} finally {
+		mock.setLanguage('en');
+	}
+});
+
 test('l10n: Dark Factory Readiness overview and Copilot action strings resolve in both languages', () => {
 	assert.equal(t('readiness.summary.missingForStage', 3, 1), '3 missing for Stage 1');
 	assert.equal(t('readiness.summary.unchecked', 9), '9 unchecked');

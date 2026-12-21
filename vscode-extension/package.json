@@ -2,7 +2,7 @@
   "name": "ai-engineering-fluency",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "0.22.3",
+  "version": "0.22.4",
   "publisher": "RobBos",
   "icon": "assets/logo.png",
   "engines": {
