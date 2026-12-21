@@ -70,7 +70,7 @@ import { shouldListAccountBudgets } from '../../githubAccountBudgets';
 import { applyBillingFields, sanitizeAccountBudgets, sanitizeCopilotApiBalance, type AccountBudgetView, type CopilotApiBalance } from './billingStatsSanitizer';
 import { accountBudgetsHtml } from '../shared/accountBudgets';
 import { BILLING_DETAILS_BUTTON_ID, billingDetailsLinkHtml, billingOtherSessionsCostUsd, billingTabBodyHtml } from './billingCoverage';
-import { creditLedgerSectionHtml, type CreditLedgerView } from './creditLedgerSection';
+import { creditLedgerSectionHtml, isCreditLedgerMonthChoice, showCreditLedgerMonth, type CreditLedgerMonthChoice, type CreditLedgerView } from './creditLedgerSection';
 import { githubConnectionBarHtml, installGitHubConnectionBarHandlers, updateGitHubConnectionBars } from '../shared/githubConnectionBar';
 import { type GitHubConnectionState, sanitizeGitHubConnectionState } from '../../githubConnectionState';
 import { type ContextRefRow } from './contextRefRows';
@@ -2360,6 +2360,25 @@ function reportTabOpened(tab: string): void {
  */
 let githubActivityRefreshWired = false;
 
+/** The Billing tab ledger's month; kept across re-renders, which happen on every stats update. */
+let creditLedgerMonth: CreditLedgerMonthChoice = 'current';
+let creditLedgerMonthWired = false;
+
+/** Wires the ledger's current/previous month switch once, by delegation, so re-renders keep it. */
+function wireCreditLedgerMonthToggle(): void {
+	if (creditLedgerMonthWired) { return; }
+	creditLedgerMonthWired = true;
+	document.addEventListener('click', (event) => {
+		const target = event.target;
+		if (!(target instanceof Element)) { return; }
+		const choice = target.closest<HTMLElement>('[data-ledger-month]')?.dataset.ledgerMonth;
+		if (!isCreditLedgerMonthChoice(choice)) { return; }
+		creditLedgerMonth = choice;
+		const card = document.getElementById('credit-ledger');
+		if (card) { showCreditLedgerMonth(card, choice); }
+	});
+}
+
 function wireGitHubActivityRefresh(): void {
 	// renderLayout() runs again on every stats update, so without this guard each rerender would
 	// add another document-level listener and one click would post N identical messages.
@@ -4521,7 +4540,7 @@ function buildBillingComparisonSectionHtml(stats: UsageAnalysisStats): string {
 			${apiHtml}
 			<div id="account-budgets">${accountsHtml}</div>
 			${deltaHtml}
-			${creditLedgerSectionHtml(stats.creditLedger)}
+			${creditLedgerSectionHtml(stats.creditLedger, creditLedgerMonth)}
 			${billingDetailsLinkHtml()}
 		</div>`;
 }
@@ -5307,6 +5326,7 @@ function _wireRenderedLayout(stats: UsageAnalysisStats): void {
 	currentInsights = stats.insights ?? [];
 	setupTabs();
 	wireGitHubActivityRefresh();
+	wireCreditLedgerMonthToggle();
 	darkFactoryTab.attach();
 	setupModelEfficiencySection();
 	setupContextRefSection();

@@ -461,7 +461,7 @@ The Copilot quota API reports one number: the AI Credits used so far this billin
 4. Reads the usage block each AI security scan prints in its log, so those runs have an exact credit figure.
 5. Sums the AI Credits this machine's session logs record per day. Only exact billing data counts, never an estimate.
 
-Run it once a day, for example from a scheduled task. The increase between two readings, minus the local credits for the same days, is the gap. What GitHub reported for agent sessions and AI scans on those days is the **reported** part of it; the rest is **unexplained**: usage nothing reported a cost for, such as workflows that run the Copilot CLI with your token, or github.com chat. Set that beside the day's runs, and after a week or two you can see which kind of run moves it. The VS Code extension shows the last 14 days of the ledger on Usage Analysis → GitHub → Billing.
+Run it once a day, for example from a scheduled task. The increase between two readings, minus the local credits for the same days, is the gap. What GitHub reported for agent sessions and AI scans on those days is the **reported** part of it; the rest is **unexplained**: usage nothing reported a cost for, such as workflows that run the Copilot CLI with your token, or github.com chat. Set that beside the day's runs, and after a week or two you can see which kind of run moves it. The VS Code extension shows the ledger on Usage Analysis → GitHub → Billing, for this month or the previous one. To fill the previous month, run the command once with `--days 60`.
 
 ```bash
 ai-engineering-fluency credit-ledger                       # Take a reading, collect the last 14 days, save, print

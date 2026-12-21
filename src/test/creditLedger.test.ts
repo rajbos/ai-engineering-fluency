@@ -325,19 +325,38 @@ test('buildLedgerRows takes reported agent and AI scan credits off the gap over 
 	assert.match(csv[1], /,100,0,449\.8$/);
 });
 
-test('buildCreditLedgerView sums the window per repository, newest day first', () => {
-	const view = buildCreditLedgerView(ledgerWithReportedCredits(), '2026-12-04', 3);
-	assert.equal(view.sinceDay, '2026-12-02');
+test('buildCreditLedgerView sums the current month per repository, newest day first, and the whole previous month', () => {
+	const ledger = ledgerWithReportedCredits();
+	ledger.days['2026-11-30'] = { localCredits: 7, repos: { 'o/c': { prs: 1, runs: { codeReview: 1 }, credits: { codeReview: 20 } } } };
+	const view = buildCreditLedgerView(ledger, '2026-12-04');
 	assert.equal(view.readings, 3);
 	assert.equal(view.lastReadingAt, '2026-12-04T12:00:00.000Z');
-	assert.deepEqual(view.rows.map(r => r.day), ['2026-12-04', '2026-12-03', '2026-12-02']);
-	assert.equal(view.rows[2].codeReviewRuns, 2);
-	assert.deepEqual(view.repos, [
+	const [current, previous] = view.months;
+	assert.deepEqual([current.month, current.sinceDay, current.untilDay], ['2026-12', '2026-12-01', '2026-12-04']);
+	assert.deepEqual(current.rows.map(r => r.day), ['2026-12-04', '2026-12-03', '2026-12-02', '2026-12-01']);
+	assert.equal(current.rows[2].codeReviewRuns, 2);
+	assert.deepEqual(current.repos, [
 		{ repo: 'o/a', prs: 1, codeReviewRuns: 3, otherAiRuns: 0, agentCredits: 700.3, aiScanCredits: 0 },
 		{ repo: 'o/b', prs: 2, codeReviewRuns: 0, otherAiRuns: 3, agentCredits: 0, aiScanCredits: 100 },
 	]);
-	assert.deepEqual(view.totals, { apiDeltaCredits: 1500, localCredits: 150, gapCredits: 1350, agentCredits: 700.3, aiScanCredits: 100, unexplainedCredits: 549.8 });
-	assert.deepEqual(buildCreditLedgerView(emptyCreditLedger(), '2026-12-04', 14), { readings: 0, sinceDay: '2026-11-21', rows: [], repos: [], totals: { apiDeltaCredits: 0, localCredits: 0, gapCredits: 0, agentCredits: 0, aiScanCredits: 0, unexplainedCredits: 0 } });
+	assert.deepEqual(current.totals, { apiDeltaCredits: 1500, localCredits: 150, gapCredits: 1350, agentCredits: 700.3, aiScanCredits: 100, unexplainedCredits: 549.8 });
+	assert.deepEqual([previous.month, previous.sinceDay, previous.untilDay], ['2026-11', '2026-11-01', '2026-11-30']);
+	assert.deepEqual(previous.rows.map(r => r.day), ['2026-11-30']);
+	assert.deepEqual(previous.repos.map(r => [r.repo, r.agentCredits]), [['o/c', 20]]);
+	assert.equal(previous.totals.localCredits, 7);
+});
+
+test('buildCreditLedgerView: the previous month crosses the year and ends on its last day', () => {
+	const january = buildCreditLedgerView(emptyCreditLedger(), '2027-01-05');
+	assert.deepEqual(january, {
+		readings: 0,
+		months: [
+			{ month: '2027-01', sinceDay: '2027-01-01', untilDay: '2027-01-05', rows: [], repos: [], totals: { apiDeltaCredits: 0, localCredits: 0, gapCredits: 0, agentCredits: 0, aiScanCredits: 0, unexplainedCredits: 0 } },
+			{ month: '2026-12', sinceDay: '2026-12-01', untilDay: '2026-12-31', rows: [], repos: [], totals: { apiDeltaCredits: 0, localCredits: 0, gapCredits: 0, agentCredits: 0, aiScanCredits: 0, unexplainedCredits: 0 } },
+		],
+	});
+	assert.equal(buildCreditLedgerView(emptyCreditLedger(), '2028-03-01').months[1].untilDay, '2028-02-29');
+	assert.equal(buildCreditLedgerView(emptyCreditLedger(), '2027-03-31').months[1].untilDay, '2027-02-28');
 });
 
 test('agentSessionKind and parseTaskSessionCredits read the agent API fields', () => {

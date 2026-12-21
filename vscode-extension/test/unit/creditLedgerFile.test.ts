@@ -24,8 +24,10 @@ test('readCreditLedgerView reads the CLI ledger, and is null when it is missing 
 		const view = await readCreditLedgerView(home, now);
 		assert.ok(view);
 		assert.equal(view.readings, 1);
-		assert.deepEqual(view.rows.map(r => r.day), ['2026-12-21', '2026-12-20'], 'only the last 14 days');
-		assert.deepEqual(view.repos, [{ repo: 'o/a', prs: 1, codeReviewRuns: 2, otherAiRuns: 0, agentCredits: 300, aiScanCredits: 0 }]);
+		assert.deepEqual(view.months.map(m => m.month), ['2026-12', '2026-11']);
+		assert.deepEqual(view.months[0].rows.map(r => r.day), ['2026-12-21', '2026-12-20']);
+		assert.deepEqual(view.months[1].rows.map(r => r.day), ['2026-11-01']);
+		assert.deepEqual(view.months[0].repos, [{ repo: 'o/a', prs: 1, codeReviewRuns: 2, otherAiRuns: 0, agentCredits: 300, aiScanCredits: 0 }]);
 
 		fs.writeFileSync(path.join(dir, CREDIT_LEDGER_FILE), '{"version":99}');
 		assert.equal(await readCreditLedgerView(home, now), null);
@@ -50,7 +52,7 @@ test('CreditLedgerViewCache reads in the background, re-reads when stale, and re
 	await settle();
 	assert.equal(reads, 1, 'not re-read while fresh');
 
-	next = { readings: 1, sinceDay: '2026-12-08', rows: [], repos: [], totals: { apiDeltaCredits: 0, localCredits: 0, gapCredits: 0, agentCredits: 0, aiScanCredits: 0, unexplainedCredits: 0 } };
+	next = { readings: 1, months: [] };
 	clock = 1000;
 	cache.current();
 	await settle();

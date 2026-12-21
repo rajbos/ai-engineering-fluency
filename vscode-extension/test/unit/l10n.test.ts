@@ -58,14 +58,18 @@ test('l10n: Billing tab gap ledger strings resolve in English and zh-cn', () => 
 		assert.equal(t('usage.billing.ledger.title'), 'Daily gap ledger');
 		assert.equal(t('usage.billing.ledger.col.unexplained'), 'Unexplained');
 		assert.equal(t('usage.billing.ledger.readings', 3, 'Dec 21, 2026'), '3 quota readings, the last on Dec 21, 2026.');
-		assert.equal(t('usage.billing.ledger.summary', 14, '1,000', '750', '75', '250'),
-			'Last 14 days: a gap of 1,000 credits, of which GitHub reported 750 (75%) for code review, agent sessions and AI scans; 250 credits unexplained.');
+		assert.equal(t('usage.billing.ledger.summary', 'December 2026', '1,000', '750', '75', '250'),
+			'December 2026: a gap of 1,000 credits, of which GitHub reported 750 (75%) for code review, agent sessions and AI scans; 250 credits unexplained.');
 		assert.match(t('usage.billing.ledger.empty'), /credit-ledger command once a day/);
+		assert.equal(t('usage.billing.ledger.month.current'), 'This month');
+		assert.equal(t('usage.billing.ledger.month.previous'), 'Previous month');
+		assert.match(t('usage.billing.ledger.noMonthData', 'November 2026'), /^No ledger days for November 2026\..*--days 60/);
 		mock.setLanguage('zh-cn');
 		assert.equal(t('usage.billing.ledger.title'), '每日差额账本');
 		assert.equal(t('usage.billing.ledger.col.unexplained'), '无法解释');
 		assert.equal(t('usage.billing.ledger.spanDays', 2), '2 天');
-		assert.equal(t('usage.billing.ledger.summary', 14, '1,000', '750', '75', '250'), '最近 14 天：差额 1,000 积分，其中 GitHub 为代码审查、代理会话和 AI 扫描报告了 750（75%）；250 积分无法解释。');
+		assert.equal(t('usage.billing.ledger.month.previous'), '上个月');
+		assert.equal(t('usage.billing.ledger.summary', '2026年12月', '1,000', '750', '75', '250'), '2026年12月：差额 1,000 积分，其中 GitHub 为代码审查、代理会话和 AI 扫描报告了 750（75%）；250 积分无法解释。');
 	} finally {
 		mock.setLanguage('en');
 	}

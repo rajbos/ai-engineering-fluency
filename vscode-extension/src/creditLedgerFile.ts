@@ -10,10 +10,10 @@ import { getDataDirPath } from '../../src/dataDir';
 import { CREDIT_LEDGER_FILE, buildCreditLedgerView, parseCreditLedger, type CreditLedgerView } from '../../src/creditLedger';
 import { toLocalDayKey } from '../../src/utils/dayKeys';
 
-/** Days of the ledger the Billing tab shows. */
-export const CREDIT_LEDGER_VIEW_DAYS = 14;
-
-/** The Billing tab's view of the stored ledger; null when there is none or it cannot be read. */
+/**
+ * The Billing tab's view of the stored ledger (this month and the previous one); null when there
+ * is none or it cannot be read.
+ */
 export async function readCreditLedgerView(homeDir: string = os.homedir(), now: Date = new Date()): Promise<CreditLedgerView | null> {
 	let text: string;
 	try {
@@ -22,7 +22,7 @@ export async function readCreditLedgerView(homeDir: string = os.homedir(), now: 
 		return null;
 	}
 	const ledger = parseCreditLedger(text);
-	return ledger ? buildCreditLedgerView(ledger, toLocalDayKey(now), CREDIT_LEDGER_VIEW_DAYS) : null;
+	return ledger ? buildCreditLedgerView(ledger, toLocalDayKey(now)) : null;
 }
 
 /**

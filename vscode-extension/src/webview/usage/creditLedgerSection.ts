@@ -8,16 +8,25 @@
  * Pure (no DOM), so it is unit-tested in Node. The payload crosses postMessage, so it is
  * sanitized here before anything renders it.
  */
-import type { CreditLedgerView, CreditLedgerViewRepo, CreditLedgerViewRow } from '../../../../src/creditLedger';
+import type { CreditLedgerMonthView, CreditLedgerView, CreditLedgerViewRepo, CreditLedgerViewRow } from '../../../../src/creditLedger';
 import { escapeHtml, formatAbsoluteDate, formatFixed, formatNumber } from '../shared/formatUtils';
 import { localize, localizeFormat } from '../shared/localization';
 
 export type { CreditLedgerView };
 
+/** Which month the card shows: the current one (index 0 of `months`) or the previous one. */
+export type CreditLedgerMonthChoice = 'current' | 'previous';
+export const CREDIT_LEDGER_MONTH_CHOICES: readonly CreditLedgerMonthChoice[] = ['current', 'previous'];
+
+export function isCreditLedgerMonthChoice(value: unknown): value is CreditLedgerMonthChoice {
+	return value === 'current' || value === 'previous';
+}
+
 /** Shown when there is no ledger yet: the command that starts one. */
 export const CREDIT_LEDGER_COMMAND = 'npx @rajbos/ai-engineering-fluency credit-ledger';
 
 const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/;
+const MONTH_KEY = /^\d{4}-(0[1-9]|1[0-2])$/;
 const REPO_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 /** Rows and repositories kept at most, so a malformed payload cannot grow the page without bound. */
 const MAX_ITEMS = 100;
@@ -67,13 +76,13 @@ function sanitizeRepo(raw: Record<string, unknown>): CreditLedgerViewRepo | null
 	};
 }
 
-/** Sanitizes the raw (untrusted) ledger payload. Null when it is absent or not a ledger view. */
-export function sanitizeCreditLedgerView(raw: unknown): CreditLedgerView | null {
-	if (!isRecord(raw) || !Array.isArray(raw.rows) || !Array.isArray(raw.repos) || !isRecord(raw.totals)) { return null; }
+function sanitizeMonth(raw: unknown): CreditLedgerMonthView | null {
+	if (!isRecord(raw) || typeof raw.month !== 'string' || !MONTH_KEY.test(raw.month) || !Array.isArray(raw.rows) || !Array.isArray(raw.repos) || !isRecord(raw.totals)) { return null; }
 	const t = raw.totals;
-	const view: CreditLedgerView = {
-		readings: finite(raw.readings),
+	return {
+		month: raw.month,
 		sinceDay: typeof raw.sinceDay === 'string' && DAY_KEY.test(raw.sinceDay) ? raw.sinceDay : '',
+		untilDay: typeof raw.untilDay === 'string' && DAY_KEY.test(raw.untilDay) ? raw.untilDay : '',
 		rows: raw.rows.filter(isRecord).slice(0, MAX_ITEMS).map(sanitizeRow).filter((r): r is CreditLedgerViewRow => r !== null),
 		repos: raw.repos.filter(isRecord).slice(0, MAX_ITEMS).map(sanitizeRepo).filter((r): r is CreditLedgerViewRepo => r !== null),
 		totals: {
@@ -84,6 +93,15 @@ export function sanitizeCreditLedgerView(raw: unknown): CreditLedgerView | null 
 			aiScanCredits: finite(t.aiScanCredits),
 			unexplainedCredits: finite(t.unexplainedCredits),
 		},
+	};
+}
+
+/** Sanitizes the raw (untrusted) ledger payload. Null when it is absent or not a ledger view. */
+export function sanitizeCreditLedgerView(raw: unknown): CreditLedgerView | null {
+	if (!isRecord(raw) || !Array.isArray(raw.months)) { return null; }
+	const view: CreditLedgerView = {
+		readings: finite(raw.readings),
+		months: raw.months.slice(0, CREDIT_LEDGER_MONTH_CHOICES.length).map(sanitizeMonth).filter((m): m is CreditLedgerMonthView => m !== null),
 	};
 	if (typeof raw.lastReadingAt === 'string' && !isNaN(Date.parse(raw.lastReadingAt))) { view.lastReadingAt = raw.lastReadingAt; }
 	return view;
@@ -126,13 +144,19 @@ function repoRowHtml(repo: CreditLedgerViewRepo): string {
 	</tr>`;
 }
 
-function summaryHtml(view: CreditLedgerView): string {
-	const days = view.rows.length;
-	const reported = view.totals.agentCredits + view.totals.aiScanCredits;
-	const share = view.totals.gapCredits > 0 ? Math.min(100, (reported / view.totals.gapCredits) * 100) : 0;
-	const text = view.totals.gapCredits > 0
-		? localizeFormat('usage.billing.ledger.summary', days, credits(view.totals.gapCredits), credits(reported), formatFixed(share, 0), credits(view.totals.unexplainedCredits))
-		: localizeFormat('usage.billing.ledger.summaryNoGap', days, credits(reported));
+/** "December 2026" for `2026-12`, in the webview's locale. */
+export function monthLabel(month: string): string {
+	const [year, mon] = month.split('-').map(Number);
+	return new Date(Date.UTC(year, mon - 1, 1)).toLocaleDateString(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' });
+}
+
+function summaryHtml(month: CreditLedgerMonthView): string {
+	const reported = month.totals.agentCredits + month.totals.aiScanCredits;
+	const share = month.totals.gapCredits > 0 ? Math.min(100, (reported / month.totals.gapCredits) * 100) : 0;
+	const label = monthLabel(month.month);
+	const text = month.totals.gapCredits > 0
+		? localizeFormat('usage.billing.ledger.summary', label, credits(month.totals.gapCredits), credits(reported), formatFixed(share, 0), credits(month.totals.unexplainedCredits))
+		: localizeFormat('usage.billing.ledger.summaryNoGap', label, credits(reported));
 	return `<div style="font-size:12px; color:var(--text-primary); margin-bottom:8px;">${escapeHtml(text)}</div>`;
 }
 
@@ -150,29 +174,58 @@ function emptyHtml(): string {
 		</div>`;
 }
 
-/**
- * The ledger card. Null or an empty ledger shows how to start one; undefined (a host that does
- * not read the ledger) shows nothing.
- */
-export function creditLedgerSectionHtml(view: CreditLedgerView | null | undefined): string {
-	if (view === undefined) { return ''; }
-	const hasData = !!view && (view.rows.length > 0 || view.readings > 0);
-	const body = !view || !hasData ? emptyHtml() : `
-		${summaryHtml(view)}
+function monthTablesHtml(month: CreditLedgerMonthView): string {
+	if (month.rows.length === 0) {
+		return `<div style="font-size:12px; color:var(--text-secondary);">${escapeHtml(localizeFormat('usage.billing.ledger.noMonthData', monthLabel(month.month)))}</div>`;
+	}
+	return `
+		${summaryHtml(month)}
 		<div style="overflow-x:auto;">
-			<table id="credit-ledger-days" style="border-collapse:collapse; font-size:12px; width:100%;">
+			<table class="credit-ledger-days" style="border-collapse:collapse; font-size:12px; width:100%;">
 				<thead>${headerRow(['usage.billing.ledger.col.day', 'usage.billing.ledger.col.apiDelta', 'usage.billing.ledger.col.local', 'usage.billing.ledger.col.gap', 'usage.billing.ledger.col.reported', 'usage.billing.ledger.col.unexplained', 'usage.billing.ledger.col.prs', 'usage.billing.ledger.col.reviews'])}</thead>
-				<tbody>${view.rows.map(dayRowHtml).join('')}</tbody>
+				<tbody>${month.rows.map(dayRowHtml).join('')}</tbody>
 			</table>
 		</div>
-		${view.repos.length > 0 ? `
+		${month.repos.length > 0 ? `
 		<div style="font-size:12px; font-weight:600; color:var(--text-secondary); margin:12px 0 4px;">${escapeHtml(localize('usage.billing.ledger.reposTitle'))}</div>
 		<div style="overflow-x:auto;">
-			<table id="credit-ledger-repos" style="border-collapse:collapse; font-size:12px; width:100%;">
+			<table class="credit-ledger-repos" style="border-collapse:collapse; font-size:12px; width:100%;">
 				<thead>${headerRow(['usage.billing.ledger.col.repo', 'usage.billing.ledger.col.prs', 'usage.billing.ledger.col.reviews', 'usage.billing.ledger.col.otherRuns', 'usage.billing.ledger.col.reported'])}</thead>
-				<tbody>${view.repos.map(repoRowHtml).join('')}</tbody>
+				<tbody>${month.repos.map(repoRowHtml).join('')}</tbody>
 			</table>
-		</div>` : ''}
+		</div>` : ''}`;
+}
+
+/** The current/previous month switch; wired in main.ts by its `data-ledger-month` buttons. */
+function monthToggleHtml(view: CreditLedgerView, selected: CreditLedgerMonthChoice): string {
+	const button = (choice: CreditLedgerMonthChoice, index: number): string => {
+		const month = view.months[index];
+		if (!month) { return ''; }
+		const active = choice === selected;
+		const key = choice === 'current' ? 'usage.billing.ledger.month.current' : 'usage.billing.ledger.month.previous';
+		return `<button type="button" class="tool-period-toggle-btn${active ? ' active' : ''}" data-ledger-month="${choice}" aria-pressed="${active}" title="${escapeHtml(monthLabel(month.month))}">${escapeHtml(localize(key))}</button>`;
+	};
+	return `<div class="tool-period-toggle" role="group" aria-label="${escapeHtml(localize('usage.billing.ledger.month.aria'))}" style="margin-bottom:8px;">${CREDIT_LEDGER_MONTH_CHOICES.map(button).join('')}</div>`;
+}
+
+function monthPanelsHtml(view: CreditLedgerView, selected: CreditLedgerMonthChoice): string {
+	return CREDIT_LEDGER_MONTH_CHOICES.map((choice, index) => {
+		const month = view.months[index];
+		if (!month) { return ''; }
+		return `<div data-ledger-month-panel="${choice}"${choice === selected ? '' : ' hidden'}>${monthTablesHtml(month)}</div>`;
+	}).join('');
+}
+
+/**
+ * The ledger card. Null or an empty ledger shows how to start one; undefined (a host that does
+ * not read the ledger) shows nothing. Both months are rendered; the switch only hides one.
+ */
+export function creditLedgerSectionHtml(view: CreditLedgerView | null | undefined, selected: CreditLedgerMonthChoice = 'current'): string {
+	if (view === undefined) { return ''; }
+	const hasData = !!view && (view.months.some(m => m.rows.length > 0) || view.readings > 0);
+	const body = !view || !hasData ? emptyHtml() : `
+		${monthToggleHtml(view, selected)}
+		${monthPanelsHtml(view, selected)}
 		${readingsHtml(view)}`;
 	return `
 		<div id="credit-ledger" style="background:var(--bg-tertiary); border:1px solid var(--border-subtle); border-radius:6px; padding:12px 14px; margin-bottom:12px;">
@@ -180,4 +233,16 @@ export function creditLedgerSectionHtml(view: CreditLedgerView | null | undefine
 			<div style="font-size:11px; color:var(--text-muted); margin-bottom:8px; line-height:1.5;">${escapeHtml(localize('usage.billing.ledger.subtitle'))}</div>
 			${body}
 		</div>`;
+}
+
+/** Shows `choice`'s month in a rendered card. */
+export function showCreditLedgerMonth(root: ParentNode, choice: CreditLedgerMonthChoice): void {
+	for (const button of Array.from(root.querySelectorAll<HTMLElement>('[data-ledger-month]'))) {
+		const active = button.dataset.ledgerMonth === choice;
+		button.classList.toggle('active', active);
+		button.setAttribute('aria-pressed', String(active));
+	}
+	for (const panel of Array.from(root.querySelectorAll<HTMLElement>('[data-ledger-month-panel]'))) {
+		panel.toggleAttribute('hidden', panel.dataset.ledgerMonthPanel !== choice);
+	}
 }

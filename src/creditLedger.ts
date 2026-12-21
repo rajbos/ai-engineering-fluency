@@ -522,17 +522,26 @@ export interface CreditLedgerViewRepo {
 	aiScanCredits: number;
 }
 
-/** What the extension's Billing tab needs from the ledger: small, numbers and repository names only. */
-export interface CreditLedgerView {
-	/** ISO time of the last quota reading; absent when the ledger has none. */
-	lastReadingAt?: string;
-	readings: number;
+/** One calendar month of the ledger, to today when it is the current month. */
+export interface CreditLedgerMonthView {
+	/** `YYYY-MM`. */
+	month: string;
 	sinceDay: string;
+	untilDay: string;
 	/** Newest first. */
 	rows: CreditLedgerViewRow[];
 	/** Highest reported credits first. */
 	repos: CreditLedgerViewRepo[];
 	totals: { apiDeltaCredits: number; localCredits: number; gapCredits: number; agentCredits: number; aiScanCredits: number; unexplainedCredits: number };
+}
+
+/** What the extension's Billing tab needs from the ledger: small, numbers and repository names only. */
+export interface CreditLedgerView {
+	/** ISO time of the last quota reading; absent when the ledger has none. */
+	lastReadingAt?: string;
+	readings: number;
+	/** The current month first, then the previous month. */
+	months: CreditLedgerMonthView[];
 }
 
 function addRepoTotals(byRepo: Map<string, CreditLedgerViewRepo>, repo: LedgerRepoRow): void {
@@ -546,12 +555,38 @@ function addRepoTotals(byRepo: Map<string, CreditLedgerViewRepo>, repo: LedgerRe
 	byRepo.set(repo.repo, entry);
 }
 
-/** The ledger's last `days` days (to `today`, a local day key) for the Billing tab. */
-export function buildCreditLedgerView(ledger: CreditLedger, today: string, days: number): CreditLedgerView {
-	const start = new Date(`${today}T00:00:00Z`);
-	start.setUTCDate(start.getUTCDate() - (days - 1));
-	const sinceDay = start.toISOString().slice(0, 10);
-	const rows = buildLedgerRows(ledger, sinceDay).filter(row => row.day <= today);
+/** The month before `month` (`YYYY-MM`). */
+function previousMonth(month: string): string {
+	const [year, mon] = month.split('-').map(Number);
+	return mon === 1 ? `${year - 1}-12` : `${year}-${String(mon - 1).padStart(2, '0')}`;
+}
+
+/** The last day key of `month` (`YYYY-MM`). */
+function lastDayOfMonth(month: string): string {
+	const [year, mon] = month.split('-').map(Number);
+	return `${month}-${String(new Date(Date.UTC(year, mon, 0)).getUTCDate()).padStart(2, '0')}`;
+}
+
+/**
+ * The Billing tab's view of the ledger: the month of `today` (a local day key) up to today, and
+ * the whole previous month.
+ */
+export function buildCreditLedgerView(ledger: CreditLedger, today: string): CreditLedgerView {
+	const current = today.slice(0, 7);
+	const previous = previousMonth(current);
+	const last = ledger.snapshots.length > 0 ? [...ledger.snapshots].sort((a, b) => a.takenAt.localeCompare(b.takenAt))[ledger.snapshots.length - 1] : undefined;
+	return {
+		...(last ? { lastReadingAt: last.takenAt } : {}),
+		readings: ledger.snapshots.length,
+		months: [
+			buildCreditLedgerMonthView(ledger, current, `${current}-01`, today),
+			buildCreditLedgerMonthView(ledger, previous, `${previous}-01`, lastDayOfMonth(previous)),
+		],
+	};
+}
+
+function buildCreditLedgerMonthView(ledger: CreditLedger, month: string, sinceDay: string, untilDay: string): CreditLedgerMonthView {
+	const rows = buildLedgerRows(ledger, sinceDay).filter(row => row.day <= untilDay);
 	const byRepo = new Map<string, CreditLedgerViewRepo>();
 	const totals = { apiDeltaCredits: 0, localCredits: 0, gapCredits: 0, agentCredits: 0, aiScanCredits: 0, unexplainedCredits: 0 };
 	for (const row of rows) {
@@ -564,11 +599,10 @@ export function buildCreditLedgerView(ledger: CreditLedger, today: string, days:
 		totals.unexplainedCredits += row.unexplainedCredits ?? 0;
 	}
 	for (const key of Object.keys(totals) as Array<keyof typeof totals>) { totals[key] = roundCredits(totals[key]); }
-	const last = ledger.snapshots.length > 0 ? [...ledger.snapshots].sort((a, b) => a.takenAt.localeCompare(b.takenAt))[ledger.snapshots.length - 1] : undefined;
 	return {
-		...(last ? { lastReadingAt: last.takenAt } : {}),
-		readings: ledger.snapshots.length,
+		month,
 		sinceDay,
+		untilDay,
 		rows: rows.reverse().map(row => ({
 			day: row.day,
 			...(row.apiDeltaCredits !== undefined ? { apiDeltaCredits: row.apiDeltaCredits } : {}),
