@@ -69,7 +69,7 @@ import { renderContextRefTable } from './contextRefTableHtml';
 import { shouldListAccountBudgets } from '../../githubAccountBudgets';
 import { applyBillingFields, sanitizeAccountBudgets, sanitizeCopilotApiBalance, type AccountBudgetView, type CopilotApiBalance } from './billingStatsSanitizer';
 import { accountBudgetsHtml } from '../shared/accountBudgets';
-import { BILLING_DETAILS_BUTTON_ID, billingDetailsLinkHtml, billingOtherSessionsCostUsd, billingTabBodyHtml } from './billingCoverage';
+import { BILLING_DETAILS_BUTTON_ID, billingDetailsLinkHtml, billingOtherSessionsCostUsd, billingCoverageTableHtml, billingTabBodyHtml } from './billingCoverage';
 import { creditLedgerSectionHtml, isCreditLedgerMonthChoice, showCreditLedgerMonth, type CreditLedgerMonthChoice, type CreditLedgerView } from './creditLedgerSection';
 import { githubConnectionBarHtml, installGitHubConnectionBarHandlers, updateGitHubConnectionBars } from '../shared/githubConnectionBar';
 import { type GitHubConnectionState, sanitizeGitHubConnectionState } from '../../githubConnectionState';
@@ -4478,27 +4478,20 @@ function _billingCoverageAnalysisHtml(api: CopilotApiBalance | null | undefined,
 	const cloudUsd = Math.min(Math.max(0, cloudAgentCostUsd), copilotCostUsd);
 	const localUsd = copilotCostUsd - cloudUsd;
 	const gapCredits = Math.round(gapUsd * 100);
-	const gapRow = gapCredits > 0
-		? `<div style="display:flex; justify-content:space-between; padding-top:6px; border-top:1px solid var(--border-subtle); color:var(--text-secondary);"><span>Gap (untracked Copilot usage)</span><span>$${formatFixed(gapUsd, 2)} (${formatNumber(gapCredits)} credits)</span></div>`
-		: '';
-	const cloudRow = cloudUsd > 0.001
-		? `<div style="display:flex; justify-content:space-between;"><span>${escapeHtml(localize('usage.billing.cloudAgent'))}</span><span style="font-weight:600;">${escapeHtml(localizeFormat('usage.billing.costWithCredits', '$' + formatFixed(cloudUsd, 2), formatNumber(Math.round(cloudUsd * 100))))}</span></div>`
-		: '';
-	const otherRow = nonCopilotCostUsd > 0.001
-		? `<div style="display:flex; justify-content:space-between;"><span>Other providers (not in Copilot API)</span><span>$${formatFixed(nonCopilotCostUsd, 2)}</span></div>`
-		: '';
 	const note = gapCredits > 0
 		? `<div style="margin-top:8px; font-size:11px; color:var(--text-muted); line-height:1.5;">${escapeHtml(localize('usage.billing.gapNote'))}</div>`
-		: `<div style="margin-top:8px; font-size:11px; color:var(--text-muted);">✅ Extension-tracked Copilot usage matches the API — no significant untracked usage from web chat, cloud agent, or review agent.</div>`;
+		: `<div style="margin-top:8px; font-size:11px; color:var(--text-muted);">${escapeHtml(localize('usage.billing.coverage.matchNote'))}</div>`;
+	const table = billingCoverageTableHtml({
+		apiTotal: { usd: apiUsedUsd, credits: api.usedAiCredits },
+		localUsd,
+		cloudUsd,
+		gapUsd: gapCredits > 0 ? gapUsd : 0,
+		otherProvidersUsd: nonCopilotCostUsd,
+	});
 	return `
 		<div style="background:var(--bg-tertiary); border:1px solid var(--border-subtle); border-radius:6px; padding:12px 14px; margin-bottom:12px;">
-			<div style="font-size:12px; font-weight:600; color:var(--text-secondary); margin-bottom:8px;">Coverage analysis</div>
-			<div style="display:flex; flex-direction:column; gap:6px; font-size:12px; color:var(--text-primary);">
-				<div style="display:flex; justify-content:space-between;"><span>API total Copilot usage</span><span style="font-weight:600;">$${formatFixed(apiUsedUsd, 2)} (${formatNumber(api.usedAiCredits)} credits)</span></div>
-				<div style="display:flex; justify-content:space-between;"><span>${escapeHtml(localize('usage.billing.extensionTracked'))}</span><span style="font-weight:600;">${escapeHtml(localizeFormat('usage.billing.costWithCredits', '$' + formatFixed(localUsd, 2), formatNumber(Math.round(localUsd * 100))))}</span></div>
-				${cloudRow}
-				${gapRow}${otherRow}
-			</div>
+			<div style="font-size:12px; font-weight:600; color:var(--text-secondary); margin-bottom:8px;">${escapeHtml(localize('usage.billing.coverage.title'))}</div>
+			${table}
 			${note}
 		</div>`;
 }
