@@ -222,6 +222,7 @@ workflows:
         - 'step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab'
     '.github/workflows/sharing-server-test-plan.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
+        - 'azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906'
         - 'hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e'
         - 'step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab'
     '.github/workflows/skills-eval.yml':

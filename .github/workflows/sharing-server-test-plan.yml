@@ -8,6 +8,7 @@ on:
       - '.github/workflows/sharing-server-test-plan.yml'
       - '.github/workflows/scripts/review-sharing-test-plan.py'
       - '.github/workflows/scripts/test_review_sharing_test_plan.py'
+      - '.github/workflows/scripts/sharing-test-plan.terraform.lock.hcl'
   workflow_dispatch:
     inputs:
       image_digest:
@@ -52,6 +53,7 @@ jobs:
     # Main-only branch policy, no required reviewers. Dedicated planning identity.
     environment: testing-plan
     permissions:
+      actions: read
       contents: read
       id-token: write
     env:
@@ -81,6 +83,14 @@ jobs:
           terraform_version: '1.14.0'
           terraform_wrapper: false
 
+      # Only for the read-only live binding check; Terraform uses ARM_USE_OIDC.
+      - name: Azure Login
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
       - name: Plan existing stable test resources without reconciliation
         shell: bash
         run: |
@@ -95,6 +105,18 @@ jobs:
             || fail "This run is not for the current main commit."
           git merge-base --is-ancestor "$SOURCE_REVISION" HEAD \
             || fail "Image source revision is not on trusted main."
+          # The stable-test deploy has its own concurrency group. Sharing it could cancel a
+          # queued deploy, so refuse to overlap instead, without taking a state lease.
+          no_active_deploy() {
+            local active
+            active=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow sharing-server-deploy.yml \
+              --branch main --limit 50 --json status \
+              --jq '[.[] | select(.status == "in_progress" or .status == "queued")] | length') \
+              || fail "Deployment runs could not be checked."
+            [[ "$active" == 0 ]] || fail "A main deployment is running or queued; run this review afterwards."
+          }
+          no_active_deploy
+          review="$GITHUB_WORKSPACE/.github/workflows/scripts/review-sharing-test-plan.py"
           scratch=$(mktemp -d "$RUNNER_TEMP/sharing-test-plan.XXXXXX")
           trap 'rm -rf -- "$scratch"' EXIT
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER}/copilot-sharing-server@${IMAGE_DIGEST}"
@@ -105,8 +127,13 @@ jobs:
             --deny-self-hosted-runners --predicate-type https://slsa.dev/provenance/v1 \
             > "$scratch/attestation.log" 2>&1 || fail "Image attestation verification failed."
           export TF_IN_AUTOMATION=true TF_INPUT=false TF_DATA_DIR="$scratch/terraform"
-          cd sharing-server/infra
-          terraform init -reconfigure -input=false \
+          # Run from a private copy so crash.log and other working files are removed on exit.
+          mkdir "$scratch/config"
+          cp sharing-server/infra/*.tf "$scratch/config/"
+          cp .github/workflows/scripts/sharing-test-plan.terraform.lock.hcl \
+            "$scratch/config/.terraform.lock.hcl"
+          cd "$scratch/config"
+          terraform init -reconfigure -input=false -lockfile=readonly \
             -backend-config="resource_group_name=rg-copilot-token-usage-test" \
             -backend-config="storage_account_name=sharingtfstate27lj980t" \
             -backend-config="container_name=tfstate" \
@@ -115,8 +142,13 @@ jobs:
             > "$scratch/init.log" 2>&1 || fail "Terraform initialization failed; raw logs withheld."
           terraform state pull > "$scratch/state.json" 2> "$scratch/state.log" \
             || fail "Stable test state could not be read; raw logs withheld."
-          python "$GITHUB_WORKSPACE/.github/workflows/scripts/review-sharing-test-plan.py" \
+          python "$review" \
             prepare "$scratch/state.json" "$scratch/variables.json" "$image"
+          az rest --method get \
+            --url "https://management.azure.com/subscriptions/${ARM_SUBSCRIPTION_ID}/resourceGroups/rg-copilot-token-usage-test/providers/Microsoft.App/containerApps/sharing-server-test?api-version=2024-03-01" \
+            > "$scratch/app.json" 2> "$scratch/app.log" \
+            || fail "Live container app could not be read; raw logs withheld."
+          python "$review" binding "$scratch/app.json"
           set +e
           terraform plan -input=false -lock=false -detailed-exitcode \
             -var-file="$scratch/variables.json" -out="$scratch/plan" \
@@ -127,6 +159,10 @@ jobs:
             || fail "Terraform planning failed; raw logs withheld."
           terraform show -json "$scratch/plan" > "$scratch/plan.json" 2> "$scratch/show.log" \
             || fail "Terraform plan could not be inspected; raw logs withheld."
+          terraform state pull > "$scratch/state-after.json" 2> "$scratch/state-after.log" \
+            || fail "Stable test state could not be re-read; raw logs withheld."
+          python "$review" unchanged "$scratch/state.json" "$scratch/state-after.json"
+          no_active_deploy
           {
             echo "## Plan provenance"
             echo ""
@@ -135,5 +171,5 @@ jobs:
             echo "Image digest: \`$IMAGE_DIGEST\`"
             echo "Plan-only: nothing applied; private files removed on step exit."
           } >> "$GITHUB_STEP_SUMMARY"
-          python "$GITHUB_WORKSPACE/.github/workflows/scripts/review-sharing-test-plan.py" \
+          python "$review" \
             review "$scratch/plan.json" "$GITHUB_STEP_SUMMARY"

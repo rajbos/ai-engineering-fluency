@@ -11,6 +11,8 @@ GROUP = "rg-copilot-token-usage-test"
 APP = "sharing-server-test"
 DOMAIN = "ai-fluency-server-test.devopsjournal.io"
 SUBSCRIPTION = "cc0b793a-2687-4410-ba1e-fbbf65581f51"
+STORAGE = "sharings565o5zl"
+SHARE = "sharing-data"
 ADDRESSES = {
     "data.azurerm_resource_group.this",
     "random_string.storage_suffix",
@@ -39,6 +41,54 @@ def require(condition, message):
         raise UnsafePlan(message)
 
 
+def same_id(actual, expected):
+    # ARM resource IDs are case-insensitive.
+    return isinstance(actual, str) and actual.lower() == expected.lower()
+
+
+def require_identities(resources, subscription):
+    """Pin every Azure resource to its full ID and parent before Terraform refreshes it."""
+    group = f"/subscriptions/{subscription}/resourceGroups/{GROUP}"
+    storage = f"{group}/providers/Microsoft.Storage/storageAccounts/{STORAGE}"
+    environment = f"{group}/providers/Microsoft.App/managedEnvironments/{APP}-env"
+    app = f"{group}/providers/Microsoft.App/containerApps/{APP}"
+    certificate = f"{environment}/managedCertificates/sharing-cert"
+    # address: (expected ID, {attribute: expected parent ID}, {attribute: expected name})
+    expected = {
+        "data.azurerm_resource_group.this": (group, {}, {"name": GROUP}),
+        "azurerm_storage_account.this": (
+            storage, {}, {"name": STORAGE, "resource_group_name": GROUP}),
+        "azurerm_storage_share.data": (
+            f"{storage}/fileServices/default/shares/{SHARE}",
+            {"storage_account_id": storage}, {"name": SHARE}),
+        "azurerm_container_app_environment.this": (
+            environment, {}, {"name": APP + "-env", "resource_group_name": GROUP}),
+        "azurerm_container_app_environment_storage.data": (
+            f"{environment}/storages/{SHARE}",
+            {"container_app_environment_id": environment},
+            {"name": SHARE, "account_name": STORAGE, "share_name": SHARE}),
+        "azurerm_container_app.this": (
+            app, {"container_app_environment_id": environment},
+            {"name": APP, "resource_group_name": GROUP}),
+        "azurerm_container_app_environment_managed_certificate.this[0]": (
+            certificate, {"container_app_environment_id": environment},
+            {"name": "sharing-cert", "subject_name": DOMAIN}),
+    }
+    for address, (identifier, parents, names) in expected.items():
+        attributes = resources[address]
+        require(same_id(attributes["id"], identifier)
+                and all(same_id(attributes[key], value) for key, value in parents.items())
+                and all(attributes[key] == value for key, value in names.items()),
+                "State does not identify the existing stable-test resources.")
+    require(resources["random_string.storage_suffix"]["result"] == STORAGE.removeprefix("sharing"),
+            "State does not identify the existing stable-test resources.")
+    for address in ("null_resource.hostname_registration[0]", "null_resource.cert_binding[0]"):
+        require(same_id(resources[address]["triggers"]["app_id"], app),
+                "Domain reconciliation requires a separate decision.")
+    require(same_id(resources["null_resource.cert_binding[0]"]["triggers"]["cert_id"], certificate),
+            "Certificate reconciliation requires a separate decision.")
+
+
 def prepare(state, image, subscription):
     require(re.fullmatch(r"ghcr\.io/rajbos/copilot-sharing-server@sha256:[a-f0-9]{64}", image),
             "Invalid stable-test image reference.")
@@ -58,25 +108,11 @@ def prepare(state, image, subscription):
             resources[address] = instance["attributes"]
     require(set(resources) == ADDRESSES,
             "Stable-test state is incomplete; reconciliation requires a separate decision.")
-    prefix = f"/subscriptions/{subscription}/resourceGroups/{GROUP}/providers/"
-    for address, attributes in resources.items():
-        if address.startswith("azurerm_"):
-            require(attributes["id"].lower().startswith(prefix.lower()),
-                    "State resource is outside the stable-test resource group.")
+    require_identities(resources, subscription)
     app = resources["azurerm_container_app.this"]
-    environment = resources["azurerm_container_app_environment.this"]
-    storage = resources["azurerm_storage_account.this"]
-    require(app["name"] == APP and app["resource_group_name"] == GROUP
-            and environment["name"] == APP + "-env"
-            and storage["name"] == "sharings565o5zl",
-            "State does not identify the existing stable-test resources.")
     require(resources["null_resource.hostname_registration[0]"]["triggers"]["hostname"] == DOMAIN,
             "Hostname reconciliation requires a separate decision.")
-    certificate = resources["azurerm_container_app_environment_managed_certificate.this[0]"]
-    binding = resources["null_resource.cert_binding[0]"]["triggers"]
-    require(certificate["name"] == "sharing-cert" and certificate["subject_name"] == DOMAIN
-            and binding["hostname"] == DOMAIN and binding["app_id"] == app["id"]
-            and binding["cert_id"] == certificate["id"],
+    require(resources["null_resource.cert_binding[0]"]["triggers"]["hostname"] == DOMAIN,
             "Certificate reconciliation requires a separate decision.")
     template = app["template"][0]
     container = template["container"][0]
@@ -109,12 +145,30 @@ def prepare(state, image, subscription):
     }
 
 
+def verify_binding(app, subscription):
+    """Check what Azure serves now; saved Terraform triggers cannot show a removed binding."""
+    certificate = (f"/subscriptions/{subscription}/resourceGroups/{GROUP}/providers/"
+                   f"Microsoft.App/managedEnvironments/{APP}-env/managedCertificates/sharing-cert")
+    domains = app["properties"]["configuration"]["ingress"].get("customDomains") or []
+    require(len(domains) == 1 and domains[0]["name"].lower() == DOMAIN
+            and domains[0].get("bindingType") == "SniEnabled"
+            and same_id(domains[0].get("certificateId"), certificate),
+            "Live hostname or certificate binding differs; reconciliation requires a separate decision.")
+
+
+def verify_unchanged(before, after):
+    require((before["lineage"], before["serial"]) == (after["lineage"], after["serial"]),
+            "Stable-test state changed during planning; discard this review and run it again.")
+
+
 def review(plan):
     require(not plan.get("errored") and plan.get("complete") is True,
             "Plan is incomplete; no deployability conclusion is available.")
     rows = []
     stopped = False
-    for change in plan.get("resource_changes", []):
+    changes = [("plan", change) for change in plan.get("resource_changes", [])]
+    changes += [("drift", change) for change in plan.get("resource_drift", [])]
+    for source, change in changes:
         address = change["address"]
         require(address in ADDRESSES, "Unexpected planned resource; raw details withheld.")
         actions = change["change"]["actions"]
@@ -125,11 +179,12 @@ def review(plan):
             continue
         blocked = "delete" in actions or address in DOMAIN_ADDRESSES or actions == ["create"]
         stopped = stopped or blocked
-        rows.append(f"| `{address}` | {', '.join(actions)} | {'STOP' if blocked else 'Review only'} |")
+        result = "STOP" if blocked else "Review only"
+        rows.append(f"| `{address}` | {source} | {', '.join(actions)} | {result} |")
     heading = "STOP: deployment requires a separate decision." if stopped else "Review only; not approval to deploy."
     return "\n".join([
         "## Stable test plan", "", heading, "",
-        "| Resource | Actions | Result |", "|---|---|---|",
+        "| Resource | Source | Actions | Result |", "|---|---|---|---|",
         *rows, "" if rows else "No resource changes.", "",
         "No resource values, secrets, Terraform output values or raw plan are published.",
     ]), stopped
@@ -137,11 +192,16 @@ def review(plan):
 
 def main():
     try:
-        mode, source, destination = sys.argv[1:4]
+        mode, source = sys.argv[1:3]
+        destination = sys.argv[3] if len(sys.argv) > 3 else None
         data = json.loads(Path(source).read_text(encoding="utf-8"))
         if mode == "prepare":
             variables = prepare(data, sys.argv[4], os.environ["ARM_SUBSCRIPTION_ID"])
             Path(destination).write_text(json.dumps(variables), encoding="utf-8")
+        elif mode == "binding":
+            verify_binding(data, os.environ["ARM_SUBSCRIPTION_ID"])
+        elif mode == "unchanged":
+            verify_unchanged(data, json.loads(Path(destination).read_text(encoding="utf-8")))
         elif mode == "review":
             summary, stopped = review(data)
             with Path(destination).open("a", encoding="utf-8") as output:

@@ -57,12 +57,33 @@ class ReviewTests(unittest.TestCase):
             "app_id": attributes["azurerm_container_app.this"]["id"],
             "cert_id": attributes["azurerm_container_app_environment_managed_certificate.this[0]"]["id"],
         }}
+        group = f"/subscriptions/{review_plan.SUBSCRIPTION}/resourceGroups/{review_plan.GROUP}"
+        storage = attributes["azurerm_storage_account.this"]["id"]
+        environment = attributes["azurerm_container_app_environment.this"]["id"]
+        app = attributes["azurerm_container_app.this"]
+        app["container_app_environment_id"] = environment
+        attributes["azurerm_storage_account.this"]["resource_group_name"] = review_plan.GROUP
+        attributes["azurerm_container_app_environment.this"]["resource_group_name"] = review_plan.GROUP
+        attributes["azurerm_container_app_environment_managed_certificate.this[0]"][
+            "container_app_environment_id"] = environment
+        attributes["null_resource.hostname_registration[0]"]["triggers"]["app_id"] = app["id"]
+        attributes["data.azurerm_resource_group.this"] = {"id": group, "name": review_plan.GROUP}
+        attributes["random_string.storage_suffix"] = {"id": "s565o5zl", "result": "s565o5zl"}
+        attributes["azurerm_storage_share.data"] = {
+            "id": storage + "/fileServices/default/shares/sharing-data",
+            "name": "sharing-data", "storage_account_id": storage,
+        }
+        attributes["azurerm_container_app_environment_storage.data"] = {
+            "id": environment + "/storages/sharing-data", "name": "sharing-data",
+            "container_app_environment_id": environment,
+            "account_name": "sharings565o5zl", "share_name": "sharing-data",
+        }
         resources = []
         for address in review_plan.ADDRESSES:
             mode = "data" if address.startswith("data.") else "managed"
             plain = address.removeprefix("data.").removesuffix("[0]")
             resource_type, name = plain.split(".")
-            instance = {"attributes": attributes.get(address, {"id": prefix + plain})}
+            instance = {"attributes": attributes[address]}
             if address.endswith("[0]"):
                 instance["index_key"] = 0
             resources.append({"mode": mode, "type": resource_type,
@@ -158,6 +179,69 @@ class ReviewTests(unittest.TestCase):
                     resource["instances"][0]["attributes"]["triggers"]["hostname"] = "wrong.example"
             with self.subTest(failure=failure), self.assertRaises(review_plan.UnsafePlan):
                 self.prepare(state)
+
+    def test_prepare_rejects_other_resources_in_the_same_group(self):
+        for resource_type, key in [
+            ("azurerm_storage_share", "id"),
+            ("azurerm_storage_share", "storage_account_id"),
+            ("azurerm_container_app_environment_storage", "share_name"),
+            ("azurerm_container_app_environment_storage", "container_app_environment_id"),
+            ("azurerm_container_app", "container_app_environment_id"),
+            ("random_string", "result"),
+        ]:
+            state = self.state()
+            for resource in state["resources"]:
+                if resource["type"] == resource_type:
+                    attributes = resource["instances"][0]["attributes"]
+                    attributes[key] = attributes[key] + "-other"
+            with self.subTest(resource=resource_type, key=key), \
+                    self.assertRaises(review_plan.UnsafePlan):
+                self.prepare(state)
+
+    def test_drift_follows_the_same_stop_rules(self):
+        for address, actions, expected in [
+            ("azurerm_container_app.this", ["update"], False),
+            ("azurerm_container_app_environment_managed_certificate.this[0]", ["update"], True),
+            ("azurerm_storage_share.data", ["delete"], True),
+        ]:
+            plan = self.plan(address, actions)
+            plan["resource_drift"] = plan.pop("resource_changes")
+            with self.subTest(address=address, actions=actions):
+                summary, stopped = review_plan.review(plan)
+                self.assertEqual(stopped, expected)
+                self.assertIn("| drift |", summary)
+                self.assertNotIn("SENTINEL", summary)
+        with self.assertRaises(review_plan.UnsafePlan):
+            review_plan.review({"complete": True, "resource_drift":
+                                self.plan("unknown.this", ["update"])["resource_changes"]})
+
+    def test_live_binding_must_match(self):
+        state = self.state()
+        certificate = next(
+            r["instances"][0]["attributes"]["id"] for r in state["resources"]
+            if r["type"] == "azurerm_container_app_environment_managed_certificate")
+        good = {"name": review_plan.DOMAIN, "bindingType": "SniEnabled",
+                "certificateId": certificate}
+
+        def app(domains):
+            return {"properties": {"configuration": {"ingress": {"customDomains": domains}}}}
+
+        review_plan.verify_binding(app([good]), review_plan.SUBSCRIPTION)
+        for domains in (
+            None, [], [good, good],
+            [{**good, "name": "wrong.example"}],
+            [{**good, "bindingType": "Disabled"}],
+            [{**good, "certificateId": certificate + "-other"}],
+        ):
+            with self.subTest(domains=domains), self.assertRaises(review_plan.UnsafePlan):
+                review_plan.verify_binding(app(domains), review_plan.SUBSCRIPTION)
+
+    def test_state_written_during_planning_is_rejected(self):
+        before = {"lineage": "a", "serial": 1}
+        review_plan.verify_unchanged(before, dict(before))
+        for after in ({"lineage": "a", "serial": 2}, {"lineage": "b", "serial": 1}):
+            with self.subTest(after=after), self.assertRaises(review_plan.UnsafePlan):
+                review_plan.verify_unchanged(before, after)
 
 
 if __name__ == "__main__":

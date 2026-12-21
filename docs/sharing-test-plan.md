@@ -35,8 +35,22 @@ Only fixed resource addresses and action names are published in the run
 summary. Raw plans, state, variable files and command logs stay in private
 ephemeral runner files and are removed on step exit. Failure diagnostics do not
 print their contents. Creation, deletion, replacement, incomplete plans, or
-hostname/certificate helper changes stop the run. A passing plan is still
+hostname/certificate helper changes stop the run, whether Terraform plans them or
+detects them as drift. The run also stops when the live hostname binding differs,
+when a main deployment is running or queued, or when the state changes while
+planning. A passing plan is still
 **not approval to deploy**; there is no saved-plan artifact or apply job.
+
+## Provider versions
+
+The planning job runs Terraform from a private copy of `sharing-server/infra`
+with `.github/workflows/scripts/sharing-test-plan.terraform.lock.hcl` and
+`-lockfile=readonly`. The lockfile lives outside `sharing-server/` so changing it
+does not trigger a deployment; the deploy workflow does not use it. If a deploy
+writes state with a newer provider, planning can fail until the lockfile is
+updated. To update it, copy `providers.tf` to an empty directory, run
+`terraform providers lock -platform=linux_amd64 -platform=windows_amd64` there,
+and review the resulting `.terraform.lock.hcl` before copying it back.
 
 Validate locally without Azure or secrets:
 
