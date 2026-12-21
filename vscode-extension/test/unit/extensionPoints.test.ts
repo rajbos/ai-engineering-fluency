@@ -158,13 +158,13 @@ test('production loader rejects adapter failures and empty results only in stric
 
 test('production loader propagates filesystem, JSON and usage errors and rejects UUID pointers', async () => {
   await withSessionFiles(async files => {
-    const viewer = await viewerMethods();
+    // The JSON turn builder is the shared src/sessionLogTurns.ts import, so it is stubbed as a global.
+    const viewer = await viewerMethods({ buildJsonSessionTurns: () => [{ userMessage: 'Hello' }] });
     viewer.diagnosticsCachedFiles = [];
     viewer.getSessionFileDetails = async () => ({ modified: new Date().toISOString(), size: 2 });
     viewer.findEcosystem = () => undefined;
     viewer.isUuidPointerFile = (content: string) => content.trim() === 'session-id';
     viewer.isJsonlContent = () => false;
-    viewer.buildJsonSessionTurns = () => [{ userMessage: 'Hello' }];
     viewer.warn = () => {};
     viewer.getCachedSessionData = () => null;
     viewer.buildBaseLogData = (_details: unknown, turns: unknown[]) => ({ turns });
