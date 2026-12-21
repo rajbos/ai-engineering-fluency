@@ -136,7 +136,7 @@ export function getEditorSourceFromPath(filePath: string, warn?: (message: strin
 	// workspace.yaml; label them 'Copilot App' like the extension's Copilot CLI adapter does.
 	if (normalized.includes('/.copilot/session-store.db#') || normalized.includes('/.copilot/session-state/')) {
 		if (isJetBrainsCopilotSessionFileSync(filePath, warn)) { return 'JetBrains'; }
-		return refineEditorLabelForInteractionModeSplit(filePath, 'Copilot CLI');
+		return refineEditorLabelForInteractionModeSplit(filePath, 'Copilot CLI', warn);
 	}
 	if (normalized.includes('/.crush/crush.db#')) { return 'Crush'; }
 	// Hermes (<HERMES_HOME>/state.db#<id>) and Devin CLI (<...>/devin/cli/sessions.db#<id>)

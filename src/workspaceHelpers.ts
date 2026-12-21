@@ -1503,10 +1503,10 @@ export const SYNCED_INTERACTION_MODE_LABELS: Readonly<Record<string, string>> = 
  * JetBrains runtime clients retain their runtime interaction-mode accounting.
  * Leaves every other editor label untouched.
  */
-export function refineEditorLabelForInteractionModeSplit(filePath: string, baseLabel: string): string {
+export function refineEditorLabelForInteractionModeSplit(filePath: string, baseLabel: string, warn?: (message: string) => void): string {
 	if (baseLabel === 'Claude Code' || baseLabel === CLAUDE_CODE_VSCODE_LABEL) { return SYNCED_INTERACTION_MODE_LABELS.claudeVsCode; }
 	if (baseLabel === 'Copilot CLI' && isJetBrainsCopilotSessionFile(filePath)) { return 'JetBrains'; }
-	if (baseLabel === 'Copilot CLI' && isCopilotAppSessionFile(filePath)) { return SYNCED_INTERACTION_MODE_LABELS.cliApp; }
+	if (baseLabel === 'Copilot CLI' && isCopilotAppSessionFile(filePath, warn)) { return SYNCED_INTERACTION_MODE_LABELS.cliApp; }
 	return baseLabel;
 }
 
@@ -1594,10 +1594,10 @@ export function isJetBrainsCopilotSessionFileSync(filePath: string, warn?: (mess
  *    `<copilot home>/session-state/<uuid>/workspace.yaml`, the same file the Copilot CLI
  *    adapter's discovery reads for these sessions.
  */
-export function isCopilotAppSessionFile(filePath: string): boolean {
+export function isCopilotAppSessionFile(filePath: string, warn?: (message: string) => void): boolean {
 	const metadataPath = copilotSessionWorkspaceYamlPath(filePath);
 	if (!metadataPath) { return false; }
-	const content = readSmallMetadataFileSync(metadataPath, 'workspaceHelpers');
+	const content = readSmallMetadataFileSync(metadataPath, 'workspaceHelpers', warn);
 	return content !== undefined && isCopilotAppWorkspaceYaml(content);
 }
 

@@ -84,6 +84,25 @@ test('CLI and shared labels agree on verified JetBrains runtime clients and unma
 	}
 });
 
+test('CLI sends oversized runtime metadata warnings only to the caller sink', () => {
+	const root = fs.mkdtempSync(path.join(__dirname, 'editor-origin-'));
+	const originalWarn = console.warn;
+	const consoleWarnings: unknown[][] = [];
+	console.warn = (...args: unknown[]) => { consoleWarnings.push(args); };
+	try {
+		const file = path.join(root, '.copilot', 'session-state', '22222222-2222-4222-8222-222222222222', 'events.jsonl');
+		fs.mkdirSync(path.dirname(file), { recursive: true });
+		fs.writeFileSync(path.join(path.dirname(file), 'workspace.yaml'), `client_name: github/autopilot\n${'#'.repeat(70 * 1024)}\n`);
+		const warnings: string[] = [];
+		assert.equal(getEditorSourceFromPath(file, message => warnings.push(message)), 'Copilot CLI');
+		assert.deepEqual(consoleWarnings, [], 'no warning escapes to the console');
+		assert.ok(warnings.length > 0, 'the oversized metadata is reported to the caller sink');
+	} finally {
+		console.warn = originalWarn;
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
 test('CLI labels Eclipse Copilot conversations as Eclipse, not VS Code', () => {
 	// The workspace path can pass through a folder named 'code'.
 	assertBothDetectors('C:/code/eclipse-ws/.metadata/.plugins/com.microsoft.copilot.eclipse/conversations/abc.json', 'Eclipse');
