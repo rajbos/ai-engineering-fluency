@@ -439,12 +439,12 @@ const REPO_RUNS = {
 function retryHarness(options: { confirm?: boolean; account?: string; sessionRemoved?: boolean; disconnectDuringRetry?: boolean; result?: DreamsProbeResult } = {}) {
 	(vscode as any).__mock.reset();
 	const h = createHarness();
-	const retry = { confirmed: 0, sessions: 0, requests: [] as Array<{ token: string; repositoryId: number }> };
+	const retry = { confirmed: 0, reasons: [] as string[], sessions: 0, requests: [] as Array<{ token: string; repositoryId?: number; repoSlug?: string }> };
 	let onChanged: (() => void) | undefined;
 	h.deps.probe = async () => options.result ?? RESULT_422;
 	h.deps.watchSessions = cb => { onChanged = cb; return { dispose: () => { /* nothing */ } }; };
 	h.deps.isCurrentSession = async () => !options.sessionRemoved;
-	h.deps.confirmRepoScopeRetry = async () => { retry.confirmed++; return options.confirm ?? true; };
+	h.deps.confirmRepoScopeRetry = async (_slug, reason) => { retry.confirmed++; retry.reasons.push(reason); return options.confirm ?? true; };
 	h.deps.getRepoScopedSession = async () => {
 		retry.sessions++;
 		// Adding the repo sign-in is itself a change to the sign-ins.
@@ -452,9 +452,11 @@ function retryHarness(options: { confirm?: boolean; account?: string; sessionRem
 		return { id: 'session-repo', accessToken: REPO_TOKEN, account: { label: options.account ?? 'octocat' } };
 	};
 	h.deps.probeRepository = async opts => {
-		retry.requests.push({ token: opts.token, repositoryId: opts.repositoryId });
+		retry.requests.push({ token: opts.token, ...(opts.repositoryId !== undefined ? { repositoryId: opts.repositoryId } : { repoSlug: opts.repoSlug }) });
 		if (options.disconnectDuringRetry) { h.host.github._githubSignedOutByUser = true; }
-		return REPO_RUNS;
+		return opts.repoSlug !== undefined
+			? { lookup: { url: 'https://example.test/repos/octo/private', status: 200, data: { id: 7 } }, call: REPO_RUNS }
+			: { call: REPO_RUNS };
 	};
 	const report = () => h.calls.shown.length ? h.provider.provideTextDocumentContent(h.calls.shown[0]) : undefined;
 	return { h, retry, report };
@@ -466,6 +468,7 @@ describe('copilotDreamsProbe command: retry with the repo permission after a 422
 		await runCopilotDreamsProbe(h.host, h.provider, h.deps);
 		assert.equal(retry.confirmed, 1);
 		assert.deepEqual(retry.requests, [{ token: REPO_TOKEN, repositoryId: 42 }]);
+		assert.deepEqual(retry.reasons, ['runs-422']);
 		const content = report();
 		assert.ok(content, 'the report is shown: adding the repo sign-in is not read as a sign-out');
 		assert.match(content, /### Retried with the `repo` permission/);
@@ -510,5 +513,28 @@ describe('copilotDreamsProbe command: retry with the repo permission after a 422
 		assert.equal(retry.requests.length, 1);
 		assert.equal(h.calls.shown.length, 0);
 		assert.ok(h.logs.some(l => l.includes('discarded the repo-permission result')));
+	});
+
+	test('a repository the read:user sign-in cannot see (404 lookup) is looked up again with the repo sign-in', async () => {
+		const RESULT_404: DreamsProbeResult = {
+			...RESULT,
+			repository: { slug: 'octo/private', lookup: { url: 'https://example.test/repos/octo/private', status: 404, error: '{"message":"Not Found"}' } },
+		};
+		const { h, retry, report } = retryHarness({ result: RESULT_404 });
+		await runCopilotDreamsProbe(h.host, h.provider, h.deps);
+		assert.deepEqual(retry.reasons, ['lookup-404']);
+		assert.deepEqual(retry.requests, [{ token: REPO_TOKEN, repoSlug: 'octo/private' }]);
+		const content = report() ?? '';
+		assert.match(content, /### Retried with the `repo` permission\n\nRepository id lookup: `GET https:\/\/example\.test\/repos\/octo\/private` → \*\*HTTP 200\*\*/);
+		assert.match(content, /Two memories added\./);
+		assert.ok(h.logs.some(l => l.endsWith('lookupWithRepoPermission=200, repoDreamsWithRepoPermission=200')));
+	});
+
+	test('a lookup that failed for another reason (no response, 403) is not retried', async () => {
+		for (const status of [undefined, 403]) {
+			const { h, retry } = retryHarness({ result: { ...RESULT, repository: { slug: 'octo/repo', lookup: { url: 'u', status, error: 'x' } } } });
+			await runCopilotDreamsProbe(h.host, h.provider, h.deps);
+			assert.equal(retry.confirmed, 0, `status ${status}`);
+		}
 	});
 });

@@ -71,7 +71,15 @@ export interface DreamsProbeResult {
 	userDreams: ProbeCall<DreamSummariesPage>;
 	repositoryDreams?: ProbeCall<DreamSummariesPage>;
 	/** The repository request again with a `repo`-permission sign-in, when the user chose to retry. */
-	repositoryDreamsRetry?: { call?: ProbeCall<DreamSummariesPage>; note?: string };
+	repositoryDreamsRetry?: RepositoryRetry;
+}
+
+/** The repository requests repeated with another sign-in: the id lookup (when it had failed) and the runs. */
+export interface RepositoryRetry {
+	lookup?: ProbeCall<{ id: number }>;
+	call?: ProbeCall<DreamSummariesPage>;
+	/** Why nothing (more) was sent, when that is the case. */
+	note?: string;
 }
 
 export interface DreamsProbeOptions {
@@ -132,8 +140,7 @@ export async function probeCopilotDreams(options: DreamsProbeOptions): Promise<D
 
 	const result: DreamsProbeResult = { memoryEnabled, userDreams };
 	if (options.repoSlug && isRepoSlug(options.repoSlug)) {
-		const lookup = await get<{ id: number }>(`${DREAMS_API_BASE}/repos/${options.repoSlug}`, github);
-		result.repository = { slug: options.repoSlug, lookup: { ...lookup, data: typeof lookup.data?.id === 'number' ? { id: lookup.data.id } : undefined } };
+		result.repository = { slug: options.repoSlug, lookup: await lookUpRepository(get, options.repoSlug, github) };
 		const id = result.repository.lookup.data?.id;
 		if (id !== undefined) {
 			result.repositoryDreams = toPage(await get<unknown>(buildDreamSummariesUrl({ includeUser: false, repositoryIds: [id] }), github));
@@ -142,14 +149,32 @@ export async function probeCopilotDreams(options: DreamsProbeOptions): Promise<D
 	return redactDeep(result, options.token) as DreamsProbeResult;
 }
 
+async function lookUpRepository(get: ReturnType<typeof createGetter>, slug: string, headers: Record<string, string>): Promise<ProbeCall<{ id: number }>> {
+	const lookup = await get<{ id: number }>(`${DREAMS_API_BASE}/repos/${slug}`, headers);
+	return { ...lookup, data: typeof lookup.data?.id === 'number' ? { id: lookup.data.id } : undefined };
+}
+
 /**
- * Only the repository Dreaming request, for a retry with another token (one with the `repo`
- * permission, when the first token got 422). Never throws; the token is redacted from the result.
+ * The repository requests again with another token (one with the `repo` permission, after the
+ * first token got 422 on the runs or 404 on the lookup). With `repoSlug` the id is looked up
+ * first; with `repositoryId` only the runs are requested. Never throws; the token is redacted.
  */
-export async function probeRepositoryDreams(options: Omit<DreamsProbeOptions, 'repoSlug'> & { repositoryId: number }): Promise<ProbeCall<DreamSummariesPage>> {
+export async function probeRepositoryDreams(
+	options: Omit<DreamsProbeOptions, 'repoSlug'> & ({ repositoryId: number; repoSlug?: undefined } | { repoSlug: string; repositoryId?: undefined }),
+): Promise<RepositoryRetry> {
 	const get = createGetter(options);
-	const call = toPage(await get<unknown>(buildDreamSummariesUrl({ includeUser: false, repositoryIds: [options.repositoryId] }), githubHeaders(options.token)));
-	return redactDeep(call, options.token) as ProbeCall<DreamSummariesPage>;
+	const github = githubHeaders(options.token);
+	const retry: RepositoryRetry = {};
+	let id = options.repositoryId;
+	if (options.repoSlug !== undefined) {
+		if (!isRepoSlug(options.repoSlug)) { return { note: 'Not retried: the repository name is not valid.' }; }
+		retry.lookup = await lookUpRepository(get, options.repoSlug, github);
+		id = retry.lookup.data?.id;
+	}
+	if (id !== undefined) {
+		retry.call = toPage(await get<unknown>(buildDreamSummariesUrl({ includeUser: false, repositoryIds: [id] }), github));
+	}
+	return redactDeep(retry, options.token) as RepositoryRetry;
 }
 
 /** A Markdown report of the probe, safe to show: it never contains the token. */
@@ -177,17 +202,19 @@ export function formatDreamsProbeReport(result: DreamsProbeResult, context: { to
 	lines.push('', '## Reading this', '',
 		'- `200` on the summaries route means this token can read Dreaming runs.',
 		'- `404` there means the route is not enabled for this sign-in (the GitHub CLI token gets 404; the Copilot CLI token gets 200).',
-		'- `422` means the repository is not accessible to this token for Dreaming: the `read:user` sign-in may lack the `repo` permission, or an organization OAuth app policy or SSO blocks it. A retry with the `repo` permission tells these apart.',
+		'- `422` means the repository is not accessible to this token for Dreaming, and a `404` on the repository lookup means the token cannot see it at all (a private repository). With the `read:user` sign-in both are expected; a retry with the `repo` permission tells that apart from an organization OAuth app policy or SAML SSO, which answers `403`.',
 		'',
 		'Documentation: https://docs.github.com/en/copilot/concepts/prompting-and-context/copilot-dreaming',
 		'');
 	return lines.join('\n');
 }
 
-function retrySection(retry: NonNullable<DreamsProbeResult['repositoryDreamsRetry']>): string[] {
-	const out = retry.note ? [cell(retry.note)] : [];
-	if (retry.call) { out.push(...(out.length ? [''] : []), ...pageSection(retry.call)); }
-	return out;
+function retrySection(retry: RepositoryRetry): string[] {
+	const parts: string[][] = [];
+	if (retry.note) { parts.push([cell(retry.note)]); }
+	if (retry.lookup) { parts.push([`Repository id lookup: ${callLine(retry.lookup)}`]); }
+	if (retry.call) { parts.push(pageSection(retry.call)); }
+	return parts.flatMap((part, i) => (i ? ['', ...part] : part));
 }
 
 function pageSection(call: ProbeCall<DreamSummariesPage>): string[] {

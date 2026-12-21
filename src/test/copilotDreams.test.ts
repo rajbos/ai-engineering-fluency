@@ -202,13 +202,36 @@ test('probeRepositoryDreams: sends only the repository request, redacts the toke
 	const call = await probeRepositoryDreams({ token: TOKEN, repositoryId: 42, fetchFn: fn });
 	assert.deepEqual(calls.map(c => c.url), ['https://api.github.com/user/copilot/dreams/summaries?repository_ids=42']);
 	assert.equal(calls[0].headers.Authorization, `Bearer ${TOKEN}`);
-	assert.equal(call.status, 200);
-	assert.equal(call.data?.summaries[0].summary, 'echo [REDACTED]');
+	assert.equal(call.lookup, undefined, 'with an id, no lookup is sent');
+	assert.equal(call.call?.status, 200);
+	assert.equal(call.call?.data?.summaries[0].summary, 'echo [REDACTED]');
 
 	const cancelled = stubFetch([]);
 	const skipped = await probeRepositoryDreams({ token: TOKEN, repositoryId: 42, fetchFn: cancelled.fn, isCancelled: () => true });
 	assert.equal(cancelled.calls.length, 0);
-	assert.equal(skipped.error, 'Not sent: the probe was cancelled.');
+	assert.equal(skipped.call?.error, 'Not sent: the probe was cancelled.');
+});
+
+test('probeRepositoryDreams: with a repository name, looks the id up first; a failed lookup sends no runs request', async () => {
+	const found = stubFetch([
+		[/\/repos\/octo\/private$/, () => jsonResponse(200, { id: 7 })],
+		[/repository_ids=7/, () => jsonResponse(200, { summaries: [], next_page_token: null })],
+	]);
+	const retry = await probeRepositoryDreams({ token: TOKEN, repoSlug: 'octo/private', fetchFn: found.fn });
+	assert.deepEqual(found.calls.map(c => c.url), ['https://api.github.com/repos/octo/private', 'https://api.github.com/user/copilot/dreams/summaries?repository_ids=7']);
+	assert.deepEqual(retry.lookup?.data, { id: 7 });
+	assert.equal(retry.call?.status, 200);
+
+	const sso = stubFetch([[/\/repos\//, () => jsonResponse(403, { message: 'Resource protected by organization SAML enforcement.' })]]);
+	const blocked = await probeRepositoryDreams({ token: TOKEN, repoSlug: 'org/private', fetchFn: sso.fn });
+	assert.equal(sso.calls.length, 1);
+	assert.equal(blocked.lookup?.status, 403);
+	assert.match(blocked.lookup?.error ?? '', /SAML enforcement/);
+	assert.equal(blocked.call, undefined);
+
+	const invalid = stubFetch([]);
+	assert.match((await probeRepositoryDreams({ token: TOKEN, repoSlug: '../x', fetchFn: invalid.fn })).note ?? '', /not valid/);
+	assert.equal(invalid.calls.length, 0);
 });
 
 test('formatDreamsProbeReport: shows the repo-permission retry, or why it was not sent', () => {
@@ -219,8 +242,8 @@ test('formatDreamsProbeReport: shows the repo-permission retry, or why it was no
 		repositoryDreams: { url: 'r', status: 422, error: 'not accessible' },
 	};
 	const context = { tokenSource: 'test', generatedAt: new Date(0) };
-	const retried = formatDreamsProbeReport({ ...base, repositoryDreamsRetry: { call: { url: 'r2', status: 200, data: { summaries: [{ run_id: 'x', summary: 'Repo run' }], nextPageToken: null, unavailableRepositoryIds: [], isUserUnavailable: false } } } }, context);
-	assert.match(retried, /### Retried with the `repo` permission\n\n`GET r2` → \*\*HTTP 200\*\*/);
+	const retried = formatDreamsProbeReport({ ...base, repositoryDreamsRetry: { lookup: { url: 'l2', status: 200, data: { id: 42 } }, call: { url: 'r2', status: 200, data: { summaries: [{ run_id: 'x', summary: 'Repo run' }], nextPageToken: null, unavailableRepositoryIds: [], isUserUnavailable: false } } } }, context);
+	assert.match(retried, /### Retried with the `repo` permission\n\nRepository id lookup: `GET l2` → \*\*HTTP 200\*\*\n\n`GET r2` → \*\*HTTP 200\*\*/);
 	assert.match(retried, /Repo run/);
 	const declined = formatDreamsProbeReport({ ...base, repositoryDreamsRetry: { note: 'Not retried: declined.' } }, context);
 	assert.match(declined, /### Retried with the `repo` permission\n\nNot retried: declined\./);

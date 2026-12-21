@@ -273,11 +273,17 @@ repository only in a trusted workspace. Code: `src/copilotDreams.ts`,
 
 With VS Code's `read:user` sign-in, the memory switch and the personal runs return `200`,
 but the repository runs returned `422` even for a public repository the user owns, whose
-id lookup succeeded. That points at the missing `repo` permission rather than SSO or an
-organization policy. After a `422` the command offers one retry of only the repository
-request with a separate `read:user repo` sign-in for the same account (VS Code asks the
-user to approve it; the extension's own `read:user` session is left as it is), and the
-report shows that result under "Retried with the `repo` permission".
+id lookup succeeded. A retry with a `read:user repo` sign-in returned `200`, so the `repo`
+permission is what repository runs need; no Copilot permission is involved (the Copilot
+CLI's token reads repository runs with `read:user, repo` and no Copilot scope). A private
+repository is not visible to `read:user` at all: its lookup returns `404`.
+
+After a `422` on the runs, or a `404` on the repository lookup, the command offers one
+retry with a separate `read:user repo` sign-in for the same account (VS Code asks the user
+to approve it; the extension's own `read:user` session is left as it is). After a `404` the
+retry repeats the lookup first. The report shows the result under "Retried with the `repo`
+permission". A `403` mentioning SAML there means the sign-in is not authorized for the
+organization's SSO, which is set per sign-in, not per OAuth app.
 
 ## What's implemented
 

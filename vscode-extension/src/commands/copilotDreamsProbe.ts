@@ -12,7 +12,7 @@
 import type * as http from 'http';
 import * as https from 'https';
 import * as vscode from 'vscode';
-import { formatDreamsProbeReport, probeCopilotDreams, probeRepositoryDreams, type DreamSummariesPage, type DreamsProbeOptions, type DreamsProbeResult, type ProbeCall } from '../../../src/copilotDreams';
+import { formatDreamsProbeReport, probeCopilotDreams, probeRepositoryDreams, type DreamsProbeOptions, type DreamsProbeResult, type RepositoryRetry } from '../../../src/copilotDreams';
 import { PUBLIC_GITHUB_AUTH_PROVIDER_ID } from '../serverMemoriesPolicy';
 import { fetchCopilotPlanInfoPage } from '../githubPrService';
 import { GITHUB_API_HOSTNAME, getGitHubApiEndpoints } from '../githubApiConfig';
@@ -31,6 +31,9 @@ export interface CopilotDreamsProbeHost {
 }
 
 type ProbeSession = { id: string; accessToken: string; account: { label: string } };
+/** Why a retry is offered: the runs request got 422, or the repository lookup got 404 (a private repository). */
+export type RetryReason = 'runs-422' | 'lookup-404';
+type RepositoryRetryOptions = Parameters<typeof probeRepositoryDreams>[0];
 
 /** The command's outside effects, injectable so tests drive it without VS Code or the network. */
 export interface CopilotDreamsProbeDeps {
@@ -48,11 +51,11 @@ export interface CopilotDreamsProbeDeps {
 	 */
 	control?(token: string): Promise<{ statusCode?: number; error?: string }>;
 	probe(options: DreamsProbeOptions): Promise<DreamsProbeResult>;
-	/** Ask whether to retry the repository request with the `repo` permission (after a 422). */
-	confirmRepoScopeRetry?(repoSlug: string): Promise<boolean>;
+	/** Ask whether to retry the repository requests with the `repo` permission (after a 422 or a 404 lookup). */
+	confirmRepoScopeRetry?(repoSlug: string, reason: RetryReason): Promise<boolean>;
 	/** A sign-in with the `repo` permission; VS Code asks the user to approve it. */
 	getRepoScopedSession?(): Promise<ProbeSession | undefined>;
-	probeRepository?(options: Omit<DreamsProbeOptions, 'repoSlug'> & { repositoryId: number }): Promise<ProbeCall<DreamSummariesPage>>;
+	probeRepository?(options: RepositoryRetryOptions): Promise<RepositoryRetry>;
 	/** Open the report; `isCancelled` is checked again once the document is open. */
 	showReport(uri: vscode.Uri, isCancelled: () => boolean): Promise<unknown>;
 }
@@ -88,8 +91,10 @@ export function registerCopilotDreamsProbeCommand(context: vscode.ExtensionConte
 		control: token => runControlRequest(token),
 		probe: options => probeCopilotDreams({ fetchFn: createRequestFetch(https.request, options.isCancelled), ...options }),
 		showReport: (uri, isCancelled) => openProbeReport(uri, isCancelled),
-		confirmRepoScopeRetry: async repoSlug => (await vscode.window.showInformationMessage(
-			`Copilot Dreaming probe: repository runs for ${repoSlug} returned 422 with the read:user sign-in. Retry once with GitHub's repo permission? VS Code asks you to approve it.`,
+		confirmRepoScopeRetry: async (repoSlug, reason) => (await vscode.window.showInformationMessage(
+			reason === 'lookup-404'
+				? `Copilot Dreaming probe: ${repoSlug} was not found with the read:user sign-in; it may be private. Retry once with GitHub's repo permission? VS Code asks you to approve it.`
+				: `Copilot Dreaming probe: repository runs for ${repoSlug} returned 422 with the read:user sign-in. Retry once with GitHub's repo permission? VS Code asks you to approve it.`,
 			RETRY_WITH_REPO,
 		)) === RETRY_WITH_REPO,
 		getRepoScopedSession: async () => {
@@ -295,8 +300,9 @@ async function revalidateAfterLookup(deps: CopilotDreamsProbeDeps, guard: SignOu
 interface LookupState { pending: boolean; changed: boolean }
 
 /**
- * After a 422 on the repository request, the `read:user` sign-in may simply lack the `repo`
- * permission. Offer one retry with a `repo` sign-in for the same account. Returns 'stopped'
+ * The `read:user` sign-in lacks the `repo` permission: a 422 on the runs request, or a 404 on
+ * the lookup of a private repository, may mean nothing more. Offer one retry with a `repo`
+ * sign-in for the same account; after a 404 the retry repeats the lookup too. Returns 'stopped'
  * when the user disconnected or signed out meanwhile, so nothing more is shown.
  */
 async function retryWithRepoScope(
@@ -305,8 +311,8 @@ async function retryWithRepoScope(
 ): Promise<DreamsProbeResult['repositoryDreamsRetry'] | 'stopped'> {
 	const target = retryTarget(deps, result);
 	if (!target) { return undefined; }
-	const { repositoryId, probeRepository } = target;
-	if (!(await target.confirm(target.slug))) { return { note: 'Not retried: you did not choose to retry with the repo permission.' }; }
+	const { request, probeRepository } = target;
+	if (!(await target.confirm(target.slug, target.reason))) { return { note: 'Not retried: you did not choose to retry with the repo permission.' }; }
 	if (stopIfSignedOut(host, 'before the repo-permission retry', guard)) { return 'stopped'; }
 	const repoSession = await lookUpRepoSession(deps, guard, lookup, session.id);
 	if (stopIfSignedOut(host, 'after the repo-permission sign-in', guard)) { return 'stopped'; }
@@ -314,25 +320,36 @@ async function retryWithRepoScope(
 	if (repoSession.account.label !== session.account.label) {
 		return { note: 'Not retried: the repo-permission sign-in is for a different GitHub account than the probe used.' };
 	}
-	const call = await vscode.window.withProgress(
+	const retried = await vscode.window.withProgress(
 		{ location: vscode.ProgressLocation.Notification, title: 'Retrying repository Dreaming runs with the repo permission…' },
 		() => probeRepository({
+			...request,
 			token: repoSession.accessToken,
-			repositoryId,
 			log: line => host.log(`Copilot Dreaming probe (repo permission): ${line}`),
 			isCancelled: () => isDisconnected(host, guard),
 		}),
 	);
 	if (stopIfSignedOut(host, 'and discarded the repo-permission result', guard)) { return 'stopped'; }
-	return { call };
+	return retried;
 }
 
-/** What a retry needs: a 422 on a repository whose id is known, and the deps to retry with. */
+/**
+ * What a retry needs: a 422 on the runs of a repository whose id is known (retry the runs), or
+ * a 404 on its lookup (retry the lookup and the runs), and the deps to retry with.
+ */
 function retryTarget(deps: CopilotDreamsProbeDeps, result: DreamsProbeResult) {
-	const repositoryId = result.repository?.lookup.data?.id;
 	const { confirmRepoScopeRetry: confirm, probeRepository } = deps;
-	if (result.repositoryDreams?.status !== 422 || repositoryId === undefined || !result.repository || !confirm || !probeRepository || !deps.getRepoScopedSession) { return undefined; }
-	return { repositoryId, slug: result.repository.slug, confirm, probeRepository };
+	const repository = result.repository;
+	if (!repository || !confirm || !probeRepository || !deps.getRepoScopedSession) { return undefined; }
+	const repositoryId = repository.lookup.data?.id;
+	const base = { slug: repository.slug, confirm, probeRepository };
+	if (result.repositoryDreams?.status === 422 && repositoryId !== undefined) {
+		return { ...base, reason: 'runs-422' as const, request: { repositoryId } };
+	}
+	if (repository.lookup.status === 404) {
+		return { ...base, reason: 'lookup-404' as const, request: { repoSlug: repository.slug } };
+	}
+	return undefined;
 }
 
 /**
@@ -356,12 +373,17 @@ async function lookUpRepoSession(deps: CopilotDreamsProbeDeps, guard: SignOutGua
 	}
 }
 
+function describeRetry(retry: RepositoryRetry): string {
+	const lookup = retry.lookup ? `lookupWithRepoPermission=${retry.lookup.status ?? 'none'}, ` : '';
+	return `${lookup}repoDreamsWithRepoPermission=${retry.call?.status ?? 'not sent'}`;
+}
+
 function describeStatuses(result: DreamsProbeResult): string {
 	return [
 		`memory=${result.memoryEnabled.status ?? 'none'}`,
 		`userDreams=${result.userDreams.status ?? 'none'} (${result.userDreams.data?.summaries.length ?? 0} runs)`,
 		result.repository ? `repo=${result.repository.slug} lookup=${result.repository.lookup.status ?? 'none'} repoDreams=${result.repositoryDreams?.status ?? 'skipped'}` : 'repo=none',
-		...(result.repositoryDreamsRetry ? [`repoDreamsWithRepoPermission=${result.repositoryDreamsRetry.call?.status ?? 'not sent'}`] : []),
+		...(result.repositoryDreamsRetry ? [describeRetry(result.repositoryDreamsRetry)] : []),
 	].join(', ');
 }
 
