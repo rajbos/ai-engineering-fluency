@@ -1,0 +1,172 @@
+name: Review Stable Test Server Plan
+
+# Deliberately outside the automatic deploy workflow's push path filters.
+# No apply, reconciliation, image build, state writes or artifact uploads.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/sharing-server-test-plan.yml'
+      - '.github/workflows/scripts/review-sharing-test-plan.py'
+      - '.github/workflows/scripts/test_review_sharing_test_plan.py'
+  workflow_dispatch:
+    inputs:
+      image_digest:
+        description: 'Previously attested main-branch image digest (sha256:...)'
+        required: true
+        type: string
+      source_revision:
+        description: 'Full main-branch source commit SHA attested for that image'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sharing-server-test-plan-${{ github.event.pull_request.number || 'manual' }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout test code without credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Test sanitized review and stop conditions
+        run: python -B -m unittest discover -s .github/workflows/scripts -p test_review_sharing_test_plan.py
+
+  plan:
+    needs: test
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Main-only branch policy, no required reviewers. Dedicated planning identity.
+    environment: testing-plan
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    env:
+      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      ARM_USE_OIDC: 'true'
+      ARM_USE_AZUREAD: 'true'
+      IMAGE_DIGEST: ${{ inputs.image_digest }}
+      SOURCE_REVISION: ${{ inputs.source_revision }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout trusted main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: '1.14.0'
+          terraform_wrapper: false
+
+      # Only for the read-only live binding check; Terraform uses ARM_USE_OIDC.
+      - name: Azure Login
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Plan existing stable test resources without reconciliation
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          fail() { echo "::error::$1"; exit 1; }
+          [[ "$IMAGE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]] || fail "Invalid image digest."
+          [[ "$SOURCE_REVISION" =~ ^[a-f0-9]{40}$ ]] || fail "Invalid source revision."
+          [[ -n "$ARM_CLIENT_ID" && -n "$ARM_TENANT_ID" && -n "$ARM_SUBSCRIPTION_ID" ]] \
+            || fail "Dedicated testing-plan credentials are required."
+          [[ "$(git ls-remote origin refs/heads/main | cut -f1)" == "$GITHUB_SHA" ]] \
+            || fail "This run is not for the current main commit."
+          git merge-base --is-ancestor "$SOURCE_REVISION" HEAD \
+            || fail "Image source revision is not on trusted main."
+          # The stable-test deploy has its own concurrency group. Sharing it could cancel a
+          # queued deploy, so refuse to overlap instead, without taking a state lease.
+          no_active_deploy() {
+            local active
+            active=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow sharing-server-deploy.yml \
+              --branch main --limit 50 --json status \
+              --jq '[.[] | select(.status == "in_progress" or .status == "queued")] | length') \
+              || fail "Deployment runs could not be checked."
+            [[ "$active" == 0 ]] || fail "A main deployment is running or queued; run this review afterwards."
+          }
+          no_active_deploy
+          review="$GITHUB_WORKSPACE/.github/workflows/scripts/review-sharing-test-plan.py"
+          scratch=$(mktemp -d "$RUNNER_TEMP/sharing-test-plan.XXXXXX")
+          trap 'rm -rf -- "$scratch"' EXIT
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER}/copilot-sharing-server@${IMAGE_DIGEST}"
+          gh attestation verify "oci://${image}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/sharing-server-deploy.yml" \
+            --source-ref refs/heads/main --source-digest "$SOURCE_REVISION" \
+            --deny-self-hosted-runners --predicate-type https://slsa.dev/provenance/v1 \
+            > "$scratch/attestation.log" 2>&1 || fail "Image attestation verification failed."
+          export TF_IN_AUTOMATION=true TF_INPUT=false TF_DATA_DIR="$scratch/terraform"
+          # Run from a private copy so crash.log and other working files are removed on exit.
+          mkdir "$scratch/config"
+          cp sharing-server/infra/*.tf sharing-server/infra/.terraform.lock.hcl "$scratch/config/"
+          cd "$scratch/config"
+          terraform init -reconfigure -input=false -lockfile=readonly \
+            -backend-config="resource_group_name=rg-copilot-token-usage-test" \
+            -backend-config="storage_account_name=sharingtfstate27lj980t" \
+            -backend-config="container_name=tfstate" \
+            -backend-config="key=sharing-server/test.tfstate" \
+            -backend-config="use_azuread_auth=true" \
+            > "$scratch/init.log" 2>&1 || fail "Terraform initialization failed; raw logs withheld."
+          terraform state pull > "$scratch/state.json" 2> "$scratch/state.log" \
+            || fail "Stable test state could not be read; raw logs withheld."
+          python "$review" \
+            prepare "$scratch/state.json" "$scratch/variables.json" "$image"
+          az rest --method get \
+            --url "https://management.azure.com/subscriptions/${ARM_SUBSCRIPTION_ID}/resourceGroups/rg-copilot-token-usage-test/providers/Microsoft.App/containerApps/sharing-server-test?api-version=2024-03-01" \
+            > "$scratch/app.json" 2> "$scratch/app.log" \
+            || fail "Live container app could not be read; raw logs withheld."
+          python "$review" binding "$scratch/app.json"
+          set +e
+          terraform plan -input=false -lock=false -detailed-exitcode \
+            -var-file="$scratch/variables.json" -out="$scratch/plan" \
+            > "$scratch/plan.log" 2>&1
+          result=$?
+          set -e
+          [[ "$result" == 0 || "$result" == 2 ]] \
+            || fail "Terraform planning failed; raw logs withheld."
+          terraform show -json "$scratch/plan" > "$scratch/plan.json" 2> "$scratch/show.log" \
+            || fail "Terraform plan could not be inspected; raw logs withheld."
+          terraform state pull > "$scratch/state-after.json" 2> "$scratch/state-after.log" \
+            || fail "Stable test state could not be re-read; raw logs withheld."
+          python "$review" unchanged "$scratch/state.json" "$scratch/state-after.json"
+          no_active_deploy
+          {
+            echo "## Plan provenance"
+            echo ""
+            echo "Workflow revision: \`$GITHUB_SHA\`"
+            echo "Image source revision: \`$SOURCE_REVISION\`"
+            echo "Image digest: \`$IMAGE_DIGEST\`"
+            echo "Plan-only: nothing applied; private files removed on step exit."
+          } >> "$GITHUB_STEP_SUMMARY"
+          python "$review" \
+            review "$scratch/plan.json" "$GITHUB_STEP_SUMMARY"
