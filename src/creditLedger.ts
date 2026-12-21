@@ -112,7 +112,30 @@ export function parseCreditLedger(text: string): CreditLedger | null {
 	const snapshotsOk = parsed.snapshots.every(s => isRecord(s) && typeof s.takenAt === 'string' && typeof s.day === 'string' && DAY_KEY.test(s.day)
 		&& typeof s.usedCredits === 'number' && Number.isFinite(s.usedCredits) && typeof s.entitlementCredits === 'number');
 	const daysOk = Object.entries(parsed.days).every(([day, value]) => DAY_KEY.test(day) && isRecord(value) && isRecord(value.repos));
-	return snapshotsOk && daysOk ? parsed as unknown as CreditLedger : null;
+	if (!snapshotsOk || !daysOk) { return null; }
+	const ledger = parsed as unknown as CreditLedger;
+	for (const day of Object.values(ledger.days)) {
+		for (const activity of Object.values(day.repos)) { dropInvalidCredits(activity); }
+	}
+	return ledger;
+}
+
+/**
+ * Keeps only known kinds with a finite, non-negative amount in an activity's `credits` (older
+ * ledgers have none). A hand-edited value is dropped rather than refusing the whole file, which
+ * holds readings that cannot be fetched again.
+ */
+function dropInvalidCredits(activity: RepoDayActivity): void {
+	const raw: unknown = activity.credits;
+	if (raw === undefined) { return; }
+	const clean: Partial<Record<AiRunKind, number>> = {};
+	if (isRecord(raw)) {
+		for (const kind of AI_RUN_KINDS) {
+			const value = raw[kind];
+			if (typeof value === 'number' && Number.isFinite(value) && value >= 0) { clean[kind] = value; }
+		}
+	}
+	if (Object.keys(clean).length > 0) { activity.credits = clean; } else { delete activity.credits; }
 }
 
 /**

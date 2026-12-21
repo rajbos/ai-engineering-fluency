@@ -436,3 +436,19 @@ test('keepStoredCredits carries stored agent credits into a re-collection that c
 	keepStoredCredits(ledger, 'o/b', '2026-12-01', none);
 	assert.deepEqual(none, {}, 'a repository with no stored credits gets none');
 });
+
+test('parseCreditLedger reads a ledger from before agent credits, and drops credit values that are not numbers', () => {
+	const old = { version: 1, snapshots: [snap('2026-12-20', 100)], days: { '2026-12-20': { localCredits: 5, repos: { 'o/a': { prs: 1, runs: { codeReview: 2 } } } } }, aiScans: {} };
+	const parsedOld = parseCreditLedger(JSON.stringify(old));
+	assert.ok(parsedOld);
+	assert.equal(buildLedgerRows(parsedOld)[0].agentCredits, 0);
+
+	const edited = structuredClone(old) as Record<string, any>;
+	edited.days['2026-12-20'].repos['o/a'].credits = { codeReview: 'lots', cloudAgent: 12.5, securityAgent: -1, bogus: 3, otherAgent: Infinity };
+	edited.days['2026-12-20'].repos['o/b'] = { prs: 0, runs: {}, credits: 'x' };
+	const parsed = parseCreditLedger(JSON.stringify(edited));
+	assert.ok(parsed);
+	assert.deepEqual(parsed.days['2026-12-20'].repos['o/a'].credits, { cloudAgent: 12.5 });
+	assert.equal(Object.hasOwn(parsed.days['2026-12-20'].repos['o/b'], 'credits'), false);
+	assert.equal(buildLedgerRows(parsed)[0].agentCredits, 12.5);
+});
