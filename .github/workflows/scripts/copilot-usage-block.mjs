@@ -207,7 +207,7 @@ export function formatSummary(report) {
 }
 
 /** Every `session-state/<id>/events.jsonl` under the Copilot home directory. */
-function findSessionLogs(copilotHome) {
+export function findSessionLogs(copilotHome) {
 	const root = path.join(copilotHome, 'session-state');
 	let entries;
 	try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch { return []; }

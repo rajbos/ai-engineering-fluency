@@ -5,10 +5,14 @@
 // eval-actionable.json is the sanitized issue-reporter handoff. passRate is
 // null if with-skill grading is unavailable; numeric zero means measured zero.
 // Operational failures exit nonzero; ordinary assertion failures are actionable.
+// COPILOT_USAGE_DIR, when set, receives a copy of every call's session log
+// (<dir>/session-state/<call>/events.jsonl) before the call's temporary home is
+// deleted, so copilot-usage-block.mjs can report the job's exact AI Credits.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  appendFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync,
+  appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync,
+  writeFileSync,
 } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -70,6 +74,25 @@ export function recordEvent(state, event) {
     run.durationMs = event.timing.duration_ms;
     state.active = undefined;
   }
+}
+
+/**
+ * Copies a call's Copilot CLI session logs out of its temporary home, which is
+ * deleted after the call. Best effort: reporting cost never fails an eval.
+ */
+export function keepSessionLogs(home, callDir, usageDir) {
+  if (!usageDir) return;
+  try {
+    const sessions = path.join(home, "session-state");
+    if (!existsSync(sessions)) return;
+    for (const entry of readdirSync(sessions, { withFileTypes: true })) {
+      const log = path.join(sessions, entry.name, "events.jsonl");
+      if (!entry.isDirectory() || !existsSync(log)) continue;
+      const target = path.join(usageDir, "session-state", `${path.basename(callDir)}-${entry.name}`);
+      mkdirSync(target, { recursive: true });
+      copyFileSync(log, path.join(target, "events.jsonl"));
+    }
+  } catch { /* The usage report says when no session log was kept. */ }
 }
 
 export function copilotCliProvider({
@@ -144,6 +167,7 @@ export function copilotCliProvider({
           ...(failed ? { error: `${role} CLI execution failed; comparison unavailable.` } : {}),
         };
       } finally {
+        keepSessionLogs(home, callDir, env.COPILOT_USAGE_DIR);
         rmSync(callDir, { recursive: true, force: true });
       }
     },
@@ -394,7 +418,7 @@ export async function runEvaluation({ env = process.env, execute = spawnSync, sd
       `- Skills with evals: **${assessment.skills.length}**`,
       `- Model(s) evaluated: **${state.models.size}** (${[...state.models].map((m) => `\`${m.replace(/`/g, "'")}\``).join(", ") || "unavailable"})`,
       `- Evaluation status: **${assessment.operationalFailure ? "INVALID — operational failures" : "Completed"}**`,
-      "- Token usage and cost: **unavailable (not measured)**.",
+      "- Per-eval token usage and cost: **unavailable (not measured)**. The job's exact total is in the Copilot AI Credit usage section.",
       "- Only successfully executed and graded paired runs are compared.",
       "- Download `agent-skills-eval-report` for the HTML report; full evidence is in `agent-skills-eval-workspace`.",
       "",

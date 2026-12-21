@@ -40,6 +40,38 @@ import { assertViewableSessionTurns } from '../extensionPoints';
 import type { DiagnosticsPanel } from '../panels/diagnosticsPanel';
 import type { UsageStatsService } from './usageStatsService';
 
+/** One event line of a Copilot CLI (or JetBrains) JSONL session. */
+interface CliEventRaw {
+	type?: string;
+	timestamp?: string | number;
+	model?: string;
+	toolName?: string;
+	data?: {
+		selectedModel?: string;
+		model?: string;
+		newModel?: string;
+		reasoningEffort?: string;
+		content?: string;
+		parentToolCallId?: string;
+		toolCallId?: string;
+		toolName?: string;
+		mcpServer?: string;
+		arguments?: unknown;
+		output?: string;
+	};
+}
+
+/** A CLI event whose `data.content` is a non-empty string. */
+type CliContentEvent = CliEventRaw & { data: NonNullable<CliEventRaw['data']> & { content: string } };
+
+function hasCliContent(event: CliEventRaw): event is CliContentEvent {
+	return !!event.data?.content;
+}
+
+type ViewerToolCall = ChatTurn['toolCalls'][number];
+/** A CLI tool call while turns are built: `_callId` pairs it with its sub-agent output. */
+type CliToolCall = ViewerToolCall & { _callId?: string };
+
 /** What {@link SessionLogReader} needs from the extension; `CopilotTokenTracker` provides it. */
 export interface SessionLogReaderHost {
 	readonly modelPricing: { [key: string]: ModelPricing };
@@ -303,25 +335,25 @@ export class SessionLogReader {
 		return defaultModel;
 	}
 
-	private pickModelFromCliEvent(ev: any): string | null {
+	private pickModelFromCliEvent(ev: CliEventRaw): string | null {
 		if (ev.type === 'session.start' && ev.data) {
 			return ev.data.selectedModel || ev.data.model || null;
 		}
 		if (ev.type === 'session.model_change') { return ev.data?.newModel || null; }
-		const modelEventTypes = ['assistant.message', 'tool.execution_complete', 'assistant.turn_start'];
+		const modelEventTypes: (string | undefined)[] = ['assistant.message', 'tool.execution_complete', 'assistant.turn_start'];
 		if (modelEventTypes.includes(ev.type)) { return ev.data?.model || null; }
 		return null;
 	}
 
-	private processCliEventForTurns(event: any, turns: ChatTurn[], modelRef: { value: string; fusionAuto: boolean }, effortRef: { value: string | undefined }, isJetBrainsFile: boolean, jetBrainsModelHint: string | null, turnNumber: number, subAgentOutputTokenMap: Map<string, number>): { turnAdded: boolean; subAgentStarted: boolean } {
+	private processCliEventForTurns(event: CliEventRaw, turns: ChatTurn[], modelRef: { value: string; fusionAuto: boolean }, effortRef: { value: string | undefined }, isJetBrainsFile: boolean, jetBrainsModelHint: string | null, turnNumber: number, subAgentOutputTokenMap: Map<string, number>): { turnAdded: boolean; subAgentStarted: boolean } {
 		const subAgentStarted = event.type === 'subagent.started';
 		let turnAdded = false;
 		if (event.type === 'session.model_change') { this.updateCliSessionRefs(event, modelRef, effortRef); }
-		if (event.type === 'user.message' && event.data?.content) {
+		if (event.type === 'user.message' && hasCliContent(event)) {
 			turns.push(this.buildCliUserTurn(event, turnNumber + 1, modelRef.value, isJetBrainsFile, jetBrainsModelHint, turnNumber + 1, effortRef.value));
 			turnAdded = true;
 		}
-		if (event.type === 'assistant.message' && event.data?.content) {
+		if (event.type === 'assistant.message' && hasCliContent(event)) {
 			this.updateCliAssistantTurn(event, turns, modelRef.value, subAgentOutputTokenMap);
 		}
 		if (this.isCliToolEvent(event) && turns.length > 0) { this.addCliToolCall(event, turns[turns.length - 1], isJetBrainsFile); }
@@ -329,21 +361,21 @@ export class SessionLogReader {
 		return { turnAdded, subAgentStarted };
 	}
 
-	private handleCliMcpEvent(event: any, turns: ChatTurn[]): void {
+	private handleCliMcpEvent(event: CliEventRaw, turns: ChatTurn[]): void {
 		if (turns.length === 0) { return; }
 		turns[turns.length - 1].mcpTools.push({ server: event.data?.mcpServer || 'unknown', tool: event.data?.toolName || event.toolName || 'unknown' });
 	}
 
-	private updateCliSessionRefs(event: any, modelRef: { value: string; fusionAuto: boolean }, effortRef: { value: string | undefined }): void {
+	private updateCliSessionRefs(event: CliEventRaw, modelRef: { value: string; fusionAuto: boolean }, effortRef: { value: string | undefined }): void {
 		if (typeof event.data?.newModel === 'string') { modelRef.value = resolveCopilotRouterModel(event.data.newModel, modelRef.fusionAuto); }
 		if (typeof event.data?.reasoningEffort === 'string') { effortRef.value = event.data.reasoningEffort; }
 	}
 
-	private isCliToolEvent(event: any): boolean {
+	private isCliToolEvent(event: CliEventRaw): boolean {
 		return (event.type === 'tool.call' || event.type === 'tool.result' || event.type === 'tool.execution_start') && !event.data?.parentToolCallId;
 	}
 
-	private buildCliUserTurn(event: any, turnNumber: number, cliSessionModel: string, isJetBrainsFile: boolean, jetBrainsModelHint: string | null, localTurnNumber: number, cliSessionEffort: string | undefined): ChatTurn {
+	private buildCliUserTurn(event: CliContentEvent, turnNumber: number, cliSessionModel: string, isJetBrainsFile: boolean, jetBrainsModelHint: string | null, localTurnNumber: number, cliSessionEffort: string | undefined): ChatTurn {
 		const contextRefs = this.createEmptyContextRefs();
 		const userMessage = event.data.content;
 		this.host.usageStats.analyzeContextReferences(userMessage, contextRefs);
@@ -358,13 +390,13 @@ export class SessionLogReader {
 		};
 	}
 
-	private resolveCliTurnModel(event: any, cliSessionModel: string, isJetBrainsFile: boolean, jetBrainsModelHint: string | null, turnNumber: number): string {
+	private resolveCliTurnModel(event: CliEventRaw, cliSessionModel: string, isJetBrainsFile: boolean, jetBrainsModelHint: string | null, turnNumber: number): string {
 		if (!isJetBrainsFile) { return event.model || event.data?.model || cliSessionModel; }
 		if (turnNumber !== 1) { return '?'; }
 		return jetBrainsModelHint && jetBrainsModelHint !== 'unknown' ? `${jetBrainsModelHint}?` : '?';
 	}
 
-	private updateCliAssistantTurn(event: any, turns: ChatTurn[], cliSessionModel: string, subAgentOutputTokenMap: Map<string, number>): void {
+	private updateCliAssistantTurn(event: CliContentEvent, turns: ChatTurn[], cliSessionModel: string, subAgentOutputTokenMap: Map<string, number>): void {
 		if (event.data.parentToolCallId) {
 			const prev = subAgentOutputTokenMap.get(event.data.parentToolCallId) ?? 0;
 			subAgentOutputTokenMap.set(event.data.parentToolCallId, prev + this.host.estimateTokensFromText(event.data.content, cliSessionModel));
@@ -376,7 +408,7 @@ export class SessionLogReader {
 		}
 	}
 
-	private addCliToolCall(event: any, lastTurn: ChatTurn, isJetBrainsFile: boolean): void {
+	private addCliToolCall(event: CliEventRaw, lastTurn: ChatTurn, isJetBrainsFile: boolean): void {
 		const CLI_SUB_AGENT_TOOLS = new Set(['task', 'read_agent', 'write_agent', 'list_agents']);
 		const toolName = event.data?.toolName || event.toolName || 'unknown';
 		const isSubAgent = CLI_SUB_AGENT_TOOLS.has(toolName);
@@ -390,16 +422,16 @@ export class SessionLogReader {
 		}
 	}
 
-	private addSubAgentToolCall(event: any, lastTurn: ChatTurn, toolName: string): void {
-		const entry: any = { toolName, arguments: event.data?.arguments ? JSON.stringify(event.data.arguments) : undefined, result: undefined, isSubAgent: true };
+	private addSubAgentToolCall(event: CliEventRaw, lastTurn: ChatTurn, toolName: string): void {
+		const entry: CliToolCall = { toolName, arguments: event.data?.arguments ? JSON.stringify(event.data.arguments) : undefined, result: undefined, isSubAgent: true };
 		if (event.data?.toolCallId) { entry._callId = event.data.toolCallId; }
 		lastTurn.toolCalls.push(entry);
 	}
 
-	private addRegularToolCall(event: any, lastTurn: ChatTurn, toolName: string): void {
+	private addRegularToolCall(event: CliEventRaw, lastTurn: ChatTurn, toolName: string): void {
 		const callId = event.data?.toolCallId;
-		if (callId && lastTurn.toolCalls.some((tc: any) => tc._callId === callId)) { return; }
-		const tc: any = {
+		if (callId && (lastTurn.toolCalls as CliToolCall[]).some(tc => tc._callId === callId)) { return; }
+		const tc: CliToolCall = {
 			toolName,
 			arguments: event.type !== 'tool.result' ? JSON.stringify(event.data?.arguments || {}) : undefined,
 			result: event.type === 'tool.result' ? event.data?.output : undefined
@@ -411,7 +443,7 @@ export class SessionLogReader {
 	private attachSubAgentTokens(turns: ChatTurn[], subAgentOutputTokenMap: Map<string, number>, cliSessionModel: string): void {
 		if (subAgentOutputTokenMap.size === 0) { return; }
 		for (const turn of turns) {
-			for (const tc of turn.toolCalls as any[]) {
+			for (const tc of turn.toolCalls as CliToolCall[]) {
 				if (!tc.isSubAgent || !tc._callId) { continue; }
 				const outputTokens = subAgentOutputTokenMap.get(tc._callId) ?? 0;
 				const inputTokens = this.computeSubAgentInputTokens(tc, cliSessionModel);
@@ -420,7 +452,7 @@ export class SessionLogReader {
 		}
 	}
 
-	private computeSubAgentInputTokens(tc: any, model: string): number {
+	private computeSubAgentInputTokens(tc: ViewerToolCall, model: string): number {
 		if (!tc.arguments) { return 0; }
 		try {
 			const args = JSON.parse(tc.arguments);
