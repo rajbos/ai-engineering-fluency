@@ -662,8 +662,8 @@ function buildSessionTiles(data: SessionLogData, stats: SummaryStats): string {
  */
 const ESTIMATED_TOKENS_NOTES: Record<string, { title: string; sub: string }> = {
 	JetBrains: {
-		title: 'JetBrains partition logs provide text-based estimates, including thinking text when available. Actual API token counts are not stored.',
-		sub: 'Estimated from session text (no API counts)',
+		get title() { return localize('editor.jetbrains.tokenNote'); },
+		get sub() { return localize('editor.jetbrains.tokenNoteSub'); },
 	},
 	Antigravity: {
 		// Getter: resolved on use, after the webview's localization has loaded.
@@ -1365,7 +1365,7 @@ if (initialData) {
 // ── Entry-point renderers (signatures preserved) ─────────────────────────────
 
 function getTurnTokenAttrs(isJetBrains: boolean, isAntigravity: boolean, isCursor: boolean, isEclipse: boolean): { tooltip: string; suffix: string } {
-if (isJetBrains) { return { tooltip: ` title="JetBrains partition log: estimated from session text; actual API counts are not stored."`, suffix: ' ⓘ' }; }
+if (isJetBrains) { return { tooltip: ` title="${localize('logviewer.turn.jetbrainsTokenNote')}"`, suffix: ' ⓘ' }; }
 if (isAntigravity) { return { tooltip: ` title="Antigravity: estimated from transcript content. Actual API counts are not stored locally."`, suffix: ' ⓘ' }; }
 if (isCursor) { return { tooltip: ` title="Cursor: per-turn token counts are not stored locally. Output tokens are unavailable and input tokens require the full context window."`, suffix: ' ⓘ' }; }
 if (isEclipse) { return { tooltip: ` title="Eclipse: estimated from message + thinking text only. Actual API counts are not stored locally."`, suffix: ' ⓘ' }; }

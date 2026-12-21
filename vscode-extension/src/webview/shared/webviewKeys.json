@@ -1486,5 +1486,8 @@
   "chart.modelGrouping.family",
   "chart.modelGrouping.model.tooltip",
   "chart.modelGrouping.family.tooltip",
-  "editor.antigravity.tokenNote"
+  "editor.antigravity.tokenNote",
+  "editor.jetbrains.tokenNote",
+  "editor.jetbrains.tokenNoteSub",
+  "logviewer.turn.jetbrainsTokenNote"
 ]

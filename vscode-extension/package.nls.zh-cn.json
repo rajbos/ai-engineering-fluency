@@ -2035,5 +2035,8 @@
   "chart.modelGrouping.family": "系列",
   "chart.modelGrouping.model.tooltip": "每个模型一个系列，例如 Claude Opus 4.6 和 Claude Opus 4.7 分开显示。",
   "chart.modelGrouping.family.tooltip": "每个模型系列一个系列，例如所有 Claude Opus 版本合并显示。",
-  "editor.antigravity.tokenNote": "Antigravity：旧版对话记录不含令牌计数，因此根据记录内容估算。新版对话记录会保存实际的 API 令牌计数。"
+  "editor.antigravity.tokenNote": "Antigravity：旧版对话记录不含令牌计数，因此根据记录内容估算。新版对话记录会保存实际的 API 令牌计数。",
+  "editor.jetbrains.tokenNote": "JetBrains 分区日志提供基于文本的估算，并在可用时包含思考文本。日志不会保存实际的 API 令牌计数。",
+  "editor.jetbrains.tokenNoteSub": "根据会话文本估算（无 API 计数）",
+  "logviewer.turn.jetbrainsTokenNote": "JetBrains 分区日志：根据会话文本估算；未保存实际的 API 计数。"
 }
