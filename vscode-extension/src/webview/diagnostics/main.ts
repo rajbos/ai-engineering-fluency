@@ -1957,6 +1957,9 @@ function handleBackendStorageSection(message: DiagMessage): void {
     activateSubtab(previousSubtab);
     diagState.patch({ activeSubtab: previousSubtab });
   }
+  // The early message carries the auth status too: render it now rather than leaving the GitHub
+  // Auth tab on its placeholder until diagnosticDataLoaded, which waits on the full stats scan.
+  if (message.githubAuth !== undefined) { handleGithubAuthSection(message); }
 }
 
 function handleSessionFoldersSection(message: DiagMessage): void {

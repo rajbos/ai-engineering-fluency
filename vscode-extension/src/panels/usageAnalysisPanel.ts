@@ -68,7 +68,7 @@ export interface UsageAnalysisPanelHost extends PanelHost {
 	/** Copilot's server-side memories of the workspace's repository. */
 	readonly serverMemories: Pick<ServerMemoriesService, '_serverMemoriesAnalysis' | 'buildServerMemoriesView' | 'draftServerMemoryPromotion' | 'getServerMemoriesEnabledSetting' | 'openServerMemoryCitation'>;
 	/** GitHub sign-in, and the Copilot plan, quota and budgets of the signed-in accounts. */
-	readonly github: Pick<GitHubAccountService, '_accountBudgets' | '_copilotQuotaEntitlements' | 'githubSession'>;
+	readonly github: Pick<GitHubAccountService, '_accountBudgets' | '_copilotQuotaEntitlements' | 'dismissGitHubConnectionWarning' | 'githubSession'>;
 	/** Repository PR statistics and cloud agent sessions, with their on-disk snapshots. */
 	readonly githubActivity: Pick<GitHubActivityService, '_buildWorkspacePaths' | '_lastRepoPrStats' | 'loadAgentSessions' | 'loadRepoPrStats' | 'refreshGitHubActivity'>;
 	/** Finds, sizes and cleans up git worktrees for the Diagnostics view. */
@@ -315,6 +315,7 @@ export class UsageAnalysisPanel {
 			},
 			loadAgentSessions: () => this.host.dispatch('loadAgentSessions', () => this.host.githubActivity.loadAgentSessions()),
 			refreshGitHubActivity: () => this.host.dispatch('refreshGitHubActivity', () => this.host.githubActivity.refreshGitHubActivity()),
+			dismissGitHubConnectionWarning: () => this.host.github.dismissGitHubConnectionWarning(),
 			loadRecentSessions: (message) => this.host.dispatch(`loadRecentSessions:${message.period}`, () => this.host.usageStats.loadRecentSessions(message.period as ChartTimeWindow)),
 			openSessionFile: (message) => this._handleOpenSessionFile(message),
 			searchSessions: (message) => handleWebviewSearchSessions(this.host.searchCommandDeps, message, this.host.panels.analysis),

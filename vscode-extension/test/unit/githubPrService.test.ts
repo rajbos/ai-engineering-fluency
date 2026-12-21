@@ -1116,3 +1116,16 @@ test('indexCachedPrRecords ignores malformed cached numbers', () => {
 	assert.deepEqual(result.records, []);
 	assert.equal(result.retainedUnverified, 0);
 });
+
+test('fetchRepoPrs: stops before the next page once cancelled (sign-out or GitHub host change)', async () => {
+	const since = new Date('2026-01-01T00:00:00Z');
+	const fullPage = Array.from({ length: 100 }, (_, i) => ({ number: i, created_at: '2026-06-01T00:00:00Z' }));
+	let pages = 0;
+	let cancelled = false;
+	const fetchPage = async () => { pages++; cancelled = true; return { prs: fullPage }; };
+	const { prs, error, complete } = await fetchRepoPrs('owner', 'repo', 'token', since, fetchPage, 20_000, () => cancelled);
+	assert.equal(pages, 1, 'the token is not sent for page 2');
+	assert.equal(prs.length, 100, 'the page already fetched is kept');
+	assert.equal(complete, false);
+	assert.match(error ?? '', /Cancelled/);
+});

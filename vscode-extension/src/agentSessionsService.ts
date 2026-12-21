@@ -597,6 +597,12 @@ export interface CollectAgentSessionsOptions {
 	cachedTasks?: readonly AgentTaskRecord[];
 	/** Reports coarse progress (list calls + detail calls) so the panel can show a bar. */
 	onProgress?: (done: number, total: number) => void;
+	/**
+	 * Polled before every listing page, repository-ID batch, detail batch and the account phase.
+	 * Once it returns true the pass stops making calls (the caller will discard the result anyway), so a sign-out or account switch does not leave a pass running out
+	 * every remaining request against a revoked token.
+	 */
+	isCancelled?: () => boolean;
 }
 
 /**
@@ -681,8 +687,10 @@ async function listTaskSlice(
 	tasks: any[],
 	seen: Map<string, string>,
 	conflicting: Set<string>,
+	isCancelled?: () => boolean,
 ): Promise<{ statusCode?: number; error?: string; complete: boolean }> {
 	for (let page = 1; page <= MAX_TASK_LIST_PAGES; page++) {
+		if (isCancelled?.()) { return { complete: false }; }
 		const result = await fetchPage(page, archived);
 		if (result.error) { return { statusCode: result.statusCode, error: result.error, complete: false }; }
 		for (const task of result.tasks) { absorbListedTask(task, tasks, seen, conflicting); }
@@ -698,13 +706,14 @@ async function listTaskSlice(
  */
 async function listAllTasks(
 	fetchPage: (page: number, archived: boolean) => Promise<TaskPageResult>,
+	isCancelled?: () => boolean,
 ): Promise<{ tasks: any[]; conflicting: Set<string>; statusCode?: number; error?: string; complete: boolean }> {
 	const tasks: any[] = [];
 	const seen = new Map<string, string>();
 	const conflicting = new Set<string>();
-	const active = await listTaskSlice(fetchPage, false, tasks, seen, conflicting);
+	const active = await listTaskSlice(fetchPage, false, tasks, seen, conflicting, isCancelled);
 	if (active.error && tasks.length === 0) { return { tasks: [], conflicting, ...active }; }
-	const archived = await listTaskSlice(fetchPage, true, tasks, seen, conflicting);
+	const archived = await listTaskSlice(fetchPage, true, tasks, seen, conflicting, isCancelled);
 	// Report the first error from either slice even when some pages did come back. Dropping it
 	// would hide a failed archived pass, or a failure partway through the active one, behind a
 	// result that looks whole — the caller still gets the tasks it did collect, plus the reason
@@ -760,10 +769,12 @@ async function collectWorkspaceTasks(
 	const sinceStr = options.since.toISOString();
 	let allComplete = true;
 	for (const { owner, repo } of options.workspaceRepos) {
+		if (options.isCancelled?.()) { return false; }
 		const key = repoKey(owner, repo);
 		const row = upsertRow(rows, key, owner, repo, 'workspace');
 		const { tasks, conflicting, statusCode, error, complete } = await listAllTasks(
 			(page, archived) => fetchTaskPage({ owner, repo, token: options.token, page, archived, since: sinceStr }),
+			options.isCancelled,
 		);
 		if (error) { row.error = describeTaskFetchError(statusCode); }
 		if (!complete) { allComplete = false; }
@@ -816,6 +827,7 @@ async function resolveRepositoryIds(
 	const idCache = new Map<number, { owner: string; repo: string } | undefined>();
 	const CONCURRENCY = 5;
 	for (let i = 0; i < idsToFetch.length; i += CONCURRENCY) {
+		if (options.isCancelled?.()) { break; }
 		const batch = idsToFetch.slice(i, i + CONCURRENCY);
 		const results = await Promise.all(batch.map(id => fetchRepoById(id, options.token)));
 		batch.forEach((id, index) => idCache.set(id, results[index]));
@@ -853,10 +865,13 @@ async function collectAccountTasks(
 	rows: Map<string, AgentRepoSummary>,
 	candidates: Map<string, AgentTaskCandidate>,
 ): Promise<{ available: boolean; error?: string; complete: boolean }> {
+	// A cancelled pass is discarded by its caller, so it starts no account phase at all.
+	if (options.isCancelled?.()) { return { available: false, complete: false }; }
 	const fetchAccountPage = options.fetchAccountTaskPage ?? fetchAccountAgentTasksPage;
 	const sinceStr = options.since.toISOString();
 	const { tasks, conflicting, statusCode, error, complete } = await listAllTasks(
 		(page, archived) => fetchAccountPage({ token: options.token, page, archived, since: sinceStr }),
+		options.isCancelled,
 	);
 	// Only a listing that produced nothing is "unavailable". One that failed partway still has real
 	// tasks in hand, and throwing them away would understate the account for no gain — they are
@@ -939,6 +954,8 @@ async function foldTaskDetails(
 	const outcomes = new Map<string, AgentTaskAggregate | undefined>();
 	const CONCURRENCY = 5;
 	for (let i = 0; i < selected.length; i += CONCURRENCY) {
+		// Tasks left unfetched stay "owed" (no outcome), exactly like a failed detail call.
+		if (options.isCancelled?.()) { break; }
 		const batch = selected.slice(i, i + CONCURRENCY);
 		const details = await Promise.all(batch.map(candidate => (
 			candidate.owner && candidate.repo
@@ -974,6 +991,12 @@ function sortRepoRows(rows: AgentRepoSummary[]): AgentRepoSummary[] {
 		if (b.tasksTotal !== a.tasksTotal) { return b.tasksTotal - a.tasksTotal; }
 		return `${a.owner}/${a.repo}`.localeCompare(`${b.owner}/${b.repo}`);
 	});
+}
+
+/** The newest tasks owing a detail call, within the budget; none once the pass is cancelled. */
+function selectTasksToDetail(needsDetail: AgentTaskCandidate[], maxDetails: number, isCancelled: (() => boolean) | undefined): AgentTaskCandidate[] {
+	if (isCancelled?.()) { return []; }
+	return needsDetail.sort((a, b) => b.sortAt - a.sortAt).slice(0, maxDetails);
 }
 
 /**
@@ -1017,7 +1040,7 @@ export async function collectAgentSessions(options: CollectAgentSessionsOptions)
 	// the latter spends the budget, so a mostly-unchanged account now costs a handful of calls
 	// instead of the full 200 — and the newest invalidated work is detailed first.
 	const { reusable, needsDetail } = partitionByCacheHit(candidates, cachedByKey);
-	const selected = needsDetail.sort((a, b) => b.sortAt - a.sortAt).slice(0, maxDetails);
+	const selected = selectTasksToDetail(needsDetail, maxDetails, options.isCancelled);
 	total += selected.length;
 	for (const candidate of [...reusable, ...selected]) {
 		const row = rows.get(candidate.key);

@@ -406,13 +406,59 @@ test('Billing still reports the gap when there is no local Copilot cost', async 
 	assert.ok(section.textContent.includes('$10.00 (1,000 credits)'));
 });
 
-test('Billing with only local provider costs shows the sign-in hint and keeps the working Details link', async () => {
+test('Billing with only local provider costs shows the sign-in hint when signed out and keeps the working Details link', async () => {
 	const harness = await bootWebview({ ...buildStats(), monthBillingGroupCosts: { 'Claude Code': 3 } });
 	const doc = harness.window.document;
+	// Before the host says anything about GitHub the tab must not claim a sign-in is missing.
+	assert.ok(!doc.getElementById('section-billing-coverage').textContent.includes('GitHub authentication required'));
+	harness.post({ command: 'githubConnectionState', state: { status: 'signed-out', dismissed: false } });
+	await harness.settle();
 	const section = doc.getElementById('section-billing-coverage');
 	assert.ok(section.textContent.includes('GitHub authentication required'));
 	doc.getElementById('btn-billing-details').click();
-	assert.ok(harness.posted.some((m) => m.command === 'showDetails'));
+	assert.ok(harness.posted.some((m) => m.command === 'showDetails'), 'the re-rendered empty state keeps a working Details link');
+});
+
+test('Billing signed in with failing lookups says it could not load, not that sign-in is required', async () => {
+	const harness = await bootWebview({ ...buildStats(), monthBillingGroupCosts: { 'Claude Code': 3 } });
+	harness.post({ command: 'githubConnectionState', state: { status: 'lookups-failing', failureKind: 'timeout', dismissed: false } });
+	await harness.settle();
+	const text = harness.window.document.getElementById('section-billing-coverage').textContent;
+	assert.ok(text.includes('Could not load billing data from GitHub'));
+	assert.ok(!text.includes('GitHub authentication required'));
+});
+
+test('GitHub tabs show the connection warning bar, whose buttons open GitHub Auth and dismiss it', async () => {
+	const harness = await bootWebview({ ...buildStats(), monthBillingGroupCosts: { 'Claude Code': 3 } });
+	const doc = harness.window.document;
+	assert.equal(doc.querySelectorAll('.github-connection-bar').length, 0, 'no bar before the host reports a state');
+	harness.post({ command: 'githubConnectionState', state: { status: 'lookups-failing', failureKind: 'unauthorized', dismissed: false } });
+	await harness.settle();
+	for (const tab of ['repos', 'agent', 'billing']) {
+		const bar = doc.querySelector(`#tab-panel-${tab} .github-connection-bar`);
+		assert.ok(bar, `bar on the ${tab} tab`);
+		assert.ok(bar.textContent.includes('GitHub lookups are failing'));
+		assert.ok(bar.textContent.includes('HTTP 401'));
+	}
+	doc.querySelector('#tab-panel-repos [data-github-bar-action="open-auth"]').click();
+	assert.ok(harness.posted.some((m) => m.command === 'openViewIndexEntry' && m.entryId === 'diagnostics.github'));
+	doc.querySelector('#tab-panel-agent [data-github-bar-action="dismiss"]').click();
+	assert.ok(harness.posted.some((m) => m.command === 'dismissGitHubConnectionWarning'));
+	for (const bar of doc.querySelectorAll('.github-connection-bar')) {
+		assert.ok(bar.hasAttribute('hidden'), 'every bar hides at once');
+		// The inline display:flex would otherwise keep it on screen until the host replies.
+		assert.equal(harness.window.getComputedStyle(bar).display, 'none', 'and is actually not displayed');
+	}
+	harness.post({ command: 'githubConnectionState', state: { status: 'lookups-failing', failureKind: 'unauthorized', dismissed: true } });
+	await harness.settle();
+	assert.equal(doc.querySelectorAll('.github-connection-bar').length, 0, 'the host-confirmed dismissal removes the bars');
+	harness.post({ command: 'githubConnectionState', state: { status: 'signed-out', dismissed: false } });
+	await harness.settle();
+	assert.equal(doc.querySelectorAll('.github-connection-bar').length, 3, 'a new state shows the bar again');
+	assert.ok(doc.querySelector('.github-connection-bar').textContent.includes('Not signed in to GitHub'));
+	harness.post({ command: 'githubConnectionState', state: { status: 'ok', dismissed: false } });
+	await harness.settle();
+	assert.equal(doc.querySelectorAll('.github-connection-bar').length, 0, 'a working connection clears it');
 });
 
 test('Multi-Model Usage renders in the Activity tab (Spend & models band), not in Tools & Integrations', async () => {
