@@ -328,6 +328,28 @@ test('fetchDreamRuns: a batch that fails with 422 is split until the inaccessibl
 	assert.ok(calls.length >= 4);
 });
 
+test('fetchDreamRuns: personal runs survive an inaccessible repository id (the live route fails the whole request)', async () => {
+	// Live behaviour: any request whose repository_ids holds an inaccessible id is a 422,
+	// is_user_included or not. Personal runs must therefore never share a request with repositories.
+	const urls: URL[] = [];
+	const userRun: DreamSummary = { ...repoRun(0, 'user', 0), run_id: 'user-0', dream_type: 'user_memory_curation', scope: { type: 'user' } as DreamSummary['scope'] };
+	const live = (async (input: string | URL | Request) => {
+		const url = new URL(String(input));
+		urls.push(url);
+		const ids = (url.searchParams.get('repository_ids') ?? '').split(',').filter(Boolean);
+		if (ids.includes('3')) { return jsonResponse(422, { message: 'repository_ids includes repositories that do not exist or that you cannot access.' }); }
+		const summaries = [
+			...(url.searchParams.get('is_user_included') === 'true' ? [userRun] : []),
+			...ids.map(id => repoRun(Number(id), `o/r${id}`, 0)),
+		];
+		return jsonResponse(200, { summaries, next_page_token: null, unavailable_repository_ids: [], is_user_unavailable: false });
+	}) as typeof fetch;
+	const result = await fetchDreamRuns({ token: TOKEN, fetchFn: live, includeUser: true, repositoryIds: [1, 3] });
+	assert.ok(urls.every(u => !(u.searchParams.has('is_user_included') && u.searchParams.has('repository_ids'))), 'personal runs get a request of their own');
+	assert.deepEqual(result.summaries.map(s => s.run_id).sort(), ['o/r1-0', 'user-0']);
+	assert.deepEqual(result.failedRepositories.map(f => [f.id, f.status]), [[3, 422]]);
+});
+
 test('fetchDreamRuns: personal runs, a 404 route, page limit and cancellation', async () => {
 	const forever = stubFetch([[/is_user_included=true/, () => jsonResponse(200, { summaries: [USER_RUN], next_page_token: 'again' })]]);
 	const capped = await fetchDreamRuns({ token: TOKEN, fetchFn: forever.fn, includeUser: true, maxPages: 3 });

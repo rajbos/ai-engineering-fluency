@@ -431,9 +431,10 @@ interface PagedOutcome {
 
 /**
  * Fetch personal runs and/or the runs of the given repositories. Repository ids go in batches of
- * {@link DREAMING_BATCH_SIZE}. Whether one inaccessible id fails a whole batch (422) or is only
- * listed in `unavailable_repository_ids` is not documented, so both are handled: a batch that
- * fails with 403, 404 or 422 is split in halves until the failing ids stand alone.
+ * {@link DREAMING_BATCH_SIZE}. One inaccessible id fails the whole request with 422, personal
+ * runs included when `is_user_included` is in it (checked live), so personal runs get a request of
+ * their own and a batch that fails with 403, 404 or 422 is split in halves until the failing ids
+ * stand alone. `unavailable_repository_ids` is still honoured should the route start using it.
  */
 export async function fetchDreamRuns(options: DreamingRequestOptions & {
 	includeUser: boolean;

@@ -330,10 +330,14 @@ hidden until the extension host answers, so the other hosts that share the Usage
 - Repository ids: `GET /repos/{owner}/{repo}`, four at a time.
 - Runs: `GET /user/copilot/dreams/summaries?repository_ids=…` in batches of 25 ids, following
   `next_page_token` for up to 10 pages per batch (the result says when more were left).
-- Whether one inaccessible id in a batch fails the whole request with `422` or is only listed in
-  `unavailable_repository_ids` has not been verified live. Both are handled: a batch that fails
-  with `403`, `404` or `422` is split in halves until the failing ids stand alone, and ids in
-  `unavailable_repository_ids` with no runs are shown as unavailable.
+- One id the token cannot access fails the whole batch with `422` ("repository_ids includes
+  repositories that do not exist or that you cannot access."), including `is_user_included`
+  when it is sent in the same request (checked live with the Copilot CLI's token, December 2026).
+  So personal runs are always fetched in a request of their own, and a batch that fails with
+  `403`, `404` or `422` is split in halves until the failing ids stand alone. A public
+  repository you can read but do not own returns `200` with no runs. Ids in
+  `unavailable_repository_ids` with no runs are still shown as unavailable, should the route
+  start listing them.
 - Every request has the probe's hard deadline, checks for cancellation first, and has the token
   redacted from what it returns.
 
