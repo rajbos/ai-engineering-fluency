@@ -22,16 +22,11 @@ import {
 import { detectJetBrainsModelHintFromContent } from '../../../src/jetbrains';
 import {
 	attachEstimatedTurnCosts,
-	buildReasoningEffortTimeline as _buildReasoningEffortTimeline,
 	createEmptyContextRefs as _createEmptyContextRefs,
-	extractResponseItemText as _extractResponseItemText,
-	extractSubAgentData as _extractSubAgentData,
-	getModelFromRequest as _getModelFromRequest,
-	isCopilotAutoRequest,
-	reconstructJsonlStateAsync as _reconstructJsonlStateAsync,
 } from '../../../src/tokenEstimation';
+import { _asuIsDeltaBased } from '../../../src/enhancedMetrics';
+import { buildDeltaJsonlTurns, buildJsonSessionTurns, type SessionLogTurnDeps } from '../../../src/sessionLogTurns';
 import type {
-	ActualUsage,
 	ChatTurn,
 	ContextReferenceUsage,
 	CopilotProjectRecord,
@@ -44,38 +39,6 @@ import type {
 import { assertViewableSessionTurns } from '../extensionPoints';
 import type { DiagnosticsPanel } from '../panels/diagnosticsPanel';
 import type { UsageStatsService } from './usageStatsService';
-
-/** One request of a Copilot Chat session (delta JSONL or legacy JSON), as read from disk. */
-interface SessionRequestRaw {
-	requestId?: string;
-	modelId?: string;
-	timestamp?: string | number;
-	ts?: string | number;
-	agent?: { id?: string };
-	message?: { text?: string; parts?: { text?: string }[] };
-	response?: unknown[];
-	result?: {
-		usage?: ResultUsageRaw;
-		promptTokens?: unknown;
-		outputTokens?: unknown;
-		details?: string;
-		timestamp?: string | number;
-		metadata?: { modelId?: string; promptTokens?: unknown; outputTokens?: unknown };
-	};
-}
-
-/** `request.result.usage` as Copilot Chat writes it. */
-interface ResultUsageRaw {
-	completionTokens?: unknown;
-	promptTokens?: unknown;
-	promptTokenDetails?: unknown;
-}
-
-/** A legacy JSON Copilot Chat session file. */
-interface JsonSessionRaw {
-	requests?: unknown;
-	mode?: unknown;
-}
 
 /** One event line of a Copilot CLI (or JetBrains) JSONL session. */
 interface CliEventRaw {
@@ -98,18 +61,6 @@ interface CliEventRaw {
 	};
 }
 
-/** A response-stream item of a Copilot Chat request. */
-interface ResponseItemRaw {
-	kind?: string;
-	didStartServerIds?: string[];
-	toolId?: string;
-	toolName?: string;
-	invocationMessage?: { toolName?: string };
-	toolSpecificData?: { kind?: string; agentName?: unknown };
-	input?: unknown;
-	result?: unknown;
-}
-
 /** A CLI event whose `data.content` is a non-empty string. */
 type CliContentEvent = CliEventRaw & { data: NonNullable<CliEventRaw['data']> & { content: string } };
 
@@ -120,26 +71,21 @@ function hasCliContent(event: CliEventRaw): event is CliContentEvent {
 type ViewerToolCall = ChatTurn['toolCalls'][number];
 /** A CLI tool call while turns are built: `_callId` pairs it with its sub-agent output. */
 type CliToolCall = ViewerToolCall & { _callId?: string };
-type ResponseData = { responseText: string; thinkingText: string; toolCalls: ViewerToolCall[]; mcpTools: ChatTurn['mcpTools'] };
 
 /** What {@link SessionLogReader} needs from the extension; `CopilotTokenTracker` provides it. */
 export interface SessionLogReaderHost {
 	readonly modelPricing: { [key: string]: ModelPricing };
 	/** The Diagnostics view. */
 	readonly diagnosticsPanel: Pick<DiagnosticsPanel, 'diagnosticsCachedFiles'>;
-	/** Detect the actual mode type from inputState.mode object. */
-	getModeType(mode: unknown): 'ask' | 'agent' | 'plan' | 'customAgent';
 	/** Returns the first adapter that claims this session file, or null for Copilot Chat sessions. */
 	findEcosystem(sessionFile: string): IEcosystemAdapter | null;
 	warn(message: string): void;
 	/** Checks if the cache is valid for a file by comparing mtime and size. */
 	getCachedSessionData(filePath: string): SessionFileCache | undefined;
-	readonly usageStats: Pick<UsageStatsService, 'analyzeContextReferences' | 'analyzeRequestContext' | 'extractMcpServerName' | 'isMcpTool'>;
+	readonly usageStats: Pick<UsageStatsService, 'analyzeContextReferences' | 'extractMcpServerName' | 'isMcpTool'>;
 	getUsageAnalysisFromSessionCached(sessionFile: string, mtime: number, fileSize: number): Promise<SessionUsageAnalysis>;
 	/** Get detailed session file information for diagnostics view. */
 	getSessionFileDetails(sessionFile: string, existingStat?: fs.Stats): Promise<SessionFileDetails>;
-	extractPerRequestUsageFromRawLines(lines: string[]): Map<number, { promptTokens: number; outputTokens: number }>;
-	getModelFromRequest(request: unknown): string;
 	isJsonlContent(content: string): boolean;
 	isUuidPointerFile(content: string): boolean;
 	estimateTokensFromText(text: string, model?: string): number;
@@ -153,6 +99,15 @@ export interface SessionLogReaderHost {
 
 export class SessionLogReader {
 	constructor(private readonly host: SessionLogReaderHost) {}
+
+	/** What the shared Copilot Chat turn builders (src/sessionLogTurns.ts) need from the host. */
+	private get turnDeps(): SessionLogTurnDeps {
+		return {
+			modelPricing: this.host.modelPricing,
+			estimateTokens: (text, model) => this.host.estimateTokensFromText(text, model),
+			extractMcpServerName: toolName => this.host.usageStats.extractMcpServerName(toolName),
+		};
+	}
 
 	/**
 	 * Extract full session log data including chat turns for the log viewer.
@@ -184,9 +139,8 @@ export class SessionLogReader {
 			const isJsonlContent = sessionFile.endsWith('.jsonl') || this.host.isJsonlContent(fileContent);
 			if (isJsonlContent) {
 				const lines = fileContent.trim().split('\n').filter(l => l.trim());
-				const isDeltaBased = this.detectIsDeltaBased(lines);
-				if (isDeltaBased) {
-					turns = await this.buildDeltaJsonlTurns(lines);
+				if (_asuIsDeltaBased(lines)) {
+					turns = await buildDeltaJsonlTurns(lines, this.turnDeps);
 				} else {
 					const cliResult = await this.buildCliJsonlTurns(lines, sessionFile, fileContent);
 					turns = cliResult.turns;
@@ -195,7 +149,7 @@ export class SessionLogReader {
 				}
 			} else {
 				const sessionContent = JSON.parse(fileContent);
-				turns = this.buildJsonSessionTurns(sessionContent);
+				turns = buildJsonSessionTurns(sessionContent, this.turnDeps);
 			}
 		} catch (error) {
 			if (strict) { throw error; }
@@ -338,103 +292,6 @@ export class SessionLogReader {
 			...(sessionCache?.debugLogOutputTokens !== undefined ? { debugLogOutputTokens: sessionCache.debugLogOutputTokens } : {}),
 			...(sessionCache?.modelTurns !== undefined ? { modelTurns: sessionCache.modelTurns } : {}),
 			...(sessionCache?.truncationCount ? { truncationCount: sessionCache.truncationCount, messagesRemovedByTruncation: sessionCache.messagesRemovedByTruncation } : {}),
-		};
-	}
-
-	private detectIsDeltaBased(lines: string[]): boolean {
-		if (lines.length === 0) { return false; }
-		try {
-			const firstLine = JSON.parse(lines[0]);
-			return firstLine && typeof firstLine.kind === 'number';
-		} catch { return false; }
-	}
-
-	private async buildDeltaJsonlTurns(lines: string[]): Promise<ChatTurn[]> {
-		const turns: ChatTurn[] = [];
-		const { sessionState } = await _reconstructJsonlStateAsync(lines);
-		const { effortByRequestId } = _buildReasoningEffortTimeline(lines);
-		const rawUsageFallback = this.host.extractPerRequestUsageFromRawLines(lines);
-
-		let sessionMode: 'ask' | 'agent' | 'plan' | 'customAgent' = 'ask';
-		let currentModel: string | null = null;
-		if (sessionState.inputState?.mode) {
-			sessionMode = this.host.getModeType(sessionState.inputState.mode);
-			if (sessionState.inputState?.selectedModel?.metadata?.id) {
-				currentModel = sessionState.inputState.selectedModel.metadata.id;
-			}
-		}
-
-		const requests = sessionState.requests || [];
-		for (let i = 0; i < requests.length; i++) {
-			const request = requests[i];
-			if (!request || !request.requestId) { continue; }
-			const turn = this.buildDeltaTurn(i, request, sessionMode, currentModel, effortByRequestId, rawUsageFallback);
-			turns.push(turn);
-		}
-		return turns;
-	}
-
-	private buildDeltaTurn(i: number, request: SessionRequestRaw & { requestId: string }, sessionMode: 'ask' | 'agent' | 'plan' | 'customAgent', currentModel: string | null, effortByRequestId: Map<string, string>, rawUsageFallback: Map<number, { promptTokens: number; outputTokens: number }>): ChatTurn {
-		const contextRefs = this.createEmptyContextRefs();
-		const userMessage = request.message?.text || '';
-		this.host.usageStats.analyzeRequestContext(request, contextRefs);
-		const requestModel = this.resolveDeltaTurnModel(request, currentModel);
-		const { responseText, thinkingText, toolCalls, mcpTools } = this.extractResponseData(request.response || []);
-		const actualUsage = this.extractActualUsageFromRequest(request, rawUsageFallback, i);
-		return {
-			turnNumber: i + 1,
-			timestamp: request.timestamp ? new Date(request.timestamp).toISOString() : null,
-			mode: sessionMode, userMessage, assistantResponse: responseText, model: requestModel,
-			autoRouted: isCopilotAutoRequest(request),
-			toolCalls, contextReferences: contextRefs, mcpTools,
-			inputTokensEstimate: this.host.estimateTokensFromText(userMessage, requestModel),
-			outputTokensEstimate: this.host.estimateTokensFromText(responseText, requestModel),
-			thinkingTokensEstimate: this.host.estimateTokensFromText(thinkingText, requestModel),
-			actualUsage, thinkingEffort: effortByRequestId.get(request.requestId)
-		};
-	}
-
-	/**
-	 * Resolves the model actually used for one delta-format turn. `request.modelId`
-	 * is only the generic `"auto"`/`"copilot/auto"` id when Copilot's Auto routing
-	 * was used — the real per-turn model is only recoverable via `getModelFromRequest`
-	 * (which reads the response stream's `autoModeResolution` item). Preferring a raw
-	 * `"auto"` modelId here would otherwise price every Auto-routed turn as an unknown
-	 * model, silently dropping its cost from the Session Steps Overview table.
-	 *
-	 * When a turn is explicitly Auto-routed but its response has no `autoModeResolution`
-	 * item (e.g. an older session predating that field), the `"auto"` sentinel is kept
-	 * as-is rather than falling back to `currentModel` — the session's selected model can
-	 * differ from whatever Auto actually picked, and substituting it would silently
-	 * mislabel/misprice the turn.
-	 */
-	private resolveDeltaTurnModel(request: SessionRequestRaw, currentModel: string | null): string {
-		return _getModelFromRequest(request, this.host.modelPricing, currentModel || 'gpt-4');
-	}
-
-	private extractActualUsageFromRequest(request: SessionRequestRaw, rawUsageFallback: Map<number, { promptTokens: number; outputTokens: number }>, index: number): ActualUsage | undefined {
-		const resultDetails = typeof request.result?.details === 'string' ? request.result.details : undefined;
-		if (request.result?.usage) {
-			return this.extractUsageFromResultUsage(request.result.usage, resultDetails);
-		}
-		if (typeof request.result?.promptTokens === 'number' && typeof request.result?.outputTokens === 'number') {
-			return { completionTokens: request.result.outputTokens, promptTokens: request.result.promptTokens, details: resultDetails };
-		}
-		const meta = request.result?.metadata;
-		if (meta && typeof meta.promptTokens === 'number' && typeof meta.outputTokens === 'number') {
-			return { completionTokens: meta.outputTokens, promptTokens: meta.promptTokens, details: resultDetails };
-		}
-		const extracted = rawUsageFallback.get(index);
-		if (extracted) { return { completionTokens: extracted.outputTokens, promptTokens: extracted.promptTokens }; }
-		return undefined;
-	}
-
-	private extractUsageFromResultUsage(u: ResultUsageRaw, details: string | undefined): ActualUsage {
-		return {
-			completionTokens: typeof u.completionTokens === 'number' ? u.completionTokens : 0,
-			promptTokens: typeof u.promptTokens === 'number' ? u.promptTokens : 0,
-			promptTokenDetails: Array.isArray(u.promptTokenDetails) ? u.promptTokenDetails : undefined,
-			details
 		};
 	}
 
@@ -604,97 +461,8 @@ export class SessionLogReader {
 		} catch { return this.host.estimateTokensFromText(tc.arguments, model); }
 	}
 
-	private buildJsonSessionTurns(sessionContent: JsonSessionRaw): ChatTurn[] {
-		if (!sessionContent.requests || !Array.isArray(sessionContent.requests)) { return []; }
-		let sessionMode: 'ask' | 'agent' | 'plan' | 'customAgent' = 'ask';
-		if (sessionContent.mode) { sessionMode = this.host.getModeType(sessionContent.mode); }
-		return sessionContent.requests.map((request: SessionRequestRaw, idx: number) => this.buildJsonRequestTurn(request, idx + 1, sessionMode));
-	}
-
-	private buildJsonRequestTurn(request: SessionRequestRaw, turnNumber: number, sessionMode: 'ask' | 'agent' | 'plan' | 'customAgent'): ChatTurn {
-		let requestMode = sessionMode;
-		if (request.agent?.id) {
-			const agentId = request.agent.id.toLowerCase();
-			if (agentId.includes('agent')) { requestMode = 'agent'; }
-		}
-		let userMessage = '';
-		if (request.message?.text) { userMessage = request.message.text; }
-		else if (request.message?.parts) { userMessage = request.message.parts.filter(p => p.text).map(p => p.text).join('\n'); }
-		const contextRefs = this.createEmptyContextRefs();
-		this.host.usageStats.analyzeRequestContext(request, contextRefs);
-		const model = this.host.getModelFromRequest(request);
-		let assistantResponse = ''; let thinkingText = '';
-		const toolCalls: { toolName: string; arguments?: string; result?: string }[] = [];
-		const mcpTools: { server: string; tool: string }[] = [];
-		if (request.response && Array.isArray(request.response)) {
-			const extracted = this.extractResponseData(request.response);
-			assistantResponse = extracted.responseText; thinkingText = extracted.thinkingText;
-			toolCalls.push(...extracted.toolCalls); mcpTools.push(...extracted.mcpTools);
-		}
-		return {
-			// Passed through as stored; legacy JSON sessions may hold epoch numbers here.
-			turnNumber, timestamp: (request.timestamp || request.ts || request.result?.timestamp || null) as ChatTurn['timestamp'],
-			mode: requestMode, userMessage, assistantResponse, model, toolCalls, contextReferences: contextRefs, mcpTools,
-			autoRouted: isCopilotAutoRequest(request),
-			actualUsage: this.extractActualUsageFromRequest(request, new Map(), turnNumber - 1),
-			inputTokensEstimate: this.host.estimateTokensFromText(userMessage, model),
-			outputTokensEstimate: this.host.estimateTokensFromText(assistantResponse, model),
-			thinkingTokensEstimate: this.host.estimateTokensFromText(thinkingText, model)
-		};
-	}
-
 	createEmptyContextRefs(): ContextReferenceUsage {
 		return _createEmptyContextRefs();
-	}
-
-	/**
-	 * Extract response data from a response array.
-	 */
-	private extractResponseData(response: unknown[]): ResponseData {
-		const acc: ResponseData = { responseText: '', thinkingText: '', toolCalls: [], mcpTools: [] };
-		for (const item of response) {
-			if (!item || typeof item !== 'object') { continue; }
-			this.processResponseItem(item as ResponseItemRaw, acc);
-		}
-		return acc;
-	}
-
-	private processResponseItem(item: ResponseItemRaw, acc: ResponseData): void {
-		const { text, isThinking } = _extractResponseItemText(item);
-		if (text) { if (isThinking) { acc.thinkingText += text; } else { acc.responseText += text; } }
-		if (item.kind === 'toolInvocationSerialized' || item.kind === 'prepareToolInvocation') {
-			this.handleToolInvocationItem(item, acc.toolCalls, acc.mcpTools);
-		}
-		if (item.kind === 'mcpServersStarting' && item.didStartServerIds) {
-			for (const serverId of item.didStartServerIds) { acc.mcpTools.push({ server: serverId, tool: 'start' }); }
-		}
-	}
-
-	private handleToolInvocationItem(item: ResponseItemRaw, toolCalls: ViewerToolCall[], mcpTools: ChatTurn['mcpTools']): void {
-		const subAgentData = _extractSubAgentData(item);
-		if (subAgentData) {
-			toolCalls.push({
-				toolName: (item.toolSpecificData?.agentName as string | undefined) || 'Sub-Agent',
-				arguments: subAgentData.prompt || undefined, result: undefined,
-				isSubAgent: true, subAgentModel: subAgentData.modelName || undefined,
-			});
-			return;
-		}
-		const toolName = this.resolveToolInvocationName(item);
-		if (this.host.usageStats.isMcpTool(toolName)) {
-			mcpTools.push({ server: this.host.usageStats.extractMcpServerName(toolName), tool: toolName });
-		} else {
-			toolCalls.push({ toolName, arguments: item.input ? JSON.stringify(item.input) : undefined, result: this.formatToolResult(item.result) });
-		}
-	}
-
-	private resolveToolInvocationName(item: ResponseItemRaw): string {
-		return item.toolId || item.toolName || item.invocationMessage?.toolName || item.toolSpecificData?.kind || 'unknown';
-	}
-
-	private formatToolResult(result: unknown): string | undefined {
-		if (!result) { return undefined; }
-		return typeof result === 'string' ? result : JSON.stringify(result);
 	}
 }
 
