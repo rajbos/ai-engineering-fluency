@@ -222,7 +222,7 @@ export class AnalysisWorkerPool {
 	}
 
 	analyze(path: string, mtime: number, size: number, existingRepository?: string, copilotCliKinds?: CopilotCliSessionKind[], priority: AnalysisPriority = 'normal'): Promise<SessionFileCache> {
-		const start = () => this.submit((id) => ({ id, op: 'analyze', path, mtime, size, ...(existingRepository !== undefined ? { existingRepository } : {}), ...(copilotCliKinds?.length ? { copilotCliKinds } : {}) }), priority)
+		const start = () => this.submit((id) => ({ id, op: 'analyze', path, mtime, size, ...(existingRepository !== undefined ? { existingRepository } : {}), ...(copilotCliKinds !== undefined ? { copilotCliKinds } : {}) }), priority)
 			.then((result) => {
 				if (!result) { throw new AnalysisWorkerError(`Worker returned no entry for ${path}`, 'failed'); }
 				return result as SessionFileCache;
@@ -261,7 +261,7 @@ export class AnalysisWorkerPool {
 
 	/** Fills in the host-prepared `details` skeleton from the session file (see sessionDetailsAnalyzer.ts). */
 	computeDetails(path: string, mtimeMs: number, size: number, details: SessionFileDetails, copilotCliKinds?: CopilotCliSessionKind[]): Promise<SessionDetailsResult> {
-		return this.submit((id) => ({ id, op: 'details', path, mtimeMs, size, details, ...(copilotCliKinds?.length ? { copilotCliKinds } : {}) }))
+		return this.submit((id) => ({ id, op: 'details', path, mtimeMs, size, details, ...(copilotCliKinds !== undefined ? { copilotCliKinds } : {}) }))
 			.then((result) => {
 				if (!result) { throw new AnalysisWorkerError(`Worker returned no details for ${path}`, 'failed'); }
 				return result as SessionDetailsResult;

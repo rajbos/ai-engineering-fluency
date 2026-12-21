@@ -19,6 +19,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import initSqlJs from 'sql.js';
+import { isMap, isScalar, parseDocument } from 'yaml';
 import { SqlJsFileDbCacheBase } from './utils/sqlJsDbCache';
 import type { ModelUsage } from './types';
 import { toLocalDayKey } from './utils/dayKeys';
@@ -62,12 +63,17 @@ export function isJetBrainsCopilotClientName(clientName: string | null | undefin
 	return clientName === 'copilot-intellij' || clientName === 'air-plugin:idea';
 }
 
-/** Read only the top-level client marker; empty or conflicting fields are not attribution evidence. */
+/** Read only a unique, valid top-level scalar client marker. */
+export function getCopilotWorkspaceClientName(content: string): string | undefined {
+	const doc = parseDocument(content, { uniqueKeys: true });
+	if (doc.errors.length || !isMap(doc.contents)) { return undefined; }
+	const value = doc.contents.get('client_name', true);
+	return isScalar(value) && typeof value.value === 'string' ? value.value : undefined;
+}
+
+/** Empty or conflicting fields are not attribution evidence. */
 export function isJetBrainsCopilotWorkspaceYaml(content: string): boolean {
-	const matches = [...content.matchAll(/^client_name:[ \t]*([^\r\n]*)/gm)];
-	if (matches.length !== 1) { return false; }
-	const value = matches[0][1].trim().replace(/^(['"])(.*)\1$/, '$2');
-	return isJetBrainsCopilotClientName(value);
+	return isJetBrainsCopilotClientName(getCopilotWorkspaceClientName(content));
 }
 
 export interface CliStoreTurn {

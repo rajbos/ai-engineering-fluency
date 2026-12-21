@@ -12,6 +12,7 @@ import {
 } from '../../src/analysis/analysisWorkerPool';
 import { toFailureResponse, type AnalysisHostMessage, type AnalysisRequest, type AnalysisWorkerMessage, type OtelUsageReply } from '../../src/analysis/analysisProtocol';
 import type { SessionFileCache } from '../../../src/types';
+import { createEmptyContextRefs } from '../../../src/tokenEstimation';
 
 /** A worker whose behaviour the test drives by hand: no threads, no timing. */
 class FakeWorker extends EventEmitter implements WorkerLike {
@@ -71,6 +72,30 @@ test('resolves an analyze request with the worker result', async () => {
 	assert.deepEqual(workers[0].received[0], { id: 1, op: 'analyze', path: 'a.json', mtime: 10, size: 20, existingRepository: 'owner/repo' });
 	workers[0].reply({ type: 'result', id: 1, ok: true, result: entry(42) });
 	assert.equal((await promise).tokens, 42);
+	await pool.dispose();
+});
+
+test('passes empty origin classifications to a reused worker for analyze and details', async () => {
+	const { pool, workers } = makePool({ size: 1 });
+	const first = pool.analyze('a', 1, 1, undefined, ['jetbrains']);
+	workers[0].reply({ type: 'result', id: 1, ok: true, result: entry(1) });
+	await first;
+	const second = pool.analyze('b', 1, 1, undefined, []);
+	const secondRequest = workers[0].received[1];
+	assert.equal(secondRequest.op, 'analyze');
+	assert.deepEqual(secondRequest.copilotCliKinds, []);
+	workers[0].reply({ type: 'result', id: 2, ok: true, result: entry(1) });
+	await second;
+	const details = {
+		file: 'b', size: 1, modified: '', interactions: 1, contextReferences: createEmptyContextRefs(),
+		firstInteraction: null, lastInteraction: null, editorSource: 'Copilot CLI',
+	};
+	const third = pool.computeDetails('b', 1, 1, details, []);
+	const thirdRequest = workers[0].received[2];
+	assert.equal(thirdRequest.op, 'details');
+	assert.deepEqual(thirdRequest.copilotCliKinds, []);
+	workers[0].reply({ type: 'result', id: 3, ok: true, result: { details, cacheUpdate: null } });
+	await third;
 	await pool.dispose();
 });
 

@@ -27,10 +27,12 @@ import { findWorkspacePathForDiscoveredPath, getEcosystemDisplayName } from '../
 import { createSessionAttributesCache, resolveSessionAttributes, type SessionAttributesCache } from '../../../src/sessionRepository';
 import { MAX_SESSION_FILE_BYTES } from '../../../src/utils/safeFileRead';
 import { sanitizeForDisplay } from '../../../src/copilotServerMemories';
+import { noteJetBrainsCopilotSession, primeJetBrainsCopilotSession } from '../../../src/workspaceHelpers';
 import {
 	createEmptyIndex,
 	extractMessagesFromSessionContent,
 	fingerprintKey,
+	jetBrainsOriginChanged,
 	loadSearchIndexFromDisk,
 	messagesFromTurns,
 	saveSearchIndexToDisk,
@@ -117,12 +119,12 @@ export interface CollectedSearchSources {
 export async function collectSearchSources(files: readonly string[], opts: CollectSearchSourcesOptions): Promise<CollectedSearchSources> {
 	const ecosystems = getEcosystems();
 	const attrsCache = createSessionAttributesCache();
-	interface FileStamp { file: string; fingerprint: string }
+	interface FileStamp { file: string; fingerprint: string; jetBrainsOrigin: boolean | undefined }
 	const stamps = await runWithConcurrency([...files], async (file): Promise<FileStamp | null> => {
 		try {
 			const stats = await statSessionFile(file);
 			const version = await sessionVersion(file, { mtimeMs: stats.mtimeMs, size: stats.size });
-			return { file, fingerprint: fingerprintKey(version) };
+			return { file, fingerprint: fingerprintKey(version), jetBrainsOrigin: await primeJetBrainsCopilotSession(file) };
 		} catch {
 			return null; // vanished between discovery and stat: not live, not changed
 		}
@@ -134,9 +136,13 @@ export async function collectSearchSources(files: readonly string[], opts: Colle
 	for (const entry of stamps) {
 		if (!entry) { continue; }
 		liveFiles.push(entry.file);
-		if (!opts.force && !sessionNeedsReindex(opts.index, entry.file, entry.fingerprint)) {
+		const originChanged = jetBrainsOriginChanged(opts.index, entry.file, entry.jetBrainsOrigin);
+		if (!opts.force && !originChanged && !sessionNeedsReindex(opts.index, entry.file, entry.fingerprint)) {
 			skippedUnchanged++;
 			continue;
+		}
+		if (entry.jetBrainsOrigin === undefined && opts.index.sessions[opts.index.byFile[entry.file]]?.editor === 'JetBrains') {
+			noteJetBrainsCopilotSession(entry.file, true);
 		}
 		changed.push(entry);
 	}

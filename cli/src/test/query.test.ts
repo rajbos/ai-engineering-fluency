@@ -193,6 +193,34 @@ test('collection is incremental: unchanged files are not re-extracted, changed f
 	assert.equal(forced.sources.length, 1);
 });
 
+test('collection refreshes a persisted runtime origin when workspace metadata changes', async t => {
+	const root = fs.mkdtempSync(path.join(process.cwd(), 'query-origin-'));
+	t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+	const dir = path.join(root, '.copilot', 'session-state', 'synthetic');
+	fs.mkdirSync(dir, { recursive: true });
+	const file = path.join(dir, 'events.jsonl');
+	const metadata = path.join(dir, 'workspace.yaml');
+	fs.writeFileSync(file, '{"type":"user.message","data":{"content":"searchable zebra"}}\n');
+	const index = createEmptyIndex();
+	const collect = async () => {
+		const result = await collectSearchSources([file], { index });
+		updateSearchIndex(index, result.sources, { pruneFiles: result.liveFiles });
+		return result;
+	};
+	await collect();
+	assert.equal(searchIndex(index, { text: 'zebra', editor: 'JetBrains' }).sessionsMatched, 0);
+	fs.writeFileSync(metadata, 'client_name: copilot-intellij\n');
+	assert.equal((await collect()).sources.length, 1);
+	assert.equal(searchIndex(index, { text: 'zebra', editor: 'JetBrains' }).sessionsMatched, 1);
+	fs.rmSync(metadata);
+	assert.equal((await collect()).sources.length, 0, 'unavailable metadata keeps the verified label');
+	fs.writeFileSync(metadata, 'client_name: [broken\n');
+	assert.equal((await collect()).sources.length, 0, 'malformed metadata is not evidence of a changed origin');
+	fs.writeFileSync(metadata, 'client_name: github/cli\n');
+	assert.equal((await collect()).sources.length, 1);
+	assert.equal(searchIndex(index, { text: 'zebra', editor: 'Copilot CLI' }).sessionsMatched, 1);
+});
+
 test('unparseable files are indexed empty and never break the search', async (t) => {
 	const dir = makeDir(t);
 	const good = writeSession(t, dir, 'good.jsonl', 'searchable walrus prompt', 'answer', 1760000000000);

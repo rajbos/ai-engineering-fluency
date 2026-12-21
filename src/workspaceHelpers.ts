@@ -25,7 +25,7 @@ import {
 } from './utils/pathUtils';
 import { withErrorRecoverySync } from './utils/errors';
 import { isGuidMcpTool, lookupMcpServerName, lookupMcpServerNameFromTool } from './utils/toolUtils';
-import { isCopilotAppClientName, isJetBrainsCopilotWorkspaceYaml } from './copilotCliStore';
+import { getCopilotWorkspaceClientName, isCopilotAppClientName, isJetBrainsCopilotClientName } from './copilotCliStore';
 import { readSmallMetadataFile, readSmallMetadataFileSync } from './utils/safeFileRead';
 import { isCustomAgentFile } from './agentUsage';
 import { isLocalProbePath, isLocalProbeTarget, resolveLocalGitdirPointer } from './localProbePath';
@@ -1510,6 +1510,17 @@ export function refineEditorLabelForInteractionModeSplit(filePath: string, baseL
 	return baseLabel;
 }
 
+/** Async variant for hosts that must not perform metadata I/O on their main thread. */
+export async function refineEditorLabelForInteractionModeSplitAsync(filePath: string, baseLabel: string): Promise<string> {
+	if (baseLabel !== 'Copilot CLI') { return refineEditorLabelForInteractionModeSplit(filePath, baseLabel); }
+	const metadataPath = copilotSessionWorkspaceYamlPath(filePath);
+	if (!metadataPath) { return baseLabel; }
+	const content = await readSmallMetadataFile(metadataPath, 'workspaceHelpers');
+	if (jetBrainsCopilotMetadataPath(filePath)) { rememberJetBrainsCopilotMetadata(metadataPath, content); }
+	if (isJetBrainsCopilotSessionFile(filePath)) { return 'JetBrains'; }
+	return content !== undefined && isCopilotAppWorkspaceYaml(content) ? SYNCED_INTERACTION_MODE_LABELS.cliApp : baseLabel;
+}
+
 /**
  * Attribute a runtime session from its own metadata, not a separate IDE conversation ID.
  * Metadata is refreshed independently of the event log's mtime.
@@ -1518,14 +1529,23 @@ const jetBrainsCopilotMetadata = new Set<string>();
 
 function jetBrainsCopilotMetadataPath(filePath: string): string | undefined {
 	if (detectCopilotFamilyFromPath(normalizePathForComparison(filePath)) !== 'Copilot CLI') { return undefined; }
-	const virtualId = filePath.split('session-store.db#')[1];
-	if (virtualId !== undefined && (!virtualId || virtualId === '.' || virtualId === '..' || /[/\\]/.test(virtualId))) { return undefined; }
 	return copilotSessionWorkspaceYamlPath(filePath);
 }
 
-function rememberJetBrainsCopilotMetadata(metadataPath: string, content: string | undefined): void {
-	if (content === undefined) { return; }
-	setJetBrainsCopilotMetadata(metadataPath, isJetBrainsCopilotWorkspaceYaml(content));
+function isValidCopilotVirtualId(filePath: string): boolean {
+	const marker = 'session-store.db#';
+	const markerIndex = filePath.indexOf(marker);
+	const virtualId = markerIndex === -1 ? undefined : filePath.substring(markerIndex + marker.length);
+	return virtualId === undefined || (!!virtualId && virtualId !== '.' && virtualId !== '..' && !/[/\\]/.test(virtualId));
+}
+
+function rememberJetBrainsCopilotMetadata(metadataPath: string, content: string | undefined): boolean | undefined {
+	if (content === undefined) { return undefined; }
+	const clientName = getCopilotWorkspaceClientName(content);
+	if (!clientName) { return undefined; }
+	const isJetBrains = isJetBrainsCopilotClientName(clientName);
+	setJetBrainsCopilotMetadata(metadataPath, isJetBrains);
+	return isJetBrains;
 }
 
 function setJetBrainsCopilotMetadata(metadataPath: string, isJetBrains: boolean): void {
@@ -1534,10 +1554,11 @@ function setJetBrainsCopilotMetadata(metadataPath: string, isJetBrains: boolean)
 	jetBrainsCopilotMetadata.add(metadataPath);
 }
 
-export async function primeJetBrainsCopilotSession(filePath: string, warn?: (message: string) => void): Promise<void> {
+export async function primeJetBrainsCopilotSession(filePath: string, warn?: (message: string) => void): Promise<boolean | undefined> {
 	const metadataPath = jetBrainsCopilotMetadataPath(filePath);
-	if (!metadataPath) { return; }
-	rememberJetBrainsCopilotMetadata(metadataPath, await readSmallMetadataFile(metadataPath, 'workspaceHelpers', warn));
+	if (!metadataPath) { return undefined; }
+	const content = await readSmallMetadataFile(metadataPath, 'workspaceHelpers', warn);
+	return rememberJetBrainsCopilotMetadata(metadataPath, content);
 }
 
 /** Propagates an already verified origin to a separate analysis worker. */
@@ -1574,17 +1595,19 @@ export function isJetBrainsCopilotSessionFileSync(filePath: string, warn?: (mess
  *    adapter's discovery reads for these sessions.
  */
 export function isCopilotAppSessionFile(filePath: string): boolean {
-	try {
-		const content = fs.readFileSync(copilotSessionWorkspaceYamlPath(filePath), 'utf8');
-		const clientMatch = content.match(/^client_name:\s*(.+)$/m);
-		return !!clientMatch && isCopilotAppClientName(clientMatch[1].trim());
-	} catch {
-		return false;
-	}
+	const metadataPath = copilotSessionWorkspaceYamlPath(filePath);
+	if (!metadataPath) { return false; }
+	const content = readSmallMetadataFileSync(metadataPath, 'workspaceHelpers');
+	return content !== undefined && isCopilotAppWorkspaceYaml(content);
+}
+
+function isCopilotAppWorkspaceYaml(content: string): boolean {
+	return isCopilotAppClientName(getCopilotWorkspaceClientName(content));
 }
 
 /** The `workspace.yaml` holding a Copilot CLI session's metadata, for either session path shape. */
-function copilotSessionWorkspaceYamlPath(filePath: string): string {
+function copilotSessionWorkspaceYamlPath(filePath: string): string | undefined {
+	if (!isValidCopilotVirtualId(filePath)) { return undefined; }
 	const marker = 'session-store.db#';
 	const idx = filePath.indexOf(marker);
 	if (idx === -1) { return path.join(path.dirname(filePath), 'workspace.yaml'); }

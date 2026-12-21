@@ -37,7 +37,8 @@
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
     "sql.js": "^1.17.0",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "yaml": "^2.9.1"
   },
   "engines": {
     "node": ">=22.14.0"

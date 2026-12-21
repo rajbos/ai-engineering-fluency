@@ -792,7 +792,8 @@
     "motion": "^15.0.2",
     "pptxgenjs": "4.0.1",
     "sql.js": "1.17.0",
-    "three": "^0.187.0"
+    "three": "^0.187.0",
+    "yaml": "^2.9.1"
   },
   "packageManager": "pnpm@11.2.2",
   "overrides": {

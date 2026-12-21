@@ -212,11 +212,11 @@ test('clicking the "Other" row expands its models after it, and the expansion su
 	assert.deepEqual(bodyRows(modelTable(doc)).map(row => row.kind), ['top', 'top', 'top', 'top', 'top', 'other']);
 });
 
-test('editor caveat tooltips stay on their rows and collapsing the section hides the table container', async () => {
+test('mixed-format JetBrains editor rows do not claim API usage is unavailable', async () => {
 	const { doc, saved } = await renderDetails(detailsData({ editors: { JetBrains: 200, 'VS Code': 100 } }));
 	const jetBrains = Array.from(editorTable(doc).querySelectorAll('tbody tr')).find(tr => (tr.textContent ?? '').includes('JetBrains'));
-	assert.match(jetBrains?.getAttribute('title') ?? '', /^JetBrains: only user messages/);
-	assert.match(jetBrains?.textContent ?? '', /ⓘ/);
+	assert.equal(jetBrains?.getAttribute('title'), null);
+	assert.doesNotMatch(jetBrains?.textContent ?? '', /ⓘ/);
 
 	const heading = doc.querySelector<HTMLElement>('#section-editor-usage h3');
 	assert.equal(heading?.getAttribute('aria-controls'), 'editor-usage-table');

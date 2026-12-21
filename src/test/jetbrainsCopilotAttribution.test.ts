@@ -5,7 +5,8 @@ import * as path from 'node:path';
 import * as os from 'node:os';
 import { isJetBrainsCopilotWorkspaceYaml } from '../copilotCliStore';
 import { CopilotCliAdapter } from '../adapters/copilotCliAdapter';
-import { detectEditorSource, getEditorTypeFromPath, isJetBrainsCopilotSessionFile, primeJetBrainsCopilotSession, primeSessionEditorVariant, withoutEditorVariantReads } from '../workspaceHelpers';
+import { detectEditorSource, getEditorTypeFromPath, isCopilotAppSessionFile, isJetBrainsCopilotSessionFile, primeJetBrainsCopilotSession, primeSessionEditorVariant, refineEditorLabelForInteractionModeSplitAsync, withoutEditorVariantReads } from '../workspaceHelpers';
+import { readSmallMetadataFile, readSmallMetadataFileSync } from '../utils/safeFileRead';
 
 test('JetBrains runtime origin requires one exact top-level client marker', () => {
 	for (const marker of ['copilot-intellij', 'air-plugin:idea']) {
@@ -21,6 +22,10 @@ test('JetBrains runtime origin requires one exact top-level client marker', () =
 		'metadata:\n  client_name: copilot-intellij\n',
 		'client_name: copilot-intellij\nclient_name: unrelated\n',
 		'client_name: copilot-intellij\nclient_name: copilot-intellij\n',
+		'client_name:copilot-intellij\n',
+		'client_name: copilot-intellij\n"client_name": unrelated\n',
+		'client_name: copilot-intellij\n  extra\n',
+		'client_name: copilot-intellij\nother: [unterminated\n',
 	]) {
 		assert.equal(isJetBrainsCopilotWorkspaceYaml(yaml), false, yaml);
 	}
@@ -110,6 +115,7 @@ test('both runtime origins use the existing Copilot adapter and shared JetBrains
 	fs.writeFileSync(path.join(path.dirname(unrelated), 'workspace.yaml'), 'client_name: copilot-intellij\n');
 	assert.equal(isJetBrainsCopilotSessionFile(unrelated), false, 'a marker does not claim another tool');
 	assert.equal(isJetBrainsCopilotSessionFile(path.join(home, '.copilot', 'session-store.db#../other')), false, 'virtual IDs cannot escape session-state');
+	assert.equal(isJetBrainsCopilotSessionFile(path.join(home, '.copilot', 'session-store.db#oksession-store.db#../other')), false, 'the entire virtual ID must be validated');
 });
 
 test('asynchronous attribution rejects temp metadata and symlinks into temp', async t => {
@@ -128,4 +134,72 @@ test('asynchronous attribution rejects temp metadata and symlinks into temp', as
 	await primeJetBrainsCopilotSession(file, message => warnings.push(message));
 	assert.equal(isJetBrainsCopilotSessionFile(file), false);
 	assert.deepEqual(warnings, ['[workspaceHelpers] Refusing to read metadata from OS temp directory.']);
+});
+
+test('bounded metadata readers reject growth and short reads', async t => {
+	const root = fs.mkdtempSync(path.join(__dirname, 'metadata-races-'));
+	t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+	const file = path.join(root, 'workspace.yaml');
+	const warnings: string[] = [];
+	const initial = 'client_name: copilot-intellij\n';
+	const open = fs.promises.open;
+	for (const change of ['grow', 'short'] as const) {
+		fs.writeFileSync(file, initial);
+		let first = true;
+		const openMock = t.mock.method(fs.promises, 'open', new Proxy(open, {
+			apply(target, thisArg, args) {
+				return Reflect.apply(target, thisArg, args).then((handle: fs.promises.FileHandle) => {
+					handle.stat = new Proxy(handle.stat, {
+						apply(stat, handleThis, statArgs) {
+							return Reflect.apply(stat, handleThis, statArgs).then((result: fs.Stats) => {
+								if (first) {
+									first = false;
+									if (change === 'grow') { fs.appendFileSync(file, 'client_name: other\n'); }
+									else { fs.truncateSync(file, 0); }
+								}
+								return result;
+							});
+						},
+					});
+					return handle;
+				});
+			},
+		}));
+		assert.equal(await readSmallMetadataFile(file, 'test', message => warnings.push(message)), undefined);
+		openMock.mock.restore();
+
+		fs.writeFileSync(file, initial);
+		let firstSync = true;
+		const fstat = fs.fstatSync;
+		const statMock = t.mock.method(fs, 'fstatSync', new Proxy(fstat, {
+			apply(target, thisArg, args) {
+				const result = Reflect.apply(target, thisArg, args);
+				if (firstSync) {
+					firstSync = false;
+					if (change === 'grow') { fs.appendFileSync(file, 'client_name: other\n'); }
+					else { fs.truncateSync(file, 0); }
+				}
+				return result;
+			},
+		}));
+		assert.equal(readSmallMetadataFileSync(file, 'test', message => warnings.push(message)), undefined);
+		statMock.mock.restore();
+	}
+	assert.equal(warnings.filter(w => w.includes('changed during reading')).length, 4);
+});
+
+test('Copilot App fallback uses bounded reads and rejects invalid virtual IDs', async t => {
+	const root = fs.mkdtempSync(path.join(__dirname, 'app-origin-'));
+	t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+	const dir = path.join(root, '.copilot', 'session-state', 'synthetic');
+	fs.mkdirSync(dir, { recursive: true });
+	const file = path.join(dir, 'events.jsonl');
+	const yaml = path.join(dir, 'workspace.yaml');
+	fs.writeFileSync(yaml, 'client_name: github/autopilot\n');
+	assert.equal(isCopilotAppSessionFile(file), true);
+	assert.equal(await refineEditorLabelForInteractionModeSplitAsync(file, 'Copilot CLI'), 'Copilot App');
+	assert.equal(isCopilotAppSessionFile(path.join(root, '.copilot', 'session-store.db#oksame-session-store.db#../synthetic')), false);
+	fs.writeFileSync(yaml, 'client_name: github/autopilot\n' + 'x'.repeat(64 * 1024));
+	assert.equal(isCopilotAppSessionFile(file), false);
+	assert.equal(await refineEditorLabelForInteractionModeSplitAsync(file, 'Copilot CLI'), 'Copilot CLI');
 });

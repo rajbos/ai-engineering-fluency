@@ -223,7 +223,7 @@ test('relocated HERMES_HOME sessions are labelled and handled as Hermes', () => 
 // Copilot CLI sessions the Copilot desktop app launched (`client_name: github/autopilot` in
 // workspace.yaml) are labelled 'Copilot App', matching the extension's Copilot CLI adapter.
 function withCopilotHome(clientName: string, run: (home: string, sessionId: string) => void): void {
-	const home = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-home-'));
+	const home = fs.mkdtempSync(path.join(process.cwd(), 'copilot-home-'));
 	const sessionId = '3ee22c56-1111-2222-3333-444455556666';
 	const sessionDir = path.join(home, '.copilot', 'session-state', sessionId);
 	fs.mkdirSync(sessionDir, { recursive: true });

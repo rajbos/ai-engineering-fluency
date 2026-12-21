@@ -123,6 +123,23 @@ function legsRow(h: Harness, step: number): HTMLElement | null {
 }
 
 describe('Log Viewer tables (bundled webview in jsdom)', () => {
+	test('shows legacy-only token caveats for partition files, not runtime sessions', async () => {
+		for (const [file, legacy] of [
+			['C:\\Users\\synthetic\\.copilot\\jb\\session\\partition-0.jsonl', true],
+			['C:\\Users\\synthetic\\.copilot\\session-state\\session\\events.jsonl', false],
+			['C:\\Users\\synthetic\\.copilot\\session-store.db#session', false],
+		] as const) {
+			const data = buildLogData();
+			data.file = file;
+			data.editorName = 'JetBrains';
+			const h = await bootLogViewer(data);
+			try {
+				const notes = h.document.querySelectorAll('[title*="actual API counts are not stored"], [title*="Actual API token counts are not stored"]');
+				assert.equal(notes.length > 0, legacy, file);
+			} finally { h.close(); }
+		}
+	});
+
 	test('labels delegated instructions as automated rather than user-authored content', async () => {
 		const data = buildLogData();
 		data.turns[0].instructionSource = 'delegated';

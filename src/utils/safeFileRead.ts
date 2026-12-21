@@ -117,6 +117,11 @@ export async function readSmallMetadataFile(filePath: string, context: string, w
 			if (bytesRead === 0) { break; }
 			offset += bytesRead;
 		}
+		const after = await handle.stat();
+		if (metadataChanged(stat, after, offset)) {
+			warn(`[${context}] Copilot client metadata changed during reading.`);
+			return undefined;
+		}
 		return buffer.toString('utf8', 0, offset);
 	} catch (err) {
 		const code = (err as NodeJS.ErrnoException).code;
@@ -125,6 +130,16 @@ export async function readSmallMetadataFile(filePath: string, context: string, w
 	} finally {
 		if (handle) { await handle.close(); }
 	}
+}
+
+function metadataChanged(before: fs.Stats, after: fs.Stats, bytesRead: number): boolean {
+	return bytesRead !== before.size || after.size !== before.size || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs;
+}
+
+function syncMetadataChanged(fd: number, before: fs.Stats, bytesRead: number): boolean {
+	// This is only used by the synchronous reader; extension-host metadata reads are asynchronous.
+	// eslint-disable-next-line no-restricted-properties
+	return metadataChanged(before, fs.fstatSync(fd), bytesRead);
 }
 
 /** Whether a path resolves inside an OS temp directory (session data is never read from there). */
@@ -231,6 +246,10 @@ export function readTextFileWithSizeGuardSync(
 			const bytes = fs.readSync(fd, buffer, offset, buffer.length - offset, offset);
 			if (bytes === 0) { break; }
 			offset += bytes;
+		}
+		if (metadataWarning && syncMetadataChanged(fd, stat, offset)) {
+			metadataWarning(`[${context}] Copilot client metadata changed during reading.`);
+			return undefined;
 		}
 		return buffer.toString('utf8', 0, offset);
 	} catch (err) {
