@@ -172,10 +172,13 @@ export const DAILY_COLLECTION_FIRST_DAYS = 14;
  * days back. Without a reading, the last {@link DAILY_COLLECTION_FIRST_DAYS} days, as the CLI does.
  */
 export function dailyCollectionSinceDay(ledger: CreditLedger, today: string): string {
-	const earliest = daysBefore(today, DAILY_COLLECTION_MAX_DAYS - 1);
 	const last = lastReadingDay(ledger);
-	if (last === undefined) { return daysBefore(today, DAILY_COLLECTION_FIRST_DAYS - 1); }
-	return last < earliest ? earliest : (last > today ? today : last);
+	const lastMs = last === undefined ? NaN : Date.parse(`${last}T00:00:00Z`);
+	if (Number.isNaN(lastMs)) { return daysBefore(today, DAILY_COLLECTION_FIRST_DAYS - 1); }
+	// Rebuilt from today and a clamped day count, so the day the stored file names never reaches
+	// a request as text, and a malformed or future one cannot widen or skew the window.
+	const back = Math.round((Date.parse(`${today}T00:00:00Z`) - lastMs) / 86_400_000);
+	return daysBefore(today, Math.min(DAILY_COLLECTION_MAX_DAYS - 1, Math.max(0, back)));
 }
 
 /** The ledger file in the data directory. */
@@ -221,6 +224,35 @@ export const CREDIT_LEDGER_LOCK_STALE_MS = 30 * 60 * 1000;
 export const CREDIT_LEDGER_LOCK_HEARTBEAT_MS = 60 * 1000;
 
 /**
+ * Removes the lock at `lockPath` if it is stale; true when it was. The age is read from an open
+ * handle, and the lock is moved aside before it is deleted: if another run replaced it in the
+ * meantime, the moved file is not the one that was checked, and it is put back untouched.
+ */
+async function removeStaleLock(lockPath: string, now: () => number): Promise<boolean> {
+	let checked: fs.Stats;
+	try {
+		const existing = await fs.promises.open(lockPath, 'r');
+		try { checked = await existing.stat(); } finally { await existing.close(); }
+	} catch {
+		return true; // gone already: the caller tries to take it
+	}
+	if (now() - checked.mtimeMs < CREDIT_LEDGER_LOCK_STALE_MS) { return false; }
+	const aside = `${lockPath}.${process.pid}.${Date.now()}.stale`;
+	try {
+		await fs.promises.rename(lockPath, aside);
+	} catch {
+		return true; // another run removed it first
+	}
+	const moved = await fs.promises.stat(aside).catch(() => undefined);
+	if (moved && (moved.ino !== checked.ino || moved.mtimeMs !== checked.mtimeMs)) {
+		await fs.promises.rename(aside, lockPath).catch(() => undefined); // a fresh lock: give it back
+		return false;
+	}
+	await fs.promises.rm(aside, { force: true });
+	return true;
+}
+
+/**
  * Runs `fn` while holding `<ledger>.lock`, created exclusively. Resolves `{ locked: false }`
  * without running it when another run holds a lock that is not stale. A stale lock is removed.
  */
@@ -232,9 +264,7 @@ export async function withCreditLedgerLock<T>(filePath: string, fn: () => Promis
 		handle = await fs.promises.open(lockPath, 'wx');
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code !== 'EEXIST') { throw error; }
-		const stat = await fs.promises.stat(lockPath).catch(() => undefined);
-		if (stat && now() - stat.mtimeMs < CREDIT_LEDGER_LOCK_STALE_MS) { return { locked: false }; }
-		await fs.promises.rm(lockPath, { force: true });
+		if (!(await removeStaleLock(lockPath, now))) { return { locked: false }; }
 		try {
 			handle = await fs.promises.open(lockPath, 'wx');
 		} catch {

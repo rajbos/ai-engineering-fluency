@@ -46,6 +46,7 @@ test('dailyCollectionSinceDay reaches back to the last reading, at most 31 days,
 	assert.equal(dailyCollectionSinceDay(ledgerWithReadings('2026-10-01'), '2026-12-21'), '2026-11-21');
 	assert.equal(dailyCollectionSinceDay(emptyCreditLedger(), '2026-12-21'), '2026-12-08');
 	assert.equal(dailyCollectionSinceDay(ledgerWithReadings('2027-01-05'), '2026-12-21'), '2026-12-21', 'a reading from a skewed clock never moves the window past today');
+	assert.equal(dailyCollectionSinceDay(ledgerWithReadings('not-a-day'), '2026-12-21'), '2026-12-08', 'a malformed stored day is ignored');
 });
 
 test('loadCreditLedgerFile and saveCreditLedgerFile: missing is empty, unreadable throws, saves round-trip', async () => {
