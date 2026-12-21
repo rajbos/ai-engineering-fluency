@@ -13,11 +13,7 @@ function createHost(): SessionLogReaderHost {
 		findEcosystem: () => null,
 		warn: message => assert.fail(message),
 		getCachedSessionData: () => undefined,
-		usageStats: {
-			analyzeContextReferences: () => {},
-			isMcpTool: (name: string) => name.startsWith('mcp_'),
-			extractMcpServerName: () => 'GitHub',
-		},
+		usageStats: { extractMcpServerName: () => 'GitHub' },
 		getUsageAnalysisFromSessionCached: async () => undefined as never,
 		getSessionFileDetails: async file => ({ file, size: 1, modified: new Date(0).toISOString(), editorSource: 'VS Code', interactions: 0 }) as never,
 		isJsonlContent: () => false,

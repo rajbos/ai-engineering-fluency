@@ -1,12 +1,15 @@
 /**
- * Builds the chat turns the Session Log Viewer shows for VS Code Copilot Chat sessions:
- * the delta-based JSONL format and the older single-object JSON format. Editor-neutral, so the
- * extension and the CLI build the same turns from the same session file.
+ * Builds the chat turns the Session Log Viewer shows for VS Code Copilot Chat sessions (the
+ * delta-based JSONL format and the older single-object JSON format) and for Copilot CLI and
+ * JetBrains event JSONL sessions. Editor-neutral, so the extension and the CLI build the same
+ * turns from the same session file.
  *
- * Copilot CLI JSONL turns are still built in the extension (`sessionLogReader.ts`); other
- * ecosystems build their turns in their own adapter (`IEcosystemAdapter.buildTurns`).
+ * Other ecosystems build their turns in their own adapter (`IEcosystemAdapter.buildTurns`).
  */
-import { analyzeRequestContext } from './contextReferences';
+import { isJetBrainsSessionPath } from './adapters/adapterPredicates';
+import { analyzeContextReferences, analyzeRequestContext } from './contextReferences';
+import { isCopilotFusionAutoSession, resolveCopilotRouterModel } from './hydrafusion';
+import { detectJetBrainsModelHintFromContent } from './jetbrains';
 import {
 	buildReasoningEffortTimeline,
 	createEmptyContextRefs,
@@ -247,4 +250,214 @@ function resolveToolInvocationName(item: TurnResponseItem): string {
 function formatToolResult(result: unknown): string | undefined {
 	if (!result) { return undefined; }
 	return typeof result === 'string' ? result : JSON.stringify(result);
+}
+
+/** One event line of a Copilot CLI (or JetBrains) JSONL session. */
+interface CliEventRaw {
+	type?: string;
+	timestamp?: string | number;
+	model?: string;
+	toolName?: string;
+	data?: {
+		selectedModel?: string;
+		model?: string;
+		newModel?: string;
+		reasoningEffort?: string;
+		content?: string;
+		parentToolCallId?: string;
+		toolCallId?: string;
+		toolName?: string;
+		mcpServer?: string;
+		arguments?: unknown;
+		output?: string;
+	};
+}
+
+/** A CLI event whose `data.content` is a non-empty string. */
+type CliContentEvent = CliEventRaw & { data: NonNullable<CliEventRaw['data']> & { content: string } };
+
+function hasCliContent(event: CliEventRaw): event is CliContentEvent {
+	return !!event.data?.content;
+}
+
+type ViewerToolCall = ChatTurn['toolCalls'][number];
+/** A CLI tool call while turns are built: `_callId` pairs it with its sub-agent output. */
+type CliToolCall = ViewerToolCall & { _callId?: string };
+type CliModelRef = { value: string; fusionAuto: boolean };
+type CliEffortRef = { value: string | undefined };
+
+/** The tools the Copilot CLI uses to start and drive sub-agents. */
+const CLI_SUB_AGENT_TOOLS = new Set(['task', 'read_agent', 'write_agent', 'list_agents']);
+
+/**
+ * The turns of a Copilot CLI (or JetBrains) JSONL session, one per `user.message` event, and the
+ * number of `subagent.started` events (undefined when there are none). Malformed lines are skipped.
+ */
+export function buildCliJsonlTurns(lines: string[], sessionFile: string, fileContent: string, deps: SessionLogTurnDeps): { turns: ChatTurn[]; subAgentsStarted: number | undefined } {
+	const turns: ChatTurn[] = [];
+	let subAgentsStarted: number | undefined;
+	const isJetBrainsFile = isJetBrainsSessionPath(sessionFile);
+	const jetBrainsModelHint: string | null = isJetBrainsFile ? detectJetBrainsModelHintFromContent(fileContent) : null;
+	const defaultModel = isJetBrainsFile ? (jetBrainsModelHint || 'unknown') : 'unknown';
+
+	const fusionAuto = isCopilotFusionAutoSession(lines);
+	const modelRef: CliModelRef = { value: resolveCopilotRouterModel(detectCliSessionModel(lines, isJetBrainsFile, jetBrainsModelHint, defaultModel), fusionAuto), fusionAuto };
+	const effortRef: CliEffortRef = { value: undefined };
+
+	const subAgentOutputTokenMap = new Map<string, number>();
+	let turnNumber = 0;
+
+	for (const line of lines) {
+		try {
+			const event = JSON.parse(line) as CliEventRaw;
+			const result = processCliEventForTurns(event, turns, modelRef, effortRef, isJetBrainsFile, jetBrainsModelHint, turnNumber, subAgentOutputTokenMap, deps);
+			if (result.turnAdded) { turnNumber++; }
+			if (result.subAgentStarted) { subAgentsStarted = (subAgentsStarted ?? 0) + 1; }
+		} catch { /* skip malformed */ }
+	}
+
+	attachSubAgentTokens(turns, subAgentOutputTokenMap, modelRef.value, deps);
+	return { turns, subAgentsStarted };
+}
+
+function detectCliSessionModel(lines: string[], isJetBrainsFile: boolean, jetBrainsModelHint: string | null, defaultModel: string): string {
+	if (isJetBrainsFile && jetBrainsModelHint) { return jetBrainsModelHint; }
+	for (const line of lines) {
+		try {
+			const model = pickModelFromCliEvent(JSON.parse(line) as CliEventRaw);
+			if (model) { return model; }
+		} catch { /* skip */ }
+	}
+	return defaultModel;
+}
+
+function pickModelFromCliEvent(ev: CliEventRaw): string | null {
+	if (ev.type === 'session.start' && ev.data) {
+		return ev.data.selectedModel || ev.data.model || null;
+	}
+	if (ev.type === 'session.model_change') { return ev.data?.newModel || null; }
+	const modelEventTypes: (string | undefined)[] = ['assistant.message', 'tool.execution_complete', 'assistant.turn_start'];
+	if (modelEventTypes.includes(ev.type)) { return ev.data?.model || null; }
+	return null;
+}
+
+function processCliEventForTurns(event: CliEventRaw, turns: ChatTurn[], modelRef: CliModelRef, effortRef: CliEffortRef, isJetBrainsFile: boolean, jetBrainsModelHint: string | null, turnNumber: number, subAgentOutputTokenMap: Map<string, number>, deps: SessionLogTurnDeps): { turnAdded: boolean; subAgentStarted: boolean } {
+	const subAgentStarted = event.type === 'subagent.started';
+	let turnAdded = false;
+	if (event.type === 'session.model_change') { updateCliSessionRefs(event, modelRef, effortRef); }
+	if (event.type === 'user.message' && hasCliContent(event)) {
+		turns.push(buildCliUserTurn(event, turnNumber + 1, modelRef.value, isJetBrainsFile, jetBrainsModelHint, effortRef.value, deps));
+		turnAdded = true;
+	}
+	if (event.type === 'assistant.message' && hasCliContent(event)) {
+		updateCliAssistantTurn(event, turns, modelRef.value, subAgentOutputTokenMap, deps);
+	}
+	if (isCliToolEvent(event) && turns.length > 0) { addCliToolCall(event, turns[turns.length - 1], isJetBrainsFile, deps); }
+	if (event.type === 'mcp.tool.call' || event.data?.mcpServer) { handleCliMcpEvent(event, turns); }
+	return { turnAdded, subAgentStarted };
+}
+
+function handleCliMcpEvent(event: CliEventRaw, turns: ChatTurn[]): void {
+	if (turns.length === 0) { return; }
+	turns[turns.length - 1].mcpTools.push({ server: event.data?.mcpServer || 'unknown', tool: event.data?.toolName || event.toolName || 'unknown' });
+}
+
+function updateCliSessionRefs(event: CliEventRaw, modelRef: CliModelRef, effortRef: CliEffortRef): void {
+	if (typeof event.data?.newModel === 'string') { modelRef.value = resolveCopilotRouterModel(event.data.newModel, modelRef.fusionAuto); }
+	if (typeof event.data?.reasoningEffort === 'string') { effortRef.value = event.data.reasoningEffort; }
+}
+
+function isCliToolEvent(event: CliEventRaw): boolean {
+	return (event.type === 'tool.call' || event.type === 'tool.result' || event.type === 'tool.execution_start') && !event.data?.parentToolCallId;
+}
+
+function buildCliUserTurn(event: CliContentEvent, turnNumber: number, cliSessionModel: string, isJetBrainsFile: boolean, jetBrainsModelHint: string | null, cliSessionEffort: string | undefined, deps: SessionLogTurnDeps): ChatTurn {
+	const contextRefs = createEmptyContextRefs();
+	const userMessage = event.data.content;
+	analyzeContextReferences(userMessage, contextRefs);
+	const turnModel = resolveCliTurnModel(event, cliSessionModel, isJetBrainsFile, jetBrainsModelHint, turnNumber);
+	const turnEffort = typeof event.data?.reasoningEffort === 'string' ? event.data.reasoningEffort : cliSessionEffort;
+	return {
+		turnNumber, timestamp: event.timestamp ? new Date(event.timestamp).toISOString() : null,
+		mode: isJetBrainsFile ? 'ask' : 'cli', userMessage, assistantResponse: '', model: turnModel,
+		toolCalls: [], contextReferences: contextRefs, mcpTools: [],
+		inputTokensEstimate: deps.estimateTokens(userMessage, turnModel),
+		outputTokensEstimate: 0, thinkingTokensEstimate: 0, thinkingEffort: turnEffort
+	};
+}
+
+/**
+ * A CLI turn's model: the event's own, else the session's. JetBrains files carry no per-turn model,
+ * so the first turn shows the content hint marked as a guess (`model?`) and later turns `?`.
+ */
+function resolveCliTurnModel(event: CliEventRaw, cliSessionModel: string, isJetBrainsFile: boolean, jetBrainsModelHint: string | null, turnNumber: number): string {
+	if (!isJetBrainsFile) { return event.model || event.data?.model || cliSessionModel; }
+	if (turnNumber !== 1) { return '?'; }
+	return jetBrainsModelHint && jetBrainsModelHint !== 'unknown' ? `${jetBrainsModelHint}?` : '?';
+}
+
+function updateCliAssistantTurn(event: CliContentEvent, turns: ChatTurn[], cliSessionModel: string, subAgentOutputTokenMap: Map<string, number>, deps: SessionLogTurnDeps): void {
+	if (event.data.parentToolCallId) {
+		const prev = subAgentOutputTokenMap.get(event.data.parentToolCallId) ?? 0;
+		subAgentOutputTokenMap.set(event.data.parentToolCallId, prev + deps.estimateTokens(event.data.content, cliSessionModel));
+	} else if (turns.length > 0) {
+		const lastTurn = turns[turns.length - 1];
+		if (typeof event.data.model === 'string') { lastTurn.model = event.data.model; }
+		lastTurn.assistantResponse += event.data.content;
+		lastTurn.outputTokensEstimate = deps.estimateTokens(lastTurn.assistantResponse, lastTurn.model || cliSessionModel);
+	}
+}
+
+function addCliToolCall(event: CliEventRaw, lastTurn: ChatTurn, isJetBrainsFile: boolean, deps: SessionLogTurnDeps): void {
+	const toolName = event.data?.toolName || event.toolName || 'unknown';
+	const isSubAgent = CLI_SUB_AGENT_TOOLS.has(toolName);
+	if (isJetBrainsFile && event.type === 'tool.execution_start') { lastTurn.mode = 'agent'; }
+	if (isMcpTool(toolName)) {
+		lastTurn.mcpTools.push({ server: deps.extractMcpServerName(toolName), tool: toolName });
+	} else if (isSubAgent) {
+		addSubAgentToolCall(event, lastTurn, toolName);
+	} else {
+		addRegularToolCall(event, lastTurn, toolName);
+	}
+}
+
+function addSubAgentToolCall(event: CliEventRaw, lastTurn: ChatTurn, toolName: string): void {
+	const entry: CliToolCall = { toolName, arguments: event.data?.arguments ? JSON.stringify(event.data.arguments) : undefined, result: undefined, isSubAgent: true };
+	if (event.data?.toolCallId) { entry._callId = event.data.toolCallId; }
+	lastTurn.toolCalls.push(entry);
+}
+
+/** A tool call, unless one with the same `toolCallId` is already on the turn (start and result pair by id). */
+function addRegularToolCall(event: CliEventRaw, lastTurn: ChatTurn, toolName: string): void {
+	const callId = event.data?.toolCallId;
+	if (callId && (lastTurn.toolCalls as CliToolCall[]).some(tc => tc._callId === callId)) { return; }
+	const tc: CliToolCall = {
+		toolName,
+		arguments: event.type !== 'tool.result' ? JSON.stringify(event.data?.arguments || {}) : undefined,
+		result: event.type === 'tool.result' ? event.data?.output : undefined
+	};
+	if (callId) { tc._callId = callId; }
+	lastTurn.toolCalls.push(tc);
+}
+
+function attachSubAgentTokens(turns: ChatTurn[], subAgentOutputTokenMap: Map<string, number>, cliSessionModel: string, deps: SessionLogTurnDeps): void {
+	if (subAgentOutputTokenMap.size === 0) { return; }
+	for (const turn of turns) {
+		for (const tc of turn.toolCalls as CliToolCall[]) {
+			if (!tc.isSubAgent || !tc._callId) { continue; }
+			const outputTokens = subAgentOutputTokenMap.get(tc._callId) ?? 0;
+			const inputTokens = computeSubAgentInputTokens(tc, cliSessionModel, deps);
+			if (outputTokens > 0 || inputTokens > 0) { tc.subAgentTokens = { input: inputTokens, output: outputTokens }; }
+		}
+	}
+}
+
+/** A sub-agent call's input tokens: its `prompt` argument, else the whole argument string. */
+function computeSubAgentInputTokens(tc: ViewerToolCall, model: string, deps: SessionLogTurnDeps): number {
+	if (!tc.arguments) { return 0; }
+	try {
+		const args = JSON.parse(tc.arguments) as { prompt?: unknown } | null;
+		const prompt = typeof args?.prompt === 'string' ? args.prompt : tc.arguments;
+		return deps.estimateTokens(prompt, model);
+	} catch { return deps.estimateTokens(tc.arguments, model); }
 }

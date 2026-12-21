@@ -83,7 +83,6 @@ import type {
 	WorkspaceCustomizationMatrix,
 } from '../../../src/types';
 import {
-	analyzeContextReferences as _analyzeContextReferences,
 	analyzeRequestContext as _analyzeRequestContext,
 	mergeSessionSpend as _mergeSessionSpend,
 	mergeUsageAnalysis as _mergeUsageAnalysis,
@@ -1663,12 +1662,5 @@ export class UsageStatsService {
 	 */
 	analyzeRequestContext(request: any, refs: ContextReferenceUsage): void {
 		return _analyzeRequestContext(request, refs);
-	}
-
-	/**
-	 * Analyze text for context references like #file, #selection, @workspace
-	 */
-	analyzeContextReferences(text: string, refs: ContextReferenceUsage): void {
-		return _analyzeContextReferences(text, refs);
 	}
 }
