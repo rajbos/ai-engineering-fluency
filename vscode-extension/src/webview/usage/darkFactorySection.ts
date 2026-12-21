@@ -232,6 +232,7 @@ function buildTableHeadHtml(): string {
 
 /** One cell per column of {@link TABLE_COLUMNS}; an empty count reads as a dash. */
 function buildRowCellsHtml(repo: DarkFactoryRepoReport, nextStage: DarkFactoryStageResult | undefined): string {
+	// i18n-exempt: punctuation for an empty table cell, not text
 	const dash = '<span class="df-none">&ndash;</span>';
 	const count = (value: number, modifier: string, title: string) => value > 0
 		? `<span class="${modifier}" title="${escapeHtml(title)}">${value}</span>`
