@@ -84,7 +84,6 @@ import { computeSessionFileDetails as _computeSessionFileDetails } from './analy
 import {
   estimateTokensFromText as _estimateTokensFromText,
   estimateTokensFromJsonlSession as _estimateTokensFromJsonlSession,
-  extractPerRequestUsageFromRawLines as _extractPerRequestUsageFromRawLines,
   getModelFromRequest as _getModelFromRequest,
   isJsonlContent as _isJsonlContent,
   isUuidPointerFile as _isUuidPointerFile,
@@ -120,7 +119,6 @@ import {
 
 // --- Workspace helpers ---
 import {
-  getModeType as _getModeType,
   getEditorTypeFromPath as _getEditorTypeFromPath,
   getEditorNameFromRoot as _getEditorNameFromRoot,
   getRepoDisplayName as _getRepoDisplayName,
@@ -535,14 +533,6 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	 * Determine the editor type from a session file path
 	 * Returns: 'VS Code', 'VS Code Insiders', 'VSCodium', 'Cursor', 'Copilot CLI', or 'Unknown'
 	 */
-	/**
-	 * Detect the actual mode type from inputState.mode object.
-	 * Returns 'ask', 'agent', 'plan', or 'customAgent'.
-	 */
-	getModeType(mode: any): 'ask' | 'agent' | 'plan' | 'customAgent' {
-		return _getModeType(mode);
-	}
-
 	/**
 	 * Extract custom agent name from a file:// URI pointing to a .agent.md file.
 	 * Returns the filename without the .agent.md extension.
@@ -2128,10 +2118,6 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 
 	private estimateTokensFromJsonlSession(fileContent: string, exactUsage?: Awaited<ReturnType<typeof getCopilotCliExactUsage>>): { tokens: number; thinkingTokens: number; actualTokens: number; cacheReadTokens: number; copilotNanoAiu: number; truncationCount?: number; messagesRemovedByTruncation?: number; compactionCount?: number; maxRequestInputTokens?: number; contextTier?: string } {
 		return _estimateTokensFromJsonlSession(fileContent, exactUsage);
-	}
-
-	extractPerRequestUsageFromRawLines(lines: string[]): Map<number, { promptTokens: number; outputTokens: number }> {
-		return _extractPerRequestUsageFromRawLines(lines);
 	}
 
 

@@ -53,7 +53,7 @@
 			"vscode-extension/src/backend/settings.ts": 1,
 			"vscode-extension/src/backend/teamServerConfigPanel.ts": 1,
 			"vscode-extension/src/commands/backendSetup.ts": 3,
-			"vscode-extension/src/extension.ts": 8,
+			"vscode-extension/src/extension.ts": 7,
 			"vscode-extension/src/githubPrService.ts": 7,
 			"vscode-extension/src/panels/chartPanel.ts": 1,
 			"vscode-extension/src/panels/dashboardPanel.ts": 58,
