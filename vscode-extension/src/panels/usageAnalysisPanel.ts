@@ -44,6 +44,7 @@ import { t as l10nT } from '../l10n';
 import type { DiagnosticsPanel } from './diagnosticsPanel';
 import type { UsageStatsService } from '../services/usageStatsService';
 import type { StatsRefresher } from '../services/statsRefresher';
+import { CreditLedgerViewCache } from '../creditLedgerFile';
 
 const l10n = { t: l10nT };
 
@@ -102,8 +103,17 @@ export class UsageAnalysisPanel {
 		(error) => this.host.warn(`Usage Analysis message delivery failed: ${error}`),
 	);
 	pendingAnalysisNavigation: { tab: UsageAnalysisTab; anchor?: string; sessionsPreset?: SessionsTabPreset } | undefined;
+	/** The CLI's gap ledger for the Billing tab, read in the background; a change re-posts the stats. */
+	private readonly creditLedger = new CreditLedgerViewCache(() => this.repostAnalysisStats());
 
 	constructor(private readonly host: UsageAnalysisPanelHost) {}
+
+	/** Sends the open panel the current stats again, so host-only fields that changed (the ledger) show without a recalculation. */
+	private repostAnalysisStats(): void {
+		const panel = this.host.panels.analysis;
+		const stats = this.host.currentUsageAnalysisStats;
+		if (panel && stats) { void panel.webview.postMessage({ command: 'updateStats', data: this._buildAnalysisUpdateData(stats) }); }
+	}
 
 	async updateAnalysisPanelIfOpen(silent: boolean, preloaded?: SessionFilePreload[], originGeneration?: number): Promise<void> {
 		if (!this.host.panels.analysis) { return; }
@@ -439,6 +449,7 @@ export class UsageAnalysisPanel {
 			accountBudgets: this.host.github._accountBudgets,
 			monthBillingGroupCosts: this.host.currentDetailedStats?.month.billingGroupCosts ?? null,
 			monthCloudAgentCostUsd: this.host.currentDetailedStats?.month.cloudAgentCostUsd ?? null,
+			creditLedger: this.creditLedger.current(),
 		};
 	}
 

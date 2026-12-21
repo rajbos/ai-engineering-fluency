@@ -6,6 +6,8 @@ All notable changes to the CLI (@rajbos/ai-engineering-fluency) will be document
 
 ### Features
 - New `credit-ledger` command: run it once a day to record the gap between the AI Credits the Copilot quota reports and what this machine's session logs account for. Each day sits beside your pull requests and the AI runs on GitHub per repository: Copilot code review, the code-scanning AI agents, AI security scans (with the credits each scan prints in its log), code quality, the cloud agent, and workflows that run the Copilot CLI with your token. Saved in `~/.ai-engineering-fluency/credit-ledger.json`, with `--csv` and `--json` export
+- `credit-ledger` reads what each agent session on your repositories' pull requests cost, from the agent task it belongs to: Copilot code review above all, which is most of what the quota reports beyond this machine. Each day now shows the reported part of the gap and the unexplained rest, per repository too, and in the CSV (`agent_credits`, `unexplained_credits`). Rate-limited requests are retried, and a repository whose credits cannot be read keeps the stored ones
+- `credit-ledger` holds a lock file while it updates the ledger, shared with the VS Code extension's new daily collection, so two runs never overwrite each other; a run that finds the lock held says so and exits
 - `efficiency --json` prints the Efficiency view payload (cost and behavior per model, editor and week), built by the same shared code as the VS Code extension. The Visual Studio extension uses it for its new Efficiency view
 
 ### Bug Fixes

@@ -100,6 +100,8 @@ jobs:
               # The screenshot-comment publisher: ui-checks unit-tests it, and
               # ui-checks-comment.yml runs it from the default branch.
               - '.github/workflows/scripts/visual-diff-comment*'
+              # The usage block pr-risk-review prints: ui-checks unit-tests it.
+              - '.github/workflows/scripts/copilot-usage-block*'
             # Gates test-coverage-check only: the production-source trees that
             # check-test-coverage.sh's is_source_file() recognises. cli/src is
             # here and NOT in ci-relevant, because the coverage guard must see
@@ -734,6 +736,9 @@ jobs:
 
     - name: Test screenshot comment rendering
       run: node --test .github/workflows/scripts/visual-diff-comment.test.js .github/skills/visual-view-diff/lib/report.test.js .github/skills/visual-view-diff/lib/steps.test.js
+
+    - name: Test the Copilot usage block script
+      run: node --test .github/workflows/scripts/copilot-usage-block.test.mjs
 
     - name: Install dependencies
       if: needs.check-changes.outputs.ci-relevant == 'true' || needs.check-changes.outputs.desktop-relevant == 'true'

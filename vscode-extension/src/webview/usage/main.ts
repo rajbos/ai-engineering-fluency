@@ -70,6 +70,7 @@ import { shouldListAccountBudgets } from '../../githubAccountBudgets';
 import { applyBillingFields, sanitizeAccountBudgets, sanitizeCopilotApiBalance, type AccountBudgetView, type CopilotApiBalance } from './billingStatsSanitizer';
 import { accountBudgetsHtml } from '../shared/accountBudgets';
 import { BILLING_DETAILS_BUTTON_ID, billingDetailsLinkHtml, billingOtherSessionsCostUsd, billingTabBodyHtml } from './billingCoverage';
+import { creditLedgerSectionHtml, isCreditLedgerMonthChoice, showCreditLedgerMonth, type CreditLedgerMonthChoice, type CreditLedgerView } from './creditLedgerSection';
 import { githubConnectionBarHtml, installGitHubConnectionBarHandlers, updateGitHubConnectionBars } from '../shared/githubConnectionBar';
 import { type GitHubConnectionState, sanitizeGitHubConnectionState } from '../../githubConnectionState';
 import { type ContextRefRow } from './contextRefRows';
@@ -252,6 +253,8 @@ type UsageAnalysisStats = {
 	monthBillingGroupCosts?: Record<string, number> | null;
 	/** Part of this month's GitHub Copilot cost (in `monthBillingGroupCosts`) that came from cloud-agent tasks. */
 	monthCloudAgentCostUsd?: number | null;
+	/** The CLI's daily AI Credit gap ledger, when one is stored (extension host only). */
+	creditLedger?: CreditLedgerView | null;
 	/**
 	 * How many Claude Desktop sessions have a transcript this machine can actually read. Drives the
 	 * note explaining why Claude Desktop's own session list is longer than this table. Null/absent
@@ -394,7 +397,7 @@ type InitialUsageData = UsageAnalysisStats & { customizationMatrix?: WorkspaceCu
  *  - every shared field's value, as the builder types it, is accepted by this view's type.
  */
 /** Fields this view reads that hosts add on top of the shared payload (extension-only today). */
-type UsageHostExtraField = 'serverMemoriesAnalysis' | 'sessionColumnSettings' | 'copilotApiBalance' | 'accountBudgets' | 'monthBillingGroupCosts' | 'monthCloudAgentCostUsd' | 'optimizationBacklog' | 'statsLoading';
+type UsageHostExtraField = 'serverMemoriesAnalysis' | 'sessionColumnSettings' | 'copilotApiBalance' | 'accountBudgets' | 'monthBillingGroupCosts' | 'monthCloudAgentCostUsd' | 'creditLedger' | 'optimizationBacklog' | 'statsLoading';
 type UsageFieldsMissingFromView = Exclude<keyof UsageAnalysisViewData, keyof UsageAnalysisStats>;
 type UsageFieldsNotFromBuilder = Exclude<keyof UsageAnalysisStats, keyof UsageAnalysisViewData | UsageHostExtraField>;
 type UsageFieldsWithIncompatibleTypes = {
@@ -2357,6 +2360,25 @@ function reportTabOpened(tab: string): void {
  * request to revalidate, not a guarantee of an immediate API call.
  */
 let githubActivityRefreshWired = false;
+
+/** The Billing tab ledger's month; kept across re-renders, which happen on every stats update. */
+let creditLedgerMonth: CreditLedgerMonthChoice = 'current';
+let creditLedgerMonthWired = false;
+
+/** Wires the ledger's current/previous month switch once, by delegation, so re-renders keep it. */
+function wireCreditLedgerMonthToggle(): void {
+	if (creditLedgerMonthWired) { return; }
+	creditLedgerMonthWired = true;
+	document.addEventListener('click', (event) => {
+		const target = event.target;
+		if (!(target instanceof Element)) { return; }
+		const choice = target.closest<HTMLElement>('[data-ledger-month]')?.dataset.ledgerMonth;
+		if (!isCreditLedgerMonthChoice(choice)) { return; }
+		creditLedgerMonth = choice;
+		const card = document.getElementById('credit-ledger');
+		if (card) { showCreditLedgerMonth(card, choice); }
+	});
+}
 
 function wireGitHubActivityRefresh(): void {
 	// renderLayout() runs again on every stats update, so without this guard each rerender would
@@ -4520,6 +4542,7 @@ function buildBillingComparisonSectionHtml(stats: UsageAnalysisStats): string {
 			${apiHtml}
 			<div id="account-budgets">${accountsHtml}</div>
 			${deltaHtml}
+			${creditLedgerSectionHtml(stats.creditLedger, creditLedgerMonth)}
 			${billingDetailsLinkHtml()}
 		</div>`;
 }
@@ -5306,6 +5329,7 @@ function _wireRenderedLayout(stats: UsageAnalysisStats): void {
 	currentInsights = stats.insights ?? [];
 	setupTabs();
 	wireGitHubActivityRefresh();
+	wireCreditLedgerMonthToggle();
 	darkFactoryTab.attach();
 	setupModelEfficiencySection();
 	setupContextRefSection();

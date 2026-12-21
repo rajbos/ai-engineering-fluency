@@ -2,8 +2,14 @@
  * GitHub reads for the AI Credit gap ledger (creditLedger.ts): the Copilot quota, the user's
  * pull requests, and the runs of AI-Credit-consuming workflows per repository.
  *
- * Every request goes to the GitHub REST API with the caller's token; nothing is written to
+ * Every request goes to the GitHub REST API, or for agent sessions to the Copilot API GitHub's own
+ * clients use for them (api.githubcopilot.com), with the caller's token; nothing is written to
  * GitHub. `fetchFn` is injected so tests never reach the network.
+ *
+ * Where exact cost comes from: an agent session on a pull request (Copilot code review, the
+ * code-scanning AI agents, the cloud agent) belongs to an agent task, and the task reports each
+ * session's `usage` in AI Credits. Review tasks do not show up in the task listings, so they are
+ * found per pull request instead (`fetchRepoAgentCredits`).
  *
  * What counts as an AI run:
  * - GitHub's own agent workflows, which show up in the Actions API with a `dynamic/...` path
@@ -26,6 +32,8 @@ import {
 import { toLocalDayKey } from './utils/dayKeys';
 
 export const GITHUB_API_BASE = 'https://api.github.com';
+/** The Copilot API, which serves agent sessions by pull request and the tasks they belong to. */
+export const COPILOT_API_BASE = 'https://api.githubcopilot.com';
 const USER_AGENT = 'ai-engineering-fluency';
 const DEFAULT_TIMEOUT_MS = 30_000;
 /** Pages of 100 read per listing at most, so one busy repository cannot run the command for ages. */
@@ -35,8 +43,45 @@ export interface GithubDeps {
 	token: string;
 	fetchFn?: typeof fetch;
 	apiBase?: string;
+	copilotApiBase?: string;
 	timeoutMs?: number;
+	/** Waits between retries; injected so tests do not sleep. */
+	sleepFn?: (ms: number) => Promise<void>;
 }
+
+/** Retries after a rate limit (429) or a server error before a request gives up. */
+const MAX_RETRIES = 4;
+/** Longest wait honoured from a `Retry-After` header. */
+const MAX_RETRY_WAIT_MS = 60_000;
+
+/**
+ * Whether a failed response is worth retrying: a rate limit (429, or a 403 that GitHub marks as
+ * a secondary or exhausted rate limit with `Retry-After` or `X-RateLimit-Remaining: 0`) or a
+ * server error. A plain 403 is a permission problem and is not retried.
+ */
+export function isRetryableResponse(response: Pick<Response, 'status' | 'headers'>): boolean {
+	const { status, headers } = response;
+	if (status === 403) { return headers.get('retry-after') !== null || headers.get('x-ratelimit-remaining') === '0'; }
+	return status === 429 || status === 502 || status === 503 || status === 504;
+}
+
+/**
+ * How long to wait before retry `attempt` (0-based): `Retry-After` when given, else until
+ * `X-RateLimit-Reset` when the limit is used up, else 2, 4, 8, 16 seconds. At most a minute.
+ */
+export function retryDelayMs(response: Pick<Response, 'headers'>, attempt: number, now: number = Date.now()): number {
+	const header = Number(response.headers.get('retry-after'));
+	let ms = 2000 * 2 ** attempt;
+	if (Number.isFinite(header) && header > 0) {
+		ms = header * 1000;
+	} else if (response.headers.get('x-ratelimit-remaining') === '0') {
+		const reset = Number(response.headers.get('x-ratelimit-reset'));
+		if (Number.isFinite(reset) && reset * 1000 > now) { ms = reset * 1000 - now; }
+	}
+	return Math.min(ms, MAX_RETRY_WAIT_MS);
+}
+
+const defaultSleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
 /** A request that failed; the message never carries the token. */
 export class GithubRequestError extends Error {
@@ -47,26 +92,39 @@ function redact(text: string, token: string): string {
 	return token ? text.split(token).join('[REDACTED]') : text;
 }
 
-async function request(deps: GithubDeps, path: string, accept = 'application/vnd.github+json'): Promise<Response> {
-	const fetchFn = deps.fetchFn ?? fetch;
-	const url = `${deps.apiBase ?? GITHUB_API_BASE}${path}`;
-	let response: Response;
+function requestHeaders(deps: GithubDeps, accept: string, copilotApi: boolean): Record<string, string> {
+	const headers: Record<string, string> = { Authorization: `Bearer ${deps.token}`, Accept: accept, 'User-Agent': USER_AGENT };
+	// The Copilot API rejects the REST API's version header.
+	if (!copilotApi) { headers['X-GitHub-Api-Version'] = '2022-11-28'; }
+	return headers;
+}
+
+async function fetchOnce(deps: GithubDeps, url: string, path: string, headers: Record<string, string>): Promise<Response> {
 	try {
-		response = await fetchFn(url, {
-			headers: { Authorization: `Bearer ${deps.token}`, Accept: accept, 'User-Agent': USER_AGENT, 'X-GitHub-Api-Version': '2022-11-28' },
+		return await (deps.fetchFn ?? fetch)(url, {
+			headers,
 			signal: typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(deps.timeoutMs ?? DEFAULT_TIMEOUT_MS) : undefined,
 		});
 	} catch (error) {
 		throw new GithubRequestError(`GET ${path} failed: ${redact(error instanceof Error ? error.message : String(error), deps.token)}`);
 	}
-	if (!response.ok) {
-		throw new GithubRequestError(`GET ${path}: HTTP ${response.status}`, response.status);
-	}
-	return response;
 }
 
-async function getJson(deps: GithubDeps, path: string): Promise<unknown> {
-	const response = await request(deps, path);
+async function request(deps: GithubDeps, path: string, accept = 'application/vnd.github+json', copilotApi = false): Promise<Response> {
+	const url = `${copilotApi ? deps.copilotApiBase ?? COPILOT_API_BASE : deps.apiBase ?? GITHUB_API_BASE}${path}`;
+	const headers = requestHeaders(deps, accept, copilotApi);
+	for (let attempt = 0; ; attempt++) {
+		const response = await fetchOnce(deps, url, path, headers);
+		if (response.ok) { return response; }
+		if (!isRetryableResponse(response) || attempt >= MAX_RETRIES) {
+			throw new GithubRequestError(`GET ${path}: HTTP ${response.status}`, response.status);
+		}
+		await (deps.sleepFn ?? defaultSleep)(retryDelayMs(response, attempt));
+	}
+}
+
+async function getJson(deps: GithubDeps, path: string, copilotApi = false): Promise<unknown> {
+	const response = await request(deps, path, copilotApi ? 'application/json' : 'application/vnd.github+json', copilotApi);
 	try {
 		return await response.json();
 	} catch (error) {
@@ -194,6 +252,43 @@ async function fetchRunsSince(deps: GithubDeps, repo: string, workflowId: number
 	});
 }
 
+/** One run of a workflow, as `fetchWorkflowRunsBetween` lists it. */
+export interface WorkflowRunInfo {
+	runId: number;
+	/** UTC day the run was created. */
+	day: string;
+	createdAt: string;
+	conclusion: string | null;
+	event: string;
+	title: string;
+	/** The pull request the run belongs to, when GitHub links one (not for fork PRs). */
+	pullRequest: number | null;
+	url: string;
+}
+
+/**
+ * Every run of one workflow (by file name, e.g. `pr-risk-review.yml`) created between two UTC
+ * days, inclusive, newest first.
+ */
+export async function fetchWorkflowRunsBetween(deps: GithubDeps, repo: string, workflowFile: string, fromDay: string, toDay: string): Promise<WorkflowRunInfo[]> {
+	const created = encodeURIComponent(`${fromDay}..${toDay}`);
+	return readPages(deps, `/repos/${repo}/actions/workflows/${encodeURIComponent(workflowFile)}/runs?created=${created}`, 'workflow_runs', (r) => {
+		const createdAt = apiDate(r.created_at);
+		if (typeof r.id !== 'number' || !createdAt) { return null; }
+		const pulls = Array.isArray(r.pull_requests) ? r.pull_requests.filter(isRecord) : [];
+		return {
+			runId: r.id,
+			day: createdAt.toISOString().slice(0, 10),
+			createdAt: createdAt.toISOString(),
+			conclusion: typeof r.conclusion === 'string' ? r.conclusion : null,
+			event: typeof r.event === 'string' ? r.event : '',
+			title: typeof r.display_title === 'string' ? r.display_title : '',
+			pullRequest: pulls.length > 0 && typeof pulls[0].number === 'number' ? pulls[0].number : null,
+			url: typeof r.html_url === 'string' ? r.html_url : '',
+		};
+	});
+}
+
 /** File names of the repository's active workflows that spend Copilot credits, plus `extraWorkflows`. */
 async function detectOwnSpenders(deps: GithubDeps, repo: string, workflows: readonly WorkflowInfo[], extraWorkflows: readonly string[]): Promise<Set<string>> {
 	const spenders = new Set(extraWorkflows);
@@ -226,8 +321,8 @@ export async function fetchRepoAiRuns(deps: GithubDeps, repo: string, sinceDay: 
 	return runs;
 }
 
-/** Folds PRs and runs into per-day activity for one repository, for days on or after `sinceDay`. */
-export function buildRepoDays(repo: string, prs: ReadonlyArray<{ repo: string; day: string }>, runs: readonly AiRun[], sinceDay: string): Record<string, RepoDayActivity> {
+/** Folds PRs, runs and agent-session credits into per-day activity for one repository, for days on or after `sinceDay`. */
+export function buildRepoDays(repo: string, prs: ReadonlyArray<{ repo: string; day: string }>, runs: readonly AiRun[], sinceDay: string, agentCredits: readonly AgentCredit[] = []): Record<string, RepoDayActivity> {
 	const days: Record<string, RepoDayActivity> = {};
 	const day = (key: string): RepoDayActivity => {
 		if (!Object.hasOwn(days, key)) { days[key] = { prs: 0, runs: {} }; }
@@ -239,7 +334,23 @@ export function buildRepoDays(repo: string, prs: ReadonlyArray<{ repo: string; d
 	for (const run of runs) {
 		if (run.day >= sinceDay && (AI_RUN_KINDS as readonly string[]).includes(run.kind)) { addRun(day(run.day), run); }
 	}
+	addAgentCredits(day, agentCredits.filter(c => c.day >= sinceDay && c.credits > 0));
 	return days;
+}
+
+/** Sums agent-session credits into each day's `credits` by kind, rounded once at the end. */
+function addAgentCredits(day: (key: string) => RepoDayActivity, agentCredits: readonly AgentCredit[]): void {
+	const touched = new Set<Partial<Record<AiRunKind, number>>>();
+	for (const credit of agentCredits) {
+		const activity = day(credit.day);
+		const credits = activity.credits ?? {};
+		credits[credit.kind] = (credits[credit.kind] ?? 0) + credit.credits;
+		activity.credits = credits;
+		touched.add(credits);
+	}
+	for (const credits of touched) {
+		for (const kind of Object.keys(credits) as AiRunKind[]) { credits[kind] = Math.round((credits[kind] ?? 0) * 10) / 10; }
+	}
 }
 
 function addRun(activity: RepoDayActivity, run: AiRun): void {
@@ -251,19 +362,118 @@ function addRun(activity: RepoDayActivity, run: AiRun): void {
 }
 
 /**
- * Reads the usage block from an AI security scan run's job logs. Null when the run has no such
- * block (still running, failed before the scan, or a log format this does not recognize).
+ * Reads the `Copilot usage:` block from a run's job logs: the one an AI security scan prints, and
+ * the same block this repository's own AI workflows print (pr-risk-review, through
+ * `.github/workflows/scripts/copilot-usage-block.mjs`). Null when the run has no such block (still
+ * running, failed before the model ran, made before the workflow reported usage, or a log format
+ * this does not recognize).
  */
 export async function fetchAiScanUsage(deps: GithubDeps, repo: string, run: Pick<AiRun, 'runId' | 'day'>): Promise<AiScanRecord | null> {
 	const body = await getJson(deps, `/repos/${repo}/actions/runs/${run.runId}/jobs?per_page=100`);
 	const jobs = isRecord(body) && Array.isArray(body.jobs) ? body.jobs : [];
 	let log = '';
 	for (const job of jobs) {
-		if (!isRecord(job) || typeof job.id !== 'number') { continue; }
+		// A skipped job ran nothing and has no log to read.
+		if (!isRecord(job) || typeof job.id !== 'number' || job.conclusion === 'skipped') { continue; }
 		// Redirects to a short-lived storage URL; fetch drops the Authorization header on the way.
 		log += await (await request(deps, `/repos/${repo}/actions/jobs/${job.id}/logs`, 'application/vnd.github+json')).text();
 		log += '\n';
 	}
 	const usage = parseAiScanUsage(log);
 	return usage ? { repo, runId: run.runId, day: run.day, ...usage } : null;
+}
+
+/** `fetchAiScanUsage` under a name that fits any workflow run that prints the usage block. */
+export const fetchRunCopilotUsage = fetchAiScanUsage;
+
+/** Pull requests updated since `since`, newest update first, as their database ids. */
+async function fetchUpdatedPullIds(deps: GithubDeps, repo: string, since: Date): Promise<number[]> {
+	const ids: number[] = [];
+	for (let page = 1; page <= MAX_PAGES; page++) {
+		const body = await getJson(deps, `/repos/${repo}/pulls?state=all&sort=updated&direction=desc&per_page=100&page=${page}`);
+		const items = Array.isArray(body) ? body.filter(isRecord) : [];
+		for (const pr of items) {
+			const updated = apiDate(pr.updated_at);
+			if (!updated || updated < since) { return ids; }
+			if (typeof pr.id === 'number') { ids.push(pr.id); }
+		}
+		if (items.length < 100) { break; }
+	}
+	return ids;
+}
+
+/** The kind of AI run an agent session is, from the fields the Copilot API reports for it. */
+export function agentSessionKind(session: { agent_slug?: unknown; event_type?: unknown }): AiRunKind {
+	if (session.agent_slug === 'copilot-pr-reviews' || session.event_type === 'review-request') { return 'codeReview'; }
+	if (typeof session.event_type === 'string' && session.event_type.startsWith('code_scanning')) { return 'securityAgent'; }
+	if (session.agent_slug === 'copilot-swe-agent') { return 'cloudAgent'; }
+	return 'otherAgent';
+}
+
+interface AgentSessionRef { id: string; taskId: string; createdAt: Date; kind: AiRunKind }
+
+async function fetchPullAgentSessions(deps: GithubDeps, pullId: number): Promise<AgentSessionRef[]> {
+	const body = await getJson(deps, `/agents/sessions/resource/pull/${pullId}`, true);
+	return pageItems(body, 'sessions').flatMap((s): AgentSessionRef[] => {
+		const createdAt = apiDate(s.created_at);
+		return typeof s.id === 'string' && typeof s.task_id === 'string' && s.task_id && createdAt
+			? [{ id: s.id, taskId: s.task_id, createdAt, kind: agentSessionKind(s) }]
+			: [];
+	});
+}
+
+const NANO_CREDITS_PER_CREDIT = 1e9;
+
+/**
+ * AI Credits per session id from one agent task. The API reports `usage.amount` (also seen as
+ * `usage.credits`) in billionths of a credit; a session billed in premium requests, or with no
+ * usage yet, is left out.
+ */
+export function parseTaskSessionCredits(body: unknown): Map<string, number> {
+	const credits = new Map<string, number>();
+	const sessions = isRecord(body) && Array.isArray(body.sessions) ? body.sessions.filter(isRecord) : [];
+	for (const session of sessions) {
+		const usage = session.usage;
+		if (typeof session.id !== 'string' || !isRecord(usage) || usage.type !== 'ai_credits') { continue; }
+		const amount = num(usage.amount) ?? num(usage.credits);
+		if (amount !== undefined && amount > 0) { credits.set(session.id, amount / NANO_CREDITS_PER_CREDIT); }
+	}
+	return credits;
+}
+
+/** Runs `fn` over `items`, `limit` at a time; the Copilot API pushes back on bursts. */
+export async function forEachLimited<T>(items: readonly T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
+	let next = 0;
+	const worker = async (): Promise<void> => {
+		while (next < items.length) { await fn(items[next++]); }
+	};
+	await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+}
+
+/** Credits GitHub reported for one agent session. */
+export interface AgentCredit { kind: AiRunKind; day: string; credits: number }
+
+/** How many pull requests and tasks are read at the same time. */
+const AGENT_CONCURRENCY = 3;
+
+/**
+ * Exact credits of the agent sessions started on or after `sinceDay` (a local day) on the
+ * repository's pull requests: every pull request updated since then, its sessions, and each
+ * session's usage from its task. Sessions the API reports no AI Credits for are left out.
+ */
+export async function fetchRepoAgentCredits(deps: GithubDeps, repo: string, sinceDay: string): Promise<AgentCredit[]> {
+	const since = new Date(`${sinceDay}T00:00:00`);
+	const pullIds = await fetchUpdatedPullIds(deps, repo, since);
+	const sessions: AgentSessionRef[] = [];
+	await forEachLimited(pullIds, AGENT_CONCURRENCY, async (id) => {
+		sessions.push(...(await fetchPullAgentSessions(deps, id)).filter(s => s.createdAt >= since));
+	});
+	const usage = new Map<string, number>();
+	await forEachLimited([...new Set(sessions.map(s => s.taskId))], AGENT_CONCURRENCY, async (taskId) => {
+		for (const [id, credits] of parseTaskSessionCredits(await getJson(deps, `/agents/tasks/${encodeURIComponent(taskId)}`, true))) { usage.set(id, credits); }
+	});
+	return sessions.flatMap((s): AgentCredit[] => {
+		const credits = usage.get(s.id);
+		return credits ? [{ kind: s.kind, day: toLocalDayKey(s.createdAt), credits }] : [];
+	});
 }

@@ -2,7 +2,8 @@
  * `credit-ledger` command - record, day by day, the gap between what the Copilot quota API says
  * was spent and what this machine's session logs account for, beside the GitHub activity that
  * spends AI Credits off this machine (Copilot code review, code-scanning AI agents, AI security
- * scans, the cloud agent, and workflows that run the Copilot CLI with the user's token).
+ * scans, the cloud agent, and workflows that run the Copilot CLI with the user's token). Agent
+ * sessions on pull requests and AI scans report what they cost; the rest is counted in runs.
  *
  *   credit-ledger            take a reading, collect the last --days days, save, print the table
  *   credit-ledger --show     print what is stored, without reading anything new
@@ -10,50 +11,31 @@
  *
  * Run it once a day (a scheduled task is enough): each run adds one quota reading, and the
  * increase between two readings is what the day's activity is set against. The ledger lives in
- * ~/.ai-engineering-fluency/credit-ledger.json. All logic is in src/creditLedger.ts and
- * src/creditLedgerGithub.ts; this file only wires the session walk, the token and the file.
+ * ~/.ai-engineering-fluency/credit-ledger.json. All logic is in src/creditLedger.ts,
+ * src/creditLedgerGithub.ts and src/creditLedgerCollect.ts (which the VS Code extension's daily
+ * collector runs too); this file only wires the session walk, the token and the output.
  */
 import { Command } from 'commander';
 import chalk from 'chalk';
 import * as fs from 'fs';
-import * as path from 'path';
 import { execFileSync } from 'child_process';
 import { discoverSessionFiles, mayHaveActivitySince, processSessionFile } from '../helpers';
 import { runWithConcurrency } from '../analysis';
 import { ProgressTracker } from '../progress';
 import { shouldOutputJson } from '../commandUtils';
 import { getSettingsDir } from '../dataDir';
-import { writeFileAtomic } from '../cliCache';
-import { mkdirPrivateSync } from '../privateFsSync';
 import {
 	AI_RUN_KINDS,
-	CREDIT_LEDGER_FILE,
-	addSnapshot,
 	aiScanCreditsByRepoMonth,
 	buildLedgerRows,
 	creditLedgerToCsv,
-	emptyCreditLedger,
-	mergeCollectedActivity,
-	parseCreditLedger,
 	sessionDailyCopilotCredits,
 	type AiRunKind,
-	type AiScanRecord,
-	type CollectedActivity,
 	type CreditLedger,
 	type LedgerRepoRow,
 	type LedgerRow,
-	type RepoDayActivity,
 } from '../../../src/creditLedger';
-import {
-	buildRepoDays,
-	fetchAiScanUsage,
-	fetchAuthoredPrs,
-	fetchQuotaSnapshot,
-	fetchRepoAiRuns,
-	fetchViewerLogin,
-	type AiRun,
-	type GithubDeps,
-} from '../../../src/creditLedgerGithub';
+import { collectCreditLedger, creditLedgerPath, loadCreditLedgerFile, saveCreditLedgerFile, withCreditLedgerLock } from '../../../src/creditLedgerCollect';
 import { toLocalDayKey } from '../../../src/utils/dayKeys';
 
 interface CreditLedgerOptions {
@@ -85,20 +67,7 @@ function collect(value: string, previous: string[] = []): string[] {
 }
 
 export function getCreditLedgerPath(): string {
-	return path.join(getSettingsDir(), CREDIT_LEDGER_FILE);
-}
-
-/** The stored ledger; a missing file is an empty one. Throws on a file it cannot parse rather than overwrite it. */
-export function loadCreditLedger(filePath: string = getCreditLedgerPath()): CreditLedger {
-	if (!fs.existsSync(filePath)) { return emptyCreditLedger(); }
-	const ledger = parseCreditLedger(fs.readFileSync(filePath, 'utf8'));
-	if (!ledger) { throw new Error(`${filePath} is not a credit ledger this version can read; move it aside to start a new one.`); }
-	return ledger;
-}
-
-function saveCreditLedger(ledger: CreditLedger, filePath: string = getCreditLedgerPath()): void {
-	mkdirPrivateSync(path.dirname(filePath));
-	writeFileAtomic(filePath, JSON.stringify(ledger, null, '\t') + '\n');
+	return creditLedgerPath(getSettingsDir());
 }
 
 /** A github.com token: GH_TOKEN / GITHUB_TOKEN, else the GitHub CLI's (pinned to github.com, as memory-files does). */
@@ -148,80 +117,15 @@ async function collectLocalCredits(sinceDay: string): Promise<Record<string, num
 
 const REPO_SLUG = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
-interface GithubCollection {
-	repos: Record<string, Record<string, RepoDayActivity>>;
-	aiScans: AiScanRecord[];
-	warnings: string[];
-}
-
-async function collectGithub(deps: GithubDeps, sinceDay: string, extraRepos: string[], extraWorkflows: string[], knownScans: CreditLedger['aiScans'], progress: ProgressTracker): Promise<GithubCollection> {
-	const warnings: string[] = [];
-	const login = await fetchViewerLogin(deps);
-	progress.show('Reading your pull requests...');
-	const prs = await fetchAuthoredPrs(deps, login, sinceDay);
-	progress.done();
-	const repoNames = [...new Set([...prs.map(p => p.repo), ...extraRepos])].sort();
-
-	const repos: GithubCollection['repos'] = {};
-	const aiScans: AiScanRecord[] = [];
-	for (const [index, repo] of repoNames.entries()) {
-		progress.show(`Reading AI runs: ${repo} (${index + 1}/${repoNames.length})`);
-		try {
-			const runs = await fetchRepoAiRuns(deps, repo, sinceDay, extraWorkflows);
-			repos[repo] = buildRepoDays(repo, prs, runs, sinceDay);
-			const newScans = runs.filter(run => run.kind === 'aiScan' && run.day >= sinceDay && run.conclusion !== null && !Object.hasOwn(knownScans, `${repo}#${run.runId}`));
-			aiScans.push(...await readScanUsage(deps, repo, newScans, warnings));
-		} catch (error) {
-			warnings.push(`${repo}: ${(error as Error).message} (kept what was stored)`);
-		}
-	}
-	progress.done();
-	return { repos, aiScans, warnings };
-}
-
-/** The usage block of each finished AI scan run not read before; a run without one becomes a warning. */
-async function readScanUsage(deps: GithubDeps, repo: string, runs: AiRun[], warnings: string[]): Promise<AiScanRecord[]> {
-	const scans: AiScanRecord[] = [];
-	for (const run of runs) {
-		try {
-			const scan = await fetchAiScanUsage(deps, repo, run);
-			if (scan) { scans.push(scan); } else { warnings.push(`${repo}: AI scan run ${run.runId} has no usage block in its log`); }
-		} catch (error) {
-			warnings.push(`${repo}: AI scan run ${run.runId}: ${(error as Error).message}`);
-		}
-	}
-	return scans;
-}
-
-/** Takes a quota reading and collects the window's GitHub activity and local credits into `ledger`; returns the warnings. */
-async function updateLedger(ledger: CreditLedger, deps: GithubDeps, now: Date, sinceDay: string, options: CreditLedgerOptions, progress: ProgressTracker): Promise<string[]> {
-	const warnings: string[] = [];
-	progress.show('Reading the Copilot quota...');
+/** The stored ledger, or undefined (with the error printed and a failing exit code) when it cannot be read. */
+async function readLedgerOrFail(filePath: string): Promise<CreditLedger | undefined> {
 	try {
-		const snapshot = await fetchQuotaSnapshot(deps, now);
-		if (snapshot) { addSnapshot(ledger, snapshot); } else { warnings.push('This account has no metered Copilot quota: no reading taken.'); }
+		return await loadCreditLedgerFile(filePath);
 	} catch (error) {
-		warnings.push(`Copilot quota: ${(error as Error).message}`);
+		console.error(chalk.red((error as Error).message));
+		process.exitCode = 1;
+		return undefined;
 	}
-	progress.done();
-
-	const collected: CollectedActivity = { since: sinceDay, repos: {}, aiScans: [] };
-	try {
-		const github = await collectGithub(deps, sinceDay, options.repo ?? [], options.workflow ?? [], ledger.aiScans, progress);
-		collected.repos = github.repos;
-		collected.aiScans = github.aiScans;
-		warnings.push(...github.warnings);
-	} catch (error) {
-		warnings.push(`GitHub activity: ${(error as Error).message} (kept what was stored)`);
-	}
-
-	if (options.local !== false) {
-		progress.show('Reading local session logs...');
-		collected.localCredits = await collectLocalCredits(sinceDay);
-		progress.done();
-	}
-	mergeCollectedActivity(ledger, collected);
-	return warnings;
 }
 
 function fmtCredits(n: number | undefined): string {
@@ -236,8 +140,12 @@ function printRepoLine(repo: LedgerRepoRow): void {
 	const summary = runsSummary(repo.runs);
 	if (repo.prs === 0 && !summary) { return; }
 	const workflows = repo.workflows ? chalk.dim(` [${Object.entries(repo.workflows).map(([w, n]) => `${w} ${n}`).join(', ')}]`) : '';
-	const scan = repo.aiScanCredits > 0 ? chalk.dim(` (ai-scan ${fmtCredits(repo.aiScanCredits)} credits)`) : '';
-	console.log(chalk.dim(`  ${''.padEnd(41)}${String(repo.prs).padStart(6)}  `) + `${repo.repo}: ${summary || '-'}${workflows}${scan}`);
+	const reported = [
+		...AI_RUN_KINDS.filter(kind => (repo.credits?.[kind] ?? 0) > 0).map(kind => `${RUN_LABELS[kind]} ${fmtCredits(repo.credits?.[kind])}`),
+		...(repo.aiScanCredits > 0 ? [`ai-scan ${fmtCredits(repo.aiScanCredits)}`] : []),
+	];
+	const credits = reported.length > 0 ? chalk.dim(` (${reported.join(', ')} credits)`) : '';
+	console.log(chalk.dim(`  ${''.padEnd(61)}${String(repo.prs).padStart(6)}  `) + `${repo.repo}: ${summary || '-'}${workflows}${credits}`);
 }
 
 function printScanTotals(ledger: CreditLedger): void {
@@ -253,14 +161,16 @@ function printRows(rows: LedgerRow[], ledger: CreditLedger): void {
 	if (latest) {
 		console.log(`  Quota: ${chalk.bold(fmtCredits(latest.usedCredits))} of ${fmtCredits(latest.entitlementCredits)} AI Credits used ${chalk.dim(`(read ${new Date(latest.takenAt).toLocaleString()})`)}`);
 	}
-	console.log(chalk.dim('  API Δ = increase in the quota total since the previous reading; gap = API Δ minus local credits over the same days.\n'));
-	const header = `  ${'Day'.padEnd(11)}${'API Δ'.padStart(10)}${'Local'.padStart(10)}${'Gap'.padStart(10)}${'PRs'.padStart(6)}  AI runs`;
+	console.log(chalk.dim('  API Δ = increase in the quota total since the previous reading; gap = API Δ minus local credits over the same days;'));
+	console.log(chalk.dim('  reported = credits GitHub reported for agent sessions (code review) and AI scans that day; unexplained = gap minus reported.\n'));
+	const header = `  ${'Day'.padEnd(11)}${'API Δ'.padStart(10)}${'Local'.padStart(10)}${'Gap'.padStart(10)}${'Reported'.padStart(10)}${'Unexpl.'.padStart(10)}${'PRs'.padStart(6)}  AI runs`;
 	console.log(chalk.bold(header));
 	console.log(chalk.dim('  ' + '─'.repeat(header.length + 20)));
 	for (const row of rows) {
 		const span = row.spanDays && row.spanDays > 1 ? chalk.dim(` (${row.spanDays}d)`) : '';
 		const gap = row.gapCredits === undefined ? '' : fmtCredits(row.gapCredits);
-		console.log(`  ${row.day.padEnd(11)}${fmtCredits(row.apiDeltaCredits).padStart(10)}${fmtCredits(row.localCredits).padStart(10)}${chalk.yellow(gap.padStart(10))}${String(row.prs).padStart(6)}  ${runsSummary(row.runs)}${span}`);
+		const reported = fmtCredits(row.agentCredits + row.aiScanCredits);
+		console.log(`  ${row.day.padEnd(11)}${fmtCredits(row.apiDeltaCredits).padStart(10)}${fmtCredits(row.localCredits).padStart(10)}${chalk.yellow(gap.padStart(10))}${reported.padStart(10)}${chalk.yellow(fmtCredits(row.unexplainedCredits).padStart(10))}${String(row.prs).padStart(6)}  ${runsSummary(row.runs)}${span}`);
 		for (const repo of row.repos) { printRepoLine(repo); }
 	}
 	printScanTotals(ledger);
@@ -310,16 +220,10 @@ export const creditLedgerCommand = new Command('credit-ledger')
 		const now = new Date();
 		const sinceDay = windowStart(now, days);
 
-		let ledger: CreditLedger;
-		try {
-			ledger = loadCreditLedger();
-		} catch (error) {
-			console.error(chalk.red((error as Error).message));
-			process.exitCode = 1;
-			return;
-		}
+		const filePath = getCreditLedgerPath();
 		if (options.show) {
-			emit(ledger, sinceDay, options, json, []);
+			const stored = await readLedgerOrFail(filePath);
+			if (stored) { emit(stored, sinceDay, options, json, []); }
 			return;
 		}
 
@@ -330,12 +234,31 @@ export const creditLedgerCommand = new Command('credit-ledger')
 			return;
 		}
 		const progress = new ProgressTracker(json || options.csv === '-');
-		const warnings = await updateLedger(ledger, { token }, now, sinceDay, options, progress);
-		try {
-			saveCreditLedger(ledger);
-		} catch (error) {
-			console.error(chalk.red(`Could not save the ledger: ${(error as Error).message}`));
+		const run = await withCreditLedgerLock(filePath, async () => {
+			const ledger = await readLedgerOrFail(filePath);
+			if (!ledger) { return undefined; }
+			const warnings = await collectCreditLedger(ledger, {
+				quota: { token },
+				activity: { token },
+				localCredits: options.local === false ? undefined : collectLocalCredits,
+				progress,
+				extraRepos: options.repo ?? [],
+				extraWorkflows: options.workflow ?? [],
+			}, now, sinceDay);
+			try {
+				await saveCreditLedgerFile(filePath, ledger);
+			} catch (error) {
+				console.error(chalk.red(`Could not save the ledger: ${(error as Error).message}`));
+				process.exitCode = 1;
+			}
+			return { ledger, warnings };
+		});
+		if (!run.locked) {
+			console.error(chalk.red('Another run (this command, or the VS Code extension\'s daily collection) is updating the ledger: try again in a few minutes.'));
 			process.exitCode = 1;
+			return;
 		}
+		if (!run.value) { return; }
+		const { ledger, warnings } = run.value;
 		emit(ledger, sinceDay, options, json, warnings);
 	});

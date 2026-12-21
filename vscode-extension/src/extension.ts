@@ -173,6 +173,7 @@ import { CopilotDreamingService } from './services/copilotDreamingService';
 import { LocalViewRegressionRunner } from './services/localViewRegressionRunner';
 import { ServerMemoriesService } from './services/serverMemoriesService';
 import { GitHubAccountService } from './services/githubAccountService';
+import { CreditLedgerCollector } from './services/creditLedgerCollector';
 import { GitHubActivityService } from './services/githubActivityService';
 import { WorktreeService } from './services/worktreeService';
 import { ViewNavigator } from './services/viewNavigator';
@@ -1134,6 +1135,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		this.sessionDiscovery.checkCopilotExtension();
 		this.statusBar.initializeStatusBar();
 		this.setupConfigurationListener(context);
+		this.startCreditLedgerCollector(context);
 		this.insights.loadInsightState();
 		this.navigation._whatsNewReady = this.navigation.loadWhatsNewState();
 		this.scheduleInitialUpdate();
@@ -1324,6 +1326,17 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	debugCrashLog(msg: string): void {
 		if (!this._crashDebugLogPath) { return; }
 		try { fs.appendFileSync(this._crashDebugLogPath, `${new Date().toISOString()} ${msg}\n`); } catch { /* best-effort */ }
+	}
+
+	/** Daily AI Credit gap ledger collection; see services/creditLedgerCollector.ts. */
+	private startCreditLedgerCollector(context: vscode.ExtensionContext): void {
+		const collector = new CreditLedgerCollector({
+			log: (m: string) => this.log(m),
+			githubSessionToken: () => this.github.githubSession?.accessToken,
+			cachedSessions: () => this.cacheManager.cache.values(),
+		});
+		collector.start();
+		context.subscriptions.push(collector);
 	}
 
 	private setupConfigurationListener(context: vscode.ExtensionContext): void {

@@ -251,6 +251,9 @@ jobs:
              .github/skills/pr-risk-review/render-comment.js \
              .github/skills/pr-risk-review/risk-signals.json \
              "$TRUSTED/"
+          # Absent on a base that predates it; the usage step then says so.
+          USAGE_SCRIPT=.github/workflows/scripts/copilot-usage-block.mjs
+          if [ -f "$USAGE_SCRIPT" ]; then cp "$USAGE_SCRIPT" "$TRUSTED/"; fi
 
       # Step 1 of the skill. Deterministic and dependency-free, so the facts and
       # the mechanical baseline exist even if the model never runs. It reads
@@ -437,7 +440,28 @@ jobs:
             --deny-tool 'shell(curl:*)' \
             --deny-tool 'shell(wget:*)' \
             --deny-tool 'url' \
-            2>&1
+            2>&1 | sed 's/Copilot usage/Copilot_usage/g'
+          # The sed keeps the model's own output from forging the usage block
+          # the next step prints (it reads a diff an attacker may write).
+
+      # Prints this run's exact AI Credit usage in the `Copilot usage:` block
+      # GitHub's AI security scan prints, which parseAiScanUsage in
+      # src/creditLedger.ts reads back from the job log (the credit-ledger
+      # command, the extension's Billing tab, the ai-workflow-credits skill),
+      # and adds a table to the job summary. The numbers come from the CLI's
+      # own session log (~/.copilot/session-state), which the model cannot
+      # write. Exact values only; never fails the job.
+      - name: Report the Copilot AI Credit usage
+        if: always() && steps.auth.outputs.auth_ok == 'true'
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          USAGE_SCRIPT="${RUNNER_TEMP}/pr-risk-review/copilot-usage-block.mjs"
+          if [ ! -f "$USAGE_SCRIPT" ]; then
+            echo "No usage report: the PR's base commit predates copilot-usage-block.mjs."
+            exit 0
+          fi
+          node "$USAGE_SCRIPT" --summary "$GITHUB_STEP_SUMMARY"
 
       # Step 3 of the skill: validate the verdict, sanitise it, render the
       # comment. --fallback makes a missing or malformed verdict degrade to the

@@ -52,6 +52,11 @@ export interface RepoDayActivity {
 	runs: Partial<Record<AiRunKind, number>>;
 	/** Runs of user-named workflows, by workflow file name (the breakdown of `runs.workflow`). */
 	workflows?: Record<string, number>;
+	/**
+	 * AI Credits GitHub's agent tasks API reports for the agent sessions started that day on the
+	 * repository's pull requests (Copilot code review, above all), by kind. Exact billing figures.
+	 */
+	credits?: Partial<Record<AiRunKind, number>>;
 }
 
 export interface LedgerDay {
@@ -107,7 +112,30 @@ export function parseCreditLedger(text: string): CreditLedger | null {
 	const snapshotsOk = parsed.snapshots.every(s => isRecord(s) && typeof s.takenAt === 'string' && typeof s.day === 'string' && DAY_KEY.test(s.day)
 		&& typeof s.usedCredits === 'number' && Number.isFinite(s.usedCredits) && typeof s.entitlementCredits === 'number');
 	const daysOk = Object.entries(parsed.days).every(([day, value]) => DAY_KEY.test(day) && isRecord(value) && isRecord(value.repos));
-	return snapshotsOk && daysOk ? parsed as unknown as CreditLedger : null;
+	if (!snapshotsOk || !daysOk) { return null; }
+	const ledger = parsed as unknown as CreditLedger;
+	for (const day of Object.values(ledger.days)) {
+		for (const activity of Object.values(day.repos)) { dropInvalidCredits(activity); }
+	}
+	return ledger;
+}
+
+/**
+ * Keeps only known kinds with a finite, non-negative amount in an activity's `credits` (older
+ * ledgers have none). A hand-edited value is dropped rather than refusing the whole file, which
+ * holds readings that cannot be fetched again.
+ */
+function dropInvalidCredits(activity: RepoDayActivity): void {
+	const raw: unknown = activity.credits;
+	if (raw === undefined) { return; }
+	const clean: Partial<Record<AiRunKind, number>> = {};
+	if (isRecord(raw)) {
+		for (const kind of AI_RUN_KINDS) {
+			const value = raw[kind];
+			if (typeof value === 'number' && Number.isFinite(value) && value >= 0) { clean[kind] = value; }
+		}
+	}
+	if (Object.keys(clean).length > 0) { activity.credits = clean; } else { delete activity.credits; }
 }
 
 /**
@@ -260,6 +288,21 @@ export function mergeCollectedActivity(ledger: CreditLedger, collected: Collecte
 	}
 }
 
+/**
+ * Copies a repository's stored agent-session credits for days on or after `sinceDay` into freshly
+ * collected days. For when the credits could not be read this time: the runs and PRs are new, but
+ * the merge would otherwise replace the credits read on an earlier run with none.
+ */
+export function keepStoredCredits(ledger: CreditLedger, repo: string, sinceDay: string, days: Record<string, RepoDayActivity>): void {
+	for (const [day, stored] of Object.entries(ledger.days)) {
+		if (day < sinceDay || !Object.hasOwn(stored.repos, repo)) { continue; }
+		const credits = stored.repos[repo].credits;
+		if (!credits) { continue; }
+		if (!Object.hasOwn(days, day)) { days[day] = { prs: 0, runs: {} }; }
+		days[day].credits = { ...credits };
+	}
+}
+
 function roundCredits(credits: number): number {
 	return Math.round(credits * 10) / 10;
 }
@@ -268,6 +311,8 @@ function roundCredits(credits: number): number {
 export interface LedgerRepoRow extends RepoDayActivity {
 	repo: string;
 	aiScanCredits: number;
+	/** Sum of `credits`: what GitHub reported for the day's agent sessions. */
+	agentCredits: number;
 }
 
 /** One day of the ledger, with the gap worked out. */
@@ -286,8 +331,18 @@ export interface LedgerRow {
 	localCredits: number;
 	/** `apiDeltaCredits` minus the local credits of every day the increase covers. */
 	gapCredits?: number;
+	/**
+	 * The part of the gap nothing reported a cost for: `gapCredits` minus the agent-session and AI
+	 * scan credits of every day the increase covers. Usage is attributed to the day a session or
+	 * scan started, so a day's figure can dip below zero when work ran past the reading.
+	 */
+	unexplainedCredits?: number;
 	prs: number;
 	runs: Partial<Record<AiRunKind, number>>;
+	/** Agent-session credits by kind, summed over the repositories. */
+	credits: Partial<Record<AiRunKind, number>>;
+	/** Sum of `credits`. */
+	agentCredits: number;
 	aiScanCredits: number;
 	repos: LedgerRepoRow[];
 }
@@ -296,15 +351,28 @@ function daysBetween(fromDay: string, toDay: string): number {
 	return Math.round((Date.parse(`${toDay}T00:00:00Z`) - Date.parse(`${fromDay}T00:00:00Z`)) / 86_400_000);
 }
 
-function sumRuns(target: Partial<Record<AiRunKind, number>>, runs: Partial<Record<AiRunKind, number>>): void {
+function sumRuns(target: Partial<Record<AiRunKind, number>>, runs: Partial<Record<AiRunKind, number>> | undefined): void {
 	for (const kind of AI_RUN_KINDS) {
-		const count = runs[kind] ?? 0;
+		const count = runs?.[kind] ?? 0;
 		if (count > 0) { target[kind] = (target[kind] ?? 0) + count; }
 	}
 }
 
+function sumKinds(values: Partial<Record<AiRunKind, number>> | undefined): number {
+	let total = 0;
+	for (const kind of AI_RUN_KINDS) { total += values?.[kind] ?? 0; }
+	return total;
+}
+
+/** Credits something reported for a stored day: its agent sessions plus `scanCredits` for that day. */
+function reportedCreditsOfDay(stored: LedgerDay | undefined, scanCredits: number): number {
+	let total = scanCredits;
+	for (const activity of Object.values(stored?.repos ?? {})) { total += sumKinds(activity.credits); }
+	return total;
+}
+
 /** The API side of one day: its last reading and the increase since the previous reading day. */
-function apiSideOfDay(ledger: CreditLedger, day: string, lastByDay: Map<string, CreditSnapshot>, readingDays: string[]): Pick<LedgerRow, 'apiUsedCredits' | 'apiDeltaCredits' | 'spanDays' | 'gapCredits'> {
+function apiSideOfDay(ledger: CreditLedger, day: string, lastByDay: Map<string, CreditSnapshot>, readingDays: string[], scanCreditsByDay: Map<string, number>): Pick<LedgerRow, 'apiUsedCredits' | 'apiDeltaCredits' | 'spanDays' | 'gapCredits' | 'unexplainedCredits'> {
 	const reading = lastByDay.get(day);
 	if (!reading) { return {}; }
 	const previousDay = readingDays[readingDays.indexOf(day) - 1];
@@ -313,14 +381,20 @@ function apiSideOfDay(ledger: CreditLedger, day: string, lastByDay: Map<string, 
 	// A lower total means the quota reset in between: everything used since counts.
 	const delta = reading.usedCredits >= previous.usedCredits ? reading.usedCredits - previous.usedCredits : reading.usedCredits;
 	let local = 0;
-	for (const [d, stored] of Object.entries(ledger.days)) {
-		if (d > previousDay && d <= day) { local += stored.localCredits ?? 0; }
+	let reported = 0;
+	const coveredDays = new Set([...Object.keys(ledger.days), ...scanCreditsByDay.keys()]);
+	for (const d of coveredDays) {
+		if (d <= previousDay || d > day) { continue; }
+		const stored = Object.hasOwn(ledger.days, d) ? ledger.days[d] : undefined;
+		local += stored?.localCredits ?? 0;
+		reported += reportedCreditsOfDay(stored, scanCreditsByDay.get(d) ?? 0);
 	}
 	return {
 		apiUsedCredits: reading.usedCredits,
 		apiDeltaCredits: roundCredits(delta),
 		spanDays: daysBetween(previousDay, day),
 		gapCredits: roundCredits(delta - local),
+		unexplainedCredits: roundCredits(delta - local - reported),
 	};
 }
 
@@ -339,9 +413,11 @@ export function buildLedgerRows(ledger: CreditLedger, sinceDay?: string): Ledger
 	}
 	const readingDays = [...lastByDay.keys()].sort();
 	const scanCredits = new Map<string, number>();
+	const scanCreditsByDay = new Map<string, number>();
 	for (const scan of Object.values(ledger.aiScans)) {
 		const key = `${scan.day}\0${scan.repo}`;
 		scanCredits.set(key, (scanCredits.get(key) ?? 0) + scan.credits);
+		scanCreditsByDay.set(scan.day, (scanCreditsByDay.get(scan.day) ?? 0) + scan.credits);
 	}
 	const allDays = [...new Set([...readingDays, ...Object.keys(ledger.days), ...Object.values(ledger.aiScans).map(s => s.day)])].sort();
 
@@ -350,22 +426,27 @@ export function buildLedgerRows(ledger: CreditLedger, sinceDay?: string): Ledger
 		const repoNames = new Set(Object.keys(stored.repos));
 		for (const scan of Object.values(ledger.aiScans)) { if (scan.day === day) { repoNames.add(scan.repo); } }
 		const runs: Partial<Record<AiRunKind, number>> = {};
+		const credits: Partial<Record<AiRunKind, number>> = {};
 		let prs = 0;
 		let aiScanCredits = 0;
 		const repos = [...repoNames].sort().map((repo): LedgerRepoRow => {
 			const activity: RepoDayActivity = Object.hasOwn(stored.repos, repo) ? stored.repos[repo] : { prs: 0, runs: {} };
-			const credits = roundCredits(scanCredits.get(`${day}\0${repo}`) ?? 0);
+			const scan = roundCredits(scanCredits.get(`${day}\0${repo}`) ?? 0);
 			prs += activity.prs;
-			aiScanCredits += credits;
+			aiScanCredits += scan;
 			sumRuns(runs, activity.runs);
-			return { repo, ...activity, aiScanCredits: credits };
+			sumRuns(credits, activity.credits);
+			return { repo, ...activity, aiScanCredits: scan, agentCredits: roundCredits(sumKinds(activity.credits)) };
 		});
+		for (const kind of AI_RUN_KINDS) { if (credits[kind] !== undefined) { credits[kind] = roundCredits(credits[kind] ?? 0); } }
 		return {
 			day,
-			...apiSideOfDay(ledger, day, lastByDay, readingDays),
+			...apiSideOfDay(ledger, day, lastByDay, readingDays, scanCreditsByDay),
 			localCredits: roundCredits(stored.localCredits ?? 0),
 			prs,
 			runs,
+			credits,
+			agentCredits: roundCredits(sumKinds(credits)),
 			aiScanCredits: roundCredits(aiScanCredits),
 			repos,
 		};
@@ -396,22 +477,147 @@ function csvCell(value: string | number | undefined): string {
 
 export const CREDIT_LEDGER_CSV_HEADER = [
 	'day', 'repo', 'api_used_credits', 'api_delta_credits', 'span_days', 'local_credits', 'gap_credits',
-	'prs', ...AI_RUN_KINDS.map(kind => `runs_${kind}`), 'ai_scan_credits',
+	'prs', ...AI_RUN_KINDS.map(kind => `runs_${kind}`), 'ai_scan_credits', 'agent_credits', 'unexplained_credits',
 ] as const;
 
 /**
  * RFC-4180 CSV (CRLF): one `*` row per day with the totals and the gap, then one row per
- * repository active that day. The API and gap columns are only filled on the `*` row.
+ * repository active that day. The API, gap and unexplained columns are only filled on the `*` row.
  */
 export function creditLedgerToCsv(rows: readonly LedgerRow[]): string {
 	const lines: string[] = [CREDIT_LEDGER_CSV_HEADER.join(',')];
-	const activity = (a: { prs: number; runs: Partial<Record<AiRunKind, number>>; aiScanCredits: number }): Array<string | number> =>
-		[a.prs, ...AI_RUN_KINDS.map(kind => a.runs[kind] ?? 0), a.aiScanCredits];
+	const activity = (a: { prs: number; runs: Partial<Record<AiRunKind, number>>; aiScanCredits: number; agentCredits: number }): Array<string | number> =>
+		[a.prs, ...AI_RUN_KINDS.map(kind => a.runs[kind] ?? 0), a.aiScanCredits, a.agentCredits];
 	for (const row of rows) {
-		lines.push([row.day, '*', row.apiUsedCredits, row.apiDeltaCredits, row.spanDays, row.localCredits, row.gapCredits, ...activity(row)].map(csvCell).join(','));
+		lines.push([row.day, '*', row.apiUsedCredits, row.apiDeltaCredits, row.spanDays, row.localCredits, row.gapCredits, ...activity(row), row.unexplainedCredits].map(csvCell).join(','));
 		for (const repo of row.repos) {
-			lines.push([row.day, repo.repo, undefined, undefined, undefined, undefined, undefined, ...activity(repo)].map(csvCell).join(','));
+			lines.push([row.day, repo.repo, undefined, undefined, undefined, undefined, undefined, ...activity(repo), undefined].map(csvCell).join(','));
 		}
 	}
 	return lines.join('\r\n') + '\r\n';
+}
+
+/** One day of the ledger as the extension's Billing tab shows it. */
+export interface CreditLedgerViewRow {
+	day: string;
+	apiDeltaCredits?: number;
+	spanDays?: number;
+	localCredits: number;
+	gapCredits?: number;
+	agentCredits: number;
+	aiScanCredits: number;
+	unexplainedCredits?: number;
+	prs: number;
+	codeReviewRuns: number;
+}
+
+/** One repository's totals over the view's window. */
+export interface CreditLedgerViewRepo {
+	repo: string;
+	prs: number;
+	codeReviewRuns: number;
+	/** Every other AI run (security agent, AI scan, cloud agent, the repository's own AI workflows). */
+	otherAiRuns: number;
+	agentCredits: number;
+	aiScanCredits: number;
+}
+
+/** One calendar month of the ledger, to today when it is the current month. */
+export interface CreditLedgerMonthView {
+	/** `YYYY-MM`. */
+	month: string;
+	sinceDay: string;
+	untilDay: string;
+	/** Newest first. */
+	rows: CreditLedgerViewRow[];
+	/** Highest reported credits first. */
+	repos: CreditLedgerViewRepo[];
+	totals: { apiDeltaCredits: number; localCredits: number; gapCredits: number; agentCredits: number; aiScanCredits: number; unexplainedCredits: number };
+}
+
+/** What the extension's Billing tab needs from the ledger: small, numbers and repository names only. */
+export interface CreditLedgerView {
+	/** ISO time of the last quota reading; absent when the ledger has none. */
+	lastReadingAt?: string;
+	readings: number;
+	/** The current month first, then the previous month. */
+	months: CreditLedgerMonthView[];
+}
+
+function addRepoTotals(byRepo: Map<string, CreditLedgerViewRepo>, repo: LedgerRepoRow): void {
+	const entry = byRepo.get(repo.repo) ?? { repo: repo.repo, prs: 0, codeReviewRuns: 0, otherAiRuns: 0, agentCredits: 0, aiScanCredits: 0 };
+	const reviews = repo.runs.codeReview ?? 0;
+	entry.prs += repo.prs;
+	entry.codeReviewRuns += reviews;
+	entry.otherAiRuns += sumKinds(repo.runs) - reviews;
+	entry.agentCredits = roundCredits(entry.agentCredits + repo.agentCredits);
+	entry.aiScanCredits = roundCredits(entry.aiScanCredits + repo.aiScanCredits);
+	byRepo.set(repo.repo, entry);
+}
+
+/** The month before `month` (`YYYY-MM`). */
+function previousMonth(month: string): string {
+	const [year, mon] = month.split('-').map(Number);
+	return mon === 1 ? `${year - 1}-12` : `${year}-${String(mon - 1).padStart(2, '0')}`;
+}
+
+/** The last day key of `month` (`YYYY-MM`). */
+function lastDayOfMonth(month: string): string {
+	const [year, mon] = month.split('-').map(Number);
+	return `${month}-${String(new Date(Date.UTC(year, mon, 0)).getUTCDate()).padStart(2, '0')}`;
+}
+
+/**
+ * The Billing tab's view of the ledger: the month of `today` (a local day key) up to today, and
+ * the whole previous month.
+ */
+export function buildCreditLedgerView(ledger: CreditLedger, today: string): CreditLedgerView {
+	const current = today.slice(0, 7);
+	const previous = previousMonth(current);
+	const last = ledger.snapshots.length > 0 ? [...ledger.snapshots].sort((a, b) => a.takenAt.localeCompare(b.takenAt))[ledger.snapshots.length - 1] : undefined;
+	return {
+		...(last ? { lastReadingAt: last.takenAt } : {}),
+		readings: ledger.snapshots.length,
+		months: [
+			buildCreditLedgerMonthView(ledger, current, `${current}-01`, today),
+			buildCreditLedgerMonthView(ledger, previous, `${previous}-01`, lastDayOfMonth(previous)),
+		],
+	};
+}
+
+function buildCreditLedgerMonthView(ledger: CreditLedger, month: string, sinceDay: string, untilDay: string): CreditLedgerMonthView {
+	const rows = buildLedgerRows(ledger, sinceDay).filter(row => row.day <= untilDay);
+	const byRepo = new Map<string, CreditLedgerViewRepo>();
+	const totals = { apiDeltaCredits: 0, localCredits: 0, gapCredits: 0, agentCredits: 0, aiScanCredits: 0, unexplainedCredits: 0 };
+	for (const row of rows) {
+		for (const repo of row.repos) { addRepoTotals(byRepo, repo); }
+		totals.localCredits += row.localCredits;
+		totals.agentCredits += row.agentCredits;
+		totals.aiScanCredits += row.aiScanCredits;
+		totals.apiDeltaCredits += row.apiDeltaCredits ?? 0;
+		totals.gapCredits += row.gapCredits ?? 0;
+		totals.unexplainedCredits += row.unexplainedCredits ?? 0;
+	}
+	for (const key of Object.keys(totals) as Array<keyof typeof totals>) { totals[key] = roundCredits(totals[key]); }
+	return {
+		month,
+		sinceDay,
+		untilDay,
+		rows: rows.reverse().map(row => ({
+			day: row.day,
+			...(row.apiDeltaCredits !== undefined ? { apiDeltaCredits: row.apiDeltaCredits } : {}),
+			...(row.spanDays !== undefined ? { spanDays: row.spanDays } : {}),
+			localCredits: row.localCredits,
+			...(row.gapCredits !== undefined ? { gapCredits: row.gapCredits } : {}),
+			agentCredits: row.agentCredits,
+			aiScanCredits: row.aiScanCredits,
+			...(row.unexplainedCredits !== undefined ? { unexplainedCredits: row.unexplainedCredits } : {}),
+			prs: row.prs,
+			codeReviewRuns: row.runs.codeReview ?? 0,
+		})),
+		repos: [...byRepo.values()]
+			.filter(r => r.prs + r.codeReviewRuns + r.otherAiRuns > 0 || r.agentCredits + r.aiScanCredits > 0)
+			.sort((a, b) => (b.agentCredits + b.aiScanCredits) - (a.agentCredits + a.aiScanCredits) || b.codeReviewRuns - a.codeReviewRuns || a.repo.localeCompare(b.repo)),
+		totals,
+	};
 }
