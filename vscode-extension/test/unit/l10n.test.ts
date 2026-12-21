@@ -2903,3 +2903,24 @@ test('l10n: chart By Model grouping toggle strings resolve in English and zh-cn'
 		mock.setLanguage('en');
 	}
 });
+
+test('l10n: Copilot Dreaming section strings resolve in English and zh-cn', () => {
+	mock.setLanguage('en');
+	assert.equal(t('dreaming.sectionTitle'), 'Copilot Dreaming');
+	assert.equal(t('dreaming.button.personal'), 'Check my Dreaming');
+	assert.equal(t('dreaming.button.workspace'), 'Check this repository');
+	assert.equal(t('dreaming.button.all'), 'Check all my repositories');
+	assert.equal(t('dreaming.status.allFailed', '8', 'Nov 28, 2026'), 'All 8 runs since Nov 28, 2026 failed');
+	assert.equal(t('dreaming.action.sso', 'octo'), 'Authorize SSO for octo');
+	assert.equal(t('dreaming.withReason', 'a', 'b'), 'a: b');
+
+	mock.setLanguage('zh-cn');
+	try {
+		assert.equal(t('dreaming.button.personal'), '\u68c0\u67e5\u6211\u7684 Dreaming');
+		assert.equal(t('dreaming.status.allFailed', '8', '11\u670828\u65e5'), '\u81ea 11\u670828\u65e5 \u4ee5\u6765\u7684\u5168\u90e8 8 \u6b21\u8fd0\u884c\u5747\u5931\u8d25');
+		assert.equal(t('dreaming.action.sso', 'octo'), '\u4e3a octo \u6388\u6743 SSO');
+		assert.equal(t('dreaming.withReason', 'a', 'b'), 'a\uff1ab');
+	} finally {
+		mock.setLanguage('en');
+	}
+});

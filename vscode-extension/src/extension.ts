@@ -168,6 +168,7 @@ import { setupBackend } from './commands/backendSetup';
 import { registerViewCommands } from './commands/viewCommands';
 import { registerDiagnosticAndAuthCommands } from './commands/diagnosticAndAuthCommands';
 import { registerCopilotDreamsProbeCommand } from './commands/copilotDreamsProbe';
+import { CopilotDreamingService } from './services/copilotDreamingService';
 import { LocalViewRegressionRunner } from './services/localViewRegressionRunner';
 import { ServerMemoriesService } from './services/serverMemoriesService';
 import { GitHubAccountService } from './services/githubAccountService';
@@ -458,6 +459,8 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	readonly viewRegression: LocalViewRegressionRunner = new LocalViewRegressionRunner(this);
 	/** Copilot's server-side memories of the workspace's repository. */
 	readonly serverMemories: ServerMemoriesService = new ServerMemoriesService(this);
+	/** The Copilot Dreaming section of Usage Analysis; checks only on a click. */
+	readonly copilotDreaming: CopilotDreamingService = new CopilotDreamingService(this);
 	/** GitHub sign-in, and the Copilot plan, quota and budgets of the signed-in accounts. */
 	readonly github: GitHubAccountService = new GitHubAccountService(this);
 	/** Repository PR statistics and cloud agent sessions, with their on-disk snapshots. */

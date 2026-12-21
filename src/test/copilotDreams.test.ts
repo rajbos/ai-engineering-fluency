@@ -1,7 +1,10 @@
 import test from 'node:test';
 import * as assert from 'node:assert/strict';
 
-import { buildDreamSummariesUrl, formatDreamsProbeReport, probeCopilotDreams, probeRepositoryDreams } from '../copilotDreams';
+import {
+	buildDreamSummariesUrl, fetchDreamRuns, fetchMemorySwitch, formatDreamsProbeReport, lookUpRepositories, parseDreamPullRequest,
+	probeCopilotDreams, probeRepositoryDreams, summarizeDreaming, summarizeRuns, type DreamSummary,
+} from '../copilotDreams';
 
 const TOKEN = 'gho_testtoken_never_shown';
 
@@ -248,4 +251,215 @@ test('formatDreamsProbeReport: shows the repo-permission retry, or why it was no
 	const declined = formatDreamsProbeReport({ ...base, repositoryDreamsRetry: { note: 'Not retried: declined.' } }, context);
 	assert.match(declined, /### Retried with the `repo` permission\n\nNot retried: declined\./);
 	assert.doesNotMatch(formatDreamsProbeReport(base, context), /Retried with/);
+});
+
+// ---- Data layer for the Usage Analysis section -------------------------------------------------
+
+
+const day = (n: number) => new Date(Date.UTC(2026, 10, 28 + n, 3)).toISOString();
+
+function repoRun(id: number, fullName: string, n: number, overrides: Partial<DreamSummary> = {}): DreamSummary {
+	return {
+		run_id: `${fullName}-${n}`,
+		dream_type: 'repository_customization',
+		scope: { type: 'repository', repository: { id, full_name: fullName } },
+		created_at: day(n),
+		execution_status: 'completed',
+		result_status: 'changes',
+		summary: 'Updated guidance.',
+		memory_counts: { added: 1, updated: 0, deleted: 0 },
+		task_outcome: { status: 'succeeded', failure_reason: null },
+		...overrides,
+	};
+}
+
+const failed = (reason: string): Partial<DreamSummary> => ({ execution_status: 'failed', result_status: undefined, task_outcome: { status: 'failed', failure_reason: reason } });
+
+test('lookUpRepositories: ids, renames, 404, SAML 403 and invalid slugs, in order', async () => {
+	const { fn, calls } = stubFetch([
+		[/\/repos\/octo\/one$/, () => jsonResponse(200, { id: 1, full_name: 'octo/one-renamed' })],
+		[/\/repos\/octo\/private$/, () => jsonResponse(404, { message: 'Not Found' })],
+		[/\/repos\/sso-org\/repo$/, () => jsonResponse(403, { message: 'Resource protected by organization SAML enforcement. You must grant your OAuth token access to this organization.' })],
+	]);
+	const result = await lookUpRepositories({ token: TOKEN, fetchFn: fn, slugs: ['octo/one', 'octo/private', 'sso-org/repo', '../etc', 'octo/one'] });
+	assert.deepEqual(result.map(r => [r.slug, r.id, r.status]), [
+		['octo/one', 1, 200], ['octo/private', undefined, 404], ['sso-org/repo', undefined, 403], ['../etc', undefined, undefined],
+	]);
+	assert.equal(result[0].fullName, 'octo/one-renamed');
+	assert.equal(calls.length, 3, 'duplicates and invalid slugs are not requested');
+});
+
+test('lookUpRepositories: redacts the token and stops once cancelled', async () => {
+	const { fn, calls } = stubFetch([[/\/repos\//, () => jsonResponse(500, { message: `bad ${TOKEN}` })]]);
+	let cancelled = false;
+	const result = await lookUpRepositories({ token: TOKEN, fetchFn: fn, concurrency: 1, slugs: ['a/one', 'a/two'], isCancelled: () => cancelled || (cancelled = true, false) });
+	assert.equal(calls.length, 1);
+	assert.ok(!JSON.stringify(result).includes(TOKEN));
+	assert.match(result[1].error ?? '', /cancelled/);
+});
+
+test('fetchDreamRuns: batches repository ids and follows page tokens', async () => {
+	const { fn, calls } = stubFetch([
+		[/page_token=p2/, () => jsonResponse(200, { summaries: [repoRun(2, 'o/two', 1)], next_page_token: null, unavailable_repository_ids: [] })],
+		[/repository_ids=1%2C2(&|$)/, () => jsonResponse(200, { summaries: [repoRun(1, 'o/one', 0)], next_page_token: 'p2', unavailable_repository_ids: [] })],
+		[/repository_ids=3(&|$)/, () => jsonResponse(200, { summaries: [], next_page_token: null, unavailable_repository_ids: [3] })],
+	]);
+	const result = await fetchDreamRuns({ token: TOKEN, fetchFn: fn, includeUser: false, repositoryIds: [1, 2, 3, 2], batchSize: 2 });
+	assert.deepEqual(calls.map(c => new URL(c.url).search), ['?repository_ids=1%2C2', '?repository_ids=1%2C2&page_token=p2', '?repository_ids=3']);
+	assert.deepEqual(result.summaries.map(s => s.run_id), ['o/one-0', 'o/two-1']);
+	assert.deepEqual(result.unavailableRepositoryIds, [3]);
+	assert.deepEqual(result.failedRepositories, []);
+	assert.equal(result.truncated, false);
+});
+
+test('fetchDreamRuns: a batch that fails with 422 is split until the inaccessible id stands alone', async () => {
+	const { fn, calls } = stubFetch([[/summaries\?repository_ids=/, () => jsonResponse(500, {})]]);
+	const answer = (ids: string) => (ids.split(',').includes('3')
+		? jsonResponse(422, { message: 'repository_ids includes repositories you cannot access.' })
+		: jsonResponse(200, { summaries: ids.split(',').map(id => repoRun(Number(id), `o/r${id}`, 0)), next_page_token: null }));
+	const routed = (async (input: string | URL | Request, init?: RequestInit) => {
+		const ids = new URL(String(input)).searchParams.get('repository_ids') ?? '';
+		await fn(input, init);
+		return answer(ids);
+	}) as typeof fetch;
+	const result = await fetchDreamRuns({ token: TOKEN, fetchFn: routed, includeUser: false, repositoryIds: [1, 2, 3, 4] });
+	assert.deepEqual(result.summaries.map(s => s.run_id).sort(), ['o/r1-0', 'o/r2-0', 'o/r4-0']);
+	assert.deepEqual(result.failedRepositories.map(f => [f.id, f.status]), [[3, 422]]);
+	assert.ok(calls.length >= 4);
+});
+
+test('fetchDreamRuns: personal runs, a 404 route, page limit and cancellation', async () => {
+	const forever = stubFetch([[/is_user_included=true/, () => jsonResponse(200, { summaries: [USER_RUN], next_page_token: 'again' })]]);
+	const capped = await fetchDreamRuns({ token: TOKEN, fetchFn: forever.fn, includeUser: true, maxPages: 3 });
+	assert.equal(forever.calls.length, 3);
+	assert.equal(capped.truncated, true);
+	assert.equal(capped.user?.status, 200);
+
+	const notEnabled = await fetchDreamRuns({ token: TOKEN, fetchFn: stubFetch([]).fn, includeUser: true });
+	assert.equal(notEnabled.user?.status, 404);
+	assert.match(notEnabled.user?.error ?? '', /Not Found/);
+
+	const cancelledFetch = stubFetch([]);
+	const cancelled = await fetchDreamRuns({ token: TOKEN, fetchFn: cancelledFetch.fn, includeUser: true, repositoryIds: [1, 2], isCancelled: () => true });
+	assert.equal(cancelledFetch.calls.length, 0);
+	assert.equal(cancelled.cancelled, true);
+	assert.deepEqual(cancelled.failedRepositories.map(f => f.id), [1, 2], 'a cancelled batch is not split into more requests');
+});
+
+test('fetchDreamRuns and fetchMemorySwitch: the token never survives into the result', async () => {
+	const { fn } = stubFetch([
+		[/memory\/v0\/enabled$/, () => jsonResponse(500, { message: `echo ${TOKEN}` })],
+		[/summaries/, () => jsonResponse(200, { summaries: [{ ...USER_RUN, summary: `x \\u0067ho_testtoken_never_shown ${TOKEN}` }], next_page_token: null })],
+	]);
+	const runs = await fetchDreamRuns({ token: TOKEN, fetchFn: fn, includeUser: true });
+	const memory = await fetchMemorySwitch({ token: TOKEN, fetchFn: fn });
+	assert.ok(!JSON.stringify(runs).includes(TOKEN));
+	assert.ok(!JSON.stringify(memory).includes(TOKEN));
+	assert.equal(memory.status, 500);
+});
+
+test('parseDreamPullRequest: only github.com pull request links', () => {
+	assert.deepEqual(parseDreamPullRequest({ html_url: 'https://github.com/octo/repo/pull/7', title: '  Tidy   guidance ' }), { url: 'https://github.com/octo/repo/pull/7', number: 7, title: 'Tidy guidance' });
+	assert.deepEqual(parseDreamPullRequest({ url: 'https://api.github.com/repos/octo/repo/pulls/8' }), { url: 'https://github.com/octo/repo/pull/8', number: 8 });
+	assert.deepEqual(parseDreamPullRequest('https://github.com/octo/repo/pull/9'), { url: 'https://github.com/octo/repo/pull/9', number: 9 });
+	assert.equal(parseDreamPullRequest({ html_url: 'https://evil.example/octo/repo/pull/1' }), undefined);
+	assert.equal(parseDreamPullRequest({ html_url: 'javascript:alert(1)' }), undefined);
+	assert.equal(parseDreamPullRequest(null), undefined);
+});
+
+test('summarizeRuns: all failed, weekly, with the latest failure reason', () => {
+	const runs = Array.from({ length: 8 }, (_, i) => repoRun(1, 'o/r', i * 7, failed(i === 7 ? 'Model X is not available to this account.' : 'Older reason.')));
+	const insight = summarizeRuns(runs);
+	assert.equal(insight.status, 'all-failed');
+	assert.equal(insight.runCount, 8);
+	assert.equal(insight.failedStreak, 8);
+	assert.equal(insight.firstRunAt, day(0));
+	assert.equal(insight.failureReason, 'Model X is not available to this account.');
+	assert.equal(insight.cadenceDays, 7);
+	assert.equal(insight.lastRun?.executionStatus, 'failed');
+});
+
+test('summarizeRuns: latest failed, some failed, healthy and no runs', () => {
+	const latest = summarizeRuns([repoRun(1, 'o/r', 0), repoRun(1, 'o/r', 7, failed('boom')), repoRun(1, 'o/r', 14, failed('boom'))]);
+	assert.equal(latest.status, 'latest-failed');
+	assert.equal(latest.failedStreak, 2);
+	assert.equal(latest.failingSince, day(7));
+
+	const some = summarizeRuns([repoRun(1, 'o/r', 0, failed('boom')), repoRun(1, 'o/r', 1, { dream_type: 'code_review', pull_request: { html_url: 'https://github.com/o/r/pull/3' }, memory_counts: { added: 2, updated: 3, deleted: 1 } })]);
+	assert.equal(some.status, 'some-failed');
+	assert.deepEqual(some.memoryCounts, { added: 3, updated: 3, deleted: 1 });
+	assert.deepEqual(some.types, ['code_review', 'repository_customization']);
+	assert.deepEqual(some.pullRequests.map(p => p.number), [3]);
+	assert.equal(some.cadenceDays, 1);
+
+	assert.equal(summarizeRuns([repoRun(1, 'o/r', 0)]).status, 'healthy');
+	const none = summarizeRuns([]);
+	assert.equal(none.status, 'no-runs');
+	assert.equal(none.lastRun, undefined);
+	assert.equal(none.cadenceDays, undefined);
+});
+
+test('summarizeDreaming: worst first, access problems as actions, failure reasons grouped once', () => {
+	const reason = 'Model X is not available to this account.';
+	const insights = summarizeDreaming({
+		checkedAt: new Date('2026-12-21T10:00:00Z'),
+		account: 'octocat',
+		scope: 'all',
+		memory: { url: 'm', status: 200, data: { enabled: true, user_enabled: false } },
+		personal: { summaries: [USER_RUN], unavailableRepositoryIds: [], failedRepositories: [], isUserUnavailable: false, user: { status: 200 }, truncated: false, cancelled: false },
+		repoPermission: 'granted',
+		lookups: [
+			{ slug: 'octo/healthy', owner: 'octo', id: 1, status: 200 },
+			{ slug: 'octo/failing', owner: 'octo', id: 2, status: 200 },
+			{ slug: 'beta/failing', owner: 'beta', id: 3, status: 200 },
+			{ slug: 'sso-org/repo', owner: 'sso-org', status: 403, error: '{"message":"Resource protected by organization SAML enforcement. https://github.com/orgs/sso-org/sso?authorization_request=SECRET"}' },
+			{ slug: 'octo/hidden', owner: 'octo', status: 404, error: '{"message":"Not Found"}' },
+			{ slug: 'octo/idle', owner: 'octo', id: 4, status: 200 },
+			{ slug: 'octo/refused', owner: 'octo', id: 5, status: 200 },
+			{ slug: 'octo/off', owner: 'octo', id: 6, status: 200 },
+			{ slug: 'octo/broken', owner: 'octo', status: 500, error: '{"message":"Server error, see https://github.com/x?authorization_request=SECRET"}' },
+		],
+		repoRuns: {
+			summaries: [
+				repoRun(1, 'octo/healthy', 0),
+				...[0, 7, 14].map(n => repoRun(2, 'octo/failing', n, failed(reason))),
+				...[0, 7].map(n => repoRun(3, 'beta/failing', n, failed(`  ${reason.toUpperCase()} `))),
+			],
+			unavailableRepositoryIds: [6],
+			failedRepositories: [{ id: 5, status: 422, error: 'nope' }],
+			isUserUnavailable: false,
+			truncated: false,
+			cancelled: false,
+		},
+	});
+	assert.deepEqual(insights.repositories.map(r => [r.slug, r.status]), [
+		['octo/failing', 'all-failed'], ['beta/failing', 'all-failed'], ['sso-org/repo', 'sso'], ['octo/refused', 'no-access'],
+		['octo/hidden', 'not-found'], ['octo/off', 'unavailable'], ['octo/broken', 'error'], ['octo/idle', 'no-runs'], ['octo/healthy', 'healthy'],
+	]);
+	const sso = insights.repositories.find(r => r.status === 'sso');
+	assert.equal(sso?.ssoOrg, 'sso-org');
+	assert.ok(!JSON.stringify(insights).includes('authorization_request'), 'no SSO request URL reaches the stored insights');
+	assert.equal(insights.repositories.find(r => r.status === 'error')?.message, 'Server error, see');
+	assert.equal(insights.failureGroups.length, 1, 'one reason, however it is cased or spaced');
+	assert.deepEqual(insights.failureGroups[0].scopes, ['octo/failing', 'beta/failing']);
+	assert.equal(insights.failureGroups[0].runCount, 5);
+	assert.deepEqual(insights.organizations, ['beta', 'octo', 'sso-org']);
+	assert.deepEqual(insights.memory, { enabled: true, userEnabled: false, httpStatus: 200 });
+	assert.equal(insights.personal.status, 'healthy');
+	assert.equal(insights.checkedAt, '2026-12-21T10:00:00.000Z');
+});
+
+test('summarizeDreaming: personal 404, declined permission and an empty workspace', () => {
+	const notEnabled = summarizeDreaming({
+		checkedAt: new Date(0), account: 'octocat', scope: 'workspace', repoPermission: 'declined',
+		personal: { summaries: [], unavailableRepositoryIds: [], failedRepositories: [], isUserUnavailable: false, user: { status: 404, error: 'Not Found' }, truncated: false, cancelled: false },
+	});
+	assert.equal(notEnabled.personal.status, 'not-found');
+	assert.equal(notEnabled.repoPermission, 'declined');
+	assert.deepEqual(notEnabled.repositories, []);
+	assert.equal(notEnabled.noRepositories, undefined);
+
+	const empty = summarizeDreaming({ checkedAt: new Date(0), account: 'octocat', scope: 'workspace', repoPermission: 'granted', lookups: [] });
+	assert.equal(empty.noRepositories, true);
+	assert.equal(empty.personal.status, 'error');
 });

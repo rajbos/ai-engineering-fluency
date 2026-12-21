@@ -79,6 +79,7 @@ import { insightCardElementId, isInsightCardAnchor } from '../../insightAnchors'
 import { placeBubbleLabels, scaleBubbleRadius, type BubbleLabelPlacement } from './modelLeaderboard';
 import { createUsageWebviewReadyNotifier, restoreGitHubActivityPanels } from './readiness';
 import { sanitizeServerMemoriesAnalysis as _sanitizeServerMemoriesAnalysis, buildServerMemoriesSectionHtml, wireServerMemoriesButtons } from './serverMemories';
+import { buildCopilotDreamingSectionHtml, handleCopilotDreamingMessage, wireCopilotDreaming } from './dreaming';
 import { buildBuiltinToolsHtml, buildUnusedMcpHtml, buildUnusedSkillsHtml } from './toolCurationTables';
 import { renderAgentPluginsFilter, renderAgentPluginsTable, renderMemoryFilesTable, renderMissedPotentialTable, renderRepoHygieneListTable, type RepoHygieneListRow } from './usageListTables';
 import { buildScheduledAutomationsSectionHtml, buildSkillSuggestionsSectionHtml, sanitizeRepeatedTaskReport, wireSkillSuggestions, type RepeatedTaskReport, type SkillSuggestionsMessage } from './skillSuggestions';
@@ -3003,10 +3004,11 @@ function buildUsageAllKeysSets(stats: UsageAnalysisStats): {
 	};
 }
 
-/** The two memory sections (on-disk files, then server-side repository memories) shown on the Workspace Health tab. */
+/** The two memory sections (on-disk files, then server-side repository memories) and Copilot Dreaming, on the Workspace Health tab. */
 function buildMemorySectionsHtml(stats: UsageAnalysisStats): string {
 	return buildMemoryFilesSectionHtml(currentMemoryFilesAnalysis ?? stats.memoryFilesAnalysis)
-		+ buildServerMemoriesSectionHtml(currentServerMemoriesAnalysis ?? stats.serverMemoriesAnalysis);
+		+ buildServerMemoriesSectionHtml(currentServerMemoriesAnalysis ?? stats.serverMemoriesAnalysis)
+		+ buildCopilotDreamingSectionHtml();
 }
 
 function buildHealthTabPanelHtml(customizationHtml: string, stats: UsageAnalysisStats): string {
@@ -5287,6 +5289,7 @@ function _wireRenderedLayout(stats: UsageAnalysisStats): void {
 	wireRepositoryButtons();
 	wireCurationButtons();
 	wireServerMemoriesButtons(message => vscode.postMessage(message));
+	wireCopilotDreaming(message => vscode.postMessage(message));
 	wireSkillSuggestions(skillSuggestionsWiring);
 	wireCopilotProjects(message => vscode.postMessage(message));
 	wireOptimizationBacklog(optimizationBacklogWiring);
@@ -5634,7 +5637,7 @@ function handleTabMessage(message: HostMessage): boolean {
 	// Section-level replies (the Optimization backlog's preview/apply results) live on the
 	// insights tab; dispatching here keeps handleExtensionMessage under the complexity cap.
 	if (handleOptimizationBacklogMessage(message)) { return true; }
-	return false;
+	return handleCopilotDreamingMessage(message);
 }
 
 function handleExtensionMessage(message: HostMessage): void {
