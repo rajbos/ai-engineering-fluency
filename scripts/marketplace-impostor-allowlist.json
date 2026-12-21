@@ -1,4 +1,15 @@
 {
   "$comment": "DS-02: listings reviewed by a maintainer and judged not to be impostors. Each entry needs marketplace (vscode, visualstudio, openvsx, npm, jetbrains), id (as shown in the report) and a short reason. scripts/marketplace-impostor-search.js no longer reports them.",
-  "entries": []
+  "entries": [
+    {
+      "marketplace": "vscode",
+      "id": "manishsatwani.eatingtoken",
+      "reason": "Reviewed in #3209: independent project (source at https://github.com/manishsat/eatingtoken), not a copy."
+    },
+    {
+      "marketplace": "vscode",
+      "id": "winter0729.github-copilot-token-tracker",
+      "reason": "Reviewed in #3209: independent project (https://github.com/winter0729/copilot-token-tracker), not a copy. Source is not public."
+    }
+  ]
 }
