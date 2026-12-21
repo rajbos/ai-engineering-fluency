@@ -24,6 +24,7 @@ import { workItemsCommand } from './commands/workItems';
 import { queryCommand } from './commands/query';
 import { budgetCommand } from './commands/budget';
 import { backlogCommand } from './commands/backlog';
+import { creditLedgerCommand } from './commands/creditLedger';
 import { loadCache, saveCache, saveCacheOnSignals, disableCache } from './helpers';
 import { setWslScanDisabled } from '../../src/wslDiscovery';
 
@@ -74,6 +75,7 @@ export function createProgram(): Command {
 	program.addCommand(queryCommand);
 	program.addCommand(budgetCommand);
 	program.addCommand(backlogCommand);
+	program.addCommand(creditLedgerCommand);
 
 	return program;
 }

@@ -72,7 +72,7 @@ describe('billingDetailsLinkHtml', () => {
 
 describe('billingTabBodyHtml', () => {
 	test('no billing data (signed out): renders the GitHub authentication hint', () => {
-		const html = billingTabBodyHtml('');
+		const html = billingTabBodyHtml('', 'signed-out');
 		assert.match(html, /id="section-billing-coverage"/);
 		assert.match(html, /GitHub authentication required/);
 		assert.match(html, /Sign in with GitHub \(Diagnostics › Settings › GitHub Auth\)/);

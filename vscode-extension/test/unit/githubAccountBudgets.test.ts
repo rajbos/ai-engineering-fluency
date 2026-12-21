@@ -6,6 +6,7 @@ import {
 	fetchAllAccountBudgets,
 	formatAccountBudgetLines,
 	shouldListAccountBudgets,
+	withKnownSession,
 	parseAccountBudget,
 	type AccountAuthApi,
 	type AccountBudgetLabels,
@@ -178,5 +179,44 @@ describe('tooltip formatting', () => {
 
 	test('describes no-quota accounts', () => {
 		assert.equal(describeAccountBudget({ accountId: '3', label: 'c', status: 'no-quota' }, labels), 'no metered budget');
+	});
+});
+
+describe('withKnownSession', () => {
+	const accounts = [{ id: 'a1', label: 'rajbos' }, { id: 'a2', label: 'other' }];
+	const emptyAuth: AccountAuthApi = { getAccounts: async () => accounts, getSession: async () => undefined };
+
+	test('the extension\'s own account resolves to its session when the per-account lookup is empty', async () => {
+		const auth = withKnownSession(emptyAuth, { accessToken: 'tok', account: { id: 'a1' } });
+		const budgets = await fetchAllAccountBudgets(auth, 'github', async (token) => (token === 'tok' ? { planInfo: proPlan } : { error: 'x' }));
+		assert.equal(budgets.find((b) => b.label === 'rajbos')?.status, 'ok');
+		assert.equal(budgets.find((b) => b.label === 'other')?.reason, 'no-session', 'other accounts are not given its token');
+	});
+
+	test('a session the lookup does return wins, and no known session changes nothing', async () => {
+		const real: AccountAuthApi = { getAccounts: async () => accounts, getSession: async () => ({ accessToken: 'real' }) };
+		const session = await withKnownSession(real, { accessToken: 'tok', account: { id: 'a1' } }).getSession('github', ['read:user'], { silent: true, account: accounts[0] });
+		assert.equal(session?.accessToken, 'real');
+		assert.equal(withKnownSession(emptyAuth, undefined), emptyAuth);
+	});
+});
+
+describe('withKnownSession binding', () => {
+	const accounts = [{ id: 'a1', label: 'rajbos' }];
+	const emptyAuth: AccountAuthApi = { getAccounts: async () => accounts, getSession: async () => undefined };
+
+	test('a session obtained for another provider or Enterprise host is never reused', async () => {
+		// Account ids are unique only per provider/host: after `github-enterprise.uri` changes, the old
+		// host's token must not be sent to the new host for an account with the same id.
+		const auth = withKnownSession(emptyAuth, { accessToken: 'old-host-token', account: { id: 'a1' } }, 'github-enterprise|https://old.example', 'github-enterprise|https://new.example');
+		assert.equal(auth, emptyAuth);
+		const session = await auth.getSession('github-enterprise', ['read:user'], { silent: true, account: accounts[0] });
+		assert.equal(session, undefined);
+	});
+
+	test('the same provider and host reuses it', async () => {
+		const auth = withKnownSession(emptyAuth, { accessToken: 'tok', account: { id: 'a1' } }, 'github|', 'github|');
+		const session = await auth.getSession('github', ['read:user'], { silent: true, account: accounts[0] });
+		assert.equal(session?.accessToken, 'tok');
 	});
 });

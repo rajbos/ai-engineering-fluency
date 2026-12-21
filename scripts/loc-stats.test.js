@@ -58,6 +58,19 @@ test('isTestFile: Kotlin test files', () => {
   assert.equal(isTestFile('src/main/Foo.kt', '.kt'), false);
 });
 
+test('isTestFile: Python test files', () => {
+  assert.equal(isTestFile('badge-app/tests/test_fluency_data.py', '.py'), true);
+  assert.equal(isTestFile('test_root.py', '.py'), true);
+  assert.equal(isTestFile('pkg/foo_test.py', '.py'), true);
+  assert.equal(isTestFile('pkg/foo_tests.py', '.py'), true);
+  assert.equal(isTestFile('badge-app/fluency/fluency_data.py', '.py'), false);
+  assert.equal(isTestFile('release-video/scripts/chatterbox-speak.py', '.py'), false);
+});
+
+test('isTestFile: PowerShell scripts are not counted as tests', () => {
+  assert.equal(isTestFile('omp-segment/posh-hook.ps1', '.ps1'), false);
+});
+
 // ── countScenarios (TS/JS) ───────────────────────────────────────────────────
 
 test('countScenarios: TS it/test/describe blocks', () => {
@@ -160,6 +173,24 @@ test('countScenarios: Kotlin @TestFactory is counted', () => {
   assert.equal(countScenarios(src, '.kt'), 1);
 });
 
+// ── countScenarios (Python) ──────────────────────────────────────────────────
+
+test('countScenarios: Python unittest/pytest test functions', () => {
+  const src = [
+    'class DemoTests(unittest.TestCase):',
+    '    def test_valid(self):',
+    '        pass',
+    '    async def test_async_case(self):',
+    '        pass',
+    '    def helper(self):',
+    '        pass',
+    '# def test_commented_out():',
+    'def test_top_level():',
+    '    pass',
+  ].join('\n');
+  assert.equal(countScenarios(src, '.py'), 3);
+});
+
 // ── countMatches ─────────────────────────────────────────────────────────────
 
 test('countMatches: counts non-overlapping matches', () => {
@@ -192,6 +223,8 @@ test('langForExt: maps known extensions to languages', () => {
   assert.equal(langForExt('.cs'), 'csharp');
   assert.equal(langForExt('.kt'), 'kotlin');
   assert.equal(langForExt('.kts'), 'kotlin');
+  assert.equal(langForExt('.py'), 'python');
+  assert.equal(langForExt('.ps1'), 'powershell');
   assert.equal(langForExt('.json'), 'json');
 });
 
@@ -236,7 +269,7 @@ test('buildMarkdown: produces the summary table and totals row', () => {
 // ── extension maps ────────────────────────────────────────────────────────────
 
 test('CODE_EXTENSIONS contains all supported source extensions', () => {
-  for (const ext of ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.json', '.cs', '.kt', '.kts']) {
+  for (const ext of ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.json', '.cs', '.kt', '.kts', '.py', '.ps1']) {
     assert.ok(CODE_EXTENSIONS.has(ext), `missing ${ext}`);
   }
   assert.ok(!CODE_EXTENSIONS.has('.md'));
@@ -247,6 +280,8 @@ test('EXT_BY_LANG maps languages to their extension sets', () => {
   assert.ok(EXT_BY_LANG.typescript.has('.tsx'));
   assert.ok(EXT_BY_LANG.csharp.has('.cs'));
   assert.ok(EXT_BY_LANG.kotlin.has('.kts'));
+  assert.ok(EXT_BY_LANG.python.has('.py'));
+  assert.ok(EXT_BY_LANG.powershell.has('.ps1'));
 });
 
 // ── extractTrendRows / trend accumulation ────────────────────────────────────────

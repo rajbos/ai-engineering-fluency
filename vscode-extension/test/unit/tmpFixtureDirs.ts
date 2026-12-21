@@ -69,6 +69,9 @@ export function makeWorkspaceFixtureDir(prefix: string): string {
 // added later, from inside a running test, would not reliably fire.
 after(async () => {
 	for (const dir of createdDirs.splice(0)) {
-		await fs.promises.rm(dir, { recursive: true, force: true });
+		// Retried: on Windows a recursive delete fails with ENOTEMPTY/EBUSY when a write the test
+		// started (e.g. a background cache save after an extension was disposed) lands while the
+		// directory is being emptied. Node retries exactly those codes with these options.
+		await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 	}
 });

@@ -126,6 +126,10 @@ pnpm run build            # development build
 pnpm run build:production # minified build
 ```
 
+`pnpm run lint` reuses the VS Code extension's ESLint install and shared config, which this
+folder's own `pnpm install` does not provide. Run `pnpm run lint:setup` once (it installs
+`../vscode-extension`'s dependencies), then `pnpm run lint`.
+
 ## Running locally (without Docker)
 
 ### 1. Install dependencies

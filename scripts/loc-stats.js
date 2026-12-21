@@ -5,9 +5,11 @@
  * Counts lines of code and discovered test scenarios per repository component,
  * and writes a monthly Markdown report to LOC_STATS.md.
  *
- * Components mirror the repository layout in AGENTS.md:
+ * Components mirror the repository layout in AGENTS.md (excluding evals/,
+ * which contains synthetic YAML/JSON/JSONL fixtures rather than source code):
  *   src/, vscode-extension/, cli/, visualstudio-extension/,
- *   jetbrains-plugin/, sharing-server/, desktop/
+ *   jetbrains-plugin/, sharing-server/, desktop/, github-action/,
+ *   copilot-app/, badge-app/, release-video/, omp-segment/
  *
  * For every component the script reports:
  *   - File count and total non-blank lines for hand-written source files.
@@ -55,6 +57,11 @@ const COMPONENTS = [
   { name: 'JetBrains Plugin', dir: 'jetbrains-plugin', languages: ['kotlin'] },
   { name: 'Sharing Server', dir: 'sharing-server', languages: ['typescript', 'javascript'] },
   { name: 'Desktop App', dir: 'desktop', languages: ['typescript', 'javascript'] },
+  { name: 'GitHub Action', dir: 'github-action', languages: ['javascript', 'json'] },
+  { name: 'Copilot App Canvas', dir: 'copilot-app', languages: ['javascript', 'json'] },
+  { name: 'Badge App', dir: 'badge-app', languages: ['python', 'javascript', 'json'] },
+  { name: 'Release Video Generator', dir: 'release-video', languages: ['typescript', 'python', 'powershell', 'json'] },
+  { name: 'Oh My Posh Segment', dir: 'omp-segment', languages: ['powershell', 'json'] },
 ];
 
 // ── Exclusions ──────────────────────────────────────────────────────────────
@@ -62,6 +69,7 @@ const EXCLUDE_DIRS = new Set([
   'node_modules', 'dist', 'out', 'bin', 'obj', '.git', '.vs',
   '.vscode-test', 'coverage', '.nyc_output', 'packages', '.next',
   '.turbo', 'TestResults', 'build', 'target', '.gradle', '.idea',
+  '.intellijPlatform', '__pycache__', '.venv-tts',
 ]);
 
 // Relative path fragments (relative to the repo root) to exclude — generated/bundled
@@ -74,6 +82,11 @@ const EXCLUDE_PATH_FRAGMENTS = [
   'vscode-extension/ctt-cache-',
   'vscode-extension/ctt-dev-cleanup-',
   'vscode-extension/cliapp-split-',
+  // Local/gitignored generated output under badge-app and release-video.
+  'badge-app/preview',
+  'release-video/cache',
+  'release-video/output',
+  'release-video/content/manifest.json',
 ];
 
 const EXCLUDE_FILE_NAMES = new Set([
@@ -87,6 +100,8 @@ const EXT_BY_LANG = {
   json: new Set(['.json']),
   csharp: new Set(['.cs']),
   kotlin: new Set(['.kt', '.kts']),
+  python: new Set(['.py']),
+  powershell: new Set(['.ps1']),
 };
 
 const CODE_EXTENSIONS = new Set();
@@ -102,6 +117,10 @@ function isTestFile(relPath, ext) {
   if (ext === '.kt' || ext === '.kts') {
     return /(^|[\\/])tests?([\\/])/i.test(relPath) ||
       /tests?\.(?:kt|kts)$/i.test(base);
+  }
+  if (ext === '.py') {
+    return /(^|[\\/])test_[^\\/]*\.py$/i.test(relPath) ||
+      /_tests?\.py$/i.test(base);
   }
   // TS/JS: *.test.ts / *.test.tsx / *.test.js / *.spec.ts
   return /\.(test|spec)\.(ts|tsx|js|jsx|mjs|cjs)$/i.test(base);
@@ -120,6 +139,11 @@ function countScenarios(content, ext) {
   if (ext === '.kt' || ext === '.kts') {
     // Kotlin: @Test, @ParameterizedTest, @RepeatedTest.
     count += countMatches(content, /@(Test|ParameterizedTest|RepeatedTest|TestFactory)\b/g);
+    return count;
+  }
+  if (ext === '.py') {
+    // Python: unittest/pytest `def test_...(` or `async def test_...(` functions/methods.
+    count += countMatches(content, /^\s*(?:async\s+)?def\s+test_\w*\s*\(/gm);
     return count;
   }
   // TS/JS: count `it(...)` / `test(...)` and `describe(...)` blocks, including
@@ -300,13 +324,16 @@ function buildMarkdown(results, generatedAt, priorTrendRows = []) {
   md += '> Trend table accumulates one row per month and is preserved across runs.\n\n';
   md += '## Methodology\n\n';
   md += '- **Source LOC**: non-blank lines in hand-written source files (TypeScript,\n';
-  md += '  JavaScript, JSON, C#, Kotlin).\n';
-  md += '- **Excluded**: `node_modules`, `dist`, `out`, `bin`, `obj`, build/\n';
-  md += '  bundler output, lockfiles, generated webview bundles, and the VCS dir.\n';
-  md += '- **Test files**: `*.test.*`, `*.spec.*` (TS/JS), `*Test*.cs` (C#).\n';
+  md += '  JavaScript, JSON, C#, Kotlin, Python, PowerShell).\n';
+  md += '- **Excluded**: `node_modules`, `dist`, `out`, `bin`, `obj`, `.gradle`,\n';
+  md += '  `.intellijPlatform`, `__pycache__`, `.venv-tts`, build/bundler output,\n';
+  md += '  lockfiles, generated webview bundles, local preview/cache/output\n';
+  md += '  artefacts, and the VCS dir.\n';
+  md += '- **Test files**: `*.test.*`, `*.spec.*` (TS/JS), `*Test*.cs` (C#),\n';
+  md += '  `test(s)/` or `*test(s).kt(s)` (Kotlin), `test_*.py`, `*_test(s).py` (Python).\n';
   md += '- **Test scenarios**: discovered by scanning for `it(`/`test(`/`describe(`\n';
-  md += '  (TS/JS), `@Test`/`@ParameterizedTest` (Kotlin), and\n';
-  md += '  `[Fact]`/`[Theory]`/`[TestMethod]` (C#).\n\n';
+  md += '  (TS/JS), `@Test`/`@ParameterizedTest` (Kotlin),\n';
+  md += '  `[Fact]`/`[Theory]`/`[TestMethod]` (C#), and `def test_*` (Python).\n\n';
 
   md += '## Summary\n\n';
   md += '| Component | Files | Source LOC | Test Files | Test LOC | Test Scenarios | Primary Languages |\n';

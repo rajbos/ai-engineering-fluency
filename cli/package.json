@@ -47,7 +47,9 @@
     "build": "node esbuild.js",
     "build:production": "node esbuild.js --production && node ../scripts/check-package-contents.js npm",
     "bundle-exe": "pwsh -NoProfile -File bundle-exe.ps1",
-    "lint": "node ../vscode-extension/node_modules/eslint/bin/eslint.js src",
+    "lint": "node ../vscode-extension/scripts/check-lint-baseline.mjs --cwd . --targets src",
+    "lint:baseline:update": "node ../vscode-extension/scripts/check-lint-baseline.mjs --cwd . --targets src --update-baseline",
+    "lint:setup": "pnpm --dir ../vscode-extension install --frozen-lockfile --ignore-scripts",
     "check-types": "tsc --noEmit",
     "test": "node dist/cli.js --help && node dist/cli.js --version && pnpm run test:unit",
     "test:unit": "node esbuild.tests.js && node --test \"out/test/*.test.js\""

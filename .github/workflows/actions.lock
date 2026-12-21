@@ -52,8 +52,8 @@ workflows:
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880'
         - 'dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d'
-        - 'github/codeql-action@915412ff23e8b7659517e607487dbeae018f2934'
-        - 'gradle/actions@8da46b539cd8fe6ab27ca75128919a18d757604c'
+        - 'github/codeql-action@819595899d1cfe1cc8699600736abce75d59edb3'
+        - 'gradle/actions@e8fca55a592a1b6a1217db26eec54c8faaf5aceb'
         - 'microsoft/setup-msbuild@30375c66a4eea26614e0d39710365f22f8b0af57'
         - 'step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab'
     '.github/workflows/copilot-app.yml':
@@ -112,7 +112,7 @@ workflows:
         - 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333'
         - 'actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880'
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
-        - 'gradle/actions@8da46b539cd8fe6ab27ca75128919a18d757604c'
+        - 'gradle/actions@e8fca55a592a1b6a1217db26eec54c8faaf5aceb'
         - 'step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab'
     '.github/workflows/jetbrains-publish.yml':
         - 'actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8'
@@ -121,13 +121,13 @@ workflows:
         - 'actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880'
         - 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
-        - 'gradle/actions@8da46b539cd8fe6ab27ca75128919a18d757604c'
+        - 'gradle/actions@e8fca55a592a1b6a1217db26eec54c8faaf5aceb'
         - 'pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115'
         - 'step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab'
     '.github/workflows/jetbrains-test.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880'
-        - 'gradle/actions@8da46b539cd8fe6ab27ca75128919a18d757604c'
+        - 'gradle/actions@e8fca55a592a1b6a1217db26eec54c8faaf5aceb'
         - 'step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab'
     '.github/workflows/lint-toolnames.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
@@ -184,7 +184,7 @@ workflows:
     '.github/workflows/scorecards.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
-        - 'github/codeql-action@915412ff23e8b7659517e607487dbeae018f2934'
+        - 'github/codeql-action@819595899d1cfe1cc8699600736abce75d59edb3'
         - 'ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5'
         - 'step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab'
     '.github/workflows/sharing-server-bootstrap.yml':
@@ -212,7 +212,7 @@ workflows:
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6'
         - 'docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550'
-        - 'github/codeql-action@915412ff23e8b7659517e607487dbeae018f2934'
+        - 'github/codeql-action@819595899d1cfe1cc8699600736abce75d59edb3'
         - 'step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab'
     '.github/workflows/sharing-server-publish.yml':
         - 'actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8'
@@ -260,7 +260,7 @@ workflows:
         - 'step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab'
     '.github/workflows/validate-gradle-wrapper.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
-        - 'gradle/actions@8da46b539cd8fe6ab27ca75128919a18d757604c'
+        - 'gradle/actions@e8fca55a592a1b6a1217db26eec54c8faaf5aceb'
         - 'step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab'
     '.github/workflows/validate-skills.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
@@ -415,9 +415,9 @@ dependencies:
         commit: 'sha1-39c9da973b7ce3fd4d9632672a0c355bdd733d89'
         owner_id: 250887205
         repo_id: 1141647711
-    'github/codeql-action@915412ff23e8b7659517e607487dbeae018f2934':
-        ref: 'v4.39.5'
-        commit: 'sha1-915412ff23e8b7659517e607487dbeae018f2934'
+    'github/codeql-action@819595899d1cfe1cc8699600736abce75d59edb3':
+        ref: 'v4.39.6'
+        commit: 'sha1-819595899d1cfe1cc8699600736abce75d59edb3'
         owner_id: 9919
         repo_id: 259445878
     'github/evals-action@cd81fcdd4c5c9155d7324ff2e4e77ad805bc8d46':
@@ -425,9 +425,9 @@ dependencies:
         commit: 'sha1-cd81fcdd4c5c9155d7324ff2e4e77ad805bc8d46'
         owner_id: 9919
         repo_id: 1422682833
-    'gradle/actions@8da46b539cd8fe6ab27ca75128919a18d757604c':
-        ref: 'v6.4.1'
-        commit: 'sha1-8da46b539cd8fe6ab27ca75128919a18d757604c'
+    'gradle/actions@e8fca55a592a1b6a1217db26eec54c8faaf5aceb':
+        ref: 'v6.5.0'
+        commit: 'sha1-e8fca55a592a1b6a1217db26eec54c8faaf5aceb'
         owner_id: 124156
         repo_id: 743626948
     'hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e':
