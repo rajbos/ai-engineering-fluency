@@ -362,6 +362,21 @@
           "default": true,
           "description": "%config.alerts.anomaliesEnabled.description%"
         },
+        "aiEngineeringFluency.creditLedger.dailyCollection": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "on",
+            "off"
+          ],
+          "enumDescriptions": [
+            "%config.creditLedger.dailyCollection.auto%",
+            "%config.creditLedger.dailyCollection.on%",
+            "%config.creditLedger.dailyCollection.off%"
+          ],
+          "default": "auto",
+          "description": "%config.creditLedger.dailyCollection.description%"
+        },
         "aiEngineeringFluency.digest.webhookUrl": {
           "type": "string",
           "scope": "application",
