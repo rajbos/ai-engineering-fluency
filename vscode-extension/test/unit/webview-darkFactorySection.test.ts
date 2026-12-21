@@ -66,10 +66,32 @@ describe('buildDarkFactorySectionHtml', () => {
 		const summary = html.slice(html.indexOf('<summary class="df-repo-summary">'), html.indexOf('</summary>', html.indexOf('df-repo-summary')));
 		assert.match(summary, /alpha/);
 		assert.match(summary, /Stage 0 confirmed/);
-		assert.match(summary, /missing for Stage 1/);
+		assert.match(summary, /title="\d+ missing for Stage 1">\d+<\/span> <span class="df-for-stage">for S1</);
 		assert.match(summary, /unchecked/);
 		assert.equal(summary.includes('df-ladder'), false, 'the ladder lives in the expandable body');
-		assert.match(html, /1 anti-pattern</);
+		assert.match(html, /title="1 anti-pattern">1</);
+	});
+
+	test('lays the repositories out as a table with the most sessions first', () => {
+		const repos = [
+			{ ...repoReport({ name: 'quiet' }), sessionCount: 1 },
+			{ ...repoReport({ name: 'untouched' }), sessionCount: 0 },
+			{ ...repoReport({ name: 'busy' }), sessionCount: 42 },
+		];
+		const data = report(repos);
+		const html = buildDarkFactorySectionHtml(data);
+		const names = [...html.matchAll(/<span class="df-repo-name">([^<]+)<\/span>/g)].map(match => match[1]);
+		assert.deepEqual(names, ['busy', 'quiet', 'untouched']);
+		// The chat button resolves a row by its index in the report, not its place on screen.
+		const first = html.match(/<details class="df-repo-card" data-df-repo="(\d+)">/);
+		assert.equal(data.repos[Number(first?.[1])].name, 'busy');
+		assert.match(html, /class="df-table-head"[\s\S]*?Repository[\s\S]*?Sessions \(30d\)/);
+		assert.match(html, /df-cell-sessions df-cell-num">\s*<span class="df-sr-only">Sessions \(30d\): <\/span>42/);
+	});
+
+	test('shows a dash, not zero, when the session count is unknown', () => {
+		const html = buildDarkFactorySectionHtml(report([repoReport()]));
+		assert.match(html, /Sessions \(30d\): <\/span><span class="df-none">&ndash;<\/span>/);
 	});
 
 	test('tallies every scanned repository in a one-line overview', () => {

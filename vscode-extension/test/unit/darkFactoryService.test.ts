@@ -14,6 +14,7 @@ import {
 	indexPrStats,
 	scanDarkFactoryReadiness,
 	selectRepoRoots,
+	withSessionCounts,
 } from '../../src/darkFactoryService';
 import type { RepoPrInfo, RepoPrStatsResult } from '../../src/githubPrService';
 import { DARK_FACTORY_CATALOGUE_VERSION } from '../../../src/darkFactoryReadiness';
@@ -384,4 +385,29 @@ test('scan: no scheduled tasks leaves findings unchanged', () => {
 	const withEmpty = scanDarkFactoryReadiness({ workspacePaths: [repo], now: FIXED_NOW, scheduledTasks: [] });
 	const without = scanDarkFactoryReadiness({ workspacePaths: [repo], now: FIXED_NOW });
 	assert.deepEqual(withEmpty.repos[0].findings, without.repos[0].findings);
+});
+
+test('readinessScopeKey: reordering the same repositories is not a new scope', () => {
+	const a = makeRepo({});
+	const b = makeRepo({});
+	assert.equal(readinessScopeKey([a, b]), readinessScopeKey([b, a]));
+});
+
+test('withSessionCounts: sums rows per repository, counting a merged row once', () => {
+	const a = makeRepo({});
+	const b = makeRepo({});
+	const scanned = scanDarkFactoryReadiness({ workspacePaths: [a, b], now: FIXED_NOW });
+	const stamped = withSessionCounts(scanned, [
+		{ workspacePath: a, sessionCount: 3, memberPaths: [a, b] },
+		{ workspacePath: a, sessionCount: 2 },
+		{ workspacePath: '<unresolved:abc>', sessionCount: 9 },
+	]);
+	const counts = new Map(stamped.repos.map(repo => [repo.repoRoot, repo.sessionCount]));
+	assert.equal(counts.get(path.resolve(a)), 5);
+	assert.equal(counts.get(path.resolve(b)), 0);
+});
+
+test('withSessionCounts: without workspace rows the counts stay unknown', () => {
+	const scanned = scanDarkFactoryReadiness({ workspacePaths: [makeRepo({})], now: FIXED_NOW });
+	assert.equal(withSessionCounts(scanned, undefined).repos[0].sessionCount, undefined);
 });

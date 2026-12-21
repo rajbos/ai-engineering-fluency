@@ -1694,27 +1694,81 @@ background: var(--bg-tertiary);
 	border-left: 3px solid var(--error-fg);
 }
 
-.df-repo-card {
-	background: var(--list-hover-bg);
-	border: 1px solid var(--border-color);
-	border-radius: 6px;
-	margin-bottom: 8px;
-	box-shadow: 0 2px 4px var(--shadow-color);
+/* The repository table: each row is a <details>, so it opens and closes natively,
+   and every row shares one column template with the header. */
+.df-table-scroll {
+	overflow-x: auto;
 }
 
-.df-repo-card[open] {
-	margin-bottom: 14px;
+.df-table {
+	min-width: 760px;
+	border: 1px solid var(--border-color);
+	border-radius: 6px;
+}
+
+.df-table-head,
+.df-repo-summary {
+	display: grid;
+	grid-template-columns: 14px minmax(160px, 1fr) 90px 120px 112px 110px 80px 90px;
+	align-items: center;
+	column-gap: 12px;
+	padding: 8px 12px;
+}
+
+.df-table-head {
+	font-size: 11px;
+	font-weight: 600;
+	color: var(--text-secondary);
+	background: var(--bg-tertiary);
+	border-radius: 6px 6px 0 0;
+}
+
+.df-cell {
+	font-size: 12px;
+	color: var(--text-primary);
+	min-width: 0;
+}
+
+.df-table-head .df-cell {
+	font-size: 11px;
+	color: var(--text-secondary);
+}
+
+.df-cell-num {
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+}
+
+.df-cell-sessions {
+	font-weight: 600;
+}
+
+.df-none,
+.df-for-stage {
+	color: var(--text-muted);
+}
+
+.df-for-stage {
+	font-size: 11px;
+}
+
+/* Column names for screen readers, which do not see the grid. */
+.df-sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+
+.df-repo-card {
+	border-top: 1px solid var(--border-color);
 }
 
 .df-repo-summary {
-	display: flex;
-	align-items: center;
-	flex-wrap: wrap;
-	gap: 8px 16px;
-	padding: 10px 14px;
 	cursor: pointer;
 	list-style: none;
-	border-radius: 6px;
 }
 
 .df-repo-summary::-webkit-details-marker {
@@ -1752,18 +1806,9 @@ background: var(--bg-tertiary);
 
 .df-repo-head {
 	display: flex;
-	align-items: baseline;
-	flex-wrap: wrap;
-	gap: 10px;
-	flex: 1 1 240px;
+	flex-direction: column;
 	min-width: 0;
-}
-
-.df-summary-stage {
-	font-size: 12px;
-	font-weight: 600;
-	color: var(--text-primary);
-	white-space: nowrap;
+	overflow-wrap: anywhere;
 }
 
 .df-dots {
@@ -1802,14 +1847,6 @@ background: var(--bg-tertiary);
 .df-dot.df-verdict-unverified {
 	background: color-mix(in srgb, var(--warning-fg) 28%, transparent);
 	color: var(--text-primary);
-}
-
-.df-counts {
-	display: inline-flex;
-	flex-wrap: wrap;
-	gap: 4px 12px;
-	font-size: 11px;
-	color: var(--text-secondary);
 }
 
 .df-count-missing {

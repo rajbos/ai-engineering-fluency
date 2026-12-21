@@ -1673,6 +1673,11 @@ export interface DarkFactoryRepoReport {
   /** Where the repository is hosted, when its origin remote says. */
   hosting?: DarkFactoryHosting;
   /**
+   * Sessions recorded against this repository in the last 30 days. Stamped by the host
+   * when the report is served; absent when the host has no per-workspace counts.
+   */
+  sessionCount?: number;
+  /**
    * Highest stage whose controls are *all* confirmed present. This is a lower
    * bound: unknowns never lift it.
    */
