@@ -199,7 +199,7 @@ function buildFindingsHtml(findings: readonly DarkFactoryFinding[]): string {
 	</div>`;
 }
 
-/** Compact per-stage verdict dots for the collapsed summary row. */
+/** Compact per-stage verdict dots for the collapsed row. */
 function buildStageDotsHtml(repo: DarkFactoryRepoReport): string {
 	const dots = repo.stages.map(stage => {
 		const presentation = VERDICT_PRESENTATION[stage.verdict];
@@ -209,27 +209,57 @@ function buildStageDotsHtml(repo: DarkFactoryRepoReport): string {
 	return `<span class="df-dots">${dots}</span>`;
 }
 
-/** Short headline for the summary row; the full band is shown when expanded. */
+/** The columns of the repository table after the name, in display order. */
+const TABLE_COLUMNS: ReadonlyArray<{ id: string; labelKey: string; numeric?: boolean }> = [
+	{ id: 'sessions', labelKey: 'readiness.table.sessions', numeric: true },
+	{ id: 'stage', labelKey: 'readiness.table.stage' },
+	{ id: 'ladder', labelKey: 'readiness.table.ladder' },
+	{ id: 'missing', labelKey: 'readiness.table.missing', numeric: true },
+	{ id: 'unchecked', labelKey: 'readiness.table.unchecked', numeric: true },
+	{ id: 'findings', labelKey: 'readiness.table.antiPatterns', numeric: true },
+];
+
+/** Header row. Hidden from screen readers: every cell carries its own column name. */
+function buildTableHeadHtml(): string {
+	const cells = TABLE_COLUMNS.map(column =>
+		`<span class="df-cell${column.numeric ? ' df-cell-num' : ''}">${escapeHtml(localize(column.labelKey))}</span>`).join('');
+	return `<div class="df-table-head" aria-hidden="true">
+		<span></span>
+		<span class="df-cell">${escapeHtml(localize('readiness.table.repository'))}</span>
+		${cells}
+	</div>`;
+}
+
+/** One cell per column of {@link TABLE_COLUMNS}; an empty count reads as a dash. */
+function buildRowCellsHtml(repo: DarkFactoryRepoReport, nextStage: DarkFactoryStageResult | undefined): string {
+	// i18n-exempt: punctuation for an empty table cell, not text
+	const dash = '<span class="df-none">&ndash;</span>';
+	const count = (value: number, modifier: string, title: string) => value > 0
+		? `<span class="${modifier}" title="${escapeHtml(title)}">${value}</span>`
+		: dash;
+	const missing = nextStage?.missing.length ?? 0;
+	const forStage = missing > 0 && nextStage
+		? ` <span class="df-for-stage">${escapeHtml(localizeFormat('readiness.table.forStage', nextStage.stage))}</span>`
+		: '';
+	const findingsKey = repo.findings.length === 1 ? 'readiness.summary.antiPattern' : 'readiness.summary.antiPatterns';
+	const content: Record<string, string> = {
+		sessions: repo.sessionCount === undefined ? dash : String(repo.sessionCount),
+		stage: escapeHtml(buildSummaryStageText(repo)),
+		ladder: buildStageDotsHtml(repo),
+		missing: count(missing, 'df-count-missing', localizeFormat('readiness.summary.missingForStage', missing, nextStage?.stage ?? 0)) + forStage,
+		unchecked: count(repo.unknownCount, 'df-count-unknown', localizeFormat('readiness.summary.unchecked', repo.unknownCount)),
+		findings: count(repo.findings.length, 'df-count-findings', localizeFormat(findingsKey, repo.findings.length)),
+	};
+	return TABLE_COLUMNS.map(column => `<span class="df-cell df-cell-${column.id}${column.numeric ? ' df-cell-num' : ''}">
+			<span class="df-sr-only">${escapeHtml(localize(column.labelKey))}: </span>${content[column.id]}
+		</span>`).join('');
+}
+
+/** Short headline for the stage column; the full band is shown when expanded. */
 function buildSummaryStageText(repo: DarkFactoryRepoReport): string {
 	return repo.fullyEvidenced
 		? `Stage ${repo.confirmedStage}`
 		: `Stage ${repo.confirmedStage} confirmed`;
-}
-
-/** "3 missing · 9 unchecked · 1 anti-pattern" — the counts that decide whether to dive in. */
-function buildSummaryCountsHtml(repo: DarkFactoryRepoReport, nextStage: DarkFactoryStageResult | undefined): string {
-	const parts: string[] = [];
-	if (nextStage && nextStage.missing.length > 0) {
-		parts.push(`<span class="df-count df-count-missing">${escapeHtml(localizeFormat('readiness.summary.missingForStage', nextStage.missing.length, nextStage.stage))}</span>`);
-	}
-	if (repo.unknownCount > 0) {
-		parts.push(`<span class="df-count df-count-unknown">${escapeHtml(localizeFormat('readiness.summary.unchecked', repo.unknownCount))}</span>`);
-	}
-	if (repo.findings.length > 0) {
-		const key = repo.findings.length === 1 ? 'readiness.summary.antiPattern' : 'readiness.summary.antiPatterns';
-		parts.push(`<span class="df-count df-count-findings">${escapeHtml(localizeFormat(key, repo.findings.length))}</span>`);
-	}
-	return `<span class="df-counts">${parts.join('')}</span>`;
 }
 
 /** The button that drafts a Copilot Chat prompt from the selected items. */
@@ -260,9 +290,7 @@ function buildRepoCardHtml(repo: DarkFactoryRepoReport, repoIndex: number): stri
 				<span class="df-repo-name">${escapeHtml(repo.name)}</span>
 				${identity}
 			</span>
-			<span class="df-summary-stage">${buildSummaryStageText(repo)}</span>
-			${buildStageDotsHtml(repo)}
-			${buildSummaryCountsHtml(repo, nextStage)}
+			${buildRowCellsHtml(repo, nextStage)}
 		</summary>
 		<div class="df-repo-body">
 			${buildBandHtml(repo)}
@@ -271,6 +299,20 @@ function buildRepoCardHtml(repo: DarkFactoryRepoReport, repoIndex: number): stri
 			${buildActionHtml(repoIndex, repo)}
 		</div>
 	</details>`;
+}
+
+/**
+ * The repositories as a table, most sessions first: the busiest repository is the one
+ * worth working on. Ties keep the report's own order (stage, then name). Each row keeps
+ * its index in the report, which is what the chat button resolves it by.
+ */
+function buildRepoTableHtml(repos: readonly DarkFactoryRepoReport[]): string {
+	const rows = repos
+		.map((repo, index) => ({ repo, index }))
+		.sort((a, b) => (b.repo.sessionCount ?? 0) - (a.repo.sessionCount ?? 0))
+		.map(({ repo, index }) => buildRepoCardHtml(repo, index))
+		.join('');
+	return `<div class="df-table-scroll"><div class="df-table">${buildTableHeadHtml()}${rows}</div></div>`;
 }
 
 /** One-line tally across every scanned repository, shown above the rows. */
@@ -317,7 +359,7 @@ export function buildDarkFactorySectionHtml(report: DarkFactoryReport | undefine
 
 	const body = report.repos.length === 0
 		? `<div class="df-empty">No git repositories were found in this workspace, so there is nothing to assess. This scan reads repositories, never people.</div>`
-		: buildOverviewHtml(report.repos) + report.repos.map((repo, index) => buildRepoCardHtml(repo, index)).join('');
+		: buildOverviewHtml(report.repos) + buildRepoTableHtml(report.repos);
 
 	return `
 		<div class="df-section">

@@ -14,7 +14,7 @@ import type {
 import { buildUsageAnalysisViewData as _buildUsageAnalysisViewData } from '../../../src/usageAnalysisViewBuilder';
 import { buildOptimizationBacklogPayload, handleBacklogMessage, type OptimizationBacklogHostDeps } from '../backend/optimizationBacklog';
 import { handleWebviewSearchSessions, type SessionSearchCommandDeps } from '../backend/sessionSearchCommands';
-import { DARK_FACTORY_CACHE_KEY, isReportStale, parseCacheEntry, readinessScopeKey, scanDarkFactoryReadiness } from '../darkFactoryService';
+import { DARK_FACTORY_CACHE_KEY, isReportStale, parseCacheEntry, readinessScopeKey, scanDarkFactoryReadiness, withSessionCounts } from '../darkFactoryService';
 import { computeApiBalance } from '../githubAccountBudgets';
 import { getConfiguredGitHubEnterpriseUri } from '../githubApiConfig';
 import { insightCardElementId } from '../insightAnchors';
@@ -62,7 +62,7 @@ export interface UsageAnalysisPanelHost extends PanelHost {
 	readonly currentDetailedStats: DetailedStats | undefined;
 	readonly currentUsageAnalysisStats: UsageAnalysisStats | undefined;
 	lastUsageAnalysisStats: UsageAnalysisStats | undefined;
-	readonly usageStats: Pick<UsageStatsService, '_lastScheduledTasks' | '_memoryFilesAnalysisScannedAt' | 'calculateUsageAnalysisStats' | 'correctionMomentCount' | 'loadRecentSessions'>;
+	readonly usageStats: Pick<UsageStatsService, '_lastCustomizationMatrix' | '_lastScheduledTasks' | '_memoryFilesAnalysisScannedAt' | 'calculateUsageAnalysisStats' | 'correctionMomentCount' | 'loadRecentSessions'>;
 	/** Whether the numbers on show are still being filled in; see statsLoadingState.ts. */
 	readonly statsLoading: StatsLoadingState<SessionFilePreload>;
 	/** Opens each view over sample data and checks what it renders. */
@@ -631,10 +631,13 @@ export class UsageAnalysisPanel {
 	 * then runs in the background only when that cache is over a day old, or when the
 	 * user asked for one (`force`). With no cache the scan runs straight away.
 	 */
-	/** Open folders first, then every workspace path the usage matrix knows about. */
+	/** Open folders first, then the workspaces with the most sessions, so those survive the scan cap. */
 	private darkFactoryCandidatePaths(): string[] {
 		const openFolders = (vscode.workspace.workspaceFolders ?? []).map(folder => folder.uri.fsPath);
-		return [...openFolders, ...this.host.githubActivity._buildWorkspacePaths()];
+		const busiest = [...(this.host.usageStats._lastCustomizationMatrix?.workspaces ?? [])]
+			.sort((a, b) => b.sessionCount - a.sessionCount)
+			.map(row => row.workspacePath);
+		return [...openFolders, ...busiest, ...this.host.githubActivity._buildWorkspacePaths()];
 	}
 
 	private loadReadinessForUsage(requestId: unknown, force: unknown): void {
@@ -649,7 +652,8 @@ export class UsageAnalysisPanel {
 		const cached = parseCacheEntry(this.host.context.globalState.get(DARK_FACTORY_CACHE_KEY), scopeKey, this.host.github.githubSession !== undefined);
 		const needsScan = force === true || !cached || isReportStale(cached);
 		if (cached && force !== true) {
-			void panel.webview.postMessage({ command: 'readinessLoaded', requestId, report: cached, refreshing: needsScan });
+			const report = withSessionCounts(cached, this.host.usageStats._lastCustomizationMatrix?.workspaces);
+			void panel.webview.postMessage({ command: 'readinessLoaded', requestId, report, refreshing: needsScan });
 		}
 		if (!needsScan) { return; }
 		// Deferred so the cached report above paints before the synchronous scan blocks the host.
@@ -662,7 +666,8 @@ export class UsageAnalysisPanel {
 			Promise.resolve(this.host.context.globalState.update(DARK_FACTORY_CACHE_KEY, { scopeKey, report }))
 				.catch(err => this.host.warn(`Dark Factory readiness cache could not be saved: ${err}`));
 			if (this.host.panels.analysis === panel) {
-				void panel.webview.postMessage({ command: 'readinessLoaded', requestId, report, refreshing: false });
+				const withCounts = withSessionCounts(report, this.host.usageStats._lastCustomizationMatrix?.workspaces);
+				void panel.webview.postMessage({ command: 'readinessLoaded', requestId, report: withCounts, refreshing: false });
 			}
 		} catch (err) {
 			this.host.warn(`Dark Factory readiness scan failed: ${err}`);

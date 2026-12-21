@@ -25,7 +25,7 @@ import {
 } from '../../src/darkFactoryReadiness';
 import { collectDarkFactoryFileSignals, isGitRepoRoot, readGitOriginUrl, resolveRepoIdentity } from '../../src/darkFactorySignals';
 import { scheduledTaskFindings, scheduledTasksForRepo } from '../../src/scheduledTasks';
-import type { DarkFactoryHosting, DarkFactoryReport, ScheduledTaskSummary } from '../../src/types';
+import type { DarkFactoryHosting, DarkFactoryReport, ScheduledTaskSummary, WorkspaceCustomizationRow } from '../../src/types';
 import { buildGitHubHosts, parseGitHubRemote, type RepoPrStatsResult } from './githubPrService';
 
 /**
@@ -61,7 +61,8 @@ export function readinessScopeKey(workspacePaths: readonly string[]): string {
 	// without changing the selected roots. So is the catalogue version: a report scored
 	// against an older catalogue lists controls that may no longer exist.
 	const { roots, skipped } = selectRepoRoots(workspacePaths);
-	return `${roots.join('|')}#${skipped}@${DARK_FACTORY_CATALOGUE_VERSION}`;
+	// Sorted: the caller orders paths by activity, and a reshuffle is not a new scope.
+	return `${[...roots].sort().join('|')}#${skipped}@${DARK_FACTORY_CATALOGUE_VERSION}`;
 }
 
 /** The persisted cache entry: a report plus the scope it was scanned for. */
@@ -128,6 +129,37 @@ export function selectRepoRoots(workspacePaths: readonly string[]): { roots: str
 	const all = [...groups.values()].map(group => group.root);
 	const roots = all.slice(0, MAX_SCANNED_REPOS);
 	return { roots, skipped: all.length - roots.length };
+}
+
+/** The per-workspace activity fields the session-count join needs. */
+export type WorkspaceSessions = Pick<WorkspaceCustomizationRow, 'workspacePath' | 'sessionCount' | 'memberPaths'>;
+
+/** Git identity of a workspace path, or `undefined` when it is not a repository root. */
+function repoKey(workspacePath: string): string | undefined {
+	if (!workspacePath || workspacePath.startsWith('<unresolved:')) { return undefined; }
+	const resolved = path.resolve(workspacePath);
+	return isGitRepoRoot(resolved) ? resolveRepoIdentity(resolved).key : undefined;
+}
+
+/**
+ * Stamp each scanned repository with the sessions recorded against it, so the view can
+ * put the busiest one first. Applied when a report is served rather than when it is
+ * scanned, so a cached report never shows day-old counts. Without rows (usage stats not
+ * computed) the report is returned unchanged: unknown is not zero.
+ */
+export function withSessionCounts(report: DarkFactoryReport, rows: readonly WorkspaceSessions[] | undefined): DarkFactoryReport {
+	if (!rows) { return report; }
+	const counts = new Map<string, number>();
+	for (const row of rows) {
+		// One row counts once, even when several of its merged folders resolve.
+		for (const workspacePath of [row.workspacePath, ...(row.memberPaths ?? [])]) {
+			const key = repoKey(workspacePath);
+			if (key === undefined) { continue; }
+			counts.set(key, (counts.get(key) ?? 0) + row.sessionCount);
+			break;
+		}
+	}
+	return { ...report, repos: report.repos.map(repo => ({ ...repo, sessionCount: counts.get(repoKey(repo.repoRoot) ?? '') ?? 0 })) };
 }
 
 /** Index the already-fetched pull-request statistics by `owner/repo` for a cheap join. */
