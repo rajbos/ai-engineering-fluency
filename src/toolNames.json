@@ -357,6 +357,7 @@
   ,"copilot_memory": "Memory"
   ,"memory": "Memory"
   ,"mcp__memory__memory_read": "Memory: Memory Read"
+  ,"mcp__memory__memory_list": "Memory: Memory List"
   ,"copilot_openIntegratedBrowser": "Open Integrated Browser"
   ,"copilot_openSimpleBrowser": "Open Simple Browser"
   ,"copilot_readNotebookCellOutput": "Read Notebook Cell Output"
