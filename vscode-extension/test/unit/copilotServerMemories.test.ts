@@ -881,7 +881,7 @@ test('an in-flight fetch cannot publish across a cache invalidation', () => {
 	// Signing out or switching account leaves the setting, repository and root all identical,
 	// so the identity checks cannot see it. Only a generation captured at fetch start and
 	// re-checked at publish time stops a response fetched under the previous token from
-	// landing in the new session's view. Same idea as the _cacheGeneration guard used for the
+	// landing in the new session's view. Same idea as the stats store generation used for the
 	// other computed-stat caches.
 	const fs = require('node:fs') as typeof import('node:fs');
 	const path = require('node:path') as typeof import('node:path');

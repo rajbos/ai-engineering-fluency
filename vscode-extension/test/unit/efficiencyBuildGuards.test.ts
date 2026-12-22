@@ -424,7 +424,7 @@ test('wiring: the Efficiency sink and build queue use the tested helpers', () =>
 		'runEfficiencyBuild() must delegate to the tested serialization helper',
 	);
 	// The decrement has to be the last thing before build() runs: every caller captures
-	// _cacheGeneration as its callback's first statement, and an await in between would let a
+	// stats.generation as its callback's first statement, and an await in between would let a
 	// clear land after the count said a build would still see it.
 	assert.ok(
 		EXTENSION_SRC.includes('this._efficiencyBuildsQueued++;'),
