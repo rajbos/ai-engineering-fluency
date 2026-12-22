@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "description": "Model pricing data - costs per million tokens. Each model has direct provider/API pricing at the top level (used as a reference); models billed through GitHub Copilot AI Credits also include a `copilotPricing` block reflecting GitHub's published per-token rates (1 AI credit = $0.01).",
   "metadata": {
-    "lastUpdated": "2026-12-19",
+    "lastUpdated": "2026-12-22",
     "sources": [
       {
         "name": "OpenAI API Pricing",
@@ -1595,6 +1595,28 @@
         "Gemini Helium"
       ],
       "cachedInputCostPerMillion": 0.075
+    },
+    "claude-sonnet-5.6": {
+      "inputCostPerMillion": 2.0,
+      "outputCostPerMillion": 10.0,
+      "category": "Claude models (Anthropic)",
+      "tier": "standard",
+      "displayNames": [
+        "Claude Sonnet 5.6"
+      ],
+      "cachedInputCostPerMillion": 0.1,
+      "cacheCreationCostPerMillion": 2.5
+    },
+    "claude-opus-5.6": {
+      "inputCostPerMillion": 4.0,
+      "outputCostPerMillion": 20.0,
+      "category": "Claude models (Anthropic)",
+      "tier": "standard",
+      "displayNames": [
+        "Claude Opus 5.6"
+      ],
+      "cachedInputCostPerMillion": 0.2,
+      "cacheCreationCostPerMillion": 5.0
     }
   }
 }
