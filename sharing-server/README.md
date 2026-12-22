@@ -202,7 +202,7 @@ stubbed GitHub access, never production data or live GitHub; see the
 | `ALLOWED_GITHUB_ORG` | ❌ | If set, only members of this GitHub org can sign in and upload data. Upload tokens are refused once their owner is no longer a member (see `GITHUB_ORG_CHECK_TOKEN`) |
 | `GITHUB_ORG_CHECK_TOKEN` | ❌ | Server PAT (classic, `read:org`, SSO-authorized for the org) for the `ALLOWED_GITHUB_ORG` membership check. With it, signed-in dashboard users and upload-token owners are re-checked with GitHub every 10 minutes, so a leaver's sessions end and their upload tokens stop working within that window. Without it, dashboard membership is checked only at sign-in, and upload tokens are honoured only for 30 days after the owner's last dashboard sign-in |
 | `ALLOW_GITHUB_TOKEN_UPLOADS` | ❌ | `true` to also accept raw GitHub tokens as API bearer tokens (clients from before upload tokens). **Default off.** Logs a warning on every start while on; see [Upgrading](#upgrading-to-upload-tokens) |
-| `TRUSTED_PROXY_HOPS` | ❌ | Number of trusted reverse proxies in front of the server (default `1`, right for Azure Container Apps' ingress). The client address for rate limits is the `x-forwarded-for` entry this many places from the right; `0` uses the TCP peer address. See [Client address behind a proxy](#client-address-behind-a-proxy). |
+| `TRUSTED_PROXY_HOPS` | ❌ | Number of trusted reverse proxies in front of the server. **Default `0`** (`x-forwarded-for` is ignored), or `1` on Azure Container Apps. **Set it if you run behind a reverse proxy.** With `1` or more, the client address for rate limits is the `x-forwarded-for` entry this many places from the right; `0` uses the TCP peer address. See [Client address behind a proxy](#client-address-behind-a-proxy). |
 | `ADMIN_GITHUB_LOGINS` | ❌ | Comma-separated GitHub logins to grant admin access (e.g. `alice,bob`, case-insensitive). Each login is bound to the GitHub user ID that first signs in with it; see [Admin role](#admin-role-logins-bound-to-github-ids). When this or `ADMIN_GITHUB_IDS` is set, the configuration is authoritative: entitled users get admin, all others do not. Leave both unset to manage admins manually via SQLite. |
 | `ADMIN_GITHUB_IDS` | ❌ | Optional comma-separated numeric GitHub user IDs that are admin without a login binding (e.g. `583231`). |
 
@@ -432,13 +432,16 @@ itself. A spoofed prefix can neither dodge a limit nor spend another address's q
 
 | Deployment | `TRUSTED_PROXY_HOPS` |
 |---|---|
-| Azure Container Apps ingress (the shipped Terraform), or one reverse proxy | `1` (default) |
+| Azure Container Apps ingress (the shipped Terraform) | `1` (default there) |
+| One reverse proxy (nginx, Caddy, Traefik, App Service, ...) | `1` (**must be set**) |
 | Another proxy in front of that, such as Azure Front Door or a CDN | `2` |
-| Node exposed directly, no proxy | `0` (use the TCP peer address) |
+| Exposed directly, no proxy (the shipped Docker Compose file) | `0` (default; use the TCP peer address) |
 
 If the chain is shorter than the configured hops, its left-most entry is used. Setting
 the value too high lets clients choose their own address; too low makes all clients
-behind the outer proxy share one address.
+behind the outer proxy share one address. The server logs a warning once when it ignores
+`x-forwarded-for` because the variable is unset. Only trust a proxy that clients cannot
+bypass: if they can also reach the server's port directly, they can forge the header.
 
 ## Extending this server
 

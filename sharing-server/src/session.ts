@@ -16,6 +16,7 @@ export const KNOWN_PLACEHOLDER_SESSION_SECRETS: readonly string[] = [
 	'change_me_to_a_random_secret_at_least_32_chars',
 	'dev-secret-change-me-in-production',
 ];
+/** Base cookie names. The names on the wire come from sessionCookieName() and oauthStateCookieName(). */
 export const COOKIE_NAME = 'sharing-session';
 export const OAUTH_STATE_COOKIE = 'oauth-state';
 
@@ -69,6 +70,36 @@ export function assertSessionSecretConfigured(env: NodeJS.ProcessEnv = process.e
  */
 export function shouldUseSecureCookies(env: NodeJS.ProcessEnv = process.env): boolean {
 	return !DEV_FALLBACK_ENVIRONMENTS.includes(env.NODE_ENV ?? '');
+}
+
+/** `http://` on a loopback host: local use of a production build, where `__Host-` cannot be relied on. */
+function isLoopbackHttpUrl(url: string | undefined): boolean {
+	try {
+		const { protocol, hostname } = new URL(url ?? '');
+		return protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(hostname);
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Adds the `__Host-` prefix to a cookie name: a browser accepts such a cookie only from this
+ * exact host over HTTPS (Secure, Path=/, no Domain), so a sibling subdomain cannot plant one
+ * (login CSRF). Left off where cookies are not Secure, and for a `BASE_URL` of plain HTTP on
+ * loopback, because not every browser accepts the prefix there. An unset BASE_URL keeps it.
+ */
+function hostCookieName(name: string, env: NodeJS.ProcessEnv): string {
+	return shouldUseSecureCookies(env) && !isLoopbackHttpUrl(env.BASE_URL) ? `__Host-${name}` : name;
+}
+
+/** Name of the dashboard session cookie on this deployment (`COOKIE_NAME`, prefixed when possible). */
+export function sessionCookieName(env: NodeJS.ProcessEnv = process.env): string {
+	return hostCookieName(COOKIE_NAME, env);
+}
+
+/** Name of the OAuth state cookie on this deployment (`OAUTH_STATE_COOKIE`, prefixed when possible). */
+export function oauthStateCookieName(env: NodeJS.ProcessEnv = process.env): string {
+	return hostCookieName(OAUTH_STATE_COOKIE, env);
 }
 
 let devSecretWarned = false;

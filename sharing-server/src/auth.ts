@@ -22,7 +22,7 @@ import {
 	GITHUB_CHECK_RATE_WINDOW_MS,
 	IP_GITHUB_CHECK_RATE_MAX,
 	KNOWN_TOKEN_TTL_MS,
-	DEFAULT_TRUSTED_PROXY_HOPS,
+	AZURE_CONTAINER_APPS_PROXY_HOPS,
 	ORG_RECHECK_INTERVAL_MS,
 	ORG_VERIFICATION_MAX_AGE_MS,
 } from './config.js';
@@ -460,16 +460,39 @@ async function confirmOrgMembership(user: UserRow, org: string, clientKey: strin
 	return member;
 }
 
+/** TRUSTED_PROXY_HOPS as a whole number from 0 to 10, or undefined when unset or invalid. */
+function configuredProxyHops(): number | undefined {
+	const raw = process.env.TRUSTED_PROXY_HOPS?.trim();
+	if (!raw) return undefined;
+	const hops = Number(raw);
+	return Number.isInteger(hops) && hops >= 0 && hops <= 10 ? hops : undefined;
+}
+
 /**
- * Number of trusted reverse-proxy hops (env TRUSTED_PROXY_HOPS, default
- * DEFAULT_TRUSTED_PROXY_HOPS = 1 for Azure Container Apps' ingress). Read per call so
- * tests and embedders can change it; an invalid value falls back to the default.
+ * Number of trusted reverse-proxy hops (env TRUSTED_PROXY_HOPS). Unset or invalid means 0,
+ * trusting no proxy, except on Azure Container Apps (AZURE_CONTAINER_APPS_PROXY_HOPS).
+ * Read per call so tests and embedders can change it.
  */
 export function trustedProxyHops(): number {
-	const raw = process.env.TRUSTED_PROXY_HOPS?.trim();
-	if (!raw) return DEFAULT_TRUSTED_PROXY_HOPS;
-	const hops = Number(raw);
-	return Number.isInteger(hops) && hops >= 0 && hops <= 10 ? hops : DEFAULT_TRUSTED_PROXY_HOPS;
+	return configuredProxyHops() ?? (process.env.CONTAINER_APP_NAME ? AZURE_CONTAINER_APPS_PROXY_HOPS : 0);
+}
+
+let ignoredForwardedForWarned = false;
+
+/** Test-only: forget that the ignored-`x-forwarded-for` warning was emitted. */
+export function resetForwardedForWarningForTests(): void {
+	ignoredForwardedForWarned = false;
+}
+
+/** One-time hint for an operator behind a proxy who has not set TRUSTED_PROXY_HOPS. */
+function warnIgnoredForwardedFor(c: Context): void {
+	if (ignoredForwardedForWarned || configuredProxyHops() !== undefined || !c.req.header('x-forwarded-for')) { return; }
+	ignoredForwardedForWarned = true;
+	console.warn(
+		'[auth] Ignoring x-forwarded-for because TRUSTED_PROXY_HOPS is not set to a valid number. ' +
+		'Behind a reverse proxy, set it to the number of proxies (usually 1), or all clients share ' +
+		'the proxy address in the per-IP limits. With no proxy, set it to 0 to silence this.',
+	);
 }
 
 /** The TCP peer address, when the request came through @hono/node-server. */
@@ -495,6 +518,8 @@ export function clientIp(c: Context): string {
 			.map((entry) => entry.trim())
 			.filter(Boolean);
 		if (chain.length > 0) return chain[Math.max(0, chain.length - hops)];
+	} else {
+		warnIgnoredForwardedFor(c);
 	}
 	return socketAddress(c) || UNKNOWN_CLIENT;
 }

@@ -21,7 +21,7 @@ import { join } from 'node:path';
 import { Hono } from 'hono';
 import { closeDb } from '../db.js';
 import { OAUTH_STATE_COOKIE } from '../session.js';
-import { clientIp, requireBearerAuth, validateGitHubToken, type AuthVariables } from '../auth.js';
+import { clientIp, requireBearerAuth, validateGitHubToken, resetForwardedForWarningForTests, type AuthVariables } from '../auth.js';
 import { isPlausibleGitHubToken } from '../tokenFormat.js';
 import {
 	GITHUB_CHECK_BEARER_RATE_MAX,
@@ -35,7 +35,7 @@ import {
 	TOKEN_CACHE_TTL_MS,
 } from '../config.js';
 
-const KEYS = ['SESSION_SECRET', 'LOCAL_DATA_DIR', 'GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET', 'ALLOWED_GITHUB_ORG', 'GITHUB_ORG_CHECK_TOKEN', 'TRUSTED_PROXY_HOPS'] as const;
+const KEYS = ['SESSION_SECRET', 'LOCAL_DATA_DIR', 'GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET', 'ALLOWED_GITHUB_ORG', 'GITHUB_ORG_CHECK_TOKEN', 'TRUSTED_PROXY_HOPS', 'CONTAINER_APP_NAME'] as const;
 const saved: Record<string, string | undefined> = {};
 const realFetch = globalThis.fetch;
 let dataDir: string;
@@ -96,6 +96,7 @@ before(async () => {
 	process.env.GITHUB_CLIENT_SECRET = 'test-client-secret';
 	delete process.env.ALLOWED_GITHUB_ORG;
 	delete process.env.GITHUB_ORG_CHECK_TOKEN;
+	delete process.env.CONTAINER_APP_NAME;
 	delete process.env.TRUSTED_PROXY_HOPS;
 	mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
 	const { createApp } = await import('../app.js');
@@ -133,7 +134,7 @@ after(() => {
 beforeEach(() => {
 	advance();
 	githubCalls = 0;
-	delete process.env.TRUSTED_PROXY_HOPS;
+	process.env.TRUSTED_PROXY_HOPS = '1';
 });
 
 describe('token format pre-filter', () => {
@@ -362,7 +363,7 @@ describe('clientIp trusted proxy hops', () => {
 		return (await probe.request('/ip', { headers })).text();
 	}
 
-	test('default (1 hop, Azure Container Apps ingress): the right-most entry', async () => {
+	test('1 hop: the right-most entry', async () => {
 		assert.equal(await ipFor({ 'x-forwarded-for': 'spoofed, 203.0.113.7' }), '203.0.113.7');
 		assert.equal(await ipFor({ 'x-forwarded-for': '203.0.113.7' }), '203.0.113.7');
 		assert.equal(await ipFor({ 'x-forwarded-for': ' a , b ,, ' }), 'b', 'trims and skips empty entries');
@@ -379,10 +380,48 @@ describe('clientIp trusted proxy hops', () => {
 		assert.equal(await ipFor({ 'x-forwarded-for': '203.0.113.7' }), '203.0.113.7', 'shorter chain: left-most entry');
 	});
 
-	test('TRUSTED_PROXY_HOPS=0 ignores x-forwarded-for entirely; invalid values fall back to 1', async () => {
+	test('TRUSTED_PROXY_HOPS=0 ignores x-forwarded-for entirely, without a warning', async (t) => {
+		const warn = t.mock.method(console, 'warn', () => {});
+		resetForwardedForWarningForTests();
 		process.env.TRUSTED_PROXY_HOPS = '0';
 		assert.equal(await ipFor({ 'x-forwarded-for': '203.0.113.7' }), 'unknown', 'no socket in app.request');
-		process.env.TRUSTED_PROXY_HOPS = 'lots';
-		assert.equal(await ipFor({ 'x-forwarded-for': 'spoofed, 203.0.113.7' }), '203.0.113.7');
+		assert.equal(warn.mock.callCount(), 0);
+	});
+
+	test('unset or invalid trusts no proxy, and warns once when a forwarded header is ignored', async (t) => {
+		const warn = t.mock.method(console, 'warn', () => {});
+		for (const value of [undefined, 'lots']) {
+			resetForwardedForWarningForTests();
+			warn.mock.resetCalls();
+			if (value === undefined) delete process.env.TRUSTED_PROXY_HOPS;
+			else process.env.TRUSTED_PROXY_HOPS = value;
+			assert.equal(await ipFor({}), 'unknown');
+			assert.equal(warn.mock.callCount(), 0, 'no header, no warning');
+			assert.equal(await ipFor({ 'x-forwarded-for': '203.0.113.7' }), 'unknown');
+			assert.equal(await ipFor({ 'x-forwarded-for': '203.0.113.8' }), 'unknown');
+			assert.equal(warn.mock.callCount(), 1);
+		}
+	});
+
+	test('a directly exposed server cannot be made to change its rate-limit key with x-forwarded-for', async () => {
+		delete process.env.TRUSTED_PROXY_HOPS;
+		resetForwardedForWarningForTests();
+		const env = { incoming: { socket: { remoteAddress: '198.51.100.7' } } };
+		for (const forged of ['203.0.113.1', '203.0.113.2']) {
+			const res = await probe.request('/ip', { headers: { 'x-forwarded-for': forged } }, env);
+			assert.equal(await res.text(), '198.51.100.7');
+		}
+	});
+
+	test('Azure Container Apps (CONTAINER_APP_NAME) defaults to one hop; the variable still wins', async () => {
+		delete process.env.TRUSTED_PROXY_HOPS;
+		process.env.CONTAINER_APP_NAME = 'ca-sharing';
+		try {
+			assert.equal(await ipFor({ 'x-forwarded-for': 'spoofed, 203.0.113.7' }), '203.0.113.7');
+			process.env.TRUSTED_PROXY_HOPS = '0';
+			assert.equal(await ipFor({ 'x-forwarded-for': '203.0.113.7' }), 'unknown');
+		} finally {
+			delete process.env.CONTAINER_APP_NAME;
+		}
 	});
 });

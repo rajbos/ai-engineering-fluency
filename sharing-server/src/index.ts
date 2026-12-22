@@ -119,6 +119,8 @@ export {
 export {
 	COOKIE_NAME,
 	OAUTH_STATE_COOKIE,
+	sessionCookieName,
+	oauthStateCookieName,
 	SESSION_MAX_AGE,
 	encodeSession,
 	decodeSession,
@@ -130,7 +132,7 @@ export {
 	type SessionClaims,
 } from './session.js';
 
-export { resolveSessionUser, revokeUserSessions } from './sessionUser.js';
+export { getSessionUserFromRequest, resolveSessionUser, revokeUserSessions } from './sessionUser.js';
 
 export {
 	getDb,
