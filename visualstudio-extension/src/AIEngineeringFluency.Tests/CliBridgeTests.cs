@@ -19,6 +19,57 @@ namespace AIEngineeringFluency.Tests
         }
 
         [TestMethod]
+        public void FirstAttemptTimeoutMs_IsLongUntilTheCliHasAnswered()
+        {
+            Assert.AreEqual(CliBridge.InitialTimeoutMs, CliBridge.FirstAttemptTimeoutMs(hasSucceededOnce: false));
+            Assert.IsTrue(CliBridge.FirstAttemptTimeoutMs(hasSucceededOnce: true) < CliBridge.InitialTimeoutMs);
+        }
+
+        [TestMethod]
+        public async Task RunWithRetryAsync_AfterATimeout_RetriesOnceWithTheLongTimeout()
+        {
+            var timeouts = new System.Collections.Generic.List<int>();
+            var result = await CliBridge.RunWithRetryAsync(ms =>
+            {
+                timeouts.Add(ms);
+                return Task.FromResult(timeouts.Count == 1
+                    ? new CliBridge.ProcessResult(-1, string.Empty, "Process timed out", timedOut: true)
+                    : new CliBridge.ProcessResult(0, "{}", string.Empty));
+            }, 60_000);
+
+            CollectionAssert.AreEqual(new[] { 60_000, CliBridge.InitialTimeoutMs }, timeouts);
+            Assert.AreEqual(0, result.ExitCode);
+            Assert.AreEqual("{}", result.Stdout);
+        }
+
+        [TestMethod]
+        public async Task RunWithRetryAsync_TimingOutTwice_GivesUp()
+        {
+            var runs = 0;
+            var result = await CliBridge.RunWithRetryAsync(_ =>
+            {
+                runs++;
+                return Task.FromResult(new CliBridge.ProcessResult(-1, string.Empty, "Process timed out", timedOut: true));
+            }, CliBridge.InitialTimeoutMs);
+
+            Assert.AreEqual(2, runs);
+            Assert.IsTrue(result.TimedOut);
+        }
+
+        [TestMethod]
+        public async Task RunWithRetryAsync_AnOrdinaryFailure_IsNotRetried()
+        {
+            var runs = 0;
+            await CliBridge.RunWithRetryAsync(_ =>
+            {
+                runs++;
+                return Task.FromResult(new CliBridge.ProcessResult(1, string.Empty, "boom"));
+            }, 60_000);
+
+            Assert.AreEqual(1, runs);
+        }
+
+        [TestMethod]
         public void ResolveWorkingDirectory_ExistingFolder_IsUsed()
         {
             var dir = System.IO.Path.GetTempPath();

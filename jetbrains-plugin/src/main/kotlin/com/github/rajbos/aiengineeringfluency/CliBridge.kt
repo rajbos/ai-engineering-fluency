@@ -63,6 +63,12 @@ object CliBridge {
 
     @Volatile private var cachedExePath: Path? = null
 
+    /** True once any CLI run has succeeded in this IDE session: its on-disk caches are then warm. */
+    @Volatile private var hasSucceededOnce = false
+
+    /** CLI runs in progress, by command line. */
+    private val inFlight = SingleFlight<List<String>, String>()
+
     /**
      * Cached results of `all --json`, one per set of project folders: the Usage view's Workspace
      * Health and tool curation come from the project it was run for, and this object is shared by
@@ -116,13 +122,19 @@ object CliBridge {
     }
 
     /**
-     * Fetches `all --json` and `fluency --json` in parallel on the current
-     * (background) thread. Populates the `all` cache for [workspaceFolders] and [cachedFluencyJson].
+     * Fetches `all --json` and `fluency --json` on the current (background) thread, in parallel
+     * once the CLI has answered before. A first run goes one after the other: two cold processes
+     * would each parse the whole history, and `fluency` is quick once `all` has filled the cache. Populates the `all` cache for [workspaceFolders] and [cachedFluencyJson].
      *
      * @param workspaceFolders the project folder(s) the calling panel shows, passed as `--workspace`.
      * @throws IOException if either CLI invocation fails.
      */
     fun prefetchAll(workspaceFolders: List<String>) {
+        if (!hasSucceededOnce) {
+            allCache[workspaceFolders] = fetchRaw("all", workspaceFolders)
+            cachedFluencyJson = fetchRaw("fluency")
+            return
+        }
         val allFuture = java.util.concurrent.FutureTask { fetchRaw("all", workspaceFolders) }
         val fluencyFuture = java.util.concurrent.FutureTask { fetchRaw("fluency") }
         val allThread = Thread(allFuture, "cli-prefetch-all").apply { isDaemon = true; start() }
@@ -155,16 +167,30 @@ object CliBridge {
     /**
      * Invokes the CLI sub-command directly (no cache) and returns stdout. [workspaceFolders] is
      * passed as `--workspace` to the commands that accept it.
-     * [timeout] defaults to [timeoutSeconds]; slow commands pass a longer one.
+     * [timeout] defaults to [timeoutSeconds], or longer until the CLI has answered once; slow
+     * commands pass their own. A run that times out is retried once, and a caller that asks for a
+     * command already running waits for that run.
      */
     @Throws(IOException::class)
-    fun fetchRaw(command: String, workspaceFolders: List<String> = emptyList(), timeout: Long = timeoutSeconds): String {
+    fun fetchRaw(
+        command: String,
+        workspaceFolders: List<String> = emptyList(),
+        timeout: Long = CliTimeouts.firstAttemptSeconds(timeoutSeconds, hasSucceededOnce),
+    ): String {
         // A CLI run takes seconds (up to the timeout); on the EDT it freezes the IDE. Callers fetch
         // on a pooled thread and hand the payload to the UI by value.
         check(ApplicationManager.getApplication()?.isDispatchThread != true) { "The CLI must not run on the EDT" }
         val exe = ensureExtracted()
         val cmd = CliCommandLine.build(exe.toString(), command, workspaceFolders)
 
+        return inFlight.run(cmd) {
+            CliTimeouts.retryOnTimeout(timeout) { seconds -> runCli(exe, cmd, seconds) }
+                .also { hasSucceededOnce = true }
+        }
+    }
+
+    /** Runs [cmd] once and returns its stdout; [CliTimeoutException] when it exceeds [timeout] seconds. */
+    private fun runCli(exe: Path, cmd: List<String>, timeout: Long): String {
         log.info("Running CLI: ${cmd.joinToString(" ")}")
         val startMs = System.currentTimeMillis()
         val process = ProcessBuilder(cmd)
@@ -192,7 +218,8 @@ object CliBridge {
         val elapsedMs = System.currentTimeMillis() - startMs
         if (!finished) {
             process.destroyForcibly()
-            throw IOException("CLI timed out after ${timeout}s")
+            log.warn("CLI killed after ${timeout}s")
+            throw CliTimeoutException(timeout)
         }
 
         // Wait for reader threads to finish (they should complete almost

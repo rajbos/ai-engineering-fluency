@@ -109,9 +109,11 @@ namespace AIEngineeringFluency.ToolWindow
                 WebView.CoreWebView2.NewWindowRequested   += OnNewWindowRequested;
                 WebView.CoreWebView2.NavigationStarting   += OnNavigationStarting;
 
-                _webViewReady       = true;
-                WebView.Visibility  = Visibility.Visible;
-                FallbackText.Visibility = Visibility.Collapsed;
+                _webViewReady = true;
+
+                // The WebView stays hidden until it has a page (RefreshAsync shows it): a WPF
+                // text cannot be drawn over it, and the first CLI run can take minutes.
+                FallbackText.Text = CliBridge.FirstLoadMessage;
 
                 // Run the CLI in the open solution's folder so workspace-scoped scans (tool
                 // curation's MCP config and skills) look at this solution, not devenv's cwd.
@@ -198,7 +200,7 @@ namespace AIEngineeringFluency.ToolWindow
             // calling NavigateToString here so we don't trigger a navigation that
             // immediately gets cancelled, which leaves WebView2 in a black state.
             await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
-            FallbackText.Text       = "Loading…";
+            FallbackText.Text       = WebView.Visibility == Visibility.Visible ? "Loading…" : CliBridge.FirstLoadMessage;
             FallbackText.Visibility = Visibility.Visible;
 
             // Taken together and before the fetch, which can take minutes: the view this load is
@@ -225,6 +227,7 @@ namespace AIEngineeringFluency.ToolWindow
                 }
 
                 await NavigateToHtmlAsync(view, html);
+                WebView.Visibility      = Visibility.Visible;
                 FallbackText.Visibility = Visibility.Collapsed;
                 Utilities.OutputLogger.Log($"View loaded: {view}");
             }

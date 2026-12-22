@@ -19,7 +19,16 @@ namespace AIEngineeringFluency.Data
     {
         private const string ExeName          = "ai-engineering-fluency.exe";
         private const int    TimeoutMs        = 60_000;  // 60 s after the cache is warm
-        private const int    InitialTimeoutMs = 180_000; // 3 min — first run scans all sessions
+
+        /// <summary>
+        /// Time allowed until the CLI has answered once, and for the retry after a timeout. A cold
+        /// run parses every session: around three minutes for 8,000 of them, more on a slow machine.
+        /// </summary>
+        internal const int   InitialTimeoutMs = 600_000; // 10 min
+
+        /// <summary>Shown while the tool window waits for the first CLI run.</summary>
+        internal const string FirstLoadMessage =
+            "Loading AI Engineering Fluency…\n\nThe first run on a large session history can take several minutes.";
 
         /// <summary>
         /// Timeout for <c>efficiency --json</c>. It analyzes about three months of sessions on
@@ -236,10 +245,10 @@ namespace AIEngineeringFluency.Data
                 return null;
             }
 
-            var timeoutMs = _hasSucceededOnce ? TimeoutMs : InitialTimeoutMs;
+            var timeoutMs = FirstAttemptTimeoutMs(_hasSucceededOnce);
             Utilities.OutputLogger.Log($"CLI bridge: running {exePath} usage --json (timeout {timeoutMs / 1000}s)");
 
-            var (exitCode, stdout, stderr) = await RunProcessAsync(exePath, "usage --json", timeoutMs);
+            var (exitCode, stdout, stderr) = await RunCliAsync(exePath, "usage --json", timeoutMs);
 
             if (exitCode != 0)
             {
@@ -320,10 +329,10 @@ namespace AIEngineeringFluency.Data
 
             var generation = WorkingDirectoryGeneration;
 
-            var timeoutMs = _hasSucceededOnce ? TimeoutMs : InitialTimeoutMs;
+            var timeoutMs = FirstAttemptTimeoutMs(_hasSucceededOnce);
             Utilities.OutputLogger.Log($"CLI bridge: running {exePath} all --json (timeout {timeoutMs / 1000}s)");
 
-            var (exitCode, stdout, stderr) = await RunProcessAsync(exePath, "all --json", timeoutMs);
+            var (exitCode, stdout, stderr) = await RunCliAsync(exePath, "all --json", timeoutMs);
 
             if (exitCode != 0)
             {
@@ -412,10 +421,10 @@ namespace AIEngineeringFluency.Data
                 return null;
             }
 
-            var timeoutMs = _hasSucceededOnce ? TimeoutMs : InitialTimeoutMs;
+            var timeoutMs = FirstAttemptTimeoutMs(_hasSucceededOnce);
             Utilities.OutputLogger.Log($"CLI bridge: running {exePath} chart --json");
 
-            var (exitCode, stdout, stderr) = await RunProcessAsync(exePath, "chart --json", timeoutMs);
+            var (exitCode, stdout, stderr) = await RunCliAsync(exePath, "chart --json", timeoutMs);
 
             if (exitCode != 0)
             {
@@ -461,10 +470,10 @@ namespace AIEngineeringFluency.Data
             }
 
             var generation = WorkingDirectoryGeneration;
-            var timeoutMs = _hasSucceededOnce ? TimeoutMs : InitialTimeoutMs;
+            var timeoutMs = FirstAttemptTimeoutMs(_hasSucceededOnce);
             Utilities.OutputLogger.Log($"CLI bridge: running {exePath} usage-analysis --json");
 
-            var (exitCode, stdout, stderr) = await RunProcessAsync(exePath, "usage-analysis --json", timeoutMs);
+            var (exitCode, stdout, stderr) = await RunCliAsync(exePath, "usage-analysis --json", timeoutMs);
 
             if (exitCode != 0)
             {
@@ -518,10 +527,10 @@ namespace AIEngineeringFluency.Data
                 return null;
             }
 
-            var timeoutMs = _hasSucceededOnce ? TimeoutMs : InitialTimeoutMs;
+            var timeoutMs = FirstAttemptTimeoutMs(_hasSucceededOnce);
             Utilities.OutputLogger.Log($"CLI bridge: running {exePath} {DiagnosticsArguments}");
 
-            var (exitCode, stdout, stderr) = await RunProcessAsync(exePath, DiagnosticsArguments, timeoutMs);
+            var (exitCode, stdout, stderr) = await RunCliAsync(exePath, DiagnosticsArguments, timeoutMs);
 
             if (exitCode != 0)
             {
@@ -592,7 +601,7 @@ namespace AIEngineeringFluency.Data
             // three months of them), so even a warm cache can outlast the timeouts they use.
             Utilities.OutputLogger.Log($"CLI bridge: running {exePath} efficiency --json");
 
-            var (exitCode, stdout, stderr) = await RunProcessAsync(exePath, "efficiency --json", EfficiencyTimeoutMs);
+            var (exitCode, stdout, stderr) = await RunCliAsync(exePath, "efficiency --json", EfficiencyTimeoutMs);
 
             if (exitCode != 0)
             {
@@ -659,7 +668,7 @@ namespace AIEngineeringFluency.Data
 
             Utilities.OutputLogger.Log($"CLI bridge: running {exePath} fluency --json");
 
-            var (exitCode, stdout, stderr) = await RunProcessAsync(exePath, "fluency --json");
+            var (exitCode, stdout, stderr) = await RunCliAsync(exePath, "fluency --json", FirstAttemptTimeoutMs(_hasSucceededOnce));
 
             if (exitCode != 0)
             {
@@ -744,7 +753,7 @@ namespace AIEngineeringFluency.Data
 
             Utilities.OutputLogger.Log($"CLI bridge: running {exePath} work-items --json (timeout {WorkItemsTimeoutMs / 1000}s)");
 
-            var (exitCode, stdout, stderr) = await RunProcessAsync(exePath, "work-items --json", WorkItemsTimeoutMs);
+            var (exitCode, stdout, stderr) = await RunCliAsync(exePath, "work-items --json", WorkItemsTimeoutMs);
 
             if (exitCode != 0)
             {
@@ -856,6 +865,23 @@ namespace AIEngineeringFluency.Data
 
         // ── Internals ──────────────────────────────────────────────────────────
 
+        /// <summary>Outcome of one CLI process.</summary>
+        internal readonly struct ProcessResult
+        {
+            public ProcessResult(int exitCode, string stdout, string stderr, bool timedOut = false)
+            {
+                ExitCode = exitCode;
+                Stdout   = stdout;
+                Stderr   = stderr;
+                TimedOut = timedOut;
+            }
+
+            public int    ExitCode { get; }
+            public string Stdout   { get; }
+            public string Stderr   { get; }
+            public bool   TimedOut { get; }
+        }
+
         /// <summary>
         /// Test seam: when set, <see cref="FindCliExe"/> uses this path instead of the bundled
         /// <c>cli-bundle/</c> exe (and reports the CLI absent when the file does not exist).
@@ -884,11 +910,41 @@ namespace AIEngineeringFluency.Data
         }
 
         /// <summary>
-        /// Starts a process, captures stdout and stderr, and waits up to <see cref="TimeoutMs"/>.
+        /// Time allowed for the first attempt of a command that reads the session history:
+        /// <see cref="InitialTimeoutMs"/> until the CLI has answered once, <see cref="TimeoutMs"/> after.
+        /// </summary>
+        internal static int FirstAttemptTimeoutMs(bool hasSucceededOnce)
+            => hasSucceededOnce ? TimeoutMs : InitialTimeoutMs;
+
+        /// <summary>
+        /// Runs <paramref name="run"/> with <paramref name="timeoutMs"/> and, when that times out,
+        /// once more with at least <see cref="InitialTimeoutMs"/>. The CLI saves its caches while it
+        /// runs, so the second attempt continues from most of what the killed one had done.
+        /// </summary>
+        internal static async Task<ProcessResult> RunWithRetryAsync(
+            Func<int, Task<ProcessResult>> run, int timeoutMs)
+        {
+            var result = await run(timeoutMs);
+            if (!result.TimedOut) { return result; }
+
+            var retryMs = Math.Max(timeoutMs, InitialTimeoutMs);
+            Utilities.OutputLogger.Log($"CLI bridge: retrying once (timeout {retryMs / 1000}s)");
+            return await run(retryMs);
+        }
+
+        /// <summary>Runs a CLI command, retrying once after a timeout.</summary>
+        private static async Task<(int ExitCode, string Stdout, string Stderr)> RunCliAsync(
+            string exePath, string arguments, int timeoutMs)
+        {
+            var result = await RunWithRetryAsync(ms => RunProcessAsync(exePath, arguments, ms), timeoutMs);
+            return (result.ExitCode, result.Stdout, result.Stderr);
+        }
+
+        /// <summary>
+        /// Starts a process, captures stdout and stderr, and waits up to <paramref name="timeoutMs"/>.
         /// Uses event-based output reading to avoid the classic ReadToEnd/WaitForExit deadlock.
         /// </summary>
-        private static Task<(int ExitCode, string Stdout, string Stderr)> RunProcessAsync(
-            string fileName, string arguments, int timeoutMs = TimeoutMs)
+        private static Task<ProcessResult> RunProcessAsync(string fileName, string arguments, int timeoutMs)
         {
             return Task.Run(() =>
             {
@@ -922,7 +978,7 @@ namespace AIEngineeringFluency.Data
                 {
                     try { proc.Kill(); } catch { /* best effort */ }
                     Utilities.OutputLogger.LogWarning($"CLI bridge: process killed after {timeoutMs / 1000}s timeout");
-                    return (-1, string.Empty, "Process timed out");
+                    return new ProcessResult(-1, string.Empty, "Process timed out", timedOut: true);
                 }
 
                 // The timed wait returns when the process exits, which can be before the last
@@ -931,7 +987,7 @@ namespace AIEngineeringFluency.Data
                 // document is never read half-delivered.
                 proc.WaitForExit();
 
-                return (proc.ExitCode, stdoutBuilder.ToString(), stderrBuilder.ToString());
+                return new ProcessResult(proc.ExitCode, stdoutBuilder.ToString(), stderrBuilder.ToString());
             });
         }
     }
