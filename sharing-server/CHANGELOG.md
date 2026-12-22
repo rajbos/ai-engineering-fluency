@@ -4,7 +4,14 @@ All notable changes to the sharing server (`@rajbos/ai-engineering-fluency-shari
 
 ## [Unreleased]
 
+### Upgrade notes
+- **Behind a reverse proxy? Set `TRUSTED_PROXY_HOPS`** (usually `1`). `x-forwarded-for` is no longer trusted by default, so without it all clients behind your proxy share one address in the per-IP limits. Azure Container Apps is detected and needs no change. Also make sure clients cannot reach the server's port directly
+- **Everyone signs in to the dashboard once more.** On HTTPS the session cookie is now `__Host-sharing-session`. Downstream servers that read the cookie with `getCookie(c, COOKIE_NAME)` must use `getSessionUserFromRequest(c)` or `sessionCookieName()` instead. A `BASE_URL` of `http://localhost` (or `127.0.0.1`, `[::1]`) keeps the unprefixed names
+
 ### Security
+- The session and OAuth state cookies carry the `__Host-` prefix, so a sibling subdomain can no longer plant one and sign a visitor in to someone else's account (login CSRF)
+- The dashboard escapes the category icon of an uploaded fluency score like every other field
+- The per-IP limits can no longer be bypassed by forging `x-forwarded-for` on a server that clients reach directly
 - **Container image:** base image moved to Node 24.24.0, Debian security updates are applied at build time, and the unused npm, npx, corepack and yarn are removed from the runtime image. This clears the open Grype findings on the published image: OS packages, the Node binary and npm's bundled dependencies such as `tar`
 
 ## [0.5.1] - 2026-12-15

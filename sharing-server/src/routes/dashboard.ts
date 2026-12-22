@@ -6,7 +6,7 @@ import { join, dirname } from 'path';
 import { createRequire } from 'module';
 import {
 	encodeSession, makeClaims, createOAuthState, oauthStateMatches,
-	COOKIE_NAME, OAUTH_STATE_COOKIE, SESSION_MAX_AGE, shouldUseSecureCookies,
+	sessionCookieName, oauthStateCookieName, SESSION_MAX_AGE, shouldUseSecureCookies,
 	csrfTokenForSession, csrfTokenMatches,
 } from '../session.js';
 import {
@@ -122,7 +122,7 @@ dashboard.get('/auth/github', (c) => {
 		state,
 	});
 	// Bind state to a short-lived cookie for CSRF validation
-	setCookie(c, OAUTH_STATE_COOKIE, state, {
+	setCookie(c, oauthStateCookieName(), state, {
 		httpOnly: true,
 		secure: shouldUseSecureCookies(),
 		sameSite: 'Lax',
@@ -142,10 +142,10 @@ dashboard.get('/auth/github/callback', async (c) => {
 	}
 	const code = c.req.query('code');
 	const state = c.req.query('state');
-	const storedState = getCookie(c, OAUTH_STATE_COOKIE);
+	const storedState = getCookie(c, oauthStateCookieName());
 
 	// Validate CSRF state
-	deleteCookie(c, OAUTH_STATE_COOKIE, { path: '/' });
+	deleteCookie(c, oauthStateCookieName(), { path: '/', secure: shouldUseSecureCookies() });
 	if (!code || !oauthStateMatches(state, storedState)) {
 		return c.html(errorPage(c, 'Invalid or expired authentication state. Please try again.'), 400);
 	}
@@ -254,7 +254,7 @@ dashboard.get('/auth/github/callback', async (c) => {
 	const claims = makeClaims(user.id, user.session_epoch);
 	const sessionValue = encodeSession(claims);
 
-	setCookie(c, COOKIE_NAME, sessionValue, {
+	setCookie(c, sessionCookieName(), sessionValue, {
 		httpOnly: true,
 		secure: shouldUseSecureCookies(),
 		sameSite: 'Lax',
@@ -275,7 +275,7 @@ dashboard.get('/auth/github/callback', async (c) => {
 dashboard.get('/auth/logout', (c) => {
 	const user = getSessionUserFromRequest(c);
 	if (user && isUserInitiatedNavigation(c)) revokeUserSessions(user.id);
-	deleteCookie(c, COOKIE_NAME, { path: '/', secure: shouldUseSecureCookies() });
+	deleteCookie(c, sessionCookieName(), { path: '/', secure: shouldUseSecureCookies() });
 	return c.redirect('/dashboard');
 });
 
@@ -302,18 +302,18 @@ dashboard.get('/', (c) => c.redirect('/dashboard'));
 
 /** GET /dashboard — Main web dashboard. */
 dashboard.get('/dashboard', (c) => {
-	const hadCookie = getCookie(c, COOKIE_NAME) !== undefined;
+	const hadCookie = getCookie(c, sessionCookieName()) !== undefined;
 	// Re-read user from DB on every request (so is_admin/name changes and revocation take effect)
 	const user = getSessionUserFromRequest(c);
 	if (!user) {
-		if (hadCookie) deleteCookie(c, COOKIE_NAME, { path: '/', secure: shouldUseSecureCookies() });
+		if (hadCookie) deleteCookie(c, sessionCookieName(), { path: '/', secure: shouldUseSecureCookies() });
 		return c.html(loginPage(c));
 	}
 
 	const uploads = getUploadsForUser(user.id, 30);
 	const isAdmin = user.is_admin === 1;
 
-	return c.html(dashboardPage(c, user, uploads, isAdmin, uploadTokensCard(c, user, getCookie(c, COOKIE_NAME)!)));
+	return c.html(dashboardPage(c, user, uploads, isAdmin, uploadTokensCard(c, user, getCookie(c, sessionCookieName())!)));
 });
 
 // ── Upload tokens (cookie-authenticated, CSRF-protected forms) ─────────────────
@@ -366,7 +366,7 @@ function isSameOriginRequest(c: Context): boolean {
 async function authenticateDashboardForm(c: Context): Promise<
 	{ user: UserRow; sessionCookie: string; form: Record<string, string> } | { response: Response }
 > {
-	const sessionCookie = getCookie(c, COOKIE_NAME);
+	const sessionCookie = getCookie(c, sessionCookieName());
 	// Same validity rules as every page: signature, expiry, and not revoked (SS-01).
 	const user = resolveSessionUser(sessionCookie);
 	if (!sessionCookie || !user) {
@@ -473,7 +473,7 @@ dashboard.get('/admin', (c) => {
 	const user = getSessionUserFromRequest(c);
 	if (!user || user.is_admin !== 1) return c.redirect('/dashboard');
 
-	return c.html(renderAdminPage(c, user, getCookie(c, COOKIE_NAME)!));
+	return c.html(renderAdminPage(c, user, getCookie(c, sessionCookieName())!));
 });
 
 const limitAdminForm = bodyLimit({
@@ -1469,7 +1469,7 @@ function dashboardPage(
 		const catCards = cats.map(cat => `
   <div class="fluency-cat-card">
     <div class="fluency-cat-header">
-      <span class="fluency-cat-icon">${cat.icon}</span>
+      <span class="fluency-cat-icon">${h(cat.icon)}</span>
       <span class="fluency-cat-name">${h(cat.category)}</span>
       <span class="fluency-stage-pill stage-${cat.stage}">Stage ${cat.stage}</span>
     </div>

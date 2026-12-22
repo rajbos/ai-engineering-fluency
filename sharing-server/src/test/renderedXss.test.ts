@@ -181,3 +181,22 @@ describe('SS-10: rendered pages escape profile fields under an evaluator-clean C
 		});
 	}
 });
+
+describe('uploaded fluency score', () => {
+	test('the dashboard escapes the category icon and name', async () => {
+		const score = {
+			overallStage: 2, overallLabel: 'AI Explorer', computedAt: new Date().toISOString(),
+			categories: [{ category: `cat ${PAYLOAD}`.slice(0, 64), icon: PAYLOAD.slice(0, 64), stage: 2, tips: [] }],
+		};
+		getDb().prepare('UPDATE users SET fluency_score_json = ? WHERE id = ?').run(JSON.stringify(score), viewer.id);
+		try {
+			const res = await app.request('/dashboard', as(viewer));
+			const nonce = assertCspPassesEvaluator(res, 'fluency');
+			const html = await res.text();
+			assertEscaped(html, nonce, 'fluency');
+			assert.ok(html.includes('<span class="fluency-cat-icon">&lt;/script&gt;'), 'the icon is rendered as text');
+		} finally {
+			getDb().prepare('UPDATE users SET fluency_score_json = NULL WHERE id = ?').run(viewer.id);
+		}
+	});
+});

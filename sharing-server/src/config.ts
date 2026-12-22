@@ -75,12 +75,13 @@ export const IP_GITHUB_CHECK_RATE_MAX = 20;
 export const KNOWN_TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
 /**
- * Default number of trusted reverse-proxy hops in front of the server (env TRUSTED_PROXY_HOPS).
- * The client address is the entry this many places from the right of `x-forwarded-for`,
- * since every trusted proxy appends the address it saw. Azure Container Apps' ingress is one
- * hop; use 2 behind another proxy such as Front Door, 0 when exposed directly.
+ * Trusted reverse-proxy hops assumed on Azure Container Apps (detected by CONTAINER_APP_NAME),
+ * whose ingress is one hop. Everywhere else the default is 0: `x-forwarded-for` is written by
+ * the client unless a proxy is in front, so it is trusted only when TRUSTED_PROXY_HOPS says so.
+ * With hops, the client address is the entry this many places from the right, since every
+ * trusted proxy appends the address it saw; use 2 behind another proxy such as Front Door.
  */
-export const DEFAULT_TRUSTED_PROXY_HOPS = 1;
+export const AZURE_CONTAINER_APPS_PROXY_HOPS = 1;
 
 // ── Session / OAuth ───────────────────────────────────────────────────────────
 
