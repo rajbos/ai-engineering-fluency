@@ -66,6 +66,11 @@ function mockSession(t: TestContext, id: string, changeDuringAnalysis: boolean |
 	return { filePath, mtimes, reads: () => sessionReads };
 }
 
+/** Whether the session's cache entry says the usage analysis ran. */
+async function cachedViewMarker({ filePath, mtimes }: { filePath: string; mtimes: number[] }): Promise<true | undefined> {
+	return getCached(filePath, mtimes[0], (await fs.promises.stat(filePath)).size)?.viewAttributesResolved;
+}
+
 test('the enriched view parse is cached under the pre-parse stat when the file is unchanged', async t => {
 	const { filePath, mtimes } = mockSession(t, '22222222-2222-4222-8222-222222222222', false);
 	const data = await processSessionFileForViews(filePath);
@@ -151,7 +156,8 @@ test('calculateDailyStats enriches only sessions modified since enrichSince', as
 	// the recent window; older sessions keep the lean parse, so nothing analyzes the whole history.
 	const lean = mockSession(t, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', false);
 	const leanDays = await calculateDailyStats([lean.filePath], false, { enrichSince: new Date(Date.now() + 86_400_000) });
-	assert.equal(lean.reads(), 1, 'an older session must not get the analysis read');
+	assert.equal(lean.reads(), 2, 'the base parse and the repository lookup, no analysis');
+	assert.equal(await cachedViewMarker(lean), undefined, 'an older session must not get the analysis');
 	assert.equal(leanDays.reduce((sum, d) => sum + d.tokens, 0) > 0, true, 'its tokens still count');
 	t.mock.restoreAll();
 	const recent = mockSession(t, 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', false);
@@ -164,7 +170,8 @@ test('calculateViewStats enriches only sessions modified since enrichSince', asy
 	// behaviour window: an older session keeps the lean parse but still counts toward the totals.
 	const lean = mockSession(t, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', false);
 	const older = await calculateViewStats([lean.filePath], false, undefined, { enrichSince: new Date(Date.now() + 86_400_000) });
-	assert.equal(lean.reads(), 1, 'an older session must not get the analysis read');
+	assert.equal(lean.reads(), 2, 'the base parse and the repository lookup, no analysis');
+	assert.equal(await cachedViewMarker(lean), undefined, 'an older session must not get the analysis');
 	assert.equal(older.dailyStats.reduce((sum, d) => sum + d.tokens, 0) > 0, true, 'its tokens still count');
 	t.mock.restoreAll();
 	const recent = mockSession(t, 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', false);
@@ -183,7 +190,7 @@ test('calculateViewStats drops cached view attributes from a session outside enr
 	const enriched = await calculateViewStats([session.filePath], false, undefined, { enrichSince: new Date(Date.now() - 86_400_000) });
 	assert.notDeepEqual(enriched, neverEnriched, 'the enrichment adds view attributes');
 	const afterEnrichment = await calculateViewStats([session.filePath], false, undefined, outside);
-	assert.equal(session.reads(), 2, 'the cached parse is reused');
+	assert.equal(session.reads(), 3, 'base parse, repository lookup and analysis, each once: the last walk reuses the cache');
 	assert.deepEqual(afterEnrichment, neverEnriched);
 });
 

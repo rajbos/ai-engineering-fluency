@@ -10,8 +10,10 @@ import test, { after } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as path from 'path';
+import { pathToFileURL } from 'url';
 
-import { calculateDailyStats } from '../helpers';
+import { calculateDailyStats, calculateViewStats } from '../helpers';
+import { getCached } from '../cliCache';
 import { buildChartPayload } from '../analysis';
 
 const REMOTE = 'https://github.com/octo/widgets.git';
@@ -81,4 +83,56 @@ test('a JetBrains session whose tool calls touched a repository fills By Reposit
 
 	const datasets = buildChartPayload(dailyStats).repositoryDatasets as Array<{ fullRepo: string }>;
 	assert.ok(datasets.some(d => d.fullRepo === REMOTE), 'the chart payload carries the repository dataset the By Repository split draws');
+});
+
+/** A git repository with the test remote, plus one file in it. */
+function fixtureRepo(name: string): { repo: string; source: string } {
+	const repo = path.join(fixtureRoot, name);
+	fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+	fs.writeFileSync(path.join(repo, '.git', 'config'), `[remote "origin"]\n\turl = ${REMOTE}\n`);
+	const source = path.join(repo, 'index.ts');
+	fs.writeFileSync(source, 'export {};\n');
+	return { repo, source };
+}
+
+/** A one-request VS Code chat session in its own workspaceStorage folder. */
+function chatSession(storageId: string, id: string, contentReferences: unknown[], workspaceFolder?: string): string {
+	const storage = path.join(fixtureRoot, 'workspaceStorage', storageId);
+	const sessionFile = path.join(storage, 'chatSessions', `${id}.json`);
+	fs.mkdirSync(path.dirname(sessionFile), { recursive: true });
+	if (workspaceFolder) { fs.writeFileSync(path.join(storage, 'workspace.json'), JSON.stringify({ folder: pathToFileURL(workspaceFolder).href })); }
+	fs.writeFileSync(sessionFile, JSON.stringify({ requests: [{
+		requestId: 'r1', timestamp: Date.now(), modelId: 'copilot/gpt-4o',
+		message: { text: 'Fix the widget', parts: [{ text: 'Fix the widget' }] },
+		response: [], result: { promptTokens: 400, outputTokens: 80 }, contentReferences,
+	}] }));
+	return sessionFile;
+}
+
+test('a session older than the enrichment window still fills By Repository, without the full enrichment (#3166)', async () => {
+	const { repo, source } = fixtureRepo('old-widgets');
+	const byWorkspace = chatSession('old-ws', '33333333-3333-4333-8333-333333333333', [], repo);
+	const byReference = chatSession('old-refs', '44444444-4444-4444-8444-444444444444', [{ kind: 'reference', reference: { fsPath: source } }]);
+	const files = [byWorkspace, byReference];
+	const outside = { enrichSince: new Date(Date.now() + 86_400_000) };
+
+	for (const dailyStats of [await calculateDailyStats(files, false, outside), (await calculateViewStats(files, false, undefined, outside)).dailyStats]) {
+		assert.ok(dailyStats.some(d => d.repositoryUsage[REMOTE]?.sessions === 2), 'both old sessions are attributed to the repository');
+		assert.ok(dailyStats.every(d => !d.repositoryUsage.Unknown));
+	}
+	for (const file of files) {
+		const stats = fs.statSync(file);
+		const cached = getCached(file, stats.mtimeMs, stats.size);
+		assert.equal(cached?.repository, REMOTE);
+		assert.equal(cached?.repositoryResolved, true);
+		assert.equal(cached?.viewAttributesResolved, undefined, 'no usage-analysis pass for an old session');
+	}
+});
+
+test('an old session without a workspace or referenced files stays Unknown and is not looked up again', async () => {
+	const sessionFile = chatSession('old-none', '55555555-5555-4555-8555-555555555555', []);
+	const dailyStats = await calculateDailyStats([sessionFile], false, { enrichSince: new Date(Date.now() + 86_400_000) });
+	assert.ok(dailyStats.some(d => d.repositoryUsage.Unknown?.tokens > 0));
+	const stats = fs.statSync(sessionFile);
+	assert.equal(getCached(sessionFile, stats.mtimeMs, stats.size)?.repositoryResolved, true);
 });

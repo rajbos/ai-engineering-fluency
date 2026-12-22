@@ -93,6 +93,8 @@ export interface SessionData {
 	 */
 	dailyExactUsage?: Record<string, DailyExactUsage>;
 	viewAttributesResolved?: true;
+	/** `repository` was looked up without the other view attributes (sessions outside the recent window). */
+	repositoryResolved?: true;
 	/**
 	 * DB-backed sessions: the session's own last-activity time the view attributes were derived
 	 * for. The entry is keyed by the shared database's stat, so a different value means they are
