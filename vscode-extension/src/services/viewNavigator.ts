@@ -240,6 +240,24 @@ export class ViewNavigator {
 		return panels[view];
 	}
 
+	/** The usage panel's side of {@link openViewSurface}: a known tab is a deep link, anything else is the view itself. */
+	private async openUsageSurface(nav: ViewIndexNavigation): Promise<void> {
+		if (nav.tab && isUsageAnalysisTab(nav.tab)) {
+			await this.host.usageAnalysisPanel.showUsageAnalysisOnTab(nav.tab, nav.anchor);
+			return;
+		}
+		// Going to the view itself supersedes a deep link still waiting for the
+		// panel to be ready, which would otherwise redirect this open later.
+		this.host.usageAnalysisPanel.pendingAnalysisNavigation = undefined;
+		const wasOpen = this.host.panels.analysis;
+		await this.runOpenerFocused('usage', () => this.host.usageAnalysisPanel.showUsageAnalysis());
+		// A deep link that already reached the webview may still be waiting for its
+		// section to render; drop that too.
+		if (wasOpen && wasOpen === this.host.panels.analysis) {
+			void wasOpen.webview.postMessage({ command: 'cancelPendingNavigation' });
+		}
+	}
+
 	/**
 	 * Opens a view and lands on a tab and section within it. The usage panel has
 	 * its own navigation protocol (`switchTab`); every other panel takes a
@@ -255,20 +273,7 @@ export class ViewNavigator {
 			return;
 		}
 		if (view === 'usage') {
-			if (nav.tab && isUsageAnalysisTab(nav.tab)) {
-				await this.host.usageAnalysisPanel.showUsageAnalysisOnTab(nav.tab, nav.anchor);
-			} else {
-				// Going to the view itself supersedes a deep link still waiting for the
-				// panel to be ready, which would otherwise redirect this open later.
-				this.host.usageAnalysisPanel.pendingAnalysisNavigation = undefined;
-				const wasOpen = this.host.panels.analysis;
-				await this.runOpenerFocused('usage', () => this.host.usageAnalysisPanel.showUsageAnalysis());
-				// A deep link that already reached the webview may still be waiting for its
-				// section to render; drop that too.
-				if (wasOpen && wasOpen === this.host.panels.analysis) {
-					void wasOpen.webview.postMessage({ command: 'cancelPendingNavigation' });
-				}
-			}
+			await this.openUsageSurface(nav);
 			return;
 		}
 		const openers: Partial<Record<FeatureViewId, () => Promise<void>>> = {
