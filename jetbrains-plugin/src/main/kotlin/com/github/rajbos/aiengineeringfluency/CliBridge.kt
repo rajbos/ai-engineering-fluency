@@ -2,6 +2,7 @@ package com.github.rajbos.aiengineeringfluency
 
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.util.io.createDirectories
 import com.intellij.util.system.OS
@@ -23,7 +24,7 @@ import java.util.concurrent.TimeUnit
  *   /cli-bundle/<os-id>/ai-engineering-fluency[.exe]
  *   /cli-bundle/<os-id>/sql-wasm.wasm
  *
- * On first use we extract the OS-appropriate copy to the IDE's temp dir,
+ * On first use we extract the OS-appropriate copy to the IDE's per-user system dir,
  * mark it executable, and re-use that path for subsequent calls.
  */
 object CliBridge {
@@ -238,7 +239,9 @@ object CliBridge {
 
             // Include plugin version in the path so each upgrade extracts a fresh copy
             // instead of reusing a potentially stale binary from a previous version.
-            val targetDir = Path.of(System.getProperty("java.io.tmpdir"), "ai-engineering-fluency", pluginVersion, osDir)
+            // Never the shared OS temp dir: another local user could pre-create the path
+            // there and plant a binary that we would then execute.
+            val targetDir = PathManager.getSystemDir().resolve(Path.of("ai-engineering-fluency", pluginVersion, osDir))
             targetDir.createDirectories()
 
             val exePath = copyResource("$resourcePrefix/$exeName", targetDir.resolve(exeName))
@@ -246,7 +249,7 @@ object CliBridge {
             copyResourceIfPresent("$resourcePrefix/sql-wasm.wasm", targetDir.resolve("sql-wasm.wasm"))
 
             if (OS.CURRENT != OS.Windows) {
-                exePath.toFile().setExecutable(true, /* ownerOnly = */ false)
+                exePath.toFile().setExecutable(true, /* ownerOnly = */ true)
             }
 
             cachedExePath = exePath
