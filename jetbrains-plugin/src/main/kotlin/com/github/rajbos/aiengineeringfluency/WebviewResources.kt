@@ -258,7 +258,7 @@ object WebviewResources {
                                 <span>Ready!</span>
                             </div>
                         </div>
-                        <div class="loading-hint">This may take up to 2 minutes on the first run.</div>
+                        <div class="loading-hint">The first run on a large session history can take several minutes.</div>
                     </div>
                 </div>
                 <script nonce="$nonce">

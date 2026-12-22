@@ -415,7 +415,7 @@ class TokenTrackerPanel(
                 }
 
                 "retryWithExtendedTimeout" -> {
-                    // Raise the timeout for the next fetch (5 min; Efficiency gets its own longer one,
+                    // Raise the timeout for the next fetch (20 min; Efficiency gets its own longer one,
                     // see CliTimeouts.efficiencySeconds). If it succeeds, persist it as the new default.
                     CliBridge.timeoutSeconds = CliTimeouts.EXTENDED_SECONDS
                     CliBridge.invalidateCache()

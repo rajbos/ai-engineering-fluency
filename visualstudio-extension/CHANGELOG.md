@@ -13,6 +13,7 @@ All notable changes to the Visual Studio extension will be documented in this fi
 - New "Work" view — recent agent sessions grouped into work items (pull request, issue or branch) across editors, with status, evidence tags, editors, sessions, tokens and last activity per item. Reached from the new "Work" button in the navigation row of every view; a "Details" button in its header leads back
 
 ### 🐛 Bug Fixes
+- Very large session histories now load: the first run of the bundled CLI gets 10 minutes (was 3), a run that times out is retried once and continues from the CLI's cache, and the tool window says it is still loading
 - Details view now shows everything the bundled CLI reports: cache-read tokens, cost per billing group, the provider filter on the editor and model lists and sub-agent sessions were being dropped on the way to the view
 - Fluency Score share buttons (LinkedIn, Bluesky, Mastodon) and the copy-summary buttons work again: the share card image is copied to the clipboard and the platform's compose page opens
 
