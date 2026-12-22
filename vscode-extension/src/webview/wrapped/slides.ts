@@ -523,14 +523,14 @@ function summarySlide(): WrappedSlide {
 			+ `<p class="lead" data-reveal>${escapeHtml(localize('wrapped.summary.privacy'))}</p>`
 			+ `<p class="actions" data-reveal>`
 			+ `<button type="button" class="pill-button" id="wrapped-save"><span class="codicon codicon-desktop-download" aria-hidden="true"></span>${escapeHtml(localize('wrapped.summary.save'))}</button>`
-			+ `<button type="button" class="pill-button" id="wrapped-save-video"><span class="codicon codicon-device-camera-video" aria-hidden="true"></span><span class="label">${escapeHtml(localize('wrapped.summary.saveVideo'))}</span></button>`
-			+ `<button type="button" class="pill-button" id="wrapped-save-pdf"><span class="codicon codicon-file-pdf" aria-hidden="true"></span><span class="label">${escapeHtml(localize('wrapped.summary.savePdf'))}</span></button>`
+			+ `<button type="button" class="pill-button" id="wrapped-save-video"><span class="codicon codicon-device-camera-video" aria-hidden="true"></span><span class="steady"><span class="label">${escapeHtml(localize('wrapped.summary.saveVideo'))}</span></span></button>`
+			+ `<button type="button" class="pill-button" id="wrapped-save-pdf"><span class="codicon codicon-file-pdf" aria-hidden="true"></span><span class="steady"><span class="label">${escapeHtml(localize('wrapped.summary.savePdf'))}</span></span></button>`
 			+ `<button type="button" class="pill-button pill-quiet" id="wrapped-copy"><span class="codicon codicon-copy" aria-hidden="true"></span>${escapeHtml(localize('wrapped.summary.copy'))}</button>`
 			+ coverageButton('pill-button pill-quiet')
 			+ `<button type="button" class="pill-button pill-quiet" id="wrapped-feedback"><span class="codicon codicon-feedback" aria-hidden="true"></span>${escapeHtml(localize('wrapped.summary.feedback'))}</button>`
 			+ `<button type="button" class="pill-button pill-quiet" id="wrapped-replay"><span class="codicon codicon-debug-restart" aria-hidden="true"></span>${escapeHtml(localize('wrapped.nav.replay'))}</button>`
 			+ `</p>`
-			+ `<p class="footnote export-status" id="wrapped-export-status" role="status"></p>`
+			+ `<div class="footnote steady"><span id="wrapped-export-status" role="status"></span></div>`
 			+ `</div></div>`,
 	};
 }

@@ -267,6 +267,19 @@
             { "click": "#wrapped-replay" },
             { "click": "#wrapped-refresh", "expectPosted": "refresh" }
           ]
+        },
+        {
+          "name": "Exporting and cancelling leaves the summary buttons where they are",
+          "expect": "#wrapped-slide",
+          "steady": ["#wrapped-save-pdf", "#wrapped-copy", "#wrapped-feedback", "#wrapped-replay"],
+          "steps": [
+            { "click": ".segment[data-slide=\"15\"]" },
+            { "click": "#wrapped-save-video" },
+            { "click": "#wrapped-save-video" },
+            { "click": "#wrapped-save-pdf" },
+            { "click": "#wrapped-save-pdf" },
+            { "click": "#wrapped-copy", "expectPosted": "copySummary" }
+          ]
         }
       ]
     },

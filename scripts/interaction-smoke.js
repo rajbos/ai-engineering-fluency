@@ -367,11 +367,47 @@ async function checkStepVisibility(page, step) {
   return null;
 }
 
+/**
+ * Runs inside the page: where each selector sits in the document, or null while it is not showing.
+ * Layout offsets rather than getBoundingClientRect, so scrolling and a hover or reveal transform
+ * do not read as a move.
+ */
+const LAYOUT_POSITIONS = (selectors) => selectors.map((selector) => {
+  const el = document.querySelector(selector);
+  if (!el || !window.__SMOKE_IS_VISIBLE__(el)) { return null; }
+  let x = 0;
+  let y = 0;
+  for (let node = el; node; node = node.offsetParent) {
+    x += node.offsetLeft;
+    y += node.offsetTop;
+  }
+  return `${x},${y}`;
+});
+
+/**
+ * Checks a scenario's `steady` controls: once showing, each must stay showing in the same place
+ * after every later step. A control that jumps when a label or status line changes swallows a click
+ * whose press and release straddle the jump. `first` remembers where each was first seen.
+ */
+async function checkSteady(page, scenario, first) {
+  const selectors = scenario.steady || [];
+  const positions = await page.evaluate(LAYOUT_POSITIONS, selectors);
+  for (const [i, selector] of selectors.entries()) {
+    if (!first.has(selector)) {
+      if (positions[i]) { first.set(selector, positions[i]); }
+    } else if (positions[i] !== first.get(selector)) {
+      return `'${selector}' moved from ${first.get(selector)} to ${positions[i] ?? 'off screen'}`;
+    }
+  }
+  return null;
+}
+
 /** Replays one declared scenario on a fresh page and reports what each step did. */
 async function runScenario(page, view, scenario, handledCommands) {
   const steps = [];
   const findings = [];
   const fail = (control, detail) => findings.push({ view: view.id, kind: 'scenario-step-failed', control, detail });
+  const steadyPositions = new Map();
 
   for (const step of scenario.steps) {
     const label = `${scenario.name}: ${describeStep(step)}`;
@@ -470,9 +506,20 @@ async function runScenario(page, view, scenario, handledCommands) {
       findings.push({ view: view.id, kind: 'scenario-expectation-failed', control: label, detail: stepFinding });
       break;
     }
+    const moved = await checkSteady(page, scenario, steadyPositions);
+    if (moved) {
+      findings.push({ view: view.id, kind: 'scenario-control-moved', control: label, detail: moved });
+      break;
+    }
     steps.push({ step: label, status: noop ? 'noop-single-option' : before === after ? 'no-dom-change' : 'ok' });
   }
 
+  // A steady selector that never showed was never checked, so a renamed control must not pass.
+  if (findings.length === 0) {
+    for (const selector of (scenario.steady || []).filter((s) => !steadyPositions.has(s))) {
+      findings.push({ view: view.id, kind: 'scenario-expectation-failed', control: scenario.name, detail: `steady control '${selector}' never showed` });
+    }
+  }
   return { name: scenario.name, steps, findings };
 }
 
