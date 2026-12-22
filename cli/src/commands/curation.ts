@@ -21,6 +21,7 @@ import {
 	mergeAvailableToolEntries,
 } from '../../../src/toolCuration';
 import type { ToolCurationAnalysis } from '../../../src/types';
+import { sanitizeForDisplay } from '../../../src/utils/terminalSanitize';
 
 // Default look-back window in days.
 const DEFAULT_WINDOW_DAYS = 30;
@@ -108,7 +109,7 @@ function printCurationReport(analysis: ToolCurationAnalysis): void {
 			for (const s of unused) {
 				const overhead = estimatedPromptBloat.byServer[s.server];
 				const note = overhead ? ` (~${overhead.toLocaleString()} tokens overhead)` : '';
-				process.stdout.write(`  • ${s.server}${note}\n`);
+				process.stdout.write(`  • ${sanitizeForDisplay(s.server)}${note}\n`);
 			}
 			process.stdout.write('\n');
 		}
@@ -118,7 +119,7 @@ function printCurationReport(analysis: ToolCurationAnalysis): void {
 	if (unusedSkills.length > 0) {
 		process.stdout.write('Unused Skills:\n');
 		for (const s of unusedSkills) {
-			process.stdout.write(`  • ${s.name}\n`);
+			process.stdout.write(`  • ${sanitizeForDisplay(s.name)}\n`);
 		}
 		process.stdout.write('\n');
 	}
@@ -127,7 +128,7 @@ function printCurationReport(analysis: ToolCurationAnalysis): void {
 		process.stdout.write('Recommendations:\n');
 		for (const r of recommendations) {
 			const savings = r.estimatedTokenSavings ? ` (saves ~${r.estimatedTokenSavings.toLocaleString()} tokens/interaction)` : '';
-			process.stdout.write(`  → ${r.reason}${savings}\n`);
+			process.stdout.write(`  → ${sanitizeForDisplay(r.reason)}${savings}\n`);
 		}
 		process.stdout.write('\n');
 	}
@@ -135,7 +136,7 @@ function printCurationReport(analysis: ToolCurationAnalysis): void {
 	if (usedTools.length > 0) {
 		process.stdout.write(`Top Used Tools (last ${windowDays}d):\n`);
 		for (const t of usedTools.slice(0, 10)) {
-			process.stdout.write(`  ${String(t.count).padStart(5)}x  ${t.name}\n`);
+			process.stdout.write(`  ${String(t.count).padStart(5)}x  ${sanitizeForDisplay(t.name)}\n`);
 		}
 		process.stdout.write('\n');
 	}

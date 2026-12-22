@@ -31,6 +31,7 @@ import {
 import { detectDayAnomaly, detectSessionAnomaly, type DayAnomaly, type SessionAnomaly } from '../../../src/anomalyDetection';
 import { toUtcDayKey } from '../../../src/utils/dayKeys';
 import type { DailyTokenStats, TodaySessionSummary } from '../../../src/types';
+import { sanitizeForDisplay } from '../../../src/utils/terminalSanitize';
 
 interface SessionAnomalyEntry {
 	file: string;
@@ -186,9 +187,9 @@ function printReport(report: BudgetReport): void {
 	}
 	if (sessions.length > 0) {
 		for (const s of sessions) {
-			const name = s.title ?? s.file;
+			const name = sanitizeForDisplay(s.title ?? s.file);
 			const signal = s.kind === 'burn-rate' ? `${s.ratio}x your median burn rate` : `${s.ratio}x your median session total`;
-			console.log(`  ${chalk.yellow('⚠')} Session: ${chalk.bold(name)} ${chalk.dim(`(${s.editor})`)} — ${signal}`);
+			console.log(`  ${chalk.yellow('⚠')} Session: ${chalk.bold(name)} ${chalk.dim(`(${sanitizeForDisplay(s.editor)})`)} — ${signal}`);
 		}
 	} else {
 		console.log(`  ${chalk.dim('No anomalous sessions in the current month')}`);

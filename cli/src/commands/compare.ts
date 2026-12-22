@@ -19,6 +19,7 @@ import {
 	type HarnessScope,
 	type ModelCompareWindowId,
 } from '../../../src/efficiencyAnalysis';
+import { sanitizeForDisplay } from '../../../src/utils/terminalSanitize';
 
 const SCOPES: readonly HarnessScope[] = ['editor', 'kind'];
 const WINDOWS: readonly ModelCompareWindowId[] = ['last30', 'prev30', 'last90', 'thisMonth', 'lastMonth'];
@@ -69,7 +70,7 @@ function printComparison(cmp: HarnessComparison): void {
 	const measuring = [...new Set(cmp.rows.flatMap(r => r.linesMeasuredBy))].sort();
 	const notMeasuring = [...new Set(cmp.rows.flatMap(r => r.linesNotMeasuredBy))].sort();
 	console.log(measuring.length > 0
-		? chalk.dim(`$/1K lines covers only editors that record lines changed: ${measuring.join(', ')}. Not measured: ${notMeasuring.join(', ') || '—'}.`)
+		? chalk.dim(`$/1K lines covers only editors that record lines changed: ${measuring.map(sanitizeForDisplay).join(', ')}. Not measured: ${notMeasuring.map(sanitizeForDisplay).join(', ') || '—'}.`)
 		: chalk.dim('No harness in this window records lines changed, so $/1K lines is not shown.'));
 	if (cmp.taskMixDiverges) { console.log(chalk.yellow('These harnesses were used for different kinds of work; gaps may come from the task rather than the harness.')); }
 	if (cmp.behaviorGap) { console.log(chalk.yellow(`Skill and tool columns only cover the last ${EFFICIENCY_BEHAVIOR_WEEKS * 7} days of sessions.`)); }

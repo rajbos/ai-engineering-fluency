@@ -72,6 +72,7 @@ import {
 	formatTokens,
 	getEditorSourceFromPath,
 } from './analysis';
+import { sanitizeForDisplay } from '../../src/utils/terminalSanitize';
 export type { SessionData } from './analysis';
 export { effectiveTokens, buildChartPayload, buildEfficiencyPayload, fmt, formatTokens } from './analysis';
 
@@ -83,7 +84,7 @@ const log = (msg: string) => { /* quiet by default */ };
 const warn = (msg: string) => { /* quiet by default */ };
 const error = (msg: string, err?: unknown) => {
 	const errMsg = err instanceof Error ? err.message : (err !== undefined ? String(err) : '');
-	console.error(chalk.red(msg), errMsg);
+	process.stderr.write(`${chalk.red(sanitizeForDisplay(msg))} ${sanitizeForDisplay(errMsg)}\n`);
 };
 
 /**

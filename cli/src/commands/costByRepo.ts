@@ -39,6 +39,8 @@ import {
 } from '../../../src/repoCostReport';
 import { loadRepoGroupRules } from '../../../src/repoGroupRulesFile';
 import type { ModelPricing } from '../../../src/types';
+import { sanitizeForDisplay } from '../../../src/utils/terminalSanitize';
+import { csvForStdout } from '../terminalOutput';
 
 interface CostByRepoOptions {
 	[key: string]: unknown;
@@ -63,7 +65,7 @@ export const costByRepoCommand = new Command('cost-by-repo')
 		const pricingSource = parsePricingSource(options.pricing);
 		const cutoff = parseCutoff(options.since);
 		if (!pricingSource || (options.since && !cutoff)) {
-			console.error(chalk.red(`Invalid options: --pricing must be 'provider' or 'copilot', --since must be YYYY-MM-DD.`));
+			process.stderr.write(`${chalk.red(`Invalid options: --pricing must be 'provider' or 'copilot', --since must be YYYY-MM-DD.`)}\n`);
 			process.exitCode = 1;
 			return;
 		}
@@ -71,7 +73,7 @@ export const costByRepoCommand = new Command('cost-by-repo')
 		try {
 			rules = await loadRepoGroupRules(options.groups);
 		} catch (e) {
-			console.error(chalk.red((e as Error).message));
+			process.stderr.write(`${chalk.red(sanitizeForDisplay((e as Error).message))}\n`);
 			process.exitCode = 1;
 			return;
 		}
@@ -157,7 +159,7 @@ function emitReport(report: RepoCostReport, options: CostByRepoOptions, json: bo
 	if (options.csv) {
 		const csv = repoCostReportToCsv(report);
 		if (options.csv === '-') {
-			process.stdout.write(csv);
+			process.stdout.write(csvForStdout(csv));
 		} else {
 			fs.writeFileSync(options.csv, csv);
 			if (!json) {
@@ -179,9 +181,10 @@ function printTable(report: RepoCostReport, showBucket: boolean): void {
 		return;
 	}
 	const name = (r: RepoCostReport['rows'][number]) =>
-		r.displayName + (r.repositoryId && r.repositoryId !== r.displayName ? chalk.dim(` (${r.repositoryId})`) : '');
+		sanitizeForDisplay(r.displayName)
+		+ (r.repositoryId && r.repositoryId !== r.displayName ? chalk.dim(` (${sanitizeForDisplay(r.repositoryId)})`) : '');
 	const rows = report.rows.map(r => [
-		...(showBucket ? [r.bucket] : []),
+		...(showBucket ? [sanitizeForDisplay(r.bucket)] : []),
 		name(r),
 		fmt(r.sessions),
 		formatTokens(r.tokens),

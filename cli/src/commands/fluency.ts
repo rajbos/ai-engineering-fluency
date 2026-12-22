@@ -7,6 +7,7 @@ import { discoverSessionFiles, calculateUsageAnalysisStats, fmt } from '../helpe
 import { ProgressTracker } from '../progress';
 import { shouldOutputJson } from '../commandUtils';
 import { buildFluencyPayload } from './payloads';
+import { sanitizeForDisplay } from '../../../src/utils/terminalSanitize';
 
 export const fluencyCommand = new Command('fluency')
 	.description('Show your Copilot Fluency Score and improvement tips')
@@ -84,7 +85,7 @@ export const fluencyCommand = new Command('fluency')
 			if (cat.evidence.length > 0) {
 				const evidenceToShow = cat.evidence.slice(0, 3);
 				for (const ev of evidenceToShow) {
-					console.log(chalk.dim(`     ✓ ${ev}`));
+					console.log(chalk.dim(`     ✓ ${sanitizeForDisplay(ev)}`));
 				}
 				if (cat.evidence.length > 3) {
 					console.log(chalk.dim(`     ... and ${cat.evidence.length - 3} more`));
@@ -97,7 +98,7 @@ export const fluencyCommand = new Command('fluency')
 				for (const tip of cat.tips.slice(0, 2)) {
 					// Strip markdown links for cleaner CLI output
 					const cleanTip = tip.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/\[▶ [^\]]+\]\([^)]+\)/g, '').trim();
-					console.log(chalk.yellow(`        → ${cleanTip}`));
+					console.log(chalk.yellow(`        → ${sanitizeForDisplay(cleanTip)}`));
 				}
 			}
 

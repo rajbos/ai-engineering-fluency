@@ -9,6 +9,7 @@ import { ProgressTracker } from '../progress';
 import { shouldOutputJson } from '../commandUtils';
 import { createDiagnosticsPayload } from '../diagnosticsView';
 import { normalizePathSeparators } from '../../../src/workspaceHelpers';
+import { sanitizeForDisplay } from '../../../src/utils/terminalSanitize';
 
 interface LocationStats {
 	label: string;
@@ -111,9 +112,9 @@ Timestamp: ${new Date().toISOString()}`;
 		const pathHeaders = ['Source', 'Exists', 'Path'];
 		const pathColWidths = [18, 6, 55];
 		const pathRows = candidates.map(c => [
-			c.source,
+			sanitizeForDisplay(c.source),
 			c.exists ? chalk.green('yes') : chalk.dim('no'),
-			truncatePath(c.path, 55),
+			truncatePath(sanitizeForDisplay(c.path), 55),
 		]);
 		printTable(pathHeaders, pathRows, pathColWidths);
 		console.log();
@@ -207,7 +208,7 @@ Timestamp: ${new Date().toISOString()}`;
 
 		for (const loc of sorted) {
 			statsRows.push([
-				loc.source,
+				sanitizeForDisplay(loc.source),
 				fmt(loc.files),
 				fmt(loc.sessions),
 				fmt(loc.interactions),

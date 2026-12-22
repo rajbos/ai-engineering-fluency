@@ -61,6 +61,9 @@ import type {
 	ServerMemoryPromotionTarget,
 	ServerMemoryStaleCitation,
 } from './types';
+import { sanitizeForDisplay } from './utils/terminalSanitize';
+
+export { sanitizeForDisplay };
 
 /** Copilot API host the memory routes live under. */
 export const COPILOT_API_BASE = 'https://api.githubcopilot.com';
@@ -1522,27 +1525,3 @@ function flattenForMarkdown(value: string): string {
 		.replace(/--+>/g, '-- >')
 		.replace(/<!--+/g, '< !--');
 }
-
-/**
- * Reduce a server-supplied string to a single line of printable text.
- *
- * Every consumer of this data eventually writes it somewhere that interprets control
- * characters — a terminal for the CLI report and the probe, a Markdown file for
- * `--promote`. Memory text is agent-written from repository content, so an ESC/OSC/CSI
- * sequence can arrive in a `fact` and, printed verbatim, reprogram the reader's terminal:
- * set its title, drive the clipboard, or hide text that is actually there. A report whose
- * job is to tell you what an agent learned must not be able to act on the machine reading
- * it.
- *
- * So: strip C0 controls (including ESC and BEL), DEL and the C1 range, then collapse all
- * remaining whitespace — which also removes the line breaks that would otherwise let a fact
- * escape its list item or report line. Tabs and newlines are collapsed rather than kept,
- * because every caller renders one line per field.
- */
-export function sanitizeForDisplay(value: string): string {
-	return value
-		.replace(/[\u0000-\u001F\u007F-\u009F]/g, ' ')
-		.replace(/\s+/g, ' ')
-		.trim();
-}
-
