@@ -452,12 +452,12 @@ test('fetchRepoAgentCredits reads each updated PR\'s sessions and their task usa
 			{ id: 103, updated_at: '2026-11-20T10:00:00Z' },
 			{ id: 104, updated_at: '2026-11-19T10:00:00Z' },
 		],
-		'https://api.githubcopilot.com/agents/sessions/resource/pull/101': { sessions: [
+		'https://api.githubcopilot.com/agents/sessions/resource/pull/101?page_size=100&page_number=1': { sessions: [
 			{ id: 's1', task_id: 't1', created_at: '2026-12-03T09:00:00Z', agent_slug: 'copilot-pr-reviews', event_type: 'review-request' },
 			{ id: 's2', task_id: 't2', created_at: '2026-12-03T09:30:00Z', agent_slug: 'copilot-developer', event_type: 'code_scanning_ai_findings' },
 			{ id: 's0', task_id: 't0', created_at: '2026-11-25T09:00:00Z', agent_slug: 'copilot-pr-reviews' },
 		] },
-		'https://api.githubcopilot.com/agents/sessions/resource/pull/102': { sessions: [
+		'https://api.githubcopilot.com/agents/sessions/resource/pull/102?page_size=100&page_number=1': { sessions: [
 			{ id: 's3', task_id: 't1', created_at: '2026-12-02T12:00:00Z', agent_slug: 'copilot-pr-reviews' },
 		] },
 		'https://api.githubcopilot.com/agents/tasks/t1': { sessions: [
@@ -473,7 +473,7 @@ test('fetchRepoAgentCredits reads each updated PR\'s sessions and their task usa
 	}) as typeof fetch;
 	const credits = await fetchRepoAgentCredits({ token: 't', fetchFn }, 'o/a', '2026-12-01');
 	assert.deepEqual(credits.map(c => [c.kind, c.day, c.credits]).sort(), [['codeReview', '2026-12-02', 250.5], ['codeReview', '2026-12-03', 300]]);
-	assert.ok(!requests.some(r => r.url.endsWith('/pull/103') || r.url.endsWith('/pull/104')), 'stops at the first PR not updated in the window');
+	assert.ok(!requests.some(r => r.url.includes('/pull/103') || r.url.includes('/pull/104')), 'stops at the first PR not updated in the window');
 	assert.ok(!requests.some(r => r.url.endsWith('/tasks/t0')), 'sessions before the window are not priced');
 	assert.equal(requests.filter(r => r.url.endsWith('/tasks/t1')).length, 1, 'one task read once for both of its sessions');
 	const toOrigin = (origin: string) => requests.filter(r => new URL(r.url).origin === origin);
@@ -482,6 +482,32 @@ test('fetchRepoAgentCredits reads each updated PR\'s sessions and their task usa
 
 	const days = buildRepoDays('o/a', [], [], '2026-12-01', [...credits, { kind: 'codeReview', day: '2026-12-03', credits: 0.04 }, { kind: 'codeReview', day: '2026-11-30', credits: 9 }]);
 	assert.deepEqual(days, { '2026-12-02': { prs: 0, runs: {}, credits: { codeReview: 250.5 } }, '2026-12-03': { prs: 0, runs: {}, credits: { codeReview: 300 } } });
+});
+
+test('fetchRepoAgentCredits reads every page of a PR\'s sessions, not just the first', async () => {
+	const session = (n: number) => ({ id: `s${n}`, task_id: 't1', created_at: '2026-12-03T09:00:00Z', agent_slug: 'copilot-pr-reviews' });
+	const all = Array.from({ length: 45 }, (_, n) => session(n));
+	/** A listing that honours only `cap` items a page, whatever `page_size` asks for. */
+	const read = async (cap: number, total: number) => {
+		let listings = 0;
+		const fetchFn = (async (input: string | URL | Request) => {
+			const url = new URL(String(input));
+			let body: unknown = { sessions: all.slice(0, total).map(s => ({ id: s.id, usage: { amount: 1e9, type: 'ai_credits' } })) };
+			if (url.pathname.endsWith('/pulls')) { body = [{ id: 101, updated_at: '2026-12-03T10:00:00Z' }]; }
+			if (url.pathname.endsWith('/pull/101')) {
+				listings++;
+				const page = Number(url.searchParams.get('page_number'));
+				body = { sessions: all.slice(0, total).slice((page - 1) * cap, page * cap) };
+			}
+			return new Response(JSON.stringify(body), { status: 200 });
+		}) as typeof fetch;
+		const credits = await fetchRepoAgentCredits({ token: 't', fetchFn }, 'o/a', '2026-12-01');
+		return { sessions: credits.length, listings };
+	};
+	assert.deepEqual(await read(100, 45), { sessions: 45, listings: 2 }, 'a long page is followed until nothing new comes');
+	assert.deepEqual(await read(20, 45), { sessions: 45, listings: 3 }, 'a smaller cap than page_size is paged through');
+	assert.deepEqual(await read(100, 7), { sessions: 7, listings: 1 }, 'a short page is the only request');
+	assert.deepEqual(await read(100, 0), { sessions: 0, listings: 1 });
 });
 
 test('a rate-limited request is retried after Retry-After or a doubling wait, then gives up', async () => {
