@@ -136,6 +136,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function str(value: unknown): string {
+	return typeof value === 'string' ? value : '';
+}
+
 function num(value: unknown): number | undefined {
 	if (value === null || value === undefined || value === '') { return undefined; }
 	const n = Number(value);
@@ -264,6 +268,10 @@ export interface WorkflowRunInfo {
 	/** The pull request the run belongs to, when GitHub links one (not for fork PRs). */
 	pullRequest: number | null;
 	url: string;
+	/** The commit, branch and `owner/name` the run was for, to find its pull request once GitHub drops the link. */
+	headSha: string;
+	headBranch: string;
+	headRepo: string;
 }
 
 /**
@@ -285,6 +293,9 @@ export async function fetchWorkflowRunsBetween(deps: GithubDeps, repo: string, w
 			title: typeof r.display_title === 'string' ? r.display_title : '',
 			pullRequest: pulls.length > 0 && typeof pulls[0].number === 'number' ? pulls[0].number : null,
 			url: typeof r.html_url === 'string' ? r.html_url : '',
+			headSha: str(r.head_sha),
+			headBranch: str(r.head_branch),
+			headRepo: isRecord(r.head_repository) ? str(r.head_repository.full_name) : '',
 		};
 	});
 }
@@ -361,6 +372,25 @@ function addRun(activity: RepoDayActivity, run: AiRun): void {
 	activity.workflows = workflows;
 }
 
+/** The jobs of a run that have a log: of its latest attempt, or of every attempt. */
+async function fetchRunJobs(deps: GithubDeps, repo: string, runId: number, allAttempts: boolean): Promise<Array<{ id: number; attemptKey: string }>> {
+	const filter = allAttempts ? 'filter=all&' : '';
+	const body = await getJson(deps, `/repos/${repo}/actions/runs/${runId}/jobs?${filter}per_page=100`);
+	return pageItems(body, 'jobs').flatMap((job) => {
+		// A skipped job ran nothing and has no log to read.
+		if (typeof job.id !== 'number' || job.conclusion === 'skipped') { return []; }
+		// A "re-run failed jobs" lists the jobs it did not run again under the new attempt too, with
+		// their original start time, so those count once.
+		const attemptKey = typeof job.started_at === 'string' ? `${str(job.name)} ${job.started_at}` : String(job.id);
+		return [{ id: job.id, attemptKey }];
+	});
+}
+
+async function fetchJobLog(deps: GithubDeps, repo: string, jobId: number): Promise<string> {
+	// Redirects to a short-lived storage URL; fetch drops the Authorization header on the way.
+	return (await request(deps, `/repos/${repo}/actions/jobs/${jobId}/logs`, 'application/vnd.github+json')).text();
+}
+
 /**
  * Reads the `Copilot usage:` block from a run's job logs: the one an AI security scan prints, and
  * the same block this repository's own AI workflows print (pr-risk-review, through
@@ -369,14 +399,9 @@ function addRun(activity: RepoDayActivity, run: AiRun): void {
  * this does not recognize).
  */
 export async function fetchAiScanUsage(deps: GithubDeps, repo: string, run: Pick<AiRun, 'runId' | 'day'>): Promise<AiScanRecord | null> {
-	const body = await getJson(deps, `/repos/${repo}/actions/runs/${run.runId}/jobs?per_page=100`);
-	const jobs = isRecord(body) && Array.isArray(body.jobs) ? body.jobs : [];
 	let log = '';
-	for (const job of jobs) {
-		// A skipped job ran nothing and has no log to read.
-		if (!isRecord(job) || typeof job.id !== 'number' || job.conclusion === 'skipped') { continue; }
-		// Redirects to a short-lived storage URL; fetch drops the Authorization header on the way.
-		log += await (await request(deps, `/repos/${repo}/actions/jobs/${job.id}/logs`, 'application/vnd.github+json')).text();
+	for (const job of await fetchRunJobs(deps, repo, run.runId, false)) {
+		log += await fetchJobLog(deps, repo, job.id);
 		log += '\n';
 	}
 	const usage = parseAiScanUsage(log);
@@ -386,20 +411,69 @@ export async function fetchAiScanUsage(deps: GithubDeps, repo: string, run: Pick
 /** `fetchAiScanUsage` under a name that fits any workflow run that prints the usage block. */
 export const fetchRunCopilotUsage = fetchAiScanUsage;
 
-/** Pull requests updated since `since`, newest update first, as their database ids. */
-async function fetchUpdatedPullIds(deps: GithubDeps, repo: string, since: Date): Promise<number[]> {
-	const ids: number[] = [];
+type ParsedUsage = NonNullable<ReturnType<typeof parseAiScanUsage>>;
+
+function addUsage(total: ParsedUsage, next: ParsedUsage): ParsedUsage {
+	const stages = { ...total.stages };
+	for (const [name, credits] of Object.entries(next.stages)) { stages[name] = (stages[name] ?? 0) + credits; }
+	return {
+		credits: total.credits + next.credits,
+		inputTokens: total.inputTokens + next.inputTokens,
+		outputTokens: total.outputTokens + next.outputTokens,
+		cacheReadTokens: total.cacheReadTokens + next.cacheReadTokens,
+		cacheWriteTokens: total.cacheWriteTokens + next.cacheWriteTokens,
+		stages,
+	};
+}
+
+/** What a run spent over all its attempts: each attempt's usage block is billed. */
+export async function fetchRunCopilotUsageAllAttempts(deps: GithubDeps, repo: string, run: Pick<AiRun, 'runId' | 'day'>): Promise<AiScanRecord | null> {
+	const jobs = new Map((await fetchRunJobs(deps, repo, run.runId, true)).map(job => [job.attemptKey, job.id]));
+	let total: ParsedUsage | null = null;
+	for (const jobId of jobs.values()) {
+		const usage = parseAiScanUsage(await fetchJobLog(deps, repo, jobId));
+		if (usage) { total = total ? addUsage(total, usage) : usage; }
+	}
+	return total ? { repo, runId: run.runId, day: run.day, ...total } : null;
+}
+
+/** A pull request as the pulls listing reports it. */
+export interface UpdatedPull {
+	/** Database id, which the Copilot API's session listing takes. */
+	id: number;
+	number: number;
+	createdAt: string;
+	headSha: string;
+	headBranch: string;
+	headRepo: string;
+}
+
+function updatedPull(pr: Record<string, unknown>, id: number): UpdatedPull {
+	const head = isRecord(pr.head) ? pr.head : {};
+	return {
+		id,
+		number: typeof pr.number === 'number' ? pr.number : 0,
+		createdAt: str(pr.created_at),
+		headSha: str(head.sha),
+		headBranch: str(head.ref),
+		headRepo: isRecord(head.repo) ? str(head.repo.full_name) : '',
+	};
+}
+
+/** Pull requests updated since `since`, newest update first. */
+export async function fetchUpdatedPulls(deps: GithubDeps, repo: string, since: Date): Promise<UpdatedPull[]> {
+	const pulls: UpdatedPull[] = [];
 	for (let page = 1; page <= MAX_PAGES; page++) {
 		const body = await getJson(deps, `/repos/${repo}/pulls?state=all&sort=updated&direction=desc&per_page=100&page=${page}`);
 		const items = Array.isArray(body) ? body.filter(isRecord) : [];
 		for (const pr of items) {
 			const updated = apiDate(pr.updated_at);
-			if (!updated || updated < since) { return ids; }
-			if (typeof pr.id === 'number') { ids.push(pr.id); }
+			if (!updated || updated < since) { return pulls; }
+			if (typeof pr.id === 'number') { pulls.push(updatedPull(pr, pr.id)); }
 		}
 		if (items.length < 100) { break; }
 	}
-	return ids;
+	return pulls;
 }
 
 /** The kind of AI run an agent session is, from the fields the Copilot API reports for it. */
@@ -474,6 +548,41 @@ export interface AgentCredit { kind: AiRunKind; day: string; credits: number }
 /** How many pull requests and tasks are read at the same time. */
 const AGENT_CONCURRENCY = 3;
 
+/** One agent session on a pull request; `credits` is null when the API reports none for it. */
+export interface PullAgentSession { pullNumber: number; kind: AiRunKind; createdAt: Date; credits: number | null }
+
+export interface PullSessionOptions {
+	/** Only these kinds; others are not priced. All kinds when left out. */
+	kinds?: readonly AiRunKind[];
+	/** Called for a pull request or task that cannot be read, to carry on without it. Without it the error is thrown. */
+	onError?: (what: string, error: GithubRequestError) => void;
+}
+
+/** `fn`, with a failed read handed to `onError` when there is one. */
+async function tolerate(what: string, options: PullSessionOptions, fn: () => Promise<void>): Promise<void> {
+	try {
+		await fn();
+	} catch (error) {
+		if (!options.onError || !(error instanceof GithubRequestError)) { throw error; }
+		options.onError(what, error);
+	}
+}
+
+/** The agent sessions started on or after `since` on the given pull requests, each with what its task says it cost. */
+export async function fetchPullSessionCredits(deps: GithubDeps, pulls: readonly Pick<UpdatedPull, 'id' | 'number'>[], since: Date, options: PullSessionOptions = {}): Promise<PullAgentSession[]> {
+	const sessions: Array<AgentSessionRef & { pullNumber: number }> = [];
+	await forEachLimited(pulls, AGENT_CONCURRENCY, (pull) => tolerate(`pull request #${pull.number}`, options, async () => {
+		for (const s of await fetchPullAgentSessions(deps, pull.id)) {
+			if (s.createdAt >= since && (!options.kinds || options.kinds.includes(s.kind))) { sessions.push({ ...s, pullNumber: pull.number }); }
+		}
+	}));
+	const usage = new Map<string, number>();
+	await forEachLimited([...new Set(sessions.map(s => s.taskId))], AGENT_CONCURRENCY, (taskId) => tolerate(`agent task ${taskId}`, options, async () => {
+		for (const [id, credits] of parseTaskSessionCredits(await getJson(deps, `/agents/tasks/${encodeURIComponent(taskId)}`, true))) { usage.set(id, credits); }
+	}));
+	return sessions.map(s => ({ pullNumber: s.pullNumber, kind: s.kind, createdAt: s.createdAt, credits: usage.get(s.id) ?? null }));
+}
+
 /**
  * Exact credits of the agent sessions started on or after `sinceDay` (a local day) on the
  * repository's pull requests: every pull request updated since then, its sessions, and each
@@ -481,17 +590,6 @@ const AGENT_CONCURRENCY = 3;
  */
 export async function fetchRepoAgentCredits(deps: GithubDeps, repo: string, sinceDay: string): Promise<AgentCredit[]> {
 	const since = new Date(`${sinceDay}T00:00:00`);
-	const pullIds = await fetchUpdatedPullIds(deps, repo, since);
-	const sessions: AgentSessionRef[] = [];
-	await forEachLimited(pullIds, AGENT_CONCURRENCY, async (id) => {
-		sessions.push(...(await fetchPullAgentSessions(deps, id)).filter(s => s.createdAt >= since));
-	});
-	const usage = new Map<string, number>();
-	await forEachLimited([...new Set(sessions.map(s => s.taskId))], AGENT_CONCURRENCY, async (taskId) => {
-		for (const [id, credits] of parseTaskSessionCredits(await getJson(deps, `/agents/tasks/${encodeURIComponent(taskId)}`, true))) { usage.set(id, credits); }
-	});
-	return sessions.flatMap((s): AgentCredit[] => {
-		const credits = usage.get(s.id);
-		return credits ? [{ kind: s.kind, day: toLocalDayKey(s.createdAt), credits }] : [];
-	});
+	const sessions = await fetchPullSessionCredits(deps, await fetchUpdatedPulls(deps, repo, since), since);
+	return sessions.flatMap((s): AgentCredit[] => (s.credits ? [{ kind: s.kind, day: toLocalDayKey(s.createdAt), credits: s.credits }] : []));
 }

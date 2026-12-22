@@ -2,11 +2,11 @@
 'use strict';
 
 /**
- * Reports the AI Credits this repository's own AI workflows spent in a month, from the usage
- * block each run prints. See SKILL.md.
+ * Reports the AI Credits Copilot code review and this repository's own AI workflows spent in a
+ * month, per day and per week. See SKILL.md.
  *
  *   node .github/skills/ai-workflow-credits/ai-workflow-credits.js [--month YYYY-MM]
- *        [--repo owner/name] [--workflow file.yml ...] [--top N] [--json]
+ *        [--repo owner/name] [--workflow file.yml ...] [--top N] [--no-code-review] [--json]
  *
  * Read-only. Uses the `gh` CLI's token (`gh auth token`). report.ts is bundled with the
  * extension's esbuild so it runs the shared reader in src/creditLedgerGithub.ts.
@@ -21,13 +21,13 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
 
 function usage(message) {
 	if (message) { process.stderr.write(`${message}\n\n`); }
-	process.stderr.write('Usage: node .github/skills/ai-workflow-credits/ai-workflow-credits.js [--month YYYY-MM] [--repo owner/name] [--workflow file.yml ...] [--top N] [--json]\n');
+	process.stderr.write('Usage: node .github/skills/ai-workflow-credits/ai-workflow-credits.js [--month YYYY-MM] [--repo owner/name] [--workflow file.yml ...] [--top N] [--no-code-review] [--json]\n');
 	process.exit(message ? 2 : 0);
 }
 
 function parseArgs(argv) {
 	const now = new Date();
-	const options = { month: `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`, repo: null, workflows: [], top: 5, json: false };
+	const options = { month: `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`, repo: null, workflows: [], top: 5, json: false, codeReview: true };
 	for (let i = 0; i < argv.length; i++) {
 		const arg = argv[i];
 		const value = () => { const v = argv[++i]; if (v === undefined) { usage(`${arg} needs a value`); } return v; };
@@ -36,6 +36,7 @@ function parseArgs(argv) {
 		else if (arg === '--workflow') { options.workflows.push(value()); }
 		else if (arg === '--top') { options.top = Number(value()); }
 		else if (arg === '--json') { options.json = true; }
+		else if (arg === '--no-code-review') { options.codeReview = false; }
 		else if (arg === '--help' || arg === '-h') { usage(); }
 		else { usage(`Unknown argument: ${arg}`); }
 	}
