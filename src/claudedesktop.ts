@@ -77,6 +77,7 @@ import { isUnsafeObjectKey } from './utils/protoGuard';
 import { isHumanUserTurn } from './utils/claudeUserTurns';
 import { normalizePathForComparison, normalizePath } from './workspaceHelpers';
 import { mapLimited } from './utils/mapLimited';
+import { readJsonlEventsCached } from './utils/jsonlEventsCache';
 
 /** How many of Claude Desktop's small metadata files and folders are read at once. */
 const METADATA_READ_CONCURRENCY = 16;
@@ -357,18 +358,7 @@ export class ClaudeDesktopDataAccess {
 	 */
 	async readDesktopSessionEvents(sessionFilePath: string): Promise<any[]> {
 		try {
-			const content = await fs.promises.readFile(sessionFilePath, 'utf8');
-			const lines = content.trim().split('\n');
-			const events: any[] = [];
-			for (const line of lines) {
-				if (!line.trim()) { continue; }
-				try {
-					events.push(JSON.parse(line));
-				} catch {
-					// Skip malformed lines
-				}
-			}
-			return events;
+			return await readJsonlEventsCached(sessionFilePath, false, () => fs.promises.readFile(sessionFilePath, 'utf8'));
 		} catch {
 			return [];
 		}

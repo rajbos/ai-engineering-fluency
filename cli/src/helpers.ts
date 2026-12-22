@@ -39,7 +39,7 @@ import { readClaudeScheduledTasks } from '../../src/scheduledTaskSources';
 import { addProjectSessionToStats, attachProjectLatestChildren, buildCliCopilotProjectInsights, dailyRollupsFromCliData, dailyRollupsFromCliDataWithSource, exactDailyBreakdown, linkProjectLatestChildren, loadProjectSourcesFor, projectLookbackRow, type CliProjectStats, type CopilotProjectSources } from './copilotProjectSessions';
 import type { AnalysedProjectSession } from '../../src/copilotProjectInsights';
 import { convertExtensionSessionEntry, getExtensionSessionCacheSnapshotPaths, isExtensionEntryCurrent, readExtensionSessionCacheSnapshot, type ExtensionSessionCacheSnapshot } from '../../src/extensionSessionCache';
-import { loadCache, saveCache, disableCache, getCached, setCached, getCacheStats } from './cliCache';
+import { loadCache, saveCache, disableCache, getCached, setCached, getCachedAnalysis, setCachedAnalysis, getCacheStats } from './cliCache';
 import {
 	getEcosystems,
 	getDataAccessInstances,
@@ -432,21 +432,28 @@ export function analyzeSessionUsageShared(
 	filePath: string,
 	version: SessionVersion | undefined,
 	content?: string,
+	/** The caller reads `firstUserPrompt`, which the disk cache does not keep. */
+	needsPrompt = false,
 ): Promise<{ analysis: SessionUsageAnalysis; failed: boolean }> {
 	const key = version ? analysisMemoKey(filePath, version) : undefined;
 	const hit = key ? analysisMemo.get(key) : undefined;
-	if (key && hit) {
+	if (key && hit && !needsPrompt) {
 		// Refresh its recency so the bound evicts the least recently used entry.
 		analysisMemo.delete(key);
 		analysisMemo.set(key, hit);
 		return hit;
 	}
+	const stamp = version ? `${version.mtimeMs}:${version.size}:${version.activityMs ?? ''}` : undefined;
+	const persisted = stamp && !needsPrompt ? getCachedAnalysis(filePath, stamp) : null;
 	let failed = false;
-	const run = analyzeSessionUsage(
+	const run = persisted ? Promise.resolve({ analysis: persisted, failed }) : analyzeSessionUsage(
 		{ warn, onAnalysisError: () => { failed = true; }, tokenEstimators, modelPricing, toolNameMap, ecosystems: getEcosystems() },
 		filePath,
 		content,
-	).then(analysis => ({ analysis, failed }));
+	).then(analysis => {
+		if (!failed && version && stamp) { setCachedAnalysis(filePath, stamp, version.activityMs ?? version.mtimeMs, analysis); }
+		return { analysis, failed };
+	});
 	if (key) {
 		analysisMemo.set(key, run);
 		while (analysisMemo.size > ANALYSIS_MEMO_LIMIT) {
@@ -985,7 +992,7 @@ export async function calculateUsageAnalysisStats(sessionFiles: string[], option
 			// Shared with the view enrichment, so `cli all` and the desktop Efficiency build do not
 			// analyze each recent session twice.
 			const version = await sessionVersion(file, stats, () => activity.lastActivity());
-			const { analysis } = await analyzeSessionUsageShared(file, version);
+			const { analysis } = await analyzeSessionUsageShared(file, version, undefined, options.includeRepeatedTasks);
 			const repeatedTaskSource = options.includeRepeatedTasks
 				? await addRepeatedTaskSource(repeatedTaskSources, activity, analysis, stats.mtimeMs, cutoffStart, automationRuns)
 				: undefined;

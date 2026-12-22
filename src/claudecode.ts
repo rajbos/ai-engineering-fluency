@@ -17,6 +17,7 @@ import { isUnsafeObjectKey } from './utils/protoGuard';
 import { isHumanUserTurn } from './utils/claudeUserTurns';
 import { workSignalsFromClaudeCodeEvents, type WorkRef } from './workItems';
 import { readTextFileWithSizeGuard } from './utils/safeFileRead';
+import { readJsonlEventsCached } from './utils/jsonlEventsCache';
 
 /**
  * Normalize a Claude Code API model ID to the dot-notation format used throughout this codebase.
@@ -180,17 +181,7 @@ export class ClaudeCodeDataAccess {
 	private async readSessionEvents(sessionFilePath: string): Promise<any[]> {
 		return withErrorRecovery(
 			async () => {
-				const content = await readTextFileWithSizeGuard(sessionFilePath, 'claudecode');
-				if (content === undefined) { return []; }
-				const lines = content.trim().split('\n');
-				const events: any[] = [];
-				for (const line of lines) {
-					if (!line.trim()) { continue; }
-					try {
-						events.push(JSON.parse(line));
-					} catch { /* skip malformed lines */ }
-				}
-				return events;
+				return readJsonlEventsCached(sessionFilePath, true, () => readTextFileWithSizeGuard(sessionFilePath, 'claudecode'));
 			},
 			[],
 			`claudecode readSessionEvents(${sessionFilePath})`

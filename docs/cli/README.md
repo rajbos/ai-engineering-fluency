@@ -52,7 +52,7 @@ Global options, valid before any command:
 
 | Option | Effect |
 |---|---|
-| `--no-cache` | Ignore the parsed-session cache (`cli-cache.json`) and re-parse every file; that cache is neither read nor written for the run. It does **not** bypass the `segment` output cache — use `segment --refresh` for that. |
+| `--no-cache` | Ignore the parsed-session caches (`cli-cache.json`, `cli-analysis-cache.json`) and re-parse every file; they are neither read nor written for the run. It does **not** bypass the `segment` output cache — use `segment --refresh` for that. |
 | `--no-wsl` | Windows only: do not scan running WSL distros for session files (see [WSL distros](#sessions-inside-wsl-distros-windows)). |
 | `-V, --version` | Print the package version. |
 | `-h, --help` | Help for the CLI, or for one command: `ai-engineering-fluency usage --help`. |
@@ -735,6 +735,7 @@ The CLI writes these files under `~/.ai-engineering-fluency/`. Versions before t
 | File | Contents | Lifetime |
 |---|---|---|
 | `cli-cache.json` | Parsed per-file results, keyed on file path and modification time, so unchanged files are not re-parsed. Holds at most 20,000 entries. Saved every 30 seconds during a long run and when the CLI is stopped with Ctrl+C or `SIGTERM`, so an interrupted run keeps its progress. | Until the file changes. Discarded automatically when a new CLI version changes the cache format. |
+| `cli-analysis-cache.json` | The full usage analysis of each recently active session (about the last two months), so `usage-analysis`, `fluency` and `all` do not re-analyze unchanged sessions. It can hold short excerpts of your messages (the correction moments Usage Analysis shows), but not a session's first prompt. Owner-only, and not used with `--no-cache`. | Until the session changes, or it leaves the window. Discarded when the CLI version changes. |
 | `search-index.json` | The `query` command's inverted index over session message text (session file, editor, repo, timestamp, role, text, model per message). Re-indexed incrementally: only new or changed session files are re-parsed. Keeps at most the 5,000 most recently active sessions (recency cap), so the file stays bounded on machines with years of history. | Until the file changes. Rebuilt automatically when the index format version changes; `--reindex` forces a rebuild. |
 | `cli-config.json` | The CLI's own settings (see [Configuration](#configuration)) — today the `budget` block. Written only by `budget set` / `budget clear`. | Until you change it. |
 | `credit-ledger.json` | The [`credit-ledger`](#credit-ledger--ai-credit-gap-ledger) history: Copilot quota readings, per-day local AI Credits, per-repository PR and AI-run counts with the credits GitHub reported for agent sessions, and AI security scan usage. Cannot be rebuilt: older quota readings and run history are not available again. | Until you delete it. |

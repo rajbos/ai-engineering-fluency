@@ -12,8 +12,8 @@
 			"src/adapters/openCodeAdapter.ts": 2,
 			"src/adapters/piAdapter.ts": 13,
 			"src/adapters/visualStudioAdapter.ts": 8,
-			"src/claudecode.ts": 10,
-			"src/claudedesktop.ts": 7,
+			"src/claudecode.ts": 9,
+			"src/claudedesktop.ts": 6,
 			"src/cline.ts": 2,
 			"src/continue.ts": 10,
 			"src/crush.ts": 5,
@@ -118,7 +118,6 @@
 			"vscode-extension/src/panels/diagnosticsPanel.ts": 1,
 			"vscode-extension/src/services/sessionLogReader.ts": 1,
 			"vscode-extension/src/services/usageStatsService.ts": 1,
-			"vscode-extension/src/services/viewNavigator.ts": 1,
 			"vscode-extension/src/services/worktreeService.ts": 1,
 			"vscode-extension/src/webview/usage/main.ts": 1
 		},
@@ -159,8 +158,7 @@
 			"vscode-extension/src/services/worktreeService.ts": 1
 		},
 		"sonarjs/cognitive-complexity": {
-			"vscode-extension/src/services/statsRefresher.ts": 1,
-			"vscode-extension/src/services/viewNavigator.ts": 1
+			"vscode-extension/src/services/statsRefresher.ts": 1
 		}
 	}
 }
