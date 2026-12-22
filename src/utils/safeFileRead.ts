@@ -72,7 +72,7 @@ function getSystemTempRoots(): string[] {
 	const roots = new Set<string>();
 	for (const root of systemTempRootPaths()) {
 		try {
-			roots.add(fs.realpathSync(root));
+			roots.add(fs.realpathSync.native(root));
 		} catch {
 			roots.add(path.resolve(root));
 		}
@@ -146,7 +146,7 @@ function syncMetadataChanged(fd: number, before: fs.Stats, bytesRead: number): b
 export function isPathInsideSystemTempDir(filePath: string): boolean {
 	const resolvedPath = (() => {
 		try {
-			return fs.realpathSync(filePath);
+			return fs.realpathSync.native(filePath);
 		} catch {
 			return path.resolve(filePath);
 		}
