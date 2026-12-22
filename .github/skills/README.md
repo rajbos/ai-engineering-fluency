@@ -16,16 +16,16 @@ Agent Skills are directories containing a `SKILL.md` file and optional supportin
 
 ### ai-workflow-credits
 
-**Purpose**: Report the exact AI Credits this repository's own AI workflows (pr-risk-review, mutation-benchmark, skills-eval) spent in a month, from the usage block each run prints.
+**Purpose**: Report the exact AI Credits Copilot code review and this repository's own AI workflows (pr-risk-review, mutation-benchmark, skills-eval) spent in a month, per day and week, with runs and pull requests.
 
 **Use this skill when:**
-- Asking what the repo's AI workflows cost, per run or per month
+- Asking what code review or the repo's AI workflows cost, per run, day, week or month
 - Explaining "unexplained" AI Credits in the credit ledger
 - Adding usage reporting to another AI workflow
 
 **Contents:**
-- `ai-workflow-credits.js` — lists a month's runs with the `gh` token, reads each run's usage block, prints totals, the average and the most expensive runs
-- `report.ts` — bundled with esbuild so it runs the shared reader in `src/creditLedgerGithub.ts`
+- `ai-workflow-credits.js` — reads a month's code review sessions and workflow runs with the `gh` token, prints day, week and month tables, totals and the most expensive runs
+- `report.ts`, `overview.ts` — bundled with esbuild so they run the shared reader in `src/creditLedgerGithub.ts`
 - `SECURITY.md` — network, credential and untrusted-log model
 
 ### azure-storage-loader

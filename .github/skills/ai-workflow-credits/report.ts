@@ -1,18 +1,22 @@
 /**
- * Monthly AI Credit report for this repository's own AI workflows. Bundled by
- * ai-workflow-credits.js with esbuild, so it runs the shared GitHub reader in
- * src/creditLedgerGithub.ts (listing, retries, usage-block parsing) instead of a copy.
+ * Monthly AI Credit report for Copilot code review and this repository's own AI workflows.
+ * Bundled by ai-workflow-credits.js with esbuild, so it runs the shared GitHub reader in
+ * src/creditLedgerGithub.ts (listing, retries, usage-block and session parsing) instead of a copy.
  *
  * Read-only: GET requests to the GitHub REST API with the caller's token, nothing written.
  */
 import {
-	fetchRunCopilotUsage,
+	fetchPullSessionCredits,
+	fetchRunCopilotUsageAllAttempts,
+	fetchUpdatedPulls,
 	fetchWorkflowRunsBetween,
 	forEachLimited,
 	GithubRequestError,
 	type GithubDeps,
+	type UpdatedPull,
 	type WorkflowRunInfo,
 } from '../../../src/creditLedgerGithub';
+import { buildOverview, formatOverview, type Activity } from './overview';
 
 /**
  * Workflows that run an AI model with the repository owner's Copilot token and print their usage
@@ -30,6 +34,22 @@ export interface Options {
 	workflows: string[];
 	top: number;
 	json: boolean;
+	/** Also report Copilot code review on the repository's pull requests. */
+	codeReview: boolean;
+}
+
+/** The source name of Copilot code review in the overview. */
+const CODE_REVIEW = 'code review';
+
+/** One Copilot code review session on a pull request. */
+export interface Review { day: string; pullRequest: number; credits: number | null }
+
+export interface Report {
+	runs: RunUsage[];
+	workflows: WorkflowReport[];
+	reviews: Review[];
+	/** Pull requests and agent tasks that could not be read, so their reviews are missing. */
+	unreadReviews: string[];
 }
 
 export interface RunUsage extends WorkflowRunInfo {
@@ -86,7 +106,7 @@ async function readRunUsage(deps: GithubDeps, repo: string, workflow: string, ru
 	// A run still in progress has not printed its usage yet.
 	if (run.conclusion === null) { return base; }
 	try {
-		const usage = await fetchRunCopilotUsage(deps, repo, { runId: run.runId, day: run.day });
+		const usage = await fetchRunCopilotUsageAllAttempts(deps, repo, { runId: run.runId, day: run.day });
 		if (!usage) { return base; }
 		return {
 			...base,
@@ -103,20 +123,80 @@ async function readRunUsage(deps: GithubDeps, repo: string, workflow: string, ru
 	}
 }
 
-export async function collect(deps: GithubDeps, options: Options, log: (line: string) => void = () => {}): Promise<{ runs: RunUsage[]; workflows: WorkflowReport[] }> {
+/** The month's UTC days up to today: listing day by day stays under GitHub's 1,000 results per filtered listing. */
+export function daysToList(month: string, today: string): string[] {
+	const { from, to } = monthRange(month);
+	const days: string[] = [];
+	for (let n = 1; n <= Number(to.slice(8)); n++) {
+		const day = `${from.slice(0, 8)}${String(n).padStart(2, '0')}`;
+		if (day <= today) { days.push(day); }
+	}
+	return days;
+}
+
+/**
+ * The pull request a run was for. GitHub drops the run's own link once the pull request closes, so
+ * fall back to the head commit, then, for pull request events, to the newest one on that branch.
+ */
+export function attributePullRequest(run: WorkflowRunInfo, pulls: readonly UpdatedPull[]): number | null {
+	if (run.pullRequest !== null) { return run.pullRequest; }
+	const bySha = pulls.find(p => p.headSha === run.headSha);
+	if (bySha) { return bySha.number; }
+	if (!run.event.startsWith('pull_request')) { return null; }
+	const onBranch = pulls
+		.filter(p => p.headRepo === run.headRepo && p.headBranch === run.headBranch && p.createdAt.slice(0, 10) <= run.day)
+		.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+	return onBranch[0]?.number ?? null;
+}
+
+async function collectWorkflow(deps: GithubDeps, options: Options, workflow: string, pulls: readonly UpdatedPull[], log: (line: string) => void): Promise<RunUsage[]> {
+	const listed: WorkflowRunInfo[] = [];
+	for (const day of daysToList(options.month, new Date().toISOString().slice(0, 10))) {
+		listed.push(...await fetchWorkflowRunsBetween(deps, options.repo, workflow, day, day));
+	}
+	log(`${workflow}: reading ${listed.length} run log(s)...`);
+	const usages: RunUsage[] = [];
+	await forEachLimited(listed, CONCURRENCY, async (run) => {
+		usages.push(await readRunUsage(deps, options.repo, workflow, { ...run, pullRequest: attributePullRequest(run, pulls) }));
+	});
+	return usages.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+async function collectReviews(deps: GithubDeps, options: Options, pulls: readonly UpdatedPull[], log: (line: string) => void): Promise<Pick<Report, 'reviews' | 'unreadReviews'>> {
+	if (!options.codeReview) { return { reviews: [], unreadReviews: [] }; }
 	const { from, to } = monthRange(options.month);
+	log(`code review: reading the agent sessions of ${pulls.length} pull request(s)...`);
+	const unreadReviews: string[] = [];
+	const sessions = await fetchPullSessionCredits(deps, pulls, new Date(`${from}T00:00:00Z`), {
+		kinds: ['codeReview'],
+		onError: (what, error) => unreadReviews.push(`${what} (${error.status === undefined ? 'no response' : `HTTP ${error.status}`})`),
+	});
+	const reviews = sessions
+		.map(s => ({ day: s.createdAt.toISOString().slice(0, 10), pullRequest: s.pullNumber, credits: s.credits }))
+		.filter(r => r.day <= to);
+	return { reviews, unreadReviews };
+}
+
+export async function collect(deps: GithubDeps, options: Options, log: (line: string) => void = () => {}): Promise<Report> {
+	const { from } = monthRange(options.month);
+	// A pull request with a run in the month was updated on or after its first day.
+	const pulls = await fetchUpdatedPulls(deps, options.repo, new Date(`${from}T00:00:00Z`));
 	const runs: RunUsage[] = [];
 	const workflows: WorkflowReport[] = [];
 	for (const workflow of options.workflows) {
-		const listed = await fetchWorkflowRunsBetween(deps, options.repo, workflow, from, to);
-		log(`${workflow}: reading ${listed.length} run log(s)...`);
-		const usages: RunUsage[] = [];
-		await forEachLimited(listed, CONCURRENCY, async (run) => { usages.push(await readRunUsage(deps, options.repo, workflow, run)); });
-		usages.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+		const usages = await collectWorkflow(deps, options, workflow, pulls, log);
 		runs.push(...usages);
 		workflows.push(summarize(workflow, usages));
 	}
-	return { runs, workflows };
+	return { runs, workflows, ...await collectReviews(deps, options, pulls, log) };
+}
+
+/** Code review sessions and the runs that reached a job, as one list for the overview. */
+function activities(report: Report): Activity[] {
+	return [
+		...report.reviews.map(r => ({ source: CODE_REVIEW, ...r })),
+		...report.runs.filter(r => r.conclusion !== 'skipped').map(r => ({ source: r.workflow.replace(/\.ya?ml$/, ''), day: r.day, pullRequest: r.pullRequest, credits: r.credits })),
+	];
 }
 
 const fmt = (n: number): string => n.toFixed(2);
@@ -131,9 +211,11 @@ function runLine(r: RunUsage): string {
 	return `  ${r.day}  run ${r.runId}  ${pr.padEnd(9)}  ${fmt(r.credits ?? 0).padStart(9)} AIC  ${stagesText(r.stages)}  ${r.url}`;
 }
 
-export function formatText(options: Options, result: { runs: RunUsage[]; workflows: WorkflowReport[] }): string {
+export function formatText(options: Options, result: Report): string {
 	const { from, to } = monthRange(options.month);
-	const lines = [`AI Credits of AI workflow runs in ${options.repo}, ${from} to ${to} (UTC days, exact values from each run's usage block)`, ''];
+	const lines = [`AI Credits in ${options.repo}, ${from} to ${to} (UTC days, exact values GitHub or the run reported)`, ''];
+	lines.push(...formatOverview(buildOverview(activities(result), options.month)));
+	if (result.unreadReviews.length > 0) { lines.push(`Code review could not be read for: ${result.unreadReviews.join(', ')}. Not counted.`, ''); }
 	for (const w of result.workflows) {
 		lines.push(`${w.workflow}: ${w.runs} run(s), ${w.reported} with a usage block`);
 		if (w.reported > 0) {
@@ -152,7 +234,7 @@ export function formatText(options: Options, result: { runs: RunUsage[]; workflo
 	const reported = result.runs.filter(r => r.credits !== null);
 	const total = reported.reduce((sum, r) => sum + (r.credits ?? 0), 0);
 	if (result.workflows.length > 1) {
-		lines.push(`All workflows: ${fmt(total)} AIC over ${reported.length} reported run(s)${reported.length > 0 ? `, average ${fmt(total / reported.length)}` : ''}`, '');
+		lines.push(`All workflows (without code review): ${fmt(total)} AIC over ${reported.length} reported run(s)${reported.length > 0 ? `, average ${fmt(total / reported.length)}` : ''}`, '');
 	}
 	if (reported.length === 0) {
 		lines.push('No run in this month printed a usage block, so there is nothing to total yet.');
@@ -166,5 +248,5 @@ export function formatText(options: Options, result: { runs: RunUsage[]; workflo
 
 export async function run(deps: GithubDeps, options: Options): Promise<string> {
 	const result = await collect(deps, options, line => process.stderr.write(`${line}\n`));
-	return options.json ? JSON.stringify({ repo: options.repo, month: options.month, ...result }, null, 2) : formatText(options, result);
+	return options.json ? JSON.stringify({ repo: options.repo, month: options.month, overview: buildOverview(activities(result), options.month), ...result }, null, 2) : formatText(options, result);
 }

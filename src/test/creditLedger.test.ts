@@ -21,6 +21,8 @@ import {
 	buildRepoDays,
 	fetchAiScanUsage,
 	fetchRepoAgentCredits,
+	fetchPullSessionCredits,
+	fetchRunCopilotUsageAllAttempts,
 	fetchRepoAiRuns,
 	fetchRunCopilotUsage,
 	fetchWorkflowRunsBetween,
@@ -508,6 +510,43 @@ test('fetchRepoAgentCredits reads every page of a PR\'s sessions, not just the f
 	assert.deepEqual(await read(20, 45), { sessions: 45, listings: 3 }, 'a smaller cap than page_size is paged through');
 	assert.deepEqual(await read(100, 7), { sessions: 7, listings: 1 }, 'a short page is the only request');
 	assert.deepEqual(await read(100, 0), { sessions: 0, listings: 1 });
+});
+
+test('fetchRunCopilotUsageAllAttempts adds up every attempt, and counts a job that was not run again once', async () => {
+	const job = (id: number, name: string, started: string) => ({ id, name, started_at: started });
+	const { fetchFn } = fakeGithub({
+		'/repos/o/a/actions/runs/9/jobs?filter=all&per_page=100': { jobs: [
+			job(90, 'review', '2026-12-21T10:00:00Z'),
+			job(91, 'report', '2026-12-21T10:05:00Z'),
+			job(92, 'review', '2026-12-21T11:00:00Z'),
+			job(93, 'report', '2026-12-21T10:05:00Z'),
+		] },
+		'/repos/o/a/actions/jobs/90/logs': RISK_REVIEW_LOG,
+		'/repos/o/a/actions/jobs/92/logs': RISK_REVIEW_LOG,
+		'/repos/o/a/actions/jobs/93/logs': 'nothing billed',
+	});
+	const usage = await fetchRunCopilotUsageAllAttempts({ token: 't', fetchFn, apiBase: 'https://api.test' }, 'o/a', { runId: 9, day: '2026-12-21' });
+	assert.equal(usage?.credits, 24.691356);
+	assert.equal(usage?.outputTokens, 8642);
+	assert.equal(usage?.stages['claude-opus-5.5:high'], 24);
+});
+
+test('fetchPullSessionCredits keeps unpriced sessions of the asked kinds, and can carry on past a failed pull request', async () => {
+	const { fetchFn, seen } = fakeGithub({
+		'/agents/sessions/resource/pull/101?page_size=100&page_number=1': { sessions: [
+			{ id: 's1', task_id: 't1', created_at: '2026-12-03T09:00:00Z', agent_slug: 'copilot-pr-reviews' },
+			{ id: 's2', task_id: 't2', created_at: '2026-12-03T09:30:00Z', agent_slug: 'copilot-swe-agent' },
+		] },
+		'/agents/tasks/t1': { sessions: [{ id: 's1' }] },
+	});
+	const deps = { token: 't', fetchFn, copilotApiBase: 'https://copilot.test' };
+	const pulls = [{ id: 101, number: 1 }, { id: 102, number: 2 }];
+	const failed: string[] = [];
+	const sessions = await fetchPullSessionCredits(deps, pulls, new Date('2026-12-01T00:00:00Z'), { kinds: ['codeReview'], onError: what => failed.push(what) });
+	assert.deepEqual(sessions.map(s => [s.pullNumber, s.kind, s.credits]), [[1, 'codeReview', null]]);
+	assert.deepEqual(failed, ['pull request #2']);
+	assert.ok(!seen.includes('/agents/tasks/t2'), 'other kinds are not priced');
+	await assert.rejects(fetchPullSessionCredits(deps, pulls, new Date('2026-12-01T00:00:00Z')), /HTTP 404/);
 });
 
 test('a rate-limited request is retried after Retry-After or a doubling wait, then gives up', async () => {

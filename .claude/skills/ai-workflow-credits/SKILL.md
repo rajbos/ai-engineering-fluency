@@ -1,15 +1,23 @@
 ---
 name: ai-workflow-credits
-description: Report how many GitHub Copilot AI Credits (AIC) this repository's own AI workflows spent in a month (pr-risk-review, mutation-benchmark and skills-eval) from the exact usage block each run prints. Lists the runs, reads each run's reported usage, and prints per-run and total AI Credits, the average per run and the most expensive runs. Use when asked what the repo's AI workflows cost, why "unexplained" AI Credits show up in the credit ledger, or how much the PR risk review, the daily mutation run or the weekly skills eval spends per run.
+description: Report how many GitHub Copilot AI Credits (AIC) Copilot code review and this repository's own AI workflows (pr-risk-review, mutation-benchmark and skills-eval) spent in a month, per day and per week, with the number of runs and the pull requests they ran for. Use when asked what code review or the repo's AI workflows cost, for a cost overview per day, week or pull request, or why "unexplained" AI Credits show up in the credit ledger.
 ---
 
 # AI Workflow Credits
 
-The repository's own AI workflows run the Copilot CLI with the maintainer's token, so
-their cost lands on the maintainer's AI Credit quota. Each run prints its **exact** usage
-in the job log, so this skill can total it on demand from your machine.
+Copilot code review runs on the repository's pull requests, and the repository's own AI
+workflows run the Copilot CLI with the maintainer's token. This skill totals what both
+report, on demand from your machine. Nothing is estimated.
 
 ## Where the numbers come from
+
+**Copilot code review**: each review is an agent session on the pull request, and the
+session's agent task reports its `usage` in AI Credits. Both come from the Copilot API
+(`api.githubcopilot.com`), read by `fetchPullSessionCredits` in `src/creditLedgerGithub.ts`,
+the reader behind the credit ledger. The session listing returns 20 per page by default,
+so it has to be paged. GitHub's billing REST endpoints do not give this per review.
+
+**Own workflows**:
 
 After the model step, `.github/workflows/scripts/copilot-usage-block.mjs` reads the
 Copilot CLI's own session log (`~/.copilot/session-state/*/events.jsonl`: one
@@ -30,9 +38,13 @@ API's session `usage` (`type: "ai_credits"`, `amount` in nano AI Credits, 1e9 = 
 plus model, effort and token counts. The job summary gets the same numbers as a table.
 Nothing is estimated: a run without exact billing data prints no block.
 
-This skill reads the block back with the shared `fetchRunCopilotUsage` /
+This skill reads the block back with the shared `fetchRunCopilotUsageAllAttempts` /
 `parseAiScanUsage` in `src/creditLedgerGithub.ts` and `src/creditLedger.ts`, the same
-parser the `credit-ledger` CLI command and the extension's Billing tab use.
+parser the `credit-ledger` CLI command and the extension's Billing tab use. A re-run is
+billed again, so every attempt's block is added.
+
+The mutation run itself (Stryker) uses no model. Its cost is the Copilot CLI step that
+follows it and drafts an improvement issue from the report.
 
 ## Run it
 
@@ -42,23 +54,31 @@ Needs the `gh` CLI signed in and `pnpm install` done in `vscode-extension/` (for
 node .github/skills/ai-workflow-credits/ai-workflow-credits.js                    # current month (UTC)
 node .github/skills/ai-workflow-credits/ai-workflow-credits.js --month 2026-11
 node .github/skills/ai-workflow-credits/ai-workflow-credits.js --workflow pr-risk-review.yml --workflow skills-eval.yml --top 10
+node .github/skills/ai-workflow-credits/ai-workflow-credits.js --no-code-review             # own workflows only
 node .github/skills/ai-workflow-credits/ai-workflow-credits.js --json             # machine-readable
 ```
 
 Options: `--month YYYY-MM` (default: the current UTC month), `--repo owner/name`
 (default: the repository `gh repo view` resolves), `--workflow file.yml` (repeatable;
-default: `DEFAULT_WORKFLOWS` in `report.ts`), `--top N` (default 5), `--json`.
+default: `DEFAULT_WORKFLOWS` in `report.ts`), `--top N` (default 5), `--no-code-review`, `--json`.
 
-It reads every run's job logs (skipped jobs excluded), 3 runs at a time, and retries
-429s and 403 secondary rate limits with backoff. A busy month (600 runs) takes several
-minutes; progress goes to stderr.
+It reads every run's job logs (skipped jobs excluded) and the agent sessions of every pull
+request updated since the month began, 3 at a time, and retries 429s and 403 secondary
+rate limits with backoff. A busy month (600 runs) takes several minutes and a few thousand
+API requests; progress goes to stderr.
 
 ## Reading the output
+
+The report opens with tables per day, per week (Monday start) and for the month: runs, how
+many reported a cost, AI Credits and distinct pull requests, per source and for all. When
+you relay it, keep `unknown` as unknown: it means no run reported a cost, not zero.
+A code review "run" is one review session. Skipped workflow runs are left out.
 
 - **N run(s), M with a usage block**: only runs that printed a block are counted.
 - **No usage block**: the run predates usage reporting, the gate skipped the review (for
   example a draft PR or an unknown contributor), the mutation run had no changes to test
-  or ran off the default branch (its Copilot step runs only on main), the GH_PAT check
+  ran off the default branch (its Copilot step runs only on main), or Stryker wrote no JSON
+  report for the Copilot step to read (the step then skips without failing), the GH_PAT check
   failed, or the model step ended before the CLI wrote a session log. These are not errors and are not
   counted.
 - **Could not be read (HTTP 404/410)**: the log was deleted or has expired (GitHub keeps
@@ -78,5 +98,6 @@ minutes; progress goes to stderr.
 ## Files
 
 - `ai-workflow-credits.js`: argument parsing, `gh` token and repository, esbuild bundle of `report.ts`
-- `report.ts`: lists runs, reads their usage through `src/creditLedgerGithub.ts`, formats the report
+- `report.ts`: reads runs and review sessions through `src/creditLedgerGithub.ts`, attributes pull requests, formats the report
+- `overview.ts`: the per-day, per-week and month tables
 - `SECURITY.md`: what the scripts talk to and what they trust
