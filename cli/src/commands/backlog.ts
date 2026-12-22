@@ -17,6 +17,7 @@ import { buildMcpEntriesFromJson, discoverSkillEntries, analyzeToolCuration, mer
 import { sanitizeForDisplay } from '../../../src/copilotServerMemories';
 import { openBacklogPr } from '../../../src/optimizationBacklogPr';
 import { collectBacklog, describeChangeSet, writeChangeSet, toBacklogJson, type BacklogItem } from '../../../src/optimizationBacklog';
+import { trustedExecutable } from '../../../src/utils/trustedExecutable';
 
 // The `--json` payload shape lives in the shared module so every host serializes items
 // the same way; re-exported for the CLI tests.
@@ -36,7 +37,7 @@ function runApply(items: BacklogItem[], options: ApplyOptions, cwd: string): voi
 	}
 	if (options.pr) {
 		try {
-			const run = (cmd: 'git' | 'gh', args: string[]) => execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+			const run = (cmd: 'git' | 'gh', args: string[]) => execFileSync(trustedExecutable(cmd), args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 			const pr = openBacklogPr(item, cwd, run);
 			process.stdout.write(`Opened ${pr.url ?? `a pull request from ${pr.branch}`}\n`);
 		} catch (err) {

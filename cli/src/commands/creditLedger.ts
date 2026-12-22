@@ -37,6 +37,7 @@ import {
 } from '../../../src/creditLedger';
 import { collectCreditLedger, creditLedgerPath, loadCreditLedgerFile, saveCreditLedgerFile, withCreditLedgerLock } from '../../../src/creditLedgerCollect';
 import { toLocalDayKey } from '../../../src/utils/dayKeys';
+import { trustedExecutable } from '../../../src/utils/trustedExecutable';
 
 interface CreditLedgerOptions {
 	[key: string]: unknown;
@@ -75,7 +76,7 @@ function resolveGithubToken(): string | undefined {
 	const fromEnv = (process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN ?? '').trim();
 	if (fromEnv) { return fromEnv; }
 	try {
-		return execFileSync('gh', ['auth', 'token', '--hostname', 'github.com'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || undefined;
+		return execFileSync(trustedExecutable('gh'), ['auth', 'token', '--hostname', 'github.com'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || undefined;
 	} catch {
 		return undefined;
 	}

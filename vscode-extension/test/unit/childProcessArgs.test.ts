@@ -172,3 +172,69 @@ test('every child_process call in first-party code uses an argument array and no
 		assert.ok(shellFilesSeen.has(file), `${file} no longer sets a shell option: remove it from SHELL_ALLOWLIST`);
 	}
 });
+
+/** Folders whose code runs on a user's machine, often with a repository as the working directory. */
+const TRUSTED_PATH_ROOTS = ['src', 'vscode-extension/src', 'cli/src', 'desktop/src'];
+
+/**
+ * Calls that could search the working directory for their executable (CWE-426): anything whose
+ * first argument is not `trustedExecutable(...)` or `process.execPath`, any shell-run
+ * `exec`/`execSync`, and references that hide a call from this scan.
+ */
+function untrustedSpawns(source: string): string[] {
+	const code = stripComments(source);
+	if (!new RegExp(CHILD_PROCESS).test(code)) { return []; }
+	const methods = 'execFile|execFileSync|spawn|spawnSync|exec|execSync';
+	const callees: string[] = [];
+	for (const m of code.matchAll(new RegExp(String.raw`import\s*\{([^}]*)\}\s*from\s*${CHILD_PROCESS}`, 'g'))) {
+		for (const spec of m[1].split(',')) {
+			const [imported, local] = spec.trim().split(/\s+as\s+/);
+			if (new RegExp(`^(?:${methods})$`).test(imported)) { callees.push(local ?? imported); }
+		}
+	}
+	for (const m of code.matchAll(new RegExp(String.raw`import\s*\*\s*as\s+(\w+)\s+from\s*${CHILD_PROCESS}`, 'g'))) {
+		callees.push(...methods.split('|').map(method => `${m[1]}\\.${method}`));
+	}
+	const body = code.replace(/^import .*$/gm, '');
+	const found: string[] = [];
+	for (const callee of callees) {
+		for (const m of body.matchAll(new RegExp(String.raw`(?<![\w.$])${callee}(?![\w$])`, 'g'))) {
+			const rest = body.slice(m.index + m[0].length);
+			if (!/^\s*\(\s*(?:trustedExecutable\(|process\.execPath\b)/.test(rest)) {
+				found.push(`${m[0]}${rest.slice(0, 40).replace(/\s+/g, ' ')}`);
+			}
+		}
+	}
+	return found;
+}
+
+test('the trusted-path scan flags bare names and passes resolved executables', () => {
+	const named = "import { execFile } from 'child_process';\n";
+	const spaced = "import * as cp from 'node:child_process';\n";
+	for (const source of [
+		`${named}execFile('git', ['status'], { cwd }, cb);`,
+		`${named}execFile(command, args, cb);`,
+		`${named}const run = promisify(execFile);`,
+		`${spaced}cp.spawn(\n\t'gh', []);`,
+		`${spaced}cp.execSync('git status', { cwd });`,
+	]) {
+		assert.equal(untrustedSpawns(source).length, 1, source);
+	}
+	for (const source of [
+		`${named}execFile(trustedExecutable('git'), ['status'], { cwd }, cb);`,
+		`${spaced}cp.spawn(\n\tprocess.execPath, [script]);`,
+		`${spaced}const match = /x/.exec(text);`,
+	]) {
+		assert.deepEqual(untrustedSpawns(source), [], source);
+	}
+});
+
+test('no spawn can pick up an executable from the working directory (CWE-426)', () => {
+	const files: string[] = [];
+	for (const root of TRUSTED_PATH_ROOTS) { listSourceFiles(root, files); }
+	const problems = files
+		.filter(file => !/(?:^|\/)test\/|\.test\./.test(file))
+		.flatMap(file => untrustedSpawns(fs.readFileSync(path.join(REPO_ROOT, file), 'utf8'))
+			.map(call => `${file}: ${call}… Pass trustedExecutable(name) from src/utils/trustedExecutable.`));
+	assert.deepEqual(problems, []);
+});

@@ -20,6 +20,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { execFile } from 'child_process';
 import { discoverVibeSessionsInRoot, findVibeSandboxRoots } from './mistralvibe';
+import { trustedExecutable } from './utils/trustedExecutable';
 
 /** Distros that are WSL infrastructure, never user environments. */
 const EXCLUDED_DISTROS = new Set(['docker-desktop', 'docker-desktop-data']);
@@ -107,7 +108,7 @@ export interface WslScanDeps {
 export function runWslListRunning(timeoutMs = 4000): Promise<Buffer | undefined> {
 	return new Promise(resolve => {
 		try {
-			execFile('wsl.exe', ['--list', '--running', '--quiet'], { timeout: timeoutMs, windowsHide: true, encoding: 'buffer' },
+			execFile(trustedExecutable('wsl.exe'), ['--list', '--running', '--quiet'], { timeout: timeoutMs, windowsHide: true, encoding: 'buffer' },
 				(err, stdout) => resolve(err ? undefined : stdout));
 		} catch {
 			resolve(undefined);

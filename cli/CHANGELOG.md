@@ -11,6 +11,7 @@ All notable changes to the CLI (@rajbos/ai-engineering-fluency) will be document
 - `efficiency --json` prints the Efficiency view payload (cost and behavior per model, editor and week), built by the same shared code as the VS Code extension. The Visual Studio extension uses it for its new Efficiency view
 
 ### Bug Fixes
+- Security (CWE-426): on Windows, running a command inside a repository could start a `git.exe`, `gh.exe` or other tool placed in that folder instead of the installed one. Every program the CLI starts is now looked up on `PATH` only
 - `chart --json` and `all --json` attribute sessions older than the recent-analysis window (start of last month or 30 days) to their repository instead of **Unknown**, without the full usage analysis; `efficiency --json` daily data does the same
 - `chart --json` and `all --json` are much faster on large histories. Copilot CLI sessions that live only in `session-store.db` are no longer re-parsed (and counted as recently active) whenever any other session writes to that database, each Claude transcript is parsed once instead of once per question, and usage analyses of recent sessions are kept between runs in `cli-analysis-cache.json`
 - Antigravity sessions use the token counts and model that newer transcripts record instead of text estimates, count the subagent sessions an Antigravity session starts (their parent's messages are their interactions), and include Antigravity CLI sessions from `~/.gemini/antigravity-cli`; sessions are re-parsed once after the update
