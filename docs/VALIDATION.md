@@ -240,6 +240,11 @@ A step can also carry its own `expect` (must be showing after *that* step) and
 holds once it was clicked — e.g. `{ "click": "button[data-mcp-view=\"tool\"]",
 "expect": "#mcp-period-tool", "expectHidden": "#mcp-period-server" }`.
 
+A scenario can list `steady` selectors: controls that must stay in the same place
+from the moment they first show until the last step. Use it where a label or status
+line changes next to other buttons, because a click that is pressed before such a move
+and released after it misses its button. Scrolling and transforms do not count as a move.
+
 ### A note on the visual diff's baseline
 
 `visual:diff` compares against the merge base with `origin/main`. **On a shallow
