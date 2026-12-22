@@ -245,82 +245,91 @@ export class ServerMemoriesService {
 			ttlMs: SERVER_MEMORIES_FETCH_TTL_MS,
 		});
 
-		if (decision.clearCache) {
-			this._serverMemoriesAnalysis = null;
-			this._serverMemoriesResult = undefined;
-			this._serverMemoriesRepo = undefined;
-			this._serverMemoriesRepoRoot = undefined;
-			this._serverMemoriesFetchedAt = undefined;
-		}
+		if (decision.clearCache) { this._clearServerMemoriesRead(); }
 		if (!decision.startFetch || !context) { return; }
 
 		const generation = this._serverMemoriesGeneration;
-		let publishedChange = false;
 		this._serverMemoriesFetchInFlight = (async () => {
+			let publishedChange = false;
 			try {
-				// Resolved up front rather than inside getToken() so "the user is not signed in"
-				// stays distinct from "the request failed". Both would otherwise arrive as a
-				// `result.error` and render the unavailable card, contradicting the documented
-				// behaviour that a user without a session simply sees nothing. A genuine request
-				// failure still surfaces, which is the case worth showing.
-				const token = await this.getPublicGitHubTokenSilently();
-				if (!token) {
-					// Deliberately NOT marked fresh. Signing in is something the user can do at
-					// any moment, and stamping a full TTL here would leave the section empty for
-					// an hour afterwards even though a session is now available. Leaving the
-					// timestamp unset makes the next refresh retry; the retry is a local,
-					// non-prompting getSession() call, so repeating it costs nothing.
-					if (this.isServerMemoriesContextCurrent(context, generation)) {
-						this._serverMemoriesAnalysis = null;
-						this._serverMemoriesResult = undefined;
-						this._serverMemoriesRepo = undefined;
-						this._serverMemoriesRepoRoot = undefined;
-						this._serverMemoriesFetchedAt = undefined;
-					}
-					return;
-				}
-				const result = await _fetchRepoMemories(context.repo, {
-					getToken: async () => token,
-				});
-				// Asynchronous and yielding: hundreds of citations are probed without blocking the
-				// extension host (docs/adr/ANALYSIS-WORKER.md, rule 1).
-				const analysis = await _analyzeServerMemoriesForCheckoutAsync(result, context.repoRoot);
-				// The workspace can change, or the user can switch the feature off, while this
-				// request is in flight. Publishing unconditionally would then put one repository's
-				// memories on screen for another — or restore a section the user just disabled.
-				if (this.isServerMemoriesContextCurrent(context, generation)) {
-					const changed = _serverMemoriesAnalysisSignature(this._serverMemoriesAnalysis ?? null) !== _serverMemoriesAnalysisSignature(analysis);
-					publishedChange = changed;
-					this._serverMemoriesAnalysis = analysis;
-					this._serverMemoriesResult = result;
-					this._serverMemoriesCheckedAt = Date.now();
-					this._serverMemoriesRepo = context.repo;
-					this._serverMemoriesRepoRoot = context.repoRoot;
-					this._serverMemoriesFetchedAt = Date.now();
-				}
+				publishedChange = await this._fetchAndPublishServerMemories(context, generation);
 			} catch (err) {
-				this.host.log(`⚠️ Server memories fetch failed: ${String(err)}`);
-				if (this.isServerMemoriesContextCurrent(context, generation)) {
-					this._serverMemoriesAnalysis = null;
-					this._serverMemoriesResult = undefined;
-					this._serverMemoriesRepo = context.repo;
-					this._serverMemoriesRepoRoot = context.repoRoot;
-					this._serverMemoriesFetchedAt = Date.now();
-				}
+				this._publishServerMemoriesFailure(context, generation, err);
 			} finally {
-				this._serverMemoriesFetchInFlight = undefined;
-				if (shouldRestartServerMemoriesFetch(generation, this._serverMemoriesGeneration)) {
-					// This request was invalidated while it ran (workspace folders, trust, sign-in or
-					// the setting changed) and its result was discarded. The refresh that invalidation
-					// triggered was refused because this request was still in flight, so start the
-					// replacement now instead of leaving the section blank until an unrelated refresh.
-					this.scheduleServerMemoriesRefresh();
-				} else if (publishedChange && this.host.panels.analysis) {
-					// Show a newly published result now rather than on the next periodic refresh.
-					this.host.refreshOpenPanelsForSettingChange();
-				}
+				this._finishServerMemoriesFetch(generation, publishedChange);
 			}
 		})();
+	}
+
+	private _clearServerMemoriesRead(): void {
+		this._serverMemoriesAnalysis = null;
+		this._serverMemoriesResult = undefined;
+		this._serverMemoriesRepo = undefined;
+		this._serverMemoriesRepoRoot = undefined;
+		this._serverMemoriesFetchedAt = undefined;
+	}
+
+	/** Returns whether a result that differs from the previous one was published. */
+	private async _fetchAndPublishServerMemories(context: { repo: string; repoRoot: string }, generation: number): Promise<boolean> {
+		// Resolved up front rather than inside getToken() so "the user is not signed in"
+		// stays distinct from "the request failed". Both would otherwise arrive as a
+		// `result.error` and render the unavailable card, contradicting the documented
+		// behaviour that a user without a session simply sees nothing. A genuine request
+		// failure still surfaces, which is the case worth showing.
+		const token = await this.getPublicGitHubTokenSilently();
+		if (!token) {
+			// Deliberately NOT marked fresh. Signing in is something the user can do at
+			// any moment, and stamping a full TTL here would leave the section empty for
+			// an hour afterwards even though a session is now available. Leaving the
+			// timestamp unset makes the next refresh retry; the retry is a local,
+			// non-prompting getSession() call, so repeating it costs nothing.
+			if (this.isServerMemoriesContextCurrent(context, generation)) { this._clearServerMemoriesRead(); }
+			return false;
+		}
+		const result = await _fetchRepoMemories(context.repo, {
+			getToken: async () => token,
+		});
+		// Asynchronous and yielding: hundreds of citations are probed without blocking the
+		// extension host (docs/adr/ANALYSIS-WORKER.md, rule 1).
+		const analysis = await _analyzeServerMemoriesForCheckoutAsync(result, context.repoRoot);
+		// The workspace can change, or the user can switch the feature off, while this
+		// request is in flight. Publishing unconditionally would then put one repository's
+		// memories on screen for another — or restore a section the user just disabled.
+		if (!this.isServerMemoriesContextCurrent(context, generation)) { return false; }
+		const changed = _serverMemoriesAnalysisSignature(this._serverMemoriesAnalysis ?? null) !== _serverMemoriesAnalysisSignature(analysis);
+		this._serverMemoriesAnalysis = analysis;
+		this._serverMemoriesResult = result;
+		this._serverMemoriesCheckedAt = Date.now();
+		this._serverMemoriesRepo = context.repo;
+		this._serverMemoriesRepoRoot = context.repoRoot;
+		this._serverMemoriesFetchedAt = Date.now();
+		return changed;
+	}
+
+	/** A failed request is stamped as fetched, so it is not retried until the TTL elapses. */
+	private _publishServerMemoriesFailure(context: { repo: string; repoRoot: string }, generation: number, err: unknown): void {
+		this.host.log(`⚠️ Server memories fetch failed: ${String(err)}`);
+		if (this.isServerMemoriesContextCurrent(context, generation)) {
+			this._serverMemoriesAnalysis = null;
+			this._serverMemoriesResult = undefined;
+			this._serverMemoriesRepo = context.repo;
+			this._serverMemoriesRepoRoot = context.repoRoot;
+			this._serverMemoriesFetchedAt = Date.now();
+		}
+	}
+
+	private _finishServerMemoriesFetch(generation: number, publishedChange: boolean): void {
+		this._serverMemoriesFetchInFlight = undefined;
+		if (shouldRestartServerMemoriesFetch(generation, this._serverMemoriesGeneration)) {
+			// This request was invalidated while it ran (workspace folders, trust, sign-in or
+			// the setting changed) and its result was discarded. The refresh that invalidation
+			// triggered was refused because this request was still in flight, so start the
+			// replacement now instead of leaving the section blank until an unrelated refresh.
+			this.scheduleServerMemoriesRefresh();
+		} else if (publishedChange && this.host.panels.analysis) {
+			// Show a newly published result now rather than on the next periodic refresh.
+			this.host.refreshOpenPanelsForSettingChange();
+		}
 	}
 
 	/**

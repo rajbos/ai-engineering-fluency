@@ -126,7 +126,6 @@
 			"vscode-extension/src/extension.ts": 3,
 			"vscode-extension/src/panels/detailsPanel.ts": 1,
 			"vscode-extension/src/panels/efficiencyPanel.ts": 1,
-			"vscode-extension/src/services/serverMemoriesService.ts": 1,
 			"vscode-extension/src/services/statsRefresher.ts": 1
 		},
 		"no-restricted-properties": {
