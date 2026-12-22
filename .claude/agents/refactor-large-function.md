@@ -10,27 +10,25 @@ An ESLint complexity or `max-lines-per-function` rule is producing warnings for 
 
 ## Step 1 - Identify the target
 
-Run ESLint with the complexity rules to get the current list of violations:
+`vscode-extension/lint-baseline.json` (key `max-lines-per-function`) records which files hold violations. For the function names and sizes, run:
 
 ```bash
-cd vscode-extension && node_modules/.bin/eslint src --rule '{"max-lines-per-function": ["warn", 80]}' --format stylish 2>&1 | grep "Lines/Fn\|max-lines-per-function" | head -20
+cd vscode-extension && node_modules/.bin/eslint src --rule '{"max-lines-per-function": ["warn", 80]}' --format stylish
 ```
 
-Or, if the project already has the rule configured, just run:
-
-```bash
-cd vscode-extension && node_modules/.bin/eslint src 2>&1 | grep "max-lines-per-function\|Lines/Fn" | head -20
-```
+Keep the file name line above each `max-lines-per-function` hit.
 
 Choose **one** function to refactor, following these priorities:
 
-1. In `vscode-extension/src/extension.ts`, prefer moving the function to a panel or service over splitting it in place; see `docs/adr/EXTENSION-TS-DECOMPOSITION.md`.
+1. Prefer a function outside `vscode-extension/src/extension.ts`. `extension.ts` is still a valid target; see Step 5 for how to refactor it.
 2. Prefer files that already have unit tests (check `test/unit/` for a matching test file).
 3. Among the remaining candidates, pick the one with the clearest logical sections (wizard steps, processing phases, format branches, etc.) - those decompose most cleanly.
 
+Skip functions with a deliberate `eslint-disable` for this rule.
+
 ## Step 2 - Read the instructions file
 
-Before touching any code, read the relevant sub-project instructions file. For `vscode-extension/` work, read `.github/instructions/vscode-extension.instructions.md`.
+Before touching any code, read `AGENTS.md` and the relevant sub-project instructions file. For `vscode-extension/` work, read `.github/instructions/vscode-extension.instructions.md`.
 
 ## Step 3 - Understand the function
 
@@ -49,7 +47,7 @@ Before changing anything, compile and run the existing unit tests to establish a
 
 ```bash
 cd vscode-extension
-node_modules/.bin/tsc.cmd --noEmit          # type-check
+node_modules/.bin/tsc --noEmit              # type-check
 pnpm run test:node                            # unit tests
 ```
 
@@ -57,40 +55,55 @@ Record which tests cover the target file so you know what to watch.
 
 ## Step 5 - Refactor
 
-Apply the extraction. Rules:
+Where the code goes depends on the file:
+
+- **Outside `extension.ts`:** extract private helpers (leading `_`) in the same file.
+- **In `extension.ts`:** move the logic into one module, new or existing, at the destination `docs/adr/EXTENSION-TS-DECOMPOSITION.md` gives for it, and keep the original method as a thin caller. Private helpers alone would make the file longer. Pass dependencies explicitly, not the whole class instance.
+
+Rules for both:
 
 - The public/exported API must not change - only internal structure changes.
+- Behaviour must stay identical.
 - Each extracted helper should have a single clear responsibility, stated in its name.
-- Private methods use a leading `_` prefix to signal they are internal helpers.
-- Return `null` (not `undefined`) from a helper to signal user cancellation or an unrecoverable error; the caller does an early `if (!result) { return; }` guard.
+- Return `null` (not `undefined`) from a new helper to signal user cancellation or an unrecoverable error; the caller does an early `if (!result) { return; }` guard.
 - Do not add new comments unless the code is genuinely non-obvious after extraction.
-- Keep new helpers in the same file unless they are independently reusable - do not create new files just to reduce line counts.
 
-## Step 6 - Lint the changed file
+Tests:
+
+- Logic moved to another module needs unit tests for its main branches and error paths, in a new test file if none fits.
+- Helpers that stay in the same file rely on the existing tests. Add a case to an existing test file if the changed behaviour path has none.
+- Some tests read the source as text. Keep them passing without weakening what they check.
+
+## Step 6 - Lint and update the baseline
 
 ```bash
-cd vscode-extension && node_modules/.bin/eslint src/path/to/changed-file.ts
+cd vscode-extension
+pnpm run lint:baseline:update
+git diff lint-baseline.json
+pnpm run lint
 ```
 
-All **new** warnings introduced by your changes must be resolved before proceeding. Pre-existing warnings on other functions in the same file are acceptable - do not fix unrelated code.
+The baseline diff may only lower or remove counts that this refactor explains. If it raises a count or adds a file or rule, fix the code. Do not fix unrelated warnings.
 
 ## Step 7 - Run the full test suite and build
 
 ```bash
 cd vscode-extension
-node_modules/.bin/tsc.cmd --noEmit          # type-check
+node_modules/.bin/tsc --noEmit              # type-check
 pnpm run test:node                            # unit tests
 node esbuild.js --production                # production bundle
 ```
 
-All tests must pass and the build must succeed. If a test fails, fix the refactoring - do not modify the tests unless the test itself was wrong before your change.
+If the change touches webview HTML, webview messages or a panel, also run `pnpm run check:contract` and `pnpm run check:interaction`.
+
+All checks must pass. If a test fails, fix the refactoring - do not modify the tests unless the test itself was wrong before your change.
 
 ## Step 8 - Commit
 
-Write a commit in this format:
+Write a commit in this format, followed by the co-author trailer your own environment defines, if any:
 
 ```
-refactor: extract <FunctionName> into focused private methods
+refactor: decompose <FunctionName> into focused helpers
 
 <One or two sentences describing which logical sections were extracted
 and why the split makes sense.>
@@ -107,8 +120,7 @@ Open a pull request to `main`. The PR description should:
 
 ## Constraints
 
-- Only modify the one source file being refactored (plus its test file if a test needs updating to import a newly-exported helper, which should be rare).
-- Do not fix pre-existing ESLint warnings on other functions in the same file.
+- Change only the file being refactored, the one destination module (`extension.ts` targets only), their test files and `vscode-extension/lint-baseline.json`. If more is needed, pick another function.
+- Never raise a lint limit or baseline count to get a check to pass.
 - Do not change any exported function signatures or public class method signatures.
-- Do not add new test files - rely on the existing test suite to verify correctness.
 - If `tsc` or unit tests fail after your change, revert and choose a different decomposition strategy rather than patching around the failure.
