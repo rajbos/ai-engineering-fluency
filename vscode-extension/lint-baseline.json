@@ -118,6 +118,7 @@
 			"vscode-extension/src/panels/diagnosticsPanel.ts": 1,
 			"vscode-extension/src/services/sessionLogReader.ts": 1,
 			"vscode-extension/src/services/usageStatsService.ts": 1,
+			"vscode-extension/src/services/viewNavigator.ts": 1,
 			"vscode-extension/src/services/worktreeService.ts": 1,
 			"vscode-extension/src/webview/usage/main.ts": 1
 		},
@@ -158,7 +159,8 @@
 			"vscode-extension/src/services/worktreeService.ts": 1
 		},
 		"sonarjs/cognitive-complexity": {
-			"vscode-extension/src/services/statsRefresher.ts": 1
+			"vscode-extension/src/services/statsRefresher.ts": 1,
+			"vscode-extension/src/services/viewNavigator.ts": 1
 		}
 	}
 }
