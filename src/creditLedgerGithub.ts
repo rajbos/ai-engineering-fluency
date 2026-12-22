@@ -412,9 +412,27 @@ export function agentSessionKind(session: { agent_slug?: unknown; event_type?: u
 
 interface AgentSessionRef { id: string; taskId: string; createdAt: Date; kind: AiRunKind }
 
+/** Sessions the listing returns when it ignores `page_size`: a shorter page is the last one. */
+const AGENT_SESSIONS_DEFAULT_PAGE = 20;
+
+/**
+ * Every agent session of a pull request. The listing returns only 20 unless asked for more, and
+ * pages with `page_number`. The largest page it honours is not documented, so reading stops at a
+ * page that is short of the default or adds no session, rather than one short of `page_size`.
+ */
+async function fetchPullSessionItems(deps: GithubDeps, pullId: number): Promise<Array<Record<string, unknown>>> {
+	const sessions = new Map<unknown, Record<string, unknown>>();
+	for (let page = 1; page <= MAX_PAGES; page++) {
+		const items = pageItems(await getJson(deps, `/agents/sessions/resource/pull/${pullId}?page_size=100&page_number=${page}`, true), 'sessions');
+		const before = sessions.size;
+		for (const item of items) { sessions.set(item.id, item); }
+		if (items.length < AGENT_SESSIONS_DEFAULT_PAGE || sessions.size === before) { break; }
+	}
+	return [...sessions.values()];
+}
+
 async function fetchPullAgentSessions(deps: GithubDeps, pullId: number): Promise<AgentSessionRef[]> {
-	const body = await getJson(deps, `/agents/sessions/resource/pull/${pullId}`, true);
-	return pageItems(body, 'sessions').flatMap((s): AgentSessionRef[] => {
+	return (await fetchPullSessionItems(deps, pullId)).flatMap((s): AgentSessionRef[] => {
 		const createdAt = apiDate(s.created_at);
 		return typeof s.id === 'string' && typeof s.task_id === 'string' && s.task_id && createdAt
 			? [{ id: s.id, taskId: s.task_id, createdAt, kind: agentSessionKind(s) }]
