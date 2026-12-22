@@ -125,8 +125,6 @@ import type { DiagnosticsPanel } from '../panels/diagnosticsPanel';
 import type { PanelSlots } from '../panels/panelSlots';
 import type { UsageAnalysisPanel } from '../panels/usageAnalysisPanel';
 import {
-	type ComputedStatsKey,
-	isComputedStatsCurrent,
 	isMemoryFilesScanFresh,
 	MEMORY_FILES_SCAN_TTL_MS,
 	type SessionFilePreload,
@@ -135,9 +133,11 @@ import { timedStep, timedStepSync } from '../stepTimer';
 import { yieldToEventLoop } from '../utils/promises';
 import { accumulateToolCallsByEditor, toolCallsByEditorToRecord } from '../../../src/toolCallsByEditor';
 import { collectConfigFilePaths } from '../webviewMessageGuards';
+import type { StatsStore } from './statsStore';
 
 /** What {@link UsageStatsService} needs from the extension; `CopilotTokenTracker` provides it. */
 export interface UsageStatsServiceHost {
+	readonly stats: Pick<StatsStore, 'generation' | 'memoryFiles' | 'record' | 'usage'>;
 	/** The open panel of each view. */
 	readonly panels: Pick<PanelSlots, 'analysis'>;
 	readonly claudeCode: ClaudeCodeDataAccess;
@@ -148,12 +148,6 @@ export interface UsageStatsServiceHost {
 	/** Claude Code projects (Claude desktop sessions that started side sessions); absent in tests. */
 	readonly claudeCodeProjects?: Pick<ClaudeCodeProjectsAccess, 'get'>;
 	readonly sessionDiscovery: SessionDiscovery;
-	/** Bumped whenever the computed stat caches are invalidated; see recordEfficiencyPayload(). */
-	readonly _cacheGeneration: number;
-	/** Per-cache generation stamps: for each computed-stat cache, the `_cacheGeneration` that was in effect when the computation now holding it *began*. */
-	readonly _statsGeneration: Partial<Record<ComputedStatsKey, number>>;
-	readonly currentUsageAnalysisStats: UsageAnalysisStats | undefined;
-	lastUsageAnalysisStats: UsageAnalysisStats | undefined;
 	/** Config/skill files the Usage view links to; the only files openFile may open (WV-02). */
 	discoveredConfigFiles: ReadonlySet<string>;
 	_cacheHits: number;
@@ -183,15 +177,6 @@ export interface UsageStatsServiceHost {
 export class UsageStatsService {
 	/** Cached Claude Desktop local-transcript coverage (see computeClaudeDesktopCoverage). */
 	private _claudeDesktopCoverage?: { value: ClaudeDesktopCoverage; computedAt: number };
-	/** Cached result of the last memory-files filesystem scan, reused across recomputes within {@link MEMORY_FILES_SCAN_TTL_MS}. */
-	private _memoryFilesAnalysisCache: MemoryFilesAnalysis | null | undefined;
-	/**
-	 * Wall-clock time (ms) of the last memory-files scan, used to throttle repeated
-	 * `readdirSync`/`statSync` walks. Reset to `undefined` by `refreshAnalysisPanel()` and
-	 * `clearCache()` so an explicit refresh always re-scans rather than serving a
-	 * within-TTL result the user is specifically asking to update.
-	 */
-	_memoryFilesAnalysisScannedAt: number | undefined;
 	// Cache mapping workspaceStorageId -> resolved workspace folder path (or undefined if not resolvable)
 	private _workspaceIdToFolderCache: Map<string, string | undefined> = new Map();
 	// Cache mapping workspaceFolderPath -> found customization files (avoid re-scanning)
@@ -200,7 +185,7 @@ export class UsageStatsService {
 	private readonly _pendingCustomizationScans = new Set<string>();
 	/** Scans kept between runs; `_customizationFilesCache` only lives for one. */
 	private readonly _customizationScans = new CustomizationScanCache();
-	/** The sessions `lastUsageAnalysisStats` was computed from, when a refresh supplied them. */
+	/** The sessions the stored usage stats were computed from, when a refresh supplied them. */
 	private _lastAnalyzedSessions: WeakRef<SessionFilePreload[]> | undefined;
 	/** Tail of the serialized calculateUsageAnalysisStats runs. */
 	private readonly _usageAnalysisRuns = new ExclusiveRunner();
@@ -271,7 +256,7 @@ export class UsageStatsService {
 	 * sessions: one refresh asks twice, for the Usage Analysis panel and for the fluency score.
 	 */
 	private reusableUsageStats(useCache: boolean, preloaded: SessionFilePreload[] | undefined): UsageAnalysisStats | undefined {
-		const cached = this.host.currentUsageAnalysisStats;
+		const cached = this.host.stats.usage;
 		const sameSessions = preloaded !== undefined && this._lastAnalyzedSessions?.deref() === preloaded;
 		if (!cached || !(useCache || sameSessions)) { return undefined; }
 		this.host.log('🔍 [Usage Analysis] Using cached stats');
@@ -281,7 +266,7 @@ export class UsageStatsService {
 	private async calculateUsageAnalysisStatsExclusive(useCache = true, preloaded?: SessionFilePreload[], originGeneration?: number): Promise<UsageAnalysisStats> {
 		const cachedUsage = this.reusableUsageStats(useCache, preloaded);
 		if (cachedUsage) { return cachedUsage; }
-		const startedAtGeneration = originGeneration ?? this.host._cacheGeneration;
+		const startedAtGeneration = originGeneration ?? this.host.stats.generation;
 		const now = new Date();
 		const { todayUtcKey, last30DaysUtcStartKey, monthUtcStartKey, lastMonthUtcStartKey, lastMonthUtcEndKey, last30DaysStartMs, lastMonthStartMs } = computeUtcDateRanges(now);
 		const cutoffMs = Math.min(last30DaysStartMs, lastMonthStartMs);
@@ -352,11 +337,15 @@ export class UsageStatsService {
 			claudeDesktopCoverage: await timedStep(this.host.log.bind(this.host), 'Claude Desktop coverage', () => this.computeClaudeDesktopCoverage()),
 			toolCallsByEditor: this._buildToolCallsByEditor(),
 		};
-		this.host.lastUsageAnalysisStats = stats;
 		this.host.discoveredConfigFiles = collectConfigFilePaths(stats.curationAnalysis);
-		this._lastAnalyzedSessions = preloaded && new WeakRef(preloaded);
-		this.host._statsGeneration.usage = startedAtGeneration;
+		this.keepUsageStats(stats, preloaded, startedAtGeneration);
 		return stats;
+	}
+
+	/** An overtaken run is not kept, and then must not mark the kept stats as its own. */
+	private keepUsageStats(stats: UsageAnalysisStats, preloaded: SessionFilePreload[] | undefined, startedAtGeneration: number): void {
+		if (!this.host.stats.record('usage', stats, startedAtGeneration)) { return; }
+		this._lastAnalyzedSessions = preloaded && new WeakRef(preloaded);
 	}
 
 	/**
@@ -477,11 +466,10 @@ export class UsageStatsService {
 		// refreshAnalysisPanel() generation bump can resume afterwards and still reach this
 		// point, where a fresh-looking scan it performs would otherwise satisfy a later,
 		// post-clear read without ever re-scanning. Gating reuse on the generation this scan
-		// was cached *under* (mirroring the `_statsGeneration`/`isComputedStatsCurrent` guard
-		// used for the other computed-stat caches) rejects that stale-origin result.
-		const generationCurrent = isComputedStatsCurrent(this.host._statsGeneration.memoryFiles, this.host._cacheGeneration);
-		if (generationCurrent && isMemoryFilesScanFresh(this._memoryFilesAnalysisScannedAt, now, MEMORY_FILES_SCAN_TTL_MS)) {
-			return this._memoryFilesAnalysisCache ?? null;
+		// started in, which the store does, rejects that stale-origin result.
+		const held = this.host.stats.memoryFiles;
+		if (held && isMemoryFilesScanFresh(held.scannedAt, now, MEMORY_FILES_SCAN_TTL_MS)) {
+			return held.analysis;
 		}
 		let result: MemoryFilesAnalysis | null;
 		try {
@@ -491,14 +479,7 @@ export class UsageStatsService {
 			this.host.log(`⚠️ Memory files analysis failed: ${String(err)}`);
 			result = null;
 		}
-		// Only let a calculation whose origin generation is still current update the shared
-		// scan cache — a stale (pre-clear) calculation must not let its result be reused by a
-		// post-clear read, even though the scan it just ran reflects the current filesystem.
-		if (originGeneration === this.host._cacheGeneration) {
-			this._memoryFilesAnalysisCache = result;
-			this._memoryFilesAnalysisScannedAt = now;
-			this.host._statsGeneration.memoryFiles = originGeneration;
-		}
+		this.host.stats.record('memoryFiles', { analysis: result, scannedAt: now }, originGeneration);
 		return result;
 	}
 
@@ -781,7 +762,7 @@ export class UsageStatsService {
 				sessions = this.buildRecentSessionBucket(results, getTimeWindowStartDayKey(period, now));
 				await this.applyDbContextToSessions(sessions);
 			} else {
-				const stats = this.host.currentUsageAnalysisStats ?? await this.calculateUsageAnalysisStats(true);
+				const stats = this.host.stats.usage ?? await this.calculateUsageAnalysisStats(true);
 				sessions = stats.recentSessions?.[period] ?? [];
 			}
 		} catch (error) {
@@ -1254,7 +1235,7 @@ export class UsageStatsService {
 		if (this._pendingCustomizationScans.size === 0) { return; }
 		const workspaces = [...this._pendingCustomizationScans].filter((norm) => !this._customizationFilesCache.has(norm));
 		this._pendingCustomizationScans.clear();
-		const generation = this.host._cacheGeneration;
+		const generation = this.host.stats.generation;
 		await Promise.all(workspaces.map(async (norm) => {
 			let files = this._customizationScans.get(norm, generation);
 			try {
@@ -1266,7 +1247,7 @@ export class UsageStatsService {
 			// A cache clear while this scan was away makes its answer stale; drop it. The workspace then stays
 			// uncached until the next run clears and rebuilds the cache, which is fine: the run that asked for it
 			// is itself being discarded as stale (see isRefreshSuperseded).
-			if (files && generation === this.host._cacheGeneration && !this._customizationFilesCache.has(norm)) {
+			if (files && generation === this.host.stats.generation && !this._customizationFilesCache.has(norm)) {
 				this._customizationFilesCache.set(norm, files);
 				this._customizationScans.set(norm, generation, files);
 			}
@@ -1370,7 +1351,7 @@ export class UsageStatsService {
 	 *    list (sourced from Claude Code's and Copilot CLI's official docs) is the last resort.
 	 */
 	_buildSkillDescriptions(sessionInputs: readonly { skillCalls?: Record<string, number> }[] = []): Record<string, string> {
-		const descriptions = skillDescriptionsFromStats(this.host.currentUsageAnalysisStats);
+		const descriptions = skillDescriptionsFromStats(this.host.stats.usage);
 		const builtins = builtinCommandDescriptionsData as { [key: string]: string };
 		const skillNames = new Set([...this._skillCallsByEditorAccum.keys(), ...sessionInputs.flatMap(s => Object.keys(s.skillCalls ?? {}))]);
 		for (const skillName of skillNames) {

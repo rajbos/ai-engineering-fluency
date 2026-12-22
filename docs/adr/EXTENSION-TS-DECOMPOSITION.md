@@ -16,7 +16,7 @@ the code outside the class, then a seam for panels, then the panels and the serv
 ## Where things are now
 
 `extension.ts` is the composition root. It owns the `ExtensionContext`, the ecosystem adapters, the
-session-file cache and the shared stats fields, and it wires the parts below together.
+session-file cache and the stats store, and it wires the parts below together.
 
 | Folder | Holds | Examples |
 |---|---|---|
@@ -51,6 +51,10 @@ export class ServerMemoriesService {
 - **Panel controllers** extend `PanelHost` (`src/panels/panelHost.ts`) with what else they need.
 - **Open panels** live in one `PanelSlots` object (`src/panels/panelSlots.ts`). Disposal and
   broadcasts go over every slot, so a new view cannot be forgotten. Add its id to `PANEL_IDS`.
+- **Shared statistics** live in one `StatsStore` (`src/services/statsStore.ts`). Capture
+  `stats.generation` before the first `await` of a computation and pass that capture to
+  `stats.record()`; reading it again at the write would let data from before a clear count as
+  current. The getters return nothing once a value is outdated, so there is no raw field to misuse.
 - **Do not read `this.host` in a field initializer.** The tracker creates these objects while its
   own fields are still being set.
 - **Never pass a host method unbound.** `this.host.log.bind(this)` type-checks and is wrong; bind to
@@ -73,7 +77,4 @@ export class ServerMemoriesService {
   overlap what the CLI does. Moving them has the most value for reuse and the most risk: move in
   batches of 10 to 15 methods and run the `validate-session-schemas` and `validate-model-pricing`
   skills after each one.
-- **Narrower hosts.** `StatsRefresherHost` and `EfficiencyPanelHost` are still wide, because the
-  shared stats fields (`lastDailyStats`, `_cacheGeneration`, ...) live on the tracker. A small stats
-  store that owns them would shrink most of the hosts at once.
 - **Unit tests per class.** A host interface can be faked, which the old class could not be.

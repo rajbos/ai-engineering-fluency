@@ -32,10 +32,8 @@ import type { EnvironmentalPanel } from '../panels/environmentalPanel';
 import type { PanelSlots } from '../panels/panelSlots';
 import type { UsageAnalysisPanel } from '../panels/usageAnalysisPanel';
 import {
-	type ComputedStatsKey,
 	efficiencySampleCutoffMs,
 	type EfficiencySessionSource,
-	isComputedStatsCurrent,
 	mergeDailyStatsIntoFullYear,
 	type RefreshPublication,
 	type SessionFilePreload,
@@ -57,32 +55,19 @@ import type { StartupNotices } from './startupNotices';
 import type { StatusBarPresenter } from './statusBarPresenter';
 import type { WorktreeService } from './worktreeService';
 import { t as l10nT } from '../l10n';
+import type { StatsStore } from './statsStore';
 
 const l10n = { t: l10nT };
 
 /** What {@link StatsRefresher} needs from the extension; `CopilotTokenTracker` provides it. */
 export interface StatsRefresherHost {
+	readonly stats: Pick<StatsStore, 'detailed' | 'forget' | 'fullDaily' | 'generation' | 'isCurrent' | 'record' | 'sessionSample'>;
 	/** The open panel of each view. */
 	readonly panels: Pick<PanelSlots, 'chart'>;
 	readonly openCode: OpenCodeDataAccess;
 	readonly cacheManager: CacheManager;
 	readonly sessionDiscovery: SessionDiscovery;
 	readonly _disposed: boolean;
-	/** Memoized per-session efficiency inputs; cleared wherever the daily/usage stat caches are. */
-	lastEfficiencySessionInputs: EfficiencySessionInput[] | undefined;
-	efficiencySessionSources: EfficiencySessionSource[];
-	/** Bumped whenever the computed stat caches are invalidated; see recordEfficiencyPayload(). */
-	readonly _cacheGeneration: number;
-	/** Per-cache generation stamps: for each computed-stat cache, the `_cacheGeneration` that was in effect when the computation now holding it *began*. */
-	readonly _statsGeneration: Partial<Record<ComputedStatsKey, number>>;
-	/** The computed-stat caches, readable only while they are still current. */
-	readonly currentDetailedStats: DetailedStats | undefined;
-	readonly currentFullDailyStats: DailyTokenStats[] | undefined;
-	readonly currentEfficiencySessionInputs: EfficiencySessionInput[] | undefined;
-	lastDetailedStats: DetailedStats | undefined;
-	lastDailyStats: DailyTokenStats[] | undefined;
-	/** Full-year daily stats (up to 365 days) for the chart Week/Month period views. */
-	lastFullDailyStats: DailyTokenStats[] | undefined;
 	_loadingEditors: { icon: string; name: string }[];
 	readonly _cacheLoadPromise: Promise<void> | undefined;
 	readonly _cacheFileLoadPromise: Promise<void> | undefined;
@@ -187,7 +172,7 @@ export class StatsRefresher {
 	 * awaited, not have the newer one silently overwrite the older one's tracking. See
 	 * trackFullYearBackfill().
 	 */
-	readonly _pendingFullYearBackfills = new Set<Promise<unknown>>();
+	private readonly _pendingFullYearBackfills = new Set<Promise<unknown>>();
 
 	constructor(private readonly host: StatsRefresherHost) {}
 
@@ -204,7 +189,7 @@ export class StatsRefresher {
 		return backfill;
 	}
 	/**
-	 * The `_cacheGeneration` the in-flight run's results will belong to — registered when the run
+	 * The `stats.generation` the in-flight run's results will belong to — registered when the run
 	 * starts and narrowed to _runRefreshCore()'s own capture once it gathers its inputs. A caller
 	 * on the far side of a clear this number predates must not coalesce onto that run, because the
 	 * run will discard its results rather than publish them. See updateTokenStats().
@@ -231,7 +216,7 @@ export class StatsRefresher {
 	 * refresh (`_updateTokenStatsInFlight`) before reading this map; see clearCache()'s own comment.
 	 * Populated/cleared alongside _deferredSessionPreloadFiles in deferSessionPreloadRefresh().
 	 */
-	readonly _deferredSessionPreloadPromises = new Map<string, Promise<void>>();
+	private readonly _deferredSessionPreloadPromises = new Map<string, Promise<void>>();
 	/**
 	 * Bounds how many session-file parses (see MAX_CONCURRENT_DEFERRED_PARSES) may be in flight
 	 * across worker() calls in _preloadSessionFiles(), including ones that end up deferred to the
@@ -369,7 +354,7 @@ export class StatsRefresher {
 	 */
 	private canPublishInstantPaint(startedAtGeneration: number): boolean {
 		if (this._hasCompletedRealRefresh || this.host._disposed || this.host.isSampleDataModeActive()) { return false; }
-		if (isComputedStatsCurrent(startedAtGeneration, this.host._cacheGeneration)) { return true; }
+		if (this.host.stats.isCurrent(startedAtGeneration)) { return true; }
 		this.host.log('⚡ Discarding the instant cache-only paint: the caches were cleared while it ran');
 		return false;
 	}
@@ -377,7 +362,7 @@ export class StatsRefresher {
 	async renderInstantStatsFromCache(): Promise<void> {
 		// Captured before any await: what this paints is only as current as the cache it started
 		// from, so a clearCache() landing mid-aggregation must leave the stamp behind it.
-		const startedAtGeneration = this.host._cacheGeneration;
+		const startedAtGeneration = this.host.stats.generation;
 		try {
 			// Sample-data mode (screenshot/regression fixtures, see runLocalViewRegression()
 			// and the aiEngineeringFluency.sampleDataDirectory setting) intentionally bypasses
@@ -395,7 +380,7 @@ export class StatsRefresher {
 			// _cacheFileLoadPromise settling only means loadCacheFromStorage() re-synchronized with
 			// the epoch as of ITS OWN completion — a peer clear landing in the gap between that and
 			// this line would leave the in-memory cache about to be read below stale, with nothing
-			// having bumped _cacheGeneration to make canPublishInstantPaint()'s check further down
+			// having bumped stats.generation to make canPublishInstantPaint()'s check further down
 			// catch it. This re-checks immediately before that read, the same way every other reader
 			// of `cache` (loadSharedSnapshotIfChanged(), writeSharedSnapshot()) already does.
 			await this.host.cacheManager.checkClearEpoch();
@@ -423,8 +408,7 @@ export class StatsRefresher {
 			if (!this.canPublishInstantPaint(startedAtGeneration)) { return; }
 			this.recordDetailedStats(stats, startedAtGeneration);
 			this.host.statsLoading.hold(preloaded, startedAtGeneration);
-			this.host.lastDailyStats = dailyStats;
-			this.host._statsGeneration.daily = startedAtGeneration;
+			this.host.stats.record('daily', dailyStats, startedAtGeneration);
 			this.mergeIntoFullDailyStats(dailyStats, startedAtGeneration);
 			this.host.statusBar.updateStatusBarAndTooltip(stats);
 			// A panel opened before this paint is on the loading screen, which ignores a silent update.
@@ -506,7 +490,7 @@ export class StatsRefresher {
 				this.host.log('updateTokenStats already in progress, skipping background refresh');
 				return undefined;
 			}
-			if (this._updateTokenStatsInFlightGeneration === this.host._cacheGeneration) {
+			if (this._updateTokenStatsInFlightGeneration === this.host.stats.generation) {
 				this.host.log('updateTokenStats already in progress, coalescing onto existing run');
 				return inFlight;
 			}
@@ -519,7 +503,7 @@ export class StatsRefresher {
 			// past its cache-load/snapshot/lock preamble (beginRefreshGeneration()). A clear landing
 			// inside that preamble therefore leaves it publishing valid post-clear data — and
 			// starting a second full refresh here would double the work for one clear.
-			if (settled !== undefined && this._lastPublishedRefreshGeneration === this.host._cacheGeneration) {
+			if (settled !== undefined && this._lastPublishedRefreshGeneration === this.host.stats.generation) {
 				this.host.log('updateTokenStats: the run we waited for already covered this generation; reusing its result');
 				return settled;
 			}
@@ -529,7 +513,7 @@ export class StatsRefresher {
 		this._updateTokenStatsStartedAt = startedAt;
 		const run = this._runUpdateTokenStats(silent);
 		this._updateTokenStatsInFlight = run;
-		this._updateTokenStatsInFlightGeneration = this.host._cacheGeneration;
+		this._updateTokenStatsInFlightGeneration = this.host.stats.generation;
 		try {
 			return await run;
 		} finally {
@@ -912,9 +896,55 @@ export class StatsRefresher {
 	 * so a deferred parse from a refresh that already returned cannot call setCachedSessionData()
 	 * after the clear and silently repopulate the cache it just emptied.
 	 */
-	async awaitAllDeferredParses(): Promise<void> {
+	private async awaitAllDeferredParses(): Promise<void> {
 		if (this._deferredSessionPreloadPromises.size === 0) { return; }
 		await Promise.all(this._deferredSessionPreloadPromises.values());
+	}
+
+	/** Whether a refresh, backfill or parse is running that could still write a session into the cache. */
+	hasRunningWork(): boolean {
+		return this._updateTokenStatsInFlight !== undefined || this._deferredSessionPreloadPromises.size > 0 || this._pendingFullYearBackfills.size > 0;
+	}
+
+	/**
+	 * Waits for the work {@link hasRunningWork} sees now. More can start meanwhile, so a caller that
+	 * needs none left repeats this until `hasRunningWork()` is false.
+	 */
+	async waitForRunningWork(): Promise<void> {
+		// Wait out a pre-existing refresh (a timer or an earlier manual Refresh, never the
+		// clear's own — that one starts after it) that is still mid-
+		// _preloadSessionFiles(): its foreground workers call setCachedSessionData() directly
+		// for every file that hasn't hit the deferred-parse timeout yet, and
+		// awaitAllDeferredParses() only knows about parses already registered as deferred — a
+		// worker still on its first, ordinary (non-deferred) pass over a file is invisible to
+		// it. Settling this promise doesn't require the run to actually finish quickly: its own
+		// isRefreshSuperseded() check (against the generation the clear is about to bump) makes
+		// it discard its results without publishing once it notices, exactly as a caller of
+		// updateTokenStats() arriving after a clear already waits it out (see that method's own
+		// "waiting it out before refreshing" branch).
+		const preClearRefresh = this._updateTokenStatsInFlight;
+		if (preClearRefresh) {
+			await preClearRefresh.catch(() => undefined);
+		}
+
+		// Every full-year chart backfill currently running (see _pendingFullYearBackfills'
+		// own doc comment for its two call sites) is invisible to the wait above — one is
+		// dispatched fire-and-forget only after its refresh's own promise already resolved,
+		// and the other runs on a separate foreground call chain entirely. Without this, any
+		// of them could still be reparsing older session files and calling
+		// setCachedSessionData() well after the wait above returns, repopulating the cache
+		// a clear is about to empty. Snapshotted before awaiting: a backfill that
+		// finishes deletes itself from the live set mid-loop, and a new one can start while
+		// we wait — the caller's re-check catches that.
+		const pendingBackfills = [...this._pendingFullYearBackfills];
+		await Promise.all(pendingBackfills.map(backfill => backfill.catch(() => undefined)));
+
+		// Wait out any deferred (backgrounded) parse still finishing from a refresh that
+		// already returned — without this, its setCachedSessionData() call could land after
+		// the clear and silently repopulate the cache a clear just
+		// emptied. Run after the wait above: that run's own workers can defer new parses to
+		// the background while this call was waiting on it, and those need to be covered too.
+		await this.awaitAllDeferredParses();
 	}
 
 	private scheduleDeferredSessionRefresh(): void {
@@ -1086,11 +1116,11 @@ export class StatsRefresher {
 	}
 
 	/**
-	 * No full-year data yet, none being built (currentFullDailyStats stays empty until a walk ends, so on a cold cache
+	 * No full-year data yet, none being built (stats.fullDaily stays empty until a walk ends, so on a cold cache
 	 * every refresh meanwhile used to start another walk over every session file), and no open Chart building its own.
 	 */
 	private fullYearBackfillWanted(): boolean {
-		return !this.host.currentFullDailyStats && this._pendingFullYearBackfills.size === 0 && !this.host.panels.chart;
+		return !this.host.stats.fullDaily && this._pendingFullYearBackfills.size === 0 && !this.host.panels.chart;
 	}
 
 	/**
@@ -1102,7 +1132,7 @@ export class StatsRefresher {
 	 * adapter throws, even if other adapters still returned a non-empty partial sessionFiles list.
 	 * Either way, calculateDailyStats(365, sessionFiles) would compute and store a
 	 * truncated/incomplete year and, since an empty *or partial* array is truthy, showChart()'s
-	 * `!!this.currentFullDailyStats` / `?? this.currentDailyStats` checks would treat that as complete
+	 * `!!this.stats.fullDaily` / `?? this.stats.daily` checks would treat that as complete
 	 * data and get stuck instead of falling back to the real 30-day stats or retrying on a later,
 	 * successful refresh. A genuine first-ever user with zero session files (sessionFiles and the
 	 * cache both empty, no discovery error) is unaffected.
@@ -1127,8 +1157,8 @@ export class StatsRefresher {
 	 * run that is in fact going to publish current data — and paying for a second full parse.
 	 */
 	private beginRefreshGeneration(): number {
-		this._updateTokenStatsInFlightGeneration = this.host._cacheGeneration;
-		return this.host._cacheGeneration;
+		this._updateTokenStatsInFlightGeneration = this.host.stats.generation;
+		return this.host.stats.generation;
 	}
 
 	/**
@@ -1141,7 +1171,7 @@ export class StatsRefresher {
 	 * nothing at all — `_hasCompletedRealRefresh` included, since that flag tells the instant paint
 	 * that verified data has already reached the status bar.
 	 *
-	 * This keys on `_cacheGeneration` itself, not on the per-cache stamps, so a *scoped*
+	 * This keys on `stats.generation` itself, not on the per-cache stamps, so a *scoped*
 	 * invalidation trips it too: refreshAnalysisPanel() bumps the same global counter while
 	 * meaning to invalidate usage-analysis state only, and carries the daily/full-year stamps
 	 * across its bump for exactly that reason. A token refresh in flight across one of those is
@@ -1151,7 +1181,7 @@ export class StatsRefresher {
 	 * runLocalViewRegression()) bump and the scoped ones do not; deliberately not built here.
 	 */
 	isRefreshSuperseded(startedAtGeneration: number): boolean {
-		if (isComputedStatsCurrent(startedAtGeneration, this.host._cacheGeneration)) { return false; }
+		if (this.host.stats.isCurrent(startedAtGeneration)) { return false; }
 		this.host.log('Refresh superseded by a cache invalidation; discarding its results');
 		return true;
 	}
@@ -1170,13 +1200,12 @@ export class StatsRefresher {
 	 * and friends), and is always allowed to publish.
 	 */
 	mayPublishAt(originGeneration: number | undefined): boolean {
-		return originGeneration === undefined || isComputedStatsCurrent(originGeneration, this.host._cacheGeneration);
+		return originGeneration === undefined || this.host.stats.isCurrent(originGeneration);
 	}
 
 	/** Publishes a detailed-stats result, stamped with the generation its inputs were gathered in. */
 	private recordDetailedStats(stats: DetailedStats, originGeneration: number): void {
-		this.host.lastDetailedStats = stats;
-		this.host._statsGeneration.detailed = originGeneration;
+		this.host.stats.record('detailed', stats, originGeneration);
 	}
 
 	/**
@@ -1203,8 +1232,7 @@ export class StatsRefresher {
 		// already started being published, or it can overwrite an already-correct status bar.
 		this._hasCompletedRealRefresh = true;
 		this.host.statsLoading.set(result.partial);
-		this.host.lastDailyStats = dailyStats;
-		this.host._statsGeneration.daily = startedAtGeneration;
+		this.host.stats.record('daily', dailyStats, startedAtGeneration);
 		// A partial (follower-budget) run did not read its whole window, so it cannot renew the
 		// Efficiency sample; the merge then retires it as before.
 		const { last30DaysStartMs, lastMonthStartMs } = computeUtcDateRanges(new Date());
@@ -1212,7 +1240,7 @@ export class StatsRefresher {
 			result.partial ? undefined : { preloaded, discovered: result.discovered, cutoffMs: Math.min(last30DaysStartMs, lastMonthStartMs) });
 		// Recorded *before* the panels publish, not after. _buildAnalysisUpdateData() and the
 		// initial Usage Analysis payload both read monthBillingGroupCosts through
-		// currentDetailedStats, and that accessor reads empty until this stamp lands — so
+		// stats.detailed, and that accessor reads empty until this stamp lands — so
 		// publishing first dropped the AI Billing Coverage section from the very refresh
 		// that was holding the figure.
 		this.recordDetailedStats(detailedStats, startedAtGeneration);
@@ -1339,7 +1367,7 @@ export class StatsRefresher {
 		// window's first refresh would launch a full, unbounded reparse in parallel with the leader's
 		// own preload, defeating FOLLOWER_MISS_BUDGET's stampede protection and the very cold-boot
 		// cost this PR exists to cut. A follower that skips this still renders correctly: every
-		// lastFullDailyStats read elsewhere already falls back to lastDailyStats or computes its own
+		// full-year stats read elsewhere already fall back to the daily ones or computes its own
 		// full-year data lazily on demand (e.g. when Chart is opened).
 		if (isLeader && this.fullYearBackfillWanted() && !this.isDiscoveryUntrustworthyForBackfill(sessionFiles, preloaded)) {
 			// Tracked (not just detached) so clearCache() can wait it out — see
@@ -1362,7 +1390,7 @@ export class StatsRefresher {
 	 * localRegressionSampleDataDir being restored to '' — the cache-only instant paint and
 	 * cache-seeded preload queue (see isSampleDataModeActive()'s doc comment) read that same
 	 * snapshot directly on the *next* normal boot and would then display fixture data as real
-	 * stats. The regression tool only needs its results in memory (lastDetailedStats etc.) for
+	 * stats. The regression tool only needs its results in memory (the stats store) for
 	 * that one verification pass, never on disk.
 	 */
 	private persistRefreshResult(isLeader: boolean): void {
@@ -1453,7 +1481,7 @@ export class StatsRefresher {
 				// Only touch the status bar text when the rounded percentage actually
 				// changes, to avoid needless status-bar relayout on every callback.
 				// With numbers already on show they stay: a percentage in their place hid them for the whole refresh.
-				if (percentage !== lastPercentage && !this.host.currentDetailedStats) {
+				if (percentage !== lastPercentage && !this.host.stats.detailed) {
 					lastPercentage = percentage;
 					this.host.statusBar.setStatusBarText(l10n.t('statusBar.analyzingLogs', percentage.toString()));
 				}
@@ -1505,7 +1533,7 @@ export class StatsRefresher {
 		refreshWindow?: { preloaded: SessionFilePreload[]; discovered: string[]; cutoffMs: number },
 	): void {
 		const merged = mergeDailyStatsIntoFullYear(
-			this.host.currentFullDailyStats, dailyStats, originGeneration, this.host._cacheGeneration,
+			this.host.stats.fullDaily, dailyStats, originGeneration, this.host.stats.generation,
 		);
 		if (!merged) { return; }
 		// The refresh re-read every file in its window, so the Efficiency sample can take the same
@@ -1513,7 +1541,7 @@ export class StatsRefresher {
 		// Efficiency open had to walk all session files again on its own — minutes when that walk
 		// collides with a running refresh.
 		const sources = refreshWindow && this.spliceEfficiencySessionSources(refreshWindow);
-		this.setFullDailyStats(merged, sources ? { sources, generation: originGeneration } : undefined);
+		this.setFullDailyStats(merged, originGeneration, sources);
 	}
 
 	/**
@@ -1526,11 +1554,12 @@ export class StatsRefresher {
 	private spliceEfficiencySessionSources(
 		{ preloaded, discovered, cutoffMs }: { preloaded: SessionFilePreload[]; discovered: string[]; cutoffMs: number },
 	): EfficiencySessionSource[] | undefined {
-		if (!this.host.currentEfficiencySessionInputs) { return undefined; }
+		const sample = this.host.stats.sessionSample;
+		if (!sample) { return undefined; }
 		// A discovery that hit an error may have missed files that still exist: drop nothing then.
 		const discoveryHadError = this.host.sessionDiscovery.lastDiscoveryHadError;
 		const discoveredKeys = new Set(discovered.map(f => _normalizePathForDedup(f)));
-		return spliceSessionSample(this.host.efficiencySessionSources, preloaded, {
+		return spliceSessionSample(sample.sources, preloaded, {
 			windowCutoffMs: cutoffMs,
 			sampleCutoffMs: efficiencySampleCutoffMs(new Date()),
 			normalize: _normalizePathForDedup,
@@ -1547,25 +1576,24 @@ export class StatsRefresher {
 	 * refresh that renewed only one would hand the webview a payload whose two
 	 * halves describe different moments. Assigning through one setter keeps that
 	 * impossible rather than merely remembered. A caller that read the session files behind
-	 * `stats` passes them as `sessionSample`, renewing the sample instead of retiring it.
+	 * `stats` passes them as `sampleSources`, renewing the sample instead of retiring it.
 	 */
-	setFullDailyStats(stats: DailyTokenStats[], sessionSample?: { sources: EfficiencySessionSource[]; generation: number }): void {
-		this.host.lastFullDailyStats = stats;
-		this.setEfficiencySessionSample(sessionSample);
+	setFullDailyStats(stats: DailyTokenStats[], startedAtGeneration: number, sampleSources?: EfficiencySessionSource[]): void {
+		// An overtaken walk changes nothing, so it must not retire a newer sample either.
+		if (!this.host.stats.record('fullDaily', stats, startedAtGeneration)) { return; }
+		if (sampleSources) { this.setEfficiencySessionSample(sampleSources, startedAtGeneration); } else { this.host.stats.forget('sessionSample'); }
 	}
 
-	setEfficiencySessionSample(sample: { sources: EfficiencySessionSource[]; generation: number } | undefined): EfficiencySessionInput[] {
-		const inputs = sample ? this.host.efficiencyPanel.toEfficiencySessionInputs(sample.sources) : undefined;
-		this.host.efficiencySessionSources = sample?.sources ?? [];
-		this.host.lastEfficiencySessionInputs = inputs;
-		if (sample) { this.host._statsGeneration.sessionInputs = sample.generation; }
-		return inputs ?? [];
+	setEfficiencySessionSample(sources: EfficiencySessionSource[], startedAtGeneration: number): EfficiencySessionInput[] {
+		const inputs = this.host.efficiencyPanel.toEfficiencySessionInputs(sources);
+		this.host.stats.record('sessionSample', { inputs, sources }, startedAtGeneration);
+		return inputs;
 	}
 
 	/** Takes the loading signs down when nothing more is coming: the scan failed, or a follower gave up waiting. */
 	private endProvisionalStats(): void {
 		if (!this.host.statsLoading.set(false)) { return; }
-		const stats = this.host.currentDetailedStats;
+		const stats = this.host.stats.detailed;
 		if (stats) { this.host.statusBar.updateStatusBarAndTooltip(stats); }
 	}
 }

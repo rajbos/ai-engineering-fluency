@@ -25,7 +25,7 @@ import {
 	buildTtftModelSeries as _buildTtftModelSeries,
 	type TtftGranularity,
 } from '../../../src/ttftAnalysis';
-import type { DetailedStats, ModelId, ModelPricing, ModelUsage, SessionFileDetails, UsageAnalysisStats } from '../../../src/types';
+import type { ModelId, ModelPricing, ModelUsage, SessionFileDetails } from '../../../src/types';
 import { resolveDebugLogCandidatePaths as _resolveDebugLogCandidatePaths } from '../../../src/workspaceHelpers';
 import { enrichClaudeCodeSessionHierarchy, enrichCopilotSessionHierarchy, enrichPiSessionHierarchy, enrichVibeSessionHierarchy } from '../analysis/sessionHierarchy';
 import type { ClaudeCodeProjectsAccess } from '../../../src/claudeCodeProjects';
@@ -53,17 +53,20 @@ import type { DashboardPanel } from './dashboardPanel';
 import type { LogViewerPanel } from './logViewerPanel';
 import type { ViewNavigator } from '../services/viewNavigator';
 import type { QuickSessionAnalysis } from '../analysis/sessionFileAnalyzer';
+import type { CacheClearer } from '../services/cacheClearer';
 import type { PanelHost } from './panelHost';
 import { isPanelOpen } from './panelSlots';
 import type { UsageAnalysisPanel } from './usageAnalysisPanel';
 import { t as l10nT } from '../l10n';
 import type { UsageStatsService } from '../services/usageStatsService';
 import type { StatsRefresher } from '../services/statsRefresher';
+import type { StatsStore } from '../services/statsStore';
 
 const l10n = { t: l10nT };
 
 /** What {@link DiagnosticsPanel} needs from the extension; `CopilotTokenTracker` provides it. */
 export interface DiagnosticsPanelHost extends PanelHost {
+	readonly stats: Pick<StatsStore, 'detailed' | 'usage'>;
 	readonly navigation: PanelHost['navigation'] & Pick<ViewNavigator, 'buildAboutGroupData'>;
 	readonly mistralVibe: MistralVibeDataAccess;
 	readonly cacheManager: CacheManager;
@@ -71,9 +74,6 @@ export interface DiagnosticsPanelHost extends PanelHost {
 	/** Claude Code projects (Claude desktop sessions that started side sessions), for the hierarchy badges. */
 	readonly claudeCodeProjects?: Pick<ClaudeCodeProjectsAccess, 'get'>;
 	readonly sessionDiscovery: SessionDiscovery;
-	/** The computed-stat caches, readable only while they are still current. */
-	readonly currentDetailedStats: DetailedStats | undefined;
-	readonly currentUsageAnalysisStats: UsageAnalysisStats | undefined;
 	readonly _cacheHits: number;
 	readonly _cacheMisses: number;
 	readonly modelPricing: { [key: string]: ModelPricing };
@@ -101,7 +101,7 @@ export interface DiagnosticsPanelHost extends PanelHost {
 	findEcosystem(sessionFile: string): IEcosystemAdapter | null;
 	/** Stat a session file, handling virtual paths for both OpenCode and Crush. */
 	statSessionFile(sessionFile: string): Promise<import('fs').Stats>;
-	clearCache(): Promise<void>;
+	readonly cacheClearer: Pick<CacheClearer, 'clearCache'>;
 	readonly refresher: Pick<StatsRefresher, 'updateTokenStats'>;
 	readonly usageStats: Pick<UsageStatsService, 'calculateUsageAnalysisStats'>;
 	/** Interaction count + token estimate for content the caller already read; parsed off the host thread. */
@@ -334,7 +334,7 @@ export class DiagnosticsPanel {
 
   private async diagHandleClearCache(): Promise<void> {
     this.host.log("clearCache message received from diagnostics webview");
-    await this.host.clearCache();
+    await this.host.cacheClearer.clearCache();
     if (this.host.panels.diagnostics) {
       this.host.panels.diagnostics.webview.postMessage({ command: "cacheCleared" });
       await new Promise((resolve) => setTimeout(resolve, 500));
@@ -646,7 +646,7 @@ export class DiagnosticsPanel {
 
       const { backendStorageInfo } = await this.sendBackendStorageInfoEarly(panel);
 
-      if (!this.host.currentDetailedStats) {
+      if (!this.host.stats.detailed) {
         this.host.log(
           "⚡ No cached stats found - forcing initial stats calculation to populate cache...",
         );
@@ -654,7 +654,7 @@ export class DiagnosticsPanel {
         this.host.log("✅ Cache populated, proceeding with diagnostics load");
       }
 
-      if (!this.host.currentUsageAnalysisStats) {
+      if (!this.host.stats.usage) {
         this.host.log("⚡ No usage analysis stats cached - computing for tool analysis tab...");
         await this.host.usageStats.calculateUsageAnalysisStats(false);
         this.host.log("✅ Usage analysis stats computed");

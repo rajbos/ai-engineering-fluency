@@ -85,7 +85,7 @@ export class ServerMemoriesService {
 	 * and must still match to publish, which is the only thing that can stop a request begun
 	 * under one account from landing after the user has switched to another — the identity
 	 * checks cannot see that change, since the setting, repository and root are all unchanged.
-	 * Mirrors the `_cacheGeneration`/`isComputedStatsCurrent()` guard used for the other
+	 * Mirrors the generation check in the stats store used for the other
 	 * computed-stat caches.
 	 */
 	private _serverMemoriesGeneration = 0;

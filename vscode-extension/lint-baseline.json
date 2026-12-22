@@ -123,7 +123,7 @@
 			"vscode-extension/src/webview/usage/main.ts": 1
 		},
 		"max-lines-per-function": {
-			"vscode-extension/src/extension.ts": 3,
+			"vscode-extension/src/extension.ts": 1,
 			"vscode-extension/src/panels/detailsPanel.ts": 1,
 			"vscode-extension/src/panels/efficiencyPanel.ts": 1,
 			"vscode-extension/src/services/serverMemoriesService.ts": 1,

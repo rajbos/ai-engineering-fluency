@@ -40,12 +40,12 @@ test('wiring: scans go through the cache, under the generation they were started
 	const body = extractBracesBlock(EXTENSION_SRC, 'private async resolvePendingCustomizationScans(): Promise<void> {');
 	assert.ok(body.includes('this._customizationScans.get(norm, generation)'));
 	assert.ok(body.includes('files ??= await this.runOffHostThread('));
-	assert.ok(body.indexOf('generation === this._cacheGeneration') < body.indexOf('this._customizationScans.set(norm, generation, files)'), 'a scan a clear made stale is not kept');
+	assert.ok(body.indexOf('generation === this.stats.generation') < body.indexOf('this._customizationScans.set(norm, generation, files)'), 'a scan a clear made stale is not kept');
 });
 
 test('wiring: one refresh analyzes its sessions once, for the panel and the fluency score together', () => {
 	const reuse = extractBracesBlock(EXTENSION_SRC, 'private reusableUsageStats(useCache: boolean, preloaded: SessionFilePreload[] | undefined): UsageAnalysisStats | undefined {');
-	assert.ok(reuse.includes('const cached = this.currentUsageAnalysisStats;'), 'only stats of the current cache generation');
+	assert.ok(reuse.includes('const cached = this.stats.usage;'), 'only stats of the current cache generation');
 	assert.ok(reuse.includes('preloaded !== undefined && this._lastAnalyzedSessions?.deref() === preloaded'));
 	assert.ok(EXTENSION_SRC.includes('this._lastAnalyzedSessions = preloaded && new WeakRef(preloaded);'), 'a run over other sessions must replace the marker');
 	assert.ok(EXTENSION_SRC.includes('freshMaturityData ?? this.calculateMaturityScores(false, preloaded, originGeneration)'), 'the silent upload path must not analyze again either');

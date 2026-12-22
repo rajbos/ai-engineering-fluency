@@ -221,8 +221,8 @@ done. A view that opens on the full-screen loader in that time, or shows those n
 sign that more are coming (`today: 0`), looks broken next to it. This has been fixed per view
 more than once, so it is now a rule with a test:
 
-- **Open with what is held.** Render the current stats (`currentDetailedStats`,
-  `currentUsageAnalysisStats`, ...) when they exist. During the first scan, build from the cached
+- **Open with what is held.** Render the current stats (`stats.detailed`,
+  `stats.usage`, ...) when they exist. During the first scan, build from the cached
   sessions the instant paint used (`provisionalUsageStats()`) instead of waiting for the scan or
   walking every session file again.
 - **Say that more is coming.** Send `statsLoading: this.statsLoading.active` in the payload,

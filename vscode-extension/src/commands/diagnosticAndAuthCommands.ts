@@ -2,6 +2,7 @@
  * Registers the diagnostics, cache, insights-state and GitHub sign-in commands.
  */
 import * as vscode from 'vscode';
+import type { CacheClearer } from '../services/cacheClearer';
 import type { WindsurfDataAccess } from '../../../src/windsurf';
 import { formatWindsurfDiagnosticsContent } from '../windsurfDiagnosticsReport';
 import type { LocalViewRegressionRunner } from '../services/localViewRegressionRunner';
@@ -14,7 +15,7 @@ export interface DiagnosticAndAuthCommandsHost {
 	readonly windsurf: WindsurfDataAccess;
 	log(message: string): void;
 	readonly viewRegression: Pick<LocalViewRegressionRunner, 'runLocalViewRegression'>;
-	clearCache(): Promise<void>;
+	readonly cacheClearer: Pick<CacheClearer, 'clearCache'>;
 	readonly insights: Pick<InsightsService, 'resetInsightsState'>;
 	readonly navigation: Pick<ViewNavigator, 'openView'>;
 	readonly github: Pick<GitHubAccountService, 'authenticateWithGitHub' | 'signOutFromGitHub'>;
@@ -64,7 +65,7 @@ export function registerDiagnosticAndAuthCommands(context: vscode.ExtensionConte
     "aiEngineeringFluency.clearCache",
     async () => {
       tokenTracker.log("Clear cache command called");
-      await tokenTracker.clearCache();
+      await tokenTracker.cacheClearer.clearCache();
     },
   );
 

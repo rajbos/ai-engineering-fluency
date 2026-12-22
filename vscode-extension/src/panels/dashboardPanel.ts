@@ -4,26 +4,23 @@
 import * as vscode from 'vscode';
 import { calculateFluencyScoreForTeamMember as _calculateFluencyScoreForTeamMember } from '../../../src/maturityScoring';
 import { addModelUsage } from '../../../src/statsHelpers';
-import type { AgenticTrendPoint, DailyTokenStats, ModelUsage, UsageAnalysisPeriod } from '../../../src/types';
+import type { AgenticTrendPoint, ModelUsage, UsageAnalysisPeriod } from '../../../src/types';
 import { toLocalDayKey } from '../../../src/utils/dayKeys';
 import type { BackendFacade } from '../backend/facade';
 import type { BackendSettings } from '../backend/settings';
 import type { BackendSharingPolicy } from '../backend/sharingProfile';
 import type { BackendAggDailyEntityLike } from '../backend/storageTables';
 import { ConfirmationMessages } from '../backend/ui/messages';
-import type { ComputedStatsKey, SessionFilePreload } from '../refreshPolicy';
+import type { SessionFilePreload } from '../refreshPolicy';
 import { getAzureTableStorageEndpoint, isValidAzureStorageAccountName } from '../utils/azureEndpoints';
 import { buildCspMeta, getCodiconStylesheetTag, getNonce, openAllowedExternalUrl } from '../utils/webviewUtils';
 import type { PanelHost } from './panelHost';
 import type { PeriodStatsService } from '../services/periodStatsService';
+import type { StatsStore } from '../services/statsStore';
 
 /** What {@link DashboardPanel} needs from the extension; `CopilotTokenTracker` provides it. */
 export interface DashboardPanelHost extends PanelHost {
-	/** Bumped whenever the computed stat caches are invalidated; see recordEfficiencyPayload(). */
-	readonly _cacheGeneration: number;
-	/** Per-cache generation stamps: for each computed-stat cache, the `_cacheGeneration` that was in effect when the computation now holding it *began*. */
-	readonly _statsGeneration: Partial<Record<ComputedStatsKey, number>>;
-	lastDailyStats: DailyTokenStats[] | undefined;
+	readonly stats: Pick<StatsStore, 'generation' | 'record'>;
 	readonly backend: BackendFacade | undefined;
 	readonly periodStats: Pick<PeriodStatsService, 'calculateDetailedStats'>;
 	getCompactNumbersSetting(): boolean;
@@ -595,11 +592,10 @@ export class DashboardPanel {
   }
 
   private async getLocalStatsForWindow(lookbackDays: number): Promise<{ localTokens: number | undefined; localInteractions: number | undefined }> {
-    const startedAtGeneration = this.host._cacheGeneration;
+    const startedAtGeneration = this.host.stats.generation;
     try {
       const { dailyStats: freshDailyStats } = await this.host.periodStats.calculateDetailedStats(undefined);
-      this.host.lastDailyStats = freshDailyStats;
-      this.host._statsGeneration.daily = startedAtGeneration;
+      this.host.stats.record('daily', freshDailyStats, startedAtGeneration);
       const cutoffDate = new Date();
       cutoffDate.setDate(cutoffDate.getDate() - lookbackDays);
       const cutoffStr = toLocalDayKey(cutoffDate);
