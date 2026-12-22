@@ -21,7 +21,7 @@ import { createEmptyUsageAnalysisPeriod } from '../../src/usageAnalysisMerge';
 import { activeSessionDays, addSessionToDailyStats, sortedDailyStats, sessionLocFromUsageAnalysis, isEventOnlyRollup, type CopilotCostAccumulator } from '../../src/statsHelpers';
 import { resolveSessionTaskAttribution, countSessionSubAgentCalls } from '../../src/taskClassification';
 import { mergeTaskCategoryCost } from '../../src/taskCategoryCost';
-import { createSessionAttributesCache, resolveSessionAttributes, type SessionAttributesCache } from '../../src/sessionRepository';
+import { createSessionAttributesCache, resolveSessionAttributes, resolveSessionRepository, type SessionAttributesCache } from '../../src/sessionRepository';
 import { addSessionEfficiencyToDailyStats } from '../../src/modelEfficiency';
 import { EFFICIENCY_BEHAVIOR_WEEKS, toEfficiencySessionAnalysis, toEfficiencySessionInput } from '../../src/efficiencyViewBuilder';
 import type { EfficiencySessionInput } from '../../src/efficiencyAnalysis';
@@ -517,6 +517,7 @@ function withoutViewAttributes(data: SessionData): SessionData {
 		repository: _repository, taskCategory: _taskCategory, taskCategoryShares: _taskCategoryShares,
 		linesAdded: _linesAdded, linesRemoved: _linesRemoved, languageUsage: _languageUsage,
 		usageAnalysis: _usageAnalysis, subAgentCalls: _subAgentCalls, viewAttributesResolved: _resolved, viewActivityMs: _activity,
+		repositoryResolved: _repositoryResolved,
 		...base
 	} = data;
 	return base;
@@ -1307,11 +1308,11 @@ export function recentAnalysisCutoff(now: Date = new Date()): Date {
 
 export interface DailyStatsOptions {
 	/**
-	 * Only sessions modified since this date get the view enrichment (repository, task
-	 * category, lines of code, efficiency signals); older ones use the lean parse, whose
-	 * tokens, models and editors are still exact. Omit it to enrich the whole history.
+	 * Only sessions modified since this date get the view enrichment (task category, lines of
+	 * code, efficiency signals); older ones use the lean parse, whose tokens, models and editors
+	 * are still exact, plus a repository lookup. Omit it to enrich the whole history.
 	 *
-	 * The enrichment costs a usage-analysis pass and a repository lookup per session, and
+	 * The enrichment costs a usage-analysis pass per session, and
 	 * the session cache is bounded, so on a large history a full walk repeats on every new
 	 * process. Hosts that wait on a CLI command with a timeout (`all --json` for Visual
 	 * Studio) pass {@link recentAnalysisCutoff}: those sessions are analyzed for Usage
@@ -1332,18 +1333,46 @@ export async function calculateDailyStats(sessionFiles: string[], verbose = fals
 }
 
 /**
+ * The lean parse plus the session's repository, so the "By Repository" split covers the whole
+ * history (#3166) without the usage-analysis pass. The result is cached under the version
+ * stat'ed before reading, and only when the session did not change meanwhile, as in
+ * {@link processSessionFileForViews}. A failed lookup is not cached, so the next run retries it.
+ */
+async function processSessionFileWithRepository(filePath: string, verbose: boolean, walkCache: SessionAttributesCache): Promise<SessionData | null> {
+	let before: SessionVersion | undefined;
+	try { before = await sessionVersion(filePath, await statSessionFile(filePath)); } catch { /* processSessionFile reports the failure */ }
+	const data = await processSessionFileAtVersion(filePath, verbose, before);
+	if (!data || data.repositoryResolved || (data.viewAttributesResolved && data.viewActivityMs === before?.activityMs)) { return data; }
+	const repository = await resolveSessionRepository(getEcosystems(), filePath, walkCache);
+	if (repository === undefined) { return data; }
+	const resolved: SessionData = { ...data, ...(repository ? { repository } : {}), repositoryResolved: true };
+	try {
+		const after = await sessionVersion(filePath, await statSessionFile(filePath));
+		if (before && sameSessionVersion(before, after)) {
+			const stamp = sessionCacheStamp(before);
+			setCached(filePath, stamp.mtimeMs, stamp.size, resolved);
+		}
+	} catch {
+		// Not cacheable (file vanished): still return the repository for this run.
+	}
+	return resolved;
+}
+
+/**
  * The view parse for a session modified since `enrichSince` (or always, without it), else the
- * lean parse. The lean parse can come back from the session cache still carrying view attributes
- * from an earlier enrichment; `stripOlder` returns it without them, so what an out-of-window
- * session contributes does not depend on which commands ran before.
+ * lean parse plus its repository. That can come back from the session cache still carrying view
+ * attributes from an earlier enrichment; `stripOlder` returns it without them (keeping the
+ * repository), so what an out-of-window session contributes does not depend on which commands
+ * ran before.
  */
 async function processSessionFileWithinWindow(filePath: string, verbose: boolean, enrichSince: Date | undefined, walkCache: SessionAttributesCache, stripOlder = false): Promise<SessionData | null> {
 	if (enrichSince) {
 		let modified: Date | undefined;
 		try { modified = (await statSessionFile(filePath)).mtime; } catch { /* processSessionFile reports it */ }
 		if (!modified || !(await isSessionActiveSince(createSessionActivityLookup(filePath), modified, enrichSince))) {
-			const lean = await processSessionFile(filePath, verbose);
-			return lean && stripOlder ? withoutViewAttributes(lean) : lean;
+			const lean = await processSessionFileWithRepository(filePath, verbose, walkCache);
+			if (!lean || !stripOlder) { return lean; }
+			return { ...withoutViewAttributes(lean), ...(lean.repository ? { repository: lean.repository } : {}) };
 		}
 	}
 	return processSessionFileForViews(filePath, verbose, walkCache);

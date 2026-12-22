@@ -198,6 +198,38 @@ export interface SessionAttributes {
 	title?: string;
 }
 
+async function adapterAttributes(eco: IEcosystemAdapter, sessionFile: string, cache: SessionAttributesCache | undefined): Promise<SessionAttributes> {
+	const meta = await eco.getMeta(sessionFile);
+	const repository = meta.repository || (meta.workspacePath ? await folderRemote(meta.workspacePath, cache) : undefined);
+	return { repository: repository ?? '', ...(meta.title ? { title: meta.title } : {}) };
+}
+
+/**
+ * workspaceStorage first, then an adapter that discovers this file without handling it
+ * (e.g. a Copilot CLI events.jsonl next to its workspace.yaml) — the extension's order.
+ */
+async function fileWorkspaceFolder(ecosystems: IEcosystemAdapter[], sessionFile: string, cache: SessionAttributesCache | undefined): Promise<string | undefined> {
+	return resolveWorkspaceFolderWithFallback(sessionFile, cache?.workspaceFolders ?? new Map())
+		?? await findWorkspacePathForDiscoveredPath(ecosystems, sessionFile);
+}
+
+/**
+ * Only the repository of a session, by the same precedence as {@link resolveSessionAttributes},
+ * for callers that do not need the title: a file whose workspace is known is not read at all.
+ * `''` when none was found, `undefined` when the session could not be read.
+ */
+export async function resolveSessionRepository(ecosystems: IEcosystemAdapter[], sessionFile: string, cache?: SessionAttributesCache): Promise<string | undefined> {
+	try {
+		const eco = ecosystems.find(e => e.handles(sessionFile));
+		if (eco) { return (await adapterAttributes(eco, sessionFile, cache)).repository; }
+		const workspace = await fileWorkspaceFolder(ecosystems, sessionFile, cache);
+		if (workspace) { return (await folderRemote(workspace, cache)) ?? ''; }
+		return (await resolveSessionAttributes(ecosystems, sessionFile, undefined, cache))?.repository;
+	} catch {
+		return undefined;
+	}
+}
+
 /**
  * The repository and title of a session file, for hosts without the extension's analyzer (the
  * CLI, and the desktop app through it). The repository follows the extension analyzer's
@@ -210,17 +242,10 @@ export interface SessionAttributes {
 export async function resolveSessionAttributes(ecosystems: IEcosystemAdapter[], sessionFile: string, content?: string, cache?: SessionAttributesCache): Promise<SessionAttributes | undefined> {
 	try {
 		const eco = ecosystems.find(e => e.handles(sessionFile));
-		if (eco) {
-			const meta = await eco.getMeta(sessionFile);
-			const repository = meta.repository || (meta.workspacePath ? await folderRemote(meta.workspacePath, cache) : undefined);
-			return { repository: repository ?? '', ...(meta.title ? { title: meta.title } : {}) };
-		}
+		if (eco) { return await adapterAttributes(eco, sessionFile, cache); }
 		const fileContent = content ?? await fs.promises.readFile(sessionFile, 'utf8');
 		const { refs, title } = await scanSessionContent(fileContent, undefined, sessionFile);
-		// workspaceStorage first, then an adapter that discovers this file without handling it
-		// (e.g. a Copilot CLI events.jsonl next to its workspace.yaml) — the extension's order.
-		const workspace = resolveWorkspaceFolderWithFallback(sessionFile, cache?.workspaceFolders ?? new Map())
-			?? await findWorkspacePathForDiscoveredPath(ecosystems, sessionFile);
+		const workspace = await fileWorkspaceFolder(ecosystems, sessionFile, cache);
 		// The same rule as extractWorkspaceRepository(): the workspace's own remote when known.
 		const repository = workspace ? await folderRemote(workspace, cache) : await extractWorkspaceRepository(refs);
 		return { repository: repository ?? '', ...(title ? { title } : {}) };
