@@ -3,7 +3,6 @@
  * and per-account budgets. The REST calls are in `githubPrService.ts` and `githubAccountBudgets.ts`.
  */
 import * as vscode from 'vscode';
-import type { DetailedStats } from '../../../src/types';
 import copilotPlansData from '../copilotPlans.json';
 import { type AccountBudget, fetchAllAccountBudgets, withKnownSession } from '../githubAccountBudgets';
 import { getConfiguredGitHubEnterpriseUri, getGitHubAuthProviderId } from '../githubApiConfig';
@@ -20,16 +19,16 @@ import type { ServerMemoriesService } from './serverMemoriesService';
 import type { GitHubActivityService } from './githubActivityService';
 import type { StatusBarPresenter } from './statusBarPresenter';
 import type { UsageAnalysisPanel } from '../panels/usageAnalysisPanel';
+import type { StatsStore } from './statsStore';
 
 /** What {@link GitHubAccountService} needs from the extension; `CopilotTokenTracker` provides it. */
 export interface GitHubAccountServiceHost {
+	readonly stats: Pick<StatsStore, 'detailed'>;
 	/** The open panel of each view. */
 	readonly panels: Pick<PanelSlots, 'diagnostics'>;
 	readonly statusBar: Pick<StatusBarPresenter, 'buildTooltipMarkdown' | 'statusBarItem' | 'updateStatusBarBackgroundColor'>;
 	readonly context: vscode.ExtensionContext;
 	readonly usageAnalysisPanel: Pick<UsageAnalysisPanel, '_buildCopilotApiBalance' | 'analysisMessageReplay'>;
-	/** The computed-stat caches, readable only while they are still current. */
-	readonly currentDetailedStats: DetailedStats | undefined;
 	/** Copilot's server-side memories of the workspace's repository. */
 	readonly serverMemories: Pick<ServerMemoriesService, 'invalidateServerMemoriesCache'>;
 	log(message: string): void;
@@ -495,7 +494,7 @@ export class GitHubAccountService {
 		// (via captureQuotaEntitlement). The status bar tooltip flyout is only rebuilt
 		// during token refreshes, so refresh it now so the freshly-fetched budget shows
 		// up immediately after sign-in instead of only on the next 5-minute refresh.
-		if (this.host.currentDetailedStats) {
+		if (this.host.stats.detailed) {
 		this.refreshBudgetDependentUi();
 	}
 	}
@@ -613,7 +612,7 @@ export class GitHubAccountService {
 	 *  right after GitHub sign-in — is reflected without waiting for the next refresh.
 	 *  No-op until the first stats computation has produced a tooltip to update. */
 	private refreshBudgetDependentUi(): void {
-		const stats = this.host.currentDetailedStats;
+		const stats = this.host.stats.detailed;
 		if (!stats) { return; }
 		this.host.statusBar.updateStatusBarBackgroundColor(stats);
 		this.host.statusBar.statusBarItem.tooltip = this.host.statusBar.buildTooltipMarkdown(stats);

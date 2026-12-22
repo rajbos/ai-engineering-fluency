@@ -113,8 +113,8 @@ load) alongside `curationAnalysis`. The underlying scan is a synchronous
 `readdirSync`/`statSync` walk, so `computeMemoryFilesAnalysis()` throttles it
 to at most once per `MEMORY_FILES_SCAN_TTL_MS` (5 minutes) via the pure
 `isMemoryFilesScanFresh()` helper, reusing the cached result across recomputes
-in between; an explicit Usage Analysis refresh or `clearCache()` resets the
-scan timestamp so the user always gets current data on demand. The two
+in between; an explicit Usage Analysis refresh or `clearCache()` drops the
+held result so the user always gets current data on demand. The two
 webview payload builders never send the full `MemoryFilesAnalysis` (which
 carries every file's absolute path and session ID) — `toMemoryFilesAnalysisView()`
 projects it down to a compact `MemoryFilesAnalysisView` (counts/rollup scalars

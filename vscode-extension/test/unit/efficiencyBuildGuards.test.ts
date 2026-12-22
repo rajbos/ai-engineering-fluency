@@ -288,30 +288,24 @@ test('wiring: every computed-stat cache is stamped with the generation its build
 	// Captured before the first await, never re-read at the write — re-reading would stamp a
 	// pre-clear result with the *post*-clear generation and make it look current.
 	for (const marker of [
-		'this._statsGeneration.detailed = originGeneration;',
-		'this._statsGeneration.daily = startedAtGeneration;',
-		'this._statsGeneration.fullDaily = startedAtGeneration;',
-		'this._statsGeneration.usage = startedAtGeneration;',
-		'this._statsGeneration.sessionInputs = sample.generation;',
+		"this.stats.record('detailed', stats, originGeneration);",
+		"this.stats.record('daily', dailyStats, startedAtGeneration);",
+		"this.stats.record('fullDaily', stats, startedAtGeneration)",
+		"this.stats.record('usage', stats, startedAtGeneration)",
+		"this.stats.record('sessionSample', { inputs, sources }, startedAtGeneration);",
 	]) {
 		assert.ok(EXTENSION_SRC.includes(marker), `missing generation stamp: ${marker}`);
 	}
 	// The Efficiency session sample is stamped through setEfficiencySessionSample(), so its three
 	// producers (the Efficiency walk, the full-year walk, the refresh's merge) must each hand it
 	// their own capture rather than the live generation.
-	assert.equal(
-		EXTENSION_SRC.split('generation: startedAtGeneration }').length - 1,
-		2,
-		'the Efficiency walk and the full-year walk must stamp the sample with their pre-await capture',
-	);
-	assert.ok(
-		EXTENSION_SRC.includes('{ sources, generation: originGeneration }'),
-		'the refresh merge must stamp the spliced sample with its rows\' origin generation',
-	);
-	assert.ok(
-		!/generation: this\._cacheGeneration/.test(EXTENSION_SRC),
-		'the session sample must never be stamped with the generation read at write time',
-	);
+	for (const producer of [
+		'this.setEfficiencySessionSample(sources, startedAtGeneration)',
+		'this.setFullDailyStats(result, startedAtGeneration, sampleSources);',
+		'this.setFullDailyStats(merged, originGeneration, sources);',
+	]) {
+		assert.ok(EXTENSION_SRC.includes(producer), `missing sample producer: ${producer}`);
+	}
 	// Nine captures: the six producers of a stamped cache, loadAnalysisStatsInBackground() (which
 	// stamps nothing but posts its walk's result straight to the panel and so needs the same
 	// capture to gate on), and showDetails()/showEnvironmental() (which gate whether a failed
@@ -327,7 +321,7 @@ test('wiring: every computed-stat cache is stamped with the generation its build
 	// effect when a particular calculation happens to start. calculateUsageAnalysisStats() can be
 	// handed preloaded entries that predate a clear, so it prefers the caller's origin generation.
 	assert.ok(
-		EXTENSION_SRC.includes('const startedAtGeneration = originGeneration ?? this._cacheGeneration;'),
+		EXTENSION_SRC.includes('const startedAtGeneration = originGeneration ?? this.stats.generation;'),
 		'calculateUsageAnalysisStats() must stamp with the caller-supplied origin generation when it has one',
 	);
 	assert.ok(
@@ -336,14 +330,9 @@ test('wiring: every computed-stat cache is stamped with the generation its build
 		'_runRefreshCore() must pass its pre-preload generation down both paths that consume preloaded',
 	);
 	// A *producer* must never stamp its result with the generation read at write time — that is
-	// the bug this whole scheme exists for. refreshAnalysisPanel() is the one legitimate use of
-	// that shape and is excluded: it is not recording a computed result, it is carrying an
-	// already-current stamp across its own deliberate bump (see the scoped-invalidation test).
-	const refreshAt = EXTENSION_SRC.indexOf('private async refreshAnalysisPanel()');
-	const withoutScopedBump = EXTENSION_SRC.slice(0, refreshAt)
-		+ EXTENSION_SRC.slice(EXTENSION_SRC.indexOf('\n\tprivate ', refreshAt + 1));
+	// the bug this whole scheme exists for.
 	assert.ok(
-		!/_statsGeneration\.\w+ = this\._cacheGeneration/.test(withoutScopedBump),
+		!/\.record\([^;]*this\.stats\.generation/.test(EXTENSION_SRC),
 		'a cache must never be stamped with the generation read at write time — that is the bug',
 	);
 });
@@ -366,7 +355,7 @@ test('wiring: a refresh renews the Efficiency session sample instead of retiring
 		'_runRefreshCore() must pass its discovered file list into the publication',
 	);
 	assert.ok(
-		EXTENSION_SRC.includes('this.setFullDailyStats(merged, sources ? { sources, generation: originGeneration } : undefined);'),
+		EXTENSION_SRC.includes('this.setFullDailyStats(merged, originGeneration, sources);'),
 		'mergeIntoFullDailyStats() must pass the spliced sample on to setFullDailyStats()',
 	);
 });
@@ -374,11 +363,11 @@ test('wiring: a refresh renews the Efficiency session sample instead of retiring
 test('wiring: the full-year walk renews the Efficiency session sample from the files it read', () => {
 	const walk = methodBody('private async calculateDailyStats(');
 	assert.ok(
-		walk.includes('this.setFullDailyStats(result, sample);'),
+		walk.includes('this.setFullDailyStats(result, startedAtGeneration, sampleSources);'),
 		'calculateDailyStats() must hand setFullDailyStats() the session sample it just read',
 	);
 	assert.ok(
-		/const sample = sampleCutoffMs >= cutoffMs && walked\s*\?\s*\{ sources: dailyResults\.filter\(/.test(walk),
+		/const sampleSources = sampleCutoffMs >= cutoffMs && walked\s*\?\s*dailyResults\.filter\(/.test(walk),
 		'the full-year walk must build the sample from its own results whenever it reaches back far enough',
 	);
 	// Two producers of full-year stats, both renewing the sample. A new caller that passes no
@@ -392,7 +381,7 @@ test('wiring: the full-year walk renews the Efficiency session sample from the f
 
 test('wiring: the full-year merge is handed its input\'s origin generation, not the live one', () => {
 	// The guard is only a guard if the caller passes the generation its *rows* came from. Passing
-	// this._cacheGeneration would make the check trivially true at every call and restore exactly
+	// this.stats.generation would make the check trivially true at every call and restore exactly
 	// the bug: a pre-clear refresh splicing its rows into a post-clear, current-stamped year.
 	assert.ok(
 		EXTENSION_SRC.includes('private mergeIntoFullDailyStats(\n\t\tdailyStats: DailyTokenStats[], originGeneration: number,'),
@@ -409,30 +398,9 @@ test('wiring: the full-year merge is handed its input\'s origin generation, not 
 		'no third caller may merge without an origin generation',
 	);
 	assert.ok(
-		!/mergeIntoFullDailyStats\([^)]*this\._cacheGeneration/.test(EXTENSION_SRC),
+		!/mergeIntoFullDailyStats\([^)]*this\.stats\.generation/.test(EXTENSION_SRC),
 		'a caller must never re-read the live generation as its input\'s origin — that is the bug',
 	);
-});
-
-test('wiring: every computed-stat cache is reachable only through a generation-guarded accessor', () => {
-	for (const [accessor, key, field] of [
-		['currentDetailedStats', 'detailed', 'lastDetailedStats'],
-		['currentDailyStats', 'daily', 'lastDailyStats'],
-		['currentFullDailyStats', 'fullDaily', 'lastFullDailyStats'],
-		['currentUsageAnalysisStats', 'usage', 'lastUsageAnalysisStats'],
-		['currentEfficiencySessionInputs', 'sessionInputs', 'lastEfficiencySessionInputs'],
-	]) {
-		assert.ok(
-			EXTENSION_SRC.includes(`private get ${accessor}()`),
-			`missing generation-aware accessor: ${accessor}`,
-		);
-		assert.ok(
-			EXTENSION_SRC.includes(
-				`return isComputedStatsCurrent(this._statsGeneration.${key}, this._cacheGeneration) ? this.${field} : undefined;`,
-			),
-			`${accessor} must return undefined once its stamp is no longer current`,
-		);
-	}
 });
 
 test('wiring: the Efficiency sink and build queue use the tested helpers', () => {
@@ -451,7 +419,7 @@ test('wiring: the Efficiency sink and build queue use the tested helpers', () =>
 	// has not started yet (and will therefore read the live generation) from one already running —
 	// and so the running one's own capture is recorded for as long as it runs.
 	assert.ok(
-		/const \{ result, chain \} = chainBuild\(this\._efficiencyBuildChain, async \(\) => \{\s*this\._efficiencyBuildsQueued--;\s*const generation = this\._cacheGeneration;\s*this\._efficiencyBuildRunningFor = generation;\s*try \{ return await build\(generation\); \}/
+		/const \{ result, chain \} = chainBuild\(this\._efficiencyBuildChain, async \(\) => \{\s*this\._efficiencyBuildsQueued--;\s*const generation = this\.stats\.generation;\s*this\._efficiencyBuildRunningFor = generation;\s*try \{ return await build\(generation\); \}/
 			.test(EXTENSION_SRC),
 		'runEfficiencyBuild() must delegate to the tested serialization helper',
 	);
@@ -468,28 +436,6 @@ test('wiring: the Efficiency sink and build queue use the tested helpers', () =>
 		EXTENSION_SRC.includes('this._efficiencyBuildChain = chain;\n\t\treturn result;'),
 		'the queue must advance on the failure-absorbing chain, not on the caller-facing result',
 	);
-});
-
-test('wiring: the raw computed-stat fields are never read outside their accessors', () => {
-	// The accessors are only a guarantee if nothing bypasses them. Every surviving mention of a
-	// raw field must be an assignment to it or the single read inside its own accessor — anything
-	// else is a consumer silently opted out of the generation check, which is how this guard was
-	// half-applied the first time.
-	for (const field of [
-		'lastDetailedStats', 'lastDailyStats', 'lastFullDailyStats',
-		'lastUsageAnalysisStats', 'lastEfficiencySessionInputs',
-	]) {
-		const offenders = EXTENSION_SRC.split('\n')
-			.map((line, i) => ({ line: line.trim(), no: i + 1 }))
-			.filter(({ line }) => line.includes(`this.${field}`))
-			.filter(({ line }) => !new RegExp(`this\\.${field}\\s*=`).test(line))
-			.filter(({ line }) => !line.startsWith('*') && !line.startsWith('//'))
-			.filter(({ line }) => !line.includes('isComputedStatsCurrent('));
-		assert.deepEqual(
-			offenders, [],
-			`${field} is read directly instead of through its generation-aware accessor`,
-		);
-	}
 });
 
 test('wiring: the Efficiency cold path announces the daily phase after its walk, never before', () => {
@@ -516,7 +462,7 @@ test('wiring: clearing the cache rebuilds an open Efficiency panel', () => {
 	// one, and showEfficiency() returns early for an already-open panel — so without this the view
 	// keeps showing pre-clear numbers until the user clicks Refresh.
 	const body = EXTENSION_SRC.slice(EXTENSION_SRC.indexOf('public async clearCache()'));
-	const clear = body.slice(0, body.indexOf('\n\tpublic async resetInsightsState('));
+	const clear = body.slice(0, body.indexOf('\n\t}\n'));
 	assert.ok(
 		/if \(this\.panels\.efficiency\) \{[\s\S]*?this\.requestEfficiencyRebuild\(\);/.test(clear),
 		'clearCache() must rebuild an open Efficiency panel',
@@ -538,13 +484,13 @@ test('wiring: a cache invalidation queues at most one automatic Efficiency rebui
 	assert.ok(
 		EXTENSION_SRC.includes('const plan = planEfficiencyRebuild(')
 		&& EXTENSION_SRC.includes("if (plan === 'already-requested') { return; }")
-		&& EXTENSION_SRC.includes('this._efficiencyRebuildRequestedFor = this._cacheGeneration;'),
+		&& EXTENSION_SRC.includes('this._efficiencyRebuildRequestedFor = this.stats.generation;'),
 		'it must record the generation it requested for, so a second caller at the same generation no-ops',
 	);
 	// The queued-build arm must mark the invalidation answered too, or the *next* caller at this
 	// same generation walks straight past 'already-requested' and queues the second walk anyway.
 	assert.ok(
-		EXTENSION_SRC.indexOf('this._efficiencyRebuildRequestedFor = this._cacheGeneration;')
+		EXTENSION_SRC.indexOf('this._efficiencyRebuildRequestedFor = this.stats.generation;')
 		< EXTENSION_SRC.indexOf("if (plan === 'coalesce-onto-queued') {"),
 		'the requested-for stamp must be recorded before the coalescing arm returns',
 	);
@@ -598,51 +544,10 @@ test('wiring: a Usage Analysis refresh does not invalidate the daily or full-yea
 	const body = EXTENSION_SRC.slice(EXTENSION_SRC.indexOf('private async refreshAnalysisPanel()'));
 	const refresh = body.slice(0, body.indexOf('\n\tprivate ', 1));
 
-	assert.ok(refresh.includes('this._cacheGeneration++;'), 'the bump itself must stay — recordEfficiencyPayload() keys on it');
-
-	for (const key of ['detailed', 'daily', 'fullDaily']) {
-		assert.ok(
-			refresh.includes(`isComputedStatsCurrent(this._statsGeneration.${key}, this._cacheGeneration)`),
-			`refreshAnalysisPanel() must record whether ${key} was current before the bump`,
-		);
-		assert.ok(
-			refresh.includes(`this._statsGeneration.${key} = this._cacheGeneration;`),
-			`refreshAnalysisPanel() must carry a current ${key} stamp across the bump`,
-		);
-	}
-
-	// Order matters: both reads must precede the bump, or they compare against the new value
-	// and every cache looks stale regardless.
-	const bumpAt = refresh.indexOf('this._cacheGeneration++;');
-	const lastRead = Math.max(
-		refresh.indexOf('const detailedWasCurrent'),
-		refresh.indexOf('const dailyWasCurrent'),
-		refresh.indexOf('const fullDailyWasCurrent'),
+	assert.ok(
+		refresh.includes("this.stats.invalidateExcept(['detailed', 'daily', 'fullDaily']);"),
+		'refreshAnalysisPanel() must invalidate, keeping exactly the detailed, daily and full-year stats',
 	);
-	assert.ok(lastRead !== -1 && lastRead < bumpAt, 'the was-current reads must be taken before the bump');
-});
-
-test('wiring: an explicit refresh always re-scans memory files, even within the TTL', () => {
-	// computeMemoryFilesAnalysis() throttles its filesystem walk to once per
-	// MEMORY_FILES_SCAN_TTL_MS and reuses the cached result in between — but a user who presses
-	// Refresh (or clears the cache) is explicitly asking for current data, so both paths must
-	// reset the scan timestamp rather than silently serving a within-TTL result that ignores
-	// files added or deleted since the last scan.
-	for (const [fnSignature, label] of [
-		['private async refreshAnalysisPanel()', 'refreshAnalysisPanel()'],
-		['public async clearCache()', 'clearCache()'],
-	] as const) {
-		const body = EXTENSION_SRC.slice(EXTENSION_SRC.indexOf(fnSignature));
-		const nextPrivate = body.indexOf('\n\tprivate ', 1);
-		const nextPublic = body.indexOf('\n\tpublic ', 1);
-		const candidates = [nextPrivate, nextPublic].filter(i => i !== -1);
-		const end = candidates.length > 0 ? Math.min(...candidates) : body.length;
-		const fn = body.slice(0, end);
-		assert.ok(
-			fn.includes('this._memoryFilesAnalysisScannedAt = undefined;'),
-			`${label} must reset _memoryFilesAnalysisScannedAt so the next recompute forces a fresh memory-files scan`,
-		);
-	}
 });
 
 // ---------------------------------------------------------------------------
@@ -863,11 +768,11 @@ test('wiring: a refresh superseded by a clear publishes nothing at all', () => {
 		assert.ok(core.indexOf(panel) < core.indexOf('await '), `${panel} must be published before the first await`);
 	}
 	// The detailed stats must be recorded before the analysis payload is built: it reads
-	// monthBillingGroupCosts through currentDetailedStats, which is empty until the stamp lands.
+	// monthBillingGroupCosts through stats.detailed, which is empty until the stamp lands.
 	assert.ok(
 		core.indexOf('this.recordDetailedStats(detailedStats, startedAtGeneration);')
 		< core.indexOf('await this.updateAnalysisPanelIfOpen('),
-		'recordDetailedStats() must run before the panels that read currentDetailedStats',
+		'recordDetailedStats() must run before the panels that read stats.detailed',
 	);
 	// _hasCompletedRealRefresh in particular: it tells renderInstantStatsFromCache() that verified
 	// data has already been published, so a discarded run must never set it.
@@ -890,7 +795,7 @@ test('wiring: a helper that publishes after its own await checks the generation 
 	// time the caller re-checks. Each such helper asks mayPublishAt() immediately before publishing.
 	assert.ok(
 		EXTENSION_SRC.includes('private mayPublishAt(originGeneration: number | undefined): boolean {')
-		&& EXTENSION_SRC.includes('return originGeneration === undefined || isComputedStatsCurrent(originGeneration, this._cacheGeneration);'),
+		&& EXTENSION_SRC.includes('return originGeneration === undefined || this.stats.isCurrent(originGeneration);'),
 		'the inner guard must defer to the tested generation predicate, and stay inert for callers outside a refresh',
 	);
 	for (const [entry, awaited, publication] of [
@@ -976,14 +881,14 @@ test('wiring: a superseded walk stops narrating its progress too', () => {
 test('wiring: the background Usage Analysis load gates its own post', () => {
 	// loadAnalysisStatsInBackground() is the fourth helper of the same shape: it awaits the
 	// usage-analysis walk and then posts updateStats straight to the panel. The stamp on
-	// lastUsageAnalysisStats makes currentUsageAnalysisStats reject the cached result but does
+	// the usage stats makes stats.usage reject the cached result but does
 	// nothing to stop *this* result reaching the view, so a clear landing during the walk could
 	// land this post after the clear's replacement refresh and overwrite it.
 	const body = EXTENSION_SRC.slice(EXTENSION_SRC.indexOf('private async loadAnalysisStatsInBackground('));
 	const fn = body.slice(0, body.indexOf('\n\tprivate postUsageLoadingProgress('));
 	assert.ok(fn.length > 0, 'loadAnalysisStatsInBackground() must be findable for this assertion');
 
-	const captureAt = fn.indexOf('const startedAtGeneration = this._cacheGeneration;');
+	const captureAt = fn.indexOf('const startedAtGeneration = this.stats.generation;');
 	assert.ok(captureAt !== -1, 'it must capture the generation its inputs belong to');
 	const awaitAt = fn.indexOf('await this.calculateUsageAnalysisStats(true, undefined, startedAtGeneration);');
 	assert.ok(
@@ -1027,7 +932,7 @@ test('wiring: a caller does not re-refresh when the run it waited for already co
 	const body = EXTENSION_SRC.slice(EXTENSION_SRC.indexOf('public async updateTokenStats('));
 	const fn = body.slice(0, body.indexOf('\n\t/**\n\t * Seeds a preload queue'));
 	assert.ok(
-		fn.includes('if (settled !== undefined && this._lastPublishedRefreshGeneration === this._cacheGeneration) {')
+		fn.includes('if (settled !== undefined && this._lastPublishedRefreshGeneration === this.stats.generation) {')
 		&& fn.includes('return settled;'),
 		'a waiter must reuse the completed run\'s result when that run ended up covering its generation',
 	);
@@ -1047,8 +952,8 @@ test('wiring: a caller does not re-refresh when the run it waited for already co
 test('wiring: the superseded-run gate reuses the tested generation predicate', () => {
 	assert.ok(
 		EXTENSION_SRC.includes('private isRefreshSuperseded(startedAtGeneration: number): boolean {')
-		&& EXTENSION_SRC.includes('if (isComputedStatsCurrent(startedAtGeneration, this._cacheGeneration)) { return false; }'),
-		'isRefreshSuperseded() must decide with isComputedStatsCurrent(), not an ad-hoc comparison',
+		&& EXTENSION_SRC.includes('if (this.stats.isCurrent(startedAtGeneration)) { return false; }'),
+		'isRefreshSuperseded() must decide with stats.isCurrent(), not an ad-hoc comparison',
 	);
 });
 
@@ -1070,7 +975,7 @@ test('wiring: the instant paint checks the live generation before publishing', (
 	// own refresh may not have published yet, so that flag can still be false here.
 	assert.ok(
 		EXTENSION_SRC.includes('private canPublishInstantPaint(startedAtGeneration: number): boolean {')
-		&& /canPublishInstantPaint[\s\S]{0,400}?isComputedStatsCurrent\(startedAtGeneration, this\._cacheGeneration\)/.test(EXTENSION_SRC),
+		&& /canPublishInstantPaint[\s\S]{0,400}?this\.stats\.isCurrent\(startedAtGeneration\)/.test(EXTENSION_SRC),
 		'canPublishInstantPaint() must test the generation, not only _hasCompletedRealRefresh',
 	);
 });
@@ -1080,7 +985,7 @@ test('wiring: a caller past a cache clear does not coalesce onto a run that will
 	const fn = body.slice(0, body.indexOf('\n\t/**\n\t * Seeds a preload queue'));
 
 	assert.ok(
-		fn.includes('if (this._updateTokenStatsInFlightGeneration === this._cacheGeneration) {'),
+		fn.includes('if (this._updateTokenStatsInFlightGeneration === this.stats.generation) {'),
 		'coalescing must be conditional on the in-flight run belonging to the caller\'s generation',
 	);
 	assert.ok(
@@ -1115,7 +1020,7 @@ test('wiring: the in-flight generation tracks the capture that governs the disca
 		'_runRefreshCore() must capture through beginRefreshGeneration()',
 	);
 	assert.ok(
-		/private beginRefreshGeneration\(\): number \{\s*this\._updateTokenStatsInFlightGeneration = this\._cacheGeneration;\s*return this\._cacheGeneration;/
+		/private beginRefreshGeneration\(\): number \{\s*this\._updateTokenStatsInFlightGeneration = this\.stats\.generation;\s*return this\.stats\.generation;/
 			.test(EXTENSION_SRC),
 		'beginRefreshGeneration() must publish its capture as the in-flight run\'s generation',
 	);
@@ -1134,7 +1039,7 @@ test('wiring: the Efficiency build threads its origin generation into both later
 		'the Efficiency session-input walk must stamp with the build\'s origin generation',
 	);
 	assert.equal(
-		EXTENSION_SRC.split('const startedAtGeneration = originGeneration ?? this._cacheGeneration;').length - 1,
+		EXTENSION_SRC.split('const startedAtGeneration = originGeneration ?? this.stats.generation;').length - 1,
 		2,
 		'both walks must prefer a caller-supplied origin generation over their own start',
 	);

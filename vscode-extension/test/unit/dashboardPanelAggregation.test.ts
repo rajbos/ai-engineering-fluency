@@ -1,6 +1,7 @@
 import test from 'node:test';
 import * as assert from 'node:assert/strict';
 import { DashboardPanel, type DashboardPanelHost } from '../../src/panels/dashboardPanel';
+import { StatsStore } from '../../src/services/statsStore';
 
 function createPanel(entities: unknown[]): DashboardPanel {
 	const host = {
@@ -12,8 +13,7 @@ function createPanel(entities: unknown[]): DashboardPanel {
 		calculateEstimatedCost: () => 1.5,
 		calculateMaturityScores: async () => ({ overallStage: 3, overallLabel: 'Local', categories: [{ category: 'Tools', icon: 'T', stage: 3, tips: [] }] }),
 		periodStats: { calculateDetailedStats: async () => ({ dailyStats: [] }) },
-		_cacheGeneration: 0,
-		_statsGeneration: {},
+		stats: new StatsStore(),
 		log: () => {},
 		warn: () => {},
 	};

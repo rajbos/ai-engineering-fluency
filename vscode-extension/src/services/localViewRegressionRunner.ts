@@ -5,14 +5,10 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import type { EfficiencySessionInput } from '../../../src/efficiencyAnalysis';
 import type { SessionDiscovery } from '../../../src/sessionDiscovery';
 import type {
 	AgenticTrendPoint,
-	DailyTokenStats,
-	DetailedStats,
 	UsageAnalysisPeriod,
-	UsageAnalysisStats,
 } from '../../../src/types';
 import { normalizePathForDedup as _normalizePathForDedup } from '../../../src/workspaceHelpers';
 import type { CacheManager } from '../cacheManager';
@@ -41,6 +37,7 @@ import type { DiagnosticsPanel } from '../panels/diagnosticsPanel';
 import type { UsageStatsService } from './usageStatsService';
 import type { PeriodStatsService } from './periodStatsService';
 import type { StatsRefresher } from './statsRefresher';
+import type { StatsStore } from './statsStore';
 
 type LocalViewRegressionProbeResult = {
   pass: boolean;
@@ -61,24 +58,15 @@ type LocalViewRegressionCase = {
 
 /** What {@link LocalViewRegressionRunner} needs from the extension; `CopilotTokenTracker` provides it. */
 export interface LocalViewRegressionRunnerHost {
+	readonly stats: Pick<StatsStore, 'daily' | 'invalidate'>;
 	/** The open panel of each view. */
 	readonly panels: Pick<PanelSlots, 'analysis' | 'chart' | 'details' | 'diagnostics' | 'environmental' | 'fluencyLevelViewer' | 'maturity'>;
 	readonly cacheManager: CacheManager;
 	readonly sessionDiscovery: SessionDiscovery;
 	readonly extensionUri: vscode.Uri;
 	readonly context: vscode.ExtensionContext;
-	/** Memoized per-session efficiency inputs; cleared wherever the daily/usage stat caches are. */
-	lastEfficiencySessionInputs: EfficiencySessionInput[] | undefined;
 	readonly efficiencyPanel: Pick<EfficiencyPanel, '_lastEfficiencyViewData'>;
-	/** Bumped whenever the computed stat caches are invalidated; see recordEfficiencyPayload(). */
-	_cacheGeneration: number;
-	readonly currentDailyStats: DailyTokenStats[] | undefined;
 	readonly outputChannel: vscode.OutputChannel;
-	lastDetailedStats: DetailedStats | undefined;
-	lastDailyStats: DailyTokenStats[] | undefined;
-	/** Full-year daily stats (up to 365 days) for the chart Week/Month period views. */
-	lastFullDailyStats: DailyTokenStats[] | undefined;
-	lastUsageAnalysisStats: UsageAnalysisStats | undefined;
 	readonly dashboardPanel: Pick<DashboardPanel, 'lastDashboardData'>;
 	readonly refresher: Pick<StatsRefresher, 'trackFullYearBackfill' | 'updateTokenStats'>;
 	log(message: string): void;
@@ -228,10 +216,8 @@ export class LocalViewRegressionRunner {
 		const previousSampleDir = this.localRegressionSampleDataDir;
 		this.localRegressionSampleDataDir = '';
 		this.host.sessionDiscovery.clearCache();
-		this.host.lastDetailedStats = this.host.lastDailyStats = this.host.lastFullDailyStats = this.host.lastUsageAnalysisStats = undefined;
-		this.host.lastEfficiencySessionInputs = undefined;
+		this.host.stats.invalidate();
 		this.host.efficiencyPanel._lastEfficiencyViewData = undefined;
-		this.host._cacheGeneration++;
 		const results: LocalViewRegressionResult[] = [];
 		let dataSourceLabel = 'local session data';
 		// Populated once setupRegressionSessionFiles() resolves, so the finally block can evict
@@ -276,10 +262,9 @@ export class LocalViewRegressionRunner {
 			if (usedBundledFixtures) {
 				await this.evictRegressionSessionFilesFromCache(regressionSessionFiles);
 			}
-			this.host.lastDetailedStats = this.host.lastDailyStats = this.host.lastFullDailyStats = this.host.lastUsageAnalysisStats = this.host.dashboardPanel.lastDashboardData = undefined;
-			this.host.lastEfficiencySessionInputs = undefined;
+			this.host.stats.invalidate();
+			this.host.dashboardPanel.lastDashboardData = undefined;
 			this.host.efficiencyPanel._lastEfficiencyViewData = undefined;
-			this.host._cacheGeneration++;
 		}
 		await this.reportLocalViewRegressionResults(results, dataSourceLabel);
 	}
@@ -332,7 +317,7 @@ export class LocalViewRegressionRunner {
 	private async computeRegressionStats(dataSourceLabel: string, sessionFiles: string[]): Promise<{ detailedStats: any; dailyStats: any; usageStats: any; maturityData: any; diagnosticReport: string; fluencyLevelData: any; chartTotals: any }> {
 		const detailedStats = await this.host.refresher.updateTokenStats(true);
 		if (!detailedStats) { throw new Error(`Failed to calculate detailed stats from ${dataSourceLabel}.`); }
-		const dailyStats = this.host.currentDailyStats ?? await this.host.refresher.trackFullYearBackfill(this.host.periodStats.calculateDailyStats());
+		const dailyStats = this.host.stats.daily ?? await this.host.refresher.trackFullYearBackfill(this.host.periodStats.calculateDailyStats());
 		const usageStats = await this.host.usageStats.calculateUsageAnalysisStats(false);
 		const maturityData = await this.host.calculateMaturityScores(false);
 		const diagnosticReport = await this.host.diagnosticReport.generateDiagnosticReport();

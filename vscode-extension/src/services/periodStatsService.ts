@@ -49,21 +49,19 @@ import { busy } from '../busy';
 import type { CacheManager } from '../cacheManager';
 import { cloudAgentCreditsForMonth, utcMonthKey, withCloudAgentCost } from '../cloudAgentCredits';
 import { isFullCacheHit } from '../detailsOnlyCache';
-import { type ComputedStatsKey, efficiencySampleCutoffMs, type EfficiencySessionSource, type SessionFilePreload } from '../refreshPolicy';
+import { efficiencySampleCutoffMs, type EfficiencySessionSource, type SessionFilePreload } from '../refreshPolicy';
 import type { GitHubActivityService } from './githubActivityService';
 import { t as l10nT } from '../l10n';
 import type { StatsRefresher } from './statsRefresher';
+import type { StatsStore } from './statsStore';
 
 const l10n = { t: l10nT };
 
 /** What {@link PeriodStatsService} needs from the extension; `CopilotTokenTracker` provides it. */
 export interface PeriodStatsServiceHost {
+	readonly stats: Pick<StatsStore, 'generation'>;
 	readonly cacheManager: CacheManager;
 	readonly sessionDiscovery: SessionDiscovery;
-	/** Bumped whenever the computed stat caches are invalidated; see recordEfficiencyPayload(). */
-	readonly _cacheGeneration: number;
-	/** Per-cache generation stamps: for each computed-stat cache, the `_cacheGeneration` that was in effect when the computation now holding it *began*. */
-	readonly _statsGeneration: Partial<Record<ComputedStatsKey, number>>;
 	readonly modelPricing: { [key: string]: ModelPricing };
 	/** Repository PR statistics and cloud agent sessions, with their on-disk snapshots. */
 	readonly githubActivity: Pick<GitHubActivityService, '_cloudAgentCreditsByMonth' | 'ensureCloudAgentCreditsLoaded'>;
@@ -285,7 +283,7 @@ export class PeriodStatsService {
 	/** Compute daily token stats for up to `daysBack` days, using the same token preference
 	 *  (actualTokens > estimatedTokens) and UTC date assignment as calculateDetailedStats
 	 *  so all chart period views are consistent. Stores the result in
-	 *  `lastFullDailyStats` and returns it. Zero-fill is handled per-period in buildChartData. */
+	 *  the stats store's `fullDaily` and returns it. Zero-fill is handled per-period in buildChartData. */
 	async calculateDailyStats(
 		daysBack = 365,
 		knownSessionFiles?: string[],
@@ -293,7 +291,7 @@ export class PeriodStatsService {
 	): Promise<DailyTokenStats[]> {
 		// Captured before the first await: the result is only as current as the state this walk
 		// started from, so a clearCache() landing mid-walk must leave this stamp behind it.
-		const startedAtGeneration = this.host._cacheGeneration;
+		const startedAtGeneration = this.host.stats.generation;
 		const now = new Date();
 		const cutoffStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysBack);
 		const cutoffStartKey = toLocalDayKey(cutoffStart);
@@ -354,11 +352,10 @@ export class PeriodStatsService {
 		// it renews the sample in the same step instead of leaving the next Efficiency open a second
 		// walk over every session file.
 		const sampleCutoffMs = efficiencySampleCutoffMs(now);
-		const sample = sampleCutoffMs >= cutoffMs && walked
-			? { sources: dailyResults.filter((r): r is EfficiencySessionSource => !!r && r.mtime >= sampleCutoffMs), generation: startedAtGeneration }
+		const sampleSources = sampleCutoffMs >= cutoffMs && walked
+			? dailyResults.filter((r): r is EfficiencySessionSource => !!r && r.mtime >= sampleCutoffMs)
 			: undefined;
-		this.host.refresher.setFullDailyStats(result, sample);
-		this.host._statsGeneration.fullDaily = startedAtGeneration;
+		this.host.refresher.setFullDailyStats(result, startedAtGeneration, sampleSources);
 		return result;
 	}
 

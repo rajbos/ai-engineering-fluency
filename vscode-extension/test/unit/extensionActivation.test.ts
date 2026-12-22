@@ -185,6 +185,12 @@ test('activates, opens every view through its command, refreshes it, and dispose
 		}
 		registration.dispose();
 
+		// Clear Cache drops every shared number and reads the sessions again.
+		const before = panels[0].posted.length;
+		await commands.get('aiEngineeringFluency.clearCache')?.();
+		assert.ok(output.some(line => line.includes('Token statistics reloaded successfully.')), 'the clear ends in a full reload');
+		assert.ok(panels[0].posted.length > before || panels[0].webview.html.includes('__INITIAL_DETAILS__'), 'Details shows numbers again');
+
 		for (const subscription of [...context.subscriptions].reverse()) { subscription.dispose(); }
 		assert.ok(panels.every(panel => panel.disposed), 'every panel is disposed with the extension');
 		await new Promise(resolve => setTimeout(resolve, 100));

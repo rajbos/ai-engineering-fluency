@@ -77,13 +77,13 @@ test('views that hold data check for it before they fall back to the loader', ()
 		assert.ok(firstAt !== -1 && thenAt !== -1 && firstAt < thenAt, `${message} ${RULE}`);
 	};
 	before(extractBracesBlock(EXTENSION_SRC, 'public async showDetails(): Promise<void> {'),
-		'const stats = this.currentDetailedStats;', 'await this.loadDetailsIntoPanel(panel);',
+		'const stats = this.stats.detailed;', 'await this.loadDetailsIntoPanel(panel);',
 		'Details must render the stats it holds before it considers the loader.');
 	before(extractBracesBlock(EXTENSION_SRC, 'public async showEnvironmental(): Promise<void> {'),
-		'if (this.currentDetailedStats) {', 'void this.loadEnvironmentalIntoPanel(panel);',
+		'if (this.stats.detailed) {', 'void this.loadEnvironmentalIntoPanel(panel);',
 		'Environmental must render the stats it holds before it considers the loader.');
 	before(extractBracesBlock(EXTENSION_SRC, 'public async showUsageAnalysis(): Promise<void> {'),
-		'const usageForOpen = this.currentUsageAnalysisStats;', 'void this.loadAnalysisStatsInBackground(this.panels.analysis);',
+		'const usageForOpen = this.stats.usage;', 'void this.loadAnalysisStatsInBackground(this.panels.analysis);',
 		'Usage Analysis must render the stats it holds before it loads in the background.');
 	// During the first scan the status bar already shows numbers; these two views are built from
 	// the same cached sessions instead of waiting for (or repeating) the scan.
@@ -138,7 +138,7 @@ test('Efficiency marks figures built from the cached sessions, until its own bui
 	const provisional = extractBracesBlock(EXTENSION_SRC, 'private async showProvisionalEfficiency(panel: vscode.WebviewPanel): Promise<void> {');
 	const shownAt = provisional.indexOf('await this.renderEfficiencyData(panel, data, true);');
 	assert.ok(shownAt !== -1 && shownAt < provisional.indexOf('await this.statsLoading.whenSettled(MAX_SCAN_WAIT_MS);'), 'shown as loading first, then wait for the scan, but never forever');
-	assert.ok(provisional.includes('if (this.statsLoading.active) { delete this._statsGeneration.usage; }'), 'after giving up on the scan the full build must not reuse incomplete usage stats');
+	assert.ok(provisional.includes('if (this.statsLoading.active) { this.stats.forget(\'usage\'); }'), 'after giving up on the scan the full build must not reuse incomplete usage stats');
 	const html = EXTENSION_SRC.slice(EXTENSION_SRC.indexOf('private getEfficiencyHtml('));
 	assert.match(html.slice(0, 900), /\.\.\.data,\s*statsLoading,/);
 	const main = fs.readFileSync(path.join(SRC_DIR, 'webview', 'efficiency', 'main.ts'), 'utf8');
@@ -147,7 +147,7 @@ test('Efficiency marks figures built from the cached sessions, until its own bui
 
 test('usage stats from the cached sessions do not outlive the scan', () => {
 	const body = extractBracesBlock(EXTENSION_SRC, 'private async provisionalUsageStats(): Promise<UsageAnalysisStats | undefined> {');
-	assert.ok(body.includes('this.statsLoading.whenSettled().then(() => { delete this._statsGeneration.usage; });'),
+	assert.ok(body.includes('this.statsLoading.whenSettled().then(() => { this.stats.forget(\'usage\'); });'),
 		'otherwise a view opened after the scan reads the incomplete stats as the full result');
 });
 

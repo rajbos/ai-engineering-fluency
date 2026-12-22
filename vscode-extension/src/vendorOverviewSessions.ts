@@ -2,7 +2,7 @@
  * Extension-host side of the Efficiency view's Vendors tab.
  *
  * The Efficiency build already walks every session of its window once, to collect the
- * behavioural inputs it caches (`lastEfficiencySessionInputs`). The vendor overview needs a few
+ * behavioural inputs it caches (the stats store's `sessionSample`). The vendor overview needs a few
  * more fields from those same sessions (repository, workspace folder, model usage), which must
  * not travel in that array: it is posted to the webview as `sessionSamples`, documented as
  * numbers only.

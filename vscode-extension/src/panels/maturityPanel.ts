@@ -3,7 +3,7 @@
  */
 import * as path from 'path';
 import * as vscode from 'vscode';
-import type { AgenticTrendPoint, DetailedStats, UsageAnalysisPeriod } from '../../../src/types';
+import type { AgenticTrendPoint, UsageAnalysisPeriod } from '../../../src/types';
 import { buildFluencyFeedbackIssueUrl } from '../fluencyFeedbackIssue';
 import type { HookManager } from '../hookManager';
 import type { SessionFilePreload } from '../refreshPolicy';
@@ -19,6 +19,7 @@ import type { FluencyLevelViewerPanel } from './fluencyLevelViewerPanel';
 import type { DashboardPanel } from './dashboardPanel';
 import type { UsageAnalysisPanel } from './usageAnalysisPanel';
 import type { PeriodStatsService } from '../services/periodStatsService';
+import type { StatsStore } from '../services/statsStore';
 
 const l10n = { t: l10nT };
 
@@ -31,9 +32,8 @@ function isSharePlatform(value: unknown): value is 'linkedin' | 'bluesky' | 'mas
 
 /** What {@link MaturityPanel} needs from the extension; `CopilotTokenTracker` provides it. */
 export interface MaturityPanelHost extends PanelHost {
+	readonly stats: Pick<StatsStore, 'detailed'>;
 	readonly hookManager: HookManager;
-	/** The computed-stat caches, readable only while they are still current. */
-	readonly currentDetailedStats: DetailedStats | undefined;
 	/** Whether the numbers on show are still being filled in; see statsLoadingState.ts. */
 	readonly statsLoading: StatsLoadingState<SessionFilePreload>;
 	/** Opens each view over sample data and checks what it renders. */
@@ -182,7 +182,7 @@ export class MaturityPanel {
  */
 private async loadShareCardData(): Promise<ShareCardPeriodData[] | undefined> {
 	try {
-		const stats = this.host.currentDetailedStats ?? (await this.host.periodStats.calculateDetailedStats()).stats;
+		const stats = this.host.stats.detailed ?? (await this.host.periodStats.calculateDetailedStats()).stats;
 		return buildShareCardData(stats);
 	} catch (err) {
 		this.host.warn(`Share card data unavailable: ${err}`);

@@ -15,15 +15,13 @@ import type { PanelHost } from './panelHost';
 import { t as l10nT } from '../l10n';
 import type { DashboardPanel } from './dashboardPanel';
 import type { StatsRefresher } from '../services/statsRefresher';
+import type { StatsStore } from '../services/statsStore';
 
 const l10n = { t: l10nT };
 
 /** What {@link DetailsPanel} needs from the extension; `CopilotTokenTracker` provides it. */
 export interface DetailsPanelHost extends PanelHost {
-	/** Bumped whenever the computed stat caches are invalidated; see recordEfficiencyPayload(). */
-	readonly _cacheGeneration: number;
-	/** The computed-stat caches, readable only while they are still current. */
-	readonly currentDetailedStats: DetailedStats | undefined;
+	readonly stats: Pick<StatsStore, 'detailed' | 'generation'>;
 	readonly refresher: Pick<StatsRefresher, '_updateTokenStatsStartedAt' | 'isRefreshSuperseded' | 'updateTokenStats'>;
 	readonly _refreshLoadingPanels: Set<vscode.WebviewPanel>;
 	/** Whether the numbers on show are still being filled in; see statsLoadingState.ts. */
@@ -99,7 +97,7 @@ export class DetailsPanel {
 		this.host.statusBar.statusBarItem.tooltip = l10n.t('statusBar.loadingInPanel');
 		panel.webview.html = this.host.getLoadingHtml(panel.webview, this.host.refresher._updateTokenStatsStartedAt ?? Date.now());
 
-		const startedAtGeneration = this.host._cacheGeneration;
+		const startedAtGeneration = this.host.stats.generation;
 		const stats = await this.host.refresher.updateTokenStats();
 
 		if (this.host.panels.details !== panel) {
@@ -218,7 +216,7 @@ export class DetailsPanel {
 		});
 
 		// Use cached stats if available, otherwise show loading screen while calculating
-		const stats = this.host.currentDetailedStats;
+		const stats = this.host.stats.detailed;
 		if (!stats) {
 			this.host.log('No cached stats — showing loading screen while calculating...');
 			await this.loadDetailsIntoPanel(panel);

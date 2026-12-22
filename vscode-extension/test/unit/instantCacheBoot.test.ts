@@ -27,7 +27,7 @@
  *      instant paint and the cache-seeded queue must deduplicate against.
  *   7. `_runRefreshCore()`'s one-time full-year chart backfill must not run
  *      against an empty `sessionFiles` when real cache-seeded `preloaded`
- *      data exists — calculateDailyStats(365, []) sets `lastFullDailyStats`
+ *      data exists — calculateDailyStats(365, []) sets `stats.fullDaily`
  *      to `[]`, and since an empty array is truthy, showChart() would treat
  *      that as complete data and get stuck showing an empty chart.
  *
@@ -151,9 +151,9 @@ test('startup labels sessions without opening their files on the extension host'
 
 test('a refresh keeps numbers that are already on show instead of replacing them with a percentage', () => {
 	const progress = sliceBetween(EXTENSION_SRC, 'private buildProgressCallback(', 'private getEditorIconForLoader(');
-	assert.ok(progress.includes('percentage !== lastPercentage && !this.currentDetailedStats'));
+	assert.ok(progress.includes('percentage !== lastPercentage && !this.stats.detailed'));
 	const step = extractBracesBlock(EXTENSION_SRC, "private showLoadingTooltipForStep(step: 'discovering' | 'parsing' | 'computing', silent: boolean): void {");
-	assert.ok(step.indexOf('if (!this.currentDetailedStats)') < step.indexOf('this.statusBarItem.tooltip ='), 'the loading tooltip must not replace the numbers tooltip');
+	assert.ok(step.indexOf('if (!this.stats.detailed)') < step.indexOf('this.statusBarItem.tooltip ='), 'the loading tooltip must not replace the numbers tooltip');
 });
 
 test('background scans start after a refresh publishes or fails, and never wait for the insight toast', () => {
@@ -424,7 +424,7 @@ test('the constructor chains the OpenCode DB probe onto _cacheLoadPromise only, 
 test('isDiscoveryUntrustworthyForBackfill() detects the empty-discovery-but-cached-data case (via preloaded OR the raw cache), and lastDiscoveryHadError', () => {
 	const body = extractBracesBlock(EXTENSION_SRC, 'private isDiscoveryUntrustworthyForBackfill(sessionFiles: string[], preloaded: SessionFilePreload[]): boolean {');
 	assert.ok(/return this\.sessionDiscovery\.lastDiscoveryHadError\s*\|\|\s*\(sessionFiles\.length === 0 && \(preloaded\.length > 0 \|\| this\.cacheManager\.cache\.size > 0\)\);/.test(body),
-		'must detect BOTH the "sessionFiles empty but preloaded non-empty" case AND lastDiscoveryHadError — calculateDailyStats(365, sessionFiles) would otherwise store a truncated/incomplete (but truthy) lastFullDailyStats when only one adapter out of several failed');
+		'must detect BOTH the "sessionFiles empty but preloaded non-empty" case AND lastDiscoveryHadError — calculateDailyStats(365, sessionFiles) would otherwise store a truncated/incomplete (but truthy) stats.fullDaily when only one adapter out of several failed');
 
 	// preloaded alone is not enough: it only holds entries within fileLoadCutoffMs (~30 days), far
 	// narrower than this 365-day backfill. A dormant user with real cached data older than that
@@ -455,7 +455,7 @@ test('_runRefreshCore() skips the one-time full-year chart backfill when discove
 	// first refresh would launch a full, unbounded reparse of the entire session history in
 	// parallel with the leader's own preload — defeating the follower miss-budget stampede
 	// protection and the cold-boot cost this PR exists to cut.
-	// `currentFullDailyStats` rather than the raw `lastFullDailyStats`: the field is now read through
+	// `stats.fullDaily`: the field is now read through
 	// a generation-aware accessor, so a set left behind by a build that was already running when the
 	// caches were cleared reads as absent and the backfill runs. The isLeader requirement this test
 	// exists for is unchanged.
@@ -465,8 +465,8 @@ test('_runRefreshCore() skips the one-time full-year chart backfill when discove
 
 test('the refresh starts a full-year backfill only when none has finished, none is running and no open Chart is building one', () => {
 	const body = extractBracesBlock(EXTENSION_SRC, 'private fullYearBackfillWanted(): boolean {');
-	assert.ok(/!this\.currentFullDailyStats/.test(body), 'not again once full-year data exists');
-	// currentFullDailyStats stays empty until a walk finishes: on a cold cache (a release that bumps the
+	assert.ok(/!this\.stats\.fullDaily/.test(body), 'not again once full-year data exists');
+	// stats.fullDaily stays empty until a walk finishes: on a cold cache (a release that bumps the
 	// cache version) every refresh in the meantime used to start one more walk over every session file,
 	// all of them competing with each other and with Wrapped for the analysis workers.
 	assert.ok(/this\._pendingFullYearBackfills\.size === 0/.test(body), 'not while another full-year walk is still running');
@@ -486,7 +486,7 @@ test('renderInstantStatsFromCache() never overwrites a real refresh that already
 	const publishGuard = extractBracesBlock(EXTENSION_SRC, 'private canPublishInstantPaint(startedAtGeneration: number): boolean {');
 	assert.ok(publishGuard.includes('if (this._hasCompletedRealRefresh || this._disposed || this.isSampleDataModeActive()) { return false; }'),
 		'canPublishInstantPaint() must check _hasCompletedRealRefresh, _disposed (dispose() can run during that same await), AND isSampleDataModeActive() (a regression run could start during that same, potentially slow await)');
-	assert.ok(publishGuard.includes('isComputedStatsCurrent(startedAtGeneration, this._cacheGeneration)'),
+	assert.ok(publishGuard.includes('this.stats.isCurrent(startedAtGeneration)'),
 		'canPublishInstantPaint() must also reject a paint the caches were cleared under — _hasCompletedRealRefresh is still false while the clear\'s own refresh is running');
 
 	// The flag must be set as soon as _runRefreshCore()'s own verified result exists — right after
@@ -683,47 +683,22 @@ test('setupRegressionSessionFiles() reports whether it fell back to bundled fixt
 		'must report usedBundledFixtures: true only on the bundled-fixture fallback path');
 });
 
-test('clearCache() waits for in-flight deferred parses before clearing, so a straggler cannot repopulate the cache it just emptied', () => {
-	const body = extractBracesBlock(EXTENSION_SRC, 'public async clearCache(): Promise<void> {');
-
-	const awaitDeferredIndex = body.indexOf('await this.awaitAllDeferredParses();');
-	const clearIndex = body.indexOf('this.cacheManager.clearAllCachedData();');
-	assert.ok(awaitDeferredIndex !== -1 && clearIndex !== -1 && awaitDeferredIndex < clearIndex,
-		'must await every deferred (backgrounded) parse still running from an earlier refresh before clearing — otherwise one finishing after the clear could call setCachedSessionData() and silently repopulate the cache this command just emptied');
-
-	// A pre-existing refresh that hasn't deferred anything yet — its workers are still on their
-	// ordinary (non-timed-out) pass over files — is invisible to awaitAllDeferredParses(), since
-	// that only tracks parses already registered as deferred. Awaiting the whole in-flight run
-	// first closes that gap: only after it settles (or defers work of its own, which the
-	// subsequent awaitAllDeferredParses() then covers) is it safe to read _deferredSessionPreloadPromises.
-	const preClearRefreshIndex = body.indexOf('const preClearRefresh = this._updateTokenStatsInFlight;');
-	assert.ok(preClearRefreshIndex !== -1 && preClearRefreshIndex < awaitDeferredIndex,
-		'must wait out any pre-existing in-flight updateTokenStats() run before awaiting deferred parses — otherwise a foreground worker still on its ordinary (non-deferred) pass over a file could call setCachedSessionData() after the clear');
-
-	// awaitAllDeferredParses() can await real, I/O-bound parses, which yields to the event loop for
-	// real time — long enough for an unrelated timer-triggered refresh to start and populate
-	// _updateTokenStatsInFlight with a run a single, non-looped pass would never have captured. Both
-	// waits must therefore sit inside a loop that only exits once one full pass finds nothing left
-	// outstanding, not run once each.
-	const loopMatch = body.match(/while\s*\(\s*this\._updateTokenStatsInFlight\s*\|\|\s*this\._deferredSessionPreloadPromises\.size > 0/);
-	const loopIndex = loopMatch?.index ?? -1;
-	assert.ok(loopIndex !== -1 && loopIndex < preClearRefreshIndex && preClearRefreshIndex < awaitDeferredIndex,
-		'must loop the in-flight-refresh wait and awaitAllDeferredParses() together until a full pass finds nothing left to wait for — a single pass of each can miss a refresh that starts while the other is still awaiting real I/O');
-
-	// Every full-year chart backfill (see _pendingFullYearBackfills' own doc comment) is a third
-	// source invisible to both the in-flight-refresh wait and awaitAllDeferredParses(): one call
-	// site is dispatched fire-and-forget only after the refresh that started it has already
-	// returned, the other runs on a separate foreground call chain. The loop condition and the loop
-	// body must both account for every such backfill (a Set, not a single overwritable slot), or a
-	// backfill still running at the moment of a clear could keep writing pre-clear entries into the
-	// cache this clears.
-	assert.ok(/while\s*\([^)]*this\._pendingFullYearBackfills\.size > 0/.test(body),
-		'the loop condition must also check _pendingFullYearBackfills.size > 0, or the loop could exit while a backfill is still running');
-	const pendingBackfillWaitIndex = body.indexOf('const pendingBackfills = [...this._pendingFullYearBackfills];');
-	assert.ok(pendingBackfillWaitIndex !== -1 && preClearRefreshIndex < pendingBackfillWaitIndex && pendingBackfillWaitIndex < awaitDeferredIndex,
-		'must await every pending full-year backfill inside the loop, between the in-flight-refresh wait and awaitAllDeferredParses()');
-	assert.ok(body.indexOf('await Promise.all(pendingBackfills.map(backfill => backfill.catch(() => undefined)));', pendingBackfillWaitIndex) !== -1,
-		'must await all snapshotted backfills together, not just the first one');
+test('clearing waits for one pass over every kind of running work, in the order that work hands over', () => {
+	// What the loop around it does is tested for real in cacheClearer.test.ts.
+	const running = extractBracesBlock(EXTENSION_SRC, 'private hasRunningWork(): boolean {');
+	for (const source of ['_updateTokenStatsInFlight !== undefined', '_deferredSessionPreloadPromises.size > 0', '_pendingFullYearBackfills.size > 0']) {
+		assert.ok(running.includes(`this.${source}`), `must count ${source}: anything missed here can write pre-clear sessions back`);
+	}
+	// A run's own workers can defer parses while it is awaited, so the run goes first and the
+	// deferred parses last.
+	const pass = extractBracesBlock(EXTENSION_SRC, 'private async waitForRunningWork(): Promise<void> {');
+	const order = [
+		'const preClearRefresh = this._updateTokenStatsInFlight;',
+		'const pendingBackfills = [...this._pendingFullYearBackfills];',
+		'await Promise.all(pendingBackfills.map(backfill => backfill.catch(() => undefined)));',
+		'await this.awaitAllDeferredParses();',
+	].map(step => pass.indexOf(step));
+	assert.ok(order.every((at, n) => at !== -1 && (n === 0 || at > order[n - 1])), `steps missing or out of order: ${order}`);
 });
 
 test('every call site of calculateDailyStats() is routed through trackFullYearBackfill(), not called bare', () => {

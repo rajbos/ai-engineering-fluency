@@ -27,7 +27,7 @@ const legacyAnyFiles = Object.keys(baselineRules["@typescript-eslint/no-explicit
 // (src/services/) together, and it was 10,868 lines before they were split out. The limit leaves
 // some room for wiring. When it is hit, move code to a panel or service instead of raising it.
 const MAX_LINES = 6000;
-const fileCeilings = { "vscode-extension/src/extension.ts": 1600 };
+const fileCeilings = { "vscode-extension/src/extension.ts": 1500 };
 
 // Calls that stop the thread until the disk or another process answers. On the extension host that is
 // the thread handling every click in VS Code, for every extension.

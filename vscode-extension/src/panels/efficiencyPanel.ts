@@ -20,7 +20,6 @@ import type { DailyTokenStats, ModelUsage, UsageAnalysisStats } from '../../../s
 import type { RepoPrInfo } from '../githubPrService';
 import {
 	chainBuild,
-	type ComputedStatsKey,
 	efficiencySampleCutoffMs,
 	type EfficiencySessionSource,
 	makeLivePanelSink,
@@ -43,19 +42,14 @@ import type { DiagnosticsPanel } from './diagnosticsPanel';
 import type { UsageStatsService } from '../services/usageStatsService';
 import type { PeriodStatsService } from '../services/periodStatsService';
 import type { StatsRefresher } from '../services/statsRefresher';
+import type { StatsStore } from '../services/statsStore';
 
 const l10n = { t: l10nT };
 
 /** What {@link EfficiencyPanel} needs from the extension; `CopilotTokenTracker` provides it. */
 export interface EfficiencyPanelHost extends PanelHost {
+	readonly stats: Pick<StatsStore, 'daily' | 'forget' | 'fullDaily' | 'generation' | 'sessionSample'>;
 	readonly diagnosticsPanel: Pick<DiagnosticsPanel, 'handleAnalyzeTtft' | 'ttftScanCache'>;
-	/** Bumped whenever the computed stat caches are invalidated; see recordEfficiencyPayload(). */
-	readonly _cacheGeneration: number;
-	/** Per-cache generation stamps: for each computed-stat cache, the `_cacheGeneration` that was in effect when the computation now holding it *began*. */
-	readonly _statsGeneration: Partial<Record<ComputedStatsKey, number>>;
-	readonly currentDailyStats: DailyTokenStats[] | undefined;
-	readonly currentFullDailyStats: DailyTokenStats[] | undefined;
-	readonly currentEfficiencySessionInputs: EfficiencySessionInput[] | undefined;
 	readonly refresher: Pick<StatsRefresher, 'buildProgressCallback' | 'getEditorIconForLoader' | 'mayPublishAt' | 'setEfficiencySessionSample' | 'trackFullYearBackfill'>;
 	/** Whether the numbers on show are still being filled in; see statsLoadingState.ts. */
 	readonly statsLoading: StatsLoadingState<SessionFilePreload>;
@@ -93,7 +87,7 @@ export class EfficiencyPanel {
 	private _efficiencyRebuildRequestedFor: number | undefined;
 	/**
 	 * Efficiency builds queued through runEfficiencyBuild() that have not started running yet.
-	 * Each will capture the live `_cacheGeneration` when it does, so while this is non-zero an
+	 * Each will capture the live `stats.generation` when it does, so while this is non-zero an
 	 * invalidation needs no rebuild of its own — see planEfficiencyRebuild().
 	 */
 	private _efficiencyBuildsQueued = 0;
@@ -148,11 +142,11 @@ export class EfficiencyPanel {
 	requestEfficiencyRebuild(): void {
 		if (!this.host.panels.efficiency) { return; }
 		const plan = planEfficiencyRebuild(
-			this._efficiencyRebuildRequestedFor, this.host._cacheGeneration, this._efficiencyBuildsQueued,
+			this._efficiencyRebuildRequestedFor, this.host.stats.generation, this._efficiencyBuildsQueued,
 			this._efficiencyBuildCompletedFor, this._efficiencyBuildRunningFor,
 		);
 		if (plan === 'already-requested') { return; }
-		this._efficiencyRebuildRequestedFor = this.host._cacheGeneration;
+		this._efficiencyRebuildRequestedFor = this.host.stats.generation;
 		if (plan === 'already-built') {
 			this.host.log('⚡ [Efficiency] A build has already produced data for this generation; nothing to rebuild');
 			return;
@@ -191,7 +185,7 @@ export class EfficiencyPanel {
 	 * Serializes Efficiency builds, tracking how many are queued but not yet started.
 	 *
 	 * Two builds overlapping is not only a render race: they write shared caches
-	 * (`lastUsageAnalysisStats`, `lastEfficiencySessionInputs`, `lastFullDailyStats`), so an older
+	 * (the stats store's `usage`, `sessionSample` and `fullDaily`), so an older
 	 * build finishing second leaves stale data behind for every later view. Running them one at a
 	 * time removes that ordering problem at the source, and a queued refresh then reuses whatever
 	 * the build ahead of it just cached.
@@ -204,7 +198,7 @@ export class EfficiencyPanel {
 	 * recorded in `_efficiencyBuildRunningFor` for as long as it runs — a build that captured the
 	 * live generation answers an invalidation just as well while running as it did while queued.
 	 * The capture is taken here and *handed* to `build`, rather than each caller re-reading
-	 * `_cacheGeneration` as its first statement: one capture cannot drift from the other if there
+	 * `stats.generation` as its first statement: one capture cannot drift from the other if there
 	 * is only one. It is cleared identity-checked, so a build settling after its successor started
 	 * cannot erase the successor's registration.
 	 */
@@ -212,7 +206,7 @@ export class EfficiencyPanel {
 		this._efficiencyBuildsQueued++;
 		const { result, chain } = chainBuild(this._efficiencyBuildChain, async () => {
 			this._efficiencyBuildsQueued--;
-			const generation = this.host._cacheGeneration;
+			const generation = this.host.stats.generation;
 			this._efficiencyBuildRunningFor = generation;
 			try { return await build(generation); }
 			finally {
@@ -284,7 +278,7 @@ export class EfficiencyPanel {
 		// key locked — if the user closes the panel and reopens it before the build finishes, the
 		// reopen would be silently dropped as "already in flight" (same fix as showChart above).
 		void (async () => {
-			let generation = this.host._cacheGeneration;
+			let generation = this.host.stats.generation;
 			try {
 				await this.showProvisionalEfficiency(panel);
 				if (this.host.panels.efficiency !== panel) { return; }
@@ -320,9 +314,9 @@ export class EfficiencyPanel {
 	 * session parsed. Returns at once when there are no such sessions.
 	 */
 	private async showProvisionalEfficiency(panel: vscode.WebviewPanel): Promise<void> {
-		const generation = this.host._cacheGeneration;
+		const generation = this.host.stats.generation;
 		const held = this.host.statsLoading.heldFor(generation);
-		const dailyStats = this.host.currentFullDailyStats ?? this.host.currentDailyStats;
+		const dailyStats = this.host.stats.fullDaily ?? this.host.stats.daily;
 		if (!held || !dailyStats) { return; }
 		try {
 			const usage = await this.host.usageAnalysisPanel.provisionalUsageStats();
@@ -332,7 +326,7 @@ export class EfficiencyPanel {
 			await this.renderEfficiencyData(panel, data, true);
 			await this.host.statsLoading.whenSettled(MAX_SCAN_WAIT_MS);
 			// Waited long enough: the full build must not reuse the incomplete usage stats.
-			if (this.host.statsLoading.active) { delete this.host._statsGeneration.usage; }
+			if (this.host.statsLoading.active) { this.host.stats.forget('usage'); }
 		} catch (error) {
 			this.host.warn(`Efficiency could not be built from the cached sessions, waiting for the full build: ${error}`);
 		}
@@ -349,7 +343,7 @@ export class EfficiencyPanel {
 		// Captured inside the queued callback, not here: a refresh waiting behind another build
 		// reads the caches as they are when it finally runs, so a clear that lands during that
 		// wait leaves it building from post-clear state, not stale state.
-		let generation = this.host._cacheGeneration;
+		let generation = this.host.stats.generation;
 		try {
 			data = await this.runEfficiencyBuild(async startedAt => {
 				generation = startedAt;
@@ -503,16 +497,16 @@ export class EfficiencyPanel {
 	private async collectEfficiencySessionInputs(
 		weeksBack = 12, useCache = true, originGeneration?: number,
 	): Promise<EfficiencySessionInput[]> {
-		const cachedInputs = this.host.currentEfficiencySessionInputs;
+		const cachedInputs = this.host.stats.sessionSample?.inputs;
 		if (useCache && cachedInputs) {
 			this.host.log('⚡ [Efficiency] Using cached session inputs');
 			return cachedInputs;
 		}
-		const startedAtGeneration = originGeneration ?? this.host._cacheGeneration;
+		const startedAtGeneration = originGeneration ?? this.host.stats.generation;
 		try {
 			const { results } = await this.host.usageStats.loadUsageSessionFiles(undefined, efficiencySampleCutoffMs(new Date(), weeksBack));
 			const sources = results.filter((r): r is EfficiencySessionSource => !!r);
-			return this.host.refresher.setEfficiencySessionSample({ sources, generation: startedAtGeneration });
+			return this.host.refresher.setEfficiencySessionSample(sources, startedAtGeneration);
 		} catch (error) {
 			this.host.error('Error collecting efficiency session inputs:', error);
 			return [];
@@ -610,7 +604,7 @@ export class EfficiencyPanel {
 	 * as the "last good" result.
 	 */
 	private recordEfficiencyPayload(data: EfficiencyViewData, builtAtGeneration: number): boolean {
-		if (builtAtGeneration !== this.host._cacheGeneration) {
+		if (builtAtGeneration !== this.host.stats.generation) {
 			this.host.log('⚡ [Efficiency] Discarding a payload built before the caches were cleared');
 			return false;
 		}
@@ -644,7 +638,7 @@ export class EfficiencyPanel {
 	): Promise<{ dailyStats: DailyTokenStats[]; usage: UsageAnalysisStats; sessionInputs: EfficiencySessionInput[] }> {
 		const stepPct = EfficiencyPanel.EFFICIENCY_STEP_PCT;
 		let dailyStats: DailyTokenStats[];
-		const cachedDaily = this.host.currentFullDailyStats;
+		const cachedDaily = this.host.stats.fullDaily;
 		if (!forceRecalc && cachedDaily) {
 			this.postEfficiencyStep(send, stepPct.daily, l10n.t('loading.efficiency.dailyActivity'));
 			dailyStats = cachedDaily;

@@ -24,11 +24,8 @@ import * as loadingHtml from '../../src/loadingHtml';
 import type {
   ModelUsage,
   ModelPricing,
-  DetailedStats,
-  DailyTokenStats,
   SessionFileCache,
   SessionUsageAnalysis,
-  UsageAnalysisStats,
   UsageAnalysisPeriod,
   AgenticTrendPoint,
   SessionFileDetails,
@@ -106,9 +103,6 @@ import {
 import { createEmptyTaskClassificationResult } from '../../src/taskClassification';
 
 // --- Efficiency analysis ---
-import {
-  type EfficiencySessionInput,
-} from '../../src/efficiencyAnalysis';
 
 
 // --- Maturity & fluency scoring ---
@@ -154,10 +148,7 @@ import { checkWebviewConfigFilePath, checkWebviewConfigFilePaths, parseViewTabVi
 import { migrateSecretsIfNeeded, migrateSettingsIfNeeded } from './legacyMigration';
 import { readUserLevelSetting } from './userLevelSettings';
 import {
-	type EfficiencySessionSource,
 	type SessionFilePreload,
-	type ComputedStatsKey,
-	isComputedStatsCurrent,
 } from './refreshPolicy';
 import { webviewDocumentLanguage } from './webviewDocumentLanguage';
 import { disposeOpenPanels, postToOpenPanels, type PanelSlots } from './panels/panelSlots';
@@ -194,6 +185,8 @@ import { SessionLogReader } from './services/sessionLogReader';
 import { UsageStatsService } from './services/usageStatsService';
 import { PeriodStatsService } from './services/periodStatsService';
 import { StatsRefresher } from './services/statsRefresher';
+import { StatsStore } from './services/statsStore';
+import { CacheClearer } from './services/cacheClearer';
 
 class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	// Cache version - increment this when making changes that require cache invalidation.
@@ -371,65 +364,14 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	_disposed = false;
 	private updateInterval: NodeJS.Timeout | undefined;
 	private _eventLoopMonitor: EventLoopMonitor | undefined;
-	/** Memoized per-session efficiency inputs; cleared wherever the daily/usage stat caches are. */
-	lastEfficiencySessionInputs: EfficiencySessionInput[] | undefined;
-	/**
-	 * The parsed session files `lastEfficiencySessionInputs` was derived from, kept so a refresh can
-	 * splice its own (shorter) window into the sample instead of discarding it. Only meaningful while
-	 * `currentEfficiencySessionInputs` is defined; see spliceEfficiencySessionSources().
-	 */
-	efficiencySessionSources: EfficiencySessionSource[] = [];
-	/** Bumped whenever the computed stat caches are invalidated; see recordEfficiencyPayload(). */
-	_cacheGeneration = 0;
-	/**
-	 * Per-cache generation stamps: for each computed-stat cache, the `_cacheGeneration` that was
-	 * in effect when the computation now holding it *began*. Read through
-	 * `isComputedStatsCurrent()` before reusing a cache, so a build that was already running
-	 * when the caches were cleared cannot have its pre-clear result read back as current.
-	 */
-	_statsGeneration: Partial<Record<ComputedStatsKey, number>> = {};
-
-	/**
-	 * The computed-stat caches, readable only while they are still current.
-	 *
-	 * Every consumer goes through these rather than touching the `last*` fields, so the
-	 * generation check cannot be half-applied: a stamp that no longer matches reads as
-	 * `undefined`, which every caller already handles because these caches start empty and are
-	 * emptied again by `clearCache()`. Reading a raw field would silently opt that caller out,
-	 * so `efficiencyBuildGuards.test.ts` asserts the fields appear nowhere but their writes and
-	 * these accessors.
-	 */
-	get currentDetailedStats(): DetailedStats | undefined {
-		return isComputedStatsCurrent(this._statsGeneration.detailed, this._cacheGeneration) ? this.lastDetailedStats : undefined;
-	}
-	get currentDailyStats(): DailyTokenStats[] | undefined {
-		return isComputedStatsCurrent(this._statsGeneration.daily, this._cacheGeneration) ? this.lastDailyStats : undefined;
-	}
-	get currentFullDailyStats(): DailyTokenStats[] | undefined {
-		return isComputedStatsCurrent(this._statsGeneration.fullDaily, this._cacheGeneration) ? this.lastFullDailyStats : undefined;
-	}
-	get currentUsageAnalysisStats(): UsageAnalysisStats | undefined {
-		return isComputedStatsCurrent(this._statsGeneration.usage, this._cacheGeneration) ? this.lastUsageAnalysisStats : undefined;
-	}
-	get currentEfficiencySessionInputs(): EfficiencySessionInput[] | undefined {
-		return isComputedStatsCurrent(this._statsGeneration.sessionInputs, this._cacheGeneration) ? this.lastEfficiencySessionInputs : undefined;
-	}
+	/** The computed statistics every view shares; see statsStore.ts. */
+	readonly stats: StatsStore = new StatsStore();
 	outputChannel!: vscode.OutputChannel;
-	lastDetailedStats: DetailedStats | undefined;
-	lastDailyStats: DailyTokenStats[] | undefined;
-	/** Full-year daily stats (up to 365 days) for the chart Week/Month period views. */
-	lastFullDailyStats: DailyTokenStats[] | undefined;
-	lastUsageAnalysisStats: UsageAnalysisStats | undefined;
 	/** Config/skill files the Usage view links to; the only files openFile may open (WV-02). Kept across cache resets. */
 	discoveredConfigFiles: ReadonlySet<string> = new Set();
-	/** Cached last detailed stats for tooltip rebuilding. */
-	_lastDetailedStats: DetailedStats | undefined;
 	private tokenEstimators: Record<string, TokenEstimator> = tokenEstimatorsData.estimators;
 	_cacheHits = 0; // Counter for cache hits during usage analysis
 	_cacheMisses = 0; // Counter for cache misses during usage analysis
-	// Short-term cache to avoid rescanning filesystem during rapid successive calls (e.g., diagnostics load)
-
-	// Cached sql.js SQL module (lazy initialized)
 
 	// In-flight command tracker — prevents concurrent execution of the same webview command
 	private readonly _inFlightCommands = new Set<string>();
@@ -520,6 +462,8 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	readonly periodStats: PeriodStatsService = new PeriodStatsService(this);
 	/** Runs the periodic stats refresh and publishes its result to the open views. */
 	readonly refresher: StatsRefresher = new StatsRefresher(this);
+	/** Empties the caches, here or after another window did. */
+	readonly cacheClearer: CacheClearer = new CacheClearer(this);
 
 	// Backend facade instance for accessing table storage data
 	public backend: BackendFacade | undefined;
@@ -956,143 +900,6 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		return this.cacheManager.trySaveCacheToStorage();
 	}
 
-	public async clearCache(): Promise<void> {
-		try {
-			// Show the output channel so users can see what's happening
-			this.outputChannel.show(true);
-			this.log('Clearing session file cache...');
-
-			// Wait out a pre-existing refresh (a timer or an earlier manual Refresh, never this
-			// call's own — that one is started below, after clearing) that is still mid-
-			// _preloadSessionFiles(): its foreground workers call setCachedSessionData() directly
-			// for every file that hasn't hit the deferred-parse timeout yet, and
-			// awaitAllDeferredParses() only knows about parses already registered as deferred — a
-			// worker still on its first, ordinary (non-deferred) pass over a file is invisible to
-			// it. Settling this promise doesn't require the run to actually finish quickly: its own
-			// isRefreshSuperseded() check (against the generation this clear is about to bump) makes
-			// it discard its results without publishing once it notices, exactly as a caller of
-			// updateTokenStats() arriving after a clear already waits it out (see that method's own
-			// "waiting it out before refreshing" branch).
-			//
-			// Looped rather than a single pass: awaitAllDeferredParses() below can await real,
-			// I/O-bound parses, which yields to the event loop for real time — long enough for an
-			// unrelated timer-triggered refresh to start and populate _updateTokenStatsInFlight with
-			// a run this call never captured. Re-checking after every pass closes that window; the
-			// loop only exits once one full pass finds nothing left to wait for.
-			while (this.refresher._updateTokenStatsInFlight || this.refresher._deferredSessionPreloadPromises.size > 0 || this.refresher._pendingFullYearBackfills.size > 0) {
-				const preClearRefresh = this.refresher._updateTokenStatsInFlight;
-				if (preClearRefresh) {
-					await preClearRefresh.catch(() => undefined);
-				}
-
-				// Every full-year chart backfill currently running (see _pendingFullYearBackfills'
-				// own doc comment for its two call sites) is invisible to the wait above — one is
-				// dispatched fire-and-forget only after its refresh's own promise already resolved,
-				// and the other runs on a separate foreground call chain entirely. Without this, any
-				// of them could still be reparsing older session files and calling
-				// setCachedSessionData() well after the wait above returns, repopulating the cache
-				// this command is about to empty. Snapshotted before awaiting: a backfill that
-				// finishes deletes itself from the live set mid-loop, and a new one can start while
-				// we wait — the outer while-loop's re-check catches that.
-				const pendingBackfills = [...this.refresher._pendingFullYearBackfills];
-				await Promise.all(pendingBackfills.map(backfill => backfill.catch(() => undefined)));
-
-				// Wait out any deferred (backgrounded) parse still finishing from a refresh that
-				// already returned — without this, its setCachedSessionData() call could land after
-				// the synchronous clear below and silently repopulate the cache this command just
-				// emptied. Run after the wait above: that run's own workers can defer new parses to
-				// the background while this call was waiting on it, and those need to be covered too.
-				// Safe to await before the invalidation block: the generation hasn't bumped yet, so a
-				// build reading the cache during this wait sees the pre-clear generation it would
-				// have seen anyway, not the "new generation, stale data" combination the comment
-				// below guards.
-				await this.refresher.awaitAllDeferredParses();
-			}
-
-			const cacheSize = this.cacheManager.cache.size;
-			this.cacheManager.clearAllCachedData();
-
-			// Everything invalidating happens before the next await. Bumping the generation
-			// alone was not enough: a build starting during the await would capture the *new*
-			// generation, read the computed caches that had not been cleared yet, and so pass
-			// the check with pre-clear data. Clearing the caches here closes that window —
-			// after the await there is nothing left for such a build to read.
-			//
-			// The writes are a separate problem, and the generation bump below is what answers
-			// them: calculateDailyStats() and calculateUsageAnalysisStats() assign
-			// lastFullDailyStats and lastUsageAnalysisStats when they finish, so a build already
-			// in flight repopulates them from pre-clear data after this runs. Nothing here can
-			// unwind those assignments, so instead each cache carries the generation its
-			// computation *started* in (_statsGeneration), and every reuse goes through
-			// isComputedStatsCurrent(). Such a write lands stamped with the generation this
-			// bump just superseded, and the next read recomputes rather than serving it.
-			this.lastDetailedStats = undefined;
-			this.lastDailyStats = undefined;
-			this.lastFullDailyStats = undefined;
-			this.lastUsageAnalysisStats = undefined;
-			this.dashboardPanel.lastDashboardData = undefined;
-			this.lastEfficiencySessionInputs = undefined;
-			this.efficiencyPanel._lastEfficiencyViewData = undefined;
-			this.usageStats._memoryFilesAnalysisScannedAt = undefined;
-			this._cacheGeneration++;
-
-			// Delete the on-disk snapshot so it isn't reloaded after restart. deleteSharedSnapshot()
-			// itself now serializes on the shared cache lock before deleting, so a writer already
-			// mid-flight when clearAllCachedData() ran above — this window's own checkpoint or
-			// persistRefreshResult() save, or another window's entirely — cannot land its rename
-			// after this delete and resurrect the data this clear is removing. See that method's
-			// doc comment for why the lock, not just the in-memory clear generation, is required.
-			//
-			// Its return value distinguishes a fully durable clear (both the on-disk snapshot delete
-			// and the epoch marker write actually landed) from one that only cleared this window's
-			// own memory: this window's own cache is empty either way, but only the former is visible
-			// to a peer window at all — see deleteSharedSnapshot()'s doc comment for both failure
-			// branches this can mean.
-			const durablyCleared = await this.cacheManager.deleteSharedSnapshot();
-
-			// The GitHub-activity caches (Repository PRs, Cloud Agent tasks) are separate files
-			// with their own policy, so deleting the session snapshot does not touch them. Clear
-			// Cache is expected to clear everything — but never to sign the user out.
-			await this.githubActivity.clearGitHubActivityCaches();
-
-			// Reset diagnostics loaded flag so the diagnostics view will reload files
-			this.diagnosticsPanel.diagnosticsHasLoadedFiles = false;
-			this.diagnosticsPanel.diagnosticsCachedFiles = [];
-			this.diagnosticsPanel.ttftScanCache.clear();
-
-			if (durablyCleared) {
-				this.log(`Cache cleared successfully. Removed ${cacheSize} entries.`);
-				vscode.window.showInformationMessage('Cache cleared successfully. Reloading statistics...');
-			} else {
-				// Deliberately generic: durablyCleared is false for either failure branch inside
-				// deleteSharedSnapshot() (the epoch write itself failing, or the snapshot delete
-				// failing before the epoch is even touched), and this message must not claim to know
-				// which one happened.
-				this.warn(`Cache cleared locally (removed ${cacheSize} entries), but could not durably record the clear for other open windows.`);
-				vscode.window.showWarningMessage(l10n.t('cacheClear.epochNotPersistedWarning'));
-			}
-
-			// Trigger a refresh after clearing the cache
-			this.log('Reloading token statistics...');
-			await this.refresher.updateTokenStats();
-			this.log('Token statistics reloaded successfully.');
-
-			// The Efficiency panel is not part of that refresh — _runRefreshCore() publishes to the
-			// details, chart, analysis and environmental panels, not this one — and showEfficiency()
-			// returns early for an already-open panel. Without this, an open Efficiency view keeps
-			// showing pre-clear numbers indefinitely until the user clicks Refresh. Detached
-			// deliberately: the rebuild is a full walk, and the panel puts up its own loading screen
-			// with live progress while it runs, so there is nothing for clearCache() to wait on.
-			if (this.panels.efficiency) {
-				this.log('⚡ Rebuilding the open Efficiency view after the clear...');
-				this.efficiencyPanel.requestEfficiencyRebuild();
-			}
-		} catch (error) {
-			this.error('Error clearing cache:', error);
-			vscode.window.showErrorMessage('Failed to clear cache: ' + error);
-		}
-	}
-
 	constructor(extensionUri: vscode.Uri, context: vscode.ExtensionContext) {
 		this.extensionUri = extensionUri;
 		this.context = context;
@@ -1200,55 +1007,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 			log: (m: string) => this.log(m), editorTypeOf: (p: string) => this.getEditorTypeFromPath(p),
 			warn: (m: string) => this.warn(m),
 			error: (m: string) => this.error(m),
-			// Mirrors clearCache()'s own local-clear invalidation, minus the two steps that are
-			// clearCache()-specific rather than cache-state invalidation: clearAllCachedData() (the
-			// CacheManager whose own detection this is reacting to already dropped its session cache)
-			// and deleteSharedSnapshot()/the success-or-warning message (this window isn't the one
-			// that cleared, so there's nothing here for it to delete or announce). Everything else
-			// clearCache() does to make sure THIS window stops serving pre-clear data applies equally
-			// to a peer-detected clear:
-			// - The derived-stat caches: CacheManager has no visibility into this class's separate,
-			//   generation-stamped caches, so without this a view like showDetails() could keep
-			//   rendering statistics computed before the peer's clear even though the underlying
-			//   session cache was correctly dropped.
-			// - The diagnostics caches: same shape of staleness, for the diagnostics view's own
-			//   loaded-files tracking and model-usage handlers.
-			// - The open Efficiency panel: unlike the other panels (which get republished by the next
-			//   periodic refresh once the generation bump above forces a recompute), showEfficiency()
-			//   returns immediately for an already-open panel and the regular refresh never publishes
-			//   to it — nothing else would ever push it a rebuild.
-			onPeerClearDetected: () => {
-				this.lastDetailedStats = undefined;
-				this.lastDailyStats = undefined;
-				this.lastFullDailyStats = undefined;
-				this.lastUsageAnalysisStats = undefined;
-				this.dashboardPanel.lastDashboardData = undefined;
-				this.lastEfficiencySessionInputs = undefined;
-				this.efficiencyPanel._lastEfficiencyViewData = undefined;
-				this.usageStats._memoryFilesAnalysisScannedAt = undefined;
-				this._cacheGeneration++;
-
-				this.diagnosticsPanel.diagnosticsHasLoadedFiles = false;
-				this.diagnosticsPanel.diagnosticsCachedFiles = [];
-				this.diagnosticsPanel.ttftScanCache.clear();
-
-				if (this.panels.efficiency) {
-					this.log('⚡ Rebuilding the open Efficiency view after a peer window\'s clear...');
-					this.efficiencyPanel.requestEfficiencyRebuild();
-				}
-
-				// Resetting diagnosticsHasLoadedFiles alone only affects the *next* request a webview
-				// happens to send — it does not itself make one happen. An already-open panel's next
-				// modelUsageResult request would just see the reset flag and reply with
-				// stillLoading: true forever, with nothing having scheduled a real load to eventually
-				// flip it back. Proactively kicking off the same background load
-				// showDiagnosticReport() already triggers whenever the panel is revealed closes that
-				// gap, mirroring the Efficiency panel's own explicit rebuild above.
-				if (this.panels.diagnostics) {
-					this.log('🔍 Reloading the open Diagnostic Report after a peer window\'s clear...');
-					this.diagnosticsPanel.loadDiagnosticDataInBackground(this.panels.diagnostics);
-				}
-			},
+			onPeerClearDetected: () => this.cacheClearer.onPeerClear(),
 			machineLockDir: getMachineLockDir(),
 		}, CopilotTokenTracker.CACHE_VERSION);
 		this.hookManager = new HookManager(context.globalState, (msg) => this.log(msg));
@@ -1471,7 +1230,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 			: undefined;
 		if (!this.refresher.mayPublishAt(originGeneration)) { return; }
 		if (this.panels.maturity && !silent && freshMaturityData) {
-			this.panels.maturity.webview.html = this.maturityPanel.getMaturityHtml(this.panels.maturity.webview, { ...freshMaturityData, shareCard: buildShareCardData(this.currentDetailedStats) });
+			this.panels.maturity.webview.html = this.maturityPanel.getMaturityHtml(this.panels.maturity.webview, { ...freshMaturityData, shareCard: buildShareCardData(this.stats.detailed) });
 		}
 		if (!this.backend) { return; }
 		const settings = this.backend.getSettings();
@@ -1558,7 +1317,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	}
 
 	refreshOpenPanelsForSettingChange(): void {
-		const stats = this.currentDetailedStats;
+		const stats = this.stats.detailed;
 		if (!stats) { return; }
 		// Refresh status bar text and background color (respects new display settings)
 		this.statusBar.setStatusBarText(this.statusBar.buildStatusBarText(stats));
@@ -1571,10 +1330,10 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		if (this.panels.environmental) {
 			this.panels.environmental.webview.html = this.environmentalPanel.getEnvironmentalHtml(this.panels.environmental.webview, stats);
 		}
-		if (this.panels.chart && (this.currentFullDailyStats || this.currentDailyStats)) {
-			this.panels.chart.webview.html = this.chartPanel.getChartHtml(this.panels.chart.webview, this.currentFullDailyStats ?? this.currentDailyStats!);
+		if (this.panels.chart && (this.stats.fullDaily || this.stats.daily)) {
+			this.panels.chart.webview.html = this.chartPanel.getChartHtml(this.panels.chart.webview, this.stats.fullDaily ?? this.stats.daily!);
 		}
-		const usageForPanel = this.currentUsageAnalysisStats;
+		const usageForPanel = this.stats.usage;
 		if (this.panels.analysis && usageForPanel) {
 			void this.panels.analysis.webview.postMessage({ command: 'updateStats', data: this.usageAnalysisPanel._buildAnalysisUpdateData(usageForPanel) });
 		}
@@ -2223,8 +1982,8 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 
 	/** The fluency score and per-day totals the badge payload is built from. */
 	public async getBadgeSnapshot(): Promise<BadgeSnapshot> {
-		if (!this.currentFullDailyStats && !this.currentDailyStats) { await this.refresher.updateTokenStats(true); }
-		return { maturity: await this.calculateMaturityScores(true), dailyStats: this.currentFullDailyStats ?? this.currentDailyStats ?? [] };
+		if (!this.stats.fullDaily && !this.stats.daily) { await this.refresher.updateTokenStats(true); }
+		return { maturity: await this.calculateMaturityScores(true), dailyStats: this.stats.fullDaily ?? this.stats.daily ?? [] };
 	}
 
   /**

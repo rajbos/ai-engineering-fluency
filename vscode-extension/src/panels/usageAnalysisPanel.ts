@@ -7,7 +7,6 @@ import type { SessionDiscovery } from '../../../src/sessionDiscovery';
 import type {
 	ChartTimeWindow,
 	DarkFactoryReport,
-	DetailedStats,
 	SessionFileCache,
 	UsageAnalysisStats,
 } from '../../../src/types';
@@ -18,7 +17,7 @@ import { DARK_FACTORY_CACHE_KEY, isReportStale, parseCacheEntry, readinessScopeK
 import { computeApiBalance } from '../githubAccountBudgets';
 import { getConfiguredGitHubEnterpriseUri } from '../githubApiConfig';
 import { insightCardElementId } from '../insightAnchors';
-import { type ComputedStatsKey, isComputedStatsCurrent, type SessionFilePreload } from '../refreshPolicy';
+import { type SessionFilePreload } from '../refreshPolicy';
 import type { GitHubAccountService } from '../services/githubAccountService';
 import type { GitHubActivityService } from '../services/githubActivityService';
 import type { InsightsService } from '../services/insightsService';
@@ -45,24 +44,18 @@ import type { DiagnosticsPanel } from './diagnosticsPanel';
 import type { UsageStatsService } from '../services/usageStatsService';
 import type { StatsRefresher } from '../services/statsRefresher';
 import { CreditLedgerViewCache } from '../creditLedgerFile';
+import type { StatsStore } from '../services/statsStore';
 
 const l10n = { t: l10nT };
 
 /** What {@link UsageAnalysisPanel} needs from the extension; `CopilotTokenTracker` provides it. */
 export interface UsageAnalysisPanelHost extends PanelHost {
+	readonly stats: Pick<StatsStore, 'detailed' | 'forget' | 'generation' | 'invalidateExcept' | 'usage'>;
 	readonly navigation: PanelHost['navigation'] & Pick<ViewNavigator, 'runOpenerFocused'>;
 	/** Host deps for the search webview commands, kept out of this file by the max-lines pin. */
 	readonly searchCommandDeps: SessionSearchCommandDeps;
 	readonly sessionDiscovery: SessionDiscovery;
-	/** Bumped whenever the computed stat caches are invalidated; see recordEfficiencyPayload(). */
-	_cacheGeneration: number;
-	/** Per-cache generation stamps: for each computed-stat cache, the `_cacheGeneration` that was in effect when the computation now holding it *began*. */
-	readonly _statsGeneration: Partial<Record<ComputedStatsKey, number>>;
-	/** The computed-stat caches, readable only while they are still current. */
-	readonly currentDetailedStats: DetailedStats | undefined;
-	readonly currentUsageAnalysisStats: UsageAnalysisStats | undefined;
-	lastUsageAnalysisStats: UsageAnalysisStats | undefined;
-	readonly usageStats: Pick<UsageStatsService, '_lastCustomizationMatrix' | '_lastScheduledTasks' | '_memoryFilesAnalysisScannedAt' | 'calculateUsageAnalysisStats' | 'correctionMomentCount' | 'loadRecentSessions'>;
+	readonly usageStats: Pick<UsageStatsService, '_lastCustomizationMatrix' | '_lastScheduledTasks' | 'calculateUsageAnalysisStats' | 'correctionMomentCount' | 'loadRecentSessions'>;
 	/** Whether the numbers on show are still being filled in; see statsLoadingState.ts. */
 	readonly statsLoading: StatsLoadingState<SessionFilePreload>;
 	/** Opens each view over sample data and checks what it renders. */
@@ -111,7 +104,7 @@ export class UsageAnalysisPanel {
 	/** Sends the open panel the current stats again, so host-only fields that changed (the ledger) show without a recalculation. */
 	private repostAnalysisStats(): void {
 		const panel = this.host.panels.analysis;
-		const stats = this.host.currentUsageAnalysisStats;
+		const stats = this.host.stats.usage;
 		if (panel && stats) { void panel.webview.postMessage({ command: 'updateStats', data: this._buildAnalysisUpdateData(stats) }); }
 	}
 
@@ -158,11 +151,11 @@ export class UsageAnalysisPanel {
 			if (await this.host.dispatchSharedCommand(message)) { return; }
 			await this.handleAnalysisMessage(message);
 		});
-		// A truthy lastUsageAnalysisStats is not enough: a build already running when
+		// Having usage stats is not enough: a build already running when
 		// clearCache() fires finishes afterwards and repopulates it with pre-clear data,
-		// stamped with the generation the clear just superseded. currentUsageAnalysisStats
+		// stamped with the generation the clear just superseded. stats.usage
 		// rejects that stamp so this falls back to loading fresh data instead of rendering it.
-		const usageForOpen = this.host.currentUsageAnalysisStats;
+		const usageForOpen = this.host.stats.usage;
 		this.host.panels.analysis.webview.html = this.getUsageAnalysisHtml(this.host.panels.analysis.webview, usageForOpen ?? null);
 		if (!usageForOpen) { void this.loadAnalysisStatsInBackground(this.host.panels.analysis); }
 		this.host.panels.analysis.onDidDispose(() => {
@@ -246,7 +239,7 @@ export class UsageAnalysisPanel {
 	 */
 	public async askCopilotAboutCorrections(): Promise<void> {
 		await this.showUsageAnalysisOnCorrectionsTab();
-		const repos = this.host.currentUsageAnalysisStats?.correctionReport?.repos ?? [];
+		const repos = this.host.stats.usage?.correctionReport?.repos ?? [];
 		if (repos.length === 0) { return; }
 		const topRepo = repos.reduce((best, repo) =>
 			this.host.usageStats.correctionMomentCount(repo.counts) > this.host.usageStats.correctionMomentCount(best.counts) ? repo : best
@@ -447,8 +440,8 @@ export class UsageAnalysisPanel {
 			optimizationBacklog: buildOptimizationBacklogPayload(this.optimizationBacklogHostDeps()),
 			copilotApiBalance: this._buildCopilotApiBalance(),
 			accountBudgets: this.host.github._accountBudgets,
-			monthBillingGroupCosts: this.host.currentDetailedStats?.month.billingGroupCosts ?? null,
-			monthCloudAgentCostUsd: this.host.currentDetailedStats?.month.cloudAgentCostUsd ?? null,
+			monthBillingGroupCosts: this.host.stats.detailed?.month.billingGroupCosts ?? null,
+			monthCloudAgentCostUsd: this.host.stats.detailed?.month.cloudAgentCostUsd ?? null,
 			creditLedger: this.creditLedger.current(),
 		};
 	}
@@ -462,7 +455,7 @@ export class UsageAnalysisPanel {
 	private optimizationBacklogHostDeps(): OptimizationBacklogHostDeps {
 		return {
 			getWorkspaceRoot: () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
-			getUsageStats: () => this.host.currentUsageAnalysisStats,
+			getUsageStats: () => this.host.stats.usage,
 			getServerMemoriesAnalysis: () => (this.host.serverMemories.getServerMemoriesEnabledSetting() ? this.host.serverMemories._serverMemoriesAnalysis ?? undefined : undefined),
 			includePromptContent: () => readUserLevelSetting<boolean>(vscode.workspace.getConfiguration('aiEngineeringFluency'), 'optimizationBacklog.includePromptContent', false),
 			postMessage: (message) => { void this.host.panels.analysis?.webview.postMessage(message); },
@@ -485,11 +478,11 @@ export class UsageAnalysisPanel {
 
 	/** Usage stats from the cached sessions the instant paint used, while the first scan is still running. */
 	async provisionalUsageStats(): Promise<UsageAnalysisStats | undefined> {
-		const held = this.host.statsLoading.heldFor(this.host._cacheGeneration);
-		if (!held || this.host.currentUsageAnalysisStats) { return this.host.currentUsageAnalysisStats; }
-		const stats = await this.host.usageStats.calculateUsageAnalysisStats(true, held, this.host._cacheGeneration);
+		const held = this.host.statsLoading.heldFor(this.host.stats.generation);
+		if (!held || this.host.stats.usage) { return this.host.stats.usage; }
+		const stats = await this.host.usageStats.calculateUsageAnalysisStats(true, held, this.host.stats.generation);
 		// Good enough to show meanwhile, not to keep: a later view must not read it as the full result.
-		void this.host.statsLoading.whenSettled().then(() => { delete this.host._statsGeneration.usage; });
+		void this.host.statsLoading.whenSettled().then(() => { this.host.stats.forget('usage'); });
 		return stats;
 	}
 
@@ -508,14 +501,14 @@ export class UsageAnalysisPanel {
 	private async loadAnalysisStatsInBackground(panel: vscode.WebviewPanel): Promise<void> {
 		// Captured before the walk and handed to it, so the generation this result is stamped with
 		// and the one gated on below are the same number by construction rather than by timing.
-		const startedAtGeneration = this.host._cacheGeneration;
+		const startedAtGeneration = this.host.stats.generation;
 		try {
 			this.postUsageLoadingProgress('start');
 			if (await this.postProvisionalUsageStats(panel, startedAtGeneration)) { return; }
 			const analysisStats = await this.host.usageStats.calculateUsageAnalysisStats(true, undefined, startedAtGeneration);
 			if (!this.host.panels.analysis || this.host.panels.analysis !== panel) { return; }
 			// Same boundary as the helpers publishRefreshResult() gates: this posts straight to the
-			// panel, so the stamp that makes currentUsageAnalysisStats reject the cached result does
+			// panel, so the stamp that makes stats.usage reject the cached result does
 			// nothing to stop the result itself reaching the view. A clear landing during the walk
 			// would otherwise let this land *after* the clear's replacement refresh and overwrite it.
 			// Nothing is stranded by dropping it: that refresh's updateAnalysisPanelIfOpen() posts
@@ -570,14 +563,9 @@ export class UsageAnalysisPanel {
 		// Tell the webview to switch to the loading UI immediately, then discard
 		// the cached stats so loadAnalysisStatsInBackground performs a full recalculation.
 		void this.host.panels.analysis.webview.postMessage({ command: 'usageRefreshing' });
-		this.host.lastUsageAnalysisStats = undefined;
-		// An explicit refresh should re-scan memory files too, even if the last scan is
-		// still within its TTL: the user is asking for current data, so a stale cache here
-		// would silently ignore files added/removed since the last scan.
-		this.host.usageStats._memoryFilesAnalysisScannedAt = undefined;
 		// An Efficiency build spanning this refresh was built on the stats just discarded, so
 		// bump the generation to stop its result being recorded. Deliberately *not* clearing
-		// `_lastEfficiencyViewData` as clearCache() does: this leaves the session cache
+		// `_lastEfficiencyViewData` as CacheClearer does: this leaves the session cache
 		// intact, so an Efficiency rebuild will succeed, and dropping the last good payload
 		// would only guarantee the failure state on the way there.
 		//
@@ -585,19 +573,16 @@ export class UsageAnalysisPanel {
 		// state and nothing else. The detailed, daily and full-year caches are carried across the
 		// bump so they stay readable. Dropping the detailed one costs this panel's own Copilot
 		// Billing Coverage section — _buildAnalysisUpdateData() and the initial payload read
-		// monthBillingGroupCosts through currentDetailedStats — and a bare bump silently
+		// monthBillingGroupCosts through stats.detailed — and a bare bump silently
 		// truncated an open Chart besides. With
-		// `currentFullDailyStats` reading stale, _runRefreshCore()'s backfill is still skipped
+		// `stats.fullDaily` reading stale, _runRefreshCore()'s backfill is still skipped
 		// (it skips whenever a chart panel is open), `mergeIntoFullDailyStats()` early-returns,
 		// and the chart then re-renders from the 30-day fallback — losing its week, month and
 		// all-history ranges after nothing more than a Usage Analysis refresh.
-		const detailedWasCurrent = isComputedStatsCurrent(this.host._statsGeneration.detailed, this.host._cacheGeneration);
-		const dailyWasCurrent = isComputedStatsCurrent(this.host._statsGeneration.daily, this.host._cacheGeneration);
-		const fullDailyWasCurrent = isComputedStatsCurrent(this.host._statsGeneration.fullDaily, this.host._cacheGeneration);
-		this.host._cacheGeneration++;
-		if (detailedWasCurrent) { this.host._statsGeneration.detailed = this.host._cacheGeneration; }
-		if (dailyWasCurrent) { this.host._statsGeneration.daily = this.host._cacheGeneration; }
-		if (fullDailyWasCurrent) { this.host._statsGeneration.fullDaily = this.host._cacheGeneration; }
+		//
+		// The memory-files scan is dropped with the rest, even within its TTL: the user is asking for
+		// current data, so files added or removed since that scan must show up.
+		this.host.stats.invalidateExcept(['detailed', 'daily', 'fullDaily']);
 		await this.loadAnalysisStatsInBackground(this.host.panels.analysis);
 		// Refresh token stats so the status bar and tooltip stay in sync
 		await this.host.refresher.updateTokenStats();

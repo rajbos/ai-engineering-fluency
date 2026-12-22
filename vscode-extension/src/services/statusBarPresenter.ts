@@ -6,7 +6,7 @@ import * as vscode from 'vscode';
 import type { DayAnomaly } from '../../../src/anomalyDetection';
 import { aiuToUsd } from '../../../src/hydrafusion';
 import { statusBarCostValues, type StatusBarDisplaySetting, statusBarTokenValues } from '../../../src/statusBarText';
-import type { DailyTokenStats, DetailedStats, UsageAnalysisStats } from '../../../src/types';
+import type { DetailedStats } from '../../../src/types';
 import { toUtcDayKey } from '../../../src/utils/dayKeys';
 import {
 	anomalyTooltipLines,
@@ -39,21 +39,16 @@ import { t as l10nT } from '../l10n';
 import type { DetailsPanel } from '../panels/detailsPanel';
 import type { UsageAnalysisPanel } from '../panels/usageAnalysisPanel';
 import type { StatsRefresher } from './statsRefresher';
+import type { StatsStore } from './statsStore';
 
 const l10n = { t: l10nT };
 
 /** What {@link StatusBarPresenter} needs from the extension; `CopilotTokenTracker` provides it. */
 export interface StatusBarPresenterHost {
+	readonly stats: Pick<StatsStore, 'daily' | 'detailed' | 'fullDaily' | 'usage'>;
 	/** Shared once-a-day budget for unsolicited notifications; see notificationBudget.ts. */
 	readonly notifyBudget: NotificationBudget;
 	readonly _devBranch: string | undefined;
-	/** The computed-stat caches, readable only while they are still current. */
-	readonly currentDetailedStats: DetailedStats | undefined;
-	readonly currentDailyStats: DailyTokenStats[] | undefined;
-	readonly currentFullDailyStats: DailyTokenStats[] | undefined;
-	readonly currentUsageAnalysisStats: UsageAnalysisStats | undefined;
-	/** Cached last detailed stats for tooltip rebuilding. */
-	_lastDetailedStats: DetailedStats | undefined;
 	readonly detailsPanel: Pick<DetailsPanel, '_detailsPanelIsLoading'>;
 	readonly _loadingEditors: { icon: string; name: string }[];
 	readonly refresher: Pick<StatsRefresher, '_prevLoadingPercentage'>;
@@ -137,7 +132,6 @@ export class StatusBarPresenter {
 	}
 
 	updateStatusBarAndTooltip(detailedStats: DetailedStats): void {
-		this.host._lastDetailedStats = detailedStats;
 		const hasNoSessions = detailedStats.today.sessions === 0 && detailedStats.last30Days.sessions === 0;
 		this.setStatusBarText(hasNoSessions ? l10n.t('statusBar.noSessionData') : this.buildStatusBarText(detailedStats));
 		if (this.host.statsLoading.active) { this.showStatusBarSpinner(); }
@@ -155,7 +149,7 @@ export class StatusBarPresenter {
 	 */
 	showLoadingTooltipForStep(step: 'discovering' | 'parsing' | 'computing', silent: boolean): void {
 		if (silent) { return; }
-		if (!this.host.currentDetailedStats) {
+		if (!this.host.stats.detailed) {
 			if (!this.host.detailsPanel._detailsPanelIsLoading) { this.statusBarItem.tooltip = this.buildLoadingTooltipMarkdown(step); }
 		} else {
 			this.showStatusBarSpinner();
@@ -209,11 +203,11 @@ export class StatusBarPresenter {
 	/** Appends the monthly budget line and any active burn-rate anomalies (issue #2804). Local-only data. */
 	private appendBudgetAndAnomalySection(tooltip: vscode.MarkdownString, detailedStats: DetailedStats): void {
 		const budgetLine = budgetTooltipLine(budgetStatusFromStats(detailedStats), l10n.t);
-		const recent = this.host.currentUsageAnalysisStats?.recentSessions;
+		const recent = this.host.stats.usage?.recentSessions;
 		const lines = [
 			...(budgetLine ? [budgetLine] : []),
 			...anomalyTooltipLines(
-				this.host.currentFullDailyStats ?? this.host.currentDailyStats,
+				this.host.stats.fullDaily ?? this.host.stats.daily,
 				recent ? (recent.currentMonth?.length ? recent.currentMonth : (recent.last30 ?? [])) : undefined,
 				getAnomaliesEnabled(),
 				l10n.t,
@@ -376,10 +370,10 @@ export class StatusBarPresenter {
 
 	/** The strongest active burn-rate anomaly (day or session) right now, or null. Local-only. */
 	private getActiveAnomaly(): DayAnomaly | SessionAnomalyInfo | null {
-		const daily = this.host.currentFullDailyStats ?? this.host.currentDailyStats;
+		const daily = this.host.stats.fullDaily ?? this.host.stats.daily;
 		const day = daily ? dayAnomalyFromDailyStats(daily) : null;
 		if (day) { return day; }
-		const recent = this.host.currentUsageAnalysisStats?.recentSessions;
+		const recent = this.host.stats.usage?.recentSessions;
 		const sessions = recent ? sessionAnomaliesFromRecentSessions(recent.currentMonth?.length ? recent.currentMonth : (recent.last30 ?? []), 1) : [];
 		return sessions.length > 0 ? sessions[0] : null;
 	}
@@ -387,7 +381,7 @@ export class StatusBarPresenter {
 	/** Shows a warning notification at most once per day when today's spend is anomalous. */
 	private notifyDayAnomalyIfNeeded(): void {
 		if (!getAnomaliesEnabled()) { return; }
-		const daily = this.host.currentFullDailyStats ?? this.host.currentDailyStats;
+		const daily = this.host.stats.fullDaily ?? this.host.stats.daily;
 		if (!daily) { return; }
 		const now = new Date();
 		const day = dayAnomalyFromDailyStats(daily, now);

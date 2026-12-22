@@ -32,9 +32,6 @@ export type SessionFilePreload = {
 	details?: SessionFileDetails;
 };
 
-/** The computed-stat caches that carry a generation stamp. */
-export type ComputedStatsKey = 'detailed' | 'daily' | 'fullDaily' | 'usage' | 'sessionInputs' | 'memoryFiles';
-
 /**
  * Whether a computed-stat cache stamped at `stampedGeneration` may still be read.
  *

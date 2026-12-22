@@ -23,17 +23,18 @@ import { isPanelOpen, type PanelSlots } from '../panels/panelSlots';
 import type { StatusBarPresenter } from './statusBarPresenter';
 import type { UsageAnalysisPanel } from '../panels/usageAnalysisPanel';
 import type { StatsRefresher } from './statsRefresher';
+import type { StatsStore } from './statsStore';
 
 const l10n = { t: l10nT };
 
 /** What {@link InsightsService} needs from the extension; `CopilotTokenTracker` provides it. */
 export interface InsightsServiceHost {
+	readonly stats: Pick<StatsStore, 'usage'>;
 	/** The open panel of each view. */
 	readonly panels: Pick<PanelSlots, 'analysis'>;
 	readonly context: vscode.ExtensionContext;
 	/** Shared once-a-day budget for unsolicited notifications; see notificationBudget.ts. */
 	readonly notifyBudget: NotificationBudget;
-	readonly currentUsageAnalysisStats: UsageAnalysisStats | undefined;
 	error(message: string, error?: unknown): void;
 	readonly statusBar: Pick<StatusBarPresenter, 'refreshStatusBarInsightBadge'>;
 	readonly refresher: Pick<StatsRefresher, 'mayPublishAt'>;
@@ -62,7 +63,7 @@ export class InsightsService {
 			await this.host.context.globalState.update('insights.lastNudgeAt', undefined);
 			this.host.statusBar.refreshStatusBarInsightBadge(0);
 
-			const usageForInsights = this.host.currentUsageAnalysisStats;
+			const usageForInsights = this.host.stats.usage;
 			if (usageForInsights && this.host.panels.analysis && isPanelOpen(this.host.panels.analysis)) {
 				const insights = this.buildCurrentInsights(usageForInsights);
 				void this.host.panels.analysis.webview.postMessage({ command: 'updateInsights', insights });
@@ -94,7 +95,7 @@ export class InsightsService {
 	 * is the bag the only thing left to go on.
 	 */
 	private refreshInsightBadgeFromState(now: string, evaluated?: EvaluatedInsight[]): void {
-		const stats = this.host.currentUsageAnalysisStats;
+		const stats = this.host.stats.usage;
 		const list = evaluated ?? (stats ? this.buildCurrentInsights(stats) : undefined);
 		if (!list) {
 			this.host.statusBar.refreshStatusBarInsightBadge(_countNewInsights(this._insightStateBag, now));
@@ -109,7 +110,7 @@ export class InsightsService {
 	}
 
 	async evaluateAndSurfaceInsights(originGeneration?: number): Promise<void> {
-		const stats = this.host.currentUsageAnalysisStats;
+		const stats = this.host.stats.usage;
 		if (!stats) { return; }
 
 		const insightsEnabled = vscode.workspace.getConfiguration('aiEngineeringFluency').get<boolean>('insights.enabled', true);
@@ -199,7 +200,7 @@ export class InsightsService {
 		await this.host.context.globalState.update('insights.state', this._insightStateBag);
 		// Re-evaluate once and use it for both surfaces: the insight just acted on may no longer be
 		// the top 'new' one, and a badge left naming it would send a click to the wrong card.
-		const evaluated = this.host.currentUsageAnalysisStats ? this.buildCurrentInsights(this.host.currentUsageAnalysisStats) : undefined;
+		const evaluated = this.host.stats.usage ? this.buildCurrentInsights(this.host.stats.usage) : undefined;
 		this.refreshInsightBadgeFromState(now, evaluated);
 		// Push refreshed state back to the webview
 		if (this.host.panels.analysis && evaluated) {

@@ -13,13 +13,11 @@ import { webviewDocumentLanguage } from '../webviewDocumentLanguage';
 import type { PanelHost } from './panelHost';
 import type { DashboardPanel } from './dashboardPanel';
 import type { StatsRefresher } from '../services/statsRefresher';
+import type { StatsStore } from '../services/statsStore';
 
 /** What {@link EnvironmentalPanel} needs from the extension; `CopilotTokenTracker` provides it. */
 export interface EnvironmentalPanelHost extends PanelHost {
-	/** Bumped whenever the computed stat caches are invalidated; see recordEfficiencyPayload(). */
-	readonly _cacheGeneration: number;
-	/** The computed-stat caches, readable only while they are still current. */
-	readonly currentDetailedStats: DetailedStats | undefined;
+	readonly stats: Pick<StatsStore, 'detailed' | 'generation'>;
 	readonly refresher: Pick<StatsRefresher, '_updateTokenStatsStartedAt' | 'isRefreshSuperseded' | 'updateTokenStats'>;
 	readonly _refreshLoadingPanels: Set<vscode.WebviewPanel>;
 	/** Whether the numbers on show are still being filled in; see statsLoadingState.ts. */
@@ -72,7 +70,7 @@ export class EnvironmentalPanel {
 		this.host._refreshLoadingPanels.add(panel);
 		panel.webview.html = this.host.getLoadingHtml(panel.webview, this.host.refresher._updateTokenStatsStartedAt ?? Date.now());
 
-		const startedAtGeneration = this.host._cacheGeneration;
+		const startedAtGeneration = this.host.stats.generation;
 		const stats = await this.host.refresher.updateTokenStats();
 
 		if (this.host.panels.environmental !== panel) {
@@ -158,9 +156,9 @@ export class EnvironmentalPanel {
 		});
 
 		const panel = this.host.panels.environmental;
-		if (this.host.currentDetailedStats) {
+		if (this.host.stats.detailed) {
 			void (async () => {
-				const stats = this.host.currentDetailedStats;
+				const stats = this.host.stats.detailed;
 				if (this.host.panels.environmental !== panel || !stats) { return; }
 				try {
 					panel.webview.html = this.getEnvironmentalHtml(panel.webview, stats);

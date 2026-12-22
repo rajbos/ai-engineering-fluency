@@ -19,14 +19,14 @@ import { t as l10nT } from '../l10n';
 import type { DashboardPanel } from './dashboardPanel';
 import type { PeriodStatsService } from '../services/periodStatsService';
 import type { StatsRefresher } from '../services/statsRefresher';
+import type { StatsStore } from '../services/statsStore';
 
 const l10n = { t: l10nT };
 
 /** What {@link ChartPanel} needs from the extension; `CopilotTokenTracker` provides it. */
 export interface ChartPanelHost extends PanelHost {
+	readonly stats: Pick<StatsStore, 'daily' | 'fullDaily'>;
 	readonly navigation: PanelHost['navigation'] & Pick<ViewNavigator, 'openView'>;
-	readonly currentDailyStats: DailyTokenStats[] | undefined;
-	readonly currentFullDailyStats: DailyTokenStats[] | undefined;
 	readonly refresher: Pick<StatsRefresher, 'trackFullYearBackfill' | 'updateTokenStats'>;
 	readonly modelPricing: { [key: string]: ModelPricing };
 	/** Whether the numbers on show are still being filled in; see statsLoadingState.ts. */
@@ -54,8 +54,8 @@ export class ChartPanel {
 	constructor(private readonly host: ChartPanelHost) {}
 
 	updateChartPanelIfOpen(silent: boolean): void {
-		if (!this.host.panels.chart || (!this.host.currentFullDailyStats && !this.host.currentDailyStats)) { return; }
-		const chartStats = this.host.currentFullDailyStats ?? this.host.currentDailyStats!;
+		if (!this.host.panels.chart || (!this.host.stats.fullDaily && !this.host.stats.daily)) { return; }
+		const chartStats = this.host.stats.fullDaily ?? this.host.stats.daily!;
 		if (silent) {
 			void this.host.panels.chart.webview.postMessage({ command: 'updateChartData', data: { ...this.buildChartData(chartStats), compactNumbers: this.host.getCompactNumbersSetting(), monthlyBudget: this.host.statusBar.getEffectiveMonthlyBudget() } });
 		} else {
@@ -76,13 +76,13 @@ export class ChartPanel {
 
 		// Open the panel IMMEDIATELY with whatever daily stats are already in memory.
 		// Full-year data (needed for Week/Month views) is computed in the background below.
-		// A truthy lastFullDailyStats is not enough: a build already running when clearCache()
+		// Having full-year stats is not enough: a build already running when clearCache()
 		// fires finishes afterwards and repopulates it with pre-clear data, stamped with the
-		// generation the clear just superseded. currentFullDailyStats rejects that stamp so
+		// generation the clear just superseded. stats.fullDaily rejects that stamp so
 		// this falls back to the 30-day cache (or triggers a fresh full-year calculation below)
 		// instead of rendering stale data.
-		const hasFullData = !!this.host.currentFullDailyStats;
-		const initialStats = this.host.currentFullDailyStats ?? this.host.currentDailyStats ?? [];
+		const hasFullData = !!this.host.stats.fullDaily;
+		const initialStats = this.host.stats.fullDaily ?? this.host.stats.daily ?? [];
 
 		// Create webview panel now so the tab appears without waiting for I/O
 		this.host.panels.chart = vscode.window.createWebviewPanel(
