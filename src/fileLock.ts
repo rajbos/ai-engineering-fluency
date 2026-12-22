@@ -39,6 +39,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { execFile } from 'child_process';
+import { trustedExecutable } from './utils/trustedExecutable';
 
 /** Who holds (or wants) a lock. */
 export interface LockOwner {
@@ -396,7 +397,7 @@ const TASKLIST_TIMEOUT_MS = 5000;
  */
 const defaultRunTasklist: TasklistRunner = pid => new Promise((resolve, reject) => {
 	execFile(
-		'tasklist',
+		trustedExecutable('tasklist'),
 		['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'],
 		{ encoding: 'utf-8', timeout: TASKLIST_TIMEOUT_MS, windowsHide: true },
 		(err, stdout) => { if (err) { reject(err); } else { resolve(stdout); } },

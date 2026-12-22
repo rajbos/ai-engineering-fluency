@@ -29,6 +29,7 @@ import {
 	DEFAULT_MEMORY_LIMIT,
 } from '../../../src/copilotServerMemories';
 import type { MemoryFilesAnalysis, ServerMemoriesAnalysis } from '../../../src/types';
+import { trustedExecutable } from '../../../src/utils/trustedExecutable';
 
 const DEFAULT_LARGE_KB = DEFAULT_LARGE_FILE_BYTES / 1024;
 
@@ -155,7 +156,7 @@ export function buildPromoteOutput(serverAnalysis: ServerMemoriesAnalysis | unde
  */
 function tryRun(command: string, args: string[], cwd: string): string | undefined {
 	try {
-		return execFileSync(command, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || undefined;
+		return execFileSync(trustedExecutable(command), args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || undefined;
 	} catch {
 		return undefined;
 	}
