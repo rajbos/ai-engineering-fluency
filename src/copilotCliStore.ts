@@ -120,6 +120,13 @@ type CliStoreSessionsCacheEntry = { mtimeMs: number; size: number; byId: Map<str
 type CliStoreTurnCountsCacheEntry = { mtimeMs: number; size: number; byId: Map<string, number> };
 type CliStoreUsage = { modelUsage: ModelUsage; actualTokens: number; cacheReadTokens: number; nanoAiu: number };
 type CliStoreUsageCacheEntry = { mtimeMs: number; size: number; bySessionId: Map<string, CliStoreUsage> };
+type CliStoreActivityCacheEntry = { mtimeMs: number; size: number; byId: Map<string, number> };
+
+/** A timestamp column of the store as epoch ms. SQLite's `datetime('now')` default is UTC without a zone. */
+function storeTimeMs(value: unknown): number {
+	if (typeof value !== 'string') { return NaN; }
+	return Date.parse(/^\d{4}-\d\d-\d\d \d\d:\d\d(:\d\d(\.\d+)?)?$/.test(value) ? `${value.replace(' ', 'T')}Z` : value);
+}
 
 export class CopilotCliStoreAccess extends SqlJsFileDbCacheBase {
 	private _initSqlJsFn: typeof initSqlJs;
@@ -132,6 +139,8 @@ export class CopilotCliStoreAccess extends SqlJsFileDbCacheBase {
 	private _turnCountsCacheInflight: Map<string, Promise<Map<string, number>>> = new Map();
 	private _usageCache: Map<string, CliStoreUsageCacheEntry> = new Map();
 	private _usageCacheInflight: Map<string, Promise<Map<string, CliStoreUsage>>> = new Map();
+	private _activityCache: Map<string, CliStoreActivityCacheEntry> = new Map();
+	private _activityCacheInflight: Map<string, Promise<Map<string, number>>> = new Map();
 
 	constructor(initSqlJsFn?: typeof initSqlJs) {
 		super();
@@ -146,6 +155,8 @@ export class CopilotCliStoreAccess extends SqlJsFileDbCacheBase {
 		this._turnCountsCacheInflight.clear();
 		this._usageCache.clear();
 		this._usageCacheInflight.clear();
+		this._activityCache.clear();
+		this._activityCacheInflight.clear();
 	}
 
 	protected override createSqlJs(config?: { wasmBinary: ArrayBuffer }): Promise<SqlJsStatic> {
@@ -275,6 +286,63 @@ export class CopilotCliStoreAccess extends SqlJsFileDbCacheBase {
 				this._turnCountsCacheInflight.delete(cacheKey);
 			}
 		}
+	}
+
+	/**
+	 * Returns a cached session_id → last activity (epoch ms) map for the whole DB: the latest of
+	 * the session row's `updated_at`, its turns and its billed model calls. `updated_at` alone
+	 * lags the turns of many sessions.
+	 */
+	private async getActivityMap(dbPath: string): Promise<Map<string, number>> {
+		const stats = await this.statDb(dbPath);
+		if (!stats) { return this._activityCache.get(dbPath)?.byId ?? new Map(); }
+
+		const cached = this._activityCache.get(dbPath);
+		if (cached && cached.mtimeMs === stats.mtimeMs && cached.size === stats.size) {
+			return cached.byId;
+		}
+
+		const cacheKey = `${dbPath}:${stats.mtimeMs}:${stats.size}`;
+		const inflight = this._activityCacheInflight.get(cacheKey);
+		if (inflight) { return inflight; }
+
+		const loadPromise = (async () => {
+			const db = await this.getDb(dbPath);
+			const byId = new Map<string, number>();
+			const queries = [
+				'SELECT id, updated_at FROM sessions',
+				'SELECT session_id, MAX(timestamp) FROM turns GROUP BY session_id',
+				// Absent from older stores: its failure leaves the two above.
+				'SELECT session_id, MAX(created_at) FROM assistant_usage_events GROUP BY session_id',
+			];
+			for (const query of db ? queries : []) {
+				try {
+					for (const row of db!.exec(query)[0]?.values ?? []) {
+						const id = row[0];
+						const ms = storeTimeMs(row[1]);
+						if (typeof id === 'string' && ms > (byId.get(id) ?? 0)) { byId.set(id, ms); }
+					}
+				} catch { /* that source contributes nothing */ }
+			}
+			this._activityCache.set(dbPath, { mtimeMs: stats.mtimeMs, size: stats.size, byId });
+			return byId;
+		})();
+		this._activityCacheInflight.set(cacheKey, loadPromise);
+		try {
+			return await loadPromise;
+		} finally {
+			if (this._activityCacheInflight.get(cacheKey) === loadPromise) {
+				this._activityCacheInflight.delete(cacheKey);
+			}
+		}
+	}
+
+	/** When one session was last active, or null when the store does not say. */
+	async getLastActivity(virtualPath: string): Promise<Date | null> {
+		const sessionId = this.getSessionId(virtualPath);
+		if (!sessionId) { return null; }
+		const ms = (await this.getActivityMap(this.getDbPathFromVirtual(virtualPath))).get(sessionId);
+		return ms === undefined ? null : new Date(ms);
 	}
 
 	/**

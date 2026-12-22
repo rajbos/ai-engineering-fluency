@@ -98,9 +98,25 @@ async function start(kind: ExportKind, period: WrappedPeriodData, host: ExportCo
 	}
 }
 
+/**
+ * Keeps room for every text an element can show, so the buttons around it stay put when it changes:
+ * a click whose press and release straddle such a move would miss its button.
+ */
+function reserveSpace(element: Element | null | undefined, texts: readonly string[]): void {
+	for (const text of texts) {
+		const reserve = document.createElement('span');
+		reserve.className = 'steady-reserve';
+		reserve.setAttribute('aria-hidden', 'true');
+		reserve.dataset.text = text;
+		element?.parentElement?.append(reserve);
+	}
+}
+
 /** Wires the buttons of the slide that was just rendered; does nothing on a slide without them. */
 export function wireExportButtons(period: WrappedPeriodData, host: ExportControlHost): void {
+	reserveSpace(document.getElementById('wrapped-export-status'), KINDS.flatMap(({ text }) => [text.progress('100'), text.failed()]));
 	for (const kind of KINDS) {
+		reserveSpace(document.querySelector(`#${kind.buttonId} .label`), [kind.text.save(), kind.text.cancel()]);
 		document.getElementById(kind.buttonId)?.addEventListener('click', () => {
 			if (!job) { void start(kind, period, host); } else if (job.kind === kind) { job.cancelled = true; }
 		});

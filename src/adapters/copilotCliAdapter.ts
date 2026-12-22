@@ -169,6 +169,14 @@ export class CopilotCliAdapter implements IEcosystemAdapter, IDiscoverableEcosys
 		return fs.promises.stat(sessionFile);
 	}
 
+	/**
+	 * The session's own last activity. Without it a DB-only session is versioned by the shared
+	 * database's mtime and size, so every write by any session re-parsed all of them (#2710).
+	 */
+	async getLastActivity(sessionFile: string): Promise<Date | null> {
+		return this.store.isCliStoreSession(sessionFile) ? this.store.getLastActivity(sessionFile) : null;
+	}
+
 	async getTokens(sessionFile: string): Promise<{ tokens: number; thinkingTokens: number; actualTokens: number; cacheReadTokens?: number }> {
 		// The higher of the exact billing rows in session-store.db and the OTel file export.
 		const exact = await getCopilotCliExactUsage(sessionFile);

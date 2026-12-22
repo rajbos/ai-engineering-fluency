@@ -11,6 +11,8 @@ import type { SessionData } from './helpers';
 import { CliCachePolicy } from '../../src/cachePolicy';
 import { getCacheDir } from './dataDir';
 import { mkdirPrivateSync, writePrivateTempFileSync } from './privateFsSync';
+import { getPersistedAnalysis, resetAnalysisCache, saveAnalysisCache, setPersistedAnalysis } from './analysisCache';
+import type { SessionUsageAnalysis } from '../../src/types';
 
 /** Bump this when the SessionData shape changes to force a full re-parse. */
 // 8 (main): SessionData gains copilotNanoAiu (exact Copilot billing).
@@ -109,12 +111,14 @@ export function writeFileAtomic(filePath: string, content: string): void {
 export function disableCache(): void {
 	cacheEnabled = false;
 	cache.clear();
+	resetAnalysisCache();
 }
 
 /** Load cache from disk. Safe to call multiple times — only loads once. */
 export function loadCache(): void {
 	if (!cacheEnabled) { return; }
 	lastSaveAt = Date.now();
+	resetAnalysisCache();
 	try {
 		const cachePath = getCachePath();
 		if (!fs.existsSync(cachePath)) { return; }
@@ -140,7 +144,9 @@ export function loadCache(): void {
  */
 export function saveCache(): void {
 	lastSaveAt = Date.now();
-	if (!cacheEnabled || !dirty) { return; }
+	if (!cacheEnabled) { return; }
+	saveAnalysisCache(CACHE_VERSION);
+	if (!dirty) { return; }
 	const cachePath = getCachePath();
 	const tmpPath = `${cachePath}.${process.pid}.tmp`;
 	try {
@@ -209,6 +215,19 @@ export function setCached(filePath: string, mtime: number, size: number, data: S
 			lastModified: data.lastModified.toISOString(),
 		},
 	});
+	saveCacheIfDue();
+}
+
+/** A session's full usage analysis from an earlier run, for this exact version of it. */
+export function getCachedAnalysis(filePath: string, stamp: string): SessionUsageAnalysis | null {
+	if (!cacheEnabled) { return null; }
+	return getPersistedAnalysis(CACHE_VERSION, filePath, stamp) ?? null;
+}
+
+/** Keep a session's full usage analysis for later runs (recent sessions only, without its first prompt). */
+export function setCachedAnalysis(filePath: string, stamp: string, activeMs: number, analysis: SessionUsageAnalysis): void {
+	if (!cacheEnabled) { return; }
+	setPersistedAnalysis(CACHE_VERSION, filePath, stamp, activeMs, analysis);
 	saveCacheIfDue();
 }
 

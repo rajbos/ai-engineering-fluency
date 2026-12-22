@@ -946,8 +946,22 @@ body {
 	transform: none;
 }
 
-.export-status:empty {
-	display: none;
+/* A text that changes in place (see reserveSpace in exportControl.ts): every text it can show is laid
+   out invisibly in the same grid cell, so the cell always fits the largest and nothing around it moves. */
+.steady {
+	display: grid;
+}
+
+.steady > * {
+	grid-area: 1 / 1;
+}
+
+.steady-reserve {
+	visibility: hidden;
+}
+
+.steady-reserve::before {
+	content: attr(data-text);
 }
 
 @media (width <= 720px) {

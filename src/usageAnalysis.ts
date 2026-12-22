@@ -29,6 +29,7 @@ function _setFirstUserPrompt(analysis: SessionUsageAnalysis, prompt: string | un
 export { _setFirstUserPrompt as setFirstUserPrompt };
 import { isCopilotAppClientName } from './copilotCliStore';
 import { readTextFileWithSizeGuard } from './utils/safeFileRead';
+import { readJsonlEventsCached } from './utils/jsonlEventsCache';
 import { pathExists } from './utils/fsAsync';
 import { lookupMcpServerName } from './utils/toolUtils';
 import { getModeType, isMcpTool, normalizeMcpToolName, extractMcpServerName } from './workspaceHelpers';
@@ -569,14 +570,7 @@ function processJsonSessionRequests(
  */
 export async function readClaudeCodeEventsForAnalysis(sessionFilePath: string): Promise<any[]> {
 	try {
-		const content = await fs.promises.readFile(sessionFilePath, 'utf8');
-		const lines = content.trim().split('\n');
-		const events: unknown[] = [];
-		for (const line of lines) {
-			if (!line.trim()) { continue; }
-			try { events.push(JSON.parse(line)); } catch { /* skip */ }
-		}
-		return events;
+		return await readJsonlEventsCached(sessionFilePath, false, () => fs.promises.readFile(sessionFilePath, 'utf8'));
 	} catch {
 		return [];
 	}
