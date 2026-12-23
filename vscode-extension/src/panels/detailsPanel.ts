@@ -150,25 +150,7 @@ export class DetailsPanel {
 			return;
 		}
 
-		// Log environment context to help diagnose blank-panel issues
-		this.host.log(`📊 Creating Details panel (uiKind=${vscode.env.uiKind === vscode.UIKind.Desktop ? 'Desktop' : 'Web'}, remote=${vscode.env.remoteName || 'none'})`);
-
-		// Create a small webview panel
-		this.host.panels.details = vscode.window.createWebviewPanel(
-			'copilotTokenDetails',
-			l10n.t('aiEngineeringFluency'),
-			{
-				viewColumn: vscode.ViewColumn.One,
-				preserveFocus: true
-			},
-			{
-				enableScripts: true,
-				retainContextWhenHidden: false,
-				localResourceRoots: [vscode.Uri.joinPath(this.host.extensionUri, 'dist'), vscode.Uri.joinPath(this.host.extensionUri, 'media')]
-			}
-		);
-
-		this.host.log('✅ Details panel created successfully');
+		this.host.panels.details = this.createDetailsPanel();
 		// Captured once, right after creation: the loading-registry bookkeeping and the
 		// post-await continuation below must track *this* panel specifically, not whatever
 		// `this.panels.details` happens to hold by the time they run — a close-then-reopen while
@@ -202,18 +184,7 @@ export class DetailsPanel {
 		});
 
 		// Handle panel disposal
-		this.host.panels.details.onDidDispose(() => {
-			this.host.log('📊 Details panel closed');
-			// Always remove this specific panel from the registry, but only clear the tracked
-			// fields when they still point at it — a stale dispose callback for a panel that has
-			// already been replaced (this.panels.details !== panel) must not clear the replacement's
-			// own state out from under its own, still-in-flight showDetails() call.
-			this.host._refreshLoadingPanels.delete(panel);
-			if (this.host.panels.details === panel) {
-				this.host.panels.details = undefined;
-				this._detailsPanelIsLoading = false;
-			}
-		});
+		this.host.panels.details.onDidDispose(() => { this.handleDetailsPanelDisposed(panel); });
 
 		// Use cached stats if available, otherwise show loading screen while calculating
 		const stats = this.host.stats.detailed;
@@ -232,6 +203,44 @@ export class DetailsPanel {
 			// left blank forever (this branch never painted a loading screen first) with no retry.
 			this.host.error('❌ Failed to set Details panel HTML', err);
 			panel.webview.html = this.host.getRefreshFailedHtml(panel.webview);
+		}
+	}
+
+	/** Creates the (still empty) Details webview panel. */
+	private createDetailsPanel(): vscode.WebviewPanel {
+		// Log environment context to help diagnose blank-panel issues
+		this.host.log(`📊 Creating Details panel (uiKind=${vscode.env.uiKind === vscode.UIKind.Desktop ? 'Desktop' : 'Web'}, remote=${vscode.env.remoteName || 'none'})`);
+
+		// Create a small webview panel
+		const panel = vscode.window.createWebviewPanel(
+			'copilotTokenDetails',
+			l10n.t('aiEngineeringFluency'),
+			{
+				viewColumn: vscode.ViewColumn.One,
+				preserveFocus: true
+			},
+			{
+				enableScripts: true,
+				retainContextWhenHidden: false,
+				localResourceRoots: [vscode.Uri.joinPath(this.host.extensionUri, 'dist'), vscode.Uri.joinPath(this.host.extensionUri, 'media')]
+			}
+		);
+
+		this.host.log('✅ Details panel created successfully');
+		return panel;
+	}
+
+	/** Clears what was tracked for `panel` once it is closed. */
+	private handleDetailsPanelDisposed(panel: vscode.WebviewPanel): void {
+		this.host.log('📊 Details panel closed');
+		// Always remove this specific panel from the registry, but only clear the tracked
+		// fields when they still point at it — a stale dispose callback for a panel that has
+		// already been replaced (this.panels.details !== panel) must not clear the replacement's
+		// own state out from under its own, still-in-flight showDetails() call.
+		this.host._refreshLoadingPanels.delete(panel);
+		if (this.host.panels.details === panel) {
+			this.host.panels.details = undefined;
+			this._detailsPanelIsLoading = false;
 		}
 	}
 
