@@ -162,6 +162,7 @@ function attachMock(target: any): void {
 	target.ExtensionMode = target.ExtensionMode ?? { Production: 1, Development: 2, Test: 3 };
 	target.ProgressLocation = target.ProgressLocation ?? { Notification: 15 };
 	target.ViewColumn = target.ViewColumn ?? { Active: -1, Beside: -2, One: 1, Two: 2, Three: 3 };
+	target.UIKind = target.UIKind ?? { Desktop: 1, Web: 2 };
 
 	// l10n mock: mirrors real VS Code behavior for key-based calls — without a
 	// bundle (the default) t() returns the raw key; setL10nBundle() simulates a
