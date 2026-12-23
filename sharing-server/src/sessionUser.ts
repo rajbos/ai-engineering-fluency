@@ -3,7 +3,7 @@ import { getCookie } from 'hono/cookie';
 import { orgMembershipStatus } from './auth.js';
 import { TOKEN_CACHE_TTL_MS, NEGATIVE_CACHE_TTL_MS } from './config.js';
 import { bumpSessionEpoch, getUserById, type UserRow } from './db.js';
-import { COOKIE_NAME, decodeSession } from './session.js';
+import { decodeSession, sessionCookieName } from './session.js';
 
 /**
  * The user a dashboard session cookie belongs to, or undefined when the cookie is missing,
@@ -21,7 +21,7 @@ export function resolveSessionUser(cookieValue: string | undefined): UserRow | u
 
 /** The signed-in dashboard user for this request (see `resolveSessionUser`). */
 export function getSessionUserFromRequest(c: Context): UserRow | undefined {
-	return resolveSessionUser(getCookie(c, COOKIE_NAME));
+	return resolveSessionUser(getCookie(c, sessionCookieName()));
 }
 
 /** Ends every dashboard session of `userId`, on every browser, by moving its session epoch on. */

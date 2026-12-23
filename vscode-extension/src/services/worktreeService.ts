@@ -39,6 +39,7 @@ import { scanWorktreeRootsWithTimeout as _scanWorktreeRootsWithTimeout } from '.
 import { t as l10nT } from '../l10n';
 import type { UsageAnalysisPanel } from '../panels/usageAnalysisPanel';
 import type { DiagnosticsPanel } from '../panels/diagnosticsPanel';
+import { trustedExecutable } from '../../../src/utils/trustedExecutable';
 
 const l10n = { t: l10nT };
 
@@ -498,7 +499,7 @@ export class WorktreeService {
   private runGit(args: string[], cwd: string, timeoutMs = 8000): Promise<{ ok: boolean; stdout: string; stderr: string }> {
     return new Promise((resolve) => {
       childProcess.execFile(
-        "git",
+        trustedExecutable("git"),
         args,
         {
           cwd,

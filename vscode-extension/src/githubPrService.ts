@@ -3,6 +3,7 @@ import * as childProcess from 'child_process';
 import { getGitHubApiEndpoints, GITHUB_API_USER_AGENT, GITHUB_API_ACCEPT_V3, GITHUB_API_VERSION, attachRequestFailureHandling } from './githubApiConfig';
 import { withTimeout } from './utils/promises';
 import { entityTimestampsMatch, parseEntityTimestamp } from './githubActivityCache';
+import { trustedExecutable } from '../../src/utils/trustedExecutable';
 
 export type RepoPrDetail = {
 	number: number;
@@ -1209,7 +1210,7 @@ export function parseGitHubRemote(remote: string, hosts: Set<string>): { owner: 
 function getGitRemoteOrigin(cwd: string): Promise<string | undefined> {
 	return new Promise((resolve) => {
 		childProcess.execFile(
-			'git', ['remote', 'get-url', 'origin'],
+			trustedExecutable('git'), ['remote', 'get-url', 'origin'],
 			{ cwd, encoding: 'utf8', timeout: 3000, windowsHide: true },
 			(error, stdout) => resolve(error ? undefined : String(stdout ?? '').trim()),
 		);

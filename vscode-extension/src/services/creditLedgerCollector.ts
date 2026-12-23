@@ -27,6 +27,7 @@ import {
 } from '../../../src/creditLedgerCollect';
 import type { GithubDeps } from '../../../src/creditLedgerGithub';
 import { toLocalDayKey } from '../../../src/utils/dayKeys';
+import { trustedExecutable } from '../../../src/utils/trustedExecutable';
 
 export type DailyCollectionMode = 'auto' | 'on' | 'off';
 
@@ -103,7 +104,7 @@ export function localCreditsFromCache(sessions: Iterable<SessionCreditSource>, s
 /** The GitHub CLI's github.com token, if it is installed and signed in. Never blocks the host. */
 function githubCliToken(): Promise<string | undefined> {
 	return new Promise(resolve => {
-		childProcess.execFile('gh', ['auth', 'token', '--hostname', 'github.com'], { encoding: 'utf8', timeout: 5000, windowsHide: true },
+		childProcess.execFile(trustedExecutable('gh'), ['auth', 'token', '--hostname', 'github.com'], { encoding: 'utf8', timeout: 5000, windowsHide: true },
 			(error, stdout) => resolve(error ? undefined : String(stdout ?? '').trim() || undefined));
 	});
 }

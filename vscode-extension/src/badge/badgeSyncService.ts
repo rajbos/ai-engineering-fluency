@@ -3,6 +3,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { execFile } from 'child_process';
 import type { BadgeSyncResult } from './badgeSetupTypes';
+import { trustedExecutable } from '../../../src/utils/trustedExecutable';
 
 export interface CommandResult {
 	code: number;
@@ -34,7 +35,7 @@ const SAFE_PORT = /^[A-Za-z0-9/][A-Za-z0-9_./:\\-]*$/;
 
 export const runCommand: CommandRunner = (command, args, timeoutMs) =>
 	new Promise((resolve) => {
-		execFile(command, args, { timeout: timeoutMs, windowsHide: true }, (error, stdout, stderr) => {
+		execFile(trustedExecutable(command), args, { timeout: timeoutMs, windowsHide: true }, (error, stdout, stderr) => {
 			const errorCode = (error as NodeJS.ErrnoException | null)?.code;
 			if (errorCode === 'ENOENT') {
 				resolve({ code: -1, stdout: '', stderr: '', spawnError: 'ENOENT' });

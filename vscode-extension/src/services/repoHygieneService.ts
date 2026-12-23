@@ -14,6 +14,7 @@ import { t as l10nT } from '../l10n';
 import type { PanelSlots } from '../panels/panelSlots';
 import { checkKnownWorkspacePath } from '../webviewMessageGuards';
 import type { UsageStatsService } from './usageStatsService';
+import { trustedExecutable } from '../../../src/utils/trustedExecutable';
 
 /** What {@link RepoHygieneService} needs from the extension; `CopilotTokenTracker` provides it. */
 export interface RepoHygieneServiceHost {
@@ -277,11 +278,11 @@ Return ONLY the JSON object, no markdown formatting, no explanations.`;
 		let branchName = 'unknown';
 		let repoName = path.basename(workspaceRoot);
 		try {
-			branchName = childProcess.execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
+			branchName = childProcess.execFileSync(trustedExecutable('git'), ['rev-parse', '--abbrev-ref', 'HEAD'], {
 				cwd: workspaceRoot, encoding: 'utf8', timeout: 5000, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']
 			}).trim();
 			try {
-				const remote = childProcess.execFileSync('git', ['remote', 'get-url', 'origin'], {
+				const remote = childProcess.execFileSync(trustedExecutable('git'), ['remote', 'get-url', 'origin'], {
 					cwd: workspaceRoot, encoding: 'utf8', timeout: 5000, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']
 				}).trim();
 				const match = remote.match(/[:/]([^/]+\/[^/]+?)(\.git)?$/);

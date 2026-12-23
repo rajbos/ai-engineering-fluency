@@ -23,6 +23,11 @@ services:
       # Leave empty or omit to allow any GitHub user
       - ALLOWED_GITHUB_ORG=${ALLOWED_GITHUB_ORG:-}
 
+      # Reverse proxies in front of this container. Leave empty when clients reach port 3000
+      # directly; set 1 behind one proxy (nginx, Caddy, Traefik) and then publish the port
+      # to the proxy only, e.g. "127.0.0.1:3000:3000".
+      - TRUSTED_PROXY_HOPS=${TRUSTED_PROXY_HOPS:-}
+
       - NODE_ENV=production
       - DATA_DIR=/data
       - PORT=3000

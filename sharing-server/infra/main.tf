@@ -155,6 +155,11 @@ resource "azurerm_container_app" "this" {
         value = "production"
       }
       env {
+        # One hop: the Container Apps ingress. Add one per proxy put in front of it.
+        name  = "TRUSTED_PROXY_HOPS"
+        value = "1"
+      }
+      env {
         name  = "ALLOWED_GITHUB_ORG"
         value = var.allowed_github_org
       }

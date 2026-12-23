@@ -187,6 +187,7 @@ import { PeriodStatsService } from './services/periodStatsService';
 import { StatsRefresher } from './services/statsRefresher';
 import { StatsStore } from './services/statsStore';
 import { CacheClearer } from './services/cacheClearer';
+import { trustedExecutable } from '../../src/utils/trustedExecutable';
 
 class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	// Cache version - increment this when making changes that require cache invalidation.
@@ -1026,7 +1027,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	private initializeOutputChannel(context: vscode.ExtensionContext): void {
 		if (context.extensionMode === vscode.ExtensionMode.Development) {
 			try {
-				this._devBranch = childProcess.execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
+				this._devBranch = childProcess.execFileSync(trustedExecutable('git'), ['rev-parse', '--abbrev-ref', 'HEAD'], {
 					cwd: context.extensionUri.fsPath, encoding: 'utf8', timeout: 5000, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']
 				}).trim();
 			} catch { /* Ignore git errors in dev mode */ }
@@ -1041,7 +1042,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		let startupInfo = l10n.t('startupInfo', version, mode, CopilotTokenTracker.CACHE_VERSION);
 		if (context.extensionMode === vscode.ExtensionMode.Development) {
 			try {
-				const sha = childProcess.execFileSync('git', ['rev-parse', '--short', 'HEAD'], {
+				const sha = childProcess.execFileSync(trustedExecutable('git'), ['rev-parse', '--short', 'HEAD'], {
 					cwd: context.extensionUri.fsPath, encoding: 'utf8', timeout: 3000, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']
 				}).trim();
 				startupInfo += ` branch=${this._devBranch ?? 'unknown'} sha=${sha}`;
