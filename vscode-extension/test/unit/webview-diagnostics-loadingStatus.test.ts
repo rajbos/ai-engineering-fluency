@@ -6,12 +6,12 @@ import { join } from 'node:path';
 // The Model Usage "Loading sessions…" indicator must stay prominent (it was a
 // 12px muted-gray span users could barely see) and must vanish when idle.
 const webviewDir = join(__dirname, '../../../../src/webview/diagnostics');
-const mainSrc = readFileSync(join(webviewDir, 'main.ts'), 'utf8');
+const pricingCheckSrc = readFileSync(join(webviewDir, 'pricingCheckTab.ts'), 'utf8');
 const css = readFileSync(join(webviewDir, 'styles.css'), 'utf8');
 
 test('diagnostics: model-usage status span uses the loading-status pill class', () => {
-	assert.match(mainSrc, /<span id="model-usage-status" class="loading-status" role="status" aria-live="polite">/);
-	assert.doesNotMatch(mainSrc, /id="model-usage-status" style=/);
+	assert.match(pricingCheckSrc, /<span id="model-usage-status" class="loading-status" role="status" aria-live="polite">/);
+	assert.doesNotMatch(pricingCheckSrc, /id="model-usage-status" style=/);
 });
 
 test('diagnostics: .loading-status is a bordered, bold pill in the link color', () => {
