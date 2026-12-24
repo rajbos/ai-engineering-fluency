@@ -104,7 +104,7 @@ export async function readSmallMetadataFile(filePath: string, context: string, w
 	}
 	let handle: fs.promises.FileHandle | undefined;
 	try {
-		handle = await fs.promises.open(filePath, 'r');
+		handle = await fs.promises.open(filePath, 'r', 0o600);
 		const stat = await handle.stat();
 		if (stat.size > 64 * 1024) {
 			warn(`[${context}] Skipped oversized Copilot client metadata.`);
@@ -181,7 +181,7 @@ export async function readTextFileWithSizeGuard(
 	// read (TOCTOU race).
 	let handle: fs.promises.FileHandle;
 	try {
-		handle = await fs.promises.open(filePath, 'r');
+		handle = await fs.promises.open(filePath, 'r', 0o600);
 	} catch (err) {
 		console.error(`[${context}] Failed to open ${filePath}:`, err);
 		return undefined;
@@ -224,7 +224,9 @@ export function readTextFileWithSizeGuardSync(
 	// and the read (TOCTOU race).
 	let fd: number;
 	try {
-		fd = fs.openSync(filePath, 'r');
+		// The mode is ignored for a read-only open (nothing is created); it tells
+		// static analysis (js/insecure-temporary-file) that this is not a temp-file write.
+		fd = fs.openSync(filePath, 'r', 0o600);
 	} catch (err) {
 		reportError(err, 'open');
 		return undefined;

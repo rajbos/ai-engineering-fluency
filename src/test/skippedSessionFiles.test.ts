@@ -8,6 +8,7 @@ import {
 	getSkippedSessionFiles,
 	readTextFileWithSizeGuard,
 	readTextFileWithSizeGuardSync,
+	readSmallMetadataFile,
 } from '../utils/safeFileRead';
 import { buildDiagnosticsViewData, buildDiagnosticDataLoadedMessage } from '../diagnosticsViewBuilder';
 
@@ -45,4 +46,29 @@ test('the diagnostics payload and the loaded message carry the skipped files', (
 	const skipped = [{ file: bigFile, size: 2048, limit: 1024, reason: 'oversized' as const }];
 	assert.deepEqual(buildDiagnosticsViewData({ skippedSessionFiles: skipped } as never).skippedSessionFiles, skipped);
 	assert.deepEqual(buildDiagnosticDataLoadedMessage({ skippedSessionFiles: skipped } as never).skippedSessionFiles, skipped);
+});
+
+// The readers pass a mode to open() for static analysis; it must stay a read-only open.
+test('the guarded readers never create a missing file and can read a read-only one', async () => {
+	const missing = path.join(workDir, 'missing.jsonl');
+	const readOnly = path.join(workDir, 'readonly.jsonl');
+	fs.writeFileSync(readOnly, '{}');
+	fs.chmodSync(readOnly, 0o444);
+	const modeBefore = fs.statSync(readOnly).mode;
+	const origError = console.error;
+	console.error = () => { /* expected open failures */ };
+	try {
+		assert.equal(await readTextFileWithSizeGuard(missing, 'test'), undefined);
+		assert.equal(readTextFileWithSizeGuardSync(missing, 'test'), undefined);
+		assert.equal(await readSmallMetadataFile(missing, 'test'), undefined);
+		assert.equal(fs.existsSync(missing), false);
+
+		assert.equal(await readTextFileWithSizeGuard(readOnly, 'test'), '{}');
+		assert.equal(readTextFileWithSizeGuardSync(readOnly, 'test'), '{}');
+		assert.equal(await readSmallMetadataFile(readOnly, 'test'), '{}');
+		assert.equal(fs.statSync(readOnly).mode, modeBefore);
+	} finally {
+		console.error = origError;
+		fs.chmodSync(readOnly, 0o644); // Windows cannot delete a read-only file.
+	}
 });
