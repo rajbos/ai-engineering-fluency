@@ -249,6 +249,12 @@ test('CLI exits 0 for a VSIX with all real expected files and 1 when one is empt
   assert.match(bad.stderr, /EMPTY/);
 });
 
+// The hang is too rare for a behaviour test to catch, so guard the source.
+test('CLI ends naturally: process.exit() can hang Node 24 (nodejs/node#64274)', () => {
+  const code = fs.readFileSync(SCRIPT, 'utf8').replace(/^\s*(\/\/|\/?\*).*$/gm, '');
+  assert.doesNotMatch(code, /process\.exit\s*\(/);
+});
+
 test('CLI exits 2 for a missing file argument or a non-zip file', () => {
   assert.equal(spawnSync(process.execPath, [SCRIPT], { encoding: 'utf8' }).status, 2);
   assert.equal(runCli(Buffer.from('not a zip, just some bytes padding padding')).status, 2);

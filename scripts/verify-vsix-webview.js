@@ -249,7 +249,11 @@ function main(argv) {
 }
 
 if (require.main === module) {
-  process.exit(main(process.argv));
+  // Set exitCode and let Node end on its own. process.exit() can deadlock Node 24
+  // after all output is printed: it joins V8's worker threads while a background
+  // compile waits for a GC only the main thread can run (nodejs/node#64274), which
+  // hung the CI step until the job timed out.
+  process.exitCode = main(process.argv);
 }
 
 module.exports = {
