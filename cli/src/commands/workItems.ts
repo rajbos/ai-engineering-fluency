@@ -40,6 +40,7 @@ import {
 import { resolveSessionAttributes, createSessionAttributesCache } from '../../../src/sessionRepository';
 import { calculateEstimatedCost } from '../../../src/tokenEstimation';
 import type { CorrectionCounts } from '../../../src/types';
+import { sanitizeForDisplay } from '../../../src/utils/terminalSanitize';
 
 type WorkItemsOptions = {
 	json?: boolean;
@@ -162,7 +163,7 @@ function totalCorrectionMoments(counts: CorrectionCounts): number {
 
 function printTextReport(payload: WorkItemsJsonPayload): void {
 	console.log(chalk.bold.cyan(`\n🧩 Work Items (last ${payload.windowDays} days)\n`));
-	if (payload.repository) { console.log(chalk.dim(`  Repository: ${workItemRepositoryLabel(payload.repository)}`)); }
+	if (payload.repository) { console.log(chalk.dim(`  Repository: ${sanitizeForDisplay(workItemRepositoryLabel(payload.repository))}`)); }
 	if (payload.pr !== undefined) { console.log(chalk.dim(`  PR / issue: #${payload.pr}`)); }
 	if (payload.items.length === 0) {
 		console.log(chalk.yellow('  No work items found in this window.'));
@@ -170,9 +171,9 @@ function printTextReport(payload: WorkItemsJsonPayload): void {
 	}
 	for (const item of payload.items) {
 		const cost = item.costUsd !== undefined ? chalk.green(`  ~$${item.costUsd.toFixed(4)}`) : '';
-		console.log(`  ${chalk.bold(item.title)}  ${chalk.dim(`[${item.status}${item.confidence === 'weak' ? ', weak' : ''}]`)}`);
+		console.log(`  ${chalk.bold(sanitizeForDisplay(item.title))}  ${chalk.dim(`[${item.status}${item.confidence === 'weak' ? ', weak' : ''}]`)}`);
 		console.log(`    ${item.sessions.length} session(s) · ${fmt(item.interactions)} interactions · ${formatTokens(item.tokens)} tokens${cost}`);
-		console.log(chalk.dim(`    ${item.editors.join(', ')}${item.branches.length ? ` · ${item.branches.join(', ')}` : ''}`));
+		console.log(chalk.dim(`    ${item.editors.map(sanitizeForDisplay).join(', ')}${item.branches.length ? ` · ${item.branches.map(sanitizeForDisplay).join(', ')}` : ''}`));
 	}
 	const t = payload.totals;
 	console.log(chalk.dim(`\n  Total: ${t.sessions} sessions · ${fmt(t.interactions)} interactions · ${formatTokens(t.tokens)} tokens` +

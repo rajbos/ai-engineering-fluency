@@ -23,12 +23,12 @@ import {
 	normalizeRepoSlug,
 	describePromotionTarget,
 	describeNoPromotionCandidates,
-	sanitizeForDisplay,
 	sameRepoSlug,
 	INVALID_REPO_LABEL,
 	DEFAULT_MEMORY_LIMIT,
 } from '../../../src/copilotServerMemories';
 import type { MemoryFilesAnalysis, ServerMemoriesAnalysis } from '../../../src/types';
+import { sanitizeForDisplay } from '../../../src/utils/terminalSanitize';
 import { trustedExecutable } from '../../../src/utils/trustedExecutable';
 
 const DEFAULT_LARGE_KB = DEFAULT_LARGE_FILE_BYTES / 1024;
@@ -322,10 +322,10 @@ function printMemoryFilesReport(analysis: MemoryFilesAnalysis): void {
 	process.stdout.write('By workspace:\n');
 	for (const ws of analysis.byWorkspace) {
 		const label = ws.workspaceName ?? ws.workspaceHash ?? 'unknown';
-		process.stdout.write(`  • ${label}\n`);
+		process.stdout.write(`  • ${sanitizeForDisplay(label)}\n`);
 		process.stdout.write(`      repo-scope: ${ws.repoCount}, session-scope: ${ws.sessionCount}, global-scope: ${ws.userCount}, size: ${(ws.totalBytes / 1024).toFixed(1)} KB\n`);
 		if (ws.staleFiles.length > 0) {
-			process.stdout.write(`      stale: ${ws.staleFiles.map(f => f.title).join(', ')}\n`);
+			process.stdout.write(`      stale: ${ws.staleFiles.map(f => sanitizeForDisplay(f.title)).join(', ')}\n`);
 		}
 	}
 	process.stdout.write('\n');

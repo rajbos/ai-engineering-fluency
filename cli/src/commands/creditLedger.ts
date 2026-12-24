@@ -37,6 +37,8 @@ import {
 } from '../../../src/creditLedger';
 import { collectCreditLedger, creditLedgerPath, loadCreditLedgerFile, saveCreditLedgerFile, withCreditLedgerLock } from '../../../src/creditLedgerCollect';
 import { toLocalDayKey } from '../../../src/utils/dayKeys';
+import { sanitizeForDisplay } from '../../../src/utils/terminalSanitize';
+import { csvForStdout } from '../terminalOutput';
 import { trustedExecutable } from '../../../src/utils/trustedExecutable';
 
 interface CreditLedgerOptions {
@@ -123,7 +125,7 @@ async function readLedgerOrFail(filePath: string): Promise<CreditLedger | undefi
 	try {
 		return await loadCreditLedgerFile(filePath);
 	} catch (error) {
-		console.error(chalk.red((error as Error).message));
+		process.stderr.write(`${chalk.red(sanitizeForDisplay((error as Error).message))}\n`);
 		process.exitCode = 1;
 		return undefined;
 	}
@@ -140,20 +142,20 @@ function runsSummary(runs: Partial<Record<AiRunKind, number>>): string {
 function printRepoLine(repo: LedgerRepoRow): void {
 	const summary = runsSummary(repo.runs);
 	if (repo.prs === 0 && !summary) { return; }
-	const workflows = repo.workflows ? chalk.dim(` [${Object.entries(repo.workflows).map(([w, n]) => `${w} ${n}`).join(', ')}]`) : '';
+	const workflows = repo.workflows ? chalk.dim(` [${Object.entries(repo.workflows).map(([w, n]) => `${sanitizeForDisplay(w)} ${n}`).join(', ')}]`) : '';
 	const reported = [
 		...AI_RUN_KINDS.filter(kind => (repo.credits?.[kind] ?? 0) > 0).map(kind => `${RUN_LABELS[kind]} ${fmtCredits(repo.credits?.[kind])}`),
 		...(repo.aiScanCredits > 0 ? [`ai-scan ${fmtCredits(repo.aiScanCredits)}`] : []),
 	];
 	const credits = reported.length > 0 ? chalk.dim(` (${reported.join(', ')} credits)`) : '';
-	console.log(chalk.dim(`  ${''.padEnd(61)}${String(repo.prs).padStart(6)}  `) + `${repo.repo}: ${summary || '-'}${workflows}${credits}`);
+	console.log(chalk.dim(`  ${''.padEnd(61)}${String(repo.prs).padStart(6)}  `) + `${sanitizeForDisplay(repo.repo)}: ${summary || '-'}${workflows}${credits}`);
 }
 
 function printScanTotals(ledger: CreditLedger): void {
 	const scans = aiScanCreditsByRepoMonth(ledger);
 	if (scans.length === 0) { return; }
 	console.log(chalk.bold('\n  AI security scans (credits from their own logs)'));
-	for (const s of scans) { console.log(`  ${s.month}  ${s.repo}: ${s.scans} scan(s), ${fmtCredits(s.credits)} credits`); }
+	for (const s of scans) { console.log(`  ${sanitizeForDisplay(s.month)}  ${sanitizeForDisplay(s.repo)}: ${s.scans} scan(s), ${fmtCredits(s.credits)} credits`); }
 }
 
 function printRows(rows: LedgerRow[], ledger: CreditLedger): void {
@@ -171,7 +173,7 @@ function printRows(rows: LedgerRow[], ledger: CreditLedger): void {
 		const span = row.spanDays && row.spanDays > 1 ? chalk.dim(` (${row.spanDays}d)`) : '';
 		const gap = row.gapCredits === undefined ? '' : fmtCredits(row.gapCredits);
 		const reported = fmtCredits(row.agentCredits + row.aiScanCredits);
-		console.log(`  ${row.day.padEnd(11)}${fmtCredits(row.apiDeltaCredits).padStart(10)}${fmtCredits(row.localCredits).padStart(10)}${chalk.yellow(gap.padStart(10))}${reported.padStart(10)}${chalk.yellow(fmtCredits(row.unexplainedCredits).padStart(10))}${String(row.prs).padStart(6)}  ${runsSummary(row.runs)}${span}`);
+		console.log(`  ${sanitizeForDisplay(row.day).padEnd(11)}${fmtCredits(row.apiDeltaCredits).padStart(10)}${fmtCredits(row.localCredits).padStart(10)}${chalk.yellow(gap.padStart(10))}${reported.padStart(10)}${chalk.yellow(fmtCredits(row.unexplainedCredits).padStart(10))}${String(row.prs).padStart(6)}  ${runsSummary(row.runs)}${span}`);
 		for (const repo of row.repos) { printRepoLine(repo); }
 	}
 	printScanTotals(ledger);
@@ -186,7 +188,7 @@ function emit(ledger: CreditLedger, sinceDay: string, options: CreditLedgerOptio
 	if (options.csv) {
 		const csv = creditLedgerToCsv(rows);
 		if (options.csv === '-') {
-			process.stdout.write(csv);
+			process.stdout.write(csvForStdout(csv));
 		} else {
 			fs.writeFileSync(options.csv, csv);
 			if (!json) { console.log(chalk.green(`💾 Wrote CSV to ${options.csv}`)); }
@@ -196,7 +198,7 @@ function emit(ledger: CreditLedger, sinceDay: string, options: CreditLedgerOptio
 		process.stdout.write(JSON.stringify({ rows, aiScansByRepoMonth: aiScanCreditsByRepoMonth(ledger), snapshots: ledger.snapshots.filter(s => s.day >= sinceDay), warnings }));
 	} else if (options.csv !== '-') {
 		printRows(rows, ledger);
-		for (const w of warnings) { console.log(chalk.yellow(`  ⚠ ${w}`)); }
+		for (const w of warnings) { console.log(chalk.yellow(`  ⚠ ${sanitizeForDisplay(w)}`)); }
 	}
 }
 
@@ -214,7 +216,7 @@ export const creditLedgerCommand = new Command('credit-ledger')
 		const days = parseDays(options.days);
 		const badRepo = (options.repo ?? []).find(r => !REPO_SLUG.test(r));
 		if (days === undefined || badRepo !== undefined) {
-			console.error(chalk.red(days === undefined ? `Invalid --days: use a whole number from 1 to ${MAX_DAYS}.` : '--repo must be owner/name.'));
+			process.stderr.write(`${chalk.red(days === undefined ? `Invalid --days: use a whole number from 1 to ${MAX_DAYS}.` : '--repo must be owner/name.')}\n`);
 			process.exitCode = 1;
 			return;
 		}
@@ -230,7 +232,7 @@ export const creditLedgerCommand = new Command('credit-ledger')
 
 		const token = resolveGithubToken();
 		if (!token) {
-			console.error(chalk.red('No github.com token: set GH_TOKEN, or install the GitHub CLI and run `gh auth login --hostname github.com`.'));
+			process.stderr.write(`${chalk.red('No github.com token: set GH_TOKEN, or install the GitHub CLI and run `gh auth login --hostname github.com`.')}\n`);
 			process.exitCode = 1;
 			return;
 		}
@@ -249,13 +251,13 @@ export const creditLedgerCommand = new Command('credit-ledger')
 			try {
 				await saveCreditLedgerFile(filePath, ledger);
 			} catch (error) {
-				console.error(chalk.red(`Could not save the ledger: ${(error as Error).message}`));
+				process.stderr.write(`${chalk.red(`Could not save the ledger: ${sanitizeForDisplay((error as Error).message)}`)}\n`);
 				process.exitCode = 1;
 			}
 			return { ledger, warnings };
 		});
 		if (!run.locked) {
-			console.error(chalk.red('Another run (this command, or the VS Code extension\'s daily collection) is updating the ledger: try again in a few minutes.'));
+			process.stderr.write(`${chalk.red('Another run (this command, or the VS Code extension\'s daily collection) is updating the ledger: try again in a few minutes.')}\n`);
 			process.exitCode = 1;
 			return;
 		}

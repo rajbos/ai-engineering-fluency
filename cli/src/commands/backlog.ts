@@ -14,7 +14,7 @@ import { shouldOutputJson } from '../commandUtils';
 import { createEmptyUsageAnalysisPeriod } from '../../../src/usageAnalysisMerge';
 import { buildServerMemoriesAnalysis } from './memoryFiles';
 import { buildMcpEntriesFromJson, discoverSkillEntries, analyzeToolCuration, mergeAvailableToolEntries } from '../../../src/toolCuration';
-import { sanitizeForDisplay } from '../../../src/copilotServerMemories';
+import { sanitizeBlockForTerminal, sanitizeForDisplay } from '../../../src/utils/terminalSanitize';
 import { openBacklogPr } from '../../../src/optimizationBacklogPr';
 import { collectBacklog, describeChangeSet, writeChangeSet, toBacklogJson, type BacklogItem } from '../../../src/optimizationBacklog';
 import { trustedExecutable } from '../../../src/utils/trustedExecutable';
@@ -39,7 +39,7 @@ function runApply(items: BacklogItem[], options: ApplyOptions, cwd: string): voi
 		try {
 			const run = (cmd: 'git' | 'gh', args: string[]) => execFileSync(trustedExecutable(cmd), args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 			const pr = openBacklogPr(item, cwd, run);
-			process.stdout.write(`Opened ${pr.url ?? `a pull request from ${pr.branch}`}\n`);
+			process.stdout.write(`Opened ${sanitizeForDisplay(pr.url ?? `a pull request from ${pr.branch}`)}\n`);
 		} catch (err) {
 			process.stderr.write(`backlog --pr failed: ${sanitizeForDisplay(err instanceof Error ? err.message : String(err))}\n`);
 			process.exitCode = 1;
@@ -48,8 +48,8 @@ function runApply(items: BacklogItem[], options: ApplyOptions, cwd: string): voi
 	}
 	const changeSet = item.apply();
 	const result = writeChangeSet(changeSet, cwd, { dryRun: !options.write });
-	process.stdout.write(`${sanitizeForDisplay(item.title)}\n${describeChangeSet({ changes: result.applied, notes: changeSet.notes })}\n`);
-	for (const s of result.skipped) { process.stdout.write(`skipped: ${s}\n`); }
+	process.stdout.write(`${sanitizeForDisplay(item.title)}\n${sanitizeBlockForTerminal(describeChangeSet({ changes: result.applied, notes: changeSet.notes }))}\n`);
+	for (const s of result.skipped) { process.stdout.write(`skipped: ${sanitizeForDisplay(s)}\n`); }
 	process.stdout.write(result.dryRun
 		? '\nDry run: nothing was written. Re-run with --write to apply, then review with git diff.\n'
 		: `\nWrote ${result.applied.length} change(s). Review with git diff before committing.\n`);

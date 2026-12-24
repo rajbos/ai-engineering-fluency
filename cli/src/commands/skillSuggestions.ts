@@ -15,7 +15,7 @@
 import { Command } from 'commander';
 import { discoverSessionFiles, calculateUsageAnalysisStats } from '../helpers';
 import { shouldOutputJson } from '../commandUtils';
-import { sanitizeForDisplay } from '../../../src/copilotServerMemories';
+import { sanitizeForDisplay } from '../../../src/utils/terminalSanitize';
 import { describeCadence, resolveAutomationPlatforms, type AutomationPlatform } from '../../../src/repeatedTasks';
 import { failedRunCost, isAtRisk, STALE_AFTER_DAYS } from '../../../src/scheduledTasks';
 import type { RepeatedTaskRecurrence, RepeatedTaskReport, RepeatedTaskSessionRef, ScheduledTaskHealth, ScheduledTaskSummary } from '../../../src/types';

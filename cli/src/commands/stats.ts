@@ -7,6 +7,7 @@ import { discoverSessionFiles, getDiagnosticPaths, fmt, formatTokens, getCacheSt
 import { ProgressTracker } from '../progress';
 import { shouldOutputJson } from '../commandUtils';
 import { collectStatsSummary, createStatsPayload } from './payloads';
+import { sanitizeForDisplay } from '../../../src/utils/terminalSanitize';
 
 export const statsCommand = new Command('stats')
 	.description('Show overview of discovered session files, sessions, chat turns, and tokens')
@@ -24,7 +25,7 @@ export const statsCommand = new Command('stats')
 			console.log(chalk.dim('Search paths:'));
 			for (const p of paths) {
 				const status = p.exists ? chalk.green('✅') : chalk.dim('❌');
-				console.log(`  ${status} ${chalk.dim(p.source)}: ${p.path}`);
+				console.log(`  ${status} ${chalk.dim(sanitizeForDisplay(p.source))}: ${sanitizeForDisplay(p.path)}`);
 			}
 			console.log();
 		}
@@ -91,7 +92,7 @@ export const statsCommand = new Command('stats')
 			console.log(chalk.bold('🖥️  By Editor'));
 			console.log(chalk.dim('─'.repeat(50)));
 			for (const [editor, counts] of editors) {
-				const editorName = getEditorDisplayName(editor);
+				const editorName = sanitizeForDisplay(getEditorDisplayName(editor));
 				console.log(`  ${editorName.padEnd(25)} ${fmt(counts.files).padStart(5)} files  ${formatTokens(counts.tokens).padStart(8)} tokens  ${fmt(counts.interactions).padStart(6)} turns`);
 			}
 			console.log();
@@ -104,7 +105,7 @@ export const statsCommand = new Command('stats')
 			console.log(chalk.bold('📁 By Folder'));
 			console.log(chalk.dim('─'.repeat(70)));
 			for (const [folder, counts] of folders.slice(0, 20)) {
-				console.log(`  ${folder.substring(0, 50).padEnd(50)} ${fmt(counts.files).padStart(5)} files  ${formatTokens(counts.tokens).padStart(8)} tokens`);
+				console.log(`  ${sanitizeForDisplay(folder).substring(0, 50).padEnd(50)} ${fmt(counts.files).padStart(5)} files  ${formatTokens(counts.tokens).padStart(8)} tokens`);
 			}
 			if (folders.length > 20) {
 				console.log(chalk.dim(`  ... and ${folders.length - 20} more folders`));

@@ -26,7 +26,7 @@ import type { IEcosystemAdapter } from '../../../src/ecosystemAdapter';
 import { findWorkspacePathForDiscoveredPath, getEcosystemDisplayName } from '../../../src/ecosystemAdapter';
 import { createSessionAttributesCache, resolveSessionAttributes, type SessionAttributesCache } from '../../../src/sessionRepository';
 import { MAX_SESSION_FILE_BYTES } from '../../../src/utils/safeFileRead';
-import { sanitizeForDisplay } from '../../../src/copilotServerMemories';
+import { sanitizeForDisplay } from '../../../src/utils/terminalSanitize';
 import { noteJetBrainsCopilotSession, primeJetBrainsCopilotSession } from '../../../src/workspaceHelpers';
 import {
 	createEmptyIndex,

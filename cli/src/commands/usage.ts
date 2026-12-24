@@ -11,6 +11,7 @@ import { shouldOutputJson } from '../commandUtils';
 import { budgetFromDetailedStats, createDetailsPayload, createEmptyDetailsPayload } from './payloads';
 import { computeBudgetStatus, formatBudgetProgress, type BudgetStatus } from '../../../src/budgets';
 import { getBudgetConfig } from '../config';
+import { sanitizeForDisplay } from '../../../src/utils/terminalSanitize';
 
 export const usageCommand = new Command('usage')
 	.description('Show token usage for today, current month, last month, and last 30 days')
@@ -130,7 +131,7 @@ function printPeriodStats(
 				: tier === 'standard'
 					? chalk.dim(' ○')
 					: '';
-			console.log(`    ${(model + tierBadge).padEnd(35)} ${formatTokens(usage.inputTokens).padStart(8)} in  ${formatTokens(usage.outputTokens).padStart(8)} out  ${formatTokens(total).padStart(8)} total`);
+			console.log(`    ${(sanitizeForDisplay(model) + tierBadge).padEnd(35)} ${formatTokens(usage.inputTokens).padStart(8)} in  ${formatTokens(usage.outputTokens).padStart(8)} out  ${formatTokens(total).padStart(8)} total`);
 		}
 	}
 
@@ -141,7 +142,7 @@ function printPeriodStats(
 		const editors = Object.entries(stats.editorUsage)
 			.sort((a, b) => b[1].tokens - a[1].tokens);
 		for (const [editor, usage] of editors) {
-			console.log(`    ${editor.padEnd(25)} ${fmt(usage.sessions).padStart(5)} sessions  ${formatTokens(usage.tokens).padStart(8)} tokens`);
+			console.log(`    ${sanitizeForDisplay(editor).padEnd(25)} ${fmt(usage.sessions).padStart(5)} sessions  ${formatTokens(usage.tokens).padStart(8)} tokens`);
 		}
 	}
 
