@@ -5,7 +5,7 @@
  * Zero runtime dependencies: inputs come from INPUT_* env vars, outputs are appended to
  * $GITHUB_OUTPUT, the event payload is read from $GITHUB_EVENT_PATH. Runs on node20.
  *
- * Flow: run the published CLI (`work-items --json`) on the runner checkout → optionally query
+ * Flow: run the published CLI (`work-items --json`) on the runner → optionally query
  * `gh api` for cloud-agent credits → optionally read sharing-server aggregates → post/update the
  * marker comment (mode comment/both) → optionally POST the AI-spend report (mode report/both).
  */
@@ -95,7 +95,6 @@ async function main() {
 		windowDays,
 		repository,
 		prNumber,
-		workspace: process.env.GITHUB_WORKSPACE || process.cwd(),
 	});
 	const totals = payload.totals ?? { sessions: 0, tokens: 0, interactions: 0 };
 	const local = {

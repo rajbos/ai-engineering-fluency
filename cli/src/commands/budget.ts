@@ -104,37 +104,31 @@ async function buildReport(json: boolean): Promise<BudgetReport> {
 	const config = loadCliConfig();
 	const budgetConfig = config.budget ?? {};
 
-	let tokensStatus: BudgetStatus | null = null;
-	let costStatus: BudgetStatus | null = null;
-	let budget: BudgetStatus | null = null;
 	let day: DayAnomaly | null = null;
 	let sessions: SessionAnomalyEntry[] = [];
 
-	if (files.length > 0) {
-		progress.show('Calculating token usage...');
-		const stats = await calculateDetailedStats(files, (completed, total) => {
-			progress.update(`Processing: ${completed}/${total} files`);
-		});
-		progress.done();
-		const usage = {
-			monthTokens: stats.month.tokens,
-			monthCostUsd: stats.month.estimatedCostCopilot ?? 0,
-			monthModelUsage: stats.month.modelUsage,
-			now,
-		};
-		tokensStatus = computeBudgetStatus({ monthlyTokens: budgetConfig.monthlyTokens }, usage);
-		costStatus = computeBudgetStatus({ monthlyCostUsd: budgetConfig.monthlyCostUsd }, usage);
-		budget = computeBudgetStatus(budgetConfig, usage);
+	// Also without session files: Copilot usage GitHub counted elsewhere is spend too.
+	progress.show('Calculating token usage...');
+	const stats = await calculateDetailedStats(files, (completed, total) => {
+		progress.update(`Processing: ${completed}/${total} files`);
+	});
+	progress.done();
+	const usage = {
+		monthTokens: stats.month.tokens,
+		monthCostUsd: stats.month.estimatedCostCopilot ?? 0,
+		monthModelUsage: stats.month.modelUsage,
+		now,
+	};
+	const tokensStatus = computeBudgetStatus({ monthlyTokens: budgetConfig.monthlyTokens }, usage);
+	const costStatus = computeBudgetStatus({ monthlyCostUsd: budgetConfig.monthlyCostUsd }, usage);
+	const budget = computeBudgetStatus(budgetConfig, usage);
 
+	if (files.length > 0) {
 		const daily = await calculateDailyStats(files);
 		day = findDayAnomaly(daily, now);
 
 		const usageAnalysis = await calculateUsageAnalysisStats(files);
 		sessions = findSessionAnomalies(usageAnalysis.recentSessions?.currentMonth ?? usageAnalysis.recentSessions?.last30 ?? []);
-	} else {
-		tokensStatus = computeBudgetStatus({ monthlyTokens: budgetConfig.monthlyTokens }, { monthTokens: 0, monthCostUsd: 0, now });
-		costStatus = computeBudgetStatus({ monthlyCostUsd: budgetConfig.monthlyCostUsd }, { monthTokens: 0, monthCostUsd: 0, now });
-		budget = computeBudgetStatus(budgetConfig, { monthTokens: 0, monthCostUsd: 0, now });
 	}
 
 	return {

@@ -1,6 +1,7 @@
 import test, { type TestContext } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 
 import { calculateEstimatedCost } from '../../../src/tokenEstimation';
@@ -11,6 +12,12 @@ import { calculateDetailedStats } from '../helpers';
 import { disableCache } from '../cliCache';
 
 const modelPricing = modelPricingData.pricing as Record<string, ModelPricing>;
+
+// HOME/USERPROFILE point at a scratch dir, so the developer's own Copilot quota readings are not added to the costs.
+const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'billing-groups-home-'));
+process.env.HOME = fakeHome;
+process.env.USERPROFILE = fakeHome;
+test.after(() => fs.rmSync(fakeHome, { recursive: true, force: true }));
 
 function recentSessionRoot(t: TestContext): string {
 	// The size-guarded session reader refuses os.tmpdir().

@@ -17,6 +17,7 @@
  */
 import type { DailyRollupEntry } from './types';
 import type { DailyExactUsage } from './cliUsageRecords';
+import { csvCell } from './utils/csvCell';
 
 /** File name inside the per-user data folder (`~/.ai-engineering-fluency/`). */
 export const CREDIT_LEDGER_FILE = 'credit-ledger.json';
@@ -98,7 +99,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/;
+export const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * Parses a stored ledger. Returns null for anything that is not one, so the caller can refuse to
@@ -111,7 +112,8 @@ export function parseCreditLedger(text: string): CreditLedger | null {
 	if (!Array.isArray(parsed.snapshots) || !isRecord(parsed.days) || !isRecord(parsed.aiScans)) { return null; }
 	const snapshotsOk = parsed.snapshots.every(s => isRecord(s) && typeof s.takenAt === 'string' && typeof s.day === 'string' && DAY_KEY.test(s.day)
 		&& typeof s.usedCredits === 'number' && Number.isFinite(s.usedCredits) && typeof s.entitlementCredits === 'number');
-	const daysOk = Object.entries(parsed.days).every(([day, value]) => DAY_KEY.test(day) && isRecord(value) && isRecord(value.repos));
+	const daysOk = Object.entries(parsed.days).every(([day, value]) => DAY_KEY.test(day) && isRecord(value) && isRecord(value.repos)
+		&& Object.values(value.repos).every(isRecord));
 	if (!snapshotsOk || !daysOk) { return null; }
 	const ledger = parsed as unknown as CreditLedger;
 	for (const day of Object.values(ledger.days)) {
@@ -465,14 +467,6 @@ export function aiScanCreditsByRepoMonth(ledger: CreditLedger): Array<{ repo: st
 		totals.set(key, entry);
 	}
 	return [...totals.values()].sort((a, b) => a.month.localeCompare(b.month) || a.repo.localeCompare(b.repo));
-}
-
-/** A CSV cell. A value a spreadsheet would run as a formula is prefixed so it stays text. */
-function csvCell(value: string | number | undefined): string {
-	if (value === undefined) { return ''; }
-	let s = String(value);
-	if (typeof value === 'string' && /^[=+\-@\t\r]/.test(s)) { s = `'${s}`; }
-	return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
 export const CREDIT_LEDGER_CSV_HEADER = [

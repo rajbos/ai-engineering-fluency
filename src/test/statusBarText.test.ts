@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import {
     formatStatusBarTokens,
+    hasNothingToShow,
     periodTotalCost,
     statusBarCostValues,
     statusBarPeriods,
@@ -48,4 +49,14 @@ test('period cost sums providers, keeps an empty breakdown at zero and falls bac
 test('tokens are compact or grouped depending on the setting', () => {
     assert.equal(formatStatusBarTokens(1_234_567, true, 'en-US'), '1.2M');
     assert.equal(formatStatusBarTokens(1_234_567, false, 'en-US'), '1,234,567');
+});
+
+test('hasNothingToShow: usage without sessions counts only while its month cost is on show', () => {
+    const period = (sessions: number, cost: number) => ({ tokens: 0, sessions, billingGroupCosts: { 'GitHub Copilot': cost } });
+    const stats = (sessions: number, monthCost: number) => ({ today: period(0, 0), last30Days: period(sessions, 0), month: period(sessions, monthCost) }) as unknown as DetailedStats;
+    assert.equal(hasNothingToShow(stats(0, 0), 'currentMonth', true), true);
+    assert.equal(hasNothingToShow(stats(0, 12), 'currentMonth'), false);
+    assert.equal(hasNothingToShow(stats(0, 12), 'none', true), false, 'a budget shows the month cost');
+    for (const setting of ['none', 'today', 'both'] as const) { assert.equal(hasNothingToShow(stats(0, 12), setting), true, setting); }
+    assert.equal(hasNothingToShow(stats(1, 0), 'none'), false);
 });

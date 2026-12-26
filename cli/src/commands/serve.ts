@@ -143,7 +143,8 @@ async function computeCoreSnapshot(): Promise<CoreSnapshot> {
 		detailedStats,
 		usageStats,
 		stats: files.length === 0 ? {} : createStatsPayload(summary),
-		details: files.length === 0 ? {} : createDetailsPayload(detailedStats),
+		// Without sessions there can still be Copilot usage GitHub counted elsewhere.
+		details: files.length === 0 && !detailedStats.month.untrackedCopilotCostUsd ? {} : createDetailsPayload(detailedStats),
 		chart: files.length === 0 ? createEmptyChartPayload(now) : buildChartPayload(dailyStats),
 		fileStamps,
 	};

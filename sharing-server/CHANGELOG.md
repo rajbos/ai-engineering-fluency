@@ -14,6 +14,7 @@ All notable changes to the sharing server (`@rajbos/ai-engineering-fluency-shari
 - The dashboard escapes the category icon of an uploaded fluency score like every other field
 - The per-IP limits can no longer be bypassed by forging `x-forwarded-for` on a server that clients reach directly
 - **Container image:** base image moved to Node 24.24.0, Debian security updates are applied at build time, and the unused npm, npx, corepack and yarn are removed from the runtime image. This clears the open Grype findings on the published image: OS packages, the Node binary and npm's bundled dependencies such as `tar`
+- The weekly image secret scan also recognizes GitHub's stateless App installation tokens (`ghs_<APPID>_<JWT>`), which its token pattern missed
 
 ### Bug Fixes
 - **Uploads from a second machine no longer erase the first one's days.** An upload replaced everything the user had stored for each uploaded day, so a laptop and a container that shared a dataset kept overwriting each other. It now replaces only what that machine uploaded before. This needs both the updated server and updated clients: rows from older clients are still replaced by any of the user's uploads, so one computer is not counted twice

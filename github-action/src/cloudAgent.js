@@ -8,6 +8,8 @@
  */
 import { execFileSync } from 'node:child_process';
 
+import { createLookup } from './trustedExecutable.js';
+
 const MAX_TASK_DETAILS = 100;
 
 /** A task id safe to put in an API path: a positive integer or a short [A-Za-z0-9_-] token. */
@@ -16,14 +18,14 @@ export function isSafeTaskId(id) {
 	return typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(id);
 }
 
-function ghApi(token, path, jq) {
+function ghApi(gh, token, path, jq) {
 	const args = ['api', path];
 	if (jq) { args.push('--jq', jq); }
-	const out = execFileSync('gh', args, {
+	const out = execFileSync(gh.bin, args, {
 		encoding: 'utf8',
 		timeout: 60_000,
 		maxBuffer: 32 * 1024 * 1024,
-		env: { ...process.env, GH_TOKEN: token },
+		env: { ...gh.env, GH_TOKEN: token },
 	});
 	return out.trim();
 }
@@ -32,7 +34,10 @@ function ghApi(token, path, jq) {
 export function collectCloudAgentCredits(token, owner, repo) {
 	const zeros = { aiCredits: 0, premiumRequests: 0, tasksScanned: 0 };
 	try {
-		const listJson = ghApi(token, `/agents/repos/${owner}/${repo}/tasks?per_page=100`);
+		// gh gets the token, so it must be the installed one, never a file from the checkout.
+		const lookup = createLookup();
+		const gh = { bin: lookup.find('gh'), env: lookup.childEnv(process.env) };
+		const listJson = ghApi(gh, token, `/agents/repos/${owner}/${repo}/tasks?per_page=100`);
 		const tasks = JSON.parse(listJson || '[]');
 		if (!Array.isArray(tasks)) { return zeros; }
 		let aiNano = 0;
@@ -43,7 +48,7 @@ export function collectCloudAgentCredits(token, owner, repo) {
 			// a plain id is accepted: no `/`, `..`, `?` or other path/query syntax.
 			if (!isSafeTaskId(id)) { continue; }
 			try {
-				const detail = JSON.parse(ghApi(token, `/agents/repos/${owner}/${repo}/tasks/${id}`));
+				const detail = JSON.parse(ghApi(gh, token, `/agents/repos/${owner}/${repo}/tasks/${id}`));
 				for (const session of detail.sessions ?? []) {
 					const usage = session?.usage ?? {};
 					const amount = Number(usage.amount ?? usage.credits ?? 0);

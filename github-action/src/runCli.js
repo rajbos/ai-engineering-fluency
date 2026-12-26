@@ -7,8 +7,12 @@
  * because on a fresh runner there are usually no local session files at all.
  */
 import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { toLogLine } from './sanitize.js';
+import { createLookup } from './trustedExecutable.js';
 
 const CLI_TIMEOUT_MS = 10 * 60_000;
 
@@ -33,9 +37,48 @@ export function buildCliEnv(env) {
 }
 
 /**
+ * A new, empty folder outside the checkout to run npx in. npm reads `.npmrc`, `package.json` and
+ * `node_modules` from its working directory (or the nearest parent that has them), so in the
+ * checkout a pull request would decide which registry or local package the CLI comes from. The
+ * `package.json` written here stops that search in this folder. User and global npm config
+ * still apply. `work-items` reads session logs from the home folder, not from its cwd.
+ */
+export function createNpxDir(lookup, bases = [process.env.RUNNER_TEMP, tmpdir()]) {
+	const base = bases.map(lookup.resolveOutside).find(Boolean);
+	if (!base) { throw new Error('no temporary folder outside the checkout'); }
+	const dir = mkdtempSync(join(base, 'pr-ai-cost-npx-'));
+	writeFileSync(join(dir, 'package.json'), '{"private":true}\n');
+	return dir;
+}
+
+/** Run npx with `args`; never in, or with an executable from, the checkout. */
+function spawnNpx(args) {
+	let dir;
+	try {
+		const lookup = createLookup();
+		const bin = lookup.find(process.platform === 'win32' ? 'npx.cmd' : 'npx');
+		dir = createNpxDir(lookup);
+		return spawnSync(bin, args, {
+			cwd: dir,
+			encoding: 'utf8',
+			timeout: CLI_TIMEOUT_MS,
+			maxBuffer: 64 * 1024 * 1024,
+			env: lookup.childEnv(buildCliEnv(process.env)),
+		});
+	} catch (error) {
+		return { error };
+	} finally {
+		if (dir) {
+			// Best effort: a leftover empty folder must not fail the run.
+			try { rmSync(dir, { recursive: true, force: true }); } catch { /* the runner cleans its temp folder */ }
+		}
+	}
+}
+
+/**
  * @returns {Promise<object>} the `work-items --json` payload, or an empty-shaped payload on failure.
  */
-export async function runWorkItemsJson({ cliVersion, windowDays, repository, prNumber, workspace }) {
+export async function runWorkItemsJson({ cliVersion, windowDays, repository, prNumber }) {
 	const empty = {
 		lastUpdated: new Date().toISOString(),
 		windowDays,
@@ -53,14 +96,7 @@ export async function runWorkItemsJson({ cliVersion, windowDays, repository, prN
 	if (repository) { args.push('--repository', repository); }
 	if (prNumber !== undefined) { args.push('--pr', String(prNumber)); }
 
-	const bin = process.platform === 'win32' ? 'npx.cmd' : 'npx';
-	const result = spawnSync(bin, args, {
-		cwd: workspace || process.cwd(),
-		encoding: 'utf8',
-		timeout: CLI_TIMEOUT_MS,
-		maxBuffer: 64 * 1024 * 1024,
-		env: buildCliEnv(process.env),
-	});
+	const result = spawnNpx(args);
 	if (result.error) {
 		console.warn(`[pr-ai-cost] could not spawn npx (${result.error.message}); continuing without local data`);
 		return empty;

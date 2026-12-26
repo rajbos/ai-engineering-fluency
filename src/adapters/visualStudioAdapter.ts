@@ -1,6 +1,5 @@
-import * as fs from 'fs';
+import type * as fs from 'fs';
 import * as path from 'path';
-import { decodeMulti } from '@msgpack/msgpack';
 import type { ModelUsage, ChatTurn } from '../types';
 import type { IEcosystemAdapter, IDiscoverableEcosystem, IAnalyzableEcosystem, DiscoveryResult, CandidatePath, UsageAnalysisAdapterContext } from '../ecosystemAdapter';
 import { VisualStudioDataAccess } from '../visualstudio';
@@ -9,6 +8,11 @@ import { isMcpTool, normalizeMcpToolName, extractMcpServerName, normalizePathFor
 import { createEmptySessionUsageAnalysis } from '../usageAnalysis';
 import { applyModelSwitchingStats } from './modelSwitching';
 import { addKeyedCount } from '../utils/protoGuard';
+import { stringifyBounded } from '../utils/boundedJson';
+import type { MsgpackTally } from '../utils/msgpackBudget';
+
+/** Most characters the raw file viewer shows; VS Code does not open documents over 50 MB. */
+export const MAX_RAW_CONTENT_CHARS = 20_000_000;
 
 export class VisualStudioAdapter implements IEcosystemAdapter, IDiscoverableEcosystem, IAnalyzableEcosystem {
 	readonly id = 'visualstudio';
@@ -98,10 +102,9 @@ export class VisualStudioAdapter implements IEcosystemAdapter, IDiscoverableEcos
 
 	getRawFileContent(sessionFile: string): string {
 		try {
-			const buf = fs.readFileSync(sessionFile);
-			const objects = buf.length >= 2 ? Array.from(decodeMulti(buf.slice(1)) as Iterable<any>) : [];
+			const objects = this.visualStudio.decodeSessionFileSync(sessionFile);
 			const readable = objects.map((obj: any, i: number) => i === 0 ? obj : obj?.[1] ?? obj);
-			return JSON.stringify(readable, null, 2);
+			return stringifyBounded(readable, MAX_RAW_CONTENT_CHARS);
 		} catch {
 			return '[]';
 		}
@@ -110,24 +113,25 @@ export class VisualStudioAdapter implements IEcosystemAdapter, IDiscoverableEcos
 	async buildTurns(sessionFile: string): Promise<{ turns: ChatTurn[]; actualTokens?: number }> {
 		const turns: ChatTurn[] = [];
 		const objects = await this.visualStudio.decodeSessionFile(sessionFile);
+		const tally = this.visualStudio.startContextTally(objects);
 		let turnNumber = 0;
 		for (let i = 1; i < objects.length; i += 2) {
 			const req = objects[i];
 			const res = objects[i + 1];
 			if (!req) { continue; }
 			turnNumber++;
-			turns.push(this.buildVSTurn(req, res, turnNumber));
+			turns.push(this.buildVSTurn(req, res, turnNumber, tally));
 		}
 		return { turns };
 	}
 
-	private buildVSTurn(req: any, res: any, turnNumber: number): ChatTurn {
+	private buildVSTurn(req: any, res: any, turnNumber: number, tally: MsgpackTally): ChatTurn {
 		const reqData = req[1];
 		const resData = res?.[1];
 		const userText = this.visualStudio.extractTextFromContent(reqData?.Content || []);
 		const assistantText = res ? this.visualStudio.extractTextFromContent(resData?.Content || []) : '';
 		const model = this.visualStudio.getModelId(resData ?? reqData, !resData);
-		const contextText = this.visualStudio.extractContextText(reqData?.Context);
+		const contextText = this.visualStudio.extractContextText(reqData?.Context, tally);
 		const inputTokens = this.estimateTokens(userText + contextText, model ?? 'gpt-4');
 		const outputTokens = res ? this.estimateTokens(assistantText, model ?? 'gpt-4') : 0;
 		return {

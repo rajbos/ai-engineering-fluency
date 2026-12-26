@@ -17,7 +17,7 @@ import { withUsageAnalysisViewStats } from '../usageAnalysisView';
 import { calculateMaturityScores } from '../../../src/maturityScoring';
 import { shouldOutputJson, collectWorkspaceOption, explicitWorkspaceFolders } from '../commandUtils';
 import {
-	createEmptyDetailsPayload,
+	createNoSessionsDetailsPayload,
 	createEmptyChartPayload,
 	createEmptyUsageAnalysisStats,
 	createEmptyFluencyPayload,
@@ -29,8 +29,6 @@ import {
 	createEmptyCurationPayload,
 	createCurationPayload,
 } from './curation';
-import { computeBudgetStatus } from '../../../src/budgets';
-import { getBudgetConfig } from '../config';
 
 export const allCommand = new Command('all')
 	.description('Output all view data in a single JSON response (for Visual Studio extension)')
@@ -53,7 +51,7 @@ export const allCommand = new Command('all')
 			// usage-analysis and curation payloads without any session data, as in `curation`.
 			const emptyViewStats = await withUsageAnalysisViewStats([], createEmptyUsageAnalysisStats(now), { workspaceFolderPaths, extraWorkspaceFolders: explicitFolders });
 			const empty = {
-				details: createEmptyDetailsPayload(now, computeBudgetStatus(getBudgetConfig(), { monthTokens: 0, monthCostUsd: 0 })),
+				details: createNoSessionsDetailsPayload(await calculateDetailedStats([])),
 				chart:   createEmptyChartPayload(now),
 				usage:   createUsageAnalysisPayload(emptyViewStats, now),
 				fluency: createEmptyFluencyPayload(),

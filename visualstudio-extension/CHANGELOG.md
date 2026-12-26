@@ -5,6 +5,7 @@ All notable changes to the Visual Studio extension will be documented in this fi
 ## [Unreleased]
 
 ### ✨ Features & Improvements
+- GitHub Copilot cost this month includes usage GitHub counted outside this machine (other devices, web chat, code review, cloud agent), when the VS Code extension or the CLI's `credit-ledger` command stored a quota reading this month
 - **Diagnostics** view is now available: the diagnostic report (copy to clipboard, open a GitHub issue), the session folders that were searched and cache details. Tabs and buttons that depend on VS Code settings, GitHub sign-in or per-session data are hidden
 - **Usage Analysis** now shows the **Insights**, **Recent Sessions** (today, last 7 days, last 30 days, current month) and **Workspace Health** tabs (customization files per workspace and tool curation). Insights are read-only tips: marking one done, snoozing or dismissing it is not available. Repository PRs, Cloud Agent, Missed Potential and Repository Hygiene remain VS Code only
 - Tool curation reads the open solution's MCP configuration and skills: the bundled CLI now runs in the solution folder

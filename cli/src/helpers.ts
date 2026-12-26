@@ -13,6 +13,8 @@ import { findRepositoryRemoteForFolder, resolveExactWorkspacePath } from '../../
 import { resolveFileUri } from '../../src/workspacePathResolver';
 import { calculateEstimatedCost, NANO_AIU_TO_DOLLARS } from '../../src/tokenEstimation';
 import { computeBillingGroupCosts } from '../../src/chartDataBuilder';
+import { readStoredCopilotQuotaUsedUsd, withUntrackedCopilotCost } from '../../src/copilotQuotaCost';
+import { getDataDirPath } from '../../src/dataDir';
 import { toLocalDayKey } from '../../src/utils/dayKeys';
 import type { AgenticTrendPoint, CustomizationFileEntry, DailyRollupEntry, DailyTokenStats, DetailedStats, ScheduledTaskDefinition, SessionFileCache, SessionUsageAnalysis, UsageAnalysisStats, WorkspaceCustomizationMatrix, TodaySessionSummary, ChartTimeWindow } from '../../src/types';
 import { analyzeSessionUsage, mergeUsageAnalysis } from '../../src/usageAnalysis';
@@ -843,6 +845,7 @@ export async function calculateDetailedStats(
 
 	return {
 		...periods,
+		month: withUntrackedCopilotCost(periods.month, await readStoredCopilotQuotaUsedUsd(getDataDirPath(), now)),
 		lastUpdated: now,
 	};
 }

@@ -39,7 +39,7 @@ this skill protects.
 | **Built artifacts** | `vscode-extension/dist/webview/<name>.js` | one `.js` per view (produced by `pnpm run package`) |
 | **Visual Studio host list** | `visualstudio-extension/src/AIEngineeringFluency/AIEngineeringFluency.csproj` | `_WebviewBundle Include="…\dist\webview\<name>.js"` items (`CopyWebviewBundles` target) |
 | **JetBrains host list** | `jetbrains-plugin/build.gradle.kts` | `prepareBundledAssets` → `from(".../dist/webview") { include("<name>.js", …) }` |
-| **Desktop app host list** | `desktop/esbuild.js` + `desktop/src/main.ts` | `WEBVIEW_BUNDLES` (copied bundles) **and** `PANEL_MENU` (tray / Go menu entries) — a view counts as shipped only when it is in both |
+| **Desktop app host list** | `desktop/esbuild.js` + `desktop/src/main.ts` | `WEBVIEW_BUNDLES` (copied bundles) **and** `PANEL_MENU` (Go menu entries) — a view counts as shipped only when it is in both |
 
 Run the script (see below) for the current per-host view counts and coverage —
 this drifts every time a view is added or a host picks one up. Views a host

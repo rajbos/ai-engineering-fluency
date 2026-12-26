@@ -507,7 +507,8 @@ function recordField(schemaMap, fieldSet, p, value, includeExamples) {
 }
 
 const SECRET_PATTERNS = [
-  /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/g,
+  // `.`, `_` and `-` cover stateless installation tokens (ghs_<APPID>_<JWT>).
+  /\b(?:gh[pousr]_[A-Za-z0-9._-]{20,}|github_pat_[A-Za-z0-9_]{20,})/g,
   /\bsk-[A-Za-z0-9_-]{16,}/g,
   /\bxox[abprs]-[A-Za-z0-9-]{10,}/g,
   /\bAKIA[0-9A-Z]{16}\b/g,

@@ -1,6 +1,8 @@
 import type { ApplyButtonUsage, DailyModelEfficiency, DailyModelEfficiencyEntry, DailyTokenStats, ModelEfficiencyCounters, ModelSessionRecord, ModelUsage, UsageAnalysisPeriod } from './types';
 import type { CacheBreakagePeriodStats } from './cacheBreakage';
 import type { VendorOverviewData } from './vendorOverview';
+// The Efficiency webview bundles this module and resolves `displayName` there, from the pricing data
+// the host injects. Don't switch to modelDisplayNames.ts: it would add the pricing JSON to the bundle.
 import { getModelDisplayName } from './webview/shared/modelUtils';
 import { getModelBillingProvider } from './chartDataBuilder';
 import { addRetryShare, cacheContractViolated, createEmptyDailyModelEfficiencyEntry, deriveModelEfficiencyRates, medianTurnSeconds, mergeDailyModelEfficiency, mergeTurnLatency, outputTokensPerSecond, retryShareOf, turnTokenBasis } from './modelEfficiency';

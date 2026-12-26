@@ -28,7 +28,8 @@ const SECRET_VARS = ['GITHUB_CLIENT_SECRET', 'SESSION_SECRET', 'GITHUB_ORG_CHECK
 
 /** @type {Array<[string, RegExp]>} */
 const SECRET_PATTERNS = [
-	['GitHub token', /\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,})\b/],
+	// `.`, `_` and `-` cover stateless installation tokens (ghs_<APPID>_<JWT>); same set as src/tokenFormat.ts.
+	['GitHub token', /\b(?:gh[pousr]_[A-Za-z0-9._-]{36,}|github_pat_[A-Za-z0-9_]{60,})\b/],
 	['private key', /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----/],
 	['Azure storage key', /AccountKey=[A-Za-z0-9+/]{40,}={0,2}/],
 ];

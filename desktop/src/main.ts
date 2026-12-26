@@ -1352,7 +1352,7 @@ async function reloadVisiblePanelQuietly(): Promise<void> {
     navigateToPanel(panel);
 }
 
-/** Panels in the order they appear in the tray and Go menus. */
+/** Panels in the order they appear in the Go menu. The tray menu leaves them out to stay short. */
 const PANEL_MENU: { label: string; panel: PanelId }[] = [
     { label: 'Details', panel: 'details' },
     { label: 'Environmental Impact', panel: 'environmental' },
@@ -1489,8 +1489,6 @@ function updateTrayMenu(t: Tray): void {
     const menu = Menu.buildFromTemplate([
         // Like a click on the status bar item in VS Code, the usage line opens Details.
         { label: status.menuLabel, click: () => showPanel('details') },
-        { type: 'separator' },
-        ...panelMenuItems(),
         { type: 'separator' },
         {
             label: 'Refresh',
