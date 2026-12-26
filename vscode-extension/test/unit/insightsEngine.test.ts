@@ -470,7 +470,7 @@ test('long-context-pricing-crossed: fires when a request exceeds the model thres
 	assert.ok(insight, 'should fire above 200K for gpt-5.6-luna');
 	assert.ok(insight!.body.includes('210K'), 'body should show the max request size');
 	assert.ok(insight!.body.includes('200K'), 'body should show the threshold');
-	assert.ok(insight!.body.includes('gpt-5.6-luna'), 'body should name the model');
+	assert.ok(insight!.body.includes('GPT-5.6 Luna'), 'body should name the model');
 });
 
 test('long-context-pricing-crossed: fires for a non-default CLI context tier', () => {
