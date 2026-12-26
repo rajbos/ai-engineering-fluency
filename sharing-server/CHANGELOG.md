@@ -5,10 +5,13 @@ All notable changes to the sharing server (`@rajbos/ai-engineering-fluency-shari
 ## [Unreleased]
 
 ### Upgrade notes
+- **Before you upgrade, check that `ADMIN_GITHUB_LOGINS` or `ADMIN_GITHUB_IDS` names your admins.** The first start of this version upgrades the database once. If neither variable names anyone, **every existing admin loses the role**, admins set by hand in SQLite included. The log names them. To restore access, set either variable, restart and sign in again. If a variable does name someone, only the admins it names keep the role, as before. After the upgrade you can still leave both empty and manage admins by hand in SQLite
+- **The Compose file now passes `ADMIN_GITHUB_LOGINS` and `ADMIN_GITHUB_IDS` to the container.** If your `.env` already lists admins, that list takes effect when you update the Compose file, and admins it does not name lose the role
 - **Behind a reverse proxy? Set `TRUSTED_PROXY_HOPS`** (usually `1`). `x-forwarded-for` is no longer trusted by default, so without it all clients behind your proxy share one address in the per-IP limits. Azure Container Apps is detected and needs no change. Also make sure clients cannot reach the server's port directly
 - **Everyone signs in to the dashboard once more.** On HTTPS the session cookie is now `__Host-sharing-session`. Downstream servers that read the cookie with `getCookie(c, COOKIE_NAME)` must use `getSessionUserFromRequest(c)` or `sessionCookieName()` instead. A `BASE_URL` of `http://localhost` (or `127.0.0.1`, `[::1]`) keeps the unprefixed names
 
 ### Security
+- Removing the last admin from `ADMIN_GITHUB_LOGINS` / `ADMIN_GITHUB_IDS` now revokes the role. An empty list used to be ignored, so the removed admin kept access to the admin dashboard
 - The session and OAuth state cookies carry the `__Host-` prefix, so a sibling subdomain can no longer plant one and sign a visitor in to someone else's account (login CSRF)
 - The dashboard escapes the category icon of an uploaded fluency score like every other field
 - The per-IP limits can no longer be bypassed by forging `x-forwarded-for` on a server that clients reach directly

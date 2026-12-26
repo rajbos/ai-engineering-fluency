@@ -28,6 +28,11 @@ services:
       # to the proxy only, e.g. "127.0.0.1:3000:3000".
       - TRUSTED_PROXY_HOPS=${TRUSTED_PROXY_HOPS:-}
 
+      # Optional: dashboard admins, by GitHub login and/or numeric GitHub user ID (comma-separated).
+      # Removing the last one revokes the admins these variables granted at the next start.
+      - ADMIN_GITHUB_LOGINS=${ADMIN_GITHUB_LOGINS:-}
+      - ADMIN_GITHUB_IDS=${ADMIN_GITHUB_IDS:-}
+
       - NODE_ENV=production
       - DATA_DIR=/data
       - PORT=3000

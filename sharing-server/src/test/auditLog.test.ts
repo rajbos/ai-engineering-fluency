@@ -108,8 +108,14 @@ describe('admin-role audit (ADMIN_GITHUB_LOGINS)', () => {
 		syncAdminLogins();
 		assert.deepEqual(auditActions(), []);
 
-		// No ADMIN_GITHUB_LOGINS: the sync is a no-op and audits nothing.
+		// Removing the last login revokes and audits it once; the next restart audits nothing.
 		delete process.env.ADMIN_GITHUB_LOGINS;
+		syncAdminLogins();
+		assert.deepEqual(auditActions(), [
+			{ actor: ADMIN_ENV_ACTOR, action: 'admin-binding.remove', detail: { login: 'audit-alice', github_id: 940001 } },
+			{ actor: ADMIN_ENV_ACTOR, action: 'admin-role.revoke', detail: { login: alice.github_login } },
+		]);
+		clearAudit();
 		syncAdminLogins();
 		assert.deepEqual(auditActions(), []);
 	});
