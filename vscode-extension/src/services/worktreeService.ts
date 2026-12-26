@@ -595,6 +595,7 @@ export class WorktreeService {
 
   /** Newest mtime among the worktree root's direct entries, as an ISO string ("when was this last touched"). */
   private async getWorktreeLastModified(worktreeRoot: string): Promise<string | undefined> {
+    if (!(await isLocalDirectory(worktreeRoot))) { return undefined; }
     try {
       const entries = await fs.promises.readdir(worktreeRoot, { withFileTypes: true });
       let newest = (await fs.promises.stat(worktreeRoot)).mtimeMs;
@@ -791,11 +792,8 @@ export class WorktreeService {
   async diagHandleOpenWorktreeInEditor(message: any): Promise<void> {
     const worktreePath = checkWebviewLocalPath(typeof message?.path === "string" ? message.path.trim() : undefined, "openWorktreeInEditor", m => this.host.log(m)) ?? "";
     if (!worktreePath) { return; }
-    try {
-      const stat = await fs.promises.stat(worktreePath);
-      if (!stat.isDirectory()) { throw new Error("not a directory"); }
-    } catch {
-      vscode.window.showErrorMessage(`Could not open "${worktreePath}" — the folder no longer exists.`);
+    if (!(await isLocalDirectory(worktreePath))) {
+      vscode.window.showErrorMessage(`Could not open "${worktreePath}" — the folder no longer exists or is not on this machine.`);
       return;
     }
     await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(worktreePath), { forceNewWindow: true });

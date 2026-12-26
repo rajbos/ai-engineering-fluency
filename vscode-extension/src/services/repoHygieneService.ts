@@ -36,9 +36,12 @@ export class RepoHygieneService {
 		try {
 			// Runs git in the folder: only one this view listed, with a safe local-path shape (PA-02).
 			if (workspacePath !== undefined && !checkKnownWorkspacePath(workspacePath, (this.host.usageStats._lastCustomizationMatrix?.workspaces ?? []).map(w => w.workspacePath), 'analyseRepository', m => this.host.log(m))) { throw new Error('Refused: not a local workspace listed in this view.'); }
-			if (workspacePath && !(await isLocalGitFolder(workspacePath))) { throw new Error('Refused: the workspace or its git directory is not on this machine.'); }
+			this.ensureWorkspaceTrustedForGitAccess();
+			// Resolved once: the folder that is checked is the folder that is analysed, also when the message names none.
+			const workspaceRoot = this.resolveWorkspaceRoot(workspacePath);
+			if (!(await isLocalGitFolder(workspaceRoot))) { throw new Error('Refused: the workspace or its git directory is not on this machine.'); }
 			this.host.log(`🏗️ Running repository hygiene analysis${workspacePath ? ` for ${workspacePath}` : ''}`);
-			const results = await this.runRepoHygieneAnalysis(workspacePath);
+			const results = await this.runRepoHygieneAnalysis(workspaceRoot);
 			this.host.panels.analysis.webview.postMessage({
 				command: 'repoAnalysisResults',
 				data: results,
@@ -135,9 +138,7 @@ export class RepoHygieneService {
 		});
 	}
 
-	private async runRepoHygieneAnalysis(workspacePath?: string): Promise<any> {
-		this.ensureWorkspaceTrustedForGitAccess();
-		const workspaceRoot = this.resolveWorkspaceRoot(workspacePath);
+	private async runRepoHygieneAnalysis(workspaceRoot: string): Promise<any> {
 		const { branchName, repoName } = this.getGitRepoInfo(workspaceRoot);
 		const fileTree = await this.getWorkspaceFileTree(workspaceRoot);
 		const prompt = this.buildRepoHygienePrompt(repoName, branchName, workspaceRoot, fileTree);

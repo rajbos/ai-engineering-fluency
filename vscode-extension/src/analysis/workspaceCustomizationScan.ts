@@ -10,16 +10,16 @@
  */
 import * as path from 'path';
 
-import { isLocalProbePath } from '../../../src/localProbePath';
+import { isLocalProbeTarget } from '../../../src/localProbePath';
 import type { CustomizationFileEntry } from '../../../src/types';
 import { parseCodeWorkspaceFolders, scanWorkspaceCustomizationFiles } from '../../../src/workspaceHelpers';
 
 /** Scans every folder of a `.code-workspace` and merges the results, de-duplicated by absolute path. */
-function mergeCodeWorkspaceCustomizationFiles(codeWorkspacePath: string): CustomizationFileEntry[] {
+async function mergeCodeWorkspaceCustomizationFiles(codeWorkspacePath: string): Promise<CustomizationFileEntry[]> {
 	const allFiles: CustomizationFileEntry[] = [];
 	const seen = new Set<string>();
 	for (const folder of parseCodeWorkspaceFolders(codeWorkspacePath)) {
-		if (!isLocalProbePath(folder)) { continue; }
+		if (!(await isLocalProbeTarget(folder))) { continue; }
 		try {
 			for (const file of scanWorkspaceCustomizationFiles(folder)) {
 				const key = path.normalize(file.path);
@@ -33,13 +33,13 @@ function mergeCodeWorkspaceCustomizationFiles(codeWorkspacePath: string): Custom
 /**
  * The customization files for a (normalized) workspace path. A `.code-workspace` file is scanned
  * through its member folders; if that yields nothing the path itself is scanned, as before.
- * Synchronous and potentially slow — call it from a worker, not from the extension host.
- * The path comes from a session log, so a network share or device path has no files (PA-02).
+ * The scan itself is synchronous and potentially slow — call it from a worker, not from the extension host.
+ * The path comes from a session log, so a network share, a device path or a link to one has no files (PA-02).
  */
-export function scanCustomizationFilesForWorkspace(workspacePath: string): CustomizationFileEntry[] {
-	if (!isLocalProbePath(workspacePath)) { return []; }
+export async function scanCustomizationFilesForWorkspace(workspacePath: string): Promise<CustomizationFileEntry[]> {
+	if (!(await isLocalProbeTarget(workspacePath))) { return []; }
 	if (workspacePath.endsWith('.code-workspace')) {
-		const merged = mergeCodeWorkspaceCustomizationFiles(workspacePath);
+		const merged = await mergeCodeWorkspaceCustomizationFiles(workspacePath);
 		if (merged.length > 0) { return merged; }
 	}
 	return scanWorkspaceCustomizationFiles(workspacePath);

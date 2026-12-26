@@ -61,7 +61,10 @@ test('wiring: the hygiene analysis checks the folder before it runs git, for sin
 	const body = src.slice(start, src.indexOf('\n\t}\n', start));
 	const check = body.indexOf('checkKnownWorkspacePath(workspacePath, (this._lastCustomizationMatrix?.workspaces ?? []).map(w => w.workspacePath)');
 	assert.ok(check > 0, 'handleAnalyseRepository must call checkKnownWorkspacePath');
-	assert.ok(check < body.indexOf('this.runRepoHygieneAnalysis(workspacePath)'), 'the check must come before git runs');
+	const resolved = body.indexOf('const workspaceRoot = this.resolveWorkspaceRoot(workspacePath);');
+	const local = body.indexOf('await isLocalGitFolder(workspaceRoot)');
+	const run = body.indexOf('this.runRepoHygieneAnalysis(workspaceRoot)');
+	assert.ok(check < resolved && resolved < local && local < run, 'the folder that is checked must be the one git runs in');
 	// Both entry points go through handleAnalyseRepository; nothing else starts the analysis.
 	assert.match(src, /analyseRepository: \(message\) => this\.dispatch\('analyseRepository', \(\) => this\.handleAnalyseRepository\(message\.workspacePath\)\)/);
 	assert.equal(src.split('this.runRepoHygieneAnalysis(').length - 1, 1);

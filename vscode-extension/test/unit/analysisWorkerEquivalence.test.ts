@@ -295,7 +295,7 @@ test('workspace customization scan: the worker finds exactly what the in-process
 		fs.mkdirSync(emptyDir);
 
 		for (const workspace of [repo, multiRoot, emptyDir, path.join(root, 'missing')]) {
-			const expected = scanCustomizationFilesForWorkspace(workspace);
+			const expected = await scanCustomizationFilesForWorkspace(workspace);
 			const viaWorker = await pool.scanCustomizationFiles(workspace);
 			assert.deepEqual(normalize(viaWorker), normalize(expected), `scan of ${path.basename(workspace)}`);
 		}

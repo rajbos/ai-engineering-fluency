@@ -8,13 +8,17 @@
  */
 import test from 'node:test';
 import * as assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import * as vscode from 'vscode';
 
 import { scanCustomizationFilesForWorkspace } from '../../src/analysis/workspaceCustomizationScan';
 import { discoverGitHubRepos } from '../../src/githubPrService';
 import { isLocalGitFolder } from '../../src/localGitFolder';
+import { RepoHygieneService, type RepoHygieneServiceHost } from '../../src/services/repoHygieneService';
+import { UsageStatsService } from '../../src/services/usageStatsService';
 import { WorktreeService, type WorktreeServiceHost } from '../../src/services/worktreeService';
 
 const HOST = 'cwe73-share.invalid';
@@ -38,8 +42,12 @@ function overridePlatform(platform: NodeJS.Platform): Restore {
 	return () => Object.defineProperty(process, 'platform', original);
 }
 
-/** Records every fs call on a path naming the fake host and fails it like a missing file. */
-function spyOnShareAccess(): { hits: string[]; restore: Restore } {
+/**
+ * Records every fs call on a path naming the fake host and fails it like a missing file. Each of
+ * `links` acts as a symlink into the share: reading the link itself is fine, and any call that
+ * would follow it (on the link, or on something below it) is recorded.
+ */
+function spyOnShareAccess(links: string[] = []): { hits: string[]; restore: Restore } {
 	// The real module object: `import * as fs` gives a getter-only copy under this compiler setup.
 	// eslint-disable-next-line @typescript-eslint/no-require-imports
 	const rawFs = require('fs') as typeof fs;
@@ -49,8 +57,12 @@ function spyOnShareAccess(): { hits: string[]; restore: Restore } {
 		const original = obj[key] as (...args: unknown[]) => unknown;
 		undo.push(() => { obj[key] = original; });
 		obj[key] = Object.assign(function (this: unknown, ...args: unknown[]) {
-			if (typeof args[0] !== 'string' || !args[0].includes(HOST)) { return original.apply(this, args); }
-			hits.push(`${key}(${args[0]})`);
+			const target = args[0];
+			if (typeof target !== 'string') { return original.apply(this, args); }
+			if (links.includes(target) && key === 'lstat') { return Promise.resolve({ isSymbolicLink: () => true, isFile: () => false, isDirectory: () => false }); }
+			if (links.includes(target) && key === 'readlink') { return Promise.resolve(NETWORK_PATHS[0]); }
+			if (!target.includes(HOST) && !links.some(link => target === link || target.startsWith(link + path.sep))) { return original.apply(this, args); }
+			hits.push(`${key}(${target})`);
 			const error = Object.assign(new Error('ENOENT (spy)'), { code: 'ENOENT' });
 			if (isAsync) { return Promise.reject(error); }
 			if (key === 'existsSync') { return false; }
@@ -72,11 +84,13 @@ function stubExecFile(stdout = ''): { calls: { command: string; cwd: string }[];
 	const cp = require('child_process') as Record<string, unknown>;
 	const original = cp.execFile;
 	const calls: { command: string; cwd: string }[] = [];
+	const originalSync = cp.execFileSync;
+	cp.execFileSync = (command: string, _args: string[], options: { cwd: string }) => { calls.push({ command, cwd: options.cwd }); return stdout; };
 	cp.execFile = (command: string, _args: string[], options: { cwd: string }, callback: (e: null, out: string, err: string) => void) => {
 		calls.push({ command, cwd: options.cwd });
 		setImmediate(() => callback(null, stdout, ''));
 	};
-	return { calls, restore: () => { cp.execFile = original; } };
+	return { calls, restore: () => { cp.execFile = original; cp.execFileSync = originalSync; } };
 }
 
 async function withTempDir(run: (dir: string) => Promise<void>): Promise<void> {
@@ -230,10 +244,10 @@ test('GitHub repo discovery and the customization scan leave network folders alo
 		try {
 			assert.deepEqual(await discoverGitHubRepos([...NETWORK_PATHS, linked, local]), [{ owner: 'octo', repo: 'repo' }]);
 			for (const target of NETWORK_PATHS) {
-				assert.deepEqual(scanCustomizationFilesForWorkspace(target), [], target);
-				assert.deepEqual(scanCustomizationFilesForWorkspace(`${target}.code-workspace`), [], target);
+				assert.deepEqual(await scanCustomizationFilesForWorkspace(target), [], target);
+				assert.deepEqual(await scanCustomizationFilesForWorkspace(`${target}.code-workspace`), [], target);
 			}
-			assert.equal(scanCustomizationFilesForWorkspace(local).length, 1);
+			assert.equal((await scanCustomizationFilesForWorkspace(local)).length, 1);
 		} finally {
 			git.restore();
 			spy.restore();
@@ -241,5 +255,143 @@ test('GitHub repo discovery and the customization scan leave network folders alo
 		}
 		assert.deepEqual(git.calls.map(call => call.cwd), [local]);
 		assert.deepEqual(spy.hits, []);
+	});
+});
+
+/** Runs `body` under the Windows path rules with `links` acting as links into the share; nothing may follow them. */
+async function withShareLinks(links: string[], body: (git: ReturnType<typeof stubExecFile>) => Promise<void>): Promise<void> {
+	const restorePlatform = overridePlatform('win32');
+	const spy = spyOnShareAccess(links);
+	const git = stubExecFile();
+	try { await body(git); } finally {
+		git.restore();
+		spy.restore();
+		restorePlatform();
+	}
+	assert.deepEqual(spy.hits, []);
+}
+
+test('a .git that turns into a pointer after an earlier look at it is still judged by what is read', async () => {
+	await withTempDir(async (dir) => {
+		const swapped = makeFolder(dir, 'swapped', NETWORK_PATHS[0]);
+		// eslint-disable-next-line @typescript-eslint/no-require-imports
+		const promises = (require('fs') as typeof fs).promises as unknown as Record<string, unknown>;
+		const original = promises.stat as (...args: unknown[]) => unknown;
+		// A look by path sees a directory, as it would just before the swap.
+		promises.stat = (target: string, ...rest: unknown[]) => original(target === path.join(swapped, '.git') ? dir : target, ...rest);
+		const restorePlatform = overridePlatform('win32');
+		try {
+			assert.equal(await isLocalGitFolder(swapped), false);
+		} finally {
+			restorePlatform();
+			promises.stat = original;
+		}
+	});
+});
+
+test('a FIFO named .git does not hang the check', { skip: process.platform === 'win32' && 'needs mkfifo', timeout: 10_000 }, async () => {
+	await withTempDir(async (dir) => {
+		execFileSync('mkfifo', [path.join(dir, '.git')]);
+		assert.equal(await isLocalGitFolder(dir), true);
+	});
+});
+
+test('a link to a local folder is judged by the .git above the folder it leads to', async () => {
+	await withTempDir(async (dir) => {
+		const outside = makeFolder(makeFolder(dir, 'repo', NETWORK_PATHS[0]), 'src');
+		const inside = makeFolder(dir, 'plain/src');
+		// A junction needs no privileges on Windows; elsewhere the type is ignored.
+		fs.symlinkSync(outside, path.join(dir, 'to-outside'), 'junction');
+		fs.symlinkSync(inside, path.join(dir, 'to-inside'), 'junction');
+		const restorePlatform = overridePlatform('win32');
+		try {
+			assert.equal(await isLocalGitFolder(path.join(dir, 'to-outside')), false);
+			assert.equal(await isLocalGitFolder(path.join(dir, 'to-inside')), true);
+		} finally {
+			restorePlatform();
+		}
+	});
+});
+
+test('the customization scan does not follow a workspace, workspace file or member folder that links to a share', async () => {
+	await withTempDir(async (dir) => {
+		const link = path.join(dir, 'link');
+		const linkedFile = path.join(dir, 'linked.code-workspace');
+		const multiRoot = path.join(dir, 'team.code-workspace');
+		fs.writeFileSync(path.join(makeFolder(dir, 'repo/.github'), 'copilot-instructions.md'), '# x\n');
+		fs.writeFileSync(multiRoot, JSON.stringify({ folders: [{ path: 'link' }, { path: 'repo' }] }));
+		await withShareLinks([link, linkedFile], async () => {
+			assert.deepEqual(await scanCustomizationFilesForWorkspace(link), []);
+			assert.deepEqual(await scanCustomizationFilesForWorkspace(linkedFile), []);
+			assert.equal((await scanCustomizationFilesForWorkspace(multiRoot)).length, 1);
+		});
+	});
+});
+
+test('the skill description lookup skips a workspace that links to a share', async () => {
+	await withTempDir(async (dir) => {
+		const link = path.join(dir, 'link');
+		const local = makeFolder(dir, 'repo');
+		for (const name of ['one', 'two']) {
+			fs.writeFileSync(path.join(makeFolder(local, `.github/skills/${name}`), 'SKILL.md'), `---\nname: ${name}\ndescription: Skill ${name}\n---\n`);
+		}
+		const workspaces = new Set([link, local]);
+		const service = {
+			host: { stats: { usage: undefined } },
+			_skillCallsByEditorAccum: new Map([['one', new Map()], ['two', new Map()], ['gone', new Map()]]),
+			_skillWorkspacePathsAccum: new Map([['one', workspaces], ['two', workspaces], ['gone', new Set([link])]]),
+		} as unknown as UsageStatsService;
+		await withShareLinks([link], async () => {
+			assert.deepEqual(await UsageStatsService.prototype._buildSkillDescriptions.call(service), { one: 'Skill one', two: 'Skill two' });
+		});
+	});
+});
+
+test('the hygiene analysis checks the open workspace when the message names no folder', async () => {
+	await withTempDir(async (dir) => {
+		const link = path.join(dir, 'link');
+		const pointer = makeFolder(dir, 'pointer', NETWORK_PATHS[0]);
+		const local = makeFolder(dir, 'repo');
+		const posted: { command: string; error?: string }[] = [];
+		const service = new RepoHygieneService({
+			panels: { analysis: { webview: { postMessage: async (m: { command: string }) => { posted.push(m); return true; } } } },
+			usageStats: { _lastCustomizationMatrix: undefined },
+			log: () => undefined, warn: () => undefined, error: () => undefined,
+		} as unknown as RepoHygieneServiceHost);
+		const mock = (vscode as unknown as { __mock: { setWorkspaceFolders(folders: { fsPath: string }[]): void; reset(): void } }).__mock;
+		try {
+			await withShareLinks([link], async (git) => {
+				for (const folder of [NETWORK_PATHS[0], link, pointer]) {
+					mock.setWorkspaceFolders([{ fsPath: folder }]);
+					await service.handleAnalyseRepository();
+					assert.match(posted.at(-1)?.error ?? '', /not on this machine/, folder);
+				}
+				assert.equal(git.calls.length, 0);
+				mock.setWorkspaceFolders([{ fsPath: local }]);
+				await service.handleAnalyseRepository();
+				assert.deepEqual([...new Set(git.calls.map(call => call.cwd))], [local], 'a local workspace is still analysed');
+			});
+		} finally {
+			mock.reset();
+		}
+	});
+});
+
+test('the cleanup report and "open in editor" do not follow a worktree that links to a share', async () => {
+	await withTempDir(async (dir) => {
+		const link = path.join(dir, 'link');
+		const { service, posted } = makeService({});
+		const mock = (vscode as unknown as { __mock: { setNextPick(value: string): void; reset(): void } }).__mock;
+		try {
+			await withShareLinks([link], async (git) => {
+				mock.setNextPick('Clean Up');
+				await service.diagHandleCleanupPushedWorktrees({ worktrees: [{ path: link, branch: 'b', repoLabel: 'r', pushed: 'yes' }] });
+				await service.diagHandleOpenWorktreeInEditor({ path: link });
+				assert.deepEqual(git.calls, []);
+			});
+		} finally {
+			mock.reset();
+		}
+		assert.equal(posted.find(m => m.command === 'cleanupWorktreeResult')?.status, 'error');
 	});
 });

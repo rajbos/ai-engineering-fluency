@@ -704,7 +704,7 @@ export class EfficiencyPanel {
 			backendConfigured: this.host.dashboardPanel.isBackendConfigured(),
 			compactNumbers: this.host.getCompactNumbersSetting(),
 			isDebugMode: this.host.context.extensionMode === vscode.ExtensionMode.Development,
-			extraSkillDescriptions: this.host.usageStats._buildSkillDescriptions(sessionInputs),
+			extraSkillDescriptions: await this.host.usageStats._buildSkillDescriptions(sessionInputs),
 			ttftAvailable: true,
 			vendorOverview: await _gatherVendorOverview(sessionInputs, (message) => this.host.warn(message)),
 		});
