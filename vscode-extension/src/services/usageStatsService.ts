@@ -108,6 +108,7 @@ import {
 import type { AnalysisPriority, AnalysisWorkerPool } from '../analysis/analysisWorkerPool';
 import { ExclusiveRunner } from '../analysis/exclusiveRunner';
 import { createCopilotCliMultiAgentSource } from '../analysis/sessionHierarchy';
+import { isLocalProbePath } from '../../../src/localProbePath';
 import { scanCustomizationFilesForWorkspace as _scanCustomizationFilesForWorkspace } from '../analysis/workspaceCustomizationScan';
 import {
 	applyDbContextToIndexedSessions,
@@ -1309,14 +1310,16 @@ export class UsageStatsService {
 		const entries = Object.entries(byName);
 		if (entries.length === 0) { return; }
 		const editorSource = this.host.detectEditorSource(sessionFile);
+		// Searched for SKILL.md files later, so a log-derived network share is left out (PA-02).
+		const skillFolder = _stripWindowsLongPathPrefix(workspaceFolderPath ?? '');
 		for (const [skillName, count] of entries) {
 			let byEditor = this._skillCallsByEditorAccum.get(skillName);
 			if (!byEditor) { byEditor = new Map(); this._skillCallsByEditorAccum.set(skillName, byEditor); }
 			byEditor.set(editorSource, (byEditor.get(editorSource) || 0) + count);
-			if (workspaceFolderPath) {
+			if (isLocalProbePath(skillFolder)) {
 				let paths = this._skillWorkspacePathsAccum.get(skillName);
 				if (!paths) { paths = new Set(); this._skillWorkspacePathsAccum.set(skillName, paths); }
-				paths.add(workspaceFolderPath);
+				paths.add(skillFolder);
 			}
 		}
 	}

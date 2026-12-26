@@ -10,6 +10,7 @@
  */
 import * as path from 'path';
 
+import { isLocalProbePath } from '../../../src/localProbePath';
 import type { CustomizationFileEntry } from '../../../src/types';
 import { parseCodeWorkspaceFolders, scanWorkspaceCustomizationFiles } from '../../../src/workspaceHelpers';
 
@@ -18,6 +19,7 @@ function mergeCodeWorkspaceCustomizationFiles(codeWorkspacePath: string): Custom
 	const allFiles: CustomizationFileEntry[] = [];
 	const seen = new Set<string>();
 	for (const folder of parseCodeWorkspaceFolders(codeWorkspacePath)) {
+		if (!isLocalProbePath(folder)) { continue; }
 		try {
 			for (const file of scanWorkspaceCustomizationFiles(folder)) {
 				const key = path.normalize(file.path);
@@ -32,8 +34,10 @@ function mergeCodeWorkspaceCustomizationFiles(codeWorkspacePath: string): Custom
  * The customization files for a (normalized) workspace path. A `.code-workspace` file is scanned
  * through its member folders; if that yields nothing the path itself is scanned, as before.
  * Synchronous and potentially slow — call it from a worker, not from the extension host.
+ * The path comes from a session log, so a network share or device path has no files (PA-02).
  */
 export function scanCustomizationFilesForWorkspace(workspacePath: string): CustomizationFileEntry[] {
+	if (!isLocalProbePath(workspacePath)) { return []; }
 	if (workspacePath.endsWith('.code-workspace')) {
 		const merged = mergeCodeWorkspaceCustomizationFiles(workspacePath);
 		if (merged.length > 0) { return merged; }
