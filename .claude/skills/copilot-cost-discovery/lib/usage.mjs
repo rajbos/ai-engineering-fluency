@@ -116,7 +116,10 @@ export function parseUsageLog(log) {
 	return total === null ? null : { aic: round(total), models: mergeModels(entries) };
 }
 
-/** Minimal ZIP reader (stored and deflate), enough for GitHub artifact downloads. */
+/**
+ * Minimal ZIP reader (stored and deflate), enough for GitHub artifact downloads. `maxBytes` is for all files
+ * together: a small archive can unpack to more than fits in memory.
+ */
 export function unzip(buf, maxBytes = 50 * 1024 * 1024) {
 	let end = buf.length - 22;
 	while (end >= 0 && buf.readUInt32LE(end) !== 0x06054b50) end--;
@@ -124,6 +127,8 @@ export function unzip(buf, maxBytes = 50 * 1024 * 1024) {
 	const count = buf.readUInt16LE(end + 10);
 	let pos = buf.readUInt32LE(end + 16);
 	const files = new Map();
+	let left = maxBytes;
+	const tooLarge = () => new Error(`The files in the zip are larger than ${maxBytes} bytes`);
 	for (let i = 0; i < count; i++) {
 		if (buf.readUInt32LE(pos) !== 0x02014b50) throw new Error('Corrupt zip directory');
 		const method = buf.readUInt16LE(pos + 10);
@@ -135,7 +140,18 @@ export function unzip(buf, maxBytes = 50 * 1024 * 1024) {
 		const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
 		const data = buf.subarray(start, start + size);
 		if (!name.endsWith('/')) {
-			files.set(name, method === 8 ? zlib.inflateRawSync(data, { maxOutputLength: maxBytes }) : data);
+			let content = data;
+			if (method === 8) {
+				try {
+					// zlib needs a limit of at least 1.
+					content = zlib.inflateRawSync(data, { maxOutputLength: Math.max(left, 1) });
+				} catch (error) {
+					throw error.code === 'ERR_BUFFER_TOO_LARGE' ? tooLarge() : error;
+				}
+			}
+			left -= content.length;
+			if (left < 0) throw tooLarge();
+			files.set(name, content);
 		}
 		pos += 46 + nameLength + extra;
 	}
