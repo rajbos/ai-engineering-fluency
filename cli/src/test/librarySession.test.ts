@@ -342,6 +342,17 @@ test('files in the OS temp directory are refused, like everywhere else', async (
 	}
 });
 
+test('the temp directory check resolves paths without a synchronous file system call', async t => {
+	const oversized = oversizedCopilotCliLog([usageRecordLine('u1', 1000, 'claude-sonnet-4.5', '2026-10-10T12:00:00.000Z')]);
+	const regular = claudeSession();
+	const native = t.mock.method(fs.realpathSync, 'native');
+	assert.ok(await analyzeSessionFile(regular));
+	assert.ok(await analyzeSessionFile(oversized));
+	// The editor label lookup reads small sidecar files synchronously, by design.
+	const resolved = native.mock.calls.map(call => call.arguments[0]);
+	assert.deepEqual(resolved.filter(file => file === regular || file === oversized), []);
+});
+
 test('analyzeSessionFiles: maps each parsed path and leaves out the ones that failed', async () => {
 	const claude = claudeSession();
 	const cli = copilotCliSession();

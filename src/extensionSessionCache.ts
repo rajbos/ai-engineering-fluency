@@ -40,7 +40,8 @@ import { isUnsafeObjectKey } from './utils/protoGuard';
 // v99: Antigravity uses recorded model/token counts and counts subagent prompts.
 // v100: Copilot CLI usage-record rollups keep exact cost and turns when turns are undated, and per-model cache splits.
 // v101: Mistral Vibe coordinator sessions are split by day and count compactions.
-export const EXTENSION_SESSION_CACHE_MIN_VERSION = 101;
+// v102: Visual Studio session files over the size or decode limits read as empty.
+export const EXTENSION_SESSION_CACHE_MIN_VERSION = 102;
 
 /** The snapshot envelope version written by CacheManager (`SNAPSHOT_SCHEMA_VERSION`). */
 export const EXTENSION_SNAPSHOT_SCHEMA_VERSION = 1;

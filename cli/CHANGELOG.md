@@ -12,6 +12,9 @@ All notable changes to the CLI (@rajbos/ai-engineering-fluency) will be document
 - `efficiency --json` prints the Efficiency view payload (cost and behavior per model, editor and week), built by the same shared code as the VS Code extension. The Visual Studio extension uses it for its new Efficiency view
 
 ### Bug Fixes
+- Security (CWE-400): Visual Studio Copilot Chat session files are read with a 100 MB size limit and decoded with a limit on the number of messages and values, attached context included. A crafted file in a repository's `.vs` folder could use up the memory of the CLI; it is now skipped. Sessions are re-parsed once after the update
+- Security (CWE-1236): the CSV export of `cost-by-repo` writes repository, folder, bucket and model names that start like a spreadsheet formula as plain text. Numbers are unchanged
+- `cost-by-repo --csv -` writes only the CSV to stdout. The progress lines and the summary table were mixed into it
 - Names and text read from repository files, session logs and GitHub (MCP servers, skills, session titles, models, paths, error messages) are printed without their control characters, so an escape sequence in them can no longer act on your terminal (for example write to the clipboard). `--json` output is unchanged
 - Security (CWE-426): on Windows, running a command inside a repository could start a `git.exe`, `gh.exe` or other tool placed in that folder instead of the installed one. Every program the CLI starts is now looked up on `PATH` only
 - `chart --json` and `all --json` attribute sessions older than the recent-analysis window (start of last month or 30 days) to their repository instead of **Unknown**, without the full usage analysis; `efficiency --json` daily data does the same

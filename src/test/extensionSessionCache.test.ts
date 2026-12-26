@@ -137,6 +137,11 @@ test('unusable snapshots are skipped with a reason, never thrown', async t => {
 	assert.equal(versionOverride.ok, true, 'the version gate is adjustable for callers that know better');
 });
 
+test('snapshots from before the Visual Studio session limits (v101) are refused, so over-limit sessions lose their old counts', async t => {
+	const result = await readExtensionSessionCacheSnapshot(writeSnapshot(tempDir(t), envelope({}, { cacheVersion: 101 })));
+	assert.equal(result.ok ? 'used' : result.reason, 'cache-version');
+});
+
 test('an entry is current only for the same size and mtime (to the millisecond), and only when it is a full parse', () => {
 	const stat = { mtimeMs: 1_790_000_000_123.4567, size: 2048 };
 	assert.equal(isExtensionEntryCurrent(entry(), stat), true, 'the extension stores whole milliseconds');

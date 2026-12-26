@@ -24,6 +24,7 @@ import {
 } from './workspaceGrouping';
 import { calculateEstimatedCost } from './tokenEstimation';
 import type { ModelPricing, ModelUsage } from './types';
+import { csvCell } from './utils/csvCell';
 
 /** One session's contribution to the report, as gathered by the host. */
 export interface RepoCostSessionInput {
@@ -332,11 +333,6 @@ export function filterRepoCostReportByBucket(report: RepoCostReport, bucket: str
 
 // ── Renderers ────────────────────────────────────────────────────────────────
 
-function csvCell(value: string | number): string {
-	const s = String(value);
-	return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-}
-
 export const REPO_COST_CSV_HEADER = [
 	'bucket', 'repository', 'displayName', 'canonicalPath', 'sessions',
 	'inputTokens', 'cachedReadTokens', 'cacheCreationTokens', 'outputTokens', 'thinkingTokens', 'tokens',
@@ -362,7 +358,7 @@ export function repoCostReportToCsv(report: RepoCostReport): string {
 			csvCell(row.outputTokens),
 			csvCell(row.thinkingTokens),
 			csvCell(row.tokens),
-			csvCell(row.costUsd.toFixed(6)),
+			row.costUsd.toFixed(6), // numeric text: never a formula, so not a csvCell string
 			csvCell(row.firstSeen ?? ''),
 			csvCell(row.lastSeen ?? ''),
 			csvCell(models),

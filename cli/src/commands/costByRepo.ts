@@ -78,13 +78,17 @@ export const costByRepoCommand = new Command('cost-by-repo')
 			return;
 		}
 
-		const progress = new ProgressTracker(json);
+		// With `--csv -` stdout is the CSV document, so nothing else may be written there.
+		const csvOnStdout = options.csv === '-';
+		const progress = new ProgressTracker(json || csvOnStdout);
 		progress.show('Scanning for session files...');
 		const files = await discoverSessionFiles();
 		progress.done();
 		if (files.length === 0) {
 			if (json) {
 				process.stdout.write('{}');
+			} else if (csvOnStdout) {
+				process.stderr.write(`${chalk.yellow('⚠️  No session files found.')}\n`);
 			} else {
 				console.log(chalk.yellow('⚠️  No session files found.'));
 			}
@@ -171,7 +175,7 @@ function emitReport(report: RepoCostReport, options: CostByRepoOptions, json: bo
 		process.stdout.write(JSON.stringify(report));
 		return;
 	}
-	printTable(report, showBucket);
+	if (options.csv !== '-') { printTable(report, showBucket); }
 }
 
 function printTable(report: RepoCostReport, showBucket: boolean): void {
