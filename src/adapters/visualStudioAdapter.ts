@@ -8,6 +8,10 @@ import { isMcpTool, normalizeMcpToolName, extractMcpServerName, normalizePathFor
 import { createEmptySessionUsageAnalysis } from '../usageAnalysis';
 import { applyModelSwitchingStats } from './modelSwitching';
 import { addKeyedCount } from '../utils/protoGuard';
+import { stringifyBounded } from '../utils/boundedJson';
+
+/** Most characters the raw file viewer shows; VS Code does not open documents over 50 MB. */
+export const MAX_RAW_CONTENT_CHARS = 20_000_000;
 
 export class VisualStudioAdapter implements IEcosystemAdapter, IDiscoverableEcosystem, IAnalyzableEcosystem {
 	readonly id = 'visualstudio';
@@ -99,7 +103,7 @@ export class VisualStudioAdapter implements IEcosystemAdapter, IDiscoverableEcos
 		try {
 			const objects = this.visualStudio.decodeSessionFileSync(sessionFile);
 			const readable = objects.map((obj: any, i: number) => i === 0 ? obj : obj?.[1] ?? obj);
-			return JSON.stringify(readable, null, 2);
+			return stringifyBounded(readable, MAX_RAW_CONTENT_CHARS);
 		} catch {
 			return '[]';
 		}

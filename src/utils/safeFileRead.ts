@@ -87,7 +87,8 @@ async function realpathOrResolve(filePath: string): Promise<string> {
 	try { return await fs.promises.realpath(filePath); } catch { return path.resolve(filePath); }
 }
 
-async function isPathInsideSystemTempDirAsync(filePath: string): Promise<boolean> {
+/** Asynchronous {@link isPathInsideSystemTempDir}, for async code: resolving a path can block on a slow or network drive. */
+export async function isPathInsideSystemTempDirAsync(filePath: string): Promise<boolean> {
 	asyncSystemTempRoots ??= Promise.all(systemTempRootPaths().map(realpathOrResolve));
 	const [resolvedPath, roots] = await Promise.all([realpathOrResolve(filePath), asyncSystemTempRoots]);
 	return roots.some(root => {
@@ -143,7 +144,7 @@ function syncMetadataChanged(fd: number, before: fs.Stats, bytesRead: number): b
 }
 
 /** Whether a path resolves inside an OS temp directory (session data is never read from there). */
-export function isPathInsideSystemTempDir(filePath: string): boolean {
+function isPathInsideSystemTempDir(filePath: string): boolean {
 	const resolvedPath = (() => {
 		try {
 			return fs.realpathSync.native(filePath);
@@ -168,7 +169,7 @@ async function readWithSizeGuard<T>(
 	maxBytes: number,
 	read: (handle: fs.promises.FileHandle, size: number) => Promise<T>
 ): Promise<T | undefined> {
-	if (isPathInsideSystemTempDir(filePath)) {
+	if (await isPathInsideSystemTempDirAsync(filePath)) {
 		console.error(`[${context}] Refusing to read file from OS temp directory: ${filePath}`);
 		return undefined;
 	}

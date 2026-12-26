@@ -24,7 +24,7 @@ import { parseJetBrainsPartition } from '../../src/jetbrains';
 import type { ModelUsage } from '../../src/types';
 import { getModelUsageFromSession } from '../../src/usageAnalysis';
 import { preserveAutoRouting, reconcileModelUsageToActualTokens } from '../../src/statsHelpers';
-import { isPathInsideSystemTempDir, MAX_SESSION_FILE_BYTES, readTextFileWithSizeGuard, recordSkippedSessionFile } from '../../src/utils/safeFileRead';
+import { isPathInsideSystemTempDirAsync, MAX_SESSION_FILE_BYTES, readTextFileWithSizeGuard, recordSkippedSessionFile } from '../../src/utils/safeFileRead';
 import { resolveCliExactUsage, scanCliSessionFile } from '../../src/cliSessionFileScan';
 import { type SessionData, getEditorSourceFromPath } from './analysis';
 
@@ -286,7 +286,7 @@ function exactDaySplit(dailyExactUsage: Record<string, DailyExactUsage> | undefi
  * session. Nothing is estimated; a log with no exact usage anywhere is skipped, as before.
  */
 async function processOversizedCopilotCliEventLog(filePath: string, stats: fs.Stats, metadataWarning?: (message: string) => void): Promise<SessionData | null> {
-	if (isPathInsideSystemTempDir(filePath)) { return null; }
+	if (await isPathInsideSystemTempDirAsync(filePath)) { return null; }
 	const [scan, lookedUp] = await Promise.all([scanCliSessionFile(filePath), getCopilotCliExactUsage(filePath)]);
 	const exact = resolveCliExactUsage(scan, lookedUp);
 	if (!exact) {

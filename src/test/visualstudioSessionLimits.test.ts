@@ -2,10 +2,11 @@ import test from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { decodeMulti, encode } from '@msgpack/msgpack';
-import { VisualStudioAdapter } from '../adapters/visualStudioAdapter';
+import { decodeMulti, encode, ExtData } from '@msgpack/msgpack';
+import { MAX_RAW_CONTENT_CHARS, VisualStudioAdapter } from '../adapters/visualStudioAdapter';
+import { stringifyBounded } from '../utils/boundedJson';
 import { checkMsgpackBudget, decodeMsgpackBounded, MsgpackBudgetError } from '../utils/msgpackBudget';
-import { clearSkippedSessionFiles, getSkippedSessionFiles, MAX_SESSION_FILE_BYTES } from '../utils/safeFileRead';
+import { clearSkippedSessionFiles, getSkippedSessionFiles, MAX_SESSION_FILE_BYTES, readBinaryFileWithSizeGuard, readTextFileWithSizeGuard } from '../utils/safeFileRead';
 import { VisualStudioDataAccess, VS_SESSION_DECODE_BUDGET } from '../visualstudio';
 
 // Outside the OS temp dir, which the guarded readers refuse to read from.
@@ -148,4 +149,65 @@ test('the check and the decoder agree on every type byte, complete or truncated'
 		assert.deepEqual(decodeMsgpackBounded(bytes, BUDGET), [value], label);
 		assert.equal(checkMsgpackBudget(bytes.subarray(0, -1), BUDGET), 'malformed', `${label}, truncated`);
 	}
+});
+
+test('the raw viewer shows binary values as a short preview, in every form the decoder returns', () => {
+	const size = 2 * 1024 * 1024;
+	const file = writeSession('binary', encode({ Name: null }), encode([0, {
+		Attachment: new Uint8Array(size).fill(0xab),
+		Extension: new ExtData(5, new Uint8Array(size).fill(0xcd)),
+		Small: new Uint8Array([1, 2, 3]),
+	}]));
+	const raw = adapter.getRawFileContent(file);
+	assert.ok(raw.length < 1000, `${raw.length} characters`);
+	const [, message] = JSON.parse(raw);
+	assert.equal(message.Attachment, `[binary, ${size} bytes] ${'ab'.repeat(32)}…`);
+	assert.deepEqual(message.Extension, { type: 5, data: `[binary, ${size} bytes] ${'cd'.repeat(32)}…` });
+	assert.equal(message.Small, '[binary, 3 bytes] 010203');
+	// The decoder returns a plain Uint8Array for one and a Buffer for the other input type.
+	for (const bytes of [new Uint8Array([1, 2]), Buffer.from([1, 2])]) {
+		assert.equal(stringifyBounded(bytes, 100), '"[binary, 2 bytes] 0102"');
+	}
+});
+
+test('the raw viewer output is bounded, and stays valid JSON when it is cut short', () => {
+	// Every control character is escaped to six characters.
+	const file = writeSession('escapes', encode({ Name: null }), encode([0, { Text: '\u0001'.repeat(5_000_000) }]), encode([0, { Text: 'after' }]));
+	const raw = adapter.getRawFileContent(file);
+	assert.ok(raw.length <= MAX_RAW_CONTENT_CHARS + 1000, `${raw.length} characters`);
+	assert.match(JSON.parse(raw)[1].Text, /… \[truncated: \d+ more characters\]$/);
+
+	const MAX = 10_000;
+	const deep = (levels: number, inner: unknown) => { let v = inner; for (let i = 0; i < levels; i++) { v = [v]; } return v; };
+	const cases: Record<string, unknown> = {
+		'many items': new Array(50_000).fill(0),
+		'many properties': Object.fromEntries(Array.from({ length: 50_000 }, (_, i) => [`k${i}`, i])),
+		'many binaries': new Array(50_000).fill(new Uint8Array(1)),
+		'a long key': { ['k'.repeat(50_000)]: 1, next: 2 },
+		'indentation': deep(90, new Array(50_000).fill(0)),
+	};
+	for (const [label, value] of Object.entries(cases)) {
+		const json = stringifyBounded(value, MAX);
+		// On top of the limit: the markers, and one closing line per open container (at most 100).
+		assert.ok(json.length <= MAX + 12_000, `${label}: ${json.length} characters`);
+		assert.match(json, /\[truncated/, label);
+		JSON.parse(json);
+	}
+	assert.match(stringifyBounded(deep(100_000, 0), MAX_RAW_CONTENT_CHARS), /nested deeper than/);
+});
+
+test('below the limit and without binary values, the raw viewer output is what JSON.stringify writes', () => {
+	const value = [{ a: [], b: {}, c: [1, -2.5, null, true, 'q"\n\u2028'], d: new Date(0), e: new Date(NaN), f: NaN, 'k"': { g: [[0]] } }];
+	assert.equal(stringifyBounded(value, 10_000), JSON.stringify(value, null, 2));
+});
+
+test('the async readers resolve paths without a synchronous file system call', async t => {
+	const file = writeSession('async', encode({ Name: null }));
+	const native = t.mock.method(fs.realpathSync, 'native');
+	assert.ok(await readBinaryFileWithSizeGuard(file, 'test'));
+	assert.ok(await readTextFileWithSizeGuard(file, 'test'));
+	assert.equal((await adapter.buildTurns(file)).turns.length, 0);
+	assert.equal(native.mock.callCount(), 0);
+	access.decodeSessionFileSync(file);
+	assert.ok(native.mock.callCount() > 0, 'the sync reader goes through the mock');
 });
