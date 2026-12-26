@@ -8,9 +8,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
-/** The platforms the desktop app shares to. Mastodon is left out: it needs the user's own instance. */
-export type DesktopSharePlatform = 'linkedin' | 'bluesky';
-
 /** The extension's marketplace page, what a LinkedIn share links to. */
 const MARKETPLACE_URL = 'https://marketplace.visualstudio.com/items?itemName=RobBos.ai-engineering-fluency';
 
@@ -23,7 +20,7 @@ export const MAX_SHARE_CARD_BYTES = 8 * 1024 * 1024;
 /** How many saved cards are kept; older ones are removed on the next share. */
 export const SHARE_CARDS_KEPT = 10;
 
-/** The fixed address to open for `platform`, or undefined for any other value. */
+/** The fixed address to open for `platform`, or undefined for any other value. Mastodon is left out: it needs the user's own instance. */
 export function shareUrlFor(platform: unknown): string | undefined {
     switch (platform) {
         case 'linkedin': return `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(MARKETPLACE_URL)}`;
