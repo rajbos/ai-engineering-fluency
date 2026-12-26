@@ -203,17 +203,21 @@ export async function loadCreditLedgerFile(filePath: string): Promise<CreditLedg
 	return ledger;
 }
 
-/** Writes the ledger through a temporary file and a rename, so a reader never sees half a file. */
-export async function saveCreditLedgerFile(filePath: string, ledger: CreditLedger): Promise<void> {
+/** Writes an owner-only JSON file through a temporary file and a rename, so a reader never sees half a file. */
+export async function writePrivateJsonFile(filePath: string, value: unknown): Promise<void> {
 	await fs.promises.mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 });
 	const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
 	try {
-		await fs.promises.writeFile(tmp, JSON.stringify(ledger, null, '\t') + '\n', { encoding: 'utf8', mode: 0o600 });
+		await fs.promises.writeFile(tmp, JSON.stringify(value, null, '\t') + '\n', { encoding: 'utf8', mode: 0o600 });
 		await fs.promises.rename(tmp, filePath);
 	} catch (error) {
 		await fs.promises.rm(tmp, { force: true });
 		throw error;
 	}
+}
+
+export async function saveCreditLedgerFile(filePath: string, ledger: CreditLedger): Promise<void> {
+	await writePrivateJsonFile(filePath, ledger);
 }
 
 /**

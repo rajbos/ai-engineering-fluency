@@ -89,6 +89,13 @@ async function calculateStats(files: string[], options: { json?: boolean }) {
 	return stats;
 }
 
+function printCopilotCost(stats: PeriodStats): void {
+	console.log(`  Estimated cost (UBB):  ${chalk.green('$' + (stats.estimatedCostCopilot ?? 0).toFixed(4))}  ${chalk.dim('(Copilot AI Credits)')}`);
+	if (stats.untrackedCopilotCostUsd) {
+		console.log(chalk.dim(`    incl. $${stats.untrackedCopilotCostUsd.toFixed(2)} GitHub counted that is not in this machine's sessions`));
+	}
+}
+
 function printPeriodStats(
 	label: string,
 	emoji: string,
@@ -113,7 +120,7 @@ function printPeriodStats(
 	console.log(`  Avg tokens/session:    ${chalk.bold(formatTokens(stats.avgTokensPerSession))}`);
 
 	if (options.cost && (stats.estimatedCostCopilot ?? 0) > 0) {
-		console.log(`  Estimated cost (UBB):  ${chalk.green('$' + (stats.estimatedCostCopilot ?? 0).toFixed(4))}  ${chalk.dim('(Copilot AI Credits)')}`);
+		printCopilotCost(stats);
 	}
 
 	// Model breakdown

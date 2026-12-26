@@ -44,6 +44,7 @@ import type { DiagnosticsPanel } from './diagnosticsPanel';
 import type { UsageStatsService } from '../services/usageStatsService';
 import type { StatsRefresher } from '../services/statsRefresher';
 import { CreditLedgerViewCache } from '../creditLedgerFile';
+import { trackedBillingGroupCosts } from '../../../src/copilotQuotaCost';
 import type { StatsStore } from '../services/statsStore';
 
 const l10n = { t: l10nT };
@@ -432,6 +433,7 @@ export class UsageAnalysisPanel {
 
 	/** Usage Analysis fields only the extension has: its API quota, budgets and server memories. */
 	private usageAnalysisExtensionOnlyFields(): object {
+		const detailed = this.host.stats.detailed;
 		return {
 			// The extension host can serve cross-session search; hosts without an index
 			// (desktop/JetBrains/VS sidecars) omit this and the webview hides the search box.
@@ -440,8 +442,9 @@ export class UsageAnalysisPanel {
 			optimizationBacklog: buildOptimizationBacklogPayload(this.optimizationBacklogHostDeps()),
 			copilotApiBalance: this._buildCopilotApiBalance(),
 			accountBudgets: this.host.github._accountBudgets,
-			monthBillingGroupCosts: this.host.stats.detailed?.month.billingGroupCosts ?? null,
-			monthCloudAgentCostUsd: this.host.stats.detailed?.month.cloudAgentCostUsd ?? null,
+			// Tracked costs only: the Billing tab compares them with the API balance itself.
+			monthBillingGroupCosts: detailed ? trackedBillingGroupCosts(detailed.month) ?? null : null,
+			monthCloudAgentCostUsd: detailed?.month.cloudAgentCostUsd ?? null,
 			creditLedger: this.creditLedger.current(),
 		};
 	}

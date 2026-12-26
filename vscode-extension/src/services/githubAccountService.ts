@@ -2,7 +2,12 @@
  * GitHub sign-in state, and what it unlocks: the Copilot plan, quota entitlements, enterprise budget
  * and per-account budgets. The REST calls are in `githubPrService.ts` and `githubAccountBudgets.ts`.
  */
+import * as os from 'os';
 import * as vscode from 'vscode';
+import { storeCopilotQuotaReading } from '../../../src/copilotQuotaCost';
+import type { CreditSnapshot } from '../../../src/creditLedger';
+import { parseQuotaSnapshot } from '../../../src/creditLedgerGithub';
+import { getDataDirPath } from '../../../src/dataDir';
 import copilotPlansData from '../copilotPlans.json';
 import { type AccountBudget, fetchAllAccountBudgets, withKnownSession } from '../githubAccountBudgets';
 import { getConfiguredGitHubEnterpriseUri, getGitHubAuthProviderId } from '../githubApiConfig';
@@ -20,13 +25,17 @@ import type { GitHubActivityService } from './githubActivityService';
 import type { StatusBarPresenter } from './statusBarPresenter';
 import type { UsageAnalysisPanel } from '../panels/usageAnalysisPanel';
 import type { StatsStore } from './statsStore';
+import type { PeriodStatsService } from './periodStatsService';
+import type { DetailsPanel } from '../panels/detailsPanel';
 
 /** What {@link GitHubAccountService} needs from the extension; `CopilotTokenTracker` provides it. */
 export interface GitHubAccountServiceHost {
 	readonly stats: Pick<StatsStore, 'detailed'>;
 	/** The open panel of each view. */
 	readonly panels: Pick<PanelSlots, 'diagnostics'>;
-	readonly statusBar: Pick<StatusBarPresenter, 'buildTooltipMarkdown' | 'statusBarItem' | 'updateStatusBarBackgroundColor'>;
+	readonly statusBar: Pick<StatusBarPresenter, 'updateStatusBarAndTooltip'>;
+	readonly periodStats: Pick<PeriodStatsService, 'withUntrackedCopilotCost'>;
+	readonly detailsPanel: Pick<DetailsPanel, 'refreshDetailsPanelCosts'>;
 	readonly context: vscode.ExtensionContext;
 	readonly usageAnalysisPanel: Pick<UsageAnalysisPanel, '_buildCopilotApiBalance' | 'analysisMessageReplay'>;
 	/** Copilot's server-side memories of the workspace's repository. */
@@ -53,6 +62,12 @@ export class GitHubAccountService {
 		/** Raw quota_remaining from the premium_interactions snapshot (in AI Credits). */
 		premium_interactions_remaining?: number;
 	} = {};
+	/** The preferred account's latest quota reading, with the time it was taken: a reading from last month must not count in this one. */
+	copilotQuotaReading: CreditSnapshot | undefined;
+	/** Writes of the stored reading, one after the other, so a removal cannot be overtaken by an earlier write. */
+	private _quotaStoreQueue: Promise<void> = Promise.resolve();
+	/** Whether this window stored a reading, and so has one to remove. */
+	private _quotaStored = false;
 	/** Copilot budget per GitHub account signed in to VS Code (not only the one this extension prefers). */
 	_accountBudgets: AccountBudget[] = [];
 	/** Monotonic id of the latest account-budget refresh, so a slow stale lookup can't overwrite a newer one. */
@@ -88,7 +103,10 @@ export class GitHubAccountService {
 	/** How many explicit sign-outs have happened; a change tells a pending operation to stand down. */
 	get signOutCount(): number { return this._signOutCount; }
 
-	constructor(private readonly host: GitHubAccountServiceHost) {}
+	constructor(
+		private readonly host: GitHubAccountServiceHost,
+		private readonly storeQuotaReading: (reading: CreditSnapshot | null) => Promise<void> = reading => storeCopilotQuotaReading(getDataDirPath(os.homedir()), reading),
+	) {}
 
 	/**
 	 * Whether GitHub-backed views have a working connection. Unlike {@link getGitHubAuthStatus} this
@@ -584,9 +602,24 @@ export class GitHubAccountService {
 		if (invalidateInFlight) {
 			this._preferredPlanGeneration++;
 			this._preferredPlanAccountId = undefined;
+			this.setCopilotQuotaReading(undefined);
 		}
 		this._copilotPlanResolved = undefined;
 		this._copilotQuotaEntitlements = {};
+	}
+
+	/**
+	 * Keeps the reading for this window's cost figures and stores it for the CLI and the desktop app,
+	 * which have no sign-in to read it with. Only github.com readings are stored, like the credit ledger's.
+	 */
+	private setCopilotQuotaReading(reading: CreditSnapshot | undefined): void {
+		this.copilotQuotaReading = reading;
+		const stored = getGitHubAuthProviderId() === PUBLIC_GITHUB_AUTH_PROVIDER_ID ? reading : undefined;
+		if (!stored && !this._quotaStored) { return; }
+		this._quotaStored = stored !== undefined;
+		this._quotaStoreQueue = this._quotaStoreQueue
+			.then(() => this.storeQuotaReading(stored ?? null))
+			.catch((error) => this.host.warn(`Could not store the Copilot quota reading: ${error}`));
 	}
 
 	/**
@@ -607,15 +640,18 @@ export class GitHubAccountService {
 		});
 	}
 
-	/** Rebuilds the status bar tooltip flyout (and its background color) from the last
-	 *  computed stats so a budget change — e.g. picked up from the Copilot plan quota
+	/** Puts the current quota in the last computed month's cost, then rebuilds the status bar and
+	 *  the open Details panel from it, so a change — e.g. the Copilot plan quota picked up
 	 *  right after GitHub sign-in — is reflected without waiting for the next refresh.
 	 *  No-op until the first stats computation has produced a tooltip to update. */
 	private refreshBudgetDependentUi(): void {
 		const stats = this.host.stats.detailed;
 		if (!stats) { return; }
-		this.host.statusBar.updateStatusBarBackgroundColor(stats);
-		this.host.statusBar.statusBarItem.tooltip = this.host.statusBar.buildTooltipMarkdown(stats);
+		const month = this.host.periodStats.withUntrackedCopilotCost(stats.month);
+		const costChanged = month.estimatedCostCopilot !== stats.month.estimatedCostCopilot;
+		stats.month = month;
+		this.host.statusBar.updateStatusBarAndTooltip(stats);
+		if (costChanged) { this.host.detailsPanel.refreshDetailsPanelCosts(stats); }
 	}
 
 	private logCopilotPlanResult(planResult: { planInfo?: any; statusCode?: number; error?: string }): boolean {
@@ -714,6 +750,7 @@ export class GitHubAccountService {
 		}
 		this.logPlanInfoUserFields(planInfo);
 		this.logQuotaSnapshots(planInfo.quota_snapshots);
+		this.setCopilotQuotaReading(parseQuotaSnapshot(planInfo, new Date()) ?? undefined);
 		this.logLegacyPlanFields(planInfo);
 	}
 

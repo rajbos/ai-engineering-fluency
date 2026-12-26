@@ -152,6 +152,29 @@ test('hidden panel: a saved exclusion no longer zeroes any period, and the row s
 	assert.ok(hasRow(models, 'gpt-5'));
 });
 
+test('the GitHub Copilot card says how much of its cost is not from local sessions', async () => {
+	const costs = { 'GitHub Copilot': 35, Anthropic: 682 };
+	const data = detailsData({ today: costs, last30Days: costs, month: costs, lastMonth: costs }, []);
+	const copilotCard = (doc: Document): Element => {
+		const card = Array.from(doc.querySelectorAll('.provider-card')).find(c => (c.textContent ?? '').includes('GitHub Copilot'));
+		assert.ok(card);
+		return card;
+	};
+	const caption = (card: Element): string => card.querySelector('.provider-card-sub')?.textContent ?? '';
+
+	assert.equal(caption(copilotCard(await renderDetails(data))), 'Cost this month');
+	Object.assign(data.month as object, { untrackedCopilotCostUsd: 20 });
+	const card = copilotCard(await renderDetails(data));
+	assert.equal(caption(card), 'Cost this month (incl. $20.00 not in local sessions)');
+	assert.match(card.getAttribute('title') ?? '', /other devices, web chat, code review/);
+	Object.assign(data.month as object, { cloudAgentCostUsd: 5 });
+	const doc = await renderDetails(data);
+	assert.equal(caption(copilotCard(doc)), 'Cost this month (incl. $5.00 cloud agent, $20.00 not in local sessions)');
+	const anthropic = Array.from(doc.querySelectorAll('.provider-card')).find(c => (c.textContent ?? '').includes('Anthropic'));
+	assert.ok(anthropic);
+	assert.equal(caption(anthropic), 'Cost this month');
+});
+
 test('visible panel: an exclusion with a card applies to every period and the row says "selected providers"', async () => {
 	const doc = await renderDetails(detailsData({
 		today: { 'GitHub Copilot': 3, Anthropic: 40 },

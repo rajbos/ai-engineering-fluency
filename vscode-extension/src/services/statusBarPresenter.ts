@@ -4,6 +4,7 @@
  */
 import * as vscode from 'vscode';
 import type { DayAnomaly } from '../../../src/anomalyDetection';
+import { trackedBillingGroupCosts } from '../../../src/copilotQuotaCost';
 import { aiuToUsd } from '../../../src/hydrafusion';
 import { statusBarCostValues, type StatusBarDisplaySetting, statusBarTokenValues } from '../../../src/statusBarText';
 import type { DetailedStats } from '../../../src/types';
@@ -234,7 +235,7 @@ export class StatusBarPresenter {
 		tooltip.appendMarkdown(formatProviderCostTable(
 			monthCosts,
 			this.sumBillingGroupCosts(monthCosts),
-			budget > 0 ? this.buildCopilotBudgetGauge(monthCosts['GitHub Copilot'] ?? 0, budget, source) : null,
+			budget > 0 ? this.buildCopilotBudgetGauge(trackedBillingGroupCosts(detailedStats.month)?.['GitHub Copilot'] ?? 0, budget, source) : null,
 			(ratio) => `![](data:image/svg+xml;charset=utf-8,${encodeURIComponent(buildBarSvg(ratio, '#5B9BD5'))})`,
 		));
 	}

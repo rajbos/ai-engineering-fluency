@@ -160,6 +160,13 @@ export interface PeriodStats {
    */
   cloudAgentCostUsd?: number;
   /**
+   * Month period only: the part of the same three Copilot figures that GitHub's quota API counts but
+   * neither the local session logs nor the cloud-agent snapshot account for (other machines, web
+   * chat, code review). Set by `withUntrackedCopilotCost`; absent when there is none or no quota
+   * reading for the month.
+   */
+  untrackedCopilotCostUsd?: number;
+  /**
    * Per-editor model usage breakdown for this period — mirrors `DailyTokenStats.editorModelUsage`.
    * Lets consumers (e.g. the Details webview) determine which billing group(s) an editor or
    * model belongs to, so the "Usage by Editor"/"Model Usage" lists can be filtered by provider.

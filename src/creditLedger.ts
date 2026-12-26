@@ -98,7 +98,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/;
+export const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * Parses a stored ledger. Returns null for anything that is not one, so the caller can refuse to
