@@ -5,13 +5,21 @@
 
 /** A step holding the Copilot token or CLI, or code outside the workflow file, may call a model. */
 export const spendsCopilotCredits = source => /\bCOPILOT_GITHUB_TOKEN\b|@github\/copilot(?:@|\s|"|'|$)/m.test(source);
-const MAY_CALL_MODEL = block => spendsCopilotCredits(block) || /\buses:\s*['"]?\.\.?\//.test(block);
+/**
+ * The CLI under its own name, as in `copilot -p ...` or `gh copilot`: it also takes GH_TOKEN and GITHUB_TOKEN.
+ * Files and branches such as `copilot-prompt.md` and `copilot/fix` are not commands. Any other mention counts,
+ * because a step that is wrongly suspected only leaves a cost unknown.
+ */
+const NAMES_COPILOT = /(?<![\w.-])copilot(?:\.(?:exe|cmd|ps1))?(?![\w/-]|\.\w)/;
+/** The Copilot SDK, and actions that call a model or whose code is in this repository. */
+const MODEL_PACKAGE = /@github\/copilot-|\buses:\s*['"]?(?:\.\.?\/|[^\s'"]*(?:copilot|ai-inference))/i;
+const MAY_CALL_MODEL = block => spendsCopilotCredits(block) || NAMES_COPILOT.test(block) || MODEL_PACKAGE.test(block);
 const indentOf = line => line.length - line.trimStart().length;
 
 /**
  * Names of the steps in a workflow file that cannot call a model; null when the file does not tell.
  * Reads only the usual block layout: a step it does not recognize is missing from the result, so a
- * run that executed it is never reported as free.
+ * run that executed it is never reported as free. It cannot look inside scripts that a step starts.
  */
 export function stepsWithoutModel(source) {
 	const outside = [];

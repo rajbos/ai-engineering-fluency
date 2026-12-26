@@ -255,12 +255,16 @@ async function usageFromLogs(rest, repo, jobs) {
 	return { usage: parseUsageLog(log), expired };
 }
 
+/** The jobs of an agentic workflow that call a model, also in a matrix (`agent (linux)`) or a called workflow (`x / agent`). */
+const MODEL_JOB = /(?:^|\/ )(?:agent|detection)(?: \(.*\))?$/;
+
 /** AI Credits, models, where they were read and, when missing, why. */
 async function runUsage(rest, repo, kind, run, jobs) {
 	let expired = false;
 	if (kind === 'agentic-workflow') {
-		const modelJobs = jobs.filter(j => j.name === 'agent' || j.name === 'detection');
-		if (modelJobs.every(j => j.conclusion === 'skipped')) {
+		const modelJobs = jobs.filter(j => MODEL_JOB.test(j.name));
+		// Without a known model job, only a run in which nothing ran is certain to be free.
+		if ((modelJobs.length ? modelJobs : jobs).every(j => j.conclusion === 'skipped')) {
 			return NO_MODEL_CALL;
 		}
 		const artifact = await usageFromArtifact(rest, repo, run.id);

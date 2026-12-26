@@ -7,8 +7,8 @@ dependencies:
 - repo_url: devex-metrics/copilot-hidden-costs
   name: copilot-cost-discovery
   host: github.com
-  resolved_commit: 3ff61e06cb93e268276b439e8a9d27738dd759d6
-  resolved_ref: v0.1.0
+  resolved_commit: 4f20647eef54c6abc36094b8be59cc64a64bccc9
+  resolved_ref: v0.1.1
   version: unknown
   virtual_path: .github/skills/copilot-cost-discovery
   is_virtual: true
@@ -53,7 +53,7 @@ dependencies:
     .claude/skills/copilot-cost-discovery/SKILL.md: sha256:ed37a95b11344d83d4e2e64e3cbdbc5e9e394b737c04367b7d925df36a85ab5f
     .claude/skills/copilot-cost-discovery/discover.mjs: sha256:648a701662727ce9d50d19132554059115c1f7ffa2bf88ccdb538963427fa5ec
     .claude/skills/copilot-cost-discovery/lib/auth.mjs: sha256:50360c43cb559b1ad57f91926230b73953505fa2f7c0ecb0a5e180c47abcf437
-    .claude/skills/copilot-cost-discovery/lib/collect.mjs: sha256:847a2e3b8d48439158bac5a149cee0fe0075c1d66c18795e64e5724dcef7c34d
+    .claude/skills/copilot-cost-discovery/lib/collect.mjs: sha256:d137667737b1c8c06295d6f7bd0437f3c8d35113252f3e535082dc1bfe9e49fe
     .claude/skills/copilot-cost-discovery/lib/github.mjs: sha256:c33613dd7d0972ad8be79dd73823b419cac2eca0bcb0e4e5ef66e8a5f8bb47fe
     .claude/skills/copilot-cost-discovery/lib/page.css: sha256:f51b57326f5f7e8e4cf86aa9e35fe17f3cb0b119ae93dd41732cbe33dc6f4815
     .claude/skills/copilot-cost-discovery/lib/page.js: sha256:b5f1e9ea5fea5cf6d5ca93ea04ee0fc8944d1f6051a0b234049c635376b1d288
@@ -62,14 +62,14 @@ dependencies:
     .claude/skills/copilot-cost-discovery/lib/review.mjs: sha256:89b6ad45e05a75d1c9efd0fdee0579ec8d54aa4674db68c4e34c7e282b896270
     .claude/skills/copilot-cost-discovery/lib/rollup.mjs: sha256:b4bba04491aad9af8a43a1ae1297febbc03599a94ee4a708bd65fdd9a87e81ff
     .claude/skills/copilot-cost-discovery/lib/usage.mjs: sha256:accfaecea21a33c834b75379f373628896d2bafc58ecee4c9c6b0614cc6dd467
-    .claude/skills/copilot-cost-discovery/lib/workflow.mjs: sha256:de25658d1344be43390010d9269f9da15b659fd9388dd6b0df167db8636d156b
+    .claude/skills/copilot-cost-discovery/lib/workflow.mjs: sha256:b05512d434cb4599eeedcc458117ae9e23af7bbb7bd414bf82e3ab2210c7a7c4
     .claude/skills/copilot-cost-discovery/publish-reviews.mjs: sha256:77100c3739e33de02f8552b36a30885183a13379c34b42e585ac6fb022dc006c
     .claude/skills/copilot-cost-discovery/report.mjs: sha256:31a46d148f1e907ff69475169269439d1501e4711f2eb720f296ba38d878f935
     .github/skills/copilot-cost-discovery/LICENSE: sha256:8fd20ad13778418873253e87680d6926ba31795a39a2e39a21c732fba5044769
     .github/skills/copilot-cost-discovery/SKILL.md: sha256:ed37a95b11344d83d4e2e64e3cbdbc5e9e394b737c04367b7d925df36a85ab5f
     .github/skills/copilot-cost-discovery/discover.mjs: sha256:648a701662727ce9d50d19132554059115c1f7ffa2bf88ccdb538963427fa5ec
     .github/skills/copilot-cost-discovery/lib/auth.mjs: sha256:50360c43cb559b1ad57f91926230b73953505fa2f7c0ecb0a5e180c47abcf437
-    .github/skills/copilot-cost-discovery/lib/collect.mjs: sha256:847a2e3b8d48439158bac5a149cee0fe0075c1d66c18795e64e5724dcef7c34d
+    .github/skills/copilot-cost-discovery/lib/collect.mjs: sha256:d137667737b1c8c06295d6f7bd0437f3c8d35113252f3e535082dc1bfe9e49fe
     .github/skills/copilot-cost-discovery/lib/github.mjs: sha256:c33613dd7d0972ad8be79dd73823b419cac2eca0bcb0e4e5ef66e8a5f8bb47fe
     .github/skills/copilot-cost-discovery/lib/page.css: sha256:f51b57326f5f7e8e4cf86aa9e35fe17f3cb0b119ae93dd41732cbe33dc6f4815
     .github/skills/copilot-cost-discovery/lib/page.js: sha256:b5f1e9ea5fea5cf6d5ca93ea04ee0fc8944d1f6051a0b234049c635376b1d288
@@ -78,10 +78,10 @@ dependencies:
     .github/skills/copilot-cost-discovery/lib/review.mjs: sha256:89b6ad45e05a75d1c9efd0fdee0579ec8d54aa4674db68c4e34c7e282b896270
     .github/skills/copilot-cost-discovery/lib/rollup.mjs: sha256:b4bba04491aad9af8a43a1ae1297febbc03599a94ee4a708bd65fdd9a87e81ff
     .github/skills/copilot-cost-discovery/lib/usage.mjs: sha256:accfaecea21a33c834b75379f373628896d2bafc58ecee4c9c6b0614cc6dd467
-    .github/skills/copilot-cost-discovery/lib/workflow.mjs: sha256:de25658d1344be43390010d9269f9da15b659fd9388dd6b0df167db8636d156b
+    .github/skills/copilot-cost-discovery/lib/workflow.mjs: sha256:b05512d434cb4599eeedcc458117ae9e23af7bbb7bd414bf82e3ab2210c7a7c4
     .github/skills/copilot-cost-discovery/publish-reviews.mjs: sha256:77100c3739e33de02f8552b36a30885183a13379c34b42e585ac6fb022dc006c
     .github/skills/copilot-cost-discovery/report.mjs: sha256:31a46d148f1e907ff69475169269439d1501e4711f2eb720f296ba38d878f935
-  content_hash: sha256:a60d360bf80fb4ee869fc2996adf682f17e6416388f38ba1214e8672a47ee5e5
+  content_hash: sha256:23d341363f97df8625f7293053077e9bda3237577cdc20ca3c77bacf81105079
   carried_licenses:
   - path: LICENSE
     source: LICENSE
@@ -140,7 +140,7 @@ deployments:
   owners:
   - devex-metrics/copilot-hidden-costs/.github/skills/copilot-cost-discovery
   active_owner: devex-metrics/copilot-hidden-costs/.github/skills/copilot-cost-discovery
-  content_hash: sha256:847a2e3b8d48439158bac5a149cee0fe0075c1d66c18795e64e5724dcef7c34d
+  content_hash: sha256:d137667737b1c8c06295d6f7bd0437f3c8d35113252f3e535082dc1bfe9e49fe
 - kind: project-relative
   target: claude
   value: .claude/skills/copilot-cost-discovery/lib/github.mjs
@@ -221,7 +221,7 @@ deployments:
   owners:
   - devex-metrics/copilot-hidden-costs/.github/skills/copilot-cost-discovery
   active_owner: devex-metrics/copilot-hidden-costs/.github/skills/copilot-cost-discovery
-  content_hash: sha256:de25658d1344be43390010d9269f9da15b659fd9388dd6b0df167db8636d156b
+  content_hash: sha256:b05512d434cb4599eeedcc458117ae9e23af7bbb7bd414bf82e3ab2210c7a7c4
 - kind: project-relative
   target: claude
   value: .claude/skills/copilot-cost-discovery/publish-reviews.mjs
@@ -293,7 +293,7 @@ deployments:
   owners:
   - devex-metrics/copilot-hidden-costs/.github/skills/copilot-cost-discovery
   active_owner: devex-metrics/copilot-hidden-costs/.github/skills/copilot-cost-discovery
-  content_hash: sha256:847a2e3b8d48439158bac5a149cee0fe0075c1d66c18795e64e5724dcef7c34d
+  content_hash: sha256:d137667737b1c8c06295d6f7bd0437f3c8d35113252f3e535082dc1bfe9e49fe
 - kind: project-relative
   target: copilot
   value: .github/skills/copilot-cost-discovery/lib/github.mjs
@@ -374,7 +374,7 @@ deployments:
   owners:
   - devex-metrics/copilot-hidden-costs/.github/skills/copilot-cost-discovery
   active_owner: devex-metrics/copilot-hidden-costs/.github/skills/copilot-cost-discovery
-  content_hash: sha256:de25658d1344be43390010d9269f9da15b659fd9388dd6b0df167db8636d156b
+  content_hash: sha256:b05512d434cb4599eeedcc458117ae9e23af7bbb7bd414bf82e3ab2210c7a7c4
 - kind: project-relative
   target: copilot
   value: .github/skills/copilot-cost-discovery/publish-reviews.mjs

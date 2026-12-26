@@ -5,4 +5,4 @@ targets: [copilot, claude]
 dependencies:
   apm:
     # Pin a release tag. To update: change it, then run apm update --legacy-skill-paths (see .github/skills/README.md)
-    - devex-metrics/copilot-hidden-costs/.github/skills/copilot-cost-discovery#v0.1.0
+    - devex-metrics/copilot-hidden-costs/.github/skills/copilot-cost-discovery#v0.1.1
