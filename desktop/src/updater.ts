@@ -1,6 +1,7 @@
 import { app, Notification } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import { hardenUpdater } from './updateIntegrity';
+import { shouldNotifyUpdate, type UpdateNotice } from './updateNotifications';
 
 const INITIAL_CHECK_DELAY_MS = 15_000;
 const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
@@ -21,6 +22,8 @@ interface UpdaterHooks {
      * close, so the host must flag a real quit here or the installer never runs.
      */
     beforeInstall: () => void;
+    /** Whether a window that already shows the update state (About) is on screen; no toast then. */
+    isStatusVisible: () => boolean;
 }
 
 // The update state lives here rather than in a notification so a downloaded
@@ -43,7 +46,8 @@ export function getUpdateState(): UpdateState {
     return state;
 }
 
-function showNotification(title: string, body: string, onClick?: () => void): void {
+function showNotification(notice: UpdateNotice, manual: boolean, title: string, body: string, onClick?: () => void): void {
+    if (!shouldNotifyUpdate(notice, { manual, statusVisible: hooks?.isStatusVisible() ?? false })) { return; }
     if (!Notification.isSupported()) { return; }
     const notification = new Notification({ title, body });
     if (onClick) { notification.on('click', onClick); }
@@ -55,9 +59,7 @@ function reportFailure(error: unknown): void {
     if (state.status !== 'downloaded') {
         setState({ status: 'error', error: error instanceof Error ? error.message : String(error) });
     }
-    if (manualCheckInFlight) {
-        showNotification('Update check failed', 'Could not reach GitHub Releases. Try again later.');
-    }
+    showNotification('failed', manualCheckInFlight, 'Update check failed', 'Could not reach GitHub Releases. Try again later.');
     manualCheckInFlight = false;
 }
 
@@ -85,9 +87,7 @@ function registerListeners(): void {
 
     autoUpdater.on('update-not-available', () => {
         if (state.status !== 'downloaded') { setState({ status: 'up-to-date' }); }
-        if (manualCheckInFlight) {
-            showNotification('AI Engineering Fluency is up to date', `Version ${app.getVersion()} is the latest release.`);
-        }
+        showNotification('up-to-date', manualCheckInFlight, 'AI Engineering Fluency is up to date', `Version ${app.getVersion()} is the latest release.`);
         manualCheckInFlight = false;
     });
 
@@ -95,6 +95,8 @@ function registerListeners(): void {
         manualCheckInFlight = false;
         setState({ status: 'downloaded', version: info.version });
         showNotification(
+            'ready',
+            false,
             `AI Engineering Fluency ${info.version} is ready to install`,
             'Click to restart and finish installing.',
             () => installUpdate(),
@@ -110,11 +112,13 @@ export function installUpdate(): void {
     autoUpdater.quitAndInstall();
 }
 
+/**
+ * `manual` is for a check the user asked for from a menu: its outcome is announced with a
+ * notification. The About window shows the outcome itself, so its checks are not manual.
+ */
 export async function checkForUpdates(manual = false): Promise<void> {
     if (!app.isPackaged) {
-        if (manual) {
-            showNotification('AI Engineering Fluency updates', 'Update checks are only available in the installed app.');
-        }
+        showNotification('unavailable', manual, 'AI Engineering Fluency updates', 'Update checks are only available in the installed app.');
         return;
     }
 

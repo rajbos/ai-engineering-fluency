@@ -22,6 +22,7 @@ import { EMPTY_HOST_STATE, type HostState } from './hostState';
 import { buildTeamServerDiagnostics, type TeamServerSnapshot } from './teamServerSettings';
 import type { DisplaySettings } from './displaySettings';
 import { PANEL_UPDATE_COMMANDS } from './panelUpdate';
+import { buildStatusBarHtml, STATUS_BAR_CSS, STATUS_BAR_SCRIPT } from './statusBar';
 import { VSCODE_ONLY_INSIGHT_COMMANDS } from './insightCommands';
 import { buildCacheInfo, buildDiagnosticsViewData, buildSessionFolderData } from '../../src/diagnosticsViewBuilder';
 import { getSkippedSessionFiles } from '../../src/utils/safeFileRead';
@@ -280,6 +281,8 @@ export interface PanelHost extends DisplaySettings {
     locale: string;
     /** `nativeTheme.shouldUseDarkColors` */
     isDark: boolean;
+    /** The usage line of the status bar at the bottom of the window (trayStatus.ts `menuLabel`). */
+    statusBarText: string;
     // Plus the desktop's display settings (display-settings.json): compact numbers, the
     // 24-hour clock and hiding automatic tool calls; the views format and filter with them.
 }
@@ -541,11 +544,12 @@ export async function buildPanelHtml(panel: PanelId, host: PanelHost, data: Pane
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline' app://panel; script-src 'nonce-${nonce}' app://static; img-src data: app://static blob:; font-src app://panel data:;" />
     <link id="vscode-codicon-stylesheet" rel="stylesheet" href="app://panel/${PANEL_ASSET_PREFIX}codicons/codicon.css" />
     <title>${title}</title>
-    <style>${VSCODE_THEME_VARS}${BASE_BODY_STYLE}</style>
+    <style>${VSCODE_THEME_VARS}${BASE_BODY_STYLE}${STATUS_BAR_CSS}</style>
 </head>
 <body>
     <div id="root"></div>
-    <script nonce="${nonce}">${themeScript}${initialDataScript}${JSON_CONFIG_SCRIPT}</script>
+    ${buildStatusBarHtml(host.statusBarText)}
+    <script nonce="${nonce}">${themeScript}${initialDataScript}${JSON_CONFIG_SCRIPT}${STATUS_BAR_SCRIPT}</script>
     <script nonce="${nonce}" src="app://static/${scriptFile}"></script>${afterBundleScript ? `
     <script nonce="${nonce}">${afterBundleScript}</script>` : ''}
 </body>
