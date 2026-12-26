@@ -13,6 +13,7 @@ All notable changes to the sharing server (`@rajbos/ai-engineering-fluency-shari
 - The dashboard escapes the category icon of an uploaded fluency score like every other field
 - The per-IP limits can no longer be bypassed by forging `x-forwarded-for` on a server that clients reach directly
 - **Container image:** base image moved to Node 24.24.0, Debian security updates are applied at build time, and the unused npm, npx, corepack and yarn are removed from the runtime image. This clears the open Grype findings on the published image: OS packages, the Node binary and npm's bundled dependencies such as `tar`
+- The weekly image secret scan also recognizes GitHub's stateless App installation tokens (`ghs_<APPID>_<JWT>`), which its token pattern missed
 
 ## [0.5.1] - 2026-12-15
 
