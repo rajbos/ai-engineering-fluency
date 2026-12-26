@@ -64,7 +64,7 @@ function parsePractice(json: string | null): UploadPractice | undefined {
 
 /**
  * Skill-candidate sessions across all hashes (the table caps at the top N, the total does not),
- * with the same one-row-per-(user, dataset, day) dedup as the skill-candidates table.
+ * with the same one-row-per-(user, dataset, machine, day) dedup as the skill-candidates table.
  */
 function skillCandidateSessions(rows: readonly TeamPracticeRow[], viewerId: number, days: ReadonlySet<string>): { team: number; own: number } {
 	const groups = new Map<string, { userId: number; practice: UploadPractice }>();
@@ -72,7 +72,7 @@ function skillCandidateSessions(rows: readonly TeamPracticeRow[], viewerId: numb
 		if (!days.has(row.day)) continue;
 		const practice = parsePractice(row.practice_json);
 		if (!practice?.skillCandidates?.length) continue;
-		groups.set(`${row.user_id}\u0000${row.dataset_id}\u0000${row.day}`, { userId: row.user_id, practice });
+		groups.set(`${row.user_id}\u0000${row.dataset_id}\u0000${row.machine_id}\u0000${row.day}`, { userId: row.user_id, practice });
 	}
 	const total = { team: 0, own: 0 };
 	for (const { userId, practice } of groups.values()) {

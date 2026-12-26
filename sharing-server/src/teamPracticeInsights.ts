@@ -212,8 +212,9 @@ export function computeTeamPracticeInsightsFromRows(
 	const activeSet = new Set(activeUserIds);
 	const activeUserCount = activeUserIds.length;
 
-	// Uploads replace a (dataset, day) wholesale, so every row of a group carries the same
-	// payload; keep the last (highest id) row per group as the representative.
+	// Uploads replace a machine's (dataset, day) wholesale, so every row of a group carries the
+	// same payload; keep the last (highest id) row per group as the representative. The machine
+	// is part of the group because each one reports only its own sessions; it is never projected.
 	const workspaceGroups = new Map<string, { row: TeamPracticeRow; practice: UploadPractice }>();
 	const dayGroups = new Map<string, { row: TeamPracticeRow; practice: UploadPractice }>();
 	const mcpServers = new Map<string, NamedAccumulator>();
@@ -228,10 +229,10 @@ export function computeTeamPracticeInsightsFromRows(
 		const isSelf = row.user_id === viewerId;
 		const practice = asPractice(parseJson(row.practice_json));
 		if (practice && (practice.corrections || practice.skillsByName)) {
-			workspaceGroups.set(`${row.user_id}\u0000${row.dataset_id}\u0000${row.day}\u0000${row.workspace_id}`, { row, practice });
+			workspaceGroups.set(`${row.user_id}\u0000${row.dataset_id}\u0000${row.machine_id}\u0000${row.day}\u0000${row.workspace_id}`, { row, practice });
 		}
 		if (practice?.skillCandidates?.length) {
-			dayGroups.set(`${row.user_id}\u0000${row.dataset_id}\u0000${row.day}`, { row, practice });
+			dayGroups.set(`${row.user_id}\u0000${row.dataset_id}\u0000${row.machine_id}\u0000${row.day}`, { row, practice });
 		}
 		// MCP call counters are additive across an entry's sibling rows (same as the
 		// activity breakdowns), so they are read from every row, not just representatives.
@@ -473,7 +474,7 @@ const ADMIN_TOP_SKILLS = 5;
 
 /**
  * Admin-only: roll the practice rows up per GitHub login. Same dedup as the member view —
- * one representative row per (user, dataset, day, workspace) — then sum per login. Pure;
+ * one representative row per (user, dataset, machine, day, workspace) — then sum per login. Pure;
  * exported for tests. Never reachable from member surfaces.
  */
 export function computeAdminPracticeInsights(rows: AdminPracticeRow[]): AdminPracticeUser[] {
@@ -481,7 +482,7 @@ export function computeAdminPracticeInsights(rows: AdminPracticeRow[]): AdminPra
 	for (const row of rows) {
 		const practice = asPractice(parseJson(row.practice_json));
 		if (!practice) continue;
-		groups.set(`${row.user_id}\u0000${row.dataset_id}\u0000${row.day}\u0000${row.workspace_id}`, { row, practice });
+		groups.set(`${row.user_id}\u0000${row.dataset_id}\u0000${row.machine_id}\u0000${row.day}\u0000${row.workspace_id}`, { row, practice });
 	}
 	const users = new Map<string, AdminPracticeUser & { candidateIds: Set<string>; skills: Map<string, number> }>();
 	for (const { row, practice } of groups.values()) {

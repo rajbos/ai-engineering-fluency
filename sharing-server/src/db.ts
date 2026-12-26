@@ -945,22 +945,22 @@ export function upsertUpload(userId: number, entry: UploadEntry): void {
  * correctly-attributed CLI/Claude sessions) from accumulating when the upload
  * schema changes.
  *
- * With `machineIds`, only what those machines uploaded is deleted, so a laptop and a
+ * With `machineId`, only what that machine uploaded is deleted, so a laptop and a
  * container that share a dataset keep each other's days. Rows from clients that predate the
  * host-based machine ID (`host-…`, src/teamServer/sharingProfile.ts) are deleted as well:
  * those clients gave each app on one computer its own ID, so keeping their rows would count
  * that computer twice after an upgrade. A client that has not been upgraded restores its rows
  * with its next upload, and never deletes the rows of an upgraded one.
  */
-export function deleteUploadsForDays(userId: number, datasetId: string, days: string[], machineIds?: string[]): void {
+export function deleteUploadsForDays(userId: number, datasetId: string, days: string[], machineId?: string): void {
 	if (days.length === 0) return;
 	const placeholders = days.map(() => '?').join(', ');
-	if (machineIds) {
+	if (machineId !== undefined) {
 		getDb().prepare(`
 			DELETE FROM usage_uploads
 			WHERE user_id = ? AND dataset_id = ? AND day IN (${placeholders})
-			  AND (machine_id IN (SELECT value FROM json_each(?)) OR machine_id NOT LIKE 'host-%')
-		`).run(userId, datasetId, ...days, JSON.stringify(machineIds));
+			  AND (machine_id = ? OR machine_id NOT LIKE 'host-%')
+		`).run(userId, datasetId, ...days, machineId);
 		return;
 	}
 	getDb().prepare(`
@@ -1050,9 +1050,9 @@ export function getAdminBreakdownRows(days: number): AdminBreakdownRow[] {
 
 /**
  * Row-level inputs for the identity-free team practice insights (issue #2799). Rows come
- * back ordered by id, so the last row of a (user, dataset, day, workspace) group is the
- * latest upload; `user_id` is only used to count distinct uploaders and to mark the
- * viewer's own numbers, and never leaves the server.
+ * back ordered by id, so the last row of a (user, dataset, machine, day, workspace) group is
+ * the latest upload; `user_id` is only used to count distinct uploaders and to mark the
+ * viewer's own numbers. `user_id` and `machine_id` never leave the server.
  */
 export interface TeamPracticeRow {
 	id: number;
@@ -1061,13 +1061,14 @@ export interface TeamPracticeRow {
 	day: string;
 	workspace_id: string;
 	workspace_name: string | null;
+	machine_id: string;
 	practice_json: string | null;
 	activity_json: string | null;
 }
 
 export function getTeamPracticeRows(startDay: string, endDay: string): TeamPracticeRow[] {
 	return getDb().prepare(`
-		SELECT id, user_id, dataset_id, day, workspace_id, workspace_name, practice_json, activity_json
+		SELECT id, user_id, dataset_id, day, workspace_id, workspace_name, machine_id, practice_json, activity_json
 		FROM usage_uploads
 		WHERE day >= ? AND day <= ?
 		ORDER BY id
@@ -1094,13 +1095,15 @@ export interface AdminPracticeRow {
 	day: string;
 	workspace_id: string;
 	workspace_name: string | null;
+	/** Always set by getAdminPracticeRows(); optional so rows built by library callers stay valid. */
+	machine_id?: string;
 	practice_json: string | null;
 	github_login: string;
 }
 
 export function getAdminPracticeRows(days: number): AdminPracticeRow[] {
 	return getDb().prepare(`
-		SELECT uu.id, uu.user_id, uu.dataset_id, uu.day, uu.workspace_id, uu.workspace_name, uu.practice_json,
+		SELECT uu.id, uu.user_id, uu.dataset_id, uu.day, uu.workspace_id, uu.workspace_name, uu.machine_id, uu.practice_json,
 		       u.github_login
 		FROM usage_uploads uu
 		JOIN users u ON uu.user_id = u.id

@@ -93,13 +93,17 @@ api.post('/upload', limitBody(MAX_UPLOAD_BODY_BYTES), requireBearerAuth, async (
 		}
 
 		for (const [datasetId, entries] of byDataset) {
-			// Collect the unique days being uploaded for this dataset
-			const days = [...new Set(entries.map(e => e.day))];
-			const machineIds = [...new Set(entries.map(e => e.machineId))];
+			// Collect the unique days each machine uploads for this dataset
+			const daysByMachine = new Map<string, Set<string>>();
+			for (const { machineId, day } of entries) {
+				daysByMachine.set(machineId, (daysByMachine.get(machineId) ?? new Set<string>()).add(day));
+			}
 			try {
 				// Run delete + insert in a single transaction so there's never a gap
 				getDb().exec('BEGIN');
-				deleteUploadsForDays(user.id, datasetId, days, machineIds);
+				for (const [machineId, days] of daysByMachine) {
+					deleteUploadsForDays(user.id, datasetId, [...days], machineId);
+				}
 				for (const entry of entries) {
 					upsertUpload(user.id, entry);
 					uploaded++;

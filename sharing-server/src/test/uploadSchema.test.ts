@@ -149,7 +149,7 @@ describe('POST /api/upload stores the extras', () => {
 			({ day } = getDb().prepare("SELECT date('now') AS day").get() as { day: string });
 		});
 
-		async function upload(...entries: Array<{ machineId: string; model?: string; editor?: string }>): Promise<void> {
+		async function upload(...entries: Array<{ machineId: string; day?: string; model?: string; editor?: string }>): Promise<void> {
 			const response = await app.request('/api/upload', {
 				method: 'POST',
 				headers: { Authorization: 'Bearer gho_fixture00000000000000000000000000000-multi-machine-token', 'Content-Type': 'application/json' },
@@ -164,6 +164,14 @@ describe('POST /api/upload stores the extras', () => {
 			await upload({ machineId: CONTAINER });
 			await upload({ machineId: LAPTOP });
 			assert.deepEqual(stored(), [`${LAPTOP}/model-a`, `${CONTAINER}/model-a`]);
+		});
+
+		test('an upload replaces only the days each machine sent, not every machine/day combination', async () => {
+			const { day: earlier } = getDb().prepare("SELECT date('now', '-1 day') AS day").get() as { day: string };
+			await upload({ machineId: LAPTOP }, { machineId: CONTAINER, day: earlier });
+			await upload({ machineId: LAPTOP, day: earlier }, { machineId: CONTAINER });
+			const rows = getUploadsForUser(ownerId, 7).map(row => `${row.machine_id}/${row.day}`).sort();
+			assert.deepEqual(rows, [`${LAPTOP}/${earlier}`, `${LAPTOP}/${day}`, `${CONTAINER}/${earlier}`, `${CONTAINER}/${day}`]);
 		});
 
 		test('an upload still replaces its own machine\'s stale rows', async () => {
