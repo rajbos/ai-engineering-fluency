@@ -185,6 +185,7 @@ export async function uploadUsage(options: SyncUploadOptions): Promise<SyncUploa
 		let keptSessions: string[] = [];
 		const written = await updateRepositoryFile(deps, repository, usageSyncPath(environment.id, month), `usage: ${environment.id} ${month}`, storedText => {
 			const stored = storedText === undefined ? undefined : parseUsageSyncFile(storedText);
+			if (stored && stored.month !== month) { throw new Error(`the stored usage file for ${month} holds another month`); }
 			const merged = mergeUsageRows(stored?.rows ?? [], rows, month);
 			keptSessions = [...new Set(merged.map(row => row.session).filter(session => !localSessions.has(session)))];
 			if (JSON.stringify(merged) === JSON.stringify(stored?.rows ?? [])) { return undefined; }

@@ -1061,7 +1061,8 @@ export interface TeamPracticeRow {
 	day: string;
 	workspace_id: string;
 	workspace_name: string | null;
-	machine_id: string;
+	/** Optional: rows built by callers of the published helpers from before it was added have none, and count as one machine. */
+	machine_id?: string;
 	practice_json: string | null;
 	activity_json: string | null;
 }

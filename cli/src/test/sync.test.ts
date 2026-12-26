@@ -265,6 +265,11 @@ test('a stored file from a newer version is left alone', async () => {
 	github.files.set('usage/v1/e/2026-12.json', { text: newer, sha: 'f'.repeat(40) });
 	await assert.rejects(uploader(github).run([usageRow('a', '2026-12-01', 2)]), /newer version/);
 	assert.equal(github.files.get('usage/v1/e/2026-12.json')?.text, newer);
+
+	const misplaced = JSON.stringify({ version: 1, month: '2026-11', rows: [] });
+	github.files.set('usage/v1/e/2026-12.json', { text: misplaced, sha: 'f'.repeat(40) });
+	await assert.rejects(uploader(github).run([usageRow('a', '2026-12-01', 2)]), /holds another month/);
+	assert.equal(github.files.get('usage/v1/e/2026-12.json')?.text, misplaced);
 });
 
 // ── The built CLI, end to end ────────────────────────────────────────────────

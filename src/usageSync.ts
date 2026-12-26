@@ -157,10 +157,22 @@ export function parseUsageSyncFile(text: string): UsageSyncFile {
 	if (typeof file?.version === 'number' && file.version > USAGE_SYNC_VERSION) {
 		throw new Error('the stored usage file was written by a newer version; update this CLI');
 	}
-	if (file?.version !== USAGE_SYNC_VERSION || typeof file.month !== 'string' || !MONTH.test(file.month) || !Array.isArray(file.rows) || !file.rows.every(isUsageRow)) {
+	if (file?.version !== USAGE_SYNC_VERSION || typeof file.month !== 'string' || !MONTH.test(file.month) || !Array.isArray(file.rows)
+		|| !file.rows.every(row => isUsageRow(row) && monthOf(row.day) === file.month)) {
 		throw new Error('the stored usage file has an unknown format');
 	}
 	return file as UsageSyncFile;
+}
+
+function isCount(value: unknown): value is number {
+	return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+function isSyncModel(value: unknown): value is UsageSyncModel {
+	const model = value as Partial<UsageSyncModel> | null;
+	return typeof model === 'object' && model !== null
+		&& isCount(model.inputTokens) && isCount(model.outputTokens)
+		&& [model.cachedReadTokens, model.cacheCreationTokens].every(count => count === undefined || isCount(count));
 }
 
 function isUsageRow(value: unknown): value is UsageSyncRow {
@@ -168,6 +180,9 @@ function isUsageRow(value: unknown): value is UsageSyncRow {
 	return typeof row === 'object' && row !== null
 		&& typeof row.session === 'string' && row.session.length > 0
 		&& typeof row.day === 'string' && DAY.test(row.day)
-		&& typeof row.tokens === 'number' && typeof row.interactions === 'number'
-		&& typeof row.models === 'object' && row.models !== null;
+		&& typeof row.editor === 'string'
+		&& (row.repository === undefined || typeof row.repository === 'string')
+		&& isCount(row.tokens) && isCount(row.interactions) && isCount(row.costUsd)
+		&& typeof row.models === 'object' && row.models !== null && !Array.isArray(row.models)
+		&& Object.values(row.models).every(isSyncModel);
 }

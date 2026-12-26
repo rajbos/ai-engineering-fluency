@@ -152,7 +152,8 @@ describe('practice deltas projection', () => {
 
 	test('pure form tolerates malformed JSON and invalid candidate ids', () => {
 		const rows = [
-			{ id: 1, user_id: 1, dataset_id: 'd', day: '2026-02-02', workspace_id: 'w', workspace_name: null, machine_id: 'm', practice_json: '{not json', activity_json: '[]' },
+			// No machine_id: callers of the published helper may build rows without it.
+			{ id: 1, user_id: 1, dataset_id: 'd', day: '2026-02-02', workspace_id: 'w', workspace_name: null, practice_json: '{not json', activity_json: '[]' },
 			{ id: 2, user_id: 1, dataset_id: 'd', day: '2026-02-01', workspace_id: 'w', workspace_name: null, machine_id: 'm', practice_json: JSON.stringify({ skillCandidates: [{ id: 'NOT-A-HASH', sessions: 5 }, { id: CANDIDATE_A, sessions: -3 }, { id: CANDIDATE_A, sessions: 2 }] }), activity_json: null },
 		];
 		const deltas = computeTeamPracticeDeltasFromRows(rows, 1, ['2026-02-02'], ['2026-02-01']);

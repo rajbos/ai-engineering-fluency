@@ -107,6 +107,15 @@ test('a stored file that cannot be understood is refused, so it is not overwritt
 	const head = { version: 1, month: '2026-12' };
 	assert.throws(() => parseUsageSyncFile('{'), /not valid JSON/);
 	assert.throws(() => parseUsageSyncFile(JSON.stringify({ ...head, version: 2, rows: [] })), /newer version/);
+	const good = row('a', '2026-12-01', 1);
+	assert.equal(parseUsageSyncFile(JSON.stringify({ ...head, rows: [good] })).rows.length, 1);
+	const damaged = [
+		{ costUsd: undefined }, { costUsd: null }, { tokens: -1 }, { interactions: '3' }, { editor: undefined }, { repository: 7 }, { day: '2026-11-01' },
+		{ models: [] }, { models: { m: null } }, { models: { m: { inputTokens: 1 } } }, { models: { m: { inputTokens: 1, outputTokens: 1, cachedReadTokens: 'x' } } },
+	];
+	for (const change of damaged) {
+		assert.throws(() => parseUsageSyncFile(JSON.stringify({ ...head, rows: [{ ...good, ...change }] })), /unknown format/, JSON.stringify(change));
+	}
 	for (const bad of ['null', '[]', JSON.stringify(head), JSON.stringify({ ...head, month: '2026-13', rows: [] }), JSON.stringify({ ...head, rows: [null] }), JSON.stringify({ ...head, rows: [{ session: 'a' }] })]) {
 		assert.throws(() => parseUsageSyncFile(bad), /unknown format/, bad);
 	}
