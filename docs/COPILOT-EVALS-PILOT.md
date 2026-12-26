@@ -34,9 +34,13 @@ omits prompts, model output and raw exception text. Local Vally output under
 `.copilot/evals/` is git-ignored because local trajectories may contain
 conversation content.
 
-Before enabling scheduled model runs, repository administrators must confirm
-Copilot workflow-token billing/entitlement for this repository. An Actions
-policy allowing the workflow Action does not establish that entitlement.
+The workflow token can make Copilot model calls in this repository: both suites
+passed in the weekly runs of
+[2026-12-16](https://github.com/rajbos/ai-engineering-fluency/actions/runs/49738224018)
+and [2026-12-23](https://github.com/rajbos/ai-engineering-fluency/actions/runs/51269860966).
+Those runs do not show what the usage costs; check GitHub billing for that. In a
+fork or another repository, confirm entitlement and billing before enabling the
+schedule: an Actions policy allowing the workflow Action does not establish either.
 The pilot does not install the interactive Evals plugin or inspect live
 session/usage data; scheduled and confirmed manual evaluations do make model
 calls. Never add real logs, hydrated
@@ -59,8 +63,8 @@ after reviewing its release and compatibility, then ask the maintainer to
 regenerate `.github/workflows/actions.lock`.
 
 The pilot pins `claude-sonnet-5.5`, a model recorded in a recent existing
-skills-eval run, to aid comparison. Its availability to the workflow token
-still needs to be verified.
+skills-eval run, to aid comparison. The passing runs above used this model with
+the workflow token.
 
 ## Comparing the two tracks
 
