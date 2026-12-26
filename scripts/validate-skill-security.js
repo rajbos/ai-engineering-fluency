@@ -7,7 +7,9 @@
  * A skill under `.github/skills/<name>/` that ships scripts is either
  *   - modelled: it carries a `SECURITY.md` next to its `SKILL.md`, or
  *   - declared in `.github/skills/skill-security-classification.json` as
- *     `exempt` (with a reason) or `pending` (with a tracking issue number).
+ *     `exempt` (with a reason), `pending` (with a tracking issue number) or
+ *     `modelled-by` (another skill whose `SECURITY.md` covers it, for a skill
+ *     that apm installs and that cannot hold a file of our own).
  * Never both, and never neither. The triggers that make a skill require a
  * `SECURITY.md` are listed in .github/skills/README.md ("Skill security classification").
  *
@@ -170,7 +172,13 @@ function validateEntry(skill, entry) {
 		}
 		return [];
 	}
-	return [`${skill}: classification status must be "exempt" or "pending", got ${JSON.stringify(entry.status)}`];
+	if (entry.status === 'modelled-by') {
+		if (typeof entry.skill !== 'string' || !/^[\w-]+$/.test(entry.skill) || entry.skill === skill) {
+			return [`${skill}: "modelled-by" entry needs "skill" set to the name of another skill`];
+		}
+		return [];
+	}
+	return [`${skill}: classification status must be "exempt", "pending" or "modelled-by", got ${JSON.stringify(entry.status)}`];
 }
 
 function loadClassification(skillsDir) {
@@ -220,6 +228,11 @@ function validateSkillSecurity(skillsDir) {
 		const classified = entry !== undefined;
 
 		if (classified) { errors.push(...validateEntry(skill, entry)); }
+
+		if (entry && entry.status === 'modelled-by' && validateEntry(skill, entry).length === 0
+			&& !fs.existsSync(path.join(skillsDir, entry.skill, 'SECURITY.md'))) {
+			errors.push(`${skill}: is "modelled-by" ${entry.skill}, which has no SECURITY.md`);
+		}
 
 		if (!hasSecurityMd && entry && entry.status === 'exempt') {
 			for (const { file, label } of findNetworkCalls(skillDir)) {

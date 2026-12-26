@@ -14,6 +14,7 @@ Run `ls -a` for the live top level.
 /
 ├── AGENTS.md / CLAUDE.md        ← This file / Claude Code entry point (imports this file
 │                                   and sharing-server/AGENTS.md)
+├── apm.yml / apm.lock.yaml      ← Agent skills installed from other repositories (microsoft/apm)
 ├── build.ps1 / dev.ps1          ← Root build orchestrator / local dev helper
 ├── src/                         ← Shared, editor-neutral TypeScript + JSON data
 │                                   (session parsing, token estimation, adapters)
@@ -147,7 +148,9 @@ what you changed and why, and ask the maintainer to review and add the
   `tools:` uses Claude's tool names. Bodies may diverge only as a deliberate platform
   adaptation (CI vs. local execution, model names, `task` vs. `Agent`).
 - `.github/skills/*/SKILL.md` ↔ `.claude/skills/*/SKILL.md`: byte-identical. Scripts and
-  other supporting files live **only** under `.github/skills/<name>/`.
+  other supporting files live **only** under `.github/skills/<name>/`, except for skills that
+  apm installs from another repository (`apm.yml`): never edit those here, see
+  [.github/skills/README.md](.github/skills/README.md#skills-from-other-repositories).
 
 **Change both sides in the same PR.** Claude Code does not read `.github/agents/` or
 `.github/skills/`, so an unmirrored edit silently goes stale.

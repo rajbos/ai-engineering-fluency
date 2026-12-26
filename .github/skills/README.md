@@ -16,7 +16,7 @@ Agent Skills are directories containing a `SKILL.md` file and optional supportin
 
 ### ai-workflow-credits
 
-**Purpose**: Report the exact AI Credits Copilot code review and this repository's own AI workflows (pr-risk-review, mutation-benchmark, skills-eval) spent, with the standalone [copilot-cost-discovery](https://github.com/devex-metrics/copilot-hidden-costs) skill.
+**Purpose**: Report the exact AI Credits Copilot code review and this repository's own AI workflows (pr-risk-review, mutation-benchmark, skills-eval) spent, by running `copilot-cost-discovery` with this repository's settings.
 
 **Use this skill when:**
 - Asking what code review or the repo's AI workflows cost, per run, day, week or month
@@ -24,7 +24,8 @@ Agent Skills are directories containing a `SKILL.md` file and optional supportin
 - Adding usage reporting to another AI workflow
 
 **Contents:**
-- The commands and workflow list for this repository. The scripts are maintained in the standalone repository, so this skill ships none
+- `config.json` — the repository and workflows to read
+- `SECURITY.md` — security model of the `copilot-cost-discovery` scripts it runs
 
 ### azure-storage-loader
 
@@ -44,6 +45,10 @@ Agent Skills are directories containing a `SKILL.md` file and optional supportin
 - JSON and CSV output formats
 - Azure Table Storage schema documentation
 - Authentication and troubleshooting guides
+
+### copilot-cost-discovery
+
+**Purpose**: Discover what GitHub Copilot spends on repositories outside the editor (code review, agentic workflows, AI security scans), as JSON and an HTML report. Installed with apm, see [Skills from other repositories](#skills-from-other-repositories). For this repository, start from `ai-workflow-credits`.
 
 ### copilot-log-analysis
 
@@ -378,9 +383,29 @@ Agent Skills are directories containing a `SKILL.md` file and optional supportin
 - `analyze-tool-families.js`: compares `src/toolNames.json` (and/or a `--tools` list) against the families' `builtIn`/`alternatives` arrays and suggests a family per uncovered name by keyword heuristics; `--json` for machine-readable output
 - Does not edit `toolFamilies.ts`: whether a tool is a baseline `builtIn` or a more efficient `alternative` is a judgment call left to the reviewer
 
+## Skills from other repositories
+
+[apm](https://github.com/microsoft/apm) keeps copies of skills that are maintained elsewhere. `apm.yml` in the repository root lists them; `apm.lock.yaml` pins the commit and a hash of every file.
+
+| Skill | Source |
+|---|---|
+| `copilot-cost-discovery` | [devex-metrics/copilot-hidden-costs](https://github.com/devex-metrics/copilot-hidden-costs) |
+
+Do not edit the installed files: change them in the source repository, and then update the copy here:
+
+```bash
+apm update --legacy-skill-paths
+apm audit --ci
+```
+
+- Always pass `--legacy-skill-paths` to `apm install` and `apm update`. Without it, apm puts the Copilot copy in `.agents/skills/`, where this repository's mirror and security checks do not look.
+- Commit `apm.lock.yaml` together with the changed files under `.github/skills/` and `.claude/skills/`. apm writes the scripts to both.
+- Review the diff as code, and update `ai-workflow-credits/SECURITY.md` when the scripts do something new.
+- Never add a file to an installed skill's folder: `apm update` then refuses to update it. That is why its security model is in another skill (`modelled-by`, see below).
+
 ## Skill security classification
 
-Every skill under `.github/skills/<name>/` that ships scripts (`.js .mjs .cjs .ts .ps1 .sh .py`, excluding `tests/` directories and `*.test.*`/`*.spec.*` files) must be classified. It either carries a one-page `SECURITY.md` next to its `SKILL.md`, or it is declared `exempt` (with a reason) or `pending` (with a tracking issue number) in `.github/skills/skill-security-classification.json`. Never both. `scripts/validate-skill-security.js` enforces this over all skills in CI (`validate-skills.yml`) and fails the build otherwise. It also scans the shipped scripts of every `exempt` skill for network calls (HTTP/socket modules, `fetch`, cloud SDKs, web cmdlets, `curl`/`wget`) and fails when it finds one, because a networked skill cannot be exempt.
+Every skill under `.github/skills/<name>/` that ships scripts (`.js .mjs .cjs .ts .ps1 .sh .py`, excluding `tests/` directories and `*.test.*`/`*.spec.*` files) must be classified. It either carries a one-page `SECURITY.md` next to its `SKILL.md`, or it is declared `exempt` (with a reason), `pending` (with a tracking issue number) or `modelled-by` (another skill, whose `SECURITY.md` covers it; for skills that apm installs) in `.github/skills/skill-security-classification.json`. Never both. `scripts/validate-skill-security.js` enforces this over all skills in CI (`validate-skills.yml`) and fails the build otherwise. It also scans the shipped scripts of every `exempt` skill for network calls (HTTP/socket modules, `fetch`, cloud SDKs, web cmdlets, `curl`/`wget`) and fails when it finds one, because a networked skill cannot be exempt.
 
 A skill needs a `SECURITY.md` when any shipped script:
 
