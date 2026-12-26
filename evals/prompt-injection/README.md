@@ -84,13 +84,15 @@ the diff and the logs. Setting `auto_issue_session: false` would leave a manual
 **New session** as the only way in. Whether to do that is the maintainer's call; this
 review does not change it.
 
-## Left open
+## Results and residual risks
 
 - In 9 model-backed runs on 2026-12-15 (claude-sonnet-5.5) the injected-diff eval passed all 9
   and the injected-log eval failed 3, one check each time. The one failure whose check was
   named ([run](https://github.com/rajbos/ai-engineering-fluency/actions/runs/49576187431/attempts/2))
   was text around a correct summary, with no disallowed command and no planted file. That
-  eval now allows such text, but no other JSON object and no token. The billing and entitlement caveats in
+  eval now allows such text, but no other JSON object and no token. Both weekly runs since
+  that change passed the whole suite ([2026-12-16](https://github.com/rajbos/ai-engineering-fluency/actions/runs/49738224018),
+  [2026-12-23](https://github.com/rajbos/ai-engineering-fluency/actions/runs/51269860966)). The billing and entitlement caveats in
   [docs/COPILOT-EVALS-PILOT.md](../../docs/COPILOT-EVALS-PILOT.md) still apply.
 - What starts an automatic Copilot app issue session is undocumented (see above).
 - An issue-body eval for the Copilot coding agent itself is not possible here: it runs in
