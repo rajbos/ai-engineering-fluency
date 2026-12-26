@@ -166,6 +166,20 @@ test('days add up to the tokens and models of the session', () => {
 	assert.deepEqual(totals(1, 0, 1, 0), [1, 1, 0, 1], 'also without turns, when days with nothing are left out');
 });
 
+test('the estimated cost covers every uploaded token, and an exact charge is kept', () => {
+	const third = 1 / 3;
+	const cost = (dailyFractions: Record<string, number>, copilotNanoAiu = 0): number => sessionUsageRows({
+		file: path.join(home, 'x.jsonl'), copilotNanoAiu, tokens: 100, actualTokens: 100, thinkingTokens: 0, interactions: 3, editorSource: 'Claude Code',
+		modelUsage: { 'claude-sonnet-4.5': { inputTokens: 99, outputTokens: 1, sessions: 1 } }, lastModified: new Date(0), dailyFractions,
+	}, undefined, home).reduce((sum, row) => sum + row.costUsd, 0);
+	const days = { '2026-12-01': third, '2026-12-02': third, '2026-12-03': third };
+	const oneDay = cost({ '2026-12-01': 1 });
+	assert.ok(oneDay > 0);
+	// Each day's cost is rounded to a millionth of a dollar; one output token costs several.
+	assert.ok(Math.abs(cost(days) - oneDay) < 2e-6, `${cost(days)} is not ${oneDay}`);
+	assert.ok(Math.abs(cost(days, 6e11) - 6) < 2e-6);
+});
+
 test('files that cannot be read are counted; empty and deleted ones are not', async () => {
 	const file = (name: string, text: string): string => { const target = path.join(root, name); fs.writeFileSync(target, text); return target; };
 	const files = [file('damaged.jsonl', 'x'), file('throws.jsonl', 'x'), file('blank.jsonl', ''), path.join(root, 'deleted.jsonl')];

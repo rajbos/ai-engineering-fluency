@@ -83,8 +83,9 @@ function syncModels(modelUsage: ModelUsage): Record<string, UsageSyncModel> {
 	}]));
 }
 
-function dayCostUsd(rollup: DailyRollupEntry, editor: string): number {
-	const cost = rollup.copilotExactCostDollars ?? calculateEstimatedCost(rollup.modelUsage, modelPricing, getPricingSourceForEditor(editor));
+/** The day's exact Copilot charge when there is one, else an estimate from the models that are uploaded. */
+function dayCostUsd(rollup: DailyRollupEntry, models: ModelUsage, editor: string): number {
+	const cost = rollup.copilotExactCostDollars ?? calculateEstimatedCost(models, modelPricing, getPricingSourceForEditor(editor));
 	return Math.round(cost * 1_000_000) / 1_000_000;
 }
 
@@ -117,7 +118,7 @@ export function sessionUsageRows(data: SessionData, repository: string | undefin
 			...(identity ? { repository: identity } : {}),
 			interactions: turns[i],
 			tokens: tokens[i],
-			costUsd: dayCostUsd(rollup, data.editorSource),
+			costUsd: dayCostUsd(rollup, models[i], data.editorSource),
 			models: syncModels(models[i]),
 		}))
 		// Copilot can bill a day that has no tokens and no turns.
