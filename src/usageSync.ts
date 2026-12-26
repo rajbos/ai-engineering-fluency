@@ -103,10 +103,13 @@ function sessionIdentity(sessionFile: string, homeDir: string): string {
 	return uuid ? relative.slice(uuid.index).toLowerCase().replace(/^([^/]+)\.jsonl?$/, '$1') : relative;
 }
 
-/** A folder name for an environment: readable, safe in a URL path, and distinct per name. */
-export function syncEnvironmentId(name: string): string {
+/**
+ * A folder name for an environment: readable, safe in a URL path, and distinct per name.
+ * `distinct` tells environments with the same name apart.
+ */
+export function syncEnvironmentId(name: string, distinct = ''): string {
 	const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '');
-	return `${slug || 'environment'}-${sha256Hex(name).slice(0, 8)}`;
+	return `${slug || 'environment'}-${sha256Hex(distinct ? `${name}\n${distinct}` : name).slice(0, 8)}`;
 }
 
 export function usageSyncPath(environmentId: string, month: string): string {

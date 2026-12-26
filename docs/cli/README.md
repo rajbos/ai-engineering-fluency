@@ -466,7 +466,7 @@ ai-engineering-fluency sync --detach        # Upload in a background process and
 |---|---|
 | `AI_ENGINEERING_FLUENCY_SYNC_REPO` | The repository, as `<owner>/<repository>`. Sync is off without it. Create it yourself first; it may be empty. |
 | `AI_ENGINEERING_FLUENCY_SYNC_TOKEN` | Optional. A fine-grained token for only that repository, with *Contents: Read and write*. Without it, the credential git has for github.com is used. |
-| `AI_ENGINEERING_FLUENCY_SYNC_ENVIRONMENT` | Optional name for this environment. Defaults to the codespace name or the hostname. Set it in containers: their hostname usually changes with every rebuild. |
+| `AI_ENGINEERING_FLUENCY_SYNC_ENVIRONMENT` | Optional name for this environment. Defaults to the codespace name or the hostname. Set it in containers, so a rebuilt one continues under the same name. Give each environment its own name: two with the same one are stored as one. |
 
 - **What is uploaded:** one row per session and day, with tokens, interactions, cost, editor, models, the repository (from its git remote) and a hashed session ID, plus the environment's name and type. Never prompts, responses, file names or local paths.
 - **Where:** `usage/v1/<environment>/<yyyy-mm>.json`, one commit per changed month. The first run uploads your whole history.
@@ -770,6 +770,7 @@ The CLI writes these files under `~/.ai-engineering-fluency/`. Versions before t
 | `cli-config.json` | The CLI's own settings (see [Configuration](#configuration)) — today the `budget` block. Written only by `budget set` / `budget clear`. | Until you change it. |
 | `credit-ledger.json` | The [`credit-ledger`](#credit-ledger--ai-credit-gap-ledger) history: Copilot quota readings, per-day local AI Credits, per-repository PR and AI-run counts with the credits GitHub reported for agent sessions, and AI security scan usage. Cannot be rebuilt: older quota readings and run history are not available again. | Until you delete it. |
 | `usage-sync.json` | What [`sync`](#sync--sync-to-a-private-repository) last uploaded: the repository, the time and a hash per month. Never a token. | Until you delete it; the next `sync` then compares every month again. |
+| `usage-sync-id` | A random ID that keeps this installation apart from others with the same hostname. | Until you delete it; the next `sync` then counts as a new environment, unless you gave it a name. |
 | `usage-sync.lock` | ID of the process that is syncing, so two syncs don't run at once. | Removed when that sync ends; taken over if its process has exited. |
 | `copilot-quota.json` | The latest Copilot quota reading the VS Code extension took. With the readings in `credit-ledger.json` it puts the usage GitHub counted outside this machine in this month's Copilot cost (`month.untrackedCopilotCostUsd`). The CLI only reads it. | Until the extension's next reading. Ignored once the month is over; removed when you sign out of GitHub in the extension. |
 | `copilot-quota-removed.json` | When that reading was last removed (sign-out or account switch), so a VS Code window that was still writing an older one cannot bring it back. The CLI only reads it. | Until the next removal. |

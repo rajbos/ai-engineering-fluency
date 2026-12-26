@@ -12,6 +12,7 @@ import * as path from 'node:path';
 import {
 	detectSyncEnvironment,
 	isSyncThrottled,
+	readInstallationId,
 	readSyncState,
 	resolveSyncToken,
 	SYNC_INTERVAL_MS,
@@ -54,9 +55,32 @@ test('the kind of environment and its name are detected, and a chosen name wins'
 		[{ AI_ENGINEERING_FLUENCY_SYNC_ENVIRONMENT: ' Work box ', CODESPACES: 'true', CODESPACE_NAME: 'x' }, none, 'codespace', 'Work box'],
 	];
 	for (const [env, exists, type, name] of cases) {
-		const found = detectSyncEnvironment(env, 'host1', exists);
+		const found = detectSyncEnvironment(env, 'host1', exists, () => 'x');
 		assert.deepEqual([found.type, found.name], [type, name]);
 	}
+});
+
+test('environments with the same hostname stay apart; a chosen or codespace name is the whole identity', () => {
+	const id = (env: NodeJS.ProcessEnv, installation: string): string => detectSyncEnvironment(env, 'laptop', () => false, () => installation).id;
+	assert.equal(id({}, 'one'), id({}, 'one'));
+	assert.notEqual(id({}, 'one'), id({}, 'two'), 'two machines');
+	assert.notEqual(id({}, 'one'), id({ WSL_DISTRO_NAME: 'Ubuntu' }, 'one'), 'Windows and its WSL');
+	assert.match(id({}, 'one'), /^laptop-[0-9a-f]{8}$/);
+	for (const env of [{ AI_ENGINEERING_FLUENCY_SYNC_ENVIRONMENT: 'work' }, { CODESPACES: 'true', CODESPACE_NAME: 'fuzzy-disco' }]) {
+		assert.equal(id(env, 'one'), id(env, 'two'), 'a rebuilt container continues');
+	}
+});
+
+test('the installation ID is created once, and replaced when it is damaged', () => {
+	const file = path.join(root, 'installation', 'usage-sync-id');
+	const created = readInstallationId(file);
+	assert.match(created, /^[0-9a-f]{32}$/);
+	assert.equal(readInstallationId(file), created);
+	assert.notEqual(readInstallationId(path.join(root, 'installation', 'other')), created);
+	fs.writeFileSync(file, '../x');
+	const replaced = readInstallationId(file);
+	assert.match(replaced, /^[0-9a-f]{32}$/);
+	assert.equal(readInstallationId(file), replaced);
 });
 
 test('the sync token wins, then git is asked without any prompt', () => {

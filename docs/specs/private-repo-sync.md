@@ -221,6 +221,8 @@ that sync is off is _(planned)_.
    table above says so, the token.
    `AI_ENGINEERING_FLUENCY_SYNC_ENVIRONMENT` gives the environment a fixed name. Without it, a
    container is named after its hostname, so every rebuilt container becomes a new environment.
+   Hostnames are not unique (WSL has the one of Windows), so an unnamed environment also gets a
+   random ID, kept in `usage-sync-id`. A chosen name must be unique within the repository.
 3. `ai-engineering-fluency sync install-hooks` _(planned)_ adds the hooks and statusline. A dev
    container Feature can do this together with installing the CLI. Until then, add the hooks above
    by hand.
