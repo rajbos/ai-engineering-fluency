@@ -38,7 +38,7 @@ The workflow token can make Copilot model calls in this repository: both suites
 passed in the weekly runs of
 [2026-12-16](https://github.com/rajbos/ai-engineering-fluency/actions/runs/49738224018)
 and [2026-12-23](https://github.com/rajbos/ai-engineering-fluency/actions/runs/51269860966).
-Those runs do not show how much the usage cost; check GitHub billing for that. In a
+Those runs do not report their usage cost; check GitHub billing for that. In a
 fork or another repository, confirm entitlement and billing before enabling the
 schedule: an Actions policy allowing the workflow Action does not establish either.
 The pilot does not install the interactive Evals plugin or inspect live
