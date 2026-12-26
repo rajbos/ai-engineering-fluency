@@ -224,3 +224,27 @@ test('CSV has the header, one row per group, CRLF endings, and quotes cells with
 	assert.ok(/costUsd/.test(lines[0]));
 	assert.ok(csv.includes('m1 tokens=1100000 costUsd=3.150000'));
 });
+
+test('CSV text cells that start like a formula stay text, and numbers stay numeric', () => {
+	const report = buildRepoCostReport([
+		session('/home/u/plain', usage(1_000_000, 100_000), 'acme/widget'),
+	], deps());
+	const row = report.rows[0];
+	const csv = repoCostReportToCsv({
+		...report,
+		rows: [{
+			...row, bucket: '@bucket', repositoryId: '+owner/repo', displayName: '=1+1', canonicalPath: '-dir', memberPaths: ['=1+1', '/b'],
+			models: { '=model': Object.values(row.models)[0] }, costUsd: -1.5, sessions: -2,
+		}],
+	});
+	const cells = csv.split('\r\n')[1].split(',');
+	const cell = (name: typeof REPO_COST_CSV_HEADER[number]) => cells[REPO_COST_CSV_HEADER.indexOf(name)];
+	assert.equal(cell('bucket'), `'@bucket`);
+	assert.equal(cell('repository'), `'+owner/repo`);
+	assert.equal(cell('displayName'), `'=1+1`);
+	assert.equal(cell('canonicalPath'), `'-dir`);
+	assert.equal(cell('memberPaths'), `'=1+1; /b`);
+	assert.ok(cell('models').startsWith(`'=model tokens=`));
+	assert.equal(cell('costUsd'), '-1.500000');
+	assert.equal(cell('sessions'), '-2');
+});

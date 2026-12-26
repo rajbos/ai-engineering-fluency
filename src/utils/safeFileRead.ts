@@ -87,7 +87,8 @@ async function realpathOrResolve(filePath: string): Promise<string> {
 	try { return await fs.promises.realpath(filePath); } catch { return path.resolve(filePath); }
 }
 
-async function isPathInsideSystemTempDirAsync(filePath: string): Promise<boolean> {
+/** Asynchronous {@link isPathInsideSystemTempDir}, for async code: resolving a path can block on a slow or network drive. */
+export async function isPathInsideSystemTempDirAsync(filePath: string): Promise<boolean> {
 	asyncSystemTempRoots ??= Promise.all(systemTempRootPaths().map(realpathOrResolve));
 	const [resolvedPath, roots] = await Promise.all([realpathOrResolve(filePath), asyncSystemTempRoots]);
 	return roots.some(root => {
@@ -143,7 +144,7 @@ function syncMetadataChanged(fd: number, before: fs.Stats, bytesRead: number): b
 }
 
 /** Whether a path resolves inside an OS temp directory (session data is never read from there). */
-export function isPathInsideSystemTempDir(filePath: string): boolean {
+function isPathInsideSystemTempDir(filePath: string): boolean {
 	const resolvedPath = (() => {
 		try {
 			return fs.realpathSync.native(filePath);
@@ -161,18 +162,14 @@ export function isPathInsideSystemTempDir(filePath: string): boolean {
 	return false;
 }
 
-/**
- * Reads a UTF-8 text file, refusing to load files larger than `maxBytes`.
- * Returns `undefined` (after a debug-level log) when the file is over the cap
- * or can't be read/stat'd — callers should treat this the same as "file missing
- * or unparsable" and fall back to their existing empty/default result.
- */
-export async function readTextFileWithSizeGuard(
+/** Opens the file, checks its size and hands the open handle to `read`; see the exported readers. */
+async function readWithSizeGuard<T>(
 	filePath: string,
 	context: string,
-	maxBytes: number = MAX_SESSION_FILE_BYTES
-): Promise<string | undefined> {
-	if (isPathInsideSystemTempDir(filePath)) {
+	maxBytes: number,
+	read: (handle: fs.promises.FileHandle, size: number) => Promise<T>
+): Promise<T | undefined> {
+	if (await isPathInsideSystemTempDirAsync(filePath)) {
 		console.error(`[${context}] Refusing to read file from OS temp directory: ${filePath}`);
 		return undefined;
 	}
@@ -193,13 +190,46 @@ export async function readTextFileWithSizeGuard(
 			recordSkippedSessionFile(filePath, stat.size, maxBytes);
 			return undefined;
 		}
-		return await handle.readFile({ encoding: 'utf8' });
+		return await read(handle, stat.size);
 	} catch (err) {
 		console.error(`[${context}] Failed to read ${filePath}:`, err);
 		return undefined;
 	} finally {
 		await handle.close();
 	}
+}
+
+/**
+ * Reads a UTF-8 text file, refusing to load files larger than `maxBytes`.
+ * Returns `undefined` (after a debug-level log) when the file is over the cap
+ * or can't be read/stat'd — callers should treat this the same as "file missing
+ * or unparsable" and fall back to their existing empty/default result.
+ */
+export async function readTextFileWithSizeGuard(
+	filePath: string,
+	context: string,
+	maxBytes: number = MAX_SESSION_FILE_BYTES
+): Promise<string | undefined> {
+	return readWithSizeGuard(filePath, context, maxBytes, handle => handle.readFile({ encoding: 'utf8' }));
+}
+
+/** Binary counterpart of {@link readTextFileWithSizeGuard}. */
+export async function readBinaryFileWithSizeGuard(
+	filePath: string,
+	context: string,
+	maxBytes: number = MAX_SESSION_FILE_BYTES
+): Promise<Buffer | undefined> {
+	return readWithSizeGuard(filePath, context, maxBytes, async (handle, size) => {
+		// Bound the read even if the writer appends after the stat.
+		const buffer = Buffer.alloc(size);
+		let offset = 0;
+		while (offset < size) {
+			const { bytesRead } = await handle.read(buffer, offset, size - offset, offset);
+			if (bytesRead === 0) { break; }
+			offset += bytesRead;
+		}
+		return buffer.subarray(0, offset);
+	});
 }
 
 /** Synchronous counterpart of {@link readTextFileWithSizeGuard}, for call sites that can't go async. */
@@ -209,6 +239,16 @@ export function readTextFileWithSizeGuardSync(
 	maxBytes: number = MAX_SESSION_FILE_BYTES,
 	metadataWarning?: (message: string) => void
 ): string | undefined {
+	return readBinaryFileWithSizeGuardSync(filePath, context, maxBytes, metadataWarning)?.toString('utf8');
+}
+
+/** Synchronous counterpart of {@link readBinaryFileWithSizeGuard}. */
+export function readBinaryFileWithSizeGuardSync(
+	filePath: string,
+	context: string,
+	maxBytes: number = MAX_SESSION_FILE_BYTES,
+	metadataWarning?: (message: string) => void
+): Buffer | undefined {
 	if (isPathInsideSystemTempDir(filePath)) {
 		if (metadataWarning) { metadataWarning(`[${context}] Refusing to read metadata from OS temp directory.`); }
 		else { console.error(`[${context}] Refusing to read file from OS temp directory: ${filePath}`); }
@@ -253,7 +293,7 @@ export function readTextFileWithSizeGuardSync(
 			metadataWarning(`[${context}] Copilot client metadata changed during reading.`);
 			return undefined;
 		}
-		return buffer.toString('utf8', 0, offset);
+		return buffer.subarray(0, offset);
 	} catch (err) {
 		reportError(err, 'read');
 		return undefined;
