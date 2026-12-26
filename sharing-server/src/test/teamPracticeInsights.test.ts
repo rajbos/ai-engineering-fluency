@@ -553,6 +553,19 @@ describe('admin named practice view', () => {
 		assert.deepEqual(bob.topSkills, [{ name: 'review', calls: 9 }, { name: 'pdf', calls: 1 }]);
 	});
 
+	test('computeAdminPracticeInsights counts a day\'s skill candidates once, however many repositories it spans', () => {
+		// Clients attach the same day-level candidate list to every workspace of the day.
+		const row = (id: number, workspaceId: string, machineId = 'm', day = TODAY) => ({
+			id, user_id: 1, dataset_id: 'default', day, workspace_id: workspaceId, workspace_name: workspaceId,
+			machine_id: machineId, practice_json: JSON.stringify(practice()), github_login: 'alice',
+		});
+		const [oneDay] = computeAdminPracticeInsights([row(1, 'ws1'), row(2, 'ws2')]);
+		assert.equal(oneDay.skillCandidateSessions, 3);
+		assert.equal(oneDay.corrections.moments, 8, 'corrections are per repository and still add up');
+		const [more] = computeAdminPracticeInsights([row(1, 'ws1'), row(2, 'ws2'), row(3, 'ws1', 'other-machine'), row(4, 'ws1', 'm', '2026-02-28')]);
+		assert.equal(more.skillCandidateSessions, 9, 'another machine and another day each count');
+	});
+
 	test('renderAdminBreakdown renders the named practice table; empty state without rows', () => {
 		const rows = [
 			{ id: 1, user_id: 1, dataset_id: 'default', day: TODAY, workspace_id: 'ws1', workspace_name: 'repo-a', machine_id: 'm', practice_json: JSON.stringify(practice()), github_login: `${SENTINEL}-alice` },

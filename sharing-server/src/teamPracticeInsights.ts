@@ -474,8 +474,9 @@ const ADMIN_TOP_SKILLS = 5;
 
 /**
  * Admin-only: roll the practice rows up per GitHub login. Same dedup as the member view —
- * one representative row per (user, dataset, machine, day, workspace) — then sum per login. Pure;
- * exported for tests. Never reachable from member surfaces.
+ * one representative row per (user, dataset, machine, day, workspace), and
+ * the day-level skill candidates once per (user, dataset, machine, day) — then sum per login.
+ * Pure; exported for tests. Never reachable from member surfaces.
  */
 export function computeAdminPracticeInsights(rows: AdminPracticeRow[]): AdminPracticeUser[] {
 	const groups = new Map<string, { row: AdminPracticeRow; practice: UploadPractice }>();
@@ -485,6 +486,7 @@ export function computeAdminPracticeInsights(rows: AdminPracticeRow[]): AdminPra
 		groups.set(`${row.user_id}\u0000${row.dataset_id}\u0000${row.machine_id}\u0000${row.day}\u0000${row.workspace_id}`, { row, practice });
 	}
 	const users = new Map<string, AdminPracticeUser & { candidateIds: Set<string>; skills: Map<string, number> }>();
+	const candidateDays = new Set<string>();
 	for (const { row, practice } of groups.values()) {
 		let user = users.get(row.github_login);
 		if (!user) {
@@ -499,7 +501,11 @@ export function computeAdminPracticeInsights(rows: AdminPracticeRow[]): AdminPra
 			};
 			users.set(row.github_login, user);
 		}
-		for (const candidate of practice.skillCandidates ?? []) {
+		// Every workspace of a day repeats the same candidate list, so read it from the first one.
+		const candidateDay = `${row.user_id}\u0000${row.dataset_id}\u0000${row.machine_id}\u0000${row.day}`;
+		const dayCandidates = candidateDays.has(candidateDay) ? [] : practice.skillCandidates ?? [];
+		if (dayCandidates.length > 0) { candidateDays.add(candidateDay); }
+		for (const candidate of dayCandidates) {
 			if (typeof candidate?.id !== 'string' || !SKILL_CANDIDATE_ID_PATTERN.test(candidate.id)) continue;
 			const sessions = nonNegativeInt(candidate.sessions);
 			if (sessions <= 0) continue;
