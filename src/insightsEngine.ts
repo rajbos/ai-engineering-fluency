@@ -35,6 +35,7 @@ import type {
 import toolNamesData from './toolNames.json';
 import modelPricingData from './modelPricing.json';
 import { resolveGuidMcpToolName, resolveMcpFamilyToolName, lookupKnownToolName } from './utils/toolUtils';
+import { getBundledModelDisplayName } from './modelDisplayNames';
 import { getLongContextInfo, type LongContextInfo } from './tokenEstimation';
 import { CONTEXT_NEAR_LIMIT_RATIO } from './types';
 import { resolveAutomationPlatforms } from './repeatedTasks';
@@ -159,12 +160,6 @@ function manualCompactCount(p: UsageAnalysisPeriod): number {
 
 // ── Long-context pricing tier helpers ──────────────────────────────────────
 const MODEL_PRICING = modelPricingData.pricing as { [key: string]: ModelPricing };
-
-/** Human-friendly model name from the pricing catalog, falling back to the raw id. */
-function modelDisplayName(id: string): string {
-	const names = MODEL_PRICING[id]?.displayNames;
-	return names && names.length > 0 ? names[0] : id;
-}
 
 // ── Model efficiency (edit retries) helpers ────────────────────────────────
 
@@ -1014,7 +1009,7 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 		buildBody: (ctx) => {
 			const ms = ctx.last30Days.modelSwitching;
 			const pct = ms.totalRequests > 0 ? Math.round((ms.highCostRequests / ms.totalRequests) * 100) : 0;
-			const models = joinNames(ctx, ms.highCostModels.slice(0, 3));
+			const models = joinNames(ctx, [...new Set(ms.highCostModels.map(getBundledModelDisplayName))].slice(0, 3));
 			const modelNote = models ? ctx.translate('insight.highCostModelUsage.modelNote', models) : '';
 			return ctx.translate('insight.highCostModelUsage.body', pct, ms.totalRequests.toLocaleString(), modelNote);
 		},
@@ -1037,10 +1032,10 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 			const worst = ranked[0];
 			const best = ranked.length >= 2 ? ranked[ranked.length - 1] : undefined;
 			const intro = ctx.translate('insight.modelEditRetries.intro',
-				modelDisplayName(worst.model), worst.retryRate.toFixed(1), worst.retries, worst.editTurns);
+				getBundledModelDisplayName(worst.model), worst.retryRate.toFixed(1), worst.retries, worst.editTurns);
 			if (best && best.retryRate < worst.retryRate / 2) {
 				return ctx.translate('insight.modelEditRetries.body.comparison',
-					intro, modelDisplayName(best.model), best.retryRate.toFixed(1));
+					intro, getBundledModelDisplayName(best.model), best.retryRate.toFixed(1));
 			}
 			return ctx.translate('insight.modelEditRetries.body.single', intro);
 		},
@@ -1114,8 +1109,8 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 		buildBody: (ctx) => {
 			const m = findRetryPriceMismatch(ctx.last30Days)!;
 			return ctx.translate('insight.retryPriceMismatch.body',
-				modelDisplayName(m.worst.model), m.worst.retryRate.toFixed(1), m.priceRatio.toFixed(1),
-				modelDisplayName(m.best.model), m.best.retryRate.toFixed(1));
+				getBundledModelDisplayName(m.worst.model), m.worst.retryRate.toFixed(1), m.priceRatio.toFixed(1),
+				getBundledModelDisplayName(m.best.model), m.best.retryRate.toFixed(1));
 		},
 		actionLabelKey: 'insight.action.openEfficiencyView',
 		actionCommand: 'aiEngineeringFluency.showEfficiency',
@@ -1253,7 +1248,7 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 						info.defaultInputCostPerMillion.toFixed(2), info.longContextInputCostPerMillion.toFixed(2), ratio)
 					: '';
 				return ctx.translate('insight.longContextPricingCrossed.body.crossed',
-					formatTokensShort(session.maxRequestInputTokens ?? 0), model,
+					formatTokensShort(session.maxRequestInputTokens ?? 0), getBundledModelDisplayName(model),
 					formatTokensShort(info.thresholdTokens), rateNote,
 					_describeDefaultTierCapacity(ctx, info.thresholdTokens));
 			}
@@ -1283,7 +1278,7 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 				? ctx.translate('insight.largeContextWindowUnused.limitNote', formatTokensShort(s.contextWindowLimit))
 				: '';
 			const comparison = tier
-				? ctx.translate('insight.largeContextWindowUnused.comparison.threshold', formatTokensShort(tier.info.thresholdTokens), tier.model)
+				? ctx.translate('insight.largeContextWindowUnused.comparison.threshold', formatTokensShort(tier.info.thresholdTokens), getBundledModelDisplayName(tier.model))
 				: ctx.translate('insight.largeContextWindowUnused.comparison.percent', Math.round((reached / (s.contextWindowLimit || reached)) * 100));
 			return ctx.translate('insight.largeContextWindowUnused.body',
 				s.contextTier ?? '', limitNote, formatTokensShort(reached), comparison);
@@ -1303,7 +1298,7 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 			const max = session.maxRequestInputTokens ?? 0;
 			const pct = Math.round((max / info.thresholdTokens) * 100);
 			return ctx.translate('insight.longContextHeadroom.body',
-				formatTokensShort(max), pct, formatTokensShort(info.thresholdTokens), model,
+				formatTokensShort(max), pct, formatTokensShort(info.thresholdTokens), getBundledModelDisplayName(model),
 				info.defaultInputCostPerMillion.toFixed(2), info.longContextInputCostPerMillion.toFixed(2),
 				_describeDefaultTierCapacity(ctx, info.thresholdTokens));
 		},
