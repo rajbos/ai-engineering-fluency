@@ -26,6 +26,7 @@ import {
 	isSyncThrottled,
 	readSyncState,
 	resolveSyncToken,
+	storedInstallationId,
 	syncRepositoryFromEnv,
 	uploadUsage,
 	writeSyncState,
@@ -187,13 +188,15 @@ async function acquireLock(lockPath: string, waitMs: number): Promise<boolean> {
 	return true;
 }
 
-type SyncResult = (SyncUploadResult | { status: 'throttled' } | { status: 'busy' }) & { unreadable?: number };
+type SyncResult = (SyncUploadResult | { status: 'throttled' } | { status: 'busy' }) & { environment?: UsageSyncEnvironment; unreadable?: number };
 
-async function runSync(repository: string, environment: UsageSyncEnvironment, options: SyncOptions, useCache: boolean): Promise<SyncResult> {
+async function runSync(repository: string, options: SyncOptions, useCache: boolean): Promise<SyncResult> {
 	const lockPath = path.join(getCacheDir(), 'usage-sync.lock');
 	if (!await acquireLock(lockPath, options.now ? LOCK_WAIT_MS : 0)) { return { status: 'busy' }; }
 	try {
-		// Read under the lock: a run that just finished may have changed it.
+		// Both under the lock: a first run creates the environment's ID, and a run that just
+		// finished may have changed the state.
+		const environment = detectSyncEnvironment();
 		const previous = readSyncState(repository, environment.id);
 		if (!options.now && isSyncThrottled(previous)) { return { status: 'throttled' }; }
 		const state: SyncState = { ...previous, lastRunAt: new Date().toISOString() };
@@ -202,7 +205,7 @@ async function runSync(repository: string, environment: UsageSyncEnvironment, op
 		if (useCache) { loadCache(); }
 		const { rows, unreadable } = await collectUsageRows(await discoverSessionFiles());
 		const result = await uploadUsage({ repository, environment, rows, state, getToken: () => resolveSyncToken(repository), saveState: writeSyncState });
-		return { ...result, unreadable };
+		return { ...result, environment, unreadable };
 	} finally {
 		releaseRefreshLock(lockPath);
 	}
@@ -220,9 +223,9 @@ function spawnDetachedSync(options: SyncOptions, globalArgs: string[]): void {
 	child.unref();
 }
 
-function describeResult(result: SyncResult, repository: string, environment: UsageSyncEnvironment): { text: string; failed?: boolean } {
+function describeResult(result: SyncResult, repository: string): { text: string; failed?: boolean } {
 	switch (result.status) {
-		case 'synced': return { text: `Synced ${result.months.join(', ')} to ${repository} as "${environment.name}" (${environment.type}).` };
+		case 'synced': return { text: `Synced ${result.months.join(', ')} to ${repository} as "${result.environment?.name}" (${result.environment?.type}).` };
 		case 'unchanged': return { text: `Nothing new to sync to ${repository}.` };
 		case 'throttled': return { text: 'Skipped: the last attempt was less than 15 minutes ago. Use --now to sync anyway.' };
 		case 'busy': return { text: 'Another sync is running.' };
@@ -236,16 +239,17 @@ async function syncAction(options: SyncOptions, command: Command): Promise<void>
 	if (!repository) {
 		throw new Error(`Sync is off. Set ${SYNC_REPO_ENV}=<owner>/<repository> to a private GitHub repository you own.`);
 	}
-	const environment = detectSyncEnvironment();
 	if (options.detach) {
-		// Checked here too, so a throttled run costs no extra process.
+		// Checked here too, so a throttled run costs no extra process. Without the lock this may not
+		// create an ID; an installation that has none has never synced and is not throttled.
+		const environment = detectSyncEnvironment(undefined, undefined, undefined, () => storedInstallationId() ?? '');
 		if (options.now || !isSyncThrottled(readSyncState(repository, environment.id))) {
 			spawnDetachedSync(options, [...(globals.cache === false ? ['--no-cache'] : []), ...(globals.wsl === false ? ['--no-wsl'] : [])]);
 		}
 		return;
 	}
-	const result = await runSync(repository, environment, options, globals.cache !== false);
-	const { text, failed } = describeResult(result, repository, environment);
+	const result = await runSync(repository, options, globals.cache !== false);
+	const { text, failed } = describeResult(result, repository);
 	if (options.quiet) { return; }
 	if (failed) { throw new Error(text); }
 	process.stdout.write(`${sanitizeForDisplay(text)}\n`);

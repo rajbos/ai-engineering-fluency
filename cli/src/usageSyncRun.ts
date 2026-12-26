@@ -55,40 +55,43 @@ function environmentType(env: NodeJS.ProcessEnv, exists: (file: string) => boole
 
 const INSTALLATION_ID = /^[0-9a-f]{32}$/;
 
-/** A random ID for this installation, kept apart from the sync state, which users delete to upload everything again. */
-export function readInstallationId(filePath: string = path.join(getCacheDir(), 'usage-sync-id')): string {
-	const read = (): string | undefined => {
-		try {
-			const stored = fs.readFileSync(filePath, 'utf8').trim();
-			return INSTALLATION_ID.test(stored) ? stored : undefined;
-		} catch { return undefined; }
-	};
-	const existing = read();
-	if (existing) { return existing; }
+function installationIdPath(): string { return path.join(getCacheDir(), 'usage-sync-id'); }
+
+/** The random ID of this installation, or undefined when there is none yet or it is damaged. Changes nothing. */
+export function storedInstallationId(filePath: string = installationIdPath()): string | undefined {
+	try {
+		const stored = fs.readFileSync(filePath, 'utf8').trim();
+		return INSTALLATION_ID.test(stored) ? stored : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * The random ID of this installation, created when there is none. Only call this while holding the
+ * sync lock: two first runs could otherwise each create one and upload the same usage twice. Kept
+ * apart from the sync state, which users delete to upload everything again.
+ */
+export function ensureInstallationId(filePath: string = installationIdPath()): string {
+	const stored = storedInstallationId(filePath);
+	if (stored) { return stored; }
 	const created = randomBytes(16).toString('hex');
 	mkdirPrivateSync(path.dirname(filePath));
-	try {
-		fs.writeFileSync(filePath, created, { flag: 'wx', mode: 0o600 });
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code !== 'EEXIST') { throw error; }
-		// Another sync was first, or the file is damaged.
-		const other = read();
-		if (other) { return other; }
-		writeFileAtomic(filePath, created);
-	}
+	writeFileAtomic(filePath, created);
 	return created;
 }
 
 /**
  * Where this is running: a name the user chose, else the codespace's or the host's. A chosen name
  * is the whole identity, so a rebuilt container continues under it. Hostnames are not unique (WSL
- * has the one of Windows), so there the type and the installation count too.
+ * has the one of Windows), so there the type and the installation count too. By default an
+ * installation without an ID gets one, which needs the sync lock.
  */
 export function detectSyncEnvironment(
 	env: NodeJS.ProcessEnv = process.env,
 	hostname: string = os.hostname(),
 	exists: (file: string) => boolean = fs.existsSync,
-	installationId: () => string = readInstallationId,
+	installationId: () => string = ensureInstallationId,
 ): UsageSyncEnvironment {
 	const type = environmentType(env, exists);
 	const unique = env[SYNC_ENVIRONMENT_ENV]?.trim() || (type === 'codespace' && env.CODESPACE_NAME?.trim());

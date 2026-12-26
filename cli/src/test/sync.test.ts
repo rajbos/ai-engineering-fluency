@@ -11,8 +11,8 @@ import * as path from 'node:path';
 
 import {
 	detectSyncEnvironment,
+	ensureInstallationId,
 	isSyncThrottled,
-	readInstallationId,
 	readSyncState,
 	resolveSyncToken,
 	SYNC_INTERVAL_MS,
@@ -73,14 +73,14 @@ test('environments with the same hostname stay apart; a chosen or codespace name
 
 test('the installation ID is created once, and replaced when it is damaged', () => {
 	const file = path.join(root, 'installation', 'usage-sync-id');
-	const created = readInstallationId(file);
+	const created = ensureInstallationId(file);
 	assert.match(created, /^[0-9a-f]{32}$/);
-	assert.equal(readInstallationId(file), created);
-	assert.notEqual(readInstallationId(path.join(root, 'installation', 'other')), created);
+	assert.equal(ensureInstallationId(file), created);
+	assert.notEqual(ensureInstallationId(path.join(root, 'installation', 'other')), created);
 	fs.writeFileSync(file, '../x');
-	const replaced = readInstallationId(file);
+	const replaced = ensureInstallationId(file);
 	assert.match(replaced, /^[0-9a-f]{32}$/);
-	assert.equal(readInstallationId(file), replaced);
+	assert.equal(ensureInstallationId(file), replaced);
 });
 
 test('the sync token wins, then git is asked without any prompt', () => {
@@ -500,6 +500,26 @@ test('failures are printed with exit code 1, but --quiet stays silent and exits 
 	const throttled = await runCli([], failing);
 	assert.match(throttled.output, /^Skipped: the last attempt/);
 	assert.doesNotMatch(throttled.output, /synced/i);
+});
+
+test('only the run that holds the lock creates the installation ID, so parallel first runs share one', async () => {
+	const unnamed = { AI_ENGINEERING_FLUENCY_SYNC_ENVIRONMENT: '' };
+	const dir = path.join(home, '.ai-engineering-fluency');
+	const idFile = path.join(dir, 'usage-sync-id');
+	const lock = path.join(dir, 'usage-sync.lock');
+	fs.mkdirSync(dir, { recursive: true });
+	// Another first run has the lock and is halfway through writing its ID.
+	fs.writeFileSync(idFile, '');
+	fs.writeFileSync(lock, String(process.pid));
+	assert.match((await runCli([], unnamed)).output, /Another sync is running/);
+	assert.equal(fs.readFileSync(idFile, 'utf8'), '');
+	fs.rmSync(lock);
+	fs.rmSync(idFile);
+
+	const known = new Set(uploadedFiles());
+	const runs = await Promise.all([1, 2, 3].map(() => runCli(['--now'], unnamed)));
+	assert.ok(runs.some(run => run.output.includes('Synced 2026-12')), runs.map(run => run.output).join());
+	assert.equal(uploadedFiles().filter(name => !known.has(name)).length, 1, 'one environment');
 });
 
 test('--detach returns at once and the upload still happens', async () => {
