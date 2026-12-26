@@ -60,13 +60,18 @@ No single trigger is enough, because a container can be killed without warning. 
 
 | Trigger | Claude Code | Copilot CLI | Survives `docker kill`? |
 |---|---|---|---|
-| After each turn | `Stop` hook | `agentStop` hook | **Yes**, up to the last finished turn |
-| Statusline refresh | `statusLine` | `statusLine` | Yes, up to the last refresh |
+| After each turn | `Stop` hook | `agentStop` hook | **Yes**, up to the last successful upload |
+| Statusline refresh | `statusLine` | `statusLine` | Yes, up to the last successful upload |
 | Session end | `SessionEnd` hook | `sessionEnd` hook | No |
 | Container stop | Entrypoint wrapper | Entrypoint wrapper | No |
 | Next start | `postStartCommand` | `postStartCommand` | Only if the container still exists |
 
 **The after-each-turn hook is the one to rely on.** The rest shorten the gap.
+
+Only uploaded usage is safe. The turn hook and the statusline skip a run within 15 minutes of the
+last attempt, so a container that is killed and removed can lose about the last 15 minutes, or more
+if uploads were failing. Adding `--now` to the turn hook uploads after every turn, at the cost of a
+commit per turn.
 
 ### Claude Code
 

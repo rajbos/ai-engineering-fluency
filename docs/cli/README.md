@@ -472,6 +472,7 @@ ai-engineering-fluency sync --detach        # Upload in a background process and
 - **Where:** `usage/v1/<environment>/<yyyy-mm>.json`, one commit per changed month. The first run uploads your whole history.
 - **Refused:** any repository GitHub does not report as private, checked on every run that uploads.
 - **Tokens:** read on every run and never saved. `GH_TOKEN` and `GITHUB_TOKEN` are not used.
+- **Only uploaded usage is safe:** a run within 15 minutes of the last attempt, successful or not, is skipped unless you pass `--now`.
 - **Nothing is removed:** sessions deleted from this machine stay in the repository.
 
 To upload everything again, for example after you recreated the repository, delete `~/.ai-engineering-fluency/usage-sync.json`. Hook examples for Claude Code and Copilot CLI, and which credential fits which kind of container, are in the [design document](../specs/private-repo-sync.md#when-to-sync).

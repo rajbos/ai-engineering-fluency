@@ -20,6 +20,8 @@ import {
 	writeSyncState,
 	type SyncState,
 } from '../usageSyncRun';
+import type { SessionData } from '../analysis';
+import { sessionUsageRows } from '../commands/sync';
 import { parseUsageSyncFile, type UsageSyncRow } from '../../../src/usageSync';
 
 const CLI_ROOT = path.resolve(__dirname, '..', '..');
@@ -102,6 +104,18 @@ test('state is kept per repository and environment, and throttles for 15 minutes
 	assert.equal(isSyncThrottled(state, now - 1), false, 'a clock that was set back does not block syncing');
 	fs.writeFileSync(file, '{');
 	assert.deepEqual(readSyncState('o/r', 'e', file).uploaded, {});
+});
+
+test('a sub-agent transcript without turns gets no interactions from the day split', () => {
+	const data = (interactions: number): SessionData => ({
+		file: path.join(home, '.claude', 'projects', 'p', SESSION, 'subagents', 'agent-1.jsonl'),
+		tokens: 100, actualTokens: 100, thinkingTokens: 0, interactions, copilotNanoAiu: 0, editorSource: 'Claude Code',
+		modelUsage: { m: { inputTokens: 80, outputTokens: 20, sessions: 1 } }, lastModified: new Date(0),
+		dailyFractions: { '2026-12-01': 0.5, '2026-12-02': 0.5 },
+	});
+	const totals = (rows: UsageSyncRow[]): number[] => [rows.length, rows.reduce((sum, row) => sum + row.interactions, 0), rows.reduce((sum, row) => sum + row.tokens, 0)];
+	assert.deepEqual(totals(sessionUsageRows(data(0), undefined, home)), [2, 0, 100]);
+	assert.deepEqual(totals(sessionUsageRows(data(4), undefined, home)), [2, 4, 100]);
 });
 
 /** An in-memory repository that answers like the contents API. */
@@ -293,7 +307,7 @@ test('sync uploads usage without prompts, paths or credentials, then throttles',
 	}
 	assert.deepEqual(homeFilesWithToken(), []);
 
-	assert.match((await runCli([])).output, /less than 15 minutes ago/);
+	assert.match((await runCli([])).output, /last attempt was less than 15 minutes ago/);
 	assert.match((await runCli(['--now'])).output, /Nothing new to sync/);
 	assert.deepEqual(await runCli(['--quiet']), { code: 0, output: '' });
 });
@@ -312,6 +326,10 @@ test('failures are printed with exit code 1, but --quiet stays silent and exits 
 		assert.ok(!loud.output.includes(TOKEN));
 		assert.deepEqual(await runCli(['--now', '--quiet'], env), { code: 0, output: '' });
 	}
+	// The failed runs count as attempts, and must not be reported as a sync.
+	const throttled = await runCli([], failing);
+	assert.match(throttled.output, /^Skipped: the last attempt/);
+	assert.doesNotMatch(throttled.output, /synced/i);
 });
 
 test('--detach returns at once and the upload still happens', async () => {

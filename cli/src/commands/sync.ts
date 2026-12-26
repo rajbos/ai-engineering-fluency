@@ -80,7 +80,8 @@ export function sessionUsageRows(data: SessionData, repository: string | undefin
 			day,
 			editor: data.editorSource,
 			...(identity ? { repository: identity } : {}),
-			interactions: Math.round(rollup.interactions),
+			// The day split counts at least one turn per day, but a sub-agent transcript has none.
+			interactions: data.interactions > 0 ? Math.round(rollup.interactions) : 0,
 			tokens: Math.round(useActual ? rollup.actualTokens : rollup.tokens),
 			costUsd: dayCostUsd(rollup, data.editorSource),
 			models: syncModels(rollup.modelUsage),
@@ -143,7 +144,7 @@ function describeResult(result: SyncResult, repository: string, environment: Usa
 	switch (result.status) {
 		case 'synced': return { text: `Synced ${result.months.join(', ')} to ${repository} as "${environment.name}" (${environment.type}).` };
 		case 'unchanged': return { text: `Nothing new to sync to ${repository}.` };
-		case 'throttled': return { text: 'Synced less than 15 minutes ago. Use --now to sync anyway.' };
+		case 'throttled': return { text: 'Skipped: the last attempt was less than 15 minutes ago. Use --now to sync anyway.' };
 		case 'busy': return { text: 'Another sync is running.' };
 		case 'no-credential': return { text: `No GitHub credential found. Sign in to github.com with git, or set ${SYNC_TOKEN_ENV}.`, failed: true };
 	}
@@ -177,7 +178,7 @@ function silenceConsole(): void {
 
 export const syncCommand = new Command('sync')
 	.description('Upload this machine\'s usage to a private GitHub repository you own')
-	.option('--now', 'Sync even if the last one was less than 15 minutes ago')
+	.option('--now', 'Sync even if the last attempt was less than 15 minutes ago')
 	.option('--quiet', 'Print nothing and always exit 0, for hooks and statuslines')
 	.option('--detach', 'Sync in a background process and return at once')
 	.action(async (options: SyncOptions, command: Command) => {
