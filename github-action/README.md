@@ -92,14 +92,18 @@ per repository, as team aggregates plus each viewer's own share.
 ## How it works
 
 1. Runs `npx -y @rajbos/ai-engineering-fluency@<cli-version> work-items --json --window <D>
-   --repository <owner/name> --pr <N>` in the checkout. On a fresh runner this usually finds no
+   --repository <owner/name> --pr <N>` in an empty temporary folder, so npm configuration in the
+   checkout (`.npmrc`, `package.json`, `node_modules`) has no effect. On a fresh runner this usually finds no
    local sessions (developers' logs live on their machines); on self-hosted runners it picks up
    the agents that ran there.
 2. Optionally sums Copilot cloud-agent AI credits via `gh api` (`include-cloud-agent: true`).
 3. Optionally reads the team's reported aggregates from the sharing server
    (`GET /api/repos/:owner/:repo/ai-spend`).
 4. Posts/updates **one** comment, found by the marker
-   `<!-- ai-engineering-fluency:pr-ai-cost:v1 -->` — re-runs update it, they never spam.
+   `<!-- ai-engineering-fluency:pr-ai-cost:v1 -->` — re-runs update it, they never spam. Only a
+   comment written by the account behind `github-token` is updated; a marker in anyone else's
+   comment is ignored. After switching to a token of another account, the next run therefore
+   posts one new comment and leaves the old one as it is.
    All comment text lives in the single template file `src/commentTemplate.js` (edit/vendor that
    one file to reword or localize). Session titles, ids and editor names are sanitized, truncated and
    Markdown-escaped before interpolation, so they render as plain text (no links, mentions or extra lines).
@@ -126,6 +130,11 @@ before spawn (`buildCliEnv()` in `src/runCli.js`, unit-tested), so a compromised
 release cannot run with the runner's credentials. Pin `cli-version` anyway; the action logs
 a warning when it is `latest`. `npm run check` fails if the committed `dist/index.js` does
 not byte-match a fresh build from `src/`.
+
+The checkout is untrusted, because a pull request controls its content. `npx` and `gh` are
+looked up only in absolute `PATH` folders outside the checkout (`src/trustedExecutable.js`), and
+`npx` runs outside it. To install the CLI from a registry mirror, configure npm in an earlier
+step through user-level config or `NPM_CONFIG_*` variables; a `.npmrc` in the repository is ignored.
 
 The scrubbing is safe for the default flow: the action only ever runs `work-items --json`,
 which is **local-only** (the CLI's sole network call is `memory-files --server`, which this
