@@ -169,7 +169,7 @@ process. Work Items covers the last 30 days of sessions. The Repository Heatmap 
 per-session scan cache, `repo-heatmap-cache.json`, in the app's `userData` folder
 (owner-only, because it holds repository paths), so only the first open reads every log;
 a missing or unreadable cache just means one full re-scan. Both are derived locally and
-never uploaded. They open from the **Go** and tray menus: no other view links to them.
+never uploaded. They open from the **Go** menu: no other view links to them.
 
 `src/preload.ts` exposes an `acquireVsCodeApi()` shim so the unmodified webview
 bundles run without changes — `postMessage` is routed to the main process over
