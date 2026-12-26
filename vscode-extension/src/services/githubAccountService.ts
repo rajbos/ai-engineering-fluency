@@ -2,7 +2,14 @@
  * GitHub sign-in state, and what it unlocks: the Copilot plan, quota entitlements, enterprise budget
  * and per-account budgets. The REST calls are in `githubPrService.ts` and `githubAccountBudgets.ts`.
  */
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import * as vscode from 'vscode';
+import { storeCopilotQuotaReading } from '../../../src/copilotQuotaCost';
+import type { CreditSnapshot } from '../../../src/creditLedger';
+import { parseQuotaSnapshot } from '../../../src/creditLedgerGithub';
+import { getDataDirPath } from '../../../src/dataDir';
 import copilotPlansData from '../copilotPlans.json';
 import { type AccountBudget, fetchAllAccountBudgets, withKnownSession } from '../githubAccountBudgets';
 import { getConfiguredGitHubEnterpriseUri, getGitHubAuthProviderId } from '../githubApiConfig';
@@ -20,13 +27,17 @@ import type { GitHubActivityService } from './githubActivityService';
 import type { StatusBarPresenter } from './statusBarPresenter';
 import type { UsageAnalysisPanel } from '../panels/usageAnalysisPanel';
 import type { StatsStore } from './statsStore';
+import type { PeriodStatsService } from './periodStatsService';
+import type { DetailsPanel } from '../panels/detailsPanel';
 
 /** What {@link GitHubAccountService} needs from the extension; `CopilotTokenTracker` provides it. */
 export interface GitHubAccountServiceHost {
 	readonly stats: Pick<StatsStore, 'detailed'>;
 	/** The open panel of each view. */
 	readonly panels: Pick<PanelSlots, 'diagnostics'>;
-	readonly statusBar: Pick<StatusBarPresenter, 'buildTooltipMarkdown' | 'statusBarItem' | 'updateStatusBarBackgroundColor'>;
+	readonly statusBar: Pick<StatusBarPresenter, 'updateStatusBarAndTooltip'>;
+	readonly periodStats: Pick<PeriodStatsService, 'withUntrackedCopilotCost'>;
+	readonly detailsPanel: Pick<DetailsPanel, 'refreshDetailsPanelCosts'>;
 	readonly context: vscode.ExtensionContext;
 	readonly usageAnalysisPanel: Pick<UsageAnalysisPanel, '_buildCopilotApiBalance' | 'analysisMessageReplay'>;
 	/** Copilot's server-side memories of the workspace's repository. */
@@ -53,6 +64,13 @@ export class GitHubAccountService {
 		/** Raw quota_remaining from the premium_interactions snapshot (in AI Credits). */
 		premium_interactions_remaining?: number;
 	} = {};
+	/** The preferred account's latest quota reading, with the time it was taken: a reading from last month must not count in this one. */
+	copilotQuotaReading: CreditSnapshot | undefined;
+	/** Writes of the stored reading, one after the other, so a removal cannot be overtaken by an earlier write. */
+	private _quotaStoreQueue: Promise<void> = Promise.resolve();
+	/** Whether there may be a stored reading to remove; a lookup without a quota leaves another window's alone. */
+	private _quotaStored = false;
+	private _signedOutShareQueue: Promise<void> = Promise.resolve();
 	/** Copilot budget per GitHub account signed in to VS Code (not only the one this extension prefers). */
 	_accountBudgets: AccountBudget[] = [];
 	/** Monotonic id of the latest account-budget refresh, so a slow stale lookup can't overwrite a newer one. */
@@ -88,7 +106,10 @@ export class GitHubAccountService {
 	/** How many explicit sign-outs have happened; a change tells a pending operation to stand down. */
 	get signOutCount(): number { return this._signOutCount; }
 
-	constructor(private readonly host: GitHubAccountServiceHost) {}
+	constructor(
+		private readonly host: GitHubAccountServiceHost,
+		private readonly storeQuotaReading: (reading: CreditSnapshot | null, at: Date) => Promise<void> = (reading, at) => storeCopilotQuotaReading(getDataDirPath(os.homedir()), reading, at),
+	) {}
 
 	/**
 	 * Whether GitHub-backed views have a working connection. Unlike {@link getGitHubAuthStatus} this
@@ -271,6 +292,7 @@ export class GitHubAccountService {
 				this.githubSession = session;
 				this._githubSessionBinding = binding;
 				this._githubSignedOutByUser = false;
+				await this.shareSignedOut(false);
 				// Symmetric with sign-out: the flag that suppressed the memory fetch has just
 				// been lifted, so re-render rather than leaving the section blank until the
 				// next periodic refresh happens to come round.
@@ -310,6 +332,9 @@ export class GitHubAccountService {
 			this.pushAccountBudgetsToPanels();
 			this.refreshBudgetDependentUi();
 			this.publishGitHubConnectionState();
+			await this.shareSignedOut(true);
+			// Again now that other windows can see the sign-out: one may have stored a reading just before.
+			this.removeStoredQuotaReading();
 			await this.host.context.globalState.update('github.authenticated', false);
 			await this.host.context.globalState.update('github.username', undefined);
 			await this.host.context.globalState.update('github.signedOutByUser', true);
@@ -584,9 +609,65 @@ export class GitHubAccountService {
 		if (invalidateInFlight) {
 			this._preferredPlanGeneration++;
 			this._preferredPlanAccountId = undefined;
+			// The account is gone (signed out, session removed, switched), so its stored reading goes too:
+			// an earlier window may have stored one even when this one's lookup never succeeded.
+			this.removeStoredQuotaReading();
 		}
 		this._copilotPlanResolved = undefined;
 		this._copilotQuotaEntitlements = {};
+	}
+
+	/**
+	 * Present while the user is signed out in this extension. A file, because an open window does not
+	 * see another window's `globalState` changes; the folder is shared by all windows of this edition.
+	 */
+	private signedOutFlagPath(): string {
+		return path.join(this.host.context.globalStorageUri.fsPath, 'github-signed-out');
+	}
+
+	/** Tells the other windows about an explicit sign-out or sign-in, one after the other. */
+	private shareSignedOut(signedOut: boolean): Promise<void> {
+		this._signedOutShareQueue = this._signedOutShareQueue.then(async () => {
+			const flagPath = this.signedOutFlagPath();
+			if (!signedOut) { return fs.promises.rm(flagPath, { force: true }); }
+			await fs.promises.mkdir(path.dirname(flagPath), { recursive: true });
+			await fs.promises.writeFile(flagPath, '');
+		}).catch((error) => this.host.warn(`Could not share the GitHub sign-${signedOut ? 'out' : 'in'} with other windows: ${error}`));
+		return this._signedOutShareQueue;
+	}
+
+	/** Whether the user signed out in any window. */
+	private async isSignedOutInAnyWindow(): Promise<boolean> {
+		return fs.promises.access(this.signedOutFlagPath()).then(() => true, () => false);
+	}
+
+	/** Drops this window's reading and the stored one, whichever window stored it. */
+	private removeStoredQuotaReading(): void {
+		this._quotaStored = true;
+		this.setCopilotQuotaReading(undefined);
+	}
+
+	/**
+	 * Keeps the reading for this window's cost figures and stores it for the CLI and the desktop app,
+	 * which have no sign-in to read it with. Only github.com readings are stored, like the credit ledger's,
+	 * and none after a sign-out in any window: that leaves the VS Code session, and so this window's
+	 * lookups, alive.
+	 */
+	private setCopilotQuotaReading(reading: CreditSnapshot | undefined): void {
+		this.copilotQuotaReading = reading;
+		const isGitHubCom = getGitHubAuthProviderId() === PUBLIC_GITHUB_AUTH_PROVIDER_ID;
+		const stored = isGitHubCom ? reading : undefined;
+		if (!stored && !(this._quotaStored && isGitHubCom)) { return; }
+		this._quotaStored = stored !== undefined;
+		// Taken now, not when the queue gets to it: a removal must not reject a reading from after it.
+		const at = new Date();
+		this._quotaStoreQueue = this._quotaStoreQueue
+			.then(async () => {
+				// A reading taken before the flag was there is older than the removal that follows the flag.
+				if (stored && await this.isSignedOutInAnyWindow()) { return; }
+				await this.storeQuotaReading(stored ?? null, at);
+			})
+			.catch((error) => this.host.warn(`Could not store the Copilot quota reading: ${error}`));
 	}
 
 	/**
@@ -607,15 +688,18 @@ export class GitHubAccountService {
 		});
 	}
 
-	/** Rebuilds the status bar tooltip flyout (and its background color) from the last
-	 *  computed stats so a budget change — e.g. picked up from the Copilot plan quota
+	/** Puts the current quota in the last computed month's cost, then rebuilds the status bar and
+	 *  the open Details panel from it, so a change — e.g. the Copilot plan quota picked up
 	 *  right after GitHub sign-in — is reflected without waiting for the next refresh.
 	 *  No-op until the first stats computation has produced a tooltip to update. */
 	private refreshBudgetDependentUi(): void {
 		const stats = this.host.stats.detailed;
 		if (!stats) { return; }
-		this.host.statusBar.updateStatusBarBackgroundColor(stats);
-		this.host.statusBar.statusBarItem.tooltip = this.host.statusBar.buildTooltipMarkdown(stats);
+		const month = this.host.periodStats.withUntrackedCopilotCost(stats.month);
+		const costChanged = month.estimatedCostCopilot !== stats.month.estimatedCostCopilot;
+		stats.month = month;
+		this.host.statusBar.updateStatusBarAndTooltip(stats);
+		if (costChanged) { this.host.detailsPanel.refreshDetailsPanelCosts(stats); }
 	}
 
 	private logCopilotPlanResult(planResult: { planInfo?: any; statusCode?: number; error?: string }): boolean {
@@ -714,6 +798,7 @@ export class GitHubAccountService {
 		}
 		this.logPlanInfoUserFields(planInfo);
 		this.logQuotaSnapshots(planInfo.quota_snapshots);
+		this.setCopilotQuotaReading(parseQuotaSnapshot(planInfo, new Date()) ?? undefined);
 		this.logLegacyPlanFields(planInfo);
 	}
 

@@ -8,9 +8,8 @@ import { ProgressTracker } from '../progress';
 import type { PeriodStats, ModelUsage } from '../../../src/types';
 import { getModelTier } from '../../../src/tokenEstimation';
 import { shouldOutputJson } from '../commandUtils';
-import { budgetFromDetailedStats, createDetailsPayload, createEmptyDetailsPayload } from './payloads';
-import { computeBudgetStatus, formatBudgetProgress, type BudgetStatus } from '../../../src/budgets';
-import { getBudgetConfig } from '../config';
+import { budgetFromDetailedStats, createDetailsPayload, createNoSessionsDetailsPayload } from './payloads';
+import { formatBudgetProgress, type BudgetStatus } from '../../../src/budgets';
 import { sanitizeForDisplay } from '../../../src/utils/terminalSanitize';
 
 export const usageCommand = new Command('usage')
@@ -26,13 +25,7 @@ export const usageCommand = new Command('usage')
 		progress.done();
 
 		if (files.length === 0) {
-			// Budget is still reported (with zero spend) so scripts see a stable shape.
-			const budget = computeBudgetStatus(getBudgetConfig(), { monthTokens: 0, monthCostUsd: 0 });
-			if (json) {
-				process.stdout.write(JSON.stringify(createEmptyDetailsPayload(new Date(), budget)));
-			} else {
-				console.log(chalk.yellow('⚠️  No session files found.'));
-			}
+			await reportWithoutSessions(json);
 			return;
 		}
 
@@ -64,6 +57,21 @@ export const usageCommand = new Command('usage')
 		console.log(chalk.dim(`Last updated: ${stats.lastUpdated.toLocaleString()}\n`));
 	});
 
+/** No session files: the budget is still reported so scripts see a stable shape, and so is Copilot usage from elsewhere. */
+async function reportWithoutSessions(json: boolean): Promise<void> {
+	const stats = await calculateDetailedStats([]);
+	if (json) {
+		process.stdout.write(JSON.stringify(createNoSessionsDetailsPayload(stats)));
+		return;
+	}
+	console.log(chalk.yellow('⚠️  No session files found.'));
+	if (!stats.month.untrackedCopilotCostUsd) { return; }
+	console.log(chalk.bold('\n📆 This Month'));
+	printCopilotCost(stats.month);
+	console.log();
+	printBudget(budgetFromDetailedStats(stats));
+}
+
 /** Prints the monthly budget state, when a budget is configured. */
 function printBudget(budget: BudgetStatus | null): void {
 	if (!budget) { return; }
@@ -89,6 +97,24 @@ async function calculateStats(files: string[], options: { json?: boolean }) {
 	return stats;
 }
 
+function printCopilotCost(stats: PeriodStats): void {
+	console.log(`  Estimated cost (UBB):  ${chalk.green('$' + (stats.estimatedCostCopilot ?? 0).toFixed(4))}  ${chalk.dim('(Copilot AI Credits)')}`);
+	if (stats.untrackedCopilotCostUsd) {
+		console.log(chalk.dim(`    incl. $${stats.untrackedCopilotCostUsd.toFixed(2)} GitHub counted that is not in this machine's sessions`));
+	}
+}
+
+/** A period without local sessions; Copilot usage GitHub counted elsewhere can still give it a cost. */
+function printPeriodWithoutSessions(stats: PeriodStats | undefined, options: { cost?: boolean }): void {
+	if (options.cost && stats?.estimatedCostCopilot) {
+		console.log(chalk.dim('  No local sessions in this period'));
+		printCopilotCost(stats);
+	} else {
+		console.log(chalk.dim('  No activity in this period'));
+	}
+	console.log();
+}
+
 function printPeriodStats(
 	label: string,
 	emoji: string,
@@ -99,8 +125,7 @@ function printPeriodStats(
 	console.log(chalk.dim('─'.repeat(55)));
 
 	if (!stats || stats.sessions === 0) {
-		console.log(chalk.dim('  No activity in this period'));
-		console.log();
+		printPeriodWithoutSessions(stats, options);
 		return;
 	}
 
@@ -113,7 +138,7 @@ function printPeriodStats(
 	console.log(`  Avg tokens/session:    ${chalk.bold(formatTokens(stats.avgTokensPerSession))}`);
 
 	if (options.cost && (stats.estimatedCostCopilot ?? 0) > 0) {
-		console.log(`  Estimated cost (UBB):  ${chalk.green('$' + (stats.estimatedCostCopilot ?? 0).toFixed(4))}  ${chalk.dim('(Copilot AI Credits)')}`);
+		printCopilotCost(stats);
 	}
 
 	// Model breakdown

@@ -4,8 +4,9 @@
  */
 import * as vscode from 'vscode';
 import type { DayAnomaly } from '../../../src/anomalyDetection';
+import { trackedBillingGroupCosts } from '../../../src/copilotQuotaCost';
 import { aiuToUsd } from '../../../src/hydrafusion';
-import { statusBarCostValues, type StatusBarDisplaySetting, statusBarTokenValues } from '../../../src/statusBarText';
+import { hasNothingToShow, statusBarCostValues, type StatusBarDisplaySetting, statusBarTokenValues } from '../../../src/statusBarText';
 import type { DetailedStats } from '../../../src/types';
 import { toUtcDayKey } from '../../../src/utils/dayKeys';
 import {
@@ -132,8 +133,8 @@ export class StatusBarPresenter {
 	}
 
 	updateStatusBarAndTooltip(detailedStats: DetailedStats): void {
-		const hasNoSessions = detailedStats.today.sessions === 0 && detailedStats.last30Days.sessions === 0;
-		this.setStatusBarText(hasNoSessions ? l10n.t('statusBar.noSessionData') : this.buildStatusBarText(detailedStats));
+		const nothingToShow = hasNothingToShow(detailedStats, this.getStatusBarShowCostSetting(), budgetStatusFromStats(detailedStats)?.kind === 'cost');
+		this.setStatusBarText(nothingToShow ? l10n.t('statusBar.noSessionData') : this.buildStatusBarText(detailedStats));
 		if (this.host.statsLoading.active) { this.showStatusBarSpinner(); }
 		this.statusBarItem.tooltip = this.buildTooltipMarkdown(detailedStats);
 		this.updateStatusBarBackgroundColor(detailedStats);
@@ -234,7 +235,7 @@ export class StatusBarPresenter {
 		tooltip.appendMarkdown(formatProviderCostTable(
 			monthCosts,
 			this.sumBillingGroupCosts(monthCosts),
-			budget > 0 ? this.buildCopilotBudgetGauge(monthCosts['GitHub Copilot'] ?? 0, budget, source) : null,
+			budget > 0 ? this.buildCopilotBudgetGauge(trackedBillingGroupCosts(detailedStats.month)?.['GitHub Copilot'] ?? 0, budget, source) : null,
 			(ratio) => `![](data:image/svg+xml;charset=utf-8,${encodeURIComponent(buildBarSvg(ratio, '#5B9BD5'))})`,
 		));
 	}

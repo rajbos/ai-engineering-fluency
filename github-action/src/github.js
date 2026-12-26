@@ -7,9 +7,11 @@ import { errorDetail, parseJsonBody } from './redact.js';
 import { toLogLine } from './sanitize.js';
 
 const API_BASE = process.env.GITHUB_API_URL || 'https://api.github.com';
+const COMMENTS_PER_PAGE = 100;
+const MAX_COMMENT_PAGES = 100;
 
-async function request(token, method, path, body) {
-	const response = await fetch(`${API_BASE}${path}`, {
+async function request(token, method, path, body, url = `${API_BASE}${path}`) {
+	const response = await fetch(url, {
 		method,
 		headers: {
 			Authorization: `Bearer ${token}`,
@@ -28,16 +30,54 @@ async function request(token, method, path, body) {
 }
 
 /**
- * Find the existing bot comment carrying the marker, so re-runs update it instead of posting a
- * new one (idempotency). Returns null when there is none yet.
+ * The account the token posts as, or null when GitHub does not say. GraphQL `viewer` is used
+ * because REST `GET /user` rejects GITHUB_TOKEN and other app installation tokens.
+ */
+async function getTokenIdentity(token) {
+	try {
+		// The runner sets GITHUB_GRAPHQL_URL; on GitHub Enterprise Server REST is /api/v3, GraphQL /api/graphql.
+		const url = process.env.GITHUB_GRAPHQL_URL || `${API_BASE.replace(/\/v3\/?$/, '')}/graphql`;
+		const result = await request(token, 'POST', '/graphql', { query: '{ viewer { login databaseId } }' }, url);
+		const viewer = result?.data?.viewer;
+		return typeof viewer?.login === 'string' && viewer.login ? { login: viewer.login, id: viewer.databaseId } : null;
+	} catch (err) {
+		console.warn(`[pr-ai-cost] could not look up the account of github-token (${toLogLine(err.message)})`);
+		return null;
+	}
+}
+
+/** Whether `identity` wrote the comment. Both the numeric id and the exact login are unique per account. */
+function isAuthoredBy(comment, identity) {
+	const { id, login } = comment.user ?? {};
+	return (typeof id === 'number' && id === identity.id) || login === identity.login;
+}
+
+/**
+ * Find the action's own comment carrying the marker, so re-runs update it instead of posting a
+ * new one (idempotency). Anyone can write the marker in a comment, so one by another account is
+ * ignored. Returns null when there is none yet, or when the token's account is unknown.
  */
 export async function findMarkerComment(token, owner, repo, prNumber) {
-	const comments = await request(
-		token, 'GET',
-		`/repos/${owner}/${repo}/issues/${prNumber}/comments?per_page=100`,
-	);
-	if (!Array.isArray(comments)) { return null; }
-	return comments.find((c) => typeof c.body === 'string' && c.body.includes(COMMENT_MARKER)) ?? null;
+	let identity;
+	for (let page = 1; page <= MAX_COMMENT_PAGES; page++) {
+		const comments = await request(
+			token, 'GET',
+			`/repos/${owner}/${repo}/issues/${prNumber}/comments?per_page=${COMMENTS_PER_PAGE}&page=${page}`,
+		);
+		if (!Array.isArray(comments)) { return null; }
+		const marked = comments.filter((c) => typeof c?.body === 'string' && c.body.includes(COMMENT_MARKER));
+		if (marked.length > 0 && !identity) {
+			identity = await getTokenIdentity(token);
+			if (!identity) {
+				console.warn('[pr-ai-cost] cannot tell which marker comment is ours; posting a new comment');
+				return null;
+			}
+		}
+		const own = marked.find((c) => isAuthoredBy(c, identity));
+		if (own) { return own; }
+		if (comments.length < COMMENTS_PER_PAGE) { return null; }
+	}
+	return null;
 }
 
 /**

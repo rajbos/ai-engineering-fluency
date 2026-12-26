@@ -1,0 +1,9 @@
+{
+	"repos": ["rajbos/ai-engineering-fluency"],
+	"workflows": [
+		"rajbos/ai-engineering-fluency/.github/workflows/pr-risk-review.yml",
+		"rajbos/ai-engineering-fluency/.github/workflows/mutation-benchmark.yml",
+		"rajbos/ai-engineering-fluency/.github/workflows/skills-eval.yml"
+	],
+	"days": 30
+}

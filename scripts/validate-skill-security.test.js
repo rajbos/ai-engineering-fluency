@@ -71,6 +71,26 @@ test('passes when every script-shipping skill is modelled or exempt', () => {
 	});
 });
 
+test('a skill can be modelled by the SECURITY.md of another skill, which must exist', () => {
+	const by = (skill) => classification({ installed: { status: 'modelled-by', skill } });
+	const skills = {
+		installed: { 'SKILL.md': 'x', 'run.mjs': 'await fetch(url);' },
+		owner: { 'SKILL.md': 'x', 'SECURITY.md': VALID_SECURITY_MD },
+		plain: { 'SKILL.md': 'x' },
+	};
+	withSkillsDir(skills, by('owner'), (dir) => assert.deepEqual(validateSkillSecurity(dir), []));
+	for (const target of ['plain', 'ghost']) {
+		withSkillsDir(skills, by(target), (dir) => {
+			assert.deepEqual(validateSkillSecurity(dir), [`installed: is "modelled-by" ${target}, which has no SECURITY.md`]);
+		});
+	}
+	for (const target of [undefined, '', 'installed', '../owner']) {
+		withSkillsDir(skills, by(target), (dir) => {
+			assert.deepEqual(validateSkillSecurity(dir), ['installed: "modelled-by" entry needs "skill" set to the name of another skill']);
+		});
+	}
+});
+
 test('fails a skill with scripts and neither SECURITY.md nor an entry', () => {
 	withSkillsDir({ bare: { 'SKILL.md': 'x', 'run.ps1': '' } }, classification({}), (dir) => {
 		const errors = validateSkillSecurity(dir);
@@ -113,8 +133,8 @@ test('validateEntry enforces exempt reason, pending issue and status', () => {
 	assert.match(validateEntry('s', { status: 'pending', issue: -3 })[0], /positive integer/);
 	assert.match(validateEntry('s', { status: 'pending', issue: 1.5 })[0], /positive integer/);
 	assert.match(validateEntry('s', { status: 'pending', issue: '12' })[0], /positive integer/);
-	assert.match(validateEntry('s', { status: 'required' })[0], /must be "exempt" or "pending"/);
-	assert.match(validateEntry('s', {})[0], /must be "exempt" or "pending"/);
+	assert.match(validateEntry('s', { status: 'required' })[0], /must be "exempt", "pending" or "modelled-by"/);
+	assert.match(validateEntry('s', {})[0], /must be "exempt", "pending" or "modelled-by"/);
 	assert.match(validateEntry('s', null)[0], /must be an object/);
 	assert.match(validateEntry('s', 'exempt')[0], /must be an object/);
 });

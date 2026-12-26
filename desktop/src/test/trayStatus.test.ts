@@ -54,3 +54,10 @@ test('the tooltip stays within the Windows tray tooltip limit', () => {
     assert.ok(status.tooltip.length <= TRAY_TOOLTIP_MAX_LENGTH, `tooltip is ${status.tooltip.length} chars`);
     assert.ok(status.tooltip.startsWith(`${TRAY_APP_NAME}\nTokens:`), 'the tokens line is kept, the cost line dropped');
 });
+
+test('usage only GitHub reports shows its month cost without sessions, when cost is shown', () => {
+    const remote = stats(period(0, 0), period(0, 0), period(0, 0, 12));
+    assert.match(buildTrayStatus(remote, { ...options, showCost: 'currentMonth' }).menuLabel, /\$12\.00 this month/);
+    assert.equal(buildTrayStatus(remote, options).menuLabel, 'No session data found');
+    assert.equal(buildTrayStatus(remote, { ...options, showCost: 'today' }).menuLabel, 'No session data found');
+});
