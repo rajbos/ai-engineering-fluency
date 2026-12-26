@@ -324,6 +324,8 @@ export class GitHubAccountService {
 			this._accountBudgets = [];
 			this._accountBudgetsRefreshSeq++;
 			this.lookupHealth.reset();
+			// An earlier session may have stored a reading even when this one's lookup never succeeded.
+			this._quotaStored = true;
 			this.clearPreferredAccountBudgetState();
 			this.pushAccountBudgetsToPanels();
 			this.refreshBudgetDependentUi();

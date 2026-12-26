@@ -23,14 +23,17 @@ function makeAccount(sampleData = false) {
 	const month = { estimatedCost: 14, estimatedCostCopilot: 10, billingGroupCosts: { 'GitHub Copilot': 10, Anthropic: 4 } } as unknown as PeriodStats;
 	const detailed = { month } as DetailedStats;
 	const host = {
-		log: () => undefined, warn: () => undefined,
+		log: () => undefined, warn: () => undefined, error: () => undefined,
+		githubActivity: { githubActivityScope: () => undefined },
+		panels: {},
+		usageAnalysisPanel: { _buildCopilotApiBalance: () => null, analysisMessageReplay: { publish: async () => undefined } },
 		stats: { detailed },
 		statusBar: { updateStatusBarAndTooltip: (stats: DetailedStats) => { painted.push(stats.month); } },
 		detailsPanel: { refreshDetailsPanelCosts: () => { detailsRefreshes++; } },
 	} as unknown as GitHubAccountServiceHost;
 	const service = new GitHubAccountService(host, async reading => { stored.push(reading); });
 	(host as unknown as { periodStats: PeriodStatsService }).periodStats = new PeriodStatsService({ github: service, isSampleDataModeActive: () => sampleData } as unknown as PeriodStatsServiceHost);
-	return { internals: service as unknown as AccountInternals, detailed, stored, painted, detailsRefreshes: () => detailsRefreshes };
+	return { service, internals: service as unknown as AccountInternals, detailed, stored, painted, detailsRefreshes: () => detailsRefreshes };
 }
 
 /** The quota resets by UTC month; in the hours the local month differs there is no figure to test. */
@@ -64,6 +67,13 @@ test('an account without a metered quota stores nothing and removes nothing', as
 	await internals._quotaStoreQueue;
 	assert.equal(detailed.month.estimatedCostCopilot, 10);
 	assert.deepEqual(stored, []);
+});
+
+test('signing out removes a reading an earlier session stored, even without a lookup in this one', async () => {
+	const { service, internals, stored } = makeAccount();
+	await service.signOutFromGitHub();
+	await internals._quotaStoreQueue;
+	assert.deepEqual(stored, [null]);
 });
 
 test('sample data does not get the real account\'s usage', () => {
