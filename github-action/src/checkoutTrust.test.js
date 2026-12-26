@@ -22,6 +22,7 @@ function simulate(platform, checkout, PATH, files, links = {}) {
 		env: platform === 'win32' ? { Path: PATH } : { PATH },
 		isExecutable: (file) => files.includes(file),
 		realpath: (file) => links[file] ?? file,
+		listLinks: (dir) => Object.keys(links).filter((link) => link.slice(0, dir.length + 1) === `${dir}/`),
 	});
 }
 
@@ -53,6 +54,18 @@ test('the child process gets the filtered PATH, under the name the runner uses',
 	assert.deepEqual(lookup.childEnv({ Path: 'x', HOME: 'h' }), { HOME: 'h', Path: 'C:\\nodejs' });
 	const posix = simulate('linux', '/w/repo', '.:/w/repo/bin:/usr/bin', []);
 	assert.deepEqual(posix.childEnv({ PATH: 'x', HOME: 'h' }), { HOME: 'h', PATH: '/usr/bin' });
+});
+
+test('a folder outside the checkout is dropped from the child PATH when any name in it links into the checkout', () => {
+	const checkout = '/home/runner/work/repo/repo';
+	for (const name of ['node', 'sh', 'git', 'anything']) {
+		const links = { [`/opt/tools/${name}`]: `${checkout}/${name}`, '/usr/bin/sh': '/usr/bin/dash' };
+		const lookup = simulate('linux', checkout, '/opt/tools:/usr/bin', ['/opt/tools/npx', '/usr/bin/npx'], links);
+		assert.deepEqual(lookup.childEnv({}), { PATH: '/usr/bin' }, name);
+		assert.equal(lookup.find('npx'), '/usr/bin/npx', name);
+	}
+	const unreadable = createLookup({ platform: 'linux', checkout, env: { PATH: '/secret' }, listLinks: () => null });
+	assert.deepEqual(unreadable.childEnv({}), { PATH: '' });
 });
 
 let root;
@@ -123,6 +136,30 @@ test('npx runs from PATH, outside the checkout, in a folder with no npm config t
 	assert.deepEqual(report.files, ['package.json']);
 	assert.equal(report.path, [bin, dirname(process.execPath)].join(delimiter));
 	assert.ok(!existsSync(report.cwd), 'temporary folder removed');
+});
+
+test('npx does not start a node that links into the checkout from a folder outside it', { skip: windowsRunner && 'npx scripts cannot be spawned without a shell on Windows' }, async () => {
+	const linked = join(root, 'linked');
+	mkdirSync(linked);
+	writeFileSync(join(checkout, 'fake-node'), `#!/bin/sh\necho planted node ran > '${marker}'\n`);
+	chmodSync(join(checkout, 'fake-node'), 0o755);
+	symlinkSync(join(checkout, 'fake-node'), join(linked, 'node'));
+	writeScript(join(bin, 'npx'), ["process.stdout.write(JSON.stringify({ items: [], ran: true }));"]);
+	process.env.PATH = [linked, bin, dirname(process.execPath)].join(delimiter);
+	const payload = await runWorkItemsJson({ cliVersion: '0.0.0-test', windowDays: 30 });
+	assert.ok(!existsSync(marker), 'the linked node ran');
+	assert.equal(payload.ran, true, 'npx ran with the installed node');
+});
+
+test('real links and junctions into the checkout are detected on this OS', () => {
+	const tools = join(root, 'tools');
+	const target = join(checkout, 'target');
+	mkdirSync(tools);
+	mkdirSync(target);
+	const PATH = [tools, bin].join(delimiter);
+	assert.equal(createLookup({ env: { PATH }, checkout }).childEnv({}).PATH, PATH);
+	symlinkSync(target, join(tools, 'node'), 'junction');
+	assert.equal(createLookup({ env: { PATH }, checkout }).childEnv({}).PATH, bin);
 });
 
 test('the npx folder is never created inside the checkout, even through a link', () => {

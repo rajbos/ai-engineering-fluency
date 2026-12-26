@@ -254,11 +254,11 @@ async function upsertPrComment(token, owner, repo, prNumber, body) {
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join as join2 } from "node:path";
 
 // src/trustedExecutable.js
-import { accessSync, constants, realpathSync, statSync } from "node:fs";
-import { posix, win32 } from "node:path";
+import { accessSync, constants, readdirSync, realpathSync, statSync } from "node:fs";
+import { join, posix, win32 } from "node:path";
 function isExecutableFile(candidate) {
   try {
     if (!statSync(candidate).isFile()) {
@@ -279,10 +279,17 @@ function realPath(path) {
     return path;
   }
 }
+function linksIn(dir) {
+  try {
+    return readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isSymbolicLink()).map((entry) => join(dir, entry.name));
+  } catch {
+    return null;
+  }
+}
 function checkoutDir(env = process.env) {
   return env.GITHUB_WORKSPACE || process.cwd();
 }
-function createLookup({ env = process.env, checkout = checkoutDir(env), platform = process.platform, isExecutable = isExecutableFile, realpath = realPath } = {}) {
+function createLookup({ env = process.env, checkout = checkoutDir(env), platform = process.platform, isExecutable = isExecutableFile, realpath = realPath, listLinks = linksIn } = {}) {
   const windows = platform === "win32";
   const path = windows ? win32 : posix;
   const roots = [checkout, realpath(checkout)];
@@ -290,9 +297,20 @@ function createLookup({ env = process.env, checkout = checkoutDir(env), platform
     const relative = path.relative(root, p);
     return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
   }));
+  const isTrustedDir = (dir) => {
+    if (inCheckout(dir)) {
+      return false;
+    }
+    const links = listLinks(dir);
+    const planted = links?.find(inCheckout);
+    if (planted) {
+      console.warn(`[pr-ai-cost] ignoring a PATH folder with a link into the checkout: ${toLogLine(planted)}`);
+    }
+    return links !== null && !planted;
+  };
   const isPathKey = (key) => windows ? key.toUpperCase() === "PATH" : key === "PATH";
   const pathKey = Object.keys(env).find(isPathKey);
-  const pathDirs = (env[pathKey] ?? (windows ? "" : "/usr/bin:/bin")).split(path.delimiter).map((entry) => windows ? entry.replace(/"/g, "") : entry).filter((entry) => windows ? /^(?:[a-z]:[\\/]|\\\\)/i.test(entry) : entry.startsWith("/")).filter((entry) => !inCheckout(entry));
+  const pathDirs = (env[pathKey] ?? (windows ? "" : "/usr/bin:/bin")).split(path.delimiter).map((entry) => windows ? entry.replace(/"/g, "") : entry).filter((entry) => windows ? /^(?:[a-z]:[\\/]|\\\\)/i.test(entry) : entry.startsWith("/")).filter(isTrustedDir);
   return {
     inCheckout,
     /** The absolute path of an installed tool; throws when it is not on the trusted PATH. */
@@ -300,12 +318,12 @@ function createLookup({ env = process.env, checkout = checkoutDir(env), platform
       const names = windows && !path.extname(name) ? [`${name}.com`, `${name}.exe`] : [name];
       for (const dir of pathDirs) {
         for (const candidate of names.map((n) => path.join(dir, n))) {
-          if (isExecutable(candidate) && !inCheckout(candidate)) {
+          if (isExecutable(candidate)) {
             return candidate;
           }
         }
       }
-      throw new Error(`${name} was not found on PATH (the checkout is not searched)`);
+      throw new Error(`${name} was not found on PATH (the checkout and folders that link into it are not searched)`);
     },
     /** A copy of `source` whose PATH holds only the trusted folders. */
     childEnv(source) {
@@ -333,8 +351,8 @@ function createNpxDir(lookup, bases = [process.env.RUNNER_TEMP, tmpdir()]) {
   if (!base) {
     throw new Error("no temporary folder outside the checkout");
   }
-  const dir = mkdtempSync(join(base, "pr-ai-cost-npx-"));
-  writeFileSync(join(dir, "package.json"), '{"private":true}\n');
+  const dir = mkdtempSync(join2(base, "pr-ai-cost-npx-"));
+  writeFileSync(join2(dir, "package.json"), '{"private":true}\n');
   return dir;
 }
 function spawnNpx(args) {
