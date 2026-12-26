@@ -238,10 +238,14 @@ first use), stored in the `admin_bindings` table:
   `UPDATE users SET is_admin = 1 WHERE github_login = 'alice';`. The `admin_from_env`
   column records which kind each admin is. A manual grant lasts only while neither variable
   names anyone.
-- **Upgrading** from a version without bindings: at startup, each listed login whose
-  existing user already holds the admin role is bound to that user's ID, so current admins
-  are neither demoted nor left open to a first-come claim. A listed login whose user is not
-  yet admin is claimed on that user's next sign-in, not at startup.
+- **Upgrading** an older database: before you upgrade, check that `ADMIN_GITHUB_LOGINS` or
+  `ADMIN_GITHUB_IDS` names your admins. The first start upgrades the database once. If
+  neither variable names anyone, every existing admin loses the role, admins set by hand
+  included; the log names them, and setting either variable, restarting and signing in
+  again restores access. Otherwise the configuration decides. A listed login whose existing
+  user already holds the admin role is bound to that user's ID, so that admin is neither
+  demoted nor left open to a first-come claim. A listed login whose user is not yet admin is
+  claimed on that user's next sign-in, not at startup.
 - `ADMIN_GITHUB_IDS` is optional, for operators who prefer to pin admins by ID up front
   (find yours with `gh api user --jq .id`).
 
@@ -527,7 +531,7 @@ and `"moduleResolution": "Node16"` to resolve Hono's ESM exports.
 | `createApp({ healthExtra })` | Merge extra fields into `/health`. |
 | `createApp({ navExtra })` | Add links to the built-in page headers, so a page you mount through `extend` is reachable from the UI instead of by URL only. Scoped to that app. Labels are escaped, and an href that is not same-origin once the URL is parsed is dropped. |
 | `createApp({ mountApi, mountDashboard })` | Opt out of the built-in route groups. |
-| `registerSchemaExtension(name, fn)` | Add tables/indexes/migrations. Call before the first `getDb()`. |
+| `registerSchemaExtension(name, fn)` | Add tables/indexes/migrations. Call before the first `getDb()`. The core tables, including `core_schema_version`, belong to this package, so do not write to them. The core does not use `PRAGMA user_version`, so you can keep your own version there. |
 | `requireBearerAuth` | Authenticate with the same upload token as `/api/upload` (or a GitHub token when `ALLOW_GITHUB_TOKEN_UPLOADS=true`), so your rows share the same `user_id`. Sets `user` and `authKind` (`'upload-token'` or `'github-token'`) on the context; upload tokens are upload-scoped, so do not let them authorize admin actions. `validateGitHubToken` checks a GitHub token directly and ignores the flag. |
 | `getTeamInsights(viewerId, days)`, `parseTeamDays(raw)` | Reuse the safe Team Insights projection and supported-period parsing. Derive `viewerId` only from server-authenticated identity, never request/query input. |
 | `TeamInsights`, `TeamMember`, `UsageCohort` | Public TypeScript types for the identity-free projection. |
@@ -634,6 +638,10 @@ admin_bindings (
   login,       -- lowercased ADMIN_GITHUB_LOGINS entry (primary key)
   github_id,   -- numeric GitHub user ID that first signed in with it
   bound_at
+)
+
+core_schema_version (
+  id, version   -- one row: which one-time core upgrades have run
 )
 
 usage_uploads (

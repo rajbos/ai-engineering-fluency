@@ -390,6 +390,7 @@ export function getDb(): DatabaseSync {
 			// getDb() itself; with `_db` still unset that would re-enter this branch and
 			// open a second handle to the same file (recursing until it blows up).
 			_db = db;
+			upgradeCoreData(db); // writes audit rows through getDb(), so it needs the handle too
 			runSchemaExtensions(db);
 		} catch (err) {
 			// Roll back the publish so a failed extension does not leave a half-built
@@ -622,86 +623,59 @@ function initSchema(db: DatabaseSync): void {
 
 	// Whether is_admin came from ADMIN_GITHUB_LOGINS / ADMIN_GITHUB_IDS (1) or was set by hand
 	// in SQLite (0), so emptying that configuration revokes exactly what it granted.
-	// One transaction: the column's presence is what marks the backfill as done.
 	if (!userCols.some(c => c.name === 'admin_from_env')) {
-		db.exec('BEGIN IMMEDIATE');
-		try {
-			db.exec('ALTER TABLE users ADD COLUMN admin_from_env INTEGER NOT NULL DEFAULT 0');
-			markExistingEnvAdmins(db);
-			db.exec('COMMIT');
-		} catch (err) {
-			try { db.exec('ROLLBACK'); } catch { /* SQLite already rolled back; keep the first error */ }
-			throw err;
-		}
+		db.exec('ALTER TABLE users ADD COLUMN admin_from_env INTEGER NOT NULL DEFAULT 0');
 	}
+
+	// Which one-time core upgrades have run (see `upgradeCoreData`). A table of its own rather
+	// than PRAGMA user_version, which a downstream schema extension may use for its own versions.
+	db.exec(`
+		CREATE TABLE IF NOT EXISTS core_schema_version (
+			id      INTEGER PRIMARY KEY CHECK (id = 1),
+			version INTEGER NOT NULL
+		);
+	`);
+}
+
+const CORE_SCHEMA_VERSION = 1;
+
+function getCoreSchemaVersion(db: DatabaseSync): number {
+	const row = db.prepare('SELECT version FROM core_schema_version WHERE id = 1').get() as unknown as { version: number } | undefined;
+	return row?.version ?? 0;
 }
 
 /**
- * Migration: recognise admins the env configuration granted before `admin_from_env` existed.
- * The latest audited change of their role decides; a login binding counts only when there is
- * none. Admins with neither trace count as set by hand.
+ * One-time data upgrades, run by `getDb()` before anything else can use the database, so they
+ * also happen for embedders that never call `syncAdminLogins`. The version is recorded in the
+ * same transaction as the changes: an interrupted upgrade is retried at the next open.
+ *
+ * Version 1: older databases do not record whether the configuration or an operator granted
+ * an admin role, so every existing admin is treated as granted by the configuration. The
+ * normal sync then keeps those it names, or nobody when it names no one.
  */
-function markExistingEnvAdmins(db: DatabaseSync): void {
-	const { byId, byLogin } = replayEnvRoleAudit(db);
-	const bound = new Set((db.prepare('SELECT github_id FROM admin_bindings').all() as unknown as { github_id: number }[]).map(r => r.github_id));
-	const admins = db.prepare('SELECT github_id, github_login FROM users WHERE is_admin = 1')
-		.all() as unknown as Pick<UserRow, 'github_id' | 'github_login'>[];
-	const mark = db.prepare('UPDATE users SET admin_from_env = 1 WHERE github_id = ?');
-	for (const { github_id, github_login } of admins) {
-		const changes = [byId.get(github_id), byLogin.get(github_login.toLowerCase())].filter(c => c !== undefined);
-		const latest = changes.sort((x, y) => y.seq - x.seq)[0];
-		if (latest ? latest.granted : bound.has(github_id)) { mark.run(github_id); }
-	}
-}
-
-interface EnvRoleChange { seq: number; granted: boolean }
-
-/**
- * Latest role change made by the env configuration, per GitHub ID where the audit trail shows
- * which account it was about, else per lowercased login. Role rows carry only the login of
- * that moment, which may since have been renamed or taken over by another account, so the ID
- * comes from the binding rows, or from the mismatch row a sign-in writes just before its own.
- */
-function replayEnvRoleAudit(db: DatabaseSync): { byId: Map<number, EnvRoleChange>; byLogin: Map<string, EnvRoleChange> } {
-	const rows = db.prepare(`
-		SELECT id AS seq, action,
-			LOWER(COALESCE(json_extract(detail_json, '$.to_login'), json_extract(detail_json, '$.login'))) AS login,
-			COALESCE(json_extract(detail_json, '$.presented_github_id'), json_extract(detail_json, '$.github_id')) AS github_id
-		FROM audit_log
-		WHERE actor = ? AND json_valid(detail_json) AND (action LIKE 'admin-role.%' OR action LIKE 'admin-binding.%')
-		ORDER BY id
-	`).all(ADMIN_ENV_ACTOR) as unknown as { seq: number; action: string; login: string; github_id: number | null }[];
-	const byId = new Map<number, EnvRoleChange>();
-	const byLogin = new Map<string, EnvRoleChange>();
-	const holders = new Map<string, { github_id: number; bound: boolean }>();
-	let previous: typeof rows[number] | undefined;
-	for (const row of rows) {
-		const { seq, action, login, github_id } = row;
-		if (action === 'admin-binding.bind' || action === 'admin-binding.move') {
-			// Binding a listed login entitles the account, with no grant row if it was admin already.
-			holders.set(login, { github_id: github_id!, bound: true });
-			byId.set(github_id!, { seq, granted: true });
-		} else if (action === 'admin-binding.remove') {
-			holders.set(login, { github_id: github_id!, bound: false }); // its revoke row follows
-		} else if (action === 'admin-role.grant' || action === 'admin-role.revoke') {
-			const granted = action === 'admin-role.grant';
-			const holder = holders.get(login);
-			let subject: number | null | undefined;
-			if (previous?.action === 'admin-role.binding-mismatch' && previous.login === login) {
-				subject = previous.github_id;
-			} else if (holder && (holder.bound || !granted)) {
-				subject = holder.github_id;
-			}
-			if (typeof subject === 'number') {
-				byId.set(subject, { seq, granted });
-			} else {
-				holders.delete(login); // a pinned ID, not the account the login was once bound to
-				byLogin.set(login, { seq, granted });
-			}
+function upgradeCoreData(db: DatabaseSync): void {
+	if (getCoreSchemaVersion(db) >= CORE_SCHEMA_VERSION) return;
+	let result: AdminSyncResult | undefined;
+	db.exec('BEGIN IMMEDIATE');
+	try {
+		// Checked again under the write lock: another process may have upgraded meanwhile.
+		if (getCoreSchemaVersion(db) < CORE_SCHEMA_VERSION) {
+			db.exec('UPDATE users SET admin_from_env = 1 WHERE is_admin = 1');
+			result = applyAdminConfiguration(db);
+			db.prepare('INSERT INTO core_schema_version (id, version) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET version = excluded.version')
+				.run(CORE_SCHEMA_VERSION);
 		}
-		previous = row;
+		db.exec('COMMIT');
+	} catch (err) {
+		try { db.exec('ROLLBACK'); } catch { /* SQLite already rolled back; keep the first error */ }
+		throw err;
 	}
-	return { byId, byLogin };
+	if (result && !result.configured && result.revoked.length > 0) {
+		console.warn(
+			`[db] SECURITY: database upgraded with no admins configured, so all existing admins lost the role: ${result.revoked.join(', ')}. `
+			+ 'To restore access, set ADMIN_GITHUB_LOGINS or ADMIN_GITHUB_IDS, restart and sign in again.',
+		);
+	}
 }
 
 export type SchemaExtension = (db: DatabaseSync) => void;
@@ -714,6 +688,9 @@ const _schemaExtensions = new Map<string, SchemaExtension>();
  * Downstream tables live alongside the core ones instead of widening `usage_uploads`, so
  * core migrations and downstream migrations stay independent. Join downstream rows onto
  * core rows on `(user_id, dataset_id, day, workspace_id, machine_id)` at read time.
+ *
+ * The core tables, `core_schema_version` included, belong to this package. `PRAGMA user_version`
+ * is not used by the core, so an extension may keep its own version there.
  *
  * Call this before the first `getDb()`. If the database is already open the extension is
  * applied immediately. Registering the same `name` twice is a no-op.
@@ -900,44 +877,51 @@ function desiredAdminState(
  * access; admins set by hand in SQLite keep their role.
  */
 export function syncAdminLogins(): void {
+	const { configured, revoked, kept } = applyAdminConfiguration(getDb());
+	if (configured) {
+		console.log(`[db] Admin sync from ADMIN_GITHUB_LOGINS: ${getAdminLoginsFromEnv().join(', ') || '(none)'}; ADMIN_GITHUB_IDS: ${getAdminIdsFromEnv().join(', ') || '(none)'}`);
+	} else if (revoked.length > 0 || kept > 0) {
+		console.warn(
+			`[db] No admins configured (ADMIN_GITHUB_LOGINS / ADMIN_GITHUB_IDS): revoked ${revoked.length} admin(s) `
+			+ `granted by that configuration, kept ${kept} set manually in the database`,
+		);
+	}
+}
+
+interface AdminSyncResult {
+	/** Whether the configuration names anyone. */
+	configured: boolean;
+	/** Logins that lost the role. */
+	revoked: string[];
+	/** Number of admins that kept it. */
+	kept: number;
+}
+
+function applyAdminConfiguration(db: DatabaseSync): AdminSyncResult {
 	const logins = getAdminLoginsFromEnv();
 	const ids = getAdminIdsFromEnv();
-	const configured = logins.length > 0 || ids.length > 0;
-	const db = getDb();
-	const before = adminLoginSet(db);
 	reconcileUnlistedBindings(db, logins);
 	bindExistingAdmins(db, logins);
 	const users = db.prepare('SELECT github_id, github_login, is_admin, admin_from_env FROM users')
 		.all() as unknown as (Pick<UserRow, 'github_id' | 'github_login'> & AdminState)[];
 	const setAdmin = db.prepare('UPDATE users SET is_admin = ?, admin_from_env = ? WHERE github_id = ?');
+	const revoked: string[] = [];
+	let kept = 0;
 	for (const u of users) {
 		const want = desiredAdminState(db, u, logins, ids);
 		if (u.is_admin !== want.is_admin || u.admin_from_env !== want.admin_from_env) {
 			setAdmin.run(want.is_admin, want.admin_from_env, u.github_id);
 		}
-	}
-	const after = adminLoginSet(db);
-	for (const login of after) {
-		if (!before.has(login)) { logAudit(ADMIN_ENV_ACTOR, 'admin-role.grant', { login }); }
-	}
-	for (const login of before) {
-		if (!after.has(login)) { logAudit(ADMIN_ENV_ACTOR, 'admin-role.revoke', { login }); }
-	}
-	if (!configured) {
-		if (before.size > 0) {
-			console.warn(
-				`[db] No admins configured (ADMIN_GITHUB_LOGINS / ADMIN_GITHUB_IDS): revoked ${before.size - after.size} admin(s) `
-				+ `granted by that configuration, kept ${after.size} set manually in the database`,
-			);
+		if (u.is_admin === 1 && want.is_admin === 1) {
+			kept++;
+		} else if (want.is_admin === 1) {
+			logAudit(ADMIN_ENV_ACTOR, 'admin-role.grant', { login: u.github_login });
+		} else if (u.is_admin === 1) {
+			revoked.push(u.github_login);
+			logAudit(ADMIN_ENV_ACTOR, 'admin-role.revoke', { login: u.github_login });
 		}
-		return;
 	}
-	console.log(`[db] Admin sync from ADMIN_GITHUB_LOGINS: ${logins.join(', ') || '(none)'}; ADMIN_GITHUB_IDS: ${ids.join(', ') || '(none)'}`);
-}
-
-function adminLoginSet(db: DatabaseSync): Set<string> {
-	const rows = db.prepare('SELECT github_login FROM users WHERE is_admin = 1').all() as unknown as { github_login: string }[];
-	return new Set(rows.map(r => r.github_login));
+	return { configured: logins.length > 0 || ids.length > 0, revoked, kept };
 }
 
 /**

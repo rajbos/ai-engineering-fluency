@@ -276,7 +276,7 @@ Decision: the sharing server keeps an append-only `audit_log` table in its SQLit
 | `team-budget.upsert` | `POST /admin/team-budget` (admin form) | admin login | month, kind, limit, thresholds |
 | `team-budget.delete` | `POST /admin/team-budget/clear` (admin form) | admin login | month, kind, rows removed |
 | `digest.manual-send` | `POST /admin/digest/send` (admin form), success or failure | admin login | period, ok, attempts, HTTP status |
-| `admin-role.grant` / `admin-role.revoke` | `ADMIN_GITHUB_LOGINS` / `ADMIN_GITHUB_IDS` changes (emptying them included) or a bound admin's rename, applied at startup or on sign-in | `env:ADMIN_GITHUB_LOGINS` | affected login |
+| `admin-role.grant` / `admin-role.revoke` | `ADMIN_GITHUB_LOGINS` / `ADMIN_GITHUB_IDS` changes (emptying them included) or a bound admin's rename, applied at startup or on sign-in; also the one-time upgrade of an older database | `env:ADMIN_GITHUB_LOGINS` | affected login |
 | `admin-binding.bind` | a listed login's first sign-in, or startup migration of an existing admin | `env:ADMIN_GITHUB_LOGINS` | login, GitHub user ID, source (`first-sign-in` / `existing-admin`) |
 | `admin-binding.move` / `admin-binding.remove` | startup, for a binding whose login is no longer listed (moved when the bound account now carries a newly listed login) | `env:ADMIN_GITHUB_LOGINS` | login(s), GitHub user ID |
 | `admin-role.binding-mismatch` | sign-in with a listed login by a different GitHub user ID than the one bound to it; admin refused | `env:ADMIN_GITHUB_LOGINS` | login, bound and presented GitHub user IDs |

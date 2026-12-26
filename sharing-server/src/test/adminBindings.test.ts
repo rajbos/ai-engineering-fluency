@@ -10,7 +10,7 @@
  *  - removing a login revokes and unbinds; re-adding re-binds on the next sign-in
  *  - a renamed admin loses the role until the new login is listed; the binding then moves
  *  - emptying or unsetting the whole configuration revokes what it granted, and only that
- *  - upgrading a database without `admin_from_env` tells configured admins from manual ones
+ *  - upgrading an older database: the configuration decides, and an empty one keeps no admin
  *  - ADMIN_GITHUB_IDS pins admins by ID without a binding
  *  - upgrade migration binds existing admins instead of demoting or re-opening them
  *  - /admin shows the bindings; a non-admin still cannot reach it
@@ -280,162 +280,6 @@ describe('admin login bindings (trust on first use)', () => {
 		assert.ok(warnings.some(w => w.includes('revoked 1') && w.includes('kept 1')));
 	});
 
-	test('upgrade: an admin left behind by an already emptied configuration is revoked, a manual one kept', () => {
-		upsertUser(970001, 'bind-alice', null, null);
-		upsertUser(970010, 'bind-pinned', null, null);
-		upsertUser(970011, 'bind-regranted', null, null);
-		upsertUser(970002, 'bind-bob', null, null);
-		closeDb();
-
-		// Rewind the file to the schema before `admin_from_env`, as the previous version left it.
-		const old = new DatabaseSync(join(dataDir, 'sharing.db'));
-		old.exec(`
-			ALTER TABLE users DROP COLUMN admin_from_env;
-			UPDATE users SET is_admin = 1;
-			INSERT INTO admin_bindings (login, github_id) VALUES ('bind-alice', 970001);
-		`);
-		const log = old.prepare('INSERT INTO audit_log (actor, action, detail_json) VALUES (?, ?, ?)');
-		log.run(ADMIN_ENV_ACTOR, 'admin-role.grant', JSON.stringify({ login: 'bind-pinned' }));
-		// Revoked by the configuration, then granted by hand: the last audited change is a revoke.
-		log.run(ADMIN_ENV_ACTOR, 'admin-role.grant', JSON.stringify({ login: 'bind-regranted' }));
-		log.run(ADMIN_ENV_ACTOR, 'admin-role.revoke', JSON.stringify({ login: 'bind-regranted' }));
-		old.close();
-
-		captureWarnings(() => syncAdminLogins());
-		assert.equal(isAdmin(970001), false, 'granted through a login binding');
-		assert.equal(isAdmin(970010), false, 'granted through a pinned ID');
-		assert.equal(isAdmin(970011), true, 'granted by hand after a revoke');
-		assert.equal(isAdmin(970002), true, 'granted by hand');
-	});
-
-	/**
-	 * Rewinds the open database to the schema before `admin_from_env`, lets `edit` change it the
-	 * way an operator would while nobody is configured, then upgrades it with an empty config.
-	 * The audit rows and bindings come from the real functions, which write what 0.5.1 wrote.
-	 */
-	function upgradeAfter(edit: (old: DatabaseSync) => void): void {
-		delete process.env.ADMIN_GITHUB_LOGINS;
-		delete process.env.ADMIN_GITHUB_IDS;
-		closeDb();
-		const old = new DatabaseSync(join(dataDir, 'sharing.db'));
-		old.exec('ALTER TABLE users DROP COLUMN admin_from_env');
-		edit(old);
-		old.close();
-		captureWarnings(() => syncAdminLogins());
-	}
-	const grantByHand = (old: DatabaseSync, id: number) => old.prepare('UPDATE users SET is_admin = 1 WHERE github_id = ?').run(id);
-	const setLogin = (old: DatabaseSync, id: number, login: string) => old.prepare('UPDATE users SET github_login = ? WHERE github_id = ?').run(login, id);
-
-	test('upgrade: a migration interrupted during the backfill is retried', () => {
-		process.env.ADMIN_GITHUB_LOGINS = 'bind-alice';
-		upsertUser(970001, 'bind-alice', null, null);
-		assert.throws(
-			() => upgradeAfter(old => old.exec("CREATE TRIGGER interrupt BEFORE UPDATE ON users BEGIN SELECT RAISE(ABORT, 'interrupted'); END")),
-			/interrupted/,
-		);
-		const db = new DatabaseSync(join(dataDir, 'sharing.db'));
-		const columns = db.prepare('PRAGMA table_info(users)').all() as unknown as { name: string }[];
-		db.exec('DROP TRIGGER interrupt');
-		db.close();
-		captureWarnings(() => syncAdminLogins());
-		assert.equal(isAdmin(970001), false, 'the retry still recognises the configured admin');
-		assert.ok(!columns.some(c => c.name === 'admin_from_env'), 'the column is not left behind without its backfill');
-	});
-
-	test('upgrade: a pinned admin whose login only changed case is revoked', () => {
-		process.env.ADMIN_GITHUB_IDS = '970010';
-		upsertUser(970010, 'bind-pinned', null, null);
-		upsertUser(970010, 'Bind-Pinned', null, null);
-		assert.deepEqual(audit('admin-role.grant'), [{ login: 'bind-pinned' }]);
-		upgradeAfter(() => {});
-		assert.equal(isAdmin(970010), false);
-	});
-
-	test('upgrade: a revoke under another case of the login still precedes a manual grant', () => {
-		process.env.ADMIN_GITHUB_IDS = '970010,970011';
-		upsertUser(970010, 'Bind-Pinned', null, null);
-		upsertUser(970010, 'bind-pinned', null, null);
-		process.env.ADMIN_GITHUB_IDS = '970011';
-		syncAdminLogins();
-		assert.deepEqual(audit('admin-role.revoke'), [{ login: 'bind-pinned' }]);
-		upgradeAfter(old => { setLogin(old, 970010, 'Bind-Pinned'); grantByHand(old, 970010); });
-		assert.equal(isAdmin(970010), true);
-	});
-
-	test('upgrade: a revoke after a rename outweighs the binding left on the old login', () => {
-		process.env.ADMIN_GITHUB_LOGINS = 'bind-alice';
-		upsertUser(970001, 'bind-alice', null, null);
-		upsertUser(970001, 'bind-alice-renamed', null, null);
-		assert.equal(isAdmin(970001), false);
-		assert.equal(bindingFor('bind-alice'), 970001);
-		upgradeAfter(old => grantByHand(old, 970001));
-		assert.equal(isAdmin(970001), true);
-	});
-
-	test('upgrade: a configured admin who renamed afterwards is still recognised', () => {
-		process.env.ADMIN_GITHUB_LOGINS = 'bind-alice';
-		upsertUser(970001, 'bind-alice', null, null);
-		upgradeAfter(old => setLogin(old, 970001, 'bind-alice-renamed'));
-		assert.equal(isAdmin(970001), false);
-	});
-
-	test('upgrade: a revoke under the old login holds after a later rename', () => {
-		process.env.ADMIN_GITHUB_LOGINS = 'bind-alice,bind-bob';
-		upsertUser(970001, 'bind-alice', null, null);
-		process.env.ADMIN_GITHUB_LOGINS = 'bind-bob';
-		syncAdminLogins();
-		assert.deepEqual(audit('admin-role.revoke'), [{ login: 'bind-alice' }]);
-		upgradeAfter(old => { setLogin(old, 970001, 'bind-alice-renamed'); grantByHand(old, 970001); });
-		assert.equal(isAdmin(970001), true);
-	});
-
-	test('upgrade: an account that took over a login does not inherit its audited grant', () => {
-		process.env.ADMIN_GITHUB_LOGINS = 'bind-alice';
-		upsertUser(970001, 'bind-alice', null, null);
-		upsertUser(970001, 'bind-alice-renamed', null, null);
-		captureWarnings(() => upsertUser(970099, 'bind-alice', null, null));
-		upgradeAfter(old => grantByHand(old, 970099));
-		assert.equal(isAdmin(970099), true, 'granted by hand');
-		assert.equal(isAdmin(970001), false);
-	});
-
-	test('upgrade: a pinned admin carrying a login bound to someone else is revoked', () => {
-		process.env.ADMIN_GITHUB_LOGINS = 'bind-alice';
-		process.env.ADMIN_GITHUB_IDS = '970010';
-		upsertUser(970001, 'bind-alice', null, null);
-		captureWarnings(() => upsertUser(970010, 'bind-alice', null, null));
-		assert.equal(isAdmin(970010), true);
-		upgradeAfter(() => {});
-		assert.equal(isAdmin(970010), false);
-	});
-
-	test('upgrade: a pinned admin carrying a login once bound to someone else is revoked', () => {
-		process.env.ADMIN_GITHUB_LOGINS = 'bind-alice';
-		upsertUser(970001, 'bind-alice', null, null);
-		delete process.env.ADMIN_GITHUB_LOGINS;
-		process.env.ADMIN_GITHUB_IDS = '970010';
-		syncAdminLogins();
-		upsertUser(970001, 'bind-alice-renamed', null, null);
-		upsertUser(970010, 'bind-alice', null, null);
-		upgradeAfter(old => grantByHand(old, 970001));
-		assert.equal(isAdmin(970010), false, 'granted by the pin');
-		assert.equal(isAdmin(970001), true, 'revoked by the configuration, then granted by hand');
-	});
-
-	test('upgrade: a manual admin the configuration adopted later is revoked', () => {
-		process.env.ADMIN_GITHUB_LOGINS = 'bind-alice,bind-bob';
-		upsertUser(970001, 'bind-alice', null, null);
-		process.env.ADMIN_GITHUB_LOGINS = 'bind-bob';
-		syncAdminLogins();
-		// Granted by hand, then listed again: the startup sync binds it and audits no new grant.
-		getDb().prepare('UPDATE users SET is_admin = 1 WHERE github_id = 970001').run();
-		process.env.ADMIN_GITHUB_LOGINS = 'bind-alice';
-		syncAdminLogins();
-		assert.equal(audit('admin-role.grant').length, 1);
-		upgradeAfter(() => {});
-		assert.equal(isAdmin(970001), false);
-	});
-
 	test('no ADMIN_GITHUB_LOGINS / ADMIN_GITHUB_IDS: nothing is bound, granted or revoked', () => {
 		upsertUser(970001, 'bind-alice', null, null);
 		getDb().prepare('UPDATE users SET is_admin = 1 WHERE github_id = 970001').run();
@@ -444,6 +288,154 @@ describe('admin login bindings (trust on first use)', () => {
 		assert.equal(isAdmin(970001), true);
 		assert.equal(getAdminBindings().length, 0);
 		assert.equal(getRecentAuditLog(10).length, 0);
+	});
+});
+
+describe('upgrading an older database', () => {
+	const dbPath = () => join(dataDir, 'sharing.db');
+	const isAdminNow = () => (getDb().prepare('SELECT github_login FROM users WHERE is_admin = 1 ORDER BY github_login').all() as unknown as { github_login: string }[])
+		.map(u => u.github_login);
+	const recordedVersion = () => (getDb().prepare('SELECT version FROM core_schema_version').get() as unknown as { version: number } | undefined)?.version;
+	const grantByHand = (id: number) => getDb().prepare('UPDATE users SET is_admin = 1 WHERE github_id = ?').run(id);
+
+	/** Edits the closed database file, as something other than this version of the server. */
+	function editFile(sql: string): void {
+		closeDb();
+		const db = new DatabaseSync(dbPath());
+		try { db.exec(sql); } finally { db.close(); }
+	}
+
+	/** Alice (bound), Pinned (audited) and Bob (no trace) are admins, Carol is not. */
+	function seedOldDatabase(alsoDrop: string): void {
+		reset();
+		for (const [id, login] of [[970001, 'up-alice'], [970010, 'up-pinned'], [970002, 'up-bob'], [970003, 'up-carol']] as const) {
+			upsertUser(id, login, null, null);
+		}
+		editFile(`
+			UPDATE users SET is_admin = 1 WHERE github_id <> 970003;
+			INSERT INTO admin_bindings (login, github_id) VALUES ('up-alice', 970001);
+			INSERT INTO audit_log (actor, action, detail_json) VALUES ('${ADMIN_ENV_ACTOR}', 'admin-role.grant', '{"login":"up-pinned"}');
+			DROP TABLE IF EXISTS core_schema_version;
+			${alsoDrop}
+		`);
+	}
+
+	for (const [name, alsoDrop] of [
+		['without admin_from_env', 'ALTER TABLE users DROP COLUMN admin_from_env;'],
+		// What an earlier commit of this change left behind: the column, but no recorded version.
+		['with admin_from_env but no version', 'UPDATE users SET admin_from_env = 1 WHERE github_id = 970001;'],
+	] as const) {
+		test(`${name}, nobody configured: opening it revokes every admin, once`, () => {
+			seedOldDatabase(alsoDrop);
+			// Only opened, never synced: an embedder may not call syncAdminLogins.
+			const { warnings } = captureWarnings(() => getDb());
+			assert.deepEqual(isAdminNow(), []);
+			assert.equal(getAdminBindings().length, 0);
+			assert.deepEqual(audit('admin-role.revoke').map(r => r.login).sort(), ['up-alice', 'up-bob', 'up-pinned']);
+			assert.equal(warnings.length, 1);
+			for (const text of ['up-alice', 'up-bob', 'up-pinned', 'ADMIN_GITHUB_LOGINS', 'ADMIN_GITHUB_IDS', 'restart']) {
+				assert.ok(warnings[0].includes(text), `the warning names ${text}`);
+			}
+			assert.ok(!warnings[0].includes('up-carol'));
+			assert.equal(recordedVersion(), 1);
+
+			// A role set by hand from here on survives restarts and sign-ins, with nothing repeated.
+			grantByHand(970002);
+			closeDb();
+			const again = captureWarnings(() => { getDb(); syncAdminLogins(); upsertUser(970002, 'up-bob', null, null); });
+			assert.deepEqual(isAdminNow(), ['up-bob']);
+			assert.equal(audit('admin-role.revoke').length, 3);
+			assert.ok(!again.warnings.some(w => w.includes('upgraded')));
+		});
+
+		test(`${name}, admins configured: the configuration decides`, () => {
+			seedOldDatabase(alsoDrop);
+			process.env.ADMIN_GITHUB_LOGINS = 'up-alice';
+			process.env.ADMIN_GITHUB_IDS = '970010';
+			const { warnings } = captureWarnings(() => getDb());
+			assert.deepEqual(isAdminNow(), ['up-alice', 'up-pinned']);
+			assert.deepEqual(audit('admin-role.revoke'), [{ login: 'up-bob' }]);
+			assert.equal(bindingFor('up-alice'), 970001);
+			assert.equal(warnings.length, 0);
+
+			// They now count as granted by the configuration, so emptying it revokes them.
+			delete process.env.ADMIN_GITHUB_LOGINS;
+			delete process.env.ADMIN_GITHUB_IDS;
+			captureWarnings(() => syncAdminLogins());
+			assert.deepEqual(isAdminNow(), []);
+		});
+	}
+
+	test('a sign-in that opens the database cannot get in before the upgrade', () => {
+		seedOldDatabase('ALTER TABLE users DROP COLUMN admin_from_env;');
+		assert.equal(captureWarnings(() => upsertUser(970002, 'up-bob', null, null)).result.is_admin, 0);
+	});
+
+	for (const [name, trigger] of [
+		['while revoking', "BEFORE UPDATE OF is_admin ON users WHEN NEW.github_login = 'up-bob'"],
+		['while recording the version', 'BEFORE INSERT ON core_schema_version'],
+	] as const) {
+		test(`an upgrade interrupted ${name} changes nothing and is retried`, () => {
+			seedOldDatabase('');
+			editFile(`
+				CREATE TABLE core_schema_version (id INTEGER PRIMARY KEY CHECK (id = 1), version INTEGER NOT NULL);
+				CREATE TRIGGER interrupt ${trigger} BEGIN SELECT RAISE(ABORT, 'interrupted'); END;
+			`);
+			const { warnings } = captureWarnings(() => assert.throws(() => getDb(), /interrupted/));
+			assert.equal(warnings.length, 0, 'no claim that the admins were revoked');
+			const db = new DatabaseSync(dbPath());
+			const count = (sql: string) => (db.prepare(sql).get() as unknown as { n: number }).n;
+			const left = {
+				admins: count('SELECT COUNT(*) AS n FROM users WHERE is_admin = 1'),
+				revokes: count("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'admin-role.revoke'"),
+				versions: count('SELECT COUNT(*) AS n FROM core_schema_version'),
+			};
+			db.exec('DROP TRIGGER interrupt');
+			db.close();
+			assert.deepEqual(left, { admins: 3, revokes: 0, versions: 0 });
+
+			captureWarnings(() => getDb());
+			assert.deepEqual(isAdminNow(), []);
+			assert.equal(audit('admin-role.revoke').length, 3);
+			assert.equal(recordedVersion(), 1);
+		});
+	}
+
+	test('a new database starts at the current version without a warning', () => {
+		closeDb();
+		const freshDir = mkdtempSync(join(tmpdir(), 'sharing-admin-fresh-test-'));
+		process.env.LOCAL_DATA_DIR = freshDir;
+		try {
+			delete process.env.ADMIN_GITHUB_LOGINS;
+			delete process.env.ADMIN_GITHUB_IDS;
+			const { warnings } = captureWarnings(() => { getDb(); syncAdminLogins(); });
+			assert.deepEqual(warnings, []);
+			assert.equal(recordedVersion(), 1);
+			assert.equal(getRecentAuditLog(10).length, 0);
+		} finally {
+			closeDb();
+			process.env.LOCAL_DATA_DIR = dataDir;
+			rmSync(freshDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+		}
+	});
+
+	test('a higher version is left alone', () => {
+		reset();
+		upsertUser(970002, 'up-bob', null, null);
+		grantByHand(970002);
+		editFile('UPDATE core_schema_version SET version = 7');
+		captureWarnings(() => syncAdminLogins());
+		assert.equal(recordedVersion(), 7);
+		assert.deepEqual(isAdminNow(), ['up-bob']);
+		editFile('UPDATE core_schema_version SET version = 1');
+	});
+
+	test('a user_version set by a schema extension neither skips the upgrade nor is changed by it', () => {
+		seedOldDatabase('PRAGMA user_version = 9;');
+		captureWarnings(() => getDb());
+		assert.deepEqual(isAdminNow(), []);
+		assert.equal((getDb().prepare('PRAGMA user_version').get() as unknown as { user_version: number }).user_version, 9);
+		getDb().exec('PRAGMA user_version = 0');
 	});
 });
 

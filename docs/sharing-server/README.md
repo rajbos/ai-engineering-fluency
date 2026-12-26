@@ -233,7 +233,13 @@ that account. Another account presenting the same login is refused and audited. 
 who renames on GitHub loses the role until you list the new login and restart. Removing a
 login, the last one included, revokes its admin role at the next start; admins set by hand
 in SQLite are kept only while no admin is configured. The
-admin dashboard shows every binding. Details, including removing, re-adding and
+admin dashboard shows every binding.
+
+**Before upgrading an older server**, check that `ADMIN_GITHUB_LOGINS` or `ADMIN_GITHUB_IDS`
+names your admins. If neither does, every existing admin loses the role at the first start,
+admins set by hand included.
+
+Details, including removing, re-adding and
 upgrading, are in the [server README](../../sharing-server/README.md#admin-role-logins-bound-to-github-ids).
 
 ---
