@@ -9,11 +9,14 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import type { SessionDiscovery } from '../../../src/sessionDiscovery';
 import type { SessionFileDetails } from '../../../src/types';
+import { isLocalProbeTarget } from '../../../src/localProbePath';
+import { stripWindowsLongPathPrefix as _stripWindowsLongPathPrefix } from '../../../src/workspaceGrouping';
 import {
 	normalizePathForDedup as _normalizePathForDedup,
 	normalizeToRepoRoot as _normalizeToRepoRoot,
 } from '../../../src/workspaceHelpers';
 import { dedupePathList } from '../dedupePathList';
+import { isLocalGitFolder } from '../localGitFolder';
 import { type NotificationBudget, showWithTurnOff } from '../notificationBudget';
 import { isPanelOpen, type PanelSlots } from '../panels/panelSlots';
 import { checkWebviewLocalPath } from '../webviewMessageGuards';
@@ -42,6 +45,21 @@ import type { DiagnosticsPanel } from '../panels/diagnosticsPanel';
 import { trustedExecutable } from '../../../src/utils/trustedExecutable';
 
 const l10n = { t: l10nT };
+
+/**
+ * Whether a scan root is an existing directory on this machine. Roots are derived from session
+ * logs, so a network share, a device path or a link to one is refused before anything touches it (PA-02).
+ */
+async function isLocalDirectory(root: string): Promise<boolean> {
+	if (!(await isLocalProbeTarget(root))) { return false; }
+	try { return (await fs.promises.stat(root)).isDirectory(); } catch { return false; }
+}
+
+/** A scan root as a plain drive path when it was typed or saved as `\\?\C:\...`; others are unchanged. */
+function plainScanRoot(root: string): string {
+	const plain = _stripWindowsLongPathPrefix(root);
+	return /^[a-z]:[\\/]/i.test(plain) ? plain : root;
+}
 
 /**
  * A discovered git worktree row for the diagnostics Worktrees tab. `files`/`folders`/`bytes`
@@ -140,7 +158,7 @@ export class WorktreeService {
 
   async diagHandleScanWorktrees(message: any): Promise<void> {
     const rootPaths: string[] = Array.isArray(message.rootPaths)
-      ? message.rootPaths.filter((p: unknown): p is string => typeof p === "string" && p.trim().length > 0).map((p: string) => p.trim())
+      ? message.rootPaths.filter((p: unknown): p is string => typeof p === "string" && p.trim().length > 0).map((p: string) => plainScanRoot(p.trim()))
       : [];
     await this.host.context.globalState.update("worktrees.scanRoots", rootPaths);
     if (!this.host.panels.analysis) { return; }
@@ -178,11 +196,10 @@ export class WorktreeService {
       roots: rootPaths,
       isActive,
       scanRoot: async (root, isRootActive) => {
-        let isDirectory = false;
-        try { isDirectory = (await fs.promises.stat(root)).isDirectory(); } catch { isDirectory = false; }
+        const isDirectory = await isLocalDirectory(root);
         if (!isRootActive()) { return []; }
         if (!isDirectory) {
-          send({ command: "worktreeScanRootSkipped", root, reason: "Path does not exist or is not a directory" });
+          send({ command: "worktreeScanRootSkipped", root, reason: "Path does not exist or is not a local directory" });
           return [];
         }
 
@@ -261,9 +278,7 @@ export class WorktreeService {
     const discovered: WorktreeScanResult[] = [];
     for (const root of rootPaths) {
       if (!isActive()) { return; }
-      let isDirectory = false;
-      try { isDirectory = (await fs.promises.stat(root)).isDirectory(); } catch { isDirectory = false; }
-      if (!isDirectory) { continue; }
+      if (!(await isLocalDirectory(root))) { continue; }
 
       const gitMarkers: string[] = [];
       await this.findGitMarkerFiles(root, excludeDirs, gitMarkers, isActive);
@@ -426,10 +441,13 @@ export class WorktreeService {
   }
 
   /**
-   * Validates a ".git" marker file points to a worktree (starts with "gitdir:") and skips
-   * worktrees nested inside an already-discovered worktree. Returns the worktree root, or null.
+   * Validates a ".git" marker file points to a worktree (starts with "gitdir:", names a local git
+   * directory) and skips worktrees nested inside an already-discovered worktree. Returns the
+   * worktree root, or null.
    */
   private async resolveWorktreeRootFromMarker(markerFile: string, foundRoots: string[]): Promise<string | null> {
+    // The walk only collects regular files, but it can take minutes: look again right before the read.
+    if (!(await isLocalProbeTarget(markerFile))) { return null; }
     let firstLine = "";
     try {
       const handle = await fs.promises.open(markerFile, "r");
@@ -450,6 +468,7 @@ export class WorktreeService {
     for (const known of foundRoots) {
       if (normalizedRoot.startsWith(known.toLowerCase() + path.sep)) { return null; }
     }
+    if (!(await isLocalGitFolder(worktreeRoot))) { return null; }
     foundRoots.push(worktreeRoot);
     return worktreeRoot;
   }
@@ -496,7 +515,8 @@ export class WorktreeService {
   }
 
   /** Runs a git subcommand without blocking the event loop; resolves { ok, stdout } (never rejects). */
-  private runGit(args: string[], cwd: string, timeoutMs = 8000): Promise<{ ok: boolean; stdout: string; stderr: string }> {
+  private async runGit(args: string[], cwd: string, timeoutMs = 8000): Promise<{ ok: boolean; stdout: string; stderr: string }> {
+    if (!(await isLocalGitFolder(cwd))) { return { ok: false, stdout: "", stderr: `Refused to run git in "${cwd}": not a local folder.` }; }
     return new Promise((resolve) => {
       childProcess.execFile(
         trustedExecutable("git"),
@@ -583,13 +603,14 @@ export class WorktreeService {
 
   /** Newest mtime among the worktree root's direct entries, as an ISO string ("when was this last touched"). */
   private async getWorktreeLastModified(worktreeRoot: string): Promise<string | undefined> {
+    if (!(await isLocalDirectory(worktreeRoot))) { return undefined; }
     try {
       const entries = await fs.promises.readdir(worktreeRoot, { withFileTypes: true });
       let newest = (await fs.promises.stat(worktreeRoot)).mtimeMs;
       for (const entry of entries) {
         if (entry.name === ".git") { continue; }
         try {
-          const stat = await fs.promises.stat(path.join(worktreeRoot, entry.name));
+          const stat = await fs.promises.lstat(path.join(worktreeRoot, entry.name)); // never follows a link out of the worktree
           if (stat.mtimeMs > newest) { newest = stat.mtimeMs; }
         } catch { /* unreadable entry, ignore */ }
       }
@@ -779,11 +800,8 @@ export class WorktreeService {
   async diagHandleOpenWorktreeInEditor(message: any): Promise<void> {
     const worktreePath = checkWebviewLocalPath(typeof message?.path === "string" ? message.path.trim() : undefined, "openWorktreeInEditor", m => this.host.log(m)) ?? "";
     if (!worktreePath) { return; }
-    try {
-      const stat = await fs.promises.stat(worktreePath);
-      if (!stat.isDirectory()) { throw new Error("not a directory"); }
-    } catch {
-      vscode.window.showErrorMessage(`Could not open "${worktreePath}" — the folder no longer exists.`);
+    if (!(await isLocalDirectory(worktreePath))) {
+      vscode.window.showErrorMessage(`Could not open "${worktreePath}" — the folder no longer exists or is not on this machine.`);
       return;
     }
     await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(worktreePath), { forceNewWindow: true });
@@ -810,7 +828,9 @@ export class WorktreeService {
    * confirmation wording to name that repository — the deletion logic is identical either way.
    */
   async diagHandleCleanupPushedWorktrees(message: any): Promise<void> {
-    const { candidates, scopeRepoLabel } = _parseCleanupPushedWorktreesMessage(message);
+    const parsed = _parseCleanupPushedWorktreesMessage(message);
+    const candidates = parsed.candidates.filter((c) => checkWebviewLocalPath(c.path, "cleanupPushedWorktrees", m => this.host.log(m)));
+    const { scopeRepoLabel } = parsed;
 
     if (!this.host.panels.analysis || !isPanelOpen(this.host.panels.analysis)) { return; }
     const panel = this.host.panels.analysis;
@@ -959,7 +979,7 @@ export class WorktreeService {
    * Derive candidate worktree scan roots from discovered sessions and known session folders.
    * Session workspace paths are normalized up to their repo root; known candidate folders are
    * added as-is. Results are deduplicated (case/separator-insensitive) and filtered to paths
-   * that currently exist as directories.
+   * that currently exist as directories on this machine.
    */
   private async computeDiscoveredWorktreeRoots(
     detailedFiles: SessionFileDetails[],
@@ -976,12 +996,12 @@ export class WorktreeService {
       ordered.push(value);
     };
     for (const f of detailedFiles) {
-      if (f.workspacePath) { add(_normalizeToRepoRoot(f.workspacePath)); }
+      if (f.workspacePath) { add(_normalizeToRepoRoot(_stripWindowsLongPathPrefix(f.workspacePath))); }
     }
     for (const cp of candidatePaths) { add(cp.path); }
     const result: string[] = [];
     for (const p of ordered) {
-      try { if ((await fs.promises.stat(p)).isDirectory()) { result.push(p); } } catch { /* skip missing */ }
+      if (await isLocalDirectory(p)) { result.push(p); }
     }
     return result;
   }
@@ -993,7 +1013,7 @@ export class WorktreeService {
    */
   private async mergeAndPersistWorktreeRoots(newRoots: string[]): Promise<string[]> {
     const existing = this.host.context.globalState.get<string[]>("worktrees.scanRoots") ?? [];
-    const merged = dedupePathList([...existing, ...newRoots]);
+    const merged = dedupePathList([...existing.map(plainScanRoot), ...newRoots]);
     await this.host.context.globalState.update("worktrees.scanRoots", merged);
     return merged;
   }
@@ -1015,7 +1035,7 @@ export class WorktreeService {
   /** Union of persisted scan roots and known-folder roots, for the initial diagnostics render. */
   buildInitialWorktreeRoots(): string[] {
     const persisted = this.host.context.globalState.get<string[]>("worktrees.scanRoots") ?? [];
-    return dedupePathList([...persisted, ...this.getKnownFolderWorktreeRoots()]);
+    return dedupePathList([...persisted.map(plainScanRoot), ...this.getKnownFolderWorktreeRoots()]);
   }
 
   /**

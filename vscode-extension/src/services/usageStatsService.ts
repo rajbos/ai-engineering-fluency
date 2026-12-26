@@ -108,6 +108,7 @@ import {
 import type { AnalysisPriority, AnalysisWorkerPool } from '../analysis/analysisWorkerPool';
 import { ExclusiveRunner } from '../analysis/exclusiveRunner';
 import { createCopilotCliMultiAgentSource } from '../analysis/sessionHierarchy';
+import { isLocalProbePath, isLocalProbeTarget } from '../../../src/localProbePath';
 import { scanCustomizationFilesForWorkspace as _scanCustomizationFilesForWorkspace } from '../analysis/workspaceCustomizationScan';
 import {
 	applyDbContextToIndexedSessions,
@@ -1309,14 +1310,16 @@ export class UsageStatsService {
 		const entries = Object.entries(byName);
 		if (entries.length === 0) { return; }
 		const editorSource = this.host.detectEditorSource(sessionFile);
+		// Searched for SKILL.md files later, so a log-derived network share is left out (PA-02); links are checked then.
+		const skillFolder = _stripWindowsLongPathPrefix(workspaceFolderPath ?? '');
 		for (const [skillName, count] of entries) {
 			let byEditor = this._skillCallsByEditorAccum.get(skillName);
 			if (!byEditor) { byEditor = new Map(); this._skillCallsByEditorAccum.set(skillName, byEditor); }
 			byEditor.set(editorSource, (byEditor.get(editorSource) || 0) + count);
-			if (workspaceFolderPath) {
+			if (isLocalProbePath(skillFolder)) {
 				let paths = this._skillWorkspacePathsAccum.get(skillName);
 				if (!paths) { paths = new Set(); this._skillWorkspacePathsAccum.set(skillName, paths); }
-				paths.add(workspaceFolderPath);
+				paths.add(skillFolder);
 			}
 		}
 	}
@@ -1344,22 +1347,25 @@ export class UsageStatsService {
 	 *    the currently open workspace(s)).
 	 * 2. For an invoked skill still missing a description — e.g. one invoked from a repo
 	 *    that isn't open right now — a targeted lookup in that skill's own historical
-	 *    workspace path(s) via `findSkillDescriptionInWorkspaces()`.
+	 *    workspace path(s) via `findSkillDescriptionInWorkspaces()`. Those paths come from session
+	 *    logs, so one that is a link into a network share is left out (PA-02).
 	 * 3. `builtinCommandDescriptions.json` — many "skills" invoked via a bare `/name` are
 	 *    actually the CLI's own built-in commands (e.g. Copilot CLI's `/model`, `/login`),
 	 *    baked into the binary with no SKILL.md anywhere to find. This static, hand-curated
 	 *    list (sourced from Claude Code's and Copilot CLI's official docs) is the last resort.
 	 */
-	_buildSkillDescriptions(sessionInputs: readonly { skillCalls?: Record<string, number> }[] = []): Record<string, string> {
+	async _buildSkillDescriptions(sessionInputs: readonly { skillCalls?: Record<string, number> }[] = []): Promise<Record<string, string>> {
 		const descriptions = skillDescriptionsFromStats(this.host.stats.usage);
 		const builtins = builtinCommandDescriptionsData as { [key: string]: string };
 		const skillNames = new Set([...this._skillCallsByEditorAccum.keys(), ...sessionInputs.flatMap(s => Object.keys(s.skillCalls ?? {}))]);
-		for (const skillName of skillNames) {
-			if (descriptions[skillName]) { continue; }
-			const workspacePaths = this._skillWorkspacePathsAccum.get(skillName);
-			const found = workspacePaths && workspacePaths.size > 0
-				? _findSkillDescriptionInWorkspaces(skillName, workspacePaths)
-				: undefined;
+		const undescribed = [...skillNames].filter(skillName => !descriptions[skillName]);
+		const workspacesOf = new Map(undescribed.map(skillName => [skillName, [...this._skillWorkspacePathsAccum.get(skillName) ?? []]]));
+		const localFolders = new Set<string>();
+		await Promise.all([...new Set([...workspacesOf.values()].flat())].map(async (folder) => {
+			if (await isLocalProbeTarget(folder)) { localFolders.add(folder); }
+		}));
+		for (const [skillName, workspacePaths] of workspacesOf) {
+			const found = _findSkillDescriptionInWorkspaces(skillName, workspacePaths.filter(folder => localFolders.has(folder)));
 			if (found) { descriptions[skillName] = found; }
 			else if (builtins[skillName]) { descriptions[skillName] = builtins[skillName]; }
 		}

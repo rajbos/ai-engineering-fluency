@@ -4,6 +4,7 @@ import { getGitHubApiEndpoints, GITHUB_API_USER_AGENT, GITHUB_API_ACCEPT_V3, GIT
 import { withTimeout } from './utils/promises';
 import { entityTimestampsMatch, parseEntityTimestamp } from './githubActivityCache';
 import { trustedExecutable } from '../../src/utils/trustedExecutable';
+import { isLocalGitFolder } from './localGitFolder';
 
 export type RepoPrDetail = {
 	number: number;
@@ -1205,9 +1206,11 @@ export function parseGitHubRemote(remote: string, hosts: Set<string>): { owner: 
  * Read the `origin` remote of one path, resolving to undefined on any failure. Async with a
  * hard timeout — unlike execSync this never blocks the extension host, which matters when the
  * customization matrix contributes hundreds of workspace paths (a sync probe per path would
- * freeze the host for minutes and leave every webview stuck on "Loading…").
+ * freeze the host for minutes and leave every webview stuck on "Loading…"). The paths come from
+ * session logs, so git never runs in a network share or a folder whose `.git` points to one (PA-02).
  */
-function getGitRemoteOrigin(cwd: string): Promise<string | undefined> {
+async function getGitRemoteOrigin(cwd: string): Promise<string | undefined> {
+	if (!(await isLocalGitFolder(cwd))) { return undefined; }
 	return new Promise((resolve) => {
 		childProcess.execFile(
 			trustedExecutable('git'), ['remote', 'get-url', 'origin'],
