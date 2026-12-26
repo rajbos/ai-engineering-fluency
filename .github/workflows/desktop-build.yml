@@ -31,6 +31,7 @@ on:
       - '.github/skills/visual-view-diff/lib/theme-*.css'
       - '.github/skills/sync-host-views/**'
       - '.github/workflows/desktop-build.yml'
+      - '.github/workflows/desktop-publish.yml'
       - '.nvmrc'
   pull_request:
     branches: [main]
@@ -92,6 +93,8 @@ jobs:
               - '.github/skills/visual-view-diff/lib/theme-*.css'
               - '.github/skills/sync-host-views/**'
               - '.github/workflows/desktop-build.yml'
+              # Read by the updateIntegrity unit test.
+              - '.github/workflows/desktop-publish.yml'
               - '.nvmrc'
 
             # PR-only (see the output above), so it has no push-path twin.
@@ -163,6 +166,12 @@ jobs:
       - name: Validate webview page shell
         working-directory: desktop
         run: pnpm run check:shell
+
+      # Bundles desktop/src/test with the shared src/ files it imports, so a new
+      # npm import in src/ that the test script does not mark external fails here.
+      - name: Run desktop unit tests
+        working-directory: desktop
+        run: pnpm test
 
       - name: Build extension webview bundles
         working-directory: vscode-extension
