@@ -150,13 +150,20 @@ test('a session that was billed without any tokens is collected, an empty one is
 
 test('days add up to the tokens and models of the session', () => {
 	const third = 1 / 3;
-	const rows = sessionUsageRows({
-		file: path.join(home, 'x.jsonl'), copilotNanoAiu: 0, tokens: 100, actualTokens: 100, thinkingTokens: 0, interactions: 3, editorSource: 'Copilot CLI',
-		modelUsage: { m: { inputTokens: 80, outputTokens: 20, sessions: 1 } }, lastModified: new Date(0),
-		dailyFractions: { '2026-12-01': third, '2026-12-02': third, '2026-12-03': third },
-	}, undefined, home);
-	const sum = (pick: (row: UsageSyncRow) => number): number => rows.reduce((total, row) => total + pick(row), 0);
-	assert.deepEqual([sum(row => row.tokens), sum(row => row.models.m.inputTokens), sum(row => row.models.m.outputTokens)], [100, 80, 20]);
+	const totals = (inputTokens: number, outputTokens: number, cachedReadTokens: number, interactions = 3): number[] => {
+		const tokens = inputTokens + outputTokens;
+		const rows = sessionUsageRows({
+			file: path.join(home, 'x.jsonl'), copilotNanoAiu: 0, tokens, actualTokens: tokens, thinkingTokens: 0, interactions, editorSource: 'Copilot CLI',
+			modelUsage: { m: { inputTokens, outputTokens, cachedReadTokens, sessions: 1 } }, lastModified: new Date(0),
+			dailyFractions: { '2026-12-01': third, '2026-12-02': third, '2026-12-03': third },
+		}, undefined, home);
+		const sum = (pick: (row: UsageSyncRow) => number): number => rows.reduce((total, row) => total + pick(row), 0);
+		return [sum(row => row.tokens), sum(row => row.models.m.inputTokens), sum(row => row.models.m.outputTokens), sum(row => row.models.m.cachedReadTokens ?? 0)];
+	};
+	assert.deepEqual(totals(80, 20, 50), [100, 80, 20, 50]);
+	assert.deepEqual(totals(99, 1, 1), [100, 99, 1, 1], 'a model count that rounds to 0 on every day');
+	assert.deepEqual(totals(1, 0, 1), [1, 1, 0, 1], 'a session total that does');
+	assert.deepEqual(totals(1, 0, 1, 0), [1, 1, 0, 1], 'also without turns, when days with nothing are left out');
 });
 
 test('files that cannot be read are counted; empty and deleted ones are not', async () => {

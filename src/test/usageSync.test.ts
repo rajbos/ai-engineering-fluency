@@ -67,7 +67,9 @@ test('turns are split over days without adding or losing any', () => {
 	assert.deepEqual(apportion(2, [1, 1, 1, 1]), [1, 1, 0, 0]);
 	assert.deepEqual(apportion(7, [3, 0, 4]), [3, 0, 4], 'an exact split is left alone');
 	assert.deepEqual(apportion(0, [1, 1]), [0, 0]);
-	assert.deepEqual(apportion(5, [0, 0]), [0, 0]);
+	assert.deepEqual(apportion(1, [0, 0, 0], [0.3, 0.4, 0.3]), [0, 1, 0], 'weights that rounded to 0 lose nothing');
+	assert.deepEqual(apportion(5, [0, 0], [0, 0]), [3, 2]);
+	assert.deepEqual(apportion(0, [0, 0]), [0, 0]);
 	assert.deepEqual(apportion(5, []), []);
 });
 

@@ -59,15 +59,16 @@ const MODEL_COUNTS = ['inputTokens', 'outputTokens', 'cachedReadTokens', 'cacheC
  * Each day's models, adding up to the session's. The day split rounds every day on its own, which
  * can leave the days a few tokens off; a larger difference is not rounding and is left alone.
  */
-function dayModels(days: readonly DailyRollupEntry[], session: ModelUsage): ModelUsage[] {
+function dayModels(days: readonly DailyRollupEntry[], session: ModelUsage, fractions: readonly number[]): ModelUsage[] {
 	const result: ModelUsage[] = days.map(day => Object.fromEntries(Object.entries(day.modelUsage).map(([model, usage]) => [model, { ...usage }])));
 	for (const [model, total] of Object.entries(session)) {
-		const used = result.filter(day => Object.hasOwn(day, model)).map(day => day[model]);
+		const usedDays = [...result.keys()].filter(i => Object.hasOwn(result[i], model));
+		const used = usedDays.map(i => result[i][model]);
 		for (const count of MODEL_COUNTS) {
 			const weights = used.map(usage => usage[count] ?? 0);
 			const missing = (total[count] ?? 0) - weights.reduce((a, b) => a + b, 0);
 			if (missing === 0 || Math.abs(missing) > used.length) { continue; }
-			apportion(total[count] ?? 0, weights).forEach((part, i) => { used[i][count] = part; });
+			apportion(total[count] ?? 0, weights, usedDays.map(i => fractions[i])).forEach((part, i) => { used[i][count] = part; });
 		}
 	}
 	return result;
@@ -103,9 +104,11 @@ export function sessionUsageRows(data: SessionData, repository: string | undefin
 	const total = effectiveTokens(data);
 	const useActual = total === data.actualTokens;
 	const days = Object.entries(dailyRollupsFromCliData(data, exactCost));
-	const turns = apportion(Math.max(0, data.interactions), days.map(([, rollup]) => rollup.interactions));
-	const tokens = apportion(total, days.map(([, rollup]) => (useActual ? rollup.actualTokens : rollup.tokens)));
-	const models = dayModels(days.map(([, rollup]) => rollup), data.modelUsage);
+	// The unrounded split, for counts so small that every day rounds to 0.
+	const fractions = days.map(([day]) => (Object.hasOwn(data.dailyFractions, day) ? data.dailyFractions[day] : 0));
+	const turns = apportion(Math.max(0, data.interactions), days.map(([, rollup]) => rollup.interactions), fractions);
+	const tokens = apportion(total, days.map(([, rollup]) => (useActual ? rollup.actualTokens : rollup.tokens)), fractions);
+	const models = dayModels(days.map(([, rollup]) => rollup), data.modelUsage, fractions);
 	return days
 		.map(([day, rollup], i): UsageSyncRow => ({
 			session,

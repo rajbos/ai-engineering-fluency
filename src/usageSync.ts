@@ -126,10 +126,15 @@ export function monthOf(day: string): string {
 /**
  * Split a whole `total` in proportion to `weights`, so the parts add up to it exactly. The day
  * split of a session gives each day at least one turn, which can add up to more than it had.
+ * Weights that were rounded can all be 0 for a small total: `fallback` then decides, or else
+ * every part counts the same, so the total is never lost.
  */
-export function apportion(total: number, weights: readonly number[]): number[] {
+export function apportion(total: number, weights: readonly number[], fallback?: readonly number[]): number[] {
 	const sum = weights.reduce((a, b) => a + b, 0);
-	if (sum <= 0) { return weights.map(() => 0); }
+	if (sum <= 0) {
+		if (total <= 0 || weights.length === 0) { return weights.map(() => 0); }
+		return apportion(total, fallback ?? weights.map(() => 1));
+	}
 	const shares = weights.map(weight => weight * total / sum);
 	const parts = shares.map(Math.floor);
 	const byRemainder = shares.map((share, i) => ({ i, rest: share - parts[i] })).sort((a, b) => b.rest - a.rest || a.i - b.i);
