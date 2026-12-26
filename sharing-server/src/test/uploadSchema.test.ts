@@ -135,4 +135,54 @@ describe('POST /api/upload stores the extras', () => {
 		assert.equal(rows[0].client_version, '0.51.0');
 		assert.equal(rows[0].activity_json, null);
 	});
+
+	describe('several machines sharing one dataset', () => {
+		const LAPTOP = 'host-aaaaaaaaaaaaaaaa';
+		const CONTAINER = 'host-bbbbbbbbbbbbbbbb';
+		let day: string;
+		let ownerId: number;
+
+		beforeEach(() => {
+			const owner = upsertUser(880002, 'multi', 'Multi', null);
+			ownerId = owner.id;
+			globalThis.fetch = async () => Response.json({ id: owner.github_id, login: owner.github_login, name: owner.github_name, avatar_url: 'https://example.test/avatar' });
+			({ day } = getDb().prepare("SELECT date('now') AS day").get() as { day: string });
+		});
+
+		async function upload(...entries: Array<{ machineId: string; model?: string; editor?: string }>): Promise<void> {
+			const response = await app.request('/api/upload', {
+				method: 'POST',
+				headers: { Authorization: 'Bearer gho_fixture00000000000000000000000000000-multi-machine-token', 'Content-Type': 'application/json' },
+				body: JSON.stringify(entries.map(entry => ({ ...base, day, ...entry }))),
+			});
+			assert.equal((await response.json() as { uploaded: number }).uploaded, entries.length);
+		}
+		const stored = () => getUploadsForUser(ownerId, 7).map(row => `${row.machine_id}/${row.model}`).sort();
+
+		test('an upload keeps the same day of the user\'s other machines', async () => {
+			await upload({ machineId: LAPTOP });
+			await upload({ machineId: CONTAINER });
+			await upload({ machineId: LAPTOP });
+			assert.deepEqual(stored(), [`${LAPTOP}/model-a`, `${CONTAINER}/model-a`]);
+		});
+
+		test('an upload still replaces its own machine\'s stale rows', async () => {
+			await upload({ machineId: LAPTOP, model: 'renamed-model' }, { machineId: LAPTOP, editor: 'Old Label' });
+			await upload({ machineId: LAPTOP });
+			assert.deepEqual(stored(), [`${LAPTOP}/model-a`]);
+		});
+
+		test('an upgraded client clears the rows older clients stored under per-app machine IDs', async () => {
+			await upload({ machineId: '0123456789abcdef' });
+			await upload({ machineId: LAPTOP });
+			assert.deepEqual(stored(), [`${LAPTOP}/model-a`]);
+		});
+
+		test('a client that was not upgraded cannot delete an upgraded machine\'s rows', async () => {
+			await upload({ machineId: CONTAINER });
+			await upload({ machineId: '0123456789abcdef' });
+			await upload({ machineId: 'fedcba9876543210' });
+			assert.deepEqual(stored(), ['fedcba9876543210/model-a', `${CONTAINER}/model-a`]);
+		});
+	});
 });

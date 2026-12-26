@@ -152,6 +152,11 @@ export class BackendFacade {
         getGithubToken: deps.getGithubToken,
         onTeamSkillCandidateMatches: deps.context ? createTeamSkillCandidatePrompt(deps.context, deps.warn) : undefined,
         getEditorLabel: deps.getEditorLabel,
+        getSessionRepository: async (sessionFile) => {
+          if (!deps.getSessionFileDataCached) { return undefined; }
+          const { mtimeMs, size } = await deps.statSessionFile(sessionFile);
+          return (await deps.getSessionFileDataCached(sessionFile, mtimeMs, size)).repository;
+        },
       },
       this.credentialService,
       this.dataPlaneService,

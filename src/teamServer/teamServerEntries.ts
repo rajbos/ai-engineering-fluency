@@ -9,7 +9,7 @@ import { getPricingSourceForEditor } from '../chartDataBuilder';
 import type { ModelPricing } from '../types';
 import { buildPracticeInsightsLookup, practiceLookupKey, type PracticeInsightSessionSource, type PracticeInsightsUpload } from '../teamInsights';
 import type { DailyRollupMap } from './dailyRollupBuilder';
-import { computeBackendSharingPolicy, hashMachineIdForTeam, hashWorkspaceIdForTeam } from './sharingProfile';
+import { computeBackendSharingPolicy, hashMachineIdForTeam, hashWorkspaceIdForTeam, teamServerMachineId } from './sharingProfile';
 import { buildSharingServerActivity, estimateEntryCostUsd } from './sharingServerActivity';
 import type { SharingServerEntry } from './sharingServerUploadService';
 
@@ -53,6 +53,8 @@ export interface TeamServerEntryOptions {
 	pricing: Record<string, ModelPricing>;
 	/** Uploading client version; omitted from rows when undefined. */
 	clientVersion?: string;
+	/** This computer's hostname; defaults to the operating system's. See teamServerMachineId(). */
+	hostname?: string;
 	/** Editor label for rollups whose key carries none (the host's own name). Only called when needed. */
 	getDefaultEditor: () => string;
 	/**
@@ -82,13 +84,15 @@ export function practiceGetForRollup(
  * Build the Team Server upload payload for a set of daily rollups.
  *
  * Must stay in lockstep with the Azure entity builder so no sharing profile leaks raw
- * workspace/machine IDs to one target while hashing them for the other.
+ * workspace/machine IDs to one target while hashing them for the other. The machine ID is always
+ * the hashed, host-based one (see teamServerMachineId()), whatever the profile.
  */
 export function buildTeamServerEntries(rollups: DailyRollupMap, options: TeamServerEntryOptions): SharingServerEntry[] {
 	const includeNames = options.sharingPolicy.includeNames;
+	const machineId = teamServerMachineId({ datasetId: options.datasetId, hostname: options.hostname });
 	const entries: SharingServerEntry[] = [];
 	for (const { key, value } of rollups.values()) {
-		// Team profiles upload hashed workspace/machine IDs, only soloFull uploads raw ones.
+		// Team profiles upload hashed workspace IDs, only soloFull uploads raw ones.
 		// Names are still looked up by the raw ID.
 		const ids = applyIdStrategies(key, options.datasetId, options.sharingPolicy);
 		const editor = key.editor ?? options.getDefaultEditor();
@@ -103,7 +107,7 @@ export function buildTeamServerEntries(rollups: DailyRollupMap, options: TeamSer
 			model: key.model,
 			workspaceId: ids.workspaceId,
 			workspaceName: includeNames ? options.workspaceNamesById[key.workspaceId] : undefined,
-			machineId: ids.machineId,
+			machineId,
 			machineName: includeNames ? options.machineNamesById[key.machineId] : undefined,
 			inputTokens: value.inputTokens,
 			outputTokens: value.outputTokens,

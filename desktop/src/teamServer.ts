@@ -23,7 +23,8 @@ import {
     type StoredSettingsFile, type TeamServerSettings, type TeamServerSnapshot, type TeamServerStatus,
 } from './teamServerSettings';
 import { estimateTokensFromText, getModelFromRequest } from '../../src/tokenEstimation';
-import { discoverSessionFiles, getSessionFileCacheForRollups } from '../../cli/src/helpers';
+import { discoverSessionFiles, getSessionFileCacheForRollups, getSessionRepositoryForRollups } from '../../cli/src/helpers';
+import { createSessionAttributesCache } from '../../src/sessionRepository';
 import { modelPricing, statSessionFile, tokenEstimators } from '../../cli/src/sessionProcessing';
 
 export {
@@ -385,6 +386,7 @@ function redactingLogger(token: string): { log: (msg: string) => void; warn: (ms
  * builder, POST them. Throws on any failure so the caller records it.
  */
 async function uploadToTeamServer(settings: StoredSettingsFile, token: string, uploader: SharingServerUploadService): Promise<string> {
+    const walkCache = createSessionAttributesCache();
     const builder = new DailyRollupBuilder({
         logger: { log, warn },
         sessionHandlers: {
@@ -394,11 +396,13 @@ async function uploadToTeamServer(settings: StoredSettingsFile, token: string, u
             getSessionFileDataCached: getSessionFileCacheForRollups,
             statSessionFile,
         },
+        getSessionRepository: (file) => getSessionRepositoryForRollups(file, walkCache),
         getMachineId: () => settings.machineId,
     });
     const { rollups, workspaceNamesById, machineNamesById, practiceSources, filesFailed } = await builder.computeRollups({
         lookbackDays: settings.lookbackDays,
         includeEditorDimension: true,
+        linkRepositories: true,
     });
     if (rollups.size === 0) {
         if (filesFailed > 0) { throw new Error(`Nothing to upload, but ${filesFailed} session file(s) could not be read.`); }

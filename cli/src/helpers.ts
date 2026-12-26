@@ -636,6 +636,14 @@ export async function getSessionFileCacheForRollups(filePath: string, mtime: num
 	};
 }
 
+/**
+ * The git remote of the repository a session worked in, for the shared team-server rollup
+ * builder. Served from the session cache once resolved.
+ */
+export async function getSessionRepositoryForRollups(filePath: string, walkCache: SessionAttributesCache): Promise<string | undefined> {
+	return (await processSessionFileWithRepository(filePath, false, walkCache))?.repository;
+}
+
 /** What {@link importExtensionSessionCache} did. */
 export interface ExtensionCacheImportResult {
 	/** Per snapshot looked at: used (with its entry count and cache version) or why it was skipped. */

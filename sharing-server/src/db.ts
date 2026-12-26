@@ -944,10 +944,25 @@ export function upsertUpload(userId: number, entry: UploadEntry): void {
  * This prevents stale rows (e.g. old editor="VS Code" rows for what are now
  * correctly-attributed CLI/Claude sessions) from accumulating when the upload
  * schema changes.
+ *
+ * With `machineIds`, only what those machines uploaded is deleted, so a laptop and a
+ * container that share a dataset keep each other's days. Rows from clients that predate the
+ * host-based machine ID (`host-…`, src/teamServer/sharingProfile.ts) are deleted as well:
+ * those clients gave each app on one computer its own ID, so keeping their rows would count
+ * that computer twice after an upgrade. A client that has not been upgraded restores its rows
+ * with its next upload, and never deletes the rows of an upgraded one.
  */
-export function deleteUploadsForDays(userId: number, datasetId: string, days: string[]): void {
+export function deleteUploadsForDays(userId: number, datasetId: string, days: string[], machineIds?: string[]): void {
 	if (days.length === 0) return;
 	const placeholders = days.map(() => '?').join(', ');
+	if (machineIds) {
+		getDb().prepare(`
+			DELETE FROM usage_uploads
+			WHERE user_id = ? AND dataset_id = ? AND day IN (${placeholders})
+			  AND (machine_id IN (SELECT value FROM json_each(?)) OR machine_id NOT LIKE 'host-%')
+		`).run(userId, datasetId, ...days, JSON.stringify(machineIds));
+		return;
+	}
 	getDb().prepare(`
 		DELETE FROM usage_uploads
 		WHERE user_id = ? AND dataset_id = ? AND day IN (${placeholders})

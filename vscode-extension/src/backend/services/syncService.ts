@@ -710,6 +710,7 @@ export class SyncService extends DailyRollupBuilder {
 				lookbackDays: settings.lookbackDays,
 				userId: resolvedIdentity.userId,
 				includeEditorDimension: true,
+				linkRepositories: true,
 			});
 
 		if (rollups.size === 0) {

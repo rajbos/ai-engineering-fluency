@@ -10,6 +10,7 @@ import { SyncService, applyIdStrategies, canonicalTeamServerUrl, legacyLockCover
 import { BackendUtility } from '../../src/backend/services/utilityService';
 import { getBackendSettings, resolveSyncTargets, type BackendSettings } from '../../src/backend/settings';
 import { hashMachineIdForTeam, hashWorkspaceIdForTeam } from '../../src/backend/sharingProfile';
+import { teamServerMachineId } from '../../../src/teamServer/sharingProfile';
 import { inferSharingProfile } from '../../src/backend/settingsValidation';
 
 /**
@@ -394,7 +395,7 @@ for (const profile of ['teamAnonymized', 'teamPseudonymous', 'teamIdentified'] a
 		assert.equal(calls.uploaded.length, 1);
 		const [entry] = calls.uploaded;
 		assert.equal(entry.workspaceId, hashWorkspaceIdForTeam({ datasetId: 'ds1', workspaceId: 'ws' }));
-		assert.equal(entry.machineId, hashMachineIdForTeam({ datasetId: 'ds1', machineId: 'm' }));
+		assert.equal(entry.machineId, teamServerMachineId({ datasetId: 'ds1' }));
 		assert.notEqual(entry.workspaceId, 'ws');
 		assert.notEqual(entry.machineId, 'm');
 		assert.equal(entry.workspaceName, undefined);
@@ -413,15 +414,15 @@ test('Team Server upload: the inferred default profile (Team Server-only, nothin
 	await svc.syncToBackendStore(true, settings, true);
 	assert.equal(calls.uploaded.length, 1);
 	assert.equal(calls.uploaded[0].workspaceId, hashWorkspaceIdForTeam({ datasetId: settings.datasetId, workspaceId: 'ws' }));
-	assert.equal(calls.uploaded[0].machineId, hashMachineIdForTeam({ datasetId: settings.datasetId, machineId: 'm' }));
+	assert.equal(calls.uploaded[0].machineId, teamServerMachineId({ datasetId: settings.datasetId }));
 });
 
-test('Team Server upload: soloFull keeps raw IDs and names (personal full fidelity)', async () => {
+test('Team Server upload: soloFull keeps raw workspace IDs and names (personal full fidelity)', async () => {
 	const { svc, calls } = makeService([]);
 	await svc.syncToBackendStore(true, { ...teamServerOnly(), sharingProfile: 'soloFull' }, true);
 	const [entry] = calls.uploaded;
 	assert.equal(entry.workspaceId, 'ws');
-	assert.equal(entry.machineId, 'm');
+	assert.equal(entry.machineId, teamServerMachineId({ datasetId: teamServerOnly().datasetId }));
 	assert.equal(entry.workspaceName, 'my-repo');
 	assert.equal(entry.machineName, 'my-laptop');
 });
