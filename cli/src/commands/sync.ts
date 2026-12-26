@@ -53,23 +53,48 @@ interface SyncOptions {
 const LOCK_WAIT_MS = 5_000;
 const LOCK_POLL_MS = 250;
 
-const MODEL_COUNTS = ['inputTokens', 'outputTokens', 'cachedReadTokens', 'cacheCreationTokens'] as const;
+const MODEL_COUNTS = ['inputTokens', 'outputTokens', 'cachedReadTokens', 'cacheCreationTokens', 'cacheCreation1hTokens'] as const;
+
+/** A model's tokens in parts that don't overlap: input includes the cache tokens, and cache writes include the 1-hour ones. */
+function tokenParts(usage: ModelUsage[string]): number[] {
+	const read = usage.cachedReadTokens ?? 0;
+	const written = usage.cacheCreationTokens ?? 0;
+	const written1h = Math.min(usage.cacheCreation1hTokens ?? 0, written);
+	return [Math.max(0, usage.inputTokens - read - written), read, written - written1h, written1h, usage.outputTokens];
+}
+
+/** Whether the days miss the session's counts by no more than rounding each day can cause. */
+function isRoundingGap(total: ModelUsage[string], days: ReadonlyArray<ModelUsage[string]>): boolean {
+	const gaps = MODEL_COUNTS.map(count => Math.abs((total[count] ?? 0) - days.reduce((sum, day) => sum + (day[count] ?? 0), 0)));
+	return gaps.some(gap => gap > 0) && gaps.every(gap => gap <= days.length);
+}
 
 /**
  * Each day's models, adding up to the session's. The day split rounds every day on its own, which
  * can leave the days a few tokens off; a larger difference is not rounding and is left alone.
+ * The parts are split, not the counts, so no day gets more cached tokens than it has input.
  */
 function dayModels(days: readonly DailyRollupEntry[], session: ModelUsage, fractions: readonly number[]): ModelUsage[] {
 	const result: ModelUsage[] = days.map(day => Object.fromEntries(Object.entries(day.modelUsage).map(([model, usage]) => [model, { ...usage }])));
 	for (const [model, total] of Object.entries(session)) {
 		const usedDays = [...result.keys()].filter(i => Object.hasOwn(result[i], model));
 		const used = usedDays.map(i => result[i][model]);
-		for (const count of MODEL_COUNTS) {
-			const weights = used.map(usage => usage[count] ?? 0);
-			const missing = (total[count] ?? 0) - weights.reduce((a, b) => a + b, 0);
-			if (missing === 0 || Math.abs(missing) > used.length) { continue; }
-			apportion(total[count] ?? 0, weights, usedDays.map(i => fractions[i])).forEach((part, i) => { used[i][count] = part; });
-		}
+		const parts = tokenParts(total);
+		// A source that reports more cached tokens than input can't be split this way.
+		const addsUp = parts.reduce((a, b) => a + b, 0) === total.inputTokens + total.outputTokens;
+		if (!addsUp || !isRoundingGap(total, used)) { continue; }
+		const dayParts = used.map(tokenParts);
+		const split = parts.map((part, p) => apportion(part, dayParts.map(day => day[p]), usedDays.map(i => fractions[i])));
+		used.forEach((usage, i) => {
+			const [uncached, read, written5m, written1h, output] = split.map(days => days[i]);
+			Object.assign(usage, {
+				inputTokens: uncached + read + written5m + written1h,
+				outputTokens: output,
+				cachedReadTokens: read,
+				cacheCreationTokens: written5m + written1h,
+				cacheCreation1hTokens: written1h,
+			});
+		});
 	}
 	return result;
 }

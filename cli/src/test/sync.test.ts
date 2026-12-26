@@ -180,6 +180,24 @@ test('the estimated cost covers every uploaded token, and an exact charge is kep
 	assert.ok(Math.abs(cost(days, 6e11) - 6) < 2e-6);
 });
 
+test('no day gets more cached tokens than input, so splitting a session does not change its cost', () => {
+	const split = (dailyFractions: Record<string, number>, usage: { cachedReadTokens?: number; cacheCreationTokens?: number; cacheCreation1hTokens?: number }): UsageSyncRow[] => sessionUsageRows({
+		file: path.join(home, 'x.jsonl'), copilotNanoAiu: 0, tokens: 2, actualTokens: 2, thinkingTokens: 0, interactions: 3, editorSource: 'Claude Code',
+		modelUsage: { 'claude-sonnet-4.5': { inputTokens: 2, outputTokens: 0, sessions: 1, ...usage } }, lastModified: new Date(0), dailyFractions,
+	}, undefined, home);
+	const cost = (rows: UsageSyncRow[]): number => rows.reduce((sum, row) => sum + row.costUsd, 0);
+	for (const usage of [{ cachedReadTokens: 1 }, { cacheCreationTokens: 1 }, { cacheCreationTokens: 1, cacheCreation1hTokens: 1 }, { cachedReadTokens: 1, cacheCreationTokens: 1 }]) {
+		const rows = split({ '2026-12-01': 0.26, '2026-12-02': 0.26, '2026-12-03': 0.48 }, usage);
+		const models = rows.map(row => row.models['claude-sonnet-4.5']);
+		assert.equal(models.reduce((sum, model) => sum + model.inputTokens, 0), 2);
+		assert.ok(models.every(model => (model.cachedReadTokens ?? 0) + (model.cacheCreationTokens ?? 0) <= model.inputTokens), JSON.stringify(models));
+		// Every row rounds its cost to a millionth of a dollar.
+		assert.ok(Math.abs(cost(rows) - cost(split({ '2026-12-01': 1 }, usage))) <= 2e-6, JSON.stringify(usage));
+	}
+	const inconsistent = split({ '2026-12-01': 1 / 3, '2026-12-02': 1 / 3, '2026-12-03': 1 / 3 }, { cachedReadTokens: 5 });
+	assert.deepEqual(inconsistent.map(row => row.models['claude-sonnet-4.5'].inputTokens), [1, 1, 1], 'more cache than input is left alone');
+});
+
 test('files that cannot be read are counted; empty and deleted ones are not', async () => {
 	const file = (name: string, text: string): string => { const target = path.join(root, name); fs.writeFileSync(target, text); return target; };
 	const files = [file('damaged.jsonl', 'x'), file('throws.jsonl', 'x'), file('blank.jsonl', ''), path.join(root, 'deleted.jsonl')];
