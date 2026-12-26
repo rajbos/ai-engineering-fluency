@@ -276,7 +276,7 @@ visual changes". Nothing is retried and no timeout is raised: re-run the job.
 | `build` | types, lint, css, json, l10n, compile, **contract**, unit tests |
 | `ui-checks` (PRs only) | **interaction smoke**, **visual view diff vs the merge base** (extension changes); **badge emulator screenshots vs the merge base** (`badge-app/` changes, see [badge-app/README.md](../badge-app/README.md#try-it-in-the-emulator)); **desktop panel screenshots vs the merge base** (`desktop/` changes, see [Desktop app](#desktop-app)) |
 | `ui-checks-comment.yml` (`workflow_run`, same-repo PRs) | posts the screenshots as a PR comment (holds `GH_PAT`; runs from the default branch) |
-| `desktop-build` (`desktop-build.yml`) | desktop type-check, **desktop message contract**, **webview page shell**, production build, **headless render of every view**, build-output check; host view sync (informational); **NSIS installer build + DPI-aware manifest check** (Windows job, only when `desktop/build/**`, `desktop/package.json` or `desktop/pnpm-lock.yaml` change) |
+| `desktop-build` (`desktop-build.yml`) | desktop type-check, **desktop message contract**, **webview page shell**, **unit tests**, production build, **headless render of every view**, build-output check; host view sync (informational); **NSIS installer build + DPI-aware manifest check** (Windows job, only when `desktop/build/**`, `desktop/package.json` or `desktop/pnpm-lock.yaml` change) |
 | `validate-skills` / `security-classification` | **every skill that ships scripts has a `SECURITY.md` or an exempt/pending entry** (`node scripts/validate-skill-security.js`, over all skills) |
 
 `ui-checks` renders every view in its initial state and in each tab/mode it
@@ -393,7 +393,7 @@ to compile when it drifts, so five checks compare the desktop app with the
 extension it borrows from. From `desktop/`:
 
 ```bash
-pnpm run check           # check-types + check:contract + check:shell
+pnpm run check           # check-types + check:contract + check:shell + check:fuses + unit tests
 pnpm run build           # the render check loads the built dist/webview
 pnpm run check:render    # headless render of every view (needs Playwright, see below)
 pnpm run check:preload   # sandboxed preloads load and expose their bridge (also run by check:render)
