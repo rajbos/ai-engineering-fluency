@@ -26,7 +26,7 @@ import { effectiveTokens, runWithConcurrency, type SessionData } from '../analys
 import { calculateEstimatedCost } from '../../../src/tokenEstimation';
 import { CliCachePolicy } from '../../../src/cachePolicy';
 import { COPILOT_CLI_OTEL_INDEX_TTL_MS } from '../../../src/copilotCliOtel';
-import { isPathInsideSystemTempDir, MAX_SESSION_FILE_BYTES, recordSkippedSessionFile } from '../../../src/utils/safeFileRead';
+import { isPathInsideSystemTempDirAsync, MAX_SESSION_FILE_BYTES, recordSkippedSessionFile } from '../../../src/utils/safeFileRead';
 
 /** Token counts for one model within one session. */
 export interface SessionModelTokens {
@@ -173,9 +173,9 @@ async function parse(filePath: string): Promise<SessionUsage | null> {
  *    So are Copilot CLI event logs: processSessionFile() streams an oversized one for its
  *    exact usage records instead of loading it, and records it as skipped if it has none.
  */
-function isRefusedPath(filePath: string, size: number): boolean {
+async function isRefusedPath(filePath: string, size: number): Promise<boolean> {
 	const backingPath = getSessionBackingPath(filePath);
-	if (isPathInsideSystemTempDir(backingPath)) { return true; }
+	if (await isPathInsideSystemTempDirAsync(backingPath)) { return true; }
 	if (backingPath === filePath && size > MAX_SESSION_FILE_BYTES && !isCopilotCliEventLog(filePath)) {
 		recordSkippedSessionFile(filePath, size);
 		return true;
@@ -208,7 +208,7 @@ function isReusable(entry: CacheEntry, mtime: number, size: number, auxiliary: A
 export async function analyzeSessionFile(filePath: string, options: AnalyzeSessionOptions = {}): Promise<SessionUsage | null> {
 	try {
 		const stats = await statSessionFile(filePath);
-		if (isRefusedPath(filePath, stats.size)) { return null; }
+		if (await isRefusedPath(filePath, stats.size)) { return null; }
 		if (options.cache === false) { return await parse(filePath); }
 
 		const auxiliary = await getAuxiliarySourcesFingerprint(filePath);

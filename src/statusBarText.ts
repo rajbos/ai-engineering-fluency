@@ -60,6 +60,17 @@ export function statusBarTokenValues(show: StatusBarDisplaySetting, stats: Detai
     return statusBarPeriods(show).map((p) => format(statsForPeriod(stats, p).tokens));
 }
 
+/**
+ * Whether to show "no session data" instead of the values. Usage only GitHub reports has a cost for
+ * the month but no sessions, so it still counts when that cost is on show: in the values
+ * (`showCost`) or in a budget (`showsBudget`).
+ */
+export function hasNothingToShow(stats: DetailedStats, showCost: StatusBarDisplaySetting, showsBudget = false): boolean {
+    if (stats.today.sessions > 0 || stats.last30Days.sessions > 0) { return false; }
+    const showsMonthCost = showsBudget || statusBarPeriods(showCost).includes('currentMonth');
+    return !(showsMonthCost && periodTotalCost(stats.month) > 0);
+}
+
 /** The cost values for a setting, one per period. */
 export function statusBarCostValues(show: StatusBarDisplaySetting, stats: DetailedStats, locale?: string): string[] {
     return statusBarPeriods(show).map((p) => formatStatusBarCost(periodTotalCost(statsForPeriod(stats, p)), locale));

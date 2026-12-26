@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { CACHE_SAVE_INTERVAL_MS, MAX_CACHE_ENTRIES, getCachePath, loadCache, saveCache, setCached } from '../cliCache';
+import { CACHE_SAVE_INTERVAL_MS, MAX_CACHE_ENTRIES, getCached, getCachePath, loadCache, saveCache, setCached } from '../cliCache';
 import type { SessionData } from '../helpers';
 
 function withTempHome(t: { after: (fn: () => void) => void }): string {
@@ -63,6 +63,20 @@ test('saveCache replaces the file atomically and leaves no temp file behind', (t
 	const dir = path.dirname(getCachePath());
 	assert.deepEqual(fs.readdirSync(dir), ['cli-cache.json']);
 	assert.ok(readEntries()['/s/a.jsonl']);
+});
+
+test('entries from before the Visual Studio session limits (version 33) are dropped, so over-limit sessions lose their old counts', (t) => {
+	withTempHome(t);
+	loadCache();
+	setCached('/s/over-limit', 1, 1, session('/s/over-limit'));
+	saveCache();
+	loadCache();
+	assert.ok(getCached('/s/over-limit', 1, 1), 'the current version is reused');
+
+	const file = JSON.parse(fs.readFileSync(getCachePath(), 'utf-8'));
+	fs.writeFileSync(getCachePath(), JSON.stringify({ ...file, version: 33 }));
+	loadCache();
+	assert.ok(!getCached('/s/over-limit', 1, 1));
 });
 
 test('a failed write keeps the previous cache file intact', (t) => {

@@ -133,6 +133,15 @@ test('redactExample strips home dir, tokens and e-mail addresses', () => {
   assert.equal(redactExample('plain text', home), 'plain text');
 });
 
+test('redactExample removes a whole stateless installation token (ghs_<APPID>_<JWT>)', () => {
+  const long = 'gh' + 's_123456_' + 'eyJ' + 'a'.repeat(33) + '.' + 'eyJ' + 'b-_'.repeat(43) + '.' + 'c-_D'.repeat(85);
+  // Segments under 32 characters are not caught by the generic long-run pattern.
+  const shortSegments = 'gh' + 's_1_' + 'eyJ' + 'a'.repeat(17) + '.' + 'eyJ' + 'b'.repeat(20) + '.' + 'c-_D'.repeat(6);
+  for (const token of [long, shortSegments]) {
+    assert.equal(redactExample(`token ${token} end`, ''), 'token [redacted] end');
+  }
+});
+
 test('walkValue applies redaction to captured examples', () => {
   const schema = new Map();
   walkValue({ auth: 'ghp_' + 'z'.repeat(36) }, '', schema, new Set(), true);

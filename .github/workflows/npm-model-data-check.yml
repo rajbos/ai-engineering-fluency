@@ -1,0 +1,137 @@
+name: npm Model Data Check
+
+# Daily check that the published npm package knows every model main knows.
+# The model prices are bundled into the package, so a model that
+# update-model-data.yml adds to main costs $0 for npm users until the next CLI
+# release. scripts/check-npm-model-data.js does the comparison; this workflow
+# only reports.
+#
+# Reporting: one issue labelled `npm-release-needed`, assigned to the repository
+# owner. A run opens it, or updates the open one and comments, only for model
+# data that no earlier issue reported for the same npm version. It is closed
+# once npm has caught up.
+
+on:
+  schedule:
+    - cron: '35 8 * * *' # daily 08:35 UTC, after update-model-data.yml (runs at 08:15)
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/npm-model-data-check.yml
+      - scripts/check-npm-model-data.js
+      - scripts/check-npm-model-data.test.js
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('npm-model-data-check-pr-{0}', github.ref) || 'npm-model-data-check' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # On pull requests this also runs the real comparison, read-only.
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the script reads the model data at the released commit
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: '.nvmrc'
+
+      - name: Run unit tests
+        run: node --test scripts/check-npm-model-data.test.js
+
+      - name: Preview the report
+        if: github.event_name == 'pull_request'
+        run: node scripts/check-npm-model-data.js >> "$GITHUB_STEP_SUMMARY"
+
+  check:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.event_name != 'pull_request'
+    permissions:
+      contents: read
+      issues: write # open, update or close the single release-needed issue
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout trusted default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0 # the script reads the model data at the released commit
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: '.nvmrc'
+
+      # Only issues this workflow's bot wrote count, so a hand-made issue with
+      # the label cannot silence a finding.
+      - name: Collect model data already reported
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh label create npm-release-needed --repo "$REPO" --color fbca04 --force \
+            --description "main has model data the npm package lacks"
+          gh api --paginate "repos/$REPO/issues?labels=npm-release-needed&state=all&per_page=100" \
+            | jq -s '[.[][] | select(.user.login == "github-actions[bot]") | .body]' > "$RUNNER_TEMP/known.json"
+
+      - name: Compare main with the published package
+        run: |
+          node scripts/check-npm-model-data.js --json --known "$RUNNER_TEMP/known.json" > "$RUNNER_TEMP/result.json"
+          jq -r '.markdown' "$RUNNER_TEMP/result.json" > "$RUNNER_TEMP/report.md"
+          cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          total=$(jq '.total' "$RUNNER_TEMP/result.json")
+          new=$(jq '.newFindings | length' "$RUNNER_TEMP/result.json")
+          version=$(jq -r '.version' "$RUNNER_TEMP/result.json")
+          number=$(gh issue list --repo "$REPO" --label npm-release-needed --state open \
+            --author 'app/github-actions' --limit 1 --json number --jq '.[0].number // empty')
+
+          if [ "$total" -eq 0 ]; then
+            if [ -n "$number" ]; then
+              gh issue close "$number" --repo "$REPO" --comment "npm version $version has all model data that is on main."
+            fi
+          elif [ -n "$number" ]; then
+            # Comment (which notifies) only for new findings, and before the body records
+            # them as reported, so a failed comment is retried on the next run.
+            if [ "$new" -gt 0 ]; then
+              {
+                echo "$new model update(s) added since the last check:"
+                echo
+                jq -r '.newFindings[]' "$RUNNER_TEMP/result.json"
+              } > "$RUNNER_TEMP/comment.md"
+              gh issue comment "$number" --repo "$REPO" --body-file "$RUNNER_TEMP/comment.md"
+            fi
+            gh issue edit "$number" --repo "$REPO" --body-file "$RUNNER_TEMP/report.md"
+          elif [ "$new" -gt 0 ]; then
+            gh issue create --repo "$REPO" --title "CLI release needed: npm package is missing model updates" \
+              --label npm-release-needed --assignee "$OWNER" --body-file "$RUNNER_TEMP/report.md"
+          else
+            echo "All findings were reported in an issue that has been closed; not reopening." >> "$GITHUB_STEP_SUMMARY"
+          fi

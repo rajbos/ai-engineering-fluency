@@ -167,8 +167,10 @@ async function parseJsonBody(response, what) {
 
 // src/github.js
 var API_BASE = process.env.GITHUB_API_URL || "https://api.github.com";
-async function request(token, method, path, body) {
-  const response = await fetch(`${API_BASE}${path}`, {
+var COMMENTS_PER_PAGE = 100;
+var MAX_COMMENT_PAGES = 100;
+async function request(token, method, path, body, url = `${API_BASE}${path}`) {
+  const response = await fetch(url, {
     method,
     headers: {
       Authorization: `Bearer ${token}`,
@@ -185,16 +187,49 @@ async function request(token, method, path, body) {
   }
   return response.status === 204 ? null : await parseJsonBody(response, `GitHub API ${method} ${path}`);
 }
-async function findMarkerComment(token, owner, repo, prNumber) {
-  const comments = await request(
-    token,
-    "GET",
-    `/repos/${owner}/${repo}/issues/${prNumber}/comments?per_page=100`
-  );
-  if (!Array.isArray(comments)) {
+async function getTokenIdentity(token) {
+  try {
+    const url = process.env.GITHUB_GRAPHQL_URL || `${API_BASE.replace(/\/v3\/?$/, "")}/graphql`;
+    const result = await request(token, "POST", "/graphql", { query: "{ viewer { login databaseId } }" }, url);
+    const viewer = result?.data?.viewer;
+    return typeof viewer?.login === "string" && viewer.login ? { login: viewer.login, id: viewer.databaseId } : null;
+  } catch (err) {
+    console.warn(`[pr-ai-cost] could not look up the account of github-token (${toLogLine(err.message)})`);
     return null;
   }
-  return comments.find((c) => typeof c.body === "string" && c.body.includes(COMMENT_MARKER)) ?? null;
+}
+function isAuthoredBy(comment, identity) {
+  const { id, login } = comment.user ?? {};
+  return typeof id === "number" && id === identity.id || login === identity.login;
+}
+async function findMarkerComment(token, owner, repo, prNumber) {
+  let identity;
+  for (let page = 1; page <= MAX_COMMENT_PAGES; page++) {
+    const comments = await request(
+      token,
+      "GET",
+      `/repos/${owner}/${repo}/issues/${prNumber}/comments?per_page=${COMMENTS_PER_PAGE}&page=${page}`
+    );
+    if (!Array.isArray(comments)) {
+      return null;
+    }
+    const marked = comments.filter((c) => typeof c?.body === "string" && c.body.includes(COMMENT_MARKER));
+    if (marked.length > 0 && !identity) {
+      identity = await getTokenIdentity(token);
+      if (!identity) {
+        console.warn("[pr-ai-cost] cannot tell which marker comment is ours; posting a new comment");
+        return null;
+      }
+    }
+    const own = marked.find((c) => isAuthoredBy(c, identity));
+    if (own) {
+      return own;
+    }
+    if (comments.length < COMMENTS_PER_PAGE) {
+      return null;
+    }
+  }
+  return null;
 }
 function toCommentRef(comment, { owner, repo, prNumber, serverUrl = process.env.GITHUB_SERVER_URL || "https://github.com" }) {
   const id = comment?.id;
@@ -217,6 +252,178 @@ async function upsertPrComment(token, owner, repo, prNumber, body) {
 
 // src/runCli.js
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join as join2 } from "node:path";
+
+// src/trustedExecutable.js
+import { accessSync, constants, lstatSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import { join, posix, win32 } from "node:path";
+var MAX_LINKS = 40;
+function isExecutableFile(candidate) {
+  try {
+    if (!statSync(candidate).isFile()) {
+      return false;
+    }
+    if (process.platform !== "win32") {
+      accessSync(candidate, constants.X_OK);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+function linkTarget(path) {
+  return lstatSync(path).isSymbolicLink() ? readlinkSync(path) : null;
+}
+function linksIn(dir) {
+  return readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isSymbolicLink()).map((entry) => join(dir, entry.name));
+}
+function checkoutDir(env = process.env) {
+  return env.GITHUB_WORKSPACE || process.cwd();
+}
+function createResolver({ windows, path, realpath, readLink, check = () => {
+} }) {
+  const split = (location) => {
+    if (windows ? !/^[a-z]:[\\/]/i.test(location) : !location.startsWith("/")) {
+      throw new Error("not a plain absolute path");
+    }
+    const text = windows ? path.normalize(location) : location;
+    const { root } = path.parse(text);
+    return { root, names: text.slice(root.length).split(path.sep) };
+  };
+  const step = (folder, name) => {
+    if (windows && /[. ]$|:/.test(name)) {
+      throw new Error("ambiguous Windows name");
+    }
+    const here = path.join(folder, name);
+    check(here);
+    const target = readLink(here);
+    if (target === null) {
+      return { real: realpath(here) };
+    }
+    return { target: path.isAbsolute(target) ? target : `${folder}${path.sep}${target}` };
+  };
+  return (location) => {
+    let { root: current, names } = split(location);
+    let links = 0;
+    while (names.length > 0) {
+      const name = names.shift();
+      if (name === "" || name === ".") {
+        continue;
+      }
+      if (name === "..") {
+        current = path.dirname(current);
+        continue;
+      }
+      let next;
+      try {
+        next = step(current, name);
+      } catch (error) {
+        if (error.code === "ENOENT" || error.code === "ENOTDIR") {
+          return null;
+        }
+        throw error;
+      }
+      if (next.target === void 0) {
+        split(next.real);
+        check(next.real);
+        current = next.real;
+        continue;
+      }
+      links += 1;
+      if (links > MAX_LINKS) {
+        throw new Error("too many links");
+      }
+      const followed = split(next.target);
+      current = followed.root;
+      names = [...followed.names, ...names];
+    }
+    return current;
+  };
+}
+function createLookup({
+  env = process.env,
+  checkout = checkoutDir(env),
+  platform = process.platform,
+  isExecutable = isExecutableFile,
+  realpath = realpathSync.native,
+  readLink = linkTarget,
+  listLinks = linksIn
+} = {}) {
+  const windows = platform === "win32";
+  const path = windows ? win32 : posix;
+  const orUntrusted = (what, location, action) => {
+    try {
+      return action();
+    } catch (error) {
+      console.warn(`[pr-ai-cost] ignoring ${what}: ${toLogLine(`${location} (${error.message})`)}`);
+      return null;
+    }
+  };
+  const checkoutRoot = orUntrusted("all of PATH, the checkout cannot be resolved", checkout, () => {
+    const root = createResolver({ windows, path, realpath, readLink })(checkout);
+    if (root === null) {
+      throw new Error("it does not exist");
+    }
+    return root;
+  });
+  const check = (location) => {
+    const relative = path.relative(checkoutRoot, location);
+    if (relative !== "" && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)) {
+      throw new Error("leads into the checkout");
+    }
+  };
+  const follow = createResolver({ windows, path, realpath, readLink, check });
+  const resolveTrusted = (location) => {
+    const real = follow(location);
+    if (real !== null && path.relative(checkoutRoot, real) === "") {
+      throw new Error("leads into the checkout");
+    }
+    return real;
+  };
+  const resolveOutside = (dir) => dir && checkoutRoot !== null ? orUntrusted("a folder", dir, () => resolveTrusted(dir)) : null;
+  const isTrustedDir = (dir) => dir !== null && orUntrusted("a PATH folder", dir, () => {
+    if (dir.includes(path.delimiter)) {
+      throw new Error("a child process would split this path");
+    }
+    for (const link of listLinks(dir)) {
+      try {
+        resolveTrusted(link);
+      } catch (error) {
+        throw new Error(`link ${path.basename(link)}: ${error.message}`);
+      }
+    }
+    return true;
+  }) === true;
+  const isPathKey = (key) => windows ? key.toUpperCase() === "PATH" : key === "PATH";
+  const pathKey = Object.keys(env).find(isPathKey);
+  const entries = (env[pathKey] ?? (windows ? "" : "/usr/bin:/bin")).split(path.delimiter).map((entry) => resolveOutside(windows ? entry.replace(/"/g, "") : entry));
+  const pathDirs = [...new Set(entries)].filter(isTrustedDir);
+  return {
+    resolveOutside,
+    /** The absolute path of an installed tool; throws when it is not on the trusted PATH. */
+    find(name) {
+      const names = windows && !path.extname(name) ? [`${name}.com`, `${name}.exe`] : [name];
+      for (const dir of pathDirs) {
+        for (const candidate of names.map((n) => path.join(dir, n))) {
+          if (isExecutable(candidate)) {
+            return candidate;
+          }
+        }
+      }
+      throw new Error(`${name} was not found on PATH (the checkout and folders that are not trusted are not searched)`);
+    },
+    /** A copy of `source` whose PATH holds only the trusted folders. */
+    childEnv(source) {
+      const child = Object.fromEntries(Object.entries(source).filter(([key]) => !isPathKey(key)));
+      child[pathKey ?? "PATH"] = pathDirs.join(path.delimiter);
+      return child;
+    }
+  };
+}
+
+// src/runCli.js
 var CLI_TIMEOUT_MS = 10 * 6e4;
 var CREDENTIAL_ENV = /TOKEN/i;
 function buildCliEnv(env) {
@@ -228,7 +435,40 @@ function buildCliEnv(env) {
   }
   return clean;
 }
-async function runWorkItemsJson({ cliVersion, windowDays, repository, prNumber, workspace }) {
+function createNpxDir(lookup, bases = [process.env.RUNNER_TEMP, tmpdir()]) {
+  const base = bases.map(lookup.resolveOutside).find(Boolean);
+  if (!base) {
+    throw new Error("no temporary folder outside the checkout");
+  }
+  const dir = mkdtempSync(join2(base, "pr-ai-cost-npx-"));
+  writeFileSync(join2(dir, "package.json"), '{"private":true}\n');
+  return dir;
+}
+function spawnNpx(args) {
+  let dir;
+  try {
+    const lookup = createLookup();
+    const bin = lookup.find(process.platform === "win32" ? "npx.cmd" : "npx");
+    dir = createNpxDir(lookup);
+    return spawnSync(bin, args, {
+      cwd: dir,
+      encoding: "utf8",
+      timeout: CLI_TIMEOUT_MS,
+      maxBuffer: 64 * 1024 * 1024,
+      env: lookup.childEnv(buildCliEnv(process.env))
+    });
+  } catch (error) {
+    return { error };
+  } finally {
+    if (dir) {
+      try {
+        rmSync(dir, { recursive: true, force: true });
+      } catch {
+      }
+    }
+  }
+}
+async function runWorkItemsJson({ cliVersion, windowDays, repository, prNumber }) {
   const empty = {
     lastUpdated: (/* @__PURE__ */ new Date()).toISOString(),
     windowDays,
@@ -249,14 +489,7 @@ async function runWorkItemsJson({ cliVersion, windowDays, repository, prNumber, 
   if (prNumber !== void 0) {
     args.push("--pr", String(prNumber));
   }
-  const bin = process.platform === "win32" ? "npx.cmd" : "npx";
-  const result = spawnSync(bin, args, {
-    cwd: workspace || process.cwd(),
-    encoding: "utf8",
-    timeout: CLI_TIMEOUT_MS,
-    maxBuffer: 64 * 1024 * 1024,
-    env: buildCliEnv(process.env)
-  });
+  const result = spawnNpx(args);
   if (result.error) {
     console.warn(`[pr-ai-cost] could not spawn npx (${result.error.message}); continuing without local data`);
     return empty;
@@ -286,23 +519,25 @@ function isSafeTaskId(id) {
   }
   return typeof id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(id);
 }
-function ghApi(token, path, jq) {
+function ghApi(gh, token, path, jq) {
   const args = ["api", path];
   if (jq) {
     args.push("--jq", jq);
   }
-  const out = execFileSync("gh", args, {
+  const out = execFileSync(gh.bin, args, {
     encoding: "utf8",
     timeout: 6e4,
     maxBuffer: 32 * 1024 * 1024,
-    env: { ...process.env, GH_TOKEN: token }
+    env: { ...gh.env, GH_TOKEN: token }
   });
   return out.trim();
 }
 function collectCloudAgentCredits(token, owner, repo) {
   const zeros = { aiCredits: 0, premiumRequests: 0, tasksScanned: 0 };
   try {
-    const listJson = ghApi(token, `/agents/repos/${owner}/${repo}/tasks?per_page=100`);
+    const lookup = createLookup();
+    const gh = { bin: lookup.find("gh"), env: lookup.childEnv(process.env) };
+    const listJson = ghApi(gh, token, `/agents/repos/${owner}/${repo}/tasks?per_page=100`);
     const tasks = JSON.parse(listJson || "[]");
     if (!Array.isArray(tasks)) {
       return zeros;
@@ -315,7 +550,7 @@ function collectCloudAgentCredits(token, owner, repo) {
         continue;
       }
       try {
-        const detail = JSON.parse(ghApi(token, `/agents/repos/${owner}/${repo}/tasks/${id}`));
+        const detail = JSON.parse(ghApi(gh, token, `/agents/repos/${owner}/${repo}/tasks/${id}`));
         for (const session of detail.sessions ?? []) {
           const usage = session?.usage ?? {};
           const amount = Number(usage.amount ?? usage.credits ?? 0);
@@ -464,8 +699,7 @@ async function main() {
     cliVersion,
     windowDays,
     repository,
-    prNumber,
-    workspace: process.env.GITHUB_WORKSPACE || process.cwd()
+    prNumber
   });
   const totals = payload.totals ?? { sessions: 0, tokens: 0, interactions: 0 };
   const local = {

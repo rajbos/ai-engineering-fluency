@@ -1,0 +1,8 @@
+name: ai-engineering-fluency
+version: 1.0.0
+description: Agent skills this repository takes from other repositories
+targets: [copilot, claude]
+dependencies:
+  apm:
+    # Pin a release tag. To update: change it, then run apm update --legacy-skill-paths (see .github/skills/README.md)
+    - devex-metrics/copilot-hidden-costs/.github/skills/copilot-cost-discovery#v0.1.2

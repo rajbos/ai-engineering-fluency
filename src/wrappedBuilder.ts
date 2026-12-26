@@ -26,7 +26,8 @@ import { calculateEnvironmentalImpact } from './environmentalImpact';
 import { addDaysUtc, getDayKeysInclusive, toLocalDayKey } from './utils/dayKeys';
 import { isUnsafeObjectKey } from './utils/protoGuard';
 import { lookupKnownToolName } from './utils/toolUtils';
-import { getModelDisplayName, getModelLookupCandidates } from './webview/shared/modelUtils';
+import { getBundledModelDisplayName } from './modelDisplayNames';
+import { getModelLookupCandidates } from './webview/shared/modelUtils';
 import { getRepoDisplayName } from './workspaceHelpers';
 import { WRAPPED_PERIOD_IDS } from './wrappedData';
 import { getEditorProduct, getModelFamily, groupRepositories } from './wrappedGroups';
@@ -506,7 +507,7 @@ function unlistedModelNames(models: Record<string, number>, pricing: { [model: s
 	const unlisted = new Set<string>();
 	for (const model of Object.keys(models)) {
 		const target = isListed(model) ? listed : unlisted;
-		target.add(getModelDisplayName(model));
+		target.add(getBundledModelDisplayName(model));
 		target.add(getModelFamily(model));
 	}
 	return [...unlisted].filter(name => !listed.has(name)).sort();
@@ -741,8 +742,9 @@ function buildPeriod(window: PeriodWindow, allDays: readonly DailyTokenStats[], 
 		peakDay: peak ? { date: peak.date, tokens: peak.tokens } : null,
 		streak: longestStreak(days.map(day => day.date)),
 		rhythm: buildRhythm(days, sessions, options.localHour ?? (ms => new Date(ms).getHours())),
-		models: rank(models, getModelDisplayName),
-		modelCount: Object.keys(models).length,
+		models: rank(models, getBundledModelDisplayName),
+		// Two spellings of one model are one entry in `models`, so they count once here too.
+		modelCount: new Set(Object.keys(models).map(getBundledModelDisplayName)).size,
 		modelFamilies,
 		modelFamilyCount: new Set(Object.keys(models).map(getModelFamily)).size,
 		unlistedModelNames: unlistedModelNames(models, options.modelPricing),

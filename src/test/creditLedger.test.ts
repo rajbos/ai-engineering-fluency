@@ -212,6 +212,9 @@ test('parseCreditLedger round-trips a ledger and rejects anything else', () => {
 	assert.equal(parseCreditLedger('{'), null);
 	assert.equal(parseCreditLedger(JSON.stringify({ ...ledger, version: 2 })), null);
 	assert.equal(parseCreditLedger(JSON.stringify({ ...ledger, days: { 'not-a-day': { repos: {} } } })), null);
+	for (const activity of [null, 'x', 1, []]) {
+		assert.equal(parseCreditLedger(JSON.stringify({ ...ledger, days: { '2026-12-15': { repos: { 'owner/repo': activity } } } })), null, JSON.stringify(activity));
+	}
 	assert.equal(parseCreditLedger(JSON.stringify({ ...ledger, snapshots: [{ takenAt: 'x' }] })), null);
 });
 

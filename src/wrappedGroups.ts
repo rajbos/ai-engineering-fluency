@@ -6,7 +6,8 @@
  * Editor-neutral: no `vscode` import.
  */
 import { COPILOT_EDITOR_NAMES } from './statsHelpers';
-import { getModelDisplayName, getModelLookupCandidates } from './webview/shared/modelUtils';
+import { getBundledModelDisplayName } from './modelDisplayNames';
+import { getModelLookupCandidates } from './webview/shared/modelUtils';
 
 /** Product name for the editors GitHub Copilot runs in. */
 export const COPILOT_PRODUCT = 'GitHub Copilot';
@@ -87,7 +88,7 @@ function titleWord(word: string): string {
  * name, and an id with nothing left after the versions falls back to its display name.
  */
 export function getModelFamily(model: string): string {
-	const display = getModelDisplayName(model);
+	const display = getBundledModelDisplayName(model);
 	if (model === 'auto' || model === 'hydrafusion') { return display; }
 	const candidates = getModelLookupCandidates(model);
 	const id = (candidates[candidates.length - 1] ?? model)

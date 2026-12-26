@@ -475,26 +475,14 @@ export async function tryFetchSegmentEntryFromApi(source: SegmentApiSource, fetc
 /** Discover session files and compute today/month/30d token totals plus the budget state (cache-miss path). */
 async function computeSegmentEntry(): Promise<SegmentCacheFile> {
 	const files = await discoverSessionFiles();
-	let todayTokens = 0;
-	let thisMonthTokens = 0;
-	let last30DaysTokens = 0;
-	let budget: BudgetStatus | null = null;
-
-	if (files.length > 0) {
-		const stats = await calculateDetailedStats(files);
-		todayTokens = stats.today.tokens;
-		thisMonthTokens = stats.month.tokens;
-		last30DaysTokens = stats.last30Days.tokens;
-		budget = computeBudgetStatus(getBudgetConfig(), {
-			monthTokens: stats.month.tokens,
-			monthCostUsd: stats.month.estimatedCostCopilot ?? 0,
-			monthModelUsage: stats.month.modelUsage,
-		});
-	} else {
-		budget = computeBudgetStatus(getBudgetConfig(), { monthTokens: 0, monthCostUsd: 0 });
-	}
-
-	return buildSegmentEntry(todayTokens, thisMonthTokens, last30DaysTokens, budget, new Date().toISOString());
+	// Also without session files: Copilot usage GitHub counted elsewhere is part of the budget.
+	const stats = await calculateDetailedStats(files);
+	const budget = computeBudgetStatus(getBudgetConfig(), {
+		monthTokens: stats.month.tokens,
+		monthCostUsd: stats.month.estimatedCostCopilot ?? 0,
+		monthModelUsage: stats.month.modelUsage,
+	});
+	return buildSegmentEntry(stats.today.tokens, stats.month.tokens, stats.last30Days.tokens, budget, new Date().toISOString());
 }
 
 /** Detached worker: recompute the cache at low priority, then release the lock it was handed. */

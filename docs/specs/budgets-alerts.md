@@ -35,6 +35,8 @@ Out of scope for v1 (unchanged from the issue): hard enforcement/blocking of age
   precomputed `monthCostUsd` is supplied. When both limits are set, the one with the
   higher `pct` is reported as active (cost wins ties). Result shape:
   `{ kind, unit, limit, spent, pct, state: ok|warning|exceeded, warningThresholdPct, exceededThresholdPct, period: 'month', monthKey }`.
+  The Copilot cost includes usage only GitHub's quota API counted, when there is a reading
+  for the month (see [CLOUD-AGENT-COST.md](../features/CLOUD-AGENT-COST.md#usage-only-the-quota-api-sees)).
 - **Surfaces**: `usage --json` / `all --json` top-level `budget` key (`null` when unset);
   `segment --json` `budget` key and `spent / budget` appended to the formatted segment;
   human `usage` report "Budget (this month)" section; VS Code status bar

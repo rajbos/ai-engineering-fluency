@@ -9,6 +9,7 @@ import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { VS_SESSION_DECODE_BUDGET } from '../../../src/visualstudio';
 
 // sql.js has no types in the CLI's own node_modules; type just what the DB fixture uses.
 type SqlDatabase = { run(sql: string, params?: unknown[]): void; export(): Uint8Array; close(): void };
@@ -208,6 +209,10 @@ test('the library writes nothing to the console, even for files it cannot read',
 		await lib.analyzeSessionFile(garbage);
 		await lib.analyzeSessionFile(path.join(fakeHome, 'missing.jsonl'));
 		await lib.analyzeSessionFiles([fakeHome, garbage]);
+		const overLimit = path.join(fakeHome, '.vs', 'App', 'copilot-chat', 'abc', 'sessions', 'over-limit');
+		fs.mkdirSync(path.dirname(overLimit), { recursive: true });
+		fs.writeFileSync(overLimit, Buffer.concat([Buffer.from([1]), Buffer.alloc(VS_SESSION_DECODE_BUDGET.maxObjects + 1, 0x80)]));
+		assert.equal(await lib.analyzeSessionFile(overLimit), null);
 	} finally {
 		methods.forEach((m, i) => { console[m] = originals[i]; });
 	}

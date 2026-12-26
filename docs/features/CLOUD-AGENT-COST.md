@@ -112,6 +112,24 @@ month it was *created* in, so a run that crosses midnight on the last day of a m
 earlier one. Snapshots from before schema v4 cannot be split by month and are rebuilt on the first
 refresh after updating.
 
+## Usage only the quota API sees
+
+Local sessions and the cloud agent still do not add up to GitHub's figure: other machines, web chat
+and code review spend the same quota. `withUntrackedCopilotCost` in `src/copilotQuotaCost.ts` raises
+the month's GitHub Copilot cost to what the quota API reports as used and keeps the added part as
+`untrackedCopilotCostUsd`. The Copilot card names it as "$X not in local sessions".
+
+- The **extension** uses the reading from its GitHub sign-in, and stores it in
+  `~/.ai-engineering-fluency/copilot-quota.json` (github.com only).
+- The **CLI and desktop app**, and through the CLI the Visual Studio, JetBrains and Copilot app
+  views, use the newest stored reading: that file or the credit ledger. They make no network call,
+  so without the extension or a `credit-ledger` run the figure stays what this machine tracked.
+- Only a reading of the current UTC month counts. An older reading is a lower bound: the cost is the
+  higher of the reading and what is tracked here, never the sum.
+- GitHub › Billing and the tooltip's budget gauge keep comparing *tracked* cost with the API
+  (`trackedBillingGroupCosts`), so their gap rows still show the difference.
+- Today, the last 30 days and last month stay local: the API reports only a running month total.
+
 ## What is still missing
 
 - **Copilot code review** consumes AI credits charged to the reviewer or the PR author, with no
