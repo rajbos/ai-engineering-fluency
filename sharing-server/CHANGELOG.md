@@ -7,6 +7,7 @@ All notable changes to the sharing server (`@rajbos/ai-engineering-fluency-shari
 ### Upgrade notes
 - **Behind a reverse proxy? Set `TRUSTED_PROXY_HOPS`** (usually `1`). `x-forwarded-for` is no longer trusted by default, so without it all clients behind your proxy share one address in the per-IP limits. Azure Container Apps is detected and needs no change. Also make sure clients cannot reach the server's port directly
 - **Everyone signs in to the dashboard once more.** On HTTPS the session cookie is now `__Host-sharing-session`. Downstream servers that read the cookie with `getCookie(c, COOKIE_NAME)` must use `getSessionUserFromRequest(c)` or `sessionCookieName()` instead. A `BASE_URL` of `http://localhost` (or `127.0.0.1`, `[::1]`) keeps the unprefixed names
+- **Update the server before or together with the clients.** Clients now send one machine ID per computer, derived from its hostname. Until every client on a computer is updated, its recent days can be counted twice; this corrects itself for the days the updated clients upload again. Renaming a computer, or rebuilding a container that keeps its session files, starts a new machine ID and leaves the old rows in place, so give such a container a fixed hostname. Usage from CLI sessions moves from "copilot-cli" and "unknown" to the repository it belongs to
 
 ### Security
 - The session and OAuth state cookies carry the `__Host-` prefix, so a sibling subdomain can no longer plant one and sign a visitor in to someone else's account (login CSRF)

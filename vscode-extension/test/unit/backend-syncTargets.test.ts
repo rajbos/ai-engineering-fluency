@@ -181,6 +181,20 @@ test('syncToBackendStore: both targets sync independently', async () => {
 	assert.equal(calls.teamServer, 1);
 });
 
+test('syncToBackendStore: only the Team Server scan links sessions to repositories', async () => {
+	const { svc } = makeService([]);
+	delete (svc as any).performAzureTableSync; // use the real Azure path
+	(svc as any).credentialService.getBackendDataPlaneCredentials = async () => ({ tableCredential: {}, blobCredential: {} });
+	const scan = (svc as any).computeDailyRollupsFromLocalSessions;
+	const linked: unknown[] = [];
+	(svc as any).computeDailyRollupsFromLocalSessions = async (args: any) => { linked.push(args.linkRepositories); return scan(args); };
+
+	await svc.syncToBackendStore(true, { ...both(), sharingServerEnabled: false }, true);
+	assert.deepEqual(linked, [undefined], 'Azure upserts by key: new workspace IDs would count old usage twice');
+	await svc.syncToBackendStore(true, teamServerOnly(), true);
+	assert.deepEqual(linked, [undefined, true]);
+});
+
 test('syncToBackendStore: profile off uploads nowhere', async () => {
 	const logs: string[] = [];
 	const { svc, calls } = makeService(logs);
