@@ -38,11 +38,16 @@ test('calculateDetailedStats adds the stored quota reading to this month only', 
 	assert.equal(createDetailsPayload(stats, null).month.untrackedCopilotCostUsd, 12.34);
 });
 
-test('usage, budget and segment report the stored reading without any session files', { skip: monthEdge }, () => {
+/** Runs the built CLI against the scratch home only. */
+function runCli(...args: string[]): string {
 	const cli = path.join(__dirname, '..', '..', 'dist', 'cli.js');
-	fs.writeFileSync(path.join(getDataDirPath(), 'cli-config.json'), JSON.stringify({ budget: { monthlyCostUsd: 10 } }));
 	const env = { ...process.env, APPDATA: fakeHome, LOCALAPPDATA: fakeHome, XDG_CONFIG_HOME: fakeHome, XDG_DATA_HOME: fakeHome, CLAUDE_CONFIG_DIR: path.join(fakeHome, '.claude') };
-	const run = (...args: string[]) => JSON.parse(execFileSync(process.execPath, [cli, ...args], { encoding: 'utf8', env, cwd: fakeHome }));
+	return execFileSync(process.execPath, [cli, ...args], { encoding: 'utf8', env, cwd: fakeHome });
+}
+
+test('usage, budget and segment report the stored reading without any session files', { skip: monthEdge }, () => {
+	fs.writeFileSync(path.join(getDataDirPath(), 'cli-config.json'), JSON.stringify({ budget: { monthlyCostUsd: 10 } }));
+	const run = (...args: string[]) => JSON.parse(runCli(...args));
 
 	const usage = run('usage', '--json');
 	assert.equal(usage.month.sessions, 0, 'the scratch home has no sessions');
@@ -51,4 +56,23 @@ test('usage, budget and segment report the stored reading without any session fi
 	assert.equal(run('all', '--json').details.month.untrackedCopilotCostUsd, 12.34);
 	assert.equal(run('budget', '--json').costStatus.spent, 12.34);
 	assert.equal(run('segment', '--json').budget.state, 'exceeded');
+});
+
+test('usage --cost shows the month\'s cost when the only session files are from long ago', { skip: monthEdge }, () => {
+	const project = path.join(fakeHome, '.claude', 'projects', 'old');
+	fs.mkdirSync(project, { recursive: true });
+	const file = path.join(project, '11111111-2222-3333-4444-555555555555.jsonl');
+	const old = { sessionId: '11111111-2222-3333-4444-555555555555', cwd: fakeHome, timestamp: '2025-01-05T10:00:00.000Z' };
+	fs.writeFileSync(file, [
+		{ ...old, type: 'user', uuid: 'a', message: { role: 'user', content: 'hello' } },
+		{ ...old, type: 'assistant', uuid: 'b', message: { id: 'm', role: 'assistant', model: 'claude-sonnet-4', content: [{ type: 'text', text: 'hi' }], usage: { input_tokens: 10, output_tokens: 5 } } },
+	].map(line => JSON.stringify(line)).join('\n') + '\n');
+	fs.utimesSync(file, new Date(old.timestamp), new Date(old.timestamp));
+
+	const month = (output: string): string => output.split('This Month')[1].split('Last Month')[0];
+	const withCost = month(runCli('usage', '--cost'));
+	assert.match(withCost, /No local sessions in this period/);
+	assert.match(withCost, /\$12\.3400/);
+	assert.match(withCost, /incl\. \$12\.34 GitHub counted/);
+	assert.match(month(runCli('usage')), /No activity in this period/);
 });

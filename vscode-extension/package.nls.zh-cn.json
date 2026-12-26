@@ -603,6 +603,7 @@
   "details.provider.untrackedPart": "本地会话之外 {0}",
   "details.provider.untrackedHint": "包含 GitHub 本月计入、但本机会话中未显示的用量：其他设备、网页聊天、代码审查和其他代理。",
   "details.copilotCostTooltip": "基于 GitHub Copilot AI 积分费率（1 积分 = $0.01），即 Copilot 将向你收取的费用。UBB = 按使用量计费。如有可用的配额读数，本月数据还包含 GitHub 在本机之外计入的用量。",
+  "details.untrackedCopilotCost": "其中本地会话之外的部分",
   "efficiency.value.openRepositoryPrs": "打开仓库 PR",
   "efficiency.value.prsHint": "💡 连接 GitHub 并打开一次 {0}，即可在此处添加拉取请求指标——已合并的 PR 是比代码行数更好的价值信号。",
   "efficiency.value.prsHintDestination": "使用分析 → 仓库 PR",

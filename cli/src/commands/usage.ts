@@ -104,6 +104,17 @@ function printCopilotCost(stats: PeriodStats): void {
 	}
 }
 
+/** A period without local sessions; Copilot usage GitHub counted elsewhere can still give it a cost. */
+function printPeriodWithoutSessions(stats: PeriodStats | undefined, options: { cost?: boolean }): void {
+	if (options.cost && stats?.estimatedCostCopilot) {
+		console.log(chalk.dim('  No local sessions in this period'));
+		printCopilotCost(stats);
+	} else {
+		console.log(chalk.dim('  No activity in this period'));
+	}
+	console.log();
+}
+
 function printPeriodStats(
 	label: string,
 	emoji: string,
@@ -114,8 +125,7 @@ function printPeriodStats(
 	console.log(chalk.dim('─'.repeat(55)));
 
 	if (!stats || stats.sessions === 0) {
-		console.log(chalk.dim('  No activity in this period'));
-		console.log();
+		printPeriodWithoutSessions(stats, options);
 		return;
 	}
 

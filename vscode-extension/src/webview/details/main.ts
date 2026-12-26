@@ -388,6 +388,14 @@ function buildProvidersCostRows(stats: DetailedStats, projections: Projections, 
 	];
 }
 
+/** The part of this month's Copilot cost no local session shows; the provider card that also says so can be hidden. */
+function buildUntrackedCostRow(stats: DetailedStats): MetricRow[] {
+	const untracked = stats.month.untrackedCopilotCostUsd ?? 0;
+	return untracked > 0
+		? [{ label: localize('details.untrackedCopilotCost'), labelTooltip: localize('details.provider.untrackedHint'), icon: '↳', color: '#7ce38b', today: '—', last30Days: '—', month: formatCost(untracked), lastMonth: '—', projected: '—' }]
+		: [];
+}
+
 function buildMetricsGroups(stats: DetailedStats, projections: Projections): MetricGroup[] {
 	const allProviders = getAllProviders(stats);
 	const tokenRows: MetricRow[] = [
@@ -403,6 +411,7 @@ function buildMetricsGroups(stats: DetailedStats, projections: Projections): Met
 	const costRows: MetricRow[] = [
 		...selectedProvidersCostRows,
 		{ label: 'Estimated cost (GitHub Copilot UBB)', labelTooltip: localize('details.copilotCostTooltip'), icon: '🟢', color: '#7ce38b', today: formatCost(stats.today.estimatedCostCopilot ?? 0), last30Days: formatCost(stats.last30Days.estimatedCostCopilot ?? 0), month: formatCost(stats.month.estimatedCostCopilot ?? 0), lastMonth: formatCost(stats.lastMonth.estimatedCostCopilot ?? 0), projected: formatCost(projections.projectedCostCopilot ?? 0) },
+		...buildUntrackedCostRow(stats),
 	];
 	const activityRows: MetricRow[] = [
 		{ label: 'Sessions', icon: '📂', color: '#66aaff', today: formatNumber(stats.today.sessions), last30Days: formatNumber(stats.last30Days.sessions), month: formatNumber(stats.month.sessions), lastMonth: formatNumber(stats.lastMonth.sessions), projected: formatNumber(projections.projectedSessions) },

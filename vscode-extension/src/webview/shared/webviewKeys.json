@@ -501,6 +501,7 @@
   "details.provider.untrackedPart",
   "details.provider.untrackedHint",
   "details.copilotCostTooltip",
+  "details.untrackedCopilotCost",
   "efficiency.value.openRepositoryPrs",
   "efficiency.value.prsHint",
   "efficiency.value.prsHintDestination",
