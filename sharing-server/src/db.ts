@@ -622,30 +622,86 @@ function initSchema(db: DatabaseSync): void {
 
 	// Whether is_admin came from ADMIN_GITHUB_LOGINS / ADMIN_GITHUB_IDS (1) or was set by hand
 	// in SQLite (0), so emptying that configuration revokes exactly what it granted.
+	// One transaction: the column's presence is what marks the backfill as done.
 	if (!userCols.some(c => c.name === 'admin_from_env')) {
-		db.exec('ALTER TABLE users ADD COLUMN admin_from_env INTEGER NOT NULL DEFAULT 0');
-		markExistingEnvAdmins(db);
+		db.exec('BEGIN IMMEDIATE');
+		try {
+			db.exec('ALTER TABLE users ADD COLUMN admin_from_env INTEGER NOT NULL DEFAULT 0');
+			markExistingEnvAdmins(db);
+			db.exec('COMMIT');
+		} catch (err) {
+			try { db.exec('ROLLBACK'); } catch { /* SQLite already rolled back; keep the first error */ }
+			throw err;
+		}
 	}
 }
 
 /**
- * Migration: recognise admins the env configuration granted before `admin_from_env` existed,
- * by their login binding or, for pinned IDs, by the latest audited role change of their login.
- * Admins with neither trace count as set by hand.
+ * Migration: recognise admins the env configuration granted before `admin_from_env` existed.
+ * The latest audited change of their role decides; a login binding counts only when there is
+ * none. Admins with neither trace count as set by hand.
  */
 function markExistingEnvAdmins(db: DatabaseSync): void {
-	db.prepare(`
-		UPDATE users SET admin_from_env = 1
-		WHERE is_admin = 1 AND (
-			github_id IN (SELECT github_id FROM admin_bindings)
-			OR (
-				SELECT action FROM audit_log
-				WHERE actor = ? AND action IN ('admin-role.grant', 'admin-role.revoke')
-				  AND detail_json = json_object('login', users.github_login)
-				ORDER BY id DESC LIMIT 1
-			) = 'admin-role.grant'
-		)
-	`).run(ADMIN_ENV_ACTOR);
+	const { byId, byLogin } = replayEnvRoleAudit(db);
+	const bound = new Set((db.prepare('SELECT github_id FROM admin_bindings').all() as unknown as { github_id: number }[]).map(r => r.github_id));
+	const admins = db.prepare('SELECT github_id, github_login FROM users WHERE is_admin = 1')
+		.all() as unknown as Pick<UserRow, 'github_id' | 'github_login'>[];
+	const mark = db.prepare('UPDATE users SET admin_from_env = 1 WHERE github_id = ?');
+	for (const { github_id, github_login } of admins) {
+		const changes = [byId.get(github_id), byLogin.get(github_login.toLowerCase())].filter(c => c !== undefined);
+		const latest = changes.sort((x, y) => y.seq - x.seq)[0];
+		if (latest ? latest.granted : bound.has(github_id)) { mark.run(github_id); }
+	}
+}
+
+interface EnvRoleChange { seq: number; granted: boolean }
+
+/**
+ * Latest role change made by the env configuration, per GitHub ID where the audit trail shows
+ * which account it was about, else per lowercased login. Role rows carry only the login of
+ * that moment, which may since have been renamed or taken over by another account, so the ID
+ * comes from the binding rows, or from the mismatch row a sign-in writes just before its own.
+ */
+function replayEnvRoleAudit(db: DatabaseSync): { byId: Map<number, EnvRoleChange>; byLogin: Map<string, EnvRoleChange> } {
+	const rows = db.prepare(`
+		SELECT id AS seq, action,
+			LOWER(COALESCE(json_extract(detail_json, '$.to_login'), json_extract(detail_json, '$.login'))) AS login,
+			COALESCE(json_extract(detail_json, '$.presented_github_id'), json_extract(detail_json, '$.github_id')) AS github_id
+		FROM audit_log
+		WHERE actor = ? AND json_valid(detail_json) AND (action LIKE 'admin-role.%' OR action LIKE 'admin-binding.%')
+		ORDER BY id
+	`).all(ADMIN_ENV_ACTOR) as unknown as { seq: number; action: string; login: string; github_id: number | null }[];
+	const byId = new Map<number, EnvRoleChange>();
+	const byLogin = new Map<string, EnvRoleChange>();
+	const holders = new Map<string, { github_id: number; bound: boolean }>();
+	let previous: typeof rows[number] | undefined;
+	for (const row of rows) {
+		const { seq, action, login, github_id } = row;
+		if (action === 'admin-binding.bind' || action === 'admin-binding.move') {
+			// Binding a listed login entitles the account, with no grant row if it was admin already.
+			holders.set(login, { github_id: github_id!, bound: true });
+			byId.set(github_id!, { seq, granted: true });
+		} else if (action === 'admin-binding.remove') {
+			holders.set(login, { github_id: github_id!, bound: false }); // its revoke row follows
+		} else if (action === 'admin-role.grant' || action === 'admin-role.revoke') {
+			const granted = action === 'admin-role.grant';
+			const holder = holders.get(login);
+			let subject: number | null | undefined;
+			if (previous?.action === 'admin-role.binding-mismatch' && previous.login === login) {
+				subject = previous.github_id;
+			} else if (holder && (holder.bound || !granted)) {
+				subject = holder.github_id;
+			}
+			if (typeof subject === 'number') {
+				byId.set(subject, { seq, granted });
+			} else {
+				holders.delete(login); // a pinned ID, not the account the login was once bound to
+				byLogin.set(login, { seq, granted });
+			}
+		}
+		previous = row;
+	}
+	return { byId, byLogin };
 }
 
 export type SchemaExtension = (db: DatabaseSync) => void;
