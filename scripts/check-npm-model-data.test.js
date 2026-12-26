@@ -14,7 +14,8 @@ const {
   modelFields,
   compareModels,
   findingLines,
-  newLines,
+  findingKey,
+  reportedKeys,
   buildMarkdown,
   provenanceCommit,
   parseArgs,
@@ -33,18 +34,18 @@ test('identical data gives no findings', () => {
 
 test('reports a model that is missing from the release', () => {
   const result = lines(models({ a: price(1, 2) }), models({ a: price(1, 2), b: price(4, 20) }, { b: 0.24 }));
-  assert.deepEqual(result, { added: ['- `b` ($4 in / $20 out per 1M tokens)'], changed: [] });
+  assert.deepEqual(result, { added: ['- `b`: inputCostPerMillion 4, outputCostPerMillion 20, tokenEstimator 0.24'], changed: [] });
 });
 
 test('reports changed rates, nested blocks and token estimators included', () => {
   const before = models({ a: price(1, 2, { copilotPricing: { inputCostPerMillion: 1 } }) }, { a: 0.25 });
   const after = models({ a: price(1, 3, { cachedInputCostPerMillion: 0.1, copilotPricing: { inputCostPerMillion: 2 } }) }, { a: 0.24 });
   assert.deepEqual(lines(before, after).changed, [
-    '- `a`: outputCostPerMillion 2 → 3, copilotPricing.inputCostPerMillion 1 → 2, tokenEstimator 0.25 → 0.24, cachedInputCostPerMillion not set → 0.1',
+    '- `a`: cachedInputCostPerMillion not set → 0.1, copilotPricing.inputCostPerMillion 1 → 2, outputCostPerMillion 2 → 3, tokenEstimator 0.25 → 0.24',
   ]);
 });
 
-test('ignores changes that do not affect numbers, and models removed from main', () => {
+test('ignores changes that do not affect costs, and models removed from main', () => {
   const before = models({ a: price(1, 2, { displayNames: ['A'] }), old: price(1, 1) });
   const after = models({ a: price(1, 2, { displayNames: ['A!'], tier: 'premium' }) });
   assert.deepEqual(compareModels(before, after), { added: [], changed: [] });
@@ -60,16 +61,60 @@ test('throws on an unexpected file shape instead of reporting nothing', () => {
   assert.throws(() => modelFields({}, { estimators: {} }), /unexpected shape/);
 });
 
-test('a finding is known only when an earlier issue lists it for the same version', () => {
-  const found = lines(models({}), models({ b: price(4, 20), c: price(1, 2) }));
-  const onlyB = { added: [found.added[0]], changed: [] };
-  const body = buildMarkdown({ ...RELEASE, lines: onlyB, owner: 'me', repo: 'me/r' });
+/** Simulates daily runs: each returns its new findings and, like the workflow, refreshes the issue body. */
+function dailyRuns(published, version = '1.2.0') {
+  const release = { ...RELEASE, version };
+  return (current, bodies) => {
+    const found = lines(published, current);
+    const reported = reportedKeys(bodies, release.name, release.version);
+    return {
+      fresh: [...found.added, ...found.changed].filter((line) => !reported.has(findingKey(line))),
+      body: buildMarkdown({ ...release, lines: found, reported, owner: 'me', repo: 'me/r' }),
+    };
+  };
+}
 
-  assert.deepEqual(newLines(found.added, [body.replaceAll('\n', '\r\n')], RELEASE.name, '1.2.0'), [found.added[1]]);
-  assert.deepEqual(newLines(found.added, [body], RELEASE.name, '1.3.0'), found.added);
-  // The closing backtick keeps 1.2.0 from matching 1.2.01-style prefixes.
-  assert.deepEqual(newLines(found.added, [body], RELEASE.name, '1.2'), found.added);
-  assert.deepEqual(newLines(found.added, [null], RELEASE.name, '1.2.0'), found.added);
+test('a finding is reported once per published version', () => {
+  const current = models({ b: price(4, 20) });
+  const first = dailyRuns(models({}))(current, []);
+  assert.equal(first.fresh.length, 1);
+  // GitHub returns issue bodies with CRLF line endings.
+  assert.equal(dailyRuns(models({}))(current, [null, first.body.replaceAll('\n', '\r\n')]).fresh.length, 0);
+  assert.equal(dailyRuns(models({}), '1.3.0')(current, [first.body]).fresh.length, 1);
+  assert.equal(dailyRuns(models({}), '1.2')(current, [first.body]).fresh.length, 1);
+});
+
+test('any changed value of a model still missing from npm is a new finding', () => {
+  const entry = (cached, copilot) => price(4, 20, { cachedInputCostPerMillion: cached, copilotPricing: { inputCostPerMillion: copilot } });
+  const run = dailyRuns(models({}));
+  const { body } = run(models({ b: entry(0.2, 4) }, { b: 0.24 }), []);
+  assert.equal(run(models({ b: entry(0.2, 4) }, { b: 0.24 }), [body]).fresh.length, 0);
+  assert.equal(run(models({ b: entry(0.3, 4) }, { b: 0.24 }), [body]).fresh.length, 1);
+  assert.equal(run(models({ b: entry(0.2, 5) }, { b: 0.24 }), [body]).fresh.length, 1);
+  assert.equal(run(models({ b: entry(0.2, 4) }, { b: 0.25 }), [body]).fresh.length, 1);
+});
+
+test('a value that changes and then changes back is not reported again', () => {
+  const run = dailyRuns(models({ a: price(1, 2) }));
+  const first = run(models({ a: price(2, 2) }), []);
+  const second = run(models({ a: price(3, 2) }), [first.body]);
+  assert.equal(second.fresh.length, 1);
+  const third = run(models({ a: price(2, 2) }), [second.body]);
+  assert.equal(third.fresh.length, 0);
+  assert.equal(run(models({ a: price(3, 2) }), [third.body]).fresh.length, 0);
+});
+
+test('the order of keys in the JSON does not matter', () => {
+  const one = lines(models({}), models({ a: { inputCostPerMillion: 1, outputCostPerMillion: 2 } }));
+  const other = lines(models({}), models({ a: { outputCostPerMillion: 2, inputCostPerMillion: 1 } }));
+  assert.deepEqual(one, other);
+});
+
+test('reports a changed long-context threshold', () => {
+  const entry = (threshold) => price(1, 2, { copilotPricing: { longContext: { threshold, inputCostPerMillion: 2 } } });
+  assert.deepEqual(lines(models({ a: entry('> 200K') }), models({ a: entry('> 272K') })).changed, [
+    '- `a`: copilotPricing.longContext.threshold > 200K → > 272K',
+  ]);
 });
 
 test('the report mentions the owner and links the publish workflow', () => {

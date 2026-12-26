@@ -118,8 +118,8 @@ jobs:
               gh issue close "$number" --repo "$REPO" --comment "npm version $version has all model data that is on main."
             fi
           elif [ -n "$number" ]; then
-            # Always refresh the body; comment (which notifies) only for new findings.
-            gh issue edit "$number" --repo "$REPO" --body-file "$RUNNER_TEMP/report.md"
+            # Comment (which notifies) only for new findings, and before the body records
+            # them as reported, so a failed comment is retried on the next run.
             if [ "$new" -gt 0 ]; then
               {
                 echo "$new model update(s) added since the last check:"
@@ -128,6 +128,7 @@ jobs:
               } > "$RUNNER_TEMP/comment.md"
               gh issue comment "$number" --repo "$REPO" --body-file "$RUNNER_TEMP/comment.md"
             fi
+            gh issue edit "$number" --repo "$REPO" --body-file "$RUNNER_TEMP/report.md"
           elif [ "$new" -gt 0 ]; then
             gh issue create --repo "$REPO" --title "CLI release needed: npm package is missing model updates" \
               --label npm-release-needed --assignee "$OWNER" --body-file "$RUNNER_TEMP/report.md"
