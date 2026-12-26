@@ -55,6 +55,23 @@ describe('SS-16 secret scan: scanner self-check', () => {
 		}
 	});
 
+	test('flags legacy and stateless (ghs_<APPID>_<JWT>) GitHub installation tokens', () => {
+		// The app id is followed by `_`, so a pattern limited to letters and digits stops there.
+		const stateless = 'gh' + 's_123456_' + 'eyJ' + 'a'.repeat(33) + '.' + 'eyJ' + 'b-_'.repeat(43) + '.' + 'c-_D'.repeat(85) + 'e';
+		const legacy = 'gh' + 's_' + 'A1'.repeat(18);
+		for (const token of [legacy, stateless]) {
+			for (const text of [token, `const t = "${token}";`, `GH_TOKEN=${token}\n`]) {
+				assert.deepEqual(findSecrets(text), ['GitHub token'], `scanner missed a token of length ${token.length}`);
+			}
+		}
+	});
+
+	test('does not flag short or merely token-prefixed text', () => {
+		for (const ok of ['gh' + 's_123456_short.value-x', 'the gh' + 'p_, gh' + 'o_ and gh' + 's_ prefixes', 'high' + 's_' + 'a'.repeat(40)]) {
+			assert.deepEqual(findSecrets(ok), [], ok);
+		}
+	});
+
 	test('accepts the placeholders the docs use', () => {
 		for (const ok of [
 			'GITHUB_CLIENT_SECRET=your_github_client_secret_here',
