@@ -2,7 +2,7 @@
 import { COPILOT, mapLimited } from './github.mjs';
 import { reviewChoice } from './review.mjs';
 import { mergeModels, parseModel, parseUsageArtifact, parseUsageLog, round, sessionCredits, unzip } from './usage.mjs';
-import { calledNoModel, spendsCopilotCredits, stepsWithoutModel } from './workflow.mjs';
+import { calledNoModel, neverStarted, spendsCopilotCredits, stepsWithoutModel } from './workflow.mjs';
 
 const CONCURRENCY = 6;
 /** Runs sampled to see whether an auto-detected workflow reports its cost at all. */
@@ -64,24 +64,39 @@ export function attributePullRequest(run, pulls) {
 	return onBranch[0]?.number ?? null;
 }
 
-function jobMinutes(jobs) {
-	let minutes = 0;
-	const labels = new Set();
-	const seen = new Set();
+/**
+ * The jobs that really ran, each as the list of its copies. "Re-run failed jobs" lists untouched jobs
+ * again in the new attempt, with another id but their original name and times. Jobs of one attempt are
+ * never copies of each other, even when a matrix gives them the same name.
+ */
+export function distinctJobs(jobs) {
+	const byKey = new Map();
 	for (const job of jobs) {
-		if (job.conclusion === 'skipped' || !job.started_at || !job.completed_at) continue;
-		// "Re-run failed jobs" lists untouched jobs again with their original times.
-		const key = `${job.name} ${job.started_at}`;
-		if (seen.has(key)) continue;
-		seen.add(key);
-		if (job.labels?.includes('self-hosted')) continue;
-		const ms = Date.parse(job.completed_at) - Date.parse(job.started_at);
-		const factor = job.labels?.some(l => l.startsWith('macos')) ? 'macos'
-			: job.labels?.some(l => l.startsWith('windows')) ? 'windows' : 'linux';
-		labels.add(factor);
-		minutes += Math.max(1, Math.ceil(ms / 60_000));
+		if (job.conclusion === 'skipped') continue;
+		const key = JSON.stringify([job.name, job.started_at, job.completed_at]);
+		const known = byKey.get(key) ?? [];
+		byKey.set(key, known);
+		const original = known.find(copies => copies.every(copy => copy.run_attempt !== job.run_attempt));
+		if (original) original.push(job); else known.push([job]);
 	}
-	return { minutes, os: labels.has('macos') ? 'macos' : labels.has('windows') ? 'windows' : 'linux' };
+	return [...byKey.values()].flat();
+}
+
+/** Minutes on GitHub-hosted runners, in total and per operating system, because their prices differ. */
+export function jobMinutes(jobs) {
+	const byOs = {};
+	for (const [job] of distinctJobs(jobs)) {
+		if (!job.started_at || !job.completed_at || job.labels?.includes('self-hosted')) continue;
+		const ms = Date.parse(job.completed_at) - Date.parse(job.started_at);
+		const os = job.labels?.some(l => l.startsWith('macos')) ? 'macos'
+			: job.labels?.some(l => l.startsWith('windows')) ? 'windows' : 'linux';
+		byOs[os] = (byOs[os] ?? 0) + Math.max(1, Math.ceil(ms / 60_000));
+	}
+	return {
+		actionsMinutes: Object.values(byOs).reduce((sum, minutes) => sum + minutes, 0),
+		minutesByOs: byOs,
+		runnerOs: ['macos', 'windows'].find(os => byOs[os]) ?? 'linux',
+	};
 }
 
 async function listPulls(rest, repo, since) {
@@ -202,6 +217,7 @@ async function collectSessions({ repo, userClient, pulls: allPulls, since, now, 
 			models: model === 'unknown' ? [] : [{ model, effort, aic: aic ?? 0 }],
 			...choice,
 			actionsMinutes: old?.actionsMinutes ?? 0,
+			...(old?.minutesByOs ? { minutesByOs: old.minutesByOs } : {}),
 			runnerOs: old?.runnerOs ?? 'linux',
 			url: pr.html_url,
 		};
@@ -221,15 +237,20 @@ async function usageFromArtifact(rest, repo, runId) {
 async function usageFromLogs(rest, repo, jobs) {
 	let log = '';
 	let expired = false;
-	for (const job of jobs) {
-		if (job.conclusion === 'skipped') continue;
-		try {
-			log += `${await rest.text(`/repos/${repo}/actions/jobs/${job.id}/logs`)}\n`;
-		} catch (error) {
-			// Logs expire; anything else is a real failure.
-			if (error.status !== 404 && error.status !== 410) throw error;
-			expired = true;
+	for (const copies of distinctJobs(jobs)) {
+		if (neverStarted(copies[0])) continue;
+		let found = false;
+		for (const { id } of copies) {
+			try {
+				log += `${await rest.text(`/repos/${repo}/actions/jobs/${id}/logs`)}\n`;
+				found = true;
+				break;
+			} catch (error) {
+				// Logs expire; anything else is a real failure.
+				if (error.status !== 404 && error.status !== 410) throw error;
+			}
 		}
+		if (!found) expired = true;
 	}
 	return { usage: parseUsageLog(log), expired };
 }
@@ -250,8 +271,44 @@ async function runUsage(rest, repo, kind, run, jobs) {
 		expired = artifact.expired;
 	}
 	const logs = await usageFromLogs(rest, repo, jobs);
-	if (logs.usage) return { ...logs.usage, costSource: 'usage-log', reason: null };
+	// Without the log of every job the sum may be too low, and that is not a known cost.
+	if (logs.usage && !logs.expired) return { ...logs.usage, costSource: 'usage-log', reason: null };
 	return { aic: null, models: [], costSource: 'none', reason: expired || logs.expired ? 'expired' : 'no-usage-reported' };
+}
+
+const sourceOf = (rest, repo, path, ref) => rest.text(
+	`/repos/${repo}/contents/${path.split('/').map(encodeURIComponent).join('/')}${ref ? `?ref=${encodeURIComponent(ref)}` : ''}`,
+	{ Accept: 'application/vnd.github.raw' },
+);
+
+/**
+ * Judges whether a run of `workflow` called no model, by the workflow file from the time of the run: a step
+ * that is harmless today may have called a model back then. GitHub does not say which version ran. It is
+ * the one of the run's commit or, for events such as `pull_request_target`, of the default branch, so both
+ * have to agree. Today's file goes first, because that takes no calls for runs that did call a model.
+ */
+function freeRunCheck(rest, repo, workflow) {
+	const today = workflow.source ? stepsWithoutModel(workflow.source) : null;
+	const versions = new Map();
+	const stepsAt = sha => {
+		if (!versions.has(sha)) {
+			versions.set(sha, sourceOf(rest, repo, workflow.path, sha).then(stepsWithoutModel, error => {
+				if (error.status === 404) return null;
+				throw error;
+			}));
+		}
+		return versions.get(sha);
+	};
+	let commits;
+	return async (run, jobs) => {
+		if (calledNoModel(jobs, null)) return true;
+		if (!today || !calledNoModel(jobs, today)) return false;
+		if (!calledNoModel(jobs, await stepsAt(run.head_sha))) return false;
+		commits ??= rest.all(`/repos/${repo}/commits?path=${encodeURIComponent(workflow.path)}`, undefined, 3);
+		// Newest first. None means that the file was not on the default branch yet.
+		const onDefault = (await commits).find(c => Date.parse(c.commit.committer.date) <= Date.parse(run.created_at));
+		return !onDefault || calledNoModel(jobs, await stepsAt(onDefault.sha));
+	};
 }
 
 /** AI workflows of the repository. `configured` ones were named by the user, `detected` ones hold a Copilot token. */
@@ -259,14 +316,12 @@ async function findWorkflows(rest, repo, configured, onlyConfigured, warn) {
 	const workflows = await rest.all(`/repos/${repo}/actions/workflows`, 'workflows');
 	const wanted = new Set(configured.map(path => path.split('/').pop()));
 	const targets = [];
-	const sourceOf = w => rest.text(`/repos/${repo}/contents/${w.path.split('/').map(encodeURIComponent).join('/')}`,
-		{ Accept: 'application/vnd.github.raw' });
 	for (const w of workflows) {
 		const own = w.path.startsWith('.github/workflows/');
 		if (own && wanted.delete(w.path.split('/').pop())) {
 			const kind = classifyPath(w.path) ?? 'custom-workflow';
 			let source = null;
-			if (kind === 'custom-workflow') try { source = await sourceOf(w); } catch { /* removed: only runs without jobs can be judged */ }
+			if (kind === 'custom-workflow') try { source = await sourceOf(rest, repo, w.path); } catch { /* removed: only runs without jobs can be judged */ }
 			targets.push({ ...w, kind, source });
 			continue;
 		}
@@ -275,7 +330,7 @@ async function findWorkflows(rest, repo, configured, onlyConfigured, warn) {
 		if (kind) { targets.push({ ...w, kind }); continue; }
 		if (!own || w.state !== 'active') continue;
 		try {
-			const source = await sourceOf(w);
+			const source = await sourceOf(rest, repo, w.path);
 			if (spendsCopilotCredits(source)) targets.push({ ...w, kind: 'custom-workflow', detected: true, source });
 		} catch { /* removed or renamed: nothing to count */ }
 	}
@@ -293,7 +348,7 @@ async function collectRuns({ rest, repo, pulls, since, now, previous, sessionRec
 	let failed = 0;
 
 	/** Reads one run; returns its record, or null when a session record covers it. */
-	async function readRun(workflow, run, safeSteps) {
+	async function readRun(workflow, run, isFree) {
 		const id = `run:${run.id}`;
 		const session = sessionsByRun.get(run.id);
 		const attempt = run.run_attempt ?? 1;
@@ -305,10 +360,9 @@ async function collectRuns({ rest, repo, pulls, since, now, previous, sessionRec
 		if (settled && !unchecked) return session ? null : cached;
 
 		const jobs = await rest.all(`/repos/${repo}/actions/runs/${run.id}/jobs?filter=all`, 'jobs', 3);
-		const free = own && calledNoModel(jobs, safeSteps);
+		const free = own && await isFree(run, jobs);
 		if (unchecked) return { ...cached, ...(free ? NO_MODEL_CALL : {}), modelCallChecked: true };
-		const { minutes, os } = jobMinutes(jobs);
-		const shared = { workflow: workflow.name, event: run.event, attempt, actionsMinutes: minutes, runnerOs: os, url: run.html_url };
+		const shared = { workflow: workflow.name, event: run.event, attempt, ...jobMinutes(jobs), url: run.html_url };
 		if (session) {
 			// Runs behind a session never print a usage block, so their logs are not worth a download.
 			Object.assign(session, shared);
@@ -336,10 +390,10 @@ async function collectRuns({ rest, repo, pulls, since, now, previous, sessionRec
 	}
 
 	async function readRuns(workflow, runs) {
-		const safeSteps = workflow.source ? stepsWithoutModel(workflow.source) : null;
+		const isFree = freeRunCheck(rest, repo, workflow);
 		const out = await mapLimited(runs, CONCURRENCY, async run => {
 			try {
-				return await readRun(workflow, run, safeSteps);
+				return await readRun(workflow, run, isFree);
 			} catch {
 				failed++;
 				return null;

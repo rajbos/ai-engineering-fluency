@@ -7,8 +7,8 @@ folder that holds a file it did not install. Review it when an update changes wh
 
 ## What the scripts do and talk to
 
-- `discover.mjs` sends GET requests to `api.github.com` (repositories, pull requests, workflows,
-  runs, job logs, artifacts) and `api.githubcopilot.com` (agent sessions and tasks). With a GitHub
+- `discover.mjs` sends GET requests to `api.github.com` (repositories, commits, pull requests,
+  workflows, runs, job logs, artifacts) and `api.githubcopilot.com` (agent sessions and tasks). With a GitHub
   App configured it also sends a POST to `api.github.com` to create an installation token.
 - `report.mjs` builds an HTML page and JSON files from that data. It makes no requests.
 - `publish-reviews.mjs` reads the same APIs and **pushes** the result to the `gh-pages` branch of
@@ -40,7 +40,8 @@ folder (`--out`, default `site/`). `publish-reviews.mjs` uses a temporary clone 
 - A token is refused for any other origin than the one it is meant for (`lib/github.mjs`).
 - Log and usage data is parsed by a fixed format and never executed.
 - The page puts text from the data in with `textContent`, and has a Content-Security-Policy.
-- `apm.lock.yaml` pins the commit and a SHA-256 hash per file, so an update shows up as a diff.
+- `apm.yml` pins an immutable release, and `apm.lock.yaml` its commit and a SHA-256 hash per file, so an
+  update shows up as a diff.
 
 ## Known gaps
 

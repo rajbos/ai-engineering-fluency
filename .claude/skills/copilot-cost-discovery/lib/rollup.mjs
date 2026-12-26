@@ -22,9 +22,11 @@ export function modelLabel(m) {
 export function recordCost(record, data) {
 	const repo = data.repos.find(r => r.name === record.repo);
 	// Standard GitHub-hosted runners are free for public repositories.
-	const rate = repo && repo.private === false ? 0 : data.actionsMinuteUsd[record.runnerOs] ?? data.actionsMinuteUsd.linux;
+	const rate = os => (repo && repo.private === false ? 0 : data.actionsMinuteUsd[os] ?? data.actionsMinuteUsd.linux);
+	// Records from before the minutes were kept per operating system only have the total and one system.
+	const minutes = record.minutesByOs ?? { [record.runnerOs]: record.actionsMinutes ?? 0 };
 	const aicUsd = (record.aic ?? 0) * data.creditUsd;
-	const actionsUsd = (record.actionsMinutes ?? 0) * rate;
+	const actionsUsd = Object.entries(minutes).reduce((sum, [os, n]) => sum + n * rate(os), 0);
 	return { aicUsd, actionsUsd, usd: aicUsd + actionsUsd };
 }
 

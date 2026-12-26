@@ -45,6 +45,9 @@ export function stepsWithoutModel(source) {
 	return new Set([...safe].filter(name => !unsafe.has(name)));
 }
 
+/** Cancelled before a runner picked the job up. Any other job without steps is incomplete data. */
+export const neverStarted = job => !job.steps?.length && job.conclusion === 'cancelled' && !job.runner_id;
+
 /**
  * True when no executed step can have called a model. `jobs` must hold all attempts of the run.
  * @param safeSteps result of stepsWithoutModel
@@ -52,8 +55,7 @@ export function stepsWithoutModel(source) {
 export function calledNoModel(jobs, safeSteps) {
 	return jobs.every(job => {
 		if (job.conclusion === 'skipped') return true;
-		// Cancelled before a runner picked it up. Any other job without steps is incomplete data.
-		if (!job.steps?.length) return job.conclusion === 'cancelled' && !job.runner_id;
+		if (!job.steps?.length) return neverStarted(job);
 		return job.steps.every(step => step.conclusion === 'skipped'
 			|| step.name === 'Set up job' || step.name === 'Complete job'
 			|| safeSteps?.has(step.name) || safeSteps?.has(step.name.replace(/^(?:Pre|Post) /, '')));

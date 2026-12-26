@@ -167,14 +167,31 @@ export function useRepoName(data, name) {
 }
 
 /**
- * New records win, but a known cost is never replaced by "unknown" (logs and artifacts expire). That a
- * run called no model is no such cost: a later attempt can still call one.
+ * Earlier data without what may be private, for --public-only: only repositories recorded as public stay,
+ * with their records. `isPrivate` names one that turned out to be private since.
+ */
+export function publicHistory(data, isPrivate = () => false) {
+	const repos = data.repos.filter(r => r.private === false && !isPrivate(r.name));
+	const names = new Set(repos.map(r => r.name.toLowerCase()));
+	return { ...data, repos, records: data.records.filter(r => names.has(r.repo.toLowerCase())) };
+}
+
+/** Whether `old` is a cost that stays when `record` of the same run has none. */
+function keepsCost(old, record) {
+	if (!old || record.aic !== null || old.aic === null || old.costSource === 'no-model-call') return false;
+	// The cost of an earlier attempt leaves out what the new one spent.
+	return !record.id.startsWith('run:') || (old.attempt ?? 1) === (record.attempt ?? 1);
+}
+
+/**
+ * New records win, but a known cost is never replaced by "unknown" (logs and artifacts expire), unless the
+ * run was started again since. That a run called no model is no such cost: a later attempt can still call one.
  */
 export function mergeRecords(previous, current) {
 	const byId = new Map(previous.map(r => [r.id, r]));
 	for (const record of current) {
 		const old = byId.get(record.id);
-		byId.set(record.id, old && record.aic === null && old.aic !== null && old.costSource !== 'no-model-call'
+		byId.set(record.id, keepsCost(old, record)
 			? { ...record, aic: old.aic, models: old.models, costSource: old.costSource, reason: null }
 			: record);
 	}
@@ -183,8 +200,8 @@ export function mergeRecords(previous, current) {
 	for (const session of [...byId.values()].filter(r => r.id.startsWith('session:') && r.runId)) {
 		const run = byId.get(`run:${session.runId}`);
 		if (run && !covered.has(run.id) && session.attempt === undefined) {
-			const { workflow, event, attempt, actionsMinutes, runnerOs, url } = run;
-			byId.set(session.id, { ...session, workflow, event, attempt, actionsMinutes, runnerOs, url });
+			const { workflow, event, attempt, actionsMinutes, minutesByOs, runnerOs, url } = run;
+			byId.set(session.id, { ...session, workflow, event, attempt, actionsMinutes, ...(minutesByOs ? { minutesByOs } : {}), runnerOs, url });
 		}
 		covered.add(`run:${session.runId}`);
 	}
@@ -196,19 +213,27 @@ export async function main(argv, log = message => process.stderr.write(`${messag
 	if (opts.help) { process.stdout.write(HELP); return; }
 	const auth = resolveAuth(opts);
 	log(`Authentication: ${auth.mode}`);
+	const publicOnly = opts['public-only'] ?? false;
 	let previous = readPrevious(opts.merge);
+	if (publicOnly) previous = publicHistory(previous);
 
 	const repos = await expandRepos(auth, opts.repos);
 	const listed = new Set(repos.map(r => r.toLowerCase()));
 	for (const { repo } of opts.workflows.values()) if (!listed.has(repo.toLowerCase())) repos.push(repo);
 	const results = [];
 	const failed = [];
-	const publicOnly = opts['public-only'] ?? false;
 	for (const [index, configuredName] of repos.entries()) {
 		let repo = configuredName;
+		let info = null;
 		try {
 			const rest = await auth.clientFor(repo);
-			repo = (await rest.json(`/repos/${repo}`)).full_name;
+			info = await rest.json(`/repos/${repo}`);
+			if (publicOnly && info.private) {
+				previous = publicHistory(previous, name => sameRepo(name, configuredName) || sameRepo(name, info.full_name));
+				log(`Repository ${index + 1} of ${repos.length} is private or unreadable: skipped.`);
+				continue;
+			}
+			repo = info.full_name;
 			previous = useRepoName(previous, repo);
 			results.push(await collectRepo({
 				rest,
@@ -223,6 +248,8 @@ export async function main(argv, log = message => process.stderr.write(`${messag
 				log,
 			}));
 		} catch (error) {
+			// A token without access gets "not found" for a repository that was made private.
+			if (publicOnly && !info && error.status === 404) previous = publicHistory(previous, name => sameRepo(name, repo));
 			if (publicOnly && !previous.repos.some(r => sameRepo(r.name, repo) && r.private === false)) {
 				log(`Repository ${index + 1} of ${repos.length} is private or unreadable: skipped.`);
 				continue;

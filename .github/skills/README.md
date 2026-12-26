@@ -385,19 +385,20 @@ Agent Skills are directories containing a `SKILL.md` file and optional supportin
 
 ## Skills from other repositories
 
-[apm](https://github.com/microsoft/apm) keeps copies of skills that are maintained elsewhere. `apm.yml` in the repository root lists them; `apm.lock.yaml` pins the commit and a hash of every file.
+[apm](https://github.com/microsoft/apm) keeps copies of skills that are maintained elsewhere. `apm.yml` in the repository root lists them with the release tag to use; `apm.lock.yaml` pins the commit and a hash of every file.
 
 | Skill | Source |
 |---|---|
 | `copilot-cost-discovery` | [devex-metrics/copilot-hidden-costs](https://github.com/devex-metrics/copilot-hidden-costs) |
 
-Do not edit the installed files: change them in the source repository, and then update the copy here:
+Do not edit the installed files: change them in the source repository and publish a release there. Then set the new tag in `apm.yml` and update the copy here:
 
 ```bash
 apm update --legacy-skill-paths
 apm audit --ci
 ```
 
+- Pin a tag of an [immutable release](https://docs.github.com/en/code-security/supply-chain-security/understanding-your-software-supply-chain/immutable-releases), not a branch: that tag cannot be moved. Check it with `gh release verify <tag> -R <owner/repo>`.
 - Always pass `--legacy-skill-paths` to `apm install` and `apm update`. Without it, apm puts the Copilot copy in `.agents/skills/`, where this repository's mirror and security checks do not look.
 - Commit `apm.lock.yaml` together with the changed files under `.github/skills/` and `.claude/skills/`. apm writes the scripts to both.
 - Review the diff as code, and update `ai-workflow-credits/SECURITY.md` when the scripts do something new.
